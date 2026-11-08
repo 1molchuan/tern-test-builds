@@ -147,6 +147,15 @@ html.tabs-h .tn-vt-ghosts {
 	border-radius: 8px;
 	background: var(--l1);
 	color: var(--t3);
+	.fld {
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		padding: 0;
+		border: 0;
+		background: none;
+		box-shadow: none;
+	}
 	.ico {
 		width: 13px;
 		height: 13px;

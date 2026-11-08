@@ -216,6 +216,22 @@
 			color: var(--t3);
 		}
 	}
+	.mi.rich {
+		height: auto;
+		min-height: 46px;
+		padding-top: 6px;
+		padding-bottom: 6px;
+	}
+	.mi-text {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-width: 0;
+	}
+	.mi-detail {
+		font-size: 12px;
+		color: var(--t3);
+	}
 	.mi-row {
 		display: flex;
 		align-items: center;

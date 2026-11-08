@@ -46,24 +46,30 @@
 //! No preview panel: Quick Look peeks at file blocks in their own overlay,
 //! which a popover cannot host.
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, rc::Rc};
 
 use stencil_effects::glyph::DocumentGlyphEffects as _;
 use stencil_files::sort::natural_cmp;
 use stencil_icons::Entry;
-use stencil_kit::fuzzy::fuzzy;
+use stencil_kit::{
+	Completion, CompletionPointer, KeyOutcome, ListboxReveal, ListboxRow, mark_hits,
+};
 use stencil_term::completion::{self, Found, Item, ItemKind, Request};
 use stencil_tern_icons::Icon;
+use stencil_textbuf::fuzzy::fuzzy;
 use stencil_ui::{
-	Component, Event, EventKind, Held, InlineStyle, Key, NodeId, ScrollBlock, Ui,
-	css::Property as P, ui,
+	Component, Event, Held, InlineStyle, Key, NodeId,
+	css::Property as P,
+	gfx::Rect,
+	placement::{Side, place},
+	ui,
 };
 
-use super::{Tern, palette::mark_hits};
+use super::Tern;
 use crate::session::Completing;
 
 /// Most rows listed at once; the rest are a filter away.
-const LIMIT: usize = 200;
+const LIMIT: usize = 2000;
 
 /// From the popover's left edge to its words' first column (the sheet's
 /// px, times the zoom in window px): the list's padding, the row's, the
@@ -89,8 +95,8 @@ pub struct Complete {
 	found:  NodeId,
 	/// ` of 48` after `found` while a filter narrows them, else empty.
 	of:     NodeId,
-	/// The scrolling rows.
-	list:   NodeId,
+	/// The mounted completion list.
+	list:   Option<Completion<Tern>>,
 	/// The open request (`None`: closed).
 	open:   Option<Open>,
 }
@@ -111,10 +117,6 @@ struct Open {
 	finding:   bool,
 	/// The rows shown, in order.
 	hits:      Vec<Hit>,
-	/// `.tn-cmp-row`s, parallel to `hits`.
-	rows:      Vec<NodeId>,
-	/// The selected row.
-	sel:       usize,
 }
 
 /// A candidate the filter matches.
@@ -134,8 +136,6 @@ struct Hit {
 enum Act {
 	/// Move the selection this many rows (wrapping).
 	Move(isize),
-	/// Move the selection a page down (`true`) or up, stopping at the ends.
-	Page(bool),
 	/// Pick the selected candidate.
 	Accept,
 	/// Close, keeping what was typed.
@@ -162,7 +162,6 @@ pub fn mount(app: &mut Tern) {
 					on:keydown={keydown}/>
 				<span class="tn-cmp-n"><span ref=found/><span ref=of/></span>
 			</div>
-			<div ref=list class="tn-cmp-list" role="listbox" aria-label="Completions"></div>
 		</div>
 	);
 	app.complete = Complete {
@@ -171,7 +170,7 @@ pub fn mount(app: &mut Tern) {
 		input:  r.input,
 		found:  r.found,
 		of:     r.of,
-		list:   r.list,
+		list:   None,
 		open:   None,
 	};
 }
@@ -241,15 +240,13 @@ fn open(app: &mut Tern, pane: u64, request: Request) {
 		found_for: String::new(),
 		finding: false,
 		hits: Vec::new(),
-		rows: Vec::new(),
-		sel: 0,
 	});
 	render(app);
 	// A new popover's count shows at once; the filter's changes roll.
 	let (found, of) = (app.complete.found, app.complete.of);
 	app.ui.clear_glyph_effects(found);
 	app.ui.clear_glyph_effects(of);
-	place(app);
+	position(app);
 	app.ui.focus(input);
 }
 
@@ -259,7 +256,7 @@ fn open(app: &mut Tern, pane: u64, request: Request) {
 /// floats near the top of the window. It follows the font size
 /// (`super::zoom`): its sheet's px are window px over the zoom, so the
 /// window px measured here are written divided by it.
-fn place(app: &mut Tern) {
+fn position(app: &mut Tern) {
 	let Some(o) = &app.complete.open else {
 		return;
 	};
@@ -267,7 +264,6 @@ fn place(app: &mut Tern) {
 	let Tern { ui, stage, session, complete, .. } = app;
 	let root = complete.root;
 	let z = ui.zoom_of(root);
-	let (inset, gap) = (z.window(WORD_INSET), z.window(GAP));
 	let cell = session
 		.pane(pane)
 		.and_then(|p| p.term.as_ref())
@@ -276,34 +272,28 @@ fn place(app: &mut Tern) {
 		let start = col.saturating_sub(u16::try_from(back).unwrap_or(u16::MAX));
 		stage.grid(pane)?.cell_rect(ui, row, start, 1)
 	});
-	// Its layout box: the rect is mid open animation (scaled down).
 	let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
 	let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
-	let style = if let Some(r) = anchor {
-		let left = (r.x - inset).min(vw - w - EDGE).max(EDGE);
-		let top = r.y + r.h + gap;
-		let (below, above) = (vh - EDGE - top, r.y - gap - EDGE);
-		let up = h > below && above > below;
-		ui.toggle_class(root, "up", up);
-		if up {
-			InlineStyle::new()
-				.with(P::Left, z.local(left))
-				.with(P::Bottom, z.local(vh - r.y + gap))
-				.with(P::MinWidth, z.local(w))
-				.with(P::MaxHeight, z.local(above))
-		} else {
-			InlineStyle::new()
-				.with(P::Left, z.local(left))
-				.with(P::Top, z.local(top))
-				.with(P::MinWidth, z.local(w))
-				.with(P::MaxHeight, z.local(below))
-		}
+	let bounds = Rect::new(0.0, 0.0, vw, vh);
+	let missing = anchor.is_none();
+	let anchor = anchor.map_or_else(
+		|| Rect::new((vw - w) / 2.0, vh * 0.2, 0.0, 0.0),
+		|mut r| {
+			r.x -= z.window(WORD_INSET);
+			r
+		},
+	);
+	let p =
+		place(anchor, [w, h], bounds, if missing { 0.0 } else { z.window(GAP) }, EDGE, Side::Below);
+	ui.toggle_class(root, "up", p.side == Side::Above);
+	let style = InlineStyle::new()
+		.with(P::Left, z.local(p.x))
+		.with(P::MinWidth, z.local(w))
+		.with(P::MaxHeight, z.local(p.max_h));
+	let style = if p.side == Side::Above {
+		style.with(P::Bottom, z.local(vh - (p.y + h.min(p.max_h))))
 	} else {
-		ui.remove_class(root, "up");
-		InlineStyle::new()
-			.with(P::Left, z.local(((vw - w) / 2.0).max(EDGE)))
-			.with(P::Top, z.local(vh * 0.2))
-			.with(P::MinWidth, z.local(w))
+		style.with(P::Top, z.local(p.y))
 	};
 	ui.set_style(root, style);
 }
@@ -312,6 +302,9 @@ fn place(app: &mut Tern) {
 fn close(app: &mut Tern) {
 	if app.complete.open.take().is_none() {
 		return;
+	}
+	if let Some(list) = app.complete.list.take() {
+		list.remove(&mut app.ui);
 	}
 	let root = app.complete.root;
 	app.ui.set_attr(root, "hidden", true);
@@ -414,7 +407,6 @@ fn render(app: &mut Tern) {
 	let _span = tracing::trace_span!("completion_render").entered();
 	let filter = app.ui.input_value(app.complete.input).to_owned();
 	let c = &mut app.complete;
-	let (list, found_n, of) = (c.list, c.found, c.of);
 	let Some(o) = &mut c.open else {
 		return;
 	};
@@ -422,137 +414,144 @@ fn render(app: &mut Tern) {
 	let mut hits = rank(&o.request, cut, &filter);
 	let found = hits.len();
 	hits.truncate(LIMIT);
-	o.sel = 0;
-	let total = o.total;
 	let groups = {
 		let mut seen: Vec<Option<usize>> =
 			hits.iter().map(|h| o.request.items[h.item].group).collect();
 		seen.dedup();
 		seen.len() > 1
 	};
+	let rows: Vec<ListboxRow> = hits
+		.iter()
+		.map(|hit| {
+			let item = &o.request.items[hit.item];
+			let group = if groups {
+				item
+					.group
+					.and_then(|g| o.request.groups.get(g))
+					.map_or("Other", |g| heading(&g.name))
+					.to_owned()
+			} else {
+				String::new()
+			};
+			ListboxRow {
+				group,
+				label: item.word[cut..].to_owned(),
+				detail: item.desc.clone().unwrap_or_default(),
+				marks: Some(hit.word.clone()),
+				..Default::default()
+			}
+		})
+		.collect();
+	let total = o.total;
+	let finding = o.finding;
+	let more = o.request.more;
 	let ui = &mut app.ui;
-	ui.clear_children(list);
+	if let Some(list) = c.list.take() {
+		list.remove(ui);
+	}
 	let (n, rest) = if filter.is_empty() {
 		(total, String::new())
 	} else {
 		(found, format!(" of {total}"))
 	};
-	ui.set_text(found_n, n.format_into(&mut std::fmt::NumBuffer::new()));
-	ui.set_text(of, &rest);
-	let mut rows = Vec::with_capacity(hits.len());
-	let mut group = None;
+	ui.set_text(c.found, n.format_into(&mut std::fmt::NumBuffer::new()));
+	ui.set_text(c.of, &rest);
+	let mut list = Completion::mount_with_pointer(
+		ui,
+		"tn-cmp-completion",
+		"Completions",
+		&rows,
+		Rect::new(0.0, 0.0, 0.0, 0.0),
+		LIMIT,
+		Rc::new(accept),
+		Rc::new(|app, i| select(app, i, ListboxReveal::None)),
+		CompletionPointer::Host,
+	);
+	ui.append(c.root, list.root());
+	ui.set_style(list.root(), "");
+	list.attach_anchor(ui, c.input);
 	for (i, hit) in hits.iter().enumerate() {
 		let item = &o.request.items[hit.item];
-		if groups && (i == 0 || item.group != group) {
-			group = item.group;
-			let name = item
-				.group
-				.and_then(|g| o.request.groups.get(g))
-				.map_or("Other", |g| heading(&g.name));
-			ui!(ui, list => <div class="tn-cmp-g">{name.to_owned()}</div>);
+		let Some(row) = list.row(i) else {
+			continue;
+		};
+		if let Some(lead) = list.lead_slot(ui, i) {
+			Component::<Tern>::mount(icon(item), ui, lead);
 		}
-		rows.push(mount_row(ui, list, item, &item.word[cut..], hit, i == 0));
+		let children = ui.children(row);
+		let Some(&label) = children.get(1) else {
+			continue;
+		};
+		let detail = children.get(2).copied();
+		ui.clear_children(label);
+		let word = &item.word[cut..];
+		let split = if is_path(item.kind) {
+			parent_len(word)
+		} else {
+			0
+		};
+		let (parent, name) = word
+			.char_indices()
+			.nth(split)
+			.map_or((word, ""), |(at, _)| word.split_at(at));
+		let (dim_hits, name_hits): (Vec<usize>, Vec<usize>) =
+			hit.word.iter().partition(|&&h| h < split);
+		if !parent.is_empty() {
+			let dim = ui!(ui, label => <span class="dim"/>).root;
+			mark_hits(ui, dim, parent, &dim_hits);
+		}
+		let name_hits: Vec<usize> = name_hits.into_iter().map(|h| h - split).collect();
+		mark_hits(ui, label, name, &name_hits);
+		if let (Some(detail), Some(desc)) = (detail, item.desc.as_deref()) {
+			ui.clear_children(detail);
+			mark_hits(ui, detail, desc, &hit.desc);
+		}
 	}
+	let slot = list.status_slot();
 	if hits.is_empty() {
-		let empty = if o.finding {
+		let empty = if finding {
 			"Searching…"
 		} else {
 			"No matches"
 		};
-		ui!(ui, list => <div class="tn-cmp-empty">{empty}</div>);
-	} else if found > hits.len() || o.request.more {
-		let more = if found > hits.len() {
+		ui!(ui, slot => <div class="tn-cmp-empty">{empty}</div>);
+	} else if found > hits.len() || more {
+		let message = if found > hits.len() {
 			format!("{} more · type to narrow", found - hits.len())
 		} else {
 			String::from("The shell sent the first ones · type to narrow")
 		};
-		ui!(ui, list => <div class="tn-cmp-more">{more}</div>);
+		ui!(ui, slot => <div class="cmpl-more">{message}</div>);
 	}
 	o.hits = hits;
-	o.rows = rows;
-	ui.set_scroll(list, 0.0, 0.0);
+	c.list = Some(list);
 }
 
-/// One `.tn-cmp-row`: the kind's icon, `word` (the part of the item's past
-/// the shared directory; a path's parent dim) and the description.
-fn mount_row(
-	ui: &mut Ui<Tern>,
-	list: NodeId,
-	item: &Item,
-	word: &str,
-	hit: &Hit,
-	on: bool,
-) -> NodeId {
-	let r = ui!(ui, list =>
-		<div class="tn-cmp-row" role="option" aria-selected={if on { "true" } else { "false" }}>
-			<span ref=ic class="tn-cmp-ic"/>
-			<span ref=word class="tn-cmp-w"/>
-		</div>
-	);
-	Component::<Tern>::mount(icon(item), ui, r.ic);
-	let split = if is_path(item.kind) {
-		parent_len(word)
-	} else {
-		0
-	};
-	let (parent, name) = word
-		.char_indices()
-		.nth(split)
-		.map_or((word, ""), |(at, _)| word.split_at(at));
-	let (dim_hits, name_hits): (Vec<usize>, Vec<usize>) = hit.word.iter().partition(|&&h| h < split);
-	if !parent.is_empty() {
-		let dim = ui!(ui, r.word => <span class="dim"/>).root;
-		mark_hits(ui, dim, parent, &dim_hits);
-	}
-	let name_hits: Vec<usize> = name_hits.into_iter().map(|h| h - split).collect();
-	mark_hits(ui, r.word, name, &name_hits);
-	if let Some(desc) = item.desc.as_deref().filter(|d| !d.is_empty()) {
-		let d = ui!(ui, r.root => <span class="tn-cmp-d"/>).root;
-		mark_hits(ui, d, desc, &hit.desc);
-	}
-	let root = r.root;
-	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, _| {
-		if let Some(i) = row_of(app, root) {
-			select(app, i, false);
-		}
-	});
-	ui.on(root, EventKind::Click, move |app: &mut Tern, _| {
-		if let Some(i) = row_of(app, root) {
-			accept(app, i);
-		}
-	});
-	root
-}
-
-/// Row `node`'s index.
-fn row_of(app: &Tern, node: NodeId) -> Option<usize> {
-	app.complete
-		.open
-		.as_ref()?
-		.rows
-		.iter()
-		.position(|&r| r == node)
-}
-
-/// Selects row `i` (`reveal`: scrolls it into view).
-fn select(app: &mut Tern, i: usize, reveal: bool) {
-	let Some(o) = &mut app.complete.open else {
-		return;
-	};
-	if i == o.sel || i >= o.rows.len() {
-		return;
-	}
-	let (was, now) = (o.rows[o.sel], o.rows[i]);
-	o.sel = i;
-	app.ui.set_attr(was, "aria-selected", "false");
-	app.ui.set_attr(now, "aria-selected", "true");
-	if reveal {
-		app.ui.scroll_into_view(now, ScrollBlock::Nearest);
+/// Selects an option through the completion controller.
+fn select(app: &mut Tern, i: usize, reveal: ListboxReveal) {
+	if let Some(list) = &mut app.complete.list {
+		list.select(&mut app.ui, i, reveal);
 	}
 }
 
 /// The filter's keys (see the module docs); the rest edit it.
 fn keydown(app: &mut Tern, ev: &mut Event) {
+	let outcome = app
+		.complete
+		.list
+		.as_ref()
+		.map_or(KeyOutcome::Ignored, |list| list.key(ev));
+	if outcome != KeyOutcome::Ignored {
+		ev.prevent();
+		ev.stop();
+		match outcome {
+			KeyOutcome::Select(i) => select(app, i, ListboxReveal::Nearest),
+			KeyOutcome::Accept(i) => accept(app, i),
+			KeyOutcome::Dismiss => dismiss(app),
+			KeyOutcome::Ignored => {},
+		}
+		return;
+	}
 	let Some(key) = ev.key else {
 		return;
 	};
@@ -566,36 +565,17 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	run(app, act);
 }
 
-/// The row `by` rows from the selected one, wrapping; `None` without rows.
-fn step(app: &Tern, by: isize) -> Option<usize> {
-	let o = app.complete.open.as_ref()?;
-	let n = o.rows.len() as isize;
-	(n > 0).then(|| (o.sel as isize + by).rem_euclid(n) as usize)
-}
-
 /// Does what a key asked for.
 fn run(app: &mut Tern, act: Act) {
 	match act {
 		Act::Move(by) => {
-			if let Some(to) = step(app, by) {
-				select(app, to, true);
-			}
-		},
-		Act::Page(down) => {
-			if let Some(o) = &app.complete.open
-				&& !o.rows.is_empty()
-			{
-				let page = super::palette::PAGE;
-				let to = if down {
-					(o.sel + page).min(o.rows.len() - 1)
-				} else {
-					o.sel.saturating_sub(page)
-				};
-				select(app, to, true);
+			if let Some(list) = &app.complete.list {
+				let to = list.step_to(by);
+				select(app, to, ListboxReveal::Nearest);
 			}
 		},
 		Act::Accept => {
-			let sel = app.complete.open.as_ref().map_or_default(|o| o.sel);
+			let sel = app.complete.list.as_ref().map_or(0, Completion::sel);
 			accept(app, sel);
 		},
 		Act::Dismiss => dismiss(app),
@@ -629,17 +609,11 @@ const fn act(key: Key, held: Held, empty: bool) -> Option<Act> {
 	let ctrl = held.ctrl && !held.meta && !held.alt;
 	let plain = !(held.ctrl || held.meta || held.alt || held.shift);
 	Some(match key {
-		Key::Up => Act::Move(-1),
-		Key::Down => Act::Move(1),
 		Key::Tab if held.shift => Act::Move(-1),
-		Key::Tab => Act::Accept,
+		Key::Tab | Key::Enter if plain => Act::Accept,
 		Key::Char('p') if ctrl => Act::Move(-1),
 		Key::Char('n') if ctrl => Act::Move(1),
-		Key::PageDown => Act::Page(true),
-		Key::PageUp => Act::Page(false),
-		Key::Enter => Act::Accept,
 		Key::Right if plain => Act::Accept,
-		Key::Escape => Act::Dismiss,
 		Key::Char('g') if ctrl => Act::Dismiss,
 		Key::Char('w') if ctrl => Act::Clear,
 		Key::Backspace if empty && plain => Act::Erase,
@@ -763,13 +737,22 @@ fn rank(request: &Request, cut: usize, filter: &str) -> Vec<Hit> {
 /// before the split; a word that is the directory itself keeps it all.
 fn shared(request: &Request) -> usize {
 	let prefix = request.prefix.as_bytes();
-	let dir = |len: usize| prefix[..len].iter().rposition(|&b| b == b'/').map_or(0, |at| at + 1);
+	let dir = |len: usize| {
+		prefix[..len]
+			.iter()
+			.rposition(|&b| b == b'/')
+			.map_or(0, |at| at + 1)
+	};
 	request.items.iter().fold(dir(prefix.len()), |end, item| {
 		let word = item.word.as_bytes();
 		if end == 0 || (word.len() > end && word.starts_with(&prefix[..end])) {
 			return end;
 		}
-		let same = prefix[..end].iter().zip(word).take_while(|(a, b)| a == b).count();
+		let same = prefix[..end]
+			.iter()
+			.zip(word)
+			.take_while(|(a, b)| a == b)
+			.count();
 		dir(same.min(end - 1))
 	})
 }

@@ -152,8 +152,6 @@ impl Primary {
 /// The Add remote host dialog.
 #[derive(Default)]
 struct Dialog {
-	/// `#hostdlg`, the backdrop; `[hidden]` while closed.
-	root:     NodeId,
 	/// Showing.
 	open:     bool,
 	/// The address step.
@@ -204,8 +202,8 @@ struct Dialog {
 	/// iOS: the row showing this device's public key, once built.
 	#[cfg(any(target_os = "ios", target_os = "android"))]
 	device:   Option<NodeId>,
-	/// What held focus when it opened (it gets it back on cancel).
-	prev:     Option<NodeId>,
+	/// The kit dialog while it is mounted.
+	handle:   Option<stencil_kit::DialogHandle>,
 }
 
 /// What the host popover shows but its state line. [`sync`] runs on every
@@ -319,7 +317,6 @@ pub fn mount(app: &mut Tern) {
 	app.hosts.bar = bar.root;
 	app.hosts.bar_dot = bar.dot;
 	app.hosts.bar_nm = bar.nm;
-	mount_dialog(app);
 }
 
 /// Shows `state` on connection dot `dot` (`.tn-hdot` plus its state
@@ -450,7 +447,8 @@ fn group_others(
 			.hops
 			.first()
 			.map_or_default(|h| peer_name(&h.principal));
-		let since = ago(now.saturating_sub(c.since) / 1000);
+		let age = i64::try_from(now.saturating_sub(c.since) / 1000).unwrap_or(i64::MAX);
+		let since = stencil_time::ago(age, 0, stencil_time::Format::PROSE);
 		others.push(Other { conn: c.conn, name, chain, since, windows: 1, editing });
 	}
 	others
@@ -483,16 +481,6 @@ fn short_prints(text: &str) -> String {
 		})
 		.collect::<Vec<_>>()
 		.join(" ")
-}
-
-/// `secs` ago, coarsely (`just now`, `5 min`, `2 h`, `3 d`).
-fn ago(secs: u64) -> String {
-	match secs {
-		0..60 => String::from("just now"),
-		60..3600 => format!("{} min", secs / 60),
-		3600..86_400 => format!("{} h", secs / 3600),
-		_ => format!("{} d", secs / 86_400),
-	}
 }
 
 /// `name`'s initial for an avatar (`?` without a letter or digit): the peer
@@ -719,27 +707,13 @@ fn popover_key(app: &mut Tern, ev: &mut Event) {
 	let Some(last) = acts.len().checked_sub(1) else {
 		return;
 	};
-	let at = acts.iter().position(|&a| a == ev.target);
-	let to = match (ev.key.clone(), at) {
-		(Some(Key::Down), Some(at)) => {
-			if at == last {
-				0
-			} else {
-				at + 1
-			}
-		},
-		(Some(Key::Down), None) => 0,
-		(Some(Key::Up), Some(at)) => {
-			if at == 0 {
-				last
-			} else {
-				at - 1
-			}
-		},
-		(Some(Key::Up), None) => last,
-		(Some(Key::Home), _) => 0,
-		(Some(Key::End), _) => last,
-		_ => return,
+	let at = acts
+		.iter()
+		.position(|&a| a == ev.target)
+		.unwrap_or_else(|| if ev.key == Some(Key::Down) { last } else { 0 });
+	let Some(to) = stencil_kit::list_jump(ev, at, acts.len(), stencil_kit::ListboxQuery::Empty)
+	else {
+		return;
 	};
 	stencil_kit::focus::focus(&mut app.ui, acts[to]);
 	ev.prevent();
@@ -1033,14 +1007,27 @@ pub fn describe(app: &Tern, host: &Host) -> String {
 
 // -------------------------------------------------------------- the dialog
 
-/// Mounts the hidden Add remote host dialog into `<body>`.
+/// Mounts the Add remote host wizard into a kit dialog.
 fn mount_dialog(app: &mut Tern) {
-	let ui = &mut app.ui;
-	let body = ui.body();
-	let add = Command::AddRemoteHost.keys();
-	let r = ui!(ui, body =>
-		<div id="hostdlg" class="tn-hd-back" hidden on:pointerdown={|app: &mut Tern, ev| if ev.target == app.hosts.dialog.root { cancel_dialog(app); }}>
-			<div ref=card class="tn-hd" role="dialog" aria-label="Add remote host" on:keydown={dialog_key}>
+	let nodes = std::rc::Rc::new(std::cell::RefCell::new(None));
+	let built = std::rc::Rc::clone(&nodes);
+	let body = app.ui.body();
+	let handle = stencil_kit::Dialog::new("Add remote host")
+		.no_cancel()
+		.dismiss_on_backdrop()
+		.on_close(cancel_dialog)
+		.on_escape(|app: &mut Tern| {
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			if setup::showing(app) {
+				setup::back(app);
+				return true;
+			}
+			false
+		})
+		.body(move |ui, body| {
+			let add = Command::AddRemoteHost.keys();
+			let r = ui!(ui, body =>
+			<div ref=card class="tn-hd" on:keydown={dialog_key}>
 				<div ref=address class="tn-hd-step">
 					<div class="tn-hd-head">
 						<span class="tn-hd-ic" aria-hidden="true"><i:server/></span>
@@ -1049,14 +1036,8 @@ fn mount_dialog(app: &mut Tern) {
 							<div class="tn-hd-s">"A machine you can ssh into, which Tern sets up, or one running " <code>"tern remote serve"</code> "."</div>
 						</div>
 					</div>
-					<label class="tn-hd-f">
-						<span class="tn-hd-l">"Host"</span>
-						<input ref=host class="tn-hd-in" spellcheck="false" autocomplete="off" placeholder="ssh host, hostname or IP[:port], or endpoint id" aria-label="Host address" on:input={|app: &mut Tern, _| sync_primary(app)}/>
-					</label>
-					<label class="tn-hd-f">
-						<span class="tn-hd-l">"Act as"</span>
-						<input ref=user class="tn-hd-in" spellcheck="false" autocomplete="off" placeholder="your user there" aria-label="User to act as"/>
-					</label>
+					<div ref=host_row class="tn-hd-field-slot"/>
+					<div ref=user_row class="tn-hd-field-slot"/>
 					<div class="tn-hd-sec">"On your tailnet"</div>
 					<div ref=peers class="tn-hd-peers" role="listbox" aria-label="Discovered hosts"/>
 					<div ref=ssh_head class="tn-hd-sec" hidden>"In your SSH config"</div>
@@ -1087,17 +1068,20 @@ fn mount_dialog(app: &mut Tern) {
 					</div>
 				</div>
 			</div>
-		</div>
-	);
-	// Phones pair with another computer from its "Connect from mobile" code
-	// here too, not only on the first-run screen.
-	ui.set_attr(r.scan, "hidden", !stencil_platform::camera::SUPPORTED);
-	stencil_kit::focus::contain(ui, r.card);
-	app.hosts.dialog = Dialog {
-		root: r.root,
+			);
+			let host_row = stencil_kit::form::stack(ui, r.host_row, "Host");
+			let host = Component::mount(stencil_kit::TextField::<Tern>::default()
+				.label("Host address")
+				.placeholder("ssh host, hostname or IP[:port], or endpoint id")
+				.on_input(|app, _| sync_primary(app)), ui, host_row.control).input;
+			let user_row = stencil_kit::form::stack(ui, r.user_row, "Act as");
+			let user = Component::mount(stencil_kit::TextField::<Tern>::default()
+				.label("User to act as").placeholder("your user there"), ui, user_row.control).input;
+			ui.set_attr(r.scan, "hidden", !stencil_platform::camera::SUPPORTED);
+			*built.borrow_mut() = Some((Dialog {
 		address: r.address,
-		host: r.host,
-		user: r.user,
+		host,
+		user,
 		peers: r.peers,
 		ssh_head: r.ssh_head,
 		ssh_list: r.ssh_list,
@@ -1109,9 +1093,19 @@ fn mount_dialog(app: &mut Tern) {
 		vtitle: r.vtitle,
 		print: r.print,
 		..Dialog::default()
-	};
+	}, r.card));
+		})
+		.open(&mut app.ui, body);
+	app.ui.set_attr(handle.layer, "id", "hostdlg");
+	app.ui.add_class(handle.layer, "tn-host-layer");
+	app.ui.add_class(handle.card, "tn-host-dialog");
+	let (mut dialog, _card) = nodes.borrow_mut().take().expect("dialog body built");
+	dialog.handle = Some(handle);
+	dialog.found = std::mem::take(&mut app.hosts.dialog.found);
+	dialog.ssh = std::mem::take(&mut app.hosts.dialog.ssh);
+	app.hosts.dialog = dialog;
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	setup::mount(app, r.card);
+	setup::mount(app, _card);
 }
 
 /// Opens Add remote host with `address` filled in (and, in a window, looks
@@ -1121,17 +1115,15 @@ pub fn open_dialog(app: &mut Tern, address: &str) {
 	close_popover(app);
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	setup::cancel(app);
-	let prev = app.ui.focused();
-	let d = &mut app.hosts.dialog;
-	if !d.open {
-		d.prev = prev;
+	if !app.hosts.dialog.open {
+		mount_dialog(app);
 	}
+	let d = &mut app.hosts.dialog;
 	d.pending = None;
 	d.shown = None;
 	d.ssh_pick = None;
 	d.open = true;
-	let (root, host, user) = (d.root, d.host, d.user);
-	app.ui.remove_attr(root, "hidden");
+	let (host, user) = (d.host, d.user);
 	app.ui.set_input_value(host, address);
 	app.ui.set_input_value(user, "");
 	#[cfg(not(target_arch = "wasm32"))]
@@ -1141,6 +1133,7 @@ pub fn open_dialog(app: &mut Tern, address: &str) {
 	#[cfg(any(target_os = "ios", target_os = "android"))]
 	show_device_key(app);
 	render_peers(app);
+	render_ssh(app);
 	sync_dialog(app);
 	app.ui.focus(host);
 }
@@ -1180,7 +1173,7 @@ fn show_device_key(app: &mut Tern) {
 		</div>
 	);
 	// Right after the "Act as" field.
-	let next = ui.parent(user).and_then(|field| {
+	let next = ui.closest(user, ".tn-hd-field-slot").and_then(|field| {
 		let rows = ui.children(address);
 		let at = rows.iter().position(|&row| row == field)?;
 		rows.get(at + 1).copied()
@@ -1292,6 +1285,9 @@ const fn discovering(app: &Tern) -> bool {
 /// Rebuilds the peers list: skeleton rows while looking, the peers, or a
 /// calm empty line.
 fn render_peers(app: &mut Tern) {
+	if !dialog_open(app) {
+		return;
+	}
 	let looking = discovering(app);
 	let d = &app.hosts.dialog;
 	let (list, found) = (d.peers, d.found.clone());
@@ -1347,6 +1343,9 @@ fn added(app: &Tern, alias: &str) -> bool {
 /// with its heading while there are none. Picking one fills the host field
 /// and makes the primary button Set up.
 fn render_ssh(app: &mut Tern) {
+	if !dialog_open(app) {
+		return;
+	}
 	let hosts: Vec<String> = app
 		.hosts
 		.dialog
@@ -1478,7 +1477,7 @@ fn cancel_dialog(app: &mut Tern) {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	setup::cancel(app);
 	let d = &mut app.hosts.dialog;
-	let root = d.root;
+	let handle = d.handle.take();
 	d.open = false;
 	#[cfg(not(target_arch = "wasm32"))]
 	{
@@ -1492,15 +1491,14 @@ fn cancel_dialog(app: &mut Tern) {
 			app.session.disconnect_host(id);
 		}
 	}
-	app.ui.set_attr(root, "hidden", true);
-	app.ui.blur();
+	if let Some(handle) = handle {
+		handle.close(&mut app.ui);
+	}
 	app.render();
-	let prev = app.hosts.dialog.prev.take();
-	super::stage::return_focus(app, prev);
 }
 
-/// The dialog's keys: ↵ connects, sets up (or trusts) from a field, Esc
-/// cancels (a setup: back to the address); ↑↓ (Home/End) move between the
+/// The dialog's keys: ↵ connects, sets up (or trusts) from a field;
+/// ↑↓ (Home/End) move between the
 /// listed hosts, ↵ on one picks it, ↵ on a button presses it.
 fn dialog_key(app: &mut Tern, ev: &mut Event) {
 	let on_button = app.ui.closest(ev.target, "button") == Some(ev.target);
@@ -1531,9 +1529,6 @@ fn dialog_key(app: &mut Tern, ev: &mut Event) {
 				press_primary(app);
 			}
 		},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		Some(Key::Escape) if setup::showing(app) => setup::back(app),
-		Some(Key::Escape) => cancel_dialog(app),
 		_ => return,
 	}
 	ev.prevent();
@@ -1554,25 +1549,9 @@ fn peer_key(app: &mut Tern, ev: &Event) -> bool {
 	let Some(at) = peers.iter().position(|&p| p == ev.target) else {
 		return false;
 	};
-	let last = peers.len() - 1;
-	let to = match ev.key {
-		Some(Key::Down) => {
-			if at == last {
-				0
-			} else {
-				at + 1
-			}
-		},
-		Some(Key::Up) => {
-			if at == 0 {
-				last
-			} else {
-				at - 1
-			}
-		},
-		Some(Key::Home) => 0,
-		Some(Key::End) => last,
-		_ => return false,
+	let Some(to) = stencil_kit::list_jump(ev, at, peers.len(), stencil_kit::ListboxQuery::Empty)
+	else {
+		return false;
 	};
 	for (i, &p) in peers.iter().enumerate() {
 		app.ui
@@ -1673,10 +1652,11 @@ fn sync_dialog(app: &mut Tern) {
 			ui.set_attr(error, "hidden", true);
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			setup::cancel(app);
-			let root = app.hosts.dialog.root;
 			app.hosts.dialog.pending = None;
 			app.hosts.dialog.open = false;
-			app.ui.set_attr(root, "hidden", true);
+			if let Some(handle) = app.hosts.dialog.handle.take() {
+				handle.close(&mut app.ui);
+			}
 			stencil_kit::toast(
 				&mut app.ui,
 				&format!("Connected to {name}"),

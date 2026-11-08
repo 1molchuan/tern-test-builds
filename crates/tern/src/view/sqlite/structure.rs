@@ -43,11 +43,14 @@ use stencil_db::sqlite::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_harness::{CommandError, Settle};
-use stencil_kit::{MenuItem, ToastLevel};
+use stencil_kit::{
+	MenuItem, Selection, ToastLevel, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes,
+	TreeSelectMode,
+};
 use stencil_system::{MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, DragData, DragOps, DropOp, Event, Key, NodeId, PointerButton, Ui, css::Length, ui,
+	Component, DragData, DragOps, DropOp, Event, NodeId, PointerButton, Ui, css::Length, ui,
 };
 use stencil_window::grammar::Grammar;
 
@@ -364,31 +367,29 @@ struct Shown {
 /// A list of objects mounted somewhere (the area, the sheet).
 struct Listing {
 	/// The scrolling list (focusable: it takes ↑↓ ←→).
-	list:     NodeId,
+	list:      NodeId,
 	/// What it listed from.
-	shown:    Option<Shown>,
+	shown:     Option<Shown>,
 	/// Unfolded objects (their keys).
-	open:     HashSet<String>,
+	open:      HashSet<String>,
 	/// Folded schema nodes and sections (their keys).
-	shut:     HashSet<String>,
-	/// The current row (the one actions act on).
-	current:  Option<String>,
-	/// Where ⇧ ranges start.
-	anchor:   Option<String>,
-	/// The selected rows.
-	picked:   HashSet<String>,
+	shut:      HashSet<String>,
+	/// The selected row keys, cursor and range anchor.
+	selection: Selection<String>,
+	/// Keyboard navigation and type-ahead state.
+	nav:       TreeNav,
 	/// Every selectable row in order.
-	rows:     Vec<Row>,
+	rows:      Vec<Row>,
 	/// Bumped by folds.
-	folds:    u64,
+	folds:     u64,
 	/// An armed press.
-	press:    Option<Press>,
+	press:     Option<Press>,
 	/// A drag out of it is in progress.
-	dragging: bool,
+	dragging:  bool,
 	/// The project's expanded rows were applied.
-	restored: bool,
+	restored:  bool,
 	/// The font size (pt) the list shows (Settings › Databases).
-	font:     u8,
+	font:      u8,
 }
 
 impl Listing {
@@ -425,9 +426,8 @@ impl Listing {
 			shown: None,
 			open: HashSet::new(),
 			shut: HashSet::new(),
-			current: None,
-			anchor: None,
-			picked: HashSet::new(),
+			selection: Selection::new(),
+			nav: TreeNav::default(),
 			rows: Vec::new(),
 			folds: 0,
 			press: None,
@@ -451,7 +451,7 @@ impl Listing {
 
 	/// The current row.
 	fn current(&self) -> Option<&Row> {
-		let key = self.current.as_ref()?;
+		let key = self.selection.cursor()?;
 		self.rows.iter().find(|r| &r.key == key)
 	}
 
@@ -460,37 +460,24 @@ impl Listing {
 		self
 			.rows
 			.iter()
-			.filter(|r| self.picked.contains(&r.key))
+			.filter(|r| self.selection.contains(&r.key))
 			.collect()
 	}
 
 	/// Selects `key` alone.
 	fn select(&mut self, key: &str) {
-		self.picked.clear();
-		self.picked.insert(key.to_owned());
-		self.current = Some(key.to_owned());
-		self.anchor = Some(key.to_owned());
+		self.selection.select_only(key.to_owned());
 	}
 
-	/// Selects the rows from the anchor to `key` (⇧).
+	/// Extends the selection over the visible rows.
 	fn extend(&mut self, key: &str) {
-		let at = |k: &str| self.rows.iter().position(|r| r.key == k);
-		let Some(to) = at(key) else {
-			return;
-		};
-		let from = self.anchor.as_deref().and_then(at).unwrap_or(to);
-		let (a, b) = (from.min(to), from.max(to));
-		self.picked = self.rows[a..=b].iter().map(|r| r.key.clone()).collect();
-		self.current = Some(key.to_owned());
+		let order: Vec<_> = self.rows.iter().map(|r| r.key.clone()).collect();
+		self.selection.extend_to(key.to_owned(), &order);
 	}
 
-	/// Adds `key` to the selection or takes it out (⌘).
+	/// Adds or removes `key` from the selection.
 	fn toggle(&mut self, key: &str) {
-		if !self.picked.remove(key) {
-			self.picked.insert(key.to_owned());
-		}
-		self.current = Some(key.to_owned());
-		self.anchor = Some(key.to_owned());
+		self.selection.toggle(key.to_owned());
 	}
 }
 
@@ -1088,10 +1075,7 @@ fn fill(
 /// Drops selected and current rows that no longer exist.
 fn forget_missing(listing: &mut Listing) {
 	let keys: HashSet<&String> = listing.rows.iter().map(|r| &r.key).collect();
-	listing.picked.retain(|k| keys.contains(k));
-	if listing.current.as_ref().is_some_and(|c| !keys.contains(c)) {
-		listing.current = None;
-	}
+	listing.selection.retain(|k| keys.contains(k));
 }
 
 /// A schema node (`temp`, an attached database).
@@ -1235,11 +1219,22 @@ fn row(
 
 /// Marks the selected and current rows.
 fn paint(ui: &mut Ui<Tern>, listing: &Listing) {
-	for r in &listing.rows {
-		let sel = listing.picked.contains(&r.key);
+	let mut active = None;
+	for (i, r) in listing.rows.iter().enumerate() {
+		let id = format!("tree-{:?}-{i}", listing.list);
+		ui.set_attr(r.node, "id", id.clone());
+		if listing.selection.cursor() == Some(&r.key) {
+			active = Some(id);
+		}
+		let sel = listing.selection.contains(&r.key);
 		ui.toggle_class(r.node, "sel", sel);
-		ui.toggle_class(r.node, "cur", listing.current.as_ref() == Some(&r.key));
+		ui.toggle_class(r.node, "cur", listing.selection.cursor() == Some(&r.key));
 		ui.set_attr(r.node, "aria-selected", if sel { "true" } else { "false" });
+	}
+	if let Some(id) = active {
+		ui.set_attr(listing.list, "aria-activedescendant", id);
+	} else {
+		ui.remove_attr(listing.list, "aria-activedescendant");
 	}
 }
 
@@ -1295,8 +1290,8 @@ fn press(app: &mut Tern, id: u64, sheet: bool, key: &str, ev: &mut Event) {
 		return;
 	};
 	if secondary {
-		if listing.picked.contains(key) {
-			listing.current = Some(key.to_owned());
+		if listing.selection.contains(key) {
+			listing.selection.set_cursor(key.to_owned());
 		} else {
 			listing.select(key);
 		}
@@ -1305,9 +1300,9 @@ fn press(app: &mut Tern, id: u64, sheet: bool, key: &str, ev: &mut Event) {
 	} else if ev.mods.shift {
 		listing.extend(key);
 	} else {
-		let within = listing.picked.contains(key) && listing.picked.len() > 1;
+		let within = listing.selection.contains(key) && listing.selection.len() > 1;
 		if within {
-			listing.current = Some(key.to_owned());
+			listing.selection.set_cursor(key.to_owned());
 		} else {
 			listing.select(key);
 		}
@@ -1399,48 +1394,84 @@ fn key(app: &mut Tern, id: u64, sheet: bool, ev: &mut Event) {
 	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 		return;
 	}
-	let shift = ev.mods.shift;
-	let Some(listing) = listing_mut(app, id, sheet) else {
+	let Some(list) = listing(app, id, sheet) else {
 		return;
 	};
-	if listing.rows.is_empty() {
+	let labels: Vec<_> = list.rows.iter().map(|r| r.item.spelled()).collect();
+	let nodes: Vec<_> = list.rows.iter().map(|r| r.node).collect();
+	let keys: Vec<_> = list.rows.iter().map(|r| r.key.clone()).collect();
+	let list_node = list.list;
+	let metadata: Vec<_> = nodes
+		.iter()
+		.map(|&node| {
+			let expanded = app
+				.ui
+				.attr(node, "aria-expanded")
+				.and_then(|v| v.text().map(|v| v == "true"));
+			let depth = usize::from(app.ui.has_class(node, "nested"))
+				+ usize::from(app.ui.has_class(node, "field"));
+			(depth, expanded)
+		})
+		.collect();
+	let stride = app.ui.zoom_of(list_node).window(24.0);
+	let rows: Vec<_> = metadata
+		.iter()
+		.zip(&labels)
+		.map(|(&(depth, expanded), label)| TreeNavRow {
+			depth,
+			has_children: expanded.is_some(),
+			open: expanded == Some(true),
+			label,
+		})
+		.collect();
+	let driver = TreeDriver {
+		root: list_node,
+		scroller: list_node,
+		stride,
+		nodes: TreeNodes::Active(&nodes),
+		keys: &keys,
+		rows: &rows,
+		mode: if ev.mods.shift {
+			TreeSelectMode::Extend
+		} else {
+			TreeSelectMode::Replace
+		},
+	};
+	let page = driver.page(&app.ui);
+	let Tern { ui, stage, .. } = app;
+	let Some(view) = stage.sqlite_mut(id) else {
 		return;
-	}
+	};
+	let listing = if sheet {
+		&mut view.schema_tree.listing
+	} else {
+		&mut view.structure.listing
+	};
 	let at = listing
-		.current
-		.as_ref()
-		.and_then(|s| listing.rows.iter().position(|r| &r.key == s));
-	let last = listing.rows.len() - 1;
-	let to = match key {
-		Key::Down => at.map_or_default(|a| (a + 1).min(last)),
-		Key::Up => at.map_or_default(|a| a.saturating_sub(1)),
-		Key::Home => 0,
-		Key::End => last,
-		Key::Left | Key::Right => {
-			let Some(row) = listing.current() else {
+		.selection
+		.cursor()
+		.and_then(|s| keys.iter().position(|key| key == s));
+	let action = listing.nav.key(key, &rows, at, page, ev.time);
+	let action = driver.apply(ui, &mut listing.selection, action);
+	match action {
+		TreeNavAction::Move(_) => {
+			for row in &listing.rows {
+				ui.toggle_class(row.node, "sel", listing.selection.contains(&row.key));
+				ui.toggle_class(row.node, "cur", listing.selection.cursor() == Some(&row.key));
+			}
+			ev.prevent();
+			app.render();
+		},
+		TreeNavAction::Fold(open) => {
+			let Some(key) = listing.current().map(|r| r.key.clone()) else {
 				return;
 			};
 			ev.prevent();
-			if let (Key::Left, Item::Field(kind, oid, _)) = (&key, &row.item) {
-				let object = object_key(*kind, oid);
-				listing.select(&object);
-				repaint(app, id, sheet);
-			} else {
-				let k = row.key.clone();
-				fold(app, id, sheet, &k, Some(key == Key::Right));
-			}
-			return;
+			fold(app, id, sheet, &key, Some(open));
 		},
-		_ => return,
-	};
-	let k = listing.rows[to].key.clone();
-	if shift {
-		listing.extend(&k);
-	} else {
-		listing.select(&k);
+		TreeNavAction::Handled => ev.prevent(),
+		TreeNavAction::Activate | TreeNavAction::Ignored => {},
 	}
-	ev.prevent();
-	repaint(app, id, sheet);
 }
 
 /// Which listing of block `id` an action acts on (`true`: the Schema
@@ -1510,7 +1541,7 @@ pub fn applies(app: &Tern, view: &SqliteView, chord: Chord) -> bool {
 		} else {
 			&view.structure.listing
 		}
-		.picked
+		.selection
 		.is_empty()
 	});
 	match chord {

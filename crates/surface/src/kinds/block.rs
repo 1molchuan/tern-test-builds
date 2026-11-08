@@ -212,6 +212,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	ui.append(el, foot);
 	let exit = ui.create(Tag::Span);
 	ui.add_class(exit, "sf-badge");
+	stencil_kit::Badge::new("").mount_into(ui, exit);
 	ui.set_attr(exit, "data-tone", "error");
 	ui.append(foot, exit);
 	let took = ui.create(Tag::Span);
@@ -285,10 +286,8 @@ fn chrome<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, p: Props<'_>) {
 		b.shown = icon;
 	}
 	if let Some(badge) = b.exit {
-		ui.clear_children(badge);
-		if let Some(code) = exit {
-			ui.append_text(badge, &format!("exit {code}"));
-		}
+		stencil_kit::Badge::new(&exit.map_or_else(String::new, |code| format!("exit {code}")))
+			.mount_into(ui, badge);
 		ui.toggle_class(badge, "sf-hidden", exit.is_none());
 	}
 	if let Some(el) = b.took {

@@ -394,15 +394,16 @@ fn off_switch(
 		flip(off(s), &id);
 	});
 	let on = !off(remote::settings(app, at)).contains(&id);
-	let ui = &mut app.ui;
-	ui!(ui, ctl =>
-		<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()} aria-label={label.to_owned()}
-			on:click={move |app: &mut Tern, ev: &mut Event| {
-				let on = flip(off(remote::settings(app, at)), &id);
-				app.ui.toggle_class(ev.current, "on", on);
-				app.ui.set_attr(ev.current, "aria-checked", on.to_string());
+	stencil_ui::Component::mount(
+		stencil_kit::Switch::default()
+			.checked(on)
+			.aria_label(label.to_owned())
+			.on_change(move |app: &mut Tern, _| {
+				flip(off(remote::settings(app, at)), &id);
 				PrefsApp::save_settings(app, at);
-			}}><i class="knob"/></button>
+			}),
+		&mut app.ui,
+		ctl,
 	);
 }
 

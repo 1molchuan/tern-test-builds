@@ -1,0 +1,10 @@
+[package]
+name = "stencil-time"
+description = "Relative time and elapsed duration formatting shared by Stencil applications."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true

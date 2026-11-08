@@ -61,7 +61,7 @@ fn keys_move_without_wrapping_and_enter_chooses() {
 	app.key(Key::End);
 	app.key(Key::Down);
 	let m = app.md().chrome.language.as_ref().expect("open");
-	assert_eq!(m.index, m.rows.len() - 1, "no wrap at the end");
+	assert_eq!(m.index, LANGS.len() - 1, "no wrap at the end");
 	app.key(Key::Home);
 	app.key(Key::Down);
 	app.key(Key::Enter);

@@ -37,11 +37,9 @@ use std::ops::Range;
 
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
-use stencil_kit::Kbd;
+use stencil_kit::Kbds;
 use stencil_term::{Document, Kind, Node, RevealAt};
-use stencil_ui::{
-	Component, Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui, css::Property as P,
-};
+use stencil_ui::{Event, EventKind, HasUi, NodeId, ScrollBehavior, Tag, Ui, css::Property as P};
 
 use crate::{
 	icons,
@@ -145,7 +143,7 @@ pub fn marks(label: &str, filter: &str) -> Vec<Range<usize>> {
 	if let Some(at) = t.windows(q.len()).position(|w| w == q.as_slice()) {
 		return std::iter::once(at..at + q.len()).collect();
 	}
-	let Some(hit) = stencil_kit::fuzzy::fuzzy(filter.trim(), label) else {
+	let Some(hit) = stencil_textbuf::fuzzy::fuzzy(filter.trim(), label) else {
 		return Vec::new();
 	};
 	let mut out: Vec<Range<usize>> = Vec::new();
@@ -305,9 +303,8 @@ impl ItemView {
 		}
 		if old.is_none_or(|(o, _)| o.hint != new.hint) {
 			ui.clear_children(self.hint);
-			for key in &new.hint {
-				Component::<A>::mount(Kbd::default().key(chips::keycap(key)), ui, self.hint);
-			}
+			let keys: Vec<&str> = new.hint.iter().map(String::as_str).collect();
+			Kbds::default().named_keys(&keys).mount_into(ui, self.hint);
 			ui.toggle_class(self.hint, "sf-hidden", new.hint.is_empty());
 		}
 		if old.is_none_or(|(o, _)| o.disabled != new.disabled) {
@@ -910,6 +907,7 @@ fn render_tabs<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		}
 		for (id, label) in &items {
 			let tab = ui.create(Tag::Div);
+			ui.add_class(tab, "kit-tab");
 			ui.add_class(tab, "sf-tab");
 			ui.set_attr(tab, "role", "tab");
 			ui.set_attr(tab, "aria-selected", "false");
@@ -932,6 +930,7 @@ fn render_tabs<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 	if !ts.bound {
 		ts.bound = true;
+		ui.add_class(el, "kit-tabs");
 		ui.set_attr(el, "role", "tablist");
 		let id = node.id().to_owned();
 		cx.on(el, EventKind::Click, move |st: &mut State, ui, e: &mut Event| {

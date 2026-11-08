@@ -93,6 +93,9 @@
 //! mounted labels, so rows can unmount without forgetting local expansion.
 //! Mounted rows patch in place, retaining spans when their source is
 //! unchanged.
+//! Table framing, column fitting and multi-pick policy use kit's table
+//! composition; tree and JSON disclosure rows use kit's flat tree slots.
+//! Spark cells share the chart renderer, which uses kit meter geometry.
 
 use std::{
 	hash::{Hash, Hasher},
@@ -101,6 +104,17 @@ use std::{
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde_json::{Value, json};
+use stencil_kit::{
+	DisclosureClasses, DisclosureRow,
+	grid::{
+		Align,
+		table::{ColumnDef, QueryChange, TableSource},
+	},
+	table::{
+		self as kit_table, PickMode, TableCellRole, TableFrame, needed_width, track_widths,
+		visible_columns,
+	},
+};
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -465,6 +479,50 @@ struct Table {
 	bar:         Option<Bar>,
 }
 
+/// The program-owned query behind a surface table's sorting controls.
+struct SurfaceTableSource<'a>(&'a mut Table);
+
+impl TableSource for SurfaceTableSource<'_> {
+	type Clipboard = String;
+	type Query = Option<QueryChange>;
+	type Selection = Vec<String>;
+
+	fn query(&self) -> Self::Query {
+		let (id, descending) = self.0.sort.as_ref()?;
+		let col = self.0.cols.iter().position(|col| &col.id == id)?;
+		Some(QueryChange::Sort { col, descending: *descending, add: false })
+	}
+
+	fn submit(&mut self, query: Self::Query) {
+		self.0.sort = match query {
+			Some(QueryChange::Sort { col, descending, .. }) => self
+				.0
+				.cols
+				.get(col)
+				.map(|column| (column.id.clone(), descending)),
+			_ => None,
+		};
+	}
+
+	fn columns(&self) -> Vec<ColumnDef> {
+		self
+			.0
+			.cols
+			.iter()
+			.map(|col| ColumnDef {
+				name: text::plain(&col.head),
+				align: match col.align.as_str() {
+					"center" => Some(Align::Center),
+					"end" => Some(Align::Right),
+					_ => Some(Align::Left),
+				},
+				sortable: col.sortable,
+				..ColumnDef::default()
+			})
+			.collect()
+	}
+}
+
 /// A `multi` table's selection bar: `div.sf-tbl-bar(role=toolbar) >
 /// [span.sf-tbl-count, span.sf-tbl-sep, span.sf-tbl-hint, div.sf-tbl-acts >
 /// button.sf-button*, button.sf-button.sf-tbl-clear]`, shown while rows are
@@ -824,15 +882,11 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 			ui.remove(gone);
 		}
 		if check || cols.iter().any(|c| !c.head.is_empty()) {
-			let row = ui.create(Tag::Div);
-			ui.add_class(row, "sf-tbl-row");
+			let row = TableFrame::row(ui, "sf-tbl-row");
 			ui.add_class(row, "head");
-			ui.set_attr(row, "role", "row");
 			if check {
-				let h = ui.create(Tag::Div);
-				ui.add_class(h, "sf-tbl-h");
+				let h = TableFrame::cell(ui, "sf-tbl-h", TableCellRole::ColumnHeader);
 				ui.add_class(h, "c-check");
-				ui.set_attr(h, "role", "columnheader");
 				let b = checkbox(ui, h);
 				ui.set_attr(b, "aria-label", "Select all rows");
 				ui.append(row, h);
@@ -840,9 +894,7 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 			}
 			let mut heads = Vec::with_capacity(cols.len());
 			for col in &cols {
-				let h = ui.create(Tag::Div);
-				ui.add_class(h, "sf-tbl-h");
-				ui.set_attr(h, "role", "columnheader");
+				let h = TableFrame::cell(ui, "sf-tbl-h", TableCellRole::ColumnHeader);
 				ui.set_attr(h, "data-col", col.id.clone());
 				align_class(ui, h, &col.align);
 				draw_head(ui, h, col);
@@ -899,7 +951,6 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		s.selected = selected.map(str::to_owned);
 		s.reveal = s.selected.is_some();
 	}
-	let mut old: FxHashMap<String, Row> = s.rows.drain(..).map(|r| (r.id.clone(), r)).collect();
 	let raw = p.arr("rows");
 	if s.version != Some(node.version()) {
 		let mut seen = FxHashSet::default();
@@ -933,61 +984,64 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		}
 		ui.toggle_class(empty_el, "sf-hidden", !s.indices.is_empty() || s.empty.is_empty());
 	}
-	ui.set_uniform_items(body, s.indices.len(), stride * zoom);
-	let range = ui.wanted_items(body);
-	let mut order = Vec::with_capacity(range.len());
-	for index in range.clone() {
-		let Some(row) = raw[s.indices[index]].as_object().map(Props) else {
-			continue;
-		};
-		let Some(id) = row.str("id") else { continue };
-		let cells = row.obj("cells");
-		let mut drawn = old
-			.remove(id)
-			.unwrap_or_else(|| new_row(ui, id, &s.cols, &s.shown, s.check));
-		ui.set_attr(
-			drawn.el,
-			"aria-rowindex",
-			(index + 1 + usize::from(s.head.is_some())).to_string(),
-		);
-		ui.set_attr(drawn.el, "data-key", id.to_owned());
-		ui.toggle_class(drawn.el, "last", index + 1 == s.indices.len());
-		let disabled = button::disabled(row);
-		ui.toggle_class(drawn.el, "dis", disabled.is_some());
-		match disabled {
-			Some(_) => ui.set_attr(drawn.el, "aria-disabled", "true"),
-			None => ui.remove_attr(drawn.el, "aria-disabled"),
-		}
-		match disabled
-			.filter(|r| !r.is_empty())
-			.or_else(|| row.str("title"))
-		{
-			Some(tip) => ui.set_attr(drawn.el, "title", tip.to_owned()),
-			None => ui.remove_attr(drawn.el, "title"),
-		}
-		let sel = s.selected.as_deref() == Some(id);
-		ui.toggle_class(drawn.el, "sel", sel);
-		// A `multi` table's `aria-selected` follows its picks ([`paint_picks`]).
-		if !s.multi {
-			if s.pick || s.selected.is_some() {
-				ui.set_attr(drawn.el, "aria-selected", if sel { "true" } else { "false" });
-			} else {
-				ui.remove_attr(drawn.el, "aria-selected");
+	let old = std::mem::take(&mut s.rows);
+	s.rows = kit_table::reconcile_rows(
+		ui,
+		body,
+		s.indices.len(),
+		stride * zoom,
+		old,
+		|row| row.id.clone(),
+		|index| raw[s.indices[index]].get("id")?.as_str().map(str::to_owned),
+		|ui, index, id, previous| {
+			let row = Props(
+				raw[s.indices[index]]
+					.as_object()
+					.expect("indexed table row"),
+			);
+			let cells = row.obj("cells");
+			let mut drawn = previous.unwrap_or_else(|| new_row(ui, &id, &s.cols, &s.shown, s.check));
+			ui.set_attr(
+				drawn.el,
+				"aria-rowindex",
+				(index + 1 + usize::from(s.head.is_some())).to_string(),
+			);
+			ui.set_attr(drawn.el, "data-key", id.clone());
+			ui.toggle_class(drawn.el, "last", index + 1 == s.indices.len());
+			let disabled = button::disabled(row);
+			ui.toggle_class(drawn.el, "dis", disabled.is_some());
+			match disabled {
+				Some(_) => ui.set_attr(drawn.el, "aria-disabled", "true"),
+				None => ui.remove_attr(drawn.el, "aria-disabled"),
 			}
-		}
-		let menu = row.arr("menu").iter().filter_map(Value::as_str);
-		if !drawn.menu.iter().map(String::as_str).eq(menu.clone()) {
-			drawn.menu = menu.map(str::to_owned).collect();
-		}
-		for (col, cell) in s.cols.iter().zip(&mut drawn.cells) {
-			draw_cell(ui, cell, cells.and_then(|c| c.0.get(&col.id)));
-		}
-		order.push(drawn.el);
-		s.rows.push(drawn);
-	}
-	for gone in old.into_values() {
-		ui.remove(gone.el);
-	}
+			match disabled
+				.filter(|r| !r.is_empty())
+				.or_else(|| row.str("title"))
+			{
+				Some(tip) => ui.set_attr(drawn.el, "title", tip.to_owned()),
+				None => ui.remove_attr(drawn.el, "title"),
+			}
+			let sel = s.selected.as_deref() == Some(id.as_str());
+			ui.toggle_class(drawn.el, "sel", sel);
+			// A multi table's aria-selected follows its picks.
+			if !s.multi {
+				if s.pick || s.selected.is_some() {
+					ui.set_attr(drawn.el, "aria-selected", if sel { "true" } else { "false" });
+				} else {
+					ui.remove_attr(drawn.el, "aria-selected");
+				}
+			}
+			let menu = row.arr("menu").iter().filter_map(Value::as_str);
+			if !drawn.menu.iter().map(String::as_str).eq(menu.clone()) {
+				drawn.menu = menu.map(str::to_owned).collect();
+			}
+			for (col, cell) in s.cols.iter().zip(&mut drawn.cells) {
+				draw_cell(ui, cell, cells.and_then(|c| c.0.get(&col.id)));
+			}
+			drawn
+		},
+		|row| row.el,
+	);
 	paint_sort(ui, s);
 	paint_picks(ui, s);
 	ui.set_attr(
@@ -995,8 +1049,6 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		"aria-rowcount",
 		(s.indices.len() + usize::from(s.head.is_some())).to_string(),
 	);
-	place(ui, body, &order);
-	ui.set_mounted_items(body, range.start, &order);
 	cx.st.track_items(body);
 	m.fit = Some(FitWhen { box_size: true, items: Some(body), ..FitWhen::default() });
 }
@@ -1004,15 +1056,8 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 /// Builds a table's frame into its element `el`: the grid with its body and
 /// `empty` line, and the hidden probe ([`fit`]). Returns the body.
 fn build_table<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &mut Table) -> NodeId {
-	let grid = ui.create(Tag::Div);
-	ui.add_class(grid, "sf-tbl");
-	ui.set_attr(grid, "role", "table");
-	ui.append(el, grid);
+	let TableFrame { root: grid, body } = TableFrame::mount(ui, el, "sf-tbl", "sf-tbl-body");
 	s.grid = Some(grid);
-	let body = ui.create(Tag::Div);
-	ui.add_class(body, "sf-tbl-body");
-	ui.set_attr(body, "role", "rowgroup");
-	ui.append(grid, body);
 	s.body = Some(body);
 	let empty = ui.create(Tag::Div);
 	ui.add_class(empty, "sf-tbl-empty");
@@ -1034,14 +1079,10 @@ fn build_table<A: 'static>(ui: &mut Ui<A>, el: NodeId, s: &mut Table) -> NodeId 
 /// Mounts row `id`: its checkbox cell when `check`, then an empty cell per
 /// column of `cols` (hidden where `shown` says so).
 fn new_row<A: 'static>(ui: &mut Ui<A>, id: &str, cols: &[Col], shown: &[bool], check: bool) -> Row {
-	let el = ui.create(Tag::Div);
-	ui.add_class(el, "sf-tbl-row");
-	ui.set_attr(el, "role", "row");
+	let el = TableFrame::row(ui, "sf-tbl-row");
 	let check = check.then(|| {
-		let c = ui.create(Tag::Div);
-		ui.add_class(c, "sf-tbl-c");
+		let c = TableFrame::cell(ui, "sf-tbl-c", TableCellRole::Cell);
 		ui.add_class(c, "c-check");
-		ui.set_attr(c, "role", "cell");
 		ui.append(el, c);
 		let b = checkbox(ui, c);
 		ui.set_attr(b, "aria-label", format!("Select {id}"));
@@ -1051,9 +1092,7 @@ fn new_row<A: 'static>(ui: &mut Ui<A>, id: &str, cols: &[Col], shown: &[bool], c
 		.iter()
 		.enumerate()
 		.map(|(i, col)| {
-			let c = ui.create(Tag::Div);
-			ui.add_class(c, "sf-tbl-c");
-			ui.set_attr(c, "role", "cell");
+			let c = TableFrame::cell(ui, "sf-tbl-c", TableCellRole::Cell);
 			align_class(ui, c, &col.align);
 			ui.toggle_class(c, "mono", col.mono);
 			ui.toggle_class(c, "off", !shown.get(i).copied().unwrap_or(true));
@@ -1270,29 +1309,12 @@ fn pick_row<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, item: &str, ra
 		return;
 	};
 	let s = m.state::<Table>();
-	let at = |row: &str| s.ids.iter().position(|(r, _)| r == row);
-	let span = s
-		.anchor
-		.as_deref()
-		.filter(|_| range)
-		.and_then(at)
-		.zip(at(item));
-	match span {
-		Some((a, b)) => {
-			for (row, dis) in &s.ids[a.min(b)..=a.max(b)] {
-				if !dis && !s.picked.contains(row) {
-					s.picked.push(row.clone());
-				}
-			}
-		},
-		None => match s.picked.iter().position(|p| p == item) {
-			Some(i) => {
-				s.picked.remove(i);
-			},
-			None => s.picked.push(item.to_owned()),
-		},
-	}
-	s.anchor = Some(item.to_owned());
+	let mode = if range {
+		PickMode::Range
+	} else {
+		PickMode::Toggle
+	};
+	kit_table::pick_row(&mut s.picked, &mut s.anchor, &s.ids, &item.to_owned(), mode);
 	paint_picks(ui, s);
 	let picked = s.picked.clone();
 	send_picks(st, id, &picked);
@@ -1347,8 +1369,19 @@ fn head_handler<A: HasUi>(cx: &mut Cx<'_, A>, grid: NodeId, id: &str) {
 			return;
 		};
 		ev.stop();
-		let desc = s.sort.as_ref().is_some_and(|(c, d)| *c == col && !d);
-		s.sort = Some((col.clone(), desc));
+		let Some(index) = s.cols.iter().position(|column| column.id == col) else {
+			return;
+		};
+		let mut source = SurfaceTableSource(s);
+		let desc = matches!(
+			source.query(),
+			Some(QueryChange::Sort { col, descending: false, .. }) if col == index
+		);
+		source.submit(Some(QueryChange::Sort {
+			col:        index,
+			descending: desc,
+			add:        false,
+		}));
 		paint_sort(ui, s);
 		let dir = if desc { "desc" } else { "asc" };
 		st.event(json!({
@@ -1547,16 +1580,6 @@ fn draw_spark<A: 'static>(
 	}
 }
 
-/// The body row `target` is in, and its id.
-fn row_at<A: 'static>(ui: &Ui<A>, body: NodeId, target: NodeId) -> Option<(NodeId, String)> {
-	let row = ui
-		.inclusive_ancestors(target)
-		.take_while(|&n| n != body)
-		.find(|&n| ui.has_class(n, "sf-tbl-row"))?;
-	let id = ui.attr(row, "data-key")?.text()?.into_owned();
-	Some((row, id))
-}
-
 /// The button cell `target` is in, inside `row`.
 fn button_at<A: 'static>(ui: &Ui<A>, row: NodeId, target: NodeId) -> Option<NodeId> {
 	ui.inclusive_ancestors(target)
@@ -1574,7 +1597,8 @@ fn row_handlers<A: HasUi>(cx: &mut Cx<'_, A>, table: NodeId, body: NodeId, id: &
 	for (kind, act) in [(EventKind::Click, "select"), (EventKind::DblClick, "activate")] {
 		let id = id.to_owned();
 		cx.on(body, kind, move |st: &mut State, ui, ev| {
-			let Some((row, item)) = row_at(ui, body, ev.target) else {
+			let Some((row, item)) = TableFrame::hit_row(ui, body, ev.target, "sf-tbl-row", "data-key")
+			else {
 				return;
 			};
 			if ui.has_class(row, "dis") {
@@ -1614,7 +1638,8 @@ fn row_handlers<A: HasUi>(cx: &mut Cx<'_, A>, table: NodeId, body: NodeId, id: &
 	}
 	let id = id.to_owned();
 	cx.on(body, EventKind::PointerDown, move |st: &mut State, ui, ev| {
-		let Some((row, item)) = row_at(ui, body, ev.target) else {
+		let Some((row, item)) = TableFrame::hit_row(ui, body, ev.target, "sf-tbl-row", "data-key")
+		else {
 			return;
 		};
 		if ev.button == PointerButton::Primary {
@@ -1772,95 +1797,8 @@ fn align_class<A: 'static>(ui: &mut Ui<A>, el: NodeId, align: &str) {
 	ui.toggle_class(el, "ta-end", align == "end");
 }
 
-/// Which columns show when their widths (px, gaps included) must fit
-/// `available` px: the lowest `priorities` hide first, ties from the right,
-/// until the rest fit or one is left. A missing priority reads as 0.
-pub fn visible_columns(widths: &[f32], priorities: &[f64], available: f32) -> Vec<bool> {
-	let mut shown = vec![true; widths.len()];
-	let mut total: f32 = widths.iter().sum();
-	let mut order: Vec<usize> = (0..widths.len()).collect();
-	let priority = |i: usize| priorities.get(i).copied().unwrap_or(0.0);
-	order.sort_by(|&a, &b| priority(a).total_cmp(&priority(b)).then(b.cmp(&a)));
-	let mut left = widths.len();
-	for i in order {
-		// Sub-pixel slack absorbs float sums.
-		if total <= available + 0.01 || left <= 1 {
-			break;
-		}
-		shown[i] = false;
-		total -= widths[i];
-		left -= 1;
-	}
-	shown
-}
-
 /// Cells a `grow` column keeps before other columns give up width.
 const ELASTIC_CELLS: f32 = 24.0;
-
-/// Width (px) a column needs to show: its natural width, or for a `grow`
-/// column at most `floor` (it cuts its cells instead of pushing others out).
-fn needed(natural: f32, grow: f64, floor: f32) -> f32 {
-	if grow > 0.0 {
-		natural.min(floor)
-	} else {
-		natural
-	}
-}
-
-/// Track widths (px) for the shown columns: natural widths, spare width
-/// shared by `grow`. Overflow comes out of the `grow` columns first, each
-/// down to `floor`, so ids and numbers beside a long command never cut;
-/// what still overflows is taken from every column proportionally.
-fn track_widths(natural: &[f32], grow: &[f64], available: f32, floor: f32) -> Vec<f32> {
-	let sum: f32 = natural.iter().sum();
-	let spare = available - sum;
-	let weight: f64 = grow.iter().sum();
-	if spare < 0.0 && sum > 0.0 {
-		let room: Vec<f32> = natural
-			.iter()
-			.zip(grow)
-			.map(|(&w, &g)| if g > 0.0 { (w - floor).max(0.0) } else { 0.0 })
-			.collect();
-		let elastic: f32 = room.iter().sum();
-		let taken = (-spare).min(elastic);
-		let widths: Vec<f32> = natural
-			.iter()
-			.zip(&room)
-			.map(|(&w, &r)| {
-				if elastic > 0.0 {
-					w - taken * r / elastic
-				} else {
-					w
-				}
-			})
-			.collect();
-		let rest = -spare - taken;
-		let left: f32 = widths.iter().sum();
-		return widths
-			.iter()
-			.map(|&w| {
-				if rest > 0.0 && left > 0.0 {
-					(w - rest * w / left).max(0.0)
-				} else {
-					w
-				}
-			})
-			.collect();
-	}
-	natural
-		.iter()
-		.zip(grow)
-		.map(|(&w, &g)| {
-			if spare > 0.0 && weight > 0.0 {
-				#[expect(clippy::cast_possible_truncation, reason = "a share in 0..=1")]
-				let share = (g / weight) as f32;
-				w + spare * share
-			} else {
-				w
-			}
-		})
-		.collect()
-}
 
 /// Characters in a table's advance probe.
 const PROBE: usize = 32;
@@ -1918,7 +1856,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let needs: Vec<f32> = natural
 		.iter()
 		.zip(&s.cols)
-		.map(|(&w, c)| needed(w, c.grow, floor))
+		.map(|(&w, c)| needed_width(w, c.grow, floor))
 		.collect();
 	let shown = visible_columns(&needs, &priorities, available);
 	if shown != s.shown {
@@ -2029,18 +1967,8 @@ struct Tree {
 
 /// One drawn tree item.
 struct Item {
-	/// `.sf-tree-node` (treeitem).
-	node:   NodeId,
-	/// `.sf-tree-row`.
-	row:    NodeId,
-	/// The chevron button.
-	tw:     NodeId,
-	/// Icon holder.
-	ic:     NodeId,
-	/// Label.
-	lbl:    NodeId,
-	/// `.sf-tree-kids` (group).
-	group:  NodeId,
+	/// Shared disclosure row and content slots.
+	view:   DisclosureRow,
 	/// Label spans drawn.
 	label:  Vec<Span>,
 	/// Icon name drawn.
@@ -2143,14 +2071,14 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 			.entry(id.to_owned())
 			.or_insert_with(|| new_item(ui, id));
 		draw_item(ui, item, p, row.depth, row.parent, row.open);
-		ui.set_attr(item.node, "aria-posinset", row.position.to_string());
-		ui.set_attr(item.node, "aria-setsize", row.siblings.to_string());
-		roots.push(item.node);
+		ui.set_attr(item.view.node, "aria-posinset", row.position.to_string());
+		ui.set_attr(item.view.node, "aria-setsize", row.siblings.to_string());
+		roots.push(item.view.node);
 	}
 	t.items.retain(|id, item| {
 		let keep = mounted.contains(id);
 		if !keep {
-			ui.remove(item.node);
+			ui.remove(item.view.node);
 		}
 		keep
 	});
@@ -2255,32 +2183,22 @@ fn draw_item<A: 'static>(
 ) {
 	let label = p.text("label");
 	if label != item.label {
-		text::render(ui, item.lbl, &label);
+		text::render(ui, item.view.label, &label);
 		item.label = label;
 	}
 	let icon = p.str("icon");
 	if icon != item.icon.as_deref() {
-		ui.toggle_class(item.ic, "sf-hidden", icon.is_none());
-		chips::set_icon(ui, item.ic, icon.and_then(icons::named));
+		ui.toggle_class(item.view.icon, "sf-hidden", icon.is_none());
+		chips::set_icon(ui, item.view.icon, icon.and_then(icons::named));
 		item.icon = icon.map(str::to_owned);
 	}
 	if depth != item.depth {
 		item.depth = depth;
-		ui.style(item.node).var("--d", depth);
-		ui.set_attr(item.node, "aria-level", (depth + 1).to_string());
+		item.view.set_depth(ui, depth);
 	}
 	if parent != item.parent {
 		item.parent = parent;
-		ui.toggle_class(item.row, "leaf", !parent);
-		ui.toggle_class(item.group, "sf-hidden", !parent);
-		if parent {
-			ui.remove_attr(item.tw, "tabindex");
-			ui.remove_attr(item.tw, "aria-hidden");
-		} else {
-			ui.set_attr(item.tw, "tabindex", "-1");
-			ui.set_attr(item.tw, "aria-hidden", "true");
-			ui.remove_attr(item.node, "aria-expanded");
-		}
+		item.view.set_parent(ui, parent, "sf-hidden");
 	}
 	if parent {
 		show_open(ui, item, open);
@@ -2289,59 +2207,23 @@ fn draw_item<A: 'static>(
 
 /// Mounts an empty tree item.
 fn new_item<A: 'static>(ui: &mut Ui<A>, id: &str) -> Item {
-	let node = ui.create(Tag::Div);
-	ui.add_class(node, "sf-tree-node");
-	ui.set_attr(node, "role", "treeitem");
-	ui.set_attr(node, "aria-level", "1");
-	ui.style(node).var("--d", 0);
-	let row = ui.create(Tag::Div);
-	ui.add_class(row, "sf-tree-row");
-	ui.add_class(row, "leaf");
-	ui.append(node, row);
-	ui.set_attr(row, "data-key", id.to_owned());
-	let tw = ui.create(Tag::Button);
-	ui.add_class(tw, "sf-tree-tw");
-	ui.set_attr(tw, "data-key", id.to_owned());
-	ui.set_attr(tw, "tabindex", "-1");
-	ui.set_attr(tw, "aria-hidden", "true");
-	chips::append_icon(ui, tw, Icon::Chev);
-	ui.append(row, tw);
-	let ic = ui.create(Tag::Span);
-	ui.add_class(ic, "sf-tree-ic");
-	ui.add_class(ic, "sf-hidden");
-	ui.set_attr(ic, "aria-hidden", "true");
-	ui.append(row, ic);
-	let lbl = ui.create(Tag::Div);
-	ui.add_class(lbl, "sf-tree-lbl");
-	ui.append(row, lbl);
-	let group = ui.create(Tag::Div);
-	ui.add_class(group, "sf-tree-kids");
-	ui.add_class(group, "sf-hidden");
-	ui.set_attr(group, "role", "group");
-	ui.append(node, group);
-	Item {
-		node,
-		row,
-		tw,
-		ic,
-		lbl,
-		group,
-		label: Vec::new(),
-		icon: None,
-		depth: 0,
-		parent: false,
-		open: false,
-	}
+	let view = DisclosureRow::new(ui, id, &DisclosureClasses {
+		node:   "sf-tree-node",
+		row:    "sf-tree-row",
+		toggle: "sf-tree-tw",
+		icon:   "sf-tree-ic",
+		label:  "sf-tree-lbl",
+		group:  "sf-tree-kids",
+		hidden: "sf-hidden",
+	});
+	chips::append_icon(ui, view.toggle, Icon::Chev);
+	Item { view, label: Vec::new(), icon: None, depth: 0, parent: false, open: false }
 }
 
 /// Shows `item` open or closed: chevron, children, ARIA and tooltip.
 fn show_open<A: 'static>(ui: &mut Ui<A>, item: &mut Item, open: bool) {
 	item.open = open;
-	ui.toggle_class(item.node, "shut", !open);
-	ui.set_attr(item.node, "aria-expanded", if open { "true" } else { "false" });
-	let label = if open { "Collapse" } else { "Expand" };
-	ui.set_attr(item.tw, "title", label);
-	ui.set_attr(item.tw, "aria-label", label);
+	item.view.set_open(ui, open);
 }
 
 #[cfg(test)]
@@ -2456,7 +2338,7 @@ mod tests {
 		// Past the command's floor, the rest shrinks proportionally.
 		assert_eq!(track_widths(&[100.0, 300.0], &[0.0, 1.0], 100.0, 100.0), [50.0, 50.0]);
 		// Counting the command at its floor, the PID column stays shown.
-		let needs = [needed(40.0, 0.0, 100.0), needed(400.0, 1.0, 100.0)];
+		let needs = [needed_width(40.0, 0.0, 100.0), needed_width(400.0, 1.0, 100.0)];
 		assert_eq!(visible_columns(&needs, &[3.0, 3.0], 200.0), [true, true]);
 	}
 }

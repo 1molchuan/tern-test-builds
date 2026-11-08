@@ -14,9 +14,11 @@
 //! either half of a `Changed` pair (the i-th removal and i-th addition of a
 //! change run, as [`crate::diff::align`] shows them) picks the whole pair.
 
+use stencil_diff::patch::{FilePatch, LineKind, PatchHunk, PatchLine};
+
 use crate::{
 	GitError, Repo,
-	diff::{self, Block, LineKind, Patch, PatchHunk, PatchLine},
+	diff::{self, Block},
 	model::{FileHunks, HunkLines, LineSel},
 };
 
@@ -157,7 +159,7 @@ fn picks(hunk: &PatchHunk<'_>, sel: &[LineSel]) -> Vec<bool> {
 /// The source header, turned from a creation or deletion into a plain
 /// modification when only part of the file's lines are picked and the
 /// result would otherwise wrongly create or remove the file.
-fn header(patch: &Patch<'_>, anchor: Anchor, whole: bool) -> Vec<u8> {
+fn header(patch: &FilePatch<'_>, anchor: Anchor, whole: bool) -> Vec<u8> {
 	let rewrite = !whole
 		&& match anchor {
 			Anchor::Old => patch.deletes(),
@@ -353,7 +355,7 @@ fn section_of<'a>(sections: &[&'a [u8]], path: &str) -> Option<&'a [u8]> {
 }
 
 /// `patch` as a [`FileHunks`] of `path`.
-fn file_hunks(path: &str, patch: &Patch<'_>) -> FileHunks {
+fn file_hunks(path: &str, patch: &FilePatch<'_>) -> FileHunks {
 	let hunks = patch
 		.hunks
 		.iter()

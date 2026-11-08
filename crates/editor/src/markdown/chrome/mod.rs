@@ -4,7 +4,7 @@
 //!
 //! | Feature | File | Dispatch points |
 //! |---|---|---|
-//! | Slash menu (`/`, ↑↓ ⏎ Tab Esc, type to filter) | `slash.rs` | [`event`] (`Slash`, `SlashExit`; placed at `Editor::coords_at_pos(range.start)`, a choice runs `Editor::run` deleting `range` first), [`key`] |
+//! | Slash menu (`/`, ↑↓ ⏎ Tab Esc, type to filter) | `slash.rs` | [`event`] (`Trigger`, `TriggerExit`; placed at `Editor::coords_at_pos(range.start)`, a choice runs `Editor::run` deleting `range` first), [`key`] |
 //! | Bubble editor bar on text selections | `bubble.rs` | [`event`] (`SelectionChanged`), [`key`] (⌥Tab into the bar, Esc), [`scrolled`], [`after`] and [`tick`] (focus, selection, document, drags, resize, show delay) |
 //! | Block handle (`⋮⋮` drag with live shift, block menu, `+`), block selection look | `handle.rs` | [`event`] (`SelectionChanged`, `Changed`: `.mde-picked`, touch), [`key`] (Esc cancels a drag; typing hides the handle), [`hover`], [`leave`], [`scrolled`], [`tick`] (mount, autoscroll, settle); its own grip and `+` handlers |
 //! | Link card (⇧⌘K, hover 400 ms) | `link_card.rs` | [`event`] (`LinkCard`), [`hover`], [`key`], [`tick`] |
@@ -12,8 +12,9 @@
 //! | Code blocks' language chip | `language.rs` | [`hover`], [`press`] |
 //! | Copy/Cut flavors, context menu commands, drops (files, URLs, text) | `clipboard.rs` | [`drag_over`], [`drag_leave`], [`drop`]; Copy/Cut and the context menu from `super::input` |
 //!
-//! Every floating panel is placed with [`place::place`] inside the pane
-//! ([`place::pane`]: the scroller less its scrollbar), so none overflows it.
+//! Every floating panel is placed with [`stencil_ui::placement::place`] inside
+//! the pane ([`place::pane`]: the scroller less its scrollbar), so none
+//! overflows it.
 
 pub(super) mod bubble;
 pub(super) mod clipboard;

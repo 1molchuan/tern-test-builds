@@ -23,16 +23,11 @@ use stencil_db::sqlite::{
 	lexer::{self, Kind as TokenKind},
 	schema::Schema,
 };
+use stencil_kit::{Completion as CompletionList, ListboxReveal, ListboxRow};
 use stencil_tern_icons::Icon;
 use stencil_ui::Ui;
 
-use crate::{
-	settings::sqlite::KeywordCase,
-	view::{
-		Tern,
-		caret_list::{self, CaretList, Row},
-	},
-};
+use crate::{settings::sqlite::KeywordCase, view::Tern};
 
 /// Identifier characters typed before the list opens by itself.
 pub const THRESHOLD: usize = 3;
@@ -407,7 +402,7 @@ pub struct Completion {
 	/// Opened with ⌃Space (stays open for an empty start).
 	pub asked: bool,
 	/// The popover, its rows parallel to `hits`.
-	list:      CaretList,
+	list:      CompletionList<Tern>,
 }
 
 impl Completion {
@@ -438,17 +433,17 @@ pub fn show(
 		return;
 	};
 	let typed = word.prefix.chars().count();
-	let rows: Vec<Row> = hits
+	let rows: Vec<ListboxRow> = hits
 		.iter()
-		.take(caret_list::LIMIT)
-		.map(|hit| Row {
-			icon:   hit.kind.icon(),
-			word:   hit.label.clone(),
-			marked: typed,
+		.map(|hit| ListboxRow {
+			icon: Some(hit.kind.icon().any()),
+			label: hit.label.clone(),
+			marks: Some((0..typed).collect()),
 			detail: short_detail(hit),
+			..Default::default()
 		})
 		.collect();
-	let list = CaretList::mount(
+	let list = CompletionList::mount(
 		ui,
 		"sq-cmp",
 		"SQL completions",
@@ -501,7 +496,15 @@ pub fn select(app: &mut Tern, id: u64, i: usize, reveal: bool) {
 	let Some(c) = view.execute.completion.as_mut() else {
 		return;
 	};
-	if c.list.select(ui, i, reveal) {
+	if c.list.select(
+		ui,
+		i,
+		if reveal {
+			ListboxReveal::Nearest
+		} else {
+			ListboxReveal::None
+		},
+	) {
 		sync_doc(ui, c);
 	}
 }

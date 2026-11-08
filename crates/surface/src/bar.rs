@@ -46,15 +46,10 @@ use crate::{
 	view::{self, Cx},
 };
 
-/// The bar's items in the order they give way, by role; `None` is the
-/// view's folder deco.
-const STEPS: [Option<&str>; 5] = [
-	None,
-	Some("omp.composer.rate"),
-	Some("omp.composer.effort"),
-	Some("omp.composer.usage"),
-	Some("omp.composer.extras"),
-];
+/// The bar's items in the order they give way, by composer capability; `None`
+/// is the view's folder deco.
+const STEPS: [Option<&str>; 5] =
+	[None, Some("rate"), Some("effort"), Some("usage"), Some("extras")];
 /// The step that merges the effort chip into the model chip.
 const MERGE: usize = 2;
 /// The usage's step.
@@ -89,7 +84,9 @@ struct Merged {
 /// DOM changed.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let doc = cx.doc();
-	let bar = view::composer_bar(cx.st, doc).and_then(|n| Some((n, cx.st.nodes.get(n.id())?.el)));
+	let bar = view::composer_bar(cx.st, doc)
+		.filter(|n| Props(n.props()).bool("responsive").unwrap_or(true))
+		.and_then(|n| Some((n, cx.st.nodes.get(n.id())?.el)));
 	let Some((bar, el)) = bar else {
 		let Some(m) = std::mem::take(&mut cx.st.bar).merged else {
 			return false;
@@ -118,10 +115,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		.iter()
 		.copied()
 		.find(|&c| cx.ui.has_class(c, "sf-place"));
-	let model = drawn("omp.composer.model");
+	let model = drawn("model");
 	let steps = STEPS.map(|role| role.map_or(place, drawn));
-	let effort = child(doc, bar, "omp.composer.effort");
-	let extras = child(doc, bar, "omp.composer.extras");
+	let effort = child(doc, bar, "effort");
+	let extras = child(doc, bar, "extras");
 
 	// Everything back at its natural width.
 	for &item in steps.iter().flatten() {
@@ -215,10 +212,10 @@ fn end_caption<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, usage: Option<NodeId>) 
 	ui.set_style(caption, style);
 }
 
-/// The child of `bar` with role `role`.
-fn child<'d>(doc: &'d Document, bar: &'d Node, role: &str) -> Option<&'d Node> {
+/// The child of `bar` with composer capability `part`.
+fn child<'d>(doc: &'d Document, bar: &'d Node, part: &str) -> Option<&'d Node> {
 	doc.children(bar)
-		.find(|n| Props(n.props()).str("role") == Some(role))
+		.find(|n| view::composer_part(n) == Some(part))
 }
 
 /// Whether facts strip `extras` (drawn as `el`, measured whole) keeps room

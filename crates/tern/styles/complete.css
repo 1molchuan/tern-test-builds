@@ -94,154 +94,39 @@
 	-stencil-text-duration: 200ms;
 }
 
-.tn-cmp-list {
+/* The shared list is composed inside the shell's persistent filter card. */
+#cmp .tn-cmp-completion {
+	position: static;
+	zoom: 1;
 	flex: 1;
 	min-height: 0;
-	max-height: 320px;
-	overflow: auto;
-	padding: 4px;
-	scrollbar-width: thin;
-}
-.tn-cmp-g {
-	padding: 7px 8px 3px;
-	font-size: 11.5px;
-	color: var(--t3);
-}
-.tn-cmp-row {
-	position: relative;
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	height: 26px;
-	padding: 0 8px;
-	border-radius: 7px;
-	color: var(--t2);
-	cursor: default;
-	&[aria-selected='true'] {
-		background: rgb(from var(--accent) r g b/12%);
-		color: var(--t1);
-		&::before {
-			content: '';
-			position: absolute;
-			left: 0;
-			top: 6px;
-			bottom: 6px;
-			width: 2px;
-			border-radius: 2px;
-			background: var(--accent);
-		}
+	width: auto;
+	max-width: none;
+	border-radius: 0;
+	background: transparent;
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	box-shadow: none;
+	animation: none;
+	.cmpl-list {
+		flex: 1;
+		min-height: 0;
+		max-height: 320px;
 	}
-}
-.tn-cmp-ic {
-	flex: none;
-	display: grid;
-	place-items: center;
-	width: 16px;
-	color: var(--t3);
-	.ico {
-		width: 14px;
-		height: 14px;
-	}
-	.tn-cmp-row[aria-selected='true'] & {
-		color: var(--accent-ink);
-	}
-}
-.tn-cmp-w {
-	flex: none;
-	max-width: 360px;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: pre;
-	font: 12.5px var(--mono);
-	color: var(--t1);
-	.dim {
+	.ck-sub {
+		font: 12px var(--sans);
 		color: var(--t3);
 	}
+	mark {
+		background: rgb(from var(--accent) r g b/16%);
+		color: var(--accent-ink);
+		font-weight: inherit;
+		border-radius: 3px;
+	}
 }
-.tn-cmp-d {
-	flex: 1;
-	min-width: 0;
-	padding-left: 20px;
-	text-align: right;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font-size: 12px;
-	color: var(--t3);
-}
-#cmp mark {
-	background: rgb(from var(--accent) r g b/16%);
-	color: var(--accent-ink);
-	font-weight: inherit;
-	border-radius: 3px;
-}
-.tn-cmp-more,
 .tn-cmp-empty {
 	padding: 6px 8px 4px;
 	font-size: 12px;
 	color: var(--t4);
 }
 
-/* A completion list at an editor's caret (view/caret_list.rs: the SQLite and
-   notebook blocks): the same rows on a fixed 380px glass card, the typed
-   start of each word in accent ink, the selected row's documentation in a
-   line under the list. It follows the font size; caret_list.rs places it in
-   its own px. */
-.tn-clist {
-	position: fixed;
-	z-index: 94;
-	zoom: var(--tn-zoom, 1);
-	width: 380px;
-	max-width: calc(100vw - 16px);
-	display: flex;
-	flex-direction: column;
-	border-radius: var(--r-card);
-	overflow: hidden;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 18px 50px -12px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.72)),
-		inset 0 1px 0 var(--glass-hi);
-	animation: clistIn 0.16s var(--out);
-}
-@keyframes clistIn {
-	from {
-		opacity: 0;
-		transform: translateY(-3px) scale(0.98);
-	}
-}
-.tn-clist-list {
-	max-height: 236px;
-	overflow: auto;
-	padding: 4px;
-	scrollbar-width: thin;
-}
-.tn-clist {
-	mark {
-		background: none;
-		color: var(--accent-ink);
-		font-weight: 550;
-	}
-	.tn-cmp-d {
-		font: 11.5px var(--mono);
-		color: var(--t4);
-	}
-}
-.tn-clist-doc {
-	display: none;
-	max-height: 96px;
-	overflow: auto;
-	padding: 7px 12px 9px;
-	border-top: 1px solid var(--l1);
-	font-size: 12px;
-	line-height: 1.45;
-	color: var(--t2);
-	white-space: pre-wrap;
-	scrollbar-width: thin;
-	user-select: text;
-	&.on {
-		display: block;
-	}
-}

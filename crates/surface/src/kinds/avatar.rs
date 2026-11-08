@@ -130,10 +130,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>, size: &str) -> Nod
 			ui.set_attr(el, "title", name.to_owned());
 		},
 	}
-	let face = ui.create(Tag::Span);
-	ui.add_class(face, "av-face");
-	ui.set_attr(face, "aria-hidden", "true");
-	ui.append(el, face);
+	let face = stencil_kit::Avatar::face(ui, el, "av-face");
 	let blank = text.trim().is_empty() && icon.is_none();
 	ui.toggle_class(el, "blank", blank);
 	ui.toggle_class(el, "logo", icon.is_some() && !square);
@@ -142,7 +139,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>, size: &str) -> Nod
 		picker::fill_mark(ui, face, "", "", Some(Icon::User));
 		ui.remove_class(face, "logo");
 	} else if square {
-		ui.style(face).var("--av-h", hue(seed));
+		ui.style(face).var("--av-h", stencil_kit::avatar_hue(seed));
 		match icon {
 			Some(icon) => {
 				chips::append_icon(ui, face, icon);
@@ -257,13 +254,4 @@ fn stack<'p, A: 'static>(
 		ui.append(el, t);
 	}
 	faces
-}
-
-/// The hue (`0..360`) a seed tints a square tile with: the same FNV-1a hash
-/// as kit's avatar gradient, so a seed's square and circle agree.
-fn hue(seed: &str) -> u32 {
-	seed
-		.bytes()
-		.fold(2_166_136_261_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(16_777_619))
-		% 360
 }

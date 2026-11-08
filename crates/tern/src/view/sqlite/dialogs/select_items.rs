@@ -10,7 +10,7 @@
 //! move the highlight, ⏎/Space (or a double click) moves the item across, and
 //! ⌥↑/⌥↓ reorder the selected columns.
 
-use stencil_kit::{Select, SelectHandle, SelectOption, TextField, form};
+use stencil_kit::{Empty, EmptySize, Select, SelectHandle, SelectOption, TextField, form};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, InlineStyle, Key, NodeId, Ui, css::Property as P, ui};
 
@@ -231,7 +231,18 @@ fn render_items(ui: &mut Ui<Tern>, id: u64, p: &Items) {
 		ui.clear_children(list);
 		let names = if side == 0 { &p.available } else { &p.selected };
 		if names.is_empty() {
-			ui!(ui, list => <div class="sq-lt-empty">{if side == 0 { "All columns chosen" } else { "None yet" }}</div>);
+			Component::mount(
+				Empty::<Tern>::default()
+					.size(EmptySize::Inline)
+					.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
+					.body(if side == 0 {
+						"All columns chosen"
+					} else {
+						"None yet"
+					}),
+				ui,
+				list,
+			);
 		}
 		for (i, name) in names.iter().enumerate() {
 			let on = p.hi == Some((side, i));

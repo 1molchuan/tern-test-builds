@@ -33,8 +33,8 @@ use stencil_db::sqlite::{
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_kit::FieldHandle;
 use stencil_kit::{
-	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, Select, SelectHandle,
-	SelectOption, TextField, ToastLevel, form,
+	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, Empty, EmptySize, Select,
+	SelectHandle, SelectOption, TextField, ToastLevel, Toolbar, form,
 };
 use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
@@ -1078,7 +1078,7 @@ fn mount_body(
 				<span class="acts"><button class="btn sm ghost" on:click={move |app: &mut Tern, _| notify(app, id, None)}>"OK"</button></span>
 			</div>
 			<section ref=fields class="sq-et-pane" aria-label="Fields">
-				<div class="sq-tools" role="toolbar" aria-label="Fields">
+				<div ref=field_tools class="sq-tools" aria-label="Fields">
 					<button class="btn sm" title="Add field" on:click={move |app: &mut Tern, _| add_field(app, id)}><i:plus/>"Add"</button>
 					<button ref=remove class="btn sm ghost" title="Remove the selected field"
 						on:click={move |app: &mut Tern, _| ask_remove(app, id)}><i:minus/>"Remove"</button>
@@ -1098,7 +1098,7 @@ fn mount_body(
 			</section>
 			<section ref=cons class="sq-et-pane" aria-label="Constraints" hidden="">
 				<div class="sq-et-group">
-					<div class="sq-tools" role="toolbar" aria-label="Keys">
+					<div ref=key_tools class="sq-tools" aria-label="Keys">
 						<span class="sq-et-gt">"Keys"</span>
 						<span class="sq-sp"/>
 						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_key(app, id, true)}><i:key/>"Primary key"</button>
@@ -1108,7 +1108,7 @@ fn mount_body(
 					<div ref=keys class="sq-lt sq-et-keys" role="grid" aria-label="Keys"/>
 				</div>
 				<div class="sq-et-group">
-					<div class="sq-tools" role="toolbar" aria-label="Foreign keys">
+					<div ref=fk_tools class="sq-tools" aria-label="Foreign keys">
 						<span class="sq-et-gt">"Foreign keys"</span>
 						<span class="sq-sp"/>
 						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_fk(app, id)}><i:link/>"Foreign key"</button>
@@ -1117,7 +1117,7 @@ fn mount_body(
 					<div ref=fks class="sq-lt sq-et-fks" role="grid" aria-label="Foreign keys"/>
 				</div>
 				<div class="sq-et-group">
-					<div class="sq-tools" role="toolbar" aria-label="Checks">
+					<div ref=check_tools class="sq-tools" aria-label="Checks">
 						<span class="sq-et-gt">"Checks"</span>
 						<span class="sq-sp"/>
 						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_check(app, id)}><i:check/>"Check"</button>
@@ -1130,6 +1130,9 @@ fn mount_body(
 			<pre ref=sql class="sq-sql" aria-label="CREATE statement"/>
 		</div>
 	);
+	for root in [r.field_tools, r.key_tools, r.fk_tools, r.check_tools] {
+		Toolbar::attach(ui, root);
+	}
 	Nodes {
 		#[cfg(not(target_arch = "wasm32"))]
 		name,
@@ -1271,7 +1274,14 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 		</div>
 	);
 	if d.model.table.fields.is_empty() {
-		ui!(ui, list => <div class="sq-lt-empty">"No fields yet. Add one to start the table."</div>);
+		Component::mount(
+			Empty::<Tern>::default()
+				.size(EmptySize::Inline)
+				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
+				.body("No fields yet. Add one to start the table."),
+			ui,
+			list,
+		);
 	}
 	let strict = d.model.table.strict;
 	for (i, f) in d.model.table.fields.iter().enumerate() {
@@ -1424,7 +1434,14 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	ui!(ui, list => <div class="sq-lt-head" role="row"><span>"Columns"</span><span>"Type"</span><span>"Name"</span><span>"SQL"</span></div>);
 	let keys = model.of_kind(0);
 	if keys.is_empty() {
-		ui!(ui, list => <div class="sq-lt-empty">"No primary key or unique keys over several columns."</div>);
+		Component::mount(
+			Empty::<Tern>::default()
+				.size(EmptySize::Inline)
+				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
+				.body("No primary key or unique keys over several columns."),
+			ui,
+			list,
+		);
 	}
 	for (row, &ci) in keys.iter().enumerate() {
 		let c = &model.table.constraints[ci];
@@ -1458,7 +1475,14 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	ui!(ui, list => <div class="sq-lt-head" role="row"><span>"Columns"</span><span>"Name"</span><span>"References"</span><span>"SQL"</span></div>);
 	let fks = model.of_kind(1);
 	if fks.is_empty() {
-		ui!(ui, list => <div class="sq-lt-empty">"No foreign keys."</div>);
+		Component::mount(
+			Empty::<Tern>::default()
+				.size(EmptySize::Inline)
+				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
+				.body("No foreign keys."),
+			ui,
+			list,
+		);
 	}
 	for (row, &ci) in fks.iter().enumerate() {
 		let Constraint::ForeignKey(fk) = &model.table.constraints[ci] else {
@@ -1490,7 +1514,14 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	ui!(ui, list => <div class="sq-lt-head" role="row"><span>"Check"</span><span>"Name"</span><span>"SQL"</span></div>);
 	let checks = model.of_kind(2);
 	if checks.is_empty() {
-		ui!(ui, list => <div class="sq-lt-empty">"No table checks."</div>);
+		Component::mount(
+			Empty::<Tern>::default()
+				.size(EmptySize::Inline)
+				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
+				.body("No table checks."),
+			ui,
+			list,
+		);
 	}
 	for (row, &ci) in checks.iter().enumerate() {
 		let Constraint::Check(check) = &model.table.constraints[ci] else {

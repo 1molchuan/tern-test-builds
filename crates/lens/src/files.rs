@@ -1161,17 +1161,24 @@ fn modified(date: &str, now: DateTime) -> String {
 	};
 	let secs = t.duration_until(now).as_secs();
 	let month = MONTHS[usize::try_from(t.month() - 1).unwrap_or(0)];
-	match secs {
-		..-59 => date.to_owned(),
-		-59..60 => "now".to_owned(),
-		60..3_600 => format!("{}m", secs / 60),
-		3_600..DAY => format!("{}h", secs / 3_600),
-		_ if secs < 14 * DAY => format!("{}d", secs / DAY),
-		_ if secs < 60 * DAY => format!("{}w", secs / (7 * DAY)),
-		_ if secs < 183 * DAY => format!("{}mo", secs / (30 * DAY)),
-		_ if t.year() == now.year() => format!("{month} {}", t.day()),
-		_ => format!("{month} {}", t.year()),
+	if secs < -59 {
+		return date.to_owned();
 	}
+	if secs >= 183 * DAY {
+		return if t.year() == now.year() {
+			format!("{month} {}", t.day())
+		} else {
+			format!("{month} {}", t.year())
+		};
+	}
+	let max = if secs < 14 * DAY {
+		stencil_time::Unit::Day
+	} else if secs < 60 * DAY {
+		stencil_time::Unit::Week
+	} else {
+		stencil_time::Unit::Month
+	};
+	stencil_time::ago(secs, 0, stencil_time::Format { max, ..stencil_time::Format::COMPACT })
 }
 
 /// Long listing: name (icon, link target), size with a meter relative to the

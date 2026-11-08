@@ -16,8 +16,9 @@ mod detail;
 use std::{fmt, rc::Rc};
 
 use stencil_git::{repo::Selection, repos::Place};
+use stencil_kit::Chip;
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, ScrollBehavior, Ui, ui};
+use stencil_ui::{Component, NodeId, ScrollBehavior, Ui, ui};
 
 use super::changes::{
 	self, Panel, View,
@@ -274,13 +275,16 @@ pub fn focus(app: &mut Tern, id: u64) -> bool {
 /// `tag`, then an actions group (returned, for the caller's buttons). The
 /// Changes tab's header is one too.
 pub fn eyebrow(ui: &mut Ui<Tern>, head: NodeId, icon: Icon, label: &str, tag: &str) -> NodeId {
-	ui!(ui, head =>
+	let eyebrow = ui!(ui, head =>
 		<div class="ki-eyebrow">
 			{icon}
 			<span class="lbl">{label.to_owned()}</span>
-			if !tag.is_empty() { <span class="tag">{tag.to_owned()}</span> }
 		</div>
-	);
+	)
+	.root;
+	if !tag.is_empty() {
+		Chip::default().label(tag).class("tag").mount(ui, eyebrow);
+	}
 	ui!(ui, head => <div class="ki-hacts"/>).root
 }
 

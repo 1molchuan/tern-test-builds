@@ -40,7 +40,7 @@ use std::sync::Arc;
 
 use stencil_code::Document;
 use stencil_icons::Icon;
-use stencil_kit::{Menu, MenuHandle, MenuItem};
+use stencil_kit::{IconButton, Menu, MenuHandle, MenuItem};
 use stencil_markdown::{
 	CalloutKind,
 	edit::{
@@ -53,14 +53,13 @@ use stencil_markdown::{
 	},
 };
 use stencil_ui::{
-	Event, EventKind, Handle as _, Key, KeyPress, NodeId, PointerButton, PointerType, Ui,
-	css::Property as P, ui,
+	Component, Event, EventKind, Handle as _, Key, KeyPress, NodeId, PointerButton, PointerType, Ui,
+	css::Property as P,
+	placement::{Side, place},
+	ui,
 };
 
-use super::{
-	place::{Side, place},
-	slash, source,
-};
+use super::{slash, source};
 use crate::{
 	EditorHost,
 	markdown::{
@@ -178,27 +177,37 @@ fn mount<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) -> Els {
 		return els;
 	}
 	let id = ed.id;
-	let r = ui!(ui, ed.col =>
-		<div class="mde-handle">
-			<button ref=plus class="mde-plus" title="Add a block below" aria-label="Add block below" tabindex="-1">{Icon::Plus}</button>
-			<button ref=grip class="mde-grip" title="Drag to move · click for the block menu" aria-label="Block menu" aria-haspopup="menu" tabindex="-1">{Icon::Grip}</button>
-		</div>
-	);
-	ui.on(r.grip, EventKind::PointerDown, move |app: &mut A, ev| grip_down(app, id, ev));
-	ui.on(r.grip, EventKind::PointerMove, move |app: &mut A, ev| {
+	let r = ui!(ui, ed.col => <div class="mde-handle"/>);
+	let add = IconButton::default()
+		.icon(Icon::Plus)
+		.label("Add block below")
+		.title("Add a block below")
+		.mount(ui, r.root);
+	let grip = IconButton::default()
+		.icon(Icon::Grip)
+		.label("Block menu")
+		.title("Drag to move · click for the block menu")
+		.mount(ui, r.root);
+	ui.add_class(add, "mde-plus");
+	ui.add_class(grip, "mde-grip");
+	ui.set_attr(add, "tabindex", "-1");
+	ui.set_attr(grip, "tabindex", "-1");
+	ui.set_attr(grip, "aria-haspopup", "menu");
+	ui.on(grip, EventKind::PointerDown, move |app: &mut A, ev| grip_down(app, id, ev));
+	ui.on(grip, EventKind::PointerMove, move |app: &mut A, ev| {
 		let (x, y) = (ev.x, ev.y);
 		let _ = with(app, id, |ed, ui, _| grip_move(ed, ui, x, y));
 	});
-	ui.on(r.grip, EventKind::PointerUp, move |app: &mut A, ev| grip_up(app, id, ev));
-	ui.on(r.grip, EventKind::PointerCancel, move |app: &mut A, _| {
+	ui.on(grip, EventKind::PointerUp, move |app: &mut A, ev| grip_up(app, id, ev));
+	ui.on(grip, EventKind::PointerCancel, move |app: &mut A, _| {
 		let _ = with(app, id, |ed, ui, _| cancel(ed, ui));
 	});
-	ui.on(r.plus, EventKind::PointerDown, move |_: &mut A, ev| {
+	ui.on(add, EventKind::PointerDown, move |_: &mut A, ev| {
 		// The editor keeps focus and its selection.
 		ev.prevent();
 		ev.stop();
 	});
-	ui.on(r.plus, EventKind::Click, move |app: &mut A, ev| {
+	ui.on(add, EventKind::Click, move |app: &mut A, ev| {
 		ev.prevent();
 		ev.stop();
 		plus(app, id);
@@ -216,7 +225,7 @@ fn mount<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) -> Els {
 			}
 		});
 	});
-	let els = Els { root: r.root, grip: r.grip };
+	let els = Els { root: r.root, grip };
 	ed.chrome.handle.els = Some(els);
 	els
 }

@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashSet;
 use stencil_git::{
-	model::{Commit, CommitDetail, Oid, RangeDetail, RefKind, RefLabel, Stash, short},
+	model::{Commit, CommitDetail, Oid, RangeDetail, RefLabel, Stash, short},
 	ops::Op,
 	repo::{AiAsk, AiPanel, AiState, RepoSession},
 };
@@ -30,7 +30,7 @@ use super::{
 };
 use crate::view::{
 	Tern,
-	git::{self, Origin, avatar, dialog, dialog::Form, fmt, menus},
+	git::{self, Origin, avatar, commit_row, dialog, dialog::Form, fmt, menus, ref_label},
 };
 
 /// Shortest message box when dragged (px).
@@ -233,23 +233,7 @@ fn mount_head_actions(app: &mut Tern, id: u64, acts: NodeId, c: &CommitFrame) {
 fn mount_refs(app: &mut Tern, parent: NodeId, refs: &[RefLabel]) {
 	let row = ui!(&mut app.ui, parent => <div class="ki-refs"/>).root;
 	for label in refs {
-		let (icon, class) = match label.kind {
-			RefKind::Branch if label.head => (Icon::Check, "head"),
-			RefKind::Branch if label.local => (Icon::Branch, "branch"),
-			RefKind::Branch => (Icon::Globe, "remote"),
-			RefKind::Tag => (Icon::Tag, "tag"),
-			RefKind::Worktree => (Icon::Layers, "worktree"),
-			RefKind::Head => (Icon::Commit, "head"),
-		};
-		let text = match (&label.kind, label.local, label.remotes.as_slice()) {
-			(RefKind::Branch, true, [_, ..]) => {
-				format!("{} · {}", label.name, label.remotes.join(", "))
-			},
-			_ => label.name.clone(),
-		};
-		let chip =
-			ui!(&mut app.ui, row => <span class="ki-ref">{icon}<span>{text}</span></span>).root;
-		app.ui.add_class(chip, class);
+		ref_label::mount(app, row, label, ref_label::Style::Inspector);
 	}
 }
 
@@ -391,7 +375,7 @@ fn person(app: &mut Tern, parent: NodeId, name: &str, email: &str, time: i64, si
 	ui!(&mut app.ui, row =>
 		<div class="who">
 			<div class="nm"><b>{name.to_owned()}</b><span class="em">{email.to_owned()}</span></div>
-			<div class="when" title={fmt::date(time)}>{format!("{} · {} ago", fmt::date(time), fmt::ago(time, now))}</div>
+			<div class="when" title={fmt::date(time)}>{format!("{} · {} ago", fmt::date(time), stencil_time::ago(now, time, stencil_time::Format::COMPACT))}</div>
 		</div>
 	);
 }
@@ -655,9 +639,9 @@ pub fn mount_range(app: &mut Tern, id: u64, f: &RangeFrame) {
 	for c in &f.commits {
 		let row =
 			ui!(&mut app.ui, r.list => <button class="ki-crow" title={c.subject.clone()}/>).root;
-		avatar::mount(app, row, &c.author, &c.email, "sm");
-		ui!(&mut app.ui, row => <span class="s">{c.subject.clone()}</span>);
-		ui!(&mut app.ui, row => <span class="h">{short(&c.id).to_owned()}</span>);
+		commit_row::author(app, row, c, "sm");
+		commit_row::subject(app, row, c, "s");
+		commit_row::sha(app, row, c, "h");
 		let commit = c.id.clone();
 		app.ui.on(row, EventKind::Click, move |app: &mut Tern, _| {
 			git::with_repo(app, id, |repo, _| repo.select_commit(&commit, false, false));

@@ -20,13 +20,12 @@
 use std::rc::Rc;
 
 use stencil_icons::Icon;
-use stencil_kit::{Segmented, SegmentedHandle};
+use stencil_kit::{ContinuousSliderHandle, Empty, Segmented, SegmentedHandle, Slider, rows::Rows};
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, Tag, Ui, css::Length, ui};
 
 use super::{Effect, Group, Model, Play, Request, Speed, ms_text};
 use crate::{
 	link::{DrawerTab, Highlight},
-	rows::Rows,
 	view::{Front, Hosts},
 };
 
@@ -86,8 +85,10 @@ pub struct Panel {
 	play:      NodeId,
 	/// The group's time over its span.
 	clock:     NodeId,
-	/// The ruler (the playhead's slider).
+	/// The ruler, containing the slider and its ticks.
 	ruler:     NodeId,
+	/// The playhead's slider.
+	scrubber:  ContinuousSliderHandle,
 	/// Its ticks.
 	marks:     Vec<Mark>,
 	/// The rows' scroller.
@@ -102,8 +103,6 @@ pub struct Panel {
 	shown:     Option<(u64, u64)>,
 	/// The speed last shown.
 	speed_set: Speed,
-	/// The ruler is being dragged.
-	dragging:  bool,
 }
 
 impl Panel {
@@ -126,12 +125,7 @@ impl Panel {
 				</div>
 				<div ref=strip class="an-groups" role="listbox" aria-label="Animation groups"
 					aria-orientation="horizontal"/>
-				<div ref=empty class="dt-empty an-empty">
-					<div>
-						<div class="an-empty-title">"Listening for animations…"</div>
-						<div class="an-empty-sub">"Transitions, CSS animations and animate() calls that start while this drawer is open show here."</div>
-					</div>
-				</div>
+				<div ref=empty class="dt-empty an-empty"/>
 				<div ref=timeline class="an-timeline" hidden>
 					<div class="an-head">
 						<div class="an-who">
@@ -147,15 +141,26 @@ impl Panel {
 								}}><i:refresh/></button>
 							<span ref=clock class="an-clock"/>
 						</div>
-						<div ref=ruler class="an-ruler" role="slider" tabindex="0"
-							aria-label="Playhead" title="Drag to scrub  ← →"
-							aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"/>
+						<div ref=ruler class="an-ruler" title="Drag to scrub  ← →"/>
 					</div>
 					<div ref=rows class="an-rows" role="list" aria-label="Animations in group"/>
 					<div class="an-lane" aria-hidden="true"><i ref=playhead class="an-playhead"/></div>
 				</div>
 			</div>
 		);
+		Empty::<Front>::default()
+			.title("Listening for animations…")
+			.body(concat!(
+				"Transitions, CSS animations and animate() calls that start while this drawer ",
+				"is open show here."
+			))
+			.skin(stencil_kit::EmptySkin {
+				root: "an-empty",
+				title: "an-empty-title",
+				body: "an-empty-sub",
+				..Default::default()
+			})
+			.mount_into(ui, r.empty);
 		let speed = Component::mount(
 			Speed::ALL
 				.iter()
@@ -180,32 +185,15 @@ impl Panel {
 		ui.append(r.bar, count);
 
 		ui.on(r.strip, EventKind::KeyDown, |dt: &mut Front, ev| step_group(dt, ev));
-		ui.on(r.ruler, EventKind::PointerDown, |dt: &mut Front, ev| {
-			if ev.button != stencil_ui::PointerButton::Primary {
-				return;
-			}
-			let ruler = dt.panels.animations.ruler;
-			dt.ui.set_pointer_capture(ruler);
-			dt.panels.animations.dragging = true;
-			dt.ui.add_class(ruler, "dragging");
-			scrub_to(dt, ev.x);
-			ev.prevent();
-		});
-		ui.on(r.ruler, EventKind::PointerMove, |dt: &mut Front, ev| {
-			if dt.panels.animations.dragging {
-				scrub_to(dt, ev.x);
-			}
-		});
-		let end = |dt: &mut Front, _: &mut Event| {
-			let panel = &mut dt.panels.animations;
-			if std::mem::take(&mut panel.dragging) {
-				dt.ui.remove_class(panel.ruler, "dragging");
-			}
-		};
-		ui.on(r.ruler, EventKind::PointerUp, end);
-		ui.on(r.ruler, EventKind::PointerCancel, end);
-		ui.on(r.ruler, EventKind::KeyDown, |dt: &mut Front, ev| scrub_key(dt, ev));
-		let list = Rows::mount(ui, r.rows, ROW, list, create_row, fill_row);
+		let scrubber = Slider::<Front>::continuous("Playhead", 0.0, 0.0, 0.0)
+			.on_input(|dt, &time| {
+				let selected = dt.model().animations.selected;
+				if let Some(group) = selected {
+					send(dt, Request::Seek { group, time });
+				}
+			})
+			.mount(ui, r.ruler);
+		let list = Rows::mount(ui, r.rows, ROW, "dt-rows", "tree-row", list, create_row, fill_row);
 		Self {
 			root: r.root,
 			pause: r.pause,
@@ -218,6 +206,7 @@ impl Panel {
 			play: r.play,
 			clock: r.clock,
 			ruler: r.ruler,
+			scrubber,
 			marks: Vec::new(),
 			rows: r.rows,
 			list,
@@ -225,7 +214,6 @@ impl Panel {
 			seen: u64::MAX,
 			shown: None,
 			speed_set: Speed::Normal,
-			dragging: false,
 		}
 	}
 
@@ -311,6 +299,7 @@ impl Panel {
 				ui.scroll_to(self.rows, 0.0, 0.0, stencil_ui::ScrollBehavior::Auto);
 			}
 			self.shown = Some(shown);
+			self.scrubber.set_range(ui, 0.0, group.span);
 			self.mark_ruler(ui, group.span);
 		}
 		let playing = group.running;
@@ -326,9 +315,10 @@ impl Panel {
 		ui.set_attr(self.play, "aria-label", label);
 		let time = playhead(group);
 		ui.set_text(self.clock, &format!("{} / {}", ms_text(time), ms_text(group.span)));
-		ui.set_attr(self.ruler, "aria-valuemax", format!("{}", group.span.round()));
-		ui.set_attr(self.ruler, "aria-valuenow", format!("{}", time.round()));
-		ui.set_attr(self.ruler, "aria-valuetext", ms_text(time));
+		self.scrubber.set_value(ui, time);
+		ui.set_attr(self.scrubber.track, "aria-valuemax", format!("{}", group.span.round()));
+		ui.set_attr(self.scrubber.track, "aria-valuenow", format!("{}", time.round()));
+		ui.set_attr(self.scrubber.track, "aria-valuetext", ms_text(time));
 		ui.style(self.playhead)
 			.set(stencil_ui::css::Property::Left, Length::Percent(percent(time, group.span)));
 		ui.toggle_class(self.timeline, "running", playing);
@@ -405,40 +395,6 @@ fn step_group(dt: &mut Front, ev: &mut Event) {
 		ev.prevent();
 		ev.stop();
 	}
-}
-
-/// Scrubs the shown group to the ruler position under viewport `x`.
-fn scrub_to(dt: &mut Front, x: f32) {
-	let Some((group, span)) = dt.model().animations.shown().map(|g| (g.id, g.span)) else {
-		return;
-	};
-	let rect = dt.ui.rect(dt.panels.animations.ruler);
-	let fraction = f64::from(((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0));
-	send(dt, Request::Seek { group, time: fraction * span });
-}
-
-/// The ruler's keys: ←/→ step the playhead by 1% of the span (⇧ 10%),
-/// Home/End jump to the ends.
-fn scrub_key(dt: &mut Front, ev: &mut Event) {
-	let Some((group, span, time)) = dt
-		.model()
-		.animations
-		.shown()
-		.map(|g| (g.id, g.span, playhead(g)))
-	else {
-		return;
-	};
-	let step = span * if ev.mods.shift { 0.1 } else { 0.01 };
-	let time = match ev.key {
-		Some(Key::Left) => time - step,
-		Some(Key::Right) => time + step,
-		Some(Key::Home) => 0.0,
-		Some(Key::End) => span,
-		_ => return,
-	};
-	send(dt, Request::Seek { group, time: time.clamp(0.0, span) });
-	ev.prevent();
-	ev.stop();
 }
 
 /// The timeline's rows.

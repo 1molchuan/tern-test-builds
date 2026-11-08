@@ -33,10 +33,38 @@ pub const CONTROLS: Sheet = sheet!("controls.css", "../styles/controls.css");
 pub const DIALOG: Sheet = sheet!("dialog.css", "../styles/dialog.css");
 /// Split views.
 pub const SPLIT: Sheet = sheet!("split.css", "../styles/split.css");
+/// Caret-anchored completion lists.
+pub const COMPLETION: Sheet = sheet!("completion.css", "../styles/completion.css");
+/// Tabs, toolbars, breadcrumbs, pagers and status bars.
+pub const CHROME_CONTROLS: Sheet = sheet!("chrome-controls.css", "../styles/chrome-controls.css");
+/// Anchored popovers and their scrims.
+pub const POPOVER: Sheet = sheet!("popover.css", "../styles/popover.css");
+/// Sortable virtual tables.
+pub const TABLE: Sheet = sheet!("table.css", "../styles/table.css");
+/// Meters.
+pub const METER: Sheet = sheet!("meter.css", "../styles/meter.css");
+/// JSON value trees.
+pub const JSON_TREE: Sheet = sheet!("json-tree.css", "../styles/json-tree.css");
 
 /// The widget sheets in cascade order, after a theme's skins
 /// ([`crate::install`]).
-pub const SHEETS: &[Sheet] = &[TOAST, TREE, TOOLTIP, PREFS, BROWSER, GRID, CONTROLS, DIALOG, SPLIT];
+pub const SHEETS: &[Sheet] = &[
+	TOAST,
+	TREE,
+	TOOLTIP,
+	PREFS,
+	BROWSER,
+	GRID,
+	CONTROLS,
+	DIALOG,
+	SPLIT,
+	COMPLETION,
+	CHROME_CONTROLS,
+	POPOVER,
+	TABLE,
+	METER,
+	JSON_TREE,
+];
 
 /// Adds `sheets` to `ui` in order, after every sheet so far.
 ///

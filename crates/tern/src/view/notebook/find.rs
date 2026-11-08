@@ -27,14 +27,16 @@
 use std::{collections::HashMap, ops::Range};
 
 use rustc_hash::FxHashSet;
-use stencil_code::find::thousands;
+use stencil_code::find::{
+	FindBar, FindDirection, FindOption, FindSkin, FindTarget, ReplaceScope, thousands,
+};
 use stencil_notebook::CellKind;
 use stencil_tern_icons::Icon;
 use stencil_textbuf::{
 	Rope, Selection, Selections,
 	search::{Matcher, Query},
 };
-use stencil_ui::{Event, Key, NodeId, ScrollBehavior, ScrollBlock, Ui, ui};
+use stencil_ui::{NodeId, ScrollBehavior, ScrollBlock, Ui, ui};
 
 use super::{
 	Caret, Focus, NotebookView, contents,
@@ -178,14 +180,14 @@ fn stamp(model: &Model, outputs: bool) -> Stamp {
 
 /// The bar's nodes.
 struct Bar {
+	/// The shared controls.
+	find:    FindBar,
 	/// `.nb-find`.
 	root:    NodeId,
 	/// The query field.
 	query:   NodeId,
 	/// The count.
 	count:   NodeId,
-	/// Toggles: case, word, regex, outputs.
-	toggles: [NodeId; 4],
 	/// The replace field.
 	replace: NodeId,
 	/// The replace row's chevron.
@@ -346,7 +348,7 @@ pub fn open(app: &mut Tern, id: u64, replacing: bool) {
 	ui.toggle_class(bar.root, "rep", find.replacing);
 	ui.set_attr(bar.more, "aria-expanded", if find.replacing { "true" } else { "false" });
 	if let Some(seed) = &seed {
-		ui.set_input_value(bar.query, seed);
+		bar.find.set_query(ui, seed);
 	}
 	if replacing && was_open {
 		ui.focus(bar.replace);
@@ -375,7 +377,7 @@ pub fn script(app: &mut Tern, id: u64, text: &str, with: Option<&str>) {
 	let Some(bar) = &view.find.bar else {
 		return;
 	};
-	ui.set_input_value(bar.query, text);
+	bar.find.set_query(ui, text);
 	if let Some(with) = with {
 		ui.set_input_value(bar.replace, with);
 	}
@@ -389,56 +391,72 @@ pub fn script(app: &mut Tern, id: u64, text: &str, with: Option<&str>) {
 	app.render();
 }
 
+/// The notebook's search target.
+#[derive(Clone, Copy)]
+struct Target;
+
+impl FindTarget<Tern> for Target {
+	type Id = u64;
+
+	fn changed(self, app: &mut Tern, id: u64) {
+		changed(app, id);
+	}
+
+	fn toggle(self, app: &mut Tern, id: u64, option: FindOption) {
+		let index = match option {
+			FindOption::Case => 0,
+			FindOption::Word => 1,
+			FindOption::Regex => 2,
+			FindOption::Within => 3,
+		};
+		toggle(app, id, index);
+	}
+
+	fn step(self, app: &mut Tern, id: u64, direction: FindDirection) {
+		step(app, id, direction == FindDirection::Previous);
+	}
+
+	fn close(self, app: &mut Tern, id: u64) {
+		close(app, id);
+	}
+
+	fn replace(self, app: &mut Tern, id: u64, scope: ReplaceScope) {
+		replace(app, id, scope == ReplaceScope::All);
+	}
+
+	fn open_replace(self, app: &mut Tern, id: u64) {
+		toggle_replace(app, id);
+	}
+}
+
 /// Mounts the (closed) bar into `parent`.
 fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Bar {
-	let r = ui!(ui, parent =>
-		<div class="ed-find nb-find" role="search" aria-label="Find in notebook">
-			<div class="ed-find-row">
-				<button ref=more class="ed-fb nb-find-more" title="Toggle replace  ⌥⌘F" aria-label="Toggle replace"
-					aria-expanded="false"
-					on:click={move |app: &mut Tern, _| toggle_replace(app, id)}><i:chev-r/></button>
-				<input ref=query class="ed-find-q" placeholder="Find in notebook" aria-label="Find in notebook"
-					spellcheck="false" autocomplete="off"
-					on:input={move |app: &mut Tern, _| changed(app, id)}
-					on:keydown={move |app: &mut Tern, ev| field_key(app, id, ev, false)}/>
-				<span ref=count class="ed-find-count" aria-live="polite"/>
-				<button ref=case class="ed-tg" aria-pressed="false" title="Match case"
-					on:click={move |app: &mut Tern, _| toggle(app, id, 0)}>"Aa"</button>
-				<button ref=word class="ed-tg word" aria-pressed="false" title="Whole word"
-					on:click={move |app: &mut Tern, _| toggle(app, id, 1)}>"ab"</button>
-				<button ref=regex class="ed-tg" aria-pressed="false" title="Regular expression"
-					on:click={move |app: &mut Tern, _| toggle(app, id, 2)}>".*"</button>
-				<button ref=outs class="ed-tg" aria-pressed="false" title="Search outputs too"
-					on:click={move |app: &mut Tern, _| toggle(app, id, 3)}>"Out"</button>
-				<button class="ed-fb" title="Previous match  ⇧⌘G" aria-label="Previous match"
-					on:click={move |app: &mut Tern, _| step(app, id, true)}><i:chev-up/></button>
-				<button class="ed-fb down" title="Next match  ⌘G" aria-label="Next match"
-					on:click={move |app: &mut Tern, _| step(app, id, false)}><i:chev-up/></button>
-				<button class="ed-fb" title="Close  Esc" aria-label="Close"
-					on:click={move |app: &mut Tern, _| close(app, id)}><i:x/></button>
-			</div>
-			<div class="ed-find-row ed-rep">
-				<input ref=replace class="ed-find-q" placeholder="Replace" aria-label="Replace" spellcheck="false"
-					autocomplete="off"
-					on:keydown={move |app: &mut Tern, ev| field_key(app, id, ev, true)}/>
-				<button class="ed-rb" title="Replace  ⏎"
-					on:click={move |app: &mut Tern, _| replace(app, id, false)}>"Replace"</button>
-				<button class="ed-rb" title="Replace all  ⌥⌘⏎"
-					on:click={move |app: &mut Tern, _| replace(app, id, true)}>"All"</button>
-			</div>
-			<div ref=err class="nb-find-err" role="alert"/>
-		</div>
-	);
-	// Tab and ⇧Tab cycle through the bar's controls until Esc closes it.
-	stencil_kit::focus::contain(ui, r.root);
+	let find = FindBar::mount(ui, parent, id, Target, FindSkin::EDITOR);
+	let nodes = find.nodes();
+	ui.add_class(nodes.root, "nb-find");
+	ui.set_attr(nodes.root, "aria-label", "Find in notebook");
+	ui.set_attr(nodes.query, "placeholder", "Find in notebook");
+	ui.set_attr(nodes.query, "aria-label", "Find in notebook");
+	ui.remove_attr(nodes.within, "disabled");
+	ui.set_attr(nodes.within, "title", "Search outputs too");
+	ui.set_text(nodes.within, "Out");
+	let first = ui.children(nodes.row).first().copied();
+	let more = ui!(ui, nodes.row =>
+		<button class="ed-fb nb-find-more" title="Toggle replace  ⌥⌘F" aria-label="Toggle replace"
+			aria-expanded="false"
+			on:click={move |app: &mut Tern, _| toggle_replace(app, id)}><i:chev-r/></button>
+	)
+	.root;
+	ui.insert_before(nodes.row, more, first);
+	let err = ui!(ui, nodes.root => <div class="nb-find-err" role="alert"/>).root;
 	Bar {
-		root:    r.root,
-		query:   r.query,
-		count:   r.count,
-		toggles: [r.case, r.word, r.regex, r.outs],
-		replace: r.replace,
-		more:    r.more,
-		err:     r.err,
+		find,
+		root: nodes.root,
+		query: nodes.query,
+		count: nodes.count,
+		replace: nodes.replace,
+		more,
+		err,
 	}
 }
 
@@ -502,8 +520,13 @@ pub fn toggle(app: &mut Tern, id: u64, i: usize) {
 	*flag = !*flag;
 	let on = *flag;
 	if let Some(bar) = &view.find.bar {
-		ui.toggle_class(bar.toggles[i], "on", on);
-		ui.set_attr(bar.toggles[i], "aria-pressed", if on { "true" } else { "false" });
+		let option = match i {
+			0 => FindOption::Case,
+			1 => FindOption::Word,
+			2 => FindOption::Regex,
+			_ => FindOption::Within,
+		};
+		bar.find.set_toggle(ui, option, on);
 	}
 	changed_in(ui, view);
 	app.render();
@@ -682,45 +705,6 @@ pub fn replace(app: &mut Tern, id: u64, all: bool) {
 	app.render();
 }
 
-/// Keys in the bar's fields: ⏎/⇧⏎ step (in the replace field ⏎
-/// replaces), ⌥⌘⏎ replaces all, ⌘G/⇧⌘G step, ⌥⌘F the replace row, Esc
-/// closes.
-fn field_key(app: &mut Tern, id: u64, ev: &mut Event, in_replace: bool) {
-	let Some(key) = ev.key.clone() else {
-		return;
-	};
-	let m = ev.mods;
-	match key {
-		Key::Enter if m.alt && m.primary => {
-			ev.prevent();
-			replace(app, id, true);
-		},
-		Key::Enter if in_replace => {
-			ev.prevent();
-			replace(app, id, false);
-		},
-		Key::Enter => {
-			ev.prevent();
-			step(app, id, m.shift);
-		},
-		Key::Char('g' | 'G') if m.primary => {
-			ev.prevent();
-			step(app, id, m.shift);
-		},
-		Key::Char('f' | 'F') if m.primary && m.alt => {
-			ev.prevent();
-			ev.stop();
-			toggle_replace(app, id);
-		},
-		Key::Escape => {
-			ev.prevent();
-			ev.stop();
-			close(app, id);
-		},
-		_ => {},
-	}
-}
-
 /// Before the cells sync: the matches collected again when the cells
 /// changed, the current match's cell selected (its collapsed headings
 /// expanded) and markdown or raw cells holding matches showing their
@@ -769,9 +753,9 @@ pub fn sync(app: &mut Tern, id: u64) {
 	if !find.open {
 		return;
 	}
-	if let Some(bar) = &find.bar {
-		let label = find.label();
-		ui.set_text(bar.count, &label);
+	let label = find.label();
+	if let Some(bar) = &mut find.bar {
+		bar.find.set_count(ui, &label);
 		ui.toggle_class(bar.count, "none", find.matcher.is_some() && find.hits.is_empty());
 		ui.toggle_class(bar.query, "bad", find.error.is_some());
 		ui.toggle_class(bar.root, "erred", find.error.is_some());

@@ -30,8 +30,11 @@ use std::{
 	rc::Rc,
 };
 
+use stencil_kit::{
+	Completion, CompletionPointer, Empty, EmptySize, ListboxReveal, ListboxRow, TextField,
+};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, Key, NodeId, ScrollBlock, ui};
+use stencil_ui::{Component, Event, EventKind, Key, NodeId, ui};
 
 use crate::{browse::Source, daemon::client::Depth, view::Tern};
 
@@ -181,6 +184,8 @@ pub struct Picker {
 	list:          NodeId,
 	/// The directory line above the inline list.
 	here:          NodeId,
+	/// The mounted completion list, shared across picker snapshots.
+	completion:    Rc<RefCell<Option<Completion<Tern>>>>,
 	/// What completes.
 	kind:          Kind,
 	/// The listed entries.
@@ -220,11 +225,8 @@ pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
 	let ui = &mut app.ui;
 	let r = ui!(ui, parent =>
 		<div class="pp" class:inline={opts.inline} class:float={!opts.inline}>
-			<div class="pp-field">
+			<div ref=field class="pp-field">
 				<i:folder/>
-				<input ref=input class="mono" placeholder={opts.placeholder.to_owned()} autocomplete="off" spellcheck="false"
-					on:input={input} on:keydown={keydown}/>
-				<span class="pp-git" title="A git repository"><i:branch/>"git"</span>
 			</div>
 			<div ref=pop class="pp-pop">
 				<div ref=here class="pp-here mono"/>
@@ -232,20 +234,28 @@ pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
 			</div>
 		</div>
 	);
-	ui.set_input_value(r.input, opts.value);
+	let field = TextField::default()
+		.value(opts.value)
+		.placeholder(opts.placeholder)
+		.mono(true)
+		.mount(ui, r.field);
+	ui.on(field.input, EventKind::Input, input);
+	ui.on(field.input, EventKind::KeyDown, keydown);
+	ui!(ui, r.field => <span class="pp-git" title="A git repository"><i:branch/>"git"</span>);
 	let _ = r.pop;
 	let mut picker = Picker {
-		input:     r.input,
-		root:      r.root,
-		list:      r.list,
-		here:      r.here,
-		kind:      opts.kind,
-		entries:   Vec::new(),
-		sel:       0,
-		navigated: false,
-		source:    opts.source.clone(),
-		pending:   None,
-		on_change: Rc::clone(&opts.on_change),
+		input:      field.input,
+		root:       r.root,
+		list:       r.list,
+		here:       r.here,
+		completion: Rc::new(RefCell::new(None)),
+		kind:       opts.kind,
+		entries:    Vec::new(),
+		sel:        0,
+		navigated:  false,
+		source:     opts.source.clone(),
+		pending:    None,
+		on_change:  Rc::clone(&opts.on_change),
 	};
 	fill(app, &mut picker);
 	picker
@@ -253,7 +263,8 @@ pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
 
 /// The picker whose `<input>` is `input` (dialog or preferences).
 fn find(app: &mut Tern, input: NodeId) -> Option<&mut Picker> {
-	if let Some(at) = app.git.dialog.pickers.iter().position(|p| p.input == input) {
+	let at = app.git.dialog.pickers.iter().position(|p| p.input == input);
+	if let Some(at) = at {
 		return app.git.dialog.pickers.get_mut(at);
 	}
 	app.prefs.git.pickers.iter_mut().find(|p| p.input == input)
@@ -362,14 +373,48 @@ pub fn poll(app: &mut Tern) {
 fn render(app: &mut Tern, picker: &Picker, prefix: &str, note: impl FnOnce() -> String) {
 	let ui = &mut app.ui;
 	ui.toggle_class(picker.root, "has", !picker.entries.is_empty());
+	let old = picker.completion.borrow_mut().take();
+	if let Some(old) = old {
+		old.remove(ui);
+	}
 	ui.clear_children(picker.list);
 	let list = picker.list;
 	if picker.entries.is_empty() {
-		let note = note();
-		ui!(ui, list => <div class="pp-empty">{note}</div>);
+		Empty::default()
+			.body(note())
+			.size(EmptySize::Inline)
+			.skin(stencil_kit::EmptySkin { root: "pp-empty", ..Default::default() })
+			.mount(ui, list);
 		return;
 	}
 	let cut = prefix.chars().count();
+	let rows: Vec<_> = picker
+		.entries
+		.iter()
+		.map(|entry| ListboxRow {
+			label: entry.name.clone(),
+			marks: Some((0..cut).collect()),
+			detail: if entry.repo {
+				"repository".into()
+			} else {
+				String::new()
+			},
+			..Default::default()
+		})
+		.collect();
+	let input = picker.input;
+	let mut completion = Completion::mount_in(
+		ui,
+		list,
+		"pp-completion",
+		"Paths",
+		&rows,
+		LIMIT,
+		Rc::new(move |app: &mut Tern, i| apply(app, input, i)),
+		Rc::new(|_: &mut Tern, _| {}),
+		CompletionPointer::KeepFocus,
+	);
+	completion.attach_anchor(ui, input);
 	for (i, entry) in picker.entries.iter().enumerate() {
 		let icon = if entry.repo {
 			Icon::Branch
@@ -378,22 +423,21 @@ fn render(app: &mut Tern, picker: &Picker, prefix: &str, note: impl FnOnce() -> 
 		} else {
 			Icon::File
 		};
-		let split_at = entry
-			.name
-			.char_indices()
-			.nth(cut)
-			.map_or(entry.name.len(), |(at, _)| at);
-		let (head, tail) = entry.name.split_at(split_at);
-		ui!(ui, list =>
-			<div class="pp-item" class:on={i == 0} class:dir={entry.dir} class:repo={entry.repo}
-				on:pointerdown={move |app: &mut Tern, ev: &mut Event| pick(app, ev, i)}>
-				{icon}
-				<span class="nm"><b>{head.to_owned()}</b>{tail.to_owned()}</span>
-				if entry.repo { <span class="tag">"repository"</span> }
-				if entry.dir { <i:chev-r/> }
-			</div>
-		);
+		if let Some(row) = completion.row(i) {
+			ui.add_class(row, "pp-item");
+			ui.toggle_class(row, "dir", entry.dir);
+			ui.toggle_class(row, "repo", entry.repo);
+		}
+		if let Some(lead) = completion.lead_slot(ui, i) {
+			ui!(ui, lead => <span>{icon}</span>);
+		}
+		if entry.dir
+			&& let Some(row) = completion.row(i)
+		{
+			ui!(ui, row => <i:chev-r/>);
+		}
 	}
+	*picker.completion.borrow_mut() = Some(completion);
 }
 
 /// Re-lists the completions of the picker at `input` (after the host set
@@ -434,28 +478,6 @@ fn apply(app: &mut Tern, input: NodeId, i: usize) {
 	}
 }
 
-/// A press on entry `i`: completes it, keeping focus in the field.
-fn pick(app: &mut Tern, ev: &mut Event, i: usize) {
-	ev.prevent();
-	ev.stop();
-	let Some(input) = app
-		.ui
-		.closest(ev.current, ".pp")
-		.and_then(|root| {
-			app.git
-				.dialog
-				.pickers
-				.iter()
-				.chain(&app.prefs.git.pickers)
-				.find(|p| p.root == root)
-		})
-		.map(|p| p.input)
-	else {
-		return;
-	};
-	apply(app, input, i);
-}
-
 /// Moves the highlight down (`forward`) or up, wrapping.
 fn step(app: &mut Tern, input: NodeId, forward: bool) {
 	let Some(picker) = find(app, input) else {
@@ -465,20 +487,16 @@ fn step(app: &mut Tern, input: NodeId, forward: bool) {
 	if n == 0 {
 		return;
 	}
-	let sel = if forward {
-		(picker.sel + 1) % n
-	} else {
-		(picker.sel + n - 1) % n
-	};
+	let sel = picker
+		.completion
+		.borrow()
+		.as_ref()
+		.map_or(picker.sel, |completion| completion.step_to(if forward { 1 } else { -1 }));
 	picker.sel = sel;
 	picker.navigated = true;
-	let list = picker.list;
-	let items = app.ui.children(list).to_vec();
-	for (i, &item) in items.iter().enumerate() {
-		app.ui.toggle_class(item, "on", i == sel);
-	}
-	if let Some(&item) = items.get(sel) {
-		app.ui.scroll_into_view(item, ScrollBlock::Nearest);
+	let completion = Rc::clone(&picker.completion);
+	if let Some(completion) = completion.borrow_mut().as_mut() {
+		completion.select(&mut app.ui, sel, ListboxReveal::Nearest);
 	}
 }
 

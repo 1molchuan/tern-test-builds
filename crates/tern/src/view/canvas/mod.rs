@@ -45,11 +45,9 @@ use stencil_canvas::{
 	export,
 	geom::Rect,
 	model::{Change, Ids, Op, Snapshot},
-	view::{
-		CanvasEvent, CanvasHost, CanvasView, Export, ImageFormat, MenuCommand, MenuEntry, Options,
-	},
+	view::{CanvasEvent, CanvasHost, CanvasView, Export, ImageFormat, MenuCommand, Options},
 };
-use stencil_kit::{MenuItem, Theme, ToastLevel};
+use stencil_kit::{MenuData, MenuItem, Theme, ToastLevel};
 use stencil_system::{DialogResult, FileFilter, OpenDialog};
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, Ui, ui};
@@ -849,28 +847,23 @@ pub fn paste(app: &mut Tern, clipboard: &dyn Clipboard) -> bool {
 
 /// The object menu `entries` of block `key` as the house popover's rows.
 /// The web client saves no files, so it leaves Export As out.
-fn object_menu(key: u64, entries: Vec<MenuEntry>) -> Vec<MenuItem<Tern>> {
-	let exports = |e: &MenuEntry| matches!(e.command, Some(MenuCommand::ExportAs(_)));
-	let mut items = Vec::new();
-	for entry in entries {
-		if cfg!(target_arch = "wasm32") && (exports(&entry) || entry.submenu.iter().any(exports)) {
-			continue;
+fn object_menu(key: u64, mut entries: Vec<MenuData<MenuCommand>>) -> Vec<MenuItem<Tern>> {
+	fn prepare(entries: &mut Vec<MenuData<MenuCommand>>) {
+		let exports = |e: &MenuData<MenuCommand>| matches!(e.command, Some(MenuCommand::ExportAs(_)));
+		entries.retain(|entry| {
+			!cfg!(target_arch = "wasm32") || !(exports(entry) || entry.submenu.iter().any(exports))
+		});
+		for entry in entries {
+			if let Some(command) = entry.command {
+				entry.keys = Some(shortcut(command));
+			}
+			prepare(&mut entry.submenu);
 		}
-		if entry.separator {
-			items.push(MenuItem::separator());
-		}
-		let row = if !entry.submenu.is_empty() {
-			MenuItem::submenu(entry.label, object_menu(key, entry.submenu))
-		} else if let Some(command) = entry.command {
-			MenuItem::new(entry.label)
-				.sub(shortcut(command))
-				.on_click(move |app: &mut Tern| menu_command(app, key, command))
-		} else {
-			continue;
-		};
-		items.push(row.disabled(!entry.enabled));
 	}
-	items
+	prepare(&mut entries);
+	stencil_kit::menu_items(entries, move |app: &mut Tern, command| {
+		menu_command(app, key, command);
+	})
 }
 
 /// The keys the object menu shows for `command`: the first the keymap runs

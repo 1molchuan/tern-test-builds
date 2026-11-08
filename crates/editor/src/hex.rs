@@ -46,7 +46,7 @@ use rustc_hash::FxHashMap;
 use stencil_code::{
 	MenuContext, Metrics,
 	bar::{self, BarFrame},
-	find::{FindBar, FindTarget, Hits, Mode, parse_offset},
+	find::{FindBar, FindDirection, FindOption, FindSkin, FindTarget, Hits, Mode, parse_offset},
 	keys::Chord,
 	limits,
 	paint::{self, Frame, Row, ink},
@@ -738,7 +738,7 @@ impl HexView {
 		ui.set_painted(r.text, paint::TextPainted(Rc::clone(&frame)));
 		let bar = Rc::new(RefCell::new(BarFrame::default()));
 		ui.set_painted(r.bar, bar::BarPainted(Rc::clone(&bar)));
-		let find = FindBar::mount(ui, r.find, id, HexFind);
+		let find = FindBar::mount(ui, r.find, id, HexFind, FindSkin::EDITOR);
 		Self {
 			id,
 			root: r.root,
@@ -1395,22 +1395,24 @@ impl HexView {
 struct HexFind;
 
 impl<A: EditorHost> FindTarget<A> for HexFind {
+	type Id = u64;
+
 	fn changed(self, app: &mut A, id: u64) {
 		if let Some(HexMut { ui, view, .. }) = app.hex(id) {
 			view.find_changed(ui);
 		}
 	}
 
-	fn toggle(self, app: &mut A, id: u64, i: usize) {
+	fn toggle(self, app: &mut A, id: u64, option: FindOption) {
 		if let Some(HexMut { ui, view, .. }) = app.hex(id) {
-			view.find_mut().flip(ui, i);
+			view.find_mut().flip(ui, option);
 			view.find_changed(ui);
 		}
 	}
 
-	fn step(self, app: &mut A, id: u64, back: bool) {
+	fn step(self, app: &mut A, id: u64, direction: FindDirection) {
 		if let Some(HexMut { ui, view, .. }) = app.hex(id) {
-			view.find_step(ui, back);
+			view.find_step(ui, direction == FindDirection::Previous);
 		}
 	}
 

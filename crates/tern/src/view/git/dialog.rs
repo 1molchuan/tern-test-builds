@@ -27,8 +27,11 @@ use stencil_git::{
 	repo::{RepoSession, RowAction},
 	repos::Place,
 };
+use stencil_kit::{
+	Dialog as KitDialog, DialogHandle, DialogSize, SubmitPolicy, TextArea, TextField,
+};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, Key, NodeId, ui};
+use stencil_ui::{Component, Event, EventKind, Key, NodeId, ui};
 
 use super::{
 	Origin,
@@ -162,8 +165,8 @@ pub struct Dialog {
 	card:               NodeId,
 	/// Text fields by role.
 	fields:             Vec<(F, NodeId)>,
-	/// The error line.
-	error:              NodeId,
+	/// The mounted kit dialog.
+	handle:             Option<DialogHandle>,
 	/// The resolved-URL line (Add Remote).
 	preview:            Option<NodeId>,
 	/// The subject length counter (Edit Message).
@@ -218,10 +221,9 @@ pub fn close(app: &mut Tern) {
 	d.preview = None;
 	d.counter = None;
 	let prior = d.prior.take();
-	if let Some(root) = d.root.take()
-		&& app.ui.contains(root)
-	{
-		app.ui.remove(root);
+	d.root = None;
+	if let Some(handle) = d.handle.take() {
+		handle.close(&mut app.ui);
 		crate::view::stage::return_focus(app, prior);
 	}
 }
@@ -549,11 +551,10 @@ fn build(app: &mut Tern) {
 	let Some(form) = app.git.dialog.form.clone() else {
 		return;
 	};
-	if let Some(root) = app.git.dialog.root.take()
-		&& app.ui.contains(root)
-	{
-		app.ui.remove(root);
+	if let Some(handle) = app.git.dialog.handle.take() {
+		handle.close(&mut app.ui);
 	}
+	app.git.dialog.root = None;
 	app.git.dialog.fields.clear();
 	app.git.dialog.pickers.clear();
 	app.git.dialog.preview = None;
@@ -561,58 +562,48 @@ fn build(app: &mut Tern) {
 	let s = spec(app, &form);
 	let ui = &mut app.ui;
 	let body = ui.body();
-	let r = ui!(ui, body =>
-		<div id="dlg" on:pointerdown={backdrop} on:keydown={keydown}>
-			<div ref=card class="dlg-card" class:wide={s.wide} class:danger={s.danger} tabindex="-1" role="dialog">
-				<div class="dlg-head">
-					<span class="dlg-ic">{s.icon}</span>
-					<div class="dlg-ttl">
-						<div class="t">{s.title.clone()}</div>
-						if !s.sub.is_empty() { <div class="s">{s.sub.clone()}</div> }
-					</div>
-					<button class="icon-btn dlg-x" aria-label="Cancel" title="Cancel  esc"
-						on:click={|app: &mut Tern, _| { close(app); app.render(); }}><i:x/></button>
-				</div>
-				<div ref=fields class="dlg-body"/>
-				<div ref=error class="dlg-err"><i:warn/><span ref=error_text/></div>
-				<div class="dlg-foot">
-					<span ref=keys class="dlg-keys"/>
-					<button class="btn sm quiet" on:click={|app: &mut Tern, _| { close(app); app.render(); }}>"Cancel"</button>
-					<button ref=primary class="btn sm dlg-go" class:accent={!s.danger} class:bad={s.danger}
-						on:click={|app: &mut Tern, _| submit(app)}>{s.action.clone()}</button>
-				</div>
-			</div>
-		</div>
-	);
-	let _ = r.error_text;
-	app.git.dialog.root = Some(r.root);
-	app.git.dialog.card = r.card;
-	app.git.dialog.error = r.error;
-	app.git.dialog.primary = r.primary;
-	let fields = r.fields;
+	let handle = KitDialog::new(s.title.clone())
+		.subtitle(s.sub.clone())
+		.icon(s.icon)
+		.size(if s.wide {
+			DialogSize::Md
+		} else {
+			DialogSize::Sm
+		})
+		.danger(s.danger)
+		.dismiss_on_backdrop()
+		.primary(s.action.clone(), submit)
+		.on_close(|app: &mut Tern| {
+			close(app);
+			app.render();
+		})
+		.open(ui, body);
+	ui.set_attr(handle.layer, "id", "dlg");
+	ui.add_class(handle.card, "dlg-card");
+	ui.toggle_class(handle.card, "wide", s.wide);
+	ui.add_class(handle.body, "dlg-body");
+	ui.add_class(handle.foot, "dlg-foot");
+	if let Some(primary) = handle.primary {
+		ui.add_class(primary, "dlg-go");
+	}
+	ui.on(handle.card, EventKind::KeyDown, keydown);
+	app.git.dialog.root = Some(handle.layer);
+	app.git.dialog.card = handle.card;
+	app.git.dialog.handle = Some(handle);
+	app.git.dialog.primary = handle.primary.unwrap_or_default();
+	let fields = handle.body;
 	if let Some(text) = &s.body {
 		ui!(ui, fields => <p class="dlg-text">{text.clone()}</p>);
 	}
-	let multiline = fill(app, fields, &form);
+	fill(app, fields, &form);
 	if let Some((icon, text)) = s.note {
 		let ui = &mut app.ui;
 		ui!(ui, fields => <div class="dlg-note">{icon}<span>{text}</span></div>);
 	}
-	let ui = &mut app.ui;
-	let keys = r.keys;
-	if multiline {
-		ui!(ui, keys => <span class="kbds"><span class="kbd">"⌘"</span><span class="kbd">"↵"</span></span>);
-	} else {
-		ui!(ui, keys => <span class="kbd">"↵"</span>);
-	}
-	ui!(ui, keys => <span>{s.action.to_lowercase()}</span>);
-	ui!(ui, keys => <span class="kbd">"esc"</span>);
-	ui!(ui, keys => <span>"cancel"</span>);
-	stencil_kit::focus::contain(&mut app.ui, r.card);
 	let first = app.git.dialog.fields.first().map(|(_, n)| *n);
 	match first {
 		Some(node) => stencil_kit::focus::focus(&mut app.ui, node),
-		None => app.ui.focus(r.card),
+		None => app.ui.focus(handle.card),
 	}
 	revalidate(app);
 }
@@ -791,13 +782,18 @@ fn input(
 	let r = ui!(ui, parent =>
 		<div class="dlg-field">
 			<div class="dlg-lbl">{label.to_owned()}if optional { <em>"optional"</em> }</div>
-			<input ref=input class="dlg-in" class:mono={mono} aria-label={label.to_owned()} placeholder={placeholder.to_owned()} autocomplete="off" spellcheck="false"
-				on:input={move |app: &mut Tern, _| changed(app, f)}/>
 		</div>
 	);
-	ui.set_input_value(r.input, value);
-	app.git.dialog.fields.push((f, r.input));
-	r.input
+	let field = TextField::default()
+		.value(value)
+		.placeholder(placeholder)
+		.label(label)
+		.mono(mono)
+		.on_input(move |app: &mut Tern, _| changed(app, f))
+		.mount(ui, r.root);
+	ui.add_class(field.root, "dlg-in");
+	app.git.dialog.fields.push((f, field.input));
+	field.input
 }
 
 /// A labeled multi-line field.
@@ -811,15 +807,20 @@ fn textarea(
 ) -> NodeId {
 	let ui = &mut app.ui;
 	let r = ui!(ui, parent =>
-		<div class="dlg-field">
-			<div class="dlg-lbl">{label.to_owned()}</div>
-			<textarea ref=input class="dlg-in dlg-area" aria-label={label.to_owned()} placeholder={placeholder.to_owned()} spellcheck="false"
-				on:input={move |app: &mut Tern, _| changed(app, f)}/>
-		</div>
+		<div class="dlg-field"><div class="dlg-lbl">{label.to_owned()}</div></div>
 	);
-	ui.set_input_value(r.input, value);
-	app.git.dialog.fields.push((f, r.input));
-	r.input
+	let area = TextArea::default()
+		.value(value)
+		.placeholder(placeholder)
+		.label(label)
+		.spellcheck(false)
+		.submit_policy(SubmitPolicy::Never)
+		.on_input(move |app: &mut Tern, _| changed(app, f))
+		.mount(ui, r.root);
+	ui.add_class(area.root, "dlg-in");
+	ui.add_class(area.input, "dlg-area");
+	app.git.dialog.fields.push((f, area.input));
+	area.input
 }
 
 /// The host the form makes repositories on: its repository's (or pane's).
@@ -1278,11 +1279,10 @@ fn revalidate(app: &mut Tern) {
 		}
 	}
 	let d = &app.git.dialog;
-	let (error, primary) = (d.error, d.primary);
+	let (handle, primary) = (d.handle, d.primary);
 	let ui = &mut app.ui;
-	ui.toggle_class(error, "on", shown.is_some());
-	if let Some(text) = ui.children(error).last().copied() {
-		ui.set_text(text, shown.as_deref().unwrap_or_default());
+	if let Some(handle) = handle {
+		handle.set_error(ui, shown.as_deref());
 	}
 	ui.toggle_class(primary, "dim", result.is_err());
 }
@@ -1327,26 +1327,12 @@ fn shake(app: &mut Tern) {
 	});
 }
 
-/// A press on the backdrop (outside the card) cancels.
-fn backdrop(app: &mut Tern, ev: &mut Event) {
-	if Some(ev.target) == app.git.dialog.root {
-		close(app);
-		app.render();
-		ev.prevent();
-	}
-}
-
 /// Enter submits (⌘Enter in a multi-line field), Esc cancels.
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	let cmd = ev.mods.primary || ev.mods.secondary;
 	match ev.key {
-		Some(Key::Escape) => {
-			close(app);
-			app.render();
-		},
-		Some(Key::Enter) => {
-			let area = app.ui.closest(ev.target, "textarea").is_some();
-			if area && !cmd {
+		Some(Key::Enter) if !cmd => {
+			if app.ui.closest(ev.target, "textarea").is_some() {
 				return;
 			}
 			submit(app);

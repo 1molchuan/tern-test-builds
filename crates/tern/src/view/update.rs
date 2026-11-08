@@ -405,7 +405,14 @@ fn describe(app: &Tern) -> (&'static str, Icon, String) {
 		Some(Status::Idle { checked }) => (
 			"ok",
 			Icon::Check,
-			format!("Up to date · checked {}", ago(crate::account::now(), *checked)),
+			format!(
+				"Up to date · checked {}",
+				stencil_time::ago(
+					i64::try_from(crate::account::now().saturating_sub(*checked)).unwrap_or(i64::MAX),
+					0,
+					stencil_time::Format::PROSE,
+				)
+			),
 		),
 		Some(Status::Checking) => ("", Icon::Fetch, String::from("Checking for updates…")),
 		Some(Status::Waiting) => {
@@ -430,18 +437,6 @@ fn describe(app: &Tern) -> (&'static str, Icon, String) {
 		},
 		Some(Status::Failed(message)) => ("warn", Icon::Warn, message.clone()),
 		Some(Status::Unsupported(message)) => ("", Icon::Info, message.clone()),
-	}
-}
-
-/// How long ago Unix second `then` was at `now`: `just now`, `5 min ago`,
-/// `3 h ago`, `2 days ago`.
-pub(super) fn ago(now: u64, then: u64) -> String {
-	match now.saturating_sub(then) {
-		0..60 => String::from("just now"),
-		s @ 60..3_600 => format!("{} min ago", s / 60),
-		s @ 3_600..86_400 => format!("{} h ago", s / 3_600),
-		s if s < 2 * 86_400 => String::from("yesterday"),
-		s => format!("{} days ago", s / 86_400),
 	}
 }
 

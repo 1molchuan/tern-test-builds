@@ -20,15 +20,20 @@
 
 use std::{collections::BTreeMap, rc::Rc};
 
+use stencil_diff::patch::Diffstat;
 use stencil_git::{
 	model::{Change, DiffRequest, FileChange, Oid, Scope, WorkingFile},
 	ops::Op,
 	repo::{OpenMode, RepoSession},
 	repos::Place,
 };
+use stencil_kit::{
+	Segmented, Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
+};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, Items, Key, NodeId, PointerButton, ScrollBlock, Tag, css::Property as P, ui,
+	Component, Event, EventKind, Items, Key, NodeId, PointerButton, ScrollBlock, Tag,
+	css::Property as P, ui,
 };
 
 use super::Panel;
@@ -38,6 +43,7 @@ use crate::view::{
 		self, Origin, fmt,
 		fold::{Keys, Probe},
 		menus::{self, FileScope},
+		patch_view::{self, Zeros},
 	},
 };
 
@@ -435,6 +441,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 			on:focus={move |app: &mut Tern, ev| list_focused(app, sheet, ev.current)}/>
 	)
 	.root;
+	app.ui.set_state(host, TreeNav::default());
 	app.ui.set_uniform_items_css(host, items.len(), ROW);
 	app.ui.set_items(host, Items {
 		mount:   Box::new(move |app: &mut Tern, at| mount_slot(app, sheet, host, at)),
@@ -455,6 +462,11 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 			marks: None,
 			cursor,
 		});
+		if let Some(at) = cursor {
+			app.ui.pin_item(host, Some(at));
+			app.ui
+				.set_attr(host, "aria-activedescendant", format!("tree-{host:?}-{at}"));
+		}
 	}
 }
 
@@ -523,6 +535,10 @@ fn press_row(app: &mut Tern, sheet: Sheet, kind: &ListKind, at: usize) {
 			.find(|l| l.kind == *kind && l.cursor.is_none())
 	}) {
 		list.cursor = Some(at);
+		let host = list.host;
+		app.ui.pin_item(host, Some(at));
+		app.ui
+			.set_attr(host, "aria-activedescendant", format!("tree-{host:?}-{at}"));
 	}
 }
 
@@ -533,6 +549,9 @@ fn move_cursor(app: &mut Tern, sheet: Sheet, i: usize, at: usize) {
 	};
 	list.cursor = Some(at);
 	let host = list.host;
+	app.ui.pin_item(host, Some(at));
+	app.ui
+		.set_attr(host, "aria-activedescendant", format!("tree-{host:?}-{at}"));
 	app.ui.reveal_item(host, at, ScrollBlock::Nearest);
 	refill(app, sheet);
 }
@@ -555,6 +574,8 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 	let at = list.cursor.unwrap_or(0).min(len - 1);
 	let kind = list.kind.clone();
 	let item = list.items[at].clone();
+	let items = list.items.clone();
+	let entries = list.entries.clone();
 	let path = match &item {
 		Item::File { entry, .. } => Some(list.entries[*entry].path.clone()),
 		Item::Folder { .. } => None,
@@ -577,21 +598,73 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 		}
 	};
 	let scroll = sheet.lists(app).map_or(ev.current, |l| l.scroll);
-	let height = app.ui.rect(scroll).h;
-	let page = ((height / app.ui.zoom_of(ev.current).window(ROW)) as usize)
-		.saturating_sub(1)
-		.max(1);
-	let moved = match ev.key {
-		Some(Key::Down | Key::Char('j')) => Some((at + 1).min(len - 1)),
-		Some(Key::Up | Key::Char('k')) => Some(at.saturating_sub(1)),
-		Some(Key::Home) => Some(0),
-		Some(Key::End) => Some(len - 1),
-		Some(Key::PageDown) => Some((at + page).min(len - 1)),
-		Some(Key::PageUp) => Some(at.saturating_sub(page)),
+	let stride = app.ui.zoom_of(ev.current).window(ROW);
+	let rows: Vec<_> = items
+		.iter()
+		.map(|item| match item {
+			Item::Folder { depth, closed, label, .. } => {
+				TreeNavRow { depth: usize::from(*depth), has_children: true, open: !closed, label }
+			},
+			Item::File { entry, depth } => TreeNavRow {
+				depth:        usize::from(*depth),
+				has_children: false,
+				open:         false,
+				label:        entries[*entry]
+					.path
+					.rsplit('/')
+					.next()
+					.unwrap_or(&entries[*entry].path),
+			},
+		})
+		.collect();
+	let keys: Vec<_> = items
+		.iter()
+		.map(|item| match item {
+			Item::Folder { key, .. } => format!("folder:{key}"),
+			Item::File { entry, .. } => format!("file:{}", entries[*entry].path),
+		})
+		.collect();
+	let driver = TreeDriver {
+		root: ev.current,
+		scroller: scroll,
+		stride,
+		nodes: TreeNodes::Virtual(ev.current),
+		keys: &keys,
+		rows: &rows,
+		mode: TreeSelectMode::Replace,
+	};
+	let page = driver.page(&app.ui);
+	let key = match ev.key {
+		Some(Key::Char('j')) => Some(Key::Down),
+		Some(Key::Char('k')) => Some(Key::Up),
+		Some(
+			key @ (Key::Up
+			| Key::Down
+			| Key::Home
+			| Key::End
+			| Key::PageUp
+			| Key::PageDown
+			| Key::Left
+			| Key::Right),
+		) => Some(key),
+		Some(key @ Key::Char(ch)) if ch != 's' && ch != 'u' => Some(key),
 		_ => None,
 	};
-	if let Some(to) = moved {
-		move_cursor(app, sheet, i, to);
+	let action = key
+		.and_then(|key| {
+			app.ui
+				.state_mut::<TreeNav>(ev.current)
+				.map(|nav| nav.key(key, &rows, Some(at), page, ev.time))
+		})
+		.unwrap_or(TreeNavAction::Ignored);
+	let mut selection = Selection::new();
+	selection.set_cursor(keys[at].clone());
+	let action = driver.apply(&mut app.ui, &mut selection, action);
+	if let TreeNavAction::Move(to) = action {
+		if let Some(list) = sheet.lists_mut(app).and_then(|l| l.all.get_mut(i)) {
+			list.cursor = Some(to);
+		}
+		refill(app, sheet);
 		// A file glimpsed from the Changes tab follows its cursor.
 		let glimpsing = sheet == Sheet::Changes
 			&& app
@@ -602,14 +675,14 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 		if glimpsing {
 			open_item(app, sheet, i, to);
 		}
-	} else {
+	} else if let TreeNavAction::Fold(_) = action {
+		if let Item::Folder { key, .. } = &item {
+			toggle_folder(app, sheet, key);
+		}
+	} else if action != TreeNavAction::Handled {
 		match (&ev.key, &item) {
 			(Some(Key::Enter), Item::Folder { key, .. })
 			| (Some(Key::Space), Item::Folder { key, .. }) => toggle_folder(app, sheet, key),
-			(Some(Key::Left), Item::Folder { key, closed: false, .. })
-			| (Some(Key::Right), Item::Folder { key, closed: true, .. }) => {
-				toggle_folder(app, sheet, key);
-			},
 			(Some(Key::Space), Item::File { .. }) if kind == ListKind::Unstaged => {
 				if let (Some(root), Some(p)) = (sheet.root(app), path) {
 					app.session
@@ -753,6 +826,8 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 fn mount_slot(app: &mut Tern, sheet: Sheet, host: NodeId, at: usize) -> NodeId {
 	let slot = app.ui.create(Tag::Div);
 	app.ui.add_class(slot, "ki-slot");
+	app.ui.set_attr(slot, "id", format!("tree-{host:?}-{at}"));
+	app.ui.set_attr(slot, "role", "option");
 	let Some(list) = sheet
 		.lists(app)
 		.and_then(|l| l.all.iter().find(|l| l.host == host))
@@ -859,12 +934,12 @@ fn mount_row(
 				if e.binary {
 					ui!(&mut app.ui, r.stat => <span class="bin">"bin"</span>);
 				} else {
-					if e.adds > 0 {
-						ui!(&mut app.ui, r.stat => <span class="a">{format!("+{}", e.adds)}</span>);
-					}
-					if e.dels > 0 {
-						ui!(&mut app.ui, r.stat => <span class="d">{format!("−{}", e.dels)}</span>);
-					}
+					patch_view::diffstat(
+						&mut app.ui,
+						r.stat,
+						Diffstat { added: e.adds as usize, removed: e.dels as usize },
+						Zeros::Omit,
+					);
 				}
 			}
 			if let Some(cb) = r.cb {
@@ -1059,18 +1134,20 @@ fn row_actions(
 /// The Path / Tree segmented toggle (`compact`: icons only).
 pub fn mount_mode(app: &mut Tern, parent: NodeId, compact: bool) {
 	let tree = app.session.settings.git.path_tree;
-	let seg = ui!(&mut app.ui, parent =>
-		<div class="ki-seg" class:compact={compact} role="radiogroup" aria-label="File list layout">
-			<button class:on={!tree} role="radio" aria-checked={if tree { "false" } else { "true" }} title="Paths" aria-label="Paths" on:click={|app: &mut Tern, _| set_tree(app, false)}>
-				<i:list/>if !compact { "Path" }
-			</button>
-			<button class:on={tree} role="radio" aria-checked={if tree { "true" } else { "false" }} title="Folder tree" aria-label="Folder tree" on:click={|app: &mut Tern, _| set_tree(app, true)}>
-				<i:tree/>if !compact { "Tree" }
-			</button>
-		</div>
-	)
-	.root;
-	stencil_kit::focus::roving(&mut app.ui, seg, stencil_kit::focus::Axis::Row);
+	let seg = Segmented::default()
+		.icon_option("path", Icon::List, "Paths")
+		.icon_option("tree", Icon::Tree, "Folder tree")
+		.value(if tree { "tree" } else { "path" })
+		.on_change(|app: &mut Tern, value| set_tree(app, value == "tree"))
+		.mount(&mut app.ui, parent);
+	app.ui.add_class(seg.root, "ki-seg");
+	app.ui.toggle_class(seg.root, "compact", compact);
+	app.ui.set_attr(seg.root, "aria-label", "File list layout");
+	if !compact {
+		let buttons = app.ui.children(seg.root).to_vec();
+		app.ui.append_text(buttons[1], "Path");
+		app.ui.append_text(buttons[2], "Tree");
+	}
 }
 
 /// Mounts the colored `3 modified · 1 added` counts (and line totals when
@@ -1089,12 +1166,14 @@ pub fn mount_counts(app: &mut Tern, parent: NodeId, entries: &[Entry]) {
 		ui.add_class(r.root, change.as_str());
 	}
 	let changed = entries.iter().filter(|e| e.change.is_some());
-	let (adds, dels) =
-		changed.fold((0u64, 0u64), |(a, d), e| (a + u64::from(e.adds), d + u64::from(e.dels)));
-	if entries.iter().any(|e| e.stats) && (adds > 0 || dels > 0) {
-		ui!(ui, parent =>
-			<span class="ki-lines"><span class="a">{format!("+{adds}")}</span><span class="d">{format!("−{dels}")}</span></span>
-		);
+	let stat = changed.fold(Diffstat::default(), |mut stat, e| {
+		stat.added += e.adds as usize;
+		stat.removed += e.dels as usize;
+		stat
+	});
+	if entries.iter().any(|e| e.stats) && (stat.added > 0 || stat.removed > 0) {
+		let lines = ui!(ui, parent => <span class="ki-lines"/>).root;
+		patch_view::diffstat(ui, lines, stat, Zeros::Show);
 	}
 }
 

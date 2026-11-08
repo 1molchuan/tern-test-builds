@@ -155,37 +155,6 @@ pub fn focus_row(ui: &mut Ui<Tern>, list: NodeId, row: &str, node: NodeId) {
 	stencil_kit::focus::focus(ui, node);
 }
 
-/// ↑↓ Home End `PgUp` `PgDn` on a row of `list` (rows with class `row`): moves
-/// focus to another row. Whether the key was used.
-pub fn list_key(ui: &mut Ui<Tern>, list: NodeId, row: &str, ev: &mut Event) -> bool {
-	let m = ev.mods;
-	if m.primary || m.secondary || m.alt {
-		return false;
-	}
-	let all = rows(ui, list, row);
-	let Some(last) = all.len().checked_sub(1) else {
-		return false;
-	};
-	let at = ui
-		.focused()
-		.and_then(|f| ui.closest(f, &format!(".{row}")))
-		.and_then(|r| all.iter().position(|&n| n == r));
-	const PAGE: usize = 10;
-	let to = match (ev.key.as_ref(), at) {
-		(Some(Key::Down), None) | (Some(Key::Home), _) => 0,
-		(Some(Key::Up), None) | (Some(Key::End), _) => last,
-		(Some(Key::Down), Some(i)) => (i + 1).min(last),
-		(Some(Key::Up), Some(i)) => i.saturating_sub(1),
-		(Some(Key::PageDown), Some(i)) => (i + PAGE).min(last),
-		(Some(Key::PageUp), Some(i)) => i.saturating_sub(PAGE),
-		_ => return false,
-	};
-	ev.prevent();
-	ev.stop();
-	focus_row(ui, list, row, all[to]);
-	true
-}
-
 /// Brings block `id`'s sheet up to date: the shown pane mounted and
 /// synced, the others hidden.
 pub fn sync(app: &mut Tern, id: u64) {

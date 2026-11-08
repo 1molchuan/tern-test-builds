@@ -21,8 +21,9 @@
 //! item, checked?}` (`item`: the menu's id; a check flips, a radio turns on
 //! and its group's others off), closes the menu and sends its `toggle`.
 //! A changed `open` prop (or any row's `checked`) wins over what the
-//! pointer did. Keys stay with the program, which drives `open` and
-//! `active` (the open menu's highlighted row).
+//! pointer did. The program drives `open` and `active` (the open menu's
+//! highlighted row); focused titles also support horizontal roving and
+//! Down or Enter to open.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -101,7 +102,9 @@ struct Local {
 #[derive(Default)]
 struct Bar {
 	/// Shared with the handlers.
-	local: Rc<RefCell<Local>>,
+	local:    Rc<RefCell<Local>>,
+	/// Whether the shared keyboard controller is installed.
+	attached: bool,
 }
 
 /// Every row's `checked` prop, depth first.
@@ -240,7 +243,27 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let id = node.id();
 	let p = Props(node.props());
 	let mut bar = parse_menus(p);
-	let local = Rc::clone(&m.state::<Bar>().local);
+	let state = m.state::<Bar>();
+	let local = Rc::clone(&state.local);
+	if !state.attached {
+		state.attached = true;
+		let (rc, local, node) = (Rc::clone(cx.rc), Rc::clone(&local), id.to_owned());
+		stencil_kit::MenuBar::attach(cx.ui, root, move |app: &mut A, title| {
+			let id = local
+				.borrow()
+				.parts
+				.iter()
+				.find(|part| part.title == title)
+				.map(|part| part.id.clone());
+			if let Some(id) = id
+				&& local.borrow().shown.as_deref() != Some(id.as_str())
+				&& let Ok(mut st) = rc.try_borrow_mut()
+				&& st.listens
+			{
+				open_menu(&mut st, app.ui(), &rc, &local, &node, &id);
+			}
+		});
+	}
 	settle(&mut local.borrow_mut(), p, &mut bar, root);
 
 	let ui = &mut *cx.ui;
@@ -317,8 +340,7 @@ fn draw_menu<A: HasUi>(
 	let wrap = el(ui, root, Tag::Span, "sf-mb-menu");
 	ui.set_attr(wrap, "data-menu", mb.id.clone());
 	let title = el(ui, wrap, Tag::Span, "sf-mb-title");
-	ui.set_attr(title, "role", "menuitem");
-	ui.set_attr(title, "aria-haspopup", "menu");
+	stencil_kit::MenuBar::title(ui, title, local.borrow().parts.is_empty());
 	ui.append_text(title, &mb.label);
 	local
 		.borrow_mut()

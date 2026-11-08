@@ -160,7 +160,6 @@
 
 /* ---------- tabs: accent underline on the active tab over a hairline */
 .sf-tabs {
-	display: flex;
 	align-items: stretch;
 	gap: 2px;
 	min-width: 0;
@@ -173,21 +172,10 @@
 }
 .sf-tab {
 	flex: none;
-	display: flex;
-	align-items: center;
 	height: 28px;
 	padding: 0 10px;
 	border-radius: 6px 6px 0 0;
-	color: var(--t3);
 	white-space: pre;
-	transition:
-		color 0.15s var(--ease),
-		background-color 0.15s var(--ease),
-		box-shadow 0.15s var(--ease);
-}
-.sf-tab:hover {
-	color: var(--t1);
-	background-color: var(--l1);
 }
 .sf-tab.on {
 	color: var(--t1);

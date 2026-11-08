@@ -116,19 +116,19 @@ impl Traffic {
 
 	/// The ids shown, oldest first, and their matched label runs.
 	fn shown_with_hits(&self) -> (Vec<String>, Map<String, Value>) {
-		let mut ranked =
-			search::rank(self.rows.iter().enumerate(), &self.query, |(_, r): &(usize, &Row)| {
-				r.haystack.as_str()
-			});
+		let mut ranked = stencil_textbuf::fuzzy::rank(
+			self.rows.iter().enumerate(),
+			&self.query,
+			|(_, r): &(usize, &Row)| r.haystack.as_str(),
+		);
 		ranked.sort_by_key(|hit| hit.item.0);
 		let mut hits = Map::new();
 		let ids = ranked
 			.into_iter()
 			.map(|hit| {
 				let row = hit.item.1;
-				if !hit.positions.is_empty() {
-					let limit = row.label.encode_utf16().count();
-					hits.insert(row.id.clone(), json!(search::hit_runs(&hit.positions, limit)));
+				if !hit.hits.is_empty() {
+					hits.insert(row.id.clone(), json!(search::hit_runs(&row.label, &hit.hits)));
 				}
 				row.id.clone()
 			})

@@ -13,7 +13,7 @@
 //! [`Atoms`] makes runs of any text field's value edit as one unit (a chat
 //! field's attachment tokens).
 
-use std::{any::Any, ops::Range, rc::Rc};
+use std::{any::Any, marker::PhantomData, ops::Range, rc::Rc};
 
 use stencil_icons::{AnyIcon, IconSet};
 use stencil_ui::{
@@ -27,6 +27,8 @@ use crate::Glyphs;
 type OnText<A> = Rc<dyn Fn(&mut A, &str)>;
 /// Number callback.
 type OnNumber<A> = Rc<dyn Fn(&mut A, &i64)>;
+/// Floating-point number callback.
+type OnFloat<A> = Rc<dyn Fn(&mut A, &f64)>;
 /// Plain callback.
 type OnEvent<A> = Rc<dyn Fn(&mut A)>;
 
@@ -67,6 +69,19 @@ impl FieldHandle {
 	pub fn set_value<A: 'static>(self, ui: &mut Ui<A>, value: &str) {
 		ui.set_input_value(self.input, value);
 		self.sync_clear(ui);
+		if ui.has_class(self.root, "search") {
+			ui.toggle_class(self.root, "has-text", !value.is_empty());
+		}
+	}
+
+	/// Updates the optional live search status, if the field has one.
+	pub fn set_status<A: 'static>(self, ui: &mut Ui<A>, status: &str) {
+		for node in ui.children(self.root).to_vec() {
+			if ui.has_class(node, "fld-status") {
+				ui.set_text(node, status);
+				break;
+			}
+		}
 	}
 
 	/// Marks the value invalid (`.bad`: a `--bad` ring, `aria-invalid`).
@@ -410,12 +425,16 @@ pub struct SearchField<A: 'static> {
 	look:      Look,
 	/// Keycap hint shown at the end while empty (`⌘F`).
 	keys:      Option<String>,
+	/// Optional live count or status.
+	status:    Option<String>,
 	/// Called with the text after every edit.
 	on_input:  Option<OnText<A>>,
 	/// Called with the text on ⏎.
 	on_commit: Option<OnText<A>>,
 	/// Called on Esc while empty.
 	on_escape: Option<OnEvent<A>>,
+	/// Whether Escape is handled by the field rather than its host.
+	escape:    bool,
 }
 
 impl<A: 'static> Default for SearchField<A> {
@@ -423,15 +442,24 @@ impl<A: 'static> Default for SearchField<A> {
 		Self {
 			look:      Look { placeholder: "Filter".into(), ..Look::default() },
 			keys:      None,
+			status:    None,
 			on_input:  None,
 			on_commit: None,
 			on_escape: None,
+			escape:    true,
 		}
 	}
 }
 
 impl<A: 'static> SearchField<A> {
 	look_setters!();
+
+	/// Adds a live status slot, such as “3 of 12”; update with `set_status`.
+	#[must_use]
+	pub fn status(mut self, status: impl Into<String>) -> Self {
+		self.status = Some(status.into());
+		self
+	}
 
 	/// Shows `keys` as a keycap while the field is empty and unfocused.
 	#[must_use]
@@ -451,6 +479,13 @@ impl<A: 'static> SearchField<A> {
 	#[must_use]
 	pub fn on_commit(mut self, f: impl Fn(&mut A, &str) + 'static) -> Self {
 		self.on_commit = Some(Rc::new(f));
+		self
+	}
+
+	/// Leaves Escape to the surrounding control instead of clearing the field.
+	#[must_use]
+	pub const fn host_escape(mut self) -> Self {
+		self.escape = false;
 		self
 	}
 
@@ -477,9 +512,20 @@ impl<A: HasUi> Component<A> for SearchField<A> {
 			ui.append_text(kbd, &keys);
 			ui.append(root, kbd);
 		}
+		if let Some(status) = self.status {
+			let slot = ui.create(Tag::Span);
+			ui.add_class(slot, "fld-status");
+			ui.set_attr(slot, "aria-live", "polite");
+			ui.append_text(slot, &status);
+			ui.append(root, slot);
+		}
 		let clear = Some(mount_clear(ui, root));
 		let handle = FieldHandle { root, input, clear };
-		let escape = self.on_escape.map_or(Escape::Clear, Escape::ClearThen);
+		let escape = if self.escape {
+			self.on_escape.map_or(Escape::Clear, Escape::ClearThen)
+		} else {
+			Escape::Off
+		};
 		wire_text(ui, handle, self.on_input, self.on_commit, escape);
 		handle.sync_clear(ui);
 		ui.toggle_class(root, "has-text", !self.look.value.is_empty());
@@ -535,10 +581,42 @@ impl NumberRange {
 	}
 }
 
-/// An integer field: mono, right-aligned, with a stepper; ↑↓ step (⇧ ten
-/// steps), text that is not an integer in range shows invalid and reports
-/// nothing.
-pub struct NumberField<A: 'static> {
+/// Floating-point bounds, step and display precision for a number field.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloatRange {
+	/// Smallest accepted value.
+	pub min:       f64,
+	/// Largest accepted value.
+	pub max:       f64,
+	/// Increment for one step.
+	pub step:      f64,
+	/// Digits displayed after the decimal point.
+	pub precision: usize,
+}
+
+impl FloatRange {
+	/// Parses a finite value within the configured bounds.
+	pub fn parse(self, text: &str) -> Option<f64> {
+		text
+			.trim()
+			.parse::<f64>()
+			.ok()
+			.filter(|value| value.is_finite() && *value >= self.min && *value <= self.max)
+	}
+}
+
+/// Integer mode for a number field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IntegerNumber;
+
+/// Floating-point mode for a number field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FloatNumber;
+
+/// A numeric field with a stepper; integer mode is the default, and
+/// [`NumberField::float`] constructs the separate floating-point mode.
+/// ↑↓ step (⇧ ten steps); invalid or out-of-range text reports nothing.
+pub struct NumberField<A: 'static, M = IntegerNumber> {
 	/// Shared options (value is the formatted initial number).
 	look:      Look,
 	/// Bounds and step.
@@ -547,6 +625,13 @@ pub struct NumberField<A: 'static> {
 	unit:      Option<String>,
 	/// Called with each new valid value.
 	on_change: Option<OnNumber<A>>,
+	/// Optional floating-point mode and callback.
+	float:     Option<(FloatRange, OnFloat<A>)>,
+	/// Whether edits report immediately rather than only steps.
+	live:      bool,
+	/// Whether the stepper buttons are visible.
+	stepper:   bool,
+	mode:      PhantomData<M>,
 }
 
 impl<A: 'static> Default for NumberField<A> {
@@ -556,15 +641,72 @@ impl<A: 'static> Default for NumberField<A> {
 			range:     NumberRange::default(),
 			unit:      None,
 			on_change: None,
+			float:     None,
+			live:      true,
+			stepper:   true,
+			mode:      PhantomData,
 		}
 	}
 }
 
 impl<A: 'static> NumberField<A> {
+	/// Creates a floating-point field with bounds, step, precision and callback.
+	#[must_use]
+	pub fn float(
+		value: f64,
+		range: FloatRange,
+		on_change: impl Fn(&mut A, &f64) + 'static,
+	) -> NumberField<A, FloatNumber> {
+		NumberField {
+			look:      Look {
+				mono: true,
+				value: format!("{value:.precision$}", precision = range.precision),
+				..Look::default()
+			},
+			range:     NumberRange::default(),
+			unit:      None,
+			on_change: None,
+			float:     Some((range, Rc::new(on_change))),
+			live:      true,
+			stepper:   true,
+			mode:      PhantomData,
+		}
+	}
+
 	/// Sets the initial value.
 	#[must_use]
 	pub fn number(mut self, value: i64) -> Self {
 		self.look.value = value.to_string();
+		self
+	}
+
+	/// Sets the bounds and step for an integer field.
+	#[must_use]
+	pub const fn range(mut self, range: NumberRange) -> Self {
+		self.range = range;
+		self
+	}
+
+	/// Sets the callback run with each new valid integer.
+	#[must_use]
+	pub fn on_change(mut self, f: impl Fn(&mut A, &i64) + 'static) -> Self {
+		self.on_change = Some(Rc::new(f));
+		self
+	}
+}
+
+impl<A: 'static, M> NumberField<A, M> {
+	/// Enables callbacks for typed edits; stepping always reports its new value.
+	#[must_use]
+	pub const fn live(mut self, live: bool) -> Self {
+		self.live = live;
+		self
+	}
+
+	/// Shows or hides the stepper buttons; arrow keys remain available.
+	#[must_use]
+	pub const fn stepper(mut self, stepper: bool) -> Self {
+		self.stepper = stepper;
 		self
 	}
 
@@ -603,38 +745,25 @@ impl<A: 'static> NumberField<A> {
 		self
 	}
 
-	/// Sets the bounds and step.
-	#[must_use]
-	pub const fn range(mut self, range: NumberRange) -> Self {
-		self.range = range;
-		self
-	}
-
 	/// Sets the unit shown after the number.
 	#[must_use]
 	pub fn unit(mut self, unit: impl Into<String>) -> Self {
 		self.unit = Some(unit.into());
 		self
 	}
-
-	/// Sets the callback run with each new valid value (typed or stepped).
-	#[must_use]
-	pub fn on_change(mut self, f: impl Fn(&mut A, &i64) + 'static) -> Self {
-		self.on_change = Some(Rc::new(f));
-		self
-	}
 }
 
 /// A mounted [`NumberField`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NumberHandle {
+pub struct NumberHandle<M = IntegerNumber> {
 	/// The field.
 	pub field: FieldHandle,
-	/// Its bounds and step.
+	/// Integer bounds and step; float mode uses the configured `FloatRange`.
 	pub range: NumberRange,
+	mode:      PhantomData<M>,
 }
 
-impl Handle for NumberHandle {
+impl<M: 'static> Handle for NumberHandle<M> {
 	fn root(&self) -> NodeId {
 		self.field.root
 	}
@@ -653,12 +782,41 @@ impl NumberHandle {
 	}
 }
 
-impl<A: HasUi> Component<A> for NumberField<A> {
-	type Handle = NumberHandle;
+impl NumberHandle<FloatNumber> {
+	/// Returns the floating-point value in float mode.
+	pub fn float<A: 'static>(self, ui: &Ui<A>) -> Option<f64> {
+		ui.state::<FloatRange>(self.field.root)?
+			.parse(ui.input_value(self.field.input))
+	}
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> NumberHandle {
+	/// Shows a floating-point value using the configured precision.
+	pub fn set_float<A: 'static>(self, ui: &mut Ui<A>, value: f64) {
+		if let Some(range) = ui.state::<FloatRange>(self.field.root).copied() {
+			self
+				.field
+				.set_value(ui, &format!("{value:.precision$}", precision = range.precision));
+			self.field.set_invalid(ui, false);
+		}
+	}
+}
+
+impl<A: HasUi, M: Clone + Copy + 'static> Component<A> for NumberField<A, M> {
+	type Handle = NumberHandle<M>;
+
+	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> NumberHandle<M> {
 		let (root, input) = mount_field(ui, parent, &self.look, None, "num");
-		ui.set_attr(input, "inputmode", "numeric");
+		ui.set_attr(
+			input,
+			"inputmode",
+			if self.float.is_some() {
+				"decimal"
+			} else {
+				"numeric"
+			},
+		);
+		if let Some((range, _)) = &self.float {
+			ui.set_state(root, *range);
+		}
 		if let Some(unit) = &self.unit {
 			let u = ui.create(Tag::Span);
 			ui.add_class(u, "fld-unit");
@@ -666,10 +824,13 @@ impl<A: HasUi> Component<A> for NumberField<A> {
 			ui.append(root, u);
 		}
 		let field = FieldHandle { root, input, clear: None };
-		let handle = NumberHandle { field, range: self.range };
+		let handle = NumberHandle { field, range: self.range, mode: PhantomData };
 		let steps = ui.create(Tag::Span);
 		ui.add_class(steps, "fld-step");
 		ui.append(root, steps);
+		if !self.stepper {
+			ui.set_attr(steps, "hidden", true);
+		}
 		let glyphs = Glyphs::of(ui);
 		for (icon, label, dir) in [(glyphs.chev_up, "Increase", 1), (glyphs.chev, "Decrease", -1)] {
 			let b = ui.create(Tag::Button);
@@ -679,24 +840,42 @@ impl<A: HasUi> Component<A> for NumberField<A> {
 			ui.append(steps, b);
 			ui.on(b, EventKind::PointerDown, |_: &mut A, ev: &mut Event| ev.prevent());
 			let f = self.on_change.clone();
+			let float = self.float.clone();
 			ui.on(b, EventKind::Click, move |app: &mut A, ev: &mut Event| {
 				let times = if ev.mods.shift { dir * 10 } else { dir };
-				nudge(app, handle, times, f.as_ref());
+				if let Some((range, callback)) = &float {
+					nudge_float(app, handle.field, *range, times, callback);
+				} else {
+					nudge(app, handle.field, handle.range, times, f.as_ref());
+				}
 			});
 		}
 		let f = self.on_change.clone();
+		let float = self.float.clone();
+		let live = self.live;
 		ui.on(input, EventKind::Input, move |app: &mut A, _| {
 			let ui = app.ui();
 			let text = ui.input_value(input).to_owned();
+			if let Some((range, callback)) = &float {
+				let value = range.parse(&text);
+				handle
+					.field
+					.set_invalid(ui, value.is_none() && !text.trim().is_empty());
+				if live && let Some(value) = value {
+					callback(app, &value);
+				}
+				return;
+			}
 			let value = handle.range.parse(&text);
 			handle
 				.field
 				.set_invalid(ui, value.is_none() && !text.trim().is_empty());
-			if let (Some(v), Some(f)) = (value, &f) {
+			if live && let (Some(v), Some(f)) = (value, &f) {
 				f(app, &v);
 			}
 		});
 		let f = self.on_change;
+		let float = self.float;
 		ui.on(input, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
 			let dir = match ev.key {
 				Some(Key::Up) => 1,
@@ -707,7 +886,12 @@ impl<A: HasUi> Component<A> for NumberField<A> {
 				return;
 			}
 			ev.prevent();
-			nudge(app, handle, if ev.mods.shift { dir * 10 } else { dir }, f.as_ref());
+			let times = if ev.mods.shift { dir * 10 } else { dir };
+			if let Some((range, callback)) = &float {
+				nudge_float(app, handle.field, *range, times, callback);
+			} else {
+				nudge(app, handle.field, handle.range, times, f.as_ref());
+			}
 		});
 		handle.field.set_invalid(ui, self.look.invalid);
 		handle.field.set_disabled(ui, self.look.disabled);
@@ -715,19 +899,49 @@ impl<A: HasUi> Component<A> for NumberField<A> {
 	}
 }
 
-/// Steps the field `times` steps from its value (from the lower bound, or
-/// zero inside the bounds, when it holds none) and reports the result.
-fn nudge<A: HasUi>(app: &mut A, handle: NumberHandle, times: i64, f: Option<&OnNumber<A>>) {
+/// Steps a floating-point field and reports the rounded displayed value.
+fn nudge_float<A: HasUi>(
+	app: &mut A,
+	field: FieldHandle,
+	range: FloatRange,
+	times: i64,
+	callback: &OnFloat<A>,
+) {
 	let ui = app.ui();
-	if ui.has_class(handle.field.root, "dis") {
+	if ui.has_class(field.root, "dis") || range.min > range.max {
 		return;
 	}
-	let range = handle.range;
-	let from = handle
-		.number(ui)
+	let from = range
+		.parse(ui.input_value(field.input))
+		.unwrap_or_else(|| 0.0_f64.clamp(range.min, range.max));
+	let times = if times < 0 { -1.0 } else { 1.0 } * if times.abs() == 10 { 10.0 } else { 1.0 };
+	let value = (from + range.step * times).clamp(range.min, range.max);
+	field.set_value(ui, &format!("{value:.precision$}", precision = range.precision));
+	field.set_invalid(ui, false);
+	if let Some(value) = range.parse(ui.input_value(field.input)) {
+		callback(app, &value);
+	}
+}
+
+/// Steps the field `times` steps from its value (from the lower bound, or
+/// zero inside the bounds, when it holds none) and reports the result.
+fn nudge<A: HasUi>(
+	app: &mut A,
+	field: FieldHandle,
+	range: NumberRange,
+	times: i64,
+	f: Option<&OnNumber<A>>,
+) {
+	let ui = app.ui();
+	if ui.has_class(field.root, "dis") {
+		return;
+	}
+	let from = range
+		.parse(ui.input_value(field.input))
 		.unwrap_or_else(|| 0.clamp(range.min, range.max));
 	let to = range.nudge(from, times);
-	handle.set_number(ui, to);
+	field.set_value(ui, &to.to_string());
+	field.set_invalid(ui, false);
 	if let Some(f) = f {
 		f(app, &to);
 	}
@@ -745,10 +959,32 @@ fn nudge<A: HasUi>(app: &mut A, handle: NumberHandle, times: i64, f: Option<&OnN
 #[derive(Debug, Default)]
 pub struct Atoms {
 	/// The atoms, sorted and disjoint.
-	atoms: Vec<FieldHighlight>,
+	runs:        Vec<FieldHighlight>,
+	/// Decorations supplied independently of atomic editing.
+	decorations: Vec<FieldHighlight>,
+	/// Combined paint ranges.
+	highlights:  Vec<FieldHighlight>,
 }
 
 impl Atoms {
+	/// Sets non-atomic highlights without changing the field's attachment atoms.
+	pub fn decorate<A: 'static>(ui: &mut Ui<A>, node: NodeId, ranges: Vec<FieldHighlight>) {
+		if ui.field_behavior::<Self>(node).is_none() {
+			ui.set_field_behavior(node, Some(Box::new(Self::default())));
+		}
+		if let Some(atoms) = ui.field_behavior_mut::<Self>(node) {
+			atoms.decorations = ranges;
+			atoms.rebuild();
+		}
+		ui.mark_paint(node);
+	}
+
+	fn rebuild(&mut self) {
+		self.highlights.clone_from(&self.runs);
+		self.highlights.extend(self.decorations.iter().cloned());
+		self.highlights.sort_by_key(|item| item.range.start);
+	}
+
 	/// Puts `atom` over the selection of text field `node` (ending any
 	/// composition) as one unit in custom highlight `highlight`, giving the
 	/// field [`Atoms`] unless it has them. A space keeps it apart from the
@@ -790,25 +1026,26 @@ impl Atoms {
 		let Some(atoms) = ui.field_behavior_mut::<Self>(node) else {
 			return;
 		};
-		let at = atoms.atoms.partition_point(|a| a.range.end <= start);
+		let at = atoms.runs.partition_point(|a| a.range.end <= start);
 		let highlight = HighlightName::new(highlight);
 		atoms
-			.atoms
+			.runs
 			.insert(at, FieldHighlight { range: start..end, highlight });
+		atoms.rebuild();
 	}
 
 	/// The atoms of text field `node`, in order of their place in its
 	/// value (none without [`Atoms`]).
 	pub fn of<A: 'static>(ui: &Ui<A>, node: NodeId) -> &[FieldHighlight] {
 		ui.field_behavior::<Self>(node)
-			.map_or(&[][..], |atoms| &atoms.atoms)
+			.map_or(&[][..], |atoms| &atoms.runs)
 	}
 }
 
 impl FieldBehavior for Atoms {
 	fn snap(&self, _value: &str, at: usize, forward: bool) -> usize {
 		self
-			.atoms
+			.runs
 			.iter()
 			.map(|a| &a.range)
 			.find(|a| a.start < at && at < a.end)
@@ -818,7 +1055,7 @@ impl FieldBehavior for Atoms {
 	fn widen(&self, _value: &str, range: Range<usize>) -> Range<usize> {
 		let Range { start: mut from, end: mut to } = range;
 		// Sorted and disjoint: one pass reaches every atom the range touches.
-		for FieldHighlight { range: atom, .. } in &self.atoms {
+		for FieldHighlight { range: atom, .. } in &self.runs {
 			if atom.start < to && atom.end > from {
 				from = from.min(atom.start);
 				to = to.max(atom.end);
@@ -828,7 +1065,7 @@ impl FieldBehavior for Atoms {
 	}
 
 	fn edited(&mut self, from: usize, to: usize, inserted: usize) {
-		self.atoms.retain_mut(|FieldHighlight { range: atom, .. }| {
+		self.runs.retain_mut(|FieldHighlight { range: atom, .. }| {
 			if atom.end <= from {
 				true
 			} else if atom.start >= to {
@@ -839,23 +1076,27 @@ impl FieldBehavior for Atoms {
 				false
 			}
 		});
+		self.decorations.clear();
+		self.rebuild();
 	}
 
 	fn highlights(&self) -> &[FieldHighlight] {
-		&self.atoms
+		&self.highlights
 	}
 
 	fn save(&self) -> Option<Box<dyn Any + Send + Sync>> {
-		if self.atoms.is_empty() {
+		if self.runs.is_empty() {
 			return None;
 		}
-		Some(Box::new(self.atoms.clone()))
+		Some(Box::new(self.runs.clone()))
 	}
 
 	fn restore(&mut self, saved: Option<Box<dyn Any + Send + Sync>>) {
-		self.atoms = saved
+		self.runs = saved
 			.and_then(|saved| saved.downcast::<Vec<FieldHighlight>>().ok())
 			.map_or_default(|atoms| *atoms);
+		self.decorations.clear();
+		self.rebuild();
 	}
 }
 
@@ -863,7 +1104,7 @@ impl FieldBehavior for Atoms {
 mod tests {
 	use stencil_ui::{EditCommand, HasUi, InputEvent, NodeId, Tag, Ui, css::HighlightName};
 
-	use super::{Atoms, NumberRange};
+	use super::{Atoms, FloatRange, NumberRange};
 
 	struct App {
 		ui: Ui<Self>,
@@ -940,6 +1181,15 @@ mod tests {
 		assert_eq!(highlights, [named("ref"), named("file")], "each atom keeps its highlight");
 		app.ui.set_input_value(input, "plain");
 		assert!(Atoms::of(&app.ui, input).is_empty(), "a new value has none");
+	}
+
+	#[test]
+	fn float_range_rejects_non_finite_and_out_of_bounds() {
+		let range = FloatRange { min: -1.0, max: 2.0, step: 0.1, precision: 2 };
+		assert_eq!(range.parse(" 1.25 "), Some(1.25));
+		assert_eq!(range.parse("NaN"), None);
+		assert_eq!(range.parse("inf"), None);
+		assert_eq!(range.parse("2.1"), None);
 	}
 
 	#[test]

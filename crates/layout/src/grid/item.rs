@@ -80,7 +80,8 @@ pub(super) struct GridItem {
 	/// Whether it spans an intrinsically sized column.
 	pub crosses_intrinsic_column: bool,
 
-	// Caches for intrinsic size computation, valid for one run of the track sizing algorithm.
+	// Caches for intrinsic size computation, valid for one run of the track
+	// sizing algorithm.
 	/// The grid area size its contributions are measured in.
 	pub grid_area_size_cache:           Option<Size<Option<f32>>>,
 	/// The known dimensions its contributions are measured with, and the grid

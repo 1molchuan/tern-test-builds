@@ -264,7 +264,12 @@ fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
 
 /// The composer: meter, chips, editor and bar.
 fn composer(cx: &Dock<'_>) -> Node<Msg> {
-	let mut col = ui::col().key("composer").role("omp.editor");
+	let mut col = ui::col()
+		.key("composer")
+		.role("omp.editor")
+		.prop("composerPart", "composer")
+		.prop("markdown", true)
+		.prop("foldUnfocused", true);
 	if let Some((used, size)) = cx.context.filter(|(_, size)| *size > 0) {
 		let share = used as f64 / size as f64;
 		let percent = (share * 100.0).round();
@@ -290,17 +295,15 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 			.hidden(attachments.is_empty())
 			.key("chips")
 			.role("omp.composer.chips")
+			.prop("composerPart", "attachments")
 			.wrap(true)
 			.children((0..attachments.len()).map(|i| {
-				ui::row()
-					.align("center")
-					.gap("xs")
+				ui::attachment(format!("Image {}", i + 1))
 					.key(format!("a{i}"))
-					.role("omp.composer.chip")
-					.title("Remove")
-					.on_click(msg(Action::Detach(i)))
-					.child(ui::icon("image").key("icon"))
-					.child(ui::text(format!("Image {} ×", i + 1)).key("label"))
+					.prop("variant", "pill")
+					.prop("mime", attachments[i].mime.as_str())
+					.prop("removable", true)
+					.on_action("remove", msg(Action::Detach(i)))
 			})),
 	);
 	let mut editor = ui::editor()
@@ -323,6 +326,7 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 			.gap("sm")
 			.key("line")
 			.role("omp.composer.line")
+			.prop("composerPart", "fold-row")
 			.child(editor),
 	);
 	col.child(bar(cx)).into()
@@ -335,12 +339,15 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 		.gap("sm")
 		.key("bar")
 		.role("omp.composer.bar")
+		.prop("composerPart", "bar")
+		.prop("responsive", true)
 		.child(
 			ui::row()
 				.align("center")
 				.gap("xs")
 				.key("model")
 				.role("omp.composer.model")
+				.prop("composerPart", "model")
 				.title(format!("Model: {} · click to switch", cx.model))
 				.on_click(msg(Action::Model))
 				.child(ui::icon("model").key("icon"))
@@ -354,6 +361,7 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 				.gap("xs")
 				.key("effort")
 				.role("omp.composer.effort")
+				.prop("composerPart", "effort")
 				.title(format!("Thinking: {effort} · click to cycle"))
 				.on_click(msg(Action::Effort))
 				.child(ui::effort(effort.to_ascii_lowercase()).key("glyph"))
@@ -376,6 +384,7 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 		.grow(1.0)
 		.key("extras")
 		.role("omp.composer.extras")
+		.prop("composerPart", "extras")
 		.transparent(true);
 	if let Some(branch) = cx.branch {
 		extras = extras.child(
@@ -429,6 +438,7 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 			ui::text(view::money(cost))
 				.key("usage")
 				.role("omp.composer.usage")
+				.prop("composerPart", "usage")
 				.title("Session cost")
 				.wrap("none"),
 		);

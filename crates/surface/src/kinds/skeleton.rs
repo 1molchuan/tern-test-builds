@@ -23,11 +23,9 @@
 use std::hash::{Hash, Hasher};
 
 use rustc_hash::FxHasher;
+use stencil_kit::{Empty, PlaceholderShape};
 use stencil_term::Node;
-use stencil_ui::{
-	HasUi, NodeId, Tag, Ui,
-	css::{Length, Property as P},
-};
+use stencil_ui::{HasUi, NodeId, css::Length};
 
 use crate::{
 	props::Props,
@@ -83,8 +81,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let ui = &mut *cx.ui;
 	let el = m.el;
 	if pass.first {
-		ui.set_attr(el, "role", "status");
-		ui.set_attr(el, "aria-busy", "true");
 		// The sweep's run and offsets come from the layout ([`fit`]).
 		m.fit = Some(FitWhen::default());
 	}
@@ -100,20 +96,19 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		return;
 	}
 	ui.clear_children(el);
-	let inner = div(ui, el, "sk-in");
-	ui.set_attr(inner, "aria-hidden", "true");
-	let mut seed = Seed::of(node.id());
-	let mut shapes = Vec::new();
-	match shape {
-		"avatar" => avatar(ui, inner, &mut seed, &mut shapes),
-		"rows" => rows(ui, inner, count, &mut seed, &mut shapes),
-		"card" => tiles(ui, inner, count, &mut seed, &mut shapes),
-		"block" => shapes.push(bar(ui, inner, "sk-blk")),
-		_ => text(ui, inner, count, &mut seed, &mut shapes),
-	}
-	d.inner = Some(inner);
+	let mut hasher = FxHasher::default();
+	node.id().hash(&mut hasher);
+	let placeholder = match shape {
+		"avatar" => PlaceholderShape::Avatar,
+		"rows" => PlaceholderShape::Rows(count),
+		"card" => PlaceholderShape::Card(count),
+		"block" => PlaceholderShape::Block,
+		_ => PlaceholderShape::Text(count),
+	};
+	let handle = Empty::<A>::placeholder(ui, el, placeholder, hasher.finish());
+	d.inner = Some(handle.inner);
 	d.shape = (shape, count);
-	d.shapes = shapes;
+	d.shapes = handle.shapes;
 }
 
 /// Places the shimmer's band: the run and band width on `div.sk-in`, each
@@ -141,85 +136,6 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	}
 }
 
-/// `text`: `lines` ragged lines, the last one short.
-fn text<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
-	lines: usize,
-	seed: &mut Seed,
-	shapes: &mut Vec<NodeId>,
-) {
-	for i in 0..lines {
-		let line = div(ui, parent, "sk-line");
-		let b = bar(ui, line, "sk-t");
-		let pct = if lines == 1 {
-			seed.between(56.0, 88.0)
-		} else if i + 1 == lines {
-			seed.between(36.0, 64.0)
-		} else {
-			seed.between(84.0, 100.0)
-		};
-		ui.style(b).set(P::Width, Length::Percent(pct));
-		shapes.push(b);
-	}
-}
-
-/// `avatar`: a circle beside a name line and a shorter one under it.
-fn avatar<A: 'static>(ui: &mut Ui<A>, parent: NodeId, seed: &mut Seed, shapes: &mut Vec<NodeId>) {
-	shapes.push(bar(ui, parent, "sk-av"));
-	let col = div(ui, parent, "sk-col");
-	for (class, lo, hi) in [("sk-name", 46.0, 66.0), ("sk-meta", 26.0, 40.0)] {
-		let line = div(ui, col, "sk-line");
-		let b = bar(ui, line, class);
-		ui.style(b)
-			.set(P::Width, Length::Percent(seed.between(lo, hi)));
-		shapes.push(b);
-	}
-}
-
-/// `rows`: table-like rows, a dot, a bar and a short right-aligned value.
-fn rows<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
-	rows: usize,
-	seed: &mut Seed,
-	shapes: &mut Vec<NodeId>,
-) {
-	for _ in 0..rows {
-		let row = div(ui, parent, "sk-row");
-		shapes.push(bar(ui, row, "sk-dot"));
-		let b = bar(ui, row, "sk-bar");
-		ui.style(b)
-			.set(P::Width, Length::Percent(seed.between(28.0, 62.0)));
-		shapes.push(b);
-		let end = bar(ui, row, "sk-end");
-		ui.style(end)
-			.set(P::Width, Length::Px(seed.between(28.0, 64.0).round()));
-		shapes.push(end);
-	}
-}
-
-/// `card`: stat tiles side by side, a label over a value and a sub line.
-fn tiles<A: 'static>(
-	ui: &mut Ui<A>,
-	parent: NodeId,
-	tiles: usize,
-	seed: &mut Seed,
-	shapes: &mut Vec<NodeId>,
-) {
-	for _ in 0..tiles {
-		let tile = div(ui, parent, "sk-tile");
-		for (class, lo, hi) in
-			[("sk-lbl", 36.0, 58.0), ("sk-val", 48.0, 76.0), ("sk-sub", 26.0, 46.0)]
-		{
-			let b = bar(ui, tile, class);
-			ui.style(b)
-				.set(P::Width, Length::Percent(seed.between(lo, hi)));
-			shapes.push(b);
-		}
-	}
-}
-
 /// A count prop within `1..=max`, `default` when absent.
 fn clamp(count: Option<usize>, (default, max): (usize, usize)) -> usize {
 	count.unwrap_or(default).clamp(1, max)
@@ -228,45 +144,4 @@ fn clamp(count: Option<usize>, (default, max): (usize, usize)) -> usize {
 /// Rounds to the half px.
 fn round(px: f32) -> f32 {
 	(px * 2.0).round() / 2.0
-}
-
-/// Appends an `i.sk-b.<class>` shape to `parent`.
-fn bar<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
-	let el = ui.create(Tag::I);
-	ui.add_class(el, "sk-b");
-	ui.add_class(el, class);
-	ui.append(parent, el);
-	el
-}
-
-/// Appends a `div.<class>` to `parent`.
-fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
-	let el = ui.create(Tag::Div);
-	ui.add_class(el, class);
-	ui.append(parent, el);
-	el
-}
-
-/// The deterministic width generator (`SplitMix64`), seeded by the node id.
-struct Seed(u64);
-
-impl Seed {
-	/// The generator for node `id`.
-	fn of(id: &str) -> Self {
-		let mut h = FxHasher::default();
-		id.hash(&mut h);
-		Self(h.finish())
-	}
-
-	/// The next value in `lo..hi`, rounded to a whole percent or px.
-	fn between(&mut self, lo: f32, hi: f32) -> f32 {
-		self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-		let mut z = self.0;
-		z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-		z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-		z ^= z >> 31;
-		#[expect(clippy::cast_precision_loss, reason = "24 bits of a uniform draw")]
-		let unit = (z >> 40) as f32 / (1u64 << 24) as f32;
-		(lo + (hi - lo) * unit).round()
-	}
 }

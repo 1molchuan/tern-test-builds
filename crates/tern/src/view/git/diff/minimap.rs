@@ -5,10 +5,11 @@
 //! ([`file_marks`]) and scrubs the code view.
 
 use stencil_color::{Rgb8, Rgba};
+use stencil_diff::layout::Vis;
 use stencil_ui::{Event, PaintCx, Painted, PointerButton, ScrollBehavior, gfx};
 
 use super::{
-	model::{self, Band, Vis},
+	model::{self, Band},
 	nodes, surface,
 };
 use crate::view::{

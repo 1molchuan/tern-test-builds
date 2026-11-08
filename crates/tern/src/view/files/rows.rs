@@ -1,5 +1,5 @@
 //! The Files pane's rows: an engine virtual container
-//! ([`crate::view::vrows`]) whose mounted rows are filled with only what
+//! ([`stencil_kit::rows`]) whose mounted rows are filled with only what
 //! differs from what they showed ([`Slot`]), and the sticky ancestors over
 //! the top.
 //!
@@ -290,7 +290,7 @@ pub struct Fill<'a> {
 	/// Its rows.
 	flat:    &'a Flat,
 	/// The selection.
-	sel:     &'a Selection,
+	sel:     &'a Selection<NodeIx>,
 	/// The you-are-here folder.
 	here:    Option<NodeIx>,
 	/// Rows whose collapsed folder holds the marker.
@@ -401,8 +401,8 @@ impl Fill<'_> {
 				bits |= b;
 			}
 		};
-		set(Bit::ON, self.sel.contains(row));
-		set(Bit::CURSOR, self.sel.cursor() == Some(row));
+		set(Bit::ON, self.sel.contains(&tail));
+		set(Bit::CURSOR, self.sel.cursor() == Some(&tail));
 		set(Bit::DIR, dir);
 		set(Bit::OPEN, dir && tree.is_open(tail));
 		set(Bit::IGNORED, flags.has(Flags::IGNORED));
@@ -870,7 +870,7 @@ pub fn fill(app: &mut Tern, all: bool, layout: bool) {
 
 /// Builds a row element for the engine to mount, showing `row`.
 pub fn mount(app: &mut Tern, row: usize) -> NodeId {
-	let node = crate::view::vrows::row(&mut app.ui);
+	let node = stencil_kit::rows::row(&mut app.ui, "tree-row");
 	let slot = Fill::create(&mut app.ui, node);
 	app.tree.slots.insert(node, slot);
 	run(app, Step::Mount(node, row));
@@ -997,7 +997,12 @@ fn run(app: &mut Tern, step: Step) {
 			}
 		},
 		Step::Sync { all, layout } => {
-			ui.pin_item(items, sel.cursor().filter(|_| focused));
+			ui.pin_item(
+				items,
+				sel.cursor()
+					.and_then(|&key| flat.find(tree, key))
+					.filter(|_| focused),
+			);
 			if layout {
 				ui.set_uniform_items(items, flat.len(), stride);
 			}

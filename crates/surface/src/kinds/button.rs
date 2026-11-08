@@ -105,7 +105,7 @@ pub fn tooltip(look: &Look<'_>, title: Option<&str>, reason: Option<&str>) -> Op
 	if look.keys.is_empty() {
 		return None;
 	}
-	let caps: Vec<String> = look.keys.iter().map(|k| chips::keycap(k)).collect();
+	let caps: Vec<String> = look.keys.iter().map(|k| stencil_kit::keycap(k)).collect();
 	Some(format!("{}  {}", look.text, caps.join("+")))
 }
 
@@ -242,12 +242,10 @@ pub fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, look: &Look<'_>) {
 	}
 	if !look.keys.is_empty() {
 		let caps = span(ui, el, "sf-kbd");
-		ui.add_class(caps, "kbds");
 		ui.set_attr(caps, "aria-hidden", "true");
-		for key in &look.keys {
-			let cap = span(ui, caps, "kbd");
-			ui.append_text(cap, &chips::keycap(key));
-		}
+		stencil_kit::Kbds::default()
+			.named_keys(&look.keys)
+			.mount_into(ui, caps);
 	}
 }
 

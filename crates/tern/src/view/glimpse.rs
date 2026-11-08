@@ -48,7 +48,7 @@ pub struct Glimpses {
 	/// `.tn-gl-scrim`.
 	scrim:   NodeId,
 	/// The glimpse light dismiss closes: its block, view root and invoker.
-	armed:   Option<(u64, NodeId, Option<NodeId>)>,
+	armed:   Option<(u64, NodeId, Option<NodeId>, stencil_kit::AttachedPopover)>,
 	/// Where the next glimpse opens from ([`set_invoker`]).
 	invoker: Option<NodeId>,
 	/// The viewport box the next glimpse grows out of ([`grow_from`]).
@@ -154,23 +154,30 @@ pub fn sync(app: &mut Tern) {
 	{
 		grow(app, root, from);
 	}
-	if let (Some((id, root)), Some((was, at, invoker))) = (shown, armed)
+	if let (Some((id, root)), Some((was, at, invoker, _))) = (shown, armed)
 		&& (was, at) == (id, root)
 		&& pending.is_none_or(|p| invoker == Some(p))
 	{
 		return;
 	}
 	// A glimpse kept somewhere (or gone) stops closing on presses outside.
-	if let Some((_, root, _)) = app.glimpse.armed.take() {
-		app.ui.end_light_dismiss(root);
+	if let Some((_, _, _, handle)) = app.glimpse.armed.take() {
+		handle.close(&mut app.ui);
 	}
 	let Some((id, root)) = shown else {
 		return;
 	};
 	let invoker = pending.or_else(|| armed.filter(|a| a.0 == id).and_then(|a| a.2));
-	app.ui
-		.light_dismiss(root, invoker, move |app: &mut Tern| dismiss(app, id));
-	app.glimpse.armed = Some((id, root, invoker));
+	let handle = super::card::dismissible(
+		&mut app.ui,
+		root,
+		invoker,
+		move |app| dismiss(app, id),
+		|app| {
+			escape(app);
+		},
+	);
+	app.glimpse.armed = Some((id, root, invoker, handle));
 }
 
 /// Plays glimpse view `root` growing out of viewport box `from` into its
@@ -205,9 +212,10 @@ fn grow(app: &mut Tern, root: NodeId, from: gfx::Rect) {
 /// A press outside glimpse `id`: closes it as its × does, unless it holds
 /// unsaved text; then it stays (armed again on the next sync).
 fn dismiss(app: &mut Tern, id: u64) {
-	let Some((_, _, invoker)) = app.glimpse.armed.take_if(|a| a.0 == id) else {
+	let Some((_, _, invoker, handle)) = app.glimpse.armed.take_if(|a| a.0 == id) else {
 		return;
 	};
+	handle.close(&mut app.ui);
 	if app.session.glimpse().is_none_or(|g| g.pane != id) {
 		return;
 	}

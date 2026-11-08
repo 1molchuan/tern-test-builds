@@ -129,8 +129,8 @@ fn child_min_line_max_line_span(
 		// Start track specified
 		(Line(track), Auto | Span(_)) => track,
 
-		// End track specified: an auto start with a definite end resolves to a span of 1
-		// ending at that line
+		// End track specified: an auto start with a definite end resolves to a
+		// span of 1 ending at that line
 		(Auto, Line(track)) => track - 1,
 		(Span(span), Line(track)) => track - span,
 

@@ -7,6 +7,15 @@
 //! or not decoded yet); word diffs work on UTF-8 text, one token class per
 //! code point.
 
+/// Shared visual layouts for aligned diff rows.
+pub mod layout;
+
+/// Unified patch parsing, hunk headers and diffstat formatting.
+pub mod patch;
+
+#[cfg(test)]
+mod patch_tests;
+
 use std::{hash::Hash, ops::Range, rc::Rc};
 
 use rustc_hash::FxHashMap;

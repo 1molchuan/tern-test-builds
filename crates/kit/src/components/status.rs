@@ -1,6 +1,10 @@
-//! Status dots (`.sdot`, `.sdot.live`, `.sdot.done`).
+//! Status dots and status bars with composable fact, action and separator
+//! segments.
 
-use stencil_ui::{Component, Handle, IntoChild, NodeId, Ui};
+use std::rc::Rc;
+
+use stencil_icons::{AnyIcon, IconSet};
+use stencil_ui::{Component, EventKind, Handle, IntoChild, NodeId, Tag, Ui};
 
 /// What a status dot shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -116,5 +120,156 @@ impl<A: 'static> Component<A> for StatusDot {
 impl<A: 'static> IntoChild<A> for StatusDot {
 	fn mount_child(self, ui: &mut Ui<A>, parent: NodeId) {
 		Component::mount(self, ui, parent);
+	}
+}
+
+/// A status segment's shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusSegmentKind {
+	/// Read-only status fact.
+	Fact,
+	/// Clickable status action.
+	Action,
+	/// Decorative separator.
+	Separator,
+}
+
+/// Click handler for a status action.
+type OnSegment<A> = Rc<dyn Fn(&mut A)>;
+
+/// A status fact, action or separator with optional text and icon.
+pub struct StatusSegment<A: 'static> {
+	kind:     StatusSegmentKind,
+	text:     String,
+	icon:     Option<AnyIcon>,
+	on_click: Option<OnSegment<A>>,
+}
+
+impl<A: 'static> StatusSegment<A> {
+	/// Creates a read-only fact.
+	pub fn fact() -> Self {
+		Self::new(StatusSegmentKind::Fact)
+	}
+
+	/// Creates a clickable action.
+	pub fn action() -> Self {
+		Self::new(StatusSegmentKind::Action)
+	}
+
+	/// Creates a decorative separator.
+	pub fn separator() -> Self {
+		Self::new(StatusSegmentKind::Separator)
+	}
+
+	fn new(kind: StatusSegmentKind) -> Self {
+		Self { kind, text: String::new(), icon: None, on_click: None }
+	}
+
+	/// Sets the visible segment text.
+	#[must_use]
+	pub fn text(mut self, text: impl Into<String>) -> Self {
+		self.text = text.into();
+		self
+	}
+
+	/// Adds a decorative leading icon.
+	#[must_use]
+	pub fn icon(mut self, icon: impl IconSet) -> Self {
+		self.icon = Some(icon.any());
+		self
+	}
+
+	/// Sets the action invoked by a click.
+	#[must_use]
+	pub fn on_click(mut self, f: impl Fn(&mut A) + 'static) -> Self {
+		self.on_click = Some(Rc::new(f));
+		self
+	}
+}
+
+impl<A: 'static> Component<A> for StatusSegment<A> {
+	type Handle = StatusSegmentHandle;
+
+	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> StatusSegmentHandle {
+		let root = ui.create(match self.kind {
+			StatusSegmentKind::Action => Tag::Button,
+			StatusSegmentKind::Fact | StatusSegmentKind::Separator => Tag::Span,
+		});
+		if self.kind == StatusSegmentKind::Separator {
+			ui.add_class(root, "sb-sep");
+			ui.set_attr(root, "aria-hidden", "true");
+		} else {
+			ui.add_class(root, "sb-it");
+			if let Some(icon) = self.icon {
+				super::decorative_icon(ui, icon, root);
+			}
+			if !self.text.is_empty() {
+				ui.append_text(root, &self.text);
+			}
+			if let Some(callback) = self.on_click {
+				ui.on(root, EventKind::Click, move |app: &mut A, _| callback(app));
+			}
+		}
+		ui.append(parent, root);
+		StatusSegmentHandle { root }
+	}
+}
+
+/// A mounted status segment and its content slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StatusSegmentHandle {
+	/// The segment element.
+	pub root: NodeId,
+}
+impl Handle for StatusSegmentHandle {
+	fn root(&self) -> NodeId {
+		self.root
+	}
+}
+
+/// A status bar with leading, center and trailing slots for facts and actions.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StatusBar;
+
+/// The mounted status bar and its three segment slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StatusBarHandle {
+	/// The footer element.
+	pub root:   NodeId,
+	/// The leading segment group.
+	pub lead:   NodeId,
+	/// The center segment group.
+	pub center: NodeId,
+	/// The trailing segment group.
+	pub trail:  NodeId,
+}
+
+impl Handle for StatusBarHandle {
+	fn root(&self) -> NodeId {
+		self.root
+	}
+}
+
+impl<A: 'static> Component<A> for StatusBar {
+	type Handle = StatusBarHandle;
+
+	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> StatusBarHandle {
+		let root = ui.create(Tag::Footer);
+		ui.add_class(root, "kit-statusbar");
+		ui.set_attr(root, "aria-label", "Status");
+		let group = |ui: &mut Ui<A>| {
+			let node = ui.create(Tag::Div);
+			ui.add_class(node, "sb-grp");
+			ui.append(root, node);
+			node
+		};
+		let lead = group(ui);
+		let spacer = ui.create(Tag::Span);
+		ui.add_class(spacer, "sb-sp");
+		ui.append(root, spacer);
+		let center = group(ui);
+		let trail = group(ui);
+		ui.append(parent, root);
+		StatusBarHandle { root, lead, center, trail }
 	}
 }

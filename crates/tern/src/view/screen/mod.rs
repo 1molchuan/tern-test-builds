@@ -50,7 +50,7 @@ pub mod world;
 
 use std::{cell::RefCell, fmt::Write as _, rc::Rc};
 
-use stencil_kit::{MenuItem, Segmented, SegmentedHandle};
+use stencil_kit::{MenuItem, Segmented, SegmentedHandle, SubmitPolicy, TextArea};
 use stencil_screen::{
 	Display, Failure, FailureKind, Mirror, Os, Region,
 	proto::{Cursor, Event, Open, Request},
@@ -333,17 +333,22 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 					on:lostpointercapture={move |app: &mut Tern, _| input::lost(app, id)}
 					on:wheel={move |app: &mut Tern, ev| input::wheel(app, id, ev)}/>
 			</div>
-			<textarea ref=input aria-label="Keyboard input for the shared screen"
-				spellcheck="false" autocomplete="off"
-				on:keydown={move |app: &mut Tern, ev| input::key_down(app, id, ev)}
-				on:keyup={move |app: &mut Tern, ev| input::key_up(app, id, ev)}
-				on:input={move |app: &mut Tern, ev| input::text(app, id, ev)}
-				on:blur={move |app: &mut Tern, _| input::blurred(app, id)}/>
+			<div ref=input_host class="sc-input-host"/>
 			<div ref=banner class="sc-banner" role="status"/>
 			<div ref=note class="sc-note"/>
 		</div>
 	);
-	ui.add_class(r.input, INPUT_CLASS);
+	let input = TextArea::default()
+		.label("Keyboard input for the shared screen")
+		.spellcheck(false)
+		.submit_policy(SubmitPolicy::Never)
+		.mount(ui, r.input_host)
+		.input;
+	ui.add_class(input, INPUT_CLASS);
+	ui.on(input, EventKind::KeyDown, move |app: &mut Tern, ev| input::key_down(app, id, ev));
+	ui.on(input, EventKind::KeyUp, move |app: &mut Tern, ev| input::key_up(app, id, ev));
+	ui.on(input, EventKind::Input, move |app: &mut Tern, ev| input::text(app, id, ev));
+	ui.on(input, EventKind::Blur, move |app: &mut Tern, _| input::blurred(app, id));
 	ui.on(r.canvas, EventKind::PointerCancel, move |app: &mut Tern, _| input::lost(app, id));
 	let mode = Segmented::default()
 		.option("fit", "Fit")
@@ -370,7 +375,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 		status: r.status,
 		stage: r.stage,
 		canvas: r.canvas,
-		input: r.input,
+		input,
 		note: r.note,
 		banner: r.banner,
 		scene,
@@ -1006,19 +1011,30 @@ fn show_note(ui: &mut Ui<Tern>, view: &ScreenView, note: &Note) {
 			(icon, true, title, sub)
 		},
 	};
-	let r = ui!(ui, view.note =>
-		<div class="sc-card">
-			<span ref=ring class="sc-ring"/>
-			<div class="sc-card-t">{title}</div>
-		</div>
-	);
-	if !sub.is_empty() {
-		ui!(ui, r.root => <div class="sc-card-s">{sub}</div>);
-	}
-	ui.toggle_class(r.ring, "bad", bad);
-	Component::<Tern>::mount(icon, ui, r.ring);
+	let card = stencil_kit::Empty::default()
+		.title(title)
+		.body(sub)
+		.kind(if bad {
+			stencil_kit::EmptyKind::Error
+		} else {
+			stencil_kit::EmptyKind::Loading
+		})
+		.skin(stencil_kit::EmptySkin {
+			root: "sc-card",
+			title: "sc-card-t",
+			body: "sc-card-s",
+			actions: "sc-card-acts",
+			..Default::default()
+		})
+		.mount(ui, view.note);
+	let ring = ui.create(stencil_ui::Tag::Span);
+	ui.add_class(ring, "sc-ring");
+	let first = ui.children(card.root).first().copied();
+	ui.insert_before(card.root, ring, first);
+	ui.toggle_class(ring, "bad", bad);
+	Component::<Tern>::mount(icon, ui, ring);
 	if matches!(note, Note::Connecting { .. }) {
-		ui.add_class(r.ring, "wait");
+		ui.add_class(ring, "wait");
 	}
 	let Note::Failed { failure, os, here, .. } = note else {
 		return;
@@ -1027,9 +1043,9 @@ fn show_note(ui: &mut Ui<Tern>, view: &ScreenView, note: &Note) {
 	if !matches!(failure.kind, FailureKind::CapturePermission | FailureKind::InputPermission)
 		&& !failure.message.is_empty()
 	{
-		ui!(ui, r.root => <div class="sc-card-err">{failure.message.clone()}</div>);
+		ui!(ui, card.root => <div class="sc-card-err">{failure.message.clone()}</div>);
 	}
-	let acts = ui!(ui, r.root => <div class="sc-card-acts"/>).root;
+	let acts = card.actions;
 	let settings = match failure.kind {
 		FailureKind::CapturePermission => Some(("Open Screen Recording settings", SCREEN_RECORDING)),
 		FailureKind::InputPermission => Some(("Open Accessibility settings", ACCESSIBILITY)),

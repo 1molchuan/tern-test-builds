@@ -293,22 +293,22 @@ fn acp_chats(app: &mut Tern) {
 		});
 		let on = !host_agents(app).keep_tui.contains(&agent.id);
 		let id = agent.id.clone();
-		let ui = &mut app.ui;
-		ui!(ui, ctl =>
-			<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()}
-				aria-label="Open as ACP chat" title="Open as ACP chat"
-				on:click={move |app: &mut Tern, ev: &mut Event| {
+		stencil_ui::Component::mount(
+			stencil_kit::Switch::default()
+				.checked(on)
+				.aria_label("Open as ACP chat")
+				.title("Open as ACP chat")
+				.on_change(move |app: &mut Tern, on| {
 					let keep = &mut host_agents(app).keep_tui;
-					let on = keep.contains(&id);
-					if on {
+					if *on {
 						keep.retain(|k| *k != id);
 					} else {
 						keep.push(id.clone());
 					}
-					app.ui.toggle_class(ev.current, "on", on);
-					app.ui.set_attr(ev.current, "aria-checked", on.to_string());
 					kit::save(app, At::Host);
-				}}><i class="knob"/></button>
+				}),
+			&mut app.ui,
+			ctl,
 		);
 	}
 }
@@ -325,17 +325,24 @@ fn own_tools_switch(
 	flip: impl Fn(&mut AgentSettings) -> Option<bool> + 'static,
 ) {
 	let label = format!("Use {name}'s own file and terminal tools");
-	ui!(ui, ctl =>
-		<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()}
-			aria-label={label.clone()} title={label}
-			on:click={move |app: &mut Tern, ev: &mut Event| {
-				let Some(on) = flip(host_agents(app)) else {
-					return;
-				};
-				app.ui.toggle_class(ev.current, "on", on);
-				app.ui.set_attr(ev.current, "aria-checked", on.to_string());
-				kit::save(app, At::Host);
-			}}><i class="knob"/></button>
+	stencil_ui::Component::mount(
+		stencil_kit::Switch::default()
+			.checked(on)
+			.aria_label(label.clone())
+			.title(label)
+			.on_change(move |app: &mut Tern, on| {
+				let result = flip(host_agents(app));
+				let actual = result.unwrap_or(!*on);
+				if let Some(root) = app.ui.children(ctl).last().copied() {
+					app.ui.toggle_class(root, "on", actual);
+					app.ui.set_attr(root, "aria-checked", actual.to_string());
+				}
+				if result.is_some() {
+					kit::save(app, At::Host);
+				}
+			}),
+		ui,
+		ctl,
 	);
 }
 
@@ -410,32 +417,28 @@ fn custom_list(app: &mut Tern) {
 	}
 	let claims = Rc::new(RefCell::new(claims));
 	let ui = &mut app.ui;
-	ui!(ui, ctl =>
-		<button class="btn sm" on:click={|app: &mut Tern, _| {
-			let custom = &mut host_agents(app).custom;
-			let id = (1..=custom.len() + 1)
-				.map(|n| format!("agent-{n}"))
-				.find(|id| !custom.iter().any(|a| a.id == *id))
-				.unwrap_or_default();
-			custom.push(CustomAgent {
-				id,
-				name: String::from("My agent"),
-				command: String::new(),
-				args: Vec::new(),
-				env: BTreeMap::new(),
-			});
-			kit::refresh(app);
-			kit::save(app, At::Host);
-		}}><i:plus/>"Add"</button>
-	);
-	let list = ui!(ui, sec => <div class="pf-list pf-db-list"/>).root;
-	if agents.is_empty() {
-		ui!(ui, list => <div class="pf-empty">"No custom agents."</div>);
-	}
+	kit::EditableList::add(ui, ctl, Icon::Plus, "Add", |app: &mut Tern| {
+		let custom = &mut host_agents(app).custom;
+		let id = (1..=custom.len() + 1)
+			.map(|n| format!("agent-{n}"))
+			.find(|id| !custom.iter().any(|a| a.id == *id))
+			.unwrap_or_default();
+		custom.push(CustomAgent {
+			id,
+			name: String::from("My agent"),
+			command: String::new(),
+			args: Vec::new(),
+			env: BTreeMap::new(),
+		});
+		kit::refresh(app);
+		kit::save(app, At::Host);
+	});
+	let list = kit::EditableList::mount(ui, sec, agents.len(), "No custom agents.");
+	ui.add_class(list.root, "pf-db-list");
 	for (i, agent) in agents.iter().enumerate() {
 		let (claims_id, claims_remove) = (Rc::clone(&claims), Rc::clone(&claims));
-		let r = ui!(ui, list =>
-			<div class="pf-item pf-db-ft">
+		let row = list.row(ui, "pf-db-ft");
+		let r = ui!(ui, row =>
 				<div class="pf-db-ft-in">
 					<input ref=name class="pf-in" placeholder="Name" autocomplete="off" spellcheck="false"
 						aria-label="Name"
@@ -468,16 +471,14 @@ fn custom_list(app: &mut Tern) {
 						}}/>
 					<div ref=btns class="pf-btns"/>
 				</div>
-				<button class="icon-btn" title="Remove" aria-label="Remove"
-					on:click={move |app: &mut Tern, _| {
-						let agents = host_agents(app);
-						if claims_remove.borrow_mut().remove(agents, i) {
-							kit::refresh(app);
-							kit::save(app, At::Host);
-						}
-					}}><i:trash/></button>
-			</div>
 		);
+		kit::EditableList::action(ui, row, Icon::Trash, "Remove", "Remove", move |app: &mut Tern| {
+			let agents = host_agents(app);
+			if claims_remove.borrow_mut().remove(agents, i) {
+				kit::refresh(app);
+				kit::save(app, At::Host);
+			}
+		});
 		let name = if agent.name.trim().is_empty() {
 			"the agent"
 		} else {
@@ -516,35 +517,31 @@ fn mcp_list(app: &mut Tern) {
 		.collect::<Vec<_>>()
 		.into();
 	let ui = &mut app.ui;
-	ui!(ui, ctl =>
-		<button class="btn sm" on:click={|app: &mut Tern, _| {
-			let mcp = &mut host_agents(app).mcp;
-			let name = (1..=mcp.len() + 1)
-				.map(|n| format!("server-{n}"))
-				.find(|name| !mcp.iter().any(|s| s.name == *name))
-				.unwrap_or_default();
-			mcp.push(McpServer {
-				name,
-				enabled: true,
-				agents: Vec::new(),
-				transport: McpTransport::Stdio {
-					command: String::new(),
-					args: Vec::new(),
-					env: BTreeMap::new(),
-				},
-			});
-			kit::refresh(app);
-			kit::save(app, At::Host);
-		}}><i:plus/>"Add"</button>
-	);
-	let list = ui!(ui, sec => <div class="pf-list pf-db-list"/>).root;
-	if servers.is_empty() {
-		ui!(ui, list => <div class="pf-empty">"No MCP servers."</div>);
-	}
+	kit::EditableList::add(ui, ctl, Icon::Plus, "Add", |app: &mut Tern| {
+		let mcp = &mut host_agents(app).mcp;
+		let name = (1..=mcp.len() + 1)
+			.map(|n| format!("server-{n}"))
+			.find(|name| !mcp.iter().any(|s| s.name == *name))
+			.unwrap_or_default();
+		mcp.push(McpServer {
+			name,
+			enabled: true,
+			agents: Vec::new(),
+			transport: McpTransport::Stdio {
+				command: String::new(),
+				args:    Vec::new(),
+				env:     BTreeMap::new(),
+			},
+		});
+		kit::refresh(app);
+		kit::save(app, At::Host);
+	});
+	let list = kit::EditableList::mount(ui, sec, servers.len(), "No MCP servers.");
+	ui.add_class(list.root, "pf-db-list");
 	for (i, server) in servers.iter().enumerate() {
 		let on = server.enabled;
-		let r = ui!(ui, list =>
-			<div class="pf-item pf-db-ft">
+		let row = list.row(ui, "pf-db-ft");
+		let r = ui!(ui, row =>
 				<div ref=fields class="pf-db-ft-in">
 					<input ref=name class="pf-in" placeholder="Name" autocomplete="off" spellcheck="false"
 						aria-label="Name"
@@ -553,17 +550,15 @@ fn mcp_list(app: &mut Tern) {
 							edit_mcp(app, i, |s| s.name = v);
 						}}/>
 				</div>
-				<button class="icon-btn" title="Remove" aria-label="Remove"
-					on:click={move |app: &mut Tern, _| {
-						let mcp = &mut host_agents(app).mcp;
-						if i < mcp.len() {
-							mcp.remove(i);
-							kit::refresh(app);
-							kit::save(app, At::Host);
-						}
-					}}><i:trash/></button>
-			</div>
 		);
+		kit::EditableList::action(ui, row, Icon::Trash, "Remove", "Remove", move |app: &mut Tern| {
+			let mcp = &mut host_agents(app).mcp;
+			if i < mcp.len() {
+				mcp.remove(i);
+				kit::refresh(app);
+				kit::save(app, At::Host);
+			}
+		});
 		ui.set_input_value(r.name, &server.name);
 		let fields = r.fields;
 		match &server.transport {
@@ -626,19 +621,22 @@ fn mcp_list(app: &mut Tern) {
 				<button ref=agents class="btn sm pf-pick" aria-label="Agents" aria-haspopup="menu">
 					<span class="v">{who}</span><i:chev/>
 				</button>
-				<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()}
-					aria-label="Enabled" title="Enabled"
-					on:click={move |app: &mut Tern, ev: &mut Event| {
-						let Some(server) = host_agents(app).mcp.get_mut(i) else {
-							return;
-						};
-						server.enabled = !server.enabled;
-						let on = server.enabled;
-						app.ui.toggle_class(ev.current, "on", on);
-						app.ui.set_attr(ev.current, "aria-checked", on.to_string());
-						kit::save(app, At::Host);
-					}}><i class="knob"/></button>
 			</div>
+		);
+		stencil_ui::Component::mount(
+			stencil_kit::Switch::default()
+				.checked(on)
+				.aria_label("Enabled")
+				.title("Enabled")
+				.on_change(move |app: &mut Tern, on| {
+					let Some(server) = host_agents(app).mcp.get_mut(i) else {
+						return;
+					};
+					server.enabled = *on;
+					kit::save(app, At::Host);
+				}),
+			ui,
+			b.root,
 		);
 		ui.on(b.transport, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
 			let Some(current) = app

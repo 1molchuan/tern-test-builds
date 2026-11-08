@@ -12,7 +12,7 @@
 //! processes sorted by any column (the block's [`ProcsBlock`], which the
 //! session keeps and every window shares), and the selected processes'
 //! details with Quit and Force Quit. The table is an engine virtual
-//! container ([`super::vrows`]): only the
+//! container ([`stencil_kit::rows`]): only the
 //! rows in view are mounted, refilled when a sample lands. Typing in the
 //! table filters it: a glass pill pops up over its bottom-right corner
 //! with what was typed and goes once the filter is cleared.
@@ -50,19 +50,17 @@ use std::{
 
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_harness::{CommandError, Settle};
-use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel};
+use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel, rows as vrows};
 use stencil_procs::{Proc, Snapshot};
 use stencil_sys::process::Signal;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, Items, Key, NodeId, PointerButton, ScrollBlock, Ui,
-	css::{Length, Property as P},
-	ui,
+	Component, Event, EventKind, Items, Key, NodeId, PointerButton, ScrollBlock, Ui, ui,
 };
 use stencil_window::grammar::{Grammar, OnOff};
 
 use self::table::{Cells, Fill, Row};
-use super::{Tern, menus, vrows};
+use super::{Tern, menus};
 use crate::{
 	daemon::{client::ProcsSession, procs::ProcsReply},
 	session::{
@@ -442,8 +440,8 @@ pub struct ProcsView {
 	paused:   Option<Icon>,
 	/// The update interval button.
 	speed:    NodeId,
-	/// The column headers, by [`Column::ALL`].
-	heads:    [NodeId; 8],
+	/// Shared table headers and column geometry.
+	heads:    stencil_kit::Table<Tern>,
 	/// The scrolling table (focusable: it takes the keys).
 	list:     NodeId,
 	/// Loading, empty and unavailable messages over the table.
@@ -562,7 +560,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 			);
 			[t.area, t.line]
 		} else {
-			let b = ui!(ui, r.root => <span class="pr-bar" aria-hidden="true"><i ref=fill/></span>);
+			let b = stencil_kit::Meter::new("Memory", 0.0).mount(ui, r.root);
+			ui.add_class(b.root, "pr-bar");
 			[b.fill, b.root]
 		};
 		Meter { root: r.root, value: r.value, paint }
@@ -579,23 +578,14 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 				<button ref=pause class="icon-btn pr-pause"
 					on:click={move |app: &mut Tern, _| toggle_paused(app)}/>
 			</div>
-			<div ref=head class="pr-head" role="row"/>
+			<div ref=head class="pr-head"/>
 			<div class="pr-table">
 				<div ref=list class="pr-list" role="grid" aria-label="Processes" tabindex="0"
 					on:keydown={move |app: &mut Tern, ev| list_key(app, id, ev)}
 					on:pointerdown={move |app: &mut Tern, ev| press(app, id, ev)}
 					on:dblclick={move |app: &mut Tern, ev| double_click(app, id, ev)}/>
 				<div ref=note class="pr-note"/>
-				<label ref=find class="pr-find">
-					<i:search/>
-					<input ref=filter type="search" placeholder="Filter" aria-label="Filter processes"
-						spellcheck="false" autocomplete="off"
-						on:input={move |app: &mut Tern, ev| filtered(app, id, ev)}
-						on:keydown={move |app: &mut Tern, ev| filter_key(app, id, ev)}/>
-					<span ref=count class="pr-count"/>
-					<button class="icon-btn pr-find-x" title="Clear filter  esc" aria-label="Clear filter" tabindex="-1"
-						on:click={move |app: &mut Tern, _| clear_filter(app, id)}><i:x/></button>
-				</label>
+				<div ref=find_host/>
 			</div>
 			<div ref=foot class="pr-foot">
 				<span ref=icon class="pr-fic" aria-hidden="true"/>
@@ -614,6 +604,17 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 			</div>
 		</div>
 	);
+	let find = stencil_kit::SearchField::default()
+		.placeholder("Filter")
+		.label("Filter processes")
+		.host_escape()
+		.on_input(move |app: &mut Tern, text| set_query(app, id, text))
+		.mount(ui, r.find_host);
+	ui.add_class(find.root, "pr-find");
+	let count = ui.create(stencil_ui::Tag::Span);
+	ui.add_class(count, "pr-count");
+	ui.append(find.root, count);
+	ui.on(find.input, EventKind::KeyDown, move |app: &mut Tern, ev| filter_key(app, id, ev));
 	let meters = [
 		meter(ui, r.meters, "CPU", "cpu", true),
 		meter(ui, r.meters, "Memory", "mem", false),
@@ -629,43 +630,48 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 		})
 		.mount(ui, r.modes);
 	// Tab into the closed pill opens it, as typing does.
-	ui.on(r.filter, EventKind::FocusIn, move |app: &mut Tern, _| show_find(app, id));
+	ui.on(find.input, EventKind::FocusIn, move |app: &mut Tern, _| show_find(app, id));
 	// An empty filter left behind goes (after focus has moved on).
-	ui.on(r.filter, EventKind::FocusOut, move |app: &mut Tern, _| {
+	ui.on(find.input, EventKind::FocusOut, move |app: &mut Tern, _| {
 		app.ui.after(0.0, move |app: &mut Tern| show_find(app, id));
 	});
 	ui.add_class(mode.root, "mode-seg");
 	ui.set_attr(mode.root, "aria-label", "Show as");
-	let heads = Column::ALL.map(|column| {
-		let h = ui!(ui, r.head =>
-			<button class="pr-h" role="columnheader"
-				on:click={move |app: &mut Tern, _| { app.session.sort_procs(id, column); app.render(); }}>
-				<span class="lbl">{column.label()}</span>
-				<i:chev/>
-			</button>
-		);
-		ui.add_class(h.root, column.code());
-		h.root
-	});
 	ui.observe_size(r.root, resized);
-	let table = vrows::container(ui, r.list, 0, stencil_kit::TREE_ROW);
-	ui.set_items(table, Items {
-		mount:   Box::new(move |app: &mut Tern, i| mount_row(app, id, i)),
-		unmount: Box::new(move |app: &mut Tern, _, node| {
-			if let Some(view) = app.stage.procs_mut(id) {
-				view.cells.remove(&node);
-			}
-			app.ui.remove(node);
-		}),
-	});
+	let columns = table::columns();
+	let table = stencil_kit::Table::mount(
+		ui,
+		r.head,
+		r.list,
+		&columns,
+		stencil_kit::TREE_ROW,
+		Items {
+			mount:   Box::new(move |app: &mut Tern, i| mount_row(app, id, i)),
+			unmount: Box::new(move |app: &mut Tern, _, node| {
+				if let Some(view) = app.stage.procs_mut(id) {
+					view.cells.remove(&node);
+				}
+				app.ui.remove(node);
+			}),
+		},
+		move |app: &mut Tern, col, _| {
+			app.session.sort_procs(id, Column::ALL[col]);
+			app.render();
+		},
+	);
+	for (column, &head) in Column::ALL.into_iter().zip(&table.headers) {
+		ui.add_class(head, column.code());
+	}
+	let body = table.body;
+	let heads = table;
 	ProcsView {
 		id,
 		root: r.root,
 		meters,
 		summary: r.summary,
-		find: r.find,
-		filter: r.filter,
-		count: r.count,
+		find: find.root,
+		filter: find.input,
+		count,
 		mode,
 		pause: r.pause,
 		paused: None,
@@ -673,7 +679,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 		heads,
 		list: r.list,
 		note: r.note,
-		table,
+		table: body,
 		cells: HashMap::new(),
 		foot: Foot {
 			root:    r.foot,
@@ -992,11 +998,11 @@ fn refill(ui: &mut Ui<Tern>, view: &mut ProcsView, procs: &[Proc], only: Option<
 /// Builds a row of block `id`'s table for the engine to mount, filled
 /// from the latest snapshot.
 fn mount_row(app: &mut Tern, id: u64, row: usize) -> NodeId {
-	let node = vrows::row(&mut app.ui);
-	let cells = Fill::create(&mut app.ui, node);
+	let node = vrows::row(&mut app.ui, "tree-row");
 	let snap = app.procs.snapshot_of(id);
 	let Tern { ui, stage, .. } = app;
 	if let Some(view) = stage.procs_mut(id) {
+		let cells = Fill::create(ui, node, &view.heads.columns);
 		view.cells.insert(node, cells);
 		if let Some(snap) = snap {
 			refill(ui, view, &snap.procs, Some((node, row)));
@@ -1042,16 +1048,17 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &mut ProcsView, block: ProcsBlock, procs: &
 		.mode
 		.set_value(ui, if block.tree { "tree" } else { "list" });
 	ui.toggle_class(view.root, "flat", !block.tree);
-	for (column, head) in Column::ALL.into_iter().zip(view.heads) {
-		let on = column == block.sort;
-		ui.toggle_class(head, "on", on);
-		ui.toggle_class(head, "up", on && !block.descending);
-		let sort = match (on, block.descending) {
-			(false, _) => "none",
-			(true, true) => "descending",
-			(true, false) => "ascending",
-		};
-		ui.set_attr(head, "aria-sort", sort);
+	let index = Column::ALL
+		.iter()
+		.position(|column| *column == block.sort)
+		.unwrap_or(0);
+	let direction = if block.descending {
+		stencil_kit::table::SortDirection::Descending
+	} else {
+		stencil_kit::table::SortDirection::Ascending
+	};
+	view.heads.set_sort(ui, Some((index, direction)));
+	for (column, &head) in Column::ALL.into_iter().zip(&view.heads.headers) {
 		ui.set_attr(head, "title", format!("Sort by {}", column.label().trim_start_matches("% ")));
 	}
 }
@@ -1079,9 +1086,13 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, history: &V
 	let used = format!("{} of {}", units::size(t.memory_used), units::size(t.memory_total));
 	ui.set_text(mem.value, &used);
 	let share = history.back().map_or_default(|h| h[2]);
-	ui.style(mem.paint[0])
-		.set(P::Width, Length::Percent(share * 100.0));
-	ui.toggle_class(mem.root, "high", share > 0.9);
+	stencil_kit::MeterHandle { root: mem.paint[1], fill: mem.paint[0] }
+		.set_value(ui, f64::from(share));
+	ui.toggle_class(
+		mem.root,
+		"high",
+		stencil_kit::meter::level(Some(f64::from(share)), Some(0.9), None).is_some(),
+	);
 	let swap = if t.swap_total > 0 {
 		format!(" · swap {} of {}", units::size(t.swap_used), units::size(t.swap_total))
 	} else {
@@ -1103,7 +1114,18 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, history: &V
 	}
 	ui.set_text(view.summary, &sum);
 	if t.uptime >= 60 {
-		ui.set_attr(view.summary, "title", format!("Up {}", units::ago(0, t.uptime)));
+		ui.set_attr(
+			view.summary,
+			"title",
+			format!(
+				"Up {}",
+				stencil_time::ago(
+					i64::try_from(t.uptime).unwrap_or(i64::MAX),
+					0,
+					stencil_time::Format::COMPACT,
+				)
+			),
+		);
 	}
 }
 
@@ -1112,28 +1134,15 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, history: &V
 fn trace(ui: &mut Ui<Tern>, meter: &Meter, shares: impl ExactSizeIterator<Item = f32>) {
 	let (w, h) = TRACE;
 	let n = shares.len();
-	#[expect(clippy::cast_precision_loss, reason = "at most HISTORY points")]
-	let step = w / (HISTORY - 1) as f32;
-	#[expect(clippy::cast_precision_loss, reason = "at most HISTORY points")]
-	let start = w - step * (n.max(1) - 1) as f32;
-	let mut line = String::new();
-	let mut last = start;
-	for (i, s) in shares.enumerate() {
-		#[expect(clippy::cast_precision_loss, reason = "at most HISTORY points")]
-		let x = step.mul_add(i as f32, start);
-		let y = (h - 1.0) - s.clamp(0.0, 1.0) * (h - 2.0);
-		let _ = write!(line, "{}{x:.1} {y:.1}", if i == 0 { "M" } else { " L" });
-		last = x;
-	}
-	if line.is_empty() {
-		return;
-	}
-	// A lone sample's area is a vertical line: nothing to fill.
-	let area = if n < 2 {
-		String::new()
-	} else {
-		format!("{line} L{last:.1} {h} L{start:.1} {h} Z")
-	};
+	let points: Vec<_> = shares
+		.enumerate()
+		.map(|(i, share)| {
+			let x = stencil_kit::meter::at(HISTORY - n + i, HISTORY);
+			let y = (1.0 + f64::from(share.clamp(0.0, 1.0)) * f64::from(h - 2.0)) / f64::from(h);
+			Some((x, y))
+		})
+		.collect();
+	let (line, area) = stencil_kit::meter::paths(&points, f64::from(w), f64::from(h), f64::from(h));
 	ui.set_attr(meter.paint[0], "d", area);
 	ui.set_attr(meter.paint[1], "d", line);
 }
@@ -1216,12 +1225,12 @@ fn facts(p: &Proc, snap: &Snapshot) -> String {
 		.duration_since(web_time::UNIX_EPOCH)
 		.map_or_default(|d| d.as_secs());
 	if p.started > 0 {
-		let ago = units::ago(p.started, now);
-		out.push(if ago == "just now" {
-			String::from("started just now")
-		} else {
-			format!("started {ago} ago")
-		});
+		let ago = stencil_time::ago(
+			i64::try_from(now).unwrap_or(i64::MAX),
+			i64::try_from(p.started).unwrap_or(i64::MAX),
+			stencil_time::Format::PROSE,
+		);
+		out.push(format!("started {ago}"));
 	}
 	if let Some(n) = p.threads {
 		out.push(format!("{n} threads"));
@@ -1499,12 +1508,6 @@ fn set_query(app: &mut Tern, id: u64, text: &str) {
 		}
 	}
 	show_find(app, id);
-}
-
-/// The filter's text changed.
-fn filtered(app: &mut Tern, id: u64, ev: &Event) {
-	let text = app.ui.input_value(ev.target).to_owned();
-	set_query(app, id, &text);
 }
 
 /// Keys in the filter: ↓ and ↵ go to the table (its first row when none is

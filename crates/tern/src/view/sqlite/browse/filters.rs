@@ -112,7 +112,7 @@ pub fn sync(
 			}
 		})
 		.collect();
-	let slots: Vec<Option<NodeId>> = (0..cols).map(|c| tab.grid.extra_slot(c)).collect();
+	let slots: Vec<Option<NodeId>> = (0..cols).map(|c| tab.grid.filter_slot(c)).collect();
 	let state = &mut view.browse.columns.filters;
 	state
 		.fields
@@ -192,14 +192,14 @@ const fn pattern_error(_pattern: &str) -> Option<String> {
 
 /// Mounts the filter field of grid column `col` (`name`) into `slot`.
 fn mount_field(ui: &mut Ui<Tern>, slot: NodeId, id: u64, col: usize, name: &str) -> FieldHandle {
-	let handle = TextField::<Tern>::default()
+	let field = TextField::<Tern>::default()
 		.sm(true)
 		.mono(true)
 		.placeholder("Filter")
 		.label(format!("Filter {name}"))
 		.on_input(move |app: &mut Tern, text: &str| delay(app, id, col, text))
-		.on_commit(move |app: &mut Tern, text: &str| set_filter(app, id, col, text))
-		.mount(ui, slot);
+		.on_commit(move |app: &mut Tern, text: &str| set_filter(app, id, col, text));
+	let handle = stencil_kit::grid::table::filter_field_with(ui, slot, field);
 	ui.add_class(handle.root, "sq-filter");
 	ui.set_attr(handle.input, "spellcheck", "false");
 	let input = handle.input;
@@ -350,18 +350,19 @@ fn filter_change(
 
 /// [`set_filter`] once edits are resolved.
 fn apply_filter(app: &mut Tern, id: u64, col: usize, text: &str) {
-	let Some((table, name)) = filter_change(app, id, col, text) else {
+	use stencil_kit::grid::table::TableSource as _;
+
+	let Some((_, name)) = filter_change(app, id, col, text) else {
 		return;
 	};
-	app.session.update_sqlite_project(id, |p| {
-		let filters = &mut p.settings_mut(&table).filters;
-		if text.is_empty() {
-			filters.remove(&name);
-		} else {
-			filters.insert(name.clone(), text.to_owned());
-		}
-	});
-	super::requery(app, id);
+	let mut source = super::BrowseSource { app, id };
+	let mut query = source.query();
+	if text.is_empty() {
+		query.filters.remove(&name);
+	} else {
+		query.filters.insert(name, text.to_owned());
+	}
+	source.submit(query);
 }
 
 /// Sets block `id`'s global filter from the field's `text`: its
@@ -395,12 +396,15 @@ fn global_change(
 
 /// [`set_global`] once edits are resolved.
 fn apply_global(app: &mut Tern, id: u64, text: &str) {
-	let Some((table, terms)) = global_change(app, id, text) else {
+	use stencil_kit::grid::table::TableSource as _;
+
+	let Some((_, terms)) = global_change(app, id, text) else {
 		return;
 	};
-	app.session
-		.update_sqlite_project(id, |p| p.settings_mut(&table).global_filters = terms);
-	super::requery(app, id);
+	let mut source = super::BrowseSource { app, id };
+	let mut query = source.query();
+	query.global_filters = terms;
+	source.submit(query);
 }
 
 /// Clear Filters: every column filter and the global filter of the

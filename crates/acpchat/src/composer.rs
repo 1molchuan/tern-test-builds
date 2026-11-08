@@ -8,9 +8,12 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use stencil_textbuf::segment::{
+	self, next_grapheme, prev_grapheme, word_left as prev_word, word_right as next_word,
+};
 use tern_sdk::{Key, wire::Edit};
 
-use crate::history::History;
+use crate::history::{Browse, Dir, History};
 
 /// Typing within this window joins one undo step.
 const UNDO_MERGE: Duration = Duration::from_millis(800);
@@ -52,6 +55,8 @@ pub struct Composer {
 	pub text:    String,
 	/// The caret, in UTF-16 units.
 	pub cursor:  usize,
+	/// The caret's byte offset used by editing operations.
+	byte_cursor: usize,
 	/// Bumped on every change, so the app knows to render.
 	pub rev:     u64,
 	undo:        VecDeque<Snapshot>,
@@ -61,9 +66,7 @@ pub struct Composer {
 	/// The kill ring's one entry (`ctrl+y` yanks it).
 	kill:        String,
 	/// The history entry shown while browsing it.
-	browse:      Option<usize>,
-	/// The unsent draft browsing the history replaced.
-	draft:       String,
+	browse:      Browse,
 	history:     History,
 	attachments: Vec<Attachment>,
 }
@@ -74,13 +77,13 @@ impl Composer {
 		Self {
 			text: String::new(),
 			cursor: 0,
+			byte_cursor: 0,
 			rev: 0,
 			undo: VecDeque::new(),
 			redo: Vec::new(),
 			last_edit: None,
 			kill: String::new(),
-			browse: None,
-			draft: String::new(),
+			browse: Browse::new(),
 			history,
 			attachments: Vec::new(),
 		}
@@ -102,8 +105,9 @@ impl Composer {
 		self.undo.clear();
 		self.redo.clear();
 		self.last_edit = None;
-		self.browse = None;
+		self.browse.reset();
 		self.cursor = 0;
+		self.byte_cursor = 0;
 		self.changed();
 		text
 	}
@@ -147,10 +151,12 @@ impl Composer {
 		let Some(prev) = self.undo.pop_back() else {
 			return;
 		};
-		let now =
-			Snapshot { text: std::mem::replace(&mut self.text, prev.text), cursor: self.cursor };
+		let now = Snapshot {
+			text:   std::mem::replace(&mut self.text, prev.text),
+			cursor: self.byte_cursor,
+		};
 		self.redo.push(now);
-		self.cursor = prev.cursor;
+		self.place(prev.cursor);
 		self.last_edit = None;
 		self.changed();
 	}
@@ -160,10 +166,12 @@ impl Composer {
 		let Some(next) = self.redo.pop() else {
 			return;
 		};
-		let now =
-			Snapshot { text: std::mem::replace(&mut self.text, next.text), cursor: self.cursor };
+		let now = Snapshot {
+			text:   std::mem::replace(&mut self.text, next.text),
+			cursor: self.byte_cursor,
+		};
 		self.undo.push_back(now);
-		self.cursor = next.cursor;
+		self.place(next.cursor);
 		self.last_edit = None;
 		self.changed();
 	}
@@ -217,7 +225,7 @@ impl Composer {
 					// lines).
 					let end = line_end(text, at);
 					let to = if end == at {
-						(end + 1).min(text.len())
+						next_grapheme(text, end)
 					} else {
 						end
 					};
@@ -324,12 +332,13 @@ impl Composer {
 	}
 
 	/// The caret's byte offset.
-	fn at(&self) -> usize {
-		byte_of(&self.text, self.cursor)
+	const fn at(&self) -> usize {
+		self.byte_cursor
 	}
 
 	/// Puts the caret at byte offset `byte`.
 	fn place(&mut self, byte: usize) {
+		self.byte_cursor = byte;
 		self.cursor = len16(&self.text[..byte]);
 	}
 
@@ -360,46 +369,24 @@ impl Composer {
 		}
 		let col = len16(&text[start..at]);
 		let target = match dir {
-			Dir::Up => line_start(text, start - 1),
-			Dir::Down => end + 1,
+			Dir::Up => line_start(text, prev_grapheme(text, start)),
+			Dir::Down => next_grapheme(text, end),
 		};
 		let line = &text[target..line_end(text, target)];
 		// The same UTF-16 column can fall inside a wider grapheme (an emoji) on
 		// the target line.
-		let to = target + boundary_at(line, byte_of(line, col));
+		let to = target + segment::snap(line, byte_of(line, col));
 		self.move_to(to);
 	}
 
 	/// Steps through the prompt history; stepping past the newest entry
 	/// restores the unsent draft.
 	fn browse_history(&mut self, dir: Dir) {
-		let count = self.history.items().len();
-		if count == 0 {
+		let Some(text) = self.browse.step(&self.history, &self.text, dir) else {
 			return;
-		}
-		let from = match (self.browse, dir) {
-			(Some(at), _) => at,
-			(None, Dir::Down) => return,
-			(None, Dir::Up) => {
-				self.draft.clone_from(&self.text);
-				count
-			},
 		};
-		let to = match dir {
-			Dir::Up => from.saturating_sub(1),
-			Dir::Down => (from + 1).min(count),
-		};
-		if to == from {
-			return;
-		}
-		if to == count {
-			self.browse = None;
-			self.text = std::mem::take(&mut self.draft);
-		} else {
-			self.browse = Some(to);
-			self.text.clone_from(&self.history.items()[to]);
-		}
-		self.cursor = len16(&self.text);
+		self.text = text;
+		self.place(self.text.len());
 		self.changed();
 	}
 
@@ -445,7 +432,7 @@ impl Composer {
 		if !merge || !burst || self.undo.is_empty() {
 			self
 				.undo
-				.push_back(Snapshot { text: self.text.clone(), cursor: self.cursor });
+				.push_back(Snapshot { text: self.text.clone(), cursor: self.byte_cursor });
 			if self.undo.len() > UNDO_LIMIT {
 				self.undo.pop_front();
 			}
@@ -458,13 +445,6 @@ impl Composer {
 	const fn changed(&mut self) {
 		self.rev += 1;
 	}
-}
-
-/// A vertical direction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Dir {
-	Up,
-	Down,
 }
 
 /// `text`'s length in UTF-16 units.
@@ -488,62 +468,12 @@ fn byte_of(text: &str, at: usize) -> usize {
 
 /// The start of the line holding byte offset `at`.
 fn line_start(text: &str, at: usize) -> usize {
-	text[..at].rfind('\n').map_or_default(|i| i + 1)
+	segment::line_at(text, at).0
 }
 
 /// The end of the line holding byte offset `at` (its newline).
 fn line_end(text: &str, at: usize) -> usize {
-	text[at..].find('\n').map_or(text.len(), |i| at + i)
-}
-
-/// `at` when it is a grapheme boundary of `text`, else the boundary before it.
-fn boundary_at(text: &str, at: usize) -> usize {
-	if at >= text.len() {
-		return text.len();
-	}
-	xutf::grapheme_indices_str(text)
-		.map(|(i, _)| i)
-		.take_while(|&i| i <= at)
-		.last()
-		.unwrap_or(0)
-}
-
-/// The grapheme boundary before byte offset `at`.
-fn prev_grapheme(text: &str, at: usize) -> usize {
-	xutf::grapheme_indices_str(text)
-		.map(|(i, _)| i)
-		.take_while(|&i| i < at)
-		.last()
-		.unwrap_or(0)
-}
-
-/// The grapheme boundary after byte offset `at`.
-fn next_grapheme(text: &str, at: usize) -> usize {
-	xutf::grapheme_indices_str(text)
-		.map(|(i, g)| i + g.len())
-		.find(|&end| end > at)
-		.unwrap_or(text.len())
-}
-
-/// Whether `c` belongs to a word (`[\p{L}\p{N}_]`).
-fn is_word(c: char) -> bool {
-	c.is_alphanumeric() || c == '_'
-}
-
-/// The start of the word before byte offset `at`.
-fn prev_word(text: &str, at: usize) -> usize {
-	let mut chars = text[..at].char_indices().rev().peekable();
-	while chars.next_if(|&(_, c)| !is_word(c)).is_some() {}
-	while chars.next_if(|&(_, c)| is_word(c)).is_some() {}
-	chars.peek().map_or_default(|&(i, c)| i + c.len_utf8())
-}
-
-/// The end of the word after byte offset `at`.
-fn next_word(text: &str, at: usize) -> usize {
-	let mut chars = text[at..].char_indices().peekable();
-	while chars.next_if(|&(_, c)| !is_word(c)).is_some() {}
-	while chars.next_if(|&(_, c)| is_word(c)).is_some() {}
-	chars.peek().map_or(text.len(), |&(i, _)| at + i)
+	segment::line_at(text, at).1
 }
 
 #[cfg(test)]
@@ -613,6 +543,21 @@ mod tests {
 		assert_eq!(c.take(), "draft");
 		c.key(&key("up"));
 		assert_eq!(c.text, "draft", "a sent prompt joins the history");
+	}
+
+	#[test]
+	fn unicode_motion_and_undo_keep_wire_cursor_in_sync() {
+		let mut c = Composer::new(History::default());
+		c.set("a👩‍💻b", None);
+		c.key(&key("left"));
+		c.key(&key("backspace"));
+		assert_eq!(c.text, "ab");
+		assert_eq!(c.cursor, 1);
+		c.undo();
+		assert_eq!(c.text, "a👩‍💻b");
+		assert_eq!(c.cursor, 6);
+		c.redo();
+		assert_eq!(c.cursor, 1);
 	}
 
 	#[test]

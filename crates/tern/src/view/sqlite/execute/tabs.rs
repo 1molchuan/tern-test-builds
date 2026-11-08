@@ -19,11 +19,11 @@ use std::path::{Path, PathBuf};
 use stencil_code::{CodeView, Document, FileMeta, Kind, Layout};
 use stencil_db::sqlite::project::{SqlSource, SqlTab};
 use stencil_editor::Load;
-use stencil_kit::ToastLevel;
+use stencil_kit::{InlineEdit, ToastLevel};
 use stencil_system::{FileFilter, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::{ChangeSet, EditKind, Rope, Selections, Transaction, encoding};
-use stencil_ui::{Event, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{Component, Event, NodeId, PointerButton, Ui, ui};
 
 use super::{Applied, Asked, complete, results};
 use crate::{
@@ -1315,8 +1315,7 @@ pub fn sync_strip(
 fn mount_chip(ui: &mut Ui<Tern>, strip: NodeId, id: u64, chip: &Chip) {
 	let key = chip.key;
 	let r = ui!(ui, strip =>
-		<div class="sq-x-tab" role="tab" aria-selected={if chip.current { "true" } else { "false" }}
-			on:click={move |app: &mut Tern, _| select_key(app, id, key)}
+		<div class="sq-x-tab"
 			on:dblclick={move |app: &mut Tern, _| start_rename(app, id, Some(key))}
 			on:pointerdown={move |app: &mut Tern, ev| chip_down(app, id, key, ev)}
 			on:pointermove={move |app: &mut Tern, ev| chip_move(app, id, ev)}
@@ -1325,7 +1324,9 @@ fn mount_chip(ui: &mut Ui<Tern>, strip: NodeId, id: u64, chip: &Chip) {
 			<span ref=label class="sq-x-tab-t"/>
 		</div>
 	);
-	ui.toggle_class(r.root, "on", chip.current);
+	stencil_kit::Tabs::<Tern>::attach_tab(ui, strip, r.root, chip.current, move |app| {
+		select_key(app, id, key);
+	});
 	ui.toggle_class(r.root, "running", chip.running);
 	ui.set_attr(r.root, "title", match &chip.file {
 		Some(path) => path.to_string_lossy().into_owned(),
@@ -1339,20 +1340,28 @@ fn mount_chip(ui: &mut Ui<Tern>, strip: NodeId, id: u64, chip: &Chip) {
 		ui!(ui, r.ic => <i:code/>);
 	}
 	if chip.renaming {
-		let title = chip.title.clone();
-		let input = ui!(ui, r.label =>
-			<input class="sq-x-rename" spellcheck="false" aria-label="Tab name" value={title}
-				on:keydown={move |app: &mut Tern, ev| rename_keys(app, id, key, ev)}
-				on:blur={move |app: &mut Tern, ev| {
-					let value = app.ui.input_value(ev.current).to_owned();
-					if app.stage.sqlite(id).is_some_and(|v| v.execute.renaming == Some(key)) {
-						rename(app, id, key, &value);
-					}
-				}}/>
-		)
-		.root;
-		ui.focus(input);
-		ui.select_input(input);
+		InlineEdit::default()
+			.class("sq-x-rename")
+			.label("Tab name")
+			.value(&chip.title)
+			.on_commit(move |app: &mut Tern, value| {
+				if app
+					.stage
+					.sqlite(id)
+					.is_some_and(|v| v.execute.renaming == Some(key))
+				{
+					rename(app, id, key, value);
+				}
+			})
+			.on_cancel(move |app: &mut Tern| {
+				if let Some(view) = app.stage.sqlite_mut(id) {
+					view.execute.renaming = None;
+					view.execute.strip_shown = None;
+				}
+				focus_current(app, id);
+				app.render();
+			})
+			.mount(ui, r.label);
 	} else {
 		ui.set_text(r.label, &chip.title);
 	}
@@ -1365,28 +1374,6 @@ fn mount_chip(ui: &mut Ui<Tern>, strip: NodeId, id: u64, chip: &Chip) {
 				on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 				on:click={move |app: &mut Tern, ev| { ev.stop(); ask_close(app, id, Some(key)); }}><i:x/></button>
 		);
-	}
-}
-
-/// The rename field's keys: ⏎ renames, Esc cancels.
-fn rename_keys(app: &mut Tern, id: u64, key: u32, ev: &mut Event) {
-	match ev.key {
-		Some(stencil_ui::Key::Enter) => {
-			let value = app.ui.input_value(ev.current).to_owned();
-			ev.prevent();
-			rename(app, id, key, &value);
-		},
-		Some(stencil_ui::Key::Escape) => {
-			ev.prevent();
-			ev.stop();
-			if let Some(view) = app.stage.sqlite_mut(id) {
-				view.execute.renaming = None;
-				view.execute.strip_shown = None;
-			}
-			focus_current(app, id);
-			app.render();
-		},
-		_ => {},
 	}
 }
 

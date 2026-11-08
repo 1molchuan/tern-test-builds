@@ -45,13 +45,18 @@ use std::{
 
 use stencil_editor::Crumb;
 use stencil_icons::Entry as IconEntry;
-use stencil_kit::fuzzy::fuzzy;
+use stencil_kit::{
+	AttachedPopover, Empty, EmptySize, FieldHandle, ListboxRow, Popover, PopoverDismiss,
+	SearchField, Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes,
+	TreeSelectMode, mark_hits, match_listbox_rows,
+};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, Held, InlineStyle, Key, NodeId, ScrollBlock, Ui, css::Property as P, ui,
+	Component as UiComponent, Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, Ui,
+	css::Property as P, ui,
 };
 
-use super::{Tern, palette::mark_hits};
+use super::Tern;
 use crate::{
 	browse::{self, Entry, Listing, Source},
 	session::{
@@ -100,16 +105,20 @@ pub struct Step {
 #[derive(Default)]
 pub struct Crumbs {
 	/// `.tn-crumbs`, the glass card; `[hidden]` while closed.
-	root:  NodeId,
+	root:    NodeId,
 	/// The filter field.
-	input: NodeId,
+	input:   NodeId,
+	/// The field wrapper and clear button.
+	field:   Option<FieldHandle>,
+	/// Registered overlay.
+	popover: Option<AttachedPopover>,
 	/// The scrolling tree.
-	list:  NodeId,
+	list:    NodeId,
 	/// The open picker (`None`: closed).
-	open:  Option<Open>,
+	open:    Option<Open>,
 	/// Each directory's checkout root (`None`: in none), as
 	/// [`crate::gitinfo::root_of`] found it.
-	roots: HashMap<PathBuf, Option<PathBuf>>,
+	roots:   HashMap<PathBuf, Option<PathBuf>>,
 }
 
 /// An open picker.
@@ -138,8 +147,10 @@ struct Open {
 	pending: Vec<Pending>,
 	/// The rows shown that can be selected: (node, row).
 	rows:    Vec<(usize, NodeId)>,
-	/// The selected row.
-	sel:     Option<usize>,
+	/// Stable selected node.
+	sel:     Selection<usize>,
+	/// Keyboard tree controller.
+	nav:     TreeNav,
 	/// Select the target's row once its listing lands.
 	reveal:  bool,
 	/// Opens above the crumb.
@@ -196,23 +207,6 @@ enum Line {
 	Row { node: usize, hits: Vec<usize>, matched: bool, expanded: bool },
 	/// A dim line at `depth`: loading, empty, an error, no matches.
 	Note { depth: usize, text: String },
-}
-
-/// What a key does while the picker is open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Act {
-	/// Move the selection this many rows (wrapping).
-	Move(isize),
-	/// Move a page down (`true`) or up, stopping at the ends.
-	Page(bool),
-	/// Expand a folder, or go into an open one.
-	Right,
-	/// Collapse an open folder, or go to the parent.
-	Left,
-	/// Open the file (beside the block with `true`) or toggle the folder.
-	Enter(bool),
-	/// Clear the filter, else close.
-	Escape,
 }
 
 /// Where focus goes as the picker closes.
@@ -317,18 +311,21 @@ pub fn mount(app: &mut Tern) {
 	let r = ui!(ui, body =>
 		<div class="tn-crumbs" role="dialog" aria-label="Browse folder" hidden
 			on:pointerdown={keep_focus}>
-			<div class="tn-crumbs-q">
-				<i:search/>
-				<input ref=input autocomplete="off" spellcheck="false" placeholder="Filter"
-					aria-label="Filter files"
-					on:input={|app: &mut Tern, _| filtered(app)}
-					on:keydown={keydown}/>
-			</div>
-			<div ref=list class="tn-crumbs-list" role="tree" aria-label="Files"></div>
+			<div ref=field class="tn-crumbs-q"></div>
+			<div ref=list id="tn-crumbs-tree" class="tn-crumbs-list" role="tree" aria-label="Files"></div>
 		</div>
 	);
+	let field = SearchField::<Tern>::default()
+		.placeholder("Filter")
+		.label("Filter files")
+		.on_input(|app, _| filtered(app))
+		.host_escape()
+		.mount(ui, r.field);
+	ui.set_attr(field.input, "aria-controls", "tn-crumbs-tree");
+	ui.on(field.input, EventKind::KeyDown, keydown);
 	app.crumbs.root = r.root;
-	app.crumbs.input = r.input;
+	app.crumbs.input = field.input;
+	app.crumbs.field = Some(field);
 	app.crumbs.list = r.list;
 }
 
@@ -389,14 +386,17 @@ pub fn open(app: &mut Tern, block: u64, at: Crumb, crumb: NodeId) {
 		top: Kids::Loading,
 		pending: vec![Pending { slot: None, listing, got: Vec::new() }],
 		rows: Vec::new(),
-		sel: None,
+		sel: Selection::new(),
+		nav: TreeNav::default().wrap(true),
 		reveal: true,
 		up: false,
 		width: 0.0,
 	});
 	mark(&mut app.ui, crumb, true);
 	let (root, input) = (app.crumbs.root, app.crumbs.input);
-	app.ui.set_input_value(input, "");
+	if let Some(field) = app.crumbs.field {
+		field.set_value(&mut app.ui, "");
+	}
 	app.ui.set_style(root, "");
 	app.ui.remove_attr(root, "hidden");
 	dismissible(app, crumb);
@@ -409,9 +409,30 @@ pub fn open(app: &mut Tern, block: u64, at: Crumb, crumb: NodeId) {
 /// Light-dismisses the open picker, toggled by `crumb` (its crumb's
 /// button): input outside both closes it.
 fn dismissible(app: &mut Tern, crumb: NodeId) {
+	if let Some(popover) = app.crumbs.popover.take() {
+		popover.close(&mut app.ui);
+	}
 	let root = app.crumbs.root;
-	app.ui
-		.light_dismiss(root, Some(crumb), |app: &mut Tern| close(app, Refocus::Leave));
+	app.crumbs.popover = Some(
+		Popover::<Tern>::new()
+			.dismiss(PopoverDismiss::Light { invoker: Some(crumb) })
+			.on_close(|app| {
+				if app.ui.input_value(app.crumbs.input).is_empty() {
+					close(app, Refocus::Block);
+				} else {
+					let node = selected(app);
+					if let Some(field) = app.crumbs.field {
+						field.set_value(&mut app.ui, "");
+					}
+					render(app, node);
+				}
+			})
+			.attach_with_light(
+				&mut app.ui,
+				root,
+				Some(std::rc::Rc::new(|app: &mut Tern| close(app, Refocus::Leave))),
+			),
+	);
 }
 
 /// Takes what the listings under way delivered; re-renders when any landed.
@@ -485,8 +506,8 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		.collect();
 	let sel = o
 		.sel
-		.and_then(|s| o.rows.get(s))
-		.map(|&(n, _)| o.nodes[n].path.to_string_lossy().into_owned());
+		.cursor()
+		.map(|&n| o.nodes[n].path.to_string_lossy().into_owned());
 	serde_json::json!({
 		"open": true,
 		"block": o.block,
@@ -517,6 +538,9 @@ fn close(app: &mut Tern, refocus: Refocus) {
 		return;
 	};
 	let (root, input, list) = (app.crumbs.root, app.crumbs.input, app.crumbs.list);
+	if let Some(popover) = app.crumbs.popover.take() {
+		popover.close(&mut app.ui);
+	}
 	mark(&mut app.ui, o.crumb, false);
 	if let Some(now) = app.stage.file(o.block).and_then(|v| v.crumb(o.at))
 		&& now != o.crumb
@@ -605,8 +629,7 @@ fn land(o: &mut Open, slot: Option<usize>, mut entries: Vec<Entry>, error: Optio
 
 /// The selected row's node.
 fn selected(app: &Tern) -> Option<usize> {
-	let o = app.crumbs.open.as_ref()?;
-	o.rows.get(o.sel?).map(|&(n, _)| n)
+	app.crumbs.open.as_ref()?.sel.cursor().copied()
 }
 
 /// The filter changed: the rows narrow, the selection goes to the first
@@ -623,11 +646,15 @@ fn lines(o: &Open, filter: &str) -> Vec<Line> {
 		walk(o, &o.top, 0, &mut out);
 		return out;
 	}
-	let mut hits: Vec<Option<Vec<usize>>> = o
+	let candidates: Vec<_> = o
 		.nodes
 		.iter()
-		.map(|n| fuzzy(filter, &n.name).map(|m| m.hits))
+		.map(|node| ListboxRow { label: node.name.clone(), ..ListboxRow::default() })
 		.collect();
+	let mut hits = vec![None; o.nodes.len()];
+	for (index, matched) in match_listbox_rows(filter, &candidates) {
+		hits[index] = Some(matched.hits);
+	}
 	// A folder shows when anything inside it matched (children come after
 	// their parents, so one pass from the end settles every level).
 	let mut keep: Vec<bool> = hits.iter().map(Option::is_some).collect();
@@ -713,6 +740,7 @@ fn render(app: &mut Tern, keep: Option<usize>) {
 	};
 	let shown = lines(o, &filter);
 	let ui = &mut app.ui;
+	ui.remove_attr(app.crumbs.input, "aria-activedescendant");
 	ui.clear_children(list);
 	let mut rows = Vec::new();
 	let mut first_match = None;
@@ -723,10 +751,16 @@ fn render(app: &mut Tern, keep: Option<usize>) {
 					first_match = Some(rows.len());
 				}
 				let row = mount_row(ui, list, &o.nodes[*node], hits, *expanded);
+				ui.set_attr(row, "id", format!("tn-crumbs-row-{node}"));
 				rows.push((*node, row));
 			},
 			Line::Note { depth, text } => {
-				let note = ui!(ui, list => <div class="tn-crumbs-note">{text.clone()}</div>).root;
+				let note = Empty::<Tern>::default()
+					.title(text.clone())
+					.size(EmptySize::Inline)
+					.skin(stencil_kit::EmptySkin { root: "tn-crumbs-note", ..Default::default() })
+					.mount(ui, list)
+					.root;
 				ui.set_style(note, indent(*depth));
 			},
 		}
@@ -749,7 +783,7 @@ fn render(app: &mut Tern, keep: Option<usize>) {
 		.or(if filter.is_empty() { None } else { first_match })
 		.or_else(|| (!rows.is_empty()).then_some(0));
 	o.rows = rows;
-	o.sel = None;
+	o.sel.clear();
 	if let Some(sel) = sel {
 		select(app, sel, true);
 	}
@@ -805,7 +839,7 @@ fn mount_row(
 	ui.on(root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
 		if let Some(i) = row_of(app, root) {
 			select(app, i, false);
-			run(app, Act::Enter(ev.mods.alt));
+			activate(app, ev.mods.alt);
 		}
 	});
 	root
@@ -829,14 +863,19 @@ fn select(app: &mut Tern, i: usize, reveal: bool) {
 	let Some(&(_, now)) = o.rows.get(i) else {
 		return;
 	};
-	if o.sel == Some(i) && !reveal {
+	if o.sel.cursor() == Some(&o.rows[i].0) && !reveal {
 		return;
 	}
-	if let Some(&(_, was)) = o.sel.and_then(|s| o.rows.get(s)) {
+	if let Some(&(_, was)) = o.rows.iter().find(|(n, _)| o.sel.cursor() == Some(n)) {
 		app.ui.toggle_class(was, "on", false);
 		app.ui.set_attr(was, "aria-selected", "false");
 	}
-	o.sel = Some(i);
+	o.sel.select_only(o.rows[i].0);
+	app.ui.set_attr(
+		app.crumbs.input,
+		"aria-activedescendant",
+		format!("tn-crumbs-row-{}", o.rows[i].0),
+	);
 	app.ui.toggle_class(now, "on", true);
 	app.ui.set_attr(now, "aria-selected", "true");
 	if reveal {
@@ -910,125 +949,106 @@ fn place(app: &mut Tern, fresh: bool) {
 	if let Some(&(_, row)) = crumbs
 		.open
 		.as_ref()
-		.and_then(|o| o.sel.and_then(|s| o.rows.get(s)))
+		.and_then(|o| o.rows.iter().find(|(n, _)| o.sel.cursor() == Some(n)))
 	{
 		ui.scroll_into_view(row, ScrollBlock::Nearest);
 	}
 }
 
-/// The filter's keys (see the module docs); the rest edit it.
+/// Routes tree keys while leaving text editing to the filter.
 fn keydown(app: &mut Tern, ev: &mut Event) {
-	let Some(key) = ev.key else {
+	let Some(key) = ev.key else { return };
+	if key == Key::Escape {
+		if stencil_kit::dismiss_top_layer(app) {
+			ev.prevent();
+			ev.stop();
+		}
 		return;
-	};
-	let empty = app.ui.input_value(app.crumbs.input).is_empty();
+	}
 	let held = ev.mods.physical(app.session.settings.keyboard().keymap());
-	let Some(act) = act(key, held, empty) else {
+	let plain = !(held.ctrl || held.meta || held.alt || held.shift);
+	let ctrl = held.ctrl && !(held.meta || held.alt || held.shift);
+	let alt = held.alt && !(held.ctrl || held.meta || held.shift);
+	if key == Key::Enter && (plain || alt) {
+		ev.prevent();
+		ev.stop();
+		activate(app, alt);
+		return;
+	}
+	let key = match key {
+		Key::Char('p') if ctrl => Key::Up,
+		Key::Char('n') if ctrl => Key::Down,
+		Key::Left | Key::Right if plain && app.ui.input_value(app.crumbs.input).is_empty() => key,
+		Key::Up | Key::Down | Key::PageUp | Key::PageDown if plain => key,
+		_ => return,
+	};
+	let Some(o) = &mut app.crumbs.open else {
 		return;
 	};
+	let keys: Vec<_> = o.rows.iter().map(|(n, _)| *n).collect();
+	let nodes: Vec<_> = o.rows.iter().map(|(_, n)| *n).collect();
+	let rows: Vec<_> = keys
+		.iter()
+		.map(|&n| {
+			let node = &o.nodes[n];
+			TreeNavRow {
+				depth:        node.depth,
+				has_children: node.dir,
+				open:         node.open,
+				label:        &node.name,
+			}
+		})
+		.collect();
+	let cursor = o
+		.sel
+		.cursor()
+		.and_then(|n| keys.iter().position(|key| key == n));
+	let action = o
+		.nav
+		.key(key, &rows, cursor, stencil_kit::LISTBOX_PAGE, 0.0);
+	let driver = TreeDriver {
+		root:     app.crumbs.input,
+		scroller: app.crumbs.list,
+		stride:   24.0,
+		nodes:    TreeNodes::Active(&nodes),
+		keys:     &keys,
+		rows:     &rows,
+		mode:     TreeSelectMode::Replace,
+	};
+	let action = driver.apply(&mut app.ui, &mut o.sel, action);
+	if action == TreeNavAction::Ignored {
+		return;
+	}
 	ev.prevent();
 	ev.stop();
-	run(app, act);
+	match action {
+		TreeNavAction::Move(at) => {
+			for (i, &node) in nodes.iter().enumerate() {
+				app.ui.toggle_class(node, "on", i == at);
+			}
+		},
+		TreeNavAction::Fold(open) => {
+			if let Some(node) = selected(app) {
+				expand(app, node, open);
+			}
+		},
+		_ => {},
+	}
 }
 
-/// What `key` with physical keys `held` does in the filter; `empty`: the
-/// filter is empty, so ← → move in the tree rather than the field.
-const fn act(key: Key, held: Held, empty: bool) -> Option<Act> {
-	let ctrl = held.ctrl && !held.meta && !held.alt;
-	let plain = !(held.ctrl || held.meta || held.alt || held.shift);
-	let alt = held.alt && !(held.ctrl || held.meta || held.shift);
-	Some(match key {
-		Key::Up if plain => Act::Move(-1),
-		Key::Down if plain => Act::Move(1),
-		Key::Char('p') if ctrl => Act::Move(-1),
-		Key::Char('n') if ctrl => Act::Move(1),
-		Key::PageUp if plain => Act::Page(false),
-		Key::PageDown if plain => Act::Page(true),
-		Key::Right if plain && empty => Act::Right,
-		Key::Left if plain && empty => Act::Left,
-		Key::Enter if plain => Act::Enter(false),
-		Key::Enter if alt => Act::Enter(true),
-		Key::Escape => Act::Escape,
-		_ => return None,
-	})
-}
-
-/// Does what a key (or a click) asked for.
-fn run(app: &mut Tern, act: Act) {
-	let Some(o) = &app.crumbs.open else {
+/// Opens the selected file or toggles its folder.
+fn activate(app: &mut Tern, beside: bool) {
+	let Some(o) = &app.crumbs.open else { return };
+	let Some(k) = o.sel.cursor().copied() else {
 		return;
 	};
-	let n = o.rows.len();
-	let sel = o.sel;
-	let node = selected(app);
-	match act {
-		Act::Move(by) => {
-			if n > 0 {
-				let at = sel.map_or(if by < 0 { n - 1 } else { 0 }, |s| {
-					(s as isize + by).rem_euclid(n as isize) as usize
-				});
-				select(app, at, true);
-			}
-		},
-		Act::Page(down) => {
-			if n > 0 {
-				let page = super::palette::PAGE;
-				let s = sel.unwrap_or(0);
-				let at = if down {
-					(s + page).min(n - 1)
-				} else {
-					s.saturating_sub(page)
-				};
-				select(app, at, true);
-			}
-		},
-		Act::Right => {
-			let Some(k) = node.filter(|&k| o.nodes[k].dir) else {
-				return;
-			};
-			if !o.nodes[k].open {
-				expand(app, k, true);
-			} else if let Some(s) = sel
-				&& let Some(&(next, _)) = o.rows.get(s + 1)
-				&& o.nodes[next].parent == Some(k)
-			{
-				select(app, s + 1, true);
-			}
-		},
-		Act::Left => {
-			let Some(k) = node else {
-				return;
-			};
-			if o.nodes[k].dir && o.nodes[k].open {
-				expand(app, k, false);
-			} else if let Some(p) = o.nodes[k].parent
-				&& let Some(at) = o.rows.iter().position(|&(r, _)| r == p)
-			{
-				select(app, at, true);
-			}
-		},
-		Act::Enter(beside) => {
-			let Some(k) = node else {
-				return;
-			};
-			if o.nodes[k].dir {
-				let open = o.nodes[k].open;
-				expand(app, k, !open);
-			} else {
-				let file = FileRef { host: o.file.host, path: o.nodes[k].path.clone() };
-				let block = o.block;
-				open_file(app, block, file, beside);
-			}
-		},
-		Act::Escape => {
-			let input = app.crumbs.input;
-			if app.ui.input_value(input).is_empty() {
-				close(app, Refocus::Block);
-			} else {
-				app.ui.set_input_value(input, "");
-				render(app, node);
-			}
-		},
+	if o.nodes[k].dir {
+		let open = o.nodes[k].open;
+		expand(app, k, !open);
+	} else {
+		let file = FileRef { host: o.file.host, path: o.nodes[k].path.clone() };
+		let block = o.block;
+		open_file(app, block, file, beside);
 	}
 }
 
@@ -1080,9 +1100,7 @@ fn keep_focus(app: &mut Tern, ev: &mut Event) {
 mod tests {
 	use std::path::{Path, PathBuf};
 
-	use stencil_ui::{Held, Key};
-
-	use super::{Act, Step, act, steps};
+	use super::{Step, steps};
 
 	fn labels(steps: &[Step]) -> Vec<&str> {
 		steps.iter().map(|s| s.label.as_str()).collect()
@@ -1160,21 +1178,5 @@ mod tests {
 		let s = steps(Path::new(r"C:\work\src\x.rs"), None, None);
 		assert_eq!(labels(&s), ["C:", "work", "src"]);
 		assert_eq!(s[0].path, PathBuf::from(r"C:\"));
-	}
-
-	#[test]
-	fn arrows_move_in_the_tree_only_while_the_filter_is_empty() {
-		let none = Held::default();
-		let alt = Held { alt: true, ..Held::default() };
-		let ctrl = Held { ctrl: true, ..Held::default() };
-		assert_eq!(act(Key::Right, none, true), Some(Act::Right));
-		assert_eq!(act(Key::Right, none, false), None);
-		assert_eq!(act(Key::Left, none, true), Some(Act::Left));
-		assert_eq!(act(Key::Left, none, false), None);
-		assert_eq!(act(Key::Down, none, false), Some(Act::Move(1)));
-		assert_eq!(act(Key::Char('p'), ctrl, false), Some(Act::Move(-1)));
-		assert_eq!(act(Key::Enter, alt, false), Some(Act::Enter(true)));
-		assert_eq!(act(Key::Escape, none, false), Some(Act::Escape));
-		assert_eq!(act(Key::Char('a'), none, true), None);
 	}
 }

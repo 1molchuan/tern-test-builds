@@ -24,7 +24,7 @@
 
 use stencil_ui::{Event, EventKind, TimerId};
 
-use super::{Tern, hosts, menus, vtabs};
+use super::{Tern, edge_panel::Hover, hosts, menus, vtabs};
 use crate::settings::Layout;
 
 /// Width of the strip an auto-hidden column leaves at the window's edge
@@ -47,21 +47,17 @@ const NUMBERS_MS: f64 = 400.0;
 /// The column's auto-hide state.
 #[derive(Debug, Default)]
 pub struct Sidebar {
-	/// The pointer brought the column out.
-	peek:  bool,
-	/// The pointer is over the column's room (its strip, or the column
-	/// while it is out).
-	over:  bool,
-	/// The pending change of [`Self::peek`]: its timer and the value it
-	/// sets.
-	timer: Option<(TimerId, bool)>,
+	/// The pointer's edge-reveal state.
+	reveal: Hover,
+	/// The pending change of the reveal state and the value it sets.
+	timer:  Option<(TimerId, bool)>,
 	/// What the View menu's Hide/Show Sidebar item shows ([`hidden`]); the
 	/// menu bar rebuilds when it changes.
-	menu:  Option<bool>,
+	menu:   Option<bool>,
 	/// ⌥'s tab numbers have shown for [`NUMBERS_MS`] ([`numbers`]).
-	nums:  bool,
+	nums:   bool,
 	/// The pending [`Self::nums`].
-	wait:  Option<TimerId>,
+	wait:   Option<TimerId>,
 }
 
 /// Mounts the tab list and the filter into `#sidebar`, and follows the
@@ -167,17 +163,20 @@ fn pointer(app: &mut Tern, x: Option<f32>) {
 	if !autohide(app) {
 		return;
 	}
-	let room = (if out(app) { COLUMN } else { STRIP }) * super::zoom::factor(app);
-	app.sidebar.over = x.is_some_and(|x| x <= room);
+	let showing = out(app);
+	let zoom = super::zoom::factor(app);
+	app.sidebar
+		.reveal
+		.pointer(x, showing, STRIP * zoom, COLUMN * zoom);
 	settle(app);
 }
 
-/// Schedules the change of [`Sidebar::peek`] the pointer and the holds ask
+/// Schedules the change of the reveal state the pointer and the holds ask
 /// for, if any, and cancels one they no longer ask for.
 fn settle(app: &mut Tern) {
 	let s = &app.sidebar;
-	let want = if s.peek { s.over || held(app) } else { s.over };
-	if want == s.peek {
+	let want = s.reveal.wanted(held(app));
+	if want == s.reveal.peek {
 		if let Some((timer, _)) = app.sidebar.timer.take() {
 			app.ui.cancel_timer(timer);
 		}
@@ -192,7 +191,7 @@ fn settle(app: &mut Tern) {
 	let ms = if want { REVEAL_MS } else { HIDE_MS };
 	let timer = app.ui.after(ms, move |app: &mut Tern| {
 		app.sidebar.timer = None;
-		app.sidebar.peek = want;
+		app.sidebar.reveal.peek = want;
 		sync(app);
 	});
 	app.sidebar.timer = Some((timer, want));
@@ -209,12 +208,11 @@ pub fn sync(app: &mut Tern) {
 	}
 	let auto = autohide(app);
 	if !auto {
-		app.sidebar.peek = false;
-		app.sidebar.over = false;
+		app.sidebar.reveal.reset();
 		if let Some((timer, _)) = app.sidebar.timer.take() {
 			app.ui.cancel_timer(timer);
 		}
-	} else if app.sidebar.peek {
+	} else if app.sidebar.reveal.peek {
 		settle(app);
 	}
 	let out = out(app);
@@ -235,5 +233,5 @@ pub fn sync(app: &mut Tern) {
 /// Whether the auto-hidden column is out (automation state; `false` while
 /// it does not auto-hide).
 pub fn out(app: &Tern) -> bool {
-	autohide(app) && (app.sidebar.peek || needed(app))
+	autohide(app) && (app.sidebar.reveal.peek || needed(app))
 }

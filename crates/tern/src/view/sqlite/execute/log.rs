@@ -133,7 +133,7 @@ pub fn state(view: &SqliteView) -> serde_json::Value {
 pub fn mount_log(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> LogView {
 	let r = ui!(ui, parent =>
 		<div class="sq-log empty">
-			<div class="sq-log-head">
+			<div ref=head class="sq-log-head">
 				<span class="sq-log-t">"SQL Log"</span>
 				<span ref=modes/>
 				<span class="sq-sp"/>
@@ -153,6 +153,8 @@ pub fn mount_log(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> LogView {
 			</div>
 		</div>
 	);
+	stencil_kit::Toolbar::attach(ui, r.head);
+	ui.set_attr(r.head, "aria-label", "SQL Log");
 	let modes = Segmented::default()
 		.option("user", "User")
 		.option("app", "Application")
@@ -173,7 +175,20 @@ pub fn mount_log(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> LogView {
 		"title",
 		"Show what the user or the application submitted, or SQLite's error log",
 	);
-	ui.set_text(r.none, empty_text(Source::User));
+	stencil_kit::Empty::<Tern>::default()
+		.body(empty_text(Source::User))
+		.skin(stencil_kit::EmptySkin {
+			root: "sq-log-none",
+			body: "sq-log-none-text",
+			..Default::default()
+		})
+		.mount_into(ui, r.none);
+	let none = ui
+		.children(r.none)
+		.iter()
+		.copied()
+		.find(|&node| ui.has_class(node, "sq-log-none-text"))
+		.expect("log empty text");
 	let mut code =
 		CodeView::mount(ui, r.host, crate::view::sqlite::code_id(id, SLOT), 0, Layout::Block);
 	code.set_line_numbers(ui, false);
@@ -182,7 +197,7 @@ pub fn mount_log(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> LogView {
 		root: r.root,
 		modes,
 		count: r.count,
-		none: r.none,
+		none,
 		code,
 		doc: None,
 		source: Source::User,

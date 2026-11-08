@@ -7548,12 +7548,13 @@ dependencies = [
  "stencil-os",
  "stencil-sys",
  "stencil-tern-icons",
+ "stencil-textbuf",
  "stencil-thread",
+ "stencil-time",
  "tempfile",
  "tern-sdk",
  "thiserror 2.0.21",
  "tracing",
- "xutf",
 ]
 
 [[package]]
@@ -7583,6 +7584,7 @@ dependencies = [
  "stencil-spelling",
  "stencil-system",
  "stencil-theme-geist",
+ "stencil-time",
  "stencil-ui",
  "stencil-ui-loaders",
  "stencil-window",
@@ -8141,6 +8143,7 @@ dependencies = [
  "stencil-icons",
  "stencil-image",
  "stencil-markdown-view",
+ "stencil-textbuf",
  "stencil-theme-geist",
  "stencil-ui",
  "stencil-webview",
@@ -8162,6 +8165,7 @@ dependencies = [
  "serde_json",
  "stencil-os",
  "stencil-term",
+ "stencil-time",
  "tracing",
  "xutf",
 ]
@@ -8519,6 +8523,7 @@ dependencies = [
  "stencil-chrome",
  "stencil-code",
  "stencil-devtools",
+ "stencil-diff",
  "stencil-encoding",
  "stencil-fonts-symbols",
  "stencil-harness",
@@ -8852,6 +8857,7 @@ dependencies = [
  "stencil-textbuf",
  "stencil-theme-geist",
  "stencil-thread",
+ "stencil-time",
  "stencil-trace",
  "stencil-ui",
  "stencil-ui-loaders",
@@ -8959,6 +8965,10 @@ dependencies = [
  "rayon",
  "tracing",
 ]
+
+[[package]]
+name = "stencil-time"
+version = "0.1.0"
 
 [[package]]
 name = "stencil-trace"

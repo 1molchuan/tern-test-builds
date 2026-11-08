@@ -42,7 +42,10 @@ use stencil_code::{
 	git,
 };
 use stencil_icons::Icon;
-use stencil_kit::{Kbds, Segmented, SegmentedHandle, caret::CursorStyle};
+use stencil_kit::{
+	Breadcrumb, Breadcrumbs, Chip, ChipTone, IconButton, Kbds, Segmented, SegmentedHandle, Toolbar,
+	caret::CursorStyle,
+};
 use stencil_textbuf::Rope;
 use stencil_thread::Wake;
 use stencil_ui::{
@@ -362,12 +365,7 @@ impl FileView {
 				on:focusout={move |app: &mut A, _| app.focus_left(id)}
 				on:pointerdown={move |app: &mut A, _| app.activate(id)}>
 				<div ref=bar class="ed-bar" role="toolbar" aria-label="File">
-					<button ref=back class="icon-btn ed-nav" title="Back" aria-label="Back"
-						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:click={move |app: &mut A, _| { app.history(id, false); }}><i:back/></button>
-					<button ref=forward class="icon-btn ed-nav" title="Forward" aria-label="Forward"
-						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:click={move |app: &mut A, _| { app.history(id, true); }}><i:chev-r/></button>
+					<span ref=nav/>
 					<nav ref=loc class="ed-loc" aria-label="Location">
 						<span ref=trail class="ed-trail">
 							<span ref=gap class="ed-step ed-gap" aria-hidden="true">"…"<i:chev-r class="ed-sep"/></span>
@@ -386,14 +384,12 @@ impl FileView {
 					<button ref=git_chip class="ed-chip git"
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| step_change(app, id, false)}/>
-					<span class="ed-sp"/>
+					<span ref=spacer class="ed-sp"/>
 					<span ref=tools class="ed-tools"/>
 					<span ref=facts class="ed-facts"/>
 					<span ref=modes class="ed-modes"/>
 					<span ref=mode_t class="ed-mode-t"/>
-					<button ref=more class="icon-btn ed-more" title="More" aria-label="More" aria-haspopup="menu"
-						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:click={move |app: &mut A, ev| more_menu(app, id, ev)}><i:more/></button>
+					<span ref=menu/>
 				</div>
 				<div ref=bars class="ed-bars"/>
 				<div ref=body class="ed-body">
@@ -402,13 +398,56 @@ impl FileView {
 				<div ref=prog class="ed-prog"/>
 			</div>
 		);
-		ui.on_capture(r.bar, EventKind::PointerDown, move |app: &mut A, ev| bar_press(app, id, ev));
+		let toolbar = Toolbar::default()
+			.class("ed-bar")
+			.label("File")
+			.mount(ui, r.root);
+		ui.insert_before(r.root, toolbar.root, Some(r.bar));
+		ui.append(toolbar.lead, r.nav);
+		for node in [r.loc, r.loc_in, r.chips, r.git_chip, r.spacer] {
+			ui.append(toolbar.title, node);
+		}
+		for node in [r.tools, r.facts, r.modes, r.mode_t] {
+			ui.append(toolbar.actions, node);
+		}
+		ui.append(toolbar.menu, r.menu);
+		ui.remove(r.bar);
+		let back = IconButton::default()
+			.icon(Icon::Back)
+			.label("Back")
+			.mount(ui, r.nav);
+		let forward = IconButton::default()
+			.icon(Icon::ChevR)
+			.label("Forward")
+			.mount(ui, r.nav);
+		for button in [back, forward] {
+			ui.add_class(button, "ed-nav");
+			ui.on(button, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
+		}
+		ui.on(back, EventKind::Click, move |app: &mut A, _| {
+			app.history(id, false);
+		});
+		ui.on(forward, EventKind::Click, move |app: &mut A, _| {
+			app.history(id, true);
+		});
+		let more = IconButton::default()
+			.icon(Icon::More)
+			.label("More")
+			.mount(ui, r.menu);
+		ui.add_class(more, "ed-more");
+		ui.set_attr(more, "aria-haspopup", "menu");
+		ui.on(more, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
+		ui.on(more, EventKind::Click, move |app: &mut A, ev| more_menu(app, id, ev));
+		Chip::<A>::default().mount_into(ui, r.git_chip);
+		ui.on_capture(toolbar.root, EventKind::PointerDown, move |app: &mut A, ev| {
+			bar_press(app, id, ev);
+		});
 		let mut view = Self {
 			id,
 			root: r.root,
-			bar: r.bar,
-			back: r.back,
-			forward: r.forward,
+			bar: toolbar.root,
+			back,
+			forward,
 			loc: r.loc,
 			trail: r.trail,
 			crumbs: Vec::new(),
@@ -426,15 +465,15 @@ impl FileView {
 			facts: r.facts,
 			fitting: Fitting {
 				parts:  fit::Parts {
-					bar:    r.bar,
-					back:   r.back,
-					loc:    r.loc,
-					steps:  Vec::new(),
-					gap:    r.gap,
-					facts:  r.facts,
-					modes:  r.modes,
+					bar: toolbar.root,
+					back,
+					loc: r.loc,
+					steps: Vec::new(),
+					gap: r.gap,
+					facts: r.facts,
+					modes: r.modes,
 					toggle: r.mode_t,
-					more:   r.more,
+					more,
 				},
 				widths: None,
 				seen:   None,
@@ -1513,25 +1552,41 @@ impl FileView {
 	fn mount_crumbs<A: EditorHost>(&mut self, ui: &mut Ui<A>, crumbs: &[String]) {
 		let id = self.id;
 		let f = &mut self.fitting;
-		for step in f.parts.steps.drain(..) {
-			ui.remove(step);
-		}
+		f.parts.steps.clear();
 		self.crumbs.clear();
-		ui.remove_class(f.parts.gap, "on");
-		for (i, label) in crumbs.iter().enumerate() {
-			let r = ui!(ui, self.trail =>
-				<span class="ed-step">
-					<button ref=crumb class="ed-crumb" aria-haspopup="tree" aria-expanded="false"
-						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:click={move |app: &mut A, ev| app.crumb(id, Crumb::Folder(i), ev.current)}>
-						{label.clone()}
-					</button>
-					<i:chev-r class="ed-sep"/>
-				</span>
-			);
-			f.parts.steps.push(r.root);
-			self.crumbs.push(r.crumb);
-		}
+		let items = crumbs
+			.iter()
+			.map(|label| Breadcrumb {
+				label:      label.clone(),
+				selectable: true,
+				current:    false,
+				arrive:     false,
+			})
+			.collect();
+		Breadcrumbs::<A>::default().items(items).render_with(
+			ui,
+			self.trail,
+			|ui, parent, i, item| {
+				let r = ui!(ui, parent =>
+					<span class="ed-step">
+						<button ref=crumb class="ed-crumb" aria-haspopup="tree" aria-expanded="false"
+							on:pointerdown={|_app: &mut A, ev| ev.stop()}
+							on:click={move |app: &mut A, ev| app.crumb(id, Crumb::Folder(i), ev.current)}>
+							{item.label.clone()}
+						</button>
+						<i:chev-r class="ed-sep"/>
+					</span>
+				);
+				f.parts.steps.push(r.root);
+				self.crumbs.push(r.crumb);
+			},
+		);
+		let gap = ui!(ui, self.trail =>
+			<span class="ed-step ed-gap" aria-hidden="true">"…"<i:chev-r class="ed-sep"/></span>
+		)
+		.root;
+		ui.insert_before(self.trail, gap, f.parts.steps.first().copied());
+		f.parts.gap = gap;
 		f.trail = fit::Trail::all(crumbs.len());
 	}
 
@@ -2051,37 +2106,60 @@ impl FileView {
 		ui.clear_children(self.chips);
 		let id = self.id;
 		if let Some(reason) = &status.read_only {
-			let chip = ui!(ui, self.chips =>
-				<span class="ed-chip lock" role="img" aria-label="Read-only"><i:lock/></span>
-			)
-			.root;
-			ui.set_attr(chip, "title", reason.clone());
+			let chip = Chip::default()
+				.class("ed-chip")
+				.icon(Icon::Lock)
+				.title(reason.clone())
+				.mount(ui, self.chips)
+				.root;
+			ui.add_class(chip, "lock");
+			ui.set_attr(chip, "role", "img");
+			ui.set_attr(chip, "aria-label", "Read-only");
 		}
 		if status.new_file {
-			ui!(ui, self.chips => <span class="ed-chip" title="Saving creates it  ⌘S">"New file"</span>);
+			Chip::default()
+				.class("ed-chip")
+				.label("New file")
+				.title("Saving creates it  ⌘S")
+				.mount(ui, self.chips);
 		}
 		if let Some(name) = &status.fallback {
 			let chip = ui!(ui, self.chips =>
-				<button class="ed-chip warn" on:click={move |app: &mut A, ev| encoding_menu(app, id, ev)}>
-					{format!("Opened as {name}")}<i:chev/>
-				</button>
+				<button class="ed-chip warn" on:click={move |app: &mut A, ev| encoding_menu(app, id, ev)}/>
 			)
 			.root;
-			ui.set_attr(chip, "title", "Not valid UTF-8: reopen with another encoding");
+			Chip::<A>::default()
+				.tone(ChipTone::Warning)
+				.label(format!("Opened as {name}"))
+				.title("Not valid UTF-8: reopen with another encoding")
+				.mount_into(ui, chip);
+			Component::<A>::mount(Icon::Chev, ui, chip);
 		}
 		if let Some(reason) = &status.large {
-			let chip =
-				ui!(ui, self.chips => <span class="ed-chip">"Large file — some features off"</span>)
-					.root;
-			ui.set_attr(chip, "title", reason.clone());
+			Chip::default()
+				.class("ed-chip")
+				.label("Large file — some features off")
+				.title(reason.clone())
+				.mount(ui, self.chips);
 		}
 		if status.restored {
-			ui!(ui, self.chips =>
-				<span class="ed-chip accent" title="Unsaved changes kept from your last session · Discard in ⋯">"Restored unsaved changes"</span>
-			);
+			let chip = Chip::default()
+				.class("ed-chip")
+				.tone(ChipTone::Accent)
+				.label("Restored unsaved changes")
+				.title("Unsaved changes kept from your last session · Discard in ⋯")
+				.mount(ui, self.chips)
+				.root;
+			ui.add_class(chip, "accent");
 		}
 		status.updated.then(|| {
-			ui!(ui, self.chips => <span class="ed-chip updated">"Updated from disk"</span>).root
+			let chip = Chip::default()
+				.class("ed-chip")
+				.label("Updated from disk")
+				.mount(ui, self.chips)
+				.root;
+			ui.add_class(chip, "updated");
+			chip
 		})
 	}
 }

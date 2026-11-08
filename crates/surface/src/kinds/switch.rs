@@ -20,8 +20,9 @@
 //! flipping.
 
 use serde_json::json;
+use stencil_kit::{SwitchLayout, SwitchParts};
 use stencil_term::Node;
-use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Ui};
 
 use crate::{
 	kinds::button::disabled,
@@ -128,54 +129,38 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 /// Rebuilds switch element `el`'s parts for `look`.
 fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, look: &Look) {
-	cx.ui.clear_children(el);
-	let text = |ui: &mut Ui<A>| {
-		if look.label.is_empty() && look.hint.is_empty() {
-			return;
-		}
-		let t = span(ui, el, "sf-switch-text");
-		if !look.label.is_empty() {
-			let l = span(ui, t, "sf-switch-label");
-			ui.append_text(l, &look.label);
-		}
-		if !look.hint.is_empty() {
-			let h = span(ui, t, "sf-switch-hint");
-			ui.append_text(h, &look.hint);
-		}
+	let layout = match look.variant {
+		"compact" => SwitchLayout::Compact,
+		"segment" => SwitchLayout::Segment,
+		_ => SwitchLayout::Row,
 	};
-	match look.variant {
-		"compact" => {
-			track(cx.ui, el);
-			text(cx.ui);
-		},
-		"segment" => {
-			text(cx.ui);
-			let seg = span(cx.ui, el, "sf-switch-seg");
-			cx.ui.set_attr(seg, "aria-hidden", "true");
-			span(cx.ui, seg, "sf-switch-thumb");
-			for (i, word) in look.words.iter().enumerate() {
-				let opt = span(cx.ui, seg, "sf-switch-opt");
-				cx.ui.add_class(opt, if i == 0 { "off" } else { "on" });
-				cx.ui.append_text(opt, word);
-				let id = id.to_owned();
-				cx.on(opt, EventKind::Click, move |st, ui, ev| {
-					set(st, ui, &id, Some(i == 1));
-					ev.stop();
-				});
-			}
-		},
-		_ => {
-			text(cx.ui);
-			track(cx.ui, el);
-		},
+	let parts = SwitchParts::mount_into(
+		cx.ui,
+		el,
+		layout,
+		&look.label,
+		&look.hint,
+		[&look.words[0], &look.words[1]],
+		[
+			"sf-switch-text",
+			"sf-switch-label",
+			"sf-switch-hint",
+			"sf-switch-track",
+			"sf-switch-knob",
+			"sf-switch-seg",
+			"sf-switch-thumb",
+			"sf-switch-opt",
+		],
+	);
+	if let Some(options) = parts.options {
+		for (i, opt) in options.into_iter().enumerate() {
+			let id = id.to_owned();
+			cx.on(opt, EventKind::Click, move |st, ui, ev| {
+				set(st, ui, &id, Some(i == 1));
+				ev.stop();
+			});
+		}
 	}
-}
-
-/// Appends the track and knob.
-fn track<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
-	let t = span(ui, el, "sf-switch-track");
-	ui.set_attr(t, "aria-hidden", "true");
-	span(ui, t, "sf-switch-knob");
 }
 
 /// Draws switch element `el` on or off.
@@ -212,12 +197,4 @@ fn set<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, want: Option<bool>)
 	st.checks.insert(key, value);
 	st.event(json!({ "ev": "change", "id": id, "value": value }));
 	st.dirty = true;
-}
-
-/// Appends a `span.<class>` to `parent`.
-fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
-	let el = ui.create(Tag::Span);
-	ui.add_class(el, class);
-	ui.append(parent, el);
-	el
 }

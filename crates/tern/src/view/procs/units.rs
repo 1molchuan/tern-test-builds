@@ -38,35 +38,9 @@ pub fn share(percent: f32) -> String {
 	format!("{:.1}", percent.max(0.0))
 }
 
-/// How long ago `then` was, at `now` (unix seconds): `just now`, `4 min`,
-/// `3 h 20 min`, `2 days`.
-pub fn ago(then: u64, now: u64) -> String {
-	let secs = now.saturating_sub(then);
-	match secs {
-		0..60 => String::from("just now"),
-		60..3600 => format!("{} min", secs / 60),
-		3600..86_400 => {
-			let (h, m) = (secs / 3600, secs % 3600 / 60);
-			if m == 0 {
-				format!("{h} h")
-			} else {
-				format!("{h} h {m} min")
-			}
-		},
-		_ => {
-			let days = secs / 86_400;
-			if days == 1 {
-				String::from("1 day")
-			} else {
-				format!("{days} days")
-			}
-		},
-	}
-}
-
 #[cfg(test)]
 mod tests {
-	use super::{ago, rate, share, size};
+	use super::{rate, share, size};
 
 	#[test]
 	fn sizes_step_up_at_each_unit_and_keep_a_decimal_only_below_ten() {
@@ -82,15 +56,5 @@ mod tests {
 	fn shares_never_read_negative() {
 		assert_eq!(share(-0.01), "0.0");
 		assert_eq!(share(340.25), "340.2");
-	}
-
-	#[test]
-	fn ages_name_the_largest_unit_and_survive_clock_skew() {
-		assert_eq!(ago(100, 90), "just now", "started after now (skew)");
-		assert_eq!(ago(0, 59), "just now");
-		assert_eq!(ago(0, 60), "1 min");
-		assert_eq!(ago(0, 3600 * 3), "3 h");
-		assert_eq!(ago(0, 3600 * 3 + 1200), "3 h 20 min");
-		assert_eq!(ago(0, 86_400 * 2 + 5), "2 days");
 	}
 }

@@ -89,6 +89,7 @@ stencil-termview.workspace = true
 stencil-tern-icons.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
+stencil-time.workspace = true
 stencil-trace.workspace = true
 stencil-secrets.workspace = true
 stencil-shell.workspace = true

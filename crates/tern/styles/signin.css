@@ -1,151 +1,38 @@
-/* The sign-in card: a frosted veil over the whole window (it still moves
-   the window) and one glass card in the middle: the mark, a pill naming the
-   state, title, lead, the actions (the accent button is the hero), an
-   alternative link line, where the account lives and a × bead on its
-   corner that closes it. Waiting
-   for the browser rings the mark in --accent; waitlisted is --ink-pen (a
-   person's turn), failed --bad.
-   The card follows the font size (view/zoom.rs); the veil and its padding
-   (clear of the window controls) keep window px, and the veil scrolls a
-   card taller than the window. */
-
-.tn-signin {
+/* The account dialog fills the window; its content keeps the sign-in layout. */
+.tn-signin-layer {
 	position: fixed;
-	inset: 0;
 	z-index: 98;
-	display: flex;
-	flex-direction: column;
-	align-items: center;
 	padding: 56px 16px 32px;
-	box-sizing: border-box;
-	overflow-y: auto;
-	scrollbar-width: none;
 	-webkit-app-region: drag;
-	background:
-		radial-gradient(60% 50% at 50% 0%, rgba(68, 207, 255, 0.08), transparent 70%),
-		rgba(239, 239, 236, 0.66);
-	-webkit-backdrop-filter: blur(26px) saturate(150%);
-	backdrop-filter: blur(26px) saturate(150%);
-	animation: tnSigninFade 0.3s var(--ease);
-	[data-theme='dark'] & {
-		background: rgba(0, 0, 0, 0.62);
-	}
-	&[hidden] {
-		display: none;
-	}
-}
-html.tn-signin-open .csd-ctl {
-	z-index: 99;
-}
-@keyframes tnSigninFade {
-	from {
-		opacity: 0;
-	}
 }
 
 .tn-signin-card {
-	position: relative;
-	flex: none;
-	margin: auto 0;
-	width: 100%;
 	max-width: 384px;
-	box-sizing: border-box;
-	padding: 28px 28px 16px;
-	border-radius: 22px;
+	zoom: var(--tn-zoom, 1);
+	-webkit-app-region: no-drag;
+}
+
+.tn-signin-card .mdl-head {
+	justify-content: flex-end;
+}
+
+.tn-signin-card .mdl-titles,
+.tn-signin-card .mdl-foot {
+	display: none;
+}
+
+.tn-signin-waiting .mdl-x {
+	display: none;
+}
+
+.tn-signin-card .mdl-body {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	text-align: center;
-	-webkit-app-region: no-drag;
-	zoom: var(--tn-zoom, 1);
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(28px) saturate(185%);
-	backdrop-filter: blur(28px) saturate(185%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 30px 80px -24px rgba(24, 30, 70, 0.35),
-		inset 0 1px 0 var(--glass-hi);
-	animation: tnSigninIn 0.45s var(--out);
-	[data-theme='dark'] & {
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 30px 80px -20px rgba(0, 0, 0, 0.85),
-			inset 0 1px 0 var(--glass-hi);
-	}
-	&::after {
-		content: '';
-		position: absolute;
-		inset: 0;
-		border-radius: inherit;
-		padding: 1px;
-		pointer-events: none;
-		background: linear-gradient(
-			180deg,
-			light-dark(rgba(255, 255, 255, 1), rgba(255, 255, 255, 0.2)),
-			light-dark(rgba(24, 26, 44, 0.06), rgba(255, 255, 255, 0.07)) 120px,
-			light-dark(rgba(24, 26, 44, 0.08), rgba(255, 255, 255, 0.05))
-		);
-		-webkit-mask:
-			linear-gradient(#000 0 0) content-box,
-			linear-gradient(#000 0 0);
-		-webkit-mask-composite: xor;
-		mask-composite: exclude;
-	}
-	> * {
-		animation: tnSigninUp 0.35s var(--out) both;
-	}
-}
-@keyframes tnSigninIn {
-	from {
-		opacity: 0;
-		transform: translateY(10px) scale(0.985);
-	}
-}
-@keyframes tnSigninUp {
-	from {
-		opacity: 0;
-		transform: translateY(4px);
-	}
+	padding: 0 28px 16px;
 }
 
-/* ×: a glass bead on the card's top-left corner, as on banners */
-.tn-signin-x {
-	position: absolute;
-	left: -5px;
-	top: -5px;
-	z-index: 3;
-	width: 22px;
-	height: 22px;
-	display: grid;
-	place-items: center;
-	border-radius: 50%;
-	color: var(--t2);
-	background: light-dark(rgba(255, 255, 255, 0.62), rgb(from var(--pop-bg) r g b/70%));
-	-webkit-backdrop-filter: blur(16px) saturate(1.8);
-	backdrop-filter: blur(16px) saturate(1.8);
-	box-shadow:
-		0 1px 4px light-dark(rgba(20, 24, 60, 0.22), rgba(0, 0, 0, 0.6)),
-		inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.14));
-	transition:
-		color 0.12s,
-		transform 0.12s var(--ease);
-	.ico {
-		width: 10px;
-		height: 10px;
-	}
-	&:hover {
-		color: var(--t1);
-	}
-	&:active {
-		transform: scale(0.92);
-	}
-	&:focus-visible {
-		outline: none;
-		box-shadow:
-			0 1px 4px light-dark(rgba(20, 24, 60, 0.22), rgba(0, 0, 0, 0.6)),
-			0 0 0 2px rgb(from var(--accent) r g b/55%);
-	}
-}
 /* ---------- mark and state pill */
 .tn-signin-head {
 	display: flex;
@@ -342,12 +229,9 @@ html.tn-signin-open .csd-ctl {
 
 /* ---------- short windows: the mark beside its pill, tighter rhythm */
 @media (max-height: 600px) {
-	.tn-signin {
+	.tn-signin-layer {
 		padding-top: 44px;
 		padding-bottom: 16px;
-	}
-	.tn-signin-card {
-		padding-top: 20px;
 	}
 	.tn-signin-head {
 		flex-direction: row;

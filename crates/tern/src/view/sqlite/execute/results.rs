@@ -199,12 +199,19 @@ pub fn mount(ui: &mut Ui<Tern>, top: NodeId, bottom: NodeId, id: u64) -> Pane {
 					on:click={move |app: &mut Tern, ev| save_menu(app, id, ev)}><i:download/>"Save results"<i:chev/></button>
 			</div>
 			<div ref=grid_box class="sq-x-grid"/>
-			<div class="sq-x-empty">
-				<span class="sq-x-empty-t">"No results yet"</span>
-				<span class="sq-x-empty-s">"Statements that return rows show them here."</span>
-			</div>
+			<div ref=empty class="sq-x-empty"/>
 		</div>
 	);
+	stencil_kit::Empty::<Tern>::default()
+		.title("No results yet")
+		.body("Statements that return rows show them here.")
+		.skin(stencil_kit::EmptySkin {
+			root: "sq-x-empty",
+			title: "sq-x-empty-t",
+			body: "sq-x-empty-s",
+			..Default::default()
+		})
+		.mount_into(ui, r.empty);
 	let m = ui!(ui, bottom =>
 		<div class="sq-x-msg" aria-label="Messages" title="Results of the last executed statements">
 			<pre ref=text class="sq-x-msg-t mono" role="status" aria-live="polite"/>

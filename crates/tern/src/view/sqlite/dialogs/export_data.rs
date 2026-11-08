@@ -33,8 +33,8 @@ use stencil_db::{
 	},
 };
 use stencil_kit::{
-	CheckState, Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, Select,
-	SelectHandle, SelectOption, TextField, ToastLevel, form, toast_level,
+	CheckState, Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, Empty, EmptySize,
+	FieldHandle, Select, SelectHandle, SelectOption, TextField, ToastLevel, form, toast_level,
 };
 use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick, SaveDialog};
 use stencil_tern_icons::Icon;
@@ -491,7 +491,14 @@ impl Picker {
 		ui.clear_children(self.list);
 		self.entries.clear();
 		if items.is_empty() {
-			ui!(ui, self.list => <div class="sq-lt-empty">{self.empty}</div>);
+			Component::mount(
+				Empty::<Tern>::default()
+					.size(EmptySize::Inline)
+					.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
+					.body(self.empty),
+				ui,
+				self.list,
+			);
 		}
 		for (i, (oid, view)) in items.into_iter().enumerate() {
 			let on = selected(&oid);

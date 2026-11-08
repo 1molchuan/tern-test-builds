@@ -32,9 +32,9 @@ use stencil_db::sqlite::{
 	ops::{self, CsvReply, Op},
 };
 use stencil_kit::{
-	Checkbox, CheckboxHandle, Combo, ComboHandle, Dialog, DialogHandle, DialogSize, FieldHandle,
-	NumberField, NumberHandle, NumberRange, Select, SelectHandle, SelectOption, TextField,
-	ToastLevel, form,
+	Checkbox, CheckboxHandle, Combo, ComboHandle, Dialog, DialogHandle, DialogSize, Empty,
+	FieldHandle, NumberField, NumberHandle, NumberRange, Select, SelectHandle, SelectOption,
+	TextField, ToastLevel, Toolbar, form,
 	grid::{Cell, CellKind, EditMode, Grid, GridCtx, GridEvent, GridModel, Header},
 };
 use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick};
@@ -896,7 +896,7 @@ fn build(
 	let r = ui!(ui, handle.body =>
 		<div class="sq-ic">
 			<section ref=files class="sq-ic-files" aria-label="Files">
-				<div class="sq-tools">
+				<div ref=file_tools class="sq-tools" aria-label="Files">
 					<span class="sq-ic-lbl">"Files"</span>
 					<button ref=toggle class="btn sm quiet" on:click={move |app: &mut Tern, _| toggle_all(app, id)}>"Deselect All"</button>
 					<button class="btn sm quiet" title="Check the files whose columns match the selected file's, uncheck the others"
@@ -934,6 +934,10 @@ fn build(
 			</div>
 		</div>
 	);
+	Toolbar::attach(ui, r.file_tools);
+	Empty::<Tern>::default()
+		.skin(stencil_kit::EmptySkin { root: "sq-ic-empty", ..Default::default() })
+		.mount_into(ui, r.empty);
 	let flag =
 		|ui: &mut Ui<Tern>, parent: NodeId, which: Flag, label: &str, title: &str, on: bool| {
 			let mut b = Checkbox::<Tern>::default()

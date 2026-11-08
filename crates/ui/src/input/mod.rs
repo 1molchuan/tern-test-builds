@@ -135,7 +135,7 @@ pub use stencil_input::{
 	Keymap, Modifiers, PencilAction, PencilGesture, Pointer, PointerButton, PointerType,
 	ScrollPhase, SwipeDirection,
 };
-pub use tooltip::Tooltip;
+pub use tooltip::{HoverTiming, HoverWatch, Tooltip};
 
 use crate::{Document, ElementState, HasUi, HostRequest, NodeId, Ui, gfx, paint::Hits};
 

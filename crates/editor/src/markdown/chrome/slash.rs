@@ -3,8 +3,8 @@
 //! their sections while nothing is typed and best match first once a query
 //! filters them (kit's `fuzzy` over each label and its search words).
 //!
-//! The editor owns the trigger ([`EditorEvent::Slash`] while the caret is
-//! in a `/query` range, [`EditorEvent::SlashExit`] when it leaves it, Esc,
+//! The editor owns the trigger ([`EditorEvent::Trigger`] while the caret is
+//! in a `/query` range, [`EditorEvent::TriggerExit`] when it leaves it, Esc,
 //! or the text stops triggering); the palette follows it, steers with ↑ ↓
 //! `PageUp` `PageDown` `Home` `End` (stopping at either end, never wrapping),
 //! and ⏎ or Tab choose: one
@@ -22,10 +22,10 @@
 //! there is no room below, as tall as the room (at most 360 px) and shifted
 //! to stay inside the pane, again on every scroll and resize.
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 use stencil_icons::Icon;
-use stencil_kit::fuzzy::fuzzy;
+use stencil_kit::{Completion, CompletionPointer, ListboxReveal, ListboxRow};
 use stencil_markdown::{
 	CalloutKind,
 	edit::{
@@ -34,9 +34,12 @@ use stencil_markdown::{
 		state::Selection,
 	},
 };
+use stencil_textbuf::fuzzy::fuzzy;
 use stencil_ui::{
-	Component, Event, EventKind, Key, KeyPress, NodeId, PointerButton, Tag, Ui, css::Property as P,
+	Event, EventKind, Key, KeyPress, NodeId, PointerButton, Tag, Ui,
+	css::Property as P,
 	gfx::Rect,
+	placement::{Side, place},
 };
 
 use super::{
@@ -45,8 +48,7 @@ use super::{
 		input::{Did, report, with},
 		overlay,
 	},
-	place::{self, Side, place},
-	source,
+	place, source,
 };
 use crate::EditorHost;
 
@@ -181,8 +183,6 @@ pub(in crate::markdown) struct Slash {
 
 /// An open palette.
 struct Open {
-	/// The host's block id (the rows' ids).
-	id:      u64,
 	/// The `/query` range the choice replaces (document positions).
 	range:   Range<usize>,
 	/// What was typed after the `/`.
@@ -212,15 +212,14 @@ impl Slash {
 	}
 }
 
-/// An editor event: `Slash` opens or re-filters the palette, `SlashExit`
-/// closes it. Whether it was the palette's.
+/// A slash trigger event opens, re-filters or closes the palette.
 pub(super) fn event<A: EditorHost>(
 	ed: &mut MarkdownEditor,
 	ui: &mut Ui<A>,
 	ev: &EditorEvent,
 ) -> bool {
 	match ev {
-		EditorEvent::Slash { range, query } => {
+		EditorEvent::Trigger { id, range, query } if id == "slash" => {
 			if in_code(ed, range.start) {
 				close(ed, ui);
 			} else {
@@ -228,7 +227,7 @@ pub(super) fn event<A: EditorHost>(
 			}
 			true
 		},
-		EditorEvent::SlashExit => {
+		EditorEvent::TriggerExit { id } if id == "slash" => {
 			close(ed, ui);
 			true
 		},
@@ -347,7 +346,6 @@ fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, range: Range<usi
 	let _span = tracing::debug_span!("md_slash_open", query).entered();
 	let (pop, list) = mount::<A>(ui, ed.col, ed.id);
 	let mut open = Open {
-		id: ed.id,
 		range,
 		query: query.to_owned(),
 		pop,
@@ -400,60 +398,83 @@ fn mount<A: EditorHost>(ui: &mut Ui<A>, col: NodeId, id: u64) -> (NodeId, NodeId
 	(pop, r.list)
 }
 
-/// Fills the list with the entries matching the query, the first
-/// highlighted and the list scrolled to its top.
+/// Fills the completion with matching entries, resetting the highlight.
 fn fill<A: EditorHost>(ui: &mut Ui<A>, open: &mut Open) {
+	if let Some(completion) = ui.take_state::<Completion<A>>(open.pop) {
+		completion.remove(ui);
+	} else {
+		ui.remove(open.list);
+	}
 	open.shown = matching(&open.query);
 	open.index = 0;
 	open.pointer = None;
+	let grouped = open.query.trim().is_empty();
+	let rows: Vec<ListboxRow> = open
+		.shown
+		.iter()
+		.map(|&entry| {
+			let e = &ENTRIES[entry];
+			ListboxRow {
+				group: if grouped {
+					e.section.to_owned()
+				} else {
+					String::new()
+				},
+				icon: Some(e.icon.any()),
+				label: e.label.to_owned(),
+				detail: e.syntax.to_owned(),
+				..ListboxRow::default()
+			}
+		})
+		.collect();
+	let completion = Completion::mount_with_pointer(
+		ui,
+		"mde-slash-completion",
+		"Insert block",
+		&rows,
+		Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
+		ENTRIES.len(),
+		Rc::new(|_, _| {}),
+		Rc::new(|_, _| {}),
+		CompletionPointer::Host,
+	);
+	let root = completion.root();
+	let list = completion.status_slot();
+	ui.append(open.pop, root);
+	ui.style(root)
+		.clear(P::Left)
+		.clear(P::Top)
+		.clear(P::MaxHeight);
+	ui.add_class(list, "mde-slash-list");
+	open.list = list;
 	open.rows.clear();
 	open.heads.clear();
-	ui.clear_children(open.list);
-	ui.set_scroll(open.list, 0.0, 0.0);
+	let mut previous = None;
+	for (k, &entry) in open.shown.iter().enumerate() {
+		let row = completion.row(k).expect("completion mounted every entry");
+		ui.add_class(row, "mi");
+		ui.set_attr(row, "aria-label", ENTRIES[entry].label);
+		let head = if grouped && previous != Some(ENTRIES[entry].section) {
+			previous = Some(ENTRIES[entry].section);
+			ui.children(list)
+				.iter()
+				.position(|&child| child == row)
+				.and_then(|i| i.checked_sub(1))
+				.and_then(|i| ui.children(list).get(i).copied())
+		} else {
+			None
+		};
+		open.rows.push(row);
+		open.heads.push(head);
+	}
 	if open.shown.is_empty() {
 		let none = ui.create(Tag::Div);
 		ui.add_class(none, "mde-slash-none");
 		ui.set_attr(none, "role", "presentation");
 		ui.append_text(none, "No blocks match");
-		ui.append(open.list, none);
+		ui.append(list, none);
 	}
-	// Nothing typed: the blocks under their sections; a query lists the
-	// matches best first.
-	let grouped = open.query.trim().is_empty();
-	let mut section = "";
-	for (k, &entry) in open.shown.iter().enumerate() {
-		let e = &ENTRIES[entry];
-		let head = (grouped && e.section != section).then(|| {
-			section = e.section;
-			let head = ui.create(Tag::Div);
-			ui.add_class(head, "mi-sec");
-			ui.set_attr(head, "role", "presentation");
-			ui.append_text(head, section);
-			ui.append(open.list, head);
-			head
-		});
-		let row = ui.create(Tag::Div);
-		ui.add_class(row, "mi");
-		ui.set_attr(row, "role", "option");
-		ui.set_attr(row, "id", row_id(open.id, k));
-		ui.set_attr(row, "aria-label", e.label);
-		let icon = Component::<A>::mount(e.icon, ui, row).root;
-		ui.set_attr(icon, "aria-hidden", "true");
-		let label = ui.create(Tag::Span);
-		ui.add_class(label, "mde-slash-l");
-		ui.append_text(label, e.label);
-		ui.append(row, label);
-		if !e.syntax.is_empty() {
-			let syntax = ui.create(Tag::Span);
-			ui.add_class(syntax, "sub");
-			ui.set_attr(syntax, "aria-hidden", "true");
-			ui.append_text(syntax, e.syntax);
-			ui.append(row, syntax);
-		}
-		ui.append(open.list, row);
-		open.rows.push(row);
-		open.heads.push(head);
-	}
+	ui.set_state(open.pop, completion);
 	highlight(ui, open, 0, false);
 }
 
@@ -463,14 +484,12 @@ fn fill<A: EditorHost>(ui: &mut Ui<A>, open: &mut Open) {
 fn highlight<A: 'static>(ui: &mut Ui<A>, open: &mut Open, index: usize, reveal: bool) {
 	let up = index < open.index;
 	open.index = index;
+	if let Some(mut completion) = ui.take_state::<Completion<A>>(open.pop) {
+		completion.select(ui, index, ListboxReveal::None);
+		ui.set_state(open.pop, completion);
+	}
 	for (k, &row) in open.rows.iter().enumerate() {
 		ui.toggle_class(row, "on", k == index);
-		ui.set_attr(row, "aria-selected", if k == index { "true" } else { "false" });
-	}
-	if index < open.rows.len() {
-		ui.set_attr(open.list, "aria-activedescendant", row_id(open.id, index));
-	} else {
-		ui.remove_attr(open.list, "aria-activedescendant");
 	}
 	if !reveal {
 		return;
@@ -485,11 +504,6 @@ fn highlight<A: 'static>(ui: &mut Ui<A>, open: &mut Open, index: usize, reveal: 
 	if let Some(&row) = open.rows.get(index) {
 		scroll_to_show(ui, open.list, row);
 	}
-}
-
-/// The element id of row `k` of block `id`'s palette.
-fn row_id(id: u64, k: usize) -> String {
-	format!("mde-slash-{id}-{k}")
 }
 
 /// Scrolls `list` (only it: never the document) by the least that shows
@@ -560,6 +574,9 @@ fn put<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, force: bool) {
 /// Closes the palette.
 fn close<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 	if let Some(open) = ed.chrome.slash.open.take() {
+		if let Some(completion) = ui.take_state::<Completion<A>>(open.pop) {
+			completion.remove(ui);
+		}
 		ui.remove(open.pop);
 	}
 }

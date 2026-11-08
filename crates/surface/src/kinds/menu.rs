@@ -110,7 +110,7 @@ pub(crate) fn open<A: HasUi>(
 	pick: Pick<A>,
 ) -> NodeId {
 	cx.ui.add_class(anchor, "sf-menu-anchor");
-	let pop = level(cx, anchor, items, opts, true);
+	let pop = level(cx, anchor, items, opts);
 	cx.ui.set_attr(pop, "data-variant", opts.variant.name());
 	cx.ui
 		.set_attr(pop, "data-align", if opts.end { "end" } else { "start" });
@@ -137,7 +137,7 @@ pub(crate) fn open<A: HasUi>(
 			return;
 		}
 		if ui.has_class(row, "sub") {
-			show_sub(ui, row);
+			stencil_kit::menu_show_submenu(ui, row);
 			return;
 		}
 		let Some(act) = ui
@@ -187,78 +187,83 @@ fn collect(items: &[Item], out: &mut Marks) {
 	}
 }
 
-/// Whether row `item` is, or holds, the active row `active`.
-fn holds(item: &Item, active: &str) -> bool {
-	item.act == active || item.items.iter().any(|i| holds(i, active))
+/// Adapts surface props to the shared menu data model.
+fn menu_data(item: &Item) -> stencil_kit::MenuData<String> {
+	let mut data = stencil_kit::MenuData::new(item.act.clone(), item.label.clone());
+	data.kind = match item.row {
+		Row::Item => stencil_kit::MenuDataKind::Item,
+		Row::Separator => stencil_kit::MenuDataKind::Separator,
+		Row::Header => stencil_kit::MenuDataKind::Section,
+	};
+	data.icon = item
+		.icon
+		.as_ref()
+		.filter(|name| icons::named(name).is_some())
+		.cloned();
+	data.keys = (!item.keys.is_empty()).then(|| {
+		item
+			.keys
+			.iter()
+			.map(|key| stencil_kit::keycap(key))
+			.collect::<String>()
+	});
+	data.detail.clone_from(&item.detail);
+	data.checked = item.checked;
+	data.radio = item.radio.is_some();
+	data.radio_group.clone_from(&item.radio);
+	data.enabled = item.disabled.is_none();
+	data.disabled_reason.clone_from(&item.disabled);
+	data.danger = item.danger;
+	data.submenu = item.items.iter().map(menu_data).collect();
+	data
 }
 
-/// Draws one level (`div.sf-menu-pop`) of `items` into `parent`.
-fn level<A: HasUi>(
-	cx: &mut Cx<'_, A>,
-	parent: NodeId,
-	items: &[Item],
-	opts: Opts<'_>,
-	top: bool,
-) -> NodeId {
-	let ui = &mut *cx.ui;
-	let pop = el(ui, parent, Tag::Div, "sf-menu-pop");
-	ui.set_attr(pop, "role", "menu");
-	if !top {
-		ui.add_class(pop, "sf-menu-subpop");
-	}
-	// Labels align: every row keeps the lead column when any row has one.
-	let lead = items
-		.iter()
-		.any(|i| i.row == Row::Item && (i.icon.is_some() || i.checked.is_some()));
-	ui.toggle_class(pop, "marks", lead);
-	for item in items {
-		match item.row {
-			Row::Separator => {
-				let sep = el(cx.ui, pop, Tag::Div, "sf-menu-sep");
-				cx.ui.set_attr(sep, "role", "separator");
+/// Draws a controlled menu through kit's nested-level renderer.
+fn level<A: HasUi>(cx: &mut Cx<'_, A>, parent: NodeId, items: &[Item], opts: Opts<'_>) -> NodeId {
+	let items: Vec<_> = items.iter().map(menu_data).collect();
+	let classes = stencil_kit::MenuLevelClasses {
+		menu:      "sf-menu-pop",
+		submenu:   "sf-menu-subpop",
+		separator: "sf-menu-sep",
+		section:   "sf-menu-head",
+		row:       stencil_kit::MenuRowClasses {
+			row:   "sf-menu-item",
+			lead:  "sf-menu-lead",
+			check: "sf-menu-check",
+			dot:   "sf-menu-dot",
+			icon:  "sf-menu-ic",
+			text:  stencil_kit::MenuTextClasses {
+				text:   "sf-menu-text",
+				label:  "sf-menu-label",
+				detail: "sf-menu-detail",
 			},
-			Row::Header => {
-				let head = el(cx.ui, pop, Tag::Div, "sf-menu-head");
-				cx.ui.set_attr(head, "role", "presentation");
-				cx.ui.append_text(head, &item.label);
-			},
-			Row::Item => {
-				let row = draw_row(cx.ui, pop, item, lead);
-				let on_path = opts.active.is_some_and(|a| holds(item, a));
-				cx.ui.toggle_class(row, "active", on_path);
-				if !item.items.is_empty() {
-					cx.ui.add_class(row, "sub");
-					cx.ui.set_attr(row, "aria-haspopup", "menu");
-					cx.ui
-						.set_attr(row, "aria-expanded", if on_path { "true" } else { "false" });
-					cx.ui.toggle_class(row, "open", on_path);
-					level(cx, row, &item.items, opts, false);
-				}
-				// Resting on a row opens its submenu and closes its siblings'.
-				cx.on(row, EventKind::PointerEnter, move |_: &mut State, ui, _| {
-					if ui.has_class(row, "dis") {
-						return;
-					}
-					show_sub(ui, row);
-				});
-			},
-		}
+			keys:  "sf-menu-keys",
+			more:  "sf-menu-more",
+		},
+	};
+	let (pop, rows) = stencil_kit::menu_inline_levels(
+		cx.ui,
+		parent,
+		&items,
+		opts.active,
+		&classes,
+		&|ui, parent, name| {
+			if let Some(icon) = icons::named(name) {
+				chips::append_icon(ui, parent, icon);
+				true
+			} else {
+				false
+			}
+		},
+	);
+	for row in rows {
+		cx.on(row, EventKind::PointerEnter, move |_: &mut State, ui, _| {
+			if !ui.has_class(row, "dis") {
+				stencil_kit::menu_show_submenu(ui, row);
+			}
+		});
 	}
 	pop
-}
-
-/// Opens row `row`'s submenu (if any) and closes its siblings'.
-fn show_sub<A: 'static>(ui: &mut Ui<A>, row: NodeId) {
-	let Some(parent) = ui.parent(row) else {
-		return;
-	};
-	for sib in ui.children(parent).to_vec() {
-		if ui.has_class(sib, "sub") {
-			let open = sib == row;
-			ui.toggle_class(sib, "open", open);
-			ui.set_attr(sib, "aria-expanded", if open { "true" } else { "false" });
-		}
-	}
 }
 
 /// Draws check or radio row `row` checked or not.
@@ -267,84 +272,25 @@ fn set_mark<A: 'static>(ui: &mut Ui<A>, row: NodeId, on: bool) {
 	ui.set_attr(row, "aria-checked", if on { "true" } else { "false" });
 }
 
-/// Draws item row `item` into level `pop`; `lead`: the level keeps a lead
-/// column.
-fn draw_row<A: 'static>(ui: &mut Ui<A>, pop: NodeId, item: &Item, lead: bool) -> NodeId {
-	let row = el(ui, pop, Tag::Div, "sf-menu-item");
-	ui.set_attr(row, "data-act", item.act.clone());
-	let role = match (item.checked, &item.radio) {
-		(Some(_), Some(group)) => {
-			ui.set_attr(row, "data-radio", group.clone());
-			"menuitemradio"
-		},
-		(Some(_), None) => "menuitemcheckbox",
-		_ => "menuitem",
-	};
-	ui.set_attr(row, "role", role);
-	if let Some(on) = item.checked {
-		set_mark(ui, row, on);
-	}
-	if let Some(reason) = &item.disabled {
-		ui.add_class(row, "dis");
-		ui.set_attr(row, "aria-disabled", "true");
-		if !reason.is_empty() {
-			ui.set_attr(row, "title", reason.clone());
-		}
-	}
-	ui.toggle_class(row, "danger", item.danger);
-	ui.toggle_class(row, "rich", item.detail.is_some());
-	if lead || item.detail.is_some() {
-		let l = el(ui, row, Tag::Span, "sf-menu-lead");
-		ui.set_attr(l, "aria-hidden", "true");
-		// A mark shows while on; an icon shows otherwise (or beside it in a
-		// rich row's tile).
-		let icon = item.icon.as_deref().and_then(icons::named);
-		if item.checked.is_some() && (icon.is_none() || item.detail.is_none()) {
-			let mark = el(
-				ui,
-				l,
-				Tag::I,
-				if item.radio.is_some() {
-					"sf-menu-dot"
-				} else {
-					"sf-menu-check"
-				},
-			);
-			if item.radio.is_none()
-				&& let Some(check) = icons::named("check")
-			{
-				chips::append_icon(ui, mark, check);
+/// Fits visible top-level popovers beneath this kind's anchors.
+pub(crate) fn fit<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
+	let mut pending = vec![root];
+	while let Some(node) = pending.pop() {
+		for child in ui.children(node).to_vec() {
+			if ui.has_class(child, "sf-menu-pop") {
+				if !ui.has_class(child, "sf-menu-subpop") {
+					let end = ui
+						.attr(child, "data-align")
+						.and_then(|v| v.text())
+						.as_deref()
+						== Some("end");
+					stencil_kit::menu_place_inline(ui, node, child, end);
+				}
+			} else {
+				pending.push(child);
 			}
-			if let Some(icon) = icon {
-				ui.add_class(row, "iconed");
-				let i = el(ui, l, Tag::Span, "sf-menu-ic");
-				chips::append_icon(ui, i, icon);
-			}
-		} else if let Some(icon) = icon {
-			chips::append_icon(ui, l, icon);
 		}
 	}
-	let text = el(ui, row, Tag::Span, "sf-menu-text");
-	let label = el(ui, text, Tag::Span, "sf-menu-label");
-	ui.append_text(label, &item.label);
-	if let Some(detail) = &item.detail {
-		let d = el(ui, text, Tag::Span, "sf-menu-detail");
-		ui.append_text(d, detail);
-	}
-	if !item.keys.is_empty() {
-		let keys = el(ui, row, Tag::Span, "sf-menu-keys");
-		ui.set_attr(keys, "aria-hidden", "true");
-		let caps: Vec<String> = item.keys.iter().map(|k| chips::keycap(k)).collect();
-		ui.append_text(keys, &caps.concat());
-	}
-	if !item.items.is_empty() {
-		let more = el(ui, row, Tag::Span, "sf-menu-more");
-		ui.set_attr(more, "aria-hidden", "true");
-		if let Some(icon) = icons::named("chev-r") {
-			chips::append_icon(ui, more, icon);
-		}
-	}
-	row
 }
 
 /// Appends a `<tag class=class>` to `parent`.

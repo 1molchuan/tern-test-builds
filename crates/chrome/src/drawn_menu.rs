@@ -25,7 +25,7 @@ use std::{
 	rc::Rc,
 };
 
-use stencil_kit::{Menu as Popover, MenuHandle, MenuItem};
+use stencil_kit::{Menu as Popover, MenuData, MenuHandle};
 use stencil_platform::{
 	Check, Event, Image, Keymap, Point, PointerButton,
 	menu::{Command, Entry, Item},
@@ -72,7 +72,11 @@ impl DrawnMenu {
 	pub fn open<A: HasUi>(&mut self, ui: &mut Ui<A>, rows: Vec<Entry>, at: [f32; 2]) {
 		let ending = Rc::new(Ending::default());
 		let mut icons = Vec::new();
-		let items = items(ui, rows, &ending, &mut icons);
+		let rows = items(ui, rows, &mut icons);
+		let chosen = Rc::clone(&ending);
+		let items = stencil_kit::menu_items(rows, move |_: &mut A, command| {
+			chosen.chosen.replace(Some(command));
+		});
 		let closed = Rc::clone(&ending);
 		let handle = Popover::default()
 			.items(items)
@@ -153,24 +157,22 @@ fn over<A: 'static>(ui: &Ui<A>, root: NodeId, pos: Point) -> bool {
 		.is_some_and(|hit| ui.inclusive_ancestors(hit).any(|a| a == root))
 }
 
-/// The popover rows of `rows`; choosing one records its command in
-/// `ending`. Icons are registered with the document and listed in `icons`.
+/// Converts platform entries to shared menu data, registering their icons.
 fn items<A: HasUi>(
 	ui: &mut Ui<A>,
 	rows: Vec<Entry>,
-	ending: &Rc<Ending>,
 	icons: &mut Vec<ImageKey>,
-) -> Vec<MenuItem<A>> {
+) -> Vec<MenuData<Command>> {
 	let mut out = Vec::with_capacity(rows.len());
 	for row in rows {
 		out.push(match row {
-			Entry::Item(item) => item_row(ui, item, ending, icons),
+			Entry::Item(item) => item_row(ui, item, icons),
 			Entry::Branch(branch) => {
-				let sub = items(ui, branch.entries, ending, icons);
-				MenuItem::submenu(branch.label, sub).disabled(!branch.enabled)
+				let sub = items(ui, branch.entries, icons);
+				MenuData::submenu(branch.label, sub).enabled(branch.enabled)
 			},
-			Entry::Separator => MenuItem::separator(),
-			Entry::Header(text) => MenuItem::section(text),
+			Entry::Separator => MenuData::separator(),
+			Entry::Header(text) => MenuData::section(text),
 			// Share rows: Linux resolves none, it has no share sheet.
 			_ => continue,
 		});
@@ -178,30 +180,21 @@ fn items<A: HasUi>(
 	out
 }
 
-/// The popover row of a choosable `item`.
-fn item_row<A: HasUi>(
-	ui: &mut Ui<A>,
-	item: Item,
-	ending: &Rc<Ending>,
-	icons: &mut Vec<ImageKey>,
-) -> MenuItem<A> {
+/// Shared menu data for a platform item.
+fn item_row<A: HasUi>(ui: &mut Ui<A>, item: Item, icons: &mut Vec<ImageKey>) -> MenuData<Command> {
 	let Item { command, label, accelerator, enabled, check, icon, .. } = item;
-	let mut row = MenuItem::new(label).disabled(!enabled);
-	if let Some(accelerator) = accelerator {
-		row = row.sub(accelerator.label(Keymap::Pc));
+	let mut row = MenuData::new(command, label).enabled(enabled);
+	row.keys = accelerator.map(|accelerator| accelerator.label(Keymap::Pc));
+	match check {
+		Some(Check::Box(on)) => row.checked = Some(on),
+		Some(Check::Radio(on)) => {
+			row.checked = Some(on);
+			row.radio = true;
+		},
+		None => {},
 	}
-	row = match check {
-		Some(Check::Box(on)) => row.checked(on),
-		Some(Check::Radio(on)) => row.radio(on),
-		None => row,
-	};
-	if let Some(image) = icon {
-		row = row.lead(icon_node(ui, &image, icons));
-	}
-	let ending = Rc::clone(ending);
-	row.on_click(move |_: &mut A| {
-		ending.chosen.replace(Some(command.clone()));
-	})
+	row.lead = icon.map(|image| icon_node(ui, &image, icons));
+	row
 }
 
 /// A detached `.ico` span painting `image` at its point size (at most

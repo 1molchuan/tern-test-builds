@@ -23,6 +23,7 @@
 //! do not listen draw handles that do not move.
 
 use serde_json::{Value, json};
+use stencil_kit::{Axis, MultiSplit, Split as KitSplit, pane_fractions};
 use stencil_term::Node;
 use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui, css::Property};
 
@@ -30,10 +31,6 @@ use crate::{
 	props::{Extent, Props},
 	view::{Cx, Mounted, Pass, State},
 };
-
-/// What `flex-grow` a whole split shares out: fractions summing to a hair
-/// under 1 would leave free space unshared.
-const GROW: f32 = 1000.0;
 
 /// Dots of the gutter's grip (2 × 3).
 const DOTS: usize = 6;
@@ -48,16 +45,12 @@ struct Split {
 	handles: Vec<Handle>,
 	/// Stacked (`dir: "col"`): the handles move up and down.
 	col:     bool,
-	/// The `sizes` prop last drawn, normalized; `None` before the first.
-	prop:    Option<Vec<f32>>,
-	/// The fractions shown.
-	shown:   Vec<f32>,
+	/// Kit-owned pane geometry and interaction state.
+	model:   MultiSplit,
 	/// Each pane's `min`.
 	mins:    Vec<Option<Extent>>,
 	/// The local-state identity ([`local`]).
 	key:     String,
-	/// The handle being dragged.
-	drag:    Option<Drag>,
 }
 
 /// One pane's elements.
@@ -74,22 +67,6 @@ struct Handle {
 	a:  NodeId,
 	/// The tip's share of the pane after it.
 	b:  NodeId,
-}
-
-/// A drag under way, measured at the press (window px along the split).
-struct Drag {
-	/// The handle's index.
-	at:     usize,
-	/// Where each pane starts.
-	starts: Vec<f32>,
-	/// Each pane's length.
-	sizes:  Vec<f32>,
-	/// Each pane's minimum length.
-	mins:   Vec<f32>,
-	/// The pointer's distance past the boundary when pressed.
-	off:    f32,
-	/// The fractions shown at the press.
-	before: Vec<f32>,
 }
 
 /// Builds or patches a split (see the module docs).
@@ -142,10 +119,11 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, frame: Node
 	let key = local(node);
 	let s = m.state::<Split>();
 	// The program's change of `sizes` wins over the user's drags.
-	if s.prop.as_ref().is_some_and(|old| *old != prop) {
+	if s.model.default_changed(&prop) {
 		cx.st.splits.remove(&key);
 	}
 	s.col = col;
+	s.model.set_axis(if col { Axis::Column } else { Axis::Row });
 	s.mins = mins(p, n);
 	let (dim, other) = if col {
 		(Property::MinHeight, Property::MinWidth)
@@ -177,12 +155,9 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, frame: Node
 		.filter(|f| f.len() == n)
 		.cloned()
 		.unwrap_or_else(|| prop.clone());
-	s.prop = Some(prop);
 	s.key = key;
-	// A held handle keeps the pointer's fractions until it lets go.
-	if s.drag.is_none() {
-		draw(ui, s, fr);
-	}
+	let (model, handles) = (&mut s.model, &s.handles);
+	model.sync(ui, prop, fr, tip(handles));
 }
 
 /// Makes `frame` hold `n` panes with handles between them when it holds
@@ -203,24 +178,24 @@ fn frames<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, s: &mut Split, frame: NodeId, 
 	for h in std::mem::take(&mut s.handles) {
 		ui.remove(h.el);
 	}
-	s.drag = None;
-	for i in 0..n {
-		if i > 0 {
-			let h = handle(cx.ui, frame);
-			hook(cx, id, i - 1, h.el);
-			s.handles.push(h);
-		}
-		let el = div(cx.ui, frame, "sf-split-pane");
+	let (panes, grips) = KitSplit::<A>::panes(cx.ui, frame, n);
+	for &el in &panes {
+		cx.ui.add_class(el, "sf-split-pane");
 		let body = div(cx.ui, el, "sf-split-body");
 		s.panes.push(Pane { el, body });
 	}
+	for (i, &el) in grips.iter().enumerate() {
+		let h = handle(cx.ui, el);
+		hook(cx, id, i, h.el);
+		s.handles.push(h);
+	}
+	s.model.set_slots(panes, grips);
 	true
 }
 
-/// Appends a handle to `frame`.
-fn handle<A: 'static>(ui: &mut Ui<A>, frame: NodeId) -> Handle {
-	let el = div(ui, frame, "sf-split-handle");
-	ui.set_attr(el, "role", "separator");
+/// Populates a kit separator with the surface's grip and share tip slots.
+fn handle<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Handle {
+	ui.add_class(el, "sf-split-handle");
 	ui.set_attr(el, "aria-label", "Resize panes");
 	ui.set_attr(el, "aria-valuemin", "0");
 	ui.set_attr(el, "aria-valuemax", "100");
@@ -272,30 +247,22 @@ fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, at: usize, ev: &m
 	};
 	let host = m.el;
 	let s = m.state::<Split>();
-	let (Some(frame), Some(h)) = (s.frame, s.handles.get(at)) else {
+	let Some(frame) = s.frame else {
 		return;
 	};
 	let col = s.col;
-	let mut along = |n: NodeId| {
-		let r = ui.rect(n);
-		if col { (r.y, r.h) } else { (r.x, r.w) }
-	};
-	let total = along(frame).1;
-	let (starts, sizes): (Vec<f32>, Vec<f32>) = s.panes.iter().map(|p| along(p.el)).unzip();
+	let r = ui.rect(frame);
+	let total = if col { r.h } else { r.w };
 	let mins = s
 		.mins
 		.iter()
 		.map(|e| e.map_or(0.0, |e| min_px(e, cell, line, total)))
 		.collect();
 	let pos = if col { ev.y } else { ev.x };
-	let off = pos - (starts[at] + sizes[at]);
-	let el = h.el;
-	s.drag = Some(Drag { at, starts, sizes, mins, off, before: s.shown.clone() });
-	ui.set_pointer_capture(el);
-	ui.add_class(el, "held");
-	ui.add_class(host, "held");
-	ev.prevent();
-	ev.stop();
+	if s.model.press(ui, host, at, mins, pos, "held") {
+		ev.prevent();
+		ev.stop();
+	}
 }
 
 /// Extent `e` as window px: cells of `cell` px, lines of `line` px, or a
@@ -315,40 +282,11 @@ fn drag<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event) {
 		return;
 	};
 	let s = m.state::<Split>();
-	let Some(d) = &s.drag else {
-		return;
-	};
 	let pos = if s.col { ev.y } else { ev.x };
-	let sizes = resize(&d.sizes, &d.mins, d.at, pos - d.off - d.starts[d.at]);
-	let total: f32 = sizes.iter().sum();
-	if total <= 0.0 {
-		return;
+	let (model, handles) = (&mut s.model, &s.handles);
+	if model.move_to(ui, pos, tip(handles)) {
+		ev.stop();
 	}
-	let fr = sizes.iter().map(|w| w / total).collect();
-	draw(ui, s, fr);
-	ev.stop();
-}
-
-/// Pane lengths `sizes` once the boundary after pane `at` moves so that pane
-/// is `want` long: only the two panes beside it change, each kept at its
-/// minimum (the pair shared by their minimums when it cannot hold both).
-fn resize(sizes: &[f32], mins: &[f32], at: usize, want: f32) -> Vec<f32> {
-	let mut out = sizes.to_vec();
-	let pair = sizes[at] + sizes[at + 1];
-	let (lo, hi) = (mins[at], pair - mins[at + 1]);
-	let first = if lo > hi {
-		let both = mins[at] + mins[at + 1];
-		if both > 0.0 {
-			pair * mins[at] / both
-		} else {
-			pair / 2.0
-		}
-	} else {
-		want.clamp(lo, hi)
-	};
-	out[at] = first;
-	out[at + 1] = pair - first;
-	out
 }
 
 /// The release of split `id`'s held handle: remembers what it shows and
@@ -359,17 +297,10 @@ fn release<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 	};
 	let host = m.el;
 	let s = m.state::<Split>();
-	let Some(d) = s.drag.take() else {
+	let Some(fr) = s.model.release(ui, host, "held") else {
 		return;
 	};
-	ui.remove_class(host, "held");
-	if let Some(h) = s.handles.get(d.at) {
-		ui.remove_class(h.el, "held");
-	}
-	if s.shown == d.before {
-		return;
-	}
-	let (fr, key) = (s.shown.clone(), s.key.clone());
+	let key = s.key.clone();
 	st.event(json!({ "ev": "change", "id": id, "value": wire(&fr) }));
 	st.splits.insert(key, fr);
 	st.dirty = true;
@@ -385,15 +316,11 @@ fn reset<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 		return;
 	};
 	let s = m.state::<Split>();
-	let Some(prop) = s.prop.clone() else {
+	let (model, handles) = (&mut s.model, &s.handles);
+	let Some((moved, prop)) = model.reset(ui, tip(handles)) else {
 		return;
 	};
-	if s.drag.is_some() {
-		return;
-	}
-	let moved = s.shown != prop;
 	let key = s.key.clone();
-	draw(ui, s, prop.clone());
 	st.splits.remove(&key);
 	if moved {
 		st.event(json!({ "ev": "change", "id": id, "value": wire(&prop) }));
@@ -401,25 +328,12 @@ fn reset<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 	}
 }
 
-/// Shows fractions `fr` (one per pane): the panes' grow, each handle's value
-/// and tip.
-fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut Split, fr: Vec<f32>) {
-	for (pane, f) in s.panes.iter().zip(&fr) {
-		ui.style(pane.el).set(Property::FlexGrow, f * GROW);
+/// Updates the surface-specific share tip slots when kit draws a boundary.
+fn tip<A: 'static>(handles: &[Handle]) -> impl FnMut(&mut Ui<A>, usize, u32, u32) + '_ {
+	move |ui, i, a, b| {
+		ui.set_text(handles[i].a, &format!("{a}%"));
+		ui.set_text(handles[i].b, &format!("{b}%"));
 	}
-	for (i, h) in s.handles.iter().enumerate() {
-		let (a, b) = (pct(fr[i]), pct(fr[i + 1]));
-		ui.set_attr(h.el, "aria-valuenow", a.to_string());
-		ui.set_text(h.a, &format!("{a}%"));
-		ui.set_text(h.b, &format!("{b}%"));
-	}
-	s.shown = fr;
-}
-
-/// Fraction `f` as a whole percentage.
-#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=100")]
-fn pct(f: f32) -> u32 {
-	(f.clamp(0.0, 1.0) * 100.0).round() as u32
 }
 
 /// Fractions as the wire's numbers, to four places.
@@ -434,9 +348,9 @@ fn wire(fr: &[f32]) -> Value {
 /// their proportions; missing or other entries share what the given ones
 /// leave of 1 (their average when they leave nothing); none at all is equal
 /// panes.
-#[expect(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "fractions")]
+#[expect(clippy::cast_possible_truncation, reason = "fractions")]
 fn sizes(p: Props<'_>, n: usize) -> Vec<f32> {
-	let given: Vec<f32> = p
+	let given = p
 		.arr("sizes")
 		.iter()
 		.take(n)
@@ -446,25 +360,7 @@ fn sizes(p: Props<'_>, n: usize) -> Vec<f32> {
 				.unwrap_or(0.0) as f32
 		})
 		.collect();
-	let named = given.iter().filter(|&&f| f > 0.0).count();
-	let sum: f32 = given.iter().sum();
-	let rest = if named == n {
-		0.0
-	} else if sum < 1.0 {
-		(1.0 - sum) / (n - named) as f32
-	} else {
-		sum / named as f32
-	};
-	let mut out: Vec<f32> = (0..n)
-		.map(|i| given.get(i).copied().filter(|&f| f > 0.0).unwrap_or(rest))
-		.collect();
-	let total: f32 = out.iter().sum();
-	if total > 0.0 {
-		for f in &mut out {
-			*f /= total;
-		}
-	}
-	out
+	pane_fractions(given, n)
 }
 
 /// The `min` prop for `n` panes: an array gives each pane its own (`null`

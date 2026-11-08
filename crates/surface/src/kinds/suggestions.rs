@@ -21,7 +21,7 @@ use stencil_ui::{Event, EventKind, HasUi, NodeId, Tag, Ui};
 
 use crate::{
 	icons,
-	kinds::chips::{append_icon, keycap},
+	kinds::chips::append_icon,
 	props::Props,
 	view::{Cx, Mounted, Pass, State},
 };
@@ -154,18 +154,19 @@ fn build_item<A: 'static>(
 	}
 	if variant == Variant::Rows {
 		let keys: Vec<String> = match item.get("keys").and_then(Value::as_array) {
-			Some(keys) => keys.iter().filter_map(Value::as_str).map(keycap).collect(),
+			Some(keys) => keys
+				.iter()
+				.filter_map(Value::as_str)
+				.map(stencil_kit::keycap)
+				.collect(),
 			None if i < 9 => vec![(i + 1).to_string()],
 			None => Vec::new(),
 		};
 		if !keys.is_empty() {
 			let k = span(ui, row, "sf-sug-keys");
-			ui.add_class(k, "kbds");
 			ui.set_attr(k, "aria-hidden", "true");
-			for key in keys {
-				let cap = span(ui, k, "kbd");
-				ui.append_text(cap, &key);
-			}
+			let glyphs: Vec<&str> = keys.iter().map(String::as_str).collect();
+			stencil_kit::Kbds::default().keys(&glyphs).mount_into(ui, k);
 		}
 	}
 }

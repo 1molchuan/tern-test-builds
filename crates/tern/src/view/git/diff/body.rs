@@ -24,6 +24,7 @@
 
 use std::{rc::Rc, sync::Arc, time::Duration};
 
+use stencil_diff::layout::{self, Expand, Layout, Region, Reveal, STEP, Side, Vis};
 use stencil_git::{
 	model::{DiffDoc, FileDoc, Line, Rev, RowKind, Scope, short},
 	repo::{Lines, Open, OpenMode, RowAction},
@@ -36,14 +37,10 @@ use stencil_ui::{
 	ui,
 };
 
-use super::{
-	font, minimap,
-	model::{self, Expand, Layout, Region, Reveal, Side, Vis},
-	nodes, split, surface, surface_mut,
-};
+use super::{font, minimap, model, nodes, split, surface, surface_mut};
 use crate::view::{
 	Tern,
-	git::{self, Origin, dialog, editor, fmt, menus},
+	git::{self, Origin, dialog, editor, fmt, menus, patch_view},
 };
 
 /// Glyph advance of the mono font per px of font size.
@@ -561,7 +558,7 @@ fn grow(app: &mut Tern, id: u64, show: &Show) {
 		.flat_map(|chunk| chunk.iter())
 		.map(String::len)
 		.fold(b.wide, usize::max);
-	b.layout = model::file(new.len());
+	b.layout = layout::file(new.len());
 	b.stream = Some(new);
 	let gw = (b.layout_digits() as f32)
 		.mul_add(b.cw, 14.0 * b.pad)
@@ -674,7 +671,7 @@ fn rebuild(app: &mut Tern, id: u64, show: &Show, key: BodyKey) {
 			},
 			Show::Stream(_) => {
 				if let Some(lines) = stream {
-					b.layout = model::file(lines.len());
+					b.layout = layout::file(lines.len());
 					b.wide = lines
 						.chunks()
 						.iter()
@@ -781,7 +778,7 @@ fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
 	let Show::Diff(doc) = show else {
 		return;
 	};
-	let (layout, seg) = model::wrap(&base, cols, |v| match b.ctx_text(v) {
+	let (layout, seg) = layout::wrap(&base, cols, |v| match b.ctx_text(v) {
 		Some([old, new]) if key.split => old.chars().count().max(new.chars().count()),
 		Some([_, new]) => new.chars().count(),
 		None => model::vis_width(doc, v),
@@ -923,11 +920,15 @@ fn cols(app: &mut Tern, id: u64, show: &Show, split: bool) {
 	match show {
 		Show::Diff(doc) => {
 			let (old, new) = (side_label(&doc.old_label), side_label(&doc.new_label));
+			let stat = stencil_diff::patch::Diffstat {
+				added:   doc.adds as usize,
+				removed: doc.dels as usize,
+			};
 			if split {
 				ui!(ui, n.cols =>
 					<div class="kd-w">
-						<div class="kd-col o"><span class="pm">"−"</span><span class="lb">{old}</span><span class="ct">{fmt::count(doc.dels as usize, "deletion", "deletions")}</span></div>
-						<div class="kd-col n"><span class="pm">"+"</span><span class="lb">{new}</span><span class="ct">{fmt::count(doc.adds as usize, "addition", "additions")}</span></div>
+						<div class="kd-col o"><span class="pm">"−"</span><span class="lb">{old}</span><span class="ct">{fmt::count(stat.removed, "deletion", "deletions")}</span></div>
+						<div class="kd-col n"><span class="pm">"+"</span><span class="lb">{new}</span><span class="ct">{fmt::count(stat.added, "addition", "additions")}</span></div>
 					</div>
 				);
 			} else {
@@ -992,7 +993,7 @@ fn seek(app: &mut Tern, id: u64) {
 		return;
 	};
 	// A provisional stream keeps the seek for the diff that follows.
-	if b.layout.len() == 0 || b.stream.is_some() {
+	if b.layout.is_empty() || b.stream.is_some() {
 		return;
 	}
 	let Some(row) = git::repo_mut(app, id)
@@ -1132,7 +1133,7 @@ fn unmount_row(app: &mut Tern, id: u64, el: NodeId) {
 /// minimap window.
 pub fn fill(app: &mut Tern, id: u64) {
 	let _span = tracing::trace_span!("diff_fill", id).entered();
-	if surface(app, id).is_none_or(|d| d.body.layout.len() == 0) {
+	if surface(app, id).is_none_or(|d| d.body.layout.is_empty()) {
 		return;
 	}
 	let Some(marks) = marks(app, id) else {
@@ -1239,7 +1240,7 @@ fn build(
 }
 
 /// A gap row of block `id` ([`Vis::Gap`]): unchanged lines folded away, with
-/// buttons that reveal [`model::STEP`] of them down from the lines above,
+/// buttons that reveal [`STEP`] of them down from the lines above,
 /// up from the lines below, or all (one button when that is few).
 fn gap_row(ui: &mut Ui<Tern>, id: u64, node: NodeId, gap: Vis) {
 	let Vis::Gap { old, new, len, above, below } = gap else {
@@ -1278,15 +1279,15 @@ fn gap_row(ui: &mut Ui<Tern>, id: u64, node: NodeId, gap: Vis) {
 			},
 		}
 	};
-	if len <= model::STEP {
+	if len <= STEP {
 		button(Expand::All, format!("Expand {}", fmt::count(len as usize, "line", "lines")));
 		return;
 	}
 	if above {
-		button(Expand::Down, format!("Expand down {} lines", model::STEP));
+		button(Expand::Down, format!("Expand down {STEP} lines"));
 	}
 	if below {
-		button(Expand::Up, format!("Expand up {} lines", model::STEP));
+		button(Expand::Up, format!("Expand up {STEP} lines"));
 	}
 	button(Expand::All, format!("Expand all {len} lines"));
 }
@@ -1376,10 +1377,10 @@ fn hunk_row(ui: &mut Ui<Tern>, b: &Body, id: u64, node: NodeId, row: usize, hunk
 	let Some(h) = doc.hunks.get(hunk) else {
 		return;
 	};
-	let (range, context) = split_header(&h.header);
+	let (range, context) = patch_view::hunk_header(&h.header);
 	let r = ui!(ui, node =>
 		<span class="kd-w">
-			<span class="kd-hh">{range.to_owned()}</span>
+			<span class="kd-hh">{range}</span>
 			<span class="kd-hx">{context.to_owned()}</span>
 			<span class="spacer"/>
 			<span ref=acts class="kd-hacts"/>
@@ -1412,17 +1413,6 @@ fn hunk_row(ui: &mut Ui<Tern>, b: &Body, id: u64, node: NodeId, row: usize, hunk
 			ui.add_class(bt, "un");
 		}
 	}
-}
-
-/// `@@ -a,b +c,d @@ context` split into the range and the context.
-fn split_header(header: &str) -> (&str, &str) {
-	header
-		.strip_prefix("@@")
-		.and_then(|rest| rest.find("@@"))
-		.map_or((header, ""), |end| {
-			let cut = end + 4;
-			(header[..cut].trim(), header[cut..].trim())
-		})
 }
 
 /// A unified row: two gutters, the marker, the line.
@@ -1616,7 +1606,7 @@ fn row_at(app: &mut Tern, id: u64, y: f32) -> Option<usize> {
 	let rect = app.ui.rect(scroll);
 	let top = app.ui.node(scroll).scroll[1];
 	let b = &surface(app, id)?.body;
-	if b.rh <= 0.0 || b.layout.len() == 0 {
+	if b.rh <= 0.0 || b.layout.is_empty() {
 		return None;
 	}
 	let at = ((y - rect.y + top) / b.rh).floor();
@@ -1756,7 +1746,7 @@ fn expand_gap(app: &mut Tern, id: u64, run: std::ops::Range<u32>, how: Expand) {
 	}
 }
 
-/// Z: reveals [`model::STEP`] more unchanged lines above and below block
+/// Z: reveals [`STEP`] more unchanged lines above and below block
 /// `id`'s current hunk.
 pub fn expand_context(app: &mut Tern, id: u64) {
 	let Some(hunk) = super::open(app, id).map(|o| o.hunk) else {

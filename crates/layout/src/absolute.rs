@@ -209,8 +209,8 @@ impl Axis {
 			// A lone auto inset resolves to zero, and is the weaker inset
 			(Some(start), None) => (Line { start, end: self.cb_size }, StaticEdge::End),
 			(None, Some(end)) => (Line { start: 0.0, end: self.cb_size - end }, StaticEdge::Start),
-			// Both insets are auto: resolve them from the static position rectangle and the
-			// alignment within it
+			// Both insets are auto: resolve them from the static position
+			// rectangle and the alignment within it
 			(None, None) => {
 				let sp = self.static_position;
 				let imcb = match sp.edge {
@@ -307,7 +307,8 @@ impl Axis {
 				let margin_box_size = size + margin.start + margin.end;
 				align_in_line(sp.area, margin_box_size, sp.edge) + margin.start
 			},
-			// One auto inset: the margin box is aligned to the edge of the stronger inset
+			// One auto inset: the margin box is aligned to the edge of the
+			// stronger inset
 			(Some(_), None) => imcb.start + margin.start,
 			(None, Some(_)) => imcb.end - size - margin.end,
 			(Some(_), Some(_)) => {
@@ -321,31 +322,30 @@ impl Axis {
 				let edge = self.alignment.edge();
 				// Default overflow alignment for absolutely positioned boxes:
 				// <https://www.w3.org/TR/css-align-3/#auto-safety-position>
-				let margin_box_start = if margin_box_size <= imcb_size
-					|| self.alignment == Alignment::Normal
-				{
-					// 1. Fits within the IMCB: align as specified
-					align_in_line(imcb, margin_box_size, edge)
-				} else {
-					// The overflow limit rect is the bounding rect of the IMCB and
-					// the containing block, extended to infinity in
-					// the scrollable direction of a scroll container
-					let mut limit =
-						Line { start: imcb.start.min(0.0), end: imcb.end.max(self.cb_size) };
-					if self.scrolls {
-						limit.end = f32::INFINITY;
-					}
-					if margin_box_size <= limit.end - limit.start {
-						// 2. Fits within the overflow limit rect: cover the IMCB and
-						//    align as specified as far as possible without
-						//    overflowing the limit
-						let start = align_in_line(imcb, margin_box_size, edge);
-						start.min(limit.end - margin_box_size).max(limit.start)
+				let margin_box_start =
+					if margin_box_size <= imcb_size || self.alignment == Alignment::Normal {
+						// 1. Fits within the IMCB: align as specified
+						align_in_line(imcb, margin_box_size, edge)
 					} else {
-						// 3. Start-align within the overflow limit rect
-						align_in_line(limit, margin_box_size, StaticEdge::Start)
-					}
-				};
+						// The overflow limit rect is the bounding rect of the IMCB
+						// and the containing block, extended to infinity in
+						// the scrollable direction of a scroll container
+						let mut limit =
+							Line { start: imcb.start.min(0.0), end: imcb.end.max(self.cb_size) };
+						if self.scrolls {
+							limit.end = f32::INFINITY;
+						}
+						if margin_box_size <= limit.end - limit.start {
+							// 2. Fits within the overflow limit rect: cover the IMCB
+							//    and align as specified as far as possible without
+							//    overflowing the limit
+							let start = align_in_line(imcb, margin_box_size, edge);
+							start.min(limit.end - margin_box_size).max(limit.start)
+						} else {
+							// 3. Start-align within the overflow limit rect
+							align_in_line(limit, margin_box_size, StaticEdge::Start)
+						}
+					};
 				margin_box_start + margin.start
 			},
 		}
@@ -621,7 +621,8 @@ fn resolve_sizing_keywords(
 	};
 
 	match (keyword_width, keyword_height) {
-		// If both axes need to be measured then resolve them with a single measure call
+		// If both axes need to be measured then resolve them with a single
+		// measure call
 		(Some(available_width), Some(available_height)) => {
 			let measured_size = tree.measure_child_size_both(
 				node,

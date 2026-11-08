@@ -23,8 +23,8 @@
 //! button and the zoom menu's last row toggle the minimap ([`minimap`]).
 
 use stencil_icons::{Icon, IconHandle};
-use stencil_kit::{Menu, MenuHandle, MenuItem};
-use stencil_ui::{Component, NodeId, PointerType, Ui, ui};
+use stencil_kit::{IconButton, Menu, MenuHandle, MenuItem, Segmented, SegmentedHandle};
+use stencil_ui::{Component, EventKind, NodeId, PointerType, Ui, ui};
 
 use super::{
 	CanvasEvent, CanvasHost, CanvasView, Export, Inner, inner_of, minimap, textedit::light_dark,
@@ -282,12 +282,8 @@ pub(super) struct Chrome {
 pub(super) struct StylePanel {
 	/// `.cv-style`.
 	pub(super) root: NodeId,
-	/// The stroke/fill switch.
-	targets:         NodeId,
-	/// Its stroke tab.
-	stroke:          NodeId,
-	/// Its fill tab.
-	fill:            NodeId,
+	/// The stroke/fill radio group.
+	targets:         SegmentedHandle,
 	/// The swatch section.
 	colors:          NodeId,
 	/// "No fill".
@@ -355,13 +351,16 @@ fn icon_button_with<A: CanvasHost>(
 	title: &str,
 	action: impl Fn(&mut A) + 'static,
 ) -> (NodeId, IconHandle) {
-	let r = ui!(ui, parent =>
-		<button class="cv-btn" aria-label={label.to_owned()} title={title.to_owned()}
-			on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
-			on:click={move |app: &mut A, _| action(app)}/>
-	);
-	let handle = Component::mount(icon, ui, r.root);
-	(r.root, handle)
+	let root = IconButton::default()
+		.icon(icon)
+		.label(label)
+		.title(title)
+		.mount(ui, parent);
+	ui.add_class(root, "cv-btn");
+	ui.on(root, EventKind::PointerDown, |_app: &mut A, ev| ev.keep_focus());
+	ui.on(root, EventKind::Click, move |app: &mut A, _| action(app));
+	let handle = IconHandle { root: ui.children(root)[0] };
+	(root, handle)
 }
 
 /// A text button running `action`.
@@ -563,16 +562,29 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 
 /// Builds the style panel's sections into `root`.
 fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePanel {
-	let r = ui!(ui, root =>
-		<div ref=targets class="cv-seg" role="tablist" aria-label="Color of">
-			<button ref=stroke class="cv-tab" role="tab"
-				on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
-				on:click={move |app: &mut A, _| set_target(app, key, Target::Stroke)}>"Stroke"</button>
-			<button ref=fill class="cv-tab" role="tab"
-				on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
-				on:click={move |app: &mut A, _| set_target(app, key, Target::Fill)}>"Fill"</button>
-		</div>
-	);
+	let tabs = Segmented::default()
+		.option("stroke", "Stroke")
+		.option("fill", "Fill")
+		.value("stroke")
+		.on_change(move |app: &mut A, value| {
+			set_target(
+				app,
+				key,
+				if value == "fill" {
+					Target::Fill
+				} else {
+					Target::Stroke
+				},
+			);
+		})
+		.mount(ui, root);
+	ui.add_class(tabs.root, "cv-seg");
+	ui.set_attr(tabs.root, "aria-label", "Color of");
+	let buttons = ui.children(tabs.root).to_vec();
+	for &button in buttons.iter().skip(1) {
+		ui.add_class(button, "cv-tab");
+		ui.on(button, stencil_ui::EventKind::PointerDown, |_app: &mut A, ev| ev.keep_focus());
+	}
 	let c = ui!(ui, root =>
 		<div class="cv-colors" role="group" aria-label="Color">
 			<button ref=nofill class="cv-sw cv-none" aria-label="No fill" title="No fill"
@@ -792,9 +804,7 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 	};
 	StylePanel {
 		root,
-		targets: r.root,
-		stroke: r.stroke,
-		fill: r.fill,
+		targets: tabs,
 		colors: c.root,
 		nofill: c.nofill,
 		swatches,
@@ -1452,7 +1462,7 @@ fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown) {
 	let Has { stroke, fill, text, ink, brush, heads, route, spline, label, form } = has;
 	let colored = stroke || fill || text || ink || heads;
 	let show = |ui: &mut Ui<A>, node: NodeId, on: bool| ui.set_attr(node, "hidden", !on);
-	show(ui, p.targets, fill);
+	show(ui, p.targets.root, fill);
 	show(ui, p.colors, colored);
 	show(ui, p.fills.0, fill);
 	show(ui, p.width.0, stroke);
@@ -1470,10 +1480,8 @@ fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown) {
 	show(ui, p.eraser.0, shown.erasing);
 	show(ui, p.erase.0, shown.erasing);
 	let fill_target = shown.target == Target::Fill;
-	mark(ui, p.stroke, !fill_target);
-	ui.set_attr(p.stroke, "aria-selected", if fill_target { "false" } else { "true" });
-	mark(ui, p.fill, fill_target);
-	ui.set_attr(p.fill, "aria-selected", if fill_target { "true" } else { "false" });
+	p.targets
+		.set_value(ui, if fill_target { "fill" } else { "stroke" });
 	show(ui, p.nofill, fill_target);
 	mark(ui, p.nofill, fill_target && i.fill == Some(None));
 	for (&s, &node) in Swatch::ALL.iter().zip(&p.swatches) {

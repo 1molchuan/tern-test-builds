@@ -32,7 +32,10 @@ use stencil_git::{
 	ops::Op,
 	repos::Place,
 };
-use stencil_kit::{DotState, NavGroup, NavGroupHandle, StatusDot};
+use stencil_kit::{
+	DotState, NavGroup, NavGroupHandle, Selection, StatusDot, TreeDriver, TreeNav, TreeNavAction,
+	TreeNavRow, TreeNodes, TreeSelectMode,
+};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock,
@@ -374,7 +377,10 @@ pub fn mount(app: &mut Tern) {
 	});
 	let ui = &mut app.ui;
 	let fold = ui!(ui, r.list => <div class="nav-fold"><span class="lbl"/></div>).root;
-	let none = ui!(ui, r.list => <div class="nv-empty"/>).root;
+	let none = stencil_kit::Empty::default()
+		.skin(stencil_kit::EmptySkin { root: "nv-empty", ..Default::default() })
+		.mount(ui, r.list)
+		.root;
 	wire_filter(app, r.input, r.clear);
 	wire_keys(app, r.list);
 	app.git.refs = Refs {
@@ -442,41 +448,117 @@ fn wire_filter(app: &mut Tern, input: NodeId, clear: NodeId) {
 	});
 }
 
-/// ↑↓ Home End between the list's rows, chips and section titles (↑ from
-/// the first returns to the filter); the window's keys never see them.
-/// The list is one Tab stop: the row last focused ([`rove`]).
+/// Navigate the list's rows, chips and section titles. Up from the first
+/// returns to the filter; the list is one Tab stop ([`rove`]).
 fn wire_keys(app: &mut Tern, list: NodeId) {
+	app.ui.set_state(list, TreeNav::default());
+	app.ui.set_state(list, Selection::<NodeId>::new());
 	app.ui
 		.on(list, EventKind::FocusIn, |app: &mut Tern, ev: &mut Event| {
 			rove(app, Some(ev.target));
 		});
 	app.ui
-		.on(list, EventKind::KeyDown, |app: &mut Tern, ev: &mut Event| {
+		.on(list, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
 			let Some(key) = ev.key.clone() else {
 				return;
 			};
 			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
 				return;
 			}
+			// Leave activation to the buttons and existing Git shortcuts to
+			// the window. Other printable keys can drive type-ahead.
+			if matches!(
+				key,
+				Key::Enter
+					| Key::Char(
+						'/' | 'j' | 'k' | 'w' | 'c' | 'r' | 'b' | 'v' | 'z' | 'e' | 's' | 'u' | 'x'
+					)
+			) {
+				return;
+			}
 			let all = focusables(app);
 			let at = all.iter().position(|&n| n == ev.target);
-			let to = match (key, at) {
-				(Key::Down, Some(i)) => all.get(i + 1).copied(),
-				(Key::Up, Some(0)) => {
-					let input = app.git.refs.nodes.as_ref().map(|n| n.input);
-					if let Some(input) = input {
-						app.ui.focus(input);
+			if matches!(key, Key::Up) && at == Some(0) {
+				if let Some(input) = app.git.refs.nodes.as_ref().map(|n| n.input) {
+					app.ui.focus(input);
+				}
+				ev.prevent();
+				ev.stop();
+				return;
+			}
+			let labels: Vec<String> = all
+				.iter()
+				.map(|&node| {
+					let label = app
+						.ui
+						.children(node)
+						.iter()
+						.copied()
+						.find(|&child| app.ui.has_class(child, "lbl"))
+						.unwrap_or(node);
+					app.ui.text_content(label)
+				})
+				.collect();
+			let rows: Vec<_> = all
+				.iter()
+				.enumerate()
+				.map(|(i, &node)| {
+					let depth = app
+						.ui
+						.attr(node, "data-ref-depth")
+						.and_then(|v| v.text()?.parse::<usize>().ok())
+						.unwrap_or(0);
+					let expanded = app
+						.ui
+						.attr(node, "aria-expanded")
+						.and_then(|v| v.text().map(|t| t == "true"));
+					TreeNavRow {
+						depth,
+						has_children: expanded.is_some() && app.ui.has_class(node, "folder"),
+						open: expanded == Some(true),
+						label: &labels[i],
 					}
-					None
-				},
-				(Key::Up, Some(i)) => all.get(i - 1).copied(),
-				(Key::Home, _) => all.first().copied(),
-				(Key::End, _) => all.last().copied(),
-				(Key::Down | Key::Up, None) => all.first().copied(),
-				_ => return,
+				})
+				.collect();
+			let scroller = app.ui.closest(ev.target, ".ks-sub").unwrap_or(list);
+			let driver = TreeDriver {
+				root: list,
+				scroller,
+				stride: app.ui.zoom_of(list).window(24.0),
+				nodes: TreeNodes::Roving(&all),
+				keys: &all,
+				rows: &rows,
+				mode: TreeSelectMode::Cursor,
 			};
-			if let Some(node) = to {
-				focus(app, node);
+			let page = driver.page(&app.ui);
+			let Some(nav) = app.ui.state_mut::<TreeNav>(list) else {
+				return;
+			};
+			let action = nav.key(key, &rows, at, page, ev.time);
+			let Some(mut selection) = app.ui.take_state::<Selection<NodeId>>(list) else {
+				return;
+			};
+			selection.retain(|key| all.contains(key));
+			if let Some(index) = at {
+				selection.set_cursor(all[index]);
+			}
+			let action = driver.apply(&mut app.ui, &mut selection, action);
+			app.ui.set_state(list, selection);
+			match action {
+				TreeNavAction::Move(_) => {},
+				TreeNavAction::Fold(_) => {
+					if let Some(node) = at.map(|i| all[i])
+						&& let Some(key) = app
+							.ui
+							.attr(node, "data-ref-fold")
+							.and_then(|v| v.text().map(|t| t.into_owned()))
+					{
+						app.git.refs.closed.toggle(&key);
+						sync(app);
+					}
+				},
+				TreeNavAction::Handled => {},
+				TreeNavAction::Activate | TreeNavAction::Ignored => return,
 			}
 			ev.prevent();
 			ev.stop();
@@ -803,7 +885,11 @@ fn section(app: &Tern, kind: Kind) -> Section {
 				.map(|(s, label)| Chip {
 					item: Item::Stash { index: s.index, target: s.target.clone() },
 					label,
-					title: format!("stash@{{{}}} · {}", s.index, fmt::ago(s.time, now)),
+					title: format!(
+						"stash@{{{}}} · {}",
+						s.index,
+						stencil_time::ago(now, s.time, stencil_time::Format::COMPACT)
+					),
 					latest: false,
 				})
 				.collect();
@@ -1173,6 +1259,8 @@ fn mount_remote(app: &mut Tern, items: NodeId, remote: &Remote) {
 			<span class="meta">{remote.count.to_string()}</span>
 		</button>
 	);
+	app.ui.set_attr(r.el, "data-ref-depth", "0");
+	app.ui.set_attr(r.el, "data-ref-fold", key.clone());
 	wire(app, r.el, Item::Folder { key, closed: remote.closed });
 	if remote.rows.is_empty() {
 		return;
@@ -1199,11 +1287,27 @@ fn mount_row(app: &mut Tern, items: NodeId, row: &Row) {
 	let closed = matches!(row.item, Item::Folder { closed: true, .. });
 	let icon = match &row.item {
 		Item::Folder { .. } => Icon::Folder,
-		Item::Branch { .. } if row.cur => Icon::Check,
-		Item::Branch { .. } | Item::Remote { .. } => Icon::Branch,
-		Item::Tag { .. } => Icon::Tag,
+		Item::Branch { .. } => super::ref_label::icon(super::ref_label::Identity {
+			kind:  stencil_git::model::RefKind::Branch,
+			local: true,
+			head:  row.cur,
+		}),
+		Item::Remote { .. } => super::ref_label::icon(super::ref_label::Identity {
+			kind:  stencil_git::model::RefKind::Branch,
+			local: true,
+			head:  false,
+		}),
+		Item::Tag { .. } => super::ref_label::icon(super::ref_label::Identity {
+			kind:  stencil_git::model::RefKind::Tag,
+			local: false,
+			head:  false,
+		}),
 		Item::Stash { .. } => Icon::Stash,
-		Item::Worktree { .. } => Icon::Layers,
+		Item::Worktree { .. } => super::ref_label::icon(super::ref_label::Identity {
+			kind:  stencil_git::model::RefKind::Worktree,
+			local: false,
+			head:  false,
+		}),
 		Item::Submodule { .. } => Icon::Box,
 	};
 	let full = format!("{}{}", row.dim, row.label);
@@ -1215,8 +1319,10 @@ fn mount_row(app: &mut Tern, items: NodeId, row: &Row) {
 			<span ref=meta class="meta"/>
 		</button>
 	);
-	if folder {
+	ui.set_attr(r.el, "data-ref-depth", row.depth.to_string());
+	if let Item::Folder { key, .. } = &row.item {
 		ui.set_attr(r.el, "aria-expanded", if closed { "false" } else { "true" });
+		ui.set_attr(r.el, "data-ref-fold", key.clone());
 	}
 	if row.dim.is_empty() {
 		ui.set_text(r.lbl, &row.label);
@@ -1483,9 +1589,9 @@ fn sync_chrome(app: &mut Tern, c: &Chrome) {
 		None => "No upstream",
 	};
 	let detail = format!("{base} · {commits}");
-	let fetched = k
-		.fetched
-		.map_or_default(|t| format!(" · fetched {}", fmt::ago(t, fmt::now())));
+	let fetched = k.fetched.map_or_default(|t| {
+		format!(" · fetched {}", stencil_time::ago(fmt::now(), t, stencil_time::Format::COMPACT))
+	});
 	let ab_title = format!("{} ahead, {} behind{fetched}", k.ab.0, k.ab.1);
 	let r = ui!(ui, card =>
 		<div class="gb-branch-body" style="display:contents">

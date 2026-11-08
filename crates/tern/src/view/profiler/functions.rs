@@ -77,6 +77,36 @@ pub fn weight(value: u64, time_weighted: bool) -> String {
 	}
 }
 
+/// The shared functions-table column declarations.
+pub const fn columns() -> [stencil_kit::table::Column<'static>; 3] {
+	[
+		stencil_kit::table::Column {
+			label:    "Self",
+			class:    "fl-h own",
+			width:    None,
+			grow:     0.0,
+			align:    stencil_kit::table::Align::Start,
+			sortable: true,
+		},
+		stencil_kit::table::Column {
+			label:    "Total",
+			class:    "fl-h total",
+			width:    None,
+			grow:     0.0,
+			align:    stencil_kit::table::Align::Start,
+			sortable: true,
+		},
+		stencil_kit::table::Column {
+			label:    "Function",
+			class:    "fl-h name",
+			width:    None,
+			grow:     0.0,
+			align:    stencil_kit::table::Align::Start,
+			sortable: false,
+		},
+	]
+}
+
 /// One mounted row's elements and what they show.
 pub struct Cells {
 	/// Self share.
@@ -111,21 +141,25 @@ pub struct Fill<'a> {
 
 impl Fill<'_> {
 	/// Builds a new row's children in `node` (a `div.tree-row`) once.
-	pub fn create(ui: &mut Ui<Tern>, node: NodeId) -> Cells {
+	pub fn create(
+		ui: &mut Ui<Tern>,
+		node: NodeId,
+		columns: &[stencil_kit::table::ColumnGeometry],
+	) -> Cells {
 		ui.add_class(node, "fl-row");
-		ui.set_attr(node, "role", "row");
-		let span = |ui: &mut Ui<Tern>, class: &str| {
+		stencil_kit::table::row(ui, node);
+		let span = |ui: &mut Ui<Tern>, class: &str, index: usize| {
 			let s = ui.create(Tag::Span);
 			ui.add_class(s, class);
-			ui.set_attr(s, "role", "gridcell");
+			stencil_kit::table::cell(ui, s, columns[index]);
 			ui.append(node, s);
 			s
 		};
-		let own = span(ui, "fl-c");
+		let own = span(ui, "fl-c", 0);
 		ui.add_class(own, "own");
-		let total = span(ui, "fl-c");
+		let total = span(ui, "fl-c", 1);
 		ui.add_class(total, "total");
-		let label = span(ui, "lbl");
+		let label = span(ui, "lbl", 2);
 		let name = ui.create(Tag::Span);
 		ui.add_class(name, "fl-fn");
 		ui.append(label, name);

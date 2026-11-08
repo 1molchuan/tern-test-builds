@@ -570,29 +570,40 @@ fn known(app: &mut Tern) {
 		.as_ref()
 		.map_or_default(|p| KnownHosts::at(p).entries());
 	let ui = &mut app.ui;
-	let list = ui!(ui, sec => <div class="pf-list"/>).root;
-	if entries.is_empty() {
-		ui!(ui, list => <div class="pf-empty">"No keys pinned yet. Tern shows a host's fingerprint the first time you connect and remembers it once you trust it."</div>);
-	}
+	let list = stencil_kit::prefs::EditableList::mount(
+		ui,
+		sec,
+		entries.len(),
+		"No keys pinned yet. Tern shows a host's fingerprint the first time you connect and \
+		 remembers it once you trust it.",
+	);
 	for (authority, fingerprint) in entries {
 		let (label, forget) = (format!("Forget the key of {authority}"), authority.clone());
 		let path = path.clone();
-		ui!(ui, list =>
-			<div class="pf-item tn-pk">
-				<i:key/>
-				<span class="mono tn-pk-host">{authority}</span>
-				<span class="mono tn-pk-fp" title={fingerprint.clone()}>{fingerprint}</span>
-				<button class="icon-btn" aria-label={label.clone()} title={label}
-					on:click={move |app: &mut Tern, _| {
-						if let Some(path) = &path
-							&& let Err(error) = KnownHosts::at(path).forget(&forget)
-						{
-							stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, "Could not forget the key", &error.to_string());
-						}
-						refresh(app);
-						app.render();
-					}}><i:trash/></button>
-			</div>
+		let row = list.row(ui, "tn-pk");
+		ui!(ui, row => <i:key/>);
+		ui!(ui, row => <span class="mono tn-pk-host">{authority}</span>);
+		ui!(ui, row => <span class="mono tn-pk-fp" title={fingerprint.clone()}>{fingerprint}</span>);
+		stencil_kit::prefs::EditableList::action(
+			ui,
+			row,
+			Icon::Trash,
+			&label,
+			&label,
+			move |app: &mut Tern| {
+				if let Some(path) = &path
+					&& let Err(error) = KnownHosts::at(path).forget(&forget)
+				{
+					stencil_kit::toast_level(
+						&mut app.ui,
+						stencil_kit::ToastLevel::Error,
+						"Could not forget the key",
+						&error.to_string(),
+					);
+				}
+				refresh(app);
+				app.render();
+			},
 		);
 	}
 }

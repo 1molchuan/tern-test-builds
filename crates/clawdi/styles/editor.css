@@ -71,7 +71,6 @@ body {
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
-		scrollbar-width: thin;
 		display: flex;
 		flex-direction: column;
 		gap: 6px;
@@ -219,7 +218,6 @@ body {
 		align-self: stretch;
 		max-height: 390px;
 		overflow: auto;
-		scrollbar-width: thin;
 		border-radius: 6px;
 		background: rgb(from var(--t1) r g b/4%);
 	}

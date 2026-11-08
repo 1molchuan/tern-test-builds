@@ -27,6 +27,29 @@ you can't move or delete. Its children are the
 `main`, `dock` and `layer` (usually `col`s). A surface starts with only the
 root, so its first frame adds the regions it uses.
 
+## Composer capabilities
+
+A dock composer may opt into shared layout without using application roles.
+Set `composerPart: "composer"` on its container and `composerPart: "bar"`
+on its bar. `markdown` on the editor or an ancestor enables Markdown drawing
+(subject to the user's setting); `foldUnfocused` on the container controls
+folding when the host enables it. Both accept booleans. The bar's boolean
+`responsive` controls its responsive folding. The latter two default to true
+for a composer.
+
+Mark direct composer children `composerPart: "fold-row"` or `"attachments"`
+to fold them on blur; the attachments row also supplies the empty-draft
+caption count. Bar children may use `"model"`, `"rate"`, `"effort"`,
+`"usage"`, or `"extras"` to participate in responsive folding. An `"exit"`
+part provides the mouse Back action. A caret completion overlay uses the
+existing `anchor: {"caret": editorId}` property.
+
+The external omp role vocabulary supplies these same parts when
+`composerPart` is absent. An explicit part overrides that role mapping.
+
+A modal overlay can set boolean `lightDismiss` to request (or disable)
+outside-input dismissal, which sends Escape to the program.
+
 ## Frames
 
 A frame is `{"sf": surface, "s": seq, "ops": [op…]}`, applied atomically: Tern

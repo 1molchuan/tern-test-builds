@@ -1992,11 +1992,13 @@ impl View {
 		// program's view looks as its kinds draw, whatever the user's chat style.
 		let chat_skin =
 			!is_output(surface) && surface.role().is_some_and(|role| role.starts_with("omp."));
+		let fold_composer = composer_node(st, surface.doc())
+			.is_some_and(|n| Props(n.props()).bool("foldUnfocused").unwrap_or(true));
 		for &el in &st.regions {
 			ui.toggle_class(el, "sf-still", env.reduce_motion);
 			ui.toggle_class(el, "sf-paused", !env.visible);
 			ui.toggle_class(el, "sf-unfocused", !env.focused);
-			ui.toggle_class(el, "sf-folded", !env.focused && env.fold_unfocused);
+			ui.toggle_class(el, "sf-folded", !env.focused && env.fold_unfocused && fold_composer);
 			ui.toggle_class(el, "sf-blurred", !env.window_focused);
 			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
 			ui.toggle_class(el, "sf-thoughts-open", env.expand_thoughts);
@@ -2473,9 +2475,9 @@ impl View {
 		let exit = st.nodes.iter().find(|(_, m)| {
 			ui.contains(m.el)
 				&& ui
-					.attr(m.el, "data-role")
+					.attr(m.el, "data-composer-part")
 					.and_then(|v| v.text())
-					.is_some_and(|r| r == "omp.composer.exit")
+					.is_some_and(|r| r == "exit")
 		});
 		let Some((id, act)) = exit.and_then(|(id, _)| {
 			let act = st.actions.get(id)?.click.clone()?;
@@ -3287,13 +3289,33 @@ fn copy_text(doc: &Document, node: &Node) -> String {
 	out
 }
 
-/// The first node under `root` whose role satisfies `role`, depth first.
-pub(crate) fn find_role<'d>(
-	doc: &'d Document,
-	root: &'d Node,
-	role: impl Fn(&str) -> bool,
-) -> Option<&'d Node> {
-	find(doc, root, |node| Props(node.props()).str("role").is_some_and(&role))
+/// Composer capability table. A string `composerPart` takes precedence over
+/// the role, including when it names an unknown capability. Otherwise the omp
+/// editor role family maps to `composer`; the composer bar, focus/line, chips,
+/// exit, model, rate, effort, usage and extras roles map respectively to `bar`,
+/// `fold-row`, `attachments`, `exit`, `model`, `rate`, `effort`, `usage` and
+/// `extras`. Other programs can request the same capabilities without omp
+/// roles.
+pub(crate) fn composer_part(node: &Node) -> Option<&str> {
+	let p = Props(node.props());
+	p.str("composerPart").or_else(|| {
+		let role = p.str("role")?;
+		if role.starts_with("omp.editor") {
+			return Some("composer");
+		}
+		match role {
+			"omp.composer.bar" => Some("bar"),
+			"omp.composer.focus" | "omp.composer.line" => Some("fold-row"),
+			"omp.composer.chips" => Some("attachments"),
+			"omp.composer.exit" => Some("exit"),
+			"omp.composer.model" => Some("model"),
+			"omp.composer.rate" => Some("rate"),
+			"omp.composer.effort" => Some("effort"),
+			"omp.composer.usage" => Some("usage"),
+			"omp.composer.extras" => Some("extras"),
+			_ => None,
+		}
+	})
 }
 
 /// The first node under `root` (itself included) satisfying `want`, depth
@@ -3332,8 +3354,8 @@ fn composer_parts<'d>(st: &State, doc: &'d Document) -> [Option<&'d Node>; 2] {
 	};
 	let mut ids = st.composer.borrow_mut();
 	if ids.at != Some(dock.subtree()) {
-		let col = find_role(doc, dock, |r| r.starts_with("omp.editor"));
-		let bar = col.and_then(|col| find_role(doc, col, |r| r == "omp.composer.bar"));
+		let col = find(doc, dock, |n| composer_part(n) == Some("composer"));
+		let bar = col.and_then(|col| find(doc, col, |n| composer_part(n) == Some("bar")));
 		*ids = ComposerIds {
 			at:  Some(dock.subtree()),
 			col: col.map(|n| n.id().into()),
@@ -3396,11 +3418,9 @@ fn composer_rows<A: HasUi>(cx: &Cx<'_, A>) -> Vec<NodeId> {
 			cx.ui.has_class(c, "sf-editor")
 				|| cx
 					.ui
-					.attr(c, "data-role")
+					.attr(c, "data-composer-part")
 					.and_then(|v| v.text())
-					.is_some_and(|r| {
-						matches!(&*r, "omp.composer.focus" | "omp.composer.line" | "omp.composer.chips")
-					})
+					.is_some_and(|r| matches!(&*r, "fold-row" | "attachments"))
 		})
 		.collect()
 }
@@ -3455,7 +3475,10 @@ fn fold_row<A: HasUi>(cx: &mut Cx<'_, A>, row: NodeId, height: f32) {
 /// Folds from the last frame's geometry; unfolded rows grow freely once motion
 /// lands.
 fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
-	let folded = !cx.env.focused && cx.env.fold_unfocused;
+	let folded = !cx.env.focused
+		&& cx.env.fold_unfocused
+		&& composer_node(cx.st, cx.doc())
+			.is_some_and(|n| Props(n.props()).bool("foldUnfocused").unwrap_or(true));
 	let flipped = cx.st.folded != folded;
 	cx.st.folded = folded;
 	let rows = composer_rows(cx);
@@ -3544,7 +3567,7 @@ fn draft(doc: &Document, col: &Node) -> String {
 		}
 	}
 	if out.is_empty()
-		&& let Some(chips) = find_role(doc, col, |r| r == "omp.composer.chips")
+		&& let Some(chips) = find(doc, col, |n| composer_part(n) == Some("attachments"))
 		&& !Props(chips.props()).flag("hidden")
 	{
 		match doc.children(chips).count() {
@@ -3655,7 +3678,7 @@ fn sync_place<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let col = composer_node(cx.st, cx.doc()).filter(|_| !place.label.is_empty());
 	let host = col.and_then(|_| bar_el(cx));
 	let extras = col
-		.and_then(|col| find_role(cx.doc(), col, |r| r == "omp.composer.extras"))
+		.and_then(|col| find(cx.doc(), col, |n| composer_part(n) == Some("extras")))
 		.and_then(|n| cx.st.nodes.get(n.id()))
 		.map(|m| m.el);
 	let old = cx.st.place.take().filter(|(el, _)| cx.ui.contains(*el));
@@ -4760,6 +4783,7 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let el = m.el;
 	let ui = &mut *cx.ui;
 	set_attr_opt(ui, el, "data-role", p.str("role"));
+	set_attr_opt(ui, el, "data-composer-part", composer_part(node));
 	set_attr_opt(ui, el, "data-tone", p.tone());
 	set_attr_opt(ui, el, "data-mark", p.str("mark"));
 	// Like an `href` span: ⌘-click opens it, and sheets can tell URLs from

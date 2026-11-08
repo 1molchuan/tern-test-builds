@@ -37,18 +37,25 @@
 //!   to a name without one and asks (a second ↵) before replacing an existing
 //!   file. Closing the picker any other way answers `None`.
 //!
-//! Paths are mono: the parent dim, the name strong.
+//! Paths are mono: the parent dim, the name strong. The kit listbox owns
+//! navigation and activation; a popover layer owns outside dismissal and
+//! Escape.
 
 use std::{
 	borrow::Cow,
+	cell::RefCell,
 	path::{Path, PathBuf},
 	rc::Rc,
 };
 
-use stencil_kit::{Kbd, Theme, fuzzy::fuzzy};
+use stencil_kit::{
+	AttachedPopover, Empty, EmptyKind, EmptySize, Kbd, Listbox, ListboxHandle, ListboxReveal,
+	ListboxRow, Popover, PopoverDismiss, Theme, mark_hits,
+};
 use stencil_tern_icons::Icon;
+use stencil_textbuf::fuzzy::fuzzy;
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, Ui,
+	Component, Event, InlineStyle, Key, NodeId, Ui,
 	css::{Property as P, TransformFn},
 	ui,
 };
@@ -56,7 +63,6 @@ use stencil_window::grammar::Grammar;
 
 use super::{
 	Tern, deck,
-	palette::mark_hits,
 	pathask::{PathAsk, PathKind, PathReply},
 };
 use crate::{
@@ -284,12 +290,14 @@ pub struct Picker {
 	foot:     NodeId,
 	/// What it picks (`None`: closed).
 	mode:     Option<Mode>,
-	/// Selected row.
-	sel:      usize,
 	/// Row picks in list order.
 	picks:    Vec<Pick>,
-	/// `.ck-item` rows, parallel to `picks`.
-	rows:     Vec<NodeId>,
+	/// Listbox owns the rendered options and their interactions.
+	listbox:  Option<ListboxHandle<Tern>>,
+	/// Content consumed by the listbox's row and empty slots.
+	content:  Rc<RefCell<ListContent>>,
+	/// Registered picker layer.
+	layer:    Option<AttachedPopover>,
 	/// The browsed directory's children.
 	children: Vec<Entry>,
 	/// Where the browsed files are.
@@ -317,12 +325,20 @@ pub struct Picker {
 	asked:    Option<PathPick>,
 }
 
+/// Per-render content for the listbox slots.
+#[derive(Default)]
+struct ListContent {
+	rows:    Vec<Row>,
+	walking: bool,
+	text:    bool,
+}
+
 /// Mounts the hidden picker into `<body>`.
 pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
 	let r = ui!(ui, body =>
-		<div id="pick" class="tn-pick" hidden on:pointerdown={|app: &mut Tern, ev| if ev.target == app.picker.root { cancel(app); }}>
+		<div id="pick" class="tn-pick" hidden>
 			<div ref=card class="cmdk tn-cmdk tn-pk" role="dialog" aria-label="Picker">
 				<div class="ck-top">
 					<span ref=icon class="tn-pk-ic"/>
@@ -332,18 +348,58 @@ pub fn mount(app: &mut Tern) {
 					<Kbd key="esc"/>
 				</div>
 				<div ref=path class="tn-pk-path"/>
-				<div ref=list class="ck-list tn-pl-list" role="listbox" aria-label="Choices"></div>
 				<div ref=foot class="ck-foot"/>
 			</div>
 		</div>
 	);
+	let content = Rc::new(RefCell::new(ListContent::default()));
+	let row_content = Rc::clone(&content);
+	let empty_content = Rc::clone(&content);
+	let listbox = Listbox::new(Vec::new())
+		.class("ck-list")
+		.row_class("tn-pk-item")
+		.input(r.input)
+		.keep_focus(true)
+		.row_slot(move |ui, node, index| {
+			let content = row_content.borrow();
+			if let Some(row) = content.rows.get(index) {
+				fill_row(ui, node, row);
+			}
+		})
+		.empty(move |ui, parent| {
+			let content = empty_content.borrow();
+			if !content.text {
+				let (text, kind) = if content.walking {
+					("Looking…", EmptyKind::Loading)
+				} else {
+					("Nothing matches", EmptyKind::Empty)
+				};
+				let empty = Empty::default()
+					.title(text)
+					.kind(kind)
+					.size(EmptySize::Inline)
+					.skin(stencil_kit::EmptySkin { root: "tn-pk-empty", ..Default::default() })
+					.mount(ui, parent);
+				ui.add_class(empty.root, "ck-empty");
+			}
+		})
+		.on_select(|app: &mut Tern, index| select(app, *index))
+		.on_activate(|app: &mut Tern, index, activation| {
+			choose(app, *index, activation.mods.primary);
+		})
+		.mount(ui, r.card);
+	ui.insert_before(r.card, listbox.root, Some(r.foot));
+	ui.add_class(listbox.root, "tn-pl-list");
+	ui.set_attr(listbox.root, "aria-label", "Choices");
 	app.picker = Picker {
 		root: r.root,
 		card: r.card,
 		icon: r.icon,
 		input: r.input,
 		path: r.path,
-		list: r.list,
+		list: listbox.root,
+		listbox: Some(listbox),
+		content,
 		foot: r.foot,
 		..Picker::default()
 	};
@@ -588,13 +644,15 @@ fn open(app: &mut Tern, mode: Mode, icon: Icon, label: &str, placeholder: &str) 
 	super::palette::close(app);
 	super::menus::close(app);
 	cancel(app);
-	let restore = super::palette::opener(app);
+	let restore = app
+		.ui
+		.focused()
+		.or_else(|| app.palette.handle.and_then(|handle| handle.opener(&app.ui)));
 	let p = &mut app.picker;
 	p.restore = restore;
 	let (root, card, icon_host, input, list, path) =
 		(p.root, p.card, p.icon, p.input, p.list, p.path);
 	p.mode = Some(mode);
-	p.sel = 0;
 	p.walk = None;
 	p.listing = None;
 	p.source = Source::Local;
@@ -615,6 +673,15 @@ fn open(app: &mut Tern, mode: Mode, icon: Icon, label: &str, placeholder: &str) 
 	ui.set_text(path, "");
 	ui.set_attr(path, "hidden", true);
 	ui.set_scroll(list, 0.0, 0.0);
+	if let Some(listbox) = app.picker.listbox {
+		listbox.clear_selection(ui);
+	}
+	app.picker.layer = Some(
+		Popover::new()
+			.dismiss(PopoverDismiss::Light { invoker: None })
+			.on_close(|app: &mut Tern| cancel(app))
+			.attach(ui, card),
+	);
 	render(app);
 	app.ui.focus(input);
 }
@@ -662,6 +729,9 @@ fn dismiss(app: &mut Tern) {
 		return;
 	}
 	let root = app.picker.root;
+	if let Some(layer) = app.picker.layer.take() {
+		layer.close(&mut app.ui);
+	}
 	app.picker.walk = None;
 	app.picker.listing = None;
 	app.picker.walked.clear();
@@ -712,12 +782,30 @@ pub fn set_query(app: &mut Tern, query: &str) {
 	query_changed(app);
 }
 
+/// The highlighted source row.
+fn selected(app: &Tern) -> Option<usize> {
+	app.picker
+		.listbox
+		.and_then(|listbox| listbox.selected_source(&app.ui))
+}
+
+/// Resets the highlight for a new query or directory.
+fn clear_selection(app: &mut Tern) {
+	if let Some(listbox) = app.picker.listbox {
+		listbox.clear_selection(&mut app.ui);
+	}
+}
+
 /// Moves the highlight `step` rows (automation; previews a style).
 pub fn step(app: &mut Tern, step: isize) {
-	let n = app.picker.rows.len();
+	let Some(listbox) = app.picker.listbox else {
+		return;
+	};
+	let n = listbox.len(&app.ui);
 	if n > 0 {
-		app.picker.sel = (app.picker.sel as isize + step).rem_euclid(n as isize) as usize;
-		select(app);
+		let current = listbox.selected(&app.ui).unwrap_or(0);
+		let selected = (current as isize + step).rem_euclid(n as isize) as usize;
+		listbox.select(app, Some(selected), ListboxReveal::Nearest);
 	}
 }
 
@@ -729,8 +817,9 @@ pub fn choose_selected(app: &mut Tern, split: bool) {
 		answer(app, Answer::Text(text));
 		return;
 	}
-	let sel = app.picker.sel;
-	choose(app, sel, split);
+	if let Some(sel) = selected(app) {
+		choose(app, sel, split);
+	}
 }
 
 /// Whether the picker is idle: the children arrived and no walk runs
@@ -755,12 +844,18 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 		Mode::Items(_) => ("pick", None),
 		Mode::Text => ("prompt", None),
 	};
-	let selected = p.rows.get(p.sel).map(|&r| app.ui.text_content(r));
+	let selected = selected(app).and_then(|index| {
+		p.content
+			.borrow()
+			.rows
+			.get(index)
+			.map(|row| format!("{}{}{}", row.dim, row.label, row.sub))
+	});
 	Some(serde_json::json!({
 		"mode": kind,
 		"query": app.ui.input_value(p.input),
 		"dir": dir,
-		"rows": p.rows.len(),
+		"rows": p.listbox.map_or(0, |list| list.len(&app.ui)),
 		"walked": p.walked.len(),
 		"selected": selected,
 	}))
@@ -851,7 +946,7 @@ fn enter_dir(app: &mut Tern, to: Option<PathBuf>) {
 	app.picker.walked.clear();
 	app.picker.walking = saving.is_none();
 	app.picker.walk = saving.is_none().then(|| source.walk(&dir, dirs_only, wake));
-	app.picker.sel = 0;
+	clear_selection(app);
 	let (input, path, host) = (app.picker.input, app.picker.path, app.picker.host.clone());
 	match saving {
 		Some(name) => {
@@ -893,7 +988,7 @@ fn descend(app: &mut Tern) -> bool {
 	let Some(Mode::Browse { dir, .. }) = &app.picker.mode else {
 		return false;
 	};
-	let target = match app.picker.picks.get(app.picker.sel) {
+	let target = match selected(app).and_then(|index| app.picker.picks.get(index)) {
 		Some(Pick::Entry(e)) if e.dir => dir.join(&e.rel),
 		Some(Pick::Up) => dir.parent().map_or_else(|| dir.clone(), Path::to_path_buf),
 		_ => return false,
@@ -926,7 +1021,7 @@ fn query_changed(app: &mut Tern) {
 	if let Some(ask) = &mut app.picker.asked {
 		ask.replace = None;
 	}
-	app.picker.sel = 0;
+	clear_selection(app);
 	render(app);
 }
 
@@ -1387,99 +1482,67 @@ fn render(app: &mut Tern) {
 	let _span = tracing::trace_span!("picker_render").entered();
 	let query = app.ui.input_value(app.picker.input).trim().to_owned();
 	let rows = rows(app, &query);
-	let list = app.picker.list;
-	app.ui.clear_children(list);
-	let sel = app.picker.sel.min(rows.len().saturating_sub(1));
-	app.picker.sel = sel;
-	let mut nodes = Vec::with_capacity(rows.len());
-	if rows.is_empty() && !matches!(app.picker.mode, Some(Mode::Text)) {
-		let text = if app.picker.walking {
-			"Looking…"
-		} else {
-			"Nothing matches"
-		};
-		let ui = &mut app.ui;
-		ui!(ui, list => <div class="ck-empty tn-pk-empty">{text}</div>);
+	let options = rows
+		.iter()
+		.map(|row| ListboxRow {
+			group: row.group.to_string(),
+			label: format!("{}{}", row.dim, row.label),
+			score: Some(0.0),
+			marks: Some(row.hits.clone()),
+			..ListboxRow::default()
+		})
+		.collect();
+	app.picker.picks = rows.iter().map(|row| row.pick.clone()).collect();
+	{
+		let mut content = app.picker.content.borrow_mut();
+		content.rows = rows;
+		content.walking = app.picker.walking;
+		content.text = matches!(app.picker.mode, Some(Mode::Text));
 	}
-	let mut group = "";
-	for row in &rows {
-		if row.group != group && !row.group.is_empty() {
-			group = &row.group;
-			let ui = &mut app.ui;
-			ui!(ui, list => <div class="ck-group">{group.to_owned()}</div>);
+	if let Some(listbox) = app.picker.listbox {
+		listbox.set_rows(&mut app.ui, options, "");
+		if let Some(index) = listbox.selected(&app.ui) {
+			listbox.select(app, Some(index), ListboxReveal::Nearest);
 		}
-		let i = nodes.len();
-		nodes.push(mount_row(app, list, row, i == sel));
-	}
-	app.picker.picks = rows.into_iter().map(|row| row.pick).collect();
-	app.picker.rows = nodes;
-	app.ui.clamp_scroll(list);
-	if let Some(&row) = app.picker.rows.get(sel) {
-		app.ui.scroll_into_view(row, ScrollBlock::Nearest);
 	}
 }
 
-/// One `.ck-item` row.
-fn mount_row(app: &mut Tern, list: NodeId, row: &Row, on: bool) -> NodeId {
-	let ui = &mut app.ui;
-	let r = ui!(ui, list =>
-		<div class="ck-item tn-pk-item" role="option" aria-selected={if on { "true" } else { "false" }}>
-			<span ref=ic class="ck-ic"/>
-			<span ref=label class="ck-label"/>
-		</div>
-	);
+/// Fills the listbox's option slot with the picker's path and deck content.
+fn fill_row(ui: &mut Ui<Tern>, root: NodeId, row: &Row) {
+	let children = ui.children(root);
+	let (Some(&ic), Some(&label)) = (children.first(), children.get(1)) else {
+		return;
+	};
+	ui.remove_attr(ic, "hidden");
 	match &row.deck {
 		Some(d) => {
-			ui.add_class(r.ic, "deck");
-			deck::mount(ui, r.ic, d, None);
+			ui.add_class(ic, "deck");
+			deck::mount(ui, ic, d, None);
 		},
 		None => {
-			Component::<Tern>::mount(row.icon, ui, r.ic);
+			Component::<Tern>::mount(row.icon, ui, ic);
 		},
 	}
-	let path = matches!(row.pick, Pick::Entry(_));
-	ui.toggle_class(r.label, "path", path);
+	ui.clear_children(label);
+	ui.toggle_class(label, "path", matches!(row.pick, Pick::Entry(_)));
 	let split = row.dim.chars().count();
 	let (dim_hits, name_hits): (Vec<usize>, Vec<usize>) = row.hits.iter().partition(|&&h| h < split);
 	if !row.dim.is_empty() {
-		let dim = ui!(ui, r.label => <span class="dim"/>).root;
+		let dim = ui!(ui, label => <span class="dim"/>).root;
 		mark_hits(ui, dim, &row.dim, &dim_hits);
 	}
 	let name_hits: Vec<usize> = name_hits.into_iter().map(|h| h - split).collect();
-	mark_hits(ui, r.label, &row.label, &name_hits);
+	mark_hits(ui, label, &row.label, &name_hits);
 	if !row.sub.is_empty() {
-		ui!(ui, r.label => <span class="ck-sub">{row.sub.clone()}</span>);
+		ui!(ui, label => <span class="ck-sub">{row.sub.clone()}</span>);
 	}
 	if row.check {
-		ui!(ui, r.root => <span class="tn-pk-check" aria-label="Current"><i:check/></span>);
+		ui!(ui, root => <span class="tn-pk-check" aria-label="Current"><i:check/></span>);
 	}
-	let root = r.root;
-	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, _| {
-		if let Some(i) = app.picker.rows.iter().position(|&r| r == root)
-			&& app.picker.sel != i
-		{
-			app.picker.sel = i;
-			select(app);
-		}
-	});
-	ui.on(root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
-		if let Some(i) = app.picker.rows.iter().position(|&r| r == root) {
-			choose(app, i, ev.mods.primary);
-		}
-	});
-	root
 }
 
 /// Moves the highlight to the selected row; a style option previews.
-fn select(app: &mut Tern) {
-	let sel = app.picker.sel;
-	for (i, &row) in app.picker.rows.clone().iter().enumerate() {
-		app.ui
-			.set_attr(row, "aria-selected", if i == sel { "true" } else { "false" });
-	}
-	if let Some(&row) = app.picker.rows.get(sel) {
-		app.ui.scroll_into_view(row, ScrollBlock::Nearest);
-	}
+fn select(app: &mut Tern, sel: usize) {
 	if let (Some(Mode::Style(before)), Some(Pick::Style(option))) =
 		(&app.picker.mode, app.picker.picks.get(sel))
 	{
@@ -1583,7 +1646,7 @@ fn choose_path(app: &mut Tern, dir: &Path, pick: Pick) {
 			ask.replace = Some(dir.join(&e.rel));
 			let input = app.picker.input;
 			app.ui.set_input_value(input, e.name());
-			app.picker.sel = 0;
+			clear_selection(app);
 			render(app);
 		},
 		(Pick::Save, Some(exts)) => {
@@ -1644,9 +1707,15 @@ fn insert(app: &mut Tern, pane: u64, origin: &Path, target: PathBuf) {
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	let browsing = matches!(app.picker.mode, Some(Mode::Browse { .. }));
 	let empty = app.ui.input_value(app.picker.input).is_empty();
-	if let Some(to) = super::palette::list_jump(ev, app.picker.sel, app.picker.rows.len(), empty) {
-		app.picker.sel = to;
-		select(app);
+	let query = if empty {
+		stencil_kit::ListboxQuery::Empty
+	} else {
+		stencil_kit::ListboxQuery::NonEmpty
+	};
+	if !matches!(app.picker.mode, Some(Mode::Text))
+		&& let Some(listbox) = app.picker.listbox
+		&& listbox.key(app, ev, query)
+	{
 		ev.prevent();
 		ev.stop();
 		return;
@@ -1661,7 +1730,11 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		Some(Key::Up) => step(app, -1),
 		Some(Key::Char('p')) if super::palette::ctrl_key(ev) => step(app, -1),
 		Some(Key::Enter) => choose_selected(app, ev.mods.primary),
-		Some(Key::Escape) => cancel(app),
+		Some(Key::Escape) => {
+			if !stencil_kit::dismiss_top_layer(app) {
+				cancel(app);
+			}
+		},
 		Some(Key::Char('/') | Key::Tab) if browsing => {
 			descend(app);
 		},

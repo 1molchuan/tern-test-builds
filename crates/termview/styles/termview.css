@@ -776,7 +776,7 @@
 	flex: none;
 	overflow: visible;
 }
-.tv-pb-chip {
+.kit-chip.tv-pb-chip {
 	position: relative;
 	display: flex;
 	align-items: center;

@@ -48,17 +48,15 @@
 
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value, json};
+use stencil_kit::{Kbd, keycap, prefs};
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui,
+	Component, Event, EventKind, HasUi, NodeId, ScrollBlock, Ui,
 	css::{Length, Property},
 };
 
-use super::{
-	chips::{append_icon, keycap},
-	editor::utf16_to_byte,
-};
+use super::{chips::append_icon, editor::utf16_to_byte};
 use crate::{
 	icons,
 	props::Props,
@@ -216,41 +214,28 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	let el = m.el;
 	ui.clear_children(el);
-	let root = div(ui, el, "pf on");
-	let nav = ui.create(Tag::Nav);
-	ui.add_class(nav, "pf-nav");
-	ui.append(root, nav);
-	let brand = div(ui, nav, "pf-brand");
-	let mark = span(ui, brand, "pf-mark");
-	append_icon(ui, mark, Icon::PiMark);
-	let title = span(ui, brand, "pf-brand-t");
-	let x = ui.create(Tag::Button);
-	ui.add_class(x, "icon-btn");
-	ui.add_class(x, "pf-close");
-	ui.set_attr(x, "data-act", "close");
-	ui.set_attr(x, "title", "Close settings  esc");
-	ui.set_attr(x, "aria-label", "Close settings");
-	append_icon(ui, x, Icon::X);
-	ui.append(brand, x);
-	let search = div(ui, nav, "pf-search");
-	ui.set_attr(search, "title", "Type to search");
-	append_icon(ui, search, Icon::Search);
-	let query = span(ui, search, "q");
-	let groups = div(ui, nav, "pf-groups");
-	let scroll = div(ui, root, "pf-scroll");
-	let doc = div(ui, scroll, "pf-doc");
-	let top = div(ui, root, "pf-top");
-	let close = ui.create(Tag::Button);
-	ui.add_class(close, "btn");
-	ui.add_class(close, "sm");
-	ui.add_class(close, "quiet");
-	ui.set_attr(close, "data-act", "close");
-	ui.set_attr(close, "title", "Close settings");
-	let esc = span(ui, close, "kbd");
-	ui.append_text(esc, "esc");
-	ui.append_text(close, "Close");
-	ui.append(top, close);
-	let editor = div(ui, root, "pf-editor");
+	let frame = prefs::page_frame(ui, el);
+	let root = frame.root;
+	ui.add_class(root, "on");
+	let chrome = prefs::page_chrome(ui, &frame);
+	append_icon(ui, chrome.mark, Icon::PiMark);
+	let title = chrome.title;
+	ui.set_attr(chrome.close, "data-act", "close");
+	ui.set_attr(chrome.close, "title", "Close settings  esc");
+	ui.set_attr(chrome.close, "aria-label", "Close settings");
+	append_icon(ui, chrome.close, Icon::X);
+	ui.set_attr(chrome.search, "title", "Type to search");
+	append_icon(ui, chrome.search, Icon::Search);
+	ui.append(chrome.search, chrome.query);
+	let query = chrome.query;
+	let groups = frame.groups;
+	let scroll = frame.scroll;
+	let doc = frame.doc;
+	ui.set_attr(chrome.done, "data-act", "close");
+	ui.set_attr(chrome.done, "title", "Close settings");
+	Component::<A>::mount(Kbd::default().key("esc"), ui, chrome.done);
+	ui.append_text(chrome.done, "Close");
+	let editor = chrome.editor;
 	*m.state::<Pf>() = Pf {
 		root: Some(root),
 		title: Some(title),
@@ -443,39 +428,29 @@ fn draw_nav<A: 'static>(ui: &mut Ui<A>, pf: &Pf, p: Props<'_>, page: Option<&str
 		let items = match &group {
 			Some((g, items)) if *g == name => *items,
 			_ => {
-				let g = div(ui, into, "nav-group pf-group");
-				if let Some(name) = &name {
-					let head = div(ui, g, "nav-head");
-					ui.append_text(head, name);
-				}
-				let items = div(ui, g, "pf-items");
+				let items = prefs::nav_group(ui, into, name.as_deref());
 				group = Some((name, items));
 				items
 			},
 		};
-		let row = ui.create(Tag::Button);
-		ui.add_class(row, "nav-row");
+		let label = e.str("label").unwrap_or(id);
+		let row = prefs::nav_item(ui, items, label, |ui, row| {
+			append_icon(
+				ui,
+				row,
+				e.str("icon")
+					.and_then(icons::named)
+					.unwrap_or(Icon::Sliders),
+			);
+		});
 		ui.set_attr(row, "data-act", "page");
 		ui.set_attr(row, "data-v", id.to_owned());
-		let label = e.str("label").unwrap_or(id);
 		ui.set_attr(row, "title", e.str("disabled").unwrap_or(label).to_owned());
 		ui.toggle_class(row, "on", page == Some(id));
 		ui.toggle_class(row, "off", e.str("disabled").is_some());
-		append_icon(
-			ui,
-			row,
-			e.str("icon")
-				.and_then(icons::named)
-				.unwrap_or(Icon::Sliders),
-		);
-		let lbl = span(ui, row, "lbl");
-		ui.append_text(lbl, label);
 		if let Some(n) = e.count("changed").filter(|&n| n > 0) {
-			let meta = span(ui, row, "meta pf-changed");
-			ui.set_attr(meta, "title", format!("{n} changed from default"));
-			ui.append_text(meta, n.format_into(&mut std::fmt::NumBuffer::new()));
+			prefs::nav_changed(ui, row, n);
 		}
-		ui.append(items, row);
 	}
 }
 
@@ -509,21 +484,14 @@ fn draw_doc<A: 'static>(ui: &mut Ui<A>, pf: &mut Pf, p: Props<'_>, query: &str) 
 			.and_then(|i| pages[i].get("label"))
 			.and_then(Value::as_str)
 			.unwrap_or(page);
-		let head = ui.create(Tag::Header);
-		ui.add_class(head, "pf-head");
-		ui.append(doc, head);
-		let eyebrow = div(ui, head, "pf-eyebrow mono");
-		ui.append_text(eyebrow, &format!("{index:02} · {label}"));
-		let h1 = ui.create(Tag::H1);
-		ui.add_class(h1, "pf-title");
-		ui.append_text(h1, label);
-		ui.append(head, h1);
-		if let Some(lead) = p.str("lead").filter(|l| !l.is_empty()) {
-			let lp = ui.create(Tag::P);
-			ui.add_class(lp, "pf-lead");
-			ui.append_text(lp, lead);
-			ui.append(head, lp);
-		}
+		prefs::page_heading(
+			ui,
+			doc,
+			&format!("{index:02} · {label}"),
+			label,
+			p.str("lead").filter(|l| !l.is_empty()),
+			false,
+		);
 		if sections.iter().all(|s| {
 			s.get("rows")
 				.and_then(Value::as_array)
@@ -544,16 +512,14 @@ fn draw_doc<A: 'static>(ui: &mut Ui<A>, pf: &mut Pf, p: Props<'_>, query: &str) 
 				.map_or_default(Vec::len)
 		})
 		.sum();
-	let head = ui.create(Tag::Header);
-	ui.add_class(head, "pf-head");
-	ui.add_class(head, "pf-found");
-	ui.append(doc, head);
-	let eyebrow = div(ui, head, "pf-eyebrow mono");
-	ui.append_text(eyebrow, &format!("Search · {}", count(hits)));
-	let h1 = ui.create(Tag::H1);
-	ui.add_class(h1, "pf-title");
-	ui.append_text(h1, &format!("Settings matching “{query}”"));
-	ui.append(head, h1);
+	prefs::page_heading(
+		ui,
+		doc,
+		&format!("Search · {}", count(hits)),
+		&format!("Settings matching “{query}”"),
+		None,
+		true,
+	);
 	if hits == 0 {
 		none(
 			ui,
@@ -587,11 +553,23 @@ fn draw_part<A: 'static>(ui: &mut Ui<A>, doc: NodeId, p: Props<'_>, page: &str) 
 		.iter()
 		.find(|e| e.get("id").and_then(Value::as_str) == Some(page));
 	let e = entry.and_then(Value::as_object).map(Props);
-	let sec = ui.create(Tag::Section);
-	ui.add_class(sec, "pf-part");
-	ui.append(doc, sec);
-	let h = ui.create(Tag::Button);
-	ui.add_class(h, "pf-part-h");
+	let (h, body) = prefs::result_part(
+		ui,
+		doc,
+		e.and_then(|e| e.str("label")).unwrap_or(page),
+		|ui, h| {
+			append_icon(
+				ui,
+				h,
+				e.and_then(|e| e.str("icon"))
+					.and_then(icons::named)
+					.unwrap_or(Icon::Sliders),
+			);
+		},
+		|ui, h| {
+			append_icon(ui, h, Icon::ChevR);
+		},
+	);
 	ui.set_attr(h, "data-act", "page");
 	ui.set_attr(h, "data-v", page.to_owned());
 	let disabled = e.and_then(|e| e.str("disabled"));
@@ -599,29 +577,14 @@ fn draw_part<A: 'static>(ui: &mut Ui<A>, doc: NodeId, p: Props<'_>, page: &str) 
 		ui.set_attr(h, "title", why.to_owned());
 	}
 	ui.toggle_class(h, "off", disabled.is_some());
-	append_icon(
-		ui,
-		h,
-		e.and_then(|e| e.str("icon"))
-			.and_then(icons::named)
-			.unwrap_or(Icon::Sliders),
-	);
-	let t = span(ui, h, "t");
-	ui.append_text(t, e.and_then(|e| e.str("label")).unwrap_or(page));
-	append_icon(ui, h, Icon::ChevR);
-	ui.append(sec, h);
-	div(ui, sec, "pf-part-b")
+	body
 }
 
 /// The calm empty state: an icon, a line and a hint.
 fn none<A: 'static>(ui: &mut Ui<A>, doc: NodeId, title: &str, hint: &str) {
-	let n = div(ui, doc, "pf-none");
-	let ic = span(ui, n, "pf-none-ic");
-	append_icon(ui, ic, Icon::Search);
-	let t = div(ui, n, "t");
-	ui.append_text(t, title);
-	let s = div(ui, n, "s");
-	ui.append_text(s, hint);
+	prefs::empty_frame(ui, doc, title, hint, |ui, node| {
+		append_icon(ui, node, Icon::Search);
+	});
 }
 
 /// A titled card of rows (plus the status preview slot after the status-line
@@ -639,31 +602,25 @@ fn draw_section<A: 'static>(
 	if rows.is_empty() && id != STATUS_SECTION {
 		return;
 	}
-	let el = ui.create(Tag::Section);
-	ui.add_class(el, "pf-sec");
+	let el = prefs::section_frame(ui, into, p.str("title").unwrap_or_default());
 	ui.set_attr(el, "data-sec", id.to_owned());
-	ui.append(into, el);
-	let h2 = ui.create(Tag::H2);
-	ui.add_class(h2, "pf-sec-t");
-	ui.append_text(h2, p.str("title").unwrap_or_default());
-	ui.append(el, h2);
 	if !id.is_empty() {
 		pf.sections.insert(id.to_owned(), el);
 	}
 	if !rows.is_empty() {
-		let card = div(ui, el, "pf-rows");
+		let card = prefs::section_rows(ui, el);
 		for row in rows {
 			let Some(rid) = row.get("id").and_then(Value::as_str) else {
 				continue;
 			};
-			let r = div(ui, card, "pf-row");
+			let r = prefs::row_frame(ui, card);
 			ui.set_attr(r, "data-row", rid.to_owned());
 			draw_row(ui, r, row, &pf.editing, terms);
 			pf.rows.insert(rid.to_owned(), (r, row.clone()));
 		}
 	}
 	if id == STATUS_SECTION {
-		pf.preview = Some(div(ui, el, "pf-preview"));
+		pf.preview = Some(prefs::content_slot(ui, el, prefs::ContentSlot::Preview));
 	}
 }
 
@@ -706,27 +663,24 @@ fn draw_row<A: 'static>(
 	ui.toggle_class(el, "editing", edit);
 	ui.toggle_class(el, "stack", kind == "multi");
 	ui.set_attr(el, "data-sig", frame_sig(r));
-	let lbl = div(ui, el, "pf-lbl");
-	let t = div(ui, lbl, "t");
+	let (lbl, t, slot) = prefs::row_slots(ui, el);
 	if warning.is_some() {
-		let w = append_icon(ui, t, Icon::Warn);
-		ui.add_class(w, "pf-warn-ic");
+		prefs::row_warning(ui, t, |ui, node| append_icon(ui, node, Icon::Warn));
 	}
 	marked(ui, t, r.str("label").unwrap_or(id), terms);
 	if let Some(w) = warning {
-		let h = div(ui, lbl, "h pf-warn");
+		let h = prefs::row_hint(ui, lbl, prefs::RowHint::Warning);
 		ui.append_text(h, w);
 	}
 	if let Some(hint) = r.str("hint").filter(|h| !h.is_empty()) {
-		let h = div(ui, lbl, "h");
+		let h = prefs::row_hint(ui, lbl, prefs::RowHint::Description);
 		marked(ui, h, hint, terms);
 	}
 	if let Some(d) = disabled {
-		let h = div(ui, lbl, "h pf-why");
+		let h = prefs::row_hint(ui, lbl, prefs::RowHint::Disabled);
 		ui.append_text(h, d);
 		ui.set_attr(el, "title", d.to_owned());
 	}
-	let slot = div(ui, el, "pf-ctl");
 	set_changed(ui, el, r, resettable);
 	let Some(c) = ctl else { return };
 	let label = r.str("label").unwrap_or(id);
@@ -743,13 +697,9 @@ fn draw_row<A: 'static>(
 		"keys" => keys(ui, el, slot, c),
 		"multi" => multi(ui, slot, c, edit.then_some(editing)),
 		"action" => {
-			let b = ui.create(Tag::Button);
-			ui.add_class(b, "btn");
-			ui.add_class(b, "sm");
+			let b = prefs::action_frame(ui, slot, c.str("label").unwrap_or("Edit…"));
 			ui.set_attr(b, "data-act", "act");
 			ui.set_attr(b, "data-a", c.str("act").unwrap_or("edit").to_owned());
-			ui.append_text(b, c.str("label").unwrap_or("Edit…"));
-			ui.append(slot, b);
 		},
 		_ => {},
 	}
@@ -771,51 +721,14 @@ fn frame_sig(r: Props<'_>) -> String {
 /// the label (its title names the default) and the Reset button before the
 /// control.
 fn set_changed<A: 'static>(ui: &mut Ui<A>, el: NodeId, r: Props<'_>, resettable: bool) {
-	let changed = r.flag("changed");
-	ui.toggle_class(el, "changed", changed);
-	let dot = ui
-		.children(el)
-		.iter()
-		.copied()
-		.find(|&n| !ui.node(n).is_text() && ui.has_class(n, "pf-dot"));
-	let slot = ui
-		.children(el)
-		.iter()
-		.copied()
-		.find(|&n| !ui.node(n).is_text() && ui.has_class(n, "pf-ctl"));
-	let reset = slot
-		.and_then(|s| ui.children(s).first().copied())
-		.filter(|&n| ui.has_class(n, "pf-reset"));
-	match (changed, dot) {
-		(true, None) => {
-			let dot = ui.create(Tag::Span);
-			ui.add_class(dot, "pf-dot");
-			let first = ui.children(el).first().copied();
-			ui.insert_before(el, dot, first);
-			let default = r.str("defaultLabel").unwrap_or_default();
-			let title = if default.is_empty() {
-				"Changed from default".to_owned()
-			} else {
-				format!("Changed from default: {default}")
-			};
-			ui.set_attr(dot, "title", title);
-		},
-		(false, Some(dot)) => ui.remove(dot),
-		_ => {},
-	}
-	match (changed && resettable, reset, slot) {
-		(true, None, Some(slot)) => {
-			let reset = ui.create(Tag::Button);
-			ui.add_class(reset, "pf-reset");
-			ui.set_attr(reset, "data-act", "reset");
-			ui.set_attr(reset, "title", "Reset to default");
-			ui.append_text(reset, "Reset");
-			let first = ui.children(slot).first().copied();
-			ui.insert_before(slot, reset, first);
-		},
-		(false, Some(reset), _) => ui.remove(reset),
-		_ => {},
-	}
+	prefs::changed_frame(
+		ui,
+		el,
+		r.flag("changed"),
+		resettable,
+		r.str("defaultLabel").unwrap_or_default(),
+		|ui, reset| ui.set_attr(reset, "data-act", "reset"),
+	);
 }
 
 /// Whether row `el` was drawn with the same frame as `r` ([`frame_sig`]).
@@ -843,25 +756,12 @@ fn find_class<A: 'static>(ui: &Ui<A>, el: NodeId, class: &str) -> Option<NodeId>
 
 /// `.pf-sw` switch.
 fn switch<A: 'static>(ui: &mut Ui<A>, slot: NodeId, on: bool, label: &str) {
-	let b = ui.create(Tag::Button);
-	ui.add_class(b, "pf-sw");
-	ui.toggle_class(b, "on", on);
-	ui.set_attr(b, "role", "switch");
-	ui.set_attr(b, "aria-checked", on.to_string());
-	ui.set_attr(b, "aria-label", label.to_owned());
+	let b = prefs::switch_frame(ui, slot, on, label);
 	ui.set_attr(b, "data-act", "sw");
-	let knob = ui.create(Tag::I);
-	ui.add_class(knob, "knob");
-	ui.append(b, knob);
-	ui.append(slot, b);
 }
 
 /// One option of a choice or multi control.
-struct Opt<'a> {
-	value:  &'a str,
-	label:  &'a str,
-	detail: Option<&'a str>,
-}
+type Opt<'a> = prefs::ChoiceOption<'a>;
 
 /// The `options` of control `c`.
 fn options(c: Props<'_>) -> Vec<Opt<'_>> {
@@ -870,7 +770,7 @@ fn options(c: Props<'_>) -> Vec<Opt<'_>> {
 		.filter_map(|o| {
 			let o = Props(o.as_object()?);
 			let value = o.str("value")?;
-			Some(Opt {
+			Some(prefs::ChoiceOption {
 				value,
 				label: o.str("label").unwrap_or(value),
 				detail: o.str("detail").filter(|d| !d.is_empty()),
@@ -905,76 +805,36 @@ fn choice<A: 'static>(
 	let value = c.str("value").unwrap_or_default();
 	let opts = options(c);
 	let labels: Vec<&str> = opts.iter().map(|o| o.label).collect();
-	if segmented(c.str("style"), &labels) {
-		let seg = div(ui, slot, "pf-seg");
-		ui.set_attr(seg, "role", "radiogroup");
-		ui.set_attr(seg, "aria-label", label.to_owned());
-		for o in &opts {
-			let b = ui.create(Tag::Button);
-			let on = o.value == value;
-			ui.toggle_class(b, "on", on);
-			ui.set_attr(b, "role", "radio");
-			ui.set_attr(b, "aria-checked", on.to_string());
-			ui.set_attr(b, "data-act", "seg");
-			ui.set_attr(b, "data-v", o.value.to_owned());
-			if let Some(d) = o.detail {
-				ui.set_attr(b, "title", d.to_owned());
+	let highlight = editing.map(|e| e.get("option").and_then(Value::as_str).unwrap_or(value));
+	prefs::choice_frame(
+		ui,
+		slot,
+		prefs::ChoiceData {
+			label,
+			value,
+			options: &opts,
+			segmented: segmented(c.str("style"), &labels),
+			highlight,
+			mono: c.flag("mono"),
+		},
+		|ui, node, icon| {
+			append_icon(ui, node, match icon {
+				prefs::ChoiceIcon::Chevron => Icon::Chev,
+				prefs::ChoiceIcon::Check => Icon::Check,
+			});
+		},
+		|ui, node, target| {
+			let (action, value) = match target {
+				prefs::ChoiceTarget::Segment(value) => ("seg", Some(value)),
+				prefs::ChoiceTarget::Picker => ("pick", None),
+				prefs::ChoiceTarget::Option(value) => ("opt", Some(value)),
+			};
+			ui.set_attr(node, "data-act", action);
+			if let Some(value) = value {
+				ui.set_attr(node, "data-v", value.to_owned());
 			}
-			ui.append_text(b, o.label);
-			ui.append(seg, b);
-		}
-		return;
-	}
-	let mono = c.flag("mono");
-	let wrap = div(ui, slot, "pf-pop");
-	let b = ui.create(Tag::Button);
-	ui.add_class(b, "btn");
-	ui.add_class(b, "sm");
-	ui.add_class(b, "pf-pick");
-	ui.toggle_class(b, "on", editing.is_some());
-	ui.set_attr(b, "data-act", "pick");
-	ui.set_attr(b, "aria-haspopup", "menu");
-	ui.set_attr(b, "aria-expanded", editing.is_some().to_string());
-	let v = span(ui, b, if mono { "v mono" } else { "v" });
-	ui.append_text(
-		v,
-		opts
-			.iter()
-			.find(|o| o.value == value)
-			.map_or(value, |o| o.label),
+		},
 	);
-	append_icon(ui, b, Icon::Chev);
-	ui.append(wrap, b);
-	let Some(editing) = editing else { return };
-	let hi = editing
-		.get("option")
-		.and_then(Value::as_str)
-		.unwrap_or(value);
-	let menu = div(ui, wrap, "pop pf-menu");
-	ui.set_attr(menu, "role", "menu");
-	for o in &opts {
-		let mi = ui.create(Tag::Button);
-		ui.add_class(mi, "mi");
-		ui.toggle_class(mi, "cur", o.value == value);
-		ui.toggle_class(mi, "sel", o.value == hi);
-		ui.toggle_class(mi, "two", o.detail.is_some());
-		ui.set_attr(mi, "role", "menuitemradio");
-		ui.set_attr(mi, "aria-checked", (o.value == value).to_string());
-		ui.set_attr(mi, "data-act", "opt");
-		ui.set_attr(mi, "data-v", o.value.to_owned());
-		let check = span(ui, mi, "pf-check");
-		if o.value == value {
-			append_icon(ui, check, Icon::Check);
-		}
-		let l = span(ui, mi, "pf-ml");
-		let t = span(ui, l, if mono { "t mono" } else { "t" });
-		ui.append_text(t, o.label);
-		if let Some(d) = o.detail {
-			let s = span(ui, l, "d");
-			ui.append_text(s, d);
-		}
-		ui.append(menu, mi);
-	}
 }
 
 /// The values a stepper steps through: the numeric keys of `labels`
@@ -1044,12 +904,11 @@ fn number<A: 'static>(ui: &mut Ui<A>, slot: NodeId, c: Props<'_>, label: &str) {
 	let value = c.num("value").unwrap_or(0.0);
 	let steps = steps(c);
 	let step = c.num("step").filter(|s| *s > 0.0).unwrap_or(1.0);
-	let st = div(ui, slot, "pf-step");
-	for (dir, icon, verb) in [(-1.0, Icon::Minus, "Decrease"), (1.0, Icon::Plus, "Increase")] {
-		let b = ui.create(Tag::Button);
-		let name = format!("{verb} {label}");
-		ui.set_attr(b, "aria-label", name.clone());
-		ui.set_attr(b, "title", name);
+	prefs::stepper_frame(ui, slot, label, &number_label(c, value), |ui, b, direction| {
+		let (dir, icon) = match direction {
+			prefs::StepDirection::Decrease => (-1.0, Icon::Minus),
+			prefs::StepDirection::Increase => (1.0, Icon::Plus),
+		};
 		append_icon(ui, b, icon);
 		match step_value(value, dir, &steps, c.num("min"), c.num("max"), step) {
 			Some(next) => {
@@ -1058,12 +917,7 @@ fn number<A: 'static>(ui: &mut Ui<A>, slot: NodeId, c: Props<'_>, label: &str) {
 			},
 			None => ui.set_attr(b, "disabled", "true"),
 		}
-		ui.append(st, b);
-		if dir < 0.0 {
-			let v = span(ui, st, "v mono");
-			ui.append_text(v, &number_label(c, value));
-		}
-	}
+	});
 }
 
 /// `.pf-in`: the value (dots when secret), or while the program edits the
@@ -1076,12 +930,8 @@ fn text_field<A: 'static>(
 	label: &str,
 	editing: Option<&Value>,
 ) {
-	let f = div(ui, slot, "pf-in");
-	ui.toggle_class(f, "mono", c.flag("mono"));
-	ui.toggle_class(f, "editing", editing.is_some());
+	let f = prefs::text_frame(ui, slot, label, c.flag("mono"), editing.is_some());
 	ui.set_attr(f, "data-act", "text");
-	ui.set_attr(f, "role", "textbox");
-	ui.set_attr(f, "aria-label", label.to_owned());
 	if let Some(e) = editing {
 		let draft = e.get("draft").and_then(Value::as_str).unwrap_or_default();
 		let cursor = e
@@ -1092,29 +942,17 @@ fn text_field<A: 'static>(
 		return;
 	}
 	let value = c.str("value").unwrap_or_default();
-	if value.is_empty() {
-		let ph = span(ui, f, "ph");
-		ui.append_text(ph, c.str("placeholder").unwrap_or("Not set"));
-	} else if c.flag("secret") {
-		let v = span(ui, f, "v secret");
-		ui.append_text(v, "••••••••");
-		ui.set_attr(f, "title", "Hidden");
-	} else {
-		let v = span(ui, f, "v");
-		ui.append_text(v, value);
-		ui.set_attr(f, "title", value.to_owned());
-	}
+	prefs::text_value(ui, f, value, c.str("placeholder").unwrap_or("Not set"), c.flag("secret"));
 }
 
 /// A shortcut row's keycaps (kit `.pf-key`).
 fn keys<A: 'static>(ui: &mut Ui<A>, row: NodeId, slot: NodeId, c: Props<'_>) {
-	ui.add_class(row, "pf-key");
+	prefs::key_row(ui, row);
 	for chord in c.arr("keys") {
-		let group = span(ui, slot, "pf-chord");
+		let group = prefs::chord_frame(ui, row, slot);
 		for key in chord.as_array().map_or_default(Vec::as_slice) {
 			if let Some(k) = key.as_str() {
-				let cap = span(ui, group, "kbd");
-				ui.append_text(cap, &keycap(k));
+				Component::<A>::mount(Kbd::default().key(keycap(k)), ui, group);
 			}
 		}
 	}
@@ -1129,75 +967,24 @@ fn multi<A: 'static>(ui: &mut Ui<A>, slot: NodeId, c: Props<'_>, editing: Option
 		.and_then(|e| e.get("option"))
 		.and_then(Value::as_str);
 	let opts = options(c);
-	if !c.flag("ordered") {
-		let wrap = div(ui, slot, "pf-chips");
-		for o in &opts {
-			let on = values.contains(&o.value);
-			let b = ui.create(Tag::Button);
-			ui.add_class(b, "pf-chip");
-			ui.toggle_class(b, "on", on);
-			ui.toggle_class(b, "sel", hi == Some(o.value));
-			ui.set_attr(b, "role", "checkbox");
-			ui.set_attr(b, "aria-checked", on.to_string());
-			ui.set_attr(b, "data-act", "chip");
-			ui.set_attr(b, "data-v", o.value.to_owned());
-			if let Some(d) = o.detail {
-				ui.set_attr(b, "title", d.to_owned());
-			}
-			if on {
-				append_icon(ui, b, Icon::Check);
-			}
-			ui.append_text(b, o.label);
-			ui.append(wrap, b);
-		}
-		return;
-	}
-	// Enabled ones in their order, then the rest in option order.
-	let mut ordered: Vec<&Opt<'_>> = values
-		.iter()
-		.filter_map(|v| opts.iter().find(|o| o.value == *v))
-		.collect();
-	ordered.extend(opts.iter().filter(|o| !values.contains(&o.value)));
-	let list = div(ui, slot, "pf-order");
-	for (i, o) in ordered.iter().enumerate() {
-		let on = values.contains(&o.value);
-		let it = div(ui, list, "pf-oi");
-		ui.toggle_class(it, "on", on);
-		ui.toggle_class(it, "sel", hi == Some(o.value));
-		ui.set_attr(it, "data-v", o.value.to_owned());
-		let grip = span(ui, it, "pf-grip");
-		ui.set_attr(grip, "title", "Drag to reorder");
-		append_icon(ui, grip, Icon::Grip);
-		let n = span(ui, it, "n mono");
-		ui.append_text(
-			n,
-			&if on {
-				(i + 1).to_string()
-			} else {
-				"–".to_owned()
-			},
-		);
-		let l = span(ui, it, "pf-ml");
-		let t = span(ui, l, "t");
-		ui.append_text(t, o.label);
-		if let Some(d) = o.detail {
-			let s = span(ui, l, "d");
-			ui.append_text(s, d);
-		}
-		let sw = ui.create(Tag::Button);
-		ui.add_class(sw, "pf-sw");
-		ui.add_class(sw, "sm");
-		ui.toggle_class(sw, "on", on);
-		ui.set_attr(sw, "role", "switch");
-		ui.set_attr(sw, "aria-checked", on.to_string());
-		ui.set_attr(sw, "aria-label", o.label.to_owned());
-		ui.set_attr(sw, "data-act", "chip");
-		ui.set_attr(sw, "data-v", o.value.to_owned());
-		let knob = ui.create(Tag::I);
-		ui.add_class(knob, "knob");
-		ui.append(sw, knob);
-		ui.append(it, sw);
-	}
+	prefs::multi_frame(
+		ui,
+		slot,
+		&opts,
+		&values,
+		hi,
+		c.flag("ordered"),
+		|ui, node, icon| {
+			append_icon(ui, node, match icon {
+				prefs::MultiIcon::Check => Icon::Check,
+				prefs::MultiIcon::Grip => Icon::Grip,
+			});
+		},
+		|ui, node, value| {
+			ui.set_attr(node, "data-act", "chip");
+			ui.set_attr(node, "data-v", value.to_owned());
+		},
+	);
 }
 
 // ---------------------------------------------------------------- children
@@ -1226,7 +1013,7 @@ fn place_children<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		&& pf.extra.is_none()
 		&& let Some(doc) = doc
 	{
-		pf.extra = Some(div(&mut *cx.ui, doc, "pf-extra"));
+		pf.extra = Some(prefs::content_slot(&mut *cx.ui, doc, prefs::ContentSlot::Extra));
 	}
 	let extra_el = m.state::<Pf>().extra;
 	let mut kids = Vec::new();
@@ -1512,35 +1299,11 @@ fn on_drop<A: 'static>(st: &mut State, ui: &mut Ui<A>, e: &mut Event, id: &str, 
 
 // ----------------------------------------------------------------- helpers
 
-/// Appends a `div` with `classes` (space-separated) to `parent`.
-fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, classes: &str) -> NodeId {
-	el(ui, Tag::Div, parent, classes)
-}
-
-/// Appends a `span` with `classes` to `parent`.
-fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, classes: &str) -> NodeId {
-	el(ui, Tag::Span, parent, classes)
-}
-
-/// Appends a `tag` element with `classes` to `parent`.
-fn el<A: 'static>(ui: &mut Ui<A>, tag: Tag, parent: NodeId, classes: &str) -> NodeId {
-	let n = ui.create(tag);
-	for c in classes.split_whitespace() {
-		ui.add_class(n, c);
-	}
-	ui.append(parent, n);
-	n
-}
-
 /// `text` into `parent` as `.pre`, `.pf-caret`, `.post`, the caret at
 /// UTF-16 offset `cursor` (clamped): a field the program edits.
 fn caret_text<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str, cursor: usize) {
 	let (before, after) = text.split_at(utf16_to_byte(text, cursor));
-	let b = span(ui, parent, "pre");
-	ui.append_text(b, before);
-	span(ui, parent, "pf-caret");
-	let a = span(ui, parent, "post");
-	ui.append_text(a, after);
+	prefs::caret_frame(ui, parent, before, after);
 }
 
 /// The query's words, lowercased.
@@ -1592,8 +1355,7 @@ fn marked<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str, terms: &[Strin
 		if s > at {
 			ui.append_text(parent, &text[at..s]);
 		}
-		let m = el(ui, Tag::Mark, parent, "pf-hit");
-		ui.append_text(m, &text[s..e]);
+		prefs::match_frame(ui, parent, &text[s..e]);
 		at = e;
 	}
 	if at < text.len() {

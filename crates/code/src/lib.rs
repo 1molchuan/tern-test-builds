@@ -626,7 +626,13 @@ impl CodeView {
 		ui.set_painted(r.text, paint::TextPainted(Rc::clone(&frame)));
 		let bar = Rc::new(RefCell::new(BarFrame::default()));
 		ui.set_painted(r.bar, bar::BarPainted(Rc::clone(&bar)));
-		let find = FindBar::mount(ui, r.find, id, find::CodeTarget(slot));
+		let find = FindBar::mount(
+			ui,
+			r.find,
+			find::CodeFindId { block: id, slot },
+			find::CodeTarget,
+			find::FindSkin::EDITOR,
+		);
 		Self {
 			id,
 			slot,
@@ -771,11 +777,10 @@ impl CodeView {
 			if let Some(i) = want {
 				let class = self.diags.note_class(i);
 				let message = self.diags.list[i].message.clone();
-				let r = ui!(ui, self.root =>
-					<div class="ed-diag" role="tooltip" aria-live="polite">{message}</div>
-				);
-				ui.add_class(r.root, class);
-				self.diags.note = Some((i, r.root));
+				let node = stencil_kit::mount_tooltip(ui, self.root, &message);
+				ui.add_class(node, "ed-diag");
+				ui.add_class(node, class);
+				self.diags.note = Some((i, node));
 			}
 		}
 		self.place_note(ui, doc);
@@ -934,7 +939,7 @@ impl CodeView {
 				.hunks()
 				.iter()
 				.filter(|h| self.expanded(h))
-				.map(|h| (h.new.start, h.old.len() as u32))
+				.map(git::phantom_rows)
 				.collect()
 		} else {
 			Vec::new()

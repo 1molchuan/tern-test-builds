@@ -5,12 +5,10 @@
 //! The toolbar refreshes now (⌘R) and turns auto refresh on and off.
 
 use stencil_icons::Icon;
-use stencil_ui::{EventKind, Key, NodeId, Tag, Ui, ui};
+use stencil_kit::{Empty, EmptySize, JsonAction, JsonTree, Tab as KitTab, Tabs, TabsHandle};
+use stencil_ui::{Component, EventKind, Key, NodeId, Tag, Ui, ui};
 
-use super::{
-	Request, WebView,
-	json::{JsonAction, JsonTree},
-};
+use super::{Request, WebView};
 use crate::{
 	link::{Highlight, Request as Top, Tab},
 	view::{Front, Hosts},
@@ -29,7 +27,7 @@ pub struct Panel {
 	/// Its root element.
 	pub root: NodeId,
 	/// One nav row per section.
-	nav:      Vec<NodeId>,
+	nav:      TabsHandle,
 	/// One body per section.
 	bodies:   Vec<NodeId>,
 	/// The section shown.
@@ -54,8 +52,7 @@ impl Panel {
 		let host = hosts.panel(Tab::Application);
 		let r = ui!(ui, host =>
 			<div class="dt-app">
-				<nav ref=side class="dt-app-nav" role="tablist" aria-orientation="vertical"
-					aria-label="Application sections"/>
+				<div ref=side/>
 				<div class="dt-app-main">
 					<div class="dt-toolbar">
 						<span ref=title class="dt-app-title"/>
@@ -74,22 +71,35 @@ impl Panel {
 				</div>
 			</div>
 		);
-		let mut nav = Vec::new();
+		let tabs = SECTIONS
+			.iter()
+			.enumerate()
+			.map(|(i, (label, _))| KitTab::new(i.to_string(), *label))
+			.collect();
+		let nav = Tabs::<Front>::default()
+			.tabs(tabs)
+			.selected("0")
+			.label("Application sections")
+			.class("dt-app-nav")
+			.tab_class("dt-app-row")
+			.on_select(|dt, value| {
+				if let Ok(at) = value.parse::<usize>() {
+					show(dt, at);
+				}
+			})
+			.mount(ui, r.root);
+		ui.set_attr(nav.root, "aria-orientation", "vertical");
+		ui.insert_before(r.root, nav.root, Some(r.side));
+		ui.remove(r.side);
+		for (row, (_, hint)) in nav.tabs.iter().zip(SECTIONS) {
+			ui.set_attr(*row, "title", hint);
+		}
 		let mut bodies = Vec::new();
-		for (i, (label, hint)) in SECTIONS.iter().enumerate() {
-			let row = ui.create(Tag::Button);
-			ui.add_class(row, "dt-app-row");
-			ui.set_attr(row, "role", "tab");
-			ui.set_attr(row, "title", *hint);
-			ui.set_attr(row, "aria-selected", "false");
-			ui.append_text(row, label);
-			ui.append(r.side, row);
-			ui.on(row, EventKind::Click, move |dt: &mut Front, _| show(dt, i));
-			nav.push(row);
+		for (label, _) in SECTIONS {
 			let body = ui.create(Tag::Div);
 			ui.add_class(body, "dt-app-sec");
 			ui.set_attr(body, "role", "tabpanel");
-			ui.set_attr(body, "aria-label", *label);
+			ui.set_attr(body, "aria-label", label);
 			ui.append(r.body, body);
 			bodies.push(body);
 		}
@@ -160,10 +170,8 @@ impl Panel {
 			return;
 		}
 		self.at = at;
-		for (i, (row, body)) in self.nav.iter().zip(&self.bodies).enumerate() {
-			ui.toggle_class(*row, "on", i == at);
-			ui.set_attr(*row, "aria-selected", if i == at { "true" } else { "false" });
-			ui.set_attr(*row, "tabindex", if i == at { "0" } else { "-1" });
+		self.nav.set_selected(ui, at);
+		for (i, body) in self.bodies.iter().enumerate() {
 			ui.toggle_class(*body, "on", i == at);
 		}
 		ui.set_text(self.title, SECTIONS[at].0);
@@ -202,7 +210,7 @@ impl Panel {
 fn show(dt: &mut Front, at: usize) {
 	let p = &mut dt.panels.application;
 	p.select(&mut dt.ui, at);
-	dt.ui.focus(p.nav[at]);
+	dt.ui.focus(p.nav.tabs[at]);
 }
 
 /// A click in the section bodies: JSON trees and web view links.
@@ -221,7 +229,7 @@ fn click(dt: &mut Front, target: NodeId) {
 	};
 	match tree.click(&dt.ui, target) {
 		Some(JsonAction::Copy(text)) => dt.copy(text),
-		Some(JsonAction::Render) => tree.render(&mut dt.ui),
+		Some(JsonAction::Render | JsonAction::Expand(_)) => tree.render(&mut dt.ui),
 		None => {},
 	}
 }
@@ -242,10 +250,11 @@ fn web_link(dt: &Front, target: NodeId) -> Option<NodeId> {
 fn render_webviews(ui: &mut Ui<Front>, list: NodeId, webviews: &[WebView]) {
 	ui.clear_children(list);
 	if webviews.is_empty() {
-		let empty = ui.create(Tag::Div);
-		ui.add_class(empty, "dt-empty");
-		ui.append_text(empty, "This document shows no web pages.");
-		ui.append(list, empty);
+		Empty::<Front>::default()
+			.body("This document shows no web pages.")
+			.size(EmptySize::Inline)
+			.skin(stencil_kit::EmptySkin { root: "dt-empty", ..Default::default() })
+			.mount(ui, list);
 		return;
 	}
 	for (i, w) in webviews.iter().enumerate() {

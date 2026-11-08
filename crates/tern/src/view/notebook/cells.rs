@@ -186,7 +186,8 @@ impl CellView {
 					<div ref=gut class="nb-gut" aria-hidden="true"
 						on:pointerdown={move |app: &mut Tern, ev| super::drag::down(app, block, key, ev)}
 						on:pointermove={move |app: &mut Tern, ev| super::drag::moved(app, block, ev)}
-						on:pointerup={move |app: &mut Tern, ev| super::drag::up(app, block, ev)}>
+						on:pointerup={move |app: &mut Tern, ev| super::drag::up(app, block, ev)}
+						on:pointercancel={move |app: &mut Tern, _| { super::drag::cancel(app, block); }}>
 						<button ref=caret class="nb-caret" tabindex="-1" aria-label="Collapse section" title="Collapse section"
 							on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 							on:click={move |app: &mut Tern, _| super::ops::toggle_heading(app, block, key)}><i:chev/></button>
@@ -483,8 +484,10 @@ impl CellView {
 				ui.set_text(t, took);
 			}
 			for tag in tags {
-				let t = ui!(ui, self.meta => <span class="nb-tag"/>).root;
-				ui.set_text(t, tag);
+				stencil_kit::Chip::default()
+					.class("nb-tag")
+					.label(tag)
+					.mount(ui, self.meta);
 			}
 			ui.toggle_class(self.meta, "on", took.is_some() || !tags.is_empty());
 		}

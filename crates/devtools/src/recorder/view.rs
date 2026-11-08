@@ -20,8 +20,8 @@
 use std::{path::PathBuf, rc::Rc};
 
 use stencil_icons::Icon;
-use stencil_kit::{Menu, MenuItem};
-use stencil_ui::{Event, EventKind, Key, NodeId, Ui, ui};
+use stencil_kit::{Empty, InlineEdit, Menu, MenuItem};
+use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, ui};
 
 use super::{Request as R, Speed, Status, Step};
 use crate::{
@@ -116,9 +116,7 @@ impl Panel {
 					<span ref=count class="dt-rec-count"/>
 				</div>
 				<div ref=list class="dt-rec-list" role="list" aria-label="Steps">
-					<div ref=empty class="dt-empty dt-rec-empty">
-						"Record clicks, typing, keys, scrolls and drags in the inspected window as scenario steps."
-					</div>
+					<div ref=empty class="dt-empty dt-rec-empty"/>
 					<div ref=add_row class="dt-rec-step dt-rec-add" role="listitem">
 						<span class="n" aria-hidden="true">"+"</span>
 						<input ref=add class="dt-rec-line" placeholder="Add a step: click .sel · key Meta+k · shot name · wait 500"
@@ -140,6 +138,13 @@ impl Panel {
 				</div>
 			</div>
 		);
+		Empty::<Front>::default()
+			.body(concat!(
+				"Record clicks, typing, keys, scrolls and drags in the inspected window ",
+				"as scenario steps."
+			))
+			.skin(stencil_kit::EmptySkin { root: "dt-rec-empty", ..Default::default() })
+			.mount_into(ui, r.empty);
 		let add = r.add;
 		ui.on(add, EventKind::KeyDown, move |dt: &mut Front, ev: &mut Event| {
 			if ev.key != Some(Key::Enter) || ev.mods.primary || ev.mods.secondary {
@@ -278,9 +283,7 @@ fn mount_row(ui: &mut Ui<Front>, list: NodeId, before: NodeId, i: usize) -> Row 
 		<div class="dt-rec-step" role="listitem">
 			<span class="n" aria-hidden="true">{(i + 1).to_string()}</span>
 			<span class="dt-rec-st" aria-hidden="true"><i:play/><i:check/><i:x-circle/></span>
-			<input ref=line class="dt-rec-line" spellcheck="false" autocomplete="off"
-				aria-label={format!("Step {}", i + 1)}/>
-			<span class="dt-rec-tools">
+			<span ref=tools class="dt-rec-tools">
 				<button class="dt-tool sm" title="Add a wait after" aria-label="Add a wait after"
 					on:click={move |dt: &mut Front, _| {
 						dt.send(Request::Recorder(R::Insert { index: i + 1, line: "wait 500".to_owned() }));
@@ -297,22 +300,25 @@ fn mount_row(ui: &mut Ui<Front>, list: NodeId, before: NodeId, i: usize) -> Row 
 		</div>
 	);
 	ui.insert_before(list, r.root, Some(before));
-	let line = r.line;
-	ui.on(line, EventKind::KeyDown, move |dt: &mut Front, ev: &mut Event| match ev.key {
-		Some(Key::Enter) if !ev.mods.primary && !ev.mods.secondary => {
-			ev.prevent();
-			ev.stop();
-			commit(dt, i, line);
-		},
-		Some(Key::Escape) => {
-			ev.prevent();
-			ev.stop();
-			let shown = dt.panels.recorder.rows[i].shown.clone();
-			dt.ui.set_input_value(line, &shown);
-		},
-		_ => {},
-	});
-	ui.on(line, EventKind::Blur, move |dt: &mut Front, _| commit(dt, i, line));
+	let line = InlineEdit::<Front>::default()
+		.class("dt-rec-line")
+		.label(format!("Step {}", i + 1))
+		.focus_on_mount(false)
+		.on_key(|_, ev| {
+			let plain_enter = ev.key == Some(Key::Enter) && !ev.mods.primary && !ev.mods.secondary;
+			ev.key != Some(Key::Escape) && !plain_enter
+		})
+		.on_commit(move |dt, value| commit(dt, i, value))
+		.on_cancel(move |dt| {
+			if let Some(row) = dt.panels.recorder.rows.get(i) {
+				let (line, shown) = (row.line, row.shown.clone());
+				dt.ui.set_input_value(line, &shown);
+			}
+		})
+		.mount(ui, r.root)
+		.input;
+	ui.set_attr(line, "autocomplete", "off");
+	ui.insert_before(r.root, line, Some(r.tools));
 	Row { root: r.root, line, msg: r.msg, shown: String::new(), status: Status::Idle }
 }
 
@@ -347,8 +353,8 @@ fn sync_row(ui: &mut Ui<Front>, row: &mut Row, step: &Step, focused: Option<Node
 }
 
 /// Sends row `i`'s edited line, when it changed.
-fn commit(dt: &mut Front, i: usize, field: NodeId) {
-	let line = dt.ui.input_value(field).trim().to_owned();
+fn commit(dt: &mut Front, i: usize, value: &str) {
+	let line = value.trim().to_owned();
 	let Some(row) = dt.panels.recorder.rows.get_mut(i) else {
 		return;
 	};

@@ -24,6 +24,7 @@
 //! Space pick, ↑ on the first goes back to the field.
 
 use stencil_kit::{
+	SearchField,
 	focus::{self, Axis},
 	prefs::{row, stack},
 };
@@ -34,7 +35,7 @@ use stencil_term::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, Key, NodeId, PointerButton, ScrollBlock, Ui,
+	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock, Ui,
 	css::{Length, Property as P, TransformFn},
 	gfx::Size,
 	ui,
@@ -390,12 +391,7 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 			<div ref=cols class="tn-sd-cols"/>
 			<div class="tn-sd-cat">
 				<div class="tn-sd-find">
-					<span class="tn-sd-q">
-						<i:search/>
-						<input ref=find class="pf-in" type="search" placeholder="Find segments"
-							aria-label="Find segments" autocomplete="off" spellcheck="false"
-							on:input={find_input} on:keydown={find_key}/>
-					</span>
+					<span ref=find_slot class="tn-sd-q"/>
 					<div ref=to class="pf-seg tn-sd-to" role="radiogroup" aria-label="Add to"/>
 				</div>
 				<div ref=catalog class="tn-sd-catlist" role="listbox" aria-label="Segments to add"
@@ -404,7 +400,13 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 			<div ref=foot class="tn-sd-foot"/>
 		</div>
 	);
-	ui.set_input_value(r.find, &query);
+	let find = SearchField::default()
+		.label("Find segments")
+		.placeholder("Find segments")
+		.value(&query)
+		.on_input(find_input)
+		.mount(ui, r.find_slot);
+	ui.on(find.input, EventKind::KeyDown, find_key);
 	let mut lists = [None; 2];
 	let mut counts = [None; 2];
 	for each in Side::BOTH {
@@ -436,7 +438,7 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 		lists,
 		counts,
 		catalog: Some(r.catalog),
-		find: Some(r.find),
+		find: Some(find.input),
 		foot: Some(r.foot),
 		query,
 		side,
@@ -947,13 +949,6 @@ fn find_key(app: &mut Tern, ev: &mut Event) {
 				toggle(app, &name);
 			}
 		},
-		Some(Key::Escape) if !app.prefs.segments.query.is_empty() => {
-			if let Some(find) = app.prefs.segments.find {
-				app.ui.set_input_value(find, "");
-			}
-			app.prefs.segments.query.clear();
-			filter(app);
-		},
 		_ => return,
 	}
 	ev.prevent();
@@ -961,8 +956,8 @@ fn find_key(app: &mut Tern, ev: &mut Event) {
 }
 
 /// The search changed: the catalog shows what matches.
-fn find_input(app: &mut Tern, ev: &mut Event) {
-	app.prefs.segments.query = app.ui.input_value(ev.current).trim().to_lowercase();
+fn find_input(app: &mut Tern, text: &str) {
+	app.prefs.segments.query = text.trim().to_lowercase();
 	filter(app);
 }
 

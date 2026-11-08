@@ -28,6 +28,175 @@ use stencil_ui::{
 
 use super::TypeAhead;
 
+/// Callback for choosing a host-independent menu item.
+type OnChoose<A, C> = Rc<dyn Fn(&mut A, C)>;
+
+/// The structural role of a host-independent menu row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MenuDataKind {
+	/// A command or submenu.
+	#[default]
+	Item,
+	/// A separator between groups.
+	Separator,
+	/// A section heading.
+	Section,
+}
+
+/// A menu row carrying an application command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MenuData<C> {
+	/// The row's structural role.
+	pub kind:            MenuDataKind,
+	/// Command selected by this row, or none for a submenu.
+	pub command:         Option<C>,
+	/// Display label.
+	pub label:           String,
+	/// Display shortcut, if any.
+	pub keys:            Option<String>,
+	/// Optional second line of descriptive text.
+	pub detail:          Option<String>,
+	/// Optional icon identifier, resolved by the host.
+	pub icon:            Option<String>,
+	/// Reason the row is disabled, if one is available.
+	pub disabled_reason: Option<String>,
+	/// Radio group identity, when this row belongs to a group.
+	pub radio_group:     Option<String>,
+	/// Whether the action is destructive.
+	pub danger:          bool,
+	/// Whether the row can be chosen.
+	pub enabled:         bool,
+	/// Whether a separator precedes this row.
+	pub separator:       bool,
+	/// Checkbox state, if the row is checkable.
+	pub checked:         Option<bool>,
+	/// Whether a checkable row uses radio semantics.
+	pub radio:           bool,
+	/// A detached leading visual, if the host supplies one.
+	pub lead:            Option<NodeId>,
+	/// Nested rows, empty for a command.
+	pub submenu:         Vec<Self>,
+}
+
+impl<C> MenuData<C> {
+	/// Creates an enabled command row.
+	pub fn new(command: C, label: impl Into<String>) -> Self {
+		Self {
+			kind:            MenuDataKind::Item,
+			command:         Some(command),
+			label:           label.into(),
+			keys:            None,
+			detail:          None,
+			icon:            None,
+			disabled_reason: None,
+			radio_group:     None,
+			danger:          false,
+			enabled:         true,
+			separator:       false,
+			checked:         None,
+			radio:           false,
+			lead:            None,
+			submenu:         Vec::new(),
+		}
+	}
+
+	/// Creates a submenu row.
+	pub fn submenu(label: impl Into<String>, submenu: Vec<Self>) -> Self {
+		Self {
+			kind: MenuDataKind::Item,
+			command: None,
+			label: label.into(),
+			keys: None,
+			detail: None,
+			icon: None,
+			disabled_reason: None,
+			radio_group: None,
+			danger: false,
+			enabled: true,
+			separator: false,
+			checked: None,
+			radio: false,
+			lead: None,
+			submenu,
+		}
+	}
+
+	/// Creates a separator row.
+	pub fn separator() -> Self {
+		let mut row = Self::submenu("", Vec::new());
+		row.kind = MenuDataKind::Separator;
+		row
+	}
+
+	/// Creates a section heading.
+	pub fn section(label: impl Into<String>) -> Self {
+		let mut row = Self::submenu(label, Vec::new());
+		row.kind = MenuDataKind::Section;
+		row
+	}
+
+	/// Adds a separator before this row.
+	#[must_use]
+	pub const fn after_separator(mut self) -> Self {
+		self.separator = true;
+		self
+	}
+
+	/// Sets a checkable row's state.
+	#[must_use]
+	pub const fn checked(mut self, checked: bool) -> Self {
+		self.checked = Some(checked);
+		self
+	}
+
+	/// Sets whether the row can be chosen.
+	#[must_use]
+	pub const fn enabled(mut self, enabled: bool) -> Self {
+		self.enabled = enabled;
+		self
+	}
+
+	/// Sets the displayed shortcut.
+	#[must_use]
+	pub fn keys(mut self, keys: Option<String>) -> Self {
+		self.keys = keys;
+		self
+	}
+}
+
+/// CSS classes used to render a menu row's label and optional detail.
+pub struct MenuTextClasses<'a> {
+	/// Container for the two text lines.
+	pub text:   &'a str,
+	/// Primary label.
+	pub label:  &'a str,
+	/// Secondary description.
+	pub detail: &'a str,
+}
+
+/// Draws the text slot of a menu row using host-provided CSS classes.
+pub fn menu_row_text<A: 'static>(
+	ui: &mut Ui<A>,
+	row: NodeId,
+	label: &str,
+	detail: Option<&str>,
+	classes: &MenuTextClasses<'_>,
+) {
+	let text = ui.create(Tag::Span);
+	ui.add_class(text, classes.text);
+	ui.append(row, text);
+	let name = ui.create(Tag::Span);
+	ui.add_class(name, classes.label);
+	ui.append_text(name, label);
+	ui.append(text, name);
+	if let Some(detail) = detail {
+		let description = ui.create(Tag::Span);
+		ui.add_class(description, classes.detail);
+		ui.append_text(description, detail);
+		ui.append(text, description);
+	}
+}
+
 /// Menu callback.
 type Callback<A> = Rc<dyn Fn(&mut A)>;
 
@@ -57,6 +226,8 @@ pub struct MenuItem<A: 'static> {
 	pub label:    String,
 	/// Trailing content (`.sub`): keycaps, a value.
 	pub sub:      Option<Child<A>>,
+	/// Optional second line of descriptive text.
+	pub detail:   Option<String>,
 	/// Click action (runs before the menu closes).
 	pub on_click: Option<Callback<A>>,
 	/// What the row is.
@@ -103,6 +274,7 @@ impl<A: 'static> MenuItem<A> {
 			lead:      None,
 			label:     label.into(),
 			sub:       None,
+			detail:    None,
 			on_click:  None,
 			kind:      Kind::Item,
 			title:     None,
@@ -160,6 +332,13 @@ impl<A: 'static> MenuItem<A> {
 	#[allow(clippy::should_implement_trait, reason = "mirrors the page's `.sub` slot name")]
 	pub fn sub(mut self, sub: impl IntoChild<A> + 'static) -> Self {
 		self.sub = Some(Child::new(sub));
+		self
+	}
+
+	/// Sets an optional second line of descriptive text.
+	#[must_use]
+	pub fn detail(mut self, detail: impl Into<String>) -> Self {
+		self.detail = Some(detail.into());
 		self
 	}
 
@@ -225,6 +404,70 @@ impl<A: 'static> MenuItem<A> {
 	}
 }
 
+/// Converts host-independent rows into the kit renderer's items.
+pub fn menu_items<A: 'static, C: Clone + 'static>(
+	rows: Vec<MenuData<C>>,
+	on_choose: impl Fn(&mut A, C) + 'static,
+) -> Vec<MenuItem<A>> {
+	fn convert<A: 'static, C: Clone + 'static>(
+		rows: Vec<MenuData<C>>,
+		on_choose: &OnChoose<A, C>,
+	) -> Vec<MenuItem<A>> {
+		let mut items = Vec::new();
+		for row in rows {
+			if row.separator {
+				items.push(MenuItem::separator());
+			}
+			match row.kind {
+				MenuDataKind::Separator => {
+					items.push(MenuItem::separator());
+					continue;
+				},
+				MenuDataKind::Section => {
+					items.push(MenuItem::section(row.label));
+					continue;
+				},
+				MenuDataKind::Item => {},
+			}
+			let mut item = if !row.submenu.is_empty() {
+				MenuItem::submenu(row.label, convert(row.submenu, on_choose))
+			} else if let Some(command) = row.command {
+				let choose = Rc::clone(on_choose);
+				MenuItem::new(row.label).on_click(move |app| choose(app, command.clone()))
+			} else {
+				MenuItem::submenu(row.label, Vec::new())
+			};
+			if let Some(keys) = row.keys {
+				item = item.sub(keys);
+			}
+			if let Some(checked) = row.checked {
+				item = if row.radio || row.radio_group.is_some() {
+					item.radio(checked)
+				} else {
+					item.checked(checked)
+				};
+			}
+			if let Some(lead) = row.lead {
+				item = item.lead(lead);
+			}
+			if let Some(detail) = row.detail {
+				item = item.detail(detail);
+			}
+			if let Some(reason) = row.disabled_reason {
+				item = item.title(reason);
+			}
+			if row.danger {
+				item = item.danger();
+			}
+			items.push(item.disabled(!row.enabled));
+		}
+		items
+	}
+
+	let on_choose: OnChoose<A, C> = Rc::new(on_choose);
+	convert(rows, &on_choose)
+}
+
 /// A popover menu (`<div class="pop" role="menu">`), opened at a viewport
 /// point under `<body>`.
 pub struct Menu<A: 'static> {
@@ -282,6 +525,8 @@ impl MenuHandle {
 		let inside = ui
 			.focused()
 			.is_none_or(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root));
+		super::popover::unregister_layer(ui, self.root);
+		ui.end_light_dismiss(self.root);
 		ui.remove(self.root);
 		if inside && let Some(restore) = self.restore.filter(|&r| ui.contains(r)) {
 			ui.focus(restore);
@@ -439,6 +684,20 @@ impl<A: HasUi> Menu<A> {
 			Some(navigable[..at].iter().filter(|&&n| n).count())
 		});
 		let level = build(ui, root, self.items, &top);
+		let escape_level = Rc::clone(&level);
+		super::popover::register_layer(
+			ui,
+			root,
+			Rc::new(move |app: &mut A| {
+				let active = app
+					.ui()
+					.focused()
+					.and_then(|focused| app.ui().closest(focused, ".pop"))
+					.and_then(|root| find_level(&escape_level, root))
+					.unwrap_or_else(|| Rc::clone(&escape_level));
+				key_down(app, &active, Key::Escape);
+			}),
+		);
 		if let Some(label) = self.label {
 			ui.set_attr(root, "aria-label", label);
 		}
@@ -502,26 +761,31 @@ impl<A: HasUi> Menu<A> {
 		// animation.
 		let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
 		let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
-		let left = r.x.min(vw - w - EDGE).max(EDGE);
-		let below = r.y + r.h + 4.0;
-		let (room_below, room_above) = (vh - EDGE - below, r.y - 4.0 - EDGE);
-		let top = if h <= room_below {
-			below
-		} else if h <= room_above {
-			r.y - 4.0 - h
-		} else if flat && room_below.max(room_above) >= MIN_SCROLL {
-			let room = room_below.max(room_above);
+		let bounds = stencil_ui::gfx::Rect::new(0.0, 0.0, vw, vh);
+		let at = stencil_ui::placement::place(
+			r,
+			[w, h],
+			bounds,
+			4.0,
+			EDGE,
+			stencil_ui::placement::Side::Below,
+		);
+		if h > at.max_h && flat && at.max_h >= MIN_SCROLL {
 			ui.add_class(root, "scroll");
-			ui.style(root).set(P::MaxHeight, room / z);
-			if room_below >= room_above {
-				below
-			} else {
-				r.y - 4.0 - room
-			}
+			ui.style(root).set(P::MaxHeight, at.max_h / z);
+			put(ui, root, at.x, at.y);
 		} else {
-			below.min(vh - h - EDGE).max(EDGE)
-		};
-		put(ui, root, left, top);
+			let at = stencil_ui::placement::place_fixed(
+				r,
+				[w, h],
+				bounds,
+				4.0,
+				EDGE,
+				stencil_ui::placement::Side::Below,
+				stencil_ui::placement::Overflow::Prefer,
+			);
+			put(ui, root, at.x, at.y);
+		}
 		handle
 	}
 
@@ -546,13 +810,16 @@ pub fn place_at<A: 'static>(ui: &mut Ui<A>, root: NodeId, x: f32, y: f32) {
 	ui.rect(root);
 	let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
 	let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
-	let left = x.min(vw - w - EDGE).max(EDGE);
-	let top = if y + h > vh - EDGE {
-		(y - h).max(EDGE)
-	} else {
-		y
-	};
-	put(ui, root, left, top);
+	let at = stencil_ui::placement::place_fixed(
+		stencil_ui::gfx::Rect::new(x, y, 0.0, 0.0),
+		[w, h],
+		stencil_ui::gfx::Rect::new(0.0, 0.0, vw, vh),
+		0.0,
+		EDGE,
+		stencil_ui::placement::Side::Below,
+		stencil_ui::placement::Overflow::Flip,
+	);
+	put(ui, root, at.x, at.y);
 }
 
 /// Moves `pop` to (`left`, `top`) window px from its containing block: its
@@ -580,9 +847,72 @@ fn build<A: HasUi>(
 	let mut subs = Vec::new();
 	let mut rows = Vec::new();
 	for item in items {
-		let MenuItem { lead, label, sub, on_click, kind, title, check, disabled, danger, keep_open } =
-			item;
+		let MenuItem {
+			lead,
+			label,
+			sub,
+			detail,
+			on_click,
+			kind,
+			title,
+			check,
+			disabled,
+			danger,
+			keep_open,
+		} = item;
 		let bare = matches!(kind, Kind::Row { labeled: false });
+		let item_row = matches!(kind, Kind::Item | Kind::Submenu(_));
+		let content = |ui: &mut Ui<A>, row| {
+			if let Some(title) = title {
+				ui.set_attr(row, "title", title);
+			}
+			if item_row && checks {
+				let mark = ui.create(Tag::Span);
+				ui.add_class(mark, "mi-ck");
+				ui.set_attr(mark, "aria-hidden", "true");
+				ui.append(row, mark);
+				if matches!(check, Some(Check::Box(true) | Check::Radio(true))) {
+					super::decorative_glyph(ui, |g| g.check, mark);
+				}
+			}
+			if item_row && leads && lead.is_none() {
+				let blank = super::decorative_glyph(ui, |g| g.check, row);
+				ui.add_class(blank, "mi-blank");
+			}
+			if let Some(lead) = lead {
+				let before = ui.children(row).len();
+				lead.mount_child(ui, row);
+				let lead: Vec<NodeId> = ui.children(row)[before..].to_vec();
+				for n in lead {
+					if !ui.node(n).is_text() {
+						ui.set_attr(n, "aria-hidden", "true");
+					}
+				}
+			}
+			if let Some(detail) = detail {
+				ui.add_class(row, "rich");
+				menu_row_text(ui, row, &label, Some(&detail), &MenuTextClasses {
+					text:   "mi-text",
+					label:  "mi-label",
+					detail: "mi-detail",
+				});
+			} else if !bare {
+				ui.append_text(row, &label);
+			}
+			if let Some(sub) = sub {
+				let span = ui.create(Tag::Span);
+				ui.add_class(span, "sub");
+				sub.mount_child(ui, span);
+				ui.append(row, span);
+			}
+			if danger {
+				ui.add_class(row, "danger");
+			}
+			if disabled {
+				ui.add_class(row, "dis");
+				ui.set_attr(row, "aria-disabled", "true");
+			}
+		};
 		let row = match kind {
 			Kind::Separator => {
 				let sep = ui.create(Tag::Div);
@@ -602,14 +932,15 @@ fn build<A: HasUi>(
 				continue;
 			},
 			Kind::Item | Kind::Submenu(_) => {
-				let row = ui.create(Tag::Button);
-				ui.add_class(row, "mi");
-				let role = match check {
-					Some(Check::Box(_)) => "menuitemcheckbox",
-					Some(Check::Radio(_)) => "menuitemradio",
-					None => "menuitem",
-				};
-				ui.set_attr(row, "role", role);
+				let mut data = MenuData::<()>::new((), label.clone());
+				data.checked = check.map(|c| match c {
+					Check::Box(on) | Check::Radio(on) => on,
+				});
+				data.radio = matches!(check, Some(Check::Radio(_)));
+				data.enabled = !disabled;
+				data.danger = danger;
+				let row =
+					super::menu_row::command_row(ui, root, Tag::Button, "mi", &data, None, content);
 				ui.set_attr(row, "tabindex", "-1");
 				// As in a native menu, choosing an item leaves the document
 				// selection alone, so Copy still finds the text.
@@ -622,62 +953,12 @@ fn build<A: HasUi>(
 				ui.toggle_class(row, "bare", bare);
 				ui.set_attr(row, "role", "group");
 				ui.set_attr(row, "aria-label", label.clone());
+				ui.append(root, row);
+				content(ui, row);
 				rows.push(row);
-				row
+				continue;
 			},
 		};
-		if let Some(title) = title {
-			ui.set_attr(row, "title", title);
-		}
-		ui.append(root, row);
-		let item_row = ui.has_class(row, "mi");
-		if item_row && checks {
-			let mark = ui.create(Tag::Span);
-			ui.add_class(mark, "mi-ck");
-			ui.set_attr(mark, "aria-hidden", "true");
-			ui.append(row, mark);
-			if let Some(Check::Box(on) | Check::Radio(on)) = check {
-				ui.set_attr(row, "aria-checked", if on { "true" } else { "false" });
-				if on {
-					super::decorative_glyph(ui, |g| g.check, mark);
-				}
-			}
-		}
-		if item_row && leads && lead.is_none() {
-			let blank = super::decorative_glyph(ui, |g| g.check, row);
-			ui.add_class(blank, "mi-blank");
-		}
-		if let Some(lead) = lead {
-			let before = ui.children(row).len();
-			lead.mount_child(ui, row);
-			// The lead is a visual (icon, avatar) beside the label, which
-			// names the item.
-			let lead: Vec<NodeId> = ui.children(row)[before..].to_vec();
-			for n in lead {
-				if !ui.node(n).is_text() {
-					ui.set_attr(n, "aria-hidden", "true");
-				}
-			}
-		}
-		if !bare {
-			ui.append_text(row, &label);
-		}
-		if let Some(sub) = sub {
-			let span = ui.create(Tag::Span);
-			ui.add_class(span, "sub");
-			sub.mount_child(ui, span);
-			ui.append(row, span);
-		}
-		if danger {
-			ui.add_class(row, "danger");
-		}
-		if disabled {
-			ui.add_class(row, "dis");
-			ui.set_attr(row, "aria-disabled", "true");
-		}
-		if !item_row {
-			continue;
-		}
 		let index = entries.len();
 		let child = match kind {
 			Kind::Submenu(items) => {
@@ -776,11 +1057,23 @@ fn wire<A: HasUi>(ui: &mut Ui<A>, level: &Rc<Level<A>>, rows: &[NodeId]) {
 			}
 			return;
 		}
-		if key_down(app, &l, key) {
+		if (key == Key::Escape && super::popover::dismiss_top_layer(app)) || key_down(app, &l, key) {
 			ev.prevent();
 			ev.stop();
 		}
 	});
+}
+
+/// Finds a mounted submenu level by its root.
+fn find_level<A: 'static>(level: &Rc<Level<A>>, root: NodeId) -> Option<Rc<Level<A>>> {
+	if level.root == root {
+		return Some(Rc::clone(level));
+	}
+	level
+		.entries
+		.iter()
+		.filter_map(|entry| entry.sub.as_ref())
+		.find_map(|sub| find_level(sub, root))
 }
 
 /// Handles `key` on `level`; returns whether it was one of the menu's keys.

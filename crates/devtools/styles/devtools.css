@@ -89,6 +89,11 @@ body {
 		flex: 1 1 0;
 		min-width: 8px;
 	}
+	.dt-tabs-host {
+		display: flex;
+		align-self: stretch;
+		min-width: 0;
+	}
 	.dt-tabs {
 		display: flex;
 		align-self: stretch;

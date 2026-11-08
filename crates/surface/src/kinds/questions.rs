@@ -438,7 +438,10 @@ fn picked(answer: Option<&Value>, value: &str) -> bool {
 /// The `1`…`9` keycap of choice `i`.
 fn key<A: 'static>(ui: &mut Ui<A>, parent: NodeId, i: usize) {
 	if i < 9 {
-		let k = text(ui, parent, "q-key", &(i + 1).to_string());
+		let k = part(ui, parent, Tag::Span, "q-key");
+		stencil_kit::Kbd::default()
+			.key((i + 1).to_string())
+			.mount_into(ui, k);
 		ui.set_attr(k, "aria-hidden", "true");
 	}
 }
@@ -496,7 +499,11 @@ fn chip_row<A: 'static>(ui: &mut Ui<A>, parent: NodeId, q: &Q, it: &Item) {
 		let row = choice_el(ui, list, it, c, picked(answer, &c.value));
 		ui.add_class(row, "q-chip");
 		key(ui, row, i);
-		text(ui, row, "q-label", &c.label);
+		let chip = stencil_kit::Chip::default()
+			.label(&c.label)
+			.label_slot()
+			.mount_into(ui, row);
+		ui.add_class(chip.label, "q-label");
 		if it.multi {
 			let mark = part(ui, row, Tag::Span, "q-tick");
 			ui.set_attr(mark, "aria-hidden", "true");

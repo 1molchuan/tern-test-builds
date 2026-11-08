@@ -82,7 +82,7 @@ use stencil_db::sqlite::{
 	project::Project,
 	schema::Schema,
 };
-use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel};
+use stencil_kit::{Chip, Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel, Toolbar};
 use stencil_system::{
 	Contents, DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog,
 };
@@ -604,8 +604,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 			<span class="sq-ic" aria-hidden="true"><i:database/></span>
 			<span ref=loc class="sq-loc"><span ref=dir class="sq-dir"/><span ref=name class="sq-name"/></span>
 			<span ref=dot class="sq-dot" role="img" aria-label="Unwritten changes" title="Unwritten changes  ⌘S"/>
-			<span ref=ro class="sq-chip ro" title="Opened read-only: changes can't be written">"read-only"</span>
-			<span ref=mem class="sq-chip mem" title="An in-memory database: closing it loses its data">"in memory"</span>
+			<span ref=ro/>
+			<span ref=mem/>
 			<span ref=modes class="sq-modes" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}/>
 			<span class="sq-sp"/>
 			<span class="sq-acts" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
@@ -632,6 +632,25 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 			</span>
 		</div>
 	);
+	Toolbar::attach(ui, bar.root);
+	let ro = Chip::default()
+		.class("sq-chip")
+		.label("read-only")
+		.title("Opened read-only: changes can't be written")
+		.mount(ui, bar.root)
+		.root;
+	ui.add_class(ro, "ro");
+	ui.insert_before(bar.root, ro, Some(bar.ro));
+	ui.remove(bar.ro);
+	let mem = Chip::default()
+		.class("sq-chip")
+		.label("in memory")
+		.title("An in-memory database: closing it loses its data")
+		.mount(ui, bar.root)
+		.root;
+	ui.add_class(mem, "mem");
+	ui.insert_before(bar.root, mem, Some(bar.mem));
+	ui.remove(bar.mem);
 	for (node, chord) in [
 		(bar.undo, SqliteChord::Undo),
 		(bar.revert, SqliteChord::Revert),
@@ -716,8 +735,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 		dir: bar.dir,
 		name: bar.name,
 		dirty_dot: bar.dot,
-		ro_chip: bar.ro,
-		mem_chip: bar.mem,
+		ro_chip: ro,
+		mem_chip: mem,
 		modes,
 		view_switch,
 		undo: bar.undo,

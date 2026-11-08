@@ -7,6 +7,7 @@
 //! Every row is a [`MenuAction`] with a stable id; the menu is rebuilt from
 //! the settings each time it opens.
 
+use stencil_kit::MenuData;
 use stencil_window::{Action, Menu};
 
 use super::Pet;
@@ -107,8 +108,8 @@ impl MenuAction {
 	}
 
 	/// An action row for this action labeled `label`.
-	pub fn row(self, label: impl Into<String>) -> Action {
-		Action::new(self.id(), label)
+	pub fn row(self, label: impl Into<String>) -> MenuData<Self> {
+		MenuData::new(self, label)
 	}
 }
 
@@ -122,30 +123,30 @@ pub const fn skin_key(skin: PetSkin) -> &'static str {
 
 /// The context menu for `settings` (Swift's `contextMenu()`).
 pub fn context_menu(settings: &Settings) -> Menu {
-	let mut stretch = Menu::new().item(MenuAction::StretchNow.row("Stretch now"));
+	let mut stretch = vec![MenuAction::StretchNow.row("Stretch now")];
 	for min in STRETCH_MINUTES {
 		let label = if min == 0 {
 			"Off".to_owned()
 		} else {
 			format!("Every {min} min")
 		};
-		stretch = stretch.item(
+		stretch.push(
 			MenuAction::StretchEvery(min)
 				.row(label)
 				.checked(settings.stretch_interval_min == i64::from(min)),
 		);
 	}
 
-	let mut character = Menu::new();
+	let mut character = Vec::new();
 	for skin in PetSkin::ALL {
-		character = character.item(
+		character.push(
 			MenuAction::Skin(skin)
 				.row(skin.display_name())
 				.checked(settings.skin == skin),
 		);
 	}
 
-	let mut sound = Menu::new();
+	let mut sound = Vec::new();
 	for tenths in VOLUME_TENTHS {
 		let label = if tenths == 0 {
 			"Off".to_owned()
@@ -153,34 +154,56 @@ pub fn context_menu(settings: &Settings) -> Menu {
 			format!("0.{tenths}")
 		};
 		let volume = f64::from(tenths) / 10.0;
-		sound = sound.item(
+		sound.push(
 			MenuAction::Volume(tenths)
 				.row(label)
 				.checked((settings.task_complete_sound_volume - volume).abs() < 0.001),
 		);
 	}
 
-	let mut size = Menu::new()
-		.item(MenuAction::Smaller.row("Smaller"))
-		.item(MenuAction::Larger.row("Larger"))
-		.item(MenuAction::ResetSize.row("Reset"));
+	let mut size = vec![
+		MenuAction::Smaller.row("Smaller"),
+		MenuAction::Larger.row("Larger"),
+		MenuAction::ResetSize.row("Reset"),
+	];
 	for px in WindowGeometry::PET_SIZE_OPTIONS {
-		size = size.item(
+		size.push(
 			MenuAction::Size(px)
 				.row(format!("{px} px"))
 				.checked(settings.pet_size == i64::from(px)),
 		);
 	}
 
-	Menu::new()
-		.submenu("Stretch", stretch)
-		.separator()
-		.item(MenuAction::PatternEditor.row("Pattern editor…"))
-		.submenu("Character", character)
-		.submenu("Task-complete sound", sound)
-		.submenu("Size", size)
-		.separator()
-		.item(MenuAction::Hide.row("Hide Clawdi"))
+	native_menu(vec![
+		MenuData::submenu("Stretch", stretch),
+		MenuAction::PatternEditor
+			.row("Pattern editor…")
+			.after_separator(),
+		MenuData::submenu("Character", character),
+		MenuData::submenu("Task-complete sound", sound),
+		MenuData::submenu("Size", size),
+		MenuAction::Hide.row("Hide Clawdi").after_separator(),
+	])
+}
+
+/// Converts shared rows at the native-window boundary.
+fn native_menu(rows: Vec<MenuData<MenuAction>>) -> Menu {
+	let mut menu = Menu::new();
+	for row in rows {
+		if row.separator {
+			menu = menu.separator();
+		}
+		if let Some(command) = row.command {
+			let mut action = Action::new(command.id(), row.label);
+			if let Some(checked) = row.checked {
+				action = action.checked(checked);
+			}
+			menu = menu.item(action);
+		} else {
+			menu = menu.submenu(row.label, native_menu(row.submenu));
+		}
+	}
+	menu
 }
 
 impl Pet {

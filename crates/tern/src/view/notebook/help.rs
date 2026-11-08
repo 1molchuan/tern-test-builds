@@ -143,24 +143,35 @@ fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 				<span ref=name class="nb-pane-n nb-help-name"/>
 			</div>
 			<div ref=text class="nb-help-text nbo-text"/>
-			<div class="nb-pane-empty">
-				<span class="nb-pane-ring"><i:help/></span>
-				<div ref=empty_t class="nb-pane-empty-t"/>
-				<div ref=empty_s class="nb-pane-empty-s"/>
-				<button ref=start class="btn sm nb-help-start"
-					on:click={move |app: &mut Tern, _| { kernel::start(app, id); app.render(); }}>
-					<i:play/>"Start kernel"
-				</button>
-			</div>
+			<div ref=empty class="nb-pane-empty"/>
 		</div>
 	);
+	let slots = stencil_kit::Empty::<Tern>::default()
+		.skin(stencil_kit::EmptySkin {
+			root: "nb-pane-empty",
+			icon: "nb-pane-ring",
+			title: "nb-pane-empty-t",
+			body: "nb-pane-empty-s",
+			..Default::default()
+		})
+		.slots()
+		.mount_into(ui, r.empty);
+	let icon = slots.icon.unwrap();
+	ui!(ui, icon => <i:help/>);
+	let start = ui!(ui, slots.actions =>
+		<button class="btn sm nb-help-start"
+			on:click={move |app: &mut Tern, _| { kernel::start(app, id); app.render(); }}>
+			<i:play/>"Start kernel"
+		</button>
+	)
+	.root;
 	Pane {
-		root:    r.root,
-		name:    r.name,
-		text:    r.text,
-		empty_t: r.empty_t,
-		empty_s: r.empty_s,
-		start:   r.start,
+		root: r.root,
+		name: r.name,
+		text: r.text,
+		empty_t: slots.title.unwrap(),
+		empty_s: slots.body.unwrap(),
+		start,
 	}
 }
 

@@ -22,11 +22,12 @@ stencil-image.workspace = true
 stencil-os.workspace = true
 stencil-sys.workspace = true
 stencil-tern-icons.workspace = true
+stencil-textbuf.workspace = true
 stencil-thread.workspace = true
+stencil-time.workspace = true
 tern-sdk.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-xutf.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

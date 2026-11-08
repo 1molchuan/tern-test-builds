@@ -37,9 +37,8 @@
 //! once. A line's coordinates are its box's px ([`fit`] rewrites them when
 //! the box changes size), so strokes and dots stay round at any aspect.
 
-use std::{f64::consts::TAU, fmt::Write as _};
-
 use serde_json::Value;
+use stencil_kit::components::meter::{arcs, at, domain, paths, place, span, ticks};
 use stencil_term::Node;
 use stencil_ui::{HasUi, NodeId, Tag, Ui};
 
@@ -338,70 +337,6 @@ fn heatmap<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
 	}
 }
 
-/// The value range a bar series spans, `lo` at the bottom and `hi` at the
-/// top: `min` and `max` when given (finite), else from 0 up to the largest
-/// of `values` (the series and the marks). `None` when it is empty or
-/// inverted (`hi` ≤ `lo`): nothing has a height then.
-fn domain(
-	min: Option<f64>,
-	max: Option<f64>,
-	values: impl IntoIterator<Item = f64>,
-) -> Option<(f64, f64)> {
-	let lo = min.filter(|v| v.is_finite()).unwrap_or(0.0);
-	let hi = max.filter(|v| v.is_finite()).unwrap_or_else(|| {
-		values
-			.into_iter()
-			.filter(|v| v.is_finite())
-			.fold(f64::NEG_INFINITY, f64::max)
-	});
-	(hi > lo).then_some((lo, hi))
-}
-
-/// The value range a line or area chart spans: `min` and `max` when given
-/// (finite); else from 0 (or below the smallest of `values` when one is
-/// negative) up to just above the largest, both rounded out to a round
-/// number ([`nice`]) so the line keeps some air above it. `None` when it is
-/// empty or inverted: every point sits on the baseline then.
-fn span(
-	min: Option<f64>,
-	max: Option<f64>,
-	values: impl IntoIterator<Item = f64>,
-) -> Option<(f64, f64)> {
-	let (low, high) = values
-		.into_iter()
-		.filter(|v| v.is_finite())
-		.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
-	let lo = min
-		.filter(|v| v.is_finite())
-		.unwrap_or_else(|| if low < 0.0 { -nice(-low) } else { 0.0 });
-	let hi = max
-		.filter(|v| v.is_finite())
-		.unwrap_or_else(|| if high > 0.0 { nice(high) } else { 0.0 });
-	(hi > lo).then_some((lo, hi))
-}
-
-/// The round number at or above `v` × 1.05 (> 0): 1, 1.2, 1.5, 2, 2.5, 3,
-/// 4, 5, 6 or 8 times a power of ten.
-fn nice(v: f64) -> f64 {
-	let v = v * 1.05;
-	let e = 10f64.powf(v.log10().floor());
-	let f = v / e;
-	let step = [1.0, 1.2, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 8.0]
-		.into_iter()
-		.find(|&s| f <= s + 1e-9)
-		.unwrap_or(10.0);
-	step * e
-}
-
-/// Where `v` sits in `domain`, 0 at the bottom to 1 at the top, clamped; 0
-/// in no domain.
-fn place(v: f64, domain: Option<(f64, f64)>) -> f64 {
-	match domain {
-		Some((lo, hi)) if v.is_finite() => ((v - lo) / (hi - lo)).clamp(0.0, 1.0),
-		_ => 0.0,
-	}
-}
-
 /// The value of series item or mark `item`: its `value`, or the item itself
 /// when it is a plain number (a table's spark cell sends bare values).
 fn value_of(item: &Value) -> Option<f64> {
@@ -423,17 +358,6 @@ fn color_of(item: &Value, i: usize) -> String {
 			.and_then(tokens::fill_color)
 			.unwrap_or_else(|| PALETTE[i % PALETTE.len()].to_owned()),
 	}
-}
-
-/// `i` as a float (counts are small).
-fn float(i: usize) -> f64 {
-	f64::from(u32::try_from(i).unwrap_or(u32::MAX))
-}
-
-/// Where point `i` of `n` sits across the plot, 0–1 (a lone point in the
-/// middle).
-fn at(i: usize, n: usize) -> f64 {
-	if n < 2 { 0.5 } else { float(i) / float(n - 1) }
 }
 
 /// `v` short enough for a label: three significant digits or so, thousands
@@ -478,49 +402,6 @@ fn with_unit(v: f64, unit: Option<&str>) -> String {
 		Some(u) if u.starts_with(['%', '×', '°']) => format!("{n}{u}"),
 		Some(u) => format!("{n} {u}"),
 	}
-}
-
-/// The indices of `labels` that show: the non-empty ones, thinned evenly to
-/// at most `cap`.
-fn ticks(labels: &[&str], cap: usize) -> Vec<usize> {
-	let shown = labels.iter().filter(|l| !l.is_empty()).count();
-	let step = shown.div_ceil(cap.max(1)).max(1);
-	labels
-		.iter()
-		.enumerate()
-		.filter(|(_, l)| !l.is_empty())
-		.enumerate()
-		.filter(|(k, _)| k % step == 0)
-		.map(|(_, (i, _))| i)
-		.collect()
-}
-
-/// A series' line and area path data in a `w`×`h` box: `pts` (x and value,
-/// 0–1) joined by straight segments, a gap (`None`) starting a new run; a
-/// lone point is a dot. The area runs down to `base` (px from the top).
-fn paths(pts: &[Option<(f64, f64)>], w: f64, h: f64, base: f64) -> (String, String) {
-	let (mut line, mut area) = (String::new(), String::new());
-	let xy = |&(x, v): &(f64, f64)| (x * w, (1.0 - v) * h);
-	for run in pts.split(Option::is_none) {
-		let mut points = run.iter().flatten().map(xy);
-		let Some((x0, y0)) = points.next() else {
-			continue;
-		};
-		let _ = write!(line, "M{x0:.1} {y0:.1}");
-		if run.len() == 1 {
-			line.push_str("h0.01");
-			continue;
-		}
-		let _ = write!(area, "M{x0:.1} {base:.1}L{x0:.1} {y0:.1}");
-		let mut xn = x0;
-		for (x, y) in points {
-			let _ = write!(line, "L{x:.1} {y:.1}");
-			let _ = write!(area, "L{x:.1} {y:.1}");
-			xn = x;
-		}
-		let _ = write!(area, "L{xn:.1} {base:.1}Z");
-	}
-	(line, area)
 }
 
 /// A line or area chart's series: one per `series` entry carrying a
@@ -787,44 +668,6 @@ fn build_plot<A: 'static>(ui: &mut Ui<A>, el: NodeId, shape: Shape) -> Plot {
 	}
 }
 
-/// Each donut segment's dash and where it starts, in hundredths of the ring
-/// (`None` for a value that draws nothing: zero, negative or not finite),
-/// and whether the segments take round caps: only when every one is long
-/// enough to keep its gaps with them. `width` is the ring's stroke width in
-/// its 100-unit box.
-fn arcs(values: &[f64], width: f64) -> (Vec<Option<(f64, f64)>>, bool) {
-	let shown = |v: f64| v.is_finite() && v > 0.0;
-	let total: f64 = values.iter().copied().filter(|&v| shown(v)).sum();
-	let count = values.iter().filter(|&&v| shown(v)).count();
-	if total <= 0.0 {
-		return (vec![None; values.len()], false);
-	}
-	let gap = if count > 1 { GAP } else { 0.0 };
-	// Both round caps together, in hundredths of the ring.
-	let caps = width / (TAU * RING) * 100.0;
-	let round = count > 1
-		&& values
-			.iter()
-			.filter(|&&v| shown(v))
-			.all(|&v| v / total * 100.0 - gap >= caps + 0.5);
-	let trim = gap + if round { caps } else { 0.0 };
-	let mut start = 0.0;
-	let arcs = values
-		.iter()
-		.map(|&v| {
-			if !shown(v) {
-				return None;
-			}
-			let share = v / total * 100.0;
-			let dash = (share - trim).max(share.min(0.3));
-			let arc = (dash, start + (share - dash) / 2.0);
-			start += share;
-			Some(arc)
-		})
-		.collect();
-	(arcs, round)
-}
-
 /// `share` (0–1) as a whole percentage, `<1%` for a sliver.
 fn percent(share: f64) -> String {
 	let p = share * 100.0;
@@ -858,7 +701,7 @@ fn donut<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, size: &str, p:
 		.map(|s| value_of(s).filter(|v| v.is_finite()).unwrap_or(0.0))
 		.collect();
 	let total: f64 = values.iter().filter(|v| **v > 0.0).sum();
-	let (arcs, round) = arcs(&values, width);
+	let (arcs, round) = arcs(&values, width, RING, GAP);
 	ui.toggle_class(d.svg, "rd", round);
 	for (i, (item, &v)) in items.iter().zip(&values).enumerate() {
 		let (seg, [row, t, val]) = (d.segs[i], d.rows[i]);
@@ -1046,7 +889,9 @@ pub(crate) fn series<A: 'static>(
 
 #[cfg(test)]
 mod tests {
-	use super::{GAP, arcs, compact, domain, level, nice, paths, place, span, ticks, with_unit};
+	use stencil_kit::components::meter::nice;
+
+	use super::{GAP, RING, arcs, compact, domain, level, paths, place, span, ticks, with_unit};
 
 	#[test]
 	fn the_domain_runs_from_zero_to_the_largest_value_or_mark() {
@@ -1153,7 +998,7 @@ mod tests {
 
 	#[test]
 	fn donut_segments_share_the_ring_with_gaps() {
-		let (a, round) = arcs(&[50.0, 0.0, 50.0, -3.0, f64::NAN], 12.0);
+		let (a, round) = arcs(&[50.0, 0.0, 50.0, -3.0, f64::NAN], 12.0, RING, GAP);
 		assert!(round, "two halves are long enough for round caps");
 		assert_eq!([a[1], a[3], a[4]], [None, None, None]);
 		let (Some((d0, s0)), Some((d2, s2))) = (a[0], a[2]) else {
@@ -1163,10 +1008,10 @@ mod tests {
 		assert!(close(d0, d2) && d0 < 50.0 - GAP, "{d0}");
 		assert!(close(s0, (50.0 - d0) / 2.0) && close(s2, 50.0 + s0), "{s0} {s2}");
 		// One segment is the whole ring; a sliver keeps the caps square.
-		let (a, round) = arcs(&[7.0], 12.0);
+		let (a, round) = arcs(&[7.0], 12.0, RING, GAP);
 		assert_eq!((a, round), (vec![Some((100.0, 0.0))], false));
-		let (_, round) = arcs(&[99.0, 1.0], 12.0);
+		let (_, round) = arcs(&[99.0, 1.0], 12.0, RING, GAP);
 		assert!(!round);
-		assert_eq!(arcs(&[0.0, 0.0], 12.0), (vec![None, None], false));
+		assert_eq!(arcs(&[0.0, 0.0], 12.0, RING, GAP), (vec![None, None], false));
 	}
 }

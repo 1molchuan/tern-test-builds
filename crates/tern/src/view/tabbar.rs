@@ -59,7 +59,7 @@
 use std::collections::HashMap;
 
 use stencil_kit::{
-	DotState, Kbd, Kbds, StatusDot,
+	DotState, Kbd, Kbds, StatusBar, StatusDot, StatusSegment,
 	motion::{
 		FlipMotion, FlipSpace, Frame, OUT, Spring, flip_keyed, frames, lerp, px, spring_frames,
 		timing, translate,
@@ -730,7 +730,7 @@ pub fn mount(app: &mut Tern) {
 	let r = ui!(ui, body =>
 		<nav id="tabbar" aria-label="Tabs">
 			<div ref=inner class="tb-in">
-				<div ref=tabs class="tb-tabs" role="tablist" aria-label="Tabs"/>
+				<div ref=tabs class="tb-tabs"/>
 				<button ref=add class="icon-btn tb-row tb-add" title={Command::NewTab.title()} aria-label="New tab"
 					on:click={super::addstrip::click}>
 					<i:plus/><span class="lbl">"New tab"</span><Kbds keys={&Command::NewTab.keys()}/>
@@ -760,29 +760,33 @@ pub fn mount(app: &mut Tern) {
 			</div>
 		</nav>
 	);
-	let s = ui!(ui, body =>
-		<footer id="statusline" aria-label="Focused pane">
-			<span ref=cwd class="sl-cwd"/>
-			<span ref=git class="tn-git sl-git" style="display:none"/>
-			<span ref=run class="sl-run"><span ref=say class="sl-say"/></span>
-			<span class="tb-sp"/>
-			<span ref=lines class="sl-n" title="Scrollback"/>
-			<span ref=size class="sl-n" title="Columns × rows"/>
-			<span ref=plugin class="sl-plugins"/>
-		</footer>
+	let status = StatusBar.mount(ui, body);
+	ui.set_attr(status.root, "id", "statusline");
+	ui.set_attr(status.root, "aria-label", "Focused pane");
+	let cwd = ui!(ui, status.lead => <span class="sl-cwd"/>).root;
+	let git = ui!(ui, status.lead => <span class="tn-git sl-git" style="display:none"/>).root;
+	let run = ui!(ui, status.lead =>
+		<span class="sl-run"><span ref=say class="sl-say"/></span>
 	);
+	let lines = StatusSegment::<Tern>::fact().mount(ui, status.trail).root;
+	ui.add_class(lines, "sl-n");
+	ui.set_attr(lines, "title", "Scrollback");
+	let size = StatusSegment::<Tern>::fact().mount(ui, status.trail).root;
+	ui.add_class(size, "sl-n");
+	ui.set_attr(size, "title", "Columns × rows");
+	let plugin = ui!(ui, status.trail => <span class="sl-plugins"/>).root;
 	// The strip and the status line paint into retained fragments: a change in
 	// one records it alone, and the window's own scene stays a few references.
 	// The strip, not the bar: float's strip filters its backdrop, which a root
 	// draws in the scene around it.
 	ui.set_retention(r.inner, Retention::FRAGMENT);
-	ui.set_retention(s.root, Retention::FRAGMENT);
+	ui.set_retention(status.root, Retention::FRAGMENT);
 	let dot = StatusDot::new(DotState::Idle)
 		.title("Running")
-		.mount(ui, s.run)
+		.mount(ui, run.root)
 		.root;
-	ui.insert_before(s.run, dot, Some(s.say));
-	ui.add_class(s.run, "idle");
+	ui.insert_before(run.root, dot, Some(run.say));
+	ui.add_class(run.root, "idle");
 	ui.set_attr(dot, "aria-hidden", "true");
 	let add = super::addstrip::mount(ui, r.add, r.blocks);
 	panedrag::attach_space(ui, r.add, None);
@@ -790,7 +794,7 @@ pub fn mount(app: &mut Tern) {
 	tabdrag::attach(ui, r.tabs, List::Bar);
 	// One Tab stop (the active tab); ← → Home End move to another, ⏎ / Space
 	// select it (`strip_key`).
-	stencil_kit::focus::roving_manual(ui, r.tabs, stencil_kit::focus::Axis::Row);
+	stencil_kit::Tabs::<Tern>::attach_manual(ui, r.tabs, "Tabs");
 	ui.on(r.tabs, EventKind::KeyDown, strip_key);
 	ui.on(r.tabs, EventKind::Wheel, sideways);
 	ui.on(body, EventKind::PointerMove, moved);
@@ -798,14 +802,14 @@ pub fn mount(app: &mut Tern) {
 		bar: r.root,
 		inner: r.inner,
 		tabs: r.tabs,
-		cwd: s.cwd,
-		git: super::place::GitPart::mount(ui, s.git),
-		run: s.run,
+		cwd,
+		git: super::place::GitPart::mount(ui, git),
+		run: run.root,
 		dot,
-		say: s.say,
-		lines: s.lines,
-		size: s.size,
-		plugin: s.plugin,
+		say: run.say,
+		lines,
+		size,
+		plugin,
 		add,
 		..Tabbar::default()
 	};
@@ -1255,20 +1259,16 @@ fn remount(
 	app.tabbar.items.clear();
 	for (i, row) in rows.iter().enumerate() {
 		let (index, id) = (row.index, row.id);
-		let r = ui!(ui, host =>
-			<button class="tt" role="tab"
-				on:click={move |app: &mut Tern, ev: &mut Event| click(app, index, ev)}>
-				<span ref=fc class="fc" aria-hidden="true"/>
-				<span class="tx"><span ref=nm class="nm"/><span ref=sub class="sub"/></span>
-				<span ref=lim class="tn-lim" aria-hidden="true" hidden><i:gauge/></span>
-				<span ref=mk class="mk"/>
-				<span class="tn-tc" aria-hidden="true"/>
-			</button>
-		);
-		number(ui, r.root, Some(r.mk), i);
-		close_button(ui, r.root, id);
-		panedrag::attach_tab(ui, r.root, index);
-		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+		let super::tabrow::Row::Bar { root, icon: fc, title: nm, sub, limits: lim, meta: mk } =
+			super::tabrow::mount(ui, host, super::tabrow::Layout::Bar)
+		else {
+			unreachable!()
+		};
+		ui.on(root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| click(app, index, ev));
+		number(ui, root, Some(mk), i);
+		close_button(ui, root, id);
+		panedrag::attach_tab(ui, root, index);
+		ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 			// A plain primary press selects on `on:click`, unless it drags
 			// the tab to another place.
 			if ev.button != PointerButton::Primary || (cfg!(target_os = "macos") && ev.mods.secondary)
@@ -1278,8 +1278,7 @@ fn remount(
 				tabdrag::arm(app, List::Bar, id, ev);
 			}
 		});
-		let mut item =
-			Item { root: r.root, id, nm: r.nm, sub: r.sub, mk: r.mk, lim: r.lim, fc: r.fc, dk: None };
+		let mut item = Item { root, id, nm, sub, mk, lim, fc, dk: None };
 		let old = before.and_then(|b| b.iter().find(|p| p.id == row.id));
 		fill(ui, &mut item, row, i, i > 0 && rows[i - 1].on, old, true);
 		app.tabbar.items.push(item);

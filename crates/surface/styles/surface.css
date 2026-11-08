@@ -937,9 +937,6 @@ mark.sf-mark {
 	height: 18px;
 	padding: 0 7px 0 6px;
 	border-radius: 999px;
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
 	font: 500 11px/1 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--cc);

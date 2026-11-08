@@ -18,6 +18,7 @@ serde_json.workspace = true
 # `path::file_url`: the links of paths.
 stencil-os.workspace = true
 stencil-term.workspace = true
+stencil-time.workspace = true
 tracing.workspace = true
 xutf.workspace = true
 

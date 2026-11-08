@@ -4,7 +4,7 @@
 //! the caret on its line ([`wants_tab`]; else ⇥ indents as the editor
 //! does) asks the kernel (starting it if it isn't running) for the matches
 //! at the caret. A single match goes in at once; several open a
-//! [`CaretList`] at the caret: the kind's icon, the match with the typed
+//! [`CompletionList`] at the caret: the kind's icon, the match with the typed
 //! start marked, the kind on the right and the selected match's signature
 //! in the line under the list. ↑ ↓ ⇞ ⇟ move, ⏎ or ⇥ insert (one undo step
 //! replacing what the kernel said it completes), Esc closes. Typing
@@ -16,6 +16,7 @@
 
 use std::rc::Rc;
 
+use stencil_kit::{Completion as CompletionList, ListboxReveal, ListboxRow};
 use stencil_notebook::{
 	CellKind,
 	kernel::{Completion, Completions, RequestId},
@@ -25,10 +26,7 @@ use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction};
 use stencil_ui::{Event, Key, KeyPress};
 
 use super::{Phase, code_id, kernel};
-use crate::view::{
-	Tern,
-	caret_list::{CaretList, Row},
-};
+use crate::view::Tern;
 
 /// How long typing rests before the list opens by itself (ms; the
 /// `complete_while_typing` setting).
@@ -75,7 +73,7 @@ struct Open {
 	/// Indices of the matches listed (what's typed narrows them).
 	shown:   Vec<usize>,
 	/// The popover.
-	list:    CaretList,
+	list:    CompletionList<Tern>,
 }
 
 impl Completer {
@@ -280,7 +278,7 @@ fn answer(app: &mut Tern, id: u64, asked: &Asked, reply: Completions) {
 		return;
 	};
 	let rows = rows(&reply.matches, &shown, typed);
-	let list = CaretList::mount(
+	let list = CompletionList::mount(
 		&mut app.ui,
 		"nb-cmp",
 		"Completions",
@@ -309,14 +307,19 @@ fn narrow(matches: &[Completion], typed: &str) -> Vec<usize> {
 }
 
 /// The list's rows for `shown` of `matches`, `typed` marked.
-fn rows(matches: &[Completion], shown: &[usize], typed: &str) -> Vec<Row> {
+fn rows(matches: &[Completion], shown: &[usize], typed: &str) -> Vec<ListboxRow> {
 	let marked = typed.chars().count();
 	shown
 		.iter()
-		.take(crate::view::caret_list::LIMIT)
 		.map(|&i| {
 			let m = &matches[i];
-			Row { icon: icon(&m.kind, &m.text), word: m.text.clone(), marked, detail: m.kind.clone() }
+			ListboxRow {
+				icon: Some(icon(&m.kind, &m.text).any()),
+				label: m.text.clone(),
+				marks: Some((0..marked).collect()),
+				detail: m.kind.clone(),
+				..Default::default()
+			}
 		})
 		.collect()
 }
@@ -364,8 +367,15 @@ fn select(app: &mut Tern, id: u64, i: usize, reveal: bool) {
 	if let Some(open) = stage
 		.notebook_mut(id)
 		.and_then(|v| v.complete.open.as_mut())
-		&& open.list.select(ui, i, reveal)
-	{
+		&& open.list.select(
+			ui,
+			i,
+			if reveal {
+				ListboxReveal::Nearest
+			} else {
+				ListboxReveal::None
+			},
+		) {
 		sync_doc(ui, open);
 	}
 }
@@ -508,7 +518,7 @@ fn narrow_open(app: &mut Tern, id: u64, typed: &str) {
 		return;
 	};
 	let rows = rows(&open.matches, &shown, typed);
-	let list = CaretList::mount(
+	let list = CompletionList::mount(
 		&mut app.ui,
 		"nb-cmp",
 		"Completions",

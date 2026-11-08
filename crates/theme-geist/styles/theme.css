@@ -33,6 +33,51 @@
 	--ok: light-dark(#2fae74, #3ecf8e);
 	--warn: light-dark(#d98a0b, #f5a524);
 	--bad: light-dark(#e5484d, #ff6166);
+	/* Diff gutter and search marks retain their tuned contrast in each theme. */
+	--diff-add-gutter: light-dark(rgba(31, 130, 86, 0.75), rgb(from var(--ok) r g b/60%));
+	--diff-del-gutter: light-dark(rgba(190, 50, 55, 0.7), rgb(from var(--bad) r g b/60%));
+	--diff-card-shadow: rgba(24, 30, 70, 0.3);
+	--diff-rail-bg: light-dark(var(--raise), #0d0d0f);
+	--diff-find: light-dark(rgba(250, 204, 21, 0.35), rgba(250, 204, 21, 0.25));
+	--diff-find-current: light-dark(rgba(249, 160, 20, 0.75), rgba(250, 190, 40, 0.85));
+	--diff-find-ink: light-dark(#1b1c20, #111);
+	--diff-find-ring: rgba(234, 179, 8, 0.35);
+	--diff-find-current-ring: rgba(217, 119, 6, 0.8);
+	--carly-pink: #ff4f9a;
+	--carly-violet: #7b5cff;
+	--carly-blue: #4f8cff;
+	--carly-glass-shadow: rgba(20, 30, 60, 0.06);
+	--carly-block-gradient: linear-gradient(120deg, #ff4f9a, #8b5cf6 55%, #3b82f6);
+	--console-pane: light-dark(#fcfcfa, #232327);
+	--composer-specular: rgba(255, 255, 255, 0.55);
+	--composer-shadow: 0 18px 50px -14px rgba(0, 0, 0, 0.28);
+	--composer-shadow-dark: 0 24px 60px -16px rgba(0, 0, 0, 0.75);
+	--omp-panel-well: light-dark(rgba(0, 0, 0, 0.022), rgba(255, 255, 255, 0.03));
+	/* Fixed-alpha inks preserve tuned glass highlights and shadows. */
+	--black-alpha-4: rgba(0, 0, 0, 0.4);
+	--black-alpha-75: rgba(0, 0, 0, 0.75);
+	--white-alpha-35: rgba(255, 255, 255, 0.35);
+	--white-alpha-08: rgba(255, 255, 255, 0.08);
+	--white-alpha-18: rgba(255, 255, 255, 0.18);
+	--white-alpha-05: rgba(255, 255, 255, 0.05);
+	--white-alpha-85: rgba(255, 255, 255, 0.85);
+	--white-alpha-2: rgba(255, 255, 255, 0.2);
+	--white-alpha-06: rgba(255, 255, 255, 0.06);
+	--white-alpha-16: rgba(255, 255, 255, 0.16);
+	--white-alpha-4: rgba(255, 255, 255, 0.4);
+	--white-alpha-04: rgba(255, 255, 255, 0.04);
+	--white-alpha-22: rgba(255, 255, 255, 0.22);
+	--white-alpha-95: rgba(255, 255, 255, 0.95);
+	--white-alpha-3: rgba(255, 255, 255, 0.3);
+	--white-alpha-5: rgba(255, 255, 255, 0.5);
+	--white-alpha-03: rgba(255, 255, 255, 0.03);
+	--black-alpha-08: rgba(0, 0, 0, 0.08);
+	--white-alpha-45: rgba(255, 255, 255, 0.45);
+	--white-alpha-02: rgba(255, 255, 255, 0.02);
+	--black-alpha-03: rgba(0, 0, 0, 0.03);
+	--black-alpha-25: rgba(0, 0, 0, 0.25);
+	--black-alpha-35: rgba(0, 0, 0, 0.35);
+	--black-alpha-04: rgba(0, 0, 0, 0.04);
 	/* Filled controls carrying white ink use a separate, contrast-safe tone. */
 	--ok-fill: light-dark(#167a4d, #137348);
 	--bad-fill: light-dark(#bf3038, #b52c35);
@@ -135,6 +180,10 @@ html.glass {
 *::before,
 *::after {
 	box-sizing: border-box;
+}
+/* Geist's native scrollbars are compact unless a component overrides them. */
+* {
+	scrollbar-width: thin;
 }
 html,
 body {

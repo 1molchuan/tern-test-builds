@@ -52,7 +52,7 @@ pub mod banners;
 pub mod board;
 pub mod browser;
 pub mod canvas;
-pub mod caret_list;
+mod card;
 pub mod carly;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod clawdi;
@@ -68,6 +68,7 @@ pub mod csd;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod daemon;
 pub mod deck;
+mod edge_panel;
 pub mod extrakeys;
 pub mod file;
 pub mod files;
@@ -145,6 +146,7 @@ pub mod surface;
 pub mod surface_media;
 pub mod tabbar;
 pub mod tabdrag;
+mod tabrow;
 pub mod tabswipe;
 pub mod termlinks;
 pub mod theme_picker;
@@ -154,7 +156,6 @@ pub mod tmux;
 pub mod update;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod upload;
-pub mod vrows;
 pub mod vtabs;
 pub mod webdata;
 pub mod window;
@@ -669,7 +670,6 @@ impl Tern {
 		panedrag::mount(&mut app);
 		theme_picker::mount(&mut app);
 		glass::mount(&mut app);
-		inbox::mount(&mut app);
 		banners::mount(&mut app);
 		notices::mount(&mut app);
 		peek::mount(&mut app);
@@ -682,13 +682,10 @@ impl Tern {
 		sessions::mount(&mut app);
 		hosts::mount(&mut app);
 		prefs::mount(&mut app);
-		account::mount(&mut app);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		update::mount(&mut app);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		cloud::mount(&mut app);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		pair::mount(&mut app);
 		git::mount(&mut app);
 		carly::mount(&mut app);
 		app.render();

@@ -1,4 +1,6 @@
 //! Resizable split view (`.sv`): two panes and a thin grip between them.
+//! Custom multi-pane splits can use [`Split::panes`] for pane and separator
+//! slots and [`PaneDrag`] for boundary geometry, with their own event hooks.
 //!
 //! ```text
 //! <div class="sv [col]">
@@ -65,6 +67,21 @@ impl<A: 'static> Default for Split<A> {
 }
 
 impl<A: 'static> Split<A> {
+	/// Creates any number of panes and intervening separator slots in `root`.
+	/// Callers may populate the returned nodes and attach their own interaction
+	/// hooks; the nodes are returned in pane and separator order respectively.
+	pub fn panes(ui: &mut Ui<A>, root: NodeId, count: usize) -> (Vec<NodeId>, Vec<NodeId>) {
+		let mut panes = Vec::with_capacity(count);
+		let mut grips = Vec::with_capacity(count.saturating_sub(1));
+		for i in 0..count {
+			if i > 0 {
+				grips.push(separator(ui, root));
+			}
+			panes.push(pane(ui, root));
+		}
+		(panes, grips)
+	}
+
 	/// Sets the direction.
 	#[must_use]
 	pub const fn axis(mut self, axis: Axis) -> Self {
@@ -161,6 +178,248 @@ impl SplitHandle {
 	}
 }
 
+fn pane<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> NodeId {
+	let pane = ui.create(Tag::Div);
+	ui.add_class(pane, "sv-pane");
+	ui.append(root, pane);
+	pane
+}
+
+fn separator<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> NodeId {
+	let grip = ui.create(Tag::Div);
+	ui.add_class(grip, "sv-grip");
+	ui.set_attr(grip, "role", "separator");
+	ui.append(root, grip);
+	grip
+}
+
+/// Normalizes positive pane weights, filling missing weights equally.
+#[expect(clippy::cast_precision_loss, reason = "pane fractions")]
+pub fn pane_fractions(mut given: Vec<f32>, count: usize) -> Vec<f32> {
+	given.truncate(count);
+	let named = given.iter().filter(|&&f| f > 0.0).count();
+	let sum: f32 = given.iter().sum();
+	let rest = if named == count {
+		0.0
+	} else if sum < 1.0 {
+		(1.0 - sum) / (count - named) as f32
+	} else {
+		sum / named as f32
+	};
+	given.resize(count, rest);
+	for f in &mut given {
+		if *f <= 0.0 {
+			*f = rest;
+		}
+	}
+	let total: f32 = given.iter().sum();
+	if total > 0.0 {
+		for f in &mut given {
+			*f /= total;
+		}
+	}
+	given
+}
+
+/// State and pointer interaction for a split with any number of pane slots.
+#[derive(Default)]
+pub struct MultiSplit {
+	axis:  Axis,
+	panes: Vec<NodeId>,
+	grips: Vec<NodeId>,
+	prop:  Option<Vec<f32>>,
+	shown: Vec<f32>,
+	drag:  Option<(PaneDrag, Vec<f32>)>,
+}
+
+impl MultiSplit {
+	/// Replaces the pane and separator slots, cancelling any ongoing drag.
+	pub fn set_slots(&mut self, panes: Vec<NodeId>, grips: Vec<NodeId>) {
+		self.panes = panes;
+		self.grips = grips;
+		self.drag = None;
+	}
+
+	/// Sets the direction.
+	pub const fn set_axis(&mut self, axis: Axis) {
+		self.axis = axis;
+	}
+
+	/// True when the supplied default differs from the previous default.
+	#[must_use]
+	pub fn default_changed(&self, prop: &[f32]) -> bool {
+		self.prop.as_ref().is_some_and(|old| old != prop)
+	}
+
+	/// Applies the default and displayed fractions unless a drag is in progress.
+	pub fn sync<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		prop: Vec<f32>,
+		shown: Vec<f32>,
+		tip: impl FnMut(&mut Ui<A>, usize, u32, u32),
+	) {
+		self.prop = Some(prop);
+		if self.drag.is_none() {
+			self.draw(ui, shown, tip);
+		}
+	}
+
+	/// Captures a boundary press, with minimums expressed in window pixels.
+	pub fn press<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		host: NodeId,
+		at: usize,
+		mins: Vec<f32>,
+		pos: f32,
+		held_class: &str,
+	) -> bool {
+		let Some(&grip) = self.grips.get(at) else {
+			return false;
+		};
+		let col = self.axis == Axis::Column;
+		let (starts, sizes): (Vec<f32>, Vec<f32>) = self
+			.panes
+			.iter()
+			.map(|&pane| {
+				let r = ui.rect(pane);
+				if col { (r.y, r.h) } else { (r.x, r.w) }
+			})
+			.unzip();
+		self.drag = Some((PaneDrag::new(at, starts, sizes, mins, pos), self.shown.clone()));
+		ui.set_pointer_capture(grip);
+		ui.add_class(grip, held_class);
+		ui.add_class(host, held_class);
+		true
+	}
+
+	/// Moves a held boundary and updates the pane and separator slots.
+	pub fn move_to<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		pos: f32,
+		tip: impl FnMut(&mut Ui<A>, usize, u32, u32),
+	) -> bool {
+		let Some((drag, _)) = &self.drag else {
+			return false;
+		};
+		let Some(fractions) = drag.fractions(pos) else {
+			return false;
+		};
+		self.draw(ui, fractions, tip);
+		true
+	}
+
+	/// Releases the boundary and returns changed fractions, if any.
+	pub fn release<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		host: NodeId,
+		held_class: &str,
+	) -> Option<Vec<f32>> {
+		let (drag, before) = self.drag.take()?;
+		ui.remove_class(host, held_class);
+		if let Some(&grip) = self.grips.get(drag.index()) {
+			ui.remove_class(grip, held_class);
+		}
+		(self.shown != before).then(|| self.shown.clone())
+	}
+
+	/// Restores the default; returns whether it changed and the default
+	/// fractions.
+	pub fn reset<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		tip: impl FnMut(&mut Ui<A>, usize, u32, u32),
+	) -> Option<(bool, Vec<f32>)> {
+		if self.drag.is_some() {
+			return None;
+		}
+		let prop = self.prop.clone()?;
+		let changed = self.shown != prop;
+		self.draw(ui, prop.clone(), tip);
+		Some((changed, prop))
+	}
+
+	fn draw<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		fractions: Vec<f32>,
+		mut tip: impl FnMut(&mut Ui<A>, usize, u32, u32),
+	) {
+		for (&pane, &f) in self.panes.iter().zip(&fractions) {
+			ui.style(pane).set(P::FlexGrow, f * 1000.0);
+		}
+		for (i, &grip) in self.grips.iter().enumerate() {
+			let a = percentage(fractions[i]);
+			let b = percentage(fractions[i + 1]);
+			ui.set_attr(grip, "aria-valuenow", a.to_string());
+			tip(ui, i, a, b);
+		}
+		self.shown = fractions;
+	}
+}
+
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=100")]
+fn percentage(f: f32) -> u32 {
+	(f.clamp(0.0, 1.0) * 100.0).round() as u32
+}
+
+/// A multi-pane boundary drag measured in window pixels at pointer press.
+pub struct PaneDrag {
+	at:     usize,
+	starts: Vec<f32>,
+	sizes:  Vec<f32>,
+	mins:   Vec<f32>,
+	offset: f32,
+}
+
+impl PaneDrag {
+	/// Captures pane positions, lengths and minimums at a separator press.
+	#[must_use]
+	pub fn new(at: usize, starts: Vec<f32>, sizes: Vec<f32>, mins: Vec<f32>, pos: f32) -> Self {
+		let offset = pos - (starts[at] + sizes[at]);
+		Self { at, starts, sizes, mins, offset }
+	}
+
+	/// The separator index.
+	#[must_use]
+	pub const fn index(&self) -> usize {
+		self.at
+	}
+
+	/// Fractions after moving the pointer, or `None` for a zero-sized split.
+	#[must_use]
+	pub fn fractions(&self, pos: f32) -> Option<Vec<f32>> {
+		let sizes =
+			resize_panes(&self.sizes, &self.mins, self.at, pos - self.offset - self.starts[self.at]);
+		let total: f32 = sizes.iter().sum();
+		(total > 0.0).then(|| sizes.into_iter().map(|size| size / total).collect())
+	}
+}
+
+/// Moves one boundary in pane lengths, preserving the other panes and the
+/// adjacent pair's total while respecting their minimum lengths.
+pub fn resize_panes(sizes: &[f32], mins: &[f32], at: usize, want: f32) -> Vec<f32> {
+	let mut out = sizes.to_vec();
+	let pair = sizes[at] + sizes[at + 1];
+	let (lo, hi) = (mins[at], pair - mins[at + 1]);
+	let first = if lo > hi {
+		let both = mins[at] + mins[at + 1];
+		if both > 0.0 {
+			pair * mins[at] / both
+		} else {
+			pair / 2.0
+		}
+	} else {
+		want.clamp(lo, hi)
+	};
+	out[at] = first;
+	out[at + 1] = pair - first;
+	out
+}
+
 /// The fraction the grip may take in a split `size` px long with pane
 /// minimums `min`: `f` clamped so both panes keep their minimum (the middle
 /// when they cannot).
@@ -185,17 +444,11 @@ impl<A: HasUi> Component<A> for Split<A> {
 		ui.add_class(root, "sv");
 		let col = self.axis == Axis::Column;
 		ui.toggle_class(root, "col", col);
-		let pane = |ui: &mut Ui<A>, class: &str| {
-			let n = ui.create(Tag::Div);
-			ui.add_class(n, "sv-pane");
-			ui.add_class(n, class);
-			n
-		};
-		let first = pane(ui, "a");
-		let second = pane(ui, "b");
-		let grip = ui.create(Tag::Div);
-		ui.add_class(grip, "sv-grip");
-		ui.set_attr(grip, "role", "separator");
+		let first = pane(ui, root);
+		let grip = separator(ui, root);
+		let second = pane(ui, root);
+		ui.add_class(first, "a");
+		ui.add_class(second, "b");
 		ui.set_attr(grip, "tabindex", "0");
 		ui.set_attr(grip, "aria-label", self.label.clone());
 		ui.set_attr(grip, "title", format!("{}  Double-click to reset", self.label));
@@ -205,9 +458,6 @@ impl<A: HasUi> Component<A> for Split<A> {
 		let dim = if col { P::MinHeight } else { P::MinWidth };
 		ui.style(first).set(dim, self.min[0]);
 		ui.style(second).set(dim, self.min[1]);
-		for n in [first, grip, second] {
-			ui.append(root, n);
-		}
 		ui.append(parent, root);
 		let handle = SplitHandle { root, first, second, grip };
 		handle.set_fraction(ui, self.fraction);

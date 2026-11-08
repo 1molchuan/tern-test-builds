@@ -27,7 +27,7 @@ use stencil_db::sqlite::{
 	ops::{Op, Reply},
 	schema::{Affinity, Relation},
 };
-use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem, Side, ToastLevel};
+use stencil_kit::{Dialog, DialogHandle, DialogSize, Empty, EmptySize, MenuItem, Side, ToastLevel};
 use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, NodeId, PointerButton, Ui, ui};
@@ -340,7 +340,14 @@ fn mount(
 		</div>
 	);
 	if columns.is_empty() {
-		ui!(ui, r.root => <div class="sq-lt-empty">"No columns: the record gets SQLite's defaults."</div>);
+		Component::mount(
+			Empty::<Tern>::default()
+				.size(EmptySize::Inline)
+				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
+				.body("No columns: the record gets SQLite's defaults."),
+			ui,
+			r.root,
+		);
 	}
 	let caps = keymap::label(&keymap::shown_caps(&keymap::Action::Sqlite(
 		keymap::SqliteChord::Dialogs(Chord::SetNull),

@@ -2,8 +2,6 @@
 
 use stencil_kit::prefs::{Steps, actions, row, section, segmented, stack, stepper, switch, text};
 use stencil_tern_icons::Icon;
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-use stencil_ui::Event;
 use stencil_ui::{Modifiers, NodeId, ui};
 
 use super::{At, Tern};
@@ -70,20 +68,21 @@ fn browser(app: &mut Tern) {
 	stack(app, ctl);
 	let profiles = app.session.settings.browser_profiles.clone();
 	let ui = &mut app.ui;
-	let list = ui!(ui, ctl => <div class="pf-list" aria-label="Profiles"/>).root;
-	if profiles.is_empty() {
-		ui!(ui, list => <div class="pf-empty">"No profiles yet."</div>);
-	}
+	let list = stencil_kit::prefs::EditableList::mount(ui, ctl, profiles.len(), "No profiles yet.");
+	ui.set_attr(list.root, "aria-label", "Profiles");
 	for name in profiles {
 		let (del, tip) = (name.clone(), name.clone());
-		let (title, label) = (format!("Delete “{name}”"), format!("Delete “{name}”"));
-		ui!(ui, list =>
-			<div class="pf-item pf-web-prof">
-				<i:user/>
-				<span class="pf-web-prof-t" title={tip}>{name}</span>
-				<button class="icon-btn" title={title} aria-label={label}
-					on:click={move |app: &mut Tern, _| crate::view::ask::delete_profile(app, &del)}><i:trash/></button>
-			</div>
+		let title = format!("Delete “{name}”");
+		let row = list.row(ui, "pf-web-prof");
+		ui!(ui, row => <i:user/>);
+		ui!(ui, row => <span class="pf-web-prof-t" title={tip}>{name}</span>);
+		stencil_kit::prefs::EditableList::action(
+			ui,
+			row,
+			Icon::Trash,
+			&title,
+			&title,
+			move |app: &mut Tern| crate::view::ask::delete_profile(app, &del),
 		);
 	}
 }
@@ -356,20 +355,20 @@ fn system_switch(
 	on: bool,
 	flip: fn(&mut Tern, bool) -> bool,
 ) -> NodeId {
-	let ui = &mut app.ui;
-	ui!(ui, ctl =>
-		<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()} aria-label={label.to_owned()}
-			on:click={move |app: &mut Tern, ev: &mut Event| {
-				let show = |app: &mut Tern, on: bool| {
-					app.ui.toggle_class(ev.current, "on", on);
-					app.ui.set_attr(ev.current, "aria-checked", on.to_string());
-				};
-				let on = !app.ui.has_class(ev.current, "on");
-				show(app, on);
-				if !flip(app, on) {
-					show(app, !on);
+	stencil_ui::Component::mount(
+		stencil_kit::Switch::default()
+			.checked(on)
+			.aria_label(label.to_owned())
+			.on_change(move |app: &mut Tern, on| {
+				if !flip(app, *on)
+					&& let Some(root) = app.ui.children(ctl).last().copied()
+				{
+					app.ui.toggle_class(root, "on", !*on);
+					app.ui.set_attr(root, "aria-checked", (!*on).to_string());
 				}
-			}}><i class="knob"/></button>
+			}),
+		&mut app.ui,
+		ctl,
 	)
 	.root
 }

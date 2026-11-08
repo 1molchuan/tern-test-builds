@@ -61,9 +61,13 @@
 		position: relative;
 		z-index: 2;
 		flex: none;
+		background: transparent;
 		cursor: col-resize;
 		user-select: none;
 		transition: background 0.15s var(--ease);
+		&:hover {
+			background: transparent;
+		}
 		&::before {
 			content: '';
 			position: absolute;
@@ -77,6 +81,7 @@
 		width: var(--sf-split-gap);
 	}
 	&[data-dir='col'] > .sf-split-box > .sf-split-handle {
+		width: auto;
 		height: var(--sf-split-gap);
 		cursor: row-resize;
 		&::before {

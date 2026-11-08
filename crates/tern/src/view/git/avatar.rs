@@ -14,8 +14,7 @@ use std::{cell::RefCell, rc::Rc};
 use rustc_hash::FxHashMap;
 use stencil_git::{avatars, repos::Repos};
 use stencil_ui::{
-	ImageKey, NodeId, PaintCx, Painted, Tag, Ui,
-	css::Property as P,
+	ImageKey, NodeId, PaintCx, Painted, Ui,
 	gfx::{self, ImageData, ImageFormat},
 };
 
@@ -76,22 +75,17 @@ pub fn mount(app: &mut Tern, parent: NodeId, name: &str, email: &str, class: &st
 		.repos
 		.avatar(avatars.host, email, avatars.github.clone());
 	let ui = &mut app.ui;
-	let root = ui.create(Tag::Span);
-	ui.add_class(root, "av-img");
-	for c in class.split_whitespace() {
-		ui.add_class(root, c);
-	}
-	ui.set_attr(root, "title", format!("{name} <{email}>"));
-	ui.style(root).text(
-		P::Background,
-		&stencil_kit::avatar_background(if key.is_empty() { name } else { &key }),
-	);
-	ui.append_text(root, &stencil_kit::initials(name));
-	ui.set_painted(root, Disc { images: Rc::clone(&avatars.images), email: key.clone() });
+	let root = stencil_kit::Avatar::new(stencil_kit::initials(name))
+		.kind(stencil_kit::AvatarKind::Disc)
+		.class(format!("av-img {class}"))
+		.title(format!("{name} <{email}>"))
+		.seed(if key.is_empty() { name } else { &key })
+		.mount_with_picture(ui, parent, |ui, root| {
+			ui.set_painted(root, Disc { images: Rc::clone(&avatars.images), email: key.clone() });
+		});
 	if avatars.images.borrow().contains_key(&key) {
 		ui.add_class(root, "has-img");
 	}
-	ui.append(parent, root);
 	let nodes = avatars.nodes.entry(key).or_default();
 	if nodes.len() >= PRUNE_AT {
 		// Virtualized rows remount discs as they scroll; drop the detached.

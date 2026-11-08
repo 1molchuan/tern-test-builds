@@ -126,7 +126,8 @@
 .tn-pl-item:hover .tn-pl-acts {
 	opacity: 1;
 }
-.tn-keys {
+.tn-keys,
+.tn-pl-item > .ck-hint {
 	flex: none;
 	display: inline-flex;
 	.kbd {
@@ -137,7 +138,8 @@
 		color: var(--t3);
 	}
 }
-.ck-item[aria-selected='true'] .tn-keys .kbd {
+.ck-item[aria-selected='true'] .tn-keys .kbd,
+.tn-pl-item[aria-selected='true'] > .ck-hint .kbd {
 	color: var(--t2);
 	background: light-dark(var(--card), var(--l2));
 }
@@ -238,91 +240,14 @@
 	}
 }
 
-/* ---------- find bar: follows the font size (view/zoom.rs; find.rs writes its nudge over the zoom) */
+/* ---------- find bar positioning within the focused pane */
 .tn-find {
 	position: absolute;
 	z-index: 40;
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	height: 38px;
-	padding: 0 4px 0 11px;
-	border-radius: 12px;
 	zoom: var(--tn-zoom, 1);
-	background: light-dark(rgb(from var(--pop-bg) r g b/64%), rgb(from var(--pop-bg) r g b/76%));
-	-webkit-backdrop-filter: analytic-lens(14px, -16px -18px -21px) blur(2px) saturate(180%);
-	backdrop-filter: analytic-lens(14px, -16px -18px -21px) blur(2px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 16px 40px -18px rgba(0, 0, 0, 0.35),
-		inset 0 1px 0 var(--glass-hi);
-	animation: tnFind 0.28s var(--out);
-	&[hidden] {
-		display: none;
-	}
-	&.below-head {
-		margin-top: 30px;
-	}
-}
-/* moving out of the current match's way: a small spring on transform */
-.tn-find {
 	transition: transform 0.5s cubic-bezier(0.34, 1.32, 0.64, 1);
-	&.dodged {
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 22px 44px -18px rgba(0, 0, 0, 0.42),
-			inset 0 1px 0 var(--glass-hi);
-	}
-}
-@keyframes tnFind {
-	from {
-		opacity: 0;
-		transform: translateY(-6px);
-	}
-}
-.tn-find > .ico {
-	width: 14px;
-	height: 14px;
-	color: var(--t3);
-	flex: none;
-}
-.tn-find-in {
-	all: unset;
-	width: 200px;
-	height: 100%;
-	padding: 0 4px;
-	font-size: 13px;
-	color: var(--t1);
-	cursor: text;
-	&::placeholder {
-		color: var(--t4);
-	}
-}
-.tn-find-n {
-	min-width: 72px;
-	padding-right: 4px;
-	text-align: right;
-	font: 11.5px var(--mono);
-	color: var(--t3);
-	white-space: nowrap;
-	font-variant-numeric: tabular-nums;
-	/* ↵ / ⇧↵ and the query roll the changed digits */
-	-stencil-text-effect: numeric;
-	-stencil-text-offset: 0 7px;
-	-stencil-text-blur: 2px;
-	-stencil-text-duration: 220ms;
-	.tn-find.none & {
-		color: var(--bad);
-	}
-}
-.tn-find .icon-btn {
-	width: 26px;
-	height: 26px;
-	border-radius: 7px;
-	.ico {
-		width: 13px;
-		height: 13px;
-	}
+	&[hidden] { display: none; }
+	&.below-head { margin-top: 30px; }
 }
 
 /* ---------- FPS meter (stencil_devtools::fps, palette: Debug: Show FPS): a
@@ -356,19 +281,15 @@
    (opacity, blur); no dimmed backdrop, so the change is seen across the
    whole window */
 #glass {
-	position: fixed;
-	inset: 0;
 	z-index: 93;
-	&[hidden] {
-		display: none;
-	}
+	background: transparent;
 }
 .tn-op {
-	position: absolute;
-	top: 64px;
-	left: 0;
-	right: 0;
-	margin: 0 auto;
+	position: fixed;
+	top: 64px !important;
+	left: 50% !important;
+	max-height: none !important;
+	transform: translateX(-50%);
 	width: min(380px, calc(100vw - 32px));
 	padding: 14px 18px 10px;
 	border-radius: 22px;
@@ -385,7 +306,7 @@
 @keyframes tnOpIn {
 	from {
 		opacity: 0;
-		transform: translateY(-8px) scale(0.98);
+		transform: translateX(-50%) translateY(-8px) scale(0.98);
 	}
 }
 .tn-op-head {
@@ -511,7 +432,7 @@
 	.tn-op-knob.on & {
 		background: var(--t1);
 	}
-	#glass.dragging & {
+	.tn-op.dragging & {
 		transition: none;
 	}
 }
@@ -575,6 +496,18 @@
    top, round side buttons for the images beside it; under menus (95) and toasts. The bar,
    the side buttons and the error follow the font size (view/zoom.rs); the frame the image
    fits in keeps its window px */
+.tn-lb-layer.modal {
+	z-index: 92;
+	background: transparent;
+}
+.tn-lb-host {
+	top: 0 !important;
+	left: 0 !important;
+	width: 100%;
+	height: 100%;
+	max-height: none !important;
+	overflow: hidden;
+}
 .tn-lb {
 	position: fixed;
 	inset: 0;

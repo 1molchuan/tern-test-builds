@@ -218,13 +218,19 @@ impl MarkdownEditor {
 		);
 		let mut kit = KitViews::new(waker);
 		let mut editor = Editor::mount(ui, r.col, "", &mut kit.views(&hooks::<A>(id)));
+		editor.set_triggers(vec![stencil_markdown::edit::Trigger {
+			id:    "slash".into(),
+			text:  "/".into(),
+			start: stencil_markdown::edit::TriggerStart::SpaceStart,
+		}]);
 		editor.set_editable(ui, false);
 		let over = ui!(ui, r.col => <div class="mde-over" aria-hidden="true"/>).root;
 		let overlay = Rc::new(RefCell::new(Overlay::default()));
 		ui.set_painted(over, overlay::OverlayPainted(Rc::clone(&overlay)));
 		input::wire(ui, r.root, editor.root(), id);
 		let find_host = ui!(ui, parent => <div class="ed-findhost"/>).root;
-		let find = FindBar::mount(ui, find_host, id, MarkdownFind);
+		let find =
+			FindBar::mount(ui, find_host, id, MarkdownFind, stencil_code::find::FindSkin::EDITOR);
 		ui.observe_size(r.root, move |app: &mut A, _, size| resized(app, id, size));
 		Self {
 			id,
@@ -430,8 +436,8 @@ impl MarkdownEditor {
 				// land, see `chrome`).
 				EditorEvent::ToggleTask(_)
 				| EditorEvent::LinkCard { .. }
-				| EditorEvent::Slash { .. }
-				| EditorEvent::SlashExit => {},
+				| EditorEvent::Trigger { .. }
+				| EditorEvent::TriggerExit { .. } => {},
 			}
 		}
 		self.dirty = true;

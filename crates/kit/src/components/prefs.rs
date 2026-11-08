@@ -82,7 +82,8 @@
 
 use stencil_icons::{Icon, IconSet};
 use stencil_ui::{
-	Event, EventKind, HasUi, Key, KeyPress, Modifiers, NodeId, ScrollBehavior, Shortcut, Tag, Ui, ui,
+	Component, Event, EventKind, HasUi, Key, KeyPress, Modifiers, NodeId, ScrollBehavior, Shortcut,
+	Tag, Ui, ui,
 };
 
 use super::Kbds;
@@ -240,81 +241,84 @@ struct Found {
 /// The mounted page and its state (a field of the app, [`PrefsApp::prefs`]).
 pub struct Prefs<A: PrefsApp> {
 	/// The open page.
-	page:      Option<A::Page>,
+	page:         Option<A::Page>,
 	/// Page or sheet.
-	form:      Form,
+	form:         Form,
 	/// Whether the sheet is stacked ([`set_stacked`]).
-	stacked:   bool,
+	stacked:      bool,
 	/// Whether a stacked sheet shows its page list rather than the page.
-	listing:   bool,
+	listing:      bool,
 	/// What the stacked sheet showed at the last [`sync`] (`None` unstacked).
-	face:      Option<Face>,
+	face:         Option<Face>,
 	/// [`Options::title`], what the header says outside a pushed page.
-	title:     &'static str,
+	title:        &'static str,
 	/// `.pf`, the page root.
-	root:      NodeId,
+	root:         NodeId,
 	/// The header's title.
-	name:      NodeId,
+	name:         NodeId,
 	/// The sheet's back button.
-	back:      Option<NodeId>,
+	back:         Option<NodeId>,
 	/// The nav's groups.
-	groups:    NodeId,
+	groups:       NodeId,
 	/// The search field, when the page has one.
-	search:    Option<NodeId>,
+	search:       Option<NodeId>,
+	/// The search field's wrapper and clear control.
+	search_field: Option<crate::FieldHandle>,
 	/// The document scroller.
-	scroll:    NodeId,
+	scroll:       NodeId,
 	/// The document.
-	doc:       NodeId,
+	doc:          NodeId,
 	/// Where [`section`] appends (the document, or a search result's page).
-	into:      NodeId,
+	into:         NodeId,
 	/// The search query.
-	query:     String,
+	query:        String,
 	/// What the document last showed.
-	shown:     Option<Shown<A>>,
+	shown:        Option<Shown<A>>,
 	/// The search results, while the document lists them.
-	found:     Option<Found>,
+	found:        Option<Found>,
 	/// Bumped to force a rebuild.
-	rev:       u64,
+	rev:          u64,
 	/// Debounced saves: the latest request.
-	save_seq:  u64,
+	save_seq:     u64,
 	/// Where settings changed but are not yet saved.
-	pending:   Option<A::Place>,
+	pending:      Option<A::Place>,
 	/// The chords a sequence recorder has so far.
-	chords:    Vec<KeyPress>,
+	chords:       Vec<KeyPress>,
 	/// The modifier key pressed alone on a recorder: a tap if it goes up
 	/// before anything else goes down.
-	tap:       Option<KeyPress>,
+	tap:          Option<KeyPress>,
 	/// Bumped by each recorded chord and each start or stop of a recorder:
 	/// a pending add whose count is stale is dropped.
-	chord_seq: u64,
+	chord_seq:    u64,
 }
 
 impl<A: PrefsApp> Default for Prefs<A> {
 	fn default() -> Self {
 		Self {
-			page:      None,
-			form:      Form::Page,
-			stacked:   false,
-			listing:   false,
-			face:      None,
-			title:     "",
-			root:      NodeId::default(),
-			name:      NodeId::default(),
-			back:      None,
-			groups:    NodeId::default(),
-			search:    None,
-			scroll:    NodeId::default(),
-			doc:       NodeId::default(),
-			into:      NodeId::default(),
-			query:     String::new(),
-			shown:     None,
-			found:     None,
-			rev:       0,
-			save_seq:  0,
-			pending:   None,
-			chords:    Vec::new(),
-			tap:       None,
-			chord_seq: 0,
+			page:         None,
+			form:         Form::Page,
+			stacked:      false,
+			listing:      false,
+			face:         None,
+			title:        "",
+			root:         NodeId::default(),
+			name:         NodeId::default(),
+			back:         None,
+			groups:       NodeId::default(),
+			search:       None,
+			search_field: None,
+			scroll:       NodeId::default(),
+			doc:          NodeId::default(),
+			into:         NodeId::default(),
+			query:        String::new(),
+			shown:        None,
+			found:        None,
+			rev:          0,
+			save_seq:     0,
+			pending:      None,
+			chords:       Vec::new(),
+			tap:          None,
+			chord_seq:    0,
 		}
 	}
 }
@@ -377,6 +381,44 @@ fn within<A: 'static>(ui: &stencil_ui::Ui<A>, node: NodeId, root: NodeId) -> boo
 	ui.contains(node) && (node == root || ui.ancestors(node).any(|a| a == root))
 }
 
+/// Structural slots of a preferences page.
+pub struct PageFrame {
+	/// Page root.
+	pub root:   NodeId,
+	/// Navigation container.
+	pub nav:    NodeId,
+	/// Branding and navigation actions.
+	pub brand:  NodeId,
+	/// Navigation groups.
+	pub groups: NodeId,
+	/// Document scroller.
+	pub scroll: NodeId,
+	/// Document content.
+	pub doc:    NodeId,
+}
+
+/// Mounts the shared page structure, leaving branding and contents to the
+/// caller.
+pub fn page_frame<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> PageFrame {
+	let r = ui!(ui, parent =>
+		<div class="pf">
+			<nav ref=nav class="pf-nav">
+				<div ref=brand class="pf-brand"/>
+				<div ref=groups class="pf-groups"/>
+			</nav>
+			<div ref=scroll class="pf-scroll"><div ref=doc class="pf-doc"/></div>
+		</div>
+	);
+	PageFrame {
+		root:   r.root,
+		nav:    r.nav,
+		brand:  r.brand,
+		groups: r.groups,
+		scroll: r.scroll,
+		doc:    r.doc,
+	}
+}
+
 /// Mounts the page, closed, into `parent`.
 pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 	let Options { title, search, form } = options;
@@ -430,20 +472,17 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 		},
 	};
 	let search = search.then(|| {
-		let s = ui!(ui, r.nav =>
-			<label class="pf-search">
-				<i:search/>
-				<input ref=input autocomplete="off" spellcheck="false" placeholder="Search settings"
-					aria-label="Search settings" title="Search settings  ⌘F"
-					on:input={|app: &mut A, ev: &mut Event| {
-						let query = app.ui().input_value(ev.current).to_owned();
-						set_query(app, &query);
-					}}
-					on:keydown={search_key::<A>}/>
-			</label>
-		);
+		let s = crate::SearchField::default()
+			.placeholder("Search settings")
+			.label("Search settings")
+			.on_input(|app: &mut A, query| set_query(app, query))
+			.on_escape(back::<A>)
+			.mount(ui, r.nav);
+		ui.add_class(s.root, "pf-search");
+		ui.set_attr(s.input, "title", "Search settings  ⌘F");
+		ui.on(s.input, EventKind::KeyDown, search_key::<A>);
 		ui.insert_before(r.nav, s.root, Some(r.groups));
-		s.input
+		s
 	});
 	let p = app.prefs();
 	p.form = form;
@@ -452,7 +491,8 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 	p.name = r.name;
 	p.back = back_button;
 	p.groups = r.groups;
-	p.search = search;
+	p.search = search.map(|s| s.input);
+	p.search_field = search;
 	p.scroll = r.scroll;
 	p.doc = r.doc;
 	p.into = r.doc;
@@ -469,16 +509,6 @@ fn search_key<A: PrefsApp>(app: &mut A, ev: &mut Event) {
 			ev.prevent();
 			ev.stop();
 			land_at(app, 0);
-		},
-		Some(Key::Escape) if !app.prefs().query.is_empty() => {
-			ev.prevent();
-			ev.stop();
-			set_query(app, "");
-		},
-		Some(Key::Escape) => {
-			ev.prevent();
-			ev.stop();
-			back(app);
 		},
 		Some(Key::Enter) => {
 			ev.prevent();
@@ -521,8 +551,8 @@ pub fn show<A: PrefsApp>(app: &mut A, page: A::Page) {
 	p.page = Some(page);
 	p.listing = false;
 	p.query.clear();
-	if let Some(input) = p.search {
-		app.ui().set_input_value(input, "");
+	if let Some(field) = p.search_field {
+		field.set_value(app.ui(), "");
 	}
 	app.render();
 }
@@ -582,8 +612,8 @@ pub fn list<A: PrefsApp>(app: &mut A) {
 	let p = app.prefs();
 	p.listing = true;
 	p.query.clear();
-	if let Some(input) = p.search {
-		app.ui().set_input_value(input, "");
+	if let Some(field) = p.search_field {
+		field.set_value(app.ui(), "");
 	}
 	app.render();
 }
@@ -630,10 +660,10 @@ pub fn focus_search<A: PrefsApp>(app: &mut A) -> bool {
 pub fn set_query<A: PrefsApp>(app: &mut A, query: &str) {
 	let p = app.prefs();
 	query.trim().clone_into(&mut p.query);
-	if let Some(input) = p.search
-		&& app.ui().input_value(input) != query
+	if let Some(field) = p.search_field
+		&& app.ui().input_value(field.input) != query
 	{
-		app.ui().set_input_value(input, query);
+		field.set_value(app.ui(), query);
 	}
 	app.render();
 }
@@ -1357,6 +1387,49 @@ pub type Get<A, T> = fn(&<A as PrefsApp>::Settings) -> T;
 /// Writes a setting.
 pub type Set<A, T> = fn(&mut <A as PrefsApp>::Settings, T);
 
+/// Mounts a titled section, leaving its contents to the caller.
+pub fn section_frame<A: 'static>(ui: &mut Ui<A>, parent: NodeId, title: &str) -> NodeId {
+	let section = ui.create(Tag::Section);
+	ui.add_class(section, "pf-sec");
+	ui.append(parent, section);
+	let heading = ui.create(Tag::H2);
+	ui.add_class(heading, "pf-sec-t");
+	ui.append_text(heading, title);
+	ui.append(section, heading);
+	section
+}
+
+/// Appends a section's row container.
+pub fn section_rows<A: 'static>(ui: &mut Ui<A>, section: NodeId) -> NodeId {
+	let rows = ui.create(Tag::Div);
+	ui.add_class(rows, "pf-rows");
+	ui.append(section, rows);
+	rows
+}
+
+/// Appends an empty row, whose contents can be built with [`row_slots`].
+pub fn row_frame<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> NodeId {
+	let row = ui.create(Tag::Div);
+	ui.add_class(row, "pf-row");
+	ui.append(parent, row);
+	row
+}
+
+/// Appends a row's label, title and control slots, returning them in that
+/// order.
+pub fn row_slots<A: 'static>(ui: &mut Ui<A>, row: NodeId) -> (NodeId, NodeId, NodeId) {
+	let label = ui.create(Tag::Div);
+	ui.add_class(label, "pf-lbl");
+	ui.append(row, label);
+	let title = ui.create(Tag::Div);
+	ui.add_class(title, "t");
+	ui.append(label, title);
+	let control = ui.create(Tag::Div);
+	ui.add_class(control, "pf-ctl");
+	ui.append(row, control);
+	(label, title, control)
+}
+
 /// A titled group of rows; returns the rows' container (rows and other
 /// content go in it).
 pub fn section<A: PrefsApp>(app: &mut A, title: &str) -> NodeId {
@@ -1388,6 +1461,643 @@ pub fn row<A: PrefsApp>(app: &mut A, sec: NodeId, label: &str, hint: &str) -> No
 	.ctl
 }
 
+/// Slots for a preferences page's brand, search, close actions and overlay.
+pub struct PageChrome {
+	/// Branding icon slot.
+	pub mark:   NodeId,
+	/// Branding title slot.
+	pub title:  NodeId,
+	/// Compact close action.
+	pub close:  NodeId,
+	/// Search icon and query container.
+	pub search: NodeId,
+	/// Search query slot.
+	pub query:  NodeId,
+	/// Full-page close action.
+	pub done:   NodeId,
+	/// Overlay content slot.
+	pub editor: NodeId,
+}
+
+/// Mounts optional page chrome around an existing page frame.
+pub fn page_chrome<A: 'static>(ui: &mut Ui<A>, frame: &PageFrame) -> PageChrome {
+	let mark = ui.create(Tag::Span);
+	ui.add_class(mark, "pf-mark");
+	ui.append(frame.brand, mark);
+	let title = ui.create(Tag::Span);
+	ui.add_class(title, "pf-brand-t");
+	ui.append(frame.brand, title);
+	let close = ui.create(Tag::Button);
+	ui.add_class(close, "icon-btn");
+	ui.add_class(close, "pf-close");
+	ui.append(frame.brand, close);
+	let search = ui.create(Tag::Div);
+	ui.add_class(search, "pf-search");
+	ui.insert_before(frame.nav, search, Some(frame.groups));
+	let query = ui.create(Tag::Span);
+	ui.add_class(query, "q");
+	let top = ui.create(Tag::Div);
+	ui.add_class(top, "pf-top");
+	ui.append(frame.root, top);
+	let done = ui.create(Tag::Button);
+	for class in ["btn", "sm", "quiet"] {
+		ui.add_class(done, class);
+	}
+	ui.append(top, done);
+	let editor = ui.create(Tag::Div);
+	ui.add_class(editor, "pf-editor");
+	ui.append(frame.root, editor);
+	PageChrome { mark, title, close, search, query, done, editor }
+}
+
+/// Mounts a document heading with optional lead text.
+pub fn page_heading<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	eyebrow: &str,
+	title: &str,
+	lead: Option<&str>,
+	found: bool,
+) -> NodeId {
+	let head = ui.create(Tag::Header);
+	ui.add_class(head, "pf-head");
+	ui.toggle_class(head, "pf-found", found);
+	ui.append(parent, head);
+	let overline = ui.create(Tag::Div);
+	ui.add_class(overline, "pf-eyebrow");
+	ui.add_class(overline, "mono");
+	ui.append_text(overline, eyebrow);
+	ui.append(head, overline);
+	let heading = ui.create(Tag::H1);
+	ui.add_class(heading, "pf-title");
+	ui.append_text(heading, title);
+	ui.append(head, heading);
+	if let Some(lead) = lead {
+		let paragraph = ui.create(Tag::P);
+		ui.add_class(paragraph, "pf-lead");
+		ui.append_text(paragraph, lead);
+		ui.append(head, paragraph);
+	}
+	head
+}
+
+/// Mounts a result page heading and returns its button and content slot.
+pub fn result_part<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	label: &str,
+	icon: impl FnOnce(&mut Ui<A>, NodeId),
+	trailing: impl FnOnce(&mut Ui<A>, NodeId),
+) -> (NodeId, NodeId) {
+	let section = ui.create(Tag::Section);
+	ui.add_class(section, "pf-part");
+	ui.append(parent, section);
+	let heading = ui.create(Tag::Button);
+	ui.add_class(heading, "pf-part-h");
+	icon(ui, heading);
+	let title = ui.create(Tag::Span);
+	ui.add_class(title, "t");
+	ui.append_text(title, label);
+	ui.append(heading, title);
+	trailing(ui, heading);
+	ui.append(section, heading);
+	let body = ui.create(Tag::Div);
+	ui.add_class(body, "pf-part-b");
+	ui.append(section, body);
+	(heading, body)
+}
+
+/// Mounts a preferences empty state with a host-supplied icon.
+pub fn empty_frame<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	title: &str,
+	hint: &str,
+	icon: impl FnOnce(&mut Ui<A>, NodeId),
+) {
+	let root = ui.create(Tag::Div);
+	ui.add_class(root, "pf-none");
+	ui.append(parent, root);
+	let icon_slot = ui.create(Tag::Span);
+	ui.add_class(icon_slot, "pf-none-ic");
+	ui.append(root, icon_slot);
+	icon(ui, icon_slot);
+	for (class, text) in [("t", title), ("s", hint)] {
+		let node = ui.create(Tag::Div);
+		ui.add_class(node, class);
+		ui.append_text(node, text);
+		ui.append(root, node);
+	}
+}
+
+/// Mounts a navigation group and returns its item slot.
+pub fn nav_group<A: 'static>(ui: &mut Ui<A>, parent: NodeId, title: Option<&str>) -> NodeId {
+	let group = ui.create(Tag::Div);
+	ui.add_class(group, "nav-group");
+	ui.add_class(group, "pf-group");
+	ui.append(parent, group);
+	if let Some(title) = title {
+		let head = ui.create(Tag::Div);
+		ui.add_class(head, "nav-head");
+		ui.append_text(head, title);
+		ui.append(group, head);
+	}
+	let items = ui.create(Tag::Div);
+	ui.add_class(items, "pf-items");
+	ui.append(group, items);
+	items
+}
+
+/// Mounts a navigation item with a host-provided leading icon.
+pub fn nav_item<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	label: &str,
+	icon: impl FnOnce(&mut Ui<A>, NodeId),
+) -> NodeId {
+	let row = ui.create(Tag::Button);
+	ui.add_class(row, "nav-row");
+	icon(ui, row);
+	let text = ui.create(Tag::Span);
+	ui.add_class(text, "lbl");
+	ui.append_text(text, label);
+	ui.append(row, text);
+	ui.append(parent, row);
+	row
+}
+
+/// Appends the changed-count indicator to a navigation item.
+pub fn nav_changed<A: 'static>(ui: &mut Ui<A>, row: NodeId, count: usize) {
+	let meta = ui.create(Tag::Span);
+	ui.add_class(meta, "meta");
+	ui.add_class(meta, "pf-changed");
+	ui.set_attr(meta, "title", format!("{count} changed from default"));
+	ui.append_text(meta, count.format_into(&mut std::fmt::NumBuffer::new()));
+	ui.append(row, meta);
+}
+
+/// Auxiliary preferences content slot.
+pub enum ContentSlot {
+	/// A section preview.
+	Preview,
+	/// Content following the document.
+	Extra,
+}
+
+/// Appends an auxiliary content slot.
+pub fn content_slot<A: 'static>(ui: &mut Ui<A>, parent: NodeId, kind: ContentSlot) -> NodeId {
+	let node = ui.create(Tag::Div);
+	ui.add_class(node, match kind {
+		ContentSlot::Preview => "pf-preview",
+		ContentSlot::Extra => "pf-extra",
+	});
+	ui.append(parent, node);
+	node
+}
+
+/// Kind of additional text beneath a setting label.
+pub enum RowHint {
+	/// Ordinary descriptive text.
+	Description,
+	/// Warning text.
+	Warning,
+	/// Reason the setting is disabled.
+	Disabled,
+}
+
+/// Appends a setting label's hint slot.
+pub fn row_hint<A: 'static>(ui: &mut Ui<A>, label: NodeId, kind: RowHint) -> NodeId {
+	let node = ui.create(Tag::Div);
+	ui.add_class(node, "h");
+	match kind {
+		RowHint::Description => {},
+		RowHint::Warning => ui.add_class(node, "pf-warn"),
+		RowHint::Disabled => ui.add_class(node, "pf-why"),
+	}
+	ui.append(label, node);
+	node
+}
+
+/// Adds a warning icon to a preference label.
+pub fn row_warning<A: 'static>(
+	ui: &mut Ui<A>,
+	title: NodeId,
+	icon: impl FnOnce(&mut Ui<A>, NodeId) -> NodeId,
+) {
+	let node = icon(ui, title);
+	ui.add_class(node, "pf-warn-ic");
+}
+
+/// Mounts a setting action button for host wiring.
+pub fn action_frame<A: 'static>(ui: &mut Ui<A>, parent: NodeId, label: &str) -> NodeId {
+	let button = ui.create(Tag::Button);
+	ui.add_class(button, "btn");
+	ui.add_class(button, "sm");
+	ui.append_text(button, label);
+	ui.append(parent, button);
+	button
+}
+
+/// Sets the display of a controlled text field outside editing mode.
+pub fn text_value<A: 'static>(
+	ui: &mut Ui<A>,
+	field: NodeId,
+	value: &str,
+	placeholder: &str,
+	secret: bool,
+) {
+	let text = ui.create(Tag::Span);
+	if value.is_empty() {
+		ui.add_class(text, "ph");
+		ui.append_text(text, placeholder);
+	} else if secret {
+		ui.add_class(text, "v");
+		ui.add_class(text, "secret");
+		ui.append_text(text, "••••••••");
+		ui.set_attr(field, "title", "Hidden");
+	} else {
+		ui.add_class(text, "v");
+		ui.append_text(text, value);
+		ui.set_attr(field, "title", value.to_owned());
+	}
+	ui.append(field, text);
+}
+
+/// Marks a row as a shortcut preference.
+pub fn key_row<A: 'static>(ui: &mut Ui<A>, row: NodeId) {
+	ui.add_class(row, "pf-key");
+}
+
+/// Renders a controlled field's text around its caret.
+pub fn caret_frame<A: 'static>(ui: &mut Ui<A>, parent: NodeId, before: &str, after: &str) {
+	for (class, text) in [("pre", before), ("pf-caret", ""), ("post", after)] {
+		let node = ui.create(Tag::Span);
+		ui.add_class(node, class);
+		if !text.is_empty() {
+			ui.append_text(node, text);
+		}
+		ui.append(parent, node);
+	}
+}
+
+/// Appends a search match to a label.
+pub fn match_frame<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str) {
+	let mark = ui.create(Tag::Mark);
+	ui.add_class(mark, "pf-hit");
+	ui.append_text(mark, text);
+	ui.append(parent, mark);
+}
+
+/// An option in a controlled preferences choice.
+pub struct ChoiceOption<'a> {
+	/// The option's value.
+	pub value:  &'a str,
+	/// Visible label.
+	pub label:  &'a str,
+	/// Optional explanatory text.
+	pub detail: Option<&'a str>,
+}
+
+/// A node in a controlled preferences choice that the host can wire.
+pub enum ChoiceTarget<'a> {
+	/// A segmented option.
+	Segment(&'a str),
+	/// The menu-opening button.
+	Picker,
+	/// An option in the open menu.
+	Option(&'a str),
+}
+
+/// Icons used by a controlled preferences choice.
+pub enum ChoiceIcon {
+	/// Opens the options menu.
+	Chevron,
+	/// Indicates the selected option.
+	Check,
+}
+
+/// Data for a segmented or menu preferences choice.
+pub struct ChoiceData<'a> {
+	/// Accessible label.
+	pub label:     &'a str,
+	/// Currently selected value.
+	pub value:     &'a str,
+	/// Available options.
+	pub options:   &'a [ChoiceOption<'a>],
+	/// Use segments instead of a menu.
+	pub segmented: bool,
+	/// The highlighted option while the menu is open.
+	pub highlight: Option<&'a str>,
+	/// Render values in monospace.
+	pub mono:      bool,
+}
+
+/// Mounts a controlled choice with host-provided icon and action hooks.
+pub fn choice_frame<'a, A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	data: ChoiceData<'a>,
+	mut icon: impl FnMut(&mut Ui<A>, NodeId, ChoiceIcon),
+	mut target: impl FnMut(&mut Ui<A>, NodeId, ChoiceTarget<'a>),
+) {
+	fn part<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, classes: &str) -> NodeId {
+		let n = ui.create(tag);
+		for class in classes.split_whitespace() {
+			ui.add_class(n, class);
+		}
+		ui.append(parent, n);
+		n
+	}
+	if data.segmented {
+		let group = part(ui, parent, Tag::Div, "pf-seg");
+		ui.set_attr(group, "role", "radiogroup");
+		ui.set_attr(group, "aria-label", data.label.to_owned());
+		for option in data.options {
+			let button = part(ui, group, Tag::Button, "");
+			let on = option.value == data.value;
+			ui.toggle_class(button, "on", on);
+			ui.set_attr(button, "role", "radio");
+			ui.set_attr(button, "aria-checked", on.to_string());
+			if let Some(detail) = option.detail {
+				ui.set_attr(button, "title", detail.to_owned());
+			}
+			ui.append_text(button, option.label);
+			target(ui, button, ChoiceTarget::Segment(option.value));
+		}
+		return;
+	}
+	let wrap = part(ui, parent, Tag::Div, "pf-pop");
+	let button = part(ui, wrap, Tag::Button, "btn sm pf-pick");
+	ui.toggle_class(button, "on", data.highlight.is_some());
+	ui.set_attr(button, "aria-haspopup", "menu");
+	ui.set_attr(button, "aria-expanded", data.highlight.is_some().to_string());
+	let value = part(ui, button, Tag::Span, if data.mono { "v mono" } else { "v" });
+	ui.append_text(
+		value,
+		data
+			.options
+			.iter()
+			.find(|o| o.value == data.value)
+			.map_or(data.value, |o| o.label),
+	);
+	icon(ui, button, ChoiceIcon::Chevron);
+	target(ui, button, ChoiceTarget::Picker);
+	let Some(highlight) = data.highlight else {
+		return;
+	};
+	let menu = part(ui, wrap, Tag::Div, "pop pf-menu");
+	ui.set_attr(menu, "role", "menu");
+	for option in data.options {
+		let item = part(ui, menu, Tag::Button, "mi");
+		ui.toggle_class(item, "cur", option.value == data.value);
+		ui.toggle_class(item, "sel", option.value == highlight);
+		ui.toggle_class(item, "two", option.detail.is_some());
+		ui.set_attr(item, "role", "menuitemradio");
+		ui.set_attr(item, "aria-checked", (option.value == data.value).to_string());
+		target(ui, item, ChoiceTarget::Option(option.value));
+		let check = part(ui, item, Tag::Span, "pf-check");
+		if option.value == data.value {
+			icon(ui, check, ChoiceIcon::Check);
+		}
+		let label = part(ui, item, Tag::Span, "pf-ml");
+		let title = part(ui, label, Tag::Span, if data.mono { "t mono" } else { "t" });
+		ui.append_text(title, option.label);
+		if let Some(detail) = option.detail {
+			let description = part(ui, label, Tag::Span, "d");
+			ui.append_text(description, detail);
+		}
+	}
+}
+
+/// Icons in a multi-choice preference.
+pub enum MultiIcon {
+	/// Selected option.
+	Check,
+	/// Reordering grip.
+	Grip,
+}
+
+/// Mounts a controlled multi-choice list with icon and action hooks.
+pub fn multi_frame<'a, A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	options: &[ChoiceOption<'a>],
+	values: &[&str],
+	highlight: Option<&str>,
+	ordered: bool,
+	mut icon: impl FnMut(&mut Ui<A>, NodeId, MultiIcon),
+	mut target: impl FnMut(&mut Ui<A>, NodeId, &'a str),
+) {
+	fn part<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, classes: &str) -> NodeId {
+		let node = ui.create(tag);
+		for class in classes.split_whitespace() {
+			ui.add_class(node, class);
+		}
+		ui.append(parent, node);
+		node
+	}
+	if !ordered {
+		let group = part(ui, parent, Tag::Div, "pf-chips");
+		for option in options {
+			let on = values.contains(&option.value);
+			let button = part(ui, group, Tag::Button, "kit-chip pf-chip");
+			ui.toggle_class(button, "on", on);
+			ui.toggle_class(button, "sel", highlight == Some(option.value));
+			ui.set_attr(button, "role", "checkbox");
+			ui.set_attr(button, "aria-checked", on.to_string());
+			target(ui, button, option.value);
+			if let Some(detail) = option.detail {
+				ui.set_attr(button, "title", detail.to_owned());
+			}
+			if on {
+				icon(ui, button, MultiIcon::Check);
+			}
+			ui.append_text(button, option.label);
+		}
+		return;
+	}
+	let mut sorted: Vec<_> = values
+		.iter()
+		.filter_map(|value| options.iter().find(|option| option.value == *value))
+		.collect();
+	sorted.extend(
+		options
+			.iter()
+			.filter(|option| !values.contains(&option.value)),
+	);
+	let list = part(ui, parent, Tag::Div, "pf-order");
+	for (i, option) in sorted.iter().enumerate() {
+		let on = values.contains(&option.value);
+		let item = part(ui, list, Tag::Div, "pf-oi");
+		ui.toggle_class(item, "on", on);
+		ui.toggle_class(item, "sel", highlight == Some(option.value));
+		ui.set_attr(item, "data-v", option.value.to_owned());
+		let grip = part(ui, item, Tag::Span, "pf-grip");
+		ui.set_attr(grip, "title", "Drag to reorder");
+		icon(ui, grip, MultiIcon::Grip);
+		let number = part(ui, item, Tag::Span, "n mono");
+		ui.append_text(
+			number,
+			&if on {
+				(i + 1).to_string()
+			} else {
+				"–".to_owned()
+			},
+		);
+		let label = part(ui, item, Tag::Span, "pf-ml");
+		let title = part(ui, label, Tag::Span, "t");
+		ui.append_text(title, option.label);
+		if let Some(detail) = option.detail {
+			let description = part(ui, label, Tag::Span, "d");
+			ui.append_text(description, detail);
+		}
+		let switch = switch_frame(ui, item, on, option.label);
+		ui.add_class(switch, "sm");
+		target(ui, switch, option.value);
+	}
+}
+
+/// A stepper direction.
+#[derive(Clone, Copy)]
+pub enum StepDirection {
+	/// Decrease the value.
+	Decrease,
+	/// Increase the value.
+	Increase,
+}
+
+/// Mounts a stepper, delegating each button's icon and behavior to the host.
+pub fn stepper_frame<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	label: &str,
+	value: &str,
+	mut button: impl FnMut(&mut Ui<A>, NodeId, StepDirection),
+) {
+	let stepper = ui.create(Tag::Div);
+	ui.add_class(stepper, "pf-step");
+	ui.append(parent, stepper);
+	for (direction, verb) in
+		[(StepDirection::Decrease, "Decrease"), (StepDirection::Increase, "Increase")]
+	{
+		let node = ui.create(Tag::Button);
+		let name = format!("{verb} {label}");
+		ui.set_attr(node, "aria-label", name.clone());
+		ui.set_attr(node, "title", name);
+		let first = matches!(direction, StepDirection::Decrease);
+		button(ui, node, direction);
+		ui.append(stepper, node);
+		if first {
+			let text = ui.create(Tag::Span);
+			ui.add_class(text, "v");
+			ui.add_class(text, "mono");
+			ui.append_text(text, value);
+			ui.append(stepper, text);
+		}
+	}
+}
+
+/// Mounts a controlled text display; its children are a host-owned value slot.
+pub fn text_frame<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	label: &str,
+	mono: bool,
+	editing: bool,
+) -> NodeId {
+	let field = ui.create(Tag::Div);
+	ui.add_class(field, "pf-in");
+	ui.toggle_class(field, "mono", mono);
+	ui.toggle_class(field, "editing", editing);
+	ui.set_attr(field, "role", "textbox");
+	ui.set_attr(field, "aria-label", label.to_owned());
+	ui.append(parent, field);
+	field
+}
+
+/// Appends a shortcut chord slot to a preference row.
+pub fn chord_frame<A: 'static>(ui: &mut Ui<A>, row: NodeId, parent: NodeId) -> NodeId {
+	ui.add_class(row, "pf-key");
+	let chord = ui.create(Tag::Span);
+	ui.add_class(chord, "pf-chord");
+	ui.append(parent, chord);
+	chord
+}
+
+/// Updates a preference row's changed marker and optional reset action.
+pub fn changed_frame<A: 'static>(
+	ui: &mut Ui<A>,
+	row: NodeId,
+	changed: bool,
+	resettable: bool,
+	default: &str,
+	wire_reset: impl FnOnce(&mut Ui<A>, NodeId),
+) {
+	ui.toggle_class(row, "changed", changed);
+	let dot = ui
+		.children(row)
+		.iter()
+		.copied()
+		.find(|&n| !ui.node(n).is_text() && ui.has_class(n, "pf-dot"));
+	let slot = ui
+		.children(row)
+		.iter()
+		.copied()
+		.find(|&n| !ui.node(n).is_text() && ui.has_class(n, "pf-ctl"));
+	let reset = slot
+		.and_then(|s| ui.children(s).first().copied())
+		.filter(|&n| ui.has_class(n, "pf-reset"));
+	match (changed, dot) {
+		(true, None) => {
+			let dot = ui.create(Tag::Span);
+			ui.add_class(dot, "pf-dot");
+			let first = ui.children(row).first().copied();
+			ui.insert_before(row, dot, first);
+			let title = if default.is_empty() {
+				"Changed from default".to_owned()
+			} else {
+				format!("Changed from default: {default}")
+			};
+			ui.set_attr(dot, "title", title);
+		},
+		(false, Some(dot)) => ui.remove(dot),
+		_ => {},
+	}
+	match (changed && resettable, reset, slot) {
+		(true, None, Some(slot)) => {
+			let reset = ui.create(Tag::Button);
+			ui.add_class(reset, "pf-reset");
+			ui.set_attr(reset, "title", "Reset to default");
+			ui.append_text(reset, "Reset");
+			wire_reset(ui, reset);
+			let first = ui.children(slot).first().copied();
+			ui.insert_before(slot, reset, first);
+		},
+		(false, Some(reset), _) => ui.remove(reset),
+		_ => {},
+	}
+}
+
+/// Mounts a controlled switch; the host owns interaction and state updates.
+pub fn switch_frame<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	checked: bool,
+	label: &str,
+) -> NodeId {
+	let button = ui.create(Tag::Button);
+	ui.add_class(button, "pf-sw");
+	ui.toggle_class(button, "on", checked);
+	ui.set_attr(button, "role", "switch");
+	ui.set_attr(button, "aria-checked", checked.to_string());
+	ui.set_attr(button, "aria-label", label.to_owned());
+	let knob = ui.create(Tag::I);
+	ui.add_class(knob, "knob");
+	ui.append(button, knob);
+	ui.append(parent, button);
+	button
+}
+
 /// Puts a row's control under its label, full width (wide segmented
 /// choices, galleries); `ctl` is the slot [`row`] returned.
 pub fn stack<A: PrefsApp>(app: &mut A, ctl: NodeId) {
@@ -1395,6 +2105,92 @@ pub fn stack<A: PrefsApp>(app: &mut A, ctl: NodeId) {
 	if let Some(row) = ui.parent(ctl) {
 		ui.add_class(row, "stack");
 	}
+}
+
+/// An editable preferences list. Row contents are supplied by the caller.
+#[derive(Clone, Copy)]
+pub struct EditableList {
+	/// The list container.
+	pub root: NodeId,
+}
+
+impl EditableList {
+	/// Uses an existing container when its host owns the list semantics and
+	/// rows.
+	pub const fn in_slot(root: NodeId) -> Self {
+		Self { root }
+	}
+
+	/// Mounts a list, showing `empty_text` when it has no rows.
+	pub fn mount<A: 'static>(ui: &mut Ui<A>, parent: NodeId, len: usize, empty_text: &str) -> Self {
+		let root = ui.create(Tag::Div);
+		ui.add_class(root, "pf-list");
+		ui.append(parent, root);
+		if len == 0 {
+			empty(ui, root, empty_text);
+		}
+		Self { root }
+	}
+
+	/// Appends a row slot for arbitrary fields and actions.
+	pub fn row<A: 'static>(self, ui: &mut Ui<A>, classes: &str) -> NodeId {
+		let row = ui.create(Tag::Div);
+		ui.add_class(row, "pf-item");
+		for class in classes.split_whitespace() {
+			ui.add_class(row, class);
+		}
+		ui.append(self.root, row);
+		row
+	}
+
+	/// Appends an icon action, including remove or reorder, with a host
+	/// callback.
+	pub fn action<A: 'static>(
+		ui: &mut Ui<A>,
+		row: NodeId,
+		icon: impl IconSet,
+		title: &str,
+		label: &str,
+		callback: impl Fn(&mut A) + 'static,
+	) -> NodeId {
+		let button = crate::IconButton::default()
+			.icon(icon)
+			.title(title)
+			.label(label)
+			.mount(ui, row);
+		ui.on(button, EventKind::Click, move |app: &mut A, _| callback(app));
+		button
+	}
+
+	/// Appends an add button to a caller-supplied slot.
+	pub fn add<A: 'static>(
+		ui: &mut Ui<A>,
+		slot: NodeId,
+		icon: impl IconSet,
+		label: &str,
+		callback: impl Fn(&mut A) + 'static,
+	) -> NodeId {
+		let button = crate::Button::default()
+			.icon(Some(icon))
+			.label(label)
+			.sm(true)
+			.mount(ui, slot);
+		ui.on(button.root, EventKind::Click, move |app: &mut A, _| callback(app));
+		button.root
+	}
+}
+
+/// Mounts the compact empty message used in preferences lists.
+pub fn empty<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str) -> NodeId {
+	stencil_ui::Component::mount(
+		crate::Empty::default()
+			.size(crate::EmptySize::Inline)
+			.body(text)
+			.skin(super::EmptySkin { root: "pf-empty", ..Default::default() }),
+		ui,
+		parent,
+	)
+	.root
 }
 
 /// A switch row; returns its control slot.
@@ -1409,18 +2205,14 @@ pub fn switch<A: PrefsApp>(
 	let ctl = row(app, sec, label, hint);
 	let place = app.place(ctl, &|s| set(s, !get(s)));
 	let on = get(app.settings(place));
-	let ui = app.ui();
-	ui!(ui, ctl =>
-		<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()} aria-label={label.to_owned()}
-			on:click={move |app: &mut A, ev: &mut Event| {
-				let on = !get(app.settings(place));
-				set(app.settings(place), on);
-				let ui = app.ui();
-				ui.toggle_class(ev.current, "on", on);
-				ui.set_attr(ev.current, "aria-checked", on.to_string());
-				save(app, place);
-			}}><i class="knob"/></button>
-	);
+	let switch = crate::Switch::default()
+		.checked(on)
+		.aria_label(label.to_owned())
+		.on_change(move |app: &mut A, on| {
+			set(app.settings(place), *on);
+			save(app, place);
+		});
+	stencil_ui::Component::mount(switch, app.ui(), ctl);
 	ctl
 }
 

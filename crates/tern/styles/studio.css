@@ -536,16 +536,14 @@ html.lay-studio {
 			0 10px 26px -14px rgba(0, 0, 0, 0.4);
 	}
 	/* inputs: soft pills */
-	.tn-rename-in,
-	.tn-hd-in {
+	.tn-rename-in {
 		height: 32px;
 		padding: 0 14px;
 		border-radius: 999px;
 		background: var(--l1);
 		box-shadow: none;
 	}
-	.tn-rename-in:focus,
-	.tn-hd-in:focus {
+	.tn-rename-in:focus {
 		box-shadow:
 			0 0 0 1px var(--accent),
 			0 0 0 3px rgb(from var(--accent) r g b/16%);

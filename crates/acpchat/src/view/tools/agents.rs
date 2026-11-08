@@ -130,7 +130,7 @@ fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 	if tool.status.settled() {
 		stats.took = took.or(tool.took);
 	} else {
-		stats.age = Some(age(cx.now, tool.started));
+		stats.age = Some(stencil_time::elapsed_millis(cx.now, tool.started));
 	}
 	agent = agent.stats(stats);
 	if !badges.is_empty() {
@@ -213,7 +213,7 @@ fn collab<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 			if tool.status.settled() {
 				stats.took = tool.took;
 			} else {
-				stats.age = Some(age(cx.now, tool.started));
+				stats.age = Some(stencil_time::elapsed_millis(cx.now, tool.started));
 			}
 			agent = agent.stats(stats);
 			body.append(&mut nested);
@@ -367,7 +367,7 @@ fn current_tool(tool: &Tool, cx: &Cx<'_>) -> Option<AgentTool> {
 	Some(AgentTool {
 		name:   child.name.clone(),
 		intent: plain_title(child),
-		age:    Some(age(cx.now, child.started)),
+		age:    Some(stencil_time::elapsed_millis(cx.now, child.started)),
 	})
 }
 
@@ -413,11 +413,6 @@ fn short_id(id: &str) -> String {
 	} else {
 		id.chars().take(8).collect()
 	}
-}
-
-/// Milliseconds from `started` to `now`.
-fn age(now: u64, started: u64) -> i64 {
-	i64::try_from(now.saturating_sub(started)).unwrap_or(i64::MAX)
 }
 
 // ---------------------------------------------------------------------------

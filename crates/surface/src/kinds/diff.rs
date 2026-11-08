@@ -119,102 +119,56 @@ fn marked(line: &str) -> (Op, String) {
 	classify(line).map_or_else(|| (Op::Ctx, line.to_owned()), |(op, t)| (op, t.to_owned()))
 }
 
-/// `@@ -a[,b] +c[,d] @@ head` → `(a, b, c, d, head)`.
-fn hunk_header(line: &str) -> Option<(usize, usize, usize, usize, &str)> {
-	let rest = line.strip_prefix("@@ -")?;
-	let (ranges, head) = rest.split_once(" @@")?;
-	let (old, new) = ranges.split_once(" +")?;
-	let range = |r: &str| -> Option<(usize, usize)> {
-		match r.split_once(',') {
-			Some((a, b)) => Some((a.trim().parse().ok()?, b.trim().parse().ok()?)),
-			None => Some((r.trim().parse().ok()?, 1)),
-		}
-	};
-	let ((a, b), (c, d)) = (range(old)?, range(new)?);
-	Some((a, b, c, d, head.trim()))
-}
-
-/// The path of a `---`/`+++` header value (`a/x\t…` → `x`), `None` for
-/// `/dev/null`.
-fn header_path(value: &str, prefix: &str) -> Option<String> {
-	let value = value.split('\t').next().unwrap_or(value).trim();
-	if value.is_empty() || value == "/dev/null" {
-		return None;
-	}
-	Some(value.strip_prefix(prefix).unwrap_or(value).to_owned())
-}
-
-/// Parses a unified diff (see the module docs).
+/// Adapts shared parsed hunks to the surface's rendering model.
 pub fn parse(text: &str) -> Patch {
-	let mut hunks = Vec::new();
-	let (mut new_path, mut old_path, mut git_path) = (None, None, None);
-	let mut cur: Option<Hunk> = None;
-	let (mut old_left, mut new_left) = (0_usize, 0_usize);
-	let mut headed = false;
-	for raw in text.split('\n') {
-		let line = raw.strip_suffix('\r').unwrap_or(raw);
-		if let Some(hunk) = cur.as_mut()
-			&& (old_left > 0 || new_left > 0)
-		{
-			if line.starts_with('\\') {
-				continue;
+	use stencil_diff::patch::{LineKind, parse_patch};
+	let files = parse_patch(text);
+	let path = files
+		.iter()
+		.find_map(|file| file.path.as_deref())
+		.map(|path| String::from_utf8_lossy(path).into_owned());
+	let mut hunks: Vec<Hunk> = files
+		.iter()
+		.flat_map(|file| &file.hunks)
+		.map(|hunk| {
+			let head = std::str::from_utf8(hunk.context())
+				.unwrap_or_default()
+				.trim()
+				.to_owned();
+			Hunk {
+				old_start: usize::try_from(hunk.old_start).unwrap_or(usize::MAX),
+				new_start: usize::try_from(hunk.new_start).unwrap_or(usize::MAX),
+				head,
+				lines: hunk
+					.lines
+					.iter()
+					.map(|line| {
+						let op = match line.kind {
+							LineKind::Context => Op::Ctx,
+							LineKind::Added => Op::Add,
+							LineKind::Removed => Op::Del,
+						};
+						(op, String::from_utf8_lossy(line.text).into_owned())
+					})
+					.collect(),
 			}
-			if let Some((op, body)) = classify(line) {
-				if op != Op::Add {
-					old_left = old_left.saturating_sub(1);
-				}
-				if op != Op::Del {
-					new_left = new_left.saturating_sub(1);
-				}
-				hunk.lines.push((op, body.to_owned()));
-				continue;
-			}
-			// A miscounted hunk: the line is a header.
-			(old_left, new_left) = (0, 0);
-		}
-		if line.starts_with('\\') {
-			continue;
-		}
-		if let Some((a, b, c, d, head)) = hunk_header(line) {
-			headed = true;
-			hunks.extend(cur.take());
-			cur = Some(Hunk {
-				old_start: a,
-				new_start: c,
-				head:      head.to_owned(),
-				lines:     Vec::new(),
-			});
-			(old_left, new_left) = (b, d);
-		} else if let Some(rest) = line.strip_prefix("+++ ") {
-			new_path = header_path(rest, "b/").or(new_path);
-		} else if let Some(rest) = line.strip_prefix("--- ") {
-			old_path = header_path(rest, "a/").or(old_path);
-		} else if let Some(rest) = line.strip_prefix("diff --git ") {
-			git_path = rest
-				.rsplit_once(" b/")
-				.map(|(_, p)| p.to_owned())
-				.or(git_path);
-		}
-	}
-	hunks.extend(cur);
-	if !headed {
-		let lines: Vec<(Op, String)> = text
+		})
+		.collect();
+	if hunks.is_empty() {
+		let lines: Vec<_> = text
 			.lines()
-			.filter(|l| !is_file_header(l))
+			.filter(|line| {
+				!["diff --git ", "index ", "--- a/", "+++ b/", "--- /dev/null", "+++ /dev/null"]
+					.iter()
+					.any(|prefix| line.starts_with(prefix))
+			})
 			.map(marked)
 			.collect();
 		if !lines.is_empty() {
 			hunks.push(Hunk { old_start: 1, new_start: 1, head: String::new(), lines });
 		}
 	}
-	Patch { path: new_path.or(old_path).or(git_path), hunks }
-}
-
-/// Whether `line` is a file header of a hunkless diff.
-fn is_file_header(line: &str) -> bool {
-	["diff --git ", "index ", "--- a/", "+++ b/", "--- /dev/null", "+++ /dev/null"]
-		.iter()
-		.any(|p| line.starts_with(p))
+	Patch { path, hunks }
 }
 
 /// The `hunks` prop: `[{oldStart, newStart, lines}]`, each line with its
@@ -354,10 +308,8 @@ enum Row {
 	Sep(usize),
 	/// Context: old and new line.
 	Ctx(usize, usize),
-	/// Removed: old line.
-	Del(usize),
-	/// Added: new line.
-	Add(usize),
+	/// Aligned removed and added lines of a change block.
+	Change(Option<usize>, Option<usize>),
 }
 
 /// The render-ready diff.
@@ -365,7 +317,7 @@ enum Row {
 struct Model {
 	/// Old (0) and new (1) side lines.
 	sides: [Vec<SideLine>; 2],
-	/// Rows in unified order.
+	/// Aligned rows, including fold markers between hunks.
 	rows:  Vec<Row>,
 	/// Per hunk, the unchanged lines hidden before it (the gap from the
 	/// previous hunk; the first hunk's is never shown).
@@ -425,14 +377,12 @@ impl Model {
 				for (_, text) in block.iter().filter(|(op, _)| *op == Op::Del) {
 					let o = m.push(0, text, num[0]);
 					num[0] += 1;
-					m.rows.push(Row::Del(o));
 					dels.push(o);
 				}
 				let mut adds = Vec::new();
 				for (_, text) in block.iter().filter(|(op, _)| *op == Op::Add) {
 					let n = m.push(1, text, num[1]);
 					num[1] += 1;
-					m.rows.push(Row::Add(n));
 					adds.push(n);
 				}
 				for (&o, &n) in dels.iter().zip(&adds) {
@@ -440,6 +390,10 @@ impl Model {
 						m.sides[0][o].emph = eo;
 						m.sides[1][n].emph = en;
 					}
+				}
+				for j in 0..dels.len().max(adds.len()) {
+					m.rows
+						.push(Row::Change(dels.get(j).copied(), adds.get(j).copied()));
 				}
 				i = end;
 			}
@@ -761,44 +715,47 @@ impl Line {
 	}
 }
 
-/// The DOM rows of `rows` in the unified or split layout, in order: split
-/// pairs the i-th removed and i-th added line of a change block.
+/// Maps the shared visual layout to the surface's retained DOM row keys.
 fn lines(rows: &[Row], split: bool) -> Vec<Line> {
-	let mut out = Vec::with_capacity(rows.len());
-	let mut i = 0;
-	while i < rows.len() {
-		match rows[i] {
-			Row::Sep(k) => out.push(Line::Sep(k)),
-			Row::Ctx(o, n) if split => out.push(Line::Pair(false, Some(o), Some(n))),
-			Row::Del(_) | Row::Add(_) if split => {
-				let end = rows[i..]
-					.iter()
-					.position(|r| !matches!(r, Row::Del(_) | Row::Add(_)))
-					.map_or(rows.len(), |p| i + p);
-				let run = &rows[i..end];
-				let mut dels = run
-					.iter()
-					.filter_map(|r| if let Row::Del(o) = r { Some(*o) } else { None });
-				let mut adds = run
-					.iter()
-					.filter_map(|r| if let Row::Add(n) = r { Some(*n) } else { None });
-				loop {
-					let (o, n) = (dels.next(), adds.next());
-					if o.is_none() && n.is_none() {
-						break;
-					}
-					out.push(Line::Pair(true, o, n));
-				}
-				i = end;
-				continue;
+	use stencil_diff::layout::{self, Kind, Side, Vis};
+
+	let input: Vec<_> = rows
+		.iter()
+		.map(|row| match row {
+			Row::Sep(_) => layout::Row { kind: Kind::Hunk, old: false, new: false },
+			Row::Ctx(..) => layout::Row { kind: Kind::Context, old: true, new: true },
+			Row::Change(old, new) => {
+				layout::Row { kind: Kind::Change, old: old.is_some(), new: new.is_some() }
 			},
-			Row::Ctx(_, n) => out.push(Line::One("ctx", 1, n)),
-			Row::Del(o) => out.push(Line::One("del", 0, o)),
-			Row::Add(n) => out.push(Line::One("add", 1, n)),
-		}
-		i += 1;
-	}
-	out
+		})
+		.collect();
+	let layout = if split {
+		layout::split(&input)
+	} else {
+		layout::unified(&input)
+	};
+	layout
+		.vis
+		.into_iter()
+		.map(|vis| match vis {
+			Vis::Hunk { row, .. } => match rows[row] {
+				Row::Sep(k) => Line::Sep(k),
+				_ => unreachable!("hunk visual row must reference a separator"),
+			},
+			Vis::Line { row, side } => match (rows[row], side) {
+				(Row::Ctx(_, n), _) => Line::One("ctx", 1, n),
+				(Row::Change(Some(o), _), Side::Old) => Line::One("del", 0, o),
+				(Row::Change(_, Some(n)), Side::New) => Line::One("add", 1, n),
+				_ => unreachable!("line visual row must reference a present side"),
+			},
+			Vis::Pair { row } => match rows[row] {
+				Row::Ctx(o, n) => Line::Pair(false, Some(o), Some(n)),
+				Row::Change(o, n) => Line::Pair(true, o, n),
+				Row::Sep(_) => unreachable!("pair visual row must reference lines"),
+			},
+			_ => unreachable!("surface input has no file, gap, or expandable context rows"),
+		})
+		.collect()
 }
 
 /// Builds the row drawing `line` (detached: [`draw`] places it), recording
@@ -1154,10 +1111,38 @@ mod tests {
 	fn model_numbers_lines_and_pairs_emphasis_in_change_blocks() {
 		let patch = parse("@@ -3,3 +3,3 @@\n keep\n-let a = 1;\n+let b = 1;\n tail\n");
 		let m = Model::of(&patch.hunks);
-		assert_eq!(m.rows, [Row::Ctx(0, 0), Row::Del(1), Row::Add(1), Row::Ctx(2, 2)]);
+		assert_eq!(m.rows, [Row::Ctx(0, 0), Row::Change(Some(1), Some(1)), Row::Ctx(2, 2)]);
 		assert_eq!(m.sides[0].iter().map(|l| l.num).collect::<Vec<_>>(), [3, 4, 5]);
 		assert_eq!(m.sides[0][1].emph, vec![4..5]);
 		assert_eq!(m.sides[1][1].emph, vec![4..5]);
+	}
+
+	#[test]
+	fn visual_layout_preserves_change_order_and_pairs_unequal_sides() {
+		let patch =
+			parse("@@ -1,4 +1,3 @@\n a\n-old 1\n-old 2\n+new 1\n z\n@@ -10 +9,2 @@\n x\n+y\n");
+		let m = Model::of(&patch.hunks);
+		let unified = super::lines(&m.rows, false);
+		assert!(matches!(unified.as_slice(), [
+			Line::One("ctx", 1, 0),
+			Line::One("del", 0, 1),
+			Line::One("del", 0, 2),
+			Line::One("add", 1, 1),
+			Line::One("ctx", 1, 2),
+			Line::Sep(1),
+			Line::One("ctx", 1, 3),
+			Line::One("add", 1, 4),
+		]));
+		let split = super::lines(&m.rows, true);
+		assert!(matches!(split.as_slice(), [
+			Line::Pair(false, Some(0), Some(0)),
+			Line::Pair(true, Some(1), Some(1)),
+			Line::Pair(true, Some(2), None),
+			Line::Pair(false, Some(3), Some(2)),
+			Line::Sep(1),
+			Line::Pair(false, Some(4), Some(3)),
+			Line::Pair(true, None, Some(4)),
+		]));
 	}
 
 	#[test]
@@ -1165,7 +1150,7 @@ mod tests {
 		let patch = parse("@@ -3,2 +3,2 @@\n a\n-b\n+B\n@@ -10,1 +10,2 @@\n x\n+y\n");
 		let m = Model::of(&patch.hunks);
 		assert_eq!(m.rows.iter().filter(|r| matches!(r, Row::Sep(_))).count(), 1);
-		assert!(matches!(m.rows[3], Row::Sep(1)));
+		assert!(matches!(m.rows[2], Row::Sep(1)));
 		assert_eq!(m.gaps[1], 5);
 	}
 

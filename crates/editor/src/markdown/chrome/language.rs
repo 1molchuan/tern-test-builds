@@ -10,13 +10,13 @@
 
 use std::sync::Arc;
 
-use stencil_markdown::edit::{Attrs, Cx, Fence, NodeType};
-use stencil_ui::{Event, EventKind, Key, NodeId, ScrollBlock, Ui, ui};
-
-use super::{
-	place::Side,
-	source::{inside, put, run},
+use stencil_kit::{
+	AttachedPopover, Listbox, ListboxHandle, ListboxReveal, ListboxRow, Popover, PopoverDismiss,
 };
+use stencil_markdown::edit::{Attrs, Cx, Fence, NodeType};
+use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, placement::Side, ui};
+
+use super::source::{inside, put, run};
 use crate::{
 	EditorHost,
 	markdown::{
@@ -61,8 +61,8 @@ pub(in crate::markdown) const LANGS: &[&str] = &[
 pub(in crate::markdown) struct Menu {
 	/// `div.mde-langs`.
 	pop:   NodeId,
-	/// Its rows, in [`Self::langs`] order.
-	rows:  Vec<NodeId>,
+	/// Registered overlay.
+	layer: AttachedPopover,
 	/// The languages listed.
 	langs: Vec<String>,
 	/// The highlighted row.
@@ -155,66 +155,59 @@ pub(in crate::markdown) fn open<A: EditorHost>(
 			<div ref=list class="mde-langs-list" role="listbox" aria-label="Language" tabindex="-1"/>
 		</div>
 	);
-	let mut rows = Vec::with_capacity(langs.len());
-	let mut index = 0;
-	for (k, lang) in langs.iter().enumerate() {
-		let on = lang.eq_ignore_ascii_case(&current);
-		if on {
-			index = k;
-		}
-		let row = ui!(ui, r.list =>
-			<div class="mi" role="option" aria-selected={if on { "true" } else { "false" }}>{label(lang).to_owned()}</div>
-		)
-		.root;
-		ui.toggle_class(row, "on", on);
-		ui.on(row, EventKind::Click, move |app: &mut A, ev| {
-			ev.prevent();
-			choose(app, id, k);
-		});
-		ui.on(row, EventKind::PointerMove, move |app: &mut A, _| {
-			let _ = with(app, id, |ed, ui, _| highlight(ed, ui, k));
-		});
-		rows.push(row);
-	}
-	ui.on(r.root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, ev));
+	ui.remove(r.list);
+	let index = langs
+		.iter()
+		.position(|lang| lang.eq_ignore_ascii_case(&current))
+		.unwrap_or(0);
+	let rows = langs
+		.iter()
+		.map(|lang| ListboxRow {
+			label: label(lang).to_owned(),
+			selected: lang.eq_ignore_ascii_case(&current),
+			..ListboxRow::default()
+		})
+		.collect();
+	let list = Listbox::new(rows)
+		.class("mde-langs-list")
+		.row_class("mi")
+		.row_slot(move |ui, row, k| ui.toggle_class(row, "on", k == index))
+		.on_activate(move |app: &mut A, k, _activation| choose(app, id, *k))
+		.on_select(move |app: &mut A, k| {
+			let _ = with(app, id, |ed, _, _| {
+				if let Some(menu) = &mut ed.chrome.language {
+					menu.index = *k;
+				}
+			});
+		})
+		.mount(ui, r.root);
+	ui.set_attr(list.root, "aria-label", "Language");
+	ui.set_attr(list.root, "tabindex", "-1");
+	ui.on(r.root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, list, ev));
 	let head = ui.closest(chip, ".code-head").unwrap_or(chip);
-	ui.light_dismiss(r.root, Some(head), move |app: &mut A| {
-		let _ = with(app, id, |ed, ui, _| close(ed, ui));
-	});
-	ed.chrome.language = Some(Menu { pop: r.root, rows, langs, index, pos });
+	let layer = Popover::new()
+		.dismiss(PopoverDismiss::Light { invoker: Some(head) })
+		.on_close(move |app: &mut A| {
+			let _ = with(app, id, |ed, ui, _| close(ed, ui));
+		})
+		.attach(ui, r.root);
+	ed.chrome.language = Some(Menu { pop: r.root, layer, langs, index, pos });
 	ui.flush();
 	let under = ui.rect_now(chip);
 	put(ed, ui, r.root, under, Side::Below);
-	highlight(ed, ui, index);
 	// After the press that opened it, which focuses the document.
-	let list = r.list;
 	ui.after(0.0, move |app: &mut A| {
-		if app.ui().contains(list) {
-			app.ui().focus(list);
+		if app.ui().contains(list.root) {
+			list.select(app, Some(index), ListboxReveal::Nearest);
+			app.ui().focus(list.root);
 		}
 	});
 	tracing::debug!(pos, "md_language_menu");
 }
 
-/// Highlights row `index`, scrolled into view as little as needed.
-fn highlight<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, index: usize) {
-	let Some(m) = &mut ed.chrome.language else {
-		return;
-	};
-	let Some(&row) = m.rows.get(index) else {
-		return;
-	};
-	if let Some(&old) = m.rows.get(m.index) {
-		ui.remove_class(old, "sel");
-	}
-	m.index = index;
-	ui.add_class(row, "sel");
-	ui.scroll_into_view(row, ScrollBlock::Nearest);
-}
-
 /// Keys in the menu: ↑↓ (no wrap), Home/End, PageUp/PageDown, ⏎, Esc;
 /// none reaches the document.
-fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+fn keydown<A: EditorHost>(app: &mut A, id: u64, list: ListboxHandle<A>, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
@@ -227,27 +220,28 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		}
 		return;
 	}
-	let _ = with(app, id, |ed, ui, _| {
-		let Some(m) = &ed.chrome.language else {
-			return;
-		};
-		let (i, last) = (m.index, m.rows.len().saturating_sub(1));
-		let to = match press.key {
-			Key::Up => i.saturating_sub(1),
-			Key::Down => (i + 1).min(last),
-			Key::Home => 0,
-			Key::End => last,
-			Key::PageUp => i.saturating_sub(8),
-			Key::PageDown => (i + 8).min(last),
+	let to = with(app, id, |ed, ui, _| {
+		let m = ed.chrome.language.as_ref()?;
+		let (i, last) = (m.index, m.langs.len().saturating_sub(1));
+		match press.key {
+			Key::Up => Some(i.saturating_sub(1)),
+			Key::Down => Some((i + 1).min(last)),
+			Key::Home => Some(0),
+			Key::End => Some(last),
+			Key::PageUp => Some(i.saturating_sub(8)),
+			Key::PageDown => Some((i + 8).min(last)),
 			Key::Escape => {
 				close(ed, ui);
 				ed.focus(ui);
-				return;
+				None
 			},
-			_ => return,
-		};
-		highlight(ed, ui, to);
-	});
+			_ => None,
+		}
+	})
+	.flatten();
+	if let Some(to) = to {
+		list.select(app, Some(to), ListboxReveal::Nearest);
+	}
 }
 
 /// Sets the language of row `k` and closes the menu.
@@ -293,6 +287,7 @@ fn set_language(cx: &mut Cx<'_>, pos: usize, lang: &str) -> bool {
 /// Closes the menu.
 pub(in crate::markdown) fn close<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 	if let Some(m) = ed.chrome.language.take() {
+		m.layer.close(ui);
 		ui.remove(m.pop);
 	}
 }

@@ -677,8 +677,8 @@ fn resolve_intrinsic_track_sizes<T: LayoutTree>(
 					MinTrack::MaxContent => track
 						.base_size
 						.max(item_sizer.max_content_contribution(item, axis_tracks)),
-					// If the container size is indefinite and has not yet been resolved then
-					// percentage sized tracks are treated as auto
+					// If the container size is indefinite and has not yet been
+					// resolved then percentage sized tracks are treated as auto
 					min if min.behaves_as_auto(axis_inner_node_size) => {
 						let space = match axis_available_grid_space {
 							// QUIRK: The spec says that:
@@ -688,10 +688,11 @@ fn resolve_intrinsic_track_sizes<T: LayoutTree>(
 							// > min-content contributions in place of their minimum
 							// > contributions here.
 							//
-							// However, in practice browsers only seem to apply this rule if the
-							// item is not a scroll container (note that overflow:hidden counts as
-							// a scroll container), giving the automatic minimum size of scroll
-							// containers (zero) precedence over the min-content contributions.
+							// However, in practice browsers only seem to apply this
+							// rule if the item is not a scroll container (note that
+							// overflow:hidden counts as a scroll container), giving
+							// the automatic minimum size of scroll containers (zero)
+							// precedence over the min-content contributions.
 							AvailableSpace::MinContent | AvailableSpace::MaxContent
 								if !item.overflow.get(axis).is_scroll_container() =>
 							{
@@ -1368,16 +1369,16 @@ fn expand_flexible_tracks<T: LayoutTree>(
 				find_size_of_fr(axis_tracks, available_space)
 			}
 		},
-		// If ... sizing the grid container under a min-content constraint the used flex
-		// fraction is zero.
+		// If ... sizing the grid container under a min-content constraint the
+		// used flex fraction is zero.
 		AvailableSpace::MinContent => 0.0,
 		// Otherwise, if the free space is an indefinite length:
 		AvailableSpace::MaxContent => {
 			// The used flex fraction is the maximum of:
 			let flex_fraction = f32::max(
-				// For each flexible track, if the flexible track’s flex factor is greater than
-				// one, the result of dividing the track’s base size by its flex factor;
-				// otherwise, the track’s base size.
+				// For each flexible track, if the flexible track’s flex factor is
+				// greater than one, the result of dividing the track’s base size by
+				// its flex factor; otherwise, the track’s base size.
 				axis_tracks
 					.iter()
 					.filter(|track| track.max_track_sizing_function.is_fr())
@@ -1391,9 +1392,10 @@ fn expand_flexible_tracks<T: LayoutTree>(
 					})
 					.max_by(f32::total_cmp)
 					.unwrap_or(0.0),
-				// For each grid item that crosses a flexible track, the result of finding the
-				// size of an fr using all the grid tracks that the item crosses and a space to
-				// fill of the item’s max-content contribution.
+				// For each grid item that crosses a flexible track, the result of
+				// finding the size of an fr using all the grid tracks that the item
+				// crosses and a space to fill of the item’s max-content
+				// contribution.
 				items
 					.iter_mut()
 					.filter(|item| item.crosses_flexible_track(axis))

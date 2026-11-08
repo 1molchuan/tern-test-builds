@@ -22,9 +22,14 @@ use stencil_markdown::edit::{
 	Attrs, Cx, Fragment, MarkSet, Node, NodeType, Selection, commands::core::set_node_selection,
 	source,
 };
-use stencil_ui::{Event, EventKind, Key, KeyPress, NodeId, Ui, css::Property as P, gfx::Rect, ui};
+use stencil_ui::{
+	Event, EventKind, Key, KeyPress, NodeId, Ui,
+	css::Property as P,
+	gfx::Rect,
+	placement::{Placement, Side, place},
+	ui,
+};
 
-use super::place::{Placement, Side, place};
 use crate::{
 	EditorHost,
 	markdown::{

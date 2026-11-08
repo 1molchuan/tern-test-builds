@@ -160,23 +160,12 @@
 		&[hidden] {
 			display: none;
 		}
-		input {
+		.fld {
 			flex: 1 1 0;
 			min-width: 0;
-			height: 20px;
-			padding: 0 6px;
-			border: 0;
-			border-radius: 4px;
-			outline: none;
-			background: var(--well);
-			color: var(--t1);
-			font: 400 11.5px/20px var(--sans);
-			&:focus {
-				box-shadow: 0 0 0 1px var(--accent);
-			}
 		}
 	}
-	.dt-el-count {
+	.dt-el-find .fld-status {
 		flex: none;
 		min-width: 64px;
 		color: var(--t3);

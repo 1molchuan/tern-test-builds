@@ -48,6 +48,366 @@ use rustc_hash::FxHasher;
 use stencil_icons::{AnyIcon, IconSet};
 use stencil_ui::{Component, EventKind, Handle, HasUi, Key, NodeId, ScrollBlock, Tag, Ui};
 
+use super::{Selection, TypeAhead};
+
+/// How a flat tree exposes its visible rows to assistive technology.
+#[derive(Clone, Copy)]
+pub enum TreeNodes<'a> {
+	/// Mounted rows with a roving tab stop.
+	Roving(&'a [NodeId]),
+	/// Mounted rows with focus on the root.
+	Active(&'a [NodeId]),
+	/// An engine virtual container with focus on the root.
+	Virtual(NodeId),
+}
+
+/// How movement affects the selected keys.
+#[derive(Clone, Copy)]
+pub enum TreeSelectMode {
+	/// Select only the destination.
+	Replace,
+	/// Extend the range to the destination.
+	Extend,
+	/// Move the cursor without changing selection.
+	Cursor,
+}
+
+/// Applies tree navigation to a mounted or virtual flat list.
+///
+/// Fold actions update the mounted disclosure state and are returned to the
+/// caller, which owns and updates the underlying model before rebuilding rows.
+pub struct TreeDriver<'a, K> {
+	/// Focusable tree root.
+	pub root:     NodeId,
+	/// Actual scrolling viewport.
+	pub scroller: NodeId,
+	/// Row height in window pixels.
+	pub stride:   f32,
+	/// Mounted or virtual row access and focus scheme.
+	pub nodes:    TreeNodes<'a>,
+	/// Stable keys in visible row order.
+	pub keys:     &'a [K],
+	/// Visible row metadata in the same order.
+	pub rows:     &'a [TreeNavRow<'a>],
+	/// Selection behavior for movement.
+	pub mode:     TreeSelectMode,
+}
+
+impl<K: Eq + Hash + Clone> TreeDriver<'_, K> {
+	/// Returns the number of rows in the scroller's viewport.
+	pub fn page<A>(&self, ui: &Ui<A>) -> usize {
+		((ui.client_size(self.scroller).h / self.stride).floor() as usize).max(1)
+	}
+
+	/// Applies an action to selection, focus, disclosure ARIA and reveal.
+	pub fn apply<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		selection: &mut Selection<K>,
+		action: TreeNavAction,
+	) -> TreeNavAction {
+		let at = match action {
+			TreeNavAction::Move(at) => {
+				let Some(key) = self.keys.get(at).cloned() else {
+					return TreeNavAction::Handled;
+				};
+				match self.mode {
+					TreeSelectMode::Replace => selection.select_only(key),
+					TreeSelectMode::Extend => selection.extend_to(key, self.keys),
+					TreeSelectMode::Cursor => selection.set_cursor(key),
+				}
+				at
+			},
+			TreeNavAction::Fold(open) => {
+				if let Some(at) = selection
+					.cursor()
+					.and_then(|key| self.keys.iter().position(|k| k == key))
+					&& let Some(node) = self.node(ui, at)
+				{
+					ui.set_attr(node, "aria-expanded", if open { "true" } else { "false" });
+				}
+				return action;
+			},
+			_ => return action,
+		};
+		if let TreeNodes::Virtual(container) = self.nodes {
+			ui.pin_item(container, Some(at));
+			ui.reveal_item(container, at, ScrollBlock::Nearest);
+		}
+		match self.nodes {
+			TreeNodes::Roving(nodes) | TreeNodes::Active(nodes) => {
+				for (i, &node) in nodes.iter().enumerate() {
+					self.sync_row(ui, selection, i, node, at);
+				}
+			},
+			TreeNodes::Virtual(container) => {
+				for i in ui.mounted_items(container) {
+					if let Some(node) = ui.item_element(container, i) {
+						self.sync_row(ui, selection, i, node, at);
+					}
+				}
+			},
+		}
+		match self.nodes {
+			TreeNodes::Roving(nodes) => {
+				if let Some(&node) = nodes.get(at) {
+					ui.focus(node);
+					ui.scroll_into_view(node, ScrollBlock::Nearest);
+				}
+			},
+			TreeNodes::Active(nodes) => {
+				if let Some(&node) = nodes.get(at) {
+					ui.set_attr(
+						self.root,
+						"aria-activedescendant",
+						format!("tree-{:?}-{at}", self.root),
+					);
+					ui.scroll_into_view(node, ScrollBlock::Nearest);
+				}
+			},
+			TreeNodes::Virtual(_) => {
+				ui.set_attr(self.root, "aria-activedescendant", format!("tree-{:?}-{at}", self.root));
+			},
+		}
+		action
+	}
+
+	/// Updates one mounted row's selection, disclosure and focus attributes.
+	fn sync_row<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		selection: &Selection<K>,
+		i: usize,
+		node: NodeId,
+		at: usize,
+	) {
+		if !matches!(self.mode, TreeSelectMode::Cursor)
+			&& let Some(key) = self.keys.get(i)
+		{
+			ui.set_attr(
+				node,
+				"aria-selected",
+				if selection.contains(key) {
+					"true"
+				} else {
+					"false"
+				},
+			);
+		}
+		if let Some(row) = self.rows.get(i) {
+			if row.has_children {
+				ui.set_attr(node, "aria-expanded", if row.open { "true" } else { "false" });
+			} else if matches!(self.nodes, TreeNodes::Virtual(_)) {
+				ui.remove_attr(node, "aria-expanded");
+			}
+		}
+		if matches!(self.nodes, TreeNodes::Roving(_)) {
+			ui.set_attr(node, "tabindex", if i == at { "0" } else { "-1" });
+		} else {
+			ui.set_attr(node, "id", format!("tree-{:?}-{i}", self.root));
+		}
+	}
+
+	/// Finds the mounted node for a visible row.
+	fn node<A>(&self, ui: &Ui<A>, at: usize) -> Option<NodeId> {
+		match self.nodes {
+			TreeNodes::Roving(nodes) | TreeNodes::Active(nodes) => nodes.get(at).copied(),
+			TreeNodes::Virtual(container) => ui.item_element(container, at),
+		}
+	}
+}
+
+/// Styling classes for a flat disclosure row and its content slots.
+pub struct DisclosureClasses<'a> {
+	/// Treeitem element.
+	pub node:   &'a str,
+	/// Row element.
+	pub row:    &'a str,
+	/// Disclosure button.
+	pub toggle: &'a str,
+	/// Leading icon slot.
+	pub icon:   &'a str,
+	/// Label slot.
+	pub label:  &'a str,
+	/// Child group.
+	pub group:  &'a str,
+	/// Class hiding an element.
+	pub hidden: &'a str,
+}
+
+/// A flat treeitem with caller-owned icon and label slots.
+pub struct DisclosureRow {
+	/// Treeitem element.
+	pub node:   NodeId,
+	/// Row element.
+	pub row:    NodeId,
+	/// Disclosure button; the caller supplies its icon.
+	pub toggle: NodeId,
+	/// Leading icon slot.
+	pub icon:   NodeId,
+	/// Label slot.
+	pub label:  NodeId,
+	/// Child group.
+	pub group:  NodeId,
+}
+
+impl DisclosureRow {
+	/// Creates a detached treeitem, with its slots and accessible roles.
+	pub fn new<A: 'static>(ui: &mut Ui<A>, id: &str, classes: &DisclosureClasses<'_>) -> Self {
+		let node = ui.create(Tag::Div);
+		ui.add_class(node, classes.node);
+		ui.set_attr(node, "role", "treeitem");
+		ui.set_attr(node, "aria-level", "1");
+		ui.style(node).var("--d", 0);
+		let row = ui.create(Tag::Div);
+		ui.add_class(row, classes.row);
+		ui.add_class(row, "leaf");
+		ui.set_attr(row, "data-key", id.to_owned());
+		ui.append(node, row);
+		let toggle = ui.create(Tag::Button);
+		ui.add_class(toggle, classes.toggle);
+		ui.set_attr(toggle, "data-key", id.to_owned());
+		ui.set_attr(toggle, "tabindex", "-1");
+		ui.set_attr(toggle, "aria-hidden", "true");
+		ui.append(row, toggle);
+		let icon = ui.create(Tag::Span);
+		ui.add_class(icon, classes.icon);
+		ui.add_class(icon, classes.hidden);
+		ui.set_attr(icon, "aria-hidden", "true");
+		ui.append(row, icon);
+		let label = ui.create(Tag::Div);
+		ui.add_class(label, classes.label);
+		ui.append(row, label);
+		let group = ui.create(Tag::Div);
+		ui.add_class(group, classes.group);
+		ui.add_class(group, classes.hidden);
+		ui.set_attr(group, "role", "group");
+		ui.append(node, group);
+		Self { node, row, toggle, icon, label, group }
+	}
+
+	/// Updates depth and its accessible level.
+	pub fn set_depth<A: 'static>(&self, ui: &mut Ui<A>, depth: usize) {
+		ui.style(self.node).var("--d", depth);
+		ui.set_attr(self.node, "aria-level", (depth + 1).to_string());
+	}
+
+	/// Updates whether this row has a disclosure.
+	pub fn set_parent<A: 'static>(&self, ui: &mut Ui<A>, parent: bool, hidden: &str) {
+		ui.toggle_class(self.row, "leaf", !parent);
+		ui.toggle_class(self.group, hidden, !parent);
+		if parent {
+			ui.remove_attr(self.toggle, "tabindex");
+			ui.remove_attr(self.toggle, "aria-hidden");
+		} else {
+			ui.set_attr(self.toggle, "tabindex", "-1");
+			ui.set_attr(self.toggle, "aria-hidden", "true");
+			ui.remove_attr(self.node, "aria-expanded");
+		}
+	}
+
+	/// Updates disclosure state and the button's accessible name.
+	pub fn set_open<A: 'static>(&self, ui: &mut Ui<A>, open: bool) {
+		ui.toggle_class(self.node, "shut", !open);
+		ui.set_attr(self.node, "aria-expanded", if open { "true" } else { "false" });
+		let label = if open { "Collapse" } else { "Expand" };
+		ui.set_attr(self.toggle, "title", label);
+		ui.set_attr(self.toggle, "aria-label", label);
+	}
+}
+
+/// A visible row supplied to [`TreeNav`], in depth-first order.
+pub struct TreeNavRow<'a> {
+	/// Nesting depth, with roots at zero.
+	pub depth:        usize,
+	/// Whether the row can be expanded.
+	pub has_children: bool,
+	/// Whether its children are currently visible.
+	pub open:         bool,
+	/// Accessible label used for type-ahead.
+	pub label:        &'a str,
+}
+
+/// The result of a tree navigation key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TreeNavAction {
+	/// Move the focus to this visible row.
+	Move(usize),
+	/// Set the current row's expansion state.
+	Fold(bool),
+	/// Activate the current row.
+	Activate,
+	/// The key was handled but no movement was possible.
+	Handled,
+	/// The key does not belong to the controller.
+	Ignored,
+}
+
+/// Flatten-driven keyboard navigation for trees rendering their own rows.
+///
+/// Callers retain model state and use [`TreeDriver`] to apply the action.
+/// The driver supports roving focus and root-focused active descendants.
+#[derive(Clone, Debug, Default)]
+pub struct TreeNav {
+	type_ahead: TypeAhead,
+	wrap:       bool,
+}
+
+impl TreeNav {
+	/// Enables wrapping at the ends for arrow-key movement.
+	#[must_use]
+	pub const fn wrap(mut self, wrap: bool) -> Self {
+		self.wrap = wrap;
+		self
+	}
+
+	/// Resolves a key against visible rows, a focused index and page size.
+	pub fn key(
+		&mut self,
+		key: Key,
+		rows: &[TreeNavRow<'_>],
+		cursor: Option<usize>,
+		page: usize,
+		now: f64,
+	) -> TreeNavAction {
+		let Some(last) = rows.len().checked_sub(1) else {
+			return TreeNavAction::Ignored;
+		};
+		let at = cursor.unwrap_or(0).min(last);
+		let row = &rows[at];
+		let movement = match key {
+			Key::Up => Some(if self.wrap && at == 0 {
+				last
+			} else {
+				at.saturating_sub(1)
+			}),
+			Key::Down => Some(if self.wrap && at == last {
+				0
+			} else {
+				(at + 1).min(last)
+			}),
+			Key::Home => Some(0),
+			Key::End => Some(last),
+			Key::PageUp => Some(at.saturating_sub(page.max(1))),
+			Key::PageDown => Some(at.saturating_add(page.max(1)).min(last)),
+			Key::Left if row.has_children && row.open => return TreeNavAction::Fold(false),
+			Key::Left => (0..at).rev().find(|&i| rows[i].depth < row.depth),
+			Key::Right if row.has_children && !row.open => return TreeNavAction::Fold(true),
+			Key::Right if row.has_children && row.open => {
+				(at < last && rows[at + 1].depth > row.depth).then_some(at + 1)
+			},
+			Key::Right => None,
+			Key::Enter => return TreeNavAction::Activate,
+			Key::Char(ch) if !ch.is_control() => {
+				self.type_ahead.push(ch, now);
+				self.type_ahead.find(rows.len(), at, |i| rows[i].label)
+			},
+			_ => return TreeNavAction::Ignored,
+		};
+		movement.map_or(TreeNavAction::Handled, TreeNavAction::Move)
+	}
+}
+
 /// Row height in CSS px (`.tree-row`), the stride of a virtualized pool.
 pub const TREE_ROW: f32 = 24.0;
 
@@ -323,6 +683,7 @@ impl<A: HasUi> Component<A> for Tree<A> {
 		}
 		ui.append(parent, root);
 		let handle = TreeHandle { root };
+		ui.set_state(root, TreeNav::default());
 		sync_children(ui, root, &self.items, 0);
 		handle.select(ui, self.selected.as_deref());
 
@@ -379,36 +740,49 @@ impl<A: HasUi> Component<A> for Tree<A> {
 			};
 			let shown = visible(ui, root);
 			let at = shown.iter().position(|&n| n == node);
-			let parent = is_parent(ui, node);
-			let open = parent && !ui.has_class(node, "shut");
-			let step = |d: isize| {
-				at.and_then(|i| i.checked_add_signed(d))
-					.and_then(|i| shown.get(i).copied())
+			let labels: Vec<String> = shown.iter().map(|&n| label(ui, n)).collect();
+			let rows: Vec<_> = shown
+				.iter()
+				.enumerate()
+				.map(|(i, &n)| TreeNavRow {
+					depth:        ui
+						.attr(n, "aria-level")
+						.and_then(|v| v.text()?.parse::<usize>().ok())
+						.unwrap_or(1),
+					has_children: is_parent(ui, n),
+					open:         !ui.has_class(n, "shut"),
+					label:        &labels[i],
+				})
+				.collect();
+			let keys: Vec<String> = shown.iter().map(|&n| node_id(ui, n)).collect();
+			let driver = TreeDriver {
+				root,
+				scroller: parent,
+				stride: ui.zoom_of(root).window(TREE_ROW),
+				nodes: TreeNodes::Roving(&shown),
+				keys: &keys,
+				rows: &rows,
+				mode: TreeSelectMode::Replace,
 			};
-			let (target, toggle) = match key {
-				Key::Up => (step(-1), None),
-				Key::Down => (step(1), None),
-				Key::Home => (shown.first().copied(), None),
-				Key::End => (shown.last().copied(), None),
-				Key::Left if open => (None, Some(false)),
-				Key::Left => (parent_node(ui, root, node), None),
-				Key::Right if parent && !open => (None, Some(true)),
-				Key::Right if open => (step(1), None),
-				Key::Enter if parent => (None, Some(!open)),
-				Key::Enter => {
-					ev.prevent();
-					ev.stop();
-					let id = node_id(ui, node);
-					if let Some(f) = &on_activate {
-						f(app, &id);
-					}
-					return;
-				},
-				_ => return,
+			let page = driver.page(ui);
+			let Some(nav) = ui.state_mut::<TreeNav>(root) else {
+				return;
 			};
+			let action = nav.key(key, &rows, at, page, ev.time);
+			if action == TreeNavAction::Ignored {
+				return;
+			}
 			ev.prevent();
 			ev.stop();
-			if let Some(open) = toggle {
+			let action = if action == TreeNavAction::Activate && is_parent(ui, node) {
+				TreeNavAction::Fold(ui.has_class(node, "shut"))
+			} else {
+				action
+			};
+			let mut selection = Selection::new();
+			selection.select_only(node_id(ui, node));
+			let action = driver.apply(ui, &mut selection, action);
+			if let TreeNavAction::Fold(open) = action {
 				set_open(ui, node, open);
 				let id = node_id(ui, node);
 				if let Some(f) = &on_toggle {
@@ -416,11 +790,18 @@ impl<A: HasUi> Component<A> for Tree<A> {
 				}
 				return;
 			}
-			let Some(next) = target else { return };
+			if action == TreeNavAction::Activate {
+				let id = node_id(ui, node);
+				if let Some(f) = &on_activate {
+					f(app, &id);
+				}
+				return;
+			}
+			let TreeNavAction::Move(to) = action else {
+				return;
+			};
+			let next = shown[to];
 			select_node(ui, root, Some(next));
-			ui.focus(next);
-			let r = row(ui, next);
-			ui.scroll_into_view(r, ScrollBlock::Nearest);
 			let id = node_id(ui, next);
 			if let Some(f) = &on_select {
 				f(app, &id);
@@ -839,11 +1220,6 @@ fn node_of<A: 'static>(ui: &Ui<A>, root: NodeId, target: NodeId) -> Option<NodeI
 		.find(|&n| ui.has_class(n, "tree-node"))
 }
 
-/// The parent `.tree-node` of `node` (none at the top level).
-fn parent_node<A: 'static>(ui: &Ui<A>, root: NodeId, node: NodeId) -> Option<NodeId> {
-	ui.parent(node).and_then(|inner| node_of(ui, root, inner))
-}
-
 /// The node's `.tree-row`.
 fn row<A: 'static>(ui: &Ui<A>, node: NodeId) -> NodeId {
 	ui.children(node)[0]
@@ -872,7 +1248,36 @@ fn label<A: 'static>(ui: &Ui<A>, node: NodeId) -> String {
 mod tests {
 	use stencil_ui::{Component, HasUi, InputEvent, Key, Modifiers, Ui};
 
-	use super::{Tree, TreeHandle, TreeItem, flatten};
+	use super::{Tree, TreeHandle, TreeItem, TreeNav, TreeNavAction, TreeNavRow, flatten};
+
+	#[test]
+	fn navigation_respects_depth_and_fold_boundaries() {
+		let rows = [
+			TreeNavRow {
+				depth:        0,
+				has_children: true,
+				open:         true,
+				label:        "root",
+			},
+			TreeNavRow {
+				depth:        1,
+				has_children: false,
+				open:         false,
+				label:        "child",
+			},
+			TreeNavRow {
+				depth:        0,
+				has_children: false,
+				open:         false,
+				label:        "other",
+			},
+		];
+		let mut nav = TreeNav::default();
+		assert_eq!(nav.key(Key::Left, &rows, Some(1), 2, 0.0), TreeNavAction::Move(0));
+		assert_eq!(nav.key(Key::Left, &rows, Some(0), 2, 0.0), TreeNavAction::Fold(false));
+		assert_eq!(nav.key(Key::Right, &rows, Some(0), 2, 0.0), TreeNavAction::Move(1));
+		assert_eq!(nav.key(Key::PageDown, &rows, Some(1), 2, 0.0), TreeNavAction::Move(2));
+	}
 
 	/// Minimal app hosting a tree and logging its callbacks.
 	struct App {

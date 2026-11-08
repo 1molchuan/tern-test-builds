@@ -20,7 +20,9 @@
 use std::{cell::Ref, path::PathBuf};
 
 use stencil_icons::Icon;
-use stencil_kit::{Axis, Menu, MenuHandle, MenuItem, Split, SplitHandle, Theme};
+use stencil_kit::{
+	Axis, Menu, MenuHandle, MenuItem, Split, SplitHandle, Tab as KitTab, Tabs, TabsHandle, Theme,
+};
 use stencil_thread::Wake;
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, Key, NodeId, ScrollBlock, Sheet, Tag, Ui, sheet, ui,
@@ -133,13 +135,13 @@ struct Shell {
 	/// The device toolbar toggle.
 	device:   NodeId,
 	/// One tab per [`Tab`].
-	tabs:     Vec<NodeId>,
+	tabs:     TabsHandle,
 	/// One section per [`Tab`].
 	sections: Vec<NodeId>,
 	/// One tab per [`SideTab`].
-	side:     Vec<NodeId>,
+	side:     TabsHandle,
 	/// One tab per [`DrawerTab`].
-	drawer:   Vec<NodeId>,
+	drawer:   TabsHandle,
 	/// Panels │ drawer.
 	body:     SplitHandle,
 	/// The settings button.
@@ -411,25 +413,17 @@ impl Front {
 		}
 		self.shell.shown = Some(view);
 		let ui = &mut self.ui;
+		self.shell.tabs.set_selected(ui, view.tab.index());
+		self.shell.side.set_selected(ui, view.side.index());
 		for (i, tab) in Tab::ALL.iter().enumerate() {
-			let on = *tab == view.tab;
-			ui.toggle_class(self.shell.tabs[i], "on", on);
-			ui.set_attr(self.shell.tabs[i], "aria-selected", if on { "true" } else { "false" });
-			ui.toggle_class(self.shell.sections[i], "on", on);
+			ui.toggle_class(self.shell.sections[i], "on", *tab == view.tab);
 		}
 		// A narrow window scrolls the strip: keep the shown panel's tab in it.
-		ui.scroll_into_view(self.shell.tabs[view.tab.index()], ScrollBlock::Nearest);
-		for (i, side) in SideTab::ALL.iter().enumerate() {
-			let on = *side == view.side;
-			ui.toggle_class(self.shell.side[i], "on", on);
-			ui.set_attr(self.shell.side[i], "aria-selected", if on { "true" } else { "false" });
-		}
+		ui.scroll_into_view(self.shell.tabs.tabs[view.tab.index()], ScrollBlock::Nearest);
 		let root = self.shell.root;
 		ui.set_attr(root, "data-side", side_key(view.side));
-		for (i, tab) in DrawerTab::ALL.iter().enumerate() {
-			let on = view.drawer == Some(*tab);
-			ui.toggle_class(self.shell.drawer[i], "on", on);
-			ui.set_attr(self.shell.drawer[i], "aria-selected", if on { "true" } else { "false" });
+		if let Some(tab) = view.drawer {
+			self.shell.drawer.set_selected(ui, tab.index());
 		}
 		ui.set_attr(root, "data-drawer", view.drawer.map_or_default(drawer_key));
 		self.shell.body.set_second_shown(ui, view.drawer.is_some());
@@ -612,24 +606,6 @@ const fn drawer_key(tab: DrawerTab) -> &'static str {
 	}
 }
 
-/// A `role=tab` button labeled `label` in `strip`, running `select` on click.
-fn tab_button(
-	ui: &mut Ui<Front>,
-	strip: NodeId,
-	class: &str,
-	label: &str,
-	select: impl Fn(&mut Front) + 'static,
-) -> NodeId {
-	let tab = ui.create(Tag::Button);
-	ui.add_class(tab, class);
-	ui.set_attr(tab, "role", "tab");
-	ui.set_attr(tab, "aria-selected", "false");
-	ui.append_text(tab, label);
-	ui.append(strip, tab);
-	ui.on(tab, EventKind::Click, move |dt: &mut Front, _| select(dt));
-	tab
-}
-
 /// A section (`div.<class>`) under `parent`.
 fn section(ui: &mut Ui<Front>, parent: NodeId, class: &str) -> NodeId {
 	let node = ui.create(Tag::Div);
@@ -657,7 +633,7 @@ fn mount_shell(ui: &mut Ui<Front>) -> (Shell, Hosts) {
 						dt.show_device(on);
 					}}><i:monitor/></button>
 				<span class="dt-sep" aria-hidden="true"/>
-				<nav ref=tabs class="dt-tabs" role="tablist" aria-label="Panels"/>
+				<span ref=tabs class="dt-tabs-host"/>
 				<button ref=more class="dt-tool" title="More panels" aria-label="More panels"
 					on:click={|dt: &mut Front, _| dt.more()}><i:more/></button>
 				<span class="dt-fill"/>
@@ -679,14 +655,32 @@ fn mount_shell(ui: &mut Ui<Front>) -> (Shell, Hosts) {
 		r.main,
 	);
 	let panels_root = section(ui, split.first, "dt-panels");
-	let mut tabs = Vec::new();
+	let tabs = Tabs::<Front>::default()
+		.tabs(
+			Tab::ALL
+				.iter()
+				.map(|tab| {
+					KitTab::new(tab.label(), tab.label()).controls(format!("dt-panel-{}", tab.index()))
+				})
+				.collect(),
+		)
+		.label("Panels")
+		.class("dt-tabs")
+		.tab_class("dt-tab")
+		.on_select(|dt, value| {
+			if let Some(&tab) = Tab::ALL.iter().find(|tab| tab.label() == value) {
+				dt.show(tab);
+			}
+		})
+		.mount(ui, r.tabs);
 	let mut sections = Vec::new();
 	let mut panels = Vec::new();
-	let mut side_tabs = Vec::new();
+	let mut side_tabs = None;
 	let mut side = Vec::new();
 	for &tab in Tab::ALL {
-		tabs.push(tab_button(ui, r.tabs, "dt-tab", tab.label(), move |dt| dt.show(tab)));
 		let sec = section(ui, panels_root, "dt-panel");
+		ui.set_attr(sec, "id", format!("dt-panel-{}", tab.index()));
+		ui.set_attr(sec, "role", "tabpanel");
 		ui.set_attr(sec, "data-tab", tab.label());
 		sections.push(sec);
 		if tab == Tab::Elements {
@@ -700,15 +694,32 @@ fn mount_shell(ui: &mut Ui<Front>) -> (Shell, Hosts) {
 			);
 			panels.push(section(ui, split.first, "dt-el-main"));
 			let aside = section(ui, split.second, "dt-side");
-			let strip = section(ui, aside, "dt-subtabs");
-			ui.set_attr(strip, "role", "tablist");
-			ui.set_attr(strip, "aria-label", "Element details");
+			side_tabs = Some(
+				Tabs::<Front>::default()
+					.tabs(
+						SideTab::ALL
+							.iter()
+							.map(|pane| {
+								KitTab::new(pane.label(), pane.label())
+									.controls(format!("dt-side-{}", side_key(*pane)))
+							})
+							.collect(),
+					)
+					.label("Element details")
+					.class("dt-subtabs")
+					.tab_class("dt-subtab")
+					.on_select(|dt, value| {
+						if let Some(&pane) = SideTab::ALL.iter().find(|pane| pane.label() == value) {
+							dt.show_side(pane);
+						}
+					})
+					.mount(ui, aside),
+			);
 			let panes = section(ui, aside, "dt-side-body");
 			for &pane in SideTab::ALL {
-				side_tabs.push(tab_button(ui, strip, "dt-subtab", pane.label(), move |dt| {
-					dt.show_side(pane);
-				}));
 				let host = section(ui, panes, "dt-side-pane");
+				ui.set_attr(host, "id", format!("dt-side-{}", side_key(pane)));
+				ui.set_attr(host, "role", "tabpanel");
 				ui.set_attr(host, "data-side", side_key(pane));
 				side.push(host);
 			}
@@ -717,17 +728,32 @@ fn mount_shell(ui: &mut Ui<Front>) -> (Shell, Hosts) {
 		}
 	}
 	let drawer_root = section(ui, split.second, "dt-drawer");
-	let strip = section(ui, drawer_root, "dt-subtabs");
-	ui.set_attr(strip, "role", "tablist");
-	ui.set_attr(strip, "aria-label", "Drawer");
-	let mut drawer_tabs = Vec::new();
+	let drawer_tabs = Tabs::<Front>::default()
+		.tabs(
+			DrawerTab::ALL
+				.iter()
+				.map(|tab| {
+					KitTab::new(tab.label(), tab.label())
+						.controls(format!("dt-drawer-{}", drawer_key(*tab)))
+				})
+				.collect(),
+		)
+		.label("Drawer")
+		.class("dt-subtabs")
+		.tab_class("dt-subtab")
+		.on_select(|dt, value| {
+			if let Some(&tab) = DrawerTab::ALL.iter().find(|tab| tab.label() == value) {
+				dt.show_drawer(Some(tab));
+			}
+		})
+		.mount(ui, drawer_root);
+	let strip = drawer_tabs.root;
 	let mut drawer = Vec::new();
 	let panes = section(ui, drawer_root, "dt-drawer-body");
 	for &tab in DrawerTab::ALL {
-		drawer_tabs.push(tab_button(ui, strip, "dt-subtab", tab.label(), move |dt| {
-			dt.show_drawer(Some(tab));
-		}));
 		let host = section(ui, panes, "dt-drawer-pane");
+		ui.set_attr(host, "id", format!("dt-drawer-{}", drawer_key(tab)));
+		ui.set_attr(host, "role", "tabpanel");
 		ui.set_attr(host, "data-drawer", drawer_key(tab));
 		drawer.push(host);
 	}
@@ -746,7 +772,7 @@ fn mount_shell(ui: &mut Ui<Front>) -> (Shell, Hosts) {
 		device: r.device,
 		tabs,
 		sections,
-		side: side_tabs,
+		side: side_tabs.expect("Elements panel provides sidebar tabs"),
 		drawer: drawer_tabs,
 		body: split,
 		gear: r.gear,

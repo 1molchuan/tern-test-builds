@@ -1160,6 +1160,27 @@ fn plan(doc: &Document) -> Ref<'_, order::Plan> {
 	order.plan.borrow()
 }
 
+/// Every box of `doc` in paint order, bottom to top: which of two overlapping
+/// boxes shows, for the touch audit ([`crate::a11y::touch`]).
+#[cfg(feature = "inspect")]
+pub(crate) fn paint_order(doc: &Document) -> Vec<NodeId> {
+	plan(doc)
+		.items
+		.iter()
+		.filter_map(|item| match *item {
+			order::Item::Box { node, .. } => Some(node),
+			_ => None,
+		})
+		.collect()
+}
+
+/// Whether `style` filters what lies behind its box (a `backdrop-filter`
+/// other than `none`): frosted glass hides the text under it.
+#[cfg(feature = "inspect")]
+pub(crate) fn has_backdrop(style: &ComputedStyle) -> bool {
+	!convert::filter_list(style, Property::BackdropFilter).is_empty()
+}
+
 /// A displacement filter for `url(#id)` references (an SVG `feImage` +
 /// `feDisplacementMap` lens).
 ///

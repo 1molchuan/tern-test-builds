@@ -10,7 +10,7 @@ use super::{ProfilerView, Show, Sort, Tern, functions};
 use crate::{
 	profiling::{Label, short},
 	session::Pane,
-	view::{menus, vrows},
+	view::menus,
 };
 
 /// How far a ⌘-scroll step zooms (per px of travel).
@@ -488,7 +488,7 @@ pub fn pick(app: &mut Tern, id: u64, frame: Option<u32>) {
 	if let Some(view) = stage.profiler_mut(id) {
 		// A row out of view (or at its edge, where the foot opening may
 		// cover it) comes to the middle.
-		let shown = vrows::visible(ui, view.table, view.list);
+		let shown = stencil_kit::rows::visible(ui, view.table, view.list);
 		if let Some(row) = cursor.filter(|&r| !(shown.start < r && r + 1 < shown.end)) {
 			ui.reveal_item(view.table, row, ScrollBlock::Center);
 		}
@@ -590,13 +590,6 @@ pub fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 		},
 		_ => {},
 	}
-}
-
-/// The search's text changed: the sheet filters to it and the graph lights
-/// its functions.
-pub fn searched(app: &mut Tern, id: u64, ev: &Event) {
-	let text = app.ui.input_value(ev.target).trim().to_lowercase();
-	set_query(app, id, text);
 }
 
 /// Sets block `id`'s search to `text` (lowercase).

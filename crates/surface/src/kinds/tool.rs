@@ -30,9 +30,10 @@
 //! inside it ([`Cx::opened`]): whenever its open state flips they refit.
 
 use serde_json::Value;
+use stencil_kit::{Kbd, keycap};
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui, css::Length};
+use stencil_ui::{Component, EventKind, HasUi, Key, NodeId, Tag, Ui, css::Length};
 
 use crate::{
 	clock::{Format, Timer},
@@ -421,7 +422,7 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		};
 		let Some(label) = b.str("text") else { continue };
 		let chip = el(ui, line, Tag::Span, "sf-badge");
-		ui.append_text(chip, label);
+		stencil_kit::Badge::new(label).mount_into(ui, chip);
 		if let Some(tone) = b.tone() {
 			ui.set_attr(chip, "data-tone", tone.to_owned());
 		}
@@ -439,7 +440,9 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		let chip = el(ui, line, Tag::Span, "sf-chip");
 		ui.add_class(chip, "st-error");
 		ui.add_class(chip, "sf-tool-exit");
-		ui.append_text(chip, &format!("exit {code}"));
+		stencil_kit::Chip::default()
+			.label(format!("exit {code}"))
+			.mount_into(ui, chip);
 	}
 	let confirm = p
 		.str("confirm")
@@ -448,22 +451,22 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	if status == "ask" && confirm == "card" {
 		let chip = el(ui, line, Tag::Span, "sf-tool-askchip");
 		el(ui, chip, Tag::I, "dot");
-		ui.append_text(chip, "Needs your approval");
+		stencil_kit::Chip::default()
+			.label("Needs your approval")
+			.mount_into(ui, chip);
 	}
 	if let Some(word) = p.str("approved").and_then(approved_word) {
 		let chip = el(ui, line, Tag::Span, "sf-tool-approved");
 		let denied = p.str("approved") == Some("denied");
-		ui.set_attr(chip, "data-tone", if denied { "bad" } else { "ok" });
-		chips::append_icon(
-			ui,
-			chip,
-			if denied {
+		stencil_kit::Chip::default()
+			.icon(if denied {
 				Icon::SlashCircle
 			} else {
 				Icon::Check
-			},
-		);
-		ui.append_text(chip, word);
+			})
+			.label(word)
+			.mount_into(ui, chip);
+		ui.set_attr(chip, "data-tone", if denied { "bad" } else { "ok" });
 	}
 	// Timer (in the view's timer table under the node's id, so dropping the
 	// node stops it).
@@ -507,8 +510,7 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 			let b = el(cx.ui, acts, Tag::Button, "sf-tool-act");
 			cx.ui.append_text(b, label);
 			for key in keys {
-				let cap = el(cx.ui, b, Tag::Span, "kbd");
-				cx.ui.append_text(cap, &chips::keycap(key));
+				Component::<A>::mount(Kbd::default().key(keycap(key)), cx.ui, b);
 			}
 			let (node_id, act) = (id.clone(), act.clone());
 			cx.on(b, EventKind::Click, move |st: &mut State, ui, ev| {
@@ -571,8 +573,7 @@ fn ask_button<A: 'static>(
 	ui.append_text(l, label);
 	if let Some(key) = key {
 		let k = el(ui, b, Tag::Span, "sf-kbd");
-		let cap = el(ui, k, Tag::Span, "kbd");
-		ui.append_text(cap, &chips::keycap(key));
+		Component::<A>::mount(Kbd::default().key(keycap(key)), ui, k);
 	}
 	b
 }
@@ -976,8 +977,7 @@ fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) -> f32 {
 	let sep = el(cx.ui, more, Tag::Span, "dot");
 	cx.ui.append_text(sep, "\u{b7}");
 	cx.ui.append_text(more, "Show all");
-	let cap = el(cx.ui, more, Tag::Span, "kbd");
-	cx.ui.append_text(cap, "\u{2303}O");
+	Component::<A>::mount(Kbd::default().key("\u{2303}O"), cx.ui, more);
 	cx.ui.set_attr(more, "title", format!("Show all  {label}"));
 	lift
 }

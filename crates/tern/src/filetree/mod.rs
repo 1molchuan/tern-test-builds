@@ -115,7 +115,7 @@ pub struct Filtered {
 	/// Its rows.
 	pub flat:       Flat,
 	/// Selection among them.
-	pub sel:        Selection,
+	pub sel:        Selection<NodeIx>,
 	/// Matches in total.
 	pub total:      u32,
 	/// Paths indexed so far.
@@ -141,7 +141,7 @@ pub struct Root {
 	/// Its visible rows.
 	pub flat:         Flat,
 	/// Selection over the rows.
-	pub sel:          Selection,
+	pub sel:          Selection<NodeIx>,
 	/// The engine confirmed it.
 	pub opened:       bool,
 	/// Its repository's root.
@@ -220,7 +220,7 @@ impl Root {
 
 	/// The rows shown now (the filter's while filtering) with their tree and
 	/// selection.
-	pub const fn shown(&self) -> (&Tree, &Flat, &Selection) {
+	pub const fn shown(&self) -> (&Tree, &Flat, &Selection<NodeIx>) {
 		match &self.filter {
 			Some(f) if f.answered => (&f.tree, &f.flat, &f.sel),
 			_ => (&self.tree, &self.flat, &self.sel),
@@ -228,7 +228,7 @@ impl Root {
 	}
 
 	/// [`Self::shown`], mutably.
-	pub const fn shown_mut(&mut self) -> (&mut Tree, &mut Flat, &mut Selection) {
+	pub const fn shown_mut(&mut self) -> (&mut Tree, &mut Flat, &mut Selection<NodeIx>) {
 		match &mut self.filter {
 			Some(f) if f.answered => (&mut f.tree, &mut f.flat, &mut f.sel),
 			_ => (&mut self.tree, &mut self.flat, &mut self.sel),
@@ -265,17 +265,11 @@ impl Root {
 		self.error.is_some() || (!self.loaded() && self.tree.error(self.tree.root()).is_some())
 	}
 
-	/// Keeps the selection's indices valid across the rows' changes, and
-	/// records them for the view to play.
+	/// Records row changes for the view to play.
 	pub fn follow_splices(&mut self) {
-		for s in self.flat.take_splices() {
-			self.sel.splice(s.at, s.removed, s.inserted);
-			self.moved.push(s);
-		}
+		self.moved.extend(self.flat.take_splices());
 		if let Some(f) = &mut self.filter {
-			for s in f.flat.take_splices() {
-				f.sel.splice(s.at, s.removed, s.inserted);
-			}
+			let _ = f.flat.take_splices();
 		}
 	}
 }
@@ -723,10 +717,11 @@ fn remember(files: &mut Files, identity: &str, i: usize) {
 		)
 	});
 	let sel = root
-		.sel
+		.flat
+		.rows()
 		.iter()
+		.filter(|r| root.sel.contains(&r.tail))
 		.take(64)
-		.filter_map(|i| root.flat.get(i))
 		.map(|r| String::from_utf8_lossy_owned(tree.rel(r.tail)))
 		.collect();
 	let path = root.key.path.clone();
@@ -913,12 +908,12 @@ struct Held {
 impl Held {
 	/// Holds `root`'s selection (its rows must match its tree).
 	fn of(root: &Root) -> Self {
-		let (tree, flat) = (&root.tree, &root.flat);
-		let at = |i: usize| flat.get(i).map(|r| (r.tail, fingerprint(tree, r.tail)));
+		let tree = &root.tree;
+		let at = |n: &NodeIx| (*n, fingerprint(tree, *n));
 		Self {
-			rows:   root.sel.iter().filter_map(at).collect(),
-			cursor: root.sel.cursor().and_then(at),
-			anchor: root.sel.anchor().and_then(at),
+			rows:   root.sel.iter().map(at).collect(),
+			cursor: root.sel.cursor().map(at),
+			anchor: root.sel.anchor().map(at),
 		}
 	}
 
@@ -949,13 +944,20 @@ impl Held {
 			}
 		}
 		let row_of = |h: &(NodeIx, u64)| want.get(&h.0).copied().filter(|&i| i != usize::MAX);
-		let mut rows: Vec<usize> = self.rows.iter().filter_map(row_of).collect();
-		rows.sort_unstable();
-		root.sel.reset(
-			rows,
-			self.cursor.as_ref().and_then(row_of),
-			self.anchor.as_ref().and_then(row_of),
-		);
+		let key_of = |h: &(NodeIx, u64)| {
+			if !alive(h) {
+				return None;
+			}
+			Some(
+				row_of(h)
+					.and_then(|i| root.flat.get(i))
+					.map_or(h.0, |r| r.tail),
+			)
+		};
+		let rows: Vec<NodeIx> = self.rows.iter().filter_map(key_of).collect();
+		let cursor = self.cursor.as_ref().and_then(key_of);
+		let anchor = self.anchor.as_ref().and_then(key_of);
+		root.sel.reset(rows, cursor, anchor);
 	}
 }
 
@@ -1127,6 +1129,7 @@ fn listed(
 		root.last_list = at.elapsed().as_secs_f32() * 1000.0;
 	}
 	let first = !root.loaded();
+	let held = (rows == Rows::Now).then(|| Held::of(root));
 	root.tree.merge(node, listing);
 	if first && node == root.tree.root() {
 		root.first_rows = Some(root.opened_at.elapsed().as_secs_f32() * 1000.0);
@@ -1138,6 +1141,9 @@ fn listed(
 			root.flat.refresh(&root.tree, view, node);
 		}
 		root.follow_splices();
+		if let Some(held) = held {
+			held.restore(root);
+		}
 	}
 	let mut asks: Vec<(NodeIx, Prio)> = Vec::new();
 	// ⌥→ spends its row budget on what each folder it opened lists, and
@@ -1241,10 +1247,11 @@ fn restore_view(root: &mut Root, effects: &mut Vec<Effect>) {
 			root.restore_sel.clear();
 			root.sel.clear();
 			for (k, i) in found.into_iter().enumerate() {
+				let key = root.flat.get(i).unwrap().tail;
 				if k == 0 {
-					root.sel.select_only(i);
-				} else {
-					root.sel.toggle(i);
+					root.sel.select_only(key);
+				} else if !root.sel.contains(&key) {
+					root.sel.toggle(key);
 				}
 			}
 		}
@@ -1266,8 +1273,9 @@ fn finish_reveal(root: &mut Root, view: View, effects: &mut Vec<Effect>) {
 	let _ = view;
 	if let Some(i) = root.flat.find(&root.tree, node) {
 		// A restored multi-selection holding the row stays.
-		if !root.sel.contains(i) {
-			root.sel.select_only(i);
+		let key = root.flat.get(i).unwrap().tail;
+		if !root.sel.contains(&key) {
+			root.sel.select_only(key);
 		}
 		effects.push(Effect::Scroll(i));
 	}
@@ -1320,7 +1328,7 @@ fn matches(
 		.and_then(|p| filter.tree.resolve(&p))
 		.and_then(|n| filter.flat.find(&filter.tree, n))
 	{
-		filter.sel.select_only(i);
+		filter.sel.select_only(filter.flat.get(i).unwrap().tail);
 		effects.push(Effect::Scroll(i));
 	}
 }
@@ -1668,8 +1676,8 @@ pub fn top_most(root: &Root) -> Vec<usize> {
 	let (_, flat, sel) = root.shown();
 	let mut out: Vec<usize> = Vec::new();
 	let mut end = 0;
-	for i in sel.iter() {
-		if i < end {
+	for (i, row) in flat.rows().iter().enumerate() {
+		if !sel.contains(&row.tail) || i < end {
 			continue;
 		}
 		out.push(i);

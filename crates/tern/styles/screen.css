@@ -110,7 +110,6 @@
 	background: var(--l1);
 	.tn-screen.actual & {
 		overflow: auto;
-		scrollbar-width: thin;
 	}
 }
 .sc-canvas {
@@ -129,6 +128,14 @@
 }
 
 /* the hidden input that takes the keys (and shows an input method's text) */
+.sc-input-host,
+.sc-input-host .fld-area,
+.sc-input-host .fld-area-row {
+	display: contents;
+}
+.sc-input-host :is(.fld-area-leading, .fld-area-prefix, .fld-area-suffix, .fld-area-bottom) {
+	display: none;
+}
 .sc-input {
 	position: absolute;
 	left: 12px;

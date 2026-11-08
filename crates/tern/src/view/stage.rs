@@ -40,7 +40,7 @@
 
 use stencil_editor::FileView;
 use stencil_kit::{
-	DotState, Kbds, StatusDot,
+	DotState, Empty, Kbds, StatusDot,
 	browser::BrowserView,
 	motion::{Frame, OUT, Pin, flip, frames, reveal, timing},
 };
@@ -1017,17 +1017,23 @@ pub fn retime_still(ui: &mut stencil_ui::Document, root: NodeId) {
 pub fn mount(app: &mut Tern) {
 	let panel = app.regions.panel;
 	let ui = &mut app.ui;
-	let r = ui!(ui, panel =>
-		<div class="tn-stage">
-			<div class="tn-empty">
-				<span class="tn-ring"><i:tern/></span>
-				<div class="tn-empty-t">"No terminals open"</div>
-				<div class="tn-empty-s">"Every tab closed. Open one to start a shell."</div>
-				<button class="btn accent" on:click={|app: &mut Tern, _| { app.session.new_tab(); app.render(); }}>
-					<i:plus/>"New tab"<Kbds keys={&Command::NewTab.keys()}/>
-				</button>
-			</div>
-		</div>
+	let r = ui!(ui, panel => <div class="tn-stage"></div>);
+	let empty = Empty::<Tern>::default()
+		.icon(Icon::Tern)
+		.title("No terminals open")
+		.body("Every tab closed. Open one to start a shell.")
+		.skin(stencil_kit::EmptySkin {
+			root: "tn-empty",
+			icon: "tn-ring",
+			title: "tn-empty-t",
+			body: "tn-empty-s",
+			..Default::default()
+		})
+		.mount(ui, r.root);
+	ui!(ui, empty.actions =>
+		<button class="btn accent" on:click={|app: &mut Tern, _| { app.session.new_tab(); app.render(); }}>
+			<i:plus/>"New tab"<Kbds keys={&Command::NewTab.keys()}/>
+		</button>
 	);
 	app.stage.root = r.root;
 	ui.observe_size(r.root, resized);
@@ -1199,8 +1205,6 @@ fn mount_pane(app: &mut Tern, id: u64) {
 			<header ref=bar class="tn-head"
 				on:dblclick={move |app: &mut Tern, _| head_double_click(app, id)}
 				on:pointerdown={move |app: &mut Tern, ev| head_press(app, id, ev)}>
-				<span class="tn-gl-grip" aria-hidden="true"
-					title="Drag onto a block, a tab or New tab to keep it there"><i:grip/></span>
 				<span ref=glyph class="tn-glyph" aria-hidden="true"><i:terminal/></span>
 				<span ref=status class="tn-st"/>
 				<span ref=title class="tn-title"/>
@@ -1222,18 +1226,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 					data-tip-side="above"
 					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 					on:click={move |app: &mut Tern, _| { app.session.focus(id); Command::Zoom.run(app); }}><i:expand/></button>
-				<button class="icon-btn tn-hb tn-gl" title="Keep beside" aria-label="Keep beside"
-					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-					on:click={|app: &mut Tern, _| super::glimpse::keep(app, super::file::Where::Beside)}><i:split/></button>
-				<button class="icon-btn tn-hb tn-gl" title="Keep in a new tab" aria-label="Keep in a new tab"
-					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-					on:click={|app: &mut Tern, _| super::glimpse::keep(app, super::file::Where::Tab)}><i:tabs-h/></button>
-				<button class="icon-btn tn-hb" title={Command::ClosePane.title()} aria-label="Close block"
+				<button class="icon-btn tn-hb tn-close" title={Command::ClosePane.title()} aria-label="Close block"
 					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 					on:click={move |app: &mut Tern, _| { super::guard::close(app, super::guard::Target::Pane(id)); }}><i:x/></button>
 			</header>
 			<div ref=body class="tn-body"/>
-			<footer class="tn-gl-foot">"Click outside or press Esc to close · drag the header to keep it"</footer>
 		</section>
 	);
 	// Its own retained fragment: output in one pane re-records that pane

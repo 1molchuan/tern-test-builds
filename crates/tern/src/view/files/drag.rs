@@ -50,10 +50,12 @@
 use std::path::{Path, PathBuf};
 
 use stencil_files::{model::NodeIx, ops::Op};
-use stencil_kit::Selection;
+use stencil_kit::{
+	Selection,
+	drag::{self, Arm, AutoScroll, Axis},
+};
 use stencil_ui::{
-	DragData, DragOps, DropOp, Event, EventKind, Modifiers, NodeId, PointerButton, ScrollBehavior,
-	TimerId, Ui, ui,
+	DragData, DragOps, DropOp, Event, EventKind, Modifiers, NodeId, PointerButton, TimerId, Ui, ui,
 };
 
 use super::{
@@ -76,8 +78,6 @@ const SPRING_MS: f64 = 600.0;
 const EDGE: f32 = 24.0;
 /// The fastest edge scroll (the sheet's px per tick).
 const SCROLL_MAX: f32 = 14.0;
-/// Edge scroll tick (ms).
-const TICK_MS: f64 = 16.0;
 /// The most files one drop opens in blocks (the tree's multi-open cap).
 const OPEN_MAX: usize = 20;
 
@@ -93,14 +93,13 @@ pub struct DragSession {
 /// An armed press on a row.
 struct Press {
 	/// Where it started.
-	at:      (f32, f32),
+	arm:     Arm,
 	/// The root's host.
 	host:    HostId,
 	/// What a drag would carry.
 	paths:   Vec<PathBuf>,
-	/// The multi-selection the press collapsed, and the row count then:
-	/// put back when the drag starts.
-	restore: Option<(Selection, usize)>,
+	/// The multi-selection the press collapsed, its root and shown tree.
+	restore: Option<(Selection<NodeIx>, filetree::RootKey, bool)>,
 }
 
 /// The drag's view state (on [`super::TreeView::drag`]).
@@ -114,10 +113,8 @@ pub struct DragState {
 	lit:         Option<NodeId>,
 	/// A closed folder waiting to spring open, and its timer.
 	spring:      Option<(NodeIx, TimerId)>,
-	/// Edge scroll speed (px per tick; 0: none).
-	speed:       f32,
-	/// The edge scroll timer runs.
-	ticking:     bool,
+	/// Edge scroll state.
+	scroll:      AutoScroll,
 	/// A drag is over the tree.
 	over:        bool,
 	/// The pointer, at the last `DragOver`.
@@ -174,7 +171,7 @@ pub fn arm(app: &mut Tern, row: usize, ev: &Event) {
 		return;
 	};
 	let (_, flat, sel) = root.shown();
-	let selected = sel.contains(row);
+	let selected = flat.get(row).is_some_and(|r| sel.contains(&r.tail));
 	let paths = if selected {
 		filetree::paths_of(root, filetree::top_most(root))
 	} else {
@@ -183,16 +180,22 @@ pub fn arm(app: &mut Tern, row: usize, ev: &Event) {
 	if paths.is_empty() {
 		return;
 	}
-	let restore = (selected && sel.len() > 1).then(|| (sel.clone(), flat.len()));
-	app.tree.drag.press = Some(Press { at: (ev.x, ev.y), host: root.key.host, paths, restore });
+	let restore = (selected && sel.len() > 1)
+		.then(|| (sel.clone(), root.key.clone(), root.filter.as_ref().is_some_and(|f| f.answered)));
+	app.tree.drag.press = Some(Press {
+		arm: Arm::new([ev.x, ev.y], THRESHOLD, Axis::Both),
+		host: root.key.host,
+		paths,
+		restore,
+	});
 }
 
 /// Past the threshold, an armed press starts the system drag.
 fn pointermove(app: &mut Tern, ev: &mut Event) {
-	let Some(press) = &app.tree.drag.press else {
+	let Some(press) = &mut app.tree.drag.press else {
 		return;
 	};
-	if (ev.x - press.at.0).hypot(ev.y - press.at.1) < THRESHOLD {
+	if !press.arm.advance([ev.x, ev.y]) {
 		return;
 	}
 	let Some(Press { host, paths, restore, .. }) = app.tree.drag.press.take() else {
@@ -200,11 +203,14 @@ fn pointermove(app: &mut Tern, ev: &mut Event) {
 	};
 	// The press selected its row alone; the drag carries (and shows) the
 	// selection it was part of.
-	if let Some((sel, rows)) = restore
+	if let Some((mut sel, key, filtering)) = restore
 		&& let Some(root) = app.session.files.root_mut()
-		&& root.shown().1.len() == rows
+		&& root.key == key
+		&& root.filter.as_ref().is_some_and(|f| f.answered) == filtering
 	{
-		*root.shown_mut().2 = sel;
+		let (tree, _, current) = root.shown_mut();
+		sel.retain(|key| tree.is_live(*key));
+		*current = sel;
 		app.session.files.generation += 1;
 		super::sync_rows(app, true);
 	}
@@ -396,7 +402,7 @@ fn light(app: &mut Tern, node: Option<NodeId>) {
 fn clear_hover(app: &mut Tern) {
 	light(app, None);
 	spring(app, None);
-	app.tree.drag.speed = 0.0;
+	app.tree.drag.scroll.stop(&mut app.ui);
 }
 
 /// Keeps closed folder `node` waiting to open, or cancels the wait.
@@ -428,36 +434,19 @@ fn spring(app: &mut Tern, node: Option<NodeIx>) {
 fn edge_scroll(app: &mut Tern, y: f32) {
 	let r = app.ui.rect(app.tree.body);
 	let z = super::zoom::factor(app);
-	let (top, bottom) = ((y - r.y) / z, (r.y + r.h - y) / z);
-	let speed = z
-		* if top < EDGE {
-			-SCROLL_MAX * ((EDGE - top) / EDGE).min(1.0)
-		} else if bottom < EDGE {
-			SCROLL_MAX * ((EDGE - bottom) / EDGE).min(1.0)
-		} else {
-			0.0
-		};
-	let d = &mut app.tree.drag;
-	d.speed = speed;
-	if speed != 0.0 && !d.ticking {
-		d.ticking = true;
-		app.ui.after(TICK_MS, tick);
-	}
+	let speed = drag::edge_speed(y, r.y, r.h, z, EDGE, SCROLL_MAX);
+	app.tree.drag.scroll.update(&mut app.ui, speed, tick);
 }
 
 /// One edge scroll step; the highlight follows the row now under the
 /// pointer.
 fn tick(app: &mut Tern) {
-	let (speed, over) = (app.tree.drag.speed, app.tree.drag.over);
-	if speed == 0.0 || !over {
-		app.tree.drag.ticking = false;
+	let speed = app.tree.drag.scroll.tick();
+	if speed == 0.0 || !app.tree.drag.over {
 		return;
 	}
 	let body = app.tree.body;
-	let [left, top] = app.ui.node(body).scroll;
-	app.ui
-		.scroll_to(body, left, top + speed, ScrollBehavior::Auto);
-	if app.ui.node(body).scroll[1] != top {
+	if drag::scroll(&mut app.ui, body, speed) {
 		super::rows::scrolled(app);
 		let (x, y) = app.tree.drag.pointer;
 		let lit = app
@@ -469,7 +458,7 @@ fn tick(app: &mut Tern) {
 			light(app, lit);
 		}
 	}
-	app.ui.after(TICK_MS, tick);
+	app.tree.drag.scroll.update(&mut app.ui, speed, tick);
 }
 
 /// A drop on the tree: moves or copies into the target folder.
@@ -489,6 +478,7 @@ fn tree_drop(app: &mut Tern, ev: &mut Event) {
 	app.tree.drag.over = false;
 	clear_hover(app);
 	let (Some(target), Some(performed)) = (target, ev.drop_operation()) else {
+		finish_tree(app, drag::Finish::Cancel(None));
 		return;
 	};
 	let Some(root) = app.session.files.root() else {
@@ -533,8 +523,23 @@ fn tree_drop(app: &mut Tern, ev: &mut Event) {
 		DropOp::Copy | DropOp::Link => Op::Copy { items, into },
 		DropOp::Move => Op::Move { items, into },
 	};
-	filetree::run_op(&mut app.session, op, label, false, false);
-	app.render_files();
+	finish_tree(app, drag::Finish::Commit(Some((op, label))));
+}
+
+/// Applies a validated file drop or clears a refused target.
+fn finish_tree(app: &mut Tern, outcome: drag::Finish<Option<(Op, String)>>) {
+	drag::finish(
+		app,
+		outcome,
+		|app, operation| {
+			if let Some((op, label)) = operation {
+				filetree::run_op(&mut app.session, op, label, false, false);
+				app.render_files();
+			}
+		},
+		|app, _| clear_hover(app),
+		None,
+	);
 }
 
 /// The toast's headline: "Moved 3 items to src", "Copied a.rs to src".

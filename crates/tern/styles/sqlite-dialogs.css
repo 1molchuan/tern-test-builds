@@ -67,7 +67,6 @@
 	background: var(--card);
 	box-shadow: 0 0 0 1px var(--l1);
 	overflow: auto;
-	scrollbar-width: thin;
 }
 .sq-lt-head,
 .sq-lt-row {
@@ -208,7 +207,6 @@
 	box-shadow: inset 0 0 0 1px var(--l1);
 	user-select: text;
 	-webkit-user-select: text;
-	scrollbar-width: thin;
 }
 .sq-sql-label {
 	display: flex;
@@ -391,7 +389,6 @@
 		background: var(--card);
 		box-shadow: inset 0 0 0 1px var(--l1);
 		outline: none;
-		scrollbar-width: thin;
 		&:focus-visible {
 			box-shadow:
 				inset 0 0 0 1px rgb(from var(--accent) r g b/60%),
@@ -478,7 +475,6 @@
 	min-height: 0;
 	max-height: 340px;
 	overflow: auto;
-	scrollbar-width: thin;
 	> * {
 		flex: none;
 	}
@@ -856,7 +852,6 @@
 	max-height: 348px;
 	padding: 4px;
 	overflow: auto;
-	scrollbar-width: thin;
 }
 .sq-ex-it {
 	position: relative;

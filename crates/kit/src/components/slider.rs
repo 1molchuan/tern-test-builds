@@ -8,8 +8,11 @@
 //! it (pointer capture). Clicks stop at the slider, so using one inside a
 //! menu leaves the menu open.
 
+mod range;
+
 use std::rc::Rc;
 
+pub use range::{RangeFormat, RangeSlider, RangeSpec, slider_decimals, slider_default_step};
 use stencil_ui::{
 	Component, Event, EventKind, Handle, HasUi, IntoChild, Key, NodeId, PointerButton, Props, Tag,
 	Ui,
@@ -71,6 +74,23 @@ impl<A: 'static> Slider<A> {
 	/// on the first step.
 	pub fn new(label: impl Into<String>, steps: Vec<String>) -> Self {
 		Self { label: label.into(), steps, ..Self::default() }
+	}
+
+	/// A continuous slider over the inclusive interval `min..=max`.
+	pub fn continuous(
+		label: impl Into<String>,
+		min: f64,
+		max: f64,
+		value: f64,
+	) -> ContinuousSlider<A> {
+		ContinuousSlider {
+			label: label.into(),
+			min,
+			max: max.max(min),
+			value,
+			on_input: None,
+			on_commit: None,
+		}
 	}
 }
 
@@ -329,6 +349,274 @@ impl<A: HasUi> Component<A> for Slider<A> {
 			}
 		});
 		handle
+	}
+}
+
+/// Callback for a continuous slider value change.
+type OnContinuousValue<A> = Rc<dyn Fn(&mut A, &f64)>;
+
+/// A continuous slider with a numeric value.
+pub struct ContinuousSlider<A: 'static> {
+	label:     String,
+	min:       f64,
+	max:       f64,
+	value:     f64,
+	on_input:  Option<OnContinuousValue<A>>,
+	on_commit: Option<OnContinuousValue<A>>,
+}
+
+impl<A: 'static> ContinuousSlider<A> {
+	/// Runs whenever the value changes.
+	#[must_use]
+	pub fn on_input(mut self, f: impl Fn(&mut A, &f64) + 'static) -> Self {
+		self.on_input = Some(Rc::new(f));
+		self
+	}
+
+	/// Runs when a pointer gesture or keyboard change ends.
+	#[must_use]
+	pub fn on_commit(mut self, f: impl Fn(&mut A, &f64) + 'static) -> Self {
+		self.on_commit = Some(Rc::new(f));
+		self
+	}
+}
+
+/// Handle to a continuous slider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContinuousSliderHandle {
+	/// The slider container.
+	pub root:  NodeId,
+	/// The focusable track.
+	pub track: NodeId,
+	/// The bar whose bounds define the pointer's value.
+	pub bar:   NodeId,
+}
+
+impl Handle for ContinuousSliderHandle {
+	fn root(&self) -> NodeId {
+		self.root
+	}
+}
+
+struct ContinuousState<A: 'static> {
+	track:     NodeId,
+	bar:       NodeId,
+	fill:      NodeId,
+	thumb:     NodeId,
+	text:      NodeId,
+	min:       f64,
+	max:       f64,
+	value:     f64,
+	dragging:  bool,
+	on_input:  Option<OnContinuousValue<A>>,
+	on_commit: Option<OnContinuousValue<A>>,
+}
+
+impl ContinuousSliderHandle {
+	/// Sets the value without invoking callbacks.
+	pub fn set_value<A: 'static>(self, ui: &mut Ui<A>, value: f64) {
+		continuous_show(ui, self.root, value);
+	}
+
+	/// Replaces the inclusive interval and clamps the current value.
+	pub fn set_range<A: 'static>(self, ui: &mut Ui<A>, min: f64, max: f64) {
+		let Some(s) = ui.state_mut::<ContinuousState<A>>(self.root) else {
+			return;
+		};
+		s.min = min;
+		s.max = max.max(min);
+		let value = s.value;
+		ui.set_attr(self.track, "aria-valuemin", min.to_string());
+		ui.set_attr(self.track, "aria-valuemax", max.max(min).to_string());
+		continuous_show(ui, self.root, value);
+	}
+}
+
+fn continuous_show<A: 'static>(ui: &mut Ui<A>, root: NodeId, value: f64) {
+	let Some(s) = ui.state_mut::<ContinuousState<A>>(root) else {
+		return;
+	};
+	let value = value.clamp(s.min, s.max);
+	s.value = value;
+	let fraction = if s.max > s.min {
+		(value - s.min) / (s.max - s.min)
+	} else {
+		0.0
+	};
+	let (track, fill, thumb, text, min) = (s.track, s.fill, s.thumb, s.text, s.min);
+	let pct = (fraction * 100.0) as f32;
+	ui.style(fill).set(P::Width, Length::Percent(pct));
+	ui.style(thumb).set(P::Left, Length::Percent(pct));
+	ui.set_text(text, &value.to_string());
+	ui.set_attr(track, "aria-valuenow", value.to_string());
+	ui.set_attr(track, "aria-valuetext", value.to_string());
+	ui.toggle_class(root, "min", value == min);
+}
+
+fn continuous_input<A: HasUi>(app: &mut A, root: NodeId, value: f64) -> bool {
+	let ui = app.ui();
+	let Some(s) = ui.state::<ContinuousState<A>>(root) else {
+		return false;
+	};
+	let value = value.clamp(s.min, s.max);
+	if value == s.value {
+		return false;
+	}
+	let callback = s.on_input.clone();
+	continuous_show(ui, root, value);
+	if let Some(callback) = callback {
+		callback(app, &value);
+	}
+	true
+}
+
+fn continuous_commit<A: HasUi>(app: &mut A, root: NodeId) {
+	let Some((callback, value)) = app
+		.ui()
+		.state::<ContinuousState<A>>(root)
+		.map(|s| (s.on_commit.clone(), s.value))
+	else {
+		return;
+	};
+	if let Some(callback) = callback {
+		callback(app, &value);
+	}
+}
+
+fn continuous_at<A: 'static>(ui: &mut Ui<A>, root: NodeId, x: f32) -> Option<f64> {
+	let (bar, min, max) = ui
+		.state::<ContinuousState<A>>(root)
+		.map(|s| (s.bar, s.min, s.max))?;
+	let rect = ui.rect(bar);
+	let t = f64::from(((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0));
+	Some(min + t * (max - min))
+}
+
+impl<A: HasUi> Component<A> for ContinuousSlider<A> {
+	type Handle = ContinuousSliderHandle;
+
+	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> Self::Handle {
+		let root = ui.create(Tag::Span);
+		ui.add_class(root, "sld");
+		let track = ui.create(Tag::Span);
+		ui.add_class(track, "sld-track");
+		ui.set_attr(track, "role", "slider");
+		ui.set_attr(track, "aria-label", self.label);
+		ui.set_attr(track, "aria-valuemin", self.min.to_string());
+		ui.set_attr(track, "aria-valuemax", self.max.to_string());
+		ui.set_attr(track, "tabindex", "0");
+		let bar = ui.create(Tag::Span);
+		ui.add_class(bar, "sld-bar");
+		let fill = ui.create(Tag::Span);
+		ui.add_class(fill, "sld-fill");
+		let thumb = ui.create(Tag::Span);
+		ui.add_class(thumb, "sld-thumb");
+		let text = ui.create(Tag::Span);
+		ui.add_class(text, "sld-v");
+		ui.set_attr(text, "aria-hidden", "true");
+		ui.append(bar, fill);
+		ui.append(bar, thumb);
+		ui.append(track, bar);
+		ui.append(root, track);
+		ui.append(root, text);
+		ui.append(parent, root);
+		ui.set_state(root, ContinuousState {
+			track,
+			bar,
+			fill,
+			thumb,
+			text,
+			min: self.min,
+			max: self.max,
+			value: self.min,
+			dragging: false,
+			on_input: self.on_input,
+			on_commit: self.on_commit,
+		});
+		continuous_show(ui, root, self.value);
+		ui.on(root, EventKind::Click, |_: &mut A, ev: &mut Event| ev.stop());
+		ui.on(track, EventKind::PointerDown, move |app: &mut A, ev: &mut Event| {
+			if ev.button != PointerButton::Primary {
+				return;
+			}
+			ev.prevent();
+			ev.stop();
+			let ui = app.ui();
+			ui.focus(track);
+			ui.set_pointer_capture(track);
+			ui.add_class(root, "drag");
+			if let Some(s) = ui.state_mut::<ContinuousState<A>>(root) {
+				s.dragging = true;
+			}
+			if let Some(value) = continuous_at(ui, root, ev.x)
+				&& !continuous_input(app, root, value)
+			{
+				let callback = app
+					.ui()
+					.state::<ContinuousState<A>>(root)
+					.and_then(|s| s.on_input.clone());
+				if let Some(callback) = callback {
+					callback(app, &value);
+				}
+			}
+		});
+		ui.on(track, EventKind::PointerMove, move |app: &mut A, ev: &mut Event| {
+			let ui = app.ui();
+			if ui
+				.state::<ContinuousState<A>>(root)
+				.is_some_and(|s| s.dragging)
+				&& let Some(value) = continuous_at(ui, root, ev.x)
+			{
+				continuous_input(app, root, value);
+			}
+		});
+		let end = move |app: &mut A, _: &mut Event| {
+			let ui = app.ui();
+			let dragging = ui
+				.state_mut::<ContinuousState<A>>(root)
+				.is_some_and(|s| std::mem::take(&mut s.dragging));
+			if dragging {
+				ui.remove_class(root, "drag");
+				continuous_commit(app, root);
+			}
+		};
+		ui.on(track, EventKind::PointerUp, end);
+		ui.on(track, EventKind::PointerCancel, end);
+		ui.on(track, EventKind::LostPointerCapture, end);
+		ui.on(track, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
+			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
+				return;
+			}
+			let Some((value, min, max)) = app
+				.ui()
+				.state::<ContinuousState<A>>(root)
+				.map(|s| (s.value, s.min, s.max))
+			else {
+				return;
+			};
+			let step = (max - min) * if ev.mods.shift { 0.1 } else { 0.01 };
+			let next = match ev.key {
+				Some(Key::Left) => value - step,
+				Some(Key::Right) => value + step,
+				Some(Key::Home) => min,
+				Some(Key::End) => max,
+				_ => return,
+			};
+			ev.prevent();
+			ev.stop();
+			if continuous_input(app, root, next) {
+				continuous_commit(app, root);
+			} else {
+				let callback = app
+					.ui()
+					.state::<ContinuousState<A>>(root)
+					.and_then(|s| s.on_input.clone());
+				if let Some(callback) = callback {
+					callback(app, &value);
+				}
+			}
+		});
+		ContinuousSliderHandle { root, track, bar }
 	}
 }
 

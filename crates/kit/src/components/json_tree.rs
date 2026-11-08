@@ -31,11 +31,120 @@ pub enum JsonAction {
 	Copy(String),
 	/// The tree changed shape: render it again.
 	Render,
+	/// An opened value needs its children fetched before rendering again.
+	Expand(String),
 }
 
-/// A JSON viewer's state.
+/// Disclosure state for a tree row with caller-provided presentation and
+/// children.
+#[derive(Clone, Copy, Debug)]
+pub struct JsonDisclosure {
+	state: NodeId,
+	head:  NodeId,
+}
+
+impl JsonDisclosure {
+	/// Connects the element receiving the `open` class to its accessible row or
+	/// button.
+	pub const fn new(state: NodeId, head: NodeId) -> Self {
+		Self { state, head }
+	}
+
+	/// Sets the disclosure state and synchronizes its accessible expanded state.
+	pub fn set_open<A: 'static>(self, ui: &mut Ui<A>, open: bool) {
+		ui.toggle_class(self.state, "open", open);
+		ui.set_attr(self.head, "aria-expanded", if open { "true" } else { "false" });
+	}
+
+	/// Toggles the disclosure and returns whether it is now open.
+	pub fn toggle<A: 'static>(self, ui: &mut Ui<A>) -> bool {
+		let open = !ui.has_class(self.state, "open");
+		self.set_open(ui, open);
+		open
+	}
+}
+
+/// Pending child loads for retained tree rows, keyed by the host's value
+/// handle.
 #[derive(Debug)]
-pub struct JsonTree {
+pub struct JsonLoads<K> {
+	pending: Vec<(NodeId, K)>,
+}
+
+impl<K> Default for JsonLoads<K> {
+	fn default() -> Self {
+		Self { pending: Vec::new() }
+	}
+}
+
+impl<K> JsonLoads<K> {
+	/// Starts a load for a children slot unless that slot is already waiting.
+	pub fn start(&mut self, children: NodeId, key: K) -> bool {
+		if self.pending.iter().any(|(node, _)| *node == children) {
+			return false;
+		}
+		self.pending.push((children, key));
+		true
+	}
+
+	/// Applies available results; return `true` from `ready` to finish a load.
+	pub fn resolve(&mut self, mut ready: impl FnMut(NodeId, &K) -> bool) {
+		self.pending.retain(|(node, key)| !ready(*node, key));
+	}
+
+	/// Forgets loads when the host clears its tree.
+	pub fn clear(&mut self) {
+		self.pending.clear();
+	}
+}
+
+/// A value model for a foldable, lazily traversed JSON-style tree.
+pub trait JsonValue: Clone + PartialEq {
+	/// Looks up a value by its escaped JSON pointer.
+	fn pointer(&self, ptr: &str) -> Option<&Self>;
+	/// Returns this value's display text and token class.
+	fn preview(&self) -> (String, &'static str);
+	/// Number of children currently available; pending children may be unknown.
+	fn child_count(&self) -> usize;
+	/// Iterates children on demand, in display order.
+	fn children(&self) -> Box<dyn Iterator<Item = (String, &Self)> + '_>;
+	/// Whether opening this value requires fetching its children.
+	fn children_pending(&self) -> bool {
+		false
+	}
+	/// Formats this value for copying.
+	fn copy_value(&self) -> String;
+}
+
+impl JsonValue for Json {
+	fn pointer(&self, ptr: &str) -> Option<&Self> {
+		Self::pointer(self, ptr)
+	}
+
+	fn preview(&self) -> (String, &'static str) {
+		preview(self)
+	}
+
+	fn child_count(&self) -> usize {
+		match self {
+			Self::Object(map) => map.len(),
+			Self::Array(items) => items.len(),
+			_ => 0,
+		}
+	}
+
+	fn children(&self) -> Box<dyn Iterator<Item = (String, &Self)> + '_> {
+		entries(self)
+	}
+
+	fn copy_value(&self) -> String {
+		serde_json::to_string_pretty(self).unwrap_or_default()
+	}
+}
+
+/// A JSON viewer's state, parameterized by its value model.
+#[derive(Debug)]
+pub struct JsonTree<V: JsonValue = Json> {
 	/// The `role=tree` element rows go into.
 	pub root: NodeId,
 	/// Open containers by JSON pointer (`""` is the root, open by default).
@@ -43,14 +152,50 @@ pub struct JsonTree {
 	/// Children shown per open container beyond the first page.
 	shown:    HashMap<String, usize>,
 	/// The value shown.
-	value:    Json,
+	value:    V,
 	/// It was rendered since the value or the folding changed.
 	fresh:    bool,
 }
 
-impl JsonTree {
-	/// An empty viewer: a `role=tree` labeled `label` under `parent`.
+impl JsonTree<Json> {
+	/// An empty JSON viewer labeled `label` under `parent`.
 	pub fn mount<A: 'static>(ui: &mut Ui<A>, parent: NodeId, label: &str) -> Self {
+		Self::mount_value(ui, parent, label, Json::Null)
+	}
+
+	/// Wraps a caller-rendered nested tree whose root and children are retained
+	/// by the host.
+	pub fn retained(root: NodeId) -> Self {
+		Self { root, open: HashSet::new(), shown: HashMap::new(), value: Json::Null, fresh: false }
+	}
+
+	/// Toggles a retained tree's root, using `head` as its accessible disclosure
+	/// control.
+	pub fn toggle_retained<A: 'static>(&self, ui: &mut Ui<A>, head: NodeId) -> bool {
+		JsonDisclosure::new(self.root, head).toggle(ui)
+	}
+
+	/// Toggles a retained row and starts a lazy load if its children slot is
+	/// empty.
+	///
+	/// Returns `true` only when the host should fetch or supply the children.
+	pub fn toggle_retained_load<A: 'static, K>(
+		&self,
+		ui: &mut Ui<A>,
+		head: NodeId,
+		children: NodeId,
+		loads: &mut JsonLoads<K>,
+		key: K,
+	) -> bool {
+		self.toggle_retained(ui, head)
+			&& ui.children(children).is_empty()
+			&& loads.start(children, key)
+	}
+}
+
+impl<V: JsonValue> JsonTree<V> {
+	/// Creates a viewer with an initial model.
+	pub fn mount_value<A: 'static>(ui: &mut Ui<A>, parent: NodeId, label: &str, value: V) -> Self {
 		let root = ui.create(Tag::Div);
 		ui.add_class(root, "dt-json");
 		ui.add_class(root, "dt-code");
@@ -59,11 +204,11 @@ impl JsonTree {
 		ui.append(parent, root);
 		let mut open = HashSet::new();
 		open.insert(String::new());
-		Self { root, open, shown: HashMap::new(), value: Json::Null, fresh: false }
+		Self { root, open, shown: HashMap::new(), value, fresh: false }
 	}
 
 	/// Shows `value` (renders only when it differs from the one shown).
-	pub fn set<A: 'static>(&mut self, ui: &mut Ui<A>, value: &Json) {
+	pub fn set<A: 'static>(&mut self, ui: &mut Ui<A>, value: &V) {
 		if self.fresh && self.value == *value {
 			return;
 		}
@@ -93,9 +238,7 @@ impl JsonTree {
 				.to_string();
 			let value = self.value.pointer(&ptr)?;
 			return match act.as_str() {
-				"value" => {
-					Some(JsonAction::Copy(serde_json::to_string_pretty(value).unwrap_or_default()))
-				},
+				"value" => Some(JsonAction::Copy(value.copy_value())),
 				"path" => Some(JsonAction::Copy(path(&ptr))),
 				"more" => {
 					*self.shown.entry(ptr).or_insert(0) += PAGE;
@@ -105,22 +248,26 @@ impl JsonTree {
 			};
 		}
 		let value = self.value.pointer(&ptr)?;
-		if !is_container(value) {
+		if value.child_count() == 0 && !value.children_pending() {
 			return None;
 		}
 		if !self.open.remove(&ptr) {
-			self.open.insert(ptr);
+			let pending = value.children_pending();
+			self.open.insert(ptr.clone());
+			if pending {
+				return Some(JsonAction::Expand(ptr));
+			}
 		}
 		Some(JsonAction::Render)
 	}
 
 	/// Folds open every container down to `depth` levels.
 	pub fn expand_to(&mut self, depth: usize) {
-		fn walk(v: &Json, ptr: String, depth: usize, open: &mut HashSet<String>) {
-			if depth == 0 || !is_container(v) {
+		fn walk<V: JsonValue>(v: &V, ptr: String, depth: usize, open: &mut HashSet<String>) {
+			if depth == 0 || v.child_count() == 0 {
 				return;
 			}
-			for (key, child) in entries(v).take(PAGE) {
+			for (key, child) in v.children().take(PAGE) {
 				walk(child, format!("{ptr}/{}", escape(&key)), depth - 1, open);
 			}
 			open.insert(ptr);
@@ -182,8 +329,7 @@ impl Line {
 				ui.set_attr(tw, "aria-hidden", "true");
 				if let Some(open) = open {
 					ui.add_class(tw, "kids");
-					ui.toggle_class(tw, "open", open);
-					ui.set_attr(row, "aria-expanded", if open { "true" } else { "false" });
+					JsonDisclosure::new(tw, row).set_open(ui, open);
 				}
 				if let Some(key) = &key {
 					span(ui, row, "dt-json-key", key);
@@ -220,15 +366,6 @@ impl Line {
 /// `n` as px arithmetic (depths stay tiny).
 fn precision(n: usize) -> f32 {
 	u16::try_from(n).map_or(f32::MAX, f32::from)
-}
-
-/// Whether `v` is an object or array with something to unfold.
-fn is_container(v: &Json) -> bool {
-	match v {
-		Json::Object(m) => !m.is_empty(),
-		Json::Array(a) => !a.is_empty(),
-		_ => false,
-	}
 }
 
 /// A container's children with their keys (indices for arrays).
@@ -285,8 +422,8 @@ fn preview(v: &Json) -> (String, &'static str) {
 }
 
 /// Flattens `v` into rows, children of open containers paged.
-fn flatten(
-	v: &Json,
+fn flatten<V: JsonValue>(
+	v: &V,
 	key: Option<String>,
 	ptr: String,
 	depth: usize,
@@ -294,8 +431,8 @@ fn flatten(
 	shown: &HashMap<String, usize>,
 	out: &mut Vec<Line>,
 ) {
-	let (text, kind) = preview(v);
-	let container = is_container(v);
+	let (text, kind) = v.preview();
+	let container = v.child_count() != 0 || v.children_pending();
 	let is_open = container && open.contains(&ptr);
 	out.push(Line::Value {
 		key,
@@ -305,16 +442,12 @@ fn flatten(
 		kind,
 		open: container.then_some(is_open),
 	});
-	if !is_open {
+	if !is_open || v.children_pending() {
 		return;
 	}
-	let len = match v {
-		Json::Object(m) => m.len(),
-		Json::Array(a) => a.len(),
-		_ => 0,
-	};
+	let len = v.child_count();
 	let limit = PAGE + shown.get(&ptr).copied().unwrap_or(0);
-	for (k, child) in entries(v).take(limit) {
+	for (k, child) in v.children().take(limit) {
 		let child_ptr = format!("{ptr}/{}", escape(&k));
 		flatten(child, Some(k), child_ptr, depth + 1, open, shown, out);
 	}

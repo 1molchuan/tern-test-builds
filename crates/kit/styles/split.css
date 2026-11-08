@@ -1,4 +1,5 @@
-/* split view (sv-): two panes, a 1px hairline grip with a 7px hit strip (accent while hovered, held or focused), kit-only */
+/* Split view (sv-): pane and separator slots; the default two-pane view has
+   a 1px hairline grip with a 7px hit strip. */
 .sv {
 	display: flex;
 	flex: 1 1 auto;

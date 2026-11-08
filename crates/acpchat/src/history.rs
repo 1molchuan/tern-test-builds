@@ -30,11 +30,6 @@ impl History {
 		Self { path: Some(path), items }
 	}
 
-	/// The prompts, oldest first.
-	pub fn items(&self) -> &[String] {
-		&self.items
-	}
-
 	/// Remembers a sent prompt, trimmed; a blank one or a repeat of the last
 	/// is skipped. The file gets it after what other chats wrote since.
 	pub fn push(&mut self, text: &str) {
@@ -54,6 +49,65 @@ impl History {
 		}
 		if let Err(error) = write(path, &saved) {
 			tracing::warn!(%error, path = %path.display(), "the prompt history was not saved");
+		}
+	}
+}
+
+/// The direction of history navigation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dir {
+	/// Toward older prompts.
+	Up,
+	/// Toward newer prompts.
+	Down,
+}
+
+/// A browsing session, including the draft replaced by history.
+#[derive(Debug, Default)]
+pub struct Browse {
+	at:    Option<usize>,
+	draft: String,
+}
+
+impl Browse {
+	/// Creates an inactive browsing session.
+	pub(crate) const fn new() -> Self {
+		Self { at: None, draft: String::new() }
+	}
+
+	/// Ends browsing after submission.
+	pub(crate) fn reset(&mut self) {
+		self.at = None;
+		self.draft.clear();
+	}
+
+	/// Steps toward older or newer prompts, returning a replacement draft.
+	pub(crate) fn step(&mut self, history: &History, text: &str, dir: Dir) -> Option<String> {
+		let count = history.items.len();
+		if count == 0 {
+			return None;
+		}
+		let from = match self.at {
+			Some(at) => at,
+			None if dir == Dir::Up => {
+				text.clone_into(&mut self.draft);
+				count
+			},
+			None => return None,
+		};
+		let to = match dir {
+			Dir::Up => from.saturating_sub(1),
+			Dir::Down => (from + 1).min(count),
+		};
+		if to == from {
+			return None;
+		}
+		if to == count {
+			self.at = None;
+			Some(std::mem::take(&mut self.draft))
+		} else {
+			self.at = Some(to);
+			Some(history.items[to].clone())
 		}
 	}
 }

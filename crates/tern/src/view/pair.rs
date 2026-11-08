@@ -9,7 +9,7 @@
 mod sheet;
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-pub use sheet::{Script, Sheet, Step, is_open, mount, open, poll, state};
+pub use sheet::{Script, Sheet, Step, is_open, open, poll, state};
 use stencil_kit::ToastLevel;
 
 use super::Tern;

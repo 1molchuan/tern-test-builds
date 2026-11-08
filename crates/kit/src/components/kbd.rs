@@ -16,6 +16,12 @@ impl Kbd {
 		self.key = key.into();
 		self
 	}
+
+	/// Sets the keycap glyph in an existing element.
+	pub fn mount_into<A: 'static>(self, ui: &mut Ui<A>, root: NodeId) -> NodeId {
+		ui.set_text(root, &self.key);
+		root
+	}
 }
 
 impl<A: 'static> Component<A> for Kbd {
@@ -36,7 +42,60 @@ impl<A: 'static> Component<A> for Kbd {
 #[derive(Clone, Debug, Default)]
 pub struct Kbds {
 	/// The keys in order.
-	keys: Vec<String>,
+	keys:         Vec<String>,
+	/// Whether keys are names rather than a sequence with separators.
+	literal_then: bool,
+}
+
+/// Translates a key name to its macOS keycap glyph.
+pub fn keycap(key: &str) -> String {
+	let lower = key.to_ascii_lowercase();
+	let glyph = match lower.as_str() {
+		"ctrl" | "control" => "⌃",
+		"alt" | "option" | "opt" => "⌥",
+		"shift" => "⇧",
+		"cmd" | "command" | "meta" | "super" | "win" => "⌘",
+		"enter" | "return" => "⏎",
+		"esc" | "escape" => "esc",
+		"tab" => "⇥",
+		"backspace" => "⌫",
+		"delete" | "del" => "⌦",
+		"space" => "space",
+		"up" => "↑",
+		"down" => "↓",
+		"left" => "←",
+		"right" => "→",
+		"pageup" => "⇞",
+		"pagedown" => "⇟",
+		"home" => "↖",
+		"end" => "↘",
+		_ => {
+			let function = lower.len() > 1
+				&& lower.starts_with('f')
+				&& lower[1..].bytes().all(|b| b.is_ascii_digit());
+			return if function || key.chars().count() == 1 {
+				key.to_uppercase()
+			} else {
+				key.to_owned()
+			};
+		},
+	};
+	glyph.to_owned()
+}
+
+/// Returns the spoken name of a key.
+pub fn spoken_key(key: &str) -> String {
+	let lower = key.to_ascii_lowercase();
+	let name = match lower.as_str() {
+		"ctrl" | "control" => "Control",
+		"alt" | "option" | "opt" => "Option",
+		"shift" => "Shift",
+		"cmd" | "command" | "meta" | "super" | "win" => "Command",
+		"enter" | "return" => "Return",
+		"esc" | "escape" => "Escape",
+		_ => return keycap(key),
+	};
+	name.to_owned()
 }
 
 impl Kbds {
@@ -47,18 +106,23 @@ impl Kbds {
 	#[must_use]
 	pub fn keys(mut self, keys: &[&str]) -> Self {
 		self.keys = keys.iter().map(|&k| k.to_owned()).collect();
+		self.literal_then = false;
 		self
 	}
-}
 
-impl<A: 'static> Component<A> for Kbds {
-	type Handle = NodeId;
+	/// Sets key names, translating them to platform glyphs.
+	#[must_use]
+	pub fn named_keys(mut self, keys: &[&str]) -> Self {
+		self.keys = keys.iter().map(|key| keycap(key)).collect();
+		self.literal_then = true;
+		self
+	}
 
-	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> NodeId {
-		let root = ui.create(Tag::Span);
+	/// Mounts keycaps into an existing chord container.
+	pub fn mount_into<A: 'static>(self, ui: &mut Ui<A>, root: NodeId) -> NodeId {
 		ui.add_class(root, "kbds");
 		for key in self.keys {
-			if key == Self::THEN {
+			if !self.literal_then && key == Self::THEN {
 				let then = ui.create(Tag::Span);
 				ui.add_class(then, "kbd-then");
 				ui.append_text(then, Self::THEN);
@@ -67,7 +131,33 @@ impl<A: 'static> Component<A> for Kbds {
 				Component::<A>::mount(Kbd { key }, ui, root);
 			}
 		}
+		root
+	}
+}
+
+impl<A: 'static> Component<A> for Kbds {
+	type Handle = NodeId;
+
+	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> NodeId {
+		let root = ui.create(Tag::Span);
+		self.mount_into(ui, root);
 		ui.append(parent, root);
 		root
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{keycap, spoken_key};
+
+	#[test]
+	fn modifiers_and_named_keys_take_platform_glyphs() {
+		let caps: Vec<String> =
+			["ctrl", "Shift", "cmd", "enter", "o", "f5", "f12", "fn", "up", "Space"]
+				.iter()
+				.map(|k| keycap(k))
+				.collect();
+		assert_eq!(caps, ["⌃", "⇧", "⌘", "⏎", "O", "F5", "F12", "fn", "↑", "space"]);
+		assert_eq!(spoken_key("ctrl"), "Control");
 	}
 }

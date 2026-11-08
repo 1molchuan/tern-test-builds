@@ -31,7 +31,6 @@ mod minimap;
 mod model;
 
 use stencil_git::repo::{Open, OpenMode};
-use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, ScrollBehavior, ScrollPhase, Ui, ui};
 
 pub use self::{
@@ -154,19 +153,6 @@ pub fn mount(app: &mut Tern, id: u64) {
 						<div ref=space class="kd-space"/>
 					</div>
 					<div ref=state class="kd-state"/>
-					<div ref=find class="kd-find">
-						<i:search/>
-						<input ref=input class="kd-q" placeholder="Find in diff" spellcheck="false"
-							on:input={move |app: &mut Tern, ev| head::find_input(app, id, ev)}
-							on:keydown={move |app: &mut Tern, ev| head::find_key(app, id, ev)}/>
-						<span ref=count class="kd-n"/>
-						<button class="icon-btn" title="Previous match  ⇧⏎" aria-label="Previous match"
-							on:click={move |app: &mut Tern, _| head::find_step(app, id, -1)}><i:chev-up/></button>
-						<button class="icon-btn" title="Next match  ⏎" aria-label="Next match"
-							on:click={move |app: &mut Tern, _| head::find_step(app, id, 1)}><i:chev/></button>
-						<button class="icon-btn" title="Close  Esc" aria-label="Close find"
-							on:click={move |app: &mut Tern, _| head::find_close(app, id)}><i:x/></button>
-					</div>
 				</div>
 				<div ref=mini class="kd-mini" title="Changes — click to jump"
 					on:pointerdown={move |app: &mut Tern, ev| minimap::press(app, id, ev)}
@@ -176,12 +162,33 @@ pub fn mount(app: &mut Tern, id: u64) {
 			<div ref=foot class="kd-foot"/>
 		</div>
 	);
+	let find = stencil_code::find::FindBar::mount(
+		ui,
+		r.view,
+		id,
+		head::DiffFind,
+		stencil_code::find::FindSkin {
+			root:           "kd-find",
+			row:            "kd-find-row",
+			input:          "kd-q",
+			count:          "kd-n",
+			toggle:         "kd-find-toggle",
+			button:         "icon-btn",
+			replacement:    "kd-find-replace",
+			replace_button: "kd-find-replace-button",
+		},
+	);
+	let find = find.nodes();
+	ui.set_attr(find.query, "placeholder", "Find in diff");
+	ui.on(find.query, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
+		head::find_arrow(app, id, ev);
+	});
 	let n = Nodes {
 		root:   r.root,
 		head:   r.head,
-		find:   r.find,
-		input:  r.input,
-		count:  r.count,
+		find:   find.root,
+		input:  find.query,
+		count:  find.count,
 		body:   r.body,
 		hscr:   r.hscr,
 		hspace: r.hspace,

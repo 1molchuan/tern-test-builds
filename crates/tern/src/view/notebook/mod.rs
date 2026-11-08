@@ -368,7 +368,7 @@ impl NotebookView {
 /// sync.
 pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) -> NotebookView {
 	let bar = ui!(ui, body =>
-		<div class="nb-bar" role="toolbar" aria-label="Notebook">
+		<div class="nb-bar" aria-label="Notebook">
 			<span class="nb-ic" aria-hidden="true"><i:app-python/></span>
 			<span ref=loc class="nb-loc"><span ref=dir class="nb-dir"/><span ref=name class="nb-name"/></span>
 			<span ref=dot class="nb-dot" role="img" aria-label="Unsaved changes" title="Unsaved changes  ⌘S"/>
@@ -391,7 +391,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 				<span class="nb-div"/>
 				<button ref=chip class="nb-chip" aria-haspopup="menu"
 					on:click={move |app: &mut Tern, ev| kernel::chip_menu(app, id, ev)}>
-					<span class="nb-chip-dot"/><span ref=label class="nb-chip-l"/>
+					<span class="nb-chip-dot"/><span ref=label/>
 				</button>
 				<button ref=contents class="icon-btn nb-hb nb-tg nb-x" aria-pressed="false"
 					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Contents)}><i:list/></button>
@@ -406,6 +406,10 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 			</span>
 		</div>
 	);
+	stencil_kit::Toolbar::attach(ui, bar.root);
+	let chip_label = stencil_kit::Chip::default()
+		.class("nb-chip-l")
+		.mount(ui, bar.label);
 	for (node, chord) in [
 		(bar.insert, NotebookChord::InsertBelow),
 		(bar.cut, NotebookChord::Cut),
@@ -448,15 +452,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 			<div ref=main class="nb-main">
 				<div ref=scroll class="nb-scroll" tabindex="0" role="list" aria-label="Cells">
 					<div ref=list class="nb-cells"/>
-					<div ref=empty class="nb-empty">
-						<span class="nb-ring"><i:app-python/></span>
-						<div class="nb-empty-t">"An empty notebook"</div>
-						<div class="nb-empty-s">"Add a cell to start: code runs in the kernel, markdown renders in place."</div>
-						<div class="nb-empty-acts">
-							<button class="btn" on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Code)}><i:plus/>"Code"</button>
-							<button class="btn quiet" on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Markdown)}><i:plus/>"Markdown"</button>
-						</div>
-					</div>
+					<div ref=empty/>
 					<div class="nb-end">
 						<button class="nb-add" title="Add a code cell at the end"
 							on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Code)}><i:plus/>"Code"</button>
@@ -481,6 +477,25 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 			</div>
 			<div ref=state class="nb-state"/>
 		</div>
+	);
+	let empty = stencil_kit::Empty::default()
+		.icon(Icon::AppPython)
+		.title("An empty notebook")
+		.body("Add a cell to start: code runs in the kernel, markdown renders in place.")
+		.skin(stencil_kit::EmptySkin {
+			root: "nb-empty",
+			icon: "nb-ring",
+			title: "nb-empty-t",
+			body: "nb-empty-s",
+			actions: "nb-empty-acts",
+			..Default::default()
+		})
+		.mount_into(ui, r.empty);
+	ui!(ui, empty.actions =>
+		<button class="btn" on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Code)}><i:plus/>"Code"</button>
+	);
+	ui!(ui, empty.actions =>
+		<button class="btn quiet" on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Markdown)}><i:plus/>"Markdown"</button>
 	);
 	// The toolbar is the block's top row, over the note and the cells.
 	ui.insert_before(r.root, bar.root, Some(r.note));
@@ -514,7 +529,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 		run_btn: bar.run,
 		stop_btn: bar.stop,
 		chip: bar.chip,
-		chip_label: bar.label,
+		chip_label: chip_label.label,
 		sheet_toggles: [bar.contents, bar.props, bar.vars, bar.help],
 		scroll: r.scroll,
 		list: r.list,
@@ -906,30 +921,44 @@ fn sync_state(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, pha
 	match phase {
 		Phase::Ready => {},
 		Phase::Loading => {
-			ui!(ui, card =>
-				<div class="nb-card loading" role="status">
-					<span class="nb-ring"><i:app-python/></span>
-					<div class="nb-card-t">{format!("Opening {name}…")}</div>
-					<div class="nb-skel"><i/><i/><i/></div>
-				</div>
-			);
+			let state = stencil_kit::Empty::default()
+				.icon(Icon::AppPython)
+				.title(format!("Opening {name}…"))
+				.kind(stencil_kit::EmptyKind::Loading)
+				.skin(stencil_kit::EmptySkin {
+					root: "nb-card",
+					icon: "nb-ring",
+					title: "nb-card-t",
+					..Default::default()
+				})
+				.mount(ui, card);
+			ui.add_class(state.root, "loading");
+			ui!(ui, state.actions => <div class="nb-skel"><i/><i/><i/></div>);
 		},
 		Phase::Failed(message) => {
-			let message = message.clone();
-			ui!(ui, card =>
-				<div class="nb-card error" role="alert">
-					<span class="nb-ring bad"><i:warn/></span>
-					<div class="nb-card-t">{format!("Couldn't open {name}")}</div>
-					<pre class="nb-card-err">{message}</pre>
-					<div class="nb-card-acts">
-						<button class="btn" on:click={move |app: &mut Tern, _| io::retry(app, id)}>
-							<i:repeat/>"Try again"
-						</button>
-						<button class="btn quiet" on:click={|app: &mut Tern, _| open_dialog(app)}>
-							"Open another…"
-						</button>
-					</div>
-				</div>
+			let state = stencil_kit::Empty::default()
+				.icon(Icon::Warn)
+				.title(format!("Couldn't open {name}"))
+				.kind(stencil_kit::EmptyKind::Error)
+				.skin(stencil_kit::EmptySkin {
+					root: "nb-card",
+					icon: "nb-ring",
+					title: "nb-card-t",
+					actions: "nb-card-acts",
+					..Default::default()
+				})
+				.mount(ui, card);
+			let detail = ui!(ui, state.root => <pre class="nb-card-err">{message.clone()}</pre>).root;
+			ui.insert_before(state.root, detail, Some(state.actions));
+			ui!(ui, state.actions =>
+				<button class="btn" on:click={move |app: &mut Tern, _| io::retry(app, id)}>
+					<i:repeat/>"Try again"
+				</button>
+			);
+			ui!(ui, state.actions =>
+				<button class="btn quiet" on:click={|app: &mut Tern, _| open_dialog(app)}>
+					"Open another…"
+				</button>
 			);
 		},
 	}
@@ -1948,7 +1977,10 @@ pub fn keeps(app: &Tern, press: &stencil_ui::KeyPress) -> bool {
 /// A key bubbling out of block `id`'s cell editors: the completion list's
 /// and the tooltip's keys while they show.
 fn assist_key(app: &mut Tern, id: u64, ev: &mut Event) {
-	if complete::key(app, id, ev) || inspect::key(app, id, ev) {
+	if (ev.key == Some(Key::Escape) && drag::cancel(app, id))
+		|| complete::key(app, id, ev)
+		|| inspect::key(app, id, ev)
+	{
 		ev.prevent();
 		ev.stop();
 		return;

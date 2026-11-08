@@ -26,12 +26,12 @@ use std::{
 use flume::{Receiver, Sender, TryRecvError};
 use jiff::Timestamp;
 use stencil_kit::{
-	Dialog, DialogHandle, DialogSize, FieldHandle, Segmented, SegmentedHandle, TextField,
-	ToastLevel, form,
+	Chip, Dialog, DialogHandle, DialogSize, Empty, EmptyKind, FieldHandle, Segmented,
+	SegmentedHandle, SubmitPolicy, TextArea, TextField, ToastLevel, form,
 };
 use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
-use stencil_ui::{Component, Event, NodeId, TimerId, Ui, ui};
+use stencil_ui::{Component, NodeId, TimerId, Ui, ui};
 
 use super::{Tern, account, git::fmt};
 use crate::{
@@ -323,7 +323,13 @@ fn chip_text(status: &EnvStatus, commit: Option<&str>, now: Timestamp) -> String
 		EnvStatus::Building => String::from("Building…"),
 		EnvStatus::Failed { .. } => String::from("Failed"),
 		EnvStatus::Ready { built_at } => {
-			let age = match fmt::ago(built_at.as_second(), now.as_second()).as_str() {
+			let age = match stencil_time::ago(
+				now.as_second(),
+				built_at.as_second(),
+				stencil_time::Format::COMPACT,
+			)
+			.as_str()
+			{
 				"now" => String::from("just now"),
 				age => format!("{age} ago"),
 			};
@@ -460,10 +466,7 @@ fn mount(ui: &mut Ui<Tern>, handle: DialogHandle, choice: Choice) -> Nodes {
 		<div class="ce-head">
 			<div class="ce-line">
 				<span ref=provider class="ce-provider">{choice.label().to_owned()}</span>
-				<span ref=chip class="ce-chip none" role="status" aria-live="polite">
-					<span class="ce-dot" aria-hidden="true"/>
-					<span ref=chip_lbl>"Reading…"</span>
-				</span>
+				<span ref=chip_slot/>
 			</div>
 			<p ref=failure class="ce-fail mono" hidden/>
 			<p ref=github class="ce-hint warn" hidden>
@@ -472,17 +475,37 @@ fn mount(ui: &mut Ui<Tern>, handle: DialogHandle, choice: Choice) -> Nodes {
 			<p ref=stale class="ce-hint" hidden>
 				<i:info/><span>"This snapshot is out of date: it rebuilds after the next Send, or Rebuild now"</span>
 			</p>
-			<p ref=empty class="ce-hint" hidden>
-				<i:info/><span>"No environment yet. Describe how to set this project up; Save builds a snapshot its machines start from"</span>
-			</p>
+			<p ref=empty class="ce-hint" hidden/>
 		</div>
 	);
+	Empty::<Tern>::default()
+		.skin(stencil_kit::EmptySkin { root: "ce-hint", ..Default::default() })
+		.icon(Icon::Info)
+		.body(
+			"No environment yet. Describe how to set this project up; Save builds a snapshot its \
+			 machines start from",
+		)
+		.mount_into(ui, head.empty);
+	let chip = Chip::<Tern>::default()
+		.class("ce-chip")
+		.label("Reading…")
+		.mount(ui, head.chip_slot);
+	ui.add_class(chip.root, "none");
+	ui.set_attr(chip.root, "role", "status");
+	ui.set_attr(chip.root, "aria-live", "polite");
+	let dot = ui!(ui, chip.root => <span class="ce-dot" aria-hidden="true"/>).root;
+	ui.insert_before(chip.root, dot, Some(chip.label));
 	let body = ui!(ui, handle.body =>
 		<div class="ce-main">
-			<p ref=loading class="ce-loading">"Reading this project's environment…"</p>
+			<p ref=loading class="ce-loading"/>
 			<div ref=fields class="ce-form" hidden/>
 		</div>
 	);
+	Empty::<Tern>::default()
+		.skin(stencil_kit::EmptySkin { root: "ce-loading", ..Default::default() })
+		.kind(EmptyKind::Loading)
+		.body("Reading this project's environment…")
+		.mount_into(ui, body.loading);
 	let error = form::error_line(ui, handle.body);
 	let lead = ui
 		.children(handle.foot)
@@ -503,8 +526,8 @@ fn mount(ui: &mut Ui<Tern>, handle: DialogHandle, choice: Choice) -> Nodes {
 	);
 	Nodes {
 		provider: head.provider,
-		chip: head.chip,
-		chip_lbl: head.chip_lbl,
+		chip: chip.root,
+		chip_lbl: chip.label,
 		failure: head.failure,
 		github: head.github,
 		stale: head.stale,
@@ -853,24 +876,28 @@ fn area(
 ) -> NodeId {
 	let mut row = form::stack(ui, rows, label);
 	row.set_help(ui, Some(help));
-	let node = ui!(ui, row.control =>
-		<textarea class="pf-area ce-area" aria-label={name.to_owned()}
-			on:input={move |app: &mut Tern, ev: &mut Event| {
-				let v = app.ui.input_value(ev.current).to_owned();
-				if text == Text::Setup && let Some(open) = &mut app.cloud_env.open {
-					open.tried = true;
-				}
-				edit(app, |d| *text.of(d) = v);
-			}}/>
-	)
-	.root;
 	let prose = text == Text::Notes;
+	let area = TextArea::<Tern>::default()
+		.label(name)
+		.placeholder(placeholder)
+		.value(value)
+		.spellcheck(prose)
+		.submit_policy(SubmitPolicy::Never)
+		.on_input(move |app, value| {
+			if text == Text::Setup
+				&& let Some(open) = &mut app.cloud_env.open
+			{
+				open.tried = true;
+			}
+			let value = value.to_owned();
+			edit(app, |d| *text.of(d) = value);
+		})
+		.mount(ui, row.control);
+	ui.add_class(area.root, "ce-area-frame");
+	let node = area.input;
+	ui.add_class(node, "pf-area");
+	ui.add_class(node, "ce-area");
 	ui.toggle_class(node, "mono", !prose);
-	ui.set_attr(node, "spellcheck", if prose { "true" } else { "false" });
-	if !placeholder.is_empty() {
-		ui.set_attr(node, "placeholder", placeholder.to_owned());
-	}
-	ui.set_input_value(node, value);
 	node
 }
 

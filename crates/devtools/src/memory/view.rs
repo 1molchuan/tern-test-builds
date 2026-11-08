@@ -5,8 +5,10 @@
 //! and the largest canvases by element), the per-tag table (sortable by any
 //! column) and the detached subtrees.
 
+use std::collections::HashMap;
+
 use stencil_icons::Icon;
-use stencil_ui::{EventKind, NodeId, Tag, Ui, ui};
+use stencil_ui::{EventKind, Items, NodeId, Tag, Ui, ui};
 
 use super::{GpuSnapshot, Request, Snapshot};
 use crate::{
@@ -54,6 +56,18 @@ impl Col {
 			Self::Detached => "Detached",
 		}
 	}
+}
+
+/// The shared per-tag table column declarations.
+fn tag_columns() -> [stencil_kit::table::Column<'static>; 4] {
+	Col::ALL.map(|col| stencil_kit::table::Column {
+		label:    col.label(),
+		class:    "mem-c",
+		width:    None,
+		grow:     0.0,
+		align:    stencil_kit::table::Align::Start,
+		sortable: true,
+	})
 }
 
 /// A summary card: the label, the value and its change.
@@ -126,12 +140,16 @@ pub struct Panel {
 	canvas_list: NodeId,
 	/// Pooled canvas rows.
 	canvas_rows: Vec<CanvasRow>,
-	/// The per-tag table's headers.
-	heads:       Vec<NodeId>,
-	/// The per-tag table's row container.
+	/// The per-tag table's headers and column geometry.
+	heads:       stencil_kit::Table<Front>,
+	/// The per-tag table's virtual row container.
 	tag_list:    NodeId,
-	/// Pooled per-tag rows.
-	tag_rows:    Vec<TagRow>,
+	/// Mounted per-tag row caches.
+	tag_rows:    HashMap<NodeId, TagRow>,
+	/// Sorted per-tag data.
+	tag_data:    Vec<(String, usize, Option<i128>, usize)>,
+	/// Largest tag count, for the meter scale.
+	tag_most:    usize,
 	/// The detached list's heading count.
 	roots_head:  NodeId,
 	/// The detached list.
@@ -184,7 +202,7 @@ impl Panel {
 					</section>
 					<div class="mem-cols">
 						<section class="mem-tags" aria-label="Elements by tag">
-							<div ref=head class="mem-row head" role="row"/>
+							<div ref=head class="mem-row head"/>
 							<div ref=tag_list class="mem-list" role="grid" aria-label="Elements by tag"/>
 						</section>
 						<section class="mem-roots" aria-label="Detached subtrees">
@@ -213,19 +231,53 @@ impl Panel {
 		ui.on(r.canvas_list, EventKind::PointerLeave, |dt: &mut Front, _| {
 			dt.send(Top::Highlight(None));
 		});
-		let heads = Col::ALL
-			.iter()
-			.map(|&col| {
-				let head = el(ui, r.head, Tag::Button, "mem-c");
-				ui.set_attr(head, "role", "columnheader");
-				ui.set_attr(head, "aria-label", col.name());
-				ui.set_attr(head, "title", format!("Sort by {}", col.name().to_lowercase()));
-				ui.set_attr(head, "data-col", col.label());
-				ui.append_text(head, col.label());
-				ui.on(head, EventKind::Click, move |dt: &mut Front, _| sort_by(dt, col));
-				head
-			})
-			.collect();
+		let columns = tag_columns();
+		let table = stencil_kit::Table::mount(
+			ui,
+			r.head,
+			r.tag_list,
+			&columns,
+			20.0,
+			Items {
+				mount:   Box::new(|dt: &mut Front, index| {
+					let node = stencil_kit::rows::row(&mut dt.ui, "mem-row");
+					stencil_kit::table::row(&mut dt.ui, node);
+					let columns = &dt.panels.memory.heads.columns;
+					let cells = std::array::from_fn(|i| {
+						let cell =
+							el(&mut dt.ui, node, Tag::Span, if i == 1 { "mem-meter" } else { "mem-c" });
+						if i == 1 {
+							dt.ui.set_attr(cell, "aria-hidden", "true");
+						} else {
+							let column = if i == 0 { 0 } else { i - 1 };
+							stencil_kit::table::cell(&mut dt.ui, cell, columns[column]);
+						}
+						cell
+					});
+					let slot = TagRow { row: node, cells };
+					fill_tag(
+						&mut dt.ui,
+						&slot,
+						dt.panels.memory.tag_data.get(index),
+						dt.panels.memory.tag_most,
+					);
+					dt.panels.memory.tag_rows.insert(node, slot);
+					node
+				}),
+				unmount: Box::new(|dt: &mut Front, _, node| {
+					dt.panels.memory.tag_rows.remove(&node);
+					dt.ui.remove(node);
+				}),
+			},
+			|dt: &mut Front, index, _| sort_by(dt, Col::ALL[index]),
+		);
+		for (&head, col) in table.headers.iter().zip(Col::ALL) {
+			ui.set_attr(head, "aria-label", col.name());
+			ui.set_attr(head, "title", format!("Sort by {}", col.name().to_lowercase()));
+			ui.set_attr(head, "data-col", col.label());
+		}
+		let tag_list = table.body;
+		let heads = table;
 		Self {
 			root: r.root,
 			status: r.status,
@@ -241,8 +293,10 @@ impl Panel {
 			canvas_list: r.canvas_list,
 			canvas_rows: Vec::new(),
 			heads,
-			tag_list: r.tag_list,
-			tag_rows: Vec::new(),
+			tag_list,
+			tag_rows: HashMap::new(),
+			tag_data: Vec::new(),
+			tag_most: 1,
 			roots_head: r.roots_head,
 			root_list: r.root_list,
 			root_rows: Vec::new(),
@@ -464,51 +518,24 @@ impl Panel {
 			let order = if desc { order.reverse() } else { order };
 			order.then(a.0.cmp(b.0))
 		});
-		for (head, c) in self.heads.iter().zip(Col::ALL) {
-			let sort = match (c == col, desc) {
-				(false, _) => "none",
-				(true, true) => "descending",
-				(true, false) => "ascending",
-			};
-			ui.set_attr(*head, "aria-sort", sort);
-			ui.toggle_class(*head, "on", c == col);
-		}
-		let most = rows.iter().map(|r| r.1).max().unwrap_or(1).max(1);
-		while self.tag_rows.len() < rows.len() {
-			let row = el(ui, self.tag_list, Tag::Div, "mem-row");
-			ui.set_attr(row, "role", "row");
-			let cells = std::array::from_fn(|i| {
-				let cell = el(ui, row, Tag::Span, if i == 1 { "mem-meter" } else { "mem-c" });
-				if i == 1 {
-					ui.set_attr(cell, "aria-hidden", "true");
-				} else {
-					ui.set_attr(cell, "role", "gridcell");
-				}
-				cell
-			});
-			self.tag_rows.push(TagRow { row, cells });
-		}
-		for (i, slot) in self.tag_rows.iter().enumerate() {
-			let Some(&(tag, n, d, detached)) = rows.get(i) else {
-				set_hidden(ui, slot.row, true);
-				continue;
-			};
-			set_hidden(ui, slot.row, false);
-			ui.set_text(slot.cells[0], tag);
-			let width = n * 100 / most;
-			ui.set_style(slot.cells[1], format!("--w:{width}%").as_str());
-			ui.set_text(slot.cells[2], &count(n));
-			ui.set_text(slot.cells[3], &d.map_or_default(signed));
-			ui.toggle_class(slot.cells[3], "up", d.is_some_and(|d| d > 0));
-			ui.toggle_class(slot.cells[3], "down", d.is_some_and(|d| d < 0));
-			ui.set_text(
-				slot.cells[4],
-				&if detached > 0 {
-					count(detached)
-				} else {
-					String::new()
-				},
-			);
+		let index = Col::ALL.iter().position(|&c| c == col).unwrap_or(0);
+		let direction = if desc {
+			stencil_kit::table::SortDirection::Descending
+		} else {
+			stencil_kit::table::SortDirection::Ascending
+		};
+		self.heads.set_sort(ui, Some((index, direction)));
+		self.tag_most = rows.iter().map(|r| r.1).max().unwrap_or(1).max(1);
+		self.tag_data = rows
+			.into_iter()
+			.map(|(tag, n, delta, detached)| (tag.to_owned(), n, delta, detached))
+			.collect();
+		ui.set_uniform_items(self.tag_list, self.tag_data.len(), 20.0);
+		for slot in self.tag_rows.values() {
+			let data = ui
+				.item_index(self.tag_list, slot.row)
+				.and_then(|index| self.tag_data.get(index));
+			fill_tag(ui, slot, data, self.tag_most);
 		}
 	}
 
@@ -654,6 +681,33 @@ fn totals(s: &Snapshot) -> [(&'static str, u64, String); 13] {
 /// A change in bytes with its sign (`+1.2 MB`, `−512 B`, `±0`).
 fn signed_bytes(d: i128) -> String {
 	signed_as(d, bytes)
+}
+
+/// Fills an app-rendered tag row from the current sorted data.
+fn fill_tag(
+	ui: &mut Ui<Front>,
+	slot: &TagRow,
+	data: Option<&(String, usize, Option<i128>, usize)>,
+	most: usize,
+) {
+	let Some((tag, n, d, detached)) = data else {
+		return;
+	};
+	ui.set_text(slot.cells[0], tag);
+	let width = n * 100 / most;
+	ui.set_style(slot.cells[1], format!("--w:{width}%"));
+	ui.set_text(slot.cells[2], &count(*n));
+	ui.set_text(slot.cells[3], &d.map_or_default(signed));
+	ui.toggle_class(slot.cells[3], "up", d.is_some_and(|d| d > 0));
+	ui.toggle_class(slot.cells[3], "down", d.is_some_and(|d| d < 0));
+	ui.set_text(
+		slot.cells[4],
+		&if *detached > 0 {
+			count(*detached)
+		} else {
+			String::new()
+		},
+	);
 }
 
 /// A change with its sign (`+12`, `−3`, `0`).

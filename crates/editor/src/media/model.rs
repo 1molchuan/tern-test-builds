@@ -73,7 +73,7 @@ use stencil_code::{
 };
 use stencil_color::Rgba;
 use stencil_icons::Icon;
-use stencil_kit::{Segmented, SegmentedHandle};
+use stencil_kit::{IconButton, Segmented, SegmentedHandle};
 use stencil_mesh::{
 	Files, Format, Input, Map, MapSource, Mesh, Resource, Slot,
 	vrml::{Action, World},
@@ -83,7 +83,7 @@ use stencil_model::{
 };
 use stencil_thread::Wake;
 use stencil_ui::{
-	Component, Event, InlineStyle, Key, Modifiers, NodeId, Ui, css::Property as P, ui,
+	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, Ui, css::Property as P, ui,
 };
 
 use crate::{EditorHost, MediaMut, human_size};
@@ -619,14 +619,26 @@ impl ModelView {
 		let t = ui!(ui, tools =>
 			<span class="ed-mdl-tools">
 				<span ref=nav class="ed-mdl-nav"/>
-				<button class="icon-btn ed-mdl-reset" title="Reset view  0 · Double-click" aria-label="Reset view"
-					on:pointerdown={|_app: &mut A, ev| ev.stop()}
-					on:click={move |app: &mut A, _| reset(app, id)}><i:home/></button>
-				<button ref=info_btn class="icon-btn ed-info-btn" title="Info  I" aria-label="Info" aria-expanded="false"
-					on:pointerdown={|_app: &mut A, ev| ev.stop()}
-					on:click={move |app: &mut A, _| info(app, id)}><i:info/></button>
 			</span>
 		);
+		let reset_btn = IconButton::default()
+			.icon(Icon::Home)
+			.label("Reset view")
+			.title("Reset view  0 · Double-click")
+			.mount(ui, t.root);
+		let info_btn = IconButton::default()
+			.icon(Icon::Info)
+			.label("Info")
+			.title("Info  I")
+			.mount(ui, t.root);
+		ui.add_class(reset_btn, "ed-mdl-reset");
+		ui.add_class(info_btn, "ed-info-btn");
+		ui.set_attr(info_btn, "aria-expanded", "false");
+		for button in [reset_btn, info_btn] {
+			ui.on(button, EventKind::PointerDown, |_: &mut A, ev| ev.stop());
+		}
+		ui.on(reset_btn, EventKind::Click, move |app: &mut A, _| reset(app, id));
+		ui.on(info_btn, EventKind::Click, move |app: &mut A, _| info(app, id));
 		let stage = ModelStage::new(Wheel::Capture);
 		stage.mount(ui, r.stage);
 		Self {
@@ -636,7 +648,7 @@ impl ModelView {
 			ph: r.ph,
 			err: r.err,
 			tools: t.root,
-			info_btn: t.info_btn,
+			info_btn,
 			popover: None,
 			vp_buttons: Vec::new(),
 			bound: None,

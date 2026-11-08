@@ -572,6 +572,7 @@ impl Toolbar {
 					on:click={move |app: &mut Tern, _| super::columns::run(app, id, Chord::FormatToolbar)}><i:x/></button>
 			</div>
 		);
+		stencil_kit::Toolbar::attach(ui, r.root);
 		let font = Combo::<Tern>::default()
 			.sm(true)
 			.label("Font")

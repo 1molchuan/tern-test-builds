@@ -24,7 +24,6 @@ use serde_json::{Map, Value};
 use stencil_code::{CodeView, Document, Layout, WrapMode};
 use stencil_kit::{Select, SelectHandle, SelectOption};
 use stencil_notebook::CellKind;
-use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, ui};
 
 use super::{CODE_KEYS, NotebookView, code_id, model};
@@ -375,16 +374,14 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 		ui.clear_children(pane.chips);
 		for tag in &now.tags {
 			let t = tag.clone();
-			let r = ui!(ui, pane.chips =>
-				<span class="nb-tag nb-pp-tag">
-					<span ref=label/>
-					<button ref=x class="nb-pp-tag-x"
-						on:click={move |app: &mut Tern, _| remove_tag(app, id, &t)}><i:x/></button>
-				</span>
-			);
-			ui.set_text(r.label, tag);
-			ui.set_attr(r.x, "aria-label", format!("Remove tag {tag}"));
-			ui.set_attr(r.x, "title", format!("Remove {tag}"));
+			let chip = stencil_kit::Chip::default()
+				.class("nb-tag")
+				.label(tag)
+				.on_dismiss(format!("Remove tag {tag}"), move |app: &mut Tern| {
+					remove_tag(app, id, &t);
+				})
+				.mount(ui, pane.chips);
+			ui.add_class(chip.root, "nb-pp-tag");
 		}
 		ui.toggle_class(pane.raw_row, "off", now.raw == Raw::Off);
 		match &now.raw {

@@ -30,7 +30,7 @@ use stencil_editor::{
 	EditorHost, ImageMut, ImageView, Zoom,
 	media::{copy_color, copy_image},
 };
-use stencil_kit::MenuItem;
+use stencil_kit::{MenuItem, Popover, PopoverDismiss, PopoverFocus, PopoverHandle};
 use stencil_markdown_view::MarkdownView;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, Modifiers, NodeId, ui};
@@ -55,9 +55,9 @@ pub struct Shot {
 #[derive(Default)]
 pub struct Lightbox {
 	/// The overlay.
-	open: Option<Shown>,
-	/// What held focus when it opened (it gets it back on close).
-	prev: Option<NodeId>,
+	open:  Option<Shown>,
+	/// The registered overlay.
+	layer: Option<PopoverHandle>,
 }
 
 /// The overlay while it shows.
@@ -92,19 +92,23 @@ pub fn open(app: &mut Tern, shots: Vec<Shot>, at: usize) {
 	if shots.is_empty() {
 		return;
 	}
-	let prev = if app.lightbox.open.is_some() {
-		app.lightbox.prev
-	} else {
-		app.ui.focused()
-	};
 	close(app);
-	app.lightbox.prev = prev;
 	super::menus::close(app);
 	let at = at.min(shots.len() - 1);
 	let gallery = shots.len() > 1;
-	let body = app.ui.body();
 	let ui = &mut app.ui;
-	let r = ui!(ui, body =>
+	let layer = Popover::new()
+		.dismiss(PopoverDismiss::Modal)
+		.focus(PopoverFocus::Restore)
+		.on_close(|app: &mut Tern| {
+			close(app);
+		})
+		.open(ui);
+	ui.add_class(layer.root, "tn-lb-host");
+	if let Some(backdrop) = ui.parent(layer.root) {
+		ui.add_class(backdrop, "tn-lb-layer");
+	}
+	let r = ui!(ui, layer.root =>
 		<div class="tn-lb" data-theme="dark" role="dialog" aria-label="Image" tabindex="-1"
 			on:keydown={key}
 			on:pointerdown={backdrop}>
@@ -128,6 +132,7 @@ pub fn open(app: &mut Tern, shots: Vec<Shot>, at: usize) {
 	);
 	ui.toggle_class(r.root, "gallery", gallery);
 	stencil_kit::focus::contain(ui, r.root);
+	app.lightbox.layer = Some(layer);
 	app.lightbox.open = Some(Shown {
 		root: r.root,
 		frame: r.frame,
@@ -253,9 +258,6 @@ fn open_outside(app: &mut Tern) {
 fn key(app: &mut Tern, ev: &mut Event) {
 	let plain = !ev.mods.primary && !ev.mods.secondary && !ev.mods.alt;
 	match ev.key {
-		Some(Key::Escape) => {
-			close(app);
-		},
 		Some(Key::Left) if plain => step(app, false),
 		Some(Key::Right) if plain => step(app, true),
 		_ => return,
@@ -403,11 +405,11 @@ pub fn close(app: &mut Tern) -> bool {
 	if let Some(view) = lb.view.take() {
 		view.unmount(&mut app.ui);
 	}
-	if app.ui.contains(lb.root) {
-		app.ui.remove(lb.root);
+	if let Some(layer) = app.lightbox.layer.take() {
+		layer.close(&mut app.ui);
 	}
-	let prev = app.lightbox.prev.take();
-	super::stage::return_focus(app, prev);
+	let focused = app.ui.focused();
+	super::stage::return_focus(app, focused);
 	app.render();
 	true
 }

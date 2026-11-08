@@ -369,7 +369,8 @@ fn profiles(app: &mut Tern) {
 	let (list, picked) = (settings.profiles.clone(), settings.profile.clone());
 	let ui = &mut app.ui;
 	let group = ui!(ui, sec => <div class="gp-profiles" role="radiogroup"/>).root;
-	ui!(ui, group =>
+	let list_slot = kit::EditableList::in_slot(group);
+	ui!(ui, list_slot.root =>
 		<button class="gp-prof" class:on={picked.is_none()} role="radio"
 			aria-checked={picked.is_none().to_string()}
 			on:click={|app: &mut Tern, _| {
@@ -384,7 +385,7 @@ fn profiles(app: &mut Tern) {
 	for profile in list {
 		let on = picked.as_deref() == Some(profile.name.as_str());
 		let (name, del, key) = (profile.name.clone(), profile.name.clone(), profile.name.clone());
-		let r = ui!(ui, group =>
+		let r = ui!(ui, list_slot.root =>
 			<button class="gp-prof" class:on={on} role="radio" aria-checked={on.to_string()}
 				aria-keyshortcuts="Delete Backspace"
 				on:click={move |app: &mut Tern, _| {
@@ -428,14 +429,13 @@ fn profiles(app: &mut Tern) {
 				<label class="gp-fld"><span>"Author name"</span><input ref=author class="pf-in" placeholder="Ada Lovelace" autocomplete="off" spellcheck="false"/></label>
 				<label class="gp-fld"><span>"Email"</span><input ref=email class="pf-in mono" placeholder="ada@example.com" autocomplete="off" spellcheck="false"/></label>
 			</div>
-			<div class="gp-add-foot">
+			<div ref=foot class="gp-add-foot">
 				<span ref=error class="gp-err"/>
-				<button ref=add class="btn sm accent"><i:plus/>"Add profile"</button>
 			</div>
 		</div>
 	);
 	let (name, author, email, error) = (r.name, r.author, r.email, r.error);
-	let add = move |app: &mut Tern, _: &mut Event| {
+	let add = move |app: &mut Tern| {
 		let value = |app: &Tern, node| app.ui.input_value(node).trim().to_owned();
 		let (n, a, e) = (value(app, name), value(app, author), value(app, email));
 		let problem = profile_problem(&app.session.settings.git.profiles, &n, &a, &e);
@@ -451,12 +451,13 @@ fn profiles(app: &mut Tern) {
 			.push(Profile { name: n, identity: Identity { name: a, email: e } });
 		save(app, At::Client);
 	};
-	ui.on(r.add, EventKind::Click, add);
+	let button = kit::EditableList::add(ui, r.foot, Icon::Plus, "Add profile", add);
+	ui.add_class(button, "accent");
 	for input in [name, author, email] {
 		ui.on(input, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
 			if ev.key == Some(KeyName::Enter) {
 				ev.prevent();
-				add(app, ev);
+				add(app);
 			}
 		});
 	}
@@ -908,27 +909,34 @@ fn lfs(app: &mut Tern, prefs: &RepoPrefs) {
 			</div>
 		);
 	}
-	let list = ui!(ui, sec => <div class="pf-list"/>).root;
-	if prefs.lfs_patterns.is_empty() {
-		ui!(ui, list => <div class="pf-empty">"No patterns yet: files are stored in git as usual."</div>);
-	}
+	let list = kit::EditableList::mount(
+		ui,
+		sec,
+		prefs.lfs_patterns.len(),
+		"No patterns yet: files are stored in git as usual.",
+	);
 	for pattern in &prefs.lfs_patterns {
 		let p = pattern.clone();
-		ui!(ui, list =>
-			<div class="pf-item"><i:database/><span class="mono">{pattern.clone()}</span>
-				<button class="icon-btn" title="Stop tracking" aria-label={format!("Stop tracking {pattern}")}
-					on:click={move |app: &mut Tern, _| run(app, Op::LfsUntrack(p.clone()))}><i:x/></button>
-			</div>
+		let label = format!("Stop tracking {pattern}");
+		let row = list.row(ui, "");
+		ui!(ui, row => <i:database/>);
+		ui!(ui, row => <span class="mono">{pattern.clone()}</span>);
+		kit::EditableList::action(
+			ui,
+			row,
+			Icon::X,
+			"Stop tracking",
+			&label,
+			move |app: &mut Tern| run(app, Op::LfsUntrack(p.clone())),
 		);
 	}
 	let r = ui!(ui, sec =>
 		<div class="pf-inline">
 			<input ref=input class="pf-in mono" placeholder="*.psd" autocomplete="off" spellcheck="false"/>
-			<button ref=add class="btn sm"><i:plus/>"Track"</button>
 		</div>
 	);
 	let input = r.input;
-	ui.on(r.add, EventKind::Click, move |app: &mut Tern, _| track(app, input));
+	kit::EditableList::add(ui, r.root, Icon::Plus, "Track", move |app: &mut Tern| track(app, input));
 	ui.on(input, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
 		if ev.key == Some(KeyName::Enter) {
 			ev.prevent();
@@ -960,7 +968,7 @@ fn sparse(app: &mut Tern, sparse: Option<&str>) {
 	}
 	let r = ui!(ui, sec =>
 		<div class="gp-sparse">
-			<textarea ref=area class="pf-area mono" spellcheck="false"/>
+			<div ref=slot/>
 			<div class="pf-hint">"One directory per line; files at the top level always stay."</div>
 			<div class="pf-btns">
 				<button ref=apply class="btn sm accent"><i:check/>"Apply"</button>
@@ -968,10 +976,20 @@ fn sparse(app: &mut Tern, sparse: Option<&str>) {
 			</div>
 		</div>
 	);
-	ui.set_attr(r.area, "placeholder", "src/app\ndocs");
-	ui.set_input_value(r.area, sparse.unwrap_or_default());
+	let area = stencil_ui::Component::mount(
+		stencil_kit::TextArea::default()
+			.value(sparse.unwrap_or_default())
+			.placeholder("src/app\ndocs")
+			.label("Sparse checkout paths")
+			.spellcheck(false)
+			.min_rows(7)
+			.submit_policy(stencil_kit::SubmitPolicy::Never),
+		ui,
+		r.slot,
+	);
+	ui.add_class(area.input, "mono");
 	ui.set_attr(r.off, "disabled", sparse.is_none());
-	let area = r.area;
+	let area = area.input;
 	ui.on(r.apply, EventKind::Click, move |app: &mut Tern, _| {
 		let paths = app.ui.input_value(area).trim().to_owned();
 		run(app, Op::SparseSet(paths));

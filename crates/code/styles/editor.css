@@ -154,7 +154,7 @@
 
 /* ---------- find bar: floating glass at the top-right; drops to the
    bottom-right when it would cover the current match (.low) */
-.ed-find {
+.find-bar {
 	position: absolute;
 	top: 8px;
 	right: 14px;
@@ -173,7 +173,7 @@
 	backdrop-filter: blur(24px) saturate(180%);
 	box-shadow:
 		0 0 0 1px var(--l2),
-		0 18px 50px -12px rgba(0, 0, 0, 0.3),
+		0 18px 50px -12px color-mix(in srgb, var(--black-alpha-25), var(--black-alpha-35)),
 		inset 0 1px 0 var(--glass-hi);
 	transition:
 		top 0.3s var(--out),
@@ -193,24 +193,34 @@
 		transform: translateY(-4px);
 	}
 }
-.ed-find-row {
+.find-row {
 	display: flex;
 	align-items: center;
 	gap: 2px;
 }
-.ed-rep {
+.find-replace {
 	display: none;
-	.ed-find.rep & {
+	.find-bar.rep & {
 		display: flex;
 	}
 }
-.ed-find.goto .ed-tg,
-.ed-find.goto .ed-fb,
-.ed-find.goto .ed-find-count,
-.ed-find.goto .ed-rep {
+.find-bar.goto .find-toggle,
+.find-bar.goto .find-button,
+.find-bar.goto .find-count,
+.find-bar.goto .find-replace {
 	display: none;
 }
-.ed-find-q {
+.find-search {
+	flex: 1;
+	min-width: 0;
+}
+.find-search .find-in {
+	height: auto;
+	padding: 0;
+	background: transparent;
+	box-shadow: none;
+}
+.find-in {
 	flex: 1;
 	min-width: 0;
 	height: 26px;
@@ -230,7 +240,7 @@
 		box-shadow: 0 0 0 1px var(--bad);
 	}
 }
-.ed-find-count {
+.find-count {
 	min-width: 72px;
 	padding: 0 6px;
 	text-align: right;
@@ -242,9 +252,9 @@
 		color: var(--bad);
 	}
 }
-.ed-tg,
-.ed-fb,
-.ed-rb {
+.find-toggle,
+.find-button,
+.find-replace-button {
 	height: 24px;
 	min-width: 24px;
 	padding: 0 5px;
@@ -258,13 +268,13 @@
 		background 0.15s var(--ease),
 		color 0.15s var(--ease);
 }
-.ed-tg:hover,
-.ed-fb:hover,
-.ed-rb:hover {
+.find-toggle:hover,
+.find-button:hover,
+.find-replace-button:hover {
 	background: var(--l1);
 	color: var(--t1);
 }
-.ed-tg {
+.find-toggle {
 	&.on {
 		background: rgb(from var(--accent) r g b/14%);
 		color: var(--accent-ink);
@@ -273,7 +283,7 @@
 		text-decoration: underline;
 	}
 }
-.ed-fb {
+.find-button {
 	.ico {
 		width: 14px;
 		height: 14px;
@@ -282,13 +292,13 @@
 		transform: rotate(180deg);
 	}
 }
-.ed-rb {
+.find-replace-button {
 	padding: 0 8px;
 	font-family: var(--sans);
 }
-.ed-rb:active,
-.ed-tg:active,
-.ed-fb:active {
+.find-replace-button:active,
+.find-toggle:active,
+.find-button:active {
 	transform: scale(0.97);
 }
 

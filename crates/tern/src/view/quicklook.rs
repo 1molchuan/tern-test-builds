@@ -16,7 +16,7 @@
 //!
 //! ⏎ or the header's Open opens the target as ⌘-click would (⌥: beside,
 //! or a URL in a browser block); Esc, input outside it
-//! ([`stencil_ui::Ui::light_dismiss`]) or opening closes the card. The card
+//! (the kit popover layer) or opening closes the card. The card
 //! holds keyboard focus while open (Tab cycles its Open button and text); a
 //! click in its text selects for copying. Its view and page are hosted
 //! under [`BLOCK`].
@@ -35,7 +35,9 @@ use stencil_code::{DocMut, Document, FileMeta, Kind, OpenTarget};
 use stencil_editor::{EditorMut, Failure, FileView, Load, Status, human_size as human};
 use stencil_kit::browser::{BrowserMut, BrowserView, Page};
 use stencil_textbuf::encoding;
-use stencil_ui::{Component, Event, InlineStyle, Key, NodeId, css::Property as P, gfx::Rect, ui};
+use stencil_ui::{
+	Component, Event, EventKind, InlineStyle, Key, NodeId, css::Property as P, gfx::Rect, ui,
+};
 
 use super::{
 	Tern,
@@ -51,6 +53,10 @@ const TEXT_BYTES: u64 = 1 << 20;
 const MEDIA_BYTES: u64 = 64 << 20;
 /// Bytes of a binary the peek's hex view shows.
 const HEX_BYTES: u64 = 64 << 10;
+/// Shared shell and slot classes for both peek variants.
+const CARD_SKIN: super::card::Skin<'static> =
+	super::card::Skin { root: &["pop", "tn-ql"], body: "tn-ql-body", foot: "tn-ql-note" };
+
 /// The card's size (px), before the viewport clamps it.
 const WIDTH: f32 = 680.0;
 /// See [`WIDTH`].
@@ -95,6 +101,8 @@ struct Pop {
 	n:      u64,
 	/// `.pop.tn-ql`.
 	root:   NodeId,
+	/// Registration of an interactive card in the overlay stack.
+	layer:  Option<stencil_kit::AttachedPopover>,
 	/// The note under the body (a cut text), hidden when empty.
 	note:   NodeId,
 	/// The block peeked from (`None`: a Files pane row's card).
@@ -237,9 +245,8 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 		Target::Url(_) => "Open in your browser  ⏎ · In a browser block  ⌥⏎",
 	};
 	let ui = &mut app.ui;
-	let r = ui!(ui, body =>
-		<div class="pop tn-ql" role="dialog" aria-label={label} tabindex="-1"
-			on:keydown={key}>
+	let r = super::card::mount(ui, body, "dialog", &label, CARD_SKIN, |ui, root| {
+		let head = ui!(ui, root =>
 			<div class="tn-ql-head" title={title}>
 				<span ref=icon class="tn-ql-ico" aria-hidden="true"/>
 				<span class="tn-ql-path"><span class="tn-ql-dir">{dir}</span><span class="tn-ql-name">{name}</span><span class="tn-ql-at">{at_text}</span></span>
@@ -247,17 +254,32 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 					on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}
 					on:click={|app: &mut Tern, ev: &mut Event| go(app, ev.mods.alt)}>"Open"<span class="kbd">"⏎"</span></button>
 			</div>
-			<div ref=body class="tn-ql-body"/>
-			<div ref=note class="tn-ql-note"/>
-		</div>
-	);
-	Component::<Tern>::mount(icon, ui, r.icon);
+		);
+		head.icon
+	});
+	Component::<Tern>::mount(icon, ui, r.header);
+	ui.set_attr(r.root, "tabindex", "-1");
+	ui.on(r.root, EventKind::KeyDown, key);
 	stencil_kit::focus::contain(ui, r.root);
+	let (card_body, note) = (r.body, r.foot);
+	let layer = super::card::dismissible(
+		ui,
+		r.root,
+		None,
+		|app| {
+			close(app);
+		},
+		|app| {
+			close(app);
+			super::stage::focus_grid(app);
+		},
+	);
 	place(app, r.root, at, matches!(target, Target::Url(_)));
 	app.quicklook.pop = Some(Pop {
 		n,
 		root: r.root,
-		note: r.note,
+		layer: Some(layer),
+		note,
 		owner: Some(owner),
 		row: None,
 		target: target.clone(),
@@ -279,24 +301,18 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 				.session
 				.new_page_profile(&cwd, crate::session::hosts::host_of(owner));
 			let page = Page { profile, ..Page::new(url.clone()) };
-			let view = BrowserView::mount(&mut app.ui, r.body, BLOCK, page);
+			let view = BrowserView::mount(&mut app.ui, card_body, BLOCK, page);
 			if let Some(pop) = app.quicklook.pop.as_mut() {
 				pop.web = Some(view);
 			}
 		},
 		Target::File(file, ..) => {
-			mount_view(app, r.body, kind);
+			mount_view(app, card_body, kind);
 			status(app, Load::Opening, None);
 			load(app, n, file);
 		},
 	}
-	let root = r.root;
-	app.ui.light_dismiss(root, None, move |app: &mut Tern| {
-		if app.quicklook.pop.as_ref().is_some_and(|p| p.root == root) {
-			close(app);
-		}
-	});
-	app.ui.focus(root);
+	app.ui.focus(r.root);
 	app.render();
 	true
 }
@@ -345,23 +361,34 @@ pub fn open_row(app: &mut Tern, file: &FileRef, row: Rect, side: Rect, warm: boo
 	let label = format!("Peek: {name}");
 	let body = app.ui.body();
 	let ui = &mut app.ui;
-	let r = ui!(ui, body =>
-		<div class="pop tn-ql row" class:warm={warm} role="tooltip" aria-label={label}>
-			<span ref=notch class="tn-ql-notch" aria-hidden="true"/>
+	let r = super::card::mount(ui, body, "tooltip", &label, CARD_SKIN, |ui, root| {
+		let notch = ui!(ui, root => <span class="tn-ql-notch" aria-hidden="true"/>).root;
+		let head = ui!(ui, root =>
 			<div class="tn-ql-head" title={full}>
 				<span ref=icon class="tn-ql-ico" aria-hidden="true"/>
 				<span class="tn-ql-path"><span class="tn-ql-dir">{dir}</span><span class="tn-ql-name">{name}</span></span>
 				<span ref=stat class="tn-ql-stat"/>
 				<span class="tn-ql-chip">"Peek"</span>
 			</div>
-			<div ref=body class="tn-ql-body"/>
-			<div ref=note class="tn-ql-note"/>
-		</div>
-	);
-	Component::<Tern>::mount(kind.icon(), ui, r.icon);
-	// Its top at the row's, shifted up to stay inside the stage; the notch
-	// at the row's middle.
-	let top = row.y.min(stage.y + stage.h - EDGE - h).max(stage.y + EDGE);
+		);
+		(notch, head.icon, head.stat)
+	});
+	ui.add_class(r.root, "row");
+	ui.toggle_class(r.root, "warm", warm);
+	Component::<Tern>::mount(kind.icon(), ui, r.header.1);
+	let (card_body, note) = (r.body, r.foot);
+	// Transpose the stage to clamp the vertical position of this side-opening
+	// card with the same fixed-box placement used by the anchored card.
+	let top = stencil_ui::placement::place_fixed(
+		Rect::new(row.y, row.x, 0.0, 0.0),
+		[h, w],
+		Rect::new(stage.y, stage.x, stage.h, stage.w),
+		0.0,
+		EDGE,
+		stencil_ui::placement::Side::Below,
+		stencil_ui::placement::Overflow::Prefer,
+	)
+	.x;
 	let notch = (row.y + row.h * 0.5 - top).clamp(NOTCH_INSET * zoom, h - NOTCH_INSET * zoom);
 	app.ui.toggle_class(r.root, "up", top < row.y);
 	app.ui.set_style(
@@ -372,14 +399,15 @@ pub fn open_row(app: &mut Tern, file: &FileRef, row: Rect, side: Rect, warm: boo
 			.with(P::Width, w)
 			.with(P::Height, h),
 	);
-	app.ui.style(r.notch).set(P::Top, notch);
+	app.ui.style(r.header.0).set(P::Top, notch);
 	app.quicklook.pop = Some(Pop {
 		n,
 		root: r.root,
-		note: r.note,
+		layer: None,
+		note,
 		owner: None,
 		row: Some(Row {
-			stat:   r.stat,
+			stat:   r.header.2,
 			counts: None,
 			text:   false,
 			git:    false,
@@ -393,7 +421,7 @@ pub fn open_row(app: &mut Tern, file: &FileRef, row: Rect, side: Rect, warm: boo
 		loaded: false,
 		goto: None,
 	});
-	mount_view(app, r.body, kind);
+	mount_view(app, card_body, kind);
 	status(app, Load::Opening, None);
 	// Text comes from the document the window holds for it, with its git
 	// versions; anything else as the force-click peek reads it.
@@ -501,20 +529,22 @@ fn place(app: &mut Tern, pop: NodeId, at: Rect, page: bool) {
 	let zoom = super::zoom::factor(app);
 	let w = (WIDTH * zoom).min(vw - 2.0 * EDGE);
 	let h = ((if page { HEIGHT + 60.0 } else { HEIGHT }) * zoom).min(vh - 2.0 * EDGE);
-	let left = at.x.min(vw - w - EDGE).max(EDGE);
-	let below = at.y + at.h + GAP;
-	let above = at.y - GAP - h;
-	let top = if below + h <= vh - EDGE || above < EDGE {
-		below.min(vh - h - EDGE)
-	} else {
-		above
-	};
-	app.ui.toggle_class(pop, "above", top < at.y);
+	let placed = stencil_ui::placement::place_fixed(
+		at,
+		[w, h],
+		Rect::new(0.0, 0.0, vw, vh),
+		GAP,
+		EDGE,
+		stencil_ui::placement::Side::Below,
+		stencil_ui::placement::Overflow::Prefer,
+	);
+	app.ui
+		.toggle_class(pop, "above", placed.side == stencil_ui::placement::Side::Above);
 	app.ui.set_style(
 		pop,
 		InlineStyle::new()
-			.with(P::Left, left)
-			.with(P::Top, top)
+			.with(P::Left, placed.x)
+			.with(P::Top, placed.y)
 			.with(P::Width, w)
 			.with(P::Height, h),
 	);
@@ -744,8 +774,7 @@ pub fn fit(app: &mut Tern) {
 fn key(app: &mut Tern, ev: &mut Event) {
 	match ev.key {
 		Some(Key::Escape) => {
-			close(app);
-			super::stage::focus_grid(app);
+			stencil_kit::dismiss_top_layer(app);
 		},
 		Some(Key::Enter) if !ev.mods.primary && !ev.mods.secondary => go(app, ev.mods.alt),
 		_ => return,
@@ -820,10 +849,14 @@ pub fn close(app: &mut Tern) -> bool {
 	if let Some(view) = pop.view.as_mut() {
 		view.reset(&mut app.ui);
 	}
+	if let Some(layer) = pop.layer {
+		layer.close(&mut app.ui);
+	}
 	if app.ui.contains(pop.root) {
 		app.ui.remove(pop.root);
 	}
 	if pop.row.is_some() {
+		super::files::flyout::release_host(app);
 		file::hold_peek(app, None);
 	}
 	app.render();

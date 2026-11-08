@@ -11,9 +11,9 @@
 //! in while the stamp is the one already shown.
 
 use stencil_git::repo::{AiAsk, AiState, RepoSession};
-use stencil_kit::MenuItem;
+use stencil_kit::{KeyHandled, MenuItem, SubmitPolicy, TextArea};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, Key, NodeId, ui};
+use stencil_ui::{Component, Event, Key, NodeId, ui};
 
 use super::files::Sheet;
 use crate::view::{
@@ -227,15 +227,7 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 					on:keydown={move |app: &mut Tern, ev| keydown(app, sheet, ev, true)}/>
 				<span ref=count class="ki-count72 zero" title="Summary length (72 is the convention)">"0"</span>
 			</div>
-			<textarea ref=body class="ki-desc" placeholder="Why this change…" aria-label="Commit description" spellcheck="false"
-				on:input={move |app: &mut Tern, ev| {
-					let text = app.ui.input_value(ev.target).to_owned();
-					if let Some(origin) = sheet.origin(app) {
-						app.session.repos.with(&origin.root, |repo, _| repo.set_body(&text));
-					}
-					sync_every(app);
-				}}
-				on:keydown={move |app: &mut Tern, ev| keydown(app, sheet, ev, false)}/>
+			<div ref=body_host/>
 			<div ref=note class="ki-cm-note"/>
 			<div class="ki-cm-act">
 				<button ref=ai class="ki-cm-t ai" title="Write the message from the staged changes"
@@ -268,12 +260,36 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 			</div>
 		</div>
 	);
+	let body = TextArea::default()
+		.placeholder("Why this change…")
+		.label("Commit description")
+		.spellcheck(false)
+		.submit_policy(SubmitPolicy::Never)
+		.on_input(move |app: &mut Tern, text| {
+			if let Some(origin) = sheet.origin(app) {
+				app.session
+					.repos
+					.with(&origin.root, |repo, _| repo.set_body(text));
+			}
+			sync_every(app);
+		})
+		.on_key(move |app: &mut Tern, ev| {
+			if ev.key == Some(Key::Enter) && (ev.mods.primary || ev.mods.secondary) {
+				commit(app, sheet, ev.mods.shift);
+				KeyHandled::Handled
+			} else {
+				KeyHandled::Continue
+			}
+		})
+		.mount(&mut app.ui, r.body_host);
+	app.ui.add_class(body.root, "ki-desc-frame");
+	app.ui.add_class(body.input, "ki-desc");
 	Refs {
 		root: r.root,
 		amend: r.amend,
 		summary: r.summary,
 		count: r.count,
-		body: r.body,
+		body: body.input,
 		ai: r.ai,
 		commit: r.commit,
 		label: r.label,

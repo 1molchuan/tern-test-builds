@@ -225,24 +225,21 @@ fn file_types(app: &mut Tern) {
 	);
 	let types = app.session.settings.sqlite.file_types.clone();
 	let ui = &mut app.ui;
-	ui!(ui, ctl =>
-		<button class="btn sm" on:click={|app: &mut Tern, _| {
-			app.session.settings.sqlite.file_types.push(FileType {
-				description: String::from("Description"),
-				patterns:    vec![String::from("*.extension")],
-			});
-			kit::refresh(app);
-			kit::save(app, At::Client);
-		}}><i:plus/>"Add"</button>
-	);
-	let list = ui!(ui, sec => <div class="pf-list pf-db-list"/>).root;
-	if types.is_empty() {
-		ui!(ui, list => <div class="pf-empty">"No file types: the dialogs offer all files."</div>);
-	}
+	kit::EditableList::add(ui, ctl, Icon::Plus, "Add", |app: &mut Tern| {
+		app.session.settings.sqlite.file_types.push(FileType {
+			description: String::from("Description"),
+			patterns:    vec![String::from("*.extension")],
+		});
+		kit::refresh(app);
+		kit::save(app, At::Client);
+	});
+	let list =
+		kit::EditableList::mount(ui, sec, types.len(), "No file types: the dialogs offer all files.");
+	ui.add_class(list.root, "pf-db-list");
 	let last = types.len().saturating_sub(1);
 	for (i, t) in types.iter().enumerate() {
-		let r = ui!(ui, list =>
-			<div class="pf-item pf-db-ft">
+		let row = list.row(ui, "pf-db-ft");
+		let r = ui!(ui, row =>
 				<div class="pf-db-ft-in">
 					<input ref=name class="pf-in" placeholder="Description" autocomplete="off" spellcheck="false"
 						aria-label="Description"
@@ -263,25 +260,35 @@ fn file_types(app: &mut Tern) {
 							}
 						}}/>
 				</div>
-				<button ref=up class="icon-btn" title="Move up" aria-label="Move up"
-					on:click={move |app: &mut Tern, _| move_type(app, i, i.wrapping_sub(1))}><i:chev-up/></button>
-				<button ref=down class="icon-btn" title="Move down" aria-label="Move down"
-					on:click={move |app: &mut Tern, _| move_type(app, i, i + 1)}><i:chev/></button>
-				<button class="icon-btn" title="Remove" aria-label="Remove"
-					on:click={move |app: &mut Tern, _| {
-						let types = &mut app.session.settings.sqlite.file_types;
-						if i < types.len() {
-							types.remove(i);
-							kit::refresh(app);
-							kit::save(app, At::Client);
-						}
-					}}><i:trash/></button>
-			</div>
 		);
+		let up = kit::EditableList::action(
+			ui,
+			row,
+			Icon::ChevUp,
+			"Move up",
+			"Move up",
+			move |app: &mut Tern| move_type(app, i, i.wrapping_sub(1)),
+		);
+		let down = kit::EditableList::action(
+			ui,
+			row,
+			Icon::Chev,
+			"Move down",
+			"Move down",
+			move |app: &mut Tern| move_type(app, i, i + 1),
+		);
+		ui.set_attr(up, "disabled", i == 0);
+		ui.set_attr(down, "disabled", i == last);
+		kit::EditableList::action(ui, row, Icon::Trash, "Remove", "Remove", move |app: &mut Tern| {
+			let types = &mut app.session.settings.sqlite.file_types;
+			if i < types.len() {
+				types.remove(i);
+				kit::refresh(app);
+				kit::save(app, At::Client);
+			}
+		});
 		ui.set_input_value(r.name, &t.description);
 		ui.set_input_value(r.patterns, &t.patterns.join(" "));
-		ui.set_attr(r.up, "disabled", i == 0);
-		ui.set_attr(r.down, "disabled", i == last);
 	}
 }
 
@@ -387,16 +394,23 @@ fn database(app: &mut Tern) {
 	stack(app, ctl);
 	let sql = app.session.settings.sqlite.startup_sql.clone();
 	let ui = &mut app.ui;
-	let area = ui!(ui, ctl =>
-		<textarea class="pf-area mono pf-db-sql" spellcheck="false" aria-label="SQL to run after opening"
-			on:input={|app: &mut Tern, ev: &mut Event| {
-				app.session.settings.sqlite.startup_sql = app.ui.input_value(ev.current).to_owned();
+	let area = stencil_ui::Component::mount(
+		stencil_kit::TextArea::default()
+			.value(sql)
+			.placeholder("PRAGMA journal_mode = WAL;")
+			.label("SQL to run after opening")
+			.spellcheck(false)
+			.min_rows(4)
+			.submit_policy(stencil_kit::SubmitPolicy::Never)
+			.on_input(|app: &mut Tern, value| {
+				value.clone_into(&mut app.session.settings.sqlite.startup_sql);
 				kit::save_soon(app, At::Client);
-			}}/>
-	)
-	.root;
-	ui.set_attr(area, "placeholder", "PRAGMA journal_mode = WAL;");
-	ui.set_input_value(area, &sql);
+			}),
+		ui,
+		ctl,
+	);
+	ui.add_class(area.root, "pf-db-sql");
+	ui.add_class(area.input, "mono");
 }
 
 /// Data browser: the grid's text, limits and filters, its cells' colors,
@@ -710,41 +724,41 @@ fn extensions(app: &mut Tern) {
 	let ctl = actions(app, sec, "Extensions", "Libraries loaded into every database opened.");
 	let paths = app.session.settings.sqlite.extensions.clone();
 	let ui = &mut app.ui;
-	ui!(ui, ctl =>
-		<button class="btn sm" on:click={|app: &mut Tern, _| {
-			let dialog = OpenDialog {
-				title: Some(String::from("Add extensions")),
-				button: Some(String::from("Add")),
-				multiple: true,
-				filters: vec![FileFilter {
-					name:       String::from("SQLite extensions"),
-					extensions: ["dylib", "so", "dll"].map(String::from).to_vec(),
-				}],
-				..OpenDialog::default()
-			};
-			app.system.open_dialog_then(dialog, |app: &mut Tern, result| {
+	kit::EditableList::add(ui, ctl, Icon::Plus, "Add…", |app: &mut Tern| {
+		let dialog = OpenDialog {
+			title: Some(String::from("Add extensions")),
+			button: Some(String::from("Add")),
+			multiple: true,
+			filters: vec![FileFilter {
+				name:       String::from("SQLite extensions"),
+				extensions: ["dylib", "so", "dll"].map(String::from).to_vec(),
+			}],
+			..OpenDialog::default()
+		};
+		app.system
+			.open_dialog_then(dialog, |app: &mut Tern, result| {
 				picked(app, Picking::Extensions, &result);
 			});
-		}}><i:plus/>"Add…"</button>
+	});
+	let list = kit::EditableList::mount(
+		ui,
+		sec,
+		paths.len(),
+		"No extensions: databases open with SQLite's built-in functions.",
 	);
-	let list = ui!(ui, sec => <div class="pf-list pf-db-list"/>).root;
-	if paths.is_empty() {
-		ui!(ui, list => <div class="pf-empty">"No extensions: databases open with SQLite's built-in functions."</div>);
-	}
+	ui.add_class(list.root, "pf-db-list");
 	for (i, path) in paths.into_iter().enumerate() {
-		ui!(ui, list =>
-			<div class="pf-item"><i:puzzle/><span class="mono" title={path.clone()}>{path}</span>
-				<button class="icon-btn" title="Remove" aria-label="Remove"
-					on:click={move |app: &mut Tern, _| {
-						let paths = &mut app.session.settings.sqlite.extensions;
-						if i < paths.len() {
-							paths.remove(i);
-							kit::refresh(app);
-							kit::save(app, At::Client);
-						}
-					}}><i:x/></button>
-			</div>
-		);
+		let row = list.row(ui, "");
+		ui!(ui, row => <i:puzzle/>);
+		ui!(ui, row => <span class="mono" title={path.clone()}>{path}</span>);
+		kit::EditableList::action(ui, row, Icon::X, "Remove", "Remove", move |app: &mut Tern| {
+			let paths = &mut app.session.settings.sqlite.extensions;
+			if i < paths.len() {
+				paths.remove(i);
+				kit::refresh(app);
+				kit::save(app, At::Client);
+			}
+		});
 	}
 	switch(
 		app,

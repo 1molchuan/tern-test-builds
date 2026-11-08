@@ -19,6 +19,52 @@
 
 use stencil_ui::{NodeId, Tag, Ui};
 
+/// Content slots of a skinnable form row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FormSlots {
+	/// Label container.
+	pub label:      NodeId,
+	/// Decorative label icon container.
+	pub label_icon: NodeId,
+	/// Label content.
+	pub label_text: NodeId,
+	/// Required marker.
+	pub required:   NodeId,
+	/// Control children container.
+	pub control:    NodeId,
+	/// Note container.
+	pub note:       NodeId,
+	/// Decorative note icon container.
+	pub note_icon:  NodeId,
+	/// Note content.
+	pub message:    NodeId,
+}
+
+impl FormSlots {
+	/// Builds a row in an existing root with classes for each content slot.
+	///
+	/// Classes are label, icon, label text, marker, control, note, message and
+	/// hidden.
+	pub fn mount_into<A: 'static>(ui: &mut Ui<A>, root: NodeId, classes: [&str; 8]) -> Self {
+		ui.set_attr(root, "role", "group");
+		let label = el(ui, root, Tag::Div, classes[0]);
+		let label_icon = el(ui, label, Tag::Span, classes[1]);
+		ui.set_attr(label_icon, "aria-hidden", "true");
+		ui.add_class(label_icon, classes[7]);
+		let label_text = el(ui, label, Tag::Span, classes[2]);
+		let required = el(ui, label, Tag::Span, classes[3]);
+		ui.set_attr(required, "title", "Required");
+		ui.append_text(required, "*");
+		let control = el(ui, root, Tag::Div, classes[4]);
+		let note = el(ui, root, Tag::Div, classes[5]);
+		let note_icon = el(ui, note, Tag::Span, classes[1]);
+		ui.set_attr(note_icon, "aria-hidden", "true");
+		ui.add_class(note_icon, classes[7]);
+		let message = el(ui, note, Tag::Span, classes[6]);
+		Self { label, label_icon, label_text, required, control, note, note_icon, message }
+	}
+}
+
 /// One labeled row: put the control in [`FormRow::control`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FormRow {

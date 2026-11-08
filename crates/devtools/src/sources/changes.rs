@@ -8,6 +8,7 @@ use std::{fmt::Write as _, rc::Rc};
 
 use stencil_diff::{Hunk, structured_patch_hunks};
 use stencil_icons::Icon;
+use stencil_kit::Empty;
 use stencil_ui::{NodeId, Ui, ui};
 
 use super::Request;
@@ -60,12 +61,20 @@ impl Drawer {
 						on:click={|dt: &mut Front, _| copy_all(dt)}><i:copy/><span>"Copy all changes"</span></button>
 				</div>
 				<div ref=list class="dt-chg-list" role="list" aria-label="Changed stylesheets"/>
-				<div ref=empty class="dt-chg-empty">
-					<p class="dt-chg-empty-title">"No changes"</p>
-					<p>"Stylesheet edits made in Styles or Sources show here as diffs you can copy or revert."</p>
-				</div>
+				<div ref=empty/>
 			</div>
 		);
+		Empty::<Front>::default()
+			.title("No changes")
+			.body(
+				"Stylesheet edits made in Styles or Sources show here as diffs you can copy or revert.",
+			)
+			.skin(stencil_kit::EmptySkin {
+				root: "dt-chg-empty",
+				title: "dt-chg-empty-title",
+				..Default::default()
+			})
+			.mount_into(ui, r.empty);
 		Self {
 			list:     r.list,
 			count:    r.count,

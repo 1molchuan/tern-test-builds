@@ -406,7 +406,8 @@ fn align_item_within_area(
 
 	// Compute offset in the axis
 	let alignment_based_offset = match alignment_style {
-		// Baseline alignment positions as `start` (the baseline shim, a margin, does the rest)
+		// Baseline alignment positions as `start` (the baseline shim, a margin,
+		// does the rest)
 		AlignItems::Start | AlignItems::FlexStart | AlignItems::Baseline | AlignItems::Stretch => {
 			resolved_margin.start
 		},

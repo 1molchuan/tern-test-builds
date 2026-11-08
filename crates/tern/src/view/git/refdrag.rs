@@ -18,6 +18,7 @@
 //! of the repository in its `data-repo`; [`attach`] makes one draggable
 //! too.
 
+use stencil_kit::drag::{self, Arm, AutoScroll, Axis};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, PointerButton, css::Property as P, ui};
 
@@ -33,15 +34,21 @@ const FADE_MS: f64 = 140.0;
 #[derive(Clone, Debug)]
 pub struct RefDrag {
 	/// The repository (and block) the dragged ref belongs to.
-	origin: Origin,
+	origin:   Origin,
 	/// The dragged ref.
-	source: RefTarget,
+	source:   RefTarget,
 	/// Where the press started.
-	from:   (f32, f32),
+	arm:      Arm,
 	/// The ghost, once dragging.
-	ghost:  Option<NodeId>,
+	ghost:    Option<NodeId>,
 	/// The highlighted drop target.
-	over:   Option<NodeId>,
+	over:     Option<NodeId>,
+	/// Pointer and scroller for edge scrolling.
+	pointer:  [f32; 2],
+	/// Scroll target.
+	scroller: Option<NodeId>,
+	/// Edge-scroll state.
+	scroll:   AutoScroll,
 }
 
 /// Installs the document-level drag listeners.
@@ -89,11 +96,14 @@ pub fn attach(app: &mut Tern, origin: &Origin, node: NodeId, target: &RefTarget)
 		if ev.button == PointerButton::Primary && !ev.mods.secondary {
 			cancel(app);
 			app.git.drag = Some(RefDrag {
-				origin: origin.clone(),
-				source: source.clone(),
-				from:   (ev.x, ev.y),
-				ghost:  None,
-				over:   None,
+				origin:   origin.clone(),
+				source:   source.clone(),
+				arm:      Arm::new([ev.x, ev.y], THRESHOLD, Axis::Both),
+				ghost:    None,
+				over:     None,
+				pointer:  [ev.x, ev.y],
+				scroller: None,
+				scroll:   AutoScroll::default(),
 			});
 		}
 	});
@@ -112,14 +122,12 @@ pub fn swallow_click(app: &mut Tern) -> bool {
 /// pointer land here: the highlight goes, the ghost fades out and the
 /// release that follows clicks nothing.
 pub fn cancel(app: &mut Tern) -> bool {
-	let Some(RefDrag { ghost: Some(ghost), over, .. }) = app.git.drag.take() else {
+	let Some(drag) = app.git.drag.take() else {
 		return false;
 	};
-	app.git.dragged = true;
-	unhighlight(app, over);
-	app.ui.release_pointer_capture();
-	fade_out(app, ghost);
-	true
+	let moving = drag.ghost.is_some();
+	finish(app, drag::Finish::Cancel(drag), [0.0, 0.0]);
+	moving
 }
 
 /// Follows the pointer: starts the drag past the threshold (the ghost takes
@@ -133,11 +141,10 @@ fn drag_move(app: &mut Tern, ev: &mut Event) {
 		cancel(app);
 		return;
 	}
-	let Some(drag) = &app.git.drag else {
+	let Some(drag) = &mut app.git.drag else {
 		return;
 	};
-	let (x0, y0) = drag.from;
-	if drag.ghost.is_none() && (ev.x - x0).hypot(ev.y - y0) < THRESHOLD {
+	if drag.ghost.is_none() && !drag.arm.advance([ev.x, ev.y]) {
 		return;
 	}
 	let _span = tracing::trace_span!("git_ref_drag", id = drag.origin.block).entered();
@@ -152,7 +159,7 @@ fn drag_move(app: &mut Tern, ev: &mut Event) {
 			</div>
 		)
 		.root;
-		app.ui.set_pointer_capture(ghost);
+		drag::capture(&mut app.ui, ghost);
 		if let Some(drag) = &mut app.git.drag {
 			drag.ghost = Some(ghost);
 		}
@@ -180,7 +187,53 @@ fn drag_move(app: &mut Tern, ev: &mut Event) {
 			d.over = over;
 		}
 	}
+	edge_scroll(app, [ev.x, ev.y]);
 	ev.prevent();
+}
+
+/// Tracks the scrollable list under the pointer and schedules an edge tick.
+fn edge_scroll(app: &mut Tern, point: [f32; 2]) {
+	let scroller = app.ui.hit_test(point[0], point[1]).and_then(|hit| {
+		[".ks-sub", ".ks-list", ".kg-scroll"]
+			.into_iter()
+			.filter_map(|selector| app.ui.closest(hit, selector))
+			.find(|&node| app.ui.max_scroll(node)[1] > 0.0)
+	});
+	let scroll = scroller.and_then(|node| {
+		let rect = app.ui.rect(node);
+		let speed =
+			drag::edge_speed(point[1], rect.y, rect.h, app.ui.zoom_of(node).factor(), 24.0, 14.0);
+		(speed != 0.0).then_some((node, speed))
+	});
+	let Some(d) = app.git.drag.as_mut() else {
+		return;
+	};
+	d.pointer = point;
+	d.scroller = scroll.map(|(node, _)| node);
+	d.scroll
+		.update(&mut app.ui, scroll.map_or(0.0, |(_, speed)| speed), scroll_tick);
+}
+
+/// Scrolls the hovered list and updates its highlighted ref.
+fn scroll_tick(app: &mut Tern) {
+	let Some(d) = app.git.drag.as_mut() else {
+		return;
+	};
+	let speed = d.scroll.tick();
+	let (Some(node), point) = (d.scroller, d.pointer) else {
+		return;
+	};
+	if speed == 0.0 {
+		return;
+	}
+	if !app.ui.contains(node) {
+		return;
+	}
+	drag::scroll(&mut app.ui, node, speed);
+	let mut ev = Event::new(EventKind::PointerMove, node);
+	ev.x = point[0];
+	ev.y = point[1];
+	drag_move(app, &mut ev);
 }
 
 /// Ends the press: a drag released over another ref of its repository
@@ -189,16 +242,44 @@ fn drag_end(app: &mut Tern, ev: &mut Event) {
 	if ev.button != PointerButton::Primary {
 		return;
 	}
-	let Some(RefDrag { origin, source, ghost: Some(ghost), over, .. }) = app.git.drag.take() else {
+	let Some(drag) = app.git.drag.take() else {
+		return;
+	};
+	finish(app, drag::Finish::Commit(drag), [ev.x, ev.y]);
+}
+
+/// Dispatches ref drop and cancellation through the shared lifecycle.
+fn finish(app: &mut Tern, outcome: drag::Finish<RefDrag>, point: [f32; 2]) {
+	drag::finish(app, outcome, move |app, drag| commit(app, drag, point), cancel_press, None);
+}
+
+/// Clears a canceled ref drag.
+fn cancel_press(app: &mut Tern, drag: RefDrag) {
+	let mut scroll = drag.scroll;
+	scroll.stop(&mut app.ui);
+	let RefDrag { ghost: Some(ghost), over, .. } = drag else {
+		return;
+	};
+	app.git.dragged = true;
+	unhighlight(app, over);
+	app.ui.release_pointer_capture();
+	fade_out(app, ghost);
+}
+
+/// Opens the ref drop menu for a valid target.
+fn commit(app: &mut Tern, drag: RefDrag, [x, y]: [f32; 2]) {
+	let mut scroll = drag.scroll;
+	scroll.stop(&mut app.ui);
+	let RefDrag { origin, source, ghost: Some(ghost), over, .. } = drag else {
 		return;
 	};
 	let _span = tracing::trace_span!("git_ref_drop", id = origin.block).entered();
 	app.git.dragged = true;
 	unhighlight(app, over);
-	match target_at(app, &origin, ev.x, ev.y).filter(|(_, t)| *t != source) {
+	match target_at(app, &origin, x, y).filter(|(_, t)| *t != source) {
 		Some((_, target)) => {
 			app.ui.remove(ghost);
-			super::menus::drop_ref(app, &origin, &source, &target, ev.x, ev.y);
+			super::menus::drop_ref(app, &origin, &source, &target, x, y);
 		},
 		None => fade_out(app, ghost),
 	}
@@ -232,15 +313,15 @@ fn fade_out(app: &mut Tern, ghost: NodeId) {
 /// `y`) and its ref.
 fn target_at(app: &mut Tern, origin: &Origin, x: f32, y: f32) -> Option<(NodeId, RefTarget)> {
 	app.ui.flush();
-	let hit = app.ui.hit_test(x, y)?;
-	let node = app
-		.ui
-		.inclusive_ancestors(hit)
-		.find(|&n| app.ui.attr(n, "data-ref").is_some())?;
-	if app.ui.attr(node, "data-repo")?.text()? != repo_key(origin) {
-		return None;
-	}
-	let name = app.ui.attr(node, "data-ref")?.text()?.into_owned();
-	let tag = app.ui.attr(node, "data-tag").is_some();
-	Some((node, RefTarget { name, tag }))
+	drag::target(&mut app.ui, [x, y], |ui, hit| {
+		let node = ui
+			.inclusive_ancestors(hit)
+			.find(|&n| ui.attr(n, "data-ref").is_some())?;
+		if ui.attr(node, "data-repo")?.text()? != repo_key(origin) {
+			return None;
+		}
+		let name = ui.attr(node, "data-ref")?.text()?.into_owned();
+		let tag = ui.attr(node, "data-tag").is_some();
+		Some((node, RefTarget { name, tag }))
+	})
 }

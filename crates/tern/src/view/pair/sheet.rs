@@ -19,12 +19,12 @@
 //! fixed one (a fixed host key, secret and expiry, the countdown counted in
 //! the harness's time), so its screenshot is stable.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
 use flume::Receiver;
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 use stencil_harness::{CommandError, Settle};
-use stencil_kit::Kbd;
+use stencil_kit::{Dialog, DialogHandle, DialogSize, Kbd};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, PaintCx, Painted, TimerId, color::Rgba, gfx, ui};
 use stencil_window::grammar::Grammar;
@@ -43,28 +43,26 @@ const HEADLESS_NOW: i64 = 1_791_000_000;
 #[derive(Default)]
 pub struct Sheet {
 	/// Its nodes, once mounted.
-	nodes: Nodes,
+	nodes:  Nodes,
 	/// Whether it is open.
-	open:  bool,
+	open:   bool,
 	/// What it shows.
-	phase: Phase,
+	phase:  Phase,
 	/// The code shown (or last shown).
-	code:  Option<Code>,
+	code:   Option<Code>,
 	/// The worker preparing a code, while one runs.
-	job:   Option<Receiver<Prepared>>,
+	job:    Option<Receiver<Prepared>>,
 	/// The next tick.
-	timer: Option<TimerId>,
+	timer:  Option<TimerId>,
 	/// Ticks since the code showed (a headless window's clock).
-	ticks: i64,
-	/// What had focus before it opened.
-	prev:  Option<NodeId>,
+	ticks:  i64,
+	/// The mounted dialog, while open.
+	dialog: Option<DialogHandle>,
 }
 
 /// The sheet's nodes.
 #[derive(Clone, Copy, Default)]
 struct Nodes {
-	/// `#pairdlg`, the backdrop.
-	root:    NodeId,
 	/// The step explaining that remote access is off.
 	off:     NodeId,
 	/// Its error line.
@@ -190,10 +188,8 @@ enum Job {
 	Renew,
 }
 
-/// Mounts the hidden sheet into `<body>`.
-pub fn mount(app: &mut Tern) {
-	let ui = &mut app.ui;
-	let body = ui.body();
+/// Builds the dialog and its phase-specific content.
+fn mount_dialog(app: &mut Tern) {
 	let device = if cfg!(target_os = "macos") {
 		"this Mac"
 	} else {
@@ -209,17 +205,20 @@ pub fn mount(app: &mut Tern) {
 		"Your iPhone reaches {device} through Tern's remote service, which isn't on. Turn it on to \
 		 let in the devices you pair with a code: they act as you, and nobody else can.{starts}"
 	);
+	let nodes = Rc::new(Cell::new(Nodes::default()));
+	let built = Rc::clone(&nodes);
+	let scope = app.ui.body();
+	let dialog = Dialog::<Tern>::new("Connect from mobile")
+		.icon(Icon::Smartphone)
+		.size(DialogSize::Sm)
+		.no_cancel()
+		.dismiss_on_backdrop()
+		.on_close(dismissed)
+		.body(move |ui, body| {
 	let r = ui!(ui, body =>
-		<div id="pairdlg" class="tn-hd-back tn-pq-back" hidden on:pointerdown={|app: &mut Tern, ev| if ev.target == app.pair.nodes.root { close(app); }}>
-			<div ref=dialog class="tn-hd tn-pq" role="dialog" aria-label="Connect from mobile" on:keydown={key}>
+			<div class="tn-pq" on:keydown={key}>
 				<div ref=off class="tn-hd-step" hidden>
-					<div class="tn-hd-head">
-						<span class="tn-hd-ic" aria-hidden="true"><i:smartphone/></span>
-						<div>
-							<div class="tn-hd-t">"Connect from mobile"</div>
-							<div class="tn-hd-s">{off_text}</div>
-						</div>
-					</div>
+					<div class="tn-hd-s">{off_text}</div>
 					<div ref=off_err class="tn-hd-err" role="alert" hidden/>
 					<div class="tn-hd-foot">
 						<span class="grow"/>
@@ -228,13 +227,7 @@ pub fn mount(app: &mut Tern) {
 					</div>
 				</div>
 				<div ref=code class="tn-hd-step">
-					<div class="tn-hd-head">
-						<span class="tn-hd-ic" aria-hidden="true"><i:smartphone/></span>
-						<div>
-							<div class="tn-hd-t">"Connect from mobile"</div>
-							<div class="tn-hd-s">"Scan with your iPhone's camera"</div>
-						</div>
-					</div>
+					<div class="tn-hd-s">"Scan with your iPhone's camera"</div>
 					<div ref=card class="tn-pq-card busy">
 						<div ref=qr class="tn-pq-qr" role="img" aria-label="Pairing code"/>
 						<div ref=busy class="tn-pq-busy">"Preparing a code…"</div>
@@ -255,11 +248,8 @@ pub fn mount(app: &mut Tern) {
 					</div>
 				</div>
 			</div>
-		</div>
 	);
-	stencil_kit::focus::contain(ui, r.dialog);
-	app.pair.nodes = Nodes {
-		root:    r.root,
+	built.set(Nodes {
 		off:     r.off,
 		off_err: r.off_err,
 		allow:   r.allow,
@@ -272,7 +262,13 @@ pub fn mount(app: &mut Tern) {
 		error:   r.error,
 		renew:   r.renew,
 		close:   r.close,
-	};
+	});
+		})
+		.open(&mut app.ui, scope);
+	app.ui.set_attr(dialog.layer, "id", "pairdlg");
+	app.ui.add_class(dialog.card, "tn-pq-dialog");
+	app.pair.nodes = nodes.get();
+	app.pair.dialog = Some(dialog);
 }
 
 /// Whether the sheet shows.
@@ -285,10 +281,9 @@ pub const fn is_open(app: &Tern) -> bool {
 pub fn open(app: &mut Tern) {
 	palette::close(app);
 	if !app.pair.open {
-		app.pair.prev = app.ui.focused();
+		mount_dialog(app);
 	}
 	app.pair.open = true;
-	app.ui.remove_attr(app.pair.nodes.root, "hidden");
 	if app.session.is_ephemeral() {
 		show(app, headless_code());
 	} else {
@@ -306,6 +301,15 @@ pub fn open(app: &mut Tern) {
 
 /// Closes the sheet, withdrawing a code not used yet.
 fn close(app: &mut Tern) {
+	if let Some(dialog) = app.pair.dialog.take() {
+		dialog.close(&mut app.ui);
+	}
+	dismissed(app);
+}
+
+/// Cleans up the pairing offer after the dialog has closed.
+fn dismissed(app: &mut Tern) {
+	app.pair.dialog = None;
 	let sheet = &mut app.pair;
 	if !sheet.open {
 		return;
@@ -318,11 +322,7 @@ fn close(app: &mut Tern) {
 	if let Some(code) = app.pair.code.take() {
 		withdraw(&code);
 	}
-	app.ui.set_attr(app.pair.nodes.root, "hidden", true);
-	app.ui.blur();
 	app.render();
-	let prev = app.pair.prev.take();
-	super::super::stage::return_focus(app, prev);
 }
 
 /// Withdraws `code`'s offer off the UI thread (a headless code has none).
@@ -654,12 +654,11 @@ fn sync(app: &mut Tern) {
 		.toggle_class(n.renew, "quiet", phase == Phase::Showing);
 }
 
-/// The sheet's keys: Esc closes, ↵ allows (remote access off) or makes a
-/// new code (expired or failed).
+/// ↵ allows connections (remote access off) or makes a new code
+/// (expired or failed). The dialog handles Esc.
 fn key(app: &mut Tern, ev: &mut Event) {
 	let on_button = app.ui.closest(ev.target, "button") == Some(ev.target);
 	match ev.key {
-		Some(Key::Escape) => close(app),
 		Some(Key::Enter) if on_button => return,
 		Some(Key::Enter) if app.pair.phase == Phase::Off => allow(app),
 		Some(Key::Enter) if matches!(app.pair.phase, Phase::Expired | Phase::Failed(_)) => renew(app),

@@ -855,14 +855,15 @@ fn keycaps<A: 'static>(ui: &mut Ui<A>, parent: NodeId, keys: &[String]) {
 	}
 	let wrap = el(ui, parent, Tag::Span, "kbds");
 	ui.set_attr(wrap, "aria-hidden", "true");
-	for key in keys {
-		text_el(ui, wrap, "kbd", &chips::keycap(key));
-	}
+	let names: Vec<&str> = keys.iter().map(String::as_str).collect();
+	stencil_kit::Kbds::default()
+		.named_keys(&names)
+		.mount_into(ui, wrap);
 }
 
 /// Keycaps as tooltip text (`⌥⏎`).
 fn keys_title(keys: &[String]) -> String {
-	keys.iter().map(|k| chips::keycap(k)).collect()
+	keys.iter().map(|k| stencil_kit::keycap(k)).collect()
 }
 
 /// `n` with thousands separators (`1,604`).
@@ -1291,7 +1292,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 	let esc = el(ui, head, Tag::Button, "pk-esc");
 	ui.set_attr(esc, "data-pk", "act");
 	ui.set_attr(esc, "aria-label", "Close");
-	text_el(ui, esc, "kbd", "esc");
+	stencil_ui::Component::<A>::mount(stencil_kit::Kbd::default().key("esc"), ui, esc);
 
 	let body = el(ui, sheet, Tag::Div, "pk-body");
 	let scopes = el(ui, body, Tag::Div, "pk-scopes sf-hidden");

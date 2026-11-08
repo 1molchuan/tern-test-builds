@@ -11,7 +11,7 @@ run paper_grid
 run tool_rect
 wait 200
 # Fill color blue, from the style panel's Fill tab.
-click ".cv-style .cv-tab[aria-selected=false]"
+click ".cv-style .cv-tab[aria-checked=false]"
 click ".cv-style .cv-sw[aria-label=Blue]"
 key Escape
 # Solid.

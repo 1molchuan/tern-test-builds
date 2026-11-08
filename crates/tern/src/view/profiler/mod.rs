@@ -46,7 +46,7 @@ pub mod world;
 
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 
-use stencil_kit::{Kbds, Segmented, SegmentedHandle, ToastLevel};
+use stencil_kit::{Kbds, Segmented, SegmentedHandle, Switch, ToastLevel, rows as vrows};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, EventKind, Items, NodeId, TimerId, Ui, css::Property as P, ui};
 
@@ -55,7 +55,7 @@ use self::{
 	flame::Flame,
 	functions::{Fill, Sort},
 };
-use super::{Tern, vrows};
+use super::Tern;
 use crate::{
 	daemon::{
 		client::ProfileSession,
@@ -381,8 +381,8 @@ pub struct ProfilerView {
 	tip:       Tip,
 	/// How many functions the sheet lists.
 	side_n:    NodeId,
-	/// The Self and Total headers.
-	heads:     [NodeId; 2],
+	/// Shared table headers and column geometry.
+	heads:     stencil_kit::Table<Tern>,
 	/// The sheet's scroller (focusable).
 	list:      NodeId,
 	/// The sheet's rows' virtual container (in `list`).
@@ -514,16 +514,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 				<button ref=threads class="btn sm quiet fl-threads" aria-haspopup="menu"
 					on:click={move |app: &mut Tern, ev| input::thread_menu(app, id, ev)}/>
 				<span ref=modes class="fl-modes"/>
-				<button ref=idle class="fl-idle" role="switch" title="Show samples of threads parked in a wait"
-					on:click={move |app: &mut Tern, _| input::toggle_idle(app, id)}><i:check/>"Idle"</button>
-				<label ref=find class="fl-find">
-					<i:search/>
-					<input ref=filter type="search" placeholder="Search" aria-label="Search functions"
-						spellcheck="false" autocomplete="off"
-						on:input={move |app: &mut Tern, ev| input::searched(app, id, ev)}
-						on:keydown={move |app: &mut Tern, ev| input::search_key(app, id, ev)}/>
-					<span ref=count class="fl-count"/>
-				</label>
+				<span ref=idle_host/>
+				<span ref=find_host/>
 				<button ref=again class="icon-btn fl-again" title="Profile again" aria-label="Profile again"
 					on:click={move |app: &mut Tern, _| again(app, id)}><i:repeat/></button>
 				<button class="icon-btn fl-report" title="Open the profiler's report" aria-label="Open the report"
@@ -554,13 +546,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 						<span class="fl-side-t">"Functions"</span>
 						<span ref=side_n class="fl-side-n"/>
 					</div>
-					<div class="fl-heads" role="row">
-						<button ref=head_own class="fl-h own" role="columnheader"
-							on:click={move |app: &mut Tern, _| input::sort(app, id, Sort::Own)}><span class="lbl">"Self"</span><i:chev/></button>
-						<button ref=head_total class="fl-h total" role="columnheader"
-							on:click={move |app: &mut Tern, _| input::sort(app, id, Sort::Total)}><span class="lbl">"Total"</span><i:chev/></button>
-						<span class="fl-h name" role="columnheader">"Function"</span>
-					</div>
+					<div ref=head class="fl-heads"/>
 					<div ref=list class="fl-list" role="grid" aria-label="Functions" tabindex="0"
 						on:keydown={move |app: &mut Tern, ev| input::list_key(app, id, ev)}
 						on:pointerdown={move |app: &mut Tern, ev| input::list_press(app, id, ev)}
@@ -581,6 +567,24 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 			<div ref=state class="fl-state"/>
 		</div>
 	);
+	let find = stencil_kit::SearchField::default()
+		.placeholder("Search")
+		.label("Search functions")
+		.host_escape()
+		.on_input(move |app: &mut Tern, text| input::set_query(app, id, text.trim().to_lowercase()))
+		.mount(ui, r.find_host);
+	ui.add_class(find.root, "fl-find");
+	let count = ui.create(stencil_ui::Tag::Span);
+	ui.add_class(count, "fl-count");
+	ui.append(find.root, count);
+	ui.on(find.input, EventKind::KeyDown, move |app: &mut Tern, ev| input::search_key(app, id, ev));
+	let idle = Switch::default()
+		.label("Idle")
+		.title("Show samples of threads parked in a wait")
+		.checked(block.show_idle)
+		.on_change(move |app: &mut Tern, _| input::toggle_idle(app, id))
+		.mount(ui, r.idle_host);
+	ui.add_class(idle.root, "fl-idle");
 	let mode = Segmented::default()
 		.option("down", "Top down")
 		.option("up", "Bottom up")
@@ -592,8 +596,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 		.mount(ui, r.modes);
 	ui.add_class(mode.root, "mode-seg");
 	ui.set_attr(mode.root, "aria-label", "Call tree");
-	ui.on(r.filter, EventKind::FocusIn, move |app: &mut Tern, _| input::show_find(app, id));
-	ui.on(r.filter, EventKind::FocusOut, move |app: &mut Tern, _| {
+	ui.on(find.input, EventKind::FocusIn, move |app: &mut Tern, _| input::show_find(app, id));
+	ui.on(find.input, EventKind::FocusOut, move |app: &mut Tern, _| {
 		app.ui
 			.after(0.0, move |app: &mut Tern| input::show_find(app, id));
 	});
@@ -603,25 +607,37 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 	});
 	let flame = Rc::new(RefCell::new(Flame::default()));
 	ui.set_painted(r.canvas, flame::Canvas(Rc::clone(&flame)));
-	let table = vrows::container(ui, r.list, 0, stencil_kit::TREE_ROW);
-	ui.set_items(table, Items {
-		mount:   Box::new(move |app: &mut Tern, row| {
-			let node = vrows::row(&mut app.ui);
-			let cells = Fill::create(&mut app.ui, node);
-			let Tern { ui, stage, .. } = app;
-			if let Some(view) = stage.profiler_mut(id) {
-				view.cells.insert(node, cells);
-				refill_rows(ui, view, Some((node, row)));
-			}
-			node
-		}),
-		unmount: Box::new(move |app: &mut Tern, _, node| {
-			if let Some(view) = app.stage.profiler_mut(id) {
-				view.cells.remove(&node);
-			}
-			app.ui.remove(node);
-		}),
-	});
+	let columns = functions::columns();
+	let table = stencil_kit::Table::mount(
+		ui,
+		r.head,
+		r.list,
+		&columns,
+		stencil_kit::TREE_ROW,
+		Items {
+			mount:   Box::new(move |app: &mut Tern, row| {
+				let node = vrows::row(&mut app.ui, "tree-row");
+				let Tern { ui, stage, .. } = app;
+				if let Some(view) = stage.profiler_mut(id) {
+					let cells = Fill::create(ui, node, &view.heads.columns);
+					view.cells.insert(node, cells);
+					refill_rows(ui, view, Some((node, row)));
+				}
+				node
+			}),
+			unmount: Box::new(move |app: &mut Tern, _, node| {
+				if let Some(view) = app.stage.profiler_mut(id) {
+					view.cells.remove(&node);
+				}
+				app.ui.remove(node);
+			}),
+		},
+		move |app: &mut Tern, col, _| {
+			input::sort(app, id, if col == 0 { Sort::Own } else { Sort::Total });
+		},
+	);
+	let body = table.body;
+	let heads = table;
 	ui.observe_size(r.root, resized);
 	ProfilerView {
 		id,
@@ -632,10 +648,10 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 		facts: r.facts,
 		threads: r.threads,
 		mode,
-		idle: r.idle,
-		find: r.find,
-		filter: r.filter,
-		count: r.count,
+		idle: idle.root,
+		find: find.root,
+		filter: find.input,
+		count,
 		side_btn: r.side_btn,
 		graph: r.graph,
 		crumbs: r.crumbs,
@@ -648,9 +664,9 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 			own:   r.tip_own,
 		},
 		side_n: r.side_n,
-		heads: [r.head_own, r.head_total],
+		heads,
 		list: r.list,
-		table,
+		table: body,
 		cells: HashMap::new(),
 		foot: Foot { root: r.foot, from: r.from, name: r.fname, facts: r.ffacts },
 		state: r.state,
@@ -1327,18 +1343,10 @@ fn arrange(ui: &mut Ui<Tern>, view: &mut ProfilerView) {
 		.and_then(|p| view.rows.iter().position(|&i| view.functions[i].frame == p));
 	view.epoch += 1;
 	ui.set_text(view.side_n, &stencil_code::find::thousands(view.rows.len()));
-	for (head, sort) in view.heads.into_iter().zip([Sort::Own, Sort::Total]) {
-		ui.toggle_class(head, "on", view.sort == sort);
-		ui.set_attr(
-			head,
-			"aria-sort",
-			if view.sort == sort {
-				"descending"
-			} else {
-				"none"
-			},
-		);
-	}
+	let index = usize::from(view.sort != Sort::Own);
+	view
+		.heads
+		.set_sort(ui, Some((index, stencil_kit::table::SortDirection::Descending)));
 	refill(ui, view);
 }
 
@@ -1500,42 +1508,28 @@ fn crumbs(ui: &mut Ui<Tern>, view: &ProfilerView, focus: u32) {
 	let Some(tree) = view.tree.clone() else {
 		return;
 	};
-	ui.clear_children(view.crumbs);
 	let path = tree.path(focus);
 	let id = view.id;
-	let shown: Vec<Option<u32>> = if path.len() > 6 {
-		let mut v: Vec<Option<u32>> = vec![Some(path[0]), Some(path[1]), None];
-		v.extend(path[path.len() - 3..].iter().copied().map(Some));
-		v
-	} else {
-		path.iter().copied().map(Some).collect()
-	};
-	for (i, node) in shown.iter().enumerate() {
-		if i > 0 {
-			ui!(ui, view.crumbs => <span class="fl-sep" aria-hidden="true"><i:chev-r/></span>);
-		}
-		let Some(node) = *node else {
-			ui!(ui, view.crumbs => <span class="fl-crumb more">"…"</span>);
-			continue;
-		};
-		let name = if node == 0 {
-			view.root_name()
-		} else {
-			profile::compact(&profile::short(&view.label(node))).into_owned()
-		};
-		let full = view.label(node);
-		let c = ui!(ui, view.crumbs =>
-			<button class="fl-crumb" title={full}
-				on:click={move |app: &mut Tern, _| input::zoom(app, id, node)}>{name}</button>
-		);
-		if node == focus {
-			ui.add_class(c.root, "cur");
-			ui.set_attr(c.root, "aria-current", "true");
-		}
-		if node == 0 {
-			ui.add_class(c.root, "root");
-		}
-	}
+	let items = path
+		.iter()
+		.map(|&node| stencil_kit::Breadcrumb {
+			label:      if node == 0 {
+				view.root_name()
+			} else {
+				profile::compact(&profile::short(&view.label(node))).into_owned()
+			},
+			selectable: true,
+			current:    node == focus,
+			arrive:     false,
+		})
+		.collect();
+	stencil_kit::Breadcrumbs::default()
+		.items(items)
+		.max(6)
+		.separator("›")
+		.label("Zoom")
+		.on_select(move |app: &mut Tern, index| input::zoom(app, id, path[*index]))
+		.render(ui, view.crumbs);
 	let hint = if focus == 0 {
 		"Click a box to select it · double-click to zoom"
 	} else {

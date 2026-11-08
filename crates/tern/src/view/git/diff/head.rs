@@ -1,12 +1,13 @@
 //! The surface header, the find bar and the floating bar for picked lines.
 
+use stencil_code::find::{FindDirection, FindOption, FindTarget};
 use stencil_git::{
 	model::{Scope, Whitespace},
 	ops::Op,
 	repo::{OpenMode, RowAction},
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, Key, NodeId, ui};
+use stencil_ui::{Component, Event, Key, NodeId, ui};
 
 use super::{nodes, open, surface, surface_mut};
 use crate::view::{
@@ -157,7 +158,6 @@ pub fn sync(app: &mut Tern, id: u64) {
 	ui.clear_children(head);
 	let (dir, name) = fmt::split_path(&next.path);
 	let modes = [(OpenMode::Diff, "Diff"), (OpenMode::File, "File"), (OpenMode::History, "History")];
-	let at = modes.iter().position(|(m, _)| *m == next.mode).unwrap_or(0);
 	let r = ui!(ui, head =>
 		<div class="kd-w">
 			<div class="kd-h1">
@@ -173,9 +173,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 				<div ref=acts class="kd-acts"/>
 			</div>
 			<div class="kd-h2">
-				<div ref=seg class="kd-seg" class={&format!("m{at}")} role="tablist" aria-label="View">
-					<span class="th"/>
-				</div>
+				<div ref=seg/>
 				<div ref=tools class="kd-tools"/>
 				<span class="spacer"/>
 				<div ref=nav class="kd-grp"/>
@@ -190,17 +188,39 @@ pub fn sync(app: &mut Tern, id: u64) {
 			ui!(ui, r.stat => <span class="kd-kind">{kind}</span>);
 		},
 		(None, Some((a, d))) => {
-			ui!(ui, r.stat => <span class="kd-w"><b class="a">{format!("+{a}")}</b><b class="d">{format!("−{d}")}</b></span>);
+			let stat = ui!(ui, r.stat => <span class="kd-w"/>);
+			super::super::patch_view::diffstat(
+				ui,
+				stat.root,
+				stencil_diff::patch::Diffstat {
+					added:   usize::try_from(a).expect("diffstat count fits usize"),
+					removed: usize::try_from(d).expect("diffstat count fits usize"),
+				},
+				super::super::patch_view::Zeros::Show,
+			);
 		},
 		(None, None) => ui.add_class(r.stat, "none"),
 	}
-	for (mode, label) in modes {
-		let on = mode == next.mode;
-		ui!(ui, r.seg =>
-			<button class:on={on} role="tab" aria-selected={if on { "true" } else { "false" }} on:click={move |app: &mut Tern, _| set_mode(app, id, mode)}>{label}</button>
-		);
-	}
-	stencil_kit::focus::roving(ui, r.seg, stencil_kit::focus::Axis::Row);
+	let selected = modes
+		.iter()
+		.find(|(mode, _)| *mode == next.mode)
+		.map_or("Diff", |(_, label)| *label);
+	let seg = stencil_kit::Segmented::default()
+		.option("Diff", "Diff")
+		.option("File", "File")
+		.option("History", "History")
+		.value(selected)
+		.on_change(move |app: &mut Tern, value| {
+			let mode = match value {
+				"File" => OpenMode::File,
+				"History" => OpenMode::History,
+				_ => OpenMode::Diff,
+			};
+			set_mode(app, id, mode);
+		})
+		.mount(ui, r.seg);
+	ui.add_class(seg.root, "kd-seg");
+	ui.set_attr(seg.root, "aria-label", "View");
 	tools(app, id, r.tools, r.nav, &next);
 	actions(app, id, r.acts, &next);
 	git::refocus(&mut app.ui, head, kept);
@@ -216,18 +236,38 @@ fn tools(app: &mut Tern, id: u64, tools: NodeId, g: NodeId, next: &HeadKey) {
 	if let Some((staged, unstaged)) = next.sides {
 		let on_staged = next.scope == Scope::Staged;
 		let other = if on_staged { unstaged } else { staged };
-		let r = ui!(ui, tools =>
-			<div ref=sides class="kd-sides" class:locked={!other} title={if other { "Switch between the staged and unstaged change" } else { "This file has no change on the other side" }}>
-				<button class:on={!on_staged} role="radio" aria-checked={if on_staged { "false" } else { "true" }} on:click={move |app: &mut Tern, _| toggle_scope(app, id, Scope::Unstaged)}>"Unstaged"</button>
-				<button class:on={on_staged} role="radio" aria-checked={if on_staged { "true" } else { "false" }} on:click={move |app: &mut Tern, _| toggle_scope(app, id, Scope::Staged)}>"Staged"</button>
-			</div>
+		let sides = stencil_kit::Segmented::default()
+			.option("unstaged", "Unstaged")
+			.option("staged", "Staged")
+			.value(if on_staged { "staged" } else { "unstaged" })
+			.on_change(move |app: &mut Tern, value| {
+				if other {
+					toggle_scope(
+						app,
+						id,
+						if value == "staged" {
+							Scope::Staged
+						} else {
+							Scope::Unstaged
+						},
+					);
+				}
+			})
+			.mount(ui, tools);
+		ui.add_class(sides.root, "kd-sides");
+		ui.toggle_class(sides.root, "locked", !other);
+		ui.set_attr(sides.root, "aria-label", "Side");
+		ui.set_attr(
+			sides.root,
+			"title",
+			if other {
+				"Switch between the staged and unstaged change"
+			} else {
+				"This file has no change on the other side"
+			},
 		);
-		ui.set_attr(r.sides, "role", "radiogroup");
-		ui.set_attr(r.sides, "aria-label", "Side");
-		if other {
-			stencil_kit::focus::roving(ui, r.sides, stencil_kit::focus::Axis::Row);
-		} else {
-			ui.set_attr(r.sides, "aria-disabled", "true");
+		if !other {
+			ui.set_attr(sides.root, "aria-disabled", "true");
 		}
 	}
 	if next.mode == OpenMode::File {
@@ -485,8 +525,38 @@ fn sync_find(app: &mut Tern, id: u64) {
 	}
 }
 
+/// The diff search engine behind the shared find bar.
+#[derive(Clone, Copy)]
+pub(super) struct DiffFind;
+
+impl FindTarget<Tern> for DiffFind {
+	type Id = u64;
+
+	fn changed(self, app: &mut Tern, id: u64) {
+		find_input(app, id);
+	}
+
+	fn toggle(self, _app: &mut Tern, _id: u64, _option: FindOption) {}
+
+	fn step(self, app: &mut Tern, id: u64, direction: FindDirection) {
+		find_step(
+			app,
+			id,
+			if direction == FindDirection::Next {
+				1
+			} else {
+				-1
+			},
+		);
+	}
+
+	fn close(self, app: &mut Tern, id: u64) {
+		find_close(app, id);
+	}
+}
+
 /// Block `id`'s find field changed.
-pub fn find_input(app: &mut Tern, id: u64, _: &mut Event) {
+fn find_input(app: &mut Tern, id: u64) {
 	let Some(input) = nodes(app, id).map(|n| n.input) else {
 		return;
 	};
@@ -495,24 +565,11 @@ pub fn find_input(app: &mut Tern, id: u64, _: &mut Event) {
 	app.render();
 }
 
-/// Enter / ⇧Enter / ↑ / ↓ step, Esc closes block `id`'s find bar.
-pub fn find_key(app: &mut Tern, id: u64, ev: &mut Event) {
+/// Arrow keys step through block `id`'s find results.
+pub(super) fn find_arrow(app: &mut Tern, id: u64, ev: &mut Event) {
 	let delta = match ev.key {
-		Some(Key::Enter) => {
-			if ev.mods.shift {
-				-1
-			} else {
-				1
-			}
-		},
 		Some(Key::Down) => 1,
 		Some(Key::Up) => -1,
-		Some(Key::Escape) => {
-			ev.stop();
-			ev.prevent();
-			find_close(app, id);
-			return;
-		},
 		_ => return,
 	};
 	ev.stop();

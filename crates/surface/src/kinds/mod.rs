@@ -214,6 +214,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Trace => trace::render(cx, node, m, pass),
 		Kind::Shell => shell::render(cx, node, m, pass),
 	}
+	if matches!(node.kind(), Kind::Menu | Kind::Menubar | Kind::Breadcrumb | Kind::Nav | Kind::Shell)
+	{
+		m.fit.get_or_insert_with(Default::default).always = true;
+	}
 }
 
 /// Whether a collapsible node (card, section, tool, agent) is drawn
@@ -261,6 +265,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Skeleton => skeleton::fit(cx, node, m),
 		Kind::Select => select::fit(cx, node, m),
 		_ => {},
+	}
+	if matches!(node.kind(), Kind::Menu | Kind::Menubar | Kind::Breadcrumb | Kind::Nav | Kind::Shell)
+	{
+		menu::fit(cx.ui, m.el);
 	}
 }
 

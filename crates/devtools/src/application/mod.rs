@@ -7,7 +7,6 @@
 //! views (with the `webview` feature). Refreshes about once a second while
 //! the panel shows (unless auto refresh is off) and on request.
 
-pub mod json;
 pub mod view;
 
 use serde_json::Value as Json;

@@ -4,9 +4,12 @@
 use std::collections::BTreeSet;
 
 use stencil_carly::schedule::TaskId;
-use stencil_kit::prefs::{Steps, actions, section, stepper, switch, text};
+use stencil_kit::{
+	SubmitPolicy, TextArea,
+	prefs::{Steps, actions, section, stepper, switch, text},
+};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, NodeId, ui};
+use stencil_ui::{Component, Event, NodeId, ui};
 
 use super::{
 	super::{
@@ -129,8 +132,10 @@ fn scheduled(app: &mut Tern, sec: NodeId) {
 		task(app, list, row);
 	}
 	if empty {
-		ui!(&mut app.ui, sec =>
-			<p class="pf-empty">"Ask Carly to schedule a reminder or watch for a change."</p>
+		stencil_kit::prefs::empty(
+			&mut app.ui,
+			sec,
+			"Ask Carly to schedule a reminder or watch for a change.",
 		);
 	}
 }
@@ -286,12 +291,14 @@ fn editor(app: &mut Tern, parent: NodeId) {
 			)
 			.root
 		} else {
-			ui!(&mut app.ui, wrap =>
-				<textarea class="pf-area" aria-label={label}
-					spellcheck={if index == 3 { "false" } else { "true" }}
-					on:input={move |app: &mut Tern, ev: &mut Event| draft(app, ev.current, index)}/>
-			)
-			.root
+			let area = TextArea::default()
+				.label(label)
+				.spellcheck(index != 3)
+				.submit_policy(SubmitPolicy::Never)
+				.on_input(move |app: &mut Tern, value| draft_value(app, value, index))
+				.mount(&mut app.ui, wrap);
+			app.ui.add_class(area.input, "pf-area");
+			area.input
 		};
 		app.ui.set_input_value(input, &value);
 	}
@@ -313,6 +320,12 @@ fn editor(app: &mut Tern, parent: NodeId) {
 /// Updates one unsaved field without rebuilding a focused input.
 fn draft(app: &mut Tern, input: NodeId, index: usize) {
 	let value = app.ui.input_value(input).to_owned();
+	draft_value(app, &value, index);
+}
+
+/// Updates a task draft from a field value.
+fn draft_value(app: &mut Tern, value: &str, index: usize) {
+	let value = value.to_owned();
 	let Some(e) = app.prefs.carly.editor.as_mut() else {
 		return;
 	};

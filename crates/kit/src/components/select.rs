@@ -13,7 +13,10 @@ use stencil_ui::{
 	Component, Event, EventKind, Handle, HasUi, Key, NodeId, Props, Tag, Ui, css::Property as P,
 };
 
-use super::{FieldHandle, Menu, MenuHandle, MenuItem, TypeAhead};
+use super::{
+	Activation, ActivationVia, FieldHandle, Listbox, ListboxHandle, ListboxQuery, ListboxRow, Menu,
+	MenuHandle, MenuItem, TypeAhead,
+};
 
 /// One choice of a [`Select`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -422,6 +425,647 @@ impl<A: HasUi, T: Clone + PartialEq + 'static> Component<A> for Select<A, T> {
 	}
 }
 
+/// A choice displayed by a host-controlled select.
+pub trait SelectViewOption {
+	/// Choice value.
+	fn value(&self) -> &str;
+	/// Visible label.
+	fn label(&self) -> &str;
+	/// Optional trailing detail.
+	fn detail(&self) -> Option<&str>;
+	/// Section heading.
+	fn group(&self) -> Option<&str>;
+	/// Whether the choice cannot be selected.
+	fn disabled(&self) -> bool;
+}
+
+/// Icon slots in a host-controlled select.
+pub enum SelectViewIcon {
+	/// Search indicator.
+	Search,
+	/// Selection indicator.
+	Check,
+	/// Trigger chevron.
+	Chevron,
+	/// Leading icon of the choice at this index.
+	Option(usize),
+}
+
+/// A select whose state, events and placement are controlled by its host.
+///
+/// The host supplies icon and label slots and may redraw the trigger and menu
+/// independently. The menu remains a child of the host's chosen container.
+pub struct SelectView<'a, O> {
+	/// Available choices, already filtered by the host.
+	pub options:     &'a [O],
+	/// Current value.
+	pub value:       Option<&'a str>,
+	/// Highlighted value.
+	pub active:      Option<&'a str>,
+	/// Quiet trigger and accent selection.
+	pub quiet:       bool,
+	/// Compact trigger.
+	pub small:       bool,
+	/// Whether searching is enabled.
+	pub search:      bool,
+	/// Whether the menu is open.
+	pub open:        bool,
+	/// Visible label before the value.
+	pub label:       &'a str,
+	/// Accessible name.
+	pub name:        Option<&'a str>,
+	/// Trigger and search placeholder.
+	pub placeholder: &'a str,
+	/// Disabled reason; an empty reason disables without a tooltip.
+	pub disabled:    Option<&'a str>,
+	/// Search query.
+	pub query:       &'a str,
+	/// Search caret byte offset, on a character boundary.
+	pub cursor:      usize,
+	/// Total number of choices before filtering.
+	pub total:       Option<usize>,
+	/// Empty menu message, or an empty string for the default.
+	pub empty:       &'a str,
+}
+
+impl<O: SelectViewOption> SelectView<'_, O> {
+	/// Draws the controlled trigger, using `icon` for its visual slots.
+	pub fn trigger<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		btn: NodeId,
+		icon: &impl Fn(&mut Ui<A>, NodeId, SelectViewIcon) -> Option<NodeId>,
+	) {
+		let searching = self.search && !self.quiet && self.open;
+		ui.add_class(btn, "sf-select-btn");
+		ui.toggle_class(btn, "sel-btn", !self.quiet);
+		ui.toggle_class(btn, "sm", self.small && !self.quiet);
+		ui.toggle_class(btn, "searching", searching);
+		ui.set_attr(btn, "role", "combobox");
+		ui.set_attr(btn, "aria-haspopup", "listbox");
+		ui.set_attr(btn, "aria-expanded", if self.open { "true" } else { "false" });
+		if let Some(name) = self.name {
+			ui.set_attr(btn, "aria-label", name.to_owned());
+		} else {
+			ui.remove_attr(btn, "aria-label");
+		}
+		if let Some(reason) = self.disabled {
+			ui.set_attr(btn, "aria-disabled", "true");
+			if reason.is_empty() {
+				ui.remove_attr(btn, "title");
+			} else {
+				ui.set_attr(btn, "title", reason.to_owned());
+			}
+		} else {
+			ui.remove_attr(btn, "aria-disabled");
+			ui.remove_attr(btn, "title");
+		}
+		ui.clear_children(btn);
+		if searching {
+			ui.remove_class(btn, "empty");
+			self.search_line(ui, btn, icon);
+			return;
+		}
+		let current = self
+			.value
+			.and_then(|v| self.options.iter().position(|o| o.value() == v));
+		if let Some(i) = current {
+			let slot = select_view_add(ui, btn, Tag::Span, "sf-select-ic");
+			if icon(ui, slot, SelectViewIcon::Option(i)).is_none() {
+				ui.remove(slot);
+			}
+		}
+		if !self.label.is_empty() {
+			let label = select_view_add(ui, btn, Tag::Span, "sf-select-label");
+			ui.append_text(label, self.label);
+		}
+		let value = select_view_add(ui, btn, Tag::Span, "sf-select-v v");
+		if let Some(text) = current.map(|i| self.options[i].label()).or(self.value) {
+			ui.append_text(value, text);
+		} else {
+			ui.add_class(value, "ph");
+			ui.append_text(
+				value,
+				if self.placeholder.is_empty() {
+					"Select…"
+				} else {
+					self.placeholder
+				},
+			);
+		}
+		ui.toggle_class(btn, "empty", self.value.is_none());
+		if let Some(chevron) = icon(ui, btn, SelectViewIcon::Chevron) {
+			ui.add_class(chevron, "sf-select-chev");
+		}
+	}
+
+	/// Draws the controlled menu with host-provided icon and label slots.
+	pub fn menu<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		menu: NodeId,
+		icon: &impl Fn(&mut Ui<A>, NodeId, SelectViewIcon) -> Option<NodeId>,
+		label: &impl Fn(&mut Ui<A>, NodeId, &str, &str),
+	) {
+		if self.search && self.quiet {
+			let find = select_view_add(ui, menu, Tag::Div, "sf-select-find");
+			self.search_line(ui, find, icon);
+		}
+		let rows = select_view_add(ui, menu, Tag::Div, "sf-select-rows");
+		if self.options.is_empty() {
+			let empty = select_view_add(ui, rows, Tag::Div, "sf-select-empty");
+			let text = if !self.empty.is_empty() {
+				self.empty
+			} else if self.search && !self.query.is_empty() {
+				"No matches"
+			} else {
+				"No options"
+			};
+			ui.append_text(empty, text);
+			return;
+		}
+		let mut group = None;
+		for (i, option) in self.options.iter().enumerate() {
+			if let Some(g) = option.group()
+				&& group != Some(g)
+			{
+				let head = select_view_add(ui, rows, Tag::Div, "mi-sec sf-select-group");
+				ui.set_attr(head, "role", "presentation");
+				ui.append_text(head, g);
+			}
+			group = option.group();
+			let on = self.value == Some(option.value());
+			let row = select_view_add(ui, rows, Tag::Div, "mi sf-select-opt");
+			ui.set_attr(row, "role", "option");
+			ui.set_attr(row, "data-i", i.to_string());
+			ui.set_attr(row, "aria-selected", if on { "true" } else { "false" });
+			ui.toggle_class(row, "cur", on);
+			ui.toggle_class(row, "sel", self.active == Some(option.value()));
+			ui.toggle_class(row, "dis", option.disabled());
+			if option.disabled() {
+				ui.set_attr(row, "aria-disabled", "true");
+			}
+			if !self.quiet {
+				let check = select_view_add(ui, row, Tag::Span, "mi-ck");
+				ui.set_attr(check, "aria-hidden", "true");
+				if on {
+					icon(ui, check, SelectViewIcon::Check);
+				}
+			}
+			let slot = select_view_add(ui, row, Tag::Span, "sf-select-ic");
+			if icon(ui, slot, SelectViewIcon::Option(i)).is_none() {
+				ui.remove(slot);
+			}
+			let text = select_view_add(ui, row, Tag::Span, "sf-select-text");
+			label(ui, text, option.label(), if self.search { self.query } else { "" });
+			if let Some(detail) = option.detail() {
+				let sub = select_view_add(ui, row, Tag::Span, "sub");
+				ui.append_text(sub, detail);
+			}
+		}
+	}
+
+	fn search_line<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		parent: NodeId,
+		icon: &impl Fn(&mut Ui<A>, NodeId, SelectViewIcon) -> Option<NodeId>,
+	) {
+		let lead = select_view_add(ui, parent, Tag::Span, "sf-select-find-ic");
+		ui.set_attr(lead, "aria-hidden", "true");
+		icon(ui, lead, SelectViewIcon::Search);
+		let field = select_view_add(ui, parent, Tag::Span, "sf-select-field");
+		if self.query.is_empty() {
+			select_view_add(ui, field, Tag::Span, "sf-select-caret");
+			let ph = select_view_add(ui, field, Tag::Span, "sf-select-ph");
+			ui.append_text(
+				ph,
+				if self.placeholder.is_empty() {
+					"Search…"
+				} else {
+					self.placeholder
+				},
+			);
+			return;
+		}
+		let (before, after) = self.query.split_at(self.cursor);
+		if !before.is_empty() {
+			let q = select_view_add(ui, field, Tag::Span, "sf-select-q");
+			ui.append_text(q, before);
+		}
+		select_view_add(ui, field, Tag::Span, "sf-select-caret");
+		if !after.is_empty() {
+			let q = select_view_add(ui, field, Tag::Span, "sf-select-q");
+			ui.append_text(q, after);
+		}
+		let n = self.options.len();
+		let count = match self.total {
+			Some(total) if total != n => format!("{n} of {total}"),
+			_ => n.to_string(),
+		};
+		let count_el = select_view_add(ui, parent, Tag::Span, "sf-select-count");
+		ui.append_text(count_el, &count);
+	}
+}
+
+/// Appends a controlled select element.
+fn select_view_add<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, classes: &str) -> NodeId {
+	let node = ui.create(tag);
+	for class in classes.split_whitespace() {
+		ui.add_class(node, class);
+	}
+	ui.append(parent, node);
+	node
+}
+
+/// Draws the first whole-query match, or fuzzy hits, in `mark.sf-mark`.
+pub fn controlled_select_marked<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	text: &str,
+	query: &str,
+) {
+	let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
+	let query = query.trim();
+	let needle: Vec<char> = query.chars().map(lower).collect();
+	if needle.is_empty() {
+		ui.append_text(parent, text);
+		return;
+	}
+	let chars: Vec<char> = text.chars().map(lower).collect();
+	let hits: Vec<usize> = if let Some(at) = chars.windows(needle.len()).position(|w| w == needle) {
+		(at..at + needle.len()).collect()
+	} else {
+		stencil_textbuf::fuzzy::fuzzy(query, text).map_or_else(Vec::new, |m| m.hits)
+	};
+	if hits.is_empty() {
+		ui.append_text(parent, text);
+		return;
+	}
+	let bytes: Vec<_> = text
+		.char_indices()
+		.map(|(i, _)| i)
+		.chain(std::iter::once(text.len()))
+		.collect();
+	let mut at = 0;
+	let mut i = 0;
+	while i < hits.len() {
+		let start = hits[i];
+		let mut end = start + 1;
+		i += 1;
+		while i < hits.len() && hits[i] == end {
+			end += 1;
+			i += 1;
+		}
+		if start >= chars.len() || end > chars.len() || start < at {
+			continue;
+		}
+		if start > at {
+			ui.append_text(parent, &text[bytes[at]..bytes[start]]);
+		}
+		let mark = select_view_add(ui, parent, Tag::Mark, "sf-mark");
+		ui.append_text(mark, &text[bytes[start]..bytes[end]]);
+		at = end;
+	}
+	if at < chars.len() {
+		ui.append_text(parent, &text[bytes[at]..]);
+	}
+}
+
+/// An owned option for a pointer-controlled select.
+#[derive(Clone, Default)]
+pub struct ControlledSelectOption {
+	/// Wire value.
+	pub value:    String,
+	/// Display label.
+	pub label:    String,
+	/// Trailing detail.
+	pub detail:   Option<String>,
+	/// Section heading.
+	pub group:    Option<String>,
+	/// Whether this option cannot be chosen.
+	pub disabled: bool,
+}
+
+impl SelectViewOption for ControlledSelectOption {
+	fn value(&self) -> &str {
+		&self.value
+	}
+
+	fn label(&self) -> &str {
+		&self.label
+	}
+
+	fn detail(&self) -> Option<&str> {
+		self.detail.as_deref()
+	}
+
+	fn group(&self) -> Option<&str> {
+		self.group.as_deref()
+	}
+
+	fn disabled(&self) -> bool {
+		self.disabled
+	}
+}
+
+/// Host-supplied state of a pointer-controlled select.
+#[derive(Clone, Default)]
+pub struct ControlledSelectState {
+	/// Filtered options in display order.
+	pub options:     Vec<ControlledSelectOption>,
+	/// Selected value.
+	pub value:       Option<String>,
+	/// Highlighted value.
+	pub active:      Option<String>,
+	/// Quiet variant.
+	pub quiet:       bool,
+	/// Compact variant.
+	pub small:       bool,
+	/// Search presentation.
+	pub search:      bool,
+	/// Whether the menu is open.
+	pub open:        bool,
+	/// Visible prefix label.
+	pub label:       String,
+	/// Accessible name.
+	pub name:        Option<String>,
+	/// Placeholder.
+	pub placeholder: String,
+	/// Disabled reason, including an empty reason.
+	pub disabled:    Option<String>,
+	/// Search text.
+	pub query:       String,
+	/// Search caret byte offset.
+	pub cursor:      usize,
+	/// Unfiltered count.
+	pub total:       Option<usize>,
+	/// Empty message.
+	pub empty:       String,
+}
+
+/// Intent emitted by a pointer-controlled select.
+pub enum ControlledSelectIntent {
+	/// A different option was chosen.
+	Change(String),
+	/// The menu was opened or closed.
+	Toggle(bool),
+}
+
+type ControlledIcon<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, SelectViewIcon) -> Option<NodeId>>;
+type ControlledLabel<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str, &str)>;
+type ControlledIntent<A> = Rc<dyn Fn(&mut A, ControlledSelectIntent)>;
+type ControlledEnabled = Rc<dyn Fn() -> bool>;
+
+struct ControlledSelectInner<A: 'static> {
+	root:    NodeId,
+	button:  NodeId,
+	menu:    Option<NodeId>,
+	state:   ControlledSelectState,
+	icon:    ControlledIcon<A>,
+	label:   ControlledLabel<A>,
+	intent:  ControlledIntent<A>,
+	enabled: ControlledEnabled,
+	up:      bool,
+	end:     bool,
+	reveal:  bool,
+}
+
+/// A pointer-only select whose host supplies data and receives user intent.
+///
+/// Programmatic updates never emit callbacks. Pointer interactions
+/// optimistically update the presentation until the next host update.
+pub struct ControlledSelect<A: 'static> {
+	inner: Rc<std::cell::RefCell<ControlledSelectInner<A>>>,
+}
+
+impl<A: 'static> Clone for ControlledSelect<A> {
+	fn clone(&self) -> Self {
+		Self { inner: Rc::clone(&self.inner) }
+	}
+}
+
+impl<A: HasUi> ControlledSelect<A> {
+	/// Mounts into an existing root, with icon and text-rendering slots.
+	pub fn mount(
+		ui: &mut Ui<A>,
+		root: NodeId,
+		icon: impl Fn(&mut Ui<A>, NodeId, SelectViewIcon) -> Option<NodeId> + 'static,
+		label: impl Fn(&mut Ui<A>, NodeId, &str, &str) + 'static,
+		enabled: impl Fn() -> bool + 'static,
+		intent: impl Fn(&mut A, ControlledSelectIntent) + 'static,
+	) -> Self {
+		ui.add_class(root, "kit-controlled-select");
+		let button = ui.create(Tag::Button);
+		ui.append(root, button);
+		let this = Self {
+			inner: Rc::new(std::cell::RefCell::new(ControlledSelectInner {
+				root,
+				button,
+				menu: None,
+				state: ControlledSelectState::default(),
+				icon: Rc::new(icon),
+				label: Rc::new(label),
+				enabled: Rc::new(enabled),
+				intent: Rc::new(intent),
+				up: false,
+				end: false,
+				reveal: false,
+			})),
+		};
+		ui.on(root, EventKind::PointerDown, |_: &mut A, ev: &mut Event| {
+			if ev.button == stencil_ui::PointerButton::Primary {
+				ev.keep_focus();
+			}
+		});
+		let handle = this.clone();
+		ui.on(root, EventKind::Click, move |app: &mut A, ev: &mut Event| {
+			ev.stop();
+			let inner = handle.inner.borrow();
+			if !(inner.enabled)() || inner.state.disabled.is_some() {
+				return;
+			}
+			let ui = app.ui();
+			let mut on_button = false;
+			let mut row = None;
+			for node in ui.inclusive_ancestors(ev.target) {
+				if node == inner.root {
+					break;
+				}
+				if node == inner.button {
+					on_button = true;
+					break;
+				}
+				if ui.has_class(node, "sf-select-opt") {
+					row = ui
+						.attr(node, "data-i")
+						.and_then(|v| v.text())
+						.and_then(|v| v.parse::<usize>().ok());
+					break;
+				}
+			}
+			let mut intents = Vec::new();
+			if on_button {
+				if inner.state.search && !inner.state.quiet && inner.state.open {
+					return;
+				}
+				intents.push(ControlledSelectIntent::Toggle(!inner.state.open));
+			} else if let Some(option) = row
+				.and_then(|i| inner.state.options.get(i))
+				.filter(|o| !o.disabled)
+			{
+				if inner.state.value.as_deref() != Some(option.value.as_str()) {
+					intents.push(ControlledSelectIntent::Change(option.value.clone()));
+				}
+				intents.push(ControlledSelectIntent::Toggle(false));
+			}
+			drop(inner);
+			if intents.is_empty() {
+				return;
+			}
+			{
+				let mut inner = handle.inner.borrow_mut();
+				for intent in &intents {
+					match intent {
+						ControlledSelectIntent::Change(value) => inner.state.value = Some(value.clone()),
+						ControlledSelectIntent::Toggle(open) => inner.state.open = *open,
+					}
+				}
+			}
+			handle.draw(ui);
+			let callback = Rc::clone(&handle.inner.borrow().intent);
+			for intent in intents {
+				callback(app, intent);
+			}
+		});
+		this
+	}
+
+	/// Replaces all host state without reporting an intent.
+	pub fn update(&self, ui: &mut Ui<A>, state: ControlledSelectState) {
+		self.inner.borrow_mut().state = state;
+		self.draw(ui);
+	}
+
+	fn draw(&self, ui: &mut Ui<A>) {
+		let mut inner = self.inner.borrow_mut();
+		let root = inner.root;
+		let open = inner.state.open && inner.state.disabled.is_none();
+		ui.set_attr(root, "data-variant", if inner.state.quiet { "quiet" } else { "field" });
+		ui.set_attr(root, "data-size", if inner.state.small { "sm" } else { "md" });
+		ui.toggle_class(root, "open", open);
+		ui.toggle_class(root, "search", inner.state.search);
+		ui.toggle_class(root, "disabled", inner.state.disabled.is_some());
+		let s = &inner.state;
+		let active = s
+			.active
+			.as_deref()
+			.filter(|a| s.options.iter().any(|o| o.value == *a))
+			.or(s.value.as_deref());
+		let mut cursor = s.cursor.min(s.query.len());
+		while !s.query.is_char_boundary(cursor) {
+			cursor -= 1;
+		}
+		let view = SelectView {
+			options: &s.options,
+			value: s.value.as_deref(),
+			active,
+			quiet: s.quiet,
+			small: s.small,
+			search: s.search,
+			open,
+			label: &s.label,
+			name: s.name.as_deref(),
+			placeholder: &s.placeholder,
+			disabled: s.disabled.as_deref(),
+			query: &s.query,
+			cursor,
+			total: s.total,
+			empty: &s.empty,
+		};
+		view.trigger(ui, inner.button, &|ui, parent, icon| (inner.icon)(ui, parent, icon));
+		if !open {
+			if let Some(menu) = inner.menu.take()
+				&& ui.contains(menu)
+			{
+				ui.remove(menu);
+			}
+			return;
+		}
+		let menu = if let Some(menu) = inner.menu.filter(|m| ui.contains(*m)) {
+			menu
+		} else {
+			let menu = select_view_add(ui, root, Tag::Div, "pop sel-menu sf-select-menu");
+			ui.set_attr(menu, "role", "listbox");
+			menu
+		};
+		ui.toggle_class(menu, "up", inner.up);
+		ui.toggle_class(menu, "end", inner.end);
+		if let Some(name) = s.name.as_deref() {
+			ui.set_attr(menu, "aria-label", name.to_owned());
+		} else {
+			ui.remove_attr(menu, "aria-label");
+		}
+		ui.clear_children(menu);
+		view.menu(
+			ui,
+			menu,
+			&|ui, parent, icon| (inner.icon)(ui, parent, icon),
+			&|ui, parent, text, query| (inner.label)(ui, parent, text, query),
+		);
+		let button = inner.button;
+		inner.menu = Some(menu);
+		inner.reveal = true;
+		drop(inner);
+		let handle = self.clone();
+		ui.light_dismiss(menu, Some(button), move |app: &mut A| {
+			let mut inner = handle.inner.borrow_mut();
+			if !(inner.enabled)() || !inner.state.open {
+				return;
+			}
+			inner.state.open = false;
+			let callback = Rc::clone(&inner.intent);
+			drop(inner);
+			handle.draw(app.ui());
+			callback(app, ControlledSelectIntent::Toggle(false));
+		});
+	}
+
+	/// Fits the open menu inside `bounds`, then reveals the highlighted row.
+	pub fn fit(&self, ui: &mut Ui<A>, bounds: NodeId, zoom: f32) {
+		let mut inner = self.inner.borrow_mut();
+		let Some(menu) = inner.menu.filter(|m| ui.contains(*m)) else {
+			return;
+		};
+		let (pane, button, rect) =
+			(ui.rect_now(bounds), ui.rect_now(inner.button), ui.rect_now(menu));
+		if pane.h > 0.0 && rect.h > 0.0 {
+			let at = stencil_ui::placement::place(
+				button,
+				[rect.w, rect.h],
+				pane,
+				4.0 * zoom,
+				0.0,
+				stencil_ui::placement::Side::Below,
+			);
+			inner.up = at.side == stencil_ui::placement::Side::Above;
+			inner.end = at.x < button.x;
+			ui.toggle_class(menu, "up", inner.up);
+			ui.toggle_class(menu, "end", inner.end);
+		}
+		if std::mem::take(&mut inner.reveal) {
+			let mut stack = vec![menu];
+			while let Some(node) = stack.pop() {
+				if node != menu && ui.has_class(node, "sel") {
+					ui.scroll_into_view(node, stencil_ui::ScrollBlock::Nearest);
+					break;
+				}
+				stack.extend(ui.children(node).iter().rev().copied());
+			}
+		}
+	}
+}
+
 /// Text callback.
 type OnText<A> = Rc<dyn Fn(&mut A, &str)>;
 
@@ -523,11 +1167,7 @@ struct ComboState<A: 'static> {
 	/// The field.
 	field:       FieldHandle,
 	/// The open list.
-	list:        Option<NodeId>,
-	/// The listed suggestions (indices into `suggestions`).
-	shown:       Vec<usize>,
-	/// The highlighted row of the list.
-	sel:         Option<usize>,
+	list:        Option<ListboxHandle<A>>,
 	/// The suggestions.
 	suggestions: Vec<String>,
 	/// Change callback.
@@ -593,76 +1233,87 @@ fn close_list<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
 		return;
 	};
 	let list = s.list.take();
-	s.sel = None;
 	let field = s.field;
-	if let Some(list) = list
-		&& ui.contains(list)
-	{
-		ui.remove(list);
+	if let Some(list) = list {
+		super::popover::unregister_layer(ui, list.root);
+		ui.end_light_dismiss(list.root);
+		if ui.contains(list.root) {
+			ui.remove(list.root);
+		}
 	}
 	ui.set_attr(field.input, "aria-expanded", "false");
+	ui.remove_attr(field.input, "aria-controls");
+	ui.remove_attr(field.input, "aria-activedescendant");
 	ui.remove_class(field.root, "open");
 }
 
-/// Opens (or refreshes) the list of the combo on field root `root` with the
-/// suggestions for the field's text (`all`: every one); closes it when none
-/// match.
-fn show_list<A: HasUi>(ui: &mut Ui<A>, root: NodeId, all: bool) {
+/// Which suggestions the combo opens.
+enum Suggestions {
+	/// Every suggestion.
+	All,
+	/// Suggestions matching the field.
+	Matching,
+}
+
+/// Opens or refreshes the suggestions, closing the list when none match.
+fn show_list<A: HasUi>(ui: &mut Ui<A>, root: NodeId, mode: Suggestions) {
 	let Some(s) = ui.state::<ComboState<A>>(root) else {
 		return;
 	};
 	let field = s.field;
-	let text = field.value(ui);
-	let shown = if all {
-		(0..s.suggestions.len()).collect()
-	} else {
-		suggest(&s.suggestions, &text)
+	let text = match mode {
+		Suggestions::All => String::new(),
+		Suggestions::Matching => field.value(ui),
 	};
-	if shown.is_empty() {
+	let suggestions = s.suggestions.clone();
+	if suggest(&suggestions, &text).is_empty() {
 		close_list(ui, root);
 		return;
 	}
-	let list = if let Some(list) = s.list.filter(|&l| ui.contains(l)) {
-		ui.clear_children(list);
+	let rows = suggestions
+		.into_iter()
+		.map(|label| ListboxRow { label, ..ListboxRow::default() })
+		.collect();
+	let list = if let Some(list) = s.list.filter(|l| ui.contains(l.root)) {
+		list.clear_selection(ui);
+		list.set_rows(ui, rows, &text);
 		list
 	} else {
-		let list = ui.create(Tag::Div);
-		ui.add_class(list, "pop");
-		ui.add_class(list, "combo-list");
-		ui.set_attr(list, "role", "listbox");
-		if ui.has_class(field.root, "mono") {
-			ui.add_class(list, "mono");
-		}
 		let body = ui.body();
-		ui.append(body, list);
+		let list = Listbox::new(rows)
+			.class("combo-list")
+			.input(field.input)
+			.row_class("mi")
+			.keep_focus(true)
+			.initial_selection(false)
+			.matcher(|query, rows| {
+				let labels: Vec<_> = rows.iter().map(|row| row.label.clone()).collect();
+				suggest(&labels, query)
+					.into_iter()
+					.map(|i| (i, stencil_textbuf::fuzzy::Match::default()))
+					.collect()
+			})
+			.on_activate(move |app: &mut A, index, _| pick(app, root, *index))
+			.mount(ui, body);
+		ui.add_class(list.root, "pop");
+		if ui.has_class(field.root, "mono") {
+			ui.add_class(list.root, "mono");
+		}
 		if let Some(s) = ui.state_mut::<ComboState<A>>(root) {
 			s.list = Some(list);
 		}
-		ui.light_dismiss(list, Some(field.root), move |app: &mut A| close_list(app.ui(), root));
+		super::popover::register_layer(
+			ui,
+			list.root,
+			Rc::new(move |app: &mut A| {
+				close_list(app.ui(), root);
+			}),
+		);
+		ui.light_dismiss(list.root, Some(field.root), move |app: &mut A| close_list(app.ui(), root));
+		list.filter(ui, &text);
 		list
 	};
-	let suggestions = ui
-		.state_mut::<ComboState<A>>(root)
-		.map_or_default(|s| std::mem::take(&mut s.suggestions));
-	for (row, &i) in shown.iter().enumerate() {
-		let opt = ui.create(Tag::Div);
-		ui.add_class(opt, "mi");
-		ui.set_attr(opt, "role", "option");
-		ui.set_attr(opt, "aria-selected", "false");
-		ui.append_text(opt, &suggestions[i]);
-		ui.append(list, opt);
-		// Keep focus (and the caret) in the field.
-		ui.on(opt, EventKind::PointerDown, |_: &mut A, ev: &mut Event| ev.prevent());
-		ui.on(opt, EventKind::Click, move |app: &mut A, ev: &mut Event| {
-			ev.stop();
-			pick(app, root, row);
-		});
-	}
-	if let Some(s) = ui.state_mut::<ComboState<A>>(root) {
-		s.suggestions = suggestions;
-		s.shown = shown;
-		s.sel = None;
-	}
+	let list = list.root;
 	ui.set_attr(field.input, "aria-expanded", "true");
 	ui.add_class(field.root, "open");
 	// Window px into the list's style: over its zoom (an app may zoom
@@ -682,28 +1333,6 @@ fn show_list<A: HasUi>(ui: &mut Ui<A>, root: NodeId, all: bool) {
 	}
 }
 
-/// Moves the highlight of the list of the combo on field root `root` to
-/// `row`.
-fn highlight_row<A: 'static>(ui: &mut Ui<A>, root: NodeId, row: Option<usize>) {
-	let Some(s) = ui.state_mut::<ComboState<A>>(root) else {
-		return;
-	};
-	let Some(list) = s.list else {
-		return;
-	};
-	let old = std::mem::replace(&mut s.sel, row);
-	let rows = ui.children(list).to_vec();
-	if let Some(old) = old.and_then(|i| rows.get(i)) {
-		ui.remove_class(*old, "sel");
-		ui.set_attr(*old, "aria-selected", "false");
-	}
-	if let Some(&n) = row.and_then(|i| rows.get(i)) {
-		ui.add_class(n, "sel");
-		ui.set_attr(n, "aria-selected", "true");
-		ui.scroll_into_view(n, stencil_ui::ScrollBlock::Nearest);
-	}
-}
-
 /// Takes the suggestion on list row `row` of the combo on field root
 /// `root`.
 fn pick<A: HasUi>(app: &mut A, root: NodeId, row: usize) {
@@ -711,11 +1340,7 @@ fn pick<A: HasUi>(app: &mut A, root: NodeId, row: usize) {
 	let Some(s) = ui.state::<ComboState<A>>(root) else {
 		return;
 	};
-	let Some(text) = s
-		.shown
-		.get(row)
-		.and_then(|&i| s.suggestions.get(i).cloned())
-	else {
+	let Some(text) = s.suggestions.get(row).cloned() else {
 		return;
 	};
 	let (field, on_change) = (s.field, s.on_change.clone());
@@ -745,8 +1370,6 @@ impl<A: HasUi> Component<A> for Combo<A> {
 		ui.set_state(root, ComboState {
 			field,
 			list: None,
-			shown: Vec::new(),
-			sel: None,
 			suggestions: self.suggestions,
 			on_change: self.on_change,
 		});
@@ -764,7 +1387,7 @@ impl<A: HasUi> Component<A> for Combo<A> {
 			{
 				close_list(ui, root);
 			} else {
-				show_list(ui, root, true);
+				show_list(ui, root, Suggestions::All);
 			}
 		});
 		ui.on(field.input, EventKind::Input, move |app: &mut A, _| {
@@ -773,7 +1396,7 @@ impl<A: HasUi> Component<A> for Combo<A> {
 			if text.is_empty() {
 				close_list(ui, root);
 			} else {
-				show_list(ui, root, false);
+				show_list(ui, root, Suggestions::Matching);
 			}
 			let on_change = ui
 				.state::<ComboState<A>>(root)
@@ -787,34 +1410,32 @@ impl<A: HasUi> Component<A> for Combo<A> {
 				return;
 			}
 			let ui = app.ui();
-			let Some((open, sel)) = ui
-				.state::<ComboState<A>>(root)
-				.map(|s| (s.list.is_some(), s.sel))
-			else {
+			let Some(list) = ui.state::<ComboState<A>>(root).map(|s| s.list) else {
 				return;
 			};
 			let handled = match ev.key {
 				Some(Key::Down | Key::Up) => {
-					if !open {
-						show_list(ui, root, true);
+					if list.is_none() {
+						show_list(ui, root, Suggestions::All);
 					}
-					let (n, sel) = ui
-						.state::<ComboState<A>>(root)
-						.map_or((0, None), |s| (s.shown.len(), s.sel));
-					let enabled = vec![true; n];
-					let next = super::menu::step(&enabled, sel, ev.key == Some(Key::Down));
-					highlight_row(ui, root, next);
-					true
-				},
-				Some(Key::Enter) if open => {
-					match sel {
-						Some(row) => pick(app, root, row),
-						None => close_list(ui, root),
+					let list = ui.state::<ComboState<A>>(root).and_then(|s| s.list);
+					if let Some(list) = list {
+						list.key(app, ev, ListboxQuery::Empty);
 					}
 					true
 				},
-				Some(Key::Escape) if open => {
-					close_list(ui, root);
+				Some(Key::Enter) if list.is_some() => {
+					if let Some(list) = list {
+						if list.selected(app.ui()).is_some() {
+							list.activate(app, &Activation { mods: ev.mods, via: ActivationVia::Key });
+						} else {
+							close_list(app.ui(), root);
+						}
+					}
+					true
+				},
+				Some(Key::Escape) if list.is_some() => {
+					super::popover::dismiss_top_layer(app);
 					true
 				},
 				_ => false,

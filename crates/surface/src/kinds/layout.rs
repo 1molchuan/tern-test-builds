@@ -37,7 +37,7 @@
 
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, EventKind, HasUi, Key, NodeId, Tag, Ui, css::Length};
+use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui, css::Length};
 
 use crate::{
 	icons,
@@ -463,6 +463,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool) {
 		ui.append(head, end);
 		s.end = Some(end);
 		let chip = ui.create(Tag::Span);
+		ui.add_class(chip, "kit-chip");
 		ui.add_class(chip, "sf-chip");
 		ui.add_class(chip, "sf-hidden");
 		ui.append(head, chip);
@@ -552,15 +553,15 @@ fn status_chip<A: 'static>(ui: &mut Ui<A>, chip: NodeId, status: Option<&str>) {
 		"error" => (Some(Icon::X), "Failed"),
 		_ => (Some(Icon::Stop), "Canceled"),
 	};
+	let mut component = stencil_kit::Chip::default().label(label);
 	if let Some(icon) = icon {
-		let svg = Component::<A>::mount(icon, ui, chip).root;
-		ui.set_attr(svg, "aria-hidden", "true");
+		component = component.icon(icon);
 	} else {
 		let dot = ui.create(Tag::Span);
 		ui.add_class(dot, "dot");
 		ui.append(chip, dot);
 	}
-	ui.append_text(chip, label);
+	component.mount_into(ui, chip);
 }
 
 /// Flips `m`'s collapse state in the DOM (the `toggle` action); `None` when

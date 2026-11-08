@@ -10,7 +10,9 @@
 use std::collections::HashMap;
 
 use stencil_board::{Board, Card, CardId, Date, LaneId, Span};
-use stencil_kit::{Segmented, SegmentedHandle, motion};
+use stencil_kit::{
+	FieldHandle, SearchField, Segmented, SegmentedHandle, SubmitPolicy, TextArea, motion,
+};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, EventKind, NodeId, ScrollBlock, Tag, Ui, anim::Fill, ui};
 
@@ -36,21 +38,23 @@ const GLIDE_MS: f64 = 240.0;
 /// The toolbar's nodes.
 pub(super) struct Bar {
 	/// The file's folder.
-	dir:               NodeId,
+	dir:                     NodeId,
 	/// The file's name.
-	name:              NodeId,
+	name:                    NodeId,
 	/// The location (both, titled with the full path).
-	loc:               NodeId,
+	loc:                     NodeId,
 	/// "New file" while the file doesn't exist yet.
-	hint:              NodeId,
+	hint:                    NodeId,
 	/// Open and done counts.
-	count:             NodeId,
+	count:                   NodeId,
 	/// The filter's field.
-	pub(super) filter: NodeId,
+	pub(super) filter:       NodeId,
+	/// Search field chrome.
+	pub(super) filter_field: FieldHandle,
 	/// Hide done cards.
-	hide:              NodeId,
+	hide:                    NodeId,
 	/// Board or list.
-	modes:             SegmentedHandle,
+	modes:                   SegmentedHandle,
 }
 
 /// One lane's nodes.
@@ -151,21 +155,13 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 	let r = ui!(ui, body =>
 		<div class="tn-board" role="region" aria-label="Board"
 			on:pointerdown={move |app: &mut Tern, ev| super::pressed(app, id, ev)}>
-			<div ref=bar class="bd-bar" role="toolbar" aria-label="Board">
+			<div ref=bar class="bd-bar" aria-label="Board">
 				<span class="bd-ic" aria-hidden="true"><i:kanban/></span>
 				<span ref=loc class="bd-loc"><span ref=dir class="bd-dir"/><span ref=name class="bd-name"/></span>
 				<span ref=hint class="bd-hint" title="Written with the first change">"New file"</span>
 				<span class="bd-sp"/>
 				<span ref=count class="bd-count"/>
-				<label class="bd-find" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
-					<i:search/>
-					<input ref=filter type="search" placeholder="Filter" aria-label="Filter cards"
-						spellcheck="false" autocomplete="off"
-						on:input={move |app: &mut Tern, ev| ops::filtered(app, id, ev)}
-						on:keydown={move |app: &mut Tern, ev| ops::filter_key(app, id, ev)}/>
-					<button class="icon-btn bd-find-x" title="Clear filter  esc" aria-label="Clear filter"
-						on:click={move |app: &mut Tern, _| ops::clear_filter(app, id)}><i:x/></button>
-				</label>
+				<div ref=filter_slot on:pointerdown={|_app: &mut Tern, ev| ev.stop()}/>
 				<button ref=hide class="icon-btn bd-hb" aria-pressed="false"
 					on:click={move |app: &mut Tern, _| super::chord_in(app, id, BoardChord::HideDone)}><i:eye-off/></button>
 				<span ref=modes class="bd-modes"/>
@@ -180,15 +176,7 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 					on:keydown={move |app: &mut Tern, ev| drag::key(app, id, ev)}
 					on:click={move |app: &mut Tern, ev| ops::click(app, id, ev)}
 					on:dblclick={move |app: &mut Tern, ev| ops::double_click(app, id, ev)}>
-					<div ref=empty class="bd-empty">
-						<span class="bd-ring"><i:kanban/></span>
-						<div class="bd-empty-t">"No lanes yet"</div>
-						<div class="bd-empty-s">"Lanes are the file's ## headings; cards are the list items under them."</div>
-						<div class="bd-empty-acts">
-							<button class="btn" on:click={move |app: &mut Tern, _| ops::start_lanes(app, id)}>"Todo · Doing · Done"</button>
-							<button class="btn quiet" on:click={move |app: &mut Tern, _| super::chord_in(app, id, BoardChord::NewLane)}><i:plus/>"Add lane"</button>
-						</div>
-					</div>
+					<div ref=empty/>
 					<button ref=add_lane class="bd-add-lane" tabindex="-1"
 						on:click={move |app: &mut Tern, _| super::chord_in(app, id, BoardChord::NewLane)}><i:plus/>"Add lane"</button>
 				</div>
@@ -209,10 +197,7 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 						<div ref=sh_chips class="bd-sh-chips"/>
 						<div ref=sh_subs class="bd-sh-subs" role="group" aria-label="Subtasks"/>
 						<div class="bd-sh-label">"Notes"</div>
-						<textarea ref=sh_notes class="bd-sh-notes" spellcheck="true" aria-label="Notes"
-							placeholder="Notes in Markdown; - [ ] lines are subtasks"
-							on:input={move |app: &mut Tern, _| ops::notes_typed(app, id)}
-							on:keydown={move |app: &mut Tern, ev| ops::notes_key(app, id, ev)}/>
+						<div ref=notes_slot class="bd-notes-slot"/>
 					</div>
 				</aside>
 			</div>
@@ -220,10 +205,31 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 			<div ref=ghosts class="bd-ghosts" aria-hidden="true"/>
 		</div>
 	);
+	let filter = SearchField::default()
+		.label("Filter cards")
+		.placeholder("Filter")
+		.on_input(move |app: &mut Tern, text| ops::filtered(app, id, text))
+		.on_escape(move |app: &mut Tern| ops::clear_filter(app, id))
+		.mount(ui, r.filter_slot);
+	ui.add_class(filter.root, "bd-find");
+	ui.on(filter.input, EventKind::KeyDown, move |app: &mut Tern, ev| {
+		ops::filter_key(app, id, ev);
+	});
+	let notes = TextArea::default()
+		.label("Notes")
+		.placeholder("Notes in Markdown; - [ ] lines are subtasks")
+		.submit_policy(SubmitPolicy::Never)
+		.on_input(move |app: &mut Tern, _| ops::notes_typed(app, id))
+		.mount(ui, r.notes_slot);
+	ui.add_class(notes.input, "bd-sh-notes");
+	ui.on(notes.input, EventKind::KeyDown, move |app: &mut Tern, ev| {
+		ops::notes_key(app, id, ev);
+	});
+	stencil_kit::Toolbar::attach(ui, r.bar);
 	ui.on(r.sh_title, EventKind::FocusOut, move |app: &mut Tern, _| {
 		ops::commit_sheet_title(app, id);
 	});
-	ui.on(r.sh_notes, EventKind::FocusOut, move |app: &mut Tern, _| ops::commit_notes(app, id));
+	ui.on(notes.input, EventKind::FocusOut, move |app: &mut Tern, _| ops::commit_notes(app, id));
 	ui.on(r.lanes, EventKind::PointerCancel, move |app: &mut Tern, _| drag::cancel(app, id));
 	let modes = Segmented::default()
 		.options(
@@ -247,6 +253,25 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 	ui.add_class(modes.root, "mode-seg");
 	ui.set_attr(modes.root, "aria-label", "Show as");
 	ui.set_attr(modes.root, "title", super::chord_title(BoardChord::SwitchView));
+	let empty = stencil_kit::Empty::default()
+		.icon(Icon::Kanban)
+		.title("No lanes yet")
+		.body("Lanes are the file's ## headings; cards are the list items under them.")
+		.skin(stencil_kit::EmptySkin {
+			root: "bd-empty",
+			icon: "bd-ring",
+			title: "bd-empty-t",
+			body: "bd-empty-s",
+			actions: "bd-empty-acts",
+			..Default::default()
+		})
+		.mount_into(ui, r.empty);
+	ui!(ui, empty.actions =>
+		<button class="btn" on:click={move |app: &mut Tern, _| ops::start_lanes(app, id)}>"Todo · Doing · Done"</button>
+	);
+	ui!(ui, empty.actions =>
+		<button class="btn quiet" on:click={move |app: &mut Tern, _| super::chord_in(app, id, BoardChord::NewLane)}><i:plus/>"Add lane"</button>
+	);
 	BoardView {
 		id,
 		root: r.root,
@@ -256,7 +281,8 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 			loc: r.loc,
 			hint: r.hint,
 			count: r.count,
-			filter: r.filter,
+			filter: filter.input,
+			filter_field: filter,
 			hide: r.hide,
 			modes,
 		},
@@ -270,7 +296,7 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 			title: r.sh_title,
 			chips: r.sh_chips,
 			subs:  r.sh_subs,
-			notes: r.sh_notes,
+			notes: notes.input,
 			shown: None,
 		},
 		state: r.state,
@@ -440,7 +466,7 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &BoardView, block: &BoardBlock) {
 	ui.set_attr(bar.hide, "aria-label", BoardChord::HideDone.label());
 	bar.modes.set_value(ui, block.view.code());
 	if ui.focused() != Some(bar.filter) && ui.input_value(bar.filter) != view.query {
-		ui.set_input_value(bar.filter, &view.query);
+		bar.filter_field.set_value(ui, &view.query);
 	}
 	ui.toggle_class(view.root, "list", block.view == View::List);
 	ui.toggle_class(view.root, "filtering", !view.query.is_empty());
@@ -468,16 +494,31 @@ fn sync_state(ui: &mut Ui<Tern>, view: &BoardView, block: &BoardBlock) {
 		Phase::Failed(reason) => {
 			let title = format!("Couldn't read {}", block.name());
 			let reason = reason.clone();
-			ui!(ui, card =>
-				<div class="bd-card-state">
-					<span class="bd-ring bad"><i:warn/></span>
-					<div class="bd-empty-t">{title}</div>
-					<div class="bd-state-err">{reason}</div>
-					<div class="bd-empty-acts">
-						<button class="btn" on:click={move |app: &mut Tern, _| ops::retry(app, id)}>"Retry"</button>
-						<button class="btn quiet" on:click={move |app: &mut Tern, _| super::chord_in(app, id, BoardChord::OpenMarkdown)}>"Open as Markdown"</button>
-					</div>
-				</div>
+			let empty = Component::mount(
+				stencil_kit::Empty::default()
+					.kind(stencil_kit::EmptyKind::Error)
+					.icon(Icon::Warn)
+					.title(title)
+					.body(reason)
+					.skin(stencil_kit::EmptySkin {
+						root: "bd-card-state",
+						icon: "bd-ring",
+						title: "bd-empty-t",
+						body: "bd-state-err",
+						actions: "bd-empty-acts",
+						..Default::default()
+					}),
+				ui,
+				card,
+			);
+			if let Some(icon) = ui.children(empty.root).first().copied() {
+				ui.add_class(icon, "bad");
+			}
+			ui!(ui, empty.actions =>
+				<button class="btn" on:click={move |app: &mut Tern, _| ops::retry(app, id)}>"Retry"</button>
+			);
+			ui!(ui, empty.actions =>
+				<button class="btn quiet" on:click={move |app: &mut Tern, _| super::chord_in(app, id, BoardChord::OpenMarkdown)}>"Open as Markdown"</button>
 			);
 		},
 	}
@@ -779,16 +820,12 @@ fn chip(
 	icon: Option<stencil_tern_icons::Icon>,
 	text: &str,
 ) -> NodeId {
-	let node = ui.create(Tag::Span);
-	ui.add_class(node, "bd-chip");
-	ui.add_class(node, class);
+	let mut chip = stencil_kit::Chip::default().label(text).class("bd-chip");
 	if let Some(icon) = icon {
-		Component::<Tern>::mount(icon, ui, node);
+		chip = chip.icon(icon);
 	}
-	if !text.is_empty() {
-		ui.append_text(node, text);
-	}
-	ui.append(parent, node);
+	let node = Component::mount(chip, ui, parent).root;
+	ui.add_class(node, class);
 	node
 }
 

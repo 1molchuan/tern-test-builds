@@ -9,8 +9,8 @@
 //! ```
 
 use stencil_icons::Icon;
-use stencil_kit::{Menu, MenuItem};
-use stencil_ui::{Event, EventKind, Key, NodeId, Ui, gfx::Size, ui};
+use stencil_kit::{FloatRange, Menu, MenuItem, NumberField};
+use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, gfx::Size, ui};
 
 use super::{PRESETS, Request as R};
 use crate::{
@@ -50,16 +50,11 @@ impl Panel {
 					aria-haspopup="menu" on:click={|dt: &mut Front, _| presets(dt)}>
 					<span ref=preset_text>"Responsive"</span><i:chev/>
 				</button>
-				<input ref=width class="dt-dev-num" title="Width  ↑↓" aria-label="Width"
-					spellcheck="false" autocomplete="off"/>
+				<span ref=width_host/>
 				<span class="dt-dev-x" aria-hidden="true">"×"</span>
-				<input ref=height class="dt-dev-num" title="Height  ↑↓" aria-label="Height"
-					spellcheck="false" autocomplete="off"/>
+				<span ref=height_host/>
 				<span class="dt-sep" aria-hidden="true"/>
-				<label ref=dpr class="dt-dev-dpr">"DPR"
-					<input ref=scale class="dt-dev-num sm" aria-label="Device pixel ratio"
-						spellcheck="false" autocomplete="off"/>
-				</label>
+				<label ref=dpr class="dt-dev-dpr">"DPR"<span ref=scale_host/></label>
 				<span class="dt-sep" aria-hidden="true"/>
 				<button ref=touch class="dt-tool"
 					title="Emulate touch: the mouse is a finger · ⌥ drag pinches, ⌥⇧ drag moves two fingers"
@@ -76,7 +71,44 @@ impl Panel {
 				<span ref=note class="dt-dev-note"/>
 			</div>
 		);
-		for field in [r.width, r.height, r.scale] {
+		let dimension = |ui: &mut Ui<Front>, host, label| {
+			let handle = NumberField::<Front>::default()
+				.label(label)
+				.live(false)
+				.stepper(false)
+				.on_change(|dt, _| apply(dt))
+				.mount(ui, host);
+			ui.add_class(handle.field.root, "dt-dev-num");
+			handle.field.input
+		};
+		let width = dimension(ui, r.width_host, "Width");
+		let height = dimension(ui, r.height_host, "Height");
+		let range = FloatRange {
+			min:       f64::from(f32::MIN),
+			max:       f64::from(f32::MAX),
+			step:      0.1,
+			precision: 2,
+		};
+		let scale = NumberField::<Front>::float(0.0, range, |dt, value| {
+			if let Some(input) = dt.ui.focused()
+				&& let Ok(value) = value.to_string().parse::<f32>()
+			{
+				dt.ui.set_input_value(input, &number(value));
+			}
+			apply(dt);
+		})
+		.label("Device pixel ratio")
+		.live(false)
+		.stepper(false)
+		.mount(ui, r.scale_host);
+		ui.add_class(scale.field.root, "dt-dev-num");
+		let scale = scale.field.input;
+		if let Some(frame) = ui.parent(scale) {
+			ui.add_class(frame, "sm");
+		}
+		ui.set_attr(width, "title", "Width  ↑↓");
+		ui.set_attr(height, "title", "Height  ↑↓");
+		for field in [width, height, scale] {
 			ui.on(field, EventKind::KeyDown, move |dt: &mut Front, ev: &mut Event| {
 				key(dt, ev, field);
 			});
@@ -84,15 +116,15 @@ impl Panel {
 		}
 		ui.set_attr(r.dpr, "title", dpr_title(1.0));
 		Self {
-			root:        r.root,
-			preset:      r.preset,
+			root: r.root,
+			preset: r.preset,
 			preset_text: r.preset_text,
-			width:       r.width,
-			height:      r.height,
-			scale:       r.scale,
-			touch:       r.touch,
-			note:        r.note,
-			seen:        u64::MAX,
+			width,
+			height,
+			scale,
+			touch: r.touch,
+			note: r.note,
+			seen: u64::MAX,
 		}
 	}
 
@@ -123,7 +155,7 @@ impl Panel {
 		ui.set_text(panel.preset_text, name);
 		ui.toggle_class(panel.touch, "on", touch);
 		ui.set_attr(panel.touch, "aria-pressed", if touch { "true" } else { "false" });
-		if let Some(dpr) = ui.parent(panel.scale) {
+		if let Some(dpr) = ui.closest(panel.scale, ".dt-dev-dpr") {
 			ui.set_attr(dpr, "title", dpr_title(scale));
 		}
 		let note = original
@@ -166,20 +198,13 @@ fn apply(dt: &mut Front) {
 	Panel::render(dt);
 }
 
-/// A field's keys: ⏎ applies, Esc reverts, ↑↓ step by 1 (⇧ 10; the
-/// ratio by .1).
-fn key(dt: &mut Front, ev: &mut Event, field: NodeId) {
-	let step = if field == dt.panels.device.scale {
-		0.1
-	} else {
-		1.0
-	};
-	let by = match ev.key {
+/// Enter applies and Escape restores all fields.
+fn key(dt: &mut Front, ev: &mut Event, _field: NodeId) {
+	match ev.key {
 		Some(Key::Enter) => {
 			ev.prevent();
 			ev.stop();
 			apply(dt);
-			return;
 		},
 		Some(Key::Escape) => {
 			ev.prevent();
@@ -190,22 +215,9 @@ fn key(dt: &mut Front, ev: &mut Event, field: NodeId) {
 				dt.ui.set_input_value(field, &number(value));
 			}
 			dt.ui.blur();
-			return;
 		},
-		Some(Key::Up) => step,
-		Some(Key::Down) => -step,
-		_ => return,
-	};
-	ev.prevent();
-	let by = if ev.mods.shift { by * 10.0 } else { by };
-	let value = dt
-		.ui
-		.input_value(field)
-		.trim()
-		.parse::<f32>()
-		.unwrap_or(0.0);
-	dt.ui.set_input_value(field, &number(value + by));
-	apply(dt);
+		_ => {},
+	}
 }
 
 /// The dimensions menu: Responsive (the window's own size), then the

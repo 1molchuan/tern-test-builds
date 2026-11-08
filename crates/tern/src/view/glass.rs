@@ -14,6 +14,7 @@
 //! a blur change there switches the material to [`Material::Clear`], whose
 //! window-server blur takes it.
 
+use stencil_kit::{Popover, PopoverDismiss, PopoverFocus, PopoverHandle};
 use stencil_ui::{
 	Event, InlineStyle, Key, NodeId, PointerButton,
 	css::{Length, Property as P},
@@ -113,8 +114,8 @@ pub struct Hud {
 	open:     bool,
 	/// A press on a track is being dragged.
 	dragging: bool,
-	/// What held focus when it opened (it gets it back on close).
-	prev:     Option<NodeId>,
+	/// The registered overlay.
+	layer:    Option<PopoverHandle>,
 }
 
 /// One knob's slider.
@@ -133,25 +134,36 @@ struct Slider {
 	value: NodeId,
 }
 
-/// Mounts the hidden HUD into `<body>`.
+/// Initializes the HUD, which is mounted when opened.
 pub fn mount(app: &mut Tern) {
+	app.glass = Hud::default();
+}
+
+/// Mounts the HUD in a registered overlay.
+fn build(app: &mut Tern) {
 	let ui = &mut app.ui;
-	let body = ui.body();
-	let r = ui!(ui, body =>
-		<div id="glass" class="tn-op-layer" hidden
-			on:pointerdown={|app: &mut Tern, ev| if ev.target == app.glass.root { close(app); }}>
-			<div ref=card class="tn-op" role="dialog" aria-label="Glass">
-				<div class="tn-op-head">
-					<span class="tn-op-t">"Glass"</span>
-					<span ref=material class="tn-op-chip"/>
-				</div>
-			</div>
+	let layer = Popover::new()
+		.dismiss(PopoverDismiss::Modal)
+		.focus(PopoverFocus::Restore)
+		.role("dialog", "Glass")
+		.on_close(close)
+		.open(ui);
+	let root = layer.root;
+	ui.add_class(root, "tn-op");
+	if let Some(backdrop) = ui.parent(root) {
+		ui.set_attr(backdrop, "id", "glass");
+		ui.add_class(backdrop, "tn-op-layer");
+	}
+	let r = ui!(ui, root =>
+		<div class="tn-op-head">
+			<span class="tn-op-t">"Glass"</span>
+			<span ref=material class="tn-op-chip"/>
 		</div>
 	);
 	let mut sliders = [Slider::default(); 2];
 	for knob in Knob::ALL {
 		let label = knob.label();
-		let s = ui!(ui, r.card =>
+		let s = ui!(ui, root =>
 			<div class="tn-op-knob" class:blur={knob == Knob::Blur}>
 				<div class="tn-op-label"><span class="nm">{label}</span><span ref=value class="v mono"/></div>
 				<div class="tn-op-row">
@@ -175,12 +187,13 @@ pub fn mount(app: &mut Tern) {
 		sliders[knob.index()] =
 			Slider { root: s.root, track: s.track, bar: s.bar, fill: s.fill, value: s.value };
 	}
-	let note = ui!(ui, r.card =>
+	let note = ui!(ui, root =>
 		<div class="tn-op-note">"Liquid Glass blurs on its own; moving Blur switches to Clear."</div>
 	)
 	.root;
-	stencil_kit::focus::contain(ui, r.card);
-	app.glass = Hud { root: r.root, material: r.material, note, sliders, ..Hud::default() };
+	stencil_kit::focus::contain(ui, root);
+	app.glass =
+		Hud { root, material: r.material, note, sliders, layer: Some(layer), ..Hud::default() };
 }
 
 /// Whether the HUD shows.
@@ -192,12 +205,10 @@ pub const fn is_open(app: &Tern) -> bool {
 pub fn open(app: &mut Tern, knob: Knob) {
 	super::menus::close(app);
 	palette::close(app);
-	let root = app.glass.root;
 	if !app.glass.open {
-		app.glass.prev = app.ui.focused();
+		build(app);
+		app.glass.open = true;
 	}
-	app.glass.open = true;
-	app.ui.remove_attr(root, "hidden");
 	show(app);
 	focus(app, knob);
 }
@@ -207,14 +218,14 @@ pub fn close(app: &mut Tern) {
 	if !app.glass.open {
 		return;
 	}
-	let root = app.glass.root;
 	app.glass.open = false;
 	app.glass.dragging = false;
-	app.ui.set_attr(root, "hidden", true);
-	app.ui.blur();
+	if let Some(layer) = app.glass.layer.take() {
+		layer.close(&mut app.ui);
+	}
 	app.render();
-	let prev = app.glass.prev.take();
-	stage::return_focus(app, prev);
+	let focused = app.ui.focused();
+	stage::return_focus(app, focused);
 }
 
 /// Moves the keys to `knob`'s slider.
@@ -335,7 +346,7 @@ fn keydown(app: &mut Tern, ev: &mut Event, knob: Knob) {
 			ev.stop();
 			return;
 		},
-		Key::Escape | Key::Enter => {
+		Key::Enter => {
 			close(app);
 			ev.prevent();
 			ev.stop();

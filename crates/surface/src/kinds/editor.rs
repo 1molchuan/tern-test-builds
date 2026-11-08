@@ -1032,15 +1032,14 @@ fn redraw_ahead<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
 	ed.geom = None;
 }
 
-/// Whether `node` is in omp's composer (an `omp.editor*` column), the one
-/// editor that draws its Markdown.
+/// Whether this editor requests Markdown drawing, directly or on its container.
 fn in_composer(doc: &Document, node: &Node) -> bool {
-	let mut at = node.parent().and_then(|id| doc.get(id));
+	let mut at = Some(node);
 	while let Some(n) = at {
-		if Props(n.props())
-			.str("role")
-			.is_some_and(|r| r.starts_with("omp.editor"))
-		{
+		if let Some(markdown) = Props(n.props()).bool("markdown") {
+			return markdown;
+		}
+		if crate::view::composer_part(n) == Some("composer") {
 			return true;
 		}
 		at = n.parent().and_then(|id| doc.get(id));
@@ -1980,10 +1979,8 @@ fn draw_addons<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &mut Ed, add: &Addons
 		ui.add_class(caps, "sf-in-keys");
 		ui.set_attr(caps, "aria-hidden", "true");
 		// One cap for the chord (⌘F), as a search field's hint.
-		let chord: String = add.keys.iter().map(|k| chips::keycap(k)).collect();
-		let cap = new(ui, Tag::Span, "kbd");
-		ui.append_text(cap, &chord);
-		ui.append(caps, cap);
+		let chord: String = add.keys.iter().map(|k| stencil_kit::keycap(k)).collect();
+		stencil_ui::Component::<A>::mount(stencil_kit::Kbd::default().key(chord), ui, caps);
 		put(ui, caps, Some(mode));
 	}
 	// Attached to the ring, at the end.

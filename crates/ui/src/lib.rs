@@ -92,6 +92,7 @@ mod native_view;
 pub mod paint;
 mod painted;
 mod painter_animation;
+pub mod placement;
 mod plugin;
 pub mod retention;
 #[cfg(feature = "capture")]

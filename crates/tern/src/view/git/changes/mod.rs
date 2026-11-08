@@ -39,8 +39,9 @@ use stencil_git::{
 	repo::Selection,
 	repos::{Opening, Place},
 };
+use stencil_kit::Empty;
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, ScrollBehavior, ui};
+use stencil_ui::{Component, NodeId, ScrollBehavior, ui};
 
 use self::files::Sheet;
 use super::{Origin, dialog::Form, fmt, inspector};
@@ -230,12 +231,16 @@ fn card(app: &mut Tern, sheet: Sheet, title: &str, sub: &str) {
 	let Some(scroll) = sheet.panel(app).map(|p| p.lists.scroll) else {
 		return;
 	};
-	ui!(&mut app.ui, scroll =>
-		<section class="ki-empty">
-			<div class="t">{title.to_owned()}</div>
-			<div class="s">{sub.to_owned()}</div>
-		</section>
-	);
+	Empty::default()
+		.title(title)
+		.body(sub)
+		.skin(stencil_kit::EmptySkin {
+			root: "ki-empty",
+			title: "t",
+			body: "s",
+			..Default::default()
+		})
+		.mount(&mut app.ui, scroll);
 }
 
 /// Whether `sheet` shows a read working tree (its lists and composer).

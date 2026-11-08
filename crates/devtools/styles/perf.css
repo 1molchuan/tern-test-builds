@@ -600,6 +600,7 @@
 		display: grid;
 		grid-template-columns: minmax(64px, 1fr) minmax(40px, 120px) 64px 64px 64px;
 		align-items: center;
+		gap: 0;
 		height: 20px;
 		padding: 0 6px;
 		border-radius: 4px;
@@ -634,6 +635,18 @@
 				}
 				&.on {
 					color: var(--t1);
+				}
+				.ico {
+					width: 10px;
+					height: 10px;
+					margin-left: 2px;
+					opacity: 0;
+				}
+				&.on .ico {
+					opacity: 1;
+				}
+				&[aria-sort="ascending"] .ico {
+					transform: rotate(180deg);
 				}
 			}
 		}

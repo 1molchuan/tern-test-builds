@@ -23,7 +23,23 @@
 //! tooltip cuts through any page it lands on (a native-view hole,
 //! `Document::set_native_hole`).
 
-use stencil_ui::{Document, NodeId, Tag, css::Property as P, gfx, input::Tooltip};
+use stencil_ui::{Document, NodeId, Tag, Ui, css::Property as P, gfx, input::Tooltip};
+
+/// Mounts a live tooltip whose placement and lifetime are owned by the caller.
+pub fn mount_tooltip<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str) -> NodeId {
+	let node = tooltip_node(ui, parent);
+	ui.set_attr(node, "aria-live", "polite");
+	ui.append_text(node, text);
+	node
+}
+
+/// Creates the shared accessible tooltip container.
+fn tooltip_node(doc: &mut Document, parent: NodeId) -> NodeId {
+	let node = doc.create(Tag::Div);
+	doc.set_attr(node, "role", "tooltip");
+	doc.append(parent, node);
+	node
+}
 
 /// Gap between the anchor (or the pointer) and the tooltip, CSS px.
 const GAP: f32 = 6.0;
@@ -153,24 +169,26 @@ fn band(anchor: gfx::Rect, bar: gfx::Rect) -> gfx::Rect {
 fn place(tip: &Tooltip, side: Side, size: [f32; 2], viewport: [f32; 2]) -> ([f32; 2], bool) {
 	let gfx::Rect { x, y, w, h } = tip.rect;
 	let [px, py] = tip.pointer;
-	let [tw, th] = size;
+	let [tw, _] = size;
 	let [vw, vh] = viewport;
-	// The band the tooltip must not cover: the anchor and the cursor, or only
-	// the cursor on tall anchors.
 	let (top, bottom) = if h > TALL { (py, py) } else { (y, y + h) };
 	let (top, bottom) = (top.min(py), bottom.max(py + CURSOR));
-	let below = bottom + GAP;
-	let above = top - GAP - th;
-	let (fits_below, fits_above) = (below + th <= vh - EDGE, above >= EDGE);
-	let up = match side {
-		Side::Above => fits_above || !fits_below,
-		Side::Below => !fits_below && fits_above,
-	};
-	let ty = if up { above } else { below };
-	let ty = ty.min(vh - EDGE - th).max(EDGE);
 	let cx = if w > WIDE { px } else { x + w / 2.0 };
-	let tx = (cx - tw / 2.0).min(vw - EDGE - tw).max(EDGE);
-	([tx, ty], up)
+	let anchor = gfx::Rect::new(cx - tw / 2.0, top, 0.0, bottom - top);
+	let prefer = match side {
+		Side::Above => stencil_ui::placement::Side::Above,
+		Side::Below => stencil_ui::placement::Side::Below,
+	};
+	let at = stencil_ui::placement::place_fixed(
+		anchor,
+		size,
+		gfx::Rect::new(0.0, 0.0, vw, vh),
+		GAP,
+		EDGE,
+		prefer,
+		stencil_ui::placement::Overflow::Prefer,
+	);
+	([at.x, at.y], at.side == stencil_ui::placement::Side::Above)
 }
 
 /// The overlay drawing a document's tooltip; one per document, owned by the
@@ -230,13 +248,11 @@ impl TooltipLayer {
 			}
 			node
 		} else {
-			let node = doc.create(Tag::Div);
+			let body = doc.body();
+			let node = tooltip_node(doc, body);
 			doc.add_class(node, "tooltip");
-			doc.set_attr(node, "role", "tooltip");
 			doc.set_attr(node, "aria-hidden", "true");
 			doc.set_native_hole(node, true);
-			let body = doc.body();
-			doc.append(body, node);
 			node
 		};
 		fill(doc, node, &tip.text);

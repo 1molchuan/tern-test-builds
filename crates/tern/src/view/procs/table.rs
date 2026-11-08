@@ -185,6 +185,18 @@ fn compare(procs: &[Proc], names: &[String], i: usize, j: usize, block: ProcsBlo
 	key.then(a.pid.cmp(&b.pid))
 }
 
+/// The shared process-table column declarations.
+pub fn columns() -> [stencil_kit::table::Column<'static>; 8] {
+	Column::ALL.map(|column| stencil_kit::table::Column {
+		label:    column.label(),
+		class:    "pr-h",
+		width:    None,
+		grow:     0.0,
+		align:    stencil_kit::table::Align::Start,
+		sortable: true,
+	})
+}
+
 /// The cells after the name, in table order.
 const CELLS: [Column; 7] = [
 	Column::Pid,
@@ -246,9 +258,13 @@ pub struct Fill<'a> {
 
 impl Fill<'_> {
 	/// Builds a new row's children in `node` (a `div.tree-row`) once.
-	pub fn create(ui: &mut Ui<Tern>, node: NodeId) -> Cells {
+	pub fn create(
+		ui: &mut Ui<Tern>,
+		node: NodeId,
+		columns: &[stencil_kit::table::ColumnGeometry],
+	) -> Cells {
 		ui.add_class(node, "pr-row");
-		ui.set_attr(node, "role", "row");
+		stencil_kit::table::row(ui, node);
 		let tw = Component::<Tern>::mount(Icon::Chev, ui, node).root;
 		ui.add_class(tw, "tw");
 		ui.set_attr(tw, "aria-hidden", "true");
@@ -262,13 +278,13 @@ impl Fill<'_> {
 		ui.set_attr(ic, "aria-hidden", "true");
 		let svg = Component::<Tern>::mount(Program::Other.icon(), ui, ic);
 		let lbl = span(ui, node, "lbl");
-		ui.set_attr(lbl, "role", "gridcell");
+		stencil_kit::table::cell(ui, lbl, columns[0]);
 		let name = span(ui, lbl, "pr-n");
 		let args = span(ui, lbl, "pr-a");
-		let cols = CELLS.map(|c| {
+		let cols = std::array::from_fn(|index| {
 			let cell = span(ui, node, "pr-c");
-			ui.add_class(cell, c.code());
-			ui.set_attr(cell, "role", "gridcell");
+			ui.add_class(cell, CELLS[index].code());
+			stencil_kit::table::cell(ui, cell, columns[index + 1]);
 			cell
 		});
 		Cells {

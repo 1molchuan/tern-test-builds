@@ -42,16 +42,16 @@ use stencil_git::{
 	ops::Op,
 	repo::Selection,
 };
-use stencil_kit::{MenuItem, Theme};
+use stencil_kit::{Empty, MenuItem, Theme};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Items, Key, NodeId, PaintCx, Painted, PointerButton,
+	Component, Event, EventKind, InlineStyle, Items, Key, NodeId, PaintCx, Painted, PointerButton,
 	ScrollBehavior, Tag,
 	css::{Length, Property as P, TransformFn},
 	gfx, ui,
 };
 
-use super::{Origin, avatar, fmt, menus, menus::RefTarget, refdrag};
+use super::{Origin, commit_row, fmt, menus, menus::RefTarget, ref_label, refdrag};
 use crate::view::{Tern, stage::Stage};
 
 /// Row height (px).
@@ -429,14 +429,14 @@ impl Chip {
 
 	/// Its icon.
 	const fn icon(&self) -> Icon {
-		match self.kind {
-			ChipKind::Local if self.head => Icon::Check,
-			ChipKind::Local => Icon::Branch,
-			ChipKind::Remote => Icon::Globe,
-			ChipKind::Tag => Icon::Tag,
-			ChipKind::Worktree => Icon::Layers,
-			ChipKind::Detached => Icon::Commit,
-		}
+		let (kind, local) = match self.kind {
+			ChipKind::Local => (RefKind::Branch, true),
+			ChipKind::Remote => (RefKind::Branch, false),
+			ChipKind::Tag => (RefKind::Tag, false),
+			ChipKind::Worktree => (RefKind::Worktree, false),
+			ChipKind::Detached => (RefKind::Head, false),
+		};
+		ref_label::icon(ref_label::Identity { kind, local, head: self.head })
 	}
 
 	/// Its CSS kind class.
@@ -1002,18 +1002,25 @@ fn set_foot(app: &mut Tern, id: u64, foot: Foot) {
 		},
 		Foot::Empty { dirty } => {
 			ui.add_class(node, "empty");
-			let r = ui!(ui, node =>
-				<div class="kg-empty">
-					<div class="kg-empty-mark"><i:commit/></div>
-					<div class="kg-empty-t">"No commits yet"</div>
-					<div class="kg-empty-s">"Stage files and write a message to make the first commit."</div>
-					<button ref=go class="btn sm accent"
-						on:click={move |app: &mut Tern, _| select_tree(app, id, None)}><i:diff/>"Review changes"</button>
-				</div>
-			);
+			let empty = Empty::default()
+				.icon(Icon::Commit)
+				.title("No commits yet")
+				.body("Stage files and write a message to make the first commit.")
+				.skin(stencil_kit::EmptySkin {
+					root: "kg-empty",
+					icon: "kg-empty-mark",
+					title: "kg-empty-t",
+					body: "kg-empty-s",
+					..Default::default()
+				})
+				.mount(ui, node);
+			let go = ui!(ui, empty.actions =>
+				<button class="btn sm accent"
+					on:click={move |app: &mut Tern, _| select_tree(app, id, None)}><i:diff/>"Review changes"</button>
+			).root;
 			if !dirty {
-				ui.set_attr(r.go, "disabled", true);
-				ui.set_attr(r.go, "title", "The working tree is clean");
+				ui.set_attr(go, "disabled", true);
+				ui.set_attr(go, "title", "The working tree is clean");
 			}
 		},
 		Foot::Loading => {
@@ -1328,8 +1335,7 @@ fn fill_commit(
 	};
 	set_lanes(app, id, slot.lanes, paint);
 	if avatar {
-		let av =
-			avatar::mount(app, slot.lanes, &commit.author, &commit.email, &format!("kg-av l{color}"));
+		let av = commit_row::author(app, slot.lanes, commit, &format!("kg-av l{color}"));
 		let x = lane_x(lane) - AVATAR_R;
 		app.ui.style(av).set(P::Left, x);
 		app.ui.toggle_class(av, "head", head);
@@ -1337,12 +1343,13 @@ fn fill_commit(
 	// Message (after the lane bar closing the band), author, date, SHA.
 	let ui = &mut app.ui;
 	ui!(ui, slot.msg => <span class="kg-bar" class={&format!("l{color}")}/>);
-	ui!(ui, slot.msg => <span class="kg-subj">{commit.subject.clone()}</span>);
+	commit_row::subject(app, slot.msg, commit, "kg-subj");
+	let ui = &mut app.ui;
 	if !commit.summary.is_empty() {
 		ui!(ui, slot.msg => <span class="kg-sum">{commit.summary.clone()}</span>);
 	}
 	if app.session.settings.git.show_commit_author {
-		avatar::mount(app, slot.author, &commit.author, &commit.email, "sm");
+		commit_row::author(app, slot.author, commit, "sm");
 		let ui = &mut app.ui;
 		ui!(ui, slot.author => <span class="nm">{commit.author.clone()}</span>);
 	}
@@ -1392,23 +1399,26 @@ fn mount_chips(app: &mut Tern, id: u64, cell: NodeId, chips: &[Chip], color: u8,
 
 /// Creates one chip element (icon, name, remote badge) under `parent`.
 fn mount_chip_el(app: &mut Tern, parent: NodeId, chip: &Chip, color: u8) -> NodeId {
-	let ui = &mut app.ui;
-	let r = ui!(ui, parent =>
-		<span ref=el class="kg-chip" title={chip.title()}>
-			{chip.icon()}
-			<span class="nm">{chip.name.clone()}</span>
-		</span>
+	let el = ref_label::mount_base(
+		app,
+		parent,
+		"kg-chip",
+		chip.icon(),
+		&chip.name,
+		ref_label::LabelClass::Named,
 	);
-	ui.add_class(r.el, chip.class());
-	ui.add_class(r.el, &format!("l{color}"));
-	ui.toggle_class(r.el, "head", chip.head);
+	let ui = &mut app.ui;
+	ui.set_attr(el, "title", chip.title());
+	ui.add_class(el, chip.class());
+	ui.add_class(el, &format!("l{color}"));
+	ui.toggle_class(el, "head", chip.head);
 	let badge = match chip.kind {
 		ChipKind::Local if !chip.remotes.is_empty() => true,
 		ChipKind::Remote => chip.remotes.len() > 1,
 		_ => false,
 	};
 	if badge {
-		let rb = ui!(ui, r.el => <span class="rb"><i:globe/></span>).root;
+		let rb = ui!(ui, el => <span class="rb"><i:globe/></span>).root;
 		if chip.remotes.len() > 1 {
 			ui!(ui, rb => <span class="n">{chip.remotes.len().to_string()}</span>);
 		}
@@ -1416,7 +1426,7 @@ fn mount_chip_el(app: &mut Tern, parent: NodeId, chip: &Chip, color: u8) -> Node
 			ui.add_class(rb, "count-only");
 		}
 	}
-	r.el
+	el
 }
 
 /// Click (jump), double-click (checkout / open), right-click (menu) and

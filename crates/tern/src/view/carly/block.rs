@@ -37,12 +37,12 @@
 use jiff::{SignedDuration, Timestamp, Zoned};
 use serde_json::{Value, json};
 use stencil_carly::prompt::MentionKind;
-use stencil_markdown_view::{MarkdownHandle, MarkdownView};
+use stencil_kit::{Chip, Empty};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component as _, Event as UiEvent, EventKind, Key, NodeId, Ui, ui};
+use stencil_ui::{Component as _, EventKind, NodeId, Ui, ui};
 
-use super::{Carly, Kind, Past, StepsDom, Turn, attach, draw_steps};
-use crate::view::{Tern, lightbox, read::Caps};
+use super::{Carly, Kind, Past, Turn, TurnContent, attach};
+use crate::view::{Tern, read::Caps};
 
 /// The class of a Carly block's field ([`super::attach`] pastes into it).
 pub const INPUT: &str = "cb-input";
@@ -146,16 +146,11 @@ struct TurnView {
 	inc:     NodeId,
 	head:    NodeId,
 	headtxt: NodeId,
-	/// Her steps.
-	steps:   StepsDom,
-	/// The answer's bubble, its Markdown and the text it shows.
+	/// Shared turn content and the answer bubble used for its tail.
+	content: TurnContent,
 	answer:  NodeId,
-	reply:   MarkdownHandle<Tern>,
-	shown:   String,
 	/// The typing bubble.
 	typing:  NodeId,
-	/// Why it failed.
-	error:   NodeId,
 	/// Where the last layout put it.
 	laid:    Option<Laid>,
 }
@@ -209,9 +204,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 			</div>
 			<div ref=log class="cb-log" role="log" aria-live="polite" aria-label="Conversation with Carly">
 				<div ref=past class="cb-past" hidden/>
-				<div ref=empty class="cb-empty" hidden>
-					"Ask about what's on screen, or have her open, read and type into your blocks."
-				</div>
+				<div ref=empty class="cb-empty" hidden/>
 				<div ref=list class="cb-list"/>
 				<div ref=notice class="cb-notice" hidden/>
 			</div>
@@ -226,10 +219,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 			</div>
 			<div class="cb-bar">
 				<div class="cb-field">
-					<textarea ref=input class="cb-input" autocomplete="off" spellcheck="true"
-						placeholder="Message Carly" aria-label="Message Carly"
-						on:keydown={move |app: &mut Tern, ev| keydown(app, id, ev)}
-						on:input={move |app: &mut Tern, _| refresh(app, id)}/>
+					<div ref=editor class="cb-editor"/>
 					<button ref=mic class="cb-btn cb-mic" title="Talk to Carly" aria-label="Talk to Carly"
 						aria-pressed="false" on:click={|app: &mut Tern, _| super::toggle_voice(app)}>
 						<span class="cb-wave" aria-hidden="true"><span/><span/><span/><span/><span/></span>
@@ -246,6 +236,11 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 			</div>
 		</div>
 	);
+	Empty::<Tern>::default()
+		.skin(stencil_kit::EmptySkin { root: "cb-empty", ..Default::default() })
+		.body("Ask about what's on screen, or have her open, read and type into your blocks.")
+		.mount_into(ui, r.empty);
+	let input = super::composer(ui, r.editor, Some(id));
 	ui.on(r.log, EventKind::Scroll, move |app: &mut Tern, _| {
 		let Some(log) = app.stage.carly(id).map(|v| v.log) else {
 			return;
@@ -257,21 +252,21 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 	});
 	super::links(ui, r.log, Some(id));
 	CarlyView {
-		root:   r.root,
-		log:    r.log,
-		past:   r.past,
-		empty:  r.empty,
-		list:   r.list,
+		root: r.root,
+		log: r.log,
+		past: r.past,
+		empty: r.empty,
+		list: r.list,
 		notice: r.notice,
-		link:   r.link,
+		link: r.link,
 		link_t: r.link_t,
-		take:   r.take,
-		input:  r.input,
-		mic:    r.mic,
-		send:   r.send,
-		stop:   r.stop,
-		turns:  Vec::new(),
-		epoch:  u64::MAX,
+		take: r.take,
+		input,
+		mic: r.mic,
+		send: r.send,
+		stop: r.stop,
+		turns: Vec::new(),
+		epoch: u64::MAX,
 		chrome: None,
 		follow: true,
 	}
@@ -542,19 +537,22 @@ fn mount_turn(ui: &mut Ui<Tern>, list: NodeId, id: u64) -> TurnView {
 			</div>
 		</div>
 	);
-	let steps = StepsDom::mount(ui, r.inc);
-	ui.on(steps.head, EventKind::Click, move |app: &mut Tern, _| toggle(app, id, Fold::Steps));
 	mount_tail(ui, r.ask);
-	let answer = ui!(ui, r.inc => <div class="cb-bubble cb-reply" hidden/>).root;
-	mount_tail(ui, answer);
-	let typing = ui!(ui, r.inc =>
-		<div class="cb-bubble cb-typing" role="status" aria-label="Carly is typing" hidden>
-			<span/><span/><span/>
-		</div>
-	)
-	.root;
-	let error = ui!(ui, r.inc => <div class="cb-error" hidden/>).root;
-	let reply = lightbox::hooked(MarkdownView::<Tern>::default().streaming(true)).mount(ui, answer);
+	let (content, (answer, typing)) = TurnContent::mount(ui, r.inc, |ui, parent| {
+		let answer = ui!(ui, parent => <div class="cb-bubble cb-reply" hidden/>).root;
+		mount_tail(ui, answer);
+		let typing = ui!(ui, parent =>
+			<div class="cb-bubble cb-typing" role="status" aria-label="Carly is typing" hidden>
+				<span/><span/><span/>
+			</div>
+		)
+		.root;
+		let error = ui!(ui, parent => <div class="cb-error" hidden/>).root;
+		(answer, error, true, Some(answer), (answer, typing))
+	});
+	ui.on(content.steps.head, EventKind::Click, move |app: &mut Tern, _| {
+		toggle(app, id, Fold::Steps);
+	});
 	TurnView {
 		id,
 		rev: 0,
@@ -572,12 +570,9 @@ fn mount_turn(ui: &mut Ui<Tern>, list: NodeId, id: u64) -> TurnView {
 		inc: r.inc,
 		head: r.head,
 		headtxt: r.headtxt,
-		steps,
+		content,
 		answer,
-		reply,
-		shown: String::new(),
 		typing,
-		error,
 		laid: None,
 	}
 }
@@ -632,22 +627,12 @@ fn draw_turn(ui: &mut Ui<Tern>, drawn: &mut TurnView, turn: &Turn) {
 		ui.set_text(drawn.headtxt, &turn.asked);
 	}
 	// A quiet turn's steps show whole once its line shows them ([`place`]).
-	draw_steps(ui, &mut drawn.steps, turn, turn.unfolded || quiet);
 	let answer = turn.answer();
-	ui.set_attr(drawn.answer, "hidden", answer.is_empty() || quiet);
-	if drawn.shown != answer {
-		drawn.reply.set_streaming(!turn.done);
-		drawn.reply.set_source(ui, answer);
-		answer.clone_into(&mut drawn.shown);
-	}
-	ui.set_attr(drawn.typing, "hidden", !typing(turn));
 	let error = turn.error.as_deref().filter(|e| *e != "Stopped");
-	ui.set_attr(drawn.error, "hidden", error.is_none());
-	if let Some(error) = error {
-		ui.clear_children(drawn.error);
-		Icon::Warn.mount(ui, drawn.error);
-		ui.append_text(drawn.error, error);
-	}
+	drawn
+		.content
+		.draw(ui, turn, turn.unfolded || quiet, quiet, error);
+	ui.set_attr(drawn.typing, "hidden", !typing(turn));
 	if !quiet {
 		let inc =
 			alert || !turn.steps.is_empty() || !answer.is_empty() || typing(turn) || error.is_some();
@@ -672,9 +657,12 @@ fn draw_chips(ui: &mut Ui<Tern>, chips: NodeId, turn: &Turn) {
 				(Icon::File, format!("{name} #{}", mention.n), mention.body.clone())
 			},
 		};
-		let chip = ui!(ui, chips => <span class="cb-chip" title={title}/>).root;
-		icon.mount(ui, chip);
-		ui.append_text(chip, &label);
+		Chip::<Tern>::default()
+			.class("cb-chip")
+			.icon(icon)
+			.label(label)
+			.title(title)
+			.mount(ui, chips);
 	}
 }
 
@@ -825,17 +813,8 @@ fn toggle(app: &mut Tern, id: u64, what: Fold) {
 	super::sync(app);
 }
 
-/// The field's keys: ↵ sends, ⇧↵ starts a new line.
-fn keydown(app: &mut Tern, id: u64, ev: &mut UiEvent) {
-	if ev.key == Some(Key::Enter) && !ev.mods.shift {
-		submit(app, id);
-		ev.prevent();
-		ev.stop();
-	}
-}
-
 /// The field changed: its button follows.
-fn refresh(app: &mut Tern, id: u64) {
+pub(super) fn refresh(app: &mut Tern, id: u64) {
 	let around = around(app);
 	let now = Zoned::now();
 	let Tern { ui, stage, carly, .. } = app;
@@ -846,7 +825,7 @@ fn refresh(app: &mut Tern, id: u64) {
 
 /// Asks what block `id`'s field holds with the attachments of its tokens,
 /// about the window, and empties it; `/new` starts a new conversation.
-fn submit(app: &mut Tern, id: u64) {
+pub(super) fn submit(app: &mut Tern, id: u64) {
 	let Some(input) = app.stage.carly(id).map(|v| v.input) else {
 		return;
 	};
@@ -861,6 +840,7 @@ fn submit(app: &mut Tern, id: u64) {
 		return;
 	}
 	app.carly.history.push(text.clone());
+	app.carly.recall = None;
 	if let Some(view) = app.stage.carly_mut(id) {
 		view.follow = true;
 	}

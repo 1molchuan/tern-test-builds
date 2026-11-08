@@ -401,7 +401,7 @@ pub fn append_cited<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) 
 		if classes.contains(&"key") && is_key_id(&span.t) {
 			// A key id (`ctrl+r`, `shift+enter`) reads as its platform keycap
 			// (`⌃R`).
-			let cap: String = span.t.split('+').map(crate::kinds::chips::keycap).collect();
+			let cap: String = span.t.split('+').map(stencil_kit::keycap).collect();
 			ui.set_attr(el, "title", span.t.clone());
 			ui.append_text(el, &cap);
 		} else if classes.contains(&"path") {

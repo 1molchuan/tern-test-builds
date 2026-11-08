@@ -1,7 +1,18 @@
-/* ---------- Connect from mobile (`view/pair/sheet.rs`): the Add remote host
-   dialog's card (`.tn-hd*`, hosts.css) holding this machine's pairing code */
-.tn-hd.tn-pq {
+/* ---------- Connect from mobile (`view/pair/sheet.rs`) */
+#pairdlg {
+	position: fixed;
+	z-index: 97;
+	padding: 14vh 16px 24px;
+}
+.mdl.tn-pq-dialog {
 	max-width: 440px;
+	zoom: var(--tn-zoom, 1);
+	.mdl-body {
+		padding: 0;
+	}
+	.mdl-foot {
+		display: none;
+	}
 }
 .tn-pq {
 	/* The code sits on white in both themes: phone cameras read no inverted

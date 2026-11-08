@@ -229,7 +229,7 @@
 	overflow: hidden;
 	white-space: nowrap;
 }
-.fl-crumb {
+.fl-crumbs .kit-crumb {
 	flex: 0 1 auto;
 	min-width: 0;
 	max-width: 240px;
@@ -253,7 +253,7 @@
 	&.root {
 		flex: none;
 	}
-	&.cur {
+	&.kit-crumb-current {
 		flex: 0 0 auto;
 		max-width: 45%;
 		color: var(--t1);
@@ -264,7 +264,7 @@
 		pointer-events: none;
 	}
 }
-.fl-sep {
+.fl-crumbs .kit-crumb-separator {
 	flex: none;
 	display: flex;
 	color: var(--t4);
@@ -422,7 +422,6 @@
 	min-height: 0;
 	overflow: auto;
 	outline: none;
-	scrollbar-width: thin;
 }
 .fl-row {
 	gap: 6px;

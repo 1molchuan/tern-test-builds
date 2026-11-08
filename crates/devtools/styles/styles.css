@@ -1,4 +1,22 @@
 /* styles and computed panes (dt-st, dt-cp): toolbar with filter, :hov and .cls panels, rule sections, declaration rows, in-place editors, completions, swatches, box model diagram, computed rows */
+.dt-st-sug {
+	min-width: 180px;
+	padding: 3px;
+	border-radius: 7px;
+	background: var(--pop-bg);
+	box-shadow: 0 0 0 1px var(--l2), 0 10px 30px -8px rgba(0, 0, 0, 0.3);
+	backdrop-filter: blur(20px);
+	.cmpl-row {
+		padding: 0 6px;
+		border-radius: 4px;
+		color: var(--t1);
+		font: 400 var(--dt-code) / 20px var(--mono);
+		&.sel {
+			background: var(--accent-fill);
+			color: #fff;
+		}
+	}
+}
 .dt-st {
 	display: flex;
 	flex: 1 1 0;
@@ -24,6 +42,15 @@
 		border-radius: 5px;
 		background: var(--l1);
 		color: var(--t3);
+		.fld {
+			flex: 1 1 0;
+			min-width: 0;
+			height: 20px;
+			padding: 0;
+			border: 0;
+			background: transparent;
+			box-shadow: none;
+		}
 		.ico {
 			flex: none;
 			width: 12px;
@@ -428,36 +455,6 @@
 	}
 	.dt-st-decl.new {
 		padding-left: 2px;
-	}
-	.dt-st-sug {
-		position: absolute;
-		left: 26px;
-		top: 100%;
-		z-index: 10;
-		display: flex;
-		flex-direction: column;
-		min-width: 180px;
-		padding: 3px;
-		border-radius: 7px;
-		background: var(--pop-bg);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 10px 30px -8px rgba(0, 0, 0, 0.3);
-		backdrop-filter: blur(20px);
-	}
-	.dt-st-opt {
-		padding: 0 6px;
-		border-radius: 4px;
-		color: var(--t1);
-		font: 400 var(--dt-code) / 20px var(--mono);
-		cursor: default;
-		&:hover {
-			background: var(--l1);
-		}
-		&.on {
-			background: var(--accent-fill);
-			color: #fff;
-		}
 	}
 
 	/* computed */

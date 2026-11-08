@@ -51,9 +51,7 @@ pub struct File {
 	/// The tab in the strip.
 	pub tab:     NodeId,
 	/// The tab's label.
-	pub label:   NodeId,
-	/// The tab's close button.
-	pub close:   NodeId,
+	pub label:   String,
 	/// The element holding the view (shown while active).
 	pub pane:    NodeId,
 	/// The document version last sent to the agent (sheets).

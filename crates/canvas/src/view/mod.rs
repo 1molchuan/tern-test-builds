@@ -87,7 +87,7 @@ use std::{
 };
 
 use glam::DVec2;
-use stencil_kit::{Menu, MenuItem};
+use stencil_kit::Menu;
 use stencil_text::FontSystem;
 use stencil_ui::{
 	Clipboard, Cursor, DropOp, Event, EventKind, HasUi, Key, Modifiers, NodeId, PaintCx, Painted,
@@ -97,7 +97,7 @@ use stencil_ui::{
 pub use self::{
 	input::{button, pencil, phase, pointer},
 	measure::Measurer,
-	menu::{MenuCommand, MenuEntry, menu_items},
+	menu::{MenuCommand, menu_items},
 	pasteboard::read,
 };
 use crate::{
@@ -705,10 +705,9 @@ impl CanvasView {
 	/// Opens canvas `key`'s object menu for `facts` at viewport (`x`, `y`)
 	/// as the house popover (for hosts without native context menus).
 	pub fn open_menu<A: CanvasHost>(app: &mut A, key: u64, x: f32, y: f32, facts: &MenuFacts) {
-		let items = menu_items(facts)
-			.into_iter()
-			.flat_map(|entry| popover_item::<A>(key, entry))
-			.collect::<Vec<_>>();
+		let items = stencil_kit::menu_items(menu_items(facts), move |app: &mut A, command| {
+			Self::menu_command(app, key, command);
+		});
 		Menu::default()
 			.label("Canvas")
 			.items(items)
@@ -720,35 +719,6 @@ impl CanvasView {
 fn holds_shapes<A: CanvasHost>(app: &mut A, key: u64) -> bool {
 	app.canvas(key)
 		.is_some_and(|v| !v.editor().doc().children(None).is_empty())
-}
-
-/// `entry` as kit menu rows (a separator first when it has one).
-fn popover_item<A: CanvasHost>(key: u64, entry: MenuEntry) -> Vec<MenuItem<A>> {
-	let mut out = Vec::with_capacity(2);
-	if entry.separator {
-		out.push(MenuItem::separator());
-	}
-	let mut item = if entry.submenu.is_empty() {
-		let mut item = MenuItem::new(entry.label);
-		if let Some(command) = entry.command {
-			item = item.on_click(move |app: &mut A| {
-				CanvasView::menu_command(app, key, command);
-			});
-		}
-		item
-	} else {
-		let rows = entry
-			.submenu
-			.into_iter()
-			.flat_map(|e| popover_item::<A>(key, e))
-			.collect();
-		MenuItem::submenu(entry.label, rows)
-	};
-	if let Some(keys) = entry.keys {
-		item = item.sub(keys);
-	}
-	out.push(item.disabled(!entry.enabled));
-	out
 }
 
 /// After the editor ran: drains its changes and requests into events,

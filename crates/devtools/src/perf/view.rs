@@ -17,6 +17,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_icons::Icon;
+use stencil_kit::{meter, rows::Rows};
 use stencil_ui::{
 	Event, EventKind, Key, NodeId, PaintCx, Painted, Tag, Ui, VarColor,
 	color::Rgba,
@@ -28,7 +29,6 @@ use super::{BUDGET, CHART, MONITOR, Metric, Phase, Request, Why, count};
 use crate::{
 	FrameStats,
 	link::{Request as Top, Tab},
-	rows::Rows,
 	view::{Effect, Front, Hosts},
 };
 
@@ -98,13 +98,43 @@ const fn list(dt: &mut Front) -> &mut Rows<Cells> {
 	&mut dt.panels.perf.frames.list
 }
 
+/// The shared frames-table column declarations.
+fn frame_columns() -> [stencil_kit::table::Column<'static>; 12] {
+	[
+		"#",
+		"At",
+		"Total",
+		"Input",
+		"Tick",
+		"Style",
+		"Layout",
+		"Paint",
+		"Render",
+		"GPU",
+		"Restyled / laid out",
+		"Why",
+	]
+	.map(|label| stencil_kit::table::Column {
+		label,
+		class: "perf-c",
+		width: None,
+		grow: 0.0,
+		align: stencil_kit::table::Align::Start,
+		sortable: false,
+	})
+}
+
 /// Builds a row's cells.
-fn create_row(ui: &mut Ui<Front>, node: NodeId) -> Cells {
+fn create_row(
+	ui: &mut Ui<Front>,
+	node: NodeId,
+	columns: &[stencil_kit::table::ColumnGeometry],
+) -> Cells {
 	ui.add_class(node, "perf-row");
-	ui.set_attr(node, "role", "row");
-	let cells = std::array::from_fn(|_| {
+	stencil_kit::table::row(ui, node);
+	let cells = std::array::from_fn(|index| {
 		let cell = el(ui, node, Tag::Span, "perf-c");
-		ui.set_attr(cell, "role", "gridcell");
+		stencil_kit::table::cell(ui, cell, columns[index]);
 		cell
 	});
 	Cells { spans: cells, shown: None, selected: false }
@@ -293,20 +323,7 @@ impl Panel {
 						</div>
 					</section>
 					<section ref=frames class="perf-frames" aria-label="Recorded frames" hidden="true">
-						<div class="perf-row head" role="row">
-							<span class="perf-c" role="columnheader">"#"</span>
-							<span class="perf-c" role="columnheader">"At"</span>
-							<span class="perf-c" role="columnheader">"Total"</span>
-							<span class="perf-c" role="columnheader">"Input"</span>
-							<span class="perf-c" role="columnheader">"Tick"</span>
-							<span class="perf-c" role="columnheader">"Style"</span>
-							<span class="perf-c" role="columnheader">"Layout"</span>
-							<span class="perf-c" role="columnheader">"Paint"</span>
-							<span class="perf-c" role="columnheader">"Render"</span>
-							<span class="perf-c" role="columnheader">"GPU"</span>
-							<span class="perf-c" role="columnheader">"Restyled / laid out"</span>
-							<span class="perf-c" role="columnheader">"Why"</span>
-						</div>
+						<div ref=head class="perf-row head"/>
 						<div ref=scroller class="perf-scroll" role="grid" aria-label="Frames" tabindex="0"/>
 					</section>
 				</div>
@@ -370,7 +387,20 @@ impl Panel {
 			ui.append_text(chip, label);
 			text(ui, chip, "perf-chip-n", "0")
 		});
-		let list = Rows::mount(ui, r.scroller, ROW, list, create_row, fill_row);
+		let columns = frame_columns();
+		let (_, list) = stencil_kit::Table::mount_cached(
+			ui,
+			r.head,
+			r.scroller,
+			&columns,
+			ROW,
+			"dt-rows",
+			"tree-row",
+			list,
+			create_row,
+			fill_row,
+			|_, _, _| {},
+		);
 		ui.on(r.scroller, EventKind::Click, |dt: &mut Front, ev| {
 			let row = dt.panels.perf.frames.list.row_at(&dt.ui, ev.target);
 			if let Some(row) = row {
@@ -656,7 +686,11 @@ fn select_frame(dt: &mut Front, row: usize, scroll: bool) {
 	dt.panels.perf.frames.selected = Some(row);
 	if scroll {
 		let Front { ui, panels, .. } = dt;
-		panels.perf.frames.list.reveal(ui, row, true);
+		panels
+			.perf
+			.frames
+			.list
+			.reveal(ui, row, stencil_ui::ScrollBlock::Center);
 	}
 	Rows::refill(dt, list, fill_row);
 }
@@ -681,20 +715,16 @@ impl Painted for ChartPainted {
 		if r.w <= 0.0 || r.h <= 0.0 || chart.scale <= 0.0 {
 			return;
 		}
-		#[expect(clippy::cast_precision_loss, reason = "the chart holds 240 bars")]
-		let slot = r.w / CHART as f32;
+		let slot = meter::slot_width(r.w, CHART);
 		let gap = if slot >= 3.0 { 1.0 } else { 0.0 };
 		let px = r.h / chart.scale;
 		let fallback = Rgba::new(0.5, 0.5, 0.5, 1.0);
 		let paints: [Paint; 7] = std::array::from_fn(|i| Paint::Solid(chart.colors[i].get(fallback)));
-		#[expect(clippy::cast_precision_loss, reason = "the chart holds 240 bars")]
-		let x0 = (chart.bars.len() as f32).mul_add(-slot, r.right());
 		for (i, bar) in chart.bars.iter().enumerate() {
-			#[expect(clippy::cast_precision_loss, reason = "the chart holds 240 bars")]
-			let x = (i as f32).mul_add(slot, x0);
+			let x = meter::right_aligned(r.right(), slot, chart.bars.len(), i);
 			let mut y = r.bottom();
 			for (v, paint) in bar.iter().zip(&paints) {
-				let h = (v * px).min(y - r.y);
+				let h = meter::segment_height(*v, px, y - r.y);
 				if h <= 0.0 {
 					continue;
 				}
@@ -728,19 +758,15 @@ impl Painted for SparkPainted {
 		if spark.values.len() < 2 || r.w <= 0.0 || r.h <= 0.0 || spark.top <= 0.0 {
 			return;
 		}
-		#[expect(clippy::cast_precision_loss, reason = "a series holds 120 samples")]
-		let step = r.w / (MONITOR - 1) as f32;
-		#[expect(clippy::cast_precision_loss, reason = "a series holds 120 samples")]
-		let x0 = ((spark.values.len() - 1) as f32).mul_add(-step, r.right());
+		let step = meter::slot_width(r.w, MONITOR - 1);
 		let inner = r.h - 2.0;
 		let points: Vec<[f32; 2]> = spark
 			.values
 			.iter()
 			.enumerate()
 			.map(|(i, v)| {
-				#[expect(clippy::cast_precision_loss, reason = "a series holds 120 samples")]
-				let x = (i as f32).mul_add(step, x0);
-				[x, r.bottom() - 1.0 - (v / spark.top).clamp(0.0, 1.0) * inner]
+				let x = meter::right_aligned(r.right(), step, spark.values.len() - 1, i);
+				[x, r.bottom() - 1.0 - meter::fraction(*v, spark.top) * inner]
 			})
 			.collect();
 		let color = spark.color.get(Rgba::new(0.2, 0.5, 1.0, 1.0));

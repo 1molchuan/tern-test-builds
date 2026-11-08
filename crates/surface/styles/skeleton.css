@@ -1,7 +1,7 @@
 /* ---------- skeleton: the shape of content still loading ----------
    One ink for every variant: the `shimmer` kind's colors (--sh-lo / --sh-mid / --sh-hi, else
    --t3 / --t2 / --t1) as faint tints, the tone's color under [data-tone]. Shapes (`i.sk-b`) take
-   their widths from kinds/skeleton.rs, seeded by the node id.
+   their widths from the kit placeholder, seeded by the node id.
    - shimmer (default): soft blocks under one band crossing the whole skeleton on the shimmer kind's
      clock (2 s). Each shape paints its slice of it: its ::after is the run
      (--sk-run: the skeleton's width plus a band, set by the kind's fit) laid back by the shape's

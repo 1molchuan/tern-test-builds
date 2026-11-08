@@ -1388,7 +1388,7 @@ fn kit_menu(
 					let caps: Vec<String> = entry
 						.keys
 						.iter()
-						.map(|k| stencil_surface::kinds::chips::keycap(k))
+						.map(|key| stencil_kit::keycap(key))
 						.collect();
 					row = row.sub(caps.concat());
 				}

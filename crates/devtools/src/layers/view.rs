@@ -8,8 +8,11 @@
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_icons::Icon;
+use stencil_kit::{
+	Empty, Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
+};
 use stencil_ui::{
-	Event, EventKind, Key, NodeId, PaintCx, Painted, ScrollBlock, Tag, Ui, VarColor,
+	Event, EventKind, NodeId, PaintCx, Painted, Tag, Ui, VarColor,
 	color::Rgba,
 	gfx::{Paint, Radii, Rect, Size},
 	ui,
@@ -48,31 +51,34 @@ struct Row {
 /// The mounted Layers panel.
 pub struct Panel {
 	/// Its root element.
-	pub root: NodeId,
+	pub root:  NodeId,
 	/// The toolbar's count.
-	count:    NodeId,
+	count:     NodeId,
 	/// The empty state.
-	empty:    NodeId,
+	empty:     NodeId,
 	/// The layers' split.
-	body:     NodeId,
+	body:      NodeId,
 	/// The tree.
-	tree:     NodeId,
+	tree:      NodeId,
 	/// Pooled rows.
-	rows:     Vec<Row>,
+	rows:      Vec<Row>,
 	/// The minimap element.
-	map:      NodeId,
+	map:       NodeId,
 	/// Its data.
-	map_data: Rc<RefCell<Map>>,
+	map_data:  Rc<RefCell<Map>>,
 	/// The detail pane's list.
-	detail:   NodeId,
+	detail:    NodeId,
 	/// The detail pane's title.
-	title:    NodeId,
+	title:     NodeId,
 	/// The selected layer.
-	selected: Option<usize>,
+	selected:  Option<usize>,
+	/// Shared keyboard and selection state.
+	nav:       TreeNav,
+	selection: Selection<usize>,
 	/// The hovered layer.
-	hovered:  Option<usize>,
+	hovered:   Option<usize>,
 	/// The model version last rendered.
-	seen:     u64,
+	seen:      u64,
 }
 
 impl Panel {
@@ -87,7 +93,7 @@ impl Panel {
 					<span class="dt-sep" aria-hidden="true"/>
 					<span ref=count class="lyr-count" role="status"/>
 				</div>
-				<div ref=empty class="dt-empty">"No compositing layers: everything paints straight into the window."</div>
+				<div ref=empty/>
 				<div ref=body class="lyr-body" hidden="true">
 					<div ref=tree class="lyr-tree" role="tree" aria-label="Layers" tabindex="0"/>
 					<aside class="lyr-side">
@@ -98,6 +104,10 @@ impl Panel {
 				</div>
 			</div>
 		);
+		Empty::<Front>::default()
+			.body("No compositing layers: everything paints straight into the window.")
+			.skin(stencil_kit::EmptySkin { root: "dt-empty", ..Default::default() })
+			.mount_into(ui, r.empty);
 		let map_data = Rc::new(RefCell::new(Map::default()));
 		ui.set_painted(r.map, MapPainted(Rc::clone(&map_data)));
 		ui.on(r.tree, EventKind::PointerLeave, |dt: &mut Front, _| hover(dt, None));
@@ -114,6 +124,8 @@ impl Panel {
 			detail: r.detail,
 			title: r.title,
 			selected: None,
+			nav: TreeNav::default(),
+			selection: Selection::new(),
 			hovered: None,
 			seen: u64::MAX,
 		}
@@ -142,6 +154,7 @@ impl Panel {
 		set_hidden(ui, p.empty, n > 0);
 		set_hidden(ui, p.body, n == 0);
 		p.selected = p.selected.filter(|i| *i < n);
+		p.selection.retain(|i| *i < n);
 		p.hovered = p.hovered.filter(|i| *i < n);
 		while p.rows.len() < n {
 			let row = el(ui, p.tree, Tag::Div, "lyr-row");
@@ -162,6 +175,7 @@ impl Panel {
 				continue;
 			};
 			set_hidden(ui, row.row, false);
+			ui.set_attr(row.row, "id", format!("tree-{:?}-{i}", p.tree));
 			ui.set_attr(row.row, "aria-level", (layer.depth + 1).to_string());
 			ui.set_style(row.row, format!("--d:{}", layer.depth).as_str());
 			ui.set_text(row.cells[0], &format!("Layer {}", i + 1));
@@ -185,6 +199,11 @@ impl Panel {
 
 	/// Marks the selected row and fills the detail pane.
 	fn show_selection(&self, ui: &mut Ui<Front>, layers: &[Layer]) {
+		if let Some(i) = self.selected {
+			ui.set_attr(self.tree, "aria-activedescendant", format!("tree-{:?}-{i}", self.tree));
+		} else {
+			ui.remove_attr(self.tree, "aria-activedescendant");
+		}
 		for (i, row) in self.rows.iter().enumerate() {
 			let on = self.selected == Some(i);
 			ui.toggle_class(row.row, "on", on);
@@ -269,6 +288,7 @@ fn hover(dt: &mut Front, i: Option<usize>) {
 /// Selects layer `i`.
 fn select(dt: &mut Front, i: usize) {
 	dt.panels.layers.selected = Some(i);
+	dt.panels.layers.selection.select_only(i);
 	refresh_selection(dt);
 }
 
@@ -279,34 +299,59 @@ fn refresh_selection(dt: &mut Front) {
 	panels.layers.show_selection(ui, &link.model.layers.layers);
 }
 
-/// ↑↓ move the selection, Home/End jump, Esc clears it.
+/// Navigates the visible layer tree.
 fn key(dt: &mut Front, ev: &mut Event) {
-	let n = dt.model().layers.layers.len();
-	if n == 0 {
-		return;
-	}
-	let at = dt.panels.layers.selected;
-	let next = match ev.key {
-		Some(Key::Down) => at.map_or_default(|i| (i + 1).min(n - 1)),
-		Some(Key::Up) => at.map_or_default(|i| i.saturating_sub(1)),
-		Some(Key::Home) => 0,
-		Some(Key::End) => n - 1,
-		_ => return,
+	let Some(key) = ev.key else { return };
+	let action = {
+		let Front { ui, panels, link, .. } = dt;
+		let link = link.borrow();
+		let layers = &link.model.layers.layers;
+		let p = &mut panels.layers;
+		let keys: Vec<_> = (0..layers.len()).collect();
+		let labels: Vec<_> = layers.iter().enumerate().map(|(i, l)| l.label(i)).collect();
+		let rows: Vec<_> = layers
+			.iter()
+			.zip(&labels)
+			.map(|(layer, label)| TreeNavRow {
+				depth: layer.depth,
+				has_children: false,
+				open: true,
+				label,
+			})
+			.collect();
+		let nodes: Vec<_> = p
+			.rows
+			.iter()
+			.take(layers.len())
+			.map(|row| row.row)
+			.collect();
+		let driver = TreeDriver {
+			root:     p.tree,
+			scroller: p.tree,
+			stride:   20.0,
+			nodes:    TreeNodes::Active(&nodes),
+			keys:     &keys,
+			rows:     &rows,
+			mode:     TreeSelectMode::Replace,
+		};
+		let action = p.nav.key(key, &rows, p.selected, driver.page(ui), ev.time);
+		driver.apply(ui, &mut p.selection, action)
 	};
-	select(dt, next);
-	let rect = {
-		let model = dt.model();
-		model
-			.layers
-			.layers
-			.get(next)
-			.map(|l| (l.rect, l.label(next)))
-	};
-	if let Some((rect, label)) = rect {
-		dt.send(Top::Highlight(Some(Highlight::Rect { rect, label })));
-	}
-	if let Some(row) = dt.panels.layers.rows.get(next).map(|r| r.row) {
-		dt.ui.scroll_into_view(row, ScrollBlock::Nearest);
+	match action {
+		TreeNavAction::Move(next) => {
+			select(dt, next);
+			let rect = dt
+				.model()
+				.layers
+				.layers
+				.get(next)
+				.map(|l| (l.rect, l.label(next)));
+			if let Some((rect, label)) = rect {
+				dt.send(Top::Highlight(Some(Highlight::Rect { rect, label })));
+			}
+		},
+		TreeNavAction::Ignored => return,
+		_ => {},
 	}
 	ev.prevent();
 	ev.stop();

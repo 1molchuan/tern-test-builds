@@ -15,14 +15,17 @@
 use std::rc::Rc;
 
 use stencil_icons::Icon;
-use stencil_kit::{Menu, MenuItem};
+use stencil_kit::{
+	Empty, EmptySize, FieldHandle, InlineEdit, InlineEditDirection, Menu, MenuItem, SearchField,
+	Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
+	rows::Rows,
+};
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, Tag, Ui};
 
 use super::{Badges, Copy, Crumb, Request as R, Row, RowKind, STATES};
 use crate::{
 	console,
 	link::{Highlight, Request, SideTab, Tab},
-	rows::Rows,
 	view::{Front, Hosts},
 };
 
@@ -104,11 +107,7 @@ fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
 	ui.toggle_class(node, "close", r.kind == RowKind::Close);
 	ui.toggle_class(slot.tw, "on", r.kind == RowKind::Open && r.has_children);
 	ui.toggle_class(slot.tw, "open", r.open);
-	if selected {
-		ui.set_attr(node, "id", "dt-el-cur");
-	} else {
-		ui.remove_attr(node, "id");
-	}
+	ui.set_attr(node, "id", format!("tree-{:?}-{row}", dt.panels.elements.tree));
 	ui.clear_children(slot.line);
 	markup(ui, slot.line, r);
 	ui.clear_children(slot.badges);
@@ -218,10 +217,8 @@ struct Editor {
 struct Find {
 	/// The bar.
 	bar:   NodeId,
-	/// The query field.
-	input: NodeId,
-	/// `2 of 14`.
-	count: NodeId,
+	/// The query field and its status slot.
+	field: FieldHandle,
 }
 
 /// The mounted Elements panel.
@@ -232,6 +229,8 @@ pub struct Panel {
 	tree:       NodeId,
 	/// Its rows.
 	list:       Rows<Slot>,
+	/// Keyboard navigation state.
+	nav:        TreeNav,
 	/// The breadcrumbs strip.
 	crumbs:     NodeId,
 	/// The search bar.
@@ -267,9 +266,8 @@ impl Panel {
 		ui.set_attr(tree, "role", "tree");
 		ui.set_attr(tree, "tabindex", 0);
 		ui.set_attr(tree, "aria-label", "DOM tree");
-		ui.set_attr(tree, "aria-activedescendant", "dt-el-cur");
 		ui.append(root, tree);
-		let list = Rows::mount(ui, tree, ROW, list, create_row, fill_row);
+		let list = Rows::mount(ui, tree, ROW, "dt-rows", "tree-row", list, create_row, fill_row);
 		let find = mount_find(ui, root);
 		let crumbs = ui.create(Tag::Nav);
 		ui.add_class(crumbs, "dt-el-crumbs");
@@ -301,6 +299,7 @@ impl Panel {
 			root,
 			tree,
 			list,
+			nav: TreeNav::default(),
 			crumbs,
 			find,
 			layout,
@@ -350,13 +349,14 @@ fn mount_find(ui: &mut Ui<Front>, root: NodeId) -> Find {
 	ui.set_attr(bar, "hidden", true);
 	ui.set_attr(bar, "role", "search");
 	ui.append(root, bar);
-	let input = ui.create(Tag::Input);
-	ui.set_attr(input, "type", "search");
-	ui.set_attr(input, "spellcheck", "false");
-	ui.set_attr(input, "placeholder", "Find by string, selector, or tag");
-	ui.set_attr(input, "aria-label", "Find in DOM tree");
-	ui.append(bar, input);
-	let count = span(ui, bar, "dt-el-count", "");
+	let field = SearchField::default()
+		.placeholder("Find by string, selector, or tag")
+		.label("Find in DOM tree")
+		.status("")
+		.on_input(|dt: &mut Front, q| dt.send(Request::Elements(R::Search(q.to_owned()))))
+		.on_escape(close_find)
+		.mount(ui, bar);
+	let input = field.input;
 	let button = |ui: &mut Ui<Front>, icon: Icon, label: &str, keys: &str| {
 		let b = ui.create(Tag::Button);
 		ui.add_class(b, "dt-tool");
@@ -377,10 +377,6 @@ fn mount_find(ui: &mut Ui<Front>, root: NodeId) -> Find {
 		dt.send(Request::Elements(R::SearchStep(true)));
 	});
 	ui.on(close, EventKind::Click, |dt: &mut Front, _| close_find(dt));
-	ui.on(input, EventKind::Input, move |dt: &mut Front, _| {
-		let q = dt.ui.input_value(input).to_owned();
-		dt.send(Request::Elements(R::Search(q)));
-	});
 	ui.on(input, EventKind::KeyDown, |dt: &mut Front, ev| match ev.key {
 		Some(Key::Enter) => {
 			dt.send(Request::Elements(R::SearchStep(!ev.mods.shift)));
@@ -394,25 +390,25 @@ fn mount_find(ui: &mut Ui<Front>, root: NodeId) -> Find {
 		},
 		_ => {},
 	});
-	Find { bar, input, count }
+	Find { bar, field }
 }
 
 /// Shows the search bar and focuses its field.
 fn open_find(dt: &mut Front) {
 	let f = &dt.panels.elements.find;
-	let (bar, input) = (f.bar, f.input);
+	let (bar, input) = (f.bar, f.field.input);
 	dt.ui.remove_attr(bar, "hidden");
 	dt.ui.focus(input);
 }
 
 /// Hides the search bar, clears the search and returns to the tree.
 fn close_find(dt: &mut Front) {
-	let (bar, input, tree) = {
+	let (bar, field, tree) = {
 		let p = &dt.panels.elements;
-		(p.find.bar, p.find.input, p.tree)
+		(p.find.bar, p.find.field, p.tree)
 	};
 	dt.ui.set_attr(bar, "hidden", true);
-	dt.ui.set_input_value(input, "");
+	field.set_value(&mut dt.ui, "");
 	dt.send(Request::Elements(R::Search(String::new())));
 	dt.ui.focus(tree);
 }
@@ -420,7 +416,7 @@ fn close_find(dt: &mut Front) {
 /// Renders the tree, the breadcrumbs, the search count and reveals the
 /// selection when asked.
 fn render_tree(dt: &mut Front) {
-	let (len, reveal, target, crumbs, search) = {
+	let (len, reveal, target, selected, crumbs, search) = {
 		let m = dt.model();
 		let e = &m.elements;
 		let target = e.reveal_node.and_then(|n| {
@@ -428,25 +424,38 @@ fn render_tree(dt: &mut Front) {
 				.iter()
 				.position(|r| r.node == n && r.kind != RowKind::Close)
 		});
-		(e.rows.len(), e.reveal, target, e.crumbs.clone(), e.search.clone())
+		let selected = m
+			.selected
+			.and_then(|n| e.rows.iter().position(|r| r.node == n && navigable(r)));
+		(e.rows.len(), e.reveal, target, selected, e.crumbs.clone(), e.search.clone())
 	};
 	let panel = &mut dt.panels.elements;
 	panel.list.set_len(&mut dt.ui, len);
+	if let Some(i) = selected {
+		dt.ui
+			.set_attr(panel.tree, "aria-activedescendant", format!("tree-{:?}-{i}", panel.tree));
+		panel.list.pin(&mut dt.ui, Some(i));
+	} else {
+		dt.ui.remove_attr(panel.tree, "aria-activedescendant");
+		panel.list.pin(&mut dt.ui, None);
+	}
 	if panel.reveal != reveal {
 		panel.reveal = reveal;
 		if let Some(row) = target {
-			panel.list.reveal(&mut dt.ui, row, false);
+			panel
+				.list
+				.reveal(&mut dt.ui, row, stencil_ui::ScrollBlock::Nearest);
 		}
 	}
 	Rows::refill(dt, list, fill_row);
-	let count = dt.panels.elements.find.count;
+	let field = dt.panels.elements.find.field;
 	let text = match (search.query.is_empty(), search.count, search.current) {
 		(true, ..) => String::new(),
 		(false, 0, _) => "No matches".to_owned(),
 		(false, n, Some(c)) => format!("{} of {n}", c + 1),
 		(false, n, None) => format!("{n} matches"),
 	};
-	dt.ui.set_text(count, &text);
+	field.set_status(&mut dt.ui, &text);
 	if dt.panels.elements.shown != crumbs {
 		render_crumbs(dt, &crumbs);
 		dt.panels.elements.shown = crumbs;
@@ -642,87 +651,97 @@ fn tree_key(dt: &mut Front, ev: &mut Event) {
 		(m.elements.rows.clone(), m.selected)
 	};
 	let cursor = selected.and_then(|s| rows.iter().position(|r| r.node == s && navigable(r)));
-	let panel = &dt.panels.elements;
-	let page = panel.list.page(&dt.ui, panel.tree).max(2) - 1;
-	let step = |from: usize, by: isize| -> Option<usize> {
-		let mut at = from;
-		let mut left = by.unsigned_abs();
-		loop {
-			at = if by < 0 { at.checked_sub(1)? } else { at + 1 };
-			if navigable(rows.get(at)?) {
-				left -= 1;
-				if left == 0 {
-					return Some(at);
-				}
-			}
-		}
-	};
-	let select = |dt: &mut Front, i: Option<usize>| {
-		if let Some(r) = i.and_then(|i| rows.get(i)) {
-			dt.send(Request::Select(Some(r.node)));
-		}
-	};
-	let alt = ev.mods.alt;
-	let first = rows.iter().position(navigable);
-	let last = rows.iter().rposition(navigable);
-	let cur = cursor.map(|i| rows[i].clone());
+	let cur = cursor.map(|i| &rows[i]);
 	match key {
-		Key::Up if alt => send_on(dt, cur.as_ref(), |n| R::Move(n, true)),
-		Key::Down if alt => send_on(dt, cur.as_ref(), |n| R::Move(n, false)),
-		Key::Up => select(dt, cursor.map_or(last, |c| step(c, -1).or(Some(c)))),
-		Key::Down => select(dt, cursor.map_or(first, |c| step(c, 1).or(Some(c)))),
-		Key::Home => select(dt, first),
-		Key::End => select(dt, last),
-		Key::PageUp => {
-			select(dt, cursor.map(|c| step(c, -page.cast_signed()).or(first).unwrap_or(c)));
-		},
-		Key::PageDown => {
-			select(dt, cursor.map(|c| step(c, page.cast_signed()).or(last).unwrap_or(c)));
-		},
-		Key::Left => {
-			let Some((c, r)) = cursor.zip(cur) else {
-				return;
-			};
-			if r.open && r.kind == RowKind::Open {
-				dt.send(Request::Elements(R::Expand(r.node, false)));
-			} else {
-				let parent = rows[..c]
-					.iter()
-					.rposition(|p| p.depth < r.depth && navigable(p));
-				select(dt, parent);
-			}
-		},
-		Key::Right => {
-			let Some((c, r)) = cursor.zip(cur) else {
-				return;
-			};
-			if alt && r.has_children {
+		Key::Up if ev.mods.alt => send_on(dt, cur, |n| R::Move(n, true)),
+		Key::Down if ev.mods.alt => send_on(dt, cur, |n| R::Move(n, false)),
+		Key::Right if ev.mods.alt => {
+			if let Some(r) = cur.filter(|r| r.has_children) {
 				dt.send(Request::Elements(R::ExpandRecursive(r.node)));
-			} else if r.has_children && !r.open {
-				dt.send(Request::Elements(R::Expand(r.node, true)));
-			} else if r.open {
-				select(dt, step(c, 1));
 			}
 		},
-		Key::Enter => {
-			let Some((c, r)) = cursor.zip(cur) else {
-				return;
-			};
-			let field = match r.kind {
-				RowKind::Text => Field::Text,
-				RowKind::Open => r
-					.attrs
-					.first()
-					.map_or(Field::Add, |(n, _)| Field::Value(n.clone())),
-				_ => return,
-			};
-			edit(dt, c, field);
+		Key::Delete | Key::Backspace => send_on(dt, cur, R::Remove),
+		Key::Char(c) if c.eq_ignore_ascii_case(&'h') && !ev.mods.alt => {
+			send_on(dt, cur, R::ToggleHidden);
 		},
-		Key::Delete | Key::Backspace => send_on(dt, cur.as_ref(), R::Remove),
-		Key::Char(c) if c.eq_ignore_ascii_case(&'h') && !alt => {
-			send_on(dt, cur.as_ref(), R::ToggleHidden);
+		_ => {
+			let indices: Vec<_> = rows
+				.iter()
+				.enumerate()
+				.filter_map(|(i, r)| navigable(r).then_some(i))
+				.collect();
+			let nav_rows: Vec<_> = indices
+				.iter()
+				.map(|&i| {
+					let r = &rows[i];
+					TreeNavRow {
+						depth:        usize::from(r.depth),
+						has_children: r.kind == RowKind::Open && r.has_children,
+						open:         r.open,
+						label:        if r.kind == RowKind::Text {
+							&r.text
+						} else {
+							r.tag
+						},
+					}
+				})
+				.collect();
+			let at = cursor.and_then(|i| indices.iter().position(|&n| n == i));
+			let panel = &mut dt.panels.elements;
+			let page = panel.list.page(&dt.ui, panel.tree).max(2) - 1;
+			let action = panel.nav.key(key, &nav_rows, at, page, ev.time);
+			let action = match action {
+				TreeNavAction::Move(i) => TreeNavAction::Move(indices[i]),
+				other => other,
+			};
+			let all_rows: Vec<_> = rows
+				.iter()
+				.map(|r| TreeNavRow {
+					depth:        usize::from(r.depth),
+					has_children: r.kind == RowKind::Open && r.has_children,
+					open:         r.open,
+					label:        r.tag,
+				})
+				.collect();
+			let keys: Vec<_> = (0..rows.len()).collect();
+			let driver = TreeDriver {
+				root:     panel.tree,
+				scroller: panel.tree,
+				stride:   ROW,
+				nodes:    TreeNodes::Virtual(panel.list.el),
+				keys:     &keys,
+				rows:     &all_rows,
+				mode:     TreeSelectMode::Cursor,
+			};
+			let mut selection = Selection::new();
+			if let Some(i) = cursor {
+				selection.select_only(i);
+			}
+			match driver.apply(&mut dt.ui, &mut selection, action) {
+				TreeNavAction::Move(i) => dt.send(Request::Select(Some(rows[i].node))),
+				TreeNavAction::Fold(open) => {
+					if let Some(r) = cur {
+						dt.send(Request::Elements(R::Expand(r.node, open)));
+					}
+				},
+				TreeNavAction::Activate => {
+					let Some((i, r)) = cursor.zip(cur) else {
+						return;
+					};
+					let field = match r.kind {
+						RowKind::Text => Field::Text,
+						RowKind::Open => r
+							.attrs
+							.first()
+							.map_or(Field::Add, |(n, _)| Field::Value(n.clone())),
+						_ => return,
+					};
+					edit(dt, i, field);
+				},
+				TreeNavAction::Ignored => return,
+				TreeNavAction::Handled => {},
+			}
 		},
-		_ => return,
 	}
 	ev.prevent();
 	ev.stop();
@@ -778,34 +797,28 @@ fn edit(dt: &mut Front, i: usize, field: Field) {
 		(left - origin.x, r.w.max(60.0) + 24.0)
 	});
 	let ui = &mut dt.ui;
-	let input = ui.create(Tag::Input);
-	ui.add_class(input, "dt-el-edit");
-	ui.set_attr(input, "spellcheck", "false");
-	ui.set_attr(input, "aria-label", match &field {
+	let label = match &field {
 		Field::Value(_) => "Attribute value",
 		Field::Name(_) => "Attribute name",
 		Field::Add => "New attribute",
 		Field::Text => "Text",
-	});
+	};
+	let input = InlineEdit::default()
+		.value(value)
+		.label(label)
+		.class("dt-el-edit")
+		.on_commit(|dt: &mut Front, _| close_editor(dt, true))
+		.on_cancel(|dt: &mut Front| close_editor(dt, false))
+		.on_move(|dt: &mut Front, _, direction| {
+			tab_editor(dt, direction == InlineEditDirection::Previous);
+		})
+		.mount(ui, rows)
+		.input;
 	if field == Field::Add {
 		ui.set_attr(input, "placeholder", "name=\"value\"");
 	}
 	let top = ui.item_top(rows, i);
 	ui.set_style(input, format!("top:{top}px;left:{left}px;min-width:{width}px"));
-	ui.append(rows, input);
-	ui.set_input_value(input, &value);
-	ui.focus(input);
-	ui.on(input, EventKind::KeyDown, |dt: &mut Front, ev| {
-		match ev.key {
-			Some(Key::Enter) => close_editor(dt, true),
-			Some(Key::Escape) => close_editor(dt, false),
-			Some(Key::Tab) => tab_editor(dt, ev.mods.shift),
-			_ => return,
-		}
-		ev.prevent();
-		ev.stop();
-	});
-	ui.on(input, EventKind::Blur, |dt: &mut Front, _| close_editor(dt, true));
 	dt.panels.elements.editor = Some(Editor { input, node: r.node, row: i, field });
 }
 
@@ -1027,7 +1040,11 @@ fn context_menu(dt: &mut Front, i: usize, r: &Row, x: f32, y: f32) {
 
 /// Appends an empty-state line to `pane`.
 fn empty(ui: &mut Ui<Front>, pane: NodeId, text: &str) {
-	span(ui, pane, "dt-empty", text);
+	Empty::default()
+		.body(text)
+		.size(EmptySize::Inline)
+		.skin(stencil_kit::EmptySkin { root: "dt-empty", ..Default::default() })
+		.mount(ui, pane);
 }
 
 /// Appends a section title to `pane`.

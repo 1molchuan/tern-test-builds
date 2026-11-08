@@ -44,6 +44,7 @@
 //! Move pane to session… are the drops onto a tab and a session (see
 //! `keys`).
 
+use stencil_kit::drag::{self, Arm, Axis, Zone};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	DragData, DragOps, DropOp, Event, EventKind, InlineStyle, NodeId, PointerButton,
@@ -121,7 +122,7 @@ pub struct Hover {
 #[derive(Debug, Default)]
 pub struct PaneDrag {
 	/// A pressed handle: what it picks up and where the press started.
-	press:    Option<(Dragged, f32, f32)>,
+	press:    Option<(Dragged, Arm)>,
 	/// What is being dragged.
 	dragging: Option<Dragged>,
 	/// Where it would land.
@@ -284,19 +285,20 @@ pub fn middle_close(app: &mut Tern, pane: u64, ev: &mut Event) -> bool {
 /// drag of `dragged`.
 pub fn arm(app: &mut Tern, dragged: Dragged, ev: &Event) {
 	if ev.button == PointerButton::Primary && !ev.mods.secondary {
-		app.pane_drag.press = Some((dragged, ev.x, ev.y));
+		app.pane_drag.press = Some((dragged, Arm::new([ev.x, ev.y], THRESHOLD, Axis::Both)));
 	}
 }
 
 /// Past the threshold, an armed press starts the system drag.
 fn pointermove(app: &mut Tern, ev: &mut Event) {
 	let _span = tracing::trace_span!("pane_drag").entered();
-	let Some((dragged, x, y)) = app.pane_drag.press else {
+	let Some((dragged, arm)) = &mut app.pane_drag.press else {
 		return;
 	};
-	if (ev.x - x).hypot(ev.y - y) < THRESHOLD {
+	if !arm.advance([ev.x, ev.y]) {
 		return;
 	}
+	let dragged = *dragged;
 	app.pane_drag.press = None;
 	start(app, dragged);
 }
@@ -372,8 +374,8 @@ pub fn place_at(fx: f32, fy: f32) -> Place {
 /// nearest one, `None` in the center (a dragged pane's swap). Dropped files
 /// land in these zones too (`files::drag`), the center taking them.
 pub fn edge_at(fx: f32, fy: f32) -> Option<Dir> {
-	let half = SWAP_ZONE / 2.0;
-	let center = (fx - 0.5).abs() < half && (fy - 0.5).abs() < half;
+	let center = drag::row_zone(fx, 0.0, 1.0, SWAP_ZONE) == Zone::Into
+		&& drag::row_zone(fy, 0.0, 1.0, SWAP_ZONE) == Zone::Into;
 	(!center).then(|| nearest_edge(fx, fy))
 }
 
@@ -428,10 +430,31 @@ fn drop_on_pane(app: &mut Tern, pane: u64, ev: &mut Event) {
 		r.filter(|r| r.w > 0.0 && r.h > 0.0)
 			.map(|r| dropped.place((ev.x - r.x) / r.w, (ev.y - r.y) / r.h))
 	});
-	clear(app);
-	let Some(place) = place else {
-		return;
+	let outcome = match place {
+		Some(place) => drag::Finish::Commit(Some((dropped, pane, place))),
+		None => drag::Finish::Cancel(None),
 	};
+	finish_pane(app, outcome);
+}
+
+/// Commits a pane target or clears a refused drop.
+fn finish_pane(app: &mut Tern, outcome: drag::Finish<Option<(Dragged, u64, Place)>>) {
+	drag::finish(
+		app,
+		outcome,
+		|app, target| {
+			clear(app);
+			if let Some((dropped, pane, place)) = target {
+				commit_pane(app, dropped, pane, place);
+			}
+		},
+		|app, _| clear(app),
+		None,
+	);
+}
+
+/// Performs a pane drop at the resolved place.
+fn commit_pane(app: &mut Tern, dropped: Dragged, pane: u64, place: Place) {
 	let moved = match (dropped, place) {
 		(Dragged::Pane(moved), _) => moved,
 		(Dragged::Block(command), Place::Edge(dir)) => {
@@ -622,7 +645,7 @@ fn end(app: &mut Tern) {
 pub fn cancel(app: &mut Tern) -> bool {
 	let on = app.pane_drag.dragging.is_some() || app.pane_drag.press.is_some();
 	if on {
-		clear(app);
+		finish_pane(app, drag::Finish::Cancel(None));
 	}
 	on
 }

@@ -1169,24 +1169,29 @@ pub fn mount(app: &mut Tern) {
 /// hovering and pinching it act on it while it floats (and do nothing
 /// while it is a split pane), plus its resize grips.
 pub fn attach(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
-	ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-		press(app, id, ev, false);
+	super::card::pane(ui, root, super::card::PaneActions {
+		beside: |app| super::glimpse::keep(app, super::file::Where::Beside),
+		tab:    |app| super::glimpse::keep(app, super::file::Where::Tab),
 	});
-	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
-		drag_move(app, id, ev);
+	wire(ui, root, id);
+}
+
+fn wire(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
+	super::card::interactions(ui, root, id, super::card::Interactions {
+		press: |app, id, ev| press(app, id, ev, false),
+		drag: drag_move,
+		release,
+		cancel,
+		double_click: dblclick,
+		enter: |app, id| hover(app, Some(id)),
+		leave: |app, id| {
+			unaim(app, id);
+			if app.pip.hover == Some(id) {
+				hover(app, None);
+			}
+		},
+		magnify: pinch,
 	});
-	ui.on(root, EventKind::PointerUp, move |app: &mut Tern, ev: &mut Event| release(app, id, ev));
-	ui.on(root, EventKind::PointerCancel, move |app: &mut Tern, _: &mut Event| cancel(app, id));
-	ui.on(root, EventKind::LostPointerCapture, move |app: &mut Tern, _: &mut Event| cancel(app, id));
-	ui.on(root, EventKind::DblClick, move |app: &mut Tern, ev: &mut Event| dblclick(app, id, ev));
-	ui.on(root, EventKind::PointerEnter, move |app: &mut Tern, _: &mut Event| hover(app, Some(id)));
-	ui.on(root, EventKind::PointerLeave, move |app: &mut Tern, _: &mut Event| {
-		unaim(app, id);
-		if app.pip.hover == Some(id) {
-			hover(app, None);
-		}
-	});
-	ui.on(root, EventKind::Magnify, move |app: &mut Tern, ev: &mut Event| pinch(app, id, ev));
 	for (axis, axes, label) in [
 		("c", (true, true), "Resize picture in picture"),
 		("x", (true, false), "Resize picture in picture width"),

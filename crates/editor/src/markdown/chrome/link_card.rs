@@ -17,12 +17,11 @@ use stencil_markdown::edit::{
 		core::{extend_mark_range, set_text_selection},
 	},
 };
-use stencil_ui::{Event, EventKind, Key, KeyPress, Modifiers, NodeId, Tag, Ui, gfx::Rect, ui};
-
-use super::{
-	place::Side,
-	source::{inside, put},
+use stencil_ui::{
+	Event, EventKind, Key, KeyPress, Modifiers, NodeId, Tag, Ui, gfx::Rect, placement::Side, ui,
 };
+
+use super::source::{inside, put};
 use crate::{
 	EditorHost,
 	markdown::{

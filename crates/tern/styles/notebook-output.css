@@ -25,7 +25,6 @@
 		max-height: calc(var(--nbo-max) * var(--nbo-lh) * var(--nb-zoom, 1) + 10px);
 		overflow-x: hidden;
 		overflow-y: auto;
-		scrollbar-width: thin;
 	}
 	:is(.nbo-prompt, .nbo-text, .nbo-note, .nbo-file, .nbo-html, .nbo-md, .nbo-json, .nbo-web-note) {
 		zoom: var(--nb-zoom, 1);
@@ -54,7 +53,6 @@
 	padding: calc(4px * var(--nb-zoom, 1)) calc(var(--nb-code-x, 10px) * var(--nb-zoom, 1));
 	overflow-x: auto;
 	overflow-y: hidden;
-	scrollbar-width: thin;
 	.nbo-row.stderr &,
 	.nbo-row.error & {
 		background: light-dark(rgb(from var(--bad) r g b/5.5%), rgb(from var(--bad) r g b/7.5%));
@@ -379,7 +377,6 @@
 	margin: 2px 0 8px;
 	overflow-x: auto;
 	overflow-y: hidden;
-	scrollbar-width: thin;
 }
 .nbo-html {
 	table {

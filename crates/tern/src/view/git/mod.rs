@@ -33,6 +33,7 @@
 
 pub mod avatar;
 pub mod changes;
+mod commit_row;
 pub mod dialog;
 pub mod diff;
 pub mod editor;
@@ -42,8 +43,10 @@ pub mod graph;
 pub mod inspector;
 pub mod menus;
 pub mod palette;
+mod patch_view;
 pub mod pathpick;
 pub mod peek;
+mod ref_label;
 pub mod refdrag;
 pub mod refs;
 pub mod toolbar;
@@ -58,8 +61,8 @@ use stencil_git::{
 	repos::{Located, Opening, Place},
 	settings::GitSettings,
 };
-use stencil_kit::{Theme, ToastLevel};
-use stencil_ui::{Event, NodeId, Ui, css::Length, ui};
+use stencil_kit::{Empty, Theme, ToastLevel};
+use stencil_ui::{Component, Event, NodeId, Ui, css::Length, ui};
 use web_time::Instant;
 
 use super::Tern;
@@ -545,12 +548,16 @@ fn sync_layout(app: &mut Tern, id: u64) {
 	ui.toggle_class(root, "stated", card.is_some());
 	ui.clear_children(state);
 	if let Some((title, sub)) = card {
-		ui!(ui, state =>
-			<div class="gb-card">
-				<div class="gb-card-t">{title}</div>
-				<div class="gb-card-s">{sub}</div>
-			</div>
-		);
+		Empty::default()
+			.title(title)
+			.body(sub)
+			.skin(stencil_kit::EmptySkin {
+				root: "gb-card",
+				title: "gb-card-t",
+				body: "gb-card-s",
+				..Default::default()
+			})
+			.mount(ui, state);
 	}
 }
 

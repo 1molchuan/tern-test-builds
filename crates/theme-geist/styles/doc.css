@@ -77,7 +77,6 @@
 	overflow-y: auto;
 	overflow-x: hidden;
 	overscroll-behavior: contain;
-	scrollbar-width: thin;
 	scrollbar-color: var(--l3) transparent;
 	user-select: text;
 	-webkit-user-select: text;

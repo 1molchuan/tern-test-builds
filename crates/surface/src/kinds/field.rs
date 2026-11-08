@@ -17,9 +17,10 @@
 //! The label is text, not an HTML `label`: a click on it does nothing, so
 //! the program's focus (and its keys) stay where they are.
 
+use stencil_kit::form::FormSlots;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
-use stencil_ui::{HasUi, NodeId, Tag, Ui, css::Property};
+use stencil_ui::{HasUi, NodeId, css::Property};
 
 use crate::{
 	kinds::chips,
@@ -69,21 +70,28 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if pass.first {
 		let ids = format!("{}-{}", cx.st.scope, node.id());
 		let ui = &mut *cx.ui;
-		ui.set_attr(m.el, "role", "group");
-		let lbl = div(ui, m.el, "sf-field-lbl");
+		let slots = FormSlots::mount_into(ui, m.el, [
+			"sf-field-lbl",
+			"sf-field-ic",
+			"sf-field-t",
+			"sf-field-req",
+			"sf-field-ctl",
+			"sf-field-note",
+			"sf-field-msg",
+			"sf-hidden",
+		]);
+		let lbl = slots.label;
 		let lbl_id = format!("{ids}-label");
 		ui.set_attr(lbl, "id", lbl_id.clone());
-		let lbl_ic = icon_holder(ui, lbl);
-		let lbl_text = span(ui, lbl, "sf-field-t");
-		let req = span(ui, lbl, "sf-field-req");
-		ui.set_attr(req, "title", "Required");
-		ui.append_text(req, "*");
-		m.slot = Some(div(ui, m.el, "sf-field-ctl"));
-		let note = div(ui, m.el, "sf-field-note");
+		let lbl_ic = slots.label_icon;
+		let lbl_text = slots.label_text;
+		let req = slots.required;
+		m.slot = Some(slots.control);
+		let note = slots.note;
 		let note_id = format!("{ids}-note");
 		ui.set_attr(note, "id", note_id.clone());
-		let note_ic = icon_holder(ui, note);
-		let msg = span(ui, note, "sf-field-msg");
+		let note_ic = slots.note_icon;
+		let msg = slots.message;
 		*m.state::<Option<Parts>>() = Some(Parts {
 			lbl,
 			lbl_id,
@@ -162,28 +170,4 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			ui.toggle_class(holder, "sf-hidden", icon.is_none());
 		}
 	}
-}
-
-/// Appends a `div.<class>` to `parent`.
-fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
-	let el = ui.create(Tag::Div);
-	ui.add_class(el, class);
-	ui.append(parent, el);
-	el
-}
-
-/// Appends a `span.<class>` to `parent`.
-fn span<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
-	let el = ui.create(Tag::Span);
-	ui.add_class(el, class);
-	ui.append(parent, el);
-	el
-}
-
-/// Appends a decorative `span.sf-field-ic` to `parent`.
-fn icon_holder<A: 'static>(ui: &mut Ui<A>, parent: NodeId) -> NodeId {
-	let el = span(ui, parent, "sf-field-ic");
-	ui.set_attr(el, "aria-hidden", "true");
-	ui.add_class(el, "sf-hidden");
-	el
 }

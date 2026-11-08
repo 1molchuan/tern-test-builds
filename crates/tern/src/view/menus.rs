@@ -11,11 +11,11 @@
 
 use std::num::{NonZeroU16, NonZeroU32};
 
-use stencil_kit::{Menu, MenuHandle, MenuItem, Slider, place_at};
+use stencil_kit::{InlineEdit, Menu, MenuHandle, MenuItem, Slider, place_at};
 use stencil_surface::Misspelling;
 use stencil_termview::{GridMenu, TermHost};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, Key, Modifiers, NodeId, Tag, Ui, ui};
+use stencil_ui::{Component, Event, Key, Modifiers, NodeId, Tag, Ui, ui};
 
 use super::{Tern, ask, browser, commands::Command, file, guard, keys, tabbar};
 #[cfg(cloud)]
@@ -251,6 +251,7 @@ pub fn close(app: &mut Tern) -> bool {
 		menu.close(&mut app.ui);
 	}
 	if let Some((root, _)) = app.menus.rename.take() {
+		app.menus.target = Renaming::None;
 		if app.ui.contains(root) {
 			app.ui.remove(root);
 		}
@@ -1046,55 +1047,52 @@ fn open_rename(app: &mut Tern, title: &str, current: &str, empty: &str, anchor: 
 	let r = ui!(ui, body =>
 		<div class="pop tn-rename" role="dialog" aria-label={title.to_owned()}>
 			<div class="tn-rename-t">{title.to_owned()}</div>
-			<input ref=input class="tn-rename-in" spellcheck="false" autocomplete="off" on:keydown={rename_key}/>
+			<div ref=field></div>
 			<div class="tn-rename-s"><span>"↵ save"</span><span>"esc cancel"</span><span>{empty.to_owned()}</span></div>
 		</div>
 	);
-	ui.set_input_value(r.input, current);
+	let input = InlineEdit::<Tern>::default()
+		.value(current)
+		.label(title)
+		.class("tn-rename-in")
+		.on_commit(rename_commit)
+		.on_cancel(rename_cancel)
+		.on_move(|_, _, _| {})
+		.mount(ui, r.field)
+		.input;
 	let anchor = app.ui.rect(anchor);
 	place_at(&mut app.ui, r.root, anchor.x, anchor.y + anchor.h + 6.0);
-	app.ui.focus(r.input);
-	app.menus.rename = Some((r.root, r.input));
+	app.menus.rename = Some((r.root, input));
 	app.menus.target = Renaming::None;
 	dismissible(app, r.root, None);
 }
 
-/// The rename field's keys: Enter saves, Esc cancels; ⇥ stays in the field.
-fn rename_key(app: &mut Tern, ev: &mut Event) {
-	let Some((root, input)) = app.menus.rename else {
-		return;
-	};
-	if stencil_kit::focus::trap(&mut app.ui, root, ev) {
-		return;
-	}
-	match ev.key {
-		Some(Key::Enter) => {
-			let name = app.ui.input_value(input).to_owned();
-			match std::mem::take(&mut app.menus.target) {
-				Renaming::None => {},
-				Renaming::Tab(id) => app.session.name_tab(id, Some(&name)),
-				Renaming::Session(id) => app.session.rename_space(id, name),
-				Renaming::Profile(id) => super::webdata::new_profile(app, id, &name),
-				#[cfg(not(target_arch = "wasm32"))]
-				Renaming::Host(id) => app.session.rename_host(id, &name),
-				#[cfg(not(target_arch = "wasm32"))]
-				Renaming::Saved(spec) => {
-					if let Err(error) = crate::daemon::remote::rename_host(&spec, Some(&name)) {
-						stencil_kit::toast_level(
-							&mut app.ui,
-							stencil_kit::ToastLevel::Error,
-							"Could not save the host's name",
-							&error.to_string(),
-						);
-					}
-				},
+/// Saves the edited name through the target's own operation.
+fn rename_commit(app: &mut Tern, name: &str) {
+	match std::mem::take(&mut app.menus.target) {
+		Renaming::None => return,
+		Renaming::Tab(id) => app.session.name_tab(id, Some(name)),
+		Renaming::Session(id) => app.session.rename_space(id, name.to_owned()),
+		Renaming::Profile(id) => super::webdata::new_profile(app, id, name),
+		#[cfg(not(target_arch = "wasm32"))]
+		Renaming::Host(id) => app.session.rename_host(id, name),
+		#[cfg(not(target_arch = "wasm32"))]
+		Renaming::Saved(spec) => {
+			if let Err(error) = crate::daemon::remote::rename_host(&spec, Some(name)) {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					stencil_kit::ToastLevel::Error,
+					"Could not save the host's name",
+					&error.to_string(),
+				);
 			}
 		},
-		Some(Key::Escape) => {},
-		_ => return,
 	}
-	ev.prevent();
-	ev.stop();
+	rename_cancel(app);
+}
+
+/// Closes the editor and restores the original focus.
+fn rename_cancel(app: &mut Tern) {
 	let open = app.menus.root().is_some();
 	close(app);
 	app.render();

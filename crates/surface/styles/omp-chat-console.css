@@ -25,9 +25,9 @@
 	--cn-gut: calc(3 * var(--sf-cw, 7.2px));
 	--cn-gap: calc(0.75 * var(--sf-lh, 17px));
 	--cn-head: var(--omp-mdHeading, var(--t1));
-	--cn-pane: var(--tn-pop, light-dark(#fcfcfa, #232327));
-	--cn-box: light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.02));
-	--cn-strip: light-dark(rgba(0, 0, 0, 0.03), rgba(0, 0, 0, 0.25));
+	--cn-pane: var(--tn-pop, var(--console-pane));
+	--cn-box: light-dark(var(--white-alpha-5), var(--white-alpha-02));
+	--cn-strip: light-dark(var(--black-alpha-03), var(--black-alpha-25));
 	--cn-sel: linear-gradient(90deg, rgb(from var(--accent) r g b/7%), transparent 70%);
 	--cn-lead: repeating-linear-gradient(90deg, var(--l3) 0 1px, transparent 1px 5px);
 }
@@ -1149,7 +1149,7 @@
 	margin-bottom: 10px;
 	padding: calc((40px - var(--sf-lh)) / 2) 12px;
 	border-radius: 6px;
-	background: light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.02));
+	background: light-dark(var(--white-alpha-5), var(--white-alpha-02));
 	box-shadow: inset 0 0 0 1px var(--l3);
 	transition:
 		box-shadow 0.3s var(--ease),
@@ -1331,7 +1331,7 @@
 	height: 26px;
 	margin: 0 calc(0px - var(--tv-px, 0px)) calc(0px - var(--tv-py, 0px));
 	padding: 0;
-	background: light-dark(rgba(0, 0, 0, 0.03), rgba(0, 0, 0, 0.25));
+	background: light-dark(var(--black-alpha-03), var(--black-alpha-25));
 	box-shadow: inset 0 1px 0 var(--l2);
 	font: 12px/1 var(--tv-font, var(--mono));
 	font-variant-numeric: tabular-nums;
@@ -1412,7 +1412,7 @@
 	min-height: 26px;
 	margin: 0 calc(0px - var(--tv-px, 0px)) calc(0px - var(--tv-py, 0px));
 	border-radius: 0;
-	background: light-dark(rgba(0, 0, 0, 0.03), rgba(0, 0, 0, 0.25));
+	background: light-dark(var(--black-alpha-03), var(--black-alpha-25));
 	box-shadow: inset 0 1px 0 var(--l2);
 	font: 12px/1 var(--tv-font, var(--mono));
 	font-variant-numeric: tabular-nums;

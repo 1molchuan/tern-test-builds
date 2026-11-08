@@ -93,7 +93,6 @@
 		margin: 0;
 		max-height: 96px;
 		overflow: auto;
-		scrollbar-width: thin;
 		padding: 8px 10px;
 		border-radius: var(--r-ctl);
 		font-size: 12px;
@@ -123,8 +122,13 @@
 		}
 	}
 
-	/* scripts and notes: kit's .pf-area well */
-	.ce-area {
+	/* Keep the existing textarea well inside the shared field frame. */
+	.fld.fld-area.ce-area-frame {
+		padding: 0;
+		background: transparent;
+		box-shadow: none;
+	}
+	.fld-area .ce-area {
 		height: 72px;
 		&.mono {
 			font-family: var(--mono);

@@ -15,9 +15,9 @@ use stencil_files::{
 	ops::{Op, validate_name},
 	sort,
 };
-use stencil_kit::{TREE_ROW, ToastLevel};
+use stencil_kit::{InlineEdit, InlineSelection, TREE_ROW, ToastLevel};
 use stencil_system::{DialogResult, MessageBox, MessageKind};
-use stencil_ui::{Event, EventKind, Key, NodeId, Tag, css::Property as P};
+use stencil_ui::{Component as _, EventKind, NodeId, Tag, css::Property as P};
 use stencil_window::ClipboardData;
 
 use super::{Tern, file, input};
@@ -251,24 +251,6 @@ fn rename_row(app: &mut Tern, i: usize) {
 	show_field(app, i, depth, &name, &format!("Rename {name}"), dir, Edit::Rename { from: path });
 }
 
-/// The chars of `name` preselected for renaming: the stem (before the
-/// first dot past the start) for files; everything for folders and
-/// dotfiles.
-fn stem_range(name: &str, dir: bool) -> (usize, usize) {
-	let all = name.chars().count();
-	if dir || name.starts_with('.') {
-		return (0, all);
-	}
-	(
-		0,
-		name
-			.chars()
-			.position(|c| c == '.')
-			.filter(|&p| p > 0)
-			.unwrap_or(all),
-	)
-}
-
 /// Mounts the field over row `row` at indent `depth`.
 fn show_field(
 	app: &mut Tern,
@@ -285,30 +267,34 @@ fn show_field(
 	};
 	let phantom = matches!(edit, Edit::New { .. });
 	let ui = &mut app.ui;
-	let input = ui.create(Tag::Input);
-	ui.add_class(input, "ft-rename");
+	let input = InlineEdit::<Tern>::default()
+		.value(name)
+		.label(aria)
+		.class("ft-rename")
+		.selection(if dir {
+			InlineSelection::All
+		} else {
+			InlineSelection::Stem
+		})
+		.on_input(|app, _| {
+			check(app);
+		})
+		.on_commit(|app, _| commit(app))
+		.on_cancel(|app| {
+			close(app);
+			super::focus_rows(app);
+		})
+		.mount(ui, main)
+		.input;
 	ui.toggle_class(input, "phantom", phantom);
 	ui.toggle_class(input, "dir", dir);
-	ui.set_attr(input, "type", "text");
-	ui.set_attr(input, "spellcheck", "false");
-	ui.set_attr(input, "aria-label", aria.to_owned());
 	ui.style(input).var("--d", u32::from(depth));
 	let msg = ui.create(Tag::Div);
 	ui.add_class(msg, "ft-rename-msg");
 	ui.set_attr(msg, "role", "alert");
 	ui.set_attr(msg, "hidden", true);
 	ui.style(msg).var("--d", u32::from(depth));
-	ui.append(main, input);
 	ui.append(main, msg);
-	ui.set_input_value(input, name);
-	let (a, b) = stem_range(name, dir);
-	ui.on(input, EventKind::KeyDown, field_key);
-	ui.on(input, EventKind::Input, |app: &mut Tern, _| {
-		check(app);
-	});
-	ui.on(input, EventKind::Blur, |app: &mut Tern, _| commit(app));
-	ui.focus(input);
-	ui.select_input_range(input, a, b);
 	if !app.tree.ops.attached {
 		app.tree.ops.attached = true;
 		app.ui
@@ -329,24 +315,6 @@ fn place(app: &mut Tern) {
 	let top = f.row as f32 * TREE_ROW - scroll;
 	app.ui.style(input).set(P::Top, top);
 	app.ui.style(msg).set(P::Top, top + TREE_ROW);
-}
-
-/// ⏎ commits, Esc cancels; other keys stay in the field.
-fn field_key(app: &mut Tern, ev: &mut Event) {
-	match ev.key {
-		Some(Key::Enter) => {
-			ev.prevent();
-			ev.stop();
-			commit(app);
-		},
-		Some(Key::Escape) => {
-			ev.prevent();
-			ev.stop();
-			close(app);
-			super::focus_rows(app);
-		},
-		_ => ev.stop(),
-	}
 }
 
 /// Why the typed name can't be used; `None` when it can.
@@ -841,16 +809,6 @@ pub fn toggle_glimpse(app: &mut Tern, row: usize) {
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn stem_selection_stops_at_the_first_dot_except_for_dotfiles_and_folders() {
-		assert_eq!(stem_range("files.rs", false), (0, 5));
-		assert_eq!(stem_range("a.tar.gz", false), (0, 1));
-		assert_eq!(stem_range(".env", false), (0, 4));
-		assert_eq!(stem_range("Makefile", false), (0, 8));
-		assert_eq!(stem_range("src.old", true), (0, 7));
-		assert_eq!(stem_range("é.txt", false), (0, 1));
-	}
 
 	#[test]
 	fn free_names_count_up_from_two() {

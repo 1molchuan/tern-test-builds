@@ -1,0 +1,16 @@
+/* Anchored overlays: the transparent layer leaves outside input untouched. */
+.kit-popover-layer {
+	position: fixed;
+	inset: 0;
+	pointer-events: none;
+	z-index: 100;
+}
+.kit-popover-layer.modal {
+	pointer-events: auto;
+	background: var(--modal-dim);
+}
+.kit-popover {
+	position: fixed;
+	pointer-events: auto;
+	overflow-y: auto;
+}

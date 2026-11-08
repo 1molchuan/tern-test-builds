@@ -2,6 +2,8 @@
 //! system (native popups, kit popovers) and hand the chosen
 //! [`MenuCommand`] back to [`super::CanvasView::menu_command`].
 
+use stencil_kit::MenuData;
+
 use super::ImageFormat;
 use crate::editor::{Command, MenuFacts};
 
@@ -59,66 +61,36 @@ impl MenuCommand {
 	}
 }
 
-/// One row of the object menu.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MenuEntry {
-	/// What choosing it does; `None` for a submenu's title row.
-	pub command:   Option<MenuCommand>,
-	/// Title Case label, as native context menus show it.
-	pub label:     &'static str,
-	/// The shortcut to show (this platform's glyphs), if any.
-	pub keys:      Option<String>,
-	/// Whether it can be chosen now.
-	pub enabled:   bool,
-	/// A separator goes before it.
-	pub separator: bool,
-	/// The submenu's rows (empty for plain items).
-	pub submenu:   Vec<Self>,
+/// An item running `command`.
+fn item(command: MenuCommand, label: &'static str, enabled: bool) -> MenuData<MenuCommand> {
+	let keys = match command {
+		MenuCommand::Cut => Some(accel('X')),
+		MenuCommand::Copy => Some(accel('C')),
+		MenuCommand::Paste => Some(accel('V')),
+		MenuCommand::CopyAs(ImageFormat::Png) => Some(shift_accel('C')),
+		MenuCommand::CopyAs(ImageFormat::Svg) | MenuCommand::ExportAs(_) => None,
+		MenuCommand::Run(c) => c.hint(),
+	};
+	MenuData::new(command, label).keys(keys).enabled(enabled)
 }
 
-impl MenuEntry {
-	/// An item running `command`.
-	fn new(command: MenuCommand, label: &'static str, enabled: bool) -> Self {
-		let keys = match command {
-			MenuCommand::Cut => Some(accel('X')),
-			MenuCommand::Copy => Some(accel('C')),
-			MenuCommand::Paste => Some(accel('V')),
-			MenuCommand::CopyAs(ImageFormat::Png) => Some(shift_accel('C')),
-			MenuCommand::CopyAs(ImageFormat::Svg) | MenuCommand::ExportAs(_) => None,
-			MenuCommand::Run(c) => c.hint(),
-		};
-		Self { command: Some(command), label, keys, enabled, separator: false, submenu: Vec::new() }
-	}
+/// An item running editor command `command`.
+fn run(command: Command, label: &'static str, enabled: bool) -> MenuData<MenuCommand> {
+	item(MenuCommand::Run(command), label, enabled)
+}
 
-	/// An item running editor command `command`.
-	fn run(command: Command, label: &'static str, enabled: bool) -> Self {
-		Self::new(MenuCommand::Run(command), label, enabled)
-	}
-
-	/// This item with a separator before it.
-	const fn after_separator(mut self) -> Self {
-		self.separator = true;
-		self
-	}
-
-	/// A submenu titled `label` over `groups` (empty groups dropped);
-	/// `None` when nothing in it applies.
-	fn submenu(label: &'static str, groups: Vec<Vec<Self>>) -> Option<Self> {
-		let submenu = join(groups);
-		(!submenu.is_empty()).then_some(Self {
-			command: None,
-			label,
-			keys: None,
-			enabled: true,
-			separator: false,
-			submenu,
-		})
-	}
+/// A submenu over nonempty groups, absent if there are no rows.
+fn submenu(
+	label: &'static str,
+	groups: Vec<Vec<MenuData<MenuCommand>>>,
+) -> Option<MenuData<MenuCommand>> {
+	let rows = join(groups);
+	(!rows.is_empty()).then(|| MenuData::submenu(label, rows))
 }
 
 /// `groups` as one list, empty groups dropped and a separator before each
 /// group after the first.
-fn join(groups: Vec<Vec<MenuEntry>>) -> Vec<MenuEntry> {
+fn join(groups: Vec<Vec<MenuData<MenuCommand>>>) -> Vec<MenuData<MenuCommand>> {
 	let mut out = Vec::new();
 	for mut group in groups.into_iter().filter(|g| !g.is_empty()) {
 		group[0].separator = !out.is_empty();
@@ -128,7 +100,7 @@ fn join(groups: Vec<Vec<MenuEntry>>) -> Vec<MenuEntry> {
 }
 
 /// `entries` when `on`, else none (tldraw hides what does not apply).
-fn when(on: bool, entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
+fn when(on: bool, entries: Vec<MenuData<MenuCommand>>) -> Vec<MenuData<MenuCommand>> {
 	if on { entries } else { Vec::new() }
 }
 
@@ -164,100 +136,90 @@ fn shift_accel(key: char) -> String {
 /// state says what a press would do. Paste is always offered: only the
 /// host knows what the pasteboard holds.
 #[must_use]
-pub fn menu_items(facts: &MenuFacts) -> Vec<MenuEntry> {
+pub fn menu_items(facts: &MenuFacts) -> Vec<MenuData<MenuCommand>> {
 	let sel = facts.selected;
 	// Locked shapes stay put: nothing to arrange or reorder.
 	let free = sel && !facts.locked;
 	let several = free && facts.several;
-	let arrange = MenuEntry::submenu("Arrange", vec![
+	let arrange = submenu("Arrange", vec![
 		when(several, vec![
-			MenuEntry::run(Command::AlignLeft, "Align Left", true),
-			MenuEntry::run(Command::AlignCenter, "Align Center", true),
-			MenuEntry::run(Command::AlignRight, "Align Right", true),
-			MenuEntry::run(Command::AlignTop, "Align Top", true).after_separator(),
-			MenuEntry::run(Command::AlignMiddle, "Align Middle", true),
-			MenuEntry::run(Command::AlignBottom, "Align Bottom", true),
+			run(Command::AlignLeft, "Align Left", true),
+			run(Command::AlignCenter, "Align Center", true),
+			run(Command::AlignRight, "Align Right", true),
+			run(Command::AlignTop, "Align Top", true).after_separator(),
+			run(Command::AlignMiddle, "Align Middle", true),
+			run(Command::AlignBottom, "Align Bottom", true),
 		]),
 		when(several && facts.many, vec![
-			MenuEntry::run(Command::DistributeH, "Distribute Horizontally", true),
-			MenuEntry::run(Command::DistributeV, "Distribute Vertically", true),
+			run(Command::DistributeH, "Distribute Horizontally", true),
+			run(Command::DistributeV, "Distribute Vertically", true),
 		]),
 		when(several, vec![
-			MenuEntry::run(Command::StretchH, "Stretch Horizontally", true),
-			MenuEntry::run(Command::StretchV, "Stretch Vertically", true),
+			run(Command::StretchH, "Stretch Horizontally", true),
+			run(Command::StretchV, "Stretch Vertically", true),
 		]),
 		when(free, vec![
-			MenuEntry::run(Command::FlipH, "Flip Horizontal", true),
-			MenuEntry::run(Command::FlipV, "Flip Vertical", true),
+			run(Command::FlipH, "Flip Horizontal", true),
+			run(Command::FlipV, "Flip Vertical", true),
 		]),
 		when(several, vec![
-			MenuEntry::run(Command::Pack, "Pack", true),
-			MenuEntry::run(Command::StackH, "Stack Horizontally", true),
-			MenuEntry::run(Command::StackV, "Stack Vertically", true),
+			run(Command::Pack, "Pack", true),
+			run(Command::StackH, "Stack Horizontally", true),
+			run(Command::StackV, "Stack Vertically", true),
 		]),
 	]);
-	let reorder = MenuEntry::submenu("Reorder", vec![when(free, vec![
-		MenuEntry::run(Command::BringToFront, "Bring to Front", true),
-		MenuEntry::run(Command::BringForward, "Bring Forward", true),
-		MenuEntry::run(Command::SendBackward, "Send Backward", true),
-		MenuEntry::run(Command::SendToBack, "Send to Back", true),
+	let reorder = submenu("Reorder", vec![when(free, vec![
+		run(Command::BringToFront, "Bring to Front", true),
+		run(Command::BringForward, "Bring Forward", true),
+		run(Command::SendBackward, "Send Backward", true),
+		run(Command::SendToBack, "Send to Back", true),
 	])]);
-	let mut modify = when(facts.image, vec![MenuEntry::run(Command::Crop, "Crop", true)]);
+	let mut modify = when(facts.image, vec![run(Command::Crop, "Crop", true)]);
 	if facts.cropped {
-		modify.push(MenuEntry::run(Command::ResetCrop, "Reset Crop", true));
+		modify.push(run(Command::ResetCrop, "Reset Crop", true));
 	}
 	modify.extend(arrange.into_iter().chain(reorder));
 	if several {
-		modify.push(MenuEntry::run(Command::Group, "Group", true));
+		modify.push(run(Command::Group, "Group", true));
 	}
 	if free && facts.group {
-		modify.push(MenuEntry::run(Command::Ungroup, "Ungroup", true));
+		modify.push(run(Command::Ungroup, "Ungroup", true));
 	}
-	let mut lock = when(sel, vec![MenuEntry::run(
-		Command::ToggleLock,
-		if facts.locked { "Unlock" } else { "Lock" },
-		true,
-	)]);
+	let mut lock =
+		when(sel, vec![run(Command::ToggleLock, if facts.locked { "Unlock" } else { "Lock" }, true)]);
 	if facts.unlockable {
-		lock.push(MenuEntry::run(Command::UnlockAll, "Unlock All", true));
+		lock.push(run(Command::UnlockAll, "Unlock All", true));
 	}
 	let picture = |command: fn(ImageFormat) -> MenuCommand, svg, png| {
-		vec![
-			MenuEntry::new(command(ImageFormat::Svg), svg, true),
-			MenuEntry::new(command(ImageFormat::Png), png, true),
-		]
+		vec![item(command(ImageFormat::Svg), svg, true), item(command(ImageFormat::Png), png, true)]
 	};
 	let conversions = when(
 		facts.shapes,
-		MenuEntry::submenu("Copy As", vec![picture(MenuCommand::CopyAs, "SVG", "PNG")])
+		submenu("Copy As", vec![picture(MenuCommand::CopyAs, "SVG", "PNG")])
 			.into_iter()
-			.chain(MenuEntry::submenu("Export As", vec![picture(
-				MenuCommand::ExportAs,
-				"SVG…",
-				"PNG…",
-			)]))
+			.chain(submenu("Export As", vec![picture(MenuCommand::ExportAs, "SVG…", "PNG…")]))
 			.collect(),
 	);
 	join(vec![
 		vec![
-			MenuEntry::new(MenuCommand::Cut, "Cut", sel),
-			MenuEntry::new(MenuCommand::Copy, "Copy", sel),
-			MenuEntry::new(MenuCommand::Paste, "Paste", true),
+			item(MenuCommand::Cut, "Cut", sel),
+			item(MenuCommand::Copy, "Copy", sel),
+			item(MenuCommand::Paste, "Paste", true),
 		]
 		.into_iter()
 		.chain(when(sel, vec![
-			MenuEntry::run(Command::Duplicate, "Duplicate", true),
-			MenuEntry::run(Command::Delete, "Delete", true),
+			run(Command::Duplicate, "Duplicate", true),
+			run(Command::Delete, "Delete", true),
 		]))
 		.collect(),
 		when(sel, vec![
-			MenuEntry::run(Command::CopyStyle, "Copy Style", true),
-			MenuEntry::run(Command::PasteStyle, "Paste Style", facts.style),
+			run(Command::CopyStyle, "Copy Style", true),
+			run(Command::PasteStyle, "Paste Style", facts.style),
 		]),
 		modify,
 		lock,
 		conversions,
-		vec![MenuEntry::run(Command::SelectAll, "Select All", true)],
+		vec![run(Command::SelectAll, "Select All", true)],
 	])
 }
 
@@ -265,7 +227,7 @@ pub fn menu_items(facts: &MenuFacts) -> Vec<MenuEntry> {
 mod tests {
 	use super::*;
 
-	fn find<'a>(items: &'a [MenuEntry], label: &str) -> &'a MenuEntry {
+	fn find<'a>(items: &'a [MenuData<MenuCommand>], label: &str) -> &'a MenuData<MenuCommand> {
 		items
 			.iter()
 			.chain(items.iter().flat_map(|e| &e.submenu))
@@ -274,19 +236,19 @@ mod tests {
 	}
 
 	/// The labels shown at the top level, with `|` for each separator.
-	fn rows(items: &[MenuEntry]) -> String {
+	fn rows(items: &[MenuData<MenuCommand>]) -> String {
 		let mut out = String::new();
 		for e in items {
 			if e.separator {
 				out.push_str("| ");
 			}
-			out.push_str(e.label);
+			out.push_str(&e.label);
 			out.push(' ');
 		}
 		out.trim_end().to_owned()
 	}
 
-	fn has(items: &[MenuEntry], label: &str) -> bool {
+	fn has(items: &[MenuData<MenuCommand>], label: &str) -> bool {
 		items
 			.iter()
 			.chain(items.iter().flat_map(|e| &e.submenu))

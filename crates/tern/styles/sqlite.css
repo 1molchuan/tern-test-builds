@@ -99,7 +99,8 @@
 		background: var(--t1);
 	}
 }
-.sq-chip {
+.sq-chip,
+.kit-chip.sq-chip {
 	display: none;
 	flex: none;
 	height: 18px;
@@ -108,7 +109,7 @@
 	font: 500 11px/18px var(--sans);
 	white-space: nowrap;
 	&.on {
-		display: inline-block;
+		display: inline-flex;
 	}
 	&.ro {
 		color: var(--warn);
@@ -542,7 +543,6 @@
 	overflow: auto;
 	padding: 2px 0 12px;
 	outline: none;
-	scrollbar-width: thin;
 	&:focus,
 	&:focus-visible {
 		outline: none;

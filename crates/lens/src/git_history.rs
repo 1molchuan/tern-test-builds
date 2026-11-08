@@ -11,6 +11,7 @@ use std::{
 };
 
 use stencil_term::{Color, Lens, OutputLine};
+use stencil_time::{Format, ago};
 
 use crate::{
 	Builtin, Family,
@@ -1110,7 +1111,7 @@ fn blame(lines: &[String], now: i64) -> Option<Node> {
 				};
 				let commit = vec![span(sha, "mono muted"), span(" ", ""), span(b.author, "")];
 				let age = match epoch(b.date) {
-					Some(t) => span(ago(now - t, true), age_tone(now - t)),
+					Some(t) => span(ago(now, t, Format::COMPACT), age_tone(now - t)),
 					None => span(b.date, "muted"),
 				};
 				(commit, vec![age])
@@ -1224,7 +1225,7 @@ fn author_groups(lines: &[String]) -> Option<Node> {
 /// can't be read.
 fn when(date: &str, now: i64) -> String {
 	match epoch(date) {
-		Some(t) if !date.ends_with(" ago") => ago(now - t, false),
+		Some(t) if !date.ends_with(" ago") => ago(now, t, Format::PROSE),
 		_ => date.to_owned(),
 	}
 }
@@ -1233,31 +1234,6 @@ fn when(date: &str, now: i64) -> String {
 /// from the browser).
 fn now() -> i64 {
 	jiff::Timestamp::now().as_second()
-}
-
-/// A span of `secs` in the largest fitting unit: `3 days ago`, or `3d` when
-/// `short`.
-fn ago(secs: i64, short: bool) -> String {
-	const DAY: i64 = 86_400;
-	const UNITS: [(i64, i64, &str, &str); 6] = [
-		(3_600, 60, "minute", "m"),
-		(DAY, 3_600, "hour", "h"),
-		(14 * DAY, DAY, "day", "d"),
-		(60 * DAY, 7 * DAY, "week", "w"),
-		(365 * DAY, 30 * DAY, "month", "mo"),
-		(i64::MAX, 365 * DAY, "year", "y"),
-	];
-	let secs = secs.max(0);
-	if secs < 60 {
-		return if short { "now" } else { "just now" }.to_owned();
-	}
-	let (_, per, long, abbr) = UNITS.into_iter().find(|u| secs < u.0).unwrap_or(UNITS[5]);
-	let n = secs / per;
-	if short {
-		format!("{n}{abbr}")
-	} else {
-		format!("{n} {long}{} ago", if n == 1 { "" } else { "s" })
-	}
 }
 
 /// Seconds since the Unix epoch of a date as git prints it (default `Wed Sep 30
@@ -1882,12 +1858,7 @@ mod tests {
 	}
 
 	#[test]
-	fn ages_pick_the_largest_unit() {
-		assert_eq!(ago(30, false), "just now");
-		assert_eq!(ago(3_600, false), "1 hour ago");
-		assert_eq!(ago(3 * 86_400, false), "3 days ago");
-		assert_eq!(ago(20 * 86_400, true), "2w");
-		assert_eq!(ago(400 * 86_400, true), "1y");
+	fn age_tones_follow_recency() {
 		assert_eq!(age_tone(86_400), "accent");
 		assert_eq!(age_tone(800 * 86_400), "muted");
 	}

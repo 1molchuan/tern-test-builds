@@ -102,6 +102,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 			</div>
 		</div>
 	);
+	stencil_kit::Toolbar::attach(ui, r.root);
 	let toolbar = Toolbar {
 		back:    r.back,
 		branch:  r.branch,

@@ -160,7 +160,6 @@
 	overflow-x: hidden;
 	position: relative;
 	padding-bottom: 14px;
-	scrollbar-width: thin;
 	scrollbar-color: var(--l3) transparent;
 	&.enter > * {
 		animation: kiIn 0.34s var(--out) both;
@@ -346,7 +345,6 @@
 		border-radius: 8px;
 		background: var(--well);
 		box-shadow: inset 0 0 0 1px var(--well-line);
-		scrollbar-width: thin;
 		user-select: text;
 	}
 	.ki-msg-foot {
@@ -815,6 +813,9 @@
 	background: var(--l1);
 	box-shadow: inset 0 0 0 1px var(--l1);
 	flex: none;
+	.mthumb {
+		display: none;
+	}
 	button {
 		height: 20px;
 		padding: 0 7px;
@@ -1364,7 +1365,16 @@
 		letter-spacing: -0.01em;
 		color: var(--t1);
 	}
-	.ki-desc {
+	.fld.fld-area.ki-desc-frame {
+		padding: 0;
+		gap: 0;
+		background: transparent;
+		box-shadow: none;
+		&:focus-within {
+			box-shadow: none;
+		}
+	}
+	.ki-desc-frame .fld-area-input.ki-desc {
 		width: 100%;
 		height: 52px;
 		padding-bottom: 6px;

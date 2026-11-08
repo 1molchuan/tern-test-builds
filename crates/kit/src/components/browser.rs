@@ -130,6 +130,8 @@ use stencil_ui::{
 };
 use stencil_webview::{WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile};
 
+use super::{IconButton, Listbox, ListboxHandle, ListboxReveal, ListboxRow, TextField};
+
 /// What a blank page is called until it shows one.
 const BLANK: &str = "New page";
 /// How long a thawed view keeps its still under the native view (ms): one
@@ -561,8 +563,6 @@ pub struct BrowserView {
 	typed:     String,
 	/// The predicted searches listed.
 	predicted: Vec<String>,
-	/// The highlighted one, which the field shows.
-	pick:      Option<usize>,
 	/// The view's id with its host.
 	id:        u64,
 	/// Frozen ([`BrowserView::freeze`]).
@@ -622,25 +622,8 @@ impl BrowserView {
 		let r = ui!(ui, parent =>
 			<div class="kit-web">
 				<div ref=bar class="kit-web-bar" role="toolbar" aria-label="Browser">
-					<button ref=back class="icon-btn kit-web-btn" title="Back" aria-label="Back"
-						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:click={move |app: &mut A, _| go(app, id, Some(WebNav::Back))}><i:back/></button>
-					<button ref=forward class="icon-btn kit-web-btn" title="Forward" aria-label="Forward"
-						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:click={move |app: &mut A, _| go(app, id, Some(WebNav::Forward))}><i:chev-r/></button>
-					<button ref=reload class="icon-btn kit-web-btn" title="Reload" aria-label="Reload"
-						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:click={move |app: &mut A, _| go(app, id, None)}><i:redo/></button>
-					<div class="kit-web-addr">
-						<input ref=field class="kit-web-url" autocomplete="off" spellcheck="false"
-							placeholder="Search or enter an address" aria-label="Address"
-							role="combobox" aria-autocomplete="list" aria-expanded="false"
-							on:input={move |app: &mut A, _| typed(app, id)}
-							on:blur={move |app: &mut A, _| unlist(app, id)}
-							on:keydown={move |app: &mut A, ev| field_key(app, id, ev)}/>
-						<div ref=list class="pop kit-web-sugg" role="listbox"
-							aria-label="Predicted searches" hidden/>
-					</div>
+					<div ref=nav class="kit-web-nav"/>
+					<div ref=addr class="kit-web-addr"/>
 					<button ref=chip class="kit-web-chip" aria-haspopup="menu" hidden
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| profile_menu(app, id)}>
@@ -648,10 +631,7 @@ impl BrowserView {
 						<span ref=chip_text class="kit-web-chip-t"/>
 						<span class="kit-web-chip-chev" aria-hidden="true"><i:chev/></span>
 					</button>
-					<button class="icon-btn kit-web-btn" title="Open in the default browser"
-						aria-label="Open in the default browser"
-						on:pointerdown={|_app: &mut A, ev| ev.stop()}
-						on:click={move |app: &mut A, _| open_outside(app, id)}><i:open/></button>
+					<div ref=outside/>
 				</div>
 				<div ref=key class="kit-web-key" role="status" hidden>
 					<span class="kit-web-key-ic" aria-hidden="true"><i:key/></span>
@@ -693,13 +673,70 @@ impl BrowserView {
 				<div ref=loading class="kit-web-prog"/>
 			</div>
 		);
+		let back = IconButton::default()
+			.icon(Icon::Back)
+			.label("Back")
+			.mount(ui, r.nav);
+		let forward = IconButton::default()
+			.icon(Icon::ChevR)
+			.label("Forward")
+			.mount(ui, r.nav);
+		let reload = IconButton::default()
+			.icon(Icon::Redo)
+			.label("Reload")
+			.mount(ui, r.nav);
+		let outside = IconButton::default()
+			.icon(Icon::Open)
+			.label("Open in the default browser")
+			.mount(ui, r.outside);
+		for button in [back, forward, reload, outside] {
+			ui.add_class(button, "kit-web-btn");
+			ui.on(button, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
+		}
+		ui.on(back, EventKind::Click, move |app: &mut A, _| go(app, id, Some(WebNav::Back)));
+		ui.on(forward, EventKind::Click, move |app: &mut A, _| go(app, id, Some(WebNav::Forward)));
+		ui.on(reload, EventKind::Click, move |app: &mut A, _| go(app, id, None));
+		ui.on(outside, EventKind::Click, move |app: &mut A, _| open_outside(app, id));
+		let field = TextField::<A>::default()
+			.label("Address")
+			.placeholder("Search or enter an address")
+			.on_input(move |app, _| typed(app, id))
+			.mount(ui, r.addr);
+		ui.add_class(field.root, "kit-web-field");
+		ui.add_class(field.input, "kit-web-url");
+		ui.set_attr(field.input, "role", "combobox");
+		ui.set_attr(field.input, "aria-autocomplete", "list");
+		ui.on(field.input, EventKind::Blur, move |app: &mut A, _| unlist(app, id));
+		ui.on(field.input, EventKind::KeyDown, move |app: &mut A, ev| field_key(app, id, ev));
+		let list = Listbox::<A>::new(Vec::new())
+			.class("kit-web-sugg")
+			.row_class("mi")
+			.initial_selection(false)
+			.keep_focus(true)
+			.input(field.input)
+			.empty(|_, _| {})
+			.on_select(move |app, row| {
+				if let Some(BrowserMut { ui, view }) = app.browser(id)
+					&& let Some(query) = view.predicted.get(*row)
+				{
+					ui.set_input_value(view.field, query);
+				}
+			})
+			.on_activate(move |app, row, _activation| choose(app, id, *row))
+			.mount(ui, r.addr);
+		ui.add_class(list.root, "pop");
+		ui.on(list.root, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
+		ui.set_attr(list.root, "aria-label", "Predicted searches");
+		ui.set_attr(list.root, "hidden", true);
+		ui.set_attr(field.input, "aria-expanded", "false");
+		ui.set_state(r.root, list);
 		let mut view = Self {
 			root: r.root,
 			bar: r.bar,
-			back: r.back,
-			forward: r.forward,
-			reload: r.reload,
-			field: r.field,
+			back,
+			forward,
+			reload,
+			field: field.input,
 			chip: r.chip,
 			chip_icon: r.chip_icon,
 			chip_text: r.chip_text,
@@ -715,10 +752,9 @@ impl BrowserView {
 			media: r.media,
 			hint: r.hint,
 			hint_shut: false,
-			list: r.list,
+			list: list.root,
 			typed: String::new(),
 			predicted: Vec::new(),
-			pick: None,
 			id,
 			frozen: false,
 			veil: Veil::Off,
@@ -958,7 +994,12 @@ impl BrowserView {
 	/// user is typing `text` there with no prediction highlighted, so late
 	/// answers go. None close the list.
 	pub fn predicted<A: BrowserHost>(&mut self, ui: &mut Ui<A>, text: &str, queries: Vec<String>) {
-		if self.pick.is_none() && self.typed == text && ui.focused() == Some(self.field) {
+		if ui
+			.state::<ListboxHandle<A>>(self.root)
+			.is_none_or(|handle| handle.selected(ui).is_none())
+			&& self.typed == text
+			&& ui.focused() == Some(self.field)
+		{
 			self.list(ui, queries);
 		}
 	}
@@ -966,21 +1007,24 @@ impl BrowserView {
 	/// Lists `queries` under the address field, none highlighted; none hide
 	/// the list.
 	fn list<A: BrowserHost>(&mut self, ui: &mut Ui<A>, queries: Vec<String>) {
-		self.highlight(ui, None);
+		if let Some(handle) = ui.state::<ListboxHandle<A>>(self.root).copied() {
+			handle.clear_selection(ui);
+		}
 		if queries == self.predicted {
 			return;
 		}
 		let (list, id) = (self.list, self.id);
-		ui.clear_children(list);
-		for (row, query) in queries.iter().enumerate() {
-			ui!(ui, list =>
-				<div class="mi" role="option" aria-selected="false"
-					on:pointerdown={|_app: &mut A, ev| { ev.prevent(); ev.stop(); }}
-					on:click={move |app: &mut A, _| choose(app, id, row)}>
-					<i:search/>
-					<span class="kit-web-q">{query.clone()}</span>
-				</div>
-			);
+		let rows = queries
+			.iter()
+			.map(|query| ListboxRow {
+				label: query.clone(),
+				icon: Some(Icon::Search.to_any()),
+				..ListboxRow::default()
+			})
+			.collect();
+		if let Some(handle) = ui.state::<ListboxHandle<A>>(self.root).copied() {
+			handle.clear_selection(ui);
+			handle.set_rows(ui, rows, "");
 		}
 		let open = !queries.is_empty();
 		if open && self.predicted.is_empty() {
@@ -989,32 +1033,6 @@ impl BrowserView {
 		ui.set_attr(list, "hidden", !open);
 		ui.set_attr(self.field, "aria-expanded", if open { "true" } else { "false" });
 		self.predicted = queries;
-	}
-
-	/// Highlights listed prediction `pick` (`None`: none).
-	fn highlight<A: 'static>(&mut self, ui: &mut Ui<A>, pick: Option<usize>) {
-		for (i, row) in ui.children(self.list).to_vec().into_iter().enumerate() {
-			let on = pick == Some(i);
-			ui.toggle_class(row, "sel", on);
-			ui.set_attr(row, "aria-selected", if on { "true" } else { "false" });
-		}
-		self.pick = pick;
-	}
-
-	/// Moves the highlight one listed prediction down or up, the field
-	/// showing it; past either end, none is highlighted and the field shows
-	/// what was typed.
-	fn step<A: 'static>(&mut self, ui: &mut Ui<A>, down: bool) {
-		let count = self.predicted.len();
-		let pick = match (self.pick, down) {
-			(None, true) => (count > 0).then_some(0),
-			(None, false) => count.checked_sub(1),
-			(Some(i), true) => Some(i + 1).filter(|&next| next < count),
-			(Some(i), false) => i.checked_sub(1),
-		};
-		self.highlight(ui, pick);
-		let text = pick.map_or(self.typed.as_str(), |i| self.predicted[i].as_str());
-		ui.set_input_value(self.field, text);
 	}
 
 	/// Syncs the toolbar, the card, the loading bar and the web view with
@@ -1238,10 +1256,27 @@ fn field_key<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let listed = !view.predicted.is_empty();
 	let plain = !(ev.mods.primary || ev.mods.secondary || ev.mods.alt);
 	match ev.key {
-		Some(Key::Down) if listed && plain => view.step(ui, true),
-		Some(Key::Up) if listed && plain => view.step(ui, false),
+		Some(Key::Down | Key::Up) if listed && plain => {
+			let handle = ui.state::<ListboxHandle<A>>(view.root).copied();
+			if let Some(handle) = handle {
+				let down = ev.key == Some(Key::Down);
+				let pick = match (handle.selected(ui), down) {
+					(None, true) => Some(0),
+					(None, false) => view.predicted.len().checked_sub(1),
+					(Some(i), true) => Some(i + 1).filter(|&next| next < view.predicted.len()),
+					(Some(i), false) => i.checked_sub(1),
+				};
+				if pick.is_none() {
+					ui.set_input_value(view.field, &view.typed);
+				}
+				handle.select(app, pick, ListboxReveal::Nearest);
+			}
+		},
 		Some(Key::Escape) if listed => {
-			if view.pick.is_some() {
+			if ui
+				.state::<ListboxHandle<A>>(view.root)
+				.is_some_and(|handle| handle.selected(ui).is_some())
+			{
 				ui.set_input_value(view.field, &view.typed);
 			}
 			unlist(app, id);
@@ -1595,6 +1630,24 @@ mod tests {
 		assert!(listed(&app).is_empty());
 		answer(&mut app, "rust bor", &["rust borrow checker"]);
 		assert!(listed(&app).is_empty(), "a late answer after leaving lists nothing");
+	}
+
+	#[test]
+	fn pointer_and_arrow_selection_share_the_same_highlight() {
+		let mut app = app("https://a.dev");
+		let field = field(&app);
+		app.ui.focus(field);
+		app.ui.set_input_value(field, "");
+		input(&mut app, stencil_ui::InputEvent::Text(String::from("rust")));
+		answer(&mut app, "rust", &["rust one", "rust two", "rust three"]);
+		let root = app.view.as_ref().unwrap().root;
+		let list = *app.ui.state::<ListboxHandle<App>>(root).unwrap();
+		list.select(&mut app, Some(0), ListboxReveal::None);
+		key(&mut app, Key::Down);
+		assert_eq!(app.ui.input_value(field), "rust two");
+		list.select(&mut app, Some(0), ListboxReveal::None);
+		assert_eq!(app.ui.input_value(field), "rust one");
+		assert_eq!(list.selected(&app.ui), Some(0));
 	}
 
 	#[test]

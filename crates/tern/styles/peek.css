@@ -71,7 +71,6 @@
 	position: absolute;
 	inset: 0;
 	overflow-y: auto;
-	scrollbar-width: thin;
 	padding: 22px 16px 28px;
 	opacity: 0;
 	transform-origin: 50% 0;

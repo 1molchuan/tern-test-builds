@@ -147,7 +147,7 @@ fn a_click_while_picking_selects_the_element_instead_of_reaching_the_app() {
 	// The Elements panel shows the picked element as the selected row.
 	run(&mut session, "wait 50");
 	run(&mut session, "target devtools");
-	let row = run(&mut session, "tree #dt-el-cur").expect("tree json");
+	let row = run(&mut session, "tree .dt-el-tree [aria-selected=true]").expect("tree json");
 	assert_eq!(row["count"], 1, "one selected row: {row}");
 	let text = row["nodes"][0]["text"].as_str().unwrap_or_default();
 	assert!(text.contains("class=\"go\""), "the picked element is selected: {text}");

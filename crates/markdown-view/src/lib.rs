@@ -410,6 +410,46 @@ pub struct Built {
 	pub fences:      Vec<Fence>,
 }
 
+#[derive(Clone, Copy, Default)]
+struct RenderState {
+	headings: usize,
+	figures:  usize,
+	rows:     usize,
+	code:     usize,
+	task:     u32,
+	fence:    u32,
+	mermaid:  usize,
+	scan:     usize,
+	held:     bool,
+}
+
+/// Adds the earlier document's mermaid count to chunk-local indices.
+fn offset_mermaids(blocks: &mut [Block<'_>], offset: usize) {
+	for block in blocks {
+		match block {
+			Block::Mermaid { index, .. } => *index += offset,
+			Block::List { items, .. } => {
+				for item in items {
+					offset_mermaids(&mut item.blocks, offset);
+				}
+			},
+			// Quotes and callouts number their own mermaids independently.
+			_ => {},
+		}
+	}
+}
+
+fn count_mermaids(blocks: &[Block<'_>]) -> usize {
+	blocks
+		.iter()
+		.map(|block| match block {
+			Block::Mermaid { .. } => 1,
+			Block::List { items, .. } => items.iter().map(|item| count_mermaids(&item.blocks)).sum(),
+			_ => 0,
+		})
+		.sum()
+}
+
 /// A drawn mermaid figure.
 #[derive(Clone, Debug)]
 pub struct Figure {
@@ -711,7 +751,15 @@ pub struct MarkdownHandle<A: 'static> {
 	/// The whole document's definitions.
 	defs:         Rc<Definitions>,
 	/// The source drawn.
-	source:       Arc<str>,
+	source:       String,
+	/// Start of the last streaming-stable chunk.
+	open_start:   usize,
+	/// Definitions in the whole rendered source.
+	source_defs:  Definitions,
+	/// Configuration changed since the last render.
+	dirty:        bool,
+	/// Renderer state before each top-level block.
+	states:       Vec<RenderState>,
 	/// Source rows by their bytes ([`Built::source_rows`]).
 	source_rows:  Vec<(Range<usize>, NodeId)>,
 	/// Top-level blocks by their source bytes ([`Built::sections`]).
@@ -730,24 +778,27 @@ impl<A: HasUi> MarkdownHandle<A> {
 	/// Sets whether the source is still arriving (see
 	/// [`MarkdownView::streaming`]) for the next [`Self::set_source`].
 	pub const fn set_streaming(&mut self, streaming: bool) {
+		self.dirty |= self.streaming != streaming;
 		self.streaming = streaming;
 	}
 
 	/// Sets the whole document's definitions (see
 	/// [`MarkdownView::definitions`]) for the next [`Self::set_source`].
 	pub fn set_definitions(&mut self, defs: Rc<Definitions>) {
+		self.dirty |= self.defs != defs;
 		self.defs = defs;
 	}
 
 	/// Sets whether math typesets (see [`MarkdownView::math`]) for the
 	/// next [`Self::set_source`].
 	pub const fn set_math(&mut self, math: bool) {
+		self.dirty |= self.opts.math != math;
 		self.opts.math = math;
 	}
 
 	/// The code blocks drawn since the last call, with
-	/// [`MarkdownView::fences`]: every render (a source change) draws them
-	/// anew, and the elements of those before it are gone.
+	/// [`MarkdownView::fences`]. Incremental appends retain closed blocks,
+	/// so only newly drawn fences are returned after an append.
 	pub fn take_fences(&mut self) -> Vec<Fence> {
 		std::mem::take(&mut self.fences)
 	}
@@ -838,20 +889,138 @@ impl<A: HasUi> MarkdownHandle<A> {
 	/// Re-renders the document from `source`.
 	pub fn set_source(&mut self, ui: &mut Ui<A>, source: &str) {
 		let _span = tracing::trace_span!("markdown_set_source", bytes = source.len()).entered();
-		if self.source.as_ref() != source {
-			self.source = Arc::from(source);
+		if self.source != source {
+			self.source.clear();
+			self.source.push_str(source);
 		}
 		self.render(ui);
 	}
 
-	/// Builds the document's DOM anew.
-	fn render(&mut self, ui: &mut Ui<A>) {
-		ui.clear_children(self.root);
-		let doc = stencil_markdown::parse_with(&self.source, &self.opts, &self.defs);
+	/// Appends streamed markdown and updates the view.
+	///
+	/// Closed chunks retain their DOM and metadata; only the last open chunk
+	/// is reparsed. If reference definitions change, the whole document is
+	/// rebuilt because links in earlier chunks can change. After changing
+	/// options or finishing a stream, call this with an empty delta (or
+	/// [`Self::set_source`]) to apply the new configuration.
+	pub fn append(&mut self, ui: &mut Ui<A>, delta: &str) {
+		if delta.is_empty() && !self.dirty {
+			return;
+		}
+		if self.dirty {
+			self.source.push_str(delta);
+			self.render(ui);
+			return;
+		}
+
+		let start = self.open_start;
+		let old_tail_defs = stencil_markdown::definitions(&self.source[start..]);
+		// A skipped title can occur after a definitions-only chunk; the
+		// chunk parser cannot determine whether it was the first block.
+		if start > 0 && self.opts.skip_title {
+			self.source.push_str(delta);
+			self.render(ui);
+			return;
+		}
+		let mut defs = (*self.defs).clone();
+		defs.append(self.source_defs.clone());
+		let mut opts = self.opts;
+		if start > 0 {
+			opts.skip_title = false;
+		}
+		let old_tail = stencil_markdown::parse_with(&self.source[start..], &opts, &defs);
+		let Some(keep) = self.sections.len().checked_sub(old_tail.blocks.len()) else {
+			self.source.push_str(delta);
+			self.render(ui);
+			return;
+		};
+		// A definitions-only tail has no block at which to snapshot the
+		// renderer's counters.
+		let state = if keep == 0 {
+			RenderState::default()
+		} else if let Some(state) = self.states.get(keep).copied() {
+			state
+		} else {
+			self.source.push_str(delta);
+			self.render(ui);
+			return;
+		};
+		self.source.push_str(delta);
+		if old_tail_defs != stencil_markdown::definitions(&self.source[start..]) {
+			self.render(ui);
+			return;
+		}
+		self.open_start = start
+			+ stencil_markdown::chunk_iter(&self.source[start..])
+				.last()
+				.map_or(0, |range| range.start);
+
+		let removed: Vec<_> = self.sections[keep..]
+			.iter()
+			.map(|(_, node)| *node)
+			.collect();
+		self.images.0.retain(|slot| {
+			!ui.inclusive_ancestors(slot.el)
+				.any(|node| removed.contains(&node))
+		});
+		self.fences.retain(|fence| {
+			!ui.inclusive_ancestors(fence.card)
+				.any(|node| removed.contains(&node))
+		});
+		for node in removed {
+			ui.remove(node);
+		}
+		self.sections.truncate(keep);
+		self.states.truncate(keep);
+		self.headings.truncate(state.headings);
+		self.figures.truncate(state.figures);
+		self.source_rows.truncate(state.rows);
+
+		let mut doc = stencil_markdown::parse_with(&self.source[start..], &opts, &defs);
+		offset_mermaids(&mut doc.blocks, state.mermaid);
+		let mut states = Vec::new();
 		let mut builder = Builder::new(ui, &self.hooks, &mut self.highlights)
 			.streaming(self.streaming)
 			.lazy(true);
-		builder.backing = Some(Arc::clone(&self.source));
+		builder.states = Some(&mut states);
+		builder.backing = Some(&self.source);
+		builder.scan = state.scan;
+		builder.code_index = state.code;
+		builder.task = state.task;
+		builder.fence = state.fence;
+		builder.mermaid = state.mermaid;
+		let built = builder.build(self.root, &doc);
+		for next in &mut states {
+			next.headings += state.headings;
+			next.figures += state.figures;
+			next.rows += state.rows;
+			next.held |= state.held;
+		}
+		self.headings.extend(built.headings);
+		self.figures.extend(built.figures);
+		self.images.0.extend(built.images.0);
+		self.held = state.held || built.held;
+		self.source_rows.extend(built.source_rows);
+		self.sections.extend(built.sections);
+		self.fences.extend(built.fences);
+		self.states.extend(states);
+	}
+
+	/// Builds the document's DOM anew.
+	fn render(&mut self, ui: &mut Ui<A>) {
+		self.dirty = false;
+		self.open_start = stencil_markdown::chunk_iter(&self.source)
+			.last()
+			.map_or(0, |range| range.start);
+		self.source_defs = stencil_markdown::definitions(&self.source);
+		ui.clear_children(self.root);
+		let doc = stencil_markdown::parse_with(&self.source, &self.opts, &self.defs);
+		let mut states = Vec::new();
+		let mut builder = Builder::new(ui, &self.hooks, &mut self.highlights)
+			.streaming(self.streaming)
+			.lazy(true);
+		builder.states = Some(&mut states);
+		builder.backing = Some(&self.source);
 		let built = builder.build(self.root, &doc);
 		self.headings = built.headings;
 		self.figures = built.figures;
@@ -860,6 +1029,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 		self.source_rows = built.source_rows;
 		self.sections = built.sections;
 		self.fences = built.fences;
+		self.states = states;
 	}
 }
 
@@ -870,7 +1040,7 @@ impl<A: HasUi> Component<A> for MarkdownView<A> {
 		let root = ui.create(Tag::Div);
 		ui.add_class(root, "md");
 		ui.append(parent, root);
-		let source: Arc<str> = Arc::from(self.source);
+		let source = self.source;
 		let mut handle = MarkdownHandle {
 			root,
 			headings: Vec::new(),
@@ -883,6 +1053,10 @@ impl<A: HasUi> Component<A> for MarkdownView<A> {
 			held: false,
 			defs: self.defs,
 			source,
+			open_start: 0,
+			source_defs: Definitions::default(),
+			dirty: false,
+			states: Vec::new(),
 			source_rows: Vec::new(),
 			sections: Vec::new(),
 			fences: Vec::new(),
@@ -916,14 +1090,18 @@ pub struct Builder<'b, A: 'static> {
 	task:       u32,
 	/// The next source code block ([`Fence::index`]).
 	fence:      u32,
+	/// The next mermaid index.
+	mermaid:    usize,
+	/// Renderer state before each top-level block, when requested.
+	states:     Option<&'b mut Vec<RenderState>>,
 	/// Top-level blocks are lazy boxes ([`Self::lazy`]).
 	lazy:       bool,
 	/// The source bytes the current top-level block draws so far.
 	drawn:      Option<Range<usize>>,
 	/// The end of the source bytes drawn so far.
 	scan:       usize,
-	/// Owned source backing borrowed fence text and Copy callbacks.
-	backing:    Option<Arc<str>>,
+	/// Source used to locate rendered bytes.
+	backing:    Option<&'b str>,
 }
 
 impl<'b, A: HasUi> Builder<'b, A> {
@@ -946,6 +1124,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			run: 0,
 			task: 0,
 			fence: 0,
+			mermaid: 0,
+			states: None,
 			lazy: false,
 			drawn: None,
 			scan: 0,
@@ -981,6 +1161,21 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	pub fn build(mut self, parent: NodeId, doc: &Document<'_>) -> Built {
 		let _span = tracing::trace_span!("markdown_build", blocks = doc.blocks.len()).entered();
 		for block in &doc.blocks {
+			let state = RenderState {
+				headings: self.out.headings.len(),
+				figures:  self.out.figures.len(),
+				rows:     self.out.source_rows.len(),
+				code:     self.code_index,
+				task:     self.task,
+				fence:    self.fence,
+				mermaid:  self.mermaid,
+				scan:     self.scan,
+				held:     self.out.held,
+			};
+			if let Some(states) = &mut self.states {
+				states.push(state);
+			}
+			self.mermaid += count_mermaids(std::slice::from_ref(block));
 			self.drawn = None;
 			let el = self.block(parent, block);
 			if let Block::Heading { id, .. } = block {
@@ -991,7 +1186,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					.out
 					.sections
 					.last()
-					.map_or_default(|(range, _)| range.end);
+					.map_or(state.scan, |(range, _)| range.end);
 				let range = self.drawn.take().unwrap_or(at..at);
 				self.out.sections.push((range, el));
 			}
@@ -1469,15 +1664,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let label = self.el(head, Tag::Span, &[]);
 		let lang = lang.to_ascii_lowercase();
 		self.text(label, if lang.is_empty() { "text" } else { &lang });
-		let (full, copied) = if let Some(source) = &self.backing {
-			if let Some(range) = source.substr_range(text) {
-				(Arc::clone(source), range.start..range.end)
-			} else {
-				(Arc::from(text), 0..text.len())
-			}
-		} else {
-			(Arc::from(text), 0..text.len())
-		};
+		let source_range = self.backing.and_then(|source| source.substr_range(text));
+		let full: Arc<str> = Arc::from(text);
+		let copied = 0..text.len();
 		let copy = self.copy_button(head, None, Arc::clone(&full), copied.clone());
 		self.ui.add_class(copy.root, "code-copy");
 		let pre = self.el(wrap, Tag::Pre, &[]);
@@ -1488,12 +1677,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			// The line groups are blocks, stacked in a block `code`.
 			self.ui.set_style(code, "display:block");
 		}
-		let backed = self
-			.backing
-			.as_ref()
-			.is_some_and(|source| Arc::ptr_eq(source, &full));
+		let backed = source_range.is_some();
 		let mut lines = Vec::new();
-		let mut byte = copied.start;
+		let mut byte = source_range.map_or(0, |range| range.start);
 		let mut parent = code;
 		for (row, line) in text.split('\n').enumerate() {
 			let source_line = byte..byte + line.len();
@@ -1984,9 +2170,79 @@ mod tests {
 	use std::borrow::Cow;
 
 	use stencil_markdown::Inline;
-	use stencil_ui::css::parse_stylesheet;
+	use stencil_ui::{Component, HasUi, NodeId, NodeKind, Plugin, Ui, css::parse_stylesheet};
 
-	use super::{SHEETS, hoist_breaks};
+	use super::{Markdown, MarkdownHandle, MarkdownView, SHEETS, hoist_breaks};
+
+	struct App {
+		ui: Ui<Self>,
+	}
+
+	impl HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	fn streaming(source: &str) -> (App, MarkdownHandle<App>) {
+		let mut app = App { ui: Ui::new() };
+		Markdown::register();
+		let body = app.ui.body();
+		let handle = MarkdownView::default()
+			.source(source)
+			.streaming(true)
+			.mount(&mut app.ui, body);
+		(app, handle)
+	}
+
+	fn has_tag(ui: &Ui<App>, node: NodeId, name: &str) -> bool {
+		matches!(ui.node(node).kind, NodeKind::Element(tag) if tag.name() == name)
+			|| ui
+				.children(node)
+				.iter()
+				.any(|&child| has_tag(ui, child, name))
+	}
+
+	#[test]
+	fn append_preserves_unchanged_paragraph_and_reparses_split_syntax() {
+		let (mut app, mut handle) = streaming("First paragraph.\n\nSecond line\n");
+		let first = app.ui.children(handle.root)[0];
+		handle.append(&mut app.ui, "**bold");
+		handle.append(&mut app.ui, "**");
+		assert_eq!(app.ui.children(handle.root)[0], first);
+		assert!(has_tag(&app.ui, handle.root, "strong"));
+		assert_eq!(handle.source(), "First paragraph.\n\nSecond line\n**bold**");
+	}
+
+	#[test]
+	fn append_retains_a_chunk_that_closed_in_the_previous_delta() {
+		let (mut app, mut handle) = streaming("# Heading\n\nOpen");
+		handle.append(&mut app.ui, " text\n\nNext line\n");
+		let heading = app.ui.children(handle.root)[0];
+		let closed = app.ui.children(handle.root)[1];
+		handle.append(&mut app.ui, "continued");
+		assert_eq!(app.ui.children(handle.root)[0], heading);
+		assert_eq!(app.ui.children(handle.root)[1], closed);
+		assert_eq!(app.ui.text_content(handle.root), "HeadingOpen textNext line continued");
+	}
+
+	#[test]
+	fn append_reference_definition_revisits_earlier_paragraph() {
+		let (mut app, mut handle) = streaming("[reference][id]\n\nOther text");
+		assert!(!has_tag(&app.ui, handle.root, "a"));
+		handle.append(&mut app.ui, "\n\n[id]: https://example.com\n");
+		assert!(has_tag(&app.ui, handle.root, "a"));
+	}
+
+	#[test]
+	fn empty_append_applies_stream_finalization() {
+		let (mut app, mut handle) = streaming("```mermaid\ngraph TD\nA-->B");
+		assert!(handle.holds_diagram());
+		handle.set_streaming(false);
+		handle.append(&mut app.ui, "");
+		assert!(!handle.holds_diagram());
+		assert!(!handle.figures.is_empty());
+	}
 
 	#[test]
 	fn every_sheet_parses() {

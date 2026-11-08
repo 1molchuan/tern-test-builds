@@ -305,7 +305,7 @@ fn place(ui: &mut Ui<Pet>, el: NodeId, x: f64, y: f64) {
 
 /// A `project>file +a -r` pill.
 fn mount_pop(ui: &mut Ui<Pet>, parent: NodeId, pop: &EditPop) -> NodeId {
-	let el = div(ui, parent, "pill stowed");
+	let el = div(ui, parent, "kit-chip pill stowed");
 	let label = ui.create(Tag::Span);
 	ui.append(el, label);
 	ui.set_text(label, &pop.label);

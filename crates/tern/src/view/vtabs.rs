@@ -53,8 +53,7 @@
 use std::collections::HashMap;
 
 use stencil_kit::{
-	NavGroup, NavRow,
-	fuzzy::fuzzy,
+	FieldHandle, ListboxRow, NavGroup, SearchField, Selection, mark_hits,
 	motion::{FlipMotion, FlipSpace, Frame, OUT, flip, flip_keyed, frames, timing},
 };
 use stencil_tern_icons::Icon;
@@ -69,7 +68,6 @@ use stencil_ui::{
 use super::{
 	Tern,
 	deck::{self, Deck},
-	palette::mark_hits,
 	panedrag,
 	tabbar::{self, hint, meta, number, tab_press, tooltip},
 	tabdrag::{self, List},
@@ -187,21 +185,25 @@ impl Shown {
 #[derive(Default)]
 pub struct Vtabs {
 	/// `.tn-vt`, the list host.
-	list:   NodeId,
+	list:      NodeId,
 	/// `.tn-vt-find`, the filter row.
-	find:   NodeId,
+	find:      NodeId,
 	/// The filter field.
-	input:  NodeId,
+	input:     NodeId,
+	/// The field wrapper and clear button.
+	field:     Option<FieldHandle>,
 	/// Row roots by tab id, for FLIP.
-	rows:   Vec<(u64, NodeId)>,
+	rows:      Vec<(u64, NodeId)>,
 	/// Group heads by space id, for FLIP.
-	heads:  Vec<(u64, NodeId)>,
+	heads:     Vec<(u64, NodeId)>,
 	/// Group roots by space id, in list order, for dragging a session.
-	groups: Vec<(u64, NodeId)>,
+	groups:    Vec<(u64, NodeId)>,
 	/// `.tn-vt-ghosts`, where rows that go fade out.
-	ghosts: NodeId,
+	ghosts:    NodeId,
+	/// Keyboard cursor for the currently mounted list items.
+	selection: Selection<NodeId>,
 	/// What was last shown.
-	shown:  Option<Shown>,
+	shown:     Option<Shown>,
 }
 
 /// Mounts the list host into the sidebar.
@@ -223,16 +225,19 @@ pub fn mount_filter(app: &mut Tern, side: NodeId) {
 		<div class="tn-vt-find">
 			<button class="icon-btn tn-vt-gear" title={super::commands::Command::Preferences.title()} aria-label="Preferences"
 				on:click={|app: &mut Tern, _| super::prefs::open(app, None)}><i:gear/></button>
-			<span class="tn-vt-q">
-				<i:search/>
-				<input ref=input type="search" placeholder="Filter tabs" aria-label="Filter tabs" spellcheck="false" autocomplete="off"
-					on:input={|app: &mut Tern, _| sync(app)}
-					on:keydown={filter_key}/>
-			</span>
+			<span ref=field class="tn-vt-q"/>
 		</div>
 	);
+	let field = SearchField::<Tern>::default()
+		.placeholder("Filter tabs")
+		.label("Filter tabs")
+		.on_input(|app, _| sync(app))
+		.host_escape()
+		.mount(ui, r.field);
+	ui.on(field.input, EventKind::KeyDown, filter_key);
 	app.vtabs.find = r.root;
-	app.vtabs.input = r.input;
+	app.vtabs.input = field.input;
+	app.vtabs.field = Some(field);
 }
 
 /// `.tn-vt`, the list host.
@@ -322,11 +327,12 @@ fn groups(s: &Session, query: &str, picked: &[u64]) -> Vec<Group> {
 					} else {
 						s.tab_title(tab)
 					});
-					let hits = fuzzy(query, &title)?.hits;
+					let option = ListboxRow { label: title, ..ListboxRow::default() };
+					let hits = option.matches(query)?.hits;
 					Some(Row {
 						index: i,
 						tab: tab.id,
-						title,
+						title: option.label,
 						color: tab.color,
 						limits: tab.limits,
 						hits,
@@ -552,7 +558,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			headed = Some(host);
 		}
 		let space = group.space;
-		let handle = NavGroup::<Tern>::default()
+		let group_view = NavGroup::<Tern>::default()
 			.key(if group.current { "sp-cur" } else { "sp" })
 			.label(&group.name)
 			.action((Icon::Plus, "New tab", "New tab in this session"))
@@ -567,8 +573,12 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 				if let Some(shown) = &mut app.vtabs.shown {
 					shown.collapsed = self::folded(&app.session);
 				}
-			})
-			.mount(ui, list);
+			});
+		let super::tabrow::Group::Vertical(handle) =
+			super::tabrow::group(ui, list, super::tabrow::GroupLayout::Vertical(group_view))
+		else {
+			unreachable!()
+		};
 		panedrag::attach_space(ui, handle.head, Some(space));
 		// Dragging the head moves the whole session among its host's.
 		ui.on(handle.head, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
@@ -582,7 +592,11 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			ui!(ui, handle.items => <div class="tn-vt-none">"No tabs"</div>);
 		}
 		for row in &group.rows {
-			let r = NavRow::<Tern>::default().label("").mount(ui, handle.items);
+			let super::tabrow::Row::Vertical(r) =
+				super::tabrow::mount(ui, handle.items, super::tabrow::Layout::Vertical)
+			else {
+				unreachable!()
+			};
 			r.set_on(ui, row.on);
 			ui.toggle_class(r.root, "picked", row.picked);
 			ui.toggle_class(r.root, "working", row.deck.working());
@@ -660,15 +674,19 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 				.unwrap_or(false)
 		})
 		.or_else(|| items.first().copied());
+	let to = held_tab.and_then(|t| row(app, t)).or(active);
+	app.vtabs.selection.clear();
+	if let Some(cursor) = to {
+		app.vtabs.selection.set_cursor(cursor);
+	}
 	for &n in &items {
 		app.ui
-			.set_attr(n, "tabindex", if Some(n) == active { "0" } else { "-1" });
+			.set_attr(n, "tabindex", if Some(n) == to { "0" } else { "-1" });
 	}
-	if held.is_some() {
-		let to = held_tab.and_then(|t| row(app, t)).or(active);
-		if let Some(to) = to {
-			stencil_kit::focus::focus(&mut app.ui, to);
-		}
+	if held.is_some()
+		&& let Some(to) = to
+	{
+		stencil_kit::focus::focus(&mut app.ui, to);
 	}
 }
 
@@ -738,26 +756,35 @@ fn list_key(app: &mut Tern, ev: &mut Event) {
 		return;
 	}
 	let items = list_items(&app.ui, list);
+	let Some(focused) = app.ui.focused().filter(|f| items.contains(f)) else {
+		return;
+	};
+	app.vtabs.selection.set_cursor(focused);
 	let Some(at) = app
-		.ui
-		.focused()
-		.and_then(|f| items.iter().position(|&n| n == f))
+		.vtabs
+		.selection
+		.cursor()
+		.and_then(|cursor| items.iter().position(|n| n == cursor))
 	else {
 		return;
 	};
-	let n = items.len();
-	let next = match ev.key {
-		Some(Key::Up) => (at + n - 1) % n,
-		Some(Key::Down) => (at + 1) % n,
-		Some(Key::Home) => 0,
-		Some(Key::End) => n - 1,
-		_ => return,
+	let Some(next) = stencil_kit::list_jump(ev, at, items.len(), stencil_kit::ListboxQuery::Empty)
+	else {
+		return;
 	};
 	ev.prevent();
 	ev.stop();
+	app.vtabs.selection.set_cursor(items[next]);
 	for &i in &items {
-		app.ui
-			.set_attr(i, "tabindex", if i == items[next] { "0" } else { "-1" });
+		app.ui.set_attr(
+			i,
+			"tabindex",
+			if app.vtabs.selection.cursor() == Some(&i) {
+				"0"
+			} else {
+				"-1"
+			},
+		);
 	}
 	stencil_kit::focus::focus(&mut app.ui, items[next]);
 }
@@ -869,7 +896,9 @@ fn filter_key(app: &mut Tern, ev: &mut Event) {
 				app.ui.blur();
 				super::stage::focus_grid(app);
 			} else {
-				app.ui.set_input_value(input, "");
+				if let Some(field) = app.vtabs.field {
+					field.set_value(&mut app.ui, "");
+				}
 				sync(app);
 			}
 		},
@@ -881,8 +910,9 @@ fn filter_key(app: &mut Tern, ev: &mut Event) {
 
 /// Types `query` into the filter (automation).
 pub fn set_filter(app: &mut Tern, query: &str) {
-	let input = app.vtabs.input;
-	app.ui.set_input_value(input, query);
+	if let Some(field) = app.vtabs.field {
+		field.set_value(&mut app.ui, query);
+	}
 	sync(app);
 }
 

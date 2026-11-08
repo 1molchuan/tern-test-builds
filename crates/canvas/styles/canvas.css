@@ -320,6 +320,10 @@
 		}
 	}
 
+	.cv-seg .mthumb {
+		display: none;
+	}
+
 	.cv-seg {
 		display: flex;
 		padding: 2px;
@@ -658,9 +662,9 @@
 			letter-spacing: -0.003em;
 			color: var(--t1);
 		}
-		/* Hue left to right, lightness .92 to .08 top to bottom (the
-		   `LIGHT` ramp in `palette.rs`): sRGB mixes of the pure hue with
-		   white or black, exactly HSL at full saturation. */
+		/* Hue left to right, lightness .92 to .08 top to bottom: sRGB
+		   mixes of the pure hue with white or black, exactly HSL at full
+		   saturation. */
 		.cv-pal-field {
 			position: relative;
 			height: 112px;

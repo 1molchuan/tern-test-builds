@@ -34,16 +34,20 @@
 //! the head's end) and the `foot` child (drawn in the footer bar under the
 //! body).
 //!
-//! omp's read-only panels ([`LIGHT_DISMISS`]: `/context`, usage, session
-//! info, jobs, shortcuts, Spotlight) close on a press outside the card as
-//! Tern's popovers do: a primary press on their backdrop (`.sf-ov-dim.dismiss`)
-//! presses Escape for the program ([`Output::Escape`]), which closes them.
+//! Modal panels with `lightDismiss`, including omp's read-only panels
+//! ([`LIGHT_DISMISS`]), use the shared light-dismiss stack. Outside input
+//! requests Escape from the program ([`Output::Escape`]).
+
+use std::rc::Rc;
 
 use serde_json::Value;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, css::Property as P, gfx,
+	HasUi, InlineStyle, NodeId, Tag,
+	css::Property as P,
+	gfx,
+	placement::{Side, place},
 };
 
 use crate::{
@@ -51,7 +55,7 @@ use crate::{
 	kinds::chips,
 	props::Props,
 	text::{self, Span},
-	view::{Cx, FitWhen, Mounted, Output, Pass, State},
+	view::{Cx, FitWhen, Mounted, Output, Pass},
 };
 
 /// Roles of omp's read-only panel sheets, which a press outside their card
@@ -69,9 +73,9 @@ const LIGHT_DISMISS: [&str; 8] = [
 ];
 
 /// Gap between an anchored card and its anchor, in px.
-const GAP: f32 = 4.0;
+pub(crate) const GAP: f32 = 4.0;
 /// Closest an anchored card comes to the layer's edges, in px.
-const MARGIN: f32 = 8.0;
+pub(crate) const MARGIN: f32 = 8.0;
 /// How far a caret-anchored card sits left of the caret, so its rows'
 /// text lines up with the typed text (the card's inner padding), in px.
 const CARET_INSET: f32 = 10.0;
@@ -174,55 +178,6 @@ impl Anchor {
 	}
 }
 
-/// Where [`place`] put a card, relative to the layer.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Placed {
-	/// Left edge.
-	pub x:     f32,
-	/// Top edge.
-	pub y:     f32,
-	/// Tallest the card may be on its side.
-	pub max_h: f32,
-	/// The side of the anchor it sits on.
-	pub side:  Side,
-}
-
-/// A side of an overlay's anchor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Side {
-	/// Over the anchor.
-	Above,
-	/// Under the anchor.
-	Below,
-}
-
-/// Places a `size` card beside `anchor` inside a `layer`-sized area.
-///
-/// It goes on the preferred side when the card fits there or that side has
-/// at least as much room, else on the other; left-aligned with the anchor;
-/// clamped [`MARGIN`] inside the layer.
-pub fn place(anchor: gfx::Rect, size: [f32; 2], layer: [f32; 2], prefer: Side) -> Placed {
-	let [w, h] = size;
-	let below_room = layer[1] - (anchor.y + anchor.h) - GAP - MARGIN;
-	let above_room = anchor.y - GAP - MARGIN;
-	let (first, second) = match prefer {
-		Side::Above => (above_room, below_room),
-		Side::Below => (below_room, above_room),
-	};
-	let keep = h <= first || first >= second;
-	let above = (prefer == Side::Above) == keep;
-	let room = if above { above_room } else { below_room }.max(0.0);
-	let h = h.min(room);
-	let y = if above {
-		anchor.y - GAP - h
-	} else {
-		anchor.y + anchor.h + GAP
-	};
-	let y = y.clamp(MARGIN, (layer[1] - h - MARGIN).max(MARGIN));
-	let x = anchor.x.clamp(MARGIN, (layer[0] - w - MARGIN).max(MARGIN));
-	Placed { x, y, max_h: room, side: if above { Side::Above } else { Side::Below } }
-}
-
 /// A drawn overlay.
 #[derive(Default)]
 struct Ov {
@@ -293,10 +248,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 fn draw<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let ui = &mut *cx.ui;
 	let el = m.el;
-	let mut fresh = None;
 	if pass.first || m.get::<Ov>().is_none_or(|o| o.card.is_none()) {
 		let dim = ui.create(Tag::Div);
-		fresh = Some(dim);
 		ui.add_class(dim, "sf-ov-dim");
 		ui.set_attr(dim, "aria-hidden", "true");
 		let card = ui.create(Tag::Div);
@@ -348,15 +301,6 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 			..Ov::default()
 		};
 	}
-	if let Some(dim) = fresh {
-		cx.on(dim, EventKind::PointerDown, move |st: &mut State, ui, ev| {
-			if ev.button != PointerButton::Primary || !ui.has_class(dim, "dismiss") {
-				return;
-			}
-			ev.stop();
-			st.out.push(Output::Escape);
-		});
-	}
 	let ui = &mut *cx.ui;
 	let p = Props(node.props());
 	let anchor = Anchor::parse(p.get("anchor"), p.str("side"));
@@ -397,7 +341,22 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 	ui.toggle_class(el, "modal", modal);
 	ui.toggle_class(dim, "sf-hidden", !modal);
 	let role = p.str("role").unwrap_or_default();
-	ui.toggle_class(dim, "dismiss", modal && LIGHT_DISMISS.contains(&role));
+	let dismiss = modal
+		&& p
+			.bool("lightDismiss")
+			.unwrap_or_else(|| LIGHT_DISMISS.contains(&role));
+	if dismiss {
+		let weak = Rc::downgrade(cx.rc);
+		ui.light_dismiss(card, None, move |_app: &mut A| {
+			if let Some(rc) = weak.upgrade()
+				&& let Ok(mut st) = rc.try_borrow_mut()
+			{
+				st.out.push(Output::Escape);
+			}
+		});
+	} else {
+		ui.end_light_dismiss(card);
+	}
 	if modal {
 		ui.set_attr(card, "aria-modal", "true");
 	} else {
@@ -519,7 +478,14 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let gfx::Size { w, h } = ui.box_size(card);
 	let natural = css(h - ui.client_size(body).h + ui.scroll_size(body).h);
 	let layer = ui.box_size(layer);
-	let at = place(ar, [css(w), natural], [css(layer.w), css(layer.h)], side);
+	let at = place(
+		ar,
+		[css(w), natural],
+		gfx::Rect::new(0.0, 0.0, css(layer.w), css(layer.h)),
+		GAP,
+		MARGIN,
+		side,
+	);
 	let mut style = InlineStyle::new().with(P::Left, at.x).with(P::Top, at.y);
 	if natural > at.max_h {
 		style = style.with(P::MaxHeight, at.max_h);
@@ -529,53 +495,5 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	if style != o.style {
 		ui.set_style(card, style.clone());
 		o.style = style;
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	fn rect(x: f32, y: f32, w: f32, h: f32) -> gfx::Rect {
-		gfx::Rect { x, y, w, h }
-	}
-
-	#[test]
-	fn places_below_when_it_fits() {
-		let at = place(rect(40.0, 20.0, 100.0, 17.0), [200.0, 120.0], [800.0, 600.0], Side::Below);
-		assert_eq!(at, Placed {
-			x:     40.0,
-			y:     41.0,
-			max_h: 600.0 - 37.0 - GAP - MARGIN,
-			side:  Side::Below,
-		});
-	}
-
-	#[test]
-	fn flips_above_near_the_bottom() {
-		// A caret in the dock at the layer's bottom: the popup goes above.
-		let at = place(rect(40.0, 570.0, 2.0, 17.0), [200.0, 120.0], [800.0, 600.0], Side::Below);
-		assert_eq!(at.side, Side::Above);
-		assert_eq!(at.y, 570.0 - GAP - 120.0);
-		// Preferring above near the top flips below.
-		let at = place(rect(40.0, 10.0, 100.0, 17.0), [200.0, 120.0], [800.0, 600.0], Side::Above);
-		assert_eq!(at.side, Side::Below);
-		assert_eq!(at.y, 27.0 + GAP);
-	}
-
-	#[test]
-	fn keeps_the_preferred_side_when_neither_fits_but_it_is_roomier() {
-		let at = place(rect(0.0, 150.0, 10.0, 10.0), [100.0, 400.0], [300.0, 300.0], Side::Above);
-		assert_eq!(at.side, Side::Above);
-		assert_eq!(at.max_h, 150.0 - GAP - MARGIN);
-		assert_eq!(at.y, MARGIN);
-	}
-
-	#[test]
-	fn clamps_inside_the_layer_horizontally() {
-		let at = place(rect(750.0, 20.0, 10.0, 17.0), [200.0, 50.0], [800.0, 600.0], Side::Below);
-		assert_eq!(at.x, 800.0 - 200.0 - MARGIN);
-		let at = place(rect(-30.0, 20.0, 10.0, 17.0), [200.0, 50.0], [800.0, 600.0], Side::Below);
-		assert_eq!(at.x, MARGIN);
 	}
 }

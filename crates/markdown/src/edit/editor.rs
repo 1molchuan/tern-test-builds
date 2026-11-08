@@ -3,7 +3,7 @@
 //! An [`Editor`] owns the [`EditorState`], its [`DocView`], the file's
 //! text with its [`Source`] (which turns every transaction into text edits
 //! and outside text changes back into a step), the [`Keymap`], the input
-//! rules' state and the slash menu's trigger state. The host (the adapter
+//! rules' state and registered completion triggers. The host (the adapter
 //! in `crates/editor`) feeds it the edit context's input
 //! ([`Editor::before_input`], [`Editor::key_down`], the pointer calls),
 //! applies the [`Output`]s it reports to the document's text and history,
@@ -17,7 +17,7 @@
 //! change of the text (the only place changes are reported:
 //! [`Editor::dispatch`] and [`Editor::run`] return the same [`Output`] for
 //! information), [`EditorEvent::SelectionChanged`], links to open, the
-//! context menu, the link card, the slash menu's trigger and task toggles.
+//! context menu, the link card, completion triggers and task toggles.
 //!
 //! # Input
 //!
@@ -111,18 +111,20 @@ pub enum EditorEvent {
 		/// The target of the link at the selection.
 		href: Option<String>,
 	},
-	/// The slash menu is open or its query changed: `range` is the trigger
-	/// and query in the document (`/` included), which the chosen entry
-	/// replaces; `query` filters the entries.
-	Slash {
+	/// A registered trigger is active or its query changed.
+	Trigger {
+		/// The host-supplied trigger identifier.
+		id:    String,
 		/// The trigger's document range.
 		range: Range<usize>,
-		/// What was typed after the `/`.
+		/// What was typed after the trigger.
 		query: String,
 	},
-	/// The slash menu closes (the caret left its range, Esc, or the text no
-	/// longer triggers it).
-	SlashExit,
+	/// A previously active trigger has closed.
+	TriggerExit {
+		/// The host-supplied trigger identifier.
+		id: String,
+	},
 	/// The to-do before position `pos` was toggled by a click on its box
 	/// (already applied; its [`Changed`](Self::Changed) precedes this).
 	ToggleTask(usize),
@@ -165,11 +167,37 @@ struct Drag {
 	word:   Option<(usize, usize)>,
 }
 
+/// Where a registered trigger may begin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TriggerStart {
+	/// At the start of a text line.
+	LineStart,
+	/// At a word boundary.
+	WordStart,
+	/// At the start of text or after an ASCII space.
+	SpaceStart,
+	/// At any position.
+	Anywhere,
+}
+
+/// A host-defined completion trigger and its placement rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trigger {
+	/// Identifier delivered with trigger events.
+	pub id:    String,
+	/// Nonempty text that begins the query.
+	pub text:  String,
+	/// Allowed position of the trigger.
+	pub start: TriggerStart,
+}
+
 /// The slash menu's trigger state.
 #[derive(Clone, Debug, Default)]
 struct Slash {
 	/// A trigger is active.
 	active:    bool,
+	/// Identifier of the active trigger.
+	id:        String,
 	/// Its range.
 	range:     Range<usize>,
 	/// Its query.
@@ -210,7 +238,9 @@ pub struct Editor {
 	preedit:       Option<Preedit>,
 	/// The id of the last composition.
 	composition:   u32,
-	/// The slash trigger.
+	/// Registered completion triggers, in precedence order.
+	triggers:      Vec<Trigger>,
+	/// The active trigger.
 	slash:         Slash,
 	/// The head's rect after the last scroll into view, until taken.
 	scroll_target: Option<Rect>,
@@ -246,6 +276,7 @@ impl Editor {
 			drag: None,
 			preedit: None,
 			composition: 0,
+			triggers: Vec::new(),
 			slash: Slash::default(),
 			scroll_target: None,
 			events: Vec::new(),
@@ -255,6 +286,15 @@ impl Editor {
 	/// Removes the view (telling `views` of every node view it drew).
 	pub fn destroy<A: 'static>(self, ui: &mut Ui<A>, views: &mut dyn NodeViews<A>) {
 		self.view.destroy(ui, views);
+	}
+
+	/// Replaces the completion triggers; earlier entries win ties.
+	pub fn set_triggers(&mut self, triggers: Vec<Trigger>) {
+		self.triggers = triggers
+			.into_iter()
+			.filter(|trigger| !trigger.text.is_empty())
+			.collect();
+		self.update_slash(&[], false);
 	}
 
 	/// The view's root element (`div.md`, the edit context).
@@ -1444,8 +1484,8 @@ impl Editor {
 			let sel = self.state.selection;
 			next.active = false;
 			if self.editable && (sel.empty() || composing) {
-				match find_slash(&self.state.doc, sel.from()) {
-					Some((range, query)) => {
+				match find_trigger(&self.state.doc, sel.from(), &self.triggers) {
+					Some((id, range, query)) => {
 						if let Some(d) = &next.dismissed
 							&& (range.start != d.start || inserted_whitespace(trs))
 						{
@@ -1453,6 +1493,7 @@ impl Editor {
 						}
 						if next.dismissed.is_none() {
 							next.active = true;
+							next.id = id;
 							next.range = range;
 							next.query = query;
 						}
@@ -1465,12 +1506,22 @@ impl Editor {
 			next.range = 0..0;
 			next.query.clear();
 		}
-		if next.active && (!prev.active || prev.range != next.range || prev.query != next.query) {
+		if prev.active && (!next.active || prev.id != next.id) {
 			self
 				.events
-				.push(EditorEvent::Slash { range: next.range.clone(), query: next.query.clone() });
-		} else if !next.active && prev.active {
-			self.events.push(EditorEvent::SlashExit);
+				.push(EditorEvent::TriggerExit { id: prev.id.clone() });
+		}
+		if next.active
+			&& (!prev.active
+				|| prev.id != next.id
+				|| prev.range != next.range
+				|| prev.query != next.query)
+		{
+			self.events.push(EditorEvent::Trigger {
+				id:    next.id.clone(),
+				range: next.range.clone(),
+				query: next.query.clone(),
+			});
 		}
 		self.slash = next;
 	}
@@ -1553,26 +1604,44 @@ fn single_node(slice: &Slice) -> Option<Node> {
 		.then(|| slice.content.child(0).clone())
 }
 
-/// The slash trigger before caret `pos`
-/// (with `char: '/'`, no spaces, allowed prefix a space): the text node
-/// before the caret ends in a `/` and non-space characters, the `/` at
-/// the node's start or after a space. Its range and query.
-fn find_slash(doc: &Node, pos: usize) -> Option<(Range<usize>, String)> {
-	let before = doc.resolve(pos).node_before()?;
+/// Finds the closest registered trigger before the caret, using registry order
+/// for ties.
+fn find_trigger(
+	doc: &Node,
+	pos: usize,
+	triggers: &[Trigger],
+) -> Option<(String, Range<usize>, String)> {
+	let resolved = doc.resolve(pos);
+	let before = resolved.node_before()?;
 	let text = before.text()?;
-	let at = text.rfind('/')?;
-	let end = text[at + 1..]
-		.find(char::is_whitespace)
-		.map_or(text.len(), |e| at + 1 + e);
-	if let Some(prev) = text[..at].chars().next_back()
-		&& prev != ' '
-		&& prev != '\0'
-	{
-		return None;
+	let start = resolved.parent_offset().saturating_sub(text.len());
+	let preceding = (start > 0)
+		.then(|| {
+			resolved
+				.parent()
+				.text_between(0, start, Some(""), Some("\0"))
+		})
+		.and_then(|s| s.chars().next_back());
+	let mut best: Option<(&Trigger, stencil_textbuf::trigger::Match<'_>)> = None;
+	for trigger in triggers {
+		let policy = match trigger.start {
+			TriggerStart::LineStart => stencil_textbuf::trigger::Start::Line,
+			TriggerStart::WordStart => stencil_textbuf::trigger::Start::Word,
+			TriggerStart::SpaceStart => stencil_textbuf::trigger::Start::Space,
+			TriggerStart::Anywhere => stencil_textbuf::trigger::Start::Anywhere,
+		};
+		if let Some(found) =
+			stencil_textbuf::trigger::find(text, text.len(), &trigger.text, policy, preceding)
+			&& best
+				.as_ref()
+				.is_none_or(|(_, old)| found.range.start > old.range.start)
+		{
+			best = Some((trigger, found));
+		}
 	}
+	let (trigger, found) = best?;
 	let start = pos - text.len();
-	let (from, to) = (start + at, start + end);
-	(from < pos && to >= pos).then(|| (from..to, text[at + 1..end].to_owned()))
+	Some((trigger.id.clone(), start + found.range.start..pos, found.query.to_owned()))
 }
 
 /// Whether `trs` inserted any whitespace.

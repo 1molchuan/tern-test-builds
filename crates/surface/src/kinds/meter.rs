@@ -24,6 +24,9 @@
 use std::fmt::Write as _;
 
 use serde_json::Value;
+use stencil_kit::components::meter::{
+	self as geometry, MeterSize, block_cells, block_counts, gap_mask, ring_mark,
+};
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -45,10 +48,10 @@ use crate::{
 const FILL_MS: f64 = 600.0;
 /// Ring radius in the 16-unit view box (stroke 2 stays inside).
 const RING_R: f64 = 6.5;
-/// Block grid columns.
-const BLOCK_COLS: usize = 10;
 /// Most cells a stepped block grid takes.
 const MAX_STEPS: usize = 20;
+/// Surface's existing icon gap theme variable.
+const GAP_WIDTH: &str = "var(--sf-mt-gap, 14px)";
 
 /// How a meter is drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -134,15 +137,17 @@ struct Meter {
 	cells: Vec<NodeId>,
 }
 
-/// The level for `value` under `thresholds`: `"bad"`, `"warn"` or `None`.
+/// The threshold level as the surface's `data-level` attribute.
 pub fn level(value: Option<f64>, warn: Option<f64>, bad: Option<f64>) -> Option<&'static str> {
-	let v = value?;
-	if bad.is_some_and(|b| v >= b) {
-		Some("bad")
-	} else if warn.is_some_and(|w| v >= w) {
-		Some("warn")
-	} else {
-		None
+	geometry::level(value, warn, bad).map(|level| level.as_str())
+}
+
+/// Surface's size attribute as a kit meter size.
+fn meter_size(size: &str) -> MeterSize {
+	match size {
+		"sm" => MeterSize::Small,
+		"lg" => MeterSize::Large,
+		_ => MeterSize::Medium,
 	}
 }
 
@@ -188,52 +193,6 @@ pub fn tip(parts: &[Part]) -> String {
 		);
 	}
 	tip
-}
-
-/// Cells per block grid for size `size` (10 columns × rows).
-pub fn block_cells(size: &str) -> usize {
-	BLOCK_COLS
-		* match size {
-			"sm" => 2,
-			"lg" => 10,
-			_ => 5,
-		}
-}
-
-/// How many of `cells` each part fills: rounded shares that never exceed
-/// the grid, largest remainders first so the total matches the rounded sum.
-pub fn block_counts(parts: &[Part], cells: usize) -> Vec<usize> {
-	#[expect(clippy::cast_precision_loss, reason = "cells ≤ 100")]
-	let total = cells as f64;
-	#[expect(
-		clippy::cast_possible_truncation,
-		clippy::cast_sign_loss,
-		reason = "clamped to 0..=cells"
-	)]
-	let want = (parts.iter().map(|p| p.value).sum::<f64>().clamp(0.0, 1.0) * total).round() as usize;
-	#[expect(
-		clippy::cast_possible_truncation,
-		clippy::cast_sign_loss,
-		reason = "clamped to 0..=cells"
-	)]
-	let mut counts: Vec<usize> = parts
-		.iter()
-		.map(|p| (p.value * total).floor() as usize)
-		.collect();
-	let mut order: Vec<usize> = (0..parts.len()).collect();
-	order.sort_by(|&a, &b| {
-		(parts[b].value * total)
-			.fract()
-			.total_cmp(&(parts[a].value * total).fract())
-	});
-	let start: usize = counts.iter().sum();
-	for (have, i) in (start..).zip(order.iter().cycle().take(parts.len() * 2)) {
-		if have >= want {
-			break;
-		}
-		counts[*i] += 1;
-	}
-	counts
 }
 
 /// Builds or patches a `meter`.
@@ -330,7 +289,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			Style::Blocks => {
 				let grid = ui.create(Tag::Div);
 				ui.add_class(grid, "sf-mt-blocks");
-				for _ in 0..next.steps.unwrap_or_else(|| block_cells(&next.size)) {
+				for _ in 0..next
+					.steps
+					.unwrap_or_else(|| block_cells(meter_size(&next.size)))
+				{
 					let cell = ui.create(Tag::I);
 					ui.append(grid, cell);
 					st.cells.push(cell);
@@ -405,7 +367,7 @@ pub(crate) fn build_bar<A: 'static>(
 	let track = ui.create(Tag::Div);
 	ui.add_class(track, "sf-mt-track");
 	let gaps = icon_gaps(marks);
-	if let Some(mask) = gap_mask(&gaps, 0.0, 1.0) {
+	if let Some(mask) = gap_mask(&gaps, 0.0, 1.0, GAP_WIDTH) {
 		// The rail draws the track's line so the mask spares the marks.
 		ui.add_class(track, "gapped");
 		let rail = ui.create(Tag::Div);
@@ -476,33 +438,11 @@ fn gap_fills<A: 'static>(ui: &mut Ui<A>, fills: &[NodeId], parts: &[Part], marks
 	}
 	let mut at = 0.0;
 	for (&f, part) in fills.iter().zip(parts) {
-		let mask = gap_mask(&gaps, at, part.value);
+		let mask = gap_mask(&gaps, at, part.value, GAP_WIDTH);
 		ui.style(f)
 			.text(Property::MaskImage, mask.as_deref().unwrap_or("none"));
 		at += part.value;
 	}
-}
-
-/// A mask for an element spanning `from..from + span` of the track that
-/// hides `--sf-mt-gap` around each of `gaps` (track positions, 0–1); `None`
-/// without gaps or span.
-pub fn gap_mask(gaps: &[f64], from: f64, span: f64) -> Option<String> {
-	if gaps.is_empty() || span <= 0.0 {
-		return None;
-	}
-	let mut sorted = gaps.to_vec();
-	sorted.sort_by(f64::total_cmp);
-	let mut mask = String::from("linear-gradient(90deg,#000");
-	for g in sorted {
-		let at = (g - from) / span * 100.0;
-		let (lo, hi) = (
-			format!("calc({at:.3}% - var(--sf-mt-gap, 14px) / 2)"),
-			format!("calc({at:.3}% + var(--sf-mt-gap, 14px) / 2)"),
-		);
-		let _ = write!(mask, " {lo},transparent {lo},transparent {hi},#000 {hi}");
-	}
-	mask.push(')');
-	Some(mask)
 }
 
 /// Positions the bar's parts side by side (growing from zero on `grow`).
@@ -548,15 +488,13 @@ fn build_ring<A: 'static>(ui: &mut Ui<A>, el: NodeId, d: &Drawn) -> Vec<NodeId> 
 		fills.push(arc);
 	}
 	for mark in &d.marks {
-		let a = (mark.at * 360.0 - 90.0).to_radians();
-		let (s, c) = a.sin_cos();
-		let (r0, r1) = (RING_R - 2.2, RING_R + 1.6);
+		let ((x1, y1), (x2, y2)) = ring_mark(mark.at, 8.0, 8.0, RING_R - 2.2, RING_R + 1.6);
 		let line = ui.create(Tag::Line);
 		ui.add_class(line, "mark");
-		ui.set_attr(line, "x1", 8.0 + r0 * c);
-		ui.set_attr(line, "y1", 8.0 + r0 * s);
-		ui.set_attr(line, "x2", 8.0 + r1 * c);
-		ui.set_attr(line, "y2", 8.0 + r1 * s);
+		ui.set_attr(line, "x1", x1);
+		ui.set_attr(line, "y1", y1);
+		ui.set_attr(line, "x2", x2);
+		ui.set_attr(line, "y2", y2);
 		if !mark.tone.is_empty() {
 			ui.set_attr(line, "data-tone", mark.tone.clone());
 		}
@@ -623,7 +561,7 @@ fn fill_ring<A: 'static>(ui: &mut Ui<A>, arcs: &[NodeId], parts: &[Part], grow: 
 
 /// Colors the block grid's cells part by part; the rest stay empty.
 fn fill_blocks<A: 'static>(ui: &mut Ui<A>, cells: &[NodeId], parts: &[Part]) {
-	let counts = block_counts(parts, cells.len());
+	let counts = block_counts(parts, cells.len(), |part| part.value);
 	let mut it = cells.iter();
 	for (part, n) in parts.iter().zip(counts) {
 		let color = part_color(part);
@@ -689,10 +627,10 @@ mod tests {
 	#[test]
 	fn block_counts_match_the_rounded_total() {
 		let p = |v| Part { value: v, token: String::new(), label: String::new(), hatch: false };
-		let counts = block_counts(&[p(0.333), p(0.333), p(0.334)], 50);
+		let counts = block_counts(&[p(0.333), p(0.333), p(0.334)], 50, |p| p.value);
 		assert_eq!(counts.iter().sum::<usize>(), 50);
-		let counts = block_counts(&[p(0.014), p(0.014)], 50);
+		let counts = block_counts(&[p(0.014), p(0.014)], 50, |p| p.value);
 		assert_eq!(counts.iter().sum::<usize>(), 1);
-		assert_eq!(block_counts(&[p(0.0)], 20), vec![0]);
+		assert_eq!(block_counts(&[p(0.0)], 20, |p| p.value), vec![0]);
 	}
 }

@@ -104,13 +104,19 @@ fn len(app: &Tern) -> usize {
 
 /// The cursor row.
 pub fn cursor(app: &Tern) -> Option<usize> {
-	app.session.files.root().and_then(|r| r.shown().2.cursor())
+	app.session.files.root().and_then(|r| {
+		let (tree, flat, sel) = r.shown();
+		sel.cursor().and_then(|&key| flat.find(tree, key))
+	})
 }
 
 /// Selects row `i` alone (cursor and anchor).
 pub fn select_only(app: &mut Tern, i: usize) {
 	if let Some(root) = app.session.files.root_mut() {
-		root.shown_mut().2.select_only(i);
+		let (_, flat, sel) = root.shown_mut();
+		if let Some(row) = flat.get(i) {
+			sel.select_only(row.tail);
+		}
 	}
 	after_move(app, i);
 }
@@ -153,11 +159,10 @@ fn press(app: &mut Tern, ev: &mut Event) {
 	if secondary {
 		ev.stop();
 		ev.prevent();
-		let selected = app
-			.session
-			.files
-			.root()
-			.is_some_and(|r| r.shown().2.contains(i));
+		let selected = app.session.files.root().is_some_and(|r| {
+			let (_, flat, sel) = r.shown();
+			flat.get(i).is_some_and(|row| sel.contains(&row.tail))
+		});
 		if !selected {
 			select_only(app, i);
 		}
@@ -189,14 +194,21 @@ fn press(app: &mut Tern, ev: &mut Event) {
 	}
 	if m.primary {
 		if let Some(root) = app.session.files.root_mut() {
-			root.shown_mut().2.toggle(i);
+			let (_, flat, sel) = root.shown_mut();
+			if let Some(row) = flat.get(i) {
+				sel.toggle(row.tail);
+			}
 		}
 		after_move(app, i);
 		return;
 	}
 	if m.shift {
 		if let Some(root) = app.session.files.root_mut() {
-			root.shown_mut().2.extend_to(i);
+			let (_, flat, sel) = root.shown_mut();
+			if let Some(row) = flat.get(i) {
+				let keys: Vec<_> = flat.rows().iter().map(|r| r.tail).collect();
+				sel.extend_to(row.tail, &keys);
+			}
 		}
 		after_move(app, i);
 		return;
@@ -497,9 +509,8 @@ fn escape_filter(app: &mut Tern) {
 	}
 	let target = app.session.files.root().and_then(|r| {
 		let f = r.filter.as_ref().filter(|f| f.answered)?;
-		let i = f.sel.cursor()?;
-		let row = f.flat.get(i)?;
-		Some(f.tree.rel(row.tail))
+		let key = *f.sel.cursor()?;
+		Some(f.tree.rel(key))
 	});
 	app.ui.set_input_value(input, "");
 	filetree::set_filter(&mut app.session, "");
@@ -555,11 +566,14 @@ fn tree_key(app: &mut Tern, key: Key, m: Modifiers, now: f64) -> bool {
 	let (cmd, shift, alt, ctrl) = (m.primary, m.shift, m.alt, m.secondary);
 	let step = |app: &mut Tern, to: usize, extend: bool| {
 		if let Some(root) = app.session.files.root_mut() {
-			let sel = root.shown_mut().2;
-			if extend {
-				sel.extend_to(to);
-			} else {
-				sel.select_only(to);
+			let (_, flat, sel) = root.shown_mut();
+			if let Some(row) = flat.get(to) {
+				if extend {
+					let keys: Vec<_> = flat.rows().iter().map(|r| r.tail).collect();
+					sel.extend_to(row.tail, &keys);
+				} else {
+					sel.select_only(row.tail);
+				}
 			}
 		}
 		after_move(app, to);
@@ -654,7 +668,7 @@ fn tree_key(app: &mut Tern, key: Key, m: Modifiers, now: f64) -> bool {
 		},
 		Key::PageDown | Key::PageUp => {
 			let page = app.tree.items.map_or(10, |items| {
-				crate::view::vrows::visible(&app.ui, items, app.tree.body)
+				stencil_kit::rows::visible(&app.ui, items, app.tree.body)
 					.len()
 					.max(2)
 					- 1
@@ -733,9 +747,10 @@ fn cmd_char(app: &mut Tern, c: char, shift: bool, alt: bool, ctrl: bool) -> bool
 	}
 	match c.to_ascii_lowercase() {
 		'a' => {
-			let n = len(app);
 			if let Some(root) = app.session.files.root_mut() {
-				root.shown_mut().2.select_all(n);
+				let (_, flat, sel) = root.shown_mut();
+				let keys: Vec<_> = flat.rows().iter().map(|r| r.tail).collect();
+				sel.select_all(&keys);
 			}
 			super::sync(app);
 			true

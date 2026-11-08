@@ -52,7 +52,8 @@ use stencil_db::sqlite::{
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
-	ColorPicker, ColorPickerHandle, MenuItem, Select, SelectHandle, SelectOption, ToastLevel,
+	Chip, ColorPicker, ColorPickerHandle, Empty, MenuItem, Select, SelectHandle, SelectOption,
+	ToastLevel,
 };
 use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_tern_icons::Icon;
@@ -267,11 +268,7 @@ pub struct PlotView {
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 	let r = ui!(ui, parent =>
 		<section class="sq-sheet-pane sq-plot" aria-label="Plot">
-			<div ref=empty class="sq-empty">
-				<span class="sq-ring"><i:chart/></span>
-				<div ref=empty_t class="sq-empty-t">"Nothing to plot"</div>
-				<div ref=empty_s class="sq-empty-s">"Browse a table or run a query, then pick the columns to plot."</div>
-			</div>
+			<div ref=empty class="sq-empty"/>
 			<div ref=main class="sq-pl">
 				<div class="sq-pl-head">
 					<span ref=caption class="sq-pl-cap"/>
@@ -316,6 +313,30 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 			</div>
 		</section>
 	);
+	Empty::<Tern>::default()
+		.icon(Icon::Chart)
+		.title("Nothing to plot")
+		.body("Browse a table or run a query, then pick the columns to plot.")
+		.skin(stencil_kit::EmptySkin {
+			root: "sq-empty",
+			icon: "sq-ring",
+			title: "sq-empty-t",
+			body: "sq-empty-s",
+			..Default::default()
+		})
+		.mount_into(ui, r.empty);
+	let empty_t = ui
+		.children(r.empty)
+		.iter()
+		.copied()
+		.find(|&node| ui.has_class(node, "sq-empty-t"))
+		.expect("empty title");
+	let empty_s = ui
+		.children(r.empty)
+		.iter()
+		.copied()
+		.find(|&node| ui.has_class(node, "sq-empty-s"))
+		.expect("empty body");
 	let line_sel = Select::default()
 		.options(
 			LineStyle::ALL
@@ -350,8 +371,8 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 		root: r.root,
 		id,
 		empty: r.empty,
-		empty_t: r.empty_t,
-		empty_s: r.empty_s,
+		empty_t,
+		empty_s,
 		main: r.main,
 		caption: r.caption,
 		load: r.load,
@@ -724,16 +745,19 @@ fn list(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 		let numeric = col.ty == ColumnType::Numeric;
 		let row = ui!(ui, plot.list =>
 			<div class="sq-pl-row" role="row" style={InlineStyle::new().with_var("--i", i)}>
-				<span class="sq-pl-name" role="cell" title={col.name.clone()}>
+				<span ref=name class="sq-pl-name" role="cell" title={col.name.clone()}>
 					<span class="sq-pl-n">{col.name.clone()}</span>
-					<span ref=ty class="sq-pl-ty">{col.ty.label()}</span>
 				</span>
 				<span ref=x class="sq-pl-c" role="cell"/>
 				<span ref=y1 class="sq-pl-c" role="cell"/>
 				<span ref=y2 class="sq-pl-c" role="cell"/>
 			</div>
 		);
-		ui.add_class(row.ty, type_code(col.ty));
+		let ty = Chip::default()
+			.class("sq-pl-ty")
+			.label(col.ty.label())
+			.mount(ui, row.name);
+		ui.add_class(ty.root, type_code(col.ty));
 		let n = name.clone();
 		ui!(ui, row.x =>
 			<button class="sq-pl-x" class:on={is_x} role="radio" aria-checked={if is_x { "true" } else { "false" }}

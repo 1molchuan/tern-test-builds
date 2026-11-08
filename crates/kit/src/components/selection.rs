@@ -1,204 +1,178 @@
-//! List selection over row indices ([`Selection`]) and type-to-select
+//! Keyed list selection ([`Selection`]) and type-to-select
 //! ([`TypeAhead`]), for lists whose rows an engine virtual container mounts
 //! (`stencil_ui::Document::set_uniform_items`).
 
-use std::ops::Range;
+use std::{borrow::Borrow, collections::HashSet, hash::Hash};
 
 /// Type-ahead reset after the last key, in ms.
 pub const TYPE_AHEAD_MS: f64 = 800.0;
 
-/// List selection over row indices: a cursor, an anchor for range
-/// extension, and a sorted set of selected rows (disjoint ranges).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Selection {
-	/// The focused row.
-	cursor: Option<usize>,
-	/// Where range extension starts.
-	anchor: Option<usize>,
-	/// Selected rows: sorted, disjoint, non-adjacent ranges.
-	ranges: Vec<Range<usize>>,
+/// Selection by stable key, independent of row insertion and reordering.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selection<K: Eq + Hash + Clone> {
+	cursor: Option<K>,
+	anchor: Option<K>,
+	picked: HashSet<K>,
 }
 
-impl Selection {
-	/// An empty selection with no cursor.
-	pub const fn new() -> Self {
-		Self { cursor: None, anchor: None, ranges: Vec::new() }
+impl<K: Eq + Hash + Clone> Default for Selection<K> {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+impl<K: Eq + Hash + Clone> Selection<K> {
+	/// Creates an empty selection.
+	pub fn new() -> Self {
+		Self { cursor: None, anchor: None, picked: HashSet::new() }
 	}
 
-	/// The focused row.
-	pub const fn cursor(&self) -> Option<usize> {
-		self.cursor
+	/// Returns the focused key.
+	pub const fn cursor(&self) -> Option<&K> {
+		self.cursor.as_ref()
 	}
 
-	/// The row range extension starts from.
-	pub const fn anchor(&self) -> Option<usize> {
-		self.anchor
+	/// Returns the range anchor.
+	pub const fn anchor(&self) -> Option<&K> {
+		self.anchor.as_ref()
 	}
 
-	/// Moves the cursor without changing the set or the anchor.
-	pub const fn set_cursor(&mut self, row: usize) {
-		self.cursor = Some(row);
+	/// Moves the cursor without changing the selected keys or anchor.
+	pub fn set_cursor(&mut self, key: K) {
+		self.cursor = Some(key);
 	}
 
-	/// Selects only `row`, which becomes cursor and anchor.
-	pub fn select_only(&mut self, row: usize) {
-		self.ranges.clear();
-		self.ranges.push(row..row + 1);
-		self.cursor = Some(row);
-		self.anchor = Some(row);
+	/// Selects only this key and makes it the cursor and anchor.
+	pub fn select_only(&mut self, key: K) {
+		self.picked.clear();
+		self.picked.insert(key.clone());
+		self.anchor = Some(key.clone());
+		self.cursor = Some(key);
 	}
 
-	/// Adds or removes `row` (⌘-click); it becomes cursor and anchor.
-	pub fn toggle(&mut self, row: usize) {
-		if self.contains(row) {
-			self.remove(row..row + 1);
+	/// Toggles a key and makes it the cursor and anchor.
+	pub fn toggle(&mut self, key: K) {
+		if !self.picked.remove(&key) {
+			self.picked.insert(key.clone());
+		}
+		self.anchor = Some(key.clone());
+		self.cursor = Some(key);
+	}
+
+	/// Replaces the selection with the inclusive range in `order`.
+	pub fn extend_to(&mut self, key: K, order: &[K]) {
+		let Some(to) = order.iter().position(|k| k == &key) else {
+			return;
+		};
+		let from = if let Some(from) = self
+			.anchor
+			.as_ref()
+			.and_then(|anchor| order.iter().position(|k| k == anchor))
+		{
+			from
 		} else {
-			self.insert(row..row + 1);
-		}
-		self.cursor = Some(row);
-		self.anchor = Some(row);
+			self.anchor = Some(key.clone());
+			to
+		};
+		self.picked.clear();
+		self
+			.picked
+			.extend(order[from.min(to)..=from.max(to)].iter().cloned());
+		self.cursor = Some(key);
 	}
 
-	/// Selects the range from the anchor to `row` (⇧-click, ⇧-arrows),
-	/// replacing the set; `row` becomes the cursor (and the anchor when there
-	/// was none).
-	pub fn extend_to(&mut self, row: usize) {
-		let anchor = *self.anchor.get_or_insert(row);
-		self.ranges.clear();
-		self.ranges.push(anchor.min(row)..anchor.max(row) + 1);
-		self.cursor = Some(row);
+	/// Selects every key in the supplied order.
+	pub fn select_all(&mut self, order: &[K]) {
+		self.picked.clear();
+		self.picked.extend(order.iter().cloned());
 	}
 
-	/// Selects rows `0..rows` (cursor and anchor stay).
-	pub fn select_all(&mut self, rows: usize) {
-		self.ranges.clear();
-		if rows > 0 {
-			self.ranges.push(0..rows);
-		}
-	}
-
-	/// Collapses the selection to the cursor row (Escape), which becomes the
-	/// anchor; empty without a cursor.
+	/// Selects only the cursor, or clears the selection without a cursor.
 	pub fn clear_to_cursor(&mut self) {
-		self.ranges.clear();
-		if let Some(cursor) = self.cursor {
-			self.ranges.push(cursor..cursor + 1);
+		self.picked.clear();
+		if let Some(key) = &self.cursor {
+			self.picked.insert(key.clone());
 		}
-		self.anchor = self.cursor;
+		self.anchor = self.cursor.clone();
 	}
 
-	/// Replaces everything: the set (`rows`, ascending), cursor and anchor
-	/// (a list re-finding its selection after rebuilding its rows).
+	/// Replaces the selected keys, cursor and anchor.
 	pub fn reset(
 		&mut self,
-		rows: impl IntoIterator<Item = usize>,
-		cursor: Option<usize>,
-		anchor: Option<usize>,
+		keys: impl IntoIterator<Item = K>,
+		cursor: Option<K>,
+		anchor: Option<K>,
 	) {
-		self.ranges.clear();
-		for row in rows {
-			push(&mut self.ranges, row..row + 1);
-		}
+		self.picked = keys.into_iter().collect();
 		self.cursor = cursor;
 		self.anchor = anchor;
 	}
 
-	/// Drops everything: set, cursor and anchor.
+	/// Removes all keys, including cursor and anchor.
 	pub fn clear(&mut self) {
-		self.ranges.clear();
+		self.picked.clear();
 		self.cursor = None;
 		self.anchor = None;
 	}
 
-	/// Whether `row` is selected.
-	pub fn contains(&self, row: usize) -> bool {
-		let at = self.ranges.partition_point(|r| r.end <= row);
-		self.ranges.get(at).is_some_and(|r| r.start <= row)
+	/// Reports whether a key is selected.
+	pub fn contains<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> bool
+	where
+		K: Borrow<Q>,
+	{
+		self.picked.contains(key)
 	}
 
-	/// The selected rows, ascending.
-	pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
-		self.ranges.iter().flat_map(Clone::clone)
+	/// Iterates selected keys in unspecified order.
+	pub fn iter(&self) -> impl Iterator<Item = &K> {
+		self.picked.iter()
 	}
 
-	/// The selected rows as ascending disjoint ranges.
-	pub fn ranges(&self) -> &[Range<usize>] {
-		&self.ranges
+	/// Iterates selected keys in `order`, omitting keys absent from it.
+	pub fn iter_ordered<'a>(&'a self, order: &'a [K]) -> impl Iterator<Item = &'a K> + 'a {
+		order.iter().filter(|key| self.picked.contains(*key))
 	}
 
-	/// How many rows are selected.
+	/// Returns the number of selected keys.
 	pub fn len(&self) -> usize {
-		self.ranges.iter().map(ExactSizeIterator::len).sum()
+		self.picked.len()
 	}
 
-	/// Whether no row is selected.
-	pub const fn is_empty(&self) -> bool {
-		self.ranges.is_empty()
+	/// Reports whether there are no selected keys.
+	pub fn is_empty(&self) -> bool {
+		self.picked.is_empty()
 	}
 
-	/// Follows a change of the rows like `Vec::splice(at..at + removed,
-	/// inserted rows)` (a fold collapsing or expanding, entries added or
-	/// deleted): selected rows after the span shift, removed ones drop, new
-	/// rows are unselected. A cursor or anchor inside the removed span moves
-	/// to the row before it (none at the top).
-	pub fn splice(&mut self, at: usize, removed: usize, inserted: usize) {
-		let gone = at..at + removed;
-		let shift = |row: usize| row - removed + inserted;
-		let follow = |row: Option<usize>| match row {
-			Some(r) if r < at => Some(r),
-			Some(r) if r >= gone.end => Some(shift(r)),
-			Some(_) => at.checked_sub(1),
-			None => None,
-		};
-		self.cursor = follow(self.cursor);
-		self.anchor = follow(self.anchor);
-		if self.ranges.last().is_none_or(|r| r.end <= at) {
-			return;
+	/// Removes deleted keys and moves a deleted cursor or anchor to `previous`.
+	pub fn splice(&mut self, removed: &[K], previous: Option<K>) {
+		for key in removed {
+			self.picked.remove(key);
 		}
-		let old = std::mem::take(&mut self.ranges);
-		for r in old {
-			if r.start < at {
-				push(&mut self.ranges, r.start..r.end.min(at));
-			}
-			if r.end > gone.end {
-				push(&mut self.ranges, shift(r.start.max(gone.end))..shift(r.end));
-			}
+		if self
+			.cursor
+			.as_ref()
+			.is_some_and(|key| removed.contains(key))
+		{
+			self.cursor = previous.clone();
+		}
+		if self
+			.anchor
+			.as_ref()
+			.is_some_and(|key| removed.contains(key))
+		{
+			self.anchor = previous;
 		}
 	}
 
-	/// Adds `rows` to the set.
-	fn insert(&mut self, rows: Range<usize>) {
-		let from = self.ranges.partition_point(|r| r.end < rows.start);
-		let to = self.ranges.partition_point(|r| r.start <= rows.end);
-		let merged = self.ranges[from..to]
-			.iter()
-			.fold(rows, |m, r| m.start.min(r.start)..m.end.max(r.end));
-		self.ranges.splice(from..to, [merged]);
-	}
-
-	/// Removes `rows` from the set.
-	fn remove(&mut self, rows: Range<usize>) {
-		let from = self.ranges.partition_point(|r| r.end <= rows.start);
-		let to = self.ranges.partition_point(|r| r.start < rows.end);
-		if from == to {
-			return;
+	/// Drops keys that no longer exist, including a missing cursor or anchor.
+	pub fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
+		self.picked.retain(&mut keep);
+		if self.cursor.as_ref().is_some_and(|key| !keep(key)) {
+			self.cursor = None;
 		}
-		let (first, last) = (self.ranges[from].start, self.ranges[to - 1].end);
-		let keep = [first..rows.start, rows.end..last];
-		self
-			.ranges
-			.splice(from..to, keep.into_iter().filter(|r| !r.is_empty()));
-	}
-}
-
-/// Appends `r` to sorted `ranges`, merging with the last when they touch.
-fn push(ranges: &mut Vec<Range<usize>>, r: Range<usize>) {
-	if r.is_empty() {
-		return;
-	}
-	match ranges.last_mut() {
-		Some(last) if last.end >= r.start => last.end = last.end.max(r.end),
-		_ => ranges.push(r),
+		if self.anchor.as_ref().is_some_and(|key| !keep(key)) {
+			self.anchor = None;
+		}
 	}
 }
 
@@ -307,38 +281,39 @@ mod tests {
 	use super::{Selection, TypeAhead};
 
 	#[test]
-	fn selection_ranges_toggles_and_splices() {
+	fn keyed_range_survives_reordering() {
 		let mut s = Selection::new();
-		s.select_only(5);
-		s.extend_to(2);
-		assert_eq!(s.iter().collect::<Vec<_>>(), [2, 3, 4, 5]);
-		assert_eq!((s.cursor(), s.anchor()), (Some(2), Some(5)));
-		s.extend_to(7);
-		assert_eq!(s.iter().collect::<Vec<_>>(), [5, 6, 7], "extension replaces the range");
-		s.toggle(6);
-		s.toggle(10);
-		assert_eq!(s.iter().collect::<Vec<_>>(), [5, 7, 10]);
-		s.toggle(6);
-		assert_eq!(s.ranges(), [5..8, 10..11], "toggling back merges");
-		assert_eq!(s.len(), 4);
-		assert!(s.contains(7) && !s.contains(8) && !s.contains(4));
+		let keys = ["a", "b", "c"];
+		s.select_only("a");
+		s.extend_to("c", &keys);
+		assert_eq!(s.len(), 3);
+		s.extend_to("b", &["c", "a", "b"]);
+		assert!(s.contains(&"a") && s.contains(&"b") && !s.contains(&"c"));
+		s.retain(|k| *k != "a");
+		assert_eq!(s.anchor(), None);
+		assert_eq!(s.cursor(), Some(&"b"));
+	}
 
-		// Expanding row 5 (3 children at 6): new rows unselected, later shift.
-		s.splice(6, 0, 3);
-		assert_eq!(s.iter().collect::<Vec<_>>(), [5, 9, 10, 13]);
-		assert_eq!(s.cursor(), Some(9));
-		// Collapsing it again restores the rows and merges.
-		s.splice(6, 3, 0);
-		assert_eq!(s.ranges(), [5..8, 10..11]);
-		// Deleting rows 6..11 drops them; the cursor inside moves before.
-		s.set_cursor(8);
-		s.splice(6, 5, 0);
-		assert_eq!(s.iter().collect::<Vec<_>>(), [5]);
-		assert_eq!(s.cursor(), Some(5));
-		s.clear_to_cursor();
-		assert_eq!((s.len(), s.anchor()), (1, Some(5)));
-		s.select_all(3);
-		assert_eq!(s.iter().collect::<Vec<_>>(), [0, 1, 2]);
+	#[test]
+	fn stale_anchor_is_repaired_and_selection_iterates_in_order() {
+		let mut s = Selection::new();
+		s.select_only("removed");
+		s.extend_to("b", &["a", "b", "c"]);
+		assert_eq!(s.anchor(), Some(&"b"));
+		s.extend_to("c", &["a", "b", "c"]);
+		assert_eq!(
+			s.iter_ordered(&["c", "a", "b"])
+				.copied()
+				.collect::<Vec<_>>(),
+			vec!["c", "b"]
+		);
+		assert_eq!(s.iter_ordered(&["b"]).copied().collect::<Vec<_>>(), vec!["b"]);
+
+		s.retain(|key| *key != "b");
+		assert_eq!(s.anchor(), None);
+		s.extend_to("a", &["a", "c"]);
+		assert_eq!(s.anchor(), Some(&"a"));
+		assert_eq!(s.iter_ordered(&["a", "c"]).copied().collect::<Vec<_>>(), vec!["a"]);
 	}
 
 	#[test]

@@ -30,7 +30,7 @@
 //! to a node host and its `title` from before to a part host. Every fit
 //! places the card beside the host
 //! ([`fit`]): below it, above when there is more room there, clamped inside
-//! the layer ([`overlay::place`]); `.above` says which.
+//! the layer ([`stencil_ui::placement::place`]); `.above` says which.
 //!
 //! A card whose root is an `md` is `.prose`: a wider read-only preview the
 //! pointer passes through (CSS), so it stays open only over its host, and
@@ -43,10 +43,16 @@
 
 use rustc_hash::FxHashMap;
 use stencil_term::Kind;
-use stencil_ui::{AttrValue, HasUi, InlineStyle, NodeId, Tag, Ui, css::Property as P, gfx};
+use stencil_ui::{
+	AttrValue, HasUi, InlineStyle, NodeId, Tag, Ui,
+	css::Property as P,
+	gfx,
+	input::{HoverTiming, HoverWatch},
+	placement::{Side, place as place_overlay},
+};
 
 use crate::{
-	kinds::overlay::{self, Side},
+	kinds::overlay::{GAP, MARGIN},
 	props::Props,
 	view::{Cx, State, place},
 };
@@ -58,51 +64,6 @@ pub const WARM_MS: f64 = 200.0;
 /// How long (ms) an open card waits for the pointer to come back to its
 /// host or onto it.
 pub const GRACE_MS: f64 = 150.0;
-
-/// What the pointer does with the hosts.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Phase {
-	/// Over no host.
-	#[default]
-	Idle,
-	/// Resting on host element `host` until `due` (document ms).
-	Resting {
-		/// The host's element.
-		host: NodeId,
-		/// When its card opens.
-		due:  f64,
-	},
-	/// `host`'s card is open, the pointer on the host or the card.
-	Open {
-		/// The host's element.
-		host: NodeId,
-	},
-	/// `host`'s card is open, the pointer gone until `due`.
-	Leaving {
-		/// The host's element.
-		host: NodeId,
-		/// When the card closes.
-		due:  f64,
-	},
-}
-
-impl Phase {
-	/// The host whose card shows.
-	const fn shown(self) -> Option<NodeId> {
-		match self {
-			Self::Open { host } | Self::Leaving { host, .. } => Some(host),
-			Self::Idle | Self::Resting { .. } => None,
-		}
-	}
-
-	/// When it next changes on its own (document ms).
-	const fn due(self) -> Option<f64> {
-		match self {
-			Self::Resting { due, .. } | Self::Leaving { due, .. } => Some(due),
-			Self::Idle | Self::Open { .. } => None,
-		}
-	}
-}
 
 /// What a host element shows the card of.
 #[derive(Clone, Debug, PartialEq)]
@@ -139,12 +100,10 @@ pub struct Hover {
 	/// Drawn elements with a card: nodes' and their parts'.
 	hosts:      FxHashMap<NodeId, Host>,
 	/// What the pointer does.
-	phase:      Phase,
+	watch:      HoverWatch<NodeId>,
 	/// [`stencil_ui::input::InputState::dismissals`] as last seen (`None`
 	/// before the first tick).
 	dismissals: Option<u64>,
-	/// The host a dismissal silenced until the pointer leaves it.
-	silenced:   Option<NodeId>,
 	/// The card drawn.
 	card:       Option<Card>,
 }
@@ -231,52 +190,33 @@ pub(crate) fn tick<A: 'static>(ui: &Ui<A>, st: &mut State, now: f64) -> Option<f
 		.dismissals
 		.replace(dismissals)
 		.is_some_and(|d| d != dismissals);
-	if h.hosts.is_empty() && h.card.is_none() && h.phase == Phase::Idle {
-		return None;
-	}
 	let over = h.over(ui);
 	if dismissed {
-		h.silenced = over;
-		h.phase = Phase::Idle;
+		h.watch.dismiss(over, now, 0.0);
 	}
-	if h.silenced.is_some() && h.silenced != over {
-		h.silenced = None;
-	}
-	let over = over.filter(|&o| h.silenced != Some(o));
-	h.phase = match (h.phase, over) {
-		(Phase::Open { .. } | Phase::Leaving { .. }, Some(host)) => Phase::Open { host },
-		(Phase::Resting { host, due }, Some(o)) if o == host => {
-			if now >= due {
-				Phase::Open { host }
-			} else {
-				Phase::Resting { host, due }
-			}
+	let timing = HoverTiming {
+		delay: if ui.input().tooltip_warm(now) {
+			WARM_MS
+		} else {
+			DELAY_MS
 		},
-		(_, Some(host)) => {
-			let wait = if ui.input().tooltip_warm(now) {
-				WARM_MS
-			} else {
-				DELAY_MS
-			};
-			Phase::Resting { host, due: now + wait }
-		},
-		(Phase::Open { host }, None) => Phase::Leaving { host, due: now + GRACE_MS },
-		(Phase::Leaving { host, due }, None) if now < due => Phase::Leaving { host, due },
-		(_, None) => Phase::Idle,
+		warm:  0.0,
+		grace: GRACE_MS,
 	};
+	h.watch.follow(over, now, timing, true, false);
 	let drawn = h.card.as_ref().map(|c| c.host_el);
-	if drawn != h.phase.shown() {
+	if drawn != h.watch.shown().copied() {
 		st.dirty = true;
 		return Some(now);
 	}
-	h.phase.due()
+	h.watch.due()
 }
 
 /// Draws the card [`tick`] decided on, closing any other; true when the
 /// DOM changed.
 pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let doc = cx.doc();
-	let want = cx.st.hover.phase.shown().and_then(|el| {
+	let want = cx.st.hover.watch.shown().copied().and_then(|el| {
 		let host = cx.st.hover.hosts.get(&el)?;
 		let node = doc.get(&host.id)?;
 		let root = match &host.part {
@@ -299,8 +239,8 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let Some((host_el, host, root)) = want else {
 		// The host lost its card or went: nothing shows until the pointer
 		// comes back.
-		if cx.st.hover.phase.shown().is_some() {
-			cx.st.hover.phase = Phase::Idle;
+		if cx.st.hover.watch.shown().is_some() {
+			cx.st.hover.watch.clear();
 		}
 		return changed;
 	};
@@ -314,6 +254,8 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		ui.set_attr(el, "role", "tooltip");
 		ui.append(cx.st.regions[2], el);
 		ui.add_class(host_el, "sf-hc-open");
+		HoverWatch::<NodeId>::suppress_tooltip(ui, host_el, true);
+		HoverWatch::<NodeId>::suppress_tooltip(ui, el, true);
 		let title = if host.part.is_some() {
 			ui.attr(host_el, "title").cloned()
 		} else {
@@ -364,6 +306,7 @@ fn close<A: HasUi>(cx: &mut Cx<'_, A>) {
 	cx.ui.remove(card.el);
 	if cx.ui.contains(card.host_el) {
 		cx.ui.remove_class(card.host_el, "sf-hc-open");
+		HoverWatch::<NodeId>::suppress_tooltip(cx.ui, card.host_el, false);
 		let title = if card.host.part.is_some() {
 			card.title
 		} else {
@@ -409,7 +352,14 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let gfx::Size { w, h } = ui.box_size(el);
 	let natural = css(h - ui.client_size(el).h + ui.scroll_size(el).h);
 	let layer = ui.box_size(layer);
-	let at = overlay::place(anchor, [css(w), natural], [css(layer.w), css(layer.h)], Side::Below);
+	let at = place_overlay(
+		anchor,
+		[css(w), natural],
+		gfx::Rect::new(0.0, 0.0, css(layer.w), css(layer.h)),
+		GAP,
+		MARGIN,
+		Side::Below,
+	);
 	let mut style = InlineStyle::new().with(P::Left, at.x).with(P::Top, at.y);
 	if natural > at.max_h {
 		style = style.with(P::MaxHeight, at.max_h);

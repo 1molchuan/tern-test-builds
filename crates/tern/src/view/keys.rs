@@ -707,7 +707,8 @@ const fn local_keys(app: &Tern) -> bool {
 
 /// One Escape dismisses one layer of application chrome.
 fn dismiss_chrome(app: &mut Tern) -> bool {
-	super::tabdrag::cancel(app)
+	stencil_kit::dismiss_top_layer(app)
+		|| super::tabdrag::cancel(app)
 		|| super::panedrag::cancel(app)
 		|| menus::close(app)
 		|| super::surface::escape(app)
@@ -725,10 +726,8 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	let key = press.key.clone();
-	// The sign-in card keeps every shortcut from the window behind it, and
-	// takes its own keys when nothing in it has focus.
+	// The sign-in dialog owns its keys; window shortcuts stand down.
 	if super::account::is_shown(app) {
-		super::account::key(app, ev);
 		return;
 	}
 	super::termlinks::modifiers(app, ev.mods);
@@ -754,7 +753,9 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	// press inside the HUD left the slider unfocused.
 	if super::glass::is_open(app) {
 		if matches!(key, Key::Escape) {
-			super::glass::close(app);
+			if !stencil_kit::dismiss_top_layer(app) {
+				super::glass::close(app);
+			}
 			ev.prevent();
 			ev.stop();
 		}

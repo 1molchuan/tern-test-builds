@@ -22,7 +22,9 @@ use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
 use stencil_code::{CodeView, Diagnostic, Document, FileMeta, Kind, Layout};
 use stencil_icons::Icon;
-use stencil_kit::{Split, Tree, TreeItem, TreePane, TreePaneHandle};
+use stencil_kit::{
+	Empty, InlineEdit, Split, Tab as KitTab, Tabs, Tree, TreeItem, TreePane, TreePaneHandle,
+};
 use stencil_textbuf::{Rope, encoding};
 use stencil_thread::{Later, Wake};
 use stencil_ui::{
@@ -80,7 +82,7 @@ pub struct Panel {
 	/// The header's status note.
 	status:              NodeId,
 	/// The snippet name field (while renaming).
-	rename:              NodeId,
+	rename:              Option<NodeId>,
 	/// Holds one pane per open file.
 	body:                NodeId,
 	/// Shown with no file open.
@@ -159,10 +161,9 @@ impl Panel {
 		);
 		let r = ui!(ui, split.second =>
 			<div class="dt-src-main">
-				<div ref=tabs class="dt-src-tabs" role="tablist" aria-label="Open files"/>
+				<div ref=tabs/>
 				<div ref=head class="dt-src-head">
 					<span ref=path class="dt-src-path"/>
-					<input ref=rename class="dt-src-rename" aria-label="Snippet name" spellcheck="false"/>
 					<span ref=status class="dt-src-status" role="status"/>
 					<span class="dt-fill"/>
 					<button class="dt-tool sm dt-src-run" title="Run snippet  ⌘⏎" aria-label="Run snippet"
@@ -177,14 +178,21 @@ impl Panel {
 						on:click={|dt: &mut Front, _| save(dt)}><i:save/></button>
 				</div>
 				<div ref=body class="dt-src-body"/>
-				<div ref=empty class="dt-src-empty">
-					<p class="dt-src-empty-title">"No file open"</p>
-					<p>"Pick a stylesheet or a snippet in the navigator. Edits apply to the page as you type; ⌘S saves them to the source file."</p>
-				</div>
+				<div ref=empty/>
 			</div>
 		);
-		ui.on(r.rename, EventKind::KeyDown, |dt: &mut Front, ev| rename_key(dt, ev));
-		ui.on(r.rename, EventKind::Blur, |dt: &mut Front, _| finish_rename(dt, true));
+		Empty::<Front>::default()
+			.title("No file open")
+			.body(
+				"Pick a stylesheet or a snippet in the navigator. Edits apply to the page as you \
+				 type; ⌘S saves them to the source file.",
+			)
+			.skin(stencil_kit::EmptySkin {
+				root: "dt-src-empty",
+				title: "dt-src-empty-title",
+				..Default::default()
+			})
+			.mount_into(ui, r.empty);
 		ui.on(root, EventKind::KeyDown, |dt: &mut Front, ev| key(dt, ev));
 		let changes = changes::Drawer::mount(ui, hosts.drawer(DrawerTab::Changes));
 		let wake = Later::default();
@@ -196,7 +204,7 @@ impl Panel {
 			head: r.head,
 			path: r.path,
 			status: r.status,
-			rename: r.rename,
+			rename: None,
 			body: r.body,
 			empty: r.empty,
 			files: Vec::new(),
@@ -338,26 +346,9 @@ fn open(dt: &mut Front, key: Key) -> Option<usize> {
 	ui.set_attr(editor, "aria-label", name);
 	view.set_line_numbers(ui, true);
 	view.set_range(ui, &doc, 0..doc.text.len());
-	let item = key.item_id();
-	let r = ui!(ui, p.tabs =>
-		<div class="dt-src-tab" role="tab" tabindex="0" aria-selected="false" data-id={item}>
-			<span ref=label class="dt-src-tab-label">{label.as_str()}</span>
-			<button ref=close class="dt-src-tab-x" title="Close  ⌘W"><i:x/></button>
-		</div>
-	);
-	ui.set_attr(r.root, "aria-label", label.clone());
-	ui.set_attr(r.close, "aria-label", format!("Close {label}"));
-	ui.on(r.root, EventKind::Click, move |dt: &mut Front, _| {
-		if let Some(i) = dt.panels.sources.files.iter().position(|f| f.id == id) {
-			activate(dt, i);
-		}
-	});
-	ui.on(r.close, EventKind::Click, move |dt: &mut Front, ev| {
-		ev.stop();
-		if let Some(i) = dt.panels.sources.files.iter().position(|f| f.id == id) {
-			close(dt, i);
-		}
-	});
+	ui.set_attr(pane, "role", "tabpanel");
+	ui.set_attr(pane, "id", format!("dt-source-panel-{id}"));
+	ui.set_attr(pane, "aria-labelledby", format!("dt-source-tab-{id}"));
 	let version = doc.version;
 	let shown = matches!(key, Key::Sheet(_)).then_some(text);
 	p.files.push(File {
@@ -365,9 +356,8 @@ fn open(dt: &mut Front, key: Key) -> Option<usize> {
 		id,
 		view,
 		doc,
-		tab: r.root,
-		label: r.label,
-		close: r.close,
+		tab: pane,
+		label,
 		pane,
 		applied: version,
 		saved: version,
@@ -376,9 +366,71 @@ fn open(dt: &mut Front, key: Key) -> Option<usize> {
 		goto: None,
 	});
 	let i = p.files.len() - 1;
+	render_tabs(dt);
 	sync_errors(dt, i);
 	activate(dt, i);
 	Some(i)
+}
+
+/// Rebuilds the open-file strip while preserving the editor panes.
+fn render_tabs(dt: &mut Front) {
+	let Front { ui, panels, .. } = dt;
+	let p = &mut panels.sources;
+	ui.clear_children(p.tabs);
+	let items = p
+		.files
+		.iter()
+		.map(|file| {
+			KitTab::new(file.id.to_string(), &file.label)
+				.controls(format!("dt-source-panel-{}", file.id))
+				.closable()
+		})
+		.collect();
+	let selected = p
+		.active
+		.and_then(|i| p.files.get(i))
+		.map_or_else(String::new, |file| file.id.to_string());
+	let tabs = Tabs::<Front>::default()
+		.tabs(items)
+		.selected(selected)
+		.label("Open files")
+		.class("dt-src-tabs")
+		.tab_class("dt-src-tab")
+		.on_select(|dt, value| {
+			if let Some(i) = dt
+				.panels
+				.sources
+				.files
+				.iter()
+				.position(|f| f.id.to_string() == value)
+			{
+				activate(dt, i);
+			}
+		})
+		.on_close(|dt, value| {
+			if let Some(i) = dt
+				.panels
+				.sources
+				.files
+				.iter()
+				.position(|f| f.id.to_string() == value)
+			{
+				close(dt, i);
+			}
+		})
+		.mount(ui, p.tabs);
+	for (file, tab) in p.files.iter_mut().zip(tabs.tabs) {
+		file.tab = tab;
+		ui.set_attr(tab, "id", format!("dt-source-tab-{}", file.id));
+		ui.set_attr(tab, "data-id", file.key.item_id());
+		ui.toggle_class(tab, "dirty", file.dirty());
+		let name = if file.dirty() {
+			format!("{}, unsaved changes", file.label)
+		} else {
+			file.label.clone()
+		};
+		ui.set_attr(tab, "aria-label", name);
+	}
 }
 
 /// Makes tab `i` the active one.
@@ -391,6 +443,8 @@ fn activate(dt: &mut Front, i: usize) {
 		ui.toggle_class(f.pane, "on", on);
 		ui.toggle_class(f.tab, "on", on);
 		ui.set_attr(f.tab, "aria-selected", if on { "true" } else { "false" });
+		ui.set_attr(f.tab, "tabindex", if on { "0" } else { "-1" });
+		ui.set_attr(f.pane, "aria-hidden", if on { "false" } else { "true" });
 	}
 	ui.toggle_class(p.empty, "hidden", true);
 	let item = p.files[i].key.item_id();
@@ -442,14 +496,14 @@ fn close(dt: &mut Front, i: usize) {
 		snippet.text = file.doc.text.to_string();
 	}
 	ui.remove(file.pane);
-	ui.remove(file.tab);
 	p.active = match p.active {
 		_ if p.files.is_empty() => None,
 		Some(a) if a > i => Some(a - 1),
 		Some(a) if a == i => Some(i.min(p.files.len() - 1)),
 		other => other,
 	};
-	if let Some(a) = p.active {
+	render_tabs(dt);
+	if let Some(a) = dt.panels.sources.active {
 		activate(dt, a);
 	} else {
 		let p = &mut dt.panels.sources;
@@ -580,7 +634,7 @@ fn mark_tab(dt: &mut Front, i: usize) {
 	let file = &panels.sources.files[i];
 	let dirty = file.dirty();
 	ui.toggle_class(file.tab, "dirty", dirty);
-	let label = ui.text_content(file.label);
+	let label = file.label.clone();
 	let name = if dirty {
 		format!("{label}, unsaved changes")
 	} else {
@@ -778,37 +832,36 @@ fn start_rename(dt: &mut Front) {
 	let Some(name) = p.snippets.iter().find(|s| s.n == n).map(|s| s.name.clone()) else {
 		return;
 	};
-	let (head, rename) = (p.head, p.rename);
-	dt.ui.set_input_value(rename, &name);
+	let head = p.head;
+	if dt.panels.sources.rename.is_some() {
+		return;
+	}
 	dt.ui.add_class(head, "renaming");
-	dt.ui.focus(rename);
+	let edit = InlineEdit::<Front>::default()
+		.value(name)
+		.label("Snippet name")
+		.class("dt-src-rename")
+		.on_commit(|dt, name| finish_rename(dt, Some(name)))
+		.on_cancel(|dt| {
+			finish_rename(dt, None);
+			focus_active(dt);
+		})
+		.mount(&mut dt.ui, head);
+	dt.ui
+		.insert_before(head, edit.input, Some(dt.panels.sources.status));
+	dt.panels.sources.rename = Some(edit.input);
 }
 
-/// ⏎ commits the name, Esc cancels.
-fn rename_key(dt: &mut Front, ev: &mut Event) {
-	let commit = match ev.key {
-		Some(UiKey::Enter) => true,
-		Some(UiKey::Escape) => false,
-		_ => return,
+/// Removes the name field and applies a nonempty name.
+fn finish_rename(dt: &mut Front, name: Option<&str>) {
+	let Some(input) = dt.panels.sources.rename.take() else {
+		return;
 	};
-	ev.prevent();
-	ev.stop();
-	finish_rename(dt, commit);
-	focus_active(dt);
-}
-
-/// Hides the name field, renaming the active snippet when `commit`.
-fn finish_rename(dt: &mut Front, commit: bool) {
-	let (head, rename) = (dt.panels.sources.head, dt.panels.sources.rename);
-	if !dt.ui.has_class(head, "renaming") {
-		return;
+	dt.ui.remove_class(dt.panels.sources.head, "renaming");
+	dt.ui.remove(input);
+	if let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) {
+		rename_snippet(dt, name);
 	}
-	dt.ui.remove_class(head, "renaming");
-	let name = dt.ui.input_value(rename).trim().to_owned();
-	if !commit || name.is_empty() {
-		return;
-	}
-	rename_snippet(dt, &name);
 }
 
 /// Renames the active snippet to `name`.
@@ -821,11 +874,11 @@ pub(super) fn rename_snippet(dt: &mut Front, name: &str) {
 	if let Some(snippet) = p.snippets.iter_mut().find(|s| s.n == n) {
 		name.clone_into(&mut snippet.name);
 	}
-	let file = &p.files[i];
-	ui.set_text(file.label, name);
-	ui.set_attr(file.close, "aria-label", format!("Close {name}"));
+	let file = &mut p.files[i];
+	name.clone_into(&mut file.label);
 	ui.set_attr(file.view.root(), "aria-label", name.to_owned());
 	p.snippets_dirty = true;
+	render_tabs(dt);
 	mark_tab(dt, i);
 	render_tree(dt);
 }

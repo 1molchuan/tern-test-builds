@@ -1,0 +1,79 @@
+/* Shared chrome layout; applications may supply their own visual skin. */
+.kit-toolbar,
+.kit-tabs,
+.kit-breadcrumbs {
+	display: flex;
+	align-items: center;
+}
+.kit-tab {
+	display: flex;
+	align-items: center;
+	color: var(--t3);
+	transition:
+		color 0.15s var(--ease),
+		background-color 0.15s var(--ease),
+		box-shadow 0.15s var(--ease);
+}
+.kit-tab:hover {
+	color: var(--t1);
+	background-color: var(--l1);
+}
+.kit-tabs-underline .kit-tab {
+	border-bottom: 2px solid transparent;
+}
+.kit-tabs-underline .kit-tab[aria-selected="true"] {
+	border-bottom-color: var(--accent);
+	color: var(--t1);
+}
+.kit-crumb {
+	color: var(--t3);
+}
+.kit-crumb-current {
+	color: var(--t1);
+}
+.kit-crumb-separator {
+	color: var(--t4);
+}
+.kit-tab-item {
+	display: inline-flex;
+	align-items: center;
+}
+.kit-tab-badge {
+	margin-left: 4px;
+	color: var(--t3);
+}
+.kit-tab-close {
+	color: var(--t3);
+}
+.kit-pager {
+	display: flex;
+	align-items: center;
+}
+.kit-pager-spacer {
+	flex: 1 1 0;
+}
+.kit-toolbar-lead,
+.kit-toolbar-title,
+.kit-toolbar-actions,
+.kit-toolbar-menu,
+.kit-pager-label {
+	display: inline-flex;
+	align-items: center;
+}
+.kit-toolbar-title {
+	flex: 1;
+}
+.kit-pager-page {
+	color: var(--t3);
+}
+.kit-pager-page[aria-current="page"] {
+	color: var(--t1);
+	background: var(--l2);
+}
+.kit-pager-dot {
+	border-radius: 999px;
+}
+.kit-statusbar {
+	display: flex;
+	align-items: center;
+}

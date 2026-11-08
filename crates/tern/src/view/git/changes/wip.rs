@@ -15,8 +15,9 @@ use stencil_git::{
 	ops::Op,
 	repo::RepoSession,
 };
+use stencil_kit::Empty;
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, NodeId, ui};
+use stencil_ui::{Component, EventKind, NodeId, ui};
 
 use super::files::{self, Entry, ListKind, Sheet};
 use crate::view::{
@@ -123,13 +124,18 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 		mount_staging(app, sheet, scroll, staging);
 	}
 	if !dirty {
-		ui!(&mut app.ui, scroll =>
-			<section class="ki-empty">
-				<div class="ring"><i:check/></div>
-				<div class="t">"Working tree clean"</div>
-				<div class="s">"Nothing to commit. Edits, new files and deletions show up here as you make them."</div>
-			</section>
-		);
+		Empty::default()
+			.icon(Icon::Check)
+			.title("Working tree clean")
+			.body("Nothing to commit. Edits, new files and deletions show up here as you make them.")
+			.skin(stencil_kit::EmptySkin {
+				root: "ki-empty",
+				icon: "ring",
+				title: "t",
+				body: "s",
+				..Default::default()
+			})
+			.mount(&mut app.ui, scroll);
 		return;
 	}
 

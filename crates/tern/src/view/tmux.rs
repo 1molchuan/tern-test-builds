@@ -194,18 +194,23 @@ fn fill_windows(ui: &mut Ui<Tern>, list: NodeId, host: u64, windows: &[TmuxWindo
 		let title = format!("Window {}: {}", w.index, w.name);
 		let extra = marks(&w.flags);
 		let unmarked = extra.is_empty();
-		let r = ui!(ui, list =>
-			<button ref=button class="tn-tmux-win" title={title.clone()} aria-label={title}
-				on:click={move |app: &mut Tern, _| app.session.tmux_window(host, window)}>
-				<span class="tn-tmux-lbl">{label}</span>
-				<span ref=flags class="tn-tmux-fl">{extra}</span>
-			</button>
-		);
-		ui.toggle_class(r.button, "on", w.active);
-		ui.toggle_class(r.button, "bell", w.flags.contains('!'));
-		ui.toggle_class(r.button, "act", w.flags.contains(['#', '~']));
-		ui.toggle_class(r.button, "zoom", w.flags.contains('Z'));
-		ui.toggle_class(r.flags, "none", unmarked);
+		let super::tabrow::Row::Tmux { root, title: label_node, meta } =
+			super::tabrow::mount(ui, list, super::tabrow::Layout::Tmux)
+		else {
+			unreachable!()
+		};
+		ui.set_attr(root, "title", title.clone());
+		ui.set_attr(root, "aria-label", title);
+		ui.set_text(label_node, &label);
+		ui.set_text(meta, &extra);
+		ui.on(root, EventKind::Click, move |app: &mut Tern, _| {
+			app.session.tmux_window(host, window);
+		});
+		ui.toggle_class(root, "on", w.active);
+		ui.toggle_class(root, "bell", w.flags.contains('!'));
+		ui.toggle_class(root, "act", w.flags.contains(['#', '~']));
+		ui.toggle_class(root, "zoom", w.flags.contains('Z'));
+		ui.toggle_class(meta, "none", unmarked);
 	}
 }
 

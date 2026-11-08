@@ -5,11 +5,9 @@
 //! and so does Space on the selected commit; Esc, Space again or a press
 //! outside closes it. One peek is open in the window at a time.
 
-use stencil_git::model::{RefKind, RefLabel};
-use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, css::Property as P, ui};
 
-use super::{avatar, fmt};
+use super::{commit_row, fmt, ref_label};
 use crate::view::Tern;
 
 /// Gap between the card and the viewport edge (px).
@@ -50,7 +48,7 @@ pub fn open(app: &mut Tern, id: u64, commit: &str, row: NodeId, x: f32) -> bool 
 				</div>
 				<span class="kpk-date">{fmt::date(c.time)}</span>
 			</div>
-			<div class="kpk-subj">{c.subject.clone()}</div>
+			<div ref=subject class="kpk-subj"/>
 			<div ref=sum class="kpk-sum">{c.summary.clone()}</div>
 			<div ref=refs class="kpk-refs"/>
 			<div class="kpk-foot">
@@ -69,11 +67,14 @@ pub fn open(app: &mut Tern, id: u64, commit: &str, row: NodeId, x: f32) -> bool 
 		ui.remove(r.refs);
 	}
 	for label in &c.refs {
-		let (icon, class) = look(label);
-		let chip = ui!(ui, r.refs => <span class="kpk-ref">{icon}<span class="nm">{name(label)}</span></span>).root;
-		ui.add_class(chip, class);
+		ref_label::mount(app, r.refs, label, ref_label::Style::Peek);
 	}
-	avatar::mount(app, r.av, &c.author, &c.email, "lg");
+	commit_row::fill(app, &c, commit_row::Slots {
+		subject:      r.subject,
+		sha:          None,
+		avatar:       r.av,
+		avatar_class: "lg",
+	});
 	place(app, r.root, row, x);
 	app.git.peek.pop = Some(r.root);
 	app.ui.light_dismiss(r.root, None, |app: &mut Tern| {
@@ -106,31 +107,6 @@ fn place(app: &mut Tern, pop: NodeId, row: NodeId, x: f32) {
 		.style(pop)
 		.set(P::Left, z.local(left))
 		.set(P::Top, z.local(top));
-}
-
-/// A ref label's icon and tint class.
-const fn look(label: &RefLabel) -> (Icon, &'static str) {
-	match label.kind {
-		RefKind::Branch if label.local && label.head => (Icon::Check, "br"),
-		RefKind::Branch if label.local => (Icon::Branch, "br"),
-		RefKind::Branch => (Icon::Globe, "rm"),
-		RefKind::Tag => (Icon::Tag, "tg"),
-		RefKind::Worktree => (Icon::Layers, "wt"),
-		RefKind::Head => (Icon::Commit, "hd"),
-	}
-}
-
-/// A ref label's full name (`origin/x` for a remote-only branch, `main ·
-/// origin` for a local branch with remote twins).
-fn name(label: &RefLabel) -> String {
-	match (label.kind, label.local, label.remotes.as_slice()) {
-		(RefKind::Branch, false, [remote, ..]) => format!("{remote}/{}", label.name),
-		(RefKind::Branch, true, remotes) if !remotes.is_empty() => {
-			format!("{} · {}", label.name, remotes.join(", "))
-		},
-		(RefKind::Head, ..) => String::from("HEAD"),
-		_ => label.name.clone(),
-	}
 }
 
 /// Closes the peek; returns whether it was open.

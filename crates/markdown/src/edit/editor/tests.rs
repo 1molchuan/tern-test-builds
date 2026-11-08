@@ -11,7 +11,7 @@ use stencil_ui::{
 	BeforeInput, EditCommand, Key, KeyPress, Modifiers, NodeId, PointerButton, Tag, Ui, gfx::Rect,
 };
 
-use super::{Editor, EditorEvent, Output};
+use super::{Editor, EditorEvent, Output, Trigger, TriggerStart, find_trigger};
 use crate::edit::{
 	model::{MarkType, NodeType},
 	source,
@@ -53,7 +53,12 @@ fn mount(src: &str) -> T {
 	let scroll = ui.create(Tag::Div);
 	ui.add_class(scroll, "scroll");
 	ui.append(body, scroll);
-	let ed = Editor::mount(&mut ui, scroll, src, &mut PlainViews);
+	let mut ed = Editor::mount(&mut ui, scroll, src, &mut PlainViews);
+	ed.set_triggers(vec![Trigger {
+		id:    "slash".into(),
+		text:  "/".into(),
+		start: TriggerStart::SpaceStart,
+	}]);
 	ui.update(0.0);
 	T { ui, ed }
 }
@@ -648,28 +653,79 @@ fn read_text_after_an_undo_restores_tree_and_selection() {
 }
 
 #[test]
+fn registered_triggers_match_positions_and_longest_tokens() {
+	let triggers = vec![
+		Trigger { id: "wiki".into(), text: "[[".into(), start: TriggerStart::Anywhere },
+		Trigger { id: "mention".into(), text: "@".into(), start: TriggerStart::WordStart },
+		Trigger { id: "emoji".into(), text: ":".into(), start: TriggerStart::LineStart },
+	];
+	let t = mount("hello [[page");
+	assert_eq!(
+		find_trigger(&t.ed.state.doc, 13, &triggers),
+		Some(("wiki".into(), 7..13, "page".into()))
+	);
+	let t = mount("a@name");
+	assert_eq!(find_trigger(&t.ed.state.doc, 7, &triggers), None);
+	let t = mount("a @name");
+	assert_eq!(
+		find_trigger(&t.ed.state.doc, 8, &triggers),
+		Some(("mention".into(), 3..8, "name".into()))
+	);
+	let t = mount(":smile");
+	assert_eq!(
+		find_trigger(&t.ed.state.doc, 7, &triggers),
+		Some(("emoji".into(), 1..7, "smile".into()))
+	);
+}
+
+#[test]
+fn space_trigger_checks_the_preceding_text_node() {
+	let triggers =
+		[Trigger { id: "slash".into(), text: "/".into(), start: TriggerStart::SpaceStart }];
+	let t = mount("**a**/x");
+	assert_eq!(find_trigger(&t.ed.state.doc, 4, &triggers), None);
+	let t = mount("**a** /x");
+	assert_eq!(
+		find_trigger(&t.ed.state.doc, 5, &triggers),
+		Some(("slash".into(), 3..5, "x".into()))
+	);
+}
+
+#[test]
 fn slash_opens_filters_and_exits() {
 	let mut t = mount("");
 	t.type_text("/");
 	let events = t.ed.take_events();
 	assert!(
-		events.contains(&EditorEvent::Slash { range: 1..2, query: String::new() }),
+		events.contains(&EditorEvent::Trigger {
+			id:    "slash".into(),
+			range: 1..2,
+			query: String::new(),
+		}),
 		"{events:?}"
 	);
 	t.type_text("he");
 	let events = t.ed.take_events();
 	assert!(
-		events.contains(&EditorEvent::Slash { range: 1..4, query: "he".to_owned() }),
+		events.contains(&EditorEvent::Trigger {
+			id:    "slash".into(),
+			range: 1..4,
+			query: "he".to_owned(),
+		}),
 		"{events:?}"
 	);
 	assert!(t.press(Key::Escape, Modifiers::default()));
-	assert!(t.ed.take_events().contains(&EditorEvent::SlashExit));
+	assert!(
+		t.ed
+			.take_events()
+			.contains(&EditorEvent::TriggerExit { id: "slash".into() })
+	);
 	t.type_text("a");
 	assert!(
 		!t.ed
 			.take_events()
 			.iter()
-			.any(|e| matches!(e, EditorEvent::Slash { .. })),
+			.any(|e| matches!(e, EditorEvent::Trigger { .. })),
 		"a dismissed trigger stays closed"
 	);
 	// After a word it does not open; after a space it does.
@@ -679,18 +735,22 @@ fn slash_opens_filters_and_exits() {
 		!t.ed
 			.take_events()
 			.iter()
-			.any(|e| matches!(e, EditorEvent::Slash { .. }))
+			.any(|e| matches!(e, EditorEvent::Trigger { .. }))
 	);
 	t.type_text(" /");
-	assert!(
-		t.ed
-			.take_events()
-			.contains(&EditorEvent::Slash { range: 4..5, query: String::new() })
-	);
+	assert!(t.ed.take_events().contains(&EditorEvent::Trigger {
+		id:    "slash".into(),
+		range: 4..5,
+		query: String::new(),
+	}));
 	// Leaving the range exits.
 	assert!(t.press(Key::Left, Modifiers::default()));
 	assert!(t.press(Key::Left, Modifiers::default()));
-	assert!(t.ed.take_events().contains(&EditorEvent::SlashExit));
+	assert!(
+		t.ed
+			.take_events()
+			.contains(&EditorEvent::TriggerExit { id: "slash".into() })
+	);
 }
 
 #[test]

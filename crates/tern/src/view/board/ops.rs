@@ -964,10 +964,9 @@ pub(super) fn focus_filter(app: &mut Tern, id: u64) {
 }
 
 /// The filter's text changed.
-pub(super) fn filtered(app: &mut Tern, id: u64, ev: &Event) {
-	let text = app.ui.input_value(ev.target).to_owned();
+pub(super) fn filtered(app: &mut Tern, id: u64, text: &str) {
 	if let Some(view) = view_mut(app, id) {
-		view.query = text;
+		text.clone_into(&mut view.query);
 		view.touch();
 	}
 	app.render();
@@ -1016,8 +1015,8 @@ pub(super) fn clear_filter(app: &mut Tern, id: u64) {
 	view.refocus = true;
 	view.reveal = true;
 	view.touch();
-	let filter = view.bar.filter;
-	app.ui.set_input_value(filter, "");
+	let filter = view.bar.filter_field;
+	filter.set_value(&mut app.ui, "");
 	app.render();
 }
 

@@ -65,6 +65,7 @@ use super::{
 	Tern, account,
 	commands::Command,
 	deck::{self, Card, Deck},
+	edge_panel::Drag,
 	hosts, inbox, menus, palette, place, prefs, stage,
 	tabbar::{self, TabRow},
 };
@@ -97,12 +98,6 @@ const SUB_MS: f64 = 1600.0;
 /// How fast a released drag must move to settle the way it went, however far
 /// out the drawer is (px/ms).
 const FLING: f32 = 0.35;
-/// How far back (ms) a drag's moves give its speed as it lets go, as a
-/// `UIKit` pan's velocity does: a finger slowing in its last moves before it
-/// lifts still flings the drawer the way it went.
-const VELOCITY_MS: f64 = 100.0;
-/// The most moves a drag keeps for its speed (100 ms of a 120 Hz screen's).
-const RECENT: usize = 16;
 /// How far a press on the open drawer or the scrim travels sideways before
 /// it drags the drawer (px).
 const SLOP: f32 = 10.0;
@@ -218,24 +213,6 @@ struct Drawer {
 	hosts:  NodeId,
 	/// The appearance switch.
 	theme:  NodeId,
-}
-
-/// A drag moving the drawer.
-#[derive(Clone, Copy, Debug)]
-struct Drag {
-	/// How far out the drawer was at the press (0 in, 1 out).
-	from:   f32,
-	/// The pointer's x at the press (viewport px).
-	x0:     f32,
-	/// The drawer's width (px): a drag across it moves it all the way.
-	width:  f32,
-	/// How far out it is now.
-	at:     f32,
-	/// The pointer's recent x positions and when (document ms), oldest
-	/// first: the ones up to [`VELOCITY_MS`] before the latest.
-	recent: [(f32, f64); RECENT],
-	/// How many of `recent` are set.
-	len:    usize,
 }
 
 /// Who the avatars show: the signed-in Stencil account (its picture once
@@ -899,23 +876,19 @@ fn sync_drawer(app: &mut Tern) {
 fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space) {
 	let id = space.id;
 	let count = space.tabs.len();
-	let r = ui!(ui, host =>
-		<section class="dw-space" class:on={space.on}>
-			<div class="dw-sh">
-				<button class="dw-sn" aria-current={if space.on { "true" } else { "false" }}
-					on:click={move |app: &mut Tern, _| switch(app, id)}>
-					<span class="lbl">{space.name.clone()}</span>
-					<span class="meta">{count.to_string()}</span>
-				</button>
-				<button class="icon-btn dw-sadd" aria-label={format!("New tab in {}", space.name)}
-					title={format!("New tab in {}", space.name)}
-					on:click={move |app: &mut Tern, _| new_tab_in(app, id)}><i:plus/></button>
-			</div>
-			<div ref=tabs class="dw-tabs" role="list"/>
-		</section>
-	);
+	let super::tabrow::Group::Phone { tabs, select, add } =
+		super::tabrow::group(ui, host, super::tabrow::GroupLayout::Phone {
+			name: &space.name,
+			count,
+			current: space.on,
+		})
+	else {
+		unreachable!()
+	};
+	ui.on(select, stencil_ui::EventKind::Click, move |app: &mut Tern, _| switch(app, id));
+	ui.on(add, stencil_ui::EventKind::Click, move |app: &mut Tern, _| new_tab_in(app, id));
 	if count == 0 {
-		ui!(ui, r.tabs => <div class="dw-none">"No tabs"</div>);
+		ui!(ui, tabs => <div class="dw-none">"No tabs"</div>);
 	}
 	for (row, panes) in &space.tabs {
 		let index = row.index;
@@ -925,36 +898,32 @@ fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space) {
 		} else {
 			row.sub.as_str()
 		};
-		let t = ui!(ui, r.tabs =>
-			<button class="dw-tab" class:on={row.on} role="listitem"
-				aria-current={if row.on { "true" } else { "false" }}
-				on:click={move |app: &mut Tern, _| show_tab(app, index)}
-				on:pointerdown={move |app: &mut Tern, ev: &mut Event| {
-					// A long press (a finger's secondary press) or a
-					// secondary click: the tab's menu, the tab shown.
-					if ev.button == PointerButton::Secondary {
-						tabbar::tab_press(app, index, ev);
-					}
-				}}>
-				<span ref=dk class="dw-dk"/>
-				<span class="dw-tx">
-					<span class="dw-tt">{row.title.clone()}</span>
-					<span class="dw-sub">{sub.to_owned()}</span>
-				</span>
-				<span class="tn-tc" aria-hidden="true"/>
-			</button>
-		);
-		deck::mount(ui, t.dk, &row.deck, None);
-		tabbar::color(ui, t.root, row.color);
+		let super::tabrow::Row::Phone { root, icon, title, sub: sub_node } =
+			super::tabrow::mount(ui, tabs, super::tabrow::Layout::Phone)
+		else {
+			unreachable!()
+		};
+		ui.toggle_class(root, "on", row.on);
+		ui.set_attr(root, "aria-current", if row.on { "true" } else { "false" });
+		ui.set_text(title, &row.title);
+		ui.set_text(sub_node, sub);
+		ui.on(root, stencil_ui::EventKind::Click, move |app: &mut Tern, _| show_tab(app, index));
+		ui.on(root, stencil_ui::EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+			if ev.button == PointerButton::Secondary {
+				tabbar::tab_press(app, index, ev);
+			}
+		});
+		deck::mount(ui, icon, &row.deck, None);
+		tabbar::color(ui, root, row.color);
 		let label = if sub.is_empty() {
 			row.title.clone()
 		} else {
 			format!("{}, {sub}", row.title)
 		};
-		ui.set_attr(t.root, "aria-label", label);
+		ui.set_attr(root, "aria-label", label);
 		for pane in panes {
 			let id = pane.id;
-			let p = ui!(ui, r.tabs =>
+			let p = ui!(ui, tabs =>
 				<button class="dw-pane" class:on={pane.on && row.on} role="listitem"
 					aria-label={format!("{}, pane of {}", pane.label, row.title)}
 					on:click={move |app: &mut Tern, _| show_pane(app, index, id)}>
@@ -1158,9 +1127,7 @@ fn begin(app: &mut Tern, from: f32, ev: &Event) {
 		app.ui.add_class(node, "ph-drag");
 	}
 	let width = app.ui.rect(root).w.max(1.0);
-	let mut drag = Drag { from, x0: ev.x, width, at: from, recent: [(0.0, 0.0); RECENT], len: 0 };
-	drag.sample(ev.x, ev.time);
-	app.phone.drag = Some(drag);
+	app.phone.drag = Some(Drag::new(from, ev.x, width, ev.time));
 }
 
 /// Moves the drawer with the pointer at `x` (document time `t`).
@@ -1168,8 +1135,7 @@ fn follow_drag(app: &mut Tern, x: f32, t: f64) {
 	let Some(mut drag) = app.phone.drag else {
 		return;
 	};
-	drag.at = (drag.from + (x - drag.x0) / drag.width).clamp(0.0, 1.0);
-	drag.sample(x, t);
+	drag.follow(x, t);
 	app.phone.drag = Some(drag);
 	let (at, width) = (drag.at, drag.width);
 	let [root, scrim, win] = moving(app);
@@ -1197,7 +1163,7 @@ fn release(app: &mut Tern, _: &mut Event) {
 		return;
 	};
 	end_drag(app);
-	match (drag.settles_open(), app.phone.open) {
+	match (drag.settles_open(FLING), app.phone.open) {
 		(true, false) => open(app),
 		(false, true) => close(app),
 		_ => {},
@@ -1209,51 +1175,6 @@ fn release(app: &mut Tern, _: &mut Event) {
 fn cancel(app: &mut Tern, _: &mut Event) {
 	app.phone.press = None;
 	end_drag(app);
-}
-
-impl Drag {
-	/// Whether letting go leaves the drawer open: the way it moved when
-	/// flung past [`FLING`], else whether it is at least half out.
-	fn settles_open(&self) -> bool {
-		let speed = self.speed();
-		if speed.abs() > FLING {
-			speed > 0.0
-		} else {
-			self.at >= 0.5
-		}
-	}
-
-	/// Records the pointer at `x` at document time `t`, forgetting the moves
-	/// more than [`VELOCITY_MS`] before it (and the oldest past [`RECENT`]).
-	fn sample(&mut self, x: f32, t: f64) {
-		if self.len > 0 && self.recent[self.len - 1].1 >= t {
-			self.recent[self.len - 1] = (x, t);
-		} else if self.len < RECENT {
-			self.recent[self.len] = (x, t);
-			self.len += 1;
-		} else {
-			self.recent.rotate_left(1);
-			self.recent[RECENT - 1] = (x, t);
-		}
-		let stale = self.recent[..self.len]
-			.iter()
-			.take_while(|&&(_, at)| t - at > VELOCITY_MS)
-			.count();
-		self.recent.copy_within(stale..self.len, 0);
-		self.len -= stale;
-	}
-
-	/// How fast it moves (px/ms, positive outward): its travel over the last
-	/// [`VELOCITY_MS`], none under a millisecond of it.
-	fn speed(&self) -> f32 {
-		let moves = &self.recent[..self.len];
-		let (Some(&(x0, t0)), Some(&(x1, t1))) = (moves.first(), moves.last()) else {
-			return 0.0;
-		};
-		#[expect(clippy::cast_possible_truncation, reason = "a drag's milliseconds")]
-		let dt = (t1 - t0) as f32;
-		if dt < 1.0 { 0.0 } else { (x1 - x0) / dt }
-	}
 }
 
 /// Ends a drag: the drawer and the rest let go of the pointer's offsets and
@@ -1314,49 +1235,5 @@ impl Script {
 		}
 		app.render();
 		Ok(Settle::After(450.0))
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	/// A drag at rest at `at` (how far out), from the pointer at 0 at time 0.
-	fn drag(at: f32) -> Drag {
-		let mut drag =
-			Drag { from: 0.0, x0: 0.0, width: 300.0, at, recent: [(0.0, 0.0); RECENT], len: 0 };
-		drag.sample(0.0, 0.0);
-		drag
-	}
-
-	#[test]
-	fn a_flick_wins_over_how_far_the_drawer_is_out() {
-		let settles = |at: f32, speed: f32| {
-			let mut drag = drag(at);
-			drag.sample(speed * 10.0, 10.0);
-			drag.settles_open()
-		};
-		assert!(settles(0.2, FLING * 2.0), "a quick pull opens it from barely out");
-		assert!(!settles(0.9, -FLING * 2.0), "a quick push closes it from nearly out");
-		assert!(settles(0.5, 0.1), "a slow drag half out stays out");
-		assert!(!settles(0.45, FLING * 0.9), "short of a flick, where it is decides");
-	}
-
-	/// A pull from the edge that slows in its last moves before the finger
-	/// lifts flings by how fast it went over the last 100 ms; a finger that
-	/// rested longer than that lifts without a flick.
-	#[test]
-	fn a_pull_slowing_as_it_lifts_still_flings() {
-		let mut pull = drag(0.0);
-		let (mut x, mut t) = (0.0, 0.0);
-		for step in [7.0; 10].into_iter().chain([1.0; 4]) {
-			x += step;
-			t += 8.0;
-			pull.sample(x, t);
-		}
-		pull.at = x / 320.0;
-		assert!(pull.settles_open(), "74 px in 112 ms, the last 32 ms slow, open it");
-		pull.sample(x, t + 150.0);
-		assert!(!pull.settles_open(), "resting before the lift, where it is decides");
 	}
 }

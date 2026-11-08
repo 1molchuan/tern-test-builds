@@ -135,6 +135,429 @@ pub fn push_recent(recent: &mut Vec<String>, color: &str, max: usize) {
 /// How many recent colors the picker shows.
 pub const RECENT_MAX: usize = SWATCH_COLUMNS;
 
+/// Classes for the slots of an inline [`ColorSpectrum`]. Empty strings add no
+/// class.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ColorSpectrumClasses {
+	/// Outer container.
+	pub root:         &'static str,
+	/// Swatch group.
+	pub swatches:     &'static str,
+	/// Spectrum field.
+	pub field:        &'static str,
+	/// Spectrum knob.
+	pub knob:         &'static str,
+	/// Recent colors group.
+	pub recent:       &'static str,
+	/// Recent colors label.
+	pub recent_label: &'static str,
+	/// Recent color buttons' container.
+	pub chips:        &'static str,
+}
+
+/// Callback receiving a spectrum point as hue in degrees and HSL lightness.
+type OnSpectrum<A> = Rc<dyn Fn(&mut A, &[f32; 2])>;
+
+/// Inline swatch and recent-color slots around a two-dimensional HSL spectrum.
+///
+/// The application owns the swatches, recent colors and selection. Populate the
+/// slots with [`ColorSpectrumHandle::swatch`], and synchronize the field with
+/// [`ColorSpectrumHandle::set_point`]. Pointer drags preview until release;
+/// cancellation restores the previous point. Arrow keys commit immediately.
+pub struct ColorSpectrum<A: 'static> {
+	classes:        ColorSpectrumClasses,
+	root_role:      Option<String>,
+	label:          String,
+	swatches_label: String,
+	field_label:    String,
+	field_title:    Option<String>,
+	recent_label:   String,
+	recent_text:    String,
+	on_preview:     Option<OnSpectrum<A>>,
+	on_commit:      Option<OnSpectrum<A>>,
+	on_cancel:      Option<OnClose<A>>,
+}
+
+impl<A: 'static> ColorSpectrum<A> {
+	/// Creates an inline spectrum with caller-supplied slot classes.
+	pub fn new(classes: ColorSpectrumClasses) -> Self {
+		Self {
+			classes,
+			root_role: Some("dialog".into()),
+			label: "Colors".into(),
+			swatches_label: "Swatches".into(),
+			field_label: "Custom color".into(),
+			field_title: Some("Custom color  ←→ hue · ↑↓ shade".into()),
+			recent_label: "Recent colors".into(),
+			recent_text: "Recent".into(),
+			on_preview: None,
+			on_commit: None,
+			on_cancel: None,
+		}
+	}
+
+	/// Overrides the root role; `None` leaves it without an explicit role.
+	#[must_use]
+	pub fn root_role(mut self, role: Option<&str>) -> Self {
+		self.root_role = role.map(str::to_owned);
+		self
+	}
+
+	/// Sets the accessible name of the root.
+	#[must_use]
+	pub fn label(mut self, label: impl Into<String>) -> Self {
+		self.label = label.into();
+		self
+	}
+
+	/// Sets the accessible name of the swatches group.
+	#[must_use]
+	pub fn swatches_label(mut self, label: impl Into<String>) -> Self {
+		self.swatches_label = label.into();
+		self
+	}
+
+	/// Sets the accessible name of the spectrum field.
+	#[must_use]
+	pub fn field_label(mut self, label: impl Into<String>) -> Self {
+		self.field_label = label.into();
+		self
+	}
+
+	/// Sets or removes the spectrum field's tooltip.
+	#[must_use]
+	pub fn field_title(mut self, title: Option<&str>) -> Self {
+		self.field_title = title.map(str::to_owned);
+		self
+	}
+
+	/// Sets the accessible name of the recent colors group.
+	#[must_use]
+	pub fn recent_label(mut self, label: impl Into<String>) -> Self {
+		self.recent_label = label.into();
+		self
+	}
+
+	/// Sets the visible recent colors heading.
+	#[must_use]
+	pub fn recent_text(mut self, text: impl Into<String>) -> Self {
+		self.recent_text = text.into();
+		self
+	}
+
+	/// Sets the callback for live pointer previews.
+	#[must_use]
+	pub fn on_preview(mut self, f: impl Fn(&mut A, &[f32; 2]) + 'static) -> Self {
+		self.on_preview = Some(Rc::new(f));
+		self
+	}
+
+	/// Sets the callback for pointer release and keyboard commits.
+	#[must_use]
+	pub fn on_commit(mut self, f: impl Fn(&mut A, &[f32; 2]) + 'static) -> Self {
+		self.on_commit = Some(Rc::new(f));
+		self
+	}
+
+	/// Sets the callback for a cancelled pointer drag.
+	#[must_use]
+	pub fn on_cancel(mut self, f: impl Fn(&mut A) + 'static) -> Self {
+		self.on_cancel = Some(Rc::new(f));
+		self
+	}
+}
+
+/// Retained nodes and slot operations for an inline [`ColorSpectrum`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColorSpectrumHandle {
+	/// Outer container.
+	pub root:         NodeId,
+	/// Swatches group.
+	pub swatches:     NodeId,
+	/// Keyboard and pointer spectrum field.
+	pub field:        NodeId,
+	/// Spectrum knob.
+	pub knob:         NodeId,
+	/// Recent colors group.
+	pub recent:       NodeId,
+	/// Recent colors label.
+	pub recent_label: NodeId,
+	/// Recent color buttons' container.
+	pub chips:        NodeId,
+}
+
+impl Handle for ColorSpectrumHandle {
+	fn root(&self) -> NodeId {
+		self.root
+	}
+}
+
+impl ColorSpectrumHandle {
+	/// Restores the last keyboard point without changing the displayed knob.
+	pub fn seed_point<A: 'static>(self, ui: &mut Ui<A>, point: [f32; 2]) {
+		if let Some(s) = ui.state_mut::<SpectrumState<A>>(self.root) {
+			s.point = Some(point);
+		}
+	}
+
+	/// Shows a point, or hides the knob while retaining the last keyboard point.
+	pub fn set_point<A: 'static>(self, ui: &mut Ui<A>, point: Option<[f32; 2]>) {
+		if let Some(s) = ui.state_mut::<SpectrumState<A>>(self.root) {
+			s.shown = point;
+			if point.is_some() {
+				s.point = point;
+			}
+		}
+		show_spectrum(ui, self, point);
+	}
+
+	/// Marks whether the recent slot is empty, retaining its layout space.
+	pub fn set_recent_empty<A: 'static>(self, ui: &mut Ui<A>, empty: bool) {
+		ui.toggle_class(self.recent, "empty", empty);
+		ui.set_attr(self.recent, "aria-hidden", if empty { "true" } else { "false" });
+	}
+
+	/// Appends a radio swatch with a CSS background and application-owned
+	/// action.
+	pub fn swatch<A: 'static>(
+		self,
+		ui: &mut Ui<A>,
+		parent: NodeId,
+		label: &str,
+		background: &str,
+		button_class: &str,
+		chip_class: &str,
+		action: impl Fn(&mut A) + 'static,
+	) -> NodeId {
+		let button = ui.create(Tag::Button);
+		spectrum_class(ui, button, button_class);
+		ui.set_attr(button, "role", "radio");
+		ui.set_attr(button, "aria-label", label.to_owned());
+		ui.set_attr(button, "title", label.to_owned());
+		ui.set_attr(button, "aria-checked", "false");
+		let chip = ui.create(Tag::Span);
+		spectrum_class(ui, chip, chip_class);
+		ui.set_style(chip, format!("background:{background}"));
+		ui.append(button, chip);
+		ui.append(parent, button);
+		ui.on(button, EventKind::PointerDown, |_: &mut A, ev: &mut Event| ev.keep_focus());
+		ui.on(button, EventKind::Click, move |app: &mut A, _: &mut Event| action(app));
+		button
+	}
+
+	/// Updates a swatch's `on` class and radio selection state.
+	pub fn select<A: 'static>(self, ui: &mut Ui<A>, node: NodeId, selected: bool) {
+		ui.toggle_class(node, "on", selected);
+		ui.set_attr(node, "aria-pressed", if selected { "true" } else { "false" });
+		ui.set_attr(node, "aria-checked", if selected { "true" } else { "false" });
+	}
+}
+
+struct SpectrumState<A: 'static> {
+	point:        Option<[f32; 2]>,
+	shown:        Option<[f32; 2]>,
+	before:       Option<[f32; 2]>,
+	before_point: Option<[f32; 2]>,
+	dragging:     bool,
+	on_preview:   Option<OnSpectrum<A>>,
+	on_commit:    Option<OnSpectrum<A>>,
+	on_cancel:    Option<OnClose<A>>,
+}
+
+/// Adds a class only when supplied.
+fn spectrum_class<A: 'static>(ui: &mut Ui<A>, node: NodeId, class: &str) {
+	for name in class.split_whitespace() {
+		ui.add_class(node, name);
+	}
+}
+
+/// Shows the field's current hue and lightness.
+fn show_spectrum<A: 'static>(ui: &mut Ui<A>, handle: ColorSpectrumHandle, point: Option<[f32; 2]>) {
+	if let Some([h, l]) = point {
+		let color = spectrum_hex(h, l);
+		let x = h / 360.0 * 100.0;
+		let y = (0.92 - l) / 0.84 * 100.0;
+		ui.set_attr(handle.knob, "hidden", false);
+		ui.set_style(handle.knob, format!("left:{x:.2}%;top:{y:.2}%;background:{color}"));
+		ui.set_attr(handle.field, "aria-valuetext", color);
+	} else {
+		ui.set_attr(handle.knob, "hidden", true);
+		ui.set_attr(handle.field, "aria-valuetext", "None");
+	}
+}
+
+/// Converts a fully saturated HSL point to CSS hex.
+#[expect(
+	clippy::cast_possible_truncation,
+	clippy::cast_sign_loss,
+	reason = "HSL sectors and rounded color channels are converted to bytes"
+)]
+fn spectrum_hex(h: f32, l: f32) -> String {
+	let h = h.rem_euclid(360.0) / 60.0;
+	let c = 1.0 - (2.0 * l - 1.0).abs();
+	let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+	let (r, g, b) = match h as u8 {
+		0 => (c, x, 0.0),
+		1 => (x, c, 0.0),
+		2 => (0.0, c, x),
+		3 => (0.0, x, c),
+		4 => (x, 0.0, c),
+		_ => (c, 0.0, x),
+	};
+	let m = l - c / 2.0;
+	let byte = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u8;
+	format!("#{:02x}{:02x}{:02x}", byte(r), byte(g), byte(b))
+}
+
+/// Updates the point from a pointer event and dispatches preview or commit.
+fn spectrum_pointer<A: HasUi>(app: &mut A, handle: ColorSpectrumHandle, ev: &mut Event, phase: u8) {
+	let ui = app.ui();
+	let Some(s) = ui.state_mut::<SpectrumState<A>>(handle.root) else {
+		return;
+	};
+	if phase == 0 {
+		s.before = s.shown;
+		s.before_point = s.point;
+		s.dragging = true;
+	} else if !s.dragging {
+		return;
+	}
+	ev.stop();
+	if phase == 0 {
+		ev.keep_focus();
+		ui.set_pointer_capture(handle.field);
+	}
+	let r = ui.rect(handle.field);
+	let x = ((ev.x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
+	let y = ((ev.y - r.y) / r.h.max(1.0)).clamp(0.0, 1.0);
+	let point = [x * 360.0, 0.92 - 0.84 * y];
+	let s = ui.state_mut::<SpectrumState<A>>(handle.root).unwrap();
+	s.point = Some(point);
+	s.shown = Some(point);
+	let callback = if phase == 2 {
+		s.dragging = false;
+		s.on_commit.clone()
+	} else {
+		s.on_preview.clone()
+	};
+	show_spectrum(ui, handle, Some(point));
+	if phase == 2 {
+		ui.release_pointer_capture();
+	}
+	if let Some(f) = callback {
+		f(app, &point);
+	}
+}
+
+impl<A: HasUi> Component<A> for ColorSpectrum<A> {
+	type Handle = ColorSpectrumHandle;
+
+	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> ColorSpectrumHandle {
+		let root = ui.create(Tag::Div);
+		spectrum_class(ui, root, self.classes.root);
+		if let Some(role) = self.root_role {
+			ui.set_attr(root, "role", role);
+		}
+		ui.set_attr(root, "aria-label", self.label);
+		ui.append(parent, root);
+		let swatches = ui.create(Tag::Div);
+		spectrum_class(ui, swatches, self.classes.swatches);
+		ui.set_attr(swatches, "role", "radiogroup");
+		ui.set_attr(swatches, "aria-label", self.swatches_label);
+		ui.append(root, swatches);
+		let field = ui.create(Tag::Div);
+		spectrum_class(ui, field, self.classes.field);
+		ui.set_attr(field, "role", "slider");
+		ui.set_attr(field, "tabindex", "0");
+		ui.set_attr(field, "aria-label", self.field_label);
+		if let Some(title) = self.field_title {
+			ui.set_attr(field, "title", title);
+		}
+		ui.append(root, field);
+		let knob = ui.create(Tag::Span);
+		spectrum_class(ui, knob, self.classes.knob);
+		ui.append(field, knob);
+		let recent = ui.create(Tag::Div);
+		spectrum_class(ui, recent, self.classes.recent);
+		ui.set_attr(recent, "role", "radiogroup");
+		ui.set_attr(recent, "aria-label", self.recent_label);
+		ui.append(root, recent);
+		let recent_label = ui.create(Tag::Span);
+		spectrum_class(ui, recent_label, self.classes.recent_label);
+		ui.append_text(recent_label, &self.recent_text);
+		ui.append(recent, recent_label);
+		let chips = ui.create(Tag::Div);
+		spectrum_class(ui, chips, self.classes.chips);
+		ui.append(recent, chips);
+		let handle = ColorSpectrumHandle { root, swatches, field, knob, recent, recent_label, chips };
+		ui.set_state(root, SpectrumState {
+			point:        None,
+			shown:        None,
+			before:       None,
+			before_point: None,
+			dragging:     false,
+			on_preview:   self.on_preview,
+			on_commit:    self.on_commit,
+			on_cancel:    self.on_cancel,
+		});
+		handle.set_point(ui, None);
+		handle.set_recent_empty(ui, true);
+		ui.on(field, EventKind::PointerDown, move |app: &mut A, ev| {
+			spectrum_pointer(app, handle, ev, 0);
+		});
+		ui.on(field, EventKind::PointerMove, move |app: &mut A, ev| {
+			spectrum_pointer(app, handle, ev, 1);
+		});
+		ui.on(field, EventKind::PointerUp, move |app: &mut A, ev| {
+			spectrum_pointer(app, handle, ev, 2);
+		});
+		ui.on(field, EventKind::PointerCancel, move |app: &mut A, ev: &mut Event| {
+			let ui = app.ui();
+			let Some(s) = ui.state_mut::<SpectrumState<A>>(root) else {
+				return;
+			};
+			if !s.dragging {
+				return;
+			}
+			s.dragging = false;
+			s.point = s.before_point;
+			s.shown = s.before;
+			let (point, callback) = (s.shown, s.on_cancel.clone());
+			ev.stop();
+			show_spectrum(ui, handle, point);
+			ui.release_pointer_capture();
+			if let Some(f) = callback {
+				f(app);
+			}
+		});
+		ui.on(field, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
+			let step = match ev.key {
+				Some(Key::Left) => [-6.0, 0.0],
+				Some(Key::Right) => [6.0, 0.0],
+				Some(Key::Up) => [0.0, 0.04],
+				Some(Key::Down) => [0.0, -0.04],
+				_ => return,
+			};
+			ev.prevent();
+			ev.stop();
+			let ui = app.ui();
+			let Some(s) = ui.state_mut::<SpectrumState<A>>(root) else {
+				return;
+			};
+			let [h, l] = s.point.unwrap_or([210.0, 0.5]);
+			let point = [(h + step[0]).rem_euclid(360.0), (l + step[1]).clamp(0.08, 0.92)];
+			s.point = Some(point);
+			s.shown = Some(point);
+			let callback = s.on_commit.clone();
+			show_spectrum(ui, handle, Some(point));
+			if let Some(f) = callback {
+				f(app, &point);
+			}
+		});
+		handle
+	}
+}
+
 /// A color popover: [`ColorPicker::open`] / [`ColorPicker::open_below`].
 ///
 /// Keys: arrows move between swatches (rows keep the column), ⏎/Space
@@ -166,6 +589,11 @@ pub struct ColorPicker<A: 'static> {
 }
 
 impl<A: 'static> ColorPicker<A> {
+	/// Creates an inline spectrum layout with application-owned color slots.
+	pub fn spectrum(classes: ColorSpectrumClasses) -> ColorSpectrum<A> {
+		ColorSpectrum::new(classes)
+	}
+
 	/// Sets the callback run with the choice; the picker has closed.
 	#[must_use]
 	pub fn on_pick(mut self, f: impl Fn(&mut A, &Option<String>) + 'static) -> Self {

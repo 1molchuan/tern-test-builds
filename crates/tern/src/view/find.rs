@@ -19,14 +19,14 @@
 //! scrolls it into view, a node not drawn yet first brought near by its
 //! estimated place.
 
+use stencil_code::find::{FindBar, FindDirection, FindOption, FindSkin, FindTarget};
 use stencil_surface::find::{self as surface_find, Query};
 use stencil_term::Marker;
 use stencil_termview::{Align, Target};
-use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, InlineStyle, Key, NodeId,
+	Event, EventKind, InlineStyle, Key, NodeId,
 	css::{Calc, Length, Property as P, TransformFn},
-	gfx, ui,
+	gfx,
 };
 
 use super::{Tern, surface::NodeHit};
@@ -62,11 +62,8 @@ pub struct Find {
 	root:    NodeId,
 	/// The query field.
 	input:   NodeId,
-	/// The current match's number in the count (`3`), apart so it rolls
-	/// in the direction of the step.
-	at:      NodeId,
-	/// The rest of the count: ` of 12`, `12 matches`, `No matches`.
-	of:      NodeId,
+	/// The live match count.
+	count:   NodeId,
 	/// The pane searched, while open.
 	pane:    Option<u64>,
 	/// The query searched, when not empty.
@@ -86,31 +83,49 @@ pub struct Find {
 	place:   (f32, f32),
 }
 
+#[derive(Clone, Copy)]
+struct Scrollback;
+
+impl FindTarget<Tern> for Scrollback {
+	type Id = ();
+
+	fn changed(self, app: &mut Tern, (): ()) {
+		apply(app);
+	}
+
+	fn toggle(self, _: &mut Tern, (): (), _: FindOption) {}
+
+	fn step(self, app: &mut Tern, (): (), direction: FindDirection) {
+		step(app, direction == FindDirection::Next);
+	}
+
+	fn close(self, app: &mut Tern, (): ()) {
+		close(app);
+	}
+}
+
 /// Mounts the hidden bar into the stage (its panes' coordinates, whatever
 /// the layout keeps above them).
 pub fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
 	let ui = &mut app.ui;
-	let r = ui!(ui, stage =>
-		<div class="tn-find" role="search" hidden
-			on:keydown={bar_keydown}
-			on:pointerenter={|app: &mut Tern, _| app.find.hovered = true}
-			on:pointerleave={|app: &mut Tern, _| { app.find.hovered = false; follow(app); }}>
-			<i:search/>
-			<input ref=input class="tn-find-in" placeholder="Find in scrollback" spellcheck="false" autocomplete="off"
-				aria-label="Find in scrollback"
-				on:input={|app: &mut Tern, _| apply(app)}
-				on:keydown={keydown}/>
-			<span class="tn-find-n" aria-live="polite"><span ref=at/><span ref=of/></span>
-			<button class="icon-btn" title="Older match  ↵" aria-label="Older match"
-				on:click={|app: &mut Tern, _| step(app, true)}><i:chev-up/></button>
-			<button class="icon-btn" title="Newer match  ⇧↵" aria-label="Newer match"
-				on:click={|app: &mut Tern, _| step(app, false)}><i:chev/></button>
-			<button class="icon-btn" title="Close  esc" aria-label="Close find"
-				on:click={|app: &mut Tern, _| close(app)}><i:x/></button>
-		</div>
-	);
-	app.find = Find { root: r.root, input: r.input, at: r.at, of: r.of, ..Find::default() };
+	let bar = FindBar::mount(ui, stage, (), Scrollback, FindSkin::EDITOR);
+	let nodes = bar.nodes();
+	ui.add_class(nodes.root, "tn-find");
+	ui.add_class(nodes.root, "on");
+	ui.set_attr(nodes.root, "hidden", true);
+	ui.set_attr(nodes.query, "placeholder", "Find in scrollback");
+	ui.set_attr(nodes.query, "aria-label", "Find in scrollback");
+	for node in [nodes.case, nodes.word, nodes.regex, nodes.within, nodes.replace_row] {
+		ui.set_attr(node, "hidden", true);
+	}
+	ui.on(nodes.root, EventKind::KeyDown, bar_keydown);
+	ui.on(nodes.root, EventKind::PointerEnter, |app: &mut Tern, _| app.find.hovered = true);
+	ui.on(nodes.root, EventKind::PointerLeave, |app: &mut Tern, _| {
+		app.find.hovered = false;
+		follow(app);
+	});
+	app.find = Find { root: nodes.root, input: nodes.query, count: nodes.count, ..Find::default() };
 }
 
 /// Opens the bar on the focused pane (moves it there when open on
@@ -387,9 +402,9 @@ fn show(app: &mut Tern, id: u64) {
 		(false, n, Some(i)) => ((i + 1).to_string(), format!(" of {n}")),
 		(false, n, None) => (String::new(), format!("{n} matches")),
 	};
-	let (root, at, of) = (app.find.root, app.find.at, app.find.of);
-	app.ui.set_text(at, &at_text);
-	app.ui.set_text(of, &of_text);
+	let root = app.find.root;
+	app.ui
+		.set_text(app.find.count, &format!("{at_text}{of_text}"));
 	app.ui.toggle_class(root, "none", !query_empty && n == 0);
 	let hit = current.and_then(|i| app.find.hits.get(i).cloned());
 	let Tern { ui, session, stage, find, .. } = app;
@@ -447,15 +462,4 @@ fn bar_keydown(app: &mut Tern, ev: &mut Event) {
 		ev.prevent();
 		ev.stop();
 	}
-}
-
-/// The query's keys: ↵ older match, ⇧↵ newer, Esc closes.
-fn keydown(app: &mut Tern, ev: &mut Event) {
-	match ev.key {
-		Some(Key::Enter) => step(app, !ev.mods.shift),
-		Some(Key::Escape) => close(app),
-		_ => return,
-	}
-	ev.prevent();
-	ev.stop();
 }

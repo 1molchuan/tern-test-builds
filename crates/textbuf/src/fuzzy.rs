@@ -22,16 +22,23 @@ pub fn fuzzy(q: &str, s: &str) -> Option<Match> {
 	if q.is_empty() {
 		return Some(m);
 	}
-	let t: Vec<char> = s.chars().map(lower).collect();
-	let (mut ti, mut prev) = (0_usize, None::<usize>);
+	let mut text = s.chars().map(lower).enumerate();
+	let (mut ti, mut prev, mut preceding) = (0_usize, None::<usize>, None::<char>);
 	for ch in q.chars().map(lower).filter(|&c| c != ' ') {
-		let k = ti + t.get(ti..)?.iter().position(|&c| c == ch)?;
+		let (k, before) = loop {
+			let (k, c) = text.next()?;
+			let before = preceding;
+			preceding = Some(c);
+			if c == ch {
+				break (k, before);
+			}
+		};
 		m.score += if prev.is_some_and(|p| k == p + 1) {
 			6.0
 		} else {
 			1.0
 		};
-		if k == 0 || t[k - 1].is_whitespace() || matches!(t[k - 1], '/' | '.' | '_' | '-') {
+		if before.is_none_or(|c| c.is_whitespace() || matches!(c, '/' | '.' | '_' | '-')) {
 			m.score += 4.0;
 		}
 		#[expect(clippy::cast_precision_loss, reason = "label gaps are tiny")]
@@ -42,6 +49,87 @@ pub fn fuzzy(q: &str, s: &str) -> Option<Match> {
 		ti = k + 1;
 	}
 	Some(m)
+}
+
+/// An item ranked by [`rank`], with matched character indices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ranked<T> {
+	/// The original item.
+	pub item: T,
+	/// Matched character indices, sorted and deduplicated.
+	pub hits: Vec<usize>,
+}
+
+/// Rank items against whitespace-separated query words, highest first.
+///
+/// Every word must match independently. A contiguous match scores above a
+/// scattered subsequence; earlier matches and word boundaries score higher.
+/// Equal scores preserve input order, including for an empty query.
+pub fn rank<T>(
+	items: impl IntoIterator<Item = T>,
+	query: &str,
+	text_of: impl Fn(&T) -> &str,
+) -> Vec<Ranked<T>> {
+	let words: Vec<Vec<char>> = query
+		.split_whitespace()
+		.map(|word| word.chars().flat_map(char::to_lowercase).collect())
+		.collect();
+	let mut scored: Vec<_> = items
+		.into_iter()
+		.filter_map(|item| {
+			let text = text_of(&item);
+			let mut lower = Vec::new();
+			for (index, c) in text.chars().enumerate() {
+				lower.extend(c.to_lowercase().map(|ch| (ch, index)));
+			}
+			let mut hits = Vec::new();
+			let mut score = 0;
+			for word in &words {
+				if let Some(at) = lower
+					.windows(word.len())
+					.position(|window| window.iter().map(|entry| entry.0).eq(word.iter().copied()))
+				{
+					let boundary = at.checked_sub(1).is_none_or(|i| {
+						let c = lower[i].0;
+						c.is_whitespace() || matches!(c, '/' | '_' | '.' | ':' | '-')
+					});
+					score += 100 - lower[at].1.min(50) + if boundary { 25 } else { 0 };
+					hits.extend(lower[at..at + word.len()].iter().map(|entry| entry.1));
+				} else {
+					let mut from = 0;
+					for &ch in word {
+						let at = from + lower[from..].iter().position(|entry| entry.0 == ch)?;
+						hits.push(lower[at].1);
+						from = at + 1;
+					}
+					score += 10;
+				}
+			}
+			hits.sort_unstable();
+			hits.dedup();
+			Some((score, Ranked { item, hits }))
+		})
+		.collect();
+	scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+	scored.into_iter().map(|(_, ranked)| ranked).collect()
+}
+
+/// Coalesces matched character indices into sorted, non-overlapping runs.
+pub fn runs(hits: &[usize]) -> Vec<std::ops::Range<usize>> {
+	let mut indices = hits.to_vec();
+	indices.sort_unstable();
+	indices.dedup();
+	let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+	for index in indices {
+		if let Some(last) = runs.last_mut()
+			&& last.end == index
+		{
+			last.end = index.saturating_add(1);
+		} else {
+			runs.push(index..index.saturating_add(1));
+		}
+	}
+	runs
 }
 
 /// Least [`fuzzy`] score per query char a long text needs without
@@ -80,6 +168,34 @@ fn lower(c: char) -> char {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn rank_prefers_contiguous_early_and_word_boundary_matches() {
+		let items = ["a---b", "zab", "ab", "x ab"];
+		let ranked = rank(items, "ab", |s| s);
+		assert_eq!(ranked.iter().map(|r| r.item).collect::<Vec<_>>(), ["ab", "x ab", "zab", "a---b"]);
+		assert_eq!(ranked[3].hits, [0, 4]);
+	}
+
+	#[test]
+	fn rank_matches_independent_words_and_unicode_expansions() {
+		let ranked = rank(["😀 İdea alpha", "alpha alone"], "alpha i\u{307}", |s| s);
+		assert_eq!(ranked.len(), 1);
+		assert_eq!(ranked[0].hits, [2, 7, 8, 9, 10, 11]);
+		assert_eq!(
+			rank(["b", "a"], " ", |s| s)
+				.into_iter()
+				.map(|r| r.item)
+				.collect::<Vec<_>>(),
+			["b", "a"]
+		);
+	}
+
+	#[test]
+	fn runs_coalesce_unsorted_and_duplicate_hits() {
+		assert_eq!(runs(&[4, 1, 2, 2, 6, 5]), [1..3, 4..7]);
+		assert!(runs(&[]).is_empty());
+	}
 
 	#[test]
 	fn fuzzy_ranks_consecutive_word_start_hits() {

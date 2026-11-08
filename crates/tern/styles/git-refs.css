@@ -195,7 +195,6 @@
 	max-height: calc(25px * 5.5);
 	overflow-y: auto;
 	overflow-x: hidden;
-	scrollbar-width: thin;
 	scrollbar-color: var(--l3) transparent;
 	&.ovf {
 		mask-image: linear-gradient(#000 calc(100% - 22px), transparent);

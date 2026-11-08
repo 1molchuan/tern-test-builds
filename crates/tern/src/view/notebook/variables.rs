@@ -19,10 +19,20 @@
 //! `PgUp` `PgDn` move between them, ↑ on the first goes back to the filter, ⏎
 //! or Space opens the row's menu.
 
-use stencil_kit::MenuItem;
+use std::{
+	cell::{Cell, RefCell},
+	rc::Rc,
+};
+
+use stencil_kit::{
+	Empty, EmptyKind, MenuItem, SearchField, Table,
+	table::{self, Align, Column},
+};
 use stencil_notebook::kernel::Variable;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, Key, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{
+	Component, Event, EventKind, Items, Key, NodeId, PointerButton, ScrollBlock, Ui, ui,
+};
 
 use super::{NotebookView, model::Run, sheets};
 use crate::view::{Tern, menus};
@@ -33,24 +43,30 @@ const SUMMARY_CHARS: usize = 160;
 /// The mounted pane.
 pub struct Pane {
 	/// `.nb-vars`.
-	pub root: NodeId,
+	pub root:      NodeId,
 	/// The count.
-	count:    NodeId,
+	count:         NodeId,
 	/// The filter field.
-	filter:   NodeId,
+	filter:        NodeId,
 	/// The rows.
-	table:    NodeId,
+	table:         NodeId,
+	/// The current filtered rows shared with the virtual row renderer.
+	rows:          Rc<RefCell<Vec<Variable>>>,
+	/// Current row index and deferred focus for virtual rows.
+	cursor:        Rc<Cell<usize>>,
+	focus_pending: Rc<Cell<bool>>,
+	scroller:      NodeId,
 	/// The empty state's title.
-	empty_t:  NodeId,
+	empty_t:       NodeId,
 	/// Its line.
-	empty_s:  NodeId,
+	empty_s:       NodeId,
 	/// What the kernel was last asked after: its process and the latest
 	/// execution count.
-	asked:    Option<(Option<u32>, Option<u32>)>,
+	asked:         Option<(Option<u32>, Option<u32>)>,
 	/// What the rows show: the listing's request and the filter.
-	shown:    Option<(Option<u64>, String, bool)>,
+	shown:         Option<(Option<u64>, String, bool)>,
 	/// The listing asked for and not answered yet.
-	pending:  Option<u64>,
+	pending:       Option<u64>,
 }
 
 impl Pane {
@@ -78,30 +94,151 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 				<button class="icon-btn nb-hb" aria-label="Refresh variables" title="Refresh variables"
 					on:click={move |app: &mut Tern, _| refresh(app, id)}><i:repeat/></button>
 			</div>
-			<div class="nb-vars-find">
-				<i:search/>
-				<input ref=filter class="nb-vars-filter" placeholder="Filter" aria-label="Filter variables"
-					spellcheck="false" autocomplete="off"
-					on:input={|app: &mut Tern, _| app.render()}
-					on:keydown={move |app: &mut Tern, ev| filter_key(app, id, ev)}/>
+			<div class="nb-vars-table">
+				<div ref=head class="nb-vars-row head"/>
+				<div ref=scroller class="nb-vars-scroll" aria-label="Variables"/>
 			</div>
-			<div ref=table class="nb-vars-table" role="table" aria-label="Variables"/>
-			<div class="nb-pane-empty">
-				<span class="nb-pane-ring"><i:braces/></span>
-				<div ref=empty_t class="nb-pane-empty-t"/>
-				<div ref=empty_s class="nb-pane-empty-s"/>
-			</div>
+			<div ref=empty/>
 		</div>
 	);
+	let rows = Rc::new(RefCell::new(Vec::<Variable>::new()));
+	let data = Rc::clone(&rows);
+	let cursor = Rc::new(Cell::new(0));
+	let focus_pending = Rc::new(Cell::new(false));
+	let mount_cursor = Rc::clone(&cursor);
+	let mount_focus = Rc::clone(&focus_pending);
+	let columns = [
+		Column {
+			label:    "Name",
+			class:    "",
+			width:    None,
+			grow:     1.1,
+			align:    Align::Start,
+			sortable: false,
+		},
+		Column {
+			label:    "Type",
+			class:    "",
+			width:    None,
+			grow:     1.0,
+			align:    Align::Start,
+			sortable: false,
+		},
+		Column {
+			label:    "Size",
+			class:    "",
+			width:    None,
+			grow:     0.7,
+			align:    Align::Start,
+			sortable: false,
+		},
+		Column {
+			label:    "Value",
+			class:    "",
+			width:    None,
+			grow:     2.0,
+			align:    Align::Start,
+			sortable: false,
+		},
+	];
+	let geometry: Vec<_> = columns.iter().map(Column::geometry).collect();
+	let table = Table::mount(
+		ui,
+		r.head,
+		r.scroller,
+		&columns,
+		26.0,
+		Items {
+			mount:   Box::new(move |app: &mut Tern, index| {
+				let data = Rc::clone(&data);
+				let key_data = Rc::clone(&data);
+				let press_data = Rc::clone(&data);
+				let focus_cursor = Rc::clone(&mount_cursor);
+				let row = app.ui.create(stencil_ui::Tag::Div);
+				app.ui.add_class(row, "nb-vars-row");
+				app.ui.set_attr(
+					row,
+					"tabindex",
+					if index == mount_cursor.get() {
+						"0"
+					} else {
+						"-1"
+					},
+				);
+				for class in ["nb-vars-n", "nb-vars-k", "nb-vars-s", "nb-vars-v"] {
+					let cell = app.ui.create(stencil_ui::Tag::Span);
+					app.ui.add_class(cell, class);
+					app.ui.append(row, cell);
+				}
+				app.ui.on(row, EventKind::Focus, move |_: &mut Tern, _| {
+					focus_cursor.set(index);
+				});
+				app.ui
+					.on(row, EventKind::PointerDown, move |app: &mut Tern, ev| {
+						if let Some(v) = press_data.borrow().get(index) {
+							row_press(app, id, &v.name, &v.summary, ev);
+						}
+					});
+				app.ui
+					.on(row, EventKind::KeyDown, move |app: &mut Tern, ev| {
+						if let Some(v) = key_data.borrow().get(index) {
+							row_key(app, id, &v.name, &v.summary, ev);
+						}
+					});
+				table::row(&mut app.ui, row);
+				let cells = app.ui.children(row).to_vec();
+				for (cell, geometry) in cells.iter().zip(&geometry) {
+					table::cell(&mut app.ui, *cell, *geometry);
+				}
+				if let Some(v) = data.borrow().get(index) {
+					fill_row(&mut app.ui, row, v);
+				}
+				if index == mount_cursor.get() && mount_focus.replace(false) {
+					stencil_kit::focus::focus(&mut app.ui, row);
+				}
+				row
+			}),
+			unmount: Box::new(|app: &mut Tern, _, node| app.ui.remove(node)),
+		},
+		|_, _, _| {},
+	);
+	let slot = table.filter_slot(ui).expect("table filter slot");
+	ui.add_class(slot, "nb-vars-find");
+	let filter = SearchField::default()
+		.label("Filter variables")
+		.on_input(|app: &mut Tern, _| app.render())
+		.mount(ui, slot);
+	ui.add_class(filter.input, "nb-vars-filter");
+	ui.on(filter.input, EventKind::KeyDown, move |app: &mut Tern, ev| filter_key(app, id, ev));
+	let empty = Empty::default()
+		.icon(Icon::Braces)
+		.title(" ")
+		.body(" ")
+		.kind(EmptyKind::Empty)
+		.skin(stencil_kit::EmptySkin {
+			root: "nb-pane-empty",
+			icon: "nb-pane-ring",
+			title: "nb-pane-empty-t",
+			body: "nb-pane-empty-s",
+			..Default::default()
+		})
+		.mount_into(ui, r.empty);
+	let empty_children = ui.children(empty.root).to_vec();
+	let empty_t = empty_children[1];
+	let empty_s = empty_children[2];
 	Pane {
-		root:    r.root,
-		count:   r.count,
-		filter:  r.filter,
-		table:   r.table,
-		empty_t: r.empty_t,
-		empty_s: r.empty_s,
-		asked:   None,
-		shown:   None,
+		root: r.root,
+		count: r.count,
+		filter: filter.input,
+		table: table.body,
+		rows,
+		cursor,
+		focus_pending,
+		scroller: r.scroller,
+		empty_t,
+		empty_s,
+		asked: None,
+		shown: None,
 		pending: None,
 	}
 }
@@ -153,7 +290,6 @@ fn stamp(view: &NotebookView) -> Option<(Option<u32>, Option<u32>)> {
 /// Brings the pane up to date (`opened`: the sheet just showed): asks for
 /// the listing on opening and after runs, then draws it.
 pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &mut NotebookView, opened: bool) {
-	let id = view.id;
 	if let Some(now) = stamp(view)
 		&& (opened || pane.asked != Some(now))
 	{
@@ -179,9 +315,8 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &mut NotebookView, opened:
 				.and_then(|v| v.text().map(String::from))
 		});
 	let mut refocus = None;
-	ui.clear_children(pane.table);
-	let vars: Vec<&Variable> =
-		listing.map_or_default(|(_, v)| v.iter().filter(|v| passes(v, &filter)).collect());
+	let vars: Vec<Variable> =
+		listing.map_or_default(|(_, v)| v.iter().filter(|v| passes(v, &filter)).cloned().collect());
 	let total = listing.map_or_default(|(_, v)| v.len());
 	ui.set_text(pane.count, &match total {
 		0 => String::new(),
@@ -202,47 +337,33 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &mut NotebookView, opened:
 	ui.set_text(pane.empty_t, title);
 	ui.set_text(pane.empty_s, line);
 	ui.toggle_class(pane.root, "none", vars.is_empty());
-	if vars.is_empty() {
+	*pane.rows.borrow_mut() = vars;
+	let rows = pane.rows.borrow();
+	let cursor = was
+		.as_deref()
+		.and_then(|name| rows.iter().position(|v| v.name == name))
+		.unwrap_or_else(|| pane.cursor.get().min(rows.len().saturating_sub(1)));
+	pane.cursor.set(cursor);
+	ui.set_uniform_items_css(pane.table, rows.len(), 26.0);
+	for node in ui.children(pane.table).to_vec() {
+		if let Some(index) = ui.item_index(pane.table, node)
+			&& let Some(v) = rows.get(index)
+		{
+			fill_row(ui, node, v);
+			ui.set_attr(node, "tabindex", if index == cursor { "0" } else { "-1" });
+			if was.as_deref() == Some(v.name.as_str()) {
+				refocus = Some(node);
+			}
+		}
+	}
+	if rows.is_empty() {
 		if was.is_some() {
 			ui.focus(pane.filter);
 		}
 		return;
 	}
-	ui!(ui, pane.table =>
-		<div class="nb-vars-row head" role="row">
-			<span role="columnheader">"Name"</span>
-			<span role="columnheader">"Type"</span>
-			<span role="columnheader">"Size"</span>
-			<span role="columnheader">"Value"</span>
-		</div>
-	);
-	for v in vars {
-		let name = v.name.clone();
-		let value = v.summary.clone();
-		let (key_name, key_value) = (name.clone(), value.clone());
-		let r = ui!(ui, pane.table =>
-			<div class="nb-vars-row" role="row" tabindex="-1"
-				on:pointerdown={move |app: &mut Tern, ev| row_press(app, id, &name, &value, ev)}
-				on:keydown={move |app: &mut Tern, ev| row_key(app, id, &key_name, &key_value, ev)}>
-				<span ref=n class="nb-vars-n" role="cell"/>
-				<span ref=k class="nb-vars-k" role="cell"/>
-				<span ref=s class="nb-vars-s" role="cell"/>
-				<span ref=val class="nb-vars-v" role="cell"/>
-			</div>
-		);
-		ui.set_attr(r.root, "data-name", v.name.clone());
-		if was.as_deref() == Some(v.name.as_str()) {
-			refocus = Some(r.root);
-		}
-		ui.set_text(r.n, &v.name);
-		ui.set_attr(r.n, "title", v.name.clone());
-		ui.set_text(r.k, &v.kind);
-		ui.set_attr(r.k, "title", v.kind.clone());
-		ui.set_text(r.s, v.size.as_deref().unwrap_or("—"));
-		ui.set_text(r.val, &truncate(&v.summary, SUMMARY_CHARS));
-		ui.set_attr(r.val, "title", v.summary.clone());
-	}
-	sheets::rove_to(ui, pane.table, ROW, refocus);
+	let selected = ui.item_element(pane.table, cursor);
+	sheets::rove_to(ui, pane.table, ROW, selected);
 	match (refocus, was) {
 		(Some(row), _) => sheets::focus_row(ui, pane.table, ROW, row),
 		// The focused variable is gone: the first row takes focus.
@@ -259,6 +380,22 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &mut NotebookView, opened:
 	}
 }
 
+/// Updates a mounted row after the listing or filter changes.
+fn fill_row(ui: &mut Ui<Tern>, row: NodeId, v: &Variable) {
+	let cells = ui.children(row).to_vec();
+	if cells.len() != 4 {
+		return;
+	}
+	ui.set_attr(row, "data-name", v.name.clone());
+	ui.set_text(cells[0], &v.name);
+	ui.set_attr(cells[0], "title", v.name.clone());
+	ui.set_text(cells[1], &v.kind);
+	ui.set_attr(cells[1], "title", v.kind.clone());
+	ui.set_text(cells[2], v.size.as_deref().unwrap_or("—"));
+	ui.set_text(cells[3], &truncate(&v.summary, SUMMARY_CHARS));
+	ui.set_attr(cells[3], "title", v.summary.clone());
+}
+
 /// A variable row's class.
 const ROW: &str = "nb-vars-row";
 
@@ -268,40 +405,26 @@ fn filter_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	if ev.key != Some(Key::Down) || m.primary || m.secondary || m.alt || m.shift {
 		return;
 	}
-	let Some(table) = app
-		.stage
-		.notebook(id)
-		.and_then(|v| v.sheets.variables.as_ref())
-		.map(|p| p.table)
-	else {
-		return;
-	};
-	sheets::list_key(&mut app.ui, table, ROW, ev);
+	move_cursor(app, id, ev, true);
 }
 
 /// Keys on a variable's row: ↑↓ Home End `PgUp` `PgDn` move (↑ on the first
 /// row: the filter), ⏎ or Space opens its menu.
 fn row_key(app: &mut Tern, id: u64, name: &str, value: &str, ev: &mut Event) {
-	let Some((table, filter)) = app
+	let Some((cursor, filter)) = app
 		.stage
 		.notebook(id)
 		.and_then(|v| v.sheets.variables.as_ref())
-		.map(|p| (p.table, p.filter))
+		.map(|p| (p.cursor.get(), p.filter))
 	else {
 		return;
 	};
 	let m = ev.mods;
-	if m.primary || m.secondary || m.alt {
+	if m.primary || m.secondary || m.alt || m.shift {
 		return;
 	}
-	let first = app
-		.ui
-		.children(table)
-		.iter()
-		.copied()
-		.find(|&n| app.ui.has_class(n, ROW) && !app.ui.has_class(n, "head"));
 	match ev.key {
-		Some(Key::Up) if first == Some(ev.current) => {
+		Some(Key::Up) if cursor == 0 => {
 			ev.prevent();
 			ev.stop();
 			stencil_kit::focus::focus(&mut app.ui, filter);
@@ -313,8 +436,55 @@ fn row_key(app: &mut Tern, id: u64, name: &str, value: &str, ev: &mut Event) {
 			row_menu(app, id, name, value, r.x + 12.0, r.y + r.h);
 		},
 		_ => {
-			sheets::list_key(&mut app.ui, table, ROW, ev);
+			move_cursor(app, id, ev, false);
 		},
+	}
+}
+
+/// Moves by model index, revealing and focusing rows even outside the viewport.
+fn move_cursor(app: &mut Tern, id: u64, ev: &mut Event, from_filter: bool) {
+	let Some(pane) = app
+		.stage
+		.notebook(id)
+		.and_then(|v| v.sheets.variables.as_ref())
+	else {
+		return;
+	};
+	let len = pane.rows.borrow().len();
+	if len == 0 {
+		return;
+	}
+	let current = pane.cursor.get().min(len - 1);
+	let Some(mut next) = stencil_kit::list_jump(ev, current, len, stencil_kit::ListboxQuery::Empty)
+	else {
+		return;
+	};
+	let page = (app.ui.client_size(pane.scroller).h / app.ui.zoom_of(pane.scroller).window(26.0))
+		.ceil()
+		.max(1.0) as usize;
+	next = match ev.key {
+		Some(Key::PageUp) => current.saturating_sub(page),
+		Some(Key::PageDown) => current.saturating_add(page).min(len - 1),
+		Some(Key::Down) if from_filter => current,
+		Some(Key::Down) if current + 1 == len => current,
+		_ => next,
+	};
+	pane.cursor.set(next);
+	pane.focus_pending.set(true);
+	let table = pane.table;
+	let pending = Rc::clone(&pane.focus_pending);
+	ev.prevent();
+	ev.stop();
+	app.ui.pin_item(table, Some(next));
+	app.ui.reveal_item(table, next, ScrollBlock::Nearest);
+	for node in app.ui.children(table).to_vec() {
+		let selected = app.ui.item_index(table, node) == Some(next);
+		app.ui
+			.set_attr(node, "tabindex", if selected { "0" } else { "-1" });
+		if selected {
+			pending.set(false);
+			stencil_kit::focus::focus(&mut app.ui, node);
+		}
 	}
 }
 

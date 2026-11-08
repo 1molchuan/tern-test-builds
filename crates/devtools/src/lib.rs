@@ -103,8 +103,6 @@ pub mod perf;
 pub mod recorder;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod rendering;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod rows;
 #[cfg(all(feature = "sources", not(target_arch = "wasm32")))]
 pub mod sources;
 #[cfg(not(target_arch = "wasm32"))]

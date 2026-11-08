@@ -16,6 +16,9 @@
 //! ([`super::InputState::tooltip`]); drivers draw it (`stencil-chrome`'s
 //! `Chrome` with `stencil-kit`'s `TooltipLayer`) and wake for
 //! [`super::InputState::tooltip_due`].
+//!
+//! [`HoverWatch`] shares host tracking, rest, warm, grace and dismissal
+//! bookkeeping with card renderers. Each renderer supplies its own timing.
 
 use std::borrow::Cow;
 
@@ -35,35 +38,146 @@ pub struct Tooltip {
 	pub pointer: [f32; 2],
 }
 
-/// Rest timer and warm/dismissed bookkeeping behind
-/// [`super::InputState::tooltip`].
-#[derive(Clone, Copy, Debug, Default)]
-pub(super) struct TooltipTimer {
-	/// The element the pointer rests on, waiting for `due`.
-	pending:    Option<NodeId>,
-	/// Document time `pending` shows at.
-	due:        f64,
-	/// Until this document time, a newly hovered element shows at once.
-	warm_until: f64,
-	/// The element whose tooltip was dismissed; silent until the pointer
-	/// moves onto another one.
-	dismissed:  Option<NodeId>,
+/// Timing policy for a hover reveal, in document milliseconds.
+#[derive(Clone, Copy, Debug)]
+pub struct HoverTiming {
+	/// Rest before opening a cold host.
+	pub delay: f64,
+	/// Time after closing during which a new host opens immediately.
+	pub warm:  f64,
+	/// Time allowed to cross from host to content.
+	pub grace: f64,
 }
 
-impl TooltipTimer {
-	/// Document time the pending tooltip shows at, while one is pending.
-	pub(super) const fn due(&self) -> Option<f64> {
-		match self.pending {
-			Some(_) => Some(self.due),
-			None => None,
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum HoverPhase<K> {
+	Idle,
+	Resting { host: K, due: f64 },
+	Open { host: K },
+	Leaving { host: K, due: f64 },
+}
+
+/// Host tracking, timing and dismissal for a hover-revealed overlay.
+#[derive(Clone, Copy, Debug)]
+pub struct HoverWatch<K> {
+	phase:      HoverPhase<K>,
+	silenced:   Option<K>,
+	warm_until: f64,
+}
+
+impl<K> Default for HoverWatch<K> {
+	fn default() -> Self {
+		Self { phase: HoverPhase::Idle, silenced: None, warm_until: 0.0 }
+	}
+}
+
+impl<K: Clone + PartialEq> HoverWatch<K> {
+	/// The currently revealed host, including during its grace period.
+	pub const fn shown(&self) -> Option<&K> {
+		match &self.phase {
+			HoverPhase::Open { host } | HoverPhase::Leaving { host, .. } => Some(host),
+			_ => None,
 		}
 	}
 
-	/// Until this document time, a newly hovered element shows at once.
-	pub(super) const fn warm_until(&self) -> f64 {
+	/// The pending host, if one is resting.
+	pub const fn pending(&self) -> Option<&K> {
+		match &self.phase {
+			HoverPhase::Resting { host, .. } => Some(host),
+			_ => None,
+		}
+	}
+
+	/// The next time the watch must be advanced.
+	pub const fn due(&self) -> Option<f64> {
+		match &self.phase {
+			HoverPhase::Resting { due, .. } | HoverPhase::Leaving { due, .. } => Some(*due),
+			_ => None,
+		}
+	}
+
+	/// End of the warm window after a reveal closed.
+	pub const fn warm_until(&self) -> f64 {
 		self.warm_until
 	}
+
+	/// Follows a host; `arm` permits a new rest and `restart` restarts it on
+	/// movement.
+	pub fn follow(
+		&mut self,
+		host: Option<K>,
+		now: f64,
+		timing: HoverTiming,
+		arm: bool,
+		restart: bool,
+	) {
+		if self.silenced.is_some() && self.silenced != host {
+			self.silenced = None;
+		}
+		let host = host.filter(|h| self.silenced.as_ref() != Some(h));
+		let old = std::mem::replace(&mut self.phase, HoverPhase::Idle);
+		self.phase = match (old, host) {
+			(HoverPhase::Open { host: old } | HoverPhase::Leaving { host: old, .. }, Some(host))
+				if arm || old == host =>
+			{
+				HoverPhase::Open { host }
+			},
+			(HoverPhase::Open { .. } | HoverPhase::Leaving { .. }, Some(_)) => {
+				self.warm_until = now + timing.warm;
+				HoverPhase::Idle
+			},
+			(HoverPhase::Open { host }, None) if timing.grace > 0.0 => {
+				HoverPhase::Leaving { host, due: now + timing.grace }
+			},
+			(HoverPhase::Leaving { host, due }, None) if now < due => {
+				HoverPhase::Leaving { host, due }
+			},
+			(HoverPhase::Open { .. } | HoverPhase::Leaving { .. }, None) => {
+				self.warm_until = now + timing.warm;
+				HoverPhase::Idle
+			},
+			(HoverPhase::Resting { host, due }, Some(over)) if host == over && !restart => {
+				if now >= due {
+					HoverPhase::Open { host }
+				} else {
+					HoverPhase::Resting { host, due }
+				}
+			},
+			(_, Some(host)) if arm => {
+				if now < self.warm_until || timing.delay <= 0.0 {
+					HoverPhase::Open { host }
+				} else {
+					HoverPhase::Resting { host, due: now + timing.delay }
+				}
+			},
+			_ => HoverPhase::Idle,
+		};
+	}
+
+	/// Dismisses and silences a host until the pointer leaves it.
+	pub fn dismiss(&mut self, host: Option<K>, now: f64, warm: f64) {
+		self.phase = HoverPhase::Idle;
+		self.silenced = host;
+		self.warm_until = now + warm;
+	}
+
+	/// Suppresses text tooltips under a host or revealed content while it is
+	/// open.
+	pub fn suppress_tooltip(doc: &mut Document, node: NodeId, suppress: bool) {
+		if suppress {
+			doc.set_attr(node, "data-hover-reveal-open", "");
+		} else if doc.contains(node) {
+			doc.remove_attr(node, "data-hover-reveal-open");
+		}
+	}
+
+	/// Clears the watch without silencing or retaining warmth.
+	pub fn clear(&mut self) {
+		*self = Self::default();
+	}
 }
+
+pub(super) type TooltipTimer = HoverWatch<NodeId>;
 
 /// ARIA roles of controls whose `aria-label` doubles as their tooltip when
 /// they show no text.
@@ -110,6 +224,12 @@ fn shows_text(doc: &Document, node: NodeId) -> bool {
 /// ancestors, like the DOM), else the `aria-label` of the nearest icon-only
 /// control on the way.
 pub(super) fn source(doc: &Document, node: NodeId) -> Option<(NodeId, Cow<'_, str>)> {
+	if doc
+		.inclusive_ancestors(node)
+		.any(|n| doc.attr(n, "data-hover-reveal-open").is_some())
+	{
+		return None;
+	}
 	let (title, label) = (Atom::new("title"), Atom::new("aria-label"));
 	for n in doc.inclusive_ancestors(node) {
 		let el = doc.node(n);
@@ -136,11 +256,12 @@ fn hovered_source(doc: &Document) -> Option<NodeId> {
 		.map(|(n, _)| n)
 }
 
-/// Hides the visible tooltip; the next one shows at once for
-/// [`InputTuning::tooltip_warm_ms`](crate::InputTuning::tooltip_warm_ms).
-fn hide_warm(doc: &mut Document) {
-	if doc.input.tooltip.take().is_some() {
-		doc.input.tip.warm_until = doc.now + doc.host.tuning.tooltip_warm_ms;
+/// Timing of the document's text tooltip.
+const fn timing(doc: &Document) -> HoverTiming {
+	HoverTiming {
+		delay: doc.host.tuning.tooltip_delay_ms,
+		warm:  doc.host.tuning.tooltip_warm_ms,
+		grace: 0.0,
 	}
 }
 
@@ -152,25 +273,10 @@ pub(super) fn moved(doc: &mut Document) {
 		return;
 	}
 	let owner = hovered_source(doc);
-	let now = doc.now;
-	let delay = doc.host.tuning.tooltip_delay_ms;
-	let shown = doc.input.tooltip.as_ref().map(|tip| tip.anchor);
-	let tip = &mut doc.input.tip;
-	if tip.dismissed.is_some() && tip.dismissed != owner {
-		tip.dismissed = None;
-	}
-	match owner {
-		None => {
-			tip.pending = None;
-			hide_warm(doc);
-		},
-		Some(owner) if tip.dismissed == Some(owner) => {},
-		Some(owner) if shown == Some(owner) => tip.pending = None,
-		Some(owner) => {
-			let warm = shown.is_some() || now < tip.warm_until;
-			tip.pending = Some(owner);
-			tip.due = if warm { now } else { now + delay };
-		},
+	let timing = timing(doc);
+	doc.input.tip.follow(owner, doc.now, timing, true, true);
+	if doc.input.tip.shown().is_none() {
+		doc.input.tooltip = None;
 	}
 }
 
@@ -183,9 +289,9 @@ pub(super) fn dismiss(doc: &mut Document) {
 		.tooltip
 		.take()
 		.map(|tip| tip.anchor)
-		.or(doc.input.tip.pending)
+		.or_else(|| doc.input.tip.pending().copied())
 		.or_else(|| hovered_source(doc));
-	doc.input.tip = TooltipTimer { dismissed: owner, ..TooltipTimer::default() };
+	doc.input.tip.dismiss(owner, doc.now, 0.0);
 	doc.input.dismissals += 1;
 }
 
@@ -199,43 +305,59 @@ pub(super) fn clear(doc: &mut Document) {
 /// text, and hides it when its element went away or is no longer under the
 /// pointer.
 pub(super) fn tick(doc: &mut Document) {
-	if doc.input.tooltip.is_none() && doc.input.tip.pending.is_none() {
-		return;
-	}
 	let owner = hovered_source(doc);
-	if let Some(pending) = doc.input.tip.pending
-		&& owner != Some(pending)
+	let timing = timing(doc);
+	doc.input.tip.follow(owner, doc.now, timing, false, false);
+	let Some(anchor) = doc.input.tip.shown().copied() else {
+		doc.input.tooltip = None;
+		return;
+	};
+	let Some(text) = source(doc, anchor).map(|(_, text)| text.into_owned()) else {
+		doc.input.tooltip = None;
+		return;
+	};
+	if let Some(tip) = doc
+		.input
+		.tooltip
+		.as_mut()
+		.filter(|tip| tip.anchor == anchor)
 	{
-		// Content moved under the still pointer: nothing new shows.
-		doc.input.tip.pending = None;
-	}
-	if let Some(anchor) = doc.input.tooltip.as_ref().map(|tip| tip.anchor) {
-		if owner == Some(anchor) {
-			let changed = match (source(doc, anchor), &doc.input.tooltip) {
-				(Some((_, text)), Some(tip)) if tip.text != text => Some(text.into_owned()),
-				_ => None,
-			};
-			if let (Some(text), Some(tip)) = (changed, &mut doc.input.tooltip) {
-				tip.text = text;
-			}
-		} else if doc.input.tip.pending.is_none() {
-			hide_warm(doc);
-		}
-	}
-	let Some(pending) = doc.input.tip.pending else {
-		return;
-	};
-	if doc.now < doc.input.tip.due {
+		tip.text = text;
 		return;
 	}
-	doc.input.tip.pending = None;
-	let Some(text) = source(doc, pending).map(|(_, text)| text.into_owned()) else {
-		return;
-	};
-	let rect = doc.rect(pending);
+	let rect = doc.rect(anchor);
 	let pointer = doc
 		.input
 		.pointer
 		.unwrap_or([rect.x + rect.w / 2.0, rect.y + rect.h / 2.0]);
-	doc.input.tooltip = Some(Tooltip { text, anchor: pending, rect, pointer });
+	doc.input.tooltip = Some(Tooltip { text, anchor, rect, pointer });
+}
+
+#[cfg(test)]
+mod hover_tests {
+	use super::{HoverTiming, HoverWatch};
+
+	#[test]
+	fn rest_switch_grace_warm_and_dismiss() {
+		let timing = HoverTiming { delay: 350.0, warm: 200.0, grace: 150.0 };
+		let mut watch = HoverWatch::default();
+		watch.follow(Some(1), 10.0, timing, true, false);
+		assert_eq!(watch.due(), Some(360.0));
+		watch.follow(Some(1), 360.0, timing, true, false);
+		assert_eq!(watch.shown(), Some(&1));
+		watch.follow(Some(2), 361.0, timing, true, false);
+		assert_eq!(watch.shown(), Some(&2));
+		watch.follow(None, 370.0, timing, true, false);
+		assert_eq!(watch.due(), Some(520.0));
+		watch.follow(None, 520.0, timing, true, false);
+		assert_eq!(watch.shown(), None);
+		watch.follow(Some(3), 521.0, timing, true, false);
+		assert_eq!(watch.shown(), Some(&3));
+		watch.dismiss(Some(3), 522.0, 0.0);
+		watch.follow(Some(3), 523.0, timing, true, false);
+		assert_eq!(watch.due(), None);
+		watch.follow(None, 524.0, timing, true, false);
+		watch.follow(Some(3), 525.0, timing, true, false);
+		assert_eq!(watch.due(), Some(875.0));
+	}
 }

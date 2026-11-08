@@ -21,6 +21,7 @@
 use std::sync::Arc;
 
 use stencil_icons::{AnyIcon, Icon};
+use stencil_kit::Chip;
 use stencil_term::{
 	Attrs, Color, Pen, PromptBar, Run, Screen, Underline,
 	prompt_bar::{
@@ -1238,8 +1239,8 @@ fn chip<A: 'static>(
 	glyphs: PromptGlyphs,
 	dir: &mut Vec<(Span, NodeId)>,
 ) -> NodeId {
-	let el = ui.create(Tag::Span);
-	ui.add_class(el, "tv-pb-chip");
+	let chip = Component::mount(Chip::<A>::default().class("tv-pb-chip").label_slot(), ui, parent);
+	let el = chip.root;
 	ui.add_class(el, &format!("k-{}", segment.kind.replace('_', "-")));
 	let tone = match segment.tone {
 		Some(tone) => tone,
@@ -1247,14 +1248,13 @@ fn chip<A: 'static>(
 		None => Tone::Neutral,
 	};
 	ui.add_class(el, &format!("t-{}", tone.name()));
-	ui.append(parent, el);
 	if let Some(icon) = icon(segment, glyphs) {
 		let svg = Component::<A>::mount(icon, ui, el).root;
 		ui.set_attr(svg, "aria-hidden", "true");
+		ui.insert_before(el, svg, Some(chip.label));
 	}
-	let text = ui.create(Tag::Span);
+	let text = chip.label;
 	ui.add_class(text, "tv-pb-t");
-	ui.append(el, text);
 	let vcs = segment.kind == "vcs";
 	let mut first = true;
 	for span in &segment.spans {

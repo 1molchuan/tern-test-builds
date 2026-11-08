@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use stencil_platform::camera::{self, Camera, CameraConfig, CameraError, Crop, Frame};
 use stencil_thread::Wake;
 use stencil_ui::{
-	Event, ImageKey, Key, NodeId, PaintCx, Painted,
+	ImageKey, NodeId, PaintCx, Painted,
 	gfx::{self, Radii, Rect, Sampling},
 	ui,
 };
@@ -40,6 +40,8 @@ pub struct Sheet {
 	nodes:  Option<Nodes>,
 	/// Whether it is open.
 	open:   bool,
+	/// The registered dismissal layer.
+	layer:  Option<stencil_kit::AttachedPopover>,
 	/// What it shows.
 	phase:  Phase,
 	/// The camera, while it runs.
@@ -71,6 +73,8 @@ impl Sheet {
 struct Nodes {
 	/// `#scandlg`, the backdrop.
 	root:   NodeId,
+	/// The sheet card.
+	dialog: NodeId,
 	/// The preview.
 	feed:   NodeId,
 	/// The line over the preview while there is no picture.
@@ -132,6 +136,14 @@ pub fn open(app: &mut Tern) {
 	}
 	app.scan.open = true;
 	app.ui.remove_attr(nodes.root, "hidden");
+	if app.scan.layer.is_none() {
+		app.scan.layer = Some(
+			stencil_kit::Popover::new()
+				.dismiss(stencil_kit::PopoverDismiss::Light { invoker: None })
+				.on_close(close)
+				.attach(&mut app.ui, nodes.dialog),
+		);
+	}
 	app.ui.focus(nodes.close);
 	start(app);
 }
@@ -285,6 +297,9 @@ fn close(app: &mut Tern) {
 		return;
 	}
 	app.scan.open = false;
+	if let Some(layer) = app.scan.layer.take() {
+		layer.close(&mut app.ui);
+	}
 	app.scan.camera = None;
 	app.scan.inbox = Arc::default();
 	if let Some(timer) = app.scan.other.take() {
@@ -340,8 +355,8 @@ fn mounted(app: &mut Tern) -> Nodes {
 	let ui = &mut app.ui;
 	let body = ui.body();
 	let r = ui!(ui, body =>
-		<div id="scandlg" class="tn-sc-back" hidden on:pointerdown={|app: &mut Tern, ev| if app.scan.nodes.is_some_and(|n| ev.target == n.root) { close(app); }}>
-			<div ref=dialog class="tn-sc" role="dialog" aria-label="Scan a pairing code" on:keydown={key}>
+		<div id="scandlg" class="tn-sc-back" hidden>
+			<div ref=dialog class="tn-sc" role="dialog" aria-label="Scan a pairing code">
 				<div class="tn-sc-view">
 					<div ref=feed class="tn-sc-feed" role="img" aria-label="Camera"/>
 					<span class="tn-sc-aim" aria-hidden="true"/>
@@ -364,6 +379,7 @@ fn mounted(app: &mut Tern) -> Nodes {
 	app.ui.set_painted(r.feed, Feed(shown));
 	let nodes = Nodes {
 		root:   r.root,
+		dialog: r.dialog,
 		feed:   r.feed,
 		status: r.status,
 		tip:    r.tip,
@@ -398,15 +414,6 @@ impl Painted for Feed {
 	/// The square frame overflows the box on its longer side.
 	fn ink(&self, _border_box: Rect) -> Option<Rect> {
 		None
-	}
-}
-
-/// The sheet's keys: Esc (and Android's Back) closes.
-fn key(app: &mut Tern, ev: &mut Event) {
-	if ev.key == Some(Key::Escape) {
-		close(app);
-		ev.prevent();
-		ev.stop();
 	}
 }
 

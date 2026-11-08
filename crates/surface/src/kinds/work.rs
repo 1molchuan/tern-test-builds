@@ -758,7 +758,7 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 	ui.append_text(n, name);
 	if let Some(kind) = p.str("agent").filter(|a| !a.is_empty()) {
 		let b = el(ui, row, Tag::Span, "sf-badge");
-		ui.append_text(b, kind);
+		stencil_kit::Badge::new(kind).mount_into(ui, b);
 	}
 	for badge in p.arr("badges") {
 		let Some(b) = badge.as_object().map(Props) else {
@@ -766,7 +766,7 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 		};
 		let Some(label) = b.str("text") else { continue };
 		let chip = el(ui, row, Tag::Span, "sf-badge");
-		ui.append_text(chip, label);
+		stencil_kit::Badge::new(label).mount_into(ui, chip);
 		if let Some(tone) = b.tone() {
 			ui.set_attr(chip, "data-tone", tone.to_owned());
 		}

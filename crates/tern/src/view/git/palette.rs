@@ -28,8 +28,8 @@ use stencil_git::{
 	repo::{OpenMode, RepoSession, RowAction, Selection, Travel},
 	repos::Place,
 };
-use stencil_kit::fuzzy::{fuzzy, long_match};
 use stencil_tern_icons::Icon;
+use stencil_textbuf::fuzzy::{fuzzy, long_match};
 use stencil_ui::{NodeId, Shortcut, ui};
 
 use super::{
@@ -90,15 +90,6 @@ impl Group {
 				Self::Commits => 10,
 			},
 			_ => SCOPED_CAP,
-		}
-	}
-
-	/// The scope listing all of the group, when it has one.
-	const fn scope(self) -> Option<Scope> {
-		match self {
-			Self::Branches => Some(Scope::Branches),
-			Self::Commits => Some(Scope::Commits),
-			Self::Editor | Self::Commands => None,
 		}
 	}
 }
@@ -1048,7 +1039,7 @@ fn commit_item(ctx: &Context<'_>, c: &Commit) -> Item {
 	let mut item =
 		Item::new(Group::Commits, c.subject.clone(), Icon::Commit, Action::Jump(c.id.clone()))
 			.sub(format!("{} · {}", c.short(), c.author))
-			.note(super::fmt::ago(c.time, ctx.now));
+			.note(stencil_time::ago(ctx.now, c.time, stencil_time::Format::COMPACT));
 	item.lead = Lead::Avatar { name: c.author.clone(), email: c.email.clone() };
 	item
 }
@@ -1211,38 +1202,6 @@ pub fn decorate(app: &mut Tern, root: NodeId, n: usize) {
 	if let Hint::Text(text) = &item.hint {
 		let ui = &mut app.ui;
 		ui!(ui, root => <span class="ck-hint">{text.as_str()}</span>);
-	}
-}
-
-/// Adds to section header `head` of `group` (a git group's title) how
-/// many matches its rows leave out: a link to the scope listing them all
-/// where the group has one and it is not the one shown.
-pub fn more(app: &mut Tern, head: NodeId, group: &str) {
-	let found = app
-		.palette
-		.git
-		.borrow()
-		.more
-		.iter()
-		.find(|(g, n)| g.title() == group && *n > 0)
-		.copied();
-	let Some((group, n)) = found else {
-		return;
-	};
-	let more = format!("+{n} more");
-	let shown = crate::view::palette::scope(app);
-	let ui = &mut app.ui;
-	ui.add_class(head, "tn-pl-head");
-	match group.scope().filter(|&s| s != shown) {
-		Some(scope) => {
-			ui!(ui, head =>
-				<button class="tn-pl-more link" title={format!("Show all {}", group.title().to_lowercase())}
-					on:click={move |app: &mut Tern, _| crate::view::palette::set_scope(app, scope)}>{more}<i:chev-r/></button>
-			);
-		},
-		None => {
-			ui!(ui, head => <span class="tn-pl-more">{more}</span>);
-		},
 	}
 }
 

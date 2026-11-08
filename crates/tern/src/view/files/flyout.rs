@@ -21,54 +21,35 @@
 //! no hover. Everything the card shows is a click away, so nothing needs
 //! it.
 
-use stencil_ui::{Event, EventKind, Key, PointerButton, PointerType, gfx::Rect};
+use stencil_ui::{
+	Event, EventKind, Key, NodeId, PointerButton, PointerType,
+	gfx::Rect,
+	input::{HoverTiming, HoverWatch},
+};
 
 use super::FileRef;
 use crate::view::{Tern, glimpse, quicklook};
 
 /// How long (ms) the pointer rests on a file row before its card shows.
-pub const DELAY_MS: f64 = 400.0;
+/// Matches the surface hovercard's 350/200/150 ms timing.
+pub const DELAY_MS: f64 = 350.0;
 /// How long (ms) after a card hid the next one shows without a rest.
-pub const WARM_MS: f64 = 500.0;
+pub const WARM_MS: f64 = 200.0;
 /// How long (ms) a card waits for the pointer to come back to its row or
 /// onto it.
-pub const GRACE_MS: f64 = 200.0;
-
-/// What the pointer does with the file rows.
-#[derive(Clone, Debug, Default, PartialEq)]
-enum Phase {
-	/// No card, none coming.
-	#[default]
-	Idle,
-	/// Resting on `file`'s row until `due` (document ms).
-	Resting {
-		/// The row's file.
-		file: FileRef,
-		/// When its card shows.
-		due:  f64,
-	},
-	/// The card shows, the pointer on its row or on it.
-	Open,
-	/// The card shows, the pointer gone until `due`.
-	Leaving {
-		/// When it hides.
-		due: f64,
-	},
-}
+pub const GRACE_MS: f64 = 150.0;
 
 /// The hover card's timing (see the module docs).
 #[derive(Debug, Default)]
 pub struct Flyout {
 	/// What the pointer does.
-	phase:      Phase,
-	/// The row a dismissal silenced until the pointer leaves it.
-	silenced:   Option<FileRef>,
+	watch:   HoverWatch<FileRef>,
+	/// Row whose tooltip is suppressed while its card is open.
+	host:    Option<NodeId>,
 	/// A primary press is down: nothing changes until it lifts.
-	pressed:    bool,
+	pressed: bool,
 	/// The last pointer was a finger.
-	touch:      bool,
-	/// Until when (document ms) the next card shows at once.
-	warm_until: f64,
+	touch:   bool,
 }
 
 /// What the pointer is over.
@@ -76,7 +57,7 @@ enum Under {
 	/// The card.
 	Card,
 	/// A file row: its file and viewport box.
-	Row(FileRef, Rect),
+	Row(FileRef, Rect, NodeId),
 	/// Anything else.
 	Away,
 }
@@ -129,63 +110,40 @@ pub fn follow(app: &mut Tern) {
 		if card.is_some() {
 			hide(app);
 		}
-		app.tree.flyout.phase = Phase::Idle;
+		app.tree.flyout.watch.clear();
 		return;
 	}
 	let under = under(app);
-	let fly = &mut app.tree.flyout;
-	if fly
-		.silenced
-		.as_ref()
-		.is_some_and(|s| !matches!(&under, Under::Row(f, _) if f == s))
-	{
-		fly.silenced = None;
+	let host = match &under {
+		Under::Card => card.clone(),
+		Under::Row(file, ..) => Some(file.clone()),
+		Under::Away => None,
+	};
+	let watch = &mut app.tree.flyout.watch;
+	if card.is_none() && watch.shown().is_some() {
+		watch.dismiss(None, now, WARM_MS);
 	}
-	let on_card = matches!(under, Under::Card);
-	let row = match under {
-		Under::Row(file, at) if fly.silenced.as_ref() != Some(&file) => Some((file, at)),
-		_ => None,
-	};
-	let (phase, wait) = match (card, row) {
-		(Some(_), _) if on_card => (Phase::Open, None),
-		(Some(shown), Some((file, at))) => {
-			if shown != file {
-				show(app, &file, at, true);
-				return;
-			}
-			(Phase::Open, None)
-		},
-		(Some(_), None) => match fly.phase {
-			Phase::Leaving { due } if now + 0.5 >= due => {
-				hide(app);
-				return;
+	let previous_due = watch.due();
+	watch.follow(
+		host,
+		now,
+		HoverTiming { delay: DELAY_MS, warm: WARM_MS, grace: GRACE_MS },
+		true,
+		false,
+	);
+	let shown = watch.shown().cloned();
+	let due = watch.due();
+	if shown != card {
+		match (shown, under) {
+			(Some(file), Under::Row(_, at, host)) => show(app, &file, at, host, card.is_some()),
+			(None, _) if card.is_some() => {
+				quicklook::close(app);
 			},
-			Phase::Leaving { due } => (Phase::Leaving { due }, None),
-			_ => (Phase::Leaving { due: now + GRACE_MS }, Some(GRACE_MS)),
-		},
-		(None, Some((file, at))) => {
-			let resting = match &fly.phase {
-				Phase::Resting { file: f, due } if *f == file => Some(*due),
-				_ => None,
-			};
-			match resting {
-				Some(due) if now + 0.5 < due => (Phase::Resting { file, due }, None),
-				Some(_) => {
-					show(app, &file, at, false);
-					return;
-				},
-				None if now < fly.warm_until => {
-					show(app, &file, at, false);
-					return;
-				},
-				None => (Phase::Resting { file, due: now + DELAY_MS }, Some(DELAY_MS)),
-			}
-		},
-		(None, None) => (Phase::Idle, None),
-	};
-	fly.phase = phase;
-	if let Some(ms) = wait {
-		app.ui.after(ms, follow);
+			_ => {},
+		}
+	}
+	if let Some(due) = due.filter(|due| Some(*due) != previous_due) {
+		app.ui.after((due - now).max(0.0), follow);
 	}
 }
 
@@ -216,25 +174,34 @@ fn under(app: &mut Tern) -> Under {
 		Some((row, crate::view::git::changes::files::hover_file(app, row)?))
 	});
 	match row {
-		Some((row, file)) => Under::Row(file, app.ui.rect(row)),
+		Some((row, file)) => Under::Row(file, app.ui.rect(row), row),
 		None => Under::Away,
 	}
 }
 
 /// Shows `file`'s card out of its row at `at` (`warm`: in place of
 /// another row's).
-fn show(app: &mut Tern, file: &FileRef, at: Rect, warm: bool) {
+fn show(app: &mut Tern, file: &FileRef, at: Rect, host: NodeId, warm: bool) {
 	let side = app.ui.rect(app.tree.root);
 	if !quicklook::open_row(app, file, at, side, warm) {
-		app.tree.flyout.phase = Phase::Idle;
+		app.tree.flyout.watch.clear();
 		return;
 	}
-	app.tree.flyout.phase = Phase::Open;
+	app.tree.flyout.host = Some(host);
+	HoverWatch::<FileRef>::suppress_tooltip(&mut app.ui, host, true);
 	if let Some((card, _)) = quicklook::row_card(app) {
+		HoverWatch::<FileRef>::suppress_tooltip(&mut app.ui, card, true);
 		app.ui
 			.on(card, EventKind::PointerMove, |app: &mut Tern, _: &mut Event| follow(app));
 		app.ui
 			.on(card, EventKind::PointerLeave, |app: &mut Tern, _: &mut Event| follow(app));
+	}
+}
+
+/// Releases the row's tooltip when a row card closes.
+pub(crate) fn release_host(app: &mut Tern) {
+	if let Some(host) = app.tree.flyout.host.take() {
+		HoverWatch::<FileRef>::suppress_tooltip(&mut app.ui, host, false);
 	}
 }
 
@@ -243,24 +210,25 @@ fn hide(app: &mut Tern) {
 	if quicklook::row_card(app).is_some() {
 		quicklook::close(app);
 	}
-	let fly = &mut app.tree.flyout;
-	fly.phase = Phase::Idle;
-	fly.warm_until = app.ui.now + WARM_MS;
+	app.tree.flyout.watch.dismiss(None, app.ui.now, WARM_MS);
 }
 
 /// Hides the card and calls off a rest, silencing the row under the
 /// pointer until it leaves it (a press, a key, the wheel, a drag).
 pub fn dismiss(app: &mut Tern) {
 	let fly = &app.tree.flyout;
-	if fly.phase == Phase::Idle && quicklook::row_card(app).is_none() {
+	if fly.watch.shown().is_none()
+		&& fly.watch.pending().is_none()
+		&& quicklook::row_card(app).is_none()
+	{
 		return;
 	}
 	let silenced = match under(app) {
-		Under::Row(file, _) => Some(file),
+		Under::Row(file, ..) => Some(file),
 		Under::Card | Under::Away => None,
 	};
 	hide(app);
-	app.tree.flyout.silenced = silenced;
+	app.tree.flyout.watch.dismiss(silenced, app.ui.now, WARM_MS);
 }
 
 /// A press anywhere: on the card or its row it stays (the row's click
@@ -275,7 +243,7 @@ fn press(app: &mut Tern, ev: &mut Event) {
 	if app.ui.inclusive_ancestors(ev.target).any(|a| a == card) {
 		return;
 	}
-	if matches!(under(app), Under::Row(f, _) if f == file) {
+	if matches!(under(app), Under::Row(f, _, _) if f == file) {
 		return;
 	}
 	dismiss(app);
@@ -310,8 +278,7 @@ pub fn promote(app: &mut Tern, file: &FileRef) -> bool {
 	glimpse::grow_from(app, from);
 	quicklook::close(app);
 	let fly = &mut app.tree.flyout;
-	fly.phase = Phase::Idle;
+	fly.watch.dismiss(Some(file.clone()), app.ui.now, WARM_MS);
 	fly.pressed = false;
-	fly.silenced = Some(file.clone());
 	true
 }

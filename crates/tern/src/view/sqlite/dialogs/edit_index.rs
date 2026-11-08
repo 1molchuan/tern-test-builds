@@ -26,8 +26,8 @@ use stencil_db::sqlite::{
 	schema::{Create, Field, Index, IndexedColumn, Order, Schema, Table},
 };
 use stencil_kit::{
-	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, Select, SelectHandle,
-	SelectOption, TextField, ToastLevel, form,
+	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, Empty, EmptySize, FieldHandle,
+	Select, SelectHandle, SelectOption, TextField, ToastLevel, Toolbar, form,
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, Tag, Ui, ui};
@@ -443,14 +443,14 @@ fn mount(
 					<div class="sq-lt-head"><span>"Column"</span><span>"Type"</span></div>
 				</div>
 			</div>
-			<div class="sq-tools sq-ei-mid">
+			<div ref=transfer_tools class="sq-tools sq-ei-mid" aria-label="Move index columns">
 				<button ref=add class="icon-btn" aria-label="Add to index" title="Add to index  ⏎"
 					on:click={move |app: &mut Tern, _| add_picked(app, id, None)}><i:chev-r/></button>
 				<button ref=remove class="icon-btn flip" aria-label="Remove from index" title="Remove from index  ⌫"
 					on:click={move |app: &mut Tern, _| remove_picked(app, id, None)}><i:chev-r/></button>
 			</div>
 			<div class="sq-ei-side wide">
-				<div class="sq-tools sq-ei-cap">
+				<div ref=index_tools class="sq-tools sq-ei-cap" aria-label="Index columns">
 					<span class="sq-ei-cap-t">"Index columns"</span>
 					<span ref=cols_n class="sq-ei-cap-n mono"/>
 					<span class="sq-sp"/>
@@ -470,6 +470,8 @@ fn mount(
 			</div>
 		</div>
 	);
+	Toolbar::attach(ui, r.transfer_tools);
+	Toolbar::attach(ui, r.index_tools);
 	let s = ui!(ui, body =>
 		<div class="sq-ei-foot">
 			<div class="sq-sql-label">"SQL"<span ref=why class="sq-ei-why"/></div>
@@ -538,7 +540,14 @@ fn lists(ui: &mut Ui<Tern>, d: &mut EditIndex) {
 			(true, true) => "Every column is in the index.",
 			(true, false) => "This table has no columns.",
 		};
-		let r = ui!(ui, d.nodes.avail => <div class="sq-lt-empty">{text}</div>);
+		let r = Component::mount(
+			Empty::<Tern>::default()
+				.size(EmptySize::Inline)
+				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
+				.body(text),
+			ui,
+			d.nodes.avail,
+		);
 		d.nodes.avail_rows.push(r.root);
 	}
 	for (i, field) in avail.iter().enumerate() {
@@ -559,8 +568,13 @@ fn lists(ui: &mut Ui<Tern>, d: &mut EditIndex) {
 	d.picked_col = d.picked_col.filter(|_| n > 0).map(|p| p.min(n - 1));
 	ui.set_text(d.nodes.cols_n, n.format_into(&mut buf));
 	if n == 0 {
-		let r = ui!(ui, d.nodes.cols =>
-			<div class="sq-lt-empty">"Double-click a table column or press → to add it; { } adds an expression."</div>
+		let r = Component::mount(
+			Empty::<Tern>::default()
+				.size(EmptySize::Inline)
+				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
+				.body("Double-click a table column or press → to add it; { } adds an expression."),
+			ui,
+			d.nodes.cols,
 		);
 		d.nodes.col_rows.push(r.root);
 	}

@@ -42,11 +42,11 @@ use stencil_code::{
 use stencil_color::Rgba8;
 use stencil_icons::Icon;
 use stencil_image::{Bitmap, Format, Info};
-use stencil_kit::{MenuItem, motion::fling::VelocityTracker, toast};
+use stencil_kit::{IconButton, MenuItem, motion::fling::VelocityTracker, toast};
 use stencil_thread::Wake;
 use stencil_ui::{
-	Event, EventKind, HasUi, InlineStyle, Key, NodeId, PointerButton, PointerType, ScrollPhase, Ui,
-	css::Property as P, ui,
+	Component, Event, EventKind, HasUi, InlineStyle, Key, NodeId, PointerButton, PointerType,
+	ScrollPhase, Ui, css::Property as P, ui,
 };
 
 use super::{
@@ -331,18 +331,39 @@ impl ImageView {
 				<div ref=err class="ed-img-err" role="status"/>
 				<div ref=strip class="ed-anim" role="toolbar" aria-label="Animation"
 					on:pointerdown={|_app: &mut A, ev| ev.stop()}>
-					<button class="icon-btn" title="Previous frame  ←" aria-label="Previous frame"
-						on:click={move |app: &mut A, _| step(app, id, false)}><i:frame-prev/></button>
-					<button class="icon-btn ed-play" title="Play or pause  Space" aria-label="Play or pause"
-						on:click={move |app: &mut A, ev| play(app, id, ev.time)}><i:pause/><i:play/></button>
-					<button class="icon-btn" title="Next frame  →" aria-label="Next frame"
-						on:click={move |app: &mut A, _| step(app, id, true)}><i:frame-next/></button>
+					<span ref=previous_slot/>
+					<span ref=play_slot/>
+					<span ref=next_slot/>
 					<span ref=count class="ed-anim-n"/>
-					<button ref=repeat class="icon-btn ed-loop" title="Loop" aria-label="Loop" aria-pressed="false"
-						on:click={move |app: &mut A, _| repeat(app, id)}><i:repeat/></button>
+					<span ref=repeat_slot/>
 				</div>
 			</div>
 		);
+		let previous = IconButton::default()
+			.icon(Icon::FramePrev)
+			.title("Previous frame  ←")
+			.mount(ui, r.previous_slot);
+		ui.on(previous, EventKind::Click, move |app: &mut A, _| step(app, id, false));
+		let play_btn = IconButton::default()
+			.icon(Icon::Pause)
+			.title("Play or pause  Space")
+			.mount(ui, r.play_slot);
+		ui.add_class(play_btn, "ed-play");
+		let play_icon = Component::<A>::mount(Icon::Play, ui, play_btn).root;
+		ui.set_attr(play_icon, "aria-hidden", "true");
+		ui.on(play_btn, EventKind::Click, move |app: &mut A, ev| play(app, id, ev.time));
+		let next = IconButton::default()
+			.icon(Icon::FrameNext)
+			.title("Next frame  →")
+			.mount(ui, r.next_slot);
+		ui.on(next, EventKind::Click, move |app: &mut A, _| step(app, id, true));
+		let repeat_btn = IconButton::default()
+			.icon(Icon::Repeat)
+			.label("Loop")
+			.mount(ui, r.repeat_slot);
+		ui.add_class(repeat_btn, "ed-loop");
+		ui.set_attr(repeat_btn, "aria-pressed", "false");
+		ui.on(repeat_btn, EventKind::Click, move |app: &mut A, _| repeat(app, id));
 		ui.on(r.stage, EventKind::Magnify, move |app: &mut A, ev: &mut Event| magnify(app, id, ev));
 		ui.on(r.stage, EventKind::SmartMagnify, move |app: &mut A, ev: &mut Event| {
 			toggle_at(app, id, ev);
@@ -354,11 +375,19 @@ impl ImageView {
 					on:click={move |app: &mut A, ev| zoom_menu(app, id, ev)}>
 					<span ref=zoom_t class="ed-zoom-t"/><i:chev/>
 				</button>
-				<button ref=info_btn class="icon-btn ed-info-btn" title="Info  I" aria-label="Info" aria-expanded="false"
-					on:pointerdown={|_app: &mut A, ev| ev.stop()}
-					on:click={move |app: &mut A, _| { info(app, id); }}><i:info/></button>
+				<span ref=info_slot/>
 			</span>
 		);
+		let info_btn = IconButton::default()
+			.icon(Icon::Info)
+			.title("Info  I")
+			.mount(ui, t.info_slot);
+		ui.add_class(info_btn, "ed-info-btn");
+		ui.set_attr(info_btn, "aria-expanded", "false");
+		ui.on(info_btn, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
+		ui.on(info_btn, EventKind::Click, move |app: &mut A, _| {
+			info(app, id);
+		});
 		// Until the size is known the image will open fitted.
 		ui.set_text(t.zoom_t, "Fit");
 		let scene = Shared::default();
@@ -370,10 +399,10 @@ impl ImageView {
 			err: r.err,
 			strip: r.strip,
 			count: r.count,
-			loop_btn: r.repeat,
+			loop_btn: repeat_btn,
 			tools: t.root,
 			zoom_t: t.zoom_t,
-			info_btn: t.info_btn,
+			info_btn,
 			popover: None,
 			scene,
 			camera: None,

@@ -28,11 +28,16 @@ use glam::DVec2;
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx as gfx;
 use stencil_icons::Icon;
-use stencil_ui::{Component, Event, Key, NodeId, PaintCx, Painted, Ui, css::Property as P, ui};
+use stencil_kit::{
+	Button, ColorPicker, ColorSpectrumClasses, ColorSpectrumHandle, Segmented, SegmentedHandle,
+};
+use stencil_ui::{
+	Component, Event, EventKind, Key, NodeId, PaintCx, Painted, Ui, css::Property as P, ui,
+};
 
 use super::{
 	CanvasHost, CanvasView, Inner,
-	chrome::{BRUSHES, ERASERS, INKS, dots, mark, same, swatch_button, title},
+	chrome::{BRUSHES, ERASERS, INKS, dots, mark, same, title},
 	inner_of,
 	textedit::light_dark,
 };
@@ -71,9 +76,6 @@ const SHADOW: f64 = 40.0;
 const RECENT: usize = 6;
 /// Hue steps around the color ring.
 const HUES: u16 = 60;
-/// Lightness at the spectrum's top and bottom edges (its middle is the pure
-/// hue; `canvas.css` paints the same ramp).
-const LIGHT: [f32; 2] = [0.92, 0.08];
 /// Turns the palette tries, in order: (degrees clockwise, slot direction).
 /// Up first; down mirrored so Undo stays left; right and left with Undo
 /// lowest.
@@ -215,14 +217,8 @@ struct Colors {
 	root:     NodeId,
 	/// The 16 slots.
 	swatches: Vec<NodeId>,
-	/// The spectrum.
-	field:    NodeId,
-	/// Its knob.
-	knob:     NodeId,
-	/// The recent colors row.
-	recent:   NodeId,
-	/// Its chips' parent.
-	chips:    NodeId,
+	/// The color picker.
+	picker:   ColorSpectrumHandle,
 	/// The chips shown, newest first.
 	shown:    Vec<(Rgba8, NodeId)>,
 }
@@ -231,15 +227,17 @@ struct Colors {
 #[derive(Debug)]
 struct ToolOptions {
 	/// `.cv-pal-fly`.
-	root:    NodeId,
+	root:          NodeId,
 	/// The instrument it was built for.
-	tool:    Tool,
+	tool:          Tool,
 	/// Size presets.
-	sizes:   Vec<(f32, NodeId)>,
+	sizes:         Vec<(f32, NodeId)>,
 	/// Erase modes (the eraser's).
-	modes:   Vec<(EraseMode, NodeId)>,
+	modes:         Vec<(EraseMode, NodeId)>,
+	/// Erase mode selector.
+	mode_selector: Option<SegmentedHandle>,
 	/// Pen types (the pen's).
-	brushes: Vec<(Brush, NodeId)>,
+	brushes:       Vec<(Brush, NodeId)>,
 }
 
 /// The facts the palette shows.
@@ -370,12 +368,6 @@ fn hsl(h: f32, s: f32, l: f32) -> Rgba8 {
 	let m = l - c / 2.0;
 	let byte = |v: f32| ((v + m).clamp(0.0, 1.0) * 255.0).round() as u8;
 	Rgba8([byte(r), byte(g), byte(b), 255])
-}
-
-/// The spectrum point `[hue, lightness]` at fraction `(fx, fy)` of its box.
-const fn field_at(fx: f32, fy: f32) -> [f32; 2] {
-	let fy = fy.clamp(0.0, 1.0);
-	[fx.clamp(0.0, 1.0) * 360.0, LIGHT[0] + (LIGHT[1] - LIGHT[0]) * fy]
 }
 
 /// `color` as CSS `#rrggbb`.
@@ -657,13 +649,13 @@ fn round_button<A: CanvasHost>(
 	place: &str,
 	action: impl Fn(&mut A) + 'static,
 ) -> NodeId {
-	ui!(ui, parent =>
-		<button class="cv-pal-btn" aria-label={label.to_owned()} title={title.to_owned()}
-			style={place.to_owned()}
-			on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
-			on:click={move |app: &mut A, _| action(app)}/>
-	)
-	.root
+	let button = Component::<A>::mount(Button::default().title(title), ui, parent).root;
+	ui.add_class(button, "cv-pal-btn");
+	ui.set_attr(button, "aria-label", label.to_owned());
+	ui.set_style(button, place.to_owned());
+	ui.on(button, EventKind::PointerDown, |_app: &mut A, ev| ev.keep_focus());
+	ui.on(button, EventKind::Click, move |app: &mut A, _| action(app));
+	button
 }
 
 /// Whether the palette is open.
@@ -946,42 +938,65 @@ fn colors_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner) -> Colors {
 		.open
 		.as_ref()
 		.map_or(inner.root, |p| p.root);
-	let r = ui!(ui, parent =>
-		<div class="cv-pal-fly cv-pal-colors" role="dialog" aria-label="Colors">
-			<div ref=swatches class="cv-colors" role="radiogroup" aria-label="Swatches"/>
-			<div ref=field class="cv-pal-field" role="slider" tabindex="0" aria-label="Custom color"
-				title="Custom color  ←→ hue · ↑↓ shade"
-				on:pointerdown={move |app: &mut A, ev| field_press(app, key, ev, 0)}
-				on:pointermove={move |app: &mut A, ev| field_press(app, key, ev, 1)}
-				on:pointerup={move |app: &mut A, ev| field_press(app, key, ev, 2)}
-				on:pointercancel={move |app: &mut A, ev| field_cancel(app, key, ev)}
-				on:keydown={move |app: &mut A, ev| field_key(app, key, ev)}>
-				<span ref=knob class="cv-pal-knob" hidden/>
-			</div>
-			<div ref=recent class="cv-pal-recent empty" role="radiogroup" aria-label="Recent colors"
-				aria-hidden="true">
-				<span class="cv-lbl">"Recent"</span>
-				<div ref=chips class="cv-pal-chips"/>
-			</div>
-		</div>
+	let picker = Component::<A>::mount(
+		ColorPicker::spectrum(ColorSpectrumClasses {
+			root:         "cv-pal-fly cv-pal-colors",
+			swatches:     "cv-colors",
+			field:        "cv-pal-field",
+			knob:         "cv-pal-knob",
+			recent:       "cv-pal-recent",
+			recent_label: "cv-lbl",
+			chips:        "cv-pal-chips",
+		})
+		.on_preview(move |app: &mut A, point| {
+			let Some(inner) = inner_of(app, key) else {
+				return;
+			};
+			{
+				let mut st = inner.state.borrow_mut();
+				st.palette.field = Some(*point);
+				st.palette.preview = Some(hsl(point[0], 1.0, point[1]));
+			}
+			sync(app.ui(), &inner);
+		})
+		.on_commit(move |app: &mut A, point| {
+			let Some(inner) = inner_of(app, key) else {
+				return;
+			};
+			inner.state.borrow_mut().palette.field = Some(*point);
+			commit(app, &inner, hsl(point[0], 1.0, point[1]));
+		})
+		.on_cancel(move |app: &mut A| {
+			let Some(inner) = inner_of(app, key) else {
+				return;
+			};
+			inner.state.borrow_mut().palette.preview = None;
+			if let Some(p) = inner.state.borrow_mut().palette.open.as_mut() {
+				p.shown = None;
+			}
+			sync(app.ui(), &inner);
+		}),
+		ui,
+		parent,
 	);
+	if let Some(point) = inner.state.borrow().palette.field {
+		picker.seed_point(ui, point);
+	}
 	let swatches = Swatch::ALL
 		.iter()
 		.map(|&s| {
-			swatch_button(ui, r.swatches, s.name(), Color::Swatch(s), move |app: &mut A| {
-				pick(app, key, Color::Swatch(s));
-			})
+			picker.swatch(
+				ui,
+				picker.swatches,
+				s.name(),
+				&light_dark(Color::Swatch(s)),
+				"cv-sw",
+				"cv-chip",
+				move |app: &mut A| pick(app, key, Color::Swatch(s)),
+			)
 		})
 		.collect();
-	Colors {
-		root: r.root,
-		swatches,
-		field: r.field,
-		knob: r.knob,
-		recent: r.recent,
-		chips: r.chips,
-		shown: Vec::new(),
-	}
+	Colors { root: picker.root, swatches, picker, shown: Vec::new() }
 }
 
 /// Builds the options flyout for `tool` into the open palette.
@@ -1021,25 +1036,40 @@ fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> Tool
 		}
 	}
 	let mut modes = Vec::new();
-	if tool == Tool::Eraser {
-		let seg = ui!(ui, r.root =>
-			<div class="cv-seg" role="radiogroup" aria-label="Erase"/>
+	let mode_selector = if tool == Tool::Eraser {
+		let seg = Component::<A>::mount(
+			Segmented::default()
+				.option("object", "Object")
+				.option("partial", "Partial")
+				.value("object")
+				.on_change(move |app: &mut A, value| {
+					let mode = if value == "partial" {
+						EraseMode::Partial
+					} else {
+						EraseMode::Object
+					};
+					CanvasView::set_style(app, key, StyleEdit::EraseMode(mode));
+				}),
+			ui,
+			r.root,
 		);
-		for (mode, label, tip) in [
+		ui.add_class(seg.root, "cv-seg");
+		ui.set_attr(seg.root, "aria-label", "Erase");
+		let buttons = ui.children(seg.root)[1..].to_vec();
+		for (node, (mode, label, tip)) in buttons.into_iter().zip([
 			(EraseMode::Object, "Object", "Object eraser · erases whole shapes"),
 			(EraseMode::Partial, "Partial", "Partial eraser · erases only the ink under it"),
-		] {
-			let b = ui!(ui, seg.root =>
-				<button class="cv-tab" role="radio" aria-label={format!("{label} eraser")}
-					title={tip.to_owned()}
-					on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
-					on:click={move |app: &mut A, _| {
-						CanvasView::set_style(app, key, StyleEdit::EraseMode(mode));
-					}}>{label}</button>
-			);
-			modes.push((mode, b.root));
+		]) {
+			ui.add_class(node, "cv-tab");
+			ui.set_attr(node, "aria-label", format!("{label} eraser"));
+			ui.set_attr(node, "title", tip);
+			ui.on(node, EventKind::PointerDown, |_app: &mut A, ev| ev.keep_focus());
+			modes.push((mode, node));
 		}
-	}
+		Some(seg)
+	} else {
+		None
+	};
 	let eraser = tool == Tool::Eraser;
 	let presets: &[f32] = if eraser { &ERASERS } else { &INKS };
 	let edit: fn(f32) -> StyleEdit = if eraser {
@@ -1049,60 +1079,7 @@ fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> Tool
 	};
 	let (_, buttons) = dots(ui, r.root, key, "Size", presets, edit);
 	let sizes = presets.iter().copied().zip(buttons).collect();
-	ToolOptions { root: r.root, tool, sizes, modes, brushes }
-}
-
-/// A press (`phase` 0), drag (1) or release (2) on the spectrum: drags show
-/// the color, the release sets it.
-fn field_press<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event, phase: u8) {
-	let Some(inner) = inner_of(app, key) else {
-		return;
-	};
-	let ui = app.ui();
-	let Some(field) = spectrum(&inner) else {
-		return;
-	};
-	let dragging = inner.state.borrow().palette.preview.is_some();
-	if phase > 0 && !dragging {
-		return;
-	}
-	ev.stop();
-	if phase == 0 {
-		ev.keep_focus();
-		ui.set_pointer_capture(field);
-	}
-	let r = ui.rect(field);
-	let point = field_at((ev.x - r.x) / r.w.max(1.0), (ev.y - r.y) / r.h.max(1.0));
-	let color = hsl(point[0], 1.0, point[1]);
-	{
-		let mut st = inner.state.borrow_mut();
-		st.palette.field = Some(point);
-		st.palette.preview = Some(color);
-	}
-	if phase == 2 {
-		ui.release_pointer_capture();
-		commit(app, &inner, color);
-	} else {
-		sync(ui, &inner);
-	}
-}
-
-/// A canceled drag on the spectrum: the preview goes, nothing is set.
-fn field_cancel<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
-	let Some(inner) = inner_of(app, key) else {
-		return;
-	};
-	let was = inner.state.borrow_mut().palette.preview.take().is_some();
-	if !was {
-		return;
-	}
-	ev.stop();
-	let ui = app.ui();
-	ui.release_pointer_capture();
-	if let Some(p) = inner.state.borrow_mut().palette.open.as_mut() {
-		p.shown = None;
-	}
-	sync(ui, &inner);
+	ToolOptions { root: r.root, tool, sizes, modes, mode_selector, brushes }
 }
 
 /// Space released on a palette button: kept from the canvas (whose Space
@@ -1111,31 +1088,6 @@ fn own_space<A: CanvasHost>(app: &mut A, ev: &mut Event) {
 	if ev.key == Some(Key::Space) && app.ui().closest(ev.target, "button").is_some() {
 		ev.stop();
 	}
-}
-
-/// Arrow keys on the spectrum: ←→ turn the hue, ↑↓ lighten and darken;
-/// each step sets the color.
-fn field_key<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
-	let Some(inner) = inner_of(app, key) else {
-		return;
-	};
-	let step = match ev.key {
-		Some(Key::Left) => [-6.0, 0.0],
-		Some(Key::Right) => [6.0, 0.0],
-		Some(Key::Up) => [0.0, 0.04],
-		Some(Key::Down) => [0.0, -0.04],
-		_ => return,
-	};
-	ev.prevent();
-	ev.stop();
-	let point = {
-		let mut st = inner.state.borrow_mut();
-		let [h, l] = st.palette.field.unwrap_or([210.0, 0.5]);
-		let point = [(h + step[0]).rem_euclid(360.0), (l + step[1]).clamp(LIGHT[1], LIGHT[0])];
-		st.palette.field = Some(point);
-		point
-	};
-	commit(app, &inner, hsl(point[0], 1.0, point[1]));
 }
 
 /// Sets custom `color`, remembering it among the recent ones.
@@ -1156,15 +1108,6 @@ fn commit<A: CanvasHost>(app: &mut A, inner: &Inner, color: Rgba8) {
 		}
 	}
 	pick(app, inner.key, Color::Rgba(color));
-}
-
-/// The open colors flyout's spectrum.
-fn spectrum(inner: &Inner) -> Option<NodeId> {
-	let st = inner.state.borrow();
-	match &st.palette.open.as_ref()?.fly.as_ref()?.0 {
-		Fly::Colors(c) => Some(c.field),
-		Fly::Options(_) => None,
-	}
 }
 
 /// Arrow keys, Home and End move focus along the arc; Enter and Space stay
@@ -1331,10 +1274,13 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 				let on = same(Some(size), s);
 				mark(ui, node, on);
 			}
-			for &(mode, node) in &o.modes {
-				let on = mode == now.erase;
-				mark(ui, node, on);
-				ui.set_attr(node, "aria-checked", if on { "true" } else { "false" });
+			if let Some(selector) = o.mode_selector {
+				let value = if now.erase == EraseMode::Partial {
+					"partial"
+				} else {
+					"object"
+				};
+				selector.set_value(ui, value);
 			}
 			for &(brush, node) in &o.brushes {
 				let on = brush == now.brush;
@@ -1349,28 +1295,12 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 /// Marks the colors flyout's swatches, recent chips and knob.
 fn sync_colors<A: 'static>(ui: &mut Ui<A>, c: &Colors, now: &Shown) {
 	for (&s, &node) in Swatch::ALL.iter().zip(&c.swatches) {
-		let on = now.color == Color::Swatch(s);
-		mark(ui, node, on);
-		ui.set_attr(node, "aria-checked", if on { "true" } else { "false" });
+		c.picker.select(ui, node, now.color == Color::Swatch(s));
 	}
 	for &(rgb, node) in &c.shown {
-		let on = now.color == Color::Rgba(rgb);
-		mark(ui, node, on);
-		ui.set_attr(node, "aria-checked", if on { "true" } else { "false" });
+		c.picker.select(ui, node, now.color == Color::Rgba(rgb));
 	}
-	if let Some([h, l]) = now.knob {
-		let fx = h / 360.0 * 100.0;
-		let fy = (l - LIGHT[0]) / (LIGHT[1] - LIGHT[0]) * 100.0;
-		ui.set_attr(c.knob, "hidden", false);
-		ui.set_style(
-			c.knob,
-			format!("left:{fx:.2}%;top:{fy:.2}%;background:{}", hex(hsl(h, 1.0, l))),
-		);
-		ui.set_attr(c.field, "aria-valuetext", hex(hsl(h, 1.0, l)));
-	} else {
-		ui.set_attr(c.knob, "hidden", true);
-		ui.set_attr(c.field, "aria-valuetext", "None");
-	}
+	c.picker.set_point(ui, now.knob);
 }
 
 /// Rebuilds the colors flyout's recent chips for `recent`, newest first.
@@ -1380,17 +1310,17 @@ fn fill_recent<A: CanvasHost>(ui: &mut Ui<A>, key: u64, c: &mut Colors, recent: 
 	}
 	for &rgb in recent {
 		let name = format!("Custom {}", hex(rgb));
-		let node = ui!(ui, c.chips =>
-			<button class="cv-sw" role="radio" aria-label={name.clone()} title={name}
-				on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
-				on:click={move |app: &mut A, _| pick(app, key, Color::Rgba(rgb))}>
-				<span class="cv-chip" style={format!("background:{}", hex(rgb))}/>
-			</button>
-		)
-		.root;
+		let node = c.picker.swatch(
+			ui,
+			c.picker.chips,
+			&name,
+			&hex(rgb),
+			"cv-sw",
+			"cv-chip",
+			move |app: &mut A| pick(app, key, Color::Rgba(rgb)),
+		);
 		c.shown.push((rgb, node));
 	}
 	// Its room is kept while empty, so the flyout never grows over the band.
-	ui.toggle_class(c.recent, "empty", recent.is_empty());
-	ui.set_attr(c.recent, "aria-hidden", if recent.is_empty() { "true" } else { "false" });
+	c.picker.set_recent_empty(ui, recent.is_empty());
 }

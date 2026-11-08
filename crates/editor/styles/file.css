@@ -35,6 +35,26 @@
 	color: var(--t2);
 	min-width: 0;
 }
+.ed-bar {
+	.kit-toolbar-lead,
+	.kit-toolbar-title,
+	.kit-toolbar-actions,
+	.kit-toolbar-menu,
+	.kit-toolbar-lead > span {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		min-width: 0;
+	}
+	.kit-toolbar-lead,
+	.kit-toolbar-actions,
+	.kit-toolbar-menu {
+		flex: none;
+	}
+	.kit-toolbar-title {
+		flex: 1 1 auto;
+	}
+}
 .ed-nav {
 	width: 24px;
 	height: 24px;
@@ -258,6 +278,9 @@
 		flex: none;
 		width: 0;
 	}
+	.kit-toolbar-title {
+		flex: none;
+	}
 }
 /* the mode control: the kit's sliding-thumb segmented pill at bar scale,
    one icon a mode (Rendered, Source, Image, Model, Table; a scene's
@@ -317,8 +340,6 @@
 	height: 20px;
 	padding: 0 8px;
 	border-radius: 999px;
-	display: inline-flex;
-	align-items: center;
 	gap: 4px;
 	flex: none;
 	font: 500 11px/1 var(--sans);

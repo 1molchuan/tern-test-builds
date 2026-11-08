@@ -114,10 +114,14 @@
 			inset 0 0 0 1px rgb(from var(--accent) r g b/55%),
 			0 0 0 3px rgb(from var(--accent) r g b/13%);
 	}
-	.ico {
+	> .ico {
 		width: 14px;
 		height: 14px;
 		flex: none;
+	}
+	.fld-x .ico {
+		width: 10px;
+		height: 10px;
 	}
 	input {
 		flex: 1;
@@ -132,6 +136,11 @@
 			color: var(--t4);
 		}
 	}
+}
+
+/* Preference editors use the shared multiline field with the page's mono text. */
+.pf .fld-area-input.mono {
+	font-size: 12.5px;
 }
 
 /* document */
@@ -968,8 +977,6 @@
 }
 .pf-chip {
 	height: 28px;
-	display: inline-flex;
-	align-items: center;
 	gap: 6px;
 	padding: 0 11px;
 	border-radius: 999px;
@@ -983,10 +990,6 @@
 		box-shadow 0.15s;
 	&:hover {
 		color: var(--t1);
-	}
-	.ico {
-		width: 12px;
-		height: 12px;
 	}
 	&.on {
 		color: var(--accent-ink);

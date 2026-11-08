@@ -29,7 +29,10 @@
 //! [`Session::move_tab_to`]: crate::session::Session::move_tab_to
 //! [`Session::move_space_to`]: crate::session::Session::move_space_to
 
-use stencil_kit::motion::{Frame, spring_animate, translate};
+use stencil_kit::{
+	drag::{self, Arm, AutoScroll, Axis},
+	motion::{Frame, spring_animate, translate},
+};
 use stencil_ui::{
 	Event, EventKind, NodeId, PointerButton, Ui, Zoom,
 	anim::{AnimId, Fill},
@@ -78,31 +81,37 @@ pub struct TabDrag {
 #[derive(Debug)]
 struct Press {
 	/// The list it runs in.
-	list:     List,
+	list:         List,
 	/// What it moves.
-	what:     What,
+	what:         What,
 	/// The pressed tab's id, or the pressed session's.
-	id:       u64,
+	id:           u64,
 	/// The tab's session, or the session itself.
-	space:    u64,
+	space:        u64,
 	/// The pointer at the press (viewport px).
-	start:    [f32; 2],
+	start:        [f32; 2],
+	/// The armed press and its movement threshold.
+	arm:          Arm,
+	/// The host's scroll offset when armed.
+	scroll_start: f32,
+	/// Edge-scroll state.
+	scroll:       AutoScroll,
 	/// The pointer now.
-	at:       [f32; 2],
+	at:           [f32; 2],
 	/// The list runs down rather than across.
-	vertical: bool,
+	vertical:     bool,
 	/// The list's zoom (the frame's, `layouts.css`): slots and shifts are
 	/// in its px, the pointer's travel is divided by it.
-	zoom:     Zoom,
+	zoom:         Zoom,
 	/// Past the threshold: the tab follows the pointer.
-	lifted:   bool,
+	lifted:       bool,
 	/// The session's tabs in the list (a session's drag: its host's
 	/// groups), as laid out (measured on lifting and after a rebuild).
-	slots:    Vec<Slot>,
+	slots:        Vec<Slot>,
 	/// The held tab's slot.
-	from:     usize,
+	from:         usize,
 	/// The slot it would drop into.
-	to:       usize,
+	to:           usize,
 }
 
 /// One tab's (or session group's) place in its list along the list's axis,
@@ -177,7 +186,7 @@ fn start(app: &mut Tern, list: List, what: What, id: u64, space: u64, ev: &Event
 	// The rail's tab bar is a column.
 	let vertical = list == List::Vertical || super::shell::layout(app) == Some(Layout::Rail);
 	let host = host(app, list);
-	app.ui.set_pointer_capture(host);
+	drag::capture(&mut app.ui, host);
 	let zoom = app.ui.zoom_of(host);
 	app.tab_drag.press = Some(Press {
 		list,
@@ -185,6 +194,9 @@ fn start(app: &mut Tern, list: List, what: What, id: u64, space: u64, ev: &Event
 		id,
 		space,
 		start: [ev.x, ev.y],
+		arm: Arm::new([ev.x, ev.y], THRESHOLD, Axis::Both),
+		scroll_start: app.ui.node(host).scroll[usize::from(vertical)],
+		scroll: AutoScroll::default(),
 		at: [ev.x, ev.y],
 		vertical,
 		zoom,
@@ -228,10 +240,9 @@ pub fn cancel(app: &mut Tern) -> bool {
 	let Some(p) = app.tab_drag.press.take() else {
 		return false;
 	};
-	if p.lifted {
-		release(app, &p, true);
-	}
-	p.lifted
+	let lifted = p.lifted;
+	drag::finish(app, drag::Finish::Cancel(p), commit, cancel_press, None);
+	lifted
 }
 
 /// `list`'s host.
@@ -263,7 +274,7 @@ fn follow(app: &mut Tern, list: List, ev: &Event) {
 	};
 	p.at = [ev.x, ev.y];
 	if !p.lifted {
-		if (ev.x - p.start[0]).hypot(ev.y - p.start[1]) < THRESHOLD {
+		if !p.arm.advance([ev.x, ev.y]) {
 			return;
 		}
 		p.lifted = true;
@@ -282,6 +293,45 @@ fn follow(app: &mut Tern, list: List, ev: &Event) {
 		app.ui.add_class(host, "dragging");
 	}
 	place(app);
+	edge_scroll(app);
+}
+
+/// Keeps the scrollable tab strip moving while the pointer is near an edge.
+fn edge_scroll(app: &mut Tern) {
+	let Some(p) = app.tab_drag.press.as_ref().filter(|p| p.lifted) else {
+		return;
+	};
+	let node = host(app, p.list);
+	let rect = app.ui.rect(node);
+	let (point, start, size) = if p.vertical {
+		(p.at[1], rect.y, rect.h)
+	} else {
+		(p.at[0], rect.x, rect.w)
+	};
+	let speed = drag::edge_speed(point, start, size, p.zoom.factor(), 24.0, 14.0);
+	let p = app.tab_drag.press.as_mut().expect("press is still present");
+	p.scroll.update(&mut app.ui, speed, scroll_tick);
+}
+
+/// One edge-scroll tick, followed by a new drop-position calculation.
+fn scroll_tick(app: &mut Tern) {
+	let Some(p) = app.tab_drag.press.as_mut() else {
+		return;
+	};
+	let (speed, list, vertical) = (p.scroll.tick(), p.list, p.vertical);
+	if speed == 0.0 {
+		return;
+	}
+	let node = host(app, list);
+	let axis = if vertical {
+		Axis::Vertical
+	} else {
+		Axis::Horizontal
+	};
+	if drag::scroll_axis(&mut app.ui, node, speed, axis) {
+		place(app);
+	}
+	edge_scroll(app);
 }
 
 /// Shows the held tab at the pointer and the tabs it passed out of its way,
@@ -326,7 +376,8 @@ fn place(app: &mut Tern) {
 		app.ui.add_class(p.slots[from].node, "lifted");
 	}
 	let along = usize::from(p.vertical);
-	let travel = p.zoom.local(p.at[along] - p.start[along]);
+	let scroll = app.ui.node(host(app, p.list)).scroll[along] - p.scroll_start;
+	let travel = p.zoom.local(p.at[along] - p.start[along] + scroll);
 	let (from, held) = (p.from, p.slots[p.from]);
 	let (first, last) = (p.slots[0], p.slots[p.slots.len() - 1]);
 	let offset = travel.clamp(
@@ -336,12 +387,14 @@ fn place(app: &mut Tern) {
 	let center = held.center() + offset;
 	let after = p.slots[from + 1..]
 		.iter()
-		.take_while(|s| center > s.center())
+		.take_while(|s| {
+			center != s.center() && drag::row_zone(center, s.start, s.size, 0.0) == drag::Zone::After
+		})
 		.count();
 	let before = p.slots[..from]
 		.iter()
 		.rev()
-		.take_while(|s| center < s.center())
+		.take_while(|s| drag::row_zone(center, s.start, s.size, 0.0) == drag::Zone::Before)
 		.count();
 	p.to = from + after - before;
 	// The tabs it passed close up by its length and the gap between tabs.
@@ -387,6 +440,18 @@ fn drop_held(app: &mut Tern, list: List) {
 	let Some(p) = app.tab_drag.press.take_if(|p| p.list == list) else {
 		return;
 	};
+	drag::finish(app, drag::Finish::Commit(p), commit, cancel_press, None);
+}
+
+/// Restores a canceled press without changing the session.
+fn cancel_press(app: &mut Tern, p: Press) {
+	if p.lifted {
+		release(app, &p, true);
+	}
+}
+
+/// Commits a held tab or session to its target.
+fn commit(app: &mut Tern, p: Press) {
 	if !p.lifted {
 		// A click: the tab's (or head's) own handlers take it.
 		return;
@@ -442,6 +507,8 @@ const fn axis_vector(vertical: bool, shift: f32) -> [f32; 2] {
 /// Puts `p`'s tabs back in their places; with `spring`, the held tab
 /// springs there from where it shows.
 fn release(app: &mut Tern, p: &Press, spring: bool) {
+	let mut scroll = p.scroll;
+	scroll.stop(&mut app.ui);
 	let host = host(app, p.list);
 	app.ui.remove_class(host, "dragging");
 	rest(&mut app.ui, &p.slots);

@@ -4,183 +4,38 @@
 //! and the unchanged lines outside the hunks ([`Region`]), folded into gap
 //! rows until revealed ([`Reveal`], [`unfold`]).
 
-use std::ops::Range;
-
+use stencil_diff::layout::{self, Kind, Layout, Region, Reveal, Row, Side, Vis};
 use stencil_git::model::{DiffDoc, DiffRow, Line, RowKind};
-
-/// Unchanged lines one expand-up or expand-down step reveals.
-pub const STEP: u32 = 20;
-
-/// Which side of a diff row a unified row shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Side {
-	/// The removed (old) line.
-	Old,
-	/// The added (new) line.
-	New,
-	/// Context: the line exists on both sides.
-	Both,
-}
-
-/// One visual row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Vis {
-	/// A hunk header: its diff row and hunk index.
-	Hunk {
-		/// Diff row index.
-		row:  usize,
-		/// Index into `DiffDoc::hunks`.
-		hunk: usize,
-	},
-	/// Unified: one side of a diff row.
-	Line {
-		/// Diff row index.
-		row:  usize,
-		/// Which side.
-		side: Side,
-	},
-	/// Split: both sides of a diff row.
-	Pair {
-		/// Diff row index.
-		row: usize,
-	},
-	/// Whole file: a line index (0-based).
-	File {
-		/// Line index.
-		line: usize,
-	},
-	/// Unchanged lines outside the hunks, folded away.
-	Gap {
-		/// Its first old line (1-based).
-		old:   u32,
-		/// Its first new line (1-based).
-		new:   u32,
-		/// Its lines.
-		len:   u32,
-		/// Lines show above it (it can expand down from them).
-		above: bool,
-		/// Lines show below it (it can expand up from them).
-		below: bool,
-	},
-	/// An unchanged line outside the hunks, revealed (both sides, 1-based).
-	Ctx {
-		/// Old line.
-		old: u32,
-		/// New line.
-		new: u32,
-	},
-}
-
-impl Vis {
-	/// The diff row this visual row shows (none for file lines, gaps and
-	/// revealed context).
-	pub const fn row(self) -> Option<usize> {
-		match self {
-			Self::Hunk { row, .. } | Self::Line { row, .. } | Self::Pair { row } => Some(row),
-			Self::File { .. } | Self::Gap { .. } | Self::Ctx { .. } => None,
-		}
-	}
-}
-
-/// The visual rows of one layout and the way back from diff rows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Layout {
-	/// Visual rows, top to bottom.
-	pub vis:   Vec<Vis>,
-	/// The first visual row of every diff row (seeking, find hits).
-	pub first: Vec<usize>,
-}
-
-impl Layout {
-	/// Number of visual rows.
-	pub const fn len(&self) -> usize {
-		self.vis.len()
-	}
-
-	/// The visual row a diff row starts at (clamped).
-	pub fn at(&self, row: usize) -> usize {
-		self
-			.first
-			.get(row)
-			.copied()
-			.unwrap_or_else(|| self.vis.len().saturating_sub(1))
-	}
-}
 
 /// Whether a diff row is a change (pickable, staged by line).
 pub const fn is_change(kind: RowKind) -> bool {
 	matches!(kind, RowKind::Changed | RowKind::Added | RowKind::Deleted)
 }
 
-/// The unified layout: context once, and within every change block all
-/// removed lines first, then all added lines.
-pub fn unified(doc: &DiffDoc) -> Layout {
-	let rows = &doc.rows;
-	let mut vis = Vec::with_capacity(rows.len() + rows.len() / 4);
-	let mut first = vec![0; rows.len()];
-	let mut hunk = 0;
-	let mut i = 0;
-	while i < rows.len() {
-		match rows[i].kind {
-			RowKind::Hunk => {
-				first[i] = vis.len();
-				vis.push(Vis::Hunk { row: i, hunk });
-				hunk += 1;
-				i += 1;
-			},
-			RowKind::Context => {
-				first[i] = vis.len();
-				vis.push(Vis::Line { row: i, side: Side::Both });
-				i += 1;
-			},
-			_ => {
-				let end = rows[i..]
-					.iter()
-					.position(|r| !is_change(r.kind))
-					.map_or(rows.len(), |n| i + n);
-				for (r, row) in rows.iter().enumerate().take(end).skip(i) {
-					first[r] = vis.len();
-					if row.old.is_some() {
-						vis.push(Vis::Line { row: r, side: Side::Old });
-					}
-				}
-				for (r, row) in rows.iter().enumerate().take(end).skip(i) {
-					if row.new.is_some() {
-						if row.old.is_none() {
-							first[r] = vis.len();
-						}
-						vis.push(Vis::Line { row: r, side: Side::New });
-					}
-				}
-				i = end;
-			},
-		}
-	}
-	Layout { vis, first }
-}
-
-/// The split layout: one visual row per diff row.
-pub fn split(doc: &DiffDoc) -> Layout {
-	let mut hunk = 0;
-	let vis = doc
-		.rows
+/// Convert the git rows into neutral aligned layout inputs.
+fn rows(doc: &DiffDoc) -> Vec<Row> {
+	doc.rows
 		.iter()
-		.enumerate()
-		.map(|(row, r)| {
-			if r.kind == RowKind::Hunk {
-				hunk += 1;
-				Vis::Hunk { row, hunk: hunk - 1 }
-			} else {
-				Vis::Pair { row }
-			}
+		.map(|row| Row {
+			kind: match row.kind {
+				RowKind::Hunk => Kind::Hunk,
+				RowKind::Context => Kind::Context,
+				_ => Kind::Change,
+			},
+			old:  row.old.is_some(),
+			new:  row.new.is_some(),
 		})
-		.collect();
-	Layout { vis, first: (0..doc.rows.len()).collect() }
+		.collect()
 }
 
-/// The whole-file layout of `lines` lines.
-pub fn file(lines: usize) -> Layout {
-	Layout { vis: (0..lines).map(|line| Vis::File { line }).collect(), first: Vec::new() }
+/// The unified layout, with removed lines before added lines.
+pub fn unified(doc: &DiffDoc) -> Layout {
+	layout::unified(&rows(doc))
+}
+
+/// The split layout, with one visual row per diff row.
+pub fn split(doc: &DiffDoc) -> Layout {
+	layout::split(&rows(doc))
 }
 
 /// The rows of the hunk whose header is diff row `header`: up to the next
@@ -199,30 +54,9 @@ pub fn hunk_rows(doc: &DiffDoc, header: usize) -> std::ops::Range<usize> {
 /// below it up to the next header: the hunk view. Diff rows outside it map
 /// to its first visual row.
 pub fn only_hunk(doc: &DiffDoc, layout: &Layout, hunk: usize) -> Layout {
-	let Some(h) = doc.hunks.get(hunk) else {
-		return layout.clone();
-	};
-	let Some(head) = layout.vis.iter().position(|v| v.row() == Some(h.row)) else {
-		return layout.clone();
-	};
-	let start = layout.vis[..head]
-		.iter()
-		.rposition(|v| v.row().is_some())
-		.map_or_default(|at| at + 1);
-	let end = layout.vis[head + 1..]
-		.iter()
-		.position(|v| matches!(v, Vis::Hunk { .. }))
-		.map_or(layout.vis.len(), |n| head + 1 + n);
-	let vis = layout.vis[start..end].to_vec();
-	let mut first: Vec<Option<usize>> = vec![None; layout.first.len()];
-	for (at, v) in vis.iter().enumerate() {
-		if let Some(slot) = v.row().and_then(|r| first.get_mut(r))
-			&& slot.is_none()
-		{
-			*slot = Some(at);
-		}
-	}
-	Layout { vis, first: first.into_iter().map(|at| at.unwrap_or(0)).collect() }
+	doc.hunks
+		.get(hunk)
+		.map_or_else(|| layout.clone(), |h| layout::only_hunk(layout, h.row))
 }
 
 /// Characters of `text` (the wrap unit: tab-expanded monospace cells).
@@ -240,27 +74,6 @@ pub fn vis_width(doc: &DiffDoc, v: Vis) -> usize {
 		Vis::Line { row, .. } => len(&doc.rows[row].new),
 		Vis::Pair { row } => len(&doc.rows[row].old).max(len(&doc.rows[row].new)),
 		Vis::Hunk { .. } | Vis::File { .. } | Vis::Gap { .. } | Vis::Ctx { .. } => 0,
-	}
-}
-
-/// Unchanged lines outside the hunks: before the first hunk, between two,
-/// or after the last.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Region {
-	/// The hunk after it (`DiffDoc::hunks.len()`: after the last hunk).
-	pub hunk: usize,
-	/// Its first old line (1-based).
-	pub old:  u32,
-	/// Its first new line (1-based).
-	pub new:  u32,
-	/// Its lines.
-	pub len:  u32,
-}
-
-impl Region {
-	/// Its new lines.
-	pub const fn lines(&self) -> Range<u32> {
-		self.new..self.new + self.len
 	}
 }
 
@@ -314,188 +127,9 @@ pub fn agrees<'a>(
 	})
 }
 
-/// Which part of a gap a button reveals.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Expand {
-	/// [`STEP`] lines at its bottom (up from the lines below it).
-	Up,
-	/// [`STEP`] lines at its top (down from the lines above it).
-	Down,
-	/// All of it.
-	All,
-}
-
-/// The new lines revealed outside the hunks: sorted, disjoint ranges that
-/// never touch (touching ones merge).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Reveal(Vec<Range<u32>>);
-
-impl Reveal {
-	/// Folds everything away again.
-	pub fn clear(&mut self) {
-		self.0.clear();
-	}
-
-	/// Reveals `lines`, merging the ranges it overlaps or touches; whether
-	/// anything new shows.
-	pub fn add(&mut self, lines: Range<u32>) -> bool {
-		if lines.is_empty()
-			|| self
-				.0
-				.iter()
-				.any(|r| r.start <= lines.start && lines.end <= r.end)
-		{
-			return false;
-		}
-		let (mut start, mut end) = (lines.start, lines.end);
-		self.0.retain(|r| {
-			let apart = r.end < start || r.start > end;
-			if !apart {
-				start = start.min(r.start);
-				end = end.max(r.end);
-			}
-			apart
-		});
-		let at = self.0.partition_point(|r| r.start < start);
-		self.0.insert(at, start..end);
-		true
-	}
-
-	/// The runs of `lines` still folded away, top to bottom.
-	pub fn hidden(&self, lines: Range<u32>) -> Vec<Range<u32>> {
-		let mut out = Vec::new();
-		let mut at = lines.start;
-		for r in &self.0 {
-			if r.end <= at {
-				continue;
-			}
-			if r.start >= lines.end {
-				break;
-			}
-			if r.start > at {
-				out.push(at..r.start);
-			}
-			at = r.end;
-		}
-		if at < lines.end {
-			out.push(at..lines.end);
-		}
-		out
-	}
-
-	/// Reveals what `how` names of the folded run `run`.
-	pub fn expand(&mut self, run: Range<u32>, how: Expand) -> bool {
-		let step = (run.end - run.start).min(STEP);
-		let lines = match how {
-			Expand::Up => run.end - step..run.end,
-			Expand::Down => run.start..run.start + step,
-			Expand::All => run,
-		};
-		self.add(lines)
-	}
-
-	/// Reveals [`STEP`] more lines on each side of hunk `hunk`: the bottom
-	/// of the folded run nearest above it, the top of the one nearest below.
-	pub fn around(&mut self, regions: &[Region], hunk: usize) -> bool {
-		let before = regions
-			.iter()
-			.find(|r| r.hunk == hunk)
-			.and_then(|r| self.hidden(r.lines()).pop());
-		let after = regions
-			.iter()
-			.find(|r| r.hunk == hunk + 1)
-			.and_then(|r| self.hidden(r.lines()).into_iter().next());
-		let up = before.is_some_and(|run| self.expand(run, Expand::Up));
-		let down = after.is_some_and(|run| self.expand(run, Expand::Down));
-		up || down
-	}
-
-	/// Whether any line of `regions` is folded away.
-	pub fn hides(&self, regions: &[Region]) -> bool {
-		regions.iter().any(|r| !self.hidden(r.lines()).is_empty())
-	}
-
-	/// Reveals every line of `regions`.
-	pub fn all(&mut self, regions: &[Region]) {
-		for r in regions {
-			self.add(r.lines());
-		}
-	}
-}
-
-/// `layout` (unified or split) of `doc` with its unchanged `regions` in
-/// place, above the header of the hunk after each and at the end: lines
-/// `reveal` shows as context rows, each run of the others folded into a gap
-/// row.
+/// Insert neutral unchanged regions into a git diff's visual layout.
 pub fn unfold(doc: &DiffDoc, layout: &Layout, regions: &[Region], reveal: &Reveal) -> Layout {
-	if regions.is_empty() {
-		return layout.clone();
-	}
-	let tail = doc.hunks.len();
-	let emit = |vis: &mut Vec<Vis>, region: &Region| {
-		let lines = region.lines();
-		let ctx = |vis: &mut Vec<Vis>, run: Range<u32>| {
-			vis.extend(run.map(|new| Vis::Ctx { old: region.old + (new - region.new), new }));
-		};
-		let mut at = lines.start;
-		for run in reveal.hidden(lines.clone()) {
-			ctx(vis, at..run.start);
-			vis.push(Vis::Gap {
-				old:   region.old + (run.start - region.new),
-				new:   run.start,
-				len:   run.end - run.start,
-				above: region.hunk > 0 || run.start > lines.start,
-				below: region.hunk < tail || run.end < lines.end,
-			});
-			at = run.end;
-		}
-		ctx(vis, at..lines.end);
-	};
-	let mut vis = Vec::with_capacity(layout.vis.len() + regions.len());
-	let mut moved = Vec::with_capacity(layout.vis.len());
-	let mut next = regions.iter().peekable();
-	for &v in &layout.vis {
-		if let Vis::Hunk { hunk, .. } = v {
-			while let Some(region) = next.next_if(|r| r.hunk <= hunk) {
-				emit(&mut vis, region);
-			}
-		}
-		moved.push(vis.len());
-		vis.push(v);
-	}
-	for region in next {
-		emit(&mut vis, region);
-	}
-	let first = layout
-		.first
-		.iter()
-		.map(|&at| moved.get(at).copied().unwrap_or(0))
-		.collect();
-	Layout { vis, first }
-}
-
-/// `layout` with every visual row repeated once per `cols`-character
-/// segment of its text (`width` of each row), and each repeat's segment
-/// index: word wrap on a fixed-width grid.
-pub fn wrap(layout: &Layout, cols: usize, width: impl Fn(Vis) -> usize) -> (Layout, Vec<u32>) {
-	let cols = cols.max(8);
-	let mut vis = Vec::with_capacity(layout.vis.len());
-	let mut seg = Vec::with_capacity(layout.vis.len());
-	let mut moved = Vec::with_capacity(layout.vis.len());
-	for &v in &layout.vis {
-		moved.push(vis.len());
-		let n = width(v).div_ceil(cols).max(1);
-		for s in 0..n {
-			vis.push(v);
-			seg.push(u32::try_from(s).unwrap_or(u32::MAX));
-		}
-	}
-	let first = layout
-		.first
-		.iter()
-		.map(|&at| moved.get(at).copied().unwrap_or(0))
-		.collect();
-	(Layout { vis, first }, seg)
+	layout::unfold(layout, regions, reveal, doc.hunks.len())
 }
 
 /// The byte range of segment `seg` (`cols` characters each) of `text`.
@@ -601,6 +235,7 @@ pub fn bands(
 
 #[cfg(test)]
 mod tests {
+	use stencil_diff::layout::{Expand, wrap};
 	use stencil_git::model::{DiffRequest, Hunk, Line, Scope};
 
 	use super::*;
@@ -774,7 +409,7 @@ mod tests {
 		assert!(some.vis.contains(&gap(31, 9, true, true)));
 		// The rest of the run merges both reveals into one: no gap is left.
 		assert!(reveal.expand(31..40, Expand::Up));
-		assert_eq!(reveal, Reveal(std::iter::once(11..60).collect()));
+		assert!(reveal.hidden(11..60).is_empty());
 		assert!(reveal.hidden(middle).is_empty());
 		assert!(!reveal.add(12..20), "nothing new");
 	}
@@ -785,17 +420,17 @@ mod tests {
 		let r = regions(&d, 100, 100);
 		let mut reveal = Reveal::default();
 		assert!(reveal.around(&r, 0));
-		assert_eq!(reveal, Reveal(vec![10..30, 31..51]));
+		assert_eq!(reveal.hidden(1..80), vec![1..10, 30..31, 51..80]);
 		assert!(reveal.around(&r, 0), "again: 20 more each way");
-		assert_eq!(reveal, Reveal(vec![1..30, 31..71]));
+		assert_eq!(reveal.hidden(1..80), vec![30..31, 71..80]);
 		assert!(reveal.hides(&r));
 		reveal.all(&r);
 		assert!(!reveal.hides(&r));
-		assert_eq!(reveal, Reveal(vec![1..30, 31..80, 81..101]));
+		assert_eq!(reveal.hidden(1..101), vec![30..31, 80..81]);
 		// Around the last hunk: the tail region below it.
 		let mut reveal = Reveal::default();
 		assert!(reveal.around(&r, 1));
-		assert_eq!(reveal, Reveal(vec![60..80, 81..101]));
+		assert_eq!(reveal.hidden(1..101), vec![1..60, 80..81]);
 	}
 
 	#[test]

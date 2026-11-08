@@ -39,9 +39,9 @@ use std::{
 use serde_json::{Value, json};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_harness::{CommandError, Settle};
-use stencil_kit::{Button, DotState, Kbd, StatusDot, ToastLevel};
+use stencil_kit::{Button, Chip, Dialog, DialogHandle, DotState, Kbd, StatusDot, ToastLevel};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, Key, NodeId, ui};
+use stencil_ui::{Component, NodeId, ui};
 use stencil_window::grammar::Grammar;
 
 use super::{Tern, fixture::Fixture, menus, palette, picture::Source};
@@ -89,10 +89,8 @@ type Shown = (Phase, Option<String>, Option<String>);
 /// The account's state and the card's nodes.
 #[derive(Default)]
 pub struct View {
-	/// `#signin`, the backdrop.
-	root:      NodeId,
-	/// The card whose content follows the phase.
-	card:      NodeId,
+	/// The open sign-in dialog.
+	dialog:    Option<DialogHandle>,
 	/// The window signs in (a desktop window, or a scenario said so).
 	applies:   bool,
 	/// What shows.
@@ -121,19 +119,6 @@ pub struct View {
 	/// The secret store, taken on the UI thread at launch.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	secrets:   Option<stencil_secrets::Secrets>,
-}
-
-/// Mounts the hidden sign-in card into `<body>`, after every other region.
-pub fn mount(app: &mut Tern) {
-	let ui = &mut app.ui;
-	let body = ui.body();
-	let r = ui!(ui, body =>
-		<div id="signin" class="tn-signin" hidden on:keydown={key}>
-			<div ref=card class="tn-signin-card" role="dialog" aria-modal="true" aria-labelledby="signin-title"/>
-		</div>
-	);
-	app.account.root = r.root;
-	app.account.card = r.card;
 }
 
 /// Whether the sign-in card shows (the rest of the window is out of reach).
@@ -196,12 +181,9 @@ pub fn sync(app: &mut Tern) {
 		.as_ref()
 		.is_some_and(|(p, ..)| *p != Phase::Off);
 	app.account.shown = Some(key);
-	let (root, html) = (app.account.root, app.ui.root());
 	if app.account.phase == Phase::Off {
-		app.ui.set_attr(root, "hidden", "");
-		app.ui.remove_class(html, "tn-signin-open");
-		if was {
-			super::stage::focus_grid(app);
+		if let Some(dialog) = app.account.dialog.take() {
+			dialog.close(&mut app.ui);
 		}
 		return;
 	}
@@ -209,10 +191,37 @@ pub fn sync(app: &mut Tern) {
 		palette::close(app);
 		menus::close(app);
 	}
-	app.ui.remove_attr(root, "hidden");
-	app.ui.add_class(html, "tn-signin-open");
-	let primary = build(app);
-	app.ui.focus(primary);
+	let phase = app.account.phase.clone();
+	let handle = app.account.handle.clone();
+	let issuer = issuer(app);
+	if let Some(dialog) = app.account.dialog.filter(|dialog| dialog.is_open(&app.ui)) {
+		app.ui
+			.toggle_class(dialog.card, "tn-signin-waiting", phase == Phase::Waiting);
+		build(&mut app.ui, dialog.body, phase, handle, issuer);
+		dialog.focus_first(&mut app.ui);
+		return;
+	}
+	let waiting = phase == Phase::Waiting;
+	let scope = app.ui.body();
+	let dialog = Dialog::new("Stencil account")
+		.no_cancel()
+		.on_close(|app: &mut Tern| {
+			app.account.dialog = None;
+			if app.account.phase == Phase::Waiting {
+				cancel(app);
+			} else {
+				dismiss(app);
+			}
+		})
+		.body(move |ui, body| {
+			build(ui, body, phase, handle, issuer);
+		})
+		.open(&mut app.ui, scope);
+	app.ui.add_class(dialog.layer, "tn-signin-layer");
+	app.ui.add_class(dialog.card, "tn-signin-card");
+	app.ui
+		.toggle_class(dialog.card, "tn-signin-waiting", waiting);
+	app.account.dialog = Some(dialog);
 }
 
 /// The issuer host the sign-in goes through (`auth.stencil.so`).
@@ -246,21 +255,28 @@ fn waitlist_url() -> String {
 	}
 }
 
-/// Fills the card for the phase; the node that takes focus.
-fn build(app: &mut Tern) -> NodeId {
-	let phase = app.account.phase.clone();
-	let handle = app.account.handle.clone();
-	let issuer = issuer(app);
-	let ui = &mut app.ui;
-	let card = app.account.card;
+/// Fills the dialog body for the current phase.
+fn build(
+	ui: &mut stencil_ui::Ui<Tern>,
+	card: NodeId,
+	phase: Phase,
+	handle: Option<String>,
+	issuer: String,
+) {
 	ui.clear_children(card);
 	let head = |ui: &mut stencil_ui::Ui<Tern>, tone: &str, icon: Icon, pill: &str| {
 		let r = ui!(ui, card =>
 			<div class="tn-signin-head">
 				<span ref=mark class="tn-signin-mark" aria-hidden="true"/>
-				<span class="tn-signin-pill">{pill.to_owned()}</span>
+				<span ref=pill/>
 			</div>
 		);
+		let chip = Chip::<Tern>::default()
+			.class("tn-signin-pill")
+			.label(pill)
+			.mount(ui, r.root);
+		ui.insert_before(r.root, chip.root, Some(r.pill));
+		ui.remove(r.pill);
 		for tone in tone.split(' ') {
 			ui.add_class(r.mark, tone);
 		}
@@ -272,11 +288,6 @@ fn build(app: &mut Tern) -> NodeId {
 		);
 		ui!(ui, card => <p class="tn-signin-s">{lead}</p>);
 	};
-	let close = |ui: &mut stencil_ui::Ui<Tern>| {
-		ui!(ui, card =>
-			<button class="tn-signin-x" aria-label="Close" title="Close" on:click={|app: &mut Tern, _| dismiss(app)}><i:x/></button>
-		);
-	};
 	let by = |ui: &mut stencil_ui::Ui<Tern>| {
 		ui!(ui, card =>
 			<div class="tn-signin-by">
@@ -285,7 +296,7 @@ fn build(app: &mut Tern) -> NodeId {
 		);
 	};
 	match phase {
-		Phase::Off => card,
+		Phase::Off => {},
 		Phase::Welcome => {
 			head(ui, "brand", Icon::Tern, "Welcome");
 			body(
@@ -296,15 +307,13 @@ fn build(app: &mut Tern) -> NodeId {
 					 work to Stencil Cloud. You can sign in later from the palette.",
 				),
 			);
-			let r = ui!(ui, card =>
+			ui!(ui, card =>
 				<div class="tn-signin-acts">
-					<Button ref=go accent icon={Some(Icon::LogIn)} label="Sign in with Stencil"
+					<Button accent icon={Some(Icon::LogIn)} label="Sign in with Stencil"
 						on:click={|app: &mut Tern, _| sign_in(app, false)}/>
 				</div>
 			);
 			by(ui);
-			close(ui);
-			r.go.root
 		},
 		Phase::Waiting => {
 			head(ui, "brand live", Icon::Tern, "Signing in");
@@ -321,9 +330,9 @@ fn build(app: &mut Tern) -> NodeId {
 					<StatusDot state={DotState::Live}/>"Waiting for your browser…"
 				</div>
 			);
-			let r = ui!(ui, card =>
+			ui!(ui, card =>
 				<div class="tn-signin-acts">
-					<button ref=cancel class="btn" on:click={|app: &mut Tern, _| cancel(app)}>"Cancel"<Kbd key="esc"/></button>
+					<button class="btn" on:click={|app: &mut Tern, _| cancel(app)}>"Cancel"<Kbd key="esc"/></button>
 				</div>
 			);
 			ui!(ui, card =>
@@ -335,7 +344,6 @@ fn build(app: &mut Tern) -> NodeId {
 				</div>
 			);
 			by(ui);
-			r.cancel
 		},
 		Phase::Waitlisted => {
 			head(ui, "wait", Icon::Clock, "On the waitlist");
@@ -354,9 +362,9 @@ fn build(app: &mut Tern) -> NodeId {
 				lead,
 				" Tern works without it, but updates and Stencil Cloud wait until you're in.",
 			);
-			let r = ui!(ui, card =>
+			ui!(ui, card =>
 				<div class="tn-signin-acts">
-					<Button ref=join accent icon={Some(Icon::Open)} label="Join the waitlist"
+					<Button accent icon={Some(Icon::Open)} label="Join the waitlist"
 						on:click={|app: &mut Tern, _| {
 							let url = waitlist_url();
 							app.system.open_url(url);
@@ -374,8 +382,6 @@ fn build(app: &mut Tern) -> NodeId {
 				</div>
 			);
 			by(ui);
-			close(ui);
-			r.join.root
 		},
 		Phase::Failed(message) => {
 			head(ui, "bad", Icon::Warn, "Not signed in");
@@ -385,44 +391,15 @@ fn build(app: &mut Tern) -> NodeId {
 				String::from("Tern couldn't finish signing you in to Stencil."),
 			);
 			ui!(ui, card => <div class="tn-signin-err">{message}</div>);
-			let r = ui!(ui, card =>
+			ui!(ui, card =>
 				<div class="tn-signin-acts">
-					<Button ref=retry accent icon={Some(Icon::LogIn)} label="Try again"
+					<Button accent icon={Some(Icon::LogIn)} label="Try again"
 						on:click={|app: &mut Tern, _| sign_in(app, false)}/>
 				</div>
 			);
 			by(ui);
-			close(ui);
-			r.retry.root
 		},
 	}
-}
-
-/// The card's keys: nothing reaches the document's shortcuts.
-///
-/// Tab and ⇧Tab cycle its buttons; Esc cancels a sign-in being waited for
-/// and closes the card otherwise. The document's listener (`keys`) hands
-/// them over when nothing in the card has focus.
-pub fn key(app: &mut Tern, ev: &mut Event) {
-	match ev.key {
-		Some(Key::Tab) => {
-			let root = app.account.root;
-			stencil_kit::focus::cycle(&mut app.ui, root, !ev.mods.shift);
-			ev.prevent();
-		},
-		Some(Key::Escape) => {
-			if app.account.phase == Phase::Waiting {
-				cancel(app);
-			} else {
-				dismiss(app);
-			}
-			ev.prevent();
-		},
-		// A button's own Enter and Space activate it.
-		Some(Key::Enter | Key::Space) => return,
-		_ => {},
-	}
-	ev.stop();
 }
 
 /// Starts a sign-in: listens on the loopback, opens the authorize page in

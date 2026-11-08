@@ -238,7 +238,7 @@
 		color: var(--grad-ink);
 		background: var(--grad, var(--accent-fill));
 		box-shadow:
-			0 1px 0 rgba(255, 255, 255, 0.18) inset,
+			0 1px 0 var(--white-alpha-18) inset,
 			0 6px 16px -8px rgb(from var(--accent) r g b/80%);
 		&:hover {
 			box-shadow:
@@ -942,7 +942,7 @@
 	margin: 2px 0 6px 2px;
 	padding: 8px 10px;
 	border-radius: 8px;
-	background: light-dark(rgba(0, 0, 0, 0.022), rgba(255, 255, 255, 0.03));
+	background: var(--omp-panel-well);
 	box-shadow: inset 0 0 0 1px var(--l1);
 }
 
@@ -957,7 +957,7 @@
 	margin: 2px 0;
 	overflow: hidden;
 	border-radius: 12px;
-	background: light-dark(rgba(0, 0, 0, 0.022), rgba(255, 255, 255, 0.03));
+	background: var(--omp-panel-well);
 	box-shadow: inset 0 0 0 1px var(--l1);
 }
 .sf-col[data-role='omp.job.tile'] {
@@ -1202,7 +1202,7 @@
 				color: var(--t1);
 				background: light-dark(var(--card), rgba(255, 255, 255, 0.1));
 				box-shadow:
-					0 1px 2px rgba(0, 0, 0, 0.08),
+					0 1px 2px var(--black-alpha-08),
 					0 0 0 1px var(--l1);
 			}
 		}
@@ -1226,7 +1226,7 @@
 	gap: 0;
 	padding: 14px 0;
 	border-radius: 12px;
-	background: light-dark(rgba(0, 0, 0, 0.022), rgba(255, 255, 255, 0.03));
+	background: var(--omp-panel-well);
 	box-shadow: inset 0 0 0 1px var(--l1);
 }
 .sf-col[data-role='omp.usage.stat'] {
@@ -1710,7 +1710,7 @@
 	color: var(--t2);
 }
 .sf-list[data-role='omp.plan.options'] .sf-item-hint .kbd {
-	background: rgba(255, 255, 255, 0.18);
+	background: var(--white-alpha-18);
 	box-shadow: none;
 }
 .sf-md[data-role='omp.plan.body'] {
@@ -2539,7 +2539,7 @@
 	.sf-row[data-role='omp.context.cat.buffer'] .sf-text[data-role='omp.context.swatch'] > span {
 		background-image: repeating-linear-gradient(
 			135deg,
-			rgba(255, 255, 255, 0.45) 0 1.5px,
+			var(--white-alpha-45) 0 1.5px,
 			transparent 1.5px 4px
 		);
 	}
@@ -3894,11 +3894,11 @@
 		border-radius: 9px;
 		font: 13px/20px var(--tv-font, var(--mono));
 		color: var(--t1);
-		background: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.05));
+		background: light-dark(rgba(0, 0, 0, 0.035), var(--white-alpha-05));
 		box-shadow: inset 0 0 0 1px var(--l2);
 	}
 	.sf-input.focused {
-		background: light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.03));
+		background: light-dark(rgba(255, 255, 255, 0.7), var(--white-alpha-03));
 		box-shadow:
 			inset 0 0 0 1px
 				light-dark(rgb(from var(--accent) r g b/55%), rgb(from var(--accent) r g b/65%)),

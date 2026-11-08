@@ -114,6 +114,28 @@ pub struct Hunk {
 	pub old:  Range<usize>,
 }
 
+/// Maps an expanded hunk's shared unified change runs to the display map's
+/// phantom rows without materializing individual visual lines. The map keeps
+/// the actual new lines (and their selections, wrapping and highlighting).
+pub(crate) fn phantom_rows(hunk: &Hunk) -> (usize, u32) {
+	use stencil_diff::layout::{self, Side};
+
+	let mut line = hunk.new.start;
+	let mut anchor = line;
+	let mut count = 0;
+	for (side, range) in layout::unified_change(hunk.old.len(), hunk.new.len()) {
+		match side {
+			Side::Old => {
+				anchor = line;
+				count = range.len() as u32;
+			},
+			Side::New => line += range.len(),
+			Side::Both => unreachable!("a change run has no context lines"),
+		}
+	}
+	(anchor, count)
+}
+
 /// Which stored version the text is compared with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Baseline {
@@ -1253,6 +1275,15 @@ mod tests {
 		let mut b = Builder::new();
 		b.push(s);
 		b.finish()
+	}
+
+	#[test]
+	fn unified_phantoms_precede_new_lines_for_unequal_changes() {
+		for (old, new) in [(3..5, 7..10), (3..6, 7..8), (3..5, 7..7)] {
+			let count = old.len() as u32;
+			let hunk = Hunk { kind: Kind::Modified, old, new };
+			assert_eq!(phantom_rows(&hunk), (7, count));
+		}
 	}
 
 	#[test]

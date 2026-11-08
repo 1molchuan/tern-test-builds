@@ -155,8 +155,8 @@ impl ExecuteView {
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> ExecuteView {
 	let r = ui!(ui, parent =>
 		<section class="sq-area sq-execute" aria-label="Execute SQL">
-			<div class="sq-x-bar">
-				<div ref=strip class="sq-x-tabs" role="tablist" aria-label="SQL tabs"/>
+			<div ref=bar class="sq-x-bar">
+				<div ref=strip class="sq-x-tabs"/>
 				<button class="icon-btn sq-hb sq-x-add" aria-label="New SQL tab"
 					on:click={move |app: &mut Tern, _| tabs::new_tab(app, id, None, String::new())}><i:plus/></button>
 				<span class="sq-sp"/>
@@ -177,13 +177,15 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> ExecuteView {
 			<div ref=frame class="sq-x-frame"/>
 		</section>
 	);
+	stencil_kit::Toolbar::attach(ui, r.bar);
+	ui.set_attr(r.bar, "aria-label", "Execute SQL");
 	for (node, chord) in
 		[(r.run, Chord::Execute), (r.line, Chord::ExecuteLine), (r.stop, Chord::Stop)]
 	{
 		ui.set_attr(node, "title", chord_title(chord));
 		ui.set_attr(node, "aria-label", chord.label());
 	}
-	stencil_kit::focus::roving(ui, r.strip, stencil_kit::focus::Axis::Row);
+	stencil_kit::Tabs::<Tern>::attach(ui, r.strip, "SQL tabs");
 	let (split, lower, eds, res) = mount_panes(ui, r.frame, id, false, 500, 720);
 	ExecuteView {
 		root: r.root,

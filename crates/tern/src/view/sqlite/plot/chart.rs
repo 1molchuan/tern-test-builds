@@ -18,6 +18,10 @@ use stencil_db::sqlite::{
 	Value,
 	project::{LineStyle, PointShape},
 };
+use stencil_kit::meter::{
+	Range, Scale, civil_from_days, days_from_civil, extent, log_ticks, nice_ticks, padded,
+	time_ticks,
+};
 use stencil_window::grammar::Grammar;
 
 /// Rows [`guess`] looks at (DB4S reads the first 10).
@@ -115,31 +119,6 @@ fn parse_number(text: &str) -> Option<f64> {
 		return None;
 	}
 	t.parse::<f64>().ok().filter(|f| f.is_finite())
-}
-
-/// Days from 1970-01-01 to the proleptic Gregorian date (`month` 1–12).
-pub const fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
-	let y = if month <= 2 { year - 1 } else { year };
-	let era = if y >= 0 { y } else { y - 399 } / 400;
-	let yoe = y - era * 400;
-	let m = month as i64;
-	let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day as i64 - 1;
-	let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-	era * 146_097 + doe - 719_468
-}
-
-/// The date `days` after 1970-01-01: year, month (1–12), day.
-pub const fn civil_from_days(days: i64) -> (i64, u32, u32) {
-	let z = days + 719_468;
-	let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-	let doe = z - era * 146_097;
-	let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-	let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-	let mp = (5 * doy + 2) / 153;
-	let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-	let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-	let year = yoe + era * 400 + if month <= 2 { 1 } else { 0 };
-	(year, month, day)
 }
 
 /// Days in `month` of `year`.
@@ -350,9 +329,6 @@ pub struct Options {
 	pub log_y:   bool,
 }
 
-/// A range an axis shows, `lo < hi`.
-pub type Range = [f64; 2];
-
 /// Zoomed or panned ranges (`None`: fit the data).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Zoom {
@@ -362,175 +338,6 @@ pub struct Zoom {
 	pub y1: Option<Range>,
 	/// Right Y.
 	pub y2: Option<Range>,
-}
-
-/// The smallest value a log axis shows (DB4S clamps a bound ≤ 0 to it).
-pub const LOG_FLOOR: f64 = 1e-3;
-
-/// The data range of `values` (finite, positive only on a log axis), or
-/// `None` without any.
-fn extent(values: impl Iterator<Item = f64>, log: bool) -> Option<Range> {
-	let mut r: Option<Range> = None;
-	for v in values.filter(|v| v.is_finite() && (!log || *v > 0.0)) {
-		r = Some(r.map_or([v, v], |[lo, hi]| [lo.min(v), hi.max(v)]));
-	}
-	r
-}
-
-/// `range` widened to show something: a single value gets ±1 (or a
-/// decade), a log range never reaches 0, and a small margin keeps points
-/// off the frame.
-pub fn padded(range: Option<Range>, log: bool) -> Range {
-	let [lo, hi] = range.unwrap_or(if log { [1.0, 10.0] } else { [0.0, 1.0] });
-	if log {
-		let (lo, hi) = (lo.max(LOG_FLOOR), hi.max(LOG_FLOOR));
-		let (a, b) = (lo.log10(), hi.log10());
-		let (a, b) = if (b - a).abs() < 1e-12 {
-			(a - 1.0, b + 1.0)
-		} else {
-			(a, b)
-		};
-		let m = (b - a) * 0.04;
-		return [10f64.powf(a - m), 10f64.powf(b + m)];
-	}
-	if (hi - lo).abs() < f64::EPSILON * hi.abs().max(1.0) {
-		let d = if lo == 0.0 { 1.0 } else { lo.abs() * 0.1 };
-		return [lo - d, hi + d];
-	}
-	let m = (hi - lo) * 0.04;
-	[lo - m, hi + m]
-}
-
-/// "Nice" ticks across `[lo, hi]`: steps of 1, 2 or 5 × 10ⁿ giving at
-/// most `max` ticks (at least 2 asked).
-pub fn nice_ticks(lo: f64, hi: f64, max: usize) -> Vec<f64> {
-	if !(lo.is_finite() && hi.is_finite()) || hi <= lo {
-		return Vec::new();
-	}
-	let step = nice_step((hi - lo) / max.max(2) as f64);
-	let first = (lo / step).ceil();
-	let last = (hi / step).floor();
-	if last - first > 1000.0 {
-		return Vec::new();
-	}
-	// Ticks land on the step's decimals (no `3.4000000000000004`).
-	let scale = 10f64.powi((-step.log10().floor()).max(0.0) as i32 + 1);
-	if last < first {
-		return Vec::new();
-	}
-	let mut ticks = Vec::new();
-	for k in 0..=(last - first) as usize {
-		let v = (first + k as f64) * step;
-		let v = if scale > 1.0 {
-			(v * scale).round() / scale
-		} else {
-			v
-		};
-		ticks.push(if v.abs() < step * 1e-9 { 0.0 } else { v });
-	}
-	ticks
-}
-
-/// The least of 1, 2, 5 × 10ⁿ not below `raw`.
-fn nice_step(raw: f64) -> f64 {
-	let p = 10f64.powf(raw.log10().floor());
-	let f = raw / p;
-	let n = if f <= 1.0 {
-		1.0
-	} else if f <= 2.0 {
-		2.0
-	} else if f <= 5.0 {
-		5.0
-	} else {
-		10.0
-	};
-	n * p
-}
-
-/// Ticks of a log axis: every decade in `[lo, hi]` (thinned to at most
-/// `max`), with 2 and 5 between when fewer than three decades show.
-pub fn log_ticks(lo: f64, hi: f64, max: usize) -> Vec<f64> {
-	if !(lo > 0.0 && hi > lo) {
-		return Vec::new();
-	}
-	let (a, b) = (lo.log10().floor() as i32, hi.log10().ceil() as i32);
-	let decades = (b - a).max(1) as usize;
-	let every = decades.div_ceil(max.max(1)).max(1);
-	let mut ticks = Vec::new();
-	for e in (a..=b).step_by(every) {
-		let base = 10f64.powi(e);
-		let mults: &[f64] = if decades < 3 {
-			&[1.0, 2.0, 5.0]
-		} else {
-			&[1.0]
-		};
-		for m in mults {
-			let v = base * m;
-			if v >= lo * (1.0 - 1e-9) && v <= hi * (1.0 + 1e-9) {
-				ticks.push(v);
-			}
-		}
-	}
-	ticks
-}
-
-/// Time steps in seconds, below a month.
-const TIME_STEPS: [f64; 19] = [
-	1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0,
-	10_800.0, 21_600.0, 43_200.0, 86_400.0, 604_800.0,
-];
-/// Calendar steps in months.
-const MONTH_STEPS: [u32; 5] = [1, 2, 3, 6, 12];
-
-/// Ticks of a time axis over `[lo, hi]` seconds since the epoch: whole
-/// seconds, minutes, hours, days or weeks below a month, then the first of
-/// months and years (at most `max`).
-pub fn time_ticks(lo: f64, hi: f64, max: usize) -> Vec<f64> {
-	if !(lo.is_finite() && hi.is_finite()) || hi <= lo {
-		return Vec::new();
-	}
-	let raw = (hi - lo) / max.max(2) as f64;
-	if raw < 1.0 {
-		return nice_ticks(lo, hi, max);
-	}
-	if let Some(&step) = TIME_STEPS.iter().find(|s| **s >= raw) {
-		// Weeks start on Mondays (1970-01-05).
-		let origin = if step == 604_800.0 {
-			4.0 * 86_400.0
-		} else {
-			0.0
-		};
-		let first = ((lo - origin) / step).ceil();
-		let mut ticks = Vec::new();
-		let mut i = first;
-		while origin + i * step <= hi && ticks.len() <= max * 2 {
-			ticks.push(origin + i * step);
-			i += 1.0;
-		}
-		return ticks;
-	}
-	let months = raw / (30.44 * 86_400.0);
-	let step = match MONTH_STEPS.iter().find(|m| f64::from(**m) >= months) {
-		Some(m) => *m,
-		None => 12 * nice_step(months / 12.0).max(1.0) as u32,
-	};
-	let (y, m, _) = civil_from_days((lo / 86_400.0).floor() as i64);
-	// The first boundary of `step` months at or after `lo`.
-	let mut index = y * 12 + i64::from(m - 1);
-	index = index.div_euclid(i64::from(step)) * i64::from(step);
-	let mut ticks = Vec::new();
-	loop {
-		let (year, month) = (index.div_euclid(12), (index.rem_euclid(12) + 1) as u32);
-		let t = days_from_civil(year, month, 1) as f64 * 86_400.0;
-		if t > hi || ticks.len() > max * 2 {
-			break;
-		}
-		if t >= lo {
-			ticks.push(t);
-		}
-		index += i64::from(step);
-	}
-	ticks
 }
 
 /// Superscript digits for powers of ten.
@@ -716,61 +523,6 @@ pub struct Tick {
 	pub at:   f32,
 	/// Its label.
 	pub text: String,
-}
-
-/// An axis' mapping from values to px.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Scale {
-	/// The range shown.
-	pub range: Range,
-	/// Logarithmic.
-	pub log:   bool,
-	/// The px of `range[0]`.
-	pub from:  f32,
-	/// The px of `range[1]`.
-	pub to:    f32,
-}
-
-impl Scale {
-	/// `v`'s px (`NaN` for gaps and, on a log axis, values ≤ 0).
-	pub fn px(&self, v: f64) -> f32 {
-		let t = if self.log {
-			if v <= 0.0 {
-				return f32::NAN;
-			}
-			(v.log10() - self.range[0].log10()) / (self.range[1].log10() - self.range[0].log10())
-		} else {
-			(v - self.range[0]) / (self.range[1] - self.range[0])
-		};
-		self.from + (t as f32) * (self.to - self.from)
-	}
-
-	/// The value at `px`.
-	pub fn value(&self, px: f32) -> f64 {
-		let t = f64::from((px - self.from) / (self.to - self.from));
-		if self.log {
-			let (a, b) = (self.range[0].log10(), self.range[1].log10());
-			10f64.powf(a + t * (b - a))
-		} else {
-			self.range[0] + t * (self.range[1] - self.range[0])
-		}
-	}
-
-	/// The range after zooming by `factor` (< 1 zooms in) about `px`.
-	pub fn zoomed(&self, px: f32, factor: f64) -> Range {
-		let at = self.value(px);
-		if self.log {
-			let (a, b, c) = (self.range[0].log10(), self.range[1].log10(), at.log10());
-			[10f64.powf(c - (c - a) * factor), 10f64.powf(c + (b - c) * factor)]
-		} else {
-			[at - (at - self.range[0]) * factor, at + (self.range[1] - at) * factor]
-		}
-	}
-
-	/// The range after dragging the content by `dpx`.
-	pub fn panned(&self, dpx: f32) -> Range {
-		[self.value(self.from - dpx), self.value(self.to - dpx)]
-	}
 }
 
 /// One series as drawn.
@@ -1044,7 +796,16 @@ pub fn scene(data: &Data, opts: Options, zoom: Zoom, size: [f32; 2]) -> Scene {
 		} else {
 			LineStyle::Line
 		};
-		layer.line = line_path(&rows, &data.x, &s.y, x, ys, style);
+		let style = match style {
+			LineStyle::None => stencil_kit::meter::LineStyle::None,
+			LineStyle::Line => stencil_kit::meter::LineStyle::Line,
+			LineStyle::StepLeft => stencil_kit::meter::LineStyle::StepLeft,
+			LineStyle::StepRight => stencil_kit::meter::LineStyle::StepRight,
+			LineStyle::StepCenter => stencil_kit::meter::LineStyle::StepCenter,
+			LineStyle::Impulse => stencil_kit::meter::LineStyle::Impulse,
+		};
+		layer.line =
+			stencil_kit::meter::series_path(rows.iter().map(|&i| (data.x[i], s.y[i])), x, ys, style);
 		if s.shape != PointShape::None && s.shape != PointShape::Dot {
 			layer.points = points_path(&rows, &data.x, &s.y, x, ys, s.shape, frame);
 		}
@@ -1086,53 +847,6 @@ fn shorten(text: &str, max: usize) -> String {
 	let mut s: String = text.chars().take(max - 1).collect();
 	s.push('…');
 	s
-}
-
-/// The path of `rows` joined by `style` (a gap starts a new subpath).
-fn line_path(
-	rows: &[usize],
-	xs: &[f64],
-	ys: &[f64],
-	x: Scale,
-	y: Scale,
-	style: LineStyle,
-) -> String {
-	let mut d = String::with_capacity(rows.len() * 14);
-	if style == LineStyle::None {
-		return d;
-	}
-	let mut prev: Option<(f32, f32)> = None;
-	for &i in rows {
-		let (px, py) = (x.px(xs[i]), y.px(ys[i]));
-		if !(px.is_finite() && py.is_finite()) {
-			prev = None;
-			continue;
-		}
-		match (style, prev) {
-			(LineStyle::Impulse, _) => {
-				let base = if y.log { y.from } else { y.px(0.0) };
-				let _ = write!(d, "M{px:.1} {base:.1}V{py:.1}");
-			},
-			(_, None) => {
-				let _ = write!(d, "M{px:.1} {py:.1}");
-			},
-			(LineStyle::StepLeft, Some(_)) => {
-				let _ = write!(d, "H{px:.1}V{py:.1}");
-			},
-			(LineStyle::StepRight, Some(_)) => {
-				let _ = write!(d, "V{py:.1}H{px:.1}");
-			},
-			(LineStyle::StepCenter, Some((ox, _))) => {
-				let mid = f32::midpoint(ox, px);
-				let _ = write!(d, "H{mid:.1}V{py:.1}H{px:.1}");
-			},
-			(_, Some(_)) => {
-				let _ = write!(d, "L{px:.1} {py:.1}");
-			},
-		}
-		prev = Some((px, py));
-	}
-	d
 }
 
 /// The markers of `rows` (one per pixel, inside the frame).

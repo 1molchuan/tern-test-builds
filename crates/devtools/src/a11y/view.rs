@@ -7,12 +7,15 @@
 //! unfold (← on a leaf goes to the parent), ⏎ reveals the element in the
 //! Elements panel.
 
-use stencil_ui::{EventKind, Key, NodeId, Tag, Ui, ui};
+use stencil_kit::{
+	Empty, Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
+	rows::Rows,
+};
+use stencil_ui::{Component, EventKind, Key, NodeId, Tag, Ui, ui};
 
 use super::{Detail, Request, Row};
 use crate::{
 	link::{Highlight, Request as Top, SideTab, Tab},
-	rows::Rows,
 	view::{Front, Hosts},
 };
 
@@ -65,6 +68,7 @@ fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
 	let p = &panels.a11y;
 	let Some(r) = p.rows.get(row) else { return };
 	let sel = p.selected == Some(row);
+	ui.set_attr(node, "id", format!("tree-{:?}-{row}", p.tree));
 	if slot
 		.shown
 		.as_ref()
@@ -94,25 +98,30 @@ fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
 /// The mounted Accessibility panel and pane.
 pub struct Panel {
 	/// Its root element.
-	pub root: NodeId,
+	pub root:  NodeId,
 	/// The row count label.
-	count:    NodeId,
+	count:     NodeId,
 	/// The tree's rows.
-	list:     Rows<Slot>,
+	list:      Rows<Slot>,
+	/// Focusable tree.
+	tree:      NodeId,
+	/// Shared keyboard and selection state.
+	nav:       TreeNav,
+	selection: Selection<u64>,
 	/// The rows shown.
-	rows:     Vec<Row>,
+	rows:      Vec<Row>,
 	/// The selected row.
-	selected: Option<usize>,
+	selected:  Option<usize>,
 	/// The row under the pointer.
-	hover:    Option<usize>,
+	hover:     Option<usize>,
 	/// The pane's body.
-	pane:     NodeId,
+	pane:      NodeId,
 	/// The detail the pane shows.
-	detail:   Option<Detail>,
+	detail:    Option<Detail>,
 	/// The pane was rendered once.
-	drawn:    bool,
+	drawn:     bool,
 	/// The model version rendered.
-	seen:     u64,
+	seen:      u64,
 }
 
 impl Panel {
@@ -130,7 +139,7 @@ impl Panel {
 					aria-label="Accessibility tree"/>
 			</div>
 		);
-		let list = Rows::mount(ui, r.tree, STRIDE, list, create_row, fill_row);
+		let list = Rows::mount(ui, r.tree, STRIDE, "dt-rows", "tree-row", list, create_row, fill_row);
 		ui.on(r.tree, EventKind::Click, |dt: &mut Front, ev| {
 			let p = &dt.panels.a11y;
 			let Some(row) = p.list.row_at(&dt.ui, ev.target) else {
@@ -170,8 +179,11 @@ impl Panel {
 			dt.send(Top::Highlight(None));
 		});
 		ui.on(r.tree, EventKind::KeyDown, |dt: &mut Front, ev| {
-			if let Some(key) = ev.key
-				&& step(dt, key)
+			if !ev.mods.primary
+				&& !ev.mods.secondary
+				&& !ev.mods.alt
+				&& let Some(key) = ev.key
+				&& step(dt, key, ev.time)
 			{
 				ev.prevent();
 				ev.stop();
@@ -206,6 +218,9 @@ impl Panel {
 			root: r.root,
 			count: r.count,
 			list,
+			tree: r.tree,
+			nav: TreeNav::default(),
+			selection: Selection::new(),
 			rows: Vec::new(),
 			selected: None,
 			hover: None,
@@ -238,12 +253,24 @@ impl Panel {
 		let p = &mut dt.panels.a11y;
 		p.rows = rows;
 		p.selected = selected;
+		if let Some(key) = selected.and_then(|i| p.rows.get(i)).map(|r| r.key) {
+			p.selection.select_only(key);
+		} else {
+			p.selection.clear();
+		}
 		let count = format!("{} nodes", p.rows.len());
 		dt.ui.set_text(p.count, &count);
 		p.list.set_len(&mut dt.ui, p.rows.len());
 		p.list.pin(&mut dt.ui, selected);
+		if let Some(row) = selected {
+			dt.ui
+				.set_attr(p.tree, "aria-activedescendant", format!("tree-{:?}-{row}", p.tree));
+		} else {
+			dt.ui.remove_attr(p.tree, "aria-activedescendant");
+		}
 		if moved && let Some(row) = selected {
-			p.list.reveal(&mut dt.ui, row, false);
+			p.list
+				.reveal(&mut dt.ui, row, stencil_ui::ScrollBlock::Nearest);
 		}
 		Rows::refill(dt, list, fill_row);
 		let p = &mut dt.panels.a11y;
@@ -256,46 +283,44 @@ impl Panel {
 }
 
 /// The tree's keys; returns whether `key` was one.
-fn step(dt: &mut Front, key: Key) -> bool {
-	let p = &dt.panels.a11y;
-	let len = p.rows.len();
-	if len == 0 {
-		return false;
-	}
+fn step(dt: &mut Front, key: Key, now: f64) -> bool {
+	let p = &mut dt.panels.a11y;
+	let keys: Vec<_> = p.rows.iter().map(|r| r.key).collect();
+	let rows: Vec<_> = p
+		.rows
+		.iter()
+		.map(|r| TreeNavRow {
+			depth:        usize::from(r.depth),
+			has_children: r.kids,
+			open:         r.open,
+			label:        if r.name.is_empty() { &r.role } else { &r.name },
+		})
+		.collect();
+	let driver = TreeDriver {
+		root:     p.tree,
+		scroller: p.tree,
+		stride:   STRIDE,
+		nodes:    TreeNodes::Virtual(p.list.el),
+		keys:     &keys,
+		rows:     &rows,
+		mode:     TreeSelectMode::Replace,
+	};
+	let action = p.nav.key(key, &rows, p.selected, driver.page(&dt.ui), now);
+	let action = driver.apply(&mut dt.ui, &mut p.selection, action);
 	let at = p.selected.unwrap_or(0);
-	let row = &p.rows[at];
-	let target = match key {
-		Key::Up => at.saturating_sub(1),
-		Key::Down => (at + 1).min(len - 1),
-		Key::Home => 0,
-		Key::End => len - 1,
-		Key::Right if row.kids && !row.open => {
-			let key = row.key;
-			dt.send(Top::A11y(Request::Toggle { key, open: true }));
-			return true;
+	match action {
+		TreeNavAction::Move(target) => dt.send(Top::A11y(Request::Select(keys[target]))),
+		TreeNavAction::Fold(open) => {
+			dt.send(Top::A11y(Request::Toggle { key: keys[at], open }));
 		},
-		Key::Left if row.kids && row.open => {
-			let key = row.key;
-			dt.send(Top::A11y(Request::Toggle { key, open: false }));
-			return true;
-		},
-		Key::Left => {
-			let depth = row.depth;
-			match p.rows[..at].iter().rposition(|r| r.depth < depth) {
-				Some(parent) => parent,
-				None => return true,
-			}
-		},
-		Key::Enter => {
-			if let Some(node) = row.node {
+		TreeNavAction::Activate => {
+			if let Some(node) = p.rows.get(at).and_then(|row| row.node) {
 				dt.reveal_node(node);
 			}
-			return true;
 		},
-		_ => return false,
-	};
-	let key = p.rows[target].key;
-	dt.send(Top::A11y(Request::Select(key)));
+		TreeNavAction::Handled => {},
+		TreeNavAction::Ignored => return false,
+	}
 	true
 }
 
@@ -303,10 +328,10 @@ fn step(dt: &mut Front, key: Key) -> bool {
 fn render_pane(ui: &mut Ui<Front>, pane: NodeId, detail: Option<&Detail>) {
 	ui.clear_children(pane);
 	let Some(d) = detail else {
-		let empty = ui.create(Tag::Div);
-		ui.add_class(empty, "dt-empty");
-		ui.append_text(empty, "Select an element to see its accessibility node.");
-		ui.append(pane, empty);
+		Empty::<Front>::default()
+			.body("Select an element to see its accessibility node.")
+			.skin(stencil_kit::EmptySkin { root: "dt-empty", ..Default::default() })
+			.mount(ui, pane);
 		return;
 	};
 	let head = section(ui, pane, "Accessibility tree");

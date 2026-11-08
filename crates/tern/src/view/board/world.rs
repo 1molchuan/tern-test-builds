@@ -201,8 +201,8 @@ impl Script {
 				ops::commit(app, id, false);
 			},
 			Self::Filter(text) => {
-				let filter = app.stage.board(id).ok_or_else(gone)?.bar.filter;
-				app.ui.set_input_value(filter, text);
+				let filter = app.stage.board(id).ok_or_else(gone)?.bar.filter_field;
+				filter.set_value(&mut app.ui, text);
 				let view = app.stage.board_mut(id).ok_or_else(gone)?;
 				view.query.clone_from(text);
 				view.touch();

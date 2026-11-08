@@ -1,0 +1,127 @@
+.cmpl-row {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 26px;
+	padding: 0 8px;
+	border-radius: 7px;
+	color: var(--t2);
+	cursor: default;
+	&[aria-selected='true'] {
+		background: rgb(from var(--accent) r g b/12%);
+		color: var(--t1);
+		&::before {
+			content: '';
+			position: absolute;
+			left: 0;
+			top: 6px;
+			bottom: 6px;
+			width: 2px;
+			border-radius: 2px;
+			background: var(--accent);
+		}
+	}
+}
+.cmpl-ic {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 16px;
+	color: var(--t3);
+	.ico {
+		width: 14px;
+		height: 14px;
+	}
+	.cmpl-row[aria-selected='true'] & {
+		color: var(--accent-ink);
+	}
+}
+.cmpl-w {
+	flex: none;
+	max-width: 360px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: pre;
+	font: 12.5px var(--mono);
+	color: var(--t1);
+	.dim {
+		color: var(--t3);
+	}
+}
+.cmpl .ck-sub {
+	flex: 1;
+	min-width: 0;
+	padding-left: 20px;
+	text-align: right;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: 11.5px var(--mono);
+	color: var(--t4);
+}
+.cmpl-group {
+	padding: 7px 8px 3px;
+	font-size: 11.5px;
+	color: var(--t3);
+}
+.cmpl-more {
+	padding: 6px 8px 4px;
+	font-size: 12px;
+	color: var(--t4);
+}
+
+.cmpl {
+	position: fixed;
+	z-index: 94;
+	zoom: var(--tn-zoom, 1);
+	width: 380px;
+	max-width: calc(100vw - 16px);
+	display: flex;
+	flex-direction: column;
+	border-radius: var(--r-card);
+	overflow: hidden;
+	background: var(--pop-bg);
+	-webkit-backdrop-filter: blur(24px) saturate(180%);
+	backdrop-filter: blur(24px) saturate(180%);
+	box-shadow:
+		0 0 0 1px var(--l2),
+		0 18px 50px -12px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.72)),
+		inset 0 1px 0 var(--glass-hi);
+	animation: clistIn 0.16s var(--out);
+}
+@keyframes clistIn {
+	from {
+		opacity: 0;
+		transform: translateY(-3px) scale(0.98);
+	}
+}
+.cmpl-list {
+	max-height: 236px;
+	overflow: auto;
+	padding: 4px;
+	scrollbar-width: thin;
+}
+.cmpl {
+	mark {
+		background: none;
+		color: var(--accent-ink);
+		font-weight: 550;
+	}
+}
+.cmpl-doc {
+	display: none;
+	max-height: 96px;
+	overflow: auto;
+	padding: 7px 12px 9px;
+	border-top: 1px solid var(--l1);
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--t2);
+	scrollbar-width: thin;
+	white-space: pre-wrap;
+	user-select: text;
+	&.on {
+		display: block;
+	}
+}

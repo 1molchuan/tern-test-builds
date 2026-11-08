@@ -62,7 +62,10 @@ use stencil_db::sqlite::{
 use stencil_editor::{EditorHost, ImageMut, ImageView, Zoom};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_harness::{CommandError, Settle};
-use stencil_kit::{Kbds, MenuItem, Select, SelectHandle, SelectOption, ToastLevel};
+use stencil_kit::{
+	Chip, Empty, Kbds, MenuItem, Select, SelectHandle, SelectOption, SubmitPolicy, TextArea,
+	TextAreaHandle, ToastLevel, Toolbar,
+};
 use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::{Rope, Transaction};
@@ -350,7 +353,7 @@ pub struct CellView {
 	/// Its document.
 	doc:        Option<Document>,
 	/// The right-to-left text field.
-	rtl:        NodeId,
+	rtl:        TextAreaHandle,
 	/// The hex editor.
 	hex:        HexEditor,
 	/// The image's box.
@@ -426,19 +429,14 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 	let r = ui!(ui, parent =>
 		<section class="sq-sheet-pane sq-cell" aria-label="Edit Cell"
 			on:keydown={move |app: &mut Tern, ev| key_down(app, id, ev)}>
-			<div ref=empty class="sq-empty">
-				<span class="sq-ring"><i:pen/></span>
-				<div class="sq-empty-t">"No cell selected"</div>
-				<div class="sq-empty-s">"Select a cell in Browse or in a result to see and edit its value here."</div>
-			</div>
+			<div ref=empty/>
 			<div ref=main class="sq-ce">
-				<div class="sq-ce-head">
+				<div ref=head class="sq-ce-head">
 					<span ref=mode_slot class="sq-ce-mode"/>
 					<span ref=place class="sq-ce-place"/>
 					<span class="sq-sp"/>
-					<span ref=ro class="sq-chip ro">"read-only"</span>
 				</div>
-				<div class="sq-ce-bar" role="toolbar" aria-label="Edit cell">
+				<div ref=bar class="sq-ce-bar" aria-label="Edit cell">
 					<button ref=auto class="sq-ce-tg" role="switch" aria-checked="false"
 						title="Automatically adjust the editor mode to the loaded data type"
 						on:click={move |app: &mut Tern, _| toggle(app, id, Toggle::AutoSwitch)}><i:check/>"Auto"</button>
@@ -463,8 +461,6 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 				</div>
 				<div ref=body class="sq-ce-body">
 					<div ref=code_box class="sq-ce-code"/>
-					<textarea ref=rtl class="sq-ce-rtl" dir="rtl" spellcheck="false" aria-label="Right-to-left text"
-						on:input={move |app: &mut Tern, _| rtl_input(app, id)}/>
 					<div ref=image_box class="sq-ce-image"/>
 					<div ref=note class="sq-ce-note" role="note">
 						<span class="sq-ring"><i:eye-off/></span>
@@ -494,6 +490,34 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 			</div>
 		</section>
 	);
+	Empty::default()
+		.icon(Icon::Pen)
+		.title("No cell selected")
+		.body("Select a cell in Browse or in a result to see and edit its value here.")
+		.skin(stencil_kit::EmptySkin {
+			root: "sq-empty",
+			icon: "sq-ring",
+			title: "sq-empty-t",
+			body: "sq-empty-s",
+			..Default::default()
+		})
+		.mount_into(ui, r.empty);
+	let ro = Chip::default()
+		.label("read-only")
+		.class("sq-chip")
+		.mount(ui, r.head)
+		.root;
+	ui.add_class(ro, "ro");
+	Toolbar::attach(ui, r.bar);
+	let rtl = TextArea::default()
+		.label("Right-to-left text")
+		.spellcheck(false)
+		.submit_policy(SubmitPolicy::Never)
+		.on_input(move |app: &mut Tern, _| rtl_input(app, id))
+		.mount(ui, r.body);
+	ui.add_class(rtl.root, "sq-ce-rtl");
+	ui.set_attr(rtl.input, "dir", "rtl");
+	ui.insert_before(r.body, rtl.root, Some(r.image_box));
 	let mode_sel = Select::default()
 		.options(
 			Mode::ALL
@@ -525,7 +549,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 		empty: r.empty,
 		main: r.main,
 		place: r.place,
-		ro: r.ro,
+		ro,
 		mode_sel,
 		toggles: [r.auto, r.wrap, r.fmt, r.sort],
 		mutators: [r.import, r.null],
@@ -533,7 +557,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 		code_box: r.code_box,
 		code,
 		doc: None,
-		rtl: r.rtl,
+		rtl,
 		hex,
 		image_box: r.image_box,
 		image,
@@ -598,7 +622,7 @@ impl CellView {
 		Some(match self.mode {
 			Mode::Binary => self.hex.bytes().to_vec(),
 			Mode::Image => self.data.clone(),
-			Mode::RtlText => [self.bom.as_slice(), ui.input_value(self.rtl).as_bytes()].concat(),
+			Mode::RtlText => [self.bom.as_slice(), ui.input_value(self.rtl.input).as_bytes()].concat(),
 			Mode::Svg => self.text().into_bytes(),
 			_ => [self.bom.as_slice(), self.text().as_bytes()].concat(),
 		})
@@ -893,7 +917,7 @@ fn fill(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings, bytes: 
 		},
 		Mode::RtlText => {
 			cv.bom = bom.to_vec();
-			ui.set_input_value(cv.rtl, &String::from_utf8_lossy(rest));
+			cv.rtl.set_value(ui, &String::from_utf8_lossy(rest));
 		},
 		Mode::Text | Mode::Json | Mode::Xml | Mode::Evaluation | Mode::Svg => {
 			cv.bom = if cv.mode == Mode::Svg {
@@ -995,7 +1019,7 @@ fn show(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
 	ui.set_attr(cv.main, "data-mode", mode.code());
 	let code = mode.coded() && !cv.unshown;
 	ui.toggle_class(cv.code_box, "on", code);
-	ui.toggle_class(cv.rtl, "on", mode == Mode::RtlText && !cv.unshown);
+	ui.toggle_class(cv.rtl.root, "on", mode == Mode::RtlText && !cv.unshown);
 	ui.toggle_class(cv.hex.root, "on", mode == Mode::Binary);
 	ui.toggle_class(cv.image_box, "on", matches!(mode, Mode::Image | Mode::Svg) && !cv.unshown);
 	ui.toggle_class(cv.tools, "on", matches!(mode, Mode::Image | Mode::Svg) && !cv.unshown);
@@ -1020,9 +1044,9 @@ fn show(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
 	ui.set_attr(cv.ovr, "title", title);
 	ui.set_attr(cv.ovr, "aria-pressed", if cv.overwrite { "true" } else { "false" });
 	if cv.read_only {
-		ui.set_attr(cv.rtl, "readonly", "");
+		ui.set_attr(cv.rtl.input, "readonly", "");
 	} else {
-		ui.remove_attr(cv.rtl, "readonly");
+		ui.remove_attr(cv.rtl.input, "readonly");
 	}
 	cv.hex.set_read_only(ui, cv.read_only);
 	for node in cv.mutators.into_iter().chain([cv.apply_btn]) {
@@ -1395,7 +1419,7 @@ pub(super) fn focus_editor(app: &mut Tern, id: u64) {
 	let cv = &mut view.cell;
 	match cv.mode {
 		Mode::Binary => cv.hex.focus(ui),
-		Mode::RtlText => ui.focus(cv.rtl),
+		Mode::RtlText => cv.rtl.focus(ui),
 		Mode::Image => cv.image.focus(ui),
 		_ => cv.code.focus(ui),
 	}
@@ -1530,7 +1554,7 @@ pub fn toggle_overwrite(app: &mut Tern, id: u64) {
 	let rtl = cv
 		.overwrite
 		.then(|| Box::new(Overwrite) as Box<dyn FieldBehavior>);
-	ui.set_field_behavior(cv.rtl, rtl);
+	ui.set_field_behavior(cv.rtl.input, rtl);
 	show(ui, cv, settings);
 }
 
@@ -2660,7 +2684,7 @@ impl Script {
 					return Err(CommandError::Failed(format!("read-only: {}", cv.why)));
 				}
 				match cv.mode {
-					Mode::RtlText => ui.set_input_value(cv.rtl, text),
+					Mode::RtlText => cv.rtl.set_value(ui, text),
 					m if m.coded() => {
 						cv.unshown = false;
 						set_doc(ui, cv, text);

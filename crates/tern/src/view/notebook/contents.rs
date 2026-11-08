@@ -18,6 +18,9 @@
 //!   .nb-pane-empty    No headings yet
 //! ```
 
+use stencil_kit::{
+	Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
+};
 use stencil_notebook::CellKind;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, ScrollBlock, Ui, ui};
@@ -278,13 +281,23 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 			</div>
 			<div ref=list class="nb-toc-list" role="tree" aria-label="Headings"
 				on:keydown={move |app: &mut Tern, ev| list_key(app, id, ev)}/>
-			<div class="nb-pane-empty">
-				<span class="nb-pane-ring"><i:list/></span>
-				<div class="nb-pane-empty-t">"No headings yet"</div>
-				<div class="nb-pane-empty-s">"Markdown headings (# Title) list here, nested by level."</div>
-			</div>
+			<div ref=empty/>
 		</div>
 	);
+	stencil_kit::Empty::default()
+		.icon(Icon::List)
+		.title("No headings yet")
+		.body("Markdown headings (# Title) list here, nested by level.")
+		.skin(stencil_kit::EmptySkin {
+			root: "nb-pane-empty",
+			icon: "nb-pane-ring",
+			title: "nb-pane-empty-t",
+			body: "nb-pane-empty-s",
+			..Default::default()
+		})
+		.mount_into(ui, r.empty);
+	ui.set_state(r.list, TreeNav::default());
+	ui.set_state(r.list, Selection::<NodeId>::new());
 	Pane {
 		root:     r.root,
 		count:    r.count,
@@ -344,6 +357,7 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 		);
 		ui.style(r.root).var("--d", e.depth);
 		ui.set_attr(r.root, "data-level", e.heading.level.to_string());
+		ui.set_attr(r.root, "aria-level", (e.depth + 1).to_string());
 		ui.set_attr(r.root, "data-i", i.to_string());
 		ui.set_attr(r.root, "data-cell", cell.to_string());
 		if was.as_deref() == Some(i.to_string().as_str()) {
@@ -391,9 +405,6 @@ fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	else {
 		return;
 	};
-	if sheets::list_key(&mut app.ui, list, "nb-toc-row", ev) {
-		return;
-	}
 	let m = ev.mods;
 	if m.primary || m.secondary || m.alt {
 		return;
@@ -408,25 +419,71 @@ fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	else {
 		return;
 	};
-	let collapsed = app.ui.has_class(row, "collapsed");
-	let caret = app.ui.has_class(row, "caret");
-	match ev.key {
-		Some(Key::Enter | Key::Space) => {
-			ev.prevent();
-			ev.stop();
-			go(app, id, cell);
-		},
-		Some(Key::Left) if caret && !collapsed => {
-			ev.prevent();
-			ev.stop();
-			ops::toggle_heading(app, id, cell);
-		},
-		Some(Key::Right) if caret && collapsed => {
-			ev.prevent();
-			ev.stop();
-			ops::toggle_heading(app, id, cell);
-		},
-		_ => {},
+	let Some(key) = ev.key else { return };
+	let nodes: Vec<_> = app
+		.ui
+		.children(list)
+		.iter()
+		.copied()
+		.filter(|&n| app.ui.has_class(n, "nb-toc-row"))
+		.collect();
+	let labels: Vec<String> = nodes
+		.iter()
+		.map(|&n| {
+			app.ui
+				.attr(n, "title")
+				.and_then(|v| v.text())
+				.map_or_default(|v| v.into_owned())
+		})
+		.collect();
+	let rows: Vec<_> = nodes
+		.iter()
+		.enumerate()
+		.map(|(i, &n)| TreeNavRow {
+			depth:        app
+				.ui
+				.attr(n, "data-level")
+				.and_then(|v| v.text()?.parse().ok())
+				.unwrap_or(1),
+			has_children: app.ui.has_class(n, "caret"),
+			open:         !app.ui.has_class(n, "collapsed"),
+			label:        &labels[i],
+		})
+		.collect();
+	let at = nodes.iter().position(|&n| n == row);
+	let Some(scroller) = app.ui.closest(list, ".nb-sheet-body") else {
+		return;
+	};
+	let driver = TreeDriver {
+		root: list,
+		scroller,
+		stride: app.ui.zoom_of(list).window(27.0),
+		nodes: TreeNodes::Roving(&nodes),
+		keys: &nodes,
+		rows: &rows,
+		mode: TreeSelectMode::Cursor,
+	};
+	let page = driver.page(&app.ui);
+	let Some(nav) = app.ui.state_mut::<TreeNav>(list) else {
+		return;
+	};
+	let action = nav.key(if key == Key::Space { Key::Enter } else { key }, &rows, at, page, ev.time);
+	let Some(mut selection) = app.ui.take_state::<Selection<NodeId>>(list) else {
+		return;
+	};
+	selection.retain(|key| nodes.contains(key));
+	selection.set_cursor(row);
+	let action = driver.apply(&mut app.ui, &mut selection, action);
+	app.ui.set_state(list, selection);
+	if action == TreeNavAction::Ignored {
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	match action {
+		TreeNavAction::Fold(_) => ops::toggle_heading(app, id, cell),
+		TreeNavAction::Activate => go(app, id, cell),
+		TreeNavAction::Move(_) | TreeNavAction::Handled | TreeNavAction::Ignored => {},
 	}
 }
 

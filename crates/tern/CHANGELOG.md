@@ -13,6 +13,16 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Find bars in the terminal, notebooks, SQLite and Git share one look, toggles and shortcuts
+- Completion lists (shell Tab completion, SQL, notebooks) share one look and say how many more matches they hold back
+- Lists and trees across Tern (palette, pickers, Git refs and changes, SQLite structure, notebook contents) all move with ↑↓, PgUp/PgDn, Home/End and type-to-select
+- Escape closes one popover, menu or sheet at a time, topmost first
+- Relative times ("5m", "2 hours ago") read the same everywhere in Tern
+- Dragging tabs, Git refs or notebook cells near the edge of a list scrolls it
+- Search and filter fields have a clear button
+
 ## 0.9.13
 
 ### Changed

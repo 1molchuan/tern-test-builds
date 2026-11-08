@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use stencil_effects::glyph::DocumentGlyphEffects as _;
 use stencil_kit::{
-	Kbd, Kbds,
+	Kbd, Kbds, Popover, PopoverAnchor, PopoverDismiss, PopoverFocus, PopoverHandle,
 	motion::{Frame, frames, timing},
 };
 use stencil_tern_icons::Icon;
@@ -30,6 +30,8 @@ use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, ScrollBlock,
 	anim::Fill,
 	css::{Property as P, TimingFunction},
+	gfx::Rect,
+	placement::{Overflow, Side, place_fixed},
 	ui,
 };
 use stencil_window::grammar::Grammar;
@@ -96,7 +98,16 @@ impl Row {
 			label,
 			detail: e.detail.clone(),
 			count: e.count,
-			ago: e.at.map(|at| ago(at.elapsed())),
+			ago: e.at.map(|at| {
+				stencil_time::ago(
+					i64::try_from(at.elapsed().as_secs()).unwrap_or(i64::MAX),
+					0,
+					stencil_time::Format {
+						max: stencil_time::Unit::Day,
+						..stencil_time::Format::COMPACT
+					},
+				)
+			}),
 		})
 	}
 
@@ -129,57 +140,28 @@ struct Group {
 /// The mounted inbox and its state.
 #[derive(Debug, Default)]
 pub struct Inbox {
-	/// The popover; `[hidden]` while closed.
-	root:   NodeId,
+	/// The open popover.
+	popover: Option<PopoverHandle>,
+	/// The popover's content root.
+	root:    NodeId,
 	/// The entry count beside the title.
-	count:  NodeId,
+	count:   NodeId,
 	/// Clear all.
-	clear:  NodeId,
+	clear:   NodeId,
 	/// The listbox.
-	list:   NodeId,
+	list:    NodeId,
 	/// The tab bar badge.
-	bar:    Option<Badge>,
+	bar:     Option<Badge>,
 	/// Showing.
-	open:   bool,
+	open:    bool,
 	/// The selected row (index into `rows`).
-	sel:    usize,
+	sel:     usize,
 	/// Row nodes in list order, with the entry's sequence number and pane.
-	rows:   Vec<(NodeId, u64, u64)>,
+	rows:    Vec<(NodeId, u64, u64)>,
 	/// What the list last showed.
-	shown:  Option<Vec<Group>>,
+	shown:   Option<Vec<Group>>,
 	/// The count the badges last showed.
-	badged: Option<usize>,
-	/// What held focus when it opened (it gets it back on close).
-	prev:   Option<NodeId>,
-}
-
-/// Mounts the hidden popover into `<body>`.
-pub fn mount(app: &mut Tern) {
-	let ui = &mut app.ui;
-	let body = ui.body();
-	let r = ui!(ui, body =>
-		<div id="inbox" class="tn-ib" role="dialog" aria-label="Needs attention" hidden on:keydown={keydown}>
-			<div class="tn-ib-head">
-				<span class="tn-ib-t">"Needs attention"</span>
-				<span ref=count class="tn-ib-n"/>
-				<span class="tn-ib-sp"/>
-				<button ref=clear class="tn-ib-clear" title="Clear all  ⌘⌫"
-					on:click={|app: &mut Tern, _| clear_all(app)}>"Clear all"</button>
-			</div>
-			<div ref=list class="tn-ib-list" role="listbox" aria-label="Needs attention" tabindex="0"/>
-			<div class="tn-ib-foot">
-				<span><Kbd key="↑"/><Kbd key="↓"/>"select"</span>
-				<span><Kbd key="↵"/>"go to pane"</span>
-				<span><Kbd key="⌫"/>"dismiss"</span>
-				<span class="grow"><Kbd key="esc"/>"close"</span>
-			</div>
-		</div>
-	);
-	stencil_kit::focus::contain(ui, r.root);
-	app.inbox.root = r.root;
-	app.inbox.count = r.count;
-	app.inbox.clear = r.clear;
-	app.inbox.list = r.list;
+	badged:  Option<usize>,
 }
 
 /// Mounts the count badge into `parent` (before `before`, else last).
@@ -233,6 +215,9 @@ pub fn toggle(app: &mut Tern) {
 /// layout, with the keyboard in the list. Input outside it and its badge
 /// (whose click toggles it) closes it.
 pub fn open(app: &mut Tern) {
+	if app.inbox.open {
+		close(app);
+	}
 	menus::close(app);
 	palette::close(app);
 	if picker::is_open(app) {
@@ -240,36 +225,67 @@ pub fn open(app: &mut Tern) {
 	}
 	// The list shows what the banners announce.
 	banners::stow(app);
-	let (root, list) = (app.inbox.root, app.inbox.list);
-	app.inbox.prev = app.ui.focused();
+	let badge = badge_button(app);
+	let popover = Popover::new()
+		.anchor(PopoverAnchor::Point(0.0, 0.0))
+		.dismiss(PopoverDismiss::Light { invoker: badge })
+		.focus(PopoverFocus::Restore)
+		.role("dialog", "Needs attention")
+		.on_close(closed)
+		.open(&mut app.ui);
+	let root = popover.root;
+	let ui = &mut app.ui;
+	ui.set_attr(root, "id", "inbox");
+	ui.add_class(root, "tn-ib");
+	ui.on(root, EventKind::KeyDown, keydown);
+	let head = ui!(ui, root =>
+		<div class="tn-ib-head">
+			<span class="tn-ib-t">"Needs attention"</span>
+			<span ref=count class="tn-ib-n"/>
+			<span class="tn-ib-sp"/>
+			<button ref=clear class="tn-ib-clear" title="Clear all  ⌘⌫"
+				on:click={|app: &mut Tern, _| clear_all(app)}>"Clear all"</button>
+		</div>
+	);
+	let list = ui!(ui, root =>
+		<div class="tn-ib-list" role="listbox" aria-label="Needs attention" tabindex="0"/>
+	)
+	.root;
+	ui!(ui, root =>
+		<div class="tn-ib-foot">
+			<span><Kbd key="↑"/><Kbd key="↓"/>"select"</span>
+			<span><Kbd key="↵"/>"go to pane"</span>
+			<span><Kbd key="⌫"/>"dismiss"</span>
+			<span class="grow"><Kbd key="esc"/>"close"</span>
+		</div>
+	);
+	stencil_kit::focus::contain(ui, root);
+	app.inbox.popover = Some(popover);
+	app.inbox.root = root;
+	app.inbox.count = head.count;
+	app.inbox.clear = head.clear;
+	app.inbox.list = list;
 	app.inbox.open = true;
 	app.inbox.sel = 0;
+	app.inbox.rows.clear();
 	app.inbox.shown = None;
-	app.ui.remove_attr(root, "hidden");
-	let badge = badge_button(app);
-	app.ui.light_dismiss(root, badge, close);
 	sync(app);
 	app.ui.focus(list);
 }
 
 /// Closes the popover and gives the keyboard back to what had it before.
 pub fn close(app: &mut Tern) {
-	let prev = app.inbox.prev.take();
-	shut(app, prev);
+	if let Some(popover) = app.inbox.popover.take() {
+		popover.close(&mut app.ui);
+		closed(app);
+	}
 }
 
-/// Hides the popover and focuses `back` (else the focused pane's grid).
-fn shut(app: &mut Tern, back: Option<NodeId>) {
-	if !app.inbox.open {
-		return;
-	}
+/// Updates the inbox after the popover is dismissed.
+fn closed(app: &mut Tern) {
+	app.inbox.popover = None;
 	app.inbox.open = false;
-	app.inbox.prev = None;
-	let root = app.inbox.root;
-	app.ui.set_attr(root, "hidden", true);
-	app.ui.blur();
 	app.render();
-	stage::return_focus(app, back);
 }
 
 /// Syncs the badge's count and, while open, the list and placement.
@@ -389,16 +405,6 @@ fn groups(s: &Session) -> Vec<Group> {
 	groups
 }
 
-/// `now`, `4m`, `2h`, `3d`.
-fn ago(d: Duration) -> String {
-	match d.as_secs() {
-		0..60 => String::from("now"),
-		s @ 60..3_600 => format!("{}m", s / 60),
-		s @ 3_600..86_400 => format!("{}h", s / 3_600),
-		s => format!("{}d", s / 86_400),
-	}
-}
-
 /// What an alert is, in words (tooltips and details that would only
 /// repeat the label).
 pub(super) fn phrase(alert: Alert) -> String {
@@ -453,12 +459,21 @@ fn list(app: &mut Tern, groups: &[Group]) {
 	ui.set_attr(clear, "disabled", total == 0);
 	app.inbox.rows.clear();
 	if total == 0 {
-		ui!(ui, list =>
-			<div class="tn-ib-empty" role="presentation">
-				<span class="tn-ib-empty-ic"><i:check/></span>
-				<div class="tn-ib-empty-t">"Nothing needs you"</div>
-				<div class="tn-ib-empty-s">"Bells, long commands, failed exits and agents waiting on you land here."</div>
-			</div>
+		Component::mount(
+			stencil_kit::Empty::default()
+				.kind(stencil_kit::EmptyKind::Presentation)
+				.icon(Icon::Check)
+				.title("Nothing needs you")
+				.body("Bells, long commands, failed exits and agents waiting on you land here.")
+				.skin(stencil_kit::EmptySkin {
+					root: "tn-ib-empty",
+					icon: "tn-ib-empty-ic",
+					title: "tn-ib-empty-t",
+					body: "tn-ib-empty-s",
+					..Default::default()
+				}),
+			ui,
+			list,
 		);
 		app.inbox.sel = 0;
 		return;
@@ -514,6 +529,7 @@ fn mount_row(app: &mut Tern, host: NodeId, row: &Row, index: usize) -> NodeId {
 	if let Some(ago) = &row.ago {
 		ui!(ui, r.meta => <span>{ago.clone()}</span>);
 	}
+	ui.set_attr(r.root, "id", format!("tn-inbox-row-{}", row.seq));
 	ui.set_attr(r.root, "title", format!("{what} · {} · {detail}", row.label));
 	let (root, seq) = (r.root, row.seq);
 	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, _| {
@@ -543,8 +559,12 @@ fn select(app: &mut Tern) {
 		app.ui
 			.set_attr(row, "aria-selected", if i == sel { "true" } else { "false" });
 	}
-	if let Some(&(row, ..)) = app.inbox.rows.get(sel) {
+	if let Some(&(row, seq, _)) = app.inbox.rows.get(sel) {
+		app.ui
+			.set_attr(app.inbox.list, "aria-activedescendant", format!("tn-inbox-row-{seq}"));
 		app.ui.scroll_into_view(row, ScrollBlock::Nearest);
+	} else {
+		app.ui.remove_attr(app.inbox.list, "aria-activedescendant");
 	}
 }
 
@@ -568,7 +588,9 @@ fn jump(app: &mut Tern, index: usize) {
 		return;
 	};
 	app.session.focus(pane);
-	shut(app, None);
+	close(app);
+	app.ui.blur();
+	stage::focus_grid(app);
 }
 
 /// Dismisses entry `seq` without going there.
@@ -616,9 +638,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	let m = ev.mods;
-	if key == Key::Escape {
-		close(app);
-	} else if ev.target != app.inbox.list || m.alt || (m.primary && key != Key::Backspace) {
+	if ev.target != app.inbox.list || m.alt || (m.primary && key != Key::Backspace) {
 		return;
 	} else {
 		match key {
@@ -663,27 +683,28 @@ fn place(app: &mut Tern) {
 		.bar
 		.map(|b| app.ui.rect(b.button))
 		.filter(|r| r.w > 0.0 && r.h > 0.0);
+	app.ui.style(root).clear(P::MaxHeight);
 	let r = app.ui.rect(root);
 	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
-	let (left, top) = match anchor {
-		Some(a) => {
-			let below = a.y + a.h + GAP;
-			let top = if below + r.h > vh - EDGE {
-				(a.y - GAP - r.h).max(EDGE)
-			} else {
-				below
-			};
-			(a.x + a.w - r.w, top)
-		},
-		None => (vw - r.w - EDGE * 2.0, EDGE * 6.0),
-	};
-	let left = left.min(vw - r.w - EDGE).max(EDGE);
+	let anchor = anchor.map_or_else(
+		|| Rect::new(vw - r.w - EDGE * 2.0, EDGE * 6.0 - GAP, 0.0, 0.0),
+		|a| Rect::new(a.x + a.w - r.w, a.y, 0.0, a.h),
+	);
+	let placed = place_fixed(
+		anchor,
+		[r.w, r.h],
+		Rect::new(0.0, 0.0, vw, vh),
+		GAP,
+		EDGE,
+		Side::Below,
+		Overflow::Flip,
+	);
 	// The popover follows the font size: its px are at its zoom.
 	let zoom = app.ui.zoom_of(root);
 	app.ui
 		.style(root)
-		.set(P::Left, zoom.local(left))
-		.set(P::Top, zoom.local(top));
+		.set(P::Left, zoom.local(placed.x))
+		.set(P::Top, zoom.local(placed.y));
 }
 
 /// The `alert` world command: an entry on the focused pane, as if it happened
@@ -831,17 +852,4 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"entries": entries,
 		"banners": banners::state(app),
 	})
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn ages_read_at_every_scale() {
-		assert_eq!(ago(Duration::from_secs(12)), "now");
-		assert_eq!(ago(Duration::from_secs(240)), "4m");
-		assert_eq!(ago(Duration::from_secs(7_300)), "2h");
-		assert_eq!(ago(Duration::from_hours(72)), "3d");
-	}
 }

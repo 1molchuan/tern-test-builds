@@ -53,18 +53,6 @@
 			0 0 0 1px rgba(0, 0, 0, 0.6),
 			0 18px 50px -12px rgba(0, 0, 0, 0.55);
 	}
-	/* the rim: inside the card, so crops and morphs keep it */
-	&::after {
-		content: '';
-		position: absolute;
-		inset: 0;
-		z-index: 11;
-		border-radius: inherit;
-		pointer-events: none;
-		box-shadow:
-			inset 0 0 0 1px var(--l2),
-			inset 0 1px 0 var(--glass-hi);
-	}
 	&.pip-focus {
 		cursor: default;
 	}
@@ -454,13 +442,9 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	border-radius: var(--pip-r);
 	box-shadow: inset 0 0 0 1.5px rgb(from var(--accent) r g b/60%);
 }
-/* the find bar on a PiP sits under its strip; a PiP's sidebar row nests
-   under its owner's */
+/* The find bar on a PiP sits under its strip. */
 .tn-find.below-strip {
 	margin-top: 24px;
-}
-.nav-row.tn-pip-row {
-	padding-left: 26px;
 }
 /* a tab's Deck icon carries a small floating card while PiPs float over it */
 .tn-dk .tn-dk-pip {

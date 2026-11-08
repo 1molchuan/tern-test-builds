@@ -12,6 +12,9 @@
 //! A browser tab has no regex engine of its own: there Replace too runs on
 //! the engine, over the current cell.
 
+use stencil_code::find::{
+	FindBar as SharedFindBar, FindDirection, FindOption, FindSkin, FindTarget, Mode, ReplaceScope,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_db::sqlite::{
 	Value,
@@ -22,40 +25,35 @@ use stencil_db::sqlite::{
 	find::{Options, Search},
 	ops::{Op, Reply, Ticket},
 };
-use stencil_kit::{FieldHandle, TextField};
-use stencil_tern_icons::Icon;
-use stencil_ui::{Component as _, EventKind, Key, NodeId, Ui, ui};
+use stencil_kit::FieldHandle;
+use stencil_ui::{NodeId, Ui};
 
-use super::{Chord, SqliteView, tab, title, with_current};
+use super::{SqliteView, tab, with_current};
 use crate::view::Tern;
 
 /// The find & replace bar.
 pub struct FindBar {
-	/// `.sq-br-find`.
-	root:        NodeId,
+	/// Container of the find controls.
+	root:      NodeId,
+	/// Shared find controls.
+	bar:       SharedFindBar,
 	/// The find field.
-	field:       FieldHandle,
+	field:     FieldHandle,
 	/// The replace field.
-	with:        FieldHandle,
-	/// The replace row.
-	replace_row: NodeId,
-	/// Match case, Whole cell, Regular expression.
-	toggles:     [NodeId; 3],
-	/// "No match", the replacement count.
-	status:      NodeId,
+	with:      FieldHandle,
 	/// The options.
-	options:     Options,
+	options:   Options,
 	/// Shown.
-	open:        bool,
+	open:      bool,
 	/// The replace row shows.
-	replacing:   bool,
+	replacing: bool,
 	/// The last search found nothing (or the pattern is bad): the field
 	/// turns red.
-	failed:      Option<String>,
+	failed:    Option<String>,
 	/// The search in flight.
-	pending:     Option<Ticket>,
+	pending:   Option<Ticket>,
 	/// What was shown, to skip unchanged syncs.
-	shown:       Option<(bool, bool, Options, Option<String>)>,
+	shown:     Option<(bool, bool, Options, Option<String>)>,
 }
 
 impl FindBar {
@@ -89,77 +87,78 @@ impl FindBar {
 
 /// Mounts block `id`'s find bar into `root`.
 pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> FindBar {
-	let r = ui!(ui, root =>
-		<div class="sq-br-find-in" role="search" aria-label="Find in the table">
-			<div class="sq-br-find-row">
-				<span class="sq-br-find-ic"><i:search/></span>
-				<span ref=field class="sq-br-find-field"/>
-				<button ref=case class="sq-br-tg mono" aria-pressed="false" title="Match case"
-					on:click={move |app: &mut Tern, _| toggle(app, id, 0)}>"Aa"</button>
-				<button ref=whole class="sq-br-tg" aria-pressed="false" title="Whole cell"
-					on:click={move |app: &mut Tern, _| toggle(app, id, 1)}>"Whole cell"</button>
-				<button ref=regex class="sq-br-tg mono" aria-pressed="false" title="Regular expression"
-					on:click={move |app: &mut Tern, _| toggle(app, id, 2)}>".*"</button>
-				<span ref=status class="sq-br-find-status" aria-live="polite"/>
-				<button ref=prev class="icon-btn sq-hb sm" aria-label="Previous match"
-					on:click={move |app: &mut Tern, _| step(app, id, true)}><i:chev-up/></button>
-				<button ref=next class="icon-btn sq-hb sm" aria-label="Next match"
-					on:click={move |app: &mut Tern, _| step(app, id, false)}><i:chev/></button>
-				<button class="icon-btn sq-hb sm" aria-label="Close find" title="Close  ⎋"
-					on:click={move |app: &mut Tern, _| close(app, id)}><i:x/></button>
-			</div>
-			<div ref=replace_row class="sq-br-find-row rep">
-				<span class="sq-br-find-ic"><i:swap/></span>
-				<span ref=with class="sq-br-find-field"/>
-				<button ref=one class="btn sm quiet"
-					on:click={move |app: &mut Tern, _| replace(app, id)}>"Replace"</button>
-				<button ref=all class="btn sm quiet"
-					on:click={move |app: &mut Tern, _| replace_all(app, id)}>"Replace All"</button>
-			</div>
-		</div>
-	);
-	ui.set_attr(r.prev, "title", title(Chord::FindPrevious));
-	ui.set_attr(r.next, "title", title(Chord::FindNext));
-	ui.set_attr(r.one, "title", title(Chord::ReplaceNext));
-	ui.set_attr(r.all, "title", title(Chord::ReplaceAll));
-	let field = TextField::<Tern>::default()
-		.placeholder("Find in the table")
-		.sm(true)
-		.on_input(move |app: &mut Tern, _| live(app, id))
-		.on_commit(move |app: &mut Tern, _| step(app, id, false))
-		.mount(ui, r.field);
-	let with = TextField::<Tern>::default()
-		.placeholder("Replace with")
-		.sm(true)
-		.on_commit(move |app: &mut Tern, _| replace(app, id))
-		.mount(ui, r.with);
-	for input in [field.input, with.input] {
-		ui.set_attr(input, "spellcheck", "false");
-		ui.on(input, EventKind::KeyDown, move |app: &mut Tern, ev| {
-			match ev.key {
-				Some(Key::Escape) => close(app, id),
-				Some(Key::Enter) if ev.mods.shift => step(app, id, true),
-				_ => return,
-			}
-			ev.prevent();
-			ev.stop();
-		});
-	}
-	ui.set_attr(field.input, "aria-label", "Find");
-	ui.set_attr(with.input, "aria-label", "Replace with");
+	let bar = SharedFindBar::mount(ui, root, id, Target, FindSkin::EDITOR);
+	let nodes = bar.nodes();
+	ui.set_attr(nodes.within, "hidden", true);
+	ui.set_attr(nodes.word, "title", "Whole cell");
+	ui.set_text(nodes.word, "Whole cell");
+	ui.set_attr(nodes.query, "placeholder", "Find in the table");
+	let field_root = ui
+		.parent(nodes.query)
+		.expect("find query belongs to its field");
+	let clear = ui
+		.children(field_root)
+		.iter()
+		.copied()
+		.find(|&node| ui.has_class(node, "fld-x"));
+	let field = FieldHandle { root: field_root, input: nodes.query, clear };
+	let with = FieldHandle { root: nodes.replace, input: nodes.replace, clear: None };
 	FindBar {
 		root,
+		bar,
 		field,
 		with,
-		replace_row: r.replace_row,
-		toggles: [r.case, r.whole, r.regex],
-		status: r.status,
 		options: Options::default(),
 		open: false,
 		replacing: false,
 		failed: None,
 		pending: None,
 		shown: None,
+	}
+}
+
+fn ui_set_find_label(ui: &mut Ui<Tern>, input: NodeId) {
+	ui.set_attr(input, "placeholder", "Find in the table");
+	ui.set_attr(input, "aria-label", "Find in the table");
+}
+
+#[derive(Clone, Copy)]
+struct Target;
+
+impl FindTarget<Tern> for Target {
+	type Id = u64;
+
+	fn changed(self, app: &mut Tern, id: u64) {
+		live(app, id);
+	}
+
+	fn toggle(self, app: &mut Tern, id: u64, option: FindOption) {
+		let index = match option {
+			FindOption::Case => 0,
+			FindOption::Word => 1,
+			FindOption::Regex => 2,
+			FindOption::Within => return,
+		};
+		toggle(app, id, index);
+	}
+
+	fn step(self, app: &mut Tern, id: u64, direction: FindDirection) {
+		step(app, id, direction == FindDirection::Previous);
+	}
+
+	fn close(self, app: &mut Tern, id: u64) {
+		close(app, id);
+	}
+
+	fn replace(self, app: &mut Tern, id: u64, scope: ReplaceScope) {
+		match scope {
+			ReplaceScope::Current => replace(app, id),
+			ReplaceScope::All => replace_all(app, id),
+		}
+	}
+
+	fn open_replace(self, app: &mut Tern, id: u64) {
+		open(app, id, true);
 	}
 }
 
@@ -171,17 +170,15 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 		return;
 	}
 	ui.set_attr(bar.root, "hidden", !bar.open);
-	ui.set_attr(bar.replace_row, "hidden", !bar.replacing);
-	for (node, on) in
-		bar.toggles
-			.iter()
-			.zip([bar.options.case, bar.options.whole, bar.options.regex])
-	{
-		ui.toggle_class(*node, "on", on);
-		ui.set_attr(*node, "aria-pressed", if on { "true" } else { "false" });
+	for (option, on) in [
+		(FindOption::Case, bar.options.case),
+		(FindOption::Word, bar.options.whole),
+		(FindOption::Regex, bar.options.regex),
+	] {
+		bar.bar.set_toggle(ui, option, on);
 	}
 	bar.field.set_invalid(ui, bar.failed.is_some());
-	ui.set_text(bar.status, bar.failed.as_deref().unwrap_or(""));
+	bar.bar.set_count(ui, bar.failed.as_deref().unwrap_or(""));
 	bar.shown = Some(key);
 }
 
@@ -193,12 +190,8 @@ pub fn open(app: &mut Tern, id: u64, replacing: bool) {
 	let bar = &mut view.browse.find;
 	bar.open = true;
 	bar.replacing = replacing || bar.replacing && bar.open;
-	let field = bar.field;
-	field.focus(&mut app.ui);
-	if let Some(input) = Some(field.input) {
-		let len = app.ui.input_value(input).len();
-		app.ui.select_input_range(input, 0, len);
-	}
+	bar.bar.show(&mut app.ui, Mode::Find, bar.replacing, None);
+	ui_set_find_label(&mut app.ui, bar.bar.nodes().query);
 	app.render();
 }
 
@@ -207,6 +200,7 @@ pub fn close(app: &mut Tern, id: u64) {
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		let bar = &mut view.browse.find;
 		bar.open = false;
+		bar.bar.hide(&mut app.ui);
 		bar.replacing = false;
 		bar.failed = None;
 		bar.pending = None;

@@ -388,7 +388,11 @@ fn describe(app: &Tern) -> (&'static str, Icon, String) {
 	if let Some(why) = &report.failed {
 		return ("warn", Icon::Warn, why.clone());
 	}
-	let checked = super::update::ago(crate::account::now(), report.checked);
+	let checked = stencil_time::ago(
+		i64::try_from(crate::account::now().saturating_sub(report.checked)).unwrap_or(i64::MAX),
+		0,
+		stencil_time::Format::PROSE,
+	);
 	match (&report.installed, &report.other) {
 		(_, Some(other)) if other.dev().is_some() => {
 			("", Icon::Info, format!("omp runs from {}", other_words(other)))

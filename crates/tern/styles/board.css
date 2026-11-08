@@ -154,20 +154,6 @@
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
 	}
 }
-.bd-find-x {
-	display: none;
-	flex: none;
-	width: 18px;
-	height: 18px;
-	border-radius: 999px;
-	.ico {
-		width: 10px;
-		height: 10px;
-	}
-	.tn-board.filtering & {
-		display: inline-grid;
-	}
-}
 .bd-hb {
 	flex: none;
 	width: 26px;
@@ -236,7 +222,6 @@
 	overflow-x: auto;
 	overflow-y: hidden;
 	outline: none;
-	scrollbar-width: thin;
 	&:focus,
 	&:focus-visible {
 		outline: none;
@@ -346,7 +331,6 @@
 	padding: 2px 8px 6px;
 	overflow-x: hidden;
 	overflow-y: auto;
-	scrollbar-width: thin;
 }
 .bd-add {
 	flex: none;
@@ -891,7 +875,6 @@
 	gap: 10px;
 	padding: 2px 14px 14px;
 	overflow-y: auto;
-	scrollbar-width: thin;
 }
 .bd-sh-top {
 	display: flex;
@@ -972,6 +955,20 @@
 	margin-top: 4px;
 	font-size: 11.5px;
 	color: var(--t3);
+}
+.bd-notes-slot {
+	flex: 1;
+	min-height: 140px;
+	.fld.fld-area {
+		height: 100%;
+		padding: 0;
+		background: none;
+		box-shadow: none;
+	}
+	.fld-area-row,
+	.fld-area .bd-sh-notes {
+		height: 100%;
+	}
 }
 .bd-sh-notes {
 	flex: 1;

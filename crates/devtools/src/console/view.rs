@@ -15,8 +15,12 @@ use std::{collections::VecDeque, fmt::NumBuffer, rc::Rc};
 
 use stencil_highlight::{self as highlight, Grammar};
 use stencil_icons::Icon;
-use stencil_kit::{Menu, MenuItem};
-use stencil_ui::{Event, EventKind, Key, NodeId, Tag, Ui, ui};
+use stencil_kit::{
+	Completion, Empty, HistoryDirection, KeyHandled, KeyOutcome, ListboxReveal, ListboxRow, Menu,
+	MenuItem, SearchField, TextArea, TextAreaHandle,
+	components::json_tree::{JsonLoads, JsonTree},
+};
+use stencil_ui::{Component, Event, EventKind, Key, NodeId, Tag, Ui, ui};
 
 use super::{Entry, Kind, Model, Remote, Request, ValueKind};
 use crate::{
@@ -27,9 +31,6 @@ use crate::{
 
 /// Lines the prompt grows to before it scrolls.
 const PROMPT_LINES: usize = 8;
-
-/// The prompt's line height and vertical padding (px, as in console.css).
-const PROMPT_METRICS: (f32, f32) = (16.0, 8.0);
 
 /// Completions the list shows at most.
 const SUGGESTIONS: usize = 60;
@@ -95,7 +96,6 @@ struct Row {
 }
 
 /// The open completion list.
-#[derive(Default)]
 struct Suggest {
 	/// The prompt text before the caret it completes.
 	input: String,
@@ -103,8 +103,8 @@ struct Suggest {
 	start: usize,
 	/// The items.
 	items: Vec<String>,
-	/// The highlighted one.
-	at:    usize,
+	/// The mounted completion popup.
+	popup: Completion<Front>,
 }
 
 /// The mounted Console panel.
@@ -122,9 +122,7 @@ pub struct Panel {
 	/// The "older messages" line.
 	elided:      NodeId,
 	/// The prompt field.
-	prompt:      NodeId,
-	/// The completion list.
-	suggest:     NodeId,
+	prompt:      TextAreaHandle,
 	/// The text filter.
 	filter:      NodeId,
 	/// The levels button.
@@ -155,8 +153,8 @@ pub struct Panel {
 	levels:      Levels,
 	/// The text filter, lowercased.
 	query:       String,
-	/// Trees waiting for their children: `(children element, handle)`.
-	pending:     Vec<(NodeId, u32)>,
+	/// Trees waiting for their children.
+	pending:     JsonLoads<u32>,
 	/// The list follows new messages (it was scrolled to the bottom).
 	stick:       bool,
 	/// Commands run, oldest first.
@@ -176,11 +174,12 @@ impl Panel {
 	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let tab_host = hosts.panel(Tab::Console);
 		let drawer_host = hosts.drawer(DrawerTab::Console);
-		let away = ui.create(Tag::Div);
+		let away = Empty::<Front>::default()
+			.title("The console is open in the main panel")
+			.skin(stencil_kit::EmptySkin { root: "dc-away", ..Default::default() })
+			.mount(ui, drawer_host)
+			.root;
 		ui.add_class(away, "dt-empty");
-		ui.add_class(away, "dc-away");
-		ui.append_text(away, "The console is open in the main panel");
-		ui.append(drawer_host, away);
 		let r = ui!(ui, tab_host =>
 			<div class="dt-console" role="region" aria-label="Console"
 				on:keydown={|dt: &mut Front, ev| key(dt, ev)}>
@@ -188,11 +187,7 @@ impl Panel {
 					<button class="dt-tool" title="Clear console  ⌘K" aria-label="Clear console"
 						on:click={|dt: &mut Front, _| dt.send(Request::Clear.into())}><i:slash-circle/></button>
 					<span class="dt-sep" aria-hidden="true"/>
-					<span class="dc-search"><i:funnel/>
-						<input ref=filter class="dc-filter" type="text" placeholder="Filter"
-							spellcheck="false" autocomplete="off" aria-label="Filter messages"
-							on:input={|dt: &mut Front, _| filtered(dt)}/>
-					</span>
+					<span ref=search_host class="dc-search-host"/>
 					<button ref=levels_btn class="dc-levels" title="Log levels" aria-haspopup="menu"
 						on:click={|dt: &mut Front, _| levels_menu(dt)}>
 						<span class="dc-levels-l">"Default levels"</span><i:chev/></button>
@@ -210,16 +205,28 @@ impl Panel {
 					on:click={|dt: &mut Front, ev| list_click(dt, ev)}>
 					<div ref=elided class="dc-elided"/>
 				</div>
-				<div class="dc-prompt">
-					<span class="dc-chev" aria-hidden="true"><i:chev-r/></span>
-					<textarea ref=prompt class="dc-input" spellcheck="false" autocomplete="off"
-						aria-label="Console prompt" placeholder="Luau — help() lists the API"
-						on:keydown={|dt: &mut Front, ev| prompt_key(dt, ev)}
-						on:input={|dt: &mut Front, _| typed(dt)}/>
-					<div ref=suggest class="dc-suggest" role="listbox" aria-label="Completions"/>
-				</div>
+				<div ref=prompt_host class="dc-prompt"/>
 			</div>
 		);
+		let filter = SearchField::<Front>::default()
+			.label("Filter messages")
+			.on_input(|dt, _| filtered(dt))
+			.mount(ui, r.search_host);
+		ui.add_class(filter.root, "dc-search");
+		ui.add_class(filter.input, "dc-filter");
+		let prompt = TextArea::<Front>::default()
+			.label("Console prompt")
+			.placeholder("Luau — help() lists the API")
+			.spellcheck(false)
+			.max_rows(PROMPT_LINES)
+			.on_key(prompt_key)
+			.on_submit(run)
+			.history(walk)
+			.on_input(|dt, _| typed(dt))
+			.mount(ui, r.prompt_host);
+		ui.add_class(prompt.root, "dc-area");
+		ui.add_class(prompt.input, "dc-input");
+		ui!(ui, prompt.prefix => <span class="dc-chev" aria-hidden="true"><i:chev-r/></span>);
 		let (warn_issue, error_issue) = mount_issues(ui, hosts.issues);
 		Self {
 			root: r.root,
@@ -228,9 +235,8 @@ impl Panel {
 			away,
 			list: r.list,
 			elided: r.elided,
-			prompt: r.prompt,
-			suggest: r.suggest,
-			filter: r.filter,
+			prompt,
+			filter: filter.input,
 			levels_btn: r.levels_btn,
 			hidden: r.hidden,
 			time_btn: r.time_btn,
@@ -245,7 +251,7 @@ impl Panel {
 			at: Some(tab_host),
 			levels: Levels::default(),
 			query: String::new(),
-			pending: Vec::new(),
+			pending: JsonLoads::default(),
 			stick: true,
 			history: Vec::new(),
 			walking: None,
@@ -309,7 +315,7 @@ fn place(dt: &mut Front, main: bool, drawer: bool) {
 	p.at = Some(host);
 	dt.ui.append(host, root);
 	dt.ui.toggle_class(away, "on", main);
-	dt.ui.focus(prompt);
+	prompt.focus(&mut dt.ui);
 	if stick {
 		dt.ui
 			.scroll_to(list, 0.0, f32::MAX, stencil_ui::ScrollBehavior::Instant);
@@ -397,7 +403,7 @@ fn sync(ui: &mut Ui<Front>, p: &mut Panel, model: &Model) {
 		let plural = if model.dropped == 1 { "" } else { "s" };
 		ui.set_text(p.elided, &format!("{} older message{plural} not shown", model.dropped));
 	}
-	p.pending.retain(|(kids, id)| match model.props.get(id) {
+	p.pending.resolve(|kids, id| match model.props.get(id) {
 		Some(props) => {
 			for prop in props {
 				let line = ui.create(Tag::Div);
@@ -408,18 +414,18 @@ fn sync(ui: &mut Ui<Front>, p: &mut Panel, model: &Model) {
 				ui.append(line, key);
 				ui.append_text(line, ": ");
 				value(ui, line, &prop.value);
-				ui.append(*kids, line);
+				ui.append(kids, line);
 			}
 			if props.is_empty() {
 				let none = ui.create(Tag::Div);
 				ui.add_class(none, "dc-prop");
 				ui.add_class(none, "dc-none");
 				ui.append_text(none, "no children (expired)");
-				ui.append(*kids, none);
+				ui.append(kids, none);
 			}
-			false
+			true
 		},
-		None => true,
+		None => false,
 	});
 	hidden_note(ui, p);
 	if p.stick {
@@ -565,10 +571,11 @@ fn value(ui: &mut Ui<Front>, parent: NodeId, v: &Remote) {
 	ui.add_class(token, kind_class(v.kind));
 	label(ui, token);
 	ui.append(r.head, token);
-	let (tree, kids) = (r.root, r.kids);
+	let tree = JsonTree::retained(r.root);
+	let kids = r.kids;
 	ui.on(r.head, EventKind::Click, move |dt: &mut Front, ev| {
 		ev.stop();
-		toggle(dt, tree, kids, id);
+		toggle(dt, &tree, kids, id);
 	});
 	if let Some(node) = v.node {
 		ui.set_attr(r.head, "title", "Expand · double-click to reveal in Elements");
@@ -629,16 +636,12 @@ const fn kind_class(kind: ValueKind) -> &'static str {
 
 /// Opens or closes a value tree, asking the agent for its children the
 /// first time.
-fn toggle(dt: &mut Front, tree: NodeId, kids: NodeId, id: u32) {
-	let open = !dt.ui.has_class(tree, "open");
-	dt.ui.toggle_class(tree, "open", open);
-	if let Some(head) = dt.ui.children(tree).first().copied() {
-		dt.ui
-			.set_attr(head, "aria-expanded", if open { "true" } else { "false" });
-	}
+fn toggle(dt: &mut Front, tree: &JsonTree, kids: NodeId, id: u32) {
+	let Some(head) = dt.ui.children(tree.root).first().copied() else {
+		return;
+	};
 	let p = &mut dt.panels.console;
-	if open && dt.ui.children(kids).is_empty() && !p.pending.iter().any(|(k, _)| *k == kids) {
-		p.pending.push((kids, id));
+	if tree.toggle_retained_load(&mut dt.ui, head, kids, &mut p.pending, id) {
 		p.seen = None;
 		if dt.link.borrow().model.console.props.contains_key(&id) {
 			Panel::render(dt);
@@ -740,9 +743,9 @@ fn scrolled(dt: &mut Front) {
 /// A click on the list's empty space focuses the prompt.
 fn list_click(dt: &mut Front, ev: &Event) {
 	let p = &dt.panels.console;
-	if ev.target == p.list && dt.ui.focused() != Some(p.prompt) {
+	if ev.target == p.list && dt.ui.focused() != Some(p.prompt.input) {
 		let prompt = p.prompt;
-		dt.ui.focus(prompt);
+		prompt.focus(&mut dt.ui);
 	}
 }
 
@@ -766,53 +769,46 @@ fn key(dt: &mut Front, ev: &mut Event) {
 	}
 }
 
-/// The prompt's keys.
-fn prompt_key(dt: &mut Front, ev: &mut Event) {
-	let Some(key) = ev.key else { return };
-	let mods = ev.mods;
-	let prompt = dt.panels.console.prompt;
-	let value = dt.ui.input_value(prompt).to_owned();
-	let caret = dt.ui.node(prompt).input().caret().min(value.len());
-	let listing = dt.panels.console.open.is_some();
-	let handled = match key {
-		Key::Enter if listing && !mods.shift => {
-			accept(dt);
-			true
-		},
-		Key::Enter if !mods.shift && !mods.alt => {
-			run(dt, &value);
-			true
-		},
-		Key::Tab if !mods.shift && !mods.primary && !mods.secondary => {
-			if listing {
-				accept(dt);
-			} else {
-				let before = value[..caret].to_owned();
-				dt.panels.console.asked = Some(before.clone());
-				dt.send(Request::Complete(before).into());
-			}
-			true
-		},
-		Key::Escape if listing => {
-			close_list(dt);
-			true
-		},
-		Key::Up if listing => {
-			pick(dt, false);
-			true
-		},
-		Key::Down if listing => {
-			pick(dt, true);
-			true
-		},
-		Key::Up if !mods.shift && !value[..caret].contains('\n') => walk(dt, &value, false),
-		Key::Down if !mods.shift && !value[caret..].contains('\n') => walk(dt, &value, true),
-		_ => false,
-	};
-	if handled {
-		ev.prevent();
-		ev.stop();
+/// Routes completion keys before the textarea handles submit and history.
+fn prompt_key(dt: &mut Front, ev: &Event) -> KeyHandled {
+	if let Some(open) = &dt.panels.console.open {
+		match open.popup.key(ev) {
+			KeyOutcome::Select(index) => {
+				if let Some(open) = &mut dt.panels.console.open {
+					open.popup.select(&mut dt.ui, index, ListboxReveal::Nearest);
+				}
+				return KeyHandled::Handled;
+			},
+			KeyOutcome::Accept(index) => {
+				accept(dt, index);
+				return KeyHandled::Handled;
+			},
+			KeyOutcome::Dismiss => {
+				close_list(dt);
+				return KeyHandled::Handled;
+			},
+			KeyOutcome::Ignored => {},
+		}
 	}
+	if ev.key == Some(Key::Enter)
+		&& !ev.mods.shift
+		&& !ev.mods.alt
+		&& (ev.mods.primary || ev.mods.secondary)
+	{
+		let value = dt.ui.input_value(dt.panels.console.prompt.input).to_owned();
+		run(dt, &value);
+		return KeyHandled::Handled;
+	}
+	if ev.key == Some(Key::Tab) && !ev.mods.shift && !ev.mods.primary && !ev.mods.secondary {
+		let prompt = dt.panels.console.prompt.input;
+		let value = dt.ui.input_value(prompt);
+		let caret = dt.ui.node(prompt).input().caret().min(value.len());
+		let before = value[..caret].to_owned();
+		dt.panels.console.asked = Some(before.clone());
+		dt.send(Request::Complete(before).into());
+		return KeyHandled::Handled;
+	}
+	KeyHandled::Continue
 }
 
 /// Runs the prompt's code.
@@ -829,58 +825,39 @@ fn run(dt: &mut Front, code: &str) {
 	p.stick = true;
 	let prompt = p.prompt;
 	close_list(dt);
-	dt.ui.set_input_value(prompt, "");
-	fit_prompt(dt);
+	prompt.set_value(&mut dt.ui, "");
 	dt.send(Request::Eval(code.to_owned()).into());
 }
 
-/// Steps through the history; returns whether it moved.
-fn walk(dt: &mut Front, value: &str, forward: bool) -> bool {
+/// Steps through the command history.
+fn walk(dt: &mut Front, direction: HistoryDirection, value: &str) -> Option<String> {
 	let p = &mut dt.panels.console;
-	let next = match (p.walking, forward) {
-		(None, false) if !p.history.is_empty() => {
+	let next = match (p.walking, direction) {
+		(None, HistoryDirection::Older) if !p.history.is_empty() => {
 			value.clone_into(&mut p.draft);
 			Some(p.history.len() - 1)
 		},
-		(Some(at), false) => Some(at.saturating_sub(1)),
-		(Some(at), true) if at + 1 < p.history.len() => Some(at + 1),
-		(Some(_), true) => None,
-		_ => return false,
+		(Some(at), HistoryDirection::Older) => Some(at.saturating_sub(1)),
+		(Some(at), HistoryDirection::Newer) if at + 1 < p.history.len() => Some(at + 1),
+		(Some(_), HistoryDirection::Newer) => None,
+		_ => return None,
 	};
 	let text = next.map_or_else(|| p.draft.clone(), |at| p.history[at].clone());
 	p.walking = next;
-	let prompt = p.prompt;
-	dt.ui.set_input_value(prompt, &text);
-	fit_prompt(dt);
-	true
+	Some(text)
 }
 
 /// The prompt changed: refines an open completion list.
 fn typed(dt: &mut Front) {
-	fit_prompt(dt);
 	if dt.panels.console.open.is_none() {
 		return;
 	}
-	let prompt = dt.panels.console.prompt;
+	let prompt = dt.panels.console.prompt.input;
 	let value = dt.ui.input_value(prompt);
 	let caret = dt.ui.node(prompt).input().caret().min(value.len());
 	let before = value[..caret].to_owned();
 	dt.panels.console.asked = Some(before.clone());
 	dt.send(Request::Complete(before).into());
-}
-
-/// Sizes the prompt to its lines.
-fn fit_prompt(dt: &mut Front) {
-	let prompt = dt.panels.console.prompt;
-	let lines = dt
-		.ui
-		.input_value(prompt)
-		.split('\n')
-		.count()
-		.clamp(1, PROMPT_LINES);
-	let (line, pad) = PROMPT_METRICS;
-	dt.ui
-		.set_style(prompt, format!("height:{}px", lines as f32 * line + pad));
 }
 
 /// Shows completions that answer the last Tab.
@@ -908,89 +885,66 @@ fn complete(dt: &mut Front) {
 				.console
 				.open
 				.as_ref()
-				.and_then(|s| items.iter().position(|i| *i == s.items[s.at]))
+				.and_then(|s| items.iter().position(|i| *i == s.items[s.popup.sel()]))
 				.unwrap_or(0);
-			dt.panels.console.open = Some(Suggest { input, start, items, at });
-			draw_list(dt);
-			let (list, prompt) = (dt.panels.console.suggest, dt.panels.console.prompt);
-			dt.ui.light_dismiss(list, Some(prompt), |dt: &mut Front| {
-				if dt.panels.console.open.is_some() {
-					close_list(dt);
-				}
-			});
+			if let Some(old) = dt.panels.console.open.take() {
+				old.popup.remove(&mut dt.ui);
+			}
+			let rows: Vec<ListboxRow> = items
+				.iter()
+				.map(|item| ListboxRow { label: item.clone(), ..Default::default() })
+				.collect();
+			let prompt = dt.panels.console.prompt;
+			let caret = prompt
+				.caret_rect(&dt.ui)
+				.unwrap_or_else(|| dt.ui.rect(prompt.input));
+			let mut popup = Completion::mount_capped(
+				&mut dt.ui,
+				"dc-suggest",
+				"Completions",
+				&rows,
+				caret,
+				SUGGESTIONS,
+				Rc::new(accept),
+				Rc::new(|dt: &mut Front, index| {
+					if let Some(open) = &mut dt.panels.console.open {
+						open.popup.select(&mut dt.ui, index, ListboxReveal::Nearest);
+					}
+				}),
+			);
+			popup.attach_anchor(&mut dt.ui, prompt.input);
+			popup.select(&mut dt.ui, at, ListboxReveal::Nearest);
+			let root = popup.root();
+			dt.panels.console.open = Some(Suggest { input, start, items, popup });
+			dt.ui
+				.light_dismiss(root, Some(prompt.input), |dt: &mut Front| close_list(dt));
 		},
 	}
 }
 
-/// Draws the open completion list.
-fn draw_list(dt: &mut Front) {
-	let p = &dt.panels.console;
-	let list = p.suggest;
-	dt.ui.clear_children(list);
-	let Some(open) = &p.open else {
-		dt.ui.remove_class(list, "on");
-		return;
-	};
-	let (items, at) = (open.items.clone(), open.at);
-	for (i, item) in items.iter().enumerate() {
-		let option = dt.ui.create(Tag::Div);
-		dt.ui.add_class(option, "dc-opt");
-		dt.ui.set_attr(option, "role", "option");
-		dt.ui
-			.set_attr(option, "aria-selected", if i == at { "true" } else { "false" });
-		dt.ui.toggle_class(option, "on", i == at);
-		dt.ui.append_text(option, item);
-		dt.ui
-			.on(option, EventKind::PointerDown, move |dt: &mut Front, ev| {
-				ev.prevent();
-				if let Some(open) = &mut dt.panels.console.open {
-					open.at = i;
-				}
-				accept(dt);
-			});
-		dt.ui.append(list, option);
-	}
-	dt.ui.add_class(list, "on");
-	if let Some(option) = dt.ui.children(list).get(at).copied() {
-		dt.ui
-			.scroll_into_view(option, stencil_ui::ScrollBlock::Nearest);
-	}
-}
-
-/// Moves the highlighted completion.
-fn pick(dt: &mut Front, down: bool) {
-	if let Some(open) = &mut dt.panels.console.open {
-		let n = open.items.len();
-		open.at = if down {
-			(open.at + 1) % n
-		} else {
-			(open.at + n - 1) % n
-		};
-	}
-	draw_list(dt);
-}
-
-/// Takes the highlighted completion.
-fn accept(dt: &mut Front) {
+/// Takes the selected completion.
+fn accept(dt: &mut Front, index: usize) {
 	let Some(open) = dt.panels.console.open.take() else {
 		return;
 	};
-	let item = open.items[open.at].clone();
-	apply(dt, &open.input, open.start, &item);
-	draw_list(dt);
+	if let Some(item) = open.items.get(index) {
+		apply(dt, &open.input, open.start, item);
+	}
+	open.popup.remove(&mut dt.ui);
 }
 
 /// Closes the completion list.
 fn close_list(dt: &mut Front) {
-	dt.panels.console.open = None;
+	if let Some(open) = dt.panels.console.open.take() {
+		open.popup.remove(&mut dt.ui);
+	}
 	dt.panels.console.asked = None;
-	draw_list(dt);
 }
 
 /// Replaces the word starting at `start` of the prompt text `input`
 /// (before the caret) with `item`, keeping the text after the caret.
 fn apply(dt: &mut Front, input: &str, start: usize, item: &str) {
-	let prompt = dt.panels.console.prompt;
+	let prompt = dt.panels.console.prompt.input;
 	let value = dt.ui.input_value(prompt).to_owned();
 	let caret = dt.ui.node(prompt).input().caret().min(value.len());
 	let tail = if value.starts_with(input) {
@@ -1000,7 +954,7 @@ fn apply(dt: &mut Front, input: &str, start: usize, item: &str) {
 	};
 	let head = format!("{}{item}", &input[..start.min(input.len())]);
 	let text = format!("{head}{tail}");
-	dt.ui.set_input_value(prompt, &text);
+	dt.panels.console.prompt.set_value(&mut dt.ui, &text);
 	let at = head.chars().count();
 	dt.ui.select_input_range(prompt, at, at);
 }

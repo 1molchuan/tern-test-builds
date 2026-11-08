@@ -88,9 +88,6 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	animation: tnIbIn 0.26s var(--out);
 	transform-origin: 100% 0;
 	zoom: var(--tn-zoom, 1);
-	&[hidden] {
-		display: none;
-	}
 }
 @keyframes tnIbIn {
 	from {
@@ -150,7 +147,6 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	overflow: auto;
 	padding: 2px 6px 6px;
 	outline: none;
-	scrollbar-width: thin;
 	/* the selected row is the focus indicator */
 	&:focus,
 	&:focus-visible {

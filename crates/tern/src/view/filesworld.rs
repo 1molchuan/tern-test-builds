@@ -360,12 +360,13 @@ fn rows(app: &mut Tern, op: RowOp, paths: &[String]) -> Result<Settle<Tern>, Str
 	app.session.files.generation += 1;
 	if !picked.is_empty() {
 		let root = app.session.files.root_mut().ok_or("no root")?;
-		let sel = root.shown_mut().2;
+		let (_, flat, sel) = root.shown_mut();
 		for (k, &i) in picked.iter().enumerate() {
+			let Some(row) = flat.get(i) else { continue };
 			if k == 0 || op == RowOp::Cursor {
-				sel.select_only(i);
+				sel.select_only(row.tail);
 			} else {
-				sel.toggle(i);
+				sel.toggle(row.tail);
 			}
 		}
 		app.render();
@@ -630,11 +631,7 @@ impl Tern {
 			return serde_json::json!({ "shown": files::shows(self), "root": null });
 		};
 		let (tree, flat, sel) = root.shown();
-		let rel = |i: usize| {
-			flat
-				.get(i)
-				.map(|r| String::from_utf8_lossy_owned(tree.rel(r.tail)))
-		};
+		let rel = |key: &stencil_files::model::NodeIx| String::from_utf8_lossy_owned(tree.rel(*key));
 		let (nodes, names, kids) = root.tree.bytes();
 		serde_json::json!({
 			"shown": files::shows(self),
@@ -652,8 +649,9 @@ impl Tern {
 				s.push_str(&String::from_utf8_lossy(&tree.rel(r.tail)));
 				s
 			}).collect::<Vec<_>>(),
-			"cursor": sel.cursor().and_then(rel),
-			"selected": sel.iter().take(64).filter_map(rel).collect::<Vec<_>>(),
+			"cursor": sel.cursor().map(rel),
+			"selected": flat.rows().iter().filter(|r| sel.contains(&r.tail))
+				.take(64).map(|r| rel(&r.tail)).collect::<Vec<_>>(),
 			"filter": root.filter.as_ref().map(|f| serde_json::json!({
 				"query": f.query, "matches": f.total, "indexed": f.indexed, "done": f.done, "ms": f.ms,
 				"applyMs": self.tree.apply_ms,
@@ -662,7 +660,7 @@ impl Tern {
 			"pending": files.busy(),
 			"live": root.live,
 			"rows": self.tree.items.map(|items| {
-				let v = super::vrows::visible(&self.ui, items, self.tree.body);
+				let v = stencil_kit::rows::visible(&self.ui, items, self.tree.body);
 				let m = self.ui.mounted_items(items);
 				serde_json::json!({
 					"visible": [v.start, v.end],

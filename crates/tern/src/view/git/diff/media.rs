@@ -43,9 +43,9 @@ use stencil_git::{
 	model::{LfsOp, short},
 	ops::Op,
 };
-use stencil_kit::MenuItem;
+use stencil_kit::{Empty, MenuItem};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, NodeId, PointerButton, Ui, ui};
+use stencil_ui::{Component, Event, NodeId, PointerButton, Ui, ui};
 
 use super::{Zoom, split, surface, surface_mut};
 use crate::view::{
@@ -332,47 +332,91 @@ fn side(
 				"The file is new on this side."
 			};
 			ui.add_class(r.frame, "none");
-			ui!(ui, r.frame =>
-				<div class="kd-mcard"><div class="t">{text}</div><div class="s">{hint}</div></div>
-			);
+			Empty::default()
+				.title(text)
+				.body(hint)
+				.skin(stencil_kit::EmptySkin {
+					root: "kd-mcard",
+					title: "t",
+					body: "s",
+					..Default::default()
+				})
+				.mount(ui, r.frame);
 		},
 		Side::Text { size, .. } => {
 			meta.push(String::from("Text"));
 			meta.push(bytes(*size));
-			ui!(ui, r.frame =>
-				<div class="kd-mcard"><span class="kd-card-ic"><i:doc/></span><div class="t">"Text content"</div><div class="s">"Not comparable with the other side."</div></div>
-			);
+			Empty::default()
+				.icon(Icon::Doc)
+				.title("Text content")
+				.body("Not comparable with the other side.")
+				.skin(stencil_kit::EmptySkin {
+					root: "kd-mcard",
+					icon: "kd-card-ic",
+					title: "t",
+					body: "s",
+					..Default::default()
+				})
+				.mount(ui, r.frame);
 		},
 		// An older host sends a binary side's size only.
 		Side::Media { size, .. } => {
 			meta.push(String::from("Binary"));
 			meta.push(bytes(*size));
-			ui!(ui, r.frame =>
-				<div class="kd-mcard"><span class="kd-card-ic"><i:box/></span><div class="t">"Binary file"</div><div class="s">"No preview for this format."</div></div>
-			);
+			Empty::default()
+				.icon(Icon::Box)
+				.title("Binary file")
+				.body("No preview for this format.")
+				.skin(stencil_kit::EmptySkin {
+					root: "kd-mcard",
+					icon: "kd-card-ic",
+					title: "t",
+					body: "s",
+					..Default::default()
+				})
+				.mount(ui, r.frame);
 		},
 		Side::TooLarge { size, .. } => {
 			meta.push(bytes(*size));
-			ui!(ui, r.frame =>
-				<div class="kd-mcard warn">
-					<span class="kd-card-ic"><i:warn/></span>
-					<div class="t">"Too large to show"</div>
-					<div class="s">{format!("{} is over the {} limit.", bytes(*size), bytes(MAX_FILE_BYTES))}</div>
-				</div>
-			);
+			let card = Empty::default()
+				.icon(Icon::Warn)
+				.title("Too large to show")
+				.body(format!("{} is over the {} limit.", bytes(*size), bytes(MAX_FILE_BYTES)))
+				.skin(stencil_kit::EmptySkin {
+					root: "kd-mcard",
+					icon: "kd-card-ic",
+					title: "t",
+					body: "s",
+					..Default::default()
+				})
+				.mount(ui, r.frame);
+			ui.add_class(card.root, "warn");
 		},
 		Side::LfsMissing { oid, size } => {
 			meta.push(bytes(*size));
-			let card = ui!(ui, r.frame =>
-				<div class="kd-mcard lfs">
-					<span class="kd-card-ic"><i:database/></span>
-					<div class="t">"LFS object not fetched"</div>
-					<div class="s mono">{format!("{} · {}", short(oid), bytes(*size))}</div>
-				</div>
-			)
-			.root;
+			let card = Empty::default()
+				.icon(Icon::Database)
+				.title("LFS object not fetched")
+				.body(format!("{} · {}", short(oid), bytes(*size)))
+				.skin(stencil_kit::EmptySkin {
+					root: "kd-mcard",
+					icon: "kd-card-ic",
+					title: "t",
+					body: "s",
+					..Default::default()
+				})
+				.mount(ui, r.frame);
+			ui.add_class(card.root, "lfs");
+			if let Some(body) = ui
+				.children(card.root)
+				.iter()
+				.copied()
+				.find(|&n| ui.has_class(n, "s"))
+			{
+				ui.add_class(body, "mono");
+			}
 			if let Some(origin) = origin {
-				ui!(ui, card =>
+				ui!(ui, card.actions =>
 					<button class="btn sm" title="git lfs pull"
 						on:click={move |app: &mut Tern, _| { git::run(app, &origin, Op::Lfs(LfsOp::Pull)); app.render(); }}><i:download/>"Pull LFS objects"</button>
 				);

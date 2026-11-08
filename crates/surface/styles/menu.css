@@ -86,6 +86,12 @@
 		right: 0;
 		transform-origin: 100% 0;
 	}
+	&.menu-placed {
+		right: auto;
+	}
+	&.menu-placed-scroll {
+		overflow-y: auto;
+	}
 	/* a submenu beside its row, its first row level with it */
 	&.sf-menu-subpop {
 		display: none;

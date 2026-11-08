@@ -18,6 +18,7 @@ use stencil_code::{
 	Document,
 	work::{self, Budget, Handle, Task},
 };
+use stencil_diff::layout::{self, Kind, Row, Vis};
 use stencil_textbuf::{ChangeSet, EditKind, Rope};
 use stencil_thread::Wake;
 use stencil_ui::{NodeId, Ui, ui};
@@ -225,53 +226,105 @@ impl CompareView {
 			} else {
 				format!("Lines {first}–{}", h.mine.end)
 			};
-			let r = ui!(ui, self.list =>
-				<div class="ed-cmp-hunk">
-					<div class="ed-cmp-hh">
-						<span class="ed-cmp-where">{title}</span>
-						<span class="ed-sp"/>
-						<button class="btn sm quiet" on:click={move |app: &mut A, _| take_disk(app, id, i)}>"Take disk"</button>
-						<button class="btn sm quiet" on:click={move |app: &mut A, _| keep_mine(app, id, i)}>"Keep mine"</button>
-					</div>
-					<div class="ed-cmp-cols">
-						<div ref=left class="ed-cmp-side disk" aria-label="Disk"/>
-						<div ref=right class="ed-cmp-side mine" aria-label="Yours"/>
-					</div>
-				</div>
+			let mut rows = vec![Row { kind: Kind::Hunk, old: false, new: false }];
+			let mut lines = vec![(None, None)];
+			let mut add = |changed, disk: Range<usize>, mine: Range<usize>| {
+				for offset in 0..disk.len().max(mine.len()) {
+					let old = (offset < disk.len()).then(|| disk.start + offset);
+					let new = (offset < mine.len()).then(|| mine.start + offset);
+					let kind = if changed { Kind::Change } else { Kind::Context };
+					rows.push(Row { kind, old: old.is_some(), new: new.is_some() });
+					lines.push((old, new));
+				}
+			};
+			add(
+				false,
+				h.disk.start.saturating_sub(CONTEXT)..h.disk.start,
+				h.mine.start.saturating_sub(CONTEXT)..h.mine.start,
 			);
-			side(ui, r.left, &self.disk, h.disk.clone(), "del");
-			side(ui, r.right, &self.mine, h.mine.clone(), "add");
+			add(
+				true,
+				h.disk.start..h.disk.end.min(h.disk.start.saturating_add(SIDE_MAX)),
+				h.mine.start..h.mine.end.min(h.mine.start.saturating_add(SIDE_MAX)),
+			);
+			add(
+				false,
+				h.disk.end
+					..h.disk
+						.end
+						.saturating_add(CONTEXT)
+						.min(self.disk.len_lines()),
+				h.mine.end
+					..h.mine
+						.end
+						.saturating_add(CONTEXT)
+						.min(self.mine.len_lines()),
+			);
+			let mut sides = None;
+			for vis in layout::split(&rows).vis {
+				match vis {
+					Vis::Hunk { .. } => {
+						let r = ui!(ui, self.list =>
+							<div class="ed-cmp-hunk">
+								<div class="ed-cmp-hh">
+									<span class="ed-cmp-where">{title.clone()}</span>
+									<span class="ed-sp"/>
+									<button class="btn sm quiet" on:click={move |app: &mut A, _| take_disk(app, id, i)}>"Take disk"</button>
+									<button class="btn sm quiet" on:click={move |app: &mut A, _| keep_mine(app, id, i)}>"Keep mine"</button>
+								</div>
+								<div class="ed-cmp-cols">
+									<div ref=left class="ed-cmp-side disk" aria-label="Disk"/>
+									<div ref=right class="ed-cmp-side mine" aria-label="Yours"/>
+								</div>
+							</div>
+						);
+						sides = Some((r.left, r.right));
+					},
+					Vis::Pair { row } => {
+						let (left, right) = sides.expect("split rows follow their hunk");
+						let (old, new) = lines[row];
+						let changed = matches!(&rows[row].kind, Kind::Change);
+						if let Some(line) = old {
+							side_line(ui, left, &self.disk, line, changed.then_some("del"));
+						}
+						if let Some(line) = new {
+							side_line(ui, right, &self.mine, line, changed.then_some("add"));
+						}
+					},
+					_ => unreachable!("split layout contains only hunks and pairs"),
+				}
+			}
+			let (left, right) = sides.expect("split layout contains the hunk");
+			side_end(ui, left, &h.disk);
+			side_end(ui, right, &h.mine);
 		}
 	}
 }
 
-/// One side of a hunk: context, the changed lines, context.
-fn side<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &Rope, lines: Range<usize>, class: &str) {
-	let total = text.len_lines();
-	let from = lines.start.saturating_sub(CONTEXT);
-	let to = (lines.end + CONTEXT).min(total);
-	let mut shown = 0usize;
-	for line in from..to {
-		let changed = lines.contains(&line);
-		if changed {
-			shown += 1;
-			if shown > SIDE_MAX {
-				continue;
-			}
-		}
-		let row = ui!(ui, parent =>
-			<div class="ed-cmp-row">
-				<span class="ed-cmp-ln">{(line + 1).to_string()}</span>
-				<span class="ed-cmp-tx">{text.line(line).into_owned()}</span>
-			</div>
-		)
-		.root;
-		if changed {
-			ui.add_class(row, class);
-		}
+/// Renders a line on one side of a split row.
+fn side_line<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	text: &Rope,
+	line: usize,
+	class: Option<&str>,
+) {
+	let row = ui!(ui, parent =>
+		<div class="ed-cmp-row">
+			<span class="ed-cmp-ln">{(line + 1).to_string()}</span>
+			<span class="ed-cmp-tx">{text.line(line).into_owned()}</span>
+		</div>
+	)
+	.root;
+	if let Some(class) = class {
+		ui.add_class(row, class);
 	}
-	if shown > SIDE_MAX {
-		ui!(ui, parent => <div class="ed-cmp-more">{format!("… {} more lines", shown - SIDE_MAX)}</div>);
+}
+
+/// Appends the fold count or empty-side indicator after the side's lines.
+fn side_end<A: 'static>(ui: &mut Ui<A>, parent: NodeId, lines: &Range<usize>) {
+	if lines.len() > SIDE_MAX {
+		ui!(ui, parent => <div class="ed-cmp-more">{format!("… {} more lines", lines.len() - SIDE_MAX)}</div>);
 	}
 	if lines.is_empty() {
 		ui!(ui, parent => <div class="ed-cmp-none">"(none)"</div>);

@@ -63,6 +63,7 @@ use stencil_files::{
 use stencil_kit::{
 	ToastLevel, TypeAhead,
 	motion::{OUT, flip, timing},
+	rows as vrows,
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -72,7 +73,7 @@ use stencil_ui::{
 	ui,
 };
 
-use super::{Tern, file, place, vrows, zoom};
+use super::{Tern, file, place, zoom};
 use crate::{
 	filetree::{self, Effect, FilesTab, RootKey},
 	session::{file::FileRef, hosts},
@@ -533,14 +534,17 @@ pub fn focus_rows(app: &mut Tern) {
 		};
 		let (tree, flat, sel) = root.shown();
 		sel.cursor()
+			.and_then(|&key| flat.find(tree, key))
 			.or_else(|| here(app).and_then(|n| flat.find(tree, n)))
 			.or_else(|| (!flat.is_empty()).then_some(0))
 	};
 	if let Some(i) = cursor {
 		if let Some(root) = app.session.files.root_mut() {
-			let (_, _, sel) = root.shown_mut();
-			if sel.cursor() != Some(i) {
-				sel.select_only(i);
+			let (_, flat, sel) = root.shown_mut();
+			if let Some(row) = flat.get(i)
+				&& sel.cursor() != Some(&row.tail)
+			{
+				sel.select_only(row.tail);
 			}
 		}
 		sync(app);
@@ -1070,11 +1074,12 @@ fn rows_key(app: &Tern) -> Option<RowsKey> {
 		hash ^= v;
 		hash = hash.wrapping_mul(0x100_0000_01b3);
 	};
-	for r in sel.ranges() {
-		mix(r.start as u64);
-		mix(r.end as u64);
+	for row in flat.rows() {
+		if sel.contains(&row.tail) {
+			mix(u64::from(row.tail.0));
+		}
 	}
-	mix(sel.cursor().map_or(u64::MAX, |c| c as u64));
+	mix(sel.cursor().map_or(u64::MAX, |c| u64::from(c.0)));
 	let mut marks: u64 = here(app).map_or_default(|n| u64::from(n.0) + 1);
 	marks = marks.wrapping_mul(31).wrapping_add(app.session.version);
 	marks = marks

@@ -440,7 +440,10 @@ impl Picker {
 			.rows
 			.iter()
 			.map(|r| (r, format!("{} {}", r.label, r.detail.as_deref().unwrap_or_default())));
-		let ranked = search::rank(haystacks, &self.query, |(_, text): &(&Row, String)| text.as_str());
+		let ranked =
+			stencil_textbuf::fuzzy::rank(haystacks, &self.query, |(_, text): &(&Row, String)| {
+				text.as_str()
+			});
 		let mut ids = Vec::new();
 		let mut order = Vec::new();
 		let mut hits = Map::new();
@@ -451,9 +454,8 @@ impl Picker {
 				(Source::Sessions { .. }, _) if !self.query.is_empty() => Some("Matches".to_owned()),
 				(_, group) => group.clone(),
 			};
-			if !hit.positions.is_empty() {
-				let limit = row.label.encode_utf16().count();
-				hits.insert(row.id.clone(), json!(search::hit_runs(&hit.positions, limit)));
+			if !hit.hits.is_empty() {
+				hits.insert(row.id.clone(), json!(search::hit_runs(&row.label, &hit.hits)));
 			}
 			if let Some(g) = group {
 				match groups.iter_mut().find(|(name, _)| *name == g) {
@@ -564,7 +566,15 @@ fn session_row(info: acp::SessionInfo, folder: Option<String>, now: jiff::Timest
 		.as_deref()
 		.and_then(|s| s.parse::<jiff::Timestamp>().ok());
 	let mut facts = Map::new();
-	facts.insert("when".into(), Value::String(at.map_or_default(|at| age(at, now))));
+	facts.insert(
+		"when".into(),
+		Value::String(at.map_or_default(|at| {
+			stencil_time::ago(now.as_second(), at.as_second(), stencil_time::Format {
+				rounding: stencil_time::Rounding::Nearest,
+				..stencil_time::Format::COMPACT
+			})
+		})),
+	);
 	let label = info
 		.title
 		.clone()
@@ -604,26 +614,6 @@ fn folder_label(cwd: &Path, chat: Option<&Path>, home: Option<&Path>) -> Option<
 /// on this machine).
 fn canonical(path: &Path) -> std::borrow::Cow<'_, Path> {
 	std::fs::canonicalize(path).map_or(std::borrow::Cow::Borrowed(path), std::borrow::Cow::Owned)
-}
-
-/// `25m`, `2h`, `3d`, `1w`, `2mo`, `1y`: how long ago, as omp's session list
-/// writes it.
-fn age(at: jiff::Timestamp, now: jiff::Timestamp) -> String {
-	let minutes = (now.as_second() - at.as_second()).max(0) / 60;
-	if minutes < 60 {
-		return format!("{}m", minutes.max(1));
-	}
-	let hours = (minutes + 30) / 60;
-	if hours < 24 {
-		return format!("{hours}h");
-	}
-	let days = (hours + 12) / 24;
-	match days {
-		0..7 => format!("{days}d"),
-		7..30 => format!("{}w", (days + 3) / 7),
-		30..365 => format!("{}mo", (days + 15) / 30),
-		_ => format!("{}y", (days + 182) / 365),
-	}
 }
 
 /// Today / Yesterday / This week / Earlier, by local calendar day.

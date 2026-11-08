@@ -42,6 +42,8 @@ use super::{Segmented, SegmentedHandle};
 
 /// Dialog callback.
 type Callback<A> = Rc<dyn Fn(&mut A)>;
+/// Escape interceptor returning whether a wizard consumed the key.
+type OnEscape<A> = Rc<dyn Fn(&mut A) -> bool>;
 /// Tab change callback.
 type OnTab<A> = Rc<dyn Fn(&mut A, &str)>;
 /// Header tabs: `(value, label)` pairs, the current value, the callback.
@@ -96,47 +98,53 @@ struct Extra<A: 'static> {
 /// A modal dialog over one scope node; [`Dialog::open`] mounts it.
 pub struct Dialog<A: 'static> {
 	/// Title.
-	title:    String,
+	title:               String,
 	/// Line under the title (`--t3`).
-	subtitle: Option<String>,
+	subtitle:            Option<String>,
 	/// Icon tile before the title.
-	icon:     Option<AnyIcon>,
+	icon:                Option<AnyIcon>,
 	/// An alert ([`Dialog::alert`]).
-	alert:    bool,
+	alert:               bool,
 	/// Width.
-	size:     DialogSize,
+	size:                DialogSize,
 	/// Header tabs: `(value, label)` pairs, the current value, the callback.
-	tabs:     Option<Tabs<A>>,
+	tabs:                Option<Tabs<A>>,
 	/// Primary action label and callback.
-	primary:  Option<(String, Callback<A>)>,
+	primary:             Option<(String, Callback<A>)>,
 	/// The primary action destroys something (`--bad` button).
-	danger:   bool,
+	danger:              bool,
 	/// Cancel button label (`None`: no Cancel button; Esc still cancels).
-	cancel:   Option<String>,
+	cancel:              Option<String>,
 	/// Other footer buttons.
-	extras:   Vec<Extra<A>>,
+	extras:              Vec<Extra<A>>,
+	/// Intercepts Escape when a wizard can go back a step.
+	on_escape:           Option<OnEscape<A>>,
+	/// Whether pressing the dimmed scope dismisses the dialog.
+	dismiss_on_backdrop: bool,
 	/// Runs when the user dismissed the dialog (Esc, Cancel, ×).
-	on_close: Option<Callback<A>>,
+	on_close:            Option<Callback<A>>,
 	/// Fills the body before focus moves in.
-	body:     Option<Build<A>>,
+	body:                Option<Build<A>>,
 }
 
 impl<A: 'static> Dialog<A> {
 	/// A dialog titled `title`.
 	pub fn new(title: impl Into<String>) -> Self {
 		Self {
-			title:    title.into(),
-			subtitle: None,
-			icon:     None,
-			alert:    false,
-			size:     DialogSize::Md,
-			tabs:     None,
-			primary:  None,
-			danger:   false,
-			cancel:   Some("Cancel".into()),
-			extras:   Vec::new(),
-			on_close: None,
-			body:     None,
+			title:               title.into(),
+			subtitle:            None,
+			icon:                None,
+			alert:               false,
+			size:                DialogSize::Md,
+			tabs:                None,
+			primary:             None,
+			danger:              false,
+			cancel:              Some("Cancel".into()),
+			extras:              Vec::new(),
+			on_escape:           None,
+			dismiss_on_backdrop: false,
+			on_close:            None,
+			body:                None,
 		}
 	}
 
@@ -250,6 +258,21 @@ impl<A: 'static> Dialog<A> {
 		self
 	}
 
+	/// Intercepts Escape when `f` returns true, for example to go back a wizard
+	/// step.
+	#[must_use]
+	pub fn on_escape(mut self, f: impl Fn(&mut A) -> bool + 'static) -> Self {
+		self.on_escape = Some(Rc::new(f));
+		self
+	}
+
+	/// Dismisses the dialog when its backdrop is pressed.
+	#[must_use]
+	pub const fn dismiss_on_backdrop(mut self) -> Self {
+		self.dismiss_on_backdrop = true;
+		self
+	}
+
 	/// Sets the callback run after the user dismissed the dialog (Esc,
 	/// Cancel, ×); the dialog is already closed.
 	#[must_use]
@@ -310,11 +333,19 @@ impl DialogHandle {
 		let inside = ui
 			.focused()
 			.is_none_or(|f| f == self.layer || ui.ancestors(f).any(|a| a == self.layer));
+		super::popover::unregister_layer(ui, self.layer);
 		ui.remove(self.layer);
 		tracing::debug!("dialog closed");
 		if inside && let Some(r) = self.restore.filter(|&r| ui.contains(r)) {
 			ui.focus(r);
 		}
+	}
+
+	/// Replaces the body of a wizard step and moves focus to its first control.
+	pub fn set_body<A: 'static>(self, ui: &mut Ui<A>, build: impl FnOnce(&mut Ui<A>, NodeId)) {
+		ui.clear_children(self.body);
+		build(ui, self.body);
+		self.focus_first(ui);
 	}
 
 	/// Replaces the title.
@@ -537,22 +568,42 @@ impl<A: HasUi> Dialog<A> {
 
 		// The dimmed scope takes no input: a press there keeps focus in the
 		// card and nudges it.
+		let backdrop_dismiss = self.dismiss_on_backdrop;
+		let backdrop_close = dismiss.clone();
 		ui.on(layer, EventKind::PointerDown, move |app: &mut A, ev: &mut Event| {
 			if ev.target == layer {
 				ev.prevent();
 				ev.stop();
-				handle.shake(app.ui());
+				if backdrop_dismiss {
+					backdrop_close(app);
+				} else {
+					handle.shake(app.ui());
+				}
 			}
 		});
 		let run = primary;
 		let alert = self.alert;
+		let on_escape = self.on_escape;
+		let layer_escape = on_escape.clone();
+		let layer_dismiss = dismiss.clone();
+		super::popover::register_layer(
+			ui,
+			layer,
+			Rc::new(move |app: &mut A| {
+				if !layer_escape.as_ref().is_some_and(|f| f(app)) {
+					layer_dismiss(app);
+				}
+			}),
+		);
 		ui.on(card, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
 			let Some(key) = ev.key else {
 				return;
 			};
 			let chord = ev.mods.primary || ev.mods.secondary;
 			match key {
-				Key::Escape if !chord => dismiss(app),
+				Key::Escape if !chord => {
+					super::popover::dismiss_top_layer(app);
+				},
 				Key::Enter if chord => {
 					if let Some((b, f)) = &run {
 						if app.ui().attr(*b, "disabled").is_some() {

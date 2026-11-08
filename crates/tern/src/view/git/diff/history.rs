@@ -3,10 +3,7 @@
 
 use std::{rc::Rc, time::Duration};
 
-use stencil_git::{
-	model::{Commit, short},
-	repo::OpenMode,
-};
+use stencil_git::{model::Commit, repo::OpenMode};
 use stencil_ui::{
 	Items, NodeId, ScrollBehavior, Tag,
 	css::{Length, Property as P},
@@ -16,7 +13,7 @@ use stencil_ui::{
 use super::{nodes, open, split, surface};
 use crate::view::{
 	Tern,
-	git::{self, avatar, fmt},
+	git::{self, commit_row, fmt},
 };
 
 /// Height of one commit row (px).
@@ -154,12 +151,17 @@ fn row(app: &mut Tern, id: u64, idx: usize) -> NodeId {
 			on:click={move |app: &mut Tern, _| { git::with_repo(app, id, |repo, _| repo.pick_history(&commit)); app.render(); }}>
 			<span ref=av class="kd-hr-av"/>
 			<span class="kd-hr-t">
-				<span class="s">{c.subject.clone()}</span>
+				<span ref=subject class="s"/>
 				<span class="m">{c.author.clone()}<span class="dot">"·"</span>{fmt::short_date(c.time, now)}</span>
 			</span>
-			<span class="kd-hr-sha">{short(&c.id).to_owned()}</span>
+			<span ref=sha class="kd-hr-sha"/>
 		</button>
 	);
-	avatar::mount(app, r.av, &c.author, &c.email, "sm");
+	commit_row::fill(app, &c, commit_row::Slots {
+		subject:      r.subject,
+		sha:          Some(r.sha),
+		avatar:       r.av,
+		avatar_class: "sm",
+	});
 	node
 }

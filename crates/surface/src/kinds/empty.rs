@@ -10,8 +10,9 @@
 //! in the middle under an icon well, `inline` is one row with the actions
 //! at its end, `drop` is a dashed zone that lights up while `over`.
 
+use stencil_kit::{Empty, EmptySkin};
 use stencil_term::Node;
-use stencil_ui::{HasUi, NodeId, Tag, Ui};
+use stencil_ui::{HasUi, NodeId};
 
 use crate::{
 	icons,
@@ -39,17 +40,24 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let ui = &mut *cx.ui;
 	let p = Props(node.props());
 	if pass.first {
-		ui.set_attr(m.el, "role", "status");
-		let inner = div(ui, m.el, "sf-empty-in");
-		let ic = ui.create(Tag::Span);
-		ui.add_class(ic, "sf-empty-ic");
-		ui.set_attr(ic, "aria-hidden", "true");
-		ui.append(inner, ic);
-		let copy = div(ui, inner, "sf-empty-copy");
-		let title = div(ui, copy, "sf-empty-title");
-		let text = div(ui, copy, "sf-empty-text");
-		m.slot = Some(div(ui, inner, "sf-empty-acts"));
-		*m.state::<Option<Parts>>() = Some(Parts { ic, title, text });
+		let slots = Empty::<A>::default()
+			.skin(EmptySkin {
+				root:    "sf-empty",
+				inner:   "sf-empty-in",
+				icon:    "sf-empty-ic",
+				copy:    "sf-empty-copy",
+				title:   "sf-empty-title",
+				body:    "sf-empty-text",
+				actions: "sf-empty-acts",
+			})
+			.slots()
+			.mount_into(ui, m.el);
+		m.slot = Some(slots.actions);
+		*m.state::<Option<Parts>>() = Some(Parts {
+			ic:    slots.icon.unwrap(),
+			title: slots.title.unwrap(),
+			text:  slots.body.unwrap(),
+		});
 	}
 	let variant = match p.str("variant") {
 		Some("inline") => "inline",
@@ -85,12 +93,4 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.toggle_class(el, "none", spans.is_empty());
 		text::append(ui, el, &spans);
 	}
-}
-
-/// Appends a `div.<class>` to `parent`.
-fn div<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
-	let el = ui.create(Tag::Div);
-	ui.add_class(el, class);
-	ui.append(parent, el);
-	el
 }

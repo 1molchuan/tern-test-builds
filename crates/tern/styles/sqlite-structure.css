@@ -275,7 +275,6 @@
 	flex: 1;
 	min-height: 0;
 	overflow: auto;
-	scrollbar-width: thin;
 }
 .sq-pr-page {
 	max-width: 760px;

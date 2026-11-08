@@ -11,11 +11,14 @@
 //! the grids.
 
 use stencil_color::Rgba;
-use stencil_kit::{Kbd, fuzzy::fuzzy};
+use stencil_kit::{
+	AttachedPopover, Empty, Kbd, Listbox, ListboxHandle, ListboxQuery, ListboxReveal, ListboxRow,
+	Popover, PopoverDismiss,
+};
 use stencil_tern_icons::Icon;
+use stencil_textbuf::fuzzy::fuzzy;
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, SheetOrigin, TimerId,
-	css::Property as P, ui,
+	Component, Event, InlineStyle, Key, NodeId, SheetOrigin, TimerId, css::Property as P, ui,
 };
 
 use super::{Tern, palette};
@@ -33,6 +36,8 @@ const CONTRAST_MIN: &str = "4.5";
 pub struct ThemePicker {
 	/// `#thm`, the click-away layer; `[hidden]` while closed.
 	root:       NodeId,
+	/// The dialog card used by light dismissal.
+	card:       NodeId,
 	/// The filter field.
 	input:      NodeId,
 	/// The scrolling list.
@@ -43,10 +48,11 @@ pub struct ThemePicker {
 	open:       bool,
 	/// Where focus was before it opened ([`super::stage::return_focus`]).
 	restore:    Option<NodeId>,
-	/// Selected row.
-	sel:        usize,
-	/// Rows in list order with their catalog index.
-	rows:       Vec<(NodeId, usize)>,
+	/// Mounted list and its source catalog indices.
+	box_handle: Option<ListboxHandle<Tern>>,
+	rows:       Vec<usize>,
+	/// Registered dismissal layer.
+	popover:    Option<AttachedPopover>,
 	/// The theme shown while open (the selected row's).
 	preview:    Option<usize>,
 	/// The chrome cross-fade's end.
@@ -64,18 +70,17 @@ pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
 	let r = ui!(ui, body =>
-		<div id="thm" class="tn-thm-layer" hidden
-			on:pointerdown={|app: &mut Tern, ev| if ev.target == app.theme_picker.root { close(app, false); }}>
-			<div class="cmdk tn-thm" role="dialog" aria-label="Themes">
+		<div id="thm" class="tn-thm-layer" hidden>
+			<div ref=card class="cmdk tn-thm" role="dialog" aria-label="Themes">
 				<div class="ck-top">
 					<i:sun/>
 					<input ref=input autocomplete="off" spellcheck="false" placeholder="Filter themes…"
 						aria-label="Filter themes"
-						on:input={|app: &mut Tern, _| { app.theme_picker.sel = 0; list(app); preview_selected(app); }}
+						on:input={|app: &mut Tern, _| { list(app); preview_selected(app); }}
 						on:keydown={keydown}/>
 					<span ref=mode class="tn-thm-mode"/>
 				</div>
-				<div ref=list class="ck-list tn-thm-list" role="listbox" aria-label="Themes"></div>
+				<div ref=list></div>
 				<div class="ck-foot">
 					<span><Kbd key="↑"/><Kbd key="↓"/>"preview"</span>
 					<span><Kbd key="↵"/>"apply"</span>
@@ -86,6 +91,7 @@ pub fn mount(app: &mut Tern) {
 	);
 	app.theme_picker = ThemePicker {
 		root: r.root,
+		card: r.card,
 		input: r.input,
 		list: r.list,
 		mode: r.mode,
@@ -120,7 +126,9 @@ pub fn open(app: &mut Tern) {
 	let restore = if app.theme_picker.open {
 		app.theme_picker.restore
 	} else {
-		palette::opener(app)
+		app.ui
+			.focused()
+			.or_else(|| app.palette.handle.and_then(|handle| handle.opener(&app.ui)))
 	};
 	let p = &mut app.theme_picker;
 	let (root, input) = (p.root, p.input);
@@ -130,14 +138,17 @@ pub fn open(app: &mut Tern) {
 	p.drawn = None;
 	app.ui.remove_attr(root, "hidden");
 	app.ui.set_input_value(input, "");
+	let popover = Popover::new()
+		.dismiss(PopoverDismiss::Light { invoker: None })
+		.on_close(|app: &mut Tern| close(app, false))
+		.attach(&mut app.ui, app.theme_picker.card);
+	app.theme_picker.popover = Some(popover);
 	list(app);
-	app.theme_picker.sel = app
-		.theme_picker
-		.rows
-		.iter()
-		.position(|&(_, t)| t == current)
-		.unwrap_or(0);
-	select(app);
+	if let Some(handle) = app.theme_picker.box_handle
+		&& let Some(index) = app.theme_picker.rows.iter().position(|&t| t == current)
+	{
+		handle.select_source(app, index, ListboxReveal::Nearest);
+	}
 	app.ui.focus(input);
 }
 
@@ -154,6 +165,9 @@ pub fn close(app: &mut Tern, keep: bool) {
 		app.session.set_theme(dark, index);
 	}
 	app.ui.set_attr(root, "hidden", true);
+	if let Some(popover) = app.theme_picker.popover.take() {
+		popover.close(&mut app.ui);
+	}
 	app.ui.blur();
 	app.render();
 	let restore = app.theme_picker.restore.take();
@@ -166,13 +180,22 @@ pub fn preview_named(app: &mut Tern, name: &str) -> bool {
 	let Some(index) = app.session.themes.position(name) else {
 		return false;
 	};
-	let Some(sel) = app.theme_picker.rows.iter().position(|&(_, t)| t == index) else {
+	if !highlight(app, index) {
 		return false;
-	};
-	app.theme_picker.sel = sel;
-	select(app);
+	}
 	preview_selected(app);
 	true
+}
+
+/// Highlights the row of catalog theme `index`; `false` when no row shows it.
+fn highlight(app: &mut Tern, index: usize) -> bool {
+	let Some(source) = app.theme_picker.rows.iter().position(|&t| t == index) else {
+		return false;
+	};
+	let Some(handle) = app.theme_picker.box_handle else {
+		return false;
+	};
+	handle.select_source(app, source, ListboxReveal::Nearest)
 }
 
 /// The previewed theme's name while open (automation state).
@@ -199,13 +222,11 @@ pub fn catalog(app: &mut Tern) {
 		let current = saved(app);
 		app.theme_picker.preview = Some(current);
 		list(app);
-		app.theme_picker.sel = app
-			.theme_picker
-			.rows
-			.iter()
-			.position(|&(_, t)| t == current)
-			.unwrap_or(0);
-		select(app);
+		if let Some(handle) = app.theme_picker.box_handle
+			&& let Some(index) = app.theme_picker.rows.iter().position(|&t| t == current)
+		{
+			handle.select_source(app, index, ListboxReveal::Nearest);
+		}
 	}
 	super::prefs::catalog_changed(app);
 }
@@ -254,7 +275,9 @@ pub fn tint(app: &mut Tern, variant: &Variant, sheet: Option<&str>, fade: bool) 
 	app.ui.add_class(root, "tn-themed");
 	if app.theme_picker.open && app.theme_picker.drawn != Some(app.dark_slot()) {
 		list(app);
-		select(app);
+		if let Some(index) = app.theme_picker.preview {
+			highlight(app, index);
+		}
 	}
 }
 
@@ -280,7 +303,7 @@ fn list(app: &mut Tern) {
 	let query = app.ui.input_value(app.theme_picker.input).trim().to_owned();
 	let dark = app.dark_slot();
 	let themes = &app.session.themes;
-	let mut hits: Vec<(usize, Vec<usize>, f64)> = themes
+	let mut hits: Vec<_> = themes
 		.iter()
 		.enumerate()
 		.filter_map(|(i, t)| fuzzy(&query, &t.name).map(|m| (i, m.hits, m.score)))
@@ -292,149 +315,140 @@ fn list(app: &mut Tern) {
 		hits.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
 	}
 	let current = saved(app);
-	let (list, mode) = (app.theme_picker.list, app.theme_picker.mode);
-	app.theme_picker.drawn = Some(dark);
-	app.ui.set_text(mode, if dark { "Dark" } else { "Light" });
-	app.ui.clear_children(list);
-	if hits.is_empty() {
-		let ui = &mut app.ui;
-		ui!(ui, list =>
-			<div class="ck-empty tn-pl-empty">
-				<span class="tn-pl-empty-ic"><i:search/></span>
-				<div class="tn-pl-empty-t">{format!("No theme matches “{query}”")}</div>
-				<div class="tn-pl-empty-s">"Try a name like nord, dracula or catppuccin."</div>
-			</div>
-		);
-	}
+	let mut indices = Vec::with_capacity(hits.len());
+	let mut decorations = Vec::with_capacity(hits.len());
 	let mut rows = Vec::with_capacity(hits.len());
 	for (index, marks, _) in hits {
-		if let Some(row) = row(app, index, &marks, index == current) {
-			rows.push((row, index));
+		if let Some(theme) = themes.get(index) {
+			indices.push(index);
+			decorations.push((theme.variant, theme.dark, index == current));
+			rows.push(ListboxRow {
+				label: theme.name.clone(),
+				marks: Some(marks),
+				score: Some(0.0),
+				..ListboxRow::default()
+			});
 		}
 	}
-	app.theme_picker.sel = app.theme_picker.sel.min(rows.len().saturating_sub(1));
-	app.theme_picker.rows = rows;
-}
-
-/// One theme row: swatch strip, name (fuzzy hits marked), a check on the
-/// current appearance's theme; dimmed (`.other`) when made for the other
-/// appearance.
-fn row(app: &mut Tern, index: usize, marks: &[usize], current: bool) -> Option<NodeId> {
-	let list = app.theme_picker.list;
-	let slot = app.dark_slot();
-	let theme = app.session.themes.get(index)?;
-	let (name, variant, dark) = (theme.name.clone(), theme.variant, theme.dark);
-	let ui = &mut app.ui;
-	let r = ui!(ui, list =>
-		<div class="ck-item tn-thm-row" role="option" aria-selected="false">
-			<span ref=strip class="tn-sw" aria-hidden="true"/>
-			<span ref=label class="ck-label"/>
-		</div>
-	);
-	let bg = variant.background;
-	ui.set_style(
-		r.strip,
-		InlineStyle::new()
-			.with_text(P::Background, &bg.to_string())
-			.with(P::Color, Rgba::from(variant.foreground)),
-	);
-	ui!(ui, r.strip => <span class="tn-sw-fg">"Aa"</span>);
-	for color in variant.swatch() {
-		let dot = ui!(ui, r.strip => <span class="tn-sw-dot"/>).root;
-		ui.set_style(dot, InlineStyle::new().with_text(P::Background, &color.to_string()));
-	}
-	palette::mark_hits(ui, r.label, &name, marks);
-	if dark != slot {
-		ui.add_class(r.root, "other");
-		// The accessible description (and tooltip): which appearance it suits.
-		ui.set_attr(r.root, "title", if dark { "Dark theme" } else { "Light theme" });
-	}
-	if current {
-		ui!(ui, r.root => <span class="tn-thm-cur" title="Saved theme"><i:check/></span>);
-	}
-	let root = r.root;
-	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, _| {
-		if let Some(i) = app.theme_picker.rows.iter().position(|&(r, _)| r == root)
-			&& app.theme_picker.sel != i
-		{
-			app.theme_picker.sel = i;
-			select(app);
-			preview_selected(app);
-		}
-	});
-	ui.on(root, EventKind::Click, move |app: &mut Tern, _| {
-		if let Some(i) = app.theme_picker.rows.iter().position(|&(r, _)| r == root) {
-			app.theme_picker.sel = i;
-			preview_selected(app);
-			close(app, true);
-		}
-	});
-	Some(root)
-}
-
-/// Moves the highlight to the selected row and scrolls it into view.
-fn select(app: &mut Tern) {
-	let sel = app.theme_picker.sel;
-	for (i, &(row, _)) in app.theme_picker.rows.clone().iter().enumerate() {
-		app.ui
-			.set_attr(row, "aria-selected", if i == sel { "true" } else { "false" });
-	}
-	if let Some(&(row, _)) = app.theme_picker.rows.get(sel) {
-		app.ui.scroll_into_view(row, ScrollBlock::Nearest);
-	}
+	let host = app.theme_picker.list;
+	app.theme_picker.drawn = Some(dark);
+	app.ui
+		.set_text(app.theme_picker.mode, if dark { "Dark" } else { "Light" });
+	app.ui.clear_children(host);
+	let handle = Listbox::new(rows)
+		.input(app.theme_picker.input)
+		.class("tn-thm-list")
+		.row_class("tn-thm-row")
+		.on_select(|app: &mut Tern, index| {
+			if let Some(&theme) = app.theme_picker.rows.get(*index)
+				&& app.theme_picker.preview != Some(theme)
+			{
+				app.theme_picker.preview = Some(theme);
+				app.render();
+			}
+		})
+		.on_activate(|app: &mut Tern, _, _| close(app, true))
+		.empty(move |ui, parent| {
+			let empty = Empty::default()
+				.icon(Icon::Search)
+				.title(format!("No theme matches “{query}”"))
+				.body("Try a name like nord, dracula or catppuccin.")
+				.skin(stencil_kit::EmptySkin {
+					root: "tn-pl-empty",
+					icon: "tn-pl-empty-ic",
+					title: "tn-pl-empty-t",
+					body: "tn-pl-empty-s",
+					..Default::default()
+				})
+				.mount(ui, parent);
+			ui.add_class(empty.root, "ck-empty");
+		})
+		.row_slot(move |ui, root, index| {
+			let (variant, theme_dark, current) = decorations[index];
+			let label = ui.children(root).get(1).copied();
+			let strip = ui!(ui, root => <span class="tn-sw" aria-hidden="true"/>).root;
+			ui.insert_before(root, strip, label);
+			ui.set_style(
+				strip,
+				InlineStyle::new()
+					.with_text(P::Background, &variant.background.to_string())
+					.with(P::Color, Rgba::from(variant.foreground)),
+			);
+			ui!(ui, strip => <span class="tn-sw-fg">"Aa"</span>);
+			for color in variant.swatch() {
+				let dot = ui!(ui, strip => <span class="tn-sw-dot"/>).root;
+				ui.set_style(dot, InlineStyle::new().with_text(P::Background, &color.to_string()));
+			}
+			if theme_dark != dark {
+				ui.add_class(root, "other");
+				ui.set_attr(
+					root,
+					"title",
+					if theme_dark {
+						"Dark theme"
+					} else {
+						"Light theme"
+					},
+				);
+			}
+			if current {
+				ui!(ui, root => <span class="tn-thm-cur" title="Saved theme"><i:check/></span>);
+			}
+		})
+		.mount(&mut app.ui, host);
+	app.ui.add_class(handle.root, "ck-list");
+	app.ui.set_attr(handle.root, "aria-label", "Themes");
+	app.theme_picker.rows = indices;
+	app.theme_picker.box_handle = Some(handle);
 }
 
 /// Shows the selected row's theme across the window.
 fn preview_selected(app: &mut Tern) {
-	if let Some(&(_, index)) = app.theme_picker.rows.get(app.theme_picker.sel)
-		&& app.theme_picker.preview != Some(index)
+	let Some(handle) = app.theme_picker.box_handle else {
+		return;
+	};
+	if let Some(index) = handle.selected_source(&app.ui)
+		&& let Some(&theme) = app.theme_picker.rows.get(index)
+		&& app.theme_picker.preview != Some(theme)
 	{
-		app.theme_picker.preview = Some(index);
+		app.theme_picker.preview = Some(theme);
 		app.render();
 	}
 }
 
-/// Moves the selection `down` or up by `by` rows, wrapping around.
-fn step(app: &mut Tern, down: bool, by: usize) {
-	let n = app.theme_picker.rows.len();
-	if n == 0 {
-		return;
-	}
-	let by = by % n;
-	let sel = app.theme_picker.sel;
-	app.theme_picker.sel = if down {
-		(sel + by) % n
-	} else {
-		(sel + n - by) % n
-	};
-	select(app);
-	preview_selected(app);
-}
-
-/// The filter's keys: ↑/↓ (⌃P/⌃N) preview the next theme, ⇞/⇟ jump a
-/// page, Home/End (empty filter) the ends, ↵ keeps the theme, Esc restores
-/// the previous one; ⇥ stays in the picker.
+/// Handles list navigation, preview, dismissal and the focus trap.
 fn keydown(app: &mut Tern, ev: &mut Event) {
-	let empty = app.ui.input_value(app.theme_picker.input).is_empty();
-	let (sel, n) = (app.theme_picker.sel, app.theme_picker.rows.len());
-	if let Some(to) = palette::list_jump(ev, sel, n, empty) {
-		app.theme_picker.sel = to;
-		select(app);
-		preview_selected(app);
+	let Some(handle) = app.theme_picker.box_handle else {
+		return;
+	};
+	let query = if app.ui.input_value(app.theme_picker.input).is_empty() {
+		ListboxQuery::Empty
+	} else {
+		ListboxQuery::NonEmpty
+	};
+	if handle.key(app, ev, query) {
 		ev.prevent();
 		ev.stop();
 		return;
 	}
-	let root = app.theme_picker.root;
-	if stencil_kit::focus::trap(&mut app.ui, root, ev) {
+	if stencil_kit::focus::trap(&mut app.ui, app.theme_picker.root, ev) {
 		return;
 	}
 	match ev.key {
-		Some(Key::Down) => step(app, true, 1),
-		Some(Key::Char('n')) if super::palette::ctrl_key(ev) => step(app, true, 1),
-		Some(Key::Up) => step(app, false, 1),
-		Some(Key::Char('p')) if super::palette::ctrl_key(ev) => step(app, false, 1),
-		Some(Key::Enter) => close(app, true),
+		Some(Key::Char('n')) if super::palette::ctrl_key(ev) => {
+			let len = handle.len(&app.ui);
+			if len > 0 {
+				let next = (handle.selected(&app.ui).unwrap_or(0) + 1) % len;
+				handle.select(app, Some(next), ListboxReveal::Nearest);
+			}
+		},
+		Some(Key::Char('p')) if super::palette::ctrl_key(ev) => {
+			let len = handle.len(&app.ui);
+			if len > 0 {
+				let next = (handle.selected(&app.ui).unwrap_or(0) + len - 1) % len;
+				handle.select(app, Some(next), ListboxReveal::Nearest);
+			}
+		},
 		Some(Key::Escape) => close(app, false),
 		_ => return,
 	}

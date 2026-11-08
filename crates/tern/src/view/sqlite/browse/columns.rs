@@ -337,10 +337,12 @@ fn settings(app: &Tern, id: u64) -> BrowseSettings {
 
 /// Changes the current table's settings with `f`, then fetches again.
 fn update(app: &mut Tern, id: u64, f: impl FnOnce(&mut BrowseSettings)) {
-	let Some(table) = table(app, id) else { return };
-	app.session
-		.update_sqlite_project(id, |p| f(p.settings_mut(&table)));
-	super::requery(app, id);
+	use stencil_kit::grid::table::TableSource as _;
+
+	let mut source = super::BrowseSource { app, id };
+	let mut query = source.query();
+	f(&mut query);
+	source.submit(query);
 }
 
 /// A header click on grid column `col` (DB4S `headerClicked`): sorts

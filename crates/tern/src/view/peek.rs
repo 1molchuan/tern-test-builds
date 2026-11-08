@@ -45,7 +45,7 @@
 //! Control blocks carry their own tile, title and state. A zoomed tab shows
 //! all its blocks; those its image lacks show their tile until drawn.
 
-use stencil_kit::motion::Spring;
+use stencil_kit::{ListboxQuery, Selection, list_jump, motion::Spring};
 use stencil_ui::{
 	Event, EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollPhase, SwipeDirection,
 	css::{Length, Position, Property as P, TimingFunction, TransformFn, Value},
@@ -502,7 +502,7 @@ pub struct Peek {
 	gesture:  Option<(Level, Way)>,
 	/// The selected card (index into the strip's cards or Mission
 	/// Control's blocks).
-	selected: usize,
+	selected: Selection<usize>,
 	/// Strip cards: the current session's tabs.
 	cards:    Vec<Card>,
 	/// Mission Control tabs, group by group.
@@ -531,12 +531,22 @@ impl Peek {
 		}
 	}
 
+	/// The selected index, defaulting to the first card.
+	fn selected(&self) -> usize {
+		self.selected.cursor().copied().unwrap_or(0)
+	}
+
+	/// Selects one card by its position in the current level.
+	fn select(&mut self, at: usize) {
+		self.selected.select_only(at);
+	}
+
 	/// The selected card's (or block's) node and tab.
 	fn selection(&self) -> Option<(NodeId, u64)> {
 		if self.level == Level::Mission {
-			self.blocks.get(self.selected).map(|b| (b.node, b.tab))
+			self.blocks.get(self.selected()).map(|b| (b.node, b.tab))
 		} else {
-			self.cards.get(self.selected).map(|c| (c.node, c.tab))
+			self.cards.get(self.selected()).map(|c| (c.node, c.tab))
 		}
 	}
 }
@@ -807,7 +817,7 @@ fn select_active(app: &mut Tern) {
 	} else {
 		p.cards.iter().position(|c| c.index == s.active)
 	};
-	app.peek.selected = at.unwrap_or(0);
+	app.peek.select(at.unwrap_or(0));
 	mark_selected(app);
 }
 
@@ -840,11 +850,13 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 				true
 			},
 			Key::Home | Key::End => {
-				app.peek.selected = if key == Key::Home {
-					0
-				} else {
-					app.peek.count().saturating_sub(1)
-				};
+				// Home and End have always worked with Shift or Option here.
+				let mut nav = ev.clone();
+				nav.mods.shift = false;
+				nav.mods.alt = false;
+				let at = list_jump(&nav, app.peek.selected(), app.peek.count(), ListboxQuery::Empty)
+					.unwrap_or(0);
+				app.peek.select(at);
 				mark_selected(app);
 				reveal_selected(app);
 				true
@@ -892,7 +904,7 @@ pub fn move_selection(app: &mut Tern, arrow: Arrow) {
 	} else {
 		peek.cards.iter().map(|c| rect(c.node)).collect()
 	};
-	peek.selected = nearest(&rects, peek.selected, arrow);
+	peek.select(nearest(&rects, peek.selected(), arrow));
 	mark_selected(app);
 	reveal_selected(app);
 }
@@ -907,11 +919,11 @@ fn reveal_selected(app: &mut Tern) {
 /// Opens the selected card's tab, or the selected block.
 pub fn open_selected(app: &mut Tern) {
 	if app.peek.level == Level::Mission {
-		open_block(app, app.peek.selected);
+		open_block(app, app.peek.selected());
 	} else if let Some((index, thumb)) = app
 		.peek
 		.cards
-		.get(app.peek.selected)
+		.get(app.peek.selected())
 		.map(|c| (c.index, c.thumb))
 	{
 		activate(app, index, thumb);
@@ -1069,7 +1081,8 @@ fn sync_views(app: &mut Tern) {
 	if app.peek.level == Level::Mission || app.peek.pos > 1.0 {
 		sync_grid(app);
 	}
-	app.peek.selected = app.peek.selected.min(app.peek.count().saturating_sub(1));
+	let selected = app.peek.selected().min(app.peek.count().saturating_sub(1));
+	app.peek.select(selected);
 	mark_selected(app);
 	thumbs::schedule(app);
 	apply(app);
@@ -1208,25 +1221,25 @@ fn sync_grid(app: &mut Tern) {
 				if blocks == 1 { "block" } else { "blocks" }
 			);
 			let ui = &mut app.ui;
-			let r = ui!(ui, mc =>
-				<section class="tp-group" aria-label={format!("Session {name}")}>
-					<h3 class="tp-gh">
-						<span class="tp-gn">{name}</span>
-						<span ref=cur class="tp-gc">"current"</span>
-						<span ref=machine class="tp-gm">
-							<span ref=dot aria-hidden="true"/>
-							<span ref=host class="nm"/>
-						</span>
-						<span class="tp-gk">{counts}</span>
-					</h3>
-					<div ref=tabs class="tp-tabs"/>
-				</section>
-			);
+			let super::tabrow::Group::Overview {
+				root,
+				tabs: tab_host,
+				current: cur,
+				machine,
+				dot,
+				host,
+			} = super::tabrow::group(ui, mc, super::tabrow::GroupLayout::Overview {
+				name:   &name,
+				counts: &counts,
+			})
+			else {
+				unreachable!()
+			};
 			if !current {
-				app.ui.remove(r.cur);
+				app.ui.remove(cur);
 			}
 			for (index, _, boxes) in tabs {
-				let cluster = mount_cluster(app, r.tabs, *index, boxes.len());
+				let cluster = mount_cluster(app, tab_host, *index, boxes.len());
 				for &(pane, _) in boxes {
 					let block = mount_block(app, cluster.view, cluster.tab, pane);
 					app.peek.blocks.push(block);
@@ -1234,12 +1247,12 @@ fn sync_grid(app: &mut Tern) {
 				app.peek.clusters.push(cluster);
 			}
 			app.peek.groups.push(Group {
-				space:   *space,
-				node:    r.root,
-				tabs:    count,
-				machine: r.machine,
-				dot:     r.dot,
-				name:    r.host,
+				space: *space,
+				node: root,
+				tabs: count,
+				machine,
+				dot,
+				name: host,
 			});
 		}
 	}
@@ -1311,26 +1324,12 @@ fn lay_out(tab: &Tab, g: Geometry) -> (f32, Vec<(u64, [f32; 4])>) {
 fn mount_cluster(app: &mut Tern, host: NodeId, index: usize, blocks: usize) -> Cluster {
 	let tab = app.session.tabs[index].id;
 	let ui = &mut app.ui;
-	let r = ui!(ui, host =>
-		<div class="tp-tab" role="group">
-			<div ref=view class="tp-tv"/>
-			<div class="tp-cap">
-				<span class="tn-tc" aria-hidden="true"/>
-				<span ref=title class="tp-t"/>
-				<span ref=count class="tp-ck"/>
-			</div>
-		</div>
-	);
-	Cluster {
-		index,
-		tab,
-		node: r.root,
-		view: r.view,
-		title: r.title,
-		count: r.count,
-		blocks,
-		key: None,
-	}
+	let super::tabrow::Row::Overview { root, view, title, meta } =
+		super::tabrow::mount(ui, host, super::tabrow::Layout::Overview)
+	else {
+		unreachable!()
+	};
+	Cluster { index, tab, node: root, view, title, count: meta, blocks, key: None }
 }
 
 /// Mounts the block of pane `pane` of tab `tab` into its tab's `host`.
@@ -1408,7 +1407,7 @@ fn menu_press(app: &mut Tern, at: Option<usize>, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
 	if let Some(at) = at {
-		app.peek.selected = at;
+		app.peek.select(at);
 		mark_selected(app);
 		card_menu(app, ev.x, ev.y);
 	}
@@ -1433,7 +1432,7 @@ fn opens(app: &mut Tern, at: usize, index: usize, ev: &mut Event) -> bool {
 	}
 	ev.stop();
 	if ev.clicks < 2 && app.session.holds_press(index) {
-		app.peek.selected = at;
+		app.peek.select(at);
 		mark_selected(app);
 		return false;
 	}
@@ -1651,7 +1650,7 @@ fn clear_cards(app: &mut Tern) {
 
 /// Marks the selected card of the open level.
 fn mark_selected(app: &mut Tern) {
-	let selected = app.peek.selected;
+	let selected = app.peek.selected();
 	let mission = app.peek.level == Level::Mission;
 	let Tern { ui, peek, .. } = app;
 	let mut mark = |i: usize, node: NodeId, on: bool| {
@@ -1804,7 +1803,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 	serde_json::json!({
 		"level": p.level.name(),
 		"pos": (p.pos * 100.0).round() / 100.0,
-		"selected": p.selected,
+		"selected": p.selected(),
 		"strip": p.cards.iter().filter_map(|c| title(c.index)).collect::<Vec<_>>(),
 		"groups": p.groups.iter().map(|g| g.tabs).collect::<Vec<_>>(),
 		"hosts": p

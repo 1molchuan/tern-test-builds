@@ -1070,9 +1070,10 @@ fn collect_flex_lines<'a>(
 			};
 			available.maybe_max(constants.min_size.main(constants.dir))
 		}),
-		// A column container's automatic main size is content-based, so definite available
-		// space handed down by an ancestor does not constrain where its lines wrap. Automatic
-		// widths resolve against available space, so rows do wrap against it.
+		// A column container's automatic main size is content-based, so definite
+		// available space handed down by an ancestor does not constrain where its
+		// lines wrap. Automatic widths resolve against available space, so rows
+		// do wrap against it.
 		None
 			if !constants.dir.is_row()
 				&& !constants.has_definite_main_size
@@ -1084,14 +1085,15 @@ fn collect_flex_lines<'a>(
 	};
 
 	match main_axis_available_space {
-		// If we're sizing under a max-content constraint then the flex items will never wrap
-		// (at least for now - future extensions to the CSS spec may add provisions for forced
-		// wrap points)
+		// If we're sizing under a max-content constraint then the flex items will
+		// never wrap (at least for now - future extensions to the CSS spec may
+		// add provisions for forced wrap points)
 		AvailableSpace::MaxContent => {
 			vec![FlexLine { items: flex_items, cross_size: 0.0, offset_cross: 0.0 }]
 		},
-		// If flex-wrap is Wrap and we're sizing under a min-content constraint, then we take
-		// every possible wrapping opportunity and place each item in it's own line
+		// If flex-wrap is Wrap and we're sizing under a min-content constraint,
+		// then we take every possible wrapping opportunity and place each item in
+		// it's own line
 		AvailableSpace::MinContent => {
 			let mut lines = Vec::with_capacity(flex_items.len());
 			let mut items = flex_items;
@@ -1299,21 +1301,22 @@ fn intrinsic_main_size(
 				.unwrap_or(f32::INFINITY);
 
 			let content_contribution = match (min_main_size, style_preferred, max_main_size) {
-				// If the clamping values are such that max <= min, then we can avoid the
-				// expensive step of computing the content size as we know that the clamping
-				// values will override it anyway
+				// If the clamping values are such that max <= min, then we can
+				// avoid the expensive step of computing the content size as we know
+				// that the clamping values will override it anyway
 				(min, Some(pref), max) if max <= min || max <= pref => {
 					pref.min(max).max(min) + margin_sum
 				},
 				(min, _, max) if max <= min => min + margin_sum,
 
-				// Else compute the min- or -max content size and apply the full formula for
-				// computing the min- or max- content contribution
+				// Else compute the min- or -max content size and apply the full
+				// formula for computing the min- or max- content contribution
 				_ if item.is_scroll_container() => item.flex_basis + margin_sum,
 
 				// A definite preferred main size is the content contribution (an
-				// inherent-size measure of the item would return it), floored by the item's
-				// main-axis padding and border, so measuring the item can be skipped.
+				// inherent-size measure of the item would return it), floored by
+				// the item's main-axis padding and border, so measuring the item
+				// can be skipped.
 				(_, Some(pref), _) => {
 					let item_pb_main = item.padding.main_axis_sum(constants.dir)
 						+ item.border.main_axis_sum(constants.dir);
@@ -1840,7 +1843,8 @@ fn calculate_children_base_lines(
 					},
 					known_dimensions_are_definite: item_known_dimension_definiteness(constants, child),
 					parent_size: constants.node_inner_size,
-					// The available space passed to the child excludes the child's margins
+					// The available space passed to the child excludes the child's
+					// margins
 					available_space: Size {
 						width:  AvailableSpace::Definite(constants.container_size.width),
 						height: available_space.height.maybe_set(node_size.height),

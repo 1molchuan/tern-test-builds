@@ -4,7 +4,10 @@
 //! (FLIP). A press that doesn't travel is a click: it selects the cell (⇧
 //! extends the selection).
 
-use stencil_kit::motion::{OUT, flip_children, timing};
+use stencil_kit::{
+	drag::{self, Arm, AutoScroll, Axis},
+	motion::{OUT, flip_children, timing},
+};
 use stencil_ui::{
 	Event, NodeId, PointerButton,
 	anim::Fill,
@@ -23,17 +26,23 @@ const GLIDE_MS: f64 = 260.0;
 /// A gutter press in progress.
 pub struct Drag {
 	/// The cell pressed.
-	key:    u32,
+	key:     u32,
 	/// The pointer's y at the press.
-	y0:     f32,
+	y0:      f32,
+	/// The armed press and its movement threshold.
+	arm:     Arm,
 	/// It became a drag.
-	moving: bool,
+	moving:  bool,
 	/// The index it would land at.
-	target: usize,
+	target:  usize,
 	/// The drop line, while dragging.
-	line:   Option<stencil_ui::NodeId>,
+	line:    Option<stencil_ui::NodeId>,
 	/// ⇧ was held at the press.
-	shift:  bool,
+	shift:   bool,
+	/// The last pointer position and edge-scroll timer state.
+	pointer: [f32; 2],
+	/// Edge-scroll state.
+	scroll:  AutoScroll,
 }
 
 /// A press on cell `key`'s gutter of block `id`.
@@ -46,8 +55,18 @@ pub fn down(app: &mut Tern, id: u64, key: u32, ev: &mut Event) {
 	let Some(view) = app.stage.notebook_mut(id) else {
 		return;
 	};
-	view.drag =
-		Some(Drag { key, y0: ev.y, moving: false, target: 0, line: None, shift: ev.mods.shift });
+	view.drag = Some(Drag {
+		key,
+		y0: ev.y,
+		arm: Arm::new([ev.x, ev.y], SLOP, Axis::Vertical),
+		moving: false,
+		target: 0,
+		line: None,
+		shift: ev.mods.shift,
+		pointer: [ev.x, ev.y],
+		scroll: AutoScroll::default(),
+	});
+	drag::capture(&mut app.ui, ev.current);
 }
 
 /// The pointer moved with the gutter held: past the slop the cell lifts
@@ -57,12 +76,12 @@ pub fn moved(app: &mut Tern, id: u64, ev: &Event) {
 	let Some(view) = stage.notebook_mut(id) else {
 		return;
 	};
-	let NotebookView { drag, views, model, list, .. } = view;
+	let NotebookView { drag, views, model, list, scroll, .. } = view;
 	let (Some(drag), Some(model)) = (drag.as_mut(), model.as_ref()) else {
 		return;
 	};
 	let dy = ev.y - drag.y0;
-	if !drag.moving && dy.abs() < SLOP {
+	if !drag.moving && !drag.arm.advance([ev.x, ev.y]) {
 		return;
 	}
 	let Some(me) = views.get(drag.key).map(|v| v.root) else {
@@ -71,6 +90,7 @@ pub fn moved(app: &mut Tern, id: u64, ev: &Event) {
 	if !drag.moving {
 		drag.moving = true;
 		ui.add_class(me, "lifted");
+		ui.focus(*scroll);
 	}
 	ui.style(me).set(P::Transform, TransformFn::translate_y(dy));
 	// The gap under the pointer: before the first cell whose middle is
@@ -88,7 +108,7 @@ pub fn moved(app: &mut Tern, id: u64, ev: &Event) {
 		if r.h <= 0.0 {
 			continue;
 		}
-		if ev.y < r.y + r.h / 2.0 {
+		if drag::row_zone(ev.y, r.y, r.h, 0.0) == drag::Zone::Before {
 			target = i;
 			line_y = Some(r.y);
 			break;
@@ -103,6 +123,45 @@ pub fn moved(app: &mut Tern, id: u64, ev: &Event) {
 	if let Some(y) = line_y {
 		ui.style(line).set(P::Top, y - origin.y - 1.0);
 	}
+	let r = ui.rect(*scroll);
+	let zoom = ui.zoom_of(*scroll);
+	drag.pointer = [ev.x, ev.y];
+	let speed = drag::edge_speed(ev.y, r.y, r.h, zoom.factor(), 24.0, 14.0);
+	drag
+		.scroll
+		.update(ui, speed, move |app: &mut Tern| tick(app, id));
+}
+
+/// Scrolls and refreshes the target while the pointer stays at an edge.
+fn tick(app: &mut Tern, id: u64) {
+	let Some(view) = app.stage.notebook_mut(id) else {
+		return;
+	};
+	let Some(drag) = view.drag.as_mut() else {
+		return;
+	};
+	let speed = drag.scroll.tick();
+	if speed == 0.0 || !drag.moving {
+		return;
+	}
+	let (pointer, scroll) = (drag.pointer, view.scroll);
+	if drag::scroll(&mut app.ui, scroll, speed) {
+		app.ui.flush();
+	}
+	let mut ev = Event::new(stencil_ui::EventKind::PointerMove, scroll);
+	ev.x = pointer[0];
+	ev.y = pointer[1];
+	moved(app, id, &ev);
+}
+
+/// Cancels a gutter press or drag without changing the model.
+pub fn cancel(app: &mut Tern, id: u64) -> bool {
+	let Some(drag) = app.stage.notebook_mut(id).and_then(|v| v.drag.take()) else {
+		return false;
+	};
+	let moving = drag.moving;
+	finish(app, id, drag::Finish::Cancel(drag));
+	moving
 }
 
 /// The gutter released: a drag moves the cell where its line was; a click
@@ -111,18 +170,44 @@ pub fn up(app: &mut Tern, id: u64, _ev: &Event) {
 	let Some(drag) = app.stage.notebook_mut(id).and_then(|v| v.drag.take()) else {
 		return;
 	};
-	let root = app
-		.stage
-		.notebook(id)
-		.and_then(|v| v.views.get(drag.key))
-		.map(|v| v.root);
+	finish(app, id, drag::Finish::Commit(drag));
+}
+
+/// Dispatches the drag's model action or cancellation.
+fn finish(app: &mut Tern, id: u64, outcome: drag::Finish<Drag>) {
+	drag::finish(
+		app,
+		outcome,
+		move |app, drag| commit(app, id, drag),
+		move |app, drag| {
+			clean(app, id, &drag);
+			app.ui.release_pointer_capture();
+		},
+		None,
+	);
+}
+
+/// Removes the drop line and lifted styling.
+fn clean(app: &mut Tern, id: u64, drag: &Drag) {
+	let mut scroll = drag.scroll;
+	scroll.stop(&mut app.ui);
 	if let Some(line) = drag.line {
 		app.ui.remove(line);
 	}
-	if let Some(root) = root {
+	if let Some(root) = app
+		.stage
+		.notebook(id)
+		.and_then(|v| v.views.get(drag.key))
+		.map(|v| v.root)
+	{
 		app.ui.remove_class(root, "lifted");
 		app.ui.style(root).clear(P::Transform);
 	}
+}
+
+/// Commits the move or the click selection.
+fn commit(app: &mut Tern, id: u64, drag: Drag) {
+	clean(app, id, &drag);
 	if !drag.moving {
 		if let Some(view) = app.stage.notebook_mut(id)
 			&& let Some(model) = &mut view.model

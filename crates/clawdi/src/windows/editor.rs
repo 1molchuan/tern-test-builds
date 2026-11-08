@@ -354,7 +354,7 @@ impl PatternEditor {
 			} else {
 				"Custom"
 			};
-			let button = self.ui.create(Tag::Button);
+			let button = Button::default().mount(&mut self.ui, self.refs.list).root;
 			self.ui.add_class(button, "ed-pre");
 			self.ui.set_attr(
 				button,
@@ -378,7 +378,6 @@ impl PatternEditor {
 			self.ui.append_text(caption, kind);
 			self.ui.append(text, caption);
 			self.ui.append(button, text);
-			self.ui.append(self.refs.list, button);
 			let id = preset.id.clone();
 			self
 				.ui
@@ -1011,12 +1010,11 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 	let swatches = SWATCHES
 		.iter()
 		.map(|&hex| {
-			let node = ui.create(Tag::Button);
+			let node = Button::default().mount(ui, swatch_grid).root;
 			ui.add_class(node, "ed-sw");
 			ui.style(node).var("--c", hex);
 			ui.set_attr(node, "aria-label", format!("Brush color {hex}"));
 			ui.set_attr(node, "title", hex);
-			ui.append(swatch_grid, node);
 			ui.on(node, EventKind::Click, move |app: &mut PatternEditor, _| {
 				app.model.pick_swatch(hex);
 				app.render();

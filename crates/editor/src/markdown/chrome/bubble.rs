@@ -39,12 +39,14 @@ use stencil_markdown::{
 };
 use stencil_platform::{AccelMods, Accelerator, Keymap};
 use stencil_ui::{
-	Component, Event, EventKind, Key, KeyPress, NodeId, Tag, Ui, css::Property as P, gfx::Rect,
+	Component, Event, EventKind, Key, KeyPress, NodeId, Tag, Ui,
+	css::Property as P,
+	gfx::Rect,
+	placement::{Placement, Side, place},
 };
 
 use super::{
 	handle, link_card,
-	place::{Placement, Side, place},
 	source::{inside, run},
 };
 use crate::{

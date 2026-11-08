@@ -20,11 +20,14 @@
 //! a filter, Show all, and every longhand with a ▸ trace of the
 //! declarations that set it and a live marker on animated ones.
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 use rustc_hash::FxHashSet;
 use stencil_icons::Icon;
-use stencil_kit::{Checkbox, CheckboxHandle, ColorPicker};
+use stencil_kit::{
+	Checkbox, CheckboxHandle, ColorPicker, Completion, Empty, InlineEdit, ListboxReveal, ListboxRow,
+	SearchField,
+};
 use stencil_ui::{
 	Component, ElementState, Event, EventKind, Key, NodeId, Tag, Ui,
 	color::{Hsl, Rgba},
@@ -78,12 +81,10 @@ enum Move {
 
 /// Name completions under a name editor.
 struct Suggest {
-	/// The list.
-	root:  NodeId,
+	/// The completion list.
+	popup: Completion<Front>,
 	/// Its names.
 	items: Vec<String>,
-	/// The highlighted one.
-	pick:  usize,
 }
 
 /// An open in-place editor.
@@ -253,12 +254,7 @@ impl Panel {
 		let r = ui!(ui, host =>
 			<div class="dt-st dt-styles">
 				<div class="dt-toolbar dt-st-bar" role="toolbar" aria-label="Styles">
-					<div class="dt-st-search">
-						<i:search/>
-						<input ref=filter class="dt-st-filter" placeholder="Filter" aria-label="Filter styles"
-							spellcheck="false" autocomplete="off"
-							on:input={|dt: &mut Front, _| filter_changed(dt)}/>
-					</div>
+					<div ref=search class="dt-st-search"/>
 					<button ref=hov class="dt-st-btn" title="Toggle element state" aria-label="Toggle element state"
 						aria-pressed="false" on:click={|dt: &mut Front, _| toggle_pane(dt, true)}>":hov"</button>
 					<button ref=cls class="dt-st-btn" title="Element classes" aria-label="Element classes"
@@ -277,11 +273,25 @@ impl Panel {
 					<div ref=class_list class="dt-st-classes"/>
 				</div>
 				<div class="dt-st-body">
-					<div ref=empty class="dt-empty">"Select an element to see its styles"</div>
+					<div ref=empty class="dt-empty"/>
 					<div ref=list class="dt-st-list dt-code" role="list" aria-label="Matched rules"/>
 				</div>
 			</div>
 		);
+		let filter = Component::mount(
+			SearchField::<Front>::default()
+				.placeholder("Filter")
+				.label("Filter styles")
+				.on_input(|dt, _| filter_changed(dt)),
+			ui,
+			r.search,
+		);
+		ui.add_class(filter.input, "dt-st-filter");
+		ui.set_attr(filter.input, "autocomplete", "off");
+		Empty::<Front>::default()
+			.skin(stencil_kit::EmptySkin { root: "dt-empty", ..Default::default() })
+			.body("Select an element to see its styles")
+			.mount_into(ui, r.empty);
 		let mut states = Vec::new();
 		for (flag, label) in STATES {
 			let handle = Component::mount(
@@ -304,18 +314,27 @@ impl Panel {
 				<div class="dt-cp-body">
 					<div ref=cbox class="dt-cp-box" role="group" aria-label="Box model"/>
 					<div ref=bar class="dt-toolbar dt-cp-bar" role="toolbar" aria-label="Computed">
-						<div class="dt-st-search">
-							<i:search/>
-							<input ref=cfilter class="dt-st-filter" placeholder="Filter" aria-label="Filter computed properties"
-								spellcheck="false" autocomplete="off"
-								on:input={|dt: &mut Front, _| computed_filter_changed(dt)}/>
-						</div>
+						<div ref=csearch class="dt-st-search"/>
 					</div>
-					<div ref=cempty class="dt-empty">"Select an element to see its computed styles"</div>
+					<div ref=cempty class="dt-empty"/>
 					<div ref=clist class="dt-cp-list dt-code" role="list" aria-label="Computed properties"/>
 				</div>
 			</div>
 		);
+		let c_filter = Component::mount(
+			SearchField::<Front>::default()
+				.placeholder("Filter")
+				.label("Filter computed properties")
+				.on_input(|dt, _| computed_filter_changed(dt)),
+			ui,
+			c.csearch,
+		);
+		ui.add_class(c_filter.input, "dt-st-filter");
+		ui.set_attr(c_filter.input, "autocomplete", "off");
+		Empty::<Front>::default()
+			.skin(stencil_kit::EmptySkin { root: "dt-empty", ..Default::default() })
+			.body("Select an element to see its computed styles")
+			.mount_into(ui, c.cempty);
 		let c_all = Component::mount(
 			Checkbox::<Front>::default()
 				.label("Show all")
@@ -331,7 +350,7 @@ impl Panel {
 		Self {
 			root: r.root,
 			computed: c.root,
-			filter: r.filter,
+			filter: filter.input,
 			hov_button: r.hov,
 			cls_button: r.cls,
 			hov: r.hov_pane,
@@ -350,7 +369,7 @@ impl Panel {
 			fresh: 0,
 			expanded: FxHashSet::default(),
 			c_box: c.cbox,
-			c_filter: c.cfilter,
+			c_filter: c_filter.input,
 			c_all,
 			c_empty: c.cempty,
 			c_list: c.clist,
@@ -1231,52 +1250,47 @@ fn begin_add(dt: &mut Front, sec: usize) {
 /// A text field over `span` (hidden meanwhile) holding `text`, focused and
 /// selected.
 fn open_input(ui: &mut Ui<Front>, span: NodeId, text: &str, field: Field) -> NodeId {
-	let input = ui.create(Tag::Input);
 	let class = match field {
 		Field::Name => "dt-st-in name",
 		Field::Value => "dt-st-in value",
 		Field::Selector => "dt-st-in sel",
 	};
-	set_classes(ui, input, class);
-	ui.set_attr(input, "spellcheck", "false");
-	ui.set_attr(input, "autocomplete", "off");
 	let label = match field {
 		Field::Name => "Property name",
 		Field::Value => "Property value",
 		Field::Selector => "Selector",
 	};
-	ui.set_attr(input, "aria-label", label);
+	let parent = ui.parent(span).expect("editor anchor has a parent");
+	let input = Component::mount(
+		InlineEdit::<Front>::default()
+			.value(text)
+			.class(class)
+			.label(label)
+			.on_input(|dt, _| {
+				if let Some(input) = dt.panels.styles.editing.as_ref().map(|e| e.input) {
+					editor_input(dt, input);
+				}
+			})
+			.on_key(editor_key)
+			.on_commit(|dt, _| finish(dt, Move::Close)),
+		ui,
+		parent,
+	)
+	.input;
+	ui.insert_before(parent, input, Some(span));
+	ui.set_attr(input, "autocomplete", "off");
 	ui.set_attr(input, "size", (text.chars().count().max(1) + 1).to_string());
-	if let Some(parent) = ui.parent(span) {
-		ui.insert_before(parent, input, Some(span));
-	}
 	ui.add_class(span, "hid");
-	ui.set_input_value(input, text);
-	ui.on(input, EventKind::KeyDown, |dt: &mut Front, ev| editor_key(dt, ev));
-	ui.on(input, EventKind::Input, |dt: &mut Front, ev| editor_input(dt, ev.target));
-	ui.on(input, EventKind::Blur, |dt: &mut Front, ev| {
-		if dt
-			.panels
-			.styles
-			.editing
-			.as_ref()
-			.is_some_and(|e| e.input == ev.target)
-		{
-			finish(dt, Move::Close);
-		}
-	});
-	ui.focus(input);
-	ui.select_input(input);
 	input
 }
 
 /// Keys in an editor.
-fn editor_key(dt: &mut Front, ev: &mut Event) {
+fn editor_key(dt: &mut Front, ev: &mut Event) -> bool {
 	let Some(e) = &dt.panels.styles.editing else {
-		return;
+		return false;
 	};
 	if e.input != ev.target {
-		return;
+		return false;
 	}
 	let suggesting = e.suggest.as_ref().is_some_and(|s| !s.items.is_empty());
 	let field = e.field;
@@ -1314,10 +1328,11 @@ fn editor_key(dt: &mut Front, ev: &mut Event) {
 			let up = ev.key == Some(Key::Up);
 			step_number(dt, if up { step } else { -step });
 		},
-		_ => return,
+		_ => return false,
 	}
 	ev.prevent();
 	ev.stop();
+	true
 }
 
 /// Text typed into an editor: name fields complete.
@@ -1356,24 +1371,24 @@ fn editor_input(dt: &mut Front, input: NodeId) {
 		return;
 	};
 	if let Some(old) = e.suggest.take() {
-		ui.remove(old.root);
+		old.popup.remove(ui);
 	}
 	if items.is_empty() {
 		return;
 	}
-	let Some(row) = ui.parent(e.input) else {
-		return;
-	};
-	let root = el(ui, row, Tag::Div, "dt-st-sug pop");
-	ui.set_attr(root, "role", "listbox");
-	ui.set_attr(root, "aria-label", "Property names");
-	for (i, item) in items.iter().enumerate() {
-		let opt =
-			text_el(ui, root, Tag::Div, if i == 0 { "dt-st-opt on" } else { "dt-st-opt" }, item);
-		ui.set_attr(opt, "role", "option");
-		ui.set_attr(opt, "aria-selected", if i == 0 { "true" } else { "false" });
-		ui.on(opt, EventKind::PointerDown, move |dt: &mut Front, ev| {
-			ev.prevent();
+	let rows: Vec<ListboxRow> = items
+		.iter()
+		.map(|label| ListboxRow { label: label.clone(), ..Default::default() })
+		.collect();
+	let caret = ui.rect(e.input);
+	let mut popup = Completion::mount_capped(
+		ui,
+		"dt-st-sug",
+		"Property names",
+		&rows,
+		caret,
+		SUGGESTIONS,
+		Rc::new(|dt: &mut Front, i| {
 			if let Some(s) = dt
 				.panels
 				.styles
@@ -1381,13 +1396,15 @@ fn editor_input(dt: &mut Front, input: NodeId) {
 				.as_mut()
 				.and_then(|e| e.suggest.as_mut())
 			{
-				s.pick = i;
+				s.popup.select(&mut dt.ui, i, ListboxReveal::Nearest);
 			}
 			accept_suggestion(dt);
 			finish(dt, Move::Next);
-		});
-	}
-	e.suggest = Some(Suggest { root, items, pick: 0 });
+		}),
+		Rc::new(|_dt: &mut Front, _| {}),
+	);
+	popup.attach_anchor(ui, e.input);
+	e.suggest = Some(Suggest { popup, items });
 }
 
 /// Moves the highlighted completion.
@@ -1402,16 +1419,8 @@ fn move_suggestion(dt: &mut Front, down: bool) {
 	else {
 		return;
 	};
-	let n = s.items.len();
-	s.pick = if down {
-		(s.pick + 1) % n
-	} else {
-		(s.pick + n - 1) % n
-	};
-	for (i, &opt) in ui.children(s.root).to_vec().iter().enumerate() {
-		ui.toggle_class(opt, "on", i == s.pick);
-		ui.set_attr(opt, "aria-selected", if i == s.pick { "true" } else { "false" });
-	}
+	let next = s.popup.step_to(if down { 1 } else { -1 });
+	s.popup.select(ui, next, ListboxReveal::Nearest);
 }
 
 /// Puts the highlighted completion into the name field.
@@ -1421,8 +1430,9 @@ fn accept_suggestion(dt: &mut Front) {
 		return;
 	};
 	let Some(s) = e.suggest.take() else { return };
-	ui.remove(s.root);
-	if let Some(item) = s.items.get(s.pick) {
+	let pick = s.popup.sel();
+	s.popup.remove(ui);
+	if let Some(item) = s.items.get(pick) {
 		ui.set_input_value(e.input, item);
 	}
 }
@@ -1632,7 +1642,7 @@ fn row_child(ui: &Ui<Front>, row: NodeId, class: &str) -> Option<NodeId> {
 fn close_input(dt: &mut Front, e: &Editing) {
 	let ui = &mut dt.ui;
 	if let Some(s) = &e.suggest {
-		ui.remove(s.root);
+		ui.remove(s.popup.root());
 	}
 	ui.remove(e.input);
 	if let Some(span) = e.hidden {

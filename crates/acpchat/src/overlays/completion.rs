@@ -9,6 +9,7 @@
 use std::path::Path;
 
 use stencil_acp::acp;
+use stencil_textbuf::trigger::{self, Start};
 use tern_sdk::{Key, Node, ui};
 
 use crate::{
@@ -16,7 +17,6 @@ use crate::{
 	files::Files,
 	msg::Msg,
 	overlay::{Action, item_key},
-	search,
 };
 
 /// The completion list's key in `layer` (its events arrive as
@@ -119,10 +119,12 @@ impl Completion {
 		if before.contains('\n') {
 			return;
 		}
-		if let Some(query) = before.strip_prefix('/')
-			&& !query.contains(char::is_whitespace)
+		if let Some(found) = trigger::find(before, before.len(), "/", Start::Line, None)
+			&& found.range.start == 0
 		{
-			let ranked = search::rank(commands.iter(), query, |(name, _)| name.as_str());
+			let query = found.query;
+			let ranked =
+				stencil_textbuf::fuzzy::rank(commands.iter(), query, |(name, _)| name.as_str());
 			self.rows = ranked
 				.into_iter()
 				.take(LIMIT)
@@ -136,11 +138,13 @@ impl Completion {
 			self.from = 0;
 			query.clone_into(&mut self.query);
 		} else {
-			let start = before.rfind(char::is_whitespace).map_or_default(|i| i + 1);
-			let Some(query) = before[start..].strip_prefix('@') else {
+			let Some(found) = trigger::find(before, before.len(), "@", Start::Token, None) else {
 				return;
 			};
-			let ranked = search::rank(files.list(cwd).iter(), query, |path| path.as_str());
+			let start = found.range.start;
+			let query = found.query;
+			let ranked =
+				stencil_textbuf::fuzzy::rank(files.list(cwd).iter(), query, |path| path.as_str());
 			self.rows = ranked
 				.into_iter()
 				.take(LIMIT)

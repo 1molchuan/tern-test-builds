@@ -15,7 +15,7 @@ use std::ops::Range;
 
 use stencil_code::{
 	Document, Mode,
-	find::{FindTarget, Mode as FindMode},
+	find::{FindDirection, FindOption, FindTarget, Mode as FindMode},
 	keys::Chord,
 };
 use stencil_markdown::edit::{Node, Selection as TreeSelection};
@@ -37,16 +37,18 @@ use crate::{EditorHost, EditorMut};
 pub(super) struct MarkdownFind;
 
 impl<A: EditorHost> FindTarget<A> for MarkdownFind {
+	type Id = u64;
+
 	fn changed(self, app: &mut A, id: u64) {
 		changed(app, id);
 	}
 
-	fn toggle(self, app: &mut A, id: u64, i: usize) {
-		toggle(app, id, i);
+	fn toggle(self, app: &mut A, id: u64, option: FindOption) {
+		toggle(app, id, option);
 	}
 
-	fn step(self, app: &mut A, id: u64, back: bool) {
-		step(app, id, back);
+	fn step(self, app: &mut A, id: u64, direction: FindDirection) {
+		step(app, id, direction == FindDirection::Previous);
 	}
 
 	fn close(self, app: &mut A, id: u64) {
@@ -94,9 +96,7 @@ impl MarkdownEditor {
 		let r = self.drawn_selection();
 		let hay = haystack(&mut self.haystack, &self.editor.state().doc);
 		let seed = (!r.is_empty() && r.len() < 256).then(|| hay.text.text(r.clone()).into_owned());
-		self
-			.find
-			.set_within((self.find.opts.within && !r.is_empty()).then_some(r));
+		self.find.set_within(ui, (!r.is_empty()).then_some(r));
 		self.find.show(ui, FindMode::Find, false, seed.as_deref());
 		self.find_changed(ui, doc);
 	}
@@ -111,6 +111,7 @@ impl MarkdownEditor {
 			return;
 		}
 		let text = hay.text.text(word.range()).into_owned();
+		self.find.set_within(ui, (!r.is_empty()).then_some(r));
 		self.find.show(ui, FindMode::Find, false, Some(&text));
 		self.focus(ui);
 		self.find_changed(ui, doc);
@@ -258,15 +259,10 @@ pub fn changed<A: EditorHost>(app: &mut A, id: u64) {
 	let _ = with(app, id, |ed, ui, doc| ed.find_changed(ui, doc));
 }
 
-/// Toggle `i` of the find bar was clicked ("in selection": the selection
-/// it searches is the current one).
-pub fn toggle<A: EditorHost>(app: &mut A, id: u64, i: usize) {
+/// Toggles an option and searches again using the captured selection.
+pub fn toggle<A: EditorHost>(app: &mut A, id: u64, option: FindOption) {
 	let _ = with(app, id, |ed, ui, doc| {
-		ed.find.flip(ui, i);
-		if i == 3 {
-			let r = ed.drawn_selection();
-			ed.find.set_within((!r.is_empty()).then_some(r));
-		}
+		ed.find.flip(ui, option);
 		ed.find_changed(ui, doc);
 	});
 }

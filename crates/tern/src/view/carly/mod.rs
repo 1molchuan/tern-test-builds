@@ -146,6 +146,8 @@ pub struct Carly {
 	pub(crate) history: Vec<String>,
 	/// The question ↑ shows.
 	recall: Option<usize>,
+	/// Draft saved when browsing history.
+	recall_draft: String,
 	/// What the user pasted as attachments, their tokens in the field.
 	attached: Vec<attach::Attached>,
 	/// A problem shown under the pill (omp missing, the voice failed).
@@ -359,17 +361,66 @@ struct StepsDom {
 /// A turn's nodes.
 struct TurnDom {
 	/// `.cy-turn`.
-	root:  NodeId,
-	/// Its steps.
-	steps: StepsDom,
-	/// The answer.
-	reply: MarkdownHandle<Tern>,
-	/// The answer it shows.
-	shown: String,
-	/// The error line.
-	error: NodeId,
+	root:    NodeId,
+	content: TurnContent,
 	/// The turn's [`Turn::rev`] drawn.
-	rev:   u64,
+	rev:     u64,
+}
+
+/// Shared steps, streamed answer and error, with surface-specific chrome.
+struct TurnContent {
+	steps:  StepsDom,
+	reply:  MarkdownHandle<Tern>,
+	shown:  String,
+	answer: Option<NodeId>,
+	error:  NodeId,
+	warn:   bool,
+}
+
+impl TurnContent {
+	/// The chrome supplies the reply and error slots after the steps, plus
+	/// any surface-specific nodes it needs to retain.
+	fn mount<C>(
+		ui: &mut Ui<Tern>,
+		parent: NodeId,
+		chrome: impl FnOnce(&mut Ui<Tern>, NodeId) -> (NodeId, NodeId, bool, Option<NodeId>, C),
+	) -> (Self, C) {
+		let steps = StepsDom::mount(ui, parent);
+		let (body, error, warn, answer, extra) = chrome(ui, parent);
+		let reply =
+			super::lightbox::hooked(MarkdownView::<Tern>::default().streaming(true)).mount(ui, body);
+		(Self { steps, reply, shown: String::new(), answer, error, warn }, extra)
+	}
+
+	fn draw(
+		&mut self,
+		ui: &mut Ui<Tern>,
+		turn: &Turn,
+		unfolded: bool,
+		quiet: bool,
+		error: Option<&str>,
+	) {
+		draw_steps(ui, &mut self.steps, turn, unfolded);
+		let answer = turn.answer();
+		if let Some(slot) = self.answer {
+			ui.set_attr(slot, "hidden", answer.is_empty() || quiet);
+		}
+		if self.shown != answer {
+			self.reply.set_streaming(!turn.done);
+			self.reply.set_source(ui, answer);
+			answer.clone_into(&mut self.shown);
+		}
+		ui.set_attr(self.error, "hidden", error.is_none());
+		if let Some(error) = error {
+			if self.warn {
+				ui.clear_children(self.error);
+				Icon::Warn.mount(ui, self.error);
+				ui.append_text(self.error, error);
+			} else {
+				ui.set_text(self.error, error);
+			}
+		}
+	}
 }
 
 /// Mounts the hidden pill and card into `<body>`.
@@ -390,9 +441,7 @@ pub fn mount(app: &mut Tern) {
 					<span class="cy-blob b" aria-hidden="true"></span>
 					<span class="cy-blob c" aria-hidden="true"></span>
 				</button>
-				<input ref=input class="cy-input" autocomplete="off" spellcheck="false" placeholder="Ask Carly"
-					aria-label="Ask Carly" on:keydown={keydown}
-					on:input={|app: &mut Tern, _| app.carly.recall = None}/>
+				<div ref=editor class="cy-editor"/>
 				<button ref=mic class="cy-mic" title="Talk to Carly" aria-label="Talk to Carly" aria-pressed="false"
 					on:click={|app: &mut Tern, _| toggle_voice(app)}>
 					<i:mic/>
@@ -419,6 +468,7 @@ pub fn mount(app: &mut Tern) {
 			</div>
 		</div>
 	);
+	let input = composer(ui, r.editor, None);
 	ui.set_native_hole(r.pill, true);
 	ui.set_native_hole(r.card, true);
 	// The ticks go round the ring; `--i` staggers their fade (carly.css).
@@ -433,17 +483,17 @@ pub fn mount(app: &mut Tern) {
 	}
 	links(ui, r.log, None);
 	app.carly.nodes = Nodes {
-		root:   r.root,
-		orb:    r.orb,
-		input:  r.input,
-		mic:    r.mic,
-		close:  r.close,
-		card:   r.card,
-		log:    r.log,
+		root: r.root,
+		orb: r.orb,
+		input,
+		mic: r.mic,
+		close: r.close,
+		card: r.card,
+		log: r.log,
 		notice: r.notice,
-		link:   r.link,
+		link: r.link,
 		link_t: r.link_t,
-		take:   r.take,
+		take: r.take,
 	};
 	// Before whatever in her takes the press: a press on her while she
 	// peeks gives her the keys.
@@ -717,7 +767,10 @@ pub fn open(app: &mut Tern) {
 	super::menus::close(app);
 	super::palette::close(app);
 	if !app.carly.open {
-		app.carly.restore = super::palette::opener(app);
+		app.carly.restore = app
+			.ui
+			.focused()
+			.or_else(|| app.palette.handle.and_then(|handle| handle.opener(&app.ui)));
 		show(app);
 	}
 	let Nodes { root, input, .. } = app.carly.nodes;
@@ -1488,30 +1541,70 @@ fn escape(app: &mut Tern, ev: &mut UiEvent) {
 	}
 }
 
-/// The field's keys: ↵ asks, ↑/↓ walk the questions asked.
-fn keydown(app: &mut Tern, ev: &mut UiEvent) {
-	let input = app.carly.nodes.input;
-	match ev.key {
-		Some(Key::Enter) if !ev.mods.shift => submit(app),
-		Some(Key::Up) if !app.carly.history.is_empty() => {
-			let at = app
+/// Mounts the shared composer used by the pill and conversation blocks.
+fn composer(ui: &mut Ui<Tern>, parent: NodeId, block: Option<u64>) -> NodeId {
+	use stencil_kit::{Composer, HistoryDirection, SubmitPolicy};
+
+	let (label, rows, spellcheck, class) = if block.is_some() {
+		("Message Carly", 8, true, "cb-input")
+	} else {
+		("Ask Carly", 1, false, "cy-input")
+	};
+	let handle = Composer::<Tern>::default()
+		.placeholder(label)
+		.label(label)
+		.max_rows(rows)
+		.spellcheck(spellcheck)
+		.submit_policy(SubmitPolicy::Enter)
+		.on_submit(move |app, _| {
+			if let Some(id) = block {
+				block::submit(app, id);
+			} else {
+				submit(app);
+			}
+		})
+		.on_input(move |app, _| {
+			if let Some(id) = block {
+				block::refresh(app, id);
+			}
+		})
+		.history(|app, direction, current| {
+			if app
 				.carly
 				.recall
-				.map_or(app.carly.history.len() - 1, |n| n.saturating_sub(1));
-			app.carly.recall = Some(at);
-			let text = app.carly.history[at].clone();
-			app.ui.set_input_value(input, &text);
-		},
-		Some(Key::Down) if app.carly.recall.is_some() => {
-			let next = app.carly.recall.map_or_default(|n| n + 1);
-			let text = app.carly.history.get(next).cloned().unwrap_or_default();
-			app.carly.recall = (next < app.carly.history.len()).then_some(next);
-			app.ui.set_input_value(input, &text);
-		},
-		_ => return,
-	}
-	ev.prevent();
-	ev.stop();
+				.is_some_and(|at| app.carly.history.get(at).is_none_or(|text| text != current))
+			{
+				app.carly.recall = None;
+			}
+			match direction {
+				HistoryDirection::Older if !app.carly.history.is_empty() => {
+					if app.carly.recall.is_none() {
+						current.clone_into(&mut app.carly.recall_draft);
+					}
+					let at = app
+						.carly
+						.recall
+						.map_or(app.carly.history.len() - 1, |n| n.saturating_sub(1));
+					app.carly.recall = Some(at);
+					Some(app.carly.history[at].clone())
+				},
+				HistoryDirection::Newer if app.carly.recall.is_some() => {
+					let next = app.carly.recall? + 1;
+					app.carly.recall = (next < app.carly.history.len()).then_some(next);
+					Some(
+						app.carly
+							.history
+							.get(next)
+							.cloned()
+							.unwrap_or_else(|| app.carly.recall_draft.clone()),
+					)
+				},
+				_ => None,
+			}
+		})
+		.mount(ui, parent);
+	ui.add_class(handle.area.input, class);
+	handle.area.input
 }
 
 /// Why a hosted Carly can't take questions now (a desktop window's never
@@ -1642,14 +1735,13 @@ fn draw(app: &mut Tern, i: usize) {
 				}
 			</div>
 		);
-		let steps = StepsDom::mount(ui, r.root);
-		ui.on(steps.head, EventKind::Click, fold);
-		let body = ui!(ui, r.root => <div class="cy-reply"></div>).root;
-		let error = ui!(ui, r.root => <div class="cy-error" hidden></div>).root;
-		let reply =
-			super::lightbox::hooked(MarkdownView::<Tern>::default().streaming(true)).mount(ui, body);
-		app.carly.turns[i].dom =
-			Some(TurnDom { root: r.root, steps, reply, shown: String::new(), error, rev: 0 });
+		let (content, ()) = TurnContent::mount(ui, r.root, |ui, parent| {
+			let body = ui!(ui, parent => <div class="cy-reply"></div>).root;
+			let error = ui!(ui, parent => <div class="cy-error" hidden></div>).root;
+			(body, error, false, None, ())
+		});
+		ui.on(content.steps.head, EventKind::Click, fold);
+		app.carly.turns[i].dom = Some(TurnDom { root: r.root, content, rev: 0 });
 	}
 	let Tern { ui, carly, .. } = app;
 	let turn = &mut carly.turns[i];
@@ -1660,16 +1752,8 @@ fn draw(app: &mut Tern, i: usize) {
 	ui.toggle_class(dom.root, "done", turn.done);
 	ui.toggle_class(dom.root, "alert", turn.kind == Kind::Alert);
 	ui.toggle_class(dom.root, "spoken", turn.kind == Kind::Spoken);
-	draw_steps(ui, &mut dom.steps, turn, turn.unfolded);
-	if dom.shown != turn.answer() {
-		dom.reply.set_streaming(!turn.done);
-		dom.reply.set_source(ui, turn.answer());
-		turn.answer().clone_into(&mut dom.shown);
-	}
-	ui.set_attr(dom.error, "hidden", turn.error.is_none());
-	if let Some(error) = &turn.error {
-		ui.set_text(dom.error, error);
-	}
+	dom.content
+		.draw(ui, turn, turn.unfolded, false, turn.error.as_deref());
 	turn.dom = Some(dom);
 }
 
@@ -1793,7 +1877,7 @@ fn fold(app: &mut Tern, ev: &mut UiEvent) {
 		.carly
 		.turns
 		.iter()
-		.position(|t| t.dom.as_ref().is_some_and(|d| d.steps.head == head))
+		.position(|t| t.dom.as_ref().is_some_and(|d| d.content.steps.head == head))
 	else {
 		return;
 	};

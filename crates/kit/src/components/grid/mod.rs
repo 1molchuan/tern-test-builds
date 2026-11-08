@@ -75,6 +75,8 @@
 mod geom;
 mod input;
 mod select;
+/// Engine-independent queryable table contracts and Grid composition.
+pub mod table;
 #[cfg(test)]
 mod tests;
 mod view;
