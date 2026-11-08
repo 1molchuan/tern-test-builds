@@ -264,7 +264,10 @@ Get IDs and pending requests from `system`. Dialog button indices start at
 zero. An absent request, wrong answer kind, unavailable button or too many
 paths for a single-file picker fails. Saving a pending file-save request
 writes the file. A haptic `submitted` reply acknowledges submission, not
-physical delivery; only `failed` takes a message.
+physical delivery; only `failed` takes a message. Pending haptics and their
+`system` log entries name the feedback: `selection`, `impact-light`,
+`impact-medium`, `impact-heavy`, `impact-soft`, `impact-rigid`, `success`,
+`warning` or `error`.
 
 Notification clicks fail for unknown notifications or actions. Global
 shortcuts use accelerator syntax such as `CmdOrCtrl+Shift+K` and fail unless
