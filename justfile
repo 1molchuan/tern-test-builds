@@ -268,7 +268,7 @@ tern-shots *scenarios:
 # `just tern-audit git-diff files-git --jobs 4`.
 [group('tern')]
 tern-audit *scenarios:
-    cargo run -p stencil-tern --locked -- audit --size 390x844@3 --theme dark --prelude crates/tern/audit/phone.txt --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path("target/audit/tern-phone") }} {{ scenarios }}
+    cargo run -p stencil-tern {{ tern_release }} -- audit --size 390x844@3 --theme dark --prelude crates/tern/audit/phone.txt --dir {{ env("TERN_SHOT_DIR", invocation_directory()) }} --out {{ absolute_path("target/audit/tern-phone") }} {{ scenarios }}
 
 # Benchmark Tern's VT core (stencil-term's `examples/bench.rs`) against Ghostty's `ghostty-bench` over
 # the same generated corpora: MB/s per corpus and Tern's ratio (tools/tern/vt-bench.ts; Ghostty

@@ -222,6 +222,9 @@
 	padding: 0;
 	background: transparent;
 	box-shadow: none;
+	&:focus {
+		box-shadow: none;
+	}
 }
 .find-in {
 	flex: 1;

@@ -451,7 +451,10 @@ fn fill<A: EditorHost>(ui: &mut Ui<A>, open: &mut Open) {
 	open.heads.clear();
 	let mut previous = None;
 	for (k, &entry) in open.shown.iter().enumerate() {
-		let row = completion.row(k).expect("completion mounted every entry");
+		let row = completion
+			.row(k)
+			.expect("completion mounted every entry")
+			.root;
 		ui.add_class(row, "mi");
 		ui.set_attr(row, "aria-label", ENTRIES[entry].label);
 		let head = if grouped && previous != Some(ENTRIES[entry].section) {

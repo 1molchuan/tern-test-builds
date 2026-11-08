@@ -73,13 +73,16 @@ pub struct ListboxRowStyle<'a> {
 }
 
 /// Nodes exposed by the standalone row renderer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ListboxRowNodes {
 	/// Option root.
-	pub root:  NodeId,
+	pub root:   NodeId,
 	/// Leading icon slot, available even when no icon is supplied.
-	pub lead:  NodeId,
+	pub lead:   NodeId,
 	/// Primary text slot.
-	pub label: NodeId,
+	pub label:  NodeId,
+	/// Dim trailing text, when the row has a detail.
+	pub detail: Option<NodeId>,
 }
 
 /// Appends one accessible option without installing event handlers or requiring
@@ -115,12 +118,13 @@ pub fn render_listbox_row<A: 'static>(
 	ui.add_class(label, "ck-label");
 	mark_hits(ui, label, &row.label, hits);
 	ui.append(node, label);
-	if !row.detail.is_empty() {
+	let detail = (!row.detail.is_empty()).then(|| {
 		let sub = ui.create(Tag::Span);
 		ui.add_class(sub, "ck-sub");
 		ui.append_text(sub, &row.detail);
 		ui.append(node, sub);
-	}
+		sub
+	});
 	if !row.keys.is_empty() {
 		let hint = ui.create(Tag::Span);
 		ui.add_class(hint, "ck-hint");
@@ -137,7 +141,7 @@ pub fn render_listbox_row<A: 'static>(
 		ui.append(node, check);
 	}
 	ui.append(parent, node);
-	ListboxRowNodes { root: node, lead, label }
+	ListboxRowNodes { root: node, lead, label, detail }
 }
 
 fn append_run<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str, marked: bool) {

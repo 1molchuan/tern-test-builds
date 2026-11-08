@@ -367,7 +367,7 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 					.set_prelude(source, file)
 					.map_err(|e| format!("--prelude: {e}"))?;
 			}
-			for (file, dark) in todo.iter() {
+			for (file, dark) in &todo {
 				let suffix = if dark { "-dark" } else { "" };
 				let dir = out.join(file.file_stem().unwrap_or_default());
 				let (shots, err) =
@@ -389,7 +389,7 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	drop(report);
 	let mut shots = Vec::new();
 	let mut failed = Vec::new();
-	for (audited, err) in results.iter() {
+	for (audited, err) in &results {
 		shots.extend(audited);
 		if let Some(err) = err {
 			eprintln!("error: {err}");

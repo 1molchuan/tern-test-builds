@@ -472,17 +472,13 @@ fn render(app: &mut Tern) {
 	list.attach_anchor(ui, c.input);
 	for (i, hit) in hits.iter().enumerate() {
 		let item = &o.request.items[hit.item];
-		let Some(row) = list.row(i) else {
+		let Some(parts) = list.row(i) else {
 			continue;
 		};
 		if let Some(lead) = list.lead_slot(ui, i) {
 			Component::<Tern>::mount(icon(item), ui, lead);
 		}
-		let children = ui.children(row);
-		let Some(&label) = children.get(1) else {
-			continue;
-		};
-		let detail = children.get(2).copied();
+		let (label, detail) = (parts.label, parts.detail);
 		ui.clear_children(label);
 		let word = &item.word[cut..];
 		let split = if is_path(item.kind) {

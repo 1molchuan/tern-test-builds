@@ -483,7 +483,7 @@ fn sample(
 			if within(doc, hit, node) {
 				lattice.own += 1;
 			} else if within(doc, node, hit) {
-				continue;
+				// An ancestor took it: neither.
 			} else if paint.veiled(doc, place, node, x, y) || layer(doc, hit, part, screen) {
 				veiled += 1;
 			} else {

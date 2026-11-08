@@ -817,12 +817,21 @@ type ControlledLabel<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str, &str)>;
 type ControlledIntent<A> = Rc<dyn Fn(&mut A, ControlledSelectIntent)>;
 type ControlledEnabled = Rc<dyn Fn() -> bool>;
 
+/// The value a host last set on a controlled select (which may be no value).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum HostValue {
+	/// The host has not set a value yet.
+	Unset,
+	/// The host's last value.
+	Set(Option<String>),
+}
+
 struct ControlledSelectInner<A: 'static> {
 	root:       NodeId,
 	button:     NodeId,
 	menu:       Option<NodeId>,
 	state:      ControlledSelectState,
-	host_value: Option<Option<String>>,
+	host_value: HostValue,
 	host_open:  Option<bool>,
 	icon:       ControlledIcon<A>,
 	label:      ControlledLabel<A>,
@@ -866,7 +875,7 @@ impl<A: HasUi> ControlledSelect<A> {
 				button,
 				menu: None,
 				state: ControlledSelectState::default(),
-				host_value: None,
+				host_value: HostValue::Unset,
 				host_open: None,
 				icon: Rc::new(icon),
 				label: Rc::new(label),
@@ -949,10 +958,10 @@ impl<A: HasUi> ControlledSelect<A> {
 	/// props retain optimistic pointer changes until the host changes them.
 	pub fn update(&self, ui: &mut Ui<A>, mut state: ControlledSelectState) {
 		let mut inner = self.inner.borrow_mut();
-		if inner.host_value.as_ref() == Some(&state.value) {
+		if matches!(&inner.host_value, HostValue::Set(value) if *value == state.value) {
 			state.value.clone_from(&inner.state.value);
 		} else {
-			inner.host_value = Some(state.value.clone());
+			inner.host_value = HostValue::Set(state.value.clone());
 		}
 		if inner.host_open == Some(state.open) {
 			state.open = inner.state.open;

@@ -28,7 +28,8 @@ use stencil_ui::{
 };
 
 use super::{
-	ListboxQuery, ListboxReveal, ListboxRow, ListboxRowStyle, list_jump, render_listbox_row,
+	ListboxQuery, ListboxReveal, ListboxRow, ListboxRowNodes, ListboxRowStyle, list_jump,
+	render_listbox_row,
 };
 
 /// Default maximum number of mounted rows.
@@ -67,7 +68,7 @@ pub struct Completion<A> {
 	root:    NodeId,
 	list:    NodeId,
 	doc:     NodeId,
-	rows:    Vec<NodeId>,
+	rows:    Vec<ListboxRowNodes>,
 	ids:     Vec<String>,
 	list_id: String,
 	anchor:  Option<NodeId>,
@@ -197,7 +198,7 @@ impl<A: 'static> Completion<A> {
 			ui.on(n.root, EventKind::Click, move |app: &mut A, _| pick(app, i));
 			let hover = Rc::clone(&hover);
 			ui.on(n.root, EventKind::PointerMove, move |app: &mut A, _| hover(app, i));
-			nodes.push(n.root);
+			nodes.push(n);
 			ids.push(id);
 		}
 		if rows.len() > max_rows {
@@ -245,8 +246,9 @@ impl<A: 'static> Completion<A> {
 		self.root
 	}
 
-	/// Returns a mounted option for host-provided row decoration.
-	pub fn row(&self, i: usize) -> Option<NodeId> {
+	/// Returns a mounted option's parts (root, lead, label, detail) for
+	/// host-provided row decoration.
+	pub fn row(&self, i: usize) -> Option<ListboxRowNodes> {
 		self.rows.get(i).copied()
 	}
 
@@ -258,10 +260,7 @@ impl<A: 'static> Completion<A> {
 	/// Returns the leading slot for a row, making it available to custom
 	/// content.
 	pub fn lead_slot(&self, ui: &mut Ui<A>, i: usize) -> Option<NodeId> {
-		let lead = self
-			.rows
-			.get(i)
-			.and_then(|row| ui.children(*row).first().copied())?;
+		let lead = self.rows.get(i)?.lead;
 		ui.remove_attr(lead, "hidden");
 		Some(lead)
 	}
@@ -293,16 +292,16 @@ impl<A: 'static> Completion<A> {
 		if i >= self.rows.len() || i == self.sel {
 			return false;
 		}
-		ui.set_attr(self.rows[self.sel], "aria-selected", "false");
-		ui.remove_class(self.rows[self.sel], "sel");
-		ui.set_attr(self.rows[i], "aria-selected", "true");
-		ui.add_class(self.rows[i], "sel");
+		ui.set_attr(self.rows[self.sel].root, "aria-selected", "false");
+		ui.remove_class(self.rows[self.sel].root, "sel");
+		ui.set_attr(self.rows[i].root, "aria-selected", "true");
+		ui.add_class(self.rows[i].root, "sel");
 		self.sel = i;
 		if let Some(anchor) = self.anchor {
 			ui.set_attr(anchor, "aria-activedescendant", self.ids[i].clone());
 		}
 		if matches!(reveal, ListboxReveal::Nearest) {
-			ui.scroll_into_view(self.rows[i], ScrollBlock::Nearest);
+			ui.scroll_into_view(self.rows[i].root, ScrollBlock::Nearest);
 		}
 		true
 	}

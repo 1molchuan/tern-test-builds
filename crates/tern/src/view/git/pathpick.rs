@@ -423,7 +423,7 @@ fn render(app: &mut Tern, picker: &Picker, prefix: &str, note: impl FnOnce() -> 
 		} else {
 			Icon::File
 		};
-		if let Some(row) = completion.row(i) {
+		if let Some(row) = completion.row(i).map(|parts| parts.root) {
 			ui.add_class(row, "pp-item");
 			ui.toggle_class(row, "dir", entry.dir);
 			ui.toggle_class(row, "repo", entry.repo);
@@ -432,7 +432,7 @@ fn render(app: &mut Tern, picker: &Picker, prefix: &str, note: impl FnOnce() -> 
 			ui!(ui, lead => <span>{icon}</span>);
 		}
 		if entry.dir
-			&& let Some(row) = completion.row(i)
+			&& let Some(row) = completion.row(i).map(|parts| parts.root)
 		{
 			ui!(ui, row => <i:chev-r/>);
 		}
