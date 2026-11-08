@@ -8,9 +8,10 @@
 //! wasm32 has no grammar engine and skips this.
 //!
 //! bat's grammars keep their places: they are already linked to each other
-//! by index, so their embeds stay bat's (Markdown's fenced Rust is bat's
-//! Rust). The vendored ones come after them and win every lookup by name or
-//! extension they share with one of bat's, and their own scope includes.
+//! by index, so their embeds stay bat's. The vendored ones come after them
+//! and win every lookup by name or extension they share with one of bat's,
+//! and their own scope includes (the vendored Markdown's fenced Rust is the
+//! vendored Rust).
 
 use std::{env, fs, path::PathBuf};
 

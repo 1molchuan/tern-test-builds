@@ -16,7 +16,9 @@ first_line_match: |-
 
 variables:
   shebang_language: \b(?:cargo|rust)\b
-  non_raw_ident: '[[:alpha:]][_[:alnum:]]*|_[_[:alnum:]]+'
+  # Grouped (upstream is not): `identifier`'s `r#` and `\b` bind to both
+  # alternatives, so an identifier is consumed whole.
+  non_raw_ident: '(?:[[:alpha:]][_[:alnum:]]*|_[_[:alnum:]]+)'
   # include a word boundary at the end to ensure all possible characters are
   # consumed, to prevent catastrophic backtracking
   identifier: '(?:(?:r\#)?{{non_raw_ident}}\b)'

@@ -1476,6 +1476,30 @@ mod tests {
 		assert_eq!(token_at("rust", code, 2, "1"), Some(Token::Number));
 	}
 
+	/// Rust's `identifier` bound its `\b` to one alternative only, so the
+	/// `impl … for` lookahead could split a long type name every way it can
+	/// and ran out Oniguruma's retry limit (46 ms a line), which fails the
+	/// match: the line colored unlike the same line with a short name.
+	#[test]
+	fn rust_impl_for_survives_long_type_names() {
+		let long = "impl Dispatch<ZwpLinuxBufferParamsV1, BufferData> for State {}\n";
+		let short = "impl Dispatch<Zwp, BufferData> for State {}\n";
+		for word in ["Dispatch", "BufferData", "for", "State"] {
+			assert_eq!(token_at("rust", long, 0, word), token_at("rust", short, 0, word), "{word}");
+		}
+	}
+
+	/// bat's Markdown repeated a repeating element in its table and emphasis
+	/// lookaheads (`(?:x+)+`): a line of many code spans backtracked into
+	/// Oniguruma's retry limit (40 to 70 ms a line), which fails the match,
+	/// so a table row read as a paragraph.
+	#[test]
+	fn markdown_table_row_survives_many_code_spans() {
+		let code = "Env: `OLLAMA_HOST`, `SKETCH`, `MODELS` (csv), `STRATEGIES` (`ground`|`svg`), \
+		            `MAXTOK`, `TEMP`, `NUM_CTX`, `THINK`.\n";
+		assert_eq!(token_at("md", code, 0, "|"), Some(Token::Punctuation));
+	}
+
 	#[test]
 	fn rust_richer_categories() {
 		let code = "/// Docs\n#[derive(Debug)]\nstruct S { field: u8 }\nfn f() -> Option<u8> { let \

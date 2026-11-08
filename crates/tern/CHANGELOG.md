@@ -26,6 +26,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Corrected selection event triggers in tree views to fire only on actual item changes
+- Scrolling Markdown and code in the editor no longer lags or drives CPU up, and typing on Markdown lines full of inline code or on long Rust `impl` lines no longer stutters
 
 ## 0.9.13
 
