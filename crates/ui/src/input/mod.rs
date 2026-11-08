@@ -880,8 +880,11 @@ enum Loupe {
 /// cursor, tooltip, gestures, touch).
 #[derive(Default)]
 pub struct InputState {
-	/// Cursor the host should show.
+	/// Cursor the elements under the pointer ask for.
 	pub(crate) cursor: Cursor,
+	/// Cursor shown in its place wherever the pointer is
+	/// ([`Document::override_cursor`]).
+	cursor_override: Option<Cursor>,
 	/// The tooltip to draw now: shown once the pointer rested
 	/// [`crate::InputTuning::tooltip_delay_ms`] on an element with a `title`
 	/// (see [`Tooltip`]).
@@ -1056,9 +1059,14 @@ impl InputState {
 		self.caret_hidden
 	}
 
-	/// Cursor the host should show.
+	/// Cursor the host should show: the override
+	/// ([`Document::override_cursor`]), else the one the elements under the
+	/// pointer ask for.
 	pub const fn cursor(&self) -> Cursor {
-		self.cursor
+		match self.cursor_override {
+			Some(cursor) => cursor,
+			None => self.cursor,
+		}
 	}
 
 	/// The tooltip to draw now: shown once the pointer rested

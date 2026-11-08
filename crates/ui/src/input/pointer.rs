@@ -564,6 +564,13 @@ impl Document {
 		}
 	}
 
+	/// Shows `cursor` wherever the pointer is, in place of what the elements
+	/// under it ask for (`None`: theirs again). For tools that change what
+	/// the pointer is: the devtools' touch emulation shows a fingertip.
+	pub const fn override_cursor(&mut self, cursor: Option<Cursor>) {
+		self.input.cursor_override = cursor;
+	}
+
 	/// Returns capture to the press target (DOM `releasePointerCapture`).
 	pub const fn release_pointer_capture(&mut self) {
 		if let Some(press) = &mut self.input.press {
