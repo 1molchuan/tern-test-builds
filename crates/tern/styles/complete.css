@@ -1,8 +1,9 @@
 /* Native shell completion (view/complete.rs): a glass
    popover under the terminal cursor (over it, growing upwards, when there is
    no room below). The head holds the word being completed and the filter
-   typed after it; rows are the shell's candidates as mono words (a path's
-   parent dim) with their descriptions muted on the right, under group
+   typed after it; rows are the shell's candidates as mono words (less the
+   directory they all share with the head's word, a path's parent dim) with
+   their descriptions muted on the right, under group
    headings when there are several. 12 rows show; the list scrolls. The
    words' column sits 36px in (list 4 + row 8 + icon 16 + gap 8), which
    complete.rs's WORD_INSET lines up with the word on the line. It follows

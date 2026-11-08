@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Tab completion lists file names, not full paths: the folder every candidate shares stays in the list's search field, and typing there matches only the names
+
 ### Fixed
 
 #### omp & agent chats

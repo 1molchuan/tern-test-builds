@@ -6,7 +6,10 @@
 //! words' first column lined up with the word being completed. Rows carry
 //! an icon by kind (a file's by its name), the word in mono with its fuzzy
 //! hits tinted and the parent of a path dim, and the description muted on
-//! the right; several groups get headings. Unfiltered, the rows are listed
+//! the right; several groups get headings. Words leave out the directory
+//! they all share with the word being completed ([`shared`]; the head
+//! shows it), so `/work/src/` lists `main.rs`, not `/work/src/main.rs`,
+//! and the filter matches what the rows show. Unfiltered, the rows are listed
 //! as the shell would list them: its groups in turn, a sorted group's words
 //! in order. Keys stay here while it is open:
 //! the filter field under its head takes focus.
@@ -119,7 +122,8 @@ struct Open {
 struct Hit {
 	/// Its index in the request's items.
 	item: usize,
-	/// Matched char indices into its word.
+	/// Matched char indices into its word past the shared directory
+	/// ([`shared`]).
 	word: Vec<usize>,
 	/// Matched char indices into its description (when only it matched).
 	desc: Vec<usize>,
@@ -414,7 +418,8 @@ fn render(app: &mut Tern) {
 	let Some(o) = &mut c.open else {
 		return;
 	};
-	let mut hits = rank(&o.request, &filter);
+	let cut = shared(&o.request);
+	let mut hits = rank(&o.request, cut, &filter);
 	let found = hits.len();
 	hits.truncate(LIMIT);
 	o.sel = 0;
@@ -446,7 +451,7 @@ fn render(app: &mut Tern) {
 				.map_or("Other", |g| heading(&g.name));
 			ui!(ui, list => <div class="tn-cmp-g">{name.to_owned()}</div>);
 		}
-		rows.push(mount_row(ui, list, item, hit, i == 0));
+		rows.push(mount_row(ui, list, item, &item.word[cut..], hit, i == 0));
 	}
 	if hits.is_empty() {
 		let empty = if o.finding {
@@ -468,9 +473,16 @@ fn render(app: &mut Tern) {
 	ui.set_scroll(list, 0.0, 0.0);
 }
 
-/// One `.tn-cmp-row`: the kind's icon, the word (a path's parent dim) and
-/// the description.
-fn mount_row(ui: &mut Ui<Tern>, list: NodeId, item: &Item, hit: &Hit, on: bool) -> NodeId {
+/// One `.tn-cmp-row`: the kind's icon, `word` (the part of the item's past
+/// the shared directory; a path's parent dim) and the description.
+fn mount_row(
+	ui: &mut Ui<Tern>,
+	list: NodeId,
+	item: &Item,
+	word: &str,
+	hit: &Hit,
+	on: bool,
+) -> NodeId {
 	let r = ui!(ui, list =>
 		<div class="tn-cmp-row" role="option" aria-selected={if on { "true" } else { "false" }}>
 			<span ref=ic class="tn-cmp-ic"/>
@@ -479,15 +491,14 @@ fn mount_row(ui: &mut Ui<Tern>, list: NodeId, item: &Item, hit: &Hit, on: bool) 
 	);
 	Component::<Tern>::mount(icon(item), ui, r.ic);
 	let split = if is_path(item.kind) {
-		parent_len(&item.word)
+		parent_len(word)
 	} else {
 		0
 	};
-	let (parent, name) = item
-		.word
+	let (parent, name) = word
 		.char_indices()
 		.nth(split)
-		.map_or((item.word.as_str(), ""), |(at, _)| item.word.split_at(at));
+		.map_or((word, ""), |(at, _)| word.split_at(at));
 	let (dim_hits, name_hits): (Vec<usize>, Vec<usize>) = hit.word.iter().partition(|&&h| h < split);
 	if !parent.is_empty() {
 		let dim = ui!(ui, r.word => <span class="dim"/>).root;
@@ -696,19 +707,22 @@ fn listed(request: &Request) -> Vec<usize> {
 /// candidate as the shell would list it ([`listed`]). Ranked in tiers:
 /// words the typing continues (`prefix` + `filter`), words (or their last
 /// path part) starting with the filter, other fuzzy hits in words, hits in
-/// descriptions; by fuzzy score within a tier, then as listed.
-fn rank(request: &Request, filter: &str) -> Vec<Hit> {
+/// descriptions; by fuzzy score within a tier, then as listed. Words and
+/// the prefix are matched past their first `cut` bytes, the directory they
+/// share ([`shared`]): what the rows show.
+fn rank(request: &Request, cut: usize, filter: &str) -> Vec<Hit> {
 	let _span = tracing::trace_span!("completion_rank", count = request.items.len()).entered();
 	let place = listed(request);
-	let typed = format!("{}{filter}", request.prefix);
-	let skip = request.prefix.chars().count();
+	let prefix = &request.prefix[cut..];
+	let typed = format!("{prefix}{filter}");
+	let skip = prefix.chars().count();
 	let width = filter.chars().count();
 	let mut ranked: Vec<((u8, f64, usize), Hit)> = request
 		.items
 		.iter()
 		.enumerate()
 		.filter_map(|(i, item)| {
-			let word = item.word.as_str();
+			let word = &item.word[cut..];
 			let at = place[i];
 			if filter.is_empty() {
 				return Some(((0, 0.0, at), Hit { item: i, word: Vec::new(), desc: Vec::new() }));
@@ -740,6 +754,24 @@ fn rank(request: &Request, filter: &str) -> Vec<Hit> {
 	let mut hits: Vec<Hit> = ranked.into_iter().map(|(_, hit)| hit).collect();
 	hits.sort_by_key(|h| order.iter().position(|&g| g == request.items[h.item].group));
 	hits
+}
+
+/// Bytes of the directory every candidate's word shares with the prefix
+/// (`/work/src/ma` with `/work/src/main.rs` and `/work/src/map/` → 10),
+/// which the rows leave out. Words that split inside the prefix's
+/// directory (the shell matched it ignoring case) share the directories
+/// before the split; a word that is the directory itself keeps it all.
+fn shared(request: &Request) -> usize {
+	let prefix = request.prefix.as_bytes();
+	let dir = |len: usize| prefix[..len].iter().rposition(|&b| b == b'/').map_or(0, |at| at + 1);
+	request.items.iter().fold(dir(prefix.len()), |end, item| {
+		let word = item.word.as_bytes();
+		if end == 0 || (word.len() > end && word.starts_with(&prefix[..end])) {
+			return end;
+		}
+		let same = prefix[..end].iter().zip(word).take_while(|(a, b)| a == b).count();
+		dir(same.min(end - 1))
+	})
 }
 
 /// Whether `word` starts with `start`, ignoring case.
@@ -798,7 +830,7 @@ mod tests {
 	use stencil_term::completion::{Group, Item, ItemKind, Request};
 	use stencil_ui::{Held, Key};
 
-	use super::{Act, act, covers, heading, rank};
+	use super::{Act, Hit, act, covers, heading, rank, shared};
 
 	fn item(word: &str, desc: Option<&str>, group: Option<usize>) -> Item {
 		Item {
@@ -826,8 +858,12 @@ mod tests {
 		}
 	}
 
+	fn hits(r: &Request, filter: &str) -> Vec<Hit> {
+		rank(r, shared(r), filter)
+	}
+
 	fn words(r: &Request, filter: &str) -> Vec<String> {
-		rank(r, filter)
+		hits(r, filter)
 			.into_iter()
 			.map(|h| r.items[h.item].word.clone())
 			.collect()
@@ -850,11 +886,40 @@ mod tests {
 		// "fet" continues "fetch-all"; "t" is a fuzzy hit in the features;
 		// the owl has no "t" in its word, only in its description.
 		assert_eq!(words(&r, "t"), ["fetch-all", "feature/lens-x", "feature/lens", "fe-owl"]);
-		assert_eq!(rank(&r, "t")[0].word, [2], "the typed char continues the prefix");
-		assert_eq!(rank(&r, "t")[3].desc, [0]);
+		assert_eq!(hits(&r, "t")[0].word, [2], "the typed char continues the prefix");
+		assert_eq!(hits(&r, "t")[3].desc, [0]);
 		// Last path parts starting with the filter, then a description hit.
 		assert_eq!(words(&r, "lens"), ["feature/lens-x", "feature/lens", "fe-owl"]);
 		assert_eq!(words(&r, "zz"), Vec::<String>::new());
+	}
+
+	#[test]
+	fn paths_match_past_the_directory_they_share() {
+		let r = request(
+			"/work/sys/sy",
+			vec![
+				item("/work/sys/agents.md", None, None),
+				item("/work/sys/sync.md", None, None),
+				item("/work/sys/system/", None, None),
+			],
+			&[],
+		);
+		// Every full path has a "y" then an "s"; one name does.
+		assert_eq!(words(&r, "ys"), ["/work/sys/system/"]);
+		// "sys" continues "system/": the typed char is its third.
+		assert_eq!(hits(&r, "s")[0].word, [2]);
+	}
+
+	#[test]
+	fn the_shared_directory_ends_where_words_split_and_never_empties_one() {
+		let r = |prefix: &str, words: &[&str]| {
+			shared(&request(prefix, words.iter().map(|w| item(w, None, None)).collect(), &[]))
+		};
+		assert_eq!(r("/work/pi/sy", &["/work/pi/sync.md", "/work/pi/system/"]), 9);
+		// Matched ignoring case: the directories before the split.
+		assert_eq!(r("/work/Pi/sy", &["/work/pi/sync.md", "/work/pi/system/"]), 6);
+		assert_eq!(r("src/", &["src/", "src/main.rs"]), 0);
+		assert_eq!(r("feature/le", &["feature/lens", "fe-owl"]), 0);
 	}
 
 	#[test]
