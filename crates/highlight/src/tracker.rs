@@ -30,11 +30,13 @@
 //! - **No flash.** An edit keeps the edited lines' spans (and shifts all later
 //!   ones) until new ones arrive; [`Tracker::lex_now`] re-lexes the edited line
 //!   synchronously when its start state is cached (the worker publishes start
-//!   states for the viewport's lines). A line wider than the viewport lexes
-//!   only through the columns it shows plus [`NOW_MARGIN`] (syntect costs about
-//!   0.8 µs a char of dense code), keeps spans for the shown part and is
-//!   [`Exact::Speculative`] until the worker's exact re-lex, which follows
-//!   every edit.
+//!   states for a band of [`STARTS_MARGIN`] lines around the viewport, which
+//!   moves only once the viewport leaves it: scrolling re-lexes a band's worth
+//!   of lines at a time, not a checkpoint's lead-in per line). A line wider
+//!   than the viewport lexes only through the columns it shows plus
+//!   [`NOW_MARGIN`] (syntect costs about 0.8 µs a char of dense code), keeps
+//!   spans for the shown part and is [`Exact::Speculative`] until the worker's
+//!   exact re-lex, which follows every edit.
 //! - **Batches** publish every [`BATCH_TIME`] of work or [`BATCH_LINES`] lines
 //!   and call `wake`; while [`Tracker::pause`]d nothing is published and the
 //!   worker parks.
@@ -115,6 +117,11 @@ const CHECKPOINT: usize = 32;
 const WINDOW: usize = 8192;
 /// The window recenters when the viewport comes this close to its edge.
 const MARGIN: usize = 1024;
+/// Lines past each edge of the viewport whose start states the UI keeps;
+/// the band recenters when the viewport leaves it. Each recentering
+/// re-lexes the lines it adds from the checkpoint above them, so a band a
+/// checkpoint wide re-lexes each line scrolled through about twice.
+const STARTS_MARGIN: usize = CHECKPOINT;
 /// Most lines one published batch holds before `wake`.
 const BATCH_LINES: usize = 400;
 /// Most work one published batch holds before `wake`.
@@ -150,7 +157,8 @@ pub struct Tracker {
 	shared:      Arc<Shared>,
 	/// Spans of the lines around the viewport.
 	win:         Ring<Slot>,
-	/// Start states of the viewport's lines, for [`Self::lex_now`].
+	/// Start states of the viewport's lines and [`STARTS_MARGIN`] around
+	/// them, for [`Self::lex_now`].
 	starts:      Ring<Option<Box<State>>>,
 	/// Lines of the current text.
 	len:         usize,
@@ -610,16 +618,16 @@ impl Tracker {
 		self.shared.poke();
 	}
 
-	/// Sets the viewport's rows (plus overscan): they are lexed first, and
-	/// their spans and start states cached. `cols` bounds the chars at a
-	/// line's start it shows (its right edge, scrolled; `None`: whole lines,
-	/// as when wrapping), which is all [`Self::lex_now`] needs exact.
+	/// Sets the viewport's rows (plus overscan): they are lexed first, their
+	/// spans cached, and their start states with those of a band around them
+	/// ([`STARTS_MARGIN`]). `cols` bounds the chars at a line's start it
+	/// shows (its right edge, scrolled; `None`: whole lines, as when
+	/// wrapping), which is all [`Self::lex_now`] needs exact.
 	pub fn want(&mut self, rows: Range<usize>, cols: Option<usize>) {
 		self.cols = cols;
 		let len = self.len;
 		let start = rows.start.min(len);
 		let rows = start..rows.end.clamp(start, len).min(start + WINDOW);
-		self.starts.realign(rows.clone(), &mut reset_start);
 		let win = self.win.range();
 		let keep = win.start <= rows.start
 			&& rows.end <= win.end
@@ -631,11 +639,22 @@ impl Tracker {
 			let base = rows.start.saturating_sub(pad).min(len - span);
 			self.win.realign(base..base + span, &mut Slot::reset);
 		}
+		// The band moves only once the viewport leaves it, so scrolling asks
+		// for a re-lex every `STARTS_MARGIN` lines, not every line. Start
+		// states only arrive for lines of the window.
+		let win = self.win.range();
+		let held = self.starts.range();
+		let covers = held.start <= rows.start && rows.end <= held.end;
+		if !covers || held.start < win.start || held.end > win.end {
+			let band = rows.start.saturating_sub(STARTS_MARGIN).max(win.start)
+				..(rows.end + STARTS_MARGIN).min(win.end);
+			self.starts.realign(band, &mut reset_start);
+		}
 		self.ask();
 	}
 
-	/// Publishes the viewport and window to the worker and asks for the
-	/// viewport's lines that lack exact spans or start states: an exact
+	/// Publishes the start-state band and window to the worker and asks for
+	/// the band's lines that lack exact spans or start states: an exact
 	/// re-lex below the frontier, a speculative lex far past it. Runs on
 	/// every want and sync, so lines the worker passed while they were
 	/// outside the window are asked for as soon as they are missed.
@@ -1951,7 +1970,7 @@ mod tests {
 		settle(&mut t, 9_990..10_010);
 		let lexed = t.shared.lexed.load(Ordering::Relaxed);
 		// ≤ 31 lines back to the checkpoint, ≤ 32 on to the next one, and the
-		// viewport's start states re-lexed.
+		// start states of the viewport's band re-lexed.
 		assert!(lexed <= 120, "{lexed} lines lexed for a one-line edit");
 		assert_rows(&t, &lines, 9_990..10_010);
 	}
@@ -2063,6 +2082,28 @@ mod tests {
 		assert!(t.lex_now(at, &lines[at]));
 		settle(&mut t, 0..60);
 		assert_eq!(t.spans(at), Some((&scratch(&lines)[at][..], Exact::Exact)));
+	}
+
+	#[test]
+	fn scrolling_lexes_each_line_about_once() {
+		let mut t = tracker(rust(2_000));
+		settle(&mut t, 0..60);
+		let before = t.shared.lexed.load(Ordering::Relaxed);
+		// A line at a time, as a slow wheel scroll does, both ways. Every row
+		// the viewport brings in needs a start state for typing there.
+		let tops: Vec<usize> = (1..=1_000).chain((0..1_000).rev()).collect();
+		for &top in &tops {
+			settle(&mut t, top..top + 60);
+			assert!(
+				(top..top + 60).all(|l| t.starts.get(l).is_some_and(Option::is_some)),
+				"rows {top}.. lack start states"
+			);
+		}
+		let lexed = t.shared.lexed.load(Ordering::Relaxed) - before;
+		let scrolled = u64::try_from(tops.len()).unwrap_or(u64::MAX);
+		// Each line scrolled in costs a lex, plus a checkpoint's worth of
+		// lead-in per re-lex: not a lead-in per scroll step.
+		assert!(lexed <= 2 * scrolled, "{lexed} lines lexed scrolling {scrolled} rows");
 	}
 
 	#[test]
