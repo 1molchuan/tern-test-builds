@@ -5,10 +5,11 @@
 //! own members (`tern.block`, `tern.command`, …) to the table `install`
 //! returns.
 //!
-//! Processes run on the shared I/O runtime; requests and owners' blocking
-//! work ([`awaitable::Awaitable::off_thread`]) run on threads of their own
-//! ([`off_thread`]). Results wait in `State::finished` until [`finished`]
-//! hands them to the callback or awaitable on the VM's thread.
+//! Processes run on the shared I/O runtime; owners' blocking work
+//! ([`awaitable::Awaitable::off_thread`]) runs on threads of its own and
+//! requests on a few shared ones ([`off_thread`]). Results wait in
+//! `State::finished` until [`finished`] hands them to the callback or
+//! awaitable on the VM's thread.
 
 use std::{
 	rc::Rc,
@@ -152,30 +153,33 @@ pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
 	ready
 }
 
-/// Runs `work` on a new thread named `name` and registers `cb` for its
+/// Work [`off_thread`] hands to a thread: it runs, queues its outcome and
+/// wakes the VM's owner.
+type Job = Box<dyn FnOnce() + Send>;
+
+/// Runs `work` on a thread `start` provides and registers `cb` for its
 /// outcome: the thread queues it in `State::finished` and wakes the VM's
 /// owner, which hands it over through [`finished`].
 ///
 /// # Errors
-/// When the thread cannot be started (`cb` is dropped).
+/// When `start` cannot start a thread (`cb` is dropped).
 fn off_thread(
 	state: &State,
-	name: &str,
+	start: impl FnOnce(Job) -> std::io::Result<()>,
 	id: u64,
 	cb: Option<Function>,
 	work: impl FnOnce() -> Outcome + Send + 'static,
 ) -> mlua::Result<()> {
 	let finished = Arc::clone(&state.finished);
 	let wake = state.wake.clone();
-	Builder::new(name, Qos::User)
-		.spawn(move || {
-			let outcome = work();
-			finished
-				.lock()
-				.push(Finished { id, at: Instant::now(), outcome });
-			wake.wake();
-		})
-		.map_err(mlua::Error::external)?;
+	start(Box::new(move || {
+		let outcome = work();
+		finished
+			.lock()
+			.push(Finished { id, at: Instant::now(), outcome });
+		wake.wake();
+	}))
+	.map_err(mlua::Error::external)?;
 	// Only the VM's thread drains `finished`, so registering after the
 	// spawn cannot miss the outcome.
 	if let Some(cb) = cb {
@@ -185,6 +189,11 @@ fn off_thread(
 			.insert(id, (cb, state.callback_scope.get()));
 	}
 	Ok(())
+}
+
+/// [`off_thread`]'s start on a new thread of its own named `name`.
+fn thread(name: &str) -> impl FnOnce(Job) -> std::io::Result<()> + '_ {
+	move |job| Builder::new(name, Qos::User).spawn(job).map(drop)
 }
 
 /// Runs asynchronous work on the shared I/O runtime and queues its result for

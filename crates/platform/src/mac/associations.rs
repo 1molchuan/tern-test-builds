@@ -403,7 +403,7 @@ fn our_bundle_ids(app: &AppIdentity) -> Vec<String> {
 
 /// The `.app` the process runs from and its bundle id, if any.
 fn running_bundle() -> Option<(PathBuf, String)> {
-	let bundle = NSBundle::mainBundle();
+	let bundle = super::main_bundle()?;
 	let id = bundle.bundleIdentifier()?.to_string();
 	let path = PathBuf::from(bundle.bundlePath().to_string());
 	path
@@ -416,7 +416,7 @@ fn running_bundle() -> Option<(PathBuf, String)> {
 #[cfg(feature = "associations")]
 fn declaring_bundle(associations: &Associations) -> Option<PathBuf> {
 	let (path, _) = running_bundle()?;
-	let bundle = NSBundle::mainBundle();
+	let bundle = super::main_bundle()?;
 	let schemes =
 		info_strings(&bundle, ns_string!("CFBundleURLTypes"), &[ns_string!("CFBundleURLSchemes")]);
 	let types = info_strings(&bundle, ns_string!("CFBundleDocumentTypes"), &[

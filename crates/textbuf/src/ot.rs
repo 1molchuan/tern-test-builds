@@ -282,8 +282,20 @@ impl Client {
 
 	/// Another replica's change, sequenced as `version`: returns it
 	/// transformed to apply to this replica's text (map selections and
-	/// history through the result).
-	pub fn remote(&mut self, version: u64, changes: &ChangeSet) -> ChangeSet {
+	/// history through the result). `None`, changing nothing, when it was
+	/// made against another text than the one this replica's own unacked
+	/// changes start from: the replica is out of step with the server and
+	/// must be read again.
+	pub fn remote(&mut self, version: u64, changes: &ChangeSet) -> Option<ChangeSet> {
+		let base = self
+			.inflight
+			.as_ref()
+			.map(|(_, c)| c)
+			.or(self.pending.as_ref())
+			.map(ChangeSet::base_len);
+		if base.is_some_and(|base| base != changes.base_len()) {
+			return None;
+		}
 		let mut r = changes.clone();
 		if let Some((_, c)) = &mut self.inflight {
 			let r2 = r.transform(c, Side::Left);
@@ -296,7 +308,7 @@ impl Client {
 			r = r2;
 		}
 		self.acked = version;
-		r
+		Some(r)
 	}
 
 	/// After a reconnect: the in-flight change again, same sequence number,

@@ -303,6 +303,17 @@ fn a_paused_hooks_due_callbacks_wait_for_the_pause_to_end() {
 }
 
 #[test]
+fn timer_delays_past_the_clock_raise_and_negative_ones_fire_at_once() {
+	let f = fixture(&[]);
+	for ms in ["math.huge", "-math.huge", "0/0", "1e300"] {
+		assert!(run(&f, &format!("tern.timer({ms}, function() end)")).is_err(), "{ms}");
+	}
+	assert!(f.vm.next_deadline().is_none(), "nothing scheduled");
+	run(&f, "tern.timer(-5, function() end)").unwrap();
+	assert_eq!(f.vm.ready().len(), 1);
+}
+
+#[test]
 fn timers_surface_through_ready() {
 	let f = fixture(&[]);
 	run(

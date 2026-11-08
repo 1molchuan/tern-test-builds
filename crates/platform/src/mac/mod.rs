@@ -97,4 +97,15 @@ mod window;
 
 pub use host::{Host, Proxy, Window};
 pub use keyboard::keyboard_layout;
+use objc2::{ClassType as _, msg_send, rc::Retained};
+use objc2_foundation::NSBundle;
 pub use window::run;
+
+/// The process's main bundle; `None` when macOS cannot locate the
+/// executable the process runs, where `NSBundle::mainBundle` panics (a
+/// `tern remote` host's process hit that).
+fn main_bundle() -> Option<Retained<NSBundle>> {
+	// SAFETY: `+[NSBundle mainBundle]` takes no arguments and returns the
+	// bundle or nil.
+	unsafe { msg_send![NSBundle::class(), mainBundle] }
+}

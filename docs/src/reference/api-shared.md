@@ -478,13 +478,15 @@ type FetchResult = {
 }
 ```
 
-Sends one HTTP/1.1 request from this context's machine, on its own thread,
+Sends one HTTP/1.1 request from this context's machine, off the VM's thread,
 and returns at once (nothing with a callback, an awaitable without one).
 In the host context that is the session
 daemon's machine, so a remote host's plugins fetch from that host; in the
 window context it is the machine showing the window. When the whole response
 has been read, or the request failed, `cb` runs on the VM's thread as hook
-`fetch`. Unlike `tern.process.run`, it works on iOS.
+`fetch`. Unlike `tern.process.run`, it works on iOS. At most 16 requests of
+all plugins in the process run at once; the rest wait their turn, and their
+timeouts start when they do.
 
 Without `cb`, `fetch(url, opts?)` returns an `Awaitable<FetchResult>`.
 Network errors still set `result.error`; malformed arguments still raise

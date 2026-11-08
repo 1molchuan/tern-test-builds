@@ -23,6 +23,10 @@ versions (`src/changelog.rs`).
 - Dragging tabs, Git refs or notebook cells near the edge of a list scrolls it
 - Search and filter fields have a clear button
 
+#### iOS & Android
+
+- The drawer taps lightly when a swipe snaps it open or shut, and its tabs light up under your finger the moment you touch them
+
 ### Fixed
 
 - Corrected selection event triggers in tree views to fire only on actual item changes
@@ -32,12 +36,19 @@ versions (`src/changelog.rs`).
 - Running out of graphics memory or losing the graphics device no longer crashes Tern
 - Tern no longer crashes at launch on slow OpenGL drivers (Linux and Windows)
 - Tern no longer crashes when the terminal or SSH session it prints to closes, such as under `tern remote serve` or `tern web serve`
+- A file edited from two places at once (another window, a remote host) no longer crashes Tern when the copies fall out of step: Tern reads the file again and shows both versions to choose from
+- Dragging a tab while the tab strip changes no longer crashes Tern
+- Agent chats and omp sessions on a remote host no longer crash Tern after it reconnects
 
 #### Linux
 
 - Tern no longer crashes at launch when libxcb is missing (such as on NixOS): it says which display libraries it could not load
 - Tern no longer crashes on Intel graphics under Wayland when showing a frame fails
 - A rare crash on X11 when a window was maximized, minimized or made full screen is gone
+
+#### macOS
+
+- `tern remote` hosts on macOS no longer crash now and then when they start the session daemon
 
 #### omp & agent chats
 
@@ -46,6 +57,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - `tern.timer` with an infinite or enormous delay raises an error instead of crashing Tern
+- A plugin sending many `tern.fetch` requests at once no longer starves Tern of threads and crashes it: at most 16 requests run at a time, the rest wait their turn
 
 ## 0.9.13
 

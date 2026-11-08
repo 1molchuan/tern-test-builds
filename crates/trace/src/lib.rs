@@ -111,9 +111,9 @@
 //!   command lines of the user's own commands (their program name is fine),
 //!   URLs' queries.
 //! - What a person running a command reads (usage, results, prompts, a server's
-//!   banner) goes to standard output or error with [`outln!`]/[`errln!`]:
-//!   their reader may leave first (a closed pipe, terminal or SSH session),
-//!   which drops the line where `println!`/`eprintln!` panic.
+//!   banner) goes to standard output or error with [`outln!`]/[`errln!`]: their
+//!   reader may leave first (a closed pipe, terminal or SSH session), which
+//!   drops the line where `println!`/`eprintln!` panic.
 
 #[cfg(target_arch = "wasm32")]
 mod console;

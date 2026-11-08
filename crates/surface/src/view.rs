@@ -3902,8 +3902,15 @@ fn blocks<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, rebuild: bool, decor: &mut 
 	let line = cx.st.text_line();
 	let b = &mut cx.st.blocks;
 	let stamp = |id: &str| doc.get(id).map_or_default(Node::subtree);
-	// A new child list (or a redraw of everything) takes every mark again.
-	let fresh = force || b.version != node.version() || b.sigs.len() != ids.len();
+	// A new child list (or a redraw of everything) takes every mark again. A
+	// document read anew (a remote session's after reconnects) can list other
+	// blocks under the same `version`: blocks without a key, which the passes
+	// below look up.
+	let fresh = force
+		|| b.version != node.version()
+		|| b.sigs.len() != ids.len()
+		|| ((rebuild || b.subtree != node.subtree())
+			&& ids.iter().any(|id| !b.keys.contains_key(id)));
 	if fresh {
 		let mut old = std::mem::take(&mut b.keys);
 		b.keys.reserve(ids.len());

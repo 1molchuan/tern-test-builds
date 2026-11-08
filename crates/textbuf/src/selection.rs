@@ -316,6 +316,14 @@ mod tests {
 	}
 
 	#[test]
+	fn clamping_lands_on_char_boundaries_within_the_text() {
+		let text = Rope::from("aь拿");
+		let mut sels = Selections::new([Selection::new(2, 5), Selection::caret(99)], 0);
+		sels.clamp(&text);
+		assert_eq!(sels.as_slice(), [Selection::new(1, 3), Selection::caret(6)]);
+	}
+
+	#[test]
 	fn mapping_moves_carets_after_inserts_and_keeps_ranges_tight() {
 		let mut sels = Selections::new([Selection::caret(2), Selection::new(5, 8)], 0);
 		let mut b = ChangeSet::builder(10);

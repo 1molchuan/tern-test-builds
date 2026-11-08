@@ -1,6 +1,8 @@
-//! `tern.fetch(url, opts?, cb)`: one HTTP/1.1 request off the VM's thread,
-//! its whole response handed to `cb({status, headers, body, error,
-//! timed_out})` through [`crate::vm::Vm::ready`] (after the VM's wake).
+//! `tern.fetch(url, opts?, cb)`: one HTTP/1.1 request off the VM's thread
+//! (on one of at most [`THREADS`] shared by every plugin, in turn when all
+//! are busy), its whole response handed to `cb({status, headers, body,
+//! error, timed_out})` through [`crate::vm::Vm::ready`] (after the VM's
+//! wake).
 //!
 //! Every status is a response. A request that got no whole response (no
 //! host, refused, TLS, the timeout, a body over 16 MiB) has `status` 0 and
@@ -8,16 +10,18 @@
 //! agent per VM keeps connections alive, checks certificates against the
 //! platform's trust store and takes proxies from the environment.
 
-use std::{cell::OnceCell, rc::Rc, time::Duration};
+use std::{cell::OnceCell, collections::VecDeque, io, rc::Rc, time::Duration};
 
 use mlua::{Function, Lua, Table, Value};
+use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 use ureq::{
 	Agent, AsSendBody, Body,
 	http::{HeaderMap, Request, Response, Uri},
 	tls::{RootCerts, TlsConfig, TlsProvider},
 };
 
-use super::Outcome;
+use super::{Job, Outcome};
 use crate::vm::{Awaitable, Cap, State};
 
 /// Most response body bytes; a longer body fails the request.
@@ -28,6 +32,15 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// `User-Agent` of requests whose `headers` don't set one.
 const USER_AGENT: &str = "Tern";
+
+/// Most requests in flight at once, process-wide; later ones wait their
+/// turn. Each holds a thread for up to its timeout (and the resolver starts
+/// one more per lookup): a plugin firing requests without bound took every
+/// thread the process may have, and each thread start after that failed.
+const THREADS: usize = 16;
+
+/// Requests waiting for a thread, and how many threads run requests.
+static QUEUE: Mutex<(VecDeque<Job>, usize)> = Mutex::new((VecDeque::new(), 0));
 
 /// A response that arrived whole.
 pub(super) struct Answer {
@@ -70,12 +83,55 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 				Some(value) => value.borrow::<Awaitable>()?.id,
 				None => state.id(),
 			};
-			super::off_thread(&state, "tern-plugin-fetch", id, cb, move || {
-				Outcome::Fetch(send(&agent, out))
-			})?;
+			super::off_thread(&state, start, id, cb, move || Outcome::Fetch(send(&agent, out)))?;
 			Ok(value.map_or(Value::Nil, Value::UserData))
 		})?,
 	)
+}
+
+/// Runs `job` on a request thread: a new one while fewer than [`THREADS`]
+/// run, else after the jobs queued before it, on the first thread free.
+///
+/// # Errors
+/// When a new thread cannot be started.
+fn start(job: Job) -> io::Result<()> {
+	let mut queue = QUEUE.lock();
+	if queue.1 == THREADS {
+		queue.0.push_back(job);
+		return Ok(());
+	}
+	queue.1 += 1;
+	drop(queue);
+	Builder::new("tern-plugin-fetch", Qos::User)
+		.spawn(move || {
+			let slot = Slot;
+			let mut job = job;
+			loop {
+				job();
+				let mut queue = QUEUE.lock();
+				let Some(next) = queue.0.pop_front() else {
+					// Under the lock that found the queue empty: a request queued
+					// after it starts a thread of its own.
+					queue.1 -= 1;
+					std::mem::forget(slot);
+					return;
+				};
+				drop(queue);
+				job = next;
+			}
+		})
+		.map(drop)
+		.inspect_err(|_| QUEUE.lock().1 -= 1)
+}
+
+/// A request thread's place among the [`THREADS`]: given back when a request
+/// panics and ends the thread.
+struct Slot;
+
+impl Drop for Slot {
+	fn drop(&mut self) {
+		QUEUE.lock().1 -= 1;
+	}
 }
 
 /// The callback's argument for `response`.

@@ -15,7 +15,7 @@ use objc2_app_kit::{
 	NSImage, NSImageScaling, NSImageView, NSRequestUserAttentionType, NSResponder, NSView,
 };
 use objc2_foundation::{
-	MainThreadMarker, NSBundle, NSData, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL,
+	MainThreadMarker, NSData, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL,
 };
 
 use crate::Progress;
@@ -121,14 +121,15 @@ pub fn install_app_icon(mtm: MainThreadMarker) {
 		return;
 	};
 	let _span = tracing::debug_span!("install_app_icon", bytes = icon.icns.len()).entered();
-	let bundle = NSBundle::mainBundle();
-	let declared = ["CFBundleIconFile", "CFBundleIconName"]
-		.into_iter()
-		.any(|key| {
-			bundle
-				.objectForInfoDictionaryKey(&NSString::from_str(key))
-				.is_some()
-		});
+	let declared = super::main_bundle().is_some_and(|bundle| {
+		["CFBundleIconFile", "CFBundleIconName"]
+			.into_iter()
+			.any(|key| {
+				bundle
+					.objectForInfoDictionaryKey(&NSString::from_str(key))
+					.is_some()
+			})
+	});
 	if declared {
 		return;
 	}

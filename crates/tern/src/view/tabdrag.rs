@@ -379,11 +379,17 @@ fn place(app: &mut Tern) {
 	let scroll = app.ui.node(host(app, p.list)).scroll[along] - p.scroll_start;
 	let travel = p.zoom.local(p.at[along] - p.start[along] + scroll);
 	let (from, held) = (p.from, p.slots[p.from]);
-	let (first, last) = (p.slots[0], p.slots[p.slots.len() - 1]);
-	let offset = travel.clamp(
-		first.start - held.start - OVERDRAG,
-		last.start + last.size - (held.start + held.size) + OVERDRAG,
-	);
+	// The list's extent from every slot: the first and last slot need not
+	// be its ends (tabs measured while they move), and bounds taken from
+	// them crossed.
+	let (low, high) = p
+		.slots
+		.iter()
+		.fold((held.start, held.start + held.size), |(lo, hi), s| {
+			(lo.min(s.start), hi.max(s.start + s.size))
+		});
+	let offset =
+		travel.clamp(low - held.start - OVERDRAG, high - (held.start + held.size) + OVERDRAG);
 	let center = held.center() + offset;
 	let after = p.slots[from + 1..]
 		.iter()

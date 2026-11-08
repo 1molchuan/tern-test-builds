@@ -34,10 +34,9 @@ use std::{
 use linux as host;
 #[cfg(target_os = "macos")]
 use macos as host;
+use stencil_trace::errln;
 #[cfg(windows)]
 use windows as host;
-
-use stencil_trace::errln;
 
 use crate::limits::Limits;
 

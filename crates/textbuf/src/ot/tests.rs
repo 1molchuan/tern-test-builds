@@ -61,7 +61,10 @@ fn deliver(me: usize, r: &mut Replica, msg: &Edited) {
 		assert_eq!(r.sync.inflight_seq(), Some(msg.seq));
 		r.sync.ack(msg.version);
 	} else {
-		let local = r.sync.remote(msg.version, &msg.changes);
+		let local = r
+			.sync
+			.remote(msg.version, &msg.changes)
+			.expect("a replica in step takes every change");
 		local.apply_to_string(&mut r.text);
 	}
 }
@@ -162,6 +165,22 @@ fn clients_and_server_converge_under_random_interleavings() {
 			assert_eq!(r.sync.version(), hub.server.version());
 		}
 	}
+}
+
+#[test]
+fn a_remote_change_against_another_text_leaves_the_replica_untouched() {
+	let mut c = Client::new(0);
+	c.local(&ChangeSet::insert(4, 4, "!"));
+	let out = c.send().expect("pending goes out");
+	assert_eq!(out.seq, 1);
+	assert!(c.remote(1, &ChangeSet::insert(7, 0, "x")).is_none(), "base 7 does not fit base 4");
+	assert_eq!(c.version(), 0, "an unfit change is not taken");
+	assert_eq!(c.inflight(), Some(&ChangeSet::insert(4, 4, "!")));
+	let fit = c
+		.remote(1, &ChangeSet::insert(4, 0, "x"))
+		.expect("same base");
+	assert_eq!(fit, ChangeSet::insert(5, 0, "x"));
+	assert_eq!(c.version(), 1);
 }
 
 #[test]

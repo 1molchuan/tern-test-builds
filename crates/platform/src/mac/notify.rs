@@ -24,7 +24,7 @@ use objc2::{
 	runtime::{Bool, ProtocolObject},
 };
 use objc2_foundation::{
-	MainThreadMarker, NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSSet, NSString,
+	MainThreadMarker, NSArray, NSError, NSObject, NSObjectProtocol, NSSet, NSString,
 };
 use objc2_user_notifications::{
 	UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
@@ -188,7 +188,7 @@ pub fn window_closed(view: &StencilView) {
 
 /// Whether the app runs from a bundle (the center needs one).
 fn bundled() -> bool {
-	NSBundle::mainBundle().bundleIdentifier().is_some()
+	super::main_bundle().is_some_and(|bundle| bundle.bundleIdentifier().is_some())
 }
 
 /// The notification center, or `None` for an unbundled app.

@@ -10,7 +10,7 @@ use std::{
 };
 
 use objc2::rc::Retained;
-use objc2_foundation::{NSBundle, NSString};
+use objc2_foundation::NSString;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use crate::{Agent, AgentError};
@@ -21,7 +21,9 @@ use crate::{Agent, AgentError};
 /// [`AgentError::Unavailable`] when the process runs from no bundle, or
 /// from one that does not carry the agent.
 fn service(agent: &Agent) -> Result<(String, Retained<SMAppService>), AgentError> {
-	let bundle = NSBundle::mainBundle();
+	let Some(bundle) = super::main_bundle() else {
+		return Err(AgentError::Unavailable);
+	};
 	let Some(id) = bundle.bundleIdentifier() else {
 		return Err(AgentError::Unavailable);
 	};

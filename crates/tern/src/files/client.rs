@@ -612,6 +612,32 @@ impl Files {
 		self.pump(doc);
 	}
 
+	/// Reads `doc` again from its hub once its replica is out of step with
+	/// it (a change that does not fit the text here): the hub's text comes
+	/// as after a lost buffer ([`FileEvent::Reopened`]), and the text here
+	/// becomes the conflict's "mine". Applying the change anyway crashed.
+	pub fn resync(&mut self, doc: u64) {
+		let ticket = self.ticket();
+		let Some(d) = self.docs.get_mut(&doc) else {
+			return;
+		};
+		tracing::warn!(id = doc, "file replica out of step with its host; reading it again");
+		let host = d.host;
+		let old = d.handle.take();
+		d.resuming = Some(ticket);
+		let request = Request::Open { id: ticket, path: d.path.clone(), create: d.create };
+		if let Some(handle) = old {
+			self.by_handle.remove(&(host, handle));
+		}
+		self.tickets.insert(ticket, Ticket::Resume(doc));
+		self.ask(host, ticket, request);
+		// After the open: closing the last replica first would drop the hub's
+		// buffer, and with it unsaved changes of other windows.
+		if let (Some(handle), Some(link)) = (old, self.links.get(&host)) {
+			link.send(Request::Close { handle });
+		}
+	}
+
 	/// Saves `doc` (to `to` for Save As) once the window's changes are
 	/// acknowledged; `over` is the disk content hash the user chose to
 	/// overwrite after a [`SaveFailure::Changed`].
@@ -968,7 +994,10 @@ impl Files {
 					}
 					return;
 				}
-				let changes = d.sync.remote(version, &changes);
+				let Some(changes) = d.sync.remote(version, &changes) else {
+					self.resync(doc);
+					return;
+				};
 				let origin = if origin == DISK {
 					Origin::Disk
 				} else {

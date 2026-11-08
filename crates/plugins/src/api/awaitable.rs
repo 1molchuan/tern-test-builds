@@ -58,7 +58,9 @@ impl Awaitable {
 		let state = state(lua)?;
 		let value = hold(lua, &state, kind)?;
 		let id = value.borrow::<Self>()?.id;
-		super::off_thread(&state, thread, id, None, move || super::Outcome::Bytes(work()))?;
+		super::off_thread(&state, super::thread(thread), id, None, move || {
+			super::Outcome::Bytes(work())
+		})?;
 		Ok(value)
 	}
 }

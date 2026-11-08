@@ -1583,7 +1583,15 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				return false;
 			};
 			if !ack && let Some(text) = &d.text {
-				text.borrow_mut().apply_remote(&changes);
+				let mut text = text.borrow_mut();
+				// The text here and the one the replica's changes track parted:
+				// read it again rather than apply a change made against another.
+				if changes.base_len() != text.text.len() {
+					drop(text);
+					app.files.client.resync(doc);
+					return false;
+				}
+				text.apply_remote(&changes);
 			}
 			if origin == Origin::Disk {
 				d.updated = Some(now);

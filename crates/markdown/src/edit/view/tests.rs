@@ -852,6 +852,27 @@ fn a_megabyte_mounts_laying_out_the_viewport_and_types_touching_one_section() {
 	assert_eq!(view.coords_at_pos(&mut ui, far, 1), None, "the end is not laid out");
 }
 
+#[test]
+fn the_last_block_moved_to_the_front_keeps_every_block_drawn() {
+	let doc = corpus(16 << 10);
+	let (mut ui, mut view) = mount();
+	view.update(&mut ui, &doc, &mut PlainViews);
+	ui.update(0.0);
+	assert!(ui.children(view.root()).len() > 2, "several sections");
+	let mut blocks: Vec<Node> = doc.content().iter().cloned().collect();
+	let last = blocks.pop().expect("blocks");
+	blocks.insert(0, last);
+	let moved = NodeType::Doc.create(None, Fragment::from_vec(blocks), MarkSet::none());
+	view.update(&mut ui, &moved, &mut PlainViews);
+	ui.update(16.0);
+	let drawn: usize = ui
+		.children(view.root())
+		.iter()
+		.map(|&section| ui.children(section).len())
+		.sum();
+	assert_eq!(drawn, moved.content().child_count());
+}
+
 /// Host views: mermaid fences as figures (one unit), highlighted code.
 struct Figures {
 	/// Figures drawn.
