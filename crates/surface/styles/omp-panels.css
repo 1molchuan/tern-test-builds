@@ -1897,6 +1897,138 @@
 	letter-spacing: -0.012em;
 	color: var(--t1);
 }
+/* ---------- ask form: an agent-written HTML form in the ask shell (omp's `omp.ask.form` inside
+   `omp.editor.ask`). All of it in the UI face: each fieldset a titled group (its legend as the
+   title, no disclosure rail), the context as quiet prose, each field a label over its control —
+   choices as the ask's option rows, text as the login prompt's tinted wells — and the ask's
+   footer under it. The form scrolls inside the shell's cap; the footer stays. */
+.sf-col[data-role='omp.editor.ask'] > .sf-col[data-role='omp.ask.form'] {
+	flex: 0 1 auto;
+	min-height: 3em;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	gap: 24px;
+	padding: 6px 12px 4px;
+	font: 13px/19px var(--sans);
+	color: var(--t1);
+	[data-role='omp.ask.section'] {
+		gap: 14px;
+	}
+	.sf-section[data-role='omp.ask.section'] {
+		> .sf-section-head {
+			min-height: 0;
+			font: 600 15px/1.35 var(--sans);
+			letter-spacing: -0.012em;
+			color: var(--t1);
+			.sf-chev {
+				display: none;
+			}
+		}
+		> .sf-section-body {
+			gap: 14px;
+			margin: 0;
+			padding: 0;
+			box-shadow: none;
+		}
+	}
+	[data-role='omp.ask.text'] {
+		font: 13.5px/20px var(--sans);
+		color: var(--t2);
+	}
+	[data-role='omp.ask.heading'] {
+		font: 600 13.5px/20px var(--sans);
+		color: var(--t1);
+	}
+	[data-role='omp.ask.bullets'] {
+		gap: 3px;
+	}
+	.sf-t-code {
+		font: 12.5px var(--tv-font, var(--mono));
+		padding: 1px 4px;
+		border-radius: 4px;
+		background: var(--l1);
+	}
+	[data-role='omp.ask.pre'] {
+		border-radius: 10px;
+		background: var(--l1);
+	}
+	[data-role='omp.ask.table'] {
+		font: 13px/18px var(--sans);
+	}
+	[data-role='omp.ask.field'] {
+		gap: 6px;
+	}
+	/* a caption above a choice group and the group read as one question */
+	[data-role='omp.ask.text'] + [data-role='omp.ask.field'] {
+		margin-top: -8px;
+	}
+	[data-role='omp.ask.label'] {
+		font: 500 13px/18px var(--sans);
+		color: var(--t1);
+	}
+	[data-role='omp.ask.error'] {
+		font: 12.5px/17px var(--sans);
+		color: var(--bad);
+	}
+	/* the option rows bleed to the shell's inset so their markers align with the text above */
+	.sf-list[data-role='omp.ask.options'] {
+		margin: 0 -12px;
+	}
+	/* a text field without focus: its value (or placeholder) in the same well; a click focuses it */
+	:is([data-role='omp.ask.well'], [data-role='omp.ask.well.multi']) {
+		display: block;
+		padding: 8px 12px;
+		border-radius: 10px;
+		background: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		font: 13.5px/20px var(--sans);
+		color: var(--t1);
+		cursor: text;
+		transition: box-shadow 0.15s var(--ease);
+		&:hover {
+			box-shadow: inset 0 0 0 1px var(--l3);
+		}
+	}
+	[data-role='omp.ask.well'] {
+		height: 36px;
+		white-space: nowrap;
+	}
+	[data-role='omp.ask.well.multi'] {
+		min-height: 72px;
+		white-space: pre-wrap;
+	}
+	.sf-input,
+	.sf-editor {
+		padding: 0 12px;
+		border-radius: 10px;
+		background: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		&.focused {
+			background: transparent;
+			box-shadow:
+				inset 0 0 0 1px
+					light-dark(rgb(from var(--accent) r g b/45%), rgb(from var(--accent) r g b/55%)),
+				0 0 0 3px light-dark(rgb(from var(--accent) r g b/12%), rgb(from var(--accent) r g b/18%));
+		}
+	}
+	.sf-input {
+		height: 36px;
+	}
+	.sf-editor {
+		min-height: 72px;
+		padding: 8px 12px;
+	}
+	.sf-ed-prompt {
+		display: none;
+	}
+	.sf-ed-text,
+	.sf-ed-ph {
+		font: 13.5px/20px var(--sans);
+	}
+	.sf-ed-ph {
+		color: var(--t4);
+	}
+}
 .sf-list[data-role='omp.ask.options'] {
 	--ask-row-y: 8px;
 	--ask-mark: 16px;
