@@ -38,16 +38,14 @@ incremental = true
 # Store each crate's metadata only in its .rmeta instead of duplicating it into
 # every rlib. The accepted spelling is toolchain-coupled: cargo took
 # `"DoNotEmbed"` before ~2026-08 and a bare boolean after. This matches
-# nightly-2026-10-06; if you bump rust-toolchain.toml backwards, switch to
+# nightly-2026-11-08; if you bump rust-toolchain.toml backwards, switch to
 # `"DoNotEmbed"`.
 embed-metadata = false
 # Enables the `hint-mostly-unused` profile key: a broad API crate (objc2
 # framework bindings) defers codegen to the consumers that actually call it.
 profile-hint-mostly-unused = true
-# Enables the `rustflags` and `trim-paths` profile keys ([profile.dev],
-# [profile.ci]).
+# Enables the `rustflags` profile key ([profile.dev], [profile.ci]).
 profile-rustflags = true
-trim-paths = true
 # Enables `build.fingerprint = "content"` above.
 checksum-freshness = true
 # Enables [resolver] feature-unification below.
