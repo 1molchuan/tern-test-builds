@@ -107,6 +107,7 @@ mod markdown;
 
 use std::{borrow::Cow, ops::Range, rc::Rc};
 
+use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use stencil_highlight::{Grammar, Spans, Token};
 use stencil_term::{Document, Kind, Node};
@@ -1345,30 +1346,53 @@ fn field_lines<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str) -> Option<Vec<F
 			.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &(_, x)| (lo.min(x), hi.max(x)));
 		lines.push(FieldLine { rect: gfx::Rect::new(left, open.y, right - left, open.h), stops });
 	}
+	// The box of each character laid out, by its text bytes, in text order:
+	// one pass over the layout, however long the text.
+	let starts: FxHashMap<NodeId, usize> = runs.iter().map(|r| (r.node, r.start)).collect();
+	let mut drawn: Vec<(Range<usize>, gfx::Rect)> = ui
+		.char_rects(pos_of(runs, 0)?, pos_of(runs, text.len())?)
+		.into_iter()
+		.filter_map(|(node, range, rect)| {
+			let start = starts.get(&node)?;
+			Some((start + range.start..start + range.end, rect))
+		})
+		.collect();
+	drawn.sort_by_key(|(range, _)| range.start);
 	// A line with no glyph (empty, or only hidden characters): its stops
-	// and end at the caret's place.
-	let bare = |pending: &mut Vec<usize>, end: usize, lines: &mut Vec<FieldLine>| {
-		let c = ui.caret_rect(pos_of(runs, end)?)?;
-		let stops = pending.drain(..).map(|b| (b, c.x)).collect();
-		close(Open { y: c.y, h: c.h, stops, right: c.x }, end, lines);
-		Some(())
-	};
+	// and end at the caret's place, where its line break (`at`) draws.
+	let bare =
+		|pending: &mut Vec<usize>, at: Option<gfx::Rect>, end: usize, lines: &mut Vec<FieldLine>| {
+			let c = at.or_else(|| ui.caret_rect(pos_of(runs, end)?))?;
+			let stops = pending.drain(..).map(|b| (b, c.x)).collect();
+			close(Open { y: c.y, h: c.h, stops, right: c.x }, end, lines);
+			Some(())
+		};
 	let mut lines = Vec::new();
 	let mut open: Option<Open> = None;
 	// Hidden characters before the line's first glyph.
 	let mut pending = Vec::new();
+	// The first of `drawn` not ending at or before the grapheme read.
+	let mut scan = 0;
 	let mut b = 0;
 	while b < text.len() {
 		let next = segment::next_grapheme(text, b);
+		while drawn.get(scan).is_some_and(|(range, _)| range.end <= b) {
+			scan += 1;
+		}
+		let at = drawn
+			.get(scan)
+			.filter(|(range, _)| range.start <= b)
+			.map(|&(_, rect)| rect);
 		if text[b..next].ends_with('\n') {
 			match open.take() {
 				Some(o) => close(o, b, &mut lines),
-				None => bare(&mut pending, b, &mut lines)?,
+				None => bare(&mut pending, at, b, &mut lines)?,
 			}
 			b = next;
 			continue;
 		}
-		match ui.text_rects(pos_of(runs, b)?, pos_of(runs, next)?).first() {
+		// Drawn with no width is drawn as nothing.
+		match at.filter(|g| g.w > 0.0) {
 			Some(g) => {
 				let mid = g.y + g.h / 2.0;
 				if open
@@ -1399,7 +1423,7 @@ fn field_lines<A: 'static>(ui: &Ui<A>, runs: &[Run], text: &str) -> Option<Vec<F
 	}
 	match open {
 		Some(o) => close(o, text.len(), &mut lines),
-		None => bare(&mut pending, text.len(), &mut lines)?,
+		None => bare(&mut pending, None, text.len(), &mut lines)?,
 	}
 	Some(lines)
 }

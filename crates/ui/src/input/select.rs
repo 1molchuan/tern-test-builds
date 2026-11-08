@@ -11,7 +11,7 @@
 //! under their parent's marker. An element covered whole copies its
 //! [`Document::set_copy_text`] in place of its content.
 
-use std::{borrow::Cow, cmp::Ordering, rc::Rc};
+use std::{borrow::Cow, cmp::Ordering, ops::Range, rc::Rc};
 
 use smallvec::SmallVec;
 use stencil_textbuf::segment;
@@ -253,18 +253,20 @@ fn span_of(doc: &Document, node: NodeId) -> Option<(NodeId, &InlineLayout, u32)>
 	Some((holder, inline, u32::try_from(span).ok()?))
 }
 
-/// `r` in paragraph coordinates of `inline` (held by `holder`) as a viewport
-/// rect, through the holder's scroll offset and transforms.
-fn paragraph_rect(
+/// Maps rects `(x, y, width, height)` in paragraph coordinates of `inline`
+/// (held by `holder`) to viewport rects, through the holder's scroll offset
+/// and transforms (resolved once for every rect mapped).
+fn paragraph_to_viewport(
 	doc: &Document,
 	holder: NodeId,
 	inline: &InlineLayout,
-	(x, y, w, h): (f32, f32, f32, f32),
-) -> gfx::Rect {
+) -> impl Fn((f32, f32, f32, f32)) -> gfx::Rect {
 	let scroll = doc.node(holder).painted_scroll();
 	let [ox, oy] = inline.origin;
-	let local = gfx::Rect::new(x + ox - scroll[0], y + oy - scroll[1], w, h);
-	paint::map_rect(&paint::to_viewport(doc, holder), &local)
+	let m = paint::to_viewport(doc, holder);
+	move |(x, y, w, h)| {
+		paint::map_rect(&m, &gfx::Rect::new(x + ox - scroll[0], y + oy - scroll[1], w, h))
+	}
 }
 
 /// See [`Document::caret_rect`].
@@ -276,25 +278,20 @@ fn caret_rect(doc: &Document, at: TextPos) -> Option<gfx::Rect> {
 	let (holder, inline, span) = span_of(doc, at.node)?;
 	let offset = segment::floor_char(text, at.offset.min(text.len()));
 	let (x, y, h) = inline.paragraph.caret(span, offset);
-	Some(paragraph_rect(doc, holder, inline, (x, y, 0.0, h)))
+	Some(paragraph_to_viewport(doc, holder, inline)((x, y, 0.0, h)))
 }
 
-/// See [`Document::text_rects`].
-fn range_rects(doc: &Document, a: TextPos, b: TextPos) -> SmallVec<[gfx::Rect; 4]> {
-	/// One inline formatting context's share of the range: its holder, the
-	/// IFC, and the first and last `(span, offset)` inside it.
-	type Share<'a> = (NodeId, &'a InlineLayout, (u32, usize), (u32, usize));
-	fn emit(doc: &Document, share: Option<Share<'_>>, out: &mut SmallVec<[gfx::Rect; 4]>) {
-		if let Some((holder, inline, from, to)) = share {
-			for rect in inline.paragraph.selection_rects(from, to) {
-				out.push(paragraph_rect(doc, holder, inline, rect));
-			}
-		}
-	}
-	let mut out = SmallVec::new();
+/// One inline formatting context's share of a text range: its holder, the
+/// IFC, and the first and last `(span, offset)` inside it.
+type Share<'a> = (NodeId, &'a InlineLayout, (u32, usize), (u32, usize));
+
+/// Visits the shares of the text between `a` and `b` (either order) in
+/// document order: consecutive text in one paragraph is one share. None
+/// for a collapsed range or ends outside laid-out text.
+fn shares<'a>(doc: &'a Document, a: TextPos, b: TextPos, mut visit: impl FnMut(Share<'a>)) {
 	let live = |p: TextPos| text_of(doc, p.node).is_some() && doc.is_attached(p.node);
 	if a == b || !live(a) || !live(b) {
-		return out;
+		return;
 	}
 	let (start, end) = if cmp_pos(doc, b, a) == Ordering::Less {
 		(b, a)
@@ -319,8 +316,6 @@ fn range_rects(doc: &Document, a: TextPos, b: TextPos) -> SmallVec<[gfx::Rect; 4
 		if from >= to {
 			return;
 		}
-		// Consecutive text in one paragraph extends its share (one rect per
-		// line instead of one per text node).
 		if let Some((_, inline, _, last)) = &mut share
 			&& let Some(span) = inline.spans.iter().position(|&s| s == node)
 			&& let Ok(span) = u32::try_from(span)
@@ -331,10 +326,51 @@ fn range_rects(doc: &Document, a: TextPos, b: TextPos) -> SmallVec<[gfx::Rect; 4
 		let Some((holder, inline, span)) = span_of(doc, node) else {
 			return;
 		};
-		emit(doc, share.take(), &mut out);
-		share = Some((holder, inline, (span, from), (span, to)));
+		if let Some(done) = share.replace((holder, inline, (span, from), (span, to))) {
+			visit(done);
+		}
 	});
-	emit(doc, share, &mut out);
+	if let Some(done) = share {
+		visit(done);
+	}
+}
+
+/// See [`Document::text_rects`].
+fn range_rects(doc: &Document, a: TextPos, b: TextPos) -> SmallVec<[gfx::Rect; 4]> {
+	let mut out = SmallVec::new();
+	shares(doc, a, b, |(holder, inline, from, to)| {
+		let rects = inline.paragraph.selection_rects(from, to);
+		out.extend(
+			rects
+				.into_iter()
+				.map(paragraph_to_viewport(doc, holder, inline)),
+		);
+	});
+	out
+}
+
+/// See [`Document::char_rects`].
+fn char_rects(doc: &Document, a: TextPos, b: TextPos) -> Vec<(NodeId, Range<usize>, gfx::Rect)> {
+	let mut out = Vec::new();
+	shares(doc, a, b, |(holder, inline, from, to)| {
+		let para = &inline.paragraph;
+		let map = paragraph_to_viewport(doc, holder, inline);
+		let mut found = Vec::new();
+		for (index, line) in para.lines.iter().enumerate() {
+			for (span, range, x0, x1) in para.stop_ranges(index) {
+				if (span, range.end) <= from || (span, range.start) >= to {
+					continue;
+				}
+				found.push((span, range, map((x0, line.y, x1 - x0, line.height))));
+			}
+		}
+		// Bidi lines keep their stops in visual order.
+		found.sort_by_key(|(span, range, _)| (*span, range.start));
+		out.extend(found.into_iter().filter_map(|(span, range, rect)| {
+			let node = *inline.spans.get(span as usize)?;
+			text_of(doc, node).is_some().then_some((node, range, rect))
+		}));
+	});
 	out
 }
 
@@ -882,9 +918,12 @@ pub(super) fn rects(doc: &Document) -> Vec<gfx::Rect> {
 		let Some((holder, inline, span)) = span_of(doc, node) else {
 			return;
 		};
-		for rect in inline.paragraph.selection_rects((span, a), (span, b)) {
-			out.push(paragraph_rect(doc, holder, inline, rect));
-		}
+		let rects = inline.paragraph.selection_rects((span, a), (span, b));
+		out.extend(
+			rects
+				.into_iter()
+				.map(paragraph_to_viewport(doc, holder, inline)),
+		);
 	});
 	out
 }
@@ -963,5 +1002,18 @@ impl Document {
 	/// laid-out text.
 	pub fn text_rects(&self, a: TextPos, b: TextPos) -> SmallVec<[gfx::Rect; 4]> {
 		range_rects(self, a, b)
+	}
+
+	/// The viewport rect (CSS px, through transforms and scrolling) of each
+	/// laid-out character (grapheme cluster) of the text between `a` and `b`
+	/// (either order) with its text node and byte range there, in document
+	/// order: the character's width across its line box (a forced line
+	/// break's is empty, where its line ends). Characters not laid out
+	/// (hidden, or spaces dropped at a soft wrap) have none; a run of
+	/// collapsed spaces has one.
+	/// Measures a whole text in one pass per paragraph, where
+	/// [`Document::text_rects`] per character scans the paragraph each time.
+	pub fn char_rects(&self, a: TextPos, b: TextPos) -> Vec<(NodeId, Range<usize>, gfx::Rect)> {
+		char_rects(self, a, b)
 	}
 }

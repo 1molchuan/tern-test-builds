@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Bash commands in Pseudo view no longer squeeze into a one-letter column on a phone or narrow pane, and their variable notes stay short, cutting long values with an ellipsis, instead of drawing over each other
+- Tern no longer freezes for seconds after pasting or typing into a long message in the composer
 
 #### iOS & Android
 

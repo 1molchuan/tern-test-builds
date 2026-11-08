@@ -2031,11 +2031,31 @@ impl Paragraph {
 	/// caret stops, forced breaks left out, in visual order: what
 	/// [`Self::span_rects`] unites per span and line.
 	pub fn stop_boxes(&self, line: usize) -> impl Iterator<Item = (u32, (f32, f32, f32, f32))> + '_ {
-		let range = self.line_stops.get(line).cloned().unwrap_or(0..0);
-		self.stops[range.start as usize..range.end as usize]
+		self
+			.stops_of(line)
 			.iter()
 			.filter(|stop| !stop.newline)
 			.map(|stop| (stop.span, (stop.x0, stop.top, stop.x1 - stop.x0, stop.bottom - stop.top)))
+	}
+
+	/// Line `line`'s caret stops in visual order as `(span, source byte
+	/// range, left edge, right edge)`, a forced break with no width where
+	/// the line ends: every character's place in one pass, where
+	/// [`Self::selection_rects`] per character scans the paragraph each time.
+	pub fn stop_ranges(
+		&self,
+		line: usize,
+	) -> impl Iterator<Item = (u32, Range<usize>, f32, f32)> + '_ {
+		self
+			.stops_of(line)
+			.iter()
+			.map(|stop| (stop.span, stop.start as usize..stop.end as usize, stop.x0, stop.x1))
+	}
+
+	/// Line `line`'s caret stops (none past the last line).
+	fn stops_of(&self, line: usize) -> &[Stop] {
+		let range = self.line_stops.get(line).cloned().unwrap_or(0..0);
+		&self.stops[range.start as usize..range.end as usize]
 	}
 
 	/// Span and source byte offset of the caret position nearest to `(x, y)`.
