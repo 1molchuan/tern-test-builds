@@ -14,7 +14,9 @@ use crate::{Front, Inspector, Request};
 /// An inspected app: a bare document with handlers of its own.
 pub struct App {
 	/// Its document.
-	pub ui: Ui<Self>,
+	pub ui:  Ui<Self>,
+	/// What tests' handlers logged.
+	pub log: Vec<String>,
 }
 
 impl HasUi for App {
@@ -56,7 +58,7 @@ impl Default for Fake {
 		let mut ui = Ui::new();
 		ui.set_viewport(1024.0, 768.0, 1.0);
 		Self {
-			app:      App { ui },
+			app:      App { ui, log: Vec::new() },
 			viewport: (Size::new(1024.0, 768.0), 1.0),
 			media:    Emulation::default(),
 			clock:    None,

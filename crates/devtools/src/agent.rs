@@ -117,8 +117,10 @@ impl Inspector {
 	/// Input about to reach `target`'s document: while picking, pointer
 	/// moves highlight the element under the pointer, a press selects it and
 	/// ends picking, Esc cancels, and none of those reach the document; the
-	/// recorder sees the rest. Returns whether the input was swallowed. The
-	/// driver serves at its next frame, which shows the change.
+	/// recorder sees the rest, and while touch is emulated the mouse's goes
+	/// to the document as fingers ([`device`]). Returns whether the input
+	/// was swallowed. The driver serves at its next frame, which shows the
+	/// change.
 	pub fn intercept(&mut self, target: &mut dyn Driver, event: &InputEvent) -> bool {
 		let core = &mut self.core;
 		if !core.picking {
@@ -129,7 +131,7 @@ impl Inspector {
 			let view = self.link.borrow().view;
 			let mut cx = Cx::new(target, core, view, false);
 			recorder::observe(&mut self.agent.recorder, &mut cx, event);
-			return false;
+			return device::intercept(&mut self.agent.device, cx.target, event);
 		}
 		let doc = target.document();
 		match event {

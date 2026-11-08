@@ -2,7 +2,8 @@
 //!
 //! Chrome's element highlight (margin, border, padding and content boxes in
 //! their colors, with a `div.class  120 × 32` label) and the rect layers
-//! other panels draw (paint flashing, layer borders, flex and grid outlines).
+//! other panels draw (paint flashing, layer borders, flex and grid outlines,
+//! the fingers of touch emulation).
 //!
 //! It is real DOM, like the runtime's tooltip layer: one
 //! `div[data-devtools=overlay]` last under `<body>`, `position:fixed`,
@@ -44,6 +45,8 @@ pub struct Mark {
 	pub dashed:  bool,
 	/// A small tag at its top-left corner.
 	pub label:   Option<String>,
+	/// It is the ellipse inside `rect` (a finger), not the rect.
+	pub round:   bool,
 }
 
 /// The highlight's elements.
@@ -397,6 +400,9 @@ fn mark_style(mark: &Mark, zoom: f32) -> String {
 			";border:1px solid "
 		});
 		style.push_str(outline);
+	}
+	if mark.round {
+		style.push_str(";border-radius:50%");
 	}
 	style
 }

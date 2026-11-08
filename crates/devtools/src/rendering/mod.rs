@@ -250,6 +250,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model) {
 			outline: Some(Cow::Borrowed("rgba(255,255,255,.16)")),
 			dashed:  false,
 			label:   Some(format!(" {fps:.0} fps · {} ms / frame", perf::view::ms(ms))),
+			round:   false,
 		};
 		cx.core.overlay.marks(doc, HUD_LAYER, &[mark]);
 	}
@@ -281,6 +282,7 @@ fn borders(state: &mut State, cx: &mut Cx<'_>) {
 			outline: Some(Cow::Borrowed("rgba(255,153,0,.9)")),
 			dashed: false,
 			label: None,
+			round: false,
 		})
 		.collect();
 	cx.core.overlay.marks(doc, BORDER_LAYER, &marks);
@@ -422,6 +424,7 @@ fn mark(flash: &Flash, now: f64, [r, g, b]: [u8; 3], filled: bool) -> Mark {
 		outline: Some(Cow::Owned(outline)),
 		dashed:  false,
 		label:   None,
+		round:   false,
 	}
 }
 

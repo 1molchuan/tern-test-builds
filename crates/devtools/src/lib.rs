@@ -23,7 +23,7 @@
 //! | Recorder ([`recorder`]) | interactions recorded as scenario steps | replay, export |
 //! | Animations ([`animations`], drawer) | running transitions, keyframes and `animate()` effects | pause, seek, speed |
 //! | Rendering ([`rendering`], drawer) | paint and layout flashing, layer borders, a frame meter | emulated media features |
-//! | Device toolbar ([`device`]) | the inspected viewport | size and scale |
+//! | Device toolbar ([`device`]) | the inspected viewport | size, scale, touch (the mouse as fingers) |
 //!
 //! With or without the devtools window, the extension also runs an
 //! [FPS meter](fps) in the document (`fps [on|off]`, or [`fps::toggle`] from

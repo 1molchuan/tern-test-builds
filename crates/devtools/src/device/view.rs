@@ -1,11 +1,11 @@
 //! The device toolbar under the devtools toolbar (⇧⌘M).
 //!
 //! It holds the dimensions menu (Responsive and the presets), width × height,
-//! the device pixel ratio, rotate and reset, and what the window itself is
-//! while another size is emulated.
+//! the device pixel ratio, the touch toggle (the mouse as fingers), rotate
+//! and reset, and what the window itself is while another size is emulated.
 //!
 //! ```text
-//! ┌──── [iPhone 15 ▾]  393 × 852  │ DPR 3 │ [⟲] [↺] ───── window 1440 × 900 @2 ┐
+//! ┌─── [iPhone 15 ▾]  393 × 852  │ DPR 3 │ [☝] [⟲] [↺] ───── window 1440 × 900 @2 ┐
 //! ```
 
 use stencil_icons::Icon;
@@ -32,6 +32,8 @@ pub struct Panel {
 	height:      NodeId,
 	/// Device pixel ratio field.
 	scale:       NodeId,
+	/// The touch emulation toggle.
+	touch:       NodeId,
 	/// The window's own size while another is emulated.
 	note:        NodeId,
 	/// The model version last rendered.
@@ -59,6 +61,13 @@ impl Panel {
 						spellcheck="false" autocomplete="off"/>
 				</label>
 				<span class="dt-sep" aria-hidden="true"/>
+				<button ref=touch class="dt-tool"
+					title="Emulate touch: the mouse is a finger · ⌥ drag pinches, ⌥⇧ drag moves two fingers"
+					aria-label="Emulate touch" aria-pressed="false"
+					on:click={|dt: &mut Front, _| {
+						let on = !dt.model().device.touch;
+						dt.send(Request::Device(R::Touch(on)));
+					}}><i:hand/></button>
 				<button class="dt-tool" title="Rotate" aria-label="Rotate"
 					on:click={|dt: &mut Front, _| dt.send(Request::Device(R::Rotate))}><i:swap/></button>
 				<button class="dt-tool" title="Reset to the window's size" aria-label="Reset to the window's size"
@@ -81,6 +90,7 @@ impl Panel {
 			width:       r.width,
 			height:      r.height,
 			scale:       r.scale,
+			touch:       r.touch,
 			note:        r.note,
 			seen:        u64::MAX,
 		}
@@ -91,9 +101,9 @@ impl Panel {
 		if !dt.view().device {
 			return;
 		}
-		let (version, (Size { w: width, h: height }, scale), original, preset) = {
+		let (version, (Size { w: width, h: height }, scale), original, preset, touch) = {
 			let model = &dt.model().device;
-			(model.version, model.viewport, model.original, model.preset)
+			(model.version, model.viewport, model.original, model.preset, model.touch)
 		};
 		let panel = &mut dt.panels.device;
 		if panel.seen == version {
@@ -111,6 +121,8 @@ impl Panel {
 			.and_then(|i| PRESETS.get(i))
 			.map_or("Responsive", |p| p.name);
 		ui.set_text(panel.preset_text, name);
+		ui.toggle_class(panel.touch, "on", touch);
+		ui.set_attr(panel.touch, "aria-pressed", if touch { "true" } else { "false" });
 		if let Some(dpr) = ui.parent(panel.scale) {
 			ui.set_attr(dpr, "title", dpr_title(scale));
 		}

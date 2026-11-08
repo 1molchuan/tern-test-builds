@@ -1373,6 +1373,7 @@ fn draw_overlays(state: &mut State, cx: &mut Cx<'_>) {
 			outline: Some(Cow::Borrowed(color)),
 			dashed:  false,
 			label:   Some(node::describe(doc, node)),
+			round:   false,
 		});
 		for &kid in doc.children(node) {
 			let k = doc.node(kid);
@@ -1386,6 +1387,7 @@ fn draw_overlays(state: &mut State, cx: &mut Cx<'_>) {
 				outline: Some(Cow::Borrowed(color)),
 				dashed:  true,
 				label:   None,
+				round:   false,
 			});
 		}
 	}
