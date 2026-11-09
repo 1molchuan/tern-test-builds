@@ -455,7 +455,9 @@ tern-ios *args:
 # TERN_IOS_IDENTITY defaults to Can's development certificate, TERN_IOS_PROFILE to the newest of
 # Xcode's `iOS Team Provisioning Profile: *` (Xcode regenerates it, under a new file name, whenever
 # it registers a device); args go to build.sh. Prints cargo's `Finished` line and the app path, or
-# on failure the compiler errors (else the log's last 20 lines: actool, codesign, …).
+# on failure the compiler errors (else the log's last 20 lines: actool, codesign, …). A locked login
+# keychain (as over SSH, where codesign can't ask for it and fails with errSecInternalComponent) is
+# unlocked first, asking for its password.
 # Build a signed Tern.app for an iOS device and verify its signature (`signed-ok`), e.g. `just tern-ios-signed --release`.
 [group('ios')]
 tern-ios-signed *args:
@@ -472,6 +474,9 @@ tern-ios-signed *args:
         done < <(ls -t "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/"*.mobileprovision)
     fi
     export TERN_IOS_PROFILE="${TERN_IOS_PROFILE:?no 'iOS Team Provisioning Profile: *' in Xcode}"
+    if ! security show-keychain-info >/dev/null 2>&1; then
+        security unlock-keychain
+    fi
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     if ! tools/ios/build.sh device {{ args }} >"$log" 2>&1; then
