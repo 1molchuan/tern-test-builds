@@ -422,6 +422,7 @@ fn page(app: &mut Tern, item: &Item) {
 			<div class="tn-hl-bar">
 				<button class="ps-primary tp-press" data-key="retry" on:click={move |app: &mut Tern, _| {
 					touch::haptic(app, Haptic::Light);
+					#[cfg(not(target_arch = "wasm32"))]
 					app.session.retry_host(id);
 					app.render();
 				}}><i:refresh/>"Retry now"</button>
@@ -632,6 +633,7 @@ fn confirm_disconnect(app: &mut Tern, id: HostId) {
 		&format!("Tern stops reconnecting, and the {tabs} from {name} close on this phone."),
 		String::from("Disconnect"),
 		move |app| {
+			#[cfg(not(target_arch = "wasm32"))]
 			app.session.detach_host(id);
 			app.prefs.host = None;
 			app.render();
@@ -672,11 +674,14 @@ fn forget(app: &mut Tern, id: HostId) {
 	};
 	#[cfg(not(target_arch = "wasm32"))]
 	let pins = unpin(app, &item);
+	#[cfg(not(target_arch = "wasm32"))]
 	app.session.disconnect_host(id);
 	app.prefs.host = None;
 	touch::haptic(app, Haptic::Success);
 	app.render();
-	let (address, name) = (item.address, item.name);
+	#[cfg(not(target_arch = "wasm32"))]
+	let address = item.address;
+	let name = item.name;
 	phone_sheet::undo_toast(app, &format!("Forgot {name}"), move |app| {
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Some(known) = known(app) {
@@ -686,6 +691,7 @@ fn forget(app: &mut Tern, id: HostId) {
 				}
 			}
 		}
+		#[cfg(not(target_arch = "wasm32"))]
 		match app.session.add_host(&address) {
 			Ok(id) => app.session.rename_host(id, &name),
 			Err(error) => stencil_kit::toast_level(
