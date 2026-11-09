@@ -1039,7 +1039,7 @@ mod egl1_0 {
 		// driver under Wayland failed a present (`eglMakeCurrent` or
 		// `eglSwapBuffers` in wgpu-hal's `Surface::present`) without setting
 		// one, which panicked here; that reports `BadAccess` instead.
-		fn failure(&self) -> Error {
+		pub(crate) fn failure(&self) -> Error {
 			self.get_error().unwrap_or(Error::BadAccess)
 		}
 
