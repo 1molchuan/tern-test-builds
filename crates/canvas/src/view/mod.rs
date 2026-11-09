@@ -40,6 +40,9 @@
 //!    - [`CanvasEvent::Focus`]: the canvas gained or lost the keyboard.
 //!    - [`CanvasEvent::Minimap`]: the user showed or hid the minimap: keep the
 //!      choice and pass it back with [`CanvasView::set_minimap`].
+//!    - [`CanvasEvent::Styling`], [`CanvasEvent::Feel`] and
+//!      [`CanvasEvent::More`]: the phone ([`CanvasView::set_phone`]) puts its
+//!      style panel and "…" choices in the host's sheets and asks for haptics.
 //! 3. Mount it with [`CanvasView::mount`] and keep it where
 //!    [`CanvasHost::canvas`] finds it; [`CanvasView::remove`] unmounts it.
 //! 4. Keys. With [`Options::keys`] the canvas maps its own shortcuts
@@ -106,7 +109,7 @@ use crate::{
 		Button, Clip, Command, Editor, Measure, MenuFacts, Paste, Picture, Request, StyleEdit, Tool,
 	},
 	export::{self, ExportError},
-	model::{Change, Form, Snapshot},
+	model::{Change, Form, Look, Paper, Snapshot},
 	render::{Frame, Renderer},
 };
 
@@ -201,6 +204,46 @@ pub enum CanvasEvent {
 	Focus(bool),
 	/// The user showed (`true`) or hid the minimap.
 	Minimap(bool),
+	/// The phone's style sheet ([`CanvasView::set_phone`]): something with a
+	/// style to set was selected (`true`; a new selection while the sheet
+	/// shows too), or nothing is (`false`). The host shows a sheet holding
+	/// [`CanvasView::mount_style`] and takes it away.
+	Styling(bool),
+	/// A touch the host may answer with a haptic ([`Feel`]).
+	Feel(Feel),
+	/// The phone's "…" was pressed ([`CanvasView::set_phone`]): the host
+	/// shows what [`MoreFacts`] offers in its own sheet, in place of the
+	/// popover, and runs the choices with [`CanvasView::run`] and the
+	/// [`CanvasEvent::Export`] / [`CanvasEvent::CopyAs`] paths.
+	More(MoreFacts),
+}
+
+/// What the phone's "…" offers ([`CanvasEvent::More`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MoreFacts {
+	/// The drawing tools the tool dock leaves out: tool, icon, label.
+	pub tools:  Vec<(Tool, stencil_icons::Icon, &'static str)>,
+	/// The tool in use.
+	pub tool:   Tool,
+	/// Insert image is left out of the dock too.
+	pub image:  bool,
+	/// The document's look.
+	pub look:   Look,
+	/// The document's paper.
+	pub paper:  Paper,
+	/// The tool stays after drawing ([`Command::ToggleToolLock`]).
+	pub locked: bool,
+}
+
+/// What a finger felt on the canvas ([`CanvasEvent::Feel`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feel {
+	/// A style option (swatch, segment) was picked.
+	Selection,
+	/// A drag snapped to a guide.
+	Snap,
+	/// The zoom reached its limit.
+	Limit,
 }
 
 /// The app side of every mounted [`CanvasView`] (implemented once, routing
@@ -234,6 +277,9 @@ struct Inner {
 	hint:    NodeId,
 	/// The chrome's nodes, when shown.
 	chrome:  Option<chrome::Chrome>,
+	/// The style panel in the host's phone sheet
+	/// ([`CanvasView::mount_style`]).
+	sheet:   RefCell<Option<chrome::StylePanel>>,
 	/// Mutable state.
 	state:   RefCell<State>,
 }
@@ -269,6 +315,14 @@ struct State {
 	palette:  palette::Local,
 	/// The minimap's state.
 	minimap:  minimap::Local,
+	/// Phone mode ([`CanvasView::set_phone`]).
+	phone:    bool,
+	/// The selection last announced with [`CanvasEvent::Styling`].
+	styled:   Vec<crate::model::Id>,
+	/// Snap guides showed after the last settle.
+	guided:   bool,
+	/// The zoom sat at a limit after the last settle.
+	limited:  bool,
 }
 
 impl State {
@@ -334,6 +388,7 @@ impl Painted for Surface {
 			overlay: st.editor.overlay(),
 			dark:    cx.style.scheme() == Scheme::Dark,
 			moving:  st.editor.moving(),
+			dots:    st.editor.dots(),
 		};
 		st.renderer.paint(cx, &frame);
 		if more {
@@ -397,6 +452,7 @@ impl CanvasView {
 			text: r.text,
 			hint: r.hint,
 			chrome,
+			sheet: RefCell::new(None),
 			state: RefCell::new(State {
 				editor,
 				renderer: Renderer::new(),
@@ -412,6 +468,10 @@ impl CanvasView {
 				chrome: chrome::Local::default(),
 				palette: palette::Local::default(),
 				minimap: minimap::Local::default(),
+				phone: false,
+				styled: Vec::new(),
+				guided: false,
+				limited: false,
 			}),
 		});
 		ui.set_painted(r.surface, Surface(Rc::clone(&inner)));
@@ -512,8 +572,28 @@ impl CanvasView {
 	/// Unmounts the view.
 	pub fn remove<A: 'static>(self, ui: &mut Ui<A>) {
 		palette::remove(ui, &self.inner);
+		if let Some(chrome) = &self.inner.chrome {
+			// Lifted out of the view ([`Self::lift_tools`]), it goes too.
+			ui.remove(chrome.bar);
+		}
 		ui.clear_painted(self.inner.surface);
 		ui.remove(self.inner.root);
+	}
+
+	/// The phone: lifts the tool dock out of the view into `layer` (the
+	/// host's overlay layer, over its sheet: `.cv-tools.cv-lifted`) so the
+	/// tools stay in reach while the sheet is up, or puts it back (`None`).
+	pub fn lift_tools<A: 'static>(&self, ui: &mut Ui<A>, layer: Option<NodeId>) {
+		let Some(chrome) = &self.inner.chrome else {
+			return;
+		};
+		if let Some(layer) = layer {
+			ui.append(layer, chrome.bar);
+		} else {
+			let first = ui.children(chrome.root).first().copied();
+			ui.insert_before(chrome.root, chrome.bar, first);
+		}
+		ui.toggle_class(chrome.bar, "cv-lifted", layer.is_some());
 	}
 
 	/// Runs `f` on canvas `key`'s editor (with a [`Measure`] over the
@@ -555,6 +635,7 @@ impl CanvasView {
 	/// Changes canvas `key`'s style (the selection's, and new shapes').
 	pub fn set_style<A: CanvasHost>(app: &mut A, key: u64, edit: StyleEdit) {
 		Self::edit(app, key, |e, m| e.set_style(edit, m));
+		app.canvas_event(key, CanvasEvent::Feel(Feel::Selection));
 	}
 
 	/// Canvas `key`'s selection as a clip for the pasteboard.
@@ -651,6 +732,61 @@ impl CanvasView {
 		minimap::show(ui, &self.inner, on);
 	}
 
+	/// Phone mode: round 44 px-reach handles, the zoom pill and its "…"
+	/// apart at the top (`.cv-phone`), no style popover, the style coming
+	/// up in the host's sheet instead ([`CanvasEvent::Styling`]) and
+	/// [`CanvasEvent::Feel`] for its haptics.
+	pub fn set_phone<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
+		{
+			let mut st = self.inner.state.borrow_mut();
+			if st.phone == on {
+				return;
+			}
+			st.phone = on;
+			st.editor.set_dots(on);
+			st.chrome.shown = None;
+		}
+		ui.toggle_class(self.inner.root, "cv-phone", on);
+		chrome::phone(ui, &self.inner, on);
+		refresh_view(ui, &self.inner, true);
+	}
+
+	/// Builds canvas `key`'s style panel into `parent` (the phone's sheet)
+	/// for what is selected, kept up to date until [`Self::unmount_style`].
+	pub fn mount_style<A: CanvasHost>(app: &mut A, key: u64, parent: NodeId) {
+		let Some(inner) = inner_of(app, key) else {
+			return;
+		};
+		let ui = app.ui();
+		let panel = chrome::sheet_panel(ui, parent, key);
+		*inner.sheet.borrow_mut() = Some(panel);
+		inner.state.borrow_mut().chrome.shown = None;
+		chrome::sync(ui, &inner);
+	}
+
+	/// Forgets canvas `key`'s sheet panel (its sheet closed).
+	pub fn unmount_style<A: CanvasHost>(app: &mut A, key: u64) {
+		if let Some(inner) = inner_of(app, key) {
+			inner.sheet.borrow_mut().take();
+		}
+	}
+
+	/// What canvas `key` has selected, for a heading: "1 rectangle",
+	/// "3 shapes".
+	pub fn selection_name<A: CanvasHost>(app: &mut A, key: u64) -> String {
+		app.canvas(key).map_or_else(String::new, |v| {
+			let editor = v.editor();
+			let ids = editor.selection();
+			match ids {
+				[only] => editor
+					.doc()
+					.shape(*only)
+					.map_or_else(|| "1 shape".to_owned(), |s| format!("1 {}", chrome::noun(&s.kind))),
+				_ => format!("{} shapes", ids.len()),
+			}
+		})
+	}
+
 	/// Whether the minimap shows (the tiny layout hides it regardless).
 	#[must_use]
 	pub fn minimap(&self) -> bool {
@@ -740,6 +876,7 @@ fn settle<A: CanvasHost>(app: &mut A, inner: &Rc<Inner>, full: bool) {
 	};
 	let ui = app.ui();
 	refresh_view(ui, inner, full);
+	phone_events(inner, &mut events);
 	let busy = {
 		let mut st = inner.state.borrow_mut();
 		let arm = st.busy() && !st.pump;
@@ -768,6 +905,42 @@ fn settle<A: CanvasHost>(app: &mut A, inner: &Rc<Inner>, full: bool) {
 	for event in events {
 		app.canvas_event(inner.key, event);
 	}
+}
+
+/// What the phone's host hears after the editor ran
+/// ([`CanvasView::set_phone`]): the selection to style coming or going
+/// ([`CanvasEvent::Styling`]), a snap to a guide and the zoom reaching its
+/// limit ([`CanvasEvent::Feel`]).
+fn phone_events(inner: &Inner, events: &mut Vec<CanvasEvent>) {
+	let mut st = inner.state.borrow_mut();
+	let st = &mut *st;
+	if !st.phone {
+		return;
+	}
+	let styled = st
+		.chrome
+		.shown
+		.as_ref()
+		.is_some_and(chrome::Shown::styles_selection);
+	let selection = st.editor.selection();
+	if styled && st.styled != selection {
+		st.styled = selection.to_vec();
+		events.push(CanvasEvent::Styling(true));
+	} else if !styled && !st.styled.is_empty() {
+		st.styled.clear();
+		events.push(CanvasEvent::Styling(false));
+	}
+	let guided = !st.editor.overlay().guides.is_empty();
+	if guided && !st.guided {
+		events.push(CanvasEvent::Feel(Feel::Snap));
+	}
+	st.guided = guided;
+	let zoom = st.editor.camera().zoom;
+	let limited = zoom <= crate::camera::MIN_ZOOM + 1e-9 || zoom >= crate::camera::MAX_ZOOM - 1e-9;
+	if limited && !st.limited {
+		events.push(CanvasEvent::Feel(Feel::Limit));
+	}
+	st.limited = limited;
 }
 
 /// Repaints and brings the cursor, the text editor, the empty state and

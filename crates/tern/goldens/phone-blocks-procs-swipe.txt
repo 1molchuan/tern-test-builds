@@ -1,0 +1,13 @@
+# Process monitor on an iPhone, a row swiped left: Quit and Force out from under its trailing
+# edge (the long-press menu is their twin). The processes are the machine's, live.
+size 390 844 3
+phone
+home-indicator 34
+ready
+procs open
+procs interval 1000
+wait 2500
+procs select "tern"
+procs swipe
+wait 600
+shot phone-blocks-procs-swipe

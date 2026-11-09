@@ -30,6 +30,8 @@ pub enum Sess {
 	#[op("session close")]
 	Close,
 	/// Locks or unlocks the current session.
+	///
+	/// Doesn't wait for the session's programs to show their prompts.
 	#[op("session lock")]
 	Lock,
 	/// Makes the focused block end its session once its program exits with
@@ -89,7 +91,12 @@ impl Sess {
 				super::guard::close(app, super::guard::Target::Space(space));
 				return Ok(Settle::After(SETTLED_MS));
 			},
-			Self::Lock => super::guard::toggle_lock(app),
+			Self::Lock => {
+				// Locking starts nothing: no prompt to wait for, and the
+				// session it guards usually runs a program.
+				super::guard::toggle_lock(app);
+				return Ok(Settle::After(SETTLED_MS));
+			},
 			Self::EndOnSuccess => {
 				let pane = s
 					.focus_id()

@@ -43,6 +43,6 @@ mod session;
 pub mod synth;
 pub mod touch;
 
-pub use app::{CommandError, Companion, Harness, Settle, SourceCrate, fixture_root};
+pub use app::{Awaiting, CommandError, Companion, Harness, Settle, SourceCrate, fixture_root};
 pub use help::Help;
 pub use session::{Session, Viewport};

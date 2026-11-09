@@ -1,0 +1,17 @@
+# Files on the phone, discarding (files-browse-13): a full swipe left on an unstaged file asks first,
+# naming the file and exactly what goes (`Discard 2 lines in lib.rs`), because the Trash can't bring it
+# back; Cancel leaves it.
+size 390 844 3
+phone
+home-indicator 34
+ready
+files fixture git
+ready
+files page
+click .fb-seg button[data-m=changed]
+wait 400
+touch down 1 340 380
+touch move 1 40 380 steps 8
+touch up 1 40 380
+wait 700
+shot phone-files-browse-discard

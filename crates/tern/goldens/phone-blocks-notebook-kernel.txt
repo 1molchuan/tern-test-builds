@@ -1,0 +1,12 @@
+# A notebook on an iPhone with its kernel sheet open from the kernel chip: the kernel's state under
+# its name, Interrupt, Restart…, Restart and run all…, Change kernel… (the interpreter) and Shut
+# down; what doesn't apply to a kernel not started yet is dimmed.
+size 390 844 3
+phone
+home-indicator 34
+ready
+notebook fixture tour
+notebook select 1
+click .nb-pc-k
+wait 900
+shot phone-blocks-notebook-kernel

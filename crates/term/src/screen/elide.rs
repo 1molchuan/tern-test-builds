@@ -411,6 +411,17 @@ impl Screen {
 		self.marker_index(row).is_some()
 	}
 
+	/// The fold whose marker visible row `row` shows: the output lines it
+	/// stands for and whether they show (open); `None` off a fold's marker
+	/// (an overflow's included). Touch hosts draw a control over it.
+	#[must_use]
+	pub fn fold_at(&self, row: u16) -> Option<(u64, bool)> {
+		match self.elided.markers[self.marker_index(row)?].kind {
+			Kind::Fold { hidden, open, .. } => Some((hidden, open)),
+			Kind::Overflow { .. } => None,
+		}
+	}
+
 	/// A click on visible row `row`: a fold's marker folds or unfolds its
 	/// lines, an overflow's gives its command's whole output; `None` off a
 	/// marker.

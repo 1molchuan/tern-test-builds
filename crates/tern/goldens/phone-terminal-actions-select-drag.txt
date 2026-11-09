@@ -1,0 +1,18 @@
+# Terminal actions on the phone: text selection, a handle dragged. The end handle follows the
+# finger 1:1, cell by cell, with a selection tick per row crossed; the loupe floats above the
+# finger magnifying the cells at the moving end, and the edit menu waits for the release.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "printf 'error[E0425]: cannot find value `total` in this scope\\n --> src/main.rs:12:5\\n   |\\n12 |     total += 1;\\n   |     ^^^^^ not found in this scope\\n'"
+wait 300
+touch down 1 40 156
+wait 600
+touch up 1 40 156
+wait 300
+touch down 2 48 172
+touch move 2 180 205 steps 8
+wait 200
+shot phone-terminal-actions-select-drag
+touch up 2 180 205

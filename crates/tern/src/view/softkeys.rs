@@ -1,6 +1,5 @@
 //! The software keyboard on a touch client (the iOS app, the web client in a
-//! phone's browser): what brings it up, and the key row riding it (the iOS
-//! app's).
+//! phone's browser): what brings it up, and the key row riding it.
 //!
 //! On a phone the keyboard is the user's to raise, not the app's. A finger
 //! (or a pen, which scrolls and taps as one) raises it only by pressing
@@ -15,11 +14,13 @@
 //! platform raises the keyboard when a touch ends with a field focused, so
 //! where focus rests after a press is the whole rule.
 //!
-//! The key row (esc, tab, ctrl, arrows, `|`, `~`) rides the keyboard only
-//! while a terminal's cells have the keys ([`key_row`]); a chat's composer
-//! gets the plain keyboard. Where the platform has no row of its own
-//! (Android) the phone shell draws Termux's extra keys there instead
-//! ([`super::extrakeys`]). While the focused pane is a chat, `#panel`
+//! The key row (`esc tab ctrl alt ↑ ↓ | ~`, the arrows in a full-screen
+//! program) rides the keyboard only while a terminal's cells have the keys
+//! ([`key_row`]); a chat's composer gets the plain keyboard. The phone shell
+//! draws it at the window's foot on the iOS app and Android alike, whose
+//! windows shrink above the keyboard ([`super::extrakeys`]); the web client,
+//! whose browser lays the keyboard over the page, has none. While the
+//! focused pane is a chat, `#panel`
 //! carries `.ph-chat`, and while the user types into a pane `.ph-typing`
 //! ([`sync`]): the phone shell floats a chat's folded composer as a pill over
 //! the home indicator and spreads it to the window's edges over the keyboard
@@ -33,11 +34,14 @@ use stencil_ui::{Event, EventKind, NodeId, PointerButton, PointerType, Ui};
 
 use super::Tern;
 
-/// What takes typing: text fields (a surface's one-line inputs too), and a
-/// chat's composer (omp's editor and its bar, a surface's editor). A
+/// What takes typing: text fields (a surface's one-line inputs too), a
+/// chat's composer (omp's editor and its bar, a surface's editor), code
+/// editors and block key rows, the completion sheet (`super::complete`),
+/// which the terminal's typing goes on in, and what types into the focused
+/// field (`.sf-types`: a sheet's insert chips, a field's clear button). A
 /// terminal's cells take it too ([`types`]).
-const TYPING: &str = "input,textarea,[contenteditable],.sf-editor,.sf-input,[data-role^='omp.\
-                      editor'],[data-role^='omp.composer']";
+const TYPING: &str = "input,textarea,[contenteditable],.sf-editor,.sf-input,.sf-types,.ed-code,\
+                      [data-keyrow],[data-role^='omp.editor'],[data-role^='omp.composer'],#cmp";
 /// A pane's surface content over or under its cells: a covering view, a
 /// chat's dock, overlays.
 const SURFACE: &str = ".tv-cover,.tv-dock,.tv-layer";
@@ -53,13 +57,11 @@ pub struct SoftKeys {
 	/// The touch press under way doesn't type, though typing was engaged:
 	/// the field lets go when it ends ([`released`], [`scrolled`]).
 	leaving:   bool,
-	/// Whether the key row rides the keyboard, as the host was last told.
-	pub row:   Option<bool>,
 	/// Whether `#panel.ph-typing` is set.
 	typing:    bool,
 	/// Whether `#panel.ph-chat` is set.
 	chat:      bool,
-	/// The extra keys the phone shell draws over the keyboard.
+	/// The key row the phone shell draws over the keyboard.
 	pub extra: super::extrakeys::ExtraKeys,
 }
 
@@ -70,10 +72,11 @@ pub fn sync(app: &mut Tern) {
 	let panel = app.regions.panel;
 	let typing = touch_client(app)
 		&& app.softkeys.engaged
-		&& app
-			.ui
-			.focused()
-			.is_some_and(|f| app.ui.has_class(f, "tv-input"));
+		&& (completing(app)
+			|| app
+				.ui
+				.focused()
+				.is_some_and(|f| app.ui.has_class(f, "tv-input")));
 	if typing != app.softkeys.typing {
 		app.softkeys.typing = typing;
 		app.ui.toggle_class(panel, "ph-typing", typing);
@@ -114,6 +117,31 @@ pub const fn may_focus(app: &Tern) -> bool {
 	!touch_client(app) || app.softkeys.engaged
 }
 
+/// Whether the user is typing (a touch client's keyboard is theirs, up): a
+/// surface that takes the keys for a while (a phone sheet) notes it as it
+/// opens, to put it back as it closes ([`resume`]).
+pub const fn engaged(app: &Tern) -> bool {
+	app.softkeys.engaged
+}
+
+/// Puts typing back as [`engaged`] read it before a surface took the keys.
+///
+/// That holds whatever press closed it (a mouse's engages typing, a finger's
+/// off a field lets go): engaged, the focused pane may take the keys again
+/// (`stage::return_focus` gives them), its chat's composer spread over the
+/// keyboard; not, a pane's input lets go, the composer folds and the
+/// keyboard goes down. Anywhere but a touch client, nothing.
+pub fn resume(app: &mut Tern, engaged: bool) {
+	if !touch_client(app) {
+		return;
+	}
+	app.softkeys.engaged = engaged;
+	if !engaged {
+		let_go(app);
+	}
+	sync(app);
+}
+
 /// Lets go of a pane's input that holds focus, so the keyboard goes down
 /// (`stage::focus_grid` while [`may_focus`] says no).
 pub fn let_go(app: &mut Tern) {
@@ -130,8 +158,8 @@ pub fn let_go(app: &mut Tern) {
 /// composer, or a terminal's cells and the blocks among them (in a pane,
 /// off its surface content; a chat's blocks are its transcript). An option
 /// (`[role=option]`: a choice in a question omp asks in place of its
-/// editor) is picked, as a button is pressed, not typed into. The extra keys
-/// type into the pane.
+/// editor) is picked, as a button is pressed, not typed into. The key row's
+/// caps type into the pane.
 fn types(ui: &Ui<Tern>, target: NodeId) -> bool {
 	if ui.closest(target, "[role=option]").is_some() {
 		return false;
@@ -147,10 +175,11 @@ fn types(ui: &Ui<Tern>, target: NodeId) -> bool {
 }
 
 /// Whether grid `tv` shows a chat: a dock (its composer) under the cells.
+///
 /// Every inline surface mounts a region into the dock, so a terminal whose
 /// commands showed one (`ls`'s listing) has regions there too, all empty: only
 /// one holding nodes docks something.
-fn chat(ui: &Ui<Tern>, tv: NodeId) -> bool {
+pub fn chat(ui: &Ui<Tern>, tv: NodeId) -> bool {
 	ui.children(tv)
 		.iter()
 		.filter(|&&n| ui.has_class(n, "tv-dock"))
@@ -256,12 +285,22 @@ fn blur_field(app: &mut Tern) {
 }
 
 /// Whether the key row rides the keyboard: the focused pane's cells have the
-/// keys, with no chat over or under them.
+/// keys (or its completion sheet, which they type on in), with no chat over
+/// or under them.
 pub fn key_row(app: &Tern) -> bool {
 	let Some(grid) = app.session.focus_id().and_then(|id| app.stage.grid(id)) else {
 		return false;
 	};
-	grid.focused(&app.ui) && !chat(&app.ui, grid.root()) && app.ui.children(grid.cover()).is_empty()
+	(grid.focused(&app.ui) || completing(app))
+		&& !chat(&app.ui, grid.root())
+		&& app.ui.children(grid.cover()).is_empty()
+}
+
+/// Whether the completion sheet (`super::complete`) holds focus.
+fn completing(app: &Tern) -> bool {
+	app.ui
+		.focused()
+		.is_some_and(|f| app.ui.closest(f, "#cmp").is_some())
 }
 
 /// Where the keyboard stands (automation state).

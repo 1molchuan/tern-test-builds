@@ -136,6 +136,7 @@ key-window-focus field.
 | `touch down\|up <ID> <X> <Y>` | Places or lifts a touch-screen finger. |
 | `touch move <ID> <X> <Y> [steps N]` | Moves a held finger over interpolated steps. |
 | `touch cancel <ID>` | Cancels a held finger. |
+| `touch tap <ID> <X> <Y> [taps N]` | Taps `N` times in quick succession, each press counting its taps (`taps 2`: a double tap). |
 
 Pinch scale must be positive. Pinch and rotation default to eight changed
 steps; touch moves default to one. `N` must be a whole number from 1 through
@@ -153,7 +154,9 @@ as click selectors, but take no button or modifier options.
 Touch IDs are whole numbers from 0 through 4294967295. The first finger down
 is the primary pointer. Reusing a held ID for `down`, or moving, lifting or
 canceling an ID that is not down, fails. A long press is a `touch down`,
-`wait 600`, then `touch up`.
+`wait 600`, then `touch up`. Two `touch down`/`up` pairs are two single
+taps; a double tap is `touch tap` with `taps 2`, whose second press carries
+a tap count of 2 as a finger's does.
 
 State: effects depend on the receiving surface (`panes`, `pane_drag`,
 `file_blocks`, for example). There are no gesture-progress or touch-ID fields.

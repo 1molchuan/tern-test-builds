@@ -284,7 +284,8 @@ impl Page {
 			WebEvent::Focus(_)
 			| WebEvent::NewWindow(_)
 			| WebEvent::Snapshot { .. }
-			| WebEvent::Inspector(_) => {},
+			| WebEvent::Inspector(_)
+			| WebEvent::Scrolled { .. } => {},
 		}
 		*self != before
 	}

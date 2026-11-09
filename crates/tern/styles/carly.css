@@ -234,6 +234,11 @@
 		&[disabled] {
 			opacity: 0.45;
 		}
+		/* the pill is the field's frame: the theme's focus ring (a textarea isn't an `input`, which it
+		   spares) would draw clipped bars at the text's ends */
+		&:focus-visible {
+			box-shadow: none;
+		}
 	}
 
 	.cy-mic {

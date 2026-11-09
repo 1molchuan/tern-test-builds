@@ -1,0 +1,23 @@
+# A browser block on the phone while its page is read: the web view reports the page scrolling down
+# past the top and the address pill shrinks to one centered line holding the host alone; a tap on it
+# brings the whole pill back, reading on shrinks it again, and scrolling back up restores it.
+size 390 844 3
+phone
+home-indicator 34
+ready
+browser open "example.com"
+webview ".tn-pane.on .kit-web-page" url "https://example.com/"
+webview ".tn-pane.on .kit-web-page" title "Example Domain"
+webview ".tn-pane.on .kit-web-page" history true false
+webview ".tn-pane.on .kit-web-page" scrolled 640 down
+wait 400
+shot phone-blocks-browser-reading
+click .tn-pane.on .kit-web-bar
+wait 400
+shot phone-blocks-browser-reading-back
+webview ".tn-pane.on .kit-web-page" scrolled 1280 down
+wait 400
+shot phone-blocks-browser-reading-again
+webview ".tn-pane.on .kit-web-page" scrolled 900 up
+wait 400
+shot phone-blocks-browser-reading-up

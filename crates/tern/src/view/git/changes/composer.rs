@@ -9,8 +9,21 @@
 //! without focus when its text is not the repository's (the composer of
 //! another sheet on the repository edited it), never the field being typed
 //! in while the stamp is the one already shown.
+//!
+//! On the phone (git-changes-11, 12) it rests folded into a pill at the
+//! foot of the Changes page, as omp's chat composer does: the draft's
+//! summary (or "Commit summary…"), ✦ and the white Commit N, under a meter
+//! line naming what is staged and what Amend would rewrite. A tap spreads it
+//! over the keyboard into the card (summary with its count, description,
+//! the ✦ Write it chip that reads Rewrite once there is a message, Amend,
+//! and the split Commit N | ⌄ with Commit and push); ⌄ or a tap on the list
+//! folds it back, the draft kept. A commit folds it, and its toast offers
+//! Push.
 
-use stencil_git::repo::{AiAsk, AiState, RepoSession};
+use stencil_git::{
+	ops::Op,
+	repo::{AiAsk, AiState, RepoSession},
+};
 use stencil_kit::{KeyHandled, MenuItem, SubmitPolicy, TextArea};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, ui};
@@ -19,6 +32,7 @@ use super::files::Sheet;
 use crate::view::{
 	Tern,
 	git::{self, fmt, menus},
+	touch::{self, Haptic},
 };
 
 /// The conventional subject length limit.
@@ -51,6 +65,25 @@ pub struct Refs {
 	stamp:   u64,
 	/// What the chrome last showed.
 	shown:   Option<State>,
+	/// Write it's label (Rewrite on the phone once there is a message).
+	ai_text: NodeId,
+	/// The phone's parts, when it mounted on the phone.
+	phone:   Option<Pill>,
+}
+
+/// The phone's folded composer: the meter line and the pill.
+#[derive(Clone, Copy, Debug)]
+struct Pill {
+	/// The meter's staged part.
+	staged: NodeId,
+	/// The meter's amend part.
+	amend:  NodeId,
+	/// The pill's draft summary or placeholder.
+	text:   NodeId,
+	/// The pill's Commit button.
+	go:     NodeId,
+	/// Its label.
+	label:  NodeId,
 }
 
 impl Refs {
@@ -80,6 +113,23 @@ struct State {
 	/// The form is empty with changes to commit: Commit generates the
 	/// message (staging everything when nothing is staged).
 	generate: bool,
+	/// The phone's meter and pill: the staged lines' counts, `HEAD`'s short
+	/// SHA and whether it is on the upstream (what Amend rewrites), and the
+	/// draft's summary.
+	phone:    Option<Meter>,
+}
+
+/// What the phone's meter and pill show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Meter {
+	/// Staged lines added and removed.
+	lines:   (u32, u32),
+	/// `HEAD`'s short SHA.
+	head:    Option<String>,
+	/// `HEAD` is on its upstream already (amending needs a force push).
+	pushed:  bool,
+	/// The draft's summary.
+	summary: String,
 }
 
 /// Removes `sheet`'s composer (it shows another repository: the next sync
@@ -103,19 +153,33 @@ pub fn sync(app: &mut Tern, sheet: Sheet) {
 	let c = &repo.composer;
 	let (summary, body, stamp) = (c.summary.clone(), c.body.clone(), c.stamp);
 	let ai = repo.ai.as_ref().filter(|a| a.task == AiAsk::Compose);
+	let phone = crate::view::phone::on(app);
 	let state = State {
 		amend:    c.amend,
 		len:      c.summary.trim_end().chars().count(),
 		can:      repo.can_commit(),
 		staged:   repo.snap.working.staged().count(),
-		busy:     repo.running.iter().any(|p| p.label.starts_with("Commit")),
+		busy:     repo
+			.running
+			.iter()
+			.any(|p| p.label.starts_with("Commit") || p.label.starts_with("Amend")),
 		ai:       ai.is_some_and(|a| a.state == AiState::Loading),
 		error:    ai.and_then(|a| match &a.state {
 			AiState::Failed(e) => Some(e.clone()),
 			_ => None,
 		}),
 		generate: empty_form(repo) && repo.snap.working.is_dirty(),
+		phone:    phone.then(|| meter(repo)),
 	};
+	// Mounted the other shell's way (the window crossed the phone's width):
+	// mount afresh.
+	if sheet
+		.panel(app)
+		.and_then(|p| p.composer.as_ref())
+		.is_some_and(|r| r.phone.is_some() != phone)
+	{
+		unmount(app, sheet);
+	}
 	if sheet.panel(app).is_some_and(|p| p.composer.is_none()) {
 		let refs = mount(app, sheet, stamp.wrapping_sub(1));
 		if let Some(p) = sheet.panel_mut(app) {
@@ -143,9 +207,117 @@ pub fn sync(app: &mut Tern, sheet: Sheet) {
 	if r.shown.as_ref() == Some(&state) {
 		return;
 	}
-	r.shown = Some(state.clone());
+	let was = r.shown.replace(state.clone());
 	let r = Refs { shown: None, ..*r };
 	apply(app, sheet, &r, &state);
+	if phone && was.is_some_and(|w| w.busy) && !state.busy {
+		committed(app, sheet);
+	}
+}
+
+/// The phone's meter and pill for `repo`.
+fn meter(repo: &RepoSession) -> Meter {
+	let lines = repo
+		.snap
+		.working
+		.files
+		.iter()
+		.filter_map(|f| f.staged_stat)
+		.fold((0, 0), |(a, d), (fa, fd)| (a + fa, d + fd));
+	let snap = &repo.snap;
+	let pushed = snap
+		.branches
+		.iter()
+		.any(|b| b.current && b.upstream.is_some() && b.ahead == 0);
+	Meter {
+		lines,
+		head: snap
+			.head
+			.oid()
+			.map(|o| stencil_git::model::short(o).to_owned()),
+		pushed,
+		summary: repo.composer.summary.trim().to_owned(),
+	}
+}
+
+/// A commit (or amend) ran on the phone: on success, the composer folds and
+/// the plain "Committed abc1234" note becomes a toast offering Push; a
+/// failure keeps the draft (its error toast says why).
+fn committed(app: &mut Tern, sheet: Sheet) {
+	let Some(at) = app
+		.session
+		.toasts
+		.iter()
+		.position(|t| t.text.starts_with("Committed ") || t.text.starts_with("Amended "))
+	else {
+		touch::haptic(app, Haptic::Error);
+		return;
+	};
+	let note = app.session.toasts.remove(at);
+	touch::haptic(app, Haptic::Success);
+	spread(app, sheet, false);
+	let Some(repo) = sheet.repo(app) else {
+		return;
+	};
+	let branch = repo.snap.head.branch().unwrap_or("HEAD").to_owned();
+	let (verb, sha) = note.text.split_once(' ').unwrap_or((&note.text, ""));
+	let title = if note.text.contains("and pushed") {
+		format!("{verb} and pushed to {branch}")
+	} else {
+		format!("{verb} to {branch}")
+	};
+	let sha = sha.split([' ', ',']).next().unwrap_or_default().to_owned();
+	let subject = repo
+		.snap
+		.commits
+		.first()
+		.filter(|c| c.id.starts_with(&sha))
+		.map_or_default(|c| c.summary.clone());
+	let sub = format!("{sha} {subject}").trim().to_owned();
+	if note.text.contains("and pushed") || note.text.contains("push failed") {
+		stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, &title, &sub);
+		return;
+	}
+	stencil_kit::toast_action(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Success,
+		&title,
+		&sub,
+		"Push",
+		"",
+		move |app: &mut Tern| {
+			if let Some(origin) = sheet.origin(app) {
+				git::run(app, &origin, Op::Push { force: false });
+			}
+			touch::haptic(app, Haptic::Light);
+			app.render();
+		},
+	);
+}
+
+/// Spreads (`open`) or folds `sheet`'s phone composer; spreading focuses
+/// the summary, the draft staying either way.
+pub fn spread(app: &mut Tern, sheet: Sheet, open: bool) {
+	let Some((root, summary, phone)) = sheet
+		.panel(app)
+		.and_then(|p| p.composer.as_ref())
+		.map(|r| (r.root, r.summary, r.phone.is_some()))
+	else {
+		return;
+	};
+	if !phone || app.ui.has_class(root, "fold") != open {
+		return;
+	}
+	app.ui.toggle_class(root, "fold", !open);
+	if open {
+		app.ui.focus(summary);
+	} else if app
+		.ui
+		.focused()
+		.is_some_and(|f| app.ui.ancestors(f).any(|a| a == root))
+	{
+		app.ui.blur();
+	}
 }
 
 /// Syncs every sheet's composer, so the others on the repository show what
@@ -167,6 +339,17 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 	ui.toggle_class(r.count, "zero", s.len == 0);
 	ui.toggle_class(r.ai, "busy", s.ai);
 	ui.set_attr(r.ai, "disabled", s.ai || (!s.generate && s.staged == 0 && !s.amend));
+	if let (Some(p), Some(m)) = (r.phone, &s.phone) {
+		pill(ui, p, s, m);
+		ui.set_text(
+			r.ai_text,
+			if m.summary.is_empty() {
+				"Write it"
+			} else {
+				"Rewrite"
+			},
+		);
+	}
 	let label = if s.busy {
 		String::from("Committing…")
 	} else if s.ai {
@@ -174,9 +357,15 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 	} else if s.generate {
 		String::from("Generate message")
 	} else if s.amend {
-		String::from("Amend commit")
+		String::from(if s.phone.is_some() {
+			"Amend"
+		} else {
+			"Amend commit"
+		})
 	} else if s.staged == 0 {
 		String::from("Nothing to commit")
+	} else if s.phone.is_some() {
+		format!("Commit {}", s.staged)
 	} else {
 		format!("Commit {}", fmt::count(s.staged, "file", "files"))
 	};
@@ -208,11 +397,53 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 	}
 }
 
+/// Writes the phone's meter line and pill for `s` (`m`, its phone part).
+fn pill(ui: &mut stencil_ui::Ui<Tern>, p: Pill, s: &State, m: &Meter) {
+	let staged = if s.staged == 0 {
+		String::from("Nothing staged")
+	} else {
+		format!("● {} staged · +{} −{}", s.staged, m.lines.0, m.lines.1)
+	};
+	ui.set_text(p.staged, &staged);
+	ui.toggle_class(p.staged, "on", s.staged > 0);
+	let amend = match (&m.head, s.amend) {
+		(Some(sha), true) if m.pushed => format!("Amending {sha} · pushed, needs a force push"),
+		(Some(sha), true) => format!("Amending {sha} · not pushed yet"),
+		_ => String::from("Amend off"),
+	};
+	ui.set_text(p.amend, &amend);
+	ui.toggle_class(p.amend, "on", s.amend);
+	ui.toggle_class(p.amend, "warn", s.amend && m.pushed);
+	if m.summary.is_empty() {
+		ui.set_text(p.text, "Commit summary…");
+		ui.add_class(p.text, "ph");
+	} else {
+		ui.set_text(p.text, &m.summary);
+		ui.remove_class(p.text, "ph");
+	}
+	let label = if s.busy {
+		String::from("Committing…")
+	} else if s.ai {
+		String::from("Writing…")
+	} else if s.amend {
+		String::from("Amend")
+	} else if s.generate {
+		String::from("Generate")
+	} else {
+		format!("Commit {}", s.staged)
+	};
+	ui.set_text(p.label, &label);
+	ui.toggle_class(p.go, "busy", s.busy || s.ai);
+	let off = !(s.can || s.generate) || s.busy || s.ai;
+	ui.set_attr(p.go, "disabled", off);
+}
+
 /// Mounts the composer into `sheet`'s footer; `stamp` is the stamp treated
 /// as shown (one behind the repository's, so the first sync fills the
 /// fields).
 fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 	let foot = sheet.panel(app).map_or_default(|p| p.foot);
+	let phone = crate::view::phone::on(app);
 	let r = ui!(&mut app.ui, foot =>
 		<div class="ki-composer">
 			<div class="ki-cm-sum">
@@ -237,7 +468,7 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 						}
 						app.render();
 					}}>
-					<i:sparkle/><span class="ki-spin"/>"Write it"
+					<i:sparkle/><span class="ki-spin"/><span ref=ai_text>"Write it"</span>
 				</button>
 				<button ref=amend class="ki-cm-t amend" role="switch" aria-checked="false" title="Amend the last commit (its message is loaded)"
 					on:click={move |app: &mut Tern, _| {
@@ -284,7 +515,10 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 		.mount(&mut app.ui, r.body_host);
 	app.ui.add_class(body.root, "ki-desc-frame");
 	app.ui.add_class(body.input, "ki-desc");
+	let phone = phone.then(|| mount_pill(app, sheet, r.root));
 	Refs {
+		phone,
+		ai_text: r.ai_text,
 		root: r.root,
 		amend: r.amend,
 		summary: r.summary,
@@ -298,6 +532,65 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 		stamp,
 		shown: None,
 	}
+}
+
+/// Mounts the phone's folded parts into composer `root` (folded): the
+/// meter line and the pill over the card, and the card's fold button.
+fn mount_pill(app: &mut Tern, sheet: Sheet, root: NodeId) -> Pill {
+	// A press on the list folds the card back into the pill.
+	if let Some(scroll) = sheet.panel(app).map(|p| p.lists.scroll) {
+		app.ui
+			.on(scroll, stencil_ui::EventKind::PointerDown, move |app: &mut Tern, _| {
+				spread(app, sheet, false);
+			});
+	}
+	let ui = &mut app.ui;
+	ui.add_class(root, "kp-cm");
+	ui.add_class(root, "fold");
+	let first = ui.children(root).first().copied();
+	let r = ui!(ui, root =>
+		<div ref=meter class="kp-cm-meter" aria-hidden="true">
+			<span ref=staged class="st"/>
+			<span ref=amend class="am"/>
+		</div>
+	);
+	ui.insert_before(root, r.meter, first);
+	let p = ui!(ui, root =>
+		<div ref=pill class="kp-cm-pill">
+			<button class="kp-cm-open" aria-label="Write the commit message"
+				on:click={move |app: &mut Tern, _| spread(app, sheet, true)}>
+				<span ref=text class="kp-cm-text ph">"Commit summary…"</span>
+			</button>
+			<button class="kp-cm-ai tp-press tp-btn" title="Write the message from the staged changes" aria-label="Write the message with AI"
+				on:click={move |app: &mut Tern, _| {
+					if let Some(origin) = sheet.origin(app) {
+						app.session.repos.ask_ai_compose(&origin.root);
+					}
+					app.render();
+				}}><i:sparkle/></button>
+			<button ref=go class="kp-cm-go tp-press tp-btn" on:click={move |app: &mut Tern, _| {
+				let ready = sheet
+					.repo(app)
+					.is_some_and(|r| r.composer.amend || !r.composer.summary.trim().is_empty());
+				if ready {
+					commit(app, sheet, false);
+				} else {
+					spread(app, sheet, true);
+				}
+			}}><span class="ki-spin"/><span ref=label>"Commit"</span></button>
+		</div>
+	);
+	ui.insert_before(root, p.pill, first);
+	let top = ui!(ui, root =>
+		<div class="kp-cm-top">
+			<span class="t">"Commit"</span>
+			<button class="kp-cm-fold tp-press tp-btn" title="Fold (the draft stays)" aria-label="Fold the composer"
+				on:click={move |app: &mut Tern, _| spread(app, sheet, false)}><i:chev/></button>
+		</div>
+	)
+	.root;
+	ui.insert_before(root, top, first);
+	Pill { staged: r.staged, amend: r.amend, text: p.text, go: p.go, label: p.label }
 }
 
 /// Field keys of `sheet`'s composer: ⌘⏎ commits (⇧ also pushes); Enter in

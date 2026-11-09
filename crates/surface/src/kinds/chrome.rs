@@ -23,7 +23,11 @@
 //! toasts elsewhere (Tern's phone: under its top bar). The node's own
 //! element stays empty and hidden. A node gone from the document at a sync
 //! ([`prune`]) takes down its notice still up, and its id used again names
-//! a new toast.
+//! a new toast. With `action`, the notice carries one button (`label`, else
+//! the action's name labeled: Undo) and stays 6 s
+//! ([`stencil_kit::toast_action`]); its click takes the notice down and
+//! sends the action for the node, with a success haptic on a phone for
+//! `undo` (a light one otherwise).
 //!
 //! DOM: `div.sf-status[.transparent](role=group) > div.sf-st-row >
 //! [div.sf-st-l, div.sf-st-r][.shrinks]` holding
@@ -35,17 +39,17 @@ use stencil_kit::ToastLevel;
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	HasUi, InlineStyle, NodeId, Tag, Ui,
+	HasUi, InlineStyle, Modifiers, NodeId, Tag, Ui,
 	anim::{Fill, KeyframeSpec, Timing},
 	css::{Length, Property},
 };
 
 use crate::{
-	icons,
+	Haptic, icons,
 	kinds::chips,
 	props::{Extent, Props},
 	text::{self, Span},
-	view::{Cx, FitWhen, Mounted, Pass, State},
+	view::{self, Cx, FitWhen, Mounted, Output, Pass, State},
 };
 
 /// Fade of a toast taken down by `ttl`, in ms.
@@ -269,13 +273,40 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 	if t.shown.as_ref() == Some(&next) {
 		return;
 	}
+	let action = p.str("action").filter(|a| !a.is_empty()).map(|act| {
+		let label = p
+			.str("label")
+			.map_or_else(|| view::label(act), str::to_owned);
+		(act.to_owned(), label)
+	});
+	let rc = std::rc::Rc::clone(cx.rc);
 	let ui = &mut *cx.ui;
 	let level = match next.2.as_str() {
 		"error" => ToastLevel::Error,
 		"info" | "accent" => ToastLevel::Info,
 		_ => ToastLevel::Success,
 	};
-	stencil_kit::toast_level(ui, level, &next.0, &next.1);
+	let has_button = action.is_some();
+	match action {
+		Some((act, label)) => {
+			let id = node.id().to_owned();
+			stencil_kit::toast_action(ui, level, &next.0, &next.1, &label, "", move |_: &mut A| {
+				let Ok(mut st) = rc.try_borrow_mut() else {
+					return;
+				};
+				view::queue_act(&mut st, &id, None, &act, Modifiers::default());
+				if st.phone {
+					let feel = if act == "undo" {
+						Haptic::Success
+					} else {
+						Haptic::Light
+					};
+					st.out.push(Output::Haptic(feel));
+				}
+			});
+		},
+		None => stencil_kit::toast_level(ui, level, &next.0, &next.1),
+	}
 	let body = ui.body();
 	let shown = ui
 		.children(body)
@@ -283,6 +314,10 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 		.rev()
 		.copied()
 		.find(|&n| ui.has_class(n, "toast"));
+	// One row with a button a thumb can hit on a phone (`omp-chat-touch.css`).
+	if let Some(shown) = shown {
+		ui.toggle_class(shown, "sf-toast-act", has_button);
+	}
 	if let (Some(shown), Some(ttl)) = (shown, ttl) {
 		let still = cx.env.reduce_motion;
 		#[expect(clippy::cast_precision_loss, reason = "ttl in ms, far below 2^52")]

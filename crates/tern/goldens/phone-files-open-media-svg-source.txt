@@ -1,0 +1,13 @@
+# An SVG in Source: the pill's switch reads `Picture | Source`, and on the phone the source
+# takes the whole width (the desktop's live drawing beside it stays desktop-only).
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open icon.svg
+file wait
+file mode source
+wait 300
+shot phone-files-open-media-svg-source

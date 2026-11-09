@@ -1,0 +1,12 @@
+# SQLite on an iPhone, the filter sheet on tracks' album_id: column chips, the operator segment,
+# the value, the quiet 'Also color matching rows' switch and the pill naming the count.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+wait 300
+sqlite phone table tracks
+sqlite phone filter album_id
+wait 900
+shot phone-blocks-sqlite-filter

@@ -1,0 +1,164 @@
+/* Command blocks on the phone (html.tn-phone, view/term_blocks.rs;
+   terminal-actions-01): no hover, so a recognized command's toolbar shows
+   always, a quiet glass pill on the block's header row: `Native | Raw` with
+   a sliding thumb and Copy, every target 44px. A failed lens command shows
+   its status there (`✕ 101 · 1.4s · ⋯`) instead of the foot; its tap opens
+   the pane's actions. The grid's own touch controls (failed shell rows,
+   folds, the prompt stepper) are termview's (`.tv.touch`, termview.css). */
+
+html.tn-phone {
+	.sf-block-bar {
+		top: 0;
+		gap: 2px;
+		height: 36px;
+		margin: 0;
+		padding: 0 2px 0 3px;
+		border-radius: 999px;
+		font: 500 13px/1 var(--sans);
+		color: var(--t2);
+		opacity: 1;
+		transform: none;
+		pointer-events: auto;
+	}
+	.sf-block-bar + .sf-block-body {
+		margin-top: -36px;
+	}
+	.sf-block-lens {
+		display: none;
+	}
+
+	/* Native | Raw: two equal segments, the thumb slides between them */
+	.sf-block-seg {
+		position: relative;
+		gap: 0;
+		height: 30px;
+		padding: 2px;
+		border-radius: 999px;
+		background: var(--l1);
+		&::before {
+			content: '';
+			position: absolute;
+			left: 2px;
+			top: 2px;
+			width: 62px;
+			height: 26px;
+			border-radius: 999px;
+			background: rgb(from var(--accent) r g b/18%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
+			transition: transform 0.6s spring(400ms, 0.15);
+		}
+		&[data-on='raw']::before {
+			transform: translateX(62px);
+		}
+	}
+	.sf-block-opt {
+		position: relative;
+		z-index: 1;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 62px;
+		height: 44px;
+		margin: -9px 0;
+		padding: 0;
+		font-size: 13px;
+		text-align: center;
+		border-radius: 999px;
+		color: var(--t3);
+		background-color: transparent;
+		transition: color 0.18s var(--ease);
+		&.on {
+			color: var(--accent);
+			background-color: transparent;
+			box-shadow: none;
+		}
+	}
+	.sf-block-copy {
+		width: 44px;
+		height: 44px;
+		margin: -4px 0;
+		border-radius: 999px;
+		color: var(--t2);
+		transition: background-color 0.3s var(--out);
+		&:active {
+			background-color: var(--l1);
+			transition: background-color 0s;
+		}
+		.ico {
+			width: 16px;
+			height: 16px;
+		}
+	}
+
+	/* a failed lens command: its status in the header, mono numbers */
+	.sf-block-fail:not(.sf-hidden) {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 30px;
+		padding: 0 12px;
+		border-radius: 999px;
+		font: 500 12px/1 var(--tv-font, var(--mono));
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		color: var(--bad);
+		background-color: rgb(from var(--bad) r g b/12%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/30%);
+		transition: background-color 0.3s var(--out);
+		&:active {
+			background-color: rgb(from var(--bad) r g b/22%);
+			transition: background-color 0s;
+		}
+		.x {
+			font-size: 11px;
+		}
+		.more {
+			color: rgb(from var(--bad) r g b/80%);
+		}
+	}
+	.sf-block.failed > .sf-block-foot {
+		display: none;
+	}
+
+	/* the body cross-fades when the user switches it (.a/.b restart it) */
+	.sf-block.sf-picked[data-view='raw'] > .sf-block-body {
+		animation: tbSwapA 0.18s var(--ease);
+	}
+	.sf-block.sf-picked[data-view='native'] > .sf-block-body {
+		animation: tbSwapB 0.18s var(--ease);
+	}
+
+	/* a lens's list rows: 32px, a tap opens one (stencil-surface list.rs) */
+	.sf-block .sf-list {
+		--sf-row: 32px;
+	}
+
+	/* a git lens's object names take a long press for their menu (Open in
+	   Git, Copy SHA) instead of selecting a word */
+	.sf-block[data-role^='lens.git'] .sf-t-mono.sf-t-warning {
+		user-select: none;
+		-webkit-user-select: none;
+	}
+
+	/* the Stop pill holds the bottom right while a command runs: the
+	   prompt stepper moves to the bottom left with the back pill */
+	.tn-pane.ta-running .tv-step {
+		right: auto;
+		left: 12px;
+	}
+}
+@keyframes tbSwapA {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes tbSwapB {
+	from {
+		opacity: 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .sf-block-seg::before {
+		transition: transform 0.15s var(--ease);
+	}
+}

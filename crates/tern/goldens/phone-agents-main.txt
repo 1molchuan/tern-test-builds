@@ -1,0 +1,26 @@
+# omp's subagents from the main chat on an iPhone: the Task card lists the two agents it spawned as
+# finger rows (status glyph, mono name, an unread chip, what each is doing now) with a chevron, a tap
+# entering that agent's chat; the HUD row over the folded composer holds the violet `2 running ›`
+# chip, which opens the agent hub. Holding the chip (a long press) lists the session's agents to jump
+# to, then All agents… and Stop running agents. Holding a Task row offers Open and All agents….
+# Once every agent is done the rows say what each was asked and the chip turns gray (`Agents ›`).
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/phone-agents-main.jsonl" until 1
+wait 400
+shot phone-agents-main
+click ".ag-chip" right
+wait 400
+shot phone-agents-main-jump
+key Escape
+wait 300
+click ".sf-agent-row.ag-enter" right
+wait 400
+shot phone-agents-main-row
+key Escape
+wait 300
+surface-play "goldens/fixtures/phone-agents-main.jsonl" from 1 until 2
+wait 400
+shot phone-agents-main-done

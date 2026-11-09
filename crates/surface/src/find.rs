@@ -205,6 +205,12 @@ fn open<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		{
 			let target = target.to_owned();
 			cx.st.toggle(cx.ui, &target);
+			// The phone says so on the tool's head (`omp-chat-touch.css`).
+			if let Some(m) = cx.st.nodes.get(&target)
+				&& m.kind == stencil_term::Kind::Tool
+			{
+				cx.ui.add_class(m.el, "sf-found-open");
+			}
 			found.opened.push(target);
 			opened = true;
 		}

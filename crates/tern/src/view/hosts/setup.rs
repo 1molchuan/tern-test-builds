@@ -71,14 +71,20 @@ pub(super) struct Panel {
 	terminal: NodeId,
 	/// Retry.
 	retry:    NodeId,
+	/// The phone sheet's foot holding them (hidden with the step).
+	foot:     Option<NodeId>,
+	/// The phone sheet's line under the error saying what Open in terminal
+	/// runs where, while ssh needs one.
+	how:      Option<NodeId>,
 	/// The setup followed.
 	run:      Option<Run>,
 	/// What the step last showed.
 	shown:    Option<View>,
 }
 
-/// Mounts the hidden setup step into dialog card `card`.
-pub(super) fn mount(app: &mut Tern, card: NodeId) {
+/// Mounts the hidden setup step into dialog card `card`; on the phone its
+/// buttons go to the sheet's foot `foot` as pills.
+pub(super) fn mount(app: &mut Tern, card: NodeId, foot: Option<NodeId>) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, card =>
 		<div class="tn-hd-step" hidden>
@@ -91,14 +97,29 @@ pub(super) fn mount(app: &mut Tern, card: NodeId) {
 			</div>
 			<ol ref=list class="tn-hd-steps" aria-label="Setup steps"/>
 			<div ref=error class="tn-hd-err" role="alert" hidden/>
+		</div>
+	);
+	let how = foot.map(|_| ui!(ui, r.root => <div class="tn-hs-note tn-hd-how" hidden/>).root);
+	let (cancel, terminal, retry, foot) = if let Some(foot) = foot {
+		let f = ui!(ui, foot =>
+			<div class="tn-hs-foot" hidden>
+				<button ref=cancel class="tn-hs-pill tp-press" on:click={|app: &mut Tern, _| back(app)}>"Back"</button>
+				<button ref=terminal class="tn-hs-pill tp-press" hidden on:click={|app: &mut Tern, _| open_terminal(app)}><i:terminal/>"Open in terminal"</button>
+				<button ref=retry class="ps-primary tp-press" hidden on:click={|app: &mut Tern, _| retry(app)}><i:refresh/>"Retry"</button>
+			</div>
+		);
+		(f.cancel, f.terminal, f.retry, Some(f.root))
+	} else {
+		let f = ui!(ui, r.root =>
 			<div class="tn-hd-foot">
 				<span class="grow"/>
 				<button ref=cancel class="btn sm quiet" on:click={|app: &mut Tern, _| back(app)}>"Cancel"<Kbd key="esc"/></button>
 				<button ref=terminal class="btn sm" hidden title="Run tern remote setup in a new tab, where ssh can ask for a password" on:click={|app: &mut Tern, _| open_terminal(app)}>"Open in terminal"<Kbd key="↵"/></button>
 				<button ref=retry class="btn sm tn-hd-retry" hidden on:click={|app: &mut Tern, _| retry(app)}>"Retry"<Kbd key="↵"/></button>
 			</div>
-		</div>
-	);
+		);
+		(f.cancel, f.terminal, f.retry, None)
+	};
 	let (mut rows, mut notes) = (Vec::new(), Vec::new());
 	for (_, label) in STEPS {
 		let row = ui!(ui, r.list =>
@@ -119,9 +140,11 @@ pub(super) fn mount(app: &mut Tern, card: NodeId) {
 		rows,
 		notes,
 		error: r.error,
-		cancel: r.cancel,
-		terminal: r.terminal,
-		retry: r.retry,
+		cancel,
+		terminal,
+		retry,
+		foot,
+		how,
 		run: None,
 		shown: None,
 	};
@@ -381,8 +404,12 @@ pub(super) fn sync(app: &mut Tern, hidden: bool) {
 		return;
 	}
 	let view = view.cloned();
+	let failed_before = panel.shown.as_ref().is_some_and(|v| v.failed.is_some());
 	let ui = &mut app.ui;
 	ui.set_attr(panel.root, "hidden", view.is_none());
+	if let Some(foot) = panel.foot {
+		ui.set_attr(foot, "hidden", view.is_none());
+	}
 	let Some(view) = view else {
 		app.hosts.dialog.setup.shown = None;
 		return;
@@ -430,8 +457,31 @@ pub(super) fn sync(app: &mut Tern, hidden: bool) {
 	ui.set_text(error, view.failed.as_ref().map_or_default(|(e, _)| e.as_str()));
 	ui.set_attr(terminal, "hidden", !needs_terminal);
 	ui.set_attr(retry, "hidden", view.failed.is_none());
-	// One primary action: Open in terminal when ssh needs one to ask.
-	ui.toggle_class(retry, "quiet", needs_terminal);
+	let phone = panel.foot.is_some();
+	if phone {
+		// The sheet's foot: Back while it runs; Retry the white pill once it
+		// failed, Open in terminal beside it when ssh needs one, and under the
+		// error what that runs where.
+		ui.set_attr(panel.cancel, "hidden", view.failed.is_some());
+		if let Some(how) = panel.how {
+			ui.set_attr(how, "hidden", !needs_terminal);
+			ui.set_text(
+				how,
+				&format!(
+					"Open in terminal runs tern remote setup {} in a new tab on {}, where ssh can ask \
+					 you.",
+					view.destination,
+					crate::session::hosts::THIS_MACHINE
+				),
+			);
+		}
+	} else {
+		// One primary action: Open in terminal when ssh needs one to ask.
+		ui.toggle_class(retry, "quiet", needs_terminal);
+	}
+	if phone && view.failed.is_some() && !failed_before {
+		crate::view::touch::haptic(app, crate::view::touch::Haptic::Error);
+	}
 	let focus = match &view.failed {
 		Some(_) if needs_terminal => Some(terminal),
 		Some(_) => Some(retry),

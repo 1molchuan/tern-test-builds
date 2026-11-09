@@ -59,8 +59,8 @@ pub use self::{
 	emit::{GREEK_ALPHA, GREEK_MIN_PX, GREEK_PX, INK_LOD_PX},
 	entry::{ARROW_LABEL_PAD, ARROW_LABEL_RADIUS, ARROW_LABEL_SIZE},
 	overlay::{
-		ADD_RADIUS, BEND_RADIUS, CLONE_RADIUS, END_RADIUS, HANDLE, ROTATE_OFFSET, ROTATE_RADIUS,
-		clone_handles, crop_leg, resize_handles, rotate_handle,
+		ADD_RADIUS, BEND_RADIUS, CLONE_RADIUS, DOT_HIT, END_RADIUS, HANDLE, ROTATE_OFFSET,
+		ROTATE_RADIUS, clone_handles, crop_leg, resize_handles, rotate_handle,
 	},
 	paper::SPACING as PAPER_SPACING,
 	tiles::TILE,
@@ -103,6 +103,9 @@ pub struct Frame<'a> {
 	/// The camera is animating or a zoom gesture is running: tiles keep
 	/// their raster zoom (scaled) until it stops.
 	pub moving:  bool,
+	/// Resize handles draw as round dots of [`overlay::TOUCH_DOT`] (the phone's
+	/// touch handles), not squares.
+	pub dots:    bool,
 }
 
 /// What the last frame drew, for diagnostics and benchmarks.
@@ -254,6 +257,7 @@ impl Renderer {
 			offset,
 			scale: cx.scale,
 			smoothing: self.smoothing,
+			dots: frame.dots,
 		};
 		overlay::draw(&mut chromes, frame.doc, frame.overlay, camera.zoom, &mut self.pills);
 		cx.scene.pop_clip();

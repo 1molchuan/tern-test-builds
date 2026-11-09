@@ -1,0 +1,11 @@
+# The one back rule on an iPhone, in an omp chat viewing a subagent (Scout, which the main session
+# spawned): while the composer rests folded the top bar leads with `‹ Main`, so where you are and
+# the way back show without unfolding it; a tap there, or a swipe in from the left edge, goes back
+# to the main session (omp's own crumb, `focus:Main`).
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/phone-nav-subagent.jsonl"
+wait 700
+shot phone-nav-subagent

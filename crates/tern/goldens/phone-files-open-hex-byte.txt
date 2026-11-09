@@ -1,0 +1,14 @@
+# A byte inspected on an iPhone: byte 0x4C ('h') tints with its ASCII cell, and the inspector docked
+# above the pill reads it as hex, char, u8, u16 le, i8 and u32 le (68, 'h', 104, 25960, 104,
+# 1819043176), with Copy. The jump goes through HexView::goto_offset, as the Jump sheet's does.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open blob.bin
+file wait
+file offset 0x4c
+wait 600
+shot phone-files-open-hex-byte

@@ -278,7 +278,7 @@ fn refresh(app: &mut Tern, id: u64) {
 
 /// What the listing follows: the kernel process and the latest count;
 /// `None` while it isn't running or something runs.
-fn stamp(view: &NotebookView) -> Option<(Option<u32>, Option<u32>)> {
+pub(super) fn stamp(view: &NotebookView) -> Option<(Option<u32>, Option<u32>)> {
 	let model = view.model.as_ref()?;
 	if view.busy() || model.cells.iter().any(|c| c.run != Run::Idle) {
 		return None;

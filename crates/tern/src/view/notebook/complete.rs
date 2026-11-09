@@ -87,6 +87,17 @@ impl Completer {
 		self.asked.is_some()
 	}
 
+	/// The open list's first `n` completions (the phone's key row chips).
+	pub fn matches(&self, n: usize) -> Vec<String> {
+		self.open.as_ref().map_or_else(Vec::new, |o| {
+			o.shown
+				.iter()
+				.take(n)
+				.map(|&i| o.matches[i].text.clone())
+				.collect()
+		})
+	}
+
 	/// What `state` reports.
 	pub fn state(&self) -> serde_json::Value {
 		let open = self.open.as_ref().map(|o| {
@@ -392,6 +403,12 @@ fn step(app: &mut Tern, id: u64, by: isize) {
 	}
 }
 
+/// Inserts completion `i` of the open list (a key row chip on the phone).
+pub fn pick(app: &mut Tern, id: u64, i: usize) {
+	accept(app, id, Some(i));
+	app.render();
+}
+
 /// Inserts row `i` (`None`: the selected one) over what it completes.
 fn accept(app: &mut Tern, id: u64, i: Option<usize>) {
 	let Some(open) = app
@@ -468,7 +485,10 @@ pub fn edited(app: &mut Tern, id: u64, cell: u32, tx: &Transaction) {
 		}
 		return;
 	}
-	if !app.session.settings.notebook.complete_while_typing || tx.kind != EditKind::Insert {
+	// The phone's key row shows completions as chips, asked while typing.
+	let while_typing =
+		app.session.settings.notebook.complete_while_typing || crate::view::phone::on(app);
+	if !while_typing || tx.kind != EditKind::Insert {
 		return;
 	}
 	let opens = tx

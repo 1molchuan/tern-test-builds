@@ -211,7 +211,7 @@ pub fn entries(cells: &[(u32, Vec<Heading>, bool, bool)], active: u32) -> Vec<En
 }
 
 /// The entries of `model`.
-fn model_entries(model: &Model) -> Vec<Entry> {
+pub(super) fn model_entries(model: &Model) -> Vec<Entry> {
 	let cells: Vec<(u32, Vec<Heading>, bool, bool)> = model
 		.cells
 		.iter()
@@ -497,7 +497,7 @@ fn toggle_numbers(app: &mut Tern, id: u64) {
 
 /// A click on a heading: its cell becomes the selection (its collapsed
 /// parents expand) and scrolls to the top of the notebook.
-fn go(app: &mut Tern, id: u64, cell: u32) {
+pub(super) fn go(app: &mut Tern, id: u64, cell: u32) {
 	let Some(view) = app.stage.notebook_mut(id) else {
 		return;
 	};

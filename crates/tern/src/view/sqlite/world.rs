@@ -97,6 +97,19 @@ pub enum Script {
 	/// place (the Table / Text switch).
 	#[op("sqlite text")]
 	Text,
+	/// The phone: ⋯ on the database page, the database sheet.
+	#[op("sqlite phone db-sheet")]
+	PhoneDbSheet,
+	/// The phone: the SQL page's results sheet drops to its peek bar.
+	#[op("sqlite phone results peek")]
+	PhonePeek,
+	/// The phone: the SQL page's results sheet rises to Medium.
+	#[op("sqlite phone results medium")]
+	PhoneMedium,
+	/// The phone: the plot page holds sideways row `row` (from 1) for its
+	/// readout, as a press and hold would.
+	#[op("sqlite phone readout {row}")]
+	PhoneReadout(String),
 	/// Database Structure commands.
 	#[op(flatten)]
 	Structure(structure::Script),
@@ -121,6 +134,9 @@ pub enum Script {
 	/// Tools, Attach/Detach, Project and drop-option commands.
 	#[op(flatten)]
 	Tools(tools::Script),
+	/// The phone pages' gestures (`sqlite phone …`).
+	#[op(flatten)]
+	Phone(super::phone::Script),
 }
 
 impl Script {
@@ -196,6 +212,21 @@ impl Script {
 				guard::close(app, guard::Target::Pane(id));
 			},
 			Self::Text => super::show_text(app, id),
+			Self::PhoneDbSheet => super::phone_query::open_db_sheet(app, id),
+			Self::PhonePeek => {
+				super::execute::phone::set_detent(app, id, super::execute::phone::Detent::Peek);
+			},
+			Self::PhoneMedium => {
+				super::execute::phone::set_detent(app, id, super::execute::phone::Detent::Medium);
+			},
+			Self::PhoneReadout(row) => {
+				let row = row
+					.parse::<usize>()
+					.ok()
+					.and_then(|r| r.checked_sub(1))
+					.ok_or_else(|| CommandError::Failed(format!("not a row: {row}")))?;
+				super::plot::phone_readout(app, id, Some(row));
+			},
 			Self::Structure(s) => return s.run(app, id),
 			Self::Browse(s) => return s.run(app, id),
 			Self::Execute(s) => return s.run(app, id),
@@ -204,6 +235,7 @@ impl Script {
 			Self::Plot(s) => return s.run(app, id),
 			Self::Dialogs(s) => return s.run(app, id),
 			Self::Tools(s) => return s.run(app, id),
+			Self::Phone(s) => return s.run(app, id),
 		}
 		Ok(settle)
 	}

@@ -3,17 +3,23 @@
 //! ([`super::snapshot`]).
 //!
 //! A line is a flag byte (soft wrap, prompt mark, surface anchor, prompt
-//! bar, live bar, collapsed bar), the anchored surface's handle and the prompt
-//! bar's JSON when there are any, its cell count and then segments of cells
-//! sharing a pen, hyperlink and mark. A plain segment (narrow characters
-//! without combining marks or text sizing) stores its characters as one UTF-8
-//! string, so ordinary text costs about a byte a cell against a [`Cell`]'s
-//! 24 in memory; other cells are stored one by one. Integers are LEB128
-//! varints.
+//! bar, live bar, collapsed bar), the anchored surface's handle and the
+//! prompt bar's JSON when there are any, its cell count and then segments
+//! of cells sharing a pen, hyperlink and mark. A plain segment (narrow
+//! characters without combining marks or text sizing) stores its characters
+//! as one UTF-8 string, so ordinary text costs about a byte a cell against a
+//! [`Cell`]'s 24 in memory; other cells are stored one by one. Integers are
+//! LEB128 varints.
 //!
 //! Live scrollback pages compress these bytes with LZ4 (fast enough to keep
 //! up with the screen); snapshots store them deflated ([`Codec`]), the
 //! format they always had.
+//!
+//! The exit status a prompt bar keeps once its command finished
+//! ([`RowBar::status`]) is not in the packed lines, so every build reads
+//! another's lines: it goes on the side, as [`bar_statuses`] lists it and
+//! [`set_bar_statuses`] puts it back (snapshots carry it in fields of
+//! their own, which builds that predate it skip).
 
 use std::sync::Arc;
 
@@ -24,6 +30,7 @@ use crate::{
 		Attrs, Cell, Color, Line, Multicell, Pen, Prompt, Style, Underline, Width, ascii_segment,
 		push_utf8, segment_len, utf8_len,
 	},
+	pb::term as pb,
 	prompt_bar::{BarState, PromptBar, RowBar},
 	surface::SurfaceId,
 };
@@ -339,16 +346,14 @@ impl<'a> Reader<'a> {
 		let bar = if flags & LINE_BAR == 0 {
 			None
 		} else {
-			Some(RowBar {
-				bar:   Arc::new(PromptBar::restore(self.str()?).ok_or(Corrupt)?),
-				state: if flags & LINE_LIVE != 0 {
-					BarState::Live
-				} else if flags & LINE_COLLAPSED != 0 {
-					BarState::Collapsed
-				} else {
-					BarState::Past
-				},
-			})
+			let state = if flags & LINE_LIVE != 0 {
+				BarState::Live
+			} else if flags & LINE_COLLAPSED != 0 {
+				BarState::Collapsed
+			} else {
+				BarState::Past
+			};
+			Some(RowBar::new(Arc::new(PromptBar::restore(self.str()?).ok_or(Corrupt)?), state))
 		};
 		let count = self.size()?;
 		let mut line = Line::from_cells(Vec::with_capacity(count.min(self.buf.len())));
@@ -477,6 +482,41 @@ pub(crate) fn unpack_lines(packed: &[u8]) -> Result<Vec<Line>, Corrupt> {
 	decode_lines(&Codec::Deflate.decompress(packed)?)
 }
 
+/// The exit statuses `lines`' prompt bars keep, each with its line's index:
+/// what packing the lines leaves out (see the module docs).
+pub(crate) fn bar_statuses<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Vec<pb::BarStatus> {
+	(0u32..)
+		.zip(lines)
+		.filter_map(|(line, l)| Some(pb::BarStatus { line, status: l.bar.as_ref()?.status()? }))
+		.collect()
+}
+
+/// Gives `lines`' prompt bars back the exit statuses [`bar_statuses`] took.
+///
+/// # Errors
+/// When a status names a line past `lines` or one without a prompt bar.
+pub(crate) fn set_bar_statuses(
+	lines: &mut [Line],
+	statuses: impl IntoIterator<Item = (usize, i32)>,
+) -> Result<(), Corrupt> {
+	for (at, status) in statuses {
+		let bar = lines
+			.get_mut(at)
+			.and_then(|l| l.bar.as_mut())
+			.ok_or(Corrupt)?;
+		bar.set_status(status);
+	}
+	Ok(())
+}
+
+/// The `(line, status)` pairs of `statuses` (a snapshot's), for
+/// [`set_bar_statuses`].
+pub(crate) fn status_pairs(statuses: &[pb::BarStatus]) -> impl Iterator<Item = (usize, i32)> {
+	statuses
+		.iter()
+		.map(|s| (usize::try_from(s.line).unwrap_or(usize::MAX), s.status))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -498,6 +538,38 @@ mod tests {
 		encode_lines(&mut w, &lines);
 		let live = Codec::Lz4.compress(&w.0);
 		assert_eq!(decode_lines(&Codec::Lz4.decompress(&live).expect("lz4")), Ok(lines));
+	}
+
+	#[test]
+	fn a_bars_exit_status_goes_beside_the_packed_lines() {
+		let bar = |status: Option<i32>| {
+			let mut bar = RowBar::new(
+				Arc::new(PromptBar::from_json(r#"{"v":1}"#).expect("a bar")),
+				BarState::Past,
+			);
+			if let Some(status) = status {
+				bar.set_status(status);
+			}
+			let mut line = Line::from_cells(Vec::new());
+			line.bar = Some(bar);
+			line
+		};
+		let finished = [bar(Some(-2)), bar(None), bar(Some(130))];
+		let unfinished = [bar(None), bar(None), bar(None)];
+		// The packed lines are those of a build that knows no statuses.
+		assert_eq!(pack_lines(&finished), pack_lines(&unfinished));
+		let statuses = bar_statuses(&finished);
+		assert_eq!(statuses, [pb::BarStatus { line: 0, status: -2 }, pb::BarStatus {
+			line:   2,
+			status: 130,
+		}]);
+		let mut lines = unpack_lines(&pack_lines(&finished)).expect("unpacks");
+		set_bar_statuses(&mut lines, status_pairs(&statuses)).expect("bars to set");
+		assert_eq!(lines, finished);
+		let stray = [pb::BarStatus { line: 3, status: 1 }];
+		assert_eq!(set_bar_statuses(&mut lines, status_pairs(&stray)), Err(Corrupt));
+		let mut plain = vec![Line::from_cells(Vec::new())];
+		assert_eq!(set_bar_statuses(&mut plain, [(0, 1)]), Err(Corrupt));
 	}
 
 	#[test]

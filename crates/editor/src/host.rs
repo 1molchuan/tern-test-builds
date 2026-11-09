@@ -96,6 +96,12 @@ pub trait EditorHost: CodeHost {
 		None
 	}
 
+	/// A finger tapped the row of record `record` of `id`'s table (the
+	/// phone's CSV view, [`crate::table`]; 0 names the columns), or its `+`
+	/// appended it: the host edits it as a record, writing values back with
+	/// [`crate::table::set_field`]. Hosts without one ignore it.
+	fn record(&mut self, _id: u64, _record: usize) {}
+
 	/// Crumb `at` of `id`'s location was clicked (`crumb`, its button): the
 	/// host shows what lies beside it to browse to and open (Tern: the
 	/// folder holding it, under the crumb), marking the crumb `.open` while
@@ -497,6 +503,15 @@ pub enum FileAction {
 	CopyAsMarkdown,
 	/// Show the file in this mode (the `⋯` menu's mode rows).
 	Show(Mode),
+	/// The shown view's facts (a phone's `ⓘ`: a sheet of what the image
+	/// or model is).
+	Info,
+	/// Hand the file to the system's share sheet (a phone's Open in…, Save
+	/// to Files).
+	Share,
+	/// Every merge conflict is resolved: save the file, stage it and go
+	/// back (a phone's `✓ Stage Resolved`).
+	StageResolved,
 }
 
 impl FileAction {
@@ -525,6 +540,9 @@ impl FileAction {
 			Self::CopyRelativePath => "copy-relative-path",
 			Self::CreateFolders => "create-folders",
 			Self::CopyAsMarkdown => "copy-markdown",
+			Self::Info => "info",
+			Self::Share => "share",
+			Self::StageResolved => "stage-resolved",
 			Self::Show(mode) => return format!("mode:{}", mode.name()),
 			Self::LineEndings(Eol::CrLf) => "eol:crlf",
 			Self::LineEndings(Eol::Cr) => "eol:cr",
@@ -565,6 +583,7 @@ impl FileAction {
 			"copy-relative-path" => Self::CopyRelativePath,
 			"create-folders" => Self::CreateFolders,
 			"copy-markdown" => Self::CopyAsMarkdown,
+			"stage-resolved" => Self::StageResolved,
 			"eol:lf" => Self::LineEndings(Eol::Lf),
 			"eol:crlf" => Self::LineEndings(Eol::CrLf),
 			"eol:cr" => Self::LineEndings(Eol::Cr),

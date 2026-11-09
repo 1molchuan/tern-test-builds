@@ -484,6 +484,11 @@ fn focused_in(app: &Tern, scope: Scope) -> bool {
 /// pressed again while the palette shows that scope with focus, it closes
 /// the palette; otherwise it opens the palette there (focusing it).
 pub fn toggle_scope(app: &mut Tern, scope: Scope) {
+	// The phone's palette is the drawer's search pill.
+	if scope == Scope::All && super::phone::on(app) {
+		super::phone_search::open(app);
+		return;
+	}
 	if focused_in(app, scope) {
 		close(app);
 	} else if scope == Scope::All {
@@ -1238,6 +1243,86 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 			.then(a.3.cmp(&b.3))
 	});
 	hits
+}
+
+/// A row the phone's search pill lists ([`super::phone_search`]): one of the
+/// palette's own, ranked as the palette ranks them.
+pub struct Found {
+	/// What choosing it does.
+	action:    Action,
+	/// The group it lists under.
+	pub group: String,
+	/// Its icon.
+	pub icon:  Icon,
+	/// Its label.
+	pub label: String,
+	/// The dim detail after it.
+	pub sub:   String,
+	/// The label's matched characters.
+	pub marks: Vec<usize>,
+}
+
+impl Found {
+	/// The command it runs, if it runs one.
+	pub const fn command(&self) -> Option<Command> {
+		match self.action {
+			Action::Run(command) => Some(command),
+			_ => None,
+		}
+	}
+
+	/// Whether it goes to a pane or a session.
+	pub const fn is_place(&self) -> bool {
+		matches!(self.action, Action::Pane(_) | Action::Space(_) | Action::CreateSpace)
+	}
+
+	/// Whether it is a git row (the focused repository's).
+	pub const fn is_git(&self) -> bool {
+		matches!(self.action, Action::Git(_))
+	}
+}
+
+/// Readies the palette's rows for a search outside it (the phone's search
+/// pill): the focused repository's git rows and the plugins' commands.
+pub fn prepare(app: &mut Tern) {
+	app.hosts.pick = super::hosts::Pick::default();
+	super::git::palette::prepare(app);
+	app.palette.plugin_rows = crate::plugins::palette_commands(app);
+}
+
+/// What `query` finds in `scope` for the phone's search pill: the
+/// palette's rows, ranked as it ranks them (the Files scope walks the
+/// focused pane's directory, its finds arriving as [`files_found`] grows).
+pub fn find(app: &mut Tern, scope: Scope, query: &str) -> Vec<Found> {
+	if scope == Scope::Files && (app.palette.scope != Scope::Files || app.palette.walk.is_none()) {
+		start_walk(app);
+	}
+	app.palette.scope = scope;
+	ranked(app, query.trim())
+		.into_iter()
+		.map(|(item, marks, ..)| Found {
+			action: item.action,
+			group: item.group.into_owned(),
+			icon: item.icon,
+			label: item.label,
+			sub: item.sub,
+			marks,
+		})
+		.collect()
+}
+
+/// How many files the Files scope's walk found so far.
+pub const fn files_found(app: &Tern) -> usize {
+	app.palette.entries.len()
+}
+
+/// Runs `found` as choosing its palette row would, `query` standing for
+/// the palette's (a row creating a session or opening an address takes
+/// it).
+pub fn run_found(app: &mut Tern, found: &Found, query: &str) {
+	let input = app.palette.input;
+	app.ui.set_input_value(input, query);
+	choose_action(app, found.action, None);
 }
 
 /// Refreshes the source without changing the scroll position.

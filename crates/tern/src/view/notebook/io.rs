@@ -65,6 +65,9 @@ pub struct File {
 	checkpoint: Option<i64>,
 	/// The checkpoint's document, read for a revert.
 	revert:     Option<DocHandle>,
+	/// The checkpoint's document while an explicit save writes it
+	/// ([`poll_checkpoint`]).
+	writing:    Option<DocHandle>,
 }
 
 impl File {
@@ -80,12 +83,13 @@ impl File {
 			saving: None,
 			checkpoint: None,
 			revert: None,
+			writing: None,
 		}
 	}
 
-	/// Nothing waits on the hub: no save or revert in flight.
+	/// Nothing waits on the hub: no save, checkpoint or revert in flight.
 	pub const fn idle(&self) -> bool {
-		self.saving.is_none() && self.revert.is_none()
+		self.saving.is_none() && self.revert.is_none() && self.writing.is_none()
 	}
 }
 
@@ -629,16 +633,51 @@ pub fn poll_hosts(app: &mut Tern) -> bool {
 	landed
 }
 
-/// Writes `json` as `file`'s checkpoint through a document of its own.
+/// Writes `json` as `file`'s checkpoint through a document of its own,
+/// creating `.ipynb_checkpoints/` on the first one; the checkpoint counts
+/// once the save lands ([`poll_checkpoint`]).
 fn write_checkpoint(app: &mut Tern, id: u64, file: &FileRef, json: &str) {
 	let cp = FileRef { host: file.host, path: checkpoint(&file.path) };
 	let h = file::open_document(app, id, &cp, true);
 	file::replace_document(app, h, json);
 	file::save_document(app, h, None, None, true);
+	if let Some(f) = file_mut(app, id) {
+		f.writing = Some(h);
+	}
+}
+
+/// Block `id`'s checkpoint save ([`write_checkpoint`]) ended: written, it
+/// is the checkpoint a revert goes back to; failed, the last one (if any)
+/// stays. Its document closes either way. Whether it ended.
+fn poll_checkpoint(app: &mut Tern, id: u64) -> bool {
+	let Some(h) = app
+		.stage
+		.notebook(id)
+		.and_then(|v| v.file.as_ref())
+		.and_then(|f| f.writing)
+	else {
+		return false;
+	};
+	let stamp = match file::document_save_state(app, h) {
+		SaveState::Idle | SaveState::Saving => return false,
+		SaveState::Saved { .. } => i64::try_from(jiff::Timestamp::now().as_nanosecond()).ok(),
+		SaveState::Failed(message) => {
+			tracing::warn!(id, error = %message, "notebook checkpoint not written");
+			None
+		},
+		SaveState::Changed(_) => {
+			tracing::warn!(id, "notebook checkpoint changed on disk; not written");
+			None
+		},
+	};
 	file::close_document(app, h);
 	if let Some(f) = file_mut(app, id) {
-		f.checkpoint = i64::try_from(jiff::Timestamp::now().as_nanosecond()).ok();
+		f.writing = None;
+		if stamp.is_some() {
+			f.checkpoint = stamp;
+		}
 	}
+	true
 }
 
 /// The file changed on disk, or holds another view's unsaved changes
@@ -1138,6 +1177,7 @@ pub fn poll_file(app: &mut Tern, id: u64) -> bool {
 			landed = true;
 		}
 	}
+	landed |= poll_checkpoint(app, id);
 	landed |= poll_revert(app, id);
 	landed | poll_disk(app, id, h)
 }

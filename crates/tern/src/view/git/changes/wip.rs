@@ -23,6 +23,7 @@ use super::files::{self, Entry, ListKind, Sheet};
 use crate::view::{
 	Tern,
 	git::{self, dialog, dialog::Form, fmt},
+	touch::{self, Haptic},
 };
 
 /// What the working-tree frame shows.
@@ -40,6 +41,9 @@ pub struct WipFrame {
 	tree:    bool,
 	/// AI staging: running, or its outcome line (`Err`: the failure).
 	staging: Option<Staging>,
+	/// A clean tree's next step: commits ahead of the upstream (`None`
+	/// without one), and whether there is a remote to fetch.
+	next:    Option<(Option<u32>, bool)>,
 }
 
 /// What the AI staging banner shows (its progress line updates in place).
@@ -49,6 +53,8 @@ struct Staging {
 	instruction: String,
 	/// `None` while running; the outcome message or the error.
 	done:        Option<Result<String, String>>,
+	/// It staged something (Undo takes it back).
+	staged:      bool,
 }
 
 /// A cheap fingerprint of `working` (paths, renames and both sides).
@@ -76,7 +82,17 @@ pub fn frame(repo: &RepoSession, tree: bool) -> WipFrame {
 		all: unstaged > 0 && working.unstaged().all(|f| repo.checked.contains(&f.path)),
 		op: repo.snap.operation.clone(),
 		tree,
+		next: (!working.is_dirty()).then(|| {
+			let snap = &repo.snap;
+			let ahead = snap
+				.branches
+				.iter()
+				.find(|b| b.current && b.upstream.is_some())
+				.map(|b| b.ahead);
+			(ahead, !snap.remotes.is_empty())
+		}),
 		staging: repo.staging.as_ref().map(|s| Staging {
+			staged:      matches!(&s.done, Some(Ok(o)) if o.any()),
 			instruction: s.instruction.clone(),
 			done:        s.done.as_ref().map(|d| match d {
 				Ok(outcome) => Ok(outcome.message(&s.instruction)),
@@ -109,7 +125,10 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 		.collect();
 	let checked: Vec<String> = repo.checked.iter().cloned().collect();
 	let dirty = working.is_dirty();
-	if dirty {
+	let phone = crate::view::phone::on(app);
+	if dirty && phone {
+		super::phone::tools(app, sheet, scroll, unstaged.len() + staged.len());
+	} else if dirty {
 		files::mount_mode(app, acts, true);
 		let o = origin.clone();
 		ui!(&mut app.ui, acts =>
@@ -122,6 +141,10 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 	}
 	if let Some(staging) = &f.staging {
 		mount_staging(app, sheet, scroll, staging);
+	}
+	if !dirty && phone {
+		super::phone::clean(app, sheet, scroll, f.next);
+		return;
 	}
 	if !dirty {
 		Empty::default()
@@ -144,9 +167,11 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 	let r = ui!(&mut app.ui, scroll =>
 		<section class="ki-sec ki-group">
 			<div class="ki-ghead">
-				<button ref=all class="ki-cb" class:on={f.all} class:some={!f.all && f.checked > 0}
-					title="Select all" aria-label="Select all" role="checkbox"
-					aria-checked={if f.all { "true" } else if f.checked > 0 { "mixed" } else { "false" }}><i:check/></button>
+				if !phone {
+					<button ref=all class="ki-cb" class:on={f.all} class:some={!f.all && f.checked > 0}
+						title="Select all" aria-label="Select all" role="checkbox"
+						aria-checked={if f.all { "true" } else if f.checked > 0 { "mixed" } else { "false" }}><i:check/></button>
+				}
 				<span class="ki-gtitle">"Unstaged"</span>
 				<span class="ki-fn">{n.to_string()}</span>
 				<span class="grow"/>
@@ -155,11 +180,11 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 			<div ref=counts class="ki-counts"/>
 		</section>
 	);
-	let everything = files::paths(&unstaged);
-	let all_on = f.all;
-	let root = origin.root.clone();
-	app.ui
-		.on(r.all, EventKind::Click, move |app: &mut Tern, _| {
+	if let Some(all) = r.all {
+		let everything = files::paths(&unstaged);
+		let all_on = f.all;
+		let root = origin.root.clone();
+		app.ui.on(all, EventKind::Click, move |app: &mut Tern, _| {
 			app.session.repos.with(&root, |repo, _| {
 				for p in &everything {
 					if repo.checked.contains(p) == all_on {
@@ -169,11 +194,12 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 			});
 			app.render();
 		});
-	if n == 0 {
-		app.ui.add_class(r.all, "off");
-		app.ui.set_attr(r.all, "disabled", true);
+		if n == 0 {
+			app.ui.add_class(all, "off");
+			app.ui.set_attr(all, "disabled", true);
+		}
 	}
-	if !checked.is_empty() {
+	if !checked.is_empty() && !phone {
 		let k = checked.len();
 		let o = origin.clone();
 		ui!(&mut app.ui, r.tools =>
@@ -186,18 +212,27 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 	if n > 0 {
 		let busy = f.staging.as_ref().is_some_and(|s| s.done.is_none());
 		let o = origin.clone();
-		let ai = ui!(&mut app.ui, r.tools =>
-			<button class="icon-btn ki-aistage" title="AI stage… (stage only the changes a description matches)" aria-label="AI stage"
-				on:click={move |app: &mut Tern, _| dialog::open(app, &o, Form::AiStage)}><i:wand/></button>
-		)
-		.root;
+		let ai = if phone {
+			ui!(&mut app.ui, r.tools =>
+				<button class="kp-pill ai tp-press tp-btn" title="Stage only the changes a description matches"
+					on:click={move |app: &mut Tern, _| super::sheets::ai_stage(app, sheet)}><i:sparkle/>"AI stage"</button>
+			)
+			.root
+		} else {
+			ui!(&mut app.ui, r.tools =>
+				<button class="icon-btn ki-aistage" title="AI stage… (stage only the changes a description matches)" aria-label="AI stage"
+					on:click={move |app: &mut Tern, _| dialog::open(app, &o, Form::AiStage)}><i:wand/></button>
+			)
+			.root
+		};
 		if busy {
 			app.ui.set_attr(ai, "disabled", true);
 		}
 		let o = origin.clone();
 		ui!(&mut app.ui, r.tools =>
-			<button class="btn sm" title="Stage every change" on:click={move |app: &mut Tern, _| {
+			<button class="btn sm kp-pill tp-press tp-btn" title="Stage every change" on:click={move |app: &mut Tern, _| {
 				git::run(app, &o, Op::StageAll);
+				touch::haptic(app, Haptic::Medium);
 				app.render();
 			}}>"Stage all"</button>
 		);
@@ -223,8 +258,9 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 	);
 	if n > 0 {
 		ui!(&mut app.ui, r.tools =>
-			<button class="btn sm" title="Unstage everything" on:click={move |app: &mut Tern, _| {
+			<button class="btn sm kp-pill tp-press tp-btn" title="Unstage everything" on:click={move |app: &mut Tern, _| {
 				git::run(app, &origin, Op::UnstageAll);
+				touch::haptic(app, Haptic::Medium);
 				app.render();
 			}}>"Unstage all"</button>
 		);
@@ -274,6 +310,28 @@ fn mount_staging(app: &mut Tern, sheet: Sheet, parent: NodeId, s: &Staging) {
 			ui.set_text(r.title, message);
 			ui.set_text(r.sub, &quoted);
 			ui.add_class(r.card, "ok");
+			if s.staged && crate::view::phone::on(app) {
+				// git-changes-13: take the AI's staging back (the journal's
+				// newest record).
+				let undo = ui!(&mut app.ui, r.card =>
+					<button class="kp-pill tp-press tp-btn" on:click={move |app: &mut Tern, _| {
+						if let Some(origin) = sheet.origin(app) {
+							app.session.repos.with(&origin.root, |repo, notes| {
+								repo.undo(notes);
+								repo.dismiss_ai_stage();
+							});
+						}
+						touch::haptic(app, Haptic::Light);
+						app.render();
+					}}>"Undo"</button>
+				)
+				.root;
+				app.ui.insert_before(r.card, undo, Some(r.x));
+			}
+			let ui = &mut app.ui;
+			ui.set_attr(r.x, "title", "Dismiss");
+			ui.set_attr(r.x, "aria-label", "Dismiss");
+			return;
 		},
 		Some(Err(error)) => {
 			ui!(ui, r.ic => <span class="ico-w">{Icon::Warn}</span>);

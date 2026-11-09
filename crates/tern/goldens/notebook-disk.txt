@@ -14,7 +14,11 @@ notebook disk run
 shot notebook-disk-reloaded
 notebook select 0
 notebook edit
-notebook type # mine\n
+notebook type "# mine\n"
 notebook command
 notebook disk tour
 shot notebook-disk-asks
+# The ask is a native message box (no pixels headless): Reload drops "# mine".
+dialog button 0
+wait 300
+shot notebook-disk-reload-chosen

@@ -1,0 +1,355 @@
+//! Hosts, the root page of the phone (`#tn-ph-hosts`).
+//!
+//! Every computer this
+//! phone reaches, each row with its status in it (connected, reconnecting,
+//! offline) and its sessions and tabs; a tap opens its Home (the drawer, on
+//! its sessions), a swipe left offers Update and Disconnect (Disconnect
+//! says its tabs keep running there), and a long press offers the same.
+//! Under them: Connect a computer (scan its code) and Add a host by
+//! address; then New session and Settings. The drawer's host card and the
+//! welcome's `‹ Hosts` open it; it covers the window until a host is
+//! chosen (Esc or Android Back go to the current host's Home).
+
+use stencil_tern_icons::Icon;
+use stencil_ui::{Event, EventKind, Key, NodeId, PointerButton, Ui, ui};
+
+use super::{
+	Tern,
+	commands::Command,
+	hosts,
+	phone_sheet::{self, Row, Spec},
+	phone_swipe::{self, Act},
+	touch::{self, Haptic},
+};
+use crate::session::hosts::{HostId, HostKind, HostState};
+
+/// The Hosts page (a field of the phone shell).
+#[derive(Default)]
+pub struct Page {
+	/// `#tn-ph-hosts`.
+	root:      NodeId,
+	/// Its list.
+	list:      NodeId,
+	/// The heading over New session and Settings (`On studio`).
+	here_head: NodeId,
+	/// It shows.
+	open:      bool,
+	/// What it lists.
+	shown:     Option<Vec<Item>>,
+}
+
+/// A host as the page lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Item {
+	/// Its id.
+	id:      HostId,
+	/// Its name.
+	name:    String,
+	/// Where it is (`this computer`, its address).
+	place:   String,
+	/// Whom you act as there.
+	user:    Option<String>,
+	/// Its sessions and tabs.
+	counts:  (usize, usize),
+	/// Its status: words and tone.
+	status:  (String, &'static str),
+	/// The window shows it.
+	current: bool,
+	/// It is another machine (Update and Disconnect apply).
+	remote:  bool,
+}
+
+/// Mounts the hidden page into `<body>`.
+pub fn mount(app: &mut Tern) {
+	let ui = &mut app.ui;
+	let body = ui.body();
+	let r = ui!(ui, body =>
+		<section id="tn-ph-hosts" role="dialog" aria-modal="true" aria-labelledby="tn-ph-hosts-t"
+			tabindex="-1" hidden on:keydown={key}>
+			<header class="hp-top">
+				<button class="icon-btn hp-gear tp-press tp-btn" aria-label="Settings" title="Settings"
+					on:click={|app: &mut Tern, _| {
+						close(app);
+						super::prefs::open(app, None);
+					}}><i:gear/></button>
+			</header>
+			<div class="hp-body">
+				<h1 id="tn-ph-hosts-t" class="hp-t">"Hosts"</h1>
+				<div ref=list class="hp-list"/>
+				<h3 class="ps-section">"Add"</h3>
+				<div class="ps-group hp-group" role="group" aria-label="Add">
+					<button ref=scan class="ps-row hp-add tp-press" type="button"
+						on:click={|app: &mut Tern, _| {
+							close(app);
+							#[cfg(not(target_arch = "wasm32"))]
+							super::scan::open(app);
+						}}>
+						<i:scan-qr/><span class="ps-lbl">"Connect a computer"</span><span class="ps-val">"scan its code"</span>
+					</button>
+					<button class="ps-row hp-add tp-press" type="button"
+						on:click={|app: &mut Tern, _| {
+							close(app);
+							Command::AddRemoteHost.run(app);
+						}}>
+						<i:server/><span class="ps-lbl">"Add a host by address"</span><span class="ps-val">"ssh, tailnet"</span>
+					</button>
+				</div>
+				<h3 ref=here class="ps-section"/>
+				<div class="ps-group hp-group" role="group" aria-label="This host">
+					<button class="ps-row hp-add tp-press" type="button"
+						on:click={|app: &mut Tern, _| {
+							close(app);
+							Command::NewSession.run(app);
+							super::phone::open(app);
+						}}>
+						<i:plus/><span class="ps-lbl">"New session"</span><span class="ps-chev"><i:chev-r/></span>
+					</button>
+					<button class="ps-row hp-add tp-press" type="button"
+						on:click={|app: &mut Tern, _| {
+							close(app);
+							super::prefs::open(app, None);
+						}}>
+						<i:gear/><span class="ps-lbl">"Settings"</span><span class="ps-chev"><i:chev-r/></span>
+					</button>
+				</div>
+			</div>
+		</section>
+	);
+	ui.set_attr(r.scan, "hidden", !stencil_platform::camera::SUPPORTED);
+	app.phone.hosts.root = r.root;
+	app.phone.hosts.list = r.list;
+	app.phone.hosts.here_head = r.here;
+}
+
+/// Opens the page over the window (the drawer closing under it).
+pub fn open(app: &mut Tern) {
+	if !super::phone::on(app) || app.phone.hosts.open {
+		return;
+	}
+	super::phone::close(app);
+	app.phone.hosts.open = true;
+	app.phone.hosts.shown = None;
+	let root = app.phone.hosts.root;
+	app.ui.remove_attr(root, "hidden");
+	app.ui.add_class(root, "on");
+	sync(app);
+	app.ui.focus(root);
+}
+
+/// Closes the page.
+pub fn close(app: &mut Tern) {
+	if !app.phone.hosts.open {
+		return;
+	}
+	app.phone.hosts.open = false;
+	let root = app.phone.hosts.root;
+	app.ui.set_attr(root, "hidden", true);
+	app.ui.remove_class(root, "on");
+}
+
+/// Whether the page shows.
+pub const fn is_open(app: &Tern) -> bool {
+	app.phone.hosts.open
+}
+
+/// The hosts as the page lists them.
+fn items(app: &Tern) -> Vec<Item> {
+	let s = &app.session;
+	let hostless = super::phone::hostless(app);
+	s.hosts()
+		.iter()
+		.filter(|h| !(hostless && h.is_local()))
+		.map(|h| {
+			let sessions = s.host_spaces(h.id);
+			let tabs = s
+				.tabs
+				.iter()
+				.filter(|t| sessions.iter().any(|sp| sp.id == t.space))
+				.count();
+			Item {
+				id:      h.id,
+				name:    h.name.clone(),
+				place:   match &h.kind {
+					HostKind::Local => String::from("this computer"),
+					HostKind::Remote(address) => address.clone(),
+				},
+				user:    h.identity.as_ref().map(|i| format!("@{}", i.acting().user)),
+				counts:  (sessions.len(), tabs),
+				status:  status(&h.state, h.is_local()),
+				current: s.current_host() == h.id,
+				remote:  !h.is_local(),
+			}
+		})
+		.collect()
+}
+
+/// A host's status line: its words and tone (`phone.css`).
+fn status(state: &HostState, local: bool) -> (String, &'static str) {
+	if local {
+		return (String::from("Running here"), "ok");
+	}
+	let (words, tone) = super::phone::link(state);
+	(words.to_owned(), tone)
+}
+
+/// Rebuilds the list when the hosts changed.
+pub fn sync(app: &mut Tern) {
+	if !app.phone.hosts.open {
+		return;
+	}
+	let next = items(app);
+	if app.phone.hosts.shown.as_ref() == Some(&next) {
+		return;
+	}
+	let here = next
+		.iter()
+		.find(|h| h.current)
+		.map_or_else(|| String::from("This host"), |h| format!("On {}", h.name));
+	let (list, head) = (app.phone.hosts.list, app.phone.hosts.here_head);
+	let ui = &mut app.ui;
+	ui.set_text(head, &here);
+	ui.clear_children(list);
+	if !next.is_empty() {
+		ui!(ui, list => <h3 class="ps-section">"Your computers"</h3>);
+		let group =
+			ui!(ui, list => <div class="ps-group hp-group" role="list" aria-label="Your computers"/>)
+				.root;
+		for item in &next {
+			row(ui, group, item);
+		}
+	}
+	app.phone.hosts.shown = Some(next);
+}
+
+/// Mounts host `item`'s row into `group`.
+fn row(ui: &mut Ui<Tern>, group: NodeId, item: &Item) {
+	let id = item.id;
+	let wrap = phone_swipe::wrap(ui, group);
+	let (sessions, tabs) = item.counts;
+	let mut line = vec![item.place.clone()];
+	if let Some(user) = &item.user {
+		line.push(user.clone());
+	}
+	line.push(plural(sessions, "session", "sessions"));
+	line.push(plural(tabs, "tab", "tabs"));
+	let line = line.join(" · ");
+	let r = ui!(ui, wrap =>
+		<button class="hp-host tp-press" role="listitem" class:on={item.current}
+			aria-current={if item.current { "true" } else { "false" }}
+			aria-label={format!("{}, {}, {line}", item.name, item.status.0)}>
+			<span ref=av class="hp-av" aria-hidden="true">{hosts::initial(&item.name)}</span>
+			<span class="hp-tx">
+				<span class="hp-nm"><span class="hp-name">{item.name.clone()}</span><span ref=cur class="hp-cur">"current"</span></span>
+				<span class="hp-line">{line}</span>
+				<span class="hp-st" data-tone={item.status.1}>{item.status.0.clone()}</span>
+			</span>
+			<span class="hp-chev" aria-hidden="true"><i:chev-r/></span>
+		</button>
+	);
+	ui.set_attr(r.cur, "hidden", !item.current);
+	ui.style(r.av)
+		.text(stencil_ui::css::Property::Background, &stencil_kit::avatar_background(&item.name));
+	ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+		if !phone_swipe::swallow(app) {
+			choose(app, id);
+		}
+	});
+	ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+		if ev.button == PointerButton::Secondary {
+			ev.prevent();
+			touch::haptic(app, Haptic::Medium);
+			menu(app, id);
+		}
+	});
+	if item.remote {
+		let mut acts = Vec::new();
+		if UPDATES {
+			acts.push(Act::new("Update", "park", move |app| update(app, id)));
+		}
+		acts.push(Act::new("Disconnect", "close", move |app| hosts::disconnect(app, id)));
+		phone_swipe::actions(ui, wrap, r.root, acts);
+	}
+}
+
+/// Whether this build updates a remote host's Tern (the phone apps can't).
+const UPDATES: bool = !cfg!(any(target_arch = "wasm32", target_os = "ios", target_os = "android"));
+
+/// Updates host `id`'s Tern.
+fn update(app: &mut Tern, id: HostId) {
+	app.hosts.pick = hosts::Pick::Update;
+	hosts::pick(app, id);
+}
+
+/// Host `id`'s long-press menu: Open, Update, Disconnect.
+fn menu(app: &mut Tern, id: HostId) {
+	let Some(host) = app.session.host(id) else {
+		return;
+	};
+	let (name, remote) = (host.name.clone(), !host.is_local());
+	phone_sheet::open(
+		app,
+		Spec::new(name)
+			.at(phone_sheet::Detent::Medium)
+			.class("hp-menu"),
+		move |app, parts| {
+			let ui = &mut app.ui;
+			let group = phone_sheet::group(ui, parts.page, "Host");
+			Row::new("Open")
+				.icon(Icon::Home)
+				.on_click(move |app| {
+					phone_sheet::close(app);
+					choose(app, id);
+				})
+				.mount(ui, group);
+			if remote && UPDATES {
+				Row::new("Update Tern there")
+					.icon(Icon::Download)
+					.on_click(move |app| {
+						phone_sheet::close(app);
+						update(app, id);
+					})
+					.mount(ui, group);
+			}
+			if remote {
+				Row::new("Disconnect")
+					.icon(Icon::X)
+					.title("Its tabs keep running there")
+					.destructive()
+					.on_click(move |app| {
+						phone_sheet::close(app);
+						hosts::disconnect(app, id);
+					})
+					.mount(ui, group);
+			}
+		},
+	);
+}
+
+/// Opens host `id`'s Home: the window switches to it and the drawer shows
+/// its sessions.
+fn choose(app: &mut Tern, id: HostId) {
+	close(app);
+	if app.session.current_host() != id {
+		touch::haptic(app, Haptic::Selection);
+		app.hosts.pick = hosts::Pick::Switch;
+		hosts::pick(app, id);
+	}
+	if !super::phone::hostless(app) || app.session.current_host() != crate::session::hosts::LOCAL {
+		super::phone::open(app);
+	}
+}
+
+/// `n` and its noun.
+fn plural(n: usize, one: &str, many: &str) -> String {
+	format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// The page's keys: Esc goes to the current host's Home.
+fn key(app: &mut Tern, ev: &mut Event) {
+	if ev.key == Some(Key::Escape) {
+		ev.prevent();
+		ev.stop();
+		let id = app.session.current_host();
+		choose(app, id);
+	}
+}

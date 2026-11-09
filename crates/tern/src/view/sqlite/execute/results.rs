@@ -418,17 +418,7 @@ pub fn sync(
 	let _span = tracing::trace_span!("execute_results_sync").entered();
 	let has = tab.results.has_rows();
 	ui.toggle_class(res.root, "has", has);
-	let count = match (&tab.results, tab.results.count()) {
-		(Results::None, _) => String::new(),
-		(_, Some(1)) => String::from("1 row"),
-		(_, Some(n)) => format!("{n} rows"),
-		(Results::Query { model, .. }, None) => match model.count() {
-			RowCount::Partial(n) => format!("{n}+ rows · counting…"),
-			_ => String::from("Determining row count…"),
-		},
-		(Results::Rows(_), None) => String::new(),
-	};
-	ui.set_text(res.count, &count);
+	ui.set_text(res.count, &count_text(&tab.results));
 	if has {
 		ui.remove_attr(res.save, "disabled");
 	} else {
@@ -466,6 +456,21 @@ pub fn sync(
 	ui.set_text(res.msg, &tab.message.text);
 	ui.toggle_class(res.msg_root, "error", tab.message.error && settings.error_indicators);
 	ui.toggle_class(res.msg_root, "ok", !tab.message.text.is_empty() && !tab.message.error);
+}
+
+/// The results' head count: `25 rows`, a partial count while counting,
+/// nothing before a run.
+pub fn count_text(results: &Results) -> String {
+	match (results, results.count()) {
+		(Results::None, _) => String::new(),
+		(_, Some(1)) => String::from("1 row"),
+		(_, Some(n)) => format!("{n} rows"),
+		(Results::Query { model, .. }, None) => match model.count() {
+			RowCount::Partial(n) => format!("{n}+ rows · counting…"),
+			_ => String::from("Determining row count…"),
+		},
+		(Results::Rows(_), None) => String::new(),
+	}
 }
 
 /// Takes landed result pages of every tab of block `id`; whether any did.
@@ -746,7 +751,7 @@ fn save_view(app: &mut Tern, id: u64, name: &str) {
 }
 
 /// The Save results menu under its button.
-fn save_menu(app: &mut Tern, id: u64, ev: &stencil_ui::Event) {
+pub(super) fn save_menu(app: &mut Tern, id: u64, ev: &stencil_ui::Event) {
 	let items = save_items(app, id);
 	crate::view::menus::toggle_below(app, ev.current, items);
 }

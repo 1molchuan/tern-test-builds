@@ -27,7 +27,7 @@ use stencil_kit::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, Key, NodeId, ScrollBlock,
+	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock,
 	anim::Fill,
 	css::{Property as P, TimingFunction},
 	gfx::Rect,
@@ -170,7 +170,7 @@ pub fn badge(app: &mut Tern, parent: NodeId, before: Option<NodeId>) {
 	let r = ui!(ui, parent =>
 		<button class="icon-btn tb-row tn-ib-badge" aria-label="Inbox" aria-haspopup="dialog"
 			aria-expanded="false" title={Command::Inbox.title()}
-			on:click={|app: &mut Tern, _| toggle(app)}>
+			on:click={|app: &mut Tern, _| toggle(app)} on:pointerdown={bell_hold}>
 			<i:bell/>
 			<span class="lbl">"Inbox"</span>
 			<span ref=pip class="tn-ib-pip" aria-hidden="true" hidden/>
@@ -197,13 +197,34 @@ pub(super) fn bell(app: &Tern) -> Option<NodeId> {
 		.and_then(|badge| app.ui.children(badge.button).first().copied())
 }
 
+/// A long press on the bell (the phone): the Attention sheet with Carly's
+/// field focused.
+fn bell_hold(app: &mut Tern, ev: &mut Event) {
+	if ev.button == PointerButton::Secondary && super::phone::on(app) {
+		ev.prevent();
+		ev.stop();
+		super::attention::hold(app);
+	}
+}
+
+/// How many entries need you: the bell's count (what banners still announce
+/// joins it once they land).
+pub fn needs(app: &Tern) -> usize {
+	app.session.inbox.len().saturating_sub(banners::held(app))
+}
+
 /// Whether the popover shows.
 pub const fn is_open(app: &Tern) -> bool {
 	app.inbox.open
 }
 
-/// Opens the popover, or closes it when open.
+/// Opens the popover, or closes it when open; on the phone, the Attention
+/// sheet ([`super::attention`]).
 pub fn toggle(app: &mut Tern) {
+	if super::phone::on(app) {
+		super::attention::toggle(app);
+		return;
+	}
 	if app.inbox.open {
 		close(app);
 	} else {
@@ -215,6 +236,10 @@ pub fn toggle(app: &mut Tern) {
 /// layout, with the keyboard in the list. Input outside it and its badge
 /// (whose click toggles it) closes it.
 pub fn open(app: &mut Tern) {
+	if super::phone::on(app) {
+		super::attention::open(app, false);
+		return;
+	}
 	if app.inbox.open {
 		close(app);
 	}
@@ -292,16 +317,17 @@ fn closed(app: &mut Tern) {
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("inbox_sync").entered();
 	// An entry a banner still announces joins the count when it lands.
-	let count = app.session.inbox.len().saturating_sub(banners::held(app));
+	let count = needs(app);
 	if app.inbox.badged != Some(count) {
 		let grew = app.inbox.badged.is_some_and(|n| count > n);
 		app.inbox.badged = Some(count);
 		sync_badges(app, count, grew);
 	}
 	if let Some(badge) = app.inbox.bar {
-		app.ui.toggle_class(badge.button, "on", app.inbox.open);
+		let open = app.inbox.open || super::attention::is_open(app);
+		app.ui.toggle_class(badge.button, "on", open);
 		app.ui
-			.set_attr(badge.button, "aria-expanded", if app.inbox.open { "true" } else { "false" });
+			.set_attr(badge.button, "aria-expanded", if open { "true" } else { "false" });
 	}
 	if !app.inbox.open {
 		return;
@@ -634,40 +660,39 @@ pub fn selected(app: &Tern) -> Option<u64> {
 /// ⌫ dismiss, ⌘⌫ clear all, Esc close. Navigation only applies while the
 /// list has focus (↵ on Clear all presses it).
 fn keydown(app: &mut Tern, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	let m = ev.mods;
 	if ev.target != app.inbox.list || m.alt || (m.primary && key != Key::Backspace) {
 		return;
-	} else {
-		match key {
-			Key::Down => step(app, 1),
-			Key::Char('j') if !m.secondary => step(app, 1),
-			Key::Char('n') if m.secondary => step(app, 1),
-			Key::Up => step(app, -1),
-			Key::Char('k') if !m.secondary => step(app, -1),
-			Key::Char('p') if m.secondary => step(app, -1),
-			Key::Home => {
-				app.inbox.sel = 0;
-				select(app);
-			},
-			Key::End => {
-				app.inbox.sel = app.inbox.rows.len().saturating_sub(1);
-				select(app);
-			},
-			Key::Enter | Key::Space => {
-				let sel = app.inbox.sel;
-				jump(app, sel);
-			},
-			Key::Backspace if m.primary => clear_all(app),
-			Key::Backspace | Key::Delete => {
-				if let Some(&(_, seq, _)) = app.inbox.rows.get(app.inbox.sel) {
-					dismiss(app, seq);
-				}
-			},
-			_ => return,
-		}
+	}
+	match key {
+		Key::Down => step(app, 1),
+		Key::Char('j') if !m.secondary => step(app, 1),
+		Key::Char('n') if m.secondary => step(app, 1),
+		Key::Up => step(app, -1),
+		Key::Char('k') if !m.secondary => step(app, -1),
+		Key::Char('p') if m.secondary => step(app, -1),
+		Key::Home => {
+			app.inbox.sel = 0;
+			select(app);
+		},
+		Key::End => {
+			app.inbox.sel = app.inbox.rows.len().saturating_sub(1);
+			select(app);
+		},
+		Key::Enter | Key::Space => {
+			let sel = app.inbox.sel;
+			jump(app, sel);
+		},
+		Key::Backspace if m.primary => clear_all(app),
+		Key::Backspace | Key::Delete => {
+			if let Some(&(_, seq, _)) = app.inbox.rows.get(app.inbox.sel) {
+				dismiss(app, seq);
+			}
+		},
+		_ => return,
 	}
 	ev.prevent();
 	ev.stop();

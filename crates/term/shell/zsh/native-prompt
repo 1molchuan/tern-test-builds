@@ -1801,9 +1801,14 @@ _npp_claim() {
 }
 
 # Starts the command's timer and remembers its text for the status rules,
-# whoever draws the prompt.
+# whoever draws the prompt. The line was accepted: _npp_w_line_finish runs
+# here unless it ran already, as a .zshrc that binds zle-line-finish to a
+# function of its own (oh-my-zsh's key bindings do) drops add-zle-hook-widget's
+# dispatcher and the hook with it, and without it _npp_save_status would keep
+# the last status.
 _npp_preexec() {
 	(( _npp_active )) && trap - INT
+	_npp_w_line_finish
 	typeset -g _npp_preexec_cmd=$2
 	typeset -gF _npp_timer=$EPOCHREALTIME
 }

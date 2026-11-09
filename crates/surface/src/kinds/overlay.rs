@@ -37,6 +37,14 @@
 //! Modal panels with `lightDismiss`, including omp's read-only panels
 //! ([`LIGHT_DISMISS`]), use the shared light-dismiss stack. Outside input
 //! requests Escape from the program ([`Output::Escape`]).
+//!
+//! On a phone ([`crate::Env::phone`]) every card not anchored to a node or
+//! caret is a bottom sheet ([`crate::kinds::phone_sheet`]): `.ph` on the
+//! element (`.ph-lg` at the large detent), a grabber
+//! (`div.sf-ov-grab`) first in the card, and for the read-only panels a
+//! Done capsule (`button.sf-ov-done`) at the head's end. A caret-anchored
+//! card (`/` and `@` suggestions) docks above the composer as a full-width
+//! strip instead (`.ph-strip`).
 
 use std::rc::Rc;
 
@@ -52,7 +60,7 @@ use stencil_ui::{
 
 use crate::{
 	icons,
-	kinds::chips,
+	kinds::{chips, mention_phone, panels_phone, phone_sheet},
 	props::Props,
 	text::{self, Span},
 	view::{Cx, FitWhen, Mounted, Output, Pass},
@@ -71,6 +79,10 @@ const LIGHT_DISMISS: [&str; 8] = [
 	"omp.overlay.btwHistory",
 	"omp.overlay.spotlight",
 ];
+
+/// The composer a caret-anchored strip docks above on a phone: omp's editor
+/// column.
+const COMPOSER: &str = ".sf-col[data-role^='omp.editor'], .sf-col[data-role='omp.field']";
 
 /// Gap between an anchored card and its anchor, in px.
 pub(crate) const GAP: f32 = 4.0;
@@ -207,6 +219,14 @@ struct Ov {
 	/// Inline style set on the card: by [`fit`] for the anchored cards, a
 	/// docked card's `--ov-size` fraction by [`draw`].
 	style:  InlineStyle,
+	/// The phone sheet's grabber and Done capsule, once drawn on a phone.
+	phone:  Option<phone_sheet::Parts>,
+	/// A phone suggestion strip's All commands row and Commands head.
+	strip:  Option<phone_sheet::Strip>,
+	/// A phone `@` strip's crumb and file peek ([`mention_phone`]).
+	files:  Option<mention_phone::Parts>,
+	/// An omp panel's phone parts ([`panels_phone`]).
+	panel:  panels_phone::Panel,
 }
 
 /// The ids of `node`'s children drawn at the head's end and in the footer
@@ -242,6 +262,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		.collect();
 	kids.extend(cx.place_children(body, &rest));
 	m.kids = kids;
+	if let Some(o) = m.get::<Ov>().filter(|o| o.phone.is_some() && cx.env.phone)
+		&& let (Some(card), Some(head)) = (o.card, o.head)
+	{
+		panels_phone::render(cx, node, &o.panel.clone(), [m.el, card, head, body]);
+	}
 }
 
 /// Builds or patches the overlay's own parts.
@@ -341,6 +366,48 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 	ui.toggle_class(el, "modal", modal);
 	ui.toggle_class(dim, "sf-hidden", !modal);
 	let role = p.str("role").unwrap_or_default();
+	let anchored = matches!(anchor, Anchor::Node { .. } | Anchor::Caret(_));
+	let sheet = cx.env.phone && !anchored;
+	ui.toggle_class(el, "ph", sheet);
+	let strip = cx.env.phone && matches!(anchor, Anchor::Caret(_));
+	ui.toggle_class(el, "ph-strip", strip);
+	if !strip {
+		ui.remove_class(el, "ph-all");
+	}
+	let large = matches!(size, "lg" | "full")
+		|| matches!(edge, Some(Edge::Left | Edge::Right))
+		|| phone_sheet::LARGE.contains(&role);
+	ui.toggle_class(el, "ph-lg", sheet && large);
+	if sheet && o.phone.is_none() {
+		o.phone = Some(phone_sheet::build(cx, el, card, head));
+	}
+	let ui = &mut *cx.ui;
+	let o = m.state::<Ov>();
+	if let Some(parts) = o.phone {
+		parts.show(ui, sheet, sheet && LIGHT_DISMISS.contains(&role));
+	}
+	if strip {
+		let (files, count) = phone_sheet::suggestions(cx.doc(), node);
+		if o.strip.is_none() {
+			o.strip = Some(phone_sheet::Strip::build(cx, el, card));
+		}
+		let ui = &mut *cx.ui;
+		ui.toggle_class(el, "ph-files", files);
+		if let Some(parts) = m.state::<Ov>().strip {
+			parts.show(ui, !files, count);
+		}
+		if m.state::<Ov>().files.is_none() {
+			let parts = mention_phone::Parts::build(cx, card);
+			m.state::<Ov>().files = Some(parts);
+		}
+		if let (Some(parts), Anchor::Caret(caret)) = (m.state::<Ov>().files.clone(), &anchor) {
+			parts.show(cx, node, caret, files);
+		}
+	} else if let Some(parts) = o.strip {
+		parts.show(ui, false, 0);
+	}
+	let ui = &mut *cx.ui;
+	let o = m.state::<Ov>();
 	let dismiss = modal
 		&& p
 			.bool("lightDismiss")
@@ -460,11 +527,30 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		_ => return,
 	};
 	let ui = &mut *cx.ui;
+	let layer = cx.st.regions[2];
+	// On a phone the suggestions dock above the composer whether or not its
+	// caret is drawn (a folded composer draws none).
+	if ui.has_class(m.el, "ph-strip") {
+		let edge = match &o.anchor {
+			Some(Anchor::Caret(id)) => cx.st.nodes.get(id).map(|n| n.el),
+			_ => None,
+		}
+		.filter(|&e| ui.contains(e) && ui.is_attached(e))
+		.map(|e| ui.closest(e, COMPOSER).unwrap_or(e));
+		ui.toggle_class(card, "lost", edge.is_none());
+		let Some(edge) = edge else { return };
+		let style = phone_sheet::strip_style(ui, layer, edge, card, body, cx.st.zoom);
+		let o = m.state::<Ov>();
+		if style != o.style {
+			ui.set_style(card, style.clone());
+			o.style = style;
+		}
+		return;
+	}
 	let target = target.filter(|&t| ui.contains(t) && ui.is_attached(t));
 	let lost = target.is_none();
 	ui.toggle_class(card, "lost", lost);
 	let Some(target) = target else { return };
-	let layer = cx.st.regions[2];
 	// Placed in the layer's CSS px (window px over its zoom), where the card's
 	// `left`/`top` and the constants are.
 	let css = |v: f32| cx.st.css(v);

@@ -14,7 +14,7 @@ use std::{
 use parking_lot::{Condvar, Mutex};
 use stencil_thread::{Builder, Qos};
 
-use super::{Engine, Event, Job};
+use super::{Engine, Event, Job, Peeked};
 use crate::{Repo, ai_stage, asset, cache, diff, model::DiffRequest, ops, read, redact, stream};
 
 /// Commits in a file's history.
@@ -178,6 +178,7 @@ const fn kind(job: &Job) -> &'static str {
 		Job::Detail { .. } => "detail",
 		Job::Range { .. } => "range",
 		Job::Diff(_) => "diff",
+		Job::Peek(_) => "peek",
 		Job::File(_) => "file",
 		Job::FileHistory { .. } => "file_history",
 		Job::Patch { .. } => "patch",
@@ -271,6 +272,9 @@ impl Runner {
 				.map(|range| Event::Range(Box::new(range)))
 				.map_err(|error| ("range", error)),
 			Job::Diff(request) => return self.diff(ticket, &request),
+			Job::Peek(request) => diff::diff(repo, &request)
+				.map(|doc| Event::Peek(Peeked::Doc(Box::new(doc))))
+				.map_err(|error| ("peek", error)),
 			Job::File(request) => diff::whole(repo, &request)
 				.map(|doc| Event::File(Box::new(doc)))
 				.map_err(|error| ("file", error)),

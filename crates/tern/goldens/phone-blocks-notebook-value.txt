@@ -1,0 +1,15 @@
+# A notebook on an iPhone with a variable's value pushed inside the Variables sheet: the DataFrame
+# df as a full-width table, Back in the sheet's header returning to the variables.
+size 390 844 3
+phone
+home-indicator 34
+ready
+notebook fixture tour
+notebook select 1
+notebook run 4
+notebook wait
+click .nb-pc-v
+wait 1500
+click .ps-row[data-key='df']
+wait 2000
+shot phone-blocks-notebook-value

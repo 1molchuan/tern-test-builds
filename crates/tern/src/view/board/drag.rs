@@ -13,7 +13,7 @@ use stencil_ui::{
 	gfx::Rect,
 };
 
-use super::{io, ops, render};
+use super::{io, ops, phone, render};
 use crate::view::Tern;
 
 /// How far a press moves before it lifts the card (window px).
@@ -61,6 +61,9 @@ impl Drag {
 /// A press in the lanes: a card takes the selection (its menu on the
 /// secondary button) and, off its circle and fields, arms a drag.
 pub(super) fn press(app: &mut Tern, id: u64, ev: &mut Event) {
+	if phone::press(app, id, ev) {
+		return;
+	}
 	let Some(card) = ops::press_card(app, id, ev) else {
 		return;
 	};
@@ -94,6 +97,9 @@ pub(super) fn grab(app: &mut Tern, id: u64, card: stencil_board::CardId, at: (f3
 /// The pointer moved: past the threshold the card lifts, then follows it
 /// and the slot moves to where it would land.
 pub(super) fn follow(app: &mut Tern, id: u64, ev: &mut Event) {
+	if phone::follow(app, id, ev) {
+		return;
+	}
 	if hover(app, id, (ev.x, ev.y)) {
 		ev.prevent();
 	}
@@ -111,6 +117,9 @@ pub(super) fn hover(app: &mut Tern, id: u64, at: (f32, f32)) -> bool {
 		if dx.hypot(dy) < THRESHOLD {
 			return false;
 		}
+		// On the phone a long press opened the card's menu: dragging on
+		// takes the card instead.
+		phone::lifted(app);
 		lift(app, id);
 	}
 	edge_scroll(app, id);
@@ -272,6 +281,9 @@ fn edge_scroll(app: &mut Tern, id: u64) {
 /// The release: a lifted card lands where its slot is (a press that never
 /// lifted was a click: the press selected it).
 pub(super) fn release(app: &mut Tern, id: u64, ev: &mut Event) {
+	if phone::release(app, id, ev) {
+		return;
+	}
 	if let_go(app, id) {
 		ev.prevent();
 	}

@@ -1,0 +1,15 @@
+# Terminal actions on the phone: text selection. A finger held .5s on a word of a command's output
+# selects it in the cells (Tern's selection tint) with a light impact; iOS teardrop handles stand
+# at its ends (44pt targets) and the glass edit menu pops above it: Copy, Paste, Select Line,
+# Select Block and ▸.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "printf 'error[E0425]: cannot find value `total` in this scope\\n --> src/main.rs:12:5\\n   |\\n12 |     total += 1;\\n   |     ^^^^^ not found in this scope\\n'"
+wait 300
+touch down 1 40 156
+wait 600
+touch up 1 40 156
+wait 300
+shot phone-terminal-actions-select-word

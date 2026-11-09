@@ -1,0 +1,220 @@
+//! The turn rail's scrubber: a finger that rests [`HOLD_MS`] on the
+//! scrollbar's track of a chat (its marks, [`Grid::set_marks`]) grabs it,
+//! and its drag scrubs through the turns. The track widens (`.tv-bar.scrub`),
+//! a knob follows the finger 1:1 with a bubble naming the turn under it
+//! (its label, "turn N of M"), and the view jumps to each turn the knob
+//! reaches; lifting narrows the track again. The host feels the grab and
+//! every turn crossed ([`TermHost::grid_scrubbed`]).
+//!
+//! Before the hold the finger is a plain one: a drag pans the transcript
+//! as one anywhere on the grid does, and a tap does what a press on the
+//! track does (a tick jumps to its mark), on the lift instead of the
+//! touch-down. Pointers that don't touch the screen keep the track's
+//! press, thumb drag and paging.
+
+use stencil_term::Terminal;
+use stencil_ui::{
+	Event, NodeId, TimerId, Ui,
+	css::{Property as P, TransformFn},
+};
+
+use crate::{Grid, GridMut, TermHost, Tick};
+
+/// How long a finger rests on the rail before it grabs it (ms).
+const HOLD_MS: f64 = 300.0;
+
+/// What a scrub of the turn rail tells its host
+/// ([`TermHost::grid_scrubbed`]), which may pair it with a haptic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scrub {
+	/// The finger held long enough: the rail is grabbed.
+	Grab,
+	/// The knob reached another turn and the view jumped to it.
+	Turn,
+}
+
+/// The scrubber's elements in the track (`.tv-grip`): the knob and the
+/// bubble beside it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Grip {
+	/// `.tv-grip`, moved to the finger by a `transform`.
+	pub el:    NodeId,
+	/// The bubble's first line: the turn's label.
+	pub title: NodeId,
+	/// The bubble's second line: "turn N of M".
+	pub sub:   NodeId,
+}
+
+/// A finger on the rail.
+#[derive(Clone, Copy, Debug)]
+pub struct Finger {
+	/// Where it touched down (viewport px).
+	start:  (f32, f32),
+	/// Its last y (viewport px).
+	y:      f32,
+	/// It moved past the touch slop before the hold: a pan.
+	panned: bool,
+	/// It held: the rail is grabbed and its drag scrubs.
+	held:   bool,
+	/// The hold's timer, until it fires or the finger pans or lifts.
+	timer:  Option<TimerId>,
+	/// The tick the knob is on while scrubbing.
+	turn:   Option<usize>,
+}
+
+/// A press on the track: a finger on a chat's rail starts waiting for the
+/// hold and is taken here (true); anything else is the track's own press.
+pub fn down<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
+	let Some(GridMut { ui, grid, .. }) = app.grid(id) else {
+		return false;
+	};
+	if !ui.direct(ev.pointer) || grid.tick_at.is_empty() {
+		return false;
+	}
+	grid.glide = None;
+	grid.motion.clear();
+	grid.coast = None;
+	if let Some(timer) = grid.finger.and_then(|f| f.timer) {
+		ui.cancel_timer(timer);
+	}
+	let timer = ui.after(HOLD_MS, move |app: &mut A| hold(app, id));
+	grid.finger = Some(Finger {
+		start:  (ev.x, ev.y),
+		y:      ev.y,
+		panned: false,
+		held:   false,
+		timer:  Some(timer),
+		turn:   None,
+	});
+	grid.show_bar(ui);
+	true
+}
+
+/// The finger rested: the rail widens, the knob lands under it and the
+/// view goes to the turn there.
+fn hold<A: TermHost>(app: &mut A, id: u64) {
+	{
+		let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
+			return;
+		};
+		let Some(finger) = &mut grid.finger else {
+			return;
+		};
+		finger.timer = None;
+		if finger.panned {
+			return;
+		}
+		finger.held = true;
+		let y = finger.y;
+		ui.add_class(grid.bar, "scrub");
+		grid.show_bar(ui);
+		seek(ui, grid, term, y);
+	}
+	app.grid_scrubbed(id, Scrub::Grab);
+}
+
+/// A move of the finger on the rail (true: it was one): scrubs once held,
+/// else pans the transcript past the slop (and gives up the hold).
+pub fn moved<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
+	let turned = {
+		let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
+			return false;
+		};
+		let Some(finger) = &mut grid.finger else {
+			return false;
+		};
+		let dy = finger.y - ev.y;
+		finger.y = ev.y;
+		if finger.held {
+			let turned = seek(ui, grid, term, ev.y);
+			grid.show_bar(ui);
+			turned
+		} else {
+			let (x0, y0) = finger.start;
+			if !finger.panned && (ev.x - x0).hypot(ev.y - y0) > ui.host_config().tuning.touch_slop {
+				finger.panned = true;
+				if let Some(timer) = finger.timer.take() {
+					ui.cancel_timer(timer);
+				}
+			}
+			if finger.panned {
+				super::scroll_by(ui, grid, term, id, ev, dy, true);
+			}
+			false
+		}
+	};
+	if turned {
+		app.grid_scrubbed(id, Scrub::Turn);
+	}
+	true
+}
+
+/// The finger lifted (true: it was one on the rail): a scrub lets the rail
+/// narrow, a tap on a tick glides to its mark.
+pub fn up<A: TermHost>(app: &mut A, id: u64, ev: &Event) -> bool {
+	let Some(GridMut { ui, grid, term }) = app.grid(id) else {
+		return false;
+	};
+	let Some(finger) = grid.finger.take() else {
+		return false;
+	};
+	if let Some(timer) = finger.timer {
+		ui.cancel_timer(timer);
+	}
+	if finger.held {
+		ui.remove_class(grid.bar, "scrub");
+	} else if !finger.panned
+		&& let Some(term) = term
+		&& let Some(&Tick { key, index, .. }) = ui
+			.closest(ev.target, ".tv-mark")
+			.and_then(|el| grid.ticks.iter().position(|&t| t == el))
+			.and_then(|i| grid.tick_at.get(i))
+	{
+		grid.glide_to(ui, term, key, index, false);
+	}
+	grid.show_bar(ui);
+	true
+}
+
+/// The system took the finger away: the rail lets go where it is.
+pub fn cancel<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid) {
+	let Some(finger) = grid.finger.take() else {
+		return;
+	};
+	if let Some(timer) = finger.timer {
+		ui.cancel_timer(timer);
+	}
+	ui.remove_class(grid.bar, "scrub");
+}
+
+/// Puts the knob at viewport y `y` on the track and, when the tick nearest
+/// it is another than before, names its turn in the bubble and jumps the
+/// view there (true).
+fn seek<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid, term: &mut Terminal, y: f32) -> bool {
+	let track = ui.rect(grid.bar);
+	let y = (y - track.y).clamp(0.0, track.h.max(0.0));
+	ui.style(grid.grip.el)
+		.set(P::Transform, TransformFn::translate_y(y));
+	let nearest = grid
+		.tick_at
+		.iter()
+		.enumerate()
+		.min_by(|(_, a), (_, b)| (a.y - y).abs().total_cmp(&(b.y - y).abs()))
+		.map(|(i, _)| i);
+	let Some(finger) = &mut grid.finger else {
+		return false;
+	};
+	let (Some(n), true) = (nearest, nearest != finger.turn) else {
+		return false;
+	};
+	finger.turn = Some(n);
+	let tick = &grid.tick_at[n];
+	let (key, index) = (tick.key, tick.index);
+	ui.set_text(grid.grip.title, &tick.label);
+	let of = grid.tick_at.len();
+	ui.set_text(grid.grip.sub, &format!("turn {} of {of}", n + 1));
+	if let Some(to) = grid.mark_scroll(key, index, false) {
+		grid.scroll_to(ui, term, to);
+	}
+	true
+}

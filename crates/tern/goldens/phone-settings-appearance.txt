@@ -1,0 +1,27 @@
+# Settings › Appearance on an iPhone: a slice of the app pinned on top (a prompt with `git log`
+# in the theme's ANSI colors, an omp reply with a code chip, the composer) in the kept theme, the
+# System / Light / Dark segment with icons, and the themes of the appearance shown as full-width
+# rows (swatch, name, Recent, a check on the kept one), Following omp first, the section counting
+# each appearance's themes. A tap keeps a theme at once (the whole window retints); the themes
+# kept lately come first the next time the page opens: here dark-nord (kept) and dark-synthwave.
+# Scrolled, the list passes under the pinned slice.
+size 390 844 3
+phone
+home-indicator 34
+ready
+prefs appearance
+wait 500
+a11y scroll-into-view ".ph-ap-r[aria-label='dark-synthwave']"
+click ".ph-ap-r[aria-label='dark-synthwave']"
+wait 300
+a11y scroll-into-view ".ph-ap-r[aria-label='dark-nord']"
+click ".ph-ap-r[aria-label='dark-nord']"
+wait 400
+prefs close
+wait 300
+prefs appearance
+wait 600
+shot phone-settings-appearance
+a11y set-scroll-offset .pf-scroll 0,520
+wait 300
+shot phone-settings-appearance-scrolled

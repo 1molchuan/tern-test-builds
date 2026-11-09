@@ -1717,6 +1717,41 @@ fn a_preset_reports_the_shell_state_and_tern_draws_its_look() {
 	let _ = std::fs::remove_dir_all(&fixture);
 }
 
+#[test]
+fn a_failed_programs_exit_status_reaches_the_native_prompts_state() {
+	// oh-my-zsh's key bindings: zle-line-finish bound to a function of its
+	// own, which drops add-zle-hook-widget's dispatcher and every hook the
+	// integration put on it before .zshrc.
+	const OWN_LINE_FINISH: &str = "zle-line-finish() { : }\nzle -N zle-line-finish\n";
+	if !Path::new("/bin/zsh").exists() {
+		return;
+	}
+	for style in [crate::PromptStyle::Classic, crate::PromptStyle::Lean] {
+		let fixture = std::env::temp_dir().join(format!(
+			"stencil-npp-exit-{}-{}",
+			style.name(),
+			std::process::id()
+		));
+		let _ = std::fs::remove_dir_all(&fixture);
+		std::fs::create_dir_all(&fixture).unwrap();
+		std::fs::write(fixture.join(".zshrc"), format!("PROMPT='PLAIN> '\n{OWN_LINE_FINISH}"))
+			.unwrap();
+		let mut term = spawn_native_prompt_zsh(&fixture, style, 100);
+		settle(&mut term, |term| live_state(term).is_some()).unwrap();
+		let (row, _) = live_bar(&term).unwrap();
+		// A program, not a builtin: zsh forks and waits for it.
+		term.write(b"sh -c 'exit 101'\n");
+		settle(&mut term, |term| live_bar(term).is_some_and(|(next, _)| next > row)).unwrap();
+		assert_eq!(term.screen().last_exit_status(), 101, "OSC 133;D");
+		let state = live_state(&term).unwrap();
+		assert_eq!(state.status, 101, "{style:?}: {state:?}");
+		// The bar it ran at keeps it too.
+		let ran = term.screen().prompt_bar(row).and_then(|bar| bar.status());
+		assert_eq!(ran, Some(101), "{style:?}");
+		let _ = std::fs::remove_dir_all(&fixture);
+	}
+}
+
 /// The plain text of a styled bar's right side.
 fn styled_right(bar: &crate::PromptBar) -> String {
 	match &bar.look {

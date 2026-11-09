@@ -122,6 +122,7 @@ pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
 		return;
 	}
 	super::complete::close(app, id);
+	let phone = crate::view::phone::on(app);
 	let error_indicators = app.session.settings.sqlite.error_indicators;
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.sqlite_mut(id) else {
@@ -171,6 +172,9 @@ pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
 		then: None,
 		done: 0,
 	});
+	if phone {
+		super::phone::started(app);
+	}
 	app.render();
 }
 
@@ -510,6 +514,10 @@ fn end(app: &mut Tern, id: u64) {
 			entry.push_str(line);
 		}
 		db.log().push(LogSource::User, entry);
+	}
+	if crate::view::phone::on(app) {
+		let failed = r.last.as_ref().is_some_and(|(s, _)| !s.ok());
+		super::phone::ended(app, id, failed);
 	}
 	if let Some(key) = r.close_tab {
 		super::tabs::close(app, id, key);

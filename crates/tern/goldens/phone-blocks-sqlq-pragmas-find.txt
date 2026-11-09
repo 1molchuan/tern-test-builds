@@ -1,0 +1,14 @@
+# SQLite Pragmas page on an iPhone (blocks-09): "Find a pragma" over the settings stack, typed
+# "size" — only the rows whose label, pragma or explanation mention it stay (Page size, Journal
+# size limit), a number's row its 44pt field.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+sqlite area pragmas
+wait 600
+click ".sqq-pr-find input"
+type "size"
+wait 600
+shot phone-blocks-sqlq-pragmas-find

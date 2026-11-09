@@ -890,6 +890,18 @@ impl Editor {
 		self.core.tuning = tuning;
 	}
 
+	/// Makes the resize handles round touch dots that a finger reaches from
+	/// 44 CSS px around (the phone), or the pointer's small squares.
+	pub const fn set_dots(&mut self, dots: bool) {
+		self.core.dots = dots;
+	}
+
+	/// Whether the resize handles are touch dots ([`Self::set_dots`]).
+	#[must_use]
+	pub const fn dots(&self) -> bool {
+		self.core.dots
+	}
+
 	/// Puts the camera at `camera` at once (zoom clamped), stopping any
 	/// glide (a host restoring a saved view). It stays there, near the
 	/// content or not, until the user moves it.

@@ -5,7 +5,10 @@
 //! helpers other kinds share.
 //!
 //! DOM: `span.sf-badge[data-tone]` with its text; `span.sf-kbd(role=img,
-//! aria-label="Control O") > span.kbd…`; `span.sf-icon > svg.ico`.
+//! aria-label="Control O") > span.kbd…`; `span.sf-icon > svg.ico`. On a
+//! phone a `kbd` with a click action is a button showing what it does
+//! (`.sf-kbd-tap`: Send's arrow for ⏎, else a chevron) and one without is
+//! hidden (`.sf-phone-hint`), as a touch screen has no keys to press.
 
 use stencil_kit::{Badge, Kbds, spoken_key};
 use stencil_term::{Kind, Node};
@@ -41,18 +44,39 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				.filter_map(serde_json::Value::as_str)
 				.collect();
 			ui.clear_children(m.el);
-			Kbds::default().named_keys(&keys).mount_into(ui, m.el);
+			// A phone has no keys to press: a keycap that is a button (omp's
+			// Send) shows what it does, one that only names a key hides.
+			let tap = p.obj("actions").and_then(|a| a.str("click")).is_some();
+			let phone = cx.env.phone;
+			ui.toggle_class(m.el, "sf-phone-hint", phone && !tap);
+			ui.toggle_class(m.el, "sf-kbd-tap", phone && tap);
+			if phone && tap {
+				let icon = if keys == ["enter"] {
+					Icon::Send
+				} else {
+					Icon::ChevR
+				};
+				set_icon(ui, m.el, Some(icon));
+			} else {
+				Kbds::default().named_keys(&keys).mount_into(ui, m.el);
+			}
 			if p.str("aria").is_none() {
-				ui.set_attr(m.el, "role", "img");
-				ui.set_attr(
-					m.el,
-					"aria-label",
-					keys
-						.iter()
-						.map(|k| spoken_key(k))
-						.collect::<Vec<_>>()
-						.join(" "),
-				);
+				let spoken = keys
+					.iter()
+					.map(|k| spoken_key(k))
+					.collect::<Vec<_>>()
+					.join(" ");
+				// The phone's button says what it does: its title's words
+				// before the shortcut (`Send  ⏎`).
+				let label = match p
+					.str("title")
+					.map(|t| t.split("  ").next().unwrap_or(t).trim())
+				{
+					Some(t) if phone && tap && !t.is_empty() => t.to_owned(),
+					_ => spoken,
+				};
+				ui.set_attr(m.el, "role", if phone && tap { "button" } else { "img" });
+				ui.set_attr(m.el, "aria-label", label);
 			}
 		},
 		Kind::Icon => {

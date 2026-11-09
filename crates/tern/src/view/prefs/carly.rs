@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use stencil_carly::schedule::TaskId;
 use stencil_kit::{
-	SubmitPolicy, TextArea,
+	MenuItem, SubmitPolicy, TextArea,
 	prefs::{Steps, actions, section, stepper, switch, text},
 };
 use stencil_tern_icons::Icon;
@@ -15,6 +15,8 @@ use super::{
 	super::{
 		carly::tasks::{self, TaskEdit, TaskRow},
 		commands::Command,
+		menus,
+		touch::{self, Haptic},
 	},
 	Tern,
 };
@@ -150,6 +152,14 @@ fn task(app: &mut Tern, list: NodeId, row: TaskRow) {
 			.as_ref()
 			.map_or_else(|| row.trigger.clone(), |n| format!("{} · next {n}", row.trigger))
 	});
+	if super::super::phone::on(app) {
+		let details = phone_card(app, list, &row, &line, expanded);
+		if id == TaskId(0) {
+			heartbeat(app, details);
+		}
+		task_details(app, id, details, row.runs, expanded, editing);
+		return;
+	}
 	let r = ui!(&mut app.ui, list =>
 		<li class="tn-ct" data-task={id.0.to_string()}>
 			<div class="tn-ct-head">
@@ -210,8 +220,111 @@ fn task(app: &mut Tern, list: NodeId, row: TaskRow) {
 				}}>"Delete"</button>
 		);
 	}
+	task_details(app, id, r.details, row.runs, expanded, editing);
+}
+
+/// The phone's card for task `row` under `list` (status `line`): its title
+/// and status over an Active switch, the last run, then Run now, Edit and
+/// ⋯ (history, delete). Returns the slot for its details.
+fn phone_card(app: &mut Tern, list: NodeId, row: &TaskRow, line: &str, expanded: bool) -> NodeId {
+	let id = row.id;
+	let active = !row.paused;
+	let failing = row
+		.state
+		.as_deref()
+		.is_some_and(|s| s.to_lowercase().contains("fail"));
+	let title = row.title.clone();
+	let r = ui!(&mut app.ui, list =>
+		<li class="tn-ct tn-ct-card" data-task={id.0.to_string()}>
+			<div class="tn-ct-top">
+				<div class="tn-ct-tx">
+					<div class="tn-ct-name">
+						<span class="tn-ct-title">{title.clone()}</span>
+						if failing { <span class="tn-ct-bad">"Failing"</span> }
+					</div>
+					<div class="tn-ct-meta">{line.to_owned()}</div>
+				</div>
+				<button class="pf-sw tn-ct-sw" class:on={active} role="switch"
+					aria-checked={active.to_string()} aria-label={format!("{title} active")}
+					on:click={move |app: &mut Tern, _| {
+						touch::haptic(app, Haptic::Selection);
+						tasks::set_paused(app, id, active);
+						stencil_kit::prefs::refresh(app);
+						app.render();
+					}}><i class="knob"/></button>
+			</div>
+			<div ref=last class="tn-ct-last mono"/>
+			<div class="tn-ct-acts">
+				<button class="tn-ct-run tp-press tp-btn" title="Run this task now"
+					on:click={move |app: &mut Tern, _| {
+						touch::haptic(app, Haptic::Light);
+						tasks::run_now(app, id);
+						app.render();
+					}}>"▷ Run now"</button>
+				if id != TaskId(0) {
+					<button class="tn-ct-edit tp-press tp-btn" title="Edit this task"
+						on:click={move |app: &mut Tern, _| start_edit(app, id)}>"Edit ›"</button>
+				}
+				<button class="tn-ct-more tp-press tp-btn" aria-label={format!("More for {title}")}
+					aria-haspopup="menu"
+					on:click={move |app: &mut Tern, ev: &mut Event| more_menu(app, ev.current, id, expanded)}>
+					<i:more/></button>
+			</div>
+			<div ref=details/>
+		</li>
+	);
+	match &row.last {
+		Some(last) => app.ui.set_text(r.last, last),
+		None => app.ui.remove(r.last),
+	}
+	r.details
+}
+
+/// The ⋯ menu of task `id` under `anchor`: its run history (shown or not)
+/// and, for a task of its own, Delete.
+fn more_menu(app: &mut Tern, anchor: NodeId, id: TaskId, expanded: bool) {
+	let title = tasks::rows(app)
+		.into_iter()
+		.find(|r| r.id == id)
+		.map_or_default(|r| r.title);
+	let history = MenuItem::new(if expanded {
+		"Hide run history"
+	} else {
+		"Show run history"
+	});
+	let mut items = vec![history.on_click(move |app: &mut Tern| {
+		if !app.prefs.carly.expanded.remove(&id) {
+			app.prefs.carly.expanded.insert(id);
+		}
+		stencil_kit::prefs::refresh(app);
+		app.render();
+	})];
+	if id != TaskId(0) {
+		items.push(MenuItem::new(format!("Delete \u{201c}{title}\u{201d}…")).on_click(
+			move |app: &mut Tern| {
+				touch::haptic(app, Haptic::Warning);
+				app.prefs.carly.deleting = Some(id);
+				stencil_kit::prefs::refresh(app);
+				app.render();
+			},
+		));
+	}
+	menus::toggle_below(app, anchor, items);
+}
+
+/// Task `id`'s details in `details`: the delete confirmation, its run
+/// history (`expanded`) and its editor (`editing`).
+fn task_details(
+	app: &mut Tern,
+	id: TaskId,
+	details: NodeId,
+	runs: Vec<String>,
+	expanded: bool,
+	editing: bool,
+) {
+	let r_details = details;
 	if app.prefs.carly.deleting == Some(id) {
-		ui!(&mut app.ui, r.details =>
+		ui!(&mut app.ui, r_details =>
 			<div class="tn-ct-editor" role="group" aria-label="Confirm task deletion">
 				<p>"Delete this task? It will no longer run."</p>
 				<div class="tn-ct-acts">
@@ -234,19 +347,19 @@ fn task(app: &mut Tern, list: NodeId, row: TaskRow) {
 		);
 	}
 	if expanded {
-		let history = ui!(&mut app.ui, r.details =>
+		let history = ui!(&mut app.ui, r_details =>
 			<ul class="tn-ct-history" aria-label="Recent runs"/>
 		)
 		.root;
-		if row.runs.is_empty() {
+		if runs.is_empty() {
 			ui!(&mut app.ui, history => <li class="dim">"No runs yet."</li>);
 		}
-		for run in row.runs {
+		for run in runs {
 			ui!(&mut app.ui, history => <li>{run}</li>);
 		}
 	}
 	if editing {
-		editor(app, r.details);
+		editor(app, r_details);
 	}
 }
 

@@ -1592,15 +1592,25 @@ pub struct FileSettings {
 	pub attachments:       String,
 }
 
+/// Whether this build is the phone client (iOS, Android): its file
+/// defaults read and save as a phone wants.
+const PHONE: bool = cfg!(any(target_os = "ios", target_os = "android"));
+
 impl Default for FileSettings {
 	fn default() -> Self {
 		Self {
 			markdown_rendered: true,
-			wrap_code:         false,
+			// A phone reads code wrapped, and saves on its own: it has no
+			// ⌘S (the phone's file page).
+			wrap_code:         PHONE,
 			wrap_prose:        true,
 			line_numbers:      true,
 			tab_width:         4,
-			auto_save:         AutoSave::Off,
+			auto_save:         if PHONE {
+				AutoSave::AfterDelay(1000)
+			} else {
+				AutoSave::Off
+			},
 			attachments:       String::new(),
 		}
 	}

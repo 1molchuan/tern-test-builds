@@ -576,6 +576,18 @@ pub(crate) fn ran<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: RunId, ran: Ra
 	refit(st, node);
 }
 
+/// Where run `id` shows: its output panel (`div.code-out`) while its code
+/// block is drawn, and its `md` node; `None` for a run the view no longer
+/// keeps.
+pub(crate) fn place<'a, A: 'static>(
+	st: &'a State,
+	ui: &Ui<A>,
+	id: RunId,
+) -> Option<(Option<NodeId>, &'a str)> {
+	let run = st.runs.list.iter().find(|run| run.id == id)?;
+	Some((run.live(ui).map(|s| s.el), run.spot.node.as_str()))
+}
+
 /// Fits the output panels drawn in `md` node `node` to their width and
 /// clamp; true when their geometry moved (the node measures again).
 pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &str) -> bool {

@@ -84,6 +84,7 @@ mod tests {
 			name: String::from("Paired workstation"),
 			user: String::from("you"),
 			secret: URL_SAFE_NO_PAD.encode([5; SECRET_LEN]),
+			expires: None,
 			addrs: Vec::new(),
 		};
 		app.system_event(&SystemEvent::OpenUrl(link.to_url()));

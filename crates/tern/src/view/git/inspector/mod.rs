@@ -38,6 +38,8 @@ pub struct Inspector {
 	pub(in crate::view::git) panel: Panel,
 	/// The commit message box.
 	msg: detail::MessageBox,
+	/// The phone's action pill at the page's foot (a commit's or stash's).
+	pill: Option<NodeId>,
 }
 
 /// An `Rc` compared by identity: a new background result is a new frame.
@@ -214,6 +216,12 @@ fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 		(inspector.sheet, inspector.panel.head, inspector.panel.lists.scroll);
 	inspector.panel.clear();
 	inspector.msg.unmount();
+	let pill = inspector.pill.take();
+	if let Some(pill) = pill {
+		app.ui.remove(pill);
+	}
+	let phone = crate::view::phone::on(app);
+	app.ui.toggle_class(sheet, "gp-ki", phone);
 	app.ui.clear_children(head);
 	app.ui.clear_children(scroll);
 	app.ui.toggle_class(scroll, "enter", moved);
@@ -224,6 +232,7 @@ fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 	}
 	match frame {
 		None => {},
+		Some(Frame::Commit(c)) if phone => detail::mount_phone(app, id, c),
 		Some(Frame::Commit(c)) => detail::mount(app, id, c),
 		Some(Frame::Range(r)) => detail::mount_range(app, id, r),
 		Some(Frame::Tree(t)) => {

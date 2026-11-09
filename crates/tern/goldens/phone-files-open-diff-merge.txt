@@ -1,0 +1,15 @@
+# Merge conflicts on an iPhone (files-open-09): a file holding git's conflict markers reads top to
+# bottom with each conflict a card in place of its marker lines (`Conflict 2 of 2 · HEAD ⇔
+# feature/phone`, the Ours block in the accent, Theirs in purple, Keep Ours · Take Theirs · Keep
+# Both). The first conflict was kept as ours: its lines show tinted, `✓ Resolved (Ours)`. The pill
+# counts `1 left` with ‹ › steppers; Stage Resolved waits, unlit.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file scratch rows.rs
+click .ed-mg-card .ed-mg-ours
+wait 600
+shot phone-files-open-diff-merge

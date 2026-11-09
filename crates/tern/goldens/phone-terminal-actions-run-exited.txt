@@ -1,0 +1,10 @@
+# An exited shell on the phone keeps its scrollback at full contrast, ended by a dim exit line
+# (`zsh exited · 3 · 10:44`, bad-toned hairlines), and the recover bar rises 300ms after it: the
+# exit chip and time, Close block (undoable) and the white Restart shell.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "exit 3"
+wait 2500
+shot phone-terminal-actions-run-exited

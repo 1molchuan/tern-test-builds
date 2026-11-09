@@ -62,7 +62,7 @@ use stencil_window::{
 };
 
 use crate::{
-	Harness, Settle,
+	Awaiting, Harness, Settle,
 	capture::{Caret, capture},
 	commands::{Commands, Owner},
 	control::{self, Control, Listener, PerfCmd, Request},
@@ -297,7 +297,7 @@ type Cond = Box<dyn Fn(&dyn Any) -> bool>;
 enum Settled {
 	/// [`Settle::After`].
 	After(f64),
-	/// [`Settle::Until`].
+	/// [`Settle::Until`] and [`Settle::Await`] (a window's clock is real).
 	Until(Cond, f64),
 	/// [`Settle::Retry`].
 	Retry(Cond),
@@ -327,6 +327,13 @@ fn run_world<A: Harness>(app: &mut dyn Any, line: &[Token]) -> Result<Settled, S
 	Ok(match settle {
 		Settle::After(ms) => Settled::After(ms),
 		Settle::Until { done, then } => Settled::Until(erase(done), then),
+		Settle::Await { on, then } => Settled::Until(
+			Box::new(move |app| {
+				app.downcast_ref::<A>()
+					.is_some_and(|app| on(app) == Awaiting::Nothing)
+			}),
+			then,
+		),
 		Settle::Retry(ready) => Settled::Retry(erase(ready)),
 	})
 }
@@ -378,6 +385,10 @@ struct Live {
 	pressed:      bool,
 	/// Injected fingers on the touch screen.
 	touches:      synth::Touches,
+	/// The modifier keys injected down (`keydown Meta` until `keyup
+	/// Meta`): the injected pointer and key events report them, as a
+	/// host's do.
+	held:         platform::Modifiers,
 	/// Host time (s) to quit at after a `quit` reply.
 	quit_at:      Option<f64>,
 	/// The longest a request waits for a condition (s;
@@ -401,6 +412,7 @@ impl Default for Live {
 			pointer:      [0.0; 2],
 			pressed:      false,
 			touches:      synth::Touches::default(),
+			held:         platform::Modifiers::default(),
 			quit_at:      None,
 			timeout:      20.0,
 			sources:      Vec::new(),
@@ -765,15 +777,17 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 		},
 		Op::Wait(ms) => (Ok(None), after(host, *ms)),
 		Op::Move { x, y } => {
-			move_to(window, host, [*x, *y], MOVE_STEPS, platform::Modifiers::default());
+			let held = live(window).held;
+			move_to(window, host, [*x, *y], MOVE_STEPS, held);
 			done(Ok(None))
 		},
 		Op::Down(at) | Op::Up(at) => {
+			let held = live(window).held;
 			if let Some(at) = at {
-				move_to(window, host, *at, 1, platform::Modifiers::default());
+				move_to(window, host, *at, 1, held);
 			}
 			let down = matches!(op, Op::Down(_));
-			button(window, host, down, 1, PointerButton::Primary, platform::Modifiers::default());
+			button(window, host, down, 1, PointerButton::Primary, held);
 			done(Ok(None))
 		},
 		Op::Click { target, clicks, opts } => {
@@ -781,22 +795,24 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 				Ok(at) => at,
 				Err(message) => return done(Err(message)),
 			};
-			move_to(window, host, at, 1, opts.mods);
+			let mods = synth::with_held(opts.mods, live(window).held);
+			move_to(window, host, at, 1, mods);
 			let which = match opts.button {
 				ClickButton::Left => PointerButton::Primary,
 				ClickButton::Right => PointerButton::Secondary,
 				ClickButton::Middle => PointerButton::Auxiliary,
 			};
 			for n in 1..=*clicks {
-				button(window, host, true, n, which, opts.mods);
-				button(window, host, false, n, which, opts.mods);
+				button(window, host, true, n, which, mods);
+				button(window, host, false, n, which, mods);
 			}
 			let focused = dump::focused_json(window.pane().doc());
 			done(Ok(Some(json!({ "at": at, "focused": focused }))))
 		},
 		Op::Hover(selector) => match dump::center_of(window.pane().doc(), selector) {
 			Ok(at) => {
-				move_to(window, host, at, 1, platform::Modifiers::default());
+				let held = live(window).held;
+				move_to(window, host, at, 1, held);
 				done(Ok(Some(json!({ "at": at }))))
 			},
 			Err(message) => done(Err(message)),
@@ -804,7 +820,8 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 		Op::Wheel { dx, dy, opts } => {
 			let live = live(window);
 			let pos = point(live.pointer);
-			let (pressed, pointer, mods) = (live.pressed, Pointer::MOUSE, opts.mods);
+			let mods = synth::with_held(opts.mods, live.held);
+			let (pressed, pointer) = (live.pressed, Pointer::MOUSE);
 			window.inject(host, Event::PointerMove { pos, pressed, pointer, mods });
 			window.inject(host, Event::Scroll {
 				pos,
@@ -867,7 +884,7 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			Err(message) => done(Err(message)),
 		},
 		Op::KeyDown(combo) | Op::KeyUp(combo) => {
-			match synth::key_event(combo, matches!(op, Op::KeyDown(_))) {
+			match synth::key_event(combo, matches!(op, Op::KeyDown(_)), &mut live(window).held) {
 				Ok(event) => {
 					window.inject(host, event);
 					done(Ok(None))
@@ -1108,6 +1125,7 @@ fn press(
 	typed: Option<char>,
 	commit: Option<&str>,
 ) {
+	let mods = synth::with_held(mods, live(window).held);
 	let chars = typed
 		.map(String::from)
 		.or_else(|| synth::key_text(key, mods))

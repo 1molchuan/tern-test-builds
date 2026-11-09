@@ -1,0 +1,9 @@
+# SQLite on an iPhone, the database page: a filter field, the sample fixture's tables with their
+# row counts and column preview, then views, indices and triggers; the action pill (⋯, New, Run SQL).
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+wait 300
+shot phone-blocks-sqlite-db

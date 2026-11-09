@@ -222,6 +222,16 @@ impl Images {
 		self.0.borrow().revision
 	}
 
+	/// Whether an image is still out at a worker (its bytes or its decode).
+	pub fn loading(&self) -> bool {
+		self
+			.0
+			.borrow()
+			.entries
+			.values()
+			.any(|e| matches!(e.slot, Slot::Loading(_)))
+	}
+
 	/// Takes the images that landed since the last call; true when any did
 	/// (then [`super::OutputArea::refresh_images`] and the markdown views'
 	/// `refresh_images` show them).

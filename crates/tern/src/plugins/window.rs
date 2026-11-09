@@ -1557,6 +1557,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 	let mut events = std::mem::take(&mut app.session.plugin_events);
 	agent_states(app, &mut events);
 	crate::view::carly::tasks::events(app, &events);
+	crate::view::term_history::events(app, &events);
 	if !app.plugins.plugins.is_empty() {
 		with(app, true, |w, app| {
 			for event in &events {

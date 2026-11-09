@@ -1,0 +1,324 @@
+/* Settings › Appearance on the phone (html.tn-phone; view/prefs/appearance.rs): the specimen
+   pinned on top (a slice of the app in the theme shown: --tv-* and --ansiN are the shown
+   theme's), the System / Light / Dark segment with icons, the theme rows of the appearance
+   shown, and the peek: a long press fades the sheet away to show the window itself in the
+   peeked theme, scaled to a card (--ph-ap-y, --ph-ap-s from Rust), its menu under it. */
+
+html.tn-phone {
+	/* ---------- the specimen, pinned while the page scrolls under it */
+	.ph-ap-pv {
+		position: sticky;
+		top: 0;
+		z-index: 2;
+		padding: 8px 0 6px;
+		background: var(--page);
+	}
+	.ph-ap-card {
+		overflow: hidden;
+		border-radius: 18px;
+		background: var(--tv-bg);
+		color: var(--tv-fg);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 12px 30px -16px rgba(0, 0, 0, 0.5);
+	}
+	.ph-ap-bar {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 38px;
+		padding: 0 12px;
+		background: color-mix(in oklab, var(--tv-bg), var(--tv-fg) 7%);
+		color: var(--t1);
+		b {
+			flex: 1;
+			font-size: 14px;
+			font-weight: 550;
+			letter-spacing: -0.006em;
+		}
+		> .ico {
+			width: 15px;
+			height: 15px;
+			color: var(--t3);
+		}
+	}
+	.ph-ap-mark {
+		display: grid;
+		place-items: center;
+		width: 22px;
+		height: 22px;
+		border-radius: 6px;
+		background: var(--accent-fill);
+		color: #fff;
+		.ico {
+			width: 13px;
+			height: 13px;
+		}
+	}
+	.ph-ap-term {
+		padding: 9px 12px 10px;
+		font: 13px/19px var(--mono);
+	}
+	.ph-ap-ln {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		.go {
+			color: var(--ansi2);
+		}
+		.sha {
+			color: var(--ansi3);
+		}
+	}
+	.ph-ap-pr {
+		display: flex;
+		margin-bottom: 2px;
+		span {
+			padding: 0 7px;
+			color: var(--tv-bg);
+		}
+		.dir {
+			border-radius: 999px 0 0 999px;
+			background: var(--ansi4);
+		}
+		.br {
+			border-radius: 0 999px 999px 0;
+			background: var(--ansi2);
+		}
+	}
+	.ph-ap-omp {
+		padding: 9px 12px;
+		box-shadow: inset 0 1px 0 var(--l1);
+		font-size: 14px;
+		line-height: 20px;
+		color: var(--t1);
+		code {
+			padding: 1px 5px;
+			border-radius: 5px;
+			background: var(--code-bg);
+			font: 12.5px var(--mono);
+		}
+		.ok {
+			color: var(--ok);
+		}
+		.bad {
+			color: var(--bad);
+		}
+	}
+	.ph-ap-cmp {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		height: 40px;
+		margin: 0 10px 10px;
+		padding: 0 6px 0 14px;
+		border-radius: 999px;
+		background: color-mix(in oklab, var(--tv-bg), var(--tv-fg) 6%);
+		box-shadow: inset 0 0 0 1px var(--l2);
+		.ph {
+			flex: 1;
+			font-size: 14px;
+			color: var(--t3);
+		}
+		.chip {
+			padding: 3px 8px;
+			border-radius: 999px;
+			background: var(--l1);
+			font: 12px var(--mono);
+			color: var(--t2);
+		}
+		.send {
+			width: 28px;
+			height: 28px;
+			border-radius: 50%;
+			background: var(--accent);
+		}
+	}
+	.ph-ap-cap {
+		display: flex;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 8px 4px 0;
+		font-size: var(--tp-meta);
+		color: var(--t3);
+	}
+	.ph-ap-name {
+		font-family: var(--mono);
+		overflow-wrap: anywhere;
+		text-align: right;
+	}
+
+	/* ---------- System / Light / Dark, each with its icon */
+	.ph-ap-seg button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		.ico {
+			flex: none;
+			width: 16px;
+			height: 16px;
+		}
+	}
+
+	/* ---------- the theme rows: the section's title counts each appearance */
+	.ph-ap-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 8px;
+	}
+	.ph-ap-cnt {
+		font-size: var(--tp-meta);
+		font-weight: 400;
+		letter-spacing: 0;
+		color: var(--t3);
+		white-space: nowrap;
+		.on {
+			color: var(--accent-ink);
+		}
+		.sep {
+			color: var(--t4);
+		}
+	}
+	.ph-ap-list {
+		display: flex;
+		flex-direction: column;
+		padding: 4px;
+	}
+	.ph-ap-r {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		width: 100%;
+		min-height: var(--tp-row-lg);
+		padding: 8px 12px;
+		border-radius: 12px;
+		background-color: transparent;
+		color: var(--t1);
+		text-align: left;
+		&::after {
+			content: '';
+			position: absolute;
+			left: 86px;
+			right: 0;
+			bottom: 0;
+			height: 1px;
+			background: var(--l1);
+		}
+		&:last-child::after,
+		&.on::after {
+			display: none;
+		}
+		&.on {
+			background-color: rgb(from var(--accent) r g b/12%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+		}
+		> .ico {
+			flex: none;
+			width: 20px;
+			height: 20px;
+			color: var(--accent-ink);
+			opacity: 0;
+		}
+		&.on > .ico {
+			opacity: 1;
+			animation: phApCheck 0.3s var(--out);
+		}
+	}
+	.ph-ap-sw {
+		display: flex;
+		flex: none;
+		flex-direction: column;
+		justify-content: space-between;
+		width: 60px;
+		height: 40px;
+		padding: 6px 7px;
+		border-radius: 8px;
+		box-shadow: inset 0 0 0 1px var(--l2);
+	}
+	.ph-ap-fg {
+		font: 600 11px/1 var(--mono);
+	}
+	.ph-ap-dots {
+		display: flex;
+		gap: 3px;
+		i {
+			width: 6px;
+			height: 6px;
+			border-radius: 50%;
+		}
+	}
+	.ph-ap-tx {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: 2px;
+		min-width: 0;
+	}
+	.ph-ap-n {
+		font-size: 16px;
+		line-height: 21px;
+		letter-spacing: -0.01em;
+		overflow-wrap: anywhere;
+	}
+	.ph-ap-s {
+		font-size: var(--tp-meta);
+		color: var(--t3);
+	}
+
+	/* ---------- the peek: the sheet fades away; the window, in the peeked theme, shrinks to a
+	   card on a snappy spring with the menu under it; input outside the menu ends it */
+	&.ph-ap-peek {
+		body > .pf.sheet {
+			opacity: 0;
+			pointer-events: none;
+			transition: opacity 0.2s var(--ease);
+		}
+		#tn-ph-win {
+			transform: translateY(var(--ph-ap-y)) scale(var(--ph-ap-s));
+			transform-origin: 50% 0;
+			border-radius: 40px;
+			pointer-events: none;
+			box-shadow:
+				0 0 0 1px var(--l2),
+				0 30px 80px -20px rgba(0, 0, 0, 0.6);
+			transition:
+				transform 0.5s spring(500ms, 0.15),
+				border-radius 0.5s spring(500ms, 0.15),
+				box-shadow 0.3s var(--out);
+		}
+	}
+	.ph-ap-menu {
+		min-width: 240px;
+		.mi {
+			min-height: var(--tp-row);
+			font-size: var(--tp-text);
+		}
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	/* the peek fades in, no growth; the check appears */
+	html.tn-phone.ph-ap-peek #tn-ph-win {
+		transition: none;
+		animation: phApFade 0.15s var(--out);
+	}
+	html.tn-phone .ph-ap-r.on > .ico {
+		animation: none;
+	}
+}
+
+@keyframes phApCheck {
+	from {
+		opacity: 0;
+		transform: scale(0.6);
+	}
+}
+
+@keyframes phApFade {
+	from {
+		opacity: 0;
+	}
+}

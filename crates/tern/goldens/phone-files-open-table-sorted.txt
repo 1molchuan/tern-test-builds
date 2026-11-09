@@ -1,0 +1,17 @@
+# The phone's CSV table sorted by a column: a tap on the `name` header sorts the rows by it
+# ascending (the arrow beside the name says so) and a second tap flips them to descending;
+# the row numbers count the rows as they now show.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open goldens/fixtures/sqlite/people.csv
+wait 300
+click .tb-h[data-col='1']
+wait 300
+shot phone-files-open-table-sorted
+click .tb-h[data-col='1']
+wait 300
+shot phone-files-open-table-sorted-down

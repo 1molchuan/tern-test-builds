@@ -44,16 +44,24 @@ use stencil_canvas::{
 	editor::{CLIP_TYPE, Clip, Command, Editor},
 	export,
 	geom::Rect,
-	model::{Change, Ids, Op, Snapshot},
-	view::{CanvasEvent, CanvasHost, CanvasView, Export, ImageFormat, MenuCommand, Options},
+	model::{Change, Ids, Look, Op, Paper, Snapshot},
+	view::{
+		CanvasEvent, CanvasHost, CanvasView, Export, Feel, ImageFormat, MenuCommand, MoreFacts,
+		Options,
+	},
 };
 use stencil_kit::{MenuData, MenuItem, Theme, ToastLevel};
 use stencil_system::{DialogResult, FileFilter, OpenDialog};
 use stencil_tern_icons::Icon;
-use stencil_ui::{NodeId, Ui, ui};
+use stencil_ui::{Component, NodeId, Ui, ui};
 use stencil_window::{Clipboard, ClipboardData};
 
-use super::{Tern, keymap::CanvasChord};
+use super::{
+	Tern,
+	keymap::CanvasChord,
+	phone_sheet::{self, Detent, Dismiss, Row, Spec},
+	touch::{self, Haptic},
+};
 use crate::{
 	canvas::client::{self, Canvases as Client},
 	daemon::client::Client as Daemon,
@@ -96,6 +104,8 @@ pub struct Canvases {
 	/// the block, where (view px; `None`: where the editor puts it) and
 	/// whether in place.
 	paste_at:          Option<(u64, Option<DVec2>, bool)>,
+	/// The canvas block whose selection the phone's Style sheet shows.
+	styling:           Option<u64>,
 }
 
 impl Default for Canvases {
@@ -109,6 +119,7 @@ impl Default for Canvases {
 			imports:  Vec::new(),
 			closing:  Vec::new(),
 			paste_at: None,
+			styling:  None,
 		}
 	}
 }
@@ -243,8 +254,185 @@ impl CanvasHost for Tern {
 				self.session.set_canvas_minimap(key, on);
 				self.session.publish();
 			},
+			CanvasEvent::Styling(on) => style_sheet(self, key, on),
+			CanvasEvent::Feel(feel) => touch::haptic(self, match feel {
+				Feel::Selection => Haptic::Selection,
+				Feel::Snap => Haptic::Light,
+				Feel::Limit => Haptic::Rigid,
+			}),
+			CanvasEvent::More(facts) => more_sheet(self, key, facts),
 		}
 	}
+}
+
+/// The phone's Style sheet for canvas block `key`'s selection: raised when
+/// something with a style is selected (again for a new selection), taken
+/// away when nothing is. The tool dock rides above it, lifted over the
+/// sheet ([`CanvasView::lift_tools`]).
+fn style_sheet(app: &mut Tern, key: u64, on: bool) {
+	if !on {
+		if app.canvases.styling == Some(key) {
+			phone_sheet::close(app);
+		}
+		return;
+	}
+	let sub = CanvasView::selection_name(app, key);
+	let spec = Spec::new("Style")
+		.sub(sub)
+		.dismiss(Dismiss::Done)
+		.at(Detent::Medium)
+		.class("cb-style")
+		.on_close(move |app: &mut Tern| {
+			CanvasView::unmount_style(app, key);
+			if app.canvases.styling == Some(key) {
+				app.canvases.styling = None;
+			}
+			let Tern { stage, ui, .. } = app;
+			if let Some(view) = stage.canvas(key) {
+				view.view.lift_tools(ui, None);
+			}
+		});
+	phone_sheet::open(app, spec, move |app, parts| {
+		CanvasView::mount_style(app, key, parts.page);
+	});
+	app.canvases.styling = Some(key);
+	let Tern { stage, ui, .. } = app;
+	if let Some(view) = stage.canvas(key) {
+		let body = ui.body();
+		view.view.lift_tools(ui, Some(body));
+	}
+}
+
+/// The looks the phone's "…" sheet offers: value, look, label.
+const LOOKS: [(&str, Look, &str); 3] = [
+	("clean", Look::Clean, "Clean"),
+	("mono", Look::Mono, "Mono"),
+	("sketch", Look::Sketch, "Sketch"),
+];
+
+/// The papers the phone's "…" sheet offers: value, paper, label.
+const PAPERS: [(&str, Paper, &str); 4] = [
+	("dots", Paper::Dots, "Dots"),
+	("grid", Paper::Grid, "Grid"),
+	("lines", Paper::Lines, "Lines"),
+	("none", Paper::None, "Blank"),
+];
+
+/// The phone's "…" sheet for canvas block `key` (the desktop popover's
+/// choices as 44 px rows and segments, no shortcuts): the tools the dock
+/// leaves out, Look and Paper, Keep tool after drawing, then export and
+/// copy as a picture. A tool, export or copy closes it; Look, Paper and
+/// the switch apply in place.
+fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
+	let spec = Spec::new("Canvas").class("cb-more");
+	phone_sheet::open(app, spec, move |app, parts| {
+		let ui = &mut app.ui;
+		if !facts.tools.is_empty() || facts.image {
+			let group = phone_sheet::group(ui, parts.page, "Tools");
+			for (tool, icon, label) in facts.tools {
+				let row = Row::new(label)
+					.icon(Icon::from(icon))
+					.on_click(move |app| {
+						phone_sheet::close(app);
+						CanvasView::run(app, key, Command::Tool(tool));
+					})
+					.mount(ui, group);
+				if tool == facts.tool {
+					ui.add_class(row, "on");
+					ui.set_attr(row, "aria-current", "true");
+				}
+			}
+			if facts.image {
+				Row::new("Insert image…")
+					.icon(Icon::Image)
+					.on_click(move |app| {
+						phone_sheet::close(app);
+						CanvasView::run(app, key, Command::InsertImage);
+					})
+					.mount(ui, group);
+			}
+		}
+		let group = phone_sheet::group(ui, parts.page, "Page");
+		let look = LOOKS
+			.iter()
+			.find(|l| l.1 == facts.look)
+			.map_or("clean", |l| l.0);
+		segment(ui, group, "Look", &LOOKS.map(|l| (l.0, l.2)), look, move |app, v| {
+			if let Some(&(_, look, _)) = LOOKS.iter().find(|l| l.0 == v) {
+				CanvasView::run(app, key, Command::Look(look));
+			}
+		});
+		let paper = PAPERS
+			.iter()
+			.find(|p| p.1 == facts.paper)
+			.map_or("dots", |p| p.0);
+		segment(ui, group, "Paper", &PAPERS.map(|p| (p.0, p.2)), paper, move |app, v| {
+			if let Some(&(_, paper, _)) = PAPERS.iter().find(|p| p.0 == v) {
+				CanvasView::run(app, key, Command::Paper(paper));
+			}
+		});
+		Row::new("Keep tool after drawing")
+			.icon(Icon::Lock)
+			.switch(facts.locked, move |app, _| {
+				CanvasView::run(app, key, Command::ToggleToolLock);
+			})
+			.mount(ui, group);
+		let group = phone_sheet::group(ui, parts.page, "Share");
+		for (label, what) in [
+			("Export as PNG…", Export::Png),
+			("Export as SVG…", Export::Svg),
+			("Export canvas file…", Export::Canvas),
+		] {
+			Row::new(label)
+				.icon(Icon::Download)
+				.on_click(move |app| {
+					phone_sheet::close(app);
+					export_dialog(app, key, what);
+				})
+				.mount(ui, group);
+		}
+		for (label, format) in [("Copy as PNG", ImageFormat::Png), ("Copy as SVG", ImageFormat::Svg)]
+		{
+			Row::new(label)
+				.icon(Icon::Copy)
+				.on_click(move |app| {
+					phone_sheet::close(app);
+					match format {
+						ImageFormat::Png => copy_png(app, key),
+						ImageFormat::Svg => copy_svg(app, key),
+					}
+				})
+				.mount(ui, group);
+		}
+	});
+}
+
+/// A segmented control in a sheet row labelled `label` (`.cb-seg`, 44 px):
+/// `options` (value, label), `value` selected; `f` runs with the new value
+/// and a tick.
+fn segment(
+	ui: &mut Ui<Tern>,
+	group: NodeId,
+	label: &str,
+	options: &[(&'static str, &'static str)],
+	value: &'static str,
+	f: impl Fn(&mut Tern, &str) + 'static,
+) {
+	let row = phone_sheet::control_row(ui, group, label, None);
+	let mut seg = stencil_kit::Segmented::default();
+	for &(v, l) in options {
+		seg = seg.option(v, l);
+	}
+	let seg = seg
+		.value(value)
+		.on_change(move |app: &mut Tern, v| {
+			touch::haptic(app, Haptic::Selection);
+			f(app, v);
+		})
+		.mount(ui, row);
+	ui.add_class(seg.root, "mode-seg");
+	ui.add_class(seg.root, "cb-seg");
+	ui.set_attr(seg.root, "aria-label", label.to_owned());
 }
 
 /// The editor's id seed for block `id`: random in a window, the block's
@@ -390,11 +578,13 @@ pub fn sync(app: &mut Tern) {
 	link_hosts(app);
 	bind(app);
 	let dark = app.theme == Theme::Dark;
+	let phone = super::phone::on(app);
 	let ids: Vec<u64> = app.stage.canvas_views_ref().map(|v| v.id).collect();
 	for id in ids {
 		let Some(view) = app.stage.canvas_mut(id) else {
 			continue;
 		};
+		view.view.set_phone(&mut app.ui, phone);
 		let flip = view.dark.replace(dark).is_some_and(|d| d != dark);
 		if view.shown.as_ref() != Some(&view.phase) {
 			view.shown = Some(view.phase.clone());

@@ -20,7 +20,7 @@
 //!     font: 13.0, ui_font: 13.0, cell: (7.8, 17.0), now: ui.now, visible: true,
 //!     sized_headings: false, split_diffs: false, tab_width: 3, fold_work: false,
 //!     expand_thoughts: false, chat: Chat::Reader, focused: true, fold_unfocused: true,
-//!     window_focused: true, caption: "",
+//!     window_focused: true, phone: false, caption: "",
 //!     place: Place::default(), native_editing: true, markdown_composer: false,
 //!     plain_links: false, run_code: true, native_output: true,
 //!     images: Some(images.clone()), images_version: images.revision() };
@@ -34,6 +34,7 @@
 //!         Output::Event(ev) => screen.surface_event(&ev),
 //!         Output::Typed(text) => term.write(text.as_bytes()),
 //!         Output::Escape => term.press(Key::Escape, Mods::EMPTY),
+//!         Output::Press(keys) => keys.into_iter().for_each(|k| { term.press(k, Mods::EMPTY); }),
 //!         Output::Copy { text, .. } => clipboard.write(text),
 //!         Output::Open { target, .. } => system.open(target),
 //!         Output::Run { id, shell, code } => runs.start(id, shell, code), // then view.ran(…)
@@ -42,11 +43,13 @@
 //!         Output::Media { node, el, path, rev, link } => viewers.mount(node, el, path, rev, link),
 //!         Output::Unmedia { node } => viewers.unmount(node),
 //!         Output::Crashed => view.focus_crash(ui), // when its page fills the pane
+//!         Output::Haptic(h) => haptics.play(h), // where there is an actuator
 //!         Output::Menu { .. }
 //!         | Output::Reveal { .. }
 //!         | Output::Zoom { .. }
 //!         | Output::Diagram(_)
-//!         | Output::Figure(_) => { /* host UI */ },
+//!         | Output::Figure { .. }
+//!         | Output::Model { .. } => { /* host UI */ },
 //!     }
 //! }
 //! for out in view.unmount(ui) { /* the `Output::Unmedia` of the slots still shown */ }
@@ -75,16 +78,21 @@
 //! A host's find shows its current match in surface text through the view
 //! ([`find`]): opened if folded away, marked and measured for scrolling.
 
+pub mod agents;
 mod bar;
 pub mod clock;
 mod dino;
 pub mod find;
 mod flow;
 pub mod fold;
+pub mod haptic;
+mod hold;
 pub mod hovercard;
 pub mod icons;
 pub mod kinds;
+mod page;
 pub mod props;
+mod rewind;
 pub mod text;
 pub mod thoughts;
 pub mod tokens;
@@ -93,12 +101,15 @@ pub mod view;
 use stencil_ui::{Sheet, sheet};
 
 pub use self::{
+	haptic::Haptic,
 	kinds::{
 		editing::{Op as EditOp, Sent as EditSent},
 		editor::{Edited, Misspelling},
 		run::{Ran, RunId, Shell},
 	},
-	view::{Chat, CopiedTable, Env, Hosts, MarkdownAt, MenuItem, Output, Place, View, Zoomed},
+	view::{
+		Chat, CopiedTable, Env, Hosts, MarkdownAt, MenuItem, Output, Place, ReadId, View, Zoomed,
+	},
 };
 
 /// The stylesheets in cascade order, which hosts add once
@@ -106,7 +117,8 @@ pub use self::{
 ///
 /// The kinds in both themes come first, then the `omp.*` role sheets, then
 /// one sheet per [`Chat`] style (each scoped to its region class), so a later
-/// sheet's rule beats an earlier one's of equal specificity.
+/// sheet's rule beats an earlier one's of equal specificity. The phone's
+/// (`html.tn-phone`) come last: on a phone they win over every chat style.
 pub const SHEETS: &[Sheet] = &[
 	sheet!("surface.css", "../styles/surface.css"),
 	sheet!("surface-crash.css", "../styles/crash.css"),
@@ -148,9 +160,16 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("omp-transcript.css", "../styles/omp-transcript.css"),
 	sheet!("omp-tools.css", "../styles/omp-tools.css"),
 	sheet!("omp-composer.css", "../styles/omp-composer.css"),
+	sheet!("omp-agents.css", "../styles/omp-agents.css"),
 	sheet!("omp-panels.css", "../styles/omp-panels.css"),
 	sheet!("omp-apps.css", "../styles/omp-apps.css"),
 	sheet!("omp-chat-reader.css", "../styles/omp-chat-reader.css"),
 	sheet!("omp-chat-spine.css", "../styles/omp-chat-spine.css"),
 	sheet!("omp-chat-console.css", "../styles/omp-chat-console.css"),
+	sheet!("omp-phone.css", "../styles/omp-phone.css"),
+	sheet!("omp-phone-pickers.css", "../styles/omp-phone-pickers.css"),
+	sheet!("omp-phone-panels.css", "../styles/omp-phone-panels.css"),
+	sheet!("omp-phone-forms.css", "../styles/omp-phone-forms.css"),
+	sheet!("omp-chat-rewind.css", "../styles/omp-chat-rewind.css"),
+	sheet!("omp-chat-touch.css", "../styles/omp-chat-touch.css"),
 ];

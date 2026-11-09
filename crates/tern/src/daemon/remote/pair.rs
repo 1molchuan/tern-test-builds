@@ -50,7 +50,7 @@ const MAX_LINK: usize = 1024;
 /// The longest host name or user a link may carry.
 const MAX_NAME: usize = 64;
 /// The link's fields given once, in [`Link::parse`]'s order.
-const FIELDS: [&str; 7] = ["v", "id", "fp", "name", "user", "key", "addr"];
+const FIELDS: [&str; 8] = ["v", "id", "fp", "name", "user", "key", "exp", "addr"];
 /// The field each address past the first goes in, once per address: Terns
 /// that read only `addr` skip it (a second `addr` would fail their parse).
 const ALT: &str = "alt";
@@ -69,9 +69,11 @@ const MAX_OFFERS: usize = 4;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 const MAX_OFFERS_FILE: u64 = 16 << 10;
 
-/// A "Connect from mobile" link: `tern://pair?v=1&id=<endpoint id>`
+/// A "Connect from mobile" link.
+///
+/// The form: `tern://pair?v=1&id=<endpoint id>`
 /// `&fp=<SHA256:…>&name=<host>&user=<user>&key=<secret>`
-/// `[&addr=<ip:port>[&alt=<ip:port>…]]`
+/// `[&exp=<unix seconds>][&addr=<ip:port>[&alt=<ip:port>…]]`
 /// (query values form-encoded; the id in base32).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
@@ -85,6 +87,9 @@ pub struct Link {
 	pub user:        String,
 	/// The one-time secret, base64url without padding.
 	pub secret:      String,
+	/// When the code stops working (Unix seconds), when the link says; an
+	/// unreadable `exp` reads as absent (it only informs the phone).
+	pub expires:     Option<i64>,
 	/// Where else the host is reached: its address and service port on each
 	/// private network it is on, best first (the first in `addr`, the rest
 	/// in [`ALT`]).
@@ -160,7 +165,7 @@ impl Link {
 		{
 			return Err(LinkError::NotPair);
 		}
-		let mut fields: [Option<String>; 7] = Default::default();
+		let mut fields: [Option<String>; 8] = Default::default();
 		let mut alts = Vec::new();
 		for (key, value) in parsed.query_pairs() {
 			if key == ALT {
@@ -175,7 +180,7 @@ impl Link {
 			}
 			fields[at] = Some(value.into_owned());
 		}
-		let [v, id, fp, name, user, key, addr] = fields;
+		let [v, id, fp, name, user, key, exp, addr] = fields;
 		if v.ok_or(LinkError::Missing("version"))? != VERSION {
 			return Err(LinkError::Version);
 		}
@@ -219,7 +224,8 @@ impl Link {
 			.chain(alts)
 			.map(|a| a.parse::<SocketAddr>().map_err(|_| LinkError::BadAddr))
 			.collect::<Result<_, _>>()?;
-		Ok(Self { id, fingerprint, name: name.to_owned(), user, secret, addrs })
+		let expires = exp.and_then(|e| e.parse::<i64>().ok());
+		Ok(Self { id, fingerprint, name: name.to_owned(), user, secret, expires, addrs })
 	}
 
 	/// The link as text (what the QR code encodes).
@@ -232,6 +238,9 @@ impl Link {
 			.append_pair("name", &self.name)
 			.append_pair("user", &self.user)
 			.append_pair("key", &self.secret);
+		if let Some(expires) = self.expires {
+			query.append_pair("exp", &expires.to_string());
+		}
 		let mut addrs = self.addrs.iter();
 		if let Some(addr) = addrs.next() {
 			query.append_pair("addr", &addr.to_string());
@@ -655,6 +664,7 @@ mod tests {
 			name: String::from("Can's MacBook Pro"),
 			user: String::from("can"),
 			secret: URL_SAFE_NO_PAD.encode([9; SECRET_LEN]),
+			expires: None,
 			addrs: vec![
 				SocketAddr::from(([100, 64, 1, 2], 8376)),
 				SocketAddr::from(([100, 96, 3, 4], 8376)),
@@ -688,6 +698,21 @@ mod tests {
 			&format!("id={}&later=1", stencil_encoding::hex::encode(&bare.id)),
 		);
 		assert_eq!(Link::parse(&hex), Ok(bare));
+	}
+
+	/// A link that says when its code expires keeps it through a round
+	/// trip; one without it (an older Tern's) still reads, and an
+	/// unreadable expiry reads as none.
+	#[test]
+	fn a_links_expiry_round_trips_and_is_optional() {
+		let timed = Link { expires: Some(1_800_000_600), ..link() };
+		let url = timed.to_url();
+		assert!(url.contains("&exp=1800000600"), "{url}");
+		assert_eq!(Link::parse(&url), Ok(timed.clone()));
+		let older = Link::parse(&link().to_url()).expect("a link without exp reads");
+		assert_eq!(older.expires, None);
+		let garbled = Link::parse(&url.replace("exp=1800000600", "exp=soon"));
+		assert_eq!(garbled, Ok(Link { expires: None, ..timed }));
 	}
 
 	#[test]

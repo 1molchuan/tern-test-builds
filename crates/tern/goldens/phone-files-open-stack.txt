@@ -1,0 +1,26 @@
+# Opening and returning on an iPhone (files-open-02, the owner's "b"): a long press on a path in a
+# file page (here `file peek`, what the press does) lifts it in Quick Look, and Open pushes its file
+# over the page at its line, Back named for the page under it (`‹ links.txt`). Holding Back lists
+# every level under the page, the nearest first: links.txt, the terminal's folder, then Workspace
+# (the drawer).
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open links.txt
+file wait
+wait 300
+file peek 3:22
+wait 600
+touch down 1 64 555
+touch up 1 64 555
+file wait
+wait 600
+shot phone-files-open-stack
+touch down 2 50 26
+wait 600
+touch up 2 50 26
+wait 400
+shot phone-files-open-stack-hold

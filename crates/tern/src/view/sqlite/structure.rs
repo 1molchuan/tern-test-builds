@@ -531,6 +531,22 @@ impl StructureView {
 		self.listing.list
 	}
 
+	/// Table or view `name`'s row count in `main`, once counted (the phone's
+	/// database page counts them always).
+	pub fn row_count(&self, name: &str) -> Option<u64> {
+		self.counts.by_name.get(name).copied()
+	}
+
+	/// Bumped whenever row counts or database files land.
+	pub const fn facts(&self) -> u64 {
+		self.facts
+	}
+
+	/// Each attached schema's file (`PRAGMA database_list`).
+	pub const fn files(&self) -> &HashMap<String, String> {
+		&self.files
+	}
+
 	/// Whether it waits for a job of its own.
 	pub const fn busy(&self) -> bool {
 		self.counts.pending.is_some() || self.files_job.is_some() || self.tools.busy()
@@ -750,7 +766,9 @@ fn start_jobs(view: &mut SqliteView) {
 		}
 	}
 	let at = (view.schema_seq, view.data_seq);
-	if s.counts.on && s.counts.at != Some(at) && s.counts.pending.is_none() {
+	// The phone's database page always shows them.
+	let shown = s.counts.on || view.phone.on;
+	if shown && s.counts.at != Some(at) && s.counts.pending.is_none() {
 		s.counts.at = Some(at);
 		if let Some(sql) = row_counts_sql(&view.schema) {
 			s.counts.pending = Some(db.submit(Op::Rows { sql, limit: None, readonly: false }));
@@ -1677,7 +1695,7 @@ fn modify(app: &mut Tern, id: u64, sheet: bool) {
 }
 
 /// Modify object `oid` of `kind`.
-fn modify_object(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId) {
+pub(crate) fn modify_object(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId) {
 	match kind {
 		Kind::Table => dialogs::edit_table(app, id, Some(oid.clone())),
 		Kind::Index => dialogs::edit_index(app, id, Some(oid.clone())),

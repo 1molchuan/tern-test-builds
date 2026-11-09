@@ -152,6 +152,11 @@
 	font: 11px/1 var(--tv-font, var(--mono));
 	color: var(--t3);
 }
+/* the failed status as a pill (`✕ 101 · 1.4s · ⋯`): a touch host's sheet
+   shows it in place of the foot (Tern's phone, term-blocks.css) */
+.sf-block-fail {
+	display: none;
+}
 .sf-block-lens .lbl {
 	overflow: hidden;
 	text-overflow: ellipsis;

@@ -404,15 +404,41 @@ struct InputsRef<'a> {
 }
 
 /// A bar as a row carries it ([`crate::Screen::prompt_bar`]).
+///
+/// Every [`crate::cell::Line`] holds one inline, so it stays 16 bytes: the
+/// exit status is a code plus a flag rather than an `Option<i32>`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RowBar {
 	/// What it shows.
 	pub bar:   Arc<PromptBar>,
 	/// Where it is in its life.
 	pub state: BarState,
+	/// [`Self::status`]'s code; 0 while `ended` is false.
+	code:      i32,
+	/// Whether the command run at its prompt finished ([`Self::status`]).
+	ended:     bool,
 }
 
 impl RowBar {
+	/// A bar in `state` whose command hasn't finished.
+	#[must_use]
+	pub const fn new(bar: Arc<PromptBar>, state: BarState) -> Self {
+		Self { bar, state, code: 0, ended: false }
+	}
+
+	/// The exit status the command run at its prompt finished with (`OSC
+	/// 133;D`): `None` while none ran there or it still runs.
+	#[must_use]
+	pub const fn status(&self) -> Option<i32> {
+		if self.ended { Some(self.code) } else { None }
+	}
+
+	/// Records that the command run at its prompt finished with `status`.
+	pub const fn set_status(&mut self, status: i32) {
+		self.code = status;
+		self.ended = true;
+	}
+
 	/// Whether it is the current prompt's bar ([`BarState::Live`]).
 	#[must_use]
 	pub fn live(&self) -> bool {

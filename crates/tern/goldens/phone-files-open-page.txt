@@ -1,0 +1,13 @@
+# A file opened on an iPhone is a page pushed over the pane it came from (here a terminal): the
+# top bar's Back is named for that pane, the title is the file with its folder under it, the code
+# wraps, there is no caret or keyboard, and the toolbar floats at the foot as one pill: Find, then
+# the white Edit.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open sample.rs
+wait 400
+shot phone-files-open-page

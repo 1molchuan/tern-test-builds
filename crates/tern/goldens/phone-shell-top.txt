@@ -1,0 +1,13 @@
+# The phone's top bar (shell-02 B): the Deck, the tab's title over where it is (two lines that stay), 1/2 while a split tab shows its first pane, then the bell, ⋯ and New. The title opens the switcher (shell-05 B, shell-10 B): this tab's panes with Add pane, the session's other tabs, Parked for later.
+size 390 844 3
+phone
+home-indicator 34
+ready
+tab new
+ready
+split right
+ready
+shot phone-shell-top
+click .ph-head
+wait 600
+shot phone-shell-switch

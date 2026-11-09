@@ -113,19 +113,65 @@ macro_rules! __fixture_developer {
 }
 
 /// How long a world command takes to settle before the next command runs.
+///
+/// Headless sessions hold app time still while a command waits for
+/// background work, so how long the work takes in real time never shows in
+/// a shot (a recording films the wait at its real pace instead); only waits
+/// on the app's own clock let it run.
 pub enum Settle<A> {
 	/// `ms` of app time.
 	After(f64),
-	/// Until `done` holds (background work, real time), then `then` ms more.
+	/// Until `done` holds, then `then` ms more of app time. `done` waits for
+	/// background work (a worker's result, a program's output), in real time:
+	/// app time stands still meanwhile, frames still drawn as results land. A
+	/// condition that needs app time to pass is [`Settle::Await`].
 	Until {
 		/// The condition.
 		done: fn(&A) -> bool,
 		/// App time (ms) after it holds.
 		then: f64,
 	},
+	/// Until `on` answers [`Awaiting::Nothing`], then `then` ms more of app
+	/// time: app time stands still while it answers [`Awaiting::Work`] and
+	/// runs a frame at a time while it answers [`Awaiting::Clock`].
+	Await {
+		/// What the command still waits for.
+		on:   fn(&A) -> Awaiting,
+		/// App time (ms) after it waits for nothing.
+		then: f64,
+	},
 	/// Until `ready` holds, then the same command runs again (multi-step
-	/// commands that need background results between steps).
+	/// commands that need background results between steps); app time stands
+	/// still meanwhile, as for [`Settle::Until`].
 	Retry(fn(&A) -> bool),
+}
+
+/// What a [`Settle::Await`] condition still waits for.
+///
+/// A condition waiting for both answers [`Awaiting::Work`] until the work is
+/// in: app time then runs only for what the app itself schedules, the same in
+/// every run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Awaiting {
+	/// Nothing: the command settled.
+	Nothing,
+	/// Background work, in real time: app time stands still.
+	Work,
+	/// The app's own clock (an animation or motion running out, a delay or
+	/// debounce coming due): app time runs.
+	Clock,
+}
+
+impl Awaiting {
+	/// [`Awaiting::Work`] until `done`.
+	pub const fn work(done: bool) -> Self {
+		if done { Self::Nothing } else { Self::Work }
+	}
+
+	/// [`Awaiting::Clock`] until `done`.
+	pub const fn clock(done: bool) -> Self {
+		if done { Self::Nothing } else { Self::Clock }
+	}
 }
 
 impl<A> Settle<A> {
@@ -185,8 +231,9 @@ pub trait Harness: App {
 	/// Appearances `shot` runs each scenario in without `--theme` (`true`:
 	/// dark, shot names get `-dark`).
 	const APPEARANCES: &'static [bool] = &[false];
-	/// The longest a world command waits for background work
-	/// ([`Settle::Until`], [`Settle::Retry`]) before it fails.
+	/// The longest a world command waits, in real time, for what its settle
+	/// waits on ([`Settle::Until`], [`Settle::Await`], [`Settle::Retry`])
+	/// before it fails.
 	const TIMEOUT: Duration = Duration::from_secs(20);
 
 	/// The app's world commands: its own words, which no other command set

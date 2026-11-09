@@ -1,0 +1,12 @@
+# SQLite SQL page on an iPhone (blocks-06): query tabs as chips, the editor, Run raising the
+# results in the sheet at its Medium detent with Export and Close in its header.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+sqlite area execute
+sqlite execute text "SELECT title, released FROM albums ORDER BY released;"
+sqlite execute run
+wait 900
+shot phone-blocks-sqlq-results

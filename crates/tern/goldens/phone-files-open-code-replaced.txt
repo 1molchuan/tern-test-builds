@@ -1,0 +1,18 @@
+# Replace All on an iPhone: every match replaced as one undoable edit, a Success haptic, and an
+# Undo toast naming the scope (`Replaced 4 in sample.rs · Undo`) at the foot, over the docked
+# bar; its Undo runs the code view's undo.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file scratch sample.rs
+file find "Task::Resize"
+home-indicator 0
+size 390 470 3
+click .find-bar.dock .find-replace .find-in
+type "Task::Scale"
+click .find-bar.dock .find-replace .find-replace-button:last-child
+wait 300
+shot phone-files-open-code-replaced

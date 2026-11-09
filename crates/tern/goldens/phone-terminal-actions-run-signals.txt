@@ -1,0 +1,15 @@
+# Holding Stop .5s grows the signal menu up out of the pill (a medium impact): Interrupt ^C,
+# Suspend ^Z, Quit ^\, then the red Kill naming the foreground process and its pid.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "sleep 30"
+wait 600
+touch down 1 330 776
+wait 650
+system
+haptic-reply submitted
+touch up 1 330 776
+wait 600
+shot phone-terminal-actions-run-signals

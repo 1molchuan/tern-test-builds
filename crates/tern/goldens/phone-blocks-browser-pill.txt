@@ -1,0 +1,12 @@
+# A browser block on the phone: the page runs full-bleed and the toolbar is a Safari-style glass
+# address pill at the foot, in the thumb's reach: back and forward (44pt, clear of the left-edge
+# strip that pulls the drawer), the address, and ⋯.
+size 390 844 3
+phone
+home-indicator 34
+ready
+browser open "example.com"
+webview ".tn-pane.on .kit-web-page" url "https://example.com/"
+webview ".tn-pane.on .kit-web-page" title "Example Domain"
+webview ".tn-pane.on .kit-web-page" history true false
+shot phone-blocks-browser-pill

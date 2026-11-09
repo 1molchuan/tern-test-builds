@@ -39,6 +39,10 @@
 //! document; `web` boots it in a browser tab (wasm32), its panes in the
 //! daemon `tern web serve` fronts.
 
+// The phone shell's `state` JSON (`view/world.rs`) nests deeper than
+// `json!`'s default limit.
+#![recursion_limit = "256"]
+
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod account;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]

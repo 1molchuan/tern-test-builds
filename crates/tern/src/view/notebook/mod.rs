@@ -55,6 +55,7 @@ mod kernel;
 mod model;
 mod next_input;
 mod ops;
+mod phone;
 mod properties;
 mod sheets;
 mod variables;
@@ -260,6 +261,8 @@ pub struct NotebookView {
 	tip:            inspect::Tooltip,
 	/// The Help sheet.
 	help:           help::Help,
+	/// The phone's chips, action pill, key row and inspector sheet.
+	phone:          phone::Phone,
 }
 
 /// Where keyboard focus goes after a sync.
@@ -499,6 +502,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 	);
 	// The toolbar is the block's top row, over the note and the cells.
 	ui.insert_before(r.root, bar.root, Some(r.note));
+	let phone = phone::mount(ui, r.root, r.note, id);
 	ui.on(r.scroll, EventKind::Scroll, move |app: &mut Tern, _| page_scrolled(app, id));
 	let sheet_modes = Segmented::default()
 		.options(
@@ -563,6 +567,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 		complete: complete::Completer::default(),
 		tip: inspect::Tooltip::default(),
 		help: help::Help::default(),
+		phone,
 	}
 }
 
@@ -620,17 +625,21 @@ pub fn poll(app: &mut Tern) {
 /// ([`crate::view::surface::Cx::images`]): the bytes come back under the pane
 /// and show in whatever names them, panes out of sight included.
 fn fetch_images(app: &mut Tern) {
+	// The pane's other file reads (a surface's) come back under it too:
+	// the images' keys say which are theirs.
+	const IMAGE: &str = "image:";
 	for (block, path) in app.notebooks.images.wanted() {
-		let key = path.to_string_lossy().into_owned();
+		let key = format!("{IMAGE}{}", path.to_string_lossy());
 		let file = FileRef { host: hosts::host_of(block), path };
 		super::file::fetch_bytes(app, block, &file, key);
 	}
 	let panes: Vec<u64> = app.session.panes.iter().map(|p| p.id).collect();
 	for id in panes {
-		for (path, bytes) in super::file::fetched_bytes(app, id) {
+		for (key, bytes) in super::file::fetched_bytes_under(app, id, IMAGE) {
+			let path = &key[IMAGE.len()..];
 			app.notebooks
 				.images
-				.arrived(hosts::host_of(id), &path, bytes);
+				.arrived(hosts::host_of(id), path, bytes);
 		}
 	}
 	// A browser tab decodes in the cooperative work queue.
@@ -654,6 +663,7 @@ pub fn sync(app: &mut Tern) {
 	for id in ids {
 		find::prepare(app, id);
 		sync_view(app, id);
+		phone::sync(app, id);
 		find::sync(app, id);
 		sheets::sync(app, id);
 		complete::sync(app, id);
@@ -984,6 +994,16 @@ fn resized(app: &mut Tern, root: NodeId, size: stencil_ui::gfx::Size) {
 /// Every frame: the cells' editors (highlighting, blink, wrap) and the
 /// double press window; whether frames are still needed.
 pub fn tick(app: &mut Tern, window: bool) -> bool {
+	// A light-dismissed cell menu doesn't render: its cell settles here.
+	let lifted: Vec<u64> = app
+		.stage
+		.notebook_views_ref()
+		.filter(|v| v.phone.lifted().is_some())
+		.map(|v| v.id)
+		.collect();
+	for id in lifted {
+		phone::unlift(app, id);
+	}
 	let now = app.ui.now;
 	let mut frames = false;
 	let Tern { ui, stage, .. } = app;
@@ -1310,6 +1330,11 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
 	let secondary =
 		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.secondary);
+	if secondary && phone::held(app, id, ev) {
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	if secondary && app.ui.closest(ev.target, "input,textarea").is_none() {
 		ev.prevent();
 		ev.stop();
@@ -1362,6 +1387,13 @@ fn cell_double(app: &mut Tern, id: u64, key: u32, ev: &Event) {
 
 /// Shows `sheet` (or none) in block `id`.
 pub fn set_sheet(app: &mut Tern, id: u64, sheet: Option<Sheet>) {
+	// The phone has no side sheet: its panes open as the inspector sheet.
+	if super::phone::on(app) {
+		if let Some(pane) = sheet.and_then(phone::Pane::of) {
+			phone::inspector(app, id, pane);
+		}
+		return;
+	}
 	// Focus follows the sheet: into it when it opens from elsewhere, back
 	// to the cells when it closes holding focus (never left on a hidden
 	// node); switching panes from inside it keeps focus there.
@@ -1844,24 +1876,15 @@ pub fn state(app: &Tern) -> serde_json::Value {
 }
 
 /// Whether every notebook block settled: loaded, nothing queued or
-/// running, no kernel starting (world commands wait for it).
+/// running, no kernel starting, no image in their cache still loading
+/// (world commands wait for it).
 pub fn settled(app: &Tern) -> bool {
 	app.stage.notebook_views_ref().all(|v| {
 		v.phase != Phase::Loading
 			&& !v.busy()
 			&& !sheets::waiting(v)
 			&& v.file.as_ref().is_none_or(io::File::idle)
-	})
-}
-
-/// [`settled`], and no completion, inspection or help request waits for
-/// the kernel (world commands driving them wait for it).
-pub fn assisted(app: &Tern) -> bool {
-	settled(app)
-		&& app
-			.stage
-			.notebook_views_ref()
-			.all(|v| !v.complete.asking() && !v.tip.asking() && !v.help.busy())
+	}) && !app.notebooks.images.loading()
 }
 
 /// The editor id of cell `key` of block `block`.

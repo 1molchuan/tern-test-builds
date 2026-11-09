@@ -303,7 +303,7 @@ fn prefs(app: &Tern) -> Prefs {
 	Prefs {
 		font:         diff::font(app),
 		line_height:  LINE_HEIGHT,
-		wrap:         settings.git.diff_wrap,
+		wrap:         diff::wraps(app),
 		line_numbers: true,
 		cursor:       cursor.style(cursor.editors),
 		ime:          settings.editor_ime,

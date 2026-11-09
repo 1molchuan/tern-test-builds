@@ -35,6 +35,7 @@
 
 pub mod chart;
 pub mod pdf;
+mod phone;
 
 use std::{
 	fmt,
@@ -262,6 +263,22 @@ pub struct PlotView {
 	line:      LineStyle,
 	/// The point shape new series get.
 	shape:     PointShape,
+	/// The phone's page.
+	phone:     phone::Phone,
+}
+
+/// What block `id`'s plot page plots, for Back: the table's name.
+pub fn phone_source(app: &Tern, id: u64) -> String {
+	match app.stage.sqlite(id).and_then(|v| v.plot.origin.as_ref()) {
+		Some(Origin::Table(t)) => t.name.clone(),
+		_ => String::from("Results"),
+	}
+}
+
+/// Block `id`'s plot page holds sideways row `row` for its readout
+/// (`None`: lets go).
+pub fn phone_readout(app: &mut Tern, id: u64, row: Option<usize>) {
+	phone::readout(app, id, row);
 }
 
 /// Mounts block `id`'s Plot sheet into `parent`.
@@ -367,6 +384,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 	ui.set_attr(r.list, "role", "radiogroup");
 	ui.set_attr(r.list, "aria-label", "X axis");
 	stencil_kit::focus::roving(ui, r.list, stencil_kit::focus::Axis::Column);
+	let phone = phone::mount(ui, r.root, id);
 	PlotView {
 		root: r.root,
 		id,
@@ -411,6 +429,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PlotView {
 		picker: None,
 		line: LineStyle::Line,
 		shape: PointShape::Disc,
+		phone,
 	}
 }
 
@@ -620,6 +639,9 @@ pub fn sync(
 	plot.line = default_line(settings);
 	plot.shape = default_shape(settings);
 	show(ui, plot);
+	if super::phone_query::on(ui) {
+		phone::sync(ui, plot);
+	}
 }
 
 /// The line type new series get (DB4S `PlotDock/lineType`).
@@ -1562,6 +1584,44 @@ fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 	plot.hover = None;
 	draw(ui, plot);
 	ev.prevent();
+}
+
+/// How far a pinch zooms in on the phone: X spans at least this share of the
+/// data's own.
+const PINCH_IN: f64 = 1.0 / 50.0;
+
+/// A pinch on the phone zooms by `factor` about the chart's center, held
+/// between the data's own X span (out) and [`PINCH_IN`] of it (in);
+/// whether it pressed against either limit.
+pub fn pinch_zoom(app: &mut Tern, id: u64, factor: f64) -> bool {
+	let Some(plot) = app.stage.sqlite(id).map(|v| &v.plot) else {
+		return false;
+	};
+	let (Some(scene), Some(data)) = (plot.scene.as_ref(), plot.data.as_ref()) else {
+		return false;
+	};
+	let log = scene.x.log;
+	let span = |r: [f64; 2]| {
+		if log {
+			r[1].log10() - r[0].log10()
+		} else {
+			r[1] - r[0]
+		}
+	};
+	let home = span(chart::ranges(data, options(&plot.settings), Zoom::default()).0);
+	let now = span(scene.x.range);
+	if !(home.is_finite() && now.is_finite() && home > 0.0 && now > 0.0) {
+		zoom_by(app, id, factor);
+		return false;
+	}
+	let want = now * factor;
+	let held = want.clamp(home * PINCH_IN, home);
+	let limit = (held - want).abs() > home * 1e-9;
+	let factor = held / now;
+	if (factor - 1.0).abs() > 1e-9 {
+		zoom_by(app, id, factor);
+	}
+	limit
 }
 
 /// Zooms the chart by `factor` about its center (< 1 zooms in).

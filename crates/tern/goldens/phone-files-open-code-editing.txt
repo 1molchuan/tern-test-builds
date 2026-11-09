@@ -1,0 +1,17 @@
+# Editing code on an iPhone, the keyboard up: a tap on a line gives the text the keyboard, the pill
+# gives way, and the 44pt key strip sits just over the keyboard: ⇥ ⇤, { } ( ) : ; " = and ⌕ (find).
+# Its keys tint on touch-down and keep the keyboard up.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file scratch sample.rs
+file goto 26
+home-indicator 0
+size 390 470 3
+touch down 1 220 200
+touch up 1 220 200
+wait 300
+shot phone-files-open-code-editing

@@ -44,7 +44,7 @@ use stencil_ui::{
 
 pub use self::{
 	build::{Built, Texture, Textures, build},
-	fence::settle_models,
+	fence::{settle_models, source_at as fence_source},
 	fonts::{ModelFonts, adopt_fonts},
 	model::{
 		MAX_MODEL_LIGHTS, Model, ModelAlpha, ModelBackground, ModelChannel, ModelFog, ModelLight,

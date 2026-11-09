@@ -8,7 +8,7 @@
 //! | reset | `Head` with its mode | `reset --<mode> before` | `reset --<mode> after` |
 //! | checkout | `Checkout` | check out `previous` | check out `target` |
 //! | create branch | `BranchCreate` | back to `previous`, delete the branch if it still points at `target` | recreate and check out |
-//! | delete branches | `BranchDelete` | recreate each at its tip, all or none | delete again |
+//! | delete branches | `BranchDelete` | recreate each at its tip, all or none, tracking its upstream again | delete again |
 //! | rename branch | `BranchRename` | rename back | rename again |
 
 use std::fmt::Write as _;
@@ -39,13 +39,18 @@ pub fn undo(repo: &Repo, record: &Record) -> Result<(), GitError> {
 				},
 			}
 		},
-		Record::BranchDelete { branches } => {
+		Record::BranchDelete { branches, upstreams } => {
 			// One transaction: a branch recreated since fails the lot.
 			let mut script = String::new();
 			for (branch, target) in branches {
 				let _ = writeln!(script, "create refs/heads/{branch} {target}");
 			}
 			git_input(repo, &["update-ref", "--stdin"], Some(script.as_bytes()))?;
+			// Deleting dropped what each tracked: it tracks it again.
+			for up in upstreams {
+				git(repo, &["config", &format!("branch.{}.remote", up.branch), &up.remote])?;
+				git(repo, &["config", &format!("branch.{}.merge", up.branch), &up.merge])?;
+			}
 			Ok(())
 		},
 		Record::BranchRename { from, to } => rename(repo, to, from),
@@ -64,7 +69,7 @@ pub fn redo(repo: &Repo, record: &Record) -> Result<(), GitError> {
 			git(repo, &["switch", "-c", branch, target])?;
 			Ok(())
 		},
-		Record::BranchDelete { branches } => {
+		Record::BranchDelete { branches, .. } => {
 			delete_branches(repo, branches.iter().map(|(branch, _)| branch.as_str()))?;
 			Ok(())
 		},
@@ -200,6 +205,47 @@ mod tests {
 		t.git(&["branch", "feature/b"]);
 		assert!(undo(&t.repo, &record).is_err());
 		assert!(!local_exists(&t.repo, "feature/a").unwrap());
+	}
+
+	#[test]
+	fn deleted_branches_track_their_upstreams_again_on_undo() {
+		let t = TempRepo::with_commit();
+		t.git(&["branch", "tracked"]);
+		t.git(&["branch", "plain"]);
+		t.git(&["config", "branch.tracked.remote", "origin"]);
+		t.git(&["config", "branch.tracked.merge", "refs/heads/main"]);
+		let names = vec![String::from("tracked"), String::from("plain")];
+		let record = record_of(&t, Op::DeleteBranches(names));
+		let Record::BranchDelete { upstreams, .. } = &record else {
+			panic!("{record:?}");
+		};
+		assert_eq!(upstreams, &[crate::model::Upstream {
+			branch: String::from("tracked"),
+			remote: String::from("origin"),
+			merge:  String::from("refs/heads/main"),
+		}]);
+		let config = |key: &str| {
+			t.repo
+				.git(&["config", "--get", key])
+				.map_or_default(|v| v.trim().to_owned())
+		};
+		assert_eq!(config("branch.tracked.remote"), "", "git drops it with the branch");
+
+		undo(&t.repo, &record).unwrap();
+		assert_eq!(config("branch.tracked.remote"), "origin");
+		assert_eq!(config("branch.tracked.merge"), "refs/heads/main");
+		assert_eq!(config("branch.plain.remote"), "", "an untracked branch stays so");
+
+		// A record from an older Tern reads with none, and one without any
+		// writes as an older Tern reads it.
+		let old: Record =
+			serde_json::from_str(r#"{"BranchDelete":{"branches":[["x","abc"]]}}"#).unwrap();
+		let none = Record::BranchDelete {
+			branches:  vec![(String::from("x"), String::from("abc"))],
+			upstreams: Vec::new(),
+		};
+		assert_eq!(old, none);
+		assert!(!serde_json::to_string(&none).unwrap().contains("upstreams"));
 	}
 
 	#[test]

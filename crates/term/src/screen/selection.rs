@@ -247,6 +247,39 @@ impl Screen {
 		self.set_selection(None);
 	}
 
+	/// The selection's first and last cell as (visible row, column), the
+	/// rows counted from the viewport's top: negative above it, `rows()` and
+	/// more below it. `None` without a selection.
+	#[must_use]
+	pub fn selection_ends(&self) -> Option<((i64, u16), (i64, u16))> {
+		let selection = self.selection?;
+		let top = self.abs_row(0).cast_signed();
+		let end = |p: Point| {
+			(p.line.cast_signed() - top, u16::try_from(p.col.min(self.cols - 1)).unwrap_or(u16::MAX))
+		};
+		Some((end(selection.start), end(selection.end)))
+	}
+
+	/// Moves one end of the selection (its first cell with `start`, else its
+	/// last) to visible `to`, keeping the other end on its text, cell by
+	/// cell: a touch handle's drag. The ends trade places when they cross.
+	/// Returns whether the moved end is now the first cell; without a
+	/// selection, selects `to` alone.
+	pub fn move_selection_end(&mut self, start: bool, to: (u16, u16)) -> bool {
+		let Some(selection) = self.selection else {
+			self.select(to, to);
+			return start;
+		};
+		let fixed = if start {
+			selection.end
+		} else {
+			selection.start
+		};
+		let to = self.point(to);
+		self.set_selection(Some(Selection::new(fixed, to, SelectionMode::Char, false)));
+		to < fixed || (to == fixed && start)
+	}
+
 	/// Whether anything is selected (without extracting its text).
 	#[must_use]
 	pub const fn has_selection(&self) -> bool {
@@ -681,6 +714,18 @@ mod tests {
 		s.select((0, 11), (0, 11));
 		s.extend_selection((0, 0), SelectionMode::Word);
 		assert_eq!(s.selection_text().as_deref(), Some("alpha beta gamma"));
+	}
+
+	#[test]
+	fn a_moved_end_keeps_the_other_and_crosses_it() {
+		let mut s = screen(20, 2, "alpha beta gamma");
+		s.select_word((0, 6));
+		assert_eq!(s.selection_ends(), Some(((0, 6), (0, 9))));
+		assert!(!s.move_selection_end(false, (0, 13)));
+		assert_eq!(s.selection_text().as_deref(), Some("beta gam"));
+		// Dragged past the fixed start, the end becomes the first cell.
+		assert!(s.move_selection_end(false, (0, 0)));
+		assert_eq!(s.selection_text().as_deref(), Some("alpha b"));
 	}
 
 	#[test]

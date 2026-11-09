@@ -535,7 +535,7 @@ fn cancel_blobs(app: &mut Tern, blobs: Option<(Place, Vec<u64>)>) {
 
 /// The host and directory paths of pane `pane` resolve against: its
 /// host, or the attached host its shell's directory is on.
-fn place(app: &Tern, pane: u64) -> Result<(HostId, PathBuf), String> {
+pub(super) fn place(app: &Tern, pane: u64) -> Result<(HostId, PathBuf), String> {
 	let p = app
 		.session
 		.pane(pane)
@@ -708,9 +708,10 @@ pub fn expand(app: &mut Tern, id: u64) -> bool {
 		return false;
 	};
 	let shot = Shot {
-		bytes: Arc::clone(bytes),
-		name:  h.file.as_ref().map_or_default(|f| f.name().to_owned()),
-		href:  None,
+		bytes:  Arc::clone(bytes),
+		name:   h.file.as_ref().map_or_default(|f| f.name().to_owned()),
+		href:   None,
+		source: None,
 	};
 	lightbox::open(app, vec![shot], 0);
 	true
@@ -1116,11 +1117,16 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, pixel: bool) {
 	menus::open_at(app, x, y, items);
 }
 
-/// Whether every viewer loaded and settled (decoded, parsed with its
-/// files, its page loaded; or shows a card) and every file named was read
-/// ahead ([`snap`]): what `media wait` waits for.
+/// Whether every media view settled: what `media wait` waits for.
+///
+/// Every viewer loaded and settled (decoded, parsed with its
+/// files, its page loaded; or shows a card), every file named was read
+/// ahead ([`snap`]) and every file a view asked to read came back
+/// ([`super::surface_read`]): what `media wait` waits for.
 pub fn settled(app: &Tern) -> bool {
-	app.surface_media.snaps.is_empty()
+	lightbox::settled(app)
+		&& super::surface_read::settled(app)
+		&& app.surface_media.snaps.is_empty()
 		&& app
 			.surface_media
 			.hosted
@@ -1131,10 +1137,12 @@ pub fn settled(app: &Tern) -> bool {
 /// The surfaces' media viewers' world commands.
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// Waits until every surface media viewer loaded and settled.
+	/// Waits until every surface media viewer, and the lightbox's picture or
+	/// model, loaded and settled, and every file a surface asked to read
+	/// came back.
 	///
 	/// Its file read and decoded, a model with its sibling files, a card
-	/// shown ([`settled`]).
+	/// shown ([`settled`], [`lightbox::settled`]).
 	#[op("media wait")]
 	Wait,
 }

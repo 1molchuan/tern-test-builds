@@ -2,7 +2,8 @@
 //! app's `StencilView`, drawn above its `CAMetalLayer` at the rectangles the
 //! app gives (view points, top-left origin like UIKit's). As on macOS, each
 //! has a [`Watcher`] (navigation and UI delegate, and the key-value observer
-//! of `title`, `URL`, `estimatedProgress`, `canGoBack`, `canGoForward`),
+//! of `title`, `URL`, `estimatedProgress`, `canGoBack`, `canGoForward` and
+//! its scroll view's `contentOffset`, [`WebViewEvent::Scrolled`]),
 //! and the web view reports becoming and resigning first responder; all of
 //! it reaches the app as [`Event::WebView`]. A page asking for a new window
 //! opens nothing: the request is reported ([`WebViewEvent::NewWindow`]).
@@ -47,7 +48,8 @@ use crate::{
 unsafe extern "C" {}
 
 /// The web view properties each [`Watcher`] observes.
-const OBSERVED: [&str; 5] = ["title", "URL", "estimatedProgress", "canGoBack", "canGoForward"];
+const OBSERVED: [&str; 6] =
+	["title", "URL", "estimatedProgress", "canGoBack", "canGoForward", "scrollView.contentOffset"];
 
 /// `NSURLErrorCancelled`: a navigation another one replaced, not a failure.
 const CANCELED: isize = -999;
@@ -177,6 +179,9 @@ pub struct WatcherIvars {
 	/// The observed web view, retained so the observations can always be
 	/// undone.
 	web:    Retained<WebView>,
+	/// The page's last reported scroll offset
+	/// ([`WebViewEvent::Scrolled`]).
+	scroll: Cell<f64>,
 }
 
 define_class!(
@@ -248,7 +253,11 @@ impl Watcher {
 	/// A watcher reporting `web`'s changes to `target`, installed as its
 	/// delegates and observer.
 	fn install(mtm: MainThreadMarker, web: &Retained<WebView>, target: Target) -> Retained<Self> {
-		let this = Self::alloc(mtm).set_ivars(WatcherIvars { target, web: web.clone() });
+		let this = Self::alloc(mtm).set_ivars(WatcherIvars {
+			target,
+			web: web.clone(),
+			scroll: Cell::new(0.0),
+		});
 		// SAFETY: plain NSObject `init` on a freshly allocated instance.
 		let this: Retained<Self> = unsafe { msg_send![super(this), init] };
 		// SAFETY: WebKit holds its delegates weakly; the entry keeps the
@@ -288,6 +297,11 @@ impl Watcher {
 					)
 				},
 				"estimatedProgress" => WebViewEvent::Progress(msg_send![web, estimatedProgress]),
+				"scrollView.contentOffset" => {
+					let scroll: Retained<AnyObject> = msg_send![web, scrollView];
+					let offset: CGPoint = msg_send![&*scroll, contentOffset];
+					return crate::webview::scrolled(&self.ivars().scroll, offset.y);
+				},
 				"canGoBack" | "canGoForward" => WebViewEvent::History {
 					back:    msg_send![web, canGoBack],
 					forward: msg_send![web, canGoForward],

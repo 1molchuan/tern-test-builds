@@ -16,6 +16,7 @@ rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 stencil-color.workspace = true
+stencil-diff.workspace = true
 stencil-encoding.workspace = true
 stencil-image.workspace = true
 stencil-textbuf.workspace = true
@@ -30,7 +31,6 @@ web-time.workspace = true
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 stencil-io.workspace = true
 sha2.workspace = true
-stencil-diff.workspace = true
 # `console::windowless`: git starts without a console window on Windows.
 stencil-sys.workspace = true
 ureq.workspace = true

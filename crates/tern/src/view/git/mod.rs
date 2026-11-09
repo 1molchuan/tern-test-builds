@@ -39,9 +39,11 @@ pub mod diff;
 pub mod editor;
 pub mod fmt;
 mod fold;
+mod folders;
 pub mod graph;
 pub mod inspector;
 pub mod menus;
+pub mod pages;
 pub mod palette;
 mod patch_view;
 pub mod pathpick;
@@ -52,9 +54,10 @@ pub mod refs;
 pub mod toolbar;
 pub mod travel;
 
-use std::{cell::RefCell, path::PathBuf, time::Duration};
+use std::{cell::RefCell, fmt::Write as _, path::PathBuf, time::Duration};
 
 use stencil_git::{
+	model::Scope,
 	notes::Notes,
 	ops::Op,
 	repo::{RepoSession, Selection},
@@ -100,6 +103,29 @@ pub struct Git {
 	pub refs:    refs::Refs,
 	/// The last [`focused_root`] lookup in a local pane's directory.
 	root:        RefCell<Option<RootLookup>>,
+	/// Phone merges and branch deletes waiting to land, each then offering
+	/// its Undo toast ([`run_undoable`]).
+	undoable:    Vec<Undoable>,
+	/// The phone's folder picker sheet, while open.
+	folders:     Option<folders::Folders>,
+}
+
+/// An operation [`run_undoable`] started, until it lands.
+struct Undoable {
+	/// Its repository.
+	root:     Place,
+	/// Answers when it finished ([`RepoSession::run_observed`]).
+	done:     flume::Receiver<Result<String, String>>,
+	/// The toast's text once it succeeded (`Merged x into main`); `None`:
+	/// the Undo itself, which offers nothing.
+	text:     Option<String>,
+	/// Its job's ticket: it lands once a snapshot read after it applied
+	/// ([`RepoSession::read_after`]).
+	ticket:   u64,
+	/// Its undo journal's length then: the record it makes goes there.
+	depth:    usize,
+	/// It finished; it lands once the refresh after it applied too.
+	answered: bool,
 }
 
 /// A [`focused_root`] lookup in a local pane's directory.
@@ -393,6 +419,7 @@ pub fn sync(app: &mut Tern) {
 		}
 	}
 	changes::sync(app);
+	changes::sync_peek(app);
 	refs::sync(app);
 	dialog::sync(app);
 	avatar::sync(app);
@@ -562,13 +589,15 @@ fn sync_layout(app: &mut Tern, id: u64) {
 }
 
 /// Applies background results the views poll for (streamed diffs, media
-/// viewers' sibling files, author pictures).
+/// viewers' sibling files, author pictures, undoable operations landing).
 pub fn poll(app: &mut Tern) {
 	let _span = tracing::trace_span!("git_poll").entered();
 	for id in blocks(app) {
 		diff::poll(app, id);
 	}
 	pathpick::poll(app);
+	folders::poll(app);
+	poll_undoable(app);
 	if app.git.avatars.poll(&mut app.ui, &app.session.repos) {
 		app.render();
 	}
@@ -721,6 +750,12 @@ pub fn open(app: &mut Tern) {
 		},
 		Err(error) => {
 			tracing::info!(error = %error, "no git block for the focused pane");
+			if let Ok(dir) = pane_dir(app)
+				&& pages::no_repo(app, &dir)
+			{
+				app.render();
+				return;
+			}
 			app.session.toasts.push(Toast {
 				level: ToastLevel::Info,
 				text:  String::from(CANNOT_OPEN),
@@ -800,9 +835,227 @@ pub fn with_repo(app: &mut Tern, id: u64, f: impl FnOnce(&mut RepoSession, &mut 
 	}
 }
 
+/// The phone's levels above where git block `id` is ([`super::phone_nav`]).
+///
+/// Root first: a selection (the inspector: the working tree's Changes or the
+/// commits) lies over its segment (History or Refs) and the pages it was
+/// pushed from ([`pages::levels`]: a branch page, a commit whose parent it
+/// is, a range), the file open on the diff surface over that selection's
+/// list, else over the History.
+pub fn phone_crumbs(app: &Tern, id: u64) -> Vec<super::phone_nav::Crumb> {
+	let Some(repo) = repo(app, id) else {
+		return Vec::new();
+	};
+	let picked = match &repo.sel {
+		Selection::None => None,
+		Selection::Wip | Selection::Worktree(_) => Some(String::from("Changes")),
+		Selection::Commits { ids, .. } => Some(match ids.as_slice() {
+			[one] => stencil_git::model::short(one).to_owned(),
+			many => format!("{} commits", many.len()),
+		}),
+	};
+	let mut crumbs = pages::levels(app, id);
+	if repo.open.is_some()
+		&& let Some(list) = picked
+	{
+		crumbs.push(list);
+	}
+	crumbs
+		.into_iter()
+		.map(|label| super::phone_nav::Crumb { label })
+		.collect()
+}
+
+/// Goes up `levels` of git block `id`'s [`phone_crumbs`]: closes the diff
+/// surface, then goes back through the pages under it ([`pages::pop`]).
+pub fn phone_pop(app: &mut Tern, id: u64, levels: usize) {
+	let mut left = levels;
+	with_repo(app, id, |repo, _| {
+		if left > 0 && repo.open.is_some() {
+			repo.close_file();
+			left -= 1;
+		}
+	});
+	pages::pop(app, id, left);
+	app.render();
+}
+
+/// The phone's top bar title over git block `id`'s pushed pages, and the
+/// line under it.
+///
+/// They are the working tree's Changes over its branch (`⎇ main ↑2`), or
+/// a working-tree diff's file name (a tap on it opens the changed-files
+/// sheet, [`phone_title_press`]) over its directory and place among its
+/// side's files (`src/ · 1 of 3`). `None` elsewhere (the tab's title shows).
+pub fn phone_title(app: &Tern, id: u64) -> Option<(String, String)> {
+	let repo = repo(app, id)?;
+	if let Some(open) = &repo.open {
+		if !matches!(open.home, Scope::Staged | Scope::Unstaged) {
+			return None;
+		}
+		let (dir, name) = fmt::split_path(&open.request.path);
+		let staged = open.request.scope == Scope::Staged;
+		let side = repo.snap.working.files.iter().filter(|f| {
+			if staged {
+				f.staged.is_some()
+			} else {
+				f.unstaged.is_some()
+			}
+		});
+		let (mut at, mut of) = (0, 0);
+		for f in side {
+			of += 1;
+			if f.path < open.request.path {
+				at += 1;
+			}
+		}
+		let dir = if dir.is_empty() { "./" } else { dir };
+		let sub = if of > 0 {
+			format!("{dir} · {} of {of}", at + 1)
+		} else {
+			dir.to_owned()
+		};
+		return Some((name.to_owned(), sub));
+	}
+	matches!(repo.sel, Selection::Wip | Selection::Worktree(_))
+		.then(|| (String::from("Changes"), branch_line(repo)))
+}
+
+/// A tap on the top bar's title over git block `id`: over a working-tree
+/// diff it opens the changed-files sheet; false elsewhere.
+pub fn phone_title_press(app: &mut Tern, id: u64) -> bool {
+	let diffing = repo(app, id)
+		.and_then(|r| r.open.as_ref())
+		.is_some_and(|o| matches!(o.home, Scope::Staged | Scope::Unstaged));
+	if diffing {
+		diff::files_sheet(app, id);
+	}
+	diffing
+}
+
+/// `⎇ main ↑2 ↓1`: the checked-out branch (or the detached commit) and how
+/// far it is from its upstream.
+pub fn branch_line(repo: &RepoSession) -> String {
+	let snap = &repo.snap;
+	let Some(name) = snap.head.branch() else {
+		return format!(
+			"⎇ {}",
+			snap
+				.head
+				.oid()
+				.map_or("detached", stencil_git::model::short)
+		);
+	};
+	let mut line = format!("⎇ {name}");
+	if let Some(b) = snap.branches.iter().find(|b| b.current) {
+		if b.ahead > 0 {
+			let _ = write!(line, " ↑{}", b.ahead);
+		}
+		if b.behind > 0 {
+			let _ = write!(line, " ↓{}", b.behind);
+		}
+	}
+	line
+}
+
 /// Runs `op` in `origin`'s repository.
 pub fn run(app: &mut Tern, origin: &Origin, op: Op) {
 	app.session.repos.run(&origin.root, op);
+}
+
+/// Runs `op` (a merge or a branch delete on the phone) in `origin`'s
+/// repository.
+///
+/// Once it lands, an Undo toast saying `text` offers to reverse
+/// it through the undo journal: the record it made resets to the commit
+/// before a merge (`ORIG_HEAD`) or recreates deleted branches at their tips.
+/// A failure leaves only git's error note.
+pub fn run_undoable(app: &mut Tern, origin: &Origin, op: Op, text: String) {
+	observe(app, &origin.root, Some(text), |_| Some(op));
+}
+
+/// Runs the op `pick` chooses in `root`'s repository (if any) and keeps
+/// watching it until it lands ([`poll_undoable`]); `text` is the Undo
+/// toast to offer then.
+fn observe(
+	app: &mut Tern,
+	root: &Place,
+	text: Option<String>,
+	pick: impl FnOnce(&mut RepoSession) -> Option<Op>,
+) {
+	let mut done = None;
+	app.session.repos.with(root, |repo, notes| {
+		let Some(op) = pick(repo) else {
+			return;
+		};
+		match repo.run_observed(op) {
+			Ok(rx) => {
+				let ticket = repo.running.last().map_or(0, |p| p.ticket);
+				done = Some((rx, ticket, repo.undo.len()));
+			},
+			Err(_) => notes.push(
+				stencil_git::notes::Level::Info,
+				"Still loading the repository",
+				"try again in a moment",
+			),
+		}
+	});
+	if let Some((done, ticket, depth)) = done {
+		let root = root.clone();
+		app.git
+			.undoable
+			.push(Undoable { root, done, text, ticket, depth, answered: false });
+	}
+}
+
+/// Whether an operation [`run_undoable`] started (or its Undo) is still
+/// running: `git wait` waits for it to land.
+pub const fn landing(app: &Tern) -> bool {
+	!app.git.undoable.is_empty()
+}
+
+/// Offers the Undo toast of each [`run_undoable`] operation that landed:
+/// its Undo takes the record it journaled back out and reverses it.
+fn poll_undoable(app: &mut Tern) {
+	let mut landed = Vec::new();
+	let repos = &app.session.repos;
+	app.git.undoable.retain_mut(|u| {
+		if !u.answered {
+			match u.done.try_recv() {
+				Ok(Ok(_)) => {
+					u.answered = true;
+					if let Some(text) = u.text.take() {
+						// Nothing journaled (a merge already up to date):
+						// nothing moved, nothing to undo.
+						let Some(record) = repos
+							.get(&u.root)
+							.and_then(|r| r.undo.get(u.depth).cloned())
+						else {
+							return false;
+						};
+						landed.push((u.root.clone(), text, record));
+					}
+				},
+				Ok(Err(_)) | Err(flume::TryRecvError::Disconnected) => return false,
+				Err(flume::TryRecvError::Empty) => return true,
+			}
+		}
+		// It lands with the snapshot the worker reads after it.
+		repos.get(&u.root).is_some_and(|r| !r.read_after(u.ticket))
+	});
+	for (root, text, record) in landed {
+		crate::view::phone_sheet::undo_toast(app, &text, move |app: &mut Tern| {
+			let record = record.clone();
+			observe(app, &root, None, |repo| {
+				// Later changes stay journaled; this one leaves the journal as
+				// it is reversed (Redo then replays it).
+				let at = repo.undo.iter().rposition(|r| *r == record)?;
+				Some(Op::Undo(repo.undo.remove(at)))
+			});
+			app.render();
+		});
+		app.render();
+	}
 }
 
 /// The repository the Files pane's Changes and Refs tabs follow.

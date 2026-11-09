@@ -13,8 +13,6 @@
 
 use std::collections::VecDeque;
 
-use web_time::Instant;
-
 use super::Screen;
 use crate::{
 	cell::Line,
@@ -390,13 +388,15 @@ impl Screen {
 		views
 	}
 
-	/// Advance the animations of the active screen buffer to `now`, returning
-	/// when the renderer should call this again, or `None` when nothing is
-	/// animating.
+	/// Advance the animations of the active screen buffer to `now` (ms on the
+	/// renderer's clock), returning when the renderer should call this again,
+	/// or `None` when nothing is animating.
 	///
-	/// The renderer drives this from its frame clock; an animation only runs
-	/// while one of its placements was drawn in the last [`Screen::layers`].
-	pub fn graphics_animate(&mut self, now: Instant) -> Option<Instant> {
+	/// The renderer drives this from its frame clock (a document's time, so
+	/// a headless run's virtual clock times the frames); an animation only
+	/// runs while one of its placements was drawn in the last
+	/// [`Screen::layers`].
+	pub fn graphics_animate(&mut self, now: f64) -> Option<f64> {
 		self.graphics_mut().animate(now)
 	}
 
@@ -422,8 +422,6 @@ impl Screen {
 
 #[cfg(test)]
 mod tests {
-	use std::time::{Duration, Instant};
-
 	use stencil_encoding::base64::{Engine as _, STANDARD};
 
 	use super::*;
@@ -670,38 +668,29 @@ mod tests {
 		replies(&mut screen);
 		screen.feed(&apc("a=a,i=1,r=1,z=10", &[]));
 		// A stopped animation never has a deadline.
-		let start = Instant::now();
+		let start = 250.0;
 		assert_eq!(screen.graphics_animate(start), None);
 		assert_eq!(pixels(&screen, 1)[0], b'a');
 		screen.feed(&apc("a=a,i=1,s=3", &[]));
 		screen.layers();
 		// The root frame's gap, then the second frame's, then back to the root.
-		assert_eq!(screen.graphics_animate(start), Some(start + Duration::from_millis(10)));
+		assert_eq!(screen.graphics_animate(start), Some(start + 10.0));
 		assert_eq!(pixels(&screen, 1)[0], b'a', "the first frame is still shown");
-		assert_eq!(
-			screen.graphics_animate(start + Duration::from_millis(10)),
-			Some(start + Duration::from_millis(40))
-		);
+		assert_eq!(screen.graphics_animate(start + 10.0), Some(start + 40.0));
 		assert_eq!(pixels(&screen, 1)[0], b'b');
-		assert_eq!(
-			screen.graphics_animate(start + Duration::from_millis(40)),
-			Some(start + Duration::from_millis(50))
-		);
+		assert_eq!(screen.graphics_animate(start + 40.0), Some(start + 50.0));
 		assert_eq!(pixels(&screen, 1)[0], b'a', "the animation looped");
 		// `v=2` asks for a single loop, after which the last frame stays.
-		let later = start + Duration::from_secs(1);
+		let later = start + 1000.0;
 		screen.feed(&apc("a=a,i=1,s=1", &[]));
 		screen.feed(&apc("a=a,i=1,v=2", &[]));
 		screen.feed(&apc("a=a,i=1,s=3", &[]));
 		screen.layers();
-		assert_eq!(screen.graphics_animate(later), Some(later + Duration::from_millis(10)));
-		assert_eq!(
-			screen.graphics_animate(later + Duration::from_millis(10)),
-			Some(later + Duration::from_millis(40))
-		);
+		assert_eq!(screen.graphics_animate(later), Some(later + 10.0));
+		assert_eq!(screen.graphics_animate(later + 10.0), Some(later + 40.0));
 		assert_eq!(pixels(&screen, 1)[0], b'b');
 		// The loop ends instead of wrapping around, and the frame stays put.
-		assert_eq!(screen.graphics_animate(later + Duration::from_millis(40)), None);
+		assert_eq!(screen.graphics_animate(later + 40.0), None);
 		assert_eq!(pixels(&screen, 1)[0], b'b', "the last frame stays");
 	}
 
@@ -715,8 +704,8 @@ mod tests {
 		screen.feed(&apc("a=a,i=1,r=1,z=-1", &[]));
 		screen.feed(&apc("a=a,i=1,s=3", &[]));
 		screen.layers();
-		let start = Instant::now();
-		assert_eq!(screen.graphics_animate(start), Some(start + Duration::from_millis(25)));
+		let start = 250.0;
+		assert_eq!(screen.graphics_animate(start), Some(start + 25.0));
 		assert_eq!(pixels(&screen, 1)[0], b'b');
 	}
 

@@ -31,9 +31,9 @@ pub fn short_date(secs: i64, now: i64) -> String {
 	}
 }
 
-/// Now as Unix seconds.
+/// Now as Unix seconds ([`stencil_ui::clock::now`]: pinned in headless runs).
 pub fn now() -> i64 {
-	Timestamp::now().as_second()
+	stencil_ui::clock::now().as_second()
 }
 
 /// `path` split into its directory (with the trailing `/`, empty at the

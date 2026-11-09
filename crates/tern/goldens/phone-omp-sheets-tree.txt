@@ -1,0 +1,10 @@
+# omp's /tree on an iPhone, a tree-layout picker (as the agent hub is By parent): each row keeps its
+# guides and disclosure chevron, its label on the first line and its badges, detail and facts on the
+# second, as a flat list's rows do on the phone, not the desktop's columns.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-picker-tree.jsonl" until s:1#123
+wait 300
+shot phone-omp-sheets-tree

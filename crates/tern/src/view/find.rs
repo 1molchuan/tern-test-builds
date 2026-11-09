@@ -18,18 +18,32 @@
 //! ([`stencil_surface::find`]); once the view has measured it, the pane
 //! scrolls it into view, a node not drawn yet first brought near by its
 //! estimated place.
+//!
+//! On the phone ([`super::phone::on`]) the bar docks at the foot instead, in
+//! the thumb's reach (`styles/term-find.css`): 56pt over the keyboard (in
+//! place of the key row, which shows only while the cells have the keys)
+//! or over the home indicator, the count inside the field's pill, 44pt ↑
+//! (older) and ↓ (newer) and Done. It never dodges: the pane stops above it
+//! (`#panel.ph-finding`), so the current match, a third down, is never
+//! under it. Each step ticks, a step that wraps around gives a light
+//! impact, and a query matching nothing a warning.
 
 use stencil_code::find::{FindBar, FindDirection, FindOption, FindSkin, FindTarget};
 use stencil_surface::find::{self as surface_find, Query};
 use stencil_term::Marker;
 use stencil_termview::{Align, Target};
+use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, InlineStyle, Key, NodeId,
 	css::{Calc, Length, Property as P, TransformFn},
-	gfx,
+	gfx, ui,
 };
 
-use super::{Tern, surface::NodeHit};
+use super::{
+	Tern, phone,
+	surface::NodeHit,
+	touch::{self, Haptic},
+};
 use crate::layout::Rect;
 
 /// One match.
@@ -119,6 +133,18 @@ pub fn mount(app: &mut Tern) {
 	for node in [nodes.case, nodes.word, nodes.regex, nodes.within, nodes.replace_row] {
 		ui.set_attr(node, "hidden", true);
 	}
+	// The phone's own controls (shown by `term-find.css` only there): ↑
+	// steps up the scrollback to older matches, ↓ down to newer ones.
+	ui!(ui, nodes.row =>
+		<span class="tn-find-ph">
+			<button class="tn-find-step tp-press tp-btn" aria-label="Previous match"
+				on:click={|app: &mut Tern, _| step(app, true)}><i:chev-up/></button>
+			<button class="tn-find-step down tp-press tp-btn" aria-label="Next match"
+				on:click={|app: &mut Tern, _| step(app, false)}><i:chev-up/></button>
+			<button class="tn-find-done tp-press tp-btn"
+				on:click={|app: &mut Tern, _| close(app)}>"Done"</button>
+		</span>
+	);
 	ui.on(nodes.root, EventKind::KeyDown, bar_keydown);
 	ui.on(nodes.root, EventKind::PointerEnter, |app: &mut Tern, _| app.find.hovered = true);
 	ui.on(nodes.root, EventKind::PointerLeave, |app: &mut Tern, _| {
@@ -141,6 +167,8 @@ pub fn open(app: &mut Tern) {
 	app.find.pane = Some(id);
 	let (root, input) = (app.find.root, app.find.input);
 	app.ui.remove_attr(root, "hidden");
+	let on_phone = phone::on(app);
+	docked(app, on_phone);
 	sync(app);
 	app.ui.focus(input);
 	apply(app);
@@ -152,6 +180,7 @@ pub fn close(app: &mut Tern) {
 		return;
 	};
 	unmark(app, id);
+	docked(app, false);
 	let root = app.find.root;
 	let inside = app
 		.ui
@@ -164,6 +193,12 @@ pub fn close(app: &mut Tern) {
 		super::stage::focus_grid(app);
 	}
 	app.render();
+}
+
+/// Marks the phone's docked bar open (`on`) or closed: `#panel.ph-finding`,
+/// which stops the pane above it.
+fn docked(app: &mut Tern, on: bool) {
+	app.ui.toggle_class(app.regions.panel, "ph-finding", on);
 }
 
 /// Whether the bar is open.
@@ -221,6 +256,7 @@ pub fn sync(app: &mut Tern) {
 	let Some(r) = rect else {
 		app.find.pane = None;
 		unmark(app, id);
+		docked(app, false);
 		app.ui.set_attr(root, "hidden", true);
 		return;
 	};
@@ -234,9 +270,14 @@ pub fn sync(app: &mut Tern) {
 }
 
 /// Writes the bar's position: its corner of the pane, moved down by the
-/// nudge (window px, written over the bar's zoom: `super::zoom`).
+/// nudge (window px, written over the bar's zoom: `super::zoom`). The
+/// phone's docked bar has its place in `term-find.css`.
 fn place(app: &mut Tern) {
 	let Find { root, nudge, place: (right, top), .. } = app.find;
+	if phone::on(app) {
+		app.ui.set_style(root, "");
+		return;
+	}
 	let nudge = nudge / super::zoom::factor(app);
 	let edge = |pct: f32, px: f32| {
 		Length::Calc(Box::new(Calc::Sum(
@@ -272,7 +313,7 @@ pub fn follow(app: &mut Tern) {
 			find.pending = false;
 		}
 	}
-	if app.find.hovered {
+	if app.find.hovered || phone::on(app) {
 		return;
 	}
 	let Tern { ui, stage, find, .. } = app;
@@ -363,6 +404,11 @@ fn apply(app: &mut Tern) {
 		return;
 	};
 	search(app, id);
+	// Matching nothing now (the bar not yet saying so) warns.
+	let root = app.find.root;
+	if app.find.query.is_some() && app.find.hits.is_empty() && !app.ui.has_class(root, "none") {
+		touch::haptic(app, Haptic::Warning);
+	}
 	app.find.current = app.find.hits.len().checked_sub(1);
 	show(app, id);
 }
@@ -378,17 +424,29 @@ pub fn step(app: &mut Tern, back: bool) {
 		return;
 	}
 	let n = app.find.hits.len();
-	if n == 0 {
+	let feel = if n == 0 {
 		app.find.current = None;
+		Haptic::Warning
 	} else {
 		// Where the previous match is now (new output may have shifted it).
 		let at = was.and_then(|w| app.find.hits.iter().position(|h| *h == w));
+		let wraps = if back {
+			at == Some(0)
+		} else {
+			at == Some(n - 1)
+		};
 		app.find.current = Some(match (at, back) {
 			(Some(i), true) => (i + n - 1) % n,
 			(Some(i), false) => (i + 1) % n,
 			(None, _) => n - 1,
 		});
-	}
+		if wraps {
+			Haptic::Light
+		} else {
+			Haptic::Selection
+		}
+	};
+	touch::haptic(app, feel);
 	show(app, id);
 }
 

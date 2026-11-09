@@ -1,0 +1,299 @@
+/* The phone file page's code view (html.tn-phone; stencil_code's touch.rs
+   and find.rs's docked bar, stencil_editor's touch_git.rs): find & replace
+   docked over the keyboard (Safari's place) with labelled toggles; the hunk
+   bar a tap on a change's gutter bar unfolds in flow under the hunk's first
+   line; the key strip over the keyboard while the text has it; the pill's
+   `● 3 changes` chip with ‹ › stepping the hunks. */
+
+html.tn-phone {
+	/* the pill gives way to the keyboard (file-phone.css has the same) */
+	.ed.touch.editing > .ed-bar {
+		display: none;
+	}
+
+	/* ---------- find & replace: docked full width at the view's foot */
+	.ed-code.touch .ed-findhost,
+	.ed.touch .ed-findhost {
+		top: auto;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		zoom: 1;
+	}
+	.find-bar.dock {
+		position: relative;
+		top: auto;
+		right: auto;
+		bottom: auto;
+		min-width: 0;
+		gap: 8px;
+		padding: 10px 12px 8px;
+		border-radius: 0;
+		font: 400 var(--tp-text) / 1.3 var(--sans);
+		background: var(--pop-bg);
+		box-shadow:
+			0 -1px 0 var(--l2),
+			0 -12px 32px -16px rgba(0, 0, 0, 0.45);
+		animation: tnFindDock 0.5s var(--out);
+		.find-row {
+			gap: 6px;
+			min-height: var(--tp-ctl);
+		}
+		.find-search {
+			height: var(--tp-ctl);
+			padding: 0 92px 0 12px;
+			border-radius: 12px;
+			background-color: var(--l1);
+		}
+		.find-search .find-in {
+			font: 400 16px/1 var(--mono);
+		}
+		/* the count sits inside the query's field, at its end */
+		.find-count {
+			position: relative;
+			min-width: 84px;
+			margin-left: -92px;
+			padding: 0 8px 0 0;
+			pointer-events: none;
+			font: 400 var(--tp-meta) / 1 var(--mono);
+		}
+		.find-button {
+			width: var(--tp-ctl);
+			height: var(--tp-ctl);
+			border-radius: 12px;
+			color: var(--t1);
+			.ico {
+				width: 20px;
+				height: 20px;
+			}
+			&:active {
+				background-color: var(--l2);
+			}
+		}
+		.find-button[aria-label="Close"] {
+			display: none;
+		}
+		.find-replace {
+			.find-ico {
+				display: block;
+				position: relative;
+				z-index: 1;
+				width: 18px;
+				height: 18px;
+				margin: 0 -40px 0 13px;
+				color: var(--t3);
+				pointer-events: none;
+			}
+			.find-in {
+				height: var(--tp-ctl);
+				padding: 0 12px 0 40px;
+				border-radius: 12px;
+				font: 400 16px/var(--tp-ctl) var(--mono);
+			}
+		}
+		.find-replace-button,
+		.find-done {
+			height: var(--tp-ctl);
+			padding: 0 10px;
+			border: 0;
+			border-radius: 12px;
+			background-color: transparent;
+			color: var(--t1);
+			font: 550 16px/1 var(--sans);
+			&:active {
+				background-color: var(--l1);
+			}
+		}
+		.find-opts {
+			display: flex;
+		}
+		.find-toggle {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			height: 36px;
+			padding: 0 13px;
+			border-radius: 18px;
+			box-shadow: inset 0 0 0 1px var(--l2);
+			color: var(--t1);
+			font: 500 var(--tp-text) / 1 var(--sans);
+			text-decoration: none;
+			transition:
+				background-color 0.3s var(--out),
+				color 0.3s var(--out);
+			&.on {
+				background-color: rgb(from var(--accent) r g b/16%);
+				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
+				color: var(--accent-ink);
+			}
+			&:active {
+				transform: scale(0.97);
+			}
+		}
+		.find-toggle[title="In selection"] {
+			display: none;
+		}
+		.find-sym {
+			color: var(--t3);
+			font: 400 var(--tp-meta) / 1 var(--mono);
+		}
+		.find-toggle.on .find-sym {
+			color: inherit;
+		}
+		.find-lbl {
+			display: inline;
+		}
+		.find-gap {
+			flex: 1;
+		}
+		.find-done {
+			color: var(--accent-ink);
+		}
+		&.goto .find-opts {
+			display: none;
+		}
+	}
+
+	/* ---------- the key strip over the keyboard (no haptic: typing) */
+	.ed-keys {
+		display: none;
+	}
+	.ed-code.touch.typing .ed-keys {
+		position: absolute;
+		z-index: 5;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		display: flex;
+		align-items: center;
+		gap: 3px;
+		height: 52px;
+		padding: 0 4px;
+		background: var(--pop-bg);
+		box-shadow: 0 -1px 0 var(--l2);
+	}
+	.ed-key {
+		flex: 1 1 0;
+		min-width: 32px;
+		height: var(--tp-ctl);
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		border: 0;
+		border-radius: 8px;
+		background-color: var(--l1);
+		color: var(--t1);
+		font: 500 16px/1 var(--mono);
+		.ico {
+			width: 17px;
+			height: 17px;
+		}
+		&.find {
+			color: var(--accent-ink);
+		}
+	}
+
+	/* ---------- the hunk bar: in flow under the hunk's first line */
+	.ed-hbar {
+		--hb-tone: var(--warn);
+		position: absolute;
+		z-index: 3;
+		left: 8px;
+		right: 8px;
+		height: 44px;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 0 4px 0 14px;
+		border-radius: 14px;
+		cursor: default;
+		background: var(--pop-bg);
+		box-shadow:
+			0 0 0 1px rgb(from var(--hb-tone) r g b/38%),
+			0 10px 26px -12px rgba(0, 0, 0, 0.45),
+			inset 0 1px 0 var(--glass-hi);
+		animation: tnHunkBar 0.5s var(--out);
+		&[data-kind="add"] {
+			--hb-tone: var(--ok);
+		}
+		&[data-kind="del"] {
+			--hb-tone: var(--bad);
+		}
+	}
+	.ed-hbar-n {
+		color: var(--hb-tone);
+		font: 500 var(--tp-meta) / 1 var(--mono);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	.ed-hbar-sp {
+		flex: 1;
+	}
+	.ed-hbar-b {
+		height: 36px;
+		padding: 0 13px;
+		border: 0;
+		border-radius: 10px;
+		background-color: var(--l1);
+		color: var(--t1);
+		font: 550 var(--tp-text) / 1 var(--sans);
+		white-space: nowrap;
+		&.stage {
+			color: var(--ok);
+			background-color: rgb(from var(--ok) r g b/12%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--ok) r g b/38%);
+		}
+		&.revert {
+			color: var(--bad);
+		}
+	}
+
+	/* ---------- the pill's changes chip: `● 3 changes` ‹ › */
+	.ed.touch {
+		.ed-chip.git {
+			gap: 6px;
+			color: var(--warn);
+			background-color: rgb(from var(--warn) r g b/12%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/32%);
+		}
+		.ed-chip-dot {
+			font-size: 9px;
+		}
+		.ed-ph-steps {
+			align-items: center;
+			gap: 4px;
+		}
+		.ed-ph-step {
+			width: 36px;
+			height: 36px;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			border: 0;
+			border-radius: 18px;
+			background-color: var(--l1);
+			color: var(--t2);
+			.ico {
+				width: 16px;
+				height: 16px;
+				transform: rotate(-90deg);
+			}
+			&.next .ico {
+				transform: rotate(90deg);
+			}
+		}
+	}
+}
+
+@keyframes tnFindDock {
+	from {
+		opacity: 0;
+		transform: translateY(16px);
+	}
+}
+@keyframes tnHunkBar {
+	from {
+		opacity: 0;
+		transform: translateY(-6px);
+	}
+}

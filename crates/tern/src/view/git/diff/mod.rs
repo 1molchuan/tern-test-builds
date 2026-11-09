@@ -17,6 +17,9 @@
 //!   missing-LFS cards.
 //! - [`minimap`]: the change rail beside the rows.
 //! - [`history`]: the file's commits (History mode).
+//! - [`phone`]: the page it is on the phone: one control row, a pinned hunk bar
+//!   and a floating thumb bar instead of the header and the floating
+//!   picked-lines bar; [`sheets`]: its View and changed-files sheets.
 //!
 //! Every part keeps a key of what it last rendered and rebuilds only when
 //! it changes, so [`sync`] is cheap on unrelated renders. The text size is
@@ -29,6 +32,8 @@ mod history;
 pub mod media;
 mod minimap;
 mod model;
+mod phone;
+mod sheets;
 
 use stencil_git::repo::{Open, OpenMode};
 use stencil_ui::{Event, EventKind, NodeId, ScrollBehavior, ScrollPhase, Ui, ui};
@@ -36,6 +41,7 @@ use stencil_ui::{Event, EventKind, NodeId, ScrollBehavior, ScrollPhase, Ui, ui};
 pub use self::{
 	body::{expand_context, toggle_all_context},
 	head::{cycle_whitespace, hunk, step_file, toggle_hunk_view, toggle_wrap},
+	sheets::{files_sheet, view_sheet},
 };
 use super::editor;
 use crate::{settings::Settings, view::Tern};
@@ -73,6 +79,8 @@ struct Nodes {
 	mini:   NodeId,
 	/// `.kd-foot`: the picked-lines bar host.
 	foot:   NodeId,
+	/// `.kp-hpin`: the phone's pinned hunk bar.
+	pin:    NodeId,
 }
 
 /// A git block's mounted diff surface and what each part last rendered.
@@ -92,6 +100,8 @@ pub struct Diff {
 	media:   media::Media,
 	/// The unrounded text size (px) while a pinch is under way.
 	pinch:   Option<f32>,
+	/// The phone's control row, pinned hunk bar and thumb bar.
+	phone:   phone::Phone,
 }
 
 /// A step of the diff text size (⌘+ / ⌘- / ⌘0).
@@ -143,6 +153,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 					</div>
 				</aside>
 				<div ref=view class="kd-view">
+					<div ref=pin class="kp-hpin none"/>
 					<div ref=cols class="kd-cols"/>
 					<div ref=scroll class="kd-scroll" tabindex="0" role="document" aria-label="Diff"
 						on:scroll={move |app: &mut Tern, _| body::scrolled(app, id)}
@@ -199,6 +210,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 		state:  r.state,
 		mini:   r.mini,
 		foot:   r.foot,
+		pin:    r.pin,
 	};
 	if let Some(diff) = surface_mut(app, id) {
 		diff.n = n;
@@ -206,6 +218,28 @@ pub fn mount(app: &mut Tern, id: u64) {
 	app.ui
 		.on(r.root, EventKind::Magnify, move |app: &mut Tern, ev: &mut Event| pinch(app, id, ev));
 	minimap::install(app, id);
+}
+
+/// Whether diffs wrap long lines: on the phone its own setting (on by
+/// default), else the desktop's.
+pub const fn wraps(app: &Tern) -> bool {
+	let git = &app.session.settings.git;
+	if crate::view::phone::on(app) {
+		git.phone_diff_wrap
+	} else {
+		git.diff_wrap
+	}
+}
+
+/// Whether diffs show side by side: on the phone its own setting (off by
+/// default), else the desktop's.
+pub const fn splits(app: &Tern) -> bool {
+	let git = &app.session.settings.git;
+	if crate::view::phone::on(app) {
+		git.phone_diff_split
+	} else {
+		git.diff_split
+	}
 }
 
 /// The text size the diff and the whole file show (px): the file blocks'.
@@ -313,6 +347,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 				diff.open = false;
 			}
 			head::reset(app, id);
+			phone::reset(app, id);
 			body::reset(app, id);
 			editor::hide(app, id);
 			history::reset(app, id);
@@ -332,6 +367,9 @@ pub fn sync(app: &mut Tern, id: u64) {
 	history::sync(app, id);
 	body::sync(app, id);
 	head::sync_bar(app, id);
+	if crate::view::phone::on(app) {
+		phone::sync_pin(app, id);
+	}
 }
 
 /// Block `id`'s `.kd-view`, where the whole file's code view mounts.

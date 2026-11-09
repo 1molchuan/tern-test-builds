@@ -1,0 +1,26 @@
+# A canvas block on the phone (390×844 at 3×): the drawing runs full-bleed under glass controls. Undo,
+# redo and the zoom % float in a pill at the top left (the zoom % opens the zoom menu, pinch's twin),
+# ⋯ sits in its own pill at the top right, and the eight tools (select, lasso, draw, eraser, shapes,
+# arrow, text, note) ride in a bottom glass dock of 44pt targets. Nothing is selected, so no Style
+# sheet shows. ⋯ raises the Canvas sheet rather than the desktop popover: 44pt rows with no
+# shortcuts for the tools the dock leaves out and Insert image, Look and Paper as 44pt segments,
+# Keep tool after drawing as a switch, then Export as PNG / SVG / canvas file and Copy as PNG / SVG.
+size 390 844 3
+phone
+home-indicator 34
+ready
+canvas new
+canvas tool draw
+canvas rect 40 140 170 100
+canvas tool arrow
+canvas draw 212,190 300,192
+canvas tool ellipse
+canvas draw 300,140 380,240
+canvas text 60 330 "Ship the canvas"
+canvas tool select
+canvas key escape
+wait 700
+shot phone-blocks-canvas-tools
+click .cv-more .cv-btn
+wait 400
+shot phone-blocks-canvas-more

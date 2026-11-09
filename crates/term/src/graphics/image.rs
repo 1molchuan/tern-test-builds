@@ -7,8 +7,6 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use web_time::Instant;
-
 use super::placement::Placement;
 
 /// How an image's animation is driven, kitty's `s` key of an `a=a` command.
@@ -90,10 +88,11 @@ pub struct Image {
 	/// Whether the renderer drew the image the last time it built its layers.
 	/// An animation only runs while the image is on screen.
 	pub(crate) is_drawn:               bool,
-	/// When the current frame started being shown. `None` means the clock
-	/// starts at the next [`super::Graphics::animate`] call, which happens
-	/// after a frame or state change.
-	pub(crate) current_frame_shown_at: Option<Instant>,
+	/// When the current frame started being shown (ms on the renderer's
+	/// clock). `None` means the clock starts at the next
+	/// [`super::Graphics::animate`] call, which happens after a frame or state
+	/// change.
+	pub(crate) current_frame_shown_at: Option<f64>,
 	/// The sum of every frame's gap, in milliseconds; zero disables the
 	/// animation.
 	pub(crate) animation_duration:     u32,

@@ -573,6 +573,7 @@ fn write_in(app: &mut Tern, id: u64, at: usize, writes: Vec<Write>, done: Option
 		[(column, _, value)] => format!("Set {column} to {}", short(value)),
 		many => format!("Updated {} cells", many.len()),
 	});
+	super::super::phone::noted_writes(view, &table, &jobs, &done);
 	view.submit(done, true, Op::SetCells {
 		table,
 		cells: jobs,

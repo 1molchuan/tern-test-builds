@@ -51,6 +51,10 @@
 //!     pointer); each move comes a frame after the last, so the document sees
 //!     real velocities. A long press is `touch down 1 X Y`, `wait 600`, `touch
 //!     up 1 X Y`.
+//!   - `touch tap ID X Y [taps N]`: finger `ID` taps the point `N` times
+//!     (default 1) in quick succession, as a finger double-taps: each press
+//!     carries its tap count, as `UITouch.tapCount` does, so `taps 2` is a
+//!     double tap (two `touch down`/`up` pairs are two single taps).
 //! - `click` / `dblclick` options: `right` (secondary button) or `middle`
 //!   (auxiliary button: a primary-selection paste on Linux, emulated headless)
 //!   and held modifiers (`ctrl`, `meta`, `alt`, `shift`) after the target.
@@ -62,17 +66,20 @@
 //!   ([`Document::seek_animations`](stencil_ui::Document::seek_animations)), so
 //!   the next `shot` shows that frame of each motion under way. Stopped time
 //!   fires no timers, so an app's end-of-motion timer never runs; put a
-//!   `freeze-anims` before the trigger when waiting for something (a shell's
-//!   prompt) in between would otherwise let the motion finish first.
+//!   `freeze-anims` before the trigger when a command in between (a world
+//!   command's settle after its shell prompt) would otherwise let the motion
+//!   finish first.
 //! - `record start NAME [fps N] [speed X]`, `record speed X`, `record stop`:
 //!   films the target document into `NAME.mp4` beside the shots (headless only;
 //!   `ffmpeg` encodes it): a frame every `X × 1000 / N` ms of app time
 //!   (defaults: [`RECORD_FPS`], speed 1, real time; `speed 20` is a time-lapse,
 //!   `speed 0.25` slow motion), the caret shown. Each frame shows its own
 //!   moment: time advances to it, through `wait`s, typing, gestures and settles
-//!   alike. `record speed X` changes the pace from the next frame on, `record
-//!   stop` finishes the file (so does the scenario's end). Stretches a served
-//!   session passes without frames (quiet time between commands) are left out.
+//!   alike; a wait for background work, which otherwise holds app time still,
+//!   follows real time while filming, showing the work at its pace. `record
+//!   speed X` changes the pace from the next frame on, `record stop` finishes
+//!   the file (so does the scenario's end). Stretches a served session passes
+//!   without frames (quiet time between commands) are left out.
 //! - `appearance light|dark`: the system appearance every document follows
 //!   ([`Doc::preferences`](stencil_window::Doc::preferences)).
 //! - `reduce-motion on|off`: the system Reduce Motion setting every document
@@ -157,6 +164,14 @@ pub enum TouchAction {
 	Up(Point),
 	/// `cancel ID`: the system takes the touch away (no `up` follows).
 	Cancel,
+	/// `tap ID X Y [taps N]`: touches down and lifts at the point, `taps`
+	/// times in quick succession, each press counting its taps.
+	Tap {
+		/// Where it taps.
+		at:   Point,
+		/// Taps in a row (≥ 1): 2 is a double tap.
+		taps: u32,
+	},
 }
 
 /// Where `click` presses.
@@ -351,7 +366,7 @@ pub enum Op {
 	/// apart.
 	ForceClick(ClickTarget),
 	/// `touch down|move|up ID X Y`, `touch move ID X Y steps N`, `touch
-	/// cancel ID`: a finger on a touch screen.
+	/// cancel ID`, `touch tap ID X Y [taps N]`: a finger on a touch screen.
 	Touch {
 		/// The touch's pointer id (the first finger down is the primary one).
 		id:     u32,
@@ -361,7 +376,8 @@ pub enum Op {
 	/// `key <combo>` (`Meta+k`, `Escape`, `[`).
 	Key(String),
 	/// `keydown <combo>`: key down only (`keydown Alt`: a modifier key
-	/// alone, as `flagsChanged:` reports it).
+	/// alone, as `flagsChanged:` reports it, held for the pointer and key
+	/// input that follows until its `keyup`).
 	KeyDown(String),
 	/// `keyup <combo>`: key up only (`keyup Alt` releases the modifier).
 	KeyUp(String),
@@ -878,6 +894,13 @@ impl fmt::Display for Op {
 				},
 				TouchAction::Up([x, y]) => write!(f, " up {id} {x} {y}"),
 				TouchAction::Cancel => write!(f, " cancel {id}"),
+				TouchAction::Tap { at: [x, y], taps } => {
+					write!(f, " tap {id} {x} {y}")?;
+					if *taps != 1 {
+						write!(f, " taps {taps}")?;
+					}
+					Ok(())
+				},
 			},
 			Self::Key(combo) | Self::KeyDown(combo) | Self::KeyUp(combo) => write!(f, " {combo}"),
 			Self::Type(text) | Self::Preedit(text) | Self::Commit { text, key: None } => {
@@ -1080,12 +1103,21 @@ fn swipe_name(direction: SwipeDirection) -> &'static str {
 fn opt_steps(a: &Args<'_>, fixed: usize, default: u32, usage: &str) -> Result<u32, String> {
 	match a.args.get(fixed..) {
 		Some([]) => Ok(default),
-		Some([word, _]) if word.text == "steps" && !word.quoted => {
-			let n = a.num(fixed + 1, "steps")?;
+		_ => opt_count(a, fixed, "steps", usage),
+	}
+}
+
+/// The count after the `fixed` arguments: `<name> N`, a whole number ≥ 1,
+/// or 1 without one.
+fn opt_count(a: &Args<'_>, fixed: usize, name: &str, usage: &str) -> Result<u32, String> {
+	match a.args.get(fixed..) {
+		Some([]) => Ok(1),
+		Some([word, _]) if word.text == name && !word.quoted => {
+			let n = a.num(fixed + 1, name)?;
 			if n >= 1.0 && n.fract() == 0.0 && n <= f64::from(u32::MAX) {
 				Ok(n as u32)
 			} else {
-				Err(format!("{}: steps must be a whole number ≥ 1, got {n}", a.head))
+				Err(format!("{}: {name} must be a whole number ≥ 1, got {n}", a.head))
 			}
 		},
 		_ => Err(format!("{}: expected {usage}", a.head)),
@@ -1148,9 +1180,11 @@ fn parse_swipe(a: &Args<'_>) -> Result<Op, String> {
 	Ok(Op::Swipe { direction, at, discrete })
 }
 
-/// Parses `touch down|move|up ID X Y [steps N]` / `touch cancel ID`.
+/// Parses `touch down|move|up ID X Y [steps N]` / `touch cancel ID` /
+/// `touch tap ID X Y [taps N]`.
 fn parse_touch(a: &Args<'_>) -> Result<Op, String> {
-	const USAGE: &str = "touch: expected down|up ID X Y, move ID X Y [steps N] or cancel ID";
+	const USAGE: &str =
+		"touch: expected down|up ID X Y, move ID X Y [steps N], tap ID X Y [taps N] or cancel ID";
 	let Some((verb, rest)) = a.args.split_first() else {
 		return Err(USAGE.to_owned());
 	};
@@ -1170,6 +1204,10 @@ fn parse_touch(a: &Args<'_>) -> Result<Op, String> {
 		"move" => {
 			let steps = opt_steps(&b, 3, 1, "move ID X Y [steps N]")?;
 			TouchAction::Move { to: b.point(1)?, steps }
+		},
+		"tap" => {
+			let taps = opt_count(&b, 3, "taps", "tap ID X Y [taps N]")?;
+			TouchAction::Tap { at: b.point(1)?, taps }
 		},
 		_ => return Err(USAGE.to_owned()),
 	};
@@ -1785,7 +1823,7 @@ mod tests {
 		           right 1 2 discrete\nswipe down\nswipe up 10 20 to 0.5 hold\nswipe left 5 6 \
 		           fingers to 0.4 hold\nswipe right fingers\nforce-click 3 4\nforce-click \".card \
 		           .title\"\ntouch down 1 10 20\ntouch move 1 30 40 steps 5\ntouch move 2 1 \
-		           2\ntouch up 1 30 40\ntouch cancel 2\n";
+		           2\ntouch up 1 30 40\ntouch cancel 2\ntouch tap 3 5 6\ntouch tap 3 5 6 taps 2\n";
 		let cmds: Vec<_> = read_all(src, "g.txt")
 			.unwrap()
 			.into_iter()
@@ -1835,6 +1873,8 @@ mod tests {
 			touch(2, TouchAction::Move { to: [1.0, 2.0], steps: 1 }),
 			touch(1, TouchAction::Up([30.0, 40.0])),
 			touch(2, TouchAction::Cancel),
+			touch(3, TouchAction::Tap { at: [5.0, 6.0], taps: 1 }),
+			touch(3, TouchAction::Tap { at: [5.0, 6.0], taps: 2 }),
 		]);
 		for cmd in cmds {
 			assert!(matches!(&cmd, Command::Op(op) if op.is_input()), "`{cmd}` dismisses menus");
@@ -1859,9 +1899,11 @@ mod tests {
 			"touch: steps must be a whole number ≥ 1, got 1.5"
 		);
 		assert_eq!(line("touch down -1 2 3"), "touch: bad touch id -1");
+		assert_eq!(line("touch tap 1 2 3 taps 0"), "touch: taps must be a whole number ≥ 1, got 0");
+		assert_eq!(line("touch tap 1 2"), "touch: expected tap ID X Y [taps N]");
 		assert_eq!(
-			line("touch tap 1 2 3"),
-			"touch: expected down|up ID X Y, move ID X Y [steps N] or cancel ID"
+			line("touch press 1 2 3"),
+			"touch: expected down|up ID X Y, move ID X Y [steps N], tap ID X Y [taps N] or cancel ID"
 		);
 	}
 

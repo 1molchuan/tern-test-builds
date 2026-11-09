@@ -1,0 +1,14 @@
+# SQLite SQL page on an iPhone: the results sheet dropped to its peek bar, the statement
+# editable above it.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+sqlite area execute
+sqlite execute text "SELECT title, released FROM albums;"
+sqlite execute run
+wait 600
+sqlite phone results peek
+wait 900
+shot phone-blocks-sqlq-peek

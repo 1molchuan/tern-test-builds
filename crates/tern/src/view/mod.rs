@@ -47,8 +47,10 @@ pub mod account;
 pub mod addstrip;
 pub mod app;
 pub mod ask;
+pub mod attention;
 pub mod automation;
 pub mod banners;
+pub mod block_pill;
 pub mod board;
 pub mod browser;
 pub mod canvas;
@@ -92,6 +94,7 @@ pub mod inbox;
 pub(crate) mod keymap;
 pub(crate) mod keys;
 pub mod lightbox;
+pub mod link;
 pub mod melt;
 pub mod menus;
 pub mod monochrome;
@@ -108,9 +111,21 @@ pub mod pair;
 pub mod palette;
 pub mod panedrag;
 pub mod park;
+pub mod path_preview;
 pub mod pathask;
 pub mod peek;
 pub mod phone;
+pub mod phone_actions;
+pub mod phone_agent;
+pub mod phone_hosts;
+pub mod phone_nav;
+pub mod phone_new;
+pub mod phone_peek;
+pub mod phone_search;
+pub mod phone_sheet;
+pub mod phone_swipe;
+pub mod phone_switch;
+pub mod phone_watch;
 pub mod picker;
 pub mod picture;
 pub mod pip;
@@ -144,14 +159,21 @@ pub mod sqlite;
 pub mod stage;
 pub mod surface;
 pub mod surface_media;
+pub mod surface_read;
 pub mod tabbar;
 pub mod tabdrag;
 mod tabrow;
 pub mod tabswipe;
+pub mod term_actions;
+pub mod term_blocks;
+pub mod term_history;
+pub mod term_run;
+pub mod term_select;
 pub mod termlinks;
 pub mod theme_picker;
 pub mod thumbs;
 pub mod tmux;
+pub mod touch;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod update;
 #[cfg(not(target_arch = "wasm32"))]
@@ -170,7 +192,7 @@ use std::sync::Arc;
 
 use stencil_kit::Theme;
 use stencil_platform::Backdrop;
-use stencil_termview::{GridMenu, GridMut, TermHost};
+use stencil_termview::{GridMenu, GridMut, TermHost, TouchSelect};
 use stencil_ui::{
 	HasUi, NodeId, Sheet, Ui,
 	css::{Keyword, Property},
@@ -237,6 +259,12 @@ const SHEETS: &[Sheet] = &[
 	sheet!("scan.css", "../../styles/scan.css"),
 	sheet!("style.css", "../../styles/style.css"),
 	sheet!("tern-prefs.css", "../../styles/prefs.css"),
+	// Settings on the phone (html.tn-phone): the stack, its pages and sheets.
+	sheet!("phone-settings.css", "../../styles/phone-settings.css"),
+	sheet!("phone-settings-appearance.css", "../../styles/phone-settings-appearance.css"),
+	sheet!("phone-settings-cards.css", "../../styles/phone-settings-cards.css"),
+	sheet!("phone-settings-hosts.css", "../../styles/phone-settings-hosts.css"),
+	sheet!("phone-settings-pair.css", "../../styles/phone-settings-pair.css"),
 	sheet!("files.css", "../../styles/files.css"),
 	sheet!("procs.css", "../../styles/procs.css"),
 	sheet!("profiler.css", "../../styles/profiler.css"),
@@ -270,10 +298,44 @@ const SHEETS: &[Sheet] = &[
 	sheet!("git-refs.css", "../../styles/git-refs.css"),
 	sheet!("git-dialog.css", "../../styles/git-dialog.css"),
 	sheet!("git-prefs.css", "../../styles/git-prefs.css"),
+	sheet!("git-phone.css", "../../styles/git-phone.css"),
 	sheet!("carly.css", "../../styles/carly.css"),
 	sheet!("carly-block.css", "../../styles/carly-block.css"),
-	// Last: the phone shell restyles the window's chrome.
+	// The blocks on the phone (html.tn-phone only): their action pill, then
+	// each block's phone layout.
+	sheet!("block-pill.css", "../../styles/block-pill.css"),
+	sheet!("sqlite-phone.css", "../../styles/sqlite-phone.css"),
+	sheet!("sqlite-phone-query.css", "../../styles/sqlite-phone-query.css"),
+	sheet!("notebook-phone.css", "../../styles/notebook-phone.css"),
+	sheet!("board-phone.css", "../../styles/board-phone.css"),
+	sheet!("procs-phone.css", "../../styles/procs-phone.css"),
+	sheet!("profiler-phone.css", "../../styles/profiler-phone.css"),
+	sheet!("canvas-phone.css", "../../styles/canvas-phone.css"),
+	sheet!("browser-phone.css", "../../styles/browser-phone.css"),
+	sheet!("path-preview.css", "../../styles/path-preview.css"),
+	// Last: the phone shell restyles the window's chrome, and the press feel
+	// lies over its rows and buttons.
 	sheet!("phone.css", "../../styles/phone.css"),
+	sheet!("file-phone.css", "../../styles/file-phone.css"),
+	sheet!("file-phone-code.css", "../../styles/file-phone-code.css"),
+	sheet!("file-phone-diff.css", "../../styles/file-phone-diff.css"),
+	sheet!("file-phone-hex.css", "../../styles/file-phone-hex.css"),
+	sheet!("file-phone-media.css", "../../styles/file-phone-media.css"),
+	sheet!("file-phone-table.css", "../../styles/file-phone-table.css"),
+	// The phone's attention: banners over its top bar, the Attention sheet,
+	// a lost connection.
+	sheet!("attention.css", "../../styles/attention.css"),
+	sheet!("touch.css", "../../styles/touch.css"),
+	sheet!("phone-sheet.css", "../../styles/phone-sheet.css"),
+	sheet!("phone-agent.css", "../../styles/phone-agent.css"),
+	sheet!("term-actions.css", "../../styles/term-actions.css"),
+	sheet!("extrakeys.css", "../../styles/extrakeys.css"),
+	sheet!("term-select.css", "../../styles/term-select.css"),
+	sheet!("term-blocks.css", "../../styles/term-blocks.css"),
+	sheet!("term-run.css", "../../styles/term-run.css"),
+	sheet!("term-find.css", "../../styles/term-find.css"),
+	sheet!("git-repo-phone.css", "../../styles/git-repo-phone.css"),
+	sheet!("phone-peek.css", "../../styles/phone-peek.css"),
 ];
 
 /// Where a clipboard paste waiting for the host goes ([`Tern::paste`]).
@@ -375,6 +437,10 @@ pub struct Tern {
 	/// The system notifications new inbox entries post while Tern is in
 	/// the background.
 	pub notices:        notices::Notices,
+	/// The phone's Attention sheet and its quiet finish in sight.
+	pub attention:      attention::Attention,
+	/// The phone's word on a lost connection.
+	pub link:           link::Link,
 	/// Tab peek and Mission Control.
 	pub peek:           peek::Peek,
 	/// Parked panes: the pile and the hand.
@@ -388,6 +454,19 @@ pub struct Tern {
 	pub tabswipe:       tabswipe::TabSwipe,
 	/// The phone shell: its top bar and drawer.
 	pub phone:          phone::Phone,
+	/// The phone's bottom sheet, when one is open.
+	pub phone_sheet:    phone_sheet::PhoneSheet,
+	/// The top bar's pill for an omp subagent on the phone.
+	pub phone_agent:    phone_agent::Pill,
+	/// The command log and the History sheet ([`term_history`]).
+	pub history:        term_history::History,
+	/// The phone's edit menu over a terminal's touch selection.
+	pub term_select:    term_select::State,
+	/// The phone's running, exited and crashed terminal parts: the Stop
+	/// pill, the confirm sheet, the crash bar.
+	pub term_run:       term_run::TermRun,
+	/// The phone's peek at a split tab's other panes.
+	pub phone_peek:     phone_peek::PhonePeek,
 	/// The software keyboard on a touch client: what raises it, its key row.
 	pub softkeys:       softkeys::SoftKeys,
 	/// The window's wake until the first frame is up (then the session's
@@ -443,6 +522,8 @@ pub struct Tern {
 	pub lightbox:       lightbox::Lightbox,
 	/// The media viewers in surfaces' `media` nodes.
 	pub surface_media:  surface_media::SurfaceMedia,
+	/// The file reads surface views asked for.
+	pub surface_reads:  surface_read::SurfaceReads,
 	/// Recordings playing at their recorded pace (`surface-play … paced`).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub plays:          surface::Plays,
@@ -579,12 +660,20 @@ impl Tern {
 			inbox: inbox::Inbox::default(),
 			banners: banners::Banners::default(),
 			notices: notices::Notices::default(),
+			attention: attention::Attention::default(),
+			link: link::Link::default(),
 			peek: peek::Peek::default(),
 			park: park::View::default(),
 			thumbs: thumbs::Thumbs::default(),
 			faces: deck::Faces::default(),
 			tabswipe: tabswipe::TabSwipe::default(),
 			phone: phone::Phone::default(),
+			phone_sheet: phone_sheet::PhoneSheet::default(),
+			phone_agent: phone_agent::Pill::default(),
+			history: term_history::History::default(),
+			term_select: term_select::State::default(),
+			term_run: term_run::TermRun::default(),
+			phone_peek: phone_peek::PhonePeek::default(),
 			softkeys: softkeys::SoftKeys::default(),
 			launch: window::Launch::default(),
 			woken: None,
@@ -610,6 +699,7 @@ impl Tern {
 			quicklook: quicklook::QuickLook::default(),
 			lightbox: lightbox::Lightbox::default(),
 			surface_media: surface_media::SurfaceMedia::default(),
+			surface_reads: surface_read::SurfaceReads::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			plays: surface::Plays::default(),
 			runs: runs::Runs::default(),
@@ -688,6 +778,7 @@ impl Tern {
 		cloud::mount(&mut app);
 		git::mount(&mut app);
 		carly::mount(&mut app);
+		link::mount(&mut app);
 		app.render();
 		app
 	}
@@ -745,7 +836,10 @@ impl Tern {
 		tabbar::sync(self);
 		tabdrag::sync(self);
 		phone::sync(self);
+		phone_sheet::sync(self);
+		phone_peek::sync(self);
 		softkeys::sync(self);
+		term_run::sync(self);
 		git::sync(self);
 		prefs::sync(self);
 		files::sync(self);
@@ -757,6 +851,8 @@ impl Tern {
 		banners::sync(self);
 		inbox::sync(self);
 		notices::sync(self);
+		attention::sync(self);
+		link::sync(self);
 		complete::sync(self);
 		crumbs::sync(self);
 		account::sync(self);
@@ -965,6 +1061,7 @@ impl Tern {
 		carly::poll_shared(self);
 		// Read git objects have landed before media resolves their handles.
 		surface_media::poll(self);
+		surface_read::poll(self);
 		// A password prompt's start or end may be all a wake brings.
 		secure::sync(self);
 		plugins::effects(self);
@@ -1136,6 +1233,9 @@ impl TermHost for Tern {
 	/// A tmux pane mirror's overlay grid opens its host pane's menu.
 	fn grid_menu(&mut self, id: u64, mut menu: GridMenu) {
 		let id = self.session.mirror_host(id).unwrap_or(id);
+		if term_blocks::sha_menu(self, id, menu.x, menu.y) {
+			return;
+		}
 		let copy = stencil_surface::EditOp::Command(stencil_ui::EditCommand::Copy);
 		menu.selected = menu.selected || composer::accepts(self, copy);
 		menus::pane_menu(self, id, menu);
@@ -1216,17 +1316,20 @@ impl TermHost for Tern {
 		self.session.settings.link_click == LinkClick::Click
 	}
 
-	/// omp's subagent view goes back to the main session, as its `esc main`
-	/// pill does.
+	/// omp's subagent view goes up to the subagent's parent, as its crumb
+	/// (or, under the main session, its `esc main` pill) does.
 	fn grid_back(&mut self, id: u64) {
-		let Self { ui, session, stage, .. } = self;
+		let Self { session, stage, .. } = self;
 		let Some(term) = session.term_or_mirror_mut(id) else {
+			return;
+		};
+		let Some(surface) = term.screen().surfaces().live() else {
 			return;
 		};
 		let Some(view) = stage.surfaces_mut(id).and_then(|(_, v)| v.live_mut(term)) else {
 			return;
 		};
-		if view.back(ui) {
+		if view.back(surface) {
 			self.render();
 		}
 	}
@@ -1242,6 +1345,36 @@ impl TermHost for Tern {
 	/// the default editor ([`commands::open_output`]).
 	fn grid_output(&mut self, id: u64, text: String) {
 		commands::open_output(self, id, text);
+	}
+
+	/// A finger selects cells with handles on the phone shell.
+	fn touch_select(&self) -> bool {
+		phone::on(self)
+	}
+
+	/// A long press on a path or URL [`termlinks`] recognizes lifts its
+	/// preview ([`path_preview::hold`]) rather than selecting the word.
+	fn grid_hold(&mut self, id: u64, x: f32, y: f32) -> bool {
+		path_preview::hold(self, id, x, y)
+	}
+
+	/// The phone's edit menu and haptics ([`term_select::event`]).
+	fn grid_touch_select(&mut self, id: u64, what: TouchSelect) {
+		term_select::event(self, id, what);
+	}
+
+	/// A touch control over the cells did its thing ([`term_blocks::control`]).
+	fn grid_control(&mut self, _id: u64, control: stencil_termview::Control) {
+		term_blocks::control(self, control);
+	}
+
+	/// The phone's turn-rail scrubber: an impact as it grabs, a tick per
+	/// turn crossed.
+	fn grid_scrubbed(&mut self, _id: u64, scrub: stencil_termview::Scrub) {
+		touch::haptic(self, match scrub {
+			stencil_termview::Scrub::Grab => touch::Haptic::Light,
+			stencil_termview::Scrub::Turn => touch::Haptic::Selection,
+		});
 	}
 }
 
@@ -1331,7 +1464,7 @@ pub(crate) fn follow_link(
 		let open = file::Open { file: file::FileRef { host, path }, line, col, how };
 		if routes {
 			file::open_from(app, open, crate::plugins::Origin::Link);
-		} else if file::open_page(app, &open).is_none() {
+		} else if file::open_web_page(app, &open).is_none() {
 			file::open(app, open);
 		}
 		return;

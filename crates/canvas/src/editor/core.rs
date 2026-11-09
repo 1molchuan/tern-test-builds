@@ -67,6 +67,9 @@ pub struct Core {
 	/// gestures here agree with the rest of the window
 	/// ([`super::Editor::set_tuning`]).
 	pub tuning:         stencil_ui::InputTuning,
+	/// Resize handles are round touch dots a finger reaches from
+	/// [`crate::render::DOT_HIT`] ([`super::Editor::set_dots`]).
+	pub dots:           bool,
 	/// Requests for the host.
 	pub requests:       Vec<Request>,
 	/// Local edits not yet taken by the host.
@@ -123,6 +126,7 @@ impl Core {
 			cropping:       None,
 			coarse:         false,
 			tuning:         stencil_ui::InputTuning::default(),
+			dots:           false,
 			requests:       Vec::new(),
 			outbox:         Vec::new(),
 			now:            0.0,
@@ -242,7 +246,7 @@ impl Core {
 					.bend
 					.unwrap_or_else(|| geom::default_bend(aims[0], aims[1], Route::Curve)),
 			),
-			Route::Elbow => Some(arrow.bend.unwrap_or((aims[0] + aims[1]) * 0.5)),
+			Route::Elbow => Some(arrow.bend.unwrap_or_else(|| (aims[0] + aims[1]) * 0.5)),
 			Route::Straight => None,
 		};
 		let neighbors = [

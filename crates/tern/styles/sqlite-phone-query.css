@@ -1,0 +1,855 @@
+/* SQLite on the phone (view/sqlite/phone_query.rs): the SQL page and its results sheet, the plot page, the schema pages, pragmas and the database sheet. */
+
+/* The phone parts are mounted on the desktop too: hidden there. */
+.sqq-head,
+.sqq-err,
+.sqq-res,
+.sqq-keys,
+.sqq-pr,
+.sqq-pl,
+.sqq-log-list,
+.sqq-et-ph {
+	display: none;
+}
+
+html.tn-phone {
+	/* A page header: title, mono line, at most two trailing icons. */
+	.sqq-head {
+		display: grid;
+		grid-template-columns: 44px 1fr 88px;
+		align-items: center;
+		min-height: 52px;
+		padding: 0 8px;
+		border-bottom: 1px solid var(--l1);
+		flex: none;
+		.sqq-ht-w {
+			text-align: center;
+			min-width: 0;
+		}
+		.sqq-ht {
+			font-size: 17px;
+			font-weight: 600;
+			color: var(--t1);
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		.sqq-hs {
+			font-family: var(--mono);
+			font-size: 12px;
+			color: var(--t3);
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		.sqq-hb-w {
+			display: flex;
+			justify-content: flex-end;
+			gap: 0;
+		}
+	}
+	.sqq-hb {
+		width: var(--tp-ctl);
+		height: var(--tp-ctl);
+		display: inline-grid;
+		place-items: center;
+		border: 0;
+		border-radius: 12px;
+		background-color: transparent;
+		color: var(--t2);
+	}
+
+	/* A pushed page slides in from the right on a smooth spring. */
+	.sqq-push {
+		animation: sqqPush 500ms spring(500ms, 0) both;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.sqq-push { animation: sqqPushFade 200ms ease-out both; }
+	}
+
+	.sqq-help, .sqq-note {
+		margin: 6px 16px 12px;
+		font-size: var(--tp-meta);
+		color: var(--t3);
+		line-height: 1.4;
+	}
+	.sqq-gt, .sqq-pr-gt {
+		margin: 18px 16px 6px;
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--t3);
+	}
+	.sqq-g, .sqq-pr-g {
+		margin: 0 12px;
+		border-radius: 14px;
+		background-color: var(--l1);
+		overflow: hidden;
+	}
+	.sqq-sw {
+		width: 51px;
+		height: 31px;
+		border-radius: 16px;
+		background-color: var(--l2, rgba(255,255,255,.16));
+		position: relative;
+		flex: none;
+		transition: background-color 200ms;
+		i {
+			position: absolute;
+			top: 2px;
+			left: 2px;
+			width: 27px;
+			height: 27px;
+			border-radius: 50%;
+			background: #fff;
+			transition: transform 300ms spring(300ms, .15);
+		}
+		&.on { background-color: var(--good, #30d158); }
+		&.on i { transform: translateX(20px); }
+	}
+	.sqq-chev { color: var(--t4); display: inline-grid; }
+	.sqq-link {
+		min-height: var(--tp-ctl);
+		padding: 0 12px;
+		border: 0;
+		border-radius: 10px;
+		background-color: transparent;
+		color: var(--accent);
+		font-size: var(--tp-text);
+	}
+	.sqq-seg {
+		display: flex;
+		margin: 10px 12px;
+		padding: 3px;
+		border-radius: 12px;
+		background-color: var(--l1);
+		flex: none;
+	}
+	.sqq-seg-b {
+		flex: 1;
+		min-width: 0;
+		min-height: 38px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		text-align: center;
+		border: 0;
+		border-radius: 9px;
+		background-color: transparent;
+		color: var(--t2);
+		font-size: 14px;
+		&.on {
+			background-color: var(--l2, rgba(255,255,255,.12));
+			color: var(--t1);
+			font-weight: 600;
+		}
+	}
+	.sqq-chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin: 0 12px;
+	}
+	.sqq-tchip, .sqq-pchip {
+		min-height: 36px;
+		padding: 0 14px;
+		border: 1px solid var(--l2, rgba(255,255,255,.12));
+		border-radius: 18px;
+		background-color: var(--l1);
+		color: var(--t2);
+		font-size: 14px;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		&.on {
+			border-color: color-mix(in srgb, var(--c, var(--accent)) 60%, transparent);
+			background-color: color-mix(in srgb, var(--c, var(--accent)) 18%, transparent);
+			color: var(--c, var(--accent));
+		}
+	}
+
+	/* ------------------------------------------------ SQL page */
+	.sq-execute.on {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+	}
+	.sq-execute > .sqq-head { display: grid; }
+	.sq-execute {
+		.sq-x-tabs { gap: 8px; padding: 8px 12px; }
+		.sq-x-tab {
+			min-height: 36px;
+			padding: 0 14px;
+			border-radius: 18px;
+			border: 1px solid var(--l2, rgba(255,255,255,.12));
+			background-color: var(--l1);
+		}
+		.sq-x-tab.on {
+			border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+			background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+			color: var(--accent);
+		}
+		.sq-x-close, .sq-x-acts { display: none; }
+		.sq-x-add { width: var(--tp-ctl); height: var(--tp-ctl); }
+		.sqq-err:not([hidden]) {
+			display: flex;
+			gap: 8px;
+			margin: 8px 12px;
+			padding: 10px 12px;
+			border-radius: 12px;
+			background-color: color-mix(in srgb, var(--bad) 14%, transparent);
+			color: var(--bad);
+		}
+		.sqq-err-t {
+			margin: 0;
+			font-family: var(--mono);
+			font-size: 13px;
+			white-space: pre-wrap;
+		}
+	}
+	.sqq-res {
+		display: flex;
+		flex-direction: column;
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		height: 58%;
+		z-index: 4;
+		border-radius: 18px 18px 0 0;
+		background-color: var(--glass, var(--bg2, #1c1d21));
+		box-shadow: 0 -8px 30px rgba(0,0,0,.35);
+		transition: transform 500ms spring(500ms, 0);
+		&.medium { transform: translateY(0); }
+		&.peek { transform: translateY(calc(100% - 56px - var(--bp-clear))); }
+		&.peek .sqq-res-body { opacity: 0; }
+		/* Clear of the home indicator's strip under the page, shadow and all. */
+		&.down { transform: translateY(calc(100% + 96px)); }
+		&.drag {
+			transition: none;
+			transform: translateY(var(--sqq-y));
+		}
+	}
+	.sqq-res-head {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 56px;
+		padding: 8px 8px 4px 16px;
+		position: relative;
+		flex: none;
+	}
+	.sqq-grab {
+		position: absolute;
+		top: 6px;
+		left: calc(50% - 18px);
+		width: 36px;
+		height: 5px;
+		border-radius: 3px;
+		background-color: var(--t4);
+	}
+	.sqq-res-tw { flex: 1; min-width: 0; }
+	.sqq-res-t { font-size: 17px; font-weight: 600; color: var(--t1); }
+	.sqq-res-s { font-family: var(--mono); font-size: 12px; color: var(--t3); }
+	.sqq-res-x {
+		min-height: var(--tp-ctl);
+		padding: 0 12px;
+		border: 0;
+		border-radius: 12px;
+		background-color: transparent;
+		color: var(--t2);
+		font-size: var(--tp-text);
+	}
+	.sqq-res-body {
+		flex: 1;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+		transition: opacity 200ms;
+		> * { flex: 1; min-height: 0; }
+		/* The sheet's head already names the rows and exports them; columns
+		   don't resize under a finger. */
+		.sq-x-res-head, .gr-grip { display: none; }
+	}
+	/* The results live in the sheet and errors under the editor: the editor
+	   takes the whole split. */
+	.sq-execute .sq-x-frame > .sv {
+		> .sv-grip, > .sv-pane.b { display: none; }
+		> .sv-pane.a { flex: 1 1 auto !important; }
+	}
+	.sq-execute.typing .sqq-res,
+	.sq-execute.typing > .bp,
+	.sq-execute.res-medium > .bp {
+		display: none;
+	}
+	.sqq-keys {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		z-index: 5;
+		background-color: var(--bg2, #1c1d21);
+		border-top: 1px solid var(--l1);
+	}
+	.sq-execute.typing .sqq-keys { display: block; }
+	/* The time the statements have run, beside Stop. */
+	.bp-note.sqq-elapsed {
+		font-family: var(--mono);
+		font-variant-numeric: tabular-nums;
+		color: var(--t2);
+	}
+	.sqq-cmp {
+		display: none;
+		gap: 8px;
+		padding: 8px 12px;
+		overflow-x: auto;
+		border-bottom: 1px solid var(--l1);
+	}
+	.sqq-keys.cmp .sqq-cmp { display: flex; }
+	.sqq-chip {
+		flex: none;
+		min-height: 36px;
+		padding: 0 14px;
+		border: 1px solid var(--l2, rgba(255,255,255,.12));
+		border-radius: 18px;
+		background-color: var(--l1);
+		color: var(--t1);
+		font-family: var(--mono);
+		font-size: 14px;
+		&.best {
+			border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+			background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+			color: var(--accent);
+		}
+	}
+	.sqq-krow {
+		display: flex;
+		gap: 6px;
+		padding: 6px 8px;
+		align-items: center;
+	}
+	.sqq-k {
+		flex: 1;
+		min-width: 32px;
+		height: var(--tp-ctl);
+		border: 0;
+		border-radius: 8px;
+		background-color: var(--l1);
+		color: var(--t1);
+		font-family: var(--mono);
+		font-size: 16px;
+	}
+	.sqq-krun {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: var(--tp-ctl);
+		padding: 0 16px;
+		border: 0;
+		border-radius: 22px;
+		background-color: #f2f2f2;
+		color: #111;
+		font-weight: 600;
+		&.stop { background-color: var(--bad); color: #fff; }
+	}
+
+	/* ------------------------------------------------ SQL log page */
+	.tn-sql.logged .sq-drawer {
+		position: absolute;
+		inset: 0;
+		z-index: 6;
+		height: auto;
+		max-height: none;
+		background-color: var(--bg, #111214);
+	}
+	.sq-log {
+		> .sqq-head { display: grid; }
+		.sq-log-t, .sq-log-head .icon-btn, .sq-log-body { display: none; }
+		.sq-log-head { padding: 8px 12px; }
+		.sq-log-head .seg.mode-seg { height: 44px; padding: 3px; border-radius: 12px; }
+		.sq-log-head .seg button { height: 38px; padding: 0 12px; border-radius: 9px; font-size: 14px; }
+		.sq-log-head .btn.sm { min-height: var(--tp-ctl); padding: 0 12px; }
+		.sqq-log-list {
+			display: block;
+			flex: 1;
+			min-height: 0;
+			overflow-y: auto;
+			padding-bottom: var(--bp-clear);
+		}
+	}
+	.sqq-log-row {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		width: 100%;
+		min-height: var(--tp-row-lg);
+		padding: 10px 16px;
+		border: 0;
+		border-bottom: 1px solid var(--l1);
+		background-color: transparent;
+		text-align: left;
+	}
+	.sqq-log-sql {
+		font-size: 13px;
+		color: var(--t1);
+		white-space: pre-wrap;
+		max-height: 4.2em;
+		overflow: hidden;
+	}
+	.sqq-log-meta { font-size: 12px; color: var(--t3); }
+
+	/* ------------------------------------------------ Plot page */
+	.tn-sql .sq-sheet:has(.sq-plot.on) {
+		position: absolute;
+		inset: 0;
+		width: auto;
+		max-width: none;
+		z-index: 6;
+		background-color: var(--bg, #111214);
+		.sq-grip, .sq-sheet-head { display: none; }
+	}
+	.sq-plot {
+		.sq-pl-head, .sq-pl-opts, .sq-pl-cols { display: none; }
+		.sq-pl { display: none; }
+	}
+	.sqq-pl {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		position: relative;
+		padding-bottom: var(--bp-clear);
+		> .sqq-head { display: grid; }
+	}
+	.sqq-pl-chips {
+		display: flex;
+		gap: 8px;
+		padding: 10px 12px;
+		overflow-x: auto;
+		flex: none;
+	}
+	.sqq-pchip { flex: none; font-family: var(--mono); }
+	.sqq-pchip-k { color: var(--t3); font-family: var(--sans, inherit); }
+	.sqq-pchip-dot {
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background-color: var(--c, var(--t4));
+	}
+	.sqq-pchip-y2 { font-size: 11px; opacity: .8; }
+	.sqq-pl-side {
+		display: none;
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		padding: 4px 12px;
+	}
+	.sqq-pl.sideways .sqq-pl-side { display: block; }
+	.sqq-pl-slot { display: none; flex: 1; min-height: 0; }
+	.sqq-pl.numeric .sqq-pl-slot { display: flex; }
+	.sqq-pl-slot .sq-pl-chart { flex: 1; min-height: 200px; }
+	/* The phone's floor for text: the layout's label widths assume 11px. */
+	.sqq-pl-slot .sq-pl-ticks .tk { font-size: 11px; }
+	.sqq-pl-row {
+		display: grid;
+		grid-template-columns: 38% 1fr 44px;
+		align-items: center;
+		gap: 8px;
+		min-height: 32px;
+		&.held .sqq-pl-lb { color: var(--t1); font-weight: 600; }
+	}
+	.sqq-pl-lb {
+		text-align: right;
+		font-size: 14px;
+		color: var(--t2);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.sqq-pl-tr { position: relative; height: 22px; }
+	.sqq-pl-bar {
+		position: absolute;
+		top: calc(22px / var(--n, 1) * var(--k, 0));
+		left: 0;
+		width: var(--w);
+		height: calc(22px / var(--n, 1));
+		border-radius: 0 6px 6px 0;
+		background-color: var(--c);
+		&.st { top: 0; height: 22px; left: var(--x); border-radius: 0; }
+	}
+	.sqq-pl-pt {
+		position: absolute;
+		top: 6px;
+		left: calc(var(--x) - 5px);
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		background-color: var(--c);
+		&.line::before {
+			content: "";
+			position: absolute;
+			right: 5px;
+			top: 4px;
+			height: 2px;
+			width: 400px;
+			max-width: calc(var(--x));
+			background-color: color-mix(in srgb, var(--c) 50%, transparent);
+		}
+	}
+	.sqq-pl-v { font-size: 12px; color: var(--t3); text-align: right; }
+	.sqq-pl-rd:not([hidden]) {
+		position: absolute;
+		left: 40%;
+		right: 12px;
+		top: calc(52px + 56px + 4px + var(--row, 0) * 32px + 30px);
+		z-index: 3;
+		padding: 8px 12px;
+		border-radius: 12px;
+		background-color: var(--glass, #2a2b30);
+		box-shadow: 0 6px 20px rgba(0,0,0,.4);
+		font-size: 13px;
+		color: var(--t1);
+	}
+	.sqq-pl-rv { color: var(--t2); font-size: 12px; }
+
+	/* ------------------------------------------------ Schema pages */
+	.mdl-layer.sqq-et-layer {
+		padding: 0;
+		background: var(--bg, #111214);
+		align-items: stretch;
+		justify-content: stretch;
+	}
+	.mdl.sqq-et {
+		width: 100%;
+		max-width: none;
+		height: 100%;
+		max-height: none;
+		border-radius: 0;
+		box-shadow: none;
+		position: relative;
+		> .mdl-head, > .mdl-body, > .mdl-foot, > .mdl-err { display: none; }
+	}
+	.sqq-et-ph {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		overflow: hidden;
+	}
+	.sqq-et-page {
+		display: flex;
+		flex-direction: column;
+		flex: 1;
+		min-height: 0;
+	}
+	.sqq-et-body {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		padding-bottom: var(--bp-clear);
+	}
+	.sqq-et-bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 4px 4px 4px 16px;
+	}
+	.sqq-et-count { font-size: 13px; color: var(--t3); }
+	.sqq-col, .sqq-key {
+		position: relative;
+		display: flex;
+		border-bottom: 1px solid color-mix(in srgb, var(--t4) 25%, transparent);
+		overflow: hidden;
+	}
+	.sqq-col-main, .sqq-key-main, .sqq-row {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: var(--tp-row-lg);
+		padding: 6px 12px 6px 16px;
+		border: 0;
+		background-color: var(--l1);
+		color: var(--t1);
+		text-align: left;
+		transition: transform 300ms spring(300ms, .15);
+		&.bad .sqq-row-l { color: var(--bad); }
+	}
+	.sqq-g > .sqq-row + .sqq-row {
+		border-top: 1px solid color-mix(in srgb, var(--t4) 25%, transparent);
+	}
+	.sqq-g + .sqq-g { margin-top: 16px; }
+	.sqq-col.swiped .sqq-col-main { transform: translateX(-96px); }
+	.sqq-col-rm {
+		position: absolute;
+		right: 0;
+		top: 0;
+		bottom: 0;
+		width: 96px;
+		display: none;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 2px;
+		border: 0;
+		background-color: var(--bad);
+		color: #fff;
+		font-size: 14px;
+	}
+	.sqq-col.swiped .sqq-col-rm { display: flex; }
+	.sqq-col-l { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+	.sqq-col-n { font-family: var(--mono); font-size: 16px; color: var(--t1); }
+	.sqq-col-t, .sqq-row-s {
+		font-family: var(--mono);
+		font-size: 12px;
+		color: var(--t3);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.sqq-row-l { font-size: var(--tp-text); }
+	.sqq-grip {
+		color: var(--t3);
+		display: inline-grid;
+		place-items: center;
+		flex: none;
+		width: 44px;
+		height: 44px;
+		margin-left: -12px;
+		margin-right: -8px;
+	}
+	.sqq-grip[hidden] { display: none; }
+	/* Edit order: the held column floats over the rows sliding out of its way. */
+	.sqq-g.reordering .sqq-col { transition: transform 0.2s var(--out); }
+	.sqq-g.reordering .sqq-col.lifted {
+		z-index: 2;
+		transition: none;
+		background-color: var(--l2);
+		box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+	}
+	.sqq-flags { display: flex; gap: 6px; }
+	.sqq-flag {
+		padding: 2px 7px;
+		border-radius: 6px;
+		border: 1px solid currentColor;
+		font-family: var(--mono);
+		font-size: 11px;
+		&.warn { color: var(--warn); }
+		&.acc { color: var(--accent); }
+		&.dim { color: var(--t3); }
+	}
+	.sqq-col-tr { display: flex; align-items: center; }
+	.sqq-add {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		width: 100%;
+		min-height: var(--tp-row);
+		padding: 0 16px;
+		border: 0;
+		background-color: transparent;
+		color: var(--accent);
+		font-size: var(--tp-text);
+	}
+	.sqq-undo {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		margin: 10px 12px;
+		padding: 0 4px 0 14px;
+		border-radius: 12px;
+		background-color: var(--l1);
+		font-size: 14px;
+		color: var(--t2);
+	}
+	.sqq-et-sql {
+		margin: 12px;
+		padding: 12px;
+		border-radius: 12px;
+		background-color: var(--l1);
+		font-family: var(--mono);
+		font-size: 12px;
+		white-space: pre-wrap;
+		color: var(--t2);
+	}
+	.sqq-et-note {
+		position: absolute;
+		left: 12px;
+		right: 12px;
+		bottom: calc(var(--bp-clear) + 8px);
+		padding: 10px 12px;
+		border-radius: 12px;
+		background-color: color-mix(in srgb, var(--warn) 18%, var(--bg2, #1c1d21));
+		font-size: 13px;
+		color: var(--t1);
+	}
+	.sqq-field {
+		display: block;
+		width: calc(100% - 24px);
+		margin: 0 12px;
+		min-height: var(--tp-ctl);
+		padding: 0 12px;
+		border: 1px solid var(--l2, rgba(255,255,255,.12));
+		border-radius: 12px;
+		background-color: var(--l1);
+		color: var(--t1);
+		font-size: 16px;
+	}
+	.sqq-trow .sqq-tin {
+		flex: 1;
+		min-width: 0;
+		min-height: var(--tp-ctl);
+		border: 0;
+		background: transparent;
+		text-align: right;
+		color: var(--t2);
+		font-family: var(--mono);
+		font-size: 15px;
+	}
+
+	/* ------------------------------------------------ Pragmas page */
+	.sq-pragmas.on {
+		position: relative;
+		.sq-pr-scroll, .sq-pr-foot { display: none; }
+	}
+	.sqq-pr {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		position: relative;
+		> .sqq-head { display: grid; }
+	}
+	.sqq-pr-list {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		padding-bottom: calc(var(--bp-clear) + 72px);
+	}
+	.sqq-pr-find.sqp-filter { height: var(--tp-row); margin: 8px 16px 4px; }
+	.sqq-pr.picking .sqq-pr-list { display: none; }
+	.sqq-pr-pick:not([hidden]) {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		display: flex;
+		flex-direction: column;
+		> .sqq-head { display: grid; }
+	}
+	.sqq-pr-row {
+		border-bottom: 1px solid color-mix(in srgb, var(--t4) 25%, transparent);
+		&:last-child { border-bottom: 0; }
+		.sqq-pr-help { margin: 0; padding: 0 16px 10px; font-size: 12px; color: var(--t3); }
+	}
+	.sqq-pr-main {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-height: var(--tp-row-lg);
+		padding: 6px 12px 4px 16px;
+		background-color: transparent;
+	}
+	.sqq-pr-l { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+	.sqq-pr-t { font-size: 16px; color: var(--t1); display: flex; align-items: center; gap: 6px; }
+	.sqq-pr-dot {
+		display: none;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background-color: var(--warn);
+	}
+	.sqq-pr-row.changed .sqq-pr-dot { display: inline-block; }
+	.sqq-pr-n { font-family: var(--mono); font-size: 12px; color: var(--t3); }
+	.sqq-pr-v { display: flex; align-items: center; gap: 4px; color: var(--t2); font-size: 15px; }
+	.sqq-pr-num {
+		flex: none;
+		width: 132px;
+		min-height: var(--tp-ctl);
+		padding: 0 10px;
+		border: 0;
+		border-radius: 10px;
+		background-color: var(--l1);
+		text-align: right;
+		font-family: var(--mono);
+		color: var(--t2);
+		font-size: 15px;
+	}
+	/* A number's row is its field: a tap anywhere on it focuses the input. */
+	.sqq-pr-main.num { cursor: text; }
+	.sqq-pr-main.num .sqq-pr-num { height: var(--tp-ctl); }
+	.sqq-pr-opt {
+		display: flex;
+		align-items: center;
+		width: 100%;
+		min-height: var(--tp-row);
+		padding: 0 16px;
+		border: 0;
+		border-bottom: 1px solid color-mix(in srgb, var(--t4) 25%, transparent);
+		background-color: transparent;
+		color: var(--t1);
+		font-size: var(--tp-text);
+		.sqq-pr-ol { flex: 1; text-align: left; }
+		.sqq-pr-ck { color: var(--accent); visibility: hidden; }
+		.sqq-pr-ck.on { visibility: visible; }
+	}
+	.sqq-pr-note { margin: 12px 16px; color: var(--t3); font-size: 13px; }
+
+	/* ------------------------------------------------ Sheets */
+	.mdl-layer.sqq-held { display: none; }
+	.ps-sheet.sqq-dlg {
+		.mdl {
+			width: auto;
+			max-width: none;
+			max-height: none;
+			margin: 0;
+			border: 0;
+			border-radius: 0;
+			box-shadow: none;
+			background: transparent;
+		}
+		.mdl-head, .mdl-foot { display: none; }
+		input[type="checkbox"], .chk { min-width: 24px; min-height: 24px; }
+		/* Every control a thumb's 44pt: checkboxes are their whole row. */
+		.sel, select, .btn, .cbx { min-height: var(--tp-ctl); }
+		.sel-btn { height: var(--tp-ctl); font-size: var(--tp-text); }
+		.fm-row { align-items: center; }
+		.fm-ctl { min-height: var(--tp-ctl); }
+		.fm-ctl > .cbx { flex: 1; font-size: var(--tp-text); }
+		/* The desktop's list | options columns stack at 390pt. */
+		.sq-ex, .sq-ic-main {
+			display: flex;
+			flex-direction: column;
+			align-items: stretch;
+			gap: 16px;
+		}
+		.sq-ex-pick, .sq-ex-opts, .sq-ic-files, .sq-ic-opts {
+			width: auto;
+			min-width: 0;
+		}
+		/* The sheet scrolls; the table list doesn't scroll inside it. */
+		.sq-ex-pick-list { max-height: none; overflow: visible; }
+		.sq-ex-pick-head { height: var(--tp-row); }
+		.sq-ex-pick-head .cbx, .sq-ex-it .cbx { height: var(--tp-ctl); font-size: var(--tp-text); }
+		.ps-primary {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+		}
+	}
+}
+
+@keyframes sqqPush {
+	from {
+		transform: translateX(100%);
+	}
+	to {
+		transform: translateX(0);
+	}
+}
+
+@keyframes sqqPushFade {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}

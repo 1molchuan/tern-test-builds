@@ -45,12 +45,30 @@ use crate::view::{
 		menus::{self, FileScope},
 		patch_view::{self, Zeros},
 	},
+	touch::{self, Haptic},
 };
 
 /// Row height (px); matches `.ki-row` in git-inspector.css.
 pub const ROW: f32 = 24.0;
+/// A phone's two-line file row (px): the name over its directory
+/// (`.kp-row` in git-phone.css).
+const PHONE_ROW: f32 = 56.0;
+/// A phone's one-line tree row (px): folders, and files under them.
+const PHONE_TREE_ROW: f32 = 48.0;
 /// Indent per tree level (px).
 const INDENT: f32 = 14.0;
+
+/// The row stride of the file lists: the desktop's compact rows, a finger's
+/// on the phone (two lines with paths, one in a tree).
+pub const fn stride(app: &Tern) -> f32 {
+	if !crate::view::phone::on(app) {
+		ROW
+	} else if app.session.settings.git.path_tree {
+		PHONE_TREE_ROW
+	} else {
+		PHONE_ROW
+	}
+}
 
 /// Which sheet lists are in: a git block's inspector (a commit, a range or
 /// a working tree) or the Files pane's Changes tab (the working tree).
@@ -126,6 +144,8 @@ pub struct Lists {
 	/// The cursors of the lists before the sheet last rebuilt (a list of
 	/// the same kind takes its cursor over).
 	cursors:    Vec<(ListKind, usize)>,
+	/// The phone's filter: only paths containing it show (any case).
+	pub filter: String,
 }
 
 impl Lists {
@@ -160,7 +180,7 @@ pub enum ListKind {
 
 impl ListKind {
 	/// The diff scope a row opens.
-	fn scope(&self) -> Scope {
+	pub(super) fn scope(&self) -> Scope {
 		match self {
 			Self::Commit(id) => Scope::Commit(id.clone()),
 			Self::Range { oldest, newest } => {
@@ -302,9 +322,17 @@ struct Dir<'a> {
 /// The tree has folders first, each level sorted by name, single-child
 /// folder chains compacted, and the folders in `closed` (keys
 /// `prefix + path`) hiding their contents.
-pub fn flatten(entries: &[Entry], tree: bool, prefix: &str, closed: &Keys) -> Vec<Item> {
+pub fn flatten(
+	entries: &[Entry],
+	tree: bool,
+	prefix: &str,
+	closed: &Keys,
+	filter: &str,
+) -> Vec<Item> {
+	let filter = filter.trim().to_lowercase();
+	let shows = |e: &Entry| filter.is_empty() || e.path.to_lowercase().contains(&filter);
 	if !tree {
-		let mut order: Vec<usize> = (0..entries.len()).collect();
+		let mut order: Vec<usize> = (0..entries.len()).filter(|&i| shows(&entries[i])).collect();
 		order.sort_by(|&a, &b| entries[a].path.cmp(&entries[b].path));
 		return order
 			.into_iter()
@@ -312,7 +340,7 @@ pub fn flatten(entries: &[Entry], tree: bool, prefix: &str, closed: &Keys) -> Ve
 			.collect();
 	}
 	let mut root = Dir::default();
-	for (i, e) in entries.iter().enumerate() {
+	for (i, e) in entries.iter().enumerate().filter(|(_, e)| shows(e)) {
 		let mut dir = &mut root;
 		dir.count += 1;
 		let mut parts = e.path.split('/').peekable();
@@ -426,10 +454,11 @@ pub struct List {
 /// `sheet` (rows mount as the engine settles its window).
 pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entries: Vec<Entry>) {
 	let tree = app.session.settings.git.path_tree;
+	let stride = stride(app);
 	let Some(lists) = sheet.lists(app) else {
 		return;
 	};
-	let items = flatten(&entries, tree, kind.prefix(), &lists.closed);
+	let items = flatten(&entries, tree, kind.prefix(), &lists.closed, &lists.filter);
 	let label = match kind {
 		ListKind::Unstaged => "Unstaged files",
 		ListKind::Staged => "Staged files",
@@ -442,7 +471,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 	)
 	.root;
 	app.ui.set_state(host, TreeNav::default());
-	app.ui.set_uniform_items_css(host, items.len(), ROW);
+	app.ui.set_uniform_items_css(host, items.len(), stride);
 	app.ui.set_items(host, Items {
 		mount:   Box::new(move |app: &mut Tern, at| mount_slot(app, sheet, host, at)),
 		unmount: Box::new(|app: &mut Tern, _, el| app.ui.remove(el)),
@@ -598,7 +627,7 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 		}
 	};
 	let scroll = sheet.lists(app).map_or(ev.current, |l| l.scroll);
-	let stride = app.ui.zoom_of(ev.current).window(ROW);
+	let stride = app.ui.zoom_of(ev.current).window(stride(app));
 	let rows: Vec<_> = items
 		.iter()
 		.map(|item| match item {
@@ -719,9 +748,11 @@ fn list_key(app: &mut Tern, sheet: Sheet, ev: &mut Event) {
 	ev.stop();
 }
 
-/// Re-computes every list's rows in `sheet` (a folder opened or closed).
-fn relayout(app: &mut Tern, sheet: Sheet) {
+/// Re-computes every list's rows in `sheet` (a folder opened or closed,
+/// the filter changed).
+pub(super) fn relayout(app: &mut Tern, sheet: Sheet) {
 	let tree = app.session.settings.git.path_tree;
+	let stride = stride(app);
 	let Tern { ui, stage, git, .. } = app;
 	let lists = match sheet {
 		Sheet::Block(id) => stage.git_mut(id).map(|v| &mut v.inspector.panel.lists),
@@ -730,10 +761,10 @@ fn relayout(app: &mut Tern, sheet: Sheet) {
 	let Some(lists) = lists else {
 		return;
 	};
-	let closed = &lists.closed;
+	let (closed, filter) = (&lists.closed, &lists.filter);
 	for list in &mut lists.all {
-		let items = flatten(&list.entries, tree, list.kind.prefix(), closed);
-		ui.set_uniform_items_css(list.host, items.len(), ROW);
+		let items = flatten(&list.entries, tree, list.kind.prefix(), closed, filter);
+		ui.set_uniform_items_css(list.host, items.len(), stride);
 		ui.toggle_class(list.host, "tree", tree);
 		list.items = Rc::new(items);
 		list.marks = None;
@@ -789,6 +820,7 @@ fn marks(app: &Tern, sheet: Sheet, kind: &ListKind) -> Marks {
 pub fn refill(app: &mut Tern, sheet: Sheet) {
 	let _span = tracing::trace_span!("git_files_fill").entered();
 	let count = sheet.lists(app).map_or_default(|l| l.all.len());
+	let stride = stride(app);
 	for i in 0..count {
 		let Some((host, len, kind)) = sheet
 			.lists(app)
@@ -797,8 +829,8 @@ pub fn refill(app: &mut Tern, sheet: Sheet) {
 		else {
 			return;
 		};
-		// Rows are `ROW` px at the sheet's zoom (`--tn-zoom`).
-		app.ui.set_uniform_items_css(host, len, ROW);
+		// Rows are `stride` px at the sheet's zoom (`--tn-zoom`).
+		app.ui.set_uniform_items_css(host, len, stride);
 		let Some(list) = sheet.lists(app).and_then(|l| l.all.get(i)) else {
 			return;
 		};
@@ -859,6 +891,10 @@ fn mount_row(
 	marks: &Marks,
 	tree: bool,
 ) {
+	if crate::view::phone::on(app) {
+		phone_row(app, sheet, host, kind, entries, item, at, marks, tree);
+		return;
+	}
 	match item {
 		Item::Folder { key, path, label, depth, closed, count } => {
 			let r = ui!(&mut app.ui, host =>
@@ -877,13 +913,7 @@ fn mount_row(
 					toggle_folder(app, sheet, &k);
 				});
 			if kind.wip() {
-				let prefix = format!("{path}/");
-				let under: Vec<String> = entries
-					.iter()
-					.filter(|e| e.path.starts_with(&prefix))
-					.map(|e| e.path.clone())
-					.collect();
-				row_actions(app, sheet, r.acts, kind, &under, false);
+				row_actions(app, sheet, r.acts, kind, &under(entries, path), false);
 			}
 		},
 		Item::File { entry, depth } => {
@@ -1002,6 +1032,186 @@ fn mount_row(
 				});
 		},
 	}
+}
+
+/// The paths of `entries` under folder `path`.
+fn under(entries: &[Entry], path: &str) -> Vec<String> {
+	let prefix = format!("{path}/");
+	entries
+		.iter()
+		.filter(|e| e.path.starts_with(&prefix))
+		.map(|e| e.path.clone())
+		.collect()
+}
+
+/// Mounts row `item` the phone's way into its slot `host`: a finger's row
+/// (the name over its directory, or one line in a tree) with its trailing
+/// stage or unstage button, its swipes and its long press (the file's
+/// sheet).
+#[expect(clippy::too_many_arguments, reason = "one row's rendering inputs")]
+fn phone_row(
+	app: &mut Tern,
+	sheet: Sheet,
+	host: NodeId,
+	kind: &ListKind,
+	entries: &Rc<Vec<Entry>>,
+	item: &Item,
+	at: usize,
+	marks: &Marks,
+	tree: bool,
+) {
+	match item {
+		Item::Folder { key, path, label, depth, closed, count } => {
+			let r = ui!(&mut app.ui, host =>
+				<div class="ki-row ki-folder kp-row kp-one tp-press" class:closed={*closed} class:focus={marks.cursor == Some(at)} title={path.clone()}
+					aria-expanded={if *closed { "false" } else { "true" }}>
+					<i:chev class="fchev"/>
+					<i:folder class="fic"/>
+					<span class="ki-name">{label.clone()}</span>
+					<span class="ki-count">{fmt::count(*count, "file", "files")}</span>
+					<span ref=acts class="kp-acts"/>
+				</div>
+			);
+			indent(app, r.root, *depth, tree);
+			let k = key.clone();
+			app.ui
+				.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+					toggle_folder(app, sheet, &k);
+				});
+			if kind.wip() {
+				let paths = under(entries, path);
+				stage_button(app, sheet, r.acts, kind, label, paths, false);
+			}
+		},
+		Item::File { entry, depth } => {
+			let e = &entries[*entry];
+			let (dir, name) = fmt::split_path(&e.path);
+			let change = e.change;
+			let conflict = change == Some(Change::Conflicted);
+			let active = marks.active.as_deref() == Some(e.path.as_str());
+			let r = ui!(&mut app.ui, host =>
+				<div class="ki-row ki-file kp-row tp-press" class:kp-one={tree} class:on={active} class:focus={marks.cursor == Some(at)}
+					class:dim={change.is_none()} class:conflict={conflict}>
+					<span ref=st class="ki-st"/>
+					<span class="kp-txt">
+						<span class="kp-l1">
+							<span class="ki-name">{name.to_owned()}</span>
+							if let Some(old) = &e.old_path { <span class="ki-from">{format!("← {}", fmt::split_path(old).1)}</span> }
+							<span ref=stat class="ki-stat"/>
+						</span>
+						if !tree && !dir.is_empty() { <span class="kp-dir">{dir.to_owned()}</span> }
+					</span>
+					<span ref=acts class="kp-acts"/>
+				</div>
+			);
+			indent(app, r.root, *depth, tree);
+			app.ui.set_attr(r.root, "aria-label", e.path.clone());
+			match change {
+				Some(c) => {
+					app.ui.add_class(r.st, c.as_str());
+					app.ui.set_text(r.st, c.marker());
+					app.ui.set_attr(r.st, "title", c.as_str());
+				},
+				None => app.ui.add_class(r.st, "same"),
+			}
+			if e.stats && change.is_some() {
+				if e.binary {
+					ui!(&mut app.ui, r.stat => <span class="bin">"bin"</span>);
+				} else {
+					patch_view::diffstat(
+						&mut app.ui,
+						r.stat,
+						Diffstat { added: e.adds as usize, removed: e.dels as usize },
+						Zeros::Omit,
+					);
+				}
+			}
+			if kind.wip() {
+				stage_button(app, sheet, r.acts, kind, name, vec![e.path.clone()], conflict);
+				super::swipe::attach(app, sheet, r.root, kind, &e.path, conflict);
+			}
+			let request = DiffRequest {
+				path:       e.path.clone(),
+				old_path:   e.old_path.clone(),
+				scope:      kind.scope(),
+				whitespace: Default::default(),
+			};
+			let mode = if change.is_none() {
+				OpenMode::File
+			} else {
+				OpenMode::Diff
+			};
+			let row = r.root;
+			app.ui
+				.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+					if super::swipe::swallow(app, row) {
+						return;
+					}
+					open(app, sheet, request.clone(), mode);
+				});
+			let (p, scope, list) = (e.path.clone(), kind.menu(), kind.clone());
+			app.ui
+				.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+					if ev.button == PointerButton::Secondary {
+						// A long press: the file's sheet (a commit's files keep the
+						// menu).
+						ev.prevent();
+						ev.stop();
+						if list.wip() {
+							touch::haptic(app, Haptic::Medium);
+							super::sheets::file(app, sheet, &list, &p);
+						} else if let Some(origin) = sheet.origin(app) {
+							menus::file(app, &origin, &p, scope.clone(), ev.x, ev.y);
+						}
+					} else if ev.button == PointerButton::Primary {
+						press_row(app, sheet, &list, at);
+					}
+				});
+		},
+	}
+}
+
+/// The trailing 44 px button of a phone row for `paths` (a file, or a
+/// folder's files) named `name`: + stages (✓ marks a conflict resolved), −
+/// unstages, with a light impact.
+fn stage_button(
+	app: &mut Tern,
+	sheet: Sheet,
+	acts: NodeId,
+	kind: &ListKind,
+	name: &str,
+	paths: Vec<String>,
+	conflict: bool,
+) {
+	let staged = *kind == ListKind::Staged;
+	let label = if staged {
+		format!("Unstage {name}")
+	} else if conflict {
+		format!("Mark {name} resolved")
+	} else {
+		format!("Stage {name}")
+	};
+	let b = ui!(&mut app.ui, acts =>
+		<button class="kp-stage tp-press tp-btn" class:un={staged} tabindex="-1" aria-label={label.clone()} title={label}
+			on:click={move |app: &mut Tern, ev| {
+				ev.stop();
+				if let Some(origin) = sheet.origin(app) {
+					let op = if staged { Op::Unstage(paths.clone()) } else { Op::Stage(paths.clone()) };
+					git::run(app, &origin, op);
+				}
+				touch::haptic(app, Haptic::Light);
+				app.render();
+			}}/>
+	)
+	.root;
+	let icon = if staged {
+		Icon::Minus
+	} else if conflict {
+		Icon::Check
+	} else {
+		Icon::Plus
+	};
+	ui!(&mut app.ui, b => <span class="kp-sc">{icon}</span>);
 }
 
 /// Opens `request` of the sheet's repository. In a block on it, in its
@@ -1215,7 +1425,7 @@ mod tests {
 	#[test]
 	fn flat_mode_sorts_by_path() {
 		let entries = vec![entry("src/b.rs"), entry("README.md"), entry("src/a.rs")];
-		let items = flatten(&entries, false, "c:", &Keys::default());
+		let items = flatten(&entries, false, "c:", &Keys::default(), "");
 		let order: Vec<&str> = items
 			.iter()
 			.map(|i| match i {
@@ -1235,7 +1445,7 @@ mod tests {
 			entry("Cargo.toml"),
 			entry("docs/guide/intro.md"),
 		];
-		let items = flatten(&entries, true, "c:", &Keys::default());
+		let items = flatten(&entries, true, "c:", &Keys::default(), "");
 		assert_eq!(labels(&items, &entries), [
 			"crates/tern/ (3)",
 			"  src/view/ (2)",
@@ -1253,11 +1463,21 @@ mod tests {
 	fn closed_folders_hide_their_contents_by_prefixed_key() {
 		let entries = vec![entry("a/x.rs"), entry("a/b/y.rs"), entry("a/b/z.rs"), entry("c.rs")];
 		let closed = Keys::from_iter([String::from("u:a/b")]);
-		let items = flatten(&entries, true, "u:", &closed);
+		let items = flatten(&entries, true, "u:", &closed, "");
 		assert_eq!(labels(&items, &entries), ["a/ (3)", "  b/ (2) +", "  x.rs", "c.rs"]);
 		// Another list's prefix does not collapse it.
-		let items = flatten(&entries, true, "s:", &closed);
+		let items = flatten(&entries, true, "s:", &closed, "");
 		assert_eq!(items.len(), 6);
+	}
+
+	#[test]
+	fn the_filter_keeps_matching_paths_in_either_layout() {
+		let entries =
+			vec![entry("crates/acpchat/src/a.rs"), entry("crates/app/b.rs"), entry("Cargo.toml")];
+		let flat = flatten(&entries, false, "u:", &Keys::default(), " ACP ");
+		assert_eq!(labels(&flat, &entries), ["a.rs"]);
+		let tree = flatten(&entries, true, "u:", &Keys::default(), "acp");
+		assert_eq!(labels(&tree, &entries), ["crates/acpchat/src/ (1)", "  a.rs"]);
 	}
 
 	#[test]

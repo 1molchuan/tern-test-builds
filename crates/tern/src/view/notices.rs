@@ -16,6 +16,14 @@
 //! front, on that pane (switching tab and session). While Tern is the
 //! active app nothing posts: the banners ([`super::banners`]) say it.
 //! Entries already in the inbox when the window opens never post.
+//!
+//! **Approvals answer from the notification** (the lock screen's long press):
+//! a program waiting on you with a structured approval (an omp tool asking,
+//! `status:"ask"`) posts Allow once, Allow for this session (when it offers
+//! scopes), Deny and Open in Tern. An answer goes to the program as the
+//! approval's own buttons send it, without bringing Tern forward, and the
+//! notification is replaced by the outcome ("Allowed once · omp
+//! continues").
 
 use stencil_system::Notification;
 
@@ -90,12 +98,20 @@ pub const fn posts(alert: Alert, active: bool, agents: &AgentSettings) -> bool {
 	}
 }
 
-/// A click on notification `id`: a pane's brings Tern forward, this window
-/// in front, on that pane. False for another notification.
-pub fn clicked(app: &mut Tern, id: &str) -> bool {
+/// A click on notification `id` (on its `action` button, if any).
+///
+/// An approval's answer goes to its program and the outcome replaces the
+/// notification; anything else brings Tern forward, this window in front, on
+/// that pane. False for another notification.
+pub fn clicked(app: &mut Tern, id: &str, action: Option<&str>) -> bool {
 	let Some(pane) = pane_of(id) else {
 		return false;
 	};
+	if let Some(answer) = action.and_then(Answer::of)
+		&& answer_approval(app, pane, answer)
+	{
+		return true;
+	}
 	app.system.activate_app();
 	app.notices.raise = true;
 	if app.session.pane(pane).is_some() {
@@ -127,13 +143,134 @@ fn notification(s: &Session, e: &Entry) -> Option<Notification> {
 		.filter(|&space| space != s.space)
 		.and_then(|space| s.space_of(space))
 		.map(|sp| sp.name.clone());
+	let actions = approval(s, row.pane).map_or_default(|a| a.actions());
 	Some(Notification {
 		id: id(row.pane),
 		title: row.label,
 		subtitle: session,
 		body,
+		actions,
 		..Notification::default()
 	})
+}
+
+/// An answer from a notification's button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+	/// Allow only this time.
+	Once,
+	/// Allow for this session.
+	Session,
+	/// Deny.
+	Deny,
+}
+
+impl Answer {
+	/// The answer of button `action`; `None` for Open in Tern.
+	fn of(action: &str) -> Option<Self> {
+		match action {
+			"allow-once" => Some(Self::Once),
+			"allow-session" => Some(Self::Session),
+			"deny" => Some(Self::Deny),
+			_ => None,
+		}
+	}
+
+	/// What the notification says once answered.
+	const fn outcome(self) -> &'static str {
+		match self {
+			Self::Once => "Allowed once",
+			Self::Session => "Allowed for this session",
+			Self::Deny => "Denied",
+		}
+	}
+}
+
+/// A structured approval a program waits on: an omp tool asking.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Approval {
+	/// Its surface.
+	sf:     String,
+	/// The asking node.
+	node:   String,
+	/// It offers scopes (once, this session, always).
+	scopes: bool,
+}
+
+impl Approval {
+	/// The notification's buttons for it.
+	fn actions(&self) -> Vec<(String, String)> {
+		let mut out = vec![(String::from("allow-once"), String::from("Allow once"))];
+		if self.scopes {
+			out.push((String::from("allow-session"), String::from("Allow for this session")));
+		}
+		out.push((String::from("deny"), String::from("Deny")));
+		out.push((String::from("open"), String::from("Open in Tern")));
+		out
+	}
+
+	/// The action event `answer` sends, as the approval's own buttons do.
+	fn event(&self, answer: Answer) -> serde_json::Value {
+		let (act, value) = match (answer, self.scopes) {
+			(Answer::Deny, _) => ("deny", None),
+			(Answer::Once, true) => ("allow", Some("once")),
+			(Answer::Session, true) => ("allow", Some("session")),
+			(Answer::Once | Answer::Session, false) => ("allow", None),
+		};
+		let mut ev =
+			serde_json::json!({ "ev": "action", "sf": self.sf, "id": self.node, "act": act });
+		if let Some(value) = value {
+			ev["value"] = serde_json::json!(value);
+		}
+		ev
+	}
+}
+
+/// The approval pane `pane`'s program waits on, if it asks one: a node of
+/// its live surface with `status:"ask"`.
+fn approval(s: &Session, pane: u64) -> Option<Approval> {
+	let surface = s.pane(pane)?.term.as_ref()?.screen().surfaces().live()?;
+	let doc = surface.doc();
+	let mut stack = vec![doc.root()];
+	while let Some(node) = stack.pop() {
+		if node.prop("status").and_then(serde_json::Value::as_str) == Some("ask") {
+			let confirm = node.prop("confirm").and_then(serde_json::Value::as_str);
+			return Some(Approval {
+				sf:     surface.id().to_owned(),
+				node:   node.id().to_owned(),
+				scopes: confirm == Some("scopes"),
+			});
+		}
+		stack.extend(doc.children(node));
+	}
+	None
+}
+
+/// Answers the approval pane `pane` waits on from its notification; false
+/// when it no longer asks.
+fn answer_approval(app: &mut Tern, pane: u64, answer: Answer) -> bool {
+	let Some(asked) = approval(&app.session, pane) else {
+		return false;
+	};
+	let event = asked.event(answer);
+	let Some(term) = app.session.pane_mut(pane).and_then(|p| p.term.as_mut()) else {
+		return false;
+	};
+	term.respond(|s| s.surface_event(&event));
+	let label = app.session.pane(pane).map_or_default(|p| p.label());
+	let body = match answer {
+		Answer::Deny => String::from(answer.outcome()),
+		_ => format!("{} · {label} continues", answer.outcome()),
+	};
+	app.system.notify(Notification {
+		id: id(pane),
+		title: label,
+		body,
+		silent: true,
+		..Notification::default()
+	});
+	app.render();
+	true
 }
 
 /// Pane `pane`'s notification id.
@@ -250,11 +387,11 @@ mod tests {
 		let mut app = Tern::new(s);
 		app.session.set_wake(stencil_thread::Wake::Noop);
 		assert_ne!(app.session.focus_id(), Some(first));
-		assert!(clicked(&mut app, &id(first)));
+		assert!(clicked(&mut app, &id(first), None));
 		assert_eq!(app.session.focus_id(), Some(first), "the pane's session and tab come back");
 		assert!(take_raise(&mut app), "the window comes to the front");
 		assert!(!take_raise(&mut app), "once");
-		assert!(!clicked(&mut app, super::super::carly::NOTIFICATION), "Carly's is hers");
+		assert!(!clicked(&mut app, super::super::carly::NOTIFICATION, None), "Carly's is hers");
 		assert!(!take_raise(&mut app));
 	}
 }

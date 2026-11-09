@@ -154,6 +154,14 @@ pub fn sync(app: &mut Tern) {
 	app.picture.source = wanted;
 }
 
+/// Whether the account's picture has loaded (or failed to), or it has none.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn settled(app: &Tern) -> bool {
+	account::picture(app).is_none_or(|wanted| {
+		app.picture.source.as_ref() == Some(wanted) && app.picture.loading.is_none()
+	})
+}
+
 /// Uploads the picture once it loaded and shows it.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn poll(app: &mut Tern) {

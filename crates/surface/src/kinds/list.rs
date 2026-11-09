@@ -16,7 +16,10 @@
 //! from item data cached in the list's state.
 //! Clicks send `select`, double clicks `activate`, except a ⌘-click
 //! on a link in the item, which opens it; the program owns the selection and
-//! answers with `selected`, which the list keeps in view.
+//! answers with `selected`, which the list keeps in view. On the phone a
+//! finger's tap on a row of a command block's lens sends `activate` at once
+//! ([`tap_opens`]): double-tapping to open is no phone idiom, and selecting a
+//! lens row serves nothing there.
 //!
 //! An `item` renders on its own too (one row outside a list). A `tabs`
 //! strip sends `select` with the tab id.
@@ -397,12 +400,44 @@ fn render_item<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			let id = node.id().to_owned();
 			cx.on(el, kind, move |st: &mut State, ui, e: &mut Event| {
 				// A click on a link in the item opens it instead.
-				if st.link_click(ui, e).is_none() {
-					item_event(st, e, &id, ev);
+				if st.link_click(ui, e).is_some() {
+					return;
 				}
+				let Some(ev) = tapped(st, ui, el, e, ev) else {
+					e.stop();
+					return;
+				};
+				item_event(st, e, &id, ev);
 			});
 		}
 	}
+}
+
+/// Whether `e`, on row element `row`, is a finger's on the phone in a
+/// command block's lens, whose tap opens the row (see the module docs).
+fn tap_opens<A: 'static>(st: &State, ui: &Ui<A>, row: NodeId, e: &Event) -> bool {
+	st.phone
+		&& ui.direct(e.pointer)
+		&& ui
+			.inclusive_ancestors(row)
+			.any(|n| ui.has_class(n, "sf-block"))
+}
+
+/// The event a row's `kind_ev` (`select` for a click, `activate` for a
+/// double click) sends for `e` on row element `row`: a lone tap that opens
+/// ([`tap_opens`]) sends `activate`, and the taps after it and the double
+/// tap they make send nothing (`None`), so one double tap opens once.
+fn tapped<A: 'static>(
+	st: &State,
+	ui: &Ui<A>,
+	row: NodeId,
+	e: &Event,
+	kind_ev: &'static str,
+) -> Option<&'static str> {
+	if !tap_opens(st, ui, row, e) {
+		return Some(kind_ev);
+	}
+	(kind_ev == "select" && e.clicks < 2).then_some("activate")
 }
 
 /// A click (`select`) or double click (`activate`) on item node `id`.
@@ -797,6 +832,10 @@ fn build_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) -> ListDom 
 			if ui.has_class(row, "off") {
 				return;
 			}
+			let Some(ev) = tapped(st, ui, row, e, ev) else {
+				e.stop();
+				return;
+			};
 			let Some(item) = ui
 				.attr(row, "data-item")
 				.and_then(|v| v.text())

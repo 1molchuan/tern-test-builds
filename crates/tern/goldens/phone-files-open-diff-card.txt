@@ -1,0 +1,16 @@
+# A file changed on disk under unsaved text, on an iPhone: the desktop's conflict strip becomes a card
+# under the top bar (files-open-08): a warn icon, `Changed on disk since you edited it`, a line saying
+# what changed and where (the disk's line 26 against your edit to line 120, from the disk version's
+# hunks and the caret), then 44pt pills Compare · Keep mine · Use disk (white).
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file scratch sample.rs
+file select 2833 2835
+type "14"
+file disk-line 26 "pub const RETRY_MS: u64 = 2_000;"
+wait 300
+shot phone-files-open-diff-card

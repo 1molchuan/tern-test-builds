@@ -6,8 +6,13 @@
 //! load plus 900 ms after boot, 300 ms after a mid-scenario `size`, 12 ms per
 //! typed key), in 120 Hz frames that each tick the app and update every
 //! document, like a real display. Background work (worker threads waking the
-//! app) is applied between frames; commands that wait for it
-//! ([`Settle::Until`]) let virtual time follow the wall clock meanwhile.
+//! app) is applied between frames. A command waiting for it
+//! ([`Settle::Until`], [`Awaiting::Work`]) holds virtual time still
+//! meanwhile, still drawing frames as results land, so how long the work
+//! takes in real time never shows in a shot and the same script shoots the
+//! same pixels; a recording films such a wait at its real pace instead. Only
+//! waits on the app's own clock ([`Awaiting::Clock`]) move it, a frame at a
+//! time.
 //! Before the app boots, the session pins the process's wall clock and random
 //! seed ([`stencil_ui::clock::pin`]: [`PINNED_NOW`], [`PINNED_SEED`]), so
 //! every run sees the same dates and randomness.
@@ -80,7 +85,7 @@ use stencil_window::{
 };
 
 use crate::{
-	CommandError, Harness, Settle,
+	Awaiting, CommandError, Harness, Settle,
 	capture::{Caret, capture, release_images},
 	commands::{Commands, Owner},
 	control::{self, Control, PerfCmd},
@@ -113,6 +118,9 @@ pub const RESIZE_MS: f64 = 300.0;
 pub const TYPE_DELAY_MS: f64 = 12.0;
 /// Playwright `mouse.move` steps in the harness.
 pub const MOVE_STEPS: u32 = 4;
+/// How long a wait for background work blocks for a result before it draws
+/// a frame anyway (virtual time standing still).
+const WORK_POLL: Duration = Duration::from_millis(20);
 
 /// Viewport size in CSS px and device scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -164,6 +172,9 @@ struct Slot<A: 'static> {
 	pointer:     [f32; 2],
 	/// Fingers the scenario holds on its touch screen.
 	touches:     synth::Touches,
+	/// The modifier keys the scenario holds down (`keydown Meta` until
+	/// `keyup Meta`): its pointer and key events report them, as a host's do.
+	held:        Modifiers,
 	/// The app's extensions around the document
 	/// ([`App::extensions`](stencil_window::App::extensions); headless, only
 	/// their [`Extension::updated`](stencil_window::Extension::updated)
@@ -371,6 +382,7 @@ impl<A: Harness> Session<A> {
 			viewport,
 			pointer: [viewport.width / 2.0, viewport.height / 2.0],
 			touches: synth::Touches::default(),
+			held: Modifiers::default(),
 			extensions: A::extensions(),
 		};
 		let mut session = Self {
@@ -453,6 +465,7 @@ impl<A: Harness> Session<A> {
 				viewport,
 				pointer: [viewport.width / 2.0, viewport.height / 2.0],
 				touches: synth::Touches::default(),
+				held: Modifiers::default(),
 				extensions: A::extensions(),
 			});
 			self.companions.push(doc);
@@ -658,14 +671,14 @@ impl<A: Harness> Session<A> {
 			Op::Wait(ms) => {
 				self.advance(*ms);
 			},
-			Op::Move { x, y } => self.move_to([*x, *y], MOVE_STEPS, Modifiers::default()),
+			Op::Move { x, y } => self.move_to([*x, *y], MOVE_STEPS, self.held()),
 			Op::Down(at) | Op::Up(at) => {
+				let mods = self.held();
 				if let Some(at) = at {
-					self.move_to(*at, 1, Modifiers::default());
+					self.move_to(*at, 1, mods);
 				}
 				let [x, y] = self.slots[self.target].pointer;
-				let (button, pointer, mods) =
-					(PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
+				let (button, pointer) = (PointerButton::Primary, Pointer::MOUSE);
 				self.input(if matches!(op, Op::Down(_)) {
 					InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods }
 				} else {
@@ -678,7 +691,7 @@ impl<A: Harness> Session<A> {
 					ClickTarget::At(at) => *at,
 					ClickTarget::Selector(selector) => dump::center_of(self.target().doc(), selector)?,
 				};
-				let mods = opts.mods;
+				let mods = synth::with_held(opts.mods, self.held());
 				self.move_to(at, 1, mods);
 				let [x, y] = at;
 				let button = match opts.button {
@@ -695,11 +708,11 @@ impl<A: Harness> Session<A> {
 			},
 			Op::Hover(selector) => {
 				let at = dump::center_of(self.target().doc(), selector)?;
-				self.move_to(at, 1, Modifiers::default());
+				self.move_to(at, 1, self.held());
 			},
 			Op::Wheel { dx, dy, opts } => {
 				let [x, y] = self.slots[self.target].pointer;
-				let mods = opts.mods;
+				let mods = synth::with_held(opts.mods, self.held());
 				self.input(InputEvent::PointerMove { x, y, pointer: Pointer::MOUSE, mods });
 				self.input(InputEvent::Wheel {
 					x,
@@ -759,7 +772,9 @@ impl<A: Harness> Session<A> {
 				self.frame();
 			},
 			Op::KeyDown(combo) | Op::KeyUp(combo) => {
-				self.platform(synth::key_event(combo, matches!(op, Op::KeyDown(_)))?);
+				let held = &mut self.slots[self.target].held;
+				let event = synth::key_event(combo, matches!(op, Op::KeyDown(_)), held)?;
+				self.platform(event);
 				self.frame();
 			},
 			Op::Type(text) => {
@@ -990,6 +1005,7 @@ impl<A: Harness> Session<A> {
 			transparent: false,
 			pointer: [viewport.width / 2.0, viewport.height / 2.0],
 			touches: synth::Touches::default(),
+			held: Modifiers::default(),
 			extensions: A::extensions(),
 		});
 		self.companions.push(doc);
@@ -1189,32 +1205,50 @@ impl<A: Harness> Session<A> {
 					return Ok(());
 				},
 				Settle::Until { done, then } => {
-					self.wait_for(done)?;
+					self.wait_for(|app| Awaiting::work(done(app)))?;
 					self.advance(then);
 					return Ok(());
 				},
-				Settle::Retry(ready) => self.wait_for(ready)?,
+				Settle::Await { on, then } => {
+					self.wait_for(on)?;
+					self.advance(then);
+					return Ok(());
+				},
+				Settle::Retry(ready) => self.wait_for(|app| Awaiting::work(ready(app)))?,
 			}
 		}
 	}
 
-	/// Lets virtual time follow the wall clock, applying background results,
-	/// until `done` holds.
-	fn wait_for(&mut self, done: fn(&A) -> bool) -> Result<(), String> {
+	/// Waits until `on` answers [`Awaiting::Nothing`]. Background work is
+	/// waited for in real time with virtual time standing still, a frame
+	/// drawn after each result and every [`WORK_POLL`] besides: how long the
+	/// work takes never shows. Only while a recording films the wait does
+	/// virtual time follow the wall clock, to show the work at its real pace.
+	/// The app's own clock ([`Awaiting::Clock`]) runs a frame at a time.
+	fn wait_for(&mut self, on: impl Fn(&A) -> Awaiting) -> Result<(), String> {
 		let start = Instant::now();
 		let mut last = start;
-		while !done(&self.app) {
+		loop {
+			let step = match on(&self.app) {
+				Awaiting::Nothing => return Ok(()),
+				Awaiting::Clock => FRAME_MS,
+				Awaiting::Work => {
+					if self.wakes.recv_timeout(WORK_POLL).is_ok() {
+						self.refresh();
+					}
+					if self.recording.is_some() {
+						ms_since(last).max(FRAME_MS)
+					} else {
+						0.0
+					}
+				},
+			};
 			if start.elapsed() > A::TIMEOUT {
 				return Err(format!("timed out after {}s", A::TIMEOUT.as_secs()));
 			}
-			if self.wakes.recv_timeout(Duration::from_millis(20)).is_ok() {
-				self.refresh();
-			}
-			let elapsed = ms_since(last);
 			last = Instant::now();
-			self.advance(elapsed.max(FRAME_MS));
+			self.advance(step);
 		}
-		Ok(())
 	}
 
 	/// Applies pending wakes to every document.
@@ -1617,6 +1651,12 @@ impl<A: Harness> Session<A> {
 		performed
 	}
 
+	/// The modifier keys the scenario holds down on the target
+	/// ([`Slot::held`]).
+	fn held(&self) -> Modifiers {
+		self.slots[self.target].held
+	}
+
 	/// Moves the pointer to `to` in `steps` interpolated moves (Playwright
 	/// `mouse.move`).
 	fn move_to(&mut self, to: [f32; 2], steps: u32, mods: Modifiers) {
@@ -1653,8 +1693,9 @@ impl<A: Harness> Session<A> {
 	/// One key press: key down, then (when the app did not consume it and a
 	/// text field is focused) the IME's `commit`, if it commits on the key,
 	/// and the text or editing command macOS's key bindings would deliver,
-	/// then key up. `typed` is the character for `type`, which takes the
-	/// harness's per-key delay.
+	/// then key up, with `mods` and the modifier keys held ([`Slot::held`]).
+	/// `typed` is the character for `type`, which takes the harness's
+	/// per-key delay.
 	fn press(
 		&mut self,
 		key: platform::Key,
@@ -1662,6 +1703,7 @@ impl<A: Harness> Session<A> {
 		typed: Option<char>,
 		commit: Option<&str>,
 	) {
+		let mods = synth::with_held(mods, self.held());
 		let (ui_key, ui_mods) = (key.lowercase(), mods);
 		let (code, unshifted) = key.us_physical();
 		let physical = stencil_ui::Physical { code, unshifted };
@@ -2183,7 +2225,8 @@ pub fn run_file_observed<A: Harness>(
 			Err(ExecError::Unsupported(what)) => {
 				errln!(
 					"  {file}:{}: skipped `{}` ({what} is not implemented yet)",
-					step.line, step.cmd
+					step.line,
+					step.cmd
 				);
 			},
 			Err(ExecError::Failed(message)) => return Err(step_err(step, message)),
@@ -2212,6 +2255,11 @@ pub fn run_file_observed<A: Harness>(
 
 #[cfg(test)]
 mod tests {
+	use std::sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	};
+
 	use stencil_ui::{DragData, DragOps, DropOp, EventKind, HasUi, Ui, css::Property as P};
 	use stencil_window::{
 		Action, App, Doc, Menu,
@@ -2634,17 +2682,29 @@ mod tests {
 	}
 
 	/// A button counting its clicks and a box whose opacity transitions over
-	/// a second once the button is clicked, with a world command and the
+	/// a second once the button is clicked, with world commands and the
 	/// [`Probe`] extension.
 	struct Lab {
 		/// The UI.
-		ui:      Ui<Self>,
+		ui:       Ui<Self>,
 		/// Clicks the button heard.
-		clicks:  u32,
+		clicks:   u32,
 		/// The fading box.
-		fade:    NodeId,
+		fade:     NodeId,
 		/// The sides `resize-pane` was given.
-		resized: Vec<Side>,
+		resized:  Vec<Side>,
+		/// Wakes the session from the worker.
+		wake:     Wake,
+		/// The last `work` worker answered.
+		answered: Arc<AtomicBool>,
+	}
+
+	impl Lab {
+		/// The fading box's opacity.
+		fn opacity(&self) -> f32 {
+			let style = self.ui.node(self.fade).style();
+			style.computed.number(P::Opacity).expect("an opacity")
+		}
 	}
 
 	impl HasUi for Lab {
@@ -2653,7 +2713,11 @@ mod tests {
 		}
 	}
 
-	impl Doc for Lab {}
+	impl Doc for Lab {
+		fn waker(&mut self, wake: Wake) {
+			self.wake = wake;
+		}
+	}
 
 	/// [`Lab`]'s world commands.
 	#[derive(Clone, Debug, PartialEq, Grammar)]
@@ -2662,6 +2726,29 @@ mod tests {
 		/// runtime's `resize W H`).
 		#[op("resize-pane {side}")]
 		ResizePane(Side),
+		/// Starts a worker that answers after `ms` of real time and waits for
+		/// the answer; `fade`: then for the box's fade to end.
+		#[op("work {ms} [fade]")]
+		Work {
+			/// Real time (ms) the worker takes.
+			ms:   u64,
+			/// Wait for the fade too.
+			fade: bool,
+		},
+	}
+
+	/// Whether [`Lab`]'s worker answered.
+	fn answered(lab: &Lab) -> bool {
+		lab.answered.load(Ordering::Acquire)
+	}
+
+	/// The worker's answer (background work), then the fade (the app's clock).
+	fn faded(lab: &Lab) -> Awaiting {
+		if answered(lab) {
+			Awaiting::clock(lab.opacity() >= 1.0)
+		} else {
+			Awaiting::Work
+		}
 	}
 
 	/// A side.
@@ -2679,9 +2766,28 @@ mod tests {
 		type App = Lab;
 
 		fn run(&self, lab: &mut Lab) -> Result<Settle<Lab>, CommandError> {
-			let Self::ResizePane(side) = self;
-			lab.resized.push(*side);
-			Ok(Settle::NONE)
+			match *self {
+				Self::ResizePane(side) => {
+					lab.resized.push(side);
+					Ok(Settle::NONE)
+				},
+				Self::Work { ms, fade } => {
+					lab.answered.store(false, Ordering::Release);
+					let (flag, wake) = (Arc::clone(&lab.answered), lab.wake.clone());
+					stencil_thread::Builder::new("lab-worker", stencil_thread::Qos::User)
+						.spawn(move || {
+							std::thread::sleep(Duration::from_millis(ms));
+							flag.store(true, Ordering::Release);
+							wake.wake();
+						})
+						.map_err(|e| CommandError::Failed(e.to_string()))?;
+					Ok(if fade {
+						Settle::Await { on: faded, then: 0.0 }
+					} else {
+						Settle::Until { done: answered, then: 0.0 }
+					})
+				},
+			}
 		}
 	}
 
@@ -2794,7 +2900,8 @@ mod tests {
 				let fade = lab.fade;
 				lab.ui.add_class(fade, "on");
 			});
-			Ok(Self { ui, clicks: 0, fade, resized: Vec::new() })
+			let answered = Arc::default();
+			Ok(Self { ui, clicks: 0, fade, resized: Vec::new(), wake: Wake::Noop, answered })
 		}
 
 		fn extensions<D: Doc>() -> Extensions<D> {
@@ -2866,6 +2973,31 @@ mod tests {
 		);
 		let collision = Commands::new(std::iter::empty(), app).expect_err("`resize` is taken");
 		assert_eq!((collision.first, collision.second), ("control", "app"));
+	}
+
+	#[test]
+	fn a_wait_for_background_work_holds_app_time_still() {
+		let out = tempfile::tempdir().expect("a temp dir");
+		let mut session = lab(out.path());
+		let run = |session: &mut Session<Lab>, line: &str| session.control(line).0.expect(line);
+		run(&mut session, "click .go");
+		run(&mut session, "wait 100");
+		let (now, opacity) = (session.now, session.app.opacity());
+		assert!(opacity > 0.0 && opacity < 0.5, "the fade runs: {opacity}");
+
+		// Real time passes while the worker works; app time does not, so
+		// the fade stands where it was.
+		run(&mut session, "work 300");
+		assert!(answered(&session.app), "the wait lasted until the answer");
+		assert_eq!(session.now, now, "no app time passed");
+		assert_eq!(session.app.opacity(), opacity, "the fade stood still");
+
+		// Once the work is in, the app's own clock runs to the fade's end:
+		// the rest of its second, however long the work took.
+		run(&mut session, "work 300 fade");
+		assert_eq!(session.app.opacity(), 1.0);
+		let ran = session.now - now;
+		assert!((900.0 - 2.0 * FRAME_MS..=900.0 + 2.0 * FRAME_MS).contains(&ran), "ran {ran} ms");
 	}
 
 	#[test]

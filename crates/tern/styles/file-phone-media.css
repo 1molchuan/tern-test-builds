@@ -1,0 +1,215 @@
+/* Images, SVG and 3D models on the phone's file page (html.tn-phone,
+   decisions files-open-11/12). In the pill (file-phone.css) the desktop's
+   icon strips give way to the views' phone parts: an image shows ⓘ, the
+   zoom chip `⛶ Fit` ⇄ `100%` and Share; a model shows ⌂, the mode switch,
+   for a VRML scene the `Walk · Fly · Examine` chip, and ⓘ. A chip's zoom
+   shows its % in a HUD over the picture for a moment. The ⓘ sheet
+   (view/file/info.rs, `.fo-info`) lists an image's facts as rows and a
+   model's counts as stat tiles over its materials with their swatches. */
+
+html.tn-phone {
+	.ed.touch {
+		/* the desktop's zoom menu, ⓘ, reset and navigation icons */
+		.ed-img-tools > :not(.ed-ph),
+		.ed-mdl-tools > :not(.ed-ph) {
+			display: none;
+		}
+		/* a picture's or model's pill leads with its own parts (ⓘ and the zoom
+		   chip, ⌂), then the switch; Share or ⓘ close it at the end */
+		&:is([data-mode='image'], [data-mode='model']) > .ed-bar {
+			> .ed-tools {
+				order: -2;
+			}
+			> .ed-modes {
+				order: -1;
+			}
+		}
+		.ed-img-pill,
+		.ed-mdl-pill {
+			align-items: center;
+			gap: 4px;
+		}
+		/* round icon buttons: ⓘ, ⌂, Share */
+		.ed-img-info,
+		.ed-mdl-home,
+		.ed-ph-end > button.ed-ph-share,
+		.ed-ph-end > button.ed-ph-info {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			width: 40px;
+			height: 40px;
+			padding: 0;
+			border-radius: 20px;
+			color: var(--t2);
+			background-color: transparent;
+			box-shadow: none;
+			transition: transform 0.3s var(--out);
+			&:active {
+				background-color: var(--l1);
+				transform: scale(0.97);
+				transition: transform 0.1s var(--out);
+			}
+			&[hidden] {
+				display: none;
+			}
+			.ico {
+				width: 20px;
+				height: 20px;
+			}
+		}
+		/* a model's ⓘ at the pill's end, tinted (the mockup's) */
+		.ed-ph-end > button.ed-ph-info {
+			color: var(--accent-ink);
+			background-color: rgb(from var(--accent) r g b/14%);
+			&:active {
+				background-color: rgb(from var(--accent) r g b/24%);
+			}
+		}
+		/* the zoom chip: where the zoom is, a tap to the other level */
+		.ed-zchip {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			height: 32px;
+			min-width: 76px;
+			padding: 0 12px;
+			border-radius: 16px;
+			font: 500 13px/1 var(--mono);
+			font-variant-numeric: tabular-nums;
+			color: var(--accent-ink);
+			background-color: rgb(from var(--accent) r g b/12%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/30%);
+			transition: transform 0.3s var(--out);
+			&:active {
+				background-color: rgb(from var(--accent) r g b/22%);
+				transform: scale(0.97);
+				transition: transform 0.1s var(--out);
+			}
+			.ico {
+				width: 14px;
+				height: 14px;
+			}
+		}
+		/* VRML's navigation: one chip, a tap to the next mode */
+		.ed-mdl-navchip {
+			display: inline-flex;
+			align-items: center;
+			height: 32px;
+			padding: 0 14px;
+			border-radius: 16px;
+			font: 500 14px/1 var(--sans);
+			color: var(--t1);
+			background-color: var(--l1);
+			transition: transform 0.3s var(--out);
+			&:active {
+				background-color: var(--l2);
+				transform: scale(0.97);
+				transition: transform 0.1s var(--out);
+			}
+			&[hidden] {
+				display: none;
+			}
+		}
+		/* the zoom HUD: the % over the picture for a second */
+		.ed-img-hud {
+			position: absolute;
+			z-index: 3;
+			top: 12px;
+			left: 50%;
+			translate: -50% 0;
+			padding: 7px 14px;
+			border-radius: 16px;
+			font: 500 14px/18px var(--mono);
+			font-variant-numeric: tabular-nums;
+			color: var(--t1);
+			background: var(--modal-bg);
+			backdrop-filter: var(--modal-filter);
+			box-shadow: 0 0 0 1px var(--l2);
+			pointer-events: none;
+			opacity: 0;
+			transition: opacity 0.3s var(--ease);
+			&.on {
+				opacity: 1;
+				transition-duration: 0.15s;
+			}
+		}
+	}
+
+	/* ---------- the ⓘ sheet */
+	.fo-info {
+		.ps-group .ps-row + .ps-row::before {
+			left: 16px;
+		}
+		.fo-stats {
+			display: grid;
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+			gap: 8px;
+			margin: 4px 12px 0;
+		}
+		.fo-stat {
+			display: flex;
+			flex-direction: column;
+			gap: 4px;
+			min-width: 0;
+			padding: 12px 10px 10px 12px;
+			border-radius: 14px;
+			background: var(--ps-face);
+			box-shadow: inset 0 0 0 1px var(--l1);
+		}
+		.fo-stat-v {
+			overflow: hidden;
+			font: 500 16px/20px var(--mono);
+			font-variant-numeric: tabular-nums;
+			color: var(--t1);
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.fo-dims .fo-stat-v {
+			font-size: 13px;
+			letter-spacing: -0.02em;
+		}
+		.fo-stat-l {
+			font: 12px/16px var(--sans);
+			color: var(--t3);
+		}
+		.fo-count {
+			margin-left: 6px;
+			color: var(--t4);
+		}
+		.fo-mat {
+			gap: 12px;
+			.ps-lbl {
+				font-family: var(--mono);
+			}
+			& + .fo-mat::before {
+				left: 42px;
+			}
+		}
+		.fo-sw {
+			flex: none;
+			width: 14px;
+			height: 14px;
+			border-radius: 4px;
+			box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%);
+			&.none {
+				box-shadow: inset 0 0 0 1px var(--t4);
+			}
+		}
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .ed.touch {
+		.ed-img-info,
+		.ed-mdl-home,
+		.ed-zchip,
+		.ed-mdl-navchip,
+		.ed-ph-end > button.ed-ph-share,
+		.ed-ph-end > button.ed-ph-info {
+			&:active {
+				transform: none;
+			}
+		}
+	}
+}

@@ -390,7 +390,45 @@ pub fn header_menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) 
 	let col = col.unwrap_or(1).min(query.columns.len());
 	let name = filters::column_name(app, id, col).unwrap_or_else(|| query.rowid_header());
 	let item = |chord: Chord| MenuItem::new(chord.label()).sub(caps(chord));
-	let mut items = vec![MenuItem::section(name)];
+	let mut items = Vec::new();
+	if view.phone.on {
+		// The phone's long-press: sorting and filtering first, the column's
+		// type beside its name.
+		let ty = col
+			.checked_sub(1)
+			.and_then(|c| tab.model.decltypes().get(c).cloned().flatten())
+			.filter(|t| !t.is_empty());
+		items.push(MenuItem::section(match ty {
+			Some(ty) => format!("{name} · {}", ty.to_uppercase()),
+			None => name.clone(),
+		}));
+		for (label, desc, icon) in
+			[("Sort ascending", false, Icon::ArrowUp), ("Sort descending", true, Icon::ArrowDown)]
+		{
+			let sort = name.clone();
+			items.push(
+				MenuItem::new(label)
+					.lead(icon)
+					.on_click(move |app: &mut Tern| {
+						let direction = if desc {
+							query::Direction::Descending
+						} else {
+							query::Direction::Ascending
+						};
+						let order = query::OrderBy::column(sort.clone(), direction);
+						update(app, id, |s| s.sort = vec![order]);
+					}),
+			);
+		}
+		items.push(
+			MenuItem::new("Filter this column…")
+				.lead(Icon::Funnel)
+				.on_click(move |app: &mut Tern| super::super::phone::open_filter(app, id, Some(col))),
+		);
+		items.push(MenuItem::separator());
+	} else {
+		items.push(MenuItem::section(name));
+	}
 	if rowid_allowed(query) {
 		items.push(
 			item(Chord::ShowRowid)

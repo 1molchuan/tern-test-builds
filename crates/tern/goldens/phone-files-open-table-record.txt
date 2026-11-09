@@ -1,0 +1,18 @@
+# A tapped row of the phone's CSV table opens as a record sheet at the Medium detent: the row's
+# first text value as its title, `row 1 of 3` under it, ↑ ↓ in the header's lead (↑ dim on the
+# first row) and Done; one labelled field per column, each editable, the note's two lines in a
+# field two lines tall. The row stays marked in the table above. ↓ steps to the next row.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open goldens/fixtures/sqlite/people.csv
+wait 300
+click .tb-row[data-row='0']
+wait 600
+shot phone-files-open-table-record
+click .fo-rec-step[aria-label='Next row']
+wait 400
+shot phone-files-open-table-record-next

@@ -29,7 +29,7 @@ use crate::{
 	notes::{Level, Notes},
 	ops::{Op, Outcome},
 	repos::Place as RepoPlace,
-	worker::{Engine, Event, Job},
+	worker::{Engine, Event, Job, Peeked},
 };
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use crate::{Repo, worker::Worker};
@@ -412,6 +412,8 @@ struct Tickets {
 	diff:     u64,
 	/// Open file.
 	file:     u64,
+	/// Previewed file.
+	peek:     u64,
 	/// File history.
 	history:  u64,
 	/// Patch for the AI.
@@ -453,6 +455,8 @@ pub struct RepoSession {
 	pub all_files:       bool,
 	/// The diff surface.
 	pub open:            Option<Open>,
+	/// Another file's diff read for a preview ([`Self::peek_file`]).
+	pub peek:            Option<Peek>,
 	/// Graph search (open when `Some`).
 	pub search:          Option<Search>,
 	/// Graph row the view should scroll to next (taken by the view).
@@ -510,6 +514,20 @@ pub struct AiStaging {
 	judge:           Option<ai_stage::Judge>,
 }
 
+/// A file's diff read beside the open one ([`RepoSession::peek_file`]): the
+/// phone's long-press sheet previews its first hunk.
+pub struct Peek {
+	/// What was asked for.
+	pub request:     DiffRequest,
+	/// The diff, once read.
+	pub doc:         Option<Rc<DiffDoc>>,
+	/// Why it could not be read.
+	pub error:       Option<String>,
+	/// Its engine reads no previews (a remote host's older Tern): the asker
+	/// shows what it knows instead, with no error.
+	pub unsupported: bool,
+}
+
 impl AiStaging {
 	/// Whether the run is still going.
 	pub const fn running(&self) -> bool {
@@ -564,6 +582,7 @@ impl RepoSession {
 			range: None,
 			all_files: false,
 			open: None,
+			peek: None,
 			search: None,
 			reveal: None,
 			composer: Composer::default(),
@@ -620,6 +639,30 @@ impl RepoSession {
 	/// closed), so its answer is dropped when it comes instead of kept.
 	pub fn cancel_blob(&mut self, ticket: u64) {
 		self.blobs.remove(&ticket);
+	}
+
+	/// Starts reading `request`'s diff off the UI thread with the open
+	/// file's loader, leaving the open file be; it lands in [`Self::peek`]
+	/// (replacing any earlier preview).
+	pub fn peek_file(&mut self, request: DiffRequest) {
+		self.tickets.peek = self.worker.submit(Job::Peek(request.clone()));
+		self.peek = Some(Peek { request, doc: None, error: None, unsupported: false });
+		self.touch();
+	}
+
+	/// Whether a snapshot read after job `ticket` applied: for a mutation
+	/// (its ticket is in [`Self::running`] while it runs), the refresh the
+	/// worker reads after it, so the views show what it changed.
+	pub const fn read_after(&self, ticket: u64) -> bool {
+		self.tickets.snapshot >= ticket
+	}
+
+	/// Drops the preview (its sheet closed); a late answer is ignored.
+	pub fn close_peek(&mut self) {
+		if self.peek.take().is_some() {
+			self.tickets.peek = 0;
+			self.touch();
+		}
 	}
 
 	/// Marks the views dirty.
@@ -714,6 +757,14 @@ impl RepoSession {
 					search.cur = search.cur.min(search.hits.len().saturating_sub(1));
 				}
 			},
+			Event::Peek(peeked) => {
+				let peek = self.peek.as_mut().filter(|_| ticket == self.tickets.peek)?;
+				peek.error = None;
+				match peeked {
+					Peeked::Doc(doc) => peek.doc = Some(Rc::from(doc)),
+					Peeked::Unsupported => peek.unsupported = true,
+				}
+			},
 			Event::File(file) => {
 				let open = self.open.as_mut().filter(|_| ticket == self.tickets.file)?;
 				open.error = None;
@@ -801,6 +852,10 @@ impl RepoSession {
 	/// A background read failed: surfaces it where it was asked for.
 	fn failed(&mut self, ticket: u64, what: &str, error: &str, notes: &mut Notes) {
 		let t = self.tickets;
+		if let Some(peek) = self.peek.as_mut().filter(|_| ticket == t.peek) {
+			peek.error = Some(error.to_owned());
+			return;
+		}
 		if let Some(open) = &mut self.open
 			&& (ticket == t.diff || ticket == t.file || ticket == t.history)
 		{
@@ -2621,6 +2676,53 @@ mod tests {
 			&mut notes,
 		);
 		settle(&mut s, &mut notes, |s| s.running.is_empty() && s.open.is_none());
+	}
+
+	#[test]
+	fn a_mutation_is_read_after_once_the_refresh_it_runs_applies() {
+		let repo = TempRepo::new("read-after", 1);
+		let (mut s, mut notes) = open(&repo);
+		let done = s
+			.run_observed(Op::CreateBranch { name: String::from("topic"), at: None })
+			.expect("ready");
+		let ticket = s.running.last().expect("running").ticket;
+		assert!(!s.read_after(ticket));
+		settle(&mut s, &mut notes, |s| s.read_after(ticket));
+		assert!(done.try_recv().is_ok_and(|r| r.is_ok()));
+		assert!(s.snap.branches.iter().any(|b| b.name == "topic"));
+	}
+
+	#[test]
+	fn a_peeked_diff_loads_beside_the_open_file_and_keeps_only_the_latest() {
+		let repo = TempRepo::new("peek", 3);
+		repo.write("f0.txt", "changed\n");
+		repo.write("f1.txt", "peeked\n");
+		repo.write("f2.txt", "also\n");
+		let (mut s, mut notes) = open(&repo);
+		let request = |path: &str| DiffRequest {
+			path:       String::from(path),
+			old_path:   None,
+			scope:      Scope::Unstaged,
+			whitespace: Default::default(),
+		};
+		s.open_file(request("f0.txt"), OpenMode::Diff);
+		settle(&mut s, &mut notes, |s| s.open.as_ref().is_some_and(|o| o.doc.is_some()));
+		s.peek_file(request("f2.txt"));
+		s.peek_file(request("f1.txt"));
+		settle(&mut s, &mut notes, |s| s.peek.as_ref().is_some_and(|p| p.doc.is_some()));
+		let peek = s.peek.as_ref().expect("peek");
+		let doc = peek.doc.as_deref().expect("doc");
+		assert_eq!((peek.request.path.as_str(), doc.request.path.as_str()), ("f1.txt", "f1.txt"));
+		let hunk = doc.hunks.first().expect("a hunk");
+		let added: Vec<_> = doc.rows[hunk.row + 1..]
+			.iter()
+			.filter_map(|r| r.new.as_ref().map(|l| l.text.as_str()))
+			.collect();
+		assert_eq!(added, ["peeked"]);
+		let open = s.open.as_ref().expect("open");
+		assert_eq!(open.request.path, "f0.txt", "the open file stays");
+		s.close_peek();
+		assert!(s.peek.is_none());
 	}
 
 	/// `+`/`-` lines of `git diff --cached`.

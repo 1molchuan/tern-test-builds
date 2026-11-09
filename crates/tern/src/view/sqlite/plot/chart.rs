@@ -633,7 +633,6 @@ pub fn scene(data: &Data, opts: Options, zoom: Zoom, size: [f32; 2]) -> Scene {
 	let (xr, y1r, y2r) = ranges(data, opts, zoom);
 	let has_y2 = data.has_y2();
 	let log_x = opts.log_x && !data.bars();
-	let tick_text = |v: f64, r: Range| format_number(v, opts.fixed, r);
 	let y_ticks = |r: Range, h: f32| {
 		let n = ((h / 36.0) as usize).clamp(2, 12);
 		if opts.log_y {
@@ -645,9 +644,9 @@ pub fn scene(data: &Data, opts: Options, zoom: Zoom, size: [f32; 2]) -> Scene {
 	// The left and right margins fit the longest tick label.
 	let rough_h = (size[1] - 60.0).max(40.0);
 	let widest = |r: Range| {
-		y_ticks(r, rough_h)
+		tick_labels(&y_ticks(r, rough_h), opts.fixed, r)
 			.iter()
-			.map(|v| tick_text(*v, r).chars().count())
+			.map(|t| t.chars().count())
 			.max()
 			.unwrap_or(1) as f32
 			* CHAR_W
@@ -690,28 +689,55 @@ pub fn scene(data: &Data, opts: Options, zoom: Zoom, size: [f32; 2]) -> Scene {
 		}
 	} else {
 		let label_w = if data.x_type.is_time() { 84.0 } else { 64.0 };
-		let n = ((fw / label_w) as usize).clamp(2, 14);
-		let values = if data.x_type.is_time() && !log_x {
-			time_ticks(xr[0], xr[1], n)
-		} else if log_x {
-			log_ticks(xr[0], xr[1], n)
-		} else {
-			nice_ticks(xr[0], xr[1], n)
+		let ticks_of = |n: usize| {
+			let values = if data.x_type.is_time() && !log_x {
+				time_ticks(xr[0], xr[1], n)
+			} else if log_x {
+				log_ticks(xr[0], xr[1], n)
+			} else {
+				nice_ticks(xr[0], xr[1], n)
+			};
+			let texts: Vec<String> = if data.x_type.is_time() {
+				values
+					.iter()
+					.map(|&v| format_time(v, data.x_type))
+					.collect()
+			} else {
+				tick_labels(&values, opts.fixed, xr)
+			};
+			(values, texts)
 		};
-		for v in values {
-			x_ticks.push(Tick { at: x.px(v), text: format_x(v, data.x_type, opts.fixed, xr) });
+		// Fewer ticks while neighbouring labels would touch (a narrow plot,
+		// or the extra digits that keep zoomed labels apart).
+		let mut n = ((fw / label_w) as usize).clamp(2, 14);
+		let (values, texts) = loop {
+			let (values, texts) = ticks_of(n);
+			let widest = texts.iter().map(|t| t.chars().count()).max().unwrap_or(0) as f32 * CHAR_W;
+			let gap = values
+				.windows(2)
+				.map(|w| (x.px(w[1]) - x.px(w[0])).abs())
+				.fold(f32::INFINITY, f32::min);
+			// Times keep their own slot width (a date-time breaks in two lines).
+			if n <= 2 || data.x_type.is_time() || gap >= widest + 8.0 {
+				break (values, texts);
+			}
+			n -= 1;
+		};
+		for (v, text) in values.into_iter().zip(texts) {
+			x_ticks.push(Tick { at: x.px(v), text });
 		}
 	}
-	let y1_ticks: Vec<Tick> = y_ticks(y1r, fh)
-		.into_iter()
-		.map(|v| Tick { at: y1.px(v), text: tick_text(v, y1r) })
-		.collect();
-	let y2_ticks: Vec<Tick> = y2.map_or_default(|s| {
-		y_ticks(y2r, fh)
+	let axis_ticks = |s: Scale, r: Range| {
+		let values = y_ticks(r, fh);
+		let texts = tick_labels(&values, opts.fixed, r);
+		values
 			.into_iter()
-			.map(|v| Tick { at: s.px(v), text: tick_text(v, y2r) })
-			.collect()
-	});
+			.zip(texts)
+			.map(|(v, text)| Tick { at: s.px(v), text })
+			.collect::<Vec<_>>()
+	};
+	let y1_ticks: Vec<Tick> = axis_ticks(y1, y1r);
+	let y2_ticks: Vec<Tick> = y2.map_or_default(|s| axis_ticks(s, y2r));
 	let mut grid = String::new();
 	for t in &y1_ticks {
 		let _ = write!(grid, "M{fx:.1} {:.1}h{fw:.1}", t.at);
@@ -775,9 +801,21 @@ pub fn scene(data: &Data, opts: Options, zoom: Zoom, size: [f32; 2]) -> Scene {
 				if !(y1p.is_finite() && y0.is_finite()) {
 					continue;
 				}
-				let (top_px, h) = (y0.min(y1p), (y0 - y1p).abs());
-				let _ =
-					write!(layer.bars, "M{x0:.1} {top_px:.1}h{:.1}v{h:.1}h{:.1}Z", x1 - x0, x0 - x1);
+				// Zoomed or panned, a bar keeps to the frame.
+				let left = x0.min(x1).max(fx);
+				let right = x0.max(x1).min(fx + fw);
+				let top_px = y0.min(y1p).max(fy);
+				let bottom = y0.max(y1p).min(fy + fh);
+				if right <= left || bottom < top_px {
+					continue;
+				}
+				let h = bottom - top_px;
+				let _ = write!(
+					layer.bars,
+					"M{left:.1} {top_px:.1}h{:.1}v{h:.1}h{:.1}Z",
+					right - left,
+					left - right
+				);
 				drawn += 1;
 			}
 			layers.push(layer);
@@ -804,8 +842,10 @@ pub fn scene(data: &Data, opts: Options, zoom: Zoom, size: [f32; 2]) -> Scene {
 			LineStyle::StepCenter => stencil_kit::meter::LineStyle::StepCenter,
 			LineStyle::Impulse => stencil_kit::meter::LineStyle::Impulse,
 		};
-		layer.line =
-			stencil_kit::meter::series_path(rows.iter().map(|&i| (data.x[i], s.y[i])), x, ys, style);
+		layer.line = clip_to_frame(
+			&stencil_kit::meter::series_path(rows.iter().map(|&i| (data.x[i], s.y[i])), x, ys, style),
+			frame,
+		);
 		if s.shape != PointShape::None && s.shape != PointShape::Dot {
 			layer.points = points_path(&rows, &data.x, &s.y, x, ys, s.shape, frame);
 		}
@@ -837,6 +877,142 @@ pub fn scene(data: &Data, opts: Options, zoom: Zoom, size: [f32; 2]) -> Scene {
 		y2_label: names(YAxis::Y2),
 		drawn,
 	}
+}
+
+/// The labels of axis ticks `values` (in order) over `range`.
+///
+/// DB4S's format
+/// ([`format_number`]) unless it rounds neighbouring ticks to the same text,
+/// then as many significant digits (fixed: decimals) as the step between
+/// ticks needs for every label to differ from the next.
+pub fn tick_labels(values: &[f64], fixed: bool, range: Range) -> Vec<String> {
+	let apart = |labels: &[String]| labels.windows(2).all(|w| w[0] != w[1]);
+	let labels: Vec<String> = values
+		.iter()
+		.map(|&v| format_number(v, fixed, range))
+		.collect();
+	if apart(&labels) {
+		return labels;
+	}
+	let step = values
+		.windows(2)
+		.map(|w| (w[1] - w[0]).abs())
+		.filter(|s| *s > 0.0 && s.is_finite())
+		.fold(f64::INFINITY, f64::min);
+	if !step.is_finite() {
+		return labels;
+	}
+	let step_exp = step.log10().floor() as i32;
+	if fixed {
+		let first = (-step_exp).max(0) as usize;
+		for p in first..=first + 3 {
+			let more: Vec<String> = values.iter().map(|v| format!("{v:.p$}")).collect();
+			if apart(&more) {
+				return more;
+			}
+		}
+		return labels;
+	}
+	let top = values
+		.iter()
+		.filter(|v| v.is_finite())
+		.fold(0.0f64, |m, v| m.max(v.abs()));
+	let top_exp = if top > 0.0 {
+		top.log10().floor() as i32
+	} else {
+		step_exp
+	};
+	let first = (top_exp - step_exp + 1).clamp(1, 15) as usize;
+	for digits in first..=15 {
+		let more: Vec<String> = values.iter().map(|&v| general(v, digits)).collect();
+		if apart(&more) {
+			return more;
+		}
+	}
+	labels
+}
+
+/// Path `d` (absolute `M`, `L`, `H` and `V` commands, as
+/// [`stencil_kit::meter::series_path`] writes them) cut to `frame`: each
+/// segment clipped to the rectangle, what lies outside it dropped.
+fn clip_to_frame(d: &str, frame: [f32; 4]) -> String {
+	let mut out = String::with_capacity(d.len());
+	let mut at = (0.0f32, 0.0f32);
+	let mut pen: Option<(f32, f32)> = None;
+	let mut rest = d.trim_start();
+	while let Some(cmd) = rest.chars().next() {
+		let body = &rest[cmd.len_utf8()..];
+		let end = body
+			.find(|c: char| c.is_ascii_alphabetic())
+			.unwrap_or(body.len());
+		let mut nums = body[..end]
+			.split([' ', ','])
+			.filter(|s| !s.is_empty())
+			.filter_map(|s| s.parse::<f32>().ok());
+		rest = &body[end..];
+		let to = match cmd {
+			'M' => {
+				if let (Some(x), Some(y)) = (nums.next(), nums.next()) {
+					at = (x, y);
+				}
+				continue;
+			},
+			'L' => match (nums.next(), nums.next()) {
+				(Some(x), Some(y)) => (x, y),
+				_ => continue,
+			},
+			'H' => match nums.next() {
+				Some(x) => (x, at.1),
+				None => continue,
+			},
+			'V' => match nums.next() {
+				Some(y) => (at.0, y),
+				None => continue,
+			},
+			_ => continue,
+		};
+		if let Some((a, b)) = clip_segment(at, to, frame) {
+			let joined = pen.is_some_and(|p| (p.0 - a.0).abs() < 0.05 && (p.1 - a.1).abs() < 0.05);
+			if !joined {
+				let _ = write!(out, "M{:.1} {:.1}", a.0, a.1);
+			}
+			let _ = write!(out, "L{:.1} {:.1}", b.0, b.1);
+			pen = Some(b);
+		} else {
+			pen = None;
+		}
+		at = to;
+	}
+	out
+}
+
+/// Segment `a`–`b` clipped to rectangle `frame` (Liang–Barsky); `None`
+/// when none of it lies inside.
+fn clip_segment(a: (f32, f32), b: (f32, f32), frame: [f32; 4]) -> Option<((f32, f32), (f32, f32))> {
+	let [fx, fy, fw, fh] = frame;
+	let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+	let (mut t0, mut t1) = (0.0f32, 1.0f32);
+	for (p, q) in [(-dx, a.0 - fx), (dx, fx + fw - a.0), (-dy, a.1 - fy), (dy, fy + fh - a.1)] {
+		if p == 0.0 {
+			if q < 0.0 {
+				return None;
+			}
+		} else {
+			let r = q / p;
+			if p < 0.0 {
+				if r > t1 {
+					return None;
+				}
+				t0 = t0.max(r);
+			} else {
+				if r < t0 {
+					return None;
+				}
+				t1 = t1.min(r);
+			}
+		}
+	}
+	Some(((a.0 + t0 * dx, a.1 + t0 * dy), (a.0 + t1 * dx, a.1 + t1 * dy)))
 }
 
 /// `text` cut to `max` characters with an ellipsis.
@@ -1429,10 +1605,61 @@ mod tests {
 		assert!(!s.layers[0].points.is_empty());
 		assert!(s.y2.is_none());
 		// A gap splits the line.
-		let g =
-			data(vec![0.0, 1.0, 2.0, 3.0], vec![vec![1.0, f64::NAN, 2.0, 3.0]], ColumnType::Numeric);
+		let g = data(
+			vec![0.0, 1.0, 2.0, 3.0, 4.0],
+			vec![vec![1.0, 2.0, f64::NAN, 2.0, 3.0]],
+			ColumnType::Numeric,
+		);
 		let s = scene(&g, Options::default(), Zoom::default(), [400.0, 300.0]);
 		assert_eq!(s.layers[0].line.matches('M').count(), 2);
+	}
+
+	#[test]
+	fn tick_labels_keep_neighbours_apart() {
+		// DB4S's two significant digits read 3.1×10⁵ for every tick of a
+		// zoomed axis: the step (1000) asks for three.
+		let zoomed = [309_000.0, 310_000.0, 311_000.0, 312_000.0];
+		assert_eq!(tick_labels(&zoomed, false, [308_500.0, 312_500.0]), [
+			"3.09×10⁵",
+			"3.1×10⁵",
+			"3.11×10⁵",
+			"3.12×10⁵"
+		]);
+		// Labels already apart keep DB4S's format.
+		assert_eq!(tick_labels(&[0.0, 20.0, 40.0], false, [0.0, 40.0]), ["0", "20", "40"]);
+		assert_eq!(tick_labels(&[2000.0, 4000.0], false, [1000.0, 5000.0]), ["2×10³", "4×10³"]);
+		// Fixed: decimals for a step under one.
+		assert_eq!(tick_labels(&[1000.0, 1000.5, 1001.0], true, [999.0, 1012.0]), [
+			"1000.0", "1000.5", "1001.0"
+		]);
+	}
+
+	#[test]
+	fn zoomed_series_keep_to_the_frame() {
+		let d = data(
+			(0..100).map(f64::from).collect(),
+			vec![(0..100).map(|i| f64::from(i % 7)).collect()],
+			ColumnType::Numeric,
+		);
+		let zoom = Zoom { x: Some([40.0, 42.0]), y1: Some([2.0, 4.0]), y2: None };
+		let s = scene(&d, Options::default(), zoom, [400.0, 300.0]);
+		let [fx, fy, fw, fh] = s.frame;
+		let line = &s.layers[0].line;
+		assert!(!line.is_empty());
+		let nums: Vec<f32> = line
+			.split(|c: char| c.is_ascii_alphabetic() || c == ' ')
+			.filter_map(|t| t.parse().ok())
+			.collect();
+		for xy in nums.chunks(2) {
+			assert!(xy[0] >= fx - 0.1 && xy[0] <= fx + fw + 0.1, "x {} in {line}", xy[0]);
+			assert!(xy[1] >= fy - 0.1 && xy[1] <= fy + fh + 0.1, "y {} in {line}", xy[1]);
+		}
+		// A segment crossing the frame keeps its inside part; one wholly
+		// outside goes.
+		assert_eq!(
+			clip_to_frame("M0 50L100 50L100 200", [10.0, 0.0, 50.0, 100.0]),
+			"M10.0 50.0L60.0 50.0"
+		);
 	}
 
 	#[test]

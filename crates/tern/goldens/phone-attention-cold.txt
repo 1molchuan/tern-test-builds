@@ -1,0 +1,17 @@
+# Reopening the iPhone app while the host it showed last comes back (attention-15): in place of how
+# to connect a computer, the welcome names the host (its mark in a ring), its address, state and who
+# you are there, with Switch host… and Retry now in the thumb zone, busy while it connects; no Add
+# remote host dialog covers it. Then the host fails to come back: the welcome says so in red and
+# Retry now waits for a press.
+size 390 844 3
+phone
+phone no-host
+home-indicator 34
+ready
+phone returning can@devbox
+remote identity devbox can@github tailscale iphone can
+wait 700
+shot phone-attention-cold
+remote state devbox failed The host did not answer: no reply on UDP 8376 within 10s
+wait 600
+shot phone-attention-cold-failed

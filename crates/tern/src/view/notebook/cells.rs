@@ -7,6 +7,8 @@
 //! ```text
 //! .nb-cell.kcode|.kmd|.kraw [.sel .active .edit .running .queued .folded]
 //!   .nb-in
+//!     .nb-ch       the phone's card header: [12] · ≡ · Run/Stop · ⋯
+//!                  (`notebook-phone.css`; hidden on the desktop)
 //!     .nb-gut      prompt (mono), drag to reorder; a heading cell's caret
 //!     .nb-bar-in   collapser
 //!     .nb-src      .ed-code.inline | .md | pre.nb-raw | .nb-ellipsis
@@ -116,6 +118,12 @@ pub struct CellView {
 	pub root:        NodeId,
 	/// The prompt text.
 	prompt:          NodeId,
+	/// The card header's execution count (`[12]`, `Markdown`).
+	count:           NodeId,
+	/// The card header's Run / Stop.
+	run:             NodeId,
+	/// Its label.
+	run_label:       NodeId,
 	/// The heading caret.
 	caret:           NodeId,
 	/// `.nb-src`.
@@ -183,6 +191,22 @@ impl CellView {
 				on:pointerdown={move |app: &mut Tern, ev| super::cell_press(app, block, key, ev)}
 				on:dblclick={move |app: &mut Tern, ev| super::cell_double(app, block, key, ev)}>
 				<div class="nb-in">
+					<div class="nb-ch">
+						<span ref=count class="nb-ch-n"/>
+						<span class="nb-sp"/>
+						<button class="nb-ch-b nb-ch-grip tp-press tp-btn" type="button" aria-label="Drag to move the cell"
+							on:pointerdown={move |app: &mut Tern, ev| super::drag::down(app, block, key, ev)}
+							on:pointermove={move |app: &mut Tern, ev| super::drag::moved(app, block, ev)}
+							on:pointerup={move |app: &mut Tern, ev| super::drag::up(app, block, ev)}
+							on:pointercancel={move |app: &mut Tern, _| { super::drag::cancel(app, block); }}><i:align-justify/></button>
+						<button ref=run class="nb-ch-b nb-ch-run tp-press tp-btn" type="button"
+							on:click={move |app: &mut Tern, _| super::phone::run_cell(app, block, key)}>
+							<span class="nb-ch-go"><i:play/></span><span class="nb-ch-st"><i:stop/></span><span ref=run_l/>
+						</button>
+						<button ref=more class="nb-ch-b nb-ch-more tp-press tp-btn" type="button" aria-label="Cell actions"
+							aria-haspopup="menu"
+							on:click={move |app: &mut Tern, _| super::phone::cell_menu(app, block, key, false)}><i:more/></button>
+					</div>
 					<div ref=gut class="nb-gut" aria-hidden="true"
 						on:pointerdown={move |app: &mut Tern, ev| super::drag::down(app, block, key, ev)}
 						on:pointermove={move |app: &mut Tern, ev| super::drag::moved(app, block, ev)}
@@ -228,6 +252,9 @@ impl CellView {
 			generation: cell.generation,
 			root: r.root,
 			prompt: r.prompt,
+			count: r.count,
+			run: r.run,
+			run_label: r.run_l,
 			caret: r.caret,
 			src: r.src,
 			in_ellipsis: r.ine,
@@ -400,6 +427,20 @@ impl CellView {
 		let root = self.root;
 		ui.set_text(self.prompt, &shown.prompt);
 		ui.toggle_class(self.prompt, "live", shown.run != Run::Idle);
+		let count = match cell.kind {
+			CellKind::Code => shown.prompt.trim_end_matches(':'),
+			CellKind::Markdown => "Markdown",
+			CellKind::Raw => "Raw",
+		};
+		ui.set_text(self.count, count);
+		ui.toggle_class(self.count, "live", shown.run != Run::Idle);
+		let (run, run_name) = if shown.run == Run::Idle {
+			("Run", "Run cell")
+		} else {
+			("Stop", "Interrupt the kernel")
+		};
+		ui.set_text(self.run_label, run);
+		ui.set_attr(self.run, "aria-label", run_name);
 		ui.toggle_class(root, "sel", shown.sel);
 		ui.toggle_class(root, "active", shown.active);
 		ui.toggle_class(root, "edit", shown.edit);

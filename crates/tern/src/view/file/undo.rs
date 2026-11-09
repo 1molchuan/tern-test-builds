@@ -1,0 +1,51 @@
+//! The phone's Undo for an edit a finger made at once in a file's code view
+//! ([`stencil_code::CodeHost::undoable`]): Replace All, a reverted change.
+//! A toast names the scope (`Replaced 2 in sample.rs`) and its Undo runs
+//! the view's own undo.
+
+use stencil_code::{Undoable, keys::Chord};
+
+use crate::view::{
+	Tern, phone, phone_sheet,
+	touch::{self, Haptic},
+};
+
+/// Shows the Undo toast for `what` in code view `slot` of file block `id`
+/// (the phone only).
+pub(super) fn offer(app: &mut Tern, id: u64, slot: u32, what: Undoable) {
+	if !phone::on(app) {
+		return;
+	}
+	let name = app
+		.session
+		.pane(id)
+		.and_then(|p| p.file())
+		.and_then(|b| b.file.path.file_name())
+		.map_or_else(|| "the file".to_owned(), |n| n.to_string_lossy().into_owned());
+	let text = scope(what, &name);
+	phone_sheet::undo_toast(app, &text, move |app| {
+		stencil_code::run_chord(app, id, slot, Chord::Undo);
+		touch::haptic(app, Haptic::Light);
+	});
+}
+
+/// The toast's words for `what` in file `name`.
+fn scope(what: Undoable, name: &str) -> String {
+	match what {
+		Undoable::Replaced(n) => format!("Replaced {n} in {name}"),
+		Undoable::Reverted(1) => format!("Reverted 1 line in {name}"),
+		Undoable::Reverted(n) => format!("Reverted {n} lines in {name}"),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn scope_counts_lines_in_the_singular_only_for_one() {
+		assert_eq!(scope(Undoable::Reverted(1), "a.rs"), "Reverted 1 line in a.rs");
+		assert_eq!(scope(Undoable::Reverted(3), "a.rs"), "Reverted 3 lines in a.rs");
+		assert_eq!(scope(Undoable::Replaced(2), "a.rs"), "Replaced 2 in a.rs");
+	}
+}

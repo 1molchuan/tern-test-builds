@@ -7,13 +7,19 @@
 //! and [`super::shell::layout`] is `None`):
 //!
 //! - **The top bar** (`#tn-ph-top`): the menu button, wearing the active tab's
-//!   Deck icon, which opens the drawer; the active tab's title, under it for
-//!   [`SUB_MS`] after it changes where its focused pane is (its directory, or
-//!   the command it runs beside a live dot), a press on them opening the tab's
-//!   menu; Find, Run a command (`/`, the palette), the bell (the inbox badge,
-//!   moved here from `#tabbar`) and New tab. It is the status line's home: pane
-//!   headers leave the directory to it. The software keyboard up (the window
-//!   short of 520 px), it slims to the title.
+//!   Deck icon, which opens the drawer — or, in a child page of the focused
+//!   pane (a git diff over its list, a subagent over its parent), Back named
+//!   for the level above, a hold listing every level and the drawer (the one
+//!   back rule, [`super::phone_nav`]); two lines that stay: the active tab's
+//!   title (with `1/3` in a split tab: which pane shows) over where its focused
+//!   pane is (its directory, or the command it runs beside a live dot), or what
+//!   the focused pane's own page says ([`page_title`]), a press on them raising
+//!   the switcher ([`super::phone_switch`]); a page's own buttons
+//!   ([`page_tools`]); the bell (the inbox badge, moved here from `#tabbar`), ⋯
+//!   (the pane and tab sheet, [`super::phone_actions`]) and New
+//!   ([`super::phone_new`]; held, Carly, as the bell held). It is the status
+//!   line's home: pane headers leave the directory to it. The software keyboard
+//!   up (the window short of 520 px), it slims to the title.
 //! - **No bar at the bottom**: `#tabbar` hides, and the panes run to the
 //!   window's foot, where a chat's composer sits.
 //! - **The drawer** (`#tn-drawer`), the sidebar, lying under the window
@@ -21,20 +27,28 @@
 //!   aside by the drawer's width to show it, shrinking a little ([`SHRINK`])
 //!   and rounding its corners ([`ROUND`]) as it goes (X's navigation), while
 //!   the drawer comes from a little behind ([`DEPTH`]) and the scrim dims the
-//!   card. It holds who and where you are (the Stencil account's picture or the
-//!   host's initial, the host, `@user` there and the connection), the counts
-//!   (tabs, sessions, running), then the host's sessions, each heading its tabs
-//!   (Deck icon, title, directory; the active one marked), a split tab's panes
-//!   under it: a press on a tab shows it, on a pane focuses it, on a session's
-//!   head switches to it, its `+` opens a tab there; a long press opens the
-//!   tab's menu. Then New session, Parked panes (while any are), Hosts, Files,
-//!   Settings, and the appearance switch at its foot. The avatar opens it; the
-//!   scrim, Esc or choosing a row closes it. A finger pulls it in from the left
-//!   edge (`#tn-ph-edge`) and pushes it back out (a sideways drag on it or the
-//!   scrim), following 1:1; let go, it settles by how far it is out and how
-//!   fast it moved ([`FLING`]); cancellation keeps its prior open state. On
-//!   Android, the system owns its reserved Back edges: completing Back toggles
-//!   the drawer after the keyboard and other transients dismiss.
+//!   card. It is Home: the host card (the account's picture or the host's
+//!   initial, the host, `@user` there and the connection, how many hosts; a
+//!   press opens Hosts, [`super::phone_hosts`]), the counts, the search pill
+//!   that stands for the palette ([`super::phone_search`]) beside the cards
+//!   toggle, Needs you while anything does (it opens the Attention sheet), then
+//!   the host's sessions, each heading its tabs (a press on its name folds it,
+//!   `⋯` its actions, `+` a tab there): each tab its Deck icon, title, what it
+//!   runs or its directory and a status chip (what needs you in it, else that
+//!   it runs; [`mark`]), a split tab's panes under it on a tree guide. A press
+//!   on a tab shows it, on a pane focuses it; a swipe left offers Park and
+//!   Close ([`super::phone_swipe`]), a long press the tab's menu. As cards,
+//!   each tab shows its last picture instead ([`super::thumbs`]). Then New
+//!   session, Parked for later (while any are), Carly, Files, Settings, and
+//!   Auto | Dark | Light at its foot. The Deck opens it; the scrim, Esc or
+//!   choosing a row closes it. At the focused pane's root a finger pulls it in
+//!   from the left edge (`#tn-ph-edge`; in a child page that edge pops the page
+//!   instead) and pushes it back out (a sideways drag on it or the scrim),
+//!   following 1:1; let go, it settles by how far it is out and how fast it
+//!   moved ([`FLING`]); cancellation keeps its prior open state. On Android,
+//!   the system owns its reserved Back edges: completing Back, after the
+//!   keyboard and other transients dismiss, closes the open drawer, else goes
+//!   up a level of a child page, else opens the drawer.
 //! - **One pane at a time**: a split tab shows its focused pane over the whole
 //!   stage, as a zoom would (`stage`); the drawer reaches the others. The
 //!   parked panes' pile, which would cover a chat's composer, hides.
@@ -55,7 +69,7 @@ use stencil_harness::{CommandError, Settle};
 use stencil_kit::{DotState, StatusDot};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, ImageKey, Key, NodeId, PointerButton, Retention, TimerId,
+	Component, Event, ImageKey, Key, NodeId, PointerButton, Retention,
 	css::{Property as P, TransformFn},
 	ui,
 };
@@ -68,6 +82,7 @@ use super::{
 	edge_panel::Drag,
 	hosts, inbox, menus, palette, place, prefs, stage,
 	tabbar::{self, TabRow},
+	touch::{self, Haptic},
 };
 use crate::{
 	session::{Pane, hosts::HostState, place::Place},
@@ -92,9 +107,6 @@ const DEPTH: f32 = 0.3;
 const SHRINK: f32 = 0.1;
 /// How round the window's corners get once it slid off (px; `phone.css`).
 const ROUND: f32 = 36.0;
-/// How long the top bar shows where the pane is after it changed (ms);
-/// then only the title stays.
-const SUB_MS: f64 = 1600.0;
 /// How fast a released drag must move to settle the way it went, however far
 /// out the drawer is (px/ms).
 const FLING: f32 = 0.35;
@@ -110,45 +122,57 @@ const SLIDE_MS: f64 = 420.0;
 #[derive(Default)]
 pub struct Phone {
 	/// The shell shows (`html.tn-phone`).
-	on:       bool,
+	on:                bool,
 	/// A scenario (`phone on`), or a touch-first device under the web client,
 	/// made this window the phone client.
-	client:   bool,
+	client:            bool,
 	/// A scenario made it run no programs of its own (`phone no-host`).
-	hostless: bool,
+	hostless:          bool,
 	/// `.tn-hello`, the welcome over a session no host runs.
-	hello:    NodeId,
+	hello:             NodeId,
 	/// Whether it shows.
-	greets:   bool,
+	greets:            bool,
 	/// Its parts that say a host is on its way.
-	wait:     Wait,
+	wait:              Wait,
 	/// The host it says is on its way (named), in place of how to connect
-	/// one.
-	waits:    Option<String>,
+	/// one, and whether it failed to come back.
+	waits:             Option<(String, bool)>,
 	/// The drawer is open.
-	open:     bool,
+	open:              bool,
 	/// Bumped as the drawer opens or closes, so a late hide leaves a newer
 	/// state alone.
-	seq:      u32,
+	seq:               u32,
 	/// What had focus before the drawer opened (it gets it back).
-	prev:     Option<NodeId>,
+	prev:              Option<NodeId>,
 	/// A drag moving the drawer.
-	drag:     Option<Drag>,
+	drag:              Option<Drag>,
 	/// A press on the open drawer or the scrim that may become a drag.
-	press:    Option<[f32; 2]>,
+	press:             Option<[f32; 2]>,
 	/// `#tn-ph-win`: the window as one card over the drawer (the top bar,
 	/// `#panel` while the shell shows, the scrim).
-	win:      NodeId,
+	win:               NodeId,
 	/// The top bar's parts.
-	bar:      Bar,
+	bar:               Bar,
 	/// The drawer's parts.
-	drawer:   Drawer,
+	drawer:            Drawer,
 	/// What the top bar last showed.
-	topped:   Option<Top>,
-	/// Hides the top bar's line under the title ([`SUB_MS`]).
-	quiet:    Option<TimerId>,
+	topped:            Option<Top>,
 	/// What the drawer last showed.
-	listed:   Option<Sheet>,
+	listed:            Option<Sheet>,
+	/// The drawer shows its tabs as cards ([`toggle_cards`]).
+	cards:             bool,
+	/// The drawer's search ([`super::phone_search`]).
+	pub(super) search: super::phone_search::Search,
+	/// The Hosts page ([`super::phone_hosts`]).
+	pub(super) hosts:  super::phone_hosts::Page,
+	/// The Watch card ([`super::phone_watch`]).
+	pub(super) watch:  super::phone_watch::Watch,
+	/// The New sheet's choices ([`super::phone_new`]).
+	pub(super) new:    super::phone_new::New,
+	/// The row a finger swipes aside ([`super::phone_swipe`]).
+	pub(super) swipes: super::phone_swipe::Swipes,
+	/// The one back rule's edge pop ([`super::phone_nav`]).
+	pub(super) nav:    super::phone_nav::Nav,
 }
 
 /// The welcome's parts that say a host is on its way (`.hl-wait`): while
@@ -166,53 +190,83 @@ struct Wait {
 /// The top bar's mounted parts.
 #[derive(Clone, Copy, Default)]
 struct Bar {
+	/// `#tn-ph-top`.
+	top:   NodeId,
 	/// The menu button.
 	menu:  NodeId,
 	/// Where the menu button wears the active tab's Deck icon.
 	dk:    NodeId,
+	/// Back, in the menu button's place in a child page.
+	back:  NodeId,
+	/// What it goes back to.
+	to:    NodeId,
 	/// The title button (`.ph-head`).
 	head:  NodeId,
 	/// The tab's title.
 	name:  NodeId,
+	/// Which of a split tab's panes shows (`1/3`).
+	count: NodeId,
+	/// The line under the title (`.ph-sub`).
+	sub:   NodeId,
 	/// The command running, beside its live dot (`[hidden]` while none).
 	run:   NodeId,
 	/// The command's words.
 	say:   NodeId,
 	/// The directory.
 	place: NodeId,
-	/// The buttons at the bar's end: Find, Run a command, the bell, New tab.
+	/// A pane's own page's buttons ([`page_tools`]).
+	page:  NodeId,
+	/// The buttons at the bar's end: the bell, ⋯, New.
 	tools: NodeId,
-	/// New tab (the bell goes before it).
-	add:   NodeId,
+	/// Pane and tab actions, ⋯ (the bell goes before it).
+	more:  NodeId,
 }
 
 /// The drawer's mounted parts.
 #[derive(Clone, Copy, Default)]
-struct Drawer {
+pub(super) struct Drawer {
 	/// `#tn-drawer`.
-	root:   NodeId,
+	root:               NodeId,
 	/// `#tn-ph-scrim`, over the rest of the window.
-	scrim:  NodeId,
+	scrim:              NodeId,
 	/// `#tn-ph-edge`, the strip a finger pulls the drawer in from.
-	edge:   NodeId,
-	/// The large avatar.
-	av:     NodeId,
+	edge:               NodeId,
+	/// The host card, which opens Hosts.
+	card:               NodeId,
+	/// The avatar.
+	av:                 NodeId,
 	/// The host's name.
-	host:   NodeId,
+	host:               NodeId,
 	/// `@user` and the connection.
-	handle: NodeId,
+	handle:             NodeId,
+	/// How many hosts there are (`[hidden]` with one).
+	hosts:              NodeId,
+	/// Where Retry shows for a stalled host.
+	retry:              NodeId,
 	/// The counts.
-	counts: NodeId,
-	/// The sessions, each heading its tabs.
-	spaces: NodeId,
-	/// The Parked panes row (`[hidden]` while none are).
-	parked: NodeId,
+	counts:             NodeId,
+	/// The search pill's row (`.dw-find`; the search mounts its field here).
+	pub(super) find:    NodeId,
+	/// The cards toggle.
+	look:               NodeId,
+	/// The list the search's results replace (`.dw-nav`).
+	pub(super) nav:     NodeId,
+	/// Needs you (`[hidden]` while nothing does).
+	needs:              NodeId,
 	/// Its count.
-	pcount: NodeId,
-	/// The Hosts row's count.
-	hosts:  NodeId,
+	ncount:             NodeId,
+	/// The sessions, each heading its tabs.
+	spaces:             NodeId,
+	/// The Parked row (`[hidden]` while none are).
+	parked:             NodeId,
+	/// Its count.
+	pcount:             NodeId,
+	/// The Files row's line: where Files opens.
+	fmeta:              NodeId,
+	/// The search's results (`.dw-results`).
+	pub(super) results: NodeId,
 	/// The appearance switch.
-	theme:  NodeId,
+	theme:              NodeId,
 }
 
 /// Who the avatars show: the signed-in Stencil account (its picture once
@@ -238,6 +292,12 @@ struct Top {
 	place: Place,
 	/// The command it runs, while busy.
 	run:   Option<String>,
+	/// The levels above where the focused pane is ([`super::phone_nav`]).
+	above: Vec<super::phone_nav::Crumb>,
+	/// Which of a split tab's panes shows, of how many.
+	of:    Option<(usize, usize)>,
+	/// The focused pane's own page's title ([`page_title`]).
+	page:  Option<PageTitle>,
 }
 
 /// What the drawer shows.
@@ -256,12 +316,18 @@ struct Sheet {
 	retry:  bool,
 	/// Tabs, sessions and running panes on the host.
 	counts: [usize; 3],
+	/// What needs you ([`inbox`]'s count).
+	needs:  usize,
 	/// The host's sessions, the current one first.
 	spaces: Vec<Space>,
 	/// The current session's parked panes.
 	parked: usize,
-	/// Remote hosts in the window.
+	/// Hosts in the window, this one included.
 	hosts:  usize,
+	/// Where Files opens (its row's line).
+	files:  Option<String>,
+	/// Its tabs show as cards.
+	cards:  bool,
 	/// The appearance setting.
 	theme:  ThemePref,
 }
@@ -270,13 +336,41 @@ struct Sheet {
 #[derive(Clone, Debug, PartialEq)]
 struct Space {
 	/// Its id.
-	id:   u64,
+	id:     u64,
 	/// Its name.
-	name: String,
+	name:   String,
 	/// It is the current one.
-	on:   bool,
-	/// Its tabs as the tab lists show them, each with its panes when split.
-	tabs: Vec<(TabRow, Vec<PaneItem>)>,
+	on:     bool,
+	/// It is locked (closing its tabs asks first).
+	locked: bool,
+	/// Its tabs are folded away.
+	folded: bool,
+	/// Its tabs as the tab lists show them.
+	tabs:   Vec<TabItem>,
+}
+
+/// A tab in the drawer.
+#[derive(Clone, Debug, PartialEq)]
+struct TabItem {
+	/// As the tab lists show it.
+	row:   TabRow,
+	/// The command its focused pane runs, while busy.
+	run:   Option<String>,
+	/// What its status chip says, if anything ([`mark`]).
+	mark:  Option<Mark>,
+	/// Its panes, when it is split.
+	panes: Vec<PaneItem>,
+	/// A thumbnail of it is at hand (cards, [`super::thumbs`]).
+	shot:  bool,
+}
+
+/// A tab's status chip: its words and tone (`phone.css`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Mark {
+	/// Its words (`exit 2`, `waiting`, `running`).
+	words: String,
+	/// Its tone: `bad`, `warn`, `pen` or `live`.
+	tone:  &'static str,
 }
 
 /// A split tab's pane in the drawer.
@@ -290,6 +384,8 @@ struct PaneItem {
 	card:  Card,
 	/// It has its tab's focus.
 	on:    bool,
+	/// It runs a command.
+	busy:  bool,
 }
 
 /// Mounts the window card (its top bar and scrim; `#panel` joins it while
@@ -301,26 +397,38 @@ pub fn mount(app: &mut Tern) {
 	let win = ui!(ui, body => <div id="tn-ph-win"/>).root;
 	let t = ui!(ui, win =>
 		<header id="tn-ph-top" aria-label="Tab">
-			<button ref=menu class="icon-btn ph-menu" aria-label="Menu" title="Menu"
+			<button ref=menu class="icon-btn ph-menu tp-press tp-btn" aria-label="Menu" title="Menu"
 				aria-haspopup="dialog" aria-expanded="false"
 				on:click={|app: &mut Tern, _| toggle(app)}>
 				<span ref=dk class="ph-dk"/><i:align-left/>
 			</button>
-			<button ref=head class="ph-head" aria-haspopup="menu" on:click={head_press}>
-				<span class="ph-t"><span ref=name class="ph-nm"/><i:chev/></span>
-				<span class="ph-sub">
+			<button ref=back class="ph-back" hidden
+				on:click={|app: &mut Tern, _| {
+					super::phone_nav::back(app);
+				}}
+				on:pointerdown={super::phone_nav::back_press}>
+				<i:back/><span ref=to class="ph-to"/>
+			</button>
+			<button ref=head class="ph-head tp-press" aria-haspopup="dialog" on:click={head_press}
+				on:pointerdown={super::phone_peek::title_hold}>
+				<span class="ph-t">
+					<span ref=name class="ph-nm"/><span ref=count class="ph-count" hidden/><i:chev/>
+				</span>
+				<span ref=sub class="ph-sub">
 					<span ref=run class="ph-run" hidden><span ref=say class="ph-say"/></span>
 					<span ref=place class="ph-place"/>
 				</span>
 			</button>
 			<span class="ph-sp"/>
+			<span ref=page class="ph-page-tools"/>
 			<span ref=tools class="ph-tools">
-				<button class="icon-btn ph-find" aria-label="Find" title="Find in this pane"
-					on:click={|app: &mut Tern, _| Command::Find.run(app)}><i:search/></button>
-				<button class="icon-btn ph-cmd" aria-label="Run a command" title="Run a command…"
-					on:click={|app: &mut Tern, _| palette::open(app)}><i:slash/></button>
-				<button ref=add class="icon-btn ph-add" aria-label="New tab" title="New tab"
-					on:click={|app: &mut Tern, _| Command::NewTab.run(app)}><i:plus/></button>
+				<button ref=more class="icon-btn ph-more tp-press tp-btn" aria-label="Pane and tab actions"
+					title="Pane and tab actions" aria-haspopup="dialog"
+					on:click={|app: &mut Tern, _| super::phone_actions::open(app)}><i:more/></button>
+				<button class="icon-btn ph-add tp-press tp-btn" aria-label="New"
+					title="New tab or block · hold to ask Carly" aria-haspopup="dialog"
+					on:click={|app: &mut Tern, _| super::phone_new::open(app)}
+					on:pointerdown={add_hold}><i:plus/></button>
 			</span>
 		</header>
 	);
@@ -344,39 +452,66 @@ pub fn mount(app: &mut Tern) {
 			on:pointerdown={press} on:pointermove={press_move} on:pointerup={release}
 			on:pointercancel={cancel}>
 			<header class="dw-me">
-				<span ref=av class="dw-av" aria-hidden="true"/>
-				<span ref=host class="dw-host"/>
-				<span ref=handle class="dw-handle"/>
+				<div class="dw-who">
+					<button ref=card class="dw-card tp-press" aria-haspopup="dialog"
+						on:click={|app: &mut Tern, _| super::phone_hosts::open(app)}>
+						<span ref=av class="dw-av" aria-hidden="true"/>
+						<span class="dw-id">
+							<span class="dw-hn"><span ref=host class="dw-host"/><i:chev/></span>
+							<span ref=handle class="dw-handle"/>
+						</span>
+						<span ref=hosts class="dw-hosts" hidden/>
+					</button>
+					<span ref=retry class="dw-retry-at"/>
+				</div>
 				<span ref=counts class="dw-counts"/>
+				<div ref=find class="dw-find">
+					<button class="dw-search tp-press"
+						on:click={|app: &mut Tern, _| super::phone_search::open(app)}>
+						<i:search/><span class="lbl">"Jump to tab, file, action…"</span>
+					</button>
+					<button ref=look class="icon-btn dw-look tp-press tp-btn" aria-pressed="false"
+						aria-label="Show tabs as cards" title="Show tabs as cards"
+						on:click={|app: &mut Tern, _| toggle_cards(app)}><i:grid/></button>
+				</div>
 			</header>
-			<nav class="dw-nav" aria-label="Menu">
+			<nav ref=nav class="dw-nav" aria-label="Menu">
+				<button ref=needs class="dw-needs tp-press" hidden
+					on:click={|app: &mut Tern, _| {
+						close(app);
+						inbox::open(app);
+					}}>
+					<i:bell/><span class="lbl">"Needs you"</span><span ref=ncount class="dw-ncount"/>
+					<i:chev-r/>
+				</button>
 				<div ref=spaces class="dw-spaces"/>
-				<button class="dw-row dw-new" on:click={|app: &mut Tern, _| run(app, Command::NewSession)}>
+				<button class="dw-row dw-new tp-press" on:click={|app: &mut Tern, _| run(app, Command::NewSession)}>
 					<i:stack/><span class="lbl">"New session"</span>
 				</button>
 				<div class="dw-sep"/>
-				<button ref=parked class="dw-row" hidden
-					on:click={|app: &mut Tern, _| run(app, Command::ParkedPanes)}>
-					<i:cards/><span class="lbl">"Parked panes"</span><span ref=pcount class="meta"/>
+				<button ref=parked class="dw-row tp-press" aria-haspopup="dialog"
+					on:click={|app: &mut Tern, _| {
+						close(app);
+						super::phone_switch::open_parked(app);
+					}}>
+					<i:cards/><span class="lbl">"Parked for later"</span><span ref=pcount class="meta"/>
 				</button>
-				<button class="dw-row" on:click={|app: &mut Tern, _| run(app, Command::SwitchHost)}>
-					<i:server/><span class="lbl">"Hosts"</span><span ref=hosts class="meta"/>
+				<button class="dw-row tp-press" on:click={|app: &mut Tern, _| run(app, Command::Carly)}>
+					<i:sparkle/><span class="lbl">"Carly"</span>
 				</button>
-				<button class="dw-row" on:click={|app: &mut Tern, _| run(app, Command::Files)}>
-					<i:files/><span class="lbl">"Files"</span>
+				<button class="dw-row dw-files tp-press" on:click={|app: &mut Tern, _| run(app, Command::Files)}>
+					<i:files/><span class="dw-tx"><span class="lbl">"Files"</span><span ref=fmeta class="dw-sub"/></span>
 				</button>
-				<button class="dw-row" on:click={|app: &mut Tern, _| {
+				<button class="dw-row tp-press" on:click={|app: &mut Tern, _| {
 					close(app);
 					prefs::open(app, None);
 				}}>
 					<i:gear/><span class="lbl">"Settings"</span>
 				</button>
 			</nav>
+			<div ref=results class="dw-results" hidden/>
 			<footer class="dw-foot">
-				<button ref=theme class="dw-theme" on:click={|app: &mut Tern, _| {
-					app.session.cycle_theme();
-					app.render();
-				}}/>
+				<div ref=theme class="dw-theme" role="radiogroup" aria-label="Appearance"/>
 				<span class="dw-ver">{format!("Tern {}", crate::VERSION)}</span>
 			</footer>
 		</aside>
@@ -388,73 +523,122 @@ pub fn mount(app: &mut Tern) {
 	// The strip a finger pulls the drawer in from.
 	let edge = ui!(ui, body =>
 		<div id="tn-ph-edge" aria-hidden="true" on:pointerdown={edge_down}
-			on:pointermove={press_move} on:pointerup={release} on:pointercancel={cancel}/>
+			on:pointermove={edge_move} on:pointerup={edge_up} on:pointercancel={edge_cancel}/>
 	);
 	let panel = app.regions.panel;
 	let step = if stencil_platform::camera::SUPPORTED {
-		"Tap Scan code and point this device at the code."
+		"Scan the code it shows. That's it: your sessions appear here."
 	} else {
 		"Point this device's Camera at the code and open it in Tern."
 	};
 	let hello = ui!(ui, panel =>
 		<section class="tn-hello" aria-labelledby="tn-hello-t" hidden>
-			<div ref=wait class="hl-card hl-wait" role="status" hidden>
-				<span class="hl-ring" aria-hidden="true"><span class="hl-mark"><i:tern/></span></span>
-				<h1 ref=wait_t id="tn-hello-w" class="hl-t">"Connecting…"</h1>
-				<p class="hl-lead">"Your sessions show here as soon as it answers."</p>
-			</div>
+			<nav class="hl-nav" aria-label="Connect">
+				<button class="hl-hosts tp-press tp-btn" aria-label="Hosts" title="Hosts"
+					on:click={|app: &mut Tern, _| super::phone_hosts::open(app)}>
+					<i:back/>"Hosts"
+				</button>
+				<button class="icon-btn hl-gear tp-press tp-btn" aria-label="Settings" title="Settings"
+					on:click={|app: &mut Tern, _| prefs::open(app, None)}><i:gear/></button>
+			</nav>
 			<div ref=card class="hl-card">
-				<span class="hl-mark" aria-hidden="true"><i:tern/></span>
+				<span class="hl-ring" aria-hidden="true"><span class="hl-mark"><i:tern/></span></span>
 				<h1 id="tn-hello-t" class="hl-t">"Connect your computer"</h1>
 				<p class="hl-lead">"Tern here runs the sessions on your computer."</p>
 				<ol class="hl-steps">
 					<li><span class="hl-n">"1"</span><span>"On your computer, open Tern and choose "<b>"Connect from mobile…"</b>" in the command palette."</span></li>
 					<li><span class="hl-n">"2"</span><span>{step}</span></li>
 				</ol>
-				<button ref=scan class="btn accent hl-add" on:click={|app: &mut Tern, _| {
-					#[cfg(not(target_arch = "wasm32"))]
-					super::scan::open(app);
-					#[cfg(target_arch = "wasm32")]
-					let _ = app;
-				}}>
-					<i:scan-qr/>"Scan code"
-				</button>
-				<button class="btn hl-add" on:click={|app: &mut Tern, _| Command::AddRemoteHost.run(app)}>
-					<i:server/>"Add a host by address"
-				</button>
+				<div class="hl-acts">
+					<button ref=scan class="btn accent hl-add hl-scan tp-press tp-btn" on:click={|app: &mut Tern, _| {
+						#[cfg(not(target_arch = "wasm32"))]
+						super::scan::open(app);
+						#[cfg(target_arch = "wasm32")]
+						let _ = app;
+					}}>
+						<i:scan-qr/>"Scan the code"
+					</button>
+					<button class="btn hl-add hl-addr tp-press tp-btn" on:click={|app: &mut Tern, _| Command::AddRemoteHost.run(app)}>
+						<i:server/>"Add a host by address"
+					</button>
+				</div>
 			</div>
 		</section>
 	);
 	ui.set_attr(hello.scan, "hidden", !stencil_platform::camera::SUPPORTED);
-	app.phone.wait = Wait { card: hello.wait, title: hello.wait_t, steps: hello.card };
+	let (wait, wait_t) = super::link::mount_cold(app, hello.root, hello.card);
+	app.phone.wait = Wait { card: wait, title: wait_t, steps: hello.card };
 	let hello = hello.root;
 	app.phone.hello = hello;
 	app.phone.win = win;
+	super::phone_nav::mount(app, win, t.root);
 	app.phone.bar = Bar {
+		top:   t.root,
 		menu:  t.menu,
 		dk:    t.dk,
+		back:  t.back,
+		to:    t.to,
 		head:  t.head,
 		name:  t.name,
+		count: t.count,
+		sub:   t.sub,
 		run:   t.run,
 		say:   t.say,
 		place: t.place,
+		page:  t.page,
 		tools: t.tools,
-		add:   t.add,
+		more:  t.more,
 	};
 	app.phone.drawer = Drawer {
 		root: d.root,
 		scrim,
 		edge: edge.root,
+		card: d.card,
 		av: d.av,
 		host: d.host,
 		handle: d.handle,
+		hosts: d.hosts,
+		retry: d.retry,
 		counts: d.counts,
+		find: d.find,
+		look: d.look,
+		nav: d.nav,
+		needs: d.needs,
+		ncount: d.ncount,
 		spaces: d.spaces,
 		parked: d.parked,
 		pcount: d.pcount,
-		hosts: d.hosts,
+		fmeta: d.fmeta,
+		results: d.results,
 		theme: d.theme,
 	};
+	super::phone_hosts::mount(app);
+	super::phone_watch::mount(app);
+}
+
+/// `#tn-ph-top`, the top bar: views of a pane's own pages put their state
+/// on it as classes.
+pub const fn top_bar(app: &Tern) -> NodeId {
+	app.phone.bar.top
+}
+
+/// The line under the top bar's title (`.ph-sub`): where the pane is, or
+/// what a pane's own page says ([`PageTitle::sub`]).
+pub const fn title_sub(app: &Tern) -> NodeId {
+	app.phone.bar.sub
+}
+
+/// Where the top bar's leading button wears the active tab's Deck icon
+/// (`.ph-dk`).
+pub const fn deck_icon(app: &Tern) -> NodeId {
+	app.phone.bar.dk
+}
+
+/// `.ph-page-tools`, before the bell, ⋯ and New: a pane's own page puts
+/// its buttons here (an editor's Undo and Done) and hides `.ph-tools`
+/// with a class on [`top_bar`] while they show.
+pub const fn page_tools(app: &Tern) -> NodeId {
+	app.phone.bar.page
 }
 
 /// Whether the phone shell shows.
@@ -496,6 +680,7 @@ pub fn apply(app: &mut Tern) {
 	tracing::debug!(on, "phone shell");
 	if !on {
 		end_drag(app);
+		super::phone_nav::cancel(app);
 		set_open(app, false);
 	}
 	app.phone.on = on;
@@ -521,8 +706,8 @@ pub fn apply(app: &mut Tern) {
 	}
 	if let Some(bell) = inbox::badge_button(app) {
 		if on {
-			let Bar { tools, add, .. } = app.phone.bar;
-			app.ui.insert_before(tools, bell, Some(add));
+			let Bar { tools, more, .. } = app.phone.bar;
+			app.ui.insert_before(tools, bell, Some(more));
 		} else {
 			let strip = tabbar::strip(app);
 			app.ui.append(strip, bell);
@@ -545,12 +730,17 @@ fn sync_hello(app: &mut Tern) {
 		app.phone.greets = greets;
 		let hello = app.phone.hello;
 		app.ui.set_attr(hello, "hidden", !greets);
+		// No session chrome over the welcome: no top bar, no drawer edge.
+		let (win, edge) = (app.phone.win, app.phone.drawer.edge);
+		app.ui.toggle_class(win, "ph-hello", greets);
+		app.ui.toggle_class(edge, "ph-hello", greets);
 	}
-	let waits = app
-		.session
-		.arriving()
+	let waits = super::link::cold_host(&app.session)
 		.filter(|_| greets)
-		.map(|h| h.name.clone());
+		.map(|h| {
+			let failed = matches!(h.state, crate::session::hosts::HostState::Failed(_));
+			(h.name.clone(), failed)
+		});
 	if waits == app.phone.waits {
 		return;
 	}
@@ -567,8 +757,13 @@ fn sync_hello(app: &mut Tern) {
 			"tn-hello-t"
 		},
 	);
-	if let Some(name) = &waits {
-		ui.set_text(title, &format!("Connecting to {name}…"));
+	if let Some((name, failed)) = &waits {
+		let said = if *failed {
+			format!("Couldn't reach {name}")
+		} else {
+			format!("Connecting to {name}…")
+		};
+		ui.set_text(title, &said);
 	}
 	app.phone.waits = waits;
 }
@@ -586,16 +781,20 @@ pub fn follow(app: &mut Tern) {
 /// settings or the inbox take the screen.
 pub fn sync(app: &mut Tern) {
 	sync_hello(app);
+	super::phone_watch::sync(app);
 	if !app.phone.on {
 		return;
 	}
 	sync_top(app);
+	super::file::phone::sync_bar(app, page_tools(app), top_bar(app));
+	super::phone_hosts::sync(app);
 	if app.phone.open && (palette::is_open(app) || prefs::is_open(app) || inbox::is_open(app)) {
 		app.phone.prev = None;
 		set_open(app, false);
 	}
 	if app.phone.open || app.phone.drag.is_some() {
 		sync_drawer(app);
+		super::phone_search::sync(app);
 	}
 }
 
@@ -634,17 +833,60 @@ fn paint(app: &mut Tern, node: NodeId, who: &Who) {
 	}
 }
 
-/// Shows the active tab and where its focused pane is.
+/// A pane's own page's title for the top bar, over its tab's title and
+/// where it is: a git diff's file, an open file and its save state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageTitle {
+	/// The title.
+	pub title: String,
+	/// The line under it (always shown).
+	pub sub:   String,
+	/// The line's tone (`data-tone` on `.ph-sub`), if it has one.
+	pub tone:  Option<&'static str>,
+}
+
+/// The title pane `pane` (the focused one) gives the top bar while it shows
+/// a page of its own; `None` keeps the tab's. Each kind with such pages
+/// answers here.
+fn page_title(app: &Tern, pane: u64) -> Option<PageTitle> {
+	if let Some((title, sub, tone)) = super::file::phone::phone_top(app, pane) {
+		return Some(PageTitle { title, sub, tone });
+	}
+	if let Some((title, sub)) = super::git::phone_title(app, pane) {
+		return Some(PageTitle { title, sub, tone: None });
+	}
+	None
+}
+
+/// A press on the top bar's title while pane `pane` (the focused one) shows
+/// a page of its own: true when that page took it (its own sheet), so the
+/// switcher stays shut. Each kind with such pages answers here.
+fn page_press(app: &mut Tern, pane: u64) -> bool {
+	super::file::phone::phone_title(app, pane) || super::git::phone_title_press(app, pane)
+}
+
+/// Shows the active tab and where its focused pane is (or what the focused
+/// pane's own page says, [`page_title`]); a split tab's title says which of
+/// its panes shows (`1/3`).
 fn sync_top(app: &mut Tern) {
+	super::phone_agent::title(app);
 	let s = &app.session;
 	let status = tabbar::status(s, &app.plugins);
 	let tab = s.tab();
+	let page = tab.and_then(|t| page_title(app, t.focus));
 	let top = Top {
-		tab:   tab.map(|t| t.id),
-		deck:  tab.map_or_default(|t| Deck::of(s, t)),
+		tab: tab.map(|t| t.id),
+		deck: tab.map_or_default(|t| Deck::of(s, t)),
 		title: tabbar::active_title(app).unwrap_or_else(|| s.current_space().name.clone()),
 		place: status.place,
-		run:   status.running.filter(|_| status.busy),
+		run: status.running.filter(|_| status.busy),
+		above: super::phone_nav::here(app),
+		of: tab.and_then(|t| {
+			let leaves = t.root.leaves();
+			let at = leaves.iter().position(|&l| l == t.focus)?;
+			(leaves.len() > 1).then_some((at + 1, leaves.len()))
+		}),
+		page,
 	};
 	let was = app.phone.topped.take();
 	if was.as_ref() == Some(&top) {
@@ -665,17 +907,36 @@ fn sync_top(app: &mut Tern) {
 		}
 		app.ui.toggle_class(b.menu, "decked", decked);
 	}
-	if was
-		.as_ref()
-		.is_none_or(|w| w.title != top.title || w.place != top.place || w.run != top.run)
-	{
-		flash_sub(app);
+	if was.as_ref().is_none_or(|w| w.above != top.above) {
+		lead(app, &top.above, was.as_ref().map(|w| w.above.as_slice()));
 	}
 	let ui = &mut app.ui;
-	ui.set_text(b.name, &top.title);
-	ui.set_attr(b.head, "title", format!("{} · Tab options", top.title));
-	ui.set_attr(b.head, "aria-label", format!("{}, tab options", top.title));
-	if let Some(line) = &top.run {
+	let title = top
+		.page
+		.as_ref()
+		.map_or(top.title.as_str(), |p| p.title.as_str());
+	ui.set_text(b.name, title);
+	ui.set_attr(b.count, "hidden", top.of.is_none() || top.page.is_some());
+	let of = top.of.map(|(at, n)| format!("{at}/{n}"));
+	if let Some(of) = &of {
+		ui.set_text(b.count, of);
+	}
+	let what = match &of {
+		Some(of) => format!("{title}, pane {of}"),
+		None => title.to_owned(),
+	};
+	ui.set_attr(b.head, "title", format!("{what} · Switch pane or tab"));
+	ui.set_attr(b.head, "aria-label", format!("{what}, switch pane or tab"));
+	match top.page.as_ref().and_then(|p| p.tone) {
+		Some(tone) => ui.set_attr(b.sub, "data-tone", tone),
+		None => ui.remove_attr(b.sub, "data-tone"),
+	}
+	if let Some(page) = &top.page {
+		ui.set_attr(b.run, "hidden", true);
+		ui.remove_attr(b.place, "hidden");
+		ui.set_text(b.place, &page.sub);
+		ui.set_attr(b.place, "title", page.sub.clone());
+	} else if let Some(line) = &top.run {
 		ui.remove_attr(b.run, "hidden");
 		ui.set_text(b.say, line);
 		ui.set_attr(b.run, "title", line.clone());
@@ -689,29 +950,54 @@ fn sync_top(app: &mut Tern) {
 	app.phone.topped = Some(top);
 }
 
-/// Shows the line under the top bar's title for [`SUB_MS`], then folds it
-/// away.
-fn flash_sub(app: &mut Tern) {
-	let head = app.phone.bar.head;
-	app.ui.remove_class(head, "quiet");
-	if let Some(timer) = app.phone.quiet.take() {
-		app.ui.cancel_timer(timer);
+/// The top bar's leading button: the Deck at the focused pane's root, else
+/// Back named for the level above (the last of `above`). After the first
+/// paint (`was`, what it showed), the button whose label changed arrives.
+fn lead(
+	app: &mut Tern,
+	above: &[super::phone_nav::Crumb],
+	was: Option<&[super::phone_nav::Crumb]>,
+) {
+	let b = app.phone.bar;
+	let parent = above.last();
+	let ui = &mut app.ui;
+	ui.set_attr(b.menu, "hidden", parent.is_some());
+	ui.set_attr(b.back, "hidden", parent.is_none());
+	if let Some(parent) = parent {
+		ui.set_text(b.to, &parent.label);
+		let label = format!("Back to {}", parent.label);
+		ui.set_attr(b.back, "title", label.clone());
+		ui.set_attr(b.back, "aria-label", label);
 	}
-	app.phone.quiet = Some(app.ui.after(SUB_MS, move |app: &mut Tern| {
-		app.phone.quiet = None;
-		app.ui.add_class(head, "quiet");
-	}));
+	if was.is_some_and(|w| w.last() != parent) {
+		let shown = if parent.is_some() { b.back } else { b.menu };
+		ui.add_class(shown, "ph-in");
+	}
 }
 
-/// A click on the title: the tab's menu under the bar, or closing it.
+/// A press on the title: the focused pane's own page takes it
+/// ([`page_press`]), else the switcher rises (the tab's panes, the
+/// session's other tabs, Parked for later).
 fn head_press(app: &mut Tern, ev: &mut Event) {
-	if app.session.tab().is_none() {
+	let Some(pane) = app.session.tab().map(|t| t.focus) else {
+		return;
+	};
+	ev.stop();
+	if !page_press(app, pane) {
+		super::phone_switch::open(app);
+	}
+}
+
+/// A long press on New (a secondary press, as a touch's long press is):
+/// Carly, as a long press on the bell reaches her — the Attention sheet
+/// with her field focused, a medium impact ([`super::attention::hold`]).
+fn add_hold(app: &mut Tern, ev: &mut Event) {
+	if ev.button != PointerButton::Secondary {
 		return;
 	}
+	ev.prevent();
 	ev.stop();
-	let head = app.phone.bar.head;
-	let r = app.ui.rect(head);
-	menus::tab_menu(app, Some(head), r.x, r.y + r.h + 4.0);
+	super::attention::hold(app);
 }
 
 // ------------------------------------------------------------------ the drawer
@@ -721,18 +1007,32 @@ fn sheet(app: &Tern) -> Sheet {
 	let s = &app.session;
 	let id = s.current_host();
 	let host = s.host(id);
+	let cards = app.phone.cards;
 	let mut spaces: Vec<Space> = s
 		.host_spaces(id)
 		.into_iter()
 		.map(|sp| Space {
-			id:   sp.id,
-			name: sp.name.clone(),
-			on:   sp.id == s.space,
-			tabs: tabbar::tab_rows(app, sp.id)
+			id:     sp.id,
+			name:   sp.name.clone(),
+			on:     sp.id == s.space,
+			locked: sp.locked,
+			folded: sp.folded,
+			tabs:   tabbar::tab_rows(app, sp.id)
 				.into_iter()
 				.map(|row| {
-					let panes = panes_of(s, &s.tabs[row.index]);
-					(row, panes)
+					let tab = &s.tabs[row.index];
+					TabItem {
+						run: s
+							.pane(tab.focus)
+							.filter(|p| p.busy())
+							.and_then(|p| p.running.as_ref())
+							.map(|r| r.line.clone())
+							.filter(|l| !l.is_empty()),
+						mark: mark(s, tab),
+						panes: panes_of(s, tab),
+						shot: cards && app.thumbs.painter(tab.id).is_some(),
+						row,
+					}
 				})
 				.collect(),
 		})
@@ -741,7 +1041,7 @@ fn sheet(app: &Tern) -> Sheet {
 	spaces.sort_by_key(|sp| !sp.on);
 	let tabs: Vec<&TabRow> = spaces
 		.iter()
-		.flat_map(|sp| sp.tabs.iter().map(|(row, _)| row))
+		.flat_map(|sp| sp.tabs.iter().map(|t| &t.row))
 		.collect();
 	let running = tabs
 		.iter()
@@ -760,10 +1060,42 @@ fn sheet(app: &Tern) -> Sheet {
 		}),
 		retry: host.is_some_and(|h| !h.is_local() && h.state.retryable()),
 		counts: [tabs.len(), spaces.len(), running],
+		needs: s.inbox.len(),
 		spaces,
 		parked: s.park().len(),
-		hosts: s.hosts().iter().filter(|h| !h.is_local()).count(),
+		hosts: s.hosts().len(),
+		files: super::files::phone::drawer_meta(app),
+		cards,
 		theme: s.settings.theme,
+	}
+}
+
+/// Tab `tab`'s status chip: what needs you in it first (a failure, then a
+/// question, a bell, a finish), else that it runs something. Marks clear as
+/// their entries do, which viewing the pane does.
+fn mark(s: &crate::session::Session, tab: &crate::session::Tab) -> Option<Mark> {
+	use crate::session::Alert;
+	let leaves = tab.root.leaves();
+	let rank = |a: &Alert| match a {
+		Alert::Done(n) | Alert::Exited(n) if *n != 0 => 0,
+		Alert::Failed => 0,
+		Alert::Waiting => 1,
+		Alert::Bell => 2,
+		_ => 3,
+	};
+	let alert = leaves
+		.iter()
+		.filter_map(|&p| s.inbox.latest(p))
+		.min_by_key(rank);
+	let words = |words: &str, tone| Some(Mark { words: words.to_owned(), tone });
+	match alert {
+		Some(Alert::Done(n) | Alert::Exited(n)) if n != 0 => words(&format!("exit {n}"), "bad"),
+		Some(Alert::Failed) => words("failed", "bad"),
+		Some(Alert::Waiting) => words("waiting", "pen"),
+		Some(Alert::Bell) => words("bell", "warn"),
+		Some(Alert::Done(_) | Alert::Exited(_) | Alert::Finished) => words("done", "ok"),
+		None if leaves.iter().any(|&p| s.pane(p).is_some_and(Pane::busy)) => words("running", "live"),
+		None => None,
 	}
 }
 
@@ -781,12 +1113,19 @@ fn panes_of(s: &crate::session::Session, tab: &crate::session::Tab) -> Vec<PaneI
 			label: p.label(),
 			card:  Card::of(s, p),
 			on:    p.id == tab.focus,
+			busy:  p.busy(),
 		})
 		.collect()
 }
 
+/// Whether this window runs no programs of its own (the iOS app, or a
+/// scenario's `phone no-host`): its sessions wait for a host.
+pub(super) const fn hostless(app: &Tern) -> bool {
+	HOSTLESS || app.phone.hostless
+}
+
 /// A remote host's connection in a word or two, and its tone (`phone.css`).
-const fn link(state: &HostState) -> (&'static str, &'static str) {
+pub(super) const fn link(state: &HostState) -> (&'static str, &'static str) {
 	match state {
 		HostState::Connected => ("Connected", "ok"),
 		HostState::Connecting | HostState::Resuming => ("Connecting…", "wait"),
@@ -814,6 +1153,8 @@ fn sync_drawer(app: &mut Tern) {
 	let d = app.phone.drawer;
 	let ui = &mut app.ui;
 	ui.set_text(d.host, &next.host);
+	ui.set_attr(d.card, "aria-label", format!("{}, hosts", next.host));
+	ui.set_attr(d.card, "title", "Hosts");
 	ui.clear_children(d.handle);
 	if let Some(user) = &next.user {
 		ui!(ui, d.handle => <span class="dw-user">{user.clone()}</span>);
@@ -821,9 +1162,12 @@ fn sync_drawer(app: &mut Tern) {
 	if let Some((words, tone, detail)) = &next.link {
 		ui!(ui, d.handle => <span class="dw-link" data-tone={*tone} title={detail.clone()}>{*words}</span>);
 	}
+	ui.set_attr(d.hosts, "hidden", next.hosts < 2);
+	ui.set_text(d.hosts, &format!("{} hosts", next.hosts));
+	ui.clear_children(d.retry);
 	if next.retry {
-		ui!(ui, d.handle =>
-			<button class="dw-retry" title={format!("Reconnect to {}", next.host)}
+		ui!(ui, d.retry =>
+			<button class="dw-retry tp-press tp-btn" title={format!("Reconnect to {}", next.host)}
 				on:click={|app: &mut Tern, _| {
 					#[cfg(not(target_arch = "wasm32"))]
 					app.session.retry_host(app.session.current_host());
@@ -840,40 +1184,58 @@ fn sync_drawer(app: &mut Tern) {
 			<span class="dw-count"><b>{n.to_string()}</b>{if n == 1 { one } else { many }}</span>
 		);
 	}
+	ui.set_attr(d.needs, "hidden", next.needs == 0);
+	ui.set_text(d.ncount, &next.needs.to_string());
+	ui.set_attr(d.needs, "aria-label", format!("Needs you: {}", next.needs));
+	ui.toggle_class(d.look, "on", next.cards);
+	ui.set_attr(d.look, "aria-pressed", if next.cards { "true" } else { "false" });
+	let look = if next.cards {
+		"Show tabs as a list"
+	} else {
+		"Show tabs as cards"
+	};
+	ui.set_attr(d.look, "aria-label", look);
+	ui.set_attr(d.look, "title", look);
+	ui.toggle_class(d.spaces, "dw-cards", next.cards);
 	ui.clear_children(d.spaces);
 	for space in &next.spaces {
-		list_space(ui, d.spaces, space);
+		list_space(ui, d.spaces, space, next.cards);
 	}
 	ui.set_attr(d.parked, "hidden", next.parked == 0);
 	ui.set_text(d.pcount, next.parked.format_into(&mut std::fmt::NumBuffer::new()));
-	ui.set_text(
-		d.hosts,
-		&if next.hosts > 0 {
-			next.hosts.to_string()
-		} else {
-			String::new()
-		},
-	);
-	let (icon, label) = match next.theme {
-		ThemePref::System => (Icon::Monitor, "System"),
-		ThemePref::Light => (Icon::Sun, "Light"),
-		ThemePref::Dark => (Icon::Moon, "Dark"),
-	};
+	ui.set_text(d.fmeta, next.files.as_deref().unwrap_or_default());
 	ui.clear_children(d.theme);
-	Component::<Tern>::mount(icon, ui, d.theme);
-	ui!(ui, d.theme => <span class="lbl">{label}</span>);
-	ui.set_attr(
-		d.theme,
-		"aria-label",
-		format!("Appearance: {label}. Switch to {}", next.theme.next().label()),
-	);
-	ui.set_attr(d.theme, "title", format!("Appearance: {label}"));
+	for (pref, label) in
+		[(ThemePref::System, "Auto"), (ThemePref::Dark, "Dark"), (ThemePref::Light, "Light")]
+	{
+		let on = next.theme == pref;
+		ui!(ui, d.theme =>
+			<button class="dw-th tp-press" class:on={on} role="radio"
+				aria-checked={if on { "true" } else { "false" }}
+				title={format!("Appearance: {label}")}
+				on:click={move |app: &mut Tern, _| set_theme(app, pref)}>{label}</button>
+		);
+	}
 	app.phone.listed = Some(next);
+	let d = app.phone.drawer;
+	paint_cards(app, d.spaces);
 }
 
-/// Mounts session `space` into `host`: its head (a press switches to it, its
-/// `+` opens a tab there), then its tabs.
-fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space) {
+/// Sets the appearance from the drawer's switch, with a selection tick.
+fn set_theme(app: &mut Tern, pref: ThemePref) {
+	if app.session.settings.theme == pref {
+		return;
+	}
+	while app.session.settings.theme != pref {
+		app.session.cycle_theme();
+	}
+	touch::haptic(app, Haptic::Selection);
+	app.render();
+}
+
+/// Mounts session `space` into `host`: its head (a press on its name folds
+/// it, `⋯` its actions, `+` a tab there), then its tabs as rows or `cards`.
+fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space, cards: bool) {
 	let id = space.id;
 	let count = space.tabs.len();
 	let super::tabrow::Group::Phone { tabs, select, add } =
@@ -885,55 +1247,296 @@ fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space) {
 	else {
 		unreachable!()
 	};
-	ui.on(select, stencil_ui::EventKind::Click, move |app: &mut Tern, _| switch(app, id));
+	let name = space.name.clone();
+	ui.toggle_class(select, "tp-press", true);
+	ui.set_attr(select, "aria-expanded", if space.folded { "false" } else { "true" });
+	ui.set_attr(
+		select,
+		"title",
+		if space.folded {
+			"Show its tabs"
+		} else {
+			"Fold its tabs"
+		},
+	);
+	ui.on(select, stencil_ui::EventKind::Click, move |app: &mut Tern, _| fold(app, id));
+	ui.add_class(add, "tp-press");
+	ui.add_class(add, "tp-btn");
 	ui.on(add, stencil_ui::EventKind::Click, move |app: &mut Tern, _| new_tab_in(app, id));
+	if let Some(head) = ui.parent(add) {
+		let more = ui!(ui, head =>
+			<button class="icon-btn dw-smore tp-press tp-btn" aria-haspopup="dialog"
+				aria-label={format!("Actions for {name}")} title={format!("Actions for {name}")}
+				on:click={move |app: &mut Tern, _| super::phone_switch::session_actions(app, id)}>
+				<i:more/>
+			</button>
+		)
+		.root;
+		ui.insert_before(head, more, Some(add));
+	}
+	if space.locked {
+		ui!(ui, select => <span class="dw-lock" title="Locked" aria-label="locked"><i:lock/></span>);
+	}
+	if let Some(section) = ui.parent(tabs) {
+		ui.toggle_class(section, "folded", space.folded);
+	}
+	if space.folded {
+		return;
+	}
+	if cards {
+		for tab in &space.tabs {
+			card(ui, tabs, tab);
+		}
+		ui!(ui, tabs =>
+			<button class="dw-ncard tp-press" aria-label={format!("New tab in {}", space.name)}
+				on:click={move |app: &mut Tern, _| new_tab_in(app, id)}>
+				<i:plus/><span>"New tab"</span>
+			</button>
+		);
+		return;
+	}
 	if count == 0 {
 		ui!(ui, tabs => <div class="dw-none">"No tabs"</div>);
 	}
-	for (row, panes) in &space.tabs {
-		let index = row.index;
-		// A tab named after its directory says it once.
-		let sub = if row.sub == row.title {
-			""
-		} else {
-			row.sub.as_str()
+	for tab in &space.tabs {
+		tab_row(ui, tabs, tab);
+	}
+}
+
+/// Mounts tab `tab`'s row into `tabs`: its Deck icon, title, the command it
+/// runs or its directory, its status chip; a swipe left offers Park and
+/// Close, a long press its menu. A split tab's panes follow, indented.
+fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
+	let row = &tab.row;
+	let index = row.index;
+	let tab_id = row.id;
+	// A tab named after its directory says it once.
+	let sub = match &tab.run {
+		Some(run) => run.as_str(),
+		None if row.sub == row.title => "",
+		None => row.sub.as_str(),
+	};
+	let wrap = super::phone_swipe::wrap(ui, tabs);
+	let super::tabrow::Row::Phone { root, icon, title, sub: sub_node } =
+		super::tabrow::mount(ui, wrap, super::tabrow::Layout::Phone)
+	else {
+		unreachable!()
+	};
+	ui.add_class(root, "tp-press");
+	ui.toggle_class(root, "on", row.on);
+	ui.set_attr(root, "aria-current", if row.on { "true" } else { "false" });
+	ui.set_text(title, &row.title);
+	ui.set_text(sub_node, sub);
+	ui.toggle_class(sub_node, "run", tab.run.is_some());
+	if let Some(m) = &tab.mark {
+		ui!(ui, root => <span class="dw-mark" data-tone={m.tone}>{m.words.clone()}</span>);
+	}
+	ui.on(root, stencil_ui::EventKind::Click, move |app: &mut Tern, _| {
+		if !super::phone_swipe::swallow(app) {
+			show_tab(app, index);
+		}
+	});
+	ui.on(root, stencil_ui::EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+		if ev.button == PointerButton::Secondary {
+			touch::haptic(app, Haptic::Medium);
+			tabbar::tab_press(app, index, ev);
+		}
+	});
+	super::phone_swipe::actions(ui, wrap, root, vec![
+		super::phone_swipe::Act::new("Park", "park", move |app| park_tab(app, tab_id)),
+		super::phone_swipe::Act::new("Close", "close", move |app| close_tab(app, tab_id)),
+	]);
+	deck::mount(ui, icon, &row.deck, None);
+	tabbar::color(ui, root, row.color);
+	let mut label = if sub.is_empty() {
+		row.title.clone()
+	} else {
+		format!("{}, {sub}", row.title)
+	};
+	if let Some(m) = &tab.mark {
+		label = format!("{label}, {}", m.words);
+	}
+	ui.set_attr(root, "aria-label", label);
+	for pane in &tab.panes {
+		let id = pane.id;
+		let p = ui!(ui, tabs =>
+			<button class="dw-pane tp-press" class:on={pane.on && row.on} role="listitem"
+				aria-label={format!("{}, pane of {}", pane.label, row.title)}
+				on:click={move |app: &mut Tern, _| show_pane(app, index, id)}>
+				<span ref=dk class="dw-dk"/>
+				<span class="dw-tt">{pane.label.clone()}</span>
+				<span ref=live class="dw-live" aria-hidden="true"/>
+			</button>
+		);
+		ui.set_attr(p.live, "hidden", !pane.busy);
+		deck::mount(ui, p.dk, &Deck { cards: vec![pane.card], ..Deck::default() }, None);
+	}
+}
+
+/// Mounts tab `tab`'s card into `tabs` (the drawer's cards): its last
+/// picture ([`super::thumbs`], painted by [`paint_cards`]) or, before it
+/// showed, its icon large; its status chip and pane count over the
+/// picture; its icon, title and directory under it. A tap shows the tab, a
+/// long press opens its menu.
+fn card(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
+	let row = &tab.row;
+	let index = row.index;
+	let sub = tab.run.as_deref().unwrap_or(&row.sub);
+	let c = ui!(ui, tabs =>
+		<button class="dw-tcard tp-press" class:on={row.on} data-tab={row.id.to_string()}
+			aria-current={if row.on { "true" } else { "false" }}
+			aria-label={match &tab.mark {
+				Some(m) => format!("{}, {sub}, {}", row.title, m.words),
+				None => format!("{}, {sub}", row.title),
+			}}
+			on:click={move |app: &mut Tern, _| show_tab(app, index)}>
+			<span ref=shot class="dw-shot" class:blank={!tab.shot}><span ref=big class="dw-big"/></span>
+			<span class="dw-cap">
+				<span ref=dk class="dw-dk"/>
+				<span class="dw-tx"><span class="dw-tt">{row.title.clone()}</span><span class="dw-sub">{sub.to_owned()}</span></span>
+			</span>
+		</button>
+	);
+	ui.on(c.root, stencil_ui::EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+		if ev.button == PointerButton::Secondary {
+			touch::haptic(app, Haptic::Medium);
+			tabbar::tab_press(app, index, ev);
+		}
+	});
+	if let Some(m) = &tab.mark {
+		ui!(ui, c.shot => <span class="dw-mark" data-tone={m.tone}>{m.words.clone()}</span>);
+	}
+	if row.panes > 1 {
+		ui!(ui, c.shot => <span class="dw-np" title={format!("{} panes", row.panes)}>{row.panes.to_string()}</span>);
+	}
+	deck::mount(ui, c.dk, &row.deck, None);
+	if !tab.shot {
+		deck::mount(ui, c.big, &row.deck, None);
+	}
+	tabbar::color(ui, c.root, row.color);
+}
+
+/// Paints each card's picture under `spaces` from the tabs' last stills.
+fn paint_cards(app: &mut Tern, spaces: NodeId) {
+	if !app.phone.cards {
+		return;
+	}
+	let Ok(cards) = app.ui.query_all(".dw-tcard") else {
+		return;
+	};
+	for card in cards {
+		if !app.ui.ancestors(card).any(|a| a == spaces) {
+			continue;
+		}
+		let Some(tab) = (match app.ui.attr(card, "data-tab") {
+			Some(stencil_ui::AttrValue::Str(t)) => t.parse::<u64>().ok(),
+			_ => None,
+		}) else {
+			continue;
 		};
-		let super::tabrow::Row::Phone { root, icon, title, sub: sub_node } =
-			super::tabrow::mount(ui, tabs, super::tabrow::Layout::Phone)
-		else {
-			unreachable!()
+		let Some(shot) = app.ui.children(card).first().copied() else {
+			continue;
 		};
-		ui.toggle_class(root, "on", row.on);
-		ui.set_attr(root, "aria-current", if row.on { "true" } else { "false" });
-		ui.set_text(title, &row.title);
-		ui.set_text(sub_node, sub);
-		ui.on(root, stencil_ui::EventKind::Click, move |app: &mut Tern, _| show_tab(app, index));
-		ui.on(root, stencil_ui::EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
-			if ev.button == PointerButton::Secondary {
-				tabbar::tab_press(app, index, ev);
-			}
-		});
-		deck::mount(ui, icon, &row.deck, None);
-		tabbar::color(ui, root, row.color);
-		let label = if sub.is_empty() {
-			row.title.clone()
-		} else {
-			format!("{}, {sub}", row.title)
-		};
-		ui.set_attr(root, "aria-label", label);
-		for pane in panes {
-			let id = pane.id;
-			let p = ui!(ui, tabs =>
-				<button class="dw-pane" class:on={pane.on && row.on} role="listitem"
-					aria-label={format!("{}, pane of {}", pane.label, row.title)}
-					on:click={move |app: &mut Tern, _| show_pane(app, index, id)}>
-					<span ref=dk class="dw-dk"/>
-					<span class="dw-tt">{pane.label.clone()}</span>
-				</button>
-			);
-			deck::mount(ui, p.dk, &Deck { cards: vec![pane.card], ..Deck::default() }, None);
+		let focus = app
+			.session
+			.tabs
+			.iter()
+			.find(|t| t.id == tab)
+			.map(|t| t.focus);
+		let thumb = focus
+			.and_then(|pane| app.thumbs.pane_painter(tab, pane))
+			.or_else(|| app.thumbs.painter(tab));
+		if let Some(thumb) = thumb {
+			app.ui.set_painted(shot, Cover(thumb));
 		}
 	}
+}
+
+/// How much a card's picture is enlarged past fitting its width: it shows
+/// the pane's top-left, readable, as a live card would (the Watch card's
+/// too, [`super::phone_watch`]).
+pub(super) const COVER_ZOOM: f32 = 1.6;
+
+/// A card's picture: its tab's focused pane fitted to the card's width,
+/// enlarged by [`COVER_ZOOM`] from its top-left and cropped to the card.
+struct Cover(super::thumbs::Thumb);
+
+impl stencil_ui::Painted for Cover {
+	fn paint(&mut self, cx: &mut stencil_ui::PaintCx<'_>) {
+		let card = cx.content;
+		cx.scene.push_clip(card, stencil_ui::gfx::Radii::ZERO);
+		cx.content =
+			stencil_ui::gfx::Rect::new(card.x, card.y, card.w * COVER_ZOOM, card.h * COVER_ZOOM);
+		self.0.paint(cx);
+		cx.content = card;
+		cx.scene.pop_clip();
+	}
+}
+
+/// The drawer's mounted parts (its search fills them).
+pub(super) const fn drawer_parts(app: &Tern) -> Drawer {
+	app.phone.drawer
+}
+
+/// Opens the drawer with its tabs as cards (Overview).
+pub(super) fn show_cards(app: &mut Tern) {
+	open(app);
+	if !app.phone.cards {
+		toggle_cards(app);
+	}
+}
+
+/// Shows the drawer's tabs as cards, or as rows again: the shown tab's
+/// picture is taken first, so its card shows it as it is now.
+fn toggle_cards(app: &mut Tern) {
+	app.phone.cards = !app.phone.cards;
+	touch::haptic(app, Haptic::Selection);
+	if app.phone.cards
+		&& let Some((tab, panes)) = app.stage.laid().map(|(tab, panes)| (tab, panes.to_vec()))
+	{
+		super::thumbs::take(app, tab, &panes);
+		// The still develops at the next paint: list it once it has.
+		app.ui.after(80.0, |app: &mut Tern| {
+			app.phone.listed = None;
+			app.render();
+		});
+	}
+	app.phone.listed = None;
+	sync_drawer(app);
+}
+
+/// Folds session `id`'s tabs away in the drawer, or shows them.
+fn fold(app: &mut Tern, id: u64) {
+	let folded = app.session.space_of(id).is_some_and(|s| s.folded);
+	app.session.set_folded(id, !folded);
+	touch::haptic(app, Haptic::Selection);
+	app.render();
+}
+
+/// Parks tab `id`'s panes (its row's swipe): they wait in Parked for
+/// later, and the tab goes.
+fn park_tab(app: &mut Tern, id: u64) {
+	let Some(leaves) = app
+		.session
+		.tabs
+		.iter()
+		.find(|t| t.id == id)
+		.map(|t| t.root.leaves())
+	else {
+		return;
+	};
+	for pane in leaves {
+		super::park::park(app, pane);
+	}
+	touch::haptic(app, Haptic::Light);
+	app.render();
+}
+
+/// Closes tab `id` (its row's swipe), asking first when it runs something
+/// or its session is locked.
+fn close_tab(app: &mut Tern, id: u64) {
+	super::guard::close(app, super::guard::Target::Tab(id));
+	app.render();
 }
 
 /// Closes the drawer on pane `pane` of tab `index`.
@@ -968,13 +1571,22 @@ fn toggle(app: &mut Tern) {
 	}
 }
 
-/// Android Back toggles the phone drawer after transient dismissal.
+/// Android Back after transient dismissal: closes the open drawer, else
+/// goes up a level of a child page ([`super::phone_nav::back`]), else (at
+/// the pane's root) opens the drawer.
 pub fn back(app: &mut Tern) -> bool {
 	if !app.phone.on {
 		return false;
 	}
 	app.phone.press = None;
 	end_drag(app);
+	if super::phone_hosts::is_open(app) {
+		super::phone_hosts::close(app);
+		return true;
+	}
+	if !app.phone.open && super::phone_nav::back(app) {
+		return true;
+	}
 	toggle(app);
 	true
 }
@@ -1005,6 +1617,8 @@ pub fn close(app: &mut Tern) {
 	if !app.phone.open {
 		return;
 	}
+	super::phone_search::end(app);
+	super::phone_swipe::close(app);
 	set_open(app, false);
 	let prev = app.phone.prev.take();
 	stage::return_focus(app, prev);
@@ -1054,13 +1668,6 @@ fn run(app: &mut Tern, command: Command) {
 	command.run(app);
 }
 
-/// Closes the drawer on session `id`.
-fn switch(app: &mut Tern, id: u64) {
-	close(app);
-	app.session.switch_space(id);
-	app.render();
-}
-
 /// The drawer's own keys: Esc closes it.
 fn drawer_key(app: &mut Tern, ev: &mut Event) {
 	if ev.key == Some(Key::Escape) && !(ev.mods.primary || ev.mods.secondary || ev.mods.alt) {
@@ -1078,14 +1685,41 @@ const fn moving(app: &Tern) -> [NodeId; 3] {
 	[d.root, d.scrim, app.phone.win]
 }
 
-/// A press on the edge strip: the drawer follows the pointer out.
+/// A press on the edge strip: in a child page the page follows the
+/// pointer off ([`super::phone_nav::edge_down`]); at the pane's root the
+/// drawer follows it out.
 fn edge_down(app: &mut Tern, ev: &mut Event) {
 	if !app.phone.on || app.phone.open || ev.button != PointerButton::Primary {
+		return;
+	}
+	if super::phone_nav::edge_down(app, ev) {
 		return;
 	}
 	ev.prevent();
 	app.ui.set_pointer_capture(ev.current);
 	begin(app, 0.0, ev);
+}
+
+/// The pointer moving on the edge strip: an edge pop's, else the drawer's.
+fn edge_move(app: &mut Tern, ev: &mut Event) {
+	if !super::phone_nav::edge_move(app, ev) {
+		press_move(app, ev);
+	}
+}
+
+/// The pointer let go of the edge strip: an edge pop's, else the drawer's.
+fn edge_up(app: &mut Tern, ev: &mut Event) {
+	if !super::phone_nav::edge_up(app) {
+		release(app, ev);
+	}
+}
+
+/// The system took the edge strip's pointer: an edge pop's, else the
+/// drawer's.
+fn edge_cancel(app: &mut Tern, ev: &mut Event) {
+	if !super::phone_nav::edge_cancel(app) {
+		cancel(app, ev);
+	}
 }
 
 /// A press on the open drawer or the scrim: a drag once it travels sideways
@@ -1155,8 +1789,9 @@ fn follow_drag(app: &mut Tern, x: f32, t: f64) {
 }
 
 /// The pointer let go: a drag settles open or closed (by speed past
-/// [`FLING`], else by how far out it is); a press that never dragged is
-/// forgotten (a tap on the scrim closes on its click).
+/// [`FLING`], else by how far out it is), with a light impact when it
+/// changed; a press that never dragged is forgotten (a tap on the scrim
+/// closes on its click).
 fn release(app: &mut Tern, _: &mut Event) {
 	app.phone.press = None;
 	let Some(drag) = app.phone.drag else {
@@ -1166,8 +1801,9 @@ fn release(app: &mut Tern, _: &mut Event) {
 	match (drag.settles_open(FLING), app.phone.open) {
 		(true, false) => open(app),
 		(false, true) => close(app),
-		_ => {},
+		_ => return,
 	}
+	touch::haptic(app, Haptic::Light);
 }
 
 /// The system took the pointer: keep the state from before the drag, never
@@ -1199,14 +1835,20 @@ fn end_drag(app: &mut Tern) {
 
 // ------------------------------------------------------------------ automation
 
-/// What the shell shows (automation state).
+/// What the shell shows (automation state): `back` names the levels above
+/// where the focused pane is, root first.
 pub fn state(app: &Tern) -> Value {
+	let back: Vec<String> = super::phone_nav::here(app)
+		.into_iter()
+		.map(|c| c.label)
+		.collect();
 	json!({
 		"on": app.phone.on,
 		"client": client(app),
 		"drawer": app.phone.open,
+		"back": back,
 		"hello": app.phone.greets,
-		"connecting": app.phone.waits,
+		"connecting": app.phone.waits.as_ref().map(|(name, _)| name),
 	})
 }
 
@@ -1217,6 +1859,12 @@ pub enum Script {
 	/// iOS app is: until a host is added, it offers to connect one.
 	#[op("phone no-host")]
 	NoHost,
+	/// Relaunches onto a saved remote host at the address (`user@name`): the
+	/// host the window showed last, on its way back, as the iOS app's cold
+	/// launch finds it (its welcome reconnects; no Add remote host dialog).
+	/// `remote state` moves it on.
+	#[op("phone returning {address}")]
+	Returning(String),
 	/// Makes the window the phone client, as the iOS app is (bare: on), or
 	/// not: at most 600 px wide, it takes the phone shell.
 	///
@@ -1231,6 +1879,11 @@ impl Script {
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
 			Self::NoHost => app.phone.hostless = true,
+			Self::Returning(address) => {
+				app.session
+					.stage_host(address)
+					.map_err(CommandError::Failed)?;
+			},
 			Self::Phone(on) => app.phone.client = on.is_none_or(OnOff::on),
 		}
 		app.render();

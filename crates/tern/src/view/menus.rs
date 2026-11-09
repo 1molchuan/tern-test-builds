@@ -279,7 +279,9 @@ pub(super) fn item(command: Command) -> MenuItem<Tern> {
 		.on_click(move |app: &mut Tern| command.run(app))
 }
 
-/// The pane menu: spelling guesses for a misspelled word under the press (in a
+/// The pane menu.
+///
+/// It offers spelling guesses for a misspelled word under the press (in a
 /// program's composer), the link under it, copy (a rendered table as TSV with
 /// its HTML, a formula's TeX), a reply quoting the selection into a program's
 /// docked composer ([`super::composer::reply_quote`]) and paste.
@@ -292,6 +294,13 @@ pub(super) fn item(command: Command) -> MenuItem<Tern> {
 /// screen block its modes first).
 pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	let (x, y) = (menu.x, menu.y);
+	// The phone previews the link a long press lands on instead.
+	if super::phone::on(app)
+		&& let Some(url) = &menu.link
+	{
+		super::path_preview::link(app, id, url.clone(), menu.hyperlink, x, y);
+		return;
+	}
 	open_pane_menu(app, id, Some(menu), None, x, y);
 }
 
@@ -328,6 +337,12 @@ fn open_pane_menu(
 	}
 	if app.session.pane(id).and_then(|p| p.file()).is_some() {
 		super::file::menu(app, id, x, y, &stencil_code::MenuContext::Block);
+		return;
+	}
+	// On the phone a press on a shell's content opens the Terminal Actions
+	// sheet instead (a link's preview aside).
+	if press.as_ref().is_some_and(|p| p.link.is_none()) && super::term_actions::routes(app, id) {
+		super::term_actions::open(app, id);
 		return;
 	}
 	let multi = app.session.tab().is_some_and(|t| t.root.leaves().len() > 1);
@@ -858,7 +873,7 @@ fn limit_slider<T: Copy + Ord + 'static>(
 }
 
 /// The vCPU slider's steps: Off, then 1 up to the host's logical CPUs.
-fn cpu_steps(room: Room) -> Vec<Option<NonZeroU16>> {
+pub(super) fn cpu_steps(room: Room) -> Vec<Option<NonZeroU16>> {
 	std::iter::once(None)
 		.chain((1..=room.cpus).filter_map(NonZeroU16::new).map(Some))
 		.collect()
@@ -866,7 +881,7 @@ fn cpu_steps(room: Room) -> Vec<Option<NonZeroU16>> {
 
 /// The RAM slider's steps: Off, then each of [`RAM_GIB`] the host's
 /// memory holds, in MiB.
-fn ram_steps(room: Room) -> Vec<Option<NonZeroU32>> {
+pub(super) fn ram_steps(room: Room) -> Vec<Option<NonZeroU32>> {
 	std::iter::once(None)
 		.chain(
 			RAM_GIB

@@ -190,9 +190,68 @@ fn put(app: &mut Tern, id: u64, open: Open) {
 		open.handle().close(ui);
 		return;
 	};
+	let sheet = match &open {
+		Open::Csv(_) => Some(("Import CSV", "A table from CSV files", "Import")),
+		Open::Data(_) => Some(("Export data", "CSV or JSON, tables and views", "Export…")),
+		Open::Sql(_) => Some(("Export SQL", "The database as SQL statements", "Export…")),
+		Open::Table(_) | Open::Index(_) | Open::Record(_) => None,
+	};
+	let handle = open.handle();
 	if let Some(old) = view.dialogs.open.replace(open) {
 		old.handle().close(ui);
 	}
+	if let Some((title, sub, go)) = sheet.filter(|_| super::phone_query::on(&app.ui)) {
+		super::phone_query::dialog_sheet(app, handle, title, sub, go);
+	}
+}
+
+/// The Back levels of block `id`'s schema pages on the phone, the
+/// database first; `None` while none show.
+pub fn phone_levels(app: &Tern, id: u64) -> Option<Vec<String>> {
+	edit_table::phone_levels(app, id, super::phone_query::db_label(app, id))
+}
+
+/// Up one level of block `id`'s schema pages; from the table page Back
+/// cancels them as Cancel would. Whether they showed.
+pub fn phone_pop(app: &mut Tern, id: u64) -> bool {
+	if phone_levels(app, id).is_none() {
+		return false;
+	}
+	if !edit_table::phone_pop(app, id) {
+		cancel_open(app, id);
+	}
+	app.render();
+	true
+}
+
+/// Closes block `id`'s open dialog as its Cancel does.
+fn cancel_open(app: &mut Tern, id: u64) {
+	let handle = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| v.dialogs.open.as_ref())
+		.map(Open::handle);
+	if let Some(handle) = handle {
+		handle.close(&mut app.ui);
+		cancelled(app, id);
+	}
+}
+
+/// Import CSV… in the database sheet: the files first, then the options
+/// in a sheet of their own.
+pub fn phone_import_csv(app: &mut Tern, id: u64) {
+	import_csv::ask_files(app, id);
+}
+
+/// Export data… in the database sheet: the tables and options in a sheet
+/// of their own.
+pub fn phone_export_data(app: &mut Tern, id: u64, kind: DataKind) {
+	export_data::open(app, id, kind, export_data::Source::Tables(Vec::new()));
+}
+
+/// Export SQL… in the database sheet.
+pub fn phone_export_sql(app: &mut Tern, id: u64) {
+	export_sql::open(app, id, Vec::new());
 }
 
 /// The kit dialog for block `id`: `dialog` with the close that drops the
@@ -211,12 +270,11 @@ fn open_dialog(app: &mut Tern, id: u64, dialog: Dialog<Tern>) -> Option<DialogHa
 /// Closes block `id`'s dialog after it did its work.
 fn close(app: &mut Tern, id: u64) {
 	close_popover(app, id);
-	let Tern { ui, stage, .. } = app;
-	let Some(view) = stage.sqlite_mut(id) else {
-		return;
-	};
-	if let Some(open) = view.dialogs.open.take() {
-		open.handle().close(ui);
+	let open = app.stage.sqlite_mut(id).and_then(|v| v.dialogs.open.take());
+	if let Some(open) = open {
+		let handle = open.handle();
+		handle.close(&mut app.ui);
+		super::phone_query::dialog_closed(app, handle);
 	}
 	app.render();
 }
@@ -226,6 +284,9 @@ fn close(app: &mut Tern, id: u64) {
 fn cancelled(app: &mut Tern, id: u64) {
 	close_popover(app, id);
 	let open = app.stage.sqlite_mut(id).and_then(|v| v.dialogs.open.take());
+	if let Some(handle) = open.as_ref().map(Open::handle) {
+		super::phone_query::dialog_closed(app, handle);
+	}
 	if let Some(Open::Table(d)) = open {
 		edit_table::cancelled(app, id, &d);
 	} else if let Some(Open::Index(d)) = open {

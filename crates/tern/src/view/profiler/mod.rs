@@ -42,6 +42,7 @@
 mod flame;
 mod functions;
 mod input;
+mod phone;
 pub mod world;
 
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
@@ -94,13 +95,16 @@ const RING: f32 = 251.327;
 pub struct Profiles {
 	/// The recordings this window runs (this machine's processes).
 	#[cfg(not(target_arch = "wasm32"))]
-	live:   live::Live,
+	live:    live::Live,
 	/// Hosts' recordings followed, by block.
-	hosted: HashMap<u64, Hosted>,
+	hosted:  HashMap<u64, Hosted>,
 	/// Files being read through their host's hub, by block.
-	reads:  HashMap<u64, Read>,
+	reads:   HashMap<u64, Read>,
 	/// The dials' next tick.
-	timer:  Option<TimerId>,
+	timer:   Option<TimerId>,
+	/// The task-manager block each block was recorded from (the phone's
+	/// Back goes there).
+	origins: HashMap<u64, u64>,
 }
 
 impl Profiles {
@@ -431,6 +435,8 @@ pub struct ProfilerView {
 	drawn:     Option<(u64, u32, Option<u32>, Option<u32>)>,
 	/// The width the bar was last fitted to (the sheet's px).
 	width:     f32,
+	/// The phone's page header and frame readout.
+	phone:     phone::Parts,
 }
 
 impl ProfilerView {
@@ -531,6 +537,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 						on:pointerdown={move |app: &mut Tern, ev| input::graph_press(app, id, ev)}
 						on:pointermove={move |app: &mut Tern, ev| input::graph_move(app, id, ev)}
 						on:pointerleave={move |app: &mut Tern, _| input::graph_leave(app, id)}
+						on:click={move |app: &mut Tern, ev| phone::tap(app, id, ev)}
 						on:dblclick={move |app: &mut Tern, ev| input::graph_double(app, id, ev)}/>
 					<div ref=tip class="fl-tip" aria-hidden="true">
 						<div ref=tip_name class="fl-tip-n"/>
@@ -639,6 +646,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 	let body = table.body;
 	let heads = table;
 	ui.observe_size(r.root, resized);
+	let phone = phone::mount(ui, r.root, id);
 	ProfilerView {
 		id,
 		root: r.root,
@@ -689,6 +697,23 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 		epoch: 0,
 		drawn: None,
 		width: 0.0,
+		phone,
+	}
+}
+
+/// The task-manager block focused now, which a profile opened next was
+/// recorded from.
+fn origin(app: &Tern) -> Option<u64> {
+	app.session
+		.focus_id()
+		.filter(|&f| app.session.pane(f).and_then(Pane::procs).is_some())
+}
+
+/// Remembers that profile block `id` was opened from task-manager block
+/// `origin`.
+fn remember(app: &mut Tern, origin: Option<u64>, id: u64) {
+	if let Some(origin) = origin {
+		app.profiles.origins.insert(id, origin);
 	}
 }
 
@@ -713,6 +738,7 @@ pub fn record_for(
 	seconds: u32,
 ) -> Result<u64, String> {
 	let since = now_ms();
+	let from = origin(app);
 	tracing::debug!(host, pid, "profile recording");
 	#[cfg(not(target_arch = "wasm32"))]
 	if hosts::on_this_machine(host) {
@@ -721,6 +747,7 @@ pub fn record_for(
 		let block =
 			ProfileBlock::recording(path.clone(), process.to_owned(), pid, since, seconds, false);
 		let id = app.session.new_profile(host, block);
+		remember(app, from, id);
 		app.profiles
 			.live
 			.start(id, pid, path, std::time::Duration::from_secs(u64::from(seconds)));
@@ -735,6 +762,7 @@ pub fn record_for(
 				ProfileBlock::recording(PathBuf::new(), process.to_owned(), pid, since, seconds, false);
 			block.take = Take::Failed { title: old.title, detail: old.detail };
 			let id = app.session.new_profile(host, block);
+			remember(app, from, id);
 			app.render();
 			return Ok(id);
 		},
@@ -743,6 +771,7 @@ pub fn record_for(
 	let block =
 		ProfileBlock::recording(PathBuf::new(), process.to_owned(), pid, since, seconds, true);
 	let id = app.session.new_profile(host, block);
+	remember(app, from, id);
 	let key = Key { block: id, since };
 	session.record(key, pid, process.to_owned(), seconds, None);
 	app.profiles.hosted.insert(id, Hosted::new(session, key));
@@ -888,7 +917,9 @@ pub fn open_file(app: &mut Tern, file: FileRef, how: Where) -> Option<u64> {
 		inverted: false,
 		show_idle: false,
 	};
+	let from = origin(app);
 	let id = app.session.place_profile(file.host, block, how)?;
+	remember(app, from, id);
 	app.render();
 	Some(id)
 }
@@ -1084,7 +1115,13 @@ pub(super) fn unread(app: &mut Tern, block: u64, ticket: u64, error: &wire::Erro
 /// window's recordings and what was read.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("profiler_sync").entered();
-	let zoom = super::zoom::factor(app);
+	// The phone's rows are taller, for a finger.
+	let rows = if super::phone::on(app) {
+		phone::ROWS
+	} else {
+		1.0
+	};
+	let zoom = super::zoom::factor(app) * rows;
 	let reduced = app.ui.reduced_motion;
 	let ids: Vec<u64> = app.stage.profiler_views_ref().map(|v| v.id).collect();
 	let mut ticking = false;
@@ -1129,6 +1166,7 @@ pub fn sync(app: &mut Tern) {
 			}
 		}
 		sync_view(ui, view, &block, show, profiles);
+		phone::head(ui, view, &block);
 	}
 	if ticking && app.profiles.timer.is_none() {
 		app.profiles.timer = Some(app.ui.after(TICK_MS, |app: &mut Tern| {
@@ -1500,6 +1538,7 @@ fn sync_drawn(ui: &mut Ui<Tern>, view: &mut ProfilerView) {
 	view.drawn = Some(key);
 	crumbs(ui, view, focus);
 	foot(ui, view, selected);
+	phone::read(ui, view, selected);
 }
 
 /// The zoom's breadcrumbs: the root, the focus's ancestors (the middle
@@ -1923,4 +1962,17 @@ fn place(ui: &mut Ui<Tern>, node: NodeId, left: f32, top: f32) {
 	ui.style(node)
 		.set(P::Left, stencil_ui::css::Length::Px(z.local(left)))
 		.set(P::Top, stencil_ui::css::Length::Px(z.local(top)));
+}
+
+/// The phone's levels above where block `id` is
+/// ([`super::phone_nav`]), root first; empty at its root.
+pub fn phone_crumbs(app: &Tern, id: u64) -> Vec<super::phone_nav::Crumb> {
+	phone::crumbs(app, id)
+}
+
+/// Goes up `levels` of block `id`'s [`phone_crumbs`].
+pub fn phone_pop(app: &mut Tern, id: u64, levels: usize) {
+	if levels > 0 {
+		phone::pop(app, id, levels);
+	}
 }

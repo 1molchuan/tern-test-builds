@@ -194,6 +194,9 @@ struct Dialog {
 	/// Discovery running on a worker.
 	#[cfg(not(target_arch = "wasm32"))]
 	discover: Option<Receiver<Found>>,
+	/// The phone's Hosts page started a discovery already.
+	#[cfg(not(target_arch = "wasm32"))]
+	looked:   bool,
 	/// The host state last shown (host, state, a setup showing).
 	shown:    Option<(Option<HostId>, Option<HostState>, bool)>,
 	/// The setup step.
@@ -204,6 +207,29 @@ struct Dialog {
 	device:   Option<NodeId>,
 	/// The kit dialog while it is mounted.
 	handle:   Option<stencil_kit::DialogHandle>,
+	/// The phone sheet's own parts while the dialog shows in one.
+	sheet:    Option<Sheet>,
+}
+
+/// The parts the Add host sheet has beyond the dialog's (the phone shell
+/// shows the dialog as a [`phone_sheet`](super::phone_sheet)): its foot
+/// for each step, Trust and connect's words, whether a trust waits on the
+/// connection it started.
+#[derive(Clone, Copy)]
+struct Sheet {
+	/// The address step's foot: Scan code, Retry, the primary pill.
+	afoot:    NodeId,
+	/// The verify step's foot: Cancel, Trust and connect.
+	vfoot:    NodeId,
+	/// Trust and connect.
+	trust:    NodeId,
+	/// Its words.
+	tlabel:   NodeId,
+	/// The doubt line under the fingerprint, naming the host.
+	doubt:    NodeId,
+	/// Trust and connect was pressed: the verify step stays, its pill
+	/// saying Connecting…, until the host attaches or fails.
+	trusting: bool,
 }
 
 /// What the host popover shows but its state line. [`sync`] runs on every
@@ -415,9 +441,7 @@ struct Other {
 /// they came. Windows and scripts on the host itself are its own user's, not
 /// someone else's presence: the daemon gives them its local identity.
 fn others(app: &Tern, host: HostId) -> Vec<Other> {
-	let now = web_time::SystemTime::now()
-		.duration_since(web_time::UNIX_EPOCH)
-		.map_or_default(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+	let now = u64::try_from(stencil_ui::clock::now().as_millisecond()).unwrap_or_default();
 	group_others(app.session.peers(host), app.session.peer_editor(host), now)
 }
 
@@ -1007,8 +1031,13 @@ pub fn describe(app: &Tern, host: &Host) -> String {
 
 // -------------------------------------------------------------- the dialog
 
-/// Mounts the Add remote host wizard into a kit dialog.
-fn mount_dialog(app: &mut Tern) {
+/// Mounts the Add remote host wizard into a kit dialog; on the phone, into
+/// a sheet titled `title`.
+fn mount_dialog(app: &mut Tern, title: &str) {
+	if super::phone::on(app) {
+		mount_sheet(app, title);
+		return;
+	}
 	let nodes = std::rc::Rc::new(std::cell::RefCell::new(None));
 	let built = std::rc::Rc::clone(&nodes);
 	let body = app.ui.body();
@@ -1099,24 +1128,223 @@ fn mount_dialog(app: &mut Tern) {
 	app.ui.set_attr(handle.layer, "id", "hostdlg");
 	app.ui.add_class(handle.layer, "tn-host-layer");
 	app.ui.add_class(handle.card, "tn-host-dialog");
-	let (mut dialog, _card) = nodes.borrow_mut().take().expect("dialog body built");
+	let (mut dialog, card) = nodes.borrow_mut().take().expect("dialog body built");
 	dialog.handle = Some(handle);
 	dialog.found = std::mem::take(&mut app.hosts.dialog.found);
 	dialog.ssh = std::mem::take(&mut app.hosts.dialog.ssh);
 	app.hosts.dialog = dialog;
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	setup::mount(app, _card);
+	setup::mount(app, card, None);
+	// Setup's steps mount only where it runs.
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	let _ = card;
+}
+
+/// The phone's Add host sheet (titled `title`, at Large: its field takes
+/// the keyboard): the field on top with the suggestions narrowing under it
+/// as it is typed, the fingerprint in numbered blocks, the setup's steps,
+/// and each step's pills in the sheet's foot. The dialog's state machine
+/// drives it as it drives the kit dialog; closing the sheet cancels.
+fn mount_sheet(app: &mut Tern, title: &str) {
+	use super::phone_sheet::{self, Dismiss, Spec};
+
+	let found = std::mem::take(&mut app.hosts.dialog.found);
+	let ssh = std::mem::take(&mut app.hosts.dialog.ssh);
+	let spec = Spec::new(title)
+		.dismiss(Dismiss::Cancel)
+		.large_only()
+		.class("tn-hs")
+		.on_close(|app: &mut Tern| {
+			app.hosts.dialog.sheet = None;
+			if dialog_open(app) {
+				cancel_dialog(app);
+			}
+		});
+	phone_sheet::open(app, spec, move |app, parts| {
+		let ui = &mut app.ui;
+		let r = ui!(ui, parts.page =>
+			<div ref=card class="tn-hd tn-hs-card" on:keydown={dialog_key}>
+				<div ref=address class="tn-hd-step">
+					<div ref=host_row class="tn-hs-field"><i:server/></div>
+					<div class="tn-hs-hint">"ssh host, hostname, IP[:port] or endpoint id"</div>
+					<div ref=user_row class="tn-hs-field user"><i:user/></div>
+					<div ref=error class="tn-hd-err" role="alert" hidden/>
+					<div ref=ssh_head class="tn-hd-sec" hidden>"In your SSH config"</div>
+					<div ref=ssh_list class="tn-hd-peers ssh" role="listbox" aria-label="Hosts in your SSH config" hidden/>
+					<div class="tn-hd-sec">"On your tailnet"</div>
+					<div ref=peers class="tn-hd-peers" role="listbox" aria-label="Discovered hosts"/>
+				</div>
+				<div ref=verify class="tn-hd-step" hidden>
+					<div class="tn-hd-head">
+						<span class="tn-hd-ic warn" aria-hidden="true"><i:key/></span>
+						<div>
+							<div ref=vtitle class="tn-hd-t"/>
+							<div class="tn-hd-s">"First connection. Compare it with the one " <code>"tern remote serve"</code> " printed there. Tern remembers it and refuses a different key later."</div>
+						</div>
+					</div>
+					<div class="tn-hs-fp">
+						<div class="tn-hs-fp-h">
+							<span class="tn-hs-fp-k">"SHA256"</span>
+							<button class="tn-hs-copy tp-press tp-btn" on:click={|app: &mut Tern, _| copy_print(app)}><i:copy/>"Copy"</button>
+						</div>
+						<div ref=print class="tn-hs-blocks" role="list"/>
+					</div>
+					<div ref=doubt class="tn-hs-note"/>
+				</div>
+			</div>
+		);
+		let a = ui!(ui, parts.foot =>
+			<div class="tn-hs-foot">
+				<button ref=scan class="tn-hs-pill tp-press" on:click={|app: &mut Tern, _| scan_code(app)}><i:scan-qr/>"Scan code"</button>
+				<button ref=retry class="tn-hs-pill tp-press" hidden on:click={|app: &mut Tern, _| submit(app)}><i:refresh/>"Retry"</button>
+				<button ref=connect class="ps-primary tp-press" on:click={|app: &mut Tern, _| press_primary(app)}><span ref=clabel>"Connect"</span></button>
+			</div>
+		);
+		let v = ui!(ui, parts.foot =>
+			<div class="tn-hs-foot" hidden>
+				<button class="tn-hs-pill tp-press" on:click={|app: &mut Tern, _| cancel_dialog(app)}>"Cancel"</button>
+				<button ref=trust class="ps-primary tp-press" on:click={|app: &mut Tern, _| trust(app)}><i:shield/><span ref=tlabel>"Trust and connect"</span></button>
+			</div>
+		);
+		let host = Component::mount(
+			stencil_kit::TextField::<Tern>::default()
+				.label("Host address")
+				.placeholder("spark, devbox.local, 10.0.0.4:8376")
+				.on_input(|app, _| {
+					sync_primary(app);
+					render_peers(app);
+					render_ssh(app);
+				}),
+			ui,
+			r.host_row,
+		)
+		.input;
+		let user = Component::mount(
+			stencil_kit::TextField::<Tern>::default()
+				.label("User to act as")
+				.placeholder("Act as: your user there"),
+			ui,
+			r.user_row,
+		)
+		.input;
+		ui.set_attr(a.scan, "hidden", !stencil_platform::camera::SUPPORTED);
+		app.hosts.dialog = Dialog {
+			address: r.address,
+			host,
+			user,
+			peers: r.peers,
+			ssh_head: r.ssh_head,
+			ssh_list: r.ssh_list,
+			error: r.error,
+			connect: a.connect,
+			clabel: a.clabel,
+			retry: a.retry,
+			verify: r.verify,
+			vtitle: r.vtitle,
+			print: r.print,
+			found,
+			ssh,
+			sheet: Some(Sheet {
+				afoot:    a.root,
+				vfoot:    v.root,
+				trust:    v.trust,
+				tlabel:   v.tlabel,
+				doubt:    r.doubt,
+				trusting: false,
+			}),
+			..Dialog::default()
+		};
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		setup::mount(app, r.card, Some(parts.foot));
+	});
+}
+
+/// Closes what shows the dialog: the kit dialog, or the phone sheet.
+fn close_shown(app: &mut Tern) {
+	if let Some(handle) = app.hosts.dialog.handle.take() {
+		handle.close(&mut app.ui);
+	}
+	if app.hosts.dialog.sheet.take().is_some() {
+		super::phone_sheet::close(app);
+	}
+}
+
+/// The fingerprint's Copy: the whole `SHA256:…` to the clipboard.
+fn copy_print(app: &mut Tern) {
+	let Some(HostState::Verify(print)) = app
+		.hosts
+		.dialog
+		.pending
+		.and_then(|id| app.session.host(id))
+		.map(|h| h.state.clone())
+	else {
+		return;
+	};
+	app.ui.copy(print);
+	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Info, "Copied", "");
+}
+
+/// `fingerprint` (`SHA256:Vn8Rt2Lw…`) in the 4-character blocks the phone
+/// compares it by, its algorithm prefix dropped (the last block may be
+/// shorter).
+pub fn fingerprint_blocks(fingerprint: &str) -> Vec<&str> {
+	let digest = fingerprint
+		.split_once(':')
+		.map_or(fingerprint, |(_, digest)| digest);
+	let mut blocks = Vec::with_capacity(digest.len().div_ceil(4));
+	let mut rest = digest;
+	while !rest.is_empty() {
+		let end = rest.char_indices().nth(4).map_or(rest.len(), |(at, _)| at);
+		let (block, tail) = rest.split_at(end);
+		blocks.push(block);
+		rest = tail;
+	}
+	blocks
 }
 
 /// Opens Add remote host with `address` filled in (and, in a window, looks
 /// for peers on the tailnet and hosts in `~/.ssh/config`).
 pub fn open_dialog(app: &mut Tern, address: &str) {
+	open_titled(app, address, "Add host");
+}
+
+/// Opens the dialog on host `id`'s key to verify (the phone's Hosts list
+/// Verify): the fingerprint in blocks, Cancel and Trust and connect.
+pub fn open_verify(app: &mut Tern, id: HostId) {
+	let Some(host) = app.session.host(id) else {
+		return;
+	};
+	let (address, title) = (host.address().to_owned(), format!("Verify {}", host.name));
+	open_titled(app, &address, &title);
+	follow(app, id);
+}
+
+/// Opens the dialog with `~/.ssh/config` host `alias` picked: its primary
+/// button sets it up over SSH (the phone's Hosts list Set up).
+pub fn open_setup(app: &mut Tern, alias: &str) {
+	open_dialog(app, alias);
+	app.hosts.dialog.ssh_pick = Some(alias.to_owned());
+	render_ssh(app);
+	sync_primary(app);
+}
+
+/// The others attached to host `host` from other machines, for the phone's
+/// host page: who (the principal), their identity chain, and since when.
+pub fn attached_here(app: &Tern, host: HostId) -> Vec<(String, String, String)> {
+	others(app, host)
+		.into_iter()
+		.map(|o| (o.name, o.chain, o.since))
+		.collect()
+}
+
+/// Opens the dialog titled `title` (the phone sheet's) with `address`.
+fn open_titled(app: &mut Tern, address: &str, title: &str) {
 	palette::close(app);
 	close_popover(app);
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	setup::cancel(app);
 	if !app.hosts.dialog.open {
-		mount_dialog(app);
+		mount_dialog(app, title);
 	}
 	let d = &mut app.hosts.dialog;
 	d.pending = None;
@@ -1257,6 +1485,33 @@ pub fn poll(app: &mut Tern) {
 pub fn set_ssh_hosts(app: &mut Tern, hosts: Vec<String>) {
 	app.hosts.dialog.ssh = hosts;
 	render_ssh(app);
+	// The phone's Hosts page lists them too.
+	if super::phone::on(app) && super::prefs::is_open(app) {
+		stencil_kit::prefs::refresh(app);
+	}
+}
+
+/// The hosts in `~/.ssh/config` not added yet (the phone's Hosts page
+/// offers to set them up); looks for them once in a window when none are
+/// known.
+pub fn ssh_suggestions(app: &mut Tern) -> Vec<String> {
+	#[cfg(not(target_arch = "wasm32"))]
+	if app.hosts.dialog.ssh.is_empty()
+		&& app.hosts.dialog.discover.is_none()
+		&& !app.hosts.dialog.open
+		&& !app.hosts.dialog.looked
+		&& !app.session.is_ephemeral()
+	{
+		app.hosts.dialog.looked = true;
+		discover(app);
+	}
+	app.hosts
+		.dialog
+		.ssh
+		.iter()
+		.filter(|alias| !added(app, alias))
+		.cloned()
+		.collect()
 }
 
 /// Lists `peers` in the dialog.
@@ -1289,10 +1544,20 @@ fn render_peers(app: &mut Tern) {
 		return;
 	}
 	let looking = discovering(app);
+	let query = typed(app);
 	let d = &app.hosts.dialog;
-	let (list, found) = (d.peers, d.found.clone());
+	let (list, all) = (d.peers, d.found.clone());
+	let found: Vec<Peer> = all
+		.iter()
+		.filter(|p| narrows(&query, &p.name) || narrows(&query, &p.address))
+		.cloned()
+		.collect();
 	let ui = &mut app.ui;
 	ui.clear_children(list);
+	if found.is_empty() && !all.is_empty() {
+		ui!(ui, list => <div class="tn-hd-none">"No host on your tailnet by that name"</div>);
+		return;
+	}
 	if found.is_empty() {
 		if looking {
 			for _ in 0..2 {
@@ -1314,6 +1579,7 @@ fn render_peers(app: &mut Tern) {
 					let host = app.hosts.dialog.host;
 					app.ui.set_input_value(host, &address);
 					sync_primary(app);
+					picked_on_phone(app);
 					app.ui.focus(host);
 				}}>
 				<i:server/>
@@ -1322,6 +1588,35 @@ fn render_peers(app: &mut Tern) {
 			</button>
 		);
 	}
+}
+
+/// A suggestion was picked in the phone sheet: the lists narrow to it, with
+/// a selection tick.
+fn picked_on_phone(app: &mut Tern) {
+	if app.hosts.dialog.sheet.is_none() {
+		return;
+	}
+	super::touch::haptic(app, super::touch::Haptic::Selection);
+	render_peers(app);
+	render_ssh(app);
+}
+
+/// What the phone sheet's host field says, lowercased: the suggestions
+/// narrow to it as it is typed (empty in the kit dialog, which lists all).
+fn typed(app: &Tern) -> String {
+	if app.hosts.dialog.sheet.is_none() {
+		return String::new();
+	}
+	app.ui
+		.input_value(app.hosts.dialog.host)
+		.trim()
+		.to_lowercase()
+}
+
+/// Whether a suggestion named `name` stays for `query` (lowercase): it
+/// contains it.
+fn narrows(query: &str, name: &str) -> bool {
+	query.is_empty() || name.to_lowercase().contains(query)
 }
 
 /// Whether `alias` names a remote host added already: by its name, or the
@@ -1346,14 +1641,23 @@ fn render_ssh(app: &mut Tern) {
 	if !dialog_open(app) {
 		return;
 	}
+	let query = typed(app);
 	let hosts: Vec<String> = app
 		.hosts
 		.dialog
 		.ssh
 		.iter()
-		.filter(|alias| !added(app, alias))
+		.filter(|alias| !added(app, alias) && narrows(&query, alias))
 		.cloned()
 		.collect();
+	// The phone sheet ticks the host the field names.
+	let picked = app
+		.hosts
+		.dialog
+		.sheet
+		.is_some()
+		.then(|| ssh_named(app))
+		.flatten();
 	let d = &app.hosts.dialog;
 	let (head, list) = (d.ssh_head, d.ssh_list);
 	let ui = &mut app.ui;
@@ -1364,14 +1668,20 @@ fn render_ssh(app: &mut Tern) {
 		let title = format!("{alias} · set up over SSH");
 		// One Tab stop: ↑↓ move between the hosts (`peer_key`).
 		let tabindex = if i == 0 { "0" } else { "-1" };
+		let selected = if picked.as_deref() == Some(alias.as_str()) {
+			"true"
+		} else {
+			"false"
+		};
 		let picked = alias.clone();
 		ui!(ui, list =>
-			<button class="tn-hd-peer" role="option" aria-selected="false" title={title} tabindex={tabindex}
+			<button class="tn-hd-peer" role="option" aria-selected={selected} title={title} tabindex={tabindex}
 				on:click={move |app: &mut Tern, _| {
 					let host = app.hosts.dialog.host;
 					app.ui.set_input_value(host, &picked);
 					app.hosts.dialog.ssh_pick = Some(picked.clone());
 					sync_primary(app);
+					picked_on_phone(app);
 					app.ui.focus(host);
 				}}>
 				<i:terminal/>
@@ -1380,6 +1690,22 @@ fn render_ssh(app: &mut Tern) {
 			</button>
 		);
 	}
+}
+
+/// The `~/.ssh/config` host the field names: the one picked while the
+/// field still says it, or in the phone sheet one not added yet that it
+/// names exactly (typing its name picks it).
+fn ssh_named(app: &Tern) -> Option<String> {
+	let d = &app.hosts.dialog;
+	let typed = app.ui.input_value(d.host).trim();
+	if let Some(alias) = d.ssh_pick.as_ref().filter(|alias| *alias == typed) {
+		return Some(alias.clone());
+	}
+	d.sheet?;
+	d.ssh
+		.iter()
+		.find(|alias| alias.as_str() == typed && !added(app, alias))
+		.cloned()
 }
 
 /// The address to connect to: the host field with the user field's user.
@@ -1423,10 +1749,7 @@ fn primary(app: &Tern) -> Primary {
 		.pending
 		.and_then(|id| app.session.host(id))
 		.is_some_and(|h| h.settable && matches!(h.state, HostState::Failed(_)));
-	let picked = d
-		.ssh_pick
-		.as_deref()
-		.is_some_and(|alias| alias == app.ui.input_value(d.host).trim());
+	let picked = ssh_named(app).is_some();
 	if failed {
 		Primary::SetUpInstead
 	} else if picked {
@@ -1451,13 +1774,22 @@ fn press_primary(app: &mut Tern) {
 /// while it offers setting up a host that failed to connect.
 fn sync_primary(app: &mut Tern) {
 	let now = primary(app);
+	// The phone's pill names the outcome: Set up spark over SSH.
+	let phone_label = app.hosts.dialog.sheet.is_some().then(|| match now {
+		Primary::SetUp => {
+			let host = app.ui.input_value(app.hosts.dialog.host);
+			format!("Set up {} over SSH", host.trim())
+		},
+		now => now.label().to_owned(),
+	});
 	let d = &mut app.hosts.dialog;
-	if d.primary == Some(now) {
+	if d.primary == Some(now) && phone_label.is_none() {
 		return;
 	}
 	d.primary = Some(now);
 	let (label, retry) = (d.clabel, d.retry);
-	app.ui.set_text(label, now.label());
+	app.ui
+		.set_text(label, phone_label.as_deref().unwrap_or_else(|| now.label()));
 	app.ui
 		.set_attr(retry, "hidden", now != Primary::SetUpInstead);
 }
@@ -1467,6 +1799,9 @@ fn trust(app: &mut Tern) {
 	#[cfg(not(target_arch = "wasm32"))]
 	if let Some(id) = app.hosts.dialog.pending {
 		app.session.trust_host(id);
+		if let Some(s) = app.hosts.dialog.sheet.as_mut() {
+			s.trusting = true;
+		}
 	}
 	app.render();
 }
@@ -1477,7 +1812,6 @@ fn cancel_dialog(app: &mut Tern) {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	setup::cancel(app);
 	let d = &mut app.hosts.dialog;
-	let handle = d.handle.take();
 	d.open = false;
 	#[cfg(not(target_arch = "wasm32"))]
 	{
@@ -1491,9 +1825,7 @@ fn cancel_dialog(app: &mut Tern) {
 			app.session.disconnect_host(id);
 		}
 	}
-	if let Some(handle) = handle {
-		handle.close(&mut app.ui);
-	}
+	close_shown(app);
 	app.render();
 }
 
@@ -1613,9 +1945,14 @@ fn sync_dialog(app: &mut Tern) {
 	}
 	sync_primary(app);
 	let pending = app.hosts.dialog.pending;
-	let verifying = pending
+	let state_now = pending
 		.and_then(|id| app.session.host(id))
-		.is_some_and(|h| matches!(h.state, HostState::Verify(_)));
+		.map(|h| h.state.clone());
+	// The phone keeps the verify step while the trust it started connects,
+	// its pill saying Connecting….
+	let trusting = app.hosts.dialog.sheet.is_some_and(|s| s.trusting)
+		&& matches!(state_now, Some(HostState::Connecting | HostState::Resuming));
+	let verifying = trusting || matches!(state_now, Some(HostState::Verify(_)));
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	setup::sync(app, verifying);
 	let setting_up = setting_up(app);
@@ -1629,10 +1966,36 @@ fn sync_dialog(app: &mut Tern) {
 	let d = &app.hosts.dialog;
 	let (address, verify, connect, error, vtitle, print) =
 		(d.address, d.verify, d.connect, d.error, d.vtitle, d.print);
+	let sheet = app.hosts.dialog.sheet;
+	if let Some(s) = sheet
+		&& s.trusting
+		&& !trusting
+	{
+		if matches!(next.1, Some(HostState::Failed(_))) {
+			super::touch::haptic(app, super::touch::Haptic::Error);
+		}
+		if let Some(s) = app.hosts.dialog.sheet.as_mut() {
+			s.trusting = false;
+		}
+	}
 	let ui = &mut app.ui;
 	let state = next.1;
 	ui.set_attr(address, "hidden", verifying || setting_up);
 	ui.set_attr(verify, "hidden", !verifying);
+	if let Some(s) = sheet {
+		ui.set_attr(s.afoot, "hidden", verifying || setting_up);
+		ui.set_attr(s.vfoot, "hidden", !verifying);
+		ui.set_text(
+			s.tlabel,
+			if trusting {
+				"Connecting…"
+			} else {
+				"Trust and connect"
+			},
+		);
+		ui.toggle_class(s.trust, "busy", trusting);
+		ui.set_attr(s.trust, "aria-busy", if trusting { "true" } else { "false" });
+	}
 	let busy = matches!(
 		state,
 		Some(HostState::Connecting | HostState::Resuming | HostState::Reconnecting { .. })
@@ -1641,8 +2004,25 @@ fn sync_dialog(app: &mut Tern) {
 	ui.set_attr(connect, "aria-busy", if busy { "true" } else { "false" });
 	match state {
 		Some(HostState::Verify(fingerprint)) => {
-			ui.set_text(vtitle, &format!("Verify {name}’s host key"));
-			ui.set_text(print, &fingerprint);
+			if let Some(s) = sheet {
+				ui.set_text(vtitle, &format!("Check {name}’s key"));
+				ui.set_text(
+					s.doubt,
+					&format!("Doesn't match? Cancel: something answered as {name} that isn't it."),
+				);
+				ui.set_attr(print, "aria-label", fingerprint.clone());
+				ui.clear_children(print);
+				for (i, block) in fingerprint_blocks(&fingerprint).into_iter().enumerate() {
+					ui!(ui, print =>
+						<span class="tn-hs-blk" role="listitem">
+							<span class="n" aria-hidden="true">{(i + 1).to_string()}</span>{block.to_owned()}
+						</span>
+					);
+				}
+			} else {
+				ui.set_text(vtitle, &format!("Verify {name}’s host key"));
+				ui.set_text(print, &fingerprint);
+			}
 		},
 		Some(HostState::Failed(message)) => {
 			ui.remove_attr(error, "hidden");
@@ -1654,9 +2034,10 @@ fn sync_dialog(app: &mut Tern) {
 			setup::cancel(app);
 			app.hosts.dialog.pending = None;
 			app.hosts.dialog.open = false;
-			if let Some(handle) = app.hosts.dialog.handle.take() {
-				handle.close(&mut app.ui);
+			if app.hosts.dialog.sheet.is_some() {
+				super::touch::haptic(app, super::touch::Haptic::Success);
 			}
+			close_shown(app);
 			stencil_kit::toast(
 				&mut app.ui,
 				&format!("Connected to {name}"),
@@ -1726,6 +2107,15 @@ const fn update_state(_: &Tern, _: HostId) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn fingerprints_split_into_numbered_four_character_blocks() {
+		assert_eq!(fingerprint_blocks("SHA256:Vn8Rt2Lw5Kq1Xz7Mp3Hs9Bd4Fj6Gc0Ya2Ue8Ti1Ro5"), [
+			"Vn8R", "t2Lw", "5Kq1", "Xz7M", "p3Hs", "9Bd4", "Fj6G", "c0Ya", "2Ue8", "Ti1R", "o5"
+		]);
+		assert_eq!(fingerprint_blocks("abcdefgh"), ["abcd", "efgh"]);
+		assert!(fingerprint_blocks("SHA256:").is_empty());
+	}
 
 	#[test]
 	fn peers_go_by_key_comment_else_a_short_fingerprint() {

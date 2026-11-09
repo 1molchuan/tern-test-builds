@@ -242,9 +242,9 @@ impl Screen {
 		let (cols, rows) = (usize::from(c), usize::from(rw));
 		let mut s = Self::with_config(c, rw, config);
 		s.blocks = true;
-		s.grid = grid_of(&m.grid, rows, cols)?;
+		s.grid = grid_of(&m.grid, &m.grid_statuses, rows, cols)?;
 		if let Some(main) = &m.main_stash {
-			s.main_stash = Some(grid_of(main, rows, cols)?);
+			s.main_stash = Some(grid_of(main, &m.main_stash_statuses, rows, cols)?);
 			s.graphics_alt_active = true;
 		}
 		s.cursor = cursor_of(m.cursor.unwrap_or_default(), rows, cols)?;
@@ -386,6 +386,8 @@ fn message(s: &Screen, surfaces: bool) -> pb::Screen {
 		status,
 		status_reported,
 		status_mapped,
+		grid_statuses: pack::bar_statuses(&s.grid),
+		main_stash_statuses: s.main_stash.as_ref().map_or_default(pack::bar_statuses),
 	}
 }
 
@@ -396,12 +398,19 @@ fn grid_code(lines: &VecDeque<Line>) -> Vec<u8> {
 	w.0
 }
 
-/// The `rows` lines of a packed grid, each fitted to `cols` cells.
-fn grid_of(packed: &[u8], rows: usize, cols: usize) -> Result<VecDeque<Line>, Corrupt> {
+/// The `rows` lines of a packed grid, each fitted to `cols` cells, with the
+/// exit statuses of their prompt bars.
+fn grid_of(
+	packed: &[u8],
+	statuses: &[pb::BarStatus],
+	rows: usize,
+	cols: usize,
+) -> Result<VecDeque<Line>, Corrupt> {
 	let mut lines = pack::decode_lines(packed)?;
 	if lines.len() != rows {
 		return Err(Corrupt);
 	}
+	pack::set_bar_statuses(&mut lines, pack::status_pairs(statuses))?;
 	for line in &mut lines {
 		line.fit(cols);
 	}

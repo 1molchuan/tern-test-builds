@@ -141,7 +141,7 @@ impl Screen {
 		let bar = bar.clone();
 		self.ahead_unplace();
 		if let Some(bar) = bar {
-			self.grid[row].bar = Some(RowBar { bar, state: BarState::Live });
+			self.grid[row].bar = Some(RowBar::new(bar, BarState::Live));
 		}
 		self.touch();
 	}

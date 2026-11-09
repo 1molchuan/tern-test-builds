@@ -213,6 +213,13 @@
 .find-bar.goto .find-replace {
 	display: none;
 }
+/* the docked bar's parts (a phone: find.rs `.dock`, the tern sheet styles
+   them); floating, the toggles show their symbols only */
+.find-opts,
+.find-lbl,
+.find-ico {
+	display: none;
+}
 .find-search {
 	flex: 1;
 	min-width: 0;

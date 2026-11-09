@@ -8,7 +8,7 @@
 ready
 account welcome
 shot account-welcome
-click .tn-signin-x
+click ".tn-signin-card .mdl-x"
 wait 450
 shot account-welcome-closed
 account signed-out

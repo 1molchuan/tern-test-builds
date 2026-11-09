@@ -1,0 +1,604 @@
+/* omp on a phone (html.tn-phone; kinds/phone_sheet.rs): the one sheet grammar every omp sheet
+   follows there. A card the program floats (`overlay` not anchored to a node or caret) is a
+   bottom sheet, `.sf-overlay.ph`: at the medium detent it floats 8px off the screen's edges with
+   40px corners, concentric with the phone's; at the large one (`.ph-lg`, or `.ph-up` once pulled
+   up) it fills the pane under the top bar, attached to the bottom edge. A grabber
+   (`.sf-ov-grab`) tops it; the head is 54px with the title, and Done (`.sf-ov-done`) for the
+   panels that only show something. A drag on the grabber or head follows the finger
+   (`--ph-dy`, `.ph-held`) and springs back or closes. omp-phone-pickers.css,
+   omp-phone-panels.css and omp-phone-forms.css restyle what each sheet holds. */
+
+html.tn-phone {
+	/* a medium sheet's corner: the screen's (≈48px) less its 8px inset */
+	--ph-sheet-r: 40px;
+	/* the sheet's spring: snappy (.5s, .15), and its exit, half that */
+	--ph-spring: spring(500ms, 0.15);
+
+	.sf-overlay.ph {
+		flex-direction: column;
+		justify-content: flex-end;
+		align-items: stretch;
+		padding: 8px 8px calc(var(--tn-home) * 0.4 + 8px);
+		> .sf-ov-card {
+			flex: none;
+			width: auto;
+			max-width: none;
+			max-height: 88%;
+			padding-top: 14px;
+			border-radius: var(--ph-sheet-r);
+			transform: translateY(var(--ph-dy, 0px));
+			transform-origin: 50% 100%;
+			transition: transform 0.5s var(--ph-spring);
+			animation: ph-rise 0.5s var(--ph-spring);
+		}
+		&.ph-held > .sf-ov-card {
+			transition: none;
+		}
+		/* large: the whole pane under the top bar, the foot clear of the home indicator */
+		&:is(.ph-lg, .ph-up) {
+			padding: 6px 0 0;
+			> .sf-ov-card {
+				flex: 1;
+				max-height: none;
+				padding-bottom: var(--tn-home);
+				border-radius: var(--ph-sheet-r) var(--ph-sheet-r) 0 0;
+			}
+		}
+		.sf-ov-grab {
+			position: absolute;
+			top: 6px;
+			left: 50%;
+			z-index: 21;
+			width: 36px;
+			height: 5px;
+			margin-left: -18px;
+			border-radius: 999px;
+			background: var(--l4);
+		}
+		.sf-ov-head {
+			min-height: 54px;
+			padding: 0 12px 0 20px;
+			font: 600 17px/1.25 var(--sans);
+			letter-spacing: -0.02em;
+			box-shadow: none;
+		}
+		.sf-ov-ic {
+			display: none;
+		}
+		.sf-ov-title {
+			flex: 1;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		.sf-ov-meta {
+			font: 12px/1.3 var(--tv-font, var(--mono));
+			color: var(--t3);
+		}
+		.sf-ov-done {
+			flex: none;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			height: var(--tp-ctl);
+			min-width: 64px;
+			padding: 0 18px;
+			border: 0;
+			border-radius: 999px;
+			background-color: var(--l1);
+			font: 600 16px/1 var(--sans);
+			color: var(--t1);
+		}
+		/* touch: no keycap hints and no tooltips' shortcuts in a sheet */
+		.sf-kbd {
+			display: none;
+		}
+	}
+	/* `/` and `@` suggestions (omp.autocomplete, anchored at the composer's caret on the desktop): a
+	   full-width glass strip that buds from the composer's top edge (overlay.rs places it, never off
+	   the screen). A row is an icon tile, the command or file name (mono, what was typed in accent)
+	   over its one-line description or folder, and a live value at the end; folders come first, as
+	   omp sends them, with a chevron; a tap inserts or opens */
+	.sf-overlay.ph-strip {
+		padding: 0;
+		> .sf-ov-card {
+			/* the layer less the strip's 8px insets either side (phone_sheet.rs STRIP_INSET),
+			   however wide its rows' text would have it */
+			width: auto;
+			min-width: 0;
+			max-width: none;
+			padding: 6px;
+			border-radius: 28px;
+			transform-origin: 50% 100%;
+			animation: ph-bud 0.5s var(--ph-spring);
+		}
+		.sf-ov-body {
+			padding: 0;
+		}
+		.sf-list {
+			--sf-row: 56px;
+		}
+		.sf-item {
+			display: grid;
+			grid-template-columns: 36px minmax(0, 1fr) auto;
+			grid-template-rows: minmax(0, 1fr) auto auto minmax(0, 1fr);
+			column-gap: 12px;
+			min-height: 56px;
+			padding: 6px 14px 6px 10px;
+			border-radius: 22px;
+			/* the selection is a tint; the desktop's leading bar is a keyboard cursor */
+			&::after {
+				display: none;
+			}
+			&.sel {
+				background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+			}
+		}
+		.sf-item-ic {
+			grid-row: 1 / 5;
+			align-self: center;
+			grid-column: 1;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			width: 36px;
+			height: 36px;
+			border-radius: 10px;
+			background: var(--l1);
+			color: var(--t2);
+		}
+		.sf-item-label {
+			grid-row: 2;
+			grid-column: 2;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+			font: 16px/1.3 var(--tv-font, var(--mono));
+			color: var(--t1);
+			.sf-t-mark,
+			mark {
+				background: none;
+				color: var(--accent);
+			}
+		}
+		.sf-item-detail {
+			grid-row: 3;
+			grid-column: 2;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+			font: var(--tp-meta) / 1.35 var(--sans);
+			color: var(--t3);
+		}
+		.sf-item-value {
+			grid-row: 1 / 5;
+			grid-column: 3;
+			align-self: center;
+			max-width: 120px;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+			font: 13px/1 var(--tv-font, var(--mono));
+			color: var(--t3);
+		}
+		.sf-item-hint {
+			display: none;
+		}
+		/* All commands under a command strip's matches; the Commands head while it is the whole
+		   list (.ph-all) */
+		.ph-strip-all {
+			display: flex;
+			align-items: center;
+			gap: 12px;
+			min-height: 52px;
+			margin-top: 2px;
+			padding: 0 18px 0 10px;
+			border: 0;
+			border-radius: 22px;
+			background-color: transparent;
+			box-shadow: inset 0 1px 0 var(--l1);
+			font: 16px/1 var(--sans);
+			color: var(--t2);
+			.ic {
+				width: 36px;
+				text-align: center;
+				font: 18px/1 var(--tv-font, var(--mono));
+				color: var(--t3);
+			}
+			.t {
+				flex: 1;
+				text-align: left;
+			}
+			.n {
+				font: 13px/1 var(--tv-font, var(--mono));
+				color: var(--t3);
+			}
+			.chev {
+				font-size: 18px;
+				color: var(--t3);
+			}
+		}
+		.ph-strip-head {
+			display: none;
+		}
+		/* inside a folder (`@src/`): the crumb back up, a 44px capsule over the rows
+		   (kinds/mention_phone.rs) */
+		.ph-crumb:not(.sf-hidden) {
+			align-self: flex-start;
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			height: var(--tp-ctl);
+			margin: 0 0 2px;
+			padding: 0 16px 0 12px;
+			border: 0;
+			border-radius: 999px;
+			background-color: var(--l1);
+			font: 15px/1 var(--tv-font, var(--mono));
+			color: var(--t1);
+			animation: ph-fade 0.2s linear;
+			.chev {
+				font: 400 22px/1 var(--sans);
+				color: var(--t2);
+			}
+		}
+		/* a long-pressed file's first lines, lifted in place of the rows; a tap puts it down */
+		.sf-ov-card.ph-peeking > :not(.ph-peek) {
+			display: none;
+		}
+		.ph-peek:not(.sf-hidden) {
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+			padding: 12px 14px 14px;
+			border-radius: 22px;
+			background-color: var(--l1);
+			animation: ph-bud 0.3s var(--ph-spring);
+			.ph-peek-h {
+				display: flex;
+				align-items: baseline;
+				gap: 10px;
+				min-width: 0;
+			}
+			.n {
+				flex: none;
+				font: 600 15px/1.3 var(--tv-font, var(--mono));
+				color: var(--t1);
+			}
+			.d {
+				flex: 1;
+				min-width: 0;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+				font: 13px/1.3 var(--tv-font, var(--mono));
+				color: var(--t3);
+			}
+			.ph-peek-code {
+				margin: 0;
+				max-height: 240px;
+				overflow: hidden;
+				white-space: pre;
+				font: 12.5px/1.5 var(--tv-font, var(--mono));
+				color: var(--t2);
+				&.loading,
+				&.failed {
+					color: var(--t3);
+				}
+			}
+		}
+		&.ph-all {
+			.ph-strip-head:not(.sf-hidden) {
+				display: flex;
+				align-items: center;
+				gap: 8px;
+				min-height: 54px;
+				padding: 0 6px 0 14px;
+				.t {
+					font: 600 17px/1.25 var(--sans);
+					color: var(--t1);
+				}
+				.n {
+					flex: 1;
+					font: 13px/1 var(--tv-font, var(--mono));
+					color: var(--t3);
+				}
+				.sf-ov-done {
+					display: inline-flex;
+					align-items: center;
+					height: var(--tp-ctl);
+					padding: 0 18px;
+					border: 0;
+					border-radius: 999px;
+					background-color: var(--l1);
+					font: 600 16px/1 var(--sans);
+					color: var(--t1);
+				}
+			}
+			.ph-strip-all {
+				display: none;
+			}
+		}
+	}
+	/* when omp asks (omp.editor.ask, in place of the composer; kinds/ask_phone.rs): a sheet at the
+	   medium detent with a grabber that parks it, the question as its title, Later (omp's Hide) at
+	   the head's end, answers as whole-row targets of at least 60px whose description wraps in
+	   full, Add note inside the chosen answer, and Skip · Submit (a white pill) in the footer */
+	/* the sheet spans the screen 8px from its edges, also over a folded dock, whose composer pill
+	   (tern phone.css) sits in from the screen's corners */
+	.sf-region.sf-dock.sf-chat-reader .sf-col[data-role='omp.editor.ask'] {
+		margin: 0 8px calc(var(--tn-home) * 0.4 + 8px);
+	}
+	.sf-region.sf-dock .sf-col[data-role='omp.editor.ask'] {
+		position: relative;
+		gap: 10px;
+		padding: 24px 12px 10px;
+		border-radius: var(--ph-sheet-r);
+		animation: ph-rise 0.5s var(--ph-spring);
+		.ph-ask-grab {
+			position: absolute;
+			top: 0;
+			left: 50%;
+			z-index: 2;
+			width: 96px;
+			height: 22px;
+			margin-left: -48px;
+			&::before {
+				content: '';
+				position: absolute;
+				top: 7px;
+				left: 30px;
+				width: 36px;
+				height: 5px;
+				border-radius: 999px;
+				background: var(--l4);
+			}
+		}
+		/* the question keeps the whole width (its md lays its lines out at its own width); Later
+		   sits in the head strip above it (ask_phone.rs: `.ph-ask-later`) */
+		&.ph-ask-later {
+			padding-top: 64px;
+		}
+		/* the question takes taps (its links, code): at least a finger's 32px, one line or more */
+		> .sf-md[data-role='omp.ask.question'] {
+			padding: 0 8px;
+			> .md {
+				min-height: 32px;
+			}
+		}
+		/* several questions' step chips: finger-sized */
+		> .sf-row[data-role='omp.ask.head'] .sf-tab {
+			min-height: 40px;
+			padding: 0 14px;
+			font-size: 14px;
+		}
+		.sf-list[data-role='omp.ask.options'] {
+			--sf-row: 60px;
+			.sf-item {
+				flex-wrap: wrap;
+				align-items: flex-start;
+				min-height: 60px;
+				height: auto;
+				padding: 12px 14px 12px 44px;
+				border-radius: 18px;
+				&::after {
+					display: none;
+				}
+				&.sel {
+					background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+				}
+			}
+			.sf-item-label {
+				font: 500 16px/1.35 var(--sans);
+				white-space: normal;
+			}
+			.sf-item-detail {
+				flex: 1 1 100%;
+				font: 14px/1.4 var(--sans);
+				white-space: normal;
+				overflow: visible;
+				color: var(--t3);
+			}
+			.ph-ask-note {
+				margin: 8px 0 0;
+				height: 36px;
+				padding: 0 14px;
+				border: 0;
+				border-radius: 999px;
+				background-color: var(--l1);
+				font: 500 14px/1 var(--sans);
+				color: var(--t1);
+			}
+		}
+		/* one line: the timer, Later, Skip and Submit fit the sheet's width */
+		> .sf-row[data-role='omp.actions'] {
+			flex-wrap: nowrap;
+			min-height: 56px;
+			padding: 6px 10px 0;
+			box-shadow: none;
+		}
+		[data-role='omp.btn'] {
+			min-height: var(--tp-ctl);
+			padding: 0 16px;
+			border-radius: 999px;
+			font: 500 16px/1 var(--sans);
+		}
+		/* the note goes inside the chosen answer; Hide is Later, at the head's end */
+		[data-role='omp.btn'][data-id$='actions/note'] {
+			display: none;
+		}
+		[data-role='omp.btn'].ph-later {
+			position: absolute;
+			top: 18px;
+			right: 12px;
+			background-color: var(--l1);
+		}
+		/* the white pill: `background` whole, over the themed primary's gradient face (tern themes.css) */
+		[data-role='omp.btn'][data-id$='actions/submit'] {
+			flex: none;
+			min-height: 48px;
+			padding: 0 22px;
+			border-color: transparent;
+			background: #f2f4f7;
+			box-shadow: none;
+			font-weight: 600;
+			white-space: nowrap;
+			color: #0b0d10;
+		}
+	}
+	/* parked: a peek bar above the composer's place, the question, how long it has waited and
+	   Show to answer, with the earlier choices kept */
+	.sf-region.sf-dock .sf-col[data-role='omp.editor.ask.hidden'] {
+		margin: 0 8px calc(var(--tn-home) * 0.4 + 8px);
+		padding: 8px 8px 8px 18px;
+		border-radius: 32px;
+		animation: ph-fade 0.25s linear;
+		> .sf-row[data-role='omp.actions'] {
+			min-height: 48px;
+			gap: 8px;
+		}
+		[data-role='omp.ask.summary'] {
+			flex: 1;
+			min-width: 0;
+			font: 500 15px/1.3 var(--sans);
+		}
+		[data-role='omp.btn'] {
+			min-height: var(--tp-ctl);
+			padding: 0 16px;
+			border-radius: 999px;
+			font: 500 15px/1 var(--sans);
+		}
+		[data-role='omp.btn'][data-id$='actions/show'] {
+			border-color: transparent;
+			background: #f2f4f7;
+			box-shadow: none;
+			font-weight: 600;
+			color: #0b0d10;
+		}
+	}
+	/* a sheet at rest needs nothing under the dim to move */
+	.sf-still .sf-overlay.ph > .sf-ov-card {
+		transition: none;
+		animation: ph-fade 0.15s linear;
+	}
+
+	/* ---------- the chat's own parts at finger size (no keys, no hover).
+	   Keycaps: a keycap that only names a key hides; one that is a button (Send) draws its icon
+	   (kinds/chips.rs: .sf-phone-hint, .sf-kbd-tap) */
+	.sf .sf-kbd.sf-phone-hint {
+		display: none;
+	}
+	.sf .sf-kbd.sf-kbd-tap {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		.ico {
+			width: 18px;
+			height: 18px;
+		}
+	}
+	/* Send: a 44px target drawn as the 32px disc it was (the disc its ::before), reaching 12px
+	   into the gap before it and over and under the bar, so it lays out as the disc did and the
+	   bar keeps room for its chips (bar.rs measures where it ends) */
+	.sf-chat-reader:not(.sf-folded) [data-role='omp.composer.send'].sf-kbd-tap {
+		position: relative;
+		width: var(--tp-ctl);
+		height: var(--tp-ctl);
+		margin: -6px 0 -6px -12px;
+		color: var(--t1);
+		&::before {
+			content: '';
+			position: absolute;
+			left: 12px;
+			top: 6px;
+			width: 32px;
+			height: 32px;
+			border-radius: 50%;
+			background: var(--l2);
+		}
+		.ico {
+			position: relative;
+			margin-left: 12px;
+			width: 16px;
+			height: 16px;
+		}
+	}
+	/* the context meter keeps its look (the line on the composer's top edge, its share and window
+	   over it); folded, the pill under it is the target (a tap unfolds it), so a finger passes
+	   through the meter */
+	.sf-chat-reader.sf-folded .sf-meter[data-role='omp.composer.context'] {
+		pointer-events: none;
+	}
+	/* the HUD's chips: 44px to a finger, drawn where they were (their padding taken back by a
+	   negative margin) */
+	.sf-region.sf-dock .sf-row > .sf-text.sf-act.nowrap {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 44px;
+		min-height: 44px;
+		margin: -10px 0;
+	}
+	/* the dock's own box (its clear band over the transcript's end, the gaps between its parts)
+	   lets a finger through to the transcript under it; only its parts take taps */
+	.tv-dock:has(> .sf-region.sf-dock.sf-chat-reader),
+	.sf-region.sf-dock.sf-chat-reader,
+	.sf-region.sf-dock.sf-chat-reader > .sf-col:not([data-role]) {
+		pointer-events: none;
+	}
+	.sf-region.sf-dock.sf-chat-reader > .sf-col:not([data-role]) > * {
+		pointer-events: auto;
+	}
+	/* the status line under the composer: a 44px row, each segment its full height, on the
+	   page's ground (the transcript slides under the dock, not under its text) */
+	.sf-region.sf-dock > .sf-col > .sf-status {
+		height: 44px;
+		background: var(--tv-bg, var(--page));
+		.sf-st-row,
+		:is(.sf-st-l, .sf-st-r) {
+			align-self: stretch;
+			align-items: stretch;
+		}
+		.sf-seg {
+			height: 44px;
+			align-items: center;
+		}
+	}
+	/* a link in the transcript: a 32px target over its line (reaching half into the line spacing
+	   either side), its look unchanged */
+	.sf-region.sf-main.sf-chat-reader :is(.md a, .sf-link) {
+		position: relative;
+		z-index: 1;
+		padding: 7px 0;
+		margin: -7px 0;
+	}
+	/* an answer's link keeps its hairline under the text, not under the padding */
+	.sf-region.sf-main.sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md a {
+		box-shadow: none;
+		background: linear-gradient(rgb(from var(--accent) r g b/30%), rgb(from var(--accent) r g b/30%))
+			0 calc(100% - 7px) / 100% 1px no-repeat;
+	}
+}
+
+@keyframes ph-rise {
+	from {
+		transform: translateY(100%);
+	}
+}
+@keyframes ph-bud {
+	from {
+		transform: translateY(12px) scaleY(0.6);
+		opacity: 0;
+	}
+}
+@keyframes ph-fade {
+	from {
+		opacity: 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .sf-overlay.ph > .sf-ov-card {
+		transition: none;
+		animation: ph-fade 0.15s linear;
+	}
+}

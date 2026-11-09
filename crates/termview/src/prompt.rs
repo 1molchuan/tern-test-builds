@@ -1180,7 +1180,7 @@ impl PromptSample {
 		// prefix, the cursor after them.
 		let mut screen = Screen::new(cols, 1);
 		screen.feed(" ".repeat(text_cols(&self.bar.prefix)).as_bytes());
-		let bar = RowBar { bar: Arc::clone(&self.bar), state: BarState::Live };
+		let bar = RowBar::new(Arc::clone(&self.bar), BarState::Live);
 		let width = f32::from(cols) * m.w;
 		let mut shown = Vec::new();
 		ui.update_painted::<Frame, _>(self.rows_el, |frame| {
@@ -1507,7 +1507,8 @@ mod tests {
 		let typed = |input: &str, cols: u16, state: BarState| {
 			let mut screen = Screen::new(cols, 1);
 			screen.feed(input.as_bytes());
-			let bar = RowBar { bar: Arc::new(PromptBar::from_json(json).expect("a bar")), state };
+			let bar = Arc::new(PromptBar::from_json(json).expect("a bar"));
+			let bar = RowBar::new(bar, state);
 			text(&with_prompt(&bar, screen.runs(0), cols), usize::from(cols))
 		};
 		assert_eq!(typed("    ab      ", 12, BarState::Live), "╰─❯ ab   ─╯ ");
@@ -1524,7 +1525,8 @@ mod tests {
 			let json = format!(
 				r#"{{"ephemeral":true,"styled":{{"left":["x"],"end":"─╯","indent":1,"input":"╰─❯ ","transient":"{transient}"}}}}"#
 			);
-			let bar = RowBar { bar: Arc::new(PromptBar::from_json(&json).expect("a bar")), state };
+			let bar = Arc::new(PromptBar::from_json(&json).expect("a bar"));
+			let bar = RowBar::new(bar, state);
 			let mut screen = Screen::new(12, 1);
 			screen.feed(b"    ab");
 			let runs = with_prompt(&bar, screen.runs(0), 12);

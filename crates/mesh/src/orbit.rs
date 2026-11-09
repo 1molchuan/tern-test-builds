@@ -33,6 +33,13 @@ const HOME_PITCH: f32 = 25.0 * PI / 180.0;
 /// Pitch stops short of the poles, where yaw would degenerate (first-person
 /// cameras stop looking up and down there too).
 pub const PITCH_LIMIT: f32 = 89.0 * PI / 180.0;
+/// Where an elastic orbit's pitch rests ([`Orbit::set_elastic`]): a drag
+/// may stretch past it toward the pole, at most [`POLE_BAND`], and the view
+/// springs back on release.
+const ELASTIC_LIMIT: f32 = 80.0 * PI / 180.0;
+/// How far past [`ELASTIC_LIMIT`] a drag may stretch the pitch, at most
+/// (it stays short of the pole, where the up vector would flip).
+const POLE_BAND: f32 = 8.0 * PI / 180.0;
 /// Zoom range, relative to the fitted distance.
 const ZOOM_RANGE: (f32, f32) = (0.1, 50.0);
 /// Rotation per CSS px dragged (a 400 px drag turns ≈ 180°), whichever
@@ -246,6 +253,19 @@ fn orient(eye: Vec3, forward: Vec3, up: Vec3, depth: f32) -> Option<Pose> {
 	target.is_finite().then_some(pose)
 }
 
+/// An elastic orbit's pitch for the drag's unbanded pitch `raw`: itself
+/// within the resting range, past it a rubber band that resists more the
+/// farther it is pulled and never reaches [`POLE_BAND`] beyond.
+fn pole_band(raw: f32) -> f32 {
+	let over = raw.abs() - ELASTIC_LIMIT;
+	if over <= 0.0 || !over.is_finite() {
+		return raw.clamp(-ELASTIC_LIMIT, ELASTIC_LIMIT);
+	}
+	// Half the finger's travel at first, flattening toward the band.
+	let band = POLE_BAND * over / (over + 2.0 * POLE_BAND);
+	raw.signum() * (ELASTIC_LIMIT + band)
+}
+
 /// `angle` in −π..=π.
 fn wrap(angle: f32) -> f32 {
 	let a = (angle + PI).rem_euclid(TAU) - PI;
@@ -302,6 +322,11 @@ pub struct Orbit {
 	/// Near and far planes the scene asks for (VRML `NavigationInfo`), in
 	/// place of the bounds' depth range.
 	depth:   Depth,
+	/// Drags rubber-band at the poles ([`Orbit::set_elastic`]).
+	elastic: bool,
+	/// A drag's pitch before the rubber band (elastic orbits, while a drag
+	/// stretches it).
+	raw:     Option<f32>,
 }
 
 /// Clip planes a scene sets in place of the ones fitted to the bounds
@@ -365,7 +390,17 @@ impl Orbit {
 			spin: None,
 			flight: None,
 			depth: Depth { near: None, far: None },
+			elastic: false,
+			raw: None,
 		}
+	}
+
+	/// Makes drags rubber-band at the poles (a touch screen's orbit): the
+	/// pitch rests within 80° and a drag stretches it toward the pole with
+	/// growing resistance, springing back on release ([`Orbit::release`]).
+	/// Off at first: the pitch stops at [`PITCH_LIMIT`].
+	pub const fn set_elastic(&mut self, on: bool) {
+		self.elastic = on;
 	}
 
 	/// Sets the clip planes the scene asks for (None: fitted to the bounds).
@@ -496,8 +531,29 @@ impl Orbit {
 		let delta = Vec2::from(delta);
 		if delta.is_finite() {
 			self.grab();
-			self.turn(delta);
+			if self.elastic {
+				self.stretch(delta);
+			} else {
+				self.turn(delta);
+			}
 			self.touched = true;
+		}
+	}
+
+	/// An elastic orbit's drag step: yaw follows, pitch follows within the
+	/// resting range and with resistance past it.
+	fn stretch(&mut self, delta: Vec2) {
+		self.pose.yaw = wrap(self.pose.yaw - delta.x * RADIANS_PER_PX);
+		let raw = self.raw.unwrap_or(self.pose.pitch) + delta.y * RADIANS_PER_PX;
+		self.raw = Some(raw);
+		self.pose.pitch = pole_band(raw);
+	}
+
+	/// A drag let go (or lost): an elastic orbit's pitch springs back within
+	/// its resting range (the view eases there).
+	pub fn release(&mut self) {
+		if self.raw.take().is_some() {
+			self.pose.pitch = self.pose.pitch.clamp(-ELASTIC_LIMIT, ELASTIC_LIMIT);
 		}
 	}
 
@@ -505,8 +561,12 @@ impl Orbit {
 	/// touching the motion state.
 	fn turn(&mut self, delta: Vec2) {
 		self.pose.yaw = wrap(self.pose.yaw - delta.x * RADIANS_PER_PX);
-		self.pose.pitch =
-			(self.pose.pitch + delta.y * RADIANS_PER_PX).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+		let limit = if self.elastic {
+			ELASTIC_LIMIT
+		} else {
+			PITCH_LIMIT
+		};
+		self.pose.pitch = (self.pose.pitch + delta.y * RADIANS_PER_PX).clamp(-limit, limit);
 	}
 
 	/// Ends a flight home where the view is: input takes over from there.
@@ -549,6 +609,7 @@ impl Orbit {
 	pub fn fling(&mut self, velocity: [f32; 2], now: f64) {
 		let velocity = Vec2::from(velocity);
 		self.grab();
+		self.release();
 		self.spin = (velocity.is_finite() && velocity.length() >= FLING_START)
 			.then_some(Spin { velocity, last: now });
 		if self.spin.is_some() {
@@ -577,6 +638,7 @@ impl Orbit {
 	/// model); the view still eases to where earlier input put the camera.
 	pub const fn stop(&mut self) {
 		self.spin = None;
+		self.raw = None;
 		self.grab();
 	}
 
@@ -777,6 +839,30 @@ mod tests {
 		assert!(orbit.matrices(1.0).clip.is_finite());
 		orbit.rotate([f32::NAN, 0.0]);
 		assert!(orbit.pose.yaw.is_finite());
+	}
+
+	#[test]
+	fn an_elastic_orbit_stretches_toward_the_pole_and_springs_back() {
+		let mut orbit = Orbit::new();
+		orbit.frame(bounds(), None);
+		orbit.set_elastic(true);
+		// Pulled far toward the pole it stretches, short of the band.
+		orbit.rotate([0.0, 1e4]);
+		let stretched = orbit.pose.pitch;
+		assert!(stretched > ELASTIC_LIMIT && stretched < ELASTIC_LIMIT + POLE_BAND);
+		// Farther pulls resist more.
+		orbit.rotate([0.0, 1e4]);
+		assert!(orbit.pose.pitch > stretched && orbit.pose.pitch < ELASTIC_LIMIT + POLE_BAND);
+		// Let go, it heads back to the resting range.
+		orbit.fling([0.0, 0.0], 0.0);
+		assert_eq!(orbit.pose.pitch, ELASTIC_LIMIT);
+		// Within the range a drag follows the finger exactly.
+		orbit.rotate([0.0, -100.0]);
+		assert!((orbit.pose.pitch - (ELASTIC_LIMIT - 100.0 * RADIANS_PER_PX)).abs() < 1e-5);
+		orbit.release();
+		// The other pole alike.
+		let south = pole_band(-2.0);
+		assert!(south < -ELASTIC_LIMIT && south > -(ELASTIC_LIMIT + POLE_BAND));
 	}
 
 	#[test]

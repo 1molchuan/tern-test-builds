@@ -871,7 +871,11 @@ pub enum Record {
 	/// Branches were deleted.
 	BranchDelete {
 		/// Each one's name and tip.
-		branches: Vec<(String, Oid)>,
+		branches:  Vec<(String, Oid)>,
+		/// What those that tracked an upstream tracked, set again on undo
+		/// (none in a record from an older Tern; an older one ignores them).
+		#[serde(default, skip_serializing_if = "Vec::is_empty")]
+		upstreams: Vec<Upstream>,
 	},
 	/// A branch was renamed.
 	BranchRename {
@@ -880,6 +884,18 @@ pub enum Record {
 		/// New name.
 		to:   String,
 	},
+}
+
+/// A local branch's upstream: its `branch.<name>.remote` and
+/// `branch.<name>.merge`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Upstream {
+	/// The branch.
+	pub branch: String,
+	/// Its remote (`origin`; `.` for a local branch).
+	pub remote: String,
+	/// The ref it merges there (`refs/heads/main`).
+	pub merge:  String,
 }
 
 impl Record {
@@ -901,7 +917,7 @@ impl Record {
 				format!("checkout of {}", short(target))
 			},
 			Self::BranchCreate { branch, .. } => format!("create branch {branch}"),
-			Self::BranchDelete { branches } => match branches.as_slice() {
+			Self::BranchDelete { branches, .. } => match branches.as_slice() {
 				[(branch, _)] => format!("delete branch {branch}"),
 				all => format!("delete {} branches", all.len()),
 			},

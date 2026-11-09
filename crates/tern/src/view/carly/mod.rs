@@ -66,8 +66,8 @@ use stencil_carly::{
 	history::Exchange,
 	prompt::{Asked, Mention, MentionKind},
 };
-use stencil_kit::ToastLevel;
-use stencil_markdown_view::{MarkdownHandle, MarkdownView};
+use stencil_kit::{Button, ToastLevel};
+use stencil_markdown_view::{Fence, MarkdownHandle, MarkdownView};
 use stencil_termview::TermHost as _;
 use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
@@ -107,6 +107,9 @@ pub struct Carly {
 	restore: Option<NodeId>,
 	/// The block the user was on when she opened.
 	target: Option<u64>,
+	/// What the phone's Attention sheet lists, told her with each question
+	/// asked from its foot ([`super::attention`]).
+	pub(super) aside: Option<String>,
 	/// Where she thinks: in this process or on her host (none headless).
 	brain: Option<Brain>,
 	/// The first summon asked for permission to post notifications.
@@ -379,16 +382,23 @@ struct TurnContent {
 
 impl TurnContent {
 	/// The chrome supplies the reply and error slots after the steps, plus
-	/// any surface-specific nodes it needs to retain.
+	/// any surface-specific nodes it needs to retain; `fences`: the reply
+	/// records its code blocks for controls of the chrome's own
+	/// ([`MarkdownHandle::take_fences`]).
 	fn mount<C>(
 		ui: &mut Ui<Tern>,
 		parent: NodeId,
+		fences: bool,
 		chrome: impl FnOnce(&mut Ui<Tern>, NodeId) -> (NodeId, NodeId, bool, Option<NodeId>, C),
 	) -> (Self, C) {
 		let steps = StepsDom::mount(ui, parent);
 		let (body, error, warn, answer, extra) = chrome(ui, parent);
-		let reply =
-			super::lightbox::hooked(MarkdownView::<Tern>::default().streaming(true)).mount(ui, body);
+		let reply = super::lightbox::hooked(
+			MarkdownView::<Tern>::default()
+				.streaming(true)
+				.fences(fences),
+		)
+		.mount(ui, body);
 		(Self { steps, reply, shown: String::new(), answer, error, warn }, extra)
 	}
 
@@ -746,6 +756,11 @@ pub fn toggle(app: &mut Tern) {
 /// gesture), and when that shows her (she was closed or only peeking),
 /// Settings › Carly › Start with voice turns the microphone on.
 pub fn summon(app: &mut Tern) {
+	// On the phone she lives at the Attention sheet's foot.
+	if super::phone::on(app) && !super::attention::holds_carly(app) {
+		super::attention::open(app, true);
+		return;
+	}
 	if !app.carly.asked_permission {
 		app.carly.asked_permission = true;
 		app.system.request_notifications();
@@ -803,8 +818,37 @@ fn show(app: &mut Tern) {
 	}
 	c.placeholder = placeholder;
 	app.ui.remove_attr(root, "hidden");
-	app.ui.light_dismiss(root, None, dismissed);
+	// In the phone's Attention sheet she goes with it.
+	if !super::attention::holds_carly(app) {
+		app.ui.light_dismiss(root, None, dismissed);
+	}
 	sync(app);
+}
+
+/// Shows Carly in the phone's Attention sheet, without the keys
+/// ([`super::attention`] docks her at its foot first).
+pub(super) fn reveal(app: &mut Tern) {
+	if !app.carly.open {
+		show(app);
+	}
+}
+
+/// Carly's root, for the phone's Attention sheet to dock her at its foot.
+pub(super) const fn root(app: &Tern) -> NodeId {
+	app.carly.nodes.root
+}
+
+/// How many turns her conversation holds (one more: she was just asked).
+pub(super) const fn turns(app: &Tern) -> usize {
+	app.carly.turns.len()
+}
+
+/// Asks Carly `text` about pane `pane` from the phone's Attention sheet.
+pub(super) fn ask_about(app: &mut Tern, pane: u64, text: &str) {
+	reveal(app);
+	app.carly.target = Some(pane);
+	app.ui.set_input_value(app.carly.nodes.input, text);
+	submit(app);
 }
 
 /// Closes Carly (the voice stops); the keys go back to the block.
@@ -840,6 +884,9 @@ pub fn close(app: &mut Tern) {
 
 /// Opens Carly and submits a question from a plugin's user-initiated handler.
 pub fn ask(app: &mut Tern, text: &str) {
+	if super::phone::on(app) && !super::attention::holds_carly(app) {
+		super::attention::open(app, false);
+	}
 	open(app);
 	app.ui.set_input_value(app.carly.nodes.input, text);
 	submit(app);
@@ -874,7 +921,10 @@ fn submit(app: &mut Tern) {
 /// once in her card and Carly blocks, before omp says anything.
 fn send(app: &mut Tern, text: String, attached: Vec<(u32, Attachment)>, target: Option<u64>) {
 	app.carly.notice = None;
-	let context = tools::context(app, target);
+	let mut context = tools::context(app, target);
+	if let Some(aside) = &app.carly.aside {
+		context.push_str(aside);
+	}
 	let mut turn = Turn::new(Kind::Asked, text.clone());
 	turn.mentions = attached.iter().map(|(n, body)| mention(*n, body)).collect();
 	turn.context.clone_from(&context);
@@ -891,6 +941,10 @@ fn send(app: &mut Tern, text: String, attached: Vec<(u32, Attachment)>, target: 
 	}
 	// The spinner turns at once, before omp says anything.
 	sync(app);
+	// Asked from the phone's Attention sheet: her answer is a page there.
+	if super::attention::holds_carly(app) {
+		super::attention::sync(app);
+	}
 	poll(app);
 }
 
@@ -1735,7 +1789,7 @@ fn draw(app: &mut Tern, i: usize) {
 				}
 			</div>
 		);
-		let (content, ()) = TurnContent::mount(ui, r.root, |ui, parent| {
+		let (content, ()) = TurnContent::mount(ui, r.root, true, |ui, parent| {
 			let body = ui!(ui, parent => <div class="cy-reply"></div>).root;
 			let error = ui!(ui, parent => <div class="cy-error" hidden></div>).root;
 			(body, error, false, None, ())
@@ -1754,7 +1808,63 @@ fn draw(app: &mut Tern, i: usize) {
 	ui.toggle_class(dom.root, "spoken", turn.kind == Kind::Spoken);
 	dom.content
 		.draw(ui, turn, turn.unfolded, false, turn.error.as_deref());
+	// Her code cards take their controls once she is done: a card she is
+	// still writing may not hold the whole command yet.
+	let fences = if turn.done {
+		dom.content.reply.take_fences()
+	} else {
+		Vec::new()
+	};
 	turn.dom = Some(dom);
+	run_in(app, fences);
+}
+
+/// Fence languages whose code a shell runs: her code cards in them offer
+/// Run in a pane.
+const SHELLS: [&str; 5] = ["sh", "bash", "zsh", "shell", "fish"];
+
+/// On the phone, where her answer is a page of the Attention sheet, puts
+/// **Run in** the pane she was asked about (a shell at its prompt) on her
+/// answer's shell code cards, before Copy: named, so a Run from the sheet
+/// never lands in the wrong terminal ([`super::attention::run_in`]).
+fn run_in(app: &mut Tern, fences: Vec<Fence>) {
+	if fences.is_empty() || !super::phone::on(app) {
+		return;
+	}
+	let Some((pane, name)) = app
+		.carly
+		.target
+		.and_then(|id| app.session.pane(id))
+		.filter(|p| p.term.is_some() && !p.is_carly() && !p.is_agent() && !p.busy())
+		.map(|p| (p.id, p.label()))
+	else {
+		return;
+	};
+	for fence in fences {
+		let code = fence.code().trim_end();
+		if code.is_empty() || !SHELLS.contains(&fence.lang.as_str()) {
+			continue;
+		}
+		let code = code.to_owned();
+		let ui = &mut app.ui;
+		let run = stencil_ui::Component::<Tern>::mount(
+			Button::default()
+				.label(format!("Run in {}", clip(&name, 16)))
+				.icon(Some(Icon::Play))
+				.title(format!("Run in “{name}”"))
+				.sm(true)
+				.quiet(true),
+			ui,
+			fence.head,
+		)
+		.root;
+		ui.add_class(run, "cy-run");
+		ui.insert_before(fence.head, run, Some(fence.copy));
+		ui.on(run, EventKind::Click, move |app: &mut Tern, ev| {
+			ev.stop();
+			super::attention::run_in(app, pane, &code);
+		});
+	}
 }
 
 impl StepsDom {

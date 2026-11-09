@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use super::{Gitflow, Op, Outcome};
 use crate::{
 	GitConfig, GitError, Repo, base_command,
-	model::{LfsOp, LineSel, Oid, OperationKind, PullMode, Record, ResetMode, short},
+	model::{LfsOp, LineSel, Oid, OperationKind, PullMode, Record, ResetMode, Upstream, short},
 	run, undo,
 };
 
@@ -50,13 +50,14 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 		Op::CreateBranch { name, at } => create_branch(repo, name, at.as_deref()),
 		Op::RenameBranch { from, to } => rename_branch(repo, from, to),
 		Op::DeleteBranches(names) => {
-			let deleted = delete_branches(repo, names.iter().map(String::as_str))?;
+			let (deleted, upstreams) = delete_branches(repo, names.iter().map(String::as_str))?;
 			let message = match deleted.as_slice() {
 				[] => String::from("Nothing to delete"),
 				[(name, _)] => format!("Deleted {name}"),
 				all => format!("Deleted {} branches", all.len()),
 			};
-			let record = (!deleted.is_empty()).then_some(Record::BranchDelete { branches: deleted });
+			let record =
+				(!deleted.is_empty()).then_some(Record::BranchDelete { branches: deleted, upstreams });
 			Ok(Outcome { message, record })
 		},
 		Op::DeleteRemoteBranch { remote, name } => {
@@ -640,8 +641,13 @@ fn rename_branch(repo: &Repo, from: &str, to: &str) -> Result<Outcome, GitError>
 	})
 }
 
+/// What [`delete_branches`] deleted: each branch with its tip, then the
+/// upstreams of those that had one.
+type Deleted = (Vec<(String, Oid)>, Vec<Upstream>);
+
 /// Deletes local branches `names` (merged or not) in one `git branch -D`;
-/// returns each deleted branch with its tip, in `names` order.
+/// returns each deleted branch with its tip, in `names` order, and the
+/// upstreams of those that had one (git drops them with the branch).
 ///
 /// Every name is checked first, so a refusal deletes nothing (git itself
 /// would delete the others and fail on the refused one).
@@ -652,13 +658,13 @@ fn rename_branch(repo: &Repo, from: &str, to: &str) -> Result<Outcome, GitError>
 pub fn delete_branches<'a>(
 	repo: &Repo,
 	names: impl IntoIterator<Item = &'a str>,
-) -> Result<Vec<(String, Oid)>, GitError> {
+) -> Result<Deleted, GitError> {
 	let names = names
 		.into_iter()
 		.map(|name| required(name, "branch name"))
 		.collect::<Result<Vec<_>, _>>()?;
 	if names.is_empty() {
-		return Ok(Vec::new());
+		return Ok((Vec::new(), Vec::new()));
 	}
 	let held = crate::read::checked_out(repo)?;
 	if let Some(name) = names.iter().find(|name| held.iter().any(|h| h == *name)) {
@@ -687,10 +693,38 @@ pub fn delete_branches<'a>(
 				.ok_or_else(|| GitError::Invalid(format!("no branch named {name}")))
 		})
 		.collect::<Result<Vec<_>, _>>()?;
+	let upstreams = upstreams(repo, &names);
 	let mut args = vec!["branch", "-D", "--"];
 	args.extend(&names);
 	git(repo, &args)?;
-	Ok(deleted)
+	Ok((deleted, upstreams))
+}
+
+/// The upstreams (`branch.<name>.remote` and `.merge`) of the local
+/// branches `names` that have both, in `names` order. Best effort: config
+/// git cannot read records none (exit 1 also means none is set).
+fn upstreams(repo: &Repo, names: &[&str]) -> Vec<Upstream> {
+	let config = repo
+		.git(&["config", "--get-regexp", r"^branch\..*\.(remote|merge)$"])
+		.unwrap_or_default();
+	// `branch.<name>.<key> <value>`: the name keeps its case and may hold dots.
+	let value = |name: &str, key: &str| {
+		let want = format!("branch.{name}.{key}");
+		config.lines().find_map(|line| {
+			let (k, v) = line.split_once(' ')?;
+			(k == want).then(|| v.to_owned())
+		})
+	};
+	names
+		.iter()
+		.filter_map(|&name| {
+			Some(Upstream {
+				branch: name.to_owned(),
+				remote: value(name, "remote")?,
+				merge:  value(name, "merge")?,
+			})
+		})
+		.collect()
 }
 
 /// Fast-forwards local branch `target` to `source`: a merge when `target` is
@@ -1290,7 +1324,10 @@ pub mod tests {
 		assert_eq!(outcome.message, "Deleted y");
 		assert_eq!(
 			outcome.record,
-			Some(Record::BranchDelete { branches: vec![(String::from("y"), first)] })
+			Some(Record::BranchDelete {
+				branches:  vec![(String::from("y"), first)],
+				upstreams: Vec::new(),
+			})
 		);
 	}
 
@@ -1321,10 +1358,11 @@ pub mod tests {
 		assert_eq!(
 			outcome.record,
 			Some(Record::BranchDelete {
-				branches: vec![
+				branches:  vec![
 					(String::from("feature/a"), first),
 					(String::from("feature/ab"), second),
 				],
+				upstreams: Vec::new(),
 			})
 		);
 		assert!(!local_exists(&t.repo, "feature/a").unwrap());

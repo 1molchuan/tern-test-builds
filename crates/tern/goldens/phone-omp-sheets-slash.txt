@@ -1,0 +1,17 @@
+# omp-sheets-04 on an iPhone: typing / grows a full-width suggestion strip from the composer's top edge
+# (never a caret popover off the screen): an icon tile, the command with what was typed in accent over
+# its one-line description, its live value at the end, and All commands under the matches; then the
+# full Commands list it opens, taking the room above the composer with Done.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-picker-models-roles.jsonl" until s:1#9
+wait 500
+freeze-anims
+shot phone-omp-sheets-slash
+thaw
+click .ph-strip-all
+wait 500
+freeze-anims
+shot phone-omp-sheets-slash-all

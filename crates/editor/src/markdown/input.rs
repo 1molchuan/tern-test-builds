@@ -57,6 +57,14 @@ pub fn with<A: EditorHost, R>(
 	Some(r)
 }
 
+/// Undoes (`redo`: redoes) the last edit of block `id`'s rendered editor,
+/// as ⌘Z does (a phone's Undo in the top bar).
+pub fn history_step<A: EditorHost>(app: &mut A, id: u64, redo: bool) {
+	if let Some(did) = with(app, id, |ed, ui, doc| ed.history(ui, doc, redo)) {
+		report(app, id, vec![did]);
+	}
+}
+
 /// Tells the host what a handler did.
 pub fn report<A: EditorHost>(app: &mut A, id: u64, dids: Vec<Did>) {
 	for did in dids {

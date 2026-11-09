@@ -1264,6 +1264,13 @@ impl GitTrack {
 		self.events.lock().push_back((ticket, event));
 	}
 
+	/// Answers diff preview `ticket`: the daemon reads none (it would drop
+	/// the job unanswered), so the asker shows what it knows, with no error.
+	fn peek_unsupported(&self, ticket: u64) {
+		let event = stencil_git::worker::Event::Peek(stencil_git::worker::Peeked::Unsupported);
+		self.events.lock().push_back((ticket, event));
+	}
+
 	/// Answers stored file read `ticket` of `spec` with why the daemon reads
 	/// none.
 	fn blob_too_old(&self, ticket: u64, spec: String) {
@@ -1392,6 +1399,15 @@ impl GitLine {
 			.is_some_and(|s| s.runs_git_blob())
 	}
 
+	/// Whether the current connection's daemon reads diff previews.
+	fn runs_peek(&self) -> bool {
+		self
+			.conn
+			.lock()
+			.upgrade()
+			.is_some_and(|s| s.runs_git_peek())
+	}
+
 	/// Sends git session `id` `request` on the current connection in the
 	/// current epoch (callers hold `down`, so none is sent across
 	/// [`Self::end`]).
@@ -1493,9 +1509,10 @@ impl GitLine {
 	/// re-sends its open at its history limit, then the reads still
 	/// unanswered but snapshots and refreshes (the open's snapshot answers
 	/// them); finds in flight and avatars not received yet are asked again
-	/// (staging units and stored file reads are answered "too old" by a
-	/// daemon of an older build now). Git requests queued on the link before it
-	/// dropped are dropped there (an older epoch) and none is queued while it
+	/// (staging units and stored file reads are answered "too old", diff
+	/// previews unsupported, by a daemon of an older build now). Git requests
+	/// queued on the link before it dropped are dropped there (an older
+	/// epoch) and none is queued while it
 	/// is down, so none reaches an engine before its open. A daemon that runs
 	/// no git (an older build now) gets nothing: the session drops its link.
 	fn reopen(&self, shared: &Shared) {
@@ -1511,6 +1528,7 @@ impl GitLine {
 			.collect();
 		let host = shared.runs_git_host();
 		let blob = shared.runs_git_blob();
+		let peek = shared.runs_git_peek();
 		for (id, track) in tracks {
 			let Some(open) = track.open() else {
 				continue;
@@ -1527,6 +1545,12 @@ impl GitLine {
 				if !blob && let stencil_git::worker::Job::Blob { spec } = job {
 					track.reads.lock().remove(&ticket);
 					track.blob_too_old(ticket, spec);
+					continue;
+				}
+				// Nor diff previews.
+				if !peek && matches!(job, stencil_git::worker::Job::Peek(_)) {
+					track.reads.lock().remove(&ticket);
+					track.peek_unsupported(ticket);
 					continue;
 				}
 				self.send(id, &super::git::GitRequest::Job { ticket, job });
@@ -1658,6 +1682,9 @@ pub(super) struct Shared {
 	/// [`LinkState::Connected`] is the same connection answering again, not
 	/// one the file link must resume on.
 	stalled:       AtomicBool,
+	/// What panes' programs were typed while the session holds input
+	/// ([`Client::hold_input`]): kept here, counted, until the link is back.
+	held:          Mutex<Held>,
 	/// What the window last told the daemon's screens ([`Client::surfaces`]):
 	/// the screens this connection hands out follow it.
 	surfaces:      Mutex<stencil_term::SurfaceEnv>,
@@ -1721,6 +1748,7 @@ impl Shared {
 			files: Mutex::new(None),
 			canvases: Mutex::new(None),
 			stalled: AtomicBool::new(false),
+			held: Mutex::new(Held::default()),
 			surfaces: Mutex::new(stencil_term::SurfaceEnv::default()),
 			service: Mutex::new(None),
 			pull: Mutex::new(pull::Pull::default()),
@@ -2179,6 +2207,11 @@ impl Shared {
 	/// viewers.
 	pub(super) fn runs_git_blob(&self) -> bool {
 		self.level.load(Ordering::Relaxed) >= super::wire::GIT_BLOB_LEVEL
+	}
+
+	/// Whether the daemon reads diff previews for git sessions.
+	pub(super) fn runs_git_peek(&self) -> bool {
+		self.level.load(Ordering::Relaxed) >= super::wire::GIT_PEEK_LEVEL
 	}
 
 	/// Opens every git session again on this connection, a reconnected
@@ -3469,6 +3502,43 @@ impl Client {
 		self.shared.transport.reconnect();
 	}
 
+	/// Holds what is typed into this connection's panes (`on`) while its
+	/// link is lost, instead of queueing it unseen: [`Self::held_keys`]
+	/// counts it and [`Self::drop_held`] forgets it. Holding no longer, the
+	/// link is back: what was held goes out in the order it was typed.
+	pub fn hold_input(&self, on: bool) {
+		let out = {
+			let mut held = self.shared.held.lock();
+			held.on = on;
+			if on {
+				return;
+			}
+			std::mem::take(&mut held.panes)
+		};
+		for (pane, bytes, _) in out {
+			self
+				.shared
+				.send(&Request::Input { pane, bytes: Bytes::from(bytes) });
+		}
+	}
+
+	/// How many keys (writes) are held for pane `pane`'s program.
+	pub fn held_keys(&self, pane: u64) -> u32 {
+		self
+			.shared
+			.held
+			.lock()
+			.panes
+			.iter()
+			.find(|(p, ..)| *p == pane)
+			.map_or(0, |(.., keys)| *keys)
+	}
+
+	/// Forgets what was held for pane `pane`'s program: it never goes out.
+	pub fn drop_held(&self, pane: u64) {
+		self.shared.held.lock().panes.retain(|(p, ..)| *p != pane);
+	}
+
 	/// Has a network link whose app just came back to the front (an
 	/// iPhone's or iPad's, which slept meanwhile, its clocks with it) make
 	/// sure its connection still answers: one the host hung up on reconnects
@@ -4106,6 +4176,11 @@ impl stencil_git::worker::Engine for GitSession {
 					// Nor stored files.
 					Job::Blob { spec } if !*down && !self.line.runs_blob() => {
 						self.track.blob_too_old(ticket, spec.clone());
+						return ticket;
+					},
+					// Nor diff previews.
+					Job::Peek(_) if !*down && !self.line.runs_peek() => {
+						self.track.peek_unsupported(ticket);
 						return ticket;
 					},
 					// Its answer could never come while the link is down.
@@ -5123,6 +5198,29 @@ fn agent_serves(exe: &Path, socket: &Path) -> bool {
 		&& super::socket_path_in(Env::new(&launchd)).as_deref() == Some(socket)
 }
 
+/// Input held while a link is lost ([`Client::hold_input`]).
+#[derive(Debug, Default)]
+struct Held {
+	/// Holding.
+	on:    bool,
+	/// Each pane typed into meanwhile, in the order it first was: the bytes
+	/// and how many writes (keys, pastes) made them.
+	panes: Vec<(u64, Vec<u8>, u32)>,
+}
+
+impl Held {
+	/// Keeps `bytes` written to pane `pane`.
+	fn keep(&mut self, pane: u64, bytes: &[u8]) {
+		match self.panes.iter_mut().find(|(p, ..)| *p == pane) {
+			Some((_, kept, keys)) => {
+				kept.extend_from_slice(bytes);
+				*keys += 1;
+			},
+			None => self.panes.push((pane, bytes.to_vec(), 1)),
+		}
+	}
+}
+
 /// A remote pane's link: input and sizes go to the daemon, the exit status
 /// comes from it.
 struct PaneLink {
@@ -5134,6 +5232,13 @@ struct PaneLink {
 
 impl Link for PaneLink {
 	fn write(&mut self, bytes: &[u8]) {
+		{
+			let mut held = self.shared.held.lock();
+			if held.on {
+				held.keep(self.pane, bytes);
+				return;
+			}
+		}
 		self
 			.shared
 			.send(&Request::Input { pane: self.pane, bytes: Bytes::copy_from_slice(bytes) });
@@ -6119,6 +6224,52 @@ mod tests {
 			"{:?}",
 			git_sent(&sent)
 		);
+	}
+
+	/// Below [`super::super::wire::GIT_PEEK_LEVEL`] a diff preview (which
+	/// such a daemon drops unanswered) is answered here as unsupported, with
+	/// no error and nothing sent; from it on it goes out.
+	#[test]
+	fn a_daemon_too_old_to_read_previews_gets_none_and_the_preview_falls_back() {
+		use stencil_git::{
+			model::{DiffRequest, Scope},
+			worker::Peeked,
+		};
+
+		use super::super::git::GitRequest;
+
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let shared = Arc::new(Shared::new(Box::new(Recorder(Arc::clone(&sent)))));
+		shared.welcomed(0, super::super::wire::GIT_PEEK_LEVEL - 1, None);
+		let link = Client::from_shared(Arc::clone(&shared)).git_link("box");
+		let engine = link.open(Path::new("/srv/x"), GitConfig::default());
+		engine.submit(Job::Open);
+		sent.lock().clear();
+		let request = DiffRequest {
+			path:       String::from("a.rs"),
+			old_path:   None,
+			scope:      Scope::Unstaged,
+			whitespace: Default::default(),
+		};
+		let peek = engine.submit(Job::Peek(request.clone()));
+		let drained = engine.drain();
+		assert!(
+			matches!(&drained[..], [(t, Event::Peek(Peeked::Unsupported))] if *t == peek),
+			"{drained:?}"
+		);
+		assert!(git_sent(&sent).is_empty(), "nothing goes out");
+
+		shared.welcomed(0, super::super::wire::GIT_PEEK_LEVEL, None);
+		let peek = engine.submit(Job::Peek(request.clone()));
+		assert!(
+			git_sent(&sent).iter().any(|r| matches!(
+				r,
+				GitRequest::Job { ticket, job: Job::Peek(asked) } if *ticket == peek && *asked == request
+			)),
+			"{:?}",
+			git_sent(&sent)
+		);
+		assert!(engine.drain().is_empty(), "the daemon answers it");
 	}
 
 	/// Avatar asks go out once each, are asked again after a reconnect

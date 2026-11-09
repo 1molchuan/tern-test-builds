@@ -418,8 +418,9 @@ pub struct CellView {
 	overwrite:  bool,
 	/// The window's waker (the code view's highlighting, the image).
 	waker:      stencil_thread::Wake,
-	/// The settings last applied (wrap, font size, word wrap).
-	applied:    Option<(bool, u8)>,
+	/// The settings last applied (wrap, font size), and whether the phone
+	/// shell showed (it hides the line-number gutter).
+	applied:    Option<(bool, u8, bool)>,
 	/// The shown info line (skip unchanged).
 	shown_info: String,
 }
@@ -598,6 +599,16 @@ impl CellView {
 	/// Whether jobs run (a cell read, an evaluation).
 	pub const fn busy(&self) -> bool {
 		!self.jobs.is_empty()
+	}
+
+	/// The editor's mode.
+	pub const fn mode(&self) -> Mode {
+		self.mode
+	}
+
+	/// Whether edits wait to be applied or resolved.
+	pub const fn pending(&self) -> bool {
+		self.modified || self.resolving.is_some()
 	}
 
 	/// Whether keyboard focus is inside the sheet.
@@ -1176,9 +1187,11 @@ pub fn sync(
 			doc.meta.read_only = read_only.then(|| String::from(why));
 		}
 	}
-	let key = (settings.editor_word_wrap, settings.browse_font_size);
+	let phone = super::phone_query::on(ui);
+	let key = (settings.editor_word_wrap, settings.browse_font_size, phone);
 	if cv.applied != Some(key) {
 		cv.applied = Some(key);
+		cv.code.set_line_numbers(ui, !phone);
 		let points = settings.browse_font_size.max(8);
 		cv.code.set_font(ui, super::code_font_px(points));
 		ui.style(cv.main)

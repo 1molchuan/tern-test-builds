@@ -1,0 +1,24 @@
+# The commit composer on an iPhone (git-changes-11, 12, 13): the folded pill spreads into the card
+# (summary with its count, description, ✦ Write it, Amend and the split Commit | ⌄), here with a
+# summary typed so Write it reads Rewrite; Amend on names the commit it rewrites in the meter; and
+# AI stage opens its sheet (describe it, then Stage matching).
+size 390 844 3
+phone
+home-indicator 34
+ready
+git open fixture
+git select wip
+wait 600
+click ".kp-cm-open"
+wait 600
+type "Mark merge commits in the graph"
+wait 300
+shot phone-git-changes-compose
+click ".ki-cm-t.amend"
+wait 500
+click ".kp-cm-fold"
+wait 600
+shot phone-git-changes-amend
+click ".kp-pill.ai"
+wait 600
+shot phone-git-changes-ai-stage

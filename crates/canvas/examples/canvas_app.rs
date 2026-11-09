@@ -161,7 +161,11 @@ impl CanvasHost for App {
 						}
 					});
 			},
-			CanvasEvent::Focus(_) | CanvasEvent::Minimap(_) => {},
+			CanvasEvent::Focus(_)
+			| CanvasEvent::Minimap(_)
+			| CanvasEvent::Styling(_)
+			| CanvasEvent::Feel(_)
+			| CanvasEvent::More(_) => {},
 		}
 	}
 }

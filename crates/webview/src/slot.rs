@@ -110,6 +110,16 @@ pub enum WebEvent {
 	/// The page tried to play audio or video the engine cannot load (WebKitGTK
 	/// on Linux): what the user can do about it.
 	MediaBlocked(String),
+	/// The page scrolled: `y` is its vertical scroll offset in CSS px,
+	/// `down` whether it moved toward the page's end. At most once a frame
+	/// while it moves; macOS, iOS, Windows and the web (same-origin frames)
+	/// report it, Linux does not.
+	Scrolled {
+		/// The vertical scroll offset, CSS px from the top.
+		y:    f64,
+		/// It moved down (toward the page's end) rather than up.
+		down: bool,
+	},
 }
 
 impl WebEvent {

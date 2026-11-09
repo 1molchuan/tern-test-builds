@@ -24,6 +24,10 @@ use super::{Tern, file, input};
 use crate::{
 	filetree,
 	session::{file::FileRef, hosts},
+	view::{
+		phone_sheet,
+		touch::{self, Haptic},
+	},
 };
 
 /// The files view's operation state ([`super::TreeView::ops`]).
@@ -80,7 +84,8 @@ enum Ask {
 }
 
 /// Shows an operation's toast: errors in `--bad`, successes offering
-/// **Undo ⌘Z** for 6 s when `undo`.
+/// **Undo ⌘Z** for 6 s when `undo`. On the phone, an outcome's haptic goes
+/// with it and Undo is the phone's toast, in thumb reach.
 pub fn toast(app: &mut Tern, text: &str, sub: &str, error: bool, undo: bool) {
 	if let Some((host, items)) = app.tree.ops.trashing.take()
 		&& error
@@ -90,6 +95,18 @@ pub fn toast(app: &mut Tern, text: &str, sub: &str, error: bool, undo: bool) {
 		let _ = host;
 		confirm_delete(app, items);
 		return;
+	}
+	if super::super::phone::on(app) {
+		let feel = if error {
+			Haptic::Error
+		} else {
+			Haptic::Success
+		};
+		touch::haptic(app, feel);
+		if undo && !error {
+			phone_sheet::undo_toast(app, text, |app: &mut Tern| self::undo(app, false));
+			return;
+		}
 	}
 	if error {
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, text, sub);
@@ -497,6 +514,12 @@ pub fn trash_selection(app: &mut Tern) {
 		});
 }
 
+/// Moves `items` on `host` to the Trash, asking nothing (the phone's
+/// Delete: its toast offers Undo; a host without a Trash asks first).
+pub fn trash_paths(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>) {
+	trash(app, host, items);
+}
+
 /// Runs the trash (a remote failure for want of a trash offers a delete).
 fn trash(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>) {
 	let label = format!("Moved {} to Trash", count_label(&items));
@@ -505,8 +528,36 @@ fn trash(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>) {
 	super::sync(app);
 }
 
-/// Asks before deleting `items` permanently.
+/// Asks before deleting `items` permanently (on the phone, in a sheet that
+/// names them, a warning tick as it asks).
 fn confirm_delete(app: &mut Tern, items: Vec<PathBuf>) {
+	if super::super::phone::on(app) {
+		let what = count_label(&items);
+		let spec = phone_sheet::Spec::new(format!("Delete {what} permanently?"))
+			.dismiss(phone_sheet::Dismiss::Cancel)
+			.at(phone_sheet::Detent::Medium)
+			.class("fb-confirm");
+		phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
+			let ui = &mut app.ui;
+			stencil_ui::ui!(ui, parts.page =>
+				<p class="fb-cf-body">"This host has no Trash, so this can't be undone."</p>
+			);
+			let group = phone_sheet::group(ui, parts.page, "Delete");
+			phone_sheet::Row::new(format!("Delete {what}"))
+				.icon(stencil_tern_icons::Icon::Trash)
+				.destructive()
+				.on_click(move |app: &mut Tern| {
+					phone_sheet::close(app);
+					answer(app, Ask::Delete(items.clone()), &DialogResult::Message {
+						button:  0,
+						checked: false,
+					});
+				})
+				.mount(ui, group);
+		});
+		touch::haptic(app, Haptic::Warning);
+		return;
+	}
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Delete")),
@@ -632,6 +683,15 @@ pub fn paste_clipboard(app: &mut Tern, data: ClipboardData) {
 	}
 }
 
+/// Pastes what Files copied (⌘C on the desktop) into folder `into` (the
+/// phone's + › Paste).
+pub fn paste_copied(app: &mut Tern, into: PathBuf) {
+	match app.tree.ops.copied.clone() {
+		Some((_, items)) => copy_into(app, items, into),
+		None => app.system.beep(),
+	}
+}
+
 /// Copies `items` into `into`; a single copy whose name was taken (the
 /// engine suffixes it) opens rename.
 fn copy_into(app: &mut Tern, items: Vec<PathBuf>, into: PathBuf) {
@@ -655,6 +715,11 @@ pub fn duplicate(app: &mut Tern) {
 		app.system.beep();
 		return;
 	};
+	duplicate_paths(app, paths);
+}
+
+/// Copies each of `paths` beside itself.
+pub fn duplicate_paths(app: &mut Tern, paths: Vec<PathBuf>) {
 	let mut groups: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
 	for p in paths {
 		let parent = p.parent().map_or_default(Path::to_path_buf);

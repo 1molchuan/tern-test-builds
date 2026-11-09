@@ -177,8 +177,9 @@ pub struct Root {
 	pub status:       (u32, f32),
 	/// The repository at a glance (the header's git part).
 	pub summary:      Option<crate::gitinfo::Summary>,
-	/// When folders were collapsed (auto-reveal leaves them alone for 2 s).
-	pub collapsed_at: HashMap<NodeIx, Instant>,
+	/// When folders were collapsed, in document time (ms): auto-reveal leaves
+	/// them alone for 2 s.
+	pub collapsed_at: HashMap<NodeIx, f64>,
 	/// Rows shown need a full refill (statuses changed).
 	pub repaint:      u64,
 	/// How the rows changed since the view last drew them, oldest first

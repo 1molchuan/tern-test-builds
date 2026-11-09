@@ -60,8 +60,8 @@ reach it as an event it drops.
   measures each `edit` against the text you will hold once you read the
   input queued before it, so keep applying input in the order it arrives.
   On iPhone and iPad, text typed at your `cursor` draws there until a frame
-  shows it (or for a second at most), so the system's caret can sit after
-  it while the input travels to you.
+  shows it (or for five seconds after the last key when none does), so the
+  system's caret can sit after it while the input travels to you.
 
 **Undo.** With the `undo` feature too, ⌘Z or ⌃Z (Ctrl+Z on PC keyboards) in a
 natively edited field goes to you as one `undo` event instead of a key, with

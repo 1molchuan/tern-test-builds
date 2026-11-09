@@ -48,6 +48,26 @@ pub struct Job {
 }
 
 impl Job {
+	/// A job sampling `pid` for up to `duration` into `out`; `wake` wakes
+	/// its owner.
+	pub(super) const fn new(pid: u32, duration: Duration, out: PathBuf, wake: Wake) -> Self {
+		Self {
+			pid,
+			duration,
+			out,
+			stop: AtomicBool::new(false),
+			dropped: AtomicBool::new(false),
+			phase: AtomicU8::new(Phase::Sampling as u8),
+			result: Mutex::new(None),
+			wake,
+		}
+	}
+
+	/// Asks it to stop sampling; what was sampled is kept.
+	pub(super) fn stop(&self) {
+		self.stop.store(true, Ordering::Release);
+	}
+
 	/// Whether the owner asked to stop sampling (or let the recording go).
 	pub fn stopping(&self) -> bool {
 		self.stop.load(Ordering::Acquire)
@@ -100,23 +120,14 @@ impl Recording {
 	/// `out` (its folder is created). Failures arrive through
 	/// [`Recording::take`], never here.
 	pub fn start(pid: u32, duration: Duration, out: PathBuf, wake: Wake) -> Self {
-		let job = Arc::new(Job {
-			pid,
-			duration,
-			out,
-			stop: AtomicBool::new(false),
-			dropped: AtomicBool::new(false),
-			phase: AtomicU8::new(Phase::Sampling as u8),
-			result: Mutex::new(None),
-			wake,
-		});
+		let job = Arc::new(Job::new(pid, duration, out, wake));
 		spawn(&job);
 		Self { job, started: Instant::now() }
 	}
 
 	/// Ends sampling now; what was sampled is kept.
 	pub fn stop(&self) {
-		self.job.stop.store(true, Ordering::Release);
+		self.job.stop();
 	}
 
 	/// Whether [`Recording::stop`] was asked.

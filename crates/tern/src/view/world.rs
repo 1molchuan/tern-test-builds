@@ -29,7 +29,7 @@ use std::{
 use serde_json::{Value, json};
 use stencil_chrome::controls::Controls;
 use stencil_effects::screen::ScreenTransition;
-use stencil_harness::{CommandError, Settle, scenario};
+use stencil_harness::{Awaiting, CommandError, Settle, scenario};
 use stencil_termview::{CellAdjust, GridMenu};
 use stencil_window::{
 	Mode,
@@ -67,6 +67,11 @@ pub enum World {
 	/// The link modifier held ([`super::termlinks`]).
 	#[op("link-read")]
 	LinkRead,
+	/// Holds a finger on the first link the phone marks in the focused pane
+	/// whose path (as written) or URL holds the text: its preview lifts
+	/// ([`super::path_preview::hold`]), as the terminal's long press does.
+	#[op("link-hold {text}")]
+	LinkHold(String),
 	/// Types a command line and Enter into the focused pane and lets it print
 	/// for a moment (real time); `{fixtures}` is the file fixtures' directory.
 	///
@@ -455,6 +460,19 @@ impl scenario::World for World {
 			Self::LinkRead => {
 				return Ok(Settle::Until { done: link_read, then: 100.0 });
 			},
+			Self::LinkHold(text) => {
+				let id = s
+					.focus_id()
+					.ok_or_else(|| CommandError::Failed(String::from("link-hold: no pane has focus")))?;
+				let held = super::termlinks::mark_point(app, id, text)
+					.is_some_and(|(x, y)| super::path_preview::hold(app, id, x, y));
+				if !held {
+					return Err(CommandError::Failed(format!(
+						"link-hold: no marked link holds {text:?}"
+					)));
+				}
+				return Ok(Settle::After(SETTLED_MS));
+			},
 			Self::Run(line) => {
 				let term = s
 					.focus_id()
@@ -613,11 +631,17 @@ impl scenario::World for World {
 			Self::Peek(level) => {
 				app.render();
 				super::peek::show(app, level.unwrap_or(super::peek::Level::Peek));
-				return Ok(Settle::Until { done: super::peek::ready, then: SETTLED_MS });
+				// The overview's motion and its cards' stills run on the app's
+				// clock.
+				let on = |app: &Tern| Awaiting::clock(super::peek::ready(app));
+				return Ok(Settle::Await { on, then: SETTLED_MS });
 			},
 			Self::Park(op) => {
 				op.run(app).map_err(CommandError::Failed)?;
-				return Ok(Settle::Until { done: super::park::ready, then: SETTLED_MS });
+				// The hand's motion, turns and face captures run on the app's
+				// clock.
+				let on = |app: &Tern| Awaiting::clock(super::park::ready(app));
+				return Ok(Settle::Await { on, then: SETTLED_MS });
 			},
 			Self::Melt(progress) => {
 				return Ok(super::melt::run(app, progress.unwrap_or(super::melt::Progress::END)));
@@ -1604,6 +1628,7 @@ impl Tern {
 			"theme_dark": s.themes.get(s.theme(true)).map(|t| t.name.clone()),
 			"theme_light": s.themes.get(s.theme(false)).map(|t| t.name.clone()),
 			"theme_preview": super::theme_picker::state(self),
+			"term_select": super::term_select::state(self),
 			"menu": menus::is_open(self),
 			"layout": s.settings.layout.label().to_lowercase(),
 			"tab_orientation": if s.settings.tabs == crate::settings::TabOrientation::Vertical { "vertical" } else { "horizontal" },
@@ -1656,12 +1681,14 @@ impl Tern {
 		state["crumbs"] = super::crumbs::state(self);
 		state["park"] = super::park::state(self);
 		state["phone"] = super::phone::state(self);
+		state["phone_sheet"] = super::phone_sheet::state(self);
 		state["softkeys"] = super::softkeys::state(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
 			state["connect_mobile"] = super::pair::state(self);
 		}
 		state["term_link"] = super::termlinks::state(self);
+		state["link_preview"] = super::path_preview::state(self);
 		state["account"] = super::account::state(self);
 		state["task_manager_blocks"] = super::procs::state(self);
 		state["screen_blocks"] = super::screen::state(self);

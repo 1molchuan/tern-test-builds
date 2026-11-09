@@ -1,0 +1,14 @@
+# SQLite on an iPhone, a pending edit: the first track renamed 'Salt Drift (Live)' (not written),
+# its cell tinted, the change capsule over the pill naming it with Undo and Write.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+wait 300
+sqlite phone table tracks
+sqlite phone row 1
+sqlite phone set name "Salt Drift (Live)"
+sqlite phone back
+wait 600
+shot phone-blocks-sqlite-capsule

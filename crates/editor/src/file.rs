@@ -33,7 +33,9 @@
 //! [`EditorHost::mode`], the crumbs through [`EditorHost::crumb`], the
 //! location field through [`stencil_code::CodeHost::open`].
 
+mod disk;
 mod fit;
+mod merge;
 
 use std::{path::Path, sync::Arc};
 
@@ -93,6 +95,24 @@ pub struct Prefs {
 	/// Input methods (IME) compose in the code view and the Markdown
 	/// editor; off, keys type what the keyboard layout has on them.
 	pub ime:          bool,
+}
+
+/// The phone's parts of the toolbar ([`FileView::set_touch`]): there the
+/// toolbar floats at the foot as one pill, its Find leading and Edit (or
+/// Save, with auto-save off) the white pill at its end.
+#[derive(Clone, Copy, Debug)]
+struct TouchParts {
+	/// `.ed-ph-find`: opens the find bar.
+	find:  NodeId,
+	/// `.ed-ph-save`: saves (unsaved text, auto-save off).
+	save:  NodeId,
+	/// `.ed-ph-edit`: puts the caret in the text and raises the keyboard.
+	edit:  NodeId,
+	/// `.ed-ph-info`: the model's facts sheet ([`FileAction::Info`]).
+	info:  NodeId,
+	/// `.ed-ph-share`: the picture to the system's share sheet
+	/// ([`FileAction::Share`]).
+	share: NodeId,
 }
 
 /// A save that failed, shown inline with its fix ([`Status::save_failed`]).
@@ -231,6 +251,9 @@ pub struct Status {
 	/// A note: `path` is its title, it has no directory, and its `⋯` menu
 	/// offers Save As… and Copy as Markdown.
 	pub note:        bool,
+	/// The host saves edits by itself (auto-save): a finger's toolbar
+	/// offers Save only without it.
+	pub auto_save:   bool,
 }
 
 /// A file block's view (see the module docs).
@@ -263,6 +286,8 @@ pub struct FileView {
 	chips:          NodeId,
 	/// `.ed-chip.git`: the git baseline and change count.
 	git_chip:       NodeId,
+	/// The pill's ‹ › hunk steppers beside the git chip (a phone).
+	git_steps:      NodeId,
 	/// The git bases, for the text views (and views mounted later).
 	git:            Option<git::Bases>,
 	/// What the git chip shows: baseline and change count.
@@ -320,6 +345,9 @@ pub struct FileView {
 	markdown:       Option<crate::markdown::MarkdownEditor>,
 	/// The hex view (binaries, "View as hex"), mounted on first need.
 	hex:            Option<HexView>,
+	/// The phone's table (CSV in Table mode under a finger), mounted on
+	/// first need.
+	csv:            Option<crate::table::TableView>,
 	/// Compare with the disk version, while open.
 	compare:        Option<CompareView>,
 	/// The window's waker, for the views' background work.
@@ -345,6 +373,22 @@ pub struct FileView {
 	/// A mode switch's anchor and selection for the view shown next:
 	/// source offset, its y below the viewport's top, the selection.
 	pending_anchor: Option<(usize, f32, Option<stencil_textbuf::Selection>)>,
+	/// A finger drives the view (a phone): the toolbar is the foot's pill
+	/// ([`Self::set_touch`]).
+	touch:          bool,
+	/// The pill's own parts.
+	touch_parts:    TouchParts,
+	/// The phone's disk card ([`disk`]).
+	disk_card:      disk::DiskCard,
+	/// The phone's merge view, while the file holds conflicts ([`merge`]).
+	merge:          Option<merge::MergeView>,
+	/// The document version last scanned for conflict markers.
+	merge_seen:     Option<u64>,
+	/// What `HEAD` is called in the conflict cards.
+	merge_head:     Option<String>,
+	/// The raw conflict markers show instead of the cards
+	/// ([`Self::set_raw_conflicts`]).
+	raw_conflicts:  bool,
 }
 
 impl FileView {
@@ -412,6 +456,8 @@ impl FileView {
 		}
 		ui.append(toolbar.menu, r.menu);
 		ui.remove(r.bar);
+		let git_steps = crate::touch_git::mount_steps(ui, id, toolbar.title, r.spacer);
+		let touch_parts = mount_touch_parts(ui, id, toolbar.lead, toolbar.root);
 		let back = IconButton::default()
 			.icon(Icon::Back)
 			.label("Back")
@@ -456,6 +502,7 @@ impl FileView {
 			loc_in: r.loc_in,
 			chips: r.chips,
 			git_chip: r.git_chip,
+			git_steps,
 			git: None,
 			git_shown: None,
 			tools: r.tools,
@@ -498,6 +545,7 @@ impl FileView {
 			code: None,
 			markdown: None,
 			hex: None,
+			csv: None,
 			compare: None,
 			waker,
 			prefs: None,
@@ -509,6 +557,13 @@ impl FileView {
 			svg_seen: None,
 			svg_since: None,
 			pending_anchor: None,
+			touch: false,
+			touch_parts,
+			disk_card: disk::DiskCard::default(),
+			merge: None,
+			merge_seen: None,
+			merge_head: None,
+			raw_conflicts: false,
 		};
 		view.apply_chrome(ui);
 		// Views mounted on first need show as the mode says.
@@ -669,10 +724,12 @@ impl FileView {
 
 	/// Mounts the block's code view into the body unless it is there.
 	pub fn ensure_code<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut CodeView {
-		let (body, id) = (self.body, self.id);
-		self
-			.code
-			.get_or_insert_with(|| CodeView::mount(ui, body, id, 0, CodeLayout::Block))
+		let (body, id, touch) = (self.body, self.id, self.touch);
+		self.code.get_or_insert_with(|| {
+			let mut code = CodeView::mount(ui, body, id, 0, CodeLayout::Block);
+			code.set_touch(ui, touch);
+			code
+		})
 	}
 
 	/// Sets the stored versions of the file its host read from the
@@ -770,6 +827,23 @@ impl FileView {
 		image && hex && model
 	}
 
+	/// Whether the shown view waits on the document clock: an edit's re-diff
+	/// or the SVG drawing's redraw for the typing to pause, a live SVG source
+	/// to render once it does.
+	pub fn clock_due(&self) -> bool {
+		let changes = match self.mode {
+			Mode::Text | Mode::Source => self.code.as_ref().map(CodeView::changes),
+			Mode::Rendered => self
+				.markdown
+				.as_ref()
+				.map(crate::markdown::MarkdownEditor::changes),
+			_ => None,
+		};
+		changes.is_some_and(git::Changes::debouncing)
+			|| self.svg_since.is_some()
+			|| self.media.image().is_some_and(ImageView::debouncing)
+	}
+
 	/// The shown view's git baseline and change count, as the chip shows
 	/// them (`None`: no changes).
 	pub const fn git_changes(&self) -> Option<(git::Baseline, usize)> {
@@ -797,9 +871,14 @@ impl FileView {
 		self.fitting.widths = None;
 		ui.toggle_class(self.git_chip, "on", now.is_some());
 		ui.clear_children(self.git_chip);
+		ui.set_attr(self.git_steps, "hidden", !(self.touch && now.is_some()));
 		let Some((baseline, n)) = now else {
 			return;
 		};
+		if self.touch {
+			crate::touch_git::fill_chip(ui, self.git_chip, n);
+			return;
+		}
 		let (what, against) = match baseline {
 			git::Baseline::Index => ("unstaged", "the index"),
 			git::Baseline::Head => ("staged", "HEAD"),
@@ -824,10 +903,36 @@ impl FileView {
 		self.hex.as_ref()
 	}
 
+	/// The phone's table view, when mounted.
+	pub const fn table(&self) -> Option<&crate::table::TableView> {
+		self.csv.as_ref()
+	}
+
+	/// The phone's table view, when mounted.
+	pub const fn table_mut(&mut self) -> Option<&mut crate::table::TableView> {
+		self.csv.as_mut()
+	}
+
 	/// Mounts the hex view into the body unless it is there.
 	pub fn ensure_hex<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut HexView {
-		let (body, id) = (self.body, self.id);
-		self.hex.get_or_insert_with(|| HexView::mount(ui, body, id))
+		let (body, id, touch) = (self.body, self.id, self.touch);
+		self.hex.get_or_insert_with(|| {
+			let mut hex = HexView::mount(ui, body, id);
+			hex.set_touch(ui, touch);
+			hex
+		})
+	}
+
+	/// Jumps the hex view to byte `offset` (the phone's Jump sheet); false
+	/// while hex is not shown.
+	pub fn hex_goto<A: EditorHost>(&mut self, ui: &mut Ui<A>, offset: u64) -> bool {
+		match self.hex.as_mut().filter(|_| self.mode == Mode::Hex) {
+			Some(hex) => {
+				hex.goto_offset(ui, offset);
+				true
+			},
+			None => false,
+		}
 	}
 
 	/// `.ed-tools`, where the shown view puts its toolbar controls.
@@ -856,6 +961,10 @@ impl FileView {
 	/// would; a no-op when nothing changed), so a resize or a pane's new
 	/// size is fitted in the frame that shows it.
 	fn fit_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		// The pill shows what it has: nothing folds.
+		if self.touch {
+			return;
+		}
 		let f = &mut self.fitting;
 		let bar = f.parts.bar;
 		ui.flush();
@@ -972,6 +1081,14 @@ impl FileView {
 			.flatten()
 	}
 
+	/// The model's size and materials while the model is shown (the phone's
+	/// `ⓘ` sheet); `None` in other modes.
+	pub fn model_details(&self) -> Option<crate::ModelDetails> {
+		(self.mode == Mode::Model)
+			.then(|| self.media.model().map(ModelView::details))
+			.flatten()
+	}
+
 	/// The image's size at 100% in CSS px (images and SVG drawings), so a
 	/// picture-in-picture keeps its aspect; `None` for other kinds.
 	pub fn intrinsic(&self) -> Option<(f32, f32)> {
@@ -999,6 +1116,119 @@ impl FileView {
 	pub fn reset_mode_control<A: 'static>(&self, ui: &mut Ui<A>) {
 		if let Some(seg) = self.seg {
 			seg.set_value(ui, self.mode.name());
+		}
+	}
+
+	/// Whether a finger drives the view (a phone's shell; `.ed.touch`): the
+	/// toolbar becomes the pill at the foot (Find, the views' tools, the
+	/// mode switch with words for its options, the changes chip, and Edit or
+	/// Save), it never folds its controls to fit, and the views take taps
+	/// and long presses for hover and force click.
+	pub fn set_touch<A: EditorHost>(&mut self, ui: &mut Ui<A>, on: bool) {
+		if self.touch == on {
+			return;
+		}
+		self.touch = on;
+		ui.toggle_class(self.root, "touch", on);
+		if let Some(code) = self.code.as_mut() {
+			code.set_touch(ui, on);
+		}
+		if let Some(hex) = self.hex.as_mut() {
+			hex.set_touch(ui, on);
+		}
+		self.media.set_touch(ui, on);
+		// SVG source shows full width, without the drawing beside it.
+		self.sync_views(ui);
+		if let Some(compare) = self.compare.as_mut() {
+			compare.set_touch(ui, on);
+		}
+		if !on {
+			self.drop_merge(ui);
+		}
+		self.merge_seen = None;
+		// The disk bar becomes a card, or back.
+		if let Some(status) = self.shown.clone() {
+			self.sync_bar(ui, status.bar, status.save_failed.as_ref());
+		}
+		// The mode control's options change from icons to words.
+		self.chrome = None;
+		self.apply_chrome(ui);
+		self.fitting.widths = None;
+		// The git chip changes its words (`● 3 changes` on a phone).
+		self.git_shown = None;
+		if on {
+			fit::Step::Whole.apply(ui, self.bar);
+		}
+		self.sync_touch(ui);
+	}
+
+	/// Whether a finger drives the view ([`Self::set_touch`]).
+	pub const fn touch(&self) -> bool {
+		self.touch
+	}
+
+	/// Whether Compare with the disk version shows.
+	pub const fn comparing(&self) -> bool {
+		self.compare.is_some()
+	}
+
+	/// Shows the pill's Find, Save and Edit for the file as it stands: Find
+	/// while a view that searches shows, Edit while its text can be edited
+	/// and the keyboard isn't in it, Save in Edit's place while there is
+	/// unsaved text the host won't save by itself.
+	fn sync_touch<A: 'static>(&self, ui: &mut Ui<A>) {
+		let p = self.touch_parts;
+		let status = self.shown.as_ref();
+		let ready = status.is_none_or(|s| s.load == Load::Ready);
+		let text = matches!(self.mode, Mode::Text | Mode::Source | Mode::Rendered);
+		let finds =
+			text || self.mode == Mode::Hex || (self.mode == Mode::Table && self.csv.is_some());
+		let editable = self.touch
+			&& ready
+			&& text
+			&& status.is_none_or(|s| s.read_only.is_none())
+			&& !self.editing(ui);
+		let editing = self.touch && self.editing(ui);
+		ui.toggle_class(self.root, "editing", editing);
+		let save = editable && status.is_some_and(|s| s.dirty && !s.auto_save);
+		ui.set_attr(p.find, "hidden", !(self.touch && ready && finds));
+		ui.set_attr(p.save, "hidden", !save);
+		ui.set_attr(p.edit, "hidden", !editable || save);
+		ui.set_attr(p.info, "hidden", !(self.touch && self.mode == Mode::Model));
+		ui.set_attr(p.share, "hidden", !(self.touch && self.mode == Mode::Image));
+	}
+
+	/// Puts the caret at the start of the text view's top line and gives
+	/// it the keyboard: the pill's Edit.
+	pub fn begin_edit<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		if let Some(at) = self.position(ui, doc) {
+			let caret = stencil_textbuf::Selection::caret(at.top);
+			self.restore(ui, Some(doc), Position { selection: caret, ..at });
+		}
+		self.focus(ui);
+		self.sync_touch(ui);
+	}
+
+	/// Opens the shown view's find bar (the pill's Find): with its replace
+	/// row in an editable text.
+	pub fn open_find<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>) {
+		match self.mode {
+			Mode::Rendered => {
+				if let (Some(md), Some(doc)) = (self.markdown.as_mut(), doc) {
+					md.open_find(ui, doc);
+				}
+			},
+			Mode::Hex => {
+				if let Some(hex) = self.hex.as_mut() {
+					hex.open_find(ui);
+				}
+			},
+			Mode::Table => {
+				if let Some(table) = self.csv.as_ref() {
+					table.open_find(ui);
+				}
+			},
+			_ => {},
 		}
 	}
 
@@ -1124,11 +1354,29 @@ impl FileView {
 				}
 				hex.set_bytes(ui, Arc::from(bytes), waker);
 			},
+			Mode::Table if self.touch => {
+				let sep = crate::table::separator(self.shown.as_ref().map_or("", |s| s.path.as_str()));
+				let (body, id) = (self.body, self.id);
+				let end = ui.parent(self.touch_parts.save).unwrap_or(self.bar);
+				let fresh = self.csv.is_none();
+				let table = self
+					.csv
+					.get_or_insert_with(|| crate::table::TableView::mount(ui, body, id, end));
+				if fresh {
+					table.reveal(ui, true);
+				}
+				table.show(ui, doc, sep);
+				if fresh {
+					// The pill's Find now has a view to search.
+					self.sync_touch(ui);
+				}
+			},
 			_ => {},
 		}
 		if let Some(compare) = self.compare.as_mut() {
 			compare.show(doc, &self.waker);
 		}
+		self.sync_merge(ui, doc);
 	}
 
 	/// Shows a binary file's `bytes` (images, hex); cheap when they are the
@@ -1213,7 +1461,7 @@ impl FileView {
 	/// keep their state for the way back).
 	fn sync_views<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
 		let text = matches!(self.mode, Mode::Text | Mode::Source);
-		let svg_split = self.kind == Kind::Vector && self.mode == Mode::Source;
+		let svg_split = self.kind == Kind::Vector && self.mode == Mode::Source && !self.touch;
 		if let Some(code) = &self.code {
 			ui.toggle_class(code.root(), "ed-off", !text);
 		}
@@ -1225,6 +1473,9 @@ impl FileView {
 		if let Some(hex) = &self.hex {
 			ui.toggle_class(hex.root(), "ed-off", self.mode != Mode::Hex);
 		}
+		if let Some(table) = &self.csv {
+			table.reveal(ui, self.mode == Mode::Table && self.touch);
+		}
 		self.media.reveal(ui, self.media_shown());
 		ui.toggle_class(self.root, "split", svg_split);
 	}
@@ -1233,7 +1484,7 @@ impl FileView {
 	fn media_shown(&self) -> Shown {
 		match self.mode {
 			Mode::Image => Shown::Picture,
-			Mode::Source if self.kind == Kind::Vector => Shown::Picture,
+			Mode::Source if self.kind == Kind::Vector && !self.touch => Shown::Picture,
 			Mode::Model => Shown::Model,
 			Mode::External => Shown::External,
 			Mode::Text | Mode::Source | Mode::Rendered | Mode::Hex | Mode::Card | Mode::Table => {
@@ -1344,6 +1595,9 @@ impl FileView {
 		if let Some(hex) = self.hex.take() {
 			ui.remove(hex.root());
 		}
+		if let Some(table) = self.csv.take() {
+			table.unmount(ui);
+		}
 		let media = MediaView::new(self.body, self.tools, self.id).without_external_card();
 		std::mem::replace(&mut self.media, media).unmount(ui);
 		// Views mounted next show as the mode says.
@@ -1370,6 +1624,23 @@ impl FileView {
 	pub fn contains_focus<A: 'static>(&self, ui: &Ui<A>) -> bool {
 		ui.focused()
 			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
+	}
+
+	/// Whether the keyboard is in the text: the code view or the rendered
+	/// Markdown editor has focus (a phone is editing).
+	pub fn editing<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		let Some(f) = ui.focused() else {
+			return false;
+		};
+		let text = match self.mode {
+			Mode::Rendered => self
+				.markdown
+				.as_ref()
+				.map(crate::markdown::MarkdownEditor::root),
+			Mode::Text | Mode::Source => self.code.as_ref().map(CodeView::root),
+			_ => None,
+		};
+		text.is_some_and(|root| f == root || ui.ancestors(f).any(|a| a == root))
 	}
 
 	/// Whether keyboard focus is where typing goes in this block: the shown
@@ -1462,6 +1733,8 @@ impl FileView {
 	pub fn compare<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, disk: &Rope) {
 		self.close_compare(ui);
 		let mut view = CompareView::mount(ui, self.body, self.id, disk.snapshot());
+		view.set_caret(self.caret_line(doc));
+		view.set_touch(ui, self.touch);
 		view.show(doc, &self.waker);
 		ui.add_class(self.root, "comparing");
 		self.compare = Some(view);
@@ -1473,11 +1746,6 @@ impl FileView {
 			ui.remove(view.root());
 		}
 		ui.remove_class(self.root, "comparing");
-	}
-
-	/// The Compare panel, when open.
-	pub(crate) const fn compare_ref(&self) -> Option<&CompareView> {
-		self.compare.as_ref()
 	}
 
 	/// The Compare panel, mutably, when open.
@@ -1523,18 +1791,24 @@ impl FileView {
 			}),
 			_ => None,
 		};
-		let external = self.mode == Mode::External || mode == Mode::External;
+		let carded = |m: Mode| matches!(m, Mode::External | Mode::Card);
+		let card = carded(self.mode) || carded(mode);
+		// A finger's keyboard is the user's to raise: the new view takes it
+		// only if the old one had it.
+		let takes_keys = !self.touch || self.editing(ui);
 		self.mode = mode;
 		self.apply_chrome(ui);
 		self.sync_views(ui);
-		// The External card belongs to External mode only.
-		if external && let Some(status) = self.shown.clone().filter(|s| s.load == Load::Ready) {
+		// The metadata card belongs to the External and Card modes only.
+		if card && let Some(status) = self.shown.clone().filter(|s| s.load == Load::Ready) {
 			let now = ui.now;
 			self.sync_load(ui, &status, now);
 		}
 		if let Some(doc) = doc {
 			self.show(ui, Some(doc));
-			self.focus(ui);
+			if takes_keys {
+				self.focus(ui);
+			}
 		}
 	}
 
@@ -1634,6 +1908,8 @@ impl FileView {
 	/// (ms) for the skeleton delay and the chip's fade.
 	pub fn status<A: EditorHost>(&mut self, ui: &mut Ui<A>, status: &Status, now: f64) {
 		if self.shown.as_ref() == Some(status) {
+			// The keyboard may have come or gone.
+			self.sync_touch(ui);
 			return;
 		}
 		let first = self.shown.is_none();
@@ -1728,6 +2004,7 @@ impl FileView {
 		ui.toggle_class(self.root, "read-only", status.read_only.is_some());
 		log_status(&old, status);
 		self.shown = Some(status.clone());
+		self.sync_touch(ui);
 	}
 
 	/// Advances the shown view (caret blink, highlight batches, decoded
@@ -1782,6 +2059,7 @@ impl FileView {
 		if let Some(compare) = self.compare.as_mut() {
 			more |= compare.tick(ui);
 		}
+		more |= self.tick_disk_card(ui);
 		if let Some(at) = self.opening {
 			if now - at >= SKELETON_MS {
 				self.opening = None;
@@ -1839,7 +2117,15 @@ impl FileView {
 			// A binary model has no text to show.
 			spec.modes = &[];
 		}
-		if self.table && self.kind == Kind::Code && self.mode == Mode::Text {
+		if self.touch && self.mode == Mode::Hex && !self.binary && self.hex_source.is_none() {
+			// A text viewed as hex: the pill switches back to its text.
+			spec.modes = match self.kind {
+				Kind::Code => &[Mode::Hex, Mode::Text],
+				Kind::Markdown | Kind::Vector => &[Mode::Hex, Mode::Source],
+				_ => &[],
+			};
+		}
+		if self.table && self.kind == Kind::Code && matches!(self.mode, Mode::Text | Mode::Table) {
 			// The table leads: the view the file opens in.
 			spec.modes = &[Mode::Table, Mode::Text];
 		}
@@ -1880,7 +2166,12 @@ impl FileView {
 			},
 		);
 		for &mode in spec.modes {
-			seg = seg.icon_option(mode.name(), mode_icon(mode), mode_title(mode_label(mode), &keys));
+			seg = if self.touch {
+				// A thumb reads words: Preview | Source, Picture | Source.
+				seg.option(mode.name(), touch_label(spec.kind, mode))
+			} else {
+				seg.icon_option(mode.name(), mode_icon(mode), mode_title(mode_label(mode), &keys))
+			};
 		}
 		let handle = seg.mount(ui, self.modes);
 		ui.add_class(handle.root, "mode-seg");
@@ -1953,6 +2244,15 @@ impl FileView {
 					</div>
 				);
 				for (label, action, quiet) in action {
+					// A phone opens elsewhere through the share sheet, and has no
+					// Finder to reveal in.
+					let (label, action) = match action {
+						FileAction::OpenOutside if self.touch => ("Open in…", FileAction::Share),
+						action => (label, action),
+					};
+					if self.touch && action == FileAction::Reveal {
+						continue;
+					}
 					let b = ui!(ui, r.row =>
 						<button class="btn sm" class:quiet={quiet} on:click={move |app: &mut A, _| app.action(id, action)}>{label}</button>
 					)
@@ -2000,12 +2300,39 @@ impl FileView {
 		let size = status.size.map_or_default(human_size);
 		let modified = status.modified.clone().unwrap_or_default();
 		let note = match reason {
+			Some(reason) if !reason.is_empty() && self.touch => {
+				format!("{}. Open it in another app, or read its bytes.", reason.trim_end_matches('.'))
+			},
 			Some(reason) if !reason.is_empty() => {
 				format!("{}. Plays in the default app.", reason.trim_end_matches('.'))
+			},
+			_ if self.touch => {
+				String::from("Tern can't draw this. Open it in another app, or read its bytes.")
 			},
 			_ if self.kind == Kind::External => String::from("Plays in the default app."),
 			_ => String::from("No preview for this format."),
 		};
+		if self.touch {
+			// A phone has no default app or Finder: the share sheet's Open in…
+			// and the bytes.
+			ui!(ui, self.card =>
+				<div class="ed-meta">
+					<span class="ed-meta-ic"><i:file/></span>
+					<div class="ed-meta-t">{name}</div>
+					<dl class="ed-meta-dl">
+						<dt>"Kind"</dt><dd>{kind}</dd>
+						<dt>"Size"</dt><dd>{size}</dd>
+						<dt>"Modified"</dt><dd>{modified}</dd>
+					</dl>
+					<div class="ed-meta-note">{note}</div>
+					<div class="ed-err-row">
+						<button class="btn ed-ph-open tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::Share)}>"Open in…"</button>
+						<button class="btn quiet tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::ViewAsHex)}>"View as hex"</button>
+					</div>
+				</div>
+			);
+			return;
+		}
 		ui!(ui, self.card =>
 			<div class="ed-meta">
 				<span class="ed-meta-ic"><i:file/></span>
@@ -2026,7 +2353,7 @@ impl FileView {
 	}
 
 	/// Syncs the conflict, deleted and save-failed bars.
-	fn sync_bar<A: EditorHost>(&self, ui: &mut Ui<A>, bar: Bar, failed: Option<&SaveFailed>) {
+	fn sync_bar<A: EditorHost>(&mut self, ui: &mut Ui<A>, bar: Bar, failed: Option<&SaveFailed>) {
 		ui.clear_children(self.bars);
 		ui.toggle_class(self.root, "barred", bar != Bar::None || failed.is_some());
 		let id = self.id;
@@ -2050,6 +2377,10 @@ impl FileView {
 					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::Retry)}>"Retry"</button>
 				);
 			}
+		}
+		// A finger's card (or none): the strip only on the desktop.
+		if self.disk_card(ui, if self.touch { bar } else { Bar::None }) {
+			return;
 		}
 		match bar {
 			Bar::None => {},
@@ -2313,6 +2644,106 @@ const fn mode_icon(mode: Mode) -> stencil_icons::Icon {
 		Mode::Table => stencil_icons::Icon::Table,
 		_ => stencil_icons::Icon::Code,
 	}
+}
+
+/// A mode's word on a finger's mode switch (the pill's `Preview | Source`).
+const fn touch_label(kind: Kind, mode: Mode) -> &'static str {
+	match mode {
+		Mode::Rendered => "Preview",
+		Mode::Image if matches!(kind, Kind::Vector) => "Picture",
+		_ => mode_label(mode),
+	}
+}
+
+/// Mounts the phone's parts of the toolbar ([`TouchParts`], hidden until
+/// [`FileView::set_touch`]): Find into its lead `lead`, Save and Edit at
+/// the end of `bar`.
+fn mount_touch_parts<A: EditorHost>(
+	ui: &mut Ui<A>,
+	id: u64,
+	lead: NodeId,
+	bar: NodeId,
+) -> TouchParts {
+	let find = IconButton::default()
+		.icon(Icon::Search)
+		.label("Find")
+		.mount(ui, lead);
+	ui.add_class(find, "ed-ph");
+	ui.add_class(find, "ed-ph-find");
+	ui.set_attr(find, "hidden", true);
+	if let Some(&first) = ui.children(lead).first()
+		&& first != find
+	{
+		ui.insert_before(lead, find, Some(first));
+	}
+	ui.on(find, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
+	ui.on(find, EventKind::Click, move |app: &mut A, _| touch_find(app, id));
+	let r = ui!(ui, bar =>
+		<span class="ed-ph ed-ph-end">
+			<button ref=share class="ed-ph-share" hidden aria-label="Share"
+				on:pointerdown={|_app: &mut A, ev| ev.stop()}
+				on:click={move |app: &mut A, _| app.action(id, FileAction::Share)}><i:share/></button>
+			<button ref=info class="ed-ph-info" hidden aria-label="Info"
+				on:pointerdown={|_app: &mut A, ev| ev.stop()}
+				on:click={move |app: &mut A, _| app.action(id, FileAction::Info)}><i:info/></button>
+			<button ref=save class="ed-ph-save" hidden aria-label="Save"
+				on:pointerdown={|_app: &mut A, ev| ev.stop()}
+				on:click={move |app: &mut A, _| app.action(id, FileAction::Save)}>"Save"</button>
+			<button ref=edit class="ed-ph-edit" hidden aria-label="Edit"
+				on:pointerdown={|_app: &mut A, ev| ev.stop()}
+				on:click={move |app: &mut A, _| touch_edit(app, id)}><i:pen/>"Edit"</button>
+		</span>
+	);
+	TouchParts { find, save: r.save, edit: r.edit, info: r.info, share: r.share }
+}
+
+/// The pill's Find: the shown view's find bar, with its replace row in an
+/// editable text.
+fn touch_find<A: EditorHost>(app: &mut A, id: u64) {
+	let text = {
+		let Some(EditorMut { ui, view, doc }) = app.editor(id) else {
+			return;
+		};
+		if matches!(view.mode, Mode::Text | Mode::Source) {
+			Some(view.shown.as_ref().is_none_or(|s| s.read_only.is_none()))
+		} else {
+			view.open_find(ui, doc.as_deref());
+			None
+		}
+	};
+	if let Some(replace) = text {
+		app.feel(stencil_code::Feel::Light);
+		stencil_code::run_chord(app, id, 0, stencil_code::keys::Chord::Find(replace));
+	}
+}
+
+/// Undoes (`redo`: redoes) block `id`'s last edit in the shown text view,
+/// as ⌘Z (⇧⌘Z) does: a phone's Undo and Redo in its top bar.
+pub fn undo<A: EditorHost>(app: &mut A, id: u64, redo: bool) {
+	let rendered = app
+		.editor(id)
+		.is_some_and(|e| e.view.mode == Mode::Rendered);
+	if rendered {
+		crate::markdown::history_step(app, id, redo);
+	} else {
+		let chord = if redo {
+			stencil_code::keys::Chord::Redo
+		} else {
+			stencil_code::keys::Chord::Undo
+		};
+		stencil_code::run_chord(app, id, 0, chord);
+	}
+}
+
+/// The pill's Edit: the caret at the top line, the keyboard up.
+fn touch_edit<A: EditorHost>(app: &mut A, id: u64) {
+	{
+		let Some(EditorMut { ui, view, doc: Some(doc) }) = app.editor(id) else {
+			return;
+		};
+		view.begin_edit(ui, &doc);
+	}
+	app.feel(stencil_code::Feel::Light);
 }
 
 /// A mode's name: the mode control's tooltips, the `⋯` menu's rows.

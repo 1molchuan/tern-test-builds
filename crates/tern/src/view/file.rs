@@ -62,6 +62,19 @@ use crate::{
 	settings::{AutoSave, sqlite::is_text_table},
 };
 
+mod disk;
+mod info;
+mod outline;
+pub mod phone;
+mod quick;
+mod record;
+pub mod sheets;
+mod undo;
+
+pub use disk::subtitle as disk_subtitle;
+pub use phone::{Return, keep_as_tab, open_page, phone_crumbs, phone_pop};
+pub use quick::quick_look;
+
 /// How long a save may run before the dirty dot turns into a ring (ms).
 const SAVING_MS: f64 = 150.0;
 /// How long the "Updated from disk" chip stays (ms).
@@ -120,6 +133,8 @@ pub struct Files {
 	pasted:      Option<stencil_window::Image>,
 	/// The document the Files pane's hover card holds open ([`hold_peek`]).
 	peeked:      Option<u64>,
+	/// The phone's file pages' ways back ([`phone::Pages`]).
+	pages:       phone::Pages,
 }
 
 /// The stored git versions of a peeked document.
@@ -377,6 +392,9 @@ enum Fetching {
 	Asset(u64, String),
 	/// The disk version of block `id`'s file, for Compare.
 	Disk(u64),
+	/// The disk version of block `id`'s file, for the phone's
+	/// changed-on-disk card ([`disk::fetched`]).
+	Note(u64),
 	/// A local copy of owner `id`'s remote file for the platform's reader
 	/// or player (External kinds), streamed to disk as it arrives: a
 	/// document's, or a surface media viewer's ([`super::surface_media`]).
@@ -566,6 +584,9 @@ enum Leave {
 	Close,
 	/// Its file's table takes its place ([`show_table`]).
 	Table,
+	/// Its file is staged as resolved and the page goes
+	/// ([`disk::staged`]).
+	Stage,
 }
 
 /// One open file.
@@ -604,6 +625,12 @@ struct Doc {
 	updated:     Option<f64>,
 	/// A save started at this time.
 	saving:      Option<f64>,
+	/// The last save that left nothing unsaved finished at this time (the
+	/// phone's `✓ Saved` under the title).
+	saved:       Option<f64>,
+	/// How many undo steps the text held at that save (the edits since
+	/// count from it).
+	saved_undo:  usize,
 	/// The last save failed (the block shows why, with the fix).
 	save_failed: Option<SaveFailed>,
 	/// Blocks leaving once this save finishes.
@@ -662,6 +689,8 @@ impl Doc {
 			restored: false,
 			updated: None,
 			saving: None,
+			saved: None,
+			saved_undo: 0,
 			save_failed: None,
 			leaving: Vec::new(),
 			over: None,
@@ -727,7 +756,7 @@ pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Opt
 		Some(Decision::Handled) => return None,
 	}
 	if origin == plugins::Origin::Link
-		&& let Some(id) = open_page(app, &open)
+		&& let Some(id) = open_web_page(app, &open)
 	{
 		return Some(id);
 	}
@@ -743,7 +772,7 @@ pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Opt
 /// Where an editor would reuse a block (`Default`, `Preview`, `Replace`)
 /// the browser block already showing the page reloads it; otherwise a new
 /// one goes where `open.how` says.
-pub fn open_page(app: &mut Tern, open: &Open) -> Option<u64> {
+pub fn open_web_page(app: &mut Tern, open: &Open) -> Option<u64> {
 	let path = &open.file.path;
 	let page = path.extension().is_some_and(|ext| {
 		["html", "htm", "xhtml"]
@@ -793,6 +822,8 @@ const fn how_name(how: Where) -> &'static str {
 pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	let _span = tracing::debug_span!("file_open", path = %open.file.path.display()).entered();
 	open.file.path = resolve(app, &open.file);
+	// On the phone a file opens as a page over where it was asked for.
+	open.how = phone::how(app, open.how);
 	// Chrome/V8 CPU profiles open in the profiler on their own host.
 	if super::profiler::opens(&open.file.path) {
 		return super::profiler::open_file(app, open.file, open.how);
@@ -801,7 +832,9 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	// file's host (every route lands here: Finder, `tern open`, the Files
 	// pane, drops, the palette); a line of a CSV file is in its text.
 	let line = open.line.is_some() && is_text_table(&open.file.path);
-	if !line && super::sqlite::opens_on(app, &open.file) {
+	// On the phone CSV opens as a file page in its Table mode instead.
+	let phone_table = !line && super::phone::on(app) && is_text_table(&open.file.path);
+	if !line && !phone_table && super::sqlite::opens_on(app, &open.file) {
 		let how = match open.how {
 			// A preview never takes over a database.
 			Where::Preview | Where::Replace(_) => Where::Default,
@@ -821,6 +854,12 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	}
 	let opened = app.session.open_file(&open)?;
 	tracing::debug!(id = opened.id, path = %open.file.path.display(), "file block opened");
+	if let Where::Over(under) = open.how {
+		phone::cover(app, under);
+	}
+	if phone_table && opened.fresh {
+		record::table_mode(app, opened.id);
+	}
 	app.files.note_recent(&open.file);
 	app.render();
 	if let Some((line, col)) = open.line.map(|l| (l, open.col.unwrap_or(1))) {
@@ -1005,11 +1044,18 @@ pub fn goto(app: &mut Tern, id: u64, line: u32, col: u32) {
 /// Runs at the end of every stage sync.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("file_sync").entered();
+	phone::follow_shell(app);
+	phone::sweep(app);
+	phone::follow_saving(app);
 	link_hosts(app);
 	bind_blocks(app);
 	follow_kinds(app);
 	name_notes(app);
 	let now = app.ui.now;
+	let phone_on = super::phone::on(app);
+	if !phone_on {
+		record::leave_tables(app);
+	}
 	let Tern { ui, stage, files, session, system, crumbs, .. } = app;
 	let mut placed = Vec::new();
 	let mut viewed = Vec::new();
@@ -1039,7 +1085,9 @@ pub fn sync(app: &mut Tern) {
 				.map(|s| s.label)
 				.collect()
 		};
-		let status = status(doc, block, trail, now);
+		let mut status = status(doc, block, trail, now);
+		status.auto_save = matches!(session.settings.files.auto_save, AutoSave::AfterDelay(_));
+		view.set_touch(ui, phone_on);
 		view.status(ui, &status, now);
 		let settings = &session.settings;
 		let scale = ui.scale;
@@ -1143,6 +1191,7 @@ pub fn sync(app: &mut Tern) {
 	// A mode switch or a newly shown file changed what the toolbar's facts
 	// say (`Ln 12, Col 4` in Source, nothing in Rendered).
 	super::stage::sync_heads(app);
+	disk::sync(app);
 }
 
 /// Names every note block from its text's first heading or line, once
@@ -1618,6 +1667,10 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			}
 			d.saving = None;
 			d.save_failed = None;
+			if clean {
+				d.saved = Some(app.ui.now);
+				d.saved_undo = d.text.as_ref().map_or(0, |t| t.borrow().history.undo_len());
+			}
 			tracing::debug!(id = doc, path = %d.file.path.display(), clean, "file saved");
 			d.disk = Some(disk);
 			d.mtime = Some(disk.mtime);
@@ -1634,10 +1687,14 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				match leave {
 					Leave::Close => app.session.close_pane(id),
 					Leave::Table => swap_to_table(app, id),
+					Leave::Stage => disk::staged(app, id),
 				}
 			}
 			if later && let AutoSave::AfterDelay(ms) = app.session.settings.files.auto_save {
 				auto_save_later(app, doc, ms);
+			}
+			if clean {
+				phone::saved(app);
 			}
 			for (handle, created) in handles {
 				if let Some(b) = app.files.handles.iter_mut().find(|b| b.handle == handle) {
@@ -1822,7 +1879,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					},
 					Fetching::Media(id) => super::surface_media::unread(app, id, &error),
 					Fetching::Peek(n) => super::quicklook::failed(app, n, failure(&error)),
-					Fetching::Disk(_) => {},
+					Fetching::Disk(_) | Fetching::Note(_) => {},
 					Fetching::Block(block, key) => {
 						app.files.arrived.push((block, key, Err(error.to_string())));
 					},
@@ -1859,11 +1916,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					if crate::session::hosts::on_this_machine(file.host) || cfg!(target_arch = "wasm32")
 					{
 						// The card's Modified row (the hub sent only the size).
-						d.mtime = std::fs::metadata(&file.path)
-							.and_then(|m| m.modified())
-							.ok()
-							.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-							.and_then(|t| i64::try_from(t.as_nanos()).ok());
+						d.mtime = local_mtime(&file.path);
 						d.load = Load::Ready;
 					} else {
 						copy_external(app, id, &file);
@@ -1882,6 +1935,10 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 								fetch_whole(app, &file, size);
 							} else if let Some(d) = app.files.doc_mut(id) {
 								d.kind = if kind.is_text() { Kind::Hex } else { kind };
+								if d.kind == Kind::Unsupported {
+									// The card's Modified row, as for External.
+									d.mtime = local_mtime(&file.path);
+								}
 								d.pages = Some(pages);
 								d.load = Load::Ready;
 							}
@@ -2113,6 +2170,7 @@ fn status(doc: &Doc, block: &crate::session::FileBlock, crumbs: Vec<String>, now
 		dirty: block.dirty,
 		saving: doc.saving.is_some_and(|at| now - at >= SAVING_MS),
 		save_failed: doc.save_failed.clone(),
+		auto_save: false,
 	}
 }
 
@@ -2251,6 +2309,7 @@ fn fetched(app: &mut Tern, fetch: Fetch) {
 			let disk = stencil_textbuf::encoding::decode_as(&fetch.bytes, text.meta.stored.encoding);
 			view.compare(ui, &text, &disk.rope);
 		},
+		Fetching::Note(block) => disk::fetched(app, block, &fetch.bytes),
 		Fetching::Block(block, key) => {
 			app.files
 				.arrived
@@ -2270,6 +2329,16 @@ fn answer_asset(app: &mut Tern, block: u64, path: &str, bytes: Result<Arc<[u8]>,
 	} else if let Some(stencil_editor::MediaMut { ui, view }) = EditorHost::media(app, block) {
 		view.asset(ui, path, bytes);
 	}
+}
+
+/// When the file at `path` on this machine last changed (ns since the
+/// epoch), for a card the hub sent only the size for.
+fn local_mtime(path: &Path) -> Option<i64> {
+	std::fs::metadata(path)
+		.and_then(|m| m.modified())
+		.ok()
+		.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+		.and_then(|t| i64::try_from(t.as_nanos()).ok())
 }
 
 /// A modification time as people read it.
@@ -3444,6 +3513,20 @@ pub fn fetched_bytes(app: &mut Tern, block: u64) -> Vec<(String, Fetched)> {
 		.collect()
 }
 
+/// Block `block`'s [`fetch_bytes`] under keys starting with `prefix` that
+/// ended since the last call.
+///
+/// Each is its key, and the bytes or why not. Readers
+/// sharing a block (a pane's images, a surface's file reads) each take
+/// only their own.
+pub fn fetched_bytes_under(app: &mut Tern, block: u64, prefix: &str) -> Vec<(String, Fetched)> {
+	app.files
+		.arrived
+		.extract_if(.., |(b, key, _)| *b == block && key.starts_with(prefix))
+		.map(|(_, key, bytes)| (key, bytes))
+		.collect()
+}
+
 /// Hands a change already in document `doc`'s text to its hub and marks
 /// the blocks showing it.
 fn remote_edit(app: &mut Tern, doc: u64, changes: &ChangeSet) {
@@ -3587,13 +3670,22 @@ pub(super) fn read_profile(app: &mut Tern, block: u64, file: &FileRef) -> Option
 	Some(ticket)
 }
 
-/// Whether no save is under way and no auto-save delay is pending (what
-/// `file wait saved` waits for).
-pub fn saves_settled(app: &Tern) -> bool {
-	app.files
-		.docs
-		.iter()
-		.all(|d| d.saving.is_none() && d.auto_at.is_none())
+/// Whether file block `id` waits on the app's clock to settle
+/// ([`stencil_editor::FileView::clock_due`]: a debounce after edits).
+pub fn clock_due(app: &Tern, id: u64) -> bool {
+	app.stage
+		.file(id)
+		.is_some_and(stencil_editor::FileView::clock_due)
+}
+
+/// Whether a save is under way (`file wait saved` waits for it).
+pub fn saving(app: &Tern) -> bool {
+	app.files.docs.iter().any(|d| d.saving.is_some())
+}
+
+/// Whether an auto-save delay is pending (`file wait saved` waits for it).
+pub fn auto_save_pending(app: &Tern) -> bool {
+	app.files.docs.iter().any(|d| d.auto_at.is_some())
 }
 
 /// The disk bar file block `id` shows (`none`, `conflict`, `deleted`), for
@@ -3654,8 +3746,11 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 	};
 	let local = crate::session::hosts::on_this_machine(file.host);
 	let doc = app.files.doc_of_block(id).map(|d| d.id);
+	disk::feel(app, action);
 	match action {
 		FileAction::Save | FileAction::Recreate => save(app, id),
+		FileAction::UseDisk if super::phone::on(app) => disk::use_disk(app, id),
+		FileAction::StageResolved => disk::stage_resolved(app, id),
 		FileAction::SaveAs => {
 			let version = app
 				.files
@@ -3745,6 +3840,8 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 			copy_text(app, &rel.to_string_lossy());
 		},
 		FileAction::LineEndings(eol) => stencil_editor::file::convert_eol(app, id, eol),
+		FileAction::Info => info::info(app, id),
+		FileAction::Share => phone::share(app, id),
 		FileAction::CreateFolders => {
 			if let Some(doc) = doc {
 				let over = app.files.doc_mut(doc).and_then(|d| {
@@ -4749,13 +4846,41 @@ impl CodeHost for Tern {
 	}
 
 	fn peek(&mut self, id: u64, target: &OpenTarget, at: stencil_ui::gfx::Rect) -> bool {
-		id != super::quicklook::BLOCK && super::quicklook::open(self, id, target, at)
+		if id == super::quicklook::BLOCK {
+			return false;
+		}
+		// On the phone a long press on a path lifts Quick Look with its menu.
+		if super::phone::on(self)
+			&& let OpenTarget::Path { path, line, .. } = target
+			&& !path.is_empty()
+			&& let Some(file) = linked_file(self, id, path)
+		{
+			return quick_look(self, file, *line, at, None);
+		}
+		super::quicklook::open(self, id, target, at)
 	}
 
 	fn code_exit(&mut self, id: u64, _slot: u32, exit: stencil_code::Exit) {
 		if super::notebook::code_of(id).is_some() {
 			super::notebook::code_exit(self, id, exit);
 		}
+	}
+
+	fn feel(&mut self, feel: stencil_code::Feel) {
+		use super::touch::Haptic;
+		let h = match feel {
+			stencil_code::Feel::Selection => Haptic::Selection,
+			stencil_code::Feel::Light => Haptic::Light,
+			stencil_code::Feel::Medium => Haptic::Medium,
+			stencil_code::Feel::Success => Haptic::Success,
+			stencil_code::Feel::Warning => Haptic::Warning,
+			stencil_code::Feel::Error => Haptic::Error,
+		};
+		super::touch::haptic(self, h);
+	}
+
+	fn undoable(&mut self, id: u64, slot: u32, what: stencil_code::Undoable) {
+		undo::offer(self, id, slot, what);
 	}
 
 	fn refused(&mut self, id: u64) {
@@ -4873,7 +4998,11 @@ impl EditorHost for Tern {
 
 	fn mode(&mut self, id: u64, mode: Mode) {
 		if mode == Mode::Table {
-			show_table(self, id);
+			if super::phone::on(self) {
+				record::table_mode(self, id);
+			} else {
+				show_table(self, id);
+			}
 			return;
 		}
 		self.session.set_file_mode(id, mode);
@@ -4903,6 +5032,10 @@ impl EditorHost for Tern {
 	}
 
 	fn asset(&mut self, id: u64, path: &str) {
+		if id == super::lightbox::MODEL {
+			super::lightbox::asset(self, path);
+			return;
+		}
 		if super::surface_media::owns(id) {
 			super::surface_media::asset(self, id, path);
 			return;
@@ -4981,6 +5114,10 @@ impl EditorHost for Tern {
 		super::menus::toggle_at(self, invoker, x, y, items)
 	}
 
+	fn record(&mut self, id: u64, record: usize) {
+		record::open(self, id, record);
+	}
+
 	fn crumb(&mut self, id: u64, at: Crumb, crumb: NodeId) {
 		super::crumbs::open(self, id, at, crumb);
 	}
@@ -4999,6 +5136,7 @@ impl EditorHost for Tern {
 
 	/// Auto-save on focus change: focus went somewhere outside block `id`.
 	fn focus_left(&mut self, id: u64) {
+		phone::keyboard_moved(self);
 		if self.session.settings.files.auto_save != AutoSave::OnFocusChange
 			|| self
 				.stage
@@ -5015,10 +5153,14 @@ impl EditorHost for Tern {
 	/// A notebook's cell editor makes its cell the selection; which pane
 	/// has focus the stage's pane listeners decide, as for every block.
 	fn activate(&mut self, id: u64) {
+		phone::keyboard_moved(self);
 		super::notebook::activate(self, id);
 	}
 
 	fn media(&mut self, id: u64) -> Option<stencil_editor::MediaMut<'_, Self>> {
+		if id == super::lightbox::MODEL {
+			return super::lightbox::media(self);
+		}
 		if super::surface_media::owns(id) {
 			return super::surface_media::media(self, id);
 		}

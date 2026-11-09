@@ -59,6 +59,8 @@ pub mod cell;
 pub mod dialogs;
 pub mod execute;
 pub mod grid;
+pub mod phone;
+pub mod phone_query;
 pub mod plot;
 pub mod pragmas;
 pub mod project;
@@ -417,6 +419,8 @@ pub struct SqliteView {
 	pub log:          execute::LogView,
 	/// The block's dialogs.
 	pub dialogs:      dialogs::DialogsView,
+	/// The phone's pages (database, table, row) and pending changes.
+	pub phone:        phone::PhoneView,
 	/// Where focus was before the keyboard opened the sheet or log (it
 	/// returns there when they close).
 	panel_return:     Option<NodeId>,
@@ -726,6 +730,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 	let schema_tree = structure::mount_sheet(ui, r.sheet_body, id);
 	let log = execute::mount_log(ui, r.drawer_body, id);
 	let dialogs = dialogs::mount(ui, r.root, id);
+	let phone = phone::mount(ui, &structure, &browse, id);
 	ui.observe_size(r.root, resized);
 	SqliteView {
 		id,
@@ -785,6 +790,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 		schema_tree,
 		log,
 		dialogs,
+		phone,
 		panel_return: None,
 		shown: None,
 		width: 0.0,
@@ -1593,11 +1599,14 @@ fn poll_jobs(app: &mut Tern, id: u64) -> bool {
 			view.data_seq += 1;
 		}
 		match done.result {
-			Ok(detail) if !job.done.is_empty() => toasts.push((ToastLevel::Success, job.done, detail)),
+			Ok(detail) if !job.done.is_empty() => {
+				toasts.push((ToastLevel::Success, job.done.clone(), detail, job.done, None));
+			},
 			Ok(_) => {},
 			Err(message) => {
 				tracing::warn!(id, job = %job.done, "job failed");
-				toasts.push((ToastLevel::Error, failed(&job.done), message));
+				let text = failed(&job.done);
+				toasts.push((ToastLevel::Error, text, message.clone(), job.done, Some(message)));
 			},
 		}
 	}
@@ -1613,7 +1622,11 @@ fn poll_jobs(app: &mut Tern, id: u64) -> bool {
 		// The write failed: the close it was for stops here.
 		view.then = None;
 	}
-	for (level, text, sub) in toasts {
+	for (level, text, sub, done, failure) in toasts {
+		// The phone's capsule and pages show what these say.
+		if phone::landed(app, id, &done, failure.as_deref()) {
+			continue;
+		}
 		stencil_kit::toast_level(&mut app.ui, level, &text, &sub);
 	}
 	if let Some(then) = then {
@@ -1649,8 +1662,9 @@ fn area_poll(app: &mut Tern, id: u64) -> bool {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return tools;
 	};
-	let SqliteView { pragmas, structure, schema_tree, log, db, inbox, .. } = view;
+	let SqliteView { pragmas, structure, schema_tree, log, db, inbox, phone, .. } = view;
 	let mut landed = pragmas.poll(inbox);
+	landed |= phone.poll(inbox);
 	landed |= structure.poll(inbox);
 	landed |= schema_tree.poll(inbox);
 	landed |= log.poll(db.as_deref());
@@ -1686,12 +1700,14 @@ pub fn sync(app: &mut Tern) {
 	for id in asked {
 		run_startup(app, id);
 	}
+	let phone_on = super::phone::on(app);
 	let Tern { ui, session, stage, .. } = app;
 	let settings = &session.settings.sqlite;
 	for view in stage.sqlite_views() {
 		let Some(block) = session.pane(view.id).and_then(Pane::sqlite) else {
 			continue;
 		};
+		view.phone.on = phone_on;
 		sync_view(ui, view, block, settings);
 	}
 }
@@ -1734,6 +1750,13 @@ fn sync_view(
 		if block.log_open {
 			execute::sync_log(ui, view, block, settings);
 		}
+		// The phone's cell editor sheet holds the Edit Cell pane.
+		if view.phone.on && view.phone.cell_open() && block.sheet != Some(Sheet::Cell) {
+			cell::sync(ui, view, block, settings);
+		}
+	}
+	if view.phone.on {
+		phone::sync(ui, view, block, settings);
 	}
 	dialogs::sync(ui, view, block, settings);
 }

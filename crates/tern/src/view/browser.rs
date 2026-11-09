@@ -28,6 +28,15 @@
 //! field; not in a browser tab, which cannot read Google's answers across
 //! origins.
 //!
+//! On the phone the toolbar is a glass address pill at the foot of the
+//! block, in the thumb's reach (`styles/browser-phone.css`): back, forward,
+//! the address and ⋯, whose sheet ([`actions`]) holds Reload, Find on page,
+//! Copy link, Share…, Open in Safari, Website data and Web Inspector. While
+//! the page is read (the web view reports it scrolling down,
+//! [`WebEvent::Scrolled`], [`reading`]) the pill shrinks to a line holding
+//! the page's host, centered (`.bw-short`); scrolling up or a tap brings it
+//! back, and with reduced motion it never shrinks.
+//!
 //! The `browser` world commands open blocks and focus the address field;
 //! what a web view would report is the scenario's `webview` (`webview
 //! ".tn-pane.on .kit-web-page" title "…"`).
@@ -41,14 +50,28 @@ use flume::{Receiver, Sender};
 use stencil_harness::{CommandError, Settle};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_kit::browser::predictions;
-use stencil_kit::browser::{BrowserHost, BrowserMut, BrowserPolicy, BrowserView, Page, address};
+use stencil_kit::{
+	TextField,
+	browser::{BrowserHost, BrowserMut, BrowserPolicy, BrowserView, Page, address},
+};
+use stencil_platform::ShareData;
+use stencil_tern_icons::Icon;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Qos, Wake};
-use stencil_ui::{Event, EventKind, NodeId, Ui};
-use stencil_webview::{WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile};
+use stencil_ui::{Component, Event, EventKind, NodeId, Ui, ui};
+use stencil_webview::{
+	WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile,
+	call::{WebCall, WebWorld},
+};
 use stencil_window::grammar::Grammar;
 
-use super::{Tern, commands::Command, keymap::BrowserKey};
+use super::{
+	Tern,
+	commands::Command,
+	keymap::BrowserKey,
+	phone_sheet::{self, Detent, Dismiss, Row, Spec},
+	touch::{self, Haptic},
+};
 use crate::{
 	session::{Pane, file::Where},
 	settings::LinkTarget,
@@ -122,6 +145,9 @@ impl BrowserHost for Tern {
 				view.apply(event);
 			}
 			return;
+		}
+		if let WebEvent::Scrolled { y, down } = *event {
+			scrolled(self, id, y, down);
 		}
 		super::automation::page_event(self, id, event);
 		if self.session.web_event(id, event) {
@@ -351,6 +377,36 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, page: Page) -> BrowserVie
 	ui.on(view.page(), EventKind::Magnify, move |app: &mut Tern, ev: &mut Event| {
 		super::zoom::magnify_page(app, id, ev);
 	});
+	// The phone pill's address, centered over the field while it doesn't
+	// have the keys ([`label`]).
+	if let Some(fld) = ui.parent(view.field()) {
+		ui!(ui, fld => <span class="bw-url" aria-hidden="true"/>);
+	}
+	// The phone's ⋯ ends the address pill (the CSS shows it there only).
+	ui!(ui, view.toolbar() =>
+		<button class="icon-btn kit-web-btn bw-more tp-press tp-btn" aria-label="More" title="More"
+			aria-haspopup="dialog"
+			on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
+			on:click={move |app: &mut Tern, ev| actions(app, id, ev.current)}><i:more/></button>
+	);
+	// A tap on the shrunk pill brings it back before anything in it acts:
+	// its press neither focuses the address nor reaches a button, and its
+	// click only restores the pill.
+	let root = view.root();
+	ui.on_capture(view.toolbar(), EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+		if app.ui.has_class(root, "bw-short") {
+			ev.stop();
+			ev.prevent();
+		}
+	});
+	ui.on_capture(view.toolbar(), EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+		if app.ui.has_class(root, "bw-short") {
+			app.ui.remove_class(root, "bw-short");
+			label(app, id);
+			ev.stop();
+			ev.prevent();
+		}
+	});
 	view
 }
 
@@ -435,10 +491,220 @@ pub fn focused(app: &Tern) -> bool {
 	app.session.focused().is_some_and(|p| p.page().is_some())
 }
 
+/// The phone: browser block `id`'s page scrolled down (`down`, being read)
+/// or back up. Reading shrinks the address pill to a line holding the
+/// page's host, centered; scrolling up brings it back. Reduced motion keeps
+/// it whole.
+fn reading(app: &mut Tern, id: u64, down: bool) {
+	if !super::phone::on(app) || (down && app.ui.reduced_motion) {
+		return;
+	}
+	if let Some(view) = app.stage.web(id) {
+		let root = view.root();
+		app.ui.toggle_class(root, "bw-short", down);
+	}
+	label(app, id);
+}
+
+/// The phone pill's address of browser block `id` (`.bw-url`), centered
+/// over its field while the field doesn't have the keys: the page's address,
+/// or its host alone while the pill is shrunk (`.bw-short`). A blank page
+/// leaves the field's placeholder showing (`.bw-lab` off).
+fn label(app: &mut Tern, id: u64) {
+	let Some(page) = app.session.pane(id).and_then(Pane::page) else {
+		return;
+	};
+	let Some(view) = app.stage.web(id) else {
+		return;
+	};
+	let ui = &mut app.ui;
+	let Some(fld) = ui.parent(view.field()) else {
+		return;
+	};
+	let Some(&url) = ui
+		.children(fld)
+		.iter()
+		.find(|&&n| ui.has_class(n, "bw-url"))
+	else {
+		return;
+	};
+	let text = if page.url.is_empty() {
+		String::new()
+	} else if ui.has_class(view.root(), "bw-short") {
+		page.site()
+	} else {
+		page.url.clone()
+	};
+	if ui.text_content(url) != text {
+		ui.set_text(url, &text);
+	}
+	ui.toggle_class(fld, "bw-lab", !text.is_empty());
+}
+
+/// How far down a page is read (CSS px) before its pill shrinks: nearer
+/// the top it stays whole.
+const SHRINK_AFTER: f64 = 48.0;
+
+/// Browser block `id`'s page scrolled to `y` (CSS px), `down` or up
+/// ([`WebEvent::Scrolled`]): reading down past [`SHRINK_AFTER`] shrinks the
+/// phone's pill, scrolling up or back near the top brings it back.
+fn scrolled(app: &mut Tern, id: u64, y: f64, down: bool) {
+	let shrink = down && y > SHRINK_AFTER;
+	let short = app
+		.stage
+		.web(id)
+		.is_some_and(|v| app.ui.has_class(v.root(), "bw-short"));
+	if shrink != short {
+		reading(app, id, shrink);
+	}
+}
+
+/// The address of browser block `id`'s page.
+fn url_of(app: &Tern, id: u64) -> String {
+	app.session
+		.pane(id)
+		.and_then(Pane::page)
+		.map_or_default(|page| page.url.clone())
+}
+
+/// The phone's ⋯ sheet of browser block `id` (`more`: its button):
+/// Reload, Find on page, Copy link, Share…, Open in Safari, Website data
+/// and Web Inspector.
+fn actions(app: &mut Tern, id: u64, more: NodeId) {
+	let url = url_of(app, id);
+	let title = app
+		.session
+		.pane(id)
+		.and_then(Pane::page)
+		.map(|page| page.title.clone())
+		.filter(|t| !t.is_empty())
+		.unwrap_or_else(|| "Page".to_owned());
+	let store = super::webdata::chip_label(&app.session, id);
+	let site = app
+		.session
+		.pane(id)
+		.and_then(Pane::page)
+		.map_or_default(|page| page.site());
+	let spec = Spec::new(title)
+		.sub(site)
+		.dismiss(Dismiss::Done)
+		.at(Detent::Medium)
+		.class("bw-actions");
+	phone_sheet::open(app, spec, move |app, parts| {
+		let ui = &mut app.ui;
+		let page = phone_sheet::group(ui, parts.page, "Page");
+		Row::new("Reload")
+			.icon(Icon::Redo)
+			.key("reload")
+			.on_click(move |app| {
+				phone_sheet::close(app);
+				if let Some(view) = app.stage.web(id) {
+					let page = view.page();
+					app.ui.web_nav(page, WebNav::Reload);
+				}
+			})
+			.mount(ui, page);
+		Row::new("Find on page")
+			.icon(Icon::Search)
+			.chevron()
+			.key("find")
+			.on_click(move |app| find_page(app, id))
+			.mount(ui, page);
+		let share = phone_sheet::group(ui, parts.page, "Share");
+		let link = url.clone();
+		Row::new("Copy link")
+			.icon(Icon::Link)
+			.key("copy")
+			.on_click(move |app| {
+				phone_sheet::close(app);
+				app.ui.copy(link.clone());
+				stencil_kit::toast(&mut app.ui, "Copied", &link);
+			})
+			.mount(ui, share);
+		let link = url.clone();
+		Row::new("Share…")
+			.icon(Icon::Share)
+			.key("share")
+			.on_click(move |app| {
+				phone_sheet::close(app);
+				let r = app.ui.rect(more);
+				let data = ShareData { urls: vec![link.clone()], ..ShareData::default() };
+				app.system.share(data, r);
+			})
+			.mount(ui, share);
+		let link = url.clone();
+		Row::new("Open in Safari")
+			.icon(Icon::Compass)
+			.key("outside")
+			.on_click(move |app| {
+				phone_sheet::close(app);
+				app.system.open_url(&link);
+			})
+			.mount(ui, share);
+		let tools = phone_sheet::group(ui, parts.page, "Tools");
+		if let Some(store) = store {
+			Row::new("Website data")
+				.icon(Icon::Globe)
+				.value(store)
+				.chevron()
+				.key("data")
+				.on_click(move |app| {
+					phone_sheet::close(app);
+					super::webdata::menu(app, id, more);
+				})
+				.mount(ui, tools);
+		}
+		Row::new("Web Inspector")
+			.icon(Icon::Code)
+			.key("inspector")
+			.on_click(move |app| {
+				phone_sheet::close(app);
+				if let Some(view) = app.stage.web(id) {
+					view.inspect(&mut app.ui);
+				}
+			})
+			.mount(ui, tools);
+	});
+}
+
+/// Find on page, a page of the ⋯ sheet: what is typed is found in browser
+/// block `id`'s page (the engine's own find, from the next match on).
+fn find_page(app: &mut Tern, id: u64) {
+	phone_sheet::push(app, "Find on page", move |app, page| {
+		let field = TextField::<Tern>::default()
+			.label("Find on page")
+			.placeholder("Find on page")
+			.on_commit(move |app, text| find_next(app, id, text))
+			.mount(&mut app.ui, page);
+		app.ui.add_class(field.root, "bw-find");
+		app.ui.focus(field.input);
+	});
+}
+
+/// Finds `text` in browser block `id`'s page, after the current match
+/// (wrapping).
+fn find_next(app: &mut Tern, id: u64, text: &str) {
+	if text.is_empty() {
+		return;
+	}
+	let Some(page) = app.stage.web(id).map(BrowserView::page) else {
+		return;
+	};
+	touch::haptic(app, Haptic::Selection);
+	let call = WebCall::Eval {
+		function: "(text) => window.find(text, false, false, true)".to_owned(),
+		args:     serde_json::json!([text]).to_string(),
+		world:    WebWorld::Page,
+		frame:    None,
+	};
+	app.automation.web_calls().call(page, call);
+}
+
 /// Whether one of Tern's overlays covers the stage, where web views (which
 /// draw above the document) must not show.
 const fn covered(app: &Tern) -> bool {
-	super::palette::is_open(app)
+	super::phone_sheet::is_open(app)
+		|| super::palette::is_open(app)
 		|| super::menus::is_open(app)
 		|| super::picker::is_open(app)
 		|| super::theme_picker::is_open(app)
@@ -532,6 +798,12 @@ pub fn sync(app: &mut Tern) {
 			ui.web_focus(external.page(), want);
 		}
 	}
+	if super::phone::on(app) {
+		let ids: Vec<u64> = app.stage.webs().map(|(id, _)| id).collect();
+		for id in ids {
+			label(app, id);
+		}
+	}
 	super::automation::keep_live(app);
 }
 
@@ -546,6 +818,9 @@ pub enum Script {
 	/// Focuses the focused browser block's address field (⌘L).
 	#[op("browser address")]
 	Address,
+	/// Opens the focused browser block's ⋯ sheet (the phone).
+	#[op("browser actions")]
+	Actions,
 }
 
 impl Script {
@@ -563,6 +838,17 @@ impl Script {
 			Self::Address => {
 				app.render();
 				focus_field(app);
+			},
+			Self::Actions => {
+				// The ⋯ button ends the toolbar ([`mount`]).
+				let more = app.session.focus_id().and_then(|id| {
+					let bar = app.stage.web(id)?.toolbar();
+					Some((id, *app.ui.children(bar).last()?))
+				});
+				let Some((id, more)) = more else {
+					return Err(CommandError::Failed(String::from("no browser block has focus")));
+				};
+				actions(app, id, more);
 			},
 		}
 		Ok(Settle::After(SETTLED_MS))
@@ -592,6 +878,41 @@ mod tests {
 		assert_eq!(after, super::super::zoom::factor(&app), "as the window's chrome");
 		Command::FontReset.run(&mut app);
 		assert_eq!(zoom(&mut app), 1.0, "⌘0 sets it back");
+	}
+
+	#[test]
+	fn the_pages_scroll_shrinks_the_phones_address_pill_and_not_the_desktops() {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.ui.set_viewport(390.0, 844.0, 3.0);
+		let id = app
+			.session
+			.new_browser("https://www.example.com/a/b", Where::Tab);
+		app.render();
+		let short = |app: &mut Tern, y: f64, down: bool| {
+			app.page_event(id, &WebEvent::Scrolled { y, down });
+			let root = app.stage.web(id).expect("the block's view").root();
+			app.ui.has_class(root, "bw-short")
+		};
+		assert!(!short(&mut app, 640.0, true), "the desktop keeps its toolbar");
+		super::super::phone::Script::Phone(None)
+			.run(&mut app)
+			.expect("the phone shell");
+		assert!(!short(&mut app, 20.0, true), "near the top the pill stays whole");
+		assert!(short(&mut app, 640.0, true), "reading down shrinks it");
+		let field = app.stage.web(id).expect("the block's view").field();
+		let fld = app.ui.parent(field).expect("the field's box");
+		let label = app
+			.ui
+			.children(fld)
+			.iter()
+			.copied()
+			.find(|&n| app.ui.has_class(n, "bw-url"))
+			.expect("the pill's centered address");
+		assert_eq!(app.ui.text_content(label), "example.com", "the host alone");
+		assert!(short(&mut app, 1280.0, true), "reading on keeps it short");
+		assert!(!short(&mut app, 900.0, false), "scrolling up brings it back");
+		assert_eq!(app.ui.text_content(label), "https://www.example.com/a/b", "the whole address");
 	}
 
 	#[test]

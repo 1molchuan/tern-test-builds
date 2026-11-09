@@ -408,6 +408,7 @@ fn draw(
 		focused: true,
 		fold_unfocused: true,
 		window_focused: true,
+		phone: false,
 		caption: "",
 		place: Place::default(),
 		native_editing: true,

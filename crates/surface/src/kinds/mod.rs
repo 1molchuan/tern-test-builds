@@ -25,6 +25,7 @@ use stencil_ui::{HasUi, NodeId, Tag, Ui};
 
 use crate::view::{Cx, Mounted, Pass};
 
+pub mod ask_phone;
 pub mod attachment;
 pub mod avatar;
 pub mod block;
@@ -45,11 +46,13 @@ pub mod effort;
 pub mod el;
 pub mod empty;
 pub mod field;
+pub mod forms_phone;
 pub mod json;
 pub mod layout;
 pub mod list;
 pub mod md;
 pub mod media;
+pub mod mention_phone;
 pub mod menu;
 pub mod menubar;
 pub mod message;
@@ -59,7 +62,10 @@ pub mod nav;
 pub mod otp;
 pub mod overlay;
 pub mod pager;
+pub mod panels_phone;
+pub mod phone_sheet;
 pub mod picker;
+pub mod picker_phone;
 pub mod prefs;
 pub mod questions;
 pub mod run;
@@ -160,6 +166,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	match node.kind() {
 		Kind::Col | Kind::Row | Kind::Card | Kind::Section | Kind::Rule | Kind::Spacer => {
 			layout::render(cx, node, m, pass);
+			forms_phone::mark(cx, node, m);
+			ask_phone::mark(cx, node, m);
 		},
 		Kind::Text => text::render(cx, node, m, pass),
 		Kind::Md => md::render(cx, node, m, pass),
@@ -255,6 +263,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Status | Kind::Seg => chrome::fit(cx, node, m),
 		Kind::Overlay => overlay::fit(cx, node, m),
 		Kind::Picker => picker::fit(cx, node, m),
+		Kind::Effort => effort::fit(cx, node, m),
 		Kind::Prefs => prefs::fit(cx, node, m),
 		Kind::Tool => tool::fit(cx, node, m),
 		Kind::Checklist => work::fit(cx, node, m),
@@ -263,6 +272,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Nav => nav::fit(cx, node, m),
 		Kind::Skeleton => skeleton::fit(cx, node, m),
 		Kind::Select => select::fit(cx, node, m),
+		Kind::Col => {
+			forms_phone::fit(cx, node, m);
+			ask_phone::fit(cx, node, m);
+		},
 		_ => {},
 	}
 	// Shell's fixed menu uses viewport coordinates of its own.

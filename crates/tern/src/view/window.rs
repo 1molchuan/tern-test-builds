@@ -158,25 +158,6 @@ fn keep_place(app: &mut Tern, host: &Host) {
 	}
 }
 
-/// The keys above the iOS software keyboard: what a shell needs that a
-/// phone keyboard lacks.
-#[cfg(target_os = "ios")]
-fn key_row() -> Vec<stencil_platform::RowKey> {
-	use stencil_platform::{Key, RowKey};
-	let key = |label: &str, key| RowKey::Key { label: label.to_owned(), key };
-	vec![
-		key("esc", Key::Escape),
-		key("tab", Key::Tab),
-		RowKey::Control,
-		key("←", Key::Left),
-		key("↓", Key::Down),
-		key("↑", Key::Up),
-		key("→", Key::Right),
-		RowKey::Text(String::from("|")),
-		RowKey::Text(String::from("~")),
-	]
-}
-
 /// What the window shows behind its content for the settings: the
 /// vibrancy, or for [`settings::Material::Clear`] the desktop blurred by
 /// [`Settings::blur`](settings::Settings::blur).
@@ -760,7 +741,7 @@ impl Doc for Tern {
 		tabbar::follow(self);
 		super::phone::follow(self);
 		// Focus moved by a click's default or a drawer, without a render:
-		// `.ph-typing` and the extra keys catch up.
+		// `.ph-typing` and the key row catch up.
 		super::softkeys::sync(self);
 		super::canvas::tick(self);
 		super::procs::tick(self);
@@ -781,6 +762,10 @@ impl Doc for Tern {
 	fn fit(&mut self, _now_ms: f64) -> bool {
 		let _span = tracing::trace_span!("view_fit").entered();
 		stage::fit(self);
+		// The phone marks links in the rows the grids now show.
+		super::termlinks::fit(self);
+		// A page that crashed drawing gets the phone's crash bar.
+		let crashed = super::term_run::follow_crash(self);
 		// The grids followed their scroll: one at the top of what its pane
 		// holds asks for older scrollback.
 		self.session.want_scrolled_history();
@@ -789,7 +774,7 @@ impl Doc for Tern {
 		super::deck::fit_faces(self);
 		// Last: whether this frame draws anyway is known once the fits wrote.
 		super::thumbs::retire(self);
-		false
+		crashed
 	}
 
 	fn sync(&mut self, host: &mut Host) {
@@ -823,7 +808,9 @@ impl HasSystem for Tern {
 				return;
 			},
 			// An agent's notification: Tern comes forward on its pane.
-			SystemEvent::NotificationClicked { id, .. } if super::notices::clicked(self, id) => {
+			SystemEvent::NotificationClicked { id, action }
+				if super::notices::clicked(self, id, action.as_deref()) =>
+			{
 				return;
 			},
 			SystemEvent::GlobalShortcut(accelerator)
@@ -929,19 +916,10 @@ impl Tern {
 				host.close();
 				return;
 			}
-			// The key row rides the keyboard only while a terminal's cells
-			// have the keys (`softkeys`). The window runs to the screen's foot,
-			// under the home indicator, its content keeping out of its reach.
+			// The window runs to the screen's foot, under the home indicator,
+			// its content keeping out of its reach.
 			#[cfg(any(target_os = "ios", target_os = "android"))]
 			{
-				#[cfg(target_os = "ios")]
-				{
-					let row = super::softkeys::key_row(self);
-					if self.softkeys.row != Some(row) {
-						self.softkeys.row = Some(row);
-						host.set_key_row(row.then(key_row));
-					}
-				}
 				host.set_under_home_indicator(true);
 				set_home_indicator(self, host.home_indicator());
 			}

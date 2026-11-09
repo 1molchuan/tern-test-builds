@@ -6,7 +6,7 @@
 ready
 procs open
 wait 2500
-procs select "tern"
+procs select self
 procs menu
 wait 450
 shot profile-record-menu

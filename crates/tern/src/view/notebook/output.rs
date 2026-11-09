@@ -474,6 +474,7 @@ impl OutputArea {
 		let copy = Rc::new(copy);
 		let menu = Rc::clone(&copy);
 		let dir = cx.dir.to_owned();
+		let block = cx.block;
 		ui.on(row, EventKind::PointerDown, move |app: &mut Tern, ev| {
 			let secondary = ev.button == PointerButton::Secondary
 				|| (cfg!(target_os = "macos") && ev.mods.secondary);
@@ -482,6 +483,10 @@ impl OutputArea {
 			}
 			ev.prevent();
 			ev.stop();
+			// On the phone a long press on a cell's output is the cell's.
+			if super::phone::held(app, block, ev) {
+				return;
+			}
 			let items = menu_items(&menu, &dir);
 			crate::view::menus::open_at(app, ev.x, ev.y, items);
 		});

@@ -217,7 +217,7 @@ impl Taps {
 	/// pressed alone may become a tap.
 	fn arm(&mut self, press: &KeyPress, at: f64) {
 		if self.down.is_none() && press.lone_modifier().is_some() {
-			self.down = Some((press.key.clone(), at));
+			self.down = Some((press.key, at));
 		}
 	}
 }
@@ -670,8 +670,9 @@ fn interrupt(app: &mut Tern, ev: &mut Event) {
 }
 
 /// Android navigation, not a key for the focused program. Transients keep
-/// their own Escape handlers; only the unobscured phone shell toggles its
-/// drawer. The Android host gives a visible software keyboard Back first.
+/// their own Escape handlers; only the unobscured phone shell goes back
+/// ([`super::phone::back`]: up a level of a child page, else its drawer).
+/// The Android host gives a visible software keyboard Back first.
 pub fn back(app: &mut Tern) -> bool {
 	if !super::phone::on(app)
 		|| super::account::is_shown(app)
@@ -708,6 +709,7 @@ const fn local_keys(app: &Tern) -> bool {
 /// One Escape dismisses one layer of application chrome.
 fn dismiss_chrome(app: &mut Tern) -> bool {
 	stencil_kit::dismiss_top_layer(app)
+		|| super::phone_sheet::escape(app)
 		|| super::tabdrag::cancel(app)
 		|| super::panedrag::cancel(app)
 		|| menus::close(app)
@@ -725,7 +727,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
-	let key = press.key.clone();
+	let key = press.key;
 	// The sign-in dialog owns its keys; window shortcuts stand down.
 	if super::account::is_shown(app) {
 		return;
@@ -1154,7 +1156,7 @@ mod tests {
 	/// it types when nothing took it and no ⌘ or ⌃ is held, the key up.
 	fn type_key(app: &mut Tern, press: &KeyPress) {
 		let KeyPress { key, mods, physical } = press.clone();
-		let down = InputEvent::KeyDown { key: key.clone(), mods, repeat: false, physical };
+		let down = InputEvent::KeyDown { key, mods, repeat: false, physical };
 		if !Ui::handle_input(app, down)
 			&& !mods.primary
 			&& !mods.secondary
@@ -1497,10 +1499,10 @@ mod tests {
 		let option = OPTION;
 		// macOS and the web report ⌥'s own flag after the change, Wayland
 		// before it.
-		assert!(numbers(false, &chord(option.clone(), alt), true));
-		assert!(numbers(false, &chord(option.clone(), NONE), true));
-		assert!(!numbers(true, &chord(option.clone(), NONE), false));
-		assert!(!numbers(true, &chord(option.clone(), alt), false));
+		assert!(numbers(false, &chord(option, alt), true));
+		assert!(numbers(false, &chord(option, NONE), true));
+		assert!(!numbers(true, &chord(option, NONE), false));
+		assert!(!numbers(true, &chord(option, alt), false));
 		// Picking a tab keeps them; typing without ⌥ hides them.
 		assert!(numbers(true, &chord(Key::Char('2'), alt), true));
 		assert!(numbers(true, &chord(Key::Char('2'), alt), false));

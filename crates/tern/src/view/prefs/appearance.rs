@@ -13,11 +13,25 @@
 //! While Tern follows omp's choice the section says so, naming the omp
 //! profile it reads; once a theme is kept here, a button goes back to
 //! following omp.
+//!
+//! On the phone ([`super::super::phone`]) the page leads with a specimen
+//! pinned on top as the page scrolls: a slice of the app (a prompt with
+//! `git log`, an omp reply, the composer) in the kept theme's colors. Under
+//! it the System / Light / Dark segment, with icons, and the themes of the
+//! appearance it shows as full-width rows: Following omp, then the themes
+//! kept lately this session (Recent, [`Look`]), then the rest. A tap keeps
+//! a theme at once; a long press peeks at it: the sheet fades away to show
+//! the window itself in that theme, scaled to a card, with Use and Copy
+//! name under it, until a choice or a press elsewhere. Styles of the window
+//! the phone shell doesn't have (layout, material, tabs, title bar, the
+//! status line, the mouse pointer) are left out there.
 
 use std::collections::BTreeMap;
 
+use serde_json::{Value, json};
 use stencil_color::Rgba;
 use stencil_kit::{
+	Menu, MenuItem,
 	caret::{CaretShape, Pulse, Trail},
 	focus,
 	prefs::{
@@ -29,10 +43,17 @@ use stencil_surface::{Chat, view::TAB_WIDTH};
 use stencil_termview::{CellAdjust, FONT_RANGE};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, Ui, css::Property as P, ui,
+	Event, EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollBlock, Ui, css::Property as P,
+	ui,
 };
 
-use super::Tern;
+use super::{
+	super::{
+		phone,
+		touch::{self, Haptic},
+	},
+	Tern,
+};
 use crate::{
 	profile::{Face, FontStyle},
 	settings::{
@@ -67,20 +88,17 @@ const LINE_HEIGHT_HINT: &str = "Added to each terminal and code row: whole px (2
 
 /// Builds the page.
 pub fn build(app: &mut Tern) {
-	let sec = section(app, "Theme");
-	gallery(app, sec);
-	follow(app, sec);
-
-	let sec = section(app, "Appearance");
-	segmented(
-		app,
-		sec,
-		"Appearance",
-		"Light, dark, or following the system.",
-		&[(ThemePref::System, "System"), (ThemePref::Light, "Light"), (ThemePref::Dark, "Dark")],
-		|s| s.theme,
-		|s, v| s.theme = v,
-	);
+	let phone = phone::on(app);
+	let sec = if phone {
+		phone_head(app)
+	} else {
+		let sec = section(app, "Theme");
+		gallery(app, sec);
+		follow(app, sec);
+		let sec = section(app, "Appearance");
+		appearance(app, sec);
+		sec
+	};
 	font(app, sec);
 	stepper(
 		app,
@@ -161,9 +179,97 @@ pub fn build(app: &mut Tern) {
 		|s, v| s.reduce_motion = v,
 	);
 
-	cursor(app);
+	cursor(app, phone);
 
 	let sec = section(app, "Interface style");
+	// The phone shell has no layout, window material, tab bar or title bar
+	// of its own to style.
+	if !phone {
+		window_style(app, sec);
+	}
+	let densities: Vec<(Density, &str)> = Density::ALL.iter().map(|&d| (d, d.label())).collect();
+	segmented(
+		app,
+		sec,
+		"Density",
+		"Blocks flush against each other, or each a card.",
+		&densities,
+		|s| s.density,
+		|s, v| s.density = v,
+	);
+	if !phone {
+		window_tabs(app, sec);
+	}
+	text(
+		app,
+		sec,
+		"Program icons",
+		"Icons in place of programs' own on tabs, pane rows and parked cards: program=icon pairs \
+		 (codex=provider-openai, nvim=sparkle) by the program (codex, vim, shell) or its command \
+		 (nvim, npm). A plugin's icon for the same program wins. program_icons in settings.json.",
+		"codex=provider-openai",
+		|s| icons_typed(&s.program_icons),
+		|s, v| s.program_icons = icons_read(&v),
+	);
+
+	// What a pane says about itself, the same in every layout: its
+	// directory and branch have one home — the status line while it shows,
+	// else the pane headers.
+	let sec = section(app, "Panes");
+	let heads: Vec<(PaneHeaders, &str)> = PaneHeaders::ALL.iter().map(|&h| (h, h.label())).collect();
+	segmented(
+		app,
+		sec,
+		"Pane headers",
+		"The pane's title with its split, float, zoom and close buttons; never, once a tab is \
+		 split, or on every pane. Without the status line, the header also names the directory and \
+		 branch.",
+		&heads,
+		|s| s.pane_headers,
+		|s, v| s.pane_headers = v,
+	);
+	// The phone's top bar names the directory and branch: no status line.
+	if !phone {
+		switch(
+			app,
+			sec,
+			"Status line",
+			"The focused pane's directory and branch, last run, scrollback and size under the panes. \
+			 While it shows, pane headers keep to the title.",
+			|s| s.status_bar,
+			|s, v| s.status_bar = v,
+		);
+	}
+	switch(
+		app,
+		sec,
+		"tmux status line",
+		"Draw the status line of tmux running in a pane as Tern's own: the session and its windows \
+		 in the pane headers' look, a click switching windows.",
+		|s| s.tmux_status,
+		|s, v| s.tmux_status = v,
+	);
+
+	programs(app);
+}
+
+/// The Appearance row: light, dark, or following the system; returns its
+/// control slot.
+fn appearance(app: &mut Tern, sec: NodeId) -> NodeId {
+	segmented(
+		app,
+		sec,
+		"Appearance",
+		"Light, dark, or following the system.",
+		&[(ThemePref::System, "System"), (ThemePref::Light, "Light"), (ThemePref::Dark, "Dark")],
+		|s| s.theme,
+		|s, v| s.theme = v,
+	)
+}
+
+/// The window's own style (not on the phone): the layout, the material,
+/// its opacity and blur.
+fn window_style(app: &mut Tern, sec: NodeId) {
 	let layouts: Vec<(Layout, &str)> = Layout::ALL.iter().map(|&l| (l, l.label())).collect();
 	let ctl = segmented(
 		app,
@@ -219,16 +325,11 @@ pub fn build(app: &mut Tern) {
 			Steps { min: 0, max: i64::from(MAX_BLUR), step: 4, unit: "pt", zero: Some("Off") },
 		);
 	}
-	let densities: Vec<(Density, &str)> = Density::ALL.iter().map(|&d| (d, d.label())).collect();
-	segmented(
-		app,
-		sec,
-		"Density",
-		"Blocks flush against each other, or each a card.",
-		&densities,
-		|s| s.density,
-		|s, v| s.density = v,
-	);
+}
+
+/// The window's tabs and title bar (not on the phone): along the top or
+/// the side, hiding side tabs, the system's title bar or traffic lights.
+fn window_tabs(app: &mut Tern, sec: NodeId) {
 	segmented(
 		app,
 		sec,
@@ -273,53 +374,11 @@ pub fn build(app: &mut Tern) {
 		|s| s.system_traffic_lights,
 		|s, v| s.system_traffic_lights = v,
 	);
-	text(
-		app,
-		sec,
-		"Program icons",
-		"Icons in place of programs' own on tabs, pane rows and parked cards: program=icon pairs \
-		 (codex=provider-openai, nvim=sparkle) by the program (codex, vim, shell) or its command \
-		 (nvim, npm). A plugin's icon for the same program wins. program_icons in settings.json.",
-		"codex=provider-openai",
-		|s| icons_typed(&s.program_icons),
-		|s, v| s.program_icons = icons_read(&v),
-	);
+}
 
-	// What a pane says about itself, the same in every layout: its
-	// directory and branch have one home — the status line while it shows,
-	// else the pane headers.
-	let sec = section(app, "Panes");
-	let heads: Vec<(PaneHeaders, &str)> = PaneHeaders::ALL.iter().map(|&h| (h, h.label())).collect();
-	segmented(
-		app,
-		sec,
-		"Pane headers",
-		"The pane's title with its split, float, zoom and close buttons; never, once a tab is \
-		 split, or on every pane. Without the status line, the header also names the directory and \
-		 branch.",
-		&heads,
-		|s| s.pane_headers,
-		|s, v| s.pane_headers = v,
-	);
-	switch(
-		app,
-		sec,
-		"Status line",
-		"The focused pane's directory and branch, last run, scrollback and size under the panes. \
-		 While it shows, pane headers keep to the title.",
-		|s| s.status_bar,
-		|s, v| s.status_bar = v,
-	);
-	switch(
-		app,
-		sec,
-		"tmux status line",
-		"Draw the status line of tmux running in a pane as Tern's own: the session and its windows \
-		 in the pane headers' look, a click switching windows.",
-		|s| s.tmux_status,
-		|s, v| s.tmux_status = v,
-	);
-
+/// The Programs section: how omp's chat reads, its composer, edits and tab
+/// width in code.
+fn programs(app: &mut Tern) {
 	let sec = section(app, "Programs");
 	let chats: Vec<(Chat, &str)> = Chat::ALL.iter().map(|&c| (c, c.label())).collect();
 	segmented(
@@ -426,8 +485,8 @@ pub fn build(app: &mut Tern) {
 /// The Cursor section: the caret's shape and blink, its glide, the trails
 /// and pulses it draws where it has focus (stilled under reduced motion),
 /// and where all of it applies: terminals, the chat composer, editors; then
-/// the mouse pointer over terminals.
-fn cursor(app: &mut Tern) {
+/// the mouse pointer over terminals (not on the phone, a finger's).
+fn cursor(app: &mut Tern, phone: bool) {
 	let sec = section(app, "Cursor");
 	let shapes: Vec<(Option<CaretShape>, &str)> = std::iter::once((None, "Auto"))
 		.chain(CaretShape::ALL.iter().map(|&s| (Some(s), s.label())))
@@ -525,6 +584,9 @@ fn cursor(app: &mut Tern) {
 		|s| s.cursor.editors,
 		|s, v| s.cursor.editors = v,
 	);
+	if phone {
+		return;
+	}
 	segmented(
 		app,
 		sec,
@@ -1037,6 +1099,349 @@ fn find(ui: &Ui<Tern>, root: NodeId, class: &str) -> Option<NodeId> {
 	})
 }
 
+/// How many kept themes the phone's list marks Recent and lists first.
+const RECENT: usize = 3;
+
+/// The window's scale while a long press peeks at a theme on it.
+const PEEK_SCALE: f32 = 0.72;
+
+/// Room between the peeked window and its menu (px).
+const PEEK_GAP: f32 = 12.0;
+
+/// The peek menu's height (two rows and the menu's padding, px): the window
+/// and the menu center together on the screen.
+const PEEK_MENU: f32 = 104.0;
+
+/// What the phone's Appearance page keeps for the session (`Prefs::look`;
+/// Settings keeps no list of themes used).
+#[derive(Default)]
+pub struct Look {
+	/// The themes kept lately, newest first (at most [`RECENT`]): the list
+	/// marks them Recent and lists them first.
+	recent: Vec<String>,
+	/// The theme (catalog index) a long press peeks at while its menu shows.
+	peek:   Option<usize>,
+}
+
+/// The phone page's automation state: the Recent themes and the one peeked
+/// at.
+pub(super) fn state(app: &Tern) -> Value {
+	let look = &app.prefs.look;
+	json!({
+		"recent": look.recent,
+		"peek": look.peek.and_then(|i| app.session.themes.get(i)).map(|t| t.name.clone()),
+	})
+}
+
+/// The phone's head of the page: the specimen pinned on top, the System /
+/// Light / Dark segment, then the themes of the appearance it shows; returns
+/// the section the text rows go on in.
+fn phone_head(app: &mut Tern) -> NodeId {
+	let sec = section(app, "Appearance");
+	let ctl = appearance(app, sec);
+	segment_icons(app, ctl);
+	// Search lists rows: no specimen among them.
+	if app.prefs.kit.query().is_empty() {
+		specimen(app, sec);
+	}
+	let sec = section(app, "Theme");
+	theme_list(app, sec);
+	section(app, "Text")
+}
+
+/// Leads the Appearance segment's choices (System, Light, Dark, in that
+/// order) with their icons.
+fn segment_icons(app: &mut Tern, ctl: NodeId) {
+	let ui = &mut app.ui;
+	let Some(seg) = find(ui, ctl, "pf-seg") else {
+		return;
+	};
+	ui.add_class(seg, "ph-ap-seg");
+	for (i, button) in ui.children(seg).to_vec().into_iter().enumerate() {
+		let icon = match i {
+			0 => ui!(ui, button => <i:monitor/>).root,
+			1 => ui!(ui, button => <i:sun/>).root,
+			_ => ui!(ui, button => <i:moon/>).root,
+		};
+		ui.set_attr(icon, "aria-hidden", "true");
+		let first = ui.children(button).first().copied();
+		ui.insert_before(button, icon, first);
+	}
+}
+
+/// The specimen pinned over the page as it scrolls: a slice of the app in
+/// the theme shown (the root's colors): a prompt and `git log` in the
+/// theme's ANSI colors, an omp reply with a code chip and the composer; the
+/// kept theme's name under it. Placed before the Appearance section `sec`.
+fn specimen(app: &mut Tern, sec: NodeId) {
+	let Some(section) = app.ui.parent(sec) else {
+		return;
+	};
+	let Some(into) = app.ui.parent(section) else {
+		return;
+	};
+	let name = kept_name(app);
+	let ui = &mut app.ui;
+	let pv = ui!(ui, into =>
+		<div class="ph-ap-pv">
+			<div class="ph-ap-card" aria-hidden="true">
+				<div class="ph-ap-bar">
+					<span class="ph-ap-mark"><i:terminal/></span>
+					<b>"stencil"</b>
+					<i:search/>
+				</div>
+				<div class="ph-ap-term">
+					<div class="ph-ap-pr"><span class="dir">"~/work/stencil"</span><span class="br">"main ↑1"</span></div>
+					<div class="ph-ap-ln"><span class="go">"› "</span>"git log --oneline -3"</div>
+					<div class="ph-ap-ln"><span class="sha">"a3b457c13"</span>" refactor: restructured core UI"</div>
+					<div class="ph-ap-ln"><span class="sha">"10c160319"</span>" feat: added touch-based access"</div>
+					<div class="ph-ap-ln"><span class="sha">"83d219fd2"</span>" feat: unified interface components"</div>
+				</div>
+				<div class="ph-ap-omp">
+					"Shipped. The fix is in "<code>"composer.rs"</code>", "<span class="ok">"+12"</span>" "<span class="bad">"−3"</span>"."
+				</div>
+				<div class="ph-ap-cmp">
+					<span class="ph">"Ask omp"</span>
+					<span class="chip">"opus"</span>
+					<span class="chip">"high"</span>
+					<span class="send"/>
+				</div>
+			</div>
+			<div class="ph-ap-cap"><span>"Preview"</span><span ref=name class="ph-ap-name">{name}</span></div>
+		</div>
+	)
+	.root;
+	ui.insert_before(into, pv, Some(section));
+}
+
+/// The kept theme's name for the appearance shown.
+fn kept_name(app: &Tern) -> String {
+	let themes = &app.session.themes;
+	themes
+		.get(app.session.theme(app.dark_slot()))
+		.map_or_default(|t| t.name.clone())
+}
+
+/// Whether Tern keeps a theme of its own for appearance `dark` (else it
+/// follows omp's choice).
+const fn pinned(app: &Tern, dark: bool) -> bool {
+	let s = &app.session.settings;
+	if dark {
+		s.theme_dark.is_some()
+	} else {
+		s.theme_light.is_some()
+	}
+}
+
+/// The themes of the appearance shown as full-width rows: Following omp,
+/// then the Recent ones, then the rest. A tap keeps one; a long press peeks
+/// at it on the whole window ([`peek`]). The section's title counts the
+/// themes of each appearance.
+fn theme_list(app: &mut Tern, sec: NodeId) {
+	let dark = app.dark_slot();
+	let themes = &app.session.themes;
+	let kept = pinned(app, dark).then(|| app.session.theme(dark));
+	let rows =
+		listed(themes.iter().map(|t| (t.name.as_str(), t.dark)), dark, &app.prefs.look.recent);
+	let darks = themes.iter().filter(|t| t.dark).count();
+	let (yours, lights) =
+		(themes.iter().filter(|t| t.path.is_some()).count(), themes.iter().len() - darks);
+	let mut counts = vec![(format!("Dark {darks}"), dark), (format!("Light {lights}"), !dark)];
+	if yours > 0 {
+		counts.push((format!("yours {yours}"), false));
+	}
+	// omp's choice for this appearance: what Following omp shows.
+	let omp = |dark| themes.get(themes.chosen(dark, None));
+	let follow = format!(
+		"{} when dark, {} when light",
+		omp(true).map_or("", |t| t.name.as_str()),
+		omp(false).map_or("", |t| t.name.as_str())
+	);
+	let entries: Vec<(Option<usize>, String, Option<String>, crate::themes::Variant)> =
+		std::iter::once(
+			omp(dark).map(|t| (None, String::from("Following omp"), Some(follow), t.variant)),
+		)
+		.flatten()
+		.chain(rows.into_iter().filter_map(|(i, recent)| {
+			let t = themes.get(i)?;
+			Some((Some(i), t.name.clone(), recent.then(|| String::from("Recent")), t.variant))
+		}))
+		.collect();
+
+	let ui = &mut app.ui;
+	if let Some(head) = ui.parent(sec).and_then(|s| ui.children(s).first().copied()) {
+		ui.add_class(head, "ph-ap-head");
+		let cnt = ui!(ui, head => <span class="ph-ap-cnt"/>).root;
+		for (n, (text, on)) in counts.into_iter().enumerate() {
+			if n > 0 {
+				ui!(ui, cnt => <span class="sep">" · "</span>);
+			}
+			ui!(ui, cnt => <span class:on={on}>{text}</span>);
+		}
+	}
+	let list = ui!(ui, sec => <div class="ph-ap-list" role="radiogroup" aria-label="Themes"/>).root;
+	for (index, name, sub, variant) in entries {
+		let on = index == kept;
+		let r = ui!(ui, list =>
+			<button class="ph-ap-r tp-press" class:on={on} role="radio" aria-checked={on.to_string()}
+				aria-label={name.clone()}
+				on:click={move |app: &mut Tern, _| keep(app, index, Haptic::Selection)}>
+				<span ref=sw class="ph-ap-sw" aria-hidden="true">
+					<span ref=fg class="ph-ap-fg">"Aa"</span>
+					<span ref=dots class="ph-ap-dots"/>
+				</span>
+				<span ref=tx class="ph-ap-tx"><span class="ph-ap-n">{name}</span></span>
+				<i:check/>
+			</button>
+		);
+		if let Some(sub) = sub {
+			ui!(ui, r.tx => <span class="ph-ap-s">{sub}</span>);
+		}
+		if let Some(i) = index {
+			ui.set_attr(r.root, "data-i", i.to_string());
+			ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+				// A long press arrives as a secondary press.
+				if ev.button == PointerButton::Secondary {
+					ev.prevent();
+					ev.stop();
+					peek(app, i);
+				}
+			});
+		}
+		ui.set_style(
+			r.sw,
+			InlineStyle::new().with(P::BackgroundColor, Rgba::from(variant.background)),
+		);
+		ui.set_style(r.fg, InlineStyle::new().with(P::Color, Rgba::from(variant.foreground)));
+		for color in variant.swatch().into_iter().take(5) {
+			let dot = ui!(ui, r.dots => <i/>).root;
+			ui.set_style(dot, InlineStyle::new().with(P::BackgroundColor, Rgba::from(color)));
+		}
+	}
+}
+
+/// The phone list's order for appearance `dark` out of the catalog's
+/// `(name, dark)` themes: the catalog indices of that appearance's themes,
+/// the `recent` ones first (newest first), then the rest in catalog order;
+/// each with whether it is recent.
+fn listed<'a>(
+	themes: impl Iterator<Item = (&'a str, bool)>,
+	dark: bool,
+	recent: &[String],
+) -> Vec<(usize, bool)> {
+	let mut rows: Vec<(usize, Option<usize>)> = themes
+		.enumerate()
+		.filter(|&(_, (_, d))| d == dark)
+		.map(|(i, (name, _))| (i, recent.iter().position(|r| r == name)))
+		.collect();
+	rows.sort_by_key(|&(i, at)| (at.unwrap_or(usize::MAX), i));
+	rows.into_iter().map(|(i, at)| (i, at.is_some())).collect()
+}
+
+/// Puts theme `name` first among the `recent` ones, keeping [`RECENT`].
+fn remember(recent: &mut Vec<String>, name: &str) {
+	recent.retain(|r| r != name);
+	recent.insert(0, name.to_owned());
+	recent.truncate(RECENT);
+}
+
+/// Keeps theme `index` for the appearance shown (`None`: follows omp's
+/// choice again) and ends any preview: the whole window retints, the rows'
+/// check and the specimen's name update in place (the list keeps its order
+/// until the page is built again). `feel` plays when the kept theme changed
+/// (a success always: Use from the peek).
+fn keep(app: &mut Tern, index: Option<usize>, feel: Haptic) {
+	let dark = app.dark_slot();
+	let was = pinned(app, dark).then(|| app.session.theme(dark));
+	match index {
+		Some(i) => {
+			let Some(name) = app.session.themes.get(i).map(|t| t.name.clone()) else {
+				return;
+			};
+			app.session.set_theme(dark, i);
+			remember(&mut app.prefs.look.recent, &name);
+		},
+		None => app.session.follow_omp_themes(),
+	}
+	app.prefs.preview = None;
+	super::seen(app);
+	let kept = pinned(app, dark).then(|| app.session.theme(dark));
+	let doc = app.prefs.kit.doc();
+	if let Some(list) = find(&app.ui, doc, "ph-ap-list") {
+		for row in app.ui.children(list).to_vec() {
+			let on = index_of(app, row) == kept;
+			app.ui.toggle_class(row, "on", on);
+			app.ui.set_attr(row, "aria-checked", on.to_string());
+		}
+	}
+	if let Some(label) = find(&app.ui, doc, "ph-ap-name") {
+		let name = kept_name(app);
+		app.ui.set_text(label, &name);
+	}
+	if was != kept || feel != Haptic::Selection {
+		touch::haptic(app, feel);
+	}
+	app.render();
+}
+
+/// A long press on theme `index`'s row: the sheet fades away to show the
+/// window itself in that theme, scaled down to a card, with a menu under it
+/// to use the theme or copy its name. Choosing, or a tap anywhere else,
+/// ends the peek ([`end_peek`]).
+fn peek(app: &mut Tern, index: usize) {
+	let Some(name) = app.session.themes.get(index).map(|t| t.name.clone()) else {
+		return;
+	};
+	let (w, h) = (app.ui.viewport.w, app.ui.viewport.h);
+	let card = h * PEEK_SCALE;
+	let top = ((h - card - PEEK_GAP - PEEK_MENU) / 2.0).max(PEEK_GAP);
+	let html = app.ui.root();
+	app.ui
+		.style(html)
+		.var("--ph-ap-y", format!("{top}px").as_str())
+		.var("--ph-ap-s", PEEK_SCALE.to_string().as_str());
+	app.ui.add_class(html, "ph-ap-peek");
+	app.prefs.look.peek = Some(index);
+	app.prefs.preview = Some(index);
+	touch::haptic(app, Haptic::Medium);
+	let copied = name.clone();
+	Menu::default()
+		.class("ph-ap-menu")
+		.label(format!("Peek at {name}"))
+		.item(
+			MenuItem::new(format!("Use {name}"))
+				.lead(Icon::Check)
+				.on_click(move |app: &mut Tern| keep(app, Some(index), Haptic::Success)),
+		)
+		.item(
+			MenuItem::new("Copy name")
+				.lead(Icon::Copy)
+				.on_click(move |app: &mut Tern| {
+					app.ui.copy(copied.clone());
+					stencil_kit::toast(&mut app.ui, "Copied", &copied);
+				}),
+		)
+		.on_close(end_peek)
+		.open_at(&mut app.ui, w * (1.0 - PEEK_SCALE) / 2.0, top + card + PEEK_GAP);
+	app.render();
+}
+
+/// Ends the peek: the window shows the kept theme at full size again under
+/// the sheet. The menu gave focus back to what had it (the page's Back):
+/// after a touch no focus ring shows, so nothing keeps it.
+fn end_peek(app: &mut Tern) {
+	let Some(index) = app.prefs.look.peek.take() else {
+		return;
+	};
+	app.ui.blur();
+	if app.prefs.preview == Some(index) {
+		app.prefs.preview = None;
+	}
+	let html = app.ui.root();
+	app.ui.remove_class(html, "ph-ap-peek");
+	app.render();
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
 	use std::path::PathBuf;
@@ -1062,6 +1467,112 @@ mod tests {
 				r.y >= g.y && r.y + r.h <= g.y + g.h
 			})
 			.collect()
+	}
+
+	/// Catalog-like `(name, dark)` themes.
+	const THEMES: [(&str, bool); 5] =
+		[("a", true), ("b", false), ("c", true), ("d", true), ("e", false)];
+
+	#[test]
+	fn the_phone_list_shows_one_appearance_with_recent_themes_first() {
+		let recent = vec![String::from("d"), String::from("b")];
+		assert_eq!(listed(THEMES.into_iter(), true, &recent), [(3, true), (0, false), (2, false)]);
+		assert_eq!(listed(THEMES.into_iter(), false, &recent), [(1, true), (4, false)]);
+		assert_eq!(listed(THEMES.into_iter(), true, &[]), [(0, false), (2, false), (3, false)]);
+	}
+
+	#[test]
+	fn keeping_a_theme_puts_it_first_among_a_few_recent_ones() {
+		let mut recent = Vec::new();
+		for name in ["a", "b", "a", "c", "d"] {
+			remember(&mut recent, name);
+		}
+		assert_eq!(recent, ["d", "c", "a"]);
+	}
+
+	/// The phone list's theme rows wholly on screen, with their catalog
+	/// indices.
+	fn phone_rows(app: &mut Tern) -> Vec<(NodeId, usize)> {
+		let list = find(&app.ui, app.prefs.kit.doc(), "ph-ap-list").expect("the theme list");
+		let h = app.ui.viewport.h;
+		let rows: Vec<(NodeId, usize)> = app
+			.ui
+			.children(list)
+			.iter()
+			.filter_map(|&row| Some((row, index_of(app, row)?)))
+			.collect();
+		rows
+			.into_iter()
+			.filter(|&(row, _)| {
+				let r = app.ui.rect(row);
+				r.y >= 0.0 && r.y + r.h <= h
+			})
+			.collect()
+	}
+
+	/// On the phone a tap on a theme's row keeps it at once (checked, and
+	/// Recent the next time the list is built); a long press peeks at
+	/// another on the whole window, keeping nothing, until a press outside
+	/// its menu ends the peek.
+	#[test]
+	fn a_phone_tap_keeps_a_theme_and_a_long_press_only_peeks() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(390.0, 844.0, 3.0);
+		crate::view::phone::Script::Phone(None)
+			.run(&mut app)
+			.expect("the phone shell");
+		prefs::open(&mut app, Some(prefs::Page::Appearance));
+		app.render();
+		app.ui.update(1000.0);
+		app.ui.update(2000.0);
+		let dark = app.dark_slot();
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
+		let mods = Modifiers::default();
+
+		let finger = Pointer {
+			kind: PointerType::Touch,
+			id: 1,
+			pressure: 0.5,
+			primary: true,
+			..Pointer::MOUSE
+		};
+		let (row, index) = phone_rows(&mut app)
+			.into_iter()
+			.find(|&(_, i)| i != app.session.theme(dark))
+			.expect("another theme's row shows");
+		let r = app.ui.rect(row);
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let button = PointerButton::Primary;
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer: finger, mods });
+		input(&mut app, InputEvent::PointerUp { x, y, button, pointer: finger, mods });
+		app.render();
+		assert_eq!(app.session.theme(dark), index, "the tap kept the row's theme");
+		assert!(app.ui.has_class(row, "on"), "the row is checked");
+		let name = app.session.themes.get(index).map(|t| t.name.clone());
+		assert_eq!(app.prefs.look.recent.first(), name.as_ref(), "the theme is recent");
+
+		let (row, other) = phone_rows(&mut app)
+			.into_iter()
+			.find(|&(_, i)| i != index)
+			.expect("a third theme's row shows");
+		let r = app.ui.rect(row);
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let button = PointerButton::Secondary;
+		let pointer = Pointer::MOUSE;
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.render();
+		assert_eq!(prefs::preview(&app), Some(other), "the window shows the peeked theme");
+		assert_eq!(app.prefs.look.peek, Some(other));
+		assert_eq!(app.session.theme(dark), index, "the peek kept nothing");
+
+		let button = PointerButton::Primary;
+		input(&mut app, InputEvent::PointerDown { x: 6.0, y: 6.0, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerUp { x: 6.0, y: 6.0, button, pointer, mods });
+		app.render();
+		assert_eq!(prefs::preview(&app), None, "the press outside ended the peek");
+		assert_eq!(app.prefs.look.peek, None);
+		assert_eq!(app.session.theme(dark), index, "the window keeps the tapped theme");
 	}
 
 	/// A finger dragged up from a tile pans the gallery and previews

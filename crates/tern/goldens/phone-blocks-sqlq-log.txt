@@ -1,0 +1,13 @@
+# SQLite SQL log page on an iPhone (blocks-06): the log as a page behind the clock, newest
+# entry first, each re-runnable from its long-press menu.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+sqlite area execute
+sqlite execute text "SELECT count(*) FROM tracks;"
+sqlite execute run
+sqlite log on
+wait 900
+shot phone-blocks-sqlq-log

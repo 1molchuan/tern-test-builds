@@ -1,0 +1,291 @@
+/* The file page on the phone (html.tn-phone, view/file/phone.rs): a file is
+   a page under the phone's top bar, which names it. The desktop's toolbar
+   leaves the top: crumbs, ‹ › history, Ln/Col and ⋯ go (the title, its
+   Jump sheet and the ⋯ sheet stand for them), and what stays (Find, the
+   view's tools, the mode switch, the changes chip, Edit or Save) floats at
+   the foot as one pill: the chat composer's shape and inset, concentric
+   with the screen's corners (--ph-island, phone.css). */
+
+.ed .ed-ph {
+	display: none;
+}
+
+html.tn-phone {
+	.ed.touch {
+		/* the text runs under the pill, its last lines scrolling clear */
+		--ed-pill: 48px;
+		--ed-pill-clear: calc(var(--ed-pill) + var(--ph-island) + 8px);
+
+		> .ed-bar {
+			position: absolute;
+			z-index: 6;
+			left: var(--ph-island);
+			right: var(--ph-island);
+			bottom: var(--ph-island);
+			height: var(--ed-pill);
+			padding: 0 4px;
+			gap: 4px;
+			border-radius: 24px;
+			border: 0;
+			background: var(--modal-bg);
+			backdrop-filter: var(--modal-filter);
+			box-shadow:
+				0 0 0 1px var(--l2),
+				0 12px 32px -10px rgba(0, 0, 0, 0.45),
+				inset 0 1px 0 var(--glass-hi);
+			/* the desktop's location, history, facts and ⋯ */
+			.ed-nav,
+			.ed-loc,
+			.ed-loc-in,
+			.ed-chips,
+			.ed-facts,
+			.ed-mode-t,
+			.ed-more {
+				display: none;
+			}
+			.ed-ph {
+				display: inline-flex;
+				&[hidden] {
+					display: none;
+				}
+			}
+		}
+		/* the pill's controls are a thumb's */
+		.ed-ph-find {
+			width: 40px;
+			height: 40px;
+			border-radius: 20px;
+			color: var(--t2);
+		}
+		.ed-ph-end {
+			align-items: center;
+			gap: 6px;
+			margin-left: auto;
+			> button {
+				display: inline-flex;
+				align-items: center;
+				gap: 6px;
+				height: 40px;
+				padding: 0 16px;
+				border-radius: 20px;
+				font: 550 15px/1 var(--sans);
+				color: #0b0b0d;
+				background-color: #f4f4f5;
+				box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+				transition: transform 0.3s var(--out);
+				&:active {
+					transform: scale(0.95);
+					transition: transform 0.1s var(--out);
+				}
+				&[hidden] {
+					display: none;
+				}
+				.ico {
+					width: 15px;
+					height: 15px;
+				}
+			}
+		}
+		/* the git changes chip: `3 changes` in the warn tone */
+		.ed-chip.git {
+			height: 32px;
+			padding: 0 12px;
+			border-radius: 16px;
+			font: 500 13px/1 var(--mono);
+		}
+		/* the mode switch: words, a thumb's height */
+		.mode-seg {
+			height: 36px;
+			border-radius: 18px;
+			.seg-opt,
+			button {
+				min-width: 64px;
+				height: 32px;
+				border-radius: 16px;
+				font: 500 14px/1 var(--sans);
+			}
+		}
+		.ed-body {
+			padding-bottom: 0;
+		}
+		/* editing: the keyboard is up, the key strip (file-phone-code.css)
+		   stands where the pill was */
+		&.editing > .ed-bar {
+			display: none;
+		}
+		/* a file Tern can't draw: its card holds Open in… and View as hex,
+		   the pill would be empty */
+		&:has(> .ed-body > .ed-card.on > .ed-meta) > .ed-bar {
+			display: none;
+		}
+		/* Markdown: the properties fold into one row a tap opens; task boxes
+		   take a finger */
+		.md .code.mde-meta {
+			min-height: var(--tp-row);
+			&:not(.open) pre,
+			&:not(.open) .code-head {
+				display: none;
+			}
+			&::before {
+				font: 500 var(--tp-meta) / 20px var(--sans);
+			}
+			/* folded: one row, its chevron saying a tap opens it */
+			&:not(.open) {
+				display: flex;
+				align-items: center;
+				padding-top: 0;
+				padding-bottom: 0;
+				&::before {
+					margin-bottom: 0;
+					color: var(--t2);
+				}
+				&::after {
+					content: '›';
+					margin-left: auto;
+					font: 400 20px/1 var(--sans);
+					color: var(--t3);
+				}
+			}
+		}
+		/* a 22px box drawn, a 44px target: the clear border is the finger's
+		   (the fill and ring stop at it) */
+		.md .cb.toggle {
+			width: 22px;
+			height: 22px;
+			margin: -9px 0 -11px -11px;
+			border: 11px solid transparent;
+			border-radius: 17px;
+			background-clip: padding-box;
+			box-sizing: content-box;
+			.ico {
+				width: 15px;
+				height: 15px;
+			}
+		}
+	}
+
+	/* Quick Look's card (quicklook.rs) under a finger: its Open a thumb's */
+	.tn-ql .tn-ql-open {
+		min-height: 36px;
+		padding: 0 14px;
+	}
+	.ed.touch .ed-chip.git .ed-chip-dot {
+		font-size: 11px;
+	}
+
+	/* the top bar while editing (view/file/phone.rs `sync_bar`): Undo, Redo
+	   and Done take the place of the bar's own tools */
+	#tn-ph-top.ph-editing .ph-tools {
+		display: none;
+	}
+	.fp-tools {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		.icon-btn {
+			width: var(--tp-ctl);
+			height: var(--tp-ctl);
+			border-radius: 22px;
+			color: var(--t1);
+			&[aria-disabled='true'],
+			&[disabled] {
+				color: var(--t4);
+			}
+		}
+		.fp-done {
+			height: 36px;
+			padding: 0 16px;
+			border-radius: 18px;
+			font: 550 15px/1 var(--sans);
+			color: #0b0b0d;
+			background-color: #f4f4f5;
+		}
+		[hidden] {
+			display: none;
+		}
+	}
+	/* the title's line: the save state's tone */
+	#tn-ph-top .ph-sub {
+		&[data-tone='warn'] {
+			color: var(--warn);
+		}
+		&[data-tone='ok'] {
+			color: var(--ok);
+		}
+		&[data-tone='bad'] {
+			color: var(--bad);
+		}
+	}
+
+	/* the Jump sheet: a line or symbol field, the path's folders as chips,
+	   the outline with its lines, the current symbol tinted */
+	.fp-jump {
+		.fp-jump-f {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			height: var(--tp-ctl);
+			margin: 4px 16px 12px;
+			padding: 0 14px;
+			border-radius: 12px;
+			background-color: var(--l1);
+		}
+		.fp-jump-h {
+			font: 500 15px/1 var(--mono);
+			color: var(--t3);
+		}
+		.fp-jump-in {
+			flex: 1;
+			min-width: 0;
+			height: 100%;
+			border: 0;
+			background: transparent;
+			font: 400 16px/1 var(--sans);
+			color: var(--t1);
+		}
+		.fp-chips {
+			display: flex;
+			gap: 8px;
+			margin: 0 16px 16px;
+			overflow-x: auto;
+			scrollbar-width: none;
+		}
+		.fp-chip {
+			display: inline-flex;
+			flex: none;
+			align-items: center;
+			gap: 6px;
+			height: 36px;
+			padding: 0 12px;
+			border-radius: 10px;
+			font: 500 13px/1 var(--mono);
+			color: var(--t2);
+			background-color: var(--l1);
+			.ico {
+				width: 14px;
+				height: 14px;
+			}
+		}
+		.fp-sym {
+			.fp-sym-k {
+				width: 52px;
+				flex: none;
+				font: 400 12px/1 var(--mono);
+				color: var(--t3);
+			}
+			.ps-val {
+				font-variant-numeric: tabular-nums;
+			}
+			&.on {
+				background-color: rgb(from var(--accent) r g b / 14%);
+				box-shadow: inset 2px 0 0 var(--accent);
+			}
+		}
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .ed.touch .ed-ph-end > button:active {
+		transform: none;
+	}
+}

@@ -60,11 +60,13 @@ mod appearance;
 mod carly;
 mod databases;
 pub(super) mod git;
+mod host;
 mod hosts;
 mod keyboard;
 mod lenses;
 mod notebooks;
 mod pages;
+mod phone;
 mod plugins;
 mod prompt;
 mod remote;
@@ -293,6 +295,7 @@ type Shape = (
 	u64,
 	u64,
 	Option<(u8, u64, Vec<(String, At)>)>,
+	Option<crate::session::hosts::HostId>,
 );
 
 /// The mounted preferences.
@@ -304,6 +307,8 @@ pub struct Prefs {
 	remote:         remote::Remote,
 	/// The theme the gallery previews (catalog index).
 	preview:        Option<usize>,
+	/// The phone's Appearance page: Recent themes and the peek.
+	look:           appearance::Look,
 	/// The settings as the page last saw them (text fields aside): a
 	/// change from elsewhere rebuilds the page.
 	seen:           Option<Settings>,
@@ -318,6 +323,15 @@ pub struct Prefs {
 	/// The font zoom the sheet's content was last laid out at (0 before
 	/// the first sync).
 	zoom:           f32,
+	/// The host whose page shows over Hosts on the phone (a level inside it).
+	host:           Option<crate::session::hosts::HostId>,
+	/// The phone's Hosts page as it last showed the hosts: a change
+	/// rebuilds it.
+	hosts_seen:     Option<host::Seen>,
+	/// A phone host page's countdown to its link's next try.
+	countdown:      host::Countdown,
+	/// The phone's edge pull (Back's twin).
+	edge:           phone::Edge,
 	/// The Terminal page's prompt style and shape pickers.
 	prompt:         prompt::Picker,
 	/// The Terminal page's prompt segment designer.
@@ -535,10 +549,13 @@ impl PrefsApp for Tern {
 		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 		let agents = 0;
 		let remote = remote::key(self);
-		(hosts, attached, self.dark_slot(), git, plugins, tasks, agents, remote)
+		(hosts, attached, self.dark_slot(), git, plugins, tasks, agents, remote, self.prefs.host)
 	}
 
 	fn groups(&self) -> Vec<Group<Page>> {
+		if super::phone::on(self) {
+			return phone::groups();
+		}
 		const SYSTEM: [Page; 3] = [Page::Sessions, Page::Hosts, Page::Advanced];
 		let app = Page::ALL
 			.into_iter()
@@ -561,13 +578,18 @@ impl PrefsApp for Tern {
 			Page::Git => git::build(self),
 			Page::Plugins => plugins::build(self),
 			Page::Sessions => pages::sessions(self),
+			Page::Hosts if super::phone::on(self) => host::build(self),
 			Page::Hosts => hosts::build(self),
 			Page::Advanced => pages::advanced(self),
 		}
-		remote::mark_rest(self);
+		// The phone's host list and pages hold machines, not settings.
+		if !(page == Page::Hosts && super::phone::on(self)) {
+			remote::mark_rest(self);
+		}
 	}
 
 	fn showing(&mut self, page: Page) {
+		self.prefs.host = None;
 		if page == Page::Git {
 			git::showing(self);
 		}
@@ -582,7 +604,33 @@ impl PrefsApp for Tern {
 		remote::clearing(self);
 	}
 
+	fn subpage(&self) -> Option<String> {
+		let id = self.prefs.host?;
+		self.session.host(id).map(|h| h.name.clone())
+	}
+
+	fn leave_subpage(&mut self) {
+		self.prefs.host = None;
+	}
+
+	fn nav_row(&mut self, page: Page, row: NodeId) {
+		phone::nav_row(self, page, row);
+	}
+
+	fn nav_group(&mut self, label: &'static str, items: NodeId) {
+		phone::nav_group(self, label, items);
+	}
+
+	fn suggest(&mut self, label: &str, value: &str) -> Vec<String> {
+		phone::suggest(label, value)
+	}
+
+	fn feel(&mut self, feel: kit::Feel) {
+		phone::feel(self, feel);
+	}
+
 	fn closed(&mut self) {
+		self.prefs.host = None;
 		prompt::end_preview(self);
 		self.prefs.seen = None;
 		self.prefs.prompt = prompt::Picker::default();
@@ -622,6 +670,9 @@ pub fn open(app: &mut Tern, page: Option<Page>) {
 	if super::phone::on(app) {
 		app.ui.blur();
 		kit::set_stacked(app, true);
+		let exit = super::tabbar::active_title(app)
+			.unwrap_or_else(|| app.session.current_space().name.clone());
+		kit::set_exit(app, &exit);
 		match page {
 			Some(page) => kit::show(app, page),
 			None => kit::list(app),
@@ -635,6 +686,26 @@ pub fn open(app: &mut Tern, page: Option<Page>) {
 	app.ui.blur();
 	kit::show(app, page);
 	kit::focus_search(app);
+}
+
+/// Opens host `id`'s page.
+///
+/// On the phone Settings › Computers and hosts ›
+/// the host (its connection, the failure, Retry now, who you are there and
+/// who else is, its actions), elsewhere Settings › Hosts. A connection
+/// banner's Details opens it.
+pub fn open_host(app: &mut Tern, id: crate::session::hosts::HostId) {
+	open(app, Some(Page::Hosts));
+	if super::phone::on(app) && app.session.host(id).is_some() {
+		app.prefs.host = Some(id);
+		app.render();
+	}
+}
+
+/// Shows host `id`'s page over Hosts (the phone's host rows push it).
+fn push_host(app: &mut Tern, id: crate::session::hosts::HostId) {
+	app.prefs.host = Some(id);
+	app.render();
 }
 
 /// Settings' shortcut (⌘, / Ctrl+,): open with focus, it closes the sheet;
@@ -707,6 +778,7 @@ pub fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
 	kit::mount(app, stage, kit::Options { title: "Settings", search: true, form: Form::Sheet });
 	let root = app.prefs.kit.root();
+	phone::mount(app, root);
 	let ui = &mut app.ui;
 	let grip = ui!(ui, root =>
 		<div class="tn-pf-grip" title="Drag to resize · double-click for the default width"
@@ -827,6 +899,7 @@ pub fn sync(app: &mut Tern) {
 		.then(|| scroller(app).map(|s| (s, app.ui.node(s).scroll[1] * zoom / app.prefs.zoom)))
 		.flatten();
 	app.prefs.zoom = zoom;
+	host::sync(app);
 	if open {
 		let now = discrete(&app.session.settings);
 		if app.prefs.seen.as_ref() != Some(&now) {
@@ -899,6 +972,7 @@ pub fn state(app: &Tern) -> Value {
 			"query": p.kit.query(),
 			"preview": p.preview.and_then(|i| app.session.themes.get(i)).map(|t| t.name.clone()),
 			"prompt_preview": prompt::state(app),
+			"look": appearance::state(app),
 		}),
 	}
 }
@@ -913,8 +987,9 @@ pub enum Script {
 	/// Previews a theme in the preferences gallery as if hovered.
 	#[op("prefs preview {theme}")]
 	Preview(String),
-	/// Makes the Hosts page read pinned host keys from the file instead of
-	/// Tern's `known_hosts`.
+	/// Makes the Hosts page read pinned host keys from a copy of the file
+	/// instead of Tern's `known_hosts` (forgetting a key leaves the file
+	/// as it is).
 	#[op("prefs known-hosts {file}")]
 	KnownHosts(Fixture),
 	/// Closes the preferences page.
@@ -951,7 +1026,15 @@ impl Script {
 				appearance::preview(app, Some(index));
 			},
 			Self::KnownHosts(file) => {
-				app.prefs.known = Some(file.path().to_owned());
+				// One copy per command: windows in one process keep theirs.
+				static COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+				let n = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+				let copy =
+					std::env::temp_dir().join(format!("tern-known-hosts-{}-{n}", std::process::id()));
+				std::fs::copy(file.path(), &copy).map_err(|e| {
+					CommandError::Failed(format!("cannot copy {}: {e}", file.path().display()))
+				})?;
+				app.prefs.known = Some(copy);
 				kit::refresh(app);
 				app.render();
 			},

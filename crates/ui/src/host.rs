@@ -321,6 +321,16 @@ impl Document {
 		self.input.drain_host_requests(out);
 	}
 
+	/// Brings a host's software keyboard up for the focused field, as a
+	/// finger's tap on it would ([`HostRequest::Tapped`]).
+	///
+	/// For a gesture that asks to type without tapping a field: a long press
+	/// that opens a composer and focuses it. Hosts without a software keyboard
+	/// drop the request.
+	pub const fn raise_keyboard(&mut self) {
+		self.input.tapped = Some(PointerType::Touch);
+	}
+
 	/// Puts `text` on the clipboard: the host takes it after this turn,
 	/// replacing what an earlier copy of the turn put there.
 	pub fn copy(&mut self, text: String) {

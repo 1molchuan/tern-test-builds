@@ -1,0 +1,28 @@
+# Peeking at a split tab's other pane from a chat on an iPhone (chat-actions-05): the tab holds an
+# omp chat and a terminal beside it, so the top bar's title counts its panes (`2/2`). A long press on
+# the title raises the peek over the chat at its Large detent: the terminal's icon and name with
+# Switch and Done in its header, the terminal itself, live, in its frame, and Copy last output and
+# Quote in omp at its foot (`phone-chat-actions-peek`). Done closes it back onto the chat as it was
+# (`phone-chat-actions-peek-done`). A tap on the title still opens the switcher, whose first row is
+# Peek at other panes (`phone-chat-actions-peek-switcher`).
+size 390 844 3
+phone
+home-indicator 34
+ready
+split right
+ready
+run "echo running 3 tests; echo test tool::head ... ok; echo test tool::tail ... ok; echo test tool::exit ... ok; echo test result: ok. 3 passed"
+focus left
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
+wait 300
+touch down 1 110 26
+wait 700
+touch up 1 110 26
+wait 900
+shot phone-chat-actions-peek
+click .ps-done
+wait 700
+shot phone-chat-actions-peek-done
+click .ph-head
+wait 700
+shot phone-chat-actions-peek-switcher

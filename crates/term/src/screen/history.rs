@@ -55,8 +55,21 @@ pub(super) struct LastVisitedPrompt {
 impl Screen {
 	/// Lines in the scrollback.
 	#[must_use]
-	pub fn history_len(&self) -> usize {
+	pub const fn history_len(&self) -> usize {
 		self.history.len()
+	}
+
+	/// Command blocks the scrollback and the screen hold: the lines the
+	/// shell marked as a prompt's start (`OSC 133;A`, shell integration).
+	/// A pass over every kept line; zero without shell integration.
+	#[must_use]
+	pub fn prompt_starts(&self) -> usize {
+		let history = (0..self.history.len()).filter_map(|i| self.history.get(i));
+		let grid = (0..self.rows).filter_map(|r| self.grid.get(r));
+		history
+			.chain(grid)
+			.filter(|line| line.prompt == Prompt::Start)
+			.count()
 	}
 
 	/// Lines that ever entered the scrollback, the ones its cap dropped

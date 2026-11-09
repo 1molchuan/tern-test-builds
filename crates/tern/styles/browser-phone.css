@@ -1,0 +1,122 @@
+/* The browser block on the phone (view/browser.rs): the page full-bleed and the toolbar a Safari-style glass
+   address pill at the foot, in the thumb's reach: ‹ › with 44px targets (clear of the 20px left-edge
+   strip), the address, and ⋯ for the actions sheet (Reload, Find on page, Copy link, Share…, Open in
+   Safari, Website data, Web Inspector), which takes over the reload, profile chip and open-outside
+   buttons. While the page is read (the web view reports it scrolling down) the pill shrinks to a line holding
+   the page's host, centered (.bw-short); scrolling up or a tap brings it back. */
+
+.bw-more,
+.bw-url {
+	display: none;
+}
+
+html.tn-phone {
+	.tn-pane .kit-web-bar {
+		order: 3;
+		height: 56px;
+		margin: 6px 12px 8px 16px;
+		padding: 0 6px;
+		gap: 2px;
+		border-radius: 28px;
+		background: light-dark(var(--pop-bg), var(--raise));
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 12px 30px -16px rgba(0, 0, 0, 0.6),
+			inset 0 1px 0 var(--glass-hi);
+		transition:
+			height 0.3s var(--ease),
+			margin 0.3s var(--ease);
+		> div:not(.kit-web-nav):not(.kit-web-addr),
+		.kit-web-chip {
+			display: none;
+		}
+		.kit-web-nav {
+			gap: 0;
+			.kit-web-btn:nth-child(3) {
+				display: none;
+			}
+		}
+		.kit-web-btn {
+			width: 44px;
+			height: 44px;
+			border-radius: 22px;
+			.ico {
+				width: 20px;
+				height: 20px;
+			}
+		}
+		.bw-more {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			background-color: transparent;
+		}
+		.kit-web-field.fld {
+			position: relative;
+			height: 44px;
+			padding: 0 16px;
+			border-radius: 22px;
+			background-color: var(--l1);
+		}
+		.kit-web-url.fld-in {
+			height: 44px;
+			font: 400 var(--tp-text) / 1 var(--sans);
+			color: var(--t1);
+		}
+		/* the address centered over the field while it doesn't have the keys */
+		.fld.bw-lab:not(:focus-within) {
+			.kit-web-url.fld-in {
+				color: transparent;
+			}
+			.bw-url {
+				display: block;
+				position: absolute;
+				inset: 0 16px;
+				overflow: hidden;
+				font: 400 var(--tp-text) / 44px var(--sans);
+				text-align: center;
+				text-overflow: ellipsis;
+				white-space: nowrap;
+				color: var(--t1);
+				pointer-events: none;
+			}
+		}
+	}
+	.tn-pane .kit-web-prog {
+		top: 0;
+	}
+
+	/* reading: one line of address, nothing else */
+	.tn-pane .kit-web.bw-short .kit-web-bar {
+		height: 32px;
+		margin: 2px 48px 4px;
+		.kit-web-nav,
+		.bw-more {
+			display: none;
+		}
+		.kit-web-field.fld {
+			height: 32px;
+			background-color: transparent;
+		}
+		.kit-web-url.fld-in {
+			height: 32px;
+		}
+		.fld.bw-lab .bw-url {
+			font: 500 var(--tp-meta) / 32px var(--sans);
+			color: var(--t2);
+		}
+	}
+
+	/* the actions sheet's Find on page field */
+	.bw-actions .bw-find.fld {
+		height: 44px;
+		margin: 4px 16px 0;
+		padding: 0 14px;
+		border-radius: 12px;
+		background-color: var(--ps-face, var(--l1));
+		.fld-in {
+			height: 44px;
+			font: 400 var(--tp-text) / 1 var(--sans);
+		}
+	}
+}

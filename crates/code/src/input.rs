@@ -1057,6 +1057,12 @@ fn history<A: CodeHost>(app: &mut A, id: u64, slot: u32, redo: bool) {
 	report(app, id, did);
 }
 
+/// Types `s` at every selection, as the keyboard would (a phone's key
+/// strip).
+pub fn type_text<A: CodeHost>(app: &mut A, id: u64, slot: u32, s: &str) {
+	run(app, id, slot, |cx| edit::insert(cx, s));
+}
+
 /// "Revert change" in the hunk peek: one undoable edit back to the base.
 pub fn revert<A: CodeHost>(app: &mut A, id: u64, slot: u32) {
 	let did = {
@@ -1387,6 +1393,7 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 	enum Then {
 		Nothing,
 		Menu(MenuContext),
+		Peek(OpenTarget, stencil_ui::gfx::Rect, MenuContext),
 		Open(OpenTarget),
 		Moved,
 	}
@@ -1405,7 +1412,22 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 			|| (Keymap::HOST.ctrl_click_is_secondary()
 				&& ev.mods.secondary
 				&& ev.button == PointerButton::Primary);
-		let then = if secondary {
+		// A finger's long press on a link or path: its Quick Look.
+		let peek = if secondary && touch && !in_gutter {
+			view.link_box(ui, &doc, at)
+		} else {
+			None
+		};
+		let then = if let Some((target, rect)) = peek {
+			view.pan = None;
+			Then::Peek(target.clone(), rect, MenuContext::Text {
+				selection: view.sels.iter().any(|s| !s.is_empty()),
+				target:    Some(target),
+				read_only: doc.read_only(),
+				block:     false,
+				diagram:   false,
+			})
+		} else if secondary {
 			let inside = view.sels.iter().any(|s| s.range().contains(&at));
 			if touch {
 				// A long press: the finger is done panning; outside the
@@ -1452,6 +1474,17 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 			let line = doc.text.byte_to_line(at);
 			// A press on a fold chevron folds or unfolds its line.
 			if in_gutter && view.fold_press(ui, &doc, row, ev.x - origin.x) {
+				return true;
+			}
+			// A finger's tap on a change's gutter bar (the whole gutter is
+			// its target): the hunk bar unfolds under it, or folds.
+			if touch
+				&& in_gutter
+				&& let Some(i) = view.hunk_on_row(row)
+			{
+				if view.tap_hunk(ui, &doc, i) {
+					ui.after(0.0, |app: &mut A| app.feel(crate::Feel::Selection));
+				}
 				return true;
 			}
 			// A press on a git marker: inline, it shows or hides the change's
@@ -1517,6 +1550,11 @@ fn press<A: CodeHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 	match then {
 		Then::Nothing => {},
 		Then::Menu(ctx) => app.menu(id, x, y, ctx),
+		Then::Peek(target, rect, ctx) => {
+			if !app.peek(id, &target, rect) {
+				app.menu(id, x, y, ctx);
+			}
+		},
 		Then::Open(target) => app.open(id, &target, mods),
 		Then::Moved => app.selection_changed(id),
 	}

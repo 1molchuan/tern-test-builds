@@ -534,6 +534,13 @@ impl Screen {
 		}
 		self.command_running = false;
 		self.last_exit_status = exit_status;
+		// The bar of the prompt it ran at, still live over it, keeps how it
+		// ended.
+		self.edit_live_bar(|slot| {
+			if let Some(bar) = slot {
+				bar.set_status(exit_status);
+			}
+		});
 		// Long output folds.
 		self.elide_finished();
 		// Keyboard modes a killed program pushed on the main screen and never

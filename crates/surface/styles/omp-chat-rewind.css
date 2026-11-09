@@ -1,0 +1,249 @@
+/* omp's rewind page (esc esc, `o` role omp.rewind) on a phone (rewind.rs): the bar docked under the
+   replay becomes a two-row panel for the thumb. Row one is the view's pad: ⌃ ⌄ steppers, the
+   position in mono and a Prompts | Every step segmented control; omp's title, position and key hints
+   give way to it. Row two is omp's own Cancel, a quiet text button, and Rewind here, the one white
+   primary pill. At a fork, pills name the branches over one full-width column, the others hidden.
+   Desktop keeps omp-transcript.css's page as it is. */
+
+html.tn-phone {
+	.sf-row[data-role='omp.rewind.bar'] {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 0;
+		padding: 2px 12px 6px;
+		border-radius: 24px;
+		font: var(--tp-text) / 1.3 var(--sans);
+		/* omp's title, position and key hints: the pad stands in for them */
+		> .sf-text,
+		> [data-role='omp.overlay.hints'] {
+			display: none;
+		}
+		/* the filter field, while a hardware keyboard's `f` has it open */
+		> .sf-input {
+			flex: none;
+			margin: 4px 0 8px;
+		}
+		> [data-role='omp.actions'] {
+			flex: none;
+			justify-content: space-between;
+			gap: var(--tp-gap);
+			padding: 8px 0 0;
+			box-shadow: inset 0 1px 0 var(--l1);
+			> .sf-spacer,
+			.sf-kbd {
+				display: none;
+			}
+			> [data-role='omp.btn'] {
+				height: var(--tp-ctl);
+				padding: 0 12px;
+				border-radius: 999px;
+				font: 500 var(--tp-text) / 1 var(--sans);
+				color: var(--t2);
+				background: none;
+				box-shadow: none;
+				&:active {
+					background-color: var(--l1);
+				}
+			}
+			/* Rewind here: white, dipping .95 on a snappy spring, released bouncy */
+			> .sf-rw-primary {
+				height: calc(var(--tp-ctl) + 4px);
+				padding: 0 22px;
+				gap: 8px;
+				font: 600 16px / 1 var(--sans);
+				color: light-dark(#fff, #0a0a0b);
+				background: light-dark(#111113, #fff);
+				box-shadow: none;
+				transition: transform 0.5s spring(500ms, 0.3);
+				&:hover {
+					color: light-dark(#fff, #0a0a0b);
+					background: light-dark(#111113, #fff);
+					box-shadow: none;
+				}
+				&:active {
+					transform: scale(0.95);
+					background: light-dark(#2a2a2e, #e6e6e8);
+					transition: transform 0.5s spring(500ms, 0.15);
+				}
+			}
+		}
+	}
+	.sf-rw-glyph {
+		display: inline-flex;
+		.ico {
+			width: 16px;
+			height: 16px;
+		}
+	}
+
+	/* the pad: steppers · position · segmented control */
+	.sf-rw-pad {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 0 8px;
+	}
+	.sf-rw-steps {
+		display: flex;
+		flex: none;
+		border-radius: 999px;
+		background: var(--l1);
+	}
+	.sf-rw-step {
+		display: grid;
+		place-items: center;
+		width: 40px;
+		height: var(--tp-ctl);
+		border-radius: 999px;
+		color: var(--t1);
+		.ico {
+			width: 18px;
+			height: 18px;
+		}
+	}
+	.sf-rw-at {
+		flex: none;
+		font: 13px/1 var(--mono);
+		font-variant-numeric: tabular-nums;
+		color: var(--t2);
+		white-space: nowrap;
+	}
+	.sf-rw-seg {
+		position: relative;
+		display: flex;
+		flex: 1 1 auto;
+		min-width: 0;
+		height: var(--tp-ctl);
+		padding: 3px;
+		border-radius: 999px;
+		background: var(--l1);
+	}
+	/* the thumb under the choice slides between the halves */
+	.sf-rw-thumb {
+		position: absolute;
+		top: 3px;
+		bottom: 3px;
+		left: 3px;
+		width: calc(50% - 3px);
+		border-radius: 999px;
+		background: rgb(from var(--accent) r g b/14%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
+		transition: transform 0.5s spring(500ms, 0.15);
+	}
+	.sf-rw-every > .sf-rw-thumb {
+		transform: translateX(100%);
+	}
+	.sf-rw-opt {
+		position: relative;
+		flex: 1 1 0;
+		min-width: 0;
+		border-radius: 999px;
+		font: 500 14px/1 var(--sans);
+		color: var(--t2);
+		white-space: nowrap;
+		&[aria-checked='true'] {
+			color: var(--accent);
+		}
+	}
+	.sf-still .sf-rw-thumb {
+		transition: transform 0.15s var(--ease);
+	}
+
+	/* the page: omp's caption over the picked turn wraps rather than running off the screen */
+	[data-role='omp.rewind.here'].sf-text {
+		position: relative;
+		padding-left: 22px;
+		white-space: pre-wrap;
+		font-size: var(--tp-meta);
+		/* the ↺ hangs in the gutter: lines that wrap start beside it, not under it */
+		> .sf-t-icon:first-child {
+			position: absolute;
+			left: 0;
+			top: 2px;
+			margin: 0;
+		}
+	}
+
+	/* a fork: the branch pills, then the active branch alone at full width */
+	.sf-row[data-role='omp.rewind.strip'] {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 14px;
+		overflow: visible;
+		padding: 2px 0 8px;
+	}
+	.sf-col[data-role='omp.rewind.branch'] {
+		flex: none;
+		padding: 0;
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+		opacity: 1;
+		&:not([data-tone='accent']) {
+			display: none;
+		}
+		> [data-role='omp.rewind.branch.head'] {
+			display: none;
+		}
+	}
+	[data-role='omp.rewind.branch'] [data-mark='pick']::after {
+		left: -14px;
+	}
+	.sf-rw-pills {
+		display: flex;
+		gap: 8px;
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	.sf-rw-pill {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		gap: 8px;
+		max-width: 78%;
+		height: var(--tp-ctl);
+		padding: 0 16px;
+		border-radius: 999px;
+		font: 15px/1 var(--sans);
+		color: var(--t2);
+		box-shadow: inset 0 0 0 1px var(--l2);
+		.ico {
+			flex: none;
+			width: 16px;
+			height: 16px;
+			color: var(--t3);
+		}
+		.sf-rw-pill-n {
+			flex: none;
+			font: 13px/1 var(--mono);
+			color: var(--t3);
+		}
+		.sf-rw-pill-label {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		&.sf-on {
+			color: var(--t1);
+			background-color: rgb(from var(--accent) r g b/12%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+			.ico,
+			.sf-rw-pill-n {
+				color: var(--accent);
+			}
+		}
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .sf-rw-thumb {
+		transition: transform 0.15s var(--ease);
+	}
+	html.tn-phone .sf-row[data-role='omp.rewind.bar'] > [data-role='omp.actions'] > .sf-rw-primary {
+		&,
+		&:active {
+			transition: transform 0.15s var(--ease);
+		}
+	}
+}

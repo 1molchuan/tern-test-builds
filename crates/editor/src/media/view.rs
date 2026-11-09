@@ -203,6 +203,8 @@ pub struct MediaView {
 	model_facts:   Option<ModelFacts>,
 	/// What shows changed since the host last asked.
 	facts_changed: bool,
+	/// A finger drives the views ([`MediaView::set_touch`]).
+	touch:         bool,
 }
 
 impl MediaView {
@@ -227,6 +229,24 @@ impl MediaView {
 			external_card: true,
 			model_facts: None,
 			facts_changed: false,
+			touch: false,
+		}
+	}
+
+	/// Whether a finger drives the views (a phone): the image's and the
+	/// model's phone parts in the tools slot ([`ImageView::set_touch`],
+	/// [`ModelView::set_touch`]), now and as they mount.
+	pub fn set_touch<A: EditorHost>(&mut self, ui: &mut Ui<A>, on: bool) {
+		if self.touch == on {
+			return;
+		}
+		self.touch = on;
+		let id = self.id;
+		if let Some(image) = self.image.as_mut() {
+			image.set_touch(ui, on, id);
+		}
+		if let Some(model) = self.model.as_mut() {
+			model.set_touch(ui, on);
 		}
 	}
 
@@ -385,6 +405,9 @@ impl MediaView {
 		});
 		if fresh {
 			off(ui, [image.root(), image.tools()], self.shown != Shown::Picture);
+			if self.touch {
+				image.set_touch(ui, true, id);
+			}
 		}
 		image
 	}
@@ -408,6 +431,9 @@ impl MediaView {
 			.get_or_insert_with(|| ModelView::mount(ui, parent, tools, id));
 		if fresh {
 			off(ui, [model.root(), model.tools()], self.shown != Shown::Model);
+			if self.touch {
+				model.set_touch(ui, true);
+			}
 		}
 		model
 	}
@@ -587,5 +613,14 @@ pub fn tick<A: EditorHost>(ui: &mut Ui<A>, views: &mut [&mut MediaView], now: f6
 	for view in views.iter_mut() {
 		more |= view.tick_own(ui, now);
 	}
-	more | link::tick_by(ui, views, now, |view| MediaView::ticking(view))
+	more |= link::tick_by(ui, views, now, |view| MediaView::ticking(view));
+	// A touch zoom passed or landed on Fit or 100%: a light tick.
+	if views
+		.iter_mut()
+		.filter_map(|view| view.image.as_mut())
+		.fold(false, |any, image| image.take_detent() | any)
+	{
+		ui.after(0.0, |app: &mut A| app.feel(stencil_code::Feel::Light));
+	}
+	more
 }

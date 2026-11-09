@@ -242,6 +242,19 @@ message Screen {
   bool status_reported = 39;
   // The root record is `OSC 9;4` progress standing in.
   bool status_mapped = 40;
+  // The exit statuses of the finished commands at `grid`'s and
+  // `main_stash`'s prompt bars, which the packed lines leave out.
+  repeated BarStatus grid_statuses = 41;
+  repeated BarStatus main_stash_statuses = 42;
+}
+
+// The exit status a finished command's prompt bar keeps (`RowBar::status`),
+// by the index of the bar's line among the packed lines it goes with. The
+// packed lines leave it out, so builds that predate it read them all the
+// same, only without it.
+message BarStatus {
+  uint32 line = 1;
+  sint32 status = 2;
 }
 
 // Where the shell's input line starts: rows below the prompt's first row
@@ -269,6 +282,8 @@ message History {
   // without unpacking the pages. Empty from writers that predate it, which
   // the reader then unpacks every page for.
   repeated Landmarks landmarks = 6;
+  // The exit statuses of the finished commands at `hot`'s prompt bars.
+  repeated BarStatus hot_statuses = 7;
 }
 
 // The lines of a cold page that a restore indexes on the side, by index
@@ -284,4 +299,7 @@ message Landmarks {
   // The lines with a prompt bar above them. A page with none is never
   // unpacked to restore it.
   repeated uint32 bars = 2;
+  // The exit statuses of the finished commands at those bars, which the
+  // page's packed lines leave out.
+  repeated BarStatus statuses = 3;
 }

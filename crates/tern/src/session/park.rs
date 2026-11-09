@@ -354,6 +354,32 @@ impl Session {
 		self.focus(id);
 	}
 
+	/// The pane block `id` was opened over ([`Self::open_over`]) and that
+	/// waits under it, parked, until it closes (a phone's file page over the
+	/// pane it came from).
+	pub fn covered(&self, id: u64) -> Option<u64> {
+		self
+			.covers
+			.iter()
+			.find(|&&(block, _)| block == id)
+			.map(|&(_, under)| under)
+	}
+
+	/// Keeps block `id`, opened over a pane, as a tab of its own: the pane
+	/// it covered goes back into its slot ([`Self::uncover`]) and `id`
+	/// takes a new tab, focused. False, nothing changed, when it covers
+	/// nothing any more.
+	pub fn keep_over(&mut self, id: u64) -> bool {
+		if self.covered(id).is_none() || !self.uncover(id) {
+			return false;
+		}
+		tracing::debug!(id, "covering block kept as a tab");
+		self.open_split(None, id, crate::layout::Axis::Row);
+		self.focus(id);
+		self.touch();
+		true
+	}
+
 	/// Block `id` was opened over a pane ([`Self::open_over`]) and still
 	/// sits in a tab's split tree: puts that pane back into its slot, out
 	/// of its deck, with `id`'s `PiPs` and the tab's focus when `id` had it;

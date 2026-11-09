@@ -1,0 +1,17 @@
+# Settings › Databases › Cell colors on the phone: one 56pt swatch row per cell kind (swatch, name,
+# what it colors, hex or Theme, chevron). A tap on NULL cells opens its editor under it and a typed
+# #E5484D colors its swatch and hex (`phone-settings-cards-colors-open`).
+size 390 844 3
+phone
+home-indicator 34
+ready
+prefs databases
+prefs search "colors"
+wait 500
+shot phone-settings-cards-colors
+click ".pf-db-crow .pf-db-chead"
+wait 300
+click ".pf-db-crow.open .pf-db-color input"
+type "#E5484D"
+wait 600
+shot phone-settings-cards-colors-open

@@ -1,0 +1,9 @@
+# Phone task board: a card swiped left, Move and Delete revealed under it.
+size 390 844 3
+phone
+home-indicator 34
+ready
+board fixture launch
+board swipe left "Pricing"
+board wait
+shot phone-blocks-board-swipe

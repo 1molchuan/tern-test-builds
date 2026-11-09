@@ -14,6 +14,8 @@
 //! (F5 / ⌘R); `case_sensitive_like` can't be read, so the engine probes
 //! it.
 
+mod phone;
+
 use std::{collections::HashMap, hash::BuildHasher};
 
 use stencil_db::sqlite::{
@@ -339,6 +341,8 @@ pub struct PragmasView {
 	version:  u64,
 	/// What the form last showed: version, writable.
 	shown:    Option<(u64, bool)>,
+	/// The phone's page.
+	phone:    phone::Phone,
 }
 
 impl PragmasView {
@@ -409,6 +413,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PragmasView {
 			</div>
 		</section>
 	);
+	let phone = phone::mount(ui, r.root, id);
 	for _ in 0..8 {
 		ui!(ui, r.skeleton => <div class="sq-pr-skrow"><span class="sk a"/><span class="sk b"/></div>);
 	}
@@ -448,7 +453,24 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PragmasView {
 		pending: None,
 		version: 0,
 		shown: None,
+		phone,
 	}
+}
+
+/// Whether block `id`'s Pragmas page shows a choice's picker page (the
+/// phone).
+pub fn phone_picking(app: &Tern, id: u64) -> bool {
+	app.stage.sqlite(id).is_some_and(phone::picking)
+}
+
+/// Back from block `id`'s picker page (the phone); whether one showed.
+pub fn phone_pop(app: &mut Tern, id: u64) -> bool {
+	phone::pop(app, id)
+}
+
+/// How many pragma changes wait in `view` (the database sheet's count).
+pub fn phone_pending(view: &SqliteView) -> usize {
+	view.pragmas.edits.len()
 }
 
 /// A chord's tooltip.
@@ -540,6 +562,9 @@ pub fn sync(
 		p.at = Some(at);
 		let names = SAVE_ORDER.iter().map(|&name| name.to_owned()).collect();
 		p.pending = Some(db.submit(Op::Pragmas { names }));
+	}
+	if super::phone_query::on(ui) {
+		phone::sync(ui, view);
 	}
 	let writable = view.writable();
 	let p = &mut view.pragmas;

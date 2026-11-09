@@ -1,0 +1,24 @@
+# The working tree's Changes page on an iPhone (git-changes-01, 02, 04, 11): a pushed page of the
+# git block, its top bar naming it over the branch with Back to the history. A filter and the
+# Path | Tree switch over Unstaged (AI stage, Stage all) and Staged (Unstage all); each file a
+# finger's row (status, name over its directory, stats) with a trailing + or − button; the commit
+# composer folded into a pill at the foot under its meter line. Then the same in Tree (folders with
+# their own stage buttons), and a row swiped left onto Stash and Discard (git-changes-03).
+size 390 844 3
+phone
+home-indicator 34
+ready
+git open fixture
+git select wip
+wait 600
+shot phone-git-changes-list
+click ".kp-mode-seg button:nth-child(3)"
+wait 500
+shot phone-git-changes-tree
+click ".kp-mode-seg button:nth-child(2)"
+wait 400
+touch down 1 300 194
+touch move 1 120 196 steps 8
+touch up 1 120 196
+wait 600
+shot phone-git-changes-swipe

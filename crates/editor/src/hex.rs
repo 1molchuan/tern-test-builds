@@ -62,6 +62,10 @@ use stencil_ui::{
 
 use crate::{EditorHost, HexMut};
 
+mod touch;
+
+pub use self::touch::{Reading, fold_label, zero_runs};
+
 /// Bytes per row.
 pub const ROW: usize = 16;
 /// Characters in the cell-width probe.
@@ -700,6 +704,8 @@ pub struct HexView {
 	focused:   bool,
 	/// Spare rows for reuse.
 	pool:      Vec<Row>,
+	/// A finger drives it ([`Self::set_touch`]).
+	touch:     Option<touch::Touch>,
 }
 
 impl HexView {
@@ -769,6 +775,7 @@ impl HexView {
 			waker: Wake::Noop,
 			focused: false,
 			pool: Vec::new(),
+			touch: None,
 		}
 	}
 
@@ -842,6 +849,9 @@ impl HexView {
 		let len = self.len();
 		self.sel = (self.sel.0.min(len), self.sel.1.min(len));
 		self.invalidate_rows();
+		if let Some(t) = self.touch.as_mut() {
+			t.reset(len);
+		}
 		if self.find.is_open() {
 			self.find_changed(ui);
 		}
@@ -867,6 +877,11 @@ impl HexView {
 			self.metrics = None;
 			ui.mark_paint(self.text_el);
 		}
+	}
+
+	/// Opens the find bar (⌘F's; a phone's pill Find).
+	pub fn open_find<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		self.find.show(ui, Mode::Find, false, None);
 	}
 
 	/// Gives the view keyboard focus.
@@ -1001,6 +1016,9 @@ impl HexView {
 			&& pager.pull(&self.waker)
 		{
 			self.invalidate_rows();
+			if let Some(t) = self.touch.as_mut() {
+				t.invalidate();
+			}
 			relayout = true;
 		}
 		if let Some(at) = found {
@@ -1009,6 +1027,7 @@ impl HexView {
 			self.layout(ui);
 		}
 		self.step_wheel(ui, now);
+		self.touch_tick(ui, now);
 		if self.bar_until > 0.0 && now >= self.bar_until && self.grab.is_none() {
 			self.bar_until = 0.0;
 			ui.remove_class(self.bar_el, "on");
@@ -1065,6 +1084,10 @@ impl HexView {
 
 	/// Lays out the visible rows, their marks and the scrollbar.
 	pub fn layout<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if self.touch.is_some() {
+			self.touch_layout(ui);
+			return;
+		}
 		let Some(m) = self.metrics else {
 			return;
 		};
@@ -1205,6 +1228,10 @@ impl HexView {
 
 	/// Scrolls so byte `at` shows (`center`: mid-view).
 	fn reveal<A: 'static>(&mut self, ui: &mut Ui<A>, at: usize, center: bool) {
+		if self.touch.is_some() {
+			self.touch_reveal(ui, at, center);
+			return;
+		}
 		self.clear_wheel();
 		let h = self.row_h();
 		let y = (at / ROW) as f64 * h;
@@ -1479,7 +1506,9 @@ fn before_input<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 						view.copy(ui);
 					},
 					EditCommand::Cancel => {
-						if view.find.is_open() {
+						if view.touch_dismiss(ui) {
+							// The inspector closed.
+						} else if view.find.is_open() {
 							view.close_find(ui);
 						} else {
 							view.sel = (view.sel.1, view.sel.1);
@@ -1542,6 +1571,7 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			},
 			Some(Chord::FindStep(back)) => view.find_step(ui, back),
 			Some(Chord::Escape) if view.find.is_open() => view.close_find(ui),
+			Some(Chord::Escape) if view.touch_dismiss(ui) => {},
 			_ => return,
 		},
 	}
@@ -1607,6 +1637,11 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	}
 	ev.prevent();
 	ev.stop();
+	if view.touch.is_some() {
+		let dy = f64::from(ev.delta[1]);
+		touch::wheel(view, ui, if ev.precise { dy } else { dy * NOTCH_ROWS });
+		return;
+	}
 	let (mut dx, mut dy) = (f64::from(ev.delta[0]), f64::from(ev.delta[1]));
 	if ev.mods.shift && dx == 0.0 {
 		(dx, dy) = (dy, 0.0);

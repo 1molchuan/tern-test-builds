@@ -4,8 +4,12 @@
 //! full SHA. A force click on the row (or one of its ref chips) opens it,
 //! and so does Space on the selected commit; Esc, Space again or a press
 //! outside closes it. One peek is open in the window at a time.
+//!
+//! On the phone a long press on a row lifts the peek over the commit's
+//! grouped actions instead ([`open_phone`]); tapping it opens the commit.
 
-use stencil_ui::{NodeId, css::Property as P, ui};
+use stencil_tern_icons::Icon;
+use stencil_ui::{Event, EventKind, NodeId, css::Property as P, ui};
 
 use super::{commit_row, fmt, ref_label};
 use crate::view::Tern;
@@ -81,6 +85,80 @@ pub fn open(app: &mut Tern, id: u64, commit: &str, row: NodeId, x: f32) -> bool 
 		close(app);
 	});
 	true
+}
+
+/// The phone's long press on commit `commit` of git block `id` (its row `row`
+/// lifts).
+///
+/// It shows the peek card (author, date, subject, refs, push state and
+/// the full SHA) over the commit's grouped actions
+/// ([`super::pages::commit_actions`]). Tapping the card opens the commit's
+/// page; the copy glyph copies the SHA.
+pub fn open_phone(app: &mut Tern, id: u64, commit: &str, row: NodeId) {
+	let Some(c) =
+		super::repo(app, id).and_then(|r| r.snap.commits.iter().find(|c| c.id == commit).cloned())
+	else {
+		return;
+	};
+	close(app);
+	app.ui.add_class(row, "gp-lift");
+	let groups = super::pages::commit_actions(app, id, commit);
+	let card: super::pages::Card = Box::new(move |app: &mut Tern, stack: NodeId| {
+		let ui = &mut app.ui;
+		let r = ui!(ui, stack =>
+			<div class="gp-peek tp-press" role="button" tabindex="0"
+				aria-label={format!("Open commit {}", c.short())}>
+				<div class="kpk-head">
+					<span ref=av class="kpk-av"/>
+					<div class="kpk-who">
+						<span class="nm">{c.author.clone()}</span>
+						<span class="em">{c.email.clone()}</span>
+					</div>
+					<span class="kpk-date">{fmt::short_date(c.time, fmt::now())}</span>
+				</div>
+				<div ref=subject class="kpk-subj"/>
+				<div ref=refs class="kpk-refs"/>
+				<div class="kpk-foot">
+					<span class="kpk-sha">{c.id.clone()}</span>
+					<button ref=copy class="gp-copy-sha" aria-label="Copy SHA" title="Copy SHA"><i:copy/></button>
+				</div>
+			</div>
+		);
+		for label in &c.refs {
+			ref_label::mount(app, r.refs, label, ref_label::Style::Peek);
+		}
+		if c.local {
+			ui!(&mut app.ui, r.refs => <span class="kpk-local"><i:push/>"Not pushed"</span>);
+		}
+		if app.ui.children(r.refs).is_empty() {
+			app.ui.remove(r.refs);
+		}
+		commit_row::fill(app, &c, commit_row::Slots {
+			subject:      r.subject,
+			sha:          None,
+			avatar:       r.av,
+			avatar_class: "lg",
+		});
+		let sha = c.id.clone();
+		app.ui
+			.on(r.copy, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+				ev.stop();
+				super::menus::copy(app, &sha);
+				crate::view::touch::haptic(app, crate::view::touch::Haptic::Success);
+			});
+		let to = c.id.clone();
+		app.ui
+			.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+				super::pages::close_layer(app);
+				super::with_repo(app, id, |repo, _| repo.select_commit(&to, false, false));
+				app.render();
+			});
+	});
+	crate::view::touch::haptic(app, crate::view::touch::Haptic::Medium);
+	super::pages::menu(app, super::pages::Anchor::Peek, Some(card), groups);
+	// The row settles back once the menu is up (it lifted under the finger).
+	app.ui
+		.after(250.0, move |app: &mut Tern| app.ui.remove_class(row, "gp-lift"));
 }
 
 /// Positions `pop` under `row` (above it when there is no room below),

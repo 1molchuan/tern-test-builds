@@ -1,0 +1,34 @@
+# Sheets over an omp chat on an iPhone give the keyboard and the composer back as they were when
+# the sheet opened, whatever closed it. The chat rests with its composer folded; the pane switcher
+# (a tap on the title) closed by a pointer's click on Done (which engages typing by itself) leaves
+# it folded, the keyboard down (`phone-chat-actions-sheet-focus-folded`). Then typing in the
+# composer (a tap on the pill spreads it over the keyboard), the peek raised by a long press on the
+# title and closed by a tap on Done brings the spread composer and the keyboard back
+# (`phone-chat-actions-sheet-focus-typing`).
+size 390 844 3
+phone
+home-indicator 34
+ready
+split right
+ready
+run "echo hi"
+focus left
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
+wait 300
+touch down 1 110 26
+touch up 1 110 26
+wait 700
+click .ps-done
+wait 700
+shot phone-chat-actions-sheet-focus-folded
+touch down 4 195 782
+touch up 4 195 782
+wait 500
+touch down 2 110 26
+wait 700
+touch up 2 110 26
+wait 900
+touch down 3 338 97
+touch up 3 338 97
+wait 700
+shot phone-chat-actions-sheet-focus-typing

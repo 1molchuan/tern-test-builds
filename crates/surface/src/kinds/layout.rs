@@ -92,6 +92,8 @@ struct Fold {
 	meta_spans:  Vec<Span>,
 	/// The `end` child's holder (cards).
 	end:         Option<NodeId>,
+	/// The head has its toggle handlers ([`listen`]).
+	listening:   bool,
 }
 
 /// A local collapse flip ([`toggle`]).
@@ -381,6 +383,7 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 			}
 		}
 	}
+	listen(cx, node.id(), m);
 	let collapsed = m.get::<Fold>().is_some_and(|s| s.collapsible) && cx.collapsed(node);
 	let flipped = !pass.first && m.get::<Fold>().is_some_and(|s| s.collapsed != collapsed);
 	apply_collapsed(cx.ui, m, collapsed);
@@ -425,7 +428,8 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 /// Card statuses the chip knows.
 const STATUSES: &[&str] = &["pending", "running", "done", "error", "cancelled"];
 
-/// Mounts the card/section skeleton and its toggle handlers.
+/// Mounts the card/section skeleton (its head's toggle handlers come with
+/// [`listen`]).
 fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool) {
 	let prefix = if card { "sf-card" } else { "sf-section" };
 	let ui = &mut *cx.ui;
@@ -486,6 +490,25 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool) {
 		});
 	}
 	m.state = Some(Box::new(s));
+}
+
+/// Gives the head of `m` (node `id`) its toggle handlers while it collapses
+/// and takes them away while it doesn't: a head that only titles its node
+/// takes no clicks or taps.
+fn listen<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
+	let s = m.state::<Fold>();
+	let Some(head) = s.head else {
+		return;
+	};
+	if s.collapsible == s.listening {
+		return;
+	}
+	s.listening = s.collapsible;
+	if !s.listening {
+		cx.ui.off(head, EventKind::Click);
+		cx.ui.off(head, EventKind::KeyDown);
+		return;
+	}
 	let key = id.to_owned();
 	cx.on(head, EventKind::Click, move |st: &mut State, ui, ev| {
 		let Some((collapsible, end)) = st

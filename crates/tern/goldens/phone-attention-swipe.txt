@@ -1,0 +1,48 @@
+# Swiping the Attention sheet's rows with a finger (attention-04 A): sideways the row goes with it
+# and up or down the sheet does. Swiped left, claude's row rests open on Open and Dismiss; swiped
+# right, the build's row shows Mute and claude's closes. A full swipe left past the commit point
+# dismisses the finished build (its row closes up). A finger dragging a row down takes the sheet
+# with it, the row staying put.
+size 390 844 3
+phone
+home-indicator 34
+ready
+rename "build"
+alert done 101 "cargo build --release" 41
+tab new
+ready
+rename "claude"
+alert waiting "Needs your permission to use Bash: rm -rf target/debug/incremental"
+tab new
+ready
+rename "web"
+alert done 0 "npm run build" 12
+alert bell
+wait 16000
+click .tn-ib-badge
+wait 700
+touch down 1 300 202
+touch move 1 160 202 steps 8
+wait 50
+touch up 1 160 202
+wait 600
+shot phone-attention-swipe-open
+touch down 1 80 308
+touch move 1 160 308 steps 8
+wait 50
+touch up 1 160 308
+wait 600
+shot phone-attention-swipe-mute
+touch down 1 360 414
+touch move 1 30 414 steps 12
+wait 50
+shot phone-attention-swipe-full
+touch up 1 30 414
+wait 700
+shot phone-attention-swipe-dismissed
+touch down 1 200 202
+touch move 1 200 402 steps 10
+wait 50
+shot phone-attention-swipe-sheet
+touch up 1 200 402
+wait 700

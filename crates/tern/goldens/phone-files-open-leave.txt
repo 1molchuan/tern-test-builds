@@ -1,0 +1,16 @@
+# Leaving a file page with unsaved text while auto-save is off: Back asks once, naming the scope:
+# Save and go back, Discard 1 edit, Keep editing.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file autosave off
+file open sample.rs
+wait 300
+file select 0 0
+type "// mine\n"
+click .ph-back
+wait 900
+shot phone-files-open-leave

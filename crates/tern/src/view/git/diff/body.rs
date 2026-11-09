@@ -41,6 +41,7 @@ use super::{font, minimap, model, nodes, split, surface, surface_mut};
 use crate::view::{
 	Tern,
 	git::{self, Origin, dialog, editor, fmt, menus, patch_view},
+	touch::{self, Haptic},
 };
 
 /// Glyph advance of the mono font per px of font size.
@@ -468,14 +469,14 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let settings = &app.session.settings.git;
 	let key = BodyKey {
 		show: show.key(),
-		split: settings.diff_split && matches!(show, Show::Diff(_)),
+		split: super::splits(app) && matches!(show, Show::Diff(_)),
 		font: font(app),
 		dark: app.theme == stencil_kit::Theme::Dark,
 		pick: open.mode == OpenMode::Diff
 			&& matches!(open.request.scope, Scope::Staged | Scope::Unstaged)
 			&& open.doc.as_ref().is_none_or(|d| d.patchable),
 		query: open.search.as_ref().map_or_default(|s| s.query.clone()),
-		wrap: (settings.diff_wrap && matches!(show, Show::Diff(_))).then(|| {
+		wrap: (super::wraps(app) && matches!(show, Show::Diff(_))).then(|| {
 			let s = app.ui.client_size(n.scroll);
 			wrap_width([s.w, s.h])
 		}),
@@ -1057,6 +1058,42 @@ pub fn scrolled(app: &mut Tern, id: u64) {
 	let h = app.ui.rect(scroll).h;
 	let top = app.ui.node(scroll).scroll[1];
 	minimap::view(app, id, (top / rh, h / rh));
+	if crate::view::phone::on(app) {
+		super::phone::sync_pin(app, id);
+	}
+}
+
+/// Whether surface `diff`'s rows pick lines (a working-tree diff that can
+/// be patched).
+pub(super) fn picks(diff: &super::Diff) -> bool {
+	diff.body.key.as_ref().is_some_and(|k| k.pick)
+}
+
+/// The hunk under the top of block `id`'s rows: its index, header row and
+/// `@@` header; the first hunk above the first one's header.
+pub(super) fn top_hunk(app: &Tern, id: u64) -> Option<(usize, usize, String)> {
+	let diff = surface(app, id)?;
+	let b = &diff.body;
+	let doc = b.doc.as_ref()?;
+	if b.rh <= 0.0 || b.layout.is_empty() || doc.hunks.is_empty() {
+		return None;
+	}
+	let top = app.ui.node(diff.n.scroll).scroll[1];
+	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a row index")]
+	let at = ((top / b.rh).max(0.0) as usize).min(b.layout.len() - 1);
+	let hunk = b.layout.vis[..=at]
+		.iter()
+		.rev()
+		.find_map(|v| match *v {
+			Vis::Hunk { hunk, .. } => Some(hunk),
+			Vis::Line { row, .. } | Vis::Pair { row } => {
+				doc.hunks.partition_point(|h| h.row <= row).checked_sub(1)
+			},
+			Vis::File { .. } | Vis::Gap { .. } | Vis::Ctx { .. } => None,
+		})
+		.unwrap_or(0);
+	let h = doc.hunks.get(hunk)?;
+	Some((hunk, h.row, h.header.clone()))
 }
 
 /// Re-wraps block `id`'s rows when the scroller's width changed.
@@ -1664,6 +1701,7 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 	let (extend, toggle) = (ev.mods.shift, ev.mods.primary);
 	git::with_repo(app, id, |repo, _| repo.pick_row(row, extend, toggle));
+	touch::haptic(app, Haptic::Selection);
 	if !extend && !toggle {
 		if let Some(diff) = surface_mut(app, id) {
 			diff.body.drag = Some((row, row));
@@ -1691,6 +1729,8 @@ pub fn drag(app: &mut Tern, id: u64, ev: &Event) {
 		repo.pick_row(anchor, false, false);
 		repo.pick_row(row, true, false);
 	});
+	// A tick per line the finger crosses.
+	touch::haptic(app, Haptic::Selection);
 	app.render();
 }
 
@@ -1783,7 +1823,7 @@ pub fn toggle_all_context(app: &mut Tern, id: u64) {
 
 /// Picks the change rows of the hunk headed by diff row `header` of block
 /// `id` and stages or unstages them, or asks to discard them.
-fn apply_hunk(app: &mut Tern, id: u64, header: usize, action: RowAction) {
+pub(super) fn apply_hunk(app: &mut Tern, id: u64, header: usize, action: RowAction) {
 	let Some(doc) = surface(app, id).and_then(|d| d.body.doc.clone()) else {
 		return;
 	};
@@ -1802,10 +1842,12 @@ fn apply_hunk(app: &mut Tern, id: u64, header: usize, action: RowAction) {
 			repo.apply_rows(action, notes);
 		}
 	});
-	if action == RowAction::Discard
-		&& let Some(origin) = Origin::block(app, id)
-	{
-		dialog::open(app, &origin, dialog::Form::DiscardRows);
+	if action == RowAction::Discard {
+		if crate::view::phone::on(app) {
+			git::changes::confirm_rows(app, id);
+		} else if let Some(origin) = Origin::block(app, id) {
+			dialog::open(app, &origin, dialog::Form::DiscardRows);
+		}
 	}
 	app.render();
 }

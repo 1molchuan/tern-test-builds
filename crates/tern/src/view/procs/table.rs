@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// Indent per tree level (px), as the kit's `.tree-row` guides space them.
-const INDENT: f32 = 14.0;
+pub const INDENT: f32 = 14.0;
 
 /// One shown row: a process and where it sits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +32,8 @@ pub struct Row {
 	pub depth:   u16,
 	/// It has children shown (or folded away) under it.
 	pub kids:    bool,
+	/// How many children it has (the phone says so under a folded parent).
+	pub helpers: u32,
 	/// It shows only as the ancestor of a match of the filter.
 	pub context: bool,
 }
@@ -83,7 +85,7 @@ pub fn arrange_selected(
 		at.sort_by(order);
 		return at
 			.into_iter()
-			.map(|at| Row { at, depth: 0, kids: false, context: false })
+			.map(|at| Row { at, depth: 0, kids: false, helpers: 0, context: false })
 			.collect();
 	}
 	let index: HashMap<u32, usize> = procs.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
@@ -129,7 +131,13 @@ pub fn arrange_selected(
 				continue;
 			}
 			if shown {
-				rows.push(Row { at: i, depth, kids: !kids[i].is_empty(), context: !matched[i] });
+				rows.push(Row {
+					at: i,
+					depth,
+					kids: !kids[i].is_empty(),
+					helpers: u32::try_from(kids[i].len()).unwrap_or(u32::MAX),
+					context: !matched[i],
+				});
 			}
 			let open = shown && (selection.filtered || !shut.contains(&procs[i].pid));
 			stack.extend(
@@ -215,27 +223,31 @@ const BITS: [(u8, &str); 6] =
 /// One mounted row's elements and what they show.
 pub struct Cells {
 	/// The fold chevron.
-	tw:    NodeId,
+	tw:      NodeId,
 	/// The program's app icon.
-	svg:   IconHandle,
+	svg:     IconHandle,
 	/// The app icon shown; a new slot mounts [`Program::Other`]'s.
-	icon:  Icon,
+	icon:    Icon,
 	/// The process name.
-	name:  NodeId,
+	name:    NodeId,
 	/// Its arguments, dim after the name.
-	args:  NodeId,
+	args:    NodeId,
+	/// The line under the name on the phone: a folded parent's helpers.
+	sub:     NodeId,
+	/// The helpers `sub` counts (0: none shown).
+	helpers: u32,
 	/// The cells after the name ([`CELLS`]).
-	cols:  [NodeId; 7],
+	cols:    [NodeId; 7],
 	/// What each text slot shows: name, arguments, then [`CELLS`].
-	texts: [String; 9],
+	texts:   [String; 9],
 	/// Bar lengths shown (CPU, memory), in percent.
-	bars:  [u8; 2],
+	bars:    [u8; 2],
 	/// State bits ([`BITS`]).
-	bits:  u8,
+	bits:    u8,
 	/// The process state shown.
-	state: Option<State>,
+	state:   Option<State>,
 	/// Depth shown.
-	depth: u16,
+	depth:   u16,
 }
 
 /// What rows fill from, borrowed per sync.
@@ -254,6 +266,16 @@ pub struct Fill<'a> {
 	pub memory:   u64,
 	/// Tern's own process, when the rows are this machine's.
 	pub own:      Option<u32>,
+	/// Indent per tree level (px): [`INDENT`], wider on the phone.
+	pub indent:   f32,
+}
+
+impl Cells {
+	/// Forgets the indent shown, so the next fill writes it again (the
+	/// indent per level changed).
+	pub const fn forget_indent(&mut self) {
+		self.depth = u16::MAX;
+	}
 }
 
 impl Fill<'_> {
@@ -264,6 +286,7 @@ impl Fill<'_> {
 		columns: &[stencil_kit::table::ColumnGeometry],
 	) -> Cells {
 		ui.add_class(node, "pr-row");
+		ui.add_class(node, "tp-press");
 		stencil_kit::table::row(ui, node);
 		let tw = Component::<Tern>::mount(Icon::Chev, ui, node).root;
 		ui.add_class(tw, "tw");
@@ -281,6 +304,7 @@ impl Fill<'_> {
 		stencil_kit::table::cell(ui, lbl, columns[0]);
 		let name = span(ui, lbl, "pr-n");
 		let args = span(ui, lbl, "pr-a");
+		let sub = span(ui, lbl, "pr-sub");
 		let cols = std::array::from_fn(|index| {
 			let cell = span(ui, node, "pr-c");
 			ui.add_class(cell, CELLS[index].code());
@@ -293,6 +317,8 @@ impl Fill<'_> {
 			icon: Program::Other.icon(),
 			name,
 			args,
+			sub,
+			helpers: 0,
 			cols,
 			texts: Default::default(),
 			bars: [u8::MAX; 2],
@@ -340,9 +366,20 @@ impl Fill<'_> {
 			ui.toggle_class(node, state_class(p.state), true);
 			slot.state = Some(p.state);
 		}
+		let helpers = if bits & 8 == 0 { 0 } else { r.helpers };
+		if slot.helpers != helpers {
+			slot.helpers = helpers;
+			let text = match helpers {
+				0 => String::new(),
+				1 => String::from("1 helper"),
+				n => format!("{n} helpers"),
+			};
+			ui.set_text(slot.sub, &text);
+			ui.toggle_class(node, "subbed", helpers > 0);
+		}
 		if slot.depth != r.depth {
 			slot.depth = r.depth;
-			let indent = f32::from(r.depth) * INDENT;
+			let indent = f32::from(r.depth) * self.indent;
 			ui.style(slot.tw).set(P::MarginLeft, indent);
 			ui.style(node).set(
 				P::BackgroundSize,

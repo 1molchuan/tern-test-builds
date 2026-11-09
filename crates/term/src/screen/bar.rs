@@ -302,13 +302,14 @@ impl Screen {
 				self.supersede_live_bar();
 			}
 			self.bars.current = Some(Arc::clone(&next));
-			self.grid[row].bar = Some(RowBar { bar: next, state: BarState::Live });
+			self.grid[row].bar = Some(RowBar::new(next, BarState::Live));
 		} else if (self.bars.up || predicted)
 			&& let Some(current) = self.bars.current.clone()
 		{
 			if !on_row {
 				self.edit_live_bar(|slot| *slot = None);
-				self.grid[row].bar = Some(RowBar { bar: current, state: BarState::Live });
+				let bar = RowBar::new(current, BarState::Live);
+				self.grid[row].bar = Some(bar);
 			}
 		} else {
 			return;
@@ -406,7 +407,7 @@ impl Screen {
 		};
 		self.supersede_live_bar();
 		let row = self.cursor.row;
-		self.grid[row].bar = Some(RowBar { bar: Arc::clone(&current), state: BarState::Live });
+		self.grid[row].bar = Some(RowBar::new(Arc::clone(&current), BarState::Live));
 		// The next prompt's input starts where this one's did, on the
 		// cursor's row when it starts on the prompt's first.
 		self.bars.cursor = match self.prompt_input {
@@ -1042,6 +1043,114 @@ mod tests {
 			s.line_at_range(first)
 				.is_some_and(|line| line.bar.is_some())
 		);
+	}
+
+	#[test]
+	fn each_bar_keeps_the_exit_status_its_command_finished_with() {
+		let mut s = screen(20, 3, &prompt(&next("~/a")));
+		s.feed(format!("false\r\n{C}\x1b]133;D;101\x07").as_bytes());
+		// An empty line runs nothing: its bar keeps no status.
+		s.feed(prompt(&next("~/b")).as_bytes());
+		s.feed(b"\r\n");
+		s.feed(prompt(&next("~/c")).as_bytes());
+		s.feed(format!("true\r\n{C}out\r\n\x1b]133;D;0\x07").as_bytes());
+		// Past a page of scrollback, so the earlier bars' rows are packed.
+		for i in 0..400 {
+			s.feed(format!("line {i}\r\n").as_bytes());
+		}
+		s.feed(prompt(&next("~/d")).as_bytes());
+		let statuses = |s: &Screen| {
+			s.prompt_bars()
+				.iter()
+				.map(|(_, bar)| bar.status())
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(statuses(&s), [Some(101), None, Some(0), None]);
+		let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+		copy
+			.restore_history(&s.save_history())
+			.expect("restores history");
+		assert_eq!(statuses(&copy), statuses(&s));
+	}
+
+	/// A screen with finished commands' bars in a cold page (101), the hot
+	/// tail (7) and on the grid (3), and a live bar.
+	fn finished_everywhere() -> Screen {
+		let mut s = screen(20, 3, &prompt(&next("~/a")));
+		s.feed(format!("false\r\n{C}\x1b]133;D;101\x07").as_bytes());
+		for i in 0..400 {
+			s.feed(format!("line {i}\r\n").as_bytes());
+		}
+		s.feed(prompt(&next("~/b")).as_bytes());
+		s.feed(format!("false\r\n{C}\x1b]133;D;7\x07").as_bytes());
+		for i in 0..10 {
+			s.feed(format!("more {i}\r\n").as_bytes());
+		}
+		s.feed(prompt(&next("~/c")).as_bytes());
+		s.feed(format!("x\r\n{C}\x1b]133;D;3\x07").as_bytes());
+		s.feed(prompt(&next("~/d")).as_bytes());
+		s
+	}
+
+	/// The exit statuses of `s`'s bars, oldest first.
+	fn bar_statuses(s: &Screen) -> Vec<Option<i32>> {
+		s.prompt_bars()
+			.iter()
+			.map(|(_, bar)| bar.status())
+			.collect()
+	}
+
+	#[test]
+	fn exit_statuses_round_trip_beside_the_packed_lines() {
+		use prost::Message as _;
+
+		use crate::pb::term as pb;
+
+		let s = finished_everywhere();
+		let screen = pb::Screen::decode(s.save().as_slice()).expect("a screen");
+		let history = pb::History::decode(s.save_history().as_slice()).expect("a history");
+		// Each place lines are packed carries its statuses on the side.
+		let line_statuses =
+			|statuses: &[pb::BarStatus]| -> Vec<i32> { statuses.iter().map(|b| b.status).collect() };
+		assert_eq!(line_statuses(&screen.grid_statuses), [3]);
+		assert_eq!(line_statuses(&history.hot_statuses), [7]);
+		let cold: Vec<i32> = history
+			.landmarks
+			.iter()
+			.flat_map(|marks| line_statuses(&marks.statuses))
+			.collect();
+		assert_eq!(cold, [101]);
+		assert_eq!(bar_statuses(&s), [Some(101), Some(7), Some(3), None]);
+		let mut copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+		copy
+			.restore_history(&s.save_history())
+			.expect("restores history");
+		assert_eq!(bar_statuses(&copy), bar_statuses(&s));
+	}
+
+	#[test]
+	fn a_snapshot_without_exit_statuses_loads_with_its_bars_unfinished() {
+		use prost::Message as _;
+
+		use crate::pb::term as pb;
+
+		// What a build that predates the statuses reads: the same packed
+		// lines with the status fields skipped.
+		let s = finished_everywhere();
+		let mut screen = pb::Screen::decode(s.save().as_slice()).expect("a screen");
+		screen.grid_statuses.clear();
+		screen.main_stash_statuses.clear();
+		let mut history = pb::History::decode(s.save_history().as_slice()).expect("a history");
+		history.hot_statuses.clear();
+		for marks in &mut history.landmarks {
+			marks.statuses.clear();
+		}
+		let mut copy = Screen::restore(&screen.encode_to_vec(), Config::default()).expect("restores");
+		copy
+			.restore_history(&history.encode_to_vec())
+			.expect("restores history");
+		assert_eq!(bar_statuses(&copy), [None; 4]);
+		assert_eq!(copy.scrollback_text(), s.scrollback_text());
 	}
 
 	#[test]

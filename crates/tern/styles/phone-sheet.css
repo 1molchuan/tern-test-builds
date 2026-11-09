@@ -1,0 +1,576 @@
+/* The phone sheet (view/phone_sheet.rs): the one bottom sheet phone surfaces
+   open. It floats on the modal glass, inset from the screen's sides and foot
+   and rounded concentric with its corners, over a dimming scrim. Rust moves it
+   between its detents (a translateY below Large, its laid-out place under the
+   top bar) and keeps its foot at the window's foot down to Medium.
+
+   Building blocks: .ps-section headings over .ps-group cards of .ps-row rows
+   (44px, .lg 56px: icon, label, value, chevron or switch; .bad destructive),
+   .ps-tiles quick tiles, .ps-step steppers, .ps-foot with one white
+   .ps-primary pill. Then the pane & tab sheet's own parts (phone_actions.rs)
+   and the Undo toast over the key row or composer. */
+
+html.tn-phone {
+	--ps-in: 8px;
+	/* the sheet's foot corners run concentric with the screen's (its ~62pt
+	   corner less the inset) */
+	--ps-r: max(28px, calc(var(--ph-island) + 10px));
+	--ps-face: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.055));
+
+	.ps-scrim {
+		position: fixed;
+		z-index: 88;
+		inset: 0;
+		background: var(--modal-dim);
+		-webkit-backdrop-filter: var(--modal-dim-filter);
+		backdrop-filter: var(--modal-dim-filter);
+		touch-action: none;
+		&.ps-out {
+			pointer-events: none;
+		}
+	}
+	.ps-sheet {
+		position: fixed;
+		z-index: 89;
+		top: calc(var(--ph-top) + 6px);
+		left: var(--ps-in);
+		right: var(--ps-in);
+		bottom: var(--ps-in);
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+		zoom: 1;
+		border-radius: 28px 28px var(--ps-r) var(--ps-r);
+		background: var(--modal-bg);
+		-webkit-backdrop-filter: var(--modal-filter);
+		backdrop-filter: var(--modal-filter);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			inset 0 1px 0 var(--glass-hi),
+			0 -12px 50px -16px rgba(0, 0, 0, 0.4);
+		outline: none;
+		touch-action: none;
+		&.ps-out {
+			pointer-events: none;
+		}
+	}
+
+	/* ---------- grabber and header: what a finger drags it by */
+	.ps-grab {
+		flex: none;
+		display: flex;
+		justify-content: center;
+		height: 18px;
+		padding-top: 7px;
+	}
+	.ps-grabber {
+		width: 36px;
+		height: 5px;
+		border-radius: 3px;
+		background: var(--l4);
+	}
+	.ps-head {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-height: 52px;
+		padding: 0 10px 8px 16px;
+	}
+	.ps-lead {
+		flex: none;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 40px;
+		height: 40px;
+		border-radius: 12px;
+		background: var(--ps-face);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		.tn-dk {
+			--dk: 24px;
+		}
+		&:empty {
+			display: none;
+		}
+	}
+	.ps-sheet.ps-pushed .ps-lead {
+		display: none;
+	}
+	.ps-titles {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+	}
+	.ps-title {
+		margin: 0;
+		overflow: hidden;
+		font: 550 17px/22px var(--sans);
+		letter-spacing: -0.02em;
+		color: var(--t1);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.ps-sub {
+		overflow: hidden;
+		font: 12px/16px var(--mono);
+		color: var(--t3);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		&[hidden] {
+			display: none;
+		}
+	}
+	.ps-done,
+	.ps-cancel,
+	.ps-back {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		height: 44px;
+		padding: 0 14px;
+		border-radius: 999px;
+		font: 400 16px/20px var(--sans);
+		color: var(--t1);
+		transition:
+			background 0.3s var(--ease),
+			transform 0.3s var(--ease);
+		&:active {
+			background: var(--l1);
+			transform: scale(0.97);
+			transition: none;
+		}
+		&[hidden] {
+			display: none;
+		}
+	}
+	.ps-done {
+		font-weight: 600;
+		background: var(--ps-face);
+		box-shadow: inset 0 0 0 1px var(--l1);
+	}
+	.ps-cancel {
+		margin-left: -8px;
+	}
+	.ps-back {
+		gap: 2px;
+		max-width: 40%;
+		margin-left: -10px;
+		padding: 0 10px 0 4px;
+		.ico {
+			flex: none;
+			width: 18px;
+			height: 18px;
+			/* the chevron points down; Back points left */
+			transform: rotate(90deg);
+		}
+	}
+	.ps-back-t {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	/* ---------- body: scrolls at Large; at Medium a drag grows it instead */
+	.ps-body {
+		flex: 1;
+		min-height: 0;
+		overflow-x: hidden;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		scrollbar-width: none;
+		padding-bottom: max(16px, calc(var(--tn-home) * 0.6));
+		touch-action: pan-y;
+		animation: psContentIn 0.25s var(--out) 40ms backwards;
+	}
+	.ps-sheet.ps-mid .ps-body {
+		overflow-y: hidden;
+		touch-action: none;
+	}
+	.ps-sheet.has-foot .ps-body {
+		padding-bottom: calc(max(12px, var(--tn-home) * 0.5) + 74px);
+	}
+	.ps-page[hidden] {
+		display: none;
+	}
+
+	/* ---------- sections and groups */
+	.ps-section {
+		margin: 20px 28px 6px;
+		font: 500 13px/16px var(--sans);
+		color: var(--t3);
+	}
+	.ps-group {
+		margin: 0 12px;
+		overflow: hidden;
+		border-radius: 18px;
+		background: var(--ps-face);
+		box-shadow: inset 0 0 0 1px var(--l1);
+	}
+	.ps-note {
+		margin: 8px 28px 0;
+		font: 13px/18px var(--sans);
+		color: var(--t3);
+		text-wrap: pretty;
+	}
+
+	/* ---------- rows: tint on touch-down, release over .3s */
+	.ps-row {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		width: 100%;
+		min-height: var(--tp-row, 44px);
+		padding: 0 14px 0 16px;
+		border-radius: 0;
+		font-family: var(--sans);
+		font-size: var(--tp-text, 15px);
+		font-weight: 400;
+		line-height: 20px;
+		letter-spacing: -0.003em;
+		color: var(--t1);
+		text-align: left;
+		transition: background 0.3s var(--ease);
+		&.lg {
+			min-height: var(--tp-row-lg, 56px);
+		}
+		> .ico {
+			flex: none;
+			width: 20px;
+			height: 20px;
+			color: var(--t2);
+		}
+		/* the hairline between rows starts at the label */
+		& + .ps-row::before {
+			content: '';
+			position: absolute;
+			top: 0;
+			left: 50px;
+			right: 0;
+			height: 1px;
+			background: var(--l1);
+		}
+		&.bad,
+		&.bad > .ico {
+			color: var(--bad);
+		}
+		&[disabled],
+		&[disabled] > .ico {
+			color: var(--t4);
+		}
+	}
+	button.ps-row:not([disabled]):active {
+		background: var(--l1);
+		transition: none;
+	}
+	.ps-lbl {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.ps-val {
+		flex: none;
+		max-width: 45%;
+		overflow: hidden;
+		font-family: var(--mono);
+		font-size: var(--tp-meta, 13px);
+		line-height: 18px;
+		color: var(--t3);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.ps-chev {
+		flex: none;
+		display: flex;
+		margin-left: -6px;
+		color: var(--t4);
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+	}
+	/* a switch row: the row is the switch, the track only shows it */
+	.ps-sw {
+		flex: none;
+		position: relative;
+		width: 51px;
+		height: 31px;
+		border-radius: 999px;
+		background: var(--l3);
+		transition: background 0.25s var(--ease);
+		i {
+			position: absolute;
+			top: 2px;
+			left: 2px;
+			width: 27px;
+			height: 27px;
+			border-radius: 999px;
+			background: #fff;
+			box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+			transition: transform 0.4s spring(400ms, 0.15);
+		}
+	}
+	.ps-row[aria-checked='true'] .ps-sw {
+		background: var(--ok);
+		i {
+			transform: translateX(20px);
+		}
+	}
+
+	/* ---------- quick tiles: .97 on touch-down */
+	.ps-tiles {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 8px;
+		margin: 10px 12px 0;
+	}
+	.ps-tile {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 3px;
+		min-width: 0;
+		height: 76px;
+		padding: 0 4px;
+		border-radius: 18px;
+		background: var(--ps-face);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		color: var(--t1);
+		transition:
+			background 0.3s var(--ease),
+			transform 0.3s var(--ease);
+		> .ico {
+			width: 20px;
+			height: 20px;
+			margin-bottom: 2px;
+			color: var(--t2);
+		}
+		&:not([disabled]):active {
+			background: var(--l2);
+			transform: scale(0.97);
+			transition: none;
+		}
+		&[disabled] {
+			color: var(--t4);
+			> .ico {
+				color: var(--t4);
+			}
+		}
+	}
+	.ps-tl {
+		font: 550 13px/16px var(--sans);
+	}
+	.ps-tm {
+		max-width: 100%;
+		overflow: hidden;
+		font: 11px/14px var(--mono);
+		color: var(--t3);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	/* ---------- stepper: − value + */
+	.ps-step {
+		flex: none;
+		display: flex;
+		align-items: center;
+		height: 36px;
+		border-radius: 999px;
+		background: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+	}
+	.ps-step-b {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 44px;
+		height: 36px;
+		border-radius: 999px;
+		color: var(--t1);
+		transition: background 0.3s var(--ease);
+		.ico {
+			width: 16px;
+			height: 16px;
+		}
+		&:not([disabled]):active {
+			background: var(--l2);
+			transition: none;
+		}
+		&[disabled] {
+			color: var(--t4);
+		}
+	}
+	.ps-step-v {
+		min-width: 44px;
+		padding: 0 4px;
+		font: 14px/36px var(--mono);
+		font-variant-numeric: tabular-nums;
+		color: var(--t2);
+		text-align: center;
+		box-shadow:
+			inset 1px 0 0 var(--l1),
+			inset -1px 0 0 var(--l1);
+	}
+
+	/* ---------- foot: one white primary pill, dipping .95 */
+	.ps-foot {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		display: flex;
+		padding: 12px 16px max(12px, calc(var(--tn-home) * 0.5));
+		&[hidden] {
+			display: none;
+		}
+	}
+	.ps-primary {
+		flex: 1;
+		height: 50px;
+		border-radius: 999px;
+		background: light-dark(#111113, #fff);
+		color: light-dark(#fff, #0a0a0b);
+		font: 600 16px/20px var(--sans);
+		text-align: center;
+		transition: transform 0.3s spring(200ms, 0.3);
+		&:active {
+			transform: scale(0.95);
+			transition: none;
+		}
+	}
+
+	/* ---------- the pane & tab sheet (phone_actions.rs) */
+	.ps-search {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		width: calc(100% - 24px);
+		height: 44px;
+		margin: 2px 12px 0;
+		padding: 0 14px;
+		border-radius: 14px;
+		background: var(--ps-face);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		font: 400 15px/20px var(--sans);
+		color: var(--t3);
+		text-align: left;
+		transition: background 0.3s var(--ease);
+		.ico {
+			flex: none;
+			width: 17px;
+			height: 17px;
+		}
+		&:active {
+			background: var(--l2);
+			transition: none;
+		}
+	}
+	.ps-search-t {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* Color: the label over a line of 9 dots (none, then the tab colors),
+	   the row's whole width so each stays a full thumb target */
+	.ps-ctl.ps-colors {
+		flex-wrap: wrap;
+		row-gap: 0;
+		padding-top: 6px;
+		padding-bottom: 6px;
+	}
+	.ps-dots {
+		flex: none;
+		display: grid;
+		grid-template-columns: repeat(9, minmax(0, 1fr));
+		width: calc(100% + 12px);
+		margin: 2px -6px 0;
+	}
+	.ps-dot {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		height: 40px;
+		border-radius: 999px;
+		&::before {
+			content: '';
+			width: 24px;
+			height: 24px;
+			border-radius: 999px;
+			background: var(--tc, transparent);
+			box-shadow: inset 0 0 0 1.5px var(--l3);
+		}
+		&[data-tc]:not([data-tc='none'])::before {
+			box-shadow: none;
+		}
+		/* the chosen one: a ring drawn round it */
+		&.on::before {
+			box-shadow:
+				0 0 0 2px var(--panel),
+				0 0 0 4px var(--tc, var(--t2));
+		}
+		&:active::before {
+			transform: scale(0.9);
+		}
+	}
+
+	/* ---------- the Undo toast: at the bottom, in thumb reach, over the key
+	   row or composer (phone_sheet.rs sets its bottom), one row with a real
+	   button */
+	body > .toast.ps-undo {
+		top: auto;
+		bottom: calc(var(--tn-home) + 12px);
+		zoom: 1;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-height: 52px;
+		max-width: calc(100vw - 24px);
+		padding: 4px 4px 4px 16px;
+		border-radius: 26px;
+		&:not(.swap) {
+			animation: psToastUp 0.5s var(--out);
+		}
+		> span:not(.mono) {
+			flex: 1;
+			min-width: 0;
+			overflow: hidden;
+			font-weight: 500;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.ico {
+			align-self: center;
+			margin-top: 0;
+		}
+		.toast-act {
+			flex: none;
+			height: 44px;
+			margin: 0;
+			padding: 0 18px;
+			border-radius: 999px;
+			font-size: 15px;
+			&:active {
+				background: var(--l3);
+			}
+		}
+	}
+}
+@keyframes psContentIn {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes psToastUp {
+	from {
+		opacity: 0;
+		transform: translate(-50%, 14px);
+	}
+}

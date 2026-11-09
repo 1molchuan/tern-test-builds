@@ -11,17 +11,26 @@
 //! keeping one hides it. The diff runs on the work pool over rope
 //! snapshots and re-runs whenever the buffer changes, so the list always
 //! shows what is left to decide.
+//!
+//! While a finger drives it ([`CompareView::set_touch`], a phone's child
+//! page) the hunks stack full width: a lead line, then per difference a
+//! `.ed-cmp-card` (`Line 120 · your edit` · `2 of 2`, the `On disk` lines
+//! above `Yours`, then Take disk · Keep mine); a decided difference folds
+//! into one `.ed-cmp-done` line (`✓ Line 26 · took the disk's · Undo`), and
+//! `.ed-cmp-foot` at the foot holds Keep all mine · **Use disk version**.
 
 use std::ops::Range;
 
 use stencil_code::{
-	Document,
+	Document, Feel,
 	work::{self, Budget, Handle, Task},
 };
 use stencil_diff::layout::{self, Kind, Row, Vis};
+use stencil_icons::Icon;
+use stencil_kit::motion::{Frame, OUT, fling::SpringParams, flip_spring, frames, timing};
 use stencil_textbuf::{ChangeSet, EditKind, Rope};
 use stencil_thread::Wake;
-use stencil_ui::{NodeId, Ui, ui};
+use stencil_ui::{NodeId, Ui, anim::Fill, css::Property, gfx::Rect, ui};
 
 use crate::{FileAction, host::EditorHost};
 
@@ -31,6 +40,60 @@ const CONTEXT: usize = 2;
 const SIDE_MAX: usize = 400;
 /// Edit distance past which the diff gives up and shows one hunk.
 const MAX_EDIT: usize = 50_000;
+/// Lines a decided difference shows under its line.
+const DONE_LINES: usize = 3;
+/// Rows after a folding card that slide up with it.
+const FOLD_NODES: usize = 40;
+
+/// A card folded into `node` under `parent`, `delta` px shorter: `node`
+/// fades in and the rows after it slide up into place on the smooth spring
+/// (.5, 0). Nothing moves under reduced motion.
+pub(crate) fn fold_motion<A: 'static>(ui: &mut Ui<A>, parent: NodeId, node: NodeId, delta: f32) {
+	if ui.reduced_motion {
+		return;
+	}
+	let fade =
+		frames([Frame::new().set(Property::Opacity, "0"), Frame::new().set(Property::Opacity, "1")]);
+	ui.animate(node, fade, timing(250.0, OUT, Fill::Backwards));
+	if delta.abs() < 0.5 {
+		return;
+	}
+	let spring = SpringParams::from_duration(0.5, 0.0);
+	let after: Vec<NodeId> = ui
+		.children(parent)
+		.iter()
+		.copied()
+		.skip_while(|&n| n != node)
+		.skip(1)
+		.take(FOLD_NODES)
+		.collect();
+	for n in after {
+		let to = Rect::new(0.0, 0.0, 1.0, 1.0);
+		let from = Rect::new(0.0, delta, 1.0, 1.0);
+		flip_spring(ui, n, from, to, (spring.k, spring.c), Fill::Backwards);
+	}
+}
+
+/// The diff of `disk` against `mine` on the work pool.
+pub(crate) fn diff(disk: Rope, mine: Rope, waker: &Wake) -> Handle<Vec<Hunk>> {
+	work::spawn(Diff { disk, mine }, waker.clone())
+}
+
+/// A difference decided on a phone ([`CompareView::set_touch`]): folded
+/// into one line with Undo.
+#[derive(Clone, Debug)]
+struct Decided {
+	/// Its disk lines (the disk never changes: its key).
+	disk:   Range<usize>,
+	/// Where it starts in the buffer now.
+	line:   usize,
+	/// The disk's lines were taken (else yours were kept).
+	took:   bool,
+	/// The disk's text of it.
+	theirs: String,
+	/// Your text of it.
+	mine:   String,
+}
 
 /// One difference: the disk's lines against the buffer's (half-open line
 /// ranges, context excluded).
@@ -126,6 +189,19 @@ pub struct CompareView {
 	hunks:   Vec<Hunk>,
 	/// Hunks kept as they are (by their buffer text), hidden.
 	kept:    Vec<String>,
+	/// A finger drives it: hunks stack ([`Self::set_touch`]).
+	touch:   bool,
+	/// The touch foot (Keep all mine · Use disk version), while touch.
+	foot:    Option<NodeId>,
+	/// The caret's line in the buffer when it opened (`your edit`).
+	caret:   Option<usize>,
+	/// The differences decided in touch, by disk line.
+	decided: Vec<Decided>,
+	/// A card folding: its disk line and height, for the motion once the
+	/// list shows it decided.
+	fold:    Option<(usize, f32)>,
+	/// The touch cards shown, by their disk line.
+	cards:   Vec<(usize, NodeId)>,
 }
 
 impl CompareView {
@@ -157,6 +233,56 @@ impl CompareView {
 			diff: None,
 			hunks: Vec::new(),
 			kept: Vec::new(),
+			touch: false,
+			foot: None,
+			caret: None,
+			decided: Vec::new(),
+			fold: None,
+			cards: Vec::new(),
+		}
+	}
+
+	/// Whether a finger drives it: the hunks stack full width with their
+	/// choices under them, decided ones fold to a line with Undo, and the
+	/// foot holds Keep all mine · Use disk version.
+	pub fn set_touch<A: EditorHost>(&mut self, ui: &mut Ui<A>, on: bool) {
+		if self.touch == on {
+			return;
+		}
+		self.touch = on;
+		ui.toggle_class(self.root, "touch", on);
+		if let Some(foot) = self.foot.take() {
+			ui.remove(foot);
+		}
+		if on {
+			let id = self.id;
+			let r = ui!(ui, self.root =>
+				<div class="ed-cmp-foot">
+					<button class="ed-cmp-all tp-press tp-btn"
+						on:click={move |app: &mut A, _| done(app, id)}>"Keep all mine"</button>
+					<button class="ed-cmp-use tp-press tp-btn"
+						on:click={move |app: &mut A, _| use_disk(app, id)}>"Use disk version"</button>
+				</div>
+			);
+			self.foot = Some(r.root);
+		}
+		self.render(ui);
+	}
+
+	/// The buffer's line the caret was on (a hunk there reads `your edit`).
+	pub const fn set_caret(&mut self, line: Option<usize>) {
+		self.caret = line;
+	}
+
+	/// What the page's subtitle says: `disk ≠ yours · 2 differences`.
+	pub fn summary(&self) -> String {
+		let open = (0..self.hunks.len())
+			.filter(|&i| !self.kept.contains(&self.mine_text(i)))
+			.count();
+		match open + if self.touch { self.decided.len() } else { 0 } {
+			0 => String::from("disk = yours"),
+			1 => String::from("disk ≠ yours · 1 difference"),
+			n => format!("disk ≠ yours · {n} differences"),
 		}
 	}
 
@@ -204,7 +330,11 @@ impl CompareView {
 	}
 
 	/// Rebuilds the hunk list.
-	fn render<A: EditorHost>(&self, ui: &mut Ui<A>) {
+	fn render<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		if self.touch {
+			self.render_touch(ui);
+			return;
+		}
 		ui.clear_children(self.list);
 		let id = self.id;
 		let open: Vec<usize> = (0..self.hunks.len())
@@ -299,6 +429,146 @@ impl CompareView {
 			side_end(ui, right, &h.mine);
 		}
 	}
+
+	/// Rebuilds the list stacked, for a finger (see the module docs).
+	fn render_touch<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		ui.clear_children(self.list);
+		let id = self.id;
+		ui!(ui, self.list =>
+			<div class="ed-cmp-lead">"Each difference: take the disk's or keep yours. Nothing is written until you leave."</div>
+		);
+		// Open hunks and decided ones, by their disk lines.
+		let mut items: Vec<(usize, Option<usize>, Option<usize>)> = (0..self.hunks.len())
+			.filter(|&i| !self.kept.contains(&self.mine_text(i)))
+			.map(|i| (self.hunks[i].disk.start, Some(i), None))
+			.chain(
+				self
+					.decided
+					.iter()
+					.enumerate()
+					.map(|(d, x)| (x.disk.start, None, Some(d))),
+			)
+			.collect();
+		items.sort_by_key(|&(at, ..)| at);
+		let total = items.len();
+		ui.set_text(self.count, &self.summary());
+		let mut folded = None;
+		self.cards.clear();
+		for (n, (at, open, decided)) in items.into_iter().enumerate() {
+			if let Some(i) = open {
+				let card = self.card(ui, i, n + 1, total);
+				self.cards.push((at, card));
+			} else if let Some(d) = decided {
+				let x = &self.decided[d];
+				let what = if x.took {
+					"took the disk's"
+				} else {
+					"kept yours"
+				};
+				let r = ui!(ui, self.list =>
+					<div class="ed-cmp-done">
+						<div class="ed-cmp-dh">
+							<i:check/>
+							<span class="ed-cmp-where">{format!("Line {} · {what}", x.line + 1)}</span>
+							<button class="ed-cmp-undo tp-press"
+								on:click={move |app: &mut A, _| undo(app, id, d)}>"Undo"</button>
+						</div>
+						<div ref=rows class="ed-cmp-side"/>
+					</div>
+				);
+				let text = if x.took { &x.theirs } else { &x.mine };
+				for (k, line) in text.lines().take(DONE_LINES).enumerate() {
+					ui!(ui, r.rows =>
+						<div class="ed-cmp-row">
+							<span class="ed-cmp-ln">{(x.line + k + 1).to_string()}</span>
+							<span class="ed-cmp-tx">{line.to_owned()}</span>
+						</div>
+					);
+				}
+				if self.fold.is_some_and(|(at, _)| at == x.disk.start) {
+					folded = Some(r.root);
+				}
+			}
+		}
+		if let (Some(node), Some((_, was))) = (folded, self.fold.take()) {
+			let now = ui.rect(node).h;
+			fold_motion(ui, self.list, node, was - now);
+		}
+	}
+
+	/// Open hunk `i`'s card, the `n`th of `total`.
+	fn card<A: EditorHost>(&self, ui: &mut Ui<A>, i: usize, n: usize, total: usize) -> NodeId {
+		let id = self.id;
+		let h = &self.hunks[i];
+		let yours = self
+			.caret
+			.is_some_and(|c| h.mine.contains(&c) || h.mine.start == c || h.mine.end == c);
+		let place = if h.mine.is_empty() {
+			format!("After line {}", h.mine.start)
+		} else if h.mine.len() == 1 {
+			format!("Line {}", h.mine.start + 1)
+		} else {
+			format!("Lines {}–{}", h.mine.start + 1, h.mine.end)
+		};
+		let title = format!(
+			"{place} · {}",
+			if yours {
+				"your edit"
+			} else {
+				"changed on disk"
+			}
+		);
+		let r = ui!(ui, self.list =>
+			<div class="ed-cmp-card">
+				<div class="ed-cmp-ch">
+					<span class="ed-cmp-where">{title}</span>
+					<span class="ed-cmp-of">{format!("{n} of {total}")}</span>
+				</div>
+				<div class="ed-cmp-sl disk">"On disk"</div>
+				<div ref=disk class="ed-cmp-side disk"/>
+				<div class="ed-cmp-sl mine">"Yours"</div>
+				<div ref=mine class="ed-cmp-side mine"/>
+				<div class="ed-cmp-acts">
+					<button class="ed-cmp-take tp-press tp-btn"
+						on:click={move |app: &mut A, _| take_disk(app, id, i)}>"Take disk"</button>
+					<button class="ed-cmp-keep tp-press tp-btn"
+						on:click={move |app: &mut A, _| keep_mine(app, id, i)}>"Keep mine"</button>
+				</div>
+			</div>
+		);
+		for line in h.disk.start..h.disk.end.min(h.disk.start.saturating_add(SIDE_MAX)) {
+			side_line(ui, r.disk, &self.disk, line, Some("del"));
+		}
+		for line in h.mine.start..h.mine.end.min(h.mine.start.saturating_add(SIDE_MAX)) {
+			side_line(ui, r.mine, &self.mine, line, Some("add"));
+		}
+		side_end(ui, r.disk, &h.disk);
+		side_end(ui, r.mine, &h.mine);
+		r.root
+	}
+
+	/// The open hunks left (touch: what the next decision leaves).
+	fn open(&self) -> usize {
+		(0..self.hunks.len())
+			.filter(|&i| !self.kept.contains(&self.mine_text(i)))
+			.count()
+	}
+
+	/// Card `i`'s height, by its disk line (the fold's start).
+	fn card_height<A: 'static>(&self, ui: &mut Ui<A>, i: usize) -> Option<f32> {
+		let key = self.hunks.get(i)?.disk.start;
+		let &(_, card) = self.cards.iter().find(|(at, _)| *at == key)?;
+		ui.contains(card).then(|| ui.rect(card).h)
+	}
+
+	/// Moves decided differences after buffer line `line` by `by` lines.
+	fn shift(&mut self, line: usize, by: isize) {
+		for x in &mut self.decided {
+			if x.line > line {
+				x.line = x.line.saturating_add_signed(by);
+			}
+		}
+	}
 }
 
 /// Renders a line on one side of a split row.
@@ -348,24 +618,85 @@ fn take_disk<A: EditorHost>(app: &mut A, id: u64, i: usize) {
 	let Some(e) = app.editor(id) else {
 		return;
 	};
-	let Some(view) = e.view.compare_ref() else {
+	let Some(doc) = e.doc.as_ref() else {
+		return;
+	};
+	let version = doc.version;
+	let Some(view) = e.view.compare_mut() else {
 		return;
 	};
 	let Some(h) = view.hunks.get(i).cloned() else {
 		return;
 	};
-	let Some(doc) = e.doc.as_ref() else {
-		return;
-	};
 	// The hunks were computed on this text: a newer buffer re-diffs first.
-	if Some(doc.version) != view.version {
+	if Some(version) != view.version {
 		return;
 	}
-	let theirs = view.disk.text(byte_range(&view.disk, h.disk)).into_owned();
-	let mine = byte_range(&view.mine, h.mine);
+	let theirs = view
+		.disk
+		.text(byte_range(&view.disk, h.disk.clone()))
+		.into_owned();
+	let mine = byte_range(&view.mine, h.mine.clone());
+	let last = view.open() == 1;
+	if view.touch {
+		let height = view.card_height(e.ui, i);
+		view.fold = height.map(|px| (h.disk.start, px));
+		view.shift(h.mine.start, h.disk.len().cast_signed() - h.mine.len().cast_signed());
+		view.decided.push(Decided {
+			disk:   h.disk.clone(),
+			line:   h.mine.start,
+			took:   true,
+			theirs: theirs.clone(),
+			mine:   view.mine.text(mine.clone()).into_owned(),
+		});
+	}
+	let touch = view.touch;
 	let changes = ChangeSet::replace(view.mine.len(), mine, theirs.as_str());
 	drop(e);
 	crate::apply_edit(app, id, changes, EditKind::Other);
+	if touch {
+		app.feel(if last { Feel::Success } else { Feel::Light });
+	}
+}
+
+/// Undoes decided difference `d` (touch): a taken one gets your lines
+/// back (one undoable edit), a kept one shows again.
+fn undo<A: EditorHost>(app: &mut A, id: u64, d: usize) {
+	let Some(e) = app.editor(id) else {
+		return;
+	};
+	let Some(doc) = e.doc.as_ref() else {
+		return;
+	};
+	let text = doc.text.snapshot();
+	let Some(view) = e.view.compare_mut() else {
+		return;
+	};
+	if d >= view.decided.len() {
+		return;
+	}
+	let x = view.decided.remove(d);
+	if !x.took {
+		if let Some(at) = view.kept.iter().position(|k| *k == x.mine) {
+			view.kept.remove(at);
+		}
+		view.render(e.ui);
+		drop(e);
+		app.feel(Feel::Light);
+		return;
+	}
+	let lines = x.theirs.lines().count();
+	let range = byte_range(&text, x.line..x.line + lines);
+	// Changed since: nothing to give back, the line just goes.
+	if text.text(range.clone()) != x.theirs {
+		view.render(e.ui);
+		return;
+	}
+	view.shift(x.line, x.mine.lines().count().cast_signed() - lines.cast_signed());
+	let changes = ChangeSet::replace(text.len(), range, x.mine.as_str());
+	drop(e);
+	crate::apply_edit(app, id, changes, EditKind::Other);
+	app.feel(Feel::Light);
 }
 
 /// Hides hunk `i`, keeping the buffer's lines.
@@ -373,13 +704,31 @@ fn keep_mine<A: EditorHost>(app: &mut A, id: u64, i: usize) {
 	let Some(e) = app.editor(id) else {
 		return;
 	};
-	let ui = e.ui;
 	let Some(view) = e.view.compare_mut() else {
 		return;
 	};
 	let text = view.mine_text(i);
+	let last = view.open() == 1;
+	if view.touch
+		&& let Some(h) = view.hunks.get(i).cloned()
+	{
+		let height = view.card_height(e.ui, i);
+		view.fold = height.map(|px| (h.disk.start, px));
+		view.decided.push(Decided {
+			disk:   h.disk.clone(),
+			line:   h.mine.start,
+			took:   false,
+			theirs: view.disk.text(byte_range(&view.disk, h.disk)).into_owned(),
+			mine:   text.clone(),
+		});
+	}
+	let touch = view.touch;
 	view.kept.push(text);
-	view.render(ui);
+	view.render(e.ui);
+	drop(e);
+	if touch {
+		app.feel(if last { Feel::Success } else { Feel::Light });
+	}
 }
 
 /// Replaces the whole buffer with the disk version and closes the panel.

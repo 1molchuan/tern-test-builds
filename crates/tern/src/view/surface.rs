@@ -185,6 +185,8 @@ pub struct Cx {
 	/// The window has keyboard focus: carets blink
 	/// ([`stencil_surface::Env::window_focused`]).
 	pub window_focused:    bool,
+	/// The phone shell ([`stencil_surface::Env::phone`]).
+	pub phone:             bool,
 	/// The window's image cache (the notebooks'): the `md` images of a
 	/// pane's chats resolve through it, against the pane's directory
 	/// ([`stencil_surface::Env::images`]).
@@ -215,6 +217,7 @@ impl Cx {
 			plain_links: app.session.settings.link_click == crate::settings::LinkClick::Click,
 			native_output: app.session.settings.command_lenses,
 			window_focused: app.session.window_focused,
+			phone: super::phone::on(app),
 			images: app.notebooks.images.clone(),
 		}
 	}
@@ -263,6 +266,36 @@ pub enum Ask {
 		/// The entries.
 		items: Vec<stencil_surface::view::MenuItem>,
 	},
+	/// Play this haptic ([`super::touch::haptic`]; the phone shell only).
+	Haptic(stencil_surface::Haptic),
+	/// A chat's full-screen page opened or closed: the phone's top bar
+	/// shows the way back (`‹ Chat`) again.
+	Paged,
+	/// Type into pane `pane`'s composer: on a phone it unfolds over the
+	/// keyboard ([`super::softkeys::resume`]); elsewhere it takes the keys.
+	Compose {
+		/// The pane.
+		pane: u64,
+	},
+	/// Read file `path` for read `id` of surface `key` of pane `pane`
+	/// ([`super::surface_read`]).
+	ReadFile {
+		/// The pane.
+		pane: u64,
+		/// The surface.
+		key:  SurfaceId,
+		/// The read.
+		id:   stencil_surface::ReadId,
+		/// The file, as the program named it.
+		path: String,
+	},
+	/// Show this file in the phone's Files page, from pane `pane`.
+	ShowInFiles {
+		/// The pane.
+		pane: u64,
+		/// The path (or `file://` URL).
+		path: String,
+	},
 	/// Put this on the clipboard.
 	Copy(String),
 	/// Open this URL or path from pane `pane`, as a ⌘-click on the grid
@@ -275,6 +308,15 @@ pub enum Ask {
 		/// The modifiers the click held.
 		mods:   Modifiers,
 	},
+	/// Open the file a built-in lens's activated row names, from pane
+	/// `pane`, as [`Ask::Open`] does, dropping the word the activating
+	/// double click selected.
+	OpenRow {
+		/// The pane.
+		pane:   u64,
+		/// The row's `file://` URL.
+		target: String,
+	},
 	/// Show these images large, from the one at `at` ([`super::lightbox`]).
 	Zoom {
 		/// The images, their bytes from the screen's blob store.
@@ -285,7 +327,20 @@ pub enum Ask {
 	/// Show this mermaid diagram large ([`lightbox::open_diagram`]).
 	Diagram(String),
 	/// Show this standalone SVG figure large ([`lightbox::open_figure`]).
-	Figure(String),
+	Figure {
+		/// The drawing as a standalone SVG.
+		svg:    String,
+		/// Its fence's source.
+		source: String,
+	},
+	/// Show this 3D model fence large on the phone
+	/// ([`lightbox::open_model`]).
+	Model {
+		/// The fence's language (`obj`, `wrl`).
+		lang:   String,
+		/// Its source.
+		source: String,
+	},
 	/// Deliver an action from a native canvas to its owner in this window.
 	Canvas {
 		/// The pane.
@@ -391,6 +446,51 @@ fn media_ask(pane: u64, key: SurfaceId, out: Output) -> Option<Ask> {
 	}
 }
 
+/// The `file://` link of the row a lens's `activate` `event` names (a list's
+/// item node, or a table's row): the last in the row's `label` (a rename's
+/// new path), else the first anywhere in the row. `None` for any other
+/// event and a row that names no file.
+fn activated_file(doc: &stencil_term::Document, event: &Value) -> Option<String> {
+	/// The `file://` hrefs of the spans in `v`, in order.
+	fn files(v: &Value, out: &mut Vec<String>) {
+		match v {
+			Value::Object(o) => {
+				if let Some(href) = o.get("href").and_then(Value::as_str)
+					&& href.starts_with("file://")
+				{
+					out.push(href.to_owned());
+				}
+				o.values().for_each(|v| files(v, out));
+			},
+			Value::Array(a) => a.iter().for_each(|v| files(v, out)),
+			_ => {},
+		}
+	}
+	if event.get("ev").and_then(Value::as_str) != Some("activate") {
+		return None;
+	}
+	let item = event.get("item").and_then(Value::as_str)?;
+	let row = match doc.get(item) {
+		Some(node) if node.kind() == stencil_term::Kind::Item => node.props(),
+		_ => doc
+			.get(event.get("id").and_then(Value::as_str)?)?
+			.prop("rows")?
+			.as_array()?
+			.iter()
+			.find(|r| r.get("id").and_then(Value::as_str) == Some(item))?
+			.as_object()?,
+	};
+	let mut found = Vec::new();
+	if let Some(label) = row.get("label") {
+		files(label, &mut found);
+	}
+	if let Some(last) = found.pop() {
+		return Some(last);
+	}
+	row.values().for_each(|v| files(v, &mut found));
+	found.into_iter().next()
+}
+
 /// The measured cell of `grid`, else the pty's whole-pixel one of `screen`:
 /// `--sf-cw` widths must hold as many glyphs as they count.
 fn cell(grid: &Grid, screen: &stencil_term::Screen) -> (f32, f32) {
@@ -429,6 +529,7 @@ fn env<'a>(
 		focused: pane.focused,
 		fold_unfocused: cx.fold_unfocused,
 		window_focused: cx.window_focused,
+		phone: cx.phone,
 		caption: pane.caption,
 		place: pane.place.map_or_default(|p| stencil_surface::Place {
 			label: &p.label,
@@ -555,6 +656,7 @@ impl Views {
 		}
 		grid.set_floor(floor);
 		grid.set_bare(bare);
+		grid.set_live(ui, tail.and_then(|key| surfaces.get(key)).is_some_and(working));
 		// The IME composition in the grid's field draws in the live view's
 		// focused editor, at the caret the field sits at ([`Self::place_caret`]).
 		let live = surfaces.live_id();
@@ -648,6 +750,7 @@ impl Views {
 		let mut events = Vec::new();
 		let mut typed = String::new();
 		let mut escape = false;
+		let mut presses = Vec::new();
 		asks.append(&mut self.parted);
 		for m in &mut self.mounted {
 			let Some(surface) = term.screen().surfaces().get(m.key) else {
@@ -685,7 +788,19 @@ impl Views {
 					Output::Event(event) if plugin_lens => {
 						asks.push(Ask::Block { pane, key: m.key, event });
 					},
-					Output::Event(_) if block => {},
+					// A built-in lens's row activated (a double click, a tap on
+					// the phone): one that names a file opens it as ⌘-clicking
+					// its path does.
+					Output::Event(event) if block => {
+						if let Some(target) = term
+							.screen()
+							.surfaces()
+							.get(m.key)
+							.and_then(|s| activated_file(s.doc(), &event))
+						{
+							asks.push(Ask::OpenRow { pane, target });
+						}
+					},
 					Output::Event(event) => events.push(event),
 					// Typing a field kept until its program could read it.
 					Output::Typed(text) if open && !block => typed.push_str(&text),
@@ -693,6 +808,9 @@ impl Views {
 					// A press outside a panel that closes on one.
 					Output::Escape if open && !block => escape = true,
 					Output::Escape => {},
+					// A touch control pressing the program's keys.
+					Output::Press(keys) if open && !block => presses.extend(keys),
+					Output::Press(_) => {},
 					// A transcript's crashed page leaves the keys at the prompt.
 					Output::Crashed if m.cover => asks.push(Ask::Crashed { pane }),
 					Output::Crashed => {},
@@ -705,15 +823,26 @@ impl Views {
 						asks.push(Ask::Copy(text));
 					},
 					Output::Open { target, mods } => asks.push(Ask::Open { pane, target, mods }),
+					Output::ShowInFiles(path) => asks.push(Ask::ShowInFiles { pane, path }),
+					Output::Paged => asks.push(Ask::Paged),
+					Output::Compose => asks.push(Ask::Compose { pane }),
+					Output::ReadFile { id, path } => {
+						asks.push(Ask::ReadFile { pane, key: m.key, id, path });
+					},
 					Output::Diagram(source) => asks.push(Ask::Diagram(source)),
-					Output::Figure(svg) => asks.push(Ask::Figure(svg)),
+					Output::Figure { svg, source } => asks.push(Ask::Figure { svg, source }),
+					Output::Model { figure } => {
+						if let Some((lang, source)) = stencil_model::fence_source(ui, figure) {
+							asks.push(Ask::Model { lang, source });
+						}
+					},
 					Output::Zoom { images, at } => {
 						let surfaces = term.screen().surfaces();
 						let shots = images
 							.into_iter()
 							.filter_map(|z| {
 								let bytes = surfaces.blob(&z.blob)?.shared();
-								Some(lightbox::Shot { bytes, name: z.name, href: z.href })
+								Some(lightbox::Shot { bytes, name: z.name, href: z.href, source: None })
 							})
 							.collect();
 						asks.push(Ask::Zoom { shots, at });
@@ -729,6 +858,7 @@ impl Views {
 					Output::Menu { node, item, x, y, items } => {
 						asks.push(Ask::Menu { pane, key: m.key, node, item, x, y, items });
 					},
+					Output::Haptic(h) => asks.push(Ask::Haptic(h)),
 				}
 			}
 		}
@@ -759,6 +889,9 @@ impl Views {
 		}
 		if escape {
 			let _ = term.press(stencil_term::Key::Escape, stencil_term::Mods::EMPTY);
+		}
+		for key in presses {
+			let _ = term.press(key, stencil_term::Mods::EMPTY);
 		}
 		if !events.is_empty() {
 			term.respond(|s| {
@@ -850,6 +983,18 @@ impl Views {
 	fn place_caret(&self, ui: &mut Ui<Tern>, grid: &mut Grid, term: &Terminal) {
 		let caret = self.live(term).and_then(|v| v.caret(ui));
 		grid.set_caret(ui, caret);
+	}
+
+	/// Whether one of the pane's views shows a full-screen page or hold
+	/// menu over the chat ([`View::page_open`]): the phone's Back closes it.
+	pub fn page_open(&self) -> bool {
+		self.mounted.iter().any(|m| m.view.page_open())
+	}
+
+	/// Closes the hold menu or page one of the pane's views shows; whether
+	/// one closed.
+	pub fn close_page(&mut self, ui: &mut Ui<Tern>) -> bool {
+		self.mounted.iter_mut().any(|m| m.view.close_page(ui))
 	}
 
 	/// The view of `term`'s live surface: where the program's focused
@@ -952,6 +1097,35 @@ impl Views {
 		m.view.ran(ui, id, ran);
 		m.remark = true;
 		true
+	}
+
+	/// Hands surface `key`'s view the file read `id` asked for
+	/// ([`View::file_read`]); false when the surface has no view.
+	pub fn file_read(
+		&mut self,
+		key: SurfaceId,
+		id: stencil_surface::ReadId,
+		text: Result<String, String>,
+	) -> bool {
+		let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
+			return false;
+		};
+		m.view.file_read(id, text);
+		true
+	}
+
+	/// Where run `id`'s output is in surface `key`'s block (top and height,
+	/// px; [`View::run_offset`]), for the pane to scroll to.
+	pub fn run_offset(
+		&self,
+		ui: &mut Ui<Tern>,
+		term: &Terminal,
+		key: SurfaceId,
+		id: RunId,
+	) -> Option<(f32, f32)> {
+		let m = self.mounted.iter().find(|m| m.key == key && !m.cover)?;
+		let surface = term.screen().surfaces().get(key)?;
+		m.view.run_offset(ui, surface, id)
 	}
 
 	/// Shows `hit` in surface `key`'s view as the find's current match
@@ -1278,6 +1452,62 @@ pub fn hide(views: &mut Views, term: &mut Terminal) {
 	term.respond(|s| s.surface_event(&json!({"ev": "visible", "sf": sf, "visible": false})));
 }
 
+/// The phone's levels above where pane `pane`'s live surface is
+/// ([`super::phone_nav`]): above a subagent omp shows, the main session
+/// and its ancestors ([`View::crumbs`]); none elsewhere.
+pub fn phone_crumbs(app: &Tern, pane: u64) -> Vec<super::phone_nav::Crumb> {
+	let surface = app
+		.session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref())
+		.and_then(|t| t.screen().surfaces().live());
+	let mut crumbs: Vec<_> = surface
+		.map_or_default(View::crumbs)
+		.into_iter()
+		.map(|label| super::phone_nav::Crumb { label })
+		.collect();
+	// A full-screen page, a hold menu or omp's rewind page sits over the chat.
+	let page = app.stage.surfaces(pane).is_some_and(Views::page_open);
+	if page || surface.is_some_and(|s| s.role() == Some("omp.rewind")) {
+		crumbs.push(super::phone_nav::Crumb { label: "Chat".to_owned() });
+	}
+	crumbs
+}
+
+/// Goes up `levels` of pane `pane`'s [`phone_crumbs`] ([`View::pop`]):
+/// omp shows that agent once it answers.
+pub fn phone_pop(app: &mut Tern, pane: u64, levels: usize) {
+	// The chat's own pages come off first: the code page or hold menu, then
+	// omp's rewind page (Escape cancels it, as the bar's Cancel does).
+	if let Some((_, views)) = app.stage.surfaces_mut(pane)
+		&& views.close_page(&mut app.ui)
+	{
+		app.render();
+		return;
+	}
+	let Tern { session, stage, .. } = app;
+	let Some(term) = session.pane(pane).and_then(|p| p.term.as_ref()) else {
+		return;
+	};
+	let Some(surface) = term.screen().surfaces().live() else {
+		return;
+	};
+	let rewinding = surface.role() == Some("omp.rewind");
+	let Some(view) = stage.surfaces_mut(pane).and_then(|(_, v)| v.live_mut(term)) else {
+		return;
+	};
+	if rewinding {
+		if let Some(term) = app.session.pane_mut(pane).and_then(|p| p.term.as_mut()) {
+			let _ = term.press(stencil_term::Key::Escape, stencil_term::Mods::EMPTY);
+		}
+		app.render();
+		return;
+	}
+	if view.pop(surface, levels) {
+		app.render();
+	}
+}
+
 /// Whether the focused pane shows a surface popover, which Escape closes
 /// ([`escape`]) rather than reaching the program.
 pub fn popover_open(app: &Tern) -> bool {
@@ -1307,12 +1537,40 @@ pub fn escape(app: &mut Tern) -> bool {
 pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 	for ask in asks {
 		match ask {
-			Ask::Copy(text) => app.ui.copy(text),
+			Ask::Copy(text) => {
+				app.ui.copy(text);
+				super::touch::haptic(app, super::touch::Haptic::Success);
+			},
 			Ask::Canvas { pane, event } => crate::plugins::canvas_action(app, pane, event),
 			Ask::Open { pane, target, mods } => app.open_url(pane, &target, mods),
+			Ask::OpenRow { pane, target } => {
+				app.ui.clear_selection();
+				app.open_url(pane, &target, Modifiers::default());
+			},
+			Ask::Paged => app.render(),
+			Ask::Compose { pane } => {
+				if app.session.focus_id() != Some(pane) {
+					app.session.focus(pane);
+				}
+				super::softkeys::resume(app, true);
+				super::stage::focus_grid(app);
+				app.render();
+			},
+			Ask::ReadFile { pane, key, id, path } => {
+				super::surface_read::ask(app, pane, key, id, &path);
+			},
+			Ask::ShowInFiles { pane, path } => {
+				let path = path.strip_prefix("file://").unwrap_or(&path);
+				super::files::phone::open_at(
+					app,
+					crate::session::hosts::host_of(pane),
+					std::path::Path::new(path),
+				);
+			},
 			Ask::Zoom { shots, at } => lightbox::open(app, shots, at),
 			Ask::Diagram(source) => lightbox::open_diagram(app, &source),
-			Ask::Figure(svg) => lightbox::open_figure(app, svg),
+			Ask::Figure { svg, source } => lightbox::open_figure(app, svg, source),
+			Ask::Model { lang, source } => lightbox::open_model(app, &lang, source),
 			Ask::Block { pane, key, event } => {
 				app.session.block_event(pane, key.get(), event.to_string());
 			},
@@ -1333,7 +1591,24 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				let items = kit_menu(pane, key, &node, item.as_deref(), items);
 				menus::open_at(app, x, y, items);
 			},
+			Ask::Haptic(h) => super::touch::haptic(app, haptic(h)),
 		}
+	}
+}
+
+/// The phone's feel for a view's [`stencil_surface::Haptic`].
+const fn haptic(h: stencil_surface::Haptic) -> super::touch::Haptic {
+	use stencil_surface::Haptic as S;
+
+	use super::touch::Haptic as T;
+	match h {
+		S::Selection => T::Selection,
+		S::Light => T::Light,
+		S::Medium => T::Medium,
+		S::Rigid => T::Rigid,
+		S::Success => T::Success,
+		S::Warning => T::Warning,
+		S::Error => T::Error,
 	}
 }
 
@@ -1501,6 +1776,21 @@ pub struct NodeHit {
 	/// Which occurrence in the node's own text, from 0; `None`: the whole
 	/// node (a command block).
 	pub nth: Option<usize>,
+}
+
+/// Whether omp works on a turn: its dock holds the working row
+/// (`omp.working`), which the phone's back pill names the turn of
+/// ([`Grid::set_live`]).
+fn working(surface: &stencil_term::Surface) -> bool {
+	let doc = surface.doc();
+	let mut stack: Vec<_> = doc.get("dock").into_iter().collect();
+	while let Some(node) = stack.pop() {
+		if node.props().get("role").and_then(Value::as_str) == Some("omp.working") {
+			return true;
+		}
+		stack.extend(doc.children(node));
+	}
+	false
 }
 
 /// Every occurrence of `query` in the nodes of `term`'s inline surfaces,
@@ -2158,6 +2448,44 @@ mod tests {
 			.find(|s| s.is_open())
 			.expect("open surface");
 		assert_eq!(surface.doc().node_text("t"), Some(text.as_str()));
+	}
+
+	#[test]
+	fn an_activated_lens_row_names_its_file() {
+		use stencil_term::{Config, Screen};
+
+		let path = |p: &str| json!({"t": p, "s": "path", "href": format!("file:///r/{p}")});
+		let item = |id: &str, label: Value| json!({"id": id, "k": "item", "p": {"label": label}});
+		let frame = json!({"sf": "s:1", "s": 1, "ops": [["add", "r", "s:1", null, {"id": "r", "k": "col", "c": [
+			{"id": "l", "k": "list", "c": [
+				item("plain", json!([path("a.rs")])),
+				// A rename names its new path last.
+				item("moved", json!([path("old.rs"), {"t": " → ", "s": "muted"}, path("new.rs")])),
+				item("text", json!([{"t": "no file"}])),
+			]},
+			{"id": "t", "k": "table", "p": {"rows": [
+				{"id": "r0", "cells": {"name": {"spans": [path("t.rs")]}}},
+			]}},
+		]}]]});
+		let open = json!({"dir": "out", "verb": "o", "body": {"id": "s:1", "mode": "screen"}});
+		let line = json!({"dir": "out", "verb": "f", "body": frame});
+		let bytes = replay(&format!("{open}\n{line}"), None, None).expect("replays");
+		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+		screen.feed(&bytes);
+		let doc = screen
+			.surfaces()
+			.iter()
+			.find(|s| s.is_open())
+			.expect("open surface")
+			.doc();
+		let ev = |ev: &str, id: &str, item: &str| json!({"ev": ev, "id": id, "item": item});
+		let file = |e: Value| activated_file(doc, &e);
+		assert_eq!(file(ev("activate", "l", "plain")).as_deref(), Some("file:///r/a.rs"));
+		assert_eq!(file(ev("activate", "l", "moved")).as_deref(), Some("file:///r/new.rs"));
+		assert_eq!(file(ev("activate", "t", "r0")).as_deref(), Some("file:///r/t.rs"));
+		assert_eq!(file(ev("activate", "l", "text")), None);
+		assert_eq!(file(ev("select", "l", "plain")), None);
+		assert_eq!(file(ev("activate", "l", "gone")), None);
 	}
 
 	#[test]

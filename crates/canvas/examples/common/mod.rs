@@ -45,6 +45,7 @@ impl Painted for State {
 			overlay: &self.overlay,
 			dark:    self.dark,
 			moving:  self.moving,
+			dots:    false,
 		};
 		self.renderer.paint(cx, &frame);
 	}

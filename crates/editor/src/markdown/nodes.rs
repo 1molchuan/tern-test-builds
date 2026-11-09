@@ -708,7 +708,27 @@ impl<A: HasUi> NodeViews<A> for KitNodeViews<'_, A> {
 			},
 			(NodeType::FrontMatter, _) => {
 				ui.add_class(dom, "mde-meta");
-				self.kit.drawn.insert(dom, Drawn::Code);
+				if self.kit.drawn.insert(dom, Drawn::Code).is_none() {
+					// On a phone the properties fold into one row (`.ed.touch`,
+					// file-phone.css); a finger's tap on it only unfolds them
+					// (no caret, no keyboard), and one on the open card's head
+					// (its label row, not its lines) folds them again. Its lines
+					// take the caret as any text does.
+					ui.on(dom, stencil_ui::EventKind::Click, |app: &mut A, ev| {
+						let ui = app.ui();
+						let open = ui.has_class(ev.current, "open");
+						let folds =
+							ui.direct(ev.pointer) && ui.closest(ev.current, ".ed.touch").is_some();
+						if folds {
+							if !open || ev.target == ev.current {
+								ui.toggle_class(ev.current, "open", !open);
+								ev.stop();
+							}
+							return;
+						}
+						ui.toggle_class(ev.current, "open", !open);
+					});
+				}
 			},
 			(NodeType::Callout, Attrs::Callout(kind)) => {
 				if let Some(old) = child_with(ui, dom, "co-ic") {

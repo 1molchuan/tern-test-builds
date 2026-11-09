@@ -1,0 +1,183 @@
+/* The hex view under a finger (html.tn-phone, editor hex/touch.rs): eight
+   bytes a row and their ASCII at a thumb's row height, zero runs folded
+   into one tappable row, and a tapped byte's inspector docked above the
+   pill. The painted sixteen-byte rows step aside. Row and fold heights
+   are the view's (ROW_H, FOLD_H). */
+
+.ed-hx-touch {
+	display: none;
+}
+
+html.tn-phone {
+	.ed-hex.touch {
+		> .ed-text,
+		> .ed-sbar {
+			display: none;
+		}
+		> .ed-hx-touch {
+			display: block;
+			position: absolute;
+			inset: 0;
+			overflow: hidden;
+		}
+	}
+	.ed-hx-list {
+		position: absolute;
+		left: 0;
+		right: 0;
+		top: 8px;
+		padding: 0 14px;
+		font: 400 13.5px/1 var(--mono);
+		color: var(--t1);
+		white-space: pre;
+	}
+	.ed-hx-row {
+		display: flex;
+		align-items: stretch;
+		height: 32px;
+	}
+	.ed-hx-off {
+		display: flex;
+		align-items: center;
+		margin-right: 8px;
+		color: var(--t4);
+	}
+	/* a byte: a cell a finger can hit, the row's height */
+	.ed-hx-b {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 3ch;
+		border-radius: 6px;
+		&:nth-child(6) {
+			margin-left: 1ch;
+		}
+		&.z {
+			color: var(--t4);
+		}
+		&.sel {
+			background-color: var(--accent-tint);
+			color: var(--accent);
+		}
+		&.on {
+			background-color: var(--accent-fill);
+			color: #fff;
+		}
+	}
+	.ed-hx-asc {
+		display: flex;
+		margin-left: 10px;
+		color: var(--t3);
+	}
+	.ed-hx-a {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 1.2ch;
+		border-radius: 3px;
+		&.dot {
+			color: var(--t4);
+		}
+		&.sel {
+			background-color: var(--accent-tint);
+			color: var(--accent);
+		}
+	}
+	/* `› 0x10–0x47 · 7 rows of 00` */
+	.ed-hx-fold {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		height: 32px;
+		margin: 4px 0;
+		padding: 0 10px;
+		border: 0;
+		border-radius: 10px;
+		background-color: var(--l0, rgba(255, 255, 255, 0.035));
+		box-shadow: inset 0 0 0 1px var(--l1);
+		font: 400 13px/1 var(--sans);
+		color: var(--t3);
+		> span {
+			white-space: pre;
+		}
+		> .ed-hx-mn + span {
+			margin-left: -8px;
+		}
+		> span + .ed-hx-mn {
+			margin-left: -8px;
+		}
+		.ed-hx-chev {
+			width: 14px;
+			height: 14px;
+		}
+	}
+	.ed-hx-mn {
+		font-family: var(--mono);
+	}
+	.ed-hx-opening {
+		overflow: hidden;
+	}
+	/* the inspector: docked just above the pill */
+	.ed-hx-insp {
+		position: absolute;
+		z-index: 7;
+		left: 14px;
+		right: 14px;
+		bottom: calc(var(--ed-pill-clear, 96px) + 4px);
+		padding: 4px 6px 10px 14px;
+		border-radius: 16px;
+		background: var(--modal-bg);
+		backdrop-filter: var(--modal-filter);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 12px 30px -8px rgba(0, 0, 0, 0.6),
+			inset 0 1px 0 var(--glass-hi);
+		&[hidden] {
+			display: none;
+		}
+	}
+	.ed-hx-ih {
+		display: flex;
+		align-items: center;
+		height: 44px;
+		font: 500 13px/1 var(--sans);
+		color: var(--t3);
+		white-space: pre;
+		> .ed-hx-mn {
+			color: var(--t1);
+		}
+	}
+	.ed-hx-copy {
+		margin-left: auto;
+		height: 44px;
+		padding: 0 12px;
+		border: 0;
+		border-radius: 12px;
+		background-color: transparent;
+		font: 600 14px/1 var(--sans);
+		color: var(--accent);
+	}
+	.ed-hx-grid {
+		display: grid;
+		grid-template-columns: auto 1fr auto 1fr;
+		gap: 4px 12px;
+		padding-right: 8px;
+		font: 400 13.5px/22px var(--mono);
+		color: var(--t1);
+		> .ed-hx-k {
+			font: 400 13px/22px var(--sans);
+			color: var(--t3);
+		}
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .ed-hx-insp {
+		opacity: 0;
+		transition: opacity 0.2s var(--out);
+		&.on {
+			opacity: 1;
+		}
+	}
+}

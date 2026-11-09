@@ -1,0 +1,112 @@
+/* The phone's edit menu over a terminal's touch selection (view/term_select.rs):
+   a glass pill in iOS's edit-menu shape hung from the selected rows' band
+   (termview's .tv-tsel-anchor: above it, .below under it, .inside at its
+   top), paged with ▸ / ◂. Pops in over .2s (.96→1 + fade); pages slide in
+   from their side; reduced motion fades. */
+html.tn-phone .ts-menu {
+	position: absolute;
+	left: 8px;
+	right: 8px;
+	bottom: calc(100% + 22px);
+	display: flex;
+	justify-content: center;
+	pointer-events: none;
+	.tv-tsel-anchor.below & {
+		bottom: auto;
+		top: calc(100% + 34px);
+	}
+	.tv-tsel-anchor.inside & {
+		bottom: auto;
+		top: 8px;
+	}
+	& .ts-pill {
+		display: flex;
+		max-width: 100%;
+		overflow: hidden;
+		border-radius: 14px;
+		pointer-events: auto;
+		background: var(--pop-bg);
+		-webkit-backdrop-filter: blur(24px) saturate(180%);
+		backdrop-filter: blur(24px) saturate(180%);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 14px 34px -12px rgba(0, 0, 0, 0.5),
+			inset 0 1px 0 var(--glass-hi);
+		animation: tsPop 0.2s var(--out) both;
+	}
+	& .ts-page {
+		display: flex;
+		align-items: stretch;
+		&[hidden] {
+			display: none;
+		}
+	}
+	&.paged .ts-page {
+		animation: tsNext 0.28s spring(280ms, 0) both;
+	}
+	&.paged.back .ts-page {
+		animation-name: tsPrev;
+	}
+	& .ts-item {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		flex: none;
+		min-width: 44px;
+		height: var(--tp-row, 44px);
+		padding: 0 10px;
+		border: 0;
+		border-radius: 0;
+		font: 500 14px/1 var(--sans);
+		letter-spacing: -0.01em;
+		white-space: nowrap;
+		color: var(--t1);
+		background-color: transparent;
+		& + .ts-item {
+			box-shadow: inset 1px 0 0 var(--l2);
+		}
+		& svg {
+			width: 16px;
+			height: 16px;
+		}
+	}
+	& .ts-icon {
+		padding: 0 12px;
+		color: var(--t2);
+	}
+	& .ts-arrow.prev svg {
+		transform: rotate(180deg);
+	}
+}
+@keyframes tsPop {
+	from {
+		opacity: 0;
+		transform: scale(0.96);
+	}
+}
+@keyframes tsNext {
+	from {
+		opacity: 0;
+		transform: translateX(18px);
+	}
+}
+@keyframes tsPrev {
+	from {
+		opacity: 0;
+		transform: translateX(-18px);
+	}
+}
+@keyframes tsFade {
+	from {
+		opacity: 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .ts-menu {
+		& .ts-pill,
+		&.paged .ts-page,
+		&.paged.back .ts-page {
+			animation: tsFade 0.15s linear both;
+		}
+	}
+}

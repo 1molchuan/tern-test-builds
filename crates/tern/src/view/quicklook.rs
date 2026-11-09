@@ -149,6 +149,11 @@ pub fn owner(app: &Tern) -> Option<u64> {
 	app.quicklook.pop.as_ref().and_then(|p| p.owner)
 }
 
+/// The open card's root (`.pop.tn-ql`), while one shows.
+pub fn card(app: &Tern) -> Option<NodeId> {
+	app.quicklook.pop.as_ref().map(|p| p.root)
+}
+
 /// The Files pane row's card ([`open_row`]) and the file it shows, while
 /// one shows.
 pub fn row_card(app: &Tern) -> Option<(NodeId, &FileRef)> {

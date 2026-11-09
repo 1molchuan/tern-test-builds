@@ -61,6 +61,104 @@ pub struct LogView {
 	seen:     u64,
 	/// The font (size, family) the view last applied.
 	applied:  Option<(u8, String)>,
+	/// The phone's page header.
+	ph_head:  crate::view::sqlite::phone_query::Head,
+	/// The phone's entry list, newest first.
+	ph_list:  NodeId,
+	/// What the list last showed.
+	ph_shown: Option<(u64, Source)>,
+}
+
+/// The most entries the phone's list shows.
+const PHONE_ROWS: usize = 200;
+
+/// An entry as the phone's list shows it: the statement without its `--`
+/// comment lines, and the first of those (where it ran).
+fn phone_entry(sql: &str) -> (String, String) {
+	let mut meta = String::new();
+	let mut body = Vec::new();
+	for line in sql.lines() {
+		let t = line.trim_start();
+		if let Some(c) = t.strip_prefix("--") {
+			if meta.is_empty() {
+				c.trim().clone_into(&mut meta);
+			}
+		} else if !t.is_empty() {
+			body.push(line);
+		}
+	}
+	(body.join("\n"), meta)
+}
+
+/// The phone's list of the log's entries, newest first: a tap opens one
+/// in a SQL tab; a long press offers Run again, Copy and Open in SQL.
+fn sync_phone(
+	ui: &mut Ui<Tern>,
+	log: &mut LogView,
+	entries: &[Entry],
+	key: (u64, Source),
+	id: u64,
+) {
+	if log.ph_shown == Some(key) {
+		return;
+	}
+	log.ph_shown = Some(key);
+	ui.clear_children(log.ph_list);
+	let n = entries.len();
+	let count = match n {
+		0 => String::from("no entries"),
+		1 => String::from("1 entry"),
+		n => format!("{n} entries"),
+	};
+	ui.set_text(log.ph_head.sub, &count);
+	if n == 0 {
+		ui!(ui, log.ph_list => <p class="sqq-help">{empty_text(log.source)}</p>);
+		return;
+	}
+	for entry in entries.iter().rev().take(PHONE_ROWS) {
+		let (sql, meta) = phone_entry(&entry.sql);
+		if sql.is_empty() {
+			continue;
+		}
+		let row = ui!(ui, log.ph_list =>
+			<button class="sqq-log-row tp-press" type="button">
+				<span class="sqq-log-sql mono">{sql.clone()}</span>
+				<span class="sqq-log-meta">{meta}</span>
+			</button>
+		)
+		.root;
+		let open = sql.clone();
+		ui.on(row, stencil_ui::EventKind::Click, move |app: &mut Tern, _| {
+			super::tabs::open_sql(app, id, "Log", open.clone(), false);
+			crate::view::sqlite::phone_query::open_sql(app, id);
+		});
+		ui.on(row, stencil_ui::EventKind::PointerDown, move |app: &mut Tern, ev| {
+			if ev.button != stencil_ui::PointerButton::Secondary {
+				return;
+			}
+			ev.prevent();
+			ev.stop();
+			crate::view::touch::haptic(app, crate::view::touch::Haptic::Medium);
+			let (a, b, c) = (sql.clone(), sql.clone(), sql.clone());
+			let items = vec![
+				stencil_kit::MenuItem::new("Run again").on_click(move |app: &mut Tern| {
+					super::tabs::open_sql(app, id, "Log", a.clone(), true);
+					crate::view::sqlite::phone_query::open_sql(app, id);
+				}),
+				stencil_kit::MenuItem::new("Copy").on_click(move |app: &mut Tern| {
+					app.system.set_clipboard(stencil_window::ClipboardData {
+						text: Some(b.clone()),
+						..stencil_window::ClipboardData::default()
+					});
+				}),
+				stencil_kit::MenuItem::new("Open in SQL").on_click(move |app: &mut Tern| {
+					super::tabs::open_sql(app, id, "Log", c.clone(), false);
+					crate::view::sqlite::phone_query::open_sql(app, id);
+				}),
+			];
+			crate::view::menus::open_at(app, ev.x, ev.y, items);
+		});
+	}
 }
 
 impl LogView {
@@ -155,6 +253,11 @@ pub fn mount_log(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> LogView {
 	);
 	stencil_kit::Toolbar::attach(ui, r.head);
 	ui.set_attr(r.head, "aria-label", "SQL Log");
+	let ph_head = crate::view::sqlite::phone_query::head(ui, r.root, "SQL log", "");
+	let first = ui.children(r.root).first().copied();
+	ui.insert_before(r.root, ph_head.root, first);
+	let ph_list =
+		ui!(ui, r.root => <div class="sqq-log-list" role="list" aria-label="Log entries"/>).root;
 	let modes = Segmented::default()
 		.option("user", "User")
 		.option("app", "Application")
@@ -205,6 +308,9 @@ pub fn mount_log(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> LogView {
 		rows: 0,
 		seen: 0,
 		applied: None,
+		ph_head,
+		ph_list,
+		ph_shown: None,
 	}
 }
 
@@ -252,6 +358,7 @@ pub fn sync_log(
 	_block: &SqliteBlock,
 	settings: &SqliteSettings,
 ) {
+	let view_id = view.id;
 	let SqliteView { db, log, .. } = view;
 	let font = (settings.results_font_size.max(6), settings.editor_font.clone());
 	if log.applied.as_ref() != Some(&font) {
@@ -264,6 +371,13 @@ pub fn sync_log(
 				.var("--sq-ed-font", &format!("\"{}\", var(--mono)", font.1));
 		}
 		log.applied = Some(font);
+	}
+	if let Some(db) = db.as_ref()
+		&& crate::view::sqlite::phone_query::on(ui)
+	{
+		let key = (db.log().seq(), log.source);
+		let entries = db.log().entries(log.source);
+		sync_phone(ui, log, &entries, key, view_id);
 	}
 	let (Some(db), Some(doc)) = (db.as_ref(), log.doc.as_mut()) else {
 		return;

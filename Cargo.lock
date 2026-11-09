@@ -8763,7 +8763,6 @@ dependencies = [
  "stencil-ui",
  "tiny-skia",
  "tracing",
- "web-time",
  "xutf",
 ]
 

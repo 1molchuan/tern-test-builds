@@ -191,6 +191,19 @@ pub enum WebViewEvent {
 	/// (WebKitGTK on Linux, whose pages sit in an offscreen window, where
 	/// WebKit never starts media): what the user can do about it.
 	MediaBlocked(String),
+	/// The page scrolled (the user or the page itself): `y` is the main
+	/// frame's vertical scroll offset in CSS px (its document's, or the
+	/// tall element it scrolls in), `down` whether it moved toward the
+	/// page's end. Reported at most once a frame while it moves, on macOS
+	/// and Windows (a script of the app's in the page), iOS (the scroll
+	/// view's `contentOffset`, in points) and the web (same-origin frames
+	/// alone); not on Linux.
+	Scrolled {
+		/// The vertical scroll offset, CSS px from the top.
+		y:    f64,
+		/// It moved down (toward the page's end) rather than up.
+		down: bool,
+	},
 	/// The still [`Host::webview_snapshot`](crate::Host::webview_snapshot)
 	/// asked for.
 	Snapshot(WebViewSnapshot),
@@ -335,6 +348,80 @@ impl Default for WebViewLook {
 			holes:       Vec::new(),
 		}
 	}
+}
+
+/// The message handler the macOS [`SCROLL_SCRIPT`] posts to, in the app's
+/// script world ([`SCRIPT_WORLD`]), out of the page's reach; on Windows,
+/// the key of the message it posts (`{"stencilScroll": y}`).
+#[cfg(any(target_os = "macos", windows))]
+pub const SCROLL_HANDLER: &str = "stencilScroll";
+
+/// A scroll watcher run at the start of the main frame's documents: after
+/// `$setup` (which defines `post(y)` or returns), posts the page's vertical
+/// scroll offset (CSS px) as it changes, at most once a frame. A page
+/// scrolling in a tall element of its own (half the window or more) rather
+/// than its document reports that element's offset.
+#[cfg(any(target_os = "macos", windows))]
+macro_rules! scroll_script {
+	($setup:literal) => {
+		concat!(
+			"(() => {",
+			$setup,
+			r"
+let y = 0, sent = 0, queued = false;
+addEventListener('scroll', (e) => {
+	const t = e.target;
+	const root = t === document || t === document.documentElement || t === document.body;
+	if (!root && !(t instanceof Element && t.clientHeight * 2 >= innerHeight)) return;
+	y = root ? scrollY : t.scrollTop;
+	if (queued) return;
+	queued = true;
+	requestAnimationFrame(() => {
+		queued = false;
+		if (Math.abs(y - sent) < 1) return;
+		sent = y;
+		try { post(y); } catch (_) {}
+	});
+}, { capture: true, passive: true });
+})();"
+		)
+	};
+}
+
+/// The scroll watcher (`scroll_script!`) the macOS views run in the app's
+/// script world: it posts to the [`SCROLL_HANDLER`] message handler.
+#[cfg(target_os = "macos")]
+pub const SCROLL_SCRIPT: &str = scroll_script!(
+	r"
+const handlers = globalThis.webkit && webkit.messageHandlers;
+const handler = handlers && handlers.stencilScroll;
+if (!handler) return;
+const post = (y) => handler.postMessage(y);"
+);
+
+/// The scroll watcher (`scroll_script!`) the Windows views run in the
+/// page's world (`WebView2` has no isolated ones), in the top frame alone:
+/// it posts `{"stencilScroll": y}` through `chrome.webview` (the host's
+/// `WebMessageReceived`).
+#[cfg(windows)]
+pub const SCROLL_SCRIPT: &str = scroll_script!(
+	r"
+if (window !== window.top) return;
+const view = globalThis.chrome && chrome.webview;
+if (!view || typeof view.postMessage !== 'function') return;
+const post = (y) => view.postMessage({ stencilScroll: y });"
+);
+
+/// The [`WebViewEvent::Scrolled`] of a page now at offset `y` that was at
+/// `last` (which takes `y`); `None` while it has not moved a whole px.
+#[cfg(any(target_os = "macos", target_os = "ios", windows, target_arch = "wasm32"))]
+pub fn scrolled(last: &std::cell::Cell<f64>, y: f64) -> Option<WebViewEvent> {
+	let was = last.get();
+	if !y.is_finite() || (y - was).abs() < 1.0 {
+		return None;
+	}
+	last.set(y);
+	Some(WebViewEvent::Scrolled { y, down: y > was })
 }
 
 /// The script (run in an isolated content world) showing (`shown`) or

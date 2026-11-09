@@ -57,6 +57,11 @@ pub enum Job {
 	/// (the sides' lines as they load), then [`Event::Diff`]. A newer
 	/// queued diff cancels it (no `Diff` event then).
 	Diff(DiffRequest),
+	/// Another file's aligned diff beside the open one, read whole by the
+	/// same loader (no stream), answered by [`Event::Peek`]: a preview such
+	/// as the phone's long-press sheet shows its first hunk. Every peek is
+	/// answered; the session keeps only its latest.
+	Peek(DiffRequest),
 	/// One file whole at its request's new side, with the versions its
 	/// changes show against (`diff::whole`).
 	File(DiffRequest),
@@ -125,6 +130,9 @@ pub enum Event {
 	DiffStream(Box<Update>),
 	/// A file diff.
 	Diff(Box<DiffDoc>),
+	/// A previewed file's diff ([`Job::Peek`]), or that its engine reads
+	/// none.
+	Peek(Peeked),
 	/// A file's content.
 	File(Box<FileDoc>),
 	/// A file's history.
@@ -173,6 +181,17 @@ pub enum Event {
 		/// What it holds.
 		blob: crate::asset::Blob,
 	},
+}
+
+/// The answer to a [`Job::Peek`].
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Peeked {
+	/// The file's diff.
+	Doc(Box<DiffDoc>),
+	/// The engine reads no previews (a remote host's older Tern, which
+	/// drops the job unanswered): the asker shows what it already knows,
+	/// with no error.
+	Unsupported,
 }
 
 /// Where a repository's jobs run: its [`Worker`] on this machine, or a

@@ -1,0 +1,12 @@
+# omp's agent types on an iPhone: Project, User and Bundled scopes, a disabled type dimmed, New agent as
+# the white pill. Holding a type offers Customize override…, its Enabled switch, Model… and Reload.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-agents-config.jsonl" until 3
+wait 400
+shot phone-agents-types
+click "[data-pk='row'][data-v='agent:bundled:reviewer']" right
+wait 400
+shot phone-agents-types-hold

@@ -1,0 +1,14 @@
+# Quick Look on an iPhone: a long press on a path in a file (here `file peek`, what the press
+# does) lifts the file it names at its line as a card, with its menu under it: Open, Show in
+# Files, Add to message, Copy path, Share….
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open links.txt
+wait 300
+file peek 3:22
+wait 600
+shot phone-files-open-quicklook

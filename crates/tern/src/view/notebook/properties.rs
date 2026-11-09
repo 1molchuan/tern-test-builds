@@ -580,6 +580,11 @@ fn tag_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	};
 	let tags = typed_tags(app.ui.input_value(field));
 	app.ui.set_input_value(field, "");
+	add_tags(app, id, &tags);
+}
+
+/// `tags` join every selected cell's (a tag it has stays once).
+pub(super) fn add_tags(app: &mut Tern, id: u64, tags: &[String]) {
 	if tags.is_empty() {
 		return;
 	}
@@ -591,7 +596,7 @@ fn tag_key(app: &mut Tern, id: u64, ev: &mut Event) {
 			*list = Value::Array(Vec::new());
 		}
 		if let Value::Array(list) = list {
-			for tag in &tags {
+			for tag in tags {
 				if !list.iter().any(|t| t.as_str() == Some(tag)) {
 					list.push(Value::String(tag.clone()));
 				}
@@ -601,7 +606,7 @@ fn tag_key(app: &mut Tern, id: u64, ev: &mut Event) {
 }
 
 /// A chip's ×: `tag` leaves every selected cell (an empty list goes).
-fn remove_tag(app: &mut Tern, id: u64, tag: &str) {
+pub(super) fn remove_tag(app: &mut Tern, id: u64, tag: &str) {
 	edit_selected(app, id, |meta| {
 		if let Some(Value::Array(list)) = meta.get_mut("tags") {
 			list.retain(|t| t.as_str() != Some(tag));

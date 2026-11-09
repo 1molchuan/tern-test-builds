@@ -9,7 +9,12 @@
 //! Until a controller exists its web view keeps what the app asked for
 //! (address, place, visibility, focus) and applies it on arrival. Title,
 //! address, history, loading, failures, focus and new-window requests
-//! (which open nothing here) reach the app as [`Event::WebView`].
+//! (which open nothing here) reach the app as [`Event::WebView`]. `WebView2`
+//! reports no scrolling: a script of the app's in the top frame
+//! ([`crate::webview::SCROLL_SCRIPT`]) posts the page's scroll offset through
+//! `chrome.webview`, reported as [`WebViewEvent::Scrolled`]. `WebView2`
+//! registers that script asynchronously, so a web view loads nothing until
+//! the registration completed: its first page runs the script too.
 //!
 //! Keys: while a web view has focus, its accelerator keys (⌃ and ⌥ chords,
 //! function keys) go through the window's own key handling first — the app's
@@ -47,7 +52,8 @@ use std::{
 
 use stencil_thread::{Qos, pool};
 use webview2_com::{
-	AcceleratorKeyPressedEventHandler, CapturePreviewCompletedHandler, ContentLoadingEventHandler,
+	AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
+	CapturePreviewCompletedHandler, ContentLoadingEventHandler,
 	CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
 	DocumentTitleChangedEventHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
 	Microsoft::Web::WebView2::Win32::{
@@ -60,8 +66,8 @@ use webview2_com::{
 		ICoreWebView2EnvironmentOptions, ICoreWebView2ProcessFailedEventArgs2,
 	},
 	NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
-	ProcessFailedEventHandler, SourceChangedEventHandler, WebResourceRequestedEventHandler,
-	take_pwstr,
+	ProcessFailedEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler,
+	WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::{
 	Win32::{
@@ -129,8 +135,14 @@ struct Entry {
 	frame:      windows_sys::Win32::Foundation::HWND,
 	/// How it shows.
 	look:       WebViewLook,
-	/// An address to load once the controller exists.
+	/// An address to load once the controller exists and the scroll script
+	/// is registered ([`Entry::scripted`]).
 	pending:    Option<String>,
+	/// `WebView2` finished registering the scroll script (or refused it):
+	/// `AddScriptToExecuteOnDocumentCreated` completes asynchronously and
+	/// runs the script only in documents created after that, so loads wait
+	/// in [`Entry::pending`] until then and the first page gets it too.
+	scripted:   bool,
 	/// Its place in points.
 	rect:       Rect64,
 	/// Shown.
@@ -200,6 +212,7 @@ impl WebViews {
 			frame,
 			look: WebViewLook::default(),
 			pending: (!url.is_empty()).then(|| url.to_owned()),
+			scripted: false,
 			rect,
 			visible: true,
 			focus: false,
@@ -387,8 +400,8 @@ impl WebViews {
 			return;
 		};
 		match &entry.web {
-			Some(web) => load(web, id, &entry.file, url),
-			None => entry.pending = Some(url.to_owned()),
+			Some(web) if entry.scripted => load(web, id, &entry.file, url),
+			_ => entry.pending = Some(url.to_owned()),
 		}
 	}
 
@@ -1024,7 +1037,8 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 		};
 		(Rc::clone(&entry.file), Rc::clone(&entry.playing))
 	};
-	if let Err(e) = subscribe(weak, id, &controller, &web, file, playing) {
+	let subscribed = subscribe(weak, id, &controller, &web, file, playing);
+	if let Err(e) = &subscribed {
 		tracing::warn!(id = id.0, code = e.code().0, error = %e, "WebView2 refused its handlers");
 		report(weak, id, WebViewEvent::Failed(String::from("WebView2 refused its handlers")));
 	}
@@ -1041,13 +1055,22 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 		tracing::debug!(id = id.0, "web view controller attached");
 		entry.controller = Some(controller);
 		entry.web = Some(web.clone());
+		// Without its handlers no registration completes: nothing to wait for.
+		entry.scripted |= subscribed.is_err();
 		place(entry, shared.scale.get());
 		show(entry);
 		#[cfg(feature = "webview-drive")]
 		{
 			driver = entry.driver.clone();
 		}
-		(entry.pending.take(), Rc::clone(&entry.file))
+		// Until the scroll script is registered the address waits
+		// ([`script_registered`] loads it).
+		let pending = if entry.scripted {
+			entry.pending.take()
+		} else {
+			None
+		};
+		(pending, Rc::clone(&entry.file))
 	};
 	// A page driven before its controller arrived gets its driver's scripts
 	// before its first load.
@@ -1268,6 +1291,31 @@ fn subscribe(
 		}
 		Ok(())
 	}));
+	let w = weak.clone();
+	let last = Cell::new(0.0);
+	let message = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+		let Some(args) = args else {
+			return Ok(());
+		};
+		let mut json = PWSTR::null();
+		// SAFETY: WebView2 allocates the string; `take_pwstr` frees it.
+		unsafe { args.WebMessageAsJson(&mut json)? };
+		if let Some(y) = scroll_offset(&take_pwstr(json))
+			&& let Some(event) = crate::webview::scrolled(&last, y)
+		{
+			report(&w, id, event);
+		}
+		Ok(())
+	}));
+	let w = weak.clone();
+	let scroll_script =
+		AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |result, _| {
+			if let Err(e) = result {
+				tracing::debug!(error = %e, "WebView2 refused the scroll script");
+			}
+			script_registered(&w, id);
+			Ok(())
+		}));
 	// SAFETY: subscribing on a live controller and web view on their own
 	// thread; closing the controller drops the handlers.
 	unsafe {
@@ -1284,8 +1332,46 @@ fn subscribe(
 		controller.add_GotFocus(&got, &mut token)?;
 		controller.add_LostFocus(&lost, &mut token)?;
 		controller.add_AcceleratorKeyPressed(&keys, &mut token)?;
+		web.add_WebMessageReceived(&message, &mut token)?;
+		web.AddScriptToExecuteOnDocumentCreated(
+			&HSTRING::from(crate::webview::SCROLL_SCRIPT),
+			&scroll_script,
+		)?;
 	}
 	Ok(())
+}
+
+/// `WebView2` finished registering web view `id`'s scroll script (or
+/// refused it): the address that waited for it loads, so the first page
+/// runs the script too ([`Entry::scripted`]).
+fn script_registered(weak: &Weak<Shared>, id: WebViewId) {
+	let Some(shared) = weak.upgrade() else {
+		return;
+	};
+	let (web, url, file) = {
+		let mut views = shared.webviews.views.borrow_mut();
+		let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
+			return;
+		};
+		entry.scripted = true;
+		// No web view yet: `attach` loads the address once it sets it.
+		let (Some(web), Some(url)) = (entry.web.clone(), entry.pending.take()) else {
+			return;
+		};
+		(web, url, Rc::clone(&entry.file))
+	};
+	load(&web, id, &file, &url);
+}
+
+/// The scroll offset a page's [`crate::webview::SCROLL_SCRIPT`] posted
+/// (`{"stencilScroll":Y}`, as `WebMessageAsJson` gives it); `None` for any
+/// other message.
+fn scroll_offset(json: &str) -> Option<f64> {
+	let rest = json.trim().strip_prefix('{')?.strip_suffix('}')?.trim();
+	let (key, value) = rest.split_once(':')?;
+	(key.trim().trim_matches('"') == crate::webview::SCROLL_HANDLER)
+		.then(|| value.trim().parse::<f64>().ok())
+		.flatten()
 }
 
 /// `web`'s history state.

@@ -20,6 +20,12 @@
 //! it. Right-click: Copy image, Copy color, Fit, Actual size, Open. The
 //! overlay is always dark (its own `data-theme`), as photo viewers are.
 //!
+//! On the phone the lightbox is a full-screen viewer with the chat's way
+//! back, a figure's Diagram | Source switch and a glass bar of Fit, 100%,
+//! Copy and Share… ([`phone`]); there it also shows a 3D model fence large
+//! ([`open_model`], `Output::Model`: a tap on the figure), turning it in a
+//! [`MediaView`]'s model view hosted under [`MODEL`].
+//!
 //! DOM: `.tn-lb[role=dialog]` > `.tn-lb-bar` (`.tn-lb-name`, `.tn-lb-count`,
 //! the view's tools, Open, Close), `.tn-lb-frame` (the view, or
 //! `.tn-lb-err` when it cannot decode), `.tn-lb-nav.prev` / `.next`.
@@ -27,28 +33,47 @@
 use std::sync::Arc;
 
 use stencil_editor::{
-	EditorHost, ImageMut, ImageView, Zoom,
+	EditorHost, ImageMut, ImageView, Media, MediaMut, MediaView, Zoom,
 	media::{copy_color, copy_image},
 };
 use stencil_kit::{MenuItem, Popover, PopoverDismiss, PopoverFocus, PopoverHandle};
 use stencil_markdown_view::MarkdownView;
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, Key, Modifiers, NodeId, ui};
+use stencil_ui::{Event, Key, Modifiers, NodeId, Ui, ui};
 
 use super::Tern;
 
+mod phone;
+
 /// The id the lightbox's image view is hosted under (no block has it).
 pub const BLOCK: u64 = u64::MAX - 2;
+
+/// The id the phone's 3D viewer's model view is hosted under: Tern's
+/// `EditorHost` routes its `media` and `asset` asks to [`media`] and
+/// [`asset`].
+pub const MODEL: u64 = u64::MAX - 3;
 
 /// One image the lightbox steps through.
 #[derive(Clone)]
 pub struct Shot {
 	/// Its bytes (the surface blob).
-	pub bytes: Arc<[u8]>,
+	pub bytes:  Arc<[u8]>,
 	/// What the program calls it (may be empty).
-	pub name:  String,
+	pub name:   String,
 	/// Its file or page, which Open hands to the system.
-	pub href:  Option<String>,
+	pub href:   Option<String>,
+	/// The fence it was drawn from (a figure's), which the phone's Source
+	/// shows.
+	pub source: Option<Fence>,
+}
+
+/// A figure's fence: its language and source.
+#[derive(Clone, Debug)]
+pub struct Fence {
+	/// The fence's language, lowercased (`mermaid`, `svg`, `obj`).
+	pub lang: String,
+	/// Its source.
+	pub text: String,
 }
 
 /// The open lightbox, if any.
@@ -58,6 +83,9 @@ pub struct Lightbox {
 	open:  Option<Shown>,
 	/// The registered overlay.
 	layer: Option<PopoverHandle>,
+	/// How many times the phone's 3D viewer opened (its hint shows the
+	/// first few).
+	hints: u8,
 }
 
 /// The overlay while it shows.
@@ -70,16 +98,39 @@ struct Shown {
 	tools: NodeId,
 	/// `.tn-lb-name`.
 	name:  NodeId,
-	/// `.tn-lb-count`.
+	/// `.tn-lb-count` (the phone's sub-line).
 	count: NodeId,
-	/// The Open button.
-	open:  NodeId,
-	/// The image view (`None` once it failed and its card shows).
+	/// The Open button (the desktop's bar).
+	open:  Option<NodeId>,
+	/// The image view (`None` once it failed and its card shows, or for a
+	/// model).
 	view:  Option<ImageView>,
-	/// The images.
+	/// The phone's 3D viewer's model view.
+	model: Option<MediaView>,
+	/// The model's fence.
+	fence: Option<Fence>,
+	/// The phone's chrome.
+	phone: Option<phone::Chrome>,
+	/// The images (none for a model).
 	shots: Vec<Shot>,
 	/// The one shown.
 	at:    usize,
+}
+
+/// The overlay's parts a lightbox keeps, whichever chrome it wears.
+struct Parts {
+	/// `.tn-lb`.
+	root:  NodeId,
+	/// `.tn-lb-frame`.
+	frame: NodeId,
+	/// The view's tools slot.
+	tools: NodeId,
+	/// `.tn-lb-name`.
+	name:  NodeId,
+	/// `.tn-lb-count`.
+	count: NodeId,
+	/// The Open button.
+	open:  Option<NodeId>,
 }
 
 /// Whether the lightbox shows.
@@ -89,6 +140,12 @@ pub const fn is_open(app: &Tern) -> bool {
 
 /// Shows `shots[at]` over the window, replacing any lightbox.
 pub fn open(app: &mut Tern, shots: Vec<Shot>, at: usize) {
+	open_on(app, shots, at, false);
+}
+
+/// Shows `shots[at]`, on the phone on its Source when `source` (a diagram
+/// that does not draw).
+fn open_on(app: &mut Tern, shots: Vec<Shot>, at: usize, source: bool) {
 	if shots.is_empty() {
 		return;
 	}
@@ -96,7 +153,41 @@ pub fn open(app: &mut Tern, shots: Vec<Shot>, at: usize) {
 	super::menus::close(app);
 	let at = at.min(shots.len() - 1);
 	let gallery = shots.len() > 1;
+	let on_phone = super::phone::on(app);
 	let ui = &mut app.ui;
+	let layer = layer(ui);
+	let (parts, chrome) = if on_phone {
+		let (parts, chrome) = phone::mount(ui, layer.root, false, false);
+		(parts, Some(chrome))
+	} else {
+		(desktop(ui, layer.root), None)
+	};
+	ui.toggle_class(parts.root, "gallery", gallery);
+	stencil_kit::focus::contain(ui, parts.root);
+	app.lightbox.layer = Some(layer);
+	app.lightbox.open = Some(Shown {
+		root: parts.root,
+		frame: parts.frame,
+		tools: parts.tools,
+		name: parts.name,
+		count: parts.count,
+		open: parts.open,
+		view: None,
+		model: None,
+		fence: None,
+		phone: chrome,
+		shots,
+		at,
+	});
+	show(app, at);
+	if source {
+		phone::set_source(app, true, false);
+	}
+	app.render();
+}
+
+/// The modal layer a lightbox lives in, closing it when dismissed.
+fn layer(ui: &mut Ui<Tern>) -> PopoverHandle {
 	let layer = Popover::new()
 		.dismiss(PopoverDismiss::Modal)
 		.focus(PopoverFocus::Restore)
@@ -108,7 +199,12 @@ pub fn open(app: &mut Tern, shots: Vec<Shot>, at: usize) {
 	if let Some(backdrop) = ui.parent(layer.root) {
 		ui.add_class(backdrop, "tn-lb-layer");
 	}
-	let r = ui!(ui, layer.root =>
+	layer
+}
+
+/// The desktop's overlay: the bar over the frame, the side buttons.
+fn desktop(ui: &mut Ui<Tern>, host: NodeId) -> Parts {
+	let r = ui!(ui, host =>
 		<div class="tn-lb" data-theme="dark" role="dialog" aria-label="Image" tabindex="-1"
 			on:keydown={key}
 			on:pointerdown={backdrop}>
@@ -122,40 +218,50 @@ pub fn open(app: &mut Tern, shots: Vec<Shot>, at: usize) {
 					on:click={|app: &mut Tern, _| { close(app); }}><i:x/></button>
 			</div>
 			<div ref=frame class="tn-lb-frame"/>
-			<button ref=prev class="icon-btn tn-lb-nav prev" title="Previous image  ←" aria-label="Previous image"
+			<button class="icon-btn tn-lb-nav prev" title="Previous image  ←" aria-label="Previous image"
 				on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}
 				on:click={|app: &mut Tern, _| step(app, false)}><i:chev-r/></button>
-			<button ref=next class="icon-btn tn-lb-nav next" title="Next image  →" aria-label="Next image"
+			<button class="icon-btn tn-lb-nav next" title="Next image  →" aria-label="Next image"
 				on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}
 				on:click={|app: &mut Tern, _| step(app, true)}><i:chev-r/></button>
 		</div>
 	);
-	ui.toggle_class(r.root, "gallery", gallery);
-	stencil_kit::focus::contain(ui, r.root);
-	app.lightbox.layer = Some(layer);
-	app.lightbox.open = Some(Shown {
-		root: r.root,
+	Parts {
+		root:  r.root,
 		frame: r.frame,
 		tools: r.tools,
-		name: r.name,
+		name:  r.name,
 		count: r.count,
-		open: r.open,
-		view: None,
-		shots,
-		at,
-	});
-	show(app, at);
-	app.render();
+		open:  Some(r.open),
+	}
 }
 
-/// Shows mermaid diagram `source` large (a figure's Open): drawn for the
-/// overlay's dark theme as a vector, so it pans and zooms sharp.
+/// Shows mermaid diagram `source` large (a figure's Open).
+///
+/// Drawn for the overlay's dark theme as a vector, so it pans and zooms sharp.
+/// On the phone it is named by its kind and its source is a segment away; a
+/// source mermaid cannot draw opens on that segment.
 pub fn open_diagram(app: &mut Tern, source: &str) {
-	let Some(svg) = stencil_diagram_view::diagram_svg(source, stencil_kit::Theme::Dark) else {
-		return;
-	};
-	let name = String::from("Mermaid diagram");
-	open(app, vec![Shot { bytes: Arc::from(svg.into_bytes()), name, href: None }], 0);
+	let on_phone = super::phone::on(app);
+	let fence = Fence { lang: String::from("mermaid"), text: source.to_owned() };
+	match stencil_diagram_view::diagram_svg(source, stencil_kit::Theme::Dark) {
+		Some(svg) => {
+			let name = if on_phone {
+				phone::diagram_title(source)
+			} else {
+				String::from("Mermaid diagram")
+			};
+			let shot =
+				Shot { bytes: Arc::from(svg.into_bytes()), name, href: None, source: Some(fence) };
+			open(app, vec![shot], 0);
+		},
+		None if on_phone => {
+			let name = phone::diagram_title(source);
+			let shot = Shot { bytes: Arc::from(Vec::new()), name, href: None, source: Some(fence) };
+			open_on(app, vec![shot], 0, true);
+		},
+		None => {},
+	}
 }
 
 /// Wires `view`'s Copy buttons and mermaid figures to Tern.
@@ -176,11 +282,63 @@ pub fn hooked(view: MarkdownView<Tern>) -> MarkdownView<Tern> {
 		})
 }
 
-/// Shows standalone SVG figure `svg` large (a click on a figure's drawing):
-/// a vector, so it pans and zooms sharp.
-pub fn open_figure(app: &mut Tern, svg: String) {
-	let name = String::from("SVG figure");
-	open(app, vec![Shot { bytes: Arc::from(svg.into_bytes()), name, href: None }], 0);
+/// Shows standalone SVG figure `svg`, drawn from fence `source`, large (a
+/// click on a figure's drawing): a vector, so it pans and zooms sharp.
+pub fn open_figure(app: &mut Tern, svg: String, source: String) {
+	let name = if super::phone::on(app) {
+		stencil_diagram_view::figure::label(&source).unwrap_or_else(|| String::from("SVG figure"))
+	} else {
+		String::from("SVG figure")
+	};
+	let fence = Fence { lang: String::from("svg"), text: source };
+	let shot = Shot { bytes: Arc::from(svg.into_bytes()), name, href: None, source: Some(fence) };
+	open(app, vec![shot], 0);
+}
+
+/// Shows 3D model fence `source` (in `lang`) in the phone's 3D viewer (a
+/// tap on its figure).
+///
+/// Drag turns it, pinch zooms; Reset, Spin, Source and
+/// Copy below ([`phone`]). Nothing off the phone, where the figure turns in
+/// place.
+pub fn open_model(app: &mut Tern, lang: &str, source: String) {
+	if !super::phone::on(app) {
+		return;
+	}
+	close(app);
+	super::menus::close(app);
+	let hint = app.lightbox.hints < phone::HINTS;
+	app.lightbox.hints = app.lightbox.hints.saturating_add(1);
+	let waker = EditorHost::waker(app);
+	let ui = &mut app.ui;
+	let layer = layer(ui);
+	let (parts, chrome) = phone::mount(ui, layer.root, true, hint);
+	let bytes: Arc<[u8]> = Arc::from(source.as_bytes());
+	let mut view = MediaView::new(parts.frame, parts.tools, MODEL);
+	view.show(ui, Media::Model(&bytes), &format!("fence.{lang}"), &waker);
+	if let Some(model) = view.model() {
+		model.focus(ui);
+	}
+	let title = phone::model_title(lang, &source);
+	ui.set_text(parts.name, &title);
+	ui.set_attr(parts.root, "aria-label", format!("3D model: {title}"));
+	stencil_kit::focus::contain(ui, parts.root);
+	app.lightbox.layer = Some(layer);
+	app.lightbox.open = Some(Shown {
+		root:  parts.root,
+		frame: parts.frame,
+		tools: parts.tools,
+		name:  parts.name,
+		count: parts.count,
+		open:  parts.open,
+		view:  None,
+		model: Some(view),
+		fence: Some(Fence { lang: lang.to_owned(), text: source }),
+		phone: Some(chrome),
+		shots: Vec::new(),
+		at:    0,
+	});
+	app.render();
 }
 
 /// Shows image `at` in a fresh view (opening fitted).
@@ -211,13 +369,19 @@ fn show(app: &mut Tern, at: usize) {
 	lb.view = Some(view);
 	ui.set_text(lb.name, name);
 	ui.set_attr(lb.root, "aria-label", format!("Image: {name}"));
+	if lb.phone.is_some() {
+		phone::shown(app);
+		return;
+	}
 	let count = if lb.shots.len() > 1 {
 		format!("{} / {}", at + 1, lb.shots.len())
 	} else {
 		String::new()
 	};
 	ui.set_text(lb.count, &count);
-	ui.toggle_class(lb.open, "off", shot.href.is_none());
+	if let Some(open) = lb.open {
+		ui.toggle_class(open, "off", shot.href.is_none());
+	}
 }
 
 /// Steps to the next (`forward`) or previous image, wrapping around.
@@ -315,33 +479,67 @@ pub fn image(app: &mut Tern) -> Option<ImageMut<'_, Tern>> {
 	Some(ImageMut { ui, view })
 }
 
+/// The phone's 3D viewer's model view, for [`EditorHost::media`] (id
+/// [`MODEL`]).
+pub fn media(app: &mut Tern) -> Option<MediaMut<'_, Tern>> {
+	let Tern { ui, lightbox, .. } = app;
+	let view = lightbox.open.as_mut()?.model.as_mut()?;
+	Some(MediaMut { ui, view })
+}
+
+/// A file the 3D viewer's model names beside itself ([`EditorHost::asset`]
+/// for [`MODEL`]): a fence loads none, as the chat's figure does, so the
+/// parts it names keep their fallback colors.
+pub fn asset(app: &mut Tern, path: &str) {
+	if let Some(MediaMut { ui, view }) = media(app) {
+		view.asset(ui, path, Err(String::from("A model written in a chat loads no other files")));
+	}
+}
+
 /// Advances the view (decodes landing, camera motion); a view that cannot
 /// show its image gives way to a card saying why. True while it needs
 /// frames.
 pub fn tick(app: &mut Tern) -> bool {
 	let now = app.ui.now;
-	let Tern { ui, lightbox, .. } = app;
-	let Some(lb) = lightbox.open.as_mut() else {
-		return false;
-	};
-	let Some(view) = lb.view.as_mut() else {
-		return false;
-	};
-	let more = view.tick(ui, now);
-	if let Some(failure) = view.failure() {
-		let detail = failure.detail.clone();
-		if let Some(view) = lb.view.take() {
-			view.unmount(ui);
+	let more = {
+		let Tern { ui, lightbox, .. } = app;
+		let Some(lb) = lightbox.open.as_mut() else {
+			return false;
+		};
+		let mut more = false;
+		if let Some(view) = lb.view.as_mut() {
+			more |= view.tick(ui, now);
+			if let Some(failure) = view.failure() {
+				let detail = failure.detail.clone();
+				if let Some(view) = lb.view.take() {
+					view.unmount(ui);
+				}
+				let mermaid = lb.phone.is_some()
+					&& lb
+						.shots
+						.get(lb.at)
+						.and_then(|s| s.source.as_ref())
+						.is_some_and(|f| f.lang == "mermaid");
+				let (title, detail) = if mermaid {
+					("Mermaid can’t draw this diagram", String::from("Its source is under Source"))
+				} else {
+					("Can’t show this image", detail)
+				};
+				ui!(ui, lb.frame =>
+					<div class="tn-lb-err" role="status">
+						<span class="tn-lb-err-t">{title}</span>
+						<span class="tn-lb-err-s">{detail}</span>
+					</div>
+				);
+				more = false;
+			}
 		}
-		ui!(ui, lb.frame =>
-			<div class="tn-lb-err" role="status">
-				<span class="tn-lb-err-t">"Can’t show this image"</span>
-				<span class="tn-lb-err-s">{detail}</span>
-			</div>
-		);
-		return false;
-	}
-	more
+		if let Some(model) = lb.model.as_mut() {
+			more |= stencil_editor::media::tick(ui, &mut [model], now);
+		}
+		more
+	};
+	phone::tick(app) | more
 }
 
 /// The image's context menu at viewport (`x`, `y`); `pixel`: the pointer
@@ -405,6 +603,9 @@ pub fn close(app: &mut Tern) -> bool {
 	if let Some(view) = lb.view.take() {
 		view.unmount(&mut app.ui);
 	}
+	if let Some(model) = lb.model.take() {
+		model.unmount(&mut app.ui);
+	}
 	if let Some(layer) = app.lightbox.layer.take() {
 		layer.close(&mut app.ui);
 	}
@@ -414,13 +615,13 @@ pub fn close(app: &mut Tern) -> bool {
 	true
 }
 
-/// Whether the shown image is on screen (or its card is): what scenarios
-/// settle on; true without a lightbox.
+/// Whether the shown image (or model) is on screen, or its card is: what
+/// scenarios settle on; true without a lightbox.
 pub fn settled(app: &Tern) -> bool {
-	app.lightbox
-		.open
-		.as_ref()
-		.is_none_or(|lb| lb.view.as_ref().is_none_or(ImageView::settled))
+	app.lightbox.open.as_ref().is_none_or(|lb| {
+		lb.view.as_ref().is_none_or(ImageView::settled)
+			&& lb.model.as_ref().is_none_or(MediaView::settled)
+	})
 }
 
 /// What the lightbox shows, for `state`.
@@ -428,12 +629,16 @@ pub fn state(app: &Tern) -> serde_json::Value {
 	let Some(lb) = app.lightbox.open.as_ref() else {
 		return serde_json::Value::Null;
 	};
-	serde_json::json!({
+	let mut state = serde_json::json!({
 		"at": lb.at,
 		"count": lb.shots.len(),
 		"name": lb.shots.get(lb.at).map(|s| s.name.clone()),
 		"zoom": lb.view.as_ref().map(|v| v.facts().zoom),
 		"rect": lb.view.as_ref().and_then(ImageView::image_rect),
-		"failed": lb.view.is_none(),
-	})
+		"failed": lb.view.is_none() && lb.model.is_none(),
+	});
+	if let Some(chrome) = &lb.phone {
+		state["phone"] = phone::state(chrome, lb);
+	}
+	state
 }

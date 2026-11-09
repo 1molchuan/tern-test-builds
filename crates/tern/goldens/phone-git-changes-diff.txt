@@ -1,0 +1,17 @@
+# A working-tree file's diff on an iPhone (git-changes-01, 06, 07): a full-width page over the
+# Changes page, Back named for it. One control row (Unstaged | Staged, stats, View), the hunk the
+# view is in pinned with Discard and Stage hunk, wrapped unified rows with one line number beside
+# the −/+ chip column, and the floating thumb bar (⌃ 1/3 ⌄ and the white Stage file). Then two
+# lines picked by their chips: the thumb bar becomes the pick's bar (clear, Discard…, Stage 2 lines).
+size 390 844 3
+phone
+home-indicator 34
+ready
+git open fixture
+git select wip
+git diff
+wait 700
+shot phone-git-changes-diff
+git pick 2
+wait 400
+shot phone-git-changes-pick

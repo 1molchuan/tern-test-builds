@@ -43,12 +43,16 @@
 //! A folder the tree can't show (deleted, no permission) shows no error:
 //! the pane slides away while the Files tab follows it and slides back once
 //! it follows one it can ([`shows`]).
+//!
+//! On the phone the pane never shows: Files is a page over the focused
+//! pane, one folder at a time ([`phone`]).
 
 pub mod drag;
 pub mod flyout;
 pub mod input;
 pub mod menu;
 pub mod ops;
+pub mod phone;
 pub mod rows;
 
 use std::{
@@ -245,6 +249,8 @@ pub struct TreeView {
 	pub ops:      ops::OpsState,
 	/// The hover card's timing ([`flyout`]).
 	pub flyout:   flyout::Flyout,
+	/// The phone's page ([`phone`]).
+	pub phone:    phone::Page,
 }
 
 /// Whether the tree (or its filter) has keyboard focus.
@@ -483,8 +489,13 @@ fn sync_toggles(app: &mut Tern, open: bool) {
 	}
 }
 
-/// Shows or hides the pane (⌃⌘E).
+/// Shows or hides the pane (⌃⌘E); on the phone, pushes the Files page at
+/// the focused pane's folder.
 pub fn toggle(app: &mut Tern) {
+	if super::phone::on(app) {
+		phone::open_here(app);
+		return;
+	}
 	let open = !is_open(app);
 	set_open(app, open);
 	if !open && has_focus(app) {
@@ -581,6 +592,24 @@ pub fn here(app: &Tern) -> Option<NodeIx> {
 /// header, rows and cards.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("files_sync").entered();
+	let on_phone = super::phone::on(app);
+	if on_phone || phone::is_open(app) {
+		phone::sync(app);
+	}
+	if on_phone {
+		// The phone's page stands in for the pane, which stays out of sight.
+		if app.tree.mounted && app.tree.open {
+			sync_width(app, false);
+			let root = app.tree.root;
+			app.ui.toggle_class(root, "on", false);
+		}
+		if phone::is_open(app) {
+			sync_view(app);
+		} else {
+			filetree::set_shown(&mut app.session, false);
+		}
+		return;
+	}
 	let open = is_open(app);
 	if app.tree.toggles != Some(open) {
 		sync_toggles(app, open);
@@ -610,13 +639,7 @@ pub fn sync(app: &mut Tern) {
 		}
 		return;
 	}
-	let settings = &app.session.settings.file_tree;
-	let wanted = (filetree::view_of(settings), settings.search_ignored);
-	if app.tree.view_key.is_some_and(|k| k != wanted) {
-		filetree::rebuild_rows(&mut app.session);
-		app.tree.shown = None;
-	}
-	app.tree.view_key = Some(wanted);
+	sync_view(app);
 	let rezoomed = rezoom(app);
 	auto_reveal(app);
 	remember_scroll(app);
@@ -650,6 +673,18 @@ pub fn sync(app: &mut Tern) {
 		app.ui
 			.after(2100.0, |app: &mut Tern| app.session.files.store.flush_due(false));
 	}
+}
+
+/// Rebuilds the rows when a view setting changed (hidden, ignored, compact,
+/// searching ignored files).
+fn sync_view(app: &mut Tern) {
+	let settings = &app.session.settings.file_tree;
+	let wanted = (filetree::view_of(settings), settings.search_ignored);
+	if app.tree.view_key.is_some_and(|k| k != wanted) {
+		filetree::rebuild_rows(&mut app.session);
+		app.tree.shown = None;
+	}
+	app.tree.view_key = Some(wanted);
 }
 
 /// A new font size (or the first show): the pinned stack reads
@@ -1426,7 +1461,7 @@ fn auto_reveal(app: &mut Tern) {
 			|| root
 				.collapsed_at
 				.get(&at)
-				.is_some_and(|t| t.elapsed().as_secs_f32() < 2.0)
+				.is_some_and(|&t| app.ui.now - t < 2000.0)
 		{
 			return;
 		}
@@ -1477,7 +1512,7 @@ pub fn poll(app: &mut Tern) {
 	}
 	if render {
 		app.render();
-	} else if app.tree.mounted && is_open(app) {
+	} else if (app.tree.mounted && is_open(app)) || phone::is_open(app) {
 		sync(app);
 	}
 	if let Some(now) = answer(app)

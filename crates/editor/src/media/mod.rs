@@ -54,6 +54,6 @@ pub use camera::STEPS as ZOOM_STEPS;
 pub use external::ExternalView;
 pub use image::{ImageFacts, ImageView, Zoom, copy_color, copy_diagram, copy_image};
 pub use link::Link;
-pub use model::{ModelFacts, ModelView};
+pub use model::{ModelDetails, ModelFacts, ModelMaterial, ModelView};
 pub(crate) use view::Shown;
 pub use view::{Media, MediaFacts, MediaView, tick};

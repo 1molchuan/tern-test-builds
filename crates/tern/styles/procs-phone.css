@@ -1,0 +1,449 @@
+/* The process monitor on the phone (view/procs/phone.rs): meter cards that
+   sort, Filter / sort / Tree / List chips, 50px rows with 44px disclosures,
+   swipe-left Quit and Force, and the pushed process page. The action pill
+   (block-pill.css) carries Pause, the interval and "Updated live". */
+html.tn-phone {
+	.tn-procs {
+		font-size: var(--tp-text, 15px);
+		> .bp {
+			z-index: 6;
+		}
+	}
+	/* meters: three cards */
+	.tn-procs .pr-bar-row {
+		height: auto;
+		padding: 10px 12px 4px;
+		box-shadow: none;
+	}
+	.tn-procs .pr-meters {
+		flex: 1;
+		display: grid;
+		grid-template-columns: 1fr 1fr 1fr;
+		gap: 8px;
+	}
+	.tn-procs .pr-m {
+		height: 76px;
+		min-width: 0;
+		padding: 10px 12px 0;
+		border-radius: 14px;
+		&.none {
+			display: flex;
+			opacity: 0.5;
+		}
+	}
+	/* the desktop's narrow pane drops Memory and GPU; the phone keeps all three */
+	.tn-procs.tiny .pr-m.memory,
+	.tn-procs.tiny .pr-m.gpu {
+		display: flex;
+	}
+	.tn-procs .pr-mh {
+		flex-wrap: wrap;
+		row-gap: 2px;
+	}
+	.tn-procs .pr-ml {
+		flex-basis: 100%;
+		font-size: var(--tp-meta, 13px);
+	}
+	.tn-procs .pr-mv {
+		font: 500 20px/24px var(--mono);
+		min-width: 0;
+	}
+	/* `of 128 GB` would wrap onto the bar; the bar says how full it is */
+	.tn-procs .pr-mx {
+		display: none;
+	}
+	.tn-procs .pr-trace {
+		height: 30px;
+	}
+	.tn-procs .pr-bar {
+		left: 12px;
+		right: 12px;
+		bottom: 14px;
+	}
+	.tn-procs .pr-sum,
+	.tn-procs .pr-sp,
+	.tn-procs .pr-modes,
+	.tn-procs .pr-speed,
+	.tn-procs .pr-pause,
+	.tn-procs .pr-head,
+	.tn-procs .pr-foot,
+	.tn-procs .pr-foot.on {
+		display: none;
+	}
+
+	/* chips */
+	.tn-procs .pr-chips {
+		display: block;
+		flex: none;
+		padding: 6px 12px 8px;
+	}
+	.pr-chrow {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.pr-chsp {
+		flex: 1;
+	}
+	.pr-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 40px;
+		min-width: 44px;
+		max-width: 150px;
+		padding: 0 14px;
+		border-radius: 999px;
+		background-color: var(--chip-bg);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		font: 400 var(--tp-text, 15px) / 20px var(--sans);
+		color: var(--t1);
+		.ico {
+			flex: none;
+			width: 16px;
+			height: 16px;
+			color: var(--t2);
+		}
+		&.on {
+			background-color: rgb(from var(--accent) r g b/14%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
+			color: var(--accent-ink);
+			.ico {
+				color: var(--accent-ink);
+			}
+		}
+		&[hidden] {
+			display: none;
+		}
+	}
+	.pr-chl {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.pr-chip-x {
+		width: 40px;
+		padding: 0;
+		justify-content: center;
+		margin-left: -4px;
+	}
+	/* an unselected mode chip shows its icon alone */
+	.pr-mode:not(.on) {
+		width: 44px;
+		padding: 0;
+		justify-content: center;
+		.pr-chl {
+			display: none;
+		}
+	}
+
+	/* the filter field shows over the chips while it takes the keyboard */
+	.tn-procs .pr-find {
+		top: 4px;
+		bottom: auto;
+		left: 12px;
+		right: 12px;
+		width: auto;
+		max-width: none;
+		height: 44px;
+		&.on:not(.typing) {
+			opacity: 0;
+			pointer-events: none;
+		}
+		input {
+			font-size: 16px;
+		}
+	}
+	.tn-procs .pr-table {
+		margin: 0 12px;
+		border-radius: 14px;
+		overflow: hidden;
+		box-shadow: inset 0 0 0 1px var(--l1);
+	}
+
+	/* rows: 50px, a 44px disclosure, an app icon, the name over its helpers */
+	.tn-procs .pr-list {
+		overflow-x: hidden;
+		padding-bottom: var(--bp-clear);
+		/* a row revealed (the selection, a swipe) stops above the pill */
+		scroll-padding-bottom: var(--bp-clear);
+		touch-action: pan-y;
+	}
+	.tn-procs .pr-row {
+		height: 50px;
+		gap: 10px;
+		padding: 0 12px 0 0;
+		background-image: none;
+		box-shadow: inset 0 -1px 0 var(--l1);
+		touch-action: pan-y;
+		overflow: visible;
+		transition: color 0.2s var(--ease);
+		.tw {
+			flex: none;
+			box-sizing: content-box;
+			width: 14px;
+			height: 14px;
+			padding: 0 8px 0 14px;
+			color: var(--t3);
+		}
+		.lbl {
+			flex: 1;
+			flex-direction: column;
+			align-items: flex-start;
+			justify-content: center;
+			gap: 1px;
+		}
+		&.on {
+			background-color: rgb(from var(--accent) r g b/12%);
+			box-shadow:
+				inset 3px 0 0 var(--accent),
+				inset 0 -1px 0 var(--l1);
+		}
+		&.pr-drag {
+			transition: none;
+		}
+		&.pr-settle {
+			transition: transform 0.42s spring(500ms, 0);
+		}
+	}
+	.tn-procs.flat .pr-row {
+		padding-left: 14px;
+	}
+	.tn-procs .pr-ic {
+		width: 30px;
+		height: 30px;
+		.ico {
+			width: 30px;
+			height: 30px;
+		}
+	}
+	.tn-procs .pr-n {
+		font-size: 16px;
+		line-height: 20px;
+	}
+	.tn-procs .pr-a {
+		display: none;
+	}
+	.tn-procs .pr-sub {
+		display: block;
+		font: 400 var(--tp-meta, 13px) / 16px var(--sans);
+		color: var(--t3);
+	}
+	.tn-procs .pr-c {
+		display: none;
+		&.cpu,
+		&.memory {
+			display: block;
+			font-size: 14px;
+		}
+		&.cpu {
+			width: 44px;
+			color: var(--t3);
+		}
+		&.memory {
+			width: 72px;
+			color: var(--t1);
+		}
+		&::before {
+			display: none;
+		}
+	}
+
+	/* swipe: Quit and Force come out from under the row's trailing edge */
+	.pr-swl {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: 100%;
+		width: 160px;
+		display: flex;
+		button {
+			flex: 1;
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			justify-content: center;
+			gap: 2px;
+			min-width: 0;
+			font: 600 14px/18px var(--sans);
+			color: #fff;
+			.ico {
+				width: 16px;
+				height: 16px;
+			}
+		}
+	}
+	.pr-swl.full .pr-swf {
+		display: none;
+	}
+	.pr-swq {
+		background-color: color-mix(in oklab, var(--warn), black 22%);
+	}
+	.pr-swf {
+		background-color: var(--bad-fill, var(--bad));
+	}
+
+	/* the process page */
+	.pr-pin {
+		--ps-face: rgb(from var(--t1) r g b/4%);
+		position: absolute;
+		inset: 0;
+		z-index: 5;
+		display: flex;
+		flex-direction: column;
+		background: var(--tv-bg);
+		&.pr-in {
+			animation: prPush 0.5s spring(500ms, 0) both;
+		}
+		.ps-val {
+			max-width: 72%;
+		}
+	}
+	.pr-ph {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 56px;
+		padding: 0 6px;
+	}
+	.pr-phs {
+		flex: none;
+		width: 44px;
+	}
+	.pr-pt {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+	}
+	.pr-pn {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: 550 17px/22px var(--sans);
+		letter-spacing: -0.014em;
+		color: var(--t1);
+	}
+	.pr-ps {
+		font: 400 12px/16px var(--mono);
+		color: var(--t3);
+	}
+	.pr-pmore {
+		flex: none;
+		width: 44px;
+		height: 44px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		border-radius: 999px;
+		color: var(--t2);
+	}
+	.pr-pscroll {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		padding-bottom: var(--bp-clear);
+	}
+	.pr-pcard {
+		position: relative;
+		height: 112px;
+		margin: 4px 12px 0;
+		border-radius: 18px;
+		background-color: var(--ps-face);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		overflow: hidden;
+		.pr-trace {
+			position: absolute;
+			left: 0;
+			right: 0;
+			bottom: 0;
+			height: 64px;
+			color: var(--accent);
+		}
+	}
+	.pr-pch {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		padding: 12px 16px 0;
+	}
+	.pr-pcl {
+		font: 400 var(--tp-meta, 13px) / 16px var(--sans);
+		color: var(--t3);
+	}
+	.pr-pcv {
+		font: 500 22px/26px var(--mono);
+		color: var(--t1);
+		font-variant-numeric: tabular-nums;
+	}
+	.pr-pcmdh {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		margin-right: 16px;
+		.ps-section {
+			margin-bottom: 0;
+		}
+	}
+	.pr-copy {
+		height: 44px;
+		margin-top: 8px;
+		padding: 0 12px;
+		border-radius: 999px;
+		font: 500 var(--tp-text, 15px) / 20px var(--sans);
+		color: var(--accent-ink);
+	}
+	.pr-pcmd {
+		margin: 4px 12px 0;
+		padding: 12px 16px;
+		border-radius: 14px;
+		background-color: var(--ps-face);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		font: 400 13px/19px var(--mono);
+		color: var(--t2);
+		overflow-wrap: anywhere;
+		user-select: text;
+	}
+	.pr-pin.gone .pr-pcard {
+		opacity: 0.5;
+	}
+
+	/* the quit sheet's consequence */
+	.pr-quit .pr-qmsg {
+		margin: 4px 28px 16px;
+		font: 400 var(--tp-text, 15px) / 21px var(--sans);
+		color: var(--t2);
+		text-align: center;
+		text-wrap: pretty;
+	}
+}
+
+@keyframes prPush {
+	from {
+		transform: translateX(100%);
+	}
+	to {
+		transform: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .pr-pin.pr-in {
+		animation: prFade 0.15s var(--ease) both;
+	}
+	html.tn-phone .tn-procs .pr-row.pr-settle {
+		transition: transform 0.15s var(--ease);
+	}
+}
+
+@keyframes prFade {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}

@@ -1,0 +1,508 @@
+//! omp's rewind page (`o` role `omp.rewind`, Esc Esc) on a phone
+//! ([`Env::phone`]): the keyboard's bar becomes a panel for the thumb, and a
+//! fork's half-width branch columns become pills over one full-width column.
+//!
+//! omp drives the page by keys: ↑/↓ step every target, ←/→ step user turns
+//! (at a fork they slide between branches), Enter rewinds, Escape cancels.
+//! The phone presses those keys for it ([`Output::Press`]) from two decos:
+//!
+//! - The pad, `div.sf-deco.sf-rw-pad` leading the dock's `omp.rewind.bar`: ⌃ ⌄
+//!   steppers (`.sf-rw-step`), the position omp shows (`.sf-rw-at`, `turn
+//!   4/10`) and a Prompts | Every step segmented control (`.sf-rw-seg`,
+//!   `.sf-rw-every` on it for Every step). The choice is the view's own
+//!   ([`Rewind::every`], Prompts by default); the steppers press the arrow it
+//!   names ([`step`]). omp's title, position and key hints give way to the pad
+//!   (`omp-chat-rewind.css`); its Cancel and Rewind here stay its buttons,
+//!   Rewind here (`.sf-rw-primary`) led by a ↺ deco.
+//! - The pills, `div.sf-deco.sf-rw-pills` leading a fork's `omp.rewind.strip`:
+//!   one `.sf-rw-pill` per branch column, `⑂ i/n` and the branch's first
+//!   prompt, the active one `.sf-on`. A tap presses the ←/→ that slide omp to
+//!   that branch ([`slide`]); the sheet hides the other columns.
+//!
+//! A tap on a turn picks it: omp gives each target's blocks a
+//! `rewind-pick` click action, which moves its pick there as the steppers
+//! would (a selection tick, [`crate::hold::feel`]); Rewind here then rewinds
+//! there, and omp's toast after it carries Undo (`toast`'s `action`).
+//!
+//! omp's `f` filter has no control here: Prompts already steps prompt by
+//! prompt, which is what a filter is mostly for, and typing a word would put
+//! the keyboard over the transcript being scanned. A hardware keyboard's `f`
+//! still filters.
+//!
+//! Each step and branch switch plays a selection haptic, Rewind here a
+//! success. Neither deco exists off the phone or on another page.
+//!
+//! [`Env::phone`]: crate::Env::phone
+
+use stencil_term::{Document, Key, Kind, Node};
+use stencil_tern_icons::Icon;
+use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
+
+use crate::{
+	Haptic, Output,
+	kinds::chips,
+	props::Props,
+	text,
+	view::{Cx, State},
+};
+
+/// The page's `o` role.
+const PAGE: &str = "omp.rewind";
+/// The dock's bar.
+const BAR: &str = "omp.rewind.bar";
+/// A fork's row of branch columns, in `main`.
+const STRIP: &str = "omp.rewind.strip";
+/// One branch column of the strip.
+const BRANCH: &str = "omp.rewind.branch";
+/// A branch column's caption: `⑂ i/n · label`.
+const HEAD: &str = "omp.rewind.branch.head";
+
+/// The phone's rewind controls while drawn ([`crate::view::State`]).
+#[derive(Default)]
+pub struct Rewind {
+	/// The steppers step every target (Every step) rather than prompts.
+	every: bool,
+	/// The active branch at a fork, while the page shows one: from the
+	/// document, or the pill last tapped until omp redraws.
+	fork:  Option<usize>,
+	/// The document version [`Self::fork`] was read at.
+	seen:  u64,
+	/// The pad in the bar.
+	pad:   Option<Pad>,
+	/// The pills over the strip.
+	pills: Option<Pills>,
+}
+
+/// The drawn pad.
+struct Pad {
+	/// `div.sf-deco.sf-rw-pad`.
+	el:      NodeId,
+	/// The position's label.
+	at:      NodeId,
+	/// What [`Self::at`] shows.
+	shown:   String,
+	/// The segmented control and its two options (Prompts, Every step).
+	seg:     [NodeId; 3],
+	/// omp's Rewind here button and the ↺ deco leading it.
+	primary: Option<(NodeId, NodeId)>,
+}
+
+/// The drawn pills.
+struct Pills {
+	/// `div.sf-deco.sf-rw-pills`.
+	el:    NodeId,
+	/// The branches they show.
+	drawn: Vec<Branch>,
+	/// One `.sf-rw-pill` per branch.
+	nodes: Vec<NodeId>,
+}
+
+/// One branch column, as its pill names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Branch {
+	/// Its place among the branches, `i/n`.
+	n:     String,
+	/// Its first prompt (else omp's label for it).
+	label: String,
+}
+
+/// A stepper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dir {
+	/// ⌃: an earlier target.
+	Up,
+	/// ⌄: a later target.
+	Down,
+}
+
+/// The arrow a stepper presses. Every step: ↑/↓. Prompts: ←/→, omp's
+/// user-turn steps, except where those slide between branches — at a fork
+/// (`fork`, the active branch) ⌄ steps down instead (→ would slide to the
+/// next branch), and inside an alternate branch (`fork > 0`) ⌃ steps up
+/// its column (← would slide back).
+pub const fn step(dir: Dir, every: bool, fork: Option<usize>) -> Key {
+	match (dir, every, fork) {
+		(Dir::Up, true, _) | (Dir::Up, false, Some(1..)) => Key::Up,
+		(Dir::Down, true, _) | (Dir::Down, false, Some(_)) => Key::Down,
+		(Dir::Up, false, _) => Key::Left,
+		(Dir::Down, false, None) => Key::Right,
+	}
+}
+
+/// The presses that slide omp from branch `from` to branch `to` at a fork:
+/// ← and → move one branch each.
+pub fn slide(from: usize, to: usize) -> Vec<Key> {
+	if to >= from {
+		vec![Key::Right; to - from]
+	} else {
+		vec![Key::Left; from - to]
+	}
+}
+
+/// Keeps the pad and the pills in step with the page; true when the DOM
+/// changed.
+pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let on = cx.env.phone && cx.surface.role() == Some(PAGE);
+	let doc = cx.doc();
+	let strip = doc
+		.get("main")
+		.filter(|_| on)
+		.and_then(|main| doc.children(main).find(|n| role(n) == Some(STRIP)));
+	if doc.version() != cx.st.rewind.seen || cx.st.rewind.fork.is_some() != strip.is_some() {
+		cx.st.rewind.seen = doc.version();
+		cx.st.rewind.fork = strip.map(|s| {
+			doc.children(s)
+				.filter(|n| role(n) == Some(BRANCH))
+				.position(|n| Props(n.props()).tone() == Some("accent"))
+				.unwrap_or_default()
+		});
+	}
+	let bar = doc
+		.get("dock")
+		.filter(|_| on)
+		.and_then(|dock| find(doc, dock, &|n: &Node| role(n) == Some(BAR)));
+	sync_pad(cx, bar) | sync_pills(cx, strip)
+}
+
+/// Draws the pad leading `bar` (`None`: drops it).
+fn sync_pad<A: HasUi>(cx: &mut Cx<'_, A>, bar: Option<&Node>) -> bool {
+	let host = bar.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el);
+	let old = match cx.st.rewind.pad.take() {
+		Some(p) if cx.ui.contains(p.el) => Some(p),
+		Some(p) => {
+			unprime(cx.ui, p.primary);
+			None
+		},
+		None => None,
+	};
+	let (Some(bar), Some(host)) = (bar, host) else {
+		return old.is_some_and(|p| {
+			unprime(cx.ui, p.primary);
+			cx.ui.remove(p.el);
+			true
+		});
+	};
+	let mut changed = old.is_none();
+	let mut pad = old.unwrap_or_else(|| mount_pad(cx));
+	draw_mode(cx.ui, pad.seg, cx.st.rewind.every);
+	if cx.ui.children(host).first() != Some(&pad.el) {
+		let first = cx.ui.children(host).first().copied();
+		cx.ui.insert_before(host, pad.el, first);
+		changed = true;
+	}
+	let at = position(cx.doc(), bar);
+	if pad.shown != at {
+		cx.ui.set_text(pad.at, &at);
+		pad.shown = at;
+		changed = true;
+	}
+	let primary = find(cx.doc(), bar, &|n: &Node| {
+		Props(n.props()).obj("actions").and_then(|a| a.str("click")) == Some("rewind")
+	})
+	.and_then(|n| cx.st.nodes.get(n.id()))
+	.map(|m| m.el);
+	if primary != pad.primary.map(|(el, _)| el) {
+		unprime(cx.ui, pad.primary.take());
+		if let Some(el) = primary {
+			cx.ui.add_class(el, "sf-rw-primary");
+			let glyph = cx.ui.create(Tag::Span);
+			cx.ui.add_class(glyph, "sf-deco");
+			cx.ui.add_class(glyph, "sf-rw-glyph");
+			cx.ui.set_attr(glyph, "aria-hidden", "true");
+			chips::append_icon(cx.ui, glyph, Icon::Rewind);
+			let first = cx.ui.children(el).first().copied();
+			cx.ui.insert_before(el, glyph, first);
+			// Once per button: it stays when the phone lets go of it, and
+			// plays only while it is the phone's primary.
+			if !cx.ui.has_class(el, "sf-rw-felt") {
+				cx.ui.add_class(el, "sf-rw-felt");
+				cx.on(el, EventKind::Click, move |st, ui, _| {
+					if ui.has_class(el, "sf-rw-primary") {
+						st.out.push(Output::Haptic(Haptic::Success));
+					}
+				});
+			}
+			pad.primary = Some((el, glyph));
+		}
+		changed = true;
+	}
+	cx.st.rewind.pad = Some(pad);
+	changed
+}
+
+/// Gives omp's Rewind here button back as omp draws it: no ↺, no white.
+fn unprime<A: 'static>(ui: &mut Ui<A>, primary: Option<(NodeId, NodeId)>) {
+	if let Some((el, glyph)) = primary.filter(|&(el, _)| ui.contains(el)) {
+		ui.remove_class(el, "sf-rw-primary");
+		if ui.contains(glyph) {
+			ui.remove(glyph);
+		}
+	}
+}
+
+/// Creates the pad (unplaced): steppers, position, segmented control.
+fn mount_pad<A: HasUi>(cx: &mut Cx<'_, A>) -> Pad {
+	let ui = &mut *cx.ui;
+	let el = ui.create(Tag::Div);
+	ui.add_class(el, "sf-deco");
+	ui.add_class(el, "sf-rw-pad");
+	let steps = ui.create(Tag::Div);
+	ui.add_class(steps, "sf-rw-steps");
+	ui.set_attr(steps, "role", "group");
+	ui.set_attr(steps, "aria-label", "Step");
+	ui.append(el, steps);
+	let mut steppers = Vec::with_capacity(2);
+	for (dir, icon, label) in [(Dir::Up, Icon::ChevUp, "Earlier"), (Dir::Down, Icon::Chev, "Later")]
+	{
+		let b = ui.create(Tag::Button);
+		ui.add_class(b, "sf-rw-step");
+		ui.add_class(b, "tp-press");
+		ui.add_class(b, "tp-btn");
+		ui.set_attr(b, "aria-label", label);
+		ui.set_attr(b, "title", label);
+		chips::append_icon(ui, b, icon);
+		ui.append(steps, b);
+		steppers.push((b, dir));
+	}
+	let at = ui.create(Tag::Span);
+	ui.add_class(at, "sf-rw-at");
+	ui.append(el, at);
+	let seg = ui.create(Tag::Div);
+	ui.add_class(seg, "sf-rw-seg");
+	ui.set_attr(seg, "role", "radiogroup");
+	ui.set_attr(seg, "aria-label", "Step by");
+	ui.append(el, seg);
+	let thumb = ui.create(Tag::Span);
+	ui.add_class(thumb, "sf-rw-thumb");
+	ui.set_attr(thumb, "aria-hidden", "true");
+	ui.append(seg, thumb);
+	let option = |ui: &mut Ui<A>, label: &str| {
+		let b = ui.create(Tag::Button);
+		ui.add_class(b, "sf-rw-opt");
+		ui.add_class(b, "tp-press");
+		ui.set_attr(b, "role", "radio");
+		ui.append_text(b, label);
+		ui.append(seg, b);
+		b
+	};
+	let prompts = option(ui, "Prompts");
+	let every = option(ui, "Every step");
+	let seg = [seg, prompts, every];
+	for (b, dir) in steppers {
+		cx.on(b, EventKind::Click, move |st, _, ev| {
+			ev.stop();
+			let key = step(dir, st.rewind.every, st.rewind.fork);
+			st.out.push(Output::Press(vec![key]));
+			st.out.push(Output::Haptic(Haptic::Selection));
+		});
+	}
+	for (b, on) in [(prompts, false), (every, true)] {
+		cx.on(b, EventKind::Click, move |st, ui, ev| {
+			ev.stop();
+			if st.rewind.every != on {
+				st.rewind.every = on;
+				draw_mode(ui, seg, on);
+				st.out.push(Output::Haptic(Haptic::Selection));
+			}
+		});
+	}
+	Pad { el, at, shown: String::new(), seg, primary: None }
+}
+
+/// Shows the segmented control's choice: `.sf-rw-every` slides its thumb.
+fn draw_mode<A: 'static>(ui: &mut Ui<A>, [seg, prompts, every]: [NodeId; 3], on: bool) {
+	ui.toggle_class(seg, "sf-rw-every", on);
+	ui.set_attr(prompts, "aria-checked", if on { "false" } else { "true" });
+	ui.set_attr(every, "aria-checked", if on { "true" } else { "false" });
+}
+
+/// Draws the pills leading `strip` (`None`: drops them).
+fn sync_pills<A: HasUi>(cx: &mut Cx<'_, A>, strip: Option<&Node>) -> bool {
+	let host = strip.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el);
+	let old = cx.st.rewind.pills.take().filter(|p| cx.ui.contains(p.el));
+	let (Some(strip), Some(host)) = (strip, host) else {
+		return old.is_some_and(|p| {
+			cx.ui.remove(p.el);
+			true
+		});
+	};
+	let doc = cx.doc();
+	let branches: Vec<Branch> = doc
+		.children(strip)
+		.filter(|n| role(n) == Some(BRANCH))
+		.map(|col| branch(doc, col))
+		.collect();
+	let mut changed = old.is_none();
+	let mut pills = old.unwrap_or_else(|| {
+		let el = cx.ui.create(Tag::Div);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-rw-pills");
+		cx.ui.set_attr(el, "role", "tablist");
+		cx.ui.set_attr(el, "aria-label", "Branches");
+		Pills { el, drawn: Vec::new(), nodes: Vec::new() }
+	});
+	if pills.drawn != branches {
+		cx.ui.clear_children(pills.el);
+		pills.nodes = branches
+			.iter()
+			.enumerate()
+			.map(|(i, b)| mount_pill(cx, pills.el, i, b))
+			.collect();
+		pills.drawn = branches;
+		changed = true;
+	}
+	if cx.ui.children(host).first() != Some(&pills.el) {
+		let first = cx.ui.children(host).first().copied();
+		cx.ui.insert_before(host, pills.el, first);
+		changed = true;
+	}
+	draw_active(cx.ui, &pills.nodes, cx.st.rewind.fork);
+	cx.st.rewind.pills = Some(pills);
+	changed
+}
+
+/// Creates pill `i` for `branch` in `parent`; a tap slides omp to it.
+fn mount_pill<A: HasUi>(cx: &mut Cx<'_, A>, parent: NodeId, i: usize, branch: &Branch) -> NodeId {
+	let ui = &mut *cx.ui;
+	let b = ui.create(Tag::Button);
+	ui.add_class(b, "sf-rw-pill");
+	ui.add_class(b, "tp-press");
+	ui.set_attr(b, "role", "tab");
+	ui.set_attr(b, "title", branch.label.clone());
+	chips::append_icon(ui, b, Icon::Branch);
+	for (class, text) in [("sf-rw-pill-n", &branch.n), ("sf-rw-pill-label", &branch.label)] {
+		let s = ui.create(Tag::Span);
+		ui.add_class(s, class);
+		ui.append_text(s, text);
+		ui.append(b, s);
+	}
+	ui.append(parent, b);
+	cx.on(b, EventKind::Click, move |st: &mut State, ui, ev| {
+		ev.stop();
+		let Some(from) = st.rewind.fork.filter(|&from| from != i) else {
+			return;
+		};
+		st.out.push(Output::Press(slide(from, i)));
+		st.out.push(Output::Haptic(Haptic::Selection));
+		// Tinted at once; omp's redraw confirms it.
+		st.rewind.fork = Some(i);
+		if let Some(pills) = &st.rewind.pills {
+			draw_active(ui, &pills.nodes, Some(i));
+		}
+	});
+	b
+}
+
+/// Marks pill `active` as the branch shown.
+fn draw_active<A: 'static>(ui: &mut Ui<A>, pills: &[NodeId], active: Option<usize>) {
+	for (i, &el) in pills.iter().enumerate() {
+		let on = active == Some(i);
+		ui.toggle_class(el, "sf-on", on);
+		ui.set_attr(el, "aria-selected", if on { "true" } else { "false" });
+	}
+}
+
+/// Branch column `col`'s pill: its head's `i/n`, and its first prompt, else
+/// what the head calls it (`current`).
+fn branch(doc: &Document, col: &Node) -> Branch {
+	let head = doc
+		.children(col)
+		.find(|n| role(n) == Some(HEAD))
+		.map_or_default(|n| Props(n.props()).spans_or_text());
+	let n = head
+		.iter()
+		.map(|s| s.t.trim())
+		.find(|t| is_position(t))
+		.unwrap_or_default()
+		.to_owned();
+	let named = head
+		.last()
+		.map_or_default(|s| s.t.trim_start_matches([' ', '·']).trim().to_owned());
+	let prompt = find(doc, col, &|n: &Node| role(n) == Some("omp.user"))
+		.and_then(|user| find(doc, user, &|n: &Node| n.kind() == Kind::Md))
+		.and_then(|md| md.text().lines().map(str::trim).find(|l| !l.is_empty()))
+		.map(str::to_owned);
+	Branch { n, label: prompt.unwrap_or(named) }
+}
+
+/// What the pad's position shows: omp's (`4/10`, the text after the bar's
+/// title) as `turn 4/10`, or its own words (`no matches`) as they are.
+fn position(doc: &Document, bar: &Node) -> String {
+	let at = doc
+		.children(bar)
+		.filter(|n| n.kind() == Kind::Text)
+		.nth(1)
+		.map_or_default(|n| text::plain(&Props(n.props()).spans_or_text()));
+	let at = at.trim();
+	if is_position(at) {
+		format!("turn {at}")
+	} else {
+		at.to_owned()
+	}
+}
+
+/// `4/10`, or `-/3` while the filter's matches leave the selection out.
+fn is_position(t: &str) -> bool {
+	t.split_once('/').is_some_and(|(a, b)| {
+		(a == "-" || (!a.is_empty() && a.bytes().all(|c| c.is_ascii_digit())))
+			&& !b.is_empty()
+			&& b.bytes().all(|c| c.is_ascii_digit())
+	})
+}
+
+/// A node's `role` prop.
+fn role(n: &Node) -> Option<&str> {
+	Props(n.props()).str("role")
+}
+
+/// The first node under `root` (itself included), depth first, that `want`s.
+fn find<'d>(doc: &'d Document, root: &'d Node, want: &dyn Fn(&Node) -> bool) -> Option<&'d Node> {
+	if want(root) {
+		return Some(root);
+	}
+	doc.children(root).find_map(|kid| find(doc, kid, want))
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_term::Key;
+
+	use super::{Dir, is_position, slide, step};
+
+	#[test]
+	fn rewind_steppers_step_prompts_by_default_and_every_target_on_request() {
+		assert_eq!(step(Dir::Up, false, None), Key::Left, "Prompts: the previous user turn");
+		assert_eq!(step(Dir::Down, false, None), Key::Right, "Prompts: the next user turn");
+		assert_eq!(step(Dir::Up, true, None), Key::Up, "Every step: the previous target");
+		assert_eq!(step(Dir::Down, true, None), Key::Down, "Every step: the next target");
+	}
+
+	#[test]
+	fn rewind_steppers_at_a_fork_never_press_the_arrows_that_slide_branches() {
+		// On the current path at a fork, ← still steps back a prompt; → would
+		// slide to the next branch, so ⌄ steps down.
+		assert_eq!(step(Dir::Up, false, Some(0)), Key::Left);
+		assert_eq!(step(Dir::Down, false, Some(0)), Key::Down);
+		// Inside an alternate branch ← would slide back: both step its column.
+		assert_eq!(step(Dir::Up, false, Some(1)), Key::Up);
+		assert_eq!(step(Dir::Down, false, Some(2)), Key::Down);
+		assert_eq!(step(Dir::Up, true, Some(1)), Key::Up);
+	}
+
+	#[test]
+	fn rewind_pill_tap_presses_one_arrow_per_branch_toward_it() {
+		assert_eq!(slide(0, 1), vec![Key::Right]);
+		assert_eq!(slide(0, 2), vec![Key::Right, Key::Right]);
+		assert_eq!(slide(2, 0), vec![Key::Left, Key::Left]);
+		assert_eq!(slide(1, 1), Vec::<Key>::new(), "the active pill presses nothing");
+	}
+
+	#[test]
+	fn rewind_position_reads_omps_counter_and_nothing_else() {
+		assert!(is_position("4/10"));
+		assert!(is_position("-/3"));
+		assert!(!is_position("no matches"));
+		assert!(!is_position("/3"));
+		assert!(!is_position("4/"));
+	}
+}

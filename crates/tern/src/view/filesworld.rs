@@ -103,6 +103,13 @@ pub enum Files {
 	/// Waits until no listing, status, filter or operation is on its way.
 	#[op("files wait")]
 	Wait,
+	/// Opens the phone's Files page at the focused pane's folder.
+	#[op("files page")]
+	Page,
+	/// Opens the phone's Files page at a path relative to the focused pane's
+	/// directory (a file: its folder, its row marked).
+	#[op("files page {path}")]
+	PageAt(String),
 	/// Merges `rows` synthetic rows into the shown root's model.
 	///
 	/// 100 folders of `rows / 100` files, every folder open (perf: no disk
@@ -279,6 +286,19 @@ impl Files {
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
 			},
 			Self::Wait => return Ok(Settle::Until { done: settled, then: SETTLED_MS }),
+			Self::Page => {
+				files::phone::open_here(app);
+				return Ok(Settle::Until { done: page_settled, then: SETTLED_MS });
+			},
+			Self::PageAt(rel) => {
+				let at = app
+					.session
+					.focused()
+					.map(|p| (crate::session::hosts::host_of(p.id), p.cwd.join(rel)))
+					.ok_or_else(|| fail(String::from("no focused pane")))?;
+				files::phone::open_at(app, at.0, &at.1);
+				return Ok(Settle::Until { done: page_settled, then: SETTLED_MS });
+			},
 			Self::Model(n) => model(app, *n).map_err(fail)?,
 		}
 		app.render();
@@ -407,6 +427,13 @@ fn model(app: &mut Tern, n: usize) -> Result<(), String> {
 	app.session.files.generation += 1;
 	app.render();
 	Ok(())
+}
+
+/// [`settled`], and the repository the phone's page follows read.
+fn page_settled(app: &Tern) -> bool {
+	settled(app)
+		&& super::git::focused_root(app)
+			.is_none_or(|root| app.session.repos.get(&root).is_some_and(|r| r.ready))
 }
 
 /// Moves the focused block to fixture root `dir` (built as `name`) and

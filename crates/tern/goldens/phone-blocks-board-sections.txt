@@ -1,0 +1,10 @@
+# Phone task board: lanes as stacked sections with jump chips (the second lane chip tapped, its
+# section at the top), lane headers with + and ⋯, round checks; the action pill below.
+size 390 844 3
+phone
+home-indicator 34
+ready
+board fixture launch
+board chip 1
+board wait
+shot phone-blocks-board-sections

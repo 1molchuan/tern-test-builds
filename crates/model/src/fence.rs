@@ -522,6 +522,36 @@ pub fn fence<A: HasUi>(
 	Fence::Model(state)
 }
 
+/// The model fence drawn by the figure `el` is in.
+///
+/// The figure is `figure.m3d` or inside
+/// it. Returns its language as written, lowercased (`obj`, `wrl`), and its
+/// source; `None` outside a model figure. A host showing the model large (a tap
+/// on the figure on a phone) reads it here ([`crate::fence_source`]), as SVG
+/// figures' are read from [`stencil_diagram_view::figure::source_at`].
+pub fn source_at<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<(String, String)> {
+	let fig = ui.closest(el, ".m3d")?;
+	let lang = ui.attr(fig, "data-lang")?.text()?.into_owned();
+	let stage = stage_in(ui, fig)?;
+	let text = MODELS.with_borrow(|m| {
+		m.states
+			.values()
+			.find(|s| s.borrow().stage.node() == Some(stage))
+			.map(|s| s.borrow().text.clone())
+	})?;
+	Some((lang, text))
+}
+
+/// The stage element (`.m3d-stage`) under `node`.
+fn stage_in<A: 'static>(ui: &Ui<A>, node: NodeId) -> Option<NodeId> {
+	if ui.has_class(node, "m3d-stage") {
+		return Some(node);
+	}
+	ui.children(node)
+		.iter()
+		.find_map(|&child| stage_in(ui, child))
+}
+
 /// Makes `stage` draw the model of `state` and `facts` show its counts.
 pub fn mount<A: HasUi>(ui: &mut Ui<A>, state: &RefCell<State>, stage: NodeId, facts: NodeId) {
 	let mut st = state.borrow_mut();

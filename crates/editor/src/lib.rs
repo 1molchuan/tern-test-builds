@@ -1,6 +1,6 @@
 //! File views on `stencil-ui`, built on `stencil-code`'s code view: the file
 //! view that hosts them, the hex view, the image and 3D model views, the
-//! editorial Markdown editor and the compare view.
+//! editorial Markdown editor, the compare view and the phone's CSV table.
 
 pub mod compare;
 pub mod file;
@@ -9,6 +9,8 @@ mod host;
 pub mod markdown;
 pub mod media;
 mod sniff;
+pub mod table;
+mod touch_git;
 
 pub use file::{
 	Bar, Failure, FailureKind, FileView, Load, Position, Prefs, SaveFailed, Status, human_size,
@@ -18,7 +20,10 @@ pub use host::{
 	ContextCommand, Crumb, EditorHost, EditorMut, FileAction, HexMut, ImageMut, MediaMut, MenuEntry,
 	SaveRequest, apply_edit, context_command, encoding_entries, file_code, line_ending_entries,
 };
-pub use media::{ImageFacts, ImageView, Media, MediaFacts, MediaView, ModelFacts, ModelView, Zoom};
+pub use media::{
+	ImageFacts, ImageView, Media, MediaFacts, MediaView, ModelDetails, ModelFacts, ModelMaterial,
+	ModelView, Zoom,
+};
 pub use sniff::{SNIFF_LEN, sniff};
 use stencil_ui::{Sheet, sheet};
 

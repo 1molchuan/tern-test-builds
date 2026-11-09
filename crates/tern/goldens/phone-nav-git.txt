@@ -1,0 +1,45 @@
+# The one back rule on an iPhone, in a git block. At the block's root (its History) the top bar
+# leads with the Deck, which opens the drawer, as a finger from the left edge does. Selecting the
+# working tree pushes its Changes over the History: the Deck rises into `‹ History`. Opening a
+# file's diff pushes it over that list: `‹ Changes`. Holding Back lists every level above, the
+# nearest first, then Workspace (the drawer). A finger from the left edge pulls the diff off to the
+# right, following 1:1 over a chip naming where it goes (firm past halfway, where a light impact
+# plays); let go there, the diff leaves and the list arrives from the left. Back once more goes up
+# to the History, held mid-way: the graph rising in from the left as the Deck takes Back's place.
+size 390 844 3
+phone
+home-indicator 34
+ready
+git open fixture
+git wait
+wait 300
+shot phone-nav-root
+git select wip
+git wait
+wait 400
+shot phone-nav-git-list
+git diff
+git wait
+wait 400
+shot phone-nav-git-diff
+touch down 1 50 26
+wait 600
+touch up 1 50 26
+wait 400
+shot phone-nav-hold
+key Escape
+wait 300
+touch down 2 6 420
+touch move 2 240 420 steps 8
+wait 100
+shot phone-nav-edge
+touch move 2 300 420 steps 3
+touch up 2 300 420
+wait 900
+shot phone-nav-git-popped
+freeze-anims
+click .ph-back
+motion-at 160
+shot phone-nav-arrive
+thaw
+wait 800

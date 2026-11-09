@@ -972,7 +972,7 @@ impl Stage {
 
 	/// Pane `id`'s crashed page that fills it: its screen surface's, or the
 	/// cover of a developer crash ([`crash_pane`]).
-	fn crash_page(&self, id: u64) -> Option<&stencil_surface::View> {
+	pub(super) fn crash_page(&self, id: u64) -> Option<&stencil_surface::View> {
 		let v = self.panes.iter().find(|v| v.id == id)?;
 		v.crash
 			.as_ref()
@@ -1483,7 +1483,7 @@ fn head_double_click(app: &mut Tern, id: u64) {
 /// Pane `id` becomes the focused pane: something happened in its body
 /// ([`mount_pane`]'s listeners).
 fn claim(app: &mut Tern, id: u64) {
-	if app.session.focus_id() != Some(id) {
+	if app.session.focus_id() != Some(id) && super::phone_peek::peeked(app) != Some(id) {
 		app.session.focus(id);
 		app.render();
 	}
@@ -1730,6 +1730,7 @@ pub fn sync(app: &mut Tern) {
 	// A focused PiP veils the tree under it, split or not.
 	let pip_focused = tab.as_ref().is_some_and(|t| t.pip(t.focus).is_some());
 	let glimpse = tab.as_ref().and_then(|t| t.glimpse).map(|g| g.pane);
+	let peeked = super::phone_peek::peeked(app);
 	super::pip::plan(app);
 	// A tab of one pane: its pill names it, so the header drops the title.
 	let lone = tab.as_ref().is_some_and(|t| t.root.leaves().len() == 1);
@@ -1785,6 +1786,8 @@ pub fn sync(app: &mut Tern) {
 			Some(super::glimpse::RECT)
 		} else if floating {
 			pip.shows(me).then_some(Rect::FULL)
+		} else if peeked == Some(me) {
+			Some(Rect::FULL)
 		} else {
 			placed(&rects).or_else(|| placed(&held))
 		};
@@ -1851,6 +1854,8 @@ pub fn sync(app: &mut Tern) {
 		// ([`fit`]).
 		if let Some(grid) = view.body.grid_mut() {
 			grid.set_options(ui, grid_options);
+			// The phone's touch controls over the cells (term_blocks.rs).
+			grid.set_touch(ui, one);
 			grid.set_font(ui, font);
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
@@ -1879,7 +1884,7 @@ pub fn sync(app: &mut Tern) {
 		let float = session_pip.then_some(pip.expanded_is(me));
 		let zoomed = zoomed && on && !session_pip;
 		sync_head(ui, view, pane, &place, git, zoomed, lone, studio, float);
-		sync_card(ui, view, pane, &place);
+		sync_card(ui, view, pane, &place, one);
 		sync_wait(ui, view, wait);
 		// A program drawing a live surface shows its own progress (omp's
 		// composer takes the live tint): the bar steps aside.
@@ -2719,18 +2724,38 @@ fn sync_head(
 }
 
 /// Syncs a pane's exit or error card (an exit's detail: where, as `place`
-/// names it).
-fn sync_card(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, pane: &Pane, place: &Place) {
+/// names it). On the phone shell (`phone`) the scrollback stays at full
+/// contrast and the card is the exit line and recover bar instead
+/// ([`exit_bar`]).
+fn sync_card(
+	ui: &mut stencil_ui::Ui<Tern>,
+	view: &mut PaneView,
+	pane: &Pane,
+	place: &Place,
+	phone: bool,
+) {
 	let card = match (&pane.error, pane.exited) {
 		(Some(error), _) => Card::Error(error.clone(), pane.plugin.is_some()),
 		(None, Some(status)) => Card::Exited(status, place.label.clone()),
 		(None, None) => Card::None,
 	};
-	if view.shown.as_ref() == Some(&card) {
+	let ended = card != Card::None;
+	if phone && ended {
+		place_exit_line(ui, view, pane);
+	}
+	if view.shown.as_ref() == Some(&card) && ui.has_class(view.root, "ta-exited") == (phone && ended)
+	{
 		return;
 	}
 	ui.clear_children(view.card);
-	ui.toggle_class(view.root, "ended", card != Card::None);
+	ui.toggle_class(view.root, "ended", ended);
+	ui.toggle_class(view.root, "ta-exited", phone && ended);
+	if phone && ended {
+		exit_bar(ui, view, pane, &card);
+		place_exit_line(ui, view, pane);
+		view.shown = Some(card);
+		return;
+	}
 	let id = view.id;
 	let (title, detail, retry) = match &card {
 		Card::None => {
@@ -2760,6 +2785,46 @@ fn sync_card(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, pane: &Pane, pl
 		</div>
 	);
 	view.shown = Some(card);
+}
+
+/// The phone's exit line and recover bar for `card` in pane `view`'s card
+/// host ([`super::term_run::exit_card`]).
+fn exit_bar(ui: &mut stencil_ui::Ui<Tern>, view: &PaneView, pane: &Pane, card: &Card) {
+	let error = match card {
+		Card::Error(error, _) => Some(error.as_str()),
+		Card::Exited(..) | Card::None => None,
+	};
+	super::term_run::exit_card(ui, view.card, view.id, pane, error);
+}
+
+/// Puts the phone's exit line on the row where the ended screen's cursor
+/// stopped, just under the shell's last words; with no cursor in sight it
+/// sits low, over the recover bar (`.low`).
+fn place_exit_line(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, pane: &Pane) {
+	let Some(line) = ui
+		.children(view.card)
+		.first()
+		.copied()
+		.filter(|&n| ui.has_class(n, "ta-exit-line"))
+	else {
+		return;
+	};
+	let row = pane
+		.ended
+		.as_ref()
+		.and_then(|t| t.screen().cursor_cell())
+		// Under the row the cursor stopped on, which the shell's last prompt
+		// may hold.
+		.map(|(row, _)| row.saturating_add(1));
+	let origin = ui.rect(view.root).y;
+	let top = row
+		.zip(view.body.grid_mut())
+		.and_then(|(row, grid)| grid.cell_rect(ui, row, 0, 1))
+		.map(|cell| cell.y - origin);
+	ui.toggle_class(line, "low", top.is_none());
+	if let Some(top) = top {
+		ui.style(line).set(Property::Top, top);
+	}
 }
 
 /// What remote program pane `id` waits on from its host: its screen, which
@@ -2800,12 +2865,15 @@ fn sync_wait(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, wait: Option<Wa
 		} else {
 			format!("Loading from {}…", w.host)
 		};
-		ui!(ui, view.wait =>
+		let chip = ui!(ui, view.wait =>
 			<div class="tn-wait-chip" role="status" title={say.clone()}>
 				<span class="tn-hdot busy" aria-hidden="true"/>
 				<span class="tn-wait-say">{say}</span>
 			</div>
-		);
+		)
+		.root;
+		// The phone says a lost link in its own words (`super::link`).
+		ui.toggle_class(chip, "link", w.link);
 	}
 	view.waited = wait;
 }

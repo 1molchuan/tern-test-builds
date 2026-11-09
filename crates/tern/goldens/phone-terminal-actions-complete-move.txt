@@ -1,0 +1,18 @@
+# The phone's completion sheet as the user narrows and moves through it: typing `a` filters to the
+# `fea…` branches (the head reads `Complete fea · 4 of 8`, the typed `fea` in accent on every row);
+# Tab then moves the selection down a row, as ↓ does (a selection tick), rather than inserting.
+size 390 844 3
+phone
+home-indicator 34
+ready
+touch down 1 200 400
+touch up 1 200 400
+home-indicator 0
+size 390 470 3
+wait 500
+feed "goldens/fixtures/complete.txt"
+wait 700
+type "a"
+key Tab
+wait 500
+shot phone-terminal-actions-complete-move

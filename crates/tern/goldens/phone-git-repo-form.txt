@@ -1,0 +1,15 @@
+# New branch on the phone: a typed space becomes a dash, the branch folders as prefix chips, the
+# commit it starts at and the Check out after creating switch.
+size 390 844 3
+phone
+home-indicator 34
+ready
+git open fixture
+wait 400
+click .gp-more
+wait 600
+click .ps-tile:nth-child(2)
+wait 600
+type "new login"
+wait 300
+shot phone-git-repo-new-branch

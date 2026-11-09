@@ -123,12 +123,12 @@ fn key(app: &Tern, id: u64) -> Option<HeadKey> {
 		scope: req.scope.clone(),
 		mode: open.mode,
 		stats: doc.filter(|d| !d.binary).map(|d| (d.adds, d.dels)),
-		split: settings.diff_split,
+		split: super::splits(app),
 		sides,
 		hunks,
 		busy,
 		ws: repo.whitespace,
-		wrap: settings.diff_wrap,
+		wrap: super::wraps(app),
 		one: settings.diff_hunk_view,
 		kind: doc
 			.and_then(|d| d.assets.as_deref())
@@ -144,6 +144,14 @@ fn key(app: &Tern, id: u64) -> Option<HeadKey> {
 /// find bar.
 pub fn sync(app: &mut Tern, id: u64) {
 	sync_find(app, id);
+	if crate::view::phone::on(app) {
+		if let Some(diff) = surface_mut(app, id) {
+			diff.head.shown = None;
+		}
+		super::phone::sync_head(app, id);
+		return;
+	}
+	super::phone::reset(app, id);
 	let Some(next) = key(app, id) else {
 		return;
 	};
@@ -400,7 +408,7 @@ fn run(app: &mut Tern, origin: &Origin, op: Op) {
 
 /// Switches block `id`'s file between Diff / File / History (remembering
 /// Diff vs File).
-fn set_mode(app: &mut Tern, id: u64, mode: OpenMode) {
+pub(super) fn set_mode(app: &mut Tern, id: u64, mode: OpenMode) {
 	git::with_repo(app, id, |repo, _| repo.set_mode(mode));
 	if mode != OpenMode::History {
 		let file = mode == OpenMode::File;
@@ -413,7 +421,7 @@ fn set_mode(app: &mut Tern, id: u64, mode: OpenMode) {
 }
 
 /// Shows the `scope` side of block `id`'s working-tree file.
-fn toggle_scope(app: &mut Tern, id: u64, scope: Scope) {
+pub(super) fn toggle_scope(app: &mut Tern, id: u64, scope: Scope) {
 	if open(app, id).is_some_and(|o| o.request.scope != scope) {
 		git::with_repo(app, id, |repo, _| repo.toggle_scope());
 		app.render();
@@ -421,9 +429,16 @@ fn toggle_scope(app: &mut Tern, id: u64, scope: Scope) {
 }
 
 /// Sets and persists split / unified.
-fn set_split(app: &mut Tern, split: bool) {
-	if app.session.settings.git.diff_split != split {
-		app.session.settings.git.diff_split = split;
+pub(super) fn set_split(app: &mut Tern, split: bool) {
+	let phone = crate::view::phone::on(app);
+	let git = &mut app.session.settings.git;
+	let on = if phone {
+		&mut git.phone_diff_split
+	} else {
+		&mut git.diff_split
+	};
+	if *on != split {
+		*on = split;
 		app.session.save_settings();
 		app.render();
 	}
@@ -466,8 +481,14 @@ pub fn cycle_whitespace(app: &mut Tern, _id: u64) {
 
 /// Toggles and persists wrapping long lines.
 pub fn toggle_wrap(app: &mut Tern, _id: u64) {
+	let phone = crate::view::phone::on(app);
 	let settings = &mut app.session.settings.git;
-	settings.diff_wrap = !settings.diff_wrap;
+	let on = if phone {
+		&mut settings.phone_diff_wrap
+	} else {
+		&mut settings.diff_wrap
+	};
+	*on = !*on;
 	app.session.save_settings();
 	app.render();
 }
@@ -602,6 +623,13 @@ pub fn find_close(app: &mut Tern, id: u64) {
 
 /// Shows block `id`'s floating bar while lines are picked.
 pub fn sync_bar(app: &mut Tern, id: u64) {
+	if crate::view::phone::on(app) {
+		if let Some(diff) = surface_mut(app, id) {
+			diff.head.bar = None;
+		}
+		super::phone::sync_bar(app, id);
+		return;
+	}
 	let next = open(app, id).and_then(|o| {
 		let staged = match o.request.scope {
 			Scope::Staged => true,

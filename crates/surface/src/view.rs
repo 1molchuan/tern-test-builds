@@ -252,6 +252,9 @@ pub struct Env<'a, A: 'static> {
 	/// The host window has keyboard focus. Blurred (`.sf-blurred` on the
 	/// regions), carets hold steady and stop waking frames to blink.
 	pub window_focused:    bool,
+	/// The host is a phone shell (Tern's `html.tn-phone`): touch-sized rows,
+	/// sheets, and taps that apply at once.
+	pub phone:             bool,
 	/// What the host calls the program (omp's session name, else its
 	/// command): the folded composer's caption ([`fold`]'s sibling deco,
 	/// `.sf-caption`). Empty: none.
@@ -392,6 +395,10 @@ pub enum Output {
 	/// report sheet such as `/context`, [`kinds::overlay`]), which the
 	/// program closes on Escape.
 	Escape,
+	/// Press these keys for the program, in order, as the keyboard would:
+	/// a touch control standing in for keys the program reads (the phone's
+	/// rewind steppers and branch pills).
+	Press(Vec<stencil_term::Key>),
 	/// Put `text` on the clipboard (the `copy` action).
 	Copy {
 		/// What to copy.
@@ -444,10 +451,23 @@ pub enum Output {
 	/// Show this mermaid diagram large, to pan and zoom (its figure's
 	/// Open, or a click on its drawing).
 	Diagram(String),
-	/// Show this SVG figure large, to pan and zoom (a click on its drawing):
-	/// a standalone SVG drawn as the figure shows
-	/// ([`stencil_diagram_view::figure::to_svg`]).
-	Figure(String),
+	/// Show this SVG figure large, to pan and zoom (a click on its drawing).
+	Figure {
+		/// A standalone SVG drawn as the figure shows
+		/// ([`stencil_diagram_view::figure::to_svg`]).
+		svg:    String,
+		/// The fence's source, which a viewer may show beside the drawing.
+		source: String,
+	},
+	/// A click on a 3D model figure's drawing (`figure.m3d`, kit markdown's
+	/// model fence embed): `figure` is its element, whose fence the host's
+	/// model renderer knows (`stencil_model::fence_source`). A host whose
+	/// inline models take no input (a phone, where a drag scrolls the
+	/// transcript) shows the model large; others leave it be.
+	Model {
+		/// The `figure.m3d` element.
+		figure: NodeId,
+	},
 	/// Run `code` with `shell` where the program works (a shell code
 	/// block's Run, [`Env::run_code`]) and report what becomes of it under
 	/// `id` ([`View::ran`]).
@@ -496,7 +516,39 @@ pub enum Output {
 	/// host whose pane it fills gives them to its runner
 	/// ([`View::focus_crash`]).
 	Crashed,
+	/// Play this haptic: a touch control the view draws was pressed, lifted
+	/// or crossed a threshold ([`crate::haptic`]); hosts without an actuator
+	/// drop it.
+	Haptic(crate::Haptic),
+	/// Show this file (a path or `file://` URL) in the host's file browser
+	/// (Tern's phone: its Files page at the file's folder, the file marked):
+	/// a tool card's Show in Files ([`crate::hold`]).
+	ShowInFiles(String),
+	/// A full-screen page ([`crate::page`]) opened or closed: a host whose
+	/// chrome names the way back (Tern's phone: `‹ Chat`) refreshes it
+	/// ([`View::page_open`]).
+	Paged,
+	/// Engage typing in this pane: unfold the composer and raise the
+	/// keyboard (the hold menu's Edit & resend, [`crate::hold`]); hosts
+	/// without a soft keyboard focus the composer.
+	Compose,
+	/// Read file `path` (absolute, a `file://` URL, or relative to the
+	/// program's working directory, on the machine the program runs on)
+	/// whole as text and hand it back under `id` ([`View::file_read`]). A
+	/// kind asks with [`State::read_file`] and takes the answer with
+	/// [`State::take_read`] on a later sync.
+	ReadFile {
+		/// The request.
+		id:   ReadId,
+		/// The file.
+		path: String,
+	},
 }
+
+/// A file read asked of the host ([`Output::ReadFile`]). Unique in the
+/// process, so readers in several views never take each other's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ReadId(u64);
 
 /// One image of an [`Output::Zoom`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -673,6 +725,8 @@ struct Crashed {
 	page: NodeId,
 	/// Its runner.
 	game: crate::dino::Dino,
+	/// Why it failed (the page's details line).
+	why:  String,
 }
 
 /// Additional triggers for a kind's fit, besides its own render and changes
@@ -912,6 +966,8 @@ pub struct State {
 	pub regions:        [NodeId; 3],
 	/// The folded composer's caption deco, while it is drawn.
 	caption:            Option<Caption>,
+	/// omp's subagents on the phone ([`crate::agents`]).
+	pub(crate) agents:  crate::agents::Agents,
 	/// The program's mark leading the composer bar ([`sync_brand`]), while
 	/// drawn, and the app it was drawn for.
 	brand:              Option<(NodeId, String)>,
@@ -920,6 +976,20 @@ pub struct State {
 	place:              Option<(NodeId, Placed)>,
 	/// What gave way in the composer bar at its last fit ([`crate::bar`]).
 	pub(crate) bar:     crate::bar::Bar,
+	/// The phone's rewind controls ([`crate::rewind`]), while drawn.
+	pub(crate) rewind:  crate::rewind::Rewind,
+	/// [`Env::phone`] at the last sync: long presses open the hold menu.
+	pub(crate) phone:   bool,
+	/// A long press waiting for the next sync to open its hold menu
+	/// ([`crate::hold`]).
+	pub(crate) press:   Option<crate::hold::Press>,
+	/// The open hold menu.
+	pub(crate) hold:    Option<crate::hold::Hold>,
+	/// The open full-screen page ([`crate::page`]).
+	pub(crate) page:    Option<crate::page::Page>,
+	/// File texts the host read ([`View::file_read`]), or why not, waiting
+	/// for the kind that asked ([`State::take_read`]).
+	reads:              FxHashMap<ReadId, Result<String, String>>,
 	/// The composer is folded ([`Env::focused`] was false last sync).
 	folded:             bool,
 	/// The composer's text rows' heights when last measured open (px), to
@@ -1099,7 +1169,7 @@ pub struct State {
 	/// `main`'s blocks, kept in step with the document ([`Blocks`]).
 	blocks:             Blocks,
 	/// `layer` holds a `prefs` page ([`View::aside`]), as of the last sync
-	/// that drew `layer`.
+	/// that drew `layer`; never on a phone, where it is a full-width sheet.
 	aside:              bool,
 	/// The engine virtual containers in the regions ([`State::track_items`]).
 	tracked:            FxHashSet<NodeId>,
@@ -1620,8 +1690,29 @@ impl<'a, A: HasUi> Cx<'a, A> {
 		kind: EventKind,
 		f: impl Fn(&mut State, &mut Ui<A>, &mut Event) + 'static,
 	) {
+		let h = self.handler(f);
+		self.ui.on(el, kind, h);
+	}
+
+	/// [`Self::on`] in the capture phase: `f` runs before `el`'s own
+	/// handlers, which an `ev.stop()` in it skips.
+	pub fn on_capture(
+		&mut self,
+		el: NodeId,
+		kind: EventKind,
+		f: impl Fn(&mut State, &mut Ui<A>, &mut Event) + 'static,
+	) {
+		let h = self.handler(f);
+		self.ui.on_capture(el, kind, h);
+	}
+
+	/// `f` as a DOM handler with the view state, failing the view on a panic.
+	fn handler(
+		&self,
+		f: impl Fn(&mut State, &mut Ui<A>, &mut Event) + 'static,
+	) -> impl Fn(&mut A, &mut Event) + 'static {
 		let rc = Rc::clone(self.rc);
-		self.ui.on(el, kind, move |app: &mut A, ev| {
+		move |app: &mut A, ev| {
 			let Ok(mut st) = rc.try_borrow_mut() else {
 				return;
 			};
@@ -1635,7 +1726,7 @@ impl<'a, A: HasUi> Cx<'a, A> {
 				let now = ui.now;
 				ui.wake_at(now);
 			}
-		});
+		}
 	}
 
 	/// The text columns `width` px holds at the terminal's cell width, for
@@ -1733,9 +1824,16 @@ impl View {
 			app: None,
 			regions: [main, dock, layer],
 			caption: None,
+			agents: crate::agents::Agents::default(),
 			brand: None,
 			place: None,
 			bar: crate::bar::Bar::default(),
+			rewind: crate::rewind::Rewind::default(),
+			phone: false,
+			press: None,
+			hold: None,
+			page: None,
+			reads: FxHashMap::default(),
 			folded: false,
 			fold_h: FxHashMap::default(),
 			fold_anims: FxHashMap::default(),
@@ -1814,6 +1912,7 @@ impl View {
 			hover: crate::hovercard::Hover::default(),
 			fault: Fault::None,
 		}));
+		crate::hold::listen(ui, &st, main);
 		for el in [main, dock, layer] {
 			let rc = Rc::clone(&st);
 			// A click on a link opens it ([`State::link_click`]).
@@ -1864,6 +1963,7 @@ impl View {
 		st.features = env.surfaces.features();
 		st.native_edit = env.native_editing && st.features.edit;
 		st.plain_links = env.plain_links;
+		st.phone = env.phone;
 		st.listens = surface.listens();
 		// A new font, zoom or cell redraws every node; colors are CSS
 		// variables.
@@ -2013,6 +2113,8 @@ impl View {
 		}
 		let mut cx = Cx { ui, st, rc: &rc, env, surface };
 		resolve_acts(&mut cx);
+		changed |= crate::hold::sync(&mut cx);
+		changed |= crate::page::sync(&mut cx);
 		let reflow = cx.st.force | respace(&mut cx);
 		let doc = surface.doc();
 		let force = cx.st.force;
@@ -2026,16 +2128,21 @@ impl View {
 			};
 			if stale || (i == 0 && reflow && doc.get(region).is_some()) {
 				changed |= sync_region(&mut cx, region, el, reflow);
+				if i == 1 {
+					kinds::forms_phone::sync(&mut cx);
+				}
 				if i == 2 {
 					let layer = cx.st.regions[2];
 					let ui = &*cx.ui;
 					let in_layer =
 						|m: &Mounted| ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == layer);
-					cx.st.aside = cx
-						.st
-						.nodes
-						.values()
-						.any(|m| m.kind == Kind::Prefs && in_layer(m));
+					// A phone's settings are a full-width sheet, docked nowhere.
+					cx.st.aside = !cx.env.phone
+						&& cx
+							.st
+							.nodes
+							.values()
+							.any(|m| m.kind == Kind::Prefs && in_layer(m));
 					// A sheet over the pane (a picker, a modal or full
 					// overlay) dims and blurs `main` and `dock`: their
 					// motion holds (`.sf-covered`) so the backdrop under it
@@ -2060,8 +2167,10 @@ impl View {
 		changed |= crate::hovercard::sync(&mut cx);
 		cx.st.force = false;
 		let mut decos = sync_caption(&mut cx);
+		decos |= crate::agents::sync(&mut cx);
 		decos |= sync_brand(&mut cx);
 		decos |= sync_place(&mut cx);
+		decos |= crate::rewind::sync(&mut cx);
 		// The bar holds other decos, or its items measure anew: fit it again.
 		cx.st.bar.due |= decos || reflow;
 		changed |= decos;
@@ -2175,6 +2284,8 @@ impl View {
 		{
 			changed |= sync_region(&mut cx, "main", main, reflow);
 		}
+		// A fork's strip mounts as it scrolls into reach: its pills with it.
+		changed |= crate::rewind::sync(&mut cx);
 		// Before the fits: the bar leaves its facts to their own fit.
 		changed |= crate::bar::fit(&mut cx);
 		reveal(&mut cx);
@@ -2204,7 +2315,7 @@ impl View {
 			Ok(next) => next,
 			Err(_) => self
 				.crash
-				.as_mut()
+				.as_ref()
 				.and_then(|crash| crash.game.tick(ui, now)),
 		}
 	}
@@ -2221,6 +2332,23 @@ impl View {
 			ui.focused()
 				.is_some_and(|f| ui.inclusive_ancestors(f).any(|n| n == crash.page))
 		})
+	}
+
+	/// Reloads a failed view as its crashed page's Reload button does: a
+	/// fresh mount at the next entry point ([`View::tick`], [`View::sync`]).
+	/// Nothing while the view draws its surface.
+	pub fn reload<A: HasUi>(&self, ui: &mut Ui<A>) {
+		if self.crash.is_some() {
+			self.reload.set(true);
+			let now = ui.now;
+			ui.wake_at(now);
+		}
+	}
+
+	/// Why the view failed, as its crashed page's details line says; `None`
+	/// while it draws its surface.
+	pub fn crash_why(&self) -> Option<&str> {
+		self.crash.as_ref().map(|crash| crash.why.as_str())
 	}
 
 	/// Gives the crashed page's runner the keys unless focus is already on
@@ -2285,6 +2413,16 @@ impl View {
 	/// keeps (cleared, run again, its block gone).
 	pub fn ran<A: HasUi>(&mut self, ui: &mut Ui<A>, id: RunId, ran: Ran<'_>) {
 		let _ = self.isolated(ui, |view, ui| kinds::run::ran(&mut view.st.borrow_mut(), ui, id, ran));
+	}
+
+	/// Hands the view the file read `id` asked for ([`Output::ReadFile`]):
+	/// its text, or why it could not be read. The next sync gives it to the
+	/// kind that asked ([`State::take_read`]); a read nobody waits for any
+	/// more is kept until the view goes.
+	pub fn file_read(&mut self, id: ReadId, text: Result<String, String>) {
+		let mut st = self.st.borrow_mut();
+		st.reads.insert(id, text);
+		st.dirty = true;
 	}
 
 	/// Runs entry point `f` unless the view failed. A panic in it, or a DOM
@@ -2467,26 +2605,81 @@ impl View {
 		});
 	}
 
-	/// The mouse's Back button: runs the click action of omp's `esc main`
-	/// row (role `omp.composer.exit`, drawn while viewing a subagent) on the
-	/// next sync, as a click on it does; false when none is drawn.
-	pub fn back<A: 'static>(&mut self, ui: &Ui<A>) -> bool {
+	/// Back (the mouse's Back button, the phone's Back): goes up one level
+	/// from the subagent omp shows, to its parent ([`View::pop`] by one);
+	/// false while omp shows its main session.
+	pub fn back(&mut self, surface: &Surface) -> bool {
+		self.pop(surface, 1)
+	}
+
+	/// The levels above the subagent omp shows, root first: the main
+	/// session, then the ancestors its viewing row names (role
+	/// `omp.composer.focus`: the `omp.composer.crumb` links before the agent,
+	/// and the `omp.composer.exit` way back to the main session). Empty while
+	/// omp shows its main session.
+	pub fn crumbs(surface: &Surface) -> Vec<String> {
+		ancestors(surface.doc())
+			.into_iter()
+			.map(|l| l.label)
+			.collect()
+	}
+
+	/// The subagent omp shows, for a host's title ([`crate::agents::viewing`]);
+	/// `None` on its main session.
+	pub fn viewing(surface: &Surface) -> Option<crate::agents::Viewing> {
+		crate::agents::viewing(surface.doc())
+	}
+
+	/// Opens omp's agent hub, as a click on the HUD's agents segment does,
+	/// on the next sync; false while omp shows none.
+	pub fn open_hub(&mut self) -> bool {
 		let mut st = self.st.borrow_mut();
-		let exit = st.nodes.iter().find(|(_, m)| {
-			ui.contains(m.el)
-				&& ui
-					.attr(m.el, "data-composer-part")
-					.and_then(|v| v.text())
-					.is_some_and(|r| r == "exit")
-		});
-		let Some((id, act)) = exit.and_then(|(id, _)| {
-			let act = st.actions.get(id)?.click.clone()?;
-			Some((id.clone(), act))
-		}) else {
+		let Some(hub) = st.agents.hub() else {
 			return false;
 		};
-		st.acts
-			.push(Act { id, item: None, what: Do::Action(act), mods: Modifiers::default() });
+		queue_act(&mut st, &hub, None, "agents.open", Modifiers::default());
+		true
+	}
+
+	/// Stops the turn omp runs (the composer's Stop) on the next sync; false
+	/// while omp shows no composer.
+	pub fn interrupt(&mut self) -> bool {
+		let mut st = self.st.borrow_mut();
+		let Some(composer) = st.agents.composer() else {
+			return false;
+		};
+		queue_act(&mut st, &composer, None, "interrupt", Modifiers::default());
+		true
+	}
+
+	/// Kills subagent `agent`: opens the agent hub, which runs its Kill on
+	/// that agent as it draws; false while omp shows no hub to open.
+	pub fn kill(&mut self, agent: &str) -> bool {
+		if !self.open_hub() {
+			return false;
+		}
+		self.st.borrow_mut().agents.defer("kill", agent);
+		true
+	}
+
+	/// Goes up `levels` of [`View::crumbs`] (at least one; past the root, to
+	/// the root): runs the click action of the crumb there (the exit for the
+	/// main session) on the next sync, as a click on it does; false while
+	/// there is no level above.
+	pub fn pop(&mut self, surface: &Surface, levels: usize) -> bool {
+		let mut above = ancestors(surface.doc());
+		if above.is_empty() {
+			return false;
+		}
+		let at = above.len() - levels.clamp(1, above.len());
+		let Level { node, act, .. } = above.swap_remove(at);
+		let mut st = self.st.borrow_mut();
+		st.acts.push(Act {
+			id:   node,
+			item: None,
+			what: Do::Action(act),
+			mods: Modifiers::default(),
+		});
 		st.dirty = true;
 		true
 	}
@@ -2501,6 +2694,19 @@ impl View {
 	/// any closed.
 	pub fn dismiss<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
 		kinds::work::dismiss(&mut self.st.borrow_mut(), ui)
+	}
+
+	/// Whether a full-screen page (the phone's code or output page,
+	/// [`crate::page`]) covers the transcript: the phone's Back closes it
+	/// ([`View::close_page`]).
+	pub fn page_open(&self) -> bool {
+		self.st.borrow().page.is_some()
+	}
+
+	/// Closes the hold menu, else the full-screen page; whether one closed.
+	pub fn close_page<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+		let mut st = self.st.borrow_mut();
+		crate::hold::close(&mut st, ui) || crate::page::close(&mut st, ui)
 	}
 
 	/// Whether `layer` holds a `prefs` page, which draws as a sheet docked
@@ -2806,6 +3012,29 @@ impl View {
 		st.estimate(ui, surface.doc(), id)
 	}
 
+	/// Where the output of run `id` ([`Output::Run`]) is in `main`'s px
+	/// (top and height), for a host scrolling to it: its output panel while
+	/// its code block is drawn, else its `md` node as [`View::offset`] has
+	/// it. `None` for a run the view no longer keeps.
+	pub fn run_offset<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		surface: &Surface,
+		id: RunId,
+	) -> Option<(f32, f32)> {
+		let node = {
+			let st = self.st.borrow();
+			let main = st.regions[0];
+			let (el, node) = kinds::run::place(&st, ui, id)?;
+			if let Some(el) = el.filter(|&el| ui.ancestors(el).any(|a| a == main)) {
+				let (r, top) = (ui.rect(el), ui.rect(main));
+				return Some((r.y - top.y, r.h));
+			}
+			node.to_owned()
+		};
+		self.offset(ui, surface, &node)
+	}
+
 	/// omp's prompts (the `omp.user` blocks of `main`) as the scrollbar
 	/// marks of the surface's block ([`stencil_termview::Grid::set_marks`]):
 	/// each one's top in the block, where the reply after it starts and its
@@ -2983,7 +3212,11 @@ fn notice<A: HasUi>(ui: &mut Ui<A>, main: NodeId, why: &str, reload: &Rc<Cell<bo
 	let title = node(ui, inner, Tag::H1, "sf-crash-title");
 	ui.append_text(title, "Aw, Snap!");
 	let text = node(ui, inner, Tag::Div, "sf-crash-copy");
-	ui.append_text(text, "This pane crashed. Reload it to try again.");
+	// The phone's copy says what Reload keeps (crash.css).
+	ui.append_text(text, "This pane crashed. Reload it to try again");
+	let kept = node(ui, text, Tag::Span, "sf-crash-kept");
+	ui.append_text(kept, "; the shell's session and scrollback are kept");
+	ui.append_text(text, ".");
 	let details = node(ui, inner, Tag::Div, "sf-crash-details");
 	ui.set_attr(details, "role", "status");
 	ui.append_text(details, why);
@@ -2998,7 +3231,7 @@ fn notice<A: HasUi>(ui: &mut Ui<A>, main: NodeId, why: &str, reload: &Rc<Cell<bo
 		ui.wake_at(now);
 		ev.stop();
 	});
-	Crashed { page, game: crate::dino::Dino::mount(ui, inner) }
+	Crashed { page, game: crate::dino::Dino::mount(ui, inner), why: why.to_owned() }
 }
 
 /// The document-wide name of program stylesheet `name` of the view with
@@ -3104,6 +3337,14 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 			},
 			Do::Action(act) => act,
 		};
+		if item.is_none() && crate::agents::local(cx, &id, &act) {
+			continue;
+		}
+		if cx.st.phone
+			&& let Some(h) = crate::hold::feel(node, &act)
+		{
+			cx.st.out.push(Output::Haptic(h));
+		}
 		if let Some(item) = item {
 			resolve_item_act(cx, &id, node, &item, &act, mods);
 			continue;
@@ -3267,7 +3508,7 @@ fn menu_check(st: &State, id: &str, act: &str) -> Option<bool> {
 /// The text `copy` puts on the clipboard: markdown source for `md`, raw
 /// text for `code`/`ansi`/`text`, else the subtree's leaf text (an `el`'s
 /// own text first).
-fn copy_text(doc: &Document, node: &Node) -> String {
+pub(crate) fn copy_text(doc: &Document, node: &Node) -> String {
 	if node.kind() == Kind::Stacktrace {
 		return kinds::stacktrace::text(node);
 	}
@@ -3316,6 +3557,65 @@ pub(crate) fn composer_part(node: &Node) -> Option<&str> {
 			_ => None,
 		}
 	})
+}
+
+/// What omp's viewing row calls its main session among the levels above a
+/// subagent ([`View::crumbs`]): its way back names no agent.
+const MAIN_LEVEL: &str = "Main";
+
+/// A level above the subagent omp shows ([`ancestors`]).
+pub(crate) struct Level {
+	/// What it is called.
+	pub(crate) label: String,
+	/// The node whose click goes there.
+	pub(crate) node:  String,
+	/// That click's action.
+	pub(crate) act:   String,
+}
+
+/// The levels above the subagent omp shows in its viewing row, root first:
+/// the main session (the `omp.composer.exit` row), then each
+/// `omp.composer.crumb` link in order. Empty without a way back.
+pub(crate) fn ancestors(doc: &Document) -> Vec<Level> {
+	let Some(dock) = doc.get("dock") else {
+		return Vec::new();
+	};
+	let mut root = None;
+	let mut crumbs = Vec::new();
+	let mut stack = vec![dock];
+	while let Some(node) = stack.pop() {
+		let p = Props(node.props());
+		let role = p.str("role");
+		if matches!(role, Some("omp.composer.exit" | "omp.composer.crumb"))
+			&& let Some(act) = p.obj("actions").and_then(|a| a.str("click"))
+		{
+			let exit = role == Some("omp.composer.exit");
+			let level = Level {
+				label: if exit {
+					MAIN_LEVEL.to_owned()
+				} else {
+					p.str("text").unwrap_or_default().to_owned()
+				},
+				node:  node.id().to_owned(),
+				act:   act.to_owned(),
+			};
+			if exit {
+				root = Some(level);
+			} else {
+				crumbs.push(level);
+			}
+		}
+		let at = stack.len();
+		stack.extend(doc.children(node));
+		stack[at..].reverse();
+	}
+	let Some(root) = root else {
+		return Vec::new();
+	};
+	let mut out = Vec::with_capacity(crumbs.len() + 1);
+	out.push(root);
+	out.extend(crumbs);
+	out
 }
 
 /// The first node under `root` (itself included) satisfying `want`, depth
@@ -3589,7 +3889,8 @@ fn draft(doc: &Document, col: &Node) -> String {
 /// Nowhere when there is no bar, or neither name nor draft. True when the
 /// DOM changed.
 fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
-	let name = cx.env.caption;
+	let agent = crate::agents::caption(cx);
+	let name = agent.as_deref().unwrap_or(cx.env.caption);
 	let col = composer_node(cx.st, cx.doc());
 	let draft = col.map_or_default(|col| draft(cx.doc(), col));
 	let host = col
@@ -3615,6 +3916,7 @@ fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		cx.ui.insert_before(host, cap.el, first);
 		changed = true;
 	}
+	cx.ui.toggle_class(cap.el, "ag-viewing", agent.is_some());
 	if cap.name != name || cap.draft != draft {
 		draw_caption(cx.ui, cap.el, name, &draft);
 		name.clone_into(&mut cap.name);
@@ -4993,8 +5295,27 @@ pub fn run_item_action(st: &mut State, id: &str, item: &str, act: &str, ev: &Eve
 	queue_act(st, id, Some(item), act, ev.mods);
 }
 
+impl State {
+	/// Asks the host to read file `path` whole ([`Output::ReadFile`]); the
+	/// text comes back under the id this returns ([`Self::take_read`]).
+	pub fn read_file(&mut self, path: &str) -> ReadId {
+		static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+		let id = ReadId(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+		self
+			.out
+			.push(Output::ReadFile { id, path: path.to_owned() });
+		id
+	}
+
+	/// The text read `id` brought ([`View::file_read`]), or why the file
+	/// could not be read; `None` until it arrives. Taking it forgets it.
+	pub fn take_read(&mut self, id: ReadId) -> Option<Result<String, String>> {
+		self.reads.remove(&id)
+	}
+}
+
 /// Queues action `act` on node `id` (row `item` of it) for the next sync.
-fn queue_act(st: &mut State, id: &str, item: Option<&str>, act: &str, mods: Modifiers) {
+pub(crate) fn queue_act(st: &mut State, id: &str, item: Option<&str>, act: &str, mods: Modifiers) {
 	st.acts.push(Act {
 		id: id.to_owned(),
 		item: item.map(str::to_owned),
@@ -5055,7 +5376,7 @@ impl State {
 }
 
 /// A menu label for action id `act` (`open-file` → `Open file`).
-fn label(act: &str) -> String {
+pub(crate) fn label(act: &str) -> String {
 	let words = act.replace(['-', '_'], " ");
 	let mut chars = words.chars();
 	chars

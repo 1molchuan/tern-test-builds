@@ -16,7 +16,7 @@ use stencil_kit::{
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, EventKind, NodeId, ScrollBlock, Tag, Ui, anim::Fill, ui};
 
-use super::{BoardView, Phase, Shown, drag, ops, ops::Edit};
+use super::{BoardView, Phase, Shown, drag, ops, ops::Edit, phone};
 use crate::{
 	session::{
 		Pane,
@@ -87,6 +87,8 @@ pub(super) struct CardNodes {
 	meta:            NodeId,
 	/// What it last showed.
 	key:             Option<CardKey>,
+	/// The phone's swipe actions are mounted under it ([`phone::dress`]).
+	dressed:         bool,
 }
 
 /// What a card shows, to skip unchanged fills.
@@ -107,21 +109,32 @@ struct CardKey {
 /// The details sheet's nodes.
 pub(super) struct Sheet {
 	/// `.bd-sheet`.
-	root:             NodeId,
+	pub(super) root:  NodeId,
 	/// "In <lane>".
 	lane:             NodeId,
 	/// The done circle.
 	check:            NodeId,
-	/// The title field.
-	pub(super) title: NodeId,
+	/// The title field (the card's whole line).
+	title:            NodeId,
+	/// The card page's wrapping title field: the title without its tags
+	/// and due date ([`phone::title_text`]).
+	ptitle:           NodeId,
 	/// Tags and due date.
-	chips:            NodeId,
+	pub(super) chips: NodeId,
 	/// The subtasks to tick.
-	subs:             NodeId,
+	pub(super) subs:  NodeId,
 	/// The notes field.
 	pub(super) notes: NodeId,
 	/// What it last showed.
 	shown:            Option<SheetKey>,
+}
+
+impl Sheet {
+	/// The title field in use: the card page's on the phone, the line's
+	/// otherwise.
+	pub(super) const fn title_field(&self, phone: bool) -> NodeId {
+		if phone { self.ptitle } else { self.title }
+	}
 }
 
 /// What the details sheet shows, to skip unchanged fills.
@@ -137,6 +150,10 @@ struct SheetKey {
 	notes: String,
 	/// Its subtasks.
 	subs:  Vec<(bool, String)>,
+	/// Its lane.
+	lane:  Option<usize>,
+	/// Shown as the phone's card page.
+	phone: bool,
 }
 
 /// The inline editor mounted for an [`Edit`].
@@ -168,6 +185,7 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 				<button class="icon-btn bd-hb" aria-label="Board menu" title="Board"
 					on:click={move |app: &mut Tern, ev| super::more_menu(app, id, ev)}><i:more/></button>
 			</div>
+			<div ref=ph_chips class="bd-ph-chips" role="tablist" aria-label="Lanes"/>
 			<div class="bd-main">
 				<div ref=lanes class="bd-lanes" tabindex="0" role="list" aria-label="Lanes"
 					on:pointerdown={move |app: &mut Tern, ev| drag::press(app, id, ev)}
@@ -193,9 +211,14 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 								on:click={move |app: &mut Tern, _| ops::toggle_details(app, id)}><i:check/></button>
 							<input ref=sh_title class="bd-sh-title" type="text" spellcheck="true" aria-label="Title"
 								on:keydown={move |app: &mut Tern, ev| ops::sheet_title_key(app, id, ev)}/>
+							<textarea ref=sh_ptitle class="bd-ph-title" rows="1" spellcheck="true" aria-label="Title"
+								on:keydown={move |app: &mut Tern, ev| ops::sheet_title_key(app, id, ev)}
+								on:input={move |app: &mut Tern, ev| phone::grow_title(&mut app.ui, ev.current)}/>
 						</div>
 						<div ref=sh_chips class="bd-sh-chips"/>
+						<div ref=sh_subs_l class="bd-ph-label"/>
 						<div ref=sh_subs class="bd-sh-subs" role="group" aria-label="Subtasks"/>
+						<div ref=sh_add class="bd-ph-add"/>
 						<div class="bd-sh-label">"Notes"</div>
 						<div ref=notes_slot class="bd-notes-slot"/>
 					</div>
@@ -226,11 +249,24 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 		ops::notes_key(app, id, ev);
 	});
 	stencil_kit::Toolbar::attach(ui, r.bar);
+	let ph = phone::mount(ui, id, phone::Slots {
+		root:   r.root,
+		lanes:  r.lanes,
+		chips:  r.ph_chips,
+		subs_l: r.sh_subs_l,
+		subs:   r.sh_subs,
+		add:    r.sh_add,
+	});
 	ui.on(r.sh_title, EventKind::FocusOut, move |app: &mut Tern, _| {
 		ops::commit_sheet_title(app, id);
 	});
+	ui.on(r.sh_ptitle, EventKind::Focus, move |app: &mut Tern, _| phone::title_focus(app, id));
+	ui.on(r.sh_ptitle, EventKind::FocusOut, move |app: &mut Tern, _| phone::title_blur(app, id));
 	ui.on(notes.input, EventKind::FocusOut, move |app: &mut Tern, _| ops::commit_notes(app, id));
-	ui.on(r.lanes, EventKind::PointerCancel, move |app: &mut Tern, _| drag::cancel(app, id));
+	ui.on(r.lanes, EventKind::PointerCancel, move |app: &mut Tern, _| {
+		phone::cancel(app, id);
+		drag::cancel(app, id);
+	});
 	let modes = Segmented::default()
 		.options(
 			View::ALL
@@ -290,14 +326,15 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 		add_lane: r.add_lane,
 		empty: r.empty,
 		sheet: Sheet {
-			root:  r.sheet,
-			lane:  r.sh_lane,
-			check: r.sh_check,
-			title: r.sh_title,
-			chips: r.sh_chips,
-			subs:  r.sh_subs,
-			notes: notes.input,
-			shown: None,
+			root:   r.sheet,
+			lane:   r.sh_lane,
+			check:  r.sh_check,
+			title:  r.sh_title,
+			ptitle: r.sh_ptitle,
+			chips:  r.sh_chips,
+			subs:   r.sh_subs,
+			notes:  notes.input,
+			shown:  None,
 		},
 		state: r.state,
 		ghosts: r.ghosts,
@@ -331,11 +368,13 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 		reveal: false,
 		refocus: false,
 		width: 0.0,
+		phone: false,
+		ph,
 	}
 }
 
 /// Today in the window's time zone (due chips read against it).
-fn today() -> Date {
+pub(super) fn today() -> Date {
 	let d = jiff::Zoned::now().date();
 	Date {
 		year:  i32::from(d.year()),
@@ -350,6 +389,7 @@ pub(super) fn sync_view(app: &mut Tern, id: u64) {
 	let Some(block) = app.session.pane(id).and_then(Pane::board).cloned() else {
 		return;
 	};
+	let on_phone = crate::view::phone::on(app);
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.board_mut(id) else {
 		return;
@@ -359,12 +399,18 @@ pub(super) fn sync_view(app: &mut Tern, id: u64) {
 	if view.drag.as_ref().is_some_and(drag::Drag::lifted) {
 		return;
 	}
-	let key =
-		Shown { rev: view.rev, edits: view.edits, block: block.clone(), phase: view.phase.clone() };
+	let key = Shown {
+		rev:   view.rev,
+		edits: view.edits,
+		block: block.clone(),
+		phase: view.phase.clone(),
+		phone: on_phone,
+	};
 	if view.shown.as_ref() == Some(&key) {
 		return;
 	}
 	view.shown = Some(key);
+	view.phone = on_phone;
 	let _span = tracing::trace_span!("board_render", id).entered();
 	view.visible = shown_cards(&view.board, &block, &view.query);
 	keep_cursor(view);
@@ -377,6 +423,9 @@ pub(super) fn sync_view(app: &mut Tern, id: u64) {
 	sync_editor(ui, view);
 	sync_lanes(ui, view, today);
 	sync_sheet(ui, view, today);
+	if view.phone {
+		phone::sync(ui, view, &block);
+	}
 	if std::mem::take(&mut view.reveal) {
 		let node = view
 			.cursor
@@ -468,7 +517,9 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &BoardView, block: &BoardBlock) {
 	if ui.focused() != Some(bar.filter) && ui.input_value(bar.filter) != view.query {
 		bar.filter_field.set_value(ui, &view.query);
 	}
-	ui.toggle_class(view.root, "list", block.view == View::List);
+	// The phone reads the board top to bottom: lane sections.
+	ui.toggle_class(view.root, "list", block.view == View::List || view.phone);
+	ui.toggle_class(view.root, "phone", view.phone);
 	ui.toggle_class(view.root, "filtering", !view.query.is_empty());
 	ui.set_attr(view.root, "aria-label", format!("Board {}", block.name()));
 }
@@ -652,6 +703,10 @@ fn sync_lanes(ui: &mut Ui<Tern>, view: &mut BoardView, today: Date) {
 				n
 			});
 			fill_card(ui, entry, c, today);
+			if view.phone && !entry.dressed {
+				phone::dress(ui, entry.root);
+				entry.dressed = true;
+			}
 			ui.toggle_class(entry.root, "cur", view.cursor == Some(card));
 			if dragged != Some(card) {
 				kids.push(entry.root);
@@ -724,12 +779,13 @@ fn mount_card(ui: &mut Ui<Tern>, parent: NodeId) -> CardNodes {
 		</div>
 	);
 	CardNodes {
-		root:  r.root,
-		check: r.check,
-		main:  r.main,
-		title: r.title,
-		meta:  r.meta,
-		key:   None,
+		root:    r.root,
+		check:   r.check,
+		main:    r.main,
+		title:   r.title,
+		meta:    r.meta,
+		dressed: false,
+		key:     None,
 	}
 }
 
@@ -848,7 +904,7 @@ fn chips(ui: &mut Ui<Tern>, parent: NodeId, tags: &[String], due: Option<Date>, 
 }
 
 /// The tone a tag's chip takes: the same for the same tag everywhere.
-fn tone(tag: &str) -> u64 {
+pub(super) fn tone(tag: &str) -> u64 {
 	// FNV-1a over the lowercase name: stable across runs and builds.
 	let hash = tag
 		.to_lowercase()
@@ -871,7 +927,7 @@ fn days(d: Date) -> i64 {
 
 /// How a due chip names `due`: Today, Tomorrow, Yesterday, else `Oct 5`
 /// (with the year when it isn't this one).
-fn due_label(due: Date, today: Date) -> String {
+pub(super) fn due_label(due: Date, today: Date) -> String {
 	const MONTHS: [&str; 12] =
 		["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 	match days(due) - days(today) {
@@ -906,6 +962,8 @@ fn sync_sheet(ui: &mut Ui<Tern>, view: &mut BoardView, today: Date) {
 		done:  card.done(),
 		notes: notes.clone(),
 		subs:  subs.clone(),
+		lane:  view.board.find(card.id).map(|(l, _)| l),
+		phone: view.phone,
 	};
 	if view.sheet.shown.as_ref() == Some(&key) {
 		return;
@@ -921,11 +979,33 @@ fn sync_sheet(ui: &mut Ui<Tern>, view: &mut BoardView, today: Date) {
 	let done = card.done();
 	ui.set_attr(sheet.check, "aria-checked", if done { "true" } else { "false" });
 	ui.toggle_class(sheet.root, "done", done);
-	if !(same_card && ui.focused() == Some(sheet.title)) {
-		ui.set_input_value(sheet.title, &card.text);
+	let field = sheet.title_field(view.phone);
+	if !(same_card && ui.focused() == Some(field)) {
+		if view.phone {
+			ui.remove_class(field, "src");
+			ui.set_input_value(field, &phone::plain(card));
+		} else {
+			ui.set_input_value(field, &card.text);
+		}
 	}
 	if !(same_card && ui.focused() == Some(sheet.notes)) {
-		ui.set_input_value(sheet.notes, &notes);
+		// The card page lists the subtasks above the notes: its notes
+		// field holds the rest.
+		let shown = if view.phone {
+			phone::prose(&notes)
+		} else {
+			notes
+		};
+		ui.set_input_value(sheet.notes, &shown);
+	}
+	if !same_card {
+		ui.toggle_class(sheet.root, "ph-push", view.phone);
+	}
+	if view.phone {
+		phone::fill_page(ui, view, card.id, &lane, today);
+		phone::grow_title(ui, field);
+		view.sheet.shown = Some(key);
+		return;
 	}
 	ui.clear_children(sheet.chips);
 	let meta = card.meta();
@@ -970,4 +1050,32 @@ pub(super) fn glide<R>(
 	};
 	let timing = motion::timing(GLIDE_MS, motion::OUT, Fill::None);
 	motion::flip_children(app, root, cards, change, timing)
+}
+
+/// Runs `change`, then flies card `card` of block `id` from where it was
+/// to where `change` put it on the bouncy spring (.5 s, bounce .3; the
+/// phone's Move sheet); none under reduced motion.
+pub(super) fn fly(app: &mut Tern, id: u64, card: CardId, change: impl FnOnce(&mut Tern)) {
+	let Some(root) = app.stage.board(id).map(|v| v.root) else {
+		change(app);
+		return;
+	};
+	let cards = move |app: &Tern| -> Vec<(CardId, NodeId)> {
+		app.stage.board(id).map_or_default(|v| {
+			v.cards
+				.iter()
+				.filter(|&(c, _)| *c == card)
+				.map(|(&c, n)| (c, n.root))
+				.collect()
+		})
+	};
+	let spring = stencil_kit::motion::fling::SpringParams::from_duration(0.5, 0.3);
+	motion::flip_keyed(
+		app,
+		motion::FlipSpace::Container { node: root, stay_hidden: true },
+		cards,
+		|app, _| change(app),
+		motion::FlipMotion::Spring((spring.k, spring.c), Fill::Backwards),
+		|_, _| {},
+	);
 }

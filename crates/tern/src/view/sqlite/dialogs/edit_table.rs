@@ -17,6 +17,8 @@
 //!
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s.
 
+mod phone;
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::{convert::Infallible, fmt, num::NonZero, str::FromStr};
 
@@ -789,6 +791,21 @@ pub(super) struct EditTable {
 	n:                 Nodes,
 	/// The notice shown.
 	notice:            Option<String>,
+	/// The phone's pages.
+	ph:                phone::Ph,
+}
+
+/// The Back levels of block `id`'s schema pages (the phone), the database
+/// `db` first; `None` while none show.
+pub(super) fn phone_levels(app: &Tern, id: u64, db: String) -> Option<Vec<String>> {
+	super::get::<EditTable>(app, id)
+		.filter(|d| d.ph.root.is_some())
+		.map(|d| phone::levels(db, d))
+}
+
+/// Up one of block `id`'s schema pages; false at the table page.
+pub(super) fn phone_pop(app: &mut Tern, id: u64) -> bool {
+	phone::pop(app, id)
 }
 
 /// Opens Create Table (`None`) or Modify Table for `table` on block `id`:
@@ -933,6 +950,13 @@ fn build(
 		return;
 	};
 	let default_type = app.session.settings.sqlite.default_field_type.clone();
+	let from = original.as_ref().filter(|_| {
+		app.session
+			.pane(id)
+			.and_then(crate::session::Pane::sqlite)
+			.is_some_and(|b| b.area == crate::session::sqlite::Area::Browse)
+	});
+	let from = from.map(|o| o.name.clone());
 	let ui = &mut app.ui;
 	ui.add_class(handle.card, "sq-wide");
 	ui.add_class(handle.card, "sq-et");
@@ -950,7 +974,7 @@ fn build(
 			ui.insert_before(handle.body, callout, first);
 		}
 	}
-	let d = EditTable {
+	let mut d = EditTable {
 		handle,
 		model,
 		original,
@@ -966,9 +990,15 @@ fn build(
 		tab: Tab::Fields,
 		n,
 		notice: None,
+		ph: phone::Ph::default(),
 	};
+	if crate::view::sqlite::phone_query::on(ui) {
+		phone::mount(ui, &mut d, from);
+	}
 	render(ui, id, &d);
-	handle.focus_first(ui);
+	if d.ph.root.is_none() {
+		handle.focus_first(ui);
+	}
 	super::put(app, id, super::Open::Table(Box::new(d)));
 	app.render();
 }
@@ -1166,6 +1196,7 @@ fn render(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	if let Some(key) = focus {
 		refocus(ui, root, &key);
 	}
+	phone::render(ui, id, d);
 }
 
 /// The preview, the head controls and the primary button.

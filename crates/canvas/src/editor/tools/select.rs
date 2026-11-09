@@ -64,8 +64,8 @@ use crate::{
 	model::{Bind, Change, Id, Kind, Op, Shape},
 	overlay::Pill,
 	render::{
-		ADD_RADIUS, BEND_RADIUS, CLONE_RADIUS, END_RADIUS, HANDLE, ROTATE_RADIUS, clone_handles,
-		resize_handles, rotate_handle,
+		ADD_RADIUS, BEND_RADIUS, CLONE_RADIUS, DOT_HIT, END_RADIUS, HANDLE, ROTATE_RADIUS,
+		clone_handles, resize_handles, rotate_handle,
 	},
 };
 
@@ -392,7 +392,12 @@ impl Select {
 			.distance(corners[1])
 			.min(corners[0].distance(corners[3]));
 		let cap = |r: f64| if inside { r.min(short * 0.25) } else { r };
-		let reach = cap(HANDLE * 0.5 + slop);
+		// The phone's dots: a finger reaches them from a 44 px square.
+		let reach = if core.dots && device == PointerType::Touch {
+			cap(DOT_HIT * 0.5)
+		} else {
+			cap(HANDLE * 0.5 + slop)
+		};
 		let handles = resize_handles(&corners);
 		let near = |i: usize| {
 			let d = (handles[i] - v).abs();

@@ -13,7 +13,8 @@
 //!   surface over a terminal) leaves it behind that layer by design: a control
 //!   mostly buried either way is no finding. One whose other points mostly land
 //!   on something else is [`Kind::Covered`]; mostly cut off by the screen's
-//!   edge or an ancestor that clips without scrolling, [`Kind::Cut`].
+//!   edge (with no scrolling ancestor left the range to bring it in) or an
+//!   ancestor that clips without scrolling, [`Kind::Cut`].
 //! - **Size**: what shows of a reachable control under [`TINY`] px across is
 //!   [`Kind::Tiny`] (WCAG 2.5.8's minimum), under [`SMALL`] px [`Kind::Small`].
 //! - **Visibility**: a control drawn fully transparent (`opacity`) is
@@ -325,8 +326,9 @@ struct Shown {
 	/// The ancestor that cut the most (`None`: the screen's edge, or
 	/// nothing cut).
 	cut_by:  Option<NodeId>,
-	/// Every ancestor that cut something scrolls on that axis: what is cut
-	/// can scroll into view.
+	/// Every ancestor that cut something scrolls on that axis, and what
+	/// sticks past the screen's edge an ancestor scrolling on that axis has
+	/// the range left to bring in: what is cut can scroll into view.
 	scrolls: bool,
 }
 
@@ -337,15 +339,33 @@ fn shown(doc: &Document, node: NodeId, rect: Rect, screen: Rect) -> Shown {
 	let mut part = rect.intersect(&screen);
 	let mut worst = full - area(part);
 	let mut cut_by = None;
-	let mut scrolls = worst <= 0.0;
+	let mut scrolls = true;
+	// How far the box sticks past the screen's edges, per axis
+	// `[before, after]` (left/right, top/bottom); an axis is settled once
+	// nothing sticks out or a scrolling ancestor can bring it in.
+	let past = [[(screen.x - rect.x).max(0.0), (rect.right() - screen.right()).max(0.0)], [
+		(screen.y - rect.y).max(0.0),
+		(rect.bottom() - screen.bottom()).max(0.0),
+	]];
+	let mut settled = past.map(|[before, after]| before <= 0.0 && after <= 0.0);
+	let scroll = |k| matches!(k, Keyword::Auto | Keyword::Scroll);
 	for a in doc.ancestors(node) {
-		if part.is_empty() {
-			break;
-		}
 		let s = style(doc, a);
 		let x = s.keyword(Property::OverflowX).unwrap_or(Keyword::Visible);
 		let y = s.keyword(Property::OverflowY).unwrap_or(Keyword::Visible);
 		if x == Keyword::Visible && y == Keyword::Visible {
+			continue;
+		}
+		// A scroller with the range left to move the box in by as much as
+		// it sticks past the screen: scrolled there, it shows.
+		let (offset, max) = (doc.node(a).scroll, doc.max_scroll(a));
+		for (axis, overflow) in [x, y].into_iter().enumerate() {
+			let [before, after] = past[axis];
+			if scroll(overflow) && offset[axis] >= before && max[axis] - offset[axis] >= after {
+				settled[axis] = true;
+			}
+		}
+		if part.is_empty() {
 			continue;
 		}
 		let r = doc.rect_now(a);
@@ -374,7 +394,6 @@ fn shown(doc: &Document, node: NodeId, rect: Rect, screen: Rect) -> Shown {
 		let next = part.intersect(&clip);
 		let lost = area(part) - area(next);
 		if lost > 0.0 {
-			let scroll = |k| matches!(k, Keyword::Auto | Keyword::Scroll);
 			let across = next.w < part.w;
 			let down = next.h < part.h;
 			scrolls = scrolls && (!across || scroll(x)) && (!down || scroll(y));
@@ -386,7 +405,7 @@ fn shown(doc: &Document, node: NodeId, rect: Rect, screen: Rect) -> Shown {
 		part = next;
 	}
 	let share = if full > 0.0 { area(part) / full } else { 0.0 };
-	Shown { part, share, cut_by, scrolls }
+	Shown { part, share, cut_by, scrolls: scrolls && settled == [true; 2] }
 }
 
 /// Whether `node` is `of` or inside it.
@@ -425,6 +444,11 @@ fn check_target(doc: &Document, paint: &Paint, node: NodeId, screen: Rect, repor
 	if shown.share < 1.0 - CUT && !shown.scrolls {
 		find(Kind::Cut, shown.cut_by, shown.share);
 	}
+	// A sliver under a pixel (a row just past the screen's edge) takes no
+	// taps worth sampling; whatever it's cut by is reported above.
+	if shown.part.w < 1.0 || shown.part.h < 1.0 {
+		return;
+	}
 	let other: usize = others.values().sum();
 	if other > own {
 		let top = others.iter().max_by_key(|&(_, n)| *n).map(|(&b, _)| b);
@@ -435,7 +459,9 @@ fn check_target(doc: &Document, paint: &Paint, node: NodeId, screen: Rect, repor
 	if own == 0 {
 		return;
 	}
-	let side = shown.part.w.min(shown.part.h);
+	// Cut where scrolling brings it into view, it is as big as it is there.
+	let size = if shown.scrolls { rect } else { shown.part };
+	let side = size.w.min(size.h);
 	if side < TINY {
 		find(Kind::Tiny, None, side);
 	} else if side < SMALL {
@@ -750,6 +776,16 @@ mod tests {
 	}
 
 	#[test]
+	fn a_sliver_past_the_screens_edge_is_not_judged_covered() {
+		// Half a pixel of a row shows above the screen's bottom edge.
+		let css = "body{margin:0}
+			button{position:absolute;left:10px;top:843.5px;width:300px;height:56px}
+			.bar{position:absolute;left:0;top:800px;width:390px;height:60px}";
+		let (mut doc, n) = screen(css, &[(Tag::Button, "b"), (Tag::Div, "bar")]);
+		assert!(!kinds(&mut doc, n[0]).contains(&Kind::Covered));
+	}
+
+	#[test]
 	fn size_visibility_and_edges() {
 		let css = "body{margin:0}
 			button{position:absolute;top:100px;height:44px;width:44px;padding:0;border:0}
@@ -786,5 +822,48 @@ mod tests {
 			doc.update(0.0);
 			assert_eq!(kinds(&mut doc, inner).contains(&Kind::Cut), cut, "{class}");
 		}
+	}
+
+	#[test]
+	fn a_row_past_the_screens_edge_is_cut_unless_its_scroller_can_bring_it_in() {
+		let css = "body{margin:0}
+			.page{position:absolute;left:0;top:0;width:390px;height:844px;overflow:auto}
+			.page.past{height:900px}
+			.page div{height:820px}
+			.page button{display:block;width:358px;height:64px;padding:0;border:0}
+			.page .tail{height:400px}";
+		// A scrolling page with a row 820 px down; `past`: the page itself
+		// runs 56 px past the screen's foot; `tail`: more under the row.
+		let row = |past: bool, tail: bool| {
+			let (mut doc, _) = screen(css, &[]);
+			let page = doc.create(Tag::Div);
+			doc.add_class(page, "page");
+			doc.toggle_class(page, "past", past);
+			let body = doc.body();
+			doc.append(body, page);
+			let gap = doc.create(Tag::Div);
+			doc.append(page, gap);
+			let row = doc.create(Tag::Button);
+			doc.append_text(row, "Go");
+			doc.append(page, row);
+			if tail {
+				let more = doc.create(Tag::Div);
+				doc.add_class(more, "tail");
+				doc.append(page, more);
+			}
+			doc.update(0.0);
+			(doc, row)
+		};
+		// 40 px of the row under the screen's foot, a page scrolling well past
+		// it: it scrolls in whole, at its own size.
+		let (mut doc, r) = row(false, true);
+		assert_eq!(kinds(&mut doc, r), []);
+		// A page running past the screen with nothing left to scroll (rows
+		// under a home indicator): the row stays cut, and as small as it
+		// shows.
+		let (mut doc, r) = row(true, false);
+		let found = kinds(&mut doc, r);
+		assert!(found.contains(&Kind::Cut), "{found:?}");
+		assert!(found.contains(&Kind::Small), "{found:?}");
 	}
 }

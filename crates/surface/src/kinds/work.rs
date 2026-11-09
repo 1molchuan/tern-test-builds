@@ -664,6 +664,9 @@ fn agent<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass)
 		}));
 		let key = id.clone();
 		cx.on(row, EventKind::Click, move |st: &mut State, ui, ev| {
+			if crate::agents::enter(st, ui, row, ev) {
+				return;
+			}
 			let collapsible = st
 				.nodes
 				.get(&key)
@@ -672,6 +675,10 @@ fn agent<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass)
 			if collapsible && !ev.mods.primary && !view::click_selected(ui) {
 				st.toggle(ui, &key);
 			}
+		});
+		let key = id.clone();
+		cx.on(row, EventKind::PointerDown, move |st: &mut State, ui, ev| {
+			crate::agents::row_menu(st, ui, &key, row, ev);
 		});
 		let key = id;
 		cx.on(row, EventKind::KeyDown, move |st: &mut State, ui, ev| {
@@ -756,6 +763,18 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 	let name = p.str("name").unwrap_or_default();
 	let n = el(ui, row, Tag::Span, "sf-agent-name");
 	ui.append_text(n, name);
+	// On the phone a tap enters the agent ([`crate::agents::enter`]).
+	let enters = cx.env.phone && !name.is_empty();
+	ui.toggle_class(row, "ag-enter", enters);
+	ui.toggle_class(row, "tp-press", enters);
+	if enters {
+		ui.set_attr(row, "data-agent", crate::agents::agent_id(name));
+		ui.set_attr(row, "role", "button");
+		ui.set_attr(row, "aria-label", format!("Open {name}"));
+	} else {
+		ui.remove_attr(row, "data-agent");
+		ui.remove_attr(row, "aria-label");
+	}
 	if let Some(kind) = p.str("agent").filter(|a| !a.is_empty()) {
 		let b = el(ui, row, Tag::Span, "sf-badge");
 		stencil_kit::Badge::new(kind).mount_into(ui, b);
@@ -782,6 +801,11 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 	}
 	el(ui, row, Tag::Span, "sf-sp");
 	let stats_el = el(ui, row, Tag::Span, "sf-agent-stats");
+	if enters {
+		let chev = el(ui, row, Tag::Span, "ag-chev");
+		ui.set_attr(chev, "aria-hidden", "true");
+		chips::append_icon(ui, chev, Icon::ChevR);
+	}
 	if let Some(model) = p.str("model").filter(|m| !m.is_empty()) {
 		let mc = el(ui, stats_el, Tag::Span, "model");
 		if let Some(tok) = p.str("thinking") {

@@ -295,7 +295,7 @@ fn saved(app: &mut Tern, list: NodeId) {
 /// Where the pinned keys are read: the automation's fixture, else Tern's
 /// `known_hosts` (none for headless runs).
 #[cfg(not(target_arch = "wasm32"))]
-fn known_path(app: &Tern) -> Option<PathBuf> {
+pub(super) fn known_path(app: &Tern) -> Option<PathBuf> {
 	app.prefs.known.clone().or_else(|| {
 		(!app.session.is_ephemeral())
 			.then(crate::daemon::remote::known_hosts_path)

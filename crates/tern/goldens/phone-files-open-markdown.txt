@@ -1,0 +1,43 @@
+# The Markdown reader on an iPhone (files-open-10 A): notes.md opens rendered, its front matter
+# folded into one Properties row whose chevron says a tap opens it; open, it lists the properties.
+# The tap only unfolds (no caret, no keyboard), and a tap on the open card's head folds it again.
+# The foot's switch turns to Source, the same file as text, the keyboard staying down. Task boxes
+# take a finger (a 22 px box with a 44 px target): ticking one in a copy edits the file, the
+# title's line saying so.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open notes.md
+file wait
+wait 400
+shot phone-files-open-markdown
+touch down 1 200 102
+touch up 1 200 102
+wait 300
+shot phone-files-open-markdown-properties
+touch down 4 200 98
+touch up 4 200 98
+wait 300
+shot phone-files-open-markdown-folded
+touch down 2 222 747
+touch up 2 222 747
+file wait
+wait 400
+shot phone-files-open-markdown-source
+file scratch notes.md
+file wait
+wait 300
+touch down 3 200 700
+touch move 3 200 400 steps 8
+wait 300
+touch move 3 200 400
+touch up 3 200 400
+wait 600
+shot phone-files-open-markdown-tasks
+touch down 5 67 527
+touch up 5 67 527
+wait 400
+shot phone-files-open-markdown-ticked

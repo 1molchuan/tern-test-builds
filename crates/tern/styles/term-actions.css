@@ -1,0 +1,232 @@
+/* The terminal's phone sheets (view/term_actions.rs, view/term_history.rs),
+   built from the phone sheet's blocks (phone-sheet.css).
+
+   Terminal Actions (.ta-acts): three quick tiles, the four keys the key row
+   leaves out as a strip of compact mono keys, then two groups of rows.
+
+   History (.ta-hist): a search field and a This folder | Everywhere switch
+   over day-headed rows of commands, mono, each with its exit mark and age.
+   A row swipes left 1:1 over its Insert and Run buttons. */
+
+html.tn-phone {
+	.ta-acts {
+		.ps-tiles {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
+		.ps-group {
+			margin-top: 12px;
+		}
+	}
+	.ta-nav {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 8px;
+		margin: 8px 12px 0;
+	}
+	.ta-key {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		height: var(--tp-ctl, 44px);
+		border-radius: 14px;
+		background-color: var(--ps-face);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		font: 400 14px/18px var(--mono);
+		color: var(--t2);
+		.ta-glyph {
+			color: var(--t3);
+		}
+	}
+
+	/* ---------- History */
+	.ta-hhead {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		margin: 4px 12px 0;
+	}
+	.ta-hsearch {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: var(--tp-ctl, 44px);
+		padding: 0 14px;
+		border-radius: 999px;
+		background: var(--ps-face);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		color: var(--t3);
+		> .ico {
+			flex: none;
+			width: 16px;
+			height: 16px;
+		}
+	}
+	.ta-hq {
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		border: 0;
+		background: transparent;
+		font: 400 var(--tp-text, 15px) / 20px var(--sans);
+		color: var(--t1);
+		outline: none;
+		&::placeholder {
+			color: var(--t3);
+		}
+	}
+	.ta-hscope {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 2px;
+		padding: 2px;
+		border-radius: 999px;
+		background: var(--ps-face);
+		box-shadow: inset 0 0 0 1px var(--l1);
+	}
+	.ta-hseg {
+		min-width: 0;
+		height: 40px;
+		padding: 0 12px;
+		overflow: hidden;
+		border-radius: 999px;
+		font: 500 14px/18px var(--sans);
+		color: var(--t2);
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		transition:
+			background-image 0.3s var(--out),
+			color 0.3s var(--ease),
+			box-shadow 0.3s var(--ease);
+		&:first-child {
+			font-family: var(--mono);
+			font-weight: 400;
+		}
+		&[aria-selected='true'] {
+			background-color: rgb(from var(--accent-fill) r g b / 22%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 40%);
+			color: var(--accent-ink);
+		}
+	}
+	.ta-hlist {
+		margin-top: 6px;
+		padding-bottom: 12px;
+	}
+	.ta-hday {
+		margin: 14px 28px 4px;
+		font: 500 13px/16px var(--sans);
+		color: var(--t3);
+	}
+	.ta-hempty {
+		margin: 28px 28px 0;
+		font: 14px/20px var(--sans);
+		color: var(--t3);
+		text-align: center;
+	}
+	.ta-hrow {
+		position: relative;
+		overflow: hidden;
+		margin: 0 12px;
+		border-radius: 14px;
+	}
+	/* the swipe's buttons lie under the face, at the row's end */
+	.ta-hacts {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		display: flex;
+		width: 168px;
+		> button {
+			flex: 1;
+			font: 600 15px/20px var(--sans);
+		}
+	}
+	.ta-hins {
+		background-color: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.14));
+		color: var(--t1);
+	}
+	.ta-hrun {
+		background-color: var(--accent-fill);
+		color: #fff;
+	}
+	.ta-hface {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		width: 100%;
+		min-height: var(--tp-row-lg, 56px);
+		padding: 0 16px;
+		background-color: var(--panel);
+		text-align: left;
+		touch-action: pan-y;
+		transition:
+			background-image 0.3s var(--out),
+			transform spring(0.5s, 0.15);
+		&.ta-drag {
+			transition: background-image 0.3s var(--out);
+		}
+		&.ta-commit {
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 50%);
+		}
+		/* the hairline between rows */
+		&::after {
+			content: '';
+			position: absolute;
+			left: 16px;
+			right: 0;
+			bottom: 0;
+			height: 1px;
+			background: var(--l1);
+		}
+	}
+	.ta-hcmd {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		font: 400 15px/20px var(--mono);
+		color: var(--t1);
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	.ta-hmark {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		gap: 4px;
+		font: 400 13px/18px var(--mono);
+		font-variant-numeric: tabular-nums;
+		> .ico {
+			width: 14px;
+			height: 14px;
+		}
+		&.ok {
+			color: var(--ok);
+		}
+		&.bad {
+			height: 22px;
+			padding: 0 8px;
+			border-radius: 999px;
+			background: rgb(from var(--bad) r g b / 10%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b / 22%);
+			color: var(--bad);
+		}
+	}
+	.ta-hage {
+		flex: none;
+		min-width: 34px;
+		font: 400 13px/18px var(--mono);
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
+		text-align: right;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .ta-hface {
+		transition:
+			background-image 0.3s var(--out),
+			transform 0.15s var(--ease);
+	}
+}

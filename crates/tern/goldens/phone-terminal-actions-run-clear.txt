@@ -1,0 +1,13 @@
+# Clear on the phone (the palette's Clear screen and scrollback) asks first, naming its exact
+# scope: the lines and command blocks it removes, the shell and the folder, with the red
+# `Clear N lines` over Cancel.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "seq 1 40"
+run "echo done"
+palette "Clear screen and scrollback"
+key Enter
+wait 700
+shot phone-terminal-actions-run-clear

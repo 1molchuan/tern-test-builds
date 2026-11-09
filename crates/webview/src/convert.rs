@@ -36,6 +36,7 @@ pub fn web_event(event: platform::WebViewEvent) -> WebIn {
 		E::NewWindow(url) => WebEvent::NewWindow(url),
 		E::SecurityKey => WebEvent::SecurityKey,
 		E::MediaBlocked(hint) => WebEvent::MediaBlocked(hint),
+		E::Scrolled { y, down } => WebEvent::Scrolled { y, down },
 		E::Snapshot(still) => return WebIn::Still(still),
 		E::Answer { call, result } => return WebIn::Report(WebReport::Answer { call, result }),
 		E::Page(event) => return WebIn::Report(WebReport::Page(event)),

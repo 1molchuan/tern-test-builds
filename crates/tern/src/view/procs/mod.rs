@@ -38,6 +38,7 @@
 //! to the name); off the rows (meters, column headers, the foot) it opens the
 //! pane menu (`stage::procs_press`).
 
+mod phone;
 pub(crate) mod table;
 mod units;
 
@@ -72,8 +73,8 @@ use crate::{
 
 /// Samples the meters' traces keep.
 const HISTORY: usize = 60;
-/// A trace's size in px (its `viewBox`).
-const TRACE: (f32, f32) = (64.0, 18.0);
+/// A meter card's trace height (px).
+const TRACE_H: f32 = 26.0;
 /// The update intervals offered (ms); [`Procs::default`] takes 2 s.
 const INTERVALS: [u64; 4] = [500, 1000, 2000, 5000];
 /// Rows ⇞⇟ move by when the table has no height yet.
@@ -384,15 +385,70 @@ mod live {
 	}
 }
 
-/// A meter in the block's bar.
+/// A live trace: the last [`HISTORY`] samples as a line over a faint area,
+/// right-aligned and drawn to the width its box has (observed).
+struct Trace {
+	/// The `<svg>`.
+	svg:    NodeId,
+	/// The area's path.
+	area:   NodeId,
+	/// The line's path.
+	line:   NodeId,
+	/// Its box's width (the sheet's px), once laid out.
+	width:  f32,
+	/// Its height (px).
+	height: f32,
+}
+
+impl Trace {
+	/// Mounts an empty trace `height` px tall into `parent`; it draws once
+	/// its box has a width ([`trace_resized`]).
+	fn mount(ui: &mut Ui<Tern>, parent: NodeId, height: f32) -> Self {
+		let t = ui!(ui, parent =>
+			<svg class="pr-trace" aria-hidden="true">
+				<path ref=area class="pr-area" fill="currentColor" fill-opacity="0.14" stroke="none"/>
+				<path ref=line class="pr-line" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+			</svg>
+		);
+		ui.observe_size(t.root, trace_resized);
+		Self { svg: t.root, area: t.area, line: t.line, width: 0.0, height }
+	}
+
+	/// Draws `shares` (0–1, oldest first, at most [`HISTORY`]).
+	fn draw(&self, ui: &mut Ui<Tern>, shares: impl ExactSizeIterator<Item = f32>) {
+		let (w, h) = (f64::from(self.width), f64::from(self.height));
+		if w <= 0.0 {
+			return;
+		}
+		let n = shares.len();
+		let points: Vec<_> = shares
+			.enumerate()
+			.map(|(i, share)| {
+				let x = stencil_kit::meter::at((HISTORY + i).saturating_sub(n), HISTORY);
+				let y = (1.0 + f64::from(share.clamp(0.0, 1.0)) * (h - 2.0)) / h;
+				Some((x, y))
+			})
+			.collect();
+		let (line, area) = stencil_kit::meter::paths(&points, w, h, h);
+		ui.set_attr(self.svg, "viewBox", format!("0 0 {w} {h}"));
+		ui.set_attr(self.area, "d", area);
+		ui.set_attr(self.line, "d", line);
+	}
+}
+
+/// A meter card in the block's bar: CPU and GPU with their traces, memory
+/// with its bar. On the phone a tap sorts by its column.
 struct Meter {
 	/// `.pr-m`.
 	root:  NodeId,
 	/// Its value.
 	value: NodeId,
-	/// Its trace's area and line paths (CPU, GPU), or its bar's fill
-	/// (memory).
-	paint: [NodeId; 2],
+	/// What follows the value (memory: `of 128 GB`).
+	sub:   NodeId,
+	/// Its trace (CPU, GPU).
+	trace: Option<Trace>,
+	/// Its bar (memory).
+	bar:   Option<stencil_kit::MeterHandle>,
 }
 
 /// The selection's details under the table.
@@ -452,6 +508,9 @@ pub struct ProcsView {
 	cells:    HashMap<NodeId, Cells>,
 	/// The selection's details.
 	foot:     Foot,
+	/// The phone's parts: chips, the action pill, the process page, a
+	/// swipe.
+	phone:    phone::Parts,
 	/// The rows shown.
 	rows:     Vec<Row>,
 	/// The filter's text, lowercase.
@@ -542,29 +601,25 @@ impl ProcsView {
 
 /// Mounts task-manager block `id`'s view into its pane body.
 pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> ProcsView {
-	let meter = |ui: &mut Ui<Tern>, parent: NodeId, label: &str, class: &str, trace: bool| {
+	let meter = |ui: &mut Ui<Tern>, parent: NodeId, label: &str, column: Column| {
 		let r = ui!(ui, parent =>
-			<div class="pr-m">
-				<span class="pr-ml">{label.to_owned()}</span>
-				<span ref=value class="pr-mv"/>
+			<div class="pr-m tp-press" on:click={move |app: &mut Tern, _| phone::sort_by(app, id, column)}>
+				<span class="pr-mh">
+					<span class="pr-ml">{label.to_owned()}</span>
+					<span ref=value class="pr-mv"/>
+					<span ref=sub class="pr-mx"/>
+				</span>
 			</div>
 		);
-		ui.add_class(r.root, class);
-		let paint = if trace {
-			let (w, h) = TRACE;
-			let t = ui!(ui, r.root =>
-				<svg class="pr-trace" viewBox={format!("0 0 {w} {h}")} aria-hidden="true">
-					<path ref=area class="pr-area" fill="currentColor" fill-opacity="0.14" stroke="none"/>
-					<path ref=line class="pr-line" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
-				</svg>
-			);
-			[t.area, t.line]
-		} else {
+		ui.add_class(r.root, column.code());
+		let (trace, bar) = if column == Column::Memory {
 			let b = stencil_kit::Meter::new("Memory", 0.0).mount(ui, r.root);
 			ui.add_class(b.root, "pr-bar");
-			[b.fill, b.root]
+			(None, Some(b))
+		} else {
+			(Some(Trace::mount(ui, r.root, TRACE_H)), None)
 		};
-		Meter { root: r.root, value: r.value, paint }
+		Meter { root: r.root, value: r.value, sub: r.sub, trace, bar }
 	};
 	let r = ui!(ui, body =>
 		<div class="tn-procs" role="region" aria-label="Processes">
@@ -578,11 +633,17 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 				<button ref=pause class="icon-btn pr-pause"
 					on:click={move |app: &mut Tern, _| toggle_paused(app)}/>
 			</div>
+			<div ref=chips class="pr-chips" role="toolbar" aria-label="Arrange"/>
 			<div ref=head class="pr-head"/>
 			<div class="pr-table">
 				<div ref=list class="pr-list" role="grid" aria-label="Processes" tabindex="0"
 					on:keydown={move |app: &mut Tern, ev| list_key(app, id, ev)}
 					on:pointerdown={move |app: &mut Tern, ev| press(app, id, ev)}
+					on:pointermove={move |app: &mut Tern, ev| phone::swipe_move(app, id, ev)}
+					on:pointerup={move |app: &mut Tern, ev| phone::swipe_up(app, id, ev)}
+					on:pointercancel={move |app: &mut Tern, _| phone::swipe_cancel(app, id)}
+					on:click={move |app: &mut Tern, ev| phone::tap(app, id, ev)}
+					on:scroll={move |app: &mut Tern, _| phone::scrolled(app, id)}
 					on:dblclick={move |app: &mut Tern, ev| double_click(app, id, ev)}/>
 				<div ref=note class="pr-note"/>
 				<div ref=find_host/>
@@ -616,10 +677,11 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 	ui.append(find.root, count);
 	ui.on(find.input, EventKind::KeyDown, move |app: &mut Tern, ev| filter_key(app, id, ev));
 	let meters = [
-		meter(ui, r.meters, "CPU", "cpu", true),
-		meter(ui, r.meters, "Memory", "mem", false),
-		meter(ui, r.meters, "GPU", "gpu", true),
+		meter(ui, r.meters, "CPU", Column::Cpu),
+		meter(ui, r.meters, "Memory", Column::Memory),
+		meter(ui, r.meters, "GPU", Column::Gpu),
 	];
+	let phone = phone::mount(ui, r.root, r.chips, id);
 	let mode = Segmented::default()
 		.option("list", "List")
 		.option("tree", "Tree")
@@ -633,6 +695,10 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 	ui.on(find.input, EventKind::FocusIn, move |app: &mut Tern, _| show_find(app, id));
 	// An empty filter left behind goes (after focus has moved on).
 	ui.on(find.input, EventKind::FocusOut, move |app: &mut Tern, _| {
+		// The filter lands (felt on the phone, where its chip now says it).
+		if app.stage.procs(id).is_some_and(|v| !v.query.is_empty()) {
+			super::touch::haptic(app, super::touch::Haptic::Light);
+		}
 		app.ui.after(0.0, move |app: &mut Tern| show_find(app, id));
 	});
 	ui.add_class(mode.root, "mode-seg");
@@ -691,6 +757,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: ProcsBlock) -> Pro
 			pause:   r.stop,
 			profile: r.prof,
 		},
+		phone,
 		rows: Vec::new(),
 		query: String::new(),
 		selected: HashSet::new(),
@@ -823,6 +890,7 @@ pub fn sync(app: &mut Tern) {
 			.collect();
 		report(app, sig, &results);
 	}
+	let on = super::phone::on(app);
 	let Tern { ui, session, stage, procs, .. } = app;
 	for view in stage.procs_views() {
 		let block = session
@@ -830,6 +898,7 @@ pub fn sync(app: &mut Tern) {
 			.and_then(Pane::procs)
 			.copied()
 			.unwrap_or_default();
+		phone::set_on(ui, view, on);
 		let feed = procs.feeds.get(&hosts::host_of(view.id));
 		sync_view(ui, view, block, procs, feed);
 	}
@@ -926,6 +995,7 @@ fn sync_view(
 	feed: Option<&Feed>,
 ) {
 	sync_bar(ui, view, block, procs);
+	phone::sync_bar(ui, view, block, procs);
 	let Some((snap, feed)) = feed.and_then(|f| Some((f.snapshot.as_deref()?, f))) else {
 		let text = match feed.and_then(|f| f.note.as_deref()) {
 			Some(note) => note,
@@ -945,6 +1015,7 @@ fn sync_view(
 	if view.metered != snap.seq {
 		view.metered = snap.seq;
 		sync_meters(ui, view, snap, &feed.history);
+		phone::sampled(ui, view, snap);
 	}
 	let key = (snap.seq, block, view.edits);
 	if view.shown == Some(key) {
@@ -965,9 +1036,10 @@ fn sync_view(
 	if empty {
 		ui.set_text(view.note, "No process matches the filter.");
 	}
-	ui.set_uniform_items(view.table, view.rows.len(), stencil_kit::TREE_ROW);
+	ui.set_uniform_items(view.table, view.rows.len(), phone::stride(view));
 	refill(ui, view, &snap.procs, None);
 	sync_foot(ui, view, snap);
+	phone::recheck(ui, view, snap);
 }
 
 /// Fills the mounted rows of `view` again from `procs` (`only`: that row
@@ -980,8 +1052,9 @@ fn refill(ui: &mut Ui<Tern>, view: &mut ProcsView, procs: &[Proc], only: Option<
 		.max()
 		.unwrap_or(0);
 	let own = own(view.id);
+	let indent = phone::indent(view);
 	let ProcsView { table, cells, rows, selected, cursor, shut, .. } = view;
-	let fill = Fill { procs, rows, selected, cursor: *cursor, shut, memory, own };
+	let fill = Fill { procs, rows, selected, cursor: *cursor, shut, memory, own, indent };
 	if let Some((node, row)) = only {
 		if let Some(slot) = cells.get_mut(&node) {
 			fill.fill(ui, node, slot, row);
@@ -1082,12 +1155,15 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, history: &V
 	// The `%` is the meter's CSS, so the text rolls up or down as a number.
 	ui.set_text(cpu.value, &format!("{:.0}", t.cpu));
 	ui.set_attr(cpu.root, "title", format!("CPU: {:.1}% of {} cores", t.cpu, t.cores.len()));
-	trace(ui, cpu, history.iter().map(|h| h[0]));
-	let used = format!("{} of {}", units::size(t.memory_used), units::size(t.memory_total));
+	draw_meters(ui, view, history);
+	let (used, total) = (units::size(t.memory_used), units::size(t.memory_total));
 	ui.set_text(mem.value, &used);
+	ui.set_text(mem.sub, &format!("of {total}"));
+	let used = format!("{used} of {total}");
 	let share = history.back().map_or_default(|h| h[2]);
-	stencil_kit::MeterHandle { root: mem.paint[1], fill: mem.paint[0] }
-		.set_value(ui, f64::from(share));
+	if let Some(bar) = mem.bar {
+		bar.set_value(ui, f64::from(share));
+	}
 	ui.toggle_class(
 		mem.root,
 		"high",
@@ -1104,7 +1180,6 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, history: &V
 			ui.toggle_class(gpu.root, "none", false);
 			ui.set_text(gpu.value, &format!("{g:.0}"));
 			ui.set_attr(gpu.root, "title", format!("GPU: {g:.1}%"));
-			trace(ui, gpu, history.iter().map(|h| h[1]));
 		},
 		None => ui.toggle_class(gpu.root, "none", true),
 	}
@@ -1129,22 +1204,44 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, history: &V
 	}
 }
 
-/// Draws `meter`'s trace of `shares` (0–1, oldest first) right-aligned in
-/// its box, a line over a faint area once two samples give it width.
-fn trace(ui: &mut Ui<Tern>, meter: &Meter, shares: impl ExactSizeIterator<Item = f32>) {
-	let (w, h) = TRACE;
-	let n = shares.len();
-	let points: Vec<_> = shares
-		.enumerate()
-		.map(|(i, share)| {
-			let x = stencil_kit::meter::at(HISTORY - n + i, HISTORY);
-			let y = (1.0 + f64::from(share.clamp(0.0, 1.0)) * f64::from(h - 2.0)) / f64::from(h);
-			Some((x, y))
-		})
-		.collect();
-	let (line, area) = stencil_kit::meter::paths(&points, f64::from(w), f64::from(h), f64::from(h));
-	ui.set_attr(meter.paint[0], "d", area);
-	ui.set_attr(meter.paint[1], "d", line);
+/// Draws the CPU and GPU cards' traces of `history` (oldest first), a line
+/// over a faint area once two samples give it width.
+fn draw_meters(ui: &mut Ui<Tern>, view: &ProcsView, history: &VecDeque<[f32; 3]>) {
+	let [cpu, _, gpu] = &view.meters;
+	if let Some(trace) = &cpu.trace {
+		trace.draw(ui, history.iter().map(|h| h[0]));
+	}
+	if let Some(trace) = &gpu.trace {
+		trace.draw(ui, history.iter().map(|h| h[1]));
+	}
+}
+
+/// A trace's box took a new size (its observer): it draws again to the
+/// new width.
+fn trace_resized(app: &mut Tern, svg: NodeId, size: stencil_ui::gfx::Size) {
+	let z = super::zoom::factor(app);
+	let Tern { ui, stage, procs, .. } = app;
+	for view in stage.procs_views() {
+		let width = size.w / z;
+		let meter = view
+			.meters
+			.iter_mut()
+			.filter_map(|m| m.trace.as_mut())
+			.find(|t| t.svg == svg);
+		if let Some(trace) = meter {
+			if (trace.width - width).abs() < 0.5 {
+				return;
+			}
+			trace.width = width;
+			if let Some(feed) = procs.feeds.get(&hosts::host_of(view.id)) {
+				draw_meters(ui, view, &feed.history);
+			}
+			return;
+		}
+		if phone::page_trace_resized(ui, view, svg, width) {
+			return;
+		}
+	}
 }
 
 /// The selection's details: one process's name, facts and command line,
@@ -1313,10 +1410,19 @@ fn press(app: &mut Tern, id: u64, ev: &mut Event) {
 		let list = view.list;
 		resync(app, id);
 		app.ui.focus(list);
+		phone::close_swipe(app, id);
+		// A long press lifts the row (silent on the desktop).
+		super::touch::haptic(app, super::touch::Haptic::Medium);
 		row_menu(app, id, ev.x, ev.y);
 		return;
 	}
 	if ev.button != PointerButton::Primary {
+		return;
+	}
+	// On the phone a tap opens the row's page and a sideways drag swipes
+	// it ([`phone::tap`], [`phone::swipe_move`]); a press alone selects
+	// nothing (a scroll starts with one).
+	if phone::down(app, id, pid, ev) {
 		return;
 	}
 	if app.ui.closest(ev.target, ".tw").is_some() {
@@ -1477,9 +1583,13 @@ fn show_find(app: &mut Tern, id: u64) {
 	let Some(view) = app.stage.procs(id) else {
 		return;
 	};
-	let on = !view.query.is_empty() || app.ui.focused() == Some(view.filter);
+	let typing = app.ui.focused() == Some(view.filter);
+	let on = !view.query.is_empty() || typing;
 	let find = view.find;
 	app.ui.toggle_class(find, "on", on);
+	// The phone shows the field only while it takes the keyboard; the
+	// Filter chip says the query once it lands.
+	app.ui.toggle_class(find, "typing", typing);
 }
 
 /// Clears block `id`'s filter; the pill goes and the table takes the keys.
@@ -1630,6 +1740,12 @@ fn targets(app: &mut Tern, id: u64) -> Vec<(u32, String)> {
 /// processes ([`super::ask::quit`]).
 fn ask_quit(app: &mut Tern, id: u64, force: bool) {
 	let targets = targets(app, id);
+	if let [(pid, _)] = targets.as_slice()
+		&& super::phone::on(app)
+	{
+		phone::confirm_quit(app, id, *pid, force);
+		return;
+	}
 	if !targets.is_empty() {
 		super::ask::quit(app, hosts::host_of(id), targets, force);
 	}
@@ -1702,6 +1818,22 @@ fn report(app: &mut Tern, sig: Signal, results: &[(u32, String, Option<std::io::
 			Some(err) => failed.push((name.as_str(), *pid, err)),
 		}
 	}
+	// The outcome, felt on the phone; a process page whose process was
+	// ended goes back to the list.
+	let ended: Vec<u32> = results
+		.iter()
+		.filter(|(_, _, error)| error.is_none())
+		.map(|(pid, ..)| *pid)
+		.collect();
+	if matches!(sig, Signal::Terminate | Signal::Kill) {
+		phone::ended(app, &ended);
+	}
+	let feel = if failed.is_empty() {
+		super::touch::Haptic::Success
+	} else {
+		super::touch::Haptic::Error
+	};
+	super::touch::haptic(app, feel);
 	let verb = match sig {
 		Signal::Terminate => "Quit",
 		Signal::Kill => "Force quit",
@@ -1871,6 +2003,7 @@ fn speed_menu(app: &mut Tern, ev: &Event) {
 /// Pauses or resumes sampling.
 fn toggle_paused(app: &mut Tern) {
 	app.procs.paused = !app.procs.paused;
+	super::touch::haptic(app, super::touch::Haptic::Selection);
 	if !app.procs.paused {
 		for feed in app.procs.feeds.values() {
 			feed.refresh();
@@ -1900,6 +2033,10 @@ pub enum Script {
 	/// No text clears the filter.
 	#[op("procs filter {text...}")]
 	Filter(String),
+	/// Selects the focused task-manager block's row of this process (Tern's
+	/// own, whatever else of its name runs).
+	#[op("procs select self")]
+	SelectSelf,
 	/// Selects the focused task-manager block's first row of a process name.
 	#[op("procs select {name}")]
 	Select(String),
@@ -1914,6 +2051,17 @@ pub enum Script {
 		/// Force quit (SIGKILL) rather than quit (SIGTERM).
 		force: bool,
 	},
+	/// Pushes the process page of the focused task-manager block's
+	/// selected process (the phone's tap on its row).
+	#[op("procs page")]
+	Page,
+	/// Swipes the row of the focused task-manager block's selected process
+	/// open on its Quit and Force actions (the phone's swipe left).
+	#[op("procs swipe")]
+	Swipe,
+	/// Samples every so many milliseconds (500, 1000, 2000 or 5000).
+	#[op("procs interval {ms}")]
+	Interval(u64),
 }
 
 impl Script {
@@ -1941,16 +2089,24 @@ impl Script {
 				}
 				set_query(app, id, text);
 			},
-			Self::Select(name) => {
+			Self::Select(_) | Self::SelectSelf => {
 				let (view, snap) = view_of(app, id)
 					.ok_or_else(|| CommandError::Failed(String::from("no sample yet")))?;
 				let pid = view
 					.rows
 					.iter()
 					.map(|r| &snap.procs[r.at])
-					.find(|p| p.name == *name)
+					.find(|p| match self {
+						Self::Select(name) => p.name == *name,
+						_ => p.pid == std::process::id(),
+					})
 					.map(|p| p.pid)
-					.ok_or_else(|| CommandError::Failed(format!("no row is called {name:?}")))?;
+					.ok_or_else(|| {
+						CommandError::Failed(match self {
+							Self::Select(name) => format!("no row is called {name:?}"),
+							_ => String::from("no row is this process"),
+						})
+					})?;
 				view.select_only(pid);
 				resync(app, id);
 				reveal_cursor(app, id);
@@ -1963,6 +2119,27 @@ impl Script {
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Quit { force } => ask_quit(app, id, *force),
+			Self::Page | Self::Swipe => {
+				let (view, snap) = view_of(app, id)
+					.ok_or_else(|| CommandError::Failed(String::from("no sample yet")))?;
+				let picked = view.picked(&snap);
+				let [p] = picked.as_slice() else {
+					return Err(CommandError::Failed(String::from("select one process first")));
+				};
+				let pid = p.pid;
+				if *self == Self::Page {
+					phone::open_page(app, id, pid);
+				} else {
+					phone::reveal_swipe(app, id, pid);
+				}
+			},
+			Self::Interval(ms) => {
+				app.procs.interval = INTERVALS
+					.iter()
+					.position(|i| i == ms)
+					.ok_or_else(|| CommandError::Failed(format!("no interval of {ms} ms")))?;
+				sync(app);
+			},
 		}
 		app.render();
 		Ok(Settle::After(SETTLED_MS))
@@ -2158,6 +2335,24 @@ pub fn state(app: &Tern) -> serde_json::Value {
 	})
 }
 
+/// The phone's levels above where block `id` is
+/// ([`super::phone_nav`]), root first; empty at its root.
+pub fn phone_crumbs(app: &Tern, id: u64) -> Vec<super::phone_nav::Crumb> {
+	phone::crumbs(app, id)
+}
+
+/// The name of the process whose page block `id` shows on the phone.
+pub fn phone_page(app: &Tern, id: u64) -> Option<String> {
+	phone::page_name(app, id)
+}
+
+/// Goes up `levels` of block `id`'s [`phone_crumbs`].
+pub fn phone_pop(app: &mut Tern, id: u64, levels: usize) {
+	if levels > 0 {
+		phone::close_page(app, id);
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::Script;
@@ -2209,11 +2404,15 @@ mod tests {
 			"procs tree on",
 			"procs filter node",
 			"procs filter",
+			"procs select self",
 			"procs select zsh",
 			"procs select \"Google Chrome\"",
 			"procs menu",
 			"procs quit",
 			"procs quit force",
+			"procs page",
+			"procs swipe",
+			"procs interval 500",
 		] {
 			let script: Script = text.parse().expect(text);
 			assert_eq!(script.to_string(), text);

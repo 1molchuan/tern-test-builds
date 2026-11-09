@@ -1,4 +1,10 @@
 //! The crashed pane's local, asset-free pixel T-rex runner.
+//!
+//! Keys and the mouse play it on the desktop (Space or ↑ jumps, ↓ ducks, a
+//! click starts or jumps). A finger plays it too: a tap jumps, a press held
+//! [`DUCK_HOLD_MS`] ducks until it lifts. The hints come in both wordings,
+//! `.sf-key` and `.sf-touch`; `crash.css` shows the touch ones on the phone
+//! shell (`html.tn-phone`).
 
 use std::{cell::RefCell, fmt::NumBuffer, rc::Rc};
 
@@ -19,10 +25,12 @@ const STEP: f32 = 1.0 / 120.0;
 const MAX_STEPS: usize = 12;
 const FRAME_MS: f64 = 1000.0 / 60.0;
 const MAX_OBSTACLES: usize = 4;
+/// How long a finger stays down before it ducks rather than jumps (ms).
+const DUCK_HOLD_MS: f64 = 180.0;
 
 /// A mounted runner. Its state and high score live until the crashed pane is
 /// removed.
-pub(crate) struct Dino {
+pub struct Dino {
 	root:  NodeId,
 	state: Rc<RefCell<State>>,
 }
@@ -33,7 +41,7 @@ impl Dino {
 		ui.focus(self.root);
 	}
 
-	/// Mounts idle: only a click, Space or ArrowUp starts the simulation.
+	/// Mounts idle: only a click, Space or `ArrowUp` starts the simulation.
 	pub(crate) fn mount<A: HasUi>(ui: &mut Ui<A>, parent: NodeId) -> Self {
 		let root = element(ui, parent, "sf-dino");
 		ui.set_attr(root, "tabindex", "0");
@@ -48,8 +56,11 @@ impl Dino {
 		let status = element(ui, root, "sf-dino-status");
 		ui.set_attr(status, "role", "status");
 		ui.set_attr(status, "aria-live", "polite");
+		let status = [span(ui, status, "sf-key"), span(ui, status, "sf-touch")];
 		let legend = element(ui, root, "sf-dino-legend");
-		ui.set_text(legend, "Space / ↑ jump · Hold ↓ duck · Click to start, jump or restart");
+		let [keys, touch] = [span(ui, legend, "sf-key"), span(ui, legend, "sf-touch")];
+		ui.set_text(keys, "Space / ↑ jump · Hold ↓ duck · Click to start, jump or restart");
+		ui.set_text(touch, "Tap to jump · hold to duck");
 		let state = Rc::new(RefCell::new(State {
 			game: Game::new(),
 			stage,
@@ -59,11 +70,41 @@ impl Dino {
 			last_tick: None,
 			space_held: false,
 			up_held: false,
+			finger: None,
+			ducked: false,
 			shown: None,
 		}));
 		ui.set_painted(stage, Pixels(Rc::clone(&state)));
 		state.borrow_mut().render(ui);
 
+		let shared = Rc::clone(&state);
+		ui.on(root, EventKind::PointerDown, move |app: &mut A, ev| {
+			let ui = app.ui();
+			if !ui.direct(ev.pointer) {
+				return;
+			}
+			// The finger plays: no pan, and a hold ducks rather than opening
+			// the pane's menu.
+			ev.prevent();
+			ev.stop();
+			let mut state = shared.borrow_mut();
+			state.finger = Some(ui.now);
+			state.ducked = false;
+		});
+		for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
+			let shared = Rc::clone(&state);
+			ui.on(root, kind, move |app: &mut A, ev| {
+				let ui = app.ui();
+				if !ui.direct(ev.pointer) {
+					return;
+				}
+				let mut state = shared.borrow_mut();
+				if state.finger.take().is_some() && state.ducked {
+					state.game.ducking = false;
+					state.render(ui);
+				}
+			});
+		}
 		let shared = Rc::clone(&state);
 		ui.on(root, EventKind::Click, move |app: &mut A, ev| {
 			if ev.button != PointerButton::Primary || ev.mods.secondary {
@@ -74,6 +115,10 @@ impl Dino {
 			let ui = app.ui();
 			ui.focus(root);
 			let mut state = shared.borrow_mut();
+			// A finger that held to duck lifts without jumping.
+			if std::mem::take(&mut state.ducked) {
+				return;
+			}
 			let now = ui.now;
 			state.activate(now);
 			state.render(ui);
@@ -130,6 +175,7 @@ impl Dino {
 			let mut state = shared.borrow_mut();
 			state.space_held = false;
 			state.up_held = false;
+			state.finger = None;
 			state.game.ducking = false;
 			state.render(app.ui());
 		});
@@ -139,10 +185,17 @@ impl Dino {
 	/// Advances at most 100 ms in twelve collision-checked steps. Suspended
 	/// windows do not fast-forward into an unavoidable death. `now` and the
 	/// returned deadline are ms.
-	pub(crate) fn tick<A: HasUi>(&mut self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
+	pub(crate) fn tick<A: HasUi>(&self, ui: &mut Ui<A>, now: f64) -> Option<f64> {
 		let mut state = self.state.borrow_mut();
 		if state.game.phase != Phase::Running || !ui.contains(state.stage) {
 			return None;
+		}
+		if let Some(down) = state.finger
+			&& !state.ducked
+			&& now - down >= DUCK_HOLD_MS
+		{
+			state.ducked = true;
+			state.game.ducking = true;
 		}
 		let previous = state.last_tick.replace(now).unwrap_or(now);
 		let elapsed = ((now - previous).max(0.0) / 1000.0) as f32;
@@ -154,6 +207,14 @@ impl Dino {
 
 fn element<A: HasUi>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
 	let node = ui.create(Tag::Div);
+	ui.add_class(node, class);
+	ui.append(parent, node);
+	node
+}
+
+/// A `<span class=class>` at the end of `parent`.
+fn span<A: HasUi>(ui: &mut Ui<A>, parent: NodeId, class: &str) -> NodeId {
+	let node = ui.create(Tag::Span);
 	ui.add_class(node, class);
 	ui.append(parent, node);
 	node
@@ -177,10 +238,15 @@ struct State {
 	stage:      NodeId,
 	best:       NodeId,
 	score:      NodeId,
-	status:     NodeId,
+	/// The status line's wordings: for keys, for a finger.
+	status:     [NodeId; 2],
 	last_tick:  Option<f64>,
 	space_held: bool,
 	up_held:    bool,
+	/// When the finger on the runner touched down, while it is down.
+	finger:     Option<f64>,
+	/// That finger held long enough to duck (its lift jumps nothing).
+	ducked:     bool,
 	shown:      Option<(Phase, u32, u32)>,
 }
 
@@ -203,10 +269,16 @@ impl State {
 				score_label(ui, self.best, b"Best ", shown.2);
 			}
 			if self.shown.is_none_or(|old| old.0 != shown.0) {
-				ui.set_text(self.status, match shown.0 {
+				let [keys, touch] = self.status;
+				ui.set_text(keys, match shown.0 {
 					Phase::Ready => "Take a breather. Press Space or ↑ to run.",
 					Phase::Running => "Jump the cacti. Duck under the pterodactyls.",
 					Phase::Dead => "Game over · Space, ↑ or click to try again",
+				});
+				ui.set_text(touch, match shown.0 {
+					Phase::Ready => "Take a breather. Tap the track to run.",
+					Phase::Running => "Jump the cacti. Duck under the pterodactyls.",
+					Phase::Dead => "Game over · Tap to try again",
 				});
 			}
 			self.shown = Some(shown);
@@ -282,7 +354,7 @@ struct Game {
 }
 
 impl Game {
-	fn new() -> Self {
+	const fn new() -> Self {
 		Self {
 			phase:     Phase::Ready,
 			y:         0.0,
@@ -298,7 +370,7 @@ impl Game {
 		}
 	}
 
-	fn start(&mut self) {
+	const fn start(&mut self) {
 		let (best, random) = (self.best, self.random);
 		*self = Self::new();
 		self.best = best;
@@ -380,7 +452,7 @@ impl Game {
 		}
 	}
 
-	fn random(&mut self) -> u32 {
+	const fn random(&mut self) -> u32 {
 		self.random ^= self.random << 13;
 		self.random ^= self.random >> 17;
 		self.random ^= self.random << 5;

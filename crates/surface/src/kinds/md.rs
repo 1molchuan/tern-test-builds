@@ -61,7 +61,10 @@
 //! A code block's or figure's Copy button puts its code on the clipboard
 //! through the host ([`Output::Copy`]); a mermaid figure's Open or a click
 //! on its drawing shows it large ([`Output::Diagram`]), as a click on an SVG
-//! figure's drawing does ([`Output::Figure`]). Shell code blocks offer Run
+//! figure's drawing does ([`Output::Figure`]); a click on a 3D model figure's
+//! drawing (`figure.m3d`) asks the host to show it ([`Output::Model`]; a
+//! phone does, its inline models taking no input so a drag scrolls the
+//! transcript). Shell code blocks offer Run
 //! ([`super::run`]):
 //! each chunk render hands its code blocks to it ([`run::decorate`]),
 //! which keeps their runs by chunk as chunks change and move.
@@ -79,7 +82,7 @@ use stencil_markdown_view::{MarkdownHandle, MarkdownView, OnImage};
 use stencil_term::{Document, Kind, Node};
 use stencil_termview::pathlink::{self, Found};
 use stencil_ui::{
-	Component, HasUi, NodeId, ScrollBlock, Tag, Ui,
+	Component, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui,
 	css::{Keyword, Property},
 };
 
@@ -176,8 +179,8 @@ pub(crate) struct Content<'a, A: 'static> {
 /// `src` is a chunk of a document with `defs`, its prose drawn with `marks`,
 /// `streaming` while `src` is still arriving; its Copy buttons queue
 /// [`Output::Copy`], its mermaid figures' Open buttons and drawings
-/// [`Output::Diagram`] and its SVG figures' drawings [`Output::Figure`] on
-/// the view state.
+/// [`Output::Diagram`], its SVG figures' drawings [`Output::Figure`] and
+/// its 3D model figures' drawings [`Output::Model`] on the view state.
 pub(crate) fn mount_view<A: HasUi>(
 	ui: &mut Ui<A>,
 	parent: NodeId,
@@ -215,18 +218,35 @@ pub(crate) fn mount_view<A: HasUi>(
 		.on_zoom({
 			let st = st.clone();
 			move |app: &mut A, fig| {
-				if let Some(svg) = standalone_figure(app.ui(), fig) {
-					push(&st, Output::Figure(svg));
+				let ui = app.ui();
+				if let Some(svg) = standalone_figure(ui, fig)
+					&& let Some(source) = figure::source_at(ui, fig)
+				{
+					push(&st, Output::Figure { svg, source });
 				}
 			}
 		})
-		.on_open(move |_app: &mut A, _, source: &str, _| {
-			push(&st, Output::Diagram(source.to_owned()));
+		.on_open({
+			let st = st.clone();
+			move |_app: &mut A, _, source: &str, _| {
+				push(&st, Output::Diagram(source.to_owned()));
+			}
 		});
 	if let Some(images) = images {
 		view = view.on_image(move |ui, src| images(ui, src));
 	}
-	Component::<A>::mount(view, ui, parent)
+	let handle = Component::<A>::mount(view, ui, parent);
+	// Model figures come from an embed with no hooks of its own: a click on
+	// one's drawing (not its header's buttons) is caught as it bubbles.
+	ui.on(handle.root, EventKind::Click, move |app: &mut A, ev| {
+		let ui = app.ui();
+		if ui.closest(ev.target, ".m3d-body").is_some()
+			&& let Some(figure) = ui.closest(ev.target, ".m3d")
+		{
+			push(&st, Output::Model { figure });
+		}
+	});
+	handle
 }
 
 /// Draws again the `md` images whose pixels the host has since uploaded

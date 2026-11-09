@@ -17,7 +17,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use stencil_code::{CodeHost, CodeMut, MenuContext, Mode};
 use stencil_editor::{EditorHost, EditorMut, HexMut, Load, Zoom};
-use stencil_harness::{CommandError, Settle};
+use stencil_harness::{Awaiting, CommandError, Settle};
 use stencil_textbuf::{Selection, Selections};
 use stencil_window::grammar::{Arg, Grammar};
 
@@ -125,6 +125,17 @@ pub enum File {
 	/// The watcher reloads it or raises a conflict.
 	#[op("file disk {text}")]
 	Disk(String),
+	/// Replaces one 1-based line of the block's file on disk.
+	///
+	/// The rest of the file stays as the disk has it; the watcher reloads it
+	/// or raises a conflict.
+	#[op("file disk-line {line} {text}")]
+	DiskLine {
+		/// The 1-based line.
+		line: usize,
+		/// Its new text (without the line break).
+		text: String,
+	},
 	/// Deletes the block's file on disk.
 	#[op("file delete-on-disk")]
 	DeleteOnDisk,
@@ -190,6 +201,10 @@ pub enum ChangeAct {
 	/// Stages it.
 	#[op("stage")]
 	Stage,
+	/// Unfolds its hunk bar, as a finger's tap on its gutter bar does (a
+	/// phone).
+	#[op("bar")]
+	Bar,
 }
 
 /// Where an opening command puts the file.
@@ -527,7 +542,7 @@ impl File {
 	/// Runs the command.
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let fail = CommandError::Failed;
-		let loaded = Settle::Until { done: settled, then: SETTLED_MS };
+		let loaded = Settle::Await { on: settled, then: SETTLED_MS };
 		match self {
 			Self::Open { path, how, at, nowait } => {
 				open(app, path.0.path(), *how, *at)?;
@@ -550,7 +565,7 @@ impl File {
 			},
 			Self::Wait => return Ok(loaded),
 			Self::Loaded => return Ok(Settle::Until { done: all_loaded, then: 0.0 }),
-			Self::Saved => return Ok(Settle::Until { done: file::saves_settled, then: SETTLED_MS }),
+			Self::Saved => return Ok(Settle::Await { on: saves, then: SETTLED_MS }),
 			Self::AutoSaveOff => return Ok(auto_save(app, AutoSave::Off)),
 			Self::AutoSaveFocus => return Ok(auto_save(app, AutoSave::OnFocusChange)),
 			Self::AutoSaveAfter(ms) => return Ok(auto_save(app, AutoSave::AfterDelay(*ms))),
@@ -566,7 +581,7 @@ impl File {
 				let HexMut { ui, view, .. } = app
 					.hex(id)
 					.ok_or_else(|| fail(String::from("no hex view")))?;
-				view.goto(ui, *at);
+				view.goto_offset(ui, *at);
 			},
 			Self::Select(Ranges(sels)) => {
 				{
@@ -644,6 +659,21 @@ impl File {
 				std::fs::write(&path, text).map_err(|e| fail(format!("{}: {e}", path.display())))?;
 				return Ok(disk_wait());
 			},
+			Self::DiskLine { line, text } => {
+				let path = path_of(app, id)?;
+				let old = std::fs::read_to_string(&path)
+					.map_err(|e| fail(format!("{}: {e}", path.display())))?;
+				let mut lines: Vec<&str> = old.split_inclusive('\n').collect();
+				let at = line
+					.checked_sub(1)
+					.filter(|&at| at < lines.len())
+					.ok_or_else(|| fail(format!("no line {line} in {}", path.display())))?;
+				let new = format!("{text}\n");
+				lines[at] = &new;
+				std::fs::write(&path, lines.concat())
+					.map_err(|e| fail(format!("{}: {e}", path.display())))?;
+				return Ok(disk_wait());
+			},
 			Self::DeleteOnDisk => {
 				let path = path_of(app, id)?;
 				std::fs::remove_file(&path).map_err(|e| fail(format!("{}: {e}", path.display())))?;
@@ -659,17 +689,17 @@ impl File {
 			Self::Change(n, act) => {
 				let no = || fail(format!("no git change {n}"));
 				match act {
-					ChangeAct::Hover | ChangeAct::Toggle => {
+					ChangeAct::Hover | ChangeAct::Toggle | ChangeAct::Bar => {
 						let CodeMut { ui, view, doc } = app
 							.code(id, 0)
 							.ok_or_else(|| fail(String::from("no code view")))?;
 						if *n >= view.hunks().len() {
 							return Err(no());
 						}
-						if *act == ChangeAct::Hover {
-							view.hover_hunk(ui, &doc, Some(*n));
-						} else {
-							view.toggle_old_lines(ui, &doc, *n);
+						match act {
+							ChangeAct::Hover => view.hover_hunk(ui, &doc, Some(*n)),
+							ChangeAct::Bar => view.open_hunk_bar(ui, &doc, *n),
+							_ => view.toggle_old_lines(ui, &doc, *n),
 						}
 					},
 					ChangeAct::Revert => {
@@ -780,9 +810,31 @@ fn blocks(app: &Tern) -> Vec<(u64, u64)> {
 	})
 }
 
-/// Whether every file block of the current tab loaded and highlighted.
-fn settled(app: &Tern) -> bool {
-	blocks(app).iter().all(|&(id, _)| file::settled(app, id))
+/// What the file blocks of the current tab still wait for to load and
+/// highlight: background work, or the app's clock while every unsettled
+/// block waits on a debounce after edits ([`file::clock_due`]).
+fn settled(app: &Tern) -> Awaiting {
+	let mut awaiting = Awaiting::Nothing;
+	for (id, _) in blocks(app) {
+		if file::settled(app, id) {
+			continue;
+		}
+		if !file::clock_due(app, id) {
+			return Awaiting::Work;
+		}
+		awaiting = Awaiting::Clock;
+	}
+	awaiting
+}
+
+/// What `file wait saved` still waits for: a save under way (the hub answers
+/// in real time), then an auto-save delay (the app's clock).
+fn saves(app: &Tern) -> Awaiting {
+	if file::saving(app) {
+		Awaiting::Work
+	} else {
+		Awaiting::clock(!file::auto_save_pending(app))
+	}
 }
 
 /// Whether every file block of the current tab loaded (or failed).

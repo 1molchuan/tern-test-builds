@@ -11,7 +11,7 @@
 
 use std::{convert::Infallible, fmt, path::PathBuf, str::FromStr};
 
-use stencil_harness::{CommandError, Settle};
+use stencil_harness::{Awaiting, CommandError, Settle};
 use stencil_notebook::CellKind;
 use stencil_window::grammar::{self, Arg, Grammar, Token};
 
@@ -385,7 +385,7 @@ impl Script {
 					)));
 				}
 				chord(app, NotebookChord::Complete);
-				return Ok(Settle::Until { done: super::assisted, then: SETTLE_MS });
+				return Ok(Settle::Await { on: assisting, then: SETTLE_MS });
 			},
 			Self::Accept => {
 				if app.stage.notebook(id).is_none_or(|v| !v.complete.is_open()) {
@@ -401,15 +401,30 @@ impl Script {
 					)));
 				}
 				chord(app, NotebookChord::Inspect);
-				return Ok(Settle::Until { done: super::assisted, then: SETTLE_MS });
+				return Ok(Settle::Await { on: assisting, then: SETTLE_MS });
 			},
 			Self::Help(name) => {
 				super::help::inspect(app, id, name);
 				app.render();
-				return Ok(Settle::Until { done: super::assisted, then: SETTLE_MS });
+				return Ok(Settle::Await { on: assisting, then: SETTLE_MS });
 			},
 		}
 		Ok(Settle::After(SETTLE_MS))
+	}
+}
+
+/// What a command completing, inspecting or opening help still waits for:
+/// the views to settle and the kernel to answer every completion, inspection
+/// and help request (background work), then the Help sheet's pause after a
+/// caret move (the app's clock).
+fn assisting(app: &Tern) -> Awaiting {
+	let views = || app.stage.notebook_views_ref();
+	if !super::settled(app)
+		|| views().any(|v| v.complete.asking() || v.tip.asking() || v.help.asking())
+	{
+		Awaiting::Work
+	} else {
+		Awaiting::clock(views().all(|v| !v.help.pausing()))
 	}
 }
 

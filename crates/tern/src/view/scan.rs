@@ -9,11 +9,21 @@
 //! in an [`Inbox`] for the next poll, which writes the pixels into the
 //! preview's image in place, or closes the sheet and pairs. Codes that are not
 //! pairing links say so under the picture. Closing stops the camera.
+//!
+//! On the phone it is a phone sheet ("Pair a computer",
+//! `styles/phone-settings-pair.css`): the picture in a rounded frame under
+//! corner brackets that breathe while searching, a status pill, how to show
+//! the code, and "Add a host by address" in the foot. A code read does not
+//! pair at once: the picture freezes, the brackets turn green and a card
+//! names the computer, the account, its host key and the code's time left,
+//! over Cancel (scan again) and Pair.
 
 use std::sync::Arc;
 
 use parking_lot::Mutex;
+use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 use stencil_platform::camera::{self, Camera, CameraConfig, CameraError, Crop, Frame};
+use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
 use stencil_ui::{
 	ImageKey, NodeId, PaintCx, Painted,
@@ -21,11 +31,18 @@ use stencil_ui::{
 	ui,
 };
 
-use super::{Tern, stage};
-use crate::daemon::remote::pair::is_pair_link;
+use super::{
+	Tern,
+	phone_sheet::{self, Spec},
+	stage,
+	touch::{self, Haptic},
+};
+use crate::daemon::remote::pair::{Link, SECRET_LEN, is_pair_link, sample_host};
 
 /// How long "That's not a Tern code" stays after the last such frame (ms).
 const OTHER_MS: f64 = 2500.0;
+/// The Unix time a headless window's code countdown starts from.
+const HEADLESS_NOW: i64 = 1_791_000_000;
 
 /// The scanner's frames: the center square, as luma to read and RGBA to
 /// show, at most 720 px (enough for a code across a third of the picture,
@@ -58,6 +75,12 @@ pub struct Sheet {
 	/// Wakes the window for the camera's frames and the permission's
 	/// answer ([`Sheet::set_wake`]).
 	wake:   Wake,
+	/// The phone sheet's nodes, while it is open.
+	phone:  Option<Phone>,
+	/// The code read on the phone, waiting for Pair or Cancel.
+	found:  Option<Found>,
+	/// Seconds counted since a code was found (a headless window's clock).
+	ticks:  i64,
 }
 
 impl Sheet {
@@ -87,6 +110,53 @@ struct Nodes {
 	retry:  NodeId,
 	/// Cancel.
 	close:  NodeId,
+}
+
+/// The phone sheet's nodes.
+#[derive(Clone, Copy)]
+struct Phone {
+	/// Its first page.
+	page:    NodeId,
+	/// The preview.
+	feed:    NodeId,
+	/// The corner brackets.
+	aim:     NodeId,
+	/// What shows over the frame while there is no picture.
+	status:  NodeId,
+	/// Its text.
+	why:     NodeId,
+	/// Try again.
+	retry:   NodeId,
+	/// The pill under the brackets.
+	pill:    NodeId,
+	/// Its searching icon.
+	seek:    NodeId,
+	/// Its found check.
+	tick:    NodeId,
+	/// Its text.
+	hint:    NodeId,
+	/// How to show the code.
+	steps:   NodeId,
+	/// Add a host by address, in the foot.
+	add:     NodeId,
+	/// Cancel and Pair, in the foot while a code waits.
+	confirm: NodeId,
+	/// Pair.
+	pair:    NodeId,
+}
+
+/// A code read on the phone, waiting for Pair or Cancel.
+struct Found {
+	/// The link as read.
+	url:     String,
+	/// When its code stops working (Unix seconds), when it says.
+	expires: Option<i64>,
+	/// The confirm card.
+	card:    NodeId,
+	/// The code row's value, when the link says when it expires.
+	left:    Option<NodeId>,
+	/// The countdown's next tick.
+	timer:   Option<stencil_ui::TimerId>,
 }
 
 /// What the sheet shows.
@@ -130,6 +200,10 @@ enum Read {
 /// Opens the scanner (mounting it the first time) and starts the camera,
 /// asking for the permission first when the app lacks it.
 pub fn open(app: &mut Tern) {
+	if super::phone::on(app) {
+		open_phone(app);
+		return;
+	}
 	let nodes = mounted(app);
 	if !app.scan.open {
 		app.scan.prev = app.ui.focused();
@@ -222,8 +296,10 @@ pub fn poll(app: &mut Tern) {
 	if !app.scan.open {
 		return;
 	}
-	let Some(nodes) = app.scan.nodes else {
-		return;
+	let (feed, hint) = match (app.scan.phone, app.scan.nodes) {
+		(Some(p), _) => (p.feed, p.hint),
+		(None, Some(n)) => (n.feed, n.hint),
+		(None, None) => return,
 	};
 	let mut inbox = app.scan.inbox.lock();
 	let frame = inbox.frame.take();
@@ -233,6 +309,10 @@ pub fn poll(app: &mut Tern) {
 	drop(inbox);
 	if let Some(link) = link {
 		tracing::info!("the scanner read a pairing code");
+		if app.scan.phone.is_some() {
+			found(app, link);
+			return;
+		}
 		close(app);
 		super::pair::open_url(app, &link);
 		return;
@@ -245,16 +325,20 @@ pub fn poll(app: &mut Tern) {
 	}
 	let mut changed = answered.is_some();
 	if let Some((side, rgba)) = frame {
-		upload(app, nodes.feed, side, rgba);
+		upload(app, feed, side, rgba);
 		if app.scan.phase == Phase::Starting {
 			app.scan.phase = Phase::Live;
 			changed = true;
 		}
 	}
 	if other {
-		app.ui
-			.set_text(nodes.hint, "That's not a Tern pairing code");
-		app.ui.add_class(nodes.hint, "other");
+		let text = if app.scan.phone.is_some() {
+			"That's not a Tern code"
+		} else {
+			"That's not a Tern pairing code"
+		};
+		app.ui.set_text(hint, text);
+		app.ui.add_class(hint, "other");
 		if let Some(timer) = app.scan.other.take() {
 			app.ui.cancel_timer(timer);
 		}
@@ -291,15 +375,9 @@ fn upload(app: &mut Tern, feed: NodeId, side: u32, rgba: Vec<u8>) {
 	app.ui.update_painted(feed, |f: &mut Feed| f.0 = Some(key));
 }
 
-/// Closes the sheet and stops the camera.
-fn close(app: &mut Tern) {
-	if !app.scan.open {
-		return;
-	}
+/// Stops the camera and lets go of its picture and pending notes.
+fn stop(app: &mut Tern) {
 	app.scan.open = false;
-	if let Some(layer) = app.scan.layer.take() {
-		layer.close(&mut app.ui);
-	}
 	app.scan.camera = None;
 	app.scan.inbox = Arc::default();
 	if let Some(timer) = app.scan.other.take() {
@@ -308,6 +386,17 @@ fn close(app: &mut Tern) {
 	if let Some((key, _)) = app.scan.image.take() {
 		app.ui.remove_image(key);
 	}
+}
+
+/// Closes the sheet and stops the camera.
+fn close(app: &mut Tern) {
+	if !app.scan.open {
+		return;
+	}
+	if let Some(layer) = app.scan.layer.take() {
+		layer.close(&mut app.ui);
+	}
+	stop(app);
 	if let Some(nodes) = app.scan.nodes {
 		app.ui.update_painted(nodes.feed, |f: &mut Feed| f.0 = None);
 		app.ui.set_attr(nodes.root, "hidden", true);
@@ -318,13 +407,9 @@ fn close(app: &mut Tern) {
 	stage::return_focus(app, prev);
 }
 
-/// Brings the nodes in line with the phase.
-fn sync(app: &mut Tern) {
-	let Some(n) = app.scan.nodes else {
-		return;
-	};
-	let phase = app.scan.phase.clone();
-	let status = match &phase {
+/// What the phase says over the frame while there is no picture.
+const fn status(phase: &Phase) -> &str {
+	match phase {
 		Phase::Asking => "Allow Tern to use the camera to scan the code",
 		Phase::Starting => "Starting the camera…",
 		Phase::Live => "",
@@ -332,8 +417,20 @@ fn sync(app: &mut Tern) {
 			"Tern isn't allowed to use the camera. Turn it on for Tern in Settings, then try again."
 		},
 		Phase::Failed(why) => why.as_str(),
+	}
+}
+
+/// Brings the nodes in line with the phase.
+fn sync(app: &mut Tern) {
+	if app.scan.phone.is_some() {
+		sync_phone(app);
+		return;
+	}
+	let Some(n) = app.scan.nodes else {
+		return;
 	};
-	app.ui.set_text(n.status, status);
+	let phase = app.scan.phase.clone();
+	app.ui.set_text(n.status, status(&phase));
 	app.ui.set_attr(n.status, "hidden", phase == Phase::Live);
 	app.ui.toggle_class(n.feed, "live", phase == Phase::Live);
 	app.ui.set_attr(n.tip, "hidden", phase != Phase::Live);
@@ -389,6 +486,298 @@ fn mounted(app: &mut Tern) -> Nodes {
 	};
 	app.scan.nodes = Some(nodes);
 	nodes
+}
+
+// ------------------------------------------------------------------ phone
+
+/// Opens the phone's "Pair a computer" sheet and starts the camera.
+fn open_phone(app: &mut Tern) {
+	if app.scan.phone.is_some() {
+		return;
+	}
+	let spec = Spec::new("Pair a computer")
+		.large_only()
+		.class("tn-pp")
+		.on_close(closed_phone);
+	phone_sheet::open(app, spec, build_phone);
+	if app.scan.phone.is_some() {
+		app.scan.open = true;
+		start(app);
+	}
+}
+
+/// Fills the sheet: the frame, its status and pill, the steps, the foot.
+fn build_phone(app: &mut Tern, parts: phone_sheet::Parts) {
+	let ui = &mut app.ui;
+	let (page, foot) = (parts.page, parts.foot);
+	let v = ui!(ui, page =>
+		<div class="tn-pp-view">
+			<div ref=feed class="tn-pp-feed" role="img" aria-label="Camera"/>
+			<span ref=aim class="tn-pp-aim" aria-hidden="true"/>
+			<div ref=status class="tn-pp-status" role="status">
+				<p ref=why class="tn-pp-why"/>
+				<button ref=retry class="tn-pp-retry tp-press tp-btn" type="button" hidden
+					on:click={|app: &mut Tern, _| start(app)}>"Try again"</button>
+			</div>
+			<div ref=pill class="tn-pp-pill" hidden>
+				<span ref=seek class="tn-pp-pi" aria-hidden="true"><i:scan-qr/></span>
+				<span ref=tick class="tn-pp-pi ok" aria-hidden="true" hidden><i:check/></span>
+				<span ref=hint aria-live="polite"/>
+			</div>
+		</div>
+	);
+	let s = ui!(ui, page =>
+		<div class="tn-pp-steps">
+			<div class="tn-pp-step"><span class="tn-pp-n">"1"</span><span>"On your computer, open Tern and choose "<b>"Connect from mobile…"</b>" (Settings › Hosts, or the palette)."</span></div>
+			<div class="tn-pp-step"><span class="tn-pp-n">"2"</span><span>"Point this phone at the code. It works once, for 10 minutes."</span></div>
+		</div>
+	);
+	let f = ui!(ui, foot =>
+		<button class="tn-pp-alt tp-press" type="button" on:click={|app: &mut Tern, _| by_address(app)}>
+			<i:server/>"Add a host by address"
+		</button>
+	);
+	let c = ui!(ui, foot =>
+		<div class="tn-pp-confirm" hidden>
+			<button class="tn-pp-alt tp-press" type="button" on:click={|app: &mut Tern, _| cancel(app)}>"Cancel"</button>
+			<button ref=pair class="ps-primary tn-pp-pair" type="button" on:click={|app: &mut Tern, _| pair(app)}>
+				<i:link/>"Pair"
+			</button>
+		</div>
+	);
+	ui.set_painted(v.feed, Feed(None));
+	app.scan.phone = Some(Phone {
+		page,
+		feed: v.feed,
+		aim: v.aim,
+		status: v.status,
+		why: v.why,
+		retry: v.retry,
+		pill: v.pill,
+		seek: v.seek,
+		tick: v.tick,
+		hint: v.hint,
+		steps: s.root,
+		add: f.root,
+		confirm: c.root,
+		pair: c.pair,
+	});
+}
+
+/// The sheet closed, however: the camera stops and a waiting code goes.
+fn closed_phone(app: &mut Tern) {
+	if let Some(timer) = app.scan.found.take().and_then(|f| f.timer) {
+		app.ui.cancel_timer(timer);
+	}
+	app.scan.phone = None;
+	stop(app);
+}
+
+/// Brings the phone sheet in line with the phase and a waiting code.
+fn sync_phone(app: &mut Tern) {
+	let Some(p) = app.scan.phone else {
+		return;
+	};
+	let phase = app.scan.phase.clone();
+	let found = app.scan.found.as_ref().map(|f| f.card);
+	let live = phase == Phase::Live || found.is_some();
+	let ui = &mut app.ui;
+	ui.set_text(p.why, status(&phase));
+	ui.set_attr(p.status, "hidden", live);
+	ui.toggle_class(p.status, "bad", matches!(phase, Phase::Denied | Phase::Failed(_)));
+	let retry = matches!(phase, Phase::Denied | Phase::Failed(_)) && camera::SUPPORTED;
+	ui.set_attr(p.retry, "hidden", !retry);
+	ui.toggle_class(p.feed, "live", live);
+	ui.toggle_class(p.aim, "live", phase == Phase::Live && found.is_none());
+	ui.toggle_class(p.aim, "found", found.is_some());
+	ui.set_attr(p.pill, "hidden", !live);
+	ui.set_attr(p.seek, "hidden", found.is_some());
+	ui.set_attr(p.tick, "hidden", found.is_none());
+	ui.toggle_class(p.pill, "found", found.is_some());
+	ui.set_attr(p.steps, "hidden", found.is_some());
+	ui.set_attr(p.add, "hidden", found.is_some());
+	ui.set_attr(p.confirm, "hidden", found.is_none());
+	if found.is_none() && app.scan.other.is_none() {
+		ui.set_text(p.hint, "Looking for a Tern code…");
+		ui.remove_class(p.hint, "other");
+	}
+}
+
+/// A pairing code was read on the phone: the picture freezes, the brackets
+/// close in green and the confirm card names what Pair would do. A link
+/// Tern can't use says why on the toast pairing gives.
+fn found(app: &mut Tern, url: String) {
+	let Some(p) = app.scan.phone else {
+		return;
+	};
+	let Ok(link) = Link::parse(&url) else {
+		touch::haptic(app, Haptic::Error);
+		phone_sheet::close(app);
+		super::pair::open_url(app, &url);
+		return;
+	};
+	// The last frame stays: nothing updates it until Cancel.
+	app.scan.camera = None;
+	app.scan.inbox = Arc::default();
+	if let Some(timer) = app.scan.other.take() {
+		app.ui.cancel_timer(timer);
+	}
+	if let Some(old) = app.scan.found.take() {
+		if let Some(timer) = old.timer {
+			app.ui.cancel_timer(timer);
+		}
+		app.ui.remove(old.card);
+	}
+	touch::haptic(app, Haptic::Medium);
+	let Link { name, user, fingerprint, expires, .. } = link;
+	let ui = &mut app.ui;
+	ui.set_text(p.hint, &format!("{name}'s code"));
+	ui.remove_class(p.hint, "other");
+	let r = ui!(ui, p.page =>
+		<div class="tn-pp-card" role="group" aria-label={format!("Pair with {name}?")}>
+			<div class="tn-pp-who">
+				<span class="tn-pp-ic" aria-hidden="true"><i:laptop/></span>
+				<div class="tn-pp-id">
+					<div class="tn-pp-t">{format!("Pair with {name}?")}</div>
+					<div class="tn-pp-m">{format!("{user}@{name}")}</div>
+				</div>
+			</div>
+			<div ref=rows class="ps-group tn-pp-rows">
+				<div class="ps-row"><span class="ps-lbl">"Acts as"</span><span class="ps-val">{user}</span></div>
+				<div class="ps-row"><span class="ps-lbl">"Host key"</span><span class="ps-val">{short_key(&fingerprint)}</span></div>
+			</div>
+			<p class="tn-pp-note">{format!("This phone acts as you on {name}. Remove it any time from Hosts on either side.")}</p>
+		</div>
+	);
+	let left = expires.map(|_| {
+		ui!(ui, r.rows =>
+			<div class="ps-row"><span class="ps-lbl">"Code"</span><span ref=left class="ps-val tn-pp-left"/></div>
+		)
+		.left
+	});
+	ui.remove_attr(p.pair, "disabled");
+	app.scan.found = Some(Found { url, expires, card: r.root, left, timer: None });
+	countdown(app);
+	sync_phone(app);
+}
+
+/// A fingerprint shortened to its head and tail: `SHA256:q3Yk…Q2wM`.
+fn short_key(fingerprint: &str) -> String {
+	let (kind, hash) = fingerprint.split_once(':').unwrap_or(("", fingerprint));
+	let chars: Vec<char> = hash.chars().collect();
+	if chars.len() <= 10 {
+		return fingerprint.to_owned();
+	}
+	let head: String = chars[..4].iter().collect();
+	let tail: String = chars[chars.len() - 4..].iter().collect();
+	if kind.is_empty() {
+		format!("{head}…{tail}")
+	} else {
+		format!("{kind}:{head}…{tail}")
+	}
+}
+
+/// The time a code's countdown counts from: the clock, or in a headless
+/// window a fixed start and the seconds counted since.
+fn now(app: &Tern) -> i64 {
+	if app.session.is_ephemeral() {
+		HEADLESS_NOW + app.scan.ticks
+	} else {
+		jiff::Timestamp::now().as_second()
+	}
+}
+
+/// Shows the waiting code's time left, again each second; once it is out,
+/// Pair can't run.
+fn countdown(app: &mut Tern) {
+	let now = now(app);
+	let Some(f) = app.scan.found.as_ref() else {
+		return;
+	};
+	let (Some(expires), Some(left)) = (f.expires, f.left) else {
+		return;
+	};
+	let Some(p) = app.scan.phone else {
+		return;
+	};
+	let rest = expires - now;
+	if rest <= 0 {
+		app.ui.set_text(left, "Expired");
+		app.ui.add_class(left, "out");
+		app.ui.set_attr(p.pair, "disabled", true);
+		return;
+	}
+	app.ui
+		.set_text(left, &format!("{}:{:02} left", rest / 60, rest % 60));
+	let timer = app.ui.after(1000.0, |app: &mut Tern| {
+		app.scan.ticks += 1;
+		if let Some(f) = app.scan.found.as_mut() {
+			f.timer = None;
+		}
+		countdown(app);
+	});
+	if let Some(f) = app.scan.found.as_mut() {
+		f.timer = Some(timer);
+	}
+}
+
+/// Cancel: the waiting code goes and the camera looks again.
+fn cancel(app: &mut Tern) {
+	let Some(f) = app.scan.found.take() else {
+		return;
+	};
+	if let Some(timer) = f.timer {
+		app.ui.cancel_timer(timer);
+	}
+	app.ui.remove(f.card);
+	start(app);
+}
+
+/// Pair: the sheet closes and the phone pairs with the waiting code's host.
+fn pair(app: &mut Tern) {
+	let Some(url) = app.scan.found.as_ref().map(|f| f.url.clone()) else {
+		return;
+	};
+	touch::haptic(app, Haptic::Success);
+	phone_sheet::close(app);
+	super::pair::open_url(app, &url);
+}
+
+/// Add a host by address: the Add host flow instead.
+fn by_address(app: &mut Tern) {
+	phone_sheet::close(app);
+	super::hosts::open_dialog(app, "");
+}
+
+/// Shows the phone scanner as having read a code for `address`
+/// (`user@name`, the sample host key), without a camera.
+///
+/// Its code expires `left` seconds from now (`0`: the link does not say);
+/// scenarios
+/// stage the confirm card with it.
+///
+/// # Errors
+/// Off the phone shell, or when `address` is not `user@name`.
+pub fn stage_code(app: &mut Tern, address: &str, left: u64) -> Result<(), String> {
+	if !super::phone::on(app) {
+		return Err(String::from("the phone's scanner only"));
+	}
+	let (user, name) = address
+		.split_once('@')
+		.ok_or_else(|| format!("{address} is not user@name"))?;
+	open_phone(app);
+	let (id, fingerprint) = sample_host();
+	let link = Link {
+		id,
+		fingerprint,
+		name: name.to_owned(),
+		user: user.to_owned(),
+		secret: URL_SAFE_NO_PAD.encode([42; SECRET_LEN]),
+		expires: (left > 0).then(|| now(app) + left as i64),
+		addrs: Vec::new(),
+	};
+	found(app, link.to_url());
+	Ok(())
 }
 
 /// The preview's painter: the latest frame covering the content box (the

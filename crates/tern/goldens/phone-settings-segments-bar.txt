@@ -1,0 +1,18 @@
+# Settings › Terminal › Prompt segments on the phone: a tap on the directory row opens its tap bar
+# (↑ Up, ↓ Down, → Move Right, Remove); ↑ Up moves it one slot up with a selection haptic
+# (`phone-settings-segments-bar-moved`, the bar still open on it).
+size 390 844 3
+phone
+home-indicator 34
+ready
+prefs terminal
+click ".tn-ps-o[data-style=classic]"
+palette "Prompt segments"
+key Enter
+wait 500
+click ".tn-sd-list[data-side=left] .tn-sd-it[data-name=dir] .tx"
+wait 300
+shot phone-settings-segments-bar
+click ".tn-sd-it.open .tn-sd-bar button:nth-child(1)"
+wait 700
+shot phone-settings-segments-bar-moved

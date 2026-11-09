@@ -173,11 +173,18 @@ first drawn and again whenever its `text`, `sub`,
 does the node scrolling out of a long transcript and back. One toast shows at
 a time in the whole window, so a new one (yours or Tern's) replaces the one
 up, in place: a toast updated in quick succession changes its text without
-animating in again. It stays 2.2 s (success) or 5.2 s (info, error),
-then fades over 260 ms; `ttl` takes it down earlier (fading over 200 ms, at
-once under reduced motion). Removing the node removes a toast still showing,
+animating in again. It stays 2.2 s (success) or 5.2 s (info, error), or
+6 s with an `action`, then fades over 260 ms; `ttl` takes it down earlier
+(fading over 200 ms, at once under reduced motion). Removing the node removes
+a toast still showing,
 scrolled out of the transcript or not, and a node added later under the same
 id is a new toast: it shows even with the same props.
+
+With `action`, the toast shows one button after its text (kit's action
+toast), labeled `label` or else the action's name labeled as menu strings
+are (`undo` reads Undo). Clicking it takes the toast down and sends an
+`action` event for the toast node. Changing `action` or `label` alone
+doesn't re-show the toast.
 
 To show a notice from a handler without keeping a node, use `cx:toast` (see
 [Host API](../reference/api-host.md)).
@@ -190,10 +197,13 @@ To show a notice from a handler without keeping a node, use `cx:toast` (see
 | `sub` | string | `""` | A mono detail after it: first line only, at most 120 characters, hidden when empty |
 | `tone` | string | success | `error` → error toast (warn icon, `--bad` ring, `role="alert"`); `info` or `accent` → info toast (info icon, accent); anything else → success (check icon) |
 | `ttl` | number (ms) | none | Take it down after this many ms (truncated; negative is ignored). It can only shorten the stay; past 2.2 s / 5.2 s the toast is already gone |
+| `action` | string | none | An action name (`name=value` allowed): one button after the text, and the toast stays 6 s |
+| `label` | string | the action's name, labeled | The button's text |
 
 **Children:** none (ignored).
 
-**Events:** none.
+**Events:** `action` (`{ev = "action", id, act, value?}`) when its `action`
+button is clicked; none otherwise.
 
 **Styling:**
 

@@ -312,7 +312,7 @@ pub struct BrowseView {
 	/// The find & replace bar.
 	pub(crate) find:    find::FindBar,
 	/// Where the tabs' grids live.
-	body:               NodeId,
+	pub(crate) body:    NodeId,
 	/// The state card over the grid (empty, error).
 	state:              NodeId,
 	/// The record label.
@@ -712,6 +712,8 @@ pub(crate) struct Cells<'a> {
 	pub db:       Option<&'a dyn Engine>,
 	/// Cells may change (writable, an editable relation, rows counted).
 	pub editable: bool,
+	/// The phone's tint of cells with unwritten edits.
+	pub tint:     Option<&'a super::phone::Tint>,
 }
 
 /// What a data cell's look comes from: its kind's settings colors, then
@@ -821,7 +823,14 @@ impl GridModel for Cells<'_> {
 			display: self.display,
 			colors:  self.colors,
 		};
-		look.cell(row, col)
+		let mut cell = look.cell(row, col);
+		if let (Some(tint), Some(meta), Some(key)) =
+			(self.tint, self.meta.column(col), self.model.lead(row, 0))
+			&& tint.has(&self.query.table, &meta.name, key)
+		{
+			cell.style = Some(tint.style.clone());
+		}
+		cell
 	}
 
 	fn need(&mut self, rows: Range<usize>) {
@@ -874,7 +883,7 @@ pub fn with_grid(app: &mut Tern, id: u64, slot: u32, f: &mut dyn FnMut(GridCtx<'
 		return;
 	};
 	let writable = view.writable();
-	let SqliteView { browse, db, .. } = view;
+	let SqliteView { browse, db, phone, .. } = view;
 	let BrowseView { tabs, display, colors, .. } = browse;
 	let Some(tab) = tabs.iter_mut().find(|t| t.uid == slot) else {
 		return;
@@ -882,8 +891,17 @@ pub fn with_grid(app: &mut Tern, id: u64, slot: u32, f: &mut dyn FnMut(GridCtx<'
 	let can =
 		writable && tab.meta.editable && tab.model.count() != RowCount::Unknown && !tab.missing;
 	let Tab { grid, model, query, meta, styles, .. } = tab;
-	let mut cells =
-		Cells { model, query, meta, styles, display, colors, db: db.as_deref(), editable: can };
+	let mut cells = Cells {
+		model,
+		query,
+		meta,
+		styles,
+		display,
+		colors,
+		db: db.as_deref(),
+		editable: can,
+		tint: phone.tint.as_ref(),
+	};
 	f(GridCtx { ui, grid: &mut grid.grid, model: &mut cells });
 }
 
@@ -909,6 +927,10 @@ pub fn grid_event(app: &mut Tern, id: u64, slot: u32, event: GridEvent) {
 		.map(|t| t.uid)
 		!= Some(slot)
 	{
+		return;
+	}
+	if super::phone::grid_event(app, id, &event) {
+		app.render();
 		return;
 	}
 	match event {
@@ -1004,6 +1026,7 @@ pub fn sync(
 	let dark = stencil_kit::Theme::current(ui) == stencil_kit::Theme::Dark;
 	let id = view.id;
 	let writable = view.writable();
+	let phone_on = view.phone.on;
 	let browse = &mut view.browse;
 	browse.display = Display::of(settings);
 	browse.colors = [
@@ -1088,8 +1111,22 @@ pub fn sync(
 		}
 		tab.model.follow_up(db);
 		tab.model.take_thumbs(ui);
-		tab.grid
-			.set_row_height(if adjust { row_height * 3.0 } else { row_height });
+		if phone_on {
+			super::phone::shape_grid(
+				&mut tab.grid.grid,
+				&tab.query,
+				&tab.meta,
+				&tab.settings,
+				&view.phone,
+			);
+		}
+		tab.grid.set_row_height(if phone_on {
+			super::phone::ROW_PX
+		} else if adjust {
+			row_height * 3.0
+		} else {
+			row_height
+		});
 		tab.grid.set_wrap(ui, adjust && settings.cell_word_wrap);
 		let can =
 			writable && tab.meta.editable && tab.model.count() != RowCount::Unknown && !tab.missing;
@@ -1103,6 +1140,7 @@ pub fn sync(
 			colors: &browse.colors,
 			db: Some(db),
 			editable: can,
+			tint: view.phone.tint.as_ref(),
 		};
 		if *model_seq != cells.model.seq() || grid.shape() != (cells.rows(), cells.columns()) {
 			*model_seq = cells.model.seq();
@@ -2197,6 +2235,13 @@ pub fn plot_feed(view: &SqliteView) -> Option<plot::Feed<'_>> {
 /// Edit Cell's Apply: writes `value` into `cell` (typed like an inline
 /// edit when it is text), then Edit Cell follows the new value.
 pub fn apply_cell(app: &mut Tern, id: u64, cell: &cell::CellRef, value: Value) {
+	// A new record's field on the phone: the value waits for Insert.
+	if super::phone::take_draft(app, id, cell, &value) {
+		let mut followed = cell.clone();
+		followed.value = value;
+		cell::follow(app, id, Some(followed));
+		return;
+	}
 	let Some(table) = cell.table.as_ref() else {
 		return;
 	};

@@ -440,6 +440,7 @@ fn mint(dir: PathBuf) -> Result<Code, String> {
 		name: crate::daemon::identity::hostname(),
 		user,
 		secret: offer.secret,
+		expires: Some(offer.expires),
 		addrs: pair::network_addrs(),
 	};
 	let qr = Arc::new(Qr::encode(&link.to_url())?);
@@ -455,6 +456,7 @@ fn headless_code() -> Code {
 		name: String::from("studio"),
 		user: String::from("you"),
 		secret: URL_SAFE_NO_PAD.encode([42; SECRET_LEN]),
+		expires: None,
 		addrs: vec![std::net::SocketAddr::from(([100, 101, 102, 103], 8376))],
 	};
 	let qr = Arc::new(Qr::encode(&link.to_url()).unwrap_or(Qr { size: 0, dark: Vec::new() }));

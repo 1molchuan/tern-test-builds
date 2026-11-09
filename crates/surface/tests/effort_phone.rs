@@ -1,0 +1,102 @@
+//! omp's thinking level on a phone: the model sheet's stops and the composer
+//! effort chip's pull-down both set it with the chip's `thinking.set` action,
+//! the level as its value.
+
+mod support;
+
+use serde_json::{Value, json};
+use stencil_surface::Output;
+use stencil_ui::NodeId;
+use support::Pane;
+
+impl Pane {
+	/// A phone pane whose dock holds omp's composer, its effort chip (`fx`)
+	/// at `high`.
+	fn phone_composer() -> Self {
+		let mut pane = Self::new();
+		pane.phone = true;
+		let chip = json!({"id": "fx", "k": "row", "p": {
+			"role": "omp.composer.effort", "actions": {"click": "thinking.cycle"}
+		}, "c": [
+			{"id": "fx/g", "k": "effort", "p": {"level": "high"}},
+			{"id": "fx/l", "k": "text", "p": {"text": "high"}}
+		]});
+		let composer = json!({"id": "k", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [chip]}
+		]});
+		pane.frame(json!([
+			["add", "main", "s1", null, {"id": "main", "k": "col"}],
+			["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [composer]}],
+			["add", "layer", "s1", null, {"id": "layer", "k": "col"}]
+		]));
+		pane.sync();
+		pane.sync();
+		pane
+	}
+
+	fn events(&mut self) -> Vec<Value> {
+		self
+			.view
+			.take()
+			.into_iter()
+			.filter_map(|out| match out {
+				Output::Event(ev) => Some(ev),
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// The attached element with class `class` and `data-v` = `v`.
+	fn by_value(&self, class: &str, v: &str) -> NodeId {
+		let ui = &self.app.ui;
+		ui.nodes
+			.iter()
+			.map(|(id, _)| id)
+			.find(|&id| {
+				ui.is_attached(id)
+					&& ui.has_class(id, class)
+					&& ui
+						.attr(id, "data-v")
+						.and_then(|a| a.text())
+						.is_some_and(|a| a == v)
+			})
+			.unwrap_or_else(|| panic!("no .{class}[data-v={v}]"))
+	}
+}
+
+/// The action the chip's `thinking.set` sends for `level`.
+fn set(level: &str) -> Value {
+	json!({"ev": "action", "id": "fx", "act": "thinking.set", "value": level, "sf": "s1"})
+}
+
+#[test]
+fn a_model_sheet_stop_sets_the_level_through_the_effort_chip() {
+	let mut pane = Pane::phone_composer();
+	pane.frame(json!([["add", "models", "layer", null, {"id": "models", "k": "picker", "p": {
+		"title": "Models", "noun": "models", "size": "lg", "layout": "rows", "state": "ready",
+		"items": [{"id": "demo/demo", "label": "demo/demo"}], "order": ["demo/demo"],
+		"selected": "demo/demo", "current": ["demo/demo"],
+		"actions": [{"id": "close", "label": "Close", "keys": ["esc"], "end": true}]
+	}}]]));
+	pane.sync();
+	pane.sync();
+	pane.events();
+	let low = pane.by_value("pk-stop", "low");
+	pane.click(low);
+	pane.sync();
+	assert!(pane.app.ui.has_class(low, "on"), "the tapped stop lights before omp follows");
+	assert!(pane.events().contains(&set("low")));
+}
+
+#[test]
+fn the_composer_pull_down_sets_the_level() {
+	let mut pane = Pane::phone_composer();
+	let chip = pane.el("fx").expect("the effort chip drawn");
+	pane.click(chip);
+	pane.sync();
+	assert!(pane.events().is_empty(), "a tap opens the levels instead of cycling");
+	let low = pane.by_value("sf-eff-opt", "low");
+	pane.click(low);
+	pane.sync();
+	assert_eq!(pane.events(), [set("low")]);
+}

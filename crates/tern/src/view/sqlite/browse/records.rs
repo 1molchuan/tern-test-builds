@@ -68,10 +68,25 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	}
 	// Dirty, undo and the rows follow the change.
 	view.submit("", true, Op::Refresh { schema: false });
+	let phone = view.phone.on;
 	for (job, result) in landed {
 		match (result, job.then) {
 			(Ok(rowid), then) => {
-				stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &job.done, "⌘Z undoes it");
+				// The phone names the change in its capsule instead.
+				if phone {
+					if let Some(view) = app.stage.sqlite_mut(id)
+						&& let Some(table) = view.browse.tab().map(|t| t.table.clone())
+					{
+						super::super::phone::noted_change(view, &table, job.done.clone());
+					}
+				} else {
+					stencil_kit::toast_level(
+						&mut app.ui,
+						ToastLevel::Success,
+						&job.done,
+						"⌘Z undoes it",
+					);
+				}
 				if then.select
 					&& let Some(tab) = app.stage.sqlite_mut(id).and_then(tab_mut)
 				{

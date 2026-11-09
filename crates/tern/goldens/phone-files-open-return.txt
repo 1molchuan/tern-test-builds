@@ -1,0 +1,29 @@
+# Back restores the caller as it stood (files-open-02, the owner's "b"): sample.rs scrolled down
+# with a selection, read again (Done puts the keyboard away); another file pushed over it takes the
+# keyboard's place, and Back by a finger puts sample.rs back at the same scroll with the same
+# selection, the pill at its foot and no keyboard.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open sample.rs
+file wait
+touch down 1 200 640
+touch move 1 200 240 steps 8
+touch up 1 200 240
+wait 600
+file select 610 640
+wait 200
+touch down 3 355 26
+touch up 3 355 26
+wait 300
+shot phone-files-open-return-caller
+file open links.txt
+file wait
+wait 600
+touch down 2 50 26
+touch up 2 50 26
+wait 900
+shot phone-files-open-return

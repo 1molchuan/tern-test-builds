@@ -47,6 +47,7 @@ pub(crate) mod api;
 mod drag;
 mod io;
 mod ops;
+mod phone;
 mod render;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod world;
@@ -151,6 +152,8 @@ struct Shown {
 	block: BoardBlock,
 	/// The phase.
 	phase: Phase,
+	/// Shown on the phone shell.
+	phone: bool,
 }
 
 /// One board block's mounted view.
@@ -236,6 +239,10 @@ pub struct BoardView {
 	refocus:   bool,
 	/// The width the toolbar was last fitted to (px).
 	width:     f32,
+	/// Shown on the phone shell (lane sections, the card page, the pill).
+	phone:     bool,
+	/// The phone's own nodes and state ([`phone`]).
+	ph:        phone::Ph,
 }
 
 impl BoardView {
@@ -903,6 +910,18 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		})
 		.collect();
 	serde_json::Value::Array(blocks)
+}
+
+/// The phone's levels above where block `id` is
+/// ([`super::phone_nav`]), root first; empty at its root: the card page
+/// sits under the board (`["TODO.md"]`).
+pub fn phone_crumbs(app: &Tern, id: u64) -> Vec<super::phone_nav::Crumb> {
+	phone::crumbs(app, id)
+}
+
+/// Goes up `levels` of block `id`'s [`phone_crumbs`]: the card page goes.
+pub fn phone_pop(app: &mut Tern, id: u64, levels: usize) {
+	phone::pop(app, id, levels);
 }
 
 #[cfg(test)]

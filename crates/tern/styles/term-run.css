@@ -1,0 +1,447 @@
+/* A terminal's program on the phone shell (html.tn-phone, view/term_run.rs):
+   the Stop pill and its signal menu while a program runs, the confirm sheet
+   destructive actions ask with, the exit line and recover bar of an ended
+   pane, the crashed pane's bar. Springs: smooth (.5s, 0); exits take half
+   the entrance. Under reduced motion everything fades. */
+
+html.tn-phone {
+	/* ---------- the bars at a pane's foot (exited, crashed): glass in the
+	   thumb's reach, over the home indicator */
+	.ta-bar {
+		position: absolute;
+		z-index: 9;
+		left: 10px;
+		right: 10px;
+		bottom: calc(var(--tn-home) + 4px);
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 8px;
+		border-radius: 28px;
+		background: var(--pop-bg);
+		-webkit-backdrop-filter: blur(24px) saturate(180%);
+		backdrop-filter: blur(24px) saturate(180%);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 18px 50px -12px rgba(0, 0, 0, 0.45),
+			inset 0 1px 0 var(--glass-hi);
+		pointer-events: auto;
+		animation: taBarIn 0.5s spring(500ms, 0) both;
+	}
+	/* a quiet button and the one white primary pill */
+	.ta-q,
+	.ta-primary {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		height: var(--tp-ctl);
+		padding: 0 16px;
+		border: 0;
+		border-radius: 999px;
+		font: 500 var(--tp-text) / 1 var(--sans);
+		letter-spacing: -0.01em;
+		white-space: nowrap;
+		.ico {
+			flex: none;
+			width: 16px;
+			height: 16px;
+		}
+	}
+	.ta-q {
+		color: var(--t1);
+		background-color: transparent;
+		&.done {
+			color: var(--ok);
+		}
+	}
+	.ta-primary {
+		margin-left: auto;
+		padding: 0 22px;
+		color: var(--panel);
+		background-color: var(--t1);
+		font-weight: 600;
+		--tp-tint: rgba(0, 0, 0, 0.12);
+		transition:
+			background-image 0.3s var(--out),
+			transform 0.3s spring(300ms, 0.3);
+		&:active {
+			transform: scale(0.95);
+			transition:
+				background-image 0s,
+				transform 0.12s var(--out);
+		}
+	}
+
+	/* ---------- the Stop pill: bottom right over the home indicator (and
+	   over the key row while typing: the pane stops above it) */
+	.ta-stop {
+		position: absolute;
+		z-index: 9;
+		right: 12px;
+		bottom: calc(var(--tn-home) + 12px);
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
+		gap: 8px;
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 0.2s var(--ease);
+		&.on {
+			opacity: 1;
+			pointer-events: auto;
+		}
+		&.on:not(.menu) {
+			animation: taFade 0.25s var(--out);
+		}
+	}
+	.ta-stop-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 9px;
+		height: var(--tp-ctl);
+		padding: 0 18px 0 16px;
+		border: 0;
+		border-radius: 999px;
+		font: 600 var(--tp-text) / 1 var(--sans);
+		letter-spacing: -0.01em;
+		color: var(--t1);
+		background-color: rgb(from var(--bad) r g b / 14%);
+		-webkit-backdrop-filter: blur(24px) saturate(180%);
+		backdrop-filter: blur(24px) saturate(180%);
+		box-shadow:
+			0 0 0 1px rgb(from var(--bad) r g b / 30%),
+			0 12px 30px -12px rgba(0, 0, 0, 0.5),
+			inset 0 1px 0 var(--glass-hi);
+		--tp-tint: rgb(from var(--bad) r g b / 18%);
+		&.tp-press.tp-btn:active {
+			transform: scale(0.95);
+		}
+	}
+	.ta-stop-sq {
+		width: 10px;
+		height: 10px;
+		border-radius: 2px;
+		background: var(--bad);
+	}
+	/* the back-to-live capsule steps left of the pill */
+	.tn-pane.ta-running .tv-back {
+		right: auto;
+		left: calc(12px + var(--tv-aside, 0px));
+	}
+
+	/* the signal menu grows up out of the pill */
+	.ta-sig-scrim {
+		position: absolute;
+		inset: 0;
+		z-index: 9;
+	}
+	.ta-sig {
+		width: 264px;
+		padding: 4px 0;
+		border-radius: 16px;
+		overflow: hidden;
+		background: var(--pop-bg);
+		-webkit-backdrop-filter: blur(30px) saturate(180%);
+		backdrop-filter: blur(30px) saturate(180%);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 24px 60px -16px rgba(0, 0, 0, 0.55),
+			inset 0 1px 0 var(--glass-hi);
+		transform-origin: 85% 100%;
+		animation: taGrow 0.5s spring(500ms, 0);
+	}
+	.ta-sig-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		height: var(--tp-row);
+		padding: 0 16px;
+		border: 0;
+		background-color: transparent;
+		color: var(--t1);
+		text-align: left;
+		& + .ta-sig-row {
+			box-shadow: inset 0 1px 0 var(--l2);
+		}
+		.ta-sig-l {
+			font: 400 16px/1 var(--sans);
+			letter-spacing: -0.012em;
+		}
+		.ta-sig-k {
+			flex: 1;
+			font: 400 13px/1 var(--mono);
+			color: var(--t3);
+		}
+		.ico {
+			flex: none;
+			width: 17px;
+			height: 17px;
+			color: var(--t2);
+		}
+		&.bad {
+			--tp-tint: rgb(from var(--bad) r g b / 16%);
+			.ta-sig-l,
+			.ico {
+				color: var(--bad);
+			}
+			.ta-sig-k {
+				color: rgb(from var(--bad) r g b / 70%);
+			}
+		}
+	}
+	.ta-sig-sep {
+		height: 8px;
+		background: rgba(0, 0, 0, 0.18);
+		box-shadow:
+			inset 0 1px 0 var(--l2),
+			inset 0 -1px 0 var(--l2);
+	}
+
+	/* ---------- the confirm sheet (alertdialog): the question over the
+	   red action, Cancel apart below; a scrim behind */
+	.ta-cf {
+		position: fixed;
+		inset: 0;
+		z-index: 200;
+		display: flex;
+		flex-direction: column;
+		justify-content: flex-end;
+		&.out {
+			pointer-events: none;
+			animation: taFadeOut 0.25s var(--ease) forwards;
+		}
+	}
+	.ta-cf-scrim {
+		position: absolute;
+		inset: 0;
+		background: rgba(0, 0, 0, 0.4);
+		animation: taFade 0.25s var(--out);
+	}
+	.ta-cf-sheet {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 0 10px calc(var(--tn-home) + 4px);
+		animation: taRise 0.5s spring(500ms, 0);
+	}
+	.ta-cf-card,
+	.ta-cf-cancel {
+		border-radius: 14px;
+		background-color: var(--pop-bg);
+		-webkit-backdrop-filter: blur(30px) saturate(180%);
+		backdrop-filter: blur(30px) saturate(180%);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			inset 0 1px 0 var(--glass-hi);
+	}
+	.ta-cf-card {
+		overflow: hidden;
+	}
+	.ta-cf-head {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: 16px 20px 14px;
+		text-align: center;
+		box-shadow: inset 0 -1px 0 var(--l2);
+	}
+	.ta-cf-t {
+		font: 600 var(--tp-meta) / 18px var(--sans);
+		color: var(--t2);
+	}
+	.ta-cf-m {
+		font: 400 var(--tp-meta) / 18px var(--sans);
+		color: var(--t3);
+		.ta-cf-mono {
+			font-family: var(--mono);
+			color: var(--t2);
+		}
+	}
+	.ta-cf-act,
+	.ta-cf-cancel {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 100%;
+		height: var(--tp-row-lg);
+		border: 0;
+		text-align: center;
+		font: 400 18px/1 var(--sans);
+		letter-spacing: -0.015em;
+	}
+	.ta-cf-act {
+		color: var(--bad);
+		background-color: transparent;
+		--tp-tint: rgb(from var(--bad) r g b / 16%);
+	}
+	.ta-cf-cancel {
+		font-weight: 600;
+		color: var(--accent-ink);
+	}
+
+	/* ---------- an ended pane: the scrollback stays at full contrast,
+	   ended by the exit line, and the recover bar sits at the foot */
+	.tn-pane.ta-exited {
+		.tv {
+			opacity: 1;
+		}
+		.tn-card-host {
+			display: block;
+			padding: 0;
+			zoom: 1;
+		}
+	}
+	.ta-exit-line {
+		position: absolute;
+		left: 12px;
+		right: 12px;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		height: 22px;
+		font: 400 13px/1 var(--mono);
+		color: var(--t3);
+		animation: taFade 0.3s var(--out);
+		&::before,
+		&::after {
+			content: '';
+			flex: 1;
+			height: 1px;
+			background: currentColor;
+			opacity: 0.6;
+		}
+		&::before {
+			flex: 0 0 40px;
+		}
+		&.bad {
+			color: rgb(from var(--bad) r g b / 80%);
+		}
+		&.low {
+			bottom: calc(var(--tn-home) + 128px);
+		}
+		.ta-exit-s {
+			font-weight: 700;
+		}
+	}
+	/* the crashed pane's bar stands over its crash page (`.tn-crash-cover`,
+	   z-index 40, or a screen surface's crashed view) */
+	.ta-crash {
+		z-index: 41;
+	}
+	.ta-exit {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 4px;
+		/* rises 300ms after the exit line draws */
+		animation: taBarIn 0.5s spring(500ms, 0) 0.3s both;
+	}
+	.ta-exit-h {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		height: var(--tp-ctl);
+		padding: 0 12px;
+	}
+	.ta-exit-ic .ico {
+		display: block;
+		width: 20px;
+		height: 20px;
+		color: var(--t2);
+	}
+	.ta-exit-t {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: 500 16px/1 var(--sans);
+		letter-spacing: -0.012em;
+		color: var(--t1);
+	}
+	.ta-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 26px;
+		padding: 0 10px;
+		border-radius: 999px;
+		font: 400 13px/1 var(--mono);
+		color: var(--t2);
+		background: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l2);
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+		&.bad {
+			color: var(--bad);
+			background: rgb(from var(--bad) r g b / 12%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b / 30%);
+		}
+	}
+	.ta-exit-time {
+		font: 400 13px/1 var(--mono);
+		color: var(--t3);
+	}
+	.ta-exit-row {
+		display: flex;
+		gap: 8px;
+		.ta-q,
+		.ta-primary {
+			flex: 1;
+			height: 48px;
+			margin: 0;
+		}
+		.ta-q {
+			background-color: var(--l2);
+		}
+	}
+}
+
+@keyframes taBarIn {
+	from {
+		opacity: 0;
+		transform: translateY(24px);
+	}
+}
+@keyframes taRise {
+	from {
+		transform: translateY(110%);
+	}
+}
+@keyframes taGrow {
+	from {
+		opacity: 0;
+		transform: scale(0.3);
+	}
+}
+@keyframes taFade {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes taFadeOut {
+	to {
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone {
+		.ta-bar,
+		.ta-cf-sheet,
+		.ta-sig {
+			animation-name: taFade;
+		}
+		.ta-exit {
+			animation: taFade 0.3s var(--out) 0.3s both;
+		}
+		.ta-primary:active,
+		.ta-stop-pill.tp-press.tp-btn:active {
+			transform: none;
+		}
+	}
+}

@@ -1,0 +1,286 @@
+//! The phone's switcher.
+//!
+//! A press on the top bar's title raises it. One pane
+//! fills the screen at a time, so the switcher lists this tab's panes
+//! (desktop splits; Add pane opens New with In tab chosen), the session's
+//! other tabs, and Parked for later, where each saved pane opens as a tab
+//! of its own or in this tab. The drawer's Parked row opens Parked for
+//! later alone ([`open_parked`]); a session head's `⋯` opens its actions
+//! ([`session_actions`]).
+
+use stencil_tern_icons::Icon;
+use stencil_ui::{NodeId, Ui, ui};
+
+use super::{
+	Tern,
+	commands::Command,
+	deck::{self, Card, Deck},
+	phone_sheet::{self, Row, Spec},
+	tabbar,
+	touch::{self, Haptic},
+};
+
+/// Opens the switcher.
+pub fn open(app: &mut Tern) {
+	let Some(tab) = app.session.tab() else {
+		return;
+	};
+	let leaves = tab.root.leaves();
+	let n = leaves.len();
+	let title = if n > 1 {
+		format!("{n} panes in this tab")
+	} else {
+		String::from("Switch tab")
+	};
+	phone_sheet::open(app, Spec::new(title).class("pw-switch"), |app, parts| {
+		fill(app, parts.page);
+	});
+}
+
+/// Opens Parked for later alone (the drawer's Parked row).
+pub fn open_parked(app: &mut Tern) {
+	phone_sheet::open(
+		app,
+		Spec::new("Parked for later")
+			.class("pw-switch")
+			.at(phone_sheet::Detent::Medium),
+		|app, parts| parked(app, parts.page, false),
+	);
+}
+
+/// Fills the switcher's page: this tab's panes, the session's other tabs,
+/// then Parked for later.
+fn fill(app: &mut Tern, page: NodeId) {
+	let s = &app.session;
+	let Some(tab) = s.tab() else {
+		return;
+	};
+	let tab_id = tab.id;
+	let leaves = tab.root.leaves();
+	let n = leaves.len();
+	let panes: Vec<(u64, Card, String, String, bool, bool)> = leaves
+		.iter()
+		.enumerate()
+		.filter_map(|(i, &id)| {
+			let p = s.pane(id)?;
+			let sub = match p.running.as_ref().filter(|_| p.busy()) {
+				Some(run) => format!("{} of {n} · {}", i + 1, run.line),
+				None => format!("{} of {n} · {}", i + 1, s.place(p).label),
+			};
+			Some((id, Card::of(s, p), p.label(), sub, id == tab.focus, p.busy()))
+		})
+		.collect();
+	let space = s.current_space().name.clone();
+	let others: Vec<_> = tabbar::tab_rows(app, app.session.space)
+		.into_iter()
+		.filter(|row| row.id != tab_id)
+		.collect();
+	let ui = &mut app.ui;
+	ui!(ui, page =>
+		<div class="pw-head">
+			<h3 class="ps-section">{if n > 1 { "Panes in this tab" } else { "This tab" }}</h3>
+			<button class="pw-add tp-press tp-btn" type="button" data-key="add-pane"
+				on:click={|app: &mut Tern, _| {
+					phone_sheet::close(app);
+					super::phone_new::open_in_tab(app);
+				}}><i:plus/>"Add pane"</button>
+		</div>
+	);
+	super::phone_peek::switch_row(app, page);
+	let ui = &mut app.ui;
+	let group = phone_sheet::group(ui, page, "Panes in this tab");
+	for (id, card, label, sub, on, busy) in panes {
+		let deck = Deck { cards: vec![card], ..Deck::default() };
+		let row = item(ui, group, &deck, &label, &sub, on, busy);
+		ui.on(row, stencil_ui::EventKind::Click, move |app: &mut Tern, _| {
+			phone_sheet::close(app);
+			if app.session.focus_id() != Some(id) {
+				touch::haptic(app, Haptic::Selection);
+				app.session.focus(id);
+			}
+			app.render();
+		});
+	}
+	if !others.is_empty() {
+		phone_sheet::section(ui, page, &format!("Other tabs in {space}"));
+		let group = phone_sheet::group(ui, page, "Other tabs");
+		for row in others {
+			let index = row.index;
+			let sub = if row.sub == row.title {
+				String::new()
+			} else {
+				row.sub.clone()
+			};
+			let node = item(ui, group, &row.deck, &row.title, &sub, false, false);
+			ui.on(node, stencil_ui::EventKind::Click, move |app: &mut Tern, _| {
+				phone_sheet::close(app);
+				touch::haptic(app, Haptic::Selection);
+				app.session.select_tab(index);
+				app.render();
+			});
+		}
+	}
+	parked(app, page, true);
+}
+
+/// Lists the session's parked panes into `page`, each with Open tab and In
+/// tab (under a heading when `headed`; an empty list says so unless
+/// `headed`, where it shows nothing).
+fn parked(app: &mut Tern, page: NodeId, headed: bool) {
+	let s = &app.session;
+	let cards: Vec<(u64, Card, String, String)> = s
+		.park()
+		.cards()
+		.filter_map(|id| {
+			let p = s.pane(id)?;
+			let sub = s.place(p).label;
+			Some((id, Card::of(s, p), p.label(), sub))
+		})
+		.collect();
+	let ui = &mut app.ui;
+	if cards.is_empty() {
+		if !headed {
+			ui!(ui, page => <p class="pw-none">"Nothing is parked. Park a pane from ⋯ or a tab's swipe; it waits here."</p>);
+		}
+		return;
+	}
+	if headed {
+		phone_sheet::section(ui, page, &format!("Parked for later · {}", cards.len()));
+	}
+	let group = phone_sheet::group(ui, page, "Parked for later");
+	for (id, card, label, sub) in cards {
+		let r = ui!(ui, group =>
+			<div class="ps-row lg pw-row pw-parked" role="group" aria-label={label.clone()}>
+				<span ref=dk class="pw-dk" aria-hidden="true"/>
+				<span class="pw-tx"><span class="pw-tt">{label.clone()}</span><span class="pw-sub">{sub}</span></span>
+				<button class="pw-deal tp-press tp-btn" type="button"
+					aria-label={format!("Open {label} as a tab")}
+					on:click={move |app: &mut Tern, _| unpark(app, id, true)}>"Open tab"</button>
+				<button class="pw-deal pw-in tp-press tp-btn" type="button"
+					aria-label={format!("Open {label} in this tab")}
+					on:click={move |app: &mut Tern, _| unpark(app, id, false)}>"In tab"</button>
+			</div>
+		);
+		deck::mount(ui, r.dk, &Deck { cards: vec![card], ..Deck::default() }, None);
+	}
+}
+
+/// Brings parked pane `pane` back: into a tab of its own, or this tab.
+fn unpark(app: &mut Tern, pane: u64, own_tab: bool) {
+	phone_sheet::close(app);
+	touch::haptic(app, Haptic::Light);
+	super::park::deal(app, pane);
+	if own_tab && app.session.tab().is_some_and(|t| t.root.leaves().len() > 1) {
+		app.session.move_pane_to_new_tab(pane);
+		app.render();
+	}
+}
+
+/// A switcher row (`.ps-row.lg.pw-row`): icon, title, line, a check while
+/// it shows (`on`) and a live dot while it runs (`busy`).
+fn item(
+	ui: &mut Ui<Tern>,
+	group: NodeId,
+	deck: &Deck,
+	title: &str,
+	sub: &str,
+	on: bool,
+	busy: bool,
+) -> NodeId {
+	let r = ui!(ui, group =>
+		<button class="ps-row lg pw-row tp-press" class:on={on} type="button"
+			aria-current={if on { "true" } else { "false" }}
+			aria-label={if sub.is_empty() { title.to_owned() } else { format!("{title}, {sub}") }}>
+			<span ref=dk class="pw-dk" aria-hidden="true"/>
+			<span class="pw-tx"><span class="pw-tt">{title.to_owned()}</span><span ref=sub class="pw-sub">{sub.to_owned()}</span></span>
+			<span ref=live class="pw-live" aria-hidden="true"/>
+			<span ref=check class="pw-check" aria-hidden="true"><i:check/></span>
+		</button>
+	);
+	ui.set_attr(r.sub, "hidden", sub.is_empty());
+	ui.set_attr(r.live, "hidden", !busy || on);
+	ui.set_attr(r.check, "hidden", !on);
+	deck::mount(ui, r.dk, deck, None);
+	r.root
+}
+
+/// Session `id`'s actions (its drawer head's `⋯`): rename, note, lock, move,
+/// close.
+pub fn session_actions(app: &mut Tern, id: u64) {
+	let Some(space) = app.session.space_of(id) else {
+		return;
+	};
+	let (name, locked) = (space.name.clone(), space.locked);
+	let ids: Vec<u64> = app
+		.session
+		.host_spaces(crate::session::hosts::host_of(id))
+		.iter()
+		.map(|s| s.id)
+		.collect();
+	let at = ids.iter().position(|&s| s == id).unwrap_or(0);
+	let (first, last) = (at == 0, at + 1 == ids.len());
+	phone_sheet::open(
+		app,
+		Spec::new(name)
+			.sub("Session")
+			.at(phone_sheet::Detent::Medium)
+			.class("pw-space"),
+		move |app, parts| {
+			let ui = &mut app.ui;
+			let group = phone_sheet::group(ui, parts.page, "Session");
+			Row::new("Rename…")
+				.icon(Icon::Pen)
+				.on_click(move |app| {
+					phone_sheet::close(app);
+					let anchor = super::phone::top_bar(app);
+					super::menus::rename_session(app, id, anchor);
+				})
+				.mount(ui, group);
+			Row::new("Session note")
+				.icon(Icon::Note)
+				.on_click(move |app| {
+					phone_sheet::close(app);
+					super::phone::close(app);
+					app.session.switch_space(id);
+					Command::SessionNote.run(app);
+				})
+				.mount(ui, group);
+			Row::new("Locked")
+				.icon(Icon::Lock)
+				.switch(locked, move |app, on| {
+					app.session.set_locked(id, on);
+					app.render();
+				})
+				.mount(ui, group);
+			let group = phone_sheet::group(ui, parts.page, "Order");
+			Row::new("Move up")
+				.icon(Icon::ArrowUp)
+				.disabled(first)
+				.on_click(move |app| {
+					app.session.move_space(id, -1);
+					phone_sheet::close(app);
+					app.render();
+				})
+				.mount(ui, group);
+			Row::new("Move down")
+				.icon(Icon::ArrowDown)
+				.disabled(last)
+				.on_click(move |app| {
+					app.session.move_space(id, 1);
+					phone_sheet::close(app);
+					app.render();
+				})
+				.mount(ui, group);
+			let group = phone_sheet::group(ui, parts.page, "Close");
+			Row::new("Close session…")
+				.icon(Icon::X)
+				.destructive()
+				.on_click(move |app| {
+					phone_sheet::close(app);
+					super::guard::close(app, super::guard::Target::Space(id));
+					app.render();
+				})
+				.mount(ui, group);
+		},
+	);
+}

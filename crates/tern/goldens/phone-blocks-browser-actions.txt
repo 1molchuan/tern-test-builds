@@ -1,0 +1,17 @@
+# A browser block on the phone with its ⋯ sheet up: Reload and Find on page, then Copy link, Share…
+# and Open in Safari, then Website data (the page's store) and Web Inspector. Find on page pushes a
+# page with its field.
+size 390 844 3
+phone
+home-indicator 34
+ready
+browser open "example.com"
+webview ".tn-pane.on .kit-web-page" url "https://example.com/"
+webview ".tn-pane.on .kit-web-page" title "Example Domain"
+webview ".tn-pane.on .kit-web-page" history true false
+click .tn-pane.on .bw-more
+wait 700
+shot phone-blocks-browser-actions
+click .ps-row[data-key=find]
+wait 600
+shot phone-blocks-browser-find

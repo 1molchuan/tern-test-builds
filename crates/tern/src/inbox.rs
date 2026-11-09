@@ -34,6 +34,21 @@ pub fn done_detail(line: &str, status: i32, took: Option<Duration>) -> String {
 	detail
 }
 
+/// A finished command's parts back from its [`done_detail`]: the command
+/// line (empty when none was known), the exit status and how long it ran.
+/// `None` for any other detail.
+pub fn done_parts(detail: &str) -> Option<(&str, i32, Option<&str>)> {
+	let (line, rest) = match detail.rsplit_once(" · exit ") {
+		Some((line, rest)) => (line, rest),
+		None => ("", detail.strip_prefix("exit ")?),
+	};
+	let (status, took) = match rest.split_once(" · ") {
+		Some((status, took)) => (status, Some(took)),
+		None => (rest, None),
+	};
+	Some((line, status.parse().ok()?, took))
+}
+
 /// The detail of a program that exited: `exit 130 · ~/src/app`.
 pub fn exited_detail(status: i32, place: &str) -> String {
 	format!("exit {status} · {place}")
@@ -98,12 +113,15 @@ pub struct Inbox {
 	next:    u64,
 	/// Entries note the wall time (never in headless sessions).
 	clock:   bool,
+	/// Tabs whose alerts are muted ([`Session::mute_tab`]): nothing they do
+	/// is recorded.
+	muted:   Vec<u64>,
 }
 
 impl Inbox {
 	/// An empty inbox; `clock`: note when entries arrive.
 	pub const fn new(clock: bool) -> Self {
-		Self { entries: Vec::new(), next: 0, clock }
+		Self { entries: Vec::new(), next: 0, clock, muted: Vec::new() }
 	}
 
 	/// Every entry, newest first.
@@ -163,6 +181,38 @@ impl Inbox {
 		self.entries.clear();
 	}
 
+	/// Takes out the entries numbered in `seqs`, newest first.
+	pub fn take(&mut self, seqs: &[u64]) -> Vec<Entry> {
+		let (taken, kept) = std::mem::take(&mut self.entries)
+			.into_iter()
+			.partition(|e| seqs.contains(&e.seq));
+		self.entries = kept;
+		taken
+	}
+
+	/// Puts entries taken out ([`Self::take`]) back in their places, unless
+	/// their pane has a newer entry of the same kind by now (it took their
+	/// place, as a repeat does).
+	pub fn restore(&mut self, entries: Vec<Entry>) {
+		for e in entries {
+			let kind = Kind::of(e.alert);
+			let taken = self
+				.entries
+				.iter()
+				.any(|n| n.pane == e.pane && Kind::of(n.alert) == kind);
+			if taken || self.entries.iter().any(|n| n.seq == e.seq) {
+				continue;
+			}
+			let at = self.entries.partition_point(|n| n.seq > e.seq);
+			self.entries.insert(at, e);
+		}
+	}
+
+	/// Whether tab `tab`'s alerts are muted.
+	pub fn muted(&self, tab: u64) -> bool {
+		self.muted.contains(&tab)
+	}
+
 	/// Keeps only the entries whose pane `alive` accepts.
 	pub fn retain_panes(&mut self, alive: impl Fn(u64) -> bool) {
 		self.entries.retain(|e| alive(e.pane));
@@ -184,6 +234,9 @@ impl Session {
 	/// calls for attention moves to its deck's calling stack
 	/// ([`crate::session::park`]).
 	pub fn record(&mut self, pane: u64, alert: Alert, detail: String) {
+		if self.pane_tab(pane).is_some_and(|t| self.inbox.muted(t.id)) {
+			return;
+		}
 		let Some(p) = self.pane_mut(pane) else {
 			return;
 		};
@@ -212,6 +265,61 @@ impl Session {
 		self.version += 1;
 	}
 
+	/// Takes the entries numbered in `seqs` out of the inbox, their panes'
+	/// marks following what is left; they come back with
+	/// [`Self::restore_entries`] (Undo).
+	pub fn take_entries(&mut self, seqs: &[u64]) -> Vec<Entry> {
+		let taken = self.inbox.take(seqs);
+		self.remark(taken.iter().map(|e| e.pane));
+		taken
+	}
+
+	/// Puts entries taken out back (Undo): those whose pane is gone stay
+	/// out, and their panes' marks come back.
+	pub fn restore_entries(&mut self, entries: Vec<Entry>) {
+		let alive: Vec<Entry> = entries
+			.into_iter()
+			.filter(|e| self.pane(e.pane).is_some())
+			.collect();
+		#[expect(
+			clippy::needless_collect,
+			reason = "`alive` moves into the inbox before the panes are remarked"
+		)]
+		let panes: Vec<u64> = alive.iter().map(|e| e.pane).collect();
+		self.inbox.restore(alive);
+		self.remark(panes.into_iter());
+	}
+
+	/// Mutes tab `tab`'s alerts (`on`), taking its entries out (returned, for
+	/// Undo), or lets them through again.
+	pub fn mute_tab(&mut self, tab: u64, on: bool) -> Vec<Entry> {
+		self.inbox.muted.retain(|&t| t != tab);
+		if !on {
+			self.version += 1;
+			return Vec::new();
+		}
+		self.inbox.muted.push(tab);
+		let seqs: Vec<u64> = self
+			.inbox
+			.entries()
+			.iter()
+			.filter(|e| self.pane_tab(e.pane).is_some_and(|t| t.id == tab))
+			.map(|e| e.seq)
+			.collect();
+		self.take_entries(&seqs)
+	}
+
+	/// Marks `panes` with their newest entry left.
+	fn remark(&mut self, panes: impl Iterator<Item = u64>) {
+		for pane in panes {
+			let latest = self.inbox.latest(pane);
+			if let Some(p) = self.pane_mut(pane) {
+				p.alert = latest;
+			}
+		}
+		self.version += 1;
+	}
+
 	/// Clears the inbox and every pane's unseen mark (Clear all).
 	pub fn clear_inbox(&mut self) {
 		self.inbox.clear();
@@ -229,6 +337,8 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+	use std::time::Duration;
+
 	use super::*;
 
 	fn seqs(inbox: &Inbox) -> Vec<(u64, Alert, u32)> {
@@ -323,5 +433,54 @@ mod tests {
 		inbox.push(4, Alert::Bell, String::new());
 		inbox.clear();
 		assert_eq!(inbox.len(), 0);
+	}
+
+	#[test]
+	fn a_finished_commands_detail_reads_back() {
+		let took = Some(Duration::from_secs(84));
+		let detail = done_detail("cargo test · exit 1", 101, took);
+		assert_eq!(done_parts(&detail), Some(("cargo test · exit 1", 101, Some("1m 24s"))));
+		assert_eq!(done_parts(&done_detail("", 0, None)), Some(("", 0, None)));
+		assert_eq!(done_parts("Rang the bell"), None);
+	}
+
+	#[test]
+	fn taken_entries_come_back_unless_a_repeat_took_their_place() {
+		let mut inbox = Inbox::default();
+		inbox.push(1, Alert::Bell, String::new());
+		inbox.push(2, Alert::Waiting, String::new());
+		inbox.push(3, Alert::Done(1), String::new());
+		let all: Vec<u64> = inbox.entries().iter().map(|e| e.seq).collect();
+		let taken = inbox.take(&all[..2]);
+		assert_eq!(seqs(&inbox), [(1, Alert::Bell, 1)]);
+		// Pane 3 failed again meanwhile: its newer entry stays, the old one
+		// doesn't come back beside it.
+		inbox.push(3, Alert::Done(2), String::new());
+		inbox.restore(taken);
+		assert_eq!(seqs(&inbox), [
+			(3, Alert::Done(2), 1),
+			(2, Alert::Waiting, 1),
+			(1, Alert::Bell, 1)
+		]);
+	}
+
+	#[test]
+	fn a_muted_tab_records_nothing_and_undo_brings_its_entries_back() {
+		let mut s = session();
+		let id = s.focus_id().expect("a pane");
+		let tab = s.pane_tab(id).map(|t| t.id).expect("its tab");
+		s.new_tab();
+		s.record(id, Alert::Done(1), String::from("make · exit 1"));
+		let taken = s.mute_tab(tab, true);
+		assert_eq!(taken.len(), 1);
+		assert!(s.inbox.is_empty());
+		assert_eq!(s.pane(id).and_then(|p| p.alert), None);
+		s.record(id, Alert::Bell, String::new());
+		assert!(s.inbox.is_empty(), "muted");
+		s.mute_tab(tab, false);
+		s.restore_entries(taken);
+		assert_eq!(s.pane(id).and_then(|p| p.alert), Some(Alert::Done(1)));
+		s.record(id, Alert::Bell, String::new());
+		assert_eq!(s.inbox.len(), 2);
 	}
 }

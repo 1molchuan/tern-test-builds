@@ -62,6 +62,14 @@ const BASE: Rgba = Rgba::new(0.74, 0.75, 0.78, 1.0);
 /// Width of point-cloud splats, CSS px.
 const POINT_SIZE: f32 = 2.0;
 
+/// How fast the turntable ([`ModelStage::set_spin`]) turns the model, as
+/// a drag to the right would (CSS px per second): about a turn in 16 s.
+const SPIN_PX_PER_S: f32 = 48.0;
+
+/// Longest step the turntable takes between two frames (s): a stalled
+/// frame doesn't jump the model ahead.
+const SPIN_MAX_STEP: f32 = 0.1;
+
 /// Zoom per CSS px of mouse wheel (a 100 px notch zooms ×1.22).
 const WHEEL_ZOOM: f32 = 0.002;
 
@@ -325,6 +333,14 @@ struct State {
 	/// What paints draw the model with: gfx keeps its render while the
 	/// view and look hold.
 	render:   Arc<ModelNode>,
+	/// The turntable turns the model ([`ModelStage::set_spin`]): the
+	/// document time (ms) it last turned it, `None` before its first frame.
+	#[expect(
+		clippy::option_option,
+		reason = "outer: whether the turntable runs; inner: the time it last turned, None before \
+		          its first frame"
+	)]
+	spin:     Option<Option<f64>>,
 }
 
 impl State {
@@ -479,6 +495,7 @@ impl ModelStage {
 				actions: Vec::new(),
 				base: VarColor::default(),
 				render: ModelNode::new(),
+				spin: None,
 			})),
 		}
 	}
@@ -690,12 +707,44 @@ impl ModelStage {
 			.map_or_default(|b| b.dropped)
 	}
 
-	/// Flies the camera home (jumps under reduced motion).
+	/// Flies the camera home (jumps under reduced motion); the turntable
+	/// stops.
 	pub fn reset<A: 'static>(&self, ui: &mut Ui<A>) {
 		let mut st = self.state.borrow_mut();
+		st.spin = None;
 		let (now, instant) = (ui.now, ui.reduced_motion);
 		st.home(now, instant);
 		repaint(ui, &st);
+	}
+
+	/// Makes orbiting drags rubber-band at the poles, springing back on
+	/// release (a touch screen's orbit, [`Orbit::set_elastic`]); off at
+	/// first.
+	pub fn set_elastic(&self, on: bool) {
+		self.state.borrow_mut().orbit.set_elastic(on);
+	}
+
+	/// Starts (`on`) or stops the turntable: the examined model turns about
+	/// its upright axis on its own, a turn in about 16 s, pausing while a
+	/// drag holds it. First-person navigation (a VRML scene walking or
+	/// flying) doesn't turn.
+	pub fn set_spin<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
+		let mut st = self.state.borrow_mut();
+		if st.spin.is_some() == on {
+			return;
+		}
+		st.spin = on.then_some(None);
+		repaint(ui, &st);
+	}
+
+	/// Whether the turntable turns the model ([`Self::set_spin`]).
+	pub fn spinning(&self) -> bool {
+		self.state.borrow().spin.is_some()
+	}
+
+	/// The element drawing the stage, once mounted.
+	pub(crate) fn node(&self) -> Option<NodeId> {
+		self.state.borrow().node
 	}
 
 	/// Whether the user moved the camera since it was last home.
@@ -966,7 +1015,19 @@ impl Painted for StagePaint {
 /// and the matrices to draw with (kept for pointer rays).
 fn step(st: &mut State, now: f64, aspect: f32) -> (bool, Matrices) {
 	st.aspect = aspect;
-	let mut moving = st.mode.gait().is_none() && st.orbit.tick(now);
+	if let Some(last) = st.spin
+		&& st.mode.gait().is_none()
+	{
+		if st.drag.is_none() {
+			#[expect(clippy::cast_possible_truncation, reason = "seconds within a frame")]
+			let dt =
+				last.map_or(0.0, |last| (((now - last) / 1000.0) as f32).clamp(0.0, SPIN_MAX_STEP));
+			st.orbit.rotate([SPIN_PX_PER_S * dt, 0.0]);
+		}
+		st.spin = Some(Some(now));
+	}
+	let spinning = st.spin.is_some() && st.mode.gait().is_none();
+	let mut moving = (st.mode.gait().is_none() && st.orbit.tick(now)) || spinning;
 	if st.scene.is_some() {
 		moving |= live(st, now);
 	}
@@ -1157,6 +1218,7 @@ fn up<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 			#[expect(clippy::cast_possible_truncation, reason = "px/s, clamped by the tracker")]
 			st.orbit.fling([vx as f32, vy as f32], ev.time);
 		},
+		Grip::Orbit => st.orbit.release(),
 		_ => {},
 	}
 	repaint(ui, &st);
@@ -1172,6 +1234,7 @@ fn lost<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 	if drag.grip == Grip::Sensor {
 		point(ui, &mut st, ev, false, true);
 	}
+	st.orbit.release();
 	if let Some(node) = st.node.filter(|&n| ui.contains(n)) {
 		ui.remove_class(node, "dragging");
 	}

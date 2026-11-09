@@ -31,7 +31,7 @@ use stencil_kit::{
 	Dialog as KitDialog, DialogHandle, DialogSize, SubmitPolicy, TextArea, TextField,
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, ui};
+use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, ui};
 
 use super::{
 	Origin,
@@ -167,13 +167,15 @@ pub struct Dialog {
 	fields:             Vec<(F, NodeId)>,
 	/// The mounted kit dialog.
 	handle:             Option<DialogHandle>,
-	/// The resolved-URL line (Add Remote).
+	/// The resolved-URL line (Add Remote, the phone's Clone).
 	preview:            Option<NodeId>,
+	/// The phone Clone's Clone into path.
+	into:               Option<NodeId>,
 	/// The subject length counter (Edit Message).
 	counter:            Option<NodeId>,
 	/// The primary button.
 	primary:            NodeId,
-	/// Add Remote's provider.
+	/// Add Remote's (and the phone Clone's) provider.
 	provider:           Provider,
 	/// Values carried across a rebuild (provider switch).
 	draft:              Vec<(F, String)>,
@@ -185,6 +187,9 @@ pub struct Dialog {
 	pub(super) pickers: Vec<Picker>,
 	/// What held focus when the dialog opened (it returns there on close).
 	prior:              Option<NodeId>,
+	/// The phone's “Check out after creating” switch is off (remembered
+	/// while Tern runs; on by default).
+	no_checkout:        bool,
 }
 
 /// Opens `form` on `origin`'s repository (replacing any open dialog and
@@ -219,6 +224,7 @@ pub fn close(app: &mut Tern) {
 	d.pickers.clear();
 	d.fields.clear();
 	d.preview = None;
+	d.into = None;
 	d.counter = None;
 	let prior = d.prior.take();
 	d.root = None;
@@ -409,8 +415,14 @@ fn start_dir(app: &Tern) -> String {
 		)
 }
 
-/// The card's copy for `form`.
+/// The card's copy for `form`. The phone's form sheet names its header
+/// button with the bare verb beside the title (git-repo-10: “New branch”,
+/// Create), where the desktop's footer button names the object too.
 fn spec(app: &Tern, form: &Form) -> Spec {
+	let phone = crate::view::phone::on(app);
+	let verb = |desktop: &'static str, phone_verb: &'static str| {
+		if phone { phone_verb } else { desktop }
+	};
 	let base = |icon, title: &str, sub: String, action: &str| Spec {
 		icon,
 		title: title.to_owned(),
@@ -429,7 +441,7 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 			);
 			Spec {
 				note: Some((Icon::Check, String::from("Checked out right after it is created."))),
-				..base(Icon::Branch, "New branch", sub, "Create branch")
+				..base(Icon::Branch, "New branch", sub, verb("Create branch", "Create"))
 			}
 		},
 		Form::RenameBranch { name } => base(Icon::Pen, "Rename branch", name.clone(), "Rename"),
@@ -439,7 +451,12 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 				note: signed.then(|| {
 					(Icon::Lock, String::from("Signed with your GPG key (Preferences › Git)."))
 				}),
-				..base(Icon::Tag, "New tag", format!("At {}", commit_line(app, at)), "Create tag")
+				..base(
+					Icon::Tag,
+					"New tag",
+					format!("At {}", commit_line(app, at)),
+					verb("Create tag", "Create"),
+				)
 			}
 		},
 		Form::EditMessage { .. } => {
@@ -455,13 +472,13 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 					Icon::Message,
 					"Edit commit message",
 					format!("HEAD · {}", head.unwrap_or_default()),
-					"Save message",
+					verb("Save message", "Save"),
 				)
 			}
 		},
 		Form::AddRemote => {
 			let name = repo(app).map_or_default(|r| r.snap.name.clone());
-			base(Icon::Globe, "Add remote", name, "Add remote")
+			base(Icon::Globe, "Add remote", name, verb("Add remote", "Add"))
 		},
 		Form::InitRepo => {
 			let branch = app.session.settings.git.default_branch_name.clone();
@@ -514,7 +531,7 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 					Icon::Wand,
 					"Stage with AI",
 					super::fmt::count(n, "unstaged file", "unstaged files"),
-					"Stage matches",
+					verb("Stage matches", "Stage"),
 				)
 			}
 		},
@@ -558,6 +575,7 @@ fn build(app: &mut Tern) {
 	app.git.dialog.fields.clear();
 	app.git.dialog.pickers.clear();
 	app.git.dialog.preview = None;
+	app.git.dialog.into = None;
 	app.git.dialog.counter = None;
 	let s = spec(app, &form);
 	let ui = &mut app.ui;
@@ -587,6 +605,10 @@ fn build(app: &mut Tern) {
 		ui.add_class(primary, "dlg-go");
 	}
 	ui.on(handle.card, EventKind::KeyDown, keydown);
+	if crate::view::phone::on(app) && !matches!(form, Form::Confirm { .. } | Form::DiscardRows) {
+		header_actions(&mut app.ui, &handle);
+	}
+	let ui = &mut app.ui;
 	app.git.dialog.root = Some(handle.layer);
 	app.git.dialog.card = handle.card;
 	app.git.dialog.handle = Some(handle);
@@ -608,12 +630,38 @@ fn build(app: &mut Tern) {
 	revalidate(app);
 }
 
+/// The phone's form sheet (git-repo-10): Cancel leads its header and the
+/// primary action trails it, over the fields and above the keyboard; the
+/// foot and × go (`.gp-hacts`, git-repo-phone.css).
+fn header_actions(ui: &mut Ui<Tern>, handle: &DialogHandle) {
+	let find = |ui: &Ui<Tern>, parent: NodeId, class: &str| {
+		ui.children(parent)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, class))
+	};
+	let Some(head) = find(ui, handle.card, "mdl-head") else {
+		return;
+	};
+	if let Some(cancel) = find(ui, handle.foot, "mdl-cancel") {
+		let first = ui.children(head).first().copied();
+		ui.insert_before(head, cancel, first);
+	}
+	if let Some(primary) = handle.primary {
+		ui.append(head, primary);
+	}
+	ui.add_class(handle.card, "gp-hacts");
+}
+
 /// Mounts `form`'s fields into `parent`; returns whether one is
 /// multi-line (Enter breaks lines, ⌘Enter submits).
 fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 	match form {
-		Form::CreateBranch { .. } => {
+		Form::CreateBranch { at } => {
 			input(app, parent, F::Name, "Branch name", "feature/my-change", "", true);
+			if crate::view::phone::on(app) {
+				phone_branch_extras(app, parent, at.as_deref());
+			}
 			false
 		},
 		Form::RenameBranch { name } => {
@@ -650,6 +698,10 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 		Form::InitRepo => {
 			let source = host_source(app);
 			picker(app, parent, F::Path, "Folder", "~/", Kind::Dir, source);
+			false
+		},
+		Form::Clone if crate::view::phone::on(app) => {
+			phone_clone_fields(app, parent);
 			false
 		},
 		Form::Clone => {
@@ -692,8 +744,130 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 	}
 }
 
-/// Add Remote: the provider strip, then its fields and the resolved URL.
+/// The phone's New branch extras under the name: prefix chips from the
+/// existing branch folders (a tap puts the prefix in front of the name) and
+/// Clear, the commit it starts at, and a remembered “Check out after
+/// creating” switch.
+fn phone_branch_extras(app: &mut Tern, parent: NodeId, at: Option<&str>) {
+	let (prefixes, start) = match repo(app) {
+		Some(r) => {
+			let mut p: Vec<String> = r
+				.snap
+				.branches
+				.iter()
+				.filter(|b| b.remote.is_none())
+				.filter_map(|b| b.name.split_once('/').map(|(f, _)| format!("{f}/")))
+				.collect();
+			p.sort();
+			p.dedup();
+			let at = at
+				.map(str::to_owned)
+				.or_else(|| r.snap.head.oid().map(str::to_owned));
+			(p, at)
+		},
+		None => (Vec::new(), None),
+	};
+	let start = start.map_or_default(|id| commit_line(app, &id));
+	let on = !app.git.dialog.no_checkout;
+	let ui = &mut app.ui;
+	let r = ui!(ui, parent =>
+		<div class="gp-fx">
+			<div ref=chips class="gp-fchips"/>
+			<div class="dlg-lbl">"Starts at"</div>
+			<div class="gp-fcard">
+				<div class="gp-frow"><i:commit/><span class="mono">{start}</span></div>
+				<button ref=sw class="gp-frow gp-fsw" role="switch"
+					aria-checked={if on { "true" } else { "false" }}>
+					<span>"Check out after creating"</span><span class="ps-sw" aria-hidden="true"><i/></span>
+				</button>
+			</div>
+		</div>
+	);
+	for prefix in prefixes.into_iter().map(Some).chain([None]) {
+		let label = prefix.clone().unwrap_or_else(|| String::from("Clear"));
+		let chip =
+			ui!(ui, r.chips => <button class="gp-fchip mono tp-press tp-btn">{label}</button>).root;
+		ui.on(chip, EventKind::Click, move |app: &mut Tern, _| {
+			let Some(node) = field(app, F::Name) else {
+				return;
+			};
+			let text = app.ui.input_value(node).to_owned();
+			let leaf = text
+				.rsplit_once('/')
+				.map_or(text.as_str(), |(_, l)| l)
+				.to_owned();
+			let next = match &prefix {
+				Some(p) => format!("{p}{leaf}"),
+				None => String::new(),
+			};
+			app.ui.set_input_value(node, &next);
+			stencil_kit::focus::focus(&mut app.ui, node);
+			crate::view::touch::haptic(app, crate::view::touch::Haptic::Selection);
+			revalidate(app);
+		});
+	}
+	ui.on(r.sw, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+		let off = !app.git.dialog.no_checkout;
+		app.git.dialog.no_checkout = off;
+		app.ui
+			.set_attr(ev.current, "aria-checked", if off { "false" } else { "true" });
+		crate::view::touch::haptic(app, crate::view::touch::Haptic::Selection);
+	});
+}
+
+/// Add Remote: the provider strip, its Name, then the provider's fields and
+/// the resolved URL.
 fn remote_fields(app: &mut Tern, parent: NodeId) {
+	provider_strip(app, parent);
+	let name = drafted(app, F::Name, "");
+	input(app, parent, F::Name, "Name", "origin", &name, true);
+	provider_fields(app, parent, false);
+}
+
+/// The phone's Clone (git-repo-11): the provider strip, the provider's
+/// fields and the resolved URL, then Clone into: a row naming the folder
+/// that opens the folder picker sheet ([`super::folders`]).
+fn phone_clone_fields(app: &mut Tern, parent: NodeId) {
+	provider_strip(app, parent);
+	provider_fields(app, parent, true);
+	let dest = drafted(app, F::Dest, &start_dir(app));
+	let ui = &mut app.ui;
+	let r = ui!(ui, parent =>
+		<div class="dlg-field">
+			<div class="dlg-lbl">"Clone into"</div>
+			<button ref=row class="gp-fcard gp-into tp-press tp-btn">
+				<span class="gp-into-ic"><i:folder/></span>
+				<span ref=path class="gp-into-p mono"/>
+				<span class="gp-into-c">"Change"<i:chev-r/></span>
+			</button>
+			<input ref=input class="gp-into-in" tabindex="-1" aria-hidden="true"/>
+		</div>
+	);
+	ui.set_input_value(r.input, &dest);
+	ui.on(r.row, EventKind::Click, |app: &mut Tern, _| {
+		let Some(input) = field(app, F::Dest) else {
+			return;
+		};
+		let (dir, _) = pathpick::split(app.ui.input_value(input));
+		let pick = Rc::new(|app: &mut Tern, dir: String| {
+			let Some(input) = field(app, F::Dest) else {
+				return;
+			};
+			let (_, leaf) = pathpick::split(app.ui.input_value(input));
+			app.ui.set_input_value(input, &format!("{dir}{leaf}"));
+			if !app.git.dialog.dest_touched {
+				derive_dest(app);
+			}
+			revalidate(app);
+		});
+		super::folders::open(app, host_source(app), &dir, pick);
+	});
+	app.git.dialog.fields.push((F::Dest, r.input));
+	app.git.dialog.into = Some(r.path);
+}
+
+/// Add Remote's and the phone Clone's provider strip: URL, GitHub, Gitea.
+fn provider_strip(app: &mut Tern, parent: NodeId) {
 	let current = app.git.dialog.provider;
 	let ui = &mut app.ui;
 	let strip = ui!(ui, parent => <div class="dlg-seg" role="tablist" aria-label="Provider"/>).root;
@@ -709,9 +883,18 @@ fn remote_fields(app: &mut Tern, parent: NodeId) {
 		);
 	}
 	stencil_kit::focus::roving(ui, strip, stencil_kit::focus::Axis::Row);
-	let name = drafted(app, F::Name, "");
-	input(app, parent, F::Name, "Name", "origin", &name, true);
+}
+
+/// The chosen provider's fields and, for GitHub and Gitea, the URL they
+/// resolve to: a fetch and push URL for a remote, one URL for a `clone`.
+fn provider_fields(app: &mut Tern, parent: NodeId, clone: bool) {
+	let current = app.git.dialog.provider;
 	match current {
+		Provider::Url if clone => {
+			let url = drafted(app, F::Url, "");
+			let placeholder = "https://github.com/owner/repo.git";
+			input(app, parent, F::Url, "Repository URL", placeholder, &url, true);
+		},
 		Provider::Url => {
 			let url = drafted(app, F::Url, "");
 			input(app, parent, F::Url, "Fetch URL", "https://host/owner/repo.git", &url, true);
@@ -735,6 +918,31 @@ fn remote_fields(app: &mut Tern, parent: NodeId) {
 			ui!(ui, parent => <div class="dlg-preview mono"><i:link/><span ref=text/></div>);
 		app.git.dialog.preview = Some(preview.text);
 	}
+}
+
+/// The URL GitHub's or Gitea's fields name (`None` for URL, which has its
+/// own fields), or what to fix.
+fn provider_url(app: &Tern) -> Option<Result<String, Problem>> {
+	Some(match app.git.dialog.provider {
+		Provider::Url => return None,
+		Provider::GitHub => {
+			let slug = value(app, F::Slug);
+			if slug.is_empty() {
+				return Some(Err(blank("Enter owner/repo")));
+			}
+			github_url(&slug).ok_or_else(|| bad("Use the owner/repo form"))
+		},
+		Provider::Gitea => {
+			let (host, slug) = (value(app, F::Host), value(app, F::Slug));
+			if host.is_empty() {
+				return Some(Err(blank("Enter the Gitea host")));
+			}
+			if slug.is_empty() {
+				return Some(Err(blank("Enter owner/repo")));
+			}
+			gitea_url(&host, &slug).ok_or_else(|| bad("Use the owner/repo form"))
+		},
+	})
 }
 
 /// Switches Add Remote's provider, keeping what was typed.
@@ -882,20 +1090,43 @@ fn picked(app: &mut Tern, _text: &str) {
 
 /// A text field changed.
 fn changed(app: &mut Tern, f: F) {
+	// On the phone a ref name fixes itself as it is typed: a space types a
+	// dash.
+	let naming = matches!(
+		app.git.dialog.form,
+		Some(Form::CreateBranch { .. } | Form::RenameBranch { .. } | Form::CreateTag { .. })
+	);
+	if f == F::Name
+		&& naming
+		&& crate::view::phone::on(app)
+		&& let Some(node) = field(app, F::Name)
+	{
+		let text = app.ui.input_value(node).to_owned();
+		if text.contains(' ') {
+			app.ui.set_input_value(node, &text.replace(' ', "-"));
+		}
+	}
 	let d = &app.git.dialog;
-	if f == F::Url && matches!(d.form, Some(Form::Clone)) && !d.dest_touched {
+	if matches!(f, F::Url | F::Slug | F::Host)
+		&& matches!(d.form, Some(Form::Clone))
+		&& !d.dest_touched
+	{
 		derive_dest(app);
 	}
 	revalidate(app);
 }
 
 /// Clone: points the destination at `<parent>/<repo name>` for the typed
-/// URL (until the user edits the destination).
+/// URL, or the one GitHub's or Gitea's fields resolve to (until the user
+/// edits the destination).
 fn derive_dest(app: &mut Tern) {
-	let (Some(url), Some(dest)) = (field(app, F::Url), field(app, F::Dest)) else {
+	let Some(dest) = field(app, F::Dest) else {
 		return;
 	};
-	let url = app.ui.input_value(url).to_owned();
+	let url = match provider_url(app) {
+		Some(url) => url.unwrap_or_default(),
+		None => value(app, F::Url),
+	};
 	let (parent, _) = pathpick::split(app.ui.input_value(dest));
 	let text = repo_name(&url).map_or_else(|| parent.clone(), |name| format!("{parent}{name}"));
 	app.ui.set_input_value(dest, &text);
@@ -1021,35 +1252,18 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 			if repo.is_some_and(|r| r.snap.remotes.iter().any(|x| x.name == name)) {
 				return Err(bad(format!("A remote named {name} already exists")));
 			}
-			let (url, push_url) = match app.git.dialog.provider {
-				Provider::Url => {
-					let url = value(app, F::Url);
-					if url.is_empty() {
-						return Err(blank("Enter the fetch URL"));
-					}
-					let push = value(app, F::PushUrl);
-					if url.contains(char::is_whitespace) || push.contains(char::is_whitespace) {
-						return Err(bad("URLs can't contain spaces"));
-					}
-					(url, (!push.is_empty()).then_some(push))
-				},
-				Provider::GitHub => {
-					let slug = value(app, F::Slug);
-					if slug.is_empty() {
-						return Err(blank("Enter owner/repo"));
-					}
-					(github_url(&slug).ok_or_else(|| bad("Use the owner/repo form"))?, None)
-				},
-				Provider::Gitea => {
-					let (host, slug) = (value(app, F::Host), value(app, F::Slug));
-					if host.is_empty() {
-						return Err(blank("Enter the Gitea host"));
-					}
-					if slug.is_empty() {
-						return Err(blank("Enter owner/repo"));
-					}
-					(gitea_url(&host, &slug).ok_or_else(|| bad("Use the owner/repo form"))?, None)
-				},
+			let (url, push_url) = if let Some(url) = provider_url(app) {
+				(url?, None)
+			} else {
+				let url = value(app, F::Url);
+				if url.is_empty() {
+					return Err(blank("Enter the fetch URL"));
+				}
+				let push = value(app, F::PushUrl);
+				if url.contains(char::is_whitespace) || push.contains(char::is_whitespace) {
+					return Err(bad("URLs can't contain spaces"));
+				}
+				(url, (!push.is_empty()).then_some(push))
 			};
 			Ok(Submit::Op(Op::AddRemote { name, url, push_url }))
 		},
@@ -1068,7 +1282,10 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 			Ok(Submit::Init(Place::new(host(app), dir)))
 		},
 		Form::Clone => {
-			let url = value(app, F::Url);
+			let url = match provider_url(app) {
+				Some(url) => url?,
+				None => value(app, F::Url),
+			};
 			if url.is_empty() {
 				return Err(blank("Enter the repository URL"));
 			}
@@ -1278,6 +1495,10 @@ fn revalidate(app: &mut Tern) {
 			app.ui.toggle_class(line, "empty", empty);
 		}
 	}
+	if let Some(into) = app.git.dialog.into {
+		let dest = value(app, F::Dest);
+		app.ui.set_text(into, &dest);
+	}
 	let d = &app.git.dialog;
 	let (handle, primary) = (d.handle, d.primary);
 	let ui = &mut app.ui;
@@ -1301,8 +1522,14 @@ fn submit(app: &mut Tern) {
 		shake(app);
 		return;
 	};
+	let checkout_too = crate::view::phone::on(app) && !app.git.dialog.no_checkout;
 	close(app);
 	match submit {
+		Submit::Op(Op::CreateBranch { name, at }) if checkout_too => {
+			super::run(app, &origin, Op::CreateBranch { name: name.clone(), at });
+			super::run(app, &origin, Op::Checkout(name));
+			crate::view::touch::haptic(app, crate::view::touch::Haptic::Success);
+		},
 		Submit::Op(op) => super::run(app, &origin, op),
 		Submit::Init(dir) => app.session.repos.init(dir),
 		Submit::Clone(url, dest) => app.session.repos.clone_repo(url, dest),

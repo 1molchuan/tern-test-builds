@@ -1,0 +1,296 @@
+/* The canvas block on the phone (view/canvas): the drawing full-bleed, undo / redo / zoom % in a glass
+   pill at the top left with ⋯ in its own at the top right, the tools in a bottom glass dock of 44px
+   tools (lifted over the Style sheet while it is up: .cv-lifted), and the Style sheet's controls
+   (.cb-style: Stroke/Fill, 44px swatches, Width, Dash and Opacity segments). */
+
+html.tn-phone {
+	--cb-glass: light-dark(var(--pop-bg), var(--raise));
+
+	.cv.cv-phone {
+		.cv-bar {
+			background: var(--cb-glass);
+			box-shadow:
+				0 0 0 1px var(--l2),
+				0 12px 30px -16px rgba(0, 0, 0, 0.6),
+				inset 0 1px 0 var(--glass-hi);
+		}
+		.cv-nav {
+			top: 12px;
+			left: 12px;
+			bottom: auto;
+			height: 52px;
+			padding: 0 4px;
+			gap: 0;
+			border-radius: 26px;
+			.cv-sep {
+				display: none;
+			}
+			.cv-btn,
+			.cv-zoom {
+				width: 44px;
+				height: 44px;
+				border-radius: 22px;
+				.ico {
+					width: 20px;
+					height: 20px;
+				}
+			}
+			.cv-zoom {
+				width: auto;
+				min-width: 64px;
+				padding: 0 10px;
+				font: 500 var(--tp-text) / 1 var(--mono);
+			}
+		}
+		.cv-more {
+			top: 12px;
+			right: 12px;
+			width: 52px;
+			height: 52px;
+			justify-content: center;
+			border-radius: 26px;
+			.cv-btn {
+				width: 44px;
+				height: 44px;
+				border-radius: 22px;
+				.ico {
+					width: 20px;
+					height: 20px;
+				}
+			}
+		}
+		.cv-back {
+			bottom: 88px;
+		}
+	}
+
+	/* the tool dock: eight 44px tools in a 56px glass capsule */
+	.cv.cv-phone .cv-tools,
+	.cv-tools.cv-lifted {
+		left: 50%;
+		bottom: 12px;
+		height: 56px;
+		padding: 0 6px;
+		gap: 0;
+		border-radius: 28px;
+		transform: translateX(-50%);
+		.cv-sep,
+		.cv-styler,
+		.cv-drop-narrow,
+		.cv-drop-tiny {
+			display: none;
+		}
+		.cv-btn {
+			width: 44px;
+			height: 44px;
+			border-radius: 22px;
+			.ico {
+				width: 20px;
+				height: 20px;
+			}
+		}
+	}
+
+	/* lifted out of the canvas over the Style sheet (Medium detent), so the tools stay in reach */
+	.cv-tools.cv-lifted {
+		position: fixed;
+		z-index: 90;
+		bottom: calc(max(55vh, 300px) + var(--ps-in, 8px) + 12px);
+		display: flex;
+		align-items: center;
+		background: var(--cb-glass);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 12px 30px -16px rgba(0, 0, 0, 0.6),
+			inset 0 1px 0 var(--glass-hi);
+		.cv-btn {
+			flex: none;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			color: var(--t2);
+			&.on {
+				background-color: rgb(from var(--accent) r g b / 12%);
+				color: var(--accent-ink);
+			}
+		}
+		.cv-flyout {
+			position: relative;
+		}
+	}
+
+	/* the Style sheet: the canvas's style panel in the phone sheet, every target 44px */
+	.cb-style .cv-style {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+		padding: 4px 16px 16px;
+		&[hidden] {
+			display: none;
+		}
+		[hidden] {
+			display: none;
+		}
+		.cv-seg {
+			display: flex;
+			height: 44px;
+			padding: 3px;
+			border-radius: 14px;
+			background: var(--ps-face, var(--l1));
+			box-shadow: inset 0 0 0 1px var(--l1);
+			.mthumb {
+				display: none;
+			}
+		}
+		.cv-tab {
+			display: flex;
+			flex: 1;
+			align-items: center;
+			justify-content: center;
+			height: 38px;
+			border-radius: 11px;
+			font: 500 var(--tp-text) / 1 var(--sans);
+			color: var(--t2);
+			&.on {
+				background-color: light-dark(var(--card), rgba(255, 255, 255, 0.12));
+				color: var(--t1);
+				box-shadow:
+					0 1px 2px rgba(0, 0, 0, 0.12),
+					0 0 0 1px var(--l1);
+			}
+		}
+		.cv-colors {
+			display: grid;
+			grid-template-columns: repeat(7, 44px);
+			justify-content: space-between;
+			row-gap: 6px;
+		}
+		.cv-sw {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			width: 44px;
+			height: 44px;
+			border-radius: 22px;
+			color: var(--t3);
+			.cv-chip {
+				width: 34px;
+				height: 34px;
+				border-radius: 17px;
+				box-shadow: inset 0 0 0 1px var(--l3);
+			}
+			.ico {
+				width: 20px;
+				height: 20px;
+			}
+			&.on {
+				box-shadow: inset 0 0 0 2.5px var(--t1);
+			}
+		}
+		.cv-row {
+			display: flex;
+			align-items: center;
+			gap: 12px;
+			.cv-lbl {
+				flex: none;
+				width: 72px;
+				font: 400 var(--tp-text) / 20px var(--sans);
+				color: var(--t2);
+			}
+			.cv-opts {
+				display: flex;
+				flex: 1;
+				gap: 2px;
+				height: 48px;
+				padding: 2px;
+				border-radius: 14px;
+				background: var(--ps-face, var(--l1));
+			}
+		}
+		.cv-opt {
+			display: inline-flex;
+			flex: 1;
+			align-items: center;
+			justify-content: center;
+			gap: 6px;
+			min-width: 0;
+			height: 44px;
+			border-radius: 12px;
+			font: 500 var(--tp-text) / 1 var(--mono);
+			font-variant-numeric: tabular-nums;
+			color: var(--t2);
+			.ico {
+				width: 20px;
+				height: 20px;
+			}
+			&.on {
+				background-color: light-dark(var(--card), rgba(255, 255, 255, 0.12));
+				color: var(--t1);
+				box-shadow:
+					0 1px 2px rgba(0, 0, 0, 0.12),
+					0 0 0 1px var(--l1);
+			}
+		}
+		.cv-word,
+		.cv-head,
+		.cv-pick {
+			font: 500 var(--tp-meta) / 1 var(--sans);
+		}
+		.cv-pick {
+			justify-content: flex-start;
+			padding: 0 12px;
+		}
+		.cv-line {
+			width: 28px;
+			min-height: 1px;
+			border-radius: 999px;
+			background: currentColor;
+		}
+		.cv-dash {
+			width: 30px;
+			height: 0;
+			border-top: 2.5px solid currentColor;
+			&.dashed {
+				border-top-style: dashed;
+			}
+			&.dotted {
+				border-top-style: dotted;
+			}
+		}
+		.cv-dot {
+			border-radius: 999px;
+			background: currentColor;
+		}
+	}
+
+	/* the "…" sheet: the popover's choices as 44px rows and segments, no shortcuts */
+	.cb-more {
+		.ps-row.on {
+			background-color: rgb(from var(--accent) r g b/12%);
+			.ps-lbl,
+			.ico {
+				color: var(--accent-ink);
+			}
+		}
+		.ps-row.ps-ctl:has(> .cb-seg) {
+			flex-wrap: wrap;
+			gap: 8px;
+			padding-top: 10px;
+			padding-bottom: 12px;
+		}
+		.seg.cb-seg {
+			width: 100%;
+			height: var(--tp-ctl);
+			margin: 0;
+			border-radius: 12px;
+			button {
+				height: calc(var(--tp-ctl) - 4px);
+				border-radius: 10px;
+				font-size: var(--tp-text);
+			}
+			.mthumb {
+				border-radius: 10px;
+			}
+		}
+	}
+}

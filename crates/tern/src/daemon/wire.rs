@@ -103,13 +103,20 @@ use crate::{
 /// ([`Request::NativePrompt`]) and read and edit the machine's host
 /// preferences ([`Request::HostSettings`], [`Reply::HostSettings`],
 /// [`HOST_SETTINGS_LEVEL`]).
+/// 44: git sessions read diff previews (`stencil_git::worker::Job::Peek`,
+/// [`GIT_PEEK_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 43;
+pub const VERSION: u32 = 44;
+
+/// The first level whose daemons read diff previews for a window's git
+/// sessions (`stencil_git::worker::Job::Peek`); an older one drops the job
+/// as a malformed request and never answers it.
+pub const GIT_PEEK_LEVEL: u32 = 44;
 
 /// The first level whose daemons answer [`Request::HostSettings`]: a
 /// window shows and edits a remote host's host preferences

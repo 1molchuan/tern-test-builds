@@ -146,6 +146,7 @@ fn tools(app: &Tern, id: u64) -> Tools {
 /// Syncs git block `id`'s branch, counts and states.
 pub fn sync(app: &mut Tern, id: u64) {
 	let _span = tracing::trace_span!("git_toolbar_sync", id).entered();
+	super::pages::sync(app, id);
 	let next = tools(app, id);
 	let Some(t) = view(app, id).map(|v| v.toolbar.clone()) else {
 		return;

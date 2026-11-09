@@ -276,21 +276,30 @@ pub fn general(app: &mut Tern) {
 /// General › Tabs and splits › Start folder: this machine's folder for
 /// windows, sessions and tabs with nothing to inherit
 /// ([`settings::Settings::start_folder`]), a field with the path picker's
-/// drop-down of folders.
+/// drop-down of folders; on the phone's stacked sheet, a text row pushing
+/// its editor, which suggests folders ([`super::phone::suggest`]).
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn start_folder(app: &mut Tern, sec: NodeId) {
 	use crate::view::git::pathpick;
 
-	let ctl = row(
-		app,
-		sec,
-		"Start folder",
-		&format!(
-			"Where new windows and sessions on {} start, and new tabs with no directory to inherit; \
-			 a remote host's tabs start in its own. Empty, or a folder that is gone, starts at home.",
-			hosts::THIS_MACHINE
-		),
+	let hint = format!(
+		"Where new windows and sessions on {} start, and new tabs with no directory to inherit; a \
+		 remote host's tabs start in its own. Empty, or a folder that is gone, starts at home.",
+		hosts::THIS_MACHINE
 	);
+	if app.prefs.kit.stacked() {
+		text(
+			app,
+			sec,
+			"Start folder",
+			&hint,
+			"~",
+			|s| s.start_folder.clone(),
+			|s, v| s.start_folder = v,
+		);
+		return;
+	}
+	let ctl = row(app, sec, "Start folder", &hint);
 	let at = super::remote::place_key(app, ctl, "start_folder");
 	let value = super::remote::settings(app, at).start_folder.clone();
 	// The host's folders, through its daemon, for a remote host's.

@@ -1,0 +1,16 @@
+# The pane & tab sheet on an iPhone at its Medium detent: dragged down by its grabber from Large
+# and let go a little past halfway, it lands on Medium (a little over half the screen), where its
+# body doesn't scroll and a drag up grows it again. The scrim stays dimmed down to Medium.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+click .ph-more
+wait 900
+touch down 1 195 67
+touch move 1 195 300 steps 8
+wait 100
+touch up 1 195 300
+wait 900
+shot phone-sheet-medium

@@ -93,6 +93,9 @@ pub struct View {
 	dialog:    Option<DialogHandle>,
 	/// The window signs in (a desktop window, or a scenario said so).
 	applies:   bool,
+	/// A scenario put the account in its state: nothing is stored, so
+	/// signing out needs no worker.
+	scripted:  bool,
 	/// What shows.
 	phase:     Phase,
 	/// Where Cancel goes back to from [`Phase::Waiting`].
@@ -484,7 +487,8 @@ fn reopen(app: &mut Tern) {
 }
 
 /// Asks the worker to sign out. The account remains visible until its
-/// stored session was deleted; revocation afterward is best effort.
+/// stored session was deleted; revocation afterward is best effort. An
+/// account a scenario signed in signs out at once.
 pub fn sign_out(app: &mut Tern) {
 	tracing::debug!("account sign out requested");
 	if !signed_in(app) {
@@ -498,7 +502,12 @@ pub fn sign_out(app: &mut Tern) {
 		}
 		return;
 	}
-	sign_out_finished(app, Err(String::from("The account worker is not running.")));
+	let outcome = if app.account.scripted {
+		Ok(())
+	} else {
+		Err(String::from("The account worker is not running."))
+	};
+	sign_out_finished(app, outcome);
 	app.render();
 }
 
@@ -746,7 +755,7 @@ pub enum Script {
 	/// file as its avatar.
 	///
 	/// The card closes; the palette offers signing out and the tab bar's
-	/// avatar shows the picture.
+	/// avatar shows the picture (it settles once the picture loaded).
 	#[op("account signed-in [{name}] [picture {picture}]")]
 	SignedIn {
 		/// Who (`ada` when not given).
@@ -766,6 +775,7 @@ impl Script {
 		stop_waiting(app);
 		let acct = &mut app.account;
 		acct.applies = true;
+		acct.scripted = true;
 		let handle = |name: &Option<String>| {
 			name
 				.as_ref()
@@ -809,6 +819,6 @@ impl Script {
 			},
 		}
 		app.render();
-		Ok(Settle::After(450.0))
+		Ok(Settle::Until { done: super::picture::settled, then: 450.0 })
 	}
 }

@@ -64,3 +64,14 @@ mod webview;
 pub use app::run;
 pub use host::{Host, Proxy};
 pub use keyrow::RowKey;
+#[cfg(feature = "notifications")]
+use objc2::{ClassType as _, msg_send, rc::Retained};
+#[cfg(feature = "notifications")]
+use objc2_foundation::NSBundle;
+
+#[cfg(feature = "notifications")]
+fn main_bundle() -> Option<Retained<NSBundle>> {
+	// SAFETY: `+[NSBundle mainBundle]` takes no arguments and returns the bundle
+	// or nil.
+	unsafe { msg_send![NSBundle::class(), mainBundle] }
+}

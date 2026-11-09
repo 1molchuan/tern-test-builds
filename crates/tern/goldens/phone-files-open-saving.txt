@@ -1,0 +1,36 @@
+# Saving a file page on an iPhone (files-open-04 A). With auto-save on (the phone's default) typing
+# marks the title's line `● Edited`, and a second after typing stops it saves by itself: `✓ Saved`,
+# then the folder again. (A save that runs past 150 ms reads `Saving…` in between; a local one never
+# does.) With auto-save off the line reads `● Unsaved edits`; Done puts the keyboard away and Save
+# takes Edit's place in the pill; a tap saves (Back with unsaved text asks first:
+# phone-files-open-leave).
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file scratch sample.rs
+file wait
+click .ed-ph-edit
+type "// phone\n"
+wait 300
+shot phone-files-open-saving-edited
+wait 1000
+file wait saved
+wait 100
+shot phone-files-open-saving-saved
+wait 2000
+shot phone-files-open-saving-folder
+file autosave off
+type "// by hand\n"
+wait 300
+touch down 1 355 26
+touch up 1 355 26
+wait 400
+shot phone-files-open-saving-unsaved
+touch down 2 312 749
+touch up 2 312 749
+file wait saved
+wait 100
+shot phone-files-open-saving-hand

@@ -1,0 +1,467 @@
+/* The file page's disk and merge states on the phone (html.tn-phone;
+   stencil_editor's file/disk.rs, file/merge.rs and compare.rs, Tern's
+   view/file/disk.rs). Changed or deleted on disk is a card under the top
+   bar with 44pt pills (Use disk the white one); Compare stacks each
+   difference full width (On disk above Yours) with its choices under it, a
+   decided one folds to a line with Undo, and its own foot replaces the
+   pill; a file with merge conflicts reads top to bottom with each conflict
+   a card (Ours in the accent, Theirs in --live) and the pill counts what is
+   left, ending in Stage Resolved, lit at 0. */
+
+html.tn-phone {
+	.ed.touch {
+		/* ---------- changed / deleted on disk */
+		.ed-disk-card {
+			display: grid;
+			grid-template-columns: 20px 1fr;
+			gap: 2px 10px;
+			margin: 8px 12px 4px;
+			padding: 12px 12px 12px 14px;
+			border-radius: 16px;
+			background-color: light-dark(rgb(from var(--warn) r g b/9%), rgb(from var(--warn) r g b/10%));
+			box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/30%);
+			animation: edDiskCard 0.3s var(--out);
+			&.deleted {
+				background-color: rgb(from var(--bad) r g b/9%);
+				box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/30%);
+				.ed-dc-ic {
+					color: var(--bad);
+				}
+			}
+		}
+		.ed-dc-ic {
+			padding-top: 1px;
+			color: var(--warn);
+			.ico {
+				width: 18px;
+				height: 18px;
+			}
+		}
+		.ed-dc-t {
+			font: 550 15px/20px var(--sans);
+			letter-spacing: -0.01em;
+			color: var(--t1);
+		}
+		.ed-dc-d {
+			margin-top: 2px;
+			font: 13px/18px var(--sans);
+			color: var(--t2);
+			text-wrap: pretty;
+		}
+		.ed-dc-acts {
+			grid-column: 1 / -1;
+			display: flex;
+			gap: 8px;
+			margin-top: 10px;
+		}
+		.ed-dc-btn {
+			flex: 1 1 0;
+			min-width: 0;
+			height: var(--tp-ctl);
+			padding: 0 10px;
+			border: 0;
+			border-radius: 22px;
+			font: 500 15px/1 var(--sans);
+			color: var(--t1);
+			background-color: var(--l2);
+			box-shadow: inset 0 0 0 1px var(--l2);
+			white-space: nowrap;
+			&.primary {
+				font-weight: 550;
+				color: #0b0b0d;
+				background-color: #f4f4f5;
+				box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+			}
+		}
+
+		/* ---------- Compare: a child page, stacked */
+		&.comparing > .ed-bar {
+			display: none;
+		}
+		.ed-compare.touch {
+			.ed-cmp-head {
+				display: none;
+			}
+			.ed-cmp-list {
+				padding: 4px 12px calc(var(--ed-pill-clear) + 16px);
+			}
+		}
+		.ed-cmp-lead {
+			padding: 8px 4px 14px;
+			font: 15px/21px var(--sans);
+			color: var(--t2);
+			text-wrap: pretty;
+		}
+		.ed-cmp-card,
+		.ed-cmp-done {
+			margin: 0 0 12px;
+			border-radius: 14px;
+			overflow: hidden;
+			background-color: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.025));
+			box-shadow: inset 0 0 0 1px var(--l2);
+			.ed-cmp-side {
+				padding: 2px 0 6px;
+				font: 13px/1.5 var(--code-font, var(--tv-font, var(--mono)));
+			}
+			.ed-cmp-row {
+				white-space: pre-wrap;
+				word-break: break-all;
+				padding-right: 12px;
+			}
+			.ed-cmp-ln {
+				width: 40px;
+			}
+		}
+		.ed-cmp-ch {
+			display: flex;
+			align-items: baseline;
+			justify-content: space-between;
+			gap: 8px;
+			padding: 11px 14px;
+			font: 13px/18px var(--sans);
+			color: var(--t2);
+			box-shadow: inset 0 -1px 0 var(--l1);
+		}
+		.ed-cmp-of {
+			font: 12px/18px var(--mono);
+			font-variant-numeric: tabular-nums;
+			color: var(--t3);
+		}
+		.ed-cmp-sl {
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			padding: 8px 14px 2px;
+			font: 13px/18px var(--sans);
+			color: var(--t3);
+			&::before {
+				content: '';
+				width: 8px;
+				height: 8px;
+				border-radius: 2px;
+			}
+			&.disk::before {
+				background-color: var(--bad);
+			}
+			&.mine::before {
+				background-color: var(--ok);
+			}
+		}
+		.ed-cmp-acts {
+			display: flex;
+			gap: 8px;
+			padding: 10px 12px 12px;
+			box-shadow: inset 0 1px 0 var(--l1);
+			button {
+				flex: 1 1 0;
+				height: var(--tp-ctl);
+				border: 0;
+				border-radius: 22px;
+				font: 500 15px/1 var(--sans);
+				color: var(--t1);
+				background-color: var(--l2);
+				box-shadow: inset 0 0 0 1px var(--l2);
+			}
+			.ed-cmp-keep {
+				color: var(--ok);
+				background-color: rgb(from var(--ok) r g b/12%);
+				box-shadow: inset 0 0 0 1px rgb(from var(--ok) r g b/35%);
+			}
+		}
+		.ed-cmp-done {
+			box-shadow: inset 0 0 0 1px rgb(from var(--ok) r g b/30%);
+		}
+		.ed-cmp-dh {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			height: var(--tp-row);
+			padding: 0 4px 0 14px;
+			font: 13px/18px var(--sans);
+			color: var(--t2);
+			box-shadow: inset 0 -1px 0 var(--l1);
+			.ico {
+				width: 15px;
+				height: 15px;
+				color: var(--ok);
+			}
+		}
+		.ed-cmp-undo {
+			margin-left: auto;
+			height: var(--tp-ctl);
+			padding: 0 12px;
+			border: 0;
+			border-radius: 12px;
+			font: 500 15px/1 var(--sans);
+			color: var(--accent-ink);
+			background-color: transparent;
+		}
+		.ed-cmp-foot {
+			position: absolute;
+			z-index: 6;
+			left: var(--ph-island);
+			right: var(--ph-island);
+			bottom: var(--ph-island);
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			height: 56px;
+			padding: 0 6px;
+			border-radius: 28px;
+			background: var(--modal-bg);
+			backdrop-filter: var(--modal-filter);
+			box-shadow:
+				0 0 0 1px var(--l2),
+				0 12px 32px -10px rgba(0, 0, 0, 0.45),
+				inset 0 1px 0 var(--glass-hi);
+			button {
+				height: var(--tp-ctl);
+				border: 0;
+				border-radius: 22px;
+				font: 500 15px/1 var(--sans);
+			}
+		}
+		.ed-cmp-all {
+			flex: 1;
+			padding: 0 14px;
+			text-align: left;
+			color: var(--t2);
+			background-color: transparent;
+		}
+		.ed-cmp-use {
+			padding: 0 20px;
+			font-weight: 550;
+			color: #0b0b0d;
+			background-color: #f4f4f5;
+			box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+		}
+
+		/* ---------- merge conflicts: the file with cards in place */
+		.ed-merge {
+			position: absolute;
+			inset: 0;
+			z-index: 5;
+			overflow: auto;
+			padding: 8px 0 calc(var(--ed-pill-clear) + 16px);
+			background: var(--tv-bg, var(--bg));
+			font: 13px/1.6 var(--code-font, var(--tv-font, var(--mono)));
+			color: var(--t1);
+			user-select: text;
+		}
+		.ed-mg-ln {
+			display: flex;
+			padding-right: 12px;
+			white-space: pre-wrap;
+		}
+		.ed-mg-no {
+			flex: none;
+			width: 40px;
+			padding-right: 12px;
+			text-align: right;
+			font-variant-numeric: tabular-nums;
+			color: var(--t4);
+			user-select: none;
+		}
+		.ed-mg-tx {
+			flex: 1;
+			min-width: 0;
+			word-break: break-all;
+		}
+		.ed-mg-fold {
+			padding: 4px 0 4px 52px;
+			font: italic 12px/18px var(--sans);
+			color: var(--t4);
+		}
+		.ed-mg-res {
+			margin: 2px 0;
+			padding-bottom: 2px;
+			background-color: rgb(from var(--ok) r g b/9%);
+			box-shadow: inset 2px 0 0 var(--ok);
+		}
+		.ed-mg-res-t {
+			padding: 3px 12px 0 52px;
+			font: 12px/18px var(--sans);
+			color: var(--ok);
+			user-select: none;
+		}
+		.ed-mg-card {
+			margin: 8px 10px;
+			border-radius: 14px;
+			overflow: hidden;
+			font-family: var(--sans);
+			background-color: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.03));
+			box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/45%);
+			user-select: none;
+		}
+		.ed-mg-head {
+			padding: 10px 14px;
+			font: 13px/18px var(--mono);
+			color: var(--warn);
+			background-color: rgb(from var(--warn) r g b/10%);
+			box-shadow: inset 0 -1px 0 rgb(from var(--warn) r g b/25%);
+			overflow-wrap: anywhere;
+		}
+		.ed-mg-label {
+			padding: 6px 14px;
+			font: 550 12px/16px var(--mono);
+		}
+		.ed-mg-code {
+			padding: 6px 14px 6px 12px;
+			font: 13px/1.5 var(--code-font, var(--tv-font, var(--mono)));
+			white-space: pre-wrap;
+			word-break: break-all;
+			user-select: text;
+		}
+		.ed-mg-side.ours {
+			.ed-mg-label {
+				color: var(--accent-ink);
+			}
+			.ed-mg-code {
+				background-color: rgb(from var(--accent) r g b/10%);
+				box-shadow: inset 2px 0 0 var(--accent);
+			}
+		}
+		.ed-mg-side.theirs {
+			.ed-mg-label {
+				color: var(--live);
+			}
+			.ed-mg-code {
+				background-color: rgb(from var(--live) r g b/10%);
+				box-shadow: inset 2px 0 0 var(--live);
+			}
+		}
+		.ed-mg-none {
+			font: italic 12px/18px var(--sans);
+			color: var(--t4);
+		}
+		.ed-mg-acts {
+			display: flex;
+			gap: 8px;
+			padding: 10px;
+			button {
+				flex: 1 1 0;
+				min-width: 0;
+				display: inline-flex;
+				align-items: center;
+				justify-content: center;
+				height: var(--tp-ctl);
+				border: 0;
+				border-radius: 12px;
+				font: 500 14px/1 var(--sans);
+				color: var(--t1);
+				background-color: var(--l1);
+				box-shadow: inset 0 0 0 1px var(--l2);
+				white-space: nowrap;
+			}
+			.ed-mg-ours {
+				color: var(--accent-ink);
+				background-color: rgb(from var(--accent) r g b/12%);
+				box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
+			}
+			.ed-mg-theirs {
+				color: var(--live);
+				background-color: rgb(from var(--live) r g b/12%);
+				box-shadow: inset 0 0 0 1px rgb(from var(--live) r g b/40%);
+			}
+		}
+
+		/* the pill while merging: what is left, the steppers, Stage Resolved */
+		&.merging > .ed-bar > :not(.ed-mg-pill) {
+			display: none;
+		}
+		&.merging > .ed-bar > .ed-mg-pill {
+			display: flex;
+			flex: 1;
+			align-items: center;
+			gap: 4px;
+			padding-left: 12px;
+		}
+		.ed-mg-left {
+			flex: none;
+			white-space: nowrap;
+			margin-right: 6px;
+			font: 500 14px/1 var(--mono);
+			font-variant-numeric: tabular-nums;
+			color: var(--warn);
+			&.done {
+				color: var(--ok);
+			}
+		}
+		.ed-mg-step {
+			display: grid;
+			place-items: center;
+			width: 40px;
+			height: 40px;
+			border: 0;
+			border-radius: 20px;
+			color: var(--t2);
+			background-color: var(--l1);
+			&.prev .ico {
+				transform: scaleX(-1);
+			}
+			&[disabled] {
+				opacity: 0.4;
+			}
+			.ico {
+				width: 15px;
+				height: 15px;
+			}
+		}
+		.ed-mg-stage {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+			margin-left: auto;
+			height: 40px;
+			padding: 0 16px;
+			border: 0;
+			border-radius: 20px;
+			font: 550 15px/1 var(--sans);
+			color: var(--t3);
+			background-color: var(--l1);
+			box-shadow: inset 0 0 0 1px var(--l2);
+			white-space: nowrap;
+			.ico {
+				width: 15px;
+				height: 15px;
+			}
+			&.on {
+				color: var(--ok);
+				background-color: rgb(from var(--ok) r g b/16%);
+				box-shadow: inset 0 0 0 1px rgb(from var(--ok) r g b/45%);
+				animation: edMgPulse 0.6s var(--out);
+			}
+		}
+	}
+}
+
+@keyframes edDiskCard {
+	from {
+		opacity: 0;
+		transform: translateY(-8px);
+	}
+}
+
+@keyframes edMgPulse {
+	40% {
+		transform: scale(1.06);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .ed.touch {
+		.ed-disk-card {
+			animation-name: edDiskCardFade;
+			animation-duration: 0.15s;
+		}
+		.ed-mg-stage.on {
+			animation: none;
+		}
+	}
+}
+
+@keyframes edDiskCardFade {
+	from {
+		opacity: 0;
+	}
+}

@@ -17,11 +17,10 @@ mod placeholder;
 mod placement;
 mod reply;
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_encoding::base64;
-use web_time::Instant;
 
 pub use self::{
 	command::ParseError,
@@ -247,13 +246,13 @@ impl Graphics {
 
 	/// How many images are stored, whether they have placements or not.
 	#[must_use]
-	pub fn image_count(&self) -> usize {
+	pub const fn image_count(&self) -> usize {
 		self.images.len()
 	}
 
 	/// Whether any image is stored.
 	#[must_use]
-	pub fn has_any_images(&self) -> bool {
+	pub const fn has_any_images(&self) -> bool {
 		!self.images.is_empty()
 	}
 
@@ -1731,15 +1730,16 @@ impl Graphics {
 		self.touch();
 	}
 
-	/// Advance every running animation to `now`, returning when the renderer
-	/// should call this again, or `None` when nothing is animating.
+	/// Advance every running animation to `now` (ms on the renderer's clock,
+	/// a document's time), returning when the renderer should call this
+	/// again, or `None` when nothing is animating.
 	///
 	/// Frames with a zero gap are skipped, the animation loops or stops at the
-	pub fn animate(&mut self, now: Instant) -> Option<Instant> {
+	pub fn animate(&mut self, now: f64) -> Option<f64> {
 		let _span = tracing::trace_span!("kitty_animation", count = self.images.len()).entered();
-		let mut next_deadline: Option<Instant> = None;
+		let mut next_deadline: Option<f64> = None;
 		let mut dirtied = false;
-		let mut consider = |deadline: Instant| match next_deadline {
+		let mut consider = |deadline: f64| match next_deadline {
 			Some(current) if current <= deadline => {},
 			_ => next_deadline = Some(deadline),
 		};
@@ -1756,7 +1756,7 @@ impl Graphics {
 				image.current_frame_shown_at = Some(now);
 				now
 			};
-			let next_at = shown_at + Duration::from_millis(u64::from(gap));
+			let next_at = shown_at + f64::from(gap);
 			if now < next_at {
 				consider(next_at);
 				continue;
@@ -1785,7 +1785,7 @@ impl Graphics {
 			}
 			image.current_frame_shown_at = Some(now);
 			dirtied = true;
-			let frame_ends = now + Duration::from_millis(u64::from(image.current_frame().gap));
+			let frame_ends = now + f64::from(image.current_frame().gap);
 			if frame_ends > now {
 				consider(frame_ends);
 			}

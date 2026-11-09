@@ -52,6 +52,7 @@ fn render<A: HasUi>(
 		fence::Fence::Code => return None,
 	};
 	let fig = b.el(parent, Tag::Figure, &["mfig", "m3d"]);
+	b.ui().set_attr(fig, "data-lang", lang.to_ascii_lowercase());
 	let head = b.el(fig, Tag::Div, &["mfig-head"]);
 	b.icon(head, Icon::Cube, &[]);
 	let kind = b.el(head, Tag::Span, &[]);

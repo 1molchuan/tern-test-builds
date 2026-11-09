@@ -44,7 +44,9 @@
 //! selects cells: its pan scrolls like the wheel (the content follows it), a
 //! tap clicks in a mouse-tracking program, a long press opens the menu (on a
 //! surface's text it selects a word instead, and the finger's moves extend
-//! that selection rather than scroll).
+//! that selection rather than scroll). A host on a touch screen draws touch
+//! controls over the cells ([`Grid::set_touch`]): pills on failed commands'
+//! prompt rows and on folds, and a prompt stepper for the back pill.
 //!
 //! Profiling separates `grid_fit`, `grid_update`, `grid_paint` and
 //! `grid_images`; image uploads and evictions are debug diagnostics. No
@@ -59,7 +61,9 @@
 //! fades; its thumb drags and a press in its track pages. Landmarks a host
 //! puts in a surface block ([`Grid::set_marks`]: a chat's prompts) stay on
 //! the track as a minimap of ticks, the one being read lit, each naming
-//! itself in a tooltip and gliding the view to it when pressed. A drag held
+//! itself in a tooltip and gliding the view to it when pressed; a finger
+//! held on them scrubs through the turns ([`Scrub`]). On a phone the back
+//! pill names the turn the program works on ([`Grid::set_live`]). A drag held
 //! past the top or bottom edge keeps selecting while the scrollback scrolls
 //! under it; double-click drags extend by words, triple-click drags by
 //! lines. Copying flashes the selection and raises a "Copied" chip from it
@@ -158,6 +162,7 @@ mod cell;
 mod compose;
 pub mod contrast;
 mod images;
+mod inline;
 mod keys;
 mod look;
 pub mod mini;
@@ -166,8 +171,10 @@ pub mod pathlink;
 mod powerline;
 pub mod predict;
 mod prompt;
+mod rail;
 mod segments;
 mod shape;
+mod touchsel;
 
 use std::rc::Rc;
 
@@ -193,12 +200,13 @@ use stencil_ui::{
 	style::text_style,
 	text, ui,
 };
-use web_time::{Duration, Instant};
 
 pub use self::{
 	cell::{CellAdjust, row_height},
+	inline::Control,
 	keys::{Keyboard, OptionAsAlt},
 	prompt::{PromptGlyphs, PromptSample},
+	rail::Scrub,
 };
 use self::{
 	compose::Composition,
@@ -410,6 +418,54 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// scrollback holds only in part: hosts show it (Tern: in the editor).
 	/// Does nothing by default.
 	fn grid_output(&mut self, _id: u64, _text: String) {}
+
+	/// A touch control grid `id` draws over its cells ([`Grid::set_touch`])
+	/// did what it does: hosts answer with feedback (Tern: a haptic). Does
+	/// nothing by default.
+	fn grid_control(&mut self, _id: u64, _control: Control) {}
+
+	/// Whether a finger selects cells the touch way (iOS's): a long
+	/// press selects the word under it with handles to drag, a drag only
+	/// scrolls and a tap off the selection clears it. Off (the default), a
+	/// long press opens the context menu (Tern: on the phone shell only).
+	fn touch_select(&self) -> bool {
+		false
+	}
+
+	/// A finger's long press at viewport (`x`, `y`) on grid `id`, before
+	/// [`TermHost::touch_select`] selects the word there (a URL the cells
+	/// recognize still opens the context menu with it): true when the host
+	/// handled the press itself (Tern: a path it recognizes), which ends it.
+	fn grid_hold(&mut self, _id: u64, _x: f32, _y: f32) -> bool {
+		false
+	}
+
+	/// The touch selection on grid `id` changed (`what`): hosts play the
+	/// moment's haptic and show, hide or drop their edit menu, mounted in
+	/// [`Grid::selection_anchor`]. Does nothing by default.
+	fn grid_touch_select(&mut self, _id: u64, _what: TouchSelect) {}
+
+	/// A finger scrubbing grid `id`'s turn rail grabbed it or reached
+	/// another turn ([`Scrub`]): hosts with an actuator play a haptic.
+	/// Does nothing by default.
+	fn grid_scrubbed(&mut self, _id: u64, _scrub: Scrub) {}
+}
+
+/// What happened to a grid's touch selection ([`TermHost::grid_touch_select`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchSelect {
+	/// A long press selected a word: the handles are up.
+	Started,
+	/// A finger grabbed a handle.
+	Grabbed,
+	/// The dragged handle crossed onto another row.
+	Row,
+	/// The dragged handle was let go.
+	Released,
+	/// A tap landed on the selection.
+	Tapped,
+	/// The selection is gone (a tap off it, or nothing left selected).
+	Cleared,
 }
 
 /// What is about to go to a grid's program ([`TermHost::grid_sending`]).
@@ -741,6 +797,16 @@ pub struct Grid {
 	back:          NodeId,
 	/// `.tv-back`, the back-to-live pill (it floats above the dock).
 	pill:          NodeId,
+	/// The pill's live turn ("turn 11"), shown while the program works
+	/// ([`Grid::set_live`]) on a phone.
+	turn:          NodeId,
+	/// The program works on its last mark's turn ([`Grid::set_live`]).
+	live:          bool,
+	/// The marks the live turn was last counted from (the pill's "turn N").
+	turns:         usize,
+	/// The view is a screen or more back from the live end (`.tv.far`):
+	/// a phone shows the back pill only from there.
+	far:           bool,
 	/// `.tv-grid`: the cells' box, moved by the rubber band.
 	body:          NodeId,
 	/// Requested font size (px).
@@ -809,6 +875,10 @@ pub struct Grid {
 	bar_geo:       Option<(f32, f32)>,
 	/// Where the thumb was grabbed (px below its top) while dragged.
 	grab:          Option<f32>,
+	/// The turn rail's scrubber in the track ([`rail`]).
+	grip:          rail::Grip,
+	/// A finger on the turn rail ([`rail`]).
+	finger:        Option<rail::Finger>,
 	/// The (offset, lines pushed into the scrollback) last drawn, to tell
 	/// scrolling from output ([`stencil_term::Screen::lines_pushed`]).
 	scrolled:      Option<(usize, u64)>,
@@ -855,6 +925,9 @@ pub struct Grid {
 	blocks:        Vec<Block>,
 	/// The anchor rows as last laid out: (range row, surface).
 	anchors:       Vec<(i64, SurfaceId)>,
+	/// The touch selection's handles, loupe and menu anchor, once a long
+	/// press made one ([`TermHost::touch_select`]).
+	tsel:          Option<touchsel::TouchSel>,
 	/// The content as last laid out.
 	layout:        Layout,
 	/// What the layout was built from.
@@ -947,6 +1020,9 @@ pub struct Grid {
 	uploads:       images::Uploads,
 	/// Document time the next animated image frame is due (0: none).
 	anim_due:      f64,
+	/// The touch controls over the cells, while the host wants them
+	/// ([`Grid::set_touch`]).
+	inline:        Option<inline::Inline>,
 }
 
 /// Where the viewport's top is held inside the surface block it falls in:
@@ -1383,12 +1459,17 @@ impl Grid {
 				</div>
 				<button ref=pill class="tv-back" title="Back to the live screen"
 					on:pointerdown={|_app: &mut A, ev| ev.stop()}
-					on:click={move |app: &mut A, _| {
+					on:click={move |app: &mut A, ev| {
 						if let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) {
-							grid.scroll_to_end(ui, term);
+							if ui.direct(ev.pointer) {
+								grid.glide_to_end(ui, term);
+							} else {
+								grid.scroll_to_end(ui, term);
+							}
 						}
 					}}>
 					<i:arrow-down/><span ref=back class="lbl"/>
+					<span class="latest">"Latest"</span><span ref=turn class="turn"/>
 				</button>
 				<div ref=dock class="tv-dock"/>
 				<div ref=fx_top class="tv-fx top" aria-hidden="true"/>
@@ -1399,6 +1480,10 @@ impl Grid {
 					on:pointermove={move |app: &mut A, ev| bar_move(app, id, ev)}
 					on:pointerup={move |app: &mut A, ev| bar_up(app, id, ev)}>
 					<div ref=thumb class="tv-thumb"/>
+					<div ref=grip class="tv-grip">
+						<div class="tv-knob"/>
+						<div class="tv-bubble"><b ref=grip_title/><span ref=grip_sub/></div>
+					</div>
 				</div>
 			</div>
 		);
@@ -1414,8 +1499,19 @@ impl Grid {
 		// A contact the system took away (a pinch, an OS gesture) ends the
 		// finger's pan.
 		ui.on(r.root, EventKind::PointerCancel, move |app: &mut A, _: &mut Event| {
-			if let Some(GridMut { grid, .. }) = app.grid(id) {
+			if let Some(GridMut { ui, grid, .. }) = app.grid(id) {
 				grid.touch = None;
+				touchsel::cancel(ui, grid);
+			}
+		});
+		// A tap on a touch control over the cells, or on surface content
+		// asking for the menu (`[data-grid-menu]`).
+		ui.on(r.root, EventKind::Click, move |app: &mut A, ev: &mut Event| {
+			inline::click(app, id, ev);
+		});
+		ui.on(r.bar, EventKind::PointerCancel, move |app: &mut A, _: &mut Event| {
+			if let Some(GridMut { ui, grid, .. }) = app.grid(id) {
+				rail::cancel(ui, grid);
 			}
 		});
 		ui.set_painted(r.rows, Cells::default());
@@ -1434,6 +1530,8 @@ impl Grid {
 			input: r.input,
 			back: r.back,
 			pill: r.pill,
+			turn: r.turn,
+			grip: rail::Grip { el: r.grip, title: r.grip_title, sub: r.grip_sub },
 			body: r.body,
 			bar: r.bar,
 			thumb: r.thumb,
@@ -2048,6 +2146,9 @@ impl Grid {
 		self.spot = None;
 		self.clamped = false;
 		self.bars.hide(ui);
+		if let Some(inline) = &mut self.inline {
+			inline.hide(ui);
+		}
 		ui.add_class(self.cursor, "gone");
 		ui.remove_class(self.root, "scrolled");
 		ui.remove_class(self.bar, "has");
@@ -2344,6 +2445,8 @@ impl Grid {
 		if changed {
 			self.repaint(ui);
 		}
+		// The touch selection's handles and menu anchor follow the rows.
+		touchsel::place(self, ui, screen);
 		self.bars.clip(ui, px(self.view_h));
 		self
 			.bars
@@ -2453,6 +2556,17 @@ impl Grid {
 			}
 			self.up = up;
 		}
+		let far = up > 0
+			&& if self.layout.segmented() {
+				self.tail() - self.scroll >= self.view_h
+			} else {
+				up >= usize::from(screen.rows())
+			};
+		if far != self.far {
+			ui.toggle_class(self.root, "far", far);
+			self.far = far;
+		}
+		self.sync_turn(ui);
 		self.sync_edge(ui);
 		self.sync_bar(ui, term.screen(), docked);
 		let rows = i64::from(term.screen().rows());
@@ -2469,6 +2583,9 @@ impl Grid {
 			.is_some_and(|mut cells| std::mem::replace(&mut cells.frame.hit, shown) != shown);
 		if rehit {
 			self.repaint(ui);
+		}
+		if self.inline.is_some() {
+			inline::sync(self, ui, term.screen(), m);
 		}
 	}
 
@@ -2716,6 +2833,9 @@ impl Grid {
 		};
 		ui.style(self.bar).text(P::Bottom, &bar);
 		ui.style(self.pill).var("--tv-dock-h", Length::Px(dock));
+		if let Some(inline) = &self.inline {
+			ui.style(inline.step).var("--tv-dock-h", Length::Px(dock));
+		}
 	}
 
 	/// Draws the scroll edge on the blocks for dock `docked`, its rows as
@@ -2915,6 +3035,52 @@ impl Grid {
 			term.scroll(lines);
 			self.draw(ui, term);
 		}
+	}
+
+	/// Whether the program works on its last mark's turn (omp mid-turn):
+	/// on a phone the back pill names that turn ("● turn 11", counted from
+	/// the marks, [`Grid::set_marks`]).
+	pub fn set_live<A: 'static>(&mut self, ui: &mut Ui<A>, live: bool) {
+		if live != self.live {
+			self.live = live;
+			self.sync_turn(ui);
+		}
+	}
+
+	/// Shows the live turn in the back pill: the count of marks while the
+	/// program works, nothing otherwise (`.tv.live`).
+	fn sync_turn<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let turns = if self.live {
+			self.blocks.iter().map(|b| b.marks.len()).sum()
+		} else {
+			0
+		};
+		if turns != self.turns {
+			ui.toggle_class(self.root, "live", turns > 0);
+			if turns > 0 {
+				ui.set_text(self.turn, &format!("turn {turns}"));
+			}
+			self.turns = turns;
+		}
+	}
+
+	/// Back to the live end as a finger's tap on the back pill goes: a
+	/// chat's view eases there (the wheel's glide, following output that
+	/// arrives on the way) unless motion is reduced or smooth scrolling is
+	/// off; elsewhere it jumps ([`Grid::scroll_to_end`]).
+	pub fn glide_to_end<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+		if !self.layout.segmented() || !self.options.smooth_scroll || ui.reduced_motion {
+			self.scroll_to_end(ui, term);
+			return;
+		}
+		self.glide = None;
+		let end = self.tail();
+		self.motion.clear();
+		self
+			.motion
+			.push(end - self.scroll, ui.now, self.scroll, end);
+		self.wheel_end = true;
+		self.show_bar(ui);
 	}
 
 	/// Back to the live end, tail-locked.
@@ -3319,6 +3485,7 @@ impl Grid {
 			self.reading = None;
 			self.bar_geo = None;
 			self.grab = None;
+			rail::cancel(ui, self);
 			self.bar_until = 0.0;
 			ui.remove_class(self.bar, "drag");
 			ui.remove_class(self.bar, "marked");
@@ -3627,25 +3794,17 @@ impl Grid {
 		self.travel.gliding() || draws || self.composer_fx.gliding() || draws_top
 	}
 
-	/// Moves the shown kitty graphics animations to the current frame,
-	/// redrawing when one changed, and wakes the document when the next is
-	/// due.
+	/// Moves the shown kitty graphics animations to the current frame on the
+	/// document clock, redrawing when one changed, and wakes the document
+	/// when the next is due.
 	fn animate<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
 		if self.anim_due > ui.now {
 			ui.wake_at(self.anim_due);
 			return;
 		}
-		let now = Instant::now();
-		let next = term.screen_mut().graphics_animate(now);
+		let next = term.screen_mut().graphics_animate(ui.now);
 		let was = self.anim_due;
-		self.anim_due = next.map_or_default(|at| {
-			ui.now
-				+ at
-					.saturating_duration_since(now)
-					.max(Duration::from_millis(1))
-					.as_secs_f64()
-					* 1e3
-		});
+		self.anim_due = next.map_or_default(|at| at.max(ui.now + 1.0));
 		if self.anim_due > 0.0 {
 			ui.wake_at(self.anim_due);
 		}
@@ -4123,6 +4282,11 @@ enum Pressed {
 	Url(CellUrl),
 	/// The Back side button no program took: the host goes back.
 	Back,
+	/// A finger's long press on the cells, no URL under it, with touch
+	/// selection on: the host may take it, else it selects the word there.
+	Hold,
+	/// A finger grabbed a touch selection handle.
+	Grabbed,
 }
 
 /// Press on the grid: focuses it; reports the press to a program tracking
@@ -4134,6 +4298,7 @@ enum Pressed {
 /// `menu` actions stopped the press before it got here).
 fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let plain = app.plain_links();
+	let touch_select = app.touch_select();
 	let (x, y) = (ev.x, ev.y);
 	let pressed = {
 		let Some(GridMut { ui, grid, term }) = app.grid(id) else {
@@ -4142,6 +4307,10 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		grid.motion.clear();
 		grid.glide = None;
 		grid.coast = None;
+		// The touch selection's handles and the host's menu over them.
+		if let Some(pressed) = touchsel::press(ui, grid, term.as_deref(), ev) {
+			pressed
+		} else
 		// Surface content keeps the press (its actions, text selection);
 		// keys still go to the program, so the press's default action must
 		// not move focus off the grid (it would blur: surface content has
@@ -4179,11 +4348,28 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 			ui.clear_selection();
 			grid.focus(ui);
 			grid.touch = Some(Touch::new(ev));
-			if let Some(term) = term {
+			// A touch selection stays while the finger pans; its lift
+			// decides ([`touchsel::lift`]).
+			if let Some(term) = term
+				&& !grid.touch_selection()
+			{
 				term.screen_mut().clear_selection();
 				grid.draw(ui, term);
 			}
 			Pressed::Done
+		} else if touch_select && ui.direct(ev.pointer) && secondary(ev) {
+			// A finger's long press: a URL keeps the menu with it, anything
+			// else is the host's or selects (in mouse-tracking programs too).
+			ev.prevent();
+			grid.touch = None;
+			let url = term.as_deref().and_then(|term| {
+				let (at, _) = grid.cell_at(ui, term, ev.x, ev.y)?;
+				term.screen().url_at(at.0, at.1)
+			});
+			match url {
+				Some(link) => Pressed::Menu { selected: false, link: Some(link) },
+				None => Pressed::Hold,
+			}
 		} else {
 			ev.prevent();
 			ui.clear_selection();
@@ -4205,6 +4391,11 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		},
 		Pressed::Url(link) => open_link(app, id, &link, ev.mods),
 		Pressed::Back => app.grid_back(id),
+		Pressed::Hold => {
+			ev.stop();
+			touchsel::hold(app, id, x, y);
+		},
+		Pressed::Grabbed => app.grid_touch_select(id, TouchSelect::Grabbed),
 	}
 }
 
@@ -4373,6 +4564,9 @@ fn autoscroll<A: TermHost>(app: &mut A, id: u64) {
 /// held for a selection, selects from the press anchor to the cell under the
 /// pointer.
 fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
+	if touchsel::moving(app, id, ev) {
+		return;
+	}
 	let plain = app.plain_links();
 	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
 		return;
@@ -4471,6 +4665,9 @@ fn grab_hover<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid, term: &Terminal, ev: 
 /// [`TermHost::grid_output`]), or reports the release of a button the
 /// program saw pressed.
 fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
+	if touchsel::lift(app, id, ev) {
+		return;
+	}
 	let (selected, link, output) = {
 		let Some(GridMut { ui, grid, mut term }) = app.grid(id) else {
 			return;
@@ -4574,6 +4771,9 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 fn bar_down<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
+	if rail::down(app, id, ev) {
+		return;
+	}
 	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
 		return;
 	};
@@ -4604,6 +4804,9 @@ fn bar_down<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 /// Drag of the grabbed thumb: scrolls to the line under it.
 fn bar_move<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	ev.stop();
+	if rail::moved(app, id, ev) {
+		return;
+	}
 	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
 		return;
 	};
@@ -4636,6 +4839,9 @@ fn bar_move<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 /// Release of the thumb: the bar fades after the usual pause.
 fn bar_up<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	ev.stop();
+	if rail::up(app, id, ev) {
+		return;
+	}
 	let Some(GridMut { ui, grid, .. }) = app.grid(id) else {
 		return;
 	};
@@ -4944,6 +5150,24 @@ mod tests {
 		fn open_url(&mut self, _id: u64, _url: &str, _mods: Modifiers) {
 			panic!("scrollbar test does not open links")
 		}
+	}
+
+	#[test]
+	fn the_back_pill_names_the_live_turn_only_while_the_program_works() {
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		let mut ui = Ui::<BarApp>::new();
+		ui.add_compiled(&SHEET);
+		let body = ui.body();
+		let mut grid = Grid::mount(&mut ui, body, 1);
+		let key = SurfaceId::new(1).unwrap();
+		grid.block(&mut ui, key);
+		let mark = |top| Mark { top, reply: None, label: Rc::from("prompt") };
+		grid.set_marks(key, vec![mark(0.0), mark(40.0)]);
+		grid.set_live(&mut ui, true);
+		assert!(ui.has_class(grid.root(), "live"));
+		assert_eq!(ui.text_content(grid.turn), "turn 2");
+		grid.set_live(&mut ui, false);
+		assert!(!ui.has_class(grid.root(), "live"));
 	}
 
 	#[test]

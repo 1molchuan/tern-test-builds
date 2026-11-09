@@ -205,6 +205,15 @@ p.actions = { menu = {
 -- { ev = "action", id = "main.0.1", act = "follow", checked = false }
 ```
 
+`hold` lists what a long press on a touch screen offers, in the same entry
+shapes as `menu`. A phone's hold menu lifts the held node over the blurred
+view and lists the entries as rows: icon, label, and `detail` dim at the
+row's end; separators and headers are skipped there. Choosing a row runs its
+`id` as a click does (`{ev = "action", id, act, value?}`, without `mods`). A
+desktop ignores `hold`: its right-click keeps `menu`, or the host's own menu
+when there is none. A chat turn, say, might offer
+`hold = { "copy", "edit", "retry", { id = "rewind", label = "Rewind to here…" } }`.
+
 A block's `event(state, ev, cx)` receives `action`, `select`, `activate`,
 `change` and `toggle` events (and `focus` from editor nodes). A lens's `event` receives
 the events of its view the same way. In both, Tern renders again after the

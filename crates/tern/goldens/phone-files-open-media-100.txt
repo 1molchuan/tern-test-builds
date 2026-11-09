@@ -1,0 +1,15 @@
+# The zoom chip tapped: the photo zooms to 100% about the centre on the smooth spring and the
+# chip reads `100%`; the HUD at the top shows the zoom for a second after it lands (a light tick
+# on arrival).
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open photo.jpg
+file wait
+wait 300
+click ".tn-pane.on .ed-zchip"
+wait 700
+shot phone-files-open-media-100

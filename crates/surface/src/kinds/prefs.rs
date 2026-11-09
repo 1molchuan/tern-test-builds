@@ -5,7 +5,8 @@
 //! (omp's `/settings` over a live session) it is the kit's sheet (`.pf.sheet`:
 //! title and close, search, the pages as an icon strip) docked at the pane's
 //! right edge, `--tv-aside` wide, the host narrowing the transcript beside it
-//! ([`crate::View::aside`]).
+//! ([`crate::View::aside`]). On a phone it is a full-width sheet instead, its
+//! editors pushed pages ([`super::forms_phone`]).
 //!
 //! The kit page ([`stencil_kit::prefs`]) is generic over an app that owns
 //! its settings; here the program owns them, so this module builds the same
@@ -56,7 +57,7 @@ use stencil_ui::{
 	css::{Length, Property},
 };
 
-use super::{chips::append_icon, editor::utf16_to_byte};
+use super::{chips::append_icon, editor::utf16_to_byte, forms_phone};
 use crate::{
 	icons,
 	props::Props,
@@ -119,6 +120,8 @@ struct Pf {
 	height:   f32,
 	/// The open choice menu and the room (CSS px) set on it ([`fit_menu`]).
 	menu:     Option<(NodeId, f32)>,
+	/// The phone sheet's parts, drawn on a phone ([`forms_phone::prefs`]).
+	phone:    Option<forms_phone::Sheet>,
 }
 
 /// Builds or patches a prefs page.
@@ -157,7 +160,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		pf.height = height;
 		cx.ui.style(el).set(Property::Height, cx.st.css(height));
 	}
-	let sheet = region.is_some_and(|r| cx.ui.has_class(r, "sf-layer"));
+	// A phone shows the page as its full-width sheet wherever omp draws it
+	// (the layer or a screen surface's main region): one head, no rail.
+	let sheet = cx.env.phone || region.is_some_and(|r| cx.ui.has_class(r, "sf-layer"));
 	if cx.ui.has_class(root, "sheet") != sheet {
 		cx.ui.toggle_class(root, "sheet", sheet);
 	}
@@ -236,6 +241,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	Component::<A>::mount(Kbd::default().key("esc"), ui, chrome.done);
 	ui.append_text(chrome.done, "Close");
 	let editor = chrome.editor;
+	let (brand, search) = (frame.brand, chrome.search);
 	*m.state::<Pf>() = Pf {
 		root: Some(root),
 		title: Some(title),
@@ -246,12 +252,19 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		editor: Some(editor),
 		..Pf::default()
 	};
+	let phone = cx.env.phone;
+	if phone {
+		let sheet = forms_phone::prefs(cx, root, brand, search, scroll);
+		m.state::<Pf>().phone = Some(sheet);
+	}
 	let pf = m.state::<Pf>();
 	if !pf.bound {
 		pf.bound = true;
 		let id = node.id().to_owned();
 		let click_id = id.clone();
-		cx.on(root, EventKind::Click, move |st, ui, e| on_click(st, ui, e, &click_id, root));
+		cx.on(root, EventKind::Click, move |st, ui, e| {
+			on_click(st, ui, e, &click_id, root, phone);
+		});
 		let move_id = id.clone();
 		cx.on(root, EventKind::PointerMove, move |st, ui, e| on_hover(st, ui, e, &move_id));
 		cx.on(root, EventKind::PointerDown, move |_st, ui, e| on_grip(ui, e, root));
@@ -350,10 +363,13 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 				continue;
 			};
 			if drawn != *row {
-				draw_row(ui, el, row, &pf.editing, &terms);
+				draw_row(ui, el, row, &pf.editing, &terms, pf.phone.is_some());
 				pf.rows.insert(id.to_owned(), (el, row.clone()));
 			}
 		}
+	}
+	if let Some(sheet) = pf.phone {
+		forms_phone::prefs_patch(ui, sheet, p.str("title").unwrap_or("Settings"), sections, &query);
 	}
 	let focus = p.str("focus").map(str::to_owned);
 	if pf.focus.as_ref().map(|f| &f.0) != focus.as_ref() {
@@ -615,7 +631,7 @@ fn draw_section<A: 'static>(
 			};
 			let r = prefs::row_frame(ui, card);
 			ui.set_attr(r, "data-row", rid.to_owned());
-			draw_row(ui, r, row, &pf.editing, terms);
+			draw_row(ui, r, row, &pf.editing, terms, pf.phone.is_some());
 			pf.rows.insert(rid.to_owned(), (r, row.clone()));
 		}
 	}
@@ -633,6 +649,7 @@ fn draw_row<A: 'static>(
 	row: &Value,
 	editing: &Value,
 	terms: &[String],
+	phone: bool,
 ) {
 	let r = obj(row);
 	let id = r.str("id").unwrap_or_default();
@@ -661,7 +678,8 @@ fn draw_row<A: 'static>(
 	ui.toggle_class(el, "warn", warning.is_some());
 	ui.toggle_class(el, "off", disabled.is_some());
 	ui.toggle_class(el, "editing", edit);
-	ui.toggle_class(el, "stack", kind == "multi");
+	let summary = phone && kind == "multi" && ctl.is_some_and(forms_phone::summarizes);
+	ui.toggle_class(el, "stack", kind == "multi" && !summary);
 	ui.set_attr(el, "data-sig", frame_sig(r));
 	let (lbl, t, slot) = prefs::row_slots(ui, el);
 	if warning.is_some() {
@@ -695,6 +713,7 @@ fn draw_row<A: 'static>(
 		"number" => number(ui, slot, c, label),
 		"text" => text_field(ui, slot, c, label, edit.then_some(editing)),
 		"keys" => keys(ui, el, slot, c),
+		"multi" if summary => forms_phone::multi(ui, slot, c),
 		"multi" => multi(ui, slot, c, edit.then_some(editing)),
 		"action" => {
 			let b = prefs::action_frame(ui, slot, c.str("label").unwrap_or("Edit…"));
@@ -914,6 +933,10 @@ fn number<A: 'static>(ui: &mut Ui<A>, slot: NodeId, c: Props<'_>, label: &str) {
 			Some(next) => {
 				ui.set_attr(b, "data-act", "step");
 				ui.set_attr(b, "data-n", fmt_num(next));
+				// The step that reaches an end (a phone's rigid haptic).
+				if step_value(next, dir, &steps, c.num("min"), c.num("max"), step).is_none() {
+					ui.set_attr(b, "data-end", "true");
+				}
 			},
 			None => ui.set_attr(b, "disabled", "true"),
 		}
@@ -1024,6 +1047,11 @@ fn place_children<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 	if let Some(slot) = editor_el {
 		cx.ui.toggle_class(slot, "on", !editor.is_empty());
+		if let Some(sheet) = m.state::<Pf>().phone {
+			let doc = cx.doc();
+			let first = editor.first().map(String::as_str);
+			forms_phone::prefs_editor(&mut *cx.ui, sheet, doc, first);
+		}
 		kids.extend(cx.place_children(slot, &editor));
 	}
 	if let Some(slot) = extra_el {
@@ -1058,7 +1086,17 @@ fn row_of<A: 'static>(ui: &Ui<A>, el: NodeId, root: NodeId) -> Option<String> {
 }
 
 /// Pointer clicks (see the module docs).
-fn on_click<A: 'static>(st: &mut State, ui: &mut Ui<A>, e: &mut Event, id: &str, root: NodeId) {
+fn on_click<A: 'static>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	e: &mut Event,
+	id: &str,
+	root: NodeId,
+	phone: bool,
+) {
+	if phone {
+		forms_phone::step_haptic(st, ui, e.target);
+	}
 	// A sheet beside the transcript: a click in it while the keys are in a
 	// field outside (the composer) asks for them back before acting.
 	let focus_el = st
@@ -1074,6 +1112,14 @@ fn on_click<A: 'static>(st: &mut State, ui: &mut Ui<A>, e: &mut Event, id: &str,
 		.iter()
 		.copied()
 		.find(|&n| attr(ui, n, "data-act").is_some());
+	// On a phone a row presses as a whole: its one action or summary.
+	let act_el = act_el.or_else(|| {
+		let row = chain
+			.iter()
+			.copied()
+			.find(|&n| attr(ui, n, "data-row").is_some())?;
+		phone.then(|| forms_phone::row_target(ui, row)).flatten()
+	});
 	let row = row_of(ui, e.target, root);
 	// A click off an open menu (and off its button) closes it.
 	let menu_open = chain.iter().any(|&n| ui.has_class(n, "pf-menu"));
@@ -1133,7 +1179,7 @@ fn on_click<A: 'static>(st: &mut State, ui: &mut Ui<A>, e: &mut Event, id: &str,
 		"pick" if ui.has_class(el, "on") => {
 			json!({ "ev": "action", "id": id, "act": "close", "value": row })
 		},
-		"pick" | "text" => json!({ "ev": "activate", "id": id, "item": row }),
+		"pick" | "text" | "ph-more" => json!({ "ev": "activate", "id": id, "item": row }),
 		"step" => {
 			let n = attr(ui, el, "data-n")
 				.and_then(|n| n.parse::<f64>().ok())

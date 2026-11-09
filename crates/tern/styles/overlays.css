@@ -664,6 +664,301 @@
 	}
 }
 
+/* ---------- the lightbox on the phone (lightbox/phone.rs): a full-screen viewer on the
+   always-dark page. On top ‹ Chat, the title over a mono line and a figure's 44px
+   Diagram | Source switch; the picture, its source (cross-fading .16s) or the 3D model edge
+   to edge under them, clear of a glass bar of 44px controls floating over the home
+   indicator; round ‹ › at the sides for several images. A finger pulling a fitted picture
+   down (.swiping) moves it 1:1 as the page fades and the chrome steps aside. Phone chrome
+   keeps its size whatever the font size. */
+html.tn-phone {
+	--lb-foot: calc(68px + max(12px, var(--tn-home)));
+	.tn-lb.phone {
+		background-color: var(--page);
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+		transition: background-color 0.3s var(--out);
+		&.swiping {
+			transition: none;
+		}
+		.tn-lb-frame {
+			position: absolute;
+			inset: 0 0 var(--lb-foot);
+			margin: 0;
+			transition:
+				transform 0.3s var(--out),
+				opacity 0.16s var(--ease);
+		}
+		&.swiping .tn-lb-frame {
+			transition: none;
+		}
+		&.source .tn-lb-frame {
+			opacity: 0;
+			pointer-events: none;
+		}
+		.tn-lb-err {
+			zoom: 1;
+		}
+		.tn-lb-nav {
+			zoom: 1;
+			width: 44px;
+			height: 44px;
+			margin-top: -22px;
+			background-color: rgba(255, 255, 255, 0.1);
+			&.prev {
+				left: 8px;
+			}
+			&.next {
+				right: 8px;
+			}
+		}
+		&.source :is(.tn-lb-nav, .tn-lb-hint) {
+			display: none;
+		}
+		&.source .tn-lb-src {
+			opacity: 1;
+			pointer-events: auto;
+		}
+		&.swiping :is(.tn-lb-top, .tn-lb-foot) {
+			opacity: 0;
+			pointer-events: none;
+		}
+		&.model .tn-lb-title {
+			position: absolute;
+			left: 104px;
+			right: 104px;
+			align-items: center;
+			text-align: center;
+		}
+		.ed-mdl-stage:focus-visible {
+			box-shadow: none;
+		}
+	}
+	.tn-lb-top {
+		flex: none;
+		position: relative;
+		z-index: 2;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 60px;
+		padding: 8px 12px 8px 4px;
+		box-shadow: 0 1px 0 var(--l1);
+		transition: opacity 0.15s var(--ease);
+	}
+	.tn-lb-back {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 1px;
+		height: 44px;
+		padding: 0 12px 0 6px;
+		border-radius: 999px;
+		font: 500 17px/22px var(--sans);
+		letter-spacing: -0.012em;
+		color: var(--accent-ink);
+		.ico {
+			width: 22px;
+			height: 22px;
+		}
+	}
+	.tn-lb-title {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.tn-lb.phone .tn-lb-name {
+		max-width: 100%;
+		font: 600 16px/20px var(--sans);
+		letter-spacing: -0.014em;
+	}
+	.tn-lb-sub {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: 12px/16px var(--mono);
+		font-variant-numeric: tabular-nums;
+		color: var(--t3);
+	}
+	.tn-lb-seg {
+		flex: none;
+		.seg.mode-seg {
+			height: 44px;
+			margin: 0;
+			padding: 3px;
+			border-radius: 12px;
+		}
+		.mode-seg {
+			button {
+				height: 38px;
+				padding: 0 14px;
+				border-radius: 9px;
+				font-size: 15px;
+			}
+			.mthumb {
+				top: 3px;
+				bottom: 3px;
+				left: 3px;
+				width: calc((100% - 6px) / var(--n));
+				border-radius: 9px;
+			}
+		}
+	}
+	:is(.tn-lb-seg, .tn-lb-tools, .tn-lb-fb)[hidden] {
+		display: none;
+	}
+	.tn-lb-body {
+		position: relative;
+		flex: 1;
+		min-height: 0;
+	}
+	.tn-lb-src {
+		position: absolute;
+		inset: 0;
+		margin: 0;
+		padding: 16px 16px var(--lb-foot);
+		overflow: auto;
+		font: 13px/1.6 var(--mono);
+		color: var(--t1);
+		tab-size: 2;
+		white-space: pre;
+		user-select: text;
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 0.16s var(--ease);
+	}
+	.tn-lb-foot {
+		position: absolute;
+		z-index: 2;
+		left: 12px;
+		right: 12px;
+		bottom: max(12px, var(--tn-home));
+		display: flex;
+		gap: 6px;
+		padding: 6px;
+		border-radius: 22px;
+		background: var(--pop-bg);
+		-webkit-backdrop-filter: blur(24px) saturate(180%);
+		backdrop-filter: blur(24px) saturate(180%);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 18px 50px -12px rgba(0, 0, 0, 0.5),
+			inset 0 1px 0 var(--glass-hi);
+		transition: opacity 0.15s var(--ease);
+	}
+	.tn-lb-fb {
+		flex: 1 1 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		min-width: 0;
+		height: 44px;
+		border-radius: 16px;
+		font: 550 15px/20px var(--sans);
+		color: var(--t1);
+		background-color: var(--l1);
+		&[aria-pressed='true'] {
+			color: var(--accent-ink);
+			background-color: rgb(from var(--accent-fill) r g b / 18%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 45%);
+		}
+		&.primary {
+			font-weight: 600;
+			color: light-dark(#fff, #0a0a0b);
+			background-color: light-dark(#111113, #fff);
+			transition: transform 0.3s spring(200ms, 0.3);
+			&:active {
+				transform: scale(0.95);
+				transition: none;
+			}
+		}
+	}
+	/* a model's tools: a glyph over its word */
+	.tn-lb-foot.tools .tn-lb-fb {
+		flex-direction: column;
+		gap: 3px;
+		height: 56px;
+		font: 500 12px/14px var(--sans);
+		color: var(--t2);
+		background-color: transparent;
+		.ico {
+			width: 22px;
+			height: 22px;
+		}
+		&[aria-pressed='true'] {
+			color: var(--accent-ink);
+			background-color: transparent;
+			box-shadow: none;
+		}
+	}
+	/* the 3D viewer's hint, the first times it opens: it fades on its own */
+	.tn-lb-hint {
+		position: absolute;
+		z-index: 1;
+		top: 16px;
+		left: 50%;
+		transform: translateX(-50%);
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 36px;
+		padding: 0 16px;
+		border-radius: 999px;
+		white-space: nowrap;
+		font: 500 14px/20px var(--sans);
+		color: var(--t2);
+		background: var(--pop-bg);
+		-webkit-backdrop-filter: blur(24px) saturate(180%);
+		backdrop-filter: blur(24px) saturate(180%);
+		box-shadow: 0 0 0 1px var(--l2);
+		pointer-events: none;
+		animation: tnLbHint 0.3s var(--ease) 3.5s forwards;
+		.ico {
+			width: 16px;
+			height: 16px;
+			color: var(--t3);
+		}
+	}
+	/* figures in a chat: a drag scrolls the transcript (a model turns only in its viewer, so
+	   the inline stage takes no finger and its Reset goes); a tap opens the viewer, the
+	   drawing dimming as the finger lands */
+	.sf-md {
+		.m3d-stage {
+			pointer-events: none;
+		}
+		.m3d-reset {
+			display: none;
+		}
+		:is(.mfig-zoom, .m3d-body) {
+			transition: opacity 0.3s var(--ease);
+			&:active {
+				opacity: 0.94;
+				transition: none;
+			}
+		}
+	}
+}
+@keyframes tnLbHint {
+	to {
+		opacity: 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone .tn-lb.phone {
+		animation: tnLbIn 0.15s linear;
+		.tn-lb-frame {
+			animation: tnLbIn 0.15s linear;
+		}
+		.tn-lb-hint {
+			animation-duration: 0.15s;
+		}
+	}
+}
+
 /* ---------- close question (ask.rs close): a kit alert over the panel; the program it would end
    reads in the text color, its label wrapping anywhere (a long title has few spaces) */
 .tn-ask {

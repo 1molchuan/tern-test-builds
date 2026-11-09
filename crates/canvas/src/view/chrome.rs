@@ -27,14 +27,16 @@ use stencil_kit::{IconButton, Menu, MenuHandle, MenuItem, Segmented, SegmentedHa
 use stencil_ui::{Component, EventKind, NodeId, PointerType, Ui, ui};
 
 use super::{
-	CanvasEvent, CanvasHost, CanvasView, Export, Inner, inner_of, minimap, textedit::light_dark,
+	CanvasEvent, CanvasHost, CanvasView, Export, Feel, Inner, inner_of, minimap,
+	textedit::light_dark,
 };
 use crate::{
 	editor::{Command, Editor, EraseMode, Has, Inspect, StyleEdit, Tool, WIDTHS},
 	geom::Rect,
 	ink::Brush,
 	model::{
-		Align, Color, Dash, FillStyle, Form, Head, Id, Look, Paper, Route, Swatch, TextStyle, VAlign,
+		Align, Color, Dash, FillStyle, Form, Head, Id, Kind, Look, Paper, Route, Swatch, TextStyle,
+		VAlign,
 	},
 };
 
@@ -250,6 +252,13 @@ pub(super) struct Shown {
 	lost:     bool,
 }
 
+impl Shown {
+	/// Something selected has a style to set (the phone's style sheet).
+	pub(super) const fn styles_selection(&self) -> bool {
+		self.selected && self.panel && !self.erasing
+	}
+}
+
 /// The chrome's nodes.
 pub(super) struct Chrome {
 	/// Tool buttons.
@@ -268,6 +277,14 @@ pub(super) struct Chrome {
 	back:               NodeId,
 	/// The "…" button.
 	pub(super) more:    NodeId,
+	/// `.cv-chrome`.
+	pub(super) root:    NodeId,
+	/// `.cv-tools`, the tool bar.
+	pub(super) bar:     NodeId,
+	/// `.cv-nav`, the pill the "…" button ends.
+	nav:                NodeId,
+	/// `.cv-more`, the "…" button's own pill on the phone ([`phone`]).
+	more_bar:           NodeId,
 	/// The Style button (narrow layouts).
 	pub(super) styler:  NodeId,
 	/// The Style button's dot in the current color.
@@ -427,6 +444,8 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 				data-tip-clear="bar"/>
 			<div ref=nav class="cv-bar cv-nav" role="toolbar" aria-label="View"
 				data-tip-clear="bar"/>
+			<div ref=more_bar class="cv-bar cv-more" role="toolbar" aria-label="More" hidden
+				data-tip-clear="bar"/>
 			<div ref=mini class="cv-bar cv-mini" role="img" aria-label="Minimap" hidden/>
 			<button ref=back class="cv-bar cv-back" hidden
 				data-tip-side="above" data-tip-clear="bar"
@@ -553,10 +572,52 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 		zoom,
 		back: r.back,
 		more,
+		root: r.root,
+		bar: r.tools,
+		nav: r.nav,
+		more_bar: r.more_bar,
 		styler,
 		dot,
 		style,
 		minimap: minimap::Panel { root: r.mini, toggle: map },
+	}
+}
+
+/// Phone mode on or off ([`CanvasView::set_phone`]): the "…" button
+/// leaves the zoom pill for a pill of its own at the top right.
+pub(super) fn phone<A: 'static>(ui: &mut Ui<A>, inner: &Inner, on: bool) {
+	let Some(chrome) = &inner.chrome else {
+		return;
+	};
+	let into = if on { chrome.more_bar } else { chrome.nav };
+	ui.append(into, chrome.more);
+	ui.set_attr(chrome.more_bar, "hidden", !on);
+}
+
+/// The style panel for the phone's sheet, in `parent`
+/// ([`CanvasView::mount_style`]).
+pub(super) fn sheet_panel<A: CanvasHost>(ui: &mut Ui<A>, parent: NodeId, key: u64) -> StylePanel {
+	let root =
+		ui!(ui, parent => <div class="cv-style cv-sheet" role="region" aria-label="Style"/>).root;
+	style_panel(ui, root, key)
+}
+
+/// What a shape of `kind` is called in a heading ("1 rectangle").
+pub(super) fn noun(kind: &Kind) -> String {
+	match kind {
+		Kind::Geo(g) if g.form == Form::Note => "note".to_owned(),
+		Kind::Geo(g) => FORMS
+			.iter()
+			.find(|(f, ..)| *f == g.form)
+			.map_or_else(|| "shape".to_owned(), |(_, _, name)| name.to_lowercase()),
+		Kind::Line(_) => "line".to_owned(),
+		Kind::Arrow(_) => "arrow".to_owned(),
+		Kind::Polygon(_) => "polygon".to_owned(),
+		Kind::Curve(_) => "curve".to_owned(),
+		Kind::Ink(_) => "drawing".to_owned(),
+		Kind::Text(_) => "text".to_owned(),
+		Kind::Image(_) => "image".to_owned(),
+		Kind::Group => "group".to_owned(),
 	}
 }
 
@@ -889,6 +950,7 @@ fn set_target<A: CanvasHost>(app: &mut A, key: u64, target: Target) {
 	if let Some(inner) = inner_of(app, key) {
 		inner.state.borrow_mut().chrome.target = target;
 		sync(app.ui(), &inner);
+		app.canvas_event(key, CanvasEvent::Feel(Feel::Selection));
 	}
 }
 
@@ -1082,7 +1144,8 @@ fn shapes_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	stencil_kit::place_at(ui, handle.root, at.x, top);
 }
 
-/// Opens the "…" menu: look, paper, tool lock, export.
+/// Opens the "…" menu: look, paper, tool lock, export. The phone asks the
+/// host for its own sheet instead ([`CanvasEvent::More`]).
 fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	let Some(inner) = inner_of(app, key) else {
 		return;
@@ -1093,10 +1156,35 @@ fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	if close_menu(app.ui(), &inner, chrome.more) {
 		return;
 	}
-	let (meta, locked, layout, tool) = {
+	let (meta, locked, layout, tool, phone) = {
 		let st = inner.state.borrow();
-		(*st.editor.doc().meta(), st.editor.tool_locked(), st.chrome.layout, st.editor.tool())
+		(
+			*st.editor.doc().meta(),
+			st.editor.tool_locked(),
+			st.chrome.layout,
+			st.editor.tool(),
+			st.phone,
+		)
 	};
+	// The phone shows the choices in the host's sheet.
+	if phone {
+		let tools = DRAWING
+			.into_iter()
+			.filter(|&(t, ..)| in_more(t, layout))
+			.collect();
+		app.canvas_event(
+			key,
+			CanvasEvent::More(super::MoreFacts {
+				tools,
+				tool,
+				image: layout.narrow(),
+				look: meta.look,
+				paper: meta.paper,
+				locked,
+			}),
+		);
+		return;
+	}
 	// What a narrow tool bar and pill left out.
 	let mut items = Vec::new();
 	let item = |label: &str, command: Command| -> MenuItem<A> {
@@ -1446,12 +1534,17 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	if let Some(color) = color {
 		ui.set_style(chrome.dot, format!("background:{}", light_dark(color)));
 	}
-	sync_style(ui, &chrome.style, &shown);
+	// The phone styles in the host's sheet, never in the popover.
+	let phone = inner.state.borrow().phone;
+	let open = !phone && shown.panel && (!shown.layout.narrow() || shown.styling);
+	sync_style(ui, &chrome.style, &shown, open);
+	if let Some(sheet) = inner.sheet.borrow().as_ref() {
+		sync_style(ui, sheet, &shown, shown.panel);
+	}
 }
 
-/// The style panel for `shown`.
-fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown) {
-	let open = shown.panel && (!shown.layout.narrow() || shown.styling);
+/// Style panel `p` for `shown`, `open` or hidden.
+fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown, open: bool) {
 	ui.set_attr(p.root, "hidden", !open);
 	if !open {
 		return;

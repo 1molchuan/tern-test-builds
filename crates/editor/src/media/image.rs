@@ -6,7 +6,10 @@
 //! fitted rectangle), the SVG error chip `.ed-img-err`, the animation strip
 //! `.ed-anim` (on hover, focus, pause or a tap) and the `ⓘ` popover
 //! `.ed-info` when open. Its toolbar controls (`.ed-img-tools`: the zoom
-//! menu and `ⓘ`) sit in the file view's tools slot.
+//! menu and `ⓘ`) sit in the file view's tools slot. Driven by a finger
+//! ([`ImageView::set_touch`]) it adds `.ed-img-pill` there (`ⓘ` for the
+//! host's facts sheet and the zoom chip `.ed-zchip`, Fit ⇄ 100%) and the
+//! zoom HUD `.ed-img-hud` over the stage.
 //!
 //! Keys, while the image has focus (plain letters never reach it from a
 //! text field, which holds the focus instead):
@@ -71,6 +74,8 @@ const NUDGE: f32 = 48.0;
 const STRIP_MS: f64 = 3_000.0;
 /// Wait after the last edit before a live SVG preview re-renders (ms).
 const LIVE_MS: f64 = 150.0;
+/// How long the zoom HUD stays after a zoom chip's zoom lands (ms).
+const HUD_MS: f64 = 1_000.0;
 
 /// A zoom the view can be asked for ([`ImageView::zoom`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -157,6 +162,28 @@ pub fn density(name: &str, info: &Info) -> f32 {
 		}
 	}
 	1.0
+}
+
+/// The phone's parts ([`ImageView::set_touch`]): in the tools slot, which
+/// is the pill there, `ⓘ` and the zoom chip; over the stage, the zoom HUD.
+#[derive(Clone, Copy, Debug)]
+struct TouchParts {
+	/// `.ed-zchip`: the zoom chip, Fit ⇄ 100% (the pinch's visible twin).
+	chip:   NodeId,
+	/// The chip's label (`Fit`, `100%`).
+	chip_t: NodeId,
+	/// `.ed-img-hud`: the zoom shown for a moment after a chip's zoom.
+	hud:    NodeId,
+}
+
+/// A zoom on a touch screen waiting to land: it ticks then (the chip's
+/// shows its HUD a moment too).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Landing {
+	/// A double tap's toggle.
+	Tap,
+	/// The zoom chip's.
+	Chip,
 }
 
 /// What the view shows.
@@ -279,6 +306,19 @@ pub struct ImageView {
 	parked:      bool,
 	/// The link whose views this one moves with (compare mode).
 	link:        Option<Member>,
+	/// A finger drives the view (a phone): see [`ImageView::set_touch`].
+	touch:       bool,
+	/// The phone's parts, mounted the first time a finger drives it.
+	touch_parts: Option<TouchParts>,
+	/// A touch zoom in flight, ticking when it lands.
+	landing:     Option<Landing>,
+	/// A touch zoom crossed or landed on Fit or 100% since the host last
+	/// looked: it plays a light tick ([`ImageView::take_detent`]).
+	detent:      bool,
+	/// The HUD shows until then (ms).
+	hud_until:   Option<f64>,
+	/// The chip's shown label: Fit, or the zoom (percent ×10).
+	shown_chip:  Option<(bool, i32)>,
 	/// Scratch text for the labels that change per frame.
 	label:       String,
 	/// The draw list being built (swapped with the scene's on change).
@@ -436,6 +476,12 @@ impl ImageView {
 			glance: false,
 			parked: false,
 			link: None,
+			touch: false,
+			touch_parts: None,
+			landing: None,
+			detent: false,
+			hud_until: None,
+			shown_chip: None,
 			scratch: Vec::new(),
 			label: String::with_capacity(16),
 			_live: Live::new(),
@@ -466,6 +512,47 @@ impl ImageView {
 	/// Gives the image keyboard focus.
 	pub fn focus<A: 'static>(&self, ui: &mut Ui<A>) {
 		ui.focus(self.stage);
+	}
+
+	/// Whether a finger drives the view (a phone, `.ed.touch`): the tools
+	/// slot (the pill there) shows `ⓘ` (the host's [`FileAction::Info`]
+	/// sheet) and the zoom chip in place of the zoom menu and the popover's
+	/// `ⓘ`; zooms settle on the smooth spring (.5, 0); pinches tick crossing
+	/// Fit and 100%, double taps and the chip on landing
+	/// ([`Self::take_detent`]).
+	///
+	/// [`FileAction::Info`]: crate::FileAction::Info
+	pub fn set_touch<A: EditorHost>(&mut self, ui: &mut Ui<A>, on: bool, id: u64) {
+		self.touch = on;
+		if on && self.touch_parts.is_none() {
+			self.touch_parts = Some(mount_touch(ui, self.root, self.tools, id));
+			self.shown_chip = None;
+			self.shown_zoom = i32::MIN;
+		}
+	}
+
+	/// Whether a touch zoom crossed or landed on Fit or 100% since the last
+	/// call: the host plays a light tick (`Feel::Light`).
+	pub const fn take_detent(&mut self) -> bool {
+		std::mem::replace(&mut self.detent, false)
+	}
+
+	/// The zoom chip: Fit ⇄ 100% (or the other level) about the center on
+	/// the smooth spring, the HUD showing the zoom until a second after it
+	/// lands.
+	fn chip<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let instant = ui.reduced_motion;
+		let Some(cam) = &mut self.camera else {
+			return;
+		};
+		cam.stop();
+		cam.toggle(cam.center(), instant);
+		self.landing = Some(Landing::Chip);
+		self.hud_until = None;
+		if let Some(p) = self.touch_parts {
+			ui.add_class(p.hud, "on");
+		}
+		ui.mark_paint(self.stage);
 	}
 
 	/// Makes a mouse wheel zoom about the pointer instead of panning, for
@@ -584,6 +671,12 @@ impl ImageView {
 				})
 	}
 
+	/// Whether a live SVG source waits for the typing to pause before it
+	/// renders (on the document clock).
+	pub const fn debouncing(&self) -> bool {
+		self.pending.is_some()
+	}
+
 	/// Load timings (perf checks).
 	pub const fn timings(&self) -> Timings {
 		self.timings
@@ -673,6 +766,18 @@ impl ImageView {
 		ui.mark_paint(self.stage);
 	}
 
+	/// Whether the picture is fitted to the view (it opens so; Fit and a
+	/// pinch or double-tap settling there return to it).
+	pub fn fitted(&self) -> bool {
+		self.camera.as_ref().is_none_or(Camera::is_fit)
+	}
+
+	/// Whether a pinch reached the end of the zoom range since the last
+	/// call ([`Camera::take_limit`]).
+	pub fn take_zoom_limit(&mut self) -> bool {
+		self.camera.as_mut().is_some_and(Camera::take_limit)
+	}
+
 	/// Zooms one step in or out about the center (⌘+, ⌘−).
 	pub fn step_zoom<A: 'static>(&mut self, ui: &mut Ui<A>, up: bool) {
 		let Some(next) = self.camera.as_ref().and_then(|c| c.step(up)) else {
@@ -742,8 +847,27 @@ impl ImageView {
 		}
 		cam.set_view(size);
 		cam.set_elastic(ui.host_config().prefs.rubber_band);
+		cam.set_smooth(self.touch);
 		let reduced = ui.reduced_motion;
 		more |= cam.tick(now, reduced);
+		if !cam.moving()
+			&& let Some(landing) = self.landing.take()
+		{
+			self.detent = true;
+			if landing == Landing::Chip {
+				self.hud_until = Some(now + HUD_MS);
+			}
+		}
+		if let Some(until) = self.hud_until {
+			if now >= until {
+				self.hud_until = None;
+				if let Some(p) = self.touch_parts {
+					ui.remove_class(p.hud, "on");
+				}
+			} else {
+				ui.wake_at(until);
+			}
+		}
 		if let Some(member) = &mut self.link {
 			member.sync(cam);
 		}
@@ -894,7 +1018,24 @@ impl ImageView {
 				self.label.clear();
 				write_percent(&mut self.label, cam.zoom());
 				ui.set_text(self.zoom_t, &self.label);
+				if let Some(p) = self.touch_parts {
+					ui.set_text(p.hud, &self.label);
+				}
 				self.facts_dirty = true;
+			}
+			// The chip reads Fit while fitted, else the zoom.
+			let chip = (cam.is_fit(), if cam.is_fit() { 0 } else { pct });
+			if let Some(p) = self.touch_parts
+				&& self.shown_chip != Some(chip)
+			{
+				self.shown_chip = Some(chip);
+				let text = if chip.0 {
+					String::from("Fit")
+				} else {
+					percent(cam.zoom())
+				};
+				ui.set_attr(p.chip, "aria-label", format!("Zoom {text}"));
+				ui.set_text(p.chip_t, &text);
 			}
 			ui.toggle_class(self.stage, "pan", cam.pannable());
 		}
@@ -1467,6 +1608,9 @@ fn toggle_at<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		if let Some(cam) = &mut v.camera {
 			cam.stop();
 			cam.toggle(at, instant);
+			if v.touch {
+				v.landing = Some(Landing::Tap);
+			}
 			ui.mark_paint(v.stage);
 		}
 	});
@@ -1521,6 +1665,7 @@ fn magnify<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		let Some(cam) = &mut v.camera else {
 			return;
 		};
+		let k = cam.pose().k;
 		match phase {
 			ScrollPhase::Ended | ScrollPhase::Canceled => cam.pinch_end(at, instant),
 			ScrollPhase::None => {
@@ -1529,8 +1674,35 @@ fn magnify<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			},
 			ScrollPhase::Began | ScrollPhase::Changed => cam.pinch(scale, at),
 		}
+		// A finger's pinch ticks as it passes Fit or 100%.
+		v.detent |= v.touch && cam.crossed_detent(k);
 		ui.mark_paint(v.stage);
 	});
+}
+
+/// The phone's parts of view `id` ([`ImageView::set_touch`]): `ⓘ` and the
+/// zoom chip in `tools`, the HUD over the stage in `root`.
+fn mount_touch<A: EditorHost>(ui: &mut Ui<A>, root: NodeId, tools: NodeId, id: u64) -> TouchParts {
+	let t = ui!(ui, tools =>
+		<span class="ed-ph ed-img-pill">
+			<button class="ed-img-info" aria-label="Info"
+				on:pointerdown={|_app: &mut A, ev| ev.stop()}
+				on:click={move |app: &mut A, _| app.action(id, crate::FileAction::Info)}><i:info/></button>
+			<button ref=chip class="ed-zchip" aria-label="Zoom"
+				on:pointerdown={|_app: &mut A, ev| ev.stop()}
+				on:click={move |app: &mut A, _| {
+					with(app, id, |ui, v| v.chip(ui));
+				}}><i:fit/><span ref=chip_t class="ed-zchip-t">"Fit"</span></button>
+		</span>
+	);
+	// Before the other tools: `ⓘ` leads the pill.
+	if let Some(&first) = ui.children(tools).first()
+		&& first != t.root
+	{
+		ui.insert_before(tools, t.root, Some(first));
+	}
+	let hud = ui!(ui, root => <div class="ed-img-hud" aria-hidden="true"/>).root;
+	TouchParts { chip: t.chip, chip_t: t.chip_t, hud }
 }
 
 /// A strip button: previous or next frame.

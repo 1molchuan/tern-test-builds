@@ -359,6 +359,7 @@ pub(super) fn set_title(app: &mut Tern, node: NodeId, i: usize) {
 /// Opens or closes row `i`'s folder (`deep`: its folders too, not into
 /// ignored ones, at most [`DEEP_LIMIT`] new rows).
 pub fn toggle_row(app: &mut Tern, i: usize, deep: bool) {
+	let now = app.ui.now;
 	let view = filetree::view_of(&app.session.settings.file_tree);
 	let files = &mut app.session.files;
 	let Some(root) = files.root_mut() else { return };
@@ -387,7 +388,7 @@ pub fn toggle_row(app: &mut Tern, i: usize, deep: bool) {
 		if deep {
 			close_deep(&mut root.tree, row.tail);
 		}
-		root.collapsed_at.insert(row.tail, web_time::Instant::now());
+		root.collapsed_at.insert(row.tail, now);
 		root.flat.collapse(i);
 		root.follow_splices();
 	} else {

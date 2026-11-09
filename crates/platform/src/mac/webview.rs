@@ -16,6 +16,9 @@
 //! Apple's browser public-key-credential entitlement, which Stencil's apps
 //! lack: [`SECURITY_KEY_SCRIPT`] reports each refusal
 //! ([`WebViewEvent::SecurityKey`]), so the app can offer another browser.
+//! `WKWebView` has no scroll view of its own on macOS: a script of the
+//! app's ([`crate::webview::SCROLL_SCRIPT`]) posts the page's scroll offset,
+//! reported as [`WebViewEvent::Scrolled`].
 //!
 //! Focus: a click into the view (`AppKit` routes it) or the app
 //! ([`crate::Host::focus_webview`]) makes it first responder. A page focusing
@@ -72,7 +75,7 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::{
-	NSArray, NSBundle, NSComparisonResult, NSError, NSKeyValueObservingOptions,
+	NSArray, NSBundle, NSComparisonResult, NSError, NSKeyValueObservingOptions, NSNumber,
 	NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSPoint, NSProcessInfo, NSRect,
 	NSSize, NSString, NSURL, NSURLRequest,
 };
@@ -285,6 +288,9 @@ pub struct WatcherIvars {
 	/// The observed web view, retained so the observations can always be
 	/// undone.
 	web:    Retained<WebView>,
+	/// The page's last reported scroll offset
+	/// ([`WebViewEvent::Scrolled`]).
+	scroll: Cell<f64>,
 }
 
 define_class!(
@@ -362,9 +368,20 @@ define_class!(
 	// SAFETY: the method signature matches `WKScriptMessageHandler`.
 	unsafe impl WKScriptMessageHandler for Watcher {
 		#[unsafe(method(userContentController:didReceiveScriptMessage:))]
-		fn received(&self, _content: &WKUserContentController, _message: &WKScriptMessage) {
-			// Only `SECURITY_KEY` is registered with the watcher.
-			self.ivars().target.report(WebViewEvent::SecurityKey);
+		fn received(&self, _content: &WKUserContentController, message: &WKScriptMessage) {
+			// SAFETY: plain property reads of the message WebKit hands.
+			let (name, body) = unsafe { (message.name(), message.body()) };
+			if name.to_string() != crate::webview::SCROLL_HANDLER {
+				// The other handler registered with the watcher.
+				self.ivars().target.report(WebViewEvent::SecurityKey);
+				return;
+			}
+			let Ok(y) = body.downcast::<NSNumber>() else {
+				return;
+			};
+			if let Some(event) = crate::webview::scrolled(&self.ivars().scroll, y.doubleValue()) {
+				self.ivars().target.report(event);
+			}
 		}
 	}
 );
@@ -408,10 +425,11 @@ impl Watcher {
 	/// A watcher reporting `web`'s changes to `target`, installed as its
 	/// delegates and observer.
 	fn install(web: &Retained<WebView>, target: Target) -> Retained<Self> {
-		let this = web
-			.mtm()
-			.alloc::<Self>()
-			.set_ivars(WatcherIvars { target, web: web.clone() });
+		let this = web.mtm().alloc::<Self>().set_ivars(WatcherIvars {
+			target,
+			web: web.clone(),
+			scroll: Cell::new(0.0),
+		});
 		// SAFETY: plain NSObject `init` on a freshly allocated instance.
 		let this: Retained<Self> = unsafe { msg_send![super(this), init] };
 		// SAFETY: WebKit holds its delegates weakly; the entry keeps the
@@ -429,6 +447,13 @@ impl Watcher {
 					ProtocolObject::from_ref(&*this),
 					&WKContentWorld::pageWorld(web.mtm()),
 					&NSString::from_str(SECURITY_KEY),
+				);
+			web.configuration()
+				.userContentController()
+				.addScriptMessageHandler_contentWorld_name(
+					ProtocolObject::from_ref(&*this),
+					&isolated_world(web.mtm()),
+					&NSString::from_str(crate::webview::SCROLL_HANDLER),
 				);
 		}
 		for path in OBSERVED {
@@ -482,6 +507,12 @@ impl Watcher {
 				.removeScriptMessageHandlerForName_contentWorld(
 					&NSString::from_str(SECURITY_KEY),
 					&WKContentWorld::pageWorld(web.mtm()),
+				);
+			web.configuration()
+				.userContentController()
+				.removeScriptMessageHandlerForName_contentWorld(
+					&NSString::from_str(crate::webview::SCROLL_HANDLER),
+					&isolated_world(web.mtm()),
 				);
 		}
 		// SAFETY: clearing delegates on the main thread.
@@ -1005,6 +1036,14 @@ impl Entry {
 				&WKContentWorld::pageWorld(mtm),
 			);
 			content.addUserScript(&keys);
+			let scroll = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+				mtm.alloc(),
+				&NSString::from_str(crate::webview::SCROLL_SCRIPT),
+				WKUserScriptInjectionTime::AtDocumentStart,
+				true,
+				&isolated_world(mtm),
+			);
+			content.addUserScript(&scroll);
 			if !self.bars.get() {
 				let source = NSString::from_str(crate::webview::scrollbars_script(false));
 				let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(

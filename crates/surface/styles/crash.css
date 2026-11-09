@@ -123,3 +123,56 @@
 		&:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 	}
 }
+
+/* The phone shell (Tern's html.tn-phone): touch hints instead of key ones,
+   the copy says what Reload keeps, and the host's bottom bar (Report, Close,
+   Reload) stands in for the inline Reload. */
+.sf-dino .sf-touch,
+.sf-crash-kept {
+	display: none;
+}
+html.tn-phone {
+	.sf-dino {
+		.sf-key {
+			display: none;
+		}
+		.sf-touch {
+			display: inline;
+		}
+		.sf-dino-status {
+			font-size: 15px;
+			line-height: 22px;
+		}
+		.sf-dino-legend {
+			font-size: 15px;
+			line-height: 22px;
+			color: var(--t2);
+		}
+	}
+	.sf-crash {
+		align-items: flex-start;
+		padding: 28px 24px calc(var(--tn-home, 0px) + 96px);
+		.sf-crash-title {
+			font-size: 32px;
+			line-height: 38px;
+		}
+		.sf-crash-copy {
+			font-size: 16px;
+			line-height: 24px;
+		}
+		.sf-crash-kept {
+			display: inline;
+		}
+		.sf-crash-details {
+			display: inline-block;
+			padding: 4px 10px;
+			border-radius: 10px;
+			box-shadow: inset 0 0 0 1px var(--l2);
+			background: var(--l1);
+			font-size: 12px;
+		}
+		.sf-crash-reload {
+			display: none;
+		}
+	}
+}

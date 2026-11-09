@@ -1171,6 +1171,13 @@
 	background: var(--t1);
 	box-shadow: none;
 }
+/* the primary's padding leaves room for its keycap on the right; where the keycap is hidden (the
+   docked ask, sheets: omp-panels.css), the label centers */
+.sf-chat-reader
+	:is(.sf-col[data-role^='omp.overlay.'], .sf-col[data-role^='omp.editor.ask'])
+	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] {
+	padding: 0 14px;
+}
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent']:hover {
 	filter: none;
 	background: var(--t2);

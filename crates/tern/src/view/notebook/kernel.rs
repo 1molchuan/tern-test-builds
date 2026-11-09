@@ -211,6 +211,44 @@ pub struct Runner {
 	pub set_inputs:  Vec<(u32, String, bool)>,
 	/// The last variables listing.
 	pub variables:   Option<(RequestId, Vec<Variable>)>,
+	/// A variable's value shown on its own (the phone's Variables sheet
+	/// pushes it): evaluated without a count or history.
+	pub peek:        Option<Peek>,
+	/// How many cell runs ended in an error (the phone plays the error
+	/// haptic as it grows).
+	pub failures:    u64,
+}
+
+/// A variable's value the kernel evaluates on its own ([`peek`]).
+#[derive(Debug, Default)]
+pub struct Peek {
+	/// The request (`None`: no kernel runs).
+	pub request: Option<RequestId>,
+	/// The variable.
+	pub name:    String,
+	/// What it displayed as (a frame's HTML table, an array's text).
+	pub outputs: stencil_notebook::outputs::Outputs,
+	/// The kernel answered.
+	pub done:    bool,
+}
+
+/// Asks block `id`'s kernel for variable `name`'s value as it displays (an
+/// execute without a count, history or input), replacing the last ask; its
+/// outputs land in [`Runner::peek`].
+pub fn peek(app: &mut Tern, id: u64, name: &str) {
+	let Some(view) = app.stage.notebook_mut(id) else {
+		return;
+	};
+	let request = view.kernel.kernel_mut().map(|kernel| {
+		kernel.execute(name, Execute {
+			silent:        false,
+			store_history: false,
+			allow_stdin:   false,
+			stop_on_error: false,
+		})
+	});
+	let done = request.is_none();
+	view.kernel.peek = Some(Peek { request, name: name.to_owned(), done, ..Peek::default() });
 }
 
 impl Runner {
@@ -327,6 +365,7 @@ impl Runner {
 		self.requests.clear();
 		self.started.clear();
 		self.input = None;
+		self.peek = None;
 	}
 }
 
@@ -765,7 +804,11 @@ fn apply(view: &mut super::NotebookView, event: KernelEvent, record: bool) -> Op
 			}
 		},
 		KernelEvent::Output { request, output } => {
-			if let Some(model) = model
+			if let Some(peek) = &mut runner.peek
+				&& peek.request == Some(request)
+			{
+				peek.outputs.push(output);
+			} else if let Some(model) = model
 				&& let Some(&key) = runner.requests.get(&request)
 				&& let Some(cell) = model.get_mut(key)
 			{
@@ -798,6 +841,11 @@ fn apply(view: &mut super::NotebookView, event: KernelEvent, record: bool) -> Op
 		},
 		KernelEvent::Done { request, status, count } => {
 			let started = runner.started.remove(&request);
+			if let Some(peek) = &mut runner.peek
+				&& peek.request == Some(request)
+			{
+				peek.done = true;
+			}
 			if runner.input.as_ref().is_some_and(|i| i.request == request) {
 				runner.input = None;
 			}
@@ -806,6 +854,9 @@ fn apply(view: &mut super::NotebookView, event: KernelEvent, record: bool) -> Op
 				&& let Some(cell) = model.get_mut(key)
 			{
 				cell.run = Run::Idle;
+				if status == Done::Error {
+					runner.failures += 1;
+				}
 				match status {
 					Done::Aborted => cell.count = None,
 					Done::Ok | Done::Error => {
@@ -1094,10 +1145,15 @@ pub fn chip_menu(app: &mut Tern, id: u64, ev: &Event) {
 	list_interpreters(app, id, (r.x, r.y + r.h + 4.0), Some(ev.current));
 }
 
-/// The interpreter picker over block `id`'s chip (the palette's Change
-/// interpreter…).
+/// The interpreter picker under block `id`'s chip (the palette's Change
+/// interpreter…; on the phone, the kernel chip's).
 pub fn open_picker(app: &mut Tern, id: u64) {
-	let Some(chip) = app.stage.notebook(id).map(|v| v.chip) else {
+	let phone = crate::view::phone::on(app);
+	let Some(chip) = app
+		.stage
+		.notebook(id)
+		.map(|v| if phone { v.phone.kernel_chip() } else { v.chip })
+	else {
 		return;
 	};
 	let r = app.ui.rect(chip);

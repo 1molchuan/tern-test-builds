@@ -906,11 +906,78 @@ type ColorField = (Get<Tern, Option<String>>, Set<Tern, Option<String>>);
 /// A cell kind's text and background colors, each a `#rrggbb` field with
 /// its swatch; empty keeps the theme's.
 fn colors(app: &mut Tern, sec: NodeId, label: &str, fields: [ColorField; 2]) {
+	if super::super::phone::on(app) {
+		phone_colors(app, sec, label, fields);
+		return;
+	}
 	let ctl = row(app, sec, label, "Text and background, as #rrggbb. Empty keeps the theme's.");
 	stack(app, ctl);
 	for ((get, set), what) in fields.into_iter().zip(["Text", "Background"]) {
 		color(app, ctl, &format!("{label} {}", what.to_lowercase()), what, get, set);
 	}
+}
+
+/// The phone's row for a cell kind's colors: a swatch of its text on its
+/// background, its name, what it colors and the text's hex (else Theme);
+/// a tap opens the editor under it (the `#rrggbb` fields).
+fn phone_colors(app: &mut Tern, sec: NodeId, label: &str, fields: [ColorField; 2]) {
+	let about = match label {
+		"NULL cells" => "Cells holding NULL",
+		"BLOB cells" => "Binary data cells",
+		"Regular cells" => "Every other cell",
+		_ => "Cells a display format changes",
+	};
+	let ui = &mut app.ui;
+	let r = ui!(ui, sec =>
+		<div class="pf-db-crow" data-q={format!("{label} colors {about}").to_lowercase()}>
+			<button ref=head class="pf-db-chead tp-press" aria-expanded="false"
+				on:click={|app: &mut Tern, ev: &mut Event| {
+					let open = app.ui.attr(ev.current, "aria-expanded").and_then(|v| v.text())
+						.is_some_and(|v| v == "true");
+					app.ui.set_attr(ev.current, "aria-expanded", (!open).to_string());
+					if let Some(row) = app.ui.parent(ev.current) {
+						app.ui.toggle_class(row, "open", !open);
+					}
+					app.render();
+				}}>
+				<i ref=sw class="pf-db-big" aria-hidden="true">"Aa"</i>
+				<span class="tx">
+					<span class="t">{label.to_owned()}</span>
+					<span class="d">{about}</span>
+				</span>
+				<span ref=hex class="hex mono"/>
+				<i:chev-r/>
+			</button>
+			<div ref=ed class="pf-db-ced" role="group" aria-label={format!("{label} colors")}/>
+		</div>
+	);
+	let (sw, hex) = (r.sw, r.hex);
+	let [(fg, _), (bg, _)] = fields;
+	let paint = move |app: &mut Tern| {
+		let (f, b) = (fg(&app.session.settings), bg(&app.session.settings));
+		let ui = &mut app.ui;
+		let mut style = InlineStyle::new();
+		if let Some(f) = &f {
+			style = style.with_text(P::Color, f);
+		}
+		if let Some(b) = &b {
+			style = style.with_text(P::Background, b);
+		}
+		ui.set_style(sw, style);
+		ui.toggle_class(sw, "none", f.is_none() && b.is_none());
+		let shown = f
+			.or(b)
+			.map_or_else(|| String::from("Theme"), |c| c.to_uppercase());
+		ui.set_text(hex, &shown);
+	};
+	paint(app);
+	for ((get, set), what) in fields.into_iter().zip(["Text", "Background"]) {
+		let field =
+			ui!(&mut app.ui, r.ed => <label class="pf-db-cf"><span>{what}</span></label>).root;
+		color(app, field, &format!("{label} {}", what.to_lowercase()), "Theme", get, set);
+	}
+	app.ui
+		.on(r.ed, EventKind::Input, move |app: &mut Tern, _: &mut Event| paint(app));
 }
 
 /// A `#rrggbb` field with its swatch under `parent`.

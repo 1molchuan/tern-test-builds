@@ -1,0 +1,15 @@
+# Files on the phone, search (files-browse-06 A): the pill rides the keyboard as the field, with Cancel;
+# scope chips choose the whole root, this folder or ignored files too. Results show the leaf with the
+# hit marked over its folder; Return opens the top hit.
+size 390 844 3
+phone
+home-indicator 34
+ready
+files fixture git
+ready
+files page src
+click .fb-spill
+type "rs"
+files wait
+wait 400
+shot phone-files-browse-search

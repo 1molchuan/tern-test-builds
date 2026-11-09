@@ -62,6 +62,8 @@ pub struct Pane {
 	pub run:      bool,
 	/// Command blocks show their native view.
 	pub native:   bool,
+	/// The host is a phone ([`stencil_surface::Env::phone`]).
+	pub phone:    bool,
 	/// The host element `main` flows in: unclipped, or a scroller
 	/// ([`Pane::clip`]).
 	pub host:     NodeId,
@@ -122,6 +124,7 @@ impl Pane {
 			plain: false,
 			run: false,
 			native: true,
+			phone: false,
 			host: main,
 		}
 	}
@@ -214,6 +217,7 @@ impl Pane {
 			focused:           self.focused,
 			fold_unfocused:    self.fold,
 			window_focused:    self.window,
+			phone:             self.phone,
 			caption:           &self.caption,
 			place:             Place {
 				label: &self.place.0,

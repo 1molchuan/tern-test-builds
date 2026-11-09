@@ -1,0 +1,411 @@
+/* The task board on the phone (view/board): lane sections, the card page and the Move sheet. */
+.bd-ph-chips,
+.bd-ph-title,
+.bd-ph-label,
+.bd-ph-add,
+.bd-sw {
+	display: none;
+}
+
+html.tn-phone {
+	.tn-board.phone {
+		font-size: var(--tp-text);
+		.bd-bar {
+			display: none;
+		}
+		&.ph-find .bd-bar,
+		&.filtering .bd-bar {
+			display: flex;
+			height: var(--tp-ctl);
+			> :not(.bd-filter, .bd-sp, input) {
+				display: none;
+			}
+		}
+		.bd-main {
+			position: relative;
+		}
+		.bd-add-lane,
+		.bd-fold,
+		.bd-add {
+			display: none;
+		}
+	}
+
+	/* ---------- lane chips */
+	.bd-ph-chips {
+		flex: none;
+		display: flex;
+		gap: 8px;
+		padding: 8px 16px;
+		overflow-x: auto;
+		scrollbar-width: none;
+		box-shadow: inset 0 -1px 0 var(--l1);
+	}
+	.bd-ph-chip {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 32px;
+		padding: 0 12px;
+		border-radius: 999px;
+		font-size: var(--tp-meta);
+		color: var(--t2);
+		background-color: var(--l1);
+		white-space: nowrap;
+		&.on {
+			color: var(--accent);
+			background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+		}
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+	}
+
+	/* ---------- lane sections */
+	.tn-board.phone {
+		.bd-lanes {
+			padding-bottom: 96px;
+		}
+		.bd-lh {
+			min-height: var(--tp-row);
+			padding: 0 8px 0 16px;
+			font-size: var(--tp-text);
+		}
+		.bd-lb {
+			width: var(--tp-ctl);
+			height: var(--tp-ctl);
+			opacity: 1;
+			color: var(--t3);
+			.ico {
+				width: 18px;
+				height: 18px;
+			}
+		}
+
+		/* ---------- cards */
+		.bd-card {
+			position: relative;
+			min-height: var(--tp-row-lg);
+			overflow: hidden;
+			touch-action: pan-y;
+			font-size: var(--tp-text);
+			&.cur {
+				box-shadow: var(--bd-shadow);
+				outline: none;
+			}
+			> .bd-ck,
+			> .bd-cm {
+				position: relative;
+				z-index: 1;
+				transform: translateX(var(--sw, 0px));
+			}
+			&.bd-sw-settle > .bd-ck,
+			&.bd-sw-settle > .bd-cm,
+			&.bd-sw-settle .bd-sw {
+				transition:
+					transform 0.5s spring(500ms, 0),
+					width 0.5s spring(500ms, 0);
+			}
+			&.lifted {
+				transform: scale(1.03);
+				box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+			}
+		}
+		/* title over its chips: a phone row is too narrow for both on one line */
+		.bd-cm {
+			flex-direction: column;
+			align-items: flex-start;
+			gap: 6px;
+			padding: 10px 0;
+		}
+		.bd-ct {
+			flex: none;
+			max-width: 100%;
+			overflow: visible;
+			white-space: normal;
+		}
+		.bd-cmeta {
+			flex-wrap: wrap;
+			margin-left: 0;
+		}
+		/* a 44pt target around a 26pt ring */
+		.bd-card > .bd-ck,
+		.bd-ph-sub > .bd-ck {
+			position: relative;
+			width: var(--tp-ctl);
+			height: var(--tp-ctl);
+			margin: 6px 0 6px 2px;
+			flex: none;
+			color: #fff;
+			background: none;
+			box-shadow: none;
+			&::before {
+				content: '';
+				position: absolute;
+				inset: 9px;
+				border-radius: 50%;
+				box-shadow: inset 0 0 0 1.5px var(--l4);
+				transition:
+					background 0.15s var(--ease),
+					box-shadow 0.15s var(--ease);
+			}
+			.ico {
+				position: relative;
+				width: 14px;
+				height: 14px;
+			}
+		}
+		.bd-card.done > .bd-ck,
+		.bd-ph-sub.done > .bd-ck {
+			background: none;
+			&::before {
+				background: var(--accent-fill);
+				box-shadow: none;
+			}
+			.ico {
+				opacity: 1;
+				transform: none;
+			}
+		}
+		.bd-sw {
+			position: absolute;
+			top: 0;
+			bottom: 0;
+			display: flex;
+			align-items: stretch;
+			overflow: hidden;
+			font-size: var(--tp-meta);
+			font-weight: 500;
+			color: #fff;
+			.ico {
+				width: 18px;
+				height: 18px;
+			}
+			> span,
+			button {
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				justify-content: center;
+				gap: 2px;
+			}
+		}
+		.bd-sw-l {
+			left: 0;
+			width: var(--swl, 0px);
+			padding-left: min(20px, var(--swl, 0px));
+			flex-direction: row;
+			align-items: center;
+			gap: 6px;
+			background: var(--ok-fill);
+		}
+		.bd-sw-r {
+			right: 0;
+			width: var(--swr, 0px);
+			button {
+				flex: 1;
+				min-width: 72px;
+				color: #fff;
+			}
+		}
+		.bd-sw-move {
+			background-color: var(--accent-fill);
+		}
+		.bd-sw-del {
+			background-color: var(--bad-fill);
+		}
+		.bd-card:not(.swiped, .swiping) .bd-sw {
+			display: none;
+		}
+	}
+
+	/* ---------- card page */
+	.tn-board.phone .bd-sheet {
+		position: absolute;
+		inset: 0;
+		z-index: 5;
+		width: auto;
+		background: var(--panel);
+		box-shadow: none;
+		animation: bdPhPush 0.5s spring(500ms, 0) both;
+		.bd-sh-head,
+		.bd-sh-top > .bd-ck {
+			display: none;
+		}
+		.bd-sh-body {
+			padding: 12px 16px 120px;
+			overflow-y: auto;
+		}
+		.bd-sh-title {
+			display: none;
+		}
+		.bd-ph-title {
+			display: block;
+			flex: 1;
+			min-width: 0;
+			box-sizing: content-box;
+			margin: 0;
+			padding: 7px 0;
+			border: none;
+			background: transparent;
+			outline: none;
+			box-shadow: none;
+			font: 600 24px / 30px var(--sans);
+			color: var(--t1);
+			overflow: hidden;
+			&:focus,
+			&:focus-visible {
+				outline: none;
+				box-shadow: none;
+			}
+		}
+		&.done .bd-ph-title {
+			color: var(--t3);
+		}
+		.bd-sh-chips {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 8px;
+			margin: 8px 0 16px;
+		}
+		.bd-ph-chip {
+			height: 36px;
+		}
+		.bd-ph-quiet {
+			color: var(--t3);
+			background-color: transparent;
+			box-shadow: inset 0 0 0 1px var(--l2);
+		}
+		.bd-ph-label,
+		.bd-sh-label {
+			display: block;
+			margin: 16px 0 6px;
+			font-size: var(--tp-meta);
+			color: var(--t3);
+			.n {
+				margin-left: 6px;
+				font-variant-numeric: tabular-nums;
+			}
+		}
+		.bd-ph-add {
+			display: block;
+		}
+		&.ph-leave {
+			animation: bdPhLeave 0.25s var(--out) both;
+		}
+	}
+	.bd-ph-sub {
+		position: relative;
+		display: flex;
+		align-items: center;
+		min-height: var(--tp-row);
+		overflow: hidden;
+		touch-action: pan-y;
+		box-shadow: inset 0 -1px 0 var(--l1);
+		> :not(.bd-sw) {
+			position: relative;
+			z-index: 1;
+			transform: translateX(var(--sw, 0px));
+		}
+		.bd-sub,
+		.lbl {
+			flex: 1;
+			min-width: 0;
+			font-size: var(--tp-text);
+		}
+		.bd-sub {
+			min-height: var(--tp-row);
+		}
+		&.lifted {
+			z-index: 2;
+			background-color: var(--l1);
+			box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+		}
+		&:not(.swiped, .swiping) .bd-sw {
+			display: none;
+		}
+	}
+	.tn-board.ph-page .bd-ph-chips {
+		display: none;
+	}
+	.bd-ph-grip {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: var(--tp-ctl);
+		height: var(--tp-ctl);
+		color: var(--t4);
+		touch-action: none;
+	}
+	.bd-ph-addrow {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-height: var(--tp-row);
+		color: var(--t3);
+		input {
+			flex: 1;
+			min-height: var(--tp-row);
+			border: none;
+			outline: none;
+			background: none;
+			color: var(--t1);
+			font-size: var(--tp-text);
+		}
+	}
+	.bd-ph-tag {
+		height: var(--tp-ctl);
+		font-size: var(--tp-text);
+	}
+
+	/* ---------- Move sheet */
+	.bd-move {
+		.cur {
+			color: var(--accent);
+		}
+		.bd-move-ck {
+			display: inline-flex;
+			color: var(--accent);
+		}
+		.seg.bd-move-place {
+			width: calc(100% - 32px);
+			height: var(--tp-ctl);
+			margin: 12px 16px;
+			border-radius: 12px;
+			button {
+				height: calc(var(--tp-ctl) - 4px);
+				border-radius: 10px;
+				font-size: var(--tp-text);
+			}
+			.mthumb {
+				border-radius: 10px;
+			}
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.tn-board.phone .bd-sheet {
+			animation: bdPhFade 0.2s linear both;
+		}
+		.tn-board.phone .bd-card.bd-sw-settle > * {
+			transition: none;
+		}
+	}
+}
+@keyframes bdPhPush {
+	from {
+		transform: translateX(100%);
+	}
+}
+@keyframes bdPhLeave {
+	to {
+		transform: translateX(100%);
+	}
+}
+@keyframes bdPhFade {
+	from {
+		opacity: 0;
+	}
+}

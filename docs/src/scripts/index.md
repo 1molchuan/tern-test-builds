@@ -54,6 +54,9 @@ instead of the real screen.
 Each command settles before the next runs: animations finish, or the command
 waits for the work it started (a shell prompt, a git read, a database query).
 Waits that depend on real work give up after 20 seconds and fail the script.
+In a headless run (`tern shot`, `serve`) time stands still while a command
+waits for real work, so however long the work takes, the same script gives
+the same shots; a recording films such waits at their real pace instead.
 `wait MS` advances time by hand; `freeze-anims` and `motion-at MS` stop it to
 capture motion mid-flight.
 

@@ -1,0 +1,10 @@
+# Usage with nothing used anywhere on an iPhone (omp-sheets-10): "Usage" with Done, the segmented
+# control and Refresh, then omp's one centered empty state.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-usage-empty.jsonl" until 2
+wait 600
+freeze-anims
+shot phone-omp-sheets-usage-empty

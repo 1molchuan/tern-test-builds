@@ -25,6 +25,13 @@ const SWIPE_STEPS: u32 = 12;
 /// finger is down (DOM's default for such pointers).
 const TOUCH_PRESSURE: f32 = 0.5;
 
+/// Frames a tapping finger stays down (about 70 ms at 120 Hz).
+const TAP_DOWN_FRAMES: u32 = 8;
+
+/// Frames between a tap's lift and the next tap of a double tap (about
+/// 100 ms at 120 Hz).
+const TAP_GAP_FRAMES: u32 = 12;
+
 /// A phased gesture: `Began` (`zero`), `steps` × `step`, `Ended` (`zero`),
 /// one frame apart, made into events by `event`.
 fn phased(steps: u32, zero: f64, step: f64, event: impl Fn(f64, ScrollPhase) -> Event) -> Script {
@@ -181,6 +188,26 @@ impl Touches {
 				self.lift(index()?);
 				vec![(0, Event::PointerCancel { id })]
 			},
+			TouchAction::Tap { at: to, taps } => {
+				if held.is_some() {
+					return Err(format!("touch: {id} is already down"));
+				}
+				let pos = at(to);
+				let mut script = Vec::new();
+				for clicks in 1..=taps.max(1) {
+					if self.down.is_empty() {
+						self.primary = Some(id);
+					}
+					self.down.push((id, pos));
+					let pointer = self.pointer(id, TOUCH_PRESSURE);
+					let gap = if clicks == 1 { 0 } else { TAP_GAP_FRAMES };
+					script.push((gap, Event::PointerDown { pos, button, clicks, pointer, mods }));
+					let pointer = self.pointer(id, 0.0);
+					self.lift(self.down.len() - 1);
+					script.push((TAP_DOWN_FRAMES, Event::PointerUp { pos, button, pointer, mods }));
+				}
+				script
+			},
 		})
 	}
 
@@ -242,17 +269,34 @@ const fn hold(mods: &mut Modifiers, code: Code, on: bool) {
 	}
 }
 
+/// `mods` with the flags of the modifier keys `held` down added, as a host
+/// reports keys held through other input.
+pub const fn with_held(mods: Modifiers, held: Modifiers) -> Modifiers {
+	Modifiers {
+		shift:     mods.shift || held.shift,
+		secondary: mods.secondary || held.secondary,
+		alt:       mods.alt || held.alt,
+		primary:   mods.primary || held.primary,
+		alt_right: mods.alt_right || held.alt_right,
+	}
+}
+
 /// The [`Event::Key`] of a scenario `keydown` / `keyup` (`down`: a press).
-/// A modifier key alone (`Alt`, `Shift`, …) carries its own flag as
-/// `flagsChanged:` does: held on the press ([`parse_combo`]), gone on the
-/// release.
+///
+/// The modifier keys `held` down by earlier ones join it: a modifier key alone
+/// (`Alt`, `Shift`, …) carries its own flag as `flagsChanged:` does, held
+/// on the press ([`parse_combo`]), gone on the release, and stays in `held`
+/// until released, so the pointer and key events between report it as a
+/// host does ([`with_held`]).
 ///
 /// # Errors
 /// The combo names no known key or modifier.
-pub fn key_event(combo: &str, down: bool) -> Result<Event, String> {
-	let (key, mut mods) = self::combo(combo)?;
+pub fn key_event(combo: &str, down: bool, held: &mut Modifiers) -> Result<Event, String> {
+	let (key, mods) = self::combo(combo)?;
+	let mut mods = with_held(mods, *held);
 	if let Key::Other(code) = key {
 		hold(&mut mods, code, down);
+		hold(held, code, down);
 	}
 	let chars = key_text(key, mods).unwrap_or_default();
 	let (code, unshifted) = key.us_physical();
@@ -461,11 +505,34 @@ mod tests {
 			repeat: false,
 			down: false,
 		};
-		assert_eq!(key_event("Alt", false), Ok(release(Modifiers::default())));
+		let mut held = Modifiers::default();
+		assert_eq!(key_event("Alt", false, &mut held), Ok(release(Modifiers::default())));
 		assert_eq!(
-			key_event("Shift+Alt", false),
+			key_event("Shift+Alt", false, &mut held),
 			Ok(release(Modifiers { shift: true, ..Modifiers::default() }))
 		);
+	}
+
+	#[test]
+	fn a_modifier_key_down_stays_held_until_its_key_up() {
+		let mods = |event: Result<Event, String>| match event {
+			Ok(Event::Key { mods, .. }) => mods,
+			other => panic!("not a key event: {other:?}"),
+		};
+		let meta = Modifiers { primary: true, ..Modifiers::default() };
+		let mut held = Modifiers::default();
+		assert_eq!(mods(key_event("Meta", true, &mut held)), meta);
+		assert_eq!(held, meta);
+		// Another key pressed meanwhile reports ⌘ with it.
+		let meta_shift = Modifiers { shift: true, ..meta };
+		assert_eq!(mods(key_event("Shift", true, &mut held)), meta_shift);
+		assert_eq!(mods(key_event("Shift", false, &mut held)), meta);
+		assert_eq!(mods(key_event("k", true, &mut held)), meta);
+		// A click's own modifiers join the held ones.
+		let alt = Modifiers { alt: true, ..Modifiers::default() };
+		assert_eq!(with_held(alt, held), Modifiers { alt: true, ..meta });
+		assert_eq!(mods(key_event("Meta", false, &mut held)), Modifiers::default());
+		assert_eq!(held, Modifiers::default());
 	}
 
 	/// The pointer of a touch script's only event.
@@ -499,6 +566,36 @@ mod tests {
 			"touch: 9 is already down"
 		);
 		assert_eq!(touches.run(3, TouchAction::Cancel).unwrap_err(), "touch: 3 is not down");
+	}
+
+	#[test]
+	fn a_double_tap_counts_its_taps_as_a_finger_does() {
+		let mut touches = Touches::default();
+		let tap = TouchAction::Tap { at: [4.0, 6.0], taps: 2 };
+		let script = touches.run(1, tap).unwrap();
+		let seen: Vec<_> = script
+			.iter()
+			.map(|(frames, event)| match event {
+				Event::PointerDown { clicks, pointer, .. } => {
+					assert_eq!((pointer.kind, pointer.primary), (PointerType::Touch, true));
+					(*frames, "down", *clicks)
+				},
+				Event::PointerUp { pointer, .. } => {
+					assert_eq!(pointer.pressure, 0.0);
+					(*frames, "up", 0)
+				},
+				other => panic!("not a tap: {other:?}"),
+			})
+			.collect();
+		assert_eq!(seen, [
+			(0, "down", 1),
+			(TAP_DOWN_FRAMES, "up", 0),
+			(TAP_GAP_FRAMES, "down", 2),
+			(TAP_DOWN_FRAMES, "up", 0)
+		]);
+		// The finger is up again: it may go down, and a held one can't tap.
+		touches.run(1, TouchAction::Down([0.0, 0.0])).unwrap();
+		assert_eq!(touches.run(1, tap).unwrap_err(), "touch: 1 is already down");
 	}
 
 	#[test]

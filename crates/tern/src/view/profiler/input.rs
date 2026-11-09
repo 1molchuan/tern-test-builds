@@ -125,7 +125,9 @@ pub fn graph_press(app: &mut Tern, id: u64, ev: &mut Event) {
 		node_menu(app, id, node, ev.x, ev.y);
 		return;
 	}
-	if ev.button == PointerButton::Primary {
+	// On the phone a tap selects ([`super::phone::tap`]): a press may be
+	// a scroll's start.
+	if ev.button == PointerButton::Primary && !super::super::phone::on(app) {
 		select(app, id, hit);
 	}
 }

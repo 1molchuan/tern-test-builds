@@ -13,19 +13,77 @@
 //! DOM: `span.sf-effort[data-level](role=meter) > svg.sf-eff >
 //! [defs > linearGradient#fire, path.crown, circle.track, circle.arc,
 //! circle.blaze, path.ember]`.
+//!
+//! On a phone the composer's effort chip (`omp.composer.effort`, or the glyph
+//! omp folds into the model chip) no longer cycles the level: a tap, or a
+//! press dragged across, opens a pull-down of the [`LEVELS`] growing from
+//! the chip (`div.sf-eff-pull > [div.sf-eff-scrim, div.sf-eff-menu >
+//! div.sf-eff-opt[data-v]…]` in the glyph), the selection haptic on each
+//! level crossed; a pick (or the release over one) sets it with the chip's
+//! `thinking.set` action (the level as `value`). Styles:
+//! `omp-phone-pickers.css`.
 
-use stencil_term::Node;
+use stencil_term::{Document, Kind, Node};
 use stencil_ui::{
-	HasUi, NodeId, Tag, Ui,
+	Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui,
 	anim::{KeyframeSpec, Timing},
 	css::{Length, Property, Value},
 };
 
 use crate::{
+	Haptic,
+	kinds::chips,
 	props::Props,
 	tokens,
-	view::{Cx, Mounted, Pass},
+	view::{self, Cx, FitWhen, Mounted, Output, Pass, State},
 };
+
+/// The levels a phone picks from: omp's name and the short label, `auto`
+/// first.
+pub(crate) const LEVELS: [(&str, &str); 7] = [
+	("auto", "auto"),
+	("off", "off"),
+	("minimal", "min"),
+	("low", "low"),
+	("medium", "med"),
+	("high", "high"),
+	("xhigh", "xhigh"),
+];
+
+/// The action on the effort chip that sets the session's thinking `level`
+/// (`act=value`: omp hears `thinking.set` with the level as `value`).
+pub(crate) fn set_act(level: &str) -> String {
+	format!("thinking.set={level}")
+}
+
+/// The composer's effort chip and the session's thinking level: the node
+/// whose actions run it (the `omp.composer.effort` row, or the glyph omp
+/// folds into the model chip) and its `level`; `None` without one.
+pub(crate) fn session(st: &State, doc: &Document) -> Option<(String, String)> {
+	let bar = view::composer_bar(st, doc)?;
+	let glyph_level = |n: &Node| Props(n.props()).str("level").map(str::to_owned);
+	for n in doc.children(bar) {
+		match view::composer_part(n) {
+			Some("effort") => {
+				let level = doc
+					.children(n)
+					.find(|k| k.kind() == Kind::Effort)
+					.and_then(glyph_level)?;
+				return Some((n.id().to_owned(), level));
+			},
+			Some("model") => {
+				if let Some(g) = doc.children(n).find(|k| {
+					k.kind() == Kind::Effort
+						&& Props(k.props()).str("role") == Some("omp.composer.model.effort")
+				}) {
+					return Some((g.id().to_owned(), glyph_level(g)?));
+				}
+			},
+			_ => {},
+		}
+	}
+	None
+}
 
 /// The effort ladder, emptiest first: a level's index is how many sixths of
 /// the ring it fills, beside the palette token that colors it.
@@ -59,6 +117,25 @@ pub(crate) struct Glyph {
 	arc:   Option<NodeId>,
 	/// The level last drawn.
 	level: Option<String>,
+	/// The phone's pull-down, once hooked to the chip.
+	pull:  Option<Pull>,
+}
+
+/// The phone's level pull-down on the composer's effort chip.
+#[derive(Clone, Debug)]
+struct Pull {
+	/// The node whose `thinking.set` action sets the level.
+	node:  String,
+	/// The chip's element.
+	chip:  NodeId,
+	root:  NodeId,
+	opts:  Vec<NodeId>,
+	open:  bool,
+	/// The press under way opened it (its click keeps it open).
+	fresh: bool,
+	held:  bool,
+	/// The level under a press dragged across the menu.
+	hover: Option<usize>,
 }
 
 /// The rung (0–6) and color token of `level`, `None` off the ladder.
@@ -79,6 +156,202 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		cx.ui.set_attr(m.el, "aria-label", "Thinking effort");
 	}
 	paint(cx.ui, m.el, m.state::<Glyph>(), p.str("level").unwrap_or_default(), cx.env.reduce_motion);
+	if cx.env.phone {
+		// After layout the glyph sits in its chip: [`fit`] hooks the pull-down.
+		m.fit = Some(FitWhen::default());
+		let glyph = m.state::<Glyph>();
+		if let Some(pull) = &glyph.pull {
+			let level = glyph.level.clone().unwrap_or_default();
+			mark(cx.ui, pull, &level);
+		}
+	}
+}
+
+/// On a phone, hooks the level pull-down to the composer's effort chip this
+/// glyph sits in (once).
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	if !cx.env.phone || m.get::<Glyph>().is_some_and(|g| g.pull.is_some()) {
+		return;
+	}
+	let doc = cx.doc();
+	let parent = node.parent().and_then(|p| doc.get(p));
+	let (chip_node, chip) = match parent {
+		Some(p) if view::composer_part(p) == Some("effort") => {
+			let Some(el) = cx.st.nodes.get(p.id()).map(|pm| pm.el) else {
+				return;
+			};
+			(p.id().to_owned(), el)
+		},
+		_ if Props(node.props()).str("role") == Some("omp.composer.model.effort") => {
+			(node.id().to_owned(), m.el)
+		},
+		_ => return,
+	};
+	let ui = &mut *cx.ui;
+	let root = ui.create(Tag::Div);
+	ui.add_class(root, "sf-eff-pull");
+	ui.add_class(root, "sf-hidden");
+	let scrim = ui.create(Tag::Div);
+	ui.add_class(scrim, "sf-eff-scrim");
+	ui.append(root, scrim);
+	let menu = ui.create(Tag::Div);
+	ui.add_class(menu, "sf-eff-menu");
+	ui.set_attr(menu, "role", "menu");
+	ui.set_attr(menu, "aria-label", "Thinking level");
+	ui.append(root, menu);
+	let opts = LEVELS
+		.iter()
+		.rev()
+		.map(|(level, short)| {
+			let o = ui.create(Tag::Div);
+			ui.add_class(o, "sf-eff-opt");
+			ui.set_attr(o, "role", "menuitemradio");
+			ui.set_attr(o, "data-v", *level);
+			let dot = ui.create(Tag::I);
+			let token = rung(level).map_or("thinkingOff", |(_, t)| t);
+			ui.style(dot)
+				.text(Property::Background, &tokens::fill_color(token).unwrap_or_default());
+			ui.append(o, dot);
+			let l = ui.create(Tag::Span);
+			ui.add_class(l, "l");
+			ui.append_text(l, short);
+			ui.append(o, l);
+			let ck = ui.create(Tag::Span);
+			ui.add_class(ck, "ck");
+			chips::append_icon(ui, ck, stencil_tern_icons::Icon::Check);
+			ui.append(o, ck);
+			ui.append(menu, o);
+			o
+		})
+		.collect();
+	ui.append(m.el, root);
+	let glyph = m.state::<Glyph>();
+	let pull = Pull {
+		node: chip_node,
+		chip,
+		root,
+		opts,
+		open: false,
+		fresh: false,
+		held: false,
+		hover: None,
+	};
+	mark(ui, &pull, glyph.level.as_deref().unwrap_or_default());
+	glyph.pull = Some(pull);
+	let id = node.id().to_owned();
+	for kind in [
+		EventKind::PointerDown,
+		EventKind::PointerMove,
+		EventKind::PointerUp,
+		EventKind::PointerCancel,
+		EventKind::Click,
+	] {
+		let rc = std::rc::Rc::clone(cx.rc);
+		let id = id.clone();
+		cx.ui.on_capture(chip, kind, move |app: &mut A, ev| {
+			let Ok(mut st) = rc.try_borrow_mut() else {
+				return;
+			};
+			press(&mut st, app.ui(), ev, &id);
+		});
+	}
+}
+
+/// Checks `level`'s option.
+fn mark<A: 'static>(ui: &mut Ui<A>, pull: &Pull, level: &str) {
+	for &o in &pull.opts {
+		let on = ui
+			.attr(o, "data-v")
+			.and_then(|v| v.text())
+			.is_some_and(|v| v == level);
+		ui.toggle_class(o, "on", on);
+		ui.set_attr(o, "aria-checked", if on { "true" } else { "false" });
+	}
+}
+
+/// The pointer on the effort chip (phone): a press opens the pull-down, a
+/// drag across it lights each level (a selection haptic each), a release or
+/// tap over one sets it; a tap outside closes it.
+fn press<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
+	let Some(m) = st.nodes.get_mut(id) else {
+		return;
+	};
+	let glyph = m.state::<Glyph>();
+	let Some(pull) = &mut glyph.pull else {
+		return;
+	};
+	let at = |ui: &mut Ui<A>, pull: &Pull, ev: &Event| {
+		pull.opts.iter().position(|&o| {
+			let r = ui.rect(o);
+			ev.x >= r.x && ev.x < r.x + r.w && ev.y >= r.y && ev.y < r.y + r.h
+		})
+	};
+	let inside = ui.inclusive_ancestors(ev.target).any(|n| n == pull.root);
+	let mut pick = None;
+	let mut haptic = false;
+	match ev.kind {
+		EventKind::PointerDown if ev.button == PointerButton::Primary => {
+			ev.prevent();
+			pull.held = true;
+			if !pull.open {
+				pull.open = true;
+				pull.fresh = true;
+				let r = ui.rect(pull.chip);
+				let vh = ui.viewport.h;
+				let mut s = ui.style(pull.root);
+				s.var("--eff-x", Length::Px(r.x));
+				s.var("--eff-b", Length::Px(vh - r.y + 8.0));
+				ui.remove_class(pull.root, "sf-hidden");
+			}
+		},
+		EventKind::PointerMove if pull.held && pull.open => {
+			let hover = at(ui, pull, ev);
+			if hover.is_some() && hover != pull.hover {
+				haptic = true;
+			}
+			if hover != pull.hover {
+				for (i, &o) in pull.opts.iter().enumerate() {
+					ui.toggle_class(o, "hover", Some(i) == hover);
+				}
+				pull.hover = hover;
+			}
+		},
+		EventKind::PointerUp | EventKind::PointerCancel => {
+			pull.held = false;
+			if ev.kind == EventKind::PointerUp && pull.open {
+				pick = at(ui, pull, ev).or(pull.hover);
+			}
+			for &o in &pull.opts {
+				ui.remove_class(o, "hover");
+			}
+			pull.hover = None;
+		},
+		EventKind::Click => {
+			ev.stop();
+			if pull.fresh {
+				pull.fresh = false;
+			} else if (pull.open && !inside) || (inside && at(ui, pull, ev).is_none()) {
+				pull.open = false;
+				ui.add_class(pull.root, "sf-hidden");
+			}
+			return;
+		},
+		_ => return,
+	}
+	let set = pick.and_then(|i| {
+		let level = ui.attr(pull.opts[i], "data-v")?.text()?.into_owned();
+		pull.open = false;
+		pull.fresh = false;
+		ui.add_class(pull.root, "sf-hidden");
+		mark(ui, pull, &level);
+		Some((pull.node.clone(), level))
+	});
+	if haptic || set.is_some() {
+		st.out.push(Output::Haptic(Haptic::Selection));
+	}
+	if let Some((node, level)) = set {
+		view::run_action(st, ui, &node, &set_act(&level), ev);
+	}
 }
 
 /// Draws glyph `el` at `level` (built on the first call, `st` keeping what

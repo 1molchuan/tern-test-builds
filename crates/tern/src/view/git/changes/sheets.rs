@@ -1,0 +1,542 @@
+//! The Changes page's sheets on the phone ([`crate::view::phone_sheet`]):
+//!
+//! - [`confirm`]: a destructive action named with its exact scope ("Discard 4
+//!   lines in graph.rs?"), Cancel leading the header and the red action under
+//!   the consequence (git-changes-10: discarded lines can't come back, so there
+//!   is no Undo).
+//! - [`file`]: a long press on a working-tree row: the file's change (its side,
+//!   status and stats over its first hunk, read off the UI thread beside the
+//!   open file and filled in by [`sync_peek`]; its path, as before, where a
+//!   remote host's older Tern reads no previews) over every file action — stage
+//!   or unstage, Discard…, Stash, Ignore, Ignore all .ext, File history, Edit,
+//!   Copy path and Delete… (git-changes-03).
+//! - [`ai_stage`]: describe what to stage, then Stage matching
+//!   (git-changes-13); the outcome lands as the list's banner with Undo.
+
+use std::path::Path;
+
+use stencil_git::{
+	model::{Change, DiffDoc, DiffRequest, RowKind, Scope},
+	ops::Op,
+	repo::OpenMode,
+	repos::Place,
+};
+use stencil_ui::{EventKind, NodeId, ui};
+
+use super::files::{ListKind, Sheet};
+use crate::view::{
+	Tern,
+	git::{self, Origin, editor, fmt, menus},
+	phone_sheet::{self, Detent, Dismiss, Row, Spec},
+	touch::{self, Haptic},
+};
+
+/// The most diff lines the file sheet's preview shows of its first hunk.
+const PEEK_LINES: usize = 8;
+
+/// The open file sheet's preview: where its first hunk goes once
+/// `root`'s [`stencil_git::repo::RepoSession::peek`] read it.
+pub(super) struct PeekHost {
+	/// The repository read in.
+	root:  Place,
+	/// `.kp-peek-h`, under the change's summary.
+	host:  NodeId,
+	/// The hunk (or why there is none) is in.
+	shown: bool,
+}
+
+/// Asks `title` (the exact scope) with `body` (the consequence) before
+/// `run` does it; `action` labels the red button.
+pub fn confirm(
+	app: &mut Tern,
+	title: &str,
+	body: &str,
+	action: &str,
+	run: impl Fn(&mut Tern) + 'static,
+) {
+	let (body, action) = (body.to_owned(), action.to_owned());
+	phone_sheet::open(
+		app,
+		Spec::new(title)
+			.dismiss(Dismiss::Cancel)
+			.at(Detent::Medium)
+			.class("kp-confirm"),
+		move |app, parts| {
+			let ui = &mut app.ui;
+			ui!(ui, parts.page => <p class="kp-confirm-s">{body}</p>);
+			let group = phone_sheet::group(ui, parts.page, &action);
+			Row::new(action)
+				.icon(stencil_tern_icons::Icon::Trash)
+				.destructive()
+				.tall()
+				.on_click(move |app: &mut Tern| {
+					phone_sheet::close(app);
+					touch::haptic(app, Haptic::Warning);
+					run(app);
+					app.render();
+				})
+				.mount(ui, group);
+		},
+	);
+}
+
+/// Asks before discarding the unstaged changes of `paths` in `origin`'s
+/// repository.
+pub fn discard_files(app: &mut Tern, origin: &Origin, paths: &[String]) {
+	let title = match paths {
+		[one] => format!("Discard changes to {one}?"),
+		_ => format!("Discard changes to {}?", fmt::count(paths.len(), "file", "files")),
+	};
+	let (o, paths) = (origin.clone(), paths.to_vec());
+	confirm(
+		app,
+		&title,
+		"The files go back to their staged state, and untracked files are deleted. Discarded \
+		 changes can't be recovered.",
+		"Discard",
+		move |app| git::run(app, &o, Op::Discard(paths.clone())),
+	);
+}
+
+/// Asks before discarding the lines picked in git block `id`'s diff.
+pub fn discard_rows(app: &mut Tern, id: u64) {
+	let Some((n, path)) = git::repo(app, id)
+		.and_then(|r| r.open.as_ref())
+		.map(|o| (o.line_selection().len(), o.request.path.clone()))
+	else {
+		return;
+	};
+	let name = fmt::split_path(&path).1.to_owned();
+	confirm(
+		app,
+		&format!("Discard {} in {name}?", fmt::count(n, "line", "lines")),
+		"The picked lines go back to their staged version in the working tree. Discarded lines \
+		 can't be recovered.",
+		&format!("Discard {}", fmt::count(n, "line", "lines")),
+		move |app| {
+			git::with_repo(app, id, |repo, notes| {
+				repo.apply_rows(stencil_git::repo::RowAction::Discard, notes);
+			});
+		},
+	);
+}
+
+/// A working-tree file's sheet (a long press on its row of `kind` in
+/// `sheet`).
+pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
+	let Some(origin) = sheet.origin(app) else {
+		return;
+	};
+	let staged = *kind == ListKind::Staged;
+	let (change, stat, old_path) = sheet
+		.repo(app)
+		.and_then(|r| r.snap.working.files.iter().find(|f| f.path == path))
+		.map_or((None, None, None), |w| {
+			let (change, stat) = if staged {
+				(w.staged, w.staged_stat)
+			} else {
+				(w.unstaged, w.unstaged_stat)
+			};
+			let old = w
+				.old_path
+				.clone()
+				.filter(|_| matches!(change, Some(Change::Renamed | Change::Copied)));
+			(change, stat, old)
+		});
+	let request = DiffRequest {
+		path: path.to_owned(),
+		old_path,
+		scope: kind.scope(),
+		whitespace: Default::default(),
+	};
+	let can_edit = editor::can_edit(app, &origin, path);
+	let (dir, name) = fmt::split_path(path);
+	let sub = if dir.is_empty() {
+		String::from("./")
+	} else {
+		dir.to_owned()
+	};
+	let (name, path) = (name.to_owned(), path.to_owned());
+	let root = origin.root.clone();
+	let spec = Spec::new(name.clone())
+		.sub(sub)
+		.large_only()
+		.on_close(move |app: &mut Tern| {
+			app.git.changes.peek = None;
+			app.session.repos.with(&root, |repo, _| repo.close_peek());
+		});
+	phone_sheet::open(app, spec, move |app, parts| {
+		let ui = &mut app.ui;
+		let side = if staged { "Staged" } else { "Unstaged" };
+		let what = change.map_or("changed", |c| c.as_str());
+		let r = ui!(ui, parts.page =>
+			<div class="kp-peek">
+				<div class="kp-peek-k">
+					<span>{format!("{side} · {what}")}</span>
+					if let Some((a, d)) = stat {
+						<span class="kp-peek-st"><span class="a">{format!("+{a}")}</span><span class="d">{format!("−{d}")}</span></span>
+					}
+				</div>
+				<div ref=hunk class="kp-peek-h"><span class="kp-peek-m">"Reading the change…"</span></div>
+			</div>
+		);
+		// Read once a sheet open before has closed (and dropped its preview).
+		app.session
+			.repos
+			.with(&origin.root, |repo, _| repo.peek_file(request));
+		let root = origin.root.clone();
+		app.git.changes.peek = Some(PeekHost { root, host: r.hunk, shown: false });
+		sync_peek(app);
+		let ui = &mut app.ui;
+		let group = phone_sheet::group(ui, parts.page, "File");
+		let run = |op: Op| {
+			let o = origin.clone();
+			move |app: &mut Tern| {
+				phone_sheet::close(app);
+				touch::haptic(app, Haptic::Light);
+				git::run(app, &o, op.clone());
+				app.render();
+			}
+		};
+		if staged {
+			Row::new("Unstage file")
+				.icon(stencil_tern_icons::Icon::Minus)
+				.on_click(run(Op::Unstage(vec![path.clone()])))
+				.mount(ui, group);
+		} else {
+			let label = if change == Some(Change::Conflicted) {
+				"Mark resolved"
+			} else {
+				"Stage file"
+			};
+			Row::new(label)
+				.icon(stencil_tern_icons::Icon::Plus)
+				.on_click(run(Op::Stage(vec![path.clone()])))
+				.mount(ui, group);
+			let (o, p) = (origin.clone(), path.clone());
+			Row::new("Discard changes…")
+				.icon(stencil_tern_icons::Icon::Revert)
+				.destructive()
+				.on_click(move |app: &mut Tern| {
+					phone_sheet::close(app);
+					discard_files(app, &o, std::slice::from_ref(&p));
+				})
+				.mount(ui, group);
+		}
+		Row::new("Stash file")
+			.icon(stencil_tern_icons::Icon::Stash)
+			.on_click(run(Op::StashFile(path.clone())))
+			.mount(ui, group);
+		let group = phone_sheet::group(ui, parts.page, "More");
+		Row::new("Ignore file")
+			.icon(stencil_tern_icons::Icon::Eye)
+			.on_click(run(Op::Ignore(path.clone())))
+			.mount(ui, group);
+		if let Some(ext) = Path::new(&path).extension().and_then(|e| e.to_str()) {
+			Row::new(format!("Ignore all .{ext} files"))
+				.icon(stencil_tern_icons::Icon::Eye)
+				.on_click(run(Op::Ignore(format!("*.{ext}"))))
+				.mount(ui, group);
+		}
+		let (o, p) = (origin.clone(), path.clone());
+		Row::new("File history")
+			.icon(stencil_tern_icons::Icon::History)
+			.on_click(move |app: &mut Tern| {
+				phone_sheet::close(app);
+				let request = DiffRequest {
+					path:       p.clone(),
+					old_path:   None,
+					scope:      Scope::Unstaged,
+					whitespace: Default::default(),
+				};
+				app.session
+					.repos
+					.with(&o.root, |repo, _| repo.open_file(request, OpenMode::History));
+				app.render();
+			})
+			.mount(ui, group);
+		if can_edit {
+			let (o, p) = (origin.clone(), path.clone());
+			Row::new("Edit file")
+				.icon(stencil_tern_icons::Icon::Pen)
+				.on_click(move |app: &mut Tern| {
+					phone_sheet::close(app);
+					editor::start(app, &o, &p);
+				})
+				.mount(ui, group);
+		}
+		let abs = stencil_files::proto::join(&origin.root.root, path.as_bytes())
+			.display()
+			.to_string();
+		Row::new("Copy file path")
+			.icon(stencil_tern_icons::Icon::Copy)
+			.on_click(move |app: &mut Tern| {
+				phone_sheet::close(app);
+				menus::copy(app, &abs);
+			})
+			.mount(ui, group);
+		if !staged {
+			let group = phone_sheet::group(ui, parts.page, "Delete");
+			let (o, p, n) = (origin.clone(), path.clone(), name.clone());
+			Row::new("Delete file…")
+				.icon(stencil_tern_icons::Icon::Trash)
+				.destructive()
+				.on_click(move |app: &mut Tern| {
+					phone_sheet::close(app);
+					let (o, p) = (o.clone(), p.clone());
+					confirm(
+						app,
+						&format!("Delete {n}?"),
+						"The file is removed from disk.",
+						"Delete",
+						move |app| git::run(app, &o, Op::DeleteFile(p.clone())),
+					);
+				})
+				.mount(ui, group);
+		}
+	});
+}
+
+/// Fills the open file sheet's preview with its first hunk once the read
+/// [`file`] started lands (or names why there is none).
+pub(in crate::view::git) fn sync_peek(app: &mut Tern) {
+	let Some(p) = &app.git.changes.peek else {
+		return;
+	};
+	if !app.ui.contains(p.host) {
+		app.git.changes.peek = None;
+		return;
+	}
+	if p.shown {
+		return;
+	}
+	let host = p.host;
+	let Some(peek) = app.session.repos.get(&p.root).and_then(|r| r.peek.as_ref()) else {
+		return;
+	};
+	let Some(shown) = peek_shown(peek) else {
+		return;
+	};
+	let ui = &mut app.ui;
+	ui.clear_children(host);
+	match shown {
+		Shown::Summary(path) => {
+			// What the sheet showed before previews: the change's path.
+			if let Some(card) = ui.parent(host) {
+				ui.remove(host);
+				ui!(ui, card => <span class="kp-peek-p">{path}</span>);
+			}
+		},
+		Shown::Hunk(lines) => {
+			for (tone, sign, text) in lines {
+				let line = ui!(ui, host =>
+					<div class="kp-pl"><span class="sg">{sign}</span><span class="tx">{text}</span></div>
+				)
+				.root;
+				if !tone.is_empty() {
+					ui.add_class(line, tone);
+				}
+			}
+		},
+		Shown::Why(why) => {
+			ui!(ui, host => <span class="kp-peek-m">{why}</span>);
+		},
+	}
+	if let Some(p) = &mut app.git.changes.peek {
+		p.shown = true;
+	}
+}
+
+/// What the file sheet's preview shows.
+#[derive(Debug, PartialEq, Eq)]
+enum Shown {
+	/// The first hunk's lines ([`first_hunk`]).
+	Hunk(Vec<(&'static str, &'static str, String)>),
+	/// Why there is no text to show (a binary, a failed read).
+	Why(String),
+	/// The engine reads no previews (a remote host's older Tern): the
+	/// change's path, as before previews, with no error.
+	Summary(String),
+}
+
+/// What `peek` shows once it settled (`None` while it is read).
+fn peek_shown(peek: &stencil_git::repo::Peek) -> Option<Shown> {
+	if peek.unsupported {
+		return Some(Shown::Summary(peek.request.path.clone()));
+	}
+	Some(match (&peek.doc, &peek.error) {
+		(Some(doc), _) => first_hunk(doc).map_or_else(Shown::Why, Shown::Hunk),
+		(None, Some(error)) => Shown::Why(error.clone()),
+		(None, None) => return None,
+	})
+}
+
+/// The lines of `doc`'s first hunk as the preview shows them (a tone class
+/// or "", a sign and the text): its `@@` header, then up to [`PEEK_LINES`]
+/// lines and a count of the rest; `Err` says why there is no text to show.
+fn first_hunk(doc: &DiffDoc) -> Result<Vec<(&'static str, &'static str, String)>, String> {
+	if doc.binary || doc.assets.is_some() {
+		return Err(String::from("No text preview for this file."));
+	}
+	let Some(hunk) = doc.hunks.first() else {
+		return Err(String::from("No line changes."));
+	};
+	let end = doc.hunks.get(1).map_or(doc.rows.len(), |h| h.row);
+	let mut body = Vec::new();
+	for row in doc.rows.get(hunk.row + 1..end).unwrap_or_default() {
+		let text = |line: &Option<stencil_git::model::Line>| {
+			line.as_ref().map_or_else(String::new, |l| l.text.clone())
+		};
+		match row.kind {
+			RowKind::Context => body.push(("", " ", text(&row.new))),
+			RowKind::Changed => {
+				body.push(("del", "−", text(&row.old)));
+				body.push(("add", "+", text(&row.new)));
+			},
+			RowKind::Added => body.push(("add", "+", text(&row.new))),
+			RowKind::Deleted => body.push(("del", "−", text(&row.old))),
+			RowKind::Hunk => {},
+		}
+	}
+	let rest = body.len().saturating_sub(PEEK_LINES);
+	body.truncate(PEEK_LINES);
+	let mut lines = Vec::with_capacity(body.len() + 2);
+	lines.push(("hd", "", hunk.header.clone()));
+	lines.extend(body);
+	if rest > 0 {
+		let noun = if rest == 1 { "line" } else { "lines" };
+		lines.push(("more", "", format!("{rest} more {noun} in this hunk")));
+	}
+	Ok(lines)
+}
+
+/// Stage with AI: describe what to stage, then Stage matching; nothing is
+/// committed.
+pub fn ai_stage(app: &mut Tern, sheet: Sheet) {
+	let Some(root) = sheet.root(app) else {
+		return;
+	};
+	let n = sheet
+		.repo(app)
+		.map_or_default(|r| r.snap.working.unstaged().count());
+	let spec = Spec::new("Stage with AI")
+		.sub(fmt::count(n, "unstaged file", "unstaged files"))
+		.dismiss(Dismiss::Cancel)
+		.large_only()
+		.class("kp-ai");
+	phone_sheet::open(app, spec, move |app, parts| {
+		let ui = &mut app.ui;
+		let r = ui!(ui, parts.page =>
+			<div class="kp-ai-f">
+				<textarea ref=field class="kp-ai-in" rows="3" placeholder="Describe what to stage: the README typo fix, the new graph lanes…"
+					aria-label="What to stage" spellcheck="true"/>
+				<p class="kp-ai-s">"Each hunk and new file is judged against your words; only clear matches are staged. Nothing is committed."</p>
+			</div>
+		);
+		let field = r.field;
+		let go = move |app: &mut Tern| {
+			let text = app.ui.input_value(field).trim().to_owned();
+			if text.is_empty() {
+				return;
+			}
+			phone_sheet::close(app);
+			app.session.repos.ai_stage(&root, &text);
+			app.render();
+		};
+		phone_sheet::primary(ui, parts.foot, "Stage matching", go.clone());
+		ui.on(field, EventKind::KeyDown, move |app: &mut Tern, ev: &mut stencil_ui::Event| {
+			if ev.key == Some(stencil_ui::Key::Enter) && !ev.mods.shift {
+				ev.prevent();
+				go(app);
+			}
+		});
+		ui.focus(field);
+	});
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_git::model::{DiffRow, Hunk, Line};
+
+	use super::*;
+
+	/// A line numbered `no` saying `text`.
+	fn line(no: u32, text: &str) -> Line {
+		Line { no, text: text.to_owned(), mark: None }
+	}
+
+	/// A diff of `rows` whose hunks start at `starts`.
+	fn doc(rows: Vec<DiffRow>, starts: &[usize]) -> DiffDoc {
+		let hunks = starts
+			.iter()
+			.map(|&row| Hunk {
+				row,
+				header: format!("@@ row {row} @@"),
+				old_start: 1,
+				old_lines: 1,
+				new_start: 1,
+				new_lines: 1,
+			})
+			.collect();
+		DiffDoc {
+			request: DiffRequest {
+				path:       String::from("a.rs"),
+				old_path:   None,
+				scope:      Scope::Unstaged,
+				whitespace: Default::default(),
+			},
+			old_label: String::new(),
+			new_label: String::new(),
+			rows,
+			hunks,
+			binary: false,
+			adds: 0,
+			dels: 0,
+			patchable: true,
+			assets: None,
+		}
+	}
+
+	#[test]
+	fn the_peek_shows_the_first_hunk_capped_with_the_rest_counted() {
+		let row = |kind, old, new| DiffRow { kind, old, new };
+		let mut rows = vec![
+			row(RowKind::Hunk, None, None),
+			row(RowKind::Context, Some(line(1, "a")), Some(line(1, "a"))),
+			row(RowKind::Changed, Some(line(2, "b")), Some(line(2, "B"))),
+			row(RowKind::Deleted, Some(line(3, "c")), None),
+		];
+		rows.extend((0..7).map(|i| row(RowKind::Added, None, Some(line(4 + i, "new")))));
+		rows.push(row(RowKind::Hunk, None, None));
+		rows.push(row(RowKind::Added, None, Some(line(40, "second hunk"))));
+		let lines = first_hunk(&doc(rows, &[0, 11])).expect("lines");
+		let shown: Vec<(&str, &str, &str)> =
+			lines.iter().map(|(t, s, x)| (*t, *s, x.as_str())).collect();
+		assert_eq!(&shown[..5], [
+			("hd", "", "@@ row 0 @@"),
+			("", " ", "a"),
+			("del", "−", "b"),
+			("add", "+", "B"),
+			("del", "−", "c"),
+		]);
+		assert_eq!(shown.len(), 1 + PEEK_LINES + 1);
+		assert_eq!(shown.last(), Some(&("more", "", "3 more lines in this hunk")));
+		assert!(first_hunk(&doc(Vec::new(), &[])).is_err());
+	}
+
+	#[test]
+	fn an_engine_without_previews_shows_the_summary_and_only_failures_say_why() {
+		let mut peek = stencil_git::repo::Peek {
+			request:     doc(Vec::new(), &[]).request,
+			doc:         None,
+			error:       None,
+			unsupported: false,
+		};
+		assert_eq!(peek_shown(&peek), None, "still reading");
+		peek.unsupported = true;
+		assert_eq!(peek_shown(&peek), Some(Shown::Summary(String::from("a.rs"))));
+		peek.unsupported = false;
+		peek.error = Some(String::from("bad object"));
+		assert_eq!(peek_shown(&peek), Some(Shown::Why(String::from("bad object"))));
+	}
+}

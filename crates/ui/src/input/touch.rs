@@ -751,6 +751,7 @@ pub(super) fn long_press<A: HasUi>(app: &mut A) -> bool {
 	};
 	// A press the document handles (a prevented `PointerDown` or
 	// `PointerMove`) opens no menu.
+	tracing::warn!(claimed = press.claimed, same = press.pointer.id == id, "DBG long_press");
 	if press.pointer.id != id || press.claimed {
 		return false;
 	}
@@ -802,10 +803,12 @@ pub(super) fn long_press<A: HasUi>(app: &mut A) -> bool {
 			.is_none()
 		&& let Some(drag) = select::pointer_down(doc, press.target, press.pos, 2, false)
 	{
+		tracing::warn!("DBG long_press selected text");
 		doc.input.drag = Some(drag);
 		doc.input.touch.select = Some(Owner::Text);
 		return true;
 	}
+	tracing::warn!("DBG long_press context menu");
 	assist::context_menu(app, press.target, press.pos, press.pointer)
 }
 

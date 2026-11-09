@@ -103,6 +103,7 @@ pub mod select;
 mod tags;
 #[cfg(test)]
 mod tests;
+mod touch;
 pub mod work;
 mod wrap;
 
@@ -136,7 +137,7 @@ pub use self::{
 	diag::{Diagnostic, Severity},
 	display::{DisplayMap, Slot},
 	document::{Document, FileMeta},
-	host::{CodeHost, CodeMut, DocMut, MenuContext, OpenTarget},
+	host::{CodeHost, CodeMut, DocMut, Feel, MenuContext, OpenTarget, Undoable},
 	input::{command, run_chord},
 	kind::{Kind, Mode},
 	paint::{COPIED_MS, FLASH_MS, Metrics},
@@ -469,6 +470,16 @@ pub struct CodeView {
 	glance:          bool,
 	/// The pointer is over the gutter (foldable lines show chevrons).
 	gutter_hover:    bool,
+	/// A finger drives it (a phone): taps and long presses stand in for
+	/// hover and force click ([`Self::set_touch`]).
+	touch:           bool,
+	/// The text had the keyboard when the find bar opened (a finger's Done
+	/// gives it back only then).
+	find_from_text:  bool,
+	/// A finger's hunk bar, in flow under its hunk's first line.
+	hunk_bar:        Option<touch::HunkBar>,
+	/// A finger's key strip over the keyboard (`.ed-keys`).
+	strip:           Option<NodeId>,
 	/// A `PiP` morph is running (deferred work).
 	moving:          bool,
 	/// Focused in a focused window.
@@ -664,6 +675,10 @@ impl CodeView {
 			numbers: layout == Layout::Block,
 			glance: false,
 			gutter_hover: false,
+			touch: false,
+			find_from_text: false,
+			hunk_bar: None,
+			strip: None,
 			moving: false,
 			focused: false,
 			window: true,
@@ -933,7 +948,7 @@ impl CodeView {
 	/// shown are refilled even when their places held (new base lines).
 	fn sync_phantoms(&mut self, refill: bool) {
 		let before = self.map.phantoms_above(self.anchor.line);
-		let rows: Vec<(usize, u32)> = if self.inline_shown() {
+		let mut rows: Vec<(usize, u32)> = if self.inline_shown() {
 			self
 				.git
 				.hunks()
@@ -944,6 +959,11 @@ impl CodeView {
 		} else {
 			Vec::new()
 		};
+		// A finger's hunk bar takes its room as blank phantom rows.
+		if let Some(room) = self.bar_room() {
+			rows.push(room);
+			rows.sort_by_key(|&(line, _)| line);
+		}
 		let changed = self.map.set_phantoms(rows);
 		if changed {
 			self.clear_wheel();
@@ -1399,6 +1419,30 @@ impl CodeView {
 		}
 	}
 
+	/// Whether a finger drives the view (a phone's shell): the root carries
+	/// `.touch`.
+	pub fn set_touch<A: CodeHost>(&mut self, ui: &mut Ui<A>, on: bool) {
+		if self.touch != on {
+			self.touch = on;
+			ui.toggle_class(self.root, "touch", on);
+			ui.toggle_class(self.root, "typing", on && self.focused);
+			if on && self.layout == Layout::Block {
+				self.mount_strip(ui);
+			} else {
+				self.unmount_strip(ui);
+				if self.hunk_bar.is_some() {
+					self.close_hunk_bar(ui);
+					self.sync_phantoms(false);
+				}
+			}
+		}
+	}
+
+	/// Whether a finger drives the view ([`Self::set_touch`]).
+	pub const fn touch(&self) -> bool {
+		self.touch
+	}
+
 	/// Sets where soft wrap breaks lines ([`WrapMode::Never`]: off; off past
 	/// the wrap tier too); the anchor line stays at the top.
 	pub fn set_wrap<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, mode: WrapMode) {
@@ -1793,6 +1837,8 @@ impl CodeView {
 			self.focused = focused;
 			self.epoch = now;
 			relayout = true;
+			// A finger's keyboard is up: the key strip shows.
+			ui.toggle_class(self.root, "typing", self.touch && focused);
 		}
 		if let Some(center) = self.reveal_due.filter(|_| self.metrics.is_some()) {
 			let head = self.sels.primary().head;
@@ -2222,6 +2268,9 @@ impl CodeView {
 		if self.hover.is_some() {
 			self.place_hover(ui, doc);
 		}
+		if self.hunk_bar.is_some() {
+			self.place_hunk_bar(ui);
+		}
 		if !self.diags.list.is_empty() || self.diags.note.is_some() {
 			self.sync_note(ui, doc);
 		}
@@ -2392,6 +2441,13 @@ impl CodeView {
 		row.byte0 = 0;
 		row.col0 = 0;
 		row.x0 = 0;
+		// The hunk bar's room: blank.
+		let room = self.room_rows(line);
+		if k < room {
+			row.dirty = true;
+			return;
+		}
+		let k = k - room;
 		let old =
 			git::above(self.git.hunks(), line).map(|i| self.git.hunks()[i].old.start + k as usize);
 		if let (Some(base), Some(old)) = (self.git.base(), old)
@@ -2626,6 +2682,11 @@ impl CodeView {
 			}
 			// Phantom rows hold no text: no carets, selections or finds.
 			if let Some(k) = row.ghost {
+				let room = self.room_rows(row.line);
+				if k < room {
+					continue;
+				}
+				let k = k - room;
 				row.git = paint::GIT_PHANTOM;
 				row.tint = paint::TINT_DEL;
 				let marks = git::above(hunks, row.line)

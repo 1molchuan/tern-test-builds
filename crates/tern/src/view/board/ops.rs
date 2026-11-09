@@ -12,7 +12,7 @@ use stencil_kit::{MenuItem, ToastLevel};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, PointerButton};
 
-use super::{BoardView, Phase, io, render};
+use super::{BoardView, Phase, io, phone, render};
 use crate::{
 	session::{Pane, board::View, hosts},
 	view::{
@@ -76,8 +76,11 @@ fn view_mut(app: &mut Tern, id: u64) -> Option<&mut BoardView> {
 	app.stage.board_mut(id)
 }
 
-/// How block `id` shows its cards.
-fn shown_as(app: &Tern, id: u64) -> View {
+/// How block `id` shows its cards (the phone: always the list's sections).
+pub(super) fn shown_as(app: &Tern, id: u64) -> View {
+	if crate::view::phone::on(app) {
+		return View::List;
+	}
 	app.session
 		.pane(id)
 		.and_then(Pane::board)
@@ -510,6 +513,10 @@ fn delete(app: &mut Tern, id: u64) {
 			view.details = None;
 		}
 	});
+	if crate::view::phone::on(app) {
+		phone::deleted(app, id, "Deleted card");
+		return;
+	}
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Info,
@@ -737,7 +744,7 @@ pub(super) fn commit(app: &mut Tern, id: u64, next: bool) {
 // ---------------------------------------------------------------- pointer
 
 /// The lane holding `node` in block `id`.
-fn lane_of(app: &Tern, id: u64, node: stencil_ui::NodeId) -> Option<usize> {
+pub(super) fn lane_of(app: &Tern, id: u64, node: stencil_ui::NodeId) -> Option<usize> {
 	let lane = app.ui.closest(node, ".bd-lane")?;
 	app.stage
 		.board(id)?
@@ -756,6 +763,9 @@ pub(super) fn card_of(app: &Tern, id: u64, node: stencil_ui::NodeId) -> Option<C
 /// lanes' buttons add cards, open the lane menu or fold a section (List: a
 /// click on the section's header folds it too).
 pub(super) fn click(app: &mut Tern, id: u64, ev: &mut Event) {
+	if phone::click(app, id, ev) {
+		return;
+	}
 	let t = ev.target;
 	if app.ui.closest(t, ".bd-ck").is_some()
 		&& let Some(card) = card_of(app, id, t)
@@ -790,7 +800,7 @@ pub(super) fn click(app: &mut Tern, id: u64, ev: &mut Event) {
 }
 
 /// Folds or unfolds lane `lane`'s section (List).
-fn fold(app: &mut Tern, id: u64, lane: usize) {
+pub(super) fn fold(app: &mut Tern, id: u64, lane: usize) {
 	let Some(view) = view_mut(app, id) else {
 		return;
 	};
@@ -838,6 +848,10 @@ pub(super) fn double_click(app: &mut Tern, id: u64, ev: &mut Event) {
 /// The menu of `card` at (`x`, `y`): edit, details, done, move, copy,
 /// delete.
 pub(super) fn card_menu(app: &mut Tern, id: u64, card: CardId, x: f32, y: f32) {
+	if crate::view::phone::on(app) {
+		phone::card_menu(app, id, card, x, y);
+		return;
+	}
 	let Some(view) = app.stage.board(id) else {
 		return;
 	};
@@ -902,6 +916,10 @@ pub(super) fn lane_menu(
 	y: f32,
 ) {
 	if invoker.is_some_and(|i| menus::untoggle(app, i)) {
+		return;
+	}
+	if crate::view::phone::on(app) {
+		phone::lane_menu(app, id, lane, invoker, x, y);
 		return;
 	}
 	let Some(view) = view_mut(app, id) else {
@@ -1061,36 +1079,53 @@ pub(super) fn sheet_title_key(app: &mut Tern, id: u64, ev: &mut Event) {
 			let Some(view) = view_mut(app, id) else {
 				return;
 			};
+			let phone = view.phone;
 			let (field, text) = (
-				view.sheet.title,
+				view.sheet.title_field(phone),
 				view
 					.details
 					.and_then(|c| view.board.card(c))
-					.map(|c| c.text.clone()),
+					.map_or_default(|c| c.text.clone()),
 			);
 			view.refocus = true;
 			view.touch();
-			app.ui.set_input_value(field, &text.unwrap_or_default());
+			if phone {
+				app.ui.set_input_value(field, &phone::title_text(&text));
+				phone::grow_title(&mut app.ui, field);
+			} else {
+				app.ui.set_input_value(field, &text);
+			}
 			app.render();
 		},
 		_ => {},
 	}
 }
 
-/// Keeps the sheet's title (an empty one changes nothing).
+/// Keeps the sheet's title (an empty one changes nothing). The card page
+/// edits the title alone, as Markdown while it has the keys (`.src`,
+/// [`phone::title_focus`]): the card keeps its tags and due date.
 pub(super) fn commit_sheet_title(app: &mut Tern, id: u64) {
-	let Some((card, field)) = app
-		.stage
-		.board(id)
-		.and_then(|v| Some((v.details?, v.sheet.title)))
-	else {
+	let Some((card, text)) = app.stage.board(id).and_then(|v| {
+		let card = v.board.card(v.details?)?;
+		let field = v.sheet.title_field(v.phone);
+		if v.phone && !app.ui.has_class(field, "src") {
+			return None;
+		}
+		let typed = app.ui.input_value(field).trim();
+		if typed.is_empty() {
+			return None;
+		}
+		let text = if v.phone {
+			phone::retitle(card, typed)?
+		} else {
+			typed.to_owned()
+		};
+		Some((card.id, text))
+	}) else {
 		return;
 	};
-	let text = app.ui.input_value(field).trim().to_owned();
-	if !text.is_empty() {
-		change(app, id, |b| b.set_text(card, &text));
-		app.render();
-	}
+	change(app, id, |b| b.set_text(card, &text));
+	app.render();
 }
 
 /// The notes changed: they're written once typing pauses.
@@ -1134,7 +1169,11 @@ pub(super) fn commit_notes(app: &mut Tern, id: u64) {
 	let Some(card) = view.details else {
 		return;
 	};
-	let text = app.ui.input_value(view.sheet.notes).to_owned();
+	let mut text = app.ui.input_value(view.sheet.notes).to_owned();
+	if view.phone {
+		// The card page's notes are the prose; the subtasks stay.
+		text = phone::with_prose(&view.board.notes(card), &text);
+	}
 	if view.board.notes(card) != text.trim_end() {
 		change(app, id, |b| b.set_notes(card, &text));
 		app.render();

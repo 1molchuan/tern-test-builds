@@ -24,6 +24,7 @@
 mod close;
 pub mod complete;
 mod log;
+pub mod phone;
 mod results;
 mod run;
 mod script;
@@ -106,6 +107,8 @@ pub struct ExecuteView {
 	view_dialog:      Option<DialogHandle>,
 	/// A close of the database waiting on the area's questions.
 	guard:            Option<close::Guard>,
+	/// The SQL page's parts on the phone.
+	pub phone:        phone::Phone,
 }
 
 /// The settings the editors last applied.
@@ -187,6 +190,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> ExecuteView {
 	}
 	stencil_kit::Tabs::<Tern>::attach(ui, r.strip, "SQL tabs");
 	let (split, lower, eds, res) = mount_panes(ui, r.frame, id, false, 500, 720);
+	let phone = phone::mount(ui, r.root, r.frame, id);
 	ExecuteView {
 		root: r.root,
 		strip: r.strip,
@@ -214,6 +218,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> ExecuteView {
 		chip_drag: None,
 		view_dialog: None,
 		guard: None,
+		phone,
 	}
 }
 
@@ -354,6 +359,11 @@ pub fn sync(
 	can(ui, x.stop_btn, running);
 	ui.toggle_class(x.run_btn, "busy", running);
 	ui.toggle_class(view.execute.root, "running", running);
+	if super::phone_query::on(ui) {
+		phone::sync(ui, view, in_editor);
+	} else {
+		phone::unsync(ui, &mut view.execute);
+	}
 }
 
 /// The editor's wrap mode for DB4S's `editor/wrap_lines` setting.
@@ -380,7 +390,12 @@ fn apply_settings(ui: &mut Ui<Tern>, view: &mut SqliteView, settings: &SqliteSet
 		size,
 		tab: settings.tab_size,
 		tabs: settings.indent_tabs,
-		wrap: wrap_mode(settings.wrap),
+		// A phone wraps: a 390pt editor can't scroll a statement sideways.
+		wrap: if super::phone_query::on(ui) {
+			stencil_code::WrapMode::Word
+		} else {
+			wrap_mode(settings.wrap)
+		},
 		tiling: settings.horizontal_tiling,
 		res_size: settings.results_font_size,
 		errors: settings.error_indicators,

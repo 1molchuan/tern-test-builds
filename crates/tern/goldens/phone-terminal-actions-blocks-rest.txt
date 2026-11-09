@@ -1,0 +1,21 @@
+# Terminal actions on the phone, command blocks at rest (terminal-actions-01 B). A `git status -sb`
+# lens block shows its quiet header pill, `Native | Raw` and Copy, without hover; a command that
+# exited with 101 carries `✕ 101 · 30ms · ⋯` (the status its `OSC 133;D` reported, the duration the
+# next prompt's state gave) on its own prompt row, the cells under it unchanged. Output past the fold
+# length (`seq`, longer than the default 100,000 lines) folds at its first ten lines (the grid's rows
+# stay); scrolled back to the seam (`-fold`), its pill reads `99,994 lines folded · Unfold`.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "seq 1 100050"
+wait 3000
+run "rm -rf /tmp/tern-ta-blocks && mkdir -p /tmp/tern-ta-blocks && cd /tmp/tern-ta-blocks && git init -q -b main && export GIT_AUTHOR_NAME=tern GIT_AUTHOR_EMAIL=tern@example.com GIT_COMMITTER_NAME=tern GIT_COMMITTER_EMAIL=tern@example.com GIT_AUTHOR_DATE='2026-01-02T10:00:00Z' GIT_COMMITTER_DATE='2026-01-02T10:00:00Z' && mkdir -p src && echo a > src/lib.rs && echo b > src/prompt.rs && git add . && git commit -qm init && echo c >> src/lib.rs && echo d >> src/prompt.rs && echo e > mobile.txt"
+run "git status -sb"
+wait 600
+run "sh -c 'exit 101'"
+wait 2500
+shot phone-terminal-actions-blocks-rest
+scroll 30
+wait 600
+shot phone-terminal-actions-blocks-rest-fold

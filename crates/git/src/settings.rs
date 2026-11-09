@@ -120,6 +120,12 @@ pub struct GitSettings {
 	pub diff_hunk_view:       bool,
 	/// Wrap long diff lines instead of scrolling them sideways.
 	pub diff_wrap:            bool,
+	/// On a phone: wrap long diff lines (on by default: a phone's column
+	/// is too narrow to scroll lines sideways).
+	pub phone_diff_wrap:      bool,
+	/// On a phone: side-by-side diffs (off by default: two columns crush
+	/// the code in portrait).
+	pub phone_diff_split:     bool,
 	/// How diffs treat whitespace (exact → ignore whitespace → ignore
 	/// formatting).
 	pub diff_whitespace:      Whitespace,
@@ -169,6 +175,8 @@ impl Default for GitSettings {
 			diff_file_view:           false,
 			diff_hunk_view:           false,
 			diff_wrap:                false,
+			phone_diff_wrap:          true,
+			phone_diff_split:         false,
 			diff_whitespace:          Whitespace::Exact,
 			path_tree:                false,
 			ai_model:                 String::new(),

@@ -41,6 +41,9 @@
 //! div.pk-scroll > div.pk-rows(role=listbox) > [div.pk-selbar,
 //! div.pk-confirm, div.pk-row…]], div.pk-state], div.pk-pv >
 //! [div.pk-pv-empty, div.pk-pv-slot]]], div.pk-strip, div.pk-bar]]`.
+//!
+//! On a phone the sheet is a phone sheet ([`super::picker_phone`]: `.ph`,
+//! a grabber first in `pk-sheet`, rows at touch heights, a tap applies).
 
 use std::{
 	hash::{Hash, Hasher},
@@ -60,7 +63,7 @@ use stencil_ui::{
 use crate::{
 	clock::{Format, Timer},
 	icons,
-	kinds::{chips, editor, list},
+	kinds::{chips, editor, list, picker_phone},
 	props::Props,
 	text::{self, Span},
 	view::{Cx, FitWhen, MenuItem, Mounted, Output, Pass, State},
@@ -68,6 +71,8 @@ use crate::{
 
 /// Group header height (px).
 const GROUP_H: f32 = 32.0;
+/// Group header height on a phone (px).
+const GROUP_H_PHONE: f32 = 40.0;
 /// Skeleton rows while loading.
 const SKELETON_ROWS: usize = 8;
 /// Rows that stagger in when the row set changes.
@@ -122,8 +127,19 @@ impl Layout {
 		}
 	}
 
-	/// The height of an item row (px).
-	fn row_h(self, item: Option<&Item>) -> f32 {
+	/// The height of an item row (px); on a `phone` 52 for one line, 64 for
+	/// two (tags, facts or a detail under the label).
+	fn row_h(self, item: Option<&Item>, phone: bool) -> f32 {
+		if phone {
+			let two = self == Self::Cards
+				|| item.is_some_and(|i| {
+					!i.detail.is_empty()
+						|| !i.facts.is_empty()
+						|| !i.badges.is_empty()
+						|| !i.chips.is_empty()
+				});
+			return if two { 64.0 } else { 52.0 };
+		}
 		match self {
 			Self::Rows => 36.0,
 			Self::Cards => 54.0,
@@ -503,11 +519,12 @@ fn stop_timers(timers: &mut Timers, id: &str, entry: usize, timed: u8) {
 }
 
 /// The height of entry `e` (the region's CSS px, which its zoom
-/// multiplies).
-fn entry_h(layout: Layout, items: &FxHashMap<String, Item>, e: &Entry) -> f32 {
+/// multiplies), at touch heights on a `phone`.
+fn entry_h(layout: Layout, items: &FxHashMap<String, Item>, e: &Entry, phone: bool) -> f32 {
 	match e {
+		Entry::Group { .. } if phone => GROUP_H_PHONE,
 		Entry::Group { .. } => GROUP_H,
-		Entry::Item(id) => layout.row_h(items.get(id)),
+		Entry::Item(id) => layout.row_h(items.get(id), phone),
 	}
 }
 
@@ -581,6 +598,8 @@ struct PickerState {
 	fit_h:      f32,
 	/// A query is narrowing the rows: the sheet keeps the height it had.
 	filtering:  bool,
+	/// The phone sheet's parts and state; `None` off a phone.
+	phone:      Option<picker_phone::Phone>,
 }
 
 /// How far a bar too narrow for its buttons is folded, in order: the
@@ -661,17 +680,18 @@ impl PickerState {
 		self
 			.entries
 			.get(i)
-			.map_or_default(|e| entry_h(self.layout, &self.items, e))
+			.map_or_default(|e| entry_h(self.layout, &self.items, e, self.phone.is_some()))
 	}
 
 	/// Gives the rows container the entries as keyed items at their heights.
 	/// `zoom` is the region's ([`State::zoom`]).
 	fn sync_entries<A: 'static>(&self, ui: &mut Ui<A>, zoom: f32) {
 		let Some(dom) = self.dom else { return };
+		let phone = self.phone.is_some();
 		let heights: Vec<f32> = self
 			.entries
 			.iter()
-			.map(|e| entry_h(self.layout, &self.items, e) * zoom)
+			.map(|e| entry_h(self.layout, &self.items, e, phone) * zoom)
 			.collect();
 		ui.sync_items(
 			dom.rows,
@@ -732,7 +752,7 @@ impl PickerState {
 			};
 			if row.drawn != Some(self.generation) {
 				ui.style(row.el)
-					.set(P::Height, entry_h(self.layout, &self.items, entry));
+					.set(P::Height, entry_h(self.layout, &self.items, entry, self.phone.is_some()));
 				let stagger = self
 					.arrive
 					.then(|| i.saturating_sub(self.first))
@@ -753,6 +773,14 @@ impl PickerState {
 				for (col, el, timer) in ticking {
 					row.timed |= 1 << col;
 					timers.insert(timer_key(&self.id, i, col), (el, timer));
+				}
+				if let Some(ph) = &self.phone {
+					let item = match entry {
+						Entry::Item(id) => Some(id.as_str()),
+						Entry::Group { .. } => None,
+					};
+					let rows = matches!(self.layout, Layout::Rows | Layout::Tree);
+					picker_phone::row(ui, row.el, item, rows, ph);
 				}
 				row.drawn = Some(self.generation);
 				row.sel = false;
@@ -880,7 +908,7 @@ fn thousands(n: u64) -> String {
 }
 
 /// A compact number (`272k`, `1.6M`, `96`).
-fn compact(n: f64) -> String {
+pub(super) fn compact(n: f64) -> String {
 	let (v, unit) = if n.abs() >= 1e9 {
 		(n / 1e9, "B")
 	} else if n.abs() >= 1e6 {
@@ -1388,6 +1416,16 @@ fn picker_state<'a>(st: &'a mut State, id: &str) -> Option<&'a mut PickerState> 
 		.downcast_mut::<PickerState>()
 }
 
+/// The phone parts of picker `id` and the props it drew; `None` off a
+/// phone.
+pub(super) fn phone_of<'a>(
+	st: &'a mut State,
+	id: &str,
+) -> Option<(&'a mut picker_phone::Phone, &'a FxHashMap<&'static str, Value>)> {
+	let ps = picker_state(st, id)?;
+	Some((ps.phone.as_mut()?, &ps.drawn))
+}
+
 /// The `(data-pk, data-v)` of the nearest tagged element from `target` up
 /// to (not including) `stop`, and whether it is disabled (`.off`).
 fn hit<A: 'static>(ui: &Ui<A>, target: NodeId, stop: NodeId) -> Option<(String, String, bool)> {
@@ -1430,6 +1468,9 @@ fn click<A: 'static>(
 	}
 	match kind.as_str() {
 		"row" => {
+			if picker_phone::tap(st, ui, id, &v, off) {
+				return;
+			}
 			let Some(ps) = picker_state(st, id) else {
 				return;
 			};
@@ -1443,6 +1484,7 @@ fn click<A: 'static>(
 			st.event(json!({ "ev": ev, "id": id, "item": v }));
 		},
 		"scope" | "tab" | "strip" => {
+			picker_phone::chip_tap(st, id);
 			st.event(json!({ "ev": "action", "id": id, "act": kind, "value": v }));
 		},
 		"act" => st.event(json!({ "ev": "action", "id": id, "act": v })),
@@ -1459,7 +1501,7 @@ fn click<A: 'static>(
 			st.out
 				.push(Output::Menu { node: id.to_owned(), item: None, x: r.x, y: r.y + r.h, items });
 		},
-		_ => {},
+		_ => picker_phone::click(st, ui, e, id, &kind, &v),
 	}
 }
 
@@ -1482,6 +1524,9 @@ pub fn unmount(st: &mut State, m: &Mounted) {
 	for (k, row) in ps.rows.iter().enumerate() {
 		stop_timers(&mut st.timers, &ps.id, ps.first + k, row.timed);
 	}
+	if let Some(ph) = &ps.phone {
+		picker_phone::unmount(st, &ps.id, ph);
+	}
 }
 
 /// Builds or patches a picker.
@@ -1491,8 +1536,20 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		dom
 	} else {
 		let dom = build(cx, node, root);
+		let phone = cx.env.phone.then(|| {
+			picker_phone::build(cx, node.id(), picker_phone::Frame {
+				root,
+				dim: dom.dim,
+				sheet: dom.sheet,
+				title: dom.title,
+				search: dom.search,
+				esc: dom.esc,
+				bar: dom.bar,
+			})
+		});
 		let ps = m.state::<PickerState>();
 		ps.dom = Some(dom);
+		ps.phone = phone;
 		node.id().clone_into(&mut ps.id);
 		dom
 	};
@@ -1717,13 +1774,17 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let mut arrive = false;
 	if changed(&mut ps.drawn, "order", get("order")) || layout != ps.layout || regrow {
 		let order = p.arr("order");
+		// A phone's roles fold their fallbacks into the role's page.
+		let folded = ps.phone.is_some() && p.str("noun") == Some("roles");
 		let tracked = ps.selection_in_view(ui, cx.st.zoom);
 		let old = std::mem::take(&mut ps.entries);
 		ps.entries = if p.get("order").is_some() {
 			order
 				.iter()
 				.filter_map(|o| match o {
-					Value::String(id) => ps.items.contains_key(id).then(|| Entry::Item(id.clone())),
+					Value::String(id) => (ps.items.contains_key(id)
+						&& !(folded && id.starts_with("fallback:")))
+					.then(|| Entry::Item(id.clone())),
 					Value::Object(g) => {
 						let g = Props(g);
 						g.get("group").map(|_| Entry::Group {
@@ -1824,6 +1885,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if changed(&mut ps.drawn, "strip", get("strip")) {
 		draw_strip(ui, dom, p.obj("strip"));
 	}
+	if let Some(ph) = &mut ps.phone {
+		picker_phone::render(ui, ph, &ps.drawn);
+	}
 
 	// Count, states.
 	let shown = ps
@@ -1859,6 +1923,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ui.toggle_class(dom.list, "sf-hidden", !listing);
 	ui.toggle_class(dom.colhead, "pk-off", !listing);
 	ps.fill(ui, &mut cx.st.timers, now);
+	crate::agents::picker(cx, node, root);
 }
 
 /// The action bar (plus the head's esc target). Secondary actions sit on
@@ -2178,6 +2243,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	};
 	let Some(dom) = ps.dom else { return };
 	let root = m.el;
+	let doc = cx.doc();
 	let ui = &mut *cx.ui;
 	let zoom = cx.st.zoom;
 	ui.flush();
@@ -2216,7 +2282,12 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	// Text columns take the room the label leaves; the lowest-priority
 	// columns hide while it keeps too little.
 	let list_w = ui.box_size(dom.list).w / zoom;
-	let (widths, hidden) = fit_columns(&ps.columns, list_w);
+	// A phone's facts sit on the rows' second line, none hidden.
+	let (widths, hidden) = if ps.phone.is_some() {
+		(ps.columns.iter().map(|c| c.width).collect(), 0)
+	} else {
+		fit_columns(&ps.columns, list_w)
+	};
 	if widths != ps.fact_w {
 		let mut style = ui.style(dom.sheet);
 		for (i, w) in widths.iter().enumerate() {
@@ -2265,6 +2336,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		}
 	}
 	reveal_preview_focus(ui, dom, ps);
+	if let Some(ph) = &mut ps.phone
+		&& picker_phone::fit(ui, cx.st, doc, ph, &ps.drawn)
+	{
+		cx.st.dirty = true;
+	}
 	if ps.fill(ui, &mut cx.st.timers, cx.env.now) {
 		cx.st.dirty = true;
 	}

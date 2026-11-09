@@ -46,6 +46,10 @@ struct Job {
 	surface: SurfaceId,
 	/// What its view knows it as.
 	id:      RunId,
+	/// What runs it.
+	shell:   Shell,
+	/// Its folder's name (the phone's toast names it).
+	dir:     String,
 	/// The process (dropping it kills it).
 	snippet: Snippet,
 }
@@ -96,8 +100,14 @@ pub fn start(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId, shell: Sh
 	{
 		tracing::debug!(pane, ?id, ?shell, cwd = %cwd.display(), "running a code block");
 		let wake = app.runs.wake.clone();
+		let dir = cwd
+			.file_name()
+			.map_or_else(|| cwd.display().to_string(), |n| n.to_string_lossy().into_owned());
 		let snippet = Snippet::start(shell, code, cwd, wake);
-		app.runs.jobs.push(Job { pane, surface, id, snippet });
+		app.runs
+			.jobs
+			.push(Job { pane, surface, id, shell, dir, snippet });
+		super::phone_peek::run_started(app);
 		return;
 	}
 	#[cfg(not(all(unix, not(any(target_os = "ios", target_os = "android")))))]
@@ -149,6 +159,7 @@ pub fn poll(app: &mut Tern) -> bool {
 		}
 		let Tern { ui, stage, runs, .. } = app;
 		let mut shown = false;
+		let mut ended = Vec::new();
 		runs.jobs.retain(|job| {
 			let Some((_, views)) = stage
 				.surfaces_mut(job.pane)
@@ -171,8 +182,22 @@ pub fn poll(app: &mut Tern) -> bool {
 				End::Failed(why) => Ran::Failed(why),
 			};
 			shown |= views.ran(ui, job.surface, job.id, ran);
+			ended.push(super::phone_peek::RunEnd {
+				pane:    job.pane,
+				surface: job.surface,
+				id:      job.id,
+				shell:   job.shell,
+				dir:     job.dir.clone(),
+				how:     match end {
+					End::Exited { code, .. } => super::phone_peek::RunHow::Exited(code),
+					End::Failed(why) => super::phone_peek::RunHow::Failed(why),
+				},
+			});
 			false
 		});
+		for end in ended {
+			super::phone_peek::run_ended(app, end);
+		}
 		shown
 	}
 	#[cfg(not(all(unix, not(any(target_os = "ios", target_os = "android")))))]

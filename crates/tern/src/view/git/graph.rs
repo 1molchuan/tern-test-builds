@@ -56,6 +56,14 @@ use crate::view::{Tern, stage::Stage};
 
 /// Row height (px).
 const ROW_H: f32 = 24.0;
+/// Row height on the phone (px): two lines, the subject over its refs,
+/// SHA and author (`.gp .kg-row` in `git-repo-phone.css`).
+const PHONE_ROW_H: f32 = 62.0;
+/// How much larger the lanes draw on the phone (`.gp .kg-lanes`'s zoom).
+const PHONE_LANES: f32 = 1.25;
+/// Room the phone's second line keeps beside the ref chips for the SHA and
+/// author (px).
+const PHONE_META_W: f32 = 150.0;
 /// Horizontal distance between lanes (px).
 const LANE_W: f32 = 18.0;
 /// Padding left and right of the lanes (px).
@@ -157,40 +165,45 @@ pub fn lane_color(i: u8, dark: bool) -> Rgba {
 #[derive(Default)]
 pub struct Graph {
 	/// `.kg`, the graph root.
-	root:     NodeId,
+	root:             NodeId,
 	/// The search field.
-	input:    NodeId,
+	input:            NodeId,
 	/// "n of m".
-	count:    NodeId,
+	count:            NodeId,
 	/// The header's column track (scrolls horizontally with the rows).
-	track:    NodeId,
+	track:            NodeId,
 	/// The history scroller.
-	scroller: NodeId,
+	scroller:         NodeId,
 	/// `.kg-rows`, the rows' virtual container.
-	rows:     NodeId,
+	rows:             NodeId,
 	/// The footer under the last row.
-	foot:     NodeId,
+	foot:             NodeId,
 	/// Mounted rows.
-	slots:    Vec<Slot>,
+	slots:            Vec<Slot>,
 	/// What the rows show.
-	model:    Option<Model>,
+	model:            Option<Model>,
 	/// Bumped when history, the repository, the columns or the
 	/// working-tree rows' placement change: every slot refills.
-	epoch:    u64,
+	epoch:            u64,
 	/// Bumped when only the working-tree rows' labels or counts change
 	/// (every poll while files are edited): those rows refill, commit rows
 	/// keep their nodes, so a click in progress on one is not lost.
-	labels:   u64,
+	labels:           u64,
 	/// The lane painters draw dark-theme colors.
-	dark:     Rc<Cell<bool>>,
+	dark:             Rc<Cell<bool>>,
 	/// Applied column widths and visibility.
-	cols:     Option<Cols>,
+	cols:             Option<Cols>,
 	/// The footer shown.
-	foot_is:  Option<Foot>,
+	foot_is:          Option<Foot>,
 	/// Search was open at the last sync.
-	search:   bool,
+	search:           bool,
 	/// A column grip being dragged.
-	resize:   Option<Resize>,
+	resize:           Option<Resize>,
+	/// The rows are the phone's (two lines, no bands): the lane painters
+	/// read it.
+	phone:            Rc<Cell<bool>>,
+	/// The phone's pages ([`super::pages`]).
+	pub(super) pages: super::pages::State,
 }
 
 /// One mounted row and its cells.
@@ -222,11 +235,14 @@ struct Slot {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RowState {
 	/// Selected.
-	sel: bool,
+	sel:  bool,
 	/// A search hit.
-	hit: bool,
+	hit:  bool,
 	/// The current search hit.
-	cur: bool,
+	cur:  bool,
+	/// In the phone's range span: whether it is its newest and its oldest
+	/// row.
+	pick: Option<(bool, bool)>,
 }
 
 /// What the rows show; a change refills every row.
@@ -616,7 +632,9 @@ pub fn mount(app: &mut Tern, id: u64) {
 		});
 	}
 	ui.on(r.scroller, EventKind::Scroll, move |app: &mut Tern, _| on_scroll(app, id));
-	ui.set_uniform_items(r.rows, 0, ROW_H);
+	let on_phone = crate::view::phone::on(app);
+	let ui = &mut app.ui;
+	ui.set_uniform_items(r.rows, 0, if on_phone { PHONE_ROW_H } else { ROW_H });
 	ui.set_items(r.rows, Items {
 		mount:   Box::new(move |app: &mut Tern, item| mount_row(app, id, item)),
 		unmount: Box::new(move |app: &mut Tern, _, el| unmount_row(app, id, el)),
@@ -713,11 +731,29 @@ fn unmount_row(app: &mut Tern, id: u64, el: NodeId) {
 
 /// Syncs git block `id`'s graph with its repository.
 pub fn sync(app: &mut Tern, id: u64) {
+	sync_phone(app, id);
 	sync_search(app, id);
 	sync_cols(app, id);
 	sync_model(app, id);
 	refresh(app, id);
 	reveal(app, id);
+}
+
+/// Follows the phone shell coming or going: the rows refill as the phone's
+/// two-line rows (or the desktop's) and the lanes repaint.
+fn sync_phone(app: &mut Tern, id: u64) {
+	let on = crate::view::phone::on(app);
+	let Some(g) = graph_mut(&mut app.stage, id) else {
+		return;
+	};
+	if g.phone.get() == on {
+		return;
+	}
+	g.phone.set(on);
+	g.epoch += 1;
+	for slot in &g.slots {
+		app.ui.mark_paint(slot.lanes);
+	}
 }
 
 /// Repaints git block `id`'s lanes after a theme switch.
@@ -1107,9 +1143,14 @@ fn refresh(app: &mut Tern, id: u64) {
 	let Some(rows) = graph(&app.stage, id).map(|g| g.rows) else {
 		return;
 	};
-	// Rows are `ROW_H` px at the graph's zoom.
+	// Rows are `ROW_H` px at the graph's zoom (the phone's, `PHONE_ROW_H`).
+	let row_h = if crate::view::phone::on(app) {
+		PHONE_ROW_H
+	} else {
+		ROW_H
+	};
 	let Some(snap) = super::repo(app, id).map(|r| Rc::clone(&r.snap)) else {
-		app.ui.set_uniform_items_css(rows, 0, ROW_H);
+		app.ui.set_uniform_items_css(rows, 0, row_h);
 		return;
 	};
 	let Some(g) = graph(&app.stage, id) else {
@@ -1117,7 +1158,7 @@ fn refresh(app: &mut Tern, id: u64) {
 	};
 	let wips = g.model.as_ref().map_or_default(|m| m.wips.clone());
 	let total = wips.len() + snap.commits.len();
-	app.ui.set_uniform_items_css(rows, total, ROW_H);
+	app.ui.set_uniform_items_css(rows, total, row_h);
 	let (epoch, labels) = (g.epoch, g.labels);
 	let stale: Vec<Slot> = g
 		.slots
@@ -1141,6 +1182,7 @@ fn refresh(app: &mut Tern, id: u64) {
 
 /// Toggles `.sel`, `.hit` and `.cur` on git block `id`'s displayed rows.
 fn sync_states(app: &mut Tern, id: u64, snap: &Snapshot, wips: usize) {
+	let picks = super::pages::picked(app, id);
 	let Tern { ui, session, stage, .. } = app;
 	let Some(view) = stage.git_mut(id) else {
 		return;
@@ -1169,20 +1211,25 @@ fn sync_states(app: &mut Tern, id: u64, snap: &Snapshot, wips: usize) {
 				.as_ref()
 				.and_then(|m| m.wips.get(item))
 				.is_some_and(|w| tree == Some(w.linked.as_deref()));
-			RowState { sel, hit: false, cur: false }
+			RowState { sel, hit: false, cur: false, pick: None }
 		} else {
 			let row = item - wips;
 			let id = snap.commits.get(row).map_or_default(|c| c.id.as_str());
+			let at = picks.iter().position(|p| p == id);
 			RowState {
-				sel: ids.contains(id),
-				hit: hits.binary_search(&row).is_ok(),
-				cur: cur == Some(row),
+				sel:  ids.contains(id),
+				hit:  hits.binary_search(&row).is_ok(),
+				cur:  cur == Some(row),
+				pick: at.map(|i| (i == 0, i + 1 == picks.len())),
 			}
 		};
 		if state != slot.state {
 			ui.toggle_class(slot.root, "sel", state.sel);
 			ui.toggle_class(slot.root, "hit", state.hit);
 			ui.toggle_class(slot.root, "cur", state.cur);
+			ui.toggle_class(slot.root, "gp-pick", state.pick.is_some());
+			ui.toggle_class(slot.root, "gp-pick-top", state.pick.is_some_and(|p| p.0));
+			ui.toggle_class(slot.root, "gp-pick-end", state.pick.is_some_and(|p| p.1));
 			slot.state = state;
 		}
 	}
@@ -1348,7 +1395,8 @@ fn fill_commit(
 	if !commit.summary.is_empty() {
 		ui!(ui, slot.msg => <span class="kg-sum">{commit.summary.clone()}</span>);
 	}
-	if app.session.settings.git.show_commit_author {
+	// The phone's second line always names the author.
+	if app.session.settings.git.show_commit_author || crate::view::phone::on(app) {
 		commit_row::author(app, slot.author, commit, "sm");
 		let ui = &mut app.ui;
 		ui!(ui, slot.author => <span class="nm">{commit.author.clone()}</span>);
@@ -1363,12 +1411,16 @@ fn fill_commit(
 }
 
 /// Mounts `chips` of commit `commit` into the Branch/Tag cell `cell` of git
-/// block `id`, collapsing what does not fit into a `+N` chip.
+/// block `id`, collapsing what does not fit into a `+N` chip (on the phone,
+/// what fits the second line beside the SHA and author).
 fn mount_chips(app: &mut Tern, id: u64, cell: NodeId, chips: &[Chip], color: u8, commit: &str) {
-	let refs = graph(&app.stage, id)
-		.and_then(|g| g.cols)
-		.map_or(REFS_DEFAULT, |c| c.refs);
-	let avail = refs - REFS_PAD;
+	let cols = graph(&app.stage, id).and_then(|g| g.cols);
+	let avail = if crate::view::phone::on(app) {
+		let lanes = cols.map_or(LANES_MIN, |c| c.lanes) * PHONE_LANES;
+		app.ui.viewport.w - lanes - PHONE_META_W
+	} else {
+		cols.map_or(REFS_DEFAULT, |c| c.refs) - REFS_PAD
+	};
 	let widths: Vec<f32> = chips.iter().map(Chip::width).collect();
 	let shown = fit_chips(&widths, avail, CHIP_GAP, MORE_W);
 	let ui = &mut app.ui;
@@ -1591,12 +1643,15 @@ fn row_click(app: &mut Tern, id: u64, item: usize, ev: &Event) {
 	if refdrag::swallow_click(app) {
 		return;
 	}
+	let ranging = super::pages::ranging(app, id);
 	match target(app, id, item) {
+		Some(Target::Commit(commit)) if ranging => super::pages::range_tap(app, id, &commit),
 		Some(Target::Commit(commit)) => {
 			let (extend, toggle) = (ev.mods.shift, ev.mods.primary);
 			super::with_repo(app, id, |repo, _| repo.select_commit(&commit, extend, toggle));
 			app.render();
 		},
+		Some(Target::Wip(_)) if ranging => {},
 		Some(Target::Wip(linked)) => select_tree(app, id, linked),
 		None => {},
 	}
@@ -1608,6 +1663,9 @@ fn row_click(app: &mut Tern, id: u64, item: usize, ev: &Event) {
 /// time the window regains focus) cannot take the release's click away.
 /// Commit rows select on click (Shift / ⌘ extend there).
 fn row_press(app: &mut Tern, id: u64, item: usize) {
+	if super::pages::ranging(app, id) {
+		return;
+	}
 	if let Some(Target::Wip(linked)) = target(app, id, item) {
 		select_tree(app, id, linked);
 	}
@@ -1624,7 +1682,15 @@ fn row_open(app: &mut Tern, id: u64, item: usize) {
 /// Right-click on item row `item` of git block `id`: selects an
 /// unselected commit and opens its menu, or selects a working tree.
 fn row_menu(app: &mut Tern, id: u64, item: usize, x: f32, y: f32) {
+	let phone = crate::view::phone::on(app);
 	match target(app, id, item) {
+		// On the phone a long press lifts the commit's peek over its
+		// actions; tapping the peek opens its page.
+		Some(Target::Commit(commit)) if phone => {
+			if let Some(s) = slot(app, id, item) {
+				super::peek::open_phone(app, id, &commit, s.root);
+			}
+		},
 		Some(Target::Commit(commit)) => {
 			let selected = super::repo(app, id).is_some_and(|r| r.sel.contains(&commit));
 			if !selected {
@@ -1878,21 +1944,25 @@ fn lane_x(lane: u16) -> f32 {
 /// Installs a lane painter drawing `paint` on `cell` of git block `id`'s
 /// graph.
 fn set_lanes(app: &mut Tern, id: u64, cell: NodeId, paint: RowPaint) {
-	let Some(dark) = graph(&app.stage, id).map(|g| Rc::clone(&g.dark)) else {
+	let Some((dark, phone)) =
+		graph(&app.stage, id).map(|g| (Rc::clone(&g.dark), Rc::clone(&g.phone)))
+	else {
 		return;
 	};
-	app.ui.set_painted(cell, Lanes { paint, dark });
+	app.ui.set_painted(cell, Lanes { paint, dark, phone });
 }
 
 /// A row's lanes, in the graph's shared theme.
 struct Lanes {
 	paint: RowPaint,
 	dark:  Rc<Cell<bool>>,
+	/// The phone's rows: no band, no connector to the chips.
+	phone: Rc<Cell<bool>>,
 }
 
 impl Painted for Lanes {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		paint_row(cx, &self.paint, self.dark.get());
+		paint_row(cx, &self.paint, self.dark.get(), self.phone.get());
 	}
 
 	/// Bands overlap the neighboring rows by half a pixel.
@@ -1901,13 +1971,14 @@ impl Painted for Lanes {
 	}
 }
 
-/// The y of height `y` in a row band starting at `top`, at zoom `z` (edges
-/// overlap the neighbors by half a pixel so bands join without seams).
-fn band_y(y: Y, top: f32, z: f32) -> f32 {
+/// The y of height `y` in a row band `h` window px tall starting at `top`
+/// (edges overlap the neighbors by half a pixel so bands join without
+/// seams).
+fn band_y(y: Y, top: f32, h: f32) -> f32 {
 	match y {
 		Y::Top => top - 0.5,
-		Y::Mid => top + ROW_H * z / 2.0,
-		Y::Bottom => top + ROW_H * z + 0.5,
+		Y::Mid => top + h / 2.0,
+		Y::Bottom => top + h + 0.5,
 	}
 }
 
@@ -2009,11 +2080,14 @@ fn circle(
 /// Paints one row band of lanes. The geometry constants are px at the
 /// graph's zoom (`--tn-zoom`), the scene is in window px: every length is
 /// scaled by the cell's zoom.
-fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
+fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool, phone: bool) {
 	let rect = cx.content;
 	let z = cx.style.zoom();
 	let (x0, top) = (rect.x, rect.y);
-	let at = |lane: u16, y: Y| [x0 + lane_x(lane) * z, band_y(y, top, z)];
+	// The cell runs the row's height: `ROW_H` at the zoom on the desktop,
+	// two lines on the phone.
+	let h = rect.h;
+	let at = |lane: u16, y: Y| [x0 + lane_x(lane) * z, band_y(y, top, h)];
 	let accent = Rgba::from(if dark { ACCENT_DARK } else { ACCENT_LIGHT });
 	let scene = &mut *cx.scene;
 	scene.push_clip(gfx::Rect::new(rect.x, rect.y - 1.0, rect.w, rect.h + 2.0), gfx::Radii::ZERO);
@@ -2024,9 +2098,10 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 	// column's edge (the message cell's `.kg-bar` closes it).
 	if let (Some(n), Some(c)) = (node, center)
 		&& n.kind != NodeKind::Wip
+		&& !phone
 	{
 		let color = lane_color(n.color, dark);
-		let (y, h) = (top + BAND_INSET * z, (ROW_H - 2.0 * BAND_INSET) * z);
+		let (y, h) = (top + BAND_INSET * z, h - 2.0 * BAND_INSET * z);
 		let right = rect.x + rect.w;
 		let band = gfx::Paint::Solid(color.fade(if dark { 0.08 } else { 0.07 }));
 		// From the center, or a merge ring's inner rim so its hole is tinted
@@ -2046,7 +2121,7 @@ fn paint_row(cx: &mut PaintCx<'_>, paint: &RowPaint, dark: bool) {
 		disc(scene, c, r, accent.fade(if dark { 0.26 } else { 0.16 }));
 	}
 	// Faint connector from the chips to the node.
-	if let (true, Some(n), Some(c)) = (paint.refs, node, center) {
+	if let (true, false, Some(n), Some(c)) = (paint.refs, phone, node, center) {
 		let end = c[0] - (n.kind.rim() + 2.0) * z;
 		if end > x0 + 2.0 * z {
 			let color = lane_color(n.color, dark).fade(if dark { 0.34 } else { 0.28 });

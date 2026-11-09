@@ -131,8 +131,9 @@ pub enum Git {
 	/// force click does.
 	#[op("git peek")]
 	Peek,
-	/// Settles once the repository was read and the selection's detail and
-	/// the open file loaded.
+	/// Settles once the repository was read and the selection's detail, the
+	/// open file and a previewed file (the phone's file sheet) loaded, and a
+	/// phone merge or branch delete (or its Undo) landed.
 	///
 	/// Loaded files are highlighted and their images shown. With no git
 	/// block, once the focused pane's repository (the Files pane's Changes
@@ -764,8 +765,9 @@ fn menu(app: &mut Tern, id: u64, origin: &Origin, kind: MenuKind) -> Result<(), 
 }
 
 /// Whether the git block commands act on has its repository read, the
-/// selection's detail and the open file loaded (highlighted, images on
-/// screen), or failed to open it.
+/// selection's detail, the open file (highlighted, images on screen) and a
+/// previewed file loaded, with no undoable operation landing, or failed to
+/// open it.
 fn settled(app: &Tern) -> bool {
 	let Some(id) = block(app) else {
 		return git::focused_root(app)
@@ -788,6 +790,11 @@ fn settled(app: &Tern) -> bool {
 	};
 	repo.ready
 		&& detail
+		&& !git::landing(app)
+		&& repo
+			.peek
+			.as_ref()
+			.is_none_or(|p| p.doc.is_some() || p.error.is_some() || p.unsupported)
 		&& repo.open.as_ref().is_none_or(|open| {
 			open_loaded(open)
 				&& match open.mode {

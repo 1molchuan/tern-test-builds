@@ -45,6 +45,16 @@
 //!
 //! No preview panel: Quick Look peeks at file blocks in their own overlay,
 //! which a popover cannot host.
+//!
+//! On the phone ([`super::phone::on`]) the popover is a sheet docked on the
+//! key row instead ([`dock`]), full width, under the command line: a
+//! grabber, `Complete fe · 8` and Done over 44pt rows, the groups headed as
+//! the shell names them, the typed prefix in accent. It rises out of the
+//! row, its groups' rows following 20ms apart, and sinks back into it when
+//! it closes. At most four and a half rows show; the pane lifts when the
+//! sheet would cover the cursor's row. ⇥ moves the selection there, as ↑ ↓
+//! do (a selection tick each), ↵ or a tap inserts (a light impact), Done
+//! or Esc closes; a press on the key row is input inside it.
 
 use std::{cmp::Ordering, rc::Rc};
 
@@ -65,7 +75,10 @@ use stencil_ui::{
 	ui,
 };
 
-use super::Tern;
+use super::{
+	Tern, phone,
+	touch::{self, Haptic},
+};
 use crate::session::Completing;
 
 /// Most rows listed at once; the rest are a filter away.
@@ -81,6 +94,20 @@ const GAP: f32 = 4.0;
 
 /// The popover keeps this far from the window's edges (px).
 const EDGE: f32 = 8.0;
+
+/// The phone sheet's grabber and head over its rows (px,
+/// `styles/complete.css`).
+const SHEET_HEAD: f32 = 62.0;
+
+/// How many rows the phone sheet shows at most; the rest scroll.
+const SHEET_ROWS: f32 = 4.5;
+
+/// Between the cursor's row and the phone sheet (px).
+const SHEET_GAP: f32 = 6.0;
+
+/// How long the phone sheet takes to sink into the key row (ms,
+/// `styles/complete.css`).
+const SINK_MS: f64 = 250.0;
 
 /// The mounted popover and the request it shows.
 #[derive(Default)]
@@ -99,6 +126,9 @@ pub struct Complete {
 	list:   Option<Completion<Tern>>,
 	/// The open request (`None`: closed).
 	open:   Option<Open>,
+	/// The pane whose body the phone sheet lifts clear of the cursor's row
+	/// (`.tn-pane.cmp-lift`).
+	lifted: Option<u64>,
 }
 
 /// An open popover.
@@ -154,13 +184,17 @@ pub fn mount(app: &mut Tern) {
 	let r = ui!(ui, body =>
 		<div id="cmp" class="tn-cmp" role="dialog" aria-label="Completions" hidden
 			on:pointerdown={keep_focus}>
+			<div class="tn-cmp-grab" aria-hidden="true"/>
 			<div class="tn-cmp-q">
 				<i:search/>
+				<span class="tn-cmp-title">"Complete"</span>
 				<span ref=prefix class="tn-cmp-pre"/>
 				<input ref=input autocomplete="off" spellcheck="false" aria-label="Filter completions"
 					on:input={|app: &mut Tern, _| narrow(app)}
 					on:keydown={keydown}/>
-				<span class="tn-cmp-n"><span ref=found/><span ref=of/></span>
+				<span class="tn-cmp-n"><span class="tn-cmp-dot" aria-hidden="true">"·"</span><span ref=found/><span ref=of/></span>
+				<button class="tn-cmp-done tp-press tp-btn"
+					on:click={|app: &mut Tern, _| dismiss(app)}>"Done"</button>
 			</div>
 		</div>
 	);
@@ -172,6 +206,7 @@ pub fn mount(app: &mut Tern) {
 		of:     r.of,
 		list:   None,
 		open:   None,
+		lifted: None,
 	};
 }
 
@@ -232,7 +267,14 @@ fn open(app: &mut Tern, pane: u64, request: Request) {
 	ui.set_input_value(input, "");
 	ui.set_style(root, "");
 	ui.remove_attr(root, "hidden");
-	ui.light_dismiss(root, None, dismiss);
+	ui.remove_class(root, "out");
+	// On the phone the key row under the sheet types into it: input there is
+	// no input outside.
+	let keys = phone::on(app)
+		.then(|| app.ui.query_all("#tn-ph-keys").ok())
+		.flatten()
+		.and_then(|n| n.first().copied());
+	app.ui.light_dismiss(root, keys, dismiss);
 	app.complete.open = Some(Open {
 		pane,
 		total: request.items.len(),
@@ -247,7 +289,29 @@ fn open(app: &mut Tern, pane: u64, request: Request) {
 	app.ui.clear_glyph_effects(found);
 	app.ui.clear_glyph_effects(of);
 	position(app);
+	if phone::on(app) {
+		app.ui.add_class(root, "rise");
+		stagger(app);
+	}
 	app.ui.focus(input);
+}
+
+/// The phone sheet's rows rise after it by group, 20ms apart
+/// (`--cmp-g`, `styles/complete.css`).
+fn stagger(app: &mut Tern) {
+	let Some(list) = &app.complete.list else {
+		return;
+	};
+	let slot = list.status_slot();
+	let mut group = 0_u16;
+	for node in app.ui.children(slot).to_vec() {
+		if app.ui.has_class(node, "cmpl-group") {
+			group += 1;
+		}
+		app.ui
+			.style(node)
+			.var("--cmp-g", group.to_string().as_str());
+	}
 }
 
 /// Places the popover under the cursor's cell (over it when there is more
@@ -257,6 +321,10 @@ fn open(app: &mut Tern, pane: u64, request: Request) {
 /// (`super::zoom`): its sheet's px are window px over the zoom, so the
 /// window px measured here are written divided by it.
 fn position(app: &mut Tern) {
+	if phone::on(app) {
+		dock(app);
+		return;
+	}
 	let Some(o) = &app.complete.open else {
 		return;
 	};
@@ -298,18 +366,110 @@ fn position(app: &mut Tern) {
 	ui.set_style(root, style);
 }
 
-/// Hides the popover without replying; focus returns to the pane.
+/// Docks the phone sheet on the key row (over the home indicator without
+/// one), full width, at most [`SHEET_ROWS`] rows tall and never past the
+/// top of the pane, then lifts the pane's body (`.tn-pane.cmp-lift`) as far
+/// as the sheet would cover the cursor's row.
+fn dock(app: &mut Tern) {
+	let Some(pane) = app.complete.open.as_ref().map(|o| o.pane) else {
+		return;
+	};
+	let Tern { ui, stage, session, complete, regions, home_indicator, .. } = app;
+	let root = complete.root;
+	// The filter is as wide as what it holds, the count right after it.
+	let typed = ui.input_value(complete.input).chars().count().max(1);
+	ui.style(complete.input)
+		.text(P::Width, &format!("{typed}ch"));
+	let vh = ui.viewport.h;
+	let panel = ui.rect(regions.panel);
+	let bottom = (vh - (panel.y + panel.h)).max(*home_indicator as f32);
+	let cell = session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref())
+		.and_then(|t| t.screen().cursor_cell())
+		.and_then(|(row, col)| stage.grid(pane)?.cell_rect(ui, row, col, 1));
+	let row_h = cell.map_or(touch::ROW / 2.0, |c| c.h);
+	// The cursor's row stays in sight under the top of the pane.
+	let room = vh - bottom - panel.y - row_h - SHEET_GAP;
+	let max_h = SHEET_HEAD.max(room.min(SHEET_HEAD + SHEET_ROWS * touch::ROW));
+	ui.set_style(
+		root,
+		InlineStyle::new()
+			.with(P::Bottom, bottom)
+			.with(P::MaxHeight, max_h),
+	);
+	let top = vh - bottom - ui.rect(root).h.min(max_h);
+	let body = stage.pane_root(pane).and_then(|p| {
+		let body = ui
+			.children(p)
+			.iter()
+			.copied()
+			.find(|&n| ui.has_class(n, "tn-body"))?;
+		Some((p, body))
+	});
+	let lift = match (cell, body) {
+		(Some(cell), Some((p, body))) => {
+			// Where the cursor's row is with the body unlifted: its layout
+			// offset in the pane less where it shows now.
+			let shown = ui.rect(body).y - ui.rect(p).y;
+			let laid = ui.offset_in(body, p)[1];
+			(cell.y + cell.h + (laid - shown) + SHEET_GAP - top).max(0.0)
+		},
+		_ => 0.0,
+	};
+	let lifted = (lift > 0.0).then_some(pane);
+	if let Some(old) = complete.lifted.filter(|&p| Some(p) != lifted) {
+		unlift(ui, stage, old);
+	}
+	complete.lifted = lifted;
+	if let Some((p, _)) = body.filter(|_| lift > 0.0) {
+		ui.add_class(p, "cmp-lift");
+		ui.style(p).var("--cmp-lift", format!("{lift}px").as_str());
+	}
+}
+
+/// Puts pane `pane`'s body back where it was before the phone sheet lifted
+/// it.
+fn unlift(ui: &mut stencil_ui::Ui<Tern>, stage: &super::stage::Stage, pane: u64) {
+	if let Some(p) = stage.pane_root(pane) {
+		ui.remove_class(p, "cmp-lift");
+		ui.style(p).clear_var("--cmp-lift");
+	}
+}
+
+/// Hides the popover without replying; focus returns to the pane. The
+/// phone sheet sinks into the key row first ([`SINK_MS`]).
 fn close(app: &mut Tern) {
 	if app.complete.open.take().is_none() {
 		return;
 	}
+	let root = app.complete.root;
+	if let Some(pane) = app.complete.lifted.take() {
+		unlift(&mut app.ui, &app.stage, pane);
+	}
+	if phone::on(app) {
+		app.ui.add_class(root, "out");
+		app.ui.after(SINK_MS, |app: &mut Tern| {
+			if app.complete.open.is_none() {
+				hide(app);
+			}
+		});
+	} else {
+		hide(app);
+	}
+	app.ui.blur();
+	super::stage::focus_grid(app);
+}
+
+/// Unmounts the rows and hides the closed popover.
+fn hide(app: &mut Tern) {
 	if let Some(list) = app.complete.list.take() {
 		list.remove(&mut app.ui);
 	}
-	let root = app.complete.root;
+	let (root, input) = (app.complete.root, app.complete.input);
+	app.ui.remove_class(root, "out");
 	app.ui.set_attr(root, "hidden", true);
-	app.ui.blur();
-	super::stage::focus_grid(app);
+	app.ui.style(input).clear(P::Width);
 }
 
 /// The word as the user left it: the request's prefix and the filter.
@@ -346,6 +506,7 @@ fn accept(app: &mut Tern, i: usize) {
 	});
 	match picked {
 		Some(bytes) => {
+			touch::haptic(app, Haptic::Light);
 			close(app);
 			send(app, pane, &bytes);
 		},
@@ -354,10 +515,16 @@ fn accept(app: &mut Tern, i: usize) {
 }
 
 /// The filter changed: asks the shell for the candidates it left out when
-/// the filter needs them ([`refine`]) and rebuilds the rows meanwhile.
+/// the filter needs them ([`refine`]) and rebuilds the rows meanwhile (the
+/// phone sheet docks again for their height).
 fn narrow(app: &mut Tern) {
 	refine(app);
 	render(app);
+	if phone::on(app) {
+		let root = app.complete.root;
+		app.ui.remove_class(root, "rise");
+		dock(app);
+	}
 }
 
 /// Whether candidates found for the filter `found` hold every candidate
@@ -406,12 +573,20 @@ fn fill(app: &mut Tern, pane: u64, found: Found) {
 fn render(app: &mut Tern) {
 	let _span = tracing::trace_span!("completion_render").entered();
 	let filter = app.ui.input_value(app.complete.input).to_owned();
+	let on_phone = phone::on(app);
 	let c = &mut app.complete;
 	let Some(o) = &mut c.open else {
 		return;
 	};
 	let cut = shared(&o.request);
 	let mut hits = rank(&o.request, cut, &filter);
+	if on_phone {
+		// The phone tints the typed prefix too, not only the filter's hits.
+		let prefix = &o.request.prefix[cut..];
+		for hit in &mut hits {
+			lead_hits(&o.request.items[hit.item].word[cut..], prefix, &mut hit.word);
+		}
+	}
 	let found = hits.len();
 	hits.truncate(LIMIT);
 	let groups = {
@@ -433,6 +608,7 @@ fn render(app: &mut Tern) {
 			} else {
 				String::new()
 			};
+			let group = if on_phone { capitalized(&group) } else { group };
 			ListboxRow {
 				group,
 				label: item.word[cut..].to_owned(),
@@ -475,6 +651,9 @@ fn render(app: &mut Tern) {
 		let Some(parts) = list.row(i) else {
 			continue;
 		};
+		if on_phone {
+			ui.add_class(parts.root, "tp-press");
+		}
 		if let Some(lead) = list.lead_slot(ui, i) {
 			Component::<Tern>::mount(icon(item), ui, lead);
 		}
@@ -532,6 +711,16 @@ fn select(app: &mut Tern, i: usize, reveal: ListboxReveal) {
 
 /// The filter's keys (see the module docs); the rest edit it.
 fn keydown(app: &mut Tern, ev: &mut Event) {
+	if phone::on(app) && ev.key == Some(Key::Tab) {
+		let held = ev.mods.physical(app.session.settings.keyboard().keymap());
+		if !(held.ctrl || held.meta || held.alt) {
+			// The phone sheet's ⇥ moves, as ↓ does: ↵ or a tap inserts.
+			ev.prevent();
+			ev.stop();
+			run(app, Act::Move(if held.shift { -1 } else { 1 }));
+			return;
+		}
+	}
 	let outcome = app
 		.complete
 		.list
@@ -541,7 +730,10 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		ev.prevent();
 		ev.stop();
 		match outcome {
-			KeyOutcome::Select(i) => select(app, i, ListboxReveal::Nearest),
+			KeyOutcome::Select(i) => {
+				touch::haptic(app, Haptic::Selection);
+				select(app, i, ListboxReveal::Nearest);
+			},
 			KeyOutcome::Accept(i) => accept(app, i),
 			KeyOutcome::Dismiss => dismiss(app),
 			KeyOutcome::Ignored => {},
@@ -567,6 +759,7 @@ fn run(app: &mut Tern, act: Act) {
 		Act::Move(by) => {
 			if let Some(list) = &app.complete.list {
 				let to = list.step_to(by);
+				touch::haptic(app, Haptic::Selection);
 				select(app, to, ListboxReveal::Nearest);
 			}
 		},
@@ -592,11 +785,37 @@ fn run(app: &mut Tern, act: Act) {
 
 /// A mouse or tablet pen press inside the popover keeps focus in the filter
 /// (rows still click); a finger's (or a pen's that touches as one) is left
-/// alone, so it pans the list.
+/// alone, so it pans the list, keeping focus too on the phone, so the
+/// keyboard stays up under the sheet.
 fn keep_focus(app: &mut Tern, ev: &mut Event) {
-	if ev.target != app.complete.input && !app.ui.direct(ev.pointer) {
-		ev.prevent();
+	if ev.target == app.complete.input {
+		return;
 	}
+	if !app.ui.direct(ev.pointer) {
+		ev.prevent();
+	} else if phone::on(app) {
+		ev.keep_focus();
+	}
+}
+
+/// Adds the chars of `prefix` that `word` starts with (ignoring case) to
+/// its `hits`, kept sorted.
+fn lead_hits(word: &str, prefix: &str, hits: &mut Vec<usize>) {
+	if prefix.is_empty() || !starts_with(word, prefix) {
+		return;
+	}
+	hits.extend(0..prefix.chars().count());
+	hits.sort_unstable();
+	hits.dedup();
+}
+
+/// `text` with its first char upper case (a shell's `local branch` heads
+/// the phone sheet's group as `Local branch`).
+fn capitalized(text: &str) -> String {
+	let mut chars = text.chars();
+	chars
+		.next()
+		.map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
 }
 
 /// What `key` with physical keys `held` does in the filter; `empty`: the
@@ -809,7 +1028,7 @@ mod tests {
 	use stencil_term::completion::{Group, Item, ItemKind, Request};
 	use stencil_ui::{Held, Key};
 
-	use super::{Act, Hit, act, covers, heading, rank, shared};
+	use super::{Act, Hit, act, capitalized, covers, heading, lead_hits, rank, shared};
 
 	fn item(word: &str, desc: Option<&str>, group: Option<usize>) -> Item {
 		Item {
@@ -974,6 +1193,21 @@ mod tests {
 		assert_eq!(heading("== files:"), "files");
 		assert_eq!(heading("local-directories"), "local-directories");
 		assert_eq!(heading("---"), "---");
+	}
+
+	#[test]
+	fn the_phone_tints_the_typed_prefix_with_the_filters_hits_and_heads_groups_capitalized() {
+		let mut hits = vec![2, 3];
+		lead_hits("feature/lens", "fe", &mut hits);
+		assert_eq!(hits, [0, 1, 2, 3]);
+		let mut hits = vec![1];
+		lead_hits("Feature", "fe", &mut hits);
+		assert_eq!(hits, [0, 1]);
+		let mut hits = vec![4];
+		lead_hits("main.rs", "fe", &mut hits);
+		assert_eq!(hits, [4]);
+		assert_eq!(capitalized("local branch"), "Local branch");
+		assert_eq!(capitalized(""), "");
 	}
 
 	#[test]

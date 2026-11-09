@@ -1,0 +1,15 @@
+# Files on the phone, a folder deeper (files-browse-02 A, -03, -08 A): opened onto src/lib.rs, the page shows
+# src with lib.rs wearing the selection pill (the file the page opened onto) and crumbs (each pops
+# straight to its level). Back reads the folder above. A row swiped left rests open on Move · Delete.
+size 390 844 3
+phone
+home-indicator 34
+ready
+files fixture git
+ready
+files page src/lib.rs
+touch down 1 330 284
+touch move 1 150 284 steps 6
+touch up 1 150 284
+wait 600
+shot phone-files-browse-deep

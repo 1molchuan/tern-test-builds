@@ -1,0 +1,321 @@
+//! A finger's parts of the code view (a phone, [`CodeView::set_touch`]).
+//!
+//! - **The hunk bar.** A tap on a change's gutter bar unfolds a 44 px bar under
+//!   the hunk's first line, in flow: blank phantom rows above the next line
+//!   make its room, so the lines after it move down rather than hide under it
+//!   (past the text's last line there is no next line, and the bar floats under
+//!   it instead). `Hunk 1/3` · Show Old · + Stage · Revert: the hover bar's and
+//!   the peek's actions, for a finger.
+//! - **The key strip.** While the text has the keyboard, a 44 px strip at the
+//!   view's foot: ⇥ ⇤, `{ } ( ) : ; " =` and ⌕ (find). Its keys keep the
+//!   keyboard up and play no haptic (typing).
+
+use stencil_icons::Icon;
+use stencil_ui::{NodeId, Ui, css::Property as P, ui};
+
+use crate::{CodeHost, CodeMut, CodeView, Document, Feel, Undoable, find, git::Kind, keys::Chord};
+
+/// The hunk bar's height (CSS px, `.ed-hbar`).
+const BAR_H: f64 = 44.0;
+/// The air above and below the bar inside its room (CSS px).
+const BAR_AIR: f64 = 6.0;
+
+/// The open hunk bar.
+pub struct HunkBar {
+	/// The hunk's key: (first text line, first base line).
+	pub key:    (usize, usize),
+	/// `.ed-hbar`.
+	pub node:   NodeId,
+	/// The line whose phantom rows make the bar's room (the one after the
+	/// hunk's first line).
+	pub line:   usize,
+	/// Rows of room.
+	pub rows:   u32,
+	/// The room is in flow (`line` is in the text).
+	pub inflow: bool,
+}
+
+/// A key of the strip.
+#[derive(Clone, Copy)]
+enum StripKey {
+	/// ⇥ (false) or ⇤ (true).
+	Indent(bool),
+	/// Types its text.
+	Text(&'static str),
+	/// ⌕: the find bar.
+	Find,
+}
+
+/// The strip's keys: the key, its label and its name.
+const STRIP: [(StripKey, &str, &str); 11] = [
+	(StripKey::Indent(false), "⇥", "Indent"),
+	(StripKey::Indent(true), "⇤", "Outdent"),
+	(StripKey::Text("{"), "{", "Left brace"),
+	(StripKey::Text("}"), "}", "Right brace"),
+	(StripKey::Text("("), "(", "Left parenthesis"),
+	(StripKey::Text(")"), ")", "Right parenthesis"),
+	(StripKey::Text(":"), ":", "Colon"),
+	(StripKey::Text(";"), ";", "Semicolon"),
+	(StripKey::Text("\""), "\"", "Quote"),
+	(StripKey::Text("="), "=", "Equals"),
+	(StripKey::Find, "", "Find"),
+];
+
+impl CodeView {
+	/// Mounts the key strip (hidden until the text has the keyboard:
+	/// `.ed-code.touch.typing`).
+	pub(crate) fn mount_strip<A: CodeHost>(&mut self, ui: &mut Ui<A>) {
+		if self.strip.is_some() {
+			return;
+		}
+		let (id, slot) = (self.id, self.slot);
+		let r = ui!(ui, self.root =>
+			<div class="ed-keys" role="toolbar" aria-label="Code keys"
+				on:pointerdown={|_app: &mut A, ev| {
+					// The keyboard stays up.
+					ev.keep_focus();
+					ev.stop();
+				}}/>
+		);
+		for (key, label, name) in STRIP {
+			let b = ui!(ui, r.root =>
+				<button class="ed-key tp-press tp-btn" aria-label={name}
+					on:click={move |app: &mut A, _| strip_key(app, id, slot, key)}>{label}</button>
+			)
+			.root;
+			if matches!(key, StripKey::Find) {
+				ui.add_class(b, "find");
+				ui!(ui, b => <i:search/>);
+			}
+		}
+		self.strip = Some(r.root);
+	}
+
+	/// Removes the key strip.
+	pub(crate) fn unmount_strip<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if let Some(node) = self.strip.take() {
+			ui.remove(node);
+		}
+	}
+
+	/// The hunk bar's room as phantom rows: (line, rows), in flow only.
+	pub(crate) fn bar_room(&self) -> Option<(usize, u32)> {
+		self
+			.hunk_bar
+			.as_ref()
+			.filter(|b| b.inflow)
+			.map(|b| (b.line, b.rows))
+	}
+
+	/// The blank phantom rows above `line` that make the hunk bar's room
+	/// (they come before the line's base rows).
+	pub(crate) fn room_rows(&self, line: usize) -> u32 {
+		self
+			.bar_room()
+			.filter(|&(l, _)| l == line)
+			.map_or(0, |(_, rows)| rows)
+	}
+
+	/// A finger's tap on hunk `i`'s gutter bar: unfolds its bar (another
+	/// hunk's closes), or folds it when it is that hunk's. True when it
+	/// opened.
+	pub(crate) fn tap_hunk<A: CodeHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		i: usize,
+	) -> bool {
+		let Some(h) = self.git.hunks().get(i) else {
+			return false;
+		};
+		let key = (h.new.start, h.old.start);
+		let same = self.hunk_bar.as_ref().is_some_and(|b| b.key == key);
+		self.close_hunk_bar(ui);
+		if same {
+			self.sync_phantoms(false);
+			self.layout(ui, doc);
+			return false;
+		}
+		self.open_hunk_bar(ui, doc, i);
+		true
+	}
+
+	/// Unfolds hunk `i`'s bar under its first line.
+	pub fn open_hunk_bar<A: CodeHost>(&mut self, ui: &mut Ui<A>, doc: &Document, i: usize) {
+		self.close_hunk_bar(ui);
+		let Some(h) = self.git.hunks().get(i).cloned() else {
+			return;
+		};
+		let key = (h.new.start, h.old.start);
+		let r = ui!(ui, self.root =>
+			<div class="ed-hbar" role="toolbar" aria-label="Change"
+				on:pointerdown={|_app: &mut A, ev| {
+					ev.keep_focus();
+					ev.stop();
+				}}/>
+		);
+		self.fill_hunk_bar(ui, doc, r.root, i);
+		let last = doc.text.len_lines();
+		let line = h.new.start + 1;
+		let z = f64::from(ui.current_zoom(r.root));
+		let row_h = self.metrics.map_or(18.0, |m| f64::from(m.h));
+		let rows = (2.0f64.mul_add(BAR_AIR, BAR_H) * z / row_h).ceil().max(1.0) as u32;
+		self.hunk_bar = Some(HunkBar { key, node: r.root, line, rows, inflow: line < last });
+		self.sync_phantoms(false);
+		self.layout(ui, doc);
+	}
+
+	/// Builds the bar's parts for hunk `i` into `node`.
+	fn fill_hunk_bar<A: CodeHost>(&self, ui: &mut Ui<A>, doc: &Document, node: NodeId, i: usize) {
+		let (id, slot) = (self.id, self.slot);
+		let h = &self.git.hunks()[i];
+		let key = (h.new.start, h.old.start);
+		let n = self.git.hunks().len();
+		ui.clear_children(node);
+		let tone = match h.kind {
+			Kind::Added => "add",
+			Kind::Modified => "mod",
+			Kind::Deleted => "del",
+		};
+		ui.set_attr(node, "data-kind", tone);
+		ui!(ui, node => <span class="ed-hbar-n">{format!("Hunk {}/{n}", i + 1)}</span>);
+		ui!(ui, node => <span class="ed-hbar-sp"/>);
+		if !h.old.is_empty() {
+			let shown = self.inline_shown() && self.expanded(h);
+			ui!(ui, node =>
+				<button class="ed-hbar-b tp-press tp-btn"
+					on:click={move |app: &mut A, _| show_old(app, id, slot, key)}>{if shown { "Hide Old" } else { "Show Old" }}</button>
+			);
+		}
+		if self.git.can_stage() {
+			ui!(ui, node =>
+				<button class="ed-hbar-b stage tp-press tp-btn"
+					on:click={move |app: &mut A, _| stage(app, id, slot, key)}>"+ Stage"</button>
+			);
+		}
+		if !doc.read_only() {
+			ui!(ui, node =>
+				<button class="ed-hbar-b revert tp-press tp-btn"
+					on:click={move |app: &mut A, _| revert(app, id, slot, key)}>"Revert"</button>
+			);
+		}
+	}
+
+	/// Folds the hunk bar away (its room stays until the phantoms sync).
+	pub(crate) fn close_hunk_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if let Some(bar) = self.hunk_bar.take() {
+			ui.remove(bar.node);
+		}
+	}
+
+	/// Keeps the hunk bar in its room as the view scrolls; closes it when
+	/// its hunk is gone (staged, reverted, edited away).
+	pub(crate) fn place_hunk_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let Some(bar) = self.hunk_bar.as_ref() else {
+			return;
+		};
+		let (key, node, line, rows, inflow) = (bar.key, bar.node, bar.line, bar.rows, bar.inflow);
+		let (Some(m), Some(_)) = (self.metrics, self.hunk_by_key(key)) else {
+			self.close_hunk_bar(ui);
+			self.sync_phantoms(false);
+			return;
+		};
+		let z = f64::from(ui.current_zoom(node));
+		let row_h = f64::from(m.h);
+		let y = if inflow {
+			let top = self.map.top_of(line) as f64;
+			top.mul_add(row_h, -self.offset()) + (f64::from(rows) * row_h - BAR_H * z) * 0.5
+		} else {
+			let above = line - 1;
+			let end = self.map.row_of(above) + u64::from(self.map.line_rows(above));
+			(end as f64).mul_add(row_h, -self.offset()) + BAR_AIR * z
+		};
+		ui.style(node).set(P::Top, y / z);
+	}
+}
+
+/// A strip key: indents, types or opens find, as its keys would.
+fn strip_key<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: StripKey) {
+	match key {
+		StripKey::Indent(out) => crate::run_chord(app, id, slot, Chord::Indent(out)),
+		StripKey::Text(s) => crate::input::type_text(app, id, slot, s),
+		StripKey::Find => {
+			if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
+				view.open_find(ui, &doc, find::Mode::Find, true);
+			}
+		},
+	}
+}
+
+/// The hunk bar's Show Old / Hide Old: the base lines inline (or, without
+/// inline lines, the peek under the change).
+fn show_old<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
+	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+		return;
+	};
+	let Some(i) = view.hunk_by_key(key) else {
+		return;
+	};
+	if view.folds_old(i) {
+		view.toggle_old_lines(ui, &doc, i);
+		if let Some(node) = view.hunk_bar.as_ref().map(|b| b.node) {
+			view.fill_hunk_bar(ui, &doc, node, i);
+		}
+	} else {
+		let line = view.git.hunks()[i].new.start;
+		view.open_peek(ui, &doc, line);
+	}
+}
+
+/// The hunk bar's + Stage: the host stages the hunk ([`CodeHost::stage`]);
+/// an outcome (Success).
+fn stage<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
+	let staged = {
+		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+			return;
+		};
+		let patch = view
+			.hunk_by_key(key)
+			.and_then(|i| view.stage_change(&doc, i));
+		view.close_hunk_bar(ui);
+		view.sync_phantoms(false);
+		view.layout(ui, &doc);
+		patch
+	};
+	if let Some(hunk) = staged {
+		app.stage(id, hunk);
+		app.feel(Feel::Success);
+	}
+}
+
+/// The hunk bar's Revert: the hunk back to its base lines as one undoable
+/// edit, with Warning and the host's Undo ([`CodeHost::undoable`]) naming
+/// how many lines.
+fn revert<A: CodeHost>(app: &mut A, id: u64, slot: u32, key: (usize, usize)) {
+	let changes = {
+		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
+			return;
+		};
+		if doc.read_only() {
+			None
+		} else {
+			let found = view.hunk_by_key(key).and_then(|i| {
+				let h = &view.git.hunks()[i];
+				let lines = h.new.len().max(h.old.len());
+				view.revert_change(&doc, i).map(|c| (c, lines))
+			});
+			view.close_hunk_bar(ui);
+			view.sync_phantoms(false);
+			Some(found)
+		}
+	};
+	match changes {
+		None => app.refused(id),
+		Some(Some((changes, lines))) => {
+			crate::apply_changes(app, id, slot, changes, stencil_textbuf::EditKind::Replace);
+			app.feel(Feel::Warning);
+			app.undoable(id, slot, Undoable::Reverted(lines));
+		},
+		Some(None) => {},
+	}
+}

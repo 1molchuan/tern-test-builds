@@ -23,6 +23,11 @@ use crate::{
 
 /// Resize handles' edge (CSS px).
 pub const HANDLE: f64 = 9.0;
+/// Round resize handles' diameter (CSS px), drawn for touch
+/// ([`super::Frame::dots`]); a finger reaches them from [`DOT_HIT`].
+pub const TOUCH_DOT: f64 = 12.0;
+/// The side of the square a finger reaches a round handle within (CSS px).
+pub const DOT_HIT: f64 = 44.0;
 /// The rotate handle's distance above the selection's top edge (CSS px).
 pub const ROTATE_OFFSET: f64 = 24.0;
 /// The rotate handle's radius (CSS px).
@@ -158,6 +163,8 @@ pub(super) struct Chromes<'a> {
 	/// Device px per CSS px.
 	pub scale:     f32,
 	pub smoothing: FontSmoothing,
+	/// Resize handles as round dots ([`TOUCH_DOT`]).
+	pub dots:      bool,
 }
 
 impl Chromes<'_> {
@@ -498,7 +505,6 @@ fn selection_draw(cx: &mut Chromes<'_>, selection: &Selection) {
 	}
 	let shown = selection.handles(&corners);
 	if !degenerate {
-		let h = HANDLE * 0.5;
 		let side = (corners[3] - corners[0]).normalize_or_zero();
 		for (i, p) in resize_handles(&corners).into_iter().enumerate() {
 			if !shown.resize[i] {
@@ -519,12 +525,17 @@ fn selection_draw(cx: &mut Chromes<'_>, selection: &Selection) {
 					.stroke(&pts, WRAP_BAR_WIDTH, &gfx::Paint::Solid(c.accent), None, true);
 				continue;
 			}
-			let rect =
-				gfx::Rect::new((p.x - h) as f32, (p.y - h) as f32, HANDLE as f32, HANDLE as f32);
+			let (edge, radius) = if cx.dots {
+				(TOUCH_DOT, (TOUCH_DOT * 0.5) as f32)
+			} else {
+				(HANDLE, 1.5)
+			};
+			let h = edge * 0.5;
+			let rect = gfx::Rect::new((p.x - h) as f32, (p.y - h) as f32, edge as f32, edge as f32);
 			cx.scene
-				.fill(rect, gfx::Radii::all(1.5), &gfx::Paint::Solid(c.handle));
+				.fill(rect, gfx::Radii::all(radius), &gfx::Paint::Solid(c.handle));
 			cx.scene
-				.ring(rect, gfx::Radii::all(1.5), BOX_WIDTH, &gfx::Paint::Solid(c.accent));
+				.ring(rect, gfx::Radii::all(radius), BOX_WIDTH, &gfx::Paint::Solid(c.accent));
 		}
 	}
 	if shown.rotate && !degenerate {

@@ -401,14 +401,20 @@ pub struct Completion {
 	pub hits:  Vec<Candidate>,
 	/// Opened with ⌃Space (stays open for an empty start).
 	pub asked: bool,
-	/// The popover, its rows parallel to `hits`.
-	list:      CompletionList<Tern>,
+	/// The popover, its rows parallel to `hits` (`None` on the phone: the
+	/// hits show as chips over the SQL key row).
+	list:      Option<CompletionList<Tern>>,
 }
 
 impl Completion {
 	/// The candidate chosen now.
 	pub fn chosen(&self) -> Option<&Candidate> {
-		self.hits.get(self.list.sel())
+		self.hits.get(self.sel())
+	}
+
+	/// The chosen row (the best match without a popover).
+	fn sel(&self) -> usize {
+		self.list.as_ref().map_or(0, CompletionList::sel)
 	}
 }
 
@@ -426,6 +432,13 @@ pub fn show(
 ) {
 	close(app, id);
 	if hits.is_empty() {
+		return;
+	}
+	if crate::view::phone::on(app) {
+		if let Some(view) = app.stage.sqlite_mut(id) {
+			view.execute.completion = Some(Completion { tab, word, hits, asked, list: None });
+		}
+		app.render();
 		return;
 	}
 	let Tern { ui, stage, .. } = app;
@@ -452,7 +465,7 @@ pub fn show(
 		Rc::new(move |app: &mut Tern, i| accept(app, id, Some(i))),
 		Rc::new(move |app: &mut Tern, i| select(app, id, i, false)),
 	);
-	let completion = Completion { tab, word, hits, asked, list };
+	let completion = Completion { tab, word, hits, asked, list: Some(list) };
 	sync_doc(ui, &completion);
 	view.execute.completion = Some(completion);
 }
@@ -468,12 +481,16 @@ fn short_detail(c: &Candidate) -> String {
 /// Shows the selected function's documentation under the list.
 fn sync_doc(ui: &mut Ui<Tern>, c: &Completion) {
 	let doc = c.chosen().filter(|c| c.kind == Kind::Function);
-	c.list.set_doc(ui, doc.map(|c| c.detail.as_str()));
+	if let Some(list) = &c.list {
+		list.set_doc(ui, doc.map(|c| c.detail.as_str()));
+	}
 }
 
 /// Unmounts a completion list taken from its view.
 pub fn remove(ui: &mut Ui<Tern>, c: Completion) {
-	c.list.remove(ui);
+	if let Some(list) = c.list {
+		list.remove(ui);
+	}
 }
 
 /// Closes block `id`'s completion list.
@@ -483,7 +500,7 @@ pub fn close(app: &mut Tern, id: u64) {
 		.sqlite_mut(id)
 		.and_then(|v| v.execute.completion.take())
 	{
-		c.list.remove(ui);
+		remove(ui, c);
 	}
 }
 
@@ -496,15 +513,12 @@ pub fn select(app: &mut Tern, id: u64, i: usize, reveal: bool) {
 	let Some(c) = view.execute.completion.as_mut() else {
 		return;
 	};
-	if c.list.select(
-		ui,
-		i,
-		if reveal {
-			ListboxReveal::Nearest
-		} else {
-			ListboxReveal::None
-		},
-	) {
+	let reveal = if reveal {
+		ListboxReveal::Nearest
+	} else {
+		ListboxReveal::None
+	};
+	if c.list.as_mut().is_some_and(|l| l.select(ui, i, reveal)) {
 		sync_doc(ui, c);
 	}
 }
@@ -515,7 +529,8 @@ pub fn step(app: &mut Tern, id: u64, by: isize) {
 		.stage
 		.sqlite(id)
 		.and_then(|v| v.execute.completion.as_ref())
-		.map(|c| c.list.step_to(by))
+		.and_then(|c| c.list.as_ref())
+		.map(|l| l.step_to(by))
 	else {
 		return;
 	};
@@ -526,7 +541,7 @@ pub fn step(app: &mut Tern, id: u64, by: isize) {
 pub fn accept(app: &mut Tern, id: u64, i: Option<usize>) {
 	let Some((tab, start, insert)) = app.stage.sqlite(id).and_then(|v| {
 		let c = v.execute.completion.as_ref()?;
-		let hit = c.hits.get(i.unwrap_or_else(|| c.list.sel()))?;
+		let hit = c.hits.get(i.unwrap_or_else(|| c.sel()))?;
 		Some((c.tab, c.word.start, hit.insert.clone()))
 	}) else {
 		close(app, id);

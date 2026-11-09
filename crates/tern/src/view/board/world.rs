@@ -93,6 +93,27 @@ pub enum Script {
 		/// The card's title (a part of it).
 		card: String,
 	},
+	/// Opens the card page (the phone; the details sheet elsewhere) of the
+	/// first card whose title holds the text.
+	#[op("board page {card}")]
+	Page(String),
+	/// Opens the phone's Move sheet for the selected card (the card page's
+	/// card while it shows).
+	#[op("board move-sheet")]
+	MoveSheet,
+	/// Swipes the card whose title holds the text on the phone: right marks
+	/// it done, `left` reveals Move and Delete.
+	#[op("board swipe [left] {card}")]
+	Swipe {
+		/// Reveal the actions rather than mark it done.
+		left: bool,
+		/// The card's title (a part of it).
+		card: String,
+	},
+	/// Taps the phone's lane chip of a lane (0-based): its section scrolls
+	/// to the top.
+	#[op("board chip {lane}")]
+	Chip(usize),
 	/// Writes the focused board's file as another program would, then waits
 	/// for the reload.
 	#[op("board write {markdown}")]
@@ -244,6 +265,42 @@ impl Script {
 					.ok_or_else(gone)?;
 				std::fs::write(&path, text).map_err(|e| CommandError::Failed(e.to_string()))?;
 				return Ok(Settle::Until { done: caught_up, then: SETTLE_MS });
+			},
+			Self::Page(text) => {
+				app.render();
+				select(app, id, text)?;
+				let card = app
+					.stage
+					.board(id)
+					.and_then(|v| v.cursor)
+					.ok_or_else(gone)?;
+				super::phone::open_page(app, id, card);
+			},
+			Self::MoveSheet => {
+				app.render();
+				let view = app.stage.board(id).ok_or_else(gone)?;
+				let card = view
+					.details
+					.or(view.cursor)
+					.ok_or_else(|| CommandError::Failed(String::from("no card is selected")))?;
+				super::phone::open_move(app, id, card);
+				return Ok(Settle::After(SETTLE_MS));
+			},
+			Self::Swipe { left, card } => {
+				app.render();
+				select(app, id, card)?;
+				let card = app
+					.stage
+					.board(id)
+					.and_then(|v| v.cursor)
+					.ok_or_else(gone)?;
+				super::phone::swipe(app, id, card, *left);
+				return Ok(Settle::After(SETTLE_MS * 2.0));
+			},
+			Self::Chip(lane) => {
+				app.render();
+				super::phone::jump(app, id, *lane);
+				return Ok(Settle::After(SETTLE_MS * 2.0));
 			},
 			Self::Wait => return Ok(Settle::Until { done: loaded, then: SETTLE_MS }),
 		}

@@ -168,6 +168,9 @@ pub struct TaskRow {
 	pub when:        String,
 	/// Whether the task is paused.
 	pub paused:      bool,
+	/// It waits for an event, a promise to tell when something finishes,
+	/// rather than for a time.
+	pub watch:       bool,
 }
 
 /// Editable task fields from Settings.
@@ -340,6 +343,7 @@ pub fn rows(app: &Tern) -> Vec<TaskRow> {
 				prompt: task.prompt.clone(),
 				when: task.when.describe(),
 				paused: task.paused,
+				watch: matches!(task.when, When::On { .. }),
 			}
 		})
 		.collect()

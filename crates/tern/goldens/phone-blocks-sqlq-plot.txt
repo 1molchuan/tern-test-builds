@@ -1,0 +1,15 @@
+# SQLite plot page on an iPhone (blocks-08): album lengths plotted sideways (a label X), the
+# axis and series chips, the chart type segment and Load all / Copy / Save in the pill.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+sqlite area browse
+sqlite browse table album_lengths
+sqlite sheet plot
+sqlite plot load-all
+sqlite plot x "album"
+sqlite plot y1 "minutes"
+wait 900
+shot phone-blocks-sqlq-plot

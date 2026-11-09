@@ -957,3 +957,60 @@ mod kill_buffer {
 		assert_eq!(text(&app), "one\ntwo\nthreeee\n");
 	}
 }
+
+#[test]
+fn a_hunk_bar_makes_blank_room_in_flow_under_its_hunks_first_line() {
+	let (mut app, _) = app("a\nB\nC\nd\n", Layout::Block, 320.0, 200.0);
+	frame(&mut app, 0.0);
+	let hunk = crate::git::Hunk { kind: crate::git::Kind::Modified, new: 1..3, old: 1..3 };
+	{
+		let App { ui, view, doc } = &mut app;
+		let view = view.as_mut().expect("mounted");
+		view.set_git_diff(ui, doc, Rope::from("a\nb\nc\nd\n"), vec![hunk]);
+	}
+	frame(&mut app, 16.0);
+	let rows_of = |app: &App| {
+		let view = app.view.as_ref().expect("mounted");
+		(view.map.row_of(1), view.map.row_of(2), view.map.row_of(3))
+	};
+	let before = rows_of(&app);
+	let opened = {
+		let App { ui, view, doc } = &mut app;
+		view.as_mut().expect("mounted").tap_hunk(ui, doc, 0)
+	};
+	assert!(opened, "a tap on a closed hunk opens its bar");
+	frame(&mut app, 32.0);
+	let room = app
+		.view
+		.as_ref()
+		.and_then(|v| v.hunk_bar.as_ref())
+		.map(|b| b.rows)
+		.expect("the bar is open");
+	assert!(room >= 1);
+	let (first, second, third) = rows_of(&app);
+	assert_eq!(first, before.0, "the hunk's first line stays");
+	assert_eq!(second, before.1 + u64::from(room), "the next line moves down by the room");
+	assert_eq!(third, before.2 + u64::from(room));
+	{
+		let view = app.view.as_ref().expect("mounted");
+		let frame = view.frame.borrow();
+		let blank: Vec<_> = frame
+			.rows
+			.iter()
+			.filter(|r| r.line == 2 && r.ghost.is_some())
+			.collect();
+		assert_eq!(blank.len(), room as usize, "the room's rows are shown");
+		assert!(
+			blank
+				.iter()
+				.all(|r| r.text.is_empty() && r.tint == 0 && r.git == 0)
+		);
+	}
+	let opened = {
+		let App { ui, view, doc } = &mut app;
+		view.as_mut().expect("mounted").tap_hunk(ui, doc, 0)
+	};
+	assert!(!opened, "a second tap folds it");
+	frame(&mut app, 48.0);
+	assert_eq!(rows_of(&app), before, "the room is gone with the bar");
+}

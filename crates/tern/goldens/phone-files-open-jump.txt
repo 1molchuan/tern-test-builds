@@ -1,0 +1,14 @@
+# The file page's title opens Jump: one field for a line number or a symbol, the path's folders as
+# chips, and the outline with its lines, the symbol the caret is in tinted.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file open sample.rs
+wait 300
+file goto 120
+click .ph-head
+wait 900
+shot phone-files-open-jump

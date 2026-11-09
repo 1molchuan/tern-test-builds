@@ -1,0 +1,283 @@
+//! An omp subagent on the phone: who you are talking to, in the top bar,
+//! and what you can do to it, in ⋯.
+//!
+//! While the focused pane's omp shows a subagent
+//! ([`stencil_surface::View::viewing`]), the top bar's title gives way to the
+//! agent's warm pill (`button.ph-agent`, `#tn-ph-top.ph-agented`): its name
+//! with a chevron, and under it a status dot, `running` or `idle`, and its
+//! model. A tap (a medium impact as the sheet rises) opens omp's agent hub, to
+//! move sideways to another agent ([`title`]). Back, named for the parent, and
+//! the edge swipe are the one back rule's ([`super::phone_nav`]).
+//!
+//! ⋯ (the pane & tab sheet, [`super::phone_actions`]) starts with the agent
+//! ([`actions`]): what it was asked, its model, who spawned it, its cost
+//! and context, then All agents, Find in transcript, Stop turn while it runs
+//! and Kill…, which says what stops and what stays before it kills it (a
+//! warning as it asks, success as the hub shows it killed).
+
+use stencil_surface::{View, agents::Viewing};
+use stencil_tern_icons::Icon;
+use stencil_ui::{NodeId, ui};
+
+use super::{
+	Tern,
+	commands::Command,
+	phone,
+	phone_sheet::{self, Row},
+	touch::{self, Haptic},
+};
+
+/// The agent's pill in the top bar, mounted the first time a subagent
+/// shows (a field of [`Tern`]).
+#[derive(Default)]
+pub struct Pill {
+	/// `#tn-ph-top`, while mounted.
+	top:   Option<NodeId>,
+	/// `button.ph-agent`.
+	root:  NodeId,
+	/// The agent's name.
+	name:  NodeId,
+	/// `running` or `idle`.
+	state: NodeId,
+	/// The model.
+	model: NodeId,
+	/// What it last showed.
+	shown: Option<Viewing>,
+}
+
+/// Keeps the top bar's agent pill: the subagent the focused pane's omp
+/// shows, while the phone shell is on (the title shows otherwise); returns
+/// it.
+pub fn title(app: &mut Tern) -> Option<Viewing> {
+	let viewing = if phone::on(app) { viewing(app) } else { None };
+	if app.phone_agent.shown == viewing {
+		return viewing;
+	}
+	if viewing.is_some() && app.phone_agent.top.is_none() {
+		mount(app);
+	}
+	let p = &app.phone_agent;
+	let Some(top) = p.top else {
+		return viewing;
+	};
+	let ui = &mut app.ui;
+	ui.toggle_class(top, "ph-agented", viewing.is_some());
+	ui.set_attr(p.root, "hidden", viewing.is_none());
+	if let Some(v) = &viewing {
+		let state = if v.running { "running" } else { "idle" };
+		ui.set_text(p.name, &v.agent);
+		ui.set_text(p.state, state);
+		ui.set_text(p.model, v.model.as_deref().unwrap_or_default());
+		ui.toggle_class(p.root, "run", v.running);
+		let model = v.model.as_deref().map_or_default(|m| format!(", {m}"));
+		ui.set_attr(p.root, "aria-label", format!("{}, {state}{model}. Agents", v.agent));
+		ui.set_attr(p.root, "title", format!("{} · Agents", v.agent));
+	}
+	app.phone_agent.shown.clone_from(&viewing);
+	viewing
+}
+
+/// Mounts the pill right after the top bar's title.
+fn mount(app: &mut Tern) {
+	let ui = &mut app.ui;
+	let Some(top) = ui
+		.query_all("#tn-ph-top")
+		.ok()
+		.and_then(|v| v.first().copied())
+	else {
+		return;
+	};
+	let after = ui
+		.query_all("#tn-ph-top > .ph-head")
+		.ok()
+		.and_then(|v| v.first().copied())
+		.and_then(|head| {
+			let kids = ui.children(top);
+			let at = kids.iter().position(|&c| c == head)?;
+			kids.get(at + 1).copied()
+		});
+	let p = ui!(ui, top =>
+		<button class="ph-agent tp-press tp-btn" aria-haspopup="dialog" hidden
+			on:click={|app: &mut Tern, _| open_hub(app)}>
+			<span class="pa-t"><span ref=name class="pa-nm"/><i:chev/></span>
+			<span class="pa-sub">
+				<i class="pa-dot" aria-hidden="true"/>
+				<span ref=state class="pa-st"/>
+				<span ref=model class="pa-md"/>
+			</span>
+		</button>
+	);
+	ui.insert_before(top, p.root, after);
+	app.phone_agent = Pill {
+		top:   Some(top),
+		root:  p.root,
+		name:  p.name,
+		state: p.state,
+		model: p.model,
+		shown: None,
+	};
+}
+
+/// The subagent the focused pane's omp shows.
+fn viewing(app: &Tern) -> Option<Viewing> {
+	let id = app.session.focus_id()?;
+	let surface = app
+		.session
+		.pane(id)?
+		.term
+		.as_ref()?
+		.screen()
+		.surfaces()
+		.live()?;
+	View::viewing(surface)
+}
+
+/// Runs `f` on the focused pane's live omp view; re-renders when it acted.
+fn with_view(app: &mut Tern, f: impl FnOnce(&mut View) -> bool) -> bool {
+	let Some(pane) = app.session.focus_id() else {
+		return false;
+	};
+	let Tern { session, stage, .. } = app;
+	let Some(term) = session.pane(pane).and_then(|p| p.term.as_ref()) else {
+		return false;
+	};
+	let Some(view) = stage.surfaces_mut(pane).and_then(|(_, v)| v.live_mut(term)) else {
+		return false;
+	};
+	let acted = f(view);
+	if acted {
+		app.render();
+	}
+	acted
+}
+
+/// The pill's tap: omp's agent hub rises.
+fn open_hub(app: &mut Tern) {
+	if with_view(app, View::open_hub) {
+		touch::haptic(app, Haptic::Medium);
+	}
+}
+
+/// The agent group heading the ⋯ sheet's `page` while a subagent shows
+/// (see the module docs); nothing on the main session.
+pub fn actions(app: &mut Tern, page: NodeId) {
+	let Some(v) = (if phone::on(app) { viewing(app) } else { None }) else {
+		return;
+	};
+	let ui = &mut app.ui;
+	phone_sheet::section(ui, page, &v.agent);
+	let facts = phone_sheet::group(ui, page, &format!("{} facts", v.agent));
+	if let Some(task) = &v.assignment {
+		ui!(ui, facts =>
+			<div class="ps-row pa-assign" role="note">
+				<span class="pa-by">{format!("Assigned by {}", v.parent)}</span>
+				<span class="pa-task">{task.clone()}</span>
+			</div>
+		);
+	}
+	let state = if v.running { "running" } else { "idle" };
+	Row::new("Status")
+		.icon(Icon::Activity)
+		.value(state)
+		.mount(ui, facts);
+	if let Some(model) = &v.model {
+		Row::new("Model")
+			.icon(Icon::Cpu)
+			.value(model.clone())
+			.mount(ui, facts);
+	}
+	Row::new("Spawned by")
+		.icon(Icon::Users)
+		.value(v.parent.clone())
+		.mount(ui, facts);
+	if let Some(cost) = &v.cost {
+		Row::new("Cost")
+			.icon(Icon::Gauge)
+			.value(cost.clone())
+			.mount(ui, facts);
+	}
+	if let Some((fill, label)) = &v.context {
+		let row = Row::new("Context")
+			.icon(Icon::Layers)
+			.value(label.clone())
+			.mount(ui, facts);
+		let meter =
+			ui!(ui, row => <span class="pa-meter" role="meter" aria-label="Context"><i/></span>);
+		ui.set_attr(meter.root, "aria-valuenow", format!("{:.0}", fill * 100.0));
+		if let Some(&bar) = ui.children(meter.root).first() {
+			ui.style(bar)
+				.text(stencil_ui::css::Property::Width, &format!("{:.1}%", fill * 100.0));
+		}
+		ui.toggle_class(meter.root, "warn", *fill >= 0.66);
+	}
+	let group = phone_sheet::group(ui, page, &format!("{} actions", v.agent));
+	Row::new("All agents")
+		.icon(Icon::Users)
+		.chevron()
+		.key("agents")
+		.on_click(|app| {
+			phone_sheet::close(app);
+			open_hub(app);
+		})
+		.mount(ui, group);
+	Row::new("Find in transcript")
+		.icon(Icon::Search)
+		.key("agent-find")
+		.on_click(|app| {
+			phone_sheet::close(app);
+			Command::Find.run(app);
+		})
+		.mount(ui, group);
+	if v.running {
+		Row::new("Stop turn")
+			.icon(Icon::Stop)
+			.key("agent-stop")
+			.on_click(|app| {
+				phone_sheet::close(app);
+				if with_view(app, View::interrupt) {
+					touch::haptic(app, Haptic::Rigid);
+				}
+			})
+			.mount(ui, group);
+	}
+	let agent = v.agent.clone();
+	Row::new(format!("Kill {}…", v.agent))
+		.icon(Icon::XCircle)
+		.destructive()
+		.key("agent-kill")
+		.on_click(move |app| kill_page(app, agent.clone()))
+		.mount(ui, group);
+}
+
+/// Kill's confirmation, pushed in the sheet: what stops and what stays,
+/// then the red Kill and Cancel.
+fn kill_page(app: &mut Tern, agent: String) {
+	touch::haptic(app, Haptic::Warning);
+	phone_sheet::push(app, format!("Kill {agent}?"), move |app, page| {
+		let ui = &mut app.ui;
+		ui!(ui, page =>
+			<p class="pa-warn">
+				{format!(
+					"{agent}'s turn stops now and it ends. Its transcript and what it reported stay with this session."
+				)}
+			</p>
+		);
+		let group = phone_sheet::group(ui, page, "Kill");
+		let name = agent.clone();
+		Row::new(format!("Kill {agent}"))
+			.icon(Icon::XCircle)
+			.destructive()
+			.key("agent-kill-confirm")
+			.on_click(move |app| {
+				phone_sheet::close(app);
+				with_view(app, |v| v.kill(&name));
+			})
+			.mount(ui, group);
+		Row::new("Cancel")
+			.key("agent-kill-cancel")
+			.on_click(|app| {
+				phone_sheet::pop(app);
+			})
+			.mount(ui, group);
+	});
+}

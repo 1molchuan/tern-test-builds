@@ -266,6 +266,11 @@ pub struct Host {
 	pub kind:             HostKind,
 	/// Its connection.
 	pub state:            HostState,
+	/// When its link tries again while [`HostState::Reconnecting`]: the
+	/// client waits out its backoff after reporting an attempt
+	/// ([`retry_wait`]); `None` otherwise. Once past, an attempt is under
+	/// way.
+	pub retry_at:         Option<Instant>,
 	/// Who acts there: the identity chain the daemon reported.
 	pub identity:         Option<Identity>,
 	/// The next id of its block (daemon numbering).
@@ -357,6 +362,7 @@ impl Host {
 			name: crate::daemon::identity::hostname(),
 			kind: HostKind::Local,
 			state: HostState::Connected,
+			retry_at: None,
 			identity: Some(Identity::local()),
 			next,
 			published: String::new(),
@@ -432,6 +438,29 @@ pub(super) struct Shown {
 pub(super) struct Restore {
 	/// The remote session the window showed last, to show again.
 	pub shown: Option<Shown>,
+}
+
+/// How long a remote client waits before reconnect attempt `attempt`
+/// ([`stencil_net::live::backoff`]: the client draws its own jitter, so
+/// this is its wait give or take a fifth).
+#[cfg(not(target_arch = "wasm32"))]
+fn retry_wait(attempt: u32) -> Duration {
+	stencil_net::live::backoff(attempt)
+}
+
+/// A browser tab's link never reconnects on its own.
+#[cfg(target_arch = "wasm32")]
+const fn retry_wait(_attempt: u32) -> Duration {
+	Duration::ZERO
+}
+
+/// When a link reporting `link` at `now` tries again: after its wait while
+/// it reconnects, else never.
+fn retry_at(link: &LinkState, now: Instant) -> Option<Instant> {
+	match link {
+		LinkState::Reconnecting { attempt, .. } => Some(now + retry_wait(*attempt)),
+		_ => None,
+	}
 }
 
 /// The displayed state of a link, without a lifecycle worker's overlay.
@@ -598,6 +627,22 @@ impl Session {
 	/// The host the current space runs on.
 	pub fn current_host(&self) -> HostId {
 		host_of(self.space)
+	}
+
+	/// The remote host a relaunch reconnects to: one on its way
+	/// ([`Self::arriving`]), else one the window showed before the relaunch
+	/// whose connection failed before it attached (the phone's welcome keeps
+	/// naming it, with Retry, rather than falling back to how to connect a
+	/// computer).
+	pub fn returning(&self) -> Option<&Host> {
+		self.arriving().or_else(|| {
+			self.hosts.iter().find(|h| {
+				!h.is_local()
+					&& h.client.is_none()
+					&& h.show.is_some()
+					&& matches!(h.state, HostState::Failed(_))
+			})
+		})
 	}
 
 	/// The remote host whose sessions the window waits for: one connecting
@@ -833,6 +878,15 @@ impl Session {
 	}
 }
 
+/// Holds what is typed into `host`'s panes while its link is lost (stalled,
+/// reconnecting or failed: the views count it and offer to drop it), and
+/// sends it once the link is back.
+fn hold_input(host: &Host) {
+	if let Some(client) = &host.client {
+		client.hold_input(host.state.retryable());
+	}
+}
+
 /// Where a new remote session starts: the acting user's home (the daemon
 /// expands `~`).
 pub(super) fn remote_home() -> PathBuf {
@@ -851,6 +905,7 @@ impl Session {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		self.resume_reconnecting_host(id, &link);
 		let host = self.host_mut(id).expect("the host remains registered");
+		host.retry_at = retry_at(&link, Instant::now());
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
 			host.state = host.cloud_resume.link_changed(link);
@@ -859,6 +914,7 @@ impl Session {
 		{
 			host.state = link_state(link);
 		}
+		hold_input(host);
 		// The daemon reached again may be another build: git follows it.
 		if back {
 			self.link_git(id);
@@ -1156,6 +1212,7 @@ impl Session {
 			name: name.unwrap_or_else(|| spec.name()),
 			kind: HostKind::Remote(spec.to_string()),
 			state: HostState::Connecting,
+			retry_at: None,
 			identity: None,
 			next: 1,
 			published: String::new(),
@@ -1178,11 +1235,44 @@ impl Session {
 		Ok(id)
 	}
 
+	/// How many keys typed into remote pane `pane` wait for its host's link
+	/// to come back ([`Client::hold_input`]).
+	pub fn held_keys(&self, pane: u64) -> u32 {
+		self
+			.remote_host_of(pane)
+			.and_then(|h| h.client.as_ref())
+			.map_or(0, |c| c.held_keys(native(pane)))
+	}
+
+	/// Forgets the keys typed into remote pane `pane` while its host's link
+	/// is lost: they never reach its program.
+	pub fn drop_held(&mut self, pane: u64) {
+		if let Some(client) = self.remote_host_of(pane).and_then(|h| h.client.as_ref()) {
+			client.drop_held(native(pane));
+			self.touch();
+		}
+	}
+
 	/// Puts host `id` in `state` as if its link reported it (automation:
 	/// goldens show link states an in-process daemon never goes through).
 	pub fn set_host_state(&mut self, id: HostId, state: HostState) {
 		if let Some(host) = self.host_mut(id).filter(|h| !h.is_local()) {
 			host.state = state;
+			host.retry_at = None;
+			hold_input(host);
+			self.touch();
+		}
+	}
+
+	/// Has reconnecting host `id` try again `after` from now, as if its link
+	/// reported an attempt with that backoff (automation: goldens show the
+	/// countdown without a network).
+	pub fn set_host_retry(&mut self, id: HostId, after: Duration) {
+		if let Some(host) = self
+			.host_mut(id)
+			.filter(|h| matches!(h.state, HostState::Reconnecting { .. }))
+		{
+			host.retry_at = Some(Instant::now() + after);
 			self.touch();
 		}
 	}
@@ -1267,6 +1357,13 @@ impl Session {
 		{
 			tracing::debug!(host = id, "remote reconnect requested");
 			client.reconnect();
+			// The client ends its wait: the next attempt starts now.
+			if let Some(host) = self.host_mut(id)
+				&& host.retry_at.is_some()
+			{
+				host.retry_at = Some(Instant::now());
+				self.touch();
+			}
 		}
 	}
 
@@ -1540,17 +1637,9 @@ impl Session {
 	/// the window (their programs keep running there) and the next launch
 	/// no longer reconnects.
 	pub fn disconnect_host(&mut self, id: HostId) {
-		if id == LOCAL {
-			return;
-		}
-		let Some(at) = self.hosts.iter().position(|h| h.id == id) else {
+		let Some(host) = self.take_host(id) else {
 			return;
 		};
-		let host = self.hosts.remove(at);
-		tracing::info!(host = id, "remote daemon detached");
-		if let Some(client) = host.client {
-			client.detach();
-		}
 		if let Some(spec) = &host.spec
 			&& !self.ephemeral
 			&& let Err(error) = remote::remove_host(spec)
@@ -1564,6 +1653,30 @@ impl Session {
 			});
 		}
 		self.drop_host_state(id);
+	}
+
+	/// Disconnects from remote host `id` but keeps it saved: its sessions
+	/// leave the window (their programs keep running there) and Settings ›
+	/// Hosts lists it with Connect (the next launch still reconnects).
+	pub fn detach_host(&mut self, id: HostId) {
+		if self.take_host(id).is_some() {
+			self.drop_host_state(id);
+		}
+	}
+
+	/// Takes remote host `id` out of the window and detaches its client;
+	/// the host taken, `None` for this machine or an unknown id.
+	fn take_host(&mut self, id: HostId) -> Option<Host> {
+		if id == LOCAL {
+			return None;
+		}
+		let at = self.hosts.iter().position(|h| h.id == id)?;
+		let mut host = self.hosts.remove(at);
+		tracing::info!(host = id, "remote daemon detached");
+		if let Some(client) = host.client.take() {
+			client.detach();
+		}
+		Some(host)
 	}
 
 	/// Reconnects to every host the last session remembered (a relaunch):
@@ -1941,6 +2054,18 @@ mod tests {
 		assert_eq!(s.arriving().map(|h| h.id), Some(host), "a cloud machine waking");
 		s.set_host_state(host, HostState::Failed(String::from("timed out")));
 		assert!(s.arriving().is_none(), "it gave up");
+	}
+
+	#[test]
+	fn a_reconnecting_link_tries_again_after_its_backoff() {
+		let now = Instant::now();
+		let attempt = |attempt| LinkState::Reconnecting { attempt, error: String::new() };
+		assert_eq!(retry_at(&attempt(1), now), Some(now), "the first attempt follows at once");
+		let third = retry_at(&attempt(3), now).expect("a reconnecting link tries again");
+		let wait = third.duration_since(now);
+		assert!(wait >= Duration::from_millis(400) && wait <= Duration::from_millis(500), "{wait:?}");
+		assert_eq!(retry_at(&LinkState::Connected, now), None);
+		assert_eq!(retry_at(&LinkState::Failed(String::from("refused")), now), None);
 	}
 
 	#[test]

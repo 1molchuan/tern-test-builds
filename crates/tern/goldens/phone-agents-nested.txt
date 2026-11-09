@@ -1,0 +1,11 @@
+# A nested subagent on an iPhone (LedgerScan, which CreditAudit spawned, done): Back names the parent
+# in mono (`‹ CreditAudit`), the title pill says `idle` and its model, and two levels down a Main chip
+# leads the HUD row over the folded composer, beside the gray agents chip: one tap back to the main
+# session.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/phone-agents-nested.jsonl" until 1
+wait 400
+shot phone-agents-nested

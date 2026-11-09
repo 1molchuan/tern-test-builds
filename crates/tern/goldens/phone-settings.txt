@@ -1,0 +1,36 @@
+# Settings on an iPhone (settings-01, settings-02): the root list, its large title over the search
+# pill, Connections first (Computers and hosts naming who is connected with a chip counting the
+# hosts that need you, Pair a computer) then the app's pages; Back names the tab Settings came
+# from. A page: Back says "Settings", the page's name centered, rows at a finger's size (switches
+# flip from anywhere on their row, a few choices are a full-width segment under the label, many a
+# menu at the row's end, steppers with wide halves), a hint's first sentence under each label and
+# the rest a footnote under its group. A text row shows its value and pushes its editor with
+# suggestions. Search lists the settings themselves, each group under a crumb that opens its page.
+size 390 844 3
+phone
+home-indicator 34
+ready
+remote loopback can@devbox
+remote loopback can@gpu-box
+remote state gpu-box failed The host did not answer: no reply on UDP 8376 within 10s
+prefs
+wait 500
+shot phone-settings-root
+prefs general
+wait 500
+shot phone-settings-page
+click ".pf-row.pf-link"
+wait 500
+shot phone-settings-editor
+key Escape
+wait 400
+prefs close
+prefs
+wait 300
+click ".pf-search input"
+type "scroll"
+wait 500
+shot phone-settings-search
+click ".pf-crumb"
+wait 800
+shot phone-settings-landed

@@ -21,11 +21,9 @@
 }
 
 html.tn-phone {
-	/* the top bar; the drawer's width, as far as the window slides aside;
-	   the extra keys' two rows */
+	/* the top bar; the drawer's width, as far as the window slides aside */
 	--ph-top: 52px;
 	--ph-dw: min(320px, 84vw);
-	--ph-keys: 80px;
 	/* a chat's folded composer, a 48px pill, keeps the screen's corner
 	   radius less its own off the window's sides and foot (about 62pt on an
 	   Air or a Pro, so 38px), its ends concentric with the screen's corners;
@@ -65,50 +63,6 @@ html.tn-phone {
 		left: 0;
 		right: 0;
 		bottom: 0;
-	}
-	/* ---------- the extra keys (extrakeys.rs): Termux's two rows just over
-	   the keyboard while a terminal has the keys, the pane stopping above
-	   them; CTRL and ALT light up while held for the next key */
-	#panel.ph-keys {
-		bottom: var(--ph-keys);
-	}
-	#tn-ph-keys {
-		position: fixed;
-		z-index: 30;
-		left: 0;
-		right: 0;
-		bottom: 0;
-		height: var(--ph-keys);
-		display: grid;
-		grid-template-columns: repeat(8, minmax(0, 1fr));
-		grid-template-rows: repeat(2, minmax(0, 1fr));
-		padding: 2px 2px 0;
-		background: var(--page);
-		box-shadow: 0 -1px 0 var(--l2);
-		touch-action: none;
-		&[hidden] {
-			display: none;
-		}
-	}
-	.ph-k {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		min-width: 0;
-		margin: 2px;
-		border-radius: 8px;
-		font: 550 12px/1 var(--mono);
-		letter-spacing: 0.02em;
-		color: var(--t2);
-		transition: background 0.2s var(--ease);
-		&:active {
-			background: var(--l1);
-			transition: none;
-		}
-		&[aria-pressed='true'] {
-			color: var(--accent-ink);
-			background: rgb(from var(--accent-fill) r g b / 18%);
-		}
 	}
 	#panel > .tn-stage {
 		top: 0;
@@ -234,16 +188,16 @@ html.tn-phone {
 		display: flex;
 		align-items: center;
 		gap: 4px;
-		padding: 0 6px 0 12px;
+		padding: 0 4px 0 6px;
 		background: var(--page);
 	}
 	/* the menu button wears the active tab's Deck icon (the glyph while
 	   there is no tab) */
 	.ph-menu {
 		flex: none;
-		width: 38px;
-		height: 38px;
-		margin-right: 2px;
+		width: 44px;
+		height: 44px;
+		margin-right: 0;
 		border-radius: 999px;
 		color: var(--t1);
 		background: var(--l1);
@@ -254,6 +208,9 @@ html.tn-phone {
 		}
 		.tn-dk {
 			--dk: 26px;
+		}
+		&[hidden] {
+			display: none;
 		}
 		&.decked {
 			background: none;
@@ -266,27 +223,143 @@ html.tn-phone {
 			transition: none;
 		}
 	}
-	.ph-head {
-		flex: 0 1 auto;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
+	/* Back, in the menu button's place in a child page (phone_nav.rs): the
+	   level above, named; a hold lists every level and the drawer */
+	/* at most about a quarter of the bar, so the title keeps its room: a
+	   long level name ellipsizes */
+	.ph-back {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
 		gap: 1px;
-		padding: 4px 8px;
-		border-radius: 10px;
-		text-align: left;
-		transition: background 0.3s var(--ease);
+		max-width: 27%;
+		height: 44px;
+		margin-right: 2px;
+		padding: 0 12px 0 4px;
+		border-radius: 999px;
+		font: 500 15px/20px var(--sans);
+		letter-spacing: -0.012em;
+		color: var(--accent-ink);
+		transition:
+			background 0.3s var(--ease),
+			transform 0.3s var(--out);
+		.ico {
+			flex: none;
+			width: 22px;
+			height: 22px;
+		}
 		&:active {
 			background: var(--l1);
+			transform: scale(0.97);
 			transition: none;
 		}
+		&[hidden] {
+			display: none;
+		}
 	}
+	.ph-to {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* the Deck and Back trade places by rising into it (snappy) */
+	:is(.ph-menu, .ph-back).ph-in {
+		animation: phNavIn 0.7s spring(500ms, 0.15) backwards;
+	}
+	/* a child page pops: the pane, a card now, follows the finger off the
+	   left edge (or leaves on a tap of Back), uncovering a chip naming where
+	   it goes; its parent arrives from the left (smooth) */
+	#panel:is(.ph-popping, .ph-settle) {
+		background: var(--panel);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			-18px 0 48px -10px rgba(0, 0, 0, 0.55);
+	}
+	#panel.ph-settle {
+		transition: transform 0.6s spring(500ms, 0);
+	}
+	#panel.ph-pop-in {
+		animation: phPopIn 0.6s spring(500ms, 0);
+	}
+	#tn-ph-pop {
+		display: flex;
+		position: fixed;
+		/* under the pane, over the window card's fill */
+		z-index: -1;
+		top: calc(50% - 18px);
+		left: 12px;
+		max-width: 50%;
+		height: 36px;
+		align-items: center;
+		gap: 1px;
+		padding: 0 14px 0 6px;
+		border-radius: 999px;
+		font: 500 15px/20px var(--sans);
+		color: var(--t2);
+		background: var(--l1);
+		opacity: 0;
+		pointer-events: none;
+		transition:
+			color 0.2s var(--ease),
+			background 0.2s var(--ease);
+		.ico {
+			flex: none;
+			width: 20px;
+			height: 20px;
+		}
+		&.ready {
+			color: var(--accent-ink);
+			background: rgb(from var(--accent) r g b / 14%);
+		}
+	}
+	.ph-pop-l {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* the title and where the pane is, two lines that stay (a press opens
+	   the switcher) */
+	/* the title takes the room the bar has left (before the place line and
+	   the pane count): at least ~12 characters beside Back and the bell, ⋯
+	   and + on a 390pt screen */
+	.ph-head {
+		flex: 1 1 auto;
+		min-width: 120px;
+		min-height: 44px;
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		align-items: flex-start;
+		gap: 1px;
+		padding: 3px 8px;
+		border-radius: 12px;
+		text-align: left;
+	}
+	.ph-count {
+		flex: none;
+		height: 18px;
+		padding: 0 6px;
+		border-radius: 6px;
+		font: 500 11.5px/18px var(--mono);
+		font-variant-numeric: tabular-nums;
+		color: var(--accent-ink);
+		background: rgb(from var(--accent) r g b / 12%);
+		&[hidden] {
+			display: none;
+		}
+	}
+	/* the pane count and chevron follow the title; short of room they wrap
+	   onto a line out of sight, never laid over it */
 	.ph-t {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 4px;
+		gap: 0 4px;
 		max-width: 100%;
+		height: 20px;
+		overflow: hidden;
 		font: 550 15px/20px var(--sans);
 		letter-spacing: -0.014em;
 		color: var(--t1);
@@ -298,31 +371,23 @@ html.tn-phone {
 		}
 	}
 	.ph-nm {
+		flex: 0 1 auto;
 		min-width: 0;
+		max-width: 100%;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	/* where the pane is shows a moment after it changes, then folds away
-	   (phone.rs SUB_MS), the title settling in the middle */
 	.ph-sub {
 		display: flex;
 		align-items: center;
 		gap: 6px;
 		max-width: 100%;
 		min-width: 0;
-		max-height: 15px;
 		overflow: hidden;
-		font: 11.5px/15px var(--mono);
+		font: 12px/16px var(--mono);
 		color: var(--t3);
 		white-space: nowrap;
-		transition:
-			max-height 0.32s var(--out),
-			opacity 0.2s var(--ease);
-	}
-	.ph-head.quiet .ph-sub {
-		max-height: 0;
-		opacity: 0;
 	}
 	.ph-place {
 		min-width: 0;
@@ -356,15 +421,24 @@ html.tn-phone {
 	.ph-sp {
 		flex: 1;
 	}
-	.ph-tools {
+	.ph-page-tools {
 		flex: none;
 		display: flex;
 		align-items: center;
 		gap: 2px;
+		&:empty {
+			display: none;
+		}
+	}
+	.ph-tools {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 0;
 	}
 	.ph-tools .icon-btn {
-		width: 40px;
-		height: 40px;
+		width: 44px;
+		height: 44px;
 		border-radius: 999px;
 		color: var(--t2);
 		.ico {
@@ -463,24 +537,57 @@ html.tn-phone {
 		transition: none;
 	}
 
-	/* who and where you are, then the counts */
+	/* no session chrome over the welcome (no host yet): no top bar, no
+	   drawer edge; the welcome takes the whole window */
+	#tn-ph-win.ph-hello {
+		#tn-ph-top {
+			display: none;
+		}
+		#panel {
+			top: 0;
+		}
+	}
+	#tn-ph-edge.ph-hello {
+		display: none;
+	}
+
+	/* ---------- the drawer (Home): the host card (it opens Hosts), the
+	   counts, the search pill and the cards toggle; then Needs you, the
+	   sessions and their tabs, and the destinations */
 	.dw-me {
 		flex: none;
 		display: flex;
 		flex-direction: column;
-		align-items: flex-start;
-		gap: 2px;
-		padding: 22px 20px 16px;
+		gap: 10px;
+		padding: 14px 12px 12px;
 		box-shadow: inset 0 -1px 0 var(--l1);
 	}
+	.dw-who {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+	}
+	.dw-card {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 60px;
+		padding: 8px 12px 8px 8px;
+		border-radius: 18px;
+		text-align: left;
+		background-color: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+	}
 	.dw-av {
-		width: 48px;
-		height: 48px;
-		margin-bottom: 10px;
+		flex: none;
+		width: 42px;
+		height: 42px;
 		border-radius: 999px;
 		display: grid;
 		place-items: center;
-		font: 550 20px/1 var(--sans);
+		font: 550 18px/1 var(--sans);
 		color: #fff;
 		box-shadow:
 			inset 0 0 0 1px rgba(255, 255, 255, 0.16),
@@ -489,13 +596,32 @@ html.tn-phone {
 			color: transparent;
 		}
 	}
+	.dw-id {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+	}
+	.dw-hn {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		min-width: 0;
+		> .ico {
+			flex: none;
+			width: 11px;
+			height: 11px;
+			color: var(--t3);
+		}
+	}
 	.dw-host {
-		max-width: 100%;
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		font: 550 19px/24px var(--sans);
-		letter-spacing: -0.02em;
+		font: 550 17px/22px var(--sans);
+		letter-spacing: -0.018em;
 		color: var(--t1);
 	}
 	.dw-handle {
@@ -504,8 +630,7 @@ html.tn-phone {
 		gap: 8px;
 		min-width: 0;
 		max-width: 100%;
-		font-size: 14px;
-		line-height: 20px;
+		font: 12.5px/17px var(--mono);
 		color: var(--t3);
 		&:empty {
 			display: none;
@@ -541,27 +666,38 @@ html.tn-phone {
 			}
 		}
 	}
-	/* a thumb-sized target that keeps the line's height */
+	.dw-hosts {
+		flex: none;
+		height: 24px;
+		padding: 0 9px;
+		border-radius: 999px;
+		font: 500 12px/24px var(--mono);
+		color: var(--accent-ink);
+		background: rgb(from var(--accent) r g b / 12%);
+		&[hidden] {
+			display: none;
+		}
+	}
+	.dw-retry-at:empty {
+		display: none;
+	}
 	.dw-retry {
 		flex: none;
 		display: inline-flex;
 		align-items: center;
-		min-height: 36px;
-		margin: -8px 0;
-		padding: 0 10px;
+		height: 44px;
+		padding: 0 12px;
 		border-radius: 999px;
+		font-size: 15px;
 		font-weight: 550;
 		color: var(--accent-ink);
-		&:active {
-			background: var(--l1);
-		}
 	}
 	.dw-counts {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 4px 16px;
-		margin-top: 10px;
-		font-size: 14px;
+		padding: 0 8px;
+		font-size: 13px;
 		color: var(--t3);
 	}
 	.dw-count b {
@@ -570,6 +706,99 @@ html.tn-phone {
 		color: var(--t1);
 		font-variant-numeric: tabular-nums;
 	}
+	/* the search pill (the palette's shape here) and the cards toggle */
+	.dw-find {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		&.searching {
+			.dw-search,
+			.dw-look {
+				display: none;
+			}
+		}
+	}
+	.dw-search {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		height: 44px;
+		padding: 0 14px;
+		border-radius: 999px;
+		font-size: 15px;
+		color: var(--t3);
+		text-align: left;
+		background-color: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		.ico {
+			flex: none;
+			width: 17px;
+			height: 17px;
+		}
+		.lbl {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+	}
+	.dw-look {
+		flex: none;
+		width: 44px;
+		height: 44px;
+		border-radius: 999px;
+		color: var(--t2);
+		.ico {
+			width: 19px;
+			height: 19px;
+		}
+		&.on {
+			color: var(--accent-ink);
+			background-color: rgb(from var(--accent) r g b / 14%);
+		}
+	}
+	/* the field the pill turns into */
+	.dw-q {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 44px;
+		padding: 0 4px 0 14px;
+		border-radius: 999px;
+		background: var(--l1);
+		box-shadow:
+			inset 0 0 0 1px rgb(from var(--accent) r g b / 45%),
+			0 0 0 4px rgb(from var(--accent) r g b / 12%);
+		animation: phNavIn 0.4s spring(500ms, 0) backwards;
+		> .ico {
+			flex: none;
+			width: 17px;
+			height: 17px;
+			color: var(--t3);
+		}
+	}
+	.dw-qi {
+		flex: 1;
+		min-width: 0;
+		height: 40px;
+		border: 0;
+		outline: none;
+		font: 15px var(--sans);
+		color: var(--t1);
+		background: none;
+	}
+	.dw-qx {
+		flex: none;
+		height: 40px;
+		padding: 0 12px;
+		border-radius: 999px;
+		font-size: 15px;
+		color: var(--accent-ink);
+	}
 
 	/* sessions and destinations: thumb-sized rows */
 	.dw-nav {
@@ -577,9 +806,59 @@ html.tn-phone {
 		min-height: 0;
 		display: flex;
 		flex-direction: column;
-		padding: 6px 0 12px;
+		padding: 8px 0 12px;
 		overflow-y: auto;
 		scrollbar-width: none;
+		&[hidden] {
+			display: none;
+		}
+	}
+	/* what needs you (attention): a tinted row that opens the Attention
+	   sheet */
+	.dw-needs {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 52px;
+		margin: 2px 12px 8px;
+		padding: 0 12px 0 16px;
+		border-radius: 16px;
+		font-size: 16px;
+		font-weight: 550;
+		color: var(--t1);
+		text-align: left;
+		background-color: rgb(from var(--ink-pen) r g b / 10%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--ink-pen) r g b / 30%);
+		> .ico {
+			flex: none;
+			width: 19px;
+			height: 19px;
+			color: var(--ink-pen);
+		}
+		> .ico:last-child {
+			width: 14px;
+			height: 14px;
+			color: var(--t4);
+		}
+		.lbl {
+			flex: 1;
+		}
+		&[hidden] {
+			display: none;
+		}
+	}
+	.dw-ncount {
+		flex: none;
+		min-width: 24px;
+		height: 24px;
+		padding: 0 7px;
+		border-radius: 999px;
+		font: 550 13px/24px var(--mono);
+		font-variant-numeric: tabular-nums;
+		text-align: center;
+		color: #fff;
+		background: var(--ink-pen-fill);
 	}
 	/* every session on the host, the current one first: its head, then its
 	   tabs */
@@ -591,12 +870,15 @@ html.tn-phone {
 		display: flex;
 		flex-direction: column;
 		padding-bottom: 6px;
+		&.folded .dw-sn::after {
+			transform: rotate(-90deg);
+		}
 	}
 	.dw-sh {
 		display: flex;
 		align-items: center;
-		height: 40px;
-		padding: 0 10px 0 0;
+		height: 44px;
+		padding: 0 6px 0 0;
 	}
 	.dw-sn {
 		flex: 1;
@@ -607,7 +889,7 @@ html.tn-phone {
 		height: 100%;
 		padding: 0 0 0 20px;
 		text-align: left;
-		font-size: 13px;
+		font-size: 14px;
 		font-weight: 550;
 		color: var(--t3);
 		.lbl {
@@ -621,22 +903,38 @@ html.tn-phone {
 			color: var(--t4);
 			font-variant-numeric: tabular-nums;
 		}
+		&::after {
+			content: '';
+			width: 6px;
+			height: 6px;
+			margin-left: 2px;
+			border-right: 1.5px solid var(--t4);
+			border-bottom: 1.5px solid var(--t4);
+			transform: rotate(45deg) translate(-2px, -2px);
+			transition: transform 0.3s spring(500ms, 0.15);
+		}
+	}
+	.dw-lock {
+		display: inline-flex;
+		color: var(--t4);
+		.ico {
+			width: 12px;
+			height: 12px;
+		}
 	}
 	.dw-space.on .dw-sn {
 		color: var(--t1);
 	}
-	.dw-sadd {
+	.dw-sadd,
+	.dw-smore {
 		flex: none;
-		width: 36px;
-		height: 36px;
+		width: 44px;
+		height: 44px;
 		border-radius: 999px;
 		color: var(--t3);
 		.ico {
 			width: 17px;
 			height: 17px;
-		}
-		&:active {
-			background: var(--l1);
 		}
 	}
 	.dw-tabs {
@@ -649,30 +947,28 @@ html.tn-phone {
 		color: var(--t4);
 	}
 	/* a tab: its Deck icon (its panes' app icons, wearing their states),
-	   title and directory; the active one marked on its leading edge */
+	   title, what it runs or where it is, its status chip; the active one
+	   marked on its leading edge */
 	.dw-tab {
 		position: relative;
 		flex: none;
 		display: flex;
 		align-items: center;
 		gap: 14px;
+		width: 100%;
 		min-height: 56px;
-		padding: 6px 16px 6px 20px;
+		padding: 6px 14px 6px 20px;
 		text-align: left;
-		transition: background 0.3s var(--ease);
+		background-color: var(--page);
 		.tn-dk {
 			--dk: 28px;
-		}
-		&:active {
-			background: var(--l1);
-			transition: none;
 		}
 		&:focus-visible {
 			outline: none;
 			box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b/45%);
 		}
 		&.on {
-			background: rgb(from var(--accent) r g b/10%);
+			background-color: color-mix(in srgb, var(--page), var(--accent) 10%);
 			&::before {
 				content: '';
 				position: absolute;
@@ -719,17 +1015,58 @@ html.tn-phone {
 		&:empty {
 			display: none;
 		}
+		&.run {
+			color: var(--t2);
+		}
 	}
-	/* a split tab's panes, indented under it: the one with focus marked */
+	/* a tab's status (attention): what needs you in it, else that it runs */
+	.dw-mark {
+		flex: none;
+		height: 22px;
+		padding: 0 8px;
+		border-radius: 999px;
+		font: 500 12px/22px var(--mono);
+		white-space: nowrap;
+		--tc: var(--t3);
+		color: var(--tc);
+		background: rgb(from var(--tc) r g b / 10%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b / 28%);
+		&[data-tone='bad'] {
+			--tc: var(--bad);
+		}
+		&[data-tone='warn'] {
+			--tc: var(--warn);
+		}
+		&[data-tone='pen'] {
+			--tc: var(--ink-pen);
+		}
+		&[data-tone='live'] {
+			--tc: var(--live);
+		}
+		&[data-tone='ok'] {
+			--tc: var(--ok);
+		}
+	}
+	/* a split tab's panes, indented under it on a tree guide: the one with
+	   focus marked, a live dot on those that run */
 	.dw-pane {
+		position: relative;
 		flex: none;
 		display: flex;
 		align-items: center;
 		gap: 12px;
-		height: 40px;
+		height: 44px;
 		padding: 0 16px 0 62px;
 		text-align: left;
-		transition: background 0.3s var(--ease);
+		&::before {
+			content: '';
+			position: absolute;
+			left: 34px;
+			top: 0;
+			bottom: 0;
+			width: 1px;
+			background: var(--l2);
+		}
 		.dw-dk {
 			width: 20px;
 		}
@@ -737,6 +1074,7 @@ html.tn-phone {
 			--dk: 20px;
 		}
 		.dw-tt {
+			flex: 1;
 			font-size: 14px;
 			font-weight: 400;
 			color: var(--t2);
@@ -745,9 +1083,115 @@ html.tn-phone {
 			color: var(--t1);
 			font-weight: 550;
 		}
-		&:active {
-			background: var(--l1);
-			transition: none;
+	}
+	.dw-live {
+		flex: none;
+		width: 7px;
+		height: 7px;
+		border-radius: 999px;
+		background: var(--live);
+		&[hidden] {
+			display: none;
+		}
+	}
+	/* the tabs as cards: two up, each its last picture, its chip and pane
+	   count over it, its icon and title under it; a New tab card ends each
+	   session */
+	.dw-cards .dw-tabs {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px;
+		padding: 2px 12px 8px;
+	}
+	.dw-tcard {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		overflow: hidden;
+		border-radius: 16px;
+		text-align: left;
+		background-color: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		&.on {
+			box-shadow:
+				inset 0 0 0 2px var(--accent),
+				0 0 0 3px rgb(from var(--accent) r g b / 18%);
+		}
+	}
+	.dw-shot {
+		position: relative;
+		display: grid;
+		place-items: center;
+		height: 96px;
+		background: var(--panel);
+		box-shadow: inset 0 -1px 0 var(--l1);
+		&:not(.blank) .dw-big {
+			display: none;
+		}
+		.dw-mark {
+			position: absolute;
+			top: 6px;
+			right: 6px;
+			height: 20px;
+			padding: 0 7px;
+			font-size: 11px;
+			line-height: 20px;
+			backdrop-filter: blur(8px);
+		}
+	}
+	.dw-big .tn-dk {
+		--dk: 40px;
+	}
+	.dw-np {
+		position: absolute;
+		left: 6px;
+		top: 6px;
+		min-width: 20px;
+		height: 20px;
+		padding: 0 6px;
+		border-radius: 999px;
+		font: 500 11px/20px var(--mono);
+		text-align: center;
+		color: var(--accent-ink);
+		background: rgb(from var(--accent) r g b / 16%);
+	}
+	.dw-cap {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 48px;
+		padding: 6px 10px;
+		.dw-dk {
+			width: 22px;
+		}
+		.tn-dk {
+			--dk: 22px;
+		}
+		.dw-tt {
+			font-size: 14px;
+		}
+		.dw-sub {
+			font-size: 11px;
+			line-height: 14px;
+		}
+	}
+	.dw-ncard {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		min-height: 144px;
+		border-radius: 16px;
+		font-size: 14px;
+		color: var(--t3);
+		box-shadow: inset 0 0 0 1.5px var(--l2);
+		outline: 1px dashed var(--l3);
+		outline-offset: -6px;
+		.ico {
+			width: 20px;
+			height: 20px;
 		}
 	}
 	.dw-row {
@@ -756,14 +1200,13 @@ html.tn-phone {
 		display: flex;
 		align-items: center;
 		gap: 16px;
-		height: 50px;
+		min-height: 48px;
 		padding: 0 20px;
 		font-size: 16px;
 		font-weight: 500;
 		letter-spacing: -0.006em;
 		color: var(--t1);
 		text-align: left;
-		transition: background 0.3s var(--ease);
 		/* in a tab's icon box, so every row's text lines up */
 		> .ico {
 			flex: none;
@@ -778,20 +1221,23 @@ html.tn-phone {
 			text-overflow: ellipsis;
 			white-space: nowrap;
 		}
+		.dw-tx .lbl {
+			flex: none;
+		}
 		.meta {
 			flex: none;
 			font: 12.5px var(--mono);
 			color: var(--t3);
 			font-variant-numeric: tabular-nums;
 		}
-		&:active {
-			background: var(--l1);
-			transition: none;
-		}
 		&:focus-visible {
 			outline: none;
 			box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b/45%);
 		}
+	}
+	.dw-files {
+		padding-top: 6px;
+		padding-bottom: 6px;
 	}
 	.dw-new {
 		color: var(--t2);
@@ -809,6 +1255,92 @@ html.tn-phone {
 		background: var(--l1);
 	}
 
+	/* ---------- the search's results, in the list's place */
+	.dw-results {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		scrollbar-width: none;
+		padding: 8px 0 12px;
+		&[hidden] {
+			display: none;
+		}
+	}
+	.dw-scopes {
+		display: flex;
+		gap: 6px;
+		padding: 2px 12px 8px;
+	}
+	.dw-scope {
+		flex: none;
+		height: 36px;
+		padding: 0 12px;
+		border-radius: 999px;
+		font-size: 14px;
+		color: var(--t2);
+		background-color: var(--l1);
+		&.on {
+			color: var(--accent-ink);
+			background-color: rgb(from var(--accent) r g b / 14%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 40%);
+		}
+	}
+	.dw-rg {
+		margin: 10px 20px 4px;
+		font: 500 13px/16px var(--sans);
+		color: var(--t3);
+	}
+	.dw-hit {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		width: 100%;
+		min-height: 52px;
+		padding: 6px 16px 6px 20px;
+		text-align: left;
+		&.top {
+			background-color: rgb(from var(--accent) r g b / 8%);
+			&::before {
+				content: '';
+				position: absolute;
+				left: 0;
+				top: 10px;
+				bottom: 10px;
+				width: 3px;
+				border-radius: 0 2px 2px 0;
+				background: var(--accent);
+			}
+		}
+		mark {
+			color: var(--accent-ink);
+			background: none;
+			font-weight: 550;
+		}
+	}
+	.dw-hi {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 32px;
+		height: 32px;
+		border-radius: 9px;
+		color: var(--t2);
+		background: var(--l1);
+		.ico {
+			width: 16px;
+			height: 16px;
+		}
+	}
+	.dw-rnone {
+		margin: 24px 24px;
+		font-size: 14px;
+		line-height: 20px;
+		color: var(--t3);
+		text-align: center;
+	}
+
+	/* ---------- the appearance switch at the foot: Auto | Dark | Light */
 	.dw-foot {
 		flex: none;
 		display: flex;
@@ -819,28 +1351,68 @@ html.tn-phone {
 		box-shadow: inset 0 1px 0 var(--l1);
 	}
 	.dw-theme {
-		display: inline-flex;
-		align-items: center;
-		gap: 8px;
-		height: 36px;
-		padding: 0 14px 0 10px;
+		display: flex;
+		padding: 3px;
+		border-radius: 999px;
+		background: var(--l1);
+	}
+	.dw-th {
+		height: 38px;
+		padding: 0 14px;
 		border-radius: 999px;
 		font-size: 14px;
 		font-weight: 500;
-		color: var(--t2);
-		transition: background 0.3s var(--ease);
-		.ico {
-			width: 18px;
-			height: 18px;
-		}
-		&:active {
-			background: var(--l1);
-			transition: none;
+		color: var(--t3);
+		&.on {
+			color: var(--t1);
+			background-color: var(--l2);
 		}
 	}
 	.dw-ver {
 		font: 11.5px var(--mono);
 		color: var(--t4);
+	}
+
+	/* ---------- a row swiped aside on its actions (phone_swipe.rs) */
+	.ph-sw {
+		position: relative;
+		overflow: hidden;
+		touch-action: pan-y;
+	}
+	.ph-sw-acts {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		display: flex;
+	}
+	.ph-sw-act {
+		display: grid;
+		place-items: center;
+		min-width: 76px;
+		padding: 0 14px;
+		font-size: 15px;
+		font-weight: 550;
+		color: #fff;
+		background: var(--t4);
+		&[data-tone='park'] {
+			background: light-dark(#6b7280, #3f4652);
+		}
+		&[data-tone='close'] {
+			background: var(--bad-fill);
+		}
+	}
+	.ph-sw-full .ph-sw-act:last-child {
+		min-width: 100%;
+		justify-items: end;
+	}
+	.ph-sw-row {
+		position: relative;
+		z-index: 1;
+		transition: transform 0.5s spring(500ms, 0.15);
+		&.ph-sw-drag {
+			transition: none;
+		}
 	}
 
 	/* ---------- settings: the kit's stack over the whole window */
@@ -881,17 +1453,17 @@ html.tn-phone {
 	.tn-pl-list {
 		max-height: min(420px, calc(100vh - 160px));
 	}
-
-	/* ---------- the image lightbox (overlays.css): the picture spans the
-	   screen; the desktop's side margins (room for the side buttons, which
-	   float over it here) and the traffic lights' lead would leave a strip
-	   of picture a third narrower than the phone */
-	.tn-lb-bar {
-		zoom: 1;
-		padding-left: 10px;
+	/* the palette's scopes (All, Tabs, Actions…): finger-sized chips */
+	.tn-pl-scopes {
+		gap: 6px;
+		padding: 8px 12px 4px;
+		overflow-x: auto;
+		scrollbar-width: none;
 	}
-	.tn-lb-frame {
-		margin: 0 0 var(--tn-home-clear);
+	.tn-pl-scope {
+		height: 36px;
+		padding: 0 14px;
+		font-size: 14px;
 	}
 
 	/* ---------- toasts (the kit's, under <body>): they drop in under the
@@ -1092,9 +1664,624 @@ html.tn-phone {
 		transform: translate(-50%, -10px);
 	}
 }
+@keyframes phNavIn {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+}
+@keyframes phPopIn {
+	from {
+		opacity: 0.6;
+		transform: translateX(-24%);
+	}
+}
 @keyframes phSheetUp {
 	from {
 		transform: translateY(24px);
 		opacity: 0;
+	}
+}
+
+/* ---------- the phone's own pages and cards (phone_hosts.rs, phone_watch.rs,
+   phone_new.rs, phone_switch.rs) and the welcome laid out for a thumb */
+html.tn-phone {
+	/* connect your computer: Hosts and Settings at the top, the mark and
+	   the steps in the middle, the one white primary in thumb reach */
+	.tn-hello:not([hidden]) {
+		display: flex;
+		flex-direction: column;
+		align-items: stretch;
+		justify-content: flex-start;
+		padding: 0 0 calc(var(--tn-home) + 16px);
+		.hl-card:not(.hl-wait) {
+			flex: 1;
+			max-width: none;
+			padding: 0 24px;
+			justify-content: center;
+		}
+		.hl-wait {
+			flex: 1;
+			align-self: center;
+			justify-content: center;
+		}
+		.hl-card:not(.hl-wait) .hl-ring {
+			margin-top: auto;
+			&::before,
+			&::after {
+				inset: -14px;
+				border-radius: 32px;
+				box-shadow: none;
+				background: rgb(from var(--accent) r g b / 8%);
+				animation: none;
+			}
+			&::after {
+				inset: -28px;
+				border-radius: 44px;
+				background: rgb(from var(--accent) r g b / 5%);
+			}
+			.hl-mark {
+				position: relative;
+				z-index: 1;
+				width: 76px;
+				height: 76px;
+				border-radius: 22px;
+			}
+		}
+		.hl-t {
+			margin-top: 30px;
+			font-size: 28px;
+			line-height: 34px;
+		}
+		.hl-steps {
+			margin: 18px 0 0;
+			padding: 18px;
+			border-radius: 18px;
+		}
+		.hl-acts {
+			align-self: stretch;
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			gap: 6px;
+			margin-top: auto;
+			padding-top: 24px;
+		}
+		.hl-scan {
+			align-self: stretch;
+			height: 54px;
+			font-size: 17px;
+			font-weight: 550;
+			color: #0b0b0d;
+			background: #f2f3f5;
+			box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.5);
+			.ico {
+				width: 19px;
+				height: 19px;
+			}
+		}
+		.hl-addr {
+			height: 44px;
+			color: var(--t1);
+			background: none;
+			box-shadow: none;
+			& + .hl-add {
+				margin-top: 0;
+			}
+		}
+		.hl-scan + .hl-addr {
+			margin-top: 0;
+		}
+	}
+	.hl-nav {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		height: var(--ph-top);
+		padding: 0 6px;
+	}
+	.hl-hosts {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		height: 44px;
+		padding: 0 12px 0 4px;
+		border-radius: 999px;
+		font: 500 16px/20px var(--sans);
+		color: var(--accent-ink);
+		.ico {
+			width: 22px;
+			height: 22px;
+		}
+	}
+	.hl-gear {
+		width: 44px;
+		height: 44px;
+		border-radius: 999px;
+		color: var(--t2);
+		.ico {
+			width: 20px;
+			height: 20px;
+		}
+	}
+
+	/* ---------- Hosts, the root page: over the whole window */
+	#tn-ph-hosts {
+		position: fixed;
+		inset: 0;
+		z-index: 80;
+		display: flex;
+		flex-direction: column;
+		background: var(--page);
+		outline: none;
+		&[hidden] {
+			display: none;
+		}
+		&.on {
+			animation: phSheetIn 0.38s var(--out);
+		}
+	}
+	.hp-top {
+		flex: none;
+		display: flex;
+		justify-content: flex-end;
+		align-items: center;
+		height: var(--ph-top);
+		padding: 0 6px;
+	}
+	.hp-gear {
+		width: 44px;
+		height: 44px;
+		border-radius: 999px;
+		color: var(--t2);
+		.ico {
+			width: 20px;
+			height: 20px;
+		}
+	}
+	.hp-body {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		scrollbar-width: none;
+		padding-bottom: calc(var(--tn-home) + 24px);
+		.ps-section {
+			margin: 22px 28px 8px;
+			font: 500 13px/16px var(--sans);
+			color: var(--t3);
+			&:empty {
+				display: none;
+			}
+		}
+	}
+	.hp-t {
+		margin: 4px 24px 0;
+		font: 600 34px/40px var(--sans);
+		letter-spacing: -0.03em;
+		color: var(--t1);
+	}
+	.hp-group {
+		margin: 0 12px;
+		overflow: hidden;
+		border-radius: 18px;
+		background: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		> .ps-row + .ps-row::before,
+		> .ph-sw + .ph-sw::before {
+			content: '';
+			position: absolute;
+			z-index: 2;
+			top: 0;
+			left: 64px;
+			right: 0;
+			height: 1px;
+			background: var(--l1);
+		}
+		> .ps-row[hidden] {
+			display: none;
+		}
+	}
+	.hp-add > .ico {
+		width: 20px;
+		height: 20px;
+		color: var(--t2);
+	}
+	.hp-host {
+		display: flex;
+		align-items: center;
+		gap: 14px;
+		width: 100%;
+		min-height: 84px;
+		padding: 10px 14px 10px 16px;
+		text-align: left;
+		background-color: color-mix(in srgb, var(--page), var(--t1) 4%);
+	}
+	.hp-av {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 48px;
+		height: 48px;
+		border-radius: 999px;
+		font: 550 19px/1 var(--sans);
+		color: #fff;
+		box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+	}
+	.hp-tx {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.hp-nm {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+	}
+	.hp-name {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: 550 17px/22px var(--sans);
+		letter-spacing: -0.016em;
+		color: var(--t1);
+	}
+	.hp-cur {
+		flex: none;
+		height: 20px;
+		padding: 0 8px;
+		border-radius: 999px;
+		font: 500 12px/20px var(--sans);
+		color: var(--accent-ink);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 45%);
+		&[hidden] {
+			display: none;
+		}
+	}
+	.hp-line {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: 12.5px/17px var(--mono);
+		color: var(--t3);
+	}
+	.hp-st {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 14px;
+		line-height: 19px;
+		--tc: var(--t3);
+		color: var(--tc);
+		&::before {
+			content: '';
+			width: 8px;
+			height: 8px;
+			border-radius: 999px;
+			background: var(--tc);
+		}
+		&[data-tone='ok'] {
+			--tc: var(--ok);
+		}
+		&[data-tone='wait'] {
+			--tc: var(--warn);
+		}
+		&[data-tone='bad'] {
+			--tc: var(--bad);
+		}
+	}
+	.hp-chev {
+		flex: none;
+		display: flex;
+		color: var(--t4);
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+	}
+
+	/* ---------- Watch: one pane in a small card over the other pages; the
+	   card is its own handle, landing in a corner on a bouncy spring or
+	   tucked into a slim tab at an edge */
+	#tn-ph-watch {
+		position: absolute;
+		z-index: 32;
+		left: 0;
+		top: 0;
+		width: 164px;
+		height: 104px;
+		display: flex;
+		flex-direction: column;
+		overflow: hidden;
+		border-radius: 16px;
+		background: var(--pop-bg);
+		backdrop-filter: blur(24px) saturate(180%);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 18px 50px -12px rgba(0, 0, 0, 0.5),
+			inset 0 1px 0 var(--glass-hi);
+		touch-action: none;
+		transition:
+			transform 0.5s spring(500ms, 0.3),
+			opacity 0.2s var(--ease);
+		&[hidden] {
+			display: none;
+		}
+		&.pwt-drag {
+			transition: none;
+			box-shadow:
+				0 0 0 1px var(--l3),
+				0 26px 60px -12px rgba(0, 0, 0, 0.6);
+		}
+		&.pwt-in {
+			animation: phWatchIn 0.45s spring(500ms, 0.15);
+		}
+		&.pwt-tucked {
+			opacity: 0.85;
+			.pwt-shot,
+			.pwt-name,
+			.pwt-live {
+				visibility: hidden;
+			}
+		}
+	}
+	.pwt-head {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		height: 30px;
+		padding: 0 10px;
+		box-shadow: inset 0 -1px 0 var(--l1);
+		.tn-dk {
+			--dk: 16px;
+		}
+	}
+	.pwt-name {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: 550 13px/16px var(--sans);
+		color: var(--t1);
+	}
+	.pwt-live {
+		flex: none;
+		width: 7px;
+		height: 7px;
+		border-radius: 999px;
+		background: var(--live);
+		box-shadow: 0 0 0 3px rgb(from var(--live) r g b / 22%);
+		&[hidden] {
+			display: none;
+		}
+	}
+	/* the pane's picture: its grid's mirror at the pane's size, scaled and
+	   moved by phone_watch.rs so its latest line sits at the foot */
+	.pwt-shot {
+		position: relative;
+		flex: 1;
+		min-height: 0;
+		overflow: hidden;
+		background: var(--tv-bg);
+		&.blank {
+			display: grid;
+			place-items: center;
+			background: var(--panel);
+			.pwt-pic {
+				display: none;
+			}
+		}
+		&:not(.blank) .pwt-big {
+			display: none;
+		}
+	}
+	.pwt-pic {
+		position: absolute;
+		left: 0;
+		top: 0;
+		transform-origin: 0 0;
+	}
+	.pwt-big .tn-dk {
+		--dk: 34px;
+	}
+
+	/* ---------- New: where it starts and lands, then the tiles */
+	.pn-new .ps-tiles {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		.ps-tile {
+			height: 96px;
+			align-items: flex-start;
+			padding: 10px 12px;
+			> .ico {
+				width: 30px;
+				height: 30px;
+				margin-bottom: 4px;
+				color: var(--t1);
+			}
+		}
+		.ps-tl {
+			font-size: 15px;
+			line-height: 19px;
+		}
+	}
+	.pn-bar {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		margin: 6px 12px 4px;
+	}
+	.pn-dir {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 44px;
+		padding: 0 12px;
+		border-radius: 999px;
+		color: var(--t1);
+		background-color: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		> .ico {
+			flex: none;
+			width: 16px;
+			height: 16px;
+			color: var(--accent-ink);
+		}
+		> .ico:last-child {
+			width: 10px;
+			height: 10px;
+			color: var(--t3);
+		}
+	}
+	.pn-dl {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: 13px/18px var(--mono);
+	}
+	.pn-seg {
+		flex: none;
+		display: flex;
+		padding: 3px;
+		border-radius: 999px;
+		background: var(--l1);
+	}
+	.pn-sg {
+		height: 38px;
+		padding: 0 12px;
+		border-radius: 999px;
+		font-size: 14px;
+		font-weight: 500;
+		color: var(--t3);
+		&.on {
+			color: var(--accent-ink);
+			background-color: rgb(from var(--accent) r g b / 16%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 40%);
+		}
+	}
+
+	/* ---------- the switcher: this tab's panes, the session's other tabs,
+	   Parked for later */
+	.pw-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		margin: 0 12px 0 0;
+		.ps-section {
+			margin-bottom: 6px;
+		}
+	}
+	.pw-add {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		height: 44px;
+		padding: 0 10px;
+		margin-top: 8px;
+		border-radius: 999px;
+		font-size: 15px;
+		font-weight: 500;
+		color: var(--accent-ink);
+		.ico {
+			width: 15px;
+			height: 15px;
+		}
+	}
+	.pw-row {
+		gap: 12px;
+		&.on {
+			background-color: rgb(from var(--accent) r g b / 10%);
+		}
+	}
+	.pw-dk {
+		flex: none;
+		display: grid;
+		place-items: center;
+		width: 32px;
+		.tn-dk {
+			--dk: 30px;
+		}
+	}
+	.pw-tx {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+	}
+	.pw-tt {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-weight: 500;
+	}
+	.pw-sub {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font: 12px/16px var(--mono);
+		color: var(--t3);
+		&[hidden] {
+			display: none;
+		}
+	}
+	.pw-live {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		border-radius: 999px;
+		background: var(--ok);
+		&[hidden] {
+			display: none;
+		}
+	}
+	.pw-check {
+		flex: none;
+		display: flex;
+		color: var(--accent-ink);
+		.ico {
+			width: 18px;
+			height: 18px;
+		}
+		&[hidden] {
+			display: none;
+		}
+	}
+	.pw-deal {
+		flex: none;
+		height: 36px;
+		padding: 0 12px;
+		border-radius: 999px;
+		font-size: 14px;
+		font-weight: 550;
+		color: var(--accent-ink);
+		background-color: rgb(from var(--accent) r g b / 14%);
+		&.pw-in {
+			color: var(--t2);
+			background-color: var(--l2);
+		}
+	}
+	.pw-parked {
+		gap: 8px;
+		padding-right: 10px;
+	}
+	.pw-none {
+		margin: 16px 28px;
+		font-size: 15px;
+		line-height: 21px;
+		color: var(--t3);
+	}
+}
+@keyframes phWatchIn {
+	from {
+		opacity: 0;
+		scale: 0.9;
 	}
 }

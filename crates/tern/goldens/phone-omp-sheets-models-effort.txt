@@ -1,0 +1,21 @@
+# The thinking stops in omp's model sheet on an iPhone (omp-sheets-03): the session's level, high, lit
+# under "Thinking for demo"; a tap on low lights it at once and sends the composer effort chip's
+# `thinking.set` with `low`; then omp follows (the chip's level is low) and the stop stays lit.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-effort.jsonl" until 4
+wait 500
+freeze-anims
+shot phone-omp-sheets-models-effort
+thaw
+click ".pk-stop[data-v='low']"
+wait 300
+freeze-anims
+shot phone-omp-sheets-models-effort-set
+thaw
+surface-play "goldens/fixtures/omp-effort.jsonl" from 4 until 5
+wait 400
+freeze-anims
+shot phone-omp-sheets-models-effort-followed

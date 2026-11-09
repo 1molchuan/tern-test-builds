@@ -1,0 +1,12 @@
+# omp's rewind page at a fork on an iPhone: the shared history at full width, then, instead of
+# half-width columns side by side, a row of branch pills ("⑂ 1/2 now run the tests", "⑂ 2/2 bump
+# the version…"), the active branch's tinted, over that one branch alone at full width with its
+# prompt picked under omp's "Rewind to here" caption. A tap on a pill presses the ← / → that slide
+# omp to that branch; the bar keeps its steppers, position and Prompts | Every step.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-rewind.jsonl" until s:2#4
+wait 300
+shot phone-chat-actions-rewind-fork

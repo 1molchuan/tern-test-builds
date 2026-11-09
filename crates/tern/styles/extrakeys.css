@@ -1,0 +1,298 @@
+/* The key row (html.tn-phone, view/extrakeys.rs): eight caps just over the
+   software keyboard while a terminal has the keys, the pane stopping above
+   them. Each cap is 47pt wide in a 48pt bar and 44pt tall, labelled in
+   lowercase mono like the grid; a dim corner glyph marks one with
+   alternates. A cap tints the frame a finger lands (.tp-press) and fades in
+   .2s, with no dip, like the keyboard's own keys.
+
+   A cap stacks its faces: .ek-l, its layer (.ek-p at a prompt and .ek-a in
+   a full-screen program, cross-fading .2s with #tn-ph-keys.ek-full, or one
+   .ek-b for both), and .ek-c, the chord ctrl makes of it. Latching ctrl
+   (#tn-ph-keys.ek-chords) cross-fades the other seven to their chords in
+   150ms, staggered 15ms outward from ctrl; ctrl fills with the accent
+   (snappy) and draws a lock glyph once locked. Holding | or ~ buds .ek-pop,
+   the alternates, from the cap; its highlight (.ek-hl) follows the
+   finger. */
+
+html.tn-phone {
+	/* the bar */
+	--ek-bar: 48px;
+
+	#panel.ph-keys {
+		bottom: var(--ek-bar);
+	}
+	#tn-ph-keys {
+		position: fixed;
+		z-index: 30;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		height: var(--ek-bar);
+		display: grid;
+		grid-template-columns: repeat(8, minmax(0, 1fr));
+		gap: 1px;
+		padding: 2px 3px;
+		background: var(--page);
+		box-shadow: 0 -1px 0 var(--l2);
+		touch-action: none;
+		&[hidden] {
+			display: none;
+		}
+	}
+
+	/* ---------- a cap */
+	.ek-k {
+		position: relative;
+		min-width: 0;
+		border-radius: 8px;
+		background-color: var(--l1);
+		color: var(--t1);
+		font: 500 15px/1 var(--mono);
+		&.tp-press {
+			transition:
+				background-image 0.2s var(--out),
+				transform 0.2s var(--out);
+		}
+		&.ek-alt[aria-pressed='true'] {
+			color: var(--accent-ink);
+			background-color: rgb(from var(--accent-fill) r g b / 22%);
+		}
+	}
+	.ek-l,
+	.ek-f,
+	.ek-c {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+	.ek-l,
+	.ek-c {
+		transition: opacity 150ms var(--out);
+	}
+	.ek-f {
+		transition: opacity 0.2s var(--ease);
+	}
+	#tn-ph-keys.ek-full .ek-p,
+	#tn-ph-keys:not(.ek-full) .ek-a {
+		opacity: 0;
+	}
+	/* the corner glyph: the first alternate, or History's clock */
+	.ek-g {
+		position: absolute;
+		top: 4px;
+		right: 5px;
+		width: 11px;
+		height: 11px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		font: 500 11px/1 var(--mono);
+		color: var(--t4);
+		svg {
+			width: 11px;
+			height: 11px;
+		}
+	}
+
+	/* ---------- the chords ctrl makes of the other caps */
+	.ek-c {
+		flex-direction: column;
+		gap: 3px;
+		opacity: 0;
+	}
+	.ek-cc {
+		font: 500 14px/1 var(--mono);
+		color: var(--t1);
+	}
+	.ek-cn {
+		font: 500 11px/1 var(--sans);
+		color: var(--t3);
+	}
+	#tn-ph-keys.ek-chords {
+		.ek-k:not(.ek-ctl) .ek-l {
+			opacity: 0;
+		}
+		.ek-c {
+			opacity: 1;
+		}
+	}
+	/* outward from ctrl (the popover is the row's first child) */
+	#tn-ph-keys .ek-k {
+		&:nth-child(2),
+		&:nth-child(6) {
+			.ek-l,
+			.ek-c {
+				transition-delay: 15ms;
+			}
+		}
+		&:nth-child(7) {
+			.ek-l,
+			.ek-c {
+				transition-delay: 30ms;
+			}
+		}
+		&:nth-child(8) {
+			.ek-l,
+			.ek-c {
+				transition-delay: 45ms;
+			}
+		}
+		&:nth-child(9) {
+			.ek-l,
+			.ek-c {
+				transition-delay: 60ms;
+			}
+		}
+	}
+
+	/* ---------- ctrl: latched, it fills with the accent and underlines;
+	   locked, it shows the lock */
+	.ek-ctl {
+		&::before {
+			content: '';
+			position: absolute;
+			inset: 0;
+			border-radius: inherit;
+			background: rgb(from var(--accent-fill) r g b / 26%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent-fill) r g b / 70%);
+			opacity: 0;
+			transform: scale(0.86);
+			transition:
+				opacity 0.15s var(--out),
+				transform 0.5s spring(500ms, 0.15);
+		}
+		&::after {
+			content: '';
+			position: absolute;
+			left: calc(50% - 9px);
+			bottom: 6px;
+			width: 18px;
+			height: 2px;
+			border-radius: 1px;
+			background: var(--accent-ink);
+			opacity: 0;
+			transition: opacity 0.15s var(--out);
+		}
+		.ek-b {
+			transition: color 0.15s var(--out);
+		}
+		&[aria-pressed='true'] {
+			&::before {
+				opacity: 1;
+				transform: none;
+			}
+			&::after {
+				opacity: 1;
+			}
+			.ek-b {
+				color: var(--accent-ink);
+			}
+		}
+	}
+	.ek-lock {
+		position: absolute;
+		top: 4px;
+		right: 5px;
+		width: 11px;
+		height: 11px;
+		color: var(--accent-ink);
+		opacity: 0;
+		transform: scale(0.5);
+		transition:
+			opacity 0.15s var(--out),
+			transform 0.5s spring(500ms, 0.15);
+		svg {
+			width: 11px;
+			height: 11px;
+		}
+	}
+	.ek-ctl.ek-locked .ek-lock {
+		opacity: 1;
+		transform: none;
+	}
+
+	/* ---------- the alternates a held cap buds (snappy), over the row */
+	.ek-pop {
+		position: absolute;
+		z-index: 1;
+		bottom: calc(100% + 2px);
+		display: flex;
+		padding: 4px;
+		border-radius: 14px;
+		background: var(--pop-bg);
+		box-shadow:
+			0 0 0 0.5px var(--l3),
+			0 10px 28px rgb(0 0 0 / 38%);
+		backdrop-filter: blur(24px);
+		transform-origin: var(--ek-o) 100%;
+		animation: ekBud 0.5s spring(500ms, 0.15);
+		&[hidden] {
+			display: none;
+		}
+	}
+	.ek-hl {
+		position: absolute;
+		left: 4px;
+		top: 4px;
+		width: 44px;
+		height: 48px;
+		border-radius: 10px;
+		background: var(--accent-fill);
+		transition:
+			transform 0.5s spring(500ms, 0.15),
+			opacity 0.12s var(--out);
+	}
+	.ek-pop.ek-off .ek-hl {
+		opacity: 0;
+	}
+	.ek-i {
+		position: relative;
+		width: 44px;
+		height: 48px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		font: 500 20px/1 var(--mono);
+		color: var(--t1);
+		&[aria-selected='true'] {
+			color: #fff;
+		}
+	}
+	.ek-pop.ek-off .ek-i {
+		color: var(--t1);
+	}
+}
+
+@keyframes ekBud {
+	from {
+		opacity: 0;
+		transform: scale(0.4);
+	}
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+/* reduced motion: the chords cross-fade at once, the popover appears and
+   its highlight jumps; ctrl fills without growing */
+@media (prefers-reduced-motion: reduce) {
+	html.tn-phone {
+		#tn-ph-keys .ek-k .ek-l,
+		#tn-ph-keys .ek-k .ek-c {
+			transition-delay: 0s;
+		}
+		.ek-ctl::before,
+		.ek-lock {
+			transform: none;
+		}
+		.ek-pop {
+			animation: none;
+		}
+		.ek-hl {
+			transition: opacity 0.12s var(--out);
+		}
+	}
+}

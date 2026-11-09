@@ -300,9 +300,17 @@ pub fn line(text: &str, at: usize, down: bool) -> Option<usize> {
 	Some(byte_to_utf16(text, to))
 }
 
-/// How long expectations wait for a frame that matches one (ms of the
-/// document clock) before [`Predict`] drops them.
-pub const EXPECT_MS: f64 = 1000.0;
+/// How long expectations wait, after the latest input or match, for a frame
+/// that matches one (ms of the document clock) before [`Predict`] drops
+/// them.
+///
+/// Seconds: a program paced by frame credits holds its echo until the
+/// window acknowledges the frames before it, and over a phone's link during
+/// a streaming agent turn that takes more than a second. Dropping them
+/// sooner turns the slow echo into an outside change to the text the
+/// host's keyboard is editing (the typing vanishes; Android's keyboard drops
+/// the word it is composing).
+pub const EXPECT_MS: f64 = 5000.0;
 
 /// A program's text and caret (UTF-16): one it reported, or one it is
 /// expected to report ([`Predict`]).
@@ -372,15 +380,17 @@ pub enum Sent<'a> {
 /// When the program reports its state ([`Predict::reconcile`]): the newest
 /// expectation clears them all; an older one drops those through it; the
 /// state the program had when the oldest went out (the base) keeps them
-/// waiting; anything else drops them (its state wins). They go after
-/// [`EXPECT_MS`] without a match ([`Predict::expire`]).
+/// waiting; anything else drops them (its state wins). They go once
+/// [`EXPECT_MS`] pass with neither input nor a match ([`Predict::expire`]),
+/// so typing on while the program is slow never drops them.
 #[derive(Clone, Debug, Default)]
 pub struct Predict {
 	/// The program's state when the oldest pending expectation went out.
 	base:  Echo,
 	/// Pending expectations, oldest first.
 	queue: VecDeque<Echo>,
-	/// When the queue started or last matched (document ms).
+	/// When the latest expectation went out or one last matched (document
+	/// ms).
 	since: f64,
 }
 
@@ -396,8 +406,8 @@ impl Predict {
 	pub fn expect(&mut self, shown: impl FnOnce() -> Echo, next: Echo, now: f64) {
 		if self.queue.is_empty() {
 			self.base = shown();
-			self.since = now;
 		}
+		self.since = now;
 		self.queue.push_back(next);
 	}
 
@@ -408,7 +418,7 @@ impl Predict {
 	}
 
 	/// Whether the expectations have waited past [`EXPECT_MS`] at `now`
-	/// without a match.
+	/// since the latest input or match.
 	pub fn expired(&self, now: f64) -> bool {
 		!self.queue.is_empty() && now - self.since > EXPECT_MS
 	}
@@ -650,15 +660,21 @@ mod tests {
 	}
 
 	#[test]
-	fn expectations_expire_without_a_match() {
+	fn expectations_outlast_typing_and_expire_without_a_match() {
 		let mut p = typed_abc();
 		assert!(!p.expired(EXPECT_MS));
-		assert!(p.expired(EXPECT_MS + 1.0));
-		p.reconcile("", 0, EXPECT_MS + 1.0);
+		// Typing on while the program has not answered keeps them all.
+		p.expect(|| echo("", 0), echo("abcd", 4), EXPECT_MS);
+		assert!(!p.expired(2.0 * EXPECT_MS));
+		p.reconcile("", 0, 2.0 * EXPECT_MS);
+		assert_eq!(p.newest(), Some(&echo("abcd", 4)), "the program has not read it yet");
+		assert!(p.expired(2.0 * EXPECT_MS + 1.0));
+		p.reconcile("", 0, 2.0 * EXPECT_MS + 1.0);
 		assert_eq!(p.newest(), None);
 		// A new queue takes its base and clock afresh.
-		p.expect(|| echo("x", 1), echo("xy", 2), 5000.0);
-		p.reconcile("x", 1, 5500.0);
+		let at = 3.0 * EXPECT_MS;
+		p.expect(|| echo("x", 1), echo("xy", 2), at);
+		p.reconcile("x", 1, at + EXPECT_MS);
 		assert_eq!(p.newest(), Some(&echo("xy", 2)));
 	}
 

@@ -18,6 +18,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Stylesheets support `:has()`: style an element by what it holds or what follows it (`.card:has(> img)`, `li:has(+ li.sel)`)
+- Views can give a node hold actions (`actions.hold`), which a phone lists when the node is long-pressed, and a `toast` can carry an action button (`action`, `label`)
 
 ### Changed
 
@@ -28,10 +29,30 @@ versions (`src/changelog.rs`).
 - Relative times ("5m", "2 hours ago") read the same everywhere in Tern
 - Dragging tabs, Git refs or notebook cells near the edge of a list scrolls it
 - Search and filter fields have a clear button
+- The process monitor shows CPU, memory and GPU as cards with their recent history as graphs
+- Double-clicking a file in a command's list (such as `git status`) opens it beside the terminal
 
 #### iOS & Android
 
-- The drawer taps lightly when a swipe snaps it open or shut, and its tabs light up under your finger the moment you touch them
+- **Touch-first phone**: every screen is reworked for fingers, with rows and buttons big enough to hit, sheets that rise from the bottom, haptics, and Undo instead of confirmations
+- **The drawer is Home**: your host, a search pill in place of the command palette, what needs you, and every session; swipe a tab to Park or Close it
+- **One way back**: Back names where it goes (‹ Changes, ‹ Main), a swipe from the left edge goes back, and holding Back jumps further up
+- The top bar shows the tab's title and folder; tap the title to switch panes, tabs and Parked for later, and ⋯ for the pane's and tab's actions
+- **New** (+) creates any block in one tap, and **Watch** keeps a pane live in a small card you can drag to a corner
+- **Needs you**: the bell lists what waits on you, failed or finished, most urgent first; banners come one at a time, and Carly lives at the foot of the sheet (hold the bell or +)
+- A lost connection dims the pane and counts the seconds with Retry, holding the keys you type until the host is back
+- Agent approvals can be answered from the notification on the lock screen
+- **Terminal by touch**: hold a word to select it with handles, hold blank space for Terminal Actions, tap paths and links to open them, and stop a running command from a button
+- A row of keys above the keyboard (esc, tab, ctrl, alt, arrows); hold ↑ for this folder's command history, and Tab completions and Find dock above the keys
+- **Hold to act in omp chats**: hold a message, tool row or code block for its actions, including Edit & resend, Retry turn and Fork from here; code, diffs and output open full screen with Find, Run and the diff's unchanged lines, a rewind can be undone, and a Latest pill returns to the live turn
+- omp's pickers, panels and questions open as sheets; / and @ list commands and files above the composer (hold a file to peek at it), tapping a model uses it at once, and the model sheet sets the thinking level; Send is a button rather than a keycap hint, and Usage refreshes when you pull it down
+- **Subagents**: tap an agent in the Task card to open its chat, named with its status in the top bar; a chip over the composer opens all agents
+- **Git**: changes, diffs, history and branches are full pages; swipe a file to stage or discard it, pick lines by their −/+ chips, and commit from a pill at the bottom; hold a file to preview its first change, clone from a URL, GitHub or Gitea into a folder you pick, and undo a merge or a deleted branch from the toast
+- **Files** opens as a page at your folder; swipe a row to move, delete or insert its path, and hold it for a preview and every action
+- **Files open as pages**: long-press a path for Quick Look; Edit puts Undo and Redo in the top bar, edits save themselves, and find and replace dock above the keyboard
+- Images, SVG, 3D models, hex, CSV and Markdown files open in touch viewers: pinch to zoom, tap a byte or a row to inspect it
+- **Settings**: switches flip from anywhere on their row, Computers and hosts come first, a host's page counts down to its next reconnect, a scanned pairing code names the computer and its key before it connects, and themes preview live
+- SQLite, notebooks, task boards, the process monitor, profiles, the canvas and the browser keep their next action in a pill or dock at your thumb, with swipes on rows and cards
 
 ### Fixed
 
@@ -45,6 +66,10 @@ versions (`src/changelog.rs`).
 - A file edited from two places at once (another window, a remote host) no longer crashes Tern when the copies fall out of step: Tern reads the file again and shows both versions to choose from
 - Dragging a tab while the tab strip changes no longer crashes Tern
 - Agent chats and omp sessions on a remote host no longer crash Tern after it reconnects
+- In zsh with oh-my-zsh, the native prompt no longer shows a failed command as having succeeded
+- A zoomed SQLite plot no longer draws its line or bars outside the chart, and neighbouring axis labels no longer read the same
+- The first save of a notebook in a folder now writes its Jupyter checkpoint, so Revert to checkpoint has one to go back to
+- With ⌘ held, a path's underline follows it when the pane reflows (such as when a file opens beside it) instead of staying on blank cells
 
 #### Linux
 
@@ -55,10 +80,12 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - `tern remote` hosts on macOS no longer crash now and then when they start the session daemon
+- Stopping a profile recording no longer sometimes keeps recording for the full 20 seconds
 
 #### omp & agent chats
 
 - Typing after a full-width space in an agent chat no longer crashes it
+- On iPhone, iPad and Android, what you type in the composer no longer disappears while the agent is working
 
 #### Plugins
 

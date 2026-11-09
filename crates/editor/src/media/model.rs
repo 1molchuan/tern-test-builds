@@ -8,7 +8,8 @@
 //! the `ⓘ` popover `.ed-info.ed-mdl-info` when open. Its toolbar controls
 //! (`.ed-mdl-tools`: the navigation mode control `.ed-mdl-nav` when a VRML
 //! world allows several modes, Reset view and `ⓘ`) sit in the file view's
-//! tools slot.
+//! tools slot; driven by a finger ([`ModelView::set_touch`]), `.ed-mdl-pill`
+//! there too: `⌂` and one chip cycling the navigation modes.
 //!
 //! Loading: the file inflates (gzip) and parses on a worker
 //! ([`stencil_mesh::inflate`], then [`stencil_mesh::parse`] in the format its
@@ -580,6 +581,44 @@ pub struct ModelView {
 	view:         [f32; 2],
 	/// In a picture-in-picture glance: home, no input.
 	glance:       bool,
+	/// The phone's parts ([`ModelView::set_touch`]), mounted the first time
+	/// a finger drives the view.
+	touch_parts:  Option<TouchParts>,
+	/// The pill's `⌂` sent the camera home: it ticks when it lands.
+	homing:       bool,
+}
+
+/// The phone's parts in the tools slot (the pill there): `⌂` and the
+/// navigation chip (`Walk · Fly · Examine`, one tap to the next), which
+/// stand for the desktop's icon strip.
+#[derive(Clone, Copy, Debug)]
+struct TouchParts {
+	/// `.ed-mdl-navchip`: the navigation chip.
+	nav:   NodeId,
+	/// What the chip shows.
+	shown: Option<Navigate>,
+}
+
+/// What the `ⓘ` sheet shows of a model beyond [`ModelFacts`]: its size and
+/// its materials ([`ModelView::details`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModelDetails {
+	/// The bounds' extent, `7 × 3.9 × 6.5` (`None`: nothing drawn).
+	pub size:      Option<String>,
+	/// Its materials, in the file's order.
+	pub materials: Vec<ModelMaterial>,
+}
+
+/// A material as the `ⓘ` sheet lists it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModelMaterial {
+	/// Its name.
+	pub name:  String,
+	/// Its diffuse color, for the swatch (`None`: not defined).
+	pub color: Option<[u8; 3]>,
+	/// What it shows: its texture's name, `#5C9945`, `embedded image`,
+	/// `not defined`, `unlit · …`.
+	pub note:  String,
 }
 
 /// Model view `id`, through the host.
@@ -684,7 +723,61 @@ impl ModelView {
 			viewpoint: None,
 			view: [0.0, 0.0],
 			glance: false,
+			touch_parts: None,
+			homing: false,
 		}
+	}
+
+	/// Whether a finger drives the view (a phone, `.ed.touch`): the tools
+	/// slot (the pill there) shows `⌂` and, for a scene with several
+	/// navigation modes, one chip cycling them, in place of the desktop's
+	/// icon strip (hidden by the phone's stylesheet); orbiting drags
+	/// rubber-band at the poles.
+	pub fn set_touch<A: EditorHost>(&mut self, ui: &mut Ui<A>, on: bool) {
+		self.stage.set_elastic(on);
+		if !on || self.touch_parts.is_some() {
+			return;
+		}
+		let id = self.id;
+		let t = ui!(ui, self.tools =>
+			<span class="ed-ph ed-mdl-pill">
+				<button class="ed-mdl-home" aria-label="Home"
+					on:pointerdown={|_app: &mut A, ev| ev.stop()}
+					on:click={move |app: &mut A, _| touch_home(app, id)}><i:home/></button>
+				<button ref=nav class="ed-mdl-navchip" hidden
+					on:pointerdown={|_app: &mut A, ev| ev.stop()}
+					on:click={move |app: &mut A, _| touch_navigate(app, id)}/>
+			</span>
+		);
+		if let Some(&first) = ui.children(self.tools).first()
+			&& first != t.root
+		{
+			ui.insert_before(self.tools, t.root, Some(first));
+		}
+		self.touch_parts = Some(TouchParts { nav: t.nav, shown: None });
+		self.sync_nav(ui);
+	}
+
+	/// The size and materials the `ⓘ` sheet lists (empty before it
+	/// parsed).
+	pub fn details(&self) -> ModelDetails {
+		let Some(mesh) = &self.mesh else {
+			return ModelDetails::default();
+		};
+		let materials = mesh
+			.materials
+			.iter()
+			.enumerate()
+			.map(|(at, mat)| ModelMaterial {
+				name:  mat.name.clone(),
+				color: mat.diffuse.filter(|_| mat.defined).map(|[r, g, b]| {
+					let [r, g, b, _] = Rgba::new(r, g, b, 1.0).to_rgba8().0;
+					[r, g, b]
+				}),
+				note:  self.material_note(at, mat),
+			})
+			.collect();
+		ModelDetails { size: extent(mesh), materials }
 	}
 
 	/// `.ed-mdl`.
@@ -705,6 +798,22 @@ impl ModelView {
 				ui.remove(node);
 			}
 		}
+	}
+
+	/// Flies the camera home, as Reset view does (jumps under reduced
+	/// motion); the turntable stops.
+	pub fn reset<A: 'static>(&self, ui: &mut Ui<A>) {
+		self.stage.reset(ui);
+	}
+
+	/// Starts or stops the turntable ([`ModelStage::set_spin`]).
+	pub fn set_spin<A: 'static>(&self, ui: &mut Ui<A>, on: bool) {
+		self.stage.set_spin(ui, on);
+	}
+
+	/// Whether the turntable turns the model.
+	pub fn spinning(&self) -> bool {
+		self.stage.spinning()
 	}
 
 	/// Gives the model keyboard focus.
@@ -1314,6 +1423,15 @@ impl ModelView {
 		}
 		self.open_anchors(ui);
 		self.sync_nav(ui);
+		if self.homing {
+			if self.stage.touched() {
+				ui.wake_at(now + 16.0);
+			} else {
+				// Home: a light tick as it lands.
+				self.homing = false;
+				ui.after(0.0, |app: &mut A| app.feel(stencil_code::Feel::Light));
+			}
+		}
 		if self.popover.is_some() {
 			self.mark_bound(ui);
 		}
@@ -1585,30 +1703,7 @@ impl ModelView {
 				</div>
 			);
 			for (at, mat) in mesh.materials.iter().enumerate() {
-				let tex = self
-					.texture_of
-					.get(at)
-					.and_then(|slots| slots[Slot::Diffuse as usize])
-					.and_then(|t| self.textures.get(t));
-				let embedded =
-					matches!(&mat.diffuse_map, Some(Map { source: MapSource::Pixels(_), .. }));
-				let note = match (mat.defined, tex) {
-					(false, _) => String::from("not defined"),
-					(true, Some(t)) if matches!(t.state, TextureState::Missing) => {
-						format!("{} missing", image_name(t.path()))
-					},
-					(true, Some(t)) => image_name(t.path()),
-					(true, None) if embedded => String::from("embedded image"),
-					(true, None) => mat.diffuse.map_or_default(|[r, g, b]| {
-						let [r, g, b, _] = Rgba::new(r, g, b, 1.0).to_rgba8().0;
-						format!("#{r:02X}{g:02X}{b:02X}")
-					}),
-				};
-				let note = match (mat.unlit, note.is_empty()) {
-					(true, true) => String::from("unlit"),
-					(true, false) => format!("unlit · {note}"),
-					(false, _) => note,
-				};
+				let note = self.material_note(at, mat);
 				let row = ui!(ui, m.list =>
 					<li class="ed-mdl-mat">
 						<span ref=sw class="ed-mdl-sw" aria-hidden="true"/>
@@ -1658,6 +1753,36 @@ impl ModelView {
 		ui.light_dismiss(r.root, Some(self.info_btn), move |app: &mut A| {
 			with(app, id, |ui, v| v.close_info(ui));
 		});
+	}
+
+	/// What material `at` shows, as the popover and the `ⓘ` sheet note it:
+	/// its diffuse texture's name (`… missing` when it did not load), an
+	/// embedded image, its color `#5C9945`, or `not defined`; `unlit · `
+	/// before it when it ignores the lights.
+	fn material_note(&self, at: usize, mat: &stencil_mesh::Material) -> String {
+		let tex = self
+			.texture_of
+			.get(at)
+			.and_then(|slots| slots[Slot::Diffuse as usize])
+			.and_then(|t| self.textures.get(t));
+		let embedded = matches!(&mat.diffuse_map, Some(Map { source: MapSource::Pixels(_), .. }));
+		let note = match (mat.defined, tex) {
+			(false, _) => String::from("not defined"),
+			(true, Some(t)) if matches!(t.state, TextureState::Missing) => {
+				format!("{} missing", image_name(t.path()))
+			},
+			(true, Some(t)) => image_name(t.path()),
+			(true, None) if embedded => String::from("embedded image"),
+			(true, None) => mat.diffuse.map_or_default(|[r, g, b]| {
+				let [r, g, b, _] = Rgba::new(r, g, b, 1.0).to_rgba8().0;
+				format!("#{r:02X}{g:02X}{b:02X}")
+			}),
+		};
+		match (mat.unlit, note.is_empty()) {
+			(true, true) => String::from("unlit"),
+			(true, false) => format!("unlit · {note}"),
+			(false, _) => note,
+		}
 	}
 
 	/// What did not load, and why: files the parse needed, libraries,
@@ -1765,6 +1890,18 @@ impl ModelView {
 	fn sync_nav<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
 		let modes = self.stage.modes();
 		let mode = self.stage.mode();
+		// The phone's chip: the mode in effect, while there are several.
+		if let Some(p) = self.touch_parts.as_mut() {
+			let shown = (modes.len() > 1).then_some(mode);
+			if p.shown != shown {
+				p.shown = shown;
+				ui.set_attr(p.nav, "hidden", shown.is_none());
+				if let Some(mode) = shown {
+					ui.set_text(p.nav, mode.label());
+					ui.set_attr(p.nav, "aria-label", format!("Navigation: {}", mode.label()));
+				}
+			}
+		}
 		if let Some((seg, shown)) = &self.nav
 			&& *shown == modes
 		{
@@ -1861,6 +1998,34 @@ fn navigate<A: EditorHost>(app: &mut A, id: u64, value: &str) {
 		v.stage.set_mode(ui, mode);
 		v.focus(ui);
 	});
+}
+
+/// The pill's `⌂`: the camera flies home (a cut under reduced motion),
+/// ticking as it lands.
+fn touch_home<A: EditorHost>(app: &mut A, id: u64) {
+	with(app, id, |ui, v| {
+		v.stage.reset(ui);
+		v.homing = true;
+		let now = ui.now;
+		ui.wake_at(now);
+	});
+}
+
+/// The pill's navigation chip: the scene's next navigation mode
+/// (`Walk · Fly · Examine`), with a selection tick.
+fn touch_navigate<A: EditorHost>(app: &mut A, id: u64) {
+	let moved = with(app, id, |ui, v| {
+		let modes = v.stage.modes();
+		let at = modes.iter().position(|&m| m == v.stage.mode())?;
+		let next = *modes.get((at + 1) % modes.len())?;
+		v.stage.set_mode(ui, next);
+		v.sync_nav(ui);
+		Some(())
+	})
+	.flatten();
+	if moved.is_some() {
+		app.feel(stencil_code::Feel::Selection);
+	}
 }
 
 /// A viewpoint button of the popover: the view goes there.
@@ -1978,14 +2143,7 @@ fn rows(format: Format, mesh: &Mesh, bytes: u64) -> Vec<(&'static str, String)> 
 			rows.push((label, stencil_code::find::thousands(n)));
 		}
 	}
-	if let Some(b) = mesh.bounds() {
-		let mut size = String::new();
-		for (i, axis) in (0..3).map(|i| b.max[i] - b.min[i]).enumerate() {
-			if i > 0 {
-				size.push_str(" × ");
-			}
-			let _ = write!(size, "{}", fmt_len(axis));
-		}
+	if let Some(size) = extent(mesh) {
 		rows.push(("Size", size));
 	}
 	rows.push(("File size", human_size(bytes)));
@@ -1993,6 +2151,19 @@ fn rows(format: Format, mesh: &Mesh, bytes: u64) -> Vec<(&'static str, String)> 
 		rows.push(("Skipped", count(s.skipped, "record", "records")));
 	}
 	rows
+}
+
+/// The bounds' extent, `7 × 3.9 × 6.5` (`None` when nothing is drawn).
+fn extent(mesh: &Mesh) -> Option<String> {
+	let b = mesh.bounds()?;
+	let mut size = String::new();
+	for (i, axis) in (0..3).map(|i| b.max[i] - b.min[i]).enumerate() {
+		if i > 0 {
+			size.push_str(" × ");
+		}
+		let _ = write!(size, "{}", fmt_len(axis));
+	}
+	Some(size)
 }
 
 /// A model length to three significant digits, without a pointless

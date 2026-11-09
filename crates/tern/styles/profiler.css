@@ -761,3 +761,9 @@
 		width: 120px;
 	}
 }
+
+/* the phone's page header and frame readout (profiler-phone.css) */
+.fl-ph,
+.fl-ph-foot {
+	display: none;
+}

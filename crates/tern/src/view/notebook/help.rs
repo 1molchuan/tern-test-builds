@@ -90,9 +90,15 @@ enum Shown {
 }
 
 impl Help {
-	/// Whether a pause or a request is under way (world commands wait).
-	pub const fn busy(&self) -> bool {
-		self.due || self.asked.is_some() || self.name.is_some()
+	/// Whether a request is under way: out to the kernel, or by name waiting
+	/// for it to start (world commands wait).
+	pub const fn asking(&self) -> bool {
+		self.asked.is_some() || self.name.is_some()
+	}
+
+	/// Whether the pause after a caret move runs (world commands wait it out).
+	pub const fn pausing(&self) -> bool {
+		self.due
 	}
 
 	/// Sends a request by name that waited for the kernel to start.
@@ -113,7 +119,7 @@ impl Help {
 	/// What `state` reports.
 	pub fn state(&self) -> serde_json::Value {
 		serde_json::json!({
-			"asking": self.busy(),
+			"asking": self.due || self.asking(),
 			"shown": match self.shown {
 				Some(Shown::Help(_)) => "help",
 				Some(Shown::Hint) => "hint",

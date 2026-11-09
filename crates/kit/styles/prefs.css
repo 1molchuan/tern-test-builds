@@ -1580,6 +1580,398 @@
 		}
 	}
 }
+/* stacked, a finger's grammar (prefs.rs: set_stacked): Back says where it goes (‹ Settings), the list's
+   title is large over the search pill and its pages sit in grouped cards; a page's name is centered and
+   its headline and lead give way to the rows. Rows: a tap anywhere flips a switch (51×31), a few choices
+   are a full-width segment under the label, many are a menu at the row's end, a stepper's halves are
+   46px with its value tappable to type, a text row shows its value and pushes its editor. A hint's
+   first sentence is the subtitle, the rest a footnote under the group. */
+.pf.sheet.stack {
+	.pf-brand {
+		position: relative;
+		height: 52px;
+		padding: 0 6px;
+	}
+	.pf-back {
+		display: flex;
+		align-items: center;
+		width: auto;
+		max-width: 46%;
+		height: 44px;
+		gap: 0;
+		padding: 0 10px 0 2px;
+		border-radius: 10px;
+		color: var(--t1);
+		.ico {
+			flex: none;
+			width: 24px;
+			height: 24px;
+			transform: scaleX(-1);
+		}
+		&:active {
+			background-color: var(--l1);
+		}
+	}
+	.pf-back-l {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 17px;
+		letter-spacing: -0.01em;
+	}
+	.pf-name {
+		position: absolute;
+		left: 50%;
+		max-width: 44%;
+		transform: translateX(-50%);
+		text-align: center;
+		pointer-events: none;
+	}
+	&.listing,
+	&.searching {
+		.pf-brand {
+			flex-wrap: wrap;
+			height: auto;
+			padding-top: 4px;
+		}
+		.pf-name {
+			position: static;
+			flex: 1 1 100%;
+			max-width: none;
+			transform: none;
+			padding: 4px 14px 12px;
+			text-align: left;
+			font-size: 32px;
+			line-height: 38px;
+			letter-spacing: -0.03em;
+		}
+		.pf-search {
+			height: 44px;
+			.fld-x {
+				width: 32px;
+				height: 32px;
+			}
+		}
+	}
+	/* a finger leaves no focus ring behind; a row's words wrap rather than cut beside a chip */
+	&.listing .pf-nav .nav-row {
+		white-space: normal;
+		&:focus-visible {
+			box-shadow: none;
+		}
+	}
+	/* a finger leaves no focus ring behind */
+	.pf-back:focus-visible,
+	.nav-row:focus-visible,
+	.pf-row:focus-visible {
+		box-shadow: none;
+		outline: none;
+	}
+	&.listing {
+		.pf-groups > .pf-group,
+		.pf-groups > .pf-group:not(:first-child) {
+			padding: 0 16px;
+			margin: 0;
+		}
+		.nav-head {
+			padding: 18px 4px 8px;
+		}
+		.pf-items {
+			border-radius: 12px;
+			overflow: hidden;
+			background: var(--card);
+			box-shadow: 0 0 0 1px var(--l2);
+			> .nav-row:not(:first-child) {
+				box-shadow: inset 0 1px 0 var(--l1);
+			}
+		}
+		.pf-nav .nav-row {
+			min-height: 64px;
+			padding: 10px 14px 10px 16px;
+			&:hover {
+				background: transparent;
+			}
+			&:active,
+			&.on:active {
+				background-color: var(--l1);
+			}
+		}
+	}
+	.tn-pf-chip {
+		display: inline-flex;
+		align-items: center;
+		flex: none;
+		gap: 6px;
+		height: 24px;
+		padding: 0 10px;
+		border-radius: 999px;
+		font-size: 12.5px;
+		color: var(--warn);
+		background: rgb(from var(--warn) r g b/12%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/28%);
+		.d {
+			width: 6px;
+			height: 6px;
+			border-radius: 50%;
+			background: currentColor;
+		}
+		&[data-tone='bad'] {
+			color: var(--bad);
+			background: rgb(from var(--bad) r g b/12%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/28%);
+		}
+	}
+	/* a page: no eyebrow, headline or lead over its rows */
+	.pf-head:not(.pf-found) {
+		display: none;
+	}
+	.pf-found {
+		display: none;
+	}
+	.pf-doc {
+		padding-top: 4px;
+		&.pf-push {
+			animation: pfPush 0.32s var(--out);
+		}
+		&.pf-pop {
+			animation: pfPop 0.26s var(--out);
+		}
+	}
+	.pf-sec-t {
+		padding-left: 4px;
+		font-size: 13px;
+	}
+	.pf-row {
+		min-height: 64px;
+		padding: 10px 16px;
+		&.stack {
+			flex-direction: column;
+			align-items: stretch;
+			gap: 10px;
+			padding: 12px 16px 14px;
+			.pf-ctl {
+				margin-left: 0;
+			}
+		}
+		&.pf-link:active {
+			background-color: var(--l1);
+		}
+		&.pf-flash {
+			animation: pfFlash 0.7s var(--out);
+		}
+	}
+	.pf-rows > .pf-row:first-child {
+		border-radius: 12px 12px 0 0;
+	}
+	.pf-rows > .pf-row:last-child {
+		border-radius: 0 0 12px 12px;
+	}
+	.pf-rows > .pf-row:only-child {
+		border-radius: 12px;
+	}
+	.pf-lbl {
+		.t {
+			font-size: 15px;
+		}
+		.h {
+			font-size: 13px;
+			line-height: 18px;
+		}
+	}
+	.pf-fn {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: 8px 6px 0;
+		font-size: 12.5px;
+		line-height: 17px;
+		color: var(--t3);
+		p {
+			margin: 0;
+		}
+	}
+	&.searching .pf-fn {
+		display: none;
+	}
+	/* switch: 51×31 */
+	.pf-sw {
+		width: 51px;
+		height: 31px;
+		.knob {
+			top: 2px;
+			left: 2px;
+			width: 27px;
+			height: 27px;
+			transition:
+				left 0.5s spring(0.5s, 0.15),
+				width 0.2s var(--out);
+		}
+		&.on .knob {
+			left: 22px;
+		}
+		&:active .knob {
+			width: 31px;
+		}
+		&.on:active .knob {
+			left: 18px;
+		}
+	}
+	/* a few choices: a full-width 44px segment */
+	.pf-row.stack .pf-seg {
+		height: 44px;
+		border-radius: 12px;
+		button {
+			height: 40px;
+			border-radius: 10px;
+			font-size: 14px;
+		}
+	}
+	/* many choices: the value and a chevron, a menu under it */
+	.pf-pick {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		height: 44px;
+		padding: 0 4px 0 12px;
+		border-radius: 10px;
+		font-size: 15px;
+		color: var(--t2);
+		.ico {
+			width: 16px;
+			height: 16px;
+			color: var(--t3);
+		}
+		&:active {
+			background-color: var(--l1);
+		}
+	}
+	/* a stepper: 46px halves, the value tappable */
+	.pf-step {
+		height: 44px;
+		border-radius: 12px;
+		button {
+			width: 46px;
+			height: 44px;
+			border-radius: 12px;
+			&:active {
+				background-color: var(--l2);
+			}
+		}
+		.v.tap {
+			display: grid;
+			place-items: center;
+			min-width: 72px;
+			height: 44px;
+		}
+	}
+	.pf-step-in {
+		width: 88px;
+		height: 36px;
+		border: none;
+		border-radius: 8px;
+		text-align: center;
+		font-size: 15px;
+		color: var(--t1);
+		background: var(--l1);
+	}
+	/* a text row: its value, a chevron */
+	.pf-val {
+		max-width: 52vw;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 14px;
+		color: var(--t1);
+		.dim {
+			color: var(--t3);
+		}
+		&.empty {
+			color: var(--t4);
+		}
+	}
+	.pf-chev {
+		display: flex;
+		color: var(--t4);
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+	}
+	.pf-row.pf-link .pf-ctl {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	/* the editor */
+	.pf-edit {
+		.pf-in {
+			height: 44px;
+			font-size: 16px;
+			color: var(--t1);
+		}
+		.pf-pick-s {
+			display: flex;
+			align-items: center;
+			width: 100%;
+			min-height: 48px;
+			text-align: left;
+			font-size: 15px;
+			.pf-chk {
+				margin-left: auto;
+				color: var(--accent-ink);
+			}
+			&:active {
+				background-color: var(--l1);
+			}
+		}
+	}
+	/* search: each section says where it lives, and goes there */
+	.pf-part-h {
+		display: none;
+	}
+	.pf-crumb {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		min-height: 32px;
+		padding: 0 4px;
+		font-size: 12px;
+		color: var(--t3);
+		.s {
+			color: var(--t4);
+		}
+		.ico {
+			width: 12px;
+			height: 12px;
+			margin-left: 2px;
+		}
+		&:active {
+			color: var(--t1);
+		}
+	}
+	.pf-crumb + .pf-sec-t {
+		display: none;
+	}
+}
+@keyframes pfFlash {
+	from {
+		background-color: rgb(from var(--accent) r g b/18%);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.pf.sheet.stack .pf-doc {
+		&.pf-push,
+		&.pf-pop {
+			animation: pfFade 0.15s linear;
+		}
+	}
+}
+@keyframes pfFade {
+	from {
+		opacity: 0;
+	}
+}
 @keyframes pfPush {
 	from {
 		opacity: 0;

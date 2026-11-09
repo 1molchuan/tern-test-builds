@@ -42,7 +42,9 @@
 //! with a `focus` event instead. A double click selects the word under it
 //! in the text itself, whole wherever the caret or a decoration splits its
 //! drawing, and dragging on extends that selection by words. Undo goes to
-//! the program as an `undo` event: the text's history is the program's.
+//! the program as an `undo` event: the text's history is the program's. On
+//! a phone ⌫ at the end of a token omp styles `strong` (a file reference,
+//! a mention, a skill) deletes the whole token, as omp's own editor does.
 //!
 //! Until the program echoes input sent to it (typing and ⌫ its host
 //! reports, [`sent`]; each `edit` event), native editing works on the text
@@ -379,6 +381,9 @@ struct Ed {
 	anchor:   Option<usize>,
 	/// The decorations as last sent.
 	decor:    Vec<Decor>,
+	/// ⌫ at a token's end takes the whole token ([`Ed::sel_for`]; a
+	/// phone's, where there is no word-wise delete to reach for).
+	atomic:   bool,
 	/// The program edits modally (a vim `mode`) or not at all (`readonly`):
 	/// native editing steps aside.
 	modal:    bool,
@@ -503,6 +508,23 @@ pub struct Edited {
 }
 
 impl Ed {
+	/// The selection `op` works on at `cursor` (UTF-16) in the text drawn:
+	/// with [`Ed::atomic`], nothing selected and ⌫ at the end of a token,
+	/// the token, so ⌫ deletes it whole (a decoration styled `strong`:
+	/// omp's file references, mentions and skills); else the selection.
+	fn sel_for(&self, op: Op<'_>, cursor: usize) -> Option<Sel> {
+		let erase = op == Op::Command(EditCommand::DeleteBackward);
+		if !self.atomic || !erase || self.sel.is_some_and(|s| !s.is_empty()) {
+			return self.sel;
+		}
+		self
+			.decor
+			.iter()
+			.find(|d| d.from < d.to && d.to == cursor && d.s.split_whitespace().any(|t| t == "strong"))
+			.map(|d| Sel { anchor: d.from, head: d.to })
+			.or(self.sel)
+	}
+
 	/// The text and caret native editing works on at `now`: the program's
 	/// newest expected state ([`editing::Predict`]), else the text it last
 	/// sent with the caret drawn. `None` before the first draw.
@@ -869,6 +891,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ed.anchor = anchor;
 	ed.modal = mode.is_some() || readonly;
 	ed.decor = decor;
+	ed.atomic = cx.env.phone;
 	let ahead = ed.ahead_shown(&shown, ui.now).into_owned();
 	ui.toggle_class(el, "empty", text.is_empty() && ahead.is_empty());
 	let (cursor, anchor) = ed.selection();
@@ -1066,8 +1089,13 @@ pub fn accepts<A: 'static>(ui: &Ui<A>, m: &Mounted, op: Op<'_>) -> bool {
 		return false;
 	};
 	let current = !ui.styles().dirty && !ui.layout().dirty && d.text == text;
+	let sel = if d.text == text {
+		ed.sel_for(op, cursor)
+	} else {
+		ed.sel
+	};
 	let mut goal = ed.goal;
-	editing::plan(text, cursor, ed.sel, op, |at, m| {
+	editing::plan(text, cursor, sel, op, |at, m| {
 		let runs = runs(ui, flow, d.text.len()).filter(|_| current);
 		drawn(ui, runs.as_deref(), text, at, m, &mut goal)
 	})
@@ -1092,6 +1120,9 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 	let Echo { text, cursor } = ed.echo(now)?;
 	let flow = ed.text?;
 	let drawn_text = ed.drawn.as_ref().is_some_and(|d| d.text == text);
+	if drawn_text {
+		ed.sel = ed.sel_for(op, cursor);
+	}
 	let runs = runs(ui, flow, text.len()).filter(|_| drawn_text);
 	let mut goal = ed.goal;
 	let plan = editing::plan(&text, cursor, ed.sel, op, |at, m| {

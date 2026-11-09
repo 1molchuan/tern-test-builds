@@ -1,0 +1,15 @@
+# Every merge conflict resolved on an iPhone (files-open-09): Keep Ours, then Take Theirs, each one
+# undoable edit; both blocks show tinted with what was kept, the pill reads `0 left` and
+# `✓ Stage Resolved` is lit (it saves, stages the file and goes back to the page under).
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file scratch rows.rs
+click .ed-mg-card .ed-mg-ours
+wait 300
+click .ed-mg-card .ed-mg-theirs
+wait 900
+shot phone-files-open-diff-resolved

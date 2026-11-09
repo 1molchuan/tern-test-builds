@@ -28,10 +28,20 @@
 //! `data-role="lens.<id>"` (unless the node has a `role`) and
 //! `data-state`, for sheets.
 //!
-//! DOM: `div.sf-block[data-role][data-state](.failed) > div.sf-block-bar >
-//! [span.sf-block-lens > (span.sf-block-ic + span.lbl), div.sf-block-seg >
-//! button.sf-block-opt × 2, button.sf-block-copy] + div.sf-block-body (the
-//! shown child) + div.sf-block-foot > [span.sf-badge + span.sf-block-took]`.
+//! The toolbar also holds the failed status as a pill (`✕ 101 · 1.4s · ⋯`,
+//! `button.sf-block-fail[data-grid-menu]`), which only a touch host's sheet
+//! shows (Tern's phone, in place of the foot and the hover): a tap on it
+//! opens the grid's menu (`data-grid-menu`, `stencil_termview`). The
+//! segmented control says which side is on (`data-on`, for a sliding thumb),
+//! and a block the user switched carries `.sf-picked` (the body's
+//! cross-fade).
+//!
+//! DOM: `div.sf-block[data-role][data-state](.failed)(.sf-picked) >
+//! div.sf-block-bar > [span.sf-block-lens > (span.sf-block-ic + span.lbl),
+//! button.sf-block-fail > (span.x + span.lbl + span.more),
+//! div.sf-block-seg[data-on] > button.sf-block-opt × 2, button.sf-block-copy]
+//! then div.sf-block-body (the shown child) and div.sf-block-foot >
+//! [span.sf-badge + span.sf-block-took]`.
 
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
@@ -102,6 +112,10 @@ struct Block {
 	icon:   Option<NodeId>,
 	/// The lens label text.
 	label:  Option<NodeId>,
+	/// The failed status pill.
+	fail:   Option<NodeId>,
+	/// Its text.
+	failed: Option<NodeId>,
 	/// The Native/Raw control.
 	seg:    Option<NodeId>,
 	/// Its Native button.
@@ -182,6 +196,24 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	let label = ui.create(Tag::Span);
 	ui.add_class(label, "lbl");
 	ui.append(lens, label);
+	let fail = ui.create(Tag::Button);
+	ui.add_class(fail, "sf-block-fail");
+	ui.add_class(fail, "sf-hidden");
+	ui.set_attr(fail, "data-grid-menu", "");
+	ui.set_attr(fail, "title", "Command failed");
+	ui.set_attr(fail, "aria-label", "Command failed: more actions");
+	ui.append(bar, fail);
+	let x = ui.create(Tag::Span);
+	ui.add_class(x, "x");
+	ui.append_text(x, "✕");
+	ui.append(fail, x);
+	let failed = ui.create(Tag::Span);
+	ui.add_class(failed, "lbl");
+	ui.append(fail, failed);
+	let more = ui.create(Tag::Span);
+	ui.add_class(more, "more");
+	ui.append_text(more, "· ⋯");
+	ui.append(fail, more);
 	let seg = ui.create(Tag::Div);
 	ui.add_class(seg, "sf-block-seg");
 	ui.set_attr(seg, "role", "group");
@@ -234,6 +266,8 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 		lens: Some(lens),
 		icon: Some(icon),
 		label: Some(label),
+		fail: Some(fail),
+		failed: Some(failed),
 		seg: Some(seg),
 		native: Some(native),
 		raw: Some(raw),
@@ -300,10 +334,23 @@ fn chrome<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, p: Props<'_>) {
 	if let Some(foot) = b.foot {
 		ui.toggle_class(foot, "sf-hidden", exit.is_none() && took.is_none());
 	}
+	if let (Some(fail), Some(text)) = (b.fail, b.failed) {
+		ui.clear_children(text);
+		if let Some(code) = exit {
+			let line = took
+				.as_ref()
+				.map_or_else(|| code.to_string(), |took| format!("{code} · {took}"));
+			ui.append_text(text, &line);
+		}
+		ui.toggle_class(fail, "sf-hidden", exit.is_none());
+	}
 }
 
 /// Shows which of Native/Raw is on.
 fn pressed<A: 'static>(ui: &mut Ui<A>, b: &Block, show_raw: bool) {
+	if let Some(seg) = b.seg {
+		ui.set_attr(seg, "data-on", if show_raw { "raw" } else { "native" });
+	}
 	for (button, on) in [(b.native, !show_raw), (b.raw, show_raw)] {
 		if let Some(button) = button {
 			ui.toggle_class(button, "on", on);
@@ -323,6 +370,9 @@ fn choose<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, show_raw: bool) 
 	}
 	pressed(ui, b, show_raw);
 	let key = b.key.clone();
+	if let Some(m) = st.nodes.get(id) {
+		ui.add_class(m.el, "sf-picked");
+	}
 	st.raw.insert(key, show_raw);
 	st.redraw(id);
 }

@@ -21,7 +21,7 @@ pub const COMMANDS: CommandSet = CommandSet::new("webview", &[
 		"SEL EVENT...",
 		"what the element's web view reports, as a page would: \
 		 title|url|failed|new-window|inspector-page|inspector-unavailable|media-blocked \"TEXT\", \
-		 loading P, history BACK FORWARD, focus on|off or security-key",
+		 loading P, history BACK FORWARD, focus on|off, scrolled Y down|up or security-key",
 	),
 	Form::text(
 		"webcall",
@@ -39,7 +39,8 @@ pub const COMMANDS: CommandSet = CommandSet::new("webview", &[
 /// history goes back and forward (`true`/`false`), keyboard focus, a new
 /// window it asks for, where its Web Inspector is when it did not open in a
 /// window of its own, a security key (WebAuthn) request the engine could not
-/// serve, audio or video the engine cannot load. Delivered to the targeted
+/// serve, audio or video the engine cannot load, a scroll to offset `Y` (CSS
+/// px) moving down or up. Delivered to the targeted
 /// document, which then updates.
 ///
 /// # Errors
@@ -57,13 +58,14 @@ pub fn webview(driver: &mut dyn Driver, args: &[Token]) -> Result<Option<Json>, 
 
 /// Reads `SELECTOR title|url|failed|new-window|inspector-page|
 /// inspector-unavailable|media-blocked "TEXT"`, `SELECTOR loading P`,
-/// `SELECTOR history BACK FORWARD`, `SELECTOR focus on|off` and `SELECTOR
-/// security-key` (the words after `webview`).
+/// `SELECTOR history BACK FORWARD`, `SELECTOR focus on|off`, `SELECTOR
+/// scrolled Y down|up` and `SELECTOR security-key` (the words after
+/// `webview`).
 fn parse_webview(args: &[Token]) -> Result<(String, WebEvent), String> {
 	const USAGE: &str =
 		"webview: expected SELECTOR \
 		 title|url|failed|new-window|inspector-page|inspector-unavailable|media-blocked \"TEXT\", \
-		 loading P, history BACK FORWARD, focus on|off or security-key";
+		 loading P, history BACK FORWARD, focus on|off, scrolled Y down|up or security-key";
 	let [selector, kind, value @ ..] = args else {
 		return Err(USAGE.to_owned());
 	};
@@ -103,6 +105,13 @@ fn parse_webview(args: &[Token]) -> Result<(String, WebEvent), String> {
 		"focus" => match value {
 			[on] => WebEvent::Focus(flag(on, "on", "off")?),
 			_ => return Err("webview focus: expected on|off".to_owned()),
+		},
+		"scrolled" => match value {
+			[y, way] => {
+				let y = Args { head: "webview scrolled", args: std::slice::from_ref(y) }.num(0, "Y")?;
+				WebEvent::Scrolled { y, down: flag(way, "down", "up")? }
+			},
+			_ => return Err("webview scrolled: expected Y down|up".to_owned()),
 		},
 		"security-key" => {
 			Args { head: "webview security-key", args: value }.arity(0)?;
@@ -290,9 +299,18 @@ mod tests {
 			read("webview .page media-blocked \"Install WPE WebKit\""),
 			page(WebEvent::MediaBlocked("Install WPE WebKit".to_owned()))
 		);
+		assert_eq!(
+			read("webview .page scrolled 640 down"),
+			page(WebEvent::Scrolled { y: 640.0, down: true })
+		);
+		assert_eq!(
+			read("webview .page scrolled 0 up"),
+			page(WebEvent::Scrolled { y: 0.0, down: false })
+		);
 		let usage = "webview: expected SELECTOR \
 		             title|url|failed|new-window|inspector-page|inspector-unavailable|media-blocked \
-		             \"TEXT\", loading P, history BACK FORWARD, focus on|off or security-key";
+		             \"TEXT\", loading P, history BACK FORWARD, focus on|off, scrolled Y down|up or \
+		             security-key";
 		let error = |line| read(line).unwrap_err();
 		assert_eq!(error("webview .page"), usage);
 		assert_eq!(error("webview .page reload"), usage);
@@ -301,6 +319,11 @@ mod tests {
 		assert_eq!(
 			error("webview .page loading soon"),
 			"webview loading: expected number for P, got \"soon\""
+		);
+		assert_eq!(error("webview .page scrolled 640"), "webview scrolled: expected Y down|up");
+		assert_eq!(
+			error("webview .page scrolled 640 sideways"),
+			"webview scrolled: expected down|up, got \"sideways\""
 		);
 		assert_eq!(
 			error("webview .page history true"),

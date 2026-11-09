@@ -1,0 +1,1021 @@
+//! A terminal's program on the phone shell ([`super::phone`]).
+//!
+//! It covers while it runs, when it ends, when its pane crashes. Every part
+//! shows on the phone only; the desktop keeps its pane menu, its exit card and
+//! its crashed page.
+//!
+//! - [`confirm`]: the iOS action sheet a destructive action asks with: a card
+//!   naming the action and its exact scope over a hairline and the red action,
+//!   Cancel in a card of its own below, over a scrim (`role=alertdialog`, focus
+//!   kept inside). It rises (smooth) and leaves as a half-time fade; Esc, the
+//!   scrim and Cancel cancel; confirming plays a warning haptic.
+//!   [`confirm_clear`] is Clear's
+//!   ([`Command::Clear`](super::commands::Command::Clear) on the phone): the
+//!   lines and command blocks it removes, from which shell, in which directory.
+//! - The Stop pill: while a program runs in the focused shell (`OSC 133;C`) a
+//!   glass `■ Stop` floats at the pane's foot, on the right. A tap sends ^C as
+//!   the key row's ctrl would; a hold grows the signal menu out of it
+//!   (Interrupt, Suspend, Quit, then a red Kill naming the foreground process
+//!   and its pid, which confirms first and SIGKILLs its process group). The
+//!   pane wears `ta-running` meanwhile, which moves the terminal's back-to-live
+//!   capsule (`.tv-back`) to the left.
+//! - The exited bar ([`super::stage`]'s card on the phone): the scrollback
+//!   stays at full contrast, ended by a dim exit line, and a bar in the thumb's
+//!   reach offers Restart shell ([`restart`]) and Close block
+//!   ([`close_undoable`]: parked behind an Undo toast until it runs out). A
+//!   remote shell whose host dropped offers Reconnect instead.
+//! - The crash bar: a crashed pane's page keeps its game; Report (copies the
+//!   details), Close and Reload sit in a bar at its foot.
+//!
+//! Its look is `styles/term-run.css`.
+
+use stencil_kit::ToastLevel;
+use stencil_tern_icons::Icon;
+use stencil_ui::{Component, Event, Key, NodeId, PointerButton, TimerId, ui};
+
+use super::{
+	Tern,
+	guard::{self, Target},
+	phone,
+	touch::{self, Haptic},
+};
+use crate::session::Pane;
+
+/// How long a press on Stop holds before the signal menu grows (ms).
+const HOLD_MS: f64 = 500.0;
+/// How long the Stop pill takes to fade once the prompt is back (ms,
+/// `term-run.css`).
+const FADE_MS: f64 = 200.0;
+/// How long the confirm sheet takes to leave (ms, `term-run.css`): half its
+/// rise.
+const LEAVE_MS: f64 = 250.0;
+/// How long a closed block waits, parked, for its Undo (ms).
+const UNDO_MS: f64 = 5000.0;
+/// How long Report says it copied (ms).
+const COPIED_MS: f64 = 1500.0;
+/// How long after Reload the crashed page is checked again (ms): the fresh
+/// mount runs in the next frame's tick.
+const RELOAD_CHECK_MS: f64 = 200.0;
+
+/// The phone's running, exited and crashed parts (a field of [`Tern`]).
+#[derive(Default)]
+pub struct TermRun {
+	/// The Stop pill, while a program runs in the focused shell.
+	stop:    Option<Stop>,
+	/// The confirm sheet, while it shows.
+	sheet:   Option<Sheet>,
+	/// The crashed pane's bar, while the focused pane shows a crashed page.
+	crash:   Option<CrashBar>,
+	/// Blocks Close block parked, waiting for their Undo.
+	closing: Vec<u64>,
+}
+
+/// The Stop pill in pane `pane`.
+struct Stop {
+	/// The pane it floats in.
+	pane:  u64,
+	/// `.ta-stop`, holding the menu over the pill.
+	root:  NodeId,
+	/// `.ta-stop-pill`.
+	pill:  NodeId,
+	/// `.ta-sig` and its scrim while the signal menu shows.
+	menu:  Option<(NodeId, NodeId)>,
+	/// The pending hold.
+	timer: Option<TimerId>,
+	/// The press held into the menu: its lift sends nothing.
+	held:  bool,
+	/// The command it stops (its generation): a Kill dismisses the pill
+	/// until the next command.
+	gone:  Option<u64>,
+}
+
+/// The confirm sheet.
+struct Sheet {
+	/// `.ta-cf`.
+	root: NodeId,
+	/// What had focus before it: it gets it back.
+	prev: Option<NodeId>,
+	/// What confirming runs.
+	then: Option<Confirmed>,
+}
+
+/// What a confirm sheet runs once its action is confirmed.
+type Confirmed = Box<dyn FnOnce(&mut Tern)>;
+
+/// A crashed pane's bar.
+struct CrashBar {
+	/// The pane.
+	pane:   u64,
+	/// `.ta-crash`.
+	root:   NodeId,
+	/// Its Report button.
+	report: NodeId,
+}
+
+/// The process in front of a pane's terminal: what Kill signals.
+#[derive(Clone, Debug)]
+struct Front {
+	/// Its process group.
+	group: u32,
+	/// The group's leader.
+	pid:   u32,
+	/// The leader's name (`cargo`).
+	name:  String,
+}
+
+// ---------------------------------------------------------------- confirm
+
+/// What a destructive action asks before it runs ([`confirm`]).
+pub struct Confirm {
+	/// The question (`Clear screen and scrollback?`).
+	pub title:      String,
+	/// The scope in a sentence: prose, with machine strings (counts, paths,
+	/// pids) in the terminal's face.
+	pub message:    Vec<Words>,
+	/// The red action (`Clear 2,048 lines`).
+	pub action:     String,
+	/// What confirming runs.
+	pub on_confirm: Box<dyn FnOnce(&mut Tern)>,
+}
+
+/// A run of a [`Confirm`]'s message.
+pub enum Words {
+	/// Prose, in the chrome's face.
+	Prose(String),
+	/// A machine string, in the terminal's face.
+	Mono(String),
+}
+
+impl Confirm {
+	/// Asks `title`, confirming with the red `action`, which runs `then`.
+	pub fn new(
+		title: impl Into<String>,
+		action: impl Into<String>,
+		then: impl FnOnce(&mut Tern) + 'static,
+	) -> Self {
+		Self {
+			title:      title.into(),
+			message:    Vec::new(),
+			action:     action.into(),
+			on_confirm: Box::new(then),
+		}
+	}
+
+	/// Goes on with the message's prose.
+	#[must_use]
+	pub fn prose(mut self, text: impl Into<String>) -> Self {
+		self.message.push(Words::Prose(text.into()));
+		self
+	}
+
+	/// Goes on with a machine string of the message.
+	#[must_use]
+	pub fn mono(mut self, text: impl Into<String>) -> Self {
+		self.message.push(Words::Mono(text.into()));
+		self
+	}
+}
+
+/// Asks `c` in an action sheet at the window's foot (one at a time: a new
+/// one replaces any up). Its action plays a warning haptic and runs
+/// `on_confirm`; Cancel, the scrim and Esc leave everything as it was.
+pub fn confirm(app: &mut Tern, c: Confirm) {
+	drop_sheet(app);
+	let Confirm { title, message, action, on_confirm } = c;
+	let prev = app.ui.focused();
+	let ui = &mut app.ui;
+	let body = ui.body();
+	let s = ui!(ui, body =>
+		<div class="ta-cf" role="alertdialog" aria-modal="true" aria-label={title.clone()}
+			on:keydown={key}>
+			<div class="ta-cf-scrim" aria-hidden="true"
+				on:click={|app: &mut Tern, _| answer(app, false)}/>
+			<div class="ta-cf-sheet">
+				<div class="ta-cf-card">
+					<div class="ta-cf-head">
+						<div class="ta-cf-t">{title.as_str()}</div>
+						<div ref=msg class="ta-cf-m"/>
+					</div>
+					<button class="ta-cf-act tp-press"
+						on:click={|app: &mut Tern, _| answer(app, true)}>{action.as_str()}</button>
+				</div>
+				<button ref=cancel class="ta-cf-cancel tp-press"
+					on:click={|app: &mut Tern, _| answer(app, false)}>"Cancel"</button>
+			</div>
+		</div>
+	);
+	for words in message {
+		match words {
+			Words::Prose(text) => {
+				ui.append_text(s.msg, &text);
+			},
+			Words::Mono(text) => {
+				ui!(ui, s.msg => <span class="ta-cf-mono">{text.as_str()}</span>);
+			},
+		}
+	}
+	// The safe answer has the keys.
+	ui.focus(s.cancel);
+	app.term_run.sheet = Some(Sheet { root: s.root, prev, then: Some(on_confirm) });
+}
+
+/// Keys in the sheet: Esc cancels, Tab stays inside.
+fn key(app: &mut Tern, ev: &mut Event) {
+	let Some(sheet) = &app.term_run.sheet else {
+		return;
+	};
+	let root = sheet.root;
+	if ev.key == Some(Key::Escape) {
+		ev.prevent();
+		ev.stop();
+		answer(app, false);
+		return;
+	}
+	stencil_kit::focus::trap(&mut app.ui, root, ev);
+}
+
+/// The sheet's answer: `yes` runs its action.
+fn answer(app: &mut Tern, yes: bool) {
+	let Some(mut sheet) = app.term_run.sheet.take() else {
+		return;
+	};
+	let root = sheet.root;
+	app.ui.add_class(root, "out");
+	app.ui.after(LEAVE_MS, move |app: &mut Tern| {
+		if app.ui.contains(root) {
+			app.ui.remove(root);
+		}
+	});
+	if let Some(prev) = sheet.prev.filter(|&p| app.ui.contains(p)) {
+		app.ui.focus(prev);
+	}
+	if yes && let Some(then) = sheet.then.take() {
+		touch::haptic(app, Haptic::Warning);
+		then(app);
+	}
+	app.render();
+}
+
+/// Removes the sheet at once, unanswered.
+fn drop_sheet(app: &mut Tern) {
+	if let Some(sheet) = app.term_run.sheet.take()
+		&& app.ui.contains(sheet.root)
+	{
+		app.ui.remove(sheet.root);
+	}
+}
+
+// ------------------------------------------------------------------ clear
+
+/// Asks before clearing pane `id`'s screen and scrollback (Clear on the
+/// phone): how many lines and command blocks go, from which shell, in which
+/// directory. Nothing for a pane whose program ended.
+pub fn confirm_clear(app: &mut Tern, id: u64) {
+	let Some(pane) = app.session.pane(id) else {
+		return;
+	};
+	let Some(term) = pane.term.as_ref() else {
+		return;
+	};
+	let screen = term.screen();
+	let shown = screen
+		.cursor_cell()
+		.map_or_else(|| usize::from(screen.rows()), |(row, _)| usize::from(row) + 1);
+	let lines = screen.history_len() + shown;
+	// The prompt waiting for a command is no command block yet.
+	let blocks = screen
+		.prompt_starts()
+		.saturating_sub(usize::from(screen.at_shell_prompt()));
+	let shell = shell_name(pane);
+	let dir = squeeze(&app.session.place(pane).path);
+	let mut c = Confirm::new(
+		"Clear screen and scrollback?",
+		format!("Clear {} {}", grouped(lines), plural(lines, "line", "lines")),
+		move |app: &mut Tern| {
+			app.session.clear(id);
+		},
+	)
+	.prose("Removes ")
+	.mono(grouped(lines))
+	.prose(format!(" {}", plural(lines, "line", "lines")));
+	if blocks > 0 {
+		c = c.prose(format!(
+			" and {} {}",
+			grouped(blocks),
+			plural(blocks, "command block", "command blocks")
+		));
+	}
+	c = c
+		.prose(format!(" from {shell} in "))
+		.mono(dir)
+		.prose(". Running programs keep running.");
+	confirm(app, c);
+}
+
+/// `n` with thousands grouped (`2,048`).
+fn grouped(n: usize) -> String {
+	let digits = n.to_string();
+	let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+	for (i, c) in digits.chars().enumerate() {
+		if i > 0 && (digits.len() - i) % 3 == 0 {
+			out.push(',');
+		}
+		out.push(c);
+	}
+	out
+}
+
+/// `one` for 1, `many` otherwise.
+const fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
+	if n == 1 { one } else { many }
+}
+
+/// A `~`-abbreviated path with its middle folded (`~/…/termview`) once
+/// more than two names follow its root.
+fn squeeze(path: &str) -> String {
+	let (head, rest) = path.split_once('/').unwrap_or((path, ""));
+	let names: Vec<&str> = rest.split('/').filter(|n| !n.is_empty()).collect();
+	match names.as_slice() {
+		[_, _, .., last] => format!("{head}/…/{last}"),
+		_ => path.to_owned(),
+	}
+}
+
+/// The shell (or block program) pane `pane` runs: `zsh`, also while a
+/// command runs in it.
+fn shell_name(pane: &Pane) -> String {
+	let program = pane
+		.command
+		.as_deref()
+		.and_then(|c| c.split_whitespace().next())
+		.unwrap_or_else(|| crate::profile::shell());
+	program.rsplit('/').next().unwrap_or(program).to_owned()
+}
+
+// ------------------------------------------------------------------- sync
+/// Each frame, after its draws (`fit`): a page crashes while it draws and no
+/// render follows, so the crash bar catches up here; whether it came or went
+/// (the frame then needs another).
+pub fn follow_crash(app: &mut Tern) -> bool {
+	if !phone::on(app) {
+		return false;
+	}
+	let crashed = app
+		.session
+		.focus_id()
+		.filter(|&id| app.stage.crash_page(id).is_some());
+	let before = app.term_run.crash.as_ref().map(|c| c.root);
+	sync_crash(app, crashed);
+	app.term_run.crash.as_ref().map(|c| c.root) != before
+}
+
+/// Syncs the phone's parts with the focused pane: the Stop pill while its
+/// shell runs a program, the crash bar while it shows a crashed page.
+/// Everything leaves off the phone.
+pub fn sync(app: &mut Tern) {
+	let phone = phone::on(app);
+	let focus = app.session.focus_id().filter(|_| phone);
+	let busy = focus.filter(|&id| running(app, id));
+	sync_stop(app, busy);
+	let crashed = focus.filter(|&id| app.stage.crash_page(id).is_some());
+	sync_crash(app, crashed);
+	if !phone {
+		drop_sheet(app);
+	}
+}
+
+/// Whether pane `id`'s shell runs a command now (`OSC 133;C`), in plain
+/// terminal output: not an agent, a surface program or tmux, which have
+/// their own stops.
+fn running(app: &Tern, id: u64) -> bool {
+	app.session.pane(id).is_some_and(|p| {
+		p.body.is_program()
+			&& p.plugin.is_none()
+			&& p.term.is_some()
+			&& p.exited.is_none()
+			&& p.running.is_some()
+			&& !p.surfaced
+			&& p.tmux.is_none()
+			&& !p.is_agent()
+	})
+}
+
+// ------------------------------------------------------------------- stop
+
+/// Shows the Stop pill in pane `running` (none: it fades out).
+fn sync_stop(app: &mut Tern, running: Option<u64>) {
+	let moved = app
+		.term_run
+		.stop
+		.as_ref()
+		.is_some_and(|stop| running.is_some_and(|id| id != stop.pane));
+	if moved {
+		unmount_stop(app);
+	}
+	let Some(id) = running else {
+		hide_stop(app);
+		return;
+	};
+	if app.term_run.stop.is_none() && !mount_stop(app, id) {
+		return;
+	}
+	let now = app.session.pane(id).map(|p| p.command_generation);
+	let Some(stop) = &mut app.term_run.stop else {
+		return;
+	};
+	// A Kill dismissed it for that command; the next one brings it back.
+	if stop.gone.is_some() && stop.gone != now {
+		stop.gone = None;
+	}
+	let shows = stop.gone.is_none();
+	let (root, pane) = (stop.root, app.stage.pane_root(id));
+	app.ui.toggle_class(root, "on", shows);
+	if let Some(pane) = pane {
+		app.ui.toggle_class(pane, "ta-running", shows);
+	}
+	if !shows {
+		close_menu(app);
+	}
+}
+
+/// Mounts the Stop pill into pane `id`; false when it isn't mounted.
+fn mount_stop(app: &mut Tern, id: u64) -> bool {
+	let Some(pane) = app.stage.pane_root(id) else {
+		return false;
+	};
+	let ui = &mut app.ui;
+	let s = ui!(ui, pane =>
+		<div class="ta-stop">
+			<button ref=pill class="ta-stop-pill tp-press tp-btn" aria-haspopup="menu"
+				aria-label="Stop, sends Control-C; hold for signals"
+				on:pointerdown={press} on:pointerup={lift} on:pointercancel={lift}
+				on:click={tap}>
+				<span class="ta-stop-sq" aria-hidden="true"/>"Stop"
+			</button>
+		</div>
+	);
+	app.term_run.stop = Some(Stop {
+		pane:  id,
+		root:  s.root,
+		pill:  s.pill,
+		menu:  None,
+		timer: None,
+		held:  false,
+		gone:  None,
+	});
+	true
+}
+
+/// Fades the pill out with the prompt's return; its pane drops
+/// `ta-running`.
+fn hide_stop(app: &mut Tern) {
+	let Some(stop) = &app.term_run.stop else {
+		return;
+	};
+	let (root, id) = (stop.root, stop.pane);
+	if !app.ui.has_class(root, "on") {
+		return;
+	}
+	close_menu(app);
+	app.ui.remove_class(root, "on");
+	if let Some(pane) = app.stage.pane_root(id) {
+		app.ui.remove_class(pane, "ta-running");
+	}
+	// Gone for good once faded, unless it came back meanwhile.
+	app.ui.after(FADE_MS, move |app: &mut Tern| {
+		let faded = app
+			.term_run
+			.stop
+			.as_ref()
+			.is_some_and(|s| s.root == root && !app.ui.has_class(root, "on"));
+		if faded {
+			unmount_stop(app);
+		}
+	});
+}
+
+/// Removes the pill (and its menu) at once.
+fn unmount_stop(app: &mut Tern) {
+	close_menu(app);
+	let Some(stop) = app.term_run.stop.take() else {
+		return;
+	};
+	if let Some(timer) = stop.timer {
+		app.ui.cancel_timer(timer);
+	}
+	if app.ui.contains(stop.root) {
+		app.ui.remove(stop.root);
+	}
+	if let Some(pane) = app.stage.pane_root(stop.pane) {
+		app.ui.remove_class(pane, "ta-running");
+	}
+}
+
+/// A press on Stop: held [`HOLD_MS`], it grows the signal menu (a medium
+/// impact). The press is the pill's: no context menu, no pan.
+fn press(app: &mut Tern, ev: &mut Event) {
+	if ev.button != PointerButton::Primary {
+		return;
+	}
+	ev.prevent();
+	let Some(stop) = &mut app.term_run.stop else {
+		return;
+	};
+	stop.held = false;
+	if let Some(timer) = stop.timer.take() {
+		app.ui.cancel_timer(timer);
+	}
+	let timer = app.ui.after(HOLD_MS, |app: &mut Tern| {
+		let Some(stop) = &mut app.term_run.stop else {
+			return;
+		};
+		stop.timer = None;
+		stop.held = true;
+		open_menu(app);
+	});
+	if let Some(stop) = &mut app.term_run.stop {
+		stop.timer = Some(timer);
+	}
+}
+
+/// The finger left Stop before the hold: no menu.
+fn lift(app: &mut Tern, _: &mut Event) {
+	if let Some(timer) = app.term_run.stop.as_mut().and_then(|s| s.timer.take()) {
+		app.ui.cancel_timer(timer);
+	}
+}
+
+/// A tap on Stop sends ^C (a light impact); the lift of a hold sends
+/// nothing.
+fn tap(app: &mut Tern, _: &mut Event) {
+	let Some(stop) = &mut app.term_run.stop else {
+		return;
+	};
+	if std::mem::take(&mut stop.held) {
+		return;
+	}
+	let id = stop.pane;
+	if stop.menu.is_some() {
+		close_menu(app);
+		return;
+	}
+	send(app, id, Signal::Interrupt);
+}
+
+/// What the signal menu sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Signal {
+	/// ^C.
+	Interrupt,
+	/// ^Z.
+	Suspend,
+	/// ^\.
+	Quit,
+}
+
+impl Signal {
+	/// The control byte the terminal's line discipline turns into it.
+	const fn byte(self) -> u8 {
+		match self {
+			Self::Interrupt => 0x03,
+			Self::Suspend => 0x1a,
+			Self::Quit => 0x1c,
+		}
+	}
+}
+
+/// Writes `signal`'s control byte to pane `id`'s program, as the key row's
+/// ctrl chord would (a light impact).
+fn send(app: &mut Tern, id: u64, signal: Signal) {
+	tracing::debug!(id, ?signal, "phone stop sends a control key");
+	if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+		term.write(&[signal.byte()]);
+	}
+	touch::haptic(app, Haptic::Light);
+	app.render();
+}
+
+/// Grows the signal menu out of the pill (a medium impact): Interrupt,
+/// Suspend, Quit and, where this machine can signal the foreground process,
+/// Kill naming it.
+fn open_menu(app: &mut Tern) {
+	let Some(stop) = &app.term_run.stop else {
+		return;
+	};
+	if stop.menu.is_some() {
+		return;
+	}
+	let (id, root) = (stop.pane, stop.root);
+	let Some(pane) = app.stage.pane_root(id) else {
+		return;
+	};
+	let front = front(app, id);
+	let ui = &mut app.ui;
+	let scrim = ui!(ui, pane =>
+		<div class="ta-sig-scrim" aria-hidden="true"
+			on:pointerdown={|app: &mut Tern, ev: &mut Event| { ev.prevent(); ev.stop(); close_menu(app); }}/>
+	)
+	.root;
+	// Under the pill and its menu at the same z-index: before them, or it
+	// takes their presses.
+	ui.insert_before(pane, scrim, Some(root));
+	let menu = ui!(ui, root =>
+		<div class="ta-sig" role="menu" aria-label="Signals" on:keydown={menu_key}/>
+	)
+	.root;
+	let pill = ui.children(root).first().copied();
+	ui.insert_before(root, menu, pill);
+	for (label, keys, signal) in [
+		("Interrupt", "^C", Signal::Interrupt),
+		("Suspend", "^Z", Signal::Suspend),
+		("Quit", "^\\", Signal::Quit),
+	] {
+		let row = ui!(ui, menu =>
+			<button class="ta-sig-row tp-press" role="menuitem"
+				on:click={move |app: &mut Tern, _| { close_menu(app); send(app, id, signal); }}>
+				<span class="ta-sig-l">{label}</span>
+				<span class="ta-sig-k">{keys}</span>
+			</button>
+		)
+		.root;
+		let icon = match signal {
+			Signal::Interrupt => Icon::Stop,
+			Signal::Suspend => Icon::Pause,
+			Signal::Quit => Icon::LogOut,
+		};
+		Component::<Tern>::mount(icon, ui, row);
+	}
+	if let Some(front) = front {
+		let label = format!("Kill {}…", front.name);
+		let pid = format!("pid {}", front.pid);
+		ui!(ui, menu => <div class="ta-sig-sep" role="separator"/>);
+		let row = ui!(ui, menu =>
+			<button class="ta-sig-row bad tp-press" role="menuitem"
+				on:click={move |app: &mut Tern, _| { close_menu(app); ask_kill(app, id, front.clone()); }}>
+				<span class="ta-sig-l">{label.as_str()}</span>
+				<span class="ta-sig-k">{pid.as_str()}</span>
+			</button>
+		)
+		.root;
+		Component::<Tern>::mount(Icon::Bolt, ui, row);
+	}
+	if let Some(first) = ui.children(menu).first().copied() {
+		ui.focus(first);
+	}
+	ui.add_class(root, "menu");
+	if let Some(stop) = &mut app.term_run.stop {
+		stop.menu = Some((menu, scrim));
+	}
+	touch::haptic(app, Haptic::Medium);
+}
+
+/// Keys in the signal menu: Esc folds it back into the pill.
+fn menu_key(app: &mut Tern, ev: &mut Event) {
+	if ev.key == Some(Key::Escape) {
+		ev.prevent();
+		ev.stop();
+		let pill = app.term_run.stop.as_ref().map(|s| s.pill);
+		close_menu(app);
+		if let Some(pill) = pill {
+			app.ui.focus(pill);
+		}
+	}
+}
+
+/// Folds the signal menu away.
+fn close_menu(app: &mut Tern) {
+	let Some(stop) = &mut app.term_run.stop else {
+		return;
+	};
+	let Some((menu, scrim)) = stop.menu.take() else {
+		return;
+	};
+	let root = stop.root;
+	for node in [menu, scrim] {
+		if app.ui.contains(node) {
+			app.ui.remove(node);
+		}
+	}
+	app.ui.remove_class(root, "menu");
+}
+
+/// Asks before killing `front` in pane `id`; confirmed, its process group
+/// gets SIGKILL and the pill leaves until the next command.
+fn ask_kill(app: &mut Tern, id: u64, front: Front) {
+	let Front { group, pid, name } = front;
+	let c = Confirm::new(format!("Kill {name}?"), format!("Kill {name}"), move |app: &mut Tern| {
+		kill(app, id, group);
+	})
+	.prose("Ends ")
+	.mono(name)
+	.prose(" (pid ")
+	.mono(pid.to_string())
+	.prose(") and everything it started at once. It can't save or clean up.");
+	confirm(app, c);
+}
+
+/// Sends SIGKILL to process group `group` in front of pane `id`.
+fn kill(app: &mut Tern, id: u64, group: u32) {
+	tracing::debug!(id, group, "phone stop kills the foreground process group");
+	if let Err(error) = signal_kill(group) {
+		tracing::warn!(id, group, %error, "cannot kill the foreground process group");
+		touch::haptic(app, Haptic::Error);
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			"Couldn't kill the program",
+			&error.to_string(),
+		);
+		return;
+	}
+	let now = app.session.pane(id).map(|p| p.command_generation);
+	if let Some(stop) = app.term_run.stop.as_mut().filter(|s| s.pane == id) {
+		stop.gone = now;
+	}
+	app.render();
+}
+
+/// SIGKILL to process group `group` on this machine.
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+fn signal_kill(group: u32) -> std::io::Result<()> {
+	stencil_sys::process::signal_group(group, stencil_sys::process::Signal::Kill)
+}
+
+/// This platform signals no process group.
+#[cfg(not(all(unix, not(any(target_os = "ios", target_os = "android")))))]
+fn signal_kill(_group: u32) -> std::io::Result<()> {
+	Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// The process in front of pane `id`'s terminal, where this machine can
+/// signal it: a pane of this machine's daemon (or an in-process terminal).
+/// `None` for a remote pane: Kill stays hidden.
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+fn front(app: &Tern, id: u64) -> Option<Front> {
+	use crate::session::hosts;
+	if !hosts::on_this_machine(hosts::host_of(id)) {
+		return None;
+	}
+	if let Some(info) = app
+		.session
+		.screen_client(hosts::LOCAL)
+		.and_then(|c| c.process(hosts::native(id)).ok())
+	{
+		let leader = info.foreground?;
+		return Some(Front { group: info.group?, pid: leader.pid, name: leader.name });
+	}
+	let pane = app.session.pane(id)?;
+	let group = u32::try_from(pane.term.as_ref()?.foreground_pgid()?).ok()?;
+	Some(Front { group, pid: group, name: pane.program_name() })
+}
+
+/// No process here can be signaled: Kill stays hidden.
+#[cfg(not(all(unix, not(any(target_os = "ios", target_os = "android")))))]
+const fn front(_app: &Tern, _id: u64) -> Option<Front> {
+	None
+}
+
+// ----------------------------------------------------------------- exited
+
+/// Restarts pane `id`'s ended program (Restart shell, Retry, Reconnect in
+/// the exited bar): a success haptic.
+pub fn restart(app: &mut Tern, id: u64) {
+	app.session.retry(id);
+	touch::haptic(app, Haptic::Success);
+	app.render();
+}
+
+/// Closes block `id` undoably (Close block in the exited bar).
+///
+/// It leaves its tab parked (a light impact) behind a `Closed zsh · Undo`
+/// toast; Undo deals it back (a success haptic), else it closes for good after
+/// [`UNDO_MS`]. A locked session refuses, as closing does.
+pub fn close_undoable(app: &mut Tern, id: u64) {
+	let s = &app.session;
+	let Some(pane) = s.pane(id) else {
+		return;
+	};
+	let locked = s.pane_space(id).is_some_and(|space| s.is_locked(space));
+	let name = shell_name(pane);
+	if locked || !app.session.park_pane(id) {
+		guard::close(app, Target::Pane(id));
+		return;
+	}
+	tracing::debug!(id, "phone closes a block undoably");
+	app.term_run.closing.push(id);
+	touch::haptic(app, Haptic::Light);
+	app.render();
+	super::phone_sheet::undo_toast(app, &format!("Closed {name}"), move |app: &mut Tern| {
+		reopen(app, id);
+	});
+	app.ui.after(UNDO_MS, move |app: &mut Tern| {
+		if take_closing(app, id) && app.session.parked(id) {
+			tracing::debug!(id, "closed block's undo ran out");
+			app.session.close_pane(id);
+			app.render();
+		}
+	});
+}
+
+/// Undo of Close block: block `id` comes back from the deck, focused.
+fn reopen(app: &mut Tern, id: u64) {
+	if take_closing(app, id) && app.session.deal(id) {
+		touch::haptic(app, Haptic::Success);
+		app.render();
+	}
+}
+
+/// Takes block `id` off the closing list; false when it wasn't on it.
+fn take_closing(app: &mut Tern, id: u64) -> bool {
+	let closing = &mut app.term_run.closing;
+	let before = closing.len();
+	closing.retain(|&c| c != id);
+	closing.len() != before
+}
+
+/// Mounts the phone's ended-pane card into pane `id`'s card host `host`:
+/// the dim exit line ending the scrollback (`zsh exited · 3 · 10:44`, its
+/// place set by the stage) and the recover bar rising after it (no haptic:
+/// no touch caused it). An exited shell offers Restart shell; one that
+/// could not start (`error`) Retry, or Reconnect on a remote host; Close
+/// block closes undoably ([`close_undoable`]).
+pub(super) fn exit_card(
+	ui: &mut stencil_ui::Ui<Tern>,
+	host: NodeId,
+	id: u64,
+	pane: &Pane,
+	error: Option<&str>,
+) {
+	let name = shell_name(pane);
+	let time = jiff::Zoned::now().strftime("%H:%M").to_string();
+	let remote = crate::session::hosts::host_of(id) != crate::session::hosts::LOCAL;
+	let status = pane.exited.filter(|_| error.is_none());
+	let bad = error.is_some() || status.is_some_and(|s| s != 0);
+	let (title, primary) = match (status, error) {
+		(Some(_), _) | (None, None) => (format!("{name} exited"), "Restart shell"),
+		(None, Some(error)) => (error.to_owned(), if remote { "Reconnect" } else { "Retry" }),
+	};
+	if let Some(status) = status {
+		let line = ui!(ui, host =>
+			<div class="ta-exit-line" aria-hidden="true">
+				<span class="ta-exit-w">
+					{format!("{name} exited · ")}<span class="ta-exit-s">{status.to_string()}</span>{format!(" · {time}")}
+				</span>
+			</div>
+		)
+		.root;
+		ui.toggle_class(line, "bad", bad);
+	}
+	let bar = ui!(ui, host =>
+		<div class="ta-exit ta-bar" role="group" aria-label={title.clone()}>
+			<div ref=head class="ta-exit-h">
+				<span class="ta-exit-ic"><i:terminal/></span>
+				<span class="ta-exit-t">{title.as_str()}</span>
+			</div>
+			<div class="ta-exit-row">
+				<button class="ta-q tp-press tp-btn"
+					on:click={move |app: &mut Tern, _| close_undoable(app, id)}>
+					<i:x/>"Close block"
+				</button>
+				<button class="ta-primary tp-press"
+					on:click={move |app: &mut Tern, _| restart(app, id)}>
+					<i:refresh/>{primary}
+				</button>
+			</div>
+		</div>
+	);
+	if let Some(status) = status {
+		let chip = ui!(ui, bar.head =>
+			<span class="ta-chip"><i:x-circle/>{format!("exit {status}")}</span>
+		)
+		.root;
+		ui.toggle_class(chip, "bad", bad);
+	}
+	ui!(ui, bar.head => <span class="ta-exit-time">{time.as_str()}</span>);
+}
+
+// ------------------------------------------------------------------ crash
+
+/// Shows the crash bar in pane `crashed` (none: it leaves).
+fn sync_crash(app: &mut Tern, crashed: Option<u64>) {
+	// The pane may rebuild its content as it crashes, taking the bar along:
+	// a bar no longer in the document mounts again.
+	let mounted = app
+		.term_run
+		.crash
+		.as_ref()
+		.is_some_and(|c| app.ui.contains(c.root));
+	if app.term_run.crash.as_ref().map(|c| c.pane) == crashed && (mounted || crashed.is_none()) {
+		return;
+	}
+	if let Some(bar) = app.term_run.crash.take()
+		&& app.ui.contains(bar.root)
+	{
+		app.ui.remove(bar.root);
+	}
+	let Some(id) = crashed else {
+		return;
+	};
+	let Some(pane) = app.stage.pane_root(id) else {
+		return;
+	};
+	let ui = &mut app.ui;
+	let s = ui!(ui, pane =>
+		<div class="ta-crash ta-bar" role="toolbar" aria-label="Crashed pane">
+			<button ref=report class="ta-q tp-press tp-btn"
+				on:click={move |app: &mut Tern, _| report(app, id)}>
+				<i:copy/><span>"Report"</span>
+			</button>
+			<button class="ta-q tp-press tp-btn"
+				on:click={move |app: &mut Tern, _| { guard::close(app, Target::Pane(id)); }}>
+				<i:x/>"Close"
+			</button>
+			<button class="ta-primary tp-press"
+				on:click={move |app: &mut Tern, _| reload(app, id)}>
+				<i:refresh/>"Reload"
+			</button>
+		</div>
+	);
+	app.term_run.crash = Some(CrashBar { pane: id, root: s.root, report: s.report });
+}
+
+/// Report: copies what crashed and why (a success haptic; the button says
+/// Copied for a moment).
+fn report(app: &mut Tern, id: u64) {
+	let Some(why) = app
+		.stage
+		.crash_page(id)
+		.and_then(|v| v.crash_why().map(str::to_owned))
+	else {
+		return;
+	};
+	let caption = app.session.pane(id).map_or_default(Pane::program_name);
+	let text = format!(
+		"Tern {} on {}: pane {id} ({caption}) crashed\n{why}\n",
+		env!("CARGO_PKG_VERSION"),
+		std::env::consts::OS,
+	);
+	app.ui.copy(text);
+	touch::haptic(app, Haptic::Success);
+	let Some(button) = app.term_run.crash.as_ref().map(|c| c.report) else {
+		return;
+	};
+	set_said(app, button, "Copied");
+	app.ui.add_class(button, "done");
+	app.ui.after(COPIED_MS, move |app: &mut Tern| {
+		if app.ui.contains(button) {
+			set_said(app, button, "Report");
+			app.ui.remove_class(button, "done");
+		}
+	});
+}
+
+/// Sets Report's word.
+fn set_said(app: &mut Tern, button: NodeId, said: &str) {
+	if let Some(span) = app.ui.children(button).last().copied() {
+		app.ui.set_text(span, said);
+	}
+}
+
+/// Reload: the crashed page remounts its view; a success haptic once it
+/// draws again, an error one when it crashed again.
+fn reload(app: &mut Tern, id: u64) {
+	let Tern { stage, ui, .. } = app;
+	let Some(view) = stage.crash_page(id) else {
+		return;
+	};
+	view.reload(ui);
+	app.ui.after(RELOAD_CHECK_MS, move |app: &mut Tern| {
+		let again = app.stage.crash_page(id).is_some();
+		touch::haptic(
+			app,
+			if again {
+				Haptic::Error
+			} else {
+				Haptic::Success
+			},
+		);
+		app.render();
+	});
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn counts_group_by_thousands() {
+		assert_eq!(grouped(0), "0");
+		assert_eq!(grouped(999), "999");
+		assert_eq!(grouped(2048), "2,048");
+		assert_eq!(grouped(1_234_567), "1,234,567");
+	}
+
+	#[test]
+	fn long_paths_fold_their_middle() {
+		assert_eq!(squeeze("~/work/stencil/crates/termview"), "~/…/termview");
+		assert_eq!(squeeze("~/work/stencil"), "~/work/stencil");
+		assert_eq!(squeeze("/work/stencil/crates"), "/…/crates");
+		assert_eq!(squeeze("~"), "~");
+	}
+}

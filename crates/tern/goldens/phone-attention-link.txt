@@ -1,0 +1,18 @@
+# A lost connection on the phone: the pane dims and keeps its rows, the title's line says
+# "reconnecting · 4s" over a filling warn hairline, and a pill under the top bar names the host and
+# the try with Retry. Keys typed meanwhile are held and counted over the key row. Past 30 s a failure
+# banner borrows the top bar and stays (Details · Retry), the title's line red: "devbox · offline".
+size 390 844 3
+phone
+home-indicator 34
+ready
+remote loopback can@devbox
+ready
+run "ls"
+remote state devbox reconnecting the network went away
+click 200 500
+type "git st"
+wait 4200
+shot phone-attention-reconnecting
+wait 30000
+shot phone-attention-offline

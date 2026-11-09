@@ -82,8 +82,8 @@
 
 use stencil_icons::{Icon, IconSet};
 use stencil_ui::{
-	Component, Event, EventKind, HasUi, Key, KeyPress, Modifiers, NodeId, ScrollBehavior, Shortcut,
-	Tag, Ui, ui,
+	Component, Event, EventKind, HasUi, Key, KeyPress, Modifiers, NodeId, ScrollBehavior,
+	ScrollBlock, Shortcut, Tag, Ui, ui,
 };
 
 use super::Kbds;
@@ -160,6 +160,39 @@ pub trait PrefsApp: HasUi + Sized + 'static {
 	fn clearing(&mut self) {}
 	/// The page closed (after the render; give focus back).
 	fn closed(&mut self) {}
+	/// The app's own level inside the open page on a stacked sheet (a
+	/// machine's page under its list), by its title; `None` at the page.
+	/// The header names it, Back (and Esc) leaves it
+	/// ([`PrefsApp::leave_subpage`]); the app keeps it in [`Self::Key`] so
+	/// the page rebuilds as it opens and closes.
+	fn subpage(&self) -> Option<String> {
+		None
+	}
+	/// Back from [`PrefsApp::subpage`] to the page.
+	fn leave_subpage(&mut self) {}
+	/// A stacked list's row for `page` was built (`row`, its `.nav-row`):
+	/// the app may add to it (a count, a warning chip).
+	fn nav_row(&mut self, _page: Self::Page, _row: NodeId) {}
+	/// A stacked list's group labeled `label` was built (`items`, its rows'
+	/// container): the app may append rows of its own (an action).
+	fn nav_group(&mut self, _label: &'static str, _items: NodeId) {}
+	/// What the text setting labeled `label` might be set to, given what it
+	/// holds (`value`): a stacked sheet's editor lists them under its field.
+	fn suggest(&mut self, _label: &str, _value: &str) -> Vec<String> {
+		Vec::new()
+	}
+	/// A control changed in a way a finger feels ([`Feel`]): the app plays
+	/// it (a phone's haptics).
+	fn feel(&mut self, _feel: Feel) {}
+}
+
+/// What a control's change feels like ([`PrefsApp::feel`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feel {
+	/// A discrete value changed: a switch flipped, a choice or a step taken.
+	Tick,
+	/// A stepper hit its bound and stayed.
+	Bound,
 }
 
 /// A labeled group of pages in the nav.
@@ -209,8 +242,35 @@ pub struct Options {
 }
 
 /// What the document last showed: page, key (as the build left it),
-/// whether it lists search results, revision.
-type Shown<A> = (<A as PrefsApp>::Page, <A as PrefsApp>::Key, bool, u64);
+/// whether it lists search results, revision, and the level inside the page
+/// a stacked sheet showed ([`level`]).
+type Shown<A> = (<A as PrefsApp>::Page, <A as PrefsApp>::Key, bool, u64, Option<String>);
+
+/// A stacked sheet's editor for a text setting ([`text`]): the page pushed
+/// over its row, with the field and what it might hold.
+struct Editor<A: PrefsApp> {
+	/// The row's label: the editor's title.
+	label:       String,
+	/// The field's placeholder.
+	placeholder: String,
+	/// Reads the setting.
+	get:         Get<A, String>,
+	/// Writes it.
+	set:         Set<A, String>,
+	/// Which copy of the settings it edits.
+	place:       A::Place,
+	/// The suggestions' list, once built.
+	list:        NodeId,
+}
+
+/// Where a stacked page opened from a search result lands ([`show_at`]):
+/// the section (its `data-q`) and the query's words, whose rows flash.
+struct Land {
+	/// The section's `data-q`.
+	section: String,
+	/// The query's words.
+	terms:   Vec<String>,
+}
 
 /// What a stacked sheet shows ([`face`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,6 +318,22 @@ pub struct Prefs<A: PrefsApp> {
 	name:         NodeId,
 	/// The sheet's back button.
 	back:         Option<NodeId>,
+	/// Its label: where it goes.
+	back_label:   NodeId,
+	/// What Back on a stacked list says (where closing returns to).
+	exit:         String,
+	/// A stacked sheet's editor pushed over a text row.
+	edit:         Option<Editor<A>>,
+	/// The page's scroll when a level inside it was pushed over it.
+	under:        f32,
+	/// Where the next build of a page opened from search lands.
+	land:         Option<Land>,
+	/// Bumped by each press on a stepper's button and each release: a
+	/// pending repeat whose count is stale is dropped.
+	hold_seq:     u64,
+	/// A held stepper button repeated: the click its release makes is
+	/// not another step.
+	held:         bool,
 	/// The nav's groups.
 	groups:       NodeId,
 	/// The search field, when the page has one.
@@ -304,6 +380,13 @@ impl<A: PrefsApp> Default for Prefs<A> {
 			root:         NodeId::default(),
 			name:         NodeId::default(),
 			back:         None,
+			back_label:   NodeId::default(),
+			exit:         String::new(),
+			edit:         None,
+			under:        0.0,
+			land:         None,
+			hold_seq:     0,
+			held:         false,
 			groups:       NodeId::default(),
 			search:       None,
 			search_field: None,
@@ -460,17 +543,18 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 					aria-label={format!("Close {}", title.to_lowercase())}
 					on:click={|app: &mut A, _| close(app)}><i:x/></button>
 			);
-			// Shown only while stacked (CSS): first in the header.
-			let button = ui!(ui, r.brand =>
+			// Shown only while stacked (CSS): first in the header, named for
+			// where it goes ([`face`]).
+			let b = ui!(ui, r.brand =>
 				<button class="icon-btn pf-back" aria-label="Back" title="Back  esc"
-					on:click={|app: &mut A, _| back(app)}><i:arrow-left/></button>
-			)
-			.root;
+					on:click={|app: &mut A, _| back(app)}><i:chev-r/><span ref=label class="pf-back-l"/></button>
+			);
 			let first = ui.children(r.brand).first().copied();
-			ui.insert_before(r.brand, button, first);
-			Some(button)
+			ui.insert_before(r.brand, b.root, first);
+			Some((b.root, b.label))
 		},
 	};
+	let (back_button, back_label) = back_button.unzip();
 	let search = search.then(|| {
 		let s = crate::SearchField::default()
 			.placeholder("Search settings")
@@ -490,6 +574,7 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 	p.root = r.root;
 	p.name = r.name;
 	p.back = back_button;
+	p.back_label = back_label.unwrap_or_default();
 	p.groups = r.groups;
 	p.search = search.map(|s| s.input);
 	p.search_field = search;
@@ -550,6 +635,7 @@ pub fn show<A: PrefsApp>(app: &mut A, page: A::Page) {
 	let p = app.prefs();
 	p.page = Some(page);
 	p.listing = false;
+	p.edit = None;
 	p.query.clear();
 	if let Some(field) = p.search_field {
 		field.set_value(app.ui(), "");
@@ -565,6 +651,7 @@ pub fn close<A: PrefsApp>(app: &mut A) {
 		return;
 	}
 	app.prefs().listing = false;
+	app.prefs().edit = None;
 	let ui = app.ui();
 	if ui.focused().is_some_and(|f| within(ui, f, root)) {
 		ui.blur();
@@ -592,9 +679,28 @@ pub fn escape<A: PrefsApp>(app: &mut A) -> bool {
 /// does not render).
 pub fn set_stacked<A: PrefsApp>(app: &mut A, on: bool) {
 	let p = app.prefs();
-	if p.form == Form::Sheet {
+	if p.form == Form::Sheet && p.stacked != on {
 		p.stacked = on;
+		p.edit = None;
+		// Rows build differently stacked (text rows push an editor, wide
+		// choices become menus).
+		p.rev += 1;
 	}
+}
+
+/// What Back says on a stacked sheet's list: where closing returns to (the
+/// tab the phone came from). Applied by the next [`sync`].
+pub fn set_exit<A: PrefsApp>(app: &mut A, label: &str) {
+	label.clone_into(&mut app.prefs().exit);
+}
+
+/// Opens `page` from a stacked sheet's search results at the section whose
+/// `data-q` is `section`: the page pushes in scrolled to it, and its rows
+/// matching the query flash once.
+pub fn show_at<A: PrefsApp>(app: &mut A, page: A::Page, section: &str) {
+	let terms = terms(&app.prefs().query);
+	app.prefs().land = Some(Land { section: section.to_owned(), terms });
+	show(app, page);
 }
 
 /// Opens the stack at its page list, or goes back to it.
@@ -611,6 +717,7 @@ pub fn list<A: PrefsApp>(app: &mut A) {
 	}
 	let p = app.prefs();
 	p.listing = true;
+	p.edit = None;
 	p.query.clear();
 	if let Some(field) = p.search_field {
 		field.set_value(app.ui(), "");
@@ -618,8 +725,11 @@ pub fn list<A: PrefsApp>(app: &mut A) {
 	app.render();
 }
 
-/// The back button (and Esc, [`escape`]): a search clears first; stacked on
-/// a page, back to the list; otherwise closes. No-op while closed.
+/// The back button (and Esc, [`escape`]): goes back one level.
+///
+/// A search clears first; stacked on a page, an editor or the app's level
+/// inside it goes back to the page, else the page back to the list; otherwise
+/// closes. No-op while closed.
 pub fn back<A: PrefsApp>(app: &mut A) {
 	let p = app.prefs();
 	if p.page.is_none() {
@@ -628,10 +738,36 @@ pub fn back<A: PrefsApp>(app: &mut A) {
 	if !p.query.is_empty() {
 		set_query(app, "");
 	} else if p.stacked && !p.listing {
-		p.listing = true;
+		if p.edit.take().is_some() {
+			flush(app);
+		} else if app.subpage().is_some() {
+			app.leave_subpage();
+		} else {
+			app.prefs().listing = true;
+		}
 		app.render();
 	} else {
 		close(app);
+	}
+}
+
+/// Whether a stacked sheet shows a level pushed inside its page: an editor
+/// or the app's [`PrefsApp::subpage`] (the phone shell's edge swipe goes
+/// back from it as from a page).
+pub fn deep<A: PrefsApp>(app: &mut A) -> bool {
+	level(app).is_some()
+}
+
+/// The level inside the open page a stacked sheet shows, by its title: an
+/// editor, else the app's [`PrefsApp::subpage`]; `None` at the page.
+fn level<A: PrefsApp>(app: &mut A) -> Option<String> {
+	let p = app.prefs();
+	if !p.stacked || p.listing || !p.query.is_empty() || p.page.is_none() {
+		return None;
+	}
+	match &p.edit {
+		Some(e) => Some(e.label.clone()),
+		None => app.subpage(),
 	}
 }
 
@@ -707,17 +843,33 @@ fn face<A: PrefsApp>(app: &mut A, page: A::Page) -> bool {
 		Face::Page
 	});
 	let moved = std::mem::replace(&mut p.face, face) != face;
-	let title = if face == Some(Face::Page) {
-		page.title()
-	} else {
-		p.title
+	let (sheet, exit) = (p.title, p.exit.clone());
+	let level = level(app);
+	// The header names what shows; Back names where it goes.
+	let (title, to) = match (face, level) {
+		(Some(Face::Page), Some(level)) => (level, page.title().to_owned()),
+		(Some(Face::Page), None) => (page.title().to_owned(), sheet.to_owned()),
+		(Some(Face::Search), _) => (sheet.to_owned(), sheet.to_owned()),
+		_ => (sheet.to_owned(), exit),
 	};
-	let (root, name) = (p.root, p.name);
+	let p = app.prefs();
+	let (root, name, label, back) = (p.root, p.name, p.back_label, p.back);
 	let ui = app.ui();
 	ui.toggle_class(root, "stack", face.is_some());
 	ui.toggle_class(root, "listing", face == Some(Face::List));
 	ui.toggle_class(root, "searching", face == Some(Face::Search));
-	ui.set_text(name, title);
+	ui.set_text(name, &title);
+	if face.is_some() {
+		ui.set_text(label, &to);
+		if let Some(back) = back {
+			let named = if to.is_empty() {
+				String::from("Back")
+			} else {
+				format!("Back to {to}")
+			};
+			ui.set_attr(back, "aria-label", named);
+		}
+	}
 	moved
 }
 
@@ -725,24 +877,44 @@ fn face<A: PrefsApp>(app: &mut A, page: A::Page) -> bool {
 /// changed, keeping scroll and focus on the same page.
 fn rebuild<A: PrefsApp>(app: &mut A, page: A::Page) {
 	let key = app.key();
+	let level = level(app);
 	let p = app.prefs();
 	let searching = !p.query.is_empty();
 	let rev = p.rev;
-	if p.shown.as_ref() == Some(&(page, key, searching, rev)) {
+	let now = (page, key, searching, rev, level);
+	if p.shown.as_ref() == Some(&now) {
 		if searching {
 			show_matches(app);
 		}
 		return;
 	}
+	let (page, _, searching, rev, level) = now;
 	let same_page = p
 		.shown
 		.as_ref()
 		.is_some_and(|s| s.0 == page && s.2 == searching);
+	// A level pushed inside the page (an editor, the app's own) starts at
+	// its top, and the page under it comes back where it was.
+	let was = p.shown.as_ref().and_then(|s| s.4.clone());
+	let (pushed, popped) = if same_page {
+		(level.is_some() && was != level, was.is_some() && level.is_none())
+	} else {
+		(false, false)
+	};
+	let same = same_page && was == level;
 	let (scroll, doc, root) = (p.scroll, p.doc, p.root);
 	let focused = app.ui().focused().filter(|&f| within(app.ui(), f, root));
-	let spot = same_page.then(|| spot(app.ui(), doc)).flatten();
-	let top = if same_page {
-		app.ui().node(scroll).scroll[1]
+	let spot = same.then(|| spot(app.ui(), doc)).flatten();
+	let at = app.ui().node(scroll).scroll[1];
+	let top = if pushed {
+		if was.is_none() {
+			app.prefs().under = at;
+		}
+		0.0
+	} else if popped {
+		app.prefs().under
+	} else if same_page {
+		at
 	} else {
 		0.0
 	};
@@ -751,8 +923,14 @@ fn rebuild<A: PrefsApp>(app: &mut A, page: A::Page) {
 	let ui = app.ui();
 	ui.clear_children(doc);
 	ui.toggle_class(doc, "arrive", !same_page);
+	ui.toggle_class(doc, "pf-push", pushed);
+	ui.toggle_class(doc, "pf-pop", popped);
+	let editing = app.prefs().edit.is_some() && level.is_some();
 	if searching {
 		results(app);
+	} else if editing {
+		app.prefs().found = None;
+		editor(app);
 	} else {
 		app.prefs().found = None;
 		header(app, page);
@@ -761,13 +939,58 @@ fn rebuild<A: PrefsApp>(app: &mut A, page: A::Page) {
 	app.ui()
 		.scroll_to(scroll, 0.0, top, ScrollBehavior::Instant);
 	let key = app.key();
-	app.prefs().shown = Some((page, key, searching, rev));
+	app.prefs().shown = Some((page, key, searching, rev, level));
+	if !searching && let Some(land) = app.prefs().land.take() {
+		land_on(app, &land);
+	}
 	if focused.is_some_and(|f| !app.ui().contains(f)) {
 		match spot {
 			Some(spot) => restore(app, &spot),
 			None => refocus(app),
 		}
 	}
+}
+
+/// How long a landed-on row's flash lasts (ms; `pfFlash` in `prefs.css`).
+const FLASH_MS: f64 = 700.0;
+
+/// Scrolls a page opened from search to the section `land` names and
+/// flashes its rows matching the query (all of them when its title
+/// matched).
+fn land_on<A: PrefsApp>(app: &mut A, land: &Land) {
+	let doc = app.prefs().doc;
+	let ui = app.ui();
+	let Some(sec) = ui
+		.query_all(".pf-sec")
+		.unwrap_or_default()
+		.into_iter()
+		.find(|&s| within(ui, s, doc) && search_text(ui, s) == land.section)
+	else {
+		return;
+	};
+	ui.scroll_into_view(sec, ScrollBlock::Start);
+	let whole = matches(&land.section, &land.terms);
+	let rows: Vec<NodeId> = ui
+		.children(sec)
+		.iter()
+		.copied()
+		.filter(|&n| ui.has_class(n, "pf-rows"))
+		.flat_map(|rows| ui.children(rows).to_vec())
+		.filter(|&r| {
+			ui.has_class(r, "pf-row") && (whole || matches(&search_text(ui, r), &land.terms))
+		})
+		.collect();
+	for &row in &rows {
+		ui.add_class(row, "pf-flash");
+	}
+	app.ui().after(FLASH_MS, move |app: &mut A| {
+		let ui = app.ui();
+		for &row in &rows {
+			if ui.contains(row) {
+				ui.remove_class(row, "pf-flash");
+			}
+		}
+	});
 }
 
 /// Puts focus back into the page after a rebuild dropped the focused
@@ -1127,9 +1350,10 @@ fn page_key<A: PrefsApp>(app: &mut A, ev: &mut Event) {
 fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 	let groups = app.groups();
 	let (into, sheet) = (app.prefs().groups, app.prefs().form == Form::Sheet);
-	let ui = app.ui();
-	ui.clear_children(into);
+	let stacked = app.prefs().stacked;
+	app.ui().clear_children(into);
 	for group in groups {
+		let ui = app.ui();
 		let r = ui!(ui, into =>
 			<div class="nav-group pf-group">
 				<div class="nav-head">{group.label}if let Some(meta) = group.meta { <span class="n">{meta}</span> }</div>
@@ -1137,7 +1361,9 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 			</div>
 		);
 		let off = group.off;
+		let mut built = Vec::new();
 		for p in group.pages {
+			let ui = app.ui();
 			let row = ui!(ui, r.items =>
 				<button class="nav-row" class:on={Some(p) == page} class:off={off.is_some()}
 					title={off.unwrap_or_default()} role="tab"
@@ -1165,9 +1391,16 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 				ui.set_attr(row, "title", title);
 				ui.set_attr(row, "aria-label", p.title());
 			}
+			built.push((p, row));
+		}
+		if stacked {
+			for (p, row) in built {
+				app.nav_row(p, row);
+			}
+			app.nav_group(group.label, r.items);
 		}
 	}
-	focus::rove(ui, into);
+	focus::rove(app.ui(), into);
 }
 
 /// The eyebrow, headline and lead.
@@ -1211,10 +1444,32 @@ fn results<A: PrefsApp>(app: &mut A) {
 		);
 		app.prefs().into = r.body;
 		app.build(page);
+		let stacked = app.prefs().stacked;
 		let ui = app.ui();
 		for sec in ui.children(r.body).to_vec() {
-			if ui.has_class(sec, "pf-sec") {
-				super::lazy_box(ui, sec, RESULT_SECTION_PX);
+			if !ui.has_class(sec, "pf-sec") {
+				continue;
+			}
+			super::lazy_box(ui, sec, RESULT_SECTION_PX);
+			// Stacked, each section says where it lives (`General › Saving`)
+			// and goes there: the page pushes in scrolled to it.
+			if stacked {
+				let q = search_text(ui, sec);
+				let name = ui
+					.children(sec)
+					.iter()
+					.copied()
+					.find(|&n| ui.has_class(n, "pf-sec-t"))
+					.map_or_default(|t| ui.text_content(t));
+				let crumb = ui!(ui, sec =>
+					<button class="pf-crumb mono" title={format!("Open {} at {name}", page.title())}
+						on:click={move |app: &mut A, _| show_at(app, page, &q)}>
+						<span class="p">{page.title()}</span><span class="s">" › "</span>{name}<i:chev-r/>
+					</button>
+				)
+				.root;
+				let first = ui.children(sec).first().copied();
+				ui.insert_before(sec, crumb, first);
 			}
 		}
 	}
@@ -1446,19 +1701,94 @@ pub fn section<A: PrefsApp>(app: &mut A, title: &str) -> NodeId {
 
 /// A row with `label` and `hint` (what search matches); returns the
 /// control slot. The row is a keyboard stop (focusable, out of Tab order).
+///
+/// Stacked (a phone), the hint's first sentence is the row's subtitle and
+/// the rest a footnote under its group, and a tap anywhere on a row
+/// holding a switch flips it.
 pub fn row<A: PrefsApp>(app: &mut A, sec: NodeId, label: &str, hint: &str) -> NodeId {
 	let q = format!("{label} {hint}").to_lowercase();
+	let stacked = app.prefs().stacked;
+	let (sub, rest) = if stacked {
+		split_hint(hint)
+	} else {
+		(hint, "")
+	};
 	let ui = app.ui();
-	ui!(ui, sec =>
+	let r = ui!(ui, sec =>
 		<div class="pf-row" data-q={q} tabindex="-1">
 			<div class="pf-lbl">
 				<div class="t">{label.to_owned()}</div>
-				if !hint.is_empty() { <div class="h">{hint.to_owned()}</div> }
+				if !sub.is_empty() { <div class="h">{sub.to_owned()}</div> }
 			</div>
 			<div ref=ctl class="pf-ctl"/>
 		</div>
-	)
-	.ctl
+	);
+	if stacked {
+		if !rest.is_empty() {
+			footnote(ui, sec, rest);
+		}
+		ui.on(r.root, EventKind::Click, tap_row::<A>);
+	}
+	r.ctl
+}
+
+/// A hint's first sentence and the rest (either may be empty): a stacked
+/// row's subtitle and its footnote.
+fn split_hint(hint: &str) -> (&str, &str) {
+	let hint = hint.trim();
+	let bytes = hint.as_bytes();
+	for (i, _) in hint.match_indices(". ") {
+		// A sentence ends where the next one starts with a capital; not
+		// after an initial or an abbreviation (`e.g. this`).
+		let next = bytes.get(i + 2).copied().unwrap_or(b' ');
+		let word = hint[..i].rsplit(' ').next().unwrap_or("");
+		if next.is_ascii_uppercase() && word.len() > 2 && !word.contains('.') {
+			return (&hint[..=i], hint[i + 2..].trim_start());
+		}
+	}
+	(hint, "")
+}
+
+/// Adds `text` to the footnote under the rows `rows` (`.pf-fn`, made the
+/// first time).
+fn footnote<A: 'static>(ui: &mut Ui<A>, rows: NodeId, text: &str) {
+	let Some(sec) = ui.parent(rows) else {
+		return;
+	};
+	let note = match ui
+		.children(sec)
+		.iter()
+		.copied()
+		.find(|&n| ui.has_class(n, "pf-fn"))
+	{
+		Some(note) => note,
+		None => ui!(ui, sec => <div class="pf-fn"/>).root,
+	};
+	ui!(ui, note => <p>{text.to_owned()}</p>);
+}
+
+/// A tap on a stacked row: off its controls, a row holding a switch flips
+/// it; a tap that flipped one is felt ([`PrefsApp::feel`]).
+fn tap_row<A: PrefsApp>(app: &mut A, ev: &mut Event) {
+	let ui = app.ui();
+	let row = ev.current;
+	let Some(sw) = find(ui, row, "pf-sw") else {
+		return;
+	};
+	if ui.has_class(row, "off") {
+		return;
+	}
+	if within(ui, ev.target, sw) {
+		app.feel(Feel::Tick);
+		return;
+	}
+	if ui
+		.closest(ev.target, "button,input,textarea,a,select")
+		.is_some_and(|c| within(ui, c, row) && c != row)
+	{
+		return;
+	}
+	Ui::click(app, sw);
 }
 
 /// Slots for a preferences page's brand, search, close actions and overlay.
@@ -2308,16 +2638,152 @@ pub fn stepper_input<A: PrefsApp>(
 	for (button, sign) in [(r.minus, -1), (r.plus, 1)] {
 		let value = r.value;
 		ui.on(button, EventKind::Click, move |app: &mut A, _| {
+			if std::mem::take(&mut app.prefs().held) {
+				return;
+			}
 			let old = get(app.settings(place));
 			let new = (old + sign * steps.step).clamp(steps.min, steps.max);
-			if new != old {
-				set(app.settings(place), new);
-				app.ui().set_text(value, &steps.label(new));
-				save(app, place);
+			if new == old {
+				app.feel(Feel::Bound);
+				return;
 			}
+			set(app.settings(place), new);
+			app.ui().set_text(value, &steps.label(new));
+			app.feel(Feel::Tick);
+			save(app, place);
+		});
+	}
+	if app.prefs().stacked {
+		let ui = app.ui();
+		for button in [r.minus, r.plus] {
+			ui.on(button, EventKind::PointerDown, move |app: &mut A, _| hold(app, button));
+			for kind in [EventKind::PointerUp, EventKind::PointerCancel, EventKind::PointerLeave] {
+				ui.on(button, kind, |app: &mut A, _| {
+					app.prefs().hold_seq += 1;
+				});
+			}
+		}
+		ui.add_class(r.value, "tap");
+		ui.set_attr(r.value, "role", "button");
+		ui.set_attr(r.value, "aria-label", format!("Type {label}"));
+		let (root, value) = (r.root, r.value);
+		ui.on(r.value, EventKind::Click, move |app: &mut A, _| {
+			type_step(app, root, value, get, set, place, steps);
 		});
 	}
 	r.root
+}
+
+/// How long a stepper's button is held before it repeats, and its first
+/// repeat's interval (ms); each repeat comes a little sooner, down to
+/// [`REPEAT_FASTEST_MS`].
+const REPEAT_MS: f64 = 400.0;
+/// The fastest a held stepper button repeats (ms between steps).
+const REPEAT_FASTEST_MS: f64 = 60.0;
+
+/// A press on a stacked stepper's `button`: held past [`REPEAT_MS`], it
+/// steps again and again, faster as it goes, until it is let go (the click
+/// its release makes is then no extra step).
+fn hold<A: PrefsApp>(app: &mut A, button: NodeId) {
+	let p = app.prefs();
+	p.hold_seq += 1;
+	p.held = false;
+	let seq = p.hold_seq;
+	fn tick<A: PrefsApp>(app: &mut A, button: NodeId, seq: u64, wait: f64) {
+		app.ui().after(wait, move |app: &mut A| {
+			if app.prefs().hold_seq != seq || !app.ui().contains(button) {
+				return;
+			}
+			app.prefs().held = false;
+			Ui::click(app, button);
+			app.prefs().held = true;
+			tick(app, button, seq, (wait * 0.8).max(REPEAT_FASTEST_MS));
+		});
+	}
+	tick(app, button, seq, REPEAT_MS);
+}
+
+/// A tap on a stacked stepper's value (`value`, in `root`): it becomes a
+/// number field (the number pad); ⏎ or leaving it sets what was typed,
+/// clamped to the bounds and snapped to a step, Esc keeps the old value.
+fn type_step<A: PrefsApp>(
+	app: &mut A,
+	root: NodeId,
+	value: NodeId,
+	get: Get<A, i64>,
+	set: Set<A, i64>,
+	place: A::Place,
+	steps: Steps,
+) {
+	let now = get(app.settings(place));
+	let ui = app.ui();
+	if find(ui, root, "pf-step-in").is_some() {
+		return;
+	}
+	let named = ui
+		.attr(value, "aria-label")
+		.and_then(|v| v.text().map(|t| t.into_owned()))
+		.unwrap_or_default();
+	let input = ui!(ui, root =>
+		<input class="pf-step-in mono" inputmode="numeric" autocomplete="off" spellcheck="false"
+			aria-label={named}/>
+	)
+	.root;
+	ui.insert_before(root, input, Some(value));
+	ui.set_attr(value, "hidden", true);
+	ui.set_input_value(input, &now.to_string());
+	ui.focus(input);
+	ui.select_input_range(input, 0, now.to_string().len());
+	let done = move |app: &mut A, keep: bool| {
+		let ui = app.ui();
+		if !ui.contains(input) {
+			return;
+		}
+		let typed = ui.input_value(input).trim().to_owned();
+		ui.remove(input);
+		ui.remove_attr(value, "hidden");
+		if keep {
+			return;
+		}
+		let Some(new) = typed_step(&typed, steps) else {
+			return;
+		};
+		let old = get(app.settings(place));
+		if new != old {
+			set(app.settings(place), new);
+			app.ui().set_text(value, &steps.label(new));
+			app.feel(Feel::Tick);
+			save(app, place);
+		}
+	};
+	let ui = app.ui();
+	ui.on(input, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
+		let keep = match ev.key {
+			Some(Key::Enter) => false,
+			Some(Key::Escape) => true,
+			_ => return,
+		};
+		ev.prevent();
+		ev.stop();
+		done(app, keep);
+	});
+	ui.on(input, EventKind::Blur, move |app: &mut A, _| done(app, false));
+}
+
+/// What a stepper typed `typed` takes: the number in it clamped to the
+/// bounds and snapped to the nearest step from the minimum; `None` when it
+/// holds no number.
+fn typed_step(typed: &str, steps: Steps) -> Option<i64> {
+	let digits: String = typed
+		.chars()
+		.enumerate()
+		.filter(|&(i, c)| c.is_ascii_digit() || (i == 0 && c == '-'))
+		.map(|(_, c)| c)
+		.collect();
+	let n: i64 = digits.parse().ok()?;
+	let step = steps.step.max(1);
+	let snapped = steps.min + ((n - steps.min) as f64 / step as f64).round() as i64 * step;
+	Some(snapped.clamp(steps.min, steps.max))
 }
 
 /// A text field row (saved shortly after typing); returns its control
@@ -2332,12 +2798,169 @@ pub fn text<A: PrefsApp>(
 	set: Set<A, String>,
 ) -> NodeId {
 	let ctl = row(app, sec, label, hint);
+	if app.prefs().stacked {
+		link_row(app, ctl, label, placeholder, get, set);
+		return ctl;
+	}
 	if app.prefs().form == Form::Sheet {
 		stack(app, ctl);
 	}
 	let input = text_input(app, ctl, placeholder, get, set);
 	app.ui().set_attr(input, "aria-label", label.to_owned());
 	ctl
+}
+
+/// A stacked text row: its value in mono (a path's folders dim, its leaf
+/// strong; the placeholder dim while empty) and a chevron; a tap anywhere
+/// on it pushes its editor ([`editor`]).
+fn link_row<A: PrefsApp>(
+	app: &mut A,
+	ctl: NodeId,
+	label: &str,
+	placeholder: &str,
+	get: Get<A, String>,
+	set: Set<A, String>,
+) {
+	let place = app.place(ctl, &|s| set(s, format!("{}\u{1}", get(s))));
+	let value = get(app.settings(place));
+	let (dir, leaf) = if value.is_empty() {
+		("", placeholder)
+	} else {
+		value
+			.rfind('/')
+			.filter(|&i| i + 1 < value.len())
+			.map_or(("", value.as_str()), |i| value.split_at(i + 1))
+	};
+	let ui = app.ui();
+	ui!(ui, ctl =>
+		<span class="pf-val mono" class:empty={value.is_empty()} title={value.clone()}>
+			<span class="dim">{dir.to_owned()}</span>{leaf.to_owned()}
+		</span>
+	);
+	ui!(ui, ctl => <span class="pf-chev" aria-hidden="true"><i:chev-r/></span>);
+	let Some(row) = ui.parent(ctl) else {
+		return;
+	};
+	ui.add_class(row, "pf-link");
+	ui.set_attr(row, "role", "button");
+	ui.set_attr(
+		row,
+		"aria-label",
+		format!(
+			"{label}: {}",
+			if value.is_empty() {
+				placeholder
+			} else {
+				&value
+			}
+		),
+	);
+	let (label, placeholder) = (label.to_owned(), placeholder.to_owned());
+	ui.on(row, EventKind::Click, move |app: &mut A, _| {
+		app.prefs().edit = Some(Editor {
+			label: label.clone(),
+			placeholder: placeholder.clone(),
+			get,
+			set,
+			place,
+			list: NodeId::default(),
+		});
+		app.render();
+	});
+}
+
+/// Builds a stacked sheet's editor: the field, focused (the software
+/// keyboard comes up), and under it what the app suggests
+/// ([`PrefsApp::suggest`]) for what it holds; picking one sets it and goes
+/// back to the page.
+fn editor<A: PrefsApp>(app: &mut A) {
+	let Some((label, placeholder, get, set, place)) = app
+		.prefs()
+		.edit
+		.as_ref()
+		.map(|e| (e.label.clone(), e.placeholder.clone(), e.get, e.set, e.place))
+	else {
+		return;
+	};
+	let value = get(app.settings(place));
+	let doc = app.prefs().doc;
+	let ui = app.ui();
+	let r = ui!(ui, doc =>
+		<section class="pf-sec pf-edit">
+			<div class="pf-rows">
+				<div class="pf-row stack">
+					<input ref=input class="pf-in mono" placeholder={placeholder} autocomplete="off"
+						spellcheck="false" aria-label={label.clone()}
+						on:input={move |app: &mut A, ev: &mut Event| {
+							let v = app.ui().input_value(ev.current).to_owned();
+							set(app.settings(place), v.clone());
+							save_soon(app, place);
+							suggestions(app, &v);
+						}}
+						on:keydown={|app: &mut A, ev: &mut Event| {
+							if ev.key == Some(Key::Enter) {
+								ev.prevent();
+								ev.stop();
+								back(app);
+							}
+						}}/>
+				</div>
+			</div>
+			<h2 class="pf-sec-t">"Suggestions"</h2>
+			<div ref=list class="pf-rows pf-sugg" role="listbox" aria-label={format!("{label} suggestions")}/>
+		</section>
+	);
+	ui.set_input_value(r.input, &value);
+	if let Some(e) = app.prefs().edit.as_mut() {
+		e.list = r.list;
+	}
+	suggestions(app, &value);
+	let ui = app.ui();
+	ui.focus(r.input);
+	let end = ui.input_value(r.input).len();
+	ui.select_input_range(r.input, end, end);
+}
+
+/// Fills the editor's suggestions for `value` (hidden with their heading
+/// when there are none).
+fn suggestions<A: PrefsApp>(app: &mut A, value: &str) {
+	let Some((label, list, set, place)) = app
+		.prefs()
+		.edit
+		.as_ref()
+		.map(|e| (e.label.clone(), e.list, e.set, e.place))
+	else {
+		return;
+	};
+	let found = app.suggest(&label, value);
+	let ui = app.ui();
+	ui.clear_children(list);
+	let head = ui.parent(list).and_then(|sec| {
+		ui.children(sec)
+			.iter()
+			.copied()
+			.find(|&n| ui.has_class(n, "pf-sec-t"))
+	});
+	if let Some(head) = head {
+		ui.set_attr(head, "hidden", found.is_empty());
+	}
+	ui.set_attr(list, "hidden", found.is_empty());
+	for s in found {
+		let on = s == value;
+		let picked = s.clone();
+		ui!(ui, list =>
+			<button class="pf-row pf-pick-s" role="option" aria-selected={on.to_string()}
+				on:click={move |app: &mut A, _| {
+					set(app.settings(place), picked.clone());
+					app.feel(Feel::Tick);
+					save(app, place);
+					back(app);
+				}}>
+				<span class="mono">{s}</span>
+				if on { <span class="pf-chk" aria-hidden="true"><i:check/></span> }
+			</button>
+		);
+	}
 }
 
 /// A text input bound to a setting, under `parent`.
@@ -2382,6 +3005,19 @@ pub fn segmented<A: PrefsApp, T: Copy + PartialEq + 'static>(
 		}
 	});
 	let current = get(app.settings(place));
+	if app.prefs().stacked {
+		let long = options
+			.iter()
+			.map(|(_, n)| n.chars().count())
+			.sum::<usize>()
+			> SEGMENT_CHARS;
+		if options.len() > SEGMENTS || long {
+			menu_row(app, ctl, label, options, place, current, set);
+			return ctl;
+		}
+		// A few short choices: a full-width segment under the label.
+		stack(app, ctl);
+	}
 	let ui = app.ui();
 	let seg =
 		ui!(ui, ctl => <div class="pf-seg" role="radiogroup" aria-label={label.to_owned()}/>).root;
@@ -2391,11 +3027,15 @@ pub fn segmented<A: PrefsApp, T: Copy + PartialEq + 'static>(
 			<button class:on={on} role="radio" aria-checked={on.to_string()}
 				on:click={move |app: &mut A, ev: &mut Event| {
 					let ui = app.ui();
+					let was = ui.has_class(ev.current, "on");
 					if let Some(seg) = ui.closest(ev.current, ".pf-seg") {
 						for b in ui.children(seg).to_vec() {
 							ui.toggle_class(b, "on", b == ev.current);
 							ui.set_attr(b, "aria-checked", (b == ev.current).to_string());
 						}
+					}
+					if !was {
+						app.feel(Feel::Tick);
 					}
 					set(app.settings(place), value);
 					save(app, place);
@@ -2404,6 +3044,81 @@ pub fn segmented<A: PrefsApp, T: Copy + PartialEq + 'static>(
 	}
 	focus::roving(ui, seg, Axis::Row);
 	ctl
+}
+
+/// The most choices a stacked segmented row shows as a segment; more
+/// become a menu ([`menu_row`]).
+const SEGMENTS: usize = 3;
+/// The most characters a stacked segment's labels add up to; longer ones
+/// become a menu, whose lines have room for them.
+const SEGMENT_CHARS: usize = 30;
+
+/// A stacked row with many choices: the current one and a chevron at its
+/// end; a tap opens a menu of them under it, checked on the current.
+fn menu_row<A: PrefsApp, T: Copy + PartialEq + 'static>(
+	app: &mut A,
+	ctl: NodeId,
+	label: &str,
+	options: &[(T, &str)],
+	place: A::Place,
+	current: T,
+	set: Set<A, T>,
+) {
+	let name = options
+		.iter()
+		.find(|(v, _)| *v == current)
+		.map_or("", |(_, n)| *n);
+	let choices: Vec<(T, String)> = options.iter().map(|&(v, n)| (v, n.to_owned())).collect();
+	let ui = app.ui();
+	let r = ui!(ui, ctl =>
+		<button class="pf-pick" aria-haspopup="menu" aria-label={format!("{label}: {name}")}>
+			<span ref=value class="v">{name.to_owned()}</span><i:chev/>
+		</button>
+	);
+	let (button, value) = (r.root, r.value);
+	if let Some(row) = ui.parent(ctl) {
+		ui.add_class(row, "pf-link");
+	}
+	let label = label.to_owned();
+	ui.on(button, EventKind::Click, move |app: &mut A, _| {
+		let now = get_choice(app, button, &choices, current);
+		let items = choices.iter().map(|(v, n)| {
+			let (v, n) = (*v, n.clone());
+			let label = label.clone();
+			crate::MenuItem::new(n.clone())
+				.radio(v == now)
+				.on_click(move |app: &mut A| {
+					let ui = app.ui();
+					ui.set_text(value, &n);
+					ui.set_attr(button, "aria-label", format!("{label}: {n}"));
+					ui.set_attr(button, "data-v", n.clone());
+					app.feel(Feel::Tick);
+					set(app.settings(place), v);
+					save(app, place);
+				})
+		});
+		crate::Menu::default()
+			.class("pf-menu")
+			.items(items)
+			.open_below(app.ui(), button);
+	});
+}
+
+/// The choice a [`menu_row`]'s button shows now (`current` until one was
+/// picked).
+fn get_choice<A: HasUi + 'static, T: Copy>(
+	app: &mut A,
+	button: NodeId,
+	choices: &[(T, String)],
+	current: T,
+) -> T {
+	let shown = app
+		.ui()
+		.attr(button, "data-v")
+		.and_then(|v| v.text().map(|t| t.into_owned()));
+	shown
+		.and_then(|s| choices.iter().find(|(_, n)| *n == s).map(|(v, _)| *v))
+		.unwrap_or(current)
 }
 
 /// A row of buttons; returns the slot.
@@ -2717,7 +3432,30 @@ fn spelled(keys: &[&str]) -> String {
 mod tests {
 	use stencil_ui::{Tag, Ui};
 
-	use super::{Steps, filter, matches, terms};
+	use super::{Steps, filter, matches, split_hint, terms, typed_step};
+
+	#[test]
+	fn a_stacked_hint_keeps_its_first_sentence_and_footnotes_the_rest() {
+		assert_eq!(
+			split_hint("Splits always start here. Empty runs your login shell (zsh)."),
+			("Splits always start here.", "Empty runs your login shell (zsh).")
+		);
+		assert_eq!(split_hint("One sentence only."), ("One sentence only.", ""));
+		// Not after an abbreviation or before a lowercase word.
+		assert_eq!(split_hint("Use e.g. Vim. then more"), ("Use e.g. Vim. then more", ""));
+		assert_eq!(split_hint(""), ("", ""));
+	}
+
+	#[test]
+	fn a_typed_step_is_clamped_and_snapped() {
+		let steps = Steps { min: 100, max: 5000, step: 100, unit: "ms", zero: None };
+		assert_eq!(typed_step("1240", steps), Some(1200));
+		assert_eq!(typed_step("1250 ms", steps), Some(1300));
+		assert_eq!(typed_step("9", steps), Some(100));
+		assert_eq!(typed_step("99999", steps), Some(5000));
+		assert_eq!(typed_step("-5", steps), Some(100));
+		assert_eq!(typed_step("ms", steps), None);
+	}
 
 	#[test]
 	fn stepper_labels_name_the_minimum() {

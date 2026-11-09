@@ -538,7 +538,7 @@ fn mount_turn(ui: &mut Ui<Tern>, list: NodeId, id: u64) -> TurnView {
 		</div>
 	);
 	mount_tail(ui, r.ask);
-	let (content, (answer, typing)) = TurnContent::mount(ui, r.inc, |ui, parent| {
+	let (content, (answer, typing)) = TurnContent::mount(ui, r.inc, false, |ui, parent| {
 		let answer = ui!(ui, parent => <div class="cb-bubble cb-reply" hidden/>).root;
 		mount_tail(ui, answer);
 		let typing = ui!(ui, parent =>

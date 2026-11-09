@@ -126,6 +126,14 @@ pub enum Remote {
 	/// computer refusing the code fails it: the toast says what to do.
 	#[op("remote pair-refused {address}")]
 	PairRefused(String),
+	/// The phone's scanner reads a pairing code for `user@name` (a sample
+	/// host key) whose code has `left` seconds to go (`0`: the link does not
+	/// say), without a camera: the confirm card shows.
+	#[op("remote scan-code {address} {left}")]
+	ScanCode(String, u64),
+	/// Opens the scanner (headless, its camera is unsupported and says so).
+	#[op("remote scan")]
+	Scan,
 	/// Sets a host's link round trip, in milliseconds, as its panes see it.
 	///
 	/// Predictive echo guesses above 30 ms and underlines its guesses above
@@ -168,9 +176,10 @@ pub enum Link {
 	/// Attached, but not answering for a few seconds.
 	#[op("stalled")]
 	Stalled,
-	/// Reconnecting after this error (none: the network went away).
-	#[op("reconnecting {error...}")]
-	Reconnecting(String),
+	/// Reconnecting after this error (none: the network went away), with
+	/// `in` the seconds to its next try.
+	#[op("reconnecting [in {secs}] {error...}")]
+	Reconnecting(Option<u32>, String),
 	/// Disconnected by this error (none: the connection timed out).
 	#[op("failed {error...}")]
 	Failed(String),
@@ -193,7 +202,7 @@ impl Link {
 			Self::Connected => HostState::Connected,
 			Self::Connecting => HostState::Connecting,
 			Self::Stalled => HostState::Stalled,
-			Self::Reconnecting(error) => {
+			Self::Reconnecting(_, error) => {
 				HostState::Reconnecting { attempt: 2, error: or(error, "the network went away") }
 			},
 			Self::Failed(error) => HostState::Failed(or(error, "the connection timed out")),
@@ -335,6 +344,10 @@ impl Remote {
 			Self::State(name, link) => {
 				let id = host(app, name)?;
 				app.session.set_host_state(id, link.state());
+				if let Link::Reconnecting(Some(secs), _) = link {
+					app.session
+						.set_host_retry(id, std::time::Duration::from_secs(u64::from(*secs)));
+				}
 			},
 			Self::Identity { name, principal, method, from, user } => {
 				let id = host(app, name)?;
@@ -443,6 +456,14 @@ impl Remote {
 			Self::PairRefused(address) => {
 				let id = app.session.stage_host(address).map_err(failed)?;
 				app.session.refuse_pairing(id);
+			},
+			Self::ScanCode(address, left) => {
+				super::scan::stage_code(app, address, *left).map_err(failed)?;
+				app.render();
+			},
+			Self::Scan => {
+				super::scan::open(app);
+				app.render();
 			},
 			Self::Rtt(name, ms) => {
 				let id = host(app, name)?;

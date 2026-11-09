@@ -1,0 +1,15 @@
+# The key row in a full-screen program (terminal-actions-04 A): with `less` on the alternate
+# screen the row's last four caps are the arrows, `esc tab ctrl alt ← ↓ ↑ →` (no alternates, so
+# no corner glyphs); they cross-fade back to `↑ ↓ | ~` when the program leaves it.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "less /etc/hosts"
+expect "localhost"
+touch down 1 200 600
+touch up 1 200 600
+home-indicator 0
+size 390 508 3
+wait 600
+shot phone-terminal-actions-keys-full

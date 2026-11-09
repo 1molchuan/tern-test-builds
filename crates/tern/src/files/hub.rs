@@ -356,6 +356,35 @@ fn create_note(path: &Path) -> io::Result<()> {
 	}
 }
 
+/// The path the file at `path` opens as, and whether it exists: its
+/// canonical path. A missing one fails unless `create`: then it is where
+/// its first save writes it, and when its folder is missing too the plain
+/// absolute path, whose save creates the folders (a notebook's first
+/// checkpoint, in a `.ipynb_checkpoints/` not made yet).
+fn resolve(path: &Path, create: bool) -> io::Result<(PathBuf, bool)> {
+	match dunce::canonicalize(path) {
+		Ok(canonical) => Ok((canonical, true)),
+		Err(e) if e.kind() == io::ErrorKind::NotFound && create => match disk::target(path) {
+			Ok(target) => Ok((target, false)),
+			Err(e) if e.kind() == io::ErrorKind::NotFound => {
+				std::path::absolute(path).map(|p| (p, false))
+			},
+			Err(e) => Err(e),
+		},
+		Err(e) => Err(e),
+	}
+}
+
+/// Whether this user may create a file at missing `path`: its nearest
+/// folder that exists is writable (the save creates the ones between).
+fn creatable(path: &Path) -> bool {
+	path
+		.ancestors()
+		.skip(1)
+		.find(|dir| !dir.as_os_str().is_empty() && dir.exists())
+		.is_some_and(disk::dir_writable)
+}
+
 /// A handle on a running hub; dropping it stops the hub (journaling every
 /// dirty buffer first).
 pub struct Hub {
@@ -1440,13 +1469,7 @@ impl State {
 		}
 		let path = expand_home(path);
 		self.pool.run(move || {
-			let result = match dunce::canonicalize(&path) {
-				Ok(canonical) => Ok((canonical, true)),
-				Err(e) if e.kind() == io::ErrorKind::NotFound && create => {
-					disk::target(&path).map(|p| (p, false)).map_err(Error::from)
-				},
-				Err(e) => Err(e.into()),
-			};
+			let result = resolve(&path, create).map_err(Error::from);
 			let _ = tx.send(Msg::Resolved { conn, id, result, note: None });
 		});
 	}
@@ -1503,7 +1526,7 @@ impl State {
 		if !exists {
 			// A new file: an empty buffer that matches the missing file.
 			let mut entry = Entry::new(path.clone(), Rope::new(), TextMeta::default());
-			entry.read_only = path.parent().is_none_or(|dir| !disk::dir_writable(dir));
+			entry.read_only = !creatable(&path);
 			entry
 				.replicas
 				.push(Replica { id: replica, conn: Some(conn), seq: 0 });
@@ -2672,5 +2695,39 @@ fn read_text(
 			let text = decoder.finish();
 			return Ok((builder.finish(), text, lossy, stat.disk(blocks.finish())));
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{creatable, resolve};
+
+	#[test]
+	fn a_create_open_in_a_missing_folder_resolves_to_its_absolute_path() {
+		let dir = tempfile::tempdir().expect("temp dir");
+		let root = dunce::canonicalize(dir.path()).expect("canonical");
+		let cp = root
+			.join(".ipynb_checkpoints")
+			.join("tour-checkpoint.ipynb");
+		assert_eq!(resolve(&cp, true).expect("resolves"), (cp.clone(), false));
+		assert!(creatable(&cp), "the save makes the folder in a writable one");
+		let here = root.join("new.txt");
+		assert_eq!(resolve(&here, true).expect("resolves"), (here, false));
+		let file = root.join("a.txt");
+		std::fs::write(&file, "x").expect("write");
+		assert_eq!(resolve(&file, false).expect("resolves"), (file, true));
+	}
+
+	#[test]
+	fn an_open_without_create_of_a_missing_path_fails() {
+		let dir = tempfile::tempdir().expect("temp dir");
+		let missing = dir.path().join("gone").join("a.txt");
+		let error = resolve(&missing, false).expect_err("missing");
+		assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+		let missing = dir.path().join("b.txt");
+		assert_eq!(
+			resolve(&missing, false).expect_err("missing").kind(),
+			std::io::ErrorKind::NotFound
+		);
 	}
 }

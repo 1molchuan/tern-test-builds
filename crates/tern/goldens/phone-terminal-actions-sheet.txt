@@ -1,0 +1,19 @@
+# The Terminal Actions sheet on the phone: a long press on a shell's blank space opens it in place
+# of the desktop's pane menu, at Medium. Paste, Select Output and Find as tiles; Home, End, PgUp
+# and PgDn (the keys the key row leaves out); Command History…, Insert Path…, Open Scrollback in
+# Editor and Fold Long Output, each naming what it acts on; then the shell's Clear Screen &
+# Scrollback (which confirms with its scope) and Restart Shell. No splits, zoom, park or keycaps.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "echo hello"
+run "false"
+touch down 1 200 720
+wait 600
+touch up 1 200 720
+wait 600
+shot phone-terminal-actions-sheet
+click ".ps-row[data-key=clear]"
+wait 500
+shot phone-terminal-actions-sheet-clear

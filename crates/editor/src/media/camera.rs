@@ -47,11 +47,24 @@ const PINCH_STRETCH: f32 = 1.35;
 const EPS: f32 = 1e-3;
 /// Spring of flights (s): critically damped, about a third of a second.
 const FLIGHT_RESPONSE: f64 = 0.34;
+/// Spring of flights on a touch screen (s): the smooth spring (.5, 0), as
+/// Photos settles.
+const TOUCH_RESPONSE: f64 = 0.5;
 /// A fling slower than this ends (px/s).
 const FLING_STOP: f32 = 12.0;
 /// Natural-log zoom per CSS px of mouse-wheel travel: about 22% a 40 px
 /// notch, as the canvas zooms.
 const NOTCH_ZOOM: f32 = 0.005;
+
+/// Whether scale `from` → `to` reaches `level` from either side (arriving
+/// within [`EPS`] counts; leaving it does not, so a pass ticks once).
+fn crosses(from: f32, to: f32, level: f32) -> bool {
+	if level <= 0.0 {
+		return false;
+	}
+	let (a, b) = (from / level - 1.0, to / level - 1.0);
+	(a < -EPS && b >= -EPS) || (a > EPS && b <= EPS)
+}
 
 /// Where the image is: its scale and its top-left corner in the viewport.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,6 +127,10 @@ pub struct Camera {
 	pinch:   Option<f32>,
 	/// Pans rubber-band past the edges (else they stop there).
 	elastic: bool,
+	/// Flights take the touch screen's smooth spring.
+	smooth:  bool,
+	/// A pinch crossed the zoom range's end since [`Camera::take_limit`].
+	limit:   bool,
 }
 
 impl Camera {
@@ -132,7 +149,21 @@ impl Camera {
 			wheel: None,
 			pinch: None,
 			elastic: true,
+			smooth: false,
+			limit: false,
 		}
+	}
+
+	/// Sets whether flights take the touch screen's smooth spring (.5, 0)
+	/// rather than the pointer's quicker one (off at first).
+	pub const fn set_smooth(&mut self, on: bool) {
+		self.smooth = on;
+	}
+
+	/// Whether a pinch reached the end of the zoom range (25% or Fit, 3200%)
+	/// since the last call: where a phone taps a haptic.
+	pub const fn take_limit(&mut self) -> bool {
+		std::mem::replace(&mut self.limit, false)
 	}
 
 	/// Sets whether pans rubber-band past the image's edges (on at first).
@@ -410,9 +441,12 @@ impl Camera {
 		self.flight = None;
 		self.fling = None;
 		self.fit = false;
-		let raw = self.pinch.unwrap_or(self.pose.k) * factor;
+		let before = self.pinch.unwrap_or(self.pose.k);
+		let raw = before * factor;
 		self.pinch = Some(raw);
 		let (lo, hi) = (self.min_k(), self.max_k());
+		let inside = |k: f32| (lo..=hi).contains(&k);
+		self.limit |= inside(before) && !inside(raw);
 		let k = if raw > hi {
 			hi * (raw / hi).powf(0.3).min(PINCH_STRETCH)
 		} else if raw < lo {
@@ -423,6 +457,15 @@ impl Camera {
 		let r = k / self.pose.k;
 		self.pose.origin = [0, 1].map(|i| anchor[i] - (anchor[i] - self.pose.origin[i]) * r);
 		self.pose.k = k;
+	}
+
+	/// Whether the zoom went from scale `k` across Fit or 100% to the pose
+	/// shown now (a touch screen's detents: a pinch ticks as it passes
+	/// them).
+	pub fn crossed_detent(&self, k: f32) -> bool {
+		[self.fit_k(), self.unit]
+			.into_iter()
+			.any(|level| crosses(k, self.pose.k, level))
 	}
 
 	/// The pinch ended: settles into bounds about `anchor`.
@@ -600,7 +643,12 @@ impl Camera {
 			let dt = flight
 				.at
 				.map_or_default(|at| ((now - at) / 1000.0).clamp(0.0, 0.05));
-			let spring = SpringParams::from_response(FLIGHT_RESPONSE, 1.0);
+			let response = if self.smooth {
+				TOUCH_RESPONSE
+			} else {
+				FLIGHT_RESPONSE
+			};
+			let spring = SpringParams::from_response(response, 1.0);
 			let (x, v) = spring.eval(flight.x - 1.0, flight.v, dt);
 			flight.x = x + 1.0;
 			flight.v = v;
@@ -881,6 +929,42 @@ mod tests {
 		c.toggle(c.center(), true);
 		assert_eq!(c.zoom(), 1.0);
 		assert!(c.is_fit());
+	}
+
+	#[test]
+	fn a_pinch_crosses_fit_and_100_percent_once_each() {
+		let mut c = cam([4000.0, 3000.0], 1.0, [800.0, 600.0]);
+		let fit = c.fit_k();
+		let mut ticks = 0;
+		// Fit → past 100% in small steps, then back below Fit.
+		for factor in std::iter::repeat_n(1.05, 40).chain(std::iter::repeat_n(0.95, 80)) {
+			let k = c.pose().k;
+			c.pinch(factor, c.center());
+			ticks += usize::from(c.crossed_detent(k));
+		}
+		assert!(c.pose().k < fit);
+		// Out: 100%; back: 100%, then Fit.
+		assert_eq!(ticks, 3);
+		assert!(crosses(0.5, 1.0, 1.0) && crosses(2.0, 1.0, 1.0));
+		assert!(!crosses(1.0, 1.2, 1.0) && !crosses(0.5, 0.8, 1.0));
+	}
+
+	#[test]
+	fn a_smooth_flight_takes_longer_and_lands_the_same() {
+		let landing = |smooth: bool| {
+			let mut c = cam([4000.0, 3000.0], 1.0, [800.0, 600.0]);
+			c.set_smooth(smooth);
+			c.zoom_to(1.0, c.center(), false);
+			let mut t = 0.0;
+			while c.tick(t, false) {
+				t += 16.0;
+			}
+			(t, c.zoom())
+		};
+		let (quick, z1) = landing(false);
+		let (smooth, z2) = landing(true);
+		assert!(smooth > quick);
+		assert_eq!((z1, z2), (1.0, 1.0));
 	}
 
 	#[test]

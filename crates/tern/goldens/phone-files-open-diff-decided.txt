@@ -1,0 +1,18 @@
+# Compare on an iPhone with one difference decided (files-open-08): Take disk on line 26 took the
+# disk's line into the text as one undoable edit, and its card folded into one line, `✓ Line 26 ·
+# took the disk's · Undo`, with the line it now reads; the other difference waits as `2 of 2`.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file scratch sample.rs
+file select 2833 2835
+type "14"
+file disk-line 26 "pub const RETRY_MS: u64 = 2_000;"
+file choose compare
+wait 600
+click .ed-cmp-card .ed-cmp-take
+wait 900
+shot phone-files-open-diff-decided

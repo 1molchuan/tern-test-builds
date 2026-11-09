@@ -1148,6 +1148,12 @@ impl Changes {
 		self.task.is_some()
 	}
 
+	/// Whether the next diff waits for edits to pause ([`DEBOUNCE_MS`] on the
+	/// document clock).
+	pub fn debouncing(&self) -> bool {
+		self.due > 0.0
+	}
+
 	/// Whether the hunks shown are `doc`'s current ones: no bases, a tier
 	/// that never diffs, or the last diff ran on this version and landed.
 	pub fn settled(&self, doc: &Document) -> bool {

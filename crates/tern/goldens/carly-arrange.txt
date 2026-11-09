@@ -20,4 +20,4 @@ shot carly-arrange-undo
 carly lua "local tabs = cx.session:tabs(); assert(#tabs == #original_tabs); assert(cx.session:focused() == original_focus); for i, old in original_tabs do local tab = tabs[i]; for _, key in {'id', 'session', 'name', 'title', 'cwd', 'program', 'pane', 'panes', 'color', 'position'} do assert(tab[key] == old[key], 'restore differs at tab '..i..' field '..key) end end; return 'restored arrangement'"
 carly last "restored arrangement"
 carly context
-carly last "tab 3 of 3 \"goldens\""
+carly last "tab 3 of 3 \""

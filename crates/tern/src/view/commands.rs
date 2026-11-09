@@ -1871,7 +1871,13 @@ impl Command {
 			},
 			Self::Clear => {
 				if let Some(id) = s.focus_id() {
-					s.clear(id);
+					// The phone asks first, naming what goes.
+					if super::phone::on(app) {
+						palette::close(app);
+						super::term_run::confirm_clear(app, id);
+						return;
+					}
+					app.session.clear(id);
 				}
 			},
 			Self::Restart => {

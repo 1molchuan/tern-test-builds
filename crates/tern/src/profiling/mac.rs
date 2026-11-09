@@ -3,10 +3,14 @@
 //! profile ([`super::sample`] reads it). Stopping early interrupts it:
 //! `sample` takes `SIGINT` as "stop sampling" and still writes the report,
 //! once it has begun sampling (with `-mayDie` it reads the symbols first and
-//! says on `stderr` when it begins); interrupted before, it writes none.
+//! says on `stderr` when it begins); interrupted before, it writes none. An
+//! interrupt soon after it begins is lost (it says `[Interrupted]` and
+//! samples on; on a large process for a quarter of a second or more), so
+//! one goes again until it says sampling completed.
 
 use std::{
 	io::{BufRead as _, BufReader},
+	path::Path,
 	process::{ChildStderr, Command, Stdio},
 	sync::{
 		Arc,
@@ -31,11 +35,19 @@ const STEP: Duration = Duration::from_millis(25);
 const LEAST: Duration = Duration::from_millis(250);
 /// How long a stop waits for sampling to begin before interrupting anyway.
 const BEGIN: Duration = Duration::from_secs(5);
+/// How long after an interrupt `sample` may still be sampling before it is
+/// interrupted again.
+const AGAIN: Duration = Duration::from_millis(250);
 
 /// Samples `job.pid` into `job.out` with `sample`.
 pub(super) fn record(job: &Job) -> Result<(), Error> {
+	sample(Path::new(SAMPLE), job)
+}
+
+/// Samples `job.pid` into `job.out` with the `sample` at `tool`.
+fn sample(tool: &Path, job: &Job) -> Result<(), Error> {
 	let secs = job.duration.as_secs_f64().ceil().max(1.0);
-	let mut child = Command::new(SAMPLE)
+	let mut child = Command::new(tool)
 		.arg(job.pid.to_string())
 		.arg(format!("{secs:.0}"))
 		.arg("1")
@@ -48,18 +60,19 @@ pub(super) fn record(job: &Job) -> Result<(), Error> {
 		.spawn()
 		.map_err(|err| match err.kind() {
 			std::io::ErrorKind::NotFound => {
-				Error::Missing(format!("{SAMPLE} is missing; it comes with macOS."))
+				Error::Missing(format!("{} is missing; it comes with macOS.", tool.display()))
 			},
-			_ => Error::Failed(format!("Cannot start {SAMPLE}: {err}")),
+			_ => Error::Failed(format!("Cannot start {}: {err}", tool.display())),
 		})?;
-	let (begun, said) = watch(child.stderr.take());
+	let (progress, said) = watch(child.stderr.take());
 	let spawned = Instant::now();
 	let mut sampling: Option<Instant> = None;
+	let mut interrupted: Option<Instant> = None;
 	let status = loop {
 		if let Some(status) = child.try_wait()? {
 			break status;
 		}
-		if sampling.is_none() && begun.load(Ordering::Acquire) {
+		if sampling.is_none() && progress.begun.load(Ordering::Acquire) {
 			sampling = Some(Instant::now());
 		}
 		let sampled = sampling.map_or(Duration::ZERO, |s| s.elapsed());
@@ -70,9 +83,15 @@ pub(super) fn record(job: &Job) -> Result<(), Error> {
 		let late = spawned.elapsed() >= job.duration + BEGIN + GRACE;
 		if stop || late || (sampling.is_some() && sampled >= job.duration + GRACE) {
 			job.symbolicating();
-			// Asks `sample` to stop sampling and write its report.
-			let _ = stencil_sys::process::signal(child.id(), stencil_sys::process::Signal::Interrupt);
-			break child.wait()?;
+			// Asks `sample` to stop sampling and write its report, again
+			// while it samples on.
+			if !progress.ended.load(Ordering::Acquire)
+				&& interrupted.is_none_or(|at| at.elapsed() >= AGAIN)
+			{
+				let _ =
+					stencil_sys::process::signal(child.id(), stencil_sys::process::Signal::Interrupt);
+				interrupted = Some(Instant::now());
+			}
 		}
 		std::thread::sleep(STEP);
 	};
@@ -88,21 +107,32 @@ pub(super) fn record(job: &Job) -> Result<(), Error> {
 	Ok(())
 }
 
+/// How far `sample` says it is.
+#[derive(Default)]
+struct Progress {
+	/// It began sampling.
+	begun: AtomicBool,
+	/// It stopped sampling (it names the frames now).
+	ended: AtomicBool,
+}
+
 /// Reads `sample`'s `stderr` on a thread of its own (so it never blocks on
-/// a full pipe): the flag turns on when it says it began sampling, and the
-/// thread returns everything else it said (its errors).
-fn watch(err: Option<ChildStderr>) -> (Arc<AtomicBool>, Option<std::thread::JoinHandle<String>>) {
-	let begun = Arc::new(AtomicBool::new(false));
+/// a full pipe): the [`Progress`] it says, and the thread returns
+/// everything else it said (its errors).
+fn watch(err: Option<ChildStderr>) -> (Arc<Progress>, Option<std::thread::JoinHandle<String>>) {
+	let progress = Arc::new(Progress::default());
 	let Some(err) = err else {
-		begun.store(true, Ordering::Release);
-		return (begun, None);
+		progress.begun.store(true, Ordering::Release);
+		return (progress, None);
 	};
-	let flag = Arc::clone(&begun);
+	let heard = Arc::clone(&progress);
 	let reader = Builder::new("sample-stderr", Qos::User).spawn(move || {
 		let mut said = String::new();
 		for line in BufReader::new(err).lines().map_while(Result::ok) {
 			if line.starts_with("Sampling process") {
-				flag.store(true, Ordering::Release);
+				heard.begun.store(true, Ordering::Release);
+			} else if line.starts_with("Sampling completed") {
+				heard.ended.store(true, Ordering::Release);
 			} else {
 				said.push_str(&line);
 				said.push('\n');
@@ -111,9 +141,9 @@ fn watch(err: Option<ChildStderr>) -> (Arc<AtomicBool>, Option<std::thread::Join
 		said
 	});
 	if reader.is_err() {
-		begun.store(true, Ordering::Release);
+		progress.begun.store(true, Ordering::Release);
 	}
-	(begun, reader.ok())
+	(progress, reader.ok())
 }
 
 /// What `sample`'s `stderr` says went wrong.
@@ -140,4 +170,44 @@ fn failure(stderr: &str, code: Option<i32>) -> Error {
 		));
 	}
 	Error::Failed(message.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{
+		os::unix::fs::PermissionsExt as _,
+		time::{Duration, Instant},
+	};
+
+	use stencil_thread::Wake;
+
+	use super::{Job, sample};
+
+	/// `sample` as it samples a large process: the first interrupt after it
+	/// begins is lost (it says so and samples on), the next ends sampling
+	/// and it writes its report; never interrupted, it samples its seconds.
+	const LOSES_ONE: &str = r#"#!/bin/sh
+asked=0
+trap 'asked=$((asked + 1)); echo " [Interrupted]" >&2' INT
+echo "Sampling process $1 for $2 seconds with 1 millisecond of run time between samples" >&2
+ticks=$(($2 * 20))
+while [ "$asked" -lt 2 ] && [ "$ticks" -gt 0 ]; do sleep 0.05; ticks=$((ticks - 1)); done
+echo "Sampling completed, processing symbols..." >&2
+echo "Analysis of sampling $1 every 1 millisecond" > "$6"
+"#;
+
+	#[test]
+	fn a_stop_interrupts_sample_again_while_it_samples_on() {
+		let dir = tempfile::tempdir().expect("temp dir");
+		let tool = dir.path().join("sample");
+		std::fs::write(&tool, LOSES_ONE).expect("tool written");
+		std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("executable");
+		let out = dir.path().join("report.txt");
+		let job = Job::new(std::process::id(), Duration::from_secs(20), out, Wake::Noop);
+		job.stop();
+		let started = Instant::now();
+		sample(&tool, &job).expect("a report");
+		let took = started.elapsed();
+		assert!(took < Duration::from_secs(10), "stopping took {took:?}");
+	}
 }

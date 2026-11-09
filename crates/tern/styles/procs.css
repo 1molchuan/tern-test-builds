@@ -25,26 +25,50 @@
 	display: flex;
 	align-items: center;
 	gap: 12px;
-	height: 40px;
-	padding: 0 8px 0 12px;
+	height: 64px;
+	padding: 0 8px 0 8px;
 	box-shadow: inset 0 -1px 0 var(--l1);
 	overflow: hidden;
 }
+/* CPU, memory and GPU as cards, CPU and GPU with their last minute traced
+   along the foot, memory with its bar */
 .pr-meters {
 	display: flex;
 	align-items: center;
-	gap: 16px;
-	flex: none;
+	gap: 8px;
+	flex: 0 1 auto;
+	min-width: 0;
 }
 .pr-m {
+	position: relative;
 	display: flex;
-	align-items: center;
-	gap: 6px;
-	height: 24px;
-	flex: none;
+	flex-direction: column;
+	flex: 0 1 168px;
+	min-width: 112px;
+	height: 48px;
+	padding: 6px 10px 0;
+	border-radius: 10px;
+	background-color: rgb(from var(--t1) r g b/3%);
+	box-shadow: inset 0 0 0 1px var(--l1);
+	overflow: hidden;
 	&.none {
 		display: none;
 	}
+}
+.pr-mh {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
+	white-space: nowrap;
+}
+.pr-mx {
+	flex: 0 1 auto;
+	min-width: 0;
+	font: 11.5px var(--mono);
+	color: var(--t3);
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 .pr-ml {
 	font-size: 11.5px;
@@ -54,11 +78,12 @@
    down with the share: their text is the number, the % is content. Memory
    (`98 GB of 128 GB`, units that change) snaps. */
 .pr-mv {
+	flex: none;
 	font: 500 12px var(--mono);
 	color: var(--t1);
 	font-variant-numeric: tabular-nums;
 	min-width: 30px;
-	.pr-m.mem & {
+	.pr-m.memory & {
 		min-width: 0;
 	}
 	.pr-m.cpu &,
@@ -73,9 +98,12 @@
 	}
 }
 .pr-trace {
-	width: 64px;
-	height: 18px;
-	flex: none;
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	width: 100%;
+	height: 26px;
 	.pr-m.cpu & {
 		color: var(--accent);
 	}
@@ -84,8 +112,11 @@
 	}
 }
 .pr-bar {
-	position: relative;
-	width: 52px;
+	position: absolute;
+	left: 10px;
+	right: 10px;
+	bottom: 10px;
+	width: auto;
 	height: 6px;
 	border-radius: 3px;
 	background: var(--l2);
@@ -102,7 +133,7 @@
 		transition: width 0.4s var(--ease);
 	}
 }
-.pr-m.mem.high .pr-bar > .kit-meter-fill {
+.pr-m.memory.high .pr-bar > .kit-meter-fill {
 	background: var(--warn);
 }
 .pr-sum {
@@ -367,8 +398,7 @@
 	&.narrow .pr-c.disk,
 	&.narrow .pr-h.disk,
 	&.narrow .pr-sum,
-	&.narrow .pr-speed,
-	&.narrow .pr-trace {
+	&.narrow .pr-speed {
 		display: none;
 	}
 	&.tiny {
@@ -376,7 +406,7 @@
 		.pr-h.pid,
 		.pr-c.gpu,
 		.pr-h.gpu,
-		.pr-m.mem,
+		.pr-m.memory,
 		.pr-m.gpu,
 		.pr-modes,
 		.pr-pause {
@@ -542,5 +572,11 @@
 	color: var(--bad);
 }
 .tn-procs.tiny .pr-foot.on {
+	display: none;
+}
+
+/* the phone's chips and helper lines (procs-phone.css) */
+.pr-chips,
+.pr-sub {
 	display: none;
 }

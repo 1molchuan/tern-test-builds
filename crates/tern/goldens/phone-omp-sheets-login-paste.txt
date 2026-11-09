@@ -1,0 +1,12 @@
+# Sign in with a pasted code on an iPhone (omp-sheets-12, ChatGPT / Codex): Cancel leading the
+# head, the link as a pill with Copy, "On this machine" under it, the field's label beside a
+# Paste button (no keycap hint), the field holding the failed paste and its red error, the
+# warned port and the waiting row; the footer is "Open page" beside the one pill, Continue.
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-panel-login-paste.jsonl" until 3
+wait 600
+freeze-anims
+shot phone-omp-sheets-login-paste

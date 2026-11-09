@@ -1,0 +1,10 @@
+# SQLite database sheet on an iPhone: Pragmas and the SQL log push pages; Import CSV…,
+# Export data…, Export SQL…, Attach database… and Compact… open sheets of their own.
+size 390 844 3
+phone
+home-indicator 34
+ready
+sqlite fixture sample
+sqlite phone db-sheet
+wait 900
+shot phone-blocks-sqlq-dbsheet

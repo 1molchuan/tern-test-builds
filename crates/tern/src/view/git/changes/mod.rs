@@ -32,6 +32,9 @@
 
 pub(super) mod composer;
 pub mod files;
+mod phone;
+mod sheets;
+mod swipe;
 pub(super) mod wip;
 
 use stencil_git::{
@@ -44,6 +47,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, ScrollBehavior, ui};
 
 use self::files::Sheet;
+pub(super) use self::sheets::sync_peek;
 use super::{Origin, dialog::Form, fmt, inspector};
 use crate::{
 	filetree::FilesTab,
@@ -88,6 +92,12 @@ pub struct Changes {
 	pub(in crate::view::git) panel: Panel,
 	/// What the frame last showed, for which repository.
 	shown: Option<(Place, View)>,
+	/// The phone's row being swiped, or resting open on its actions.
+	swipe: Option<swipe::Swipe>,
+	/// A row whose swipe just ended: its lift's click opens nothing.
+	swallow: Option<NodeId>,
+	/// The phone's open file sheet, waiting for its first hunk.
+	peek: Option<sheets::PeekHost>,
 }
 
 /// What a working-tree sheet shows.
@@ -304,9 +314,22 @@ pub fn has_focus(app: &Tern) -> bool {
 			.is_some_and(|f| f == host || app.ui.ancestors(f).any(|a| a == host))
 }
 
+/// Asks before discarding the lines picked in git block `id`'s diff.
+pub fn confirm_rows(app: &mut Tern, id: u64) {
+	if crate::view::phone::on(app) {
+		sheets::discard_rows(app, id);
+	} else if let Some(origin) = Origin::block(app, id) {
+		super::dialog::open(app, &origin, Form::DiscardRows);
+	}
+}
+
 /// Asks before discarding the unstaged changes of `paths` in `origin`'s
 /// repository.
 pub fn confirm_discard(app: &mut Tern, origin: &Origin, paths: &[String]) {
+	if crate::view::phone::on(app) {
+		sheets::discard_files(app, origin, paths);
+		return;
+	}
 	let title = match paths {
 		[one] => format!("Discard changes to {}?", fmt::split_path(one).1),
 		_ => format!("Discard changes to {}?", fmt::count(paths.len(), "file", "files")),

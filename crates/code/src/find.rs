@@ -22,6 +22,11 @@
 //! The bar's controls reach the view they belong to through a
 //! [`FindTarget`]: [`CodeTarget`] for a code view; a file editor
 //! implements the hex view's and rendered Markdown's.
+//!
+//! Under a finger (a view inside `.touch`, a phone) the bar docks full
+//! width at the view's foot, over the keyboard (`.dock`): the query with
+//! the count and ↑ ↓, the replace row (always, for targets that replace),
+//! then the toggles with their names (`Aa Case`) and Done.
 
 use std::ops::Range;
 
@@ -74,6 +79,12 @@ pub trait FindTarget<A: HasUi>: Copy + 'static {
 	/// ⌥⌘F in the bar's fields: shows the replace row. Views that cannot
 	/// replace ignore it.
 	fn open_replace(self, _app: &mut A, _id: Self::Id) {}
+
+	/// Whether the target replaces: a docked bar (a phone) always shows
+	/// the replace row then.
+	fn replaces(self) -> bool {
+		false
+	}
 }
 
 /// Direction in which a search target advances.
@@ -369,6 +380,16 @@ pub struct FindBar {
 	mode:        Mode,
 	/// The replace row is shown.
 	replacing:   bool,
+	/// The target replaces ([`FindTarget::replaces`]).
+	replaces:    bool,
+	/// Docked at the view's foot (a phone): the toggles sit in `opts`.
+	docked:      bool,
+	/// The docked bar's third row: the toggles, then Done.
+	opts_row:    NodeId,
+	/// Previous match: the toggles go back before it undocked.
+	prev:        NodeId,
+	/// The space before Done in `opts`.
+	gap:         NodeId,
 	/// Options.
 	pub opts:    Options,
 	/// The selection "in selection" searches.
@@ -405,11 +426,11 @@ impl FindBar {
 				<div ref=row class="ed-find-row">
 					<span ref=count class="ed-find-count" aria-live="polite"/>
 					<button ref=case class="ed-tg" aria-pressed="false" title="Match case"
-						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Case)}>"Aa"</button>
+						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Case)}><span class="find-sym">"Aa"</span><span class="find-lbl">"Case"</span></button>
 					<button ref=word class="ed-tg word" aria-pressed="false" title="Whole word"
-						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Word)}>"ab"</button>
+						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Word)}><span class="find-sym">"ab"</span><span class="find-lbl">"Word"</span></button>
 					<button ref=regex class="ed-tg" aria-pressed="false" title="Regular expression"
-						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Regex)}>".*"</button>
+						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Regex)}><span class="find-sym">".*"</span><span class="find-lbl">"Regex"</span></button>
 					<button ref=within class="ed-tg" aria-pressed="false" title="In selection"
 						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Within)}>"⌶"</button>
 					<button ref=prev class="ed-fb" title="Previous match  ⇧⌘G" aria-label="Previous match"
@@ -420,6 +441,7 @@ impl FindBar {
 						on:click={move |app: &mut A, _| target.close(app, id)}><i:x/></button>
 				</div>
 				<div ref=replace_row class="ed-find-row ed-rep">
+					<i:swap class="find-ico"/>
 					<input ref=replace class="ed-find-q" placeholder="Replace" aria-label="Replace" spellcheck="false"
 						autocomplete="off"
 						on:keydown={move |app: &mut A, ev| field_key(app, id, target, ev, true)}/>
@@ -427,6 +449,10 @@ impl FindBar {
 						on:click={move |app: &mut A, _| target.replace(app, id, ReplaceScope::Current)}>"Replace"</button>
 					<button ref=all class="ed-rb" title="Replace all  ⌥⌘⏎"
 						on:click={move |app: &mut A, _| target.replace(app, id, ReplaceScope::All)}>"All"</button>
+				</div>
+				<div ref=opts class="find-row find-opts">
+					<span ref=gap class="find-gap"/>
+					<button class="find-done" on:click={move |app: &mut A, _| target.close(app, id)}>"Done"</button>
 				</div>
 			</div>
 		);
@@ -499,6 +525,11 @@ impl FindBar {
 			open: false,
 			mode: Mode::Find,
 			replacing: false,
+			replaces: target.replaces(),
+			docked: false,
+			opts_row: r.opts,
+			prev: r.prev,
+			gap: r.gap,
 			opts: Options::default(),
 			within: None,
 			matcher: None,
@@ -604,7 +635,10 @@ impl FindBar {
 		self.open = true;
 		self.marking = false;
 		self.mode = mode;
-		self.replacing = replacing || (self.replacing && mode == Mode::Find && was == Mode::Find);
+		self.dock(ui);
+		self.replacing = replacing
+			|| (self.docked && self.replaces)
+			|| (self.replacing && mode == Mode::Find && was == Mode::Find);
 		self.fade = 0.0;
 		ui.add_class(self.root, "on");
 		ui.toggle_class(self.root, "goto", mode == Mode::Goto);
@@ -623,6 +657,37 @@ impl FindBar {
 		}
 		ui.focus(self.query);
 		ui.select_input(self.query);
+	}
+
+	/// Docks the bar at the view's foot under a finger (a `.touch`
+	/// ancestor), the toggles in their own row with Done; floats it again
+	/// otherwise.
+	fn dock<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let docked = ui
+			.inclusive_ancestors(self.root)
+			.any(|n| ui.has_class(n, "touch"));
+		if docked == self.docked {
+			return;
+		}
+		self.docked = docked;
+		ui.toggle_class(self.root, "dock", docked);
+		for toggle in self.toggles {
+			if docked {
+				ui.insert_before(self.opts_row, toggle, Some(self.gap));
+			} else {
+				ui.insert_before(self.row, toggle, Some(self.prev));
+			}
+		}
+	}
+
+	/// Whether the bar docks at the view's foot (a phone).
+	pub const fn docked(&self) -> bool {
+		self.docked
+	}
+
+	/// The bar's root.
+	pub const fn root(&self) -> NodeId {
+		self.root
 	}
 
 	/// Sets the go-to placeholder (the hex view asks for an offset).
@@ -736,6 +801,9 @@ impl FindBar {
 	/// Drops to the bottom-right when the current match sits under the bar
 	/// (`y`: the match row's top and bottom in viewport px).
 	pub fn avoid<A: 'static>(&self, ui: &mut Ui<A>, y: Option<(f32, f32)>) {
+		if self.docked {
+			return;
+		}
 		let bar = ui.rect(self.root);
 		let covers = y.is_some_and(|(top, bottom)| top < bar.y + bar.h + 8.0 && bottom > bar.y - 8.0);
 		if covers {
@@ -848,17 +916,33 @@ impl<A: CodeHost> FindTarget<A> for CodeTarget {
 	}
 
 	fn toggle(self, app: &mut A, id: CodeFindId, option: FindOption) {
-		if let Some(CodeMut { ui, view, doc }) = app.code(id.block, id.slot) {
-			view.find.flip(ui, option);
-			view.find_changed(ui, &doc);
+		let touch = app
+			.code(id.block, id.slot)
+			.is_some_and(|CodeMut { ui, view, doc }| {
+				view.find.flip(ui, option);
+				view.find_changed(ui, &doc);
+				view.touch()
+			});
+		if touch {
+			app.feel(crate::Feel::Selection);
 		}
 	}
 
 	fn step(self, app: &mut A, id: CodeFindId, direction: FindDirection) {
-		if let Some(CodeMut { ui, view, doc }) = app.code(id.block, id.slot) {
-			view.find_step(ui, &doc, direction == FindDirection::Previous);
+		let touch = app
+			.code(id.block, id.slot)
+			.is_some_and(|CodeMut { ui, view, doc }| {
+				view.find_step(ui, &doc, direction == FindDirection::Previous);
+				view.touch()
+			});
+		if touch {
+			app.feel(crate::Feel::Selection);
 		}
 		app.selection_changed(id.block);
+	}
+
+	fn replaces(self) -> bool {
+		true
 	}
 
 	fn close(self, app: &mut A, id: CodeFindId) {
@@ -870,20 +954,27 @@ impl<A: CodeHost> FindTarget<A> for CodeTarget {
 	fn replace(self, app: &mut A, id: CodeFindId, scope: ReplaceScope) {
 		let CodeFindId { block: id, slot } = id;
 		let all = scope == ReplaceScope::All;
-		let tx = {
+		let (tx, touch) = {
 			let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
 				return;
 			};
+			let touch = view.touch();
 			if doc.read_only() {
-				None
+				(None, touch)
 			} else {
-				view.find_replace(ui, &mut doc, all)
+				(view.find_replace(ui, &mut doc, all), touch)
 			}
 		};
 		match tx {
 			Some(tx) => {
 				app.edited(id, &tx);
 				app.selection_changed(id);
+				// A finger's Replace All: an outcome, undoable from a toast.
+				if all && touch {
+					app.feel(crate::Feel::Success);
+					let n = tx.changes.edits().len();
+					app.undoable(id, slot, crate::Undoable::Replaced(n));
+				}
 			},
 			None => {
 				if app.code(id, slot).is_some_and(|c| c.doc.read_only()) {
@@ -1034,6 +1125,9 @@ impl CodeView {
 		let p = self.selections().primary();
 		let seed = (mode == Mode::Find && !p.is_empty() && p.range().len() < 256)
 			.then(|| doc.text.text(p.range()).into_owned());
+		if !self.find.is_open() {
+			self.find_from_text = self.focused(ui);
+		}
 		self.find.set_within(ui, (!p.is_empty()).then(|| p.range()));
 		self.find.show(ui, mode, replacing, seed.as_deref());
 		if mode == Mode::Find {
@@ -1096,7 +1190,13 @@ impl CodeView {
 	/// Closes the find bar; focus returns to the text.
 	pub fn close_find<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document) {
 		self.find.hide(ui);
-		self.focus(ui);
+		// A finger that found from reading goes back to reading: no
+		// keyboard.
+		if self.touch && !self.find_from_text {
+			ui.blur();
+		} else {
+			self.focus(ui);
+		}
 		self.layout(ui, doc);
 	}
 
@@ -1191,6 +1291,16 @@ impl CodeView {
 	/// Moves the bar out of the way of the current match.
 	fn avoid_bar<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &crate::Document) {
 		let start = self.find.hits.current.as_ref().map(|c| c.start);
+		// Docked at the foot (a phone): the match goes to the upper third of
+		// what the bar leaves.
+		if self.find.docked() {
+			if let Some(at) = start {
+				let bar = ui.rect(self.find.root()).h;
+				let y = ((self.size[1] - bar).max(0.0) / 3.0).floor();
+				self.place(ui, doc, at, y);
+			}
+			return;
+		}
 		let y = start.and_then(|at| self.row_viewport(ui, doc, at));
 		self.find.avoid(ui, y);
 	}

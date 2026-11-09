@@ -85,11 +85,50 @@ pub trait CodeHost: HasUi + Sized + 'static {
 		false
 	}
 
+	/// Plays `feel` for a moment the user caused in a view (a phone's
+	/// haptics: a step, a detent, an outcome). Hosts without them ignore it.
+	fn feel(&mut self, _feel: Feel) {}
+
+	/// A finger made `what` in code view `slot` of `id` at once (a phone:
+	/// Replace All, a reverted change): the host offers to undo it, e.g.
+	/// from a toast naming its scope whose Undo runs the view's
+	/// [`crate::keys::Chord::Undo`]. Hosts without one ignore it.
+	fn undoable(&mut self, _id: u64, _slot: u32, _what: Undoable) {}
+
 	/// The caret leaves inline code view `slot` of block `id` (↑ on its
 	/// first row, ↓ on its last, ⌘⏎, Esc): the host's view around it (a
 	/// notebook's cells) takes the caret back. A file block's own view
 	/// (slot 0) never exits.
 	fn code_exit(&mut self, _id: u64, _slot: u32, _exit: Exit) {}
+}
+
+/// What a moment the user caused feels like under a finger
+/// ([`CodeHost::feel`]): one per meaningful moment, never on scrolling or
+/// typing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feel {
+	/// A discrete value changed: a match, a segment, a byte.
+	Selection,
+	/// A light snap: a commit, an arrival, a detent.
+	Light,
+	/// Something lifted or crossed a threshold: a long press.
+	Medium,
+	/// An action succeeded where its effect isn't in sight.
+	Success,
+	/// An action needs attention: a revert, a warning shown.
+	Warning,
+	/// An action failed.
+	Error,
+}
+
+/// An edit a finger made at once that the host offers to undo
+/// ([`CodeHost::undoable`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Undoable {
+	/// Replace All replaced this many matches.
+	Replaced(usize),
+	/// A change went back to its base: this many lines.
+	Reverted(usize),
 }
 
 /// A code view borrowed with its document ([`CodeHost::code`]).

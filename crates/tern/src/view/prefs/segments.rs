@@ -22,10 +22,17 @@
 //! ⌫ or Delete removes it. In the search field ↓ enters the catalog, ⏎ picks
 //! the first match, Esc clears it; in the catalog ↑↓ Home End move, ⏎ and
 //! Space pick, ↑ on the first goes back to the field.
+//!
+//! On the phone it is one column: the preview and a `Left side (n) | Right
+//! side (n)` choice stay pinned on top; the chosen side's list shows one
+//! row per segment (name, id, what it shows) with a ≡ handle to drag it,
+//! and a tap on a row opens its bar of tap twins (Up, Down, Move to the
+//! other side, Remove). Catalog picks go to the side shown.
 
 use stencil_kit::{
 	SearchField,
 	focus::{self, Axis},
+	motion::{Frame, SpringAnimation, SpringCallbacks},
 	prefs::{row, stack},
 };
 use stencil_prompt::{CoreFact, Engine, Family, Out, Segment};
@@ -36,6 +43,7 @@ use stencil_term::{
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock, Ui,
+	anim::Fill,
 	css::{Length, Property as P, TransformFn},
 	gfx::Size,
 	ui,
@@ -45,7 +53,14 @@ use super::{
 	Tern,
 	prompt::{self, Swatch},
 };
-use crate::{settings::prompt_style_label, view::zoom};
+use crate::{
+	settings::prompt_style_label,
+	view::{
+		phone,
+		touch::{self, Haptic},
+		zoom,
+	},
+};
 
 /// Pointer travel (px) before a press on a segment becomes a drag.
 const DRAG_THRESHOLD: f32 = 4.0;
@@ -137,6 +152,18 @@ fn place(layout: &mut Layout, name: &str, side: Side, to: usize) {
 	}
 	let list = side.of_mut(layout);
 	list.insert(to.min(list.len()), name.to_owned());
+}
+
+/// Moves `name` one slot up (`up`) or down its side; returns where it
+/// lands, `None` when it is already at that end (or not shown).
+fn step(layout: &mut Layout, name: &str, up: bool) -> Option<(Side, usize)> {
+	let (side, at) = find(layout, name)?;
+	let to = if up { at.checked_sub(1)? } else { at + 1 };
+	if to >= side.of(layout).len() {
+		return None;
+	}
+	side.of_mut(layout).swap(at, to);
+	Some((side, to))
 }
 
 /// Removes `name` from `layout`.
@@ -331,6 +358,8 @@ struct Press {
 	lifted: bool,
 	/// Where it would drop now.
 	to:     (Side, usize),
+	/// Drops stay in its own list (the phone shows one side at a time).
+	own:    bool,
 }
 
 /// The mounted designer.
@@ -360,6 +389,15 @@ pub struct Designer {
 	zoom:    f32,
 	/// The background the preview was drawn for.
 	dark:    prompt::Look,
+	/// The designer (`.tn-sd`), whose `data-show` picks the side the phone
+	/// shows.
+	root:    Option<NodeId>,
+	/// The phone's Left side and Right side choices.
+	tabs:    [Option<NodeId>; 2],
+	/// The segment whose tap bar is open (phone).
+	open:    Option<String>,
+	/// Built for the phone shell.
+	phone:   bool,
 }
 
 /// Builds the designer's row into section `sec`.
@@ -372,6 +410,8 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 	let side = app.prefs.segments.side;
 	let query = app.prefs.segments.query.clone();
 	let (zoom, dark) = (zoom::factor(app), prompt::look(app));
+	let on_phone = phone::on(app);
+	let open = app.prefs.segments.open.clone();
 	let settings = &app.session.settings;
 	let bar = preview_bar(&settings.prompt_config(), current(app), dark);
 	let ui = &mut app.ui;
@@ -431,6 +471,11 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 		);
 	}
 	focus::roving(ui, r.to, Axis::Row);
+	let tabs = if on_phone {
+		phone_top(ui, r.root, r.pv, r.cols, side)
+	} else {
+		[None; 2]
+	};
 	let preview = Swatch::mount(ui, r.sw, bar, zoom, resized);
 	app.prefs.segments = Designer {
 		row: holder,
@@ -445,9 +490,90 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 		press: None,
 		zoom,
 		dark,
+		root: Some(r.root),
+		tabs,
+		open,
+		phone: on_phone,
 	};
 	fill_catalog(app);
 	refresh(app, None);
+}
+
+/// The phone's pinned top (the preview over the Left side | Right side
+/// choice) and the hint over the list with its Add segment button, put
+/// into designer `root` around preview `pv` and before the lists `cols`.
+/// Returns the two side choices.
+fn phone_top(
+	ui: &mut Ui<Tern>,
+	root: NodeId,
+	pv: NodeId,
+	cols: NodeId,
+	side: Side,
+) -> [Option<NodeId>; 2] {
+	ui.set_attr(root, "data-show", side.key());
+	let t = ui!(ui, root =>
+		<div class="tn-sd-top">
+			<div ref=tabs class="tn-sd-tabs" role="radiogroup" aria-label="Side shown"/>
+		</div>
+	);
+	ui.insert_before(root, t.root, Some(cols));
+	ui.insert_before(t.root, pv, Some(t.tabs));
+	let mut out = [None; 2];
+	for each in Side::BOTH {
+		let on = each == side;
+		let b = ui!(ui, t.tabs =>
+			<button class="tp-press" class:on={on} role="radio" aria-checked={on.to_string()}
+				data-side={each.key()}
+				on:click={move |app: &mut Tern, _| show_side(app, each)}/>
+		);
+		out[each.index()] = Some(b.root);
+	}
+	focus::roving(ui, t.tabs, Axis::Row);
+	let h = ui!(ui, root =>
+		<div class="tn-sd-hint">
+			<span>"Drag ≡ or tap a row to move"</span>
+			<button class="tp-press tp-btn" on:click={|app: &mut Tern, _| add_segment(app)}>
+				"+ Add segment"
+			</button>
+		</div>
+	);
+	ui.insert_before(root, h.root, Some(cols));
+	out
+}
+
+/// Shows `side`'s list on the phone; catalog picks go there too.
+fn show_side(app: &mut Tern, side: Side) {
+	let d = &mut app.prefs.segments;
+	if d.side == side {
+		return;
+	}
+	d.side = side;
+	d.open = None;
+	let (root, tabs) = (d.root, d.tabs);
+	let ui = &mut app.ui;
+	if let Some(root) = root {
+		ui.set_attr(root, "data-show", side.key());
+	}
+	for each in Side::BOTH {
+		if let Some(tab) = tabs[each.index()] {
+			ui.toggle_class(tab, "on", each == side);
+			ui.set_attr(tab, "aria-checked", (each == side).to_string());
+		}
+	}
+	touch::haptic(app, Haptic::Selection);
+	refresh(app, None);
+	app.render();
+}
+
+/// Brings the catalog's search into view and focuses it (the phone's
+/// Add segment).
+fn add_segment(app: &mut Tern) {
+	let Some(find) = app.prefs.segments.find else {
+		return;
+	};
+	app.ui.scroll_into_view(find, ScrollBlock::Start);
+	focus::focus(&mut app.ui, find);
+	app.render();
 }
 
 /// Fills the catalog: every segment by family, those already shown checked.
@@ -551,6 +677,10 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 	let off = !settings.native_prompt || style == PromptStyle::Imported;
 	let d = &app.prefs.segments;
 	let (lists, counts, catalog, foot, row) = (d.lists, d.counts, d.catalog, d.foot, d.row);
+	let (tabs, on_phone) = (d.tabs, d.phone);
+	// The open tap bar's segment, while it is still shown.
+	let open = d.open.clone().filter(|name| find(&layout, name).is_some());
+	app.prefs.segments.open.clone_from(&open);
 	let ui = &mut app.ui;
 	if let Some(row) = row {
 		ui.toggle_class(row, "off", off);
@@ -561,9 +691,17 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 		};
 		let names = side.of(&layout);
 		ui.set_text(count, names.len().format_into(&mut std::fmt::NumBuffer::new()));
+		if let Some(tab) = tabs[side.index()] {
+			ui.set_text(tab, &format!("{} side ({})", side.label(), names.len()));
+		}
 		ui.clear_children(list);
 		for (at, name) in names.iter().enumerate() {
-			item(ui, list, side, at, name);
+			if on_phone {
+				let bar = open.as_deref() == Some(name.as_str());
+				phone_item(ui, list, side, at, names.len(), name, bar);
+			} else {
+				item(ui, list, side, at, name);
+			}
 		}
 		if names.is_empty() {
 			let none = format!("Nothing on the {}", side.label().to_lowercase());
@@ -664,6 +802,142 @@ fn item(ui: &mut Ui<Tern>, list: NodeId, side: Side, at: usize, name: &str) {
 		</div>
 	);
 	mount_glyph(ui, r.gl, name, family);
+}
+
+/// Mounts the phone's row for segment `name` at index `at` of `side`'s
+/// `list` (`len` long): its name, id and what it shows, the ≡ handle, and
+/// with `bar` its tap twins.
+fn phone_item(
+	ui: &mut Ui<Tern>,
+	list: NodeId,
+	side: Side,
+	at: usize,
+	len: usize,
+	name: &str,
+	bar: bool,
+) {
+	let (title, about, _) = describe(name);
+	let r = ui!(ui, list =>
+		<div class="tn-sd-it tp-press" class:open={bar} role="option" aria-selected="false"
+			tabindex="-1" aria-label={title.clone()} aria-expanded={bar.to_string()}
+			data-name={name.to_owned()} data-at={at.to_string()} on:click={tap_item}>
+			<span class="tx">
+				<span class="t">{title.clone()}<span class="id mono">{name.to_owned()}</span></span>
+				<span class="d">{about}</span>
+			</span>
+			<span class="hd" aria-hidden="true"><i:align-justify/></span>
+		</div>
+	);
+	if !bar {
+		return;
+	}
+	let other = side.other();
+	let b = ui!(ui, r.root =>
+		<div class="tn-sd-bar" role="toolbar" aria-label={format!("Move {title}")}>
+			<button ref=up class="tp-press tp-btn"
+				on:click={|app: &mut Tern, ev: &mut Event| bar_action(app, ev, Some(true))}>"↑ Up"</button>
+			<button ref=down class="tp-press tp-btn"
+				on:click={|app: &mut Tern, ev: &mut Event| bar_action(app, ev, Some(false))}>"↓ Down"</button>
+			<button class="tp-press tp-btn"
+				on:click={|app: &mut Tern, ev: &mut Event| bar_action(app, ev, None)}>
+				{if other == Side::Right { "→ Move Right" } else { "← Move Left" }}</button>
+			<button class="tp-press tp-btn x"
+				on:click={|app: &mut Tern, ev: &mut Event| {
+					ev.stop();
+					if let Some(name) = item_name(app, ev.current) {
+						app.prefs.segments.open = None;
+						touch::haptic(app, Haptic::Selection);
+						drop_segment(app, &name);
+					}
+				}}>"Remove"</button>
+		</div>
+	);
+	ui.set_attr(b.up, "disabled", at == 0);
+	ui.set_attr(b.down, "disabled", at + 1 >= len);
+}
+
+/// A tap on a phone row opens its tap bar, or closes it when open.
+fn tap_item(app: &mut Tern, ev: &mut Event) {
+	if app.ui.closest(ev.target, "button").is_some() {
+		return;
+	}
+	let Some(name) = item_name(app, ev.current) else {
+		return;
+	};
+	let d = &mut app.prefs.segments;
+	d.open = if d.open.as_deref() == Some(name.as_str()) {
+		None
+	} else {
+		Some(name)
+	};
+	refresh(app, None);
+	app.render();
+}
+
+/// A tap bar's move: one slot up (`Some(true)`), down (`Some(false)`) or to
+/// the other side (`None`). The row slides from where it was.
+fn bar_action(app: &mut Tern, ev: &mut Event, up: Option<bool>) {
+	ev.stop();
+	let Some(name) = item_name(app, ev.current) else {
+		return;
+	};
+	let mut layout = current(app);
+	let at = match up {
+		Some(up) => step(&mut layout, &name, up),
+		None => find(&layout, &name).map(|(side, _)| {
+			let to = side.other();
+			let end = to.of(&layout).len();
+			place(&mut layout, &name, to, end);
+			(to, end)
+		}),
+	};
+	let Some(at) = at else {
+		return;
+	};
+	let before = app
+		.ui
+		.closest(ev.current, ".tn-sd-it")
+		.map(|it| app.ui.rect(it).y);
+	touch::haptic(app, Haptic::Selection);
+	commit(app, layout, Some(at));
+	if up.is_some()
+		&& let Some(y) = before
+	{
+		flip(app, at, y);
+	}
+}
+
+/// Slides item `at` from window top `from` to where it now sits (a spring;
+/// with reduced motion it lands at once and flashes).
+fn flip(app: &mut Tern, (side, at): (Side, usize), from: f32) {
+	let Some(list) = app.prefs.segments.lists[side.index()] else {
+		return;
+	};
+	let ui = &mut app.ui;
+	ui.flush();
+	let Some(&item) = items(ui, list).get(at) else {
+		return;
+	};
+	if ui.reduced_motion {
+		ui.add_class(item, "flash");
+		return;
+	}
+	let dy = ui
+		.zoom_of(item)
+		.at_least(f32::EPSILON)
+		.local(from - ui.rect(item).y);
+	if dy.abs() < 0.5 {
+		return;
+	}
+	SpringAnimation::snappy().run(
+		ui,
+		item,
+		Fill::None,
+		move |x, _, _| {
+			Frame::new().set(P::Transform, format!("translateY({:.2}px)", f64::from(dy) * (1.0 - x)))
+		},
+		SpringCallbacks::default(),
+	);
 }
 
 /// The segment name of the item holding `node`.
@@ -1027,6 +1301,11 @@ fn press(app: &mut Tern, ev: &mut Event) {
 	if ev.button != PointerButton::Primary || app.ui.closest(ev.target, "button").is_some() {
 		return;
 	}
+	// On the phone only the ≡ handle drags; a tap on the row opens its bar.
+	let own = app.prefs.segments.phone;
+	if own && app.ui.closest(ev.target, ".hd").is_none() {
+		return;
+	}
 	let Some(item) = app.ui.closest(ev.target, ".tn-sd-it") else {
 		return;
 	};
@@ -1060,17 +1339,19 @@ fn press(app: &mut Tern, ev: &mut Event) {
 	}
 	ui.focus(item);
 	app.prefs.segments.press =
-		Some(Press { name, from, start: (ev.x, ev.y), slots, boxes, lifted: false, to: from });
+		Some(Press { name, from, start: (ev.x, ev.y), slots, boxes, lifted: false, to: from, own });
 }
 
 /// Where a segment held at window point (`x`, `y`) drops: the list under
 /// it (else the nearer one) and the slot whose middle it passed.
 fn drop_at(press: &Press, x: f32, y: f32) -> (Side, usize) {
-	let side = Side::BOTH
-		.into_iter()
-		.find(|s| {
-			let (l, _, r, _) = press.boxes[s.index()];
-			(l..=r).contains(&x)
+	let side = if press.own { Some(press.from.0) } else { None };
+	let side = side
+		.or_else(|| {
+			Side::BOTH.into_iter().find(|s| {
+				let (l, _, r, _) = press.boxes[s.index()];
+				(l..=r).contains(&x)
+			})
 		})
 		.unwrap_or_else(|| {
 			let mid = |s: Side| {
@@ -1107,7 +1388,9 @@ fn follow(app: &mut Tern, ev: &mut Event) {
 	};
 	let (dx, dy) = (ev.x - press.start.0, ev.y - press.start.1);
 	let ui = &mut app.ui;
-	if !press.lifted {
+	let picked = if press.lifted {
+		false
+	} else {
 		if dx.hypot(dy) < DRAG_THRESHOLD {
 			return;
 		}
@@ -1117,9 +1400,12 @@ fn follow(app: &mut Tern, ev: &mut Event) {
 		for list in lists.into_iter().flatten() {
 			ui.add_class(list, "dragging");
 		}
-	}
+		true
+	};
 	ev.prevent();
-	press.to = drop_at(press, ev.x, ev.y);
+	let to = drop_at(press, ev.x, ev.y);
+	let crossed = picked || to != press.to;
+	press.to = to;
 	// The room the held segment takes: what the others slide by.
 	let (side, at) = press.from;
 	let own = &press.slots[side.index()];
@@ -1158,6 +1444,9 @@ fn follow(app: &mut Tern, ev: &mut Event) {
 			}
 			slot += 1;
 		}
+	}
+	if crossed {
+		touch::haptic(app, Haptic::Light);
 	}
 }
 
@@ -1225,6 +1514,7 @@ mod tests {
 			boxes:  [(0.0, 0.0, 100.0, 60.0), (110.0, 0.0, 210.0, 40.0)],
 			lifted: true,
 			to:     (Side::Left, 1),
+			own:    false,
 		};
 		// Over its own slot: stays.
 		assert_eq!(drop_at(&press, 10.0, 30.0), (Side::Left, 1));
@@ -1236,6 +1526,24 @@ mod tests {
 		assert_eq!(drop_at(&press, 150.0, 25.0), (Side::Right, 1));
 		// Beside both: the nearer.
 		assert_eq!(drop_at(&press, 300.0, 100.0), (Side::Right, 2));
+		// Kept to its own list (the phone): the other list's box is ignored.
+		let own = Press { own: true, ..press };
+		assert_eq!(drop_at(&own, 150.0, 25.0), (Side::Left, 1));
+		assert_eq!(drop_at(&own, 300.0, 55.0), (Side::Left, 2));
+	}
+
+	#[test]
+	fn a_step_swaps_with_the_neighbor_and_stops_at_the_ends() {
+		let mut l = layout(&["os_icon", "dir", "vcs"], &["time"]);
+		assert_eq!(step(&mut l, "vcs", true), Some((Side::Left, 1)));
+		assert_eq!(l, layout(&["os_icon", "vcs", "dir"], &["time"]));
+		assert_eq!(step(&mut l, "os_icon", false), Some((Side::Left, 1)));
+		assert_eq!(l, layout(&["vcs", "os_icon", "dir"], &["time"]));
+		assert_eq!(step(&mut l, "vcs", true), None);
+		assert_eq!(step(&mut l, "dir", false), None);
+		assert_eq!(step(&mut l, "time", false), None);
+		assert_eq!(step(&mut l, "kubecontext", true), None);
+		assert_eq!(l, layout(&["vcs", "os_icon", "dir"], &["time"]));
 	}
 
 	#[test]

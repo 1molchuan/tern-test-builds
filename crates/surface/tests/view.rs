@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use stencil_surface::{
 	Chat, EditOp, EditSent, Env, Output, Place, Ran, RunId, Shell,
 	kinds::editing::EXPECT_MS,
-	view::{DESIGN_FONT, TAB_WIDTH},
+	view::{DESIGN_FONT, TAB_WIDTH, View},
 };
 use stencil_ui::{
 	EditCommand, HostText, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior,
@@ -4542,6 +4542,9 @@ fn a_block_shows_its_native_view_and_switches_to_raw_locally() {
 	);
 	let foot = pane.child_text(block, "sf-block-foot");
 	assert!(foot.contains("exit 2") && foot.contains("1.5s"), "{foot}");
+	// The same status as a pill in the toolbar, for touch hosts' sheets.
+	let fail = pane.child_text(pane.child(block, "sf-block-bar"), "sf-block-fail");
+	assert!(fail.contains("2 · 1.5s"), "{fail}");
 	let bar = pane.child_text(block, "sf-block-bar");
 	assert!(bar.contains("ls") && bar.contains("Native") && bar.contains("Raw"), "{bar}");
 	let raw = ui
@@ -4794,6 +4797,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		focused:           true,
 		fold_unfocused:    true,
 		window_focused:    true,
+		phone:             false,
 		caption:           "",
 		place:             Place::default(),
 		native_editing:    true,
@@ -5960,14 +5964,56 @@ fn back_runs_the_subagent_views_exit_action_only_while_it_is_drawn() {
 		{"id": "x", "k": "row", "p": {"role": "omp.composer.exit", "actions": {"click": "focus:Main"}}},
 	]}]]));
 	pane.sync();
-	assert!(pane.view.back(&pane.app.ui));
+	assert!(pane.view.back(pane.screen.surfaces().live().expect("live")));
 	pane.sync();
 	assert_eq!(pane.view.take(), [Output::Event(
 		json!({"ev": "action", "id": "x", "act": "focus:Main", "sf": "s1"})
 	)]);
 	pane.frame(json!([["del", "x"]]));
 	pane.sync();
-	assert!(!pane.view.back(&pane.app.ui), "the main session has nothing to go back from");
+	assert!(
+		!pane.view.back(pane.screen.surfaces().live().expect("live")),
+		"the main session has nothing to go back from"
+	);
+}
+
+#[test]
+fn back_goes_up_to_the_viewed_subagents_parent_and_pop_further() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "focus", "k": "row", "p": {"role": "omp.composer.focus"}, "c": [
+			{"id": "c1", "k": "text", "p": {"role": "omp.composer.crumb", "text": "AckAudit", "actions": {"click": "focus:AckAudit"}}},
+			{"id": "c2", "k": "text", "p": {"role": "omp.composer.crumb", "text": "Planner", "actions": {"click": "focus:Planner"}}},
+			{"id": "a", "k": "text", "p": {"role": "omp.composer.agent", "text": "Scout"}},
+			{"id": "x", "k": "row", "p": {"role": "omp.composer.exit", "actions": {"click": "focus:Main"}}},
+		]},
+	]}]]));
+	pane.sync();
+	assert_eq!(View::crumbs(pane.screen.surfaces().live().expect("live")), [
+		"Main", "AckAudit", "Planner"
+	]);
+	let act = |pane: &mut Pane| {
+		pane.sync();
+		pane
+			.events()
+			.into_iter()
+			.map(|ev| ev["act"].as_str().expect("act").to_owned())
+			.collect::<Vec<_>>()
+	};
+	assert!(pane.view.back(pane.screen.surfaces().live().expect("live")));
+	assert_eq!(act(&mut pane), ["focus:Planner"], "Back goes to the parent");
+	assert!(
+		pane
+			.view
+			.pop(pane.screen.surfaces().live().expect("live"), 2)
+	);
+	assert_eq!(act(&mut pane), ["focus:AckAudit"]);
+	assert!(
+		pane
+			.view
+			.pop(pane.screen.surfaces().live().expect("live"), 9)
+	);
+	assert_eq!(act(&mut pane), ["focus:Main"], "past the root is the root");
 }
 
 #[test]

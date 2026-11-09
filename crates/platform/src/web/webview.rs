@@ -7,8 +7,11 @@
 //! history. So a cross-origin page reports [`WebViewEvent::Progress`] (a
 //! navigation starts at 0.1 and loads at 1), [`WebViewEvent::Focus`], and the
 //! address the app asked for; back, forward and stop reach only same-origin
-//! frames, reload sets the address again. Sites that refuse framing
-//! (`X-Frame-Options`, `frame-ancestors`) show the browser's own refusal. New
+//! frames, reload sets the address again. Only a same-origin frame reports
+//! scrolling ([`WebViewEvent::Scrolled`], a `scroll` listener on its
+//! document); a cross-origin page runs no script of the app's to tell it.
+//! Sites that refuse framing (`X-Frame-Options`, `frame-ancestors`) show the
+//! browser's own refusal. New
 //! windows are the browser's (`target="_blank"` opens a tab).
 //!
 //! A frame's [`WebViewLook`] is CSS on the `<iframe>`: `border-radius`,
@@ -35,6 +38,11 @@ struct Frame {
 	element:   HtmlIFrameElement,
 	/// Its `load`, `focus` and `blur` listeners.
 	listeners: Vec<Listener>,
+	/// The `scroll` listener on a same-origin frame's document, put on at
+	/// each load ([`scrolled`]).
+	scroll:    std::cell::RefCell<Option<Listener>>,
+	/// Its page's last reported scroll offset ([`WebViewEvent::Scrolled`]).
+	offset:    std::cell::Cell<f64>,
 	/// The address last asked for (what a cross-origin frame reports).
 	url:       String,
 	/// Its place over the canvas, in CSS px.
@@ -59,6 +67,9 @@ impl WebViews {
 /// Removes `frame` and its listeners.
 fn remove(frame: Frame) {
 	for listener in frame.listeners {
+		listener.remove();
+	}
+	if let Some(listener) = frame.scroll.take() {
 		listener.remove();
 	}
 	frame.element.remove();
@@ -105,8 +116,16 @@ pub fn create(shared: &Shared, url: &str, rect: Rect64) -> WebViewId {
 	tracing::debug!(id = ?id, "web view created");
 	let rank = shared.webviews.0.borrow().len() + 1;
 	let _ = element.style().set_property("z-index", &rank.to_string());
-	let frame =
-		Frame { id, element, listeners, url: String::new(), rect, look: WebViewLook::default() };
+	let frame = Frame {
+		id,
+		element,
+		listeners,
+		scroll: std::cell::RefCell::new(None),
+		offset: std::cell::Cell::new(0.0),
+		url: String::new(),
+		rect,
+		look: WebViewLook::default(),
+	};
 	place(shared, &frame);
 	shared.webviews.0.borrow_mut().push(frame);
 	navigate(shared, id, url);
@@ -421,7 +440,9 @@ fn loaded(shared: &Shared, event: &web_sys::Event) {
 		.and_then(|w| w.location().href().ok())
 		.filter(|href| !href.is_empty() && href != "about:blank")
 		.unwrap_or(asked);
-	let title = element.content_document().map(|d| d.title());
+	let document = element.content_document();
+	watch_scroll(shared, id, document.as_ref());
+	let title = document.map(|d| d.title());
 	let mut events = vec![WebViewEvent::Progress(1.0), WebViewEvent::Url(url)];
 	if let Some(title) = title {
 		events.push(WebViewEvent::Title(title));
@@ -431,6 +452,70 @@ fn loaded(shared: &Shared, event: &web_sys::Event) {
 		events.push(WebViewEvent::History { back: length.is_some_and(|n| n > 1), forward: false });
 	}
 	shared.dispatch_all(events.into_iter().map(|event| Event::WebView { id, event }));
+}
+
+/// Listens for frame `id`'s new document scrolling (`document`: a
+/// same-origin frame's; a cross-origin one's is out of reach and reports no
+/// scrolling), in place of its last document's listener.
+fn watch_scroll(shared: &Shared, id: WebViewId, document: Option<&web_sys::Document>) {
+	let listener = document.and_then(|d| shared.listener(d.as_ref(), "scroll", scrolled, true));
+	let old = with_frame(shared, id, |f| {
+		f.offset.set(0.0);
+		f.scroll.replace(listener)
+	});
+	if let Some(Some(old)) = old {
+		old.remove();
+	}
+}
+
+/// A same-origin frame's page scrolled (its document, or a tall element of
+/// its own: half its window or more): reported as
+/// [`WebViewEvent::Scrolled`] with its offset.
+fn scrolled(shared: &Shared, event: &web_sys::Event) {
+	let Some(current) = event.current_target() else {
+		return;
+	};
+	let found = shared.webviews.0.borrow().iter().find_map(|f| {
+		let document = f.element.content_document()?;
+		let target: &EventTarget = document.as_ref();
+		(*target == current).then(|| (f.id, document, f.element.content_window()))
+	});
+	let Some((id, document, Some(window))) = found else {
+		return;
+	};
+	let target = event.target();
+	let root = target.as_ref().is_none_or(|t| {
+		let doc: &EventTarget = document.as_ref();
+		*t == *doc
+			|| document.document_element().is_some_and(|e| {
+				let e: &EventTarget = e.as_ref();
+				*t == *e
+			})
+			|| document.body().is_some_and(|b| {
+				let b: &EventTarget = b.as_ref();
+				*t == *b
+			})
+	});
+	let y = if root {
+		window.scroll_y().unwrap_or(0.0)
+	} else {
+		let Some(element) = target.and_then(|t| t.dyn_into::<web_sys::Element>().ok()) else {
+			return;
+		};
+		let tall = window
+			.inner_height()
+			.ok()
+			.and_then(|h| h.as_f64())
+			.is_some_and(|h| f64::from(element.client_height()) * 2.0 >= h);
+		if !tall {
+			return;
+		}
+		f64::from(element.scroll_top())
+	};
+	let event = with_frame(shared, id, |f| crate::webview::scrolled(&f.offset, y)).flatten();
+	if let Some(event) = event {
+		report(shared, id, event);
+	}
 }
 
 /// A frame took keyboard focus.

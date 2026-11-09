@@ -1,0 +1,267 @@
+//! New, on the phone (`+` in the top bar).
+//!
+//! One sheet for creating every kind of block. Its scope bar says where the
+//! block starts (the folder pill, which pushes a folder picker inside the
+//! sheet) and where it lands (New tab | In tab: a tab of its own, or a pane
+//! added to this tab, which is Split on a phone). Six tiles create the common
+//! kinds at once (Terminal, Agent, Git, Files, Note, Carly); Workspace blocks
+//! lists the rest. One tap creates: the sheet drops and the block arrives where
+//! it lives, with a light impact. A long press on `+` asks Carly instead, as
+//! one on the bell does (`super::phone`).
+
+use std::{fmt::Write as _, path::PathBuf};
+
+use stencil_tern_icons::Icon;
+use stencil_ui::{NodeId, ui};
+
+use super::{
+	Tern,
+	commands::Command,
+	phone_sheet::{self, Row, Spec, Tile},
+	touch::{self, Haptic},
+};
+use crate::{
+	layout::Dir,
+	session::{Landing, Launch, display_path},
+};
+
+/// The New sheet's choices (a field of the phone shell).
+#[derive(Default)]
+pub struct New {
+	/// The block lands in this tab (In tab) rather than a tab of its own.
+	in_tab: bool,
+	/// The folder it starts in (`None`: the focused pane's).
+	dir:    Option<PathBuf>,
+	/// The sheet's first page, rebuilt as the choices change.
+	page:   NodeId,
+}
+
+/// A kind the sheet creates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+	/// A shell.
+	Terminal,
+	/// The agent command.
+	Agent,
+	/// Any other block, which its command opens.
+	Block(Command),
+}
+
+/// Opens New with New tab chosen.
+pub fn open(app: &mut Tern) {
+	show(app, false);
+}
+
+/// Opens New with In tab chosen: the switcher's Add pane.
+pub fn open_in_tab(app: &mut Tern) {
+	show(app, true);
+}
+
+/// Opens the sheet, `in_tab` chosen.
+fn show(app: &mut Tern, in_tab: bool) {
+	app.phone.new.in_tab = in_tab;
+	app.phone.new.dir = None;
+	let name = app.session.current_space().name.clone();
+	phone_sheet::open(app, Spec::new(format!("New in {name}")).class("pn-new"), |app, parts| {
+		app.phone.new.page = parts.page;
+		fill(app);
+	});
+}
+
+/// The folder a new block starts in: the chosen one, else the focused
+/// pane's.
+fn folder(app: &Tern) -> PathBuf {
+	app.phone
+		.new
+		.dir
+		.clone()
+		.unwrap_or_else(|| app.session.start_dir())
+}
+
+/// Fills the sheet's first page from the choices.
+fn fill(app: &mut Tern) {
+	let page = app.phone.new.page;
+	let in_tab = app.phone.new.in_tab;
+	let dir = display_path(&folder(app));
+	let git = git_line(app);
+	let agent = app.session.settings.agent_command.trim().to_owned();
+	let ui = &mut app.ui;
+	ui.clear_children(page);
+	let bar = ui!(ui, page =>
+		<div class="pn-bar">
+			<button class="pn-dir tp-press tp-btn" type="button" aria-haspopup="dialog"
+				aria-label={format!("Starts in {dir}. Choose a folder")}
+				on:click={|app: &mut Tern, _| pick_folder(app)}>
+				<i:folder/><span class="pn-dl">{dir}</span><i:chev/>
+			</button>
+			<div ref=seg class="pn-seg" role="radiogroup" aria-label="Where it opens"/>
+		</div>
+	);
+	for (label, tab) in [("New tab", false), ("In tab", true)] {
+		let on = in_tab == tab;
+		ui!(ui, bar.seg =>
+			<button class="pn-sg tp-press" class:on={on} role="radio" type="button"
+				aria-checked={if on { "true" } else { "false" }}
+				on:click={move |app: &mut Tern, _| choose_place(app, tab)}>{label}</button>
+		);
+	}
+	let tiles = phone_sheet::tiles(ui, page);
+	let common = [
+		("Terminal", Icon::TileShell, String::from("login shell"), Kind::Terminal, "terminal"),
+		(
+			"Agent",
+			Icon::TileAgent,
+			if agent.is_empty() {
+				String::from("agent chat")
+			} else {
+				agent
+			},
+			Kind::Agent,
+			"agent",
+		),
+		("Git", Icon::TileGit, git, Kind::Block(Command::NewGitBlock), "git"),
+		("Files", Icon::Files, String::from("full-page tree"), Kind::Block(Command::Files), "files"),
+		("Note", Icon::TileNote, String::from("Markdown"), Kind::Block(Command::NewNote), "note"),
+		(
+			"Carly",
+			Icon::TileCarly,
+			String::from("assistant"),
+			Kind::Block(Command::NewCarlyBlock),
+			"carly",
+		),
+	];
+	for (label, icon, meta, kind, key) in common {
+		Tile::new(label, icon)
+			.meta(meta)
+			.key(key)
+			.on_click(move |app| create(app, kind))
+			.mount(ui, tiles);
+	}
+	phone_sheet::section(ui, page, "Workspace blocks");
+	let group = phone_sheet::group(ui, page, "Workspace blocks");
+	let more = [
+		("Browser preview", Icon::Globe, "URL / localhost", Command::NewBrowserBlock),
+		("Task board", Icon::TileBoard, "TODO.md", Command::NewBoardBlock),
+		("SQLite database…", Icon::TileDatabase, ".db / memory", Command::NewDatabase),
+		("Notebook…", Icon::TilePython, ".ipynb", Command::NewNotebook),
+		("Canvas", Icon::Canvas, "sketch", Command::NewCanvasBlock),
+		("Processes", Icon::TileMonitor, "task manager", Command::NewTaskManagerBlock),
+		("Remote screen", Icon::TileScreen, "live display", Command::NewScreenBlock),
+	];
+	for (label, icon, value, command) in more {
+		Row::new(label)
+			.icon(icon)
+			.value(value)
+			.on_click(move |app| create(app, Kind::Block(command)))
+			.mount(ui, group);
+	}
+}
+
+/// The Git tile's line: the focused checkout's branch and changes.
+fn git_line(app: &Tern) -> String {
+	let Some(sum) = app.session.focus_id().and_then(|id| app.session.git_of(id)) else {
+		return String::from("no checkout here");
+	};
+	let mut line = sum
+		.branch
+		.clone()
+		.unwrap_or_else(|| String::from("detached"));
+	if sum.modified > 0 {
+		let _ = write!(line, " ●{}", sum.modified);
+	}
+	if sum.staged > 0 {
+		let _ = write!(line, " +{}", sum.staged);
+	}
+	line
+}
+
+/// New tab or In tab chosen, with a selection tick.
+fn choose_place(app: &mut Tern, in_tab: bool) {
+	if app.phone.new.in_tab == in_tab {
+		return;
+	}
+	app.phone.new.in_tab = in_tab;
+	touch::haptic(app, Haptic::Selection);
+	fill(app);
+}
+
+/// Pushes the folder picker: where the focused pane is and the folders
+/// above it, then the other folders this session's panes are in.
+fn pick_folder(app: &mut Tern) {
+	let here = app.session.start_dir();
+	let mut dirs: Vec<PathBuf> = here.ancestors().take(5).map(PathBuf::from).collect();
+	for pane in &app.session.panes {
+		if !dirs.contains(&pane.cwd) {
+			dirs.push(pane.cwd.clone());
+		}
+	}
+	let chosen = folder(app);
+	phone_sheet::push(app, "Start in", move |app, page| {
+		let ui = &mut app.ui;
+		let group = phone_sheet::group(ui, page, "Folders");
+		for dir in dirs {
+			let label = display_path(&dir);
+			let mut row = Row::new(label).icon(Icon::Folder);
+			if dir == chosen {
+				row = row.value("✓");
+			}
+			row.on_click(move |app| {
+				app.phone.new.dir = Some(dir.clone());
+				touch::haptic(app, Haptic::Selection);
+				phone_sheet::pop(app);
+				fill(app);
+			})
+			.mount(ui, group);
+		}
+	});
+}
+
+/// Creates `kind` where the choices say; the sheet drops first.
+fn create(app: &mut Tern, kind: Kind) {
+	let in_tab = app.phone.new.in_tab;
+	let dir = app.phone.new.dir.take();
+	phone_sheet::close(app);
+	touch::haptic(app, Haptic::Light);
+	match kind {
+		Kind::Terminal => launch(app, dir, None, in_tab),
+		Kind::Agent => {
+			let command = app.session.settings.agent_command.trim().to_owned();
+			if command.is_empty() {
+				block(app, Command::NewAgentBlock, in_tab);
+			} else {
+				launch(app, dir, Some(command), in_tab);
+			}
+		},
+		// Files is a page over the pane, wherever it was asked from.
+		Kind::Block(Command::Files) => Command::Files.run(app),
+		Kind::Block(command) => block(app, command, in_tab),
+	}
+}
+
+/// Starts `command` (`None`: a shell) in `dir` (`None`: where a new tab or
+/// pane would), in a tab of its own or beside the focused pane.
+fn launch(app: &mut Tern, dir: Option<PathBuf>, command: Option<String>, in_tab: bool) {
+	let launch = Launch { cwd: dir, command, block: None };
+	let s = &mut app.session;
+	match s.focus_id().filter(|_| in_tab) {
+		Some(focus) => {
+			s.split_at(focus, Dir::Right, launch);
+		},
+		None => {
+			s.new_tab_with(launch);
+		},
+	}
+	app.render();
+}
+
+/// Runs block `command` with the block it opens landing in a tab of its
+/// own, or beside the focused pane.
+fn block(app: &mut Tern, command: Command, in_tab: bool) {
+	app.session.landing = if in_tab {
+		Landing::Beside
+	} else {
+		Landing::Tab
+	};
+	command.run(app);
+	app.session.landing = Landing::Beside;
+}

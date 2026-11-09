@@ -69,7 +69,7 @@ use std::{cell::RefCell, fmt::Write as _, ops::Range, rc::Rc, sync::Arc};
 
 pub(crate) use chrome::clipboard::{menu_command, menu_diagram};
 pub use find::find_chord;
-pub use input::run_chord;
+pub use input::{history_step, run_chord};
 use stencil_code::{
 	Document, Mode,
 	document::{Change, Since},

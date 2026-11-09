@@ -1,0 +1,13 @@
+# Settings › Terminal › Prompt segments on the phone: Right side chosen, its list shows instead.
+size 390 844 3
+phone
+home-indicator 34
+ready
+prefs terminal
+click ".tn-ps-o[data-style=classic]"
+palette "Prompt segments"
+key Enter
+wait 500
+click ".tn-sd-tabs button[data-side=right]"
+wait 400
+shot phone-settings-segments-right
