@@ -72,6 +72,16 @@ texture, and dropping the surface (as the window closed) unconfigured the
 swapchain first ("Trying to destroy a SwapchainAcquireSemaphore that is still
 in use by a SurfaceTexture").
 
+Waits for an OpenGL adapter context however long its holder keeps it, where
+upstream panics once a wait passes a few seconds (6 on EGL, 1 on WGL: "Could
+not lock adapter context. This is most-likely a deadlock."). Nothing holding
+the context waits for a lock its waiters may hold, so such a wait is a holder
+blocked on the GPU, the compositor (a swap) or the OS (a stalled machine, a
+frozen process), and the panic only crashed the waiters: Tern's canvas planning
+threads behind a stalled main thread on Linux (Mesa, Intel). The wait is logged
+at warn level when it passes that time and when it ends (`lock_context` in
+src/gles/mod.rs).
+
 Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < vendor/wgpu-hal.patch`.
 
 --- a/Cargo.toml
@@ -1151,6 +1161,124 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
  
      let mut shader_data = None;
      let mut error = None;
+--- a/src/gles/egl.rs
++++ b/src/gles/egl.rs
+@@ -7,6 +7,7 @@
+ use parking_lot::{MappedMutexGuard, Mutex, MutexGuard, RwLock};
+ 
+ /// The amount of time to wait while trying to obtain a lock to the adapter context
++/// (stencil patch: before the wait is logged, [`super::lock_context`]; upstream panics)
+ const CONTEXT_LOCK_TIMEOUT_SECS: u64 = 6;
+ 
+ const EGL_CONTEXT_FLAGS_KHR: i32 = 0x30FC;
+@@ -304,10 +305,8 @@
+     /// > **Note:** Calling this function **will** still lock the [`glow::Context`] which adds an
+     /// > extra safe-guard against accidental concurrent access to the context.
+     pub unsafe fn get_without_egl_lock(&self) -> MappedMutexGuard<'_, glow::Context> {
+-        let guard = self
+-            .glow
+-            .try_lock_for(Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS))
+-            .expect("Could not lock adapter context. This is most-likely a deadlock.");
++        // stencil patch: waits on past the timeout.
++        let guard = super::lock_context(&self.glow, Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS));
+         MutexGuard::map(guard, |glow| &mut **glow)
+     }
+ 
+@@ -315,12 +314,9 @@
+     /// do rendering.
+     #[track_caller]
+     pub fn lock<'a>(&'a self) -> AdapterContextLock<'a> {
+-        let glow = self
+-            .glow
+-            // Don't lock forever. If it takes longer than 1 second to get the lock we've got a
+-            // deadlock and should panic to show where we got stuck
+-            .try_lock_for(Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS))
+-            .expect("Could not lock adapter context. This is most-likely a deadlock.");
++        // stencil patch: waits on past the timeout, logged, instead of panicking: a
++        // holder that slow is blocked on the GPU, the compositor or the OS, not deadlocked.
++        let glow = super::lock_context(&self.glow, Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS));
+ 
+         let egl = self.egl.as_ref().map(|egl| {
+             egl.make_current();
+--- a/src/gles/mod.rs
++++ b/src/gles/mod.rs
+@@ -1191,6 +1191,35 @@
+     }
+ }
+ 
++/// stencil patch: locks the adapter context's `mutex`, however long its holder
++/// keeps it, where upstream panics once the wait passes `warn_after` ("Could
++/// not lock adapter context. This is most-likely a deadlock."). No thread
++/// holding the context waits for a lock that a thread waiting for it may hold
++/// (the backend's other locks are taken after it or alone, and nothing holding
++/// it waits on wgpu-core or the app), so a long wait is a holder blocked
++/// elsewhere: on the GPU (a fence wait, an implicit sync, a reset), in the
++/// window system (a swap waiting for the compositor) or in the OS (a stalled
++/// machine or a frozen process, after which every waiter's deadline has passed
++/// at once). The panic crashed the waiters instead: Stencil's canvas planning
++/// threads behind a Linux desktop's stalled main thread. The wait is logged
++/// when it passes `warn_after` and when it ends.
++#[cfg(not(webgl))]
++#[track_caller]
++fn lock_context<T>(
++    mutex: &Mutex<T>,
++    warn_after: core::time::Duration,
++) -> parking_lot::MutexGuard<'_, T> {
++    let start = std::time::Instant::now();
++    if let Some(guard) = mutex.try_lock_for(warn_after) {
++        return guard;
++    }
++    let caller = core::panic::Location::caller();
++    log::warn!("Waiting for the adapter context at {caller}: its holder kept it {warn_after:?}");
++    let guard = mutex.lock();
++    log::warn!("Got the adapter context at {caller} after {:?}", start.elapsed());
++    guard
++}
++
+ // If we are using `std`, then use `Mutex` to provide `Send` and `Sync`
+ cfg_if::cfg_if! {
+     if #[cfg(gles_with_std)] {
+--- a/src/gles/wgl.rs
++++ b/src/gles/wgl.rs
+@@ -38,6 +38,7 @@
+ };
+ 
+ /// The amount of time to wait while trying to obtain a lock to the adapter context
++/// (stencil patch: before the wait is logged, [`super::lock_context`]; upstream panics)
+ const CONTEXT_LOCK_TIMEOUT_SECS: u64 = 1;
+ 
+ /// A wrapper around a `[`glow::Context`]` and the required WGL context that uses locking to
+@@ -65,12 +66,10 @@
+     /// do rendering.
+     #[track_caller]
+     pub fn lock(&self) -> AdapterContextLock<'_> {
+-        let inner = self
+-            .inner
+-            // Don't lock forever. If it takes longer than 1 second to get the lock we've got a
+-            // deadlock and should panic to show where we got stuck
+-            .try_lock_for(Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS))
+-            .expect("Could not lock adapter context. This is most-likely a deadlock.");
++        // stencil patch: waits on past the timeout, logged, instead of panicking: a
++        // holder that slow is blocked on the GPU, the compositor or the OS, not deadlocked.
++        let inner =
++            super::lock_context(&self.inner, Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS));
+ 
+         if let Some(wgl) = &inner.context {
+             wgl.make_current(inner.device.dc).unwrap()
+@@ -86,10 +85,9 @@
+     /// when `make_current` fails.
+     #[track_caller]
+     fn lock_with_dc(&self, device: Gdi::HDC) -> windows::core::Result<AdapterContextLock<'_>> {
+-        let inner = self
+-            .inner
+-            .try_lock_for(Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS))
+-            .expect("Could not lock adapter context. This is most-likely a deadlock.");
++        // stencil patch: waits on past the timeout.
++        let inner =
++            super::lock_context(&self.inner, Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS));
+ 
+         if let Some(wgl) = &inner.context {
+             wgl.make_current(device)?;
 --- a/src/metal/adapter.rs
 +++ b/src/metal/adapter.rs
 @@ -1,11 +1,11 @@

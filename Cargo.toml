@@ -1091,8 +1091,12 @@ strip = "none"
 # table per pipeline layout instead of the bindless sampler heap and FXC; drop
 # that once upstream supports Tier 1 again. Its build script reruns only when it
 # changes, not on every fresh checkout's mtimes (which rebuilt wgpu and
-# everything on it). The changes are also kept as vendor/wgpu-hal.patch, to
-# reapply on an upgrade.
+# everything on it). OpenGL waits for its adapter context however long the
+# holder keeps it, logging a long wait, where upstream panics after a few
+# seconds as if deadlocked: holders block that long on the GPU, the compositor
+# or a stalled machine, and the panic crashed Tern's canvas planning threads.
+# The changes are also kept as vendor/wgpu-hal.patch, to reapply on an
+# upgrade.
 # android-activity 0.6.1's NativeActivity looper logs an error for every
 # ALOOPER_POLL_CALLBACK, which Choreographer's frame callback returns every
 # requested display frame; the patch reports it as PollEvent::Wake, which the

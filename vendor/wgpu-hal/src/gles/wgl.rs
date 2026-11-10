@@ -38,6 +38,7 @@ use windows::{
 };
 
 /// The amount of time to wait while trying to obtain a lock to the adapter context
+/// (stencil patch: before the wait is logged, [`super::lock_context`]; upstream panics)
 const CONTEXT_LOCK_TIMEOUT_SECS: u64 = 1;
 
 /// A wrapper around a `[`glow::Context`]` and the required WGL context that uses locking to
@@ -65,12 +66,10 @@ impl AdapterContext {
     /// do rendering.
     #[track_caller]
     pub fn lock(&self) -> AdapterContextLock<'_> {
-        let inner = self
-            .inner
-            // Don't lock forever. If it takes longer than 1 second to get the lock we've got a
-            // deadlock and should panic to show where we got stuck
-            .try_lock_for(Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS))
-            .expect("Could not lock adapter context. This is most-likely a deadlock.");
+        // stencil patch: waits on past the timeout, logged, instead of panicking: a
+        // holder that slow is blocked on the GPU, the compositor or the OS, not deadlocked.
+        let inner =
+            super::lock_context(&self.inner, Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS));
 
         if let Some(wgl) = &inner.context {
             wgl.make_current(inner.device.dc).unwrap()
@@ -86,10 +85,9 @@ impl AdapterContext {
     /// when `make_current` fails.
     #[track_caller]
     fn lock_with_dc(&self, device: Gdi::HDC) -> windows::core::Result<AdapterContextLock<'_>> {
-        let inner = self
-            .inner
-            .try_lock_for(Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS))
-            .expect("Could not lock adapter context. This is most-likely a deadlock.");
+        // stencil patch: waits on past the timeout.
+        let inner =
+            super::lock_context(&self.inner, Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS));
 
         if let Some(wgl) = &inner.context {
             wgl.make_current(device)?;

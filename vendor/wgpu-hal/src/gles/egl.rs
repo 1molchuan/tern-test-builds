@@ -7,6 +7,7 @@ use hashbrown::HashMap;
 use parking_lot::{MappedMutexGuard, Mutex, MutexGuard, RwLock};
 
 /// The amount of time to wait while trying to obtain a lock to the adapter context
+/// (stencil patch: before the wait is logged, [`super::lock_context`]; upstream panics)
 const CONTEXT_LOCK_TIMEOUT_SECS: u64 = 6;
 
 const EGL_CONTEXT_FLAGS_KHR: i32 = 0x30FC;
@@ -304,10 +305,8 @@ impl AdapterContext {
     /// > **Note:** Calling this function **will** still lock the [`glow::Context`] which adds an
     /// > extra safe-guard against accidental concurrent access to the context.
     pub unsafe fn get_without_egl_lock(&self) -> MappedMutexGuard<'_, glow::Context> {
-        let guard = self
-            .glow
-            .try_lock_for(Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS))
-            .expect("Could not lock adapter context. This is most-likely a deadlock.");
+        // stencil patch: waits on past the timeout.
+        let guard = super::lock_context(&self.glow, Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS));
         MutexGuard::map(guard, |glow| &mut **glow)
     }
 
@@ -315,12 +314,9 @@ impl AdapterContext {
     /// do rendering.
     #[track_caller]
     pub fn lock<'a>(&'a self) -> AdapterContextLock<'a> {
-        let glow = self
-            .glow
-            // Don't lock forever. If it takes longer than 1 second to get the lock we've got a
-            // deadlock and should panic to show where we got stuck
-            .try_lock_for(Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS))
-            .expect("Could not lock adapter context. This is most-likely a deadlock.");
+        // stencil patch: waits on past the timeout, logged, instead of panicking: a
+        // holder that slow is blocked on the GPU, the compositor or the OS, not deadlocked.
+        let glow = super::lock_context(&self.glow, Duration::from_secs(CONTEXT_LOCK_TIMEOUT_SECS));
 
         let egl = self.egl.as_ref().map(|egl| {
             egl.make_current();

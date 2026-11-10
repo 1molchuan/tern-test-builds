@@ -772,9 +772,8 @@ fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline
 /// shaders: one after another on the main thread they held back a Windows
 /// window's first frame by their sum.
 ///
-/// OpenGL builds them in turn: its one context lock serializes them anyway,
-/// and wgpu-hal panics when a lock waits past six seconds, which the last of
-/// the pool's waiters did behind slow shader links.
+/// OpenGL builds them in turn: wgpu-hal compiles and links shaders under its
+/// one context lock, so the pool's threads would only wait for each other.
 fn pipelines<const N: usize>(
 	device: &wgpu::Device,
 	descs: [PipelineDesc<'_>; N],

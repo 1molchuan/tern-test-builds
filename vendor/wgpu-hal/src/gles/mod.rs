@@ -1191,6 +1191,35 @@ fn gl_debug_message_callback(source: u32, gltype: u32, id: u32, severity: u32, m
     }
 }
 
+/// stencil patch: locks the adapter context's `mutex`, however long its holder
+/// keeps it, where upstream panics once the wait passes `warn_after` ("Could
+/// not lock adapter context. This is most-likely a deadlock."). No thread
+/// holding the context waits for a lock that a thread waiting for it may hold
+/// (the backend's other locks are taken after it or alone, and nothing holding
+/// it waits on wgpu-core or the app), so a long wait is a holder blocked
+/// elsewhere: on the GPU (a fence wait, an implicit sync, a reset), in the
+/// window system (a swap waiting for the compositor) or in the OS (a stalled
+/// machine or a frozen process, after which every waiter's deadline has passed
+/// at once). The panic crashed the waiters instead: Stencil's canvas planning
+/// threads behind a Linux desktop's stalled main thread. The wait is logged
+/// when it passes `warn_after` and when it ends.
+#[cfg(not(webgl))]
+#[track_caller]
+fn lock_context<T>(
+    mutex: &Mutex<T>,
+    warn_after: core::time::Duration,
+) -> parking_lot::MutexGuard<'_, T> {
+    let start = std::time::Instant::now();
+    if let Some(guard) = mutex.try_lock_for(warn_after) {
+        return guard;
+    }
+    let caller = core::panic::Location::caller();
+    log::warn!("Waiting for the adapter context at {caller}: its holder kept it {warn_after:?}");
+    let guard = mutex.lock();
+    log::warn!("Got the adapter context at {caller} after {:?}", start.elapsed());
+    guard
+}
+
 // If we are using `std`, then use `Mutex` to provide `Send` and `Sync`
 cfg_if::cfg_if! {
     if #[cfg(gles_with_std)] {

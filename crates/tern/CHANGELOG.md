@@ -108,6 +108,7 @@ versions (`src/changelog.rs`).
 - KDE session variables such as `KDE_SESSION_VERSION` reach the shell, so `xdg-open` works on Plasma
 - Side tabs in Rail no longer leave an empty band at the top when the system title bar is used (also on Windows)
 - The audio and video hint names WPE WebKit 2.54 or later instead of a package it no longer needs
+- Tern no longer crashes when the system stalls for a few seconds on Intel graphics
 
 #### iOS & Android
 
