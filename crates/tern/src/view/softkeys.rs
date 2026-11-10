@@ -142,14 +142,25 @@ pub fn resume(app: &mut Tern, engaged: bool) {
 	sync(app);
 }
 
-/// Lets go of a pane's input that holds focus, so the keyboard goes down
-/// (`stage::focus_grid` while [`may_focus`] says no).
+/// Lets go of what the panes may not keep while [`may_focus`] says no
+/// (`stage::focus_grid`).
+///
+/// That is a pane's input, so the keyboard goes down, and focus resting in
+/// a pane the session's focus left (a canvas, a board's cards). No pane
+/// takes it from there on a touch client, so its queued focus event would
+/// claim the pane back (`stage::mount_pane`) and the drawer's or the
+/// switcher's choice would not stick. The peeked pane, shown over the
+/// focused one, keeps its own.
 pub fn let_go(app: &mut Tern) {
-	if app
-		.ui
-		.focused()
-		.is_some_and(|f| app.ui.has_class(f, "tv-input"))
-	{
+	let Some(focused) = app.ui.focused() else {
+		return;
+	};
+	let root = |id: Option<u64>| id.and_then(|id| app.stage.pane_root(id));
+	let left = app.ui.closest(focused, ".tn-pane").is_some_and(|pane| {
+		Some(pane) != root(app.session.focus_id())
+			&& Some(pane) != root(super::phone_peek::peeked(app))
+	});
+	if left || app.ui.has_class(focused, "tv-input") {
 		app.ui.blur();
 	}
 }
