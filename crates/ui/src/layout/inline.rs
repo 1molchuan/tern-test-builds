@@ -6,7 +6,7 @@ use std::{ops::Range, rc::Rc};
 
 use stencil_layout::{
 	AvailableSpace, Baselines, Bfc, Cache, Layout, LayoutInput, LayoutOutput, LayoutTree, Point,
-	Rect, RunMode, Size, Style,
+	Rect, RunMode, Size,
 };
 
 use super::{
@@ -15,7 +15,7 @@ use super::{
 	tree::{Kind, Ref, Tree, decode, request, tid},
 };
 use crate::{
-	ComputedStyle, Document, NodeId, NodeKind, Tag,
+	ComputedStyle, NodeId, NodeKind, Nodes, Tag,
 	css::{Keyword as K, Property as P},
 	style, text,
 };
@@ -65,8 +65,6 @@ pub(super) struct AnonBox {
 	pub children:  Vec<NodeId>,
 	/// Whether this is an anonymous flex/grid item (else an anonymous block).
 	pub flex_item: bool,
-	/// Layout style (initial values, `display: block`).
-	pub style:     Style,
 	/// Layout cache.
 	pub cache:     Cache,
 	/// Unrounded layout (location relative to the holder's border box).
@@ -86,7 +84,11 @@ pub(super) struct AnonBox {
 	/// The holder's computed style `items` and `para` were built from.
 	holder_style:  Option<Rc<ComputedStyle>>,
 	/// `items` shaped: a width no paragraph in `results` has lays out from
-	/// it without shaping again (a pane resized re-wraps its text).
+	/// it without shaping again (a pane resized re-wraps its text). What
+	/// shaping reads is `items`, `para` and the fonts: it stands while a
+	/// rebuild ([`Self::build`]) yields the same two, whatever made the box
+	/// stale, and goes when fonts change which faces text takes
+	/// ([`Self::invalidate`]).
 	shaped:        Option<text::Shaped>,
 	/// Paragraphs per width constraint (`f32::to_bits`, `None` = unbounded).
 	results:       Vec<(Option<u32>, text::Paragraph)>,
@@ -99,7 +101,7 @@ pub(super) struct AnonBox {
 impl AnonBox {
 	/// A new anonymous box over `children` of `holder`.
 	pub(super) fn new(holder: NodeId, children: Vec<NodeId>, flex_item: bool) -> Self {
-		Self { holder, children, flex_item, style: Style::DEFAULT, ..Self::default() }
+		Self { holder, children, flex_item, ..Self::default() }
 	}
 
 	/// Whether the items were built from `holder`, the holder's computed
@@ -111,23 +113,32 @@ impl AnonBox {
 			.is_some_and(|s| Rc::ptr_eq(s, holder))
 	}
 
-	/// Drops built items and cached layouts.
+	/// Drops built items, shaped text and cached layouts: the fonts shape
+	/// the same text differently.
 	pub(super) fn invalidate(&mut self) {
-		self.built = false;
+		self.stale();
 		self.shaped = None;
 		self.results.clear();
+	}
+
+	/// Marks the items out of date (the content, its styles or the holder's
+	/// may have changed) and drops the cached sizes. The next measure builds
+	/// them again and keeps the shaped text when they came out the same.
+	pub(super) fn stale(&mut self) {
+		self.built = false;
 		self.cache.clear();
 	}
 
-	/// Rebuilds the inline items from the DOM.
-	fn build(&mut self, doc: &Document) {
-		self.items.clear();
+	/// Rebuilds the inline items from the DOM. The shaped text and the
+	/// paragraphs laid out from it stand when the items and the paragraph
+	/// settings are what they were shaped from (but for the sizes of atomic
+	/// boxes, which every measure takes afresh); else they are dropped.
+	fn build(&mut self, nodes: &Nodes) {
+		let shaped_from = (std::mem::take(&mut self.items), std::mem::take(&mut self.para));
 		self.spans.clear();
 		self.elements.clear();
 		self.atomics.clear();
-		self.shaped = None;
-		self.results.clear();
-		let holder = &doc.nodes[self.holder].style.computed;
+		let holder = &nodes[self.holder].style.computed;
 		self.holder_style = Some(Rc::clone(holder));
 		// A zero-length run in the holder's style gives the root inline box's
 		// strut.
@@ -147,15 +158,24 @@ impl AnonBox {
 		self.para = para;
 		let children = std::mem::take(&mut self.children);
 		for &c in &children {
-			self.walk(doc, c);
+			self.walk(nodes, c);
 		}
 		self.children = children;
 		self.built = true;
+		let (items, para) = shaped_from;
+		if self.shaped.is_some() && para == self.para && same_but_boxes(&items, &self.items) {
+			// The items the text was shaped from, with the box sizes it and
+			// `results` hold.
+			self.items = items;
+		} else {
+			self.shaped = None;
+			self.results.clear();
+		}
 	}
 
 	/// Appends the items of inline-level node `c`.
-	fn walk(&mut self, doc: &Document, c: NodeId) {
-		let node = &doc.nodes[c];
+	fn walk(&mut self, nodes: &Nodes, c: NodeId) {
+		let node = &nodes[c];
 		let data = &node.layout.data;
 		let span = self.spans.len() as u32;
 		match data.kind {
@@ -164,7 +184,7 @@ impl AnonBox {
 					let parent = node.parent.unwrap_or(self.holder);
 					self.items.push(text::InlineItem::Text {
 						text: t.clone(),
-						style: style::text_style(&doc.nodes[parent].style.computed),
+						style: style::text_style(&nodes[parent].style.computed),
 						span,
 					});
 					self.spans.push(c);
@@ -172,7 +192,7 @@ impl AnonBox {
 			},
 			Kind::Contents => {
 				for &child in &node.children {
-					self.walk(doc, child);
+					self.walk(nodes, child);
 				}
 			},
 			Kind::Inline => {
@@ -187,7 +207,7 @@ impl AnonBox {
 					self.push_spacer(start, true, c);
 				}
 				for &child in &node.children {
-					self.walk(doc, child);
+					self.walk(nodes, child);
 				}
 				let end = m[1] + b[1] + p[1];
 				let end_spacer = end != 0.0;
@@ -231,10 +251,16 @@ impl AnonBox {
 	}
 
 	/// Index into `results` of the paragraph laid out at width `limit`,
-	/// laying it out on a cache miss.
+	/// laying it out on a cache miss. A paragraph laid out at another width
+	/// answers when that is the same paragraph ([`Self::same_at`]): a label
+	/// measured unbounded, then placed in a box it fits.
 	fn paragraph_at(&mut self, fonts: &mut text::FontSystem, limit: Option<f32>) -> usize {
 		let key = limit.map(f32::to_bits);
-		if let Some(i) = self.results.iter().position(|(k, _)| *k == key) {
+		if let Some(i) = self
+			.results
+			.iter()
+			.position(|(k, p)| *k == key || self.same_at(limit, k.map(f32::from_bits), p))
+		{
 			return i;
 		}
 		let shaped = self
@@ -248,6 +274,27 @@ impl AnonBox {
 		self.results.len() - 1
 	}
 
+	/// Whether laying the content out at width `limit` gives `paragraph`,
+	/// laid out at width `other`. The text layout reads the width to break
+	/// lines, balance them, cut them (ellipsis, `line-clamp`), fit their text
+	/// and align them: left-aligned lines that are not balanced, clamped or
+	/// fitted are the same wherever no line wraps (both widths hold the
+	/// max-content width) and, for text that never wraps and is not cut, at
+	/// any width.
+	fn same_at(&self, limit: Option<f32>, other: Option<f32>, paragraph: &text::Paragraph) -> bool {
+		let para = &self.para;
+		if para.align != text::Align::Left
+			|| para.wrap != text::Wrap::Normal
+			|| para.fit.is_some()
+			|| para.line_clamp.is_some()
+		{
+			return false;
+		}
+		let wraps = matches!(para.white_space, text::WhiteSpace::Normal | text::WhiteSpace::PreWrap);
+		let unwrapped = |width: Option<f32>| width.is_none_or(|w| w >= paragraph.max_content);
+		(unwrapped(limit) && unwrapped(other)) || !(wraps || para.ellipsis)
+	}
+
 	/// Appends the start or end edge spacer of inline element `node`; the text
 	/// layout glues it to the adjacent content for line breaking.
 	fn push_spacer(&mut self, width: f32, start: bool, node: NodeId) {
@@ -257,6 +304,20 @@ impl AnonBox {
 			.push(text::InlineItem::Edge { width, start, span });
 		self.spans.push(node);
 	}
+}
+
+/// Whether `a` and `b` shape to the same content but for the sizes of their
+/// atomic boxes, which shaped content takes without shaping again
+/// ([`text::Shaped::resize_boxes`]).
+fn same_but_boxes(a: &[text::InlineItem], b: &[text::InlineItem]) -> bool {
+	a.len() == b.len()
+		&& a.iter().zip(b).all(|pair| match pair {
+			(
+				text::InlineItem::Box { align, span, .. },
+				text::InlineItem::Box { align: other_align, span: other_span, .. },
+			) => align == other_align && span == other_span,
+			(old, new) => old == new,
+		})
 }
 
 /// Whether `overflow-x` clips (so `text-overflow` applies).
@@ -413,9 +474,12 @@ impl Tree<'_> {
 /// see `Tree::leaf`).
 #[inline(never)]
 pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> LayoutOutput {
-	let mut a = std::mem::take(&mut tree.doc.layout.anon[k]);
-	if !a.built {
-		a.build(tree.doc);
+	{
+		let doc = &mut *tree.doc;
+		let a = &mut doc.layout.anon[k];
+		if !a.built {
+			a.build(&doc.nodes);
+		}
 	}
 	let known = inputs.known_dimensions;
 	let limit = known.width.or(match inputs.available_space.width {
@@ -424,9 +488,10 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 		AvailableSpace::MaxContent => None,
 	});
 	let mut changed = false;
-	for i in 0..a.atomics.len() {
-		let atomic = a.atomics[i];
+	for i in 0..tree.doc.layout.anon[k].atomics.len() {
+		let atomic = tree.doc.layout.anon[k].atomics[i];
 		let (outer, baseline, size, margin) = tree.atomic_box(atomic.node, limit);
+		let a = &mut tree.doc.layout.anon[k];
 		if let text::InlineItem::Box { width, height, baseline: b, .. } = &mut a.items[atomic.item]
 			&& (*width != outer[0] || *height != outer[1] || *b != baseline)
 		{
@@ -438,6 +503,8 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 		a.atomics[i].size = size;
 		a.atomics[i].margin = margin;
 	}
+	let doc = &mut *tree.doc;
+	let a = &mut doc.layout.anon[k];
 	if changed {
 		// The boxes' sizes are part of the shaped content (updated in place,
 		// the text stays shaped) and of every paragraph laid out from it.
@@ -446,7 +513,7 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 		}
 		a.results.clear();
 	}
-	let mut index = a.paragraph_at(&mut tree.doc.fonts, limit);
+	let mut index = a.paragraph_at(&mut doc.fonts, limit);
 	let p = &a.results[index].1;
 	let width = known
 		.width
@@ -461,7 +528,7 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 	if known.width.is_none()
 		&& matches!(inputs.available_space.width, AvailableSpace::Definite(w) if w != width)
 	{
-		index = a.paragraph_at(&mut tree.doc.fonts, Some(width));
+		index = a.paragraph_at(&mut doc.fonts, Some(width));
 	}
 	let p = &a.results[index].1;
 	let height = known.height.unwrap_or(p.height);
@@ -481,50 +548,57 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 			a.paragraph = p.clone();
 			a.fresh = true;
 		}
+		// The boxes on the lines, each where its line put it. They are laid
+		// out once the paragraph is let go of: their layout takes the tree.
+		let mut placements: Vec<(Atomic, f32, f32)> = Vec::new();
 		for atomic in &a.atomics {
-			tree.doc.nodes[atomic.node].layout.data.placed = false;
+			doc.nodes[atomic.node].layout.data.placed = false;
 		}
-		for line in &a.paragraph.lines {
-			for placed in &line.boxes {
-				let node = a.spans[placed.span as usize];
-				let Some(atomic) = a.atomics.iter().find(|at| at.node == node) else {
-					continue;
-				};
-				let [w, h] = atomic.size;
-				let m = atomic.margin;
-				let out = tree.layout_child(
-					tid(node),
-					request(
-						RunMode::PerformLayout,
-						Size { width: Some(w), height: Some(h) },
-						Size { width: limit, height: None },
-						Size { width: AvailableSpace::Definite(w), height: AvailableSpace::Definite(h) },
-					),
-					Bfc::Own,
-				);
-				let cs = computed(tree.doc, node);
-				let b = edges(&cs, BORDER, limit.unwrap_or(0.0));
-				let pd = edges(&cs, PADDING, limit.unwrap_or(0.0));
-				let data = &mut tree.doc.nodes[node].layout.data;
-				data.placed = true;
-				data.unrounded = Layout {
-					location:            Point { x: placed.x + m[3], y: placed.y + m[0] },
-					size:                Size { width: w, height: h },
-					scrollable_overflow: out.scrollable_overflow,
-					border:              Rect { top: b[0], right: b[1], bottom: b[2], left: b[3] },
-					padding:             Rect {
-						top:    pd[0],
-						right:  pd[1],
-						bottom: pd[2],
-						left:   pd[3],
-					},
-					margin:              Rect { top: m[0], right: m[1], bottom: m[2], left: m[3] },
-				};
-				tree.wrote(tid(node));
+		if !a.atomics.is_empty() {
+			for line in &a.paragraph.lines {
+				for placed in &line.boxes {
+					let node = a.spans[placed.span as usize];
+					if let Some(atomic) = a.atomics.iter().find(|at| at.node == node) {
+						placements.push((*atomic, placed.x, placed.y));
+					}
+				}
 			}
 		}
+		for (atomic, x, y) in placements {
+			let node = atomic.node;
+			let [w, h] = atomic.size;
+			let m = atomic.margin;
+			let out = tree.layout_child(
+				tid(node),
+				request(
+					RunMode::PerformLayout,
+					Size { width: Some(w), height: Some(h) },
+					Size { width: limit, height: None },
+					Size { width: AvailableSpace::Definite(w), height: AvailableSpace::Definite(h) },
+				),
+				Bfc::Own,
+			);
+			let cs = computed(tree.doc, node);
+			let b = edges(&cs, BORDER, limit.unwrap_or(0.0));
+			let pd = edges(&cs, PADDING, limit.unwrap_or(0.0));
+			let data = &mut tree.doc.nodes[node].layout.data;
+			data.placed = true;
+			data.unrounded = Layout {
+				location:            Point { x: x + m[3], y: y + m[0] },
+				size:                Size { width: w, height: h },
+				scrollable_overflow: out.scrollable_overflow,
+				border:              Rect { top: b[0], right: b[1], bottom: b[2], left: b[3] },
+				padding:             Rect {
+					top:    pd[0],
+					right:  pd[1],
+					bottom: pd[2],
+					left:   pd[3],
+				},
+				margin:              Rect { top: m[0], right: m[1], bottom: m[2], left: m[3] },
+			};
+			tree.wrote(tid(node));
+		}
 	}
-	tree.doc.layout.anon[k] = a;
 	output
 }
 
@@ -704,5 +778,45 @@ impl Iterator for Fragments<'_> {
 			return Some((ox + x0, oy + y0 - e.top, (x1 - x0).max(0.0), y1 - y0 + e.top + e.bottom));
 		}
 		None
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::same_but_boxes;
+	use crate::text::{BoxAlign, InlineItem, TextStyle};
+
+	/// A text item of span `span` in the default style.
+	fn text(text: &str, span: u32) -> InlineItem {
+		InlineItem::Text { text: text.to_owned(), style: TextStyle::default(), span }
+	}
+
+	/// A `width` px wide atomic box of span `span`.
+	fn boxed(width: f32, align: BoxAlign, span: u32) -> InlineItem {
+		InlineItem::Box { width, height: 10.0, baseline: 8.0, align, span }
+	}
+
+	#[test]
+	fn shaped_text_stands_for_the_same_items_whatever_their_box_sizes() {
+		let shaped = [text("one ", 1), boxed(24.0, BoxAlign::Baseline, 2), text("two", 3)];
+		// Built again, a box is unsized until the next measure.
+		let rebuilt = [text("one ", 1), boxed(0.0, BoxAlign::Baseline, 2), text("two", 3)];
+		assert!(same_but_boxes(&shaped, &rebuilt));
+
+		let differs = |index: usize, item: InlineItem| {
+			let mut other = rebuilt.clone();
+			other[index] = item;
+			!same_but_boxes(&shaped, &other)
+		};
+		assert!(differs(2, text("two!", 3)), "another text");
+		assert!(differs(2, text("two", 4)), "another span");
+		let mut bold = text("two", 3);
+		if let InlineItem::Text { style, .. } = &mut bold {
+			style.weight = 700.0;
+		}
+		assert!(differs(2, bold), "another style");
+		assert!(differs(1, boxed(24.0, BoxAlign::Top, 2)), "a box placed another way");
+		assert!(differs(1, text("", 2)), "text where a box was");
+		assert!(!same_but_boxes(&shaped, &rebuilt[..2]), "an item less");
 	}
 }

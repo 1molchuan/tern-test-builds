@@ -16,6 +16,19 @@ use crate::{
 	},
 };
 
+/// What a measurement of a flex item's content along the main axis is asked
+/// with, besides what every such measurement of one item shares (the item,
+/// [`SizingMode::ContentSize`], the main axis, margins that never collapse).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MainMeasure {
+	/// The sizes fixed for the item.
+	known_dimensions: Size<Option<f32>>,
+	/// The percentage basis.
+	parent_size:      Size<Option<f32>>,
+	/// The space the item is measured in.
+	available_space:  Size<AvailableSpace>,
+}
+
 /// The intermediate results of the algorithm for one flex item.
 struct FlexItem {
 	/// The item's node.
@@ -45,6 +58,10 @@ struct FlexItem {
 
 	/// Its minimum main size, the content-based automatic minimum included.
 	resolved_minimum_main_size: f32,
+	/// The first measurement of its content along the main axis this pass
+	/// and its answer ([`measure_main`]): the flex base size, the automatic
+	/// minimum and the container's intrinsic main size often ask the same.
+	measured:                   Option<(MainMeasure, f32)>,
 
 	/// Its relative offset in the container's flex axes (width = main for rows).
 	relative_inset: Size<f32>,
@@ -113,6 +130,37 @@ impl FlexItem {
 			&& !self.margin_is_auto.cross_start(dir)
 			&& !self.margin_is_auto.cross_end(dir)
 	}
+}
+
+/// The main size of item `node`'s content for `request`: `measured`'s answer
+/// when that is the same request (the tree answers the same within one
+/// pass of the container), else asked of the tree, and remembered when it
+/// is the item's first.
+fn measure_main(
+	tree: &mut impl LayoutTree,
+	node: NodeId,
+	measured: &mut Option<(MainMeasure, f32)>,
+	dir: FlexDirection,
+	request: MainMeasure,
+) -> f32 {
+	if let Some((asked, size)) = *measured
+		&& asked == request
+	{
+		return size;
+	}
+	let size = tree.measure_child_size(
+		node,
+		request.known_dimensions,
+		request.parent_size,
+		request.available_space,
+		SizingMode::ContentSize,
+		main_axis(dir),
+		Line::FALSE,
+	);
+	if measured.is_none() {
+		*measured = Some((request, size));
+	}
+	size
 }
 
 /// A flex line: a run of items and its cross geometry.
@@ -707,6 +755,7 @@ fn generate_anonymous_flex_items(
 			frozen: false,
 
 			resolved_minimum_main_size: 0.0,
+			measured: None,
 			hypothetical_inner_size: Size::ZERO,
 			hypothetical_outer_size: Size::ZERO,
 			target_size: Size::ZERO,
@@ -929,15 +978,11 @@ fn determine_flex_base_size(
 				)
 				.with_cross(dir, cross_axis_available_space);
 
-			break 'flex_basis tree.measure_child_size(
-				child.node,
-				child_known_dimensions,
-				child_parent_size,
-				child_available_space,
-				SizingMode::ContentSize,
-				main_axis(dir),
-				Line::FALSE,
-			);
+			break 'flex_basis measure_main(tree, child.node, &mut child.measured, dir, MainMeasure {
+				known_dimensions: child_known_dimensions,
+				parent_size:      child_parent_size,
+				available_space:  child_available_space,
+			});
 		};
 
 		// Floor flex-basis by the padding_border_sum (floors inner_flex_basis at
@@ -980,15 +1025,11 @@ fn determine_flex_base_size(
 					Size { width: AvailableSpace::MinContent, height: AvailableSpace::MinContent }
 						.with_cross(dir, cross_axis_available_space);
 
-				tree.measure_child_size(
-					child.node,
-					child_known_dimensions,
-					child_parent_size,
-					child_available_space,
-					SizingMode::ContentSize,
-					main_axis(dir),
-					Line::FALSE,
-				)
+				measure_main(tree, child.node, &mut child.measured, dir, MainMeasure {
+					known_dimensions: child_known_dimensions,
+					parent_size:      child_parent_size,
+					available_space:  child_available_space,
+				})
 			};
 
 			// 4.5. Automatic Minimum Size of Flex Items
@@ -1364,15 +1405,12 @@ fn intrinsic_main_size(
 
 					// Either the min- or max- content size depending on which
 					// constraint we are sizing under.
-					let inner_main_size = tree.measure_child_size(
-						item.node,
-						child_known_dimensions,
-						constants.node_inner_size,
-						child_available_space,
-						SizingMode::ContentSize,
-						main_axis(dir),
-						Line::FALSE,
-					);
+					let inner_main_size =
+						measure_main(tree, item.node, &mut item.measured, dir, MainMeasure {
+							known_dimensions: child_known_dimensions,
+							parent_size:      constants.node_inner_size,
+							available_space:  child_available_space,
+						});
 
 					// Asymmetrical between rows and columns, found by matching
 					// WebKit and Firefox (the

@@ -1315,8 +1315,9 @@ fn full_plane(d: &mut Document) -> Vec<NodeId> {
 
 #[test]
 fn empty_flex_items_keep_their_measures_when_a_sibling_changes() {
-	// Empty items collapse through (margin metadata the cache won't keep): a
-	// flex container never reads it, so they stay cached.
+	// Empty items collapse through (margin metadata the cache keeps for one
+	// request only): a flex container never reads it, so their sizes are
+	// cached as plain measurements.
 	let (_, nodes, laid_out) = relayout(FULL_PLANE_CSS, full_plane, |d, nodes| {
 		d.set_text(nodes[3], "a renamed row");
 	});

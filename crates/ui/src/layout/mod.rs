@@ -28,8 +28,13 @@
 //! [`crate::Dirty::LAYOUT`] (found through
 //! [`crate::Dirty::LAYOUT_DESCENDANT`]) rebuild their converted style and
 //! structure and clear the layout caches along their ancestor chain, so clean
-//! subtrees are answered from cache. Output is written only below boxes
-//! whose structure was rebuilt or inside which a layout was written this
+//! subtrees are answered from cache. An ancestor's structure is rebuilt
+//! only when the chain reaches it through a child whose place in it may
+//! have changed (one restyled, or inline content), and an anonymous box
+//! whose content was built again keeps its shaped text when the content
+//! came out the same. A pass that finds no flagged node lays nothing out.
+//! Output is written only below boxes
+//! on the chain of a change or inside which a layout was written this
 //! pass; a clean subtree keeps its [`NodeLayout`]s, so an edit costs its
 //! ancestor chain and its own subtree, whatever the document's size
 //! ([`crate::FlushTimes`] counts the boxes). Nothing is flagged above a
@@ -41,16 +46,22 @@
 //! block further up), or an absolutely positioned child of a block, flex or
 //! grid container whose border-box size comes from its style alone
 //! (definite `width`/`height`, or both insets of an axis it stretches
-//! across). After the root pass, the latter's last layout request is
+//! across), or a flex or grid item its container sizes without its content
+//! (every request since a change last ran through it fixed both its
+//! dimensions, as for a `flex: 1; min-height: 0` pane of a definite
+//! column). After the root pass, the latter two's last layout request is
 //! repeated from its stored input;
-//! when its size or its scrollable overflow as its parent sees it changes,
+//! when its size, its scrollable overflow as its parent sees it or, in the
+//! flow, its baselines change,
 //! the chain above it is invalidated up to the next boundary (or the root)
 //! and laid out in turn, so the result matches a full relayout. A restyled
 //! box stays such a boundary when its restyle changed only what its parent
 //! places it by (px start insets over `auto` end insets: it is moved in
 //! place) or its padding and borders inside an unchanged `border-box`; a
 //! move counts as changed unless the box stays inside its parent's padding
-//! box. Flex and grid items cache their sizes without margin-collapsing
+//! box. An item in the flow flagged for layout stays a boundary when
+//! nothing its parent reads of it changed (its children or content did).
+//! Flex and grid items cache their sizes without margin-collapsing
 //! metadata, which those containers never read.
 
 mod convert;
@@ -224,6 +235,9 @@ pub struct LayoutState {
 	dirty_nodes: Vec<NodeId>,
 	/// The [`text::FontSystem::cascade_generation`] the text was shaped at.
 	cascade:     u64,
+	/// The viewport `[width, height]` the root was last laid out against: a
+	/// pass that finds no dirty node lays nothing out while it stands.
+	viewport:    [f32; 2],
 	/// The `calc()` expressions behind converted styles' handles.
 	calcs:       convert::Calcs,
 }

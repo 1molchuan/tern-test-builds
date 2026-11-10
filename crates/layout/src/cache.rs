@@ -9,6 +9,9 @@ use crate::{
 /// Size measurements a cache keeps per box.
 const CACHE_SIZE: usize = 9;
 
+/// Size measurements carrying margin-collapse metadata a cache keeps per box.
+const COLLAPSING_SIZE: usize = 3;
+
 /// `f32::INFINITY`'s bits: an unknown dimension, or a max-content space.
 const INFINITY_BITS: u32 = f32::INFINITY.to_bits();
 /// `f32::NEG_INFINITY`'s bits: a min-content space.
@@ -153,8 +156,38 @@ struct CacheEntry<T> {
 	content: T,
 }
 
-/// A box's cached layout results: its last full layout and its
-/// [`CACHE_SIZE`] most recent size measurements, evicted by second chance.
+/// A size measurement of a block whose margins collapse into its content's
+/// or through it: what a block container reads of a child besides its size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Collapsing {
+	/// Border-box size.
+	size: Size<f32>,
+	/// The margins collapsing through the top edge.
+	top_margin: CollapsibleMarginSet,
+	/// The margins collapsing through the bottom edge.
+	bottom_margin: CollapsibleMarginSet,
+	/// Whether the top and bottom margins collapse through the box.
+	margins_can_collapse_through: bool,
+}
+
+impl Collapsing {
+	/// The measurement as a box reports it: its size and collapsing margins.
+	const fn output(self) -> LayoutOutput {
+		LayoutOutput {
+			top_margin: self.top_margin,
+			bottom_margin: self.bottom_margin,
+			margins_can_collapse_through: self.margins_can_collapse_through,
+			..LayoutOutput::from_outer_size(self.size)
+		}
+	}
+}
+
+/// A box's cached layout results: its last full layout, its [`CACHE_SIZE`]
+/// most recent size measurements, evicted by second chance, and its
+/// [`COLLAPSING_SIZE`] most recent ones carrying margin-collapse metadata.
+///
+/// Every entry is a result for the box's content and style as they were
+/// when it was stored: whoever changes either calls [`Self::clear`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cache {
 	/// The last full layout.
@@ -166,6 +199,13 @@ pub struct Cache {
 	recently_used_entries: u16,
 	/// The next measurement slot to consider replacing.
 	next_measure_entry:    u8,
+	/// Size measurements with margin-collapse metadata, the newest replacing
+	/// the oldest. Each answers only the request it was measured for: a
+	/// block container asks it again at every layout of its own, and these
+	/// never take a slot of `measure_entries`.
+	collapsing_entries:    [Option<CacheEntry<Collapsing>>; COLLAPSING_SIZE],
+	/// The next collapsing slot to replace.
+	next_collapsing_entry: u8,
 	/// Whether every entry is empty.
 	is_empty:              bool,
 	/// The mode every entry was computed in.
@@ -187,6 +227,8 @@ impl Cache {
 			measure_entries:       [const { None }; CACHE_SIZE],
 			recently_used_entries: 0,
 			next_measure_entry:    0,
+			collapsing_entries:    [const { None }; COLLAPSING_SIZE],
+			next_collapsing_entry: 0,
 			is_empty:              true,
 			mode:                  CacheMode::INITIAL,
 		}
@@ -194,7 +236,8 @@ impl Cache {
 
 	/// The cached result for `input`, if any. A measurement answers a size
 	/// request with the same constraints, percentage-basis width and axis
-	/// (or one measured for both axes).
+	/// (or one measured for both axes); one carrying margin-collapse
+	/// metadata only the very request it was measured for.
 	#[inline]
 	pub fn get(&mut self, input: &LayoutInput) -> Option<LayoutOutput> {
 		if self.mode != CacheMode::from(input) {
@@ -219,15 +262,21 @@ impl Cache {
 						return Some(LayoutOutput::from_outer_size(entry.content));
 					}
 				}
-				None
+				self
+					.collapsing_entries
+					.iter()
+					.flatten()
+					.find(|entry| entry.key == key)
+					.map(|entry| entry.content.output())
 			},
 			RunMode::PerformHiddenLayout => None,
 		}
 	}
 
 	/// Stores `output` as the result for `input`. A request of another mode
-	/// first drops every entry. Measurements carrying margin-collapse
-	/// metadata are not kept: a hit returns the size alone.
+	/// first drops every entry. A measurement carrying margin-collapse
+	/// metadata is kept with it, apart from the plain ones (a hit on those
+	/// returns the size alone).
 	pub fn store(&mut self, input: &LayoutInput, output: LayoutOutput) {
 		if input.run_mode == RunMode::PerformHiddenLayout {
 			return;
@@ -248,6 +297,17 @@ impl Cache {
 					|| output.top_margin != CollapsibleMarginSet::ZERO
 					|| output.bottom_margin != CollapsibleMarginSet::ZERO
 				{
+					self.is_empty = false;
+					let index = self.collapsing_slot(&key);
+					self.collapsing_entries[index] = Some(CacheEntry {
+						key,
+						content: Collapsing {
+							size: output.size,
+							top_margin: output.top_margin,
+							bottom_margin: output.bottom_margin,
+							margins_can_collapse_through: output.margins_can_collapse_through,
+						},
+					});
 					return;
 				}
 				self.is_empty = false;
@@ -283,6 +343,24 @@ impl Cache {
 		}
 	}
 
+	/// The slot of the collapsing measurement for `key`: the one holding it
+	/// already, else the oldest.
+	fn collapsing_slot(&mut self, key: &CacheKey) -> usize {
+		if let Some(index) = self
+			.collapsing_entries
+			.iter()
+			.position(|entry| entry.as_ref().is_some_and(|entry| entry.key == *key))
+		{
+			return index;
+		}
+		let index = usize::from(self.next_collapsing_entry);
+		self.next_collapsing_entry += 1;
+		if usize::from(self.next_collapsing_entry) == COLLAPSING_SIZE {
+			self.next_collapsing_entry = 0;
+		}
+		index
+	}
+
 	/// Drops every entry.
 	pub const fn clear(&mut self) {
 		if self.is_empty {
@@ -293,6 +371,8 @@ impl Cache {
 		self.measure_entries = [const { None }; CACHE_SIZE];
 		self.recently_used_entries = 0;
 		self.next_measure_entry = 0;
+		self.collapsing_entries = [const { None }; COLLAPSING_SIZE];
+		self.next_collapsing_entry = 0;
 	}
 }
 
@@ -346,16 +426,48 @@ mod tests {
 		assert_eq!(cache.get(&input(1.0)), Some(output(3.0)));
 	}
 
+	/// `input(width)` against a percentage basis `height` px tall.
+	fn input_in(width: f32, height: f32) -> LayoutInput {
+		LayoutInput { parent_size: Size { width: None, height: Some(height) }, ..input(width) }
+	}
+
 	#[test]
-	fn measurements_with_margin_collapse_metadata_are_not_cached() {
+	fn measurements_with_margin_collapse_metadata_answer_only_their_request() {
 		let mut cache = Cache::new();
 		let through = LayoutOutput { margins_can_collapse_through: true, ..output(1.0) };
 		cache.store(&input(1.0), through);
-		assert_eq!(cache.get(&input(1.0)), None);
+		assert_eq!(cache.get(&input(1.0)), Some(through));
 		let margin =
 			LayoutOutput { top_margin: CollapsibleMarginSet::from_margin(4.0), ..output(2.0) };
 		cache.store(&input(2.0), margin);
+		assert_eq!(cache.get(&input(2.0)), Some(margin));
+		// A plain measurement answers whatever the percentage basis' height;
+		// one with margins was measured against its own.
+		cache.store(&input(3.0), output(3.0));
+		assert_eq!(cache.get(&input_in(3.0, 9.0)), Some(output(3.0)));
+		assert_eq!(cache.get(&input_in(2.0, 9.0)), None);
+		assert_eq!(cache.measure_entries.iter().flatten().count(), 1, "they take no plain slot");
+		cache.clear();
+		assert_eq!(cache.get(&input(1.0)), None);
 		assert_eq!(cache.get(&input(2.0)), None);
+	}
+
+	#[test]
+	fn the_newest_measurement_with_margins_replaces_the_oldest() {
+		let mut cache = Cache::new();
+		let margin = |side: f32| LayoutOutput {
+			bottom_margin: CollapsibleMarginSet::from_margin(side + 1.0),
+			..output(side)
+		};
+		for width in 0..=COLLAPSING_SIZE {
+			cache.store(&input(width as f32), margin(width as f32));
+		}
+		assert_eq!(cache.get(&input(0.0)), None);
+		assert_eq!(cache.get(&input(1.0)), Some(margin(1.0)));
+		// Measured again, a request keeps its slot.
+		cache.store(&input(1.0), margin(7.0));
+		assert_eq!(cache.get(&input(1.0)), Some(margin(7.0)));
+		assert_eq!(cache.get(&input(COLLAPSING_SIZE as f32)), Some(margin(COLLAPSING_SIZE as f32)));
 	}
 
 	#[test]

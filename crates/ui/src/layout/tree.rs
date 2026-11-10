@@ -111,6 +111,7 @@ impl BoxData {
 		absolute:    false,
 		fixed:       false,
 		definite:    false,
+		order:       0,
 		children:    Vec::new(),
 		anons:       Vec::new(),
 		out_of_flow: Vec::new(),
@@ -119,7 +120,9 @@ impl BoxData {
 		stamp:       0,
 		performed:   0,
 		last:        None,
+		measured:    false,
 		styled:      0,
+		built:       0,
 		inner:       0,
 		written:     0,
 		escapes:     false,
@@ -148,6 +151,8 @@ pub(super) struct BoxData {
 	/// Absolutely positioned with a border-box size that does not depend on
 	/// its content (definite `width`/`height`, or both insets of an axis).
 	pub definite:    bool,
+	/// `order`, by which a flex or grid container sorts its items.
+	pub order:       i32,
 	/// Layout children (element boxes and anonymous boxes).
 	pub children:    Vec<engine::NodeId>,
 	/// Anonymous boxes among `children`.
@@ -160,17 +165,28 @@ pub(super) struct BoxData {
 	pub unrounded:   Layout,
 	/// Pass that last invalidated this node's caches.
 	pub stamp:       u64,
-	/// Pass of the last `PerformLayout` request for this absolutely
-	/// positioned box since its caches were last cleared.
+	/// Pass of the last `PerformLayout` request recorded in `last`, or that
+	/// ended it, since this box's caches were last cleared.
 	pub performed:   u64,
-	/// The last `PerformLayout` request for this absolutely positioned box
-	/// and its output: a relayout boundary repeats it
-	/// ([`Tree::relayout_boundaries`]).
+	/// The last `PerformLayout` request for this box and its output, which
+	/// a relayout boundary repeats ([`Tree::relayout_boundaries`]): of an
+	/// absolutely positioned box, any; of another, the one request that
+	/// fixed both its dimensions and is all it was asked since `measured`
+	/// was last reset ([`Tree::asked`]).
 	pub last:        Option<(LayoutInput, LayoutOutput)>,
+	/// Whether, since the chain of a change last ran through this box
+	/// ([`Self::forget`]), a request sized it by its content or it was laid
+	/// out for more than one request: its ancestors' cached layouts then
+	/// hold more of its content than `last`'s output, and it is no relayout
+	/// boundary in the flow ([`imposed`]).
+	pub measured:    bool,
 	/// Pass that last re-converted this node's style.
 	pub styled:      u64,
-	/// Pass that last rebuilt this node's structure or wrote the layout of
-	/// a box inside it: its subtree's output is written again that pass,
+	/// Pass that last rebuilt this node's structure ([`build_children`]).
+	pub built:       u64,
+	/// Pass that last invalidated this node's caches for a change inside it
+	/// or wrote the layout of a box inside it: its subtree's output is
+	/// written again that pass,
 	/// else it stands ([`Tree::emit_box`]).
 	pub inner:       u64,
 	/// Pass that last wrote a different unrounded layout for this box (or
@@ -188,6 +204,19 @@ pub(super) struct BoxData {
 	pub visible:     bool,
 	/// Text-field content, shaped.
 	pub input:       Option<FieldText>,
+}
+
+impl BoxData {
+	/// Forgets what this box was asked: the chain of a change runs through
+	/// it to its parent, which lays out again and asks anew. An absolutely
+	/// positioned box keeps its last request (its style says whether it is
+	/// a boundary).
+	const fn forget(&mut self) {
+		if !self.absolute {
+			self.measured = false;
+			self.last = None;
+		}
+	}
 }
 
 /// A text field's shaped content.
@@ -349,6 +378,13 @@ impl Tree<'_> {
 		if inputs.available_space.height == AvailableSpace::MinContent {
 			inputs.available_space.height = AvailableSpace::MaxContent;
 		}
+		// The percentage basis' height is read by percentages in the box's own
+		// `height`, `min-height` and `max-height` alone. A box without any is
+		// asked the same whatever that height: when a container of definite
+		// height grows by one child, the others' layouts still answer.
+		if inputs.parent_size.height.is_some() && !self.reads_basis_height(id) {
+			inputs.parent_size.height = None;
+		}
 		// A box is never smaller than its padding and border (content boxes floor
 		// at 0). The engine floors style sizes but passes imposed sizes (flex
 		// stretch, grid tracks) straight into container algorithms.
@@ -373,23 +409,73 @@ impl Tree<'_> {
 			self.store(id, &inputs, output);
 			output
 		};
-		if asked.run_mode == RunMode::PerformLayout
-			&& let Ref::Node(n) = decode(id)
-		{
-			let pass = self.doc.layout.pass;
-			let data = &mut self.doc.nodes[n].layout.data;
-			if data.absolute {
-				data.performed = pass;
-				data.last = Some((asked, output));
-			}
+		if let Ref::Node(n) = decode(id) {
+			self.asked(n, &asked, output);
 		}
 		output
 	}
 
+	/// Whether `id`'s layout may read the height of its percentage basis
+	/// (`LayoutInput::parent_size`): a container or anonymous box does through
+	/// a percentage or `calc()` in its `height`, `min-height` or `max-height`
+	/// only (its children resolve theirs against its own height, its padding
+	/// and margins against the width); tables and replaced, text-field and
+	/// skipped boxes size themselves from their computed style and count as
+	/// reading it.
+	fn reads_basis_height(&self, id: engine::NodeId) -> bool {
+		let Ref::Node(n) = decode(id) else {
+			return false;
+		};
+		let data = &self.doc.nodes[n].layout.data;
+		!matches!(data.kind, Kind::Block | Kind::Flex | Kind::Grid)
+			|| data.style.size.height.uses_percentage()
+			|| data.style.min_size.height.uses_percentage()
+			|| data.style.max_size.height.uses_percentage()
+	}
+
+	/// Records that box `n` answered `request` with `output`, for the
+	/// relayout boundaries ([`boundary`]). An absolutely positioned box
+	/// keeps its last full layout. Any other keeps one only while every
+	/// request since its chain was last invalidated ([`BoxData::forget`])
+	/// either fixed both its dimensions for a size (which then is that
+	/// size, whatever its content) or was that same full layout at a fixed
+	/// size: its parent's and ancestors' cached results then hold nothing
+	/// of its content but that layout's output.
+	fn asked(&mut self, n: NodeId, request: &LayoutInput, output: LayoutOutput) {
+		let pass = self.doc.layout.pass;
+		let fixed =
+			request.known_dimensions.width.is_some() && request.known_dimensions.height.is_some();
+		let data = &self.doc.nodes[n].layout.data;
+		match request.run_mode {
+			RunMode::PerformLayout => {
+				let same = data.last.is_none_or(|(last, _)| last == *request);
+				let keeps = data.absolute || (!data.measured && fixed && same);
+				if keeps {
+					let data = &mut self.doc.nodes[n].layout.data;
+					data.performed = pass;
+					data.last = Some((*request, output));
+				} else if !data.measured || data.last.is_some() {
+					// No boundary any more; were it waiting to repeat its last
+					// request this pass, this layout stands for that.
+					let data = &mut self.doc.nodes[n].layout.data;
+					data.performed = pass;
+					data.measured = true;
+					data.last = None;
+				}
+			},
+			RunMode::ComputeSize => {
+				if !fixed && !data.measured && !data.absolute {
+					self.doc.nodes[n].layout.data.measured = true;
+				}
+			},
+			RunMode::PerformHiddenLayout => {},
+		}
+	}
+
 	/// Caches `output` as `id`'s result for `input`. A flex or grid container
-	/// never collapses its items' margins, and the cache keeps no size that
-	/// carries collapse metadata: without it, an empty item (it collapses
-	/// through) would be measured again at every layout of its container.
+	/// never collapses its items' margins, and the cache keeps a size that
+	/// carries collapse metadata for its very request alone: without it, an
+	/// item's sizes are plain measurements, which answer more requests.
 	fn store(&mut self, id: engine::NodeId, input: &LayoutInput, output: LayoutOutput) {
 		let mut output = output;
 		if let Ref::Node(n) = decode(id)
@@ -949,7 +1035,7 @@ impl Tree<'_> {
 
 	/// Writes output for box `n` and its subtree. The subtree is skipped
 	/// when its output from an earlier pass stands: `n` had a box, nothing
-	/// inside it was rebuilt or laid out this pass ([`BoxData::inner`]) and
+	/// inside it was invalidated or laid out this pass ([`BoxData::inner`]) and
 	/// it holds no out-of-flow boxes ([`BoxData::escapes`]).
 	fn emit_box(&mut self, n: NodeId, parent: Option<NodeId>, offset: [f32; 2]) {
 		let data = &self.doc.nodes[n].layout.data;
@@ -1120,9 +1206,8 @@ impl Tree<'_> {
 		}
 		// The children without boxes change only with `n`'s rebuild (a child
 		// list change, or a child or one past `display: contents`
-		// re-converted, stamps it): else they stand as `n`'s last emission
-		// marked them.
-		if !had_box || self.doc.nodes[n].layout.data.stamp == self.doc.layout.pass {
+		// re-converted): else they stand as `n`'s last emission marked them.
+		if !had_box || self.doc.nodes[n].layout.data.built == self.doc.layout.pass {
 			self.hide_unboxed(n, n);
 		}
 		let escapes = std::mem::replace(&mut self.escapes, outer);
@@ -1617,7 +1702,8 @@ impl LayoutTree for Tree<'_> {
 	fn style(&self, id: engine::NodeId) -> &Style {
 		match decode(id) {
 			Ref::Node(n) => &self.doc.nodes[n].layout.data.style,
-			Ref::Anon(k) => &self.doc.layout.anon[k].style,
+			// Initial values, `display: block`.
+			Ref::Anon(_) => &EMPTY.0.style,
 		}
 	}
 
@@ -1759,6 +1845,10 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 	data.absolute = absolute;
 	data.fixed = fixed;
 	data.definite = definite;
+	data.order = match cs.get(P::Order) {
+		Value::Integer(order) => *order,
+		_ => 0,
+	};
 	data.styled = pass;
 	data.input = None;
 }
@@ -1894,13 +1984,7 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 			let mut ordered: Vec<(i32, engine::NodeId)> = Vec::new();
 			for entry in entries {
 				match entry {
-					Entry::Box(c) => {
-						let order = match doc.nodes[c].style.computed.get(P::Order) {
-							crate::css::Value::Integer(i) => *i,
-							_ => 0,
-						};
-						ordered.push((order, tid(c)));
-					},
+					Entry::Box(c) => ordered.push((doc.nodes[c].layout.data.order, tid(c))),
 					Entry::Run(run) => {
 						if has_boxes && !preserve && whitespace_only(doc, &run) {
 							continue;
@@ -1919,7 +2003,7 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 								restyled || run.iter().any(|&c| doc.nodes[c].layout.data.stamp == pass);
 							let a = &mut doc.layout.anon[k];
 							if dirty || a.flex_item != flex_like {
-								a.invalidate();
+								a.stale();
 							}
 							a.flex_item = flex_like;
 							k
@@ -1951,6 +2035,7 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 	data.children = children;
 	data.anons = anons;
 	data.out_of_flow = out_of_flow;
+	data.built = pass;
 }
 
 /// Drops the layout state of `n`'s subtree, the contents of an element
@@ -2017,9 +2102,11 @@ enum Boundary {
 	/// ([`Tree::place_absolute`]).
 	Unread,
 	/// An absolutely positioned child of a flow container sized from its
-	/// style alone ([`BoxData::definite`]): its parent reads only its size and
-	/// scrollable overflow, so repeating its last layout request
-	/// ([`BoxData::last`]) updates its subtree ([`Tree::relayout_boundaries`]).
+	/// style alone ([`BoxData::definite`]), or a flex or grid item its
+	/// container sizes without its content ([`imposed`]): its parent reads
+	/// only its size, its scrollable overflow and, in the flow, its
+	/// baselines, so repeating its last layout request ([`BoxData::last`])
+	/// updates its subtree ([`Tree::relayout_boundaries`]).
 	Rerun,
 }
 
@@ -2119,12 +2206,19 @@ fn boundary(doc: &Document, n: NodeId) -> Boundary {
 	if data.kind == Kind::Hidden {
 		return Boundary::Unread;
 	}
-	if !data.absolute || !node.layout.has_box {
+	if !node.layout.has_box {
 		return Boundary::No;
 	}
 	let Some(parent) = node.parent else {
 		return Boundary::No;
 	};
+	if !data.absolute {
+		return if imposed(doc, n, parent) {
+			Boundary::Rerun
+		} else {
+			Boundary::No
+		};
+	}
 	// The box that lays it out: positioned boxes inside inline content belong
 	// to the formatting context's owner.
 	let mut holder = parent;
@@ -2149,13 +2243,42 @@ fn boundary(doc: &Document, n: NodeId) -> Boundary {
 	}
 }
 
+/// Whether in-flow box `n` of `parent` (not restyled this pass) is a
+/// relayout boundary: an item a flex or grid container sizes without its
+/// content. Since a change last ran through it, every request fixed both
+/// its dimensions and it was laid out for one request alone
+/// ([`Tree::asked`]), so the caches above it hold nothing of its content
+/// but that layout's baselines and scrollable overflow (its size is the
+/// request's), which [`Tree::relayout_boundaries`] compares. An inline-level
+/// box takes its baseline from the lines inside it past any request
+/// ([`Tree::last_baseline`], which skips absolutely positioned boxes), so
+/// nothing in the flow of one is a boundary.
+fn imposed(doc: &Document, n: NodeId, parent: NodeId) -> bool {
+	let data = &doc.nodes[n].layout.data;
+	let h = &doc.nodes[parent].layout.data;
+	!data.measured
+		&& data.last.is_some()
+		&& !data.atomic
+		&& matches!(data.kind, Kind::Block | Kind::Flex | Kind::Grid)
+		&& matches!(h.kind, Kind::Flex | Kind::Grid)
+		&& h.children.contains(&tid(n))
+		&& !doc
+			.ancestors(n)
+			.take_while(|&a| !doc.nodes[a].layout.data.absolute)
+			.any(|a| doc.nodes[a].layout.data.atomic)
+}
+
 /// Processes dirty nodes: re-converts styles, invalidates caches along the
 /// ancestor chains and rebuilds container structure. Dirty nodes are found
 /// by following [`Dirty::LAYOUT_DESCENDANT`] down from the root, so clean
 /// subtrees are never visited. A chain stops at a relayout boundary that
 /// was not restyled ([`boundary`]), or whose restyle only moved it
-/// ([`moved`]: it is shifted in place); returns the boundaries whose last
-/// layout request must be repeated, with the moved ones' former location.
+/// ([`moved`]: it is shifted in place), or that was flagged with nothing
+/// its parent reads changed (an item in the flow whose children or content
+/// did: same class, `order`, style and `calc()`s); returns the boundaries
+/// whose last layout request must be repeated, with the moved ones' former
+/// location. An ancestor's structure is rebuilt only where the chain comes
+/// through a child whose place in it may have changed.
 fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 	doc.layout.pass += 1;
 	let pass = doc.layout.pass;
@@ -2195,30 +2318,53 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 	let mut moves: Vec<(NodeId, Point<f32>)> = Vec::new();
 	for &n in &dirty {
 		let data = &doc.nodes[n].layout.data;
-		// A laid out boundary: its restyle may only have moved it.
-		let before = (data.styled != 0 && data.definite && data.last.is_some()).then(|| {
+		// A laid out boundary: its restyle may only have moved it (when
+		// absolutely positioned), or changed nothing its parent reads (in the
+		// flow: flagged for its content, not its style).
+		let stands = data.definite
+			|| (!(data.absolute || data.measured)
+				&& doc.nodes[n]
+					.parent
+					.is_some_and(|p| matches!(doc.nodes[p].layout.data.kind, Kind::Flex | Kind::Grid)));
+		let before = (data.styled != 0 && stands && data.last.is_some()).then(|| {
 			let class = (data.kind, data.atomic, data.absolute, data.fixed);
-			(data.style.clone(), calc_pairs(doc, n), class)
+			(data.style.clone(), calc_pairs(doc, n), class, data.order)
 		});
 		convert_node(doc, n, pass);
 		doc.nodes[n].dirty.remove(Dirty::LAYOUT);
 		let data = &doc.nodes[n].layout.data;
-		if let Some((style, calcs, class)) = before
+		if let Some((style, calcs, class, order)) = before
 			&& class == (data.kind, data.atomic, data.absolute, data.fixed)
-			&& data.definite
 			&& let Some((last, _)) = &data.last
-			&& let Some(delta) =
-				moved((&style, &calcs), (&data.style, &calc_pairs(doc, n)), last, doc.viewport)
 		{
-			moves.push((n, delta));
+			let now = calc_pairs(doc, n);
+			let delta = if !data.absolute {
+				(order == data.order && style == data.style && calcs == now).then_some(Point::ZERO)
+			} else if data.definite {
+				moved((&style, &calcs), (&data.style, &now), last, doc.viewport)
+			} else {
+				None
+			};
+			if let Some(delta) = delta {
+				moves.push((n, delta));
+			}
 		}
 	}
 	let mut rebuild = Vec::new();
 	let mut pending = Vec::new();
 	for &n in &dirty {
+		// A dirty node's structure is rebuilt. An ancestor's stands unless the
+		// chain reaches it through a child whose place in it may have changed:
+		// one re-converted, or none of its boxes (inline content, `display:
+		// contents`).
+		let mut structural = true;
 		let mut at = Some(n);
 		while let Some(node) = at {
 			let data = &mut doc.nodes[node].layout.data;
+			if structural && data.built != pass {
+				data.built = pass;
+				rebuild.push(node);
+			}
 			if data.stamp == pass {
 				break;
 			}
@@ -2226,8 +2372,8 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 			data.inner = pass;
 			data.cache.clear();
 			let shift = moves.iter().find(|&&(m, _)| m == node).map(|&(_, d)| d);
-			let restyled = data.styled == pass && shift.is_none();
-			rebuild.push(node);
+			let converted = data.styled == pass;
+			let restyled = converted && shift.is_none();
 			if !restyled {
 				match boundary(doc, node) {
 					Boundary::No => {},
@@ -2246,7 +2392,11 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 					},
 				}
 			}
-			at = doc.nodes[node].parent;
+			doc.nodes[node].layout.data.forget();
+			let parent = doc.nodes[node].parent;
+			structural = parent
+				.is_some_and(|p| converted || !doc.nodes[p].layout.data.children.contains(&tid(node)));
+			at = parent;
 		}
 	}
 	for n in rebuild {
@@ -2276,6 +2426,7 @@ fn invalidate_above(doc: &mut Document, b: NodeId) -> Option<(NodeId, Boundary)>
 				return Some((n, kind));
 			}
 		}
+		doc.nodes[n].layout.data.forget();
 		at = doc.nodes[n].parent;
 	}
 	None
@@ -2342,9 +2493,12 @@ impl Tree<'_> {
 				continue;
 			}
 			if let Some((request, before)) = data.last {
+				// An item in the flow also gives its container its baselines, and
+				// its overflow as in-flow content does.
+				let in_flow = !data.absolute;
 				let after = self.dispatch(tid(b), request, Bfc::Own);
 				self.wrote(tid(b));
-				if self.doc.nodes[b].layout.data.styled == pass {
+				if !in_flow && self.doc.nodes[b].layout.data.styled == pass {
 					// Restyled in place ([`moved`]): the padding and borders its
 					// parent resolved into its layout.
 					let basis = request.parent_size.width;
@@ -2356,7 +2510,7 @@ impl Tree<'_> {
 					unrounded.padding = padding;
 					unrounded.border = border;
 				}
-				if after.size == before.size {
+				if after.size == before.size && (!in_flow || after.baselines == before.baselines) {
 					if from.is_none() && after.scrollable_overflow == before.scrollable_overflow {
 						continue;
 					}
@@ -2367,7 +2521,7 @@ impl Tree<'_> {
 					data.unrounded.scrollable_overflow = after.scrollable_overflow;
 					let at = data.unrounded.location;
 					if (from.is_none() && old == new)
-						|| self.inside_parent(b, (from.unwrap_or(at), old), (at, new))
+						|| (!in_flow && self.inside_parent(b, (from.unwrap_or(at), old), (at, new)))
 					{
 						continue;
 					}
@@ -2422,6 +2576,13 @@ impl Tree<'_> {
 /// stopped at, then output.
 pub(super) fn run(doc: &mut Document) {
 	let pending = prepare(doc);
+	// Nothing to lay out: what was flagged is gone or hidden since, and the
+	// root's layout answers the same viewport.
+	let viewport = [doc.viewport.w, doc.viewport.h];
+	if doc.layout.dirty_nodes.is_empty() && doc.layout.viewport == viewport {
+		return;
+	}
+	doc.layout.viewport = viewport;
 	let root = doc.root();
 	let mut tree = Tree { doc, escapes: false };
 	tree.layout_root();
@@ -2429,4 +2590,338 @@ pub(super) fn run(doc: &mut Document) {
 		tree.layout_root();
 	}
 	tree.emit_box(root, None, [0.0, 0.0]);
+}
+
+#[cfg(test)]
+#[allow(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
+mod tests {
+	use crate::{Document, NodeId, Tag};
+
+	/// A chat pane: a column of a log (it takes the height the dock leaves
+	/// and scrolls its messages) over a dock sized by its text. A message is
+	/// a paragraph, a quote (its paragraph's margins collapse through it) and
+	/// blocks whose padding keeps their margins their own.
+	const CHAT: &str = concat!(
+		".pane{display:flex;flex-direction:column;width:400px;height:300px;",
+		"font:14px/20px sans-serif}.pane.narrow{width:180px}",
+		".log{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:6px}",
+		".log.pad{padding:10px 20px}.log.last{order:1}",
+		".msg{flex:none}.msg.wide{padding:0 0 30px 60px}.msg.first{order:-1}",
+		".p{margin:8px 0}.quote{margin:4px 0}",
+		".pre{margin:8px 0;padding:6px;border:1px solid}.pre.in{padding-left:30px}",
+		".pre.big{font-size:20px;line-height:28px}",
+		".dock{flex:none;padding:8px}.loud{font-weight:700;letter-spacing:2px}",
+	);
+
+	/// Text that wraps in the pane.
+	const LONG: &str = "a block grown long enough to wrap onto several more lines of this pane";
+
+	/// The nodes of [`chat`] the tests change.
+	struct Chat {
+		pane:    NodeId,
+		log:     NodeId,
+		dock:    NodeId,
+		/// The last message.
+		message: NodeId,
+		/// Its last block.
+		block:   NodeId,
+		/// That block's text.
+		text:    NodeId,
+		/// The dock's leading `span`.
+		who:     NodeId,
+		/// The dock's text after it.
+		typed:   NodeId,
+	}
+
+	/// A document with `css` registered, `html,body` margin-free.
+	fn doc(css: &str) -> Document {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet("base.css", "html,body{margin:0} *{box-sizing:border-box}");
+		assert!(errors.is_empty(), "{errors:?}");
+		let errors = doc.add_sheet("test.css", css);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc
+	}
+
+	/// Appends a `tag` with `class` to `parent`.
+	fn el(doc: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+		let node = doc.create(tag);
+		doc.add_class(node, class);
+		doc.append(parent, node);
+		node
+	}
+
+	/// Builds the [`CHAT`] pane with `messages` messages of `blocks` blocks.
+	fn chat(d: &mut Document, messages: usize, blocks: usize) -> Chat {
+		let body = d.body();
+		let pane = el(d, body, Tag::Div, "pane");
+		let log = el(d, pane, Tag::Div, "log");
+		let (mut message, mut block, mut text) = (log, log, log);
+		for i in 0..messages {
+			message = el(d, log, Tag::Div, "msg");
+			let p = el(d, message, Tag::Div, "p");
+			d.append_text(p, &format!("message {i} opens with a paragraph that wraps in this pane"));
+			let quote = el(d, message, Tag::Div, "quote");
+			let quoted = el(d, quote, Tag::Div, "p");
+			d.append_text(quoted, "a quoted paragraph");
+			for b in 0..blocks {
+				block = el(d, message, Tag::Div, "pre");
+				text = d.append_text(block, &format!("block {b}"));
+			}
+		}
+		let dock = el(d, pane, Tag::Div, "dock");
+		let who = el(d, dock, Tag::Span, "who");
+		d.append_text(who, "you");
+		let typed = d.append_text(dock, " typed");
+		Chat { pane, log, dock, message, block, text, who, typed }
+	}
+
+	/// Every node's published geometry in tree order.
+	fn geometry(d: &Document) -> Vec<String> {
+		let mut out = Vec::new();
+		let mut stack = vec![d.root()];
+		while let Some(n) = stack.pop() {
+			let l = &d.node(n).layout;
+			let ifcs: Vec<_> = l
+				.inline
+				.iter()
+				.chain(&l.anonymous)
+				.map(|i| format!("{:?} {:?} {:?}", i.origin, i.spans, i.paragraph))
+				.collect();
+			out.push(format!(
+				"{n:?} {:?} {:?} {:?} {:?} {ifcs:?}",
+				[l.x, l.y, l.width, l.height],
+				[l.scroll_width, l.scroll_height],
+				(l.border, l.padding),
+				(l.has_box, super::super::layout_parent(d, n)),
+			));
+			stack.extend(d.children(n).iter().rev());
+		}
+		out
+	}
+
+	/// Flushes `d`, then lays it out from scratch (every node flagged, no
+	/// shaped text kept): the geometry must be what the flush left.
+	fn assert_current(d: &mut Document, what: &str) {
+		d.flush();
+		let incremental = geometry(d);
+		let nodes: Vec<NodeId> = d.nodes.keys().collect();
+		for n in nodes {
+			d.mark_layout(n);
+		}
+		for anon in d.layout.anon.values_mut() {
+			anon.invalidate();
+		}
+		d.flush();
+		assert_eq!(incremental, geometry(d), "{what}: not what a full layout gives");
+	}
+
+	#[test]
+	fn a_text_change_computes_its_chain_whatever_its_siblings() {
+		let work = |messages: usize, blocks: usize| {
+			let mut d = doc(CHAT);
+			let c = chat(&mut d, messages, blocks);
+			d.flush();
+			let _ = std::mem::take(&mut d.flush_times);
+			d.set_text(c.text, LONG);
+			d.flush();
+			let laid_out = d.flush_times.laid_out;
+			assert_current(&mut d, "a block's text grew");
+			laid_out
+		};
+		let few = work(2, 2);
+		assert!(few > 0);
+		assert_eq!(work(40, 2), few, "the work grew with the transcript");
+		// The blocks' margins are part of their measurements: cached with them.
+		assert_eq!(work(2, 30), few, "the work grew with the message's blocks");
+	}
+
+	#[test]
+	fn text_changes_keep_the_layout_a_full_one_gives() {
+		let mut d = doc(CHAT);
+		let c = chat(&mut d, 3, 2);
+		assert_current(&mut d, "built");
+		d.set_text(c.text, &LONG.repeat(3));
+		assert_current(&mut d, "a block's text grew in the log");
+		d.set_text(c.typed, &LONG.repeat(2));
+		assert_current(&mut d, "the dock grew, the log gives up the height");
+		d.set_text(c.text, "short");
+		assert_current(&mut d, "the block's text shrank");
+		let message = el(&mut d, c.log, Tag::Div, "msg");
+		let p = el(&mut d, message, Tag::Div, "p");
+		let appended = d.append_text(p, "a message appended to the log");
+		assert_current(&mut d, "a message was appended");
+		d.set_text(appended, LONG);
+		d.set_text(c.text, LONG);
+		assert_current(&mut d, "two texts grew after the append");
+		d.remove(c.message);
+		assert_current(&mut d, "a message was removed");
+	}
+
+	#[test]
+	fn a_width_change_wraps_cached_paragraphs_again() {
+		let mut d = doc(CHAT);
+		let c = chat(&mut d, 3, 2);
+		d.flush();
+		let wide = d.box_size(c.message).h;
+		d.add_class(c.pane, "narrow");
+		assert_current(&mut d, "the pane narrowed");
+		assert!(d.box_size(c.message).h > wide, "the message wraps onto more lines");
+		// Paragraphs shaped once wrap at each width they are asked for.
+		d.set_text(c.text, LONG);
+		assert_current(&mut d, "a text grew in the narrow pane");
+		d.remove_class(c.pane, "narrow");
+		d.set_text(c.text, "block 1");
+		assert_current(&mut d, "the pane widened back");
+		assert_eq!(d.box_size(c.message).h, wide);
+		d.set_viewport(300.0, 200.0, 1.0);
+		assert_current(&mut d, "the viewport shrank");
+	}
+
+	#[test]
+	fn a_style_change_lays_a_cached_flex_item_out_again() {
+		let mut d = doc(CHAT);
+		let c = chat(&mut d, 3, 2);
+		assert_current(&mut d, "built");
+		// The log's last layout answers for it only while its style stands.
+		d.add_class(c.log, "pad");
+		assert_current(&mut d, "the log's padding grew");
+		assert_eq!(d.node(c.log).layout.padding, [10.0, 20.0, 10.0, 20.0]);
+		d.set_text(c.text, LONG);
+		assert_current(&mut d, "a text grew in the padded log");
+		// A message's cached sizes go with its style.
+		let before = d.box_size(c.message).h;
+		d.add_class(c.message, "wide");
+		assert_current(&mut d, "a message's padding grew");
+		assert!(d.box_size(c.message).h >= before + 30.0);
+		// `order` is no part of an item's own layout, but of its place.
+		let first = d.children(c.log)[0];
+		d.add_class(c.message, "first");
+		assert_current(&mut d, "the last message moved first");
+		assert!(d.node(c.message).layout.y < d.node(first).layout.y);
+		d.add_class(c.log, "last");
+		assert_current(&mut d, "the log moved under the dock");
+		assert!(d.node(c.log).layout.y > d.node(c.dock).layout.y);
+	}
+
+	#[test]
+	fn a_pass_with_nothing_flagged_lays_nothing_out() {
+		let mut d = doc(CHAT);
+		chat(&mut d, 3, 2);
+		d.flush();
+		let before = geometry(&d);
+		let _ = std::mem::take(&mut d.flush_times);
+		// Layout was asked for, and what asked is gone.
+		d.layout.dirty = true;
+		d.flush();
+		assert_eq!((d.flush_times.laid_out, d.flush_times.emitted), (0, 0));
+		assert_eq!(geometry(&d), before);
+		// The viewport alone is a change.
+		d.set_viewport(500.0, 400.0, 1.0);
+		d.flush();
+		assert!(d.flush_times.emitted > 0);
+	}
+
+	#[test]
+	fn content_outgrowing_an_imposed_item_reaches_the_overflow_above_it() {
+		// `.fill` takes the column's height whatever it holds and lets its
+		// content overflow: the column scrolls as far as the text reaches.
+		let mut d = doc(concat!(
+			".col{display:flex;flex-direction:column;width:200px;height:100px;overflow:auto;",
+			"font:14px/20px sans-serif}.fill{flex:1;min-height:0}",
+		));
+		let body = d.body();
+		let col = el(&mut d, body, Tag::Div, "col");
+		let fill = el(&mut d, col, Tag::Div, "fill");
+		let text = d.append_text(fill, "one line");
+		assert_current(&mut d, "built");
+		let fits = d.scroll_size(col).h;
+		d.set_text(text, &LONG.repeat(4));
+		assert_current(&mut d, "the text outgrew its item");
+		assert!(d.scroll_size(col).h > fits, "{:?}", d.scroll_size(col));
+		d.set_text(text, "one line");
+		assert_current(&mut d, "the text fits again");
+		assert_eq!(d.scroll_size(col).h, fits);
+	}
+
+	#[test]
+	fn a_baseline_moving_in_an_imposed_item_realigns_the_row_above_it() {
+		// The row aligns `.side` with the first line inside `.fill`, an item
+		// sized by its column alone; that line changes with the text.
+		let mut d = doc(concat!(
+			".row{display:flex;align-items:baseline;font:14px/20px sans-serif}",
+			".col{display:flex;flex-direction:column;width:200px;height:120px}",
+			".fill{flex:1;min-height:0}.tall{line-height:40px}",
+		));
+		let body = d.body();
+		let row = el(&mut d, body, Tag::Div, "row");
+		let side = el(&mut d, row, Tag::Div, "side");
+		d.append_text(side, "side");
+		let col = el(&mut d, row, Tag::Div, "col");
+		let fill = el(&mut d, col, Tag::Div, "fill");
+		let tall = el(&mut d, fill, Tag::Div, "tall");
+		let above = d.append_text(tall, "");
+		let below = el(&mut d, fill, Tag::Div, "below");
+		d.append_text(below, "below");
+		assert_current(&mut d, "built");
+		d.set_text(above, "above");
+		assert_current(&mut d, "a taller first line appeared");
+		d.set_text(above, "");
+		assert_current(&mut d, "the first line went again");
+	}
+
+	#[test]
+	fn a_paragraph_answers_another_width_only_where_the_width_places_nothing() {
+		// Each label is measured at its narrowest for its item's minimum, then
+		// laid out in the 150px the item grows to: the same lines at both
+		// widths, but the centered ones lie elsewhere.
+		let mut d = doc(concat!(
+			".row{display:flex;width:300px;font:14px/20px sans-serif;white-space:nowrap}",
+			".i{flex:1}.c{text-align:center}",
+		));
+		let body = d.body();
+		let row = el(&mut d, body, Tag::Div, "row");
+		let left = el(&mut d, row, Tag::Div, "i");
+		let left_text = d.append_text(left, "left");
+		let centered = el(&mut d, row, Tag::Div, "i");
+		d.add_class(centered, "c");
+		let centered_text = d.append_text(centered, "mid");
+		assert_current(&mut d, "built");
+		let fragment = |item: NodeId, text: NodeId| {
+			let ifc = d
+				.node(item)
+				.layout
+				.inline
+				.as_ref()
+				.expect("the item's lines");
+			ifc.span_rects(text).next().expect("the text's fragment")
+		};
+		assert_eq!(fragment(left, left_text).0, 0.0);
+		let (x, _, w, _) = fragment(centered, centered_text);
+		assert!((x + w * 0.5 - 75.0).abs() < 1.0, "centered in its item: {x} {w}");
+	}
+
+	#[test]
+	fn shaped_text_follows_what_it_was_shaped_from() {
+		let mut d = doc(CHAT);
+		let c = chat(&mut d, 2, 1);
+		d.set_text(c.text, LONG);
+		assert_current(&mut d, "built");
+		// The holder restyled for its box alone: the same text in the same
+		// faces, wrapped at another width.
+		d.add_class(c.block, "in");
+		assert_current(&mut d, "the block's padding grew");
+		// Then for its font.
+		let small = d.box_size(c.block).h;
+		d.add_class(c.block, "big");
+		assert_current(&mut d, "the block's font grew");
+		assert!(d.box_size(c.block).h > small);
+		// An inline element's style is its text's.
+		d.add_class(c.who, "loud");
+		assert_current(&mut d, "the span's weight and spacing changed");
+		d.remove_class(c.who, "loud");
+		d.remove_class(c.block, "big");
+		assert_current(&mut d, "both went back");
+		assert_eq!(d.box_size(c.block).h, small);
+	}
 }
