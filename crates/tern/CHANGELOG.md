@@ -95,6 +95,7 @@ versions (`src/changelog.rs`).
 
 - The sidebar switches to the tab or pane you choose after you touched a canvas, a board or a file, instead of staying on it
 - The agents chip above a chat's composer opens the agent hub again when you tap it, and lists the agents to jump to when you hold it
+- An autocorrection that finishes the word you typed no longer doubles its ending, as in becaus → becausee (Android)
 
 ## 0.9.14
 

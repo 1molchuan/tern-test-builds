@@ -11,7 +11,6 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
-import android.text.TextUtils;
 import android.util.Log;
 import android.view.ActionMode;
 import android.view.KeyEvent;
@@ -1703,30 +1702,15 @@ public final class StencilActivity extends NativeActivity {
             return true;
         }
 
+        /**
+         * The input method's notice that it autocorrected a word. It commits the
+         * correction itself, after the notice (Gboard under a hardware keyboard) or
+         * before it (AOSP's keyboard, whose corrected word then sits where the notice
+         * points): a text view only flashes that text, and the field stays as it is.
+         */
         @Override
         public boolean commitCorrection(CorrectionInfo correction) {
-            if (!isActive()) {
-                return false;
-            }
-            Editable text = field.text;
-            CharSequence old = correction.getOldText();
-            CharSequence now = correction.getNewText();
-            int start = correction.getOffset();
-            int end = old == null ? -1 : start + old.length();
-            // The input method may have committed the correction already.
-            if (now == null || start < 0 || end < start || end > text.length()
-                    || !TextUtils.equals(text.subSequence(start, end), old)) {
-                return true;
-            }
-            beginBatchEdit();
-            field.flatten();
-            field.select(start, end);
-            field.commit(now.toString());
-            text.replace(start, end, now);
-            field.recompose();
-            updateSelection();
-            endBatchEdit();
-            return true;
+            return isActive();
         }
 
         @Override
