@@ -81,15 +81,20 @@ pub enum Lift {
 	Moved,
 }
 
-/// What [`Document::set_input`] changed, for the input delegate.
+/// What [`Document::set_input`] changed: the text and the selection, which
+/// the input delegate hears of, and the geometry, which only moves what
+/// draws the selection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
 	/// The document's text (another field, its value, or the composition
 	/// ended).
 	pub text:      bool,
-	/// The selection, or where it shows: the field's box, its lines or the
-	/// caret moved.
+	/// The selection.
 	pub selection: bool,
+	/// Where the same field's selection shows: its box, its lines or the
+	/// caret moved. Every edit moves them a frame later, the input system's
+	/// own included, so they say nothing of who changed the text.
+	pub geometry:  bool,
 }
 
 /// One rect of a range's highlight (`selectionRectsForRange:`).
@@ -152,7 +157,7 @@ impl Document {
 			},
 			_ => false,
 		};
-		Changes { text: ended || forgets || value, selection: forgets || selection || geometry }
+		Changes { text: ended || forgets || value, selection: forgets || selection, geometry }
 	}
 
 	/// Takes the app's text input (`None`: text input off, which ends any
@@ -745,7 +750,7 @@ mod tests {
 	fn turning_text_input_off_ends_the_composition() {
 		let mut doc = doc(field("ab", (2, 2), &[]));
 		doc.set_marked("x".into(), 1, 0);
-		assert_eq!(doc.changes(None), Changes { text: true, selection: true });
+		assert_eq!(doc.changes(None), Changes { text: true, selection: true, geometry: false });
 		doc.set_input(None);
 		assert!(!doc.is_composing() && !doc.is_on());
 	}
@@ -753,13 +758,13 @@ mod tests {
 	#[test]
 	fn reports_tell_text_changes_from_selection_moves() {
 		let doc = doc(field("ab", (0, 0), &[]));
-		assert_eq!(doc.changes(Some(&field("ab", (1, 1), &[(0, 2)]))), Changes {
-			text:      false,
+		assert_eq!(doc.changes(Some(&field("ab", (1, 1), &[]))), Changes {
 			selection: true,
+			..Changes::default()
 		});
 		assert_eq!(doc.changes(Some(&field("abc", (0, 0), &[]))), Changes {
-			text:      true,
-			selection: false,
+			text: true,
+			..Changes::default()
 		});
 		let mut other = field("ab", (0, 0), &[]);
 		other.field.as_mut().unwrap().id = 8;
@@ -767,16 +772,24 @@ mod tests {
 	}
 
 	#[test]
-	fn the_fields_geometry_moving_tells_a_selection_change() {
+	fn the_fields_geometry_moving_is_no_selection_change() {
 		let doc = doc(field("ab", (1, 1), &[(0, 2)]));
+		let relaid = Changes { geometry: true, ..Changes::default() };
 		let wrapped = field("ab", (1, 1), &[(0, 1), (1, 2)]);
-		assert_eq!(doc.changes(Some(&wrapped)), Changes { text: false, selection: true });
+		assert_eq!(doc.changes(Some(&wrapped)), relaid);
 		let mut moved = field("ab", (1, 1), &[(0, 2)]);
 		moved.field.as_mut().unwrap().frame.y += 30.0;
-		assert_eq!(doc.changes(Some(&moved)), Changes { text: false, selection: true });
+		assert_eq!(doc.changes(Some(&moved)), relaid);
 		let mut caret = field("ab", (1, 1), &[(0, 2)]);
 		caret.caret.y += 20.0;
-		assert!(doc.changes(Some(&caret)).selection, "the caret stands in for missing lines");
+		assert_eq!(doc.changes(Some(&caret)), relaid, "the caret stands in for missing lines");
+		// What typing a letter ends in a frame later: the lines and the caret
+		// of the text the input system already has.
+		let mut typed = Document::default();
+		typed.set_input(Some(field("abc", (3, 3), &[])));
+		let mut laid = field("abc", (3, 3), &[(0, 3)]);
+		laid.caret.x += 8.0;
+		assert_eq!(typed.changes(Some(&laid)), relaid, "nothing the keyboard did not do itself");
 		let same = field("ab", (1, 1), &[(0, 2)]);
 		assert_eq!(doc.changes(Some(&same)), Changes::default());
 		let mut composer = Document::default();

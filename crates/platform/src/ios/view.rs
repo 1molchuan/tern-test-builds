@@ -997,7 +997,7 @@ impl StencilView {
 		let Some(span) = text::span_of(range.as_deref()).filter(|span| span.start != span.end) else {
 			return;
 		};
-		let changes = Changes { text: false, selection: true };
+		let changes = Changes { selection: true, ..Changes::default() };
 		self.notify(changes, false);
 		self.select_text(span.start, span.end);
 		self.notify(changes, true);
@@ -1068,24 +1068,31 @@ impl StencilView {
 	/// text interaction, `.hosted`). Once active, it shows the caret whenever
 	/// the view is first responder and follows the selection.
 	fn activate_selection_display(&self) {
+		self.each_selection_display(|display| {
+			// SAFETY: on a `UITextSelectionDisplayInteraction`, `setActivated:`
+			// takes a `BOOL` and `layoutManagedSubviews` takes nothing.
+			unsafe {
+				let _: () = msg_send![display, setActivated: true];
+				let _: () = msg_send![display, layoutManagedSubviews];
+			}
+		});
+	}
+
+	/// Runs `f` on each `UITextSelectionDisplayInteraction` among the view's
+	/// interactions: none before iOS 17 ([`displays_selection`]) or without
+	/// a text interaction.
+	fn each_selection_display(&self, f: impl Fn(&AnyObject)) {
 		let Some(class) = AnyClass::get(c"UITextSelectionDisplayInteraction") else {
 			return;
 		};
 		// SAFETY: `interactions` returns an array of the view's interactions
-		// (or nil); `isKindOfClass:` takes a class and returns a BOOL; on a
-		// `UITextSelectionDisplayInteraction`, `setActivated:` takes a `BOOL`
-		// and `layoutManagedSubviews` takes nothing.
-		unsafe {
-			let list: Option<Retained<NSArray<AnyObject>>> = msg_send![self, interactions];
-			let Some(list) = list else {
-				return;
-			};
-			for interaction in &list {
-				let display: bool = msg_send![&*interaction, isKindOfClass: class];
-				if display {
-					let _: () = msg_send![&*interaction, setActivated: true];
-					let _: () = msg_send![&*interaction, layoutManagedSubviews];
-				}
+		// (or nil).
+		let list: Option<Retained<NSArray<AnyObject>>> = unsafe { msg_send![self, interactions] };
+		for interaction in list.iter().flatten() {
+			// SAFETY: `isKindOfClass:` takes a class and returns a BOOL.
+			let display: bool = unsafe { msg_send![&*interaction, isKindOfClass: class] };
+			if display {
+				f(&interaction);
 			}
 		}
 	}
@@ -1119,7 +1126,7 @@ impl StencilView {
 			return;
 		}
 		let tell = !iv.editing.get();
-		let changes = Changes { text: true, selection: true };
+		let changes = Changes { text: true, selection: true, geometry: false };
 		if tell {
 			self.notify(changes, false);
 		}
@@ -1649,18 +1656,25 @@ impl StencilView {
 	}
 
 	/// Enables (`Some`) or disables text input. The input system hears of
-	/// the app's own changes to the field (not of the outcome of its
-	/// edits), its geometry's included, which lays the text interaction's
-	/// caret and handles out again ([`Self::sync_text_interaction`]: one
-	/// over each field focused); turning text input off ends a composition.
+	/// the app's own changes to the field's text and selection (not of the
+	/// outcome of its edits); turning text input off ends a composition.
+	/// The field's geometry moving, as it does a frame after every edit,
+	/// the keyboard's own included, only lays the text interaction's caret
+	/// and handles out again ([`Self::sync_text_interaction`]: one over each
+	/// field focused). The input delegate hears of no selection change
+	/// then, which it would take for a caret moved under the keyboard, as
+	/// `WebKit` and Chromium tell it of none for typing; before iOS 17
+	/// ([`displays_selection`]) it is the only one to lay them out.
 	/// The software keyboard stays up while text input stays on and goes
 	/// with it; a tap brings it up ([`Self::tapped`]). Focus moving between
 	/// an input that takes prose and one that does not turns autocorrection
 	/// on or off in the keyboard showing.
 	pub(crate) fn set_text_input(&self, input: Option<&TextInput>) {
 		let iv = self.ivars();
-		let changes = iv.document.borrow().changes(input);
+		let mut changes = iv.document.borrow().changes(input);
 		let was_prose = iv.document.borrow().autocorrects();
+		let relaid = changes.geometry && displays_selection();
+		changes.selection |= changes.geometry && !relaid;
 		let tell = !iv.editing.get();
 		if tell {
 			self.notify(changes, false);
@@ -1670,6 +1684,13 @@ impl StencilView {
 			self.notify(changes, true);
 		}
 		self.sync_text_interaction();
+		if relaid {
+			self.each_selection_display(|display| {
+				// SAFETY: on a `UITextSelectionDisplayInteraction`,
+				// `setNeedsSelectionUpdate` takes nothing.
+				let _: () = unsafe { msg_send![display, setNeedsSelectionUpdate] };
+			});
+		}
 		let keyboard = input.is_some() && iv.keyboard.get();
 		self.show_keyboard(keyboard);
 		if keyboard && iv.document.borrow().autocorrects() != was_prose {
@@ -2692,6 +2713,13 @@ impl StencilView {
 /// writing, as in `UIKit`'s own fields).
 fn keyboard_touch(kind: PointerType) -> bool {
 	kind != PointerType::Pen || !pencil_input_expected()
+}
+
+/// Whether a text interaction draws its caret, selection and handles
+/// through a `UITextSelectionDisplayInteraction` (iOS 17+), which lays them
+/// out again when asked ([`StencilView::set_text_input`]).
+fn displays_selection() -> bool {
+	AnyClass::get(c"UITextSelectionDisplayInteraction").is_some()
 }
 
 /// `UIScribbleInteraction.isPencilInputExpected`: Scribble is on and the
