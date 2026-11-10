@@ -6,9 +6,9 @@
 //! left) it stays open on them, a light impact as it snaps; short of that
 //! it closes. Dragged past [`FULL`] of its width, the last action (Close,
 //! Disconnect) arms with a rigid impact and runs on release. A tap on the
-//! open row, or a press on another, closes it; the row's own click after
-//! a swipe is swallowed ([`swallow`]). Each action is also in the row's
-//! long-press menu, so nothing is swipe-only.
+//! open row ([`swallow`]), or a press on another, closes it; a swipe's release
+//! clicks nothing. Each action is also in the row's long-press menu, so nothing
+//! is swipe-only.
 //!
 //! Rows opt in with [`wrap`] (the clip box the row and its actions sit in)
 //! and [`actions`] (the buttons under the row). One row swipes at a time
@@ -58,11 +58,9 @@ impl Act {
 #[derive(Default)]
 pub struct Swipes {
 	/// A press on a row that may become a swipe, or the swipe under way.
-	press:   Option<Press>,
+	press: Option<Press>,
 	/// The row left open on its actions: its wrap.
-	open:    Option<NodeId>,
-	/// The next click on a row is the end of a swipe, not a tap.
-	swallow: bool,
+	open:  Option<NodeId>,
 }
 
 /// A press on a row.
@@ -119,12 +117,8 @@ pub fn actions(ui: &mut Ui<Tern>, wrap: NodeId, row: NodeId, acts: Vec<Act>) {
 	}
 }
 
-/// Whether a click on a row ends a swipe rather than tapping it (taken:
-/// the next one is a tap again). A tap on an open row closes it instead.
+/// Whether a tap on a row closes the row left open instead of acting.
 pub fn swallow(app: &mut Tern) -> bool {
-	if std::mem::take(&mut app.phone.swipes.swallow) {
-		return true;
-	}
 	if app.phone.swipes.open.is_some() {
 		close(app);
 		return true;
@@ -195,7 +189,7 @@ fn down(app: &mut Tern, ev: &mut Event) {
 }
 
 /// The finger moving: past [`SLOP`] sideways (more across than down) the row
-/// follows it.
+/// follows it, and its release clicks nothing.
 fn moved(app: &mut Tern, ev: &mut Event) {
 	let Some(mut p) = app.phone.swipes.press else {
 		return;
@@ -207,6 +201,7 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 		}
 		p.moving = true;
 		app.ui.set_pointer_capture(ev.current);
+		app.ui.deny_click();
 		app.ui.add_class(p.row, "ph-sw-drag");
 	}
 	ev.prevent();
@@ -245,7 +240,6 @@ fn up(app: &mut Tern, _: &mut Event) {
 	if !p.moving {
 		return;
 	}
-	app.phone.swipes.swallow = true;
 	app.ui.remove_class(p.row, "ph-sw-drag");
 	app.ui.remove_class(p.wrap, "ph-sw-full");
 	if p.armed {
