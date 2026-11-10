@@ -15,110 +15,83 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Search in project**: ⇧⌘F (Ctrl+Alt+Shift+F on PCs) finds text in every file of the focused pane's project, on this machine or a remote one, and opens the file at the matching line
-- Guides for using tmux inside Tern and for Tern on iPhone, iPad and Android; Connect from mobile says where to get the phone app
-- Forget a saved computer that isn't connected: Settings › Hosts, "Forget saved host…" in the palette, or `tern remote forget ADDRESS`
-- Move a computer up or down in the hosts list from its settings page or its long-press menu
-- Settings › Appearance › Tabs › Scroll over side tabs to switch tabs: a wheel notch or trackpad swipe over the side tabs selects the next or previous tab
+- **Search in project**: ⇧⌘F (Ctrl+Alt+Shift+F on PCs) searches every file of the pane's project, local or remote
+- Forget a saved computer (Settings › Hosts, the palette, or `tern remote forget ADDRESS`) and reorder the hosts list
+- Settings › Appearance › Tabs › Scroll over side tabs to switch tabs
+- Guides for tmux in Tern and for the phone app
 
 ### Changed
 
-- Sessions in the palette and the session picker are listed most recently used first, so Enter switches back to the previous one
-- `tern` typed in a shell on macOS and Linux opens its window in the background and returns to the prompt, as on Windows
-- On macOS, clicking the prompt to bring Tern back only focuses it and leaves the cursor where it was; elsewhere, clicking an unfocused composer puts the cursor where you clicked
+- The palette and session picker list sessions most recently used first
+- `tern` typed in a shell on macOS and Linux opens its window in the background and returns to the prompt
+- On macOS, clicking an inactive Tern only brings it to the front and leaves the cursor where it was
 
 #### iOS & Android
 
-- Fonts you put in the Files app under On My iPhone › Tern › Fonts can be chosen in the Font setting (iPhone and iPad)
-- Settings › Terminal › Autocorrect in chat turns off autocorrect and word suggestions in agent chat composers
+- Fonts in Files › On My iPhone › Tern › Fonts show up in the Font setting
+- Settings › Terminal › Autocorrect in chat
 
 ### Fixed
 
-- Selecting a URL and right-clicking offers Open link in Tern, Open link in browser and Copy link; double-clicking a URL selects all of it; `www.` addresses and `localhost:<port>` in terminal output are links
-- Markdown and other text files reload once a write settles instead of on every partial write, and the changed-on-disk bar appears once
-- Scrolling over large Mermaid diagrams in Markdown no longer stutters
-- Studio shows the Inbox bell again: at the foot of the side tab column, or in the title bar with top tabs
-- No more repeated or empty system notifications, and no Carly notifications while another Tern window is in front
-- Tern no longer signs you out of Stencil when it briefly can't read your saved sign-in
-- A session whose panes all fail to restore opens with a fresh tab instead of an empty session, also on the phone
-- A failed restart after an update no longer leaves a window naming panes that are gone, and says why the restart failed
-- Pasting a copied file, such as a `.csv` from Finder, pastes its path instead of attaching the file's icon as an image
-- bash: prompt marks survive themes that redraw the prompt, the command you typed is the one reported even when history skips it, Tab no longer prints an error on macOS's bash 3.2, and window titles show the whole command line
-- Find (⌘F) finds and highlights matches inside native command views (`ls` and `git` tables, lists, trees) and scrolls to each one
-- A Tern window whose app was killed, crashed or relaunched no longer keeps running unseen; the next Tern opened beside your window takes over its sessions
-- Float layout: tabs on the side no longer leave an empty bar across the top; the tool buttons sit at the top of the tab column
-- Copying rendered Markdown tables and code blocks gives their text (cells separated by tabs, code without fences) instead of pipes and fences
-- Pressing ⌘F (Ctrl+Shift+F) again selects the previous search term so you can type over it
-- The commit summary and description grow with their text, and a disabled Commit says why (nothing staged, or no summary)
-- Local `.html` files opened from the Files pane, the palette, `tern open` or a drop show the rendered page instead of the source
-- The Copied toast shows above dialogs instead of behind them
-- Tern reopens maximized if you closed it maximized, and un-maximizing puts it back where its normal window was
-- The tab close button is easier to click
-- Scrollbars in Settings and the file browser are visible in dark themes
-- Slow scrolling in Settings, notes and chats no longer shimmers
-- Hovering themes in Settings previews them without stalling the window
-- Settings › Agents groups each agent's switches under its name, with labels saying what each one does
-- The pairing screen, palette and notebook notes no longer assume an iPhone, and hints show the shortcuts your keyboard uses
+- No more crashes when the graphics driver resets (Windows) or the system stalls briefly (Linux with Intel graphics)
+- URLs: right-click offers open and copy, double-click selects the whole link, and `www.` and `localhost:<port>` addresses are links
+- Find (⌘F) searches native command views, and pressing it again selects the last search term
+- Copying rendered Markdown tables and code blocks gives plain text
+- Pasting a copied file pastes its path instead of its icon
+- Text files reload once a write finishes; local `.html` files open as a page
+- Sessions that fail to restore open with a fresh tab; a failed post-update restart says why
+- A Tern window whose app died no longer lingers unseen; the next Tern takes over its sessions
+- Tern no longer signs you out when it briefly can't read your sign-in
+- No more repeated or empty notifications
+- bash: prompt marks survive themes that redraw the prompt, and Tab works on macOS's bash 3.2
+- Maximized windows reopen maximized
+- Smoother scrolling in Settings, notes, chats and large Mermaid diagrams
+- Interface fixes: Studio Inbox bell, toasts above dialogs, larger tab close button, dark scrollbars, Float layout tabs, commit box
 
 #### omp & agent chats
 
-- A pane running `omp --profile X` or `OMP_PROFILE=X omp` colours its chat with profile X's theme again, while other panes keep the window's theme
-- Long agent chats stay responsive while streaming instead of slowing down as the conversation grows
-- The model and thinking-effort chips stay visible while omp asks a question
-- A long question in omp's question form shrinks and scrolls, so Submit and Skip stay visible, and the form no longer blurs the chat behind it
-- With a very long command, an approval's Deny and Choose buttons stay in view; the command scrolls in its own box (also on phones)
-- omp's browser tools reach a Tern window even when the first window is closed or isn't the one showing omp
-- A reply from Tern no longer lands on the shell's command line after omp exits
-- Console style: status lines above the composer, such as autoresearch, line up with the chat, and the selected row's ❯ in Background jobs is centered
+- Long chats stay responsive while streaming
+- `omp --profile X` colours its pane with that profile's theme again
+- Long questions and approvals keep their buttons in view
+- omp's browser tools find a Tern window even when the first one is closed
+- A reply no longer lands on the shell's command line after omp exits
 
 #### Plugins
 
-- `tern.chrome.tab_title` also renames tabs in the vertical sidebar
-- A slow timer callback no longer drops the other timers due at the same moment; they run when its pause ends
-- A click action named `copy` reaches the plugin when Tern has nothing to copy
-- `tern plugin link` no longer reloads the plugin when `git` touches the `.git` folder
-- Processes started with `tern.process.run` are no longer lost on `tern plugin reload` or a daemon upgrade: their end reaches the reloaded plugin as a `process_exit` event, `timeout_ms` still applies, and a new `tern.on("unload")` hook lets a plugin stop what it runs first
-- A block's `cx:open` after a tap acts in the window that was tapped, phones included; block events carry `ev.window`, and `cx:open(url, { window = key })` targets a window
-- Touch and hold in a focused plugin field drags the caret, or opens a text menu (Paste, Cut, Copy, Select All) instead of the pane's menu, and the keyboard comes back after a row (iPhone and iPad)
-- Links in a plugin's own `tern-<plugin>://` scheme that nothing claims are dropped instead of raising a "no application" dialog on macOS
+- `tern.process.run` processes survive reloads and daemon upgrades; new `tern.on("unload")` hook
+- `cx:open` acts in the window that was tapped; block events carry `ev.window`
+- `tab_title` renames sidebar tabs; slow timers no longer drop others; `tern plugin link` ignores `.git`
 
 #### Remote
 
-- `ssh` from a pane no longer sends a terminal type the computer doesn't know ("unknown terminal type", garbled input) when Tern can't install its own there: it falls back to `xterm-256color` and says so
-- Links opened from a remote computer's panes load through that computer, so its `localhost` and local-network addresses work; the browser toolbar names the computer, and `forward` in its `access.toml` limits where it may connect (macOS 14 and later, Linux)
-- Pairing a phone no longer hangs when another Tern holds the pairing file
-- When a computer doesn't answer, the error says a computer running a Tern older than 0.9.9 must be updated there (`tern remote update`) or set up again
-- Opening a file on a remote Windows computer from a Mac or Linux machine no longer doubles the folder in its path
+- `ssh` falls back to `xterm-256color` when the computer lacks Tern's terminal type
+- Links from a remote pane load through that computer, so its `localhost` works (macOS 14 and later, Linux)
+- Pairing no longer hangs, and unreachable computers get an update hint
+- Remote Windows paths no longer double their folder
 
 #### macOS
 
-- Opening Tern while the session daemon runs in the background always opens a window; the daemon now runs as its own background app, "Tern Daemon"
-- After an update, Tern offers to restart a session daemon still running the old app, which macOS was denying access to Documents and other folders
+- The session daemon runs as its own background app, "Tern Daemon", and opening Tern always opens a window
+- After an update, Tern offers to restart a daemon still running the old app
 
 #### Windows
 
-- Paths printed as `/C:/…`, by omp among others, open when clicked
-- With Git Bash as the shell, the Files panel follows the shell's folder instead of closing
-- Ctrl+Shift+V and Shift+Insert paste into a text field of an omp popup (`/tree` label, `/model`) instead of the chat composer (also on Linux)
-- Tern no longer crashes when the graphics driver resets or the GPU stops responding; it offers to restart instead
+- `/C:/…` paths open when clicked
+- With Git Bash, the Files panel follows the shell's folder
+- Ctrl+Shift+V pastes into omp popups
 
 #### Linux
 
-- Screen blocks and computer use work on Hyprland (Omarchy) and other Wayland desktops when Tern's background service started before the desktop was ready
-- File dialogs open through the desktop portal's file chooser, so zenity or kdialog is no longer needed
-- KDE session variables such as `KDE_SESSION_VERSION` reach the shell, so `xdg-open` works on Plasma
-- Side tabs in Rail no longer leave an empty band at the top when the system title bar is used (also on Windows)
-- The audio and video hint names WPE WebKit 2.54 or later instead of a package it no longer needs
-- Tern no longer crashes when the system stalls for a few seconds on Intel graphics
+- Screen blocks and computer use work on Hyprland and other Wayland desktops
+- File dialogs use the desktop portal; zenity and kdialog are no longer needed
+- `xdg-open` works on KDE Plasma
 
 #### iOS & Android
 
-- Typing and the keyboard come back after switching away from Tern, or between sessions and panes, without restarting
-- Disconnect on a computer keeps it saved; a new Forget asks before removing it
-- Long-pressing the chat composer offers Paste, and a screenshot on the clipboard can be pasted
-- The keyboard comes up for fields in agent forms such as omp's `/btw` follow-up, and a tap in the margin around a plugin block no longer raises it
-- An agent chat no longer shows stray dotted link underlines for terminal text hidden under its transcript or composer
-- Links written without a scheme get the tap underline, and the selection menu offers link items when the selection is a URL
+- The keyboard comes back after switching apps, sessions or panes
+- Disconnect keeps a computer saved; Forget removes it
+- Paste text and screenshots into the chat composer
+- Fixed stray link underlines and keyboard pop-ups in chats and plugin blocks
 
 ## 0.9.15
 
