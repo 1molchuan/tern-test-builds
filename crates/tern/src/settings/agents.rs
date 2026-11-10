@@ -58,6 +58,12 @@ pub struct AgentSettings {
 	/// While Tern is not the active app, a program in a pane saying its
 	/// turn ended (OSC 7501 `done` or `error`) posts a system notification.
 	pub notify_turn_finished:   bool,
+	/// A phone: while agents on a connected computer are under way and
+	/// Tern is not in front, the Lock Screen shows what they do (an iOS
+	/// Live Activity, an Android ongoing notification), one per computer,
+	/// with Allow and Deny when one asks for approval. It rides on the
+	/// notifications above: with both off, no computer reaches the phone.
+	pub live_activity:          bool,
 }
 
 impl Default for AgentSettings {
@@ -71,6 +77,7 @@ impl Default for AgentSettings {
 			own_tools:              Vec::new(),
 			notify_needs_attention: true,
 			notify_turn_finished:   false,
+			live_activity:          true,
 		}
 	}
 }
@@ -565,6 +572,7 @@ mod tests {
 		assert!(empty.own_tools.is_empty());
 		assert!(empty.notify_needs_attention);
 		assert!(!empty.notify_turn_finished);
+		assert!(empty.live_activity);
 		assert_eq!(empty, AgentSettings::default());
 
 		let settings: AgentSettings = serde_json::from_str(

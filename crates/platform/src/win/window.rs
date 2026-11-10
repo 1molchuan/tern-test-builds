@@ -1068,6 +1068,8 @@ impl Shared {
 				self.notify_resize();
 				self.icons.update(self.hwnd());
 				self.taskbar.dpi_changed(self.hwnd());
+				#[cfg(feature = "tray")]
+				self.with_tray(TrayIcon::look_changed);
 				self.displays_changed();
 			},
 			WM_GETMINMAXINFO => {
@@ -1216,9 +1218,7 @@ impl Shared {
 			_ if self.taskbar.is_button_created(msg) => self.taskbar.button_created(self.hwnd()),
 			#[cfg(feature = "tray")]
 			_ if msg == self.taskbar_created && msg != 0 => {
-				if let Some(tray) = self.tray.borrow().as_ref() {
-					tray.add();
-				}
+				self.with_tray(TrayIcon::taskbar_created);
 			},
 			WM_SETFOCUS => {
 				if self.caret.get().is_some() {
@@ -2733,6 +2733,16 @@ impl Shared {
 		self.tray.replace(next);
 	}
 
+	/// Runs `change` on the tray icon, if there is one. The icon is taken
+	/// out while the shell is called, which may deliver sent messages.
+	#[cfg(feature = "tray")]
+	fn with_tray(&self, change: impl FnOnce(&mut TrayIcon)) {
+		if let Some(mut tray) = self.tray.take() {
+			change(&mut tray);
+			self.tray.replace(Some(tray));
+		}
+	}
+
 	/// A [`WM_TRAY`] callback (version 4: the event in the low word of
 	/// `lParam`, the anchor point in screen px in `wParam`). Left clicks and
 	/// keyboard selection report [`Event::TrayClick`]; the context-menu
@@ -2811,10 +2821,7 @@ impl Shared {
 			self.dispatch(Event::IncreaseContrast(contrast));
 		}
 		#[cfg(feature = "tray")]
-		if let Some(mut tray) = self.tray.take() {
-			tray.theme_changed();
-			self.tray.replace(Some(tray));
-		}
+		self.with_tray(TrayIcon::look_changed);
 		self.accent_changed();
 		self.displays_changed();
 	}

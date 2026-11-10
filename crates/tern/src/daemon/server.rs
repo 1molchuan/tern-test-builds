@@ -113,6 +113,7 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 	}
 }
 
+mod attention;
 mod fork;
 #[cfg(unix)]
 mod handoff;
@@ -126,13 +127,17 @@ mod park;
 mod paste;
 mod plugins;
 mod prompt;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+mod push;
 mod put;
 mod recordings;
 mod replay;
 mod restart;
 mod sqlite;
+mod tray;
 mod watch;
 
+use attention::{Attention, Feed};
 use plugins::Hook;
 use put::PutJob;
 use replay::Replay;
@@ -288,6 +293,14 @@ enum Note {
 	Request(u64, Request),
 	/// A JSON script ([`json`]) said hello.
 	JsonHello(u64),
+	/// The push sender says what became of a message
+	/// ([`Daemon::push_outcome`]).
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	Push(super::push::Outcome),
+	/// A poll of a push gateway brought the answers given on a phone's
+	/// live surface ([`Daemon::push_answers`]).
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	Answers(super::push::Polled),
 	/// A JSON script asked for a fork ([`json::Fork`]).
 	Fork {
 		/// The script.
@@ -343,6 +356,10 @@ enum Note {
 	/// The prompt engine has fresh values for panes' bars
 	/// ([`Daemon::prompt_values`]).
 	Prompt,
+	/// `settings.json` changed: whether its user wants the tray icon now
+	/// (read off the loop, [`tray::Tray::of`]).
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	TrayIcon(bool),
 	/// A hosted Carly queued replies ([`Daemon::carly_events`]).
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	Carly(CarlyKey),
@@ -541,6 +558,9 @@ struct Pane {
 	/// What windows that pull their screens got of it, for one resuming
 	/// ([`Daemon::sync`]).
 	sent:      Replay,
+	/// What its program asks of its user, for the clients following it
+	/// ([`Request::Attention`]).
+	attention: Attention,
 }
 
 /// What the daemon knows of a tmux client in front of a pane's shell,
@@ -747,6 +767,16 @@ struct Client {
 	/// The panes whose mirror it brought into sync ([`Request::Sync`]), if
 	/// it pulls its screens ([`Client::pulls`]): only theirs reach it.
 	synced:     FxHashSet<u64>,
+	/// The panes it shows now, as it last said ([`Request::Shown`]).
+	shown:      Vec<u64>,
+	/// It follows what the panes ask of their user
+	/// ([`Request::Attention`]).
+	attention:  bool,
+	/// Its app left the front ([`Request::Presence`]) and has not come
+	/// back: its user looks at nothing here, so what the panes ask is
+	/// pushed.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	away:       bool,
 }
 
 impl Client {
@@ -754,7 +784,7 @@ impl Client {
 	/// welcome brings none, and a pane's replies reach it only once it
 	/// synced that pane.
 	fn pulls(&self) -> bool {
-		self.version >= wire::PULL_LEVEL && self.kind != ClientKind::Cli
+		self.version >= wire::PULL_LEVEL && self.kind.is_window()
 	}
 
 	/// Whether pane `pane`'s replies reach it (when it shows the pane).
@@ -860,11 +890,11 @@ struct Daemon {
 	stored:         bool,
 	/// When the state was last saved.
 	saved_at:       Option<Instant>,
-	/// Since when no client is attached and no program runs (`None` while
-	/// one is or does): [`Daemon::idled_out`].
+	/// Since when no client but the tray is attached and no program runs
+	/// (`None` while one is or does): [`Daemon::idled_out`].
 	idle_since:     Option<Instant>,
-	/// A client has connected since the daemon started, so it idles out
-	/// after [`IDLE_EXIT`] rather than [`FIRST_CLIENT`].
+	/// A client other than the tray has connected since the daemon started,
+	/// so it idles out after [`IDLE_EXIT`] rather than [`FIRST_CLIENT`].
 	joined:         bool,
 	/// A local window asked it to stop ([`Request::Stop`]): the loop ends
 	/// as on a stop signal.
@@ -883,9 +913,14 @@ struct Daemon {
 	/// why it never does.
 	#[cfg(unix)]
 	exe:            Result<restart::Exe, String>,
-	/// A restart waiting for the windows it told to leave
-	/// ([`Request::Restart`]).
+	/// A restart or a stop waiting for the windows it told to leave
+	/// ([`Request::Restart`], [`Request::Shutdown`]).
 	restarting:     Option<restart::Restarting>,
+	/// Whether a build was installed over the one it started from, as it
+	/// last looked ([`Daemon::outdated`]).
+	outdated:       restart::Outdated,
+	/// The helper process that shows it in the menu bar or system tray.
+	tray:           tray::Tray,
 	/// The note channel, for Files tree engines' wakes (and on Windows
 	/// panes' reader and exit threads).
 	notes:          Arc<Notes>,
@@ -947,6 +982,13 @@ struct Daemon {
 	/// This run's random name ([`Reply::Panes`]): output counts go on only
 	/// within one, so a mirror resumes only from one it kept of this run.
 	epoch:          u64,
+	/// What the clients following the panes' attention were told
+	/// ([`Daemon::attention_due`]).
+	feed:           Feed,
+	/// The grants phones gave this host and what they were pushed
+	/// ([`Daemon::push_due`]).
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	push:           push::Pushes,
 }
 
 /// Why the loop ended.
@@ -1067,6 +1109,11 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 			.expect("cannot start daemon blob cache pruning");
 	}
 	let mut daemon = Daemon::new(socket, Store::new(state::path(socket)), notes.try_clone()?);
+	// Whoever started this daemon, its user is back: phones and windows may
+	// start it again from now on.
+	if let Some(marker) = daemon.store.marker() {
+		state::release(&marker);
+	}
 	#[cfg(unix)]
 	{
 		daemon.held = held;
@@ -1098,6 +1145,10 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	// restored below get theirs again.
 	daemon.prompts.clear_files();
 	daemon.load_plugins(&settings);
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	if process {
+		daemon.tray = tray::Tray::of(socket, settings.tray_icon, &daemon.notes);
+	}
 	accept(listener, notes)?;
 	match handoff {
 		#[cfg(unix)]
@@ -1303,6 +1354,9 @@ impl Daemon {
 				tracing::error!(error = %error, "cannot start daemon canvas hub");
 			})
 			.ok();
+		let notes = Arc::new(notes);
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		let push = push::Pushes::new(store.push_grants(), &notes);
 		Self {
 			panes: BTreeMap::new(),
 			clients: HashMap::new(),
@@ -1336,7 +1390,9 @@ impl Daemon {
 			#[cfg(unix)]
 			exe: Err(String::from("this daemon runs inside another program")),
 			restarting: None,
-			notes: Arc::new(notes),
+			outdated: restart::Outdated::default(),
+			tray: tray::Tray::none(),
+			notes,
 			files,
 			canvases,
 			notes_told: false,
@@ -1370,6 +1426,9 @@ impl Daemon {
 			recordings: recordings::Recordings::default(),
 			watch: watch::Watch::default(),
 			epoch: epoch(),
+			feed: Feed::default(),
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			push,
 		}
 	}
 
@@ -1464,7 +1523,7 @@ impl Daemon {
 		self
 			.clients
 			.values()
-			.any(|c| c.ready && c.kind != ClientKind::Cli && !c.closed && c.window == key)
+			.any(|c| c.ready && c.kind.is_window() && !c.closed && c.window == key)
 	}
 
 	/// Whether a window of the daemon's own user ([`ClientKind::Window`]:
@@ -1505,8 +1564,9 @@ impl Daemon {
 		if !fresh || !(self.shown_here(&asked) || held(&asked)) {
 			return asked;
 		}
-		// Not a script: a hello cannot claim to be another machine's.
-		let launch = asked.is_empty() && !vouched && kind != ClientKind::Cli;
+		// A window, not a script or the tray: a hello cannot claim to be
+		// another machine's.
+		let launch = asked.is_empty() && !vouched && kind.is_window();
 		if launch && let Some(kept) = self.dropped_for_launch() {
 			tracing::info!(kept = %kept, "launch takes a dropped window's sessions");
 			return kept;
@@ -1579,7 +1639,7 @@ impl Daemon {
 		let Some(client) = self.clients.get_mut(&from) else {
 			return;
 		};
-		if client.kind == ClientKind::Cli {
+		if !client.kind.is_window() {
 			return;
 		}
 		client.closed = true;
@@ -1642,7 +1702,7 @@ impl Daemon {
 		};
 		for (&id, client) in &self.clients {
 			if client.ready
-				&& client.kind != ClientKind::Cli
+				&& client.kind.is_window()
 				&& client.window == window
 				&& Some(id) != skip
 				&& level(client.version)
@@ -1718,7 +1778,7 @@ impl Daemon {
 				.iter()
 				.filter(|(_, c)| {
 					c.ready
-						&& c.kind != ClientKind::Cli
+						&& c.kind.is_window()
 						&& !c.closed
 						&& c.window == window
 						&& !c.sizes.is_empty()
@@ -1830,10 +1890,7 @@ impl Daemon {
 	/// A window is attached: someone hears about the panes.
 	#[cfg(unix)]
 	fn watched(&self) -> bool {
-		self
-			.clients
-			.values()
-			.any(|c| c.ready && c.kind != ClientKind::Cli)
+		self.clients.values().any(|c| c.ready && c.kind.is_window())
 	}
 
 	/// The loop: waits for the notes, applies requests, parses and tees
@@ -1859,6 +1916,17 @@ impl Daemon {
 			// A held synchronized update or a predicted prompt times out
 			// on the screen itself, without output to wake the loop.
 			let timeout = self.sync_wait().map_or(timeout, |ms| timeout.min(ms));
+			// What changed too soon after the followers' last summary is
+			// told once it may be.
+			let timeout = self
+				.attention_wait(Instant::now())
+				.map_or(timeout, |ms| timeout.min(ms));
+			// A push held back while somebody looked goes when its time
+			// comes.
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			let timeout = self
+				.push_wait(Instant::now())
+				.map_or(timeout, |ms| timeout.min(ms));
 			// A daemon nobody watches does not poll the panes' terminals.
 			#[cfg(unix)]
 			let timeout = if self.watched() {
@@ -1874,6 +1942,8 @@ impl Daemon {
 			if let Some(signal) = stencil_os::signal::take().first(&STOP_SIGNALS) {
 				return End::Stopped(Some(signal));
 			}
+			// Before the stop it may ask for.
+			self.restart_due(Instant::now());
 			if self.stopping {
 				return End::Stopped(None);
 			}
@@ -1883,7 +1953,7 @@ impl Daemon {
 				tracing::warn!(error = %error, "cannot hand the daemon over");
 				self.send(from, &Reply::Error { id, error });
 			}
-			self.restart_due(Instant::now());
+			self.tray_due(Instant::now());
 			if checked.elapsed() >= CLAIM_CHECK {
 				if !claim.held() {
 					return End::Orphaned;
@@ -1907,6 +1977,9 @@ impl Daemon {
 				asked = Instant::now();
 			}
 			self.answer_waits();
+			self.attention_due(Instant::now());
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			self.push_due(Instant::now());
 			self.autosave();
 			if self.idled_out(Instant::now()) {
 				return End::Idle;
@@ -1917,9 +1990,11 @@ impl Daemon {
 	/// Whether, at `now`, no client has been attached and no program has
 	/// run (a pane kept open outlives its program until it is killed) for
 	/// [`IDLE_EXIT`], or [`FIRST_CLIENT`] while no client has connected yet;
-	/// the idle stretch starts at the first call that finds it so.
+	/// the idle stretch starts at the first call that finds it so. The
+	/// tray is no client here: the daemon's own helper neither holds it
+	/// nor is the first window it waits for.
 	fn idled_out(&mut self, now: Instant) -> bool {
-		let idle = self.clients.is_empty()
+		let idle = self.clients.values().all(|c| c.kind == ClientKind::Tray)
 			&& self
 				.panes
 				.values()
@@ -2606,6 +2681,7 @@ impl Daemon {
 				);
 				pane.exited = Some(status);
 				pane.open = false;
+				pane.attention.ended();
 				exits.push((id, status));
 			}
 		}
@@ -2629,7 +2705,6 @@ impl Daemon {
 	fn note(&mut self, note: Note) {
 		match note {
 			Note::Joined(id, tx) => {
-				self.joined = true;
 				self.clients.insert(id, Client {
 					tx,
 					ready: false,
@@ -2665,6 +2740,10 @@ impl Daemon {
 					closed: false,
 					sizes: HashMap::new(),
 					synced: FxHashSet::default(),
+					shown: Vec::new(),
+					attention: false,
+					#[cfg(not(any(target_os = "ios", target_os = "android")))]
+					away: false,
 				});
 			},
 			Note::Gone(id) => {
@@ -2687,12 +2766,14 @@ impl Daemon {
 					{
 						self.dropped.insert(client.window.clone());
 					}
+					// One that left without a hello came all the same.
+					self.joined |= !client.ready;
 					// A script that used none of the ids its welcome gave it
 					// (`tern ls`) hands the block back while it is the last
 					// one out, so scripts polling the daemon don't push the
 					// next window's ids up, past what a double holds exactly.
 					if client.ready
-						&& client.kind == ClientKind::Cli
+						&& !client.kind.is_window()
 						&& !client.spent
 						&& self.next_block == client.next_id + ID_BLOCK
 					{
@@ -2724,7 +2805,7 @@ impl Daemon {
 					// Its databases park, or close with a window closed for
 					// good.
 					self.sqlites_gone(id, client.closed);
-					if client.ready {
+					if client.ready && client.kind != ClientKind::Tray {
 						self.emit(&Event::ClientLeft(client.info(id)));
 					}
 				}
@@ -2745,6 +2826,10 @@ impl Daemon {
 			},
 			Note::Request(id, request) => self.request(id, request),
 			Note::Fork { client, id, op } => self.fork(client, id, op),
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			Note::Push(outcome) => self.push_outcome(&outcome),
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			Note::Answers(polled) => self.push_answers(&polled),
 			Note::JsonHello(id) => {
 				if let Some(client) = self.clients.get_mut(&id) {
 					client.json = true;
@@ -2783,6 +2868,8 @@ impl Daemon {
 			Note::Tmux { pane, client, answer } => self.tmux_answered(pane, &client, answer),
 			Note::TmuxControl { helper, events } => self.tmux_control(helper, events),
 			Note::Prompt => self.prompt_values(),
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			Note::TrayIcon(on) => self.tray.want(on),
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			Note::Carly(key) => self.carly_events(&key),
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -2822,6 +2909,21 @@ impl Daemon {
 			self.note(Note::Gone(from));
 			return;
 		}
+		// What the user types into a pane answers the notice it waited
+		// with.
+		let typed = match &request {
+			Request::Input { pane, .. } | Request::Key { pane, .. } | Request::Paste { pane, .. } => {
+				Some(*pane)
+			},
+			_ => None,
+		};
+		if let Some(p) = typed.and_then(|pane| self.panes.get_mut(&pane)) {
+			p.attention.answered();
+		}
+		// A phone that speaks may have handed the gateway the token its
+		// live surface's state waits for.
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		self.push_heard(from, Instant::now());
 		match request {
 			Request::Hello { version, identity, kind, window, fresh } => {
 				let window = self.claim(window, fresh, identity.is_some(), kind);
@@ -2840,7 +2942,7 @@ impl Daemon {
 				// Kept for when its sizes come to apply.
 				client.sizes.insert(pane, size);
 				let window = client.window.clone();
-				let script = client.kind == ClientKind::Cli;
+				let script = !client.kind.is_window();
 				// The first window to size its key's panes holds the sizes
 				// until another takes them (focus, typing, it leaving), so
 				// two windows' sizes never mix.
@@ -2938,17 +3040,23 @@ impl Daemon {
 				self.stopping |= self
 					.clients
 					.get(&from)
-					.is_some_and(|c| c.kind == ClientKind::Window);
+					.is_some_and(|c| matches!(c.kind, ClientKind::Window | ClientKind::Tray));
+			},
+			// The build it became would serve again what its user stopped.
+			Request::Upgrade { id, .. } if self.stopping_for_user() => {
+				let error = String::from("the session daemon is stopping");
+				self.send(from, &Reply::Error { id, error });
 			},
 			Request::Upgrade { id, exe } => {
 				if self
 					.clients
 					.get(&from)
-					.is_some_and(|c| c.kind == ClientKind::Window)
+					.is_some_and(|c| matches!(c.kind, ClientKind::Window | ClientKind::Tray))
 				{
 					self.upgrade = Some((from, id, exe));
 				} else {
-					let error = String::from("only a window on this machine may upgrade the daemon");
+					let error =
+						String::from("only a window or the tray on this machine may upgrade the daemon");
 					self.send(from, &Reply::Error { id, error });
 				}
 			},
@@ -2968,15 +3076,36 @@ impl Daemon {
 				}
 			},
 			Request::Blobs { pane, ids } => self.send_blobs(from, pane, &ids),
-			// For the network service's stream priorities alone.
-			Request::Shown { .. } => {},
+			// The network service orders its streams by it; here it says
+			// which panes somebody looks at.
+			Request::Shown { panes } => {
+				if let Some(client) = self.clients.get_mut(&from) {
+					client.shown = panes;
+				}
+			},
+			Request::Attention { on } => self.follow_attention(from, on, Instant::now()),
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			Request::PushGrant { id, grant } => self.push_grant(from, id, grant),
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			Request::PushRevoke { grant } => self.push_revoke(from, &grant),
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			Request::Presence { active } => self.presence(from, active),
+			// A phone's daemon serves no phones: it keeps no grant and
+			// pushes to nobody.
+			#[cfg(any(target_os = "ios", target_os = "android"))]
+			Request::PushGrant { id, .. } => {
+				let error = Some(String::from("this host is a phone: it sends no notifications"));
+				self.send(from, &Reply::PushGrant { id, error });
+			},
+			#[cfg(any(target_os = "ios", target_os = "android"))]
+			Request::PushRevoke { .. } | Request::Presence { .. } => {},
 			Request::Sync { pane, epoch, have } => self.sync(from, pane, epoch, have),
 			Request::HistoryPage { pane, before, max, generation } => {
 				self.history_page(from, pane, before, max, generation);
 			},
 			Request::Opens => {
 				if let Some(client) = self.clients.get_mut(&from)
-					&& client.kind != ClientKind::Cli
+					&& client.kind.is_window()
 				{
 					client.opens = true;
 				}
@@ -3020,7 +3149,7 @@ impl Daemon {
 					clients: self
 						.clients
 						.iter()
-						.filter(|(_, c)| c.ready)
+						.filter(|(_, c)| c.ready && c.kind != ClientKind::Tray)
 						.map(|(&conn, c)| c.info(conn))
 						.collect(),
 				};
@@ -3147,6 +3276,8 @@ impl Daemon {
 				}
 			},
 			Request::Restart { id } => self.restart(from, id),
+			Request::Shutdown { id, confirmed } => self.shutdown(from, id, confirmed),
+			Request::Show { id, what } => self.show(from, id, what),
 			Request::Relaunches => {
 				if let Some(client) = self.clients.get_mut(&from)
 					&& client.kind == ClientKind::Window
@@ -3748,7 +3879,7 @@ impl Daemon {
 		};
 		let tx = client.tx.clone();
 		let say = |reply: CarlyReply| send_omp(&tx, id, &OmpReply::Agent(reply));
-		if client.kind == ClientKind::Cli {
+		if !client.kind.is_window() {
 			say(CarlyReply::Failed(String::from("Only windows talk to Carly")));
 			return;
 		}
@@ -4057,6 +4188,11 @@ impl Daemon {
 			(false, ClientKind::Remote) => ClientKind::Window,
 			(false, kind) => kind,
 		};
+		if kind == ClientKind::Tray {
+			self.replace_tray(id);
+		} else {
+			self.joined = true;
+		}
 		let first = window.is_empty();
 		let window = self.kept_for_first(&window, fresh, kind).unwrap_or(window);
 		let layout = self.welcome_layout(&window, first, kind);
@@ -4087,16 +4223,16 @@ impl Daemon {
 		tracing::info!(id, kind = ?kind, "daemon client attached");
 		client.window = window;
 		// Shown again, its sessions are no launch's to take.
-		if client.kind != ClientKind::Cli {
+		if client.kind.is_window() {
 			self.dropped.remove(&client.window);
 		}
 		// A JSON script asks for no files or canvases.
 		if !client.json {
 			// Scripts only look; windows edit as the daemon's user could.
-			let access = if client.kind == ClientKind::Cli {
-				Access::View
-			} else {
+			let access = if client.kind.is_window() {
 				Access::Edit
+			} else {
+				Access::View
 			};
 			if let Some(hub) = &self.files {
 				hub.join(id, access, Sink::Frames(client.tx.clone()));
@@ -4113,7 +4249,7 @@ impl Daemon {
 		client.next_id = ids;
 		// A script gets no screens: it asks for what it needs. A window that
 		// pulls them asks for each in turn ([`Daemon::sync`]).
-		let screens = client.kind != ClientKind::Cli;
+		let screens = client.kind.is_window();
 		let pulls = client.pulls();
 		// Ages go out as they are now, not as of a quiet program's last
 		// output, so its timers go on where they are.
@@ -4198,12 +4334,17 @@ impl Daemon {
 			let _ = client.tx.send(frame);
 		}
 		let shown: Vec<u64> = shown.into_iter().map(|(pane, _)| pane).collect();
-		let joined = client.info(id);
-		self.emit(&Event::ClientConnected(joined));
+		// No list names the tray: a build from before it would not read
+		// its kind.
+		if kind != ClientKind::Tray {
+			let joined = client.info(id);
+			self.emit(&Event::ClientConnected(joined));
+		}
 		// The key's other windows learn what this one just did.
 		for pane in shown {
 			self.check_password(pane);
 		}
+		self.joined_while_stopping(id, kind);
 	}
 
 	/// Starts client `from`'s new pane in its window key; that key's other
@@ -4576,6 +4717,7 @@ impl Daemon {
 			limits: spawn.limits,
 			seq: 0,
 			sent: Replay::default(),
+			attention: Attention::new(),
 		});
 		self.prompt_open(spawn.pane);
 		self.sync_panes();
@@ -4645,6 +4787,12 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Sync { .. } => "sync",
 		Request::HistoryPage { .. } => "history_page",
 		Request::Shown { .. } => "shown",
+		Request::Attention { .. } => "attention",
+		Request::Shutdown { .. } => "shutdown",
+		Request::Show { .. } => "show",
+		Request::PushGrant { .. } => "push_grant",
+		Request::PushRevoke { .. } => "push_revoke",
+		Request::Presence { .. } => "presence",
 		Request::TmuxWindow { .. } => "tmux_window",
 		Request::TmuxPane { .. } => "tmux_pane",
 	}
@@ -4659,7 +4807,7 @@ fn output_tee(clients: &HashMap<u64, Client>, window: &str, floor: u32) -> Tee {
 	let mut tee = Tee::default();
 	for client in clients.values() {
 		if client.ready
-			&& client.kind != ClientKind::Cli
+			&& client.kind.is_window()
 			&& client.window == window
 			&& client.version >= floor
 		{
@@ -4690,9 +4838,7 @@ impl AsRef<[u8]> for Pixels {
 /// `clients`: `focused` when it takes relayed opens ([`Request::Opens`])
 /// and shows that key, else the one of them that said hello last.
 fn open_window(clients: &HashMap<u64, Client>, window: &str, focused: Option<u64>) -> Option<u64> {
-	pick_window(clients, focused, |c| {
-		c.ready && c.kind != ClientKind::Cli && c.opens && c.window == window
-	})
+	pick_window(clients, focused, |c| c.ready && c.kind.is_window() && c.opens && c.window == window)
 }
 
 /// The window a CLI of window key `window` has run its control lines among
@@ -4892,13 +5038,17 @@ fn login_shell(settings: &Settings, args: &[String]) -> (String, Vec<String>) {
 /// (title, directory, bell), what the plugins' hooks hear (commands,
 /// title, directory) and what the prompt engine observes: when the
 /// directory changed or the shell reported its state, the last state
-/// reported and whether a new prompt came ([`Observed`]).
+/// reported and whether a new prompt came ([`Observed`]). What the program
+/// asks of its user goes to the pane's [`Attention`].
 fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 	use stencil_term::Event as Term;
 	let term = &mut pane.term;
 	let mut heard = Vec::new();
 	let mut hooks = Vec::new();
 	let mut observed: Observed = None;
+	// Its state or a surface changed: the approval it waits on is read
+	// again once the events are through.
+	let mut asked = false;
 	for event in term.events() {
 		match event {
 			Term::UserVar { name, value } if name == state::OMP_RESTORE_VAR => {
@@ -4941,6 +5091,8 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 			Term::CommandFinished { exit_status } => {
 				pane.handle = None;
 				pane.restores = false;
+				pane.attention.answered();
+				asked = true;
 				if let Some((line, began)) = pane.running.take() {
 					let took_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
 					hooks.push(Hook::Finished { line, status: exit_status, took_ms });
@@ -4970,8 +5122,24 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 				*seen = (Some(state), seen.1 || new_prompt);
 			},
 			Term::Bell => heard.push(Event::Bell { pane: id }),
+			Term::Status(record) => {
+				pane.attention.reported(record);
+				asked = true;
+			},
+			Term::Notification(notification) => {
+				pane.attention.notified(notification, term.screen());
+				asked = true;
+			},
+			Term::CloseNotification(_) => {
+				pane.attention.answered();
+				asked = true;
+			},
+			Term::SurfaceChanged(_) => asked = true,
 			_ => {},
 		}
+	}
+	if asked {
+		pane.attention.settle(term.screen());
 	}
 	(heard, hooks, observed)
 }
@@ -5383,7 +5551,10 @@ mod tests {
 	use std::thread;
 
 	use super::*;
-	use crate::daemon::identity::{Hop, Method};
+	use crate::{
+		attention::AttentionState,
+		daemon::identity::{Hop, Method},
+	};
 
 	/// Connects to the daemon on `socket`, waiting for it to listen.
 	fn connect(socket: &Path) -> transport::Stream {
@@ -5699,7 +5870,7 @@ done
 	}
 
 	/// Window `id` joined and welcomed; its frames arrive on the receiver.
-	fn welcomed(daemon: &mut Daemon, id: u64) -> Receiver<Bytes> {
+	pub(super) fn welcomed(daemon: &mut Daemon, id: u64) -> Receiver<Bytes> {
 		let rx = join(daemon, id);
 		daemon.note(Note::Request(id, Request::Hello {
 			version:  wire::VERSION,
@@ -6262,6 +6433,43 @@ done
 		assert!(!daemon.idled_out(at(62)));
 		assert!(!daemon.idled_out(at(71)));
 		assert!(daemon.idled_out(at(72)), "the window left ten seconds ago");
+	}
+
+	/// The tray is the daemon's face, not a reason for it to stay: its
+	/// helper attached is neither the first client a fresh daemon waits for
+	/// nor one that keeps it from idling out; a running program does, as
+	/// ever.
+	#[test]
+	fn a_daemon_idles_out_with_only_its_tray_attached_unless_a_program_runs() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let hello = |kind| Request::Hello {
+			version: wire::VERSION,
+			identity: None,
+			kind,
+			window: String::new(),
+			fresh: false,
+		};
+		let start = Instant::now();
+		let at = |secs| start + Duration::from_secs(secs);
+		let _tray = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello(ClientKind::Tray)));
+		assert!(!daemon.idled_out(at(0)));
+		assert!(!daemon.idled_out(at(59)), "the first window may still be starting");
+		assert!(daemon.idled_out(at(60)), "only the tray came");
+
+		fed_pane(&mut daemon, 7, "");
+		assert!(!daemon.idled_out(at(61)));
+		assert!(!daemon.idled_out(at(600)), "a program runs");
+		daemon.panes.remove(&7);
+
+		let _window = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello(ClientKind::Window)));
+		assert!(!daemon.idled_out(at(601)), "a window is attached");
+		daemon.note(Note::Gone(2));
+		assert!(!daemon.idled_out(at(602)));
+		assert!(!daemon.idled_out(at(611)));
+		assert!(daemon.idled_out(at(612)), "the tray holds nothing once the window left");
 	}
 
 	#[test]
@@ -7601,7 +7809,7 @@ done
 
 	/// Pane `pane` of window key `window`, 20×4, whose program's output the
 	/// test writes ([`written`]).
-	fn fed_pane(daemon: &mut Daemon, pane: u64, window: &str) {
+	pub(super) fn fed_pane(daemon: &mut Daemon, pane: u64, window: &str) {
 		let inbox = Inbox::new();
 		let term = Terminal::remote(stencil_term::Screen::new(20, 4), Box::new(Quiet), &inbox);
 		daemon.panes.insert(pane, Pane {
@@ -7630,11 +7838,12 @@ done
 			limits: None,
 			seq: 0,
 			sent: Replay::default(),
+			attention: Attention::new(),
 		});
 	}
 
 	/// Pane `pane`'s program writes `bytes`, which the daemon tees.
-	fn written(daemon: &mut Daemon, pane: u64, bytes: &[u8]) {
+	pub(super) fn written(daemon: &mut Daemon, pane: u64, bytes: &[u8]) {
 		if let Some(inbox) = &daemon.panes[&pane].inbox {
 			inbox.push(bytes);
 		}
@@ -8092,5 +8301,204 @@ done
 			assert_eq!(seqs, (1..).take(seqs.len()).collect::<Vec<u64>>());
 		}
 		daemon.note(Note::Request(1, Request::Kill { pane }));
+	}
+
+	/// The attention summaries among the replies waiting on `rx`.
+	fn summaries(rx: &Receiver<Bytes>) -> Vec<wire::Summary> {
+		heard(rx)
+			.into_iter()
+			.filter_map(|reply| match reply {
+				Reply::Attention(summary) => Some(summary),
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// Window `id`, welcomed, follows the panes' attention; the summary it
+	/// hears at once, and when it asked.
+	fn follower(daemon: &mut Daemon, id: u64) -> (Receiver<Bytes>, wire::Summary, Instant) {
+		let rx = welcomed(daemon, id);
+		daemon.note(Note::Request(id, Request::Attention { on: true }));
+		let at = Instant::now();
+		let mut first = summaries(&rx);
+		assert_eq!(first.len(), 1, "one summary as it asks");
+		(rx, first.remove(0), at)
+	}
+
+	/// What follower `rx` hears once the loop turns [`attention::SUMMARY_EVERY`]
+	/// after `at`, which moves there.
+	fn told(daemon: &mut Daemon, rx: &Receiver<Bytes>, at: &mut Instant) -> Vec<wire::Summary> {
+		*at += attention::SUMMARY_EVERY;
+		daemon.attention_due(*at);
+		summaries(rx)
+	}
+
+	/// The one summary follower `rx` hears of a change ([`told`]).
+	fn told_once(daemon: &mut Daemon, rx: &Receiver<Bytes>, at: &mut Instant) -> wire::Summary {
+		let mut heard = told(daemon, rx, at);
+		assert_eq!(heard.len(), 1, "the changes of a stretch in one summary");
+		heard.remove(0)
+	}
+
+	/// Pane `pane`'s state and message in `summary`.
+	fn stands(summary: &wire::Summary, pane: u64) -> (AttentionState, &str) {
+		let pane = summary
+			.panes
+			.iter()
+			.find(|p| p.pane == pane)
+			.expect("the pane");
+		(pane.state, pane.message.as_str())
+	}
+
+	#[test]
+	fn a_panes_status_reports_say_how_it_stands_and_what_it_waits_with() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		fed_pane(&mut daemon, 7, "");
+		let (rx, first, mut at) = follower(&mut daemon, 1);
+		assert_eq!(stands(&first, 7), (AttentionState::Idle, ""));
+		assert_eq!((first.running, first.working, first.waiting), (1, 0, 0));
+
+		written(&mut daemon, 7, b"\x1b]7501;state=working:app=omp\x07");
+		let working = told_once(&mut daemon, &rx, &mut at);
+		assert_eq!(stands(&working, 7), (AttentionState::Working, ""));
+		assert_eq!((working.working, working.waiting), (1, 0));
+
+		let blocked = b"\x1b]7501;state=blocked:kind=permission:app=omp:msg=QWxsb3cgZWRpdD8=\x07";
+		written(&mut daemon, 7, blocked);
+		let waiting = told_once(&mut daemon, &rx, &mut at);
+		assert_eq!(stands(&waiting, 7), (AttentionState::Waiting, "Allow edit?"));
+		assert_eq!((waiting.working, waiting.waiting), (0, 1));
+		assert_eq!(waiting.panes[0].approval, None, "it shows no approval to answer");
+		// It has waited since it blocked, whatever it wrote after.
+		written(&mut daemon, 7, b"still here");
+		at += Duration::from_secs(60);
+		daemon.note(Note::Request(1, Request::Shown { panes: vec![7] }));
+		let later = told_once(&mut daemon, &rx, &mut at);
+		assert_eq!(stands(&later, 7), (AttentionState::Waiting, "Allow edit?"));
+		assert!(later.panes[0].state_ms >= 60_000, "{}", later.panes[0].state_ms);
+
+		written(&mut daemon, 7, b"\x1b]7501;state=done:app=omp\x07");
+		let done = told_once(&mut daemon, &rx, &mut at);
+		assert_eq!(stands(&done, 7), (AttentionState::Finished, ""));
+		assert_eq!((done.running, done.working, done.waiting), (1, 0, 0));
+	}
+
+	#[test]
+	fn a_notification_waits_only_from_a_program_that_reports_no_status_until_it_is_typed_at() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		fed_pane(&mut daemon, 7, "");
+		fed_pane(&mut daemon, 8, "");
+		let (rx, _, mut at) = follower(&mut daemon, 1);
+		written(&mut daemon, 8, b"\x1b]7501;state=working:app=omp\x07");
+		for pane in [7, 8] {
+			written(&mut daemon, pane, b"\x1b]777;notify;Claude;Needs your approval\x07");
+		}
+		let noticed = told_once(&mut daemon, &rx, &mut at);
+		assert_eq!(stands(&noticed, 7), (AttentionState::Waiting, "Claude: Needs your approval"));
+		assert_eq!(stands(&noticed, 8), (AttentionState::Working, ""), "its reports say when");
+		assert_eq!((noticed.working, noticed.waiting), (1, 1));
+		// The user answers it.
+		let typed = Request::Input { pane: 7, bytes: Bytes::from_static(b"y\r") };
+		daemon.note(Note::Request(1, typed));
+		let answered = told_once(&mut daemon, &rx, &mut at);
+		assert_eq!(stands(&answered, 7), (AttentionState::Idle, ""));
+		assert_eq!(answered.waiting, 0);
+	}
+
+	#[test]
+	fn only_a_follower_hears_how_the_panes_stand_as_it_asks_and_after_each_change() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		fed_pane(&mut daemon, 7, "");
+		fed_pane(&mut daemon, 9, "2");
+		let other = welcomed(&mut daemon, 2);
+		let (rx, first, mut at) = follower(&mut daemon, 1);
+		let pane = |pane: u64, window: &str, shown: bool| wire::PaneSummary {
+			pane,
+			window: window.to_owned(),
+			label: String::from("test"),
+			program: String::from("test"),
+			cwd: String::new(),
+			state: AttentionState::Idle,
+			message: String::new(),
+			state_ms: 0,
+			approval: None,
+			shown,
+		};
+		let window = |conn: u64, focused: bool| wire::ClientSummary {
+			conn,
+			kind: ClientKind::Window,
+			window: String::new(),
+			focused,
+			label: None,
+		};
+		let expected = wire::Summary {
+			panes:    vec![pane(7, "", false), pane(9, "2", false)],
+			running:  2,
+			working:  0,
+			waiting:  0,
+			attached: vec![String::new()],
+			kept:     Vec::new(),
+			clients:  vec![window(1, false), window(2, false)],
+			outdated: false,
+		};
+		let ageless = |mut summary: wire::Summary| {
+			for pane in &mut summary.panes {
+				pane.state_ms = 0;
+			}
+			summary
+		};
+		assert_eq!(ageless(first), expected);
+		assert!(told(&mut daemon, &rx, &mut at).is_empty(), "nothing changed");
+
+		// What a window shows, the window in front and a title are changes.
+		daemon.note(Note::Request(2, Request::Shown { panes: vec![9, 7] }));
+		daemon.note(Note::Request(2, Request::Focus));
+		written(&mut daemon, 7, b"\x1b]2;build\x07");
+		let heard_of = told_once(&mut daemon, &rx, &mut at);
+		let changed = wire::Summary {
+			panes: vec![
+				wire::PaneSummary { label: String::from("build"), ..pane(7, "", true) },
+				pane(9, "2", true),
+			],
+			clients: vec![window(1, false), window(2, true)],
+			..expected
+		};
+		assert_eq!(ageless(heard_of), changed);
+
+		// One that stops hears no more; the other window never heard any.
+		daemon.note(Note::Request(1, Request::Attention { on: false }));
+		daemon.note(Note::Gone(2));
+		assert!(told(&mut daemon, &rx, &mut at).is_empty());
+		assert!(summaries(&other).is_empty());
+	}
+
+	#[test]
+	fn a_pane_changing_state_faster_than_summaries_go_is_told_as_it_stands_last() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		fed_pane(&mut daemon, 7, "");
+		let rx = welcomed(&mut daemon, 1);
+		let at = Instant::now();
+		daemon.follow_attention(1, true, at);
+		assert_eq!(summaries(&rx).len(), 1);
+		let turn = |daemon: &mut Daemon, report: &[u8], ms: u64| {
+			written(daemon, 7, report);
+			daemon.attention_due(at + Duration::from_millis(ms));
+		};
+		turn(&mut daemon, b"\x1b]7501;state=working\x07", 10);
+		turn(&mut daemon, b"\x1b]7501;state=blocked:msg=QWxsb3cgZWRpdD8=\x07", 100);
+		turn(&mut daemon, b"\x1b]7501;state=working\x07", 200);
+		turn(&mut daemon, b"\x1b]7501;state=done\x07", 240);
+		assert!(summaries(&rx).is_empty(), "too soon after the last");
+		// The loop wakes for it when the stretch ends.
+		assert_eq!(daemon.attention_wait(at + Duration::from_millis(240)), Some(10));
+		daemon.attention_due(at + attention::SUMMARY_EVERY);
+		let last = summaries(&rx);
+		assert_eq!(last.len(), 1, "one summary of the stretch");
+		assert_eq!(stands(&last[0], 7), (AttentionState::Finished, ""));
+		assert_eq!(daemon.attention_wait(at + attention::SUMMARY_EVERY), None);
 	}
 }

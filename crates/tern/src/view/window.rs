@@ -829,6 +829,38 @@ impl HasSystem for Tern {
 			{
 				return;
 			},
+			// A host's pushed notification, or a tap on its live surface
+			// (`<grant>.activity`): its session opens on the pane, whatever
+			// button the click names (only what this window posted answers
+			// an approval).
+			#[cfg(not(target_arch = "wasm32"))]
+			SystemEvent::NotificationClicked { id, .. } if super::push::clicked(self, id) => {
+				return;
+			},
+			// The system's push token, or why a phone has none.
+			#[cfg(not(target_arch = "wasm32"))]
+			SystemEvent::PushToken(token) => {
+				super::push::token(self, token);
+				return;
+			},
+			// A live activity's push token, or that it is gone.
+			#[cfg(not(target_arch = "wasm32"))]
+			SystemEvent::LiveActivityToken { id, token } => {
+				super::push::live_token(self, id.as_deref(), token.as_deref());
+				return;
+			},
+			// Allow or Deny on a host's live activity: the host hears
+			// through the push gateway, connected or not.
+			#[cfg(not(target_arch = "wasm32"))]
+			SystemEvent::LiveActivityAnswer { id, ask, answer } => {
+				super::push::answered(self, id, ask, answer);
+				return;
+			},
+			// A phone's app came to the front or left it: what posts follows.
+			SystemEvent::AppPhase(phase) => {
+				super::notices::phase(self, *phase);
+				return;
+			},
 			SystemEvent::GlobalShortcut(accelerator)
 				if super::windows::hotkey_pressed(self, *accelerator) =>
 			{

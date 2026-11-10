@@ -31,6 +31,7 @@ use super::{
 	legacy,
 };
 use crate::{
+	attention::{Approval, AttentionState},
 	browse::Entry,
 	limits::{Limits, Room, TabLimits},
 	pb::{
@@ -111,13 +112,54 @@ use crate::{
 /// opens a screen (`stencil_screen::proto::Open::session`).
 /// 47: the file hub searches projects
 /// (`crate::files::wire::Request::Search`, [`SEARCH_LEVEL`]).
+/// 48: clients follow what the panes ask of their user
+/// ([`Request::Attention`], [`Reply::Attention`], [`ATTENTION_LEVEL`]).
+/// 49: the tray ([`ClientKind::Tray`]) stops the daemon for its user
+/// ([`Request::Shutdown`], [`Reply::Shutdown`], [`Stop`], [`Reply::Quit`])
+/// and has a window show things ([`Request::Show`], [`Reply::Show`],
+/// [`Reply::Shown`], [`Show`]), and a summary says an update is installed
+/// ([`Summary::outdated`]) ([`TRAY_LEVEL`]).
+/// 50: phones hand the host a grant to push what its panes ask to them
+/// and say whether their app is in front ([`Request::PushGrant`],
+/// [`Reply::PushGrant`], [`Request::PushRevoke`], [`Request::Presence`],
+/// [`PUSH_LEVEL`]).
+/// 51: a phone's grant asks the host to keep its Live Activity or Live
+/// Update current ([`PushGrant::activity`], [`ACTIVITY_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 47;
+pub const VERSION: u32 = 51;
+
+/// The first level whose daemons post a host's activity for a grant that
+/// asks for it ([`PushGrant::activity`]); an older one keeps the grant and
+/// posts none, so a phone asks only daemons from here on.
+pub const ACTIVITY_LEVEL: u32 = 51;
+
+/// The first level whose daemons take a phone's push grant
+/// ([`Request::PushGrant`], [`Request::PushRevoke`]) and heed its presence
+/// ([`Request::Presence`]).
+///
+/// An older one ignores all three, so a phone that asked it would wait for
+/// a [`Reply::PushGrant`] that never comes.
+pub const PUSH_LEVEL: u32 = 50;
+
+/// The first level whose daemons serve a tray ([`ClientKind::Tray`]).
+///
+/// They stop for their user ([`Request::Shutdown`]), have a window show
+/// what the tray asks ([`Request::Show`]) and tell windows to quit
+/// ([`Reply::Quit`]); an older one ignores the tray's hello and both
+/// requests.
+pub const TRAY_LEVEL: u32 = 49;
+
+/// The first level whose daemons tell a client that asks what their panes
+/// ask of their user ([`Request::Attention`], [`Reply::Attention`]).
+///
+/// An older one ignores the request, so its client would wait for a
+/// summary that never comes.
+pub const ATTENTION_LEVEL: u32 = 48;
 
 /// The first level whose daemons' file hubs answer
 /// `crate::files::wire::Request::Search`; an older one drops it as an
@@ -731,7 +773,8 @@ pub enum Request {
 	/// windows that said so get [`Reply::ControlCall`]s.
 	Controls,
 	/// Restart Tern on this machine as it is installed now (from a
-	/// [`ClientKind::Cli`] client, [`RESTART_LEVEL`]): every local window
+	/// [`ClientKind::Cli`] client or the tray, [`RESTART_LEVEL`]): every
+	/// local window
 	/// that said [`Request::Relaunches`] hears [`Reply::Relaunch`], and
 	/// [`Reply::Restart`] answers `id` at once. When the daemon's
 	/// executable changed on disk since it started (the answer's `kept` is
@@ -791,11 +834,162 @@ pub enum Request {
 	},
 	/// The panes this window shows now, the focused one first
 	/// ([`PULL_LEVEL`]): the network service sends their streams ahead of
-	/// the others. The daemon ignores it.
+	/// the others, and the daemon says so of each in its attention
+	/// summaries ([`PaneSummary::shown`]).
 	Shown {
 		/// The panes.
 		panes: Vec<u64>,
 	},
+	/// Whether this client follows what the daemon's panes ask of their
+	/// user ([`ATTENTION_LEVEL`]): a [`Reply::Attention`] at once, then one
+	/// after each change, the changes of a quarter second in one.
+	Attention {
+		/// It follows them (false: it stops).
+		on: bool,
+	},
+	/// Stop the daemon for its user, keeping its sessions for the next one
+	/// ([`TRAY_LEVEL`]; from the tray, a command line or a window on its
+	/// machine). The daemon decides and answers [`Reply::Shutdown`]
+	/// ([`Stop`]): while programs run it stops only when `confirmed`, and
+	/// it refuses when it could not make the stop hold. Stopping, it marks
+	/// its sessions held (`daemon::hold`, so that nothing but its user
+	/// starts one again), answers, tells its machine's windows and the
+	/// tray [`Reply::Quit`], and stops as [`Request::Stop`] does once those
+	/// windows left or [`RESTART_WAIT`] passed. [`Reply::Error`] answers
+	/// `id` when anyone else asks.
+	Shutdown {
+		/// The question's id.
+		id:        u64,
+		/// The programs' user said yes to a question that named them, or
+		/// typed `tern daemon stop`: without it a daemon whose programs
+		/// run only answers what would end ([`Stop::Confirm`]).
+		confirmed: bool,
+	},
+	/// Have a window on the daemon's machine show `what` ([`TRAY_LEVEL`];
+	/// from the tray or a command line on its machine): the daemon tells
+	/// one [`Reply::Show`] and answers [`Reply::Shown`]. [`Reply::Error`]
+	/// answers `id` when anyone else asks.
+	Show {
+		/// The question's id.
+		id:   u64,
+		/// What to show.
+		what: Show,
+	},
+	/// A phone hands the host a grant to push what its panes ask of their
+	/// user to it while nobody looks ([`PUSH_LEVEL`]), replacing an earlier
+	/// one of the same id; answered by a [`Reply::PushGrant`]. Only a
+	/// [`ClientKind::Remote`] client may say it: the network service
+	/// authenticated it.
+	PushGrant {
+		/// The request id for the answer.
+		id:    u64,
+		/// The grant.
+		grant: PushGrant,
+	},
+	/// The daemon forgets grant `grant` and pushes with it no more
+	/// ([`PUSH_LEVEL`]); only a [`ClientKind::Remote`] client may say it.
+	PushRevoke {
+		/// The grant's id.
+		grant: String,
+	},
+	/// A phone's app came to the front or left it ([`PUSH_LEVEL`]): one
+	/// that left looks at nothing, so what the panes ask is pushed to it. A
+	/// client that never says it counts as active while attached.
+	Presence {
+		/// Its app is in front.
+		active: bool,
+	},
+}
+
+/// What became of a request to stop the daemon ([`Request::Shutdown`],
+/// [`Reply::Shutdown`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stop {
+	/// It stops; its machine's windows were told to quit. What it ends.
+	Stopping {
+		/// How many panes' programs run.
+		programs: u32,
+		/// How many of them are agents mid-turn.
+		working:  u32,
+	},
+	/// Programs run and the request was not confirmed; nothing changed.
+	/// Ask the user, naming these, then ask again confirmed.
+	Confirm {
+		/// How many panes' programs run.
+		programs: u32,
+		/// How many of them are agents mid-turn.
+		working:  u32,
+	},
+	/// It will not stop, and nothing changed.
+	Refused {
+		/// Why, and what to do about it, in words for the user.
+		reason: String,
+	},
+}
+
+/// What the tray asks a window on the daemon's machine to show
+/// ([`Request::Show`], [`Reply::Show`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Show {
+	/// Bring Tern to the front.
+	Front,
+	/// Bring Tern to the front, or hide it while it is in front.
+	Toggle,
+	/// Bring Tern to the front on this pane, switching window, tab and
+	/// session.
+	Pane(u64),
+	/// Open a new window.
+	NewWindow,
+	/// Reopen the window of this key, whose sessions the daemon keeps while
+	/// no window shows them ([`Summary::kept`]).
+	Window(String),
+	/// Open the settings.
+	Settings,
+	/// Open Connect from mobile.
+	Pairing,
+}
+
+/// What a phone gives a host to push notifications to it
+/// ([`Request::PushGrant`]).
+///
+/// It says where to post, what to post with and the key only the two of
+/// them hold, so the gateway and the push services carry text they cannot
+/// read.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PushGrant {
+	/// The push gateway's URL (`https://…`; `http://` only for this
+	/// machine's own, a test's).
+	pub gateway:  String,
+	/// The grant's id at the gateway (16 bytes, base64url without padding).
+	pub grant:    String,
+	/// Its secret there (32 bytes, base64url without padding).
+	pub secret:   String,
+	/// The AES-256-GCM key the phone opens the sealed text with.
+	pub key:      [u8; 32],
+	/// The phone's name, for logs and listings.
+	pub device:   String,
+	/// Push a pane that starts waiting on its user.
+	pub needs:    bool,
+	/// Push finished and failed turns.
+	pub turns:    bool,
+	/// Post what the host's agents do to the phone's live surface (an iOS
+	/// Live Activity, an Android Live Update) and take its answers
+	/// ([`ACTIVITY_LEVEL`]); false from a phone that knows none.
+	pub activity: bool,
+}
+
+/// Without the secret and the key, which no log may hold.
+impl std::fmt::Debug for PushGrant {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("PushGrant")
+			.field("gateway", &self.gateway)
+			.field("grant", &self.grant)
+			.field("device", &self.device)
+			.field("needs", &self.needs)
+			.field("turns", &self.turns)
+			.field("activity", &self.activity)
+			.finish_non_exhaustive()
+	}
 }
 
 /// A plugin block type a pane runs in place of a program.
@@ -821,6 +1015,22 @@ pub enum ClientKind {
 	/// A client on another machine, through the network service (the daemon
 	/// says so; a hello cannot claim it).
 	Remote,
+	/// The tray icon's helper on the daemon's machine ([`TRAY_LEVEL`]):
+	/// gets answers and what it follows, no screens or output. Only its
+	/// hello says so: the daemon lists it among no clients ([`Inspect`],
+	/// client [`Event`]s, [`Summary::clients`]), so that a build from
+	/// before the tray never reads a kind it does not know.
+	Tray,
+}
+
+impl ClientKind {
+	/// Whether it is a window, on the daemon's machine or another: it
+	/// shows panes, so it gets their screens and output and counts where
+	/// the daemon asks who looks at a window key. A script and the tray do
+	/// neither.
+	pub const fn is_window(self) -> bool {
+		matches!(self, Self::Window | Self::Remote)
+	}
 }
 
 /// When a [`Request::Wait`] is answered.
@@ -1120,6 +1330,80 @@ pub struct TmuxOverlay {
 	/// It is its window's active pane: the tmux client's keys reach its
 	/// program.
 	pub active: bool,
+}
+
+/// What a daemon's panes ask of their user and who looks at them
+/// ([`Reply::Attention`]): what a tray icon or a phone's notifications
+/// show without a window.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Summary {
+	/// Every pane of every window key, by id (tmux mirrors aside).
+	pub panes:    Vec<PaneSummary>,
+	/// How many panes' programs still run.
+	pub running:  u32,
+	/// How many panes are [`AttentionState::Working`].
+	pub working:  u32,
+	/// How many panes are [`AttentionState::Waiting`].
+	pub waiting:  u32,
+	/// The window keys a window shows, in order (empty: the first
+	/// window's).
+	pub attached: Vec<String>,
+	/// The window keys whose structure the daemon keeps while no window
+	/// shows them, in order.
+	pub kept:     Vec<String>,
+	/// The windows attached, by connection id; scripts are not listed.
+	pub clients:  Vec<ClientSummary>,
+	/// The executable the daemon started from changed on disk since (an
+	/// update is installed): [`Request::Restart`] has it become that build
+	/// ([`TRAY_LEVEL`]).
+	pub outdated: bool,
+}
+
+/// One pane in a [`Summary`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaneSummary {
+	/// The pane.
+	pub pane:     u64,
+	/// The window key whose windows show it.
+	pub window:   String,
+	/// What to call it: the title its program set, else its program's
+	/// name.
+	pub label:    String,
+	/// The program it runs.
+	pub program:  String,
+	/// Its working directory ([`PaneInfo::cwd`]).
+	pub cwd:      String,
+	/// What its program is doing.
+	pub state:    AttentionState,
+	/// What its program said of that state: its status report's `msg`
+	/// (OSC 7501), or the notification it waits with; empty when it said
+	/// nothing.
+	pub message:  String,
+	/// Milliseconds since it entered `state`.
+	pub state_ms: u64,
+	/// The structured approval it waits on, while it waits on one.
+	pub approval: Option<Approval>,
+	/// An attached window shows it now ([`Request::Shown`]; never for a
+	/// window before [`PULL_LEVEL`], which does not say).
+	pub shown:    bool,
+}
+
+/// One attached window in a [`Summary`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClientSummary {
+	/// Its connection id ([`ClientInfo::conn`]).
+	pub conn:    u64,
+	/// What it is: [`ClientKind::Window`] on the daemon's machine,
+	/// [`ClientKind::Remote`] on another.
+	pub kind:    ClientKind,
+	/// The window key it shows.
+	pub window:  String,
+	/// It is the window focused last ([`Request::Focus`]).
+	pub focused: bool,
+	/// Who a [`ClientKind::Remote`] one is, as the network service
+	/// verified it (its identity chain spelled out); `None` for a window on
+	/// the daemon's machine.
+	pub label:   Option<String>,
 }
 
 /// One client in an [`Inspect`] or a client [`Event`].
@@ -1743,6 +2027,40 @@ pub enum Reply {
 		/// The panes.
 		panes: Vec<u64>,
 	},
+	/// What the daemon's panes ask of their user and who looks at them,
+	/// for a client that follows it ([`Request::Attention`]).
+	Attention(Summary),
+	/// The answer to [`Request::Shutdown`] `id`; when the daemon stops,
+	/// said before any window is told to quit.
+	Shutdown {
+		/// The request.
+		id:      u64,
+		/// What became of it.
+		outcome: Stop,
+	},
+	/// The daemon stops for its user ([`Request::Shutdown`]), or its tray
+	/// is no longer wanted: a window quits as its Quit command does, every
+	/// window of its process, and starts neither Tern nor a daemon again;
+	/// the tray exits.
+	Quit,
+	/// Show this ([`Request::Show`]), told to one window on the daemon's
+	/// machine.
+	Show(Show),
+	/// The answer to [`Request::Show`] `id`.
+	Shown {
+		/// The request.
+		id:     u64,
+		/// A window was told; false: none is attached on the daemon's
+		/// machine.
+		window: bool,
+	},
+	/// The answer to [`Request::PushGrant`] `id` ([`PUSH_LEVEL`]).
+	PushGrant {
+		/// The request.
+		id:    u64,
+		/// Why the daemon does not keep the grant; `None`: it does.
+		error: Option<String>,
+	},
 	/// The answer to [`Request::HostSettings`]: the machine's host
 	/// preferences after the patch, if any.
 	HostSettings {
@@ -2236,6 +2554,7 @@ const fn client_kind_code(kind: ClientKind) -> i32 {
 		ClientKind::Window => pb::ClientKind::Window as i32,
 		ClientKind::Cli => pb::ClientKind::Cli as i32,
 		ClientKind::Remote => pb::ClientKind::Remote as i32,
+		ClientKind::Tray => pb::ClientKind::Tray as i32,
 	}
 }
 
@@ -2245,6 +2564,64 @@ fn client_kind_of(v: i32) -> Result<ClientKind, DecodeError> {
 		pb::ClientKind::Window => ClientKind::Window,
 		pb::ClientKind::Cli => ClientKind::Cli,
 		pb::ClientKind::Remote | pb::ClientKind::Unspecified => ClientKind::Remote,
+		pb::ClientKind::Tray => ClientKind::Tray,
+	})
+}
+
+impl From<&Show> for pb::Show {
+	fn from(show: &Show) -> Self {
+		use pb::show::What;
+		let what = match show {
+			Show::Front => What::Front(pb::show::Front {}),
+			Show::Toggle => What::Toggle(pb::show::Toggle {}),
+			&Show::Pane(pane) => What::Pane(pb::show::Pane { pane }),
+			Show::NewWindow => What::NewWindow(pb::show::NewWindow {}),
+			Show::Window(key) => What::Window(pb::show::Window { key: key.clone() }),
+			Show::Settings => What::Settings(pb::show::Settings {}),
+			Show::Pairing => What::Pairing(pb::show::Pairing {}),
+		};
+		Self { what: Some(what) }
+	}
+}
+
+impl From<&Stop> for reply::shutdown::Outcome {
+	fn from(stop: &Stop) -> Self {
+		use reply::shutdown::{Confirm, Refused, Stopping};
+		match stop {
+			&Stop::Stopping { programs, working } => Self::Stopping(Stopping { programs, working }),
+			&Stop::Confirm { programs, working } => Self::Confirm(Confirm { programs, working }),
+			Stop::Refused { reason } => Self::Refused(Refused { reason: reason.clone() }),
+		}
+	}
+}
+
+impl From<reply::shutdown::Outcome> for Stop {
+	fn from(outcome: reply::shutdown::Outcome) -> Self {
+		use reply::shutdown::Outcome;
+		match outcome {
+			Outcome::Stopping(m) => Self::Stopping { programs: m.programs, working: m.working },
+			Outcome::Confirm(m) => Self::Confirm { programs: m.programs, working: m.working },
+			Outcome::Refused(m) => Self::Refused { reason: m.reason },
+		}
+	}
+}
+
+/// What message `show` asks to be shown: `Malformed` when it is missing,
+/// `Unknown` when a newer build's.
+fn show_of(show: Option<pb::Show>) -> Result<Show, DecodeError> {
+	use pb::show::What;
+	let what = show
+		.ok_or(DecodeError::Malformed)?
+		.what
+		.ok_or(DecodeError::Unknown)?;
+	Ok(match what {
+		What::Front(_) => Show::Front,
+		What::Toggle(_) => Show::Toggle,
+		What::Pane(m) => Show::Pane(m.pane),
+		What::NewWindow(_) => Show::NewWindow,
+		What::Window(m) => Show::Window(m.key),
+		What::Settings(_) => Show::Settings,
+		What::Pairing(_) => Show::Pairing,
 	})
 }
 
@@ -2533,6 +2910,182 @@ impl TryFrom<pb::ClientInfo> for ClientInfo {
 			kind:     client_kind_of(pb.kind)?,
 			since:    pb.since,
 			window:   pb.window,
+		})
+	}
+}
+
+/// `state` on the wire.
+const fn attention_code(state: AttentionState) -> i32 {
+	(match state {
+		AttentionState::Idle => pb::AttentionState::Idle,
+		AttentionState::Working => pb::AttentionState::Working,
+		AttentionState::Waiting => pb::AttentionState::Waiting,
+		AttentionState::Finished => pb::AttentionState::Finished,
+		AttentionState::Failed => pb::AttentionState::Failed,
+	}) as i32
+}
+
+/// The attention state of wire value `v`.
+fn attention_of(v: i32) -> Result<AttentionState, DecodeError> {
+	Ok(match enum_of(v, pb::AttentionState::Unspecified)? {
+		pb::AttentionState::Unspecified | pb::AttentionState::Idle => AttentionState::Idle,
+		pb::AttentionState::Working => AttentionState::Working,
+		pb::AttentionState::Waiting => AttentionState::Waiting,
+		pb::AttentionState::Finished => AttentionState::Finished,
+		pb::AttentionState::Failed => AttentionState::Failed,
+	})
+}
+
+impl From<&Approval> for pb::Approval {
+	fn from(approval: &Approval) -> Self {
+		Self {
+			surface: approval.surface.clone(),
+			node:    approval.node.clone(),
+			scopes:  approval.scopes,
+		}
+	}
+}
+
+impl From<pb::Approval> for Approval {
+	fn from(pb: pb::Approval) -> Self {
+		Self { surface: pb.surface, node: pb.node, scopes: pb.scopes }
+	}
+}
+
+impl From<&PaneSummary> for pb::PaneSummary {
+	fn from(pane: &PaneSummary) -> Self {
+		Self {
+			pane:     pane.pane,
+			window:   pane.window.clone(),
+			label:    pane.label.clone(),
+			program:  pane.program.clone(),
+			cwd:      pane.cwd.clone(),
+			state:    attention_code(pane.state),
+			message:  pane.message.clone(),
+			state_ms: pane.state_ms,
+			approval: pane.approval.as_ref().map(pb::Approval::from),
+			shown:    pane.shown,
+		}
+	}
+}
+
+impl TryFrom<pb::PaneSummary> for PaneSummary {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::PaneSummary) -> Result<Self, DecodeError> {
+		Ok(Self {
+			pane:     pb.pane,
+			window:   pb.window,
+			label:    pb.label,
+			program:  pb.program,
+			cwd:      pb.cwd,
+			state:    attention_of(pb.state)?,
+			message:  pb.message,
+			state_ms: pb.state_ms,
+			approval: pb.approval.map(Approval::from),
+			shown:    pb.shown,
+		})
+	}
+}
+
+impl From<&ClientSummary> for pb::ClientSummary {
+	fn from(client: &ClientSummary) -> Self {
+		Self {
+			conn:    client.conn,
+			kind:    client_kind_code(client.kind),
+			window:  client.window.clone(),
+			focused: client.focused,
+			label:   client.label.clone(),
+		}
+	}
+}
+
+impl TryFrom<pb::ClientSummary> for ClientSummary {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::ClientSummary) -> Result<Self, DecodeError> {
+		Ok(Self {
+			conn:    pb.conn,
+			kind:    client_kind_of(pb.kind)?,
+			window:  pb.window,
+			focused: pb.focused,
+			label:   pb.label,
+		})
+	}
+}
+
+impl From<&Summary> for reply::Attention {
+	fn from(summary: &Summary) -> Self {
+		Self {
+			panes:    summary.panes.iter().map(pb::PaneSummary::from).collect(),
+			running:  summary.running,
+			working:  summary.working,
+			waiting:  summary.waiting,
+			attached: summary.attached.clone(),
+			kept:     summary.kept.clone(),
+			clients:  summary
+				.clients
+				.iter()
+				.map(pb::ClientSummary::from)
+				.collect(),
+			outdated: summary.outdated,
+		}
+	}
+}
+
+impl TryFrom<reply::Attention> for Summary {
+	type Error = DecodeError;
+
+	fn try_from(pb: reply::Attention) -> Result<Self, DecodeError> {
+		Ok(Self {
+			panes:    pb
+				.panes
+				.into_iter()
+				.map(PaneSummary::try_from)
+				.collect::<Result<_, _>>()?,
+			running:  pb.running,
+			working:  pb.working,
+			waiting:  pb.waiting,
+			attached: pb.attached,
+			kept:     pb.kept,
+			clients:  pb
+				.clients
+				.into_iter()
+				.map(ClientSummary::try_from)
+				.collect::<Result<_, _>>()?,
+			outdated: pb.outdated,
+		})
+	}
+}
+
+impl From<&PushGrant> for pb::PushGrant {
+	fn from(grant: &PushGrant) -> Self {
+		Self {
+			gateway:  grant.gateway.clone(),
+			grant:    grant.grant.clone(),
+			secret:   grant.secret.clone(),
+			key:      Bytes::copy_from_slice(&grant.key),
+			device:   grant.device.clone(),
+			needs:    grant.needs,
+			turns:    grant.turns,
+			activity: grant.activity,
+		}
+	}
+}
+
+impl TryFrom<pb::PushGrant> for PushGrant {
+	type Error = DecodeError;
+
+	fn try_from(pb: pb::PushGrant) -> Result<Self, DecodeError> {
+		Ok(Self {
+			gateway:  pb.gateway,
+			grant:    pb.grant,
+			secret:   pb.secret,
+			key:      <[u8; 32]>::try_from(&pb.key[..]).map_err(|_| DecodeError::Malformed)?,
+			device:   pb.device,
+			needs:    pb.needs,
+			turns:    pb.turns,
+			activity: pb.activity,
 		})
 	}
 }
@@ -2925,6 +3478,21 @@ impl From<&Request> for pb::Request {
 				Kind::HistoryPage(request::HistoryPage { pane, before, max, generation })
 			},
 			Request::Shown { panes } => Kind::Shown(request::Shown { panes: panes.clone() }),
+			&Request::Attention { on } => Kind::Attention(request::Attention { on }),
+			&Request::Shutdown { id, confirmed } => {
+				Kind::Shutdown(request::Shutdown { id, confirmed })
+			},
+			Request::Show { id, what } => {
+				Kind::Show(request::Show { id: *id, what: Some(pb::Show::from(what)) })
+			},
+			Request::PushGrant { id, grant } => Kind::PushGrant(request::PushGrant {
+				id:    *id,
+				grant: Some(pb::PushGrant::from(grant)),
+			}),
+			Request::PushRevoke { grant } => {
+				Kind::PushRevoke(request::PushRevoke { grant: grant.clone() })
+			},
+			&Request::Presence { active } => Kind::Presence(request::Presence { active }),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -3080,6 +3648,15 @@ impl TryFrom<pb::Request> for Request {
 				generation: m.generation,
 			},
 			Kind::Shown(m) => Self::Shown { panes: m.panes },
+			Kind::Attention(m) => Self::Attention { on: m.on },
+			Kind::Shutdown(m) => Self::Shutdown { id: m.id, confirmed: m.confirmed },
+			Kind::Show(m) => Self::Show { id: m.id, what: show_of(m.what)? },
+			Kind::PushGrant(m) => Self::PushGrant {
+				id:    m.id,
+				grant: m.grant.ok_or(DecodeError::Malformed)?.try_into()?,
+			},
+			Kind::PushRevoke(m) => Self::PushRevoke { grant: m.grant },
+			Kind::Presence(m) => Self::Presence { active: m.active },
 		})
 	}
 }
@@ -3289,6 +3866,16 @@ impl From<&Reply> for pb::Reply {
 				settings: settings.clone(),
 				error:    error.clone(),
 			}),
+			Reply::Attention(summary) => Kind::Attention(reply::Attention::from(summary)),
+			Reply::Shutdown { id, outcome } => {
+				Kind::Shutdown(reply::Shutdown { id: *id, outcome: Some(outcome.into()) })
+			},
+			Reply::Quit => Kind::Quit(reply::Quit {}),
+			Reply::Show(what) => Kind::Show(reply::Show { what: Some(pb::Show::from(what)) }),
+			&Reply::Shown { id, window } => Kind::Shown(reply::Shown { id, window }),
+			Reply::PushGrant { id, error } => {
+				Kind::PushGrant(reply::PushGrant { id: *id, error: error.clone() })
+			},
 			&Reply::Synced { pane, seq, lines, replayed, gone, generation } => {
 				Kind::Synced(reply::Synced { pane, seq, lines, replayed, gone, generation })
 			},
@@ -3410,6 +3997,15 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Restart(m) => Self::Restart { id: m.id, windows: m.windows, kept: m.kept },
 			Kind::Panes(m) => Self::Panes { epoch: m.epoch, panes: m.panes },
 			Kind::HostSettings(m) => Self::HostSettings { settings: m.settings, error: m.error },
+			Kind::Attention(m) => Self::Attention(m.try_into()?),
+			// An outcome this build does not know is a newer daemon's.
+			Kind::Shutdown(m) => {
+				Self::Shutdown { id: m.id, outcome: m.outcome.ok_or(DecodeError::Unknown)?.into() }
+			},
+			Kind::Quit(_) => Self::Quit,
+			Kind::Show(m) => Self::Show(show_of(m.what)?),
+			Kind::Shown(m) => Self::Shown { id: m.id, window: m.window },
+			Kind::PushGrant(m) => Self::PushGrant { id: m.id, error: m.error },
 			Kind::Synced(m) => Self::Synced {
 				pane:       m.pane,
 				seq:        m.seq,
@@ -3755,7 +4351,7 @@ mod tests {
 			window: window.to_owned(),
 			fresh: false,
 		};
-		let requests = [
+		let requests = vec![
 			hello(None, ClientKind::Window, ""),
 			hello(None, ClientKind::Window, "2"),
 			Request::Hello {
@@ -3977,6 +4573,35 @@ mod tests {
 			Request::Blobs { pane: 7, ids: Vec::new() },
 			Request::TmuxWindow { pane: 7, window: 3 },
 			Request::TmuxPane { pane: 9 },
+			Request::Attention { on: true },
+			Request::Attention { on: false },
+			Request::Shutdown { id: 6, confirmed: false },
+			Request::Shutdown { id: 6, confirmed: true },
+			Request::Show { id: 7, what: Show::Front },
+			Request::Show { id: 8, what: Show::Toggle },
+			Request::Show { id: 9, what: Show::Pane(u64::MAX) },
+			Request::Show { id: 10, what: Show::NewWindow },
+			Request::Show { id: 11, what: Show::Window(String::new()) },
+			Request::Show { id: 12, what: Show::Window(String::from("ü2")) },
+			Request::Show { id: 13, what: Show::Settings },
+			Request::Show { id: 14, what: Show::Pairing },
+			hello(None, ClientKind::Tray, ""),
+			Request::PushGrant {
+				id:    u64::MAX,
+				grant: PushGrant {
+					gateway:  String::from("https://push.stencil.so"),
+					grant:    String::from("EBESExQVFhcYGRobHB0eHw"),
+					secret:   String::from("ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"),
+					key:      std::array::from_fn(|i| u8::try_from(255 - i).expect("a byte")),
+					device:   String::from("Zoë’s iPhone"),
+					needs:    true,
+					turns:    false,
+					activity: true,
+				},
+			},
+			Request::PushRevoke { grant: String::from("EBESExQVFhcYGRobHB0eHw") },
+			Request::Presence { active: true },
+			Request::Presence { active: false },
 		];
 		for message in requests {
 			let mut stream = Vec::new();
@@ -4044,6 +4669,97 @@ mod tests {
 				settings: String::from("{}"),
 				error:    String::from("`font_size` is not a host preference"),
 			},
+			Reply::PushGrant { id: 9, error: None },
+			Reply::PushGrant { id: 9, error: Some(String::from("only a paired phone may")) },
+			Reply::Attention(Summary::default()),
+			Reply::Attention(Summary {
+				panes:    vec![
+					PaneSummary {
+						pane:     2,
+						window:   String::new(),
+						label:    String::from("omp"),
+						program:  String::from("/bin/zsh"),
+						cwd:      String::from("/home/a/ü"),
+						state:    AttentionState::Waiting,
+						message:  String::from("Allow edit?"),
+						state_ms: 1 << 40,
+						approval: Some(Approval {
+							surface: String::from("main"),
+							node:    String::from("tool-7"),
+							scopes:  true,
+						}),
+						shown:    true,
+					},
+					PaneSummary {
+						pane:     9,
+						window:   String::from("2"),
+						label:    String::new(),
+						program:  String::new(),
+						cwd:      String::new(),
+						state:    AttentionState::Idle,
+						message:  String::new(),
+						state_ms: 0,
+						approval: None,
+						shown:    false,
+					},
+					PaneSummary {
+						pane:     10,
+						window:   String::from("2"),
+						label:    String::from("build"),
+						program:  String::from("make"),
+						cwd:      String::from("/src"),
+						state:    AttentionState::Failed,
+						message:  String::new(),
+						state_ms: 12,
+						approval: Some(Approval {
+							surface: String::new(),
+							node:    String::new(),
+							scopes:  false,
+						}),
+						shown:    false,
+					},
+				],
+				running:  3,
+				working:  1,
+				waiting:  u32::MAX,
+				attached: vec![String::new(), String::from("2")],
+				kept:     vec![String::from("3")],
+				clients:  vec![
+					ClientSummary {
+						conn:    1,
+						kind:    ClientKind::Window,
+						window:  String::new(),
+						focused: true,
+						label:   None,
+					},
+					ClientSummary {
+						conn:    u64::MAX,
+						kind:    ClientKind::Remote,
+						window:  String::from("2"),
+						focused: false,
+						label:   Some(String::from("alice@github via tailscale from laptop")),
+					},
+				],
+				outdated: true,
+			}),
+			Reply::Attention(Summary {
+				panes: [AttentionState::Working, AttentionState::Finished]
+					.into_iter()
+					.map(|state| PaneSummary {
+						pane: 1,
+						window: String::new(),
+						label: String::new(),
+						program: String::new(),
+						cwd: String::new(),
+						state,
+						message: String::new(),
+						state_ms: 0,
+						approval: None,
+						shown: false,
+					})
+					.collect(),
+				..Summary::default()
+			}),
 			Reply::Synced {
 				pane:       2,
 				seq:        7,
@@ -4258,6 +4974,21 @@ mod tests {
 			Reply::Restart { id: 5, windows: 2, kept: None },
 			Reply::Restart { id: 5, windows: 0, kept: Some(String::from("ü")) },
 			Reply::RestartFailed { error: String::from("cannot start ü") },
+			Reply::Shutdown { id: 6, outcome: Stop::Stopping { programs: 4, working: 2 } },
+			Reply::Shutdown { id: 6, outcome: Stop::Stopping { programs: 0, working: 0 } },
+			Reply::Shutdown { id: 6, outcome: Stop::Confirm { programs: u32::MAX, working: 1 } },
+			Reply::Shutdown { id: 6, outcome: Stop::Refused { reason: String::from("ü") } },
+			Reply::Quit,
+			Reply::Show(Show::Front),
+			Reply::Show(Show::Toggle),
+			Reply::Show(Show::Pane(7)),
+			Reply::Show(Show::NewWindow),
+			Reply::Show(Show::Window(String::from("ü2"))),
+			Reply::Show(Show::Settings),
+			Reply::Show(Show::Pairing),
+			Reply::Shown { id: 7, window: true },
+			Reply::Shown { id: 8, window: false },
+			Reply::Attention(Summary { outdated: true, ..Summary::default() }),
 		];
 		for message in replies {
 			let route = match &message {
@@ -4660,6 +5391,42 @@ mod tests {
 			})),
 		};
 		assert_eq!(Reply::decode(missing.encode_to_vec().into()), Err(DecodeError::Malformed));
+	}
+
+	#[test]
+	fn a_push_grant_without_its_grant_or_with_a_key_of_another_size_is_malformed() {
+		let said = |grant: Option<pb::PushGrant>| {
+			let kind = request::Kind::PushGrant(request::PushGrant { id: 1, grant });
+			Request::decode(pb::Request { kind: Some(kind) }.encode_to_vec().into())
+		};
+		let keyed =
+			|len: usize| pb::PushGrant { key: Bytes::from(vec![7; len]), ..pb::PushGrant::default() };
+		assert_eq!(said(None), Err(DecodeError::Malformed));
+		assert_eq!(said(Some(keyed(31))), Err(DecodeError::Malformed));
+		assert_eq!(said(Some(keyed(33))), Err(DecodeError::Malformed));
+		assert!(
+			matches!(said(Some(keyed(32))), Ok(Request::PushGrant { grant, .. }) if grant.key == [7; 32])
+		);
+	}
+
+	#[test]
+	fn a_grant_from_a_phone_before_activities_asks_for_none() {
+		let asked = pb::PushGrant {
+			key: Bytes::from(vec![7; 32]),
+			needs: true,
+			activity: true,
+			..pb::PushGrant::default()
+		};
+		let newer = asked.encode_to_vec();
+		// Field 8, a varint: what a phone before level 51 never writes.
+		let older = newer
+			.strip_suffix(&[0x40, 1])
+			.expect("the activity field comes last");
+		let read = |bytes: &[u8]| {
+			PushGrant::try_from(pb::PushGrant::decode(bytes).expect("a grant")).expect("well-formed")
+		};
+		assert!(read(&newer).activity && read(&newer).needs);
+		assert!(!read(older).activity && read(older).needs);
 	}
 
 	#[test]

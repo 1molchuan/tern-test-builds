@@ -182,7 +182,7 @@ export function commands(z: Zod): Command[] {
       bare(
          'system',
          'read',
-         'System integration state: pending dialogs (ids), notifications, badge, progress, title, recent documents, global shortcuts, secure input, accent, displays and a log of one-shot requests (dialogs, shell calls, clipboard writes).'
+         'System integration state: pending dialogs (ids), notifications, push (whether the app registered, and the grants it set keys for), badge, progress, title, recent documents, global shortcuts, secure input, accent, displays and a log of one-shot requests (dialogs, shell calls, clipboard writes).'
       ),
       def({
          name: 'css',
@@ -681,6 +681,42 @@ export function commands(z: Zod): Command[] {
          description: 'A power or session change.',
          params: params({ event: z.enum(['suspend', 'resume', 'lock', 'unlock']) }),
          line: p => `power ${p.event}`,
+      }),
+      def({
+         name: 'app-phase',
+         tier: 'write',
+         description: 'A phone app becomes active, is interrupted or leaves the screen.',
+         params: params({ phase: z.enum(['active', 'inactive', 'background']) }),
+         line: p => `app-phase ${p.phase}`,
+      }),
+      def({
+         name: 'push-token',
+         tier: 'write',
+         description:
+            "The push service answers the app's push registration with a device `token`, or refuses it with `fail` (the reason). Sent again with another token, the system replaced it. Headless: fails until the app registered (gui_system shows push.registering).",
+         params: params({ token: z.string().optional(), fail: z.string().optional() }),
+         line: p => (p.fail === undefined ? `push-token ${quote(p.token ?? '')}` : `push-token fail ${quote(p.fail)}`),
+      }),
+      def({
+         name: 'live-activity-token',
+         tier: 'write',
+         description:
+            "The system gives the app the push token of its live activity `id` (omit `id`: the token that starts one by push). Omit `token` to take that token away. gui_system lists the shown activities under liveActivities.shown.",
+         params: params({ id: z.string().optional(), token: z.string().optional() }),
+         line: p =>
+            words(
+               'live-activity-token',
+               p.id === undefined ? undefined : quote(p.id),
+               p.token === undefined ? 'none' : quote(p.token),
+            ),
+      }),
+      def({
+         name: 'live-activity-answer',
+         tier: 'write',
+         description:
+            'Press a button on live activity `id`: `answer` (allow-once, allow-session, deny) to the question `ask`. The activity need not be shown: the system delivers it to an app it launched for it too.',
+         params: params({ id: z.string(), ask: z.string(), answer: z.string() }),
+         line: p => `live-activity-answer ${quote(p.id)} ${quote(p.ask)} ${quote(p.answer)}`,
       }),
       def({
          name: 'share-finish',

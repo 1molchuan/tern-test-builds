@@ -83,6 +83,9 @@ pub enum Source {
 	/// Upload completion.
 	#[cfg(not(target_arch = "wasm32"))]
 	Upload,
+	/// The push worker's grants, and a pushed notification's click to follow.
+	#[cfg(not(target_arch = "wasm32"))]
+	Push,
 	/// Searches predicted for browser blocks' address fields.
 	#[cfg(not(target_arch = "wasm32"))]
 	Predictions,

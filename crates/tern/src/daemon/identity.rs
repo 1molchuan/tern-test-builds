@@ -110,7 +110,7 @@ impl fmt::Display for Hop {
 
 /// The acting principal, verification method and local user of an
 /// [`Identity`]: what parked state is bound to.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Actor {
 	/// Who (see [`Hop::principal`]).
 	pub principal: String,

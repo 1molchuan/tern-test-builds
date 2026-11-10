@@ -31,6 +31,19 @@
 //!   its arguments (from this process's working directory; its `--open-url` /
 //!   `--open-file` requests arrive as their own events).
 //! - `power suspend|resume|lock|unlock`: a power or session change.
+//! - `app-phase active|inactive|background`: a phone app becomes active, is
+//!   interrupted or leaves the screen.
+//! - `push-token TOKEN`, `push-token fail "REASON"`: the push service answers
+//!   [`System::register_push`](crate::System::register_push) with a device
+//!   token (reported as an APNs sandbox one) or refuses; said again, the system
+//!   replaced the token. Headless it fails until the document registered.
+//! - `live-activity-token [ID] TOKEN|none`: the system gives the push token of
+//!   the live surface `ID`
+//!   ([`System::live_activity`](crate::System::live_activity)), or without `ID`
+//!   the token that starts one by push; `none`: that token is gone.
+//! - `live-activity-answer ID ASK ANSWER`: the user presses the button `ANSWER`
+//!   (`allow-once`, `deny`, …) for question `ASK` on the live surface `ID`,
+//!   shown or not: the system delivers it to an app it launched for it too.
 //! - `share-finish [SERVICE|cancel]`: the share UI
 //!   ([`System::share`](crate::System::share)) closes having shared through
 //!   `SERVICE` (default `cancel`: nothing shared); fails when none is shown.
@@ -39,7 +52,8 @@
 use std::path::PathBuf;
 
 use stencil_platform::{
-	Accelerator, GlobalInput, HapticOutcome, HostError, Permission, PowerEvent,
+	Accelerator, AppPhase, GlobalInput, HapticOutcome, HostError, Permission, PowerEvent,
+	PushService, PushToken,
 };
 use stencil_window::grammar::{Args, CommandSet, Form, Token};
 
@@ -50,8 +64,8 @@ pub const COMMANDS: CommandSet = CommandSet::new("system", &[
 		"",
 		"dialogs, haptic capability and requests, notifications, shell calls, shares, Dock and \
 		 window state, associations, input monitor, permissions, sounds (answered by dialog, \
-		 haptic-reply, notification-click, global-shortcut, global-input, permission, share-finish, \
-		 …)",
+		 haptic-reply, notification-click, push-token, live-activity-token, live-activity-answer, \
+		 global-shortcut, global-input, permission, share-finish, …)",
 	),
 	Form::text(
 		"dialog",
@@ -77,6 +91,23 @@ pub const COMMANDS: CommandSet = CommandSet::new("system", &[
 	Form::text("open-url", "URL", "the system asks the app to open a URL"),
 	Form::text("second-instance", "[ARG...]", "a second launch hands over its arguments"),
 	Form::text("power", "suspend|resume|lock|unlock", "a power or session change"),
+	Form::text(
+		"app-phase",
+		"active|inactive|background",
+		"a phone app becomes active, is interrupted or leaves the screen",
+	),
+	Form::text(
+		"push-token",
+		"TOKEN | fail \"REASON\"",
+		"the push service answers a registration with a device token, or refuses",
+	),
+	Form::text(
+		"live-activity-token",
+		"[ID] TOKEN|none",
+		"the system gives a live surface's push token (no ID: the one that starts one), or takes it \
+		 away",
+	),
+	Form::text("live-activity-answer", "ID ASK ANSWER", "press a button on a live surface"),
 	Form::text("share-finish", "[SERVICE|cancel]", "the share UI closes (headless)"),
 ]);
 
@@ -104,10 +135,15 @@ pub enum DialogAnswer {
 pub enum Word {
 	/// `system`: the targeted document's system integration as JSON:
 	/// pending `dialogs` (id, kind and spec), posted `notifications`,
+	/// `push` (whether registration was asked and the grants keys are set
+	/// for, never the keys), `liveActivities` (whether they are `available`
+	/// and the ones `shown`, each with its state),
 	/// `badge`, `progress`, `title`, `edited`, `represented`, `recent`
 	/// documents, global `shortcuts`, `sleep`, `secure_input` (keystrokes
 	/// hidden from other processes: the window is focused and the app or a
-	/// focused password field asks), the `accent` and `displays` snapshots,
+	/// focused password field asks), `backgroundGrace` (a phone app asked
+	/// to keep running a while after leaving the screen), the `accent` and
+	/// `displays` snapshots,
 	/// and a `log` of the latest one-shot requests.
 	Inspect,
 	/// `dialog [ID] open PATH... | save PATH | cancel | button N
@@ -153,6 +189,30 @@ pub enum Word {
 	SecondInstance(Vec<String>),
 	/// `power suspend|resume|lock|unlock`: a power or session change.
 	Power(PowerEvent),
+	/// `app-phase active|inactive|background`: where a phone app is for its
+	/// user.
+	AppPhase(AppPhase),
+	/// `push-token TOKEN` or `push-token fail "REASON"`: the push service's
+	/// answer to a registration.
+	PushToken(Result<PushToken, String>),
+	/// `live-activity-token [ID] TOKEN|none`: a live surface's push token
+	/// arrives or goes.
+	LiveActivityToken {
+		/// The surface; `None`: the token that starts one by push.
+		id:    Option<String>,
+		/// The token; `None`: it is gone.
+		token: Option<String>,
+	},
+	/// `live-activity-answer ID ASK ANSWER`: a button on a live surface is
+	/// pressed.
+	LiveActivityAnswer {
+		/// The surface.
+		id:     String,
+		/// The question answered.
+		ask:    String,
+		/// The answer.
+		answer: String,
+	},
 	/// `share-finish [SERVICE|cancel]`: the shown share UI closes, shared
 	/// through the service (`None`: canceled).
 	ShareFinish(Option<String>),
@@ -164,6 +224,13 @@ const POWER_EVENTS: [(&str, PowerEvent); 4] = [
 	("resume", PowerEvent::Resume),
 	("lock", PowerEvent::Lock),
 	("unlock", PowerEvent::Unlock),
+];
+
+/// The `app-phase` command's phases by name.
+const APP_PHASES: [(&str, AppPhase); 3] = [
+	("active", AppPhase::Active),
+	("inactive", AppPhase::Inactive),
+	("background", AppPhase::Background),
 ];
 
 impl Word {
@@ -240,6 +307,59 @@ impl Word {
 							format!("power: expected suspend|resume|lock|unlock, got {word:?}")
 						})?,
 				)
+			},
+			"app-phase" => {
+				let word = a.text()?;
+				Self::AppPhase(
+					APP_PHASES
+						.iter()
+						.find(|(name, _)| *name == word)
+						.map(|(_, phase)| *phase)
+						.ok_or_else(|| {
+							format!("app-phase: expected active|inactive|background, got {word:?}")
+						})?,
+				)
+			},
+			"push-token" => match a.args {
+				[fail, reason] if fail.text == "fail" => Self::PushToken(Err(reason.text.clone())),
+				[token] => Self::PushToken(Ok(PushToken {
+					service: PushService::Apns { sandbox: true },
+					token:   token.text.clone(),
+				})),
+				_ => {
+					return Err(format!(
+						"push-token: expected TOKEN | fail \"REASON\", got {} argument(s)",
+						a.len()
+					));
+				},
+			},
+			"live-activity-token" => {
+				let token = |word: &Token| (word.text != "none").then(|| word.text.clone());
+				match a.args {
+					[word] => Self::LiveActivityToken { id: None, token: token(word) },
+					[id, word] => {
+						Self::LiveActivityToken { id: Some(id.text.clone()), token: token(word) }
+					},
+					_ => {
+						return Err(format!(
+							"live-activity-token: expected [ID] TOKEN|none, got {} argument(s)",
+							a.len()
+						));
+					},
+				}
+			},
+			"live-activity-answer" => match a.args {
+				[id, ask, answer] => Self::LiveActivityAnswer {
+					id:     id.text.clone(),
+					ask:    ask.text.clone(),
+					answer: answer.text.clone(),
+				},
+				_ => {
+					return Err(format!(
+						"live-activity-answer: expected ID ASK ANSWER, got {} argument(s)",
+						a.len()
+					));
+				},
 			},
 			"share-finish" => match a.args {
 				[] => Self::ShareFinish(None),
@@ -365,6 +485,14 @@ mod tests {
 			"second-instance --repo \"\" /tmp",
 			"second-instance",
 			"power lock",
+			"app-phase background",
+			"push-token 00ff17",
+			"push-token fail \"no network\"",
+			"live-activity-token 80af",
+			"live-activity-token g1 80b0",
+			"live-activity-token g1 none",
+			"live-activity-token none",
+			"live-activity-answer g1 ask-7 allow-once",
 			"share-finish com.apple.share.Mail.compose",
 			"share-finish cancel",
 			"share-finish",
@@ -394,6 +522,21 @@ mod tests {
 			Word::SecondInstance(vec!["--repo".to_owned(), String::new(), "/tmp".to_owned()]),
 			Word::SecondInstance(Vec::new()),
 			Word::Power(PowerEvent::Lock),
+			Word::AppPhase(AppPhase::Background),
+			Word::PushToken(Ok(PushToken {
+				service: PushService::Apns { sandbox: true },
+				token:   "00ff17".to_owned(),
+			})),
+			Word::PushToken(Err("no network".to_owned())),
+			Word::LiveActivityToken { id: None, token: Some("80af".to_owned()) },
+			Word::LiveActivityToken { id: Some("g1".to_owned()), token: Some("80b0".to_owned()) },
+			Word::LiveActivityToken { id: Some("g1".to_owned()), token: None },
+			Word::LiveActivityToken { id: None, token: None },
+			Word::LiveActivityAnswer {
+				id:     "g1".to_owned(),
+				ask:    "ask-7".to_owned(),
+				answer: "allow-once".to_owned(),
+			},
 			Word::ShareFinish(Some("com.apple.share.Mail.compose".to_owned())),
 			Word::ShareFinish(None),
 			Word::ShareFinish(None),
@@ -416,6 +559,30 @@ mod tests {
 			"global-shortcut: unknown accelerator modifier `Hyper` in \"Hyper+K\""
 		);
 		assert_eq!(line("power nap"), "power: expected suspend|resume|lock|unlock, got \"nap\"");
+		assert_eq!(
+			line("app-phase asleep"),
+			"app-phase: expected active|inactive|background, got \"asleep\""
+		);
+		assert_eq!(
+			line("push-token a b c"),
+			"push-token: expected TOKEN | fail \"REASON\", got 3 argument(s)"
+		);
+		assert_eq!(
+			line("push-token"),
+			"push-token: expected TOKEN | fail \"REASON\", got 0 argument(s)"
+		);
+		assert_eq!(
+			line("live-activity-token"),
+			"live-activity-token: expected [ID] TOKEN|none, got 0 argument(s)"
+		);
+		assert_eq!(
+			line("live-activity-token g1 80b0 extra"),
+			"live-activity-token: expected [ID] TOKEN|none, got 3 argument(s)"
+		);
+		assert_eq!(
+			line("live-activity-answer g1 deny"),
+			"live-activity-answer: expected ID ASK ANSWER, got 2 argument(s)"
+		);
 		assert_eq!(line("open-files"), "open-files: expected PATH...");
 		assert_eq!(
 			line("share-finish a b"),

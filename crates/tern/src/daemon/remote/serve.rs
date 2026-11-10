@@ -2255,7 +2255,9 @@ impl Attached {
 	}
 }
 
-/// This user's session daemon (user mode): found, or started.
+/// This user's session daemon (user mode): found, or started, unless its
+/// user stopped it at the machine (`daemon::held_refusal`): the client
+/// then hears that its sessions were stopped there.
 #[tracing::instrument(level = "debug", skip_all, name = "remote_attach")]
 async fn own_daemon() -> io::Result<AsyncClientStream> {
 	let socket = crate::daemon::socket_path()
@@ -2268,6 +2270,9 @@ async fn own_daemon() -> io::Result<AsyncClientStream> {
 			return Err(error);
 		},
 		Err(_) => {},
+	}
+	if let Some(why) = crate::daemon::held_refusal(&socket, &identity::hostname()) {
+		return Err(io::Error::other(why));
 	}
 	// What the daemon would refuse to start in, said here rather than as
 	// its socket missing.
@@ -2528,7 +2533,7 @@ async fn upstream(
 		// Before the hello reaches the daemon, so before any reply to it.
 		match &request {
 			Some(Request::Hello { version, .. }) => lanes.lock().greeted(*version),
-			// The daemon ignores it; it passes all the same.
+			// It passes all the same: the daemon notes what its windows show.
 			Some(Request::Shown { panes }) => lanes.lock().show(panes),
 			_ => {},
 		}

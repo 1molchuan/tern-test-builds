@@ -59,7 +59,7 @@ use std::{
 	io::{self, Write as _},
 	path::{Path, PathBuf},
 	thread::JoinHandle,
-	time::Duration,
+	time::{Duration, SystemTime},
 };
 
 use bytes::Bytes;
@@ -760,6 +760,52 @@ pub fn window_journals() -> Option<PathBuf> {
 	state_dir().map(|dir| dir.join("window-buffers"))
 }
 
+/// Where the daemon on `socket` says its user stopped its sessions (the
+/// held marker, see the [module docs](super#tray)): beside its state file
+/// ([`path`], [`marker_beside`]).
+pub(super) fn held_marker(socket: &Path) -> Option<PathBuf> {
+	path(socket).map(|state| marker_beside(&state))
+}
+
+/// The held marker of the daemon keeping its state in `state`: `held`
+/// beside `daemon.state` in the state directory, else `<name>.held` beside
+/// the state file (tests, daemons side by side), so that each daemon's
+/// marker holds only its own socket.
+fn marker_beside(state: &Path) -> PathBuf {
+	if state.file_name().is_some_and(|name| name == FILE) {
+		state.with_file_name("held")
+	} else {
+		state.with_extension("held")
+	}
+}
+
+/// Writes the held marker `marker`: the Unix time now, in seconds.
+///
+/// # Errors
+/// When the file cannot be written.
+pub(super) fn hold(marker: &Path) -> io::Result<()> {
+	let now = SystemTime::now()
+		.duration_since(SystemTime::UNIX_EPOCH)
+		.map_or(0, |since| since.as_secs());
+	write(marker, now.to_string().as_bytes())
+}
+
+/// Whether the held marker `marker` is there.
+pub(super) fn is_held(marker: &Path) -> bool {
+	marker.exists()
+}
+
+/// Removes the held marker `marker`, if it is there.
+pub(super) fn release(marker: &Path) {
+	match std::fs::remove_file(marker) {
+		Ok(()) => tracing::info!(path = %marker.display(), "sessions no longer held"),
+		Err(error) if error.kind() == io::ErrorKind::NotFound => {},
+		Err(error) => {
+			tracing::warn!(path = %marker.display(), error = %error, "cannot remove the held marker");
+		},
+	}
+}
+
 /// The state file and the thread writing it.
 pub(super) struct Store {
 	/// The file (`None`: nowhere to keep it).
@@ -774,6 +820,12 @@ impl Store {
 	/// A store keeping its state in `path`.
 	pub(super) const fn new(path: Option<PathBuf>) -> Self {
 		Self { path, tx: None, thread: None }
+	}
+
+	/// Where this daemon says its user stopped its sessions
+	/// ([`held_marker`]); `None` without a state file.
+	pub(super) fn marker(&self) -> Option<PathBuf> {
+		self.path.as_deref().map(marker_beside)
 	}
 
 	/// Where the file hub keeps its hot-exit journals (`crate::files`):
@@ -795,6 +847,15 @@ impl Store {
 	#[cfg(unix)]
 	pub(super) fn handoff(&self) -> Option<PathBuf> {
 		Some(self.path.as_ref()?.with_added_extension("handoff"))
+	}
+
+	/// Where the daemon keeps the grants phones gave it to push to them
+	/// (`super::push`), with their secrets: `<state file>.push`, a file of
+	/// its own because the state file is rewritten whole, comes and goes
+	/// with the panes and may be read by other tools ([`read_state`]).
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	pub(super) fn push_grants(&self) -> Option<PathBuf> {
+		Some(self.path.as_ref()?.with_added_extension("push"))
 	}
 
 	/// The state a daemon before this one left, if it is readable.
@@ -1059,6 +1120,44 @@ mod tests {
 	use crate::daemon::identity::Identity;
 	fn words(words: &[&str]) -> Vec<String> {
 		words.iter().map(|&w| w.to_owned()).collect()
+	}
+
+	#[test]
+	fn the_held_marker_sits_beside_the_state_file_and_is_written_and_removed() {
+		let dir = tempfile::tempdir().expect("temp dir");
+		let own = Store::new(Some(dir.path().join(FILE)));
+		assert_eq!(own.marker(), Some(dir.path().join("held")));
+		let beside = Store::new(Some(dir.path().join("x.sock.state")));
+		assert_eq!(beside.marker(), Some(dir.path().join("x.sock.held")), "one per socket");
+		assert_eq!(Store::new(None).marker(), None);
+
+		let marker = dir.path().join("held");
+		assert!(!is_held(&marker));
+		release(&marker);
+		hold(&marker).expect("writes");
+		assert!(is_held(&marker));
+		let written = std::fs::read_to_string(&marker).expect("reads");
+		assert!(written.parse::<u64>().is_ok_and(|secs| secs > 0), "Unix time: {written}");
+		release(&marker);
+		assert!(!is_held(&marker));
+	}
+
+	/// A socket that is not the user's own keeps its marker beside it, so
+	/// the test holds nobody's sessions.
+	#[test]
+	#[cfg(unix)]
+	fn no_daemon_starts_for_another_machine_while_its_sessions_are_held() {
+		use crate::daemon::held_refusal;
+
+		let dir = tempfile::tempdir().expect("temp dir");
+		let socket = dir.path().join("daemon.sock");
+		assert_eq!(held_refusal(&socket, "desk"), None, "one may start");
+		let marker = held_marker(&socket).expect("a marker");
+		assert!(marker.starts_with(dir.path()), "{}", marker.display());
+		hold(&marker).expect("writes");
+		assert!(held_refusal(&socket, "desk").is_some_and(|why| why.contains("desk")));
+		release(&marker);
+		assert_eq!(held_refusal(&socket, "desk"), None);
 	}
 
 	#[test]

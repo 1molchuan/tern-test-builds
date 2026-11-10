@@ -147,14 +147,19 @@ pub fn traffic_light_metrics(
 	Some(metrics)
 }
 
-/// Sets up the application and runs the AppKit event loop; exits the
-/// process when it stops.
+/// Sets up the application (a regular one, or an accessory without a Dock
+/// icon for [`WindowOptions::accessory`]) and runs the AppKit event loop;
+/// exits the process when it stops.
 pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	let mtm =
 		MainThreadMarker::new().expect("stencil_platform::run must be called on the main thread");
 	stencil_thread::set(stencil_thread::Qos::Interactive);
 	let ns_app = NSApplication::sharedApplication(mtm);
-	ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+	ns_app.setActivationPolicy(if options.accessory {
+		NSApplicationActivationPolicy::Accessory
+	} else {
+		NSApplicationActivationPolicy::Regular
+	});
 	tracing::info!("app launched");
 	crate::launch_mark("appkit");
 	NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
@@ -222,9 +227,13 @@ define_class!(
 			app_events::open_urls(self.mtm(), urls);
 		}
 
+		// AppKit asks whenever a window closes and none is left on screen.
+		// An accessory's own window may never be: any panel closing (the
+		// About panel, an alert) would end it, taking its status item along.
+		// It ends when its last window closes instead (`forget_window`).
 		#[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
-		fn should_terminate_after_last_window_closed(&self, _sender: &NSApplication) -> bool {
-			true
+		fn should_terminate_after_last_window_closed(&self, sender: &NSApplication) -> bool {
+			!is_accessory(sender)
 		}
 
 		#[cfg(feature = "tray")]
@@ -466,18 +475,30 @@ fn create_window(
 	window.into_super()
 }
 
+/// Whether `app` runs as an accessory ([`WindowOptions::accessory`]).
+fn is_accessory(app: &NSApplication) -> bool {
+	app.activationPolicy() == NSApplicationActivationPolicy::Accessory
+}
+
 /// Drops the registry entry of the closed window whose delegate is at
-/// `delegate`, detaching the delegate first.
+/// `delegate`, detaching the delegate first. An accessory terminates once
+/// its last window is gone: AppKit does not end it
+/// (`applicationShouldTerminateAfterLastWindowClosed:`), and with no window
+/// it has no status item and nothing to quit it from.
 fn forget_window(delegate: usize) {
 	let closed = OPEN_WINDOWS.with(|open| {
 		let mut open = open.borrow_mut();
 		let index = open
 			.iter()
 			.position(|entry| std::ptr::from_ref(&*entry.delegate).addr() == delegate)?;
-		Some(open.remove(index))
+		Some((open.remove(index), open.is_empty()))
 	});
-	if let Some(closed) = closed {
+	if let Some((closed, last)) = closed {
 		closed.window.setDelegate(None);
+		let app = NSApplication::sharedApplication(closed.window.mtm());
+		if last && is_accessory(&app) {
+			app.terminate(None);
+		}
 	}
 }
 

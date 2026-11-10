@@ -33,10 +33,16 @@
 //! that makes it a press, long presses included), then replayed
 //! with their original times; the system taking Back drops them. The system
 //! clipboard carries text and HTML through `ClipboardManager`, and haptics
-//! play through `View.performHapticFeedback` (`haptics`).
-//! There is no native menu sheet, dialog, notification, web view or
-//! accessibility adapter yet. The back camera streams through camera2
-//! (`crate::camera`).
+//! play through `View.performHapticFeedback` (`haptics`). Notifications are
+//! `NotificationManager`'s, posted by the activity's Java side, whose taps
+//! and buttons come back as clicks (`notify`). What a remote host pushes
+//! arrives through Firebase Cloud Messaging, shown by a Java service that
+//! needs no native code, so also while the app does not run (`push`). A
+//! host's live activity is an ongoing notification, a Live Update on
+//! Android 16, which the app and that service both keep (`live`). The
+//! activity's resume, pause and stop are the app's phases ([`AppPhase`]).
+//! There is no native menu sheet, dialog, web view or accessibility adapter
+//! yet. The back camera streams through camera2 (`crate::camera`).
 
 #[cfg(feature = "associations")]
 pub mod associations;
@@ -53,6 +59,12 @@ mod haptics;
 mod host;
 mod ime;
 mod input;
+#[cfg(feature = "notifications")]
+mod live;
+#[cfg(feature = "notifications")]
+mod notify;
+#[cfg(feature = "notifications")]
+mod push;
 #[cfg(feature = "secrets")]
 pub mod secrets;
 #[cfg(feature = "spelling")]
@@ -79,7 +91,9 @@ use android_activity::{
 };
 pub use host::{Host, Proxy};
 
-use crate::{App, Event, Point64, Size64, WindowOptions, conventions::Press, menu::Entry};
+use crate::{
+	App, AppPhase, Event, Point64, Size64, WindowOptions, conventions::Press, menu::Entry,
+};
 
 /// The activity `android_main` received.
 static ACTIVITY: OnceLock<AndroidApp> = OnceLock::new();
@@ -170,6 +184,12 @@ pub(crate) struct State {
 	edge_touch:    RefCell<Option<input::EdgeTouch>>,
 	/// The Java input connection and its ordered edits.
 	ime:           ime::Ime,
+	/// The clicks on the app's notifications, as Java reports them.
+	#[cfg(feature = "notifications")]
+	clicks:        notify::Clicks,
+	/// The push service's registration tokens, as Java reports them.
+	#[cfg(feature = "notifications")]
+	tokens:        push::Tokens,
 	/// The focused input's element id while text input is on.
 	text_input:    Cell<Option<u64>>,
 	/// The software keyboard is shown.
@@ -199,6 +219,10 @@ impl State {
 	fn new(activity: AndroidApp) -> Self {
 		Self {
 			ime: ime::Ime::new(&activity).expect("initialize Android's input connection"),
+			#[cfg(feature = "notifications")]
+			clicks: notify::Clicks::new(&activity).expect("take Android's notification clicks"),
+			#[cfg(feature = "notifications")]
+			tokens: push::Tokens::new(&activity).expect("take Android's push tokens"),
 			activity,
 			window: RefCell::new(None),
 			size: Cell::new(Size64::default()),
@@ -342,6 +366,9 @@ struct Looper {
 	host:     Host,
 	/// [`App::attached`] ran.
 	attached: bool,
+	/// The activity's latest phase, while the app has not attached to hear
+	/// it.
+	phase:    Option<AppPhase>,
 	/// The surface, content rectangle and scale last reported.
 	reported: Option<([u32; 2], [u32; 4], f64)>,
 	/// The activity was not destroyed.
@@ -365,6 +392,7 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 		frames: frame::Frames::new(),
 		visible: false,
 		attached: false,
+		phase: None,
 		reported: None,
 		running: true,
 	};
@@ -391,6 +419,10 @@ impl Looper {
 		self.release_edge();
 		self.text_input();
 		self.open_urls();
+		#[cfg(feature = "notifications")]
+		self.notification_clicks();
+		#[cfg(feature = "notifications")]
+		self.push_tokens();
 		self.deliver_posted();
 		if !self.drawable() {
 			self.frames.take();
@@ -505,19 +537,33 @@ impl Looper {
 				tracing::debug!("activity stopped");
 				self.visible = false;
 				self.frames.take();
+				self.app_phase(AppPhase::Background);
 			},
 			MainEvent::Pause => {
 				tracing::debug!("activity paused");
 				#[cfg(feature = "camera")]
 				camera::lifecycle(true);
+				self.app_phase(AppPhase::Inactive);
 			},
 			MainEvent::Resume { .. } => {
 				tracing::debug!("activity resumed");
 				#[cfg(feature = "camera")]
 				camera::lifecycle(false);
+				self.app_phase(AppPhase::Active);
 			},
 			MainEvent::Destroy => self.running = false,
 			_ => {},
+		}
+	}
+
+	/// Tells the app where the activity now is for its user. The first
+	/// resume comes before the first window: until the app is attached, the
+	/// latest phase waits for it.
+	fn app_phase(&mut self, phase: AppPhase) {
+		if self.attached {
+			self.dispatch(Event::AppPhase(phase));
+		} else {
+			self.phase = Some(phase);
 		}
 	}
 
@@ -537,6 +583,9 @@ impl Looper {
 		} else {
 			self.attached = true;
 			self.app.attached(&mut self.host);
+			if let Some(phase) = self.phase.take() {
+				self.dispatch(Event::AppPhase(phase));
+			}
 		}
 		self.measure(false);
 	}
@@ -682,6 +731,28 @@ impl Looper {
 		while let Some(url) = self.state.ime.next_url() {
 			tracing::debug!("opened url delivered");
 			self.dispatch(Event::OpenUrl(url));
+		}
+	}
+
+	/// Delivers the clicks on the app's notifications, once the app is
+	/// attached (the tap that launched the activity arrives before the
+	/// window does).
+	#[cfg(feature = "notifications")]
+	fn notification_clicks(&mut self) {
+		if !self.attached {
+			return;
+		}
+		while let Some(click) = self.state.clicks.next() {
+			tracing::debug!("notification click delivered");
+			self.dispatch(click.event());
+		}
+	}
+
+	/// Delivers the push service's registration tokens, and its refusals.
+	#[cfg(feature = "notifications")]
+	fn push_tokens(&mut self) {
+		while let Some(answer) = self.state.tokens.next() {
+			self.dispatch(Event::PushToken(answer));
 		}
 	}
 

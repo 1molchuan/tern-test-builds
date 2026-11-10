@@ -1377,6 +1377,13 @@ pub struct Settings {
 	/// service (`tern remote serve` as root, `/etc/tern/access.toml`).
 	#[side(host)]
 	pub share_sessions:          bool,
+	/// The session daemon shows its icon in the menu bar (macOS) or the
+	/// system tray (Windows, Linux desktops with one) for as long as it
+	/// runs: what its panes do, and Tern's actions without a window
+	/// (`tern tray`, `crate::tray`). The daemon starts and ends that helper
+	/// as this changes (`Settings::saved_tray_icon`).
+	#[side(host)]
+	pub tray_icon:               bool,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
 	pub reconnect_hosts:         bool,
 	/// Tern checks for new builds on its own, downloads them in the
@@ -1463,6 +1470,13 @@ pub struct Settings {
 	/// agents (Settings › Agents).
 	#[side(nested)]
 	pub agents:                  agents::AgentSettings,
+	/// A phone: the push gateway it registers with, so the hosts it is
+	/// connected to can notify it while Tern is closed (`crate::push`).
+	/// `None`: Tern's own, `https://push.stencil.so`; set for a gateway you
+	/// host yourself, `https://`, or `http://` for one on `127.0.0.1` or
+	/// `localhost` (a test's). The phone's own: it hands the gateway to
+	/// each host with its grant.
+	pub push_gateway:            Option<String>,
 	/// Keys bound over the defaults, by shortcut (`ctrl+a`): each replaces
 	/// every default binding of its keys (`view::keymap` names the
 	/// actions). Edited in `settings.json` or on the Keyboard page.
@@ -1727,6 +1741,7 @@ impl Default for Settings {
 			agent_placement: AgentPlacement::default(),
 			cross_session_click: CrossSessionClick::default(),
 			share_sessions: true,
+			tray_icon: true,
 			reconnect_hosts: true,
 			auto_update: true,
 			crash_reports: true,
@@ -1750,6 +1765,7 @@ impl Default for Settings {
 			notebook: notebook::NotebookSettings::default(),
 			carly: carly::CarlySettings::default(),
 			agents: agents::AgentSettings::default(),
+			push_gateway: None,
 			keybinds: BTreeMap::new(),
 			keymap: KeymapPreset::default(),
 			keymap_prefix: String::from(DEFAULT_PREFIX),
@@ -1931,6 +1947,48 @@ impl Settings {
 		saved::<Saved>().crash_reports
 	}
 
+	/// The saved [`Settings::tray_icon`] alone, or the default: what the
+	/// session daemon reads again and again to start and end its tray
+	/// helper as the setting changes, without building every setting.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn saved_tray_icon() -> bool {
+		/// The one field read of `settings.json`.
+		#[derive(Deserialize)]
+		#[serde(default)]
+		struct Saved {
+			/// [`Settings::tray_icon`].
+			tray_icon: bool,
+		}
+		impl Default for Saved {
+			/// On, as in [`Settings::default`].
+			fn default() -> Self {
+				Self { tray_icon: true }
+			}
+		}
+		saved::<Saved>().tray_icon
+	}
+
+	/// The saved [`Settings::share_sessions`] alone, or the default: what
+	/// the tray's Share Sessions row checks each time the file changes,
+	/// without building every setting.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn saved_share_sessions() -> bool {
+		/// The one field read of `settings.json`.
+		#[derive(Deserialize)]
+		#[serde(default)]
+		struct Saved {
+			/// [`Settings::share_sessions`].
+			share_sessions: bool,
+		}
+		impl Default for Saved {
+			/// On, as in [`Settings::default`].
+			fn default() -> Self {
+				Self { share_sessions: true }
+			}
+		}
+		saved::<Saved>().share_sessions
+	}
+
 	/// The settings the page's local storage keeps, or the defaults.
 	#[cfg(target_arch = "wasm32")]
 	pub fn load() -> Self {
@@ -2055,6 +2113,11 @@ impl Settings {
 		settings.notebook.clamp();
 		settings.carly.clamp();
 		settings.agents.clamp();
+		settings.push_gateway = settings
+			.push_gateway
+			.take()
+			.map(|url| url.trim().trim_end_matches('/').to_owned())
+			.filter(|url| !url.is_empty());
 	}
 
 	/// The JSON `settings.json` keeps: the values off [`Settings::default`]'s.
@@ -2313,6 +2376,14 @@ fn saved<T: serde::de::DeserializeOwned + Default>() -> T {
 		.ok()
 		.and_then(|text| serde_json::from_slice::<T>(&text).ok())
 		.unwrap_or_default()
+}
+
+/// The file the settings are saved in (`settings.json` in [`config_dir`]),
+/// whether or not it exists yet: what a process that follows another's
+/// saves watches (`crate::tray`).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn file() -> Option<PathBuf> {
+	config_dir().map(|dir| dir.join(FILE))
 }
 
 /// Where settings live: `$TERN_CONFIG_DIR`, else the platform's

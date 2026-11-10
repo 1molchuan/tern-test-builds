@@ -8419,6 +8419,7 @@ dependencies = [
  "stencil-io",
  "stencil-sys",
  "stencil-thread",
+ "stencil-trace",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
@@ -8770,6 +8771,7 @@ dependencies = [
 name = "stencil-tern"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm 0.11.1",
  "bytes",
  "data-encoding",
  "dunce",

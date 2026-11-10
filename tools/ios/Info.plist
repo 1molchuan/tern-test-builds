@@ -68,6 +68,12 @@
 	<string>Tern reads the code Connect from mobile shows on your computer to connect to it.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Tern connects to machines on your network that run tern remote serve.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>CFBundleURLTypes</key>

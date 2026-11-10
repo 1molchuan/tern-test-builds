@@ -604,6 +604,44 @@ impl Host {
 		self.shared.toasts.remove(self.shared.hwnd(), id);
 	}
 
+	/// Registers with the system's push service. No-op: a Windows app is
+	/// not reached by remote notifications, so no
+	/// [`Event::PushToken`](crate::Event::PushToken) follows.
+	#[cfg(feature = "notifications")]
+	pub const fn register_push(&mut self) {}
+
+	/// Replaces the keys pushed payloads are opened with. No-op: nothing is
+	/// pushed to a Windows app.
+	#[cfg(feature = "notifications")]
+	pub const fn set_push_keys(&mut self, _keys: &[crate::PushKey]) {}
+
+	/// Whether live surfaces can show. Never: Windows has none.
+	#[cfg(feature = "notifications")]
+	pub const fn live_activities(&self) -> bool {
+		false
+	}
+
+	/// Shows the live surface `activity`, or updates it when it runs.
+	/// Always [`LiveActivityError::Unsupported`](crate::LiveActivityError)
+	/// on Windows.
+	#[cfg(feature = "notifications")]
+	pub const fn live_activity(
+		&mut self,
+		_activity: &crate::LiveActivity,
+	) -> Result<(), crate::LiveActivityError> {
+		Err(crate::LiveActivityError::Unsupported)
+	}
+
+	/// Ends the live surface `id`. No-op: a Windows app shows none.
+	#[cfg(feature = "notifications")]
+	pub const fn end_live_activity(
+		&mut self,
+		_id: &str,
+		_state: Option<&str>,
+		_end: crate::LiveActivityEnd,
+	) {
+	}
+
 	/// Every flavor on the clipboard: text (`CF_UNICODETEXT`, `\n` line
 	/// breaks), the HTML fragment (`HTML Format`), the image (a `PNG` when
 	/// offered, else the `CF_DIBV5` bitmap; straight alpha, scale 1) and

@@ -21,10 +21,10 @@ use parking_lot::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
 use stencil_platform::{
-	self as platform, Accelerator, ClipboardData, Contents, DialogId, DialogResult, Display, Event,
-	GlobalInput, HapticCapability, HapticFeedback, HapticOutcome, Host, HostError, KeepAwake,
-	MessageBox, Notification, OpenDialog, Permission, PowerEvent, Progress, Rect, SaveDialog,
-	ShareData, Sound,
+	self as platform, Accelerator, AppPhase, ClipboardData, Contents, DialogId, DialogResult,
+	Display, Event, GlobalInput, HapticCapability, HapticFeedback, HapticOutcome, Host, HostError,
+	KeepAwake, LiveActivity, LiveActivityEnd, MessageBox, Notification, OpenDialog, Permission,
+	PowerEvent, Progress, PushKey, PushToken, Rect, SaveDialog, ShareData, Sound,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Builder, Qos};
@@ -49,12 +49,18 @@ const PERMISSION_POLL: f64 = 2.0;
 pub fn system_event(event: Event) -> Result<SystemEvent, Event> {
 	Ok(match event {
 		Event::NotificationClicked { id, action } => SystemEvent::NotificationClicked { id, action },
+		Event::PushToken(token) => SystemEvent::PushToken(token),
+		Event::LiveActivityToken { id, token } => SystemEvent::LiveActivityToken { id, token },
+		Event::LiveActivityAnswer { id, ask, answer } => {
+			SystemEvent::LiveActivityAnswer { id, ask, answer }
+		},
 		Event::OpenFiles(paths) => SystemEvent::OpenFiles(paths),
 		Event::OpenUrl(url) => SystemEvent::OpenUrl(url),
 		Event::SecondInstance { args, cwd } => SystemEvent::SecondInstance { args, cwd },
 		Event::GlobalShortcut(accelerator) => SystemEvent::GlobalShortcut(accelerator),
 		Event::GlobalInput(input) => SystemEvent::GlobalInput(input),
 		Event::Power(power) => SystemEvent::Power(power),
+		Event::AppPhase(phase) => SystemEvent::AppPhase(phase),
 		Event::AccentColor(color) => SystemEvent::AccentColor(color),
 		Event::DisplaysChanged => SystemEvent::DisplaysChanged,
 		Event::ShareFinished(service) => SystemEvent::ShareFinished(service),
@@ -98,7 +104,8 @@ pub enum Call {
 ///
 /// Delivered on every driver: headless through the scenario's `dialog`,
 /// `notification-click`, `open-files`, `open-url`, `second-instance`,
-/// `global-shortcut`, `global-input`, `power`, `share-finish` and
+/// `global-shortcut`, `global-input`, `power`, `app-phase`, `push-token`,
+/// `live-activity-token`, `live-activity-answer`, `share-finish` and
 /// `haptic-reply` commands.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SystemEvent {
@@ -119,6 +126,30 @@ pub enum SystemEvent {
 		id:     String,
 		/// The action button's id, `None` for the notification itself.
 		action: Option<String>,
+	},
+	/// The device's push token, or why it has none: the answer to
+	/// [`System::register_push`], and again whenever the system replaces the
+	/// token (iOS and Android; never sent on a desktop or the web).
+	PushToken(Result<PushToken, String>),
+	/// A push token of a live surface ([`System::live_activity`]), which a
+	/// server updates it through while the app does not run (iOS only).
+	LiveActivityToken {
+		/// The surface's [`LiveActivity::id`]; `None`: the token that
+		/// starts one by push.
+		id:    Option<String>,
+		/// The token as lowercase hex; `None`: it is gone.
+		token: Option<String>,
+	},
+	/// A button on a live surface was pressed; the system may have launched
+	/// the app in the background just to deliver it.
+	LiveActivityAnswer {
+		/// The surface's [`LiveActivity::id`].
+		id:     String,
+		/// The question the button answers, as the surface's state named
+		/// it.
+		ask:    String,
+		/// The answer the button stands for.
+		answer: String,
 	},
 	/// The system asked the app to open files (Finder "Open With", the Dock
 	/// icon, file associations, `--open-file` on the launch's or a second
@@ -144,6 +175,9 @@ pub enum SystemEvent {
 	GlobalInput(GlobalInput),
 	/// The system slept, woke, locked or unlocked.
 	Power(PowerEvent),
+	/// A phone app became active, was interrupted or left the screen (never
+	/// sent on a desktop).
+	AppPhase(AppPhase),
 	/// The system accent color changed ([`System::accent_color`] has it
 	/// too).
 	AccentColor(stencil_color::Rgba),
@@ -237,6 +271,21 @@ enum Request {
 	NotificationPermission,
 	/// Remove a notification.
 	RemoveNotification(String),
+	/// Register with the system's push service.
+	PushRegister,
+	/// Replace the keys pushed payloads are opened with.
+	PushKeys(Vec<PushKey>),
+	/// Show a live surface, or update it when it runs.
+	LiveActivity(LiveActivity),
+	/// End a live surface.
+	EndLiveActivity {
+		/// Its id.
+		id:    String,
+		/// The state it ends on; `None`: the one it shows.
+		state: Option<String>,
+		/// When it leaves the screen.
+		end:   LiveActivityEnd,
+	},
 	/// Submit a semantic haptic under this runtime id.
 	Haptic(HapticId, HapticFeedback),
 	/// The system alert sound.
@@ -329,29 +378,32 @@ impl AssocJob {
 #[derive(Clone, Debug, Default, PartialEq)]
 struct State {
 	/// Dock / taskbar badge.
-	badge:         Option<String>,
+	badge:            Option<String>,
 	/// Dock / taskbar progress.
-	progress:      Progress,
+	progress:         Progress,
 	/// Window title (`None`: the window options' title, never set).
-	title:         Option<String>,
+	title:            Option<String>,
 	/// Unsaved changes (the close button's dot).
-	edited:        bool,
+	edited:           bool,
 	/// The file the window represents (title-bar proxy icon).
-	represented:   Option<PathBuf>,
+	represented:      Option<PathBuf>,
 	/// What is kept awake.
-	sleep:         Option<KeepAwake>,
+	sleep:            Option<KeepAwake>,
 	/// Registered global shortcuts, in registration order.
-	shortcuts:     Vec<Accelerator>,
+	shortcuts:        Vec<Accelerator>,
 	/// Keystrokes hidden from other processes (effective: the window is
 	/// focused and the app or a focused password field wants it).
-	secure_input:  bool,
+	secure_input:     bool,
 	/// The global input monitor is on.
-	input_monitor: bool,
+	input_monitor:    bool,
+	/// A phone app keeps running for a while after it leaves the screen.
+	background_grace: bool,
 }
 
 /// A document's system integration beyond its window.
 ///
-/// Dialogs, shell calls, notifications, clipboard writes, Dock / taskbar
+/// Dialogs, shell calls, notifications, a phone's push registration and
+/// the keys pushed text is opened with, clipboard writes, Dock / taskbar
 /// and window state, recent documents, global shortcuts, sleep prevention,
 /// secure keyboard entry, the system share UI, URL-scheme / file-type
 /// registration, the global input monitor, privacy permissions (cached
@@ -374,8 +426,10 @@ struct State {
 ///
 /// Headless sessions record every request (the `system` control command)
 /// and answer them through scenario commands (`dialog open /a`, `dialog
-/// button 1`, `notification-click ID`, `share-finish`, `haptic-reply`,
-/// `global-input key`, `permission accessibility on`, …). Haptics wait for
+/// button 1`, `notification-click ID`, `push-token TOKEN`,
+/// `live-activity-answer ID ASK ANSWER`, `share-finish`,
+/// `haptic-reply`, `global-input key`, `permission accessibility on`, …).
+/// Haptics wait for
 /// an explicit simulated reply (including unsupported and failed); other
 /// requests are accepted, registration and the login item only flip
 /// recorded state, sounds are only logged, and permissions answer `None`
@@ -414,6 +468,19 @@ pub struct System {
 	thens:             Vec<(DialogId, Then)>,
 	/// Posted notifications (not clicked or removed).
 	posted:            Vec<Notification>,
+	/// The app asked to register with the push service, for inspection and
+	/// the `push-token` command.
+	#[cfg(not(target_arch = "wasm32"))]
+	push_asked:        bool,
+	/// The keys last given for pushed payloads, for inspection.
+	#[cfg(not(target_arch = "wasm32"))]
+	push_keys:         Vec<PushKey>,
+	/// Whether the host shows live surfaces, as it said at attach and at
+	/// the app's last phase; `None` headless.
+	live_allowed:      Option<bool>,
+	/// The live surfaces shown and not ended, for inspection.
+	#[cfg(not(target_arch = "wasm32"))]
+	live:              Vec<LiveActivity>,
 	/// Recent documents added, oldest first (since the last clear).
 	recent:            Vec<PathBuf>,
 	/// A clear of the recent documents is the last recent-documents request.
@@ -567,7 +634,7 @@ impl System {
 
 	/// Requests semantic tactile feedback after the handler returns. The
 	/// outcome arrives as [`SystemEvent::Haptic`] under the returned id.
-	/// iOS plays UIKit's feedback generators, Android
+	/// iOS plays `UIKit`'s feedback generators, Android
 	/// `View.performHapticFeedback` and macOS AppKit's trackpad patterns (see
 	/// [`HapticFeedback`] for the mapping); other backends explicitly refuse.
 	/// Headless requests wait for `haptic-reply`, without touching hardware.
@@ -645,13 +712,103 @@ impl System {
 		self.queue.push(Request::Notify(notification));
 	}
 
-	/// Asks the user, from the key or click handler under way, for
-	/// permission to post notifications, so one posted later without a
-	/// user gesture can show: the web's `Notification.requestPermission()`
-	/// (browsers may ignore it outside a gesture). No-op where posting needs
-	/// no permission asked ahead, and once answered.
+	/// Asks the user for permission to post notifications ahead of the first
+	/// one, so one posted later can show: the web's
+	/// `Notification.requestPermission()` (call it from the key or click
+	/// handler under way: browsers may ignore it outside a gesture), the iOS
+	/// authorization alert and Android's `POST_NOTIFICATIONS` prompt, where a
+	/// notification posted while the app is in the background could not ask.
+	/// No-op on macOS, Windows and Linux (posting asks or needs no
+	/// permission), and once answered.
 	pub fn request_notifications(&mut self) {
 		self.queue.push(Request::NotificationPermission);
+	}
+
+	/// Registers the device with the system's push service (APNs, FCM), so
+	/// a server can notify the user while the app does not run; the token
+	/// arrives as [`SystemEvent::PushToken`], and again whenever the system
+	/// replaces it. No-op on a desktop and the web, where no event follows.
+	pub fn register_push(&mut self) {
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			self.record(json!({ "op": "register-push" }));
+			self.push_asked = true;
+		}
+		self.queue.push(Request::PushRegister);
+	}
+
+	/// Replaces the keys the notification extension (iOS) or messaging
+	/// service (Android) opens pushed payloads with: pushed text is sealed,
+	/// and what shows it runs while the app does not. No-op on a desktop and
+	/// the web.
+	pub fn set_push_keys(&mut self, keys: &[PushKey]) {
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			self.record(json!({
+				"op": "push-keys",
+				"grants": keys.iter().map(|key| &key.grant).collect::<Vec<_>>(),
+			}));
+			self.push_keys = keys.to_vec();
+		}
+		self.queue.push(Request::PushKeys(keys.to_vec()));
+	}
+
+	/// Whether live surfaces can show: the system has them (iOS 17.2 and
+	/// later, Android) and the user allows them for the app. Read at attach
+	/// and again at every [`SystemEvent::AppPhase`], since the user changes
+	/// it in the system settings; never on a desktop or the web. Headless
+	/// it holds, so a scenario shows and ends them (`system` lists them).
+	pub const fn live_activities(&self) -> bool {
+		!matches!(self.live_allowed, Some(false))
+	}
+
+	/// Shows the live surface `activity` (an iOS Live Activity, an Android
+	/// ongoing notification), or updates the running one with its id: what
+	/// the user follows without opening the app. Its push tokens arrive as
+	/// [`SystemEvent::LiveActivityToken`], a press on one of its buttons as
+	/// [`SystemEvent::LiveActivityAnswer`]. A refusal is logged; nothing
+	/// shows where [`System::live_activities`] is false.
+	pub fn live_activity(&mut self, activity: LiveActivity) {
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			self.record(json!({
+				"op": "live-activity", "id": activity.id, "alert": activity.alert,
+			}));
+			match self.live.iter_mut().find(|a| a.id == activity.id) {
+				Some(shown) => shown.clone_from(&activity),
+				None => self.live.push(activity.clone()),
+			}
+		}
+		self.queue.push(Request::LiveActivity(activity));
+	}
+
+	/// The live surfaces shown and not ended, oldest first, as `system`
+	/// lists them: what a test of a document asserts.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn shown_live_activities(&self) -> &[LiveActivity] {
+		&self.live
+	}
+
+	/// Ends the live surface `id` on `state` (`None`: the state it shows),
+	/// leaving the screen as `end` says. No-op without one.
+	pub fn end_live_activity(&mut self, id: &str, state: Option<&str>, end: LiveActivityEnd) {
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			self.record(json!({
+				"op": "end-live-activity",
+				"id": id,
+				"after_s": match end {
+					LiveActivityEnd::Now => 0,
+					LiveActivityEnd::After(seconds) => seconds,
+				},
+			}));
+			self.live.retain(|a| a.id != id);
+		}
+		self.queue.push(Request::EndLiveActivity {
+			id: id.to_owned(),
+			state: state.map(str::to_owned),
+			end,
+		});
 	}
 
 	/// Shows the system share UI for `data` (the macOS sharing-service
@@ -865,6 +1022,17 @@ impl System {
 		self.want.input_monitor
 	}
 
+	/// While `on`, a phone app keeps running for a while after it leaves
+	/// the screen (iOS: a background task, on the order of 30 s, the
+	/// system's to cut short), so it can still post a notification for what
+	/// starts calling for the user just then; otherwise iOS suspends it a
+	/// fraction of a second later. Ask only while something may happen: it
+	/// keeps the app awake. The host hears when the value changes. No-op on
+	/// every other platform.
+	pub fn set_background_grace(&mut self, on: bool) {
+		self.set(|s| &mut s.background_grace, on);
+	}
+
 	/// Whether the app holds `permission` (cached; see [`System`] for when
 	/// windows re-read it); `None` where the platform has no such gate, and
 	/// headless until the `permission` command answers.
@@ -963,6 +1131,7 @@ impl System {
 		self.accent = host.accent_color();
 		self.displays = host.displays();
 		self.haptic_capability = host.haptic_capability();
+		self.live_allowed = Some(host.live_activities());
 		self.refresh();
 	}
 
@@ -1007,8 +1176,30 @@ impl System {
 				},
 				Request::NotificationPermission => {
 					tracing::debug!("system request: notification permission");
-					#[cfg(target_arch = "wasm32")]
+					#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 					host.request_notification_permission();
+				},
+				Request::PushRegister => {
+					tracing::debug!("system request: push registration");
+					#[cfg(any(target_os = "ios", target_os = "android"))]
+					host.register_push();
+				},
+				Request::PushKeys(keys) => {
+					tracing::debug!(grants = keys.len(), "system request: push keys");
+					#[cfg(any(target_os = "ios", target_os = "android"))]
+					host.set_push_keys(&keys);
+				},
+				Request::LiveActivity(activity) => {
+					tracing::debug!("system request: live activity");
+					if let Err(error) = host.live_activity(&activity) {
+						tracing::warn!(%error, "the host failed to show a live activity");
+						#[cfg(not(target_arch = "wasm32"))]
+						self.live.retain(|a| a.id != activity.id);
+					}
+				},
+				Request::EndLiveActivity { id, state, end } => {
+					tracing::debug!("system request: end live activity");
+					host.end_live_activity(&id, state.as_deref(), end);
 				},
 				Request::Notify(notification) => {
 					tracing::debug!("system request: notification");
@@ -1170,6 +1361,11 @@ impl System {
 		if want.input_monitor != pushed.input_monitor {
 			host.set_input_monitor(want.input_monitor);
 		}
+		if want.background_grace != pushed.background_grace {
+			tracing::debug!(on = want.background_grace, "system state: background grace");
+			#[cfg(target_os = "ios")]
+			host.set_background_grace(want.background_grace);
+		}
 		for &gone in &pushed.shortcuts {
 			if !want.shortcuts.contains(&gone) {
 				host.unregister_global_shortcut(gone);
@@ -1201,11 +1397,14 @@ impl System {
 		std::mem::take(&mut self.events)
 	}
 
-	/// A system event from the host: refreshes the display snapshot, then
-	/// [`System::observe`]s it.
+	/// A system event from the host: refreshes the display snapshot and, at
+	/// a new app phase, whether live surfaces show (the user may have been
+	/// in the system settings), then [`System::observe`]s it.
 	pub(crate) fn received(&mut self, host: &Host, event: SystemEvent) -> SystemEvent {
-		if event == SystemEvent::DisplaysChanged {
-			self.displays = host.displays();
+		match event {
+			SystemEvent::DisplaysChanged => self.displays = host.displays(),
+			SystemEvent::AppPhase(_) => self.live_allowed = Some(host.live_activities()),
+			_ => {},
 		}
 		self.observe(&event);
 		event
@@ -1347,7 +1546,7 @@ impl System {
 			.find(|n| n.id == id)
 			.ok_or_else(|| format!("notification-click: no notification `{id}`"))?;
 		if let Some(action) = action
-			&& !posted.actions.iter().any(|(a, _)| a == action)
+			&& !posted.actions.iter().any(|a| a.id == action)
 		{
 			return Err(format!("notification-click: notification `{id}` has no action `{action}`"));
 		}
@@ -1355,6 +1554,12 @@ impl System {
 			id:     id.to_owned(),
 			action: action.map(str::to_owned),
 		})
+	}
+
+	/// Whether the app asked to register with the push service (awaiting or
+	/// following `push-token`).
+	pub(crate) const fn push_asked(&self) -> bool {
+		self.push_asked
 	}
 
 	/// Whether `accelerator` is a registered global shortcut.
@@ -1368,7 +1573,10 @@ impl System {
 	}
 
 	/// The `system` control command's JSON: pending dialogs, posted
-	/// notifications, window and Dock state, recent documents, global
+	/// notifications, push registration (whether it was asked, and the
+	/// grants keys are set for, never the keys), the live surfaces shown,
+	/// window and Dock state,
+	/// recent documents, global
 	/// shortcuts, sleep prevention, secure input, the shown share UI, the
 	/// associations and whether they are registered, snapshots and the latest
 	/// one-shot requests.
@@ -1390,6 +1598,16 @@ impl System {
 				})).collect::<Vec<_>>(),
 			},
 			"notifications": self.posted.iter().map(notification_json).collect::<Vec<_>>(),
+			"push": {
+				"registering": self.push_asked,
+				"keys": self.push_keys.iter().map(|key| json!({
+					"grant": key.grant, "host": key.host,
+				})).collect::<Vec<_>>(),
+			},
+			"liveActivities": {
+				"available": self.live_activities(),
+				"shown": self.live.iter().map(live_activity_json).collect::<Vec<_>>(),
+			},
 			"badge": want.badge,
 			"progress": progress_json(want.progress),
 			"title": want.title,
@@ -1403,6 +1621,7 @@ impl System {
 			}),
 			"secure_input": want.secure_input,
 			"inputMonitor": want.input_monitor,
+			"backgroundGrace": want.background_grace,
 			"permissions": Permission::ALL
 				.into_iter()
 				.map(|p| (p.name().to_owned(), json!(self.permission(p))))
@@ -1674,6 +1893,19 @@ fn clipboard_json(data: &ClipboardData) -> Value {
 	})
 }
 
+/// A live surface as JSON, its state as the object it encodes (as text
+/// when it is none).
+#[cfg(not(target_arch = "wasm32"))]
+fn live_activity_json(activity: &LiveActivity) -> Value {
+	let state = serde_json::from_str(&activity.state).unwrap_or_else(|_| json!(activity.state));
+	json!({
+		"id": activity.id,
+		"state": state,
+		"alert": activity.alert,
+		"stale_s": activity.stale_s,
+	})
+}
+
 /// A notification as JSON.
 #[cfg(not(target_arch = "wasm32"))]
 fn notification_json(n: &Notification) -> Value {
@@ -1682,8 +1914,16 @@ fn notification_json(n: &Notification) -> Value {
 		"title": n.title,
 		"subtitle": n.subtitle,
 		"body": n.body,
-		"actions": n.actions.iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>(),
+		"actions": n
+			.actions
+			.iter()
+			.map(|a| json!({ "id": a.id, "label": a.label, "unlock": a.unlock }))
+			.collect::<Vec<_>>(),
 		"silent": n.silent,
+		"channel": n
+			.channel
+			.as_ref()
+			.map(|c| json!({ "id": c.id, "name": c.name, "urgent": c.urgent })),
 	})
 }
 

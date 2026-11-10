@@ -5,9 +5,16 @@
 //! The first post asks for permission (alert and sound); each post waits for
 //! that answer, posting only when allowed, and once permission is known to
 //! be denied posts fail right away. Actions become one category per distinct
-//! action set, registered together. Clicks reach the window that posted the
-//! notification, which removes its notifications when it closes; clicks
-//! that relaunch a quit app are not routed (no window posted them).
+//! action set, registered together. On macOS clicks reach the window that
+//! posted the notification, which removes its notifications when it closes;
+//! clicks that relaunch a quit app are not routed (no window posted them).
+//! On iOS every click reaches the app's one window, whoever posted the
+//! notification: this process, an earlier one, or the system for a remote
+//! push (reported under the id in its payload, which is also its APNs
+//! collapse id), including the click that launches the app, for which the
+//! delegate is installed at launch (`launched`). What came by push is not
+//! the app's own word, so a click on it never carries an action, whatever
+//! buttons it showed.
 
 use std::{
 	cell::RefCell,
@@ -31,12 +38,13 @@ use objc2_user_notifications::{
 	UNNotificationActionOptions, UNNotificationCategory, UNNotificationCategoryOptions,
 	UNNotificationDefaultActionIdentifier, UNNotificationDismissActionIdentifier,
 	UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
-	UNNotificationSound, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+	UNNotificationSound, UNPushNotificationTrigger, UNUserNotificationCenter,
+	UNUserNotificationCenterDelegate,
 };
 use parking_lot::Mutex;
 
 use super::view::StencilView;
-use crate::{Event, HostError, Notification};
+use crate::{Event, HostError, Notification, NotificationAction};
 
 /// The last authorization answer was a refusal.
 static DENIED: AtomicBool = AtomicBool::new(false);
@@ -44,8 +52,8 @@ static DENIED: AtomicBool = AtomicBool::new(false);
 /// Why posting failed once permission is known to be denied.
 const DENIED_MESSAGE: &str = "notifications are turned off for this app in System Settings";
 
-/// Notification buttons as (action id, label).
-type Actions = Vec<(String, String)>;
+/// A notification's buttons.
+type Actions = Vec<NotificationAction>;
 
 /// Main-thread notification state, created by the first post.
 struct State {
@@ -103,9 +111,30 @@ define_class!(
 				(UNNotificationDefaultActionIdentifier, UNNotificationDismissActionIdentifier)
 			};
 			if &*chosen != dismiss {
-				let id = response.notification().request().identifier().to_string();
-				let action = (&*chosen != default).then(|| chosen.to_string());
-				DispatchQueue::main().exec_async(move || clicked(id, action));
+				let request = response.notification().request();
+				// Whoever can push to the app chooses a pushed notification's
+				// category, identifier and payload: a button on one counts as
+				// a plain click, or it could answer a prompt the app never
+				// showed.
+				let pushed = request.trigger().is_some_and(|trigger| {
+					trigger
+						.downcast_ref::<UNPushNotificationTrigger>()
+						.is_some()
+				});
+				let id = Some(request.identifier().to_string());
+				// And it is known only by the id in its payload, one of its
+				// grant's (its identifier too when APNs delivered it under
+				// that collapse id): a click on any other reports nothing.
+				#[cfg(target_os = "ios")]
+				let id = if pushed {
+					super::push::pushed_id(&request.content().userInfo())
+				} else {
+					id
+				};
+				let action = (!pushed && &*chosen != default).then(|| chosen.to_string());
+				if let Some(id) = id {
+					DispatchQueue::main().exec_async(move || clicked(id, action));
+				}
 			}
 			handler.call(());
 		}
@@ -154,6 +183,27 @@ pub fn notify(view: &StencilView, notification: &Notification) -> Result<(), Hos
 	});
 	authorize(&center, Some((notification.id.clone(), request)));
 	Ok(())
+}
+
+/// Asks for permission to post without posting anything: an iOS app's first
+/// notification may be due while it is in the background, where the system
+/// would not show the alert.
+#[cfg(target_os = "ios")]
+pub fn request_permission() {
+	if let Some(center) = center() {
+		authorize(&center, None);
+	}
+}
+
+/// Installs the delegate as the app launches: the system hands the click
+/// that launched the app only to a delegate set before launching finishes.
+#[cfg(target_os = "ios")]
+pub fn launched() {
+	if let Some(center) = center() {
+		STATE.with_borrow_mut(|state| {
+			state.get_or_insert_with(|| install(&center));
+		});
+	}
 }
 
 /// Removes the notification `id`, shown or pending.
@@ -208,7 +258,7 @@ fn install(center: &UNUserNotificationCenter) -> State {
 fn category(
 	state: &mut State,
 	center: &UNUserNotificationCenter,
-	actions: &[(String, String)],
+	actions: &[NotificationAction],
 ) -> Retained<NSString> {
 	if let Some((_, category)) = state.categories.iter().find(|(set, _)| set == actions) {
 		return category.identifier();
@@ -216,11 +266,15 @@ fn category(
 	let identifier = NSString::from_str(&format!("stencil.actions.{}", state.categories.len()));
 	let buttons: Vec<_> = actions
 		.iter()
-		.map(|(id, label)| {
+		.map(|action| {
 			UNNotificationAction::actionWithIdentifier_title_options(
-				&NSString::from_str(id),
-				&NSString::from_str(label),
-				UNNotificationActionOptions::empty(),
+				&NSString::from_str(&action.id),
+				&NSString::from_str(&action.label),
+				if action.unlock {
+					UNNotificationActionOptions::AuthenticationRequired
+				} else {
+					UNNotificationActionOptions::empty()
+				},
 			)
 		})
 		.collect();
@@ -310,9 +364,21 @@ fn withdraw(ids: &[Retained<NSString>]) {
 }
 
 /// Delivers a click on notification `id` to the window that posted it.
+#[cfg(target_os = "macos")]
 fn clicked(id: String, action: Option<String>) {
 	let poster = STATE.with_borrow_mut(|state| state.as_mut()?.posted.remove(&id));
 	if let Some(view) = poster.and_then(|poster| poster.load()) {
 		view.dispatch(Event::NotificationClicked { id, action });
 	}
+}
+
+/// Delivers a click on notification `id` to the app, once its window exists.
+#[cfg(target_os = "ios")]
+fn clicked(id: String, action: Option<String>) {
+	STATE.with_borrow_mut(|state| {
+		if let Some(state) = state {
+			state.posted.remove(&id);
+		}
+	});
+	super::app::deliver(Event::NotificationClicked { id, action });
 }

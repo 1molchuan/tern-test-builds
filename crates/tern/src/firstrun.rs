@@ -201,7 +201,7 @@ pub fn open(bundle: &Path) -> Result<(), String> {
 
 /// The `.app` bundle enclosing `exe` (`…/X.app/Contents/MacOS/exe`).
 #[cfg(target_os = "macos")]
-fn bundle_of(exe: &Path) -> Option<PathBuf> {
+pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
 	exe.parent()
 		.filter(|p| p.ends_with("Contents/MacOS"))?
 		.parent()?

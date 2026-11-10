@@ -24,9 +24,9 @@ use stencil_plugins::host::{
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use stencil_term::{Inbox, Screen, Terminal, surface::SurfaceId};
 
-use super::{ClientKind, Daemon, Identity, Note, PluginLaunch, Reply, Spawn};
+use super::{Daemon, Identity, Note, PluginLaunch, Reply, Spawn};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-use super::{Pane, expand_home, replay::Replay};
+use super::{Pane, attention::Attention, expand_home, replay::Replay};
 use crate::settings::Settings;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use crate::{plugins, profile};
@@ -209,6 +209,7 @@ impl Daemon {
 				shadow: None,
 				seq: 0,
 				sent: Replay::default(),
+				attention: Attention::new(),
 			});
 			self.sync_panes();
 			Ok(())
@@ -392,7 +393,7 @@ impl Daemon {
 		let mut frame = None;
 		for client in self.clients.values() {
 			if client.ready
-				&& client.kind != ClientKind::Cli
+				&& client.kind.is_window()
 				&& let Some(frame) = frame.get_or_insert_with(|| super::framed(reply))
 			{
 				let _ = client.tx.send(frame.clone());
@@ -407,7 +408,7 @@ impl Daemon {
 		let mut frame = None;
 		for client in self.clients.values() {
 			if client.ready
-				&& client.kind != ClientKind::Cli
+				&& client.kind.is_window()
 				&& client.window == key
 				&& let Some(frame) = frame.get_or_insert_with(|| super::framed(reply))
 			{

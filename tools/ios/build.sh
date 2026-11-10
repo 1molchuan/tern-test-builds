@@ -1,29 +1,52 @@
 #!/usr/bin/env bash
-# Builds Tern for iOS and assembles target/ios/<sim|device>/Tern.app.
+# Builds Tern for iOS and assembles target/ios/<sim|device>/Tern.app, with
+# its Notification Service Extension in PlugIns/TernNotify.appex and its
+# Live Activity's WidgetKit extension in PlugIns/TernActivity.appex.
 #
 #   tools/ios/build.sh [sim|device] [--release | --profile NAME] [-- CARGO_ARGS...]
 #
-# sim: aarch64-apple-ios-sim, ad-hoc signed. As Xcode does for the
-# simulator, tools/ios/Tern.entitlements (the application identifier the
-# simulator's Keychain needs) is linked into the binary's
-# `__TEXT,__entitlements` section rather than into the signature, which the
-# simulator refuses for an ad-hoc identity.
+# sim: aarch64-apple-ios-sim, ad-hoc signed, the extensions first. As Xcode
+# does for the simulator, each executable's entitlements
+# (tools/ios/Tern.entitlements: the application identifier the simulator's
+# Keychain needs, the app group the app shares with its extensions, and
+# `aps-environment`; tools/ios/extensions/notify/TernNotify.entitlements;
+# tools/ios/extensions/activity/TernActivity.entitlements) are linked into
+# its `__TEXT,__entitlements` section rather than into the signature, which
+# the simulator refuses for an ad-hoc identity.
 # device: aarch64-apple-ios, signed when TERN_IOS_IDENTITY (a codesigning
 # identity) and TERN_IOS_PROFILE (a .mobileprovision for so.stencil.tern or the
-# team's wildcard) are set; otherwise left unsigned. An Apple Distribution
-# identity and an App Store Connect profile sign it for TestFlight
-# (tools/ios/testflight.sh).
+# team's wildcard) are set; otherwise left unsigned. Each bundle is signed
+# with the entitlements of its own profile, so the extension is built only
+# when TERN_IOS_PROFILE_NOTIFY names a .mobileprovision for
+# so.stencil.tern.TernNotify; without it the app ships alone (build.sh says
+# so) and pushed notifications show the gateway's fallback text. Likewise
+# TERN_IOS_PROFILE_ACTIVITY, a .mobileprovision for
+# so.stencil.tern.TernActivity: without it the Live Activity has nothing to
+# draw it and does not show. Push needs more than the team's wildcard
+# grants: the app's profile must carry Push Notifications
+# (`aps-environment`) and every profile the app group group.so.stencil.tern.
+# An Apple Distribution identity and App Store Connect profiles sign it for
+# TestFlight (tools/ios/testflight.sh).
+# The Live Activity's Swift (tools/ios/extensions) reaches the Rust
+# executable as a static library, libTernActivityBridge.a, which this script
+# compiles with swiftc and hands to the link through the target's RUSTFLAGS
+# together with what a Swift library needs from it; no build script knows of
+# it, so cargo builds and checks the iOS targets without Swift. The buttons
+# of the activity need Metadata.appintents in the app, which
+# appintentsmetadataprocessor makes from the bridge.
 # Cargo builds the dev profile, --release's or the one named (TestFlight
-# builds `ci`), handing it CARGO_ARGS. Profiles but dev ship the app's
-# executable without its symbol table or dyld export trie, as macOS packages
-# do (tools/build/package-tern.sh); the unstripped one stays at
-# target/<target>/<profile>/tern, which `atos -o` symbolicates crash reports
-# against.
+# builds `ci`), handing it CARGO_ARGS. Profiles but dev ship the app's and
+# the extensions' executables without their symbol tables or dyld export
+# tries, as macOS packages do (tools/build/package-tern.sh); the app's
+# unstripped one stays at target/<target>/<profile>/tern, which `atos -o`
+# symbolicates crash reports against.
 # The app's version is $TERN_VERSION (the release), else the workspace's, as
 # MAJOR.MINOR.PATCH: App Store Connect takes no pre-release. Its build number
 # is $TERN_IOS_BUILD_NUMBER, else that MAJOR.MINOR.PATCH. Info.plist records
 # the SDK and Xcode as Xcode's builds do (App Store Connect refuses a build
-# without), and the bundle carries tools/ios/PrivacyInfo.xcprivacy.
+# without), and the bundle carries tools/ios/PrivacyInfo.xcprivacy. The
+# extensions have the app's version and build number, the notification
+# extension its own privacy manifest.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source tools/ios/env.sh
@@ -61,10 +84,94 @@ device) target=aarch64-apple-ios platform=iPhoneOS sdk=iphoneos ;;
 *) echo "build.sh: expected sim or device, got $kind" >&2; exit 2 ;;
 esac
 
+for tool in swiftc appintentsmetadataprocessor; do
+	xcrun --sdk "$sdk" --find "$tool" >/dev/null 2>&1 || {
+		echo "build.sh: Xcode's $tool is missing for the $sdk SDK (the Live Activity's bridge and" \
+			"extensions are built with it): install Xcode, or name one in DEVELOPER_DIR" >&2
+		exit 1
+	}
+done
+
 rustup target add "$target" >/dev/null
 export IPHONEOS_DEPLOYMENT_TARGET=16.0
+sdk_path=$(xcrun --sdk "$sdk" --show-sdk-path)
+toolchain=$(dirname "$(dirname "$(dirname "$(xcrun --sdk "$sdk" --find swiftc)")")")
+extensions=$PWD/tools/ios/extensions
+simulator=
+[[ $kind == sim ]] && simulator=-simulator
+
+# libTernActivityBridge.a (tools/ios/extensions/bridge): the C functions
+# crates/platform calls for the Live Activity, the App Intents of its
+# buttons, and the opener of a content state's sealed text, without which
+# it shows no state. It is compiled for the app's deployment target and guards
+# ActivityKit with @available, which leaves that framework weak-linked. -wmo
+# makes it one object file. The const values, gathered for the protocols
+# Xcode gathers them for (bridge/appintents-protocols.json), are what the
+# App Intents metadata is made from below.
+bridge=$PWD/target/ios/$kind/bridge
+bridge_sources=(
+	"$extensions/shared/ActivityState.swift"
+	"$extensions/shared/ActivityAttributes.swift"
+	"$extensions/shared/ActivityText.swift"
+	"$extensions/shared/AnswerIntent.swift"
+	"$extensions/shared/KeyStore.swift"
+	"$extensions/shared/Sealed.swift"
+	"$extensions/bridge/ActivityBridge.swift"
+)
+mkdir -p "$bridge"
+# The library is compiled again when its sources, compiler or SDK changed.
+# Cargo does not watch what a link argument names: a profile whose executable
+# was linked with another library (or whose link left no dependency info)
+# loses the products of Tern's own package, so cargo builds that package and
+# links once more.
+stamp=$({
+	xcrun --sdk "$sdk" swiftc --version 2>&1
+	xcrun --sdk "$sdk" --show-sdk-build-version
+	echo "$target $IPHONEOS_DEPLOYMENT_TARGET"
+	cat "${bridge_sources[@]}" "$extensions/bridge/appintents-protocols.json"
+} | shasum -a 256)
+if [[ ! -f $bridge/libTernActivityBridge.a || $(cat "$bridge/stamp" 2>/dev/null) != "$stamp" ]]; then
+	xcrun --sdk "$sdk" swiftc -target "arm64-apple-ios$IPHONEOS_DEPLOYMENT_TARGET$simulator" -sdk "$sdk_path" \
+		-parse-as-library -emit-library -static -wmo -O -module-name TernActivityBridge \
+		-emit-const-values-path "$bridge/TernActivityBridge.swiftconstvalues" \
+		-Xfrontend -const-gather-protocols-file -Xfrontend "$extensions/bridge/appintents-protocols.json" \
+		-o "$bridge/libTernActivityBridge.a" "${bridge_sources[@]}"
+	echo "$stamp" >"$bridge/stamp"
+fi
+if [[ ! -f $bridge/$profile.dependency_info || $(cat "$bridge/linked-$profile" 2>/dev/null) != "$stamp" ]]; then
+	rm -f "$bridge/linked-$profile"
+	cargo clean -p stencil-tern --target "$target" ${flags[@]+"${flags[@]}"}
+fi
+
+# What the link of the Rust executable takes besides Rust's own: the bridge,
+# loaded whole so the intent types are in the executable whatever calls it;
+# where a Swift library's own libraries are (the compatibility archives in
+# the toolchain, libswift*.tbd in the SDK; the frameworks and libraries
+# themselves are named in the bridge's object file) and the run path Swift
+# links with; the linker's dependency info, which the App Intents metadata
+# step reads; and for the simulator the entitlements section.
+link_args=(
+	"-Wl,-force_load,$bridge/libTernActivityBridge.a"
+	"-L$toolchain/usr/lib/swift/$sdk"
+	"-L$sdk_path/usr/lib/swift"
+	"-Wl,-rpath,/usr/lib/swift"
+	"-Wl,-dependency_info,$bridge/$profile.dependency_info"
+)
 if [[ $kind == sim ]]; then
-	export CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUSTFLAGS="-C link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$PWD/tools/ios/Tern.entitlements"
+	link_args+=("-Wl,-sectcreate,__TEXT,__entitlements,$PWD/tools/ios/Tern.entitlements")
+fi
+rustflags=
+for arg in "${link_args[@]}"; do
+	if [[ $arg == *[[:space:]]* ]]; then
+		echo "build.sh: a space in a path cannot be passed to the linker through RUSTFLAGS: $arg" >&2
+		exit 1
+	fi
+	rustflags+="${rustflags:+ }-Clink-arg=$arg"
+done
+if [[ $kind == sim ]]; then
+	export CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUSTFLAGS=$rustflags
+else
+	export CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS=$rustflags
 fi
 # Without exports (crates/tern/build.rs), strip can drop the weak C++
 # definitions (Luau's) dyld would otherwise need to coalesce.
@@ -73,6 +180,7 @@ if [[ $profile != debug ]]; then
 fi
 cargo build -p stencil-tern --bin tern --target "$target" ${flags[@]+"${flags[@]}"} \
 	${cargo_args[@]+"${cargo_args[@]}"}
+echo "$stamp" >"$bridge/linked-$profile"
 
 app="target/ios/$kind/Tern.app"
 rm -rf "$app"
@@ -84,26 +192,31 @@ else
 fi
 version=${TERN_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
 version=${version%%[-+]*}
-sed -e "s/@VERSION@/$version/g" -e "s/@BUILD@/${TERN_IOS_BUILD_NUMBER:-$version}/g" \
-	-e "s/@PLATFORM@/$platform/g" tools/ios/Info.plist >"$app/Info.plist"
-cp tools/ios/PrivacyInfo.xcprivacy "$app/"
 # The SDK and Xcode, as Xcode records them: `xcodebuild -version` prints
 # `Xcode 27.0.1` and `Build version 27A…`, DTXcode is 2701.
 sdk_version=$(xcrun --sdk "$sdk" --show-sdk-version)
 sdk_build=$(xcrun --sdk "$sdk" --show-sdk-build-version)
 xcode=$(xcodebuild -version)
 IFS=. read -r xcode_major xcode_minor xcode_patch <<<"$(sed -n 's/^Xcode //p' <<<"$xcode")"
-/usr/libexec/PlistBuddy \
-	-c "Add :BuildMachineOSBuild string $(sw_vers -buildVersion)" \
-	-c 'Add :DTCompiler string com.apple.compilers.llvm.clang.1_0' \
-	-c "Add :DTPlatformBuild string $sdk_build" \
-	-c "Add :DTPlatformName string $sdk" \
-	-c "Add :DTPlatformVersion string $sdk_version" \
-	-c "Add :DTSDKBuild string $sdk_build" \
-	-c "Add :DTSDKName string $sdk$sdk_version" \
-	-c "Add :DTXcode string $(printf '%02d%d%d' "$xcode_major" "${xcode_minor:-0}" "${xcode_patch:-0}")" \
-	-c "Add :DTXcodeBuild string $(sed -n 's/^Build version //p' <<<"$xcode")" \
-	"$app/Info.plist" >/dev/null
+# Writes a bundle's Info.plist from its template: the version, build number
+# and platform filled in, the SDK and Xcode added.
+info_plist() { # <template> <bundle>
+	sed -e "s/@VERSION@/$version/g" -e "s/@BUILD@/${TERN_IOS_BUILD_NUMBER:-$version}/g" \
+		-e "s/@PLATFORM@/$platform/g" "$1" >"$2/Info.plist"
+	/usr/libexec/PlistBuddy \
+		-c "Add :BuildMachineOSBuild string $(sw_vers -buildVersion)" \
+		-c 'Add :DTCompiler string com.apple.compilers.llvm.clang.1_0' \
+		-c "Add :DTPlatformBuild string $sdk_build" \
+		-c "Add :DTPlatformName string $sdk" \
+		-c "Add :DTPlatformVersion string $sdk_version" \
+		-c "Add :DTSDKBuild string $sdk_build" \
+		-c "Add :DTSDKName string $sdk$sdk_version" \
+		-c "Add :DTXcode string $(printf '%02d%d%d' "$xcode_major" "${xcode_minor:-0}" "${xcode_patch:-0}")" \
+		-c "Add :DTXcodeBuild string $(sed -n 's/^Build version //p' <<<"$xcode")" \
+		"$2/Info.plist" >/dev/null
+}
+info_plist tools/ios/Info.plist "$app"
+cp tools/ios/PrivacyInfo.xcprivacy "$app/"
 
 # The app icon (crates/tern/assets/icon/ios, `just tern-icons`): an asset
 # catalog compiled into Assets.car, whose Info.plist keys (CFBundleIcons,
@@ -148,18 +261,139 @@ else
 fi
 plutil -lint "$app/Info.plist" >/dev/null
 
+# Metadata.appintents, without which the Live Activity's buttons do nothing.
+# With it in the app (and not in the extension that draws them) the system
+# performs their intents in the app's process. The sources are named by the
+# very paths swiftc was given, and the executable is the one cargo linked,
+# before any stripping.
+printf '%s\n' "${bridge_sources[@]}" >"$work/TernActivityBridge.SwiftFileList"
+echo "$bridge/TernActivityBridge.swiftconstvalues" >"$work/TernActivityBridge.SwiftConstValuesFileList"
+: >"$work/TernActivityBridge.DependencyMetadataFileList"
+: >"$work/TernActivityBridge.DependencyStaticMetadataFileList"
+xcrun --sdk "$sdk" appintentsmetadataprocessor \
+	--toolchain-dir "$toolchain" \
+	--module-name TernActivityBridge \
+	--sdk-root "$sdk_path" \
+	--xcode-version "$(sed -n 's/^Build version //p' <<<"$xcode")" \
+	--platform-family iOS \
+	--deployment-target "$IPHONEOS_DEPLOYMENT_TARGET" \
+	--bundle-identifier "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" \
+	--output "$PWD/$app" \
+	--target-triple "arm64-apple-ios$IPHONEOS_DEPLOYMENT_TARGET$simulator" \
+	--binary-file "$PWD/target/$target/$profile/tern" \
+	--dependency-file "$bridge/$profile.dependency_info" \
+	--stringsdata-file "$work/TernActivityBridge.stringsdata" \
+	--source-file-list "$work/TernActivityBridge.SwiftFileList" \
+	--metadata-file-list "$work/TernActivityBridge.DependencyMetadataFileList" \
+	--static-metadata-file-list "$work/TernActivityBridge.DependencyStaticMetadataFileList" \
+	--swift-const-vals-list "$work/TernActivityBridge.SwiftConstValuesFileList" \
+	--compile-time-extraction --deployment-aware-processing --validate-assistant-intents \
+	--no-app-shortcuts-localization >"$work/appintents.log" 2>&1 || { cat "$work/appintents.log" >&2; exit 1; }
+if [[ ! -f $app/Metadata.appintents/extract.actionsdata ]]; then
+	cat "$work/appintents.log" >&2
+	echo "build.sh: appintentsmetadataprocessor made no Metadata.appintents: the Live Activity's" \
+		"buttons would do nothing" >&2
+	exit 1
+fi
+
+# TernNotify.appex, the Notification Service Extension that opens the sealed
+# text of pushed notifications (tools/ios/extensions; `test-extensions.sh`
+# tests its Swift on the Mac). swiftc compiles and links it; an extension's
+# entry point is Foundation's NSExtensionMain, not a `main` of its own.
+notify="$app/PlugIns/TernNotify.appex"
+if [[ $kind == sim || -n ${TERN_IOS_PROFILE_NOTIFY:-} ]]; then
+	triple=arm64-apple-ios$IPHONEOS_DEPLOYMENT_TARGET
+	swift_flags=()
+	if [[ $kind == sim ]]; then
+		triple+=-simulator
+		swift_flags=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements
+			-Xlinker "$PWD/tools/ios/extensions/notify/TernNotify.entitlements")
+	fi
+	xcrun --sdk "$sdk" swiftc -target "$triple" -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
+		-parse-as-library -application-extension -wmo -O -module-name TernNotify \
+		-Xlinker -e -Xlinker _NSExtensionMain ${swift_flags[@]+"${swift_flags[@]}"} \
+		-o "$work/TernNotify" \
+		"$PWD/tools/ios/extensions/shared/KeyStore.swift" \
+		"$PWD/tools/ios/extensions/shared/Sealed.swift" \
+		"$PWD/tools/ios/extensions/shared/SeqLedger.swift" \
+		"$PWD/tools/ios/extensions/notify/NotificationService.swift"
+	mkdir -p "$notify"
+	if [[ $profile != debug ]]; then
+		xcrun strip -o "$notify/TernNotify" "$work/TernNotify"
+	else
+		cp "$work/TernNotify" "$notify/TernNotify"
+	fi
+	info_plist tools/ios/extensions/notify/Info.plist "$notify"
+	plutil -lint "$notify/Info.plist" >/dev/null
+	cp tools/ios/extensions/notify/PrivacyInfo.xcprivacy "$notify/"
+else
+	echo "build.sh: TernNotify.appex is left out (set TERN_IOS_PROFILE_NOTIFY to embed it):" \
+		"pushed notifications will show the gateway's fallback text" >&2
+fi
+
+# TernActivity.appex, the WidgetKit extension that draws the Live Activity
+# on the Lock Screen and in the Dynamic Island (tools/ios/extensions/activity;
+# its preview, tools/ios/extensions/preview, shoots it on a simulator). It
+# exists from iOS 17.2, where the activity's API does.
+activity="$app/PlugIns/TernActivity.appex"
+if [[ $kind == sim || -n ${TERN_IOS_PROFILE_ACTIVITY:-} ]]; then
+	swift_flags=()
+	if [[ $kind == sim ]]; then
+		swift_flags=(-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements
+			-Xlinker "$extensions/activity/TernActivity.entitlements")
+	fi
+	xcrun --sdk "$sdk" swiftc -target "arm64-apple-ios17.2$simulator" -sdk "$sdk_path" \
+		-parse-as-library -application-extension -wmo -O -module-name TernActivity \
+		-Xlinker -e -Xlinker _NSExtensionMain ${swift_flags[@]+"${swift_flags[@]}"} \
+		-o "$work/TernActivity" \
+		"$extensions/shared/ActivityState.swift" \
+		"$extensions/shared/ActivityAttributes.swift" \
+		"$extensions/shared/ActivityText.swift" \
+		"$extensions/shared/AnswerIntent.swift" \
+		"$extensions/shared/KeyStore.swift" \
+		"$extensions/shared/Sealed.swift" \
+		"$extensions"/activity/*.swift
+	mkdir -p "$activity"
+	if [[ $profile != debug ]]; then
+		xcrun strip -o "$activity/TernActivity" "$work/TernActivity"
+	else
+		cp "$work/TernActivity" "$activity/TernActivity"
+	fi
+	info_plist tools/ios/extensions/activity/Info.plist "$activity"
+	plutil -lint "$activity/Info.plist" >/dev/null
+else
+	echo "build.sh: TernActivity.appex is left out (set TERN_IOS_PROFILE_ACTIVITY to embed it):" \
+		"the Live Activity will not show" >&2
+fi
+
+# Signs a bundle for a device with the entitlements its provisioning profile
+# grants, and embeds the profile.
+sign_device() { # <bundle> <profile>
+	cp "$2" "$1/embedded.mobileprovision"
+	security cms -D -i "$2" >"$work/profile.plist"
+	plutil -extract Entitlements xml1 -o "$work/entitlements.plist" "$work/profile.plist"
+	# A wildcard profile (TEAM.*, Xcode's team profile) grants TEAM.<bundle id>:
+	# as Xcode does, the signature names the bundle's own identifier.
+	local bundle
+	bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Info.plist")
+	sed -i '' "s|\.\*</string>|.$bundle</string>|" "$work/entitlements.plist"
+	codesign --force --sign "$TERN_IOS_IDENTITY" --entitlements "$work/entitlements.plist" "$1"
+}
+
+# Inside out: the app's signature seals the signed extensions and the App
+# Intents metadata.
 if [[ $kind == sim ]]; then
+	codesign --force --sign - --timestamp=none "$notify"
+	codesign --force --sign - --timestamp=none "$activity"
 	codesign --force --sign - --timestamp=none "$app"
 elif [[ -n ${TERN_IOS_IDENTITY:-} && -n ${TERN_IOS_PROFILE:-} ]]; then
-	cp "$TERN_IOS_PROFILE" "$app/embedded.mobileprovision"
-	entitlements=$(mktemp)
-	security cms -D -i "$TERN_IOS_PROFILE" >"$entitlements.plist"
-	plutil -extract Entitlements xml1 -o "$entitlements" "$entitlements.plist"
-	# A wildcard profile (TEAM.*, Xcode's team profile) grants TEAM.<bundle id>:
-	# as Xcode does, the signature names the app's own identifier.
-	bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
-	sed -i '' "s|\.\*</string>|.$bundle</string>|" "$entitlements"
-	codesign --force --sign "$TERN_IOS_IDENTITY" --entitlements "$entitlements" "$app"
+	if [[ -d $notify ]]; then
+		sign_device "$notify" "$TERN_IOS_PROFILE_NOTIFY"
+	fi
+	if [[ -d $activity ]]; then
+		sign_device "$activity" "$TERN_IOS_PROFILE_ACTIVITY"
+	fi
+	sign_device "$app" "$TERN_IOS_PROFILE"
 else
 	echo "build.sh: $app is unsigned (set TERN_IOS_IDENTITY and TERN_IOS_PROFILE to sign it)" >&2
 fi

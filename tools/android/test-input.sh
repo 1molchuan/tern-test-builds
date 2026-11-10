@@ -7,8 +7,10 @@
 #   tools/android/test-input.sh [PATH_TO_ANDROID_JAR]
 #
 # Requires JDK 9+ (JAVA_HOME is honored) and an Android SDK platform jar with the
-# APIs used by StencilActivity. Defaults to ANDROID_JAR, else the newest installed
-# platform under ANDROID_HOME / ANDROID_SDK_ROOT. Leaves no compiled test files.
+# APIs used by StencilActivity and the classes beside it: Android 16's
+# (android-36) or newer, for the live update. Defaults to ANDROID_JAR, else the
+# newest installed platform under ANDROID_HOME / ANDROID_SDK_ROOT. Leaves no
+# compiled test files.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -34,7 +36,7 @@ trap 'rm -rf "$work"' EXIT
 # Compile the unchanged production activity against the real SDK, with Java 8
 # language/API compatibility like the APK build; the host JDK supplies java.*.
 "$javac" --release 8 -classpath "$android_jar" -d "$work" \
-	crates/platform/src/android/java/so/stencil/platform/StencilActivity.java \
+	$(find crates/platform/src/android/java -name '*.java') \
 	tools/android/tests/StencilActivityDispatchTest.java
 "$java" -Xss512k -classpath "$work:$android_jar" \
 	so.stencil.platform.StencilActivityDispatchTest

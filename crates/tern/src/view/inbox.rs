@@ -40,7 +40,7 @@ use stencil_window::grammar::Grammar;
 
 use super::{Tern, banners, commands::Command, menus, palette, picker, stage, vtabs};
 use crate::{
-	inbox::{Entry, done_detail, exited_detail},
+	inbox::{Entry, done_detail, exited_detail, line, phrase},
 	session::{Alert, Session},
 	settings::Layout,
 };
@@ -114,18 +114,10 @@ impl Row {
 		})
 	}
 
-	/// The line beside the label: the detail, else what happened in words
-	/// (a detail that would only repeat the label, as a program that said
-	/// it finished without a message and a bell record the pane's label);
-	/// and whether it is a machine string (a command, a title) set in mono
-	/// rather than prose (a phrase, a program's message).
+	/// The line beside the label and whether it is set in mono
+	/// ([`crate::inbox::line`]).
 	pub(super) fn line(&self) -> (String, bool) {
-		if self.detail.is_empty() || self.detail == self.label {
-			(phrase(self.alert), false)
-		} else {
-			let said = matches!(self.alert, Alert::Waiting | Alert::Finished | Alert::Failed);
-			(self.detail.clone(), !said)
-		}
+		line(self.alert, &self.label, &self.detail)
 	}
 }
 
@@ -452,20 +444,6 @@ fn groups(s: &Session) -> Vec<Group> {
 		groups.push(Group { name, current: space == s.space, rows });
 	}
 	groups
-}
-
-/// What an alert is, in words (tooltips and details that would only
-/// repeat the label).
-pub(super) fn phrase(alert: Alert) -> String {
-	match alert {
-		Alert::Bell => String::from("Rang the bell"),
-		Alert::Done(0) => String::from("Finished"),
-		Alert::Done(status) => format!("Failed with {status}"),
-		Alert::Exited(status) => format!("Exited with {status}"),
-		Alert::Waiting => String::from("Waiting for you"),
-		Alert::Finished => String::from("Finished"),
-		Alert::Failed => String::from("Failed"),
-	}
 }
 
 /// Fills `host` with a machine line (`cargo test · exit 1 · 12.3s`) part by

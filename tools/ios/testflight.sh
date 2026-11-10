@@ -6,15 +6,26 @@
 #   tools/ios/testflight.sh VERSION OUT_DIR [--upload]
 #
 #   TERN_IOS_IDENTITY='Apple Distribution' TERN_IOS_PROFILE=Tern.mobileprovision \
+#     TERN_IOS_PROFILE_NOTIFY=TernNotify.mobileprovision \
+#     TERN_IOS_PROFILE_ACTIVITY=TernActivity.mobileprovision \
 #     TERN_IOS_BUILD_NUMBER=412 tools/ios/testflight.sh 0.9.0 dist --upload
 #
 # tools/ios/build.sh builds the `ci` profile as package-tern.sh ships it, but
 # without Luau's native code generator (iOS lets no app map executable
 # memory), and signs it with TERN_IOS_IDENTITY, an Apple Distribution
 # identity, and TERN_IOS_PROFILE, an App Store Connect provisioning profile
-# for so.stencil.tern. The app's version is VERSION's MAJOR.MINOR.PATCH; App
-# Store Connect takes each build number once per version, so
-# $TERN_IOS_BUILD_NUMBER (CI: the workflow's run number) must be new for it.
+# for so.stencil.tern. TERN_IOS_PROFILE_NOTIFY, one for
+# so.stencil.tern.TernNotify, embeds and signs the Notification Service
+# Extension; without it the build has none and pushed notifications show
+# only the gateway's fallback text. TERN_IOS_PROFILE_ACTIVITY, one for
+# so.stencil.tern.TernActivity, does the same for the Live Activity's
+# extension, without which the activity does not show. Every profile must
+# carry the app group group.so.stencil.tern, the app's also Push
+# Notifications (its
+# `aps-environment` is then `production`). The app's version is VERSION's
+# MAJOR.MINOR.PATCH; App Store Connect takes each build number once per
+# version, so $TERN_IOS_BUILD_NUMBER (CI: the workflow's run number) must be
+# new for it.
 #
 # It writes into OUT_DIR, printing each file's path on a line of its own:
 # Tern-VERSION-ios.ipa, Tern.app with the Symbols App Store Connect
@@ -56,6 +67,7 @@ export TERN_BUILD_COMMIT=${TERN_BUILD_COMMIT:-${GITHUB_SHA:-}}
 # As package-tern.sh: no incremental state, and rustc writes the line tables
 # to tern.dSYM before build.sh strips the executable.
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_CI_SPLIT_DEBUGINFO=packed
+bash tools/ios/test-extensions.sh >&2
 tools/ios/build.sh device --profile ci -- --no-default-features --features devtools --locked >&2
 
 app=target/ios/device/Tern.app

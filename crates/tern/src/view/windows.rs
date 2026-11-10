@@ -100,6 +100,10 @@ pub struct Window {
 	/// ([`launch`]); [`sync`] opens them.
 	#[cfg(target_os = "linux")]
 	launches: Vec<Launched>,
+	/// Window keys the tray asked to reopen ([`tray_asked`]); [`sync`]
+	/// opens them.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	reopens:  Vec<String>,
 	/// Its entry among the open windows, once it can be woken.
 	slot:     Option<Slot>,
 	/// The `global_hotkey` setting as this window last saw it.
@@ -270,13 +274,65 @@ pub fn hotkey_pressed(app: &mut Tern, accelerator: Accelerator) -> bool {
 	if app.windows.hotkey != Some(accelerator) {
 		return false;
 	}
+	toggle(app);
+	true
+}
+
+/// Hides Tern while one of its windows has focus, else brings it to the
+/// front: the global hotkey, and a click on the tray icon.
+fn toggle(app: &mut Tern) {
 	if any_focused(app) {
 		app.system.hide_app();
 	} else {
 		app.system.activate_app();
 	}
 	app.render();
-	true
+}
+
+/// The tray asked window `app` to show `what` (the session daemon picked
+/// it among this machine's windows: `daemon::wire::Request::Show`).
+///
+/// Open Tern and a waiting pane do what a click on a notification does
+/// ([`super::notices::bring_forward`]); a click on the icon what the
+/// global hotkey does; the rest run their commands with Tern brought
+/// forward: New Window, Settings, Connect from mobile, and a kept window
+/// reopens as the first window reopens it at launch ([`sync`]).
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub fn tray_asked(app: &mut Tern, what: crate::daemon::wire::Show) {
+	use crate::{daemon::wire::Show, session::hosts};
+
+	match what {
+		Show::Front => super::notices::bring_forward(app, None),
+		Show::Pane(pane) => {
+			super::notices::bring_forward(app, Some(hosts::tagged(hosts::LOCAL, pane)));
+		},
+		Show::Toggle => toggle(app),
+		Show::NewWindow => {
+			app.system.activate_app();
+			super::commands::Command::NewWindow.run(app);
+		},
+		Show::Window(key) => {
+			app.system.activate_app();
+			// One of this process's windows may show it since the tray
+			// listed it.
+			if !is_open_key(&key) {
+				if can_open(app) {
+					app.windows.reopens.push(key);
+				} else {
+					refuse(app);
+				}
+			}
+			app.render();
+		},
+		Show::Settings => {
+			super::notices::bring_forward(app, None);
+			super::prefs::open(app, None);
+		},
+		Show::Pairing => {
+			super::notices::bring_forward(app, None);
+			super::commands::Command::ConnectMobile.run(app);
+		},
+	}
 }
 
 /// Whether one of the process's windows has focus: whether Tern is the
@@ -406,7 +462,9 @@ fn lowest_free(taken: &BTreeSet<String>) -> String {
 pub fn sync(app: &mut Tern, host: &mut Host) {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	{
-		for key in app.session.take_reopen() {
+		let mut reopen = app.session.take_reopen();
+		reopen.append(&mut app.windows.reopens);
+		for key in reopen {
 			REGISTRY.with_borrow_mut(|r| {
 				r.keys.insert(key.clone());
 			});

@@ -21,8 +21,8 @@ use objc2::{
 	rc::{Retained, Weak},
 };
 use objc2_app_kit::{
-	NSAlert, NSAlertStyle, NSControlStateValueOff, NSControlStateValueOn, NSModalResponse,
-	NSModalResponseCancel, NSModalResponseOK, NSOpenPanel, NSSavePanel, NSWindow,
+	NSAlert, NSAlertStyle, NSApplication, NSControlStateValueOff, NSControlStateValueOn,
+	NSModalResponse, NSModalResponseCancel, NSModalResponseOK, NSOpenPanel, NSSavePanel, NSWindow,
 };
 use objc2_foundation::{NSArray, NSString, NSURL};
 use objc2_uniform_type_identifiers::UTType;
@@ -377,7 +377,19 @@ pub fn message_box(view: &StencilView, message: &MessageBox) -> DialogId {
 			let button = button_for(response, count, default, cancel);
 			deliver(&view, id, DialogResult::Message { button, checked });
 		});
-		alert.beginSheetModalForWindow_completionHandler(window, Some(&handler));
+		if window.isVisible() {
+			alert.beginSheetModalForWindow_completionHandler(window, Some(&handler));
+		} else {
+			// A window that is not on screen (an accessory's never is) has
+			// nothing to hang a sheet on: the alert runs as a panel of its
+			// own, in front of the app the user is in.
+			let app = NSApplication::sharedApplication(window.mtm());
+			app.unhide(None);
+			#[allow(deprecated, reason = "`activate` does not focus unbundled (cargo run) apps")]
+			app.activateIgnoringOtherApps(true);
+			let response = alert.runModal();
+			handler.call((response,));
+		}
 	});
 	id
 }

@@ -291,9 +291,28 @@ jobs:
               printf '%s' "$ANDROID_KEYSTORE" | base64 --decode >"$RUNNER_TEMP/android.p12"
               echo "TERN_ANDROID_KEYSTORE=$RUNNER_TEMP/android.p12" >>"$GITHUB_ENV"
 
+         # The Firebase project's google-services.json (apps/push/FIREBASE.md):
+         # with it the APK takes pushed notifications
+         # (tools/android/build.sh), without it the app is told the build has
+         # no push service.
+         - name: Write the Firebase configuration
+           if: startsWith(matrix.target, 'android-')
+           env:
+              ANDROID_GOOGLE_SERVICES: ${{ secrets.ANDROID_GOOGLE_SERVICES }}
+           run: |
+              if [[ -z $ANDROID_GOOGLE_SERVICES ]]; then
+                 echo "::warning::the ANDROID_GOOGLE_SERVICES secret is unset: the APK takes no pushed notifications"
+                 exit 0
+              fi
+              umask 077
+              printf '%s' "$ANDROID_GOOGLE_SERVICES" | base64 --decode >"$RUNNER_TEMP/google-services.json"
+              echo "TERN_ANDROID_GOOGLE_SERVICES=$RUNNER_TEMP/google-services.json" >>"$GITHUB_ENV"
+
          # Windows legs also build the tern.com console launcher
          # (stencil-tern-console) for their arch and fetch the pinned NuGet
-         # ConPTY (conpty.dll, OpenConsole.exe) into the package.
+         # ConPTY (conpty.dll, OpenConsole.exe) into the package. macOS legs
+         # build Tern as the library Tern.app and its helper app load, and
+         # their loader (stencil-tern-loader).
          - name: Build and package
            env:
               MACOS_SIGN_P12_PASSWORD: ${{ startsWith(matrix.target, 'macos-') && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
@@ -458,12 +477,18 @@ jobs:
          # The Apple Distribution identity (PKCS #12) in a keychain of the
          # job's own, which codesign searches; the App Store Connect
          # provisioning profile for so.stencil.tern and the App Store Connect
-         # API key (the notarizing one) as files.
+         # API key (the notarizing one) as files. The profiles of the app's
+         # two extensions (so.stencil.tern.TernNotify,
+         # so.stencil.tern.TernActivity) likewise: tools/ios/build.sh leaves
+         # out an extension that has none, so pushed notifications then show
+         # the gateway's fallback text and the Live Activity nothing.
          - name: Write the signing keys
            env:
               IOS_DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
               IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
               IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+              IOS_PROVISIONING_PROFILE_NOTIFY: ${{ secrets.IOS_PROVISIONING_PROFILE_NOTIFY }}
+              IOS_PROVISIONING_PROFILE_ACTIVITY: ${{ secrets.IOS_PROVISIONING_PROFILE_ACTIVITY }}
               APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
            run: |
               if [[ -z $IOS_DISTRIBUTION_P12 || -z $IOS_PROVISIONING_PROFILE ]]; then
@@ -473,6 +498,19 @@ jobs:
               umask 077
               printf '%s' "$IOS_DISTRIBUTION_P12" | base64 --decode >"$RUNNER_TEMP/distribution.p12"
               printf '%s' "$IOS_PROVISIONING_PROFILE" | base64 --decode >"$RUNNER_TEMP/tern.mobileprovision"
+              extensions=()
+              if [[ -n $IOS_PROVISIONING_PROFILE_NOTIFY ]]; then
+                 printf '%s' "$IOS_PROVISIONING_PROFILE_NOTIFY" | base64 --decode >"$RUNNER_TEMP/tern-notify.mobileprovision"
+                 extensions+=("TERN_IOS_PROFILE_NOTIFY=$RUNNER_TEMP/tern-notify.mobileprovision")
+              else
+                 echo "::warning::the IOS_PROVISIONING_PROFILE_NOTIFY secret is unset: the build has no notification extension"
+              fi
+              if [[ -n $IOS_PROVISIONING_PROFILE_ACTIVITY ]]; then
+                 printf '%s' "$IOS_PROVISIONING_PROFILE_ACTIVITY" | base64 --decode >"$RUNNER_TEMP/tern-activity.mobileprovision"
+                 extensions+=("TERN_IOS_PROFILE_ACTIVITY=$RUNNER_TEMP/tern-activity.mobileprovision")
+              else
+                 echo "::warning::the IOS_PROVISIONING_PROFILE_ACTIVITY secret is unset: the build has no Live Activity extension"
+              fi
               printf '%s' "$APPLE_API_KEY_P8" >"$RUNNER_TEMP/api.p8"
               keychain=$RUNNER_TEMP/signing.keychain-db
               password=$(openssl rand -hex 24)
@@ -494,6 +532,9 @@ jobs:
                  echo "TERN_IOS_IDENTITY=$identity"
                  echo "TERN_IOS_PROFILE=$RUNNER_TEMP/tern.mobileprovision"
                  echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/api.p8"
+                 if ((${#extensions[@]})); then
+                    printf '%s\n' "${extensions[@]}"
+                 fi
               } >>"$GITHUB_ENV"
 
          - name: Build and upload

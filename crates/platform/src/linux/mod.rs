@@ -25,10 +25,12 @@
 //! portal's file chooser over the session bus first), `xdg-mime`; the
 //! appearance, reduced motion and the accent color come from the settings
 //! portal (`gdbus`). Secrets are the Secret Service's, spoken to over the
-//! D-Bus session bus directly (`secrets`). Sounds play through `PulseAudio`'s
+//! D-Bus session bus directly (`secrets`), and so is the tray icon, a status
+//! notifier item with its menu that KDE Plasma's system tray (or another
+//! status notifier host) shows (`tray`). Sounds play through `PulseAudio`'s
 //! simple API (`libpulse-simple`, loaded at run time; `PipeWire` provides it).
 //! What neither server nor the desktop has
-//! an equivalent for (Dock and tray menus, badges, progress, global
+//! an equivalent for (the Dock menu, badges, progress, global
 //! shortcuts, sharing, accessibility through AT-SPI) is a documented no-op
 //! or [`HostError::Unsupported`].
 
@@ -47,6 +49,8 @@ mod shared;
 mod sound;
 #[cfg(feature = "spelling")]
 pub mod spelling;
+#[cfg(feature = "tray")]
+mod tray;
 mod wayland;
 #[cfg(feature = "webview")]
 mod web;

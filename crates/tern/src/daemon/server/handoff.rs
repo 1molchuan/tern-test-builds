@@ -40,7 +40,7 @@ use stencil_plugins::{
 };
 use stencil_term::{Lenses, Screen, Terminal};
 
-use super::{Daemon, Note, Pane, replay::Replay};
+use super::{Daemon, Note, Pane, attention::Attention, replay::Replay};
 use crate::{
 	daemon::{
 		state::{self, Handle},
@@ -148,6 +148,8 @@ impl Daemon {
 					children = handoff.children.len(),
 					"daemon handing over"
 				);
+				// The new image starts its own build's.
+				self.tray.stop();
 				let error = Command::new(exe)
 					.arg("daemon")
 					.arg("--socket")
@@ -261,6 +263,8 @@ impl Daemon {
 					continue;
 				},
 			};
+			// Its program still blocks, works or rests as its screen says.
+			let attention = Attention::of(term.screen());
 			self.panes.insert(saved.pane, Pane {
 				term,
 				open: saved.exited.is_none(),
@@ -295,6 +299,7 @@ impl Daemon {
 				// A new run counts afresh: its windows take every screen again.
 				seq: 0,
 				sent: Replay::default(),
+				attention,
 			});
 			// The engine starts over; the shell's state comes with its
 			// next prompt.

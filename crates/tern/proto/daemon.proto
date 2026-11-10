@@ -38,6 +38,60 @@ enum ClientKind {
   // A client on another machine, through the network service (the daemon
   // says so; a hello cannot claim it).
   CLIENT_KIND_REMOTE = 3;
+  // The tray icon's helper on the daemon's machine (level 49): gets
+  // answers and what it follows, no screens or output. Only a hello
+  // carries it: the daemon lists no tray among its clients.
+  CLIENT_KIND_TRAY = 4;
+}
+
+// What a tray asks a window on the daemon's machine to show
+// (`Request.Show`, `Reply.Show`; level 49).
+message Show {
+  // Bring Tern to the front.
+  message Front {}
+  // Bring Tern to the front, or hide it while it is in front.
+  message Toggle {}
+  // Bring Tern to the front on a pane (switching tab and session).
+  message Pane {
+    uint64 pane = 1;
+  }
+  // Open a new window.
+  message NewWindow {}
+  // Reopen the window of a key whose sessions the daemon keeps.
+  message Window {
+    string key = 1;
+  }
+  // Open the settings.
+  message Settings {}
+  // Open Connect from mobile.
+  message Pairing {}
+
+  oneof what {
+    Front front = 1;
+    Toggle toggle = 2;
+    Pane pane = 3;
+    NewWindow new_window = 4;
+    Window window = 5;
+    Settings settings = 6;
+    Pairing pairing = 7;
+  }
+}
+
+// What a pane's program is doing, as far as its user is concerned (level
+// 48).
+enum AttentionState {
+  ATTENTION_STATE_UNSPECIFIED = 0;
+  // At rest, or it never said.
+  ATTENTION_STATE_IDLE = 1;
+  // It says it works (OSC 7501 `working`).
+  ATTENTION_STATE_WORKING = 2;
+  // It waits on the user: it says it is blocked (OSC 7501 `blocked`), or,
+  // not reporting its status, sent a notification (OSC 9/99/777).
+  ATTENTION_STATE_WAITING = 3;
+  // It says it finished a piece of work (OSC 7501 `done`).
+  ATTENTION_STATE_FINISHED = 4;
+  // It says it failed and stopped (OSC 7501 `error`).
+  ATTENTION_STATE_FAILED = 5;
 }
 
 // How a hop's principal proved who it is.
@@ -474,8 +528,9 @@ message Request {
     uint64 generation = 4;
   }
   // The panes this window shows now, the focused one first (level 42): the
-  // network service sends their streams ahead of the others. The daemon
-  // ignores it.
+  // network service sends their streams ahead of the others, and the daemon
+  // says so of each in its `Reply.Attention` (level 48; older ones ignore
+  // it).
   message Shown {
     repeated uint64 panes = 1;
   }
@@ -621,6 +676,56 @@ message Request {
     uint64 id = 1;
     string request = 2;
   }
+  // Whether this client follows what the daemon's panes ask of their user
+  // (level 48): with `on`, a `Reply.Attention` at once, then one after each
+  // change, the changes of a quarter second in one; without, no more. A
+  // client sends it only to daemons at level 48 or later.
+  message Attention {
+    bool on = 1;
+  }
+  // Stop the daemon, keeping its sessions for the next one (level 49; from
+  // the tray, a command line or a window on its machine). The daemon
+  // decides and answers `Reply.Shutdown`: while programs run it stops only
+  // when `confirmed` (their user was asked a question that named them, or
+  // typed `tern daemon stop`), and it refuses when it could not make the
+  // stop hold. Stopping, it marks its sessions held, so that nothing but
+  // its user starts a daemon again, answers, tells its machine's windows
+  // and the tray `Reply.Quit`, and stops as `Stop` does once those windows
+  // left. `Reply.Error` with `id` when anyone else asks.
+  message Shutdown {
+    uint64 id = 1;
+    bool confirmed = 2;
+  }
+  // Have a window on the daemon's machine show `what` (level 49; from the
+  // tray or a command line on its machine): the daemon tells one
+  // `Reply.Show` and answers `Reply.Shown`. `Reply.Error` with `id` when
+  // anyone else asks.
+  message Show {
+    uint64 id = 1;
+    tern.daemon.Show what = 2;
+  }
+  // A phone hands the host `grant`, with which the daemon pushes what its
+  // panes ask of their user through the grant's gateway while nobody looks
+  // (level 50); a grant of the same id replaces the earlier one. Answered
+  // by a `Reply.PushGrant` under `id`. Only a client the network service
+  // authenticated may say it; a client sends it only to daemons at level
+  // 50 or later.
+  message PushGrant {
+    uint64 id = 1;
+    tern.daemon.PushGrant grant = 2;
+  }
+  // The daemon forgets grant `grant` (its id) and pushes with it no more
+  // (level 50). Only a client the network service authenticated may say
+  // it.
+  message PushRevoke {
+    string grant = 1;
+  }
+  // A phone's app came to the front (`active`) or left it (level 50): one
+  // that left looks at nothing, so what its host's panes ask is pushed to
+  // it. A client that never says it counts as active while attached.
+  message Presence {
+    bool active = 1;
+  }
   // Pane `pane`'s mirror names blobs `ids` (sha256, lowercase hex) in its
   // `image` nodes but neither holds them nor finds them in the window
   // machine's blob cache (level 25): the daemon answers each it holds or
@@ -716,8 +821,86 @@ message Request {
     // Level 43.
     NativePrompt native_prompt = 62;
     HostSettings host_settings = 63;
+    // Level 48.
+    Attention attention = 64;
+    // Level 49.
+    Shutdown shutdown = 65;
+    Show show = 66;
+    // Level 50.
+    PushGrant push_grant = 67;
+    PushRevoke push_revoke = 68;
+    Presence presence = 69;
   }
   reserved 23, 29;
+}
+
+// What a phone gives a host to push notifications to it (level 50): the
+// push gateway's URL, the grant's id and secret there (the gateway's
+// encodings: 16 and 32 random bytes, base64url without padding), the
+// 32-byte AES-256-GCM `key` the phone opens the sealed text with, the
+// phone's name (`device`, for logs and listings), and what to push: a pane
+// that starts waiting (`needs`), finished and failed turns (`turns`).
+// `activity` (level 51): the host also posts what its agents do to the
+// phone's live surface (a Live Activity, a Live Update) through the same
+// gateway and takes the answers given there. A phone before level 51 never
+// sets it and a daemon before level 51 ignores it, so a phone sets it only
+// for daemons at level 51 or later.
+message PushGrant {
+  string gateway = 1;
+  string grant = 2;
+  string secret = 3;
+  bytes key = 4;
+  string device = 5;
+  bool needs = 6;
+  bool turns = 7;
+  bool activity = 8;
+}
+
+// A structured approval a pane's program waits on (an omp tool asking):
+// node `node` of its surface `surface`, which answers to an `action` event;
+// `scopes` when it offers scopes (once, this session, always).
+message Approval {
+  string surface = 1;
+  string node = 2;
+  bool scopes = 3;
+}
+
+// One pane in a `Reply.Attention`.
+message PaneSummary {
+  uint64 pane = 1;
+  // The window key whose windows show it.
+  string window = 2;
+  // What to call it: the title its program set, else its program's name.
+  string label = 3;
+  // The program it runs.
+  string program = 4;
+  // Its working directory, as `PaneInfo.cwd`.
+  string cwd = 5;
+  AttentionState state = 6;
+  // What its program said of that state: its status report's `msg` (OSC
+  // 7501), or the notification it waits with; empty when it said nothing.
+  string message = 7;
+  // Milliseconds since it entered `state`.
+  uint64 state_ms = 8;
+  // The approval it waits on, while it waits on one.
+  Approval approval = 9;
+  // An attached window shows it now (`Request.Shown`).
+  bool shown = 10;
+}
+
+// One attached window in a `Reply.Attention`.
+message ClientSummary {
+  // Its connection id.
+  uint64 conn = 1;
+  // A window on the daemon's machine, or a remote one.
+  ClientKind kind = 2;
+  // The window key it shows.
+  string window = 3;
+  // It is the window focused last (`Request.Focus`).
+  bool focused = 4;
+  // Who a remote one is, as the network service verified it; unset for a
+  // window on the daemon's machine.
+  optional string label = 5;
 }
 
 // One client that said hello.
@@ -926,6 +1109,31 @@ message Reply {
     uint64 epoch = 1;
     repeated uint64 panes = 2;
   }
+  // What the daemon's panes ask of their user and who looks at them, for a
+  // client that said `Request.Attention` (level 48): every pane of every
+  // window key by id, how many programs still run and how many panes work
+  // and wait, the window keys a window shows (`attached`) and those whose
+  // structure is kept while none does (`kept`), and the windows attached
+  // (no scripts) by connection id.
+  message Attention {
+    repeated PaneSummary panes = 1;
+    uint32 running = 2;
+    uint32 working = 3;
+    uint32 waiting = 4;
+    repeated string attached = 5;
+    repeated string kept = 6;
+    repeated ClientSummary clients = 7;
+    // The executable the daemon started from changed on disk since: an
+    // update is installed, which `Request.Restart` has it become (level
+    // 49).
+    bool outdated = 8;
+  }
+  // The answer to `Request.PushGrant` `id` (level 50): the daemon keeps
+  // the grant, or `error` says why not.
+  message PushGrant {
+    uint64 id = 1;
+    optional string error = 2;
+  }
   // Pane `pane` is in sync (level 42): its `Snapshot`, or the output the
   // window missed (`replayed`), came just before on its stream. `seq` is
   // its output count now; `lines` the absolute line just past the newest
@@ -1108,6 +1316,49 @@ message Reply {
   // on the daemon running its build (level 45).
   message RestartFailed {
     string error = 1;
+  }
+  // The answer to `Request.Shutdown`: what became of it (level 49).
+  message Shutdown {
+    // It stops, said before any window is told to quit: how many programs
+    // that ends, `working` of them agents mid-turn.
+    message Stopping {
+      uint32 programs = 1;
+      uint32 working = 2;
+    }
+    // Programs run and the request was not confirmed: nothing changed.
+    // Ask the user, naming these, then ask again confirmed.
+    message Confirm {
+      uint32 programs = 1;
+      uint32 working = 2;
+    }
+    // It will not stop and nothing changed: why, and what to do, in
+    // words for the user.
+    message Refused {
+      string reason = 1;
+    }
+
+    uint64 id = 1;
+    oneof outcome {
+      Stopping stopping = 2;
+      Confirm confirm = 3;
+      Refused refused = 4;
+    }
+  }
+  // The daemon stops for its user (`Request.Shutdown`), or its tray is no
+  // longer wanted: a window quits as its Quit command does, every window
+  // of its process, and neither starts Tern again nor a daemon; the tray
+  // exits (level 49).
+  message Quit {}
+  // Show `what` (`Request.Show`), told to one window on the daemon's
+  // machine (level 49).
+  message Show {
+    tern.daemon.Show what = 1;
+  }
+  // The answer to `Request.Show`: whether a window was told (false: none
+  // is attached on the daemon's machine).
+  message Shown {
+    uint64 id = 1;
+    bool window = 2;
   }
   // The answer to `Request.Put`: the chunk is written; with `done` the
   // file is in place.
@@ -1315,6 +1566,15 @@ message Reply {
     HostSettings host_settings = 49;
     // Level 45.
     RestartFailed restart_failed = 50;
+    // Level 48.
+    Attention attention = 51;
+    // Level 49.
+    Shutdown shutdown = 52;
+    Quit quit = 53;
+    Show show = 54;
+    Shown shown = 55;
+    // Level 50.
+    PushGrant push_grant = 56;
   }
   reserved 17, 21;
 }

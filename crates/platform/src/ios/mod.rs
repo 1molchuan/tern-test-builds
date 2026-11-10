@@ -3,8 +3,12 @@
 //! above the software keyboard, a display-link frame clock, and the app's
 //! services through UIKit: the general pasteboard, action-sheet context
 //! menus, alerts and document pickers, the share sheet, notifications
-//! (`UNUserNotificationCenter`), the Keychain, `UITextChecker` and
-//! `WKWebView`s over the view, and haptics through UIKit's feedback
+//! (`UNUserNotificationCenter`) and remote ones through APNs (`push`), Live
+//! Activities through the app's Swift bridge (`live`), a background task as
+//! the app leaves the screen or a Live Activity's button is answered
+//! (`grace`), the Keychain,
+//! `UITextChecker` and `WKWebView`s over the view, and haptics through
+//! UIKit's feedback
 //! generators (`haptics`). There is no accessibility adapter, Dock,
 //! tray, global shortcut, cursor or drag and drop out of the view. The back
 //! camera streams through AVFoundation ([`crate::camera`]).
@@ -32,20 +36,30 @@
 mod app;
 #[cfg(feature = "associations")]
 pub mod associations;
+#[cfg(feature = "notifications")]
+mod bridge;
 #[cfg(feature = "camera")]
 pub(crate) mod camera;
+#[cfg(feature = "notifications")]
+mod clear;
 mod clipboard;
 mod dialog;
 mod document;
 mod gesture;
+mod grace;
 mod haptics;
 mod host;
 mod keyrow;
 mod keys;
+#[cfg(feature = "notifications")]
+mod live;
 mod menu;
 #[cfg(feature = "notifications")]
 #[path = "../mac/notify.rs"]
 mod notify;
+#[cfg(feature = "notifications")]
+mod push;
+mod reasons;
 #[cfg(feature = "secrets")]
 #[path = "../mac/secrets.rs"]
 pub mod secrets;

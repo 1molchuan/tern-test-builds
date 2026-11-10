@@ -58,6 +58,7 @@ use stencil_thread::Wake;
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::{
+	attention::{self, AttentionState},
 	layout::{self, Axis, Dir, Floor, Node, Place},
 	limits::{Limits, Room, TabLimits},
 	plugins::TurnEnd,
@@ -936,6 +937,18 @@ pub struct Session {
 	/// looked ([`Self::take_relaunch`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	relaunch:              bool,
+	/// This machine's daemon said it stops for its user since the view last
+	/// looked ([`Self::take_quit`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	quit:                  bool,
+	/// This machine's daemon said it stops for its user: it is not
+	/// redialled when it goes, until the window attaches to one again.
+	#[cfg(not(target_arch = "wasm32"))]
+	stopped:               bool,
+	/// What the tray asked this window to show since the view last looked
+	/// ([`Self::take_shows`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	shows:                 Vec<crate::daemon::wire::Show>,
 	/// Remote hosts whose own settings say they update automatically, as
 	/// their first answer since attaching said
 	/// ([`Self::take_auto_updates`]).
@@ -1198,6 +1211,12 @@ impl Session {
 			relaunches: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			relaunch: false,
+			#[cfg(not(target_arch = "wasm32"))]
+			quit: false,
+			#[cfg(not(target_arch = "wasm32"))]
+			stopped: false,
+			#[cfg(not(target_arch = "wasm32"))]
+			shows: Vec::new(),
 			auto_updates: Vec::new(),
 			window_focused: true,
 			solo: false,
@@ -4272,20 +4291,15 @@ impl Session {
 						if !shown {
 							continue;
 						}
-						let (text, sub) = if n.title.is_empty() {
-							(n.body, String::new())
-						} else {
-							(n.title, n.body)
-						};
+						let (text, sub) = attention::notice_text(n);
 						// A program reporting its status says when it waits
 						// or finished (`Event::Status`); its notices only toast.
-						if !seen && !term.screen().status().reported() {
-							let detail = if sub.is_empty() {
-								text.clone()
-							} else {
-								format!("{text}: {sub}")
-							};
-							alerts.push((pane.id, Alert::Waiting, Some(detail)));
+						let alert = AttentionState::of_notice(term.screen())
+							.and_then(AttentionState::alert)
+							.filter(|_| !seen);
+						if let Some(alert) = alert {
+							let detail = attention::notice_line(&text, &sub);
+							alerts.push((pane.id, alert, Some(detail)));
 						}
 						toasts.push(Toast { level: ToastLevel::Info, text, sub, pane: Some(pane.id) });
 					},
@@ -4322,12 +4336,7 @@ impl Session {
 						{
 							turn_ends.push((pane.id, end));
 						}
-						let alert = match state {
-							Some(State::Done) => Some(Alert::Finished),
-							Some(State::Error) => Some(Alert::Failed),
-							Some(State::Blocked) => Some(Alert::Waiting),
-							_ => None,
-						};
+						let alert = AttentionState::of(state).alert();
 						if let Some(alert) = alert.filter(|_| !seen) {
 							alerts.push((pane.id, alert, msg));
 						}

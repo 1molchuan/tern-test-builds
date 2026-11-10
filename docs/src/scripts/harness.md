@@ -257,11 +257,23 @@ in Tern's app state.
 | `open-url <URL>` | Sends the system's request to open a URL. |
 | `second-instance [arg...]` | Delivers arguments from a second launch. |
 | `power suspend\|resume\|lock\|unlock` | Sends a power or session-change event. |
+| `app-phase active\|inactive\|background` | Sends a phone app's lifecycle phase (active, interrupted, off screen). |
+| `push-token <TOKEN>` | Answers the app's push registration with a device token; said again, the system replaced the token. |
+| `push-token fail <reason>` | Refuses the app's push registration with a reason. |
+| `live-activity-token [ID] <TOKEN>\|none` | Gives the app the push token of its live activity `ID` (without `ID`: the token that starts one by push); `none` takes it away. |
+| `live-activity-answer <ID> <ASK> <ANSWER>` | Presses a button on live activity `ID`: the answer (`allow-once`, `allow-session`, `deny`) to question `ASK`. |
 | `share-finish [service\|cancel]` | Completes or cancels a shown share UI. |
 
 `dialog`, `haptic-reply` and `share-finish` are headless-only. A live window
 requires its native dialog, haptic backend or share UI instead. These
 commands answer already-pending requests; they do not wait for one to appear.
+Headless, `push-token` fails until the app registered for push (`system`
+shows `push.registering`, and under `push.keys` the grants it set keys for).
+The two `live-activity` commands need no shown activity: the system hands a
+token or a button press to an app it launched for it too. `system` lists the
+activities the app showed and has not ended under `liveActivities.shown`,
+each with its state, and whether the system has them under
+`liveActivities.available` (always true headless).
 Without `ID`, dialog and haptic replies answer the oldest pending request.
 Get IDs and pending requests from `system`. Dialog button indices start at
 zero. An absent request, wrong answer kind, unavailable button or too many

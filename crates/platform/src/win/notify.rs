@@ -34,7 +34,7 @@ use windows_sys::Win32::{
 };
 
 use super::{menu::wide, window::WM_TOAST};
-use crate::{Event, HostError, Notification, app_identity};
+use crate::{Event, HostError, Notification, NotificationAction, app_identity};
 
 /// Most characters a toast's tag or group holds.
 const MAX_TAG: usize = 64;
@@ -259,7 +259,7 @@ fn toast_xml(notification: &Notification) -> String {
 	);
 	if !notification.actions.is_empty() {
 		xml.push_str("<actions>");
-		for (id, label) in &notification.actions {
+		for NotificationAction { id, label, .. } in &notification.actions {
 			let _ = write!(
 				xml,
 				r#"<action content="{}" arguments="{}" activationType="foreground"/>"#,

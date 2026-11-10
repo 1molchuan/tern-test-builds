@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 
 #[cfg(doc)]
 use super::Request;
-use super::{ClientKind, Daemon, Reply};
+use super::{Daemon, Reply};
 use crate::settings::{Settings, side};
 
 impl Daemon {
@@ -18,7 +18,7 @@ impl Daemon {
 		let Some(client) = self.clients.get(&from).filter(|c| c.ready) else {
 			return;
 		};
-		let edits = client.kind != ClientKind::Cli;
+		let edits = client.kind.is_window();
 		let mut settings = Settings::load();
 		let error = match patch {
 			None => String::new(),

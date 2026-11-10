@@ -217,6 +217,7 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		| Event::SecondInstance { .. }
 		| Event::GlobalShortcut(_)
 		| Event::Power(_)
+		| Event::AppPhase(_)
 		| Event::AccentColor(_)
 		| Event::DisplaysChanged
 		| Event::FindTextFields { .. }

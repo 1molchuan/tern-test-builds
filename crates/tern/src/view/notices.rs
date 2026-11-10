@@ -17,27 +17,80 @@
 //! active app nothing posts: the banners ([`super::banners`]) say it.
 //! Entries already in the inbox when the window opens never post.
 //!
+//! **On a phone** (iOS, Android) the one window's focus does not say the app
+//! left the screen, so "Tern is active" is the app's last phase
+//! ([`AppPhase`], [`phase`]) instead: nothing posts while it is
+//! [`AppPhase::Active`]. Coming back to it removes the delivered
+//! notifications of the panes now in sight, as the inbox clears their
+//! entries. A phone asks for permission to notify ahead, once, when the
+//! first remote host is connected with Needs attention or Turn finished on
+//! ([`asks_ahead`]): its first notification is due while it is in the
+//! background, where the system would not ask. From the same moment its
+//! hosts can notify it while Tern is closed (`super::push`), and each
+//! attached host hears whether the app is in front. These notifications
+//! only cover the moments the app still runs: iOS suspends it a fraction of
+//! a second after it leaves the screen, a little later while a program on
+//! a host is under way and the app asks for the system's grace
+//! (`super::push`'s `grace`); past that, only a host's push reaches the
+//! user. So what a pane's host pushes to this phone by itself is not
+//! posted here as well ([`posts_here`], [`Pushes`]): the push arrives
+//! whatever state the app is in, and the two would show side by side. A
+//! host that takes no grant, or has not acknowledged it on the connection
+//! it is on, is posted for as on a desktop. A waiting pane's
+//! notification is filed under the Needs you channel (urgent), a finished
+//! or failed turn's under Turn finished (Android's channels).
+//!
 //! **Approvals answer from the notification** (the lock screen's long press):
 //! a program waiting on you with a structured approval (an omp tool asking,
 //! `status:"ask"`) posts Allow once, Allow for this session (when it offers
 //! scopes), Deny and Open in Tern. An answer goes to the program as the
 //! approval's own buttons send it, without bringing Tern forward, and the
 //! notification is replaced by the outcome ("Allowed once · omp
-//! continues").
+//! continues"). Only a notification posted here answers ([`clicked`]): one
+//! a host pushed is whatever the push gateway sent, and a click on it, on
+//! any button, only opens its pane ([`bring_forward`]). A phone holds that by
+//! more than the id, which a push can choose: a button answers only for a pane
+//! this process posted a notification about and has not shown since
+//! ([`own`]).
 
 use std::collections::HashMap;
 
-use stencil_system::Notification;
+use stencil_system::{AppPhase, Notification, NotificationAction, NotificationChannel};
 
-use super::{
-	Tern,
-	inbox::{Row, phrase},
-};
+use super::{Tern, inbox::Row};
 use crate::{
-	inbox::Entry,
-	session::{Alert, Session},
+	attention::{self, Answer, Approval},
+	inbox::{Entry, notice_body},
+	session::{
+		Alert, Session,
+		hosts::{Host, HostId, HostState, host_of},
+	},
 	settings::agents::AgentSettings,
 };
+
+/// What a pane's host pushes to this phone by itself, through the push
+/// gateway.
+///
+/// Nothing on a desktop, for this machine's panes and for a host that has
+/// not acknowledged the phone's grant (`super::push`'s `pushing`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pushes {
+	/// A pane that starts waiting.
+	pub needs: bool,
+	/// Finished and failed turns.
+	pub turns: bool,
+}
+
+impl Pushes {
+	/// Whether the host pushes `alert`.
+	pub const fn covers(self, alert: Alert) -> bool {
+		match alert {
+			Alert::Waiting => self.needs,
+			Alert::Finished | Alert::Failed => self.turns,
+			Alert::Bell | Alert::Done(_) | Alert::Exited(_) => false,
+		}
+	}
+}
 
 /// What a pane's notification id starts with (`pane:12`).
 const PREFIX: &str = "pane:";
@@ -53,6 +106,17 @@ pub struct Notices {
 	/// The last notification posted per pane (its alert and body), while
 	/// the pane has an inbox entry: a repeat of it does not post again.
 	posted: HashMap<u64, (Alert, String)>,
+	/// The app's last phase; `None` until the system tells one (never on a
+	/// desktop, where window focus says whether Tern is active).
+	phase:  Option<AppPhase>,
+	/// Panes with a notification posted since the app last was active (kept
+	/// only where phases are told), to remove once their pane is in sight;
+	/// a phone answers an approval from a notification's button only for
+	/// these ([`own`]).
+	shown:  Vec<u64>,
+	/// Permission to notify was asked for ahead ([`asks_ahead`]).
+	#[cfg(any(target_os = "ios", target_os = "android"))]
+	asked:  bool,
 }
 
 /// Starts after the entries the inbox holds as the window opens.
@@ -61,32 +125,126 @@ pub const fn mount(app: &mut Tern) {
 }
 
 /// Posts a notification for each inbox entry recorded since the last sync
-/// that [`posts`] lets through, oldest first (so a pane's newest stays).
+/// that [`posts_here`] lets through, oldest first (so a pane's newest
+/// stays).
 pub fn sync(app: &mut Tern) {
+	#[cfg(any(target_os = "ios", target_os = "android"))]
+	if !app.notices.asked && asks_ahead(&app.session.settings.agents, app.session.hosts()) {
+		app.notices.asked = true;
+		app.system.request_notifications();
+	}
 	let next = app.session.inbox.next();
 	let from = std::mem::replace(&mut app.notices.next, next);
-	let active = super::windows::any_focused(app);
-	for notification in due(&app.session, from, active, &mut app.notices.posted) {
+	let active = active(app.notices.phase, super::windows::any_focused(app));
+	// With nothing new, `due` only forgets the panes whose entries are gone,
+	// and what the hosts push does not matter.
+	#[cfg(not(target_arch = "wasm32"))]
+	let pushed = if from < next {
+		super::push::pushing(app)
+	} else {
+		Vec::new()
+	};
+	#[cfg(target_arch = "wasm32")]
+	let pushed: Vec<(HostId, Pushes)> = Vec::new();
+	for notification in due(&app.session, from, active, &pushed, &mut app.notices.posted) {
+		if app.notices.phase.is_some()
+			&& let Some(pane) = pane_of(&notification.id)
+			&& !app.notices.shown.contains(&pane)
+		{
+			app.notices.shown.push(pane);
+		}
 		app.system.notify(notification);
 	}
 }
 
+/// Whether Tern is the active app: its last `phase` being
+/// [`AppPhase::Active`] where the system tells phases (a phone, whose one
+/// window keeps its focus in the background), else one of its windows
+/// being `focused`.
+const fn active(phase: Option<AppPhase>, focused: bool) -> bool {
+	match phase {
+		Some(phase) => matches!(phase, AppPhase::Active),
+		None => focused,
+	}
+}
+
+/// The app entered `phase`.
+///
+/// Back to [`AppPhase::Active`], the notifications of panes the user now
+/// sees are removed: the focused pane's, and those whose inbox entries are
+/// gone (seen, dismissed or closed meanwhile).
+pub fn phase(app: &mut Tern, phase: AppPhase) {
+	app.notices.phase = Some(phase);
+	#[cfg(not(target_arch = "wasm32"))]
+	super::push::presence(app, phase == AppPhase::Active);
+	if phase != AppPhase::Active {
+		return;
+	}
+	let shown = std::mem::take(&mut app.notices.shown);
+	let (seen, kept) = shown
+		.into_iter()
+		.partition::<Vec<_>, _>(|&pane| in_sight(&app.session, pane));
+	app.notices.shown = kept;
+	for pane in seen {
+		app.system.remove_notification(&id(pane));
+	}
+}
+
+/// Whether the user, back in Tern, sees what pane `pane`'s notification
+/// said: it has focus, or nothing in the inbox is about it any more.
+fn in_sight(s: &Session, pane: u64) -> bool {
+	s.focus_id() == Some(pane) || !s.inbox.entries().iter().any(|e| e.pane == pane)
+}
+
+/// Whether a phone asks for permission to notify now, and registers for
+/// notifications that reach it while Tern is closed (`super::push`): Needs
+/// attention or Turn finished is on and a remote host is connected, so a
+/// program there may call for the user while the app is in the background.
+#[cfg_attr(
+	all(target_arch = "wasm32", not(test)),
+	expect(dead_code, reason = "a browser tab neither asks ahead nor registers for push")
+)]
+pub(super) fn asks_ahead(agents: &AgentSettings, hosts: &[Host]) -> bool {
+	(agents.notify_needs_attention || agents.notify_turn_finished)
+		&& hosts
+			.iter()
+			.any(|h| !h.is_local() && h.state == HostState::Connected)
+}
+
+/// The channel `alert`'s notification is filed under: Needs you (urgent)
+/// for a program waiting, Turn finished for the rest.
+fn channel(alert: Alert) -> NotificationChannel {
+	let (id, name, urgent) = match alert {
+		Alert::Waiting => ("needs-you", "Needs you", true),
+		_ => ("turns", "Turn finished", false),
+	};
+	NotificationChannel { id: String::from(id), name: String::from(name), urgent }
+}
+
 /// The notifications session `s`'s inbox entries numbered `from` up post
-/// ([`posts`]; Tern `active` or not), oldest first, skipping a repeat
-/// (an entry counted more than once) equal to the last `posted` for its
-/// pane.
+/// ([`posts_here`]; Tern `active` or not, `pushed` what each host pushes to
+/// this phone by itself), oldest first, skipping a repeat (an entry counted
+/// more than once) equal to the last `posted` for its pane.
 fn due(
 	s: &Session,
 	from: u64,
 	active: bool,
+	pushed: &[(HostId, Pushes)],
 	posted: &mut HashMap<u64, (Alert, String)>,
 ) -> Vec<Notification> {
+	let pushes = |pane: u64| {
+		let host = host_of(pane);
+		pushed
+			.iter()
+			.find(|(of, _)| *of == host)
+			.map_or_default(|(_, its)| *its)
+	};
 	let entries = s.inbox.entries();
 	posted.retain(|pane, _| entries.iter().any(|e| e.pane == *pane));
 	entries
 		.iter()
 		.rev()
-		.filter(|e| e.seq >= from && posts(e.alert, active, &s.settings.agents))
+		.filter(|e| e.seq >= from && posts_here(e.alert, active, &s.settings.agents, pushes(e.pane)))
 		.filter_map(|e| Some((e, notification(s, e)?)))
 		.filter_map(|(e, n)| {
 			let last = (e.alert, n.body.clone());
@@ -94,6 +252,21 @@ fn due(
 			(e.count == 1 || !same).then_some(n)
 		})
 		.collect()
+}
+
+/// Whether `alert` about a pane posts a system notification from this
+/// window.
+///
+/// It does when it [`posts`] at all and the pane's host does not push it to
+/// this phone by itself (`pushed`), in which case the push is the one
+/// notification.
+pub const fn posts_here(
+	alert: Alert,
+	active: bool,
+	agents: &AgentSettings,
+	pushed: Pushes,
+) -> bool {
+	posts(alert, active, agents) && !pushed.covers(alert)
 }
 
 /// Whether `alert` posts a system notification.
@@ -116,24 +289,60 @@ pub const fn posts(alert: Alert, active: bool, agents: &AgentSettings) -> bool {
 /// A click on notification `id` (on its `action` button, if any).
 ///
 /// An approval's answer goes to its program and the outcome replaces the
-/// notification; anything else brings Tern forward, this window in front, on
-/// that pane. False for another notification.
+/// notification, when the notification is this window's own ([`own`]);
+/// anything else brings Tern forward, this window in front, on that pane.
+/// False for another notification.
 pub fn clicked(app: &mut Tern, id: &str, action: Option<&str>) -> bool {
 	let Some(pane) = pane_of(id) else {
 		return false;
 	};
-	if let Some(answer) = action.and_then(Answer::of)
+	if own(app, pane)
+		&& let Some(answer) = action.and_then(Answer::of)
 		&& answer_approval(app, pane, answer)
 	{
 		return true;
 	}
+	bring_forward(app, Some(pane));
+	true
+}
+
+/// Whether a notification about pane `pane` with the local id is this
+/// window's own, so that a button on it may answer the pane's approval.
+///
+/// On a desktop it is: nothing else posts under Tern's name there. A phone
+/// also shows what a push service delivers, and a remote push chooses its
+/// own identifier (APNs' collapse id), so the id proves nothing: there a
+/// button answers only for a pane this process posted a notification about
+/// since the app last was active ([`Notices::shown`]). Any other press acts
+/// as a tap and opens Tern on the pane, where the user sees what is asked.
+/// That includes an app the system ended and relaunched for the button:
+/// nothing is remembered then, and nothing is lost either, since a fresh
+/// launch has no session state to answer from.
+fn own(app: &Tern, pane: u64) -> bool {
+	let phone = app.notices.phase.is_some() || super::phone::client(app);
+	!phone || app.notices.shown.contains(&pane)
+}
+
+/// Brings Tern forward, this window in front.
+///
+/// On pane `pane` when it names one the window holds (switching tab and
+/// session): what a click on a notification about it does, posted here or
+/// pushed by the pane's host (`super::push`), and the tray's Open Tern and
+/// waiting panes ([`super::windows::tray_asked`]). Without one, where its
+/// session is: what a tap on a host's live surface does when none of the
+/// host's panes waits on the user.
+///
+/// It takes no button, so a pushed notification cannot answer an approval:
+/// what arrives by push is whatever the push gateway sent, and only a
+/// notification this window posted itself ([`clicked`]) shows buttons the
+/// user was offered by the program.
+pub fn bring_forward(app: &mut Tern, pane: Option<u64>) {
 	app.system.activate_app();
 	app.notices.raise = true;
-	if app.session.pane(pane).is_some() {
+	if let Some(pane) = pane.filter(|&pane| app.session.pane(pane).is_some()) {
 		app.session.focus(pane);
 	}
 	app.render();
-	true
 }
 
 /// Whether a click asked for this window to come to the front since the
@@ -145,13 +354,7 @@ pub fn take_raise(app: &mut Tern) -> bool {
 /// The notification for entry `e`; `None` once its pane is gone.
 fn notification(s: &Session, e: &Entry) -> Option<Notification> {
 	let row = Row::of(s, e)?;
-	let (line, _) = row.line();
-	let said = phrase(row.alert);
-	let body = if line == said {
-		line
-	} else {
-		format!("{said}: {line}")
-	};
+	let body = notice_body(row.alert, &row.label, &row.detail);
 	let session = s
 		.pane_tab(row.pane)
 		.map(|t| t.space)
@@ -165,32 +368,12 @@ fn notification(s: &Session, e: &Entry) -> Option<Notification> {
 		subtitle: session,
 		body,
 		actions,
+		channel: Some(channel(row.alert)),
 		..Notification::default()
 	})
 }
 
-/// An answer from a notification's button.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Answer {
-	/// Allow only this time.
-	Once,
-	/// Allow for this session.
-	Session,
-	/// Deny.
-	Deny,
-}
-
 impl Answer {
-	/// The answer of button `action`; `None` for Open in Tern.
-	fn of(action: &str) -> Option<Self> {
-		match action {
-			"allow-once" => Some(Self::Once),
-			"allow-session" => Some(Self::Session),
-			"deny" => Some(Self::Deny),
-			_ => None,
-		}
-	}
-
 	/// What the notification says once answered.
 	const fn outcome(self) -> &'static str {
 		match self {
@@ -201,64 +384,29 @@ impl Answer {
 	}
 }
 
-/// A structured approval a program waits on: an omp tool asking.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Approval {
-	/// Its surface.
-	sf:     String,
-	/// The asking node.
-	node:   String,
-	/// It offers scopes (once, this session, always).
-	scopes: bool,
-}
-
 impl Approval {
-	/// The notification's buttons for it.
-	fn actions(&self) -> Vec<(String, String)> {
-		let mut out = vec![(String::from("allow-once"), String::from("Allow once"))];
+	/// The notification's buttons for it. The answers that let the program
+	/// go on need the device unlocked; denying and opening Tern do not.
+	fn actions(&self) -> Vec<NotificationAction> {
+		let action = |id: &str, label: &str, unlock| NotificationAction {
+			id: String::from(id),
+			label: String::from(label),
+			unlock,
+		};
+		let mut out = vec![action("allow-once", "Allow once", true)];
 		if self.scopes {
-			out.push((String::from("allow-session"), String::from("Allow for this session")));
+			out.push(action("allow-session", "Allow for this session", true));
 		}
-		out.push((String::from("deny"), String::from("Deny")));
-		out.push((String::from("open"), String::from("Open in Tern")));
+		out.push(action("deny", "Deny", false));
+		out.push(action("open", "Open in Tern", false));
 		out
 	}
-
-	/// The action event `answer` sends, as the approval's own buttons do.
-	fn event(&self, answer: Answer) -> serde_json::Value {
-		let (act, value) = match (answer, self.scopes) {
-			(Answer::Deny, _) => ("deny", None),
-			(Answer::Once, true) => ("allow", Some("once")),
-			(Answer::Session, true) => ("allow", Some("session")),
-			(Answer::Once | Answer::Session, false) => ("allow", None),
-		};
-		let mut ev =
-			serde_json::json!({ "ev": "action", "sf": self.sf, "id": self.node, "act": act });
-		if let Some(value) = value {
-			ev["value"] = serde_json::json!(value);
-		}
-		ev
-	}
 }
 
-/// The approval pane `pane`'s program waits on, if it asks one: a node of
-/// its live surface with `status:"ask"`.
+/// The approval pane `pane`'s program waits on, if it asks one
+/// ([`attention::approval`]).
 fn approval(s: &Session, pane: u64) -> Option<Approval> {
-	let surface = s.pane(pane)?.term.as_ref()?.screen().surfaces().live()?;
-	let doc = surface.doc();
-	let mut stack = vec![doc.root()];
-	while let Some(node) = stack.pop() {
-		if node.prop("status").and_then(serde_json::Value::as_str) == Some("ask") {
-			let confirm = node.prop("confirm").and_then(serde_json::Value::as_str);
-			return Some(Approval {
-				sf:     surface.id().to_owned(),
-				node:   node.id().to_owned(),
-				scopes: confirm == Some("scopes"),
-			});
-		}
-		stack.extend(doc.children(node));
-	}
-	None
+	attention::approval(s.pane(pane)?.term.as_ref()?.screen())
 }
 
 /// Answers the approval pane `pane` waits on from its notification; false
@@ -282,6 +430,7 @@ fn answer_approval(app: &mut Tern, pane: u64, answer: Answer) -> bool {
 		title: label,
 		body,
 		silent: true,
+		channel: Some(channel(Alert::Waiting)),
 		..Notification::default()
 	});
 	app.render();
@@ -369,16 +518,24 @@ mod tests {
 		assert_ne!(s.focus_id(), Some(pane));
 		let from = s.inbox.next();
 		s.record(pane, Alert::Waiting, String::from("Allow edit?"));
-		assert_eq!(due(&s, from, false, &mut HashMap::new()), [Notification {
+		assert_eq!(due(&s, from, false, &[], &mut HashMap::new()), [Notification {
 			id: format!("pane:{pane}"),
 			title: label,
 			subtitle: Some(String::from("api")),
 			body: String::from("Waiting for you: Allow edit?"),
+			channel: Some(NotificationChannel {
+				id:     String::from("needs-you"),
+				name:   String::from("Needs you"),
+				urgent: true,
+			}),
 			..Notification::default()
 		}]);
-		assert!(due(&s, from, true, &mut HashMap::new()).is_empty(), "never while Tern is active");
 		assert!(
-			due(&s, s.inbox.next(), false, &mut HashMap::new()).is_empty(),
+			due(&s, from, true, &[], &mut HashMap::new()).is_empty(),
+			"never while Tern is active"
+		);
+		assert!(
+			due(&s, s.inbox.next(), false, &[], &mut HashMap::new()).is_empty(),
 			"each entry posts once"
 		);
 	}
@@ -391,7 +548,7 @@ mod tests {
 		let mut record = |s: &mut Session, alert, text: &str| {
 			let from = s.inbox.next();
 			s.record(pane, alert, String::from(text));
-			due(s, from, false, &mut posted).len()
+			due(s, from, false, &[], &mut posted).len()
 		};
 		assert_eq!(record(&mut s, Alert::Waiting, "Allow edit?"), 1);
 		assert_eq!(record(&mut s, Alert::Waiting, "Allow edit?"), 0, "a repeat stays quiet");
@@ -401,17 +558,153 @@ mod tests {
 	}
 
 	#[test]
+	fn a_phone_follows_its_phase_and_a_desktop_its_focus() {
+		assert!(active(None, true), "a desktop window with focus");
+		assert!(!active(None, false));
+		assert!(active(Some(AppPhase::Active), false));
+		for phase in [AppPhase::Inactive, AppPhase::Background] {
+			assert!(!active(Some(phase), true), "{phase:?}: the one window keeps its focus");
+		}
+	}
+
+	#[test]
+	fn a_phone_posts_in_the_background_and_clears_what_is_seen_on_return() {
+		let mut s = session(AgentSettings::default());
+		let first = s.focus_id().expect("a pane");
+		s.new_space(Some(String::from("api")));
+		let mut app = Tern::new(s);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		mount(&mut app);
+		phase(&mut app, AppPhase::Active);
+		app.session
+			.record(first, Alert::Waiting, String::from("Allow edit?"));
+		sync(&mut app);
+		assert!(app.notices.shown.is_empty(), "nothing posts while the app is active");
+		phase(&mut app, AppPhase::Background);
+		app.session
+			.record(first, Alert::Waiting, String::from("Allow push?"));
+		sync(&mut app);
+		assert_eq!(app.notices.shown, [first], "the window's focus does not hold it back");
+		phase(&mut app, AppPhase::Active);
+		assert_eq!(app.notices.shown, [first], "its pane is still out of sight");
+		phase(&mut app, AppPhase::Background);
+		app.session.focus(first);
+		phase(&mut app, AppPhase::Active);
+		assert!(app.notices.shown.is_empty(), "seen: its notification is removed");
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn a_phone_asks_ahead_once_a_remote_host_is_connected_with_needs_attention_on() {
+		let mut s = session(AgentSettings::default());
+		assert!(!asks_ahead(&s.settings.agents, s.hosts()), "this machine alone");
+		let host = s.stage_host("me@devbox").expect("a host");
+		assert!(!asks_ahead(&s.settings.agents, s.hosts()), "still connecting");
+		s.set_host_state(host, HostState::Connected);
+		assert!(asks_ahead(&s.settings.agents, s.hosts()));
+		s.settings.agents.notify_needs_attention = false;
+		assert!(!asks_ahead(&s.settings.agents, s.hosts()));
+		s.settings.agents.notify_turn_finished = true;
+		assert!(asks_ahead(&s.settings.agents, s.hosts()), "a finished turn calls for the user too");
+	}
+
+	#[test]
+	fn the_answers_that_let_a_program_go_on_need_the_device_unlocked() {
+		let asked =
+			Approval { surface: String::from("s:1"), node: String::from("n"), scopes: true };
+		let flags: Vec<_> = asked
+			.actions()
+			.into_iter()
+			.map(|a| (a.id, a.unlock))
+			.collect();
+		assert_eq!(flags, [
+			(String::from("allow-once"), true),
+			(String::from("allow-session"), true),
+			(String::from("deny"), false),
+			(String::from("open"), false),
+		]);
+		let plain = Approval { scopes: false, ..asked };
+		let ids: Vec<_> = plain.actions().into_iter().map(|a| a.id).collect();
+		assert_eq!(ids, ["allow-once", "deny", "open"]);
+	}
+
+	#[test]
 	fn a_finished_turn_posts_only_once_asked_for() {
 		let mut s = session(AgentSettings::default());
 		let pane = s.focus_id().expect("a pane");
 		let from = s.inbox.next();
 		s.record(pane, Alert::Finished, String::from("Refactored the parser"));
-		assert!(due(&s, from, false, &mut HashMap::new()).is_empty(), "off by default");
+		assert!(due(&s, from, false, &[], &mut HashMap::new()).is_empty(), "off by default");
 		s.settings.agents.notify_turn_finished = true;
-		let posted = due(&s, from, false, &mut HashMap::new());
+		let posted = due(&s, from, false, &[], &mut HashMap::new());
 		assert_eq!(posted.len(), 1);
 		assert_eq!(posted[0].body, "Finished: Refactored the parser");
 		assert_eq!(posted[0].subtitle, None, "the pane is in the current session");
+	}
+
+	#[test]
+	fn what_a_host_pushes_is_not_posted_again() {
+		let all = agents(true, true);
+		let none = Pushes::default();
+		let needs = Pushes { needs: true, turns: false };
+		let both = Pushes { needs: true, turns: true };
+		assert!(posts_here(Alert::Waiting, false, &all, none), "a desktop, or no grant");
+		assert!(!posts_here(Alert::Waiting, false, &all, needs), "the host pushes its waits");
+		for alert in [Alert::Finished, Alert::Failed] {
+			assert!(posts_here(alert, false, &all, needs), "{alert:?}: its grant leaves turns out");
+			assert!(!posts_here(alert, false, &all, both), "{alert:?}");
+			assert!(!posts_here(alert, true, &all, none), "{alert:?} never while Tern is active");
+		}
+		assert!(!posts_here(Alert::Waiting, false, &agents(false, true), none), "the setting is off");
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn a_pane_posts_here_only_for_what_its_host_does_not_push() {
+		let mut s = session(agents(true, true));
+		let home = s.space;
+		let local = s.focus_id().expect("a pane");
+		let host = s.stage_host("me@devbox").expect("a host");
+		s.new_space_on(host, None);
+		let remote = s
+			.panes
+			.iter()
+			.find(|pane| host_of(pane.id) == host)
+			.map(|pane| pane.id)
+			.expect("a pane on the host");
+		// A session of its own in front: neither pane is in sight.
+		s.switch_space(home);
+		s.new_space(Some(String::from("api")));
+		let ids = |posted: Vec<Notification>| posted.into_iter().map(|n| n.id).collect::<Vec<_>>();
+		let (here, there) = (format!("pane:{local}"), format!("pane:{remote}"));
+
+		let from = s.inbox.next();
+		s.record(remote, Alert::Waiting, String::from("Allow edit?"));
+		s.record(local, Alert::Waiting, String::from("Allow push?"));
+		assert_eq!(
+			ids(due(&s, from, false, &[], &mut HashMap::new())),
+			[there.clone(), here.clone()],
+			"no grant"
+		);
+		let needs = [(host, Pushes { needs: true, turns: false })];
+		assert_eq!(
+			ids(due(&s, from, false, &needs, &mut HashMap::new())),
+			[here],
+			"the host's wait is its push's"
+		);
+
+		let from = s.inbox.next();
+		s.record(remote, Alert::Finished, String::from("Refactored the parser"));
+		assert_eq!(
+			ids(due(&s, from, false, &needs, &mut HashMap::new())),
+			[there],
+			"its grant leaves turns out"
+		);
+		let both = [(host, Pushes { needs: true, turns: true })];
+		assert!(
+			due(&s, from, false, &both, &mut HashMap::new()).is_empty(),
+			"the host pushes its turns too"
+		);
 	}
 
 	#[test]

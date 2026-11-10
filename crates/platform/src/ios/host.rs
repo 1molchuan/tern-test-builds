@@ -16,17 +16,23 @@ use objc2::{MainThreadMarker, MainThreadOnly, msg_send, rc::Retained};
 use objc2_quartz_core::CACurrentMediaTime;
 
 #[cfg(feature = "notifications")]
+use super::live;
+#[cfg(feature = "notifications")]
 use super::notify;
+#[cfg(feature = "notifications")]
+use super::push;
 #[cfg(feature = "share")]
 use super::share;
 #[cfg(feature = "webview")]
 use super::webview::WebViews;
 use super::{
-	app::StencilViewController, clipboard, dialog, haptics::Haptics, keyrow::RowKey, menu, shell,
-	system, uikit, view::StencilView,
+	app::StencilViewController, clipboard, dialog, grace, haptics::Haptics, keyrow::RowKey, menu,
+	shell, system, uikit, view::StencilView,
 };
 #[cfg(feature = "notifications")]
 use crate::Notification;
+#[cfg(feature = "notifications")]
+use crate::PushKey;
 #[cfg(any(feature = "share", feature = "webview"))]
 use crate::Rect;
 #[cfg(feature = "share")]
@@ -38,6 +44,8 @@ use crate::{
 	HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake, Menu, MessageBox,
 	OpenDialog, Point, Progress, SaveDialog, Size, TextFieldFrame, TextInput,
 };
+#[cfg(feature = "notifications")]
+use crate::{LiveActivity, LiveActivityEnd, LiveActivityError};
 #[cfg(feature = "webview")]
 use crate::{WebNav, WebViewId};
 
@@ -516,10 +524,97 @@ impl Host {
 		notify::notify(&self.view, notification)
 	}
 
+	/// Asks the user for permission to post notifications
+	/// (`UNUserNotificationCenter`'s authorization alert) without posting
+	/// one, so the first notification can arrive while the app is in the
+	/// background. The system shows the alert once; later calls only refresh
+	/// what [`notify`](Self::notify) knows of the answer.
+	#[cfg(feature = "notifications")]
+	pub fn request_notification_permission(&mut self) {
+		notify::request_permission();
+	}
+
 	/// Removes the notification `id`, shown or pending.
 	#[cfg(feature = "notifications")]
 	pub fn remove_notification(&mut self, id: &str) {
 		notify::remove(id);
+	}
+
+	/// Registers the device with the Apple Push Notification service
+	/// (`registerForRemoteNotifications`). The answer arrives as
+	/// [`Event::PushToken`](crate::Event::PushToken): the device token, or
+	/// why there is none (no route to APNs, or a build without the
+	/// `aps-environment` entitlement), and again whenever the system
+	/// replaces the token. Needs no notification permission; showing what is
+	/// pushed does.
+	#[cfg(feature = "notifications")]
+	pub fn register_push(&mut self) {
+		push::register();
+	}
+
+	/// Replaces the keys the app's Notification Service Extension opens
+	/// pushed payloads with (none removes them all). The extension runs
+	/// while the app is suspended and the device locked, so the keys go to
+	/// a keychain item it shares with the app through their app group,
+	/// readable after the first unlock and kept on this device only (see
+	/// `push`). A payload without a key shows the sender's fallback text.
+	#[cfg(feature = "notifications")]
+	pub fn set_push_keys(&mut self, keys: &[PushKey]) {
+		push::set_keys(keys);
+	}
+
+	/// Whether Live Activities can show now: the system has them (iOS 17.2
+	/// and later) and the user has them turned on for the app. Asks the
+	/// system each time, since the user may change it while the app runs.
+	#[cfg(feature = "notifications")]
+	pub fn live_activities(&self) -> bool {
+		live::available()
+	}
+
+	/// Shows `activity` on the Lock Screen and in the Dynamic Island:
+	/// updates the Live Activity of its grant when one runs, else starts
+	/// one. An update is queued behind that activity's earlier ones and may
+	/// come from the background; a state whose `seq` is below the one shown
+	/// is dropped. The activity's push tokens arrive as
+	/// [`Event::LiveActivityToken`](crate::Event::LiveActivityToken) and its
+	/// buttons as
+	/// [`Event::LiveActivityAnswer`](crate::Event::LiveActivityAnswer),
+	/// for which the system may launch the app in the background.
+	///
+	/// # Errors
+	/// [`LiveActivityError::Unsupported`] before iOS 17.2 or in a build
+	/// without the activity, [`LiveActivityError::Disabled`] when the user
+	/// turned Live Activities off, [`LiveActivityError::Background`] when
+	/// none runs and the app is not in front (the system starts one only
+	/// there), [`LiveActivityError::State`] when the state is not a content
+	/// state, is too large or has a NUL inside (so has such an id), and
+	/// [`LiveActivityError::System`] when the system refused otherwise.
+	#[cfg(feature = "notifications")]
+	pub fn live_activity(&mut self, activity: &LiveActivity) -> Result<(), LiveActivityError> {
+		live::show(activity)
+	}
+
+	/// Ends the Live Activities of the grant `id`, leaving `state` (`None`,
+	/// or one that does not decode: the state shown) on the Lock Screen
+	/// until `end`; the system keeps an ended one at most four hours.
+	/// Nothing happens when none runs.
+	#[cfg(feature = "notifications")]
+	pub fn end_live_activity(&mut self, id: &str, state: Option<&str>, end: LiveActivityEnd) {
+		live::end(id, state, end);
+	}
+
+	/// While `on`, the app keeps running for a while after it leaves the
+	/// screen: entering the background begins a UIKit background task,
+	/// ended when the app returns to the foreground, when the system says
+	/// its time is up, or when this is turned off. It exists because the
+	/// system otherwise suspends the app a fraction of a second after it
+	/// goes to the background (about 0.2 s), too soon to notice that
+	/// something began waiting for the user just then and post a
+	/// notification for it. The system grants on the order of 30 s, less
+	/// when it is short of resources; it is no way to keep a connection.
+	/// Turning it on while already in the background starts nothing.
+	pub fn set_background_grace(&mut self, on: bool) {
+		grace::set(on);
 	}
 
 	/// No-op: iOS apps cannot quit themselves (the system suspends and ends

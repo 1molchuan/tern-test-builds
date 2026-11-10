@@ -54,6 +54,50 @@ pub fn exited_detail(status: i32, place: &str) -> String {
 	format!("exit {status} · {place}")
 }
 
+/// What an alert is, in words (tooltips and details that would only
+/// repeat the label).
+pub fn phrase(alert: Alert) -> String {
+	match alert {
+		Alert::Bell => String::from("Rang the bell"),
+		Alert::Done(0) => String::from("Finished"),
+		Alert::Done(status) => format!("Failed with {status}"),
+		Alert::Exited(status) => format!("Exited with {status}"),
+		Alert::Waiting => String::from("Waiting for you"),
+		Alert::Finished => String::from("Finished"),
+		Alert::Failed => String::from("Failed"),
+	}
+}
+
+/// The line beside the label of a pane something happened in.
+///
+/// `alert` happened in the pane labelled `label`, with detail `detail`. The
+/// line is the detail, else what happened in words (a detail that is empty
+/// or would only repeat the label, as a program that said it finished
+/// without a message and a bell record the pane's label). With it comes
+/// whether it is a machine string (a command, a title) set in mono rather
+/// than prose (a phrase, a program's message).
+pub fn line(alert: Alert, label: &str, detail: &str) -> (String, bool) {
+	if detail.is_empty() || detail == label {
+		(phrase(alert), false)
+	} else {
+		let said = matches!(alert, Alert::Waiting | Alert::Finished | Alert::Failed);
+		(detail.to_owned(), !said)
+	}
+}
+
+/// What a notification titled `label` says of `alert` with detail `detail`.
+///
+/// That is what happened in words, then its [`line`] when that says more.
+/// A window's system notification and the session daemon's push to a phone
+/// both say it, so the same event reads the same on both.
+pub fn notice_body(alert: Alert, label: &str, detail: &str) -> String {
+	let said = phrase(alert);
+	match line(alert, label, detail) {
+		(line, _) if line != said => format!("{said}: {line}"),
+		_ => said,
+	}
+}
+
 /// What kind of thing happened, without its payload (entries coalesce per
 /// pane and kind).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

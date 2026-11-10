@@ -22,7 +22,7 @@ const LIST_PAGE: &str = "android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION";
 
 /// Runs `f` with this thread attached to the VM and the activity in hand;
 /// a Java exception `f` leaves pending becomes the error.
-fn with_activity<T>(
+pub(super) fn with_activity<T>(
 	f: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
 ) -> Result<T, String> {
 	let app = super::activity().ok_or("no activity")?;

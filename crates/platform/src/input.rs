@@ -9,7 +9,7 @@ use stencil_input::{
 	PencilGesture, Pointer, PointerButton, ScrollPhase, SwipeDirection,
 };
 
-use crate::{Accelerator, DialogId, DialogResult, Point, PowerEvent, Rect};
+use crate::{Accelerator, AppPhase, DialogId, DialogResult, Point, PowerEvent, Rect};
 #[cfg(feature = "webview")]
 use crate::{WebViewEvent, WebViewId};
 
@@ -364,6 +364,37 @@ pub enum Event {
 		/// The action button's id, `None` for the notification itself.
 		action: Option<String>,
 	},
+	/// The device's push token, or why it has none: the answer to
+	/// [`Host::register_push`](crate::Host::register_push), and again
+	/// whenever the system replaces the token (iOS and Android; never sent
+	/// on a desktop or the web).
+	#[cfg(feature = "notifications")]
+	PushToken(Result<crate::PushToken, String>),
+	/// A push token of a live surface
+	/// ([`Host::live_activity`](crate::Host::live_activity)), which a server
+	/// updates it through while the app does not run (iOS; never sent
+	/// elsewhere).
+	#[cfg(feature = "notifications")]
+	LiveActivityToken {
+		/// The surface's [`LiveActivity::id`](crate::LiveActivity::id);
+		/// `None`: the token that starts one by push.
+		id:    Option<String>,
+		/// The token as lowercase hex; `None`: it is gone (the surface
+		/// ended, or the system starts none by push any more).
+		token: Option<String>,
+	},
+	/// A button on a live surface was pressed. The system may have launched
+	/// the app in the background just to deliver it.
+	#[cfg(feature = "notifications")]
+	LiveActivityAnswer {
+		/// The surface's [`LiveActivity::id`](crate::LiveActivity::id).
+		id:     String,
+		/// The question the button answers, as the surface's state named
+		/// it.
+		ask:    String,
+		/// The answer the button stands for.
+		answer: String,
+	},
 	/// The system asked the app to open files (Finder "Open With", files
 	/// dropped on the Dock icon, file associations on macOS); delivered to
 	/// the key (or first) window.
@@ -388,6 +419,9 @@ pub enum Event {
 	GlobalInput(crate::GlobalInput),
 	/// The system slept, woke, locked or unlocked; delivered to every window.
 	Power(PowerEvent),
+	/// A phone app became active, was interrupted or left the screen (iOS
+	/// scene and Android activity lifecycle; never sent on a desktop).
+	AppPhase(AppPhase),
 	/// The system accent color changed (straight-alpha sRGB); delivered to
 	/// every window.
 	AccentColor(Rgba),

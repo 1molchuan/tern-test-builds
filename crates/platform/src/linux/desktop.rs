@@ -172,8 +172,8 @@ pub fn notify(
 	if notification.silent {
 		args.push(String::from("--hint=boolean:suppress-sound:true"));
 	}
-	for (id, label) in &notification.actions {
-		args.push(format!("--action={id}={label}"));
+	for action in &notification.actions {
+		args.push(format!("--action={}={}", action.id, action.label));
 	}
 	let title = match &notification.subtitle {
 		Some(subtitle) => format!("{} — {subtitle}", notification.title),

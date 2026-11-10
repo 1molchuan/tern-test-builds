@@ -14,8 +14,8 @@ use std::{
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-	NSApplication, NSColor, NSCursor, NSEventType, NSScreen, NSVisualEffectView, NSWindow,
-	NSWindowOcclusionState, NSWindowOrderingMode,
+	NSApplication, NSApplicationActivationPolicy, NSColor, NSCursor, NSEventType, NSScreen,
+	NSVisualEffectView, NSWindow, NSWindowOcclusionState, NSWindowOrderingMode,
 };
 use objc2_core_graphics::CGPath;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
@@ -544,11 +544,13 @@ impl Host {
 	/// button arrives as [`Event::Dialog`](crate::Event::Dialog) with
 	/// [`DialogResult::Message`](crate::DialogResult::Message). Never blocks.
 	///
-	/// macOS: an `NSAlert` sheet on this window (no title; warnings and errors
-	/// get the caution badge). Buttons are added in order (the first is the
-	/// prominent, trailing one); Return presses `default`, Escape `cancel`
-	/// and nothing else has a key equivalent. The checkbox is the alert's
-	/// suppression button. A sheet ended by closing the window answers
+	/// macOS: an `NSAlert` sheet on this window, or, while the window is not
+	/// on screen (an accessory's never is), an alert of its own that comes to
+	/// the front and answers before the app's next turn (no title; warnings
+	/// and errors get the caution badge). Buttons are added in order (the first
+	/// is the prominent, trailing one); Return presses `default`, Escape
+	/// `cancel` and nothing else has a key equivalent. The checkbox is the
+	/// alert's suppression button. A sheet ended by closing the window answers
 	/// `cancel` (else `default`), but the answer is dropped with the window.
 	pub fn message_box(&mut self, message: &MessageBox) -> DialogId {
 		dialog::message_box(&self.view, message)
@@ -654,6 +656,45 @@ impl Host {
 	#[cfg(feature = "notifications")]
 	pub fn remove_notification(&mut self, id: &str) {
 		notify::remove(id);
+	}
+
+	/// Registers with the system's push service. No-op: a Mac app is not
+	/// reached by remote notifications, so no
+	/// [`Event::PushToken`](crate::Event::PushToken) follows.
+	#[cfg(feature = "notifications")]
+	pub const fn register_push(&mut self) {}
+
+	/// Replaces the keys pushed payloads are opened with. No-op: nothing is
+	/// pushed to a Mac app.
+	#[cfg(feature = "notifications")]
+	pub const fn set_push_keys(&mut self, _keys: &[crate::PushKey]) {}
+
+	/// Whether live surfaces can show. Never: macOS has no Live Activities
+	/// for a Mac app.
+	#[cfg(feature = "notifications")]
+	pub const fn live_activities(&self) -> bool {
+		false
+	}
+
+	/// Shows the live surface `activity`, or updates it when it runs.
+	/// Always [`LiveActivityError::Unsupported`](crate::LiveActivityError)
+	/// on macOS.
+	#[cfg(feature = "notifications")]
+	pub const fn live_activity(
+		&mut self,
+		_activity: &crate::LiveActivity,
+	) -> Result<(), crate::LiveActivityError> {
+		Err(crate::LiveActivityError::Unsupported)
+	}
+
+	/// Ends the live surface `id`. No-op: a Mac app shows none.
+	#[cfg(feature = "notifications")]
+	pub const fn end_live_activity(
+		&mut self,
+		_id: &str,
+		_state: Option<&str>,
+		_end: crate::LiveActivityEnd,
+	) {
 	}
 
 	/// The Reduce Motion accessibility setting.
@@ -809,16 +850,19 @@ impl Host {
 	/// window coming forward, and this window when none is on screen.
 	///
 	/// macOS: `NSApp.unhide` + `activateIgnoringOtherApps`; a minimized or
-	/// hidden-away window is ordered front as the key window.
+	/// hidden-away window is ordered front as the key window. An accessory
+	/// ([`WindowOptions::accessory`]) is only activated: its window is never
+	/// shown.
 	pub fn activate_app(&mut self) {
 		let app = NSApplication::sharedApplication(self.view.mtm());
 		app.unhide(None);
 		#[allow(deprecated, reason = "`activate` does not focus unbundled (cargo run) apps")]
 		app.activateIgnoringOtherApps(true);
-		if !app
-			.windows()
-			.iter()
-			.any(|w| w.isVisible() && !w.isMiniaturized())
+		if app.activationPolicy() != NSApplicationActivationPolicy::Accessory
+			&& !app
+				.windows()
+				.iter()
+				.any(|w| w.isVisible() && !w.isMiniaturized())
 		{
 			self.window.deminiaturize(None);
 			self.window.makeKeyAndOrderFront(None);

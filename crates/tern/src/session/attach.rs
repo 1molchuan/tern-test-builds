@@ -809,6 +809,7 @@ impl Session {
 			{
 				self.daemon_stale_identity = crate::commit().is_some() && client.runs_other_identity();
 			}
+			self.daemon_attached();
 		}
 		// The key this machine's daemon took the window for: a fresh window
 		// whose key another window shows gets one of its own. A remote host
@@ -1832,6 +1833,8 @@ impl Session {
 					Update::ControlCall { .. } => "control_call",
 					Update::Relaunch => "relaunch",
 					Update::RestartFailed(_) => "restart_failed",
+					Update::Quit => "quit",
+					Update::Show(_) => "show",
 					Update::Plugins { .. } => "plugins",
 					Update::HostSettings { .. } => "host_settings",
 					Update::LensView { .. } => "lens_view",
@@ -1944,6 +1947,12 @@ impl Session {
 						});
 					}
 				},
+				#[cfg(not(target_arch = "wasm32"))]
+				Update::Quit => self.hear_quit(host),
+				#[cfg(not(target_arch = "wasm32"))]
+				Update::Show(what) => self.hear_show(host, what),
+				#[cfg(target_arch = "wasm32")]
+				Update::Quit | Update::Show(_) => {},
 				Update::Plugins { catalog, plugin } => self.hear_reload(host, &catalog, &plugin),
 				Update::HostSettings { settings, error } => {
 					self.hear_host_prefs(host, &settings, error);
@@ -2002,10 +2011,12 @@ impl Session {
 		if local {
 			// A browser tab always attaches as the first window.
 			#[cfg(target_arch = "wasm32")]
-			let redial = Redial { rx: redial(self.wake.clone()) };
+			let redial = Some(Redial { rx: redial(self.wake.clone()) });
+			// One its user stopped stays stopped.
 			#[cfg(not(target_arch = "wasm32"))]
-			let redial = redial(self.wake.clone(), self.window_key.clone());
-			self.attached.redial = Some(redial);
+			let redial =
+				(!self.daemon_stopped()).then(|| redial(self.wake.clone(), self.window_key.clone()));
+			self.attached.redial = redial;
 		}
 		let error = if local {
 			String::from("The session daemon stopped")
@@ -2713,12 +2724,22 @@ fn redial(wake: Wake, window: String) -> Redial {
 	redial_with(
 		wake,
 		move || Client::connect_running(&window, Attach::Restore),
-		|| {
-			if let Err(error) = Client::launch() {
-				tracing::warn!(error = %error, "cannot relaunch session daemon");
-			}
-		},
+		|| relaunch(crate::daemon::held(), Client::launch),
 	)
+}
+
+/// Starts this machine's daemon again with `launch` after a redial missed
+/// it, unless its sessions are `held` ([`crate::daemon::held`]): its user
+/// stopped them, and only opening Tern brings them back.
+#[cfg(not(target_arch = "wasm32"))]
+fn relaunch(held: bool, launch: impl FnOnce() -> Result<(), String>) {
+	if held {
+		tracing::info!("sessions are held: not relaunching the session daemon");
+		return;
+	}
+	if let Err(error) = launch() {
+		tracing::warn!(error = %error, "cannot relaunch session daemon");
+	}
 }
 
 /// [`redial`] through `dial`, starting the daemon with `launch` after the
@@ -3701,6 +3722,19 @@ mod tests {
 		s.attach(client, welcome);
 		assert_eq!(s.window_key(), "2");
 		drop(quitting);
+	}
+
+	#[test]
+	fn a_redial_starts_the_daemon_again_unless_its_user_stopped_it() {
+		let launched = std::cell::Cell::new(0);
+		let launch = || {
+			launched.set(launched.get() + 1);
+			Ok(())
+		};
+		relaunch(true, launch);
+		assert_eq!(launched.get(), 0, "held: only opening Tern starts it");
+		relaunch(false, launch);
+		assert_eq!(launched.get(), 1);
 	}
 
 	#[test]

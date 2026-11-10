@@ -260,7 +260,7 @@ android-*)
 	# repository; the NDK is named, not the newest of $ANDROID_HOME/ndk.
 	sdk=$tools/android-sdk
 	ndk=27.1.12297006
-	sdk_packages=('platforms;android-34' 'build-tools;35.0.0' "ndk;$ndk")
+	sdk_packages=('platforms;android-36' 'build-tools;35.0.0' "ndk;$ndk")
 	if [[ ! -f $sdk/.installed || $(<"$sdk/.installed") != "${sdk_packages[*]}" ]]; then
 		case $(uname -s)-$host_arch in
 		Linux-x86_64)
@@ -287,7 +287,8 @@ android-*)
 	fi
 	export ANDROID_HOME=$sdk ANDROID_NDK_HOME=$sdk/ndk/$ndk
 	unset ANDROID_SDK_ROOT
-	bash tools/android/test-input.sh "$sdk/platforms/android-34/android.jar" >&2
+	bash tools/android/test-input.sh "$sdk/platforms/android-36/android.jar" >&2
+	bash tools/android/test-push.sh >&2
 	# Without Luau's native code generator: it calls compiler-rt's
 	# __clear_cache, which rustc's link leaves out, so the library would
 	# fail to load.

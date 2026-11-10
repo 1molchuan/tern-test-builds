@@ -98,8 +98,9 @@
 //!   answer them deterministically through its words (`dialog open /a`, `dialog
 //!   button 1 checked`, `notification-click ID`, `global-shortcut ACCEL`,
 //!   `global-input key`, `permission accessibility on`, `open-files`, `power
-//!   lock`, `share-finish SERVICE`, …); registration there only flips the
-//!   recorded state.
+//!   lock`, `push-token TOKEN`, `live-activity-answer ID ASK ANSWER`,
+//!   `share-finish SERVICE`, …); registration there only flips the recorded
+//!   state.
 //! - `stencil-secrets` is the app's secure storage (Electron's `safeStorage`
 //!   and keychain secrets), for handlers and workers: the system's store under
 //!   the app id in a window (owner-only files under the app's state directory

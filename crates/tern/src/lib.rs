@@ -28,6 +28,8 @@
 //! `crashlog` writes a Windows panic where the user can find it;
 //! `crash` fills and sends crash reports (Settings › Advanced › Send crash
 //! reports);
+//! `tray` is `tern tray`, the daemon's icon in the menu bar or system tray
+//! with no window open;
 //! [`changelog`] the release notes a launch shows after an update.
 //! [`layout`] is the split tree, [`session`] the tabs, panes and their
 //! programs, [`profile`] the baked-in setup (font, glass, shell),
@@ -47,8 +49,11 @@
 pub mod account;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod acp;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod activity;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod agents;
+pub mod attention;
 pub mod browse;
 pub mod canvas;
 pub mod changelog;
@@ -83,8 +88,12 @@ pub mod plugins;
 pub mod profile;
 pub mod profiling;
 pub mod program;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod push;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod sandbox;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod sealed;
 pub mod session;
 pub mod settings;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
@@ -94,6 +103,8 @@ pub mod ssh;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod syntaxes;
 pub mod themes;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod tray;
 pub mod unwind;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod update;

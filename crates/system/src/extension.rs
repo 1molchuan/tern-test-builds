@@ -308,6 +308,28 @@ fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String>
 			});
 			driver.changed();
 		},
+		Word::AppPhase(phase) => {
+			driver.synced_all(&mut |mut cx| {
+				deliver(None, &mut cx.doc, SystemEvent::AppPhase(phase));
+			});
+			driver.changed();
+		},
+		Word::PushToken(token) => {
+			let asked = {
+				let mut cx = driver.synced();
+				has_system(&mut cx.doc).is_some_and(|doc| doc.system().push_asked())
+			};
+			if !asked {
+				return Err("push-token: the document did not register for push".to_owned());
+			}
+			deliver_target(driver, SystemEvent::PushToken(token));
+		},
+		Word::LiveActivityToken { id, token } => {
+			deliver_target(driver, SystemEvent::LiveActivityToken { id, token });
+		},
+		Word::LiveActivityAnswer { id, ask, answer } => {
+			deliver_target(driver, SystemEvent::LiveActivityAnswer { id, ask, answer });
+		},
 	}
 	Ok(None)
 }
@@ -384,6 +406,14 @@ impl Integration {
 				}
 			},
 			Word::Power(power) => deliver_target(driver, SystemEvent::Power(power)),
+			Word::AppPhase(phase) => deliver_target(driver, SystemEvent::AppPhase(phase)),
+			Word::PushToken(token) => deliver_target(driver, SystemEvent::PushToken(token)),
+			Word::LiveActivityToken { id, token } => {
+				deliver_target(driver, SystemEvent::LiveActivityToken { id, token });
+			},
+			Word::LiveActivityAnswer { id, ask, answer } => {
+				deliver_target(driver, SystemEvent::LiveActivityAnswer { id, ask, answer });
+			},
 			Word::ShareFinish(_) => {
 				return Err(
 					"share-finish: a window's share UI is native: finish it on screen (headless \

@@ -227,10 +227,164 @@ pub struct Notification {
 	pub subtitle: Option<String>,
 	/// Body text.
 	pub body:     String,
-	/// Buttons as (action id, label) (macOS, Windows).
-	pub actions:  Vec<(String, String)>,
+	/// Its buttons (macOS, iOS, Android, Windows, Linux).
+	pub actions:  Vec<NotificationAction>,
 	/// Posts without a sound.
 	pub silent:   bool,
+	/// The category it is filed under (Android; ignored elsewhere).
+	pub channel:  Option<NotificationChannel>,
+}
+
+/// A button on a notification.
+///
+/// Lets the user answer what the notification asks without opening the app;
+/// pressing it arrives as
+/// [`Event::NotificationClicked`](crate::Event::NotificationClicked) with
+/// its [`id`](Self::id).
+#[cfg(feature = "notifications")]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NotificationAction {
+	/// App-chosen identity, reported when the button is pressed.
+	pub id:     String,
+	/// The button's text.
+	pub label:  String,
+	/// The device must be unlocked before the action is delivered, so an
+	/// answer with consequences cannot be given from a lock screen by
+	/// whoever holds the device (macOS, iOS and Android; ignored on Windows,
+	/// Linux and the web, which have no such notion).
+	pub unlock: bool,
+}
+
+/// The user-visible category a notification belongs to (an Android channel;
+/// ignored elsewhere).
+///
+/// Android lets the user silence or restyle each channel in the system
+/// settings, so notifications of different urgency need different ones.
+#[cfg(feature = "notifications")]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NotificationChannel {
+	/// Stable identity: the system keeps the user's choices under it.
+	pub id:     String,
+	/// The name the system settings show.
+	pub name:   String,
+	/// Interrupts (heads-up, sound) rather than arriving quietly.
+	pub urgent: bool,
+}
+
+/// The system service that delivers remote notifications to this device.
+///
+/// A server that pushes to the device must know which service issued its
+/// [`PushToken`], and for Apple's which of its two environments.
+#[cfg(feature = "notifications")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PushService {
+	/// Apple Push Notification service.
+	Apns {
+		/// The development environment (a build signed for development);
+		/// production otherwise. A token works only in its own.
+		sandbox: bool,
+	},
+	/// Firebase Cloud Messaging (Android).
+	Fcm,
+}
+
+/// This device's address at its push service, the answer to
+/// [`Host::register_push`](crate::Host::register_push)
+/// ([`Event::PushToken`](crate::Event::PushToken)).
+///
+/// The app hands it to the server that pushes to it; the system may replace
+/// it at any time.
+#[cfg(feature = "notifications")]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PushToken {
+	/// The service that issued it.
+	pub service: PushService,
+	/// APNs: the device token as lowercase hex. FCM: the registration
+	/// token.
+	pub token:   String,
+}
+
+/// A key the notification extension (iOS) or messaging service (Android)
+/// opens pushed payloads with
+/// ([`Host::set_push_keys`](crate::Host::set_push_keys)).
+///
+/// Pushed text is sealed end to end, and the code that shows it runs while
+/// the app does not, so the app leaves the keys where that code reads them.
+#[cfg(feature = "notifications")]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PushKey {
+	/// The grant whose payloads the key opens.
+	pub grant: String,
+	/// The AES-256-GCM key.
+	pub key:   [u8; 32],
+	/// The sender's name, shown as the notification's subtitle.
+	pub host:  String,
+}
+
+#[cfg(feature = "notifications")]
+impl std::fmt::Debug for PushKey {
+	/// Leaves the key out, so it cannot reach a log.
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("PushKey")
+			.field("grant", &self.grant)
+			.field("host", &self.host)
+			.finish_non_exhaustive()
+	}
+}
+
+/// One sender's live surface: an iOS Live Activity (Lock Screen and Dynamic
+/// Island), an Android ongoing notification
+/// ([`Host::live_activity`](crate::Host::live_activity)).
+///
+/// It stays in sight while something goes on that the user follows without
+/// opening the app, and a push can update it while the app does not run.
+#[cfg(feature = "notifications")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveActivity {
+	/// Stable identity: the push grant it is for. Showing one with the id
+	/// of a running one updates it.
+	pub id:      String,
+	/// What it shows, as the JSON its view decodes (the same shape a push
+	/// carries).
+	pub state:   String,
+	/// Lights the screen and alerts the user (iOS expands the Dynamic
+	/// Island, Android notifies again) instead of updating quietly.
+	pub alert:   bool,
+	/// Seconds until the view may call itself stale; 0: never.
+	pub stale_s: u32,
+}
+
+/// When an ended live surface leaves the screen
+/// ([`Host::end_live_activity`](crate::Host::end_live_activity)).
+#[cfg(feature = "notifications")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveActivityEnd {
+	/// At once.
+	Now,
+	/// After this many seconds, showing its final state until then.
+	After(u32),
+}
+
+/// Why a live surface was not shown
+/// ([`Host::live_activity`](crate::Host::live_activity)).
+#[cfg(feature = "notifications")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LiveActivityError {
+	/// The system has none (a desktop, the web, iOS before 17.2).
+	#[error("this system has no live activities")]
+	Unsupported,
+	/// The user turned them off for the app.
+	#[error("live activities are turned off for this app")]
+	Disabled,
+	/// The app is not in front, where the system starts none.
+	#[error("a live activity cannot start while the app is in the background")]
+	Background,
+	/// The state is not what the view decodes.
+	#[error("the live activity's state does not decode")]
+	State,
+	/// The system refused for a reason of its own.
+	#[error("the system refused the live activity")]
+	System,
 }
 
 /// The Dock or taskbar icon's progress indicator.
@@ -260,6 +414,22 @@ pub enum PowerEvent {
 	Lock,
 	/// The session was unlocked.
 	Unlock,
+}
+
+/// Where a phone app is for its user
+/// ([`Event::AppPhase`](crate::Event::AppPhase)).
+///
+/// A phone has one window whose focus says nothing about the app having
+/// left the screen, so an app that must know whether its user is looking
+/// (to notify them instead) follows this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AppPhase {
+	/// On screen and receiving input.
+	Active,
+	/// On screen but interrupted (the app switcher, a system sheet, a call).
+	Inactive,
+	/// Off screen; the system may suspend the process soon.
+	Background,
 }
 
 /// What [`Host::prevent_sleep`](crate::Host::prevent_sleep) keeps awake.

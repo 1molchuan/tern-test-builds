@@ -88,6 +88,8 @@ pub struct Styles {
 ///   accessory).
 /// - A window on all spaces is a tool window, which the virtual desktops leave
 ///   alone (it shows on every desktop), and has no taskbar button.
+/// - An accessory app's window is a tool window too: the app shows in the
+///   notification area, not the taskbar.
 /// - A floating or status window is topmost (Windows has one band above normal
 ///   windows).
 pub fn styles(options: &WindowOptions) -> Styles {
@@ -106,7 +108,7 @@ pub fn styles(options: &WindowOptions) -> Styles {
 	if options.non_activating {
 		ex_style |= WS_EX_NOACTIVATE;
 	}
-	if options.all_spaces || (bare && options.non_activating) {
+	if options.all_spaces || options.accessory || (bare && options.non_activating) {
 		ex_style |= WS_EX_TOOLWINDOW;
 	}
 	if topmost(options.level) {
@@ -307,6 +309,15 @@ mod tests {
 		});
 		let everywhere = WindowOptions { all_spaces: true, ..WindowOptions::default() };
 		assert_eq!(styles(&everywhere).ex_style, WS_EX_TOOLWINDOW);
+	}
+
+	#[test]
+	fn an_accessory_app_window_has_no_taskbar_button() {
+		let accessory = WindowOptions { accessory: true, ..WindowOptions::default() };
+		assert_eq!(styles(&accessory), Styles {
+			style:    WS_OVERLAPPEDWINDOW,
+			ex_style: WS_EX_TOOLWINDOW,
+		});
 	}
 
 	#[test]

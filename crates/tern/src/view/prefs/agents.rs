@@ -1,6 +1,7 @@
 //! The Agents page: Default (what agent blocks run, where they open),
 //! Notifications (which agent events post a system notification while Tern
-//! is in the background);
+//! is in the background, and on a phone whether they reach it while Tern is
+//! closed and whether the Lock Screen shows what the agents do);
 //! on desktop also ACP chats (typed agent CLIs open as ACP chats, Claude's
 //! thinking), a group per built-in agent (its CLI and adapter, whether it
 //! opens as one and uses its own file and terminal tools), Custom agents
@@ -241,6 +242,34 @@ fn notifications(app: &mut Tern) {
 		|s| s.agents.notify_turn_finished,
 		|s, v| s.agents.notify_turn_finished = v,
 	);
+	#[cfg(not(target_arch = "wasm32"))]
+	if crate::view::push::live_offered(app) {
+		switch(
+			app,
+			sec,
+			"Live Activity",
+			"While agents on a connected computer work and Tern is not in front, the Lock Screen \
+			 shows what they are doing, and lets you allow or deny what one asks. Needs one of the \
+			 notifications above.",
+			|s| s.agents.live_activity,
+			|s, v| s.agents.live_activity = v,
+		);
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	if let Some(line) = push_line(app) {
+		let ctl = row(app, sec, "While Tern is closed", &line);
+		if let Some(status) = app.ui.parent(ctl) {
+			app.ui.add_class(status, "push-status");
+		}
+	}
+}
+
+/// What the Notifications section says about notifications reaching a phone
+/// while Tern is closed ([`crate::view::push::status`]); `None` on a
+/// desktop, which no push service reaches.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn push_line(app: &Tern) -> Option<String> {
+	crate::view::phone::client(app).then(|| crate::view::push::status(app).line())
 }
 
 /// ACP chats: typed agent CLIs open as ACP chats (`auto_acp`); then a group

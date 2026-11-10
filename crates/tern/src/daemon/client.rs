@@ -56,7 +56,9 @@ use super::wire::{ClientKind, DecodeError};
 use super::{
 	identity::Identity,
 	omp::OmpFailure,
-	wire::{self, Event, Events, Inspect, ProcessInfo, Reply, Request, Spawn, Until},
+	wire::{
+		self, Event, Events, Inspect, ProcessInfo, PushGrant, Reply, Request, Spawn, Summary, Until,
+	},
 };
 use crate::{
 	browse::Entry,
@@ -319,6 +321,13 @@ pub enum Update {
 	/// The restart a [`Update::Relaunch`] announced failed, with why
 	/// ([`wire::Reply::RestartFailed`]): the window stays.
 	RestartFailed(String),
+	/// The daemon stops for its user ([`wire::Reply::Quit`]): the window
+	/// quits, every window of its process, keeping its sessions, and
+	/// starts neither Tern nor a daemon again.
+	Quit,
+	/// The tray asks this window to show something
+	/// ([`wire::Reply::Show`]).
+	Show(wire::Show),
 	/// The daemon's machine's host preferences (JSON, `settings.json`'s
 	/// shape) after a [`Client::host_settings`], with why its patch was
 	/// refused (empty: it saved, or there was none).
@@ -1627,6 +1636,9 @@ pub(super) struct Shared {
 	next_query:    AtomicU64,
 	/// The events subscribed to and where they go.
 	feed:          Mutex<Option<(Events, Sender<Event>)>>,
+	/// Where the panes' attention summaries go while they are followed
+	/// ([`Client::attend`]).
+	attention:     Mutex<Option<Sender<Summary>>>,
 	/// Panes that stay after their program exits.
 	kept:          Mutex<HashSet<u64>>,
 	/// Panes whose program waits for a password.
@@ -1683,6 +1695,11 @@ pub(super) struct Shared {
 	sqlite_down:   AtomicBool,
 	/// The daemon's protocol level as its last welcome said.
 	level:         AtomicU32,
+	/// This phone's app left the front ([`Client::presence`]): said again
+	/// to each connection a reconnected link reaches, which would take it
+	/// for active.
+	#[cfg(not(target_arch = "wasm32"))]
+	away:          AtomicBool,
 	/// The daemon's machine as its last welcome said: the most a tab's
 	/// resource ceilings can be there.
 	room:          Mutex<Option<Room>>,
@@ -1706,6 +1723,9 @@ pub(super) struct Shared {
 	/// Which pane screens and scrollback pages to pull next
 	/// ([`wire::PULL_LEVEL`]).
 	pull:          Mutex<pull::Pull>,
+	/// The daemon said [`Reply::Quit`], or a local connection to it ended
+	/// ([`Client::quit_requested`]).
+	quit:          AtomicBool,
 }
 
 impl std::fmt::Debug for Shared {
@@ -1731,6 +1751,7 @@ impl Shared {
 			answers: Mutex::new(HashMap::new()),
 			next_query: AtomicU64::new(1),
 			feed: Mutex::new(None),
+			attention: Mutex::new(None),
 			kept: Mutex::new(HashSet::new()),
 			passwords: Mutex::new(HashSet::new()),
 			prompts: Mutex::new(HashMap::new()),
@@ -1756,6 +1777,8 @@ impl Shared {
 			next_sqlite: AtomicU64::new(1),
 			sqlite_down: AtomicBool::new(false),
 			level: AtomicU32::new(0),
+			#[cfg(not(target_arch = "wasm32"))]
+			away: AtomicBool::new(false),
 			room: Mutex::new(None),
 			files: Mutex::new(None),
 			canvases: Mutex::new(None),
@@ -1764,6 +1787,7 @@ impl Shared {
 			surfaces: Mutex::new(stencil_term::SurfaceEnv::default()),
 			service: Mutex::new(None),
 			pull: Mutex::new(pull::Pull::default()),
+			quit: AtomicBool::new(false),
 		}
 	}
 
@@ -1840,6 +1864,8 @@ impl Shared {
 			| Update::ControlCall { .. }
 			| Update::Relaunch
 			| Update::RestartFailed(_)
+			| Update::Quit
+			| Update::Show(_)
 			| Update::Plugins { .. }
 			| Update::HostSettings { .. }
 			| Update::LensView { .. }
@@ -1943,6 +1969,8 @@ impl Shared {
 			| Reply::ControlCall { .. }
 			| Reply::Relaunch
 			| Reply::RestartFailed { .. }
+			| Reply::Quit
+			| Reply::Show(_)
 			| Reply::LensView { .. }
 			| Reply::Effects { .. }
 			| Reply::OpenCall { .. }
@@ -2047,6 +2075,9 @@ impl Shared {
 			| Reply::Error { id, .. }
 			| Reply::Browser { id, .. }
 			| Reply::Control { id, .. }
+			| Reply::Shutdown { id, .. }
+			| Reply::Shown { id, .. }
+			| Reply::PushGrant { id, .. }
 			| Reply::Plugins { id, .. } => {
 				let answer = self.answers.lock().remove(&id);
 				if let Some(answer) = answer {
@@ -2080,6 +2111,16 @@ impl Shared {
 				}
 				// Generic open answers may also have non-window consumers.
 				self.mark(Source::All);
+			},
+			Reply::Attention(summary) => {
+				let mut feed = self.attention.lock();
+				let gone = feed.as_ref().is_some_and(|tx| tx.send(summary).is_err());
+				// Nobody reads the feed any more: stop the daemon sending it.
+				if gone {
+					*feed = None;
+					drop(feed);
+					self.send(&Request::Attention { on: false });
+				}
 			},
 			Reply::Event(event) => {
 				let mut feed = self.feed.lock();
@@ -2156,6 +2197,14 @@ impl Shared {
 			},
 			Reply::Relaunch => self.push(Update::Relaunch),
 			Reply::RestartFailed { error } => self.push(Update::RestartFailed(error)),
+			// A tray reading its summaries hears through their feed ending,
+			// as when the connection does.
+			Reply::Quit => {
+				self.quit.store(true, Ordering::Relaxed);
+				*self.attention.lock() = None;
+				self.push(Update::Quit);
+			},
+			Reply::Show(what) => self.push(Update::Show(what)),
 			Reply::LensView { pane, block, view } => self.push(Update::LensView { pane, block, view }),
 			Reply::Effects { effects } => self.push(Update::Effects(effects)),
 			Reply::OpenCall { call, request } => self.push(Update::OpenCall { call, request }),
@@ -2242,6 +2291,7 @@ impl Shared {
 	/// always follows.
 	pub(super) fn end_feed(&self) {
 		*self.feed.lock() = None;
+		*self.attention.lock() = None;
 		let line = self.git_line();
 		if cfg!(target_arch = "wasm32") {
 			line.end();
@@ -2258,6 +2308,13 @@ impl Shared {
 		let events = self.feed.lock().as_ref().map(|(events, _)| *events);
 		if let Some(events) = events {
 			self.send(&Request::Subscribe { events });
+		}
+		if self.attention.lock().is_some() {
+			self.send(&Request::Attention { on: true });
+		}
+		let pushes = self.level.load(Ordering::Relaxed) >= wire::PUSH_LEVEL;
+		if pushes && self.away.load(Ordering::Relaxed) {
+			self.send(&Request::Presence { active: false });
 		}
 		self.mark(Source::All);
 	}
@@ -2549,6 +2606,32 @@ impl Client {
 		in_place: bool,
 	) -> Result<(Self, Welcome, Restart), String> {
 		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
+		let how = self.restart_unattached(version, in_place)?;
+		let within = match how {
+			Restart::HandedOver => UPGRADE,
+			Restart::Restored => STARTUP,
+		};
+		let (client, welcome) = Self::await_daemon(&path, window, within, Attach::Restore)?;
+		Ok((client, welcome, how))
+	}
+
+	/// [`Client::restart_local`] without attaching to the daemon that
+	/// comes: what the tray does, which the new daemon replaces with a
+	/// helper of its own. Done once the daemon handed itself over
+	/// ([`Restart::HandedOver`]: this connection closed), or stopped and
+	/// this executable's started in its place ([`Restart::Restored`]).
+	///
+	/// # Errors
+	/// When the daemon stops for its user (it told this client to quit: a
+	/// successor would undo that stop), the executable or the socket's
+	/// directory is unknown, the old daemon still accepts connections
+	/// after [`STOP`], or the new daemon cannot start.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn restart_unattached(&self, version: u32, in_place: bool) -> Result<Restart, String> {
+		if self.quit_requested() {
+			return Err(String::from("the sessions were stopped"));
+		}
+		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
 		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
 		#[cfg(target_os = "macos")]
 		let to_agent = self.moves_to_agent();
@@ -2558,12 +2641,14 @@ impl Client {
 			tracing::info!("moving the session daemon under its launch agent");
 		} else if in_place && upgrades_in_place(version) {
 			match self.upgrade(&exe) {
-				Ok(()) => {
-					let (client, welcome) = Self::await_daemon(&path, window, UPGRADE, Attach::Restore)?;
-					return Ok((client, welcome, Restart::HandedOver));
-				},
+				Ok(()) => return Ok(Restart::HandedOver),
 				Err(error) => tracing::warn!(error = %error, "session daemon did not upgrade in place"),
 			}
+		}
+		// It refuses to become another build while it stops for its user:
+		// nor is one started in its place.
+		if self.quit_requested() || super::held_on(&path) {
+			return Err(String::from("the sessions were stopped"));
 		}
 		#[cfg(unix)]
 		outlive_pane(&path);
@@ -2571,8 +2656,8 @@ impl Client {
 		if !gone_within(&path, STOP) {
 			return Err(String::from("the session daemon did not stop"));
 		}
-		let (client, welcome) = Self::succeed(&exe, &path, window, Attach::Restore)?;
-		Ok((client, welcome, Restart::Restored))
+		start_daemon(&exe, &path).map_err(|e| format!("could not start the daemon: {e}"))?;
+		Ok(Restart::Restored)
 	}
 
 	/// Whether [`Client::restart_local`] moves this client's daemon, on this
@@ -2701,6 +2786,19 @@ impl Client {
 		Self::connect_as(socket, ClientKind::Window, "")
 	}
 
+	/// Connects to the daemon on `socket` as its tray
+	/// ([`ClientKind::Tray`]): it gets answers and the summaries it follows
+	/// ([`Client::attend`]), no screens or output, and is listed among no
+	/// clients. Never starts a daemon.
+	///
+	/// # Errors
+	/// As [`Client::connect_as`]; a daemon before [`wire::TRAY_LEVEL`]
+	/// never answers a tray's hello, so the handshake times out.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn connect_tray(socket: &Path) -> Result<(Self, Welcome), ConnectError> {
+		Self::connect_as(socket, ClientKind::Tray, "").map_err(ConnectError::from)
+	}
+
 	/// Connects to the daemon on `socket` as `kind` for window key `window`
 	/// (empty: the first window): a window as [`Client::connect_to`] does,
 	/// a script ([`ClientKind::Cli`]) without screens or output, for
@@ -2822,6 +2920,7 @@ impl Client {
 						},
 						Err(error) => {
 							tracing::debug!(error = %error, "daemon connection closed");
+							reader.quit.store(true, Ordering::Relaxed);
 							reader.end_pending("the session daemon stopped");
 							reader.end_feed();
 							reader.push(Update::Lost);
@@ -3308,6 +3407,83 @@ impl Client {
 		outcome
 	}
 
+	/// Asks the daemon to stop for its user, keeping its sessions
+	/// ([`Request::Shutdown`]); `confirmed`: the user said yes to a
+	/// question that named the programs it ends. What the daemon made of
+	/// it ([`wire::Stop`]): it stops (this connection then hears
+	/// [`Reply::Quit`] and ends), wants the user asked first, or will not
+	/// and says why.
+	///
+	/// # Errors
+	/// When the daemon is older than [`wire::TRAY_LEVEL`], this client is
+	/// on another machine, the daemon does not answer, or the connection
+	/// drops first.
+	pub fn shutdown(&self, confirmed: bool) -> Result<wire::Stop, String> {
+		self.serves_tray()?;
+		match self.ask(|id| Request::Shutdown { id, confirmed }, Some(QUERY)) {
+			Ok(Reply::Shutdown { outcome, .. }) => Ok(outcome),
+			Ok(_) => Err(unexpected().to_string()),
+			Err(error) => Err(error.to_string()),
+		}
+	}
+
+	/// Waits for the daemon serving `socket`, which said it stops
+	/// ([`Client::shutdown`]), to be gone (`tern daemon stop`): first for
+	/// this connection to end, which it does once the windows the daemon
+	/// told to quit left or [`wire::RESTART_WAIT`] passed, then for its
+	/// socket and lock ([`gone_within`]).
+	///
+	/// # Errors
+	/// When the daemon is still there after that wait and [`STOP`].
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(in crate::daemon) fn await_stop(&self, socket: &Path) -> Result<(), String> {
+		let deadline = Instant::now() + wire::RESTART_WAIT + STOP;
+		while !self.quit_requested() && Instant::now() < deadline {
+			thread::sleep(Duration::from_millis(10));
+		}
+		if gone_within(socket, STOP) {
+			Ok(())
+		} else {
+			Err(String::from("the session daemon did not stop"))
+		}
+	}
+
+	/// Asks the daemon to have a window on its machine show `what`
+	/// ([`Request::Show`]): the focused one, else the first, or for a pane
+	/// one that holds it. `Ok(false)` when no window is attached there.
+	///
+	/// # Errors
+	/// When the daemon is older than [`wire::TRAY_LEVEL`], refuses (only
+	/// its tray and command lines on its machine may ask), does not answer,
+	/// or the connection drops first.
+	pub fn show(&self, what: wire::Show) -> Result<bool, String> {
+		self.serves_tray()?;
+		match self.ask(|id| Request::Show { id, what }, Some(QUERY)) {
+			Ok(Reply::Shown { window, .. }) => Ok(window),
+			Ok(_) => Err(unexpected().to_string()),
+			Err(error) => Err(error.to_string()),
+		}
+	}
+
+	/// Whether the daemon told this client to quit ([`Reply::Quit`]) or a
+	/// local connection to it ended: a tray exits on either. The wake
+	/// ([`Client::set_wake`]) fires as it turns true, and a summary feed
+	/// ([`Client::attend`]) ends.
+	pub fn quit_requested(&self) -> bool {
+		self.shared.quit.load(Ordering::Relaxed)
+	}
+
+	/// Whether the daemon is of [`wire::TRAY_LEVEL`]: an older one would
+	/// never answer a tray's questions.
+	fn serves_tray(&self) -> Result<(), String> {
+		if self.shared.level.load(Ordering::Relaxed) < wire::TRAY_LEVEL {
+			return Err(String::from(
+				"the session daemon is an older Tern's: restart it (Restart session daemon) first",
+			));
+		}
+		Ok(())
+	}
+
 	/// Sends pane `pane`'s lens block `block` the event `event` (JSON) from
 	/// its native surface; the new view arrives as [`Update::LensView`].
 	pub fn block_event(&self, pane: u64, block: u32, event: String) {
@@ -3374,6 +3550,82 @@ impl Client {
 		*self.shared.feed.lock() = Some((events, tx));
 		self.shared.send(&Request::Subscribe { events });
 		EventFeed(rx)
+	}
+
+	/// Follows what the daemon's panes ask of their user
+	/// ([`Request::Attention`]): how they stand now, then each change,
+	/// arrive on the feed (replacing an earlier one), which ends the
+	/// subscription when dropped. `None` (nothing sent) from a daemon older
+	/// than [`wire::ATTENTION_LEVEL`], which would never answer.
+	pub fn attend(&self) -> Option<AttentionFeed> {
+		if self.shared.level.load(Ordering::Relaxed) < wire::ATTENTION_LEVEL {
+			return None;
+		}
+		let (tx, rx) = flume::unbounded();
+		*self.shared.attention.lock() = Some(tx);
+		self.shared.send(&Request::Attention { on: true });
+		Some(AttentionFeed(rx))
+	}
+
+	/// Whether the daemon (as its last welcome said) takes a phone's push
+	/// grant and heeds its presence ([`Client::push_grant`],
+	/// [`Client::presence`]).
+	pub fn pushes(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::PUSH_LEVEL
+	}
+
+	/// Whether the daemon (as its last welcome said) posts its host's
+	/// activity for a grant that asks for it ([`wire::PushGrant::activity`]):
+	/// an older one would keep the grant and never post.
+	pub fn activities(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::ACTIVITY_LEVEL
+	}
+
+	/// Hands the host `grant` ([`Request::PushGrant`]), with which its
+	/// daemon pushes what its panes ask of their user to this phone while
+	/// nobody looks, replacing an earlier grant of the same id. Waits for
+	/// the daemon's answer (ten seconds at most), so never call it on a UI
+	/// thread.
+	///
+	/// # Errors
+	/// Why the host does not keep it: its daemon is older than
+	/// [`wire::PUSH_LEVEL`] (nothing is sent), refuses the grant (this
+	/// connection is not a remote one, the grant is malformed, the host
+	/// cannot store it), does not answer in time, or the connection drops.
+	pub fn push_grant(&self, grant: PushGrant) -> Result<(), String> {
+		if !self.pushes() {
+			return Err(String::from("this host's Tern is too old to send notifications"));
+		}
+		match self.ask(|id| Request::PushGrant { id, grant }, Some(QUERY)) {
+			Ok(Reply::PushGrant { error: None, .. }) => Ok(()),
+			Ok(Reply::PushGrant { error: Some(error), .. }) => Err(error),
+			Ok(_) => Err(unexpected().to_string()),
+			Err(error) => Err(error.to_string()),
+		}
+	}
+
+	/// Tells the host to forget grant `grant` (its id at the gateway) and
+	/// push with it no more ([`Request::PushRevoke`]). Nothing is sent to a
+	/// daemon older than [`wire::PUSH_LEVEL`], which holds none.
+	pub fn push_revoke(&self, grant: &str) {
+		if self.pushes() {
+			self
+				.shared
+				.send(&Request::PushRevoke { grant: grant.to_owned() });
+		}
+	}
+
+	/// Tells the host whether this phone's app is in front
+	/// ([`Request::Presence`]): one that left looks at nothing, so the host
+	/// pushes what its panes ask instead of waiting for it to answer.
+	/// A link that reconnects says it again by itself. Nothing is sent to a
+	/// daemon older than [`wire::PUSH_LEVEL`].
+	pub fn presence(&self, active: bool) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.shared.away.store(!active, Ordering::Relaxed);
+		if self.pushes() {
+			self.shared.send(&Request::Presence { active });
+		}
 	}
 
 	/// Asks the daemon the question `request` builds for a fresh id and
@@ -3900,6 +4152,37 @@ impl EventFeed {
 			events.push(event);
 		}
 		events
+	}
+}
+
+/// What the daemon's panes ask of their user, as a [`Client::attend`]
+/// follows it: the daemon's summaries as they arrive; dropping it ends the
+/// subscription.
+#[derive(Debug)]
+pub struct AttentionFeed(Receiver<Summary>);
+
+impl AttentionFeed {
+	/// The next summary, waiting at most `timeout`; `None` when none came
+	/// in time or the connection is gone.
+	pub fn recv_timeout(&self, timeout: Duration) -> Option<Summary> {
+		self.0.recv_timeout(timeout).ok()
+	}
+
+	/// The next summary, waiting as long as it takes; `None` once the
+	/// connection is gone.
+	pub fn recv(&self) -> Option<Summary> {
+		self.0.recv().ok()
+	}
+
+	/// The next summary without blocking the caller's runtime thread.
+	pub async fn recv_async(&self) -> Option<Summary> {
+		self.0.recv_async().await.ok()
+	}
+
+	/// The newest summary that arrived, without waiting: each says how
+	/// every pane stands, so the ones before it are spent.
+	pub fn latest(&self) -> Option<Summary> {
+		self.0.try_iter().last()
 	}
 }
 
@@ -6728,5 +7011,43 @@ mod tests {
 		client.want_history(1);
 		client.want_history(2);
 		assert_eq!(drain(&sent), none(), "nothing older remains");
+	}
+
+	#[test]
+	fn a_daemon_before_pushes_is_asked_nothing_and_a_reconnected_link_says_again_it_is_away() {
+		let grant = PushGrant {
+			gateway:  String::from("https://push.stencil.so"),
+			grant:    String::from("EBESExQVFhcYGRobHB0eHw"),
+			secret:   String::from("ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"),
+			key:      [7; 32],
+			device:   String::from("phone"),
+			needs:    true,
+			turns:    false,
+			activity: true,
+		};
+		let (old, sent) = recording(wire::PUSH_LEVEL - 1, None);
+		drain(&sent);
+		assert!(!old.pushes());
+		assert!(old.push_grant(grant).is_err(), "at once: nothing would answer");
+		old.push_revoke("EBESExQVFhcYGRobHB0eHw");
+		old.presence(false);
+		old.shared.resubscribe();
+		assert_eq!(drain(&sent), none());
+
+		let (client, sent) = recording(wire::PUSH_LEVEL, None);
+		drain(&sent);
+		assert!(client.pushes());
+		client.push_revoke("EBESExQVFhcYGRobHB0eHw");
+		client.shared.resubscribe();
+		client.presence(false);
+		client.shared.resubscribe();
+		client.presence(true);
+		client.shared.resubscribe();
+		assert_eq!(drain(&sent), [
+			Request::PushRevoke { grant: String::from("EBESExQVFhcYGRobHB0eHw") },
+			Request::Presence { active: false },
+			Request::Presence { active: false },
+			Request::Presence { active: true },
+		]);
 	}
 }

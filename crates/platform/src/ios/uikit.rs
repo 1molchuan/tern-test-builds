@@ -138,6 +138,10 @@ pub const NOTIFICATION_SUCCESS: isize = 0;
 pub const NOTIFICATION_WARNING: isize = 1;
 /// `UINotificationFeedbackTypeError`.
 pub const NOTIFICATION_ERROR: isize = 2;
+/// `UIApplicationStateBackground`: the app runs off screen, where the system
+/// also launches it for work that shows nothing.
+#[cfg(feature = "notifications")]
+pub const APPLICATION_STATE_BACKGROUND: isize = 2;
 
 #[link(name = "UIKit", kind = "framework")]
 unsafe extern "C" {
@@ -173,6 +177,10 @@ unsafe extern "C" {
 	/// The keyboard's end frame (an `NSValue` of a `CGRect` in screen
 	/// coordinates) in that notification.
 	pub static UIKeyboardFrameEndUserInfoKey: &'static NSString;
+	/// The `UIBackgroundTaskIdentifier` of no task: what
+	/// `beginBackgroundTaskWithName:expirationHandler:` returns when the app
+	/// may not run in the background.
+	pub static UIBackgroundTaskInvalid: usize;
 }
 
 // `UTType`, looked up by name for the document pickers.

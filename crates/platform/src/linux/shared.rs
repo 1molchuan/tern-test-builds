@@ -28,6 +28,8 @@ use super::{
 use crate::GlobalInput;
 #[cfg(feature = "webview")]
 use crate::WebViewId;
+#[cfg(feature = "tray")]
+use crate::menu::Command;
 use crate::{App, ClipboardData, DragData, DragOps, DropOp, Event, Image, Point64, WindowOptions};
 
 /// Client-side key repeat of the key held last.
@@ -160,6 +162,9 @@ pub enum Message {
 	Appearance(Appearance),
 	/// A second launch forwarded its command line.
 	SecondInstance,
+	/// The user chose a row of window `id`'s tray menu.
+	#[cfg(feature = "tray")]
+	Menu(u64, Command),
 }
 
 /// Wakes the event loop from any thread with [`Message`]s.
@@ -558,6 +563,12 @@ impl Shared {
 					}
 				},
 				Message::Appearance(appearance) => self.set_appearance(appearance),
+				#[cfg(feature = "tray")]
+				Message::Menu(id, command) => {
+					if let Some(win) = self.window(id) {
+						win.run_command(command);
+					}
+				},
 				Message::SecondInstance => {
 					for launch in crate::instance::take() {
 						if let Some(win) = self.key_window() {
@@ -589,6 +600,8 @@ impl Shared {
 			events.push(Event::AccentColor(accent));
 		}
 		for win in self.all_windows() {
+			#[cfg(feature = "tray")]
+			win.tray_scheme(appearance.dark);
 			for event in &events {
 				win.dispatch(event.clone());
 			}

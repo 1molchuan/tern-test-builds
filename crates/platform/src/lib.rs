@@ -163,8 +163,11 @@
 //!   through the cursor-shape protocol or the cursor theme. There is no menu
 //!   bar (its accelerators apply), no native context menu (`Host::popup_menu`
 //!   closes at once; apps draw them and end them with `Host::end_drawn_menu`),
-//!   no Dock, tray, badge or global shortcuts, and no accessibility adapter.
-//!   The clipboard and drag and drop are the data device's on Wayland, the
+//!   no Dock, badge or global shortcuts, and no accessibility adapter. A tray
+//!   icon is a `StatusNotifierItem` on the session bus with a
+//!   `com.canonical.dbusmenu` menu (KDE Plasma's system tray and other hosts of
+//!   the protocol); a desktop without a `StatusNotifierWatcher` shows none. The
+//!   clipboard and drag and drop are the data device's on Wayland, the
 //!   `CLIPBOARD` selection and XDND on X11 (text, HTML, PNG images, files as
 //!   URI lists); the primary selection (`Host::set_primary`,
 //!   `Host::primary_text`, Linux only) is `primary-selection-unstable-v1`'s on
@@ -294,8 +297,29 @@ mod ios_gesture;
 #[allow(dead_code, reason = "only its tests run off iOS")]
 #[path = "ios/keys.rs"]
 mod ios_keys;
+// The iOS host's checks on pushed payloads, tested where its cipher is built.
+#[cfg(all(test, feature = "notifications", any(target_os = "macos", target_os = "linux")))]
+#[allow(dead_code, reason = "only its tests run off iOS")]
+#[path = "ios/clear.rs"]
+mod ios_clear;
+// The iOS host's Live Activity bridge conversions, tested everywhere.
+#[cfg(all(test, feature = "notifications", not(target_os = "ios")))]
+#[allow(dead_code, reason = "only its tests run off iOS")]
+#[path = "ios/bridge.rs"]
+mod ios_bridge;
+// The iOS host's background task bookkeeping, tested everywhere.
+#[cfg(all(test, not(target_os = "ios")))]
+#[allow(dead_code, reason = "only its tests run off iOS")]
+#[path = "ios/reasons.rs"]
+mod ios_reasons;
 #[cfg(target_os = "linux")]
 mod linux;
+// The Linux host's tray item (its dbusmenu layout and icon pixmaps), tested
+// everywhere.
+#[cfg(all(test, not(target_os = "linux")))]
+#[allow(dead_code, reason = "only its tests run off Linux")]
+#[path = "linux/tray/model.rs"]
+mod linux_tray_model;
 #[cfg(feature = "locale")]
 mod locale;
 #[cfg(target_os = "macos")]
@@ -411,11 +435,14 @@ pub use stencil_input::{
 	DragOps, DropOp, EditCommand, Image, Key, Keymap, Modifiers, PencilAction, PencilGesture,
 	Pointer, PointerButton, PointerType, ScrollPhase, SwipeDirection, register_cursor,
 };
-#[cfg(feature = "notifications")]
-pub use system::Notification;
 pub use system::{
-	Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake, PowerEvent,
-	Progress,
+	AppPhase, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
+	PowerEvent, Progress,
+};
+#[cfg(feature = "notifications")]
+pub use system::{
+	LiveActivity, LiveActivityEnd, LiveActivityError, Notification, NotificationAction,
+	NotificationChannel, PushKey, PushService, PushToken,
 };
 pub use text_input::{EditMenu, TextField, TextFieldFrame, TextInput, TextLine};
 #[cfg(target_arch = "wasm32")]
@@ -537,6 +564,30 @@ pub struct WindowOptions {
 	/// later through `Window::show` (macOS, Windows, Linux: an X11 window
 	/// maps then, a Wayland window makes its first commit).
 	pub visible:          bool,
+	/// The app is an accessory: it lives in the menu bar's status items or
+	/// the notification area (`Host::set_tray`), not in the Dock or the
+	/// taskbar. For helper processes whose only UI is a tray icon: they
+	/// open the window with `visible` off and never show it, and the icon
+	/// stays for as long as the window is open. macOS: read from the first
+	/// window's options ([`run`]) only: the app launches with
+	/// `NSApplicationActivationPolicyAccessory` (what `LSUIElement` gives a
+	/// bundle) in place of the regular policy, so it has no Dock icon
+	/// (`Host::set_dock_menu`, the badge, the progress bar and attention
+	/// requests have nothing to show on), is not in the ⌘Tab switcher, and
+	/// its menu bar shows only while one of its windows is key. Nothing
+	/// activates it at launch unless the window is `visible`. Closing a
+	/// window, the About panel or any other panel does not end it while a
+	/// window of its own is still open, shown or not (a regular app ends
+	/// when AppKit finds its last window closed); it ends when its last
+	/// window closes or it quits. Windows: the window is a tool window
+	/// (`WS_EX_TOOLWINDOW`: no taskbar button or Alt+Tab entry, and on
+	/// every virtual desktop, as `all_spaces` has it) whenever it is shown.
+	/// Hidden it is still a top-level window, not a message-only one, so
+	/// its tray icon comes back when Explorer restarts. Linux: no effect (a
+	/// window that is never shown has no taskbar entry; a shown one stays
+	/// out of the taskbar only through `non_activating`, on X11). iOS,
+	/// Android and the web: no effect.
+	pub accessory:        bool,
 	/// Top-left corner of the window frame in screen points (origin at the
 	/// top-left of the primary screen, y down); `None` centers the window
 	/// (macOS). Linux: the content's top-left corner on X11 (where the
@@ -729,6 +780,7 @@ impl Default for WindowOptions {
 			all_spaces:       false,
 			click_through:    false,
 			visible:          true,
+			accessory:        false,
 			position:         None,
 		}
 	}

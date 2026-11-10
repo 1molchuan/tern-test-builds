@@ -21,6 +21,8 @@
 //! - `tern daemon [--socket PATH]` runs the session daemon that keeps panes'
 //!   programs alive between windows (windows start it themselves); `tern daemon
 //!   --login` (what Start at login runs) starts it unless it runs.
+//! - `tern tray` (the daemon starts it) shows the daemon's icon in the menu bar
+//!   or system tray until that daemon lets it go (`stencil_tern::tray`).
 //! - `tern remote serve|install|update|login|trust|hosts|discover` is remoting:
 //!   the network service in front of session daemons and its tools
 //!   (`stencil_tern::daemon::remote`).
@@ -214,6 +216,9 @@ fn main() -> ExitCode {
 			stencil_os::open_files::raise();
 			stencil_tern::daemon::main()
 		},
+		// An accessory app of its own, without Tern's window, GPU or runtime.
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		Some(stencil_tern::tray::COMMAND) => stencil_tern::tray::main(),
 		#[cfg(not(target_arch = "wasm32"))]
 		Some("remote") => {
 			#[cfg(unix)]
@@ -294,7 +299,8 @@ fn main() -> ExitCode {
 /// `tern web serve` to `tern-remote.log` and `tern-web.log` (their
 /// operator's lines, which they print themselves, included), the PAM helper
 /// `tern remote login` to `tern-login.log`, `tern acp` (whose chat owns the
-/// terminal) to `tern-acp.log` alone, `tern sandbox` (a pane's launcher)
+/// terminal) to `tern-acp.log` alone, the tray helper `tern tray` to
+/// `tern-tray.log`, `tern sandbox` (a pane's launcher)
 /// nowhere; the other remote tools and the
 /// scripting commands to standard error only. The window and the runtime's
 /// commands start theirs in `stencil_harness::cli::run`.
@@ -311,6 +317,8 @@ fn trace(command: Option<&str>) {
 			_ => init(config("tern-remote").without_file()),
 		},
 		Some("web") => init(config("tern-web")),
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		Some(stencil_tern::tray::COMMAND) => init(config("tern-tray")),
 		Some("cloud" | "ssh") => init(config("tern").without_file()),
 		// The chat owns the terminal: its diagnostics go to the file only.
 		Some("acp") => init(config("tern-acp").without_stderr()),
@@ -435,6 +443,7 @@ fn is_command_line(command: &str) -> bool {
 			| "cloud"
 			| "acp"
 			| "sandbox"
+			| "tray"
 			| "shot"
 			| "serve"
 			| "ctl"

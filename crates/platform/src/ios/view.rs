@@ -2599,7 +2599,10 @@ impl StencilView {
 	fn tick(&self, link: &CADisplayLink) {
 		let _span = tracing::trace_span!("display_link").entered();
 		let iv = self.ivars();
-		if !iv.frame_requested.get() || !iv.attached.get() {
+		// No frame runs before the first size: an app the system started in
+		// the background has no window yet, and its request waits for the
+		// first `resized`, which runs it ([`Self::notify_resize`]).
+		if !iv.frame_requested.get() || !iv.attached.get() || iv.reported.get().is_none() {
 			link.setPaused(true);
 			return;
 		}

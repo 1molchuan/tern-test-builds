@@ -15,8 +15,6 @@ use android_activity::{AndroidAppWaker, WindowManagerFlags};
 use jni::{jni_sig, jni_str, objects::JValue};
 
 use super::{State, haptics, ime::on_ui_thread, now};
-#[cfg(feature = "notifications")]
-use crate::Notification;
 #[cfg(feature = "share")]
 use crate::ShareData;
 #[cfg(feature = "tray")]
@@ -27,6 +25,8 @@ use crate::{
 	OpenDialog, Point, Progress, Rect, Rect64, SaveDialog, Size, TextFieldFrame, TextInput,
 	menu::{self, Target},
 };
+#[cfg(feature = "notifications")]
+use crate::{LiveActivity, LiveActivityEnd, LiveActivityError, Notification, PushKey};
 #[cfg(feature = "webview")]
 use crate::{WebNav, WebViewId};
 
@@ -570,18 +570,166 @@ impl Host {
 	/// No-op: Home sends the app to the background.
 	pub const fn hide_app(&mut self) {}
 
-	/// Notifications are not posted yet.
+	/// Posts `notification` to the system's shade (`NotificationManager`),
+	/// replacing one with the same id, whether or not the activity is on
+	/// screen.
+	///
+	/// The subtitle shows beside the app's name and the body expands. The
+	/// notification goes to its [`channel`](Notification::channel), created
+	/// when new (urgent ones interrupt), or to a default channel named
+	/// after the app. A silent one makes no sound and shows no heads-up
+	/// whatever its channel does. Its status bar icon is the app's drawable
+	/// `ic_notification`, else the app's own icon.
+	///
+	/// A tap brings the activity forward and a button does not; both arrive
+	/// as [`Event::NotificationClicked`](crate::Event::NotificationClicked)
+	/// and take the notification out of the shade. A button that asks to
+	/// [`unlock`](crate::NotificationAction::unlock) has the device
+	/// unlocked first (Android 12+). When the system ended the process
+	/// since the post, a tap launches the app, which hears the click once
+	/// it is attached; a button's press is dropped and leaves the
+	/// notification in place, as nothing native runs to hear it.
+	///
+	/// Android 13+ asks the user before the first one shows: the first post
+	/// made while the activity has focus opens the dialog (as
+	/// [`Self::request_notification_permission`] does ahead of it), and
+	/// that post and those after it wait for the answer, dropped when it is
+	/// no.
 	///
 	/// # Errors
-	/// Always [`HostError::Unsupported`].
+	/// [`HostError::Failed`] when the user turned the app's notifications
+	/// off or refused them, or when the system refuses the post.
 	#[cfg(feature = "notifications")]
-	pub const fn notify(&mut self, _notification: &Notification) -> Result<(), HostError> {
-		Err(HostError::Unsupported)
+	pub fn notify(&mut self, notification: &Notification) -> Result<(), HostError> {
+		super::notify::post(notification)
 	}
 
-	/// No-op: see [`Self::notify`].
+	/// Asks the user to allow notifications ahead of the first post, so
+	/// one posted while the app is off screen can show: the system's dialog
+	/// on Android 13+, unless the user answered it before or notifications
+	/// are allowed. No-op before Android 13, which has nothing to ask. The
+	/// answer is not reported: a post after a refusal fails.
 	#[cfg(feature = "notifications")]
-	pub const fn remove_notification(&mut self, _id: &str) {}
+	pub fn request_notification_permission(&mut self) {
+		super::notify::request_permission();
+	}
+
+	/// Removes the notification `id` from the shade, or from those waiting
+	/// for the permission answer. No-op without one.
+	#[cfg(feature = "notifications")]
+	pub fn remove_notification(&mut self, id: &str) {
+		super::notify::remove(id);
+	}
+
+	/// Registers with Firebase Cloud Messaging and reports the registration
+	/// token ([`PushService::Fcm`](crate::PushService::Fcm)) as
+	/// [`Event::PushToken`](crate::Event::PushToken): the one the app has
+	/// now, and again each one Firebase replaces it with while the app
+	/// runs. A first registration can report its token twice. A token
+	/// replaced while the app does not run is not reported: ask again at
+	/// the next start.
+	///
+	/// A failure arrives as the event's error, worded for a settings
+	/// screen: the APK was built without a Firebase project
+	/// (`tools/android/build.sh` without `TERN_ANDROID_GOOGLE_SERVICES`)
+	/// and has no push service, the device has no Google Play services,
+	/// or Google's servers cannot be reached or refuse.
+	#[cfg(feature = "notifications")]
+	pub fn register_push(&mut self) {
+		super::push::register();
+	}
+
+	/// Replaces the keys pushed notifications open with: one per grant,
+	/// each with the name of its host. No keys forgets them all.
+	///
+	/// A pushed message reaches the APK's messaging service whether or not
+	/// the app runs, often in a process the system started for the message
+	/// alone, where no native code is loaded. So the keys go to a file of
+	/// the app's own (written whole or not at all, in the directory the
+	/// system keeps out of backups and device transfers), and the service
+	/// does the rest in Java: it ignores a message whose id is not
+	/// `<grant>.pane-<number>` for its grant (nothing pushed replaces a
+	/// notification from [`Self::notify`]), opens it with the grant's key,
+	/// drops one whose `seq` is not above the last it showed for that
+	/// grant and id, and posts the text under the message's id with the
+	/// key's [`host`](PushKey::host) as sub text, to the urgent channel
+	/// `needs-you` for a pane that waits and to `turns` otherwise. The
+	/// kind `clear`, sealed and numbered like the rest, takes that
+	/// notification away. A message for a grant without a key, or one
+	/// that does not open, shows and removes nothing; neither
+	/// does any while the app's notifications are off, as only the
+	/// activity can ask for them
+	/// ([`Self::request_notification_permission`]).
+	///
+	/// A tap opens the app and arrives as
+	/// [`Event::NotificationClicked`](crate::Event::NotificationClicked)
+	/// with the message's id, as for a notification from [`Self::notify`].
+	/// Pushed notifications carry no buttons.
+	#[cfg(feature = "notifications")]
+	pub fn set_push_keys(&mut self, keys: &[PushKey]) {
+		super::push::set_keys(keys);
+	}
+
+	/// Whether a live activity would show: the user allows the app's
+	/// notifications and did not turn the channel `live-update` off. Every
+	/// supported Android has them; only Android 16 promotes them.
+	#[cfg(feature = "notifications")]
+	pub fn live_activities(&self) -> bool {
+		super::live::enabled()
+	}
+
+	/// Shows `activity`'s content state as its grant's live activity,
+	/// starting it or replacing what it showed: an ongoing notification
+	/// tagged `<grant>.activity` on the high-importance channel
+	/// `live-update`, which Android 16 promotes to a Live Update (a status
+	/// bar chip with the elapsed time, or `Allow?` while an approval
+	/// waits).
+	///
+	/// What it says comes from the state's sealed text, opened with the
+	/// grant's key ([`Self::set_push_keys`], which must hold it first);
+	/// the members beside it are not read. The title is the agent's
+	/// label and the text the agent's message. The sub text is the key's
+	/// [`host`](PushKey::host), the phone's own label for it as on pushed
+	/// notifications, never the name the text gives the host. The
+	/// notification is ongoing and counts the time while an agent works
+	/// or waits. It sounds and peeks when
+	/// [`alert`](LiveActivity::alert) is set, each time, and is silent
+	/// otherwise. A state whose sealed `seq` is not above the last one
+	/// shown for the grant, by the app or by a push, is not shown. Android
+	/// has no stale view: [`stale_s`](LiveActivity::stale_s) is not used,
+	/// and what shows stays until the next state.
+	///
+	/// A tap opens the app and arrives as
+	/// [`Event::NotificationClicked`](crate::Event::NotificationClicked)
+	/// with that tag. An approval the text carries, while it says the
+	/// agent waits and until it expires, adds Allow and Deny, which open
+	/// the app too, unlocking the device first, and arrive as
+	/// [`Event::LiveActivityAnswer`](crate::Event::LiveActivityAnswer),
+	/// also when the system had ended the process. There is no token:
+	/// [`Event::LiveActivityToken`](crate::Event::LiveActivityToken) is
+	/// never sent, and a host's pushes reach the messaging service, which
+	/// shows them the same way unless the user is in the app.
+	///
+	/// # Errors
+	/// [`LiveActivityError::Disabled`] while the user has the app's
+	/// notifications or that channel off, [`LiveActivityError::State`]
+	/// when the state's text does not open with the grant's key or is not
+	/// one this build reads, [`LiveActivityError::System`] when the system
+	/// refuses the post.
+	#[cfg(feature = "notifications")]
+	pub fn live_activity(&mut self, activity: &LiveActivity) -> Result<(), LiveActivityError> {
+		super::live::show(activity)
+	}
+
+	/// Ends the live activity of the grant `id`: at once for
+	/// [`LiveActivityEnd::Now`], else the notification stops being ongoing
+	/// and counting and the system removes it after that many seconds.
+	/// Until then it shows `state`, or what it showed when there is none
+	/// (or its text does not open, or it is not newer). No-op without one.
+	#[cfg(feature = "notifications")]
+	pub fn end_live_activity(&mut self, id: &str, state: Option<&str>, end: LiveActivityEnd) {
+		super::live::end(id, state, end);
+	}
 
 	/// No-op: the system ends the activity.
 	pub const fn quit(&mut self) {}

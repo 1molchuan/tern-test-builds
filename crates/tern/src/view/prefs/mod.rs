@@ -284,8 +284,10 @@ impl kit::Page for Page {
 /// whose theme the gallery chooses, and, while the Git page is built
 /// (shown, or under a search, which builds every page), its repository
 /// and profiles ([`git::Key`]; other pages stay put as focus moves between
-/// checkouts), the agents found and their installs, and the focused tab's
-/// remote host with its settings ([`remote::key`]).
+/// checkouts), the agents found and their installs, the focused tab's
+/// remote host with its settings ([`remote::key`]), and what the Agents
+/// page says about notifications reaching a phone ([`agents::push_line`])
+/// and whether it offers Live Activity.
 type Shape = (
 	Vec<(u8, String)>,
 	bool,
@@ -296,6 +298,7 @@ type Shape = (
 	u64,
 	Option<(u8, u64, Vec<(String, At)>)>,
 	Option<crate::session::hosts::HostId>,
+	(Option<String>, bool),
 );
 
 /// The mounted preferences.
@@ -549,7 +552,12 @@ impl PrefsApp for Tern {
 		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 		let agents = 0;
 		let remote = remote::key(self);
-		(hosts, attached, self.dark_slot(), git, plugins, tasks, agents, remote, self.prefs.host)
+		#[cfg(not(target_arch = "wasm32"))]
+		let push = (agents::push_line(self), crate::view::push::live_offered(self));
+		#[cfg(target_arch = "wasm32")]
+		let push = (None, false);
+		let host = self.prefs.host;
+		(hosts, attached, self.dark_slot(), git, plugins, tasks, agents, remote, host, push)
 	}
 
 	fn groups(&self) -> Vec<Group<Page>> {

@@ -360,8 +360,9 @@ fn secure_input_needs_window_focus_and_a_password_field_or_the_app() {
 	assert_eq!(secure(&mut session), json!(false), "the app's wish waits for focus");
 }
 
-/// A document that shares and registers its associations from buttons, logging
-/// its boot arguments and system events.
+/// A document that shares, registers its associations, registers for push
+/// and shows a live activity from buttons, logging its boot arguments and
+/// system events.
 struct Launcher {
 	/// The UI.
 	ui:     Ui<Self>,
@@ -371,6 +372,8 @@ struct Launcher {
 	args:   Vec<String>,
 	/// System events as they arrive.
 	events: Vec<SystemEvent>,
+	/// How many times it showed its live activity.
+	live:   u32,
 }
 
 impl HasUi for Launcher {
@@ -419,7 +422,8 @@ impl App for Launcher {
 			ui.add_class(node, class);
 			node
 		};
-		let (share, register) = (div("share"), div("register"));
+		let (share, register, push) = (div("share"), div("register"), div("push"));
+		let (live, live_end) = (div("live"), div("live-end"));
 		ui.on(share, EventKind::Click, |app: &mut Self, _| {
 			let data = platform::ShareData {
 				text: Some("hello".to_owned()),
@@ -433,7 +437,29 @@ impl App for Launcher {
 			app.system.register_associations();
 			app.system.is_default_for_scheme("launcher");
 		});
-		Ok(Self { ui, system: System::default(), args: args.to_vec(), events: Vec::new() })
+		ui.on(push, EventKind::Click, |app: &mut Self, _| {
+			app.system.register_push();
+			app.system.set_push_keys(&[stencil_system::PushKey {
+				grant: "g1".to_owned(),
+				key:   [7; 32],
+				host:  "devbox".to_owned(),
+			}]);
+		});
+		ui.on(live, EventKind::Click, |app: &mut Self, _| {
+			let waits = app.live > 0;
+			app.live += 1;
+			app.system.live_activity(stencil_system::LiveActivity {
+				id:      "g1".to_owned(),
+				state:   format!(r#"{{"state":"{}"}}"#, if waits { "waiting" } else { "working" }),
+				alert:   waits,
+				stale_s: 180,
+			});
+		});
+		ui.on(live_end, EventKind::Click, |app: &mut Self, _| {
+			app.system
+				.end_live_activity("g1", None, stencil_system::LiveActivityEnd::After(240));
+		});
+		Ok(Self { ui, system: System::default(), args: args.to_vec(), events: Vec::new(), live: 0 })
 	}
 }
 
@@ -507,6 +533,111 @@ fn headless_registration_only_flips_the_recorded_state() {
 		SystemEvent::Associations { registered: true },
 		SystemEvent::DefaultForScheme { scheme: "launcher".to_owned(), default: true },
 	]);
+}
+
+#[test]
+fn push_token_answers_a_registration_and_the_state_names_grants_without_keys() {
+	let mut session = launcher(&[]);
+	let mut run = |line: &str| session.control(line).0;
+	assert_eq!(
+		run("push-token 00ff17"),
+		Err("push-token: the document did not register for push".to_owned())
+	);
+	let system = run("system").expect("system").expect("json");
+	assert_eq!(system["push"], json!({ "registering": false, "keys": [] }));
+
+	run("click .push").expect("registers");
+	let system = run("system").expect("system").expect("json");
+	assert_eq!(
+		system["push"],
+		json!({
+			"registering": true,
+			"keys": [{ "grant": "g1", "host": "devbox" }],
+		})
+	);
+	assert!(!system.to_string().contains("7,7,7"), "no key bytes in the state or its log");
+
+	run("push-token 00ff17").expect("answers");
+	run("push-token fail \"no network\"").expect("refuses");
+	run("push-token 00ff18").expect("the system replaced the token");
+	drop(run);
+	let token = |hex: &str| {
+		SystemEvent::PushToken(Ok(stencil_system::PushToken {
+			service: stencil_system::PushService::Apns { sandbox: true },
+			token:   hex.to_owned(),
+		}))
+	};
+	assert_eq!(session.app().events, [
+		token("00ff17"),
+		SystemEvent::PushToken(Err("no network".to_owned())),
+		token("00ff18"),
+	]);
+}
+
+#[test]
+fn a_live_activity_is_listed_until_it_ends_and_its_tokens_and_answers_arrive() {
+	let mut session = launcher(&[]);
+	let mut run = |line: &str| session.control(line).0;
+	let live = |system: &Value| system["liveActivities"].clone();
+	let system = run("system").expect("system").expect("json");
+	assert_eq!(live(&system), json!({ "available": true, "shown": [] }));
+
+	run("click .live").expect("shows");
+	let system = run("system").expect("system").expect("json");
+	assert_eq!(
+		live(&system)["shown"],
+		json!([{
+			"id": "g1", "state": { "state": "working" }, "alert": false, "stale_s": 180,
+		}])
+	);
+	run("click .live").expect("updates");
+	let system = run("system").expect("system").expect("json");
+	assert_eq!(
+		live(&system)["shown"],
+		json!([{ "id": "g1", "state": { "state": "waiting" }, "alert": true, "stale_s": 180 }]),
+		"the same id is one activity, updated"
+	);
+
+	run("click .live-end").expect("ends");
+	let system = run("system").expect("system").expect("json");
+	assert_eq!(live(&system)["shown"], json!([]));
+	let ended = system["log"].as_array().and_then(|log| log.last()).cloned();
+	assert_eq!(ended, Some(json!({ "op": "end-live-activity", "id": "g1", "after_s": 240 })));
+
+	// Tokens and a button press need no shown activity: the system hands
+	// them to an app it launched for them too.
+	run("live-activity-token 80af").expect("the token that starts one");
+	run("live-activity-token g1 80b0").expect("the activity's token");
+	run("live-activity-token g1 none").expect("gone");
+	run("live-activity-answer g1 ask-7 deny").expect("a button");
+	drop(run);
+	let token = |id: Option<&str>, token: Option<&str>| SystemEvent::LiveActivityToken {
+		id:    id.map(str::to_owned),
+		token: token.map(str::to_owned),
+	};
+	assert_eq!(session.app().events, [
+		token(None, Some("80af")),
+		token(Some("g1"), Some("80b0")),
+		token(Some("g1"), None),
+		SystemEvent::LiveActivityAnswer {
+			id:     "g1".to_owned(),
+			ask:    "ask-7".to_owned(),
+			answer: "deny".to_owned(),
+		},
+	]);
+}
+
+#[test]
+fn the_state_shows_whether_background_grace_is_asked_for() {
+	let mut session = launcher(&[]);
+	let grace = |session: &mut Session<Launcher>| {
+		session.control("system").0.expect("system").expect("json")["backgroundGrace"].clone()
+	};
+	assert_eq!(grace(&mut session), json!(false));
+	session.app().system.set_background_grace(true);
+	assert_eq!(grace(&mut session), json!(true));
+	session.app().system.set_background_grace(false);
+	assert_eq!(grace(&mut session), json!(false));
 }
 
 /// A document that copies its own clipboard flavor beside text and pastes

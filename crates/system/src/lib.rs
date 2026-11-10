@@ -21,8 +21,9 @@
 //! answer them deterministically through the extension's words ([`commands`]:
 //! `dialog open /a`, `dialog button 1 checked`, `notification-click ID`,
 //! `global-shortcut ACCEL`, `global-input key`, `permission accessibility
-//! on`, `open-files`, `power lock`, `share-finish SERVICE`, …);
-//! registration there only flips the recorded state.
+//! on`, `open-files`, `power lock`, `push-token TOKEN`, `live-activity-answer
+//! ID ASK ANSWER`, `share-finish SERVICE`, …); registration there only flips
+//! the recorded state.
 //!
 //! ```ignore
 //! // In a click handler:
@@ -63,9 +64,10 @@ mod system;
 
 pub use extension::Integration;
 pub use stencil_platform::{
-	Contents, DialogId, DialogResult, Display, FileFilter, GlobalInput, HapticCapability,
-	HapticFeedback, HapticOutcome, KeepAwake, MessageBox, MessageKind, Notification, OpenDialog,
-	Permission, Pick, PowerEvent, Progress, SaveDialog, Sound,
+	AppPhase, Contents, DialogId, DialogResult, Display, FileFilter, GlobalInput, HapticCapability,
+	HapticFeedback, HapticOutcome, KeepAwake, LiveActivity, LiveActivityEnd, MessageBox,
+	MessageKind, Notification, NotificationAction, NotificationChannel, OpenDialog, Permission,
+	Pick, PowerEvent, Progress, PushKey, PushService, PushToken, SaveDialog, Sound,
 };
 pub use system::{Call, HapticId, System, SystemEvent};
 

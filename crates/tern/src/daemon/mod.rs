@@ -122,6 +122,66 @@
 //! daemon becomes that build in place as above once those windows left, or
 //! after [`wire::RESTART_WAIT`] all the same.
 //!
+//! # Tray
+//!
+//! The daemon shows itself in the menu bar or system tray through a helper
+//! process, `tern tray`, which it starts itself (never a window): this
+//! executable with [`SOCKET_ENV`] naming the daemon's socket, while
+//! Settings › Sessions › Show in the menu bar (`tray_icon`) is on, the
+//! daemon is its user's own (`tern daemon` on [`socket_path`]; an
+//! in-process stand-in and a daemon beside it on another socket start
+//! none), it runs in a graphical session (macOS: one with access to the
+//! window server; Linux: `DISPLAY` or `WAYLAND_DISPLAY` set), and no tray
+//! is attached. The helper connects as [`wire::ClientKind::Tray`]
+//! ([`client::Client::connect_tray`]), follows the attention summaries
+//! ([Attention](self#attention)) and exits when its connection ends or the
+//! daemon says [`Reply::Quit`](wire::Reply::Quit). The daemon looks every
+//! couple of seconds: a helper that died is started again, each time
+//! later and no more after a few that died young; the setting turned off
+//! has the tray told to quit, turned on has one started (a watch of
+//! `settings.json` reads it on a thread of its own when the file changes
+//! and tells the loop, which never reads it). A second tray
+//! saying hello replaces the first, and a daemon upgrading in place ends
+//! its helper before the `exec`, so the new image starts its own build's.
+//! The tray is the daemon's face, not a reason for it to stay: an attached
+//! tray neither keeps the daemon from idling out nor counts as the first
+//! client a fresh daemon waits a minute for. With no window attached and
+//! no program running the daemon exits as it always did, and the helper,
+//! its connection ended, goes with it; the next daemon starts one again.
+//! No inspection, client event or summary lists the tray.
+//!
+//! The tray, a command line or a window on the daemon's machine stops it
+//! for its user with [`Request::Shutdown`](wire::Request::Shutdown) (Stop
+//! Sessions…, `tern daemon stop`), and the daemon decides
+//! ([`wire::Stop`]). Programs end only after their user confirmed a
+//! question that named them, or typed the command: an unconfirmed request
+//! while programs run is answered with how many, and changes nothing. And
+//! a stop is never undone by something starting the daemon again, so the
+//! daemon refuses, saying why, when it could not make it hold: a window
+//! of a build from before the tray is attached (it would ignore the quit
+//! and start a daemon that knows no marker), Tern is restarting, or the
+//! held marker cannot be written. Otherwise it writes the marker, answers,
+//! tells its machine's windows and the tray to quit, and once those
+//! windows left, or after [`wire::RESTART_WAIT`], stops as
+//! [`Request::Stop`](wire::Request::Stop) does, its state saved for the
+//! next daemon. Until it is gone it becomes no other build (an upgrade
+//! asked for is cancelled, later ones and restarts are refused), and a
+//! window that attaches is told to quit at once and waited for like the
+//! others. The tray also has a window on the daemon's machine show
+//! things ([`Request::Show`](wire::Request::Show)): the daemon picks the
+//! window (for a pane, one of the key that holds it; else the one focused
+//! last, else the first attached) and says whether there was one.
+//!
+//! The held marker is a file `held` beside the state file ([`hold`],
+//! [`held`], [`release`]), holding the Unix time it was written. While it
+//! is there nothing but the machine's user starts the daemon again: the
+//! network and browser services refuse to start one for a client that
+//! reconnects, which hears why (`held_refusal`), and a window that lost
+//! its daemon does not relaunch it. A daemon that starts serving removes
+//! it: someone opened Tern, ran `tern daemon`, or logged in with Start at
+//! login on (the login item is its user's standing instruction: a stop
+//! holds for the login session it was made in).
+//!
 //! # Protocol
 //!
 //! Frames of [`wire`] messages over the socket: each a little-endian `u32`
@@ -267,6 +327,164 @@
 //! so a block a script splits off shows in every window at once. A
 //! structure may name a pane windows should show (`tern focus`), which
 //! they do once as they adopt it.
+//!
+//! # Attention
+//!
+//! The daemon knows what each pane's program asks of its user with no
+//! window attached: as its loop parses a pane's output it reads the
+//! program's status reports (OSC 7501: working, blocked, done, error, with
+//! their message) and, from a program that reports none, a notification
+//! (OSC 9/99/777) as waiting on the user, the way a window fills its
+//! needs-attention inbox ([`crate::attention`] reads for both). So a pane
+//! is idle, working, waiting, finished or failed since some moment, with
+//! what its program said and, while it waits on a structured approval (an
+//! omp tool asking), that approval's surface and node. A wait a
+//! notification began ends when somebody types into the pane, its program
+//! takes the notification back or its command finishes; a program that
+//! exited neither works nor waits.
+//!
+//! A client that says [`Request::Attention`](wire::Request::Attention)
+//! (level 48, [`wire::ATTENTION_LEVEL`]; [`client::Client::attend`]) hears
+//! a [`Reply::Attention`](wire::Reply::Attention) at once and after each
+//! change: a [`wire::Summary`] of every pane of every window key (its key,
+//! label, program, directory, state, message, time in that state, approval,
+//! and whether an attached window shows it, which windows say with
+//! [`Request::Shown`](wire::Request::Shown)), how many programs run and how
+//! many panes work and wait, the keys windows show and those kept with
+//! none, and the windows attached (which is on another machine and who it
+//! is there, which was focused last). Changes are told at most every
+//! quarter second, the last state always, so a pane that flickers between
+//! states floods nobody. Only clients that asked hear it, whatever their
+//! kind: a tray icon's helper and a phone's notifications follow it. A JSON
+//! script cannot ask.
+//!
+//! # Push
+//!
+//! A phone whose app is suspended follows nothing, so a desktop host's
+//! daemon tells it through a push gateway (`apps/push`, which forwards
+//! through APNs and FCM) when a pane needs its user and nobody looks.
+//!
+//! The phone mints a grant at the gateway and a 32-byte key, and hands the
+//! host both over its authenticated remote connection:
+//! [`Request::PushGrant`](wire::Request::PushGrant) (level 50,
+//! [`wire::PUSH_LEVEL`]; [`client::Client::push_grant`]) with a
+//! [`wire::PushGrant`]: the gateway's URL (`https://`; `http://` only to
+//! the host itself), the grant's id and secret, the key, the phone's name
+//! and what it wants pushed. The daemon checks and keeps it, answering
+//! [`Reply::PushGrant`](wire::Reply::PushGrant); a grant of the same id
+//! replaces the earlier one, and
+//! [`Request::PushRevoke`](wire::Request::PushRevoke) forgets one. Only a
+//! client the network service authenticated ([`wire::ClientKind::Remote`])
+//! gives or takes a grant: a window on the host, a browser tab (`tern web
+//! serve` drops both requests) and a script cannot make the daemon post
+//! anywhere. And a grant belongs to who gave it (the principal, how it was
+//! verified and the user it acts as, [`identity::Actor`]): another client's
+//! grant of the same id or revoke is refused. One client holds 4 grants and
+//! the daemon 16; one more takes the place of the least recently used, the
+//! client's own first, and what was still to be posted for a grant that
+//! goes is dropped.
+//!
+//! The grants, with their secrets and keys, live in a file of their own
+//! beside the state file (`<state file>.push`, the user's alone), so they
+//! outlast restarts and upgrades in place; nothing of them is logged.
+//!
+//! What is pushed follows the panes' attention (above), every change seen
+//! once where it happens:
+//!
+//! - A pane starts waiting on its user: every grant with `needs` is pushed
+//!   `needs-you` at once, unless an attached client is active (a window on the
+//!   host that is the focused one, or a client on another machine that did not
+//!   say [`Request::Presence`](wire::Request::Presence) `false`, which a phone
+//!   says when its app leaves the front, [`client::Client::presence`]). Then
+//!   the user may be about to answer there: the push goes 30 seconds later, or
+//!   the moment no attached client is active any more, if the pane still waits.
+//! - A pushed pane stops waiting or closes: `clear` takes its notification
+//!   back, unless a newer push about the pane replaces it.
+//! - A pane's program finishes or fails its turn while no client is active:
+//!   grants with `turns` are pushed `finished` or `failed`.
+//!
+//! A notification's id is `<grant>.pane-<pane>`, so a newer push about a
+//! pane replaces the older notification on that phone. Its title is the
+//! pane's label and its body what a window's system notification says of
+//! the same event ([`crate::inbox::notice_body`]). The gateway, Apple and
+//! Google never read either: the daemon seals them (AES-256-GCM under the
+//! grant's key with a fresh nonce, bound to the grant, the id and the
+//! kind), cut to the 2560 bytes a payload may take, the body first. Each
+//! grant numbers its pushes (`seq`, kept across restarts), and its phone
+//! drops one that is not above the last it showed.
+//!
+//! Posting never holds the loop: a thread posts each message
+//! (`POST {gateway}/v1/grants/{grant}/notify` with the grant's secret) and
+//! tells the loop how it ended. `2xx` is done. `429` (after its
+//! `Retry-After`) and `5xx` are tried again, after a second doubling to a
+//! minute, until the message is no longer worth delivering (an hour for a
+//! wait and its `clear`, ten minutes for a turn's end); a newer message
+//! about the same notification replaces one still waiting. `401`, `404`
+//! and `410` mean the grant or its phone is gone: the daemon forgets the
+//! grant. Anything else drops the message.
+//!
+//! ## Live surfaces
+//!
+//! A grant with [`wire::PushGrant::activity`] (level 51,
+//! [`wire::ACTIVITY_LEVEL`]; [`client::Client::activities`]) also asks the
+//! host to keep the phone's live surface current: an iOS Live Activity, an
+//! Android Live Update, one per host. What it shows is
+//! [`crate::activity::shown`] of the panes: the most urgent one decides
+//! (waiting, failed, working, finished) and the others are counted. The
+//! daemon posts the content state ([`crate::activity::content`]: counts and
+//! times in the clear, the host's name, the pane's label and what its
+//! program said sealed under the grant's key) to
+//! `POST {gateway}/v1/grants/{grant}/activity`:
+//!
+//! - `update` whenever what is shown changes, never for time passing (the view
+//!   counts by itself; it calls itself stale 180 seconds after the last state).
+//!   States are numbered by the clock in milliseconds, above every earlier one
+//!   and across restarts, so a view never goes back, whether the state came
+//!   from the host or from the phone's own app.
+//! - Nothing while the phone's app is in front: it shows the panes itself and
+//!   ends the surface it ran. The moment it leaves or its connection goes, the
+//!   surface is posted how the panes stand.
+//! - `end` once nothing has been under way for 3 minutes, the last state
+//!   staying 240 seconds; at once when no pane has anything left to show.
+//! - `409 no_activity`: the gateway has no surface to post to. While the
+//!   grant's phone is attached its token is on the way, so the state is posted
+//!   again with the phone's next message or the next change, 5 seconds later at
+//!   the latest, a few times, and no surface is started. With the phone gone a
+//!   push starts one (`start`), once per stretch of work, as it does for work
+//!   that begins after the host ended the surface. No second surface is started
+//!   beside one a push started.
+//! - `410`: that surface is gone for good. Nothing more is posted for the grant
+//!   until the client that gave it hands it over again, which a phone does when
+//!   it has a new surface; the grant itself stays, and notifications go on.
+//!   Another client's attempt is refused as any of its grants is, and changes
+//!   nothing of the surface.
+//!
+//! Everything of a surface hangs on its grant. A grant that goes (revoked,
+//! put out to make room, dropped by its gateway) takes along its surface's
+//! state, the states and notifications still waiting to be posted, the poll
+//! for its answers and the questions it was shown; one handed over with
+//! another gateway, secret or key keeps only its numbers.
+//!
+//! One alert per event: while a grant's surface is posted to, a pane that
+//! starts waiting (held back 30 seconds while somebody looks, as its
+//! notification is) or, for grants with `turns`, a turn that finished or
+//! failed alerts with the surface's next state, and no notification is
+//! pushed for it. A wait is delivered at high priority, as an `end` is;
+//! every other state is silent and may wait. When that state does not reach
+//! the phone (no surface, refused, the gateway out of reach for half a
+//! minute), the notification the grant asks for goes after all.
+//!
+//! A structured approval a pane waits on travels in the sealed text as an
+//! `ask`: an unguessable id the daemon mints for every new question, good
+//! for 10 minutes. While a surface shows one, a thread long-polls
+//! `GET {gateway}/v1/grants/{grant}/answers?wait=25`, one poll per grant,
+//! stopping when none is shown. An answer is sealed by the phone under the
+//! grant's key ([`crate::activity::seal_reply`]); the daemon applies it
+//! only when it opens as that grant's, names the question its pane asks
+//! right now and comes before the id expired, by giving the pane's program
+//! the event the approval's own buttons send
+//! ([`crate::attention::Approval::event`]). Each id takes one answer;
+//! anything else is dropped and logged.
 //!
 //! # Browser automation
 //!
@@ -418,6 +636,8 @@ pub mod open;
 mod process;
 pub mod procs;
 pub mod profile;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+mod push;
 #[cfg(not(target_arch = "wasm32"))]
 mod relay;
 pub mod remote;
@@ -456,6 +676,8 @@ pub(crate) use server::carly_for_tests;
 pub use server::serve;
 #[cfg(not(target_arch = "wasm32"))]
 pub use state::{handoff_token, own_acp, read_state, state_dir, window_journals};
+#[cfg(not(target_arch = "wasm32"))]
+use state::{held_marker, is_held};
 use stencil_platform::Agent;
 use stencil_sys::user::Env;
 #[cfg(not(target_arch = "wasm32"))]
@@ -525,6 +747,57 @@ pub fn socket_path_in(env: Env<'_>) -> Option<PathBuf> {
 	Some(dir.join("daemon.sock"))
 }
 
+/// Marks this machine's sessions held ([module docs](self#tray)).
+///
+/// Its user stopped the daemon on [`socket_path`], and only they start it
+/// again. The daemon writes its own marker before it accepts a
+/// [`Request::Shutdown`](wire::Request::Shutdown); this is the same file
+/// for whoever stops that daemon another way.
+///
+/// # Errors
+/// When there is no state directory or the marker cannot be written.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn hold() -> std::io::Result<()> {
+	let marker = socket_path()
+		.and_then(|socket| held_marker(&socket))
+		.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no state directory"))?;
+	state::hold(&marker)
+}
+
+/// Whether this machine's sessions are held ([`hold`]): nothing but a
+/// person opening Tern, `tern daemon` or the login agent starts the daemon
+/// on [`socket_path`] then.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn held() -> bool {
+	socket_path().is_some_and(|socket| held_on(&socket))
+}
+
+/// [`held`] for the daemon on `socket`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn held_on(socket: &std::path::Path) -> bool {
+	held_marker(socket).is_some_and(|marker| is_held(&marker))
+}
+
+/// Ends [`held`]: a daemon starting to serve on [`socket_path`] does it for
+/// its own marker; this is the same file for whoever knows the user is
+/// back.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn release() {
+	if let Some(marker) = socket_path().and_then(|socket| held_marker(&socket)) {
+		state::release(&marker);
+	}
+}
+
+/// What a client on another machine hears, while the sessions of the
+/// daemon on `socket` at `host` are held, instead of a daemon started for
+/// it; `None` when they are not, and one may start.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn held_refusal(socket: &std::path::Path, host: &str) -> Option<String> {
+	held_on(socket).then(|| {
+		format!("Sessions on {host} were stopped there. Open Tern on it to start them again.")
+	})
+}
+
 /// A browser automation error answer ([module docs](self#browser-automation)):
 /// `{"error": {"kind": kind, "message": message}}`, `kind` one of
 /// `invalid`, `not_found`, `no_window`, `window_closed`, `unsupported`,
@@ -557,7 +830,8 @@ pub fn private_socket(dir: &std::path::Path) -> PathBuf {
 }
 
 /// `tern daemon [--socket PATH] [--handoff PATH] [--login]`: serves until
-/// nothing needs it.
+/// nothing needs it. `tern daemon stop [--socket PATH]` stops the one
+/// serving there for its user instead ([`cli::stop`]).
 ///
 /// `--handoff` names what the image before an upgrade in place left this
 /// one (the daemon passes it to itself); `--login` (what [`LOGIN`] runs)
@@ -572,15 +846,17 @@ pub fn main() -> ExitCode {
 	let mut socket = None;
 	let mut handoff = None;
 	let mut login = false;
+	let mut stop = false;
 	while let Some(arg) = args.next() {
 		match arg.as_str() {
 			"--socket" => socket = args.next().map(PathBuf::from),
 			"--handoff" => handoff = args.next().map(PathBuf::from),
 			"--login" => login = true,
+			"stop" => stop = true,
 			other => {
 				eprintln!(
 					"tern daemon: unknown argument {other}\nusage: tern daemon [--socket PATH] \
-					 [--login]"
+					 [--login]\n       tern daemon stop [--socket PATH]"
 				);
 				return ExitCode::from(2);
 			},
@@ -590,6 +866,9 @@ pub fn main() -> ExitCode {
 		eprintln!("tern daemon: no directory for the socket");
 		return ExitCode::FAILURE;
 	};
+	if stop {
+		return cli::stop(&socket);
+	}
 	if login {
 		return start_at_login(&socket);
 	}

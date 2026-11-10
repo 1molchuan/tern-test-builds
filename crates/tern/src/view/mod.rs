@@ -135,6 +135,8 @@ pub mod prefs;
 pub mod procs;
 pub mod profiler;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod push;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod qol;
 pub mod quicklook;
 pub mod read;
@@ -437,6 +439,10 @@ pub struct Tern {
 	/// The system notifications new inbox entries post while Tern is in
 	/// the background.
 	pub notices:        notices::Notices,
+	/// What lets remote hosts notify a phone while Tern is closed: its
+	/// registration, the grants held and a pushed notification's click.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub push:           push::View,
 	/// The phone's Attention sheet and its quiet finish in sight.
 	pub attention:      attention::Attention,
 	/// The phone's word on a lost connection.
@@ -664,6 +670,8 @@ impl Tern {
 			inbox: inbox::Inbox::default(),
 			banners: banners::Banners::default(),
 			notices: notices::Notices::default(),
+			#[cfg(not(target_arch = "wasm32"))]
+			push: push::View::default(),
 			attention: attention::Attention::default(),
 			link: link::Link::default(),
 			peek: peek::Peek::default(),
@@ -857,6 +865,8 @@ impl Tern {
 		banners::sync(self);
 		inbox::sync(self);
 		notices::sync(self);
+		#[cfg(not(target_arch = "wasm32"))]
+		push::sync(self);
 		attention::sync(self);
 		link::sync(self);
 		complete::sync(self);
@@ -1045,6 +1055,10 @@ impl Tern {
 			upload::poll(self);
 		}
 		#[cfg(not(target_arch = "wasm32"))]
+		if sources.has(Source::Push) {
+			push::poll(self);
+		}
+		#[cfg(not(target_arch = "wasm32"))]
 		if sources.has(Source::Predictions) {
 			browser::poll(self);
 		}
@@ -1093,6 +1107,16 @@ impl Tern {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if self.session.take_relaunch() {
 			update::relaunch(self);
+		}
+		// The sessions were stopped at the tray or with `tern daemon stop`:
+		// Quit Tern, which keeps them.
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		if self.session.take_quit() {
+			self.quit = true;
+		}
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		for what in self.session.take_shows() {
+			windows::tray_asked(self, what);
 		}
 		self.wake_for_sync();
 		automation::run(self);

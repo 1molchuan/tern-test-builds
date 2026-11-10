@@ -1,8 +1,10 @@
 //! The window's notification-area (tray) icon: `Shell_NotifyIconW` with
 //! `NOTIFYICON_VERSION_4` callbacks ([`WM_TRAY`]), an icon from the
 //! [`Tray`]'s [`Image`](crate::Image) (template images white on a dark
-//! taskbar, black on a light one) or the window class's (the app's) icon,
-//! and the tooltip.
+//! taskbar, black on a light one; drawn at the small-icon size of the
+//! taskbar's DPI) or the window class's (the app's) icon, and the tooltip.
+//! The icon follows the taskbar: tinted and sized again when its theme or
+//! DPI changes, added again when Explorer restarts.
 //! The notification area shows no text next to icons: [`Tray::title`] is not
 //! shown.
 
@@ -13,13 +15,14 @@ use windows_sys::{
 	Win32::{
 		Foundation::HWND,
 		UI::{
+			HiDpi::{GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi},
 			Shell::{
 				NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
 				NIM_SETVERSION, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
 				Shell_NotifyIconW,
 			},
 			WindowsAndMessaging::{
-				DestroyIcon, GCLP_HICON, GCLP_HICONSM, GetClassLongPtrW, GetSystemMetrics, HICON,
+				DestroyIcon, FindWindowW, GCLP_HICON, GCLP_HICONSM, GetClassLongPtrW, HICON,
 				SM_CXSMICON,
 			},
 		},
@@ -49,6 +52,8 @@ pub struct TrayIcon {
 	owned: bool,
 	/// The taskbar was light when a template icon was tinted.
 	light: bool,
+	/// The side in pixels an icon from `tray.icon` is drawn at.
+	side:  i32,
 }
 
 impl TrayIcon {
@@ -60,6 +65,7 @@ impl TrayIcon {
 			icon: ptr::null_mut(),
 			owned: false,
 			light: light_taskbar(),
+			side: icon_side(),
 		};
 		icon.load_icon();
 		icon.add();
@@ -76,28 +82,48 @@ impl TrayIcon {
 		self.update();
 	}
 
-	/// Adds the icon (again: the taskbar was recreated after Explorer
-	/// restarted) and asks for version-4 callbacks.
-	pub fn add(&self) {
+	/// The taskbar broadcast `TaskbarCreated`: Explorer restarted and its
+	/// new taskbar lacks the icon, or the DPI of the taskbar's display
+	/// changed. Shows the icon as the taskbar is now, adding it if it is
+	/// gone.
+	pub fn taskbar_created(&mut self) {
+		self.restyle();
+		self.update();
+	}
+
+	/// Re-tints a template icon when the taskbar theme flipped and draws the
+	/// icon again when the taskbar's DPI changed its size.
+	pub fn look_changed(&mut self) {
+		if self.restyle() {
+			self.update();
+		}
+	}
+
+	/// Rebuilds an icon from `tray.icon` that was drawn for another size, or
+	/// (a template one) for the other taskbar theme; whether it did.
+	fn restyle(&mut self) -> bool {
+		let (light, side) = (light_taskbar(), icon_side());
+		let stale = self
+			.tray
+			.icon
+			.as_ref()
+			.is_some_and(|image| side != self.side || (image.template && light != self.light));
+		self.light = light;
+		self.side = side;
+		if stale {
+			self.load_icon();
+		}
+		stale
+	}
+
+	/// Adds the icon and asks for version-4 callbacks.
+	fn add(&self) {
 		if self.notify(NIM_ADD) {
 			if !self.notify(NIM_SETVERSION) {
 				tracing::debug!("cannot set the tray icon version");
 			}
 		} else {
 			tracing::warn!("cannot add the tray icon");
-		}
-	}
-
-	/// Re-tints a template icon when the taskbar theme flipped.
-	pub fn theme_changed(&mut self) {
-		let light = light_taskbar();
-		if self.light == light {
-			return;
-		}
-		self.light = light;
-		if self.tray.icon.as_ref().is_some_and(|image| image.template) {
-			self.load_icon();
-			self.update();
 		}
 	}
 
@@ -122,7 +148,7 @@ impl TrayIcon {
 			.tray
 			.icon
 			.as_ref()
-			.and_then(|image| icon(image, self.light))
+			.and_then(|image| icon(image, self.light, self.side))
 		{
 			self.icon = icon;
 			self.owned = true;
@@ -196,11 +222,26 @@ fn light_taskbar() -> bool {
 	personalize(w!("SystemUsesLightTheme")) == Some(1)
 }
 
-/// A small icon (`SM_CXSMICON` square) of `image`, fitted and centered;
-/// template images white on a dark taskbar, black on a light one.
-fn icon(image: &crate::Image, light: bool) -> Option<HICON> {
+/// The side in pixels of a notification-area icon: the small-icon size at
+/// the DPI of the taskbar holding the notification area (`Shell_TrayWnd`),
+/// or at the system DPI while there is none (Explorer is not running).
+/// `GetSystemMetrics` would answer for the DPI the process started at.
+fn icon_side() -> i32 {
+	// SAFETY: a window lookup by class name and plain DPI queries;
+	// `GetDpiForWindow` answers 0 for a null or destroyed window.
+	let dpi = unsafe {
+		match GetDpiForWindow(FindWindowW(w!("Shell_TrayWnd"), ptr::null())) {
+			0 => GetDpiForSystem(),
+			dpi => dpi,
+		}
+	};
 	// SAFETY: plain system metric query.
-	let side = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(1);
+	unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.max(1)
+}
+
+/// A `side` px square icon of `image`, fitted and centered; template
+/// images white on a dark taskbar, black on a light one.
+fn icon(image: &crate::Image, light: bool, side: i32) -> Option<HICON> {
 	let fit = f64::from(side) / f64::from(image.width.max(image.height).max(1));
 	let width = ((f64::from(image.width) * fit).round() as i32).clamp(1, side);
 	let height = ((f64::from(image.height) * fit).round() as i32).clamp(1, side);

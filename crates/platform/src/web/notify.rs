@@ -81,6 +81,39 @@ impl Host {
 			shown.close();
 		}
 	}
+
+	/// Registers with the system's push service. No-op: a page has no
+	/// device token (Web Push needs a service worker this host does not
+	/// install), so no [`Event::PushToken`] follows.
+	pub const fn register_push(&mut self) {}
+
+	/// Replaces the keys pushed payloads are opened with. No-op: nothing is
+	/// pushed to a page.
+	pub const fn set_push_keys(&mut self, _keys: &[crate::PushKey]) {}
+
+	/// Whether live surfaces can show. Never: a page has none.
+	pub const fn live_activities(&self) -> bool {
+		false
+	}
+
+	/// Shows the live surface `activity`, or updates it when it runs.
+	/// Always [`LiveActivityError::Unsupported`](crate::LiveActivityError)
+	/// in a browser.
+	pub const fn live_activity(
+		&mut self,
+		_activity: &crate::LiveActivity,
+	) -> Result<(), crate::LiveActivityError> {
+		Err(crate::LiveActivityError::Unsupported)
+	}
+
+	/// Ends the live surface `id`. No-op: a page shows none.
+	pub const fn end_live_activity(
+		&mut self,
+		_id: &str,
+		_state: Option<&str>,
+		_end: crate::LiveActivityEnd,
+	) {
+	}
 }
 
 /// Whether the page has the Notification API.

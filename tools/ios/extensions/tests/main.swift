@@ -1,0 +1,368 @@
+// Host-side test of what TernNotify.appex does with a pushed payload, and of
+// what TernActivity.appex shows for a content state (the state its sealed
+// text carries, never the clear members beside it) and how it cuts what does
+// not fit, run by tools/ios/test-extensions.sh on macOS against the
+// known-answer vectors the host's sealer is tested with (sealed-v1.json, a
+// notification's; activity-v1.json, a Live Activity's content state).
+//
+//   extensions-test tools/ios/extensions/tests/sealed-v1.json tools/ios/extensions/tests/activity-v1.json
+import CryptoKit
+import Foundation
+
+struct Vector: Decodable {
+	let key_hex: String
+	let grant: String
+	let id: String
+	let kind: String
+	let aad_hex: String
+	let plaintext: String
+	let sealed: String
+	let tampered_kind: String
+}
+
+/// activity-v1.json: a content state whose clear members disagree with what
+/// its sealed text says.
+struct ActivityVector: Decodable {
+	let key_hex: String
+	let grant: String
+	let id: String
+	let kind: String
+	let aad_hex: String
+	let plaintext: String
+	let sealed: String
+	let content_state: TernActivityState
+}
+
+var failures = 0
+
+func check(_ holds: Bool, _ what: String) {
+	print(holds ? "ok    \(what)" : "FAIL  \(what)")
+	if !holds {
+		failures += 1
+	}
+}
+
+func hex(_ text: String) -> Data {
+	var bytes = Data()
+	var rest = Substring(text)
+	while let byte = UInt8(rest.prefix(2), radix: 16) {
+		bytes.append(byte)
+		rest = rest.dropFirst(2)
+	}
+	return bytes
+}
+
+func base64URL(_ data: Data) -> String {
+	data.base64EncodedString()
+		.replacingOccurrences(of: "+", with: "-")
+		.replacingOccurrences(of: "/", with: "_")
+		.replacingOccurrences(of: "=", with: "")
+}
+
+/// Why `sealed` does not open, or nil when it does.
+func failure(_ sealed: String, key: Data, grant: String, id: String, kind: String) -> Sealed.Failure? {
+	do {
+		_ = try Sealed.open(sealed, key: key, grant: grant, id: id, kind: kind)
+		return nil
+	} catch {
+		return error
+	}
+}
+
+/// Seals `plaintext` as a host does.
+func seal(_ plaintext: String, key: Data, grant: String, id: String, kind: String) -> String {
+	let box = try! AES.GCM.seal(
+		Data(plaintext.utf8), using: SymmetricKey(data: key),
+		authenticating: Sealed.aad(grant: grant, id: id, kind: kind))
+	return base64URL(box.combined!)
+}
+
+/// The `userInfo` of the alert the gateway sends for a sealed payload.
+func alert(v: Int = 1, grant: String, id: String, kind: String, sealed: String) -> [AnyHashable: Any] {
+	let payload = """
+		{"aps":{"alert":{"title":"Tern","body":"An agent needs you"},"mutable-content":1,\
+		"sound":"default","thread-id":"\(grant)"},\
+		"tern":{"v":\(v),"grant":"\(grant)","id":"\(id)","kind":"\(kind)","sealed":"\(sealed)"}}
+		"""
+	return try! JSONSerialization.jsonObject(with: Data(payload.utf8)) as! [AnyHashable: Any]
+}
+
+/// What the extension shows for `userInfo`, or why it shows the fallback.
+func shown(_ userInfo: [AnyHashable: Any], keys: [String: PushKey], ledger: inout SeqLedger)
+	-> Result<Notice, Refusal>
+{
+	do {
+		return .success(try NotificationService.notice(for: userInfo, keys: keys, ledger: &ledger))
+	} catch {
+		return .failure(error)
+	}
+}
+
+guard CommandLine.arguments.count == 3,
+	let file = FileManager.default.contents(atPath: CommandLine.arguments[1]),
+	let vector = try? JSONDecoder().decode(Vector.self, from: file),
+	let activityFile = FileManager.default.contents(atPath: CommandLine.arguments[2]),
+	let live = try? JSONDecoder().decode(ActivityVector.self, from: activityFile)
+else {
+	print("usage: extensions-test sealed-v1.json activity-v1.json")
+	exit(2)
+}
+let key = hex(vector.key_hex)
+let (grant, id, kind) = (vector.grant, vector.id, vector.kind)
+
+// The sealed format.
+check(Sealed.aad(grant: grant, id: id, kind: kind) == hex(vector.aad_hex), "the associated data is the vector's")
+check(
+	(try? Sealed.open(vector.sealed, key: key, grant: grant, id: id, kind: kind)) == Data(vector.plaintext.utf8),
+	"the vector opens to its plaintext")
+check(
+	failure(vector.sealed, key: key, grant: grant, id: id, kind: vector.tampered_kind) == .forged,
+	"another kind does not open")
+check(failure(vector.sealed, key: key, grant: grant + "x", id: id, kind: kind) == .forged, "another grant does not open")
+check(failure(vector.sealed, key: key, grant: grant, id: id + "3", kind: kind) == .forged, "another id does not open")
+for cut in [1, 2, 3, 4, 22, 23] {
+	check(
+		failure(String(vector.sealed.dropLast(cut)), key: key, grant: grant, id: id, kind: kind) != nil,
+		"a payload \(cut) characters short does not open")
+}
+check(
+	failure(String(vector.sealed.prefix(37)), key: key, grant: grant, id: id, kind: kind) == .malformed,
+	"a payload shorter than a nonce and a tag is malformed")
+check(failure("", key: key, grant: grant, id: id, kind: kind) == .malformed, "an empty payload is malformed")
+check(
+	failure(vector.sealed + "=", key: key, grant: grant, id: id, kind: kind) == .malformed,
+	"a padded payload is malformed")
+var other = key
+other[31] ^= 1
+check(failure(vector.sealed, key: other, grant: grant, id: id, kind: kind) == .forged, "another key does not open")
+check(failure(vector.sealed, key: key.dropLast(), grant: grant, id: id, kind: kind) == .key, "a 31-byte key is refused")
+
+// The key store's value, as the app writes it.
+let stored = """
+	{"v":1,"keys":[{"grant":"\(grant)","key":"\(base64URL(key))","host":"devbox (work)"},\
+	{"grant":"short","key":"\(base64URL(key.dropLast()))","host":"h"},\
+	{"grant":"padded","key":"\(key.base64EncodedString())","host":"h"}]}
+	"""
+let keys = KeyStore.decode(Data(stored.utf8))
+check(keys == [grant: PushKey(key: key, host: "devbox (work)")], "the key store lists the 32-byte base64url keys by grant")
+check(
+	KeyStore.decode(Data(stored.replacingOccurrences(of: "\"v\":1", with: "\"v\":2").utf8)).isEmpty,
+	"a key store of another version has no keys")
+check(KeyStore.decode(Data()).isEmpty, "an empty key store has no keys")
+
+// What the extension shows.
+var ledger = SeqLedger()
+let userInfo = alert(grant: grant, id: id, kind: kind, sealed: vector.sealed)
+check(
+	shown(userInfo, keys: keys, ledger: &ledger)
+		== .success(
+			Notice(
+				title: "omp · stencil", subtitle: "devbox (work)",
+				body: "Waiting for you: Allow edit to src/main.rs?", thread: grant)),
+	"the vector shows its title and body under the host's label")
+check(shown(userInfo, keys: keys, ledger: &ledger) == .failure(.stale), "the same payload again is stale")
+check(
+	shown(alert(grant: grant, id: id, kind: vector.tampered_kind, sealed: vector.sealed), keys: keys, ledger: &ledger)
+		== .failure(.sealed(.forged)),
+	"a payload relabeled as another kind shows the fallback")
+check(
+	shown(alert(v: 2, grant: grant, id: id, kind: kind, sealed: vector.sealed), keys: keys, ledger: &ledger)
+		== .failure(.foreign),
+	"an envelope of another version shows the fallback")
+check(shown(userInfo, keys: [:], ledger: &ledger) == .failure(.noKey), "a grant without a key shows the fallback")
+
+func plain(v: Int = 1, seq: UInt64, subtitle: String? = nil) -> String {
+	let subtitle = subtitle.map { "\"subtitle\":\"\($0)\"," } ?? ""
+	return "{\"v\":\(v),\"seq\":\(seq),\"at\":1794330000,\"host\":\"devbox\",\"pane\":12,\"title\":\"t\",\(subtitle)\"body\":\"b\",\"actions\":[]}"
+}
+func push(_ plaintext: String, id: String = id, kind: String = "finished") -> [AnyHashable: Any] {
+	alert(grant: grant, id: id, kind: kind, sealed: seal(plaintext, key: key, grant: grant, id: id, kind: kind))
+}
+check(shown(push(plain(seq: 6)), keys: keys, ledger: &ledger) == .failure(.stale), "an older payload for the id is stale")
+check(
+	shown(push(plain(seq: 8, subtitle: "from the host")), keys: keys, ledger: &ledger)
+		== .success(Notice(title: "t", subtitle: "devbox (work)", body: "b", thread: grant)),
+	"a newer payload shows under the stored label, whatever subtitle it carries")
+check(
+	shown(push(plain(seq: 3), id: grant + ".pane-13"), keys: keys, ledger: &ledger)
+		== .success(Notice(title: "t", subtitle: "devbox (work)", body: "b", thread: grant)),
+	"another id's lower seq shows")
+check(
+	shown(push(plain(v: 2, seq: 10)), keys: keys, ledger: &ledger) == .failure(.sealed(.plaintext)),
+	"a plaintext of another version shows the fallback")
+check(
+	shown(push("not json"), keys: keys, ledger: &ledger) == .failure(.sealed(.plaintext)),
+	"a plaintext that is not the JSON shows the fallback")
+check(shown(push(plain(seq: 10)), keys: keys, ledger: &ledger) != .failure(.stale), "a refused payload was not recorded as shown")
+
+// Ids belong to their grant.
+check(Sealed.owns(grant: grant, id: id), "a grant owns its panes' ids")
+check(Sealed.owns(grant: grant, id: grant + ".pane-0"), "pane 0 included")
+let strays = [
+	"", "pane:12", "pane-12", ".pane-12", grant, grant + ".pane-", grant + ".pane-12 ", grant + ".pane-1x",
+	grant + ".pane--1", grant + ".pane-١٢", grant + ":pane-12", grant + "x.pane-12", "x" + grant + ".pane-12",
+	"ICEiIyQlJicoKSorLC0uLw.pane-12",
+]
+for stray in strays {
+	check(!Sealed.owns(grant: grant, id: stray), "a grant does not own the id \"\(stray)\"")
+}
+check(!Sealed.owns(grant: "", id: ".pane-12"), "an empty grant owns nothing")
+let before = ledger
+for stray in ["pane:12", "ICEiIyQlJicoKSorLC0uLw.pane-12", grant + ".pane-12x"] {
+	check(
+		shown(push(plain(seq: 50), id: stray, kind: "needs-you"), keys: keys, ledger: &ledger) == .failure(.strayID),
+		"a payload sealed for the id \"\(stray)\" shows the fallback")
+}
+check(ledger == before, "a payload for a stray id is not recorded as shown")
+check(
+	shown(push(plain(seq: 60), kind: "clear"), keys: keys, ledger: &ledger) == .failure(.withdrawal),
+	"a clear that arrives as an alert shows the fallback")
+check(ledger == before, "a clear is not recorded as shown")
+
+// The ledger.
+var seqs = SeqLedger()
+check(seqs.admit(grant: "a", id: "p", seq: 0), "a first payload with seq 0 is admitted")
+check(!seqs.admit(grant: "a", id: "p", seq: 0), "the same seq is not admitted twice")
+check(seqs.admit(grant: "b", id: "p", seq: 0), "grants do not share ids")
+check(seqs.admit(grant: "a", id: "p", seq: UInt64.max - 1), "a seq above Int64's range is admitted")
+let restored = try! JSONDecoder().decode(SeqLedger.self, from: JSONEncoder().encode(seqs))
+check(restored == seqs, "the ledger survives storing")
+seqs = restored
+check(!seqs.admit(grant: "a", id: "p", seq: UInt64.max - 1), "a restored ledger remembers what was shown")
+check(seqs.admit(grant: "a", id: "p", seq: UInt64.max), "and admits the next seq")
+seqs.retain(grants: ["b"])
+check(seqs.admit(grant: "a", id: "p", seq: 1), "a grant that was dropped starts over")
+check(!seqs.admit(grant: "b", id: "p", seq: 0), "a grant that was kept does not")
+
+var full = SeqLedger()
+for pane in 1...UInt64(SeqLedger.capacity + 2) {
+	_ = full.admit(grant: "g", id: "pane-\(pane)", seq: pane * 10)
+}
+check(full.grants["g"]?.shown.count == SeqLedger.capacity, "a grant remembers at most \(SeqLedger.capacity) ids")
+check(!full.admit(grant: "g", id: "pane-1", seq: 10), "a forgotten id's payload is not shown again")
+check(!full.admit(grant: "g", id: "pane-new", seq: 20), "an unknown id at the floor is not admitted")
+check(full.admit(grant: "g", id: "pane-new", seq: 21), "an unknown id above the floor is")
+check(!full.admit(grant: "g", id: "pane-3", seq: 30), "a remembered id keeps its own seq")
+
+// The Live Activity: its content state's text is sealed under
+// `<grant>.activity` and kind `activity`, and carries the state.
+let liveKey = hex(live.key_hex)
+/// A moment at which the vector's approval can still be answered.
+let during = Date(timeIntervalSince1970: 1_794_330_100)
+check(Sealed.aad(grant: live.grant, id: live.id, kind: live.kind) == hex(live.aad_hex), "the activity's associated data is the vector's")
+check(
+	(try? Sealed.open(live.sealed, key: liveKey, grant: live.grant, id: live.id, kind: live.kind)) == Data(live.plaintext.utf8),
+	"the activity vector opens to its plaintext")
+check(
+	live.content_state.phase == .working && live.content_state.working == 9 && live.content_state.waiting == 0,
+	"the vector's clear members say working, 9 and 0")
+
+/// What the activity shows for `state`.
+func scene(
+	_ state: TernActivityState, grant: String = live.grant, key: Data? = liveKey, label: String = "devbox (work)",
+	at now: Date = during, stale: Bool = false
+) -> ActivityScene {
+	ActivityScene(
+		state: state, grant: grant, isStale: stale, key: key.map { PushKey(key: $0, host: label) }, now: now)
+}
+let shownScene = scene(live.content_state)
+check(
+	shownScene.isOpen && shownScene.phase == .waiting && shownScene.working == 1 && shownScene.waiting == 1,
+	"a view shows the sealed state (waiting, 1 working, 1 waiting), not the clear one")
+check(
+	shownScene.since == Date(timeIntervalSince1970: 1_794_330_000) && shownScene.timer == shownScene.since
+		&& shownScene.lastSeen == Date(timeIntervalSince1970: 1_794_330_042),
+	"its timer and its last seen are the sealed ones")
+check(
+	shownScene.label == "omp · api" && shownScene.message == "Allow edit to src/main.rs?",
+	"it shows the text's label and message")
+check(
+	shownScene.host == "devbox (work)" && shownScene.spoken.contains("devbox (work)"),
+	"the host shown and spoken is the key store's label")
+check(shownScene.ask?.id == "q7Jm2xVt0c9RkLwP" && shownScene.ask?.scopes == false, "and offers the approval")
+check(shownScene.status == "1 waiting" && shownScene.alsoWorking == "1 working", "its status counts the sealed agents")
+check(
+	scene(live.content_state, at: Date(timeIntervalSince1970: 1_794_330_600)).ask == nil,
+	"an approval whose time has passed is not offered")
+check(scene(live.content_state, stale: true).timer == nil, "a stale view counts no time")
+check(
+	TernActivityText.open(sealed: live.sealed, grant: live.grant, key: liveKey)?.seq == 1_794_330_042_000,
+	"order comes from the sealed seq")
+
+/// Whether `scene` is the fallback for the vector's clear members: their
+/// sentence and nothing the text would have said.
+func isFallback(_ scene: ActivityScene) -> Bool {
+	!scene.isOpen && scene.phase == .working && scene.working == 9 && scene.waiting == 0
+		&& scene.message == "9 agents working" && scene.ask == nil && scene.timer == nil && scene.since == nil
+		&& scene.lastSeen == nil && scene.host == nil && scene.label == nil && scene.alsoWorking == nil
+}
+var tampered = live.content_state
+tampered.sealed = String(live.sealed.dropLast(1)) + (live.sealed.hasSuffix("A") ? "B" : "A")
+check(isFallback(scene(tampered)), "a tampered text falls back to the clear members, with no ask and no timer")
+check(isFallback(scene(live.content_state, grant: live.grant + "x")), "another grant's text falls back")
+check(isFallback(scene(live.content_state, key: Data(repeating: 0xff, count: 32))), "another key falls back")
+check(isFallback(scene(live.content_state, key: nil)), "a grant without a key falls back")
+var notification = live.content_state
+notification.sealed = vector.sealed
+check(isFallback(scene(notification)), "a notification's payload is not an activity's text")
+
+/// A content state as a host makes it: the text and the state sealed, the
+/// state repeated in the clear unless `clear` says otherwise.
+func state(
+	_ phase: String, working: Int = 1, waiting: Int = 1, ask: Bool = false, text: String = "\"host\":\"devbox\",",
+	state: String? = nil, clear: String? = nil
+) -> TernActivityState {
+	let ask = ask ? "\"ask\":{\"id\":\"a1\",\"scopes\":true,\"expires\":1794330600}," : ""
+	let sealedState = state ?? "\"state\":\"\(phase)\",\"working\":\(working),\"waiting\":\(waiting),\"since\":1794330000,\"at\":1794330042,\"seq\":7"
+	let plaintext = "{\"v\":1,\(text)\(ask)\(sealedState)}"
+	return TernActivityState(
+		state: clear ?? phase, working: working, waiting: waiting, since: 1_794_330_000, seq: 7,
+		sealed: seal(plaintext, key: liveKey, grant: live.grant, id: live.id, kind: live.kind), at: 1_794_330_042)
+}
+let asking = scene(state("waiting", ask: true))
+check(asking.ask?.id == "a1" && asking.ask?.scopes == true, "a waiting state's approval is offered, with its scopes")
+for phase in ["working", "finished", "failed", "paused"] {
+	let other = scene(state(phase, ask: true, clear: "waiting"))
+	check(
+		other.isOpen && other.ask == nil && other.phase == TernActivityPhase(named: phase),
+		"a text whose sealed state is \(phase) offers no buttons, even with an ask and a clear state of waiting")
+}
+let bare = scene(state("working", working: 2, waiting: 0))
+check(
+	bare.isOpen && bare.label == nil && bare.message == "Working" && bare.ask == nil && bare.status == "2 working",
+	"a text without label, message or ask shows the phase in words")
+check(
+	scene(state("waiting", state: "\"state\":\"waiting\",\"working\":1,\"waiting\":1,\"since\":1794330000,\"seq\":7")).lastSeen == nil,
+	"a text without `at` opens, with no last seen")
+check(
+	scene(state("waiting", ask: true, text: "\"host\":\"devbox\",\"future\":[1,2],")).ask != nil,
+	"members a reader does not know are ignored")
+check(!scene(state("waiting", ask: true, state: "\"seq\":7")).isOpen, "a text without the state does not open")
+check(!scene(state("waiting", ask: true, text: "")).isOpen, "a text without a host does not open")
+let pushed = scene(state("waiting", text: "\"host\":\"studio\",\"label\":\"omp · api\","), label: "devbox")
+check(
+	pushed.isOpen && pushed.host == "devbox" && !pushed.spoken.contains("studio"),
+	"a text saying host studio under a key stored as devbox presents devbox")
+check(
+	scene(state("waiting", text: "\"host\":\"studio\","), label: "").host == nil,
+	"a key stored without a label shows no host, never the text's")
+let secondVersion = TernActivityState(
+	state: "waiting", working: 0, waiting: 2, since: 0, seq: 1,
+	sealed: seal(
+		"{\"v\":2,\"host\":\"devbox\",\"state\":\"waiting\",\"working\":0,\"waiting\":2,\"since\":0,\"seq\":1}", key: liveKey,
+		grant: live.grant, id: live.id, kind: live.kind))
+let foreign = scene(secondVersion)
+check(
+	!foreign.isOpen && foreign.message == "2 agents need you" && foreign.ask == nil,
+	"a text of another version falls back to the clear sentence")
+
+// Cutting after a whole word.
+check(collapsed(" a  b\n\tc ") == "a b c", "runs of spaces and line breaks collapse to one space")
+check(
+	wordCuts("claude · stencil-monorepo (feature/live-activity)") == ["claude · stencil-monorepo…", "claude…"],
+	"cuts end after a whole word, longest first, never on a bare separator")
+check(wordCuts("aa bb cc dd", longest: 6) == ["aa bb…", "aa…"], "cuts longer than asked are left out")
+check(wordCuts("one-long-word").isEmpty && wordCuts("").isEmpty, "one word, or none, has no cut")
+
+print(failures == 0 ? "extensions: all checks passed" : "extensions: \(failures) checks failed")
+exit(failures == 0 ? 0 : 1)

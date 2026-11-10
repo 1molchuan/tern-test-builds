@@ -25,7 +25,9 @@ use std::{
 
 use stencil_term::{Inbox, Link, Terminal};
 
-use super::{Daemon, FollowedTmux, ID_BLOCK, Note, Pane, Reply, replay::Replay, wire};
+use super::{
+	Daemon, FollowedTmux, ID_BLOCK, Note, Pane, Reply, attention::Attention, replay::Replay, wire,
+};
 use crate::{
 	daemon::{
 		tmux::{
@@ -619,6 +621,7 @@ impl Daemon {
 			limits: None,
 			seq: 0,
 			sent: Replay::default(),
+			attention: Attention::new(),
 		});
 		self.announce(pane, None, takes_tmux);
 		self.tmux_feed(pane, start);

@@ -206,10 +206,11 @@ pub struct RoleItem {
 	pub accelerator: Option<Accelerator>,
 }
 
-/// A tray icon (macOS status item, Windows notification-area icon).
+/// A tray icon (macOS status item, Windows notification-area icon, Linux
+/// `StatusNotifierItem` as KDE Plasma's system tray shows).
 ///
-/// With a [`menu`](Self::menu), clicking the icon opens it (on Windows the
-/// right button does; the left one still delivers
+/// With a [`menu`](Self::menu), clicking the icon opens it (on Windows and
+/// Linux the right button does; the left one still delivers
 /// [`Event::TrayClick`](crate::Event::TrayClick)); without one, clicks
 /// arrive as [`Event::TrayClick`](crate::Event::TrayClick).
 #[cfg(feature = "tray")]

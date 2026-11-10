@@ -24,15 +24,23 @@ secrets = [
 spelling = []
 # The share sheet and share menus (`Host::share`, `MenuItem::Share`).
 share = ["dep:windows-collections"]
-# System notifications (`Host::notify`, `Event::NotificationClicked`).
-notifications = ["dep:objc2-user-notifications"]
+# System notifications (`Host::notify`, `Event::NotificationClicked`) and push
+# (`Host::register_push`; iOS keeps the push keys in the keychain, and opens
+# a pushed `clear` before acting on it).
+notifications = [
+	"dep:aes-gcm",
+	"dep:objc2-security",
+	"dep:objc2-user-notifications",
+	"dep:serde_json",
+]
 # Playing sounds (`Host::play_sound`).
 sound = ["dep:objc2-avf-audio"]
 # The global input monitor (`Host::set_input_monitor`, `Event::GlobalInput`).
 global-input = []
 # Registering file types and URL schemes with the system (`register_associations`).
 associations = []
-# Status items, notification-area icons and the Dock menu (`Host::set_tray`, `Event::TrayClick`).
+# Status items, notification-area icons, status notifier items (KDE Plasma's tray) and the Dock
+# menu (`Host::set_tray`, `Event::TrayClick`).
 tray = []
 # The user's number and clock formats (`number_format`, `hour12`).
 locale = []
@@ -51,6 +59,8 @@ tracing.workspace = true
 [dev-dependencies]
 quick-xml.workspace = true
 serde_json.workspace = true
+# The `tray` example's log.
+stencil-trace.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -93,6 +103,7 @@ objc2-foundation.workspace = true
 objc2-quartz-core.workspace = true
 objc2-security = { workspace = true, optional = true }
 objc2-user-notifications = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 stencil-image.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
@@ -143,6 +154,10 @@ js-sys.workspace = true
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 web-sys.workspace = true
+
+[[example]]
+name = "tray"
+required-features = ["tray"]
 
 [[example]]
 name = "window"

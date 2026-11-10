@@ -770,8 +770,28 @@ fn security(app: &mut Tern) {
 	);
 }
 
-/// Sessions: the daemon (and whether it starts at login), this window's
-/// sessions, launch.
+/// Sessions › Daemon's switch for [`settings::Settings::tray_icon`], named
+/// after where the system puts the icon.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const TRAY_ICON: &str = if cfg!(target_os = "macos") {
+	"Show in the menu bar"
+} else {
+	"Show in the system tray"
+};
+
+/// Where [`TRAY_ICON`]'s icon sits, for its hint. A Linux desktop shows it
+/// only where its panel has a tray for status notifier items.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const TRAY_PLACE: &str = if cfg!(target_os = "macos") {
+	"in the menu bar"
+} else if cfg!(windows) {
+	"in the system tray"
+} else {
+	"in the system tray (desktops with a status notifier tray, such as KDE Plasma)"
+};
+
+/// Sessions: the daemon (whether it starts at login and shows its icon),
+/// this window's sessions, launch.
 pub fn sessions(app: &mut Tern) {
 	let sec = section(app, "Daemon");
 	let attached = app.session.attached();
@@ -789,6 +809,18 @@ pub fn sessions(app: &mut Tern) {
 	}
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	login(app, sec);
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	switch(
+		app,
+		sec,
+		TRAY_ICON,
+		&format!(
+			"While the daemon runs, Tern's icon {TRAY_PLACE} shows what is working and what needs \
+			 you, and opens Tern, a new window or a kept one. Stop Sessions is there too."
+		),
+		|s| s.tray_icon,
+		|s, v| s.tray_icon = v,
+	);
 	if let Some(socket) = crate::daemon::socket_path() {
 		value(
 			app,

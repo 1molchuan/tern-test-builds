@@ -32,13 +32,19 @@ import android.view.inputmethod.SurroundingText;
 import android.view.inputmethod.TextAttribute;
 import android.view.inputmethod.TextSnapshot;
 import android.widget.Magnifier;
+import java.io.File;
+import java.io.IOException;
 import java.text.BreakIterator;
 import java.util.ArrayList;
 
 /**
  * NativeActivity's surface and input queue, with an editor only for IME input, the
  * edit menu and loupe, and a pre-draw gate that keeps the launch screen until the
- * first native frame presented.
+ * first native frame presented. Native code posts the app's notifications through
+ * it (StencilNotifications) and hears their taps and buttons from it; it asks for
+ * the push service's token and keeps the keys of pushed notifications through it
+ * too (PushStore), and shows each host's live update through it (LiveUpdate),
+ * whose answer buttons open it.
  */
 public final class StencilActivity extends NativeActivity {
     private static final int COMMIT = 0;
@@ -84,6 +90,22 @@ public final class StencilActivity extends NativeActivity {
     private String pendingUrl;
     // The last intent whose link was forwarded: each delivery opens once.
     private Intent forwarded;
+    // Native code registered nativeNotificationClicked (UI thread only); until then,
+    // the tapped notification that launched the activity waits here.
+    private static boolean clicksReady;
+    private String pendingClick;
+    // The answer whose button launched the activity, likewise: the grant, the
+    // approval and the answer.
+    private String[] pendingAnswer;
+    // The activity is resumed: the user is in the app. Set on the UI thread, read
+    // on the messaging service's.
+    private static volatile boolean resumed;
+    // The messaging service's class: in the APK only when it was built with push.
+    private static final String PUSH_SERVICE = "so.stencil.platform.StencilMessagingService";
+    // Native code asked for the push token, so nativePushToken is registered and
+    // the app wants every later token too. Set on native code's thread, read on the
+    // UI thread and the messaging service's.
+    private static volatile boolean pushWanted;
     // The number of the last edit sent to native code, of any generation, and of
     // the last one sent in this generation (0: none). Native code reports the
     // last one it handled (its ack): a field report older than lastSeq misses
@@ -110,6 +132,12 @@ public final class StencilActivity extends NativeActivity {
             boolean keyboardVisible, int backGestureLeft, int backGestureRight);
 
     private static native void nativeOpenUrl(String url);
+
+    private static native void nativeNotificationClicked(String id, String action);
+
+    private static native void nativeLiveUpdateAnswer(String grant, String ask, String answer);
+
+    private static native void nativePushToken(String token, String error);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -161,6 +189,7 @@ public final class StencilActivity extends NativeActivity {
         // already opened.
         if (savedInstanceState == null) {
             forwardUrl(getIntent());
+            forwardClick(getIntent());
         }
     }
 
@@ -169,6 +198,7 @@ public final class StencilActivity extends NativeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         forwardUrl(intent);
+        forwardClick(intent);
     }
 
     /** Hands a VIEW intent's link to native code, once per delivery (UI thread). */
@@ -198,6 +228,191 @@ public final class StencilActivity extends NativeActivity {
             String url = pendingUrl;
             pendingUrl = null;
             nativeOpenUrl(url);
+        }
+    }
+
+    /**
+     * Hands the id of the notification whose tap delivered {@code intent} to native
+     * code, or the answer of the live update's button that did, once per delivery
+     * (UI thread).
+     */
+    private void forwardClick(Intent intent) {
+        if (intent == null
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return;
+        }
+        if (StencilNotifications.ACTION_OPEN.equals(intent.getAction())) {
+            String id = intent.getStringExtra(StencilNotifications.EXTRA_ID);
+            if (id == null) {
+                return;
+            }
+            if (clicksReady) {
+                nativeNotificationClicked(id, null);
+            } else {
+                pendingClick = id;
+            }
+        } else if (LiveUpdate.ACTION_ANSWER.equals(intent.getAction())) {
+            String grant = intent.getStringExtra(LiveUpdate.EXTRA_GRANT);
+            String ask = intent.getStringExtra(LiveUpdate.EXTRA_ASK);
+            String answer = intent.getStringExtra(LiveUpdate.EXTRA_ANSWER);
+            if (grant == null || ask == null || answer == null) {
+                return;
+            }
+            if (clicksReady) {
+                nativeLiveUpdateAnswer(grant, ask, answer);
+            } else {
+                pendingAnswer = new String[] {grant, ask, answer};
+            }
+        }
+    }
+
+    /**
+     * Called by native code on the UI thread once nativeNotificationClicked and
+     * nativeLiveUpdateAnswer are registered.
+     */
+    public void notificationClicksReady() {
+        clicksReady = true;
+        if (pendingClick != null) {
+            String id = pendingClick;
+            pendingClick = null;
+            nativeNotificationClicked(id, null);
+        }
+        if (pendingAnswer != null) {
+            String[] answer = pendingAnswer;
+            pendingAnswer = null;
+            nativeLiveUpdateAnswer(answer[0], answer[1], answer[2]);
+        }
+    }
+
+    /**
+     * NotificationReceiver's report (UI thread) that button {@code action} of the
+     * notification {@code id} was pressed: whether native code took it. It runs
+     * only under the activity, so a process the broadcast started has none to tell.
+     */
+    static boolean notificationButton(String id, String action) {
+        if (!clicksReady) {
+            return false;
+        }
+        nativeNotificationClicked(id, action);
+        return true;
+    }
+
+    /**
+     * Called by native code on its thread: StencilNotifications.post for this
+     * activity, with its arguments and answer.
+     */
+    public boolean postNotification(String id, String title, String subtitle, String body,
+            String[] actionIds, String[] actionLabels, boolean[] actionUnlock, boolean silent,
+            String channelId, String channelName, boolean urgent) {
+        return StencilNotifications.post(this, id, title, subtitle, body, actionIds, actionLabels,
+                actionUnlock, silent, channelId, channelName, urgent);
+    }
+
+    /** Called by native code on its thread: takes the notification {@code id} away. */
+    public void removeNotification(String id) {
+        StencilNotifications.remove(this, id);
+    }
+
+    /**
+     * Called by native code on its thread: asks the user to allow notifications
+     * unless that is answered.
+     */
+    public void requestNotificationPermission() {
+        StencilNotifications.request(this);
+    }
+
+    /** Called by native code on its thread: whether a live update would show. */
+    public boolean liveUpdatesEnabled() {
+        return LiveUpdate.enabled(this);
+    }
+
+    /**
+     * Called by native code on its thread: LiveUpdate.show for this activity, with
+     * its arguments and answer.
+     */
+    public int showLiveUpdate(String grant, String state, boolean alert) {
+        return LiveUpdate.show(this, grant, state, alert);
+    }
+
+    /**
+     * Called by native code on its thread: LiveUpdate.end for this activity, with
+     * its arguments.
+     */
+    public void endLiveUpdate(String grant, String state, long seconds) {
+        LiveUpdate.end(this, grant, state, seconds);
+    }
+
+    /**
+     * Whether the user is in the app: it shows the agents itself then, and what a
+     * host pushes for a live update is not shown (LiveUpdate.pushed). False in a
+     * process the system started for a message, which has no activity.
+     */
+    static boolean inFront() {
+        return resumed;
+    }
+
+    /**
+     * Called by native code on its thread: asks the push service for this app's
+     * registration token. The answer, and every later token, goes to pushToken.
+     *
+     * The messaging service, and Firebase with it, is in the APK only when
+     * tools/android/build.sh was given a Firebase project: this class is built
+     * either way, so it reaches the service by name.
+     */
+    public void registerPush() {
+        pushWanted = true;
+        try {
+            Class.forName(PUSH_SERVICE).getDeclaredMethod("requestToken").invoke(null);
+        } catch (ClassNotFoundException absent) {
+            pushToken(null, "this build has no push service");
+        } catch (ReflectiveOperationException error) {
+            Throwable cause = error.getCause() != null ? error.getCause() : error;
+            Log.w(TAG, "cannot ask for the push token", cause);
+            pushToken(null, "the push service failed: " + cause.getMessage());
+        }
+    }
+
+    /**
+     * The push service's answer for native code: the registration {@code token}, or
+     * null and why there is none. Dropped until native code asked (registerPush): a
+     * process the system started for a message has none to tell, and the app asks
+     * again when it next runs.
+     */
+    static void pushToken(String token, String error) {
+        if (pushWanted) {
+            nativePushToken(token, error);
+        }
+    }
+
+    /**
+     * Called by native code on its thread: replaces the keys the messaging service
+     * opens pushed notifications with (PushStore.setKeys). Whether they were stored.
+     */
+    public boolean setPushKeys(String[] grants, byte[] keys, String[] hosts) {
+        try {
+            pushStore(this).setKeys(grants, keys, hosts);
+            return true;
+        } catch (IOException error) {
+            Log.w(TAG, "cannot store the push keys", error);
+            return false;
+        }
+    }
+
+    /**
+     * The app's push keys and seqs: private to the app, and in the directory the
+     * system leaves out of backups and device transfers, as a key opens only what
+     * is pushed to this phone.
+     */
+    static PushStore pushStore(Context context) {
+        return new PushStore(new File(context.getNoBackupFilesDir(), "push"));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+            int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == StencilNotifications.PERMISSION_REQUEST) {
+            StencilNotifications.answered(this, grantResults);
         }
     }
 
@@ -465,6 +680,18 @@ public final class StencilActivity extends NativeActivity {
         if (hasFocus && editor != null && inputEnabled) {
             applyTextInput(true);
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
     }
 
     @Override

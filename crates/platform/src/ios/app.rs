@@ -3,13 +3,23 @@
 //! [`StencilViewController`] whose root view lays the app's
 //! [`StencilView`] out inside the safe area and above the software
 //! keyboard. Launches forwarded by [`single_instance`](crate::single_instance)
-//! and URLs the system opens the app with reach the view as events.
+//! and URLs the system opens the app with reach the view as events, as do
+//! the device's push token and taps on notifications; a pushed `clear`
+//! withdraws its notification here (`push`), and leaving the screen may
+//! begin a background task (`grace`).
+//!
+//! The system also launches the app in the background without connecting a
+//! scene, for a button on a Live Activity or the token of one a push started
+//! (`live`). The app then starts without a window (`deliver_or_start`), and
+//! gets one when the user opens it and a scene connects.
 
 use std::{
 	cell::{Cell, RefCell},
 	ffi::CStr,
 };
 
+#[cfg(feature = "notifications")]
+use block2::DynBlock;
 use dispatch2::DispatchQueue;
 use objc2::{
 	ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -18,11 +28,22 @@ use objc2::{
 	sel,
 };
 use objc2_core_foundation::{CGFloat, CGRect};
+#[cfg(feature = "notifications")]
+use objc2_foundation::NSData;
+#[cfg(feature = "notifications")]
+use objc2_foundation::NSError;
 use objc2_foundation::{
 	NSDictionary, NSNotification, NSNotificationCenter, NSSet, NSString, NSURL,
 };
 
+#[cfg(feature = "notifications")]
+use super::live;
+#[cfg(feature = "notifications")]
+use super::notify;
+#[cfg(feature = "notifications")]
+use super::push;
 use super::{
+	grace,
 	host::Host,
 	uikit::{
 		self, UIApplicationDelegate, UIApplicationMain, UIKeyboardFrameEndUserInfoKey,
@@ -31,14 +52,16 @@ use super::{
 	},
 	view::StencilView,
 };
-use crate::{App, Event, WindowOptions, instance};
+use crate::{App, AppPhase, Event, WindowOptions, instance};
 
 thread_local! {
-	/// The first window's options and app, until its scene connects.
+	/// The first window's options and app, until the app starts.
 	static PENDING: RefCell<Option<(WindowOptions, Box<dyn App>)>> = const { RefCell::new(None) };
-	/// The window, its controller and the app's view, once connected.
-	static WINDOW: RefCell<Option<(Retained<UIWindow>, Retained<StencilViewController>)>> =
+	/// The controller of the app's view, once the app started.
+	static CONTROLLER: RefCell<Option<Retained<StencilViewController>>> =
 		const { RefCell::new(None) };
+	/// The window, once its scene connected.
+	static WINDOW: RefCell<Option<Retained<UIWindow>>> = const { RefCell::new(None) };
 	/// Events that arrived before the view did.
 	static EARLY: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
 }
@@ -65,19 +88,39 @@ fn class_name(class: &AnyClass) -> String {
 	name.to_string_lossy().into_owned()
 }
 
-/// The app's view, once its scene connected.
+/// The app's view, once the app started.
 fn view() -> Option<Retained<StencilView>> {
-	WINDOW.with_borrow(|window| window.as_ref().map(|(_, controller)| controller.stencil()))
+	CONTROLLER.with_borrow(|slot| slot.as_ref().map(|controller| controller.stencil()))
 }
 
 /// Delivers `event` to the app, or keeps it until the view exists.
-fn deliver(event: Event) {
+pub(super) fn deliver(event: Event) {
 	match view() {
 		Some(view) if view.is_attached() => {
 			view.dispatch(event);
 		},
 		_ => EARLY.with_borrow_mut(|early| early.push(event)),
 	}
+}
+
+/// Delivers `event` like [`deliver`], first starting the app without a
+/// window when the system launched it in the background and connected no
+/// scene: none connects before the user opens the app, and `event` cannot
+/// wait for that. The app first hears that it is in the background, as a
+/// scene entering it would tell.
+#[cfg(feature = "notifications")]
+pub(super) fn deliver_or_start(mtm: MainThreadMarker, event: Event) {
+	// SAFETY: `applicationState` takes nothing and returns the app's
+	// `UIApplicationState` (an `NSInteger`).
+	let state: isize = unsafe { msg_send![&*uikit::application(), applicationState] };
+	if state == uikit::APPLICATION_STATE_BACKGROUND
+		&& let Some((controller, app)) = prepare(mtm)
+	{
+		tracing::info!("app started without a window");
+		EARLY.with_borrow_mut(|early| early.insert(0, Event::AppPhase(AppPhase::Background)));
+		attach(controller, app);
+	}
+	deliver(event);
 }
 
 /// Delivers the launches forwarded by later instances.
@@ -121,7 +164,47 @@ define_class!(
 	unsafe impl UIApplicationDelegate for AppDelegate {
 		#[unsafe(method(application:didFinishLaunchingWithOptions:))]
 		fn did_finish_launching(&self, _app: &AnyObject, _options: Option<&AnyObject>) -> bool {
+			// A tap on a notification may be what launched the app: the
+			// system hands it only to a delegate installed by now.
+			#[cfg(feature = "notifications")]
+			notify::launched();
+			// So may a button on a Live Activity: its answer goes to the
+			// handler installed by now.
+			#[cfg(feature = "notifications")]
+			live::launched();
 			true
+		}
+
+		/// APNs registered the device ([`Host::register_push`]) or replaced
+		/// its token.
+		#[cfg(feature = "notifications")]
+		#[unsafe(method(application:didRegisterForRemoteNotificationsWithDeviceToken:))]
+		fn did_register_push(&self, _app: &AnyObject, token: &NSData) {
+			tracing::debug!("registered for remote notifications");
+			deliver(Event::PushToken(Ok(push::token(token))));
+		}
+
+		/// The device has no token: no network path to APNs, or a build
+		/// without the `aps-environment` entitlement.
+		#[cfg(feature = "notifications")]
+		#[unsafe(method(application:didFailToRegisterForRemoteNotificationsWithError:))]
+		fn did_fail_push(&self, _app: &AnyObject, error: &NSError) {
+			let reason = error.localizedDescription().to_string();
+			tracing::warn!(error = %reason, "cannot register for remote notifications");
+			deliver(Event::PushToken(Err(reason)));
+		}
+
+		/// A background push arrived (the `remote-notification` background
+		/// mode): the app runs until `done` is called.
+		#[cfg(feature = "notifications")]
+		#[unsafe(method(application:didReceiveRemoteNotification:fetchCompletionHandler:))]
+		fn did_receive_push(
+			&self,
+			_app: &AnyObject,
+			info: &NSDictionary,
+			done: &DynBlock<dyn Fn(usize)>,
+		) {
+			push::received(self.mtm(), info, done);
 		}
 
 		#[unsafe(method_id(application:configurationForConnectingSceneSession:options:))]
@@ -179,10 +262,18 @@ define_class!(
 			let Some(scene) = scene.downcast_ref::<UIWindowScene>() else {
 				return;
 			};
-			let Some((options, app)) = PENDING.with_borrow_mut(Option::take) else {
+			let mtm = self.mtm();
+			if let Some((controller, app)) = prepare(mtm) {
+				open_window(mtm, scene, &controller);
+				attach(controller, app);
+			} else if WINDOW.with_borrow(Option::is_none)
+				&& let Some(controller) = CONTROLLER.with_borrow(Clone::clone)
+			{
+				// The app started without a window ([`deliver_or_start`]).
+				open_window(mtm, scene, &controller);
+			} else {
 				return;
-			};
-			open_window(self.mtm(), scene, &options, app);
+			}
 			// SAFETY: `URLContexts` returns the set of `UIOpenURLContext`s the
 			// scene was launched with, or nil when it was launched without any.
 			let contexts: Option<Retained<NSSet<AnyObject>>> =
@@ -207,22 +298,27 @@ define_class!(
 			if let Some(view) = view() {
 				view.activated();
 			}
+			deliver(Event::AppPhase(AppPhase::Active));
 		}
 
 		#[unsafe(method(sceneWillResignActive:))]
 		fn will_resign_active(&self, _scene: &UIScene) {
 			tracing::debug!("scene inactive");
 			deliver(Event::WindowFocus(false));
+			deliver(Event::AppPhase(AppPhase::Inactive));
 		}
 
 		#[unsafe(method(sceneWillEnterForeground:))]
 		fn will_enter_foreground(&self, _scene: &UIScene) {
 			tracing::debug!("app entering foreground");
+			grace::end();
 		}
 
 		#[unsafe(method(sceneDidEnterBackground:))]
 		fn did_enter_background(&self, _scene: &UIScene) {
 			tracing::debug!("app entered background");
+			grace::entered_background();
+			deliver(Event::AppPhase(AppPhase::Background));
 		}
 
 		#[unsafe(method(scene:openURLContexts:))]
@@ -235,25 +331,35 @@ define_class!(
 	unsafe impl UIWindowSceneDelegate for SceneDelegate {}
 );
 
-/// Opens the window on `scene` with the app's view, then attaches `app`.
-fn open_window(
-	mtm: MainThreadMarker,
-	scene: &UIWindowScene,
-	options: &WindowOptions,
-	app: Box<dyn App>,
-) {
+/// Makes the app's view and its controller from the launch options, and
+/// hands back the app to [`attach`] to them. `None` once the app started.
+fn prepare(mtm: MainThreadMarker) -> Option<(Retained<StencilViewController>, Box<dyn App>)> {
+	let (options, app) = PENDING.with_borrow_mut(Option::take)?;
 	let view = StencilView::new(mtm, options.background);
-	let controller = StencilViewController::new(mtm, view.clone(), options.background);
+	let controller = StencilViewController::new(mtm, view, options.background, options.title);
+	CONTROLLER.with_borrow_mut(|slot| *slot = Some(controller.clone()));
+	Some((controller, app))
+}
+
+/// Opens the window on `scene` with `controller`'s views.
+fn open_window(mtm: MainThreadMarker, scene: &UIWindowScene, controller: &StencilViewController) {
+	let title = NSString::from_str(&controller.ivars().title.borrow());
 	// SAFETY: `initWithWindowScene:` is UIWindow's initializer for a scene;
 	// the controller and title setters take their documented types.
 	let window: Retained<UIWindow> = unsafe {
 		let window: Retained<UIWindow> = msg_send![UIWindow::alloc(mtm), initWithWindowScene: scene];
-		let _: () = msg_send![&*window, setRootViewController: &*controller];
-		let _: () = msg_send![scene, setTitle: &*NSString::from_str(&options.title)];
+		let _: () = msg_send![&*window, setRootViewController: controller];
+		let _: () = msg_send![scene, setTitle: &*title];
 		let _: () = msg_send![&*window, makeKeyAndVisible];
 		window
 	};
-	WINDOW.with_borrow_mut(|slot| *slot = Some((window, controller.clone())));
+	WINDOW.with_borrow_mut(|slot| *slot = Some(window));
+}
+
+/// Attaches `app` to `controller`'s view, then delivers the events that
+/// arrived before.
+fn attach(controller: Retained<StencilViewController>, app: Box<dyn App>) {
+	let view = controller.stencil();
 	view.attach(app, Host::new(view.clone(), controller));
 	for event in EARLY.with_borrow_mut(std::mem::take) {
 		view.dispatch(event);
@@ -275,6 +381,9 @@ pub struct ControllerIvars {
 	home:       Cell<CGFloat>,
 	/// The root view's background (what shows around the app's view).
 	background: Cell<stencil_color::Rgba>,
+	/// The title the app last gave its window: the scene's, also of one that
+	/// connects after the app started.
+	title:      RefCell<String>,
 }
 
 define_class!(
@@ -356,11 +465,13 @@ define_class!(
 );
 
 impl StencilViewController {
-	/// A controller showing `stencil` over `background`.
+	/// A controller showing `stencil` over `background`, whose window's
+	/// scene is named `title`.
 	fn new(
 		mtm: MainThreadMarker,
 		stencil: Retained<StencilView>,
 		background: stencil_color::Rgba,
+		title: String,
 	) -> Retained<Self> {
 		let this = Self::alloc(mtm).set_ivars(ControllerIvars {
 			stencil,
@@ -368,6 +479,7 @@ impl StencilViewController {
 			under_home: Cell::new(false),
 			home: Cell::new(0.0),
 			background: Cell::new(background),
+			title: RefCell::new(title),
 		});
 		// SAFETY: `initWithNibName:bundle:` with no nib is UIViewController's
 		// designated initializer for a code-built view.
@@ -400,8 +512,9 @@ impl StencilViewController {
 		}
 	}
 
-	/// Names the window's scene.
+	/// Names the window's scene, now or when one connects.
 	pub(crate) fn set_title(&self, title: &str) {
+		title.clone_into(&mut self.ivars().title.borrow_mut());
 		// SAFETY: `view.window.windowScene` may be nil before the window is on
 		// screen (messages to nil are no-ops); `setTitle:` takes a string.
 		unsafe {

@@ -944,10 +944,15 @@ enum Upstream {
 	Api(Box<Script>),
 }
 
-/// The user's daemon's socket, starting the daemon when none answers.
+/// The user's daemon's socket, starting the daemon when none answers,
+/// unless its user stopped it (`daemon::held_refusal`): a tab left open
+/// does not bring the sessions back.
 fn daemon_stream(socket: &Path) -> io::Result<Stream> {
 	if let Ok(stream) = transport::connect(socket) {
 		return Ok(stream);
+	}
+	if let Some(why) = super::held_refusal(socket, &super::identity::hostname()) {
+		return Err(io::Error::other(why));
 	}
 	start_daemon(&std::env::current_exe()?, socket)?;
 	let deadline = Instant::now() + STARTUP;
@@ -1026,14 +1031,20 @@ async fn forward(
 			Ok(Request::Hello { .. }) => return Err(broken("a browser says hello as a window")),
 			_ if !greeted => return Err(broken("a request before the hello")),
 			// A browser tab drives no pages (scripts' browser ops never go to
-			// it), runs no control lines, and never stops or restarts the
-			// daemon its host runs.
+			// it), runs no control lines, never stops or restarts the daemon
+			// its host runs, has none of that host's windows show anything,
+			// and gives it no gateway to push to (the daemon would refuse one
+			// from a window anyway).
 			Ok(
 				Request::Browsers
 				| Request::Controls
 				| Request::Stop
 				| Request::Restart { .. }
-				| Request::Relaunches,
+				| Request::Relaunches
+				| Request::Shutdown { .. }
+				| Request::Show { .. }
+				| Request::PushGrant { .. }
+				| Request::PushRevoke { .. },
 			) => {},
 			// Anything else, a newer protocol's message included, is the
 			// daemon's to read.

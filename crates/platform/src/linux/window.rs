@@ -13,6 +13,8 @@ use std::{
 
 use stencil_input::Held;
 
+#[cfg(feature = "tray")]
+use super::tray;
 use super::{
 	event_time,
 	host::Host,
@@ -22,6 +24,8 @@ use super::{
 	web::WebViews,
 	x11,
 };
+#[cfg(feature = "tray")]
+use crate::Tray;
 use crate::{
 	App, Backdrop, Cursor, Decorations, EditCommand, Event, FrameTime, KeepAwake, Key, Keymap, Menu,
 	Point64, Pointer, PointerButton, PointerType, Rect64, Role, ScrollPhase, Size64, WindowOptions,
@@ -228,6 +232,9 @@ pub struct Win {
 	menu:          RefCell<Vec<Entry>>,
 	/// The app's name (the first title) for role labels.
 	app_name:      String,
+	/// The tray icon the app set.
+	#[cfg(feature = "tray")]
+	tray:          RefCell<Option<tray::Item>>,
 	/// Its web views.
 	pub webviews:  WebViews,
 }
@@ -272,6 +279,8 @@ pub fn open(
 		pressing: Cell::new(false),
 		menu: RefCell::new(Vec::new()),
 		app_name: options.title.clone(),
+		#[cfg(feature = "tray")]
+		tray: RefCell::new(None),
 		webviews: WebViews::default(),
 	});
 	shared.windows.borrow_mut().push(Rc::clone(&win));
@@ -420,6 +429,8 @@ impl Win {
 		self.shared.set_input_monitor(self.id, false);
 		#[cfg(feature = "sound")]
 		super::sound::window_closed(self.id);
+		#[cfg(feature = "tray")]
+		drop(self.tray.take());
 		self.webviews.close_all();
 		native!(&self.native, part => part.destroy());
 		let seat = &self.shared.seat;
@@ -823,9 +834,34 @@ impl Win {
 		self.dispatch(Event::MenuClosed);
 	}
 
+	/// Shows `tray` as the window's tray icon in place of the one it had,
+	/// or removes the icon (`None`); the icon goes with the window.
+	#[cfg(feature = "tray")]
+	pub fn set_tray(&self, tray: Option<&Tray>) {
+		let mut shown = self.tray.borrow_mut();
+		let Some(tray) = tray else {
+			*shown = None;
+			return;
+		};
+		if shown.as_ref().is_some_and(|item| item.update(tray)) {
+			return;
+		}
+		let dark = self.shared.appearance.get().dark;
+		*shown = tray::Item::show(&self.shared.waker, self.id, &self.app_name, tray, dark);
+	}
+
+	/// The desktop's color scheme is `dark` or light: the tray icon's
+	/// template images are drawn for it.
+	#[cfg(feature = "tray")]
+	pub fn tray_scheme(&self, dark: bool) {
+		if let Some(item) = &*self.tray.borrow() {
+			item.set_dark(dark);
+		}
+	}
+
 	/// Runs a menu command: [`Event::Menu`] for app actions; roles are
 	/// performed (Edit roles arrive as [`Event::Command`]).
-	fn run_command(&self, command: Command) {
+	pub fn run_command(&self, command: Command) {
 		let role = match command {
 			Command::Id(id) => {
 				self.dispatch(Event::Menu(id));

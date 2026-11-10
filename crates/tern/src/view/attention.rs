@@ -44,14 +44,14 @@ use stencil_ui::{
 use super::{
 	Tern, carly,
 	deck::{self, Card, Deck},
-	inbox::{Row, look, phrase},
+	inbox::{Row, look},
 	menus, phone,
 	phone_sheet::{self, Spec},
 	stage,
 	touch::{self, Haptic},
 };
 use crate::{
-	inbox::{Entry, done_parts},
+	inbox::{Entry, done_parts, phrase},
 	session::{Alert, Session},
 };
 

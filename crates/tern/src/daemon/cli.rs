@@ -299,10 +299,16 @@ pub fn main() -> ExitCode {
 		}
 		run(&name, &args)
 	});
+	finish(&name, outcome)
+}
+
+/// `tern <name>`'s exit code for `outcome`, saying on standard error why it
+/// failed.
+fn finish(name: &str, outcome: Result<ExitCode, Fail>) -> ExitCode {
 	match outcome {
 		Ok(code) => code,
 		Err(Fail::Usage(why)) => {
-			eprintln!("tern {name}: {why}\n\n{}", usage(&name));
+			eprintln!("tern {name}: {why}\n\n{}", usage(name));
 			ExitCode::from(2)
 		},
 		Err(Fail::Io(error)) => {
@@ -1096,6 +1102,59 @@ fn restart(json: bool) -> Result<ExitCode, Fail> {
 	Ok(ExitCode::SUCCESS)
 }
 
+/// `tern daemon stop`: stops the session daemon on `socket` for its user
+/// ([`stop_daemon`]); a failure, or why the daemon refused, goes to
+/// standard error as any command's here does ([`finish`]).
+pub(super) fn stop(socket: &Path) -> ExitCode {
+	finish("daemon stop", stop_daemon(socket))
+}
+
+/// Has the session daemon on `socket` stop for its user
+/// ([`Client::shutdown`], confirmed: typing the command is the
+/// confirmation), says what stops with it and waits for it to be gone
+/// ([`Client::await_stop`]); with none running there it only says so.
+///
+/// # Errors
+/// When the daemon refuses (its reason), cannot be asked, or is still
+/// there after the wait.
+fn stop_daemon(socket: &Path) -> Result<ExitCode, Fail> {
+	let client = match Client::connect_as(socket, ClientKind::Cli, "") {
+		Ok((client, _)) => client,
+		Err(error)
+			if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) =>
+		{
+			out("No session daemon is running");
+			return Ok(ExitCode::SUCCESS);
+		},
+		Err(error) => return Err(error.into()),
+	};
+	match client.shutdown(true).map_err(io::Error::other)? {
+		wire::Stop::Stopping { programs, working } => out(&stops(programs, working)),
+		// A confirmed request is never asked to confirm.
+		wire::Stop::Confirm { .. } => {
+			return Err(io::Error::other("the session daemon asked again whether to stop").into());
+		},
+		wire::Stop::Refused { reason } => return Err(io::Error::other(reason).into()),
+	}
+	client.await_stop(socket).map_err(io::Error::other)?;
+	Ok(ExitCode::SUCCESS)
+}
+
+/// What stopping a daemon with `running` programs, `working` of them
+/// agents mid-turn, ends: the line `tern daemon stop` prints.
+fn stops(running: u32, working: u32) -> String {
+	let counted = |n: u32, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+	match (running, working) {
+		(0, _) => String::from("Stops the session daemon; no program is running."),
+		(_, 0) => format!("Stops {}.", counted(running, "program", "programs")),
+		_ => format!(
+			"Stops {}, {} mid-turn.",
+			counted(running, "program", "programs"),
+			counted(working, "agent", "agents")
+		),
+	}
+}
+
 /// Waits, up to [`RESTARTED`], for the daemon's new image on `socket` to
 /// answer.
 ///
@@ -1248,6 +1307,7 @@ fn inspection_text(inspection: &Inspection) -> String {
 			ClientKind::Window => "window",
 			ClientKind::Cli => "script",
 			ClientKind::Remote => "remote",
+			ClientKind::Tray => "tray",
 		};
 		let secs = now.saturating_sub(client.since) / 1000;
 		let age = match secs {

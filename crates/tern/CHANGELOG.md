@@ -13,6 +13,17 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Tern in the menu bar**: while sessions run, even with no window open, an icon shows what is working and what needs you; its menu jumps to a waiting pane, opens Tern and stops the sessions (macOS menu bar, Windows and KDE system trays; Settings › Sessions turns it off)
+- `tern daemon stop` ends every running program and the sessions' background process; the sessions come back the next time Tern starts
+
+#### iOS & Android
+
+- **Notifications while Tern is closed**: an agent on a connected computer that starts waiting for you notifies your phone even when Tern isn't open; tap it to go to its pane (Settings › Agents › Notifications)
+- **Live Activity**: while agents on a connected computer work, the Lock Screen shows what they are doing and tells you when one needs you; Allow or Deny right there (iPhone: also in the Dynamic Island; Android: an ongoing notification, a Live Update on Android 16; Settings › Agents › Notifications › Live Activity)
+- Android: notifications for agents that need you and for finished turns, each kind with its own channel in the system's notification settings
+
 ## 0.9.16
 
 ### Added

@@ -290,37 +290,101 @@ impl Tool {
 		};
 		match self {
 			Self::Zenity => {
-				let mut args =
-					vec![String::from("--question"), String::from("--switch"), format!("--text={text}")];
-				if let Some(title) = &message.title {
-					args.push(format!("--title={title}"));
-				}
-				args.extend(buttons.iter().map(|b| format!("--extra-button={b}")));
+				let args = zenity_message(&text, message.title.as_deref(), &buttons, message.default);
 				let (_, out) = self.run(&args)?;
 				buttons.iter().position(|b| *b == out)
 			},
 			Self::Kdialog => {
-				let mut args = match buttons.len() {
-					1 => vec![String::from("--msgbox"), text],
-					2 => vec![String::from("--yesno"), text],
-					_ => vec![String::from("--yesnocancel"), text],
-				};
-				for (flag, label) in ["--yes-label", "--no-label", "--cancel-label"]
-					.iter()
-					.zip(&buttons)
-				{
-					if buttons.len() > 1 {
-						args.extend([String::from(*flag), label.clone()]);
-					}
-				}
-				if let Some(title) = &message.title {
-					args.extend([String::from("--title"), title.clone()]);
-				}
+				let swapped = kdialog_swaps(buttons.len(), message.default);
+				let args = kdialog_message(text, message.title.as_deref(), &buttons, swapped);
 				let (code, _) = self.run(&args)?;
-				usize::try_from(code).ok().filter(|&i| i < buttons.len())
+				kdialog_choice(code, buttons.len(), swapped)
 			},
 		}
 	}
+}
+
+/// `zenity`'s arguments for a message box of `buttons`.
+///
+/// It focuses its first button and takes no default, so the default one is
+/// named first: Return then takes it, as on the other platforms. The answer
+/// comes back as the button's label, whatever the order.
+fn zenity_message(
+	text: &str,
+	title: Option<&str>,
+	buttons: &[String],
+	default: usize,
+) -> Vec<String> {
+	let mut args =
+		vec![String::from("--question"), String::from("--switch"), format!("--text={text}")];
+	if let Some(title) = title {
+		args.push(format!("--title={title}"));
+	}
+	let default = default.min(buttons.len().saturating_sub(1));
+	let rest = buttons
+		.iter()
+		.enumerate()
+		.filter(|&(at, _)| at != default)
+		.map(|(_, b)| b);
+	args.extend(
+		buttons
+			.get(default)
+			.into_iter()
+			.chain(rest)
+			.map(|b| format!("--extra-button={b}")),
+	);
+	args
+}
+
+/// Whether `kdialog` shows a box's buttons in reverse.
+///
+/// It focuses its first button whatever the box and takes no default, so a
+/// two-button box whose default is its second shows them swapped: Return
+/// then takes the default, as on the other platforms.
+const fn kdialog_swaps(buttons: usize, default: usize) -> bool {
+	buttons == 2 && default == 1
+}
+
+/// `kdialog`'s arguments for a message box of `buttons`; a `swapped` one is a
+/// warning, its default being the answer that changes nothing.
+fn kdialog_message(
+	text: String,
+	title: Option<&str>,
+	buttons: &[String],
+	swapped: bool,
+) -> Vec<String> {
+	let mut args = match buttons.len() {
+		1 => vec![String::from("--msgbox"), text],
+		2 if swapped => vec![String::from("--warningyesno"), text],
+		2 => vec![String::from("--yesno"), text],
+		_ => vec![String::from("--yesnocancel"), text],
+	};
+	if buttons.len() > 1 {
+		let mut shown: Vec<&String> = buttons.iter().collect();
+		if swapped {
+			shown.reverse();
+		}
+		for (flag, label) in ["--yes-label", "--no-label", "--cancel-label"]
+			.iter()
+			.zip(shown)
+		{
+			args.extend([String::from(*flag), label.clone()]);
+		}
+	}
+	if let Some(title) = title {
+		args.extend([String::from("--title"), title.to_owned()]);
+	}
+	args
+}
+
+/// The button a `kdialog` exit code names among `buttons` (`None`: closed
+/// without a choice, which Escape and the window's close button answer with
+/// a code past the last button).
+fn kdialog_choice(code: i32, buttons: usize, swapped: bool) -> Option<usize> {
+	let shown = usize::try_from(code)
+		.ok()
+		.filter(|&shown| shown < buttons)?;
+	Some(if swapped { buttons - 1 - shown } else { shown })
 }
 
 /// A filter as `zenity --file-filter` spells it: `Images | *.png *.jpg`.
@@ -364,5 +428,68 @@ mod tests {
 		let any = FileFilter { name: "All".into(), extensions: vec!["*".into()] };
 		assert_eq!(zenity_filter(&images), "Images | *.png *.jpg");
 		assert_eq!(kdialog_filters(&[images, any]), "Images (*.png *.jpg)|All (*)");
+	}
+
+	#[test]
+	fn zenity_names_the_default_button_first() {
+		let buttons = [String::from("Stop"), String::from("Cancel")];
+		let extra = |default| -> Vec<String> {
+			zenity_message("Stop 4 programs?", Some("Tern"), &buttons, default)
+				.into_iter()
+				.filter(|arg| arg.starts_with("--extra-button="))
+				.collect()
+		};
+		assert_eq!(extra(1), ["--extra-button=Cancel", "--extra-button=Stop"]);
+		assert_eq!(extra(0), ["--extra-button=Stop", "--extra-button=Cancel"]);
+		// A default past the last button is the last one.
+		assert_eq!(extra(7), ["--extra-button=Cancel", "--extra-button=Stop"]);
+
+		let three = [String::from("Save"), String::from("Discard"), String::from("Cancel")];
+		let args = zenity_message("Save?", None, &three, 2);
+		assert_eq!(args, [
+			"--question",
+			"--switch",
+			"--text=Save?",
+			"--extra-button=Cancel",
+			"--extra-button=Save",
+			"--extra-button=Discard"
+		]);
+	}
+
+	#[test]
+	fn a_second_button_default_is_the_one_kdialog_focuses() {
+		let buttons = [String::from("Stop"), String::from("Cancel")];
+		let swapped = kdialog_swaps(buttons.len(), 1);
+		let args = kdialog_message(String::from("Stop 4 programs?"), None, &buttons, swapped);
+		assert_eq!(args, [
+			"--warningyesno",
+			"Stop 4 programs?",
+			"--yes-label",
+			"Cancel",
+			"--no-label",
+			"Stop"
+		]);
+		// kdialog exits 0 for its first button, 1 for its second, 2 when closed.
+		assert_eq!(kdialog_choice(0, 2, swapped), Some(1));
+		assert_eq!(kdialog_choice(1, 2, swapped), Some(0));
+		assert_eq!(kdialog_choice(2, 2, swapped), None);
+
+		// A first-button default keeps its order, as does a three-button box.
+		assert!(!kdialog_swaps(2, 0));
+		assert!(!kdialog_swaps(3, 1));
+		let plain = kdialog_message(String::from("Save?"), Some("Tern"), &buttons, false);
+		assert_eq!(plain, [
+			"--yesno",
+			"Save?",
+			"--yes-label",
+			"Stop",
+			"--no-label",
+			"Cancel",
+			"--title",
+			"Tern"
+		]);
+		assert_eq!(kdialog_choice(1, 2, false), Some(1));
+		assert_eq!(kdialog_choice(2, 2, false), None);
+		assert_eq!(kdialog_choice(2, 3, false), Some(2));
 	}
 }

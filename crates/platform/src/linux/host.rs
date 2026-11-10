@@ -33,7 +33,8 @@ use crate::{EditCommand, WebNav, WebViewId};
 /// for attention map to Wayland protocols, or on X11 to the core protocol,
 /// its extensions and the EWMH and ICCCM conventions window managers
 /// follow; dialogs, notifications and shell services go through the
-/// desktop's tools (see [`super`]). Services neither server nor the
+/// desktop's tools (see [`super`]); the tray icon is a status notifier item
+/// on the session bus. Services neither server nor the
 /// freedesktop specifications have an equivalent for are documented no-ops
 /// or [`HostError::Unsupported`]. Main-thread only.
 pub struct Host {
@@ -466,6 +467,44 @@ impl Host {
 		desktop::remove_notification(id);
 	}
 
+	/// Registers with the system's push service. No-op: a Linux app is not
+	/// reached by remote notifications, so no
+	/// [`Event::PushToken`](crate::Event::PushToken) follows.
+	#[cfg(feature = "notifications")]
+	pub const fn register_push(&mut self) {}
+
+	/// Replaces the keys pushed payloads are opened with. No-op: nothing is
+	/// pushed to a Linux app.
+	#[cfg(feature = "notifications")]
+	pub const fn set_push_keys(&mut self, _keys: &[crate::PushKey]) {}
+
+	/// Whether live surfaces can show. Never: a Linux desktop has none.
+	#[cfg(feature = "notifications")]
+	pub const fn live_activities(&self) -> bool {
+		false
+	}
+
+	/// Shows the live surface `activity`, or updates it when it runs.
+	/// Always [`LiveActivityError::Unsupported`](crate::LiveActivityError)
+	/// on Linux.
+	#[cfg(feature = "notifications")]
+	pub const fn live_activity(
+		&mut self,
+		_activity: &crate::LiveActivity,
+	) -> Result<(), crate::LiveActivityError> {
+		Err(crate::LiveActivityError::Unsupported)
+	}
+
+	/// Ends the live surface `id`. No-op: a Linux app shows none.
+	#[cfg(feature = "notifications")]
+	pub const fn end_live_activity(
+		&mut self,
+		_id: &str,
+		_state: Option<&str>,
+		_end: crate::LiveActivityEnd,
+	) {
+	}
+
 	/// Whether the desktop turned animations off (GNOME's
 	/// `enable-animations`, through the settings portal).
 	pub fn reduce_motion(&self) -> bool {
@@ -590,10 +629,31 @@ impl Host {
 		self.win.set_input_region(rects.as_deref());
 	}
 
-	/// No-op: the host runs no tray icon (neither a status notifier item,
-	/// the D-Bus service docks show, nor an `XEmbed` one).
+	/// Shows `tray` as the window's tray icon, replacing any, or removes it
+	/// (`None`; it also goes when the window closes): a status notifier
+	/// item on the session bus, which KDE Plasma's system tray shows, and
+	/// GNOME, Xfce and the Wayland bars where a status notifier host runs
+	/// (there is no `XEmbed` icon for trays without one). Without a status
+	/// notifier watcher there is no icon until one starts; without a session
+	/// bus there is none until the tray is set again with a bus to reach.
+	///
+	/// A left click delivers [`Event::TrayClick`](crate::Event::TrayClick);
+	/// the right button opens the tray's menu, drawn by the panel, or
+	/// delivers the click without one. Choosing an action delivers
+	/// [`Event::Menu`](crate::Event::Menu); of the roles a tray menu keeps
+	/// Quit, Close, Minimize and Toggle Full Screen, which act on this
+	/// window. Rows show no shortcuts, sublabels or tooltips.
+	///
+	/// A status notifier item shows no text beside its icon:
+	/// [`Tray::title`] names the item to the host (its `Title`) instead. A
+	/// template icon is drawn in the desktop color scheme's text color
+	/// ([`dark_appearance`](Self::dark_appearance)), since hosts do not tint
+	/// pixmaps; without an icon the item shows the app's icon from the icon
+	/// theme.
 	#[cfg(feature = "tray")]
-	pub const fn set_tray(&mut self, _tray: Option<&Tray>) {}
+	pub fn set_tray(&mut self, tray: Option<&Tray>) {
+		self.win.set_tray(tray);
+	}
 
 	/// Answers the [`Event::DragEnter`](crate::Event::DragEnter) /
 	/// [`Event::DragOver`](crate::Event::DragOver) being handled: the
