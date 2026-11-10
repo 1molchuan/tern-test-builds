@@ -1113,6 +1113,9 @@ pub struct State {
 	pin:                Option<(String, ScrollBlock)>,
 	/// Focused node drawn.
 	pub focus:          Option<String>,
+	/// The focus moved to a node since the last fit, which brings it into
+	/// view ([`reveal_focus`]).
+	focus_moved:        bool,
 	/// The editor drawing the host's IME composition ([`View::compose`]).
 	composing:          Option<String>,
 	/// The editor whose caret and selection the host's text interaction
@@ -1882,6 +1885,7 @@ impl View {
 			scroll: None,
 			pin: None,
 			focus: None,
+			focus_moved: false,
 			composing: None,
 			hosted: None,
 			native_edit: false,
@@ -2200,8 +2204,9 @@ impl View {
 	/// The frame's fits, once the host laid out what [`View::sync`] wrote
 	/// (see the module docs): follows `main`'s width and spacing, mounts the
 	/// blocks its clip viewport now wants ([`mount_main`]), handles a new
-	/// `reveal`, runs the fits due deepest first, a `scroll` request,
-	/// drops evicted image uploads and keeps a pinned `reveal` in view.
+	/// `reveal`, runs the fits due deepest first, a `scroll` request, brings
+	/// a newly focused node into view ([`reveal_focus`]), drops evicted
+	/// image uploads and keeps a pinned `reveal` in view.
 	/// Local pointer actions resolve here too, without waiting for a later tick.
 	/// Returns whether the DOM changed: the host lays out again before it
 	/// measures `main`.
@@ -2295,6 +2300,7 @@ impl View {
 		changed |= crate::hovercard::fit(&mut cx);
 		changed |= kinds::chrome::lift(&mut cx);
 		scroll(&mut cx);
+		reveal_focus(&mut cx);
 		cx.st.images.prune(cx.ui, env.surfaces);
 		repin(&mut cx);
 		changed |= find::fit(&mut cx);
@@ -5391,6 +5397,7 @@ fn refocus<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		return false;
 	}
 	let old = std::mem::replace(&mut cx.st.focus, focus.clone());
+	cx.st.focus_moved = focus.is_some();
 	for id in [old, focus].into_iter().flatten() {
 		let Some(node) = cx.doc().get(&id) else {
 			continue;
@@ -5449,6 +5456,34 @@ fn reveal<A: HasUi>(cx: &mut Cx<'_, A>) {
 	cx.st
 		.out
 		.push(Output::Reveal { id: r.id.clone(), at: r.at });
+}
+
+/// Brings the node the focus moved to into view, after the fits so heights
+/// are current, as a `reveal` to `nearest` would: a field the program
+/// focuses below the fold of a form or a sheet scrolls into it. Only inside
+/// a scroll view of `dock` or `layer`, so the composer and what sits beside
+/// it never move, and the pane stays put; a node in `main` is the host's to
+/// scroll.
+fn reveal_focus<A: HasUi>(cx: &mut Cx<'_, A>) {
+	if !std::mem::take(&mut cx.st.focus_moved) {
+		return;
+	}
+	let focused = cx.st.focus.as_ref().and_then(|id| cx.st.nodes.get(id));
+	let Some(el) = focused.map(|m| m.el) else {
+		return;
+	};
+	let regions = cx.st.regions;
+	let mut scrolls = false;
+	let region = cx.ui.inclusive_ancestors(el).skip(1).find(|&at| {
+		if regions.contains(&at) {
+			return true;
+		}
+		scrolls |= cx.ui.user_scrollable(at)[1];
+		false
+	});
+	if scrolls && region.is_some_and(|region| region != regions[0]) {
+		cx.ui.scroll_into_view(el, ScrollBlock::Nearest);
+	}
 }
 
 /// Handles a new `scroll` request, after the fits so heights are current:

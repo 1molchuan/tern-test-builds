@@ -88,6 +88,7 @@ versions (`src/changelog.rs`).
 - omp shows a turn's elapsed time once instead of twice
 - A form an agent asks you to fill in reads as a form again: its question as the title over prose and labelled fields, not monospaced terminal text
 - An agent's question tabs scroll to the one you are on when there are more than fit, and Review shows each answer under its question instead of squeezing it out
+- A tall question form scrolls to the field it puts the cursor in instead of leaving it below the fold
 - Spine chat style: the answer you picked in an agent's question shows its dot again
 
 #### iOS & Android

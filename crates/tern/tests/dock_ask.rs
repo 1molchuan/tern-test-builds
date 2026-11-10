@@ -9,9 +9,10 @@
 //!
 //! An ask written as an HTML form (`omp-panel-ask-form.jsonl`: six tabs,
 //! sentence-long question labels) keeps what the user is on in sight: the
-//! tab strip scrolls to the active tab, which used to stay clipped past the
-//! strip's end, and Review's answers keep their room, which the labels used
-//! to take whole.
+//! form scrolls to the text field it focuses, which used to stay below the
+//! fold, the tab strip scrolls to the active tab, which used to stay clipped
+//! past the strip's end, and Review's answers keep their room, which the
+//! labels used to take whole.
 
 mod checkout;
 
@@ -108,12 +109,25 @@ fn a_tall_ask_stays_inside_a_split_pane() {
 #[test]
 fn a_form_ask_keeps_what_the_user_is_on_in_sight() {
 	const FIXTURE: &str = "omp-panel-ask-form.jsonl";
+	const FORM: &str = ".sf-col[data-role='omp.editor.ask'] > .sf-list";
 	const TABS: &str = ".sf-tabs[data-role='omp.ask.questions']";
 	const ANSWERS: &str = ".sf-kv[data-role='omp.ask.answers']";
 	let mut session = boot("dock-ask-form");
 
+	// The form opens with the caret in its text field, under more context
+	// than the ask's height shows.
+	for line in ["ready", &play(FIXTURE, 1), "wait 500"] {
+		run(&mut session, line);
+	}
+	let view = spans(&mut session, FORM)[0];
+	let field = spans(&mut session, &format!("{FORM} .sf-editor"))[0];
+	assert!(
+		field.0 >= view.0 && field.1 <= view.1 + 0.5,
+		"the focused field spans {field:?}, outside the form's view at {view:?}"
+	);
+
 	// The fifth question's tab lies past the strip's width.
-	for line in ["ready", &play(FIXTURE, 9), "wait 500"] {
+	for line in [&play(FIXTURE, 9), "wait 500"] {
 		run(&mut session, line);
 	}
 	let [left, _, width, _] = rects(&mut session, TABS)[0];

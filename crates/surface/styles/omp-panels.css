@@ -1832,6 +1832,11 @@
 		overflow-y: auto;
 		overscroll-behavior: contain;
 	}
+	/* what is brought into view in the list (a form's focused field, the highlighted answer)
+	   keeps the label over it in sight, and some air under it */
+	> .sf-list[data-role='omp.ask.options'] {
+		scroll-padding: 32px 0 8px;
+	}
 	/* the question tabs run to the shell's edges; the first rests with its label on the edge of
 	   the text under it (the shell's inset and that text's 12px, less the tab's own padding) */
 	> .sf-row[data-role='omp.ask.head'] {
