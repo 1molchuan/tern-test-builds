@@ -1097,6 +1097,14 @@ strip = "none"
 # or a stalled machine, and the panic crashed Tern's canvas planning threads.
 # The changes are also kept as vendor/wgpu-hal.patch, to reapply on an
 # upgrade.
+# wgpu-core 30.0.1 with a `// stencil patch:` fix: the queue's internal encoder
+# unwrapped `begin_encoding`, so a device the driver removed (Direct3D 12's
+# `CreateCommandList` failing with DXGI_ERROR_DEVICE_REMOVED) panicked in the
+# next present or queue write before anything lost the device, crashing Tern
+# on Windows. It loses the device and fails the call instead, as wgpu-core's
+# command encoders do, so the device-lost callback runs. The change is also
+# kept as vendor/wgpu-core.patch, to reapply on an upgrade; drop it once
+# upstream stops unwrapping.
 # android-activity 0.6.1's NativeActivity looper logs an error for every
 # ALOOPER_POLL_CALLBACK, which Choreographer's frame callback returns every
 # requested display frame; the patch reports it as PollEvent::Wake, which the
@@ -1127,5 +1135,6 @@ khronos-egl = { path = "vendor/khronos-egl" }
 merman-render = { path = "vendor/merman-render" }
 noq-proto = { path = "vendor/noq-proto" }
 tracing-core = { path = "vendor/tracing-core" }
+wgpu-core = { path = "vendor/wgpu-core" }
 wgpu-hal = { path = "vendor/wgpu-hal" }
 x11rb = { path = "vendor/x11rb" }

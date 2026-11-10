@@ -10,7 +10,9 @@
 use std::{
 	cell::{Cell, OnceCell, RefCell},
 	ffi::c_void,
-	mem, ptr,
+	mem,
+	panic::{self, AssertUnwindSafe},
+	ptr,
 	rc::Rc,
 	sync::{
 		Arc,
@@ -720,7 +722,16 @@ unsafe extern "system" fn window_proc(
 			Rc::decrement_strong_count(raw);
 		}
 	}
-	let handled = shared.handle(msg, wparam, lparam);
+	// A panic must not unwind into the system's frames (it would abort as
+	// "panic in a function that cannot unwind", reported a second time). The
+	// panic hook has reported it, and the window can't go on (an app callback
+	// panicking loses the client it took out), so the process ends as a panic
+	// out of `main` does.
+	let handled = panic::catch_unwind(AssertUnwindSafe(|| shared.handle(msg, wparam, lparam)))
+		.unwrap_or_else(|_| {
+			tracing::error!(msg, "a window message handler panicked; exiting");
+			std::process::exit(101)
+		});
 	// SAFETY: default processing of the message with its own parameters.
 	handled.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) })
 }

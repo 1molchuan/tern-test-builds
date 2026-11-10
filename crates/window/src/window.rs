@@ -1285,6 +1285,11 @@ impl<D: Doc> DocWindow<D> {
 	/// and the next frame's request in step with what became of it. `now`:
 	/// its document time (ms).
 	fn present(&mut self, host: &mut Host, web: bool, now: f64) {
+		// A device lost since the frame drew (a submit or queue write lost it)
+		// takes no more work.
+		if self.device_lost() {
+			return;
+		}
 		let Some(surface) = self.surface.as_mut() else {
 			return;
 		};
@@ -1331,6 +1336,24 @@ impl<D: Doc> DocWindow<D> {
 				.extensions
 				.presented(host, presented == Presented::Shown);
 		}
+	}
+
+	/// Whether the GPU device is lost; the first time it is, logs it and tells
+	/// the app's GPU policy. The window stops drawing on a lost device.
+	fn device_lost(&mut self) -> bool {
+		if !self.lost && self.gpu.lost() {
+			self.lost = true;
+			let reason = self.gpu.lost_reason();
+			tracing::error!(
+				gpu = %self.gpu.info,
+				reason = reason.as_deref().unwrap_or("not given"),
+				"the gpu device is lost; the window stops drawing"
+			);
+			if let Some(gpu) = self.doc.gpu() {
+				gpu.lost(&self.gpu.info, reason.as_deref());
+			}
+		}
+		self.lost
 	}
 
 	/// Presents `held` now that the surface has a drawable free, and asks
@@ -1786,19 +1809,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// Around the view (status bar, home indicator) shows the page's color.
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		host.set_background(clear);
-		if !self.lost && self.gpu.lost() {
-			self.lost = true;
-			let reason = self.gpu.lost_reason();
-			tracing::error!(
-				gpu = %self.gpu.info,
-				reason = reason.as_deref().unwrap_or("not given"),
-				"the gpu device is lost; the window stops drawing"
-			);
-			if let Some(gpu) = self.doc.gpu() {
-				gpu.lost(&self.gpu.info, reason.as_deref());
-			}
-		}
-		let lost = self.lost;
+		let lost = self.device_lost();
 		// Whether this frame paints and renders: when nothing changed, the
 		// surface keeps showing the last frame.
 		let mut drawn = false;

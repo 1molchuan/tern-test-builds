@@ -100,6 +100,7 @@ versions (`src/changelog.rs`).
 - Paths printed as `/C:/…`, by omp among others, open when clicked
 - With Git Bash as the shell, the Files panel follows the shell's folder instead of closing
 - Ctrl+Shift+V and Shift+Insert paste into a text field of an omp popup (`/tree` label, `/model`) instead of the chat composer (also on Linux)
+- Tern no longer crashes when the graphics driver resets or the GPU stops responding; it offers to restart instead
 
 #### Linux
 
