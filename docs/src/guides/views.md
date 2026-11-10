@@ -157,9 +157,9 @@ and row menus send `action` with `item` the row (see
 [Data](../elements/data.md#table)). A [`button`](../elements/input.md#button)
 sends `action` with its `actions.click`, or `act = "click"` without one.
 
-When `toggle`, `open` or `zoom` has nothing to act on (a node that doesn't
-collapse, no `href` or `path`, not an `image`), Tern sends it as
-`{ev = "action", id, act}` like any other name.
+When `toggle`, `copy`, `open` or `zoom` has nothing to act on (a node that
+doesn't collapse, no text or `href` to copy, no `href` or `path`, not an
+`image`), Tern sends it as `{ev = "action", id, act}` like any other name.
 
 A custom action's event is built from its name:
 

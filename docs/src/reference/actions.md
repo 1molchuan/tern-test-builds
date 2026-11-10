@@ -271,6 +271,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `add_remote_host` | Add remote host… | ⌃⌘N | Ctrl+Shift+Y | |
 | `new_session_on_host` | New session on host… | | | |
 | `disconnect_host` | Disconnect from host… | | | |
+| `forget_host` | Forget saved host… | | | Lists the saved hosts that are not connected; asks before removing one and its pinned key |
 | `update_remote_host` | Update remote host… | | | Listed while a connected host runs an older Tern |
 
 ### App

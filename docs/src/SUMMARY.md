@@ -28,6 +28,8 @@
 - [Layout and Workspaces](guides/layout.md)
 - [Files, Processes, and Storage](guides/io.md)
 - [Debugging](guides/debugging.md)
+- [tmux in Tern](guides/tmux.md)
+- [Tern on iPhone, iPad and Android](guides/mobile.md)
 - [Distribution](guides/distribution.md)
 
 # Elements

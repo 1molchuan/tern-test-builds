@@ -55,7 +55,8 @@ reach it as an event it drops.
   platform spell checker's guesses; a pick sends an `edit`.
 - On iPhone, iPad and Android, the keyboard reads the composer's text
   around the caret: a suggestion or autocorrection replacing a word you
-  hold reaches you as one `edit` over that word, and the system's caret,
+  hold reaches you as one `edit` over that word (unless the user turned
+  Settings › Terminal › Autocorrect in chat off), and the system's caret,
   selection handles and edit menu select as the keys above do. Tern
   measures each `edit` against the text you will hold once you read the
   input queued before it, so keep applying input in the order it arrives.
