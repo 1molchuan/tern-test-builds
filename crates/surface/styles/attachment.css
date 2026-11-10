@@ -102,9 +102,9 @@
 		color: var(--t3);
 		cursor: pointer;
 		transition:
-			background-color 0.12s var(--ease),
-			color 0.12s var(--ease),
-			transform 0.12s var(--ease);
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease),
+			transform 0.3s var(--out);
 		.ico {
 			width: 15px;
 			height: 15px;
@@ -112,10 +112,15 @@
 		&:hover {
 			background: var(--l1);
 			color: var(--t1);
+			transition:
+				background-color 0s,
+				color 0s,
+				transform 0.3s var(--out);
 		}
 		&:active {
 			background: var(--l2);
-			transform: scale(0.92);
+			transform: scale(0.97);
+			transition: transform 0.1s var(--out);
 		}
 		&[data-act='retry'] {
 			color: var(--bad);

@@ -26,7 +26,7 @@
 	max-width: calc(100vw / var(--tn-zoom, 1) - 24px);
 	zoom: var(--tn-zoom, 1);
 	transform-origin: 50% 0;
-	animation: cyIn 0.5s var(--out);
+	animation: cyIn 0.45s var(--out);
 
 	&[hidden] {
 		display: none;
@@ -53,7 +53,8 @@
 		overflow: hidden;
 		animation: cyFade 0.28s var(--out);
 		background: light-dark(rgba(255, 255, 255, 0.24), rgb(from var(--pop-bg) r g b/46%));
-		-webkit-backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) saturate(1.8) brightness(1.04);
+		-webkit-backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) saturate(1.8)
+			brightness(1.04);
 		backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) saturate(1.8) brightness(1.04);
 		box-shadow:
 			0 1px 1px var(--carly-glass-shadow),
@@ -61,8 +62,10 @@
 			0 34px 70px -34px rgba(20, 24, 60, 0.3);
 
 		[data-theme='dark'] & {
-			-webkit-backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) saturate(1.3) brightness(0.92);
-			backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) saturate(1.3) brightness(0.92);
+			-webkit-backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) saturate(1.3)
+				brightness(0.92);
+			backdrop-filter: analytic-lens(20px, -18px -20px -23px, 2.5px) saturate(1.3)
+				brightness(0.92);
 			box-shadow:
 				0 1px 1px var(--black-alpha-4),
 				0 18px 40px -14px var(--black-alpha-75);
@@ -146,7 +149,7 @@
 			transparent 72%
 		);
 		box-shadow: inset 0 0 0 1.25px light-dark(rgba(24, 26, 44, 0.16), var(--white-alpha-22));
-		transition: transform 0.12s var(--ease);
+		transition: transform 0.3s var(--out);
 
 		.cy-blob {
 			position: absolute;
@@ -178,7 +181,15 @@
 		}
 
 		&:active {
-			transform: scale(0.9);
+			transform: scale(0.95);
+			transition: transform 0.1s var(--out);
+		}
+
+		/* her ring is a shadow too: the keyboard's goes over it */
+		&:focus-visible {
+			box-shadow:
+				0 0 0 1px var(--accent),
+				0 0 0 4px rgb(from var(--accent) r g b/18%);
 		}
 	}
 
@@ -256,7 +267,8 @@
 		transition:
 			background 0.15s var(--ease),
 			color 0.15s var(--ease),
-			box-shadow 0.2s var(--ease);
+			box-shadow 0.2s var(--ease),
+			transform 0.3s var(--out);
 
 		.ico {
 			width: 17px;
@@ -266,12 +278,34 @@
 		&:hover {
 			background: var(--l1);
 			color: var(--t1);
+			transition:
+				background 0s,
+				color 0s,
+				box-shadow 0.2s var(--ease),
+				transform 0.3s var(--out);
+		}
+
+		&:active {
+			background: var(--l2);
+			transform: scale(0.97);
+			transition:
+				background 0s,
+				color 0s,
+				box-shadow 0.2s var(--ease),
+				transform 0.1s var(--out);
 		}
 
 		&[aria-pressed='true'] {
 			color: #fff;
 			background: linear-gradient(135deg, var(--carly-pink), var(--carly-violet));
-			box-shadow: 0 0 0 4px rgba(236, 72, 153, 0.18);
+			box-shadow: 0 0 0 4px rgb(from var(--carly-pink) r g b/18%);
+
+			/* the voice's halo would hide the keyboard's ring */
+			&:focus-visible {
+				box-shadow:
+					0 0 0 1px var(--accent),
+					0 0 0 4px rgb(from var(--accent) r g b/18%);
+			}
 		}
 
 		/* A hosted Carly (a phone's, a remote window's) has no voice. */
@@ -309,7 +343,7 @@
 			background: var(--t1);
 			transition:
 				background 0.15s var(--ease),
-				transform 0.15s var(--ease);
+				transform 0.3s var(--out);
 		}
 
 		.cb-square {
@@ -321,10 +355,16 @@
 
 		&:hover .cy-stop {
 			background: var(--t2);
+			transition:
+				background 0s,
+				transform 0.3s var(--out);
 		}
 
 		&:active .cy-stop {
-			transform: scale(0.92);
+			transform: scale(0.95);
+			transition:
+				background 0s,
+				transform 0.1s var(--out);
 		}
 
 		.cy-tick {
@@ -368,10 +408,12 @@
 		border: 0;
 		border-radius: 50%;
 		color: var(--t2);
-		background: light-dark(rgb(250, 250, 252), rgb(46, 44, 52));
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 2px 6px rgba(0, 0, 0, 0.24);
+		/* a small part that floats: the popovers' glass and shadow ladder
+		   (themes.css) */
+		background: var(--pop-glass, var(--pop-bg));
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
 		opacity: 0;
 		transform: scale(0.8);
 		pointer-events: none;
@@ -399,41 +441,41 @@
 		pointer-events: auto;
 	}
 
-	/* The card: her last answer, frosted under the pill. */
+	.cy-close:hover {
+		transition:
+			opacity 0.15s var(--ease),
+			transform 0.22s var(--out),
+			color 0s;
+	}
+
+	.cy-close:active {
+		transform: scale(0.95);
+		transition:
+			opacity 0s,
+			transform 0.1s var(--out),
+			color 0s;
+	}
+
+	.cy-close:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
+	}
+
+	/* The card: her last answer under the pill, on the glass the popovers
+	   float on (themes.css): their tint, blur, rim and shadow ladder. */
 	.cy-card {
 		position: relative;
 		border-radius: 22px;
 		overflow: hidden;
-		background: light-dark(rgba(250, 250, 252, 0.66), var(--pop-bg));
-		-webkit-backdrop-filter: blur(32px) saturate(190%);
-		backdrop-filter: blur(32px) saturate(190%);
-		box-shadow:
-			0 1px 1px var(--carly-glass-shadow),
-			0 24px 60px -20px rgba(0, 0, 0, 0.42);
+		background: var(--pop-glass, var(--pop-bg));
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
 		animation: cyCard 0.34s var(--out);
 
 		&[hidden] {
 			display: none;
-		}
-
-		&::after {
-			content: '';
-			position: absolute;
-			inset: 0;
-			border-radius: inherit;
-			padding: 1px;
-			pointer-events: none;
-			background: linear-gradient(
-				180deg,
-				light-dark(var(--white-alpha-95), var(--white-alpha-2)),
-				light-dark(var(--white-alpha-3), var(--white-alpha-06)) 40px,
-				light-dark(rgba(24, 26, 44, 0.08), var(--white-alpha-08))
-			);
-			-webkit-mask:
-				linear-gradient(#000 0 0) content-box,
-				linear-gradient(#000 0 0);
-			-webkit-mask-composite: xor;
-			mask-composite: exclude;
 		}
 	}
 
@@ -518,11 +560,24 @@
 		}
 	}
 
+	/* What the service or a tool said, as it said it: an error state in the
+	   house's shape (hosts.css `.tn-hp-err`), as in her blocks. */
 	.cy-error {
-		margin-top: 7px;
-		font: 12px/1.45 var(--mono);
+		margin-top: 8px;
+		padding: 7px 9px;
+		border-radius: 8px;
+		background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/10%));
+		box-shadow: inset 0 0 0 1px
+			light-dark(rgb(from var(--bad) r g b/20%), rgb(from var(--bad) r g b/24%));
+		font: 11.5px/1.45 var(--mono);
+		letter-spacing: 0;
 		color: var(--bad);
+		overflow-wrap: anywhere;
 		user-select: text;
+
+		&:first-child {
+			margin-top: 0;
+		}
 
 		&[hidden] {
 			display: none;
@@ -612,8 +667,10 @@
 	&[data-phase='listening'],
 	&[data-phase='speaking'],
 	&[data-phase='working'] {
+		/* the glyph keeps up with the sound */
 		.cy-orb {
 			transform: scale(calc(1 + var(--cy-level) * 0.3));
+			transition: transform 0.12s var(--ease);
 		}
 
 		.cy-glow {
@@ -648,8 +705,22 @@
    while she works, the count and failures once she is done; unfolded, the
    rows hang behind a guide under its icon. One step alone stands where the
    head would. */
-.cy-steps[hidden] {
-	display: none;
+.cy-steps {
+	/* The fold: the rows are the second track of the steps' grid, 1fr open
+	   and 0fr folded (the kit's fold, base.css `.nav-items`), so they glide
+	   out from under the head and back, and a click mid-way turns around. */
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	grid-template-rows: auto 1fr;
+	transition: grid-template-rows 0.3s var(--out);
+
+	&:has(> .cy-steps-list[hidden]) {
+		grid-template-rows: auto 0fr;
+	}
+
+	&[hidden] {
+		display: none;
+	}
 }
 
 .cy-steps-head,
@@ -707,12 +778,17 @@
 }
 
 .cy-steps-head {
-	max-width: 100%;
-	padding: 0;
+	/* a bare line whose plate reaches 6px past its words on either side,
+	   so a tint has room without moving them */
+	max-width: calc(100% + 12px);
+	margin: 0 -6px;
+	padding: 0 6px;
 	border: 0;
 	border-radius: 6px;
 	background: none;
-	transition: color 0.15s var(--ease);
+	transition:
+		color 0.15s var(--ease),
+		background 0.15s var(--ease);
 
 	.meta {
 		flex: none;
@@ -754,10 +830,25 @@
 
 	&:hover {
 		color: var(--t1);
+		background: var(--l1);
+		transition:
+			color 0s,
+			background 0s;
 
 		.chev {
 			color: var(--t1);
+			transition:
+				transform 0.26s var(--out),
+				color 0s;
 		}
+	}
+
+	/* the press lands a step deeper on its frame */
+	&:active {
+		background: var(--l2);
+		transition:
+			color 0s,
+			background 0s;
 	}
 
 	&:focus-visible {
@@ -771,13 +862,29 @@
 	}
 }
 
+/* Folded, the rows stay laid out under a 0fr track: out of sight, and out
+   of reach of the pointer and of assistive technology once they have
+   faded. */
 .cy-steps-list {
-	margin: 2px 0 0 6px;
+	min-height: 0;
+	overflow: hidden;
+	margin-left: 6px;
 	padding-left: 13px;
 	box-shadow: inset 1px 0 0 var(--l2);
+	transition:
+		opacity 0.2s var(--ease),
+		visibility 0s;
+
+	> .cy-step:first-child {
+		margin-top: 2px;
+	}
 
 	&[hidden] {
-		display: none;
+		opacity: 0;
+		visibility: hidden;
+		transition:
+			opacity 0.12s var(--ease),
+			visibility 0s 0.12s;
 	}
 }
 
@@ -785,6 +892,10 @@
 	margin: 0;
 	padding: 0;
 	box-shadow: none;
+
+	> .cy-step:first-child {
+		margin-top: 0;
+	}
 }
 
 .cy-step {

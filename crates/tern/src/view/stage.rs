@@ -1618,8 +1618,10 @@ pub fn sync(app: &mut Tern) {
 	let alive: Vec<u64> = app.session.panes.iter().map(|p| p.id).collect();
 	let tab = shown(app).cloned();
 	// The phone shell shows a split tab a pane at a time: the focused one,
-	// as a zoom would (its drawer lists the others).
+	// as a zoom would (its drawer lists the others). The session hears it:
+	// what it announces depends on which panes are in sight.
 	let one = super::phone::on(app);
+	app.session.solo = one;
 	let (rects, dividers) = match &tab {
 		Some(t) if t.zoomed || one => (vec![(t.focused_leaf(), Rect::FULL)], Vec::new()),
 		Some(t) => t.root.layout(Rect::FULL),
@@ -1936,6 +1938,10 @@ pub fn sync(app: &mut Tern) {
 	super::pip::sync(app, (!paths.is_empty()).then_some(ms));
 	super::glimpse::sync(app);
 	focus_grid(app);
+	// The find bar closes with its pane, now that the panes and `PiPs` are
+	// placed: the tab bar, synced after the stage, reads whether it is open
+	// (its Find tool's pressed look) and must never read a bar on its way out.
+	find::sync(app);
 }
 
 /// Passes the focus stripe along when focus moves between two panes of the

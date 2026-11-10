@@ -100,10 +100,12 @@
 	height: 100%;
 	box-shadow: inset -1px 0 0 var(--l1);
 }
+/* header hovers are there with the pointer and ease off behind it */
 .gr-corner {
 	transition: background 0.15s var(--ease);
 	&:hover {
 		background: var(--l1);
+		transition: background 0s;
 	}
 }
 .gr-h {
@@ -130,6 +132,9 @@
 	&:hover {
 		color: var(--t1);
 		background: var(--l1);
+		transition:
+			color 0s,
+			background 0s;
 	}
 	&.sorted {
 		color: var(--t1);
@@ -235,6 +240,7 @@
 	transition: color 0.15s var(--ease);
 	&:hover {
 		color: var(--t2);
+		transition: color 0s;
 	}
 	&.on {
 		color: var(--accent-ink);

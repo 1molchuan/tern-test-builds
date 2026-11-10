@@ -82,7 +82,8 @@ const LABEL: f32 = 30.0;
 /// Narrowest and widest strip thumbnails (px).
 const STRIP_W: (f32, f32) = (150.0, 232.0);
 /// Mission Control tabs: the narrowest a column gets and the widest a tab
-/// grows (px).
+/// grows (px). The grid has as many columns as fit at the narrowest, capped
+/// at the busiest session's tab count.
 const GRID_W: (f32, f32) = (230.0, 340.0);
 /// Gap between a Mission Control tab's blocks (px).
 const BLOCK_GAP: f32 = 6.0;
@@ -1102,7 +1103,15 @@ fn sync_geometry(app: &mut Tern) {
 		clippy::cast_sign_loss,
 		reason = "a small positive count"
 	)]
-	let cols = (((w - 2.0 * PAD + GAP) / (GRID_W.0 + GAP)).floor().max(1.0) as usize).min(6);
+	let fit = (((w - 2.0 * PAD + GAP) / (GRID_W.0 + GAP)).floor().max(1.0) as usize).min(6);
+	// No more columns than the busiest session fills (two at least): a few
+	// tabs share the row instead of keeping the width many would get.
+	let busiest = spaces(&app.session)
+		.into_iter()
+		.map(|space| app.session.space_tabs(space).len())
+		.max()
+		.unwrap_or(0);
+	let cols = fit.min(busiest.max(2));
 	#[expect(clippy::cast_precision_loss, reason = "≤ 6 columns")]
 	let colsf = cols as f32;
 	let grid = ((w - 2.0 * PAD - GAP * (colsf - 1.0)) / colsf).min(GRID_W.1);
@@ -1506,7 +1515,8 @@ fn sync_cluster(app: &mut Tern, cluster: &mut Cluster, size: [f32; 2]) {
 		return;
 	}
 	let ui = &mut app.ui;
-	ui.set_text(cluster.title, &key.title);
+	// A title that is a path keeps its leaf when it is cut (peek.css).
+	super::place::path(ui, cluster.title, &key.title);
 	let count = if key.blocks > 1 {
 		format!("{} blocks", key.blocks)
 	} else {
@@ -1547,7 +1557,7 @@ fn sync_block(app: &mut Tern, block: &mut Block, rect: [f32; 4]) {
 	}
 	let before = block.key.take();
 	let ui = &mut app.ui;
-	ui.set_text(block.title, &key.title);
+	super::place::path(ui, block.title, &key.title);
 	let state = deck::spoken(&key.deck.cards);
 	ui.set_attr(block.node, "aria-label", format!("{} in {}{state}", key.title, key.tab));
 	ui.set_attr(block.node, "title", format!("{}  ↵ · Tab menu  ⇧F10", key.title));
@@ -1600,7 +1610,7 @@ fn sync_card(app: &mut Tern, card: &mut Card, width: f32) {
 	let before = card.key.take();
 	let [sw, sh] = app.peek.geometry.stage;
 	let ui = &mut app.ui;
-	ui.set_text(card.title, &key.title);
+	super::place::path(ui, card.title, &key.title);
 	let state = deck::spoken(&key.deck.cards);
 	ui.set_attr(card.node, "aria-label", format!("{}{state}", key.title));
 	ui.set_attr(card.node, "title", format!("{}  ↵ · Tab menu  ⇧F10", key.title));

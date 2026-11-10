@@ -59,12 +59,13 @@
 		transition:
 			background-color 0.12s var(--ease),
 			color 0.12s var(--ease);
+		/* a menu title highlights with the pointer and eases out behind it */
 		&:hover {
 			background: var(--l1);
+			transition-duration: 0s;
 		}
 		&:active {
 			background: var(--l2);
-			transition-duration: 0s;
 		}
 	}
 	.sf-mb-menu.open > .sf-mb-title {

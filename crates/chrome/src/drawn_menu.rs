@@ -313,10 +313,29 @@ mod tests {
 		doc.ui.update(0.0);
 	}
 
-	/// The rows' texts.
-	fn rows(doc: &mut Page) -> Vec<String> {
+	/// Each row as its reader sees it: its label, and the keycaps of its
+	/// shortcut (none without one).
+	fn rows(doc: &mut Page) -> Vec<(String, Vec<String>)> {
 		let rows = query(&mut doc.ui, ".mi").expect("selector");
-		rows.into_iter().map(|n| doc.ui.text_content(n)).collect()
+		let caps = query(&mut doc.ui, ".mi > .sub .kbd").expect("selector");
+		let ui = &doc.ui;
+		rows
+			.into_iter()
+			.map(|row| {
+				let label = ui
+					.children(row)
+					.iter()
+					.filter(|&&n| ui.node(n).is_text())
+					.map(|&n| ui.text_content(n))
+					.collect();
+				let caps = caps
+					.iter()
+					.filter(|&&cap| ui.closest(cap, ".mi") == Some(row))
+					.map(|&cap| ui.text_content(cap))
+					.collect();
+				(label, caps)
+			})
+			.collect()
 	}
 
 	/// Center of the row labeled `label`.
@@ -348,7 +367,16 @@ mod tests {
 	#[test]
 	fn rows_carry_linux_labels_shortcuts_and_state() {
 		let (mut doc, _drawn) = shown();
-		assert_eq!(rows(&mut doc), ["CutCtrl+X", "WrapCtrl+Shift+W", "Off", "More", "Deep"]);
+		let row = |label: &str, caps: &[&str]| {
+			(label.to_owned(), caps.iter().map(|&cap| cap.to_owned()).collect::<Vec<_>>())
+		};
+		assert_eq!(rows(&mut doc), [
+			row("Cut", &["Ctrl", "X"]),
+			row("Wrap", &["Ctrl", "Shift", "W"]),
+			row("Off", &[]),
+			row("More", &[]),
+			row("Deep", &[]),
+		]);
 	}
 
 	#[test]

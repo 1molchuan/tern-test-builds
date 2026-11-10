@@ -72,8 +72,15 @@
 	color: var(--sf-c-accent);
 }
 /* the arrow, as every click-action node keeps (surface.css .sf-act); the pill says it's live */
+[data-role='omp.tool.spotlight'].sf-act {
+	transition: background-color 0.15s var(--ease);
+}
 [data-role='omp.tool.spotlight'].sf-act:hover {
 	background: rgb(from var(--tc, var(--t3)) r g b/12%);
+	transition-duration: 0s;
+}
+[data-role='omp.tool.spotlight'].sf-act:active {
+	background: rgb(from var(--tc, var(--t3)) r g b/18%);
 }
 /* a lit star (its icon's `fx: pulse`; a passthrough's struck-out star stays put) twinkles instead:
    still for most of 4 s, then a hop with a tilt and a recoil. The pulse

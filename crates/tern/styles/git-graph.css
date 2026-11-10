@@ -80,23 +80,17 @@
 	box-shadow:
 		inset 0 0 0 1px var(--l2),
 		0 1px 2px rgba(0, 0, 0, 0.03);
-	transition: box-shadow 0.15s;
+	transition: box-shadow 0.15s var(--ease);
+	/* opened from the keyboard (/ or ⌘F): in place, no arrival */
 	.kg.searching & {
 		display: flex;
-		animation: kgDrop 0.3s var(--out);
-	}
-}
-@keyframes kgDrop {
-	from {
-		opacity: 0;
-		transform: translateY(-6px);
 	}
 }
 .kg-search {
+	/* focused the moment it opens: an accent hairline, no glow */
 	&:focus-within {
-		box-shadow:
-			inset 0 0 0 1px rgb(from var(--accent) r g b/55%),
-			0 0 0 3px rgb(from var(--accent) r g b/12%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		transition: box-shadow 0s;
 	}
 	> .ico {
 		width: 13px;
@@ -203,15 +197,24 @@
 		right: 4px;
 		width: 1px;
 		background: var(--l3);
-		transition: background 0.15s;
 	}
-	&:hover::before,
-	&.dragging::before {
+	/* the grip line over the divider: there the frame the pointer is, gone over .15s */
+	&::after {
+		content: '';
+		position: absolute;
 		top: 4px;
 		bottom: 4px;
-		background: rgb(from var(--accent) r g b/80%);
-		width: 2px;
 		right: 3px;
+		width: 2px;
+		border-radius: 1px;
+		background: rgb(from var(--accent) r g b/80%);
+		opacity: 0;
+		transition: opacity 0.15s var(--ease);
+	}
+	&:hover::after,
+	&.dragging::after {
+		opacity: 1;
+		transition: opacity 0s;
 	}
 }
 .kg.resizing,
@@ -262,8 +265,10 @@
 	&:focus-visible {
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
 	}
-	&:focus .kg-row.sel {
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/70%);
+	/* the selected row's ring is the keyboard's (the Files tree's cursor ring); a click leaves the
+	   tint and the bar */
+	&:focus-visible .kg-row.sel {
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
 	}
 }
 .kg-rows {
@@ -276,29 +281,37 @@
 	display: flex;
 	align-items: stretch;
 	color: var(--t1);
+	/* commits and the working tree alike: the hover tint lands on the pointer's frame and eases off,
+	   a press tints deeper (its slot is the image layer) and lets go slowly */
+	background-image: linear-gradient(transparent, transparent);
+	transition:
+		background-color 0.15s var(--ease),
+		background-image 0.3s var(--out);
 	&:hover {
-		background: var(--l1);
+		background-color: var(--l1);
+		transition:
+			background-color 0s,
+			background-image 0.3s var(--out);
 	}
-	&.hit {
+	&:active {
+		background-image: linear-gradient(var(--l1), var(--l1));
+		transition:
+			background-color 0s,
+			background-image 0s;
+	}
+	/* search hits and the selection sit on a layer of their own (under the cells), so they change on
+	   the frame as j / k or a query moves them instead of fading with the hover tint */
+	&.hit::before,
+	&.sel::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
 		background: rgb(from var(--tg) r g b/8%);
 	}
-	&.sel {
+	&.sel::before {
 		background: light-dark(rgb(from var(--accent) r g b/8.5%), rgb(from var(--accent) r g b/14%));
-		&:hover {
-			background: light-dark(
-				rgb(from var(--accent) r g b/12%),
-				rgb(from var(--accent) r g b/18%)
-			);
-		}
-		&::before {
-			content: '';
-			position: absolute;
-			left: 0;
-			top: 0;
-			bottom: 0;
-			width: 2px;
-			background: var(--accent);
-		}
+		box-shadow: inset 2px 0 0 var(--accent);
 	}
 	&.cur::after {
 		content: '';
@@ -410,9 +423,20 @@
 	height: 16px;
 	font-size: 10px;
 	z-index: 1;
-	box-shadow: 0 0 0 2px var(--lc);
+	--av-ring: var(--lc);
+	box-shadow:
+		0 0 0 2px var(--av-ring),
+		0 0 0 2px rgb(from var(--av-ring) r g b/0%);
+	transition: box-shadow 0.15s var(--ease);
 	&.head {
-		box-shadow: 0 0 0 2px var(--accent);
+		--av-ring: var(--accent);
+	}
+	/* its row under the pointer: the ring gains a halo, at once */
+	.kg-row:hover & {
+		box-shadow:
+			0 0 0 2px var(--av-ring),
+			0 0 0 4.5px rgb(from var(--av-ring) r g b/24%);
+		transition: box-shadow 0s;
 	}
 }
 
@@ -447,14 +471,23 @@
 	background: rgb(from var(--lc) r g b/10%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--lc) r g b/26%);
 	transition:
-		background 0.12s,
-		box-shadow 0.12s;
+		background-color 0.15s var(--ease),
+		box-shadow 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:first-child {
 		flex: 0 1 auto;
 	}
 	&:hover {
 		background: rgb(from var(--lc) r g b/17%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--lc) r g b/42%);
+		transition:
+			background-color 0s,
+			box-shadow 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
 	.nm {
 		min-width: 0;
@@ -815,13 +848,12 @@
 	border-radius: 999px;
 	font: 500 11.5px/1 var(--sans);
 	color: var(--accent-ink);
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(18px) saturate(180%);
-	backdrop-filter: blur(18px) saturate(180%);
+	background: var(--pop-glass);
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
 	box-shadow:
 		0 0 0 1px rgb(from var(--accent) r g b/35%),
-		0 14px 30px -12px rgba(0, 0, 0, 0.35),
-		inset 0 1px 0 var(--glass-hi);
+		var(--pop-shadow);
 	animation: popIn 0.18s var(--out);
 }
 /* follows the font size (view/zoom.rs); refdrag.rs places it in its zoomed px */
@@ -1022,13 +1054,10 @@
 	place-items: center;
 	pointer-events: none;
 	color: var(--t2);
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 12px 30px -10px rgba(0, 0, 0, 0.3),
-		inset 0 1px 0 var(--glass-hi);
+	background: var(--pop-glass);
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	opacity: 0;
 	transition:
 		opacity 0.2s var(--ease),
@@ -1143,11 +1172,20 @@ html.glass .gb {
 		color: var(--t2);
 		white-space: nowrap;
 		transition:
-			background 0.15s,
-			color 0.15s;
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease),
+			transform 0.3s var(--out);
 		&:hover {
 			background: var(--l1);
 			color: var(--t1);
+			transition:
+				background-color 0s,
+				color 0s,
+				transform 0.3s var(--out);
+		}
+		&:active {
+			transform: scale(0.97);
+			transition: transform 0.1s var(--out);
 		}
 		&.gone {
 			display: none;
@@ -1173,6 +1211,7 @@ html.glass .gb {
 			display: inline-flex;
 			gap: 6px;
 			font: 10.5px var(--mono);
+			font-variant-numeric: tabular-nums;
 			color: var(--t3);
 			b {
 				font-weight: 500;
@@ -1218,6 +1257,7 @@ html.glass .gb {
 		align-items: center;
 		gap: 3px;
 		font: 500 10.5px/1 var(--mono);
+		font-variant-numeric: tabular-nums;
 		.n {
 			color: var(--accent-ink);
 		}
@@ -1243,4 +1283,52 @@ html.glass .gb {
 	to {
 		transform: rotate(360deg);
 	}
+}
+/* The equal icons of a group abut (History, Actions), so one hover plate serves them: it is there on
+   the frame the pointer enters, glides to the next icon on a snappy spring instead of flashing off
+   and on, and fades out behind the pointer. Each icon carries its plate; while the pointer is in the
+   group the others' wait collapsed against the edge facing the hovered icon (the left by default, the
+   right for the icons before it), so across neighbours it is one plate whose two ends travel. */
+.gb-grp > .gb-tb:not(.sy) {
+	z-index: 0;
+	&:hover {
+		background: transparent;
+	}
+	&::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		border-radius: inherit;
+		background: var(--l1);
+		opacity: 0;
+		pointer-events: none;
+		transition:
+			opacity 0.15s var(--ease),
+			transform 0s linear 0.15s,
+			clip-path 0s linear 0.15s;
+	}
+}
+.gb-grp:has(> .gb-tb:hover) > .gb-tb:not(.sy)::before {
+	transform: translateX(-100%);
+	clip-path: inset(0 0 0 100%);
+	transition:
+		transform 0.3s spring(300ms, 0.15),
+		clip-path 0.3s spring(300ms, 0.15),
+		opacity 0s linear 0.3s;
+}
+.gb-grp:has(> .gb-tb:nth-child(2):hover) > .gb-tb:not(.sy):nth-child(-n + 1)::before,
+.gb-grp:has(> .gb-tb:nth-child(3):hover) > .gb-tb:not(.sy):nth-child(-n + 2)::before,
+.gb-grp:has(> .gb-tb:nth-child(4):hover) > .gb-tb:not(.sy):nth-child(-n + 3)::before {
+	transform: translateX(100%);
+	clip-path: inset(0 100% 0 0);
+}
+.gb-grp:has(> .gb-tb:hover) > .gb-tb:not(.sy):hover::before {
+	transform: none;
+	clip-path: inset(0);
+	opacity: 1;
+	transition:
+		transform 0.3s spring(300ms, 0.15),
+		clip-path 0.3s spring(300ms, 0.15),
+		opacity 0s;
 }

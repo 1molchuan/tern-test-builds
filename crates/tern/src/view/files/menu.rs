@@ -14,7 +14,7 @@ use super::{
 use crate::{
 	filetree::{self, RootKey},
 	session::hosts,
-	view::{commands::Command, keymap::chord_label, menus},
+	view::{commands::Command, menus},
 };
 
 /// What the menu's rows act on.
@@ -35,7 +35,7 @@ fn row(label: &str, icon: Icon, keys: &str, run: impl Fn(&mut Tern) + 'static) -
 	if keys.is_empty() {
 		row
 	} else {
-		row.sub(chord_label(keys))
+		row.sub(menus::spelled(keys))
 	}
 }
 

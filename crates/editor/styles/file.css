@@ -119,16 +119,34 @@
 	border-radius: 5px;
 	color: var(--t3);
 	white-space: pre;
+	/* the plate is there at once and leaves over .15s; a press dips and lets go over .3s; the keyboard's ring is
+	   drawn inside the segment (the location clips what spills past its 24px) */
 	transition:
 		background 0.15s var(--ease),
-		color 0.15s var(--ease);
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		background: var(--l1);
 		color: var(--t1);
+		transition:
+			background 0s,
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
 	&.open {
 		background: var(--l2);
 		color: var(--t1);
+	}
+	&:focus-visible {
+		outline: none;
+		color: var(--t1);
+		box-shadow:
+			inset 0 0 0 1px var(--accent),
+			inset 0 0 0 3px rgb(from var(--accent) r g b/18%);
 	}
 }
 .ed-loc-name {
@@ -183,9 +201,8 @@
 	font: 12px var(--mono);
 	color: var(--t1);
 	background: var(--l1);
-	box-shadow:
-		inset 0 0 0 1px rgb(from var(--accent) r g b/45%),
-		0 0 0 3px rgb(from var(--accent) r g b/14%);
+	/* it shows focused: a hairline of accent, no glow */
+	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
 }
 .ed-bar {
 	&.loc-edit {
@@ -227,7 +244,7 @@
 	flex: none;
 	margin: 0 2px;
 	font: 11px var(--mono);
-	color: var(--t4);
+	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 	&:empty,
@@ -363,15 +380,15 @@
 @keyframes edFlash {
 	30% {
 		color: var(--warn);
-		background: rgba(214, 138, 0, 0.16);
+		background: rgb(from var(--warn) r g b/16%);
 		transform: scale(1.12);
 	}
 }
 .ed-chip {
 	&.warn {
 		color: var(--warn);
-		background: rgba(214, 138, 0, 0.1);
-		box-shadow: inset 0 0 0 1px rgba(214, 138, 0, 0.24);
+		background: rgb(from var(--warn) r g b/10%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/24%);
 	}
 	&.accent {
 		color: var(--accent-ink);
@@ -388,8 +405,10 @@
 }
 button.ed-chip {
 	cursor: default;
+	transition: background 0.15s var(--ease);
 	&:hover {
-		background: rgba(214, 138, 0, 0.16);
+		background: rgb(from var(--warn) r g b/16%);
+		transition: background 0s;
 	}
 }
 /* the git baseline: how many changes, against what (click: next change) */
@@ -414,12 +433,20 @@ button.ed-chip {
 		justify-content: center;
 		font-variant-numeric: tabular-nums;
 		color: var(--warn);
-		background: rgba(214, 138, 0, 0.12);
+		background: rgb(from var(--warn) r g b/12%);
 	}
 }
-button.ed-chip.git:hover {
-	background: var(--l2);
-	color: var(--t1);
+button.ed-chip.git {
+	transition:
+		background 0.15s var(--ease),
+		color 0.15s var(--ease);
+	&:hover {
+		background: var(--l2);
+		color: var(--t1);
+		transition:
+			background 0s,
+			color 0s;
+	}
 }
 
 /* ---------- disk bars */
@@ -434,8 +461,8 @@ button.ed-chip.git:hover {
 	padding: 0 8px 0 12px;
 	font-size: 12.5px;
 	color: var(--t1);
-	background: light-dark(rgba(214, 138, 0, 0.08), rgba(255, 178, 36, 0.08));
-	box-shadow: inset 0 -1px 0 light-dark(rgba(214, 138, 0, 0.2), rgba(255, 178, 36, 0.2));
+	background: rgb(from var(--warn) r g b/8%);
+	box-shadow: inset 0 -1px 0 rgb(from var(--warn) r g b/20%);
 	animation: edBar 0.28s var(--out);
 	&.deleted {
 		background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/8%));
@@ -544,13 +571,17 @@ button.ed-chip.git:hover {
 	min-width: min(280px, 100%);
 	max-width: min(480px, 100%);
 	border-radius: var(--r-card);
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
+	/* a card floating over the view: the host's popover glass, blur and shadow ladder where it names them (Tern's
+	   themes.css), else the kit's frost */
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	box-shadow: var(
+		--pop-shadow,
 		0 0 0 1px var(--l2),
 		0 18px 50px -12px rgba(0, 0, 0, 0.3),
-		inset 0 1px 0 var(--glass-hi);
+		inset 0 1px 0 var(--glass-hi)
+	);
 	animation: tnRise 0.32s var(--out);
 }
 .ed-err-ic,
@@ -712,7 +743,7 @@ button.ed-chip.git:hover {
 		background: rgb(from var(--bad) r g b/55%);
 	}
 	&.mine::before {
-		background: rgba(48, 164, 108, 0.55);
+		background: rgb(from var(--ok) r g b/55%);
 	}
 }
 .ed-cmp-count {
@@ -766,7 +797,7 @@ button.ed-chip.git:hover {
 		color: var(--t1);
 	}
 	&.add {
-		background: light-dark(rgba(48, 164, 108, 0.11), rgba(61, 214, 140, 0.12));
+		background: light-dark(rgb(from var(--ok) r g b/11%), rgb(from var(--ok) r g b/12%));
 		color: var(--t1);
 	}
 }

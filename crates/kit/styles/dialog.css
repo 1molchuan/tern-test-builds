@@ -226,20 +226,18 @@
 		opacity: 0.45;
 		pointer-events: none;
 	}
+	/* a destructive action says so in its ink, on that ink's tint: never a red slab. It stays the default, so Return
+	   still confirms what the user chose */
 	&.bad {
-		color: #fff;
-		background: var(--bad-fill);
-		box-shadow:
-			inset 0 1px 0 rgba(255, 255, 255, 0.3),
-			0 6px 18px -6px rgb(from var(--bad) r g b/60%);
+		color: var(--bad);
+		background: rgb(from var(--bad) r g b/10%);
+		--btn-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/24%);
 		&:hover {
-			box-shadow:
-				inset 0 1px 0 rgba(255, 255, 255, 0.3),
-				0 8px 22px -6px rgb(from var(--bad) r g b/75%);
+			background: rgb(from var(--bad) r g b/14%);
 		}
 		.kbd {
-			color: #fff;
-			background: rgba(0, 0, 0, 0.12);
+			color: inherit;
+			background: rgb(from var(--bad) r g b/10%);
 			box-shadow: none;
 		}
 	}
@@ -351,12 +349,7 @@
 			border-radius: 999px;
 			font-size: 13px;
 			font-weight: 500;
-			box-shadow: none;
-			&:focus-visible {
-				box-shadow:
-					0 0 0 1px var(--accent),
-					0 0 0 4px rgb(from var(--accent) r g b/18%);
-			}
+			--btn-shadow: 0 0 0 0 transparent;
 		}
 	}
 	.mdl-cancel {
@@ -371,16 +364,16 @@
 		min-width: 0;
 		color: #fff;
 		background: var(--accent-fill);
-		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 		&:hover {
 			background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 12%);
 		}
+		/* the destructive confirm: the capsule in the danger's ink on its tint, still the one filled action */
 		&.bad {
-			background: var(--bad-fill);
-			box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+			color: var(--bad);
+			background: rgb(from var(--bad) r g b/10%);
+			--btn-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/24%);
 			&:hover {
-				background: color-mix(in oklab, var(--bad-fill), light-dark(black, white) 12%);
-				box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+				background: rgb(from var(--bad) r g b/14%);
 			}
 		}
 	}

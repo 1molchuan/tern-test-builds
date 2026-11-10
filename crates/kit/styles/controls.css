@@ -16,10 +16,15 @@
 		&.open {
 			background: var(--l1);
 		}
+		/* the highlight lands and leaves with the pointer; a press tints a step deeper on its frame */
+		&:active {
+			background: var(--l2);
+		}
 		&.dis {
 			color: var(--t4);
 			cursor: default;
-			&:hover {
+			&:hover,
+			&:active {
 				background: none;
 			}
 			.ico,
@@ -35,6 +40,9 @@
 			&:hover,
 			&.sel {
 				background: light-dark(rgb(from var(--bad) r g b/9%), rgb(from var(--bad) r g b/12%));
+			}
+			&:active {
+				background: light-dark(rgb(from var(--bad) r g b/14%), rgb(from var(--bad) r g b/18%));
 			}
 		}
 	}
@@ -110,7 +118,9 @@
 	}
 }
 
-/* select: the current option on a card button; its menu is a .pop.sel-menu */
+/* select: the current option on a card button; its menu is a .pop.sel-menu. Its hairline firms with the pointer and
+   eases back; a press tints it on the pointerdown frame and never dips (its menu hangs from it), and it stays ringed
+   while the menu is open. Its shadow is --sel-shadow, so the theme's focus ring stacks over it */
 .sel-btn {
 	height: 30px;
 	max-width: 100%;
@@ -124,22 +134,30 @@
 	color: var(--t1);
 	white-space: nowrap;
 	background: light-dark(var(--card), var(--raise));
-	box-shadow:
-		inset 0 0 0 1px var(--l2),
-		0 1px 2px rgba(0, 0, 0, 0.04);
+	--sel-line: var(--l2);
+	--sel-shadow: inset 0 0 0 1px var(--sel-line), 0 1px 2px rgba(0, 0, 0, 0.04);
+	box-shadow: var(--sel-shadow);
 	transition:
-		box-shadow 0.15s,
-		background 0.15s,
-		transform 0.1s;
+		box-shadow 0.15s var(--ease),
+		background-color 0.15s var(--ease);
 	[data-theme='dark'] & {
-		box-shadow:
-			inset 0 0 0 1px var(--l2),
-			inset 0 1px 0 rgba(255, 255, 255, 0.04);
+		--sel-shadow: inset 0 0 0 1px var(--sel-line), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 	}
 	&:hover {
+		--sel-line: var(--l3);
+		transition:
+			box-shadow 0s,
+			background-color 0s;
+	}
+	&:active {
+		background: light-dark(var(--well), var(--l2));
+		transition: none;
+	}
+	&:focus-visible {
 		box-shadow:
-			inset 0 0 0 1px var(--l3),
-			0 1px 2px rgba(0, 0, 0, 0.05);
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%),
+			var(--sel-shadow);
 	}
 	&[aria-expanded='true'] {
 		box-shadow:
@@ -253,6 +271,9 @@
 	}
 	.cbx:hover & {
 		box-shadow: inset 0 0 0 1px var(--t4);
+		transition:
+			background 0.15s var(--ease),
+			box-shadow 0s;
 	}
 	.ico {
 		width: 11px;
@@ -264,6 +285,12 @@
 		transition:
 			opacity 0.12s,
 			transform 0.22s var(--out);
+	}
+	/* a press darkens the box on the pointerdown frame (15px is too small to dip) */
+	.cbx:active & {
+		background: var(--l2);
+		box-shadow: inset 0 0 0 1px var(--t3);
+		transition: none;
 	}
 }
 .cbx-dash {
@@ -284,6 +311,10 @@
 		box-shadow:
 			inset 0 0 0 1px rgba(0, 0, 0, 0.08),
 			0 1px 2px rgb(from var(--accent) r g b/30%);
+	}
+	&.on:active .cbx-box,
+	&.mixed:active .cbx-box {
+		background: color-mix(in oklab, var(--accent-fill), light-dark(black, white) 16%);
 	}
 	&.on .cbx-box .ico {
 		opacity: 1;
@@ -351,10 +382,11 @@
 		box-shadow:
 			0 0 0 0.5px rgba(0, 0, 0, 0.2),
 			0 1px 3px rgba(0, 0, 0, 0.18);
+		/* the grab swells fast (.drag) and lets go slowly */
 		transition:
 			left 0.14s var(--ease),
-			transform 0.15s var(--ease),
-			box-shadow 0.15s;
+			transform 0.3s var(--out),
+			box-shadow 0.15s var(--ease);
 	}
 	.sld-track:focus-visible .sld-thumb {
 		box-shadow:
@@ -364,7 +396,7 @@
 	&.drag {
 		.sld-fill,
 		.sld-thumb {
-			transition: transform 0.1s var(--ease);
+			transition: transform 0.1s var(--out);
 		}
 		.sld-thumb {
 			transform: scale(1.14);
@@ -473,11 +505,20 @@
 	background: var(--l2);
 	cursor: default;
 	transition:
-		background 0.15s,
-		color 0.15s;
+		background 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		color: var(--t1);
 		background: var(--l3);
+		transition:
+			background 0s,
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
 	.ico {
 		width: 10px;
@@ -561,9 +602,19 @@
 		border-radius: 3px;
 		color: var(--t3);
 		cursor: default;
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease);
 		&:hover {
 			color: var(--t1);
 			background: var(--l2);
+			transition:
+				background-color 0s,
+				color 0s;
+		}
+		/* a held step repeats: the tint holds a step deeper under the press */
+		&:active {
+			background: var(--l3);
 		}
 	}
 	.ico {
@@ -585,9 +636,18 @@
 	border-radius: 5px;
 	color: var(--t3);
 	cursor: default;
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease);
 	&:hover {
 		color: var(--t1);
 		background: var(--l1);
+		transition:
+			background-color 0s,
+			color 0s;
+	}
+	&:active {
+		background: var(--l2);
 	}
 	.ico {
 		width: 12px;
@@ -644,11 +704,20 @@
 	font-size: 12.5px;
 	color: var(--t2);
 	cursor: default;
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease);
 	&:hover,
 	&:focus-visible {
 		background: var(--l1);
 		color: var(--t1);
 		box-shadow: none;
+		transition:
+			background-color 0s,
+			color 0s;
+	}
+	&:active {
+		background: var(--l2);
 	}
 	&.on {
 		color: var(--t1);
@@ -758,7 +827,8 @@ button.cp-sw:hover {
 	}
 }
 .kit-empty.error {
-	.kit-empty-icon, .kit-empty-title {
+	.kit-empty-icon,
+	.kit-empty-title {
 		color: var(--bad);
 	}
 }
@@ -774,11 +844,26 @@ button.cp-sw:hover {
 	border-radius: var(--r-chip);
 	color: var(--t2);
 	background: var(--chip-bg);
-	.ico { width: 12px; height: 12px; }
-	&[data-tone="accent"] { color: var(--accent); background: rgb(from var(--accent) r g b / 10%); }
-	&[data-tone="success"] { color: var(--ok); background: rgb(from var(--ok) r g b / 10%); }
-	&[data-tone="warning"] { color: var(--warn); background: rgb(from var(--warn) r g b / 10%); }
-	&[data-tone="danger"] { color: var(--bad); background: rgb(from var(--bad) r g b / 10%); }
+	.ico {
+		width: 12px;
+		height: 12px;
+	}
+	&[data-tone='accent'] {
+		color: var(--accent);
+		background: rgb(from var(--accent) r g b / 10%);
+	}
+	&[data-tone='success'] {
+		color: var(--ok);
+		background: rgb(from var(--ok) r g b / 10%);
+	}
+	&[data-tone='warning'] {
+		color: var(--warn);
+		background: rgb(from var(--warn) r g b / 10%);
+	}
+	&[data-tone='danger'] {
+		color: var(--bad);
+		background: rgb(from var(--bad) r g b / 10%);
+	}
 }
 .kit-chip-dismiss {
 	min-width: 20px;
@@ -802,19 +887,31 @@ button.cp-sw:hover {
 	color: var(--t1);
 	white-space: nowrap;
 	background: light-dark(var(--card), var(--raise));
-	box-shadow:
-		inset 0 0 0 1px var(--l2),
-		0 1px 2px rgba(0, 0, 0, 0.04);
-	transition: box-shadow 0.15s;
+	--cw-line: var(--l2);
+	--cw-shadow: inset 0 0 0 1px var(--cw-line), 0 1px 2px rgba(0, 0, 0, 0.04);
+	box-shadow: var(--cw-shadow);
+	transition:
+		box-shadow 0.15s var(--ease),
+		background-color 0.15s var(--ease);
 	[data-theme='dark'] & {
-		box-shadow:
-			inset 0 0 0 1px var(--l2),
-			inset 0 1px 0 rgba(255, 255, 255, 0.04);
+		--cw-shadow: inset 0 0 0 1px var(--cw-line), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 	}
 	&:hover {
+		--cw-line: var(--l3);
+		transition:
+			box-shadow 0s,
+			background-color 0s;
+	}
+	/* like the select: its picker hangs from it, so a press tints and never dips */
+	&:active {
+		background: light-dark(var(--well), var(--l2));
+		transition: none;
+	}
+	&:focus-visible {
 		box-shadow:
-			inset 0 0 0 1px var(--l3),
-			0 1px 2px rgba(0, 0, 0, 0.05);
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%),
+			var(--cw-shadow);
 	}
 	&.empty .v {
 		font-family: var(--sans);
@@ -981,6 +1078,7 @@ button.cp-sw:hover {
 		transition: background-color 0.15s var(--ease);
 		&:hover {
 			background: var(--l1);
+			transition: background-color 0s;
 		}
 		&:active {
 			background: var(--l2);

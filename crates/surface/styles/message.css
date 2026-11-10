@@ -23,7 +23,7 @@
 	align-items: start;
 	min-width: 0;
 	padding-top: 12px;
-	animation: sf-msg-arrive 0.28s var(--out) both;
+	animation: sf-msg-arrive 0.28s var(--out) backwards;
 
 	&:first-child {
 		padding-top: 0;
@@ -147,10 +147,15 @@
 			color: var(--t1);
 			background: var(--l2);
 			box-shadow: inset 0 0 0 1px var(--l3);
+			transition:
+				background-color 0s,
+				box-shadow 0s,
+				color 0s,
+				transform 0.3s var(--out);
 		}
 		&:active {
-			transform: scale(0.92);
-			transition-duration: 0s;
+			transform: scale(0.97);
+			transition: transform 0.1s var(--out);
 		}
 		&.on {
 			color: var(--accent-ink, var(--accent));
@@ -185,7 +190,8 @@
 		gap: 2px;
 		margin-left: -4px;
 		opacity: 0;
-		transition: opacity 0.16s var(--ease) 0.4s;
+		/* out: a plain fade, half the way in, after the linger */
+		transition: opacity 0.1s var(--ease) 0.4s;
 		user-select: none;
 		-webkit-user-select: none;
 
@@ -197,7 +203,7 @@
 	&.reveal .sf-msg-acts,
 	& .sf-msg-acts:focus-within {
 		opacity: 1;
-		transition-delay: 0s;
+		transition: opacity 0.18s var(--out);
 	}
 	&:hover .sf-msg-acts > *,
 	&.reveal .sf-msg-acts > *,
@@ -228,7 +234,8 @@
 				transform 0.3s var(--out);
 		}
 		&:active {
-			transform: scale(0.9);
+			background: var(--l2);
+			transform: scale(0.97);
 			transition: transform 0.1s var(--out);
 		}
 		& .ico {
@@ -398,14 +405,15 @@
 	}
 }
 
+/* a message resolves where it stands, out of a small blur: text never slides in */
 @keyframes sf-msg-arrive {
 	from {
 		opacity: 0;
-		transform: translateY(6px);
+		filter: blur(3px);
 	}
 	to {
 		opacity: 1;
-		transform: none;
+		filter: blur(0px);
 	}
 }
 

@@ -60,8 +60,8 @@ pub(super) enum FocusType {
 
 /// Blink's `:focus-visible` rule (`MatchesFocusVisiblePseudoClass`) for the
 /// focused `node`: the window is key, and the node takes text (a text field
-/// or an edit context), or the last user focus change was not a mouse click,
-/// or a qualifying key went down since then.
+/// or an edit context), or no pointer pressed or moved focus last
+/// ([`pointer_pressed`]), or a qualifying key went down since then.
 fn focus_visible(doc: &Document, node: NodeId) -> bool {
 	let input = &doc.input;
 	!input.window_blurred
@@ -86,6 +86,21 @@ pub(super) fn update_visible(doc: &mut Document) {
 pub(super) fn key_pressed(doc: &mut Document, ctrl: bool, alt: bool, meta: bool) {
 	if !ctrl && !alt && !meta && !doc.input.had_keyboard_event {
 		doc.input.had_keyboard_event = true;
+		update_visible(doc);
+	}
+}
+
+/// A primary pointer went down, before the press is dispatched: until the
+/// next qualifying key, focus shows no ring outside text fields, wherever it
+/// sits and however the press moves it.
+///
+/// Blink notes a click only when its default action moves focus. A list or
+/// tree that keeps focus on its root, or takes it from its own press handler,
+/// never gets there, so a click after typing ringed the clicked row.
+pub(super) fn pointer_pressed(doc: &mut Document) {
+	if !doc.input.last_focus_mouse || doc.input.had_keyboard_event {
+		doc.input.last_focus_mouse = true;
+		doc.input.had_keyboard_event = false;
 		update_visible(doc);
 	}
 }
@@ -221,8 +236,9 @@ impl Document {
 	/// Focuses `node` (DOM `el.focus()`); only focusable elements (`<input>`,
 	/// `<button>`, `a[href]`, edit contexts, `tabindex`) take focus.
 	/// `:focus-visible` follows Blink: text fields and edit contexts always,
-	/// other elements unless the last user focus
-	/// change was a click with no key pressed since. The Focus/Blur events are
+	/// other elements unless a pointer pressed or moved focus last with no
+	/// key pressed since (any primary press counts, not only one whose
+	/// default action moves focus). The Focus/Blur events are
 	/// delivered by the next [`crate::Ui::handle_input`] or
 	/// [`crate::Ui::dispatch_pending`].
 	pub fn focus(&mut self, node: NodeId) {

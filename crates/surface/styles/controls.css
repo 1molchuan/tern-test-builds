@@ -23,12 +23,13 @@
 	color: var(--t2);
 	background: var(--chip-bg, var(--l1));
 	box-shadow: inset 0 0 0 1px var(--l2);
-	/* the press lands at once; the hover fades out, the release settles */
+	/* the tint lands with the pointer and eases out behind it; the press dips at once and lets go
+	   slowly (each written as the destination state's transition) */
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease),
 		box-shadow 0.15s var(--ease),
-		transform 0.3s var(--ease);
+		transform 0.3s var(--out);
 }
 /* in a column it keeps its width (a grown one fills its main axis only) */
 :where(.sf-col, .sf-card-body, .sf-section-body, .sf-ov-body) > .sf-button {
@@ -37,10 +38,15 @@
 .sf-button:hover {
 	color: var(--t1);
 	background: var(--l2);
+	transition:
+		background-color 0s,
+		color 0s,
+		box-shadow 0s,
+		transform 0.3s var(--out);
 }
 .sf-button:active {
-	transform: scale(0.98);
-	transition-duration: 0s;
+	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
 }
 /* one of a region's own blocks spans the pane (main lays its blocks out full width): it only
    tints, as wide things do, since the press scale would pull its edges out from under the
@@ -155,15 +161,27 @@
 .sf-button:is(.disabled, .busy) {
 	transform: none;
 }
+/* disabled: no lift and no answer to the pointer, not only dimmer */
 .sf-button.disabled {
 	opacity: 0.45;
+	box-shadow: inset 0 0 0 1px var(--l1);
+	cursor: default;
 }
 .sf-button.disabled:hover {
 	color: var(--t2);
 	background: var(--chip-bg, var(--l1));
 }
+.sf-button.disabled[data-variant='quiet'],
 .sf-button.disabled[data-variant='quiet']:hover {
 	background: transparent;
+	box-shadow: none;
+}
+/* keyboard focus: the app's ring, over whatever shadow the variant carries */
+.sf-button:focus-visible {
+	outline: none;
+	box-shadow:
+		0 0 0 1px var(--accent),
+		0 0 0 4px rgb(from var(--accent) r g b/18%) !important;
 }
 
 /* ---------- stats (kinds/stats.rs): a strip of tiles, label over a large tabular value and a sub

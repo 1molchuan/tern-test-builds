@@ -151,10 +151,12 @@ pub fn sync(
 }
 
 /// Marks a field whose `/regex/` does not compile (it would fail the
-/// query) invalid, titled with why.
+/// query) invalid, titled with why, and one holding a filter `has-text`
+/// (it keeps its box at rest, sqlite-columns.css).
 fn mark(ui: &mut Ui<Tern>, field: FieldHandle, text: &str) {
 	let error = invalid(text);
 	field.set_invalid(ui, error.is_some());
+	ui.toggle_class(field.root, "has-text", !text.is_empty());
 	match error {
 		Some(e) => ui.set_attr(field.input, "title", format!("Invalid regular expression: {e}")),
 		None => ui.set_attr(field.input, "title", "Filter  ⌃⇧F · right-click for expressions"),

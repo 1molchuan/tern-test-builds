@@ -56,17 +56,20 @@
 		box-shadow: 0 0 0 1px light-dark(var(--l1), var(--l2));
 		overflow: hidden;
 	}
-	/* narrow windows: the pane floats over the stage (glass) instead of pushing it */
+	/* narrow windows: the pane floats over the stage instead of pushing it, on the popovers' glass with their
+	   shadow ladder turned to its open side */
 	html.ft-over & {
 		right: auto;
 		left: 0;
 		z-index: 40;
-		background: var(--pop-bg);
-		backdrop-filter: blur(24px) saturate(180%);
+		background: var(--pop-glass, var(--pop-bg));
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
 		box-shadow:
-			0 0 0 1px var(--l2),
-			18px 0 50px -12px rgba(0, 0, 0, 0.3),
-			inset 0 1px 0 var(--glass-hi);
+			0 0 0 1px light-dark(var(--l2), var(--l3)),
+			inset 0 1px 0 var(--glass-hi),
+			1px 0 2px light-dark(rgb(0 0 0/7%), rgb(0 0 0/40%)),
+			12px 0 28px -10px light-dark(rgb(0 0 0/22%), rgb(0 0 0/60%));
 	}
 	/* show/hide: the pane slides within the room the stage's margin makes: the stage narrows, then the pane slides in.
      Hiding gives the room back at once and the pane rides out past the panel's edge (a transform from Rust), glued to
@@ -94,10 +97,10 @@
 
 /* ---------- header: root · host · tools (shown on hover, so keyboard use keeps the whole name) */
 /* the tools overlay the header's right end (.ft-tools): at rest the name keeps all but the Hide button's room (and a
-   pressed pin's, .pinned); on hover the rest fade in over the name's tail with opacity alone, so nothing reflows.
-   The name's tail fades out under them with a mask (a painted fade would show as a patch on glass): --ft-tl is how
-   far before the title's end the tools start (their 18px lead-in, then the first button); each plugin button
-   (--ft-pb counts them, .ft-plugins) adds its 26px and a 7px gap */
+   pressed pin's, .pinned); on hover the rest fade in beside it with opacity alone. The title gives them their room
+   and a long name gives way in its middle, keeping its tail (.mid: span.h ends in the ellipsis, span.t stays whole;
+   view/files/mod.rs name_tail): --ft-tl is how far before the title's end the tools start (their 18px lead-in, then
+   the first button); each plugin button (--ft-pb counts them, .ft-plugins) adds its 26px and a 7px gap */
 .ft-head {
 	position: relative;
 	height: 40px;
@@ -137,6 +140,22 @@
 	min-width: 0;
 	flex: 0 1 auto;
 	transition: opacity 0.18s var(--ease);
+	&.mid {
+		display: flex;
+		.h,
+		.t {
+			white-space: pre;
+		}
+		.h {
+			flex: 0 1 auto;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		.t {
+			flex: none;
+		}
+	}
 }
 .ft-host {
 	display: none;
@@ -166,13 +185,13 @@
 	display: flex;
 	align-items: center;
 	gap: 7px;
+	/* the tools' room, less their lead-in: the name ends 8px before the first button. It gives the room at once
+	   and takes it back only when the tools have faded (.15s), so the two never overlap */
+	transition: padding-right 0s 0.15s;
 	.ft:hover &,
 	.ft-head:focus-within & {
-		mask-image: linear-gradient(
-			90deg,
-			#000 calc(100% - var(--ft-tl)),
-			transparent calc(100% - var(--ft-tl) + 18px)
-		);
+		padding-right: calc(var(--ft-tl) - 10px);
+		transition: padding-right 0s;
 	}
 }
 .ft-tools {
@@ -186,31 +205,51 @@
 	gap: 7px;
 	padding-left: 18px;
 }
-/* a hidden tool is also scaled to nothing (no hits over the name), once its fade out ends */
+/* a hidden tool is also scaled to nothing (no hits over the name), once its fade out ends: by `scale`, so the
+   press keeps the button's own transform (the kit's .icon-btn). These rules set the whole transition list, so
+   they carry the kit's recipe too: the plate there at once, gone over .15s, the press let go over .3s */
 .ft-hb {
 	width: 26px;
 	height: 26px;
 	flex: none;
 	color: var(--t3);
 	opacity: 0;
-	transform: scale(0);
+	scale: 0;
 	transition:
 		opacity 0.15s var(--ease),
-		transform 0s 0.15s,
-		background 0.15s,
-		color 0.15s;
+		scale 0s 0.15s,
+		background 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 }
 .ft:hover .ft-rv,
 .ft-hb.on,
 .ft-hb:focus-visible,
 .ft-hb.ft-hide {
 	opacity: 1;
-	transform: none;
+	scale: 1;
 	transition:
 		opacity 0.15s var(--ease),
-		transform 0s,
-		background 0.15s,
-		color 0.15s;
+		scale 0s,
+		background 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
+}
+.ft .ft-hb {
+	&:hover {
+		transition:
+			opacity 0.15s var(--ease),
+			scale 0s,
+			background 0s,
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transition:
+			opacity 0.15s var(--ease),
+			scale 0s,
+			transform 0.1s var(--out);
+	}
 }
 .ft-hb {
 	&.on {
@@ -276,8 +315,9 @@
 	place-items: center;
 	color: var(--t3);
 	transition:
-		background 0.15s,
-		color 0.15s;
+		background 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	.ico {
 		width: 14px;
 		height: 14px;
@@ -285,6 +325,13 @@
 	&:hover {
 		color: var(--t1);
 		background: var(--l1);
+		transition:
+			background 0s,
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transition: transform 0.1s var(--out);
 	}
 	&.on {
 		color: var(--t1);
@@ -292,7 +339,9 @@
 	}
 	&:focus-visible {
 		outline: none;
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
 	}
 }
 .ft-tab {
@@ -350,6 +399,7 @@
 		flex: none;
 		white-space: nowrap;
 		font-variant-numeric: tabular-nums;
+		color: var(--t3);
 	}
 }
 
@@ -363,6 +413,12 @@
 	padding: 0 12px 0 13px;
 	color: var(--t4);
 	box-shadow: inset 0 -1px 0 var(--l1);
+	/* focus is the field's hairline in the accent, no glow: there at once, let go over .15s */
+	transition: box-shadow 0.15s var(--ease);
+	&:focus-within {
+		box-shadow: inset 0 -1px 0 rgb(from var(--accent) r g b/55%);
+		transition: box-shadow 0s;
+	}
 	&[hidden] {
 		display: none;
 	}
@@ -408,14 +464,21 @@
 	padding-bottom: 6px;
 }
 /* the selection's label color changes at once (macOS source lists), only the background fades: a color transition
-   would restyle the label on every frame of it; the indent is the chevron's margin (rows.rs), not kit's `--d` padding */
+   would restyle the label on every frame of it; the indent is the chevron's margin (rows.rs), not kit's `--d` padding.
+   The hover tint is there at once and leaves over .15s; a press tints deeper (a row never scales) */
 .ft-row {
 	cursor: default;
 	padding-left: 10px;
 	padding-right: 8px;
-	transition: background-color 0.12s;
+	transition: background-color 0.15s var(--ease);
+	&:hover {
+		transition: background-color 0s;
+	}
+	/* the keyboard's ring is the row's ::after (below), not the theme's outer ring, which the scroller would clip
+	   to two lines */
 	&:focus-visible {
 		outline: none;
+		box-shadow: none;
 	}
 	/* every part of a row declares a display blockification keeps (flex items are blocks anyway): showing a spare slot
      (kit's [hidden] off) then restyles the row alone, not each part */
@@ -425,6 +488,11 @@
 	}
 	&.leaf .tw {
 		visibility: hidden;
+	}
+	/* a row element that took another entry (the pool's rows shift under a fold) shows its chevron as it is: only
+	   the folder that folded turns its own (rows.rs) */
+	&.swap .tw {
+		transition: none;
 	}
 }
 /* a definite box an icon theme's background-image fills (its data-* attributes name the entry: rows.rs) */
@@ -470,10 +538,11 @@
 		text-decoration: underline;
 		text-decoration-color: var(--l3);
 	}
+	/* a filter hit: the accent ink and a weight step, which reads where the light theme's ink alone was lost */
 	mark {
 		background: none;
 		color: var(--accent-ink);
-		font-weight: inherit;
+		font-weight: 550;
 	}
 	/* a file's name cut short in the middle (rows.rs ext_at): the stem gives way and ends in the ellipsis, the
 	   extension keeps its width (any shrink would cut it too), up to 60% of the label: a longer one is cut as well */
@@ -497,7 +566,7 @@
 .ft-meta,
 .ft-row .ft-meta {
 	font: 11px var(--mono);
-	color: var(--t4);
+	color: var(--t3);
 }
 .ft-row {
 	.ft-meta {
@@ -531,16 +600,20 @@
 .ft-row.here-in .ft-here svg {
 	display: none;
 }
+/* the git mark keeps one column, the row's last (8px: a glyph's advance, a folder's dot and its margins): the
+   open file's dot stands before it, never between it and the edge */
 .ft-st {
 	display: block;
 	flex: none;
-	min-width: 8px;
+	order: 2;
+	width: 8px;
 	text-align: center;
 	font: 11px var(--mono);
 }
 .ft-dot {
 	display: none;
 	flex: none;
+	order: 1;
 	width: 5px;
 	height: 5px;
 	border-radius: 50%;
@@ -579,7 +652,6 @@
 	&.dir.s-stg .ft-st,
 	&.dir.s-new .ft-st,
 	&.dir.s-bad .ft-st {
-		min-width: 6px;
 		width: 6px;
 		height: 6px;
 		border-radius: 50%;
@@ -636,37 +708,73 @@
      row, its label (inherits the row's color) and its icon, nothing else: every other part of the row sets its own
      color, and no other rule tests .on (the engine restyles only what a changed class can reach). */
 	.ft &.on {
-		background-color: var(--l2);
-		box-shadow: none;
 		color: var(--t1);
+		&::before {
+			background-color: var(--l2);
+			background-image: none;
+		}
+		&:active::before {
+			background-color: var(--l3);
+		}
 	}
 }
+/* selected: the tint and its 2px leading bar, on the kit's selection layer (.tree-row.on::before, which no
+   transition touches; the background is the hover plate's alone), so the row a key moves the selection off shows
+   none of it on the next frame. The ring is the keyboard's alone (:focus-visible): the house ring
+   drawn inside the row, clear of the pane's edges and its rounded corners, its halo ending at the row's own edge
+   so the scroller never clips it */
 .ft {
 	.ft-row.on .ft-ic > .ico {
 		color: var(--t2);
 	}
 	&.focus .ft-row {
 		&.on {
-			background-color: rgb(from var(--accent) r g b/10%);
-			box-shadow: inset 2px 0 0 var(--accent);
+			&::before {
+				background-color: rgb(from var(--accent) r g b/10%);
+				background-image: linear-gradient(var(--accent), var(--accent));
+			}
 			.ft-ic > .ico {
 				color: var(--accent);
 			}
+			&:active::before {
+				background-color: rgb(from var(--accent) r g b/16%);
+			}
 		}
-		&.cursor:focus-visible {
+	}
+	.ft-row {
+		&:focus-visible::after {
+			content: '';
+			position: absolute;
+			inset: 3px 5px;
+			border-radius: 5px;
+			pointer-events: none;
 			box-shadow:
-				inset 2px 0 0 var(--accent),
-				inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
+				0 0 0 1px var(--accent),
+				0 0 0 3px rgb(from var(--accent) r g b/18%);
+		}
+		/* a fold from the keyboard just shows: the chevron turns at once, as its rows arrive (mod.rs sync_rows) */
+		&:focus-visible .tw {
+			transition: none;
 		}
 	}
 }
-/* drop targets */
+/* drop targets: the row tints and wears a ring drawn inside it, as the keyboard's (clear of the pane's edges); the
+   whole tree taking the drop tints faintly inside its hairline */
 .ft-row.drop {
 	background-color: rgb(from var(--accent) r g b/14%);
-	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/50%);
+	box-shadow: none;
 	color: var(--t1);
+	&::after {
+		content: '';
+		position: absolute;
+		inset: 2px 4px;
+		border-radius: 5px;
+		pointer-events: none;
+		box-shadow: 0 0 0 1px rgb(from var(--accent) r g b/55%);
+	}
 }
 .ft-body.drop {
+	background-color: rgb(from var(--accent) r g b/5%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
 }
 
@@ -709,18 +817,19 @@
 	border-radius: 7px;
 	font: 11.5px/22px var(--mono);
 	color: var(--t1);
-	background: var(--pop-bg);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 8px 24px -10px rgba(0, 0, 0, 0.3);
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	&.on {
 		display: block;
 		animation: ft-ta 0.16s var(--out) both;
 	}
 	&.miss {
 		color: var(--bad);
-		box-shadow: 0 0 0 1px rgba(255, 80, 80, 0.35);
+		box-shadow:
+			0 0 0 1px rgb(from var(--bad) r g b/35%),
+			var(--pop-shadow);
 	}
 }
 @keyframes ft-ta {
@@ -800,10 +909,24 @@
 .ft-nomatch {
 	padding: 12px 14px;
 	font-size: 12.5px;
+	line-height: 16px;
 	color: var(--t3);
 	em {
 		font-style: normal;
 		color: var(--t1);
+	}
+	/* what to do about it: the key that clears the filter, as a keycap */
+	.ft-nomatch-h {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin-top: 8px;
+		font-size: 12px;
+		.kbd {
+			height: 18px;
+			min-width: 18px;
+			font-size: 10.5px;
+		}
 	}
 }
 
@@ -816,9 +939,10 @@
 	right: -4px;
 	width: 7px;
 	cursor: col-resize;
-	transition: background 0.15s;
+	transition: background 0.15s var(--ease);
 	&:hover,
 	&.dragging {
+		transition: background 0s;
 		background: linear-gradient(
 			90deg,
 			transparent 3px,
@@ -866,9 +990,12 @@
 	border-radius: 6px;
 	font-size: 11.5px;
 	color: var(--bad);
-	background: var(--pop-bg);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow: 0 0 0 1px rgba(255, 80, 80, 0.3);
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow:
+		0 0 0 1px rgb(from var(--bad) r g b/30%),
+		var(--pop-shadow);
 	&[hidden] {
 		display: none;
 	}
@@ -937,11 +1064,10 @@ html.lay-studio .tb-files {
 	color: var(--t1);
 	white-space: nowrap;
 	pointer-events: none;
-	background: var(--pop-bg);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 12px 30px -12px rgba(0, 0, 0, 0.3);
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	zoom: var(--tn-zoom, 1);
 	.tn-pane.no-drop & {
 		display: block;

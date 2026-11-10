@@ -55,7 +55,8 @@
 	white-space: nowrap;
 	transition:
 		background 0.15s var(--ease),
-		color 0.15s var(--ease);
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&::after {
 		content: '';
 		position: absolute;
@@ -65,12 +66,24 @@
 		width: 1px;
 		background: var(--l2);
 	}
-	&:hover {
+	/* under the pointer, and for as long as its popover shows (hosts.rs
+	   sets aria-expanded, as the bell's button has it) */
+	&:hover,
+	&[aria-expanded='true'] {
 		color: var(--t1);
 		background: var(--l1);
+		transition:
+			background 0s,
+			color 0s,
+			transform 0.3s var(--out);
 	}
 	&:active {
+		background: var(--l2);
 		transform: scale(0.97);
+		transition:
+			background 0s,
+			color 0s,
+			transform 0.1s var(--out);
 	}
 	&:focus-visible {
 		outline: none;
@@ -104,12 +117,22 @@
 	padding: 0 5px;
 	margin-right: 6px;
 	border-radius: 8px;
-	transition: background 0.15s var(--ease);
-	&:hover {
+	transition:
+		background 0.15s var(--ease),
+		transform 0.3s var(--out);
+	&:hover,
+	&[aria-expanded='true'] {
 		background: var(--l1);
+		transition:
+			background 0s,
+			transform 0.3s var(--out);
 	}
 	&:active {
+		background: var(--l2);
 		transform: scale(0.97);
+		transition:
+			background 0s,
+			transform 0.1s var(--out);
 	}
 	&:focus-visible {
 		outline: none;
@@ -259,14 +282,13 @@ html.lay-rail.tabs-h .tn-peers {
 	flex-direction: column;
 	border-radius: 14px;
 	overflow: hidden;
-	background: var(--pop-bg);
-	/* Only the small, source-anchored host card refracts. */
-	-webkit-backdrop-filter: blur(28px) saturate(160%) analytic-lens(10px, 1px 1px 1px);
-	backdrop-filter: blur(28px) saturate(160%) analytic-lens(10px, 1px 1px 1px);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 24px 60px -16px light-dark(rgba(0, 0, 0, 0.32), rgba(0, 0, 0, 0.75)),
-		inset 0 1px 0 var(--glass-hi);
+	/* the house floating material (themes.css), as the menus have it: its
+	   glass, blur, rim and shadow ladder, which go opaque with the tokens
+	   under reduced transparency and more contrast */
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	animation: tnHpIn 0.28s spring(280ms, 0);
 	transform-origin: 0 0;
 	zoom: var(--tn-zoom, 1);
@@ -277,24 +299,13 @@ html.lay-rail.tabs-h .tn-peers {
 		transform: scale(0.97) translateY(-4px);
 	}
 }
-/* The lens is optional material, never a prerequisite for reading. */
 @media (prefers-reduced-motion: reduce) {
 	.tn-hp {
 		animation: none;
 	}
 }
-@media (prefers-reduced-transparency: reduce) {
-	html.tn-themed .tn-hp {
-		background: var(--tn-pop);
-		-webkit-backdrop-filter: none;
-		backdrop-filter: none;
-	}
-}
 @media (prefers-contrast: more) {
 	html.tn-themed .tn-hp {
-		background: var(--tn-pop);
-		-webkit-backdrop-filter: none;
-		backdrop-filter: none;
 		outline: 1px solid var(--t2);
 	}
 }
@@ -330,16 +341,23 @@ html.lay-rail.tabs-h .tn-peers {
 	letter-spacing: -0.01em;
 	color: var(--t1);
 }
+/* one line of text after its dot (not a flex row, whose bare text takes
+   no ellipsis): a long reason ends in one instead of at the card's edge */
 .tn-hp-state {
-	display: flex;
-	align-items: center;
-	gap: 6px;
+	/* 3px of room inside the clip for the dot's halo */
+	margin-left: -3px;
+	padding-left: 3px;
 	font-size: 12px;
+	line-height: 16px;
 	color: var(--t3);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	font-variant-numeric: tabular-nums;
+	.tn-hdot {
+		margin-right: 6px;
+		vertical-align: 0.5px;
+	}
 }
 .tn-hp-sec {
 	padding: 10px 14px 4px;
@@ -392,6 +410,10 @@ html.lay-rail.tabs-h .tn-peers {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+/* What `tern whoami` prints, a fact to a span (hosts.rs `whoami`: who, how,
+   from where, as whom). A fact is one piece: the line breaks between facts,
+   as evenly as they allow, never inside one; only a fact wider than the
+   box (a key's fingerprint) wraps in itself. */
 .tn-hp-whoami {
 	margin: 4px 14px 10px;
 	padding: 7px 9px;
@@ -399,8 +421,15 @@ html.lay-rail.tabs-h .tn-peers {
 	background: var(--well);
 	font: 11.5px/1.45 var(--mono);
 	color: var(--t2);
+	text-wrap: balance;
 	user-select: text;
 	box-shadow: inset 0 0 0 1px var(--l1);
+	> span {
+		display: inline-block;
+		max-width: 100%;
+		overflow-wrap: anywhere;
+		vertical-align: top;
+	}
 }
 .tn-hp-none {
 	padding: 2px 14px 10px;
@@ -475,24 +504,28 @@ html.lay-rail.tabs-h .tn-peers {
 		box-shadow: none;
 	}
 }
+/* The actions are a menu's rows (overlays.css `.pop .mi`): 28px, the row
+   under the pointer or the keys a tint that lands and leaves with it, no
+   ring inside the card; a press tints a step deeper on its frame. */
 .tn-hp-act {
 	display: flex;
 	align-items: center;
 	gap: 9px;
-	height: 32px;
+	height: 28px;
 	padding: 0 8px;
-	border-radius: 7px;
+	border-radius: 6px;
 	font-size: 13px;
 	color: var(--t1);
 	text-align: left;
-	transition: background 0.15s var(--ease);
+	white-space: nowrap;
 	&:hover,
 	&:focus-visible {
 		outline: none;
 		background: var(--l1);
+		box-shadow: none;
 	}
 	&:active {
-		transform: scale(0.99);
+		background: var(--l2);
 	}
 	.lbl {
 		flex: 1;
@@ -500,6 +533,26 @@ html.lay-rail.tabs-h .tn-peers {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	/* the shortcut: the menus' keycaps (`.pop .mi > .sub`) */
+	.tn-keys {
+		padding-left: 14px;
+		.kbds {
+			gap: 2px;
+			margin-right: -3px;
+		}
+		.kbd {
+			min-width: 18px;
+			height: 18px;
+			padding: 0 4px;
+			font-size: 10.5px;
+			color: var(--t3);
+		}
+	}
+	&:hover .tn-keys .kbd,
+	&:focus-visible .tn-keys .kbd {
+		color: var(--t2);
+		background: light-dark(var(--card), var(--l2));
 	}
 }
 .tn-hp-act-ic {
@@ -512,9 +565,18 @@ html.lay-rail.tabs-h .tn-peers {
 		height: 15px;
 	}
 }
-.tn-hp-act.danger,
-.tn-hp-act.danger .tn-hp-act-ic {
-	color: var(--bad);
+.tn-hp-act.danger {
+	&,
+	.tn-hp-act-ic {
+		color: var(--bad);
+	}
+	&:hover,
+	&:focus-visible {
+		background: light-dark(rgb(from var(--bad) r g b/9%), rgb(from var(--bad) r g b/12%));
+	}
+	&:active {
+		background: light-dark(rgb(from var(--bad) r g b/14%), rgb(from var(--bad) r g b/18%));
+	}
 }
 
 /* ---------- Add remote host */
@@ -536,6 +598,18 @@ html.lay-rail.tabs-h .tn-peers {
 }
 .tn-hd {
 	min-width: 0;
+	/* focus starts in the Host field: a hairline of accent, no glow
+	   (prefs.css `.pf-search`) */
+	.fld {
+		transition: box-shadow 0.15s var(--ease);
+		&:focus-within {
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+			transition: box-shadow 0s;
+		}
+		&.bad:focus-within {
+			box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/70%);
+		}
+	}
 }
 .tn-hd-step {
 	display: flex;
@@ -632,11 +706,19 @@ html.lay-rail.tabs-h .tn-peers {
 	border-radius: 7px;
 	text-align: left;
 	color: var(--t1);
+	/* a list the arrows walk: the row under the pointer or the keys is a
+	   tint, as a menu's, and a press a step deeper */
 	transition: background 0.15s var(--ease);
 	&:hover,
 	&:focus-visible {
 		outline: none;
 		background: var(--l1);
+		box-shadow: none;
+		transition: background 0s;
+	}
+	&:active {
+		background: var(--l2);
+		transition: background 0s;
 	}
 	.ico {
 		width: 14px;
@@ -899,8 +981,14 @@ html.lay-rail.tabs-h .tn-peers {
 	font: 550 12.5px/1 var(--mono);
 	color: var(--t1);
 	transition: background 0.15s var(--ease);
-	&:hover {
+	&:hover,
+	&[aria-expanded='true'] {
 		background: var(--l1);
+		transition: background 0s;
+	}
+	&:active {
+		background: var(--l2);
+		transition: background 0s;
 	}
 	&:focus-visible {
 		outline: none;
@@ -921,6 +1009,11 @@ html.lay-rail.tabs-h .tn-peers {
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+/* reconnecting: the name's shimmer is the head's one moving part, so its
+   dot holds still beside it (the host button's dot, alone, pulses) */
+.tn-vt-host.busy .tn-hdot {
+	animation: none;
 }
 .tn-vt-host.busy .nm {
 	color: transparent;
@@ -964,11 +1057,27 @@ html.lay-rail.tabs-h .tn-peers {
 	color: var(--t1);
 	background: light-dark(var(--card), var(--raise));
 	box-shadow: inset 0 0 0 1px var(--l2);
-	transition: box-shadow 0.15s var(--ease);
+	transition:
+		box-shadow 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		box-shadow: inset 0 0 0 1px var(--l3);
+		transition:
+			box-shadow 0s,
+			transform 0.3s var(--out);
 	}
 	&:active {
+		box-shadow: inset 0 0 0 1px var(--l4);
 		transform: scale(0.97);
+		transition:
+			box-shadow 0s,
+			transform 0.1s var(--out);
+	}
+	/* its own hairline would hide the keyboard's ring */
+	&:focus-visible {
+		outline: none;
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
 	}
 }

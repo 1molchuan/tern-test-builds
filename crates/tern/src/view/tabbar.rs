@@ -228,6 +228,10 @@ pub struct Tabbar {
 	inner:          NodeId,
 	/// `.tb-tabs`.
 	tabs:           NodeId,
+	/// The tools' Find button.
+	find:           NodeId,
+	/// The Find button is pressed: the find bar is open ([`sync_find`]).
+	finding:        bool,
 	/// The tab buttons, in tab order.
 	items:          Vec<Item>,
 	/// `#statusline` directory.
@@ -750,7 +754,8 @@ pub fn mount(app: &mut Tern) {
 						on:click={|app: &mut Tern, _| Command::SplitRight.run(app)}><i:split/></button>
 					<button class="icon-btn" title={Command::SplitDown.title()} aria-label="Split down"
 						on:click={|app: &mut Tern, _| Command::SplitDown.run(app)}><i:split-down/></button>
-					<button class="icon-btn" title={Command::Find.title()} aria-label="Find"
+					<button ref=find class="icon-btn" title={Command::Find.title()} aria-label="Find"
+						aria-pressed="false"
 						on:click={|app: &mut Tern, _| Command::Find.run(app)}><i:search/></button>
 					<button class="icon-btn tb-cmdk"
 						title={format!("Run a command…  {}", keymap::shown_label(&keymap::Action::Palette))}
@@ -798,10 +803,14 @@ pub fn mount(app: &mut Tern) {
 	ui.on(r.tabs, EventKind::KeyDown, strip_key);
 	ui.on(r.tabs, EventKind::Wheel, sideways);
 	ui.on(body, EventKind::PointerMove, moved);
+	// The find bar opens without a render (⌘F): its field taking the
+	// keyboard is when the Find button learns of it.
+	ui.on_capture(body, EventKind::FocusIn, |app: &mut Tern, _| sync_find(app));
 	app.tabbar = Tabbar {
 		bar: r.root,
 		inner: r.inner,
 		tabs: r.tabs,
+		find: r.find,
 		cwd,
 		git: super::place::GitPart::mount(ui, git),
 		run: run.root,
@@ -894,9 +903,27 @@ fn strip_key(app: &mut Tern, ev: &mut Event) {
 	super::stage::focus_grid(app);
 }
 
+/// Keeps the tools' Find button pressed while the find bar is open
+/// ([`super::find::is_open`]), as the Files button and the bell are while
+/// their surfaces show. Checked on every sync (closing the bar renders; a
+/// bar whose pane went is closed by the stage's sync, which runs before the
+/// tab bar's last one in every render) and as focus moves (opening it does
+/// not render, but focuses its field: [`mount`]).
+fn sync_find(app: &mut Tern) {
+	let open = super::find::is_open(app);
+	if app.tabbar.finding == open {
+		return;
+	}
+	app.tabbar.finding = open;
+	let tool = app.tabbar.find;
+	app.ui
+		.set_attr(tool, "aria-pressed", if open { "true" } else { "false" });
+}
+
 /// Syncs the tabs and the status line.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("tabbar_sync").entered();
+	sync_find(app);
 	// Picked tabs that no longer hold (closed, another tab or session
 	// active) are dropped for good.
 	app.tabbar.picked = picked(app);
@@ -1097,13 +1124,16 @@ pub fn typed(app: &mut Tern) {
 /// Sets `.tb-in.tn-typing` when it changes: on the pill itself, as a class
 /// on `html` would re-match every element's selectors at each burst of
 /// typing; and on the stage, which (compact) reclaims the bar's strip while
-/// the pill is hidden (`styles/layouts.css`).
+/// the pill is hidden (`styles/layouts.css`), with the peek overlay that
+/// covers it.
 fn set_typing(app: &mut Tern, on: bool) {
 	if app.tabbar.typing != on {
 		app.tabbar.typing = on;
 		app.ui.toggle_class(app.tabbar.inner, "tn-typing", on);
 		let stage = app.stage.root();
 		app.ui.toggle_class(stage, "tn-typing", on);
+		let peek = app.peek.root();
+		app.ui.toggle_class(peek, "tn-typing", on);
 		app.ui.toggle_class(app.tabbar.bar, "tn-typing", on);
 	}
 }
@@ -1389,9 +1419,9 @@ fn placed(app: &mut Tern, root: NodeId) -> Rect {
 /// The shape of the active tab's floating fill (the pill that glides).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pill {
-	/// Corners of 8 px (float, tiles).
+	/// Corners of 8 px (tiles).
 	Rounded,
-	/// A capsule (studio's tab pills, the phone's tab bar).
+	/// A capsule (float's and studio's tab pills, the phone's tab bar).
 	Capsule,
 }
 
@@ -1400,8 +1430,8 @@ enum Pill {
 fn pill(app: &Tern) -> Option<Pill> {
 	match super::shell::layout(app) {
 		Some(Layout::Rail) => None,
-		Some(Layout::Float | Layout::Tiles) => Some(Pill::Rounded),
-		Some(Layout::Studio) | None => Some(Pill::Capsule),
+		Some(Layout::Tiles) => Some(Pill::Rounded),
+		Some(Layout::Float | Layout::Studio) | None => Some(Pill::Capsule),
 	}
 }
 

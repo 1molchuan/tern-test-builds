@@ -445,6 +445,27 @@ pub(super) fn phrase(alert: Alert) -> String {
 	}
 }
 
+/// Fills `host` with a machine line (`cargo test · exit 1 · 12.3s`) part by
+/// part: cut short, it gives way in its longest part (the command, a path:
+/// `.give`) and keeps the facts beside it whole.
+pub(super) fn machine_line(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, line: &str) {
+	ui.clear_children(host);
+	let longest = line.split(" · ").map(str::len).max().unwrap_or(0);
+	let mut gave = false;
+	for (i, part) in line.split(" · ").enumerate() {
+		let text = if i == 0 {
+			part.to_owned()
+		} else {
+			format!(" · {part}")
+		};
+		let span = ui!(ui, host => <span>{text}</span>).root;
+		if !gave && part.len() == longest {
+			gave = true;
+			ui.add_class(span, "give");
+		}
+	}
+}
+
 /// An alert's icon and tone class.
 pub(super) const fn look(alert: Alert) -> (Icon, &'static str) {
 	match alert {
@@ -540,13 +561,18 @@ fn mount_row(app: &mut Tern, host: NodeId, row: &Row, index: usize) -> NodeId {
 		<div class="tn-ib-row" role="option" aria-selected="false">
 			<span ref=ic class="tn-ib-ic" aria-hidden="true"/>
 			<span class="tn-ib-lbl">{row.label.clone()}</span>
-			<span ref=det class="tn-ib-det">{detail.clone()}</span>
+			<span ref=det class="tn-ib-det"/>
 			<span ref=meta class="tn-ib-meta"/>
 			<button ref=x class="tn-ib-x" tabindex="-1" aria-label="Dismiss" title="Dismiss  ⌫"><i:x/></button>
 		</div>
 	);
 	ui.add_class(r.ic, tone);
 	Component::<Tern>::mount(icon, ui, r.ic);
+	if mono {
+		machine_line(ui, r.det, &detail);
+	} else {
+		ui.set_text(r.det, &detail);
+	}
 	ui.toggle_class(r.det, "mono", mono);
 	ui.style(r.root).var("--i", index.min(12));
 	if row.count > 1 {
@@ -709,23 +735,25 @@ fn place(app: &mut Tern) {
 		.map(|b| app.ui.rect(b.button))
 		.filter(|r| r.w > 0.0 && r.h > 0.0);
 	app.ui.style(root).clear(P::MaxHeight);
-	let r = app.ui.rect(root);
+	// The popover follows the font size: its px are at its zoom (reading it
+	// lays the popover out). Its size is the layout box's: its rect is
+	// smaller while it grows from the bell (`tnIbIn`, `inbox.css`).
+	let zoom = app.ui.zoom_of(root);
+	let size = app.ui.box_size(root);
 	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
 	let anchor = anchor.map_or_else(
-		|| Rect::new(vw - r.w - EDGE * 2.0, EDGE * 6.0 - GAP, 0.0, 0.0),
-		|a| Rect::new(a.x + a.w - r.w, a.y, 0.0, a.h),
+		|| Rect::new(vw - size.w - EDGE * 2.0, EDGE * 6.0 - GAP, 0.0, 0.0),
+		|a| Rect::new(a.x + a.w - size.w, a.y, 0.0, a.h),
 	);
 	let placed = place_fixed(
 		anchor,
-		[r.w, r.h],
+		[size.w, size.h],
 		Rect::new(0.0, 0.0, vw, vh),
 		GAP,
 		EDGE,
 		Side::Below,
 		Overflow::Flip,
 	);
-	// The popover follows the font size: its px are at its zoom.
-	let zoom = app.ui.zoom_of(root);
 	app.ui
 		.style(root)
 		.set(P::Left, zoom.local(placed.x))

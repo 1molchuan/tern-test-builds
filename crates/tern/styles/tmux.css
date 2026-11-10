@@ -83,16 +83,42 @@
 	font: inherit;
 	color: inherit;
 	background: transparent;
+	/* answers on the press: in at once, out over .15s, the release over .3s */
 	transition:
-		background 0.15s,
-		color 0.15s;
+		background 0.15s var(--ease),
+		color 0.15s var(--ease),
+		box-shadow 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		color: var(--t1);
-		background: light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 6%));
+		background: var(--l1);
+		transition:
+			background 0s,
+			color 0s,
+			box-shadow 0.15s var(--ease),
+			transform 0.3s var(--out);
+	}
+	&:active {
+		color: var(--t1);
+		background: var(--l2);
+		transform: scale(0.97);
+		transition:
+			background 0s,
+			color 0s,
+			transform 0.1s var(--out);
 	}
 	&.on {
 		color: var(--accent-ink);
 		background: rgb(from var(--accent) r g b/12%);
+	}
+	&.on:active {
+		background: rgb(from var(--accent) r g b/20%);
+	}
+	&:focus-visible {
+		outline: none;
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
 	}
 	/* a bell or activity in a window out of sight: a dot before its name */
 	&:is(.bell, .act):not(.on)::before {

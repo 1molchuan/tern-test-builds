@@ -48,6 +48,29 @@ html.lay-studio {
 	}
 }
 
+/* tab peek and Mission Control (peek.css) cover the stage, not the panel
+   that runs under the titlebar and the vertical column here: the strip
+   starts below the bar, on the stage it pushes down, and Mission Control's
+   first heading keeps the air below the bar it has in every layout. No bar
+   stands over the stage beside the vertical column, whose head holds it,
+   unless the column auto-hides or Tern draws the window controls (see
+   vertical, below) */
+html.lay-studio {
+	.tp {
+		top: var(--tn-bar);
+	}
+	&.tabs-v {
+		.tp {
+			top: 0;
+			left: calc(var(--vt-room) * var(--tn-zoom, 1));
+		}
+		&.tabs-auto .tp,
+		&.csd .tp {
+			top: var(--tn-bar);
+		}
+	}
+}
+
 /* ---------- titlebar: clear of the traffic lights (--tl-inset, window px) */
 html.lay-studio {
 	#tabbar {
@@ -143,15 +166,6 @@ html.lay-studio {
 			background: var(--l1);
 		}
 	}
-	/* hover fades in fast and out faster */
-	.tt {
-		transition:
-			background-color 0.05s var(--ease),
-			color 0.05s var(--ease);
-		&:hover {
-			transition-duration: 0.085s;
-		}
-	}
 	.tt.on,
 	.tb-fill {
 		color: var(--t1);
@@ -174,9 +188,11 @@ html.lay-studio {
 			rgb(from var(--tv-sel-a) r g b/16%)
 		);
 	}
+	/* a press tints the pill (it is as wide as a row: no dip); the hover
+	   tint lands at once and eases out, as every tab's (layouts.css) */
 	.tt {
-		&:active {
-			transform: scale(0.98);
+		&:active:not(.on) {
+			background: var(--l2);
 		}
 		&.leaving::before {
 			display: none;
@@ -197,6 +213,9 @@ html.lay-studio {
 		padding: 0 5px 0 10px;
 		box-shadow: none;
 		cursor: grab;
+		/* the buttons' hover plate (layouts.css) travels this header's pitch */
+		--hp-gap: 7px;
+		--hp-d: 31px;
 	}
 	.tn-stage .tn-pane.headed.multi:is(.on, .was) .tn-head::before {
 		display: none;
@@ -226,7 +245,6 @@ html.lay-studio {
 		color: var(--t3);
 		&:hover {
 			color: var(--t1);
-			background: var(--l1);
 		}
 		.ico {
 			width: 14px;
@@ -434,9 +452,25 @@ html.lay-studio {
 		justify-content: center;
 		border-radius: 8px;
 		color: var(--t3);
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease),
+			transform 0.3s var(--out);
 		&:hover {
 			color: var(--t1);
 			background: var(--l1);
+			transition:
+				background-color 0s,
+				color 0s,
+				transform 0.3s var(--out);
+		}
+		&:active {
+			background: var(--l2);
+			transform: scale(0.97);
+			transition:
+				background-color 0s,
+				color 0s,
+				transform 0.1s var(--out);
 		}
 	}
 	.tn-vt-find .tn-vt-gear .ico {
@@ -450,14 +484,9 @@ html.lay-studio {
 	}
 }
 
-/* ---------- overlays: the theme's glass, pills, tinted selection */
+/* ---------- overlays: the theme's glass (the house floating material,
+   themes.css: nothing here repaints it), pills, tinted selection */
 html.lay-studio {
-	.sf-ov-card,
-	.tn-ib,
-	.tn-hp,
-	.pop {
-		background: var(--pop-bg);
-	}
 	.tn-cmdk,
 	.pk-sheet,
 	.tn-hd {

@@ -22,7 +22,7 @@
 	-webkit-app-region: no-drag;
 	transition:
 		background 0.15s var(--ease),
-		transform 0.15s var(--ease);
+		transform 0.3s var(--out);
 	.ico {
 		position: relative;
 		width: 13px;
@@ -33,9 +33,14 @@
 	}
 	&:hover {
 		background: rgb(from var(--accent) r g b/16%);
+		transition:
+			background 0s,
+			transform 0.3s var(--out);
 	}
 	&:active {
+		background: rgb(from var(--accent) r g b/22%);
 		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
 	&:focus-visible {
 		outline: none;

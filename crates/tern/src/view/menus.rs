@@ -11,11 +11,11 @@
 
 use std::num::{NonZeroU16, NonZeroU32};
 
-use stencil_kit::{InlineEdit, Menu, MenuHandle, MenuItem, Slider, place_at};
+use stencil_kit::{InlineEdit, Kbds, Menu, MenuHandle, MenuItem, Slider, place_at};
 use stencil_surface::Misspelling;
 use stencil_termview::{GridMenu, TermHost};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Component, Event, Key, Modifiers, NodeId, Tag, Ui, ui};
+use stencil_ui::{Component, Event, Fragment, Key, Modifiers, NodeId, Tag, Ui, ui};
 
 use super::{Tern, ask, browser, commands::Command, file, guard, keys, tabbar};
 #[cfg(cloud)]
@@ -57,8 +57,8 @@ pub struct Menus {
 /// the menu closes ([`settle`]).
 #[derive(Clone, Copy, Debug)]
 struct Draft {
-	/// The menu's `.pop`.
-	menu:  NodeId,
+	/// The menu.
+	menu:  MenuHandle,
 	/// The tab.
 	tab:   u64,
 	/// Its limits when the menu opened.
@@ -217,6 +217,15 @@ fn open(
 	handle
 }
 
+/// Marks `menu` as a secondary press's when no control (`invoker`) opened
+/// it: it is there at once, without the growth a button's menu makes from
+/// its control (`.pop.ctx`, overlays.css).
+fn at_pointer(app: &mut Tern, menu: MenuHandle, invoker: Option<NodeId>) {
+	if invoker.is_none() {
+		app.ui.add_class(menu.root, "ctx");
+	}
+}
+
 /// Light-dismisses popover `root` (a menu, in place of the kit's own
 /// registration, or the rename field) toggled by `invoker`: input outside
 /// them closes it, and the keys go back to the focused pane's grid
@@ -230,10 +239,10 @@ fn dismissible(app: &mut Tern, root: NodeId, invoker: Option<NodeId>) {
 	});
 }
 
-/// Applies the limit sliders' draft once its menu is gone, when they moved
-/// ([`guard::limit`]).
+/// Applies the limit sliders' draft once its menu is closed (removed, or
+/// fading after a choice in it), when they moved ([`guard::limit`]).
 fn settle(app: &mut Tern) {
-	let Some(draft) = app.menus.draft.filter(|d| !app.ui.contains(d.menu)) else {
+	let Some(draft) = app.menus.draft.filter(|d| !d.menu.is_open(&app.ui)) else {
 		return;
 	};
 	app.menus.draft = None;
@@ -275,8 +284,50 @@ pub const fn editing(app: &Tern) -> bool {
 pub(super) fn item(command: Command) -> MenuItem<Tern> {
 	MenuItem::new(command.label())
 		.lead(command.icon())
-		.sub(command.shortcut())
+		.sub(keycaps(command))
 		.on_click(move |app: &mut Tern| command.run(app))
+}
+
+/// `command`'s chord for a menu row's trailing slot: the palette's keycaps
+/// at menu scale (`.mi > .sub .kbd`, the kit's base.css); nothing when no
+/// key runs it.
+pub(super) fn keycaps(command: Command) -> Fragment<Tern> {
+	chord(&command.keys())
+}
+
+/// Keycaps `caps` (a chord's, `["⌘", "C"]`; [`super::keymap::caps`]) for a
+/// menu row's trailing slot, drawn as [`keycaps`] draws a command's; nothing
+/// when empty.
+pub(super) fn chord<S: AsRef<str>>(caps: &[S]) -> Fragment<Tern> {
+	let caps: Vec<String> = caps.iter().map(|cap| cap.as_ref().to_owned()).collect();
+	Fragment::new(move |ui: &mut Ui<Tern>, slot: NodeId| {
+		if !caps.is_empty() {
+			let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
+			ui!(ui, slot => <Kbds keys={&caps}/>);
+		}
+	})
+}
+
+/// A chord `written` as one label (a view's own `⇧⌘C`, `⇧Tab`, `esc`, or
+/// [`super::keymap::label`]'s `⌃⇧T`, `Ctrl+Shift+T`, `⌃B %`) as keycaps
+/// ([`chord`]), split as the kit splits a menu row's written shortcut
+/// ([`stencil_kit::written_caps`]).
+pub(super) fn glyphs(written: &str) -> Fragment<Tern> {
+	chord(&stencil_kit::written_caps(written))
+}
+
+/// A view's own fixed chord `spelled` as keybinds spell it (`cmd+shift+.`)
+/// as the keycaps ([`chord`]) of the keyboard in effect; the spelling itself
+/// where it does not parse ([`super::keymap::chord_label`]).
+pub(super) fn spelled(spelled: &str) -> Fragment<Tern> {
+	if let Ok(shortcut) = spelled.parse::<stencil_ui::Shortcut>() {
+		chord(&super::keymap::caps(&[shortcut]))
+	} else {
+		let text = spelled.to_owned();
+		Fragment::new(move |ui: &mut Ui<Tern>, slot: NodeId| {
+			ui.append_text(slot, &text);
+		})
+	}
 }
 
 /// The pane menu.
@@ -442,7 +493,7 @@ fn open_pane_menu(
 		let zoom = if zoomed {
 			MenuItem::new("Restore pane")
 				.lead(Icon::Shrink)
-				.sub(Command::Zoom.shortcut())
+				.sub(keycaps(Command::Zoom))
 				.on_click(|app: &mut Tern| Command::Zoom.run(app))
 		} else {
 			item(Command::Zoom)
@@ -472,13 +523,14 @@ fn open_pane_menu(
 		items.push(
 			MenuItem::new("Filter processes")
 				.lead(Icon::Search)
-				.sub(Command::Find.shortcut())
+				.sub(keycaps(Command::Find))
 				.on_click(|app: &mut Tern| Command::Find.run(app)),
 		);
 		items.push(MenuItem::separator());
 	}
 	items.push(item(Command::ClosePane));
-	open(app, x, y, invoker, items);
+	let menu = open(app, x, y, invoker, items);
+	at_pointer(app, menu, invoker);
 }
 
 /// The pane menu's guesses for the word misspelled under (`x`, `y`) in
@@ -675,7 +727,7 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 			items.push(
 				MenuItem::new(command.label_in(app))
 					.lead(command.icon())
-					.sub(command.shortcut())
+					.sub(keycaps(command))
 					.on_click(move |app: &mut Tern| command.run(app)),
 			);
 		}
@@ -702,6 +754,7 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 	}
 	items.push(close);
 	let menu = open(app, x, y, invoker, items);
+	at_pointer(app, menu, invoker);
 	draft(app, menu, id);
 	#[cfg(cloud)]
 	if let Some(d) = app.menus.draft.as_mut() {
@@ -916,7 +969,7 @@ fn draft(app: &mut Tern, menu: MenuHandle, id: u64) {
 		return;
 	};
 	app.menus.draft = Some(Draft {
-		menu: menu.root,
+		menu,
 		tab: id,
 		was,
 		now: was,
@@ -1063,7 +1116,11 @@ fn open_rename(app: &mut Tern, title: &str, current: &str, empty: &str, anchor: 
 		<div class="pop tn-rename" role="dialog" aria-label={title.to_owned()}>
 			<div class="tn-rename-t">{title.to_owned()}</div>
 			<div ref=field></div>
-			<div class="tn-rename-s"><span>"↵ save"</span><span>"esc cancel"</span><span>{empty.to_owned()}</span></div>
+			<div class="tn-rename-s">
+				<span><span class="kbd">"↵"</span>"save"</span>
+				<span><span class="kbd">"esc"</span>"cancel"</span>
+				<span>{empty.to_owned()}</span>
+			</div>
 		</div>
 	);
 	let input = InlineEdit::<Tern>::default()

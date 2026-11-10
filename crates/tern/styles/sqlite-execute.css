@@ -43,10 +43,14 @@
 	&:hover {
 		background: var(--l1);
 		color: var(--t2);
+		transition:
+			background 0s,
+			color 0s;
 	}
 	&.on {
 		background: light-dark(var(--card), rgba(255, 255, 255, 0.08));
 		color: var(--t1);
+		transition: none;
 		box-shadow:
 			0 0 0 1px var(--l1),
 			0 1px 2px rgba(0, 0, 0, 0.05);
@@ -321,10 +325,7 @@
 	}
 }
 .sq-x-msg.error {
-	background: light-dark(
-		color-mix(in srgb, var(--bad) 7%, transparent),
-		color-mix(in srgb, var(--bad) 12%, transparent)
-	);
+	background: rgb(from var(--bad) r g b/8%);
 	.sq-x-msg-t {
 		color: var(--t1);
 		box-shadow: inset 2px 0 0 var(--bad);

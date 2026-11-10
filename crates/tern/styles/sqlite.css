@@ -127,18 +127,29 @@
 	display: flex;
 	margin-left: 6px;
 }
+/* the area switch, the sheet's and the log's: the block toolbars' segmented control (26px on the kit's
+   9/7 radii, as the task manager's, the profiler's and the board's); the CSV view switch below stays
+   the file block's smaller one */
 .sq-modes .seg.mode-seg,
 .sq-sheet-modes .seg.mode-seg,
-.sq-log-head .seg.mode-seg,
+.sq-log-head .seg.mode-seg {
+	height: 26px;
+	margin: 0;
+}
+.sq-modes .seg button,
+.sq-sheet-modes .seg button,
+.sq-log-head .seg button {
+	height: 22px;
+	padding: 0 9px;
+	font-size: 12px;
+	white-space: nowrap;
+}
 .sq-view .seg.mode-seg {
 	height: 24px;
 	margin: 0;
 	padding: 2px;
 	border-radius: 7px;
 }
-.sq-modes .seg button,
-.sq-sheet-modes .seg button,
-.sq-log-head .seg button,
 .sq-view .seg button {
 	height: 20px;
 	padding: 0 9px;
@@ -156,19 +167,88 @@
 	align-items: center;
 	gap: 2px;
 }
+/* the block's bare tools abut: each is 28px on its row's 26px pitch (a pixel over the 2px gap on
+   either side), so the pointer never falls between two and, in the rows of tools (.sq-hbs: the toolbar's
+   actions, Browse Data's bar and column tools, Execute's actions), one hover plate glides along a
+   group instead of flashing off and on. A tool's plate (::before) leaves through the edge facing the
+   newly hovered tool while that one's enters from the edge facing the old, on one snappy spring
+   (the settings' segmented thumb). With the pointer outside the row a plate rests in place, faded;
+   inside it waits clipped against the edge nearer the pointer: the left by default, the right for
+   the tools before the hovered one (the :has() ladder). A tool on its own just shows its plate */
 .sq-hb {
-	width: 26px;
+	position: relative;
+	z-index: 0;
+	width: 28px;
 	height: 26px;
+	margin: 0 -1px;
 	border-radius: 7px;
 	color: var(--t3);
 	.ico {
 		width: 15px;
 		height: 15px;
 	}
+	&::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		border-radius: inherit;
+		background: var(--l1);
+		transform: translateX(0);
+		clip-path: inset(0);
+		opacity: 0;
+		pointer-events: none;
+		transition:
+			opacity 0.15s var(--ease),
+			transform 0s 0.15s,
+			clip-path 0s 0.15s;
+	}
 	&:hover {
 		color: var(--t1);
-		background: var(--l1);
 	}
+	&:hover:not(.on) {
+		background: none;
+	}
+	&:active::before {
+		background: var(--l2);
+	}
+}
+/* .sq-hbs marks a row of tools (the view mounts it on .sq-acts, .sq-br-bar, .sq-coltools and .sq-x-acts).
+   The rules below anchor on that one plain class, never on an :is() list of the four: the engine keys a
+   :has() anchor by the tag, class or id of its compound, and a list has none, so every hover or press
+   anywhere in the window would re-match it */
+.sq-hbs:hover > .sq-hb::before {
+	transform: translateX(-100%);
+	clip-path: inset(0 0 0 100%);
+	transition:
+		transform 0.25s spring(0.25s, 0.15),
+		clip-path 0.25s spring(0.25s, 0.15),
+		opacity 0s linear 0.25s;
+}
+.sq-hbs:has(> :nth-child(2):hover) > .sq-hb:nth-child(-n + 1)::before,
+.sq-hbs:has(> :nth-child(3):hover) > .sq-hb:nth-child(-n + 2)::before,
+.sq-hbs:has(> :nth-child(4):hover) > .sq-hb:nth-child(-n + 3)::before,
+.sq-hbs:has(> :nth-child(5):hover) > .sq-hb:nth-child(-n + 4)::before,
+.sq-hbs:has(> :nth-child(6):hover) > .sq-hb:nth-child(-n + 5)::before,
+.sq-hbs:has(> :nth-child(7):hover) > .sq-hb:nth-child(-n + 6)::before,
+.sq-hbs:has(> :nth-child(8):hover) > .sq-hb:nth-child(-n + 7)::before,
+.sq-hbs:has(> :nth-child(9):hover) > .sq-hb:nth-child(-n + 8)::before,
+.sq-hbs:has(> :nth-child(10):hover) > .sq-hb:nth-child(-n + 9)::before,
+.sq-hbs:has(> :nth-child(11):hover) > .sq-hb:nth-child(-n + 10)::before,
+.sq-hbs:has(> :nth-child(12):hover) > .sq-hb:nth-child(-n + 11)::before,
+.sq-hbs:has(> :nth-child(13):hover) > .sq-hb:nth-child(-n + 12)::before,
+.sq-hbs:has(> :nth-child(14):hover) > .sq-hb:nth-child(-n + 13)::before {
+	transform: translateX(100%);
+	clip-path: inset(0 100% 0 0);
+}
+.sq-hb.sq-hb:hover::before {
+	transform: translateX(0);
+	clip-path: inset(0);
+	opacity: 1;
+	transition:
+		transform 0.25s spring(0.25s, 0.15),
+		clip-path 0.25s spring(0.25s, 0.15),
+		opacity 0s;
 }
 .sq-tg.on {
 	color: var(--accent-ink);
@@ -191,11 +271,12 @@
 	opacity: 0.38;
 	pointer-events: none;
 }
+/* groups part at one hairline, with the row's own gap beside it and no more air */
 .sq-div {
 	flex: none;
 	width: 1px;
 	height: 16px;
-	margin: 0 4px;
+	margin: 0 2px;
 	background: var(--l2);
 }
 /* a data file (Parquet, CSV) opens read-only as its table: Undo, Revert and
@@ -231,6 +312,19 @@
 	}
 	.sq-modes button {
 		padding: 0 6px;
+	}
+}
+
+/* every field of the block and its dialogs (filters, Go to row, form fields): typing shows as a
+   hairline of accent, no glow, there on the press (the settings search); the phone keeps the kit's */
+html:not(.tn-phone) .tn-sql .fld {
+	transition: box-shadow 0.15s var(--ease);
+	&:focus-within {
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		transition: box-shadow 0s;
+	}
+	&.bad:focus-within {
+		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/70%);
 	}
 }
 
@@ -609,7 +703,7 @@
 		background: rgb(from var(--accent) r g b/9%);
 		box-shadow: inset 2px 0 0 var(--accent);
 		.sq-st-list:focus & {
-			background: rgb(from var(--accent) r g b/13%);
+			background: rgb(from var(--accent) r g b/12%);
 		}
 	}
 }

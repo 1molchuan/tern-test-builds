@@ -29,7 +29,10 @@
 	--ed-thumb: light-dark(rgba(0, 0, 0, 0.28), rgba(255, 255, 255, 0.3));
 	--ed-tick: rgba(245, 177, 61, 0.9);
 	--ed-occur: light-dark(rgb(from var(--ed-fg) r g b/10%), rgb(from var(--ed-fg) r g b/14%));
-	--ed-occur-tick: light-dark(rgb(from var(--accent) r g b/70%), rgb(from var(--accent) r g b/80%));
+	--ed-occur-tick: light-dark(
+		rgb(from var(--accent) r g b/70%),
+		rgb(from var(--accent) r g b/80%)
+	);
 	--ed-git-add: var(--ok);
 	--ed-git-mod: var(--warn);
 	--ed-git-del: var(--bad);
@@ -325,13 +328,17 @@
 	display: flex;
 	flex-direction: column;
 	cursor: default;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
+	/* what floats over the text takes the host's popover glass, blur and shadow ladder where it names them
+	   (Tern's themes.css), else the kit's frost */
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	box-shadow: var(
+		--pop-shadow,
 		0 0 0 1px var(--l2),
 		0 12px 30px -14px rgba(0, 0, 0, 0.35),
-		inset 0 1px 0 var(--glass-hi);
+		inset 0 1px 0 var(--glass-hi)
+	);
 	animation: edFind 0.22s var(--out);
 }
 .ed-peek-lines {
@@ -379,13 +386,15 @@
 	align-items: center;
 	gap: 1px;
 	cursor: default;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	box-shadow: var(
+		--pop-shadow,
 		0 0 0 1px var(--l2),
 		0 8px 22px -10px rgba(0, 0, 0, 0.32),
-		inset 0 1px 0 var(--glass-hi);
+		inset 0 1px 0 var(--glass-hi)
+	);
 	animation: edHunk 0.16s var(--out);
 }
 @keyframes edHunk {
@@ -406,13 +415,19 @@
 	cursor: default;
 	transition:
 		background 0.15s var(--ease),
-		color 0.15s var(--ease);
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		background: var(--l1);
 		color: var(--t1);
+		transition:
+			background 0s,
+			color 0s,
+			transform 0.3s var(--out);
 	}
 	&:active {
 		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
 	&.quiet {
 		color: var(--t3);
@@ -434,28 +449,25 @@
 	color: var(--t1);
 	font: 400 12px/1.45 var(--sans);
 	letter-spacing: -0.003em;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	/* one shadow for the three tones: the bar takes the tone, the rest is the popovers' ladder */
+	--ed-diag-tone: var(--ed-diag-error);
 	box-shadow:
-		inset 2px 0 0 var(--ed-diag-error),
-		0 0 0 1px var(--l2),
-		0 8px 22px -10px rgba(0, 0, 0, 0.32),
-		inset 0 1px 0 var(--glass-hi);
+		inset 2px 0 0 var(--ed-diag-tone),
+		var(
+			--pop-shadow,
+			0 0 0 1px var(--l2),
+			0 8px 22px -10px rgba(0, 0, 0, 0.32),
+			inset 0 1px 0 var(--glass-hi)
+		);
 	animation: edDiag 0.16s var(--out);
 	&.warn {
-		box-shadow:
-			inset 2px 0 0 var(--ed-diag-warn),
-			0 0 0 1px var(--l2),
-			0 8px 22px -10px rgba(0, 0, 0, 0.32),
-			inset 0 1px 0 var(--glass-hi);
+		--ed-diag-tone: var(--ed-diag-warn);
 	}
 	&.info {
-		box-shadow:
-			inset 2px 0 0 var(--ed-diag-info),
-			0 0 0 1px var(--l2),
-			0 8px 22px -10px rgba(0, 0, 0, 0.32),
-			inset 0 1px 0 var(--glass-hi);
+		--ed-diag-tone: var(--ed-diag-info);
 	}
 }
 @keyframes edDiag {

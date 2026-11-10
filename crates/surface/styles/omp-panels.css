@@ -210,20 +210,34 @@
 	color: var(--t2);
 	background: var(--chip-bg, var(--l1));
 	box-shadow: inset 0 0 0 1px var(--l2);
+	/* the tint lands with the pointer and eases out behind it; the press dips on the pointer's frame
+	   and lets go slowly. The picker footer's buttons (omp-pickers.css .pk-btn) keep the same times */
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease),
-		transform 0.15s var(--ease);
+		box-shadow 0.15s var(--ease),
+		filter 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		color: var(--t1);
 		background: var(--l2);
+		transition:
+			background-color 0s,
+			color 0s,
+			box-shadow 0s,
+			filter 0s,
+			transform 0.3s var(--out);
 	}
 	&:active {
-		transform: scale(0.98);
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
+	/* keyboard focus: the app's ring, over whatever face a tone or a chat style gives the button */
 	&:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
+		outline: none;
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%) !important;
 	}
 	.sf-kbd {
 		letter-spacing: inherit;
@@ -256,6 +270,10 @@
 		color: var(--bad);
 		background: rgb(from var(--tc) r g b/8%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/22%);
+		&:hover {
+			color: var(--bad);
+			background: rgb(from var(--tc) r g b/14%);
+		}
 	}
 	.sf-text {
 		white-space: pre;
@@ -2003,12 +2021,11 @@
 		border-radius: 10px;
 		background: var(--l1);
 		box-shadow: inset 0 0 0 1px var(--l1);
+		/* the app's quiet field focus: a hairline of accent, no glow */
 		&.focused {
 			background: transparent;
-			box-shadow:
-				inset 0 0 0 1px
-					light-dark(rgb(from var(--accent) r g b/45%), rgb(from var(--accent) r g b/55%)),
-				0 0 0 3px light-dark(rgb(from var(--accent) r g b/12%), rgb(from var(--accent) r g b/18%));
+			box-shadow: inset 0 0 0 1px
+				light-dark(rgb(from var(--accent) r g b/45%), rgb(from var(--accent) r g b/55%));
 		}
 	}
 	.sf-input {
@@ -2055,9 +2072,8 @@
 			height: var(--ask-mark);
 			border-radius: 50%;
 			box-shadow: inset 0 0 0 1.5px var(--l4);
-			transition:
-				box-shadow 0.15s var(--ease),
-				background 0.15s var(--ease);
+			/* no transition: a choice made with a key lands on its frame, and the ring never
+			   trails the highlight down the list */
 		}
 		&:hover {
 			background-color: color-mix(in srgb, var(--l1) 60%, transparent);
@@ -4031,10 +4047,8 @@
 	}
 	.sf-input.focused {
 		background: light-dark(rgba(255, 255, 255, 0.7), var(--white-alpha-03));
-		box-shadow:
-			inset 0 0 0 1px
-				light-dark(rgb(from var(--accent) r g b/55%), rgb(from var(--accent) r g b/65%)),
-			0 0 0 3px light-dark(rgb(from var(--accent) r g b/14%), rgb(from var(--accent) r g b/20%));
+		box-shadow: inset 0 0 0 1px
+			light-dark(rgb(from var(--accent) r g b/55%), rgb(from var(--accent) r g b/65%));
 	}
 	.sf-ed-prompt {
 		display: none;
@@ -4545,12 +4559,13 @@
 	.sf-row[data-role='omp.overlay.hints'] + :is(.sf-row, .sf-button)[data-role='omp.btn'] {
 		margin-left: auto;
 	}
-	/* the button the keys picked (Tab to the actions); an unavailable one fades */
+	/* the button the keys picked (Tab to the actions) wears the app's focus ring; an unavailable
+	   one fades */
 	:is(.sf-row, .sf-button)[data-role='omp.btn'] {
 		&[data-mark='pick'] {
 			box-shadow:
-				inset 0 0 0 1px var(--l3),
-				0 0 0 3px rgb(from var(--accent) r g b/28%);
+				0 0 0 1px var(--accent),
+				0 0 0 4px rgb(from var(--accent) r g b/18%);
 		}
 		&[data-mark='pick']::after {
 			display: none;

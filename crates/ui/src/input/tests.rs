@@ -1331,7 +1331,7 @@ fn keys_go_on_to_a_focused_page_unless_prevented() {
 }
 
 #[test]
-fn focus_visible_follows_blinks_keyboard_heuristic() {
+fn focus_visible_follows_keys_and_hides_for_presses() {
 	let mut app = app();
 	let body = app.ui.body();
 	let a = el(&mut app, body, Tag::Button);
@@ -1366,7 +1366,7 @@ fn focus_visible_follows_blinks_keyboard_heuristic() {
 
 	send(&mut app, down(1), Some(a));
 	send(&mut app, up(), Some(a));
-	assert!(visible(&app, a), "clicking the focused element changes nothing");
+	assert!(!visible(&app, a), "clicking the focused element hides the ring again");
 
 	send(&mut app, down(1), Some(b));
 	send(&mut app, up(), Some(b));
@@ -1384,6 +1384,35 @@ fn focus_visible_follows_blinks_keyboard_heuristic() {
 	send(&mut app, key(Key::Tab, false), None);
 	assert_eq!(app.ui.focused(), Some(b));
 	assert!(visible(&app, b), "Tab focus matches");
+}
+
+#[test]
+fn a_press_never_rings_what_its_own_handler_focuses() {
+	let mut app = app();
+	let body = app.ui.body();
+	let other = el(&mut app, body, Tag::Button);
+	let list = el(&mut app, body, Tag::Div);
+	app.ui.set_attr(list, "tabindex", -1);
+	let row = el(&mut app, list, Tag::Div);
+	app.ui
+		.on(list, EventKind::PointerDown, move |app: &mut App, ev: &mut Event| {
+			app.ui.focus(list);
+			ev.prevent();
+		});
+	let visible = |app: &App, n| state(app, n, ElementState::FOCUS_VISIBLE);
+
+	send(&mut app, key(Key::Tab, false), None);
+	assert!(visible(&app, other), "Tab focus matches");
+
+	send(&mut app, down(1), Some(row));
+	send(&mut app, up(), Some(row));
+	assert_eq!(app.ui.focused(), Some(list));
+	assert!(!visible(&app, list), "a prevented press whose handler focuses shows no ring");
+	send(&mut app, key(Key::Char('j'), false), None);
+	assert!(visible(&app, list), "the next key shows it");
+	send(&mut app, down(1), Some(row));
+	send(&mut app, up(), Some(row));
+	assert!(!visible(&app, list), "a press inside the focused list hides it again");
 }
 
 #[test]

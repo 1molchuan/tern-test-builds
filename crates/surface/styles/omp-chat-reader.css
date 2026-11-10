@@ -8,6 +8,13 @@
    the composer a 736px glass card with its toolbar under the text and the
    status line a quiet mono footer under it. */
 
+/* ---------- hairlines of what sits in the page (fences, runs, wells, cards, pills, the composer):
+   a step stronger on the light page, so they part from it as surely as they do from the dark one */
+.sf-chat-reader {
+	--rd-ring: light-dark(var(--l3), var(--l2));
+	--rd-line: light-dark(var(--l2), var(--l1));
+}
+
 /* ---------- the measure; the bottom padding is the gap the last block's hover footer hangs in */
 .sf-chat-reader.sf-main {
 	--rd-measure: 880px;
@@ -101,9 +108,11 @@
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md a {
 	text-decoration: none;
 	box-shadow: inset 0 -1px 0 rgb(from var(--accent) r g b/30%);
+	transition: box-shadow 0.15s var(--ease);
 }
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md a:hover {
 	box-shadow: inset 0 -1px 0 rgb(from var(--accent) r g b/70%);
+	transition-duration: 0s;
 }
 /* lists: real bullets, 6px apart, nested ones hollow and a step quieter */
 .sf-chat-reader [data-role^='omp.assistant'] > .sf-md .md :is(ul, ol) {
@@ -191,7 +200,7 @@
 	border-radius: 12px;
 	overflow: hidden;
 	background: var(--code-bg);
-	box-shadow: inset 0 0 0 1px var(--l2);
+	box-shadow: inset 0 0 0 1px var(--rd-ring, var(--l2));
 }
 .sf-chat-reader .sf-md .md .code-head {
 	position: static;
@@ -204,7 +213,7 @@
 	border: 0;
 	border-radius: 0;
 	background: none;
-	box-shadow: inset 0 -1px 0 var(--l1);
+	box-shadow: inset 0 -1px 0 var(--rd-line, var(--l1));
 	font: 12px/1 var(--sans);
 	color: var(--t3);
 }
@@ -248,12 +257,12 @@
 .sf-chat-reader .sf-md .md .mfig {
 	margin: 4px 0 12px;
 	border-radius: 12px;
-	box-shadow: inset 0 0 0 1px var(--l2);
+	box-shadow: inset 0 0 0 1px var(--rd-ring, var(--l2));
 }
 .sf-chat-reader .sf-md .md .mfig-head {
 	height: 32px;
 	padding: 0 6px 0 14px;
-	box-shadow: inset 0 -1px 0 var(--l1);
+	box-shadow: inset 0 -1px 0 var(--rd-line, var(--l1));
 	font: 12px/1 var(--sans);
 }
 .sf-chat-reader .sf-md .md .mfig-body {
@@ -460,7 +469,7 @@
 .sf-chat-reader .sf-tool-body > :is(.sf-code, .sf-diff, .sf-ansi) {
 	border-radius: 10px;
 	background: var(--code-bg);
-	box-shadow: inset 0 0 0 1px var(--l1);
+	box-shadow: inset 0 0 0 1px var(--rd-line, var(--l1));
 }
 .sf-chat-reader .sf-tool-body > .sf-code > .sf-code-body {
 	padding: 8px 12px;
@@ -473,8 +482,8 @@
 	padding: 0 22px;
 	background: var(--code-bg);
 	box-shadow:
-		inset 1px 0 0 var(--l1),
-		inset -1px 0 0 var(--l1);
+		inset 1px 0 0 var(--rd-line, var(--l1)),
+		inset -1px 0 0 var(--rd-line, var(--l1));
 }
 .sf-chat-reader .sf-tool.inline > .sf-tool-body > .sf-tool-gap {
 	margin: -6px 0;
@@ -483,22 +492,22 @@
 	border-bottom-left-radius: 0;
 	border-bottom-right-radius: 0;
 	box-shadow:
-		inset 1px 0 0 var(--l1),
-		inset -1px 0 0 var(--l1),
-		inset 0 1px 0 var(--l1);
+		inset 1px 0 0 var(--rd-line, var(--l1)),
+		inset -1px 0 0 var(--rd-line, var(--l1)),
+		inset 0 1px 0 var(--rd-line, var(--l1));
 }
 .sf-chat-reader .sf-tool-body > .sf-tool-gap + .sf-code {
 	border-top-left-radius: 0;
 	border-top-right-radius: 0;
 	box-shadow:
-		inset 1px 0 0 var(--l1),
-		inset -1px 0 0 var(--l1),
-		inset 0 -1px 0 var(--l1);
+		inset 1px 0 0 var(--rd-line, var(--l1)),
+		inset -1px 0 0 var(--rd-line, var(--l1)),
+		inset 0 -1px 0 var(--rd-line, var(--l1));
 }
 .sf-chat-reader .sf-tool-body > .sf-tool-gap + .sf-code.sf-tool-cont {
 	box-shadow:
-		inset 1px 0 0 var(--l1),
-		inset -1px 0 0 var(--l1);
+		inset 1px 0 0 var(--rd-line, var(--l1)),
+		inset -1px 0 0 var(--rd-line, var(--l1));
 }
 .sf-chat-reader .sf-tool-body > .sf-code.sf-tool-cont > .sf-code-body {
 	padding-bottom: 2px;
@@ -514,6 +523,8 @@
 	--run-r: 12px;
 	--run-px: 14px;
 	--run-py: 10px;
+	--run-ring: var(--rd-ring, var(--l2));
+	--run-line: var(--rd-line, var(--l1));
 }
 .sf-chat-reader .sf-tool .sf-row[data-role='omp.run.foot'] {
 	min-height: 30px;
@@ -539,11 +550,16 @@
 	padding: 9px 11px;
 	border-radius: 10px;
 	background: var(--code-bg);
-	box-shadow: inset 0 0 0 1px var(--l1);
+	box-shadow: inset 0 0 0 1px var(--rd-line, var(--l1));
 	transition: box-shadow 0.15s var(--ease);
 }
+/* a card: the ring lands at once and eases away, a press deepens it, nothing scales */
 .sf-chat-reader .sf-tool-body .sf-row[data-role='omp.tool.source']:hover {
 	box-shadow: inset 0 0 0 1px var(--l3);
+	transition-duration: 0s;
+}
+.sf-chat-reader .sf-tool-body .sf-row[data-role='omp.tool.source']:active {
+	box-shadow: inset 0 0 0 1px var(--l4);
 }
 .sf-chat-reader .sf-row[data-role='omp.tool.source'] > [data-role='omp.tool.chip'] {
 	order: 0;
@@ -602,11 +618,21 @@
 	border-radius: 999px;
 	font: 12px/1 var(--tv-font, var(--mono));
 	background: var(--code-bg);
-	box-shadow: inset 0 0 0 1px var(--l1);
-	transition: box-shadow 0.15s var(--ease);
+	box-shadow: inset 0 0 0 1px var(--rd-line, var(--l1));
+	transition:
+		box-shadow 0.15s var(--ease),
+		scale 0.3s var(--out);
 }
 .sf-chat-reader .sf-tool-body .sf-row[data-role='omp.tool.file']:hover {
 	box-shadow: inset 0 0 0 1px var(--l3);
+	transition:
+		box-shadow 0s,
+		scale 0.3s var(--out);
+}
+.sf-chat-reader .sf-tool-body .sf-row[data-role='omp.tool.file']:active {
+	box-shadow: inset 0 0 0 1px var(--l4);
+	scale: 0.97;
+	transition: scale 0.1s var(--out);
 }
 .sf-chat-reader .sf-row[data-role='omp.tool.file'] .sf-text {
 	white-space: pre;
@@ -676,6 +702,13 @@
 	font: 11.5px/26px var(--tv-font, var(--mono));
 	color: var(--t3);
 }
+/* the turn's clock has one home here, the working row: while it shows, the status line's omp
+   segment keeps its mark and drops the spinner and timer omp repeats in it */
+.sf-chat-reader.sf-dock:has([data-role='omp.working'])
+	.sf-seg[data-role='omp.status.pi']
+	.sf-seg-k {
+	display: none;
+}
 /* the separator is a hairline, not a glyph */
 .sf-chat-reader [data-role='omp.working.sep'] {
 	width: 1px;
@@ -696,6 +729,7 @@
 	padding: 14px 12px 10px 18px;
 	gap: 8px;
 	border-radius: 22px;
+	--composer-ring: var(--rd-ring, var(--l2));
 	animation-name: omp-reader-droplet;
 }
 @keyframes omp-reader-droplet {
@@ -771,13 +805,15 @@
 	letter-spacing: -0.003em;
 	color: var(--t2);
 	white-space: pre;
+	/* the fold sinks them on `transform`; a press dips them on `scale`, on its own clock */
 	transition:
 		background-color 0.15s var(--ease),
 		box-shadow 0.15s var(--ease),
 		color 0.15s var(--ease),
 		transform 0.2s var(--ease),
 		height 0.32s var(--ease),
-		opacity 0.16s var(--ease);
+		opacity 0.16s var(--ease),
+		scale 0.3s var(--out);
 }
 .sf-chat-reader
 	:is(
@@ -788,6 +824,14 @@
 	background: var(--l1);
 	box-shadow: inset 0 0 0 1px var(--l3);
 	color: var(--t1);
+	transition:
+		background-color 0s,
+		box-shadow 0s,
+		color 0s,
+		transform 0.2s var(--ease),
+		height 0.32s var(--ease),
+		opacity 0.16s var(--ease),
+		scale 0.3s var(--out);
 }
 .sf-chat-reader
 	:is(
@@ -795,7 +839,16 @@
 		.sf-row[data-role='omp.composer.model'],
 		.sf-row[data-role='omp.composer.effort']
 	):active {
-	transform: scale(0.97);
+	background: var(--l2);
+	scale: 0.97;
+	transition:
+		background-color 0s,
+		box-shadow 0s,
+		color 0s,
+		transform 0.2s var(--ease),
+		height 0.32s var(--ease),
+		opacity 0.16s var(--ease),
+		scale 0.1s var(--out);
 }
 .sf-chat-reader [data-role='omp.composer.thinking'] {
 	margin-right: auto;
@@ -963,7 +1016,130 @@
 	transition:
 		height 0.32s var(--ease),
 		background-color 0.15s var(--ease),
-		color 0.15s var(--ease);
+		color 0.15s var(--ease),
+		scale 0.3s var(--out);
+}
+.sf-chat-reader [data-role='omp.composer.send']:hover .kbd {
+	transition:
+		height 0.32s var(--ease),
+		background-color 0s,
+		color 0s,
+		scale 0.3s var(--out);
+}
+.sf-chat-reader [data-role='omp.composer.send']:active .kbd {
+	transition:
+		height 0.32s var(--ease),
+		background-color 0s,
+		color 0s,
+		scale 0.1s var(--out);
+}
+/* Send and Stop are one disc in one slot, and a turn swaps them there. The one that leaves
+   stays a moment as the view's ghost (`--sf-exit`), lifted out of the row over its old place
+   at the bar's end, and fades and shrinks while the other grows in from a small blur: one
+   button changing its glyph, no bounce. A button arriving with no ghost beside it (first
+   paint, the bar unfolding) just stands there */
+.sf-chat-reader :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']) {
+	--sf-exit: 240ms;
+}
+.sf-chat-reader :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']) * {
+	--sf-exit: 0s;
+}
+.sf-chat-reader
+	.sf-row[data-role='omp.composer.bar']
+	> :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']).sf-ghost {
+	position: absolute;
+	top: 50%;
+	right: 0;
+	margin: 0;
+	translate: 0 -50%;
+	pointer-events: none;
+	animation: omp-swap-out 120ms var(--ease) both;
+}
+.sf-chat-reader
+	.sf-row[data-role='omp.composer.bar']:has(> .sf-ghost)
+	> :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']):not(.sf-ghost) {
+	animation: omp-swap-in 240ms var(--out) backwards;
+}
+@keyframes omp-swap-out {
+	from {
+		opacity: 1;
+		scale: 1;
+		filter: blur(0px);
+	}
+	to {
+		opacity: 0;
+		scale: 0.6;
+		filter: blur(4px);
+	}
+}
+@keyframes omp-swap-in {
+	from {
+		opacity: 0;
+		scale: 0.6;
+		filter: blur(4px);
+	}
+	to {
+		opacity: 1;
+		scale: 1;
+		filter: blur(0px);
+	}
+}
+/* a queued message that is sent leaves for the transcript, not the way a dismissed thing
+   goes: the view keeps its pill a moment (`--sf-exit`) while it lifts toward the transcript
+   and blurs out, then what its height held up glides into the room (`--sf-glide-out`) */
+.sf-chat-reader :is(.sf-col[data-role='omp.queue'], .sf-row[data-role='omp.queue.item']) {
+	--sf-exit: 140ms;
+	--sf-glide-out: 200ms;
+}
+.sf-chat-reader .sf-row[data-role='omp.queue.item'] * {
+	--sf-exit: 0s;
+	--sf-glide-out: 0s;
+}
+.sf-chat-reader :is(.sf-col[data-role='omp.queue'], .sf-row[data-role='omp.queue.item']).sf-ghost {
+	animation: omp-queue-sent 140ms var(--ease) both;
+}
+@keyframes omp-queue-sent {
+	from {
+		opacity: 1;
+		transform: translateY(0px);
+		filter: blur(0px);
+	}
+	to {
+		opacity: 0;
+		transform: translateY(-4px);
+		filter: blur(4px);
+	}
+}
+.sf-still.sf-chat-reader :is(.sf-col[data-role='omp.queue'], .sf-row[data-role='omp.queue.item']),
+.sf-still .sf-chat-reader :is(.sf-col[data-role='omp.queue'], .sf-row[data-role='omp.queue.item']) {
+	--sf-exit: 100ms;
+	--sf-glide-out: 0s;
+}
+.sf-still.sf-chat-reader
+	:is(.sf-col[data-role='omp.queue'], .sf-row[data-role='omp.queue.item']).sf-ghost,
+.sf-still
+	.sf-chat-reader
+	:is(.sf-col[data-role='omp.queue'], .sf-row[data-role='omp.queue.item']).sf-ghost {
+	animation: omp-act-fade-out 100ms var(--ease) both;
+}
+/* reduced motion: the two cross-fade, nothing scales or blurs */
+.sf-still.sf-chat-reader
+	.sf-row[data-role='omp.composer.bar']
+	> :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']).sf-ghost,
+.sf-still
+	.sf-chat-reader
+	.sf-row[data-role='omp.composer.bar']
+	> :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']).sf-ghost {
+	animation: omp-act-fade-out 100ms var(--ease) both;
+}
+.sf-still.sf-chat-reader
+	.sf-row[data-role='omp.composer.bar']:has(> .sf-ghost)
+	> :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']):not(.sf-ghost),
+.sf-still
+	.sf-chat-reader
+	.sf-row[data-role='omp.composer.bar']:has(> .sf-ghost)
+	> :is([data-role='omp.composer.send'], [data-role='omp.composer.stop']):not(.sf-ghost) {
+	animation: omp-act-fade 150ms var(--ease) backwards;
 }
 
 /* status line: a centered mono footer, no pill chrome */
@@ -999,6 +1175,10 @@
 	background: none;
 	box-shadow: none;
 	color: var(--t2);
+	transition-duration: 0s;
+}
+.sf-chat-reader .sf-status[data-role='omp.status'] .sf-seg.sf-act:active {
+	color: var(--t1);
 }
 .sf-chat-reader .sf-status[data-role='omp.status'] .sf-seg-t {
 	font: 11.5px/1 var(--tv-font, var(--mono));
@@ -1021,9 +1201,7 @@
    long soft shadow, a lit top edge. The modal ones (pickers, dimmed panel
    overlays, the prefs editor) are the app's modal glass (--modal-bg); the
    rest are the composer's card, a white wash over the blur */
-.sf-chat-reader .sf-ov-card,
-.sf-chat-reader .sf-col[data-role^='omp.overlay.'],
-.sf-chat-reader .sf-prefs .pf-menu {
+.sf-chat-reader .sf-col[data-role^='omp.overlay.'] {
 	background:
 		linear-gradient(
 			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055)),
@@ -1033,30 +1211,73 @@
 	-webkit-backdrop-filter: blur(24px) saturate(180%);
 	backdrop-filter: blur(24px) saturate(180%);
 }
+/* popovers (menus, completions, hover cards): the host's popover glass where it names one
+   (--pop-glass, --pop-filter, --pop-shadow), the composer's card otherwise */
+.sf-chat-reader .sf-ov-card,
+.sf-chat-reader .sf-prefs .pf-menu {
+	background: var(
+		--pop-glass,
+		linear-gradient(
+			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055)),
+			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055))
+		),
+		var(--pop-bg)
+	);
+	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+}
 .sf-chat-reader .sf-overlay.modal > .sf-ov-card {
 	background: var(--modal-bg);
 	-webkit-backdrop-filter: var(--modal-filter);
 	backdrop-filter: var(--modal-filter);
 }
-.sf-chat-reader .sf-picker:not(.sz-screen) .pk-sheet,
-.sf-chat-reader .sf-ov-card,
-.sf-chat-reader .sf-col[data-role^='omp.overlay.'],
-.sf-chat-reader .sf-prefs .pf-editor > .sf-col,
-.sf-chat-reader .sf-prefs .pf-menu {
+/* shadows: dock panels keep the composer's frame; popovers and the modal sheets (the prefs editor
+   here; pickers take theirs in omp-pickers.css, dimmed panels below) take the host's ladder */
+.sf-chat-reader .sf-col[data-role^='omp.overlay.'] {
 	box-shadow:
 		0 0 0 1px var(--l2),
 		0 16px 40px -20px rgba(0, 0, 0, 0.2),
 		inset 0 1px 0 var(--glass-hi);
 }
-[data-theme='dark'] .sf-chat-reader .sf-picker:not(.sz-screen) .pk-sheet,
-[data-theme='dark'] .sf-chat-reader .sf-ov-card,
-[data-theme='dark'] .sf-chat-reader .sf-col[data-role^='omp.overlay.'],
-[data-theme='dark'] .sf-chat-reader .sf-prefs .pf-editor > .sf-col,
-[data-theme='dark'] .sf-chat-reader .sf-prefs .pf-menu {
+[data-theme='dark'] .sf-chat-reader .sf-col[data-role^='omp.overlay.'] {
 	box-shadow:
 		0 0 0 1px var(--l2),
 		0 24px 60px -24px rgba(0, 0, 0, 0.8),
 		inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.sf-chat-reader .sf-ov-card,
+.sf-chat-reader .sf-prefs .pf-menu {
+	box-shadow: var(
+		--pop-shadow,
+		0 0 0 1px var(--l2),
+		0 16px 40px -20px rgba(0, 0, 0, 0.2),
+		inset 0 1px 0 var(--glass-hi)
+	);
+}
+[data-theme='dark'] .sf-chat-reader .sf-ov-card,
+[data-theme='dark'] .sf-chat-reader .sf-prefs .pf-menu {
+	box-shadow: var(
+		--pop-shadow,
+		0 0 0 1px var(--l2),
+		0 24px 60px -24px rgba(0, 0, 0, 0.8),
+		inset 0 1px 0 rgba(255, 255, 255, 0.08)
+	);
+}
+.sf-chat-reader .sf-prefs .pf-editor > .sf-col {
+	box-shadow: var(
+		--modal-shadow,
+		0 0 0 1px var(--l2),
+		0 16px 40px -20px rgba(0, 0, 0, 0.2),
+		inset 0 1px 0 var(--glass-hi)
+	);
+}
+[data-theme='dark'] .sf-chat-reader .sf-prefs .pf-editor > .sf-col {
+	box-shadow: var(
+		--modal-shadow,
+		0 0 0 1px var(--l2),
+		0 24px 60px -24px rgba(0, 0, 0, 0.8),
+		inset 0 1px 0 rgba(255, 255, 255, 0.08)
+	);
 }
 .sf-chat-reader .sf-picker:not(.sz-screen) .pk-sheet {
 	border-radius: 22px;
@@ -1072,21 +1293,26 @@
 	--ov-x: 20px;
 	--ov-end: 18px;
 	.sf-ov-card {
-		box-shadow:
+		box-shadow: var(
+			--modal-shadow,
 			0 0 0 1px var(--l2),
 			inset 0 1px 0 var(--glass-hi),
 			0 32px 90px -24px rgba(0, 0, 0, 0.36),
-			0 2px 8px -2px rgba(0, 0, 0, 0.06);
+			0 2px 8px -2px rgba(0, 0, 0, 0.06)
+		);
 	}
 	[data-theme='dark'] & .sf-ov-card {
-		box-shadow:
+		box-shadow: var(
+			--modal-shadow,
 			0 0 0 1px var(--l2),
 			inset 0 1px 0 rgba(255, 255, 255, 0.08),
-			0 36px 100px -20px rgba(0, 0, 0, 0.8);
+			0 36px 100px -20px rgba(0, 0, 0, 0.8)
+		);
 	}
-	/* the primary's padding no longer makes room for a keycap (the frame hides it) */
+	/* the primary's padding no longer makes room for a keycap (the frame hides it): the picker
+	   footer's primary, to the pixel */
 	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] {
-		padding: 0 16px;
+		padding: 0 14px;
 	}
 }
 .sf-chat-reader .sf-col[data-role^='omp.overlay.'] {
@@ -1170,6 +1396,8 @@
 	color: light-dark(#fff, #0b0b0c);
 	background: var(--t1);
 	box-shadow: none;
+	/* the hover's brightness eases back out from a filter of the same shape */
+	filter: brightness(1);
 }
 /* the primary's padding leaves room for its keycap on the right; where the keycap is hidden (the
    docked ask, sheets: omp-panels.css), the label centers */
@@ -1178,8 +1406,9 @@
 	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] {
 	padding: 0 14px;
 }
+/* the hover lifts the face itself, so it answers the pointer whatever face a host's theme gives it */
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent']:hover {
-	filter: none;
+	filter: brightness(1.08);
 	background: var(--t2);
 }
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='accent'] .sf-kbd .kbd {
@@ -1187,15 +1416,26 @@
 	background: rgba(127, 127, 127, 0.22);
 	box-shadow: none;
 }
+/* danger: its ink on its own tint, the pickers' Kill */
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='error'] {
 	color: var(--bad);
-	background: none;
-	box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/32%);
+	background: rgb(from var(--tc) r g b/8%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/22%);
 }
+.sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='error']:hover {
+	color: var(--bad);
+	background: rgb(from var(--tc) r g b/14%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/30%);
+}
+/* unavailable: the picker footer's disabled pill (dim ink in a dashed ring, nothing answers) */
+.sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='muted'],
 .sf-chat-reader :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='muted']:hover {
-	color: var(--t2);
+	opacity: 1;
+	color: rgb(from var(--t2) r g b/45%);
 	background: none;
-	box-shadow: inset 0 0 0 1px var(--l2);
+	box-shadow: none;
+	outline: 1px dashed var(--l3);
+	outline-offset: -1px;
 }
 
 /* ---------- pickers: the sheet reads like the composer; Geist rows, mono facts */
@@ -1372,6 +1612,24 @@
 .sf-chat-reader .pk-pv-slot .sf-kv-v {
 	font-size: 12px;
 }
+/* a value that fits beside its label ends the row; one that does not goes under the label and
+   reads from the left at the pane's full width, instead of wrapping ragged against the right edge */
+.sf-chat-reader .pk-pv-slot .sf-kv:not(.inline) > .sf-kv-item {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	column-gap: 16px;
+	row-gap: 1px;
+}
+.sf-chat-reader .pk-pv-slot .sf-kv:not(.inline) .sf-kv-k {
+	flex: none;
+}
+.sf-chat-reader .pk-pv-slot .sf-kv:not(.inline) .sf-kv-v {
+	flex: 0 1 auto;
+	max-width: 100%;
+	text-align: left;
+}
 .sf-chat-reader .pk-pv-slot .sf-badge {
 	border-radius: 999px;
 }
@@ -1428,9 +1686,10 @@
 	gap: 6px;
 	padding: 0 12px 0 14px;
 }
+/* the panels' pills (omp.btn above) to the pixel: 30px, 12px sides, the primary's 14px */
 .sf-chat-reader .pk-btn {
-	height: 28px;
-	padding: 0 10px;
+	height: 30px;
+	padding: 0 12px;
 	border-radius: 999px;
 	color: var(--t2);
 	box-shadow: inset 0 0 0 1px var(--l2);
@@ -1441,7 +1700,7 @@
 	box-shadow: inset 0 0 0 1px var(--l3);
 }
 .sf-chat-reader .pk-bar .pk-btn.primary {
-	height: 32px;
+	height: 30px;
 	margin-left: 6px;
 	padding: 0 14px;
 	color: light-dark(#fff, #0b0b0c);
@@ -1457,14 +1716,33 @@
 	background: var(--l2);
 	box-shadow: inset 0 0 0 1px var(--l3);
 }
+/* danger: its ink on its own tint, the ring in step; never a slab */
 .sf-chat-reader .pk-btn.danger {
 	color: var(--bad);
+	background: rgb(from var(--bad) r g b/8%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/22%);
+}
+.sf-chat-reader .pk-btn.danger:hover {
+	color: var(--bad);
+	background: rgb(from var(--bad) r g b/14%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/30%);
 }
+/* disabled: dim ink in a dashed ring (not yet), and no answer to the pointer */
+.sf-chat-reader .pk-btn.off,
 .sf-chat-reader .pk-btn.off:hover {
-	color: var(--t2);
+	opacity: 1;
+	color: rgb(from var(--t2) r g b/45%);
 	background: none;
-	box-shadow: inset 0 0 0 1px var(--l2);
+	box-shadow: none;
+	outline: 1px dashed var(--l3);
+	outline-offset: -1px;
+}
+.sf-chat-reader .pk-bar .pk-btn.primary.off,
+.sf-chat-reader .pk-bar .pk-btn.primary.off:hover {
+	color: rgb(from var(--t2) r g b/45%);
+	background: var(--l1);
+	box-shadow: none;
+	outline: none;
 }
 .sf-chat-reader .pk-confirm .pk-btn {
 	height: 24px;
@@ -1477,9 +1755,13 @@
 .sf-chat-reader .sf-picker.narrow .pk-btn:not(.primary) {
 	padding: 0 7px;
 	box-shadow: none;
+	outline: none;
 }
 .sf-chat-reader .sf-picker.narrow .pk-btn:not(.primary):hover {
 	box-shadow: inset 0 0 0 1px var(--l2);
+}
+.sf-chat-reader .sf-picker.narrow .pk-btn.off:hover {
+	box-shadow: none;
 }
 
 /* ---------- panels: sheet heads titled like the pickers' */
@@ -1660,6 +1942,10 @@
 	background: none;
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
+/* the field with the keys (focus in it, or omp's caret): the text rows' quiet ink hairline */
+.sf-chat-reader .sf-prefs .pf-search:is(:focus-within, :has(.pf-caret)) {
+	box-shadow: inset 0 0 0 1px var(--l4);
+}
 .sf-chat-reader .sf-prefs .pf-doc {
 	max-width: 816px;
 }
@@ -1740,10 +2026,9 @@
 	background: var(--code-bg);
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
+/* a quiet focus: the hairline firms in ink, no halo */
 .sf-chat-reader .sf-prefs .pf-in.editing {
-	box-shadow:
-		inset 0 0 0 1px var(--l4),
-		0 0 0 3px var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l4);
 }
 .sf-chat-reader .sf-prefs .pf-caret {
 	background: var(--t1);
@@ -1764,10 +2049,84 @@
 .sf-chat-reader .sf-prefs .pf-seg button {
 	border-radius: 999px;
 }
+/* the chosen segment's fill is a plate (::before) that travels, as Tern's settings sheet has it
+   (tern prefs.css): it leaves through the edge facing the new choice while the new one's enters
+   from the edge facing the old, on one spring, so across neighbours it is one fill whose two ends
+   move. A plate waits collapsed against the edge nearer the chosen segment: the left by default,
+   the right for the segments before it (the :has() ladder) */
+.sf-chat-reader .sf-prefs .pf-seg {
+	position: relative;
+	z-index: 0;
+}
+.sf-chat-reader .sf-prefs .pf-seg button {
+	position: relative;
+	transition:
+		color 0.15s var(--ease),
+		background-color 0.3s var(--out);
+}
+.sf-chat-reader .sf-prefs .pf-seg button::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	border-radius: inherit;
+	background: var(--l2);
+	transform: translateX(-100%);
+	clip-path: inset(0 0 0 100%);
+	/* gone once it has left (a collapsed clip can still leave a hairline at a fractional edge) */
+	opacity: 0;
+	transition:
+		transform 0.4s spring(0.4s, 0.15),
+		clip-path 0.4s spring(0.4s, 0.15),
+		opacity 0s linear 0.4s;
+	pointer-events: none;
+}
+.sf-chat-reader .sf-prefs .pf-seg button:hover {
+	transition:
+		color 0s,
+		background-color 0.3s var(--out);
+}
+/* the press: a tint on the pointer's frame, the fill on release */
+.sf-chat-reader .sf-prefs .pf-seg button:active {
+	color: var(--t1);
+	background-color: var(--l1);
+	transition: none;
+}
 .sf-chat-reader .sf-prefs .pf-seg button.on {
 	color: var(--t1);
-	background: var(--l2);
+	background: none;
 	box-shadow: none;
+	transition: color 0.4s spring(0.4s, 0.15);
+}
+/* no overhang at the sides: two plates of a translucent fill would darken where they overlap */
+.sf-chat-reader .sf-prefs .pf-seg button.on::before {
+	transform: none;
+	clip-path: inset(0 0);
+	opacity: 1;
+	transition:
+		transform 0.4s spring(0.4s, 0.15),
+		clip-path 0.4s spring(0.4s, 0.15),
+		opacity 0s;
+}
+.sf-chat-reader .sf-prefs .pf-seg:has(> button.on:nth-child(2)) > button:nth-child(-n + 1)::before,
+.sf-chat-reader .sf-prefs .pf-seg:has(> button.on:nth-child(3)) > button:nth-child(-n + 2)::before,
+.sf-chat-reader .sf-prefs .pf-seg:has(> button.on:nth-child(4)) > button:nth-child(-n + 3)::before,
+.sf-chat-reader .sf-prefs .pf-seg:has(> button.on:nth-child(5)) > button:nth-child(-n + 4)::before,
+.sf-chat-reader .sf-prefs .pf-seg:has(> button.on:nth-child(6)) > button:nth-child(-n + 5)::before,
+.sf-chat-reader .sf-prefs .pf-seg:has(> button.on:nth-child(7)) > button:nth-child(-n + 6)::before,
+.sf-chat-reader .sf-prefs .pf-seg:has(> button.on:nth-child(8)) > button:nth-child(-n + 7)::before {
+	transform: translateX(100%);
+	clip-path: inset(0 100% 0 0);
+}
+/* the keys are the program's here, so a choice the pointer is not on was made with them: it
+   lands without travel */
+.sf-chat-reader .sf-prefs .pf-seg:not(:hover) > button,
+.sf-chat-reader .sf-prefs .pf-seg:not(:hover) > button::before,
+.sf-still.sf-chat-reader .sf-prefs .pf-seg > button,
+.sf-still.sf-chat-reader .sf-prefs .pf-seg > button::before,
+.sf-still .sf-chat-reader .sf-prefs .pf-seg > button,
+.sf-still .sf-chat-reader .sf-prefs .pf-seg > button::before {
+	transition: none;
 }
 .sf-chat-reader .sf-prefs .pf-chip {
 	background: none;
@@ -1937,6 +2296,19 @@
 .sf-still.sf-chat-reader .sf-col[data-role^='omp.editor'] {
 	animation: none;
 }
+/* the system setting alone (no .sf-still): what leaves the dock goes at once, no ghost */
+@media (prefers-reduced-motion: reduce) {
+	.sf-chat-reader
+		:is(
+			.sf-col[data-role='omp.queue'],
+			.sf-row[data-role='omp.queue.item'],
+			[data-role='omp.composer.send'],
+			[data-role='omp.composer.stop']
+		) {
+		--sf-exit: 0s !important;
+		--sf-glide-out: 0s !important;
+	}
+}
 
 /* ---------- the work fold (omp-transcript.css): the head on the measure in
    Geist; the run indented behind one guide, tighter than the conversation's rhythm */
@@ -1952,12 +2324,17 @@
 	margin-top: -8px;
 	padding-left: 16px;
 	box-shadow: inset 1px 0 0 var(--l2);
-	animation: sf-work-arrive 0.22s var(--out) both;
+	animation: sf-work-arrive 0.22s var(--out) backwards;
 }
+/* a run's blocks, unfolding or arriving while the agent works, resolve where they stand */
 @keyframes sf-work-arrive {
 	from {
 		opacity: 0;
-		transform: translateY(4px);
+		filter: blur(2px);
+	}
+	to {
+		opacity: 1;
+		filter: blur(0px);
 	}
 }
 .sf-still .sf-chat-reader.sf-main > .sf-work,

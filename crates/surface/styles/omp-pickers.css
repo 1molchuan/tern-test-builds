@@ -20,10 +20,12 @@
 	font: 13px/1.4 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t1);
-	/* Keep focus independent of the buttons' selection and material shadows. */
+	/* keyboard focus: the app's ring, over the buttons' selection and material shadows */
 	button:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
+		outline: none;
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%) !important;
 	}
 }
 .pk-dim {
@@ -51,18 +53,24 @@
 	background: var(--modal-bg);
 	-webkit-backdrop-filter: var(--modal-filter);
 	backdrop-filter: var(--modal-filter);
-	box-shadow:
+	/* the host's modal shadow where it names one (Tern: the palette's, one ladder for all that
+	   floats); the kit palette's lift otherwise */
+	box-shadow: var(
+		--modal-shadow,
 		0 0 0 1px var(--l2),
 		inset 0 1px 0 var(--glass-hi),
 		0 32px 90px -24px rgba(0, 0, 0, 0.36),
-		0 2px 8px -2px rgba(0, 0, 0, 0.06);
+		0 2px 8px -2px rgba(0, 0, 0, 0.06)
+	);
 	transform-origin: 50% 0;
 }
 [data-theme='dark'] .pk-sheet {
-	box-shadow:
+	box-shadow: var(
+		--modal-shadow,
 		0 0 0 1px var(--l2),
 		inset 0 1px 0 var(--glass-hi),
-		0 36px 100px -20px rgba(0, 0, 0, 0.8);
+		0 36px 100px -20px rgba(0, 0, 0, 0.8)
+	);
 }
 /* rim: the edge catches light */
 .pk-sheet::after {
@@ -242,9 +250,19 @@
 	border: 0;
 	border-radius: 7px;
 	background: none;
+	transition:
+		background-color 0.15s var(--ease),
+		transform 0.3s var(--out);
 }
 .pk-esc:hover {
 	background: var(--l1);
+	transition:
+		background-color 0s,
+		transform 0.3s var(--out);
+}
+.pk-esc:active {
+	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
 }
 .pk-esc .kbd {
 	height: 20px;
@@ -273,6 +291,10 @@
 	color: var(--t2);
 	font: 500 12.5px var(--sans);
 	max-width: 160px;
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 }
 .pk-scopebtn .lbl {
 	overflow: hidden;
@@ -287,6 +309,14 @@
 .pk-scopebtn:hover {
 	background: var(--l2);
 	color: var(--t1);
+	transition:
+		background-color 0s,
+		color 0s,
+		transform 0.3s var(--out);
+}
+.pk-scopebtn:active {
+	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
 }
 .sf-picker.narrow .pk-scopebtn.has {
 	display: inline-flex;
@@ -426,7 +456,7 @@
 .pk-sheet.f-scopes .pk-scope.on {
 	box-shadow:
 		0 0 0 1px var(--accent),
-		0 0 0 3px rgb(from var(--accent) r g b/16%);
+		0 0 0 4px rgb(from var(--accent) r g b/18%);
 }
 .pk-sgh {
 	flex: none;
@@ -506,12 +536,14 @@
 	gap: 2px;
 	min-width: 0;
 }
+/* more categories than fit scroll sideways: the row ends in a fade a short word deep, so the tab
+   under the edge dissolves instead of stopping mid-word; the last one scrolls clear of it */
 .pk-tabs.chips .pk-tabs-in {
 	overflow-x: auto;
 	scrollbar-width: none;
-	-webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
-	mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent);
-	padding-right: 24px;
+	-webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
+	mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
+	padding-right: 48px;
 }
 .pk-tabs.seg .pk-tabs-in {
 	padding: 2px;
@@ -531,13 +563,20 @@
 	font: 500 12.5px var(--sans);
 	color: var(--t3);
 	white-space: nowrap;
+	/* the tint lands with the pointer and eases out behind it; a press tints a step deeper */
 	transition:
-		background 0.15s,
-		color 0.15s;
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease);
 }
 .pk-tab:hover {
 	color: var(--t1);
 	background: var(--l1);
+	transition:
+		background-color 0s,
+		color 0s;
+}
+.pk-tab:active {
+	background: var(--l2);
 }
 .pk-tab .n {
 	font: 11px var(--tv-font, var(--mono));
@@ -568,7 +607,7 @@
 .pk-sheet.f-tabs .pk-tab.on {
 	box-shadow:
 		0 0 0 1px var(--accent),
-		0 0 0 3px rgb(from var(--accent) r g b/16%);
+		0 0 0 4px rgb(from var(--accent) r g b/18%);
 }
 
 /* column heads: their own quiet row only when the list opens without a
@@ -594,7 +633,8 @@
 	color: var(--t4);
 }
 
-/* ---------- the list: virtual rows + one sliding selection bar */
+/* ---------- the list: virtual rows + one selection bar under them. The bar lands with the key
+   and the rows highlight with the pointer: nothing trails behind the arrow keys */
 .pk-list {
 	position: relative;
 	flex: 1;
@@ -623,9 +663,6 @@
 	border-radius: 8px;
 	pointer-events: none;
 	background: var(--l2);
-	transition:
-		transform 0.16s var(--ease),
-		height 0.16s var(--ease);
 }
 .pk-selbar::before {
 	content: '';
@@ -646,7 +683,6 @@
 	padding: 0 10px 0 12px;
 	border-radius: 8px;
 	white-space: nowrap;
-	transition: background 0.12s;
 }
 .pk-row:not(.grp):hover {
 	background: color-mix(in srgb, var(--l1) 60%, transparent);
@@ -663,22 +699,28 @@
 .pk-row.off .pk-facts {
 	opacity: 0.5;
 }
+/* a changed row set (a tab, a scope, a live update) dissolves in place: one short fade for the
+   whole set, no rise and no stagger (picker.rs still sets a per-row delay). While a query is
+   typed the rows just show: what the keyboard starts never animates */
 .pk-row.arr-a {
-	animation: pk-arrive-a 0.28s var(--out) both;
+	animation: pk-arrive-a 0.1s var(--ease) both;
+	animation-delay: 0s !important;
 }
 .pk-row.arr-b {
-	animation: pk-arrive-b 0.28s var(--out) both;
+	animation: pk-arrive-b 0.1s var(--ease) both;
+	animation-delay: 0s !important;
+}
+.sf-picker:not(.no-query) .pk-row:is(.arr-a, .arr-b) {
+	animation: none;
 }
 @keyframes pk-arrive-a {
 	from {
 		opacity: 0;
-		transform: translateY(6px);
 	}
 }
 @keyframes pk-arrive-b {
 	from {
 		opacity: 0;
-		transform: translateY(6px);
 	}
 }
 /* group headers (and the sticky copy): quiet sentence-case labels, no rules */
@@ -1501,12 +1543,21 @@
 	color: var(--t3);
 	box-shadow: inset 0 0 0 1px var(--l2);
 	transition:
-		background 0.15s,
-		color 0.15s;
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 }
 .pk-schip:hover {
 	background: var(--l1);
 	color: var(--t1);
+	transition:
+		background-color 0s,
+		color 0s,
+		transform 0.3s var(--out);
+}
+.pk-schip:active {
+	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
 }
 .pk-schip.on {
 	color: var(--accent-ink);
@@ -1516,7 +1567,7 @@
 .pk-sheet.f-strip .pk-schip.sel {
 	box-shadow:
 		0 0 0 1px var(--accent),
-		0 0 0 3px rgb(from var(--accent) r g b/16%);
+		0 0 0 4px rgb(from var(--accent) r g b/18%);
 }
 
 /* ---------- footer: secondary actions · end actions · the primary in the corner */
@@ -1549,17 +1600,26 @@
 	font: 500 12.5px var(--sans);
 	color: var(--t2);
 	white-space: nowrap;
+	/* the panels' button (omp-panels.css omp.btn): the tint lands with the pointer and eases out
+	   behind it, the press dips on the pointer's frame and lets go slowly */
 	transition:
-		background 0.15s,
-		color 0.15s,
-		transform 0.1s;
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		box-shadow 0.15s var(--ease),
+		transform 0.3s var(--out);
 }
 .pk-btn:hover {
 	background: var(--l1);
 	color: var(--t1);
+	transition:
+		background-color 0s,
+		color 0s,
+		box-shadow 0s,
+		transform 0.3s var(--out);
 }
 .pk-btn:active {
 	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
 }
 /* a button says what it does; its key is in its tooltip (`Select  ⏎`), not repeated on it */
 .pk-btn .kbds {
@@ -1591,6 +1651,7 @@
 	color: var(--accent-ink);
 	background: rgb(from var(--accent) r g b/10%);
 }
+/* danger: its ink, on its own tint under the pointer; never a slab */
 .pk-btn.danger {
 	color: var(--bad);
 }
@@ -1598,6 +1659,8 @@
 	background: rgb(from var(--bad) r g b/10%);
 	color: var(--bad);
 }
+/* disabled: dim, and nothing answers the pointer (no tint, no dip). An opacity, so it holds
+   whatever ink a chat style gives the bar's buttons */
 .pk-btn.off {
 	opacity: 0.45;
 	cursor: default;
@@ -1605,6 +1668,9 @@
 .pk-btn.off:hover {
 	background: none;
 	color: var(--t2);
+}
+.pk-btn.off:active {
+	transform: none;
 }
 .pk-confirm .pk-btn {
 	height: 24px;

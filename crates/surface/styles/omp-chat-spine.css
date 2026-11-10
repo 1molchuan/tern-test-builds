@@ -596,10 +596,12 @@
 }
 .sf-chat-spine [data-role='omp.tool.source'] > :nth-child(2) .sf-link {
 	color: inherit;
+	transition: color 0.15s var(--ease);
 }
 .sf-chat-spine [data-role='omp.tool.source'] > :nth-child(2) .sf-link:hover {
 	color: var(--t1);
 	text-decoration: none;
+	transition-duration: 0s;
 }
 .sf-chat-spine [data-role='omp.tool.source'] > :nth-child(n + 4) {
 	grid-column: 2;
@@ -818,6 +820,10 @@
 .sf-chat-spine [data-role='omp.composer.thinking']:hover {
 	background: var(--l1);
 	color: var(--t1);
+	transition-duration: 0s;
+}
+.sf-chat-spine [data-role='omp.composer.thinking']:active {
+	background: var(--l2);
 }
 .sf-chat-spine [data-role='omp.composer.send'] .kbd {
 	height: 26px;
@@ -1108,6 +1114,10 @@
 	background: var(--l1);
 	box-shadow: none;
 	color: var(--t1);
+	transition-duration: 0s;
+}
+.sf-chat-spine .sf-status[data-role='omp.status'] .sf-seg.sf-act:active {
+	background: var(--l2);
 }
 .sf-chat-spine .sf-status[data-role='omp.status'] .sf-seg-ic {
 	width: 13px;

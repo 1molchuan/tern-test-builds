@@ -341,6 +341,9 @@
 		&:hover {
 			background: var(--l1);
 			color: var(--t2);
+			transition:
+				background 0s,
+				color 0s;
 		}
 		.ico {
 			width: 14px;
@@ -376,10 +379,14 @@
 }
 .mde-shifting .mde-lifted {
 	transition: none;
+	/* a block picked up floats on the host's popover shadow ladder where it names one; its face stays a plain
+	   color, which the landing eases away */
 	background: var(--pop-bg);
-	box-shadow:
+	box-shadow: var(
+		--pop-shadow,
 		0 10px 28px light-dark(rgb(0 0 0/14%), rgb(0 0 0/48%)),
-		0 0 0 1px var(--l2);
+		0 0 0 1px var(--l2)
+	);
 }
 .mde-shifting .mde-landing {
 	transition:
@@ -504,10 +511,9 @@
 	box-shadow: inset 0 0 0 1px var(--l1);
 	overscroll-behavior: contain;
 	user-select: text;
+	/* it opens focused: a hairline of accent, no glow */
 	&:focus {
-		box-shadow:
-			inset 0 0 0 1px rgb(from var(--accent) r g b/45%),
-			0 0 0 3px rgb(from var(--accent) r g b/14%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
 	}
 }
 .mde-src-err {
@@ -531,11 +537,16 @@
 	padding: 0 8px;
 	border-radius: 999px;
 	font: 500 11px/20px var(--mono);
-	cursor: pointer;
-	transition: background 0.15s var(--ease), color 0.15s var(--ease);
+	cursor: default;
+	transition:
+		background 0.15s var(--ease),
+		color 0.15s var(--ease);
 	&:hover {
 		color: var(--t1);
 		background: var(--l1);
+		transition:
+			background 0s,
+			color 0s;
 	}
 }
 /* Language menu: a list scrolling inside clipped glass, padding outside

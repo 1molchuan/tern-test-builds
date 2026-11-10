@@ -26,7 +26,8 @@
 	white-space: nowrap;
 	transition:
 		background 0.15s var(--ease),
-		color 0.15s var(--ease);
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	.ico {
 		width: 14px;
 		height: 14px;
@@ -35,12 +36,22 @@
 	&:hover {
 		color: var(--t1);
 		background: var(--l1);
+		transition:
+			background 0s,
+			color 0s,
+			transform 0.3s var(--out);
 		.ico {
 			color: var(--t2);
 		}
 	}
 	&:active {
 		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
+	}
+	&:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
 	}
 	&[disabled] {
 		opacity: 0.4;
@@ -70,7 +81,7 @@
 	flex: none;
 	width: 1px;
 	height: 16px;
-	margin: 0 6px;
+	margin: 0 2px;
 	background: var(--l2);
 }
 .tn-sql.narrow {

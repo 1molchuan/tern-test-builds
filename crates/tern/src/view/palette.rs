@@ -816,17 +816,21 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 				),
 				None => s.place(pane).label,
 			};
+			let label = super::deck::Card::of(s, pane).beside(pane.label());
+			let sub = match &tab.name {
+				Some(name) => format!("{name} · {place}"),
+				// A shell titled by its folder: said once.
+				None if place == label => String::new(),
+				None => place,
+			};
 			out.push(Item {
 				action: Action::Pane(id),
-				group:  "Panes".into(),
+				group: "Panes".into(),
 				// The row mounts the pane's tile over it.
-				icon:   Icon::Terminal,
-				label:  super::deck::Card::of(s, pane).beside(pane.label()),
-				sub:    match &tab.name {
-					Some(name) => format!("{name} · {place}"),
-					None => place,
-				},
-				keys:   if id == tab.focus {
+				icon: Icon::Terminal,
+				label,
+				sub,
+				keys: if id == tab.focus {
 					super::keymap::shown_caps(&super::keymap::Action::Tab(nth))
 				} else {
 					Vec::new()

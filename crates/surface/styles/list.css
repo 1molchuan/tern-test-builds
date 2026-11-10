@@ -51,9 +51,8 @@
 	padding: 0 8px 0 10px;
 	white-space: pre;
 	color: var(--t1);
-	transition:
-		background-color 0.12s var(--ease),
-		box-shadow 0.12s var(--ease);
+	/* rows highlight with the pointer and the selection lands with the key: no fade to trail
+	   behind the arrow keys */
 }
 .sf-list .sf-item:hover {
 	background-color: var(--l1);
@@ -207,13 +206,17 @@
 	font: 500 12.5px/1 var(--sans);
 	color: var(--t3);
 	transition:
-		color 0.2s var(--ease),
+		color 0.15s var(--ease),
 		background-color 0.2s var(--ease),
 		box-shadow 0.2s var(--ease);
 }
 .sf-tabs.seg > .sf-tab:hover {
 	color: var(--t1);
 	background-color: transparent;
+	transition:
+		color 0s,
+		background-color 0.2s var(--ease),
+		box-shadow 0.2s var(--ease);
 }
 .sf-tabs.seg > .sf-tab.on {
 	color: var(--t1);

@@ -81,20 +81,16 @@
 	flex-direction: column;
 	border-radius: var(--r-card);
 	overflow: hidden;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 18px 50px -12px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.72)),
+	/* an app that names a floating material (--pop-glass, --pop-filter, --pop-shadow: Tern's
+	   themes.css) floats the list on it, as its menus; the kit's own otherwise. Typing opens the
+	   list and moves it, so it is there on the frame of the key: no arrival */
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	--cmpl-shadow:
+		0 0 0 1px var(--l2), 0 18px 50px -12px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.72)),
 		inset 0 1px 0 var(--glass-hi);
-	animation: clistIn 0.16s var(--out);
-}
-@keyframes clistIn {
-	from {
-		opacity: 0;
-		transform: translateY(-3px) scale(0.98);
-	}
+	box-shadow: var(--pop-shadow, var(--cmpl-shadow));
 }
 .cmpl-list {
 	max-height: 236px;

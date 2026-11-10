@@ -612,7 +612,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 			<span ref=mem/>
 			<span ref=modes class="sq-modes" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}/>
 			<span class="sq-sp"/>
-			<span class="sq-acts" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
+			<span class="sq-acts sq-hbs" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
 				<button ref=undo class="icon-btn sq-hb sq-undo" aria-label="Undo last change"
 					on:click={move |app: &mut Tern, _| undo(app, id)}><i:undo/></button>
 				<button ref=revert class="icon-btn sq-hb sq-revert" aria-label="Revert changes…"
@@ -2935,21 +2935,24 @@ pub fn recent_items(app: &Tern) -> Vec<MenuItem<Tern>> {
 			let label = path
 				.file_name()
 				.map_or_else(|| r.path.clone(), |n| n.to_string_lossy().into_owned());
-			let keys = u8::try_from(n)
-				.ok()
-				.map(|n| {
-					super::keymap::label(&super::keymap::shown_caps(&super::keymap::Action::Sqlite(
-						SqliteChord::Tools(ToolsKey::Recent(n)),
-					)))
-				})
-				.filter(|k| !k.is_empty() && n < 9);
+			let keys = u8::try_from(n).ok().filter(|_| n < 9).map_or_default(|n| {
+				super::keymap::shown_caps(&super::keymap::Action::Sqlite(SqliteChord::Tools(
+					ToolsKey::Recent(n),
+				)))
+			});
 			let dir = short_dir(&path);
-			let sub = match (read_only, keys) {
-				(true, Some(k)) => format!("{dir} · read-only · {k}"),
-				(true, None) => format!("{dir} · read-only"),
-				(false, Some(k)) => format!("{dir} · {k}"),
-				(false, None) => dir,
+			let note = if read_only {
+				format!("{dir} · read-only")
+			} else {
+				dir
 			};
+			// The note, then the chord as the menus' keycaps.
+			let sub = stencil_ui::Fragment::new(move |ui: &mut Ui<Tern>, slot: NodeId| {
+				if !note.is_empty() {
+					ui.append_text(slot, &note);
+				}
+				super::menus::chord(&keys).mount(ui, slot);
+			});
 			MenuItem::new(label)
 				.lead(Icon::Database)
 				.sub(sub)
@@ -3445,7 +3448,7 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		items.push(
 			MenuItem::new(a.label())
 				.radio(area == Some(a))
-				.sub(super::keymap::label(&super::keymap::shown_caps(&super::keymap::Action::Sqlite(
+				.sub(super::menus::chord(&super::keymap::shown_caps(&super::keymap::Action::Sqlite(
 					SqliteChord::Area(a),
 				))))
 				.on_click(move |app: &mut Tern| show_area(app, id, a)),
@@ -3462,7 +3465,7 @@ fn chord_item(chord: SqliteChord, icon: Icon, disabled: bool) -> MenuItem<Tern> 
 	let caps = super::keymap::shown_caps(&super::keymap::Action::Sqlite(chord));
 	MenuItem::new(chord.label())
 		.lead(icon)
-		.sub(super::keymap::label(&caps))
+		.sub(super::menus::chord(&caps))
 		.disabled(disabled)
 		.on_click(move |app: &mut Tern| run_chord(app, chord))
 }

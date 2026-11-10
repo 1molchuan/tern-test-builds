@@ -747,9 +747,10 @@ fn chord_row(
 	enabled: bool,
 	id: u64,
 ) -> MenuItem<Tern> {
-	let caps =
-		keymap::label(&keymap::shown_caps(&keymap::Action::Sqlite(SqliteChord::Tools(chord))));
-	let mut item = MenuItem::new(label).sub(caps).disabled(!enabled);
+	let caps = keymap::shown_caps(&keymap::Action::Sqlite(SqliteChord::Tools(chord)));
+	let mut item = MenuItem::new(label)
+		.sub(crate::view::menus::chord(&caps))
+		.disabled(!enabled);
 	if let Some(icon) = icon {
 		item = item.lead(icon);
 	}

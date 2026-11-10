@@ -89,10 +89,11 @@
 		border-radius: var(--r-chip);
 		cursor: default;
 		transition:
-			background 120ms var(--ease),
-			color 120ms var(--ease);
+			background 150ms var(--ease),
+			color 150ms var(--ease);
 		&:hover {
 			background: var(--l1);
+			transition-duration: 0s;
 		}
 		&.sel {
 			background: rgb(from var(--accent) r g b / 10%);
@@ -153,11 +154,12 @@
 		font-size: 12px;
 		cursor: default;
 		transition:
-			background 120ms var(--ease),
-			color 120ms var(--ease);
+			background 150ms var(--ease),
+			color 150ms var(--ease);
 		&:hover {
 			background: var(--l1);
 			color: var(--t1);
+			transition-duration: 0s;
 		}
 		&:active {
 			background: var(--l2);

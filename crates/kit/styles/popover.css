@@ -14,3 +14,20 @@
 	pointer-events: auto;
 	overflow-y: auto;
 }
+/* a popover opened from the keyboard puts focus on its card or its first row. Neither takes the theme's ring, which is
+   for standalone controls: the card is not a control, and inside a list the current row is a tint, as in a menu
+   (controls.css). :where keeps both at one class, so a host's own row or card skin still wins */
+:where(.kit-popover):focus-visible {
+	box-shadow: none;
+}
+.kit-popover
+	:where([role='listbox'], [role='menu'])
+	:where(
+		[role='option'],
+		[role='menuitem'],
+		[role='menuitemradio'],
+		[role='menuitemcheckbox']
+	):where(:focus-visible) {
+	box-shadow: none;
+	background-color: var(--l1);
+}

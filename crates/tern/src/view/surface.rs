@@ -1665,7 +1665,7 @@ fn kit_menu(
 						.iter()
 						.map(|key| stencil_kit::keycap(key))
 						.collect();
-					row = row.sub(caps.concat());
+					row = row.sub(crate::view::menus::chord(&caps));
 				}
 				if let Some(on) = entry.checked {
 					row = if entry.radio.is_some() {

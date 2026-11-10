@@ -430,7 +430,7 @@ fn node_menu(app: &mut Tern, id: u64, node: u32, x: f32, y: f32) {
 	let mut items = vec![
 		MenuItem::new("Zoom In")
 			.lead(Icon::ZoomIn)
-			.sub("⏎")
+			.sub(crate::view::menus::glyphs("⏎"))
 			.on_click(move |app: &mut Tern| zoom(app, id, node)),
 	];
 	if let Label::Frame(frame) = label {
@@ -444,7 +444,7 @@ fn node_menu(app: &mut Tern, id: u64, node: u32, x: f32, y: f32) {
 	items.push(
 		MenuItem::new("Copy Name")
 			.lead(Icon::Copy)
-			.sub("⌘C")
+			.sub(crate::view::menus::glyphs("⌘C"))
 			.on_click(move |app: &mut Tern| app.ui.copy(name.clone())),
 	);
 	items.push(
@@ -458,13 +458,13 @@ fn node_menu(app: &mut Tern, id: u64, node: u32, x: f32, y: f32) {
 		items.push(
 			MenuItem::new("Zoom Out")
 				.lead(Icon::ZoomOut)
-				.sub("esc")
+				.sub(crate::view::menus::glyphs("esc"))
 				.on_click(move |app: &mut Tern| zoom(app, id, parent)),
 		);
 		items.push(
 			MenuItem::new("Show Everything")
 				.lead(Icon::Fit)
-				.sub("0")
+				.sub(crate::view::menus::glyphs("0"))
 				.on_click(move |app: &mut Tern| zoom(app, id, 0)),
 		);
 	}

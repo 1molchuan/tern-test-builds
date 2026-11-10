@@ -64,10 +64,17 @@
 	.kd-h2 {
 		display: flex;
 		align-items: center;
-		gap: 6px;
-		height: 32px;
-		padding: 0 8px 6px 12px;
+		/* one row while it fits; in a narrow block the layout and change controls take a second
+		   line at the trailing edge instead of sliding under the sheet beside the surface */
+		flex-wrap: wrap;
+		gap: 4px 6px;
+		min-height: 30px;
+		padding: 0 6px 6px 12px;
 		min-width: 0;
+		/* the trailing group aligns itself (margin-left: auto) */
+		> .spacer {
+			display: none;
+		}
 	}
 	.kd-id {
 		display: flex;
@@ -138,7 +145,8 @@
 		&.none {
 			display: none;
 		}
-		.a, .d {
+		.a,
+		.d {
 			display: block;
 		}
 		.a {
@@ -152,53 +160,10 @@
 	}
 }
 
-.gb-surface .kd-seg {
-	position: relative;
-	display: grid;
-	grid-template-columns: repeat(3, 62px);
-	height: 26px;
-	padding: 2px;
-	border-radius: 8px;
-	background: var(--l1);
-	box-shadow: inset 0 0 0 1px var(--l1);
-	flex: none;
-	button {
-		position: relative;
-		z-index: 1;
-		height: 22px;
-		border-radius: 6px;
-		font-size: 12px;
-		font-weight: 500;
-		color: var(--t3);
-		text-align: center;
-		transition: color 0.2s;
-		&:hover {
-			color: var(--t2);
-		}
-		&.on {
-			color: var(--t1);
-		}
-	}
-	.mthumb {
-		position: absolute;
-		top: 2px;
-		bottom: 2px;
-		left: 2px;
-		width: 62px;
-		border-radius: 6px;
-		background: light-dark(var(--card), var(--raise));
-		box-shadow:
-			0 1px 2px var(--black-alpha-08),
-			0 0 0 1px var(--l1);
-		transition: transform 0.45s var(--out);
-	}
-}
-[data-theme='dark'] .gb-surface .kd-seg .mthumb {
-	box-shadow:
-		inset 0 1px 0 var(--white-alpha-08),
-		0 0 0 1px var(--l2);
-}
-
+/* The header's controls are one family at the compact tier (24px, radius 7): segmented tracks for
+   the exclusive choices (view and side: git.css; layout: here), quiet toggles whose on-state is
+   the accent tint (whitespace, wrap, one change at a time), the kit's small buttons and bare
+   icons. */
 .gb-surface {
 	.kd-tools {
 		display: flex;
@@ -206,52 +171,6 @@
 		gap: 6px;
 		flex: none;
 	}
-	.kd-sides {
-		position: relative;
-		display: flex;
-		height: 26px;
-		padding: 2px;
-		border-radius: 8px;
-		background: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l1);
-		.mthumb {
-			position: absolute;
-			top: 2px;
-			bottom: 2px;
-			left: 2px;
-			width: calc((100% - 4px) / 2);
-			border-radius: 6px;
-			background: light-dark(var(--card), var(--raise));
-			box-shadow: 0 1px 2px var(--black-alpha-08), 0 0 0 1px var(--l1);
-		}
-		button {
-			position: relative;
-			z-index: 1;
-			flex: 1;
-			height: 22px;
-			padding: 0 9px;
-			border-radius: 6px;
-			font-size: 11.5px;
-			font-weight: 500;
-			color: var(--t3);
-			transition:
-				color 0.15s,
-				background 0.15s;
-			&:hover {
-				color: var(--t2);
-			}
-			&.on {
-				color: var(--t1);
-			}
-		}
-	}
-}
-[data-theme='dark'] .gb-surface .kd-sides .mthumb {
-	box-shadow:
-		inset 0 1px 0 var(--white-alpha-08),
-		0 0 0 1px var(--l2);
-}
-.gb-surface {
 	.kd-sides.locked button {
 		pointer-events: none;
 		&:not(.on) {
@@ -261,50 +180,104 @@
 	.kd-grp {
 		display: flex;
 		align-items: center;
-		gap: 1px;
-		height: 26px;
-		padding: 2px;
-		border-radius: 8px;
-		background: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l1);
+		flex: none;
+		margin-left: auto;
 		.icon-btn {
 			width: 24px;
-			height: 22px;
-			border-radius: 6px;
+			height: 24px;
+			border-radius: 7px;
+			color: var(--t3);
 			.ico {
 				width: 13px;
 				height: 13px;
 			}
+			&[disabled] {
+				opacity: 0.35;
+				pointer-events: none;
+			}
+		}
+		/* unified | split: the two halves of one track, the chosen half on the thumb's raised face */
+		.icon-btn[aria-pressed]:nth-child(-n + 2) {
+			position: relative;
+			z-index: 0;
+			width: 26px;
+			background: var(--l1);
+			&::before {
+				content: '';
+				position: absolute;
+				inset: 2px;
+				z-index: -1;
+				border-radius: 5px;
+				background: var(--gb-thumb);
+				box-shadow: var(--gb-thumb-shadow);
+				opacity: 0;
+			}
 			&:hover {
-				background: light-dark(var(--card), var(--raise));
-				box-shadow:
-					0 1px 2px rgba(0, 0, 0, 0.06),
-					0 0 0 1px var(--l1);
+				color: var(--t2);
+			}
+			&:active {
+				color: var(--t1);
+				transform: none;
 			}
 			&.on {
 				color: var(--t1);
-				background: light-dark(var(--card), var(--raise));
-				box-shadow:
-					0 1px 2px var(--black-alpha-08),
-					0 0 0 1px var(--l1);
+				&::before {
+					opacity: 1;
+				}
 			}
 		}
-	}
-}
-[data-theme='dark'] .gb-surface .kd-grp .icon-btn.on {
-	box-shadow:
-		inset 0 1px 0 var(--white-alpha-08),
-		0 0 0 1px var(--l2);
-}
-.gb-surface {
-	.kd-grp .icon-btn[disabled] {
-		opacity: 0.35;
-		pointer-events: none;
+		.icon-btn[aria-pressed]:nth-child(1) {
+			padding-left: 2px;
+			border-radius: 7px 0 0 7px;
+			box-shadow:
+				inset 1px 0 0 var(--l1),
+				inset 0 1px 0 var(--l1),
+				inset 0 -1px 0 var(--l1);
+			&::before {
+				right: 0;
+			}
+		}
+		.icon-btn[aria-pressed]:nth-child(2) {
+			padding-right: 2px;
+			border-radius: 0 7px 7px 0;
+			box-shadow:
+				inset -1px 0 0 var(--l1),
+				inset 0 1px 0 var(--l1),
+				inset 0 -1px 0 var(--l1);
+			&::before {
+				left: 0;
+			}
+		}
+		.icon-btn[aria-pressed]:nth-child(-n + 2):focus-visible {
+			z-index: 1;
+			box-shadow:
+				0 0 0 1px var(--accent),
+				0 0 0 4px rgb(from var(--accent) r g b/18%);
+		}
+		/* one change at a time: a quiet toggle beside the track */
+		.icon-btn[aria-pressed]:nth-child(3) {
+			margin-left: 2px;
+			&.on {
+				color: var(--accent-ink);
+				background: rgb(from var(--accent) r g b/10%);
+				&:hover {
+					background: rgb(from var(--accent) r g b/16%);
+				}
+			}
+		}
+		/* its groups (layout, changes, find) part by air, as the block's toolbar does */
+		.kd-sep {
+			width: 6px;
+			height: 0;
+			margin: 0;
+			background: none;
+		}
 	}
 	.kd-hn {
-		min-width: 32px;
+		min-width: 28px;
 		text-align: center;
 		font: 500 11px/1 var(--mono);
+		font-variant-numeric: tabular-nums;
 		color: var(--t2);
 	}
 	.kd-sep {
@@ -331,7 +304,8 @@
 		.icon-btn {
 			width: 24px;
 			height: 24px;
-			border-radius: 6px;
+			border-radius: 7px;
+			color: var(--t3);
 			.ico {
 				width: 14px;
 				height: 14px;
@@ -353,22 +327,14 @@
 	padding: 0 4px 0 10px;
 	border-radius: 10px;
 	color: var(--t3);
-	&.on {
-		animation: kdFind 0.28s var(--out);
-	}
-}
-@keyframes kdFind {
-	from {
-		opacity: 0;
-		transform: translateY(-6px);
-	}
 }
 .gb-surface .kd-find {
 	.kd-find-row {
 		gap: 3px;
 		width: 100%;
 	}
-	.kd-find-toggle, .kd-find-replace {
+	.kd-find-toggle,
+	.kd-find-replace {
 		display: none;
 	}
 	.kd-q {
@@ -700,16 +666,35 @@
 		background: rgb(from var(--accent) r g b/10%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/18%);
 		transition:
-			background 0.15s,
-			box-shadow 0.15s;
+			background-color 0.15s var(--ease),
+			box-shadow 0.15s var(--ease),
+			transform 0.3s var(--out);
 		&:hover {
 			background: rgb(from var(--accent) r g b/16%);
 			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+			transition:
+				background-color 0s,
+				box-shadow 0s,
+				transform 0.3s var(--out);
+		}
+		&:active {
+			transform: scale(0.97);
+			transition: transform 0.1s var(--out);
+		}
+		&:focus-visible {
+			box-shadow:
+				inset 0 0 0 1px var(--accent),
+				0 0 0 3px rgb(from var(--accent) r g b/18%);
 		}
 		&.un {
 			color: var(--t2);
 			background: var(--l1);
 			box-shadow: inset 0 0 0 1px var(--l2);
+			&:hover {
+				color: var(--t1);
+				background: var(--l2);
+				box-shadow: inset 0 0 0 1px var(--l3);
+			}
 		}
 	}
 }
@@ -722,8 +707,10 @@
 		font-size: 0.92em;
 		color: var(--t3);
 		background: light-dark(rgb(from var(--t1) r g b/3%), rgb(from var(--t1) r g b/4%));
+		transition: background-color 0.15s var(--ease);
 		&:hover {
 			background: light-dark(rgb(from var(--t1) r g b/5%), rgb(from var(--t1) r g b/6%));
+			transition: background-color 0s;
 		}
 		.kd-gx {
 			display: flex;
@@ -754,8 +741,9 @@
 		border-radius: calc(5px * var(--tn-zoom, 1));
 		color: var(--t3);
 		transition:
-			background 0.15s,
-			color 0.15s;
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease),
+			transform 0.3s var(--out);
 		.ico {
 			width: calc(12px * var(--tn-zoom, 1));
 			height: calc(12px * var(--tn-zoom, 1));
@@ -763,6 +751,14 @@
 		&:hover {
 			color: var(--accent-ink);
 			background: rgb(from var(--accent) r g b/12%);
+			transition:
+				background-color 0s,
+				color 0s,
+				transform 0.3s var(--out);
+		}
+		&:active {
+			transform: scale(0.97);
+			transition: transform 0.1s var(--out);
 		}
 		&:focus-visible {
 			color: var(--accent-ink);
@@ -1007,10 +1003,8 @@
 		display: flex;
 		align-items: center;
 		padding: 0 12px;
-		font-size: 10.5px;
-		font-weight: 600;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
+		font: 500 11px/1 var(--sans);
+		letter-spacing: 0.01em;
 		color: var(--t3);
 		box-shadow:
 			inset 0 -1px 0 var(--l1),
@@ -1041,15 +1035,39 @@
 		padding: 0 8px;
 		border-radius: 8px;
 		text-align: left;
+		/* a row: the tint lands on the pointer's frame and eases off, a press tints deeper (its
+		   slot is the image layer) and lets go slowly; the chosen commit is the accent tint
+		   and a leading bar on a layer of their own (so it changes on the frame), the ring is
+		   the keyboard's */
+		position: relative;
+		z-index: 0;
+		background-image: linear-gradient(transparent, transparent);
 		transition:
-			background 0.15s,
-			box-shadow 0.15s;
+			background-color 0.15s var(--ease),
+			background-image 0.3s var(--out);
 		&:hover {
-			background: var(--l1);
+			background-color: var(--l1);
+			transition:
+				background-color 0s,
+				background-image 0.3s var(--out);
 		}
-		&.on {
-			background: rgb(from var(--accent) r g b/10%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/22%);
+		&:active {
+			background-image: linear-gradient(var(--l1), var(--l1));
+			transition:
+				background-color 0s,
+				background-image 0s;
+		}
+		&.on::before {
+			content: '';
+			position: absolute;
+			inset: 0;
+			z-index: -1;
+			border-radius: inherit;
+			background-color: rgb(from var(--accent) r g b/10%);
+			background-image: linear-gradient(var(--accent), var(--accent));
+			background-size: 2px 28px;
+			background-position: 0 50%;
+			background-repeat: no-repeat;
 		}
 	}
 	.kd-hr-av {
@@ -1147,13 +1165,10 @@
 		padding: 0 5px 0 12px;
 		border-radius: 11px;
 		white-space: nowrap;
-		background: var(--pop-bg);
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 16px 40px -18px var(--black-alpha-35),
-			inset 0 1px 0 var(--glass-hi);
+		background: var(--pop-glass);
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
 		animation: kdBar 0.38s var(--out);
 		&.again {
 			animation: none;
@@ -1210,38 +1225,48 @@
 			}
 		}
 	}
-	/* Whitespace and wrap chips, the change kind (media / binary / LFS) */
+	/* Whitespace and wrap: quiet toggles in the header's family (text at rest, the accent tint
+	   when on); the change kind (media / binary / LFS) */
 	.kd-chip {
 		display: inline-flex;
 		align-items: center;
 		gap: 5px;
-		height: 22px;
-		padding: 0 8px;
-		border-radius: 6px;
-		font: 500 11.5px/1 var(--sans);
+		height: 24px;
+		padding: 0 7px;
+		border-radius: 7px;
+		font: 500 12px/1 var(--sans);
 		color: var(--t3);
-		background: var(--l1);
-		box-shadow: inset 0 0 0 1px var(--l1);
 		transition:
-			color 0.15s,
-			background 0.15s,
-			box-shadow 0.15s;
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease),
+			transform 0.3s var(--out);
 		&:hover {
-			color: var(--t2);
-			background: var(--l2);
+			color: var(--t1);
+			background-color: var(--l1);
+			transition:
+				background-color 0s,
+				color 0s,
+				transform 0.3s var(--out);
+		}
+		&:active {
+			transform: scale(0.97);
+			transition: transform 0.1s var(--out);
 		}
 		&.on {
 			color: var(--accent-ink);
-			background: rgb(from var(--accent) r g b/10%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/26%);
+			background-color: rgb(from var(--accent) r g b/10%);
+			&:hover {
+				background-color: rgb(from var(--accent) r g b/16%);
+			}
 		}
 		b {
 			font-weight: 700;
 			margin-left: -3px;
 		}
-		.lbl {
-			font: 500 10.5px/1 var(--mono);
-		}
+	}
+	/* the toggles sit closer to each other than to the track before them */
+	.kd-chip + .kd-chip {
+		margin-left: -4px;
 	}
 	.kd-kind {
 		font: 550 10.5px/1 var(--sans);

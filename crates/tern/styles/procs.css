@@ -136,6 +136,44 @@
 .pr-m.memory.high .pr-bar > .kit-meter-fill {
 	background: var(--warn);
 }
+/* no history to trace yet (.still, with the share in --p): the CPU and GPU cards show where they
+   stand as memory's bar does, so the row is three of one thing; the trace takes the foot once two
+   samples give it width (the phone's taller cards keep their own foot) */
+html:not(.tn-phone) .pr-m {
+	&.cpu::before,
+	&.gpu::before,
+	&.cpu::after,
+	&.gpu::after {
+		content: '';
+		position: absolute;
+		left: 10px;
+		right: 10px;
+		bottom: 10px;
+		height: 6px;
+		border-radius: 3px;
+		background: var(--l2);
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 0.15s var(--ease);
+	}
+	&.cpu::after,
+	&.gpu::after {
+		background: var(--accent);
+		clip-path: inset(0 calc(100% - var(--p, 0%)) 0 0 round 3px);
+	}
+	&.still::before,
+	&.still::after {
+		opacity: 1;
+		transition: none;
+	}
+	.pr-trace {
+		transition: opacity 0.3s var(--ease);
+	}
+	&.still .pr-trace {
+		opacity: 0;
+		transition: none;
+	}
+}
 .pr-sum {
 	flex: 0 1 auto;
 	min-width: 0;
@@ -211,6 +249,7 @@
 	}
 	&:hover {
 		color: var(--t1);
+		transition: color 0s;
 	}
 	&.on {
 		color: var(--t1);
@@ -257,7 +296,8 @@
 		box-shadow: none;
 	}
 }
-/* the indent is the chevron's margin (set per row), not kit's `--d` padding */
+/* the indent is the chevron's margin (set per row), not kit's `--d` padding; the hover plate and the
+   selection (the tint and bar on .on::before) are the kit row's */
 .pr-row {
 	gap: 7px;
 	padding: 0 10px;
@@ -453,23 +493,19 @@
 	height: 32px;
 	padding: 0 4px 0 10px;
 	border-radius: 999px;
-	background: var(--pop-bg);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 12px 32px -10px rgba(0, 0, 0, 0.35),
-		inset 0 1px 0 var(--glass-hi);
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	color: var(--t3);
 	opacity: 0;
-	transform: translateY(6px) scale(0.98);
 	pointer-events: none;
-	transition:
-		opacity 0.16s var(--ease),
-		transform 0.22s var(--out);
+	/* typed up, so it is there on the key; cleared, it fades */
+	transition: opacity 0.12s var(--ease);
 	&.on {
 		opacity: 1;
-		transform: none;
 		pointer-events: auto;
+		transition: none;
 	}
 	.ico {
 		width: 13px;
@@ -567,9 +603,12 @@
 	&.none {
 		display: none;
 	}
-}
-.pr-danger {
-	color: var(--bad);
+	/* Force Quit rests as quiet as Quit; under the pointer it says what it is in --bad ink on that
+	   ink's tint, never a filled button */
+	&.pr-danger:hover {
+		color: var(--bad);
+		background: rgb(from var(--bad) r g b/10%);
+	}
 }
 .tn-procs.tiny .pr-foot.on {
 	display: none;

@@ -81,8 +81,8 @@
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
-	background: rgba(245, 166, 35, 0.1);
-	box-shadow: inset 0 0 0 1px rgba(245, 166, 35, 0.28);
+	background: rgb(from var(--warn) r g b/10%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/28%);
 	animation: edImgIn 0.22s var(--out);
 	&.on {
 		display: flex;
@@ -103,16 +103,20 @@
 	transform: translate(-50%, 6px);
 	opacity: 0;
 	pointer-events: none;
+	/* it leaves as a plain fade in half its arrival, stepping back down once gone; it arrives rising */
 	transition:
-		opacity 0.18s var(--ease),
-		transform 0.22s var(--out);
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
+		opacity 0.11s var(--ease),
+		transform 0s 0.11s;
+	/* a floating bar: the host's popover glass, blur and shadow ladder where it names them, else the kit's frost */
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	box-shadow: var(
+		--pop-shadow,
 		0 0 0 1px var(--l2),
 		0 16px 40px -18px rgba(0, 0, 0, 0.35),
-		inset 0 1px 0 var(--glass-hi);
+		inset 0 1px 0 var(--glass-hi)
+	);
 	.ed-img.anim & {
 		display: flex;
 	}
@@ -121,6 +125,9 @@
 		opacity: 1;
 		transform: translate(-50%, 0);
 		pointer-events: auto;
+		transition:
+			opacity 0.18s var(--ease),
+			transform 0.22s var(--out);
 	}
 	.icon-btn {
 		width: 28px;
@@ -171,11 +178,20 @@
 	font-variant-numeric: tabular-nums;
 	color: var(--t2);
 	transition:
-		background 0.15s,
-		color 0.15s;
+		background 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		background: var(--l1);
 		color: var(--t1);
+		transition:
+			background 0s,
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
 	.ico {
 		width: 12px;
@@ -206,13 +222,15 @@
 	overflow: auto;
 	padding: 12px 14px 12px;
 	border-radius: 12px;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	box-shadow: var(
+		--pop-shadow,
 		0 0 0 1px var(--l2),
 		0 18px 50px -12px rgba(0, 0, 0, 0.3),
-		inset 0 1px 0 var(--glass-hi);
+		inset 0 1px 0 var(--glass-hi)
+	);
 	animation: edImgPop 0.22s var(--out);
 	transform-origin: 100% 0;
 	scrollbar-width: thin;
@@ -371,11 +389,7 @@
 	border-radius: 3px;
 	box-shadow: inset 0 0 0 1px light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.16));
 	&.none {
-		background: repeating-linear-gradient(
-			135deg,
-			var(--l2) 0 2px,
-			transparent 2px 4px
-		);
+		background: repeating-linear-gradient(135deg, var(--l2) 0 2px, transparent 2px 4px);
 	}
 }
 .ed-mdl-mn {

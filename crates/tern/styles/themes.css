@@ -22,19 +22,46 @@ html.tn-themed {
 	--topbar-bg: light-dark(rgb(from var(--tn-page) r g b/72%), rgb(from var(--tn-page) r g b/56%));
 	/* modals are tinted glass: the accent washes in from the top corner over half the popover
 	   color, the blur short enough that what they cover still reads as shapes, and the dim
-	   light, so the pane stays in view */
+	   light, so the pane stays in view. The light face is near the popover's own, with a fainter
+	   wash: over the dimmed page it has to read brighter, as the dark one does by its rim */
 	--modal-bg:
-		radial-gradient(130% 90% at 0% 0%, rgb(from var(--accent) r g b/16%), transparent 60%),
-		radial-gradient(90% 70% at 100% 100%, rgb(from var(--accent) r g b/8%), transparent 60%),
-		rgb(from var(--tn-pop) r g b/52%);
+		radial-gradient(
+			130% 90% at 0% 0%,
+			light-dark(rgb(from var(--accent) r g b/9%), rgb(from var(--accent) r g b/16%)),
+			transparent 60%
+		),
+		radial-gradient(
+			90% 70% at 100% 100%,
+			light-dark(rgb(from var(--accent) r g b/5%), rgb(from var(--accent) r g b/8%)),
+			transparent 60%
+		),
+		light-dark(rgb(from var(--tn-pop) r g b/86%), rgb(from var(--tn-pop) r g b/52%));
 	--modal-filter: blur(14px) saturate(200%) brightness(1.02);
-	--modal-dim: light-dark(rgb(from var(--tn-page) r g b/20%), rgb(0 0 0/30%));
+	/* the light dim is ink, not page: page over a page-colored window dimmed nothing */
+	--modal-dim: light-dark(rgb(from var(--ink) r g b/8%), rgb(0 0 0/30%));
 	--modal-dim-filter: none;
+	/* menus and popovers float on the same glass at popover density: a fainter wash over a denser
+	   tint (their text sits on terminal text), a longer blur */
+	--pop-glass:
+		radial-gradient(140% 110% at 0% 0%, rgb(from var(--accent) r g b/9%), transparent 62%),
+		light-dark(rgb(from var(--tn-pop) r g b/86%), rgb(from var(--tn-pop) r g b/88%));
+	--pop-filter: blur(24px) saturate(180%);
+	/* one shadow ladder for what floats: the rim, the glass's top light, a contact shadow and one
+	   soft drop; modals take the same steps one size up */
+	--pop-shadow:
+		0 0 0 1px light-dark(var(--l2), var(--l3)), inset 0 1px 0 var(--glass-hi),
+		0 1px 2px light-dark(rgb(0 0 0/7%), rgb(0 0 0/40%)),
+		0 12px 28px -10px light-dark(rgb(0 0 0/22%), rgb(0 0 0/60%));
+	--modal-shadow:
+		0 0 0 1px light-dark(var(--l2), var(--l3)), inset 0 1px 0 var(--glass-hi),
+		0 2px 5px light-dark(rgb(0 0 0/7%), rgb(0 0 0/40%)),
+		0 24px 56px -20px light-dark(rgb(0 0 0/28%), rgb(0 0 0/65%));
 	--sf-neutral: var(--ink);
 	--tv-sel: light-dark(rgb(from var(--tn-sel) r g b/22%), rgb(from var(--tn-sel) r g b/34%));
 	/* the dark's glass darkens what it covers, so light ink stays readable over it */
 	&[data-theme='dark'] {
 		--modal-filter: blur(14px) saturate(170%) brightness(0.82);
+		--pop-filter: blur(24px) saturate(160%) brightness(0.85);
 	}
 	/* glass windows: the page and the panel let the blurred desktop through,
      as much as the opacity setting says (view/picker.rs sets the alphas for
@@ -103,7 +130,12 @@ html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 @media (prefers-reduced-transparency: reduce) {
 	html.tn-themed {
 		--pop-bg: var(--tn-pop);
+		--pop-glass: var(--tn-pop);
 		--modal-bg: var(--tn-pop);
+		&,
+		&[data-theme='dark'] {
+			--pop-filter: none;
+		}
 		/* a see-through window the user chose (view/picker.rs) outweighs the
        kit's opaque page and panel; the floating chrome below stays opaque */
 		&.glass.chosen-glass {
@@ -127,9 +159,11 @@ html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 @media (prefers-contrast: more) {
 	html.tn-themed {
 		--modal-bg: var(--tn-pop);
+		--pop-glass: var(--tn-pop);
 		&,
 		&[data-theme='dark'] {
 			--modal-filter: none;
+			--pop-filter: none;
 		}
 		&.lay-float #tabbar {
 			background: var(--tn-pop);

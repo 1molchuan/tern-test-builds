@@ -78,9 +78,17 @@
 		height: 14px;
 	}
 }
+/* controlling: the switch keeps its accent tint, which answers the pointer
+   a step at a time (the kit's quiet button would swap it for gray) */
 .tn-screen.ctl .sc-ctl {
 	color: var(--accent-ink);
 	background: rgb(from var(--accent) r g b/10%);
+	&:hover {
+		background: rgb(from var(--accent) r g b/16%);
+	}
+	&:active {
+		background: rgb(from var(--accent) r g b/22%);
+	}
 }
 .sc-sp {
 	flex: 1 1 0;
@@ -160,16 +168,21 @@
 		outline: none;
 		box-shadow: none;
 	}
+	/* an input method composes here: a small field floating over the
+	   frame on the popovers' glass (themes.css), its focus the accent
+	   hairline */
 	&.ime {
 		opacity: 1;
 		width: 240px;
 		padding: 0 4px;
 		color: var(--t1);
-		background: var(--pop-bg);
+		background: var(--pop-glass, var(--pop-bg));
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
 		border-radius: 4px;
 		box-shadow:
-			0 0 0 1px rgb(from var(--accent) r g b/50%),
-			0 8px 24px -10px rgba(0, 0, 0, 0.35);
+			inset 0 0 0 1px rgb(from var(--accent) r g b/55%),
+			var(--pop-shadow);
 	}
 }
 
@@ -297,12 +310,11 @@
 	pointer-events: auto;
 	font-size: 12.5px;
 	color: var(--t2);
-	background: var(--pop-bg);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 12px 32px -10px rgba(0, 0, 0, 0.35),
-		inset 0 1px 0 var(--glass-hi);
+	/* the house floating material (themes.css), as the banners' capsules */
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	zoom: var(--tn-zoom, 1);
 	animation: scIn 0.3s var(--out);
 	> .ico {

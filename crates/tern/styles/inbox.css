@@ -78,21 +78,21 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	flex-direction: column;
 	border-radius: 14px;
 	overflow: hidden;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(28px) saturate(185%);
-	backdrop-filter: blur(28px) saturate(185%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 24px 60px -16px light-dark(rgba(0, 0, 0, 0.32), rgba(0, 0, 0, 0.75)),
-		inset 0 1px 0 var(--glass-hi);
+	/* the house floating material (themes.css), as the menus */
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	animation: tnIbIn 0.26s var(--out);
 	transform-origin: 100% 0;
 	zoom: var(--tn-zoom, 1);
 }
+/* it grows out of the bell, from the corner that hangs on it (inbox.rs
+   place measures its layout box, not this) */
 @keyframes tnIbIn {
 	from {
 		opacity: 0;
-		transform: scale(0.97) translateY(-4px);
+		transform: translateY(-4px) scale(0.97);
 	}
 }
 
@@ -131,10 +131,20 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	color: var(--t3);
 	transition:
 		background 0.15s var(--ease),
-		color 0.15s var(--ease);
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		background: var(--l1);
 		color: var(--t1);
+		transition:
+			background 0s,
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		background: var(--l2);
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
 	&[disabled] {
 		opacity: 0.4;
@@ -197,9 +207,15 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 		transform: translateY(4px);
 	}
 }
+/* the selection follows the pointer and the arrows alike (inbox.rs), so the
+   fill moves with no transition; a press deepens it on the same frame */
 .tn-ib-row {
 	&:hover {
 		background: var(--l1);
+	}
+	&:active,
+	&[aria-selected='true']:active {
+		background: var(--l2);
 	}
 	&[aria-selected='true'] {
 		background: var(--l1);
@@ -264,6 +280,22 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 		font: 11.5px var(--mono);
 		letter-spacing: 0;
 	}
+	/* a machine line in parts (inbox.rs machine_line): cut short, its
+	   longest part (the command, a path) gives way and the facts beside it
+	   (`exit 1`, `1m 24s`) stay whole */
+	&.mono:has(> span) {
+		display: flex;
+		white-space: pre;
+		> span {
+			flex: none;
+		}
+		> .give {
+			flex: 0 1 auto;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+	}
 	.tn-ib-row[aria-selected='true'] & {
 		color: var(--t2);
 	}
@@ -286,9 +318,11 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	border-radius: 6px;
 	color: var(--t3);
 	opacity: 0;
+	/* it shows with the selection, which the arrows move too: no fade */
 	transition:
-		opacity 0.15s var(--ease),
-		background 0.15s var(--ease);
+		background 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	.ico {
 		width: 12px;
 		height: 12px;
@@ -300,6 +334,15 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	&:hover {
 		background: var(--l2);
 		color: var(--t1);
+		transition:
+			background 0s,
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		background: var(--l3);
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
 }
 
@@ -338,8 +381,10 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	font-size: 12.5px;
 	line-height: 1.45;
 	color: var(--t3);
+	text-wrap: balance;
 }
 
+/* the legend: its keycaps are the kit's own, as the palette footer's */
 .tn-ib-foot {
 	display: flex;
 	align-items: center;
@@ -360,11 +405,5 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	}
 	.tn-ib.empty & {
 		display: none;
-	}
-	.kbd {
-		min-width: 18px;
-		height: 18px;
-		padding: 0 4px;
-		font-size: 10.5px;
 	}
 }

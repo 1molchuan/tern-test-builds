@@ -351,10 +351,19 @@
 	&:focus-visible {
 		opacity: 1;
 	}
+	&:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
+	}
 	&:hover {
 		color: #fff;
 		background: var(--bad-fill);
 		box-shadow: none;
+		transition:
+			opacity 0.12s,
+			color 0s,
+			background 0s;
 	}
 }
 .pf-add {
@@ -389,9 +398,19 @@
 	&:focus-visible {
 		opacity: 1;
 	}
+	&:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
+	}
+	/* the tint lands with the pointer and eases out behind it (every control here) */
 	&:hover {
 		color: var(--t1);
 		background: var(--l1);
+		transition:
+			opacity 0.15s,
+			color 0s,
+			background 0s;
 	}
 	&.rec {
 		opacity: 1;
@@ -472,12 +491,20 @@
 		left: 2px;
 		width: 18px;
 		height: 18px;
-		border-radius: 50%;
+		/* a pill, not 50%: the knob widens while held and must stay a capsule */
+		border-radius: 999px;
 		background: #fff;
 		box-shadow:
 			0 1px 3px rgba(0, 0, 0, 0.25),
 			0 0 0 0.5px rgba(0, 0, 0, 0.06);
-		transition: left 0.32s var(--out);
+		/* a click lands on a snappy spring; the swell follows the press */
+		transition:
+			left 0.35s spring(0.35s, 0.15),
+			width 0.2s var(--out);
+	}
+	/* held: the knob swells toward its travel (from the far end when on) */
+	&:active .knob {
+		width: 22px;
 	}
 	&.on {
 		background: var(--accent-fill);
@@ -485,6 +512,15 @@
 		.knob {
 			left: 16px;
 		}
+		&:active .knob {
+			left: 12px;
+		}
+	}
+	/* the track's own hairline would replace the theme's focus ring */
+	&:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
 	}
 }
 
@@ -504,11 +540,21 @@
 		border-radius: 9px;
 		color: var(--t3);
 		transition:
-			color 0.15s,
-			background 0.15s;
+			color 0.15s var(--ease),
+			background 0.15s var(--ease),
+			transform 0.3s var(--out);
 		&:hover {
 			color: var(--t1);
 			background: var(--l1);
+			transition:
+				color 0s,
+				background 0s,
+				transform 0.3s var(--out);
+		}
+		&:active {
+			background: var(--l2);
+			transform: scale(0.97);
+			transition: transform 0.1s var(--out);
 		}
 		.ico {
 			width: 14px;
@@ -553,6 +599,10 @@
 			box-shadow 0.2s;
 		&:hover {
 			color: var(--t2);
+			transition:
+				color 0s,
+				background 0.2s,
+				box-shadow 0.2s;
 		}
 		&.on {
 			color: var(--t1);
@@ -567,6 +617,12 @@
 	box-shadow:
 		inset 0 1px 0 rgba(255, 255, 255, 0.08),
 		0 0 0 1px var(--l2);
+}
+/* the chosen segment is the group's Tab stop: its plate's shadow would replace the theme's focus ring */
+.pf-seg button.on:focus-visible {
+	box-shadow:
+		0 0 0 1px var(--accent),
+		0 0 0 4px rgb(from var(--accent) r g b/18%);
 }
 .pf-row.stack .pf-seg {
 	flex: 1;
@@ -664,6 +720,7 @@
 	transition: background 0.15s;
 	&:hover {
 		background: var(--l1);
+		transition: background 0s;
 	}
 	> .ico {
 		width: 15px;
@@ -740,6 +797,7 @@
 	transition: background 0.15s;
 	&:hover {
 		background: var(--l1);
+		transition: background 0s;
 	}
 	> .ico {
 		width: 14px;
@@ -891,6 +949,10 @@
 	&:hover {
 		background: var(--l1);
 		color: var(--t1);
+		transition:
+			opacity 0.15s,
+			background 0s,
+			color 0s;
 	}
 }
 .pf-lbl mark {
@@ -925,6 +987,8 @@
 	top: calc(100% + 4px);
 	right: 0;
 	left: auto;
+	/* hangs from its button's right end: it opens from that corner */
+	transform-origin: 100% 0;
 	max-width: min(420px, var(--pf-room, 420px));
 	max-height: 340px;
 	overflow-y: auto;
@@ -984,17 +1048,36 @@
 	color: var(--t2);
 	background: var(--well);
 	box-shadow: inset 0 0 0 1px var(--l2);
+	/* hover only moves the ink, so the fill a click toggles still eases under the pointer */
 	transition:
-		background 0.15s,
-		color 0.15s,
-		box-shadow 0.15s;
+		background 0.15s var(--ease),
+		color 0.15s var(--ease),
+		box-shadow 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		color: var(--t1);
+		transition:
+			background 0.15s var(--ease),
+			color 0s,
+			box-shadow 0.15s var(--ease),
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.97);
+		transition:
+			background 0.15s var(--ease),
+			box-shadow 0.15s var(--ease),
+			transform 0.1s var(--out);
 	}
 	&.on {
 		color: var(--accent-ink);
 		background: rgb(from var(--accent) r g b/10%);
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/25%);
+	}
+	&:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
 	}
 }
 .pf-chip.sel,
@@ -1023,6 +1106,7 @@
 	transition: background 0.15s;
 	&:hover {
 		background: var(--l1);
+		transition: background 0s;
 	}
 	&.on {
 		color: var(--t1);
@@ -1062,8 +1146,14 @@
 		width: 14px;
 		height: 14px;
 	}
+	&:active .knob {
+		width: 17px;
+	}
 	&.on .knob {
 		left: 14px;
+	}
+	&.on:active .knob {
+		left: 11px;
 	}
 }
 
@@ -1101,7 +1191,8 @@
 
 /* sheet (Form::Sheet): docked beside a live surface, which the app sizes and places; a header (title, close, search, the pages
    as an icon tab strip over a hairline) over a narrow document whose rows wrap their controls under the label when short of room;
-   stacked (.stack, a phone): the pages as a full-screen list (.listing), each page pushed over it under a back button (.searching: results) */
+   stacked (.stack, a phone): the pages as a full-screen list (.listing), each page pushed over it under a back button (.searching: results);
+   closed, the root keeps .leaving for 120ms: a host that still gives the sheet its box then fades it there (Tern's stage does) */
 .pf.sheet {
 	flex-direction: column;
 	background: light-dark(var(--raise), var(--panel));
@@ -1227,6 +1318,10 @@
 		&:hover {
 			background: var(--l1);
 			color: var(--t1);
+		}
+		/* an icon tab is a button, not a row: it dips (the kit's rows only tint) */
+		&:active {
+			transform: scale(0.97);
 		}
 	}
 }

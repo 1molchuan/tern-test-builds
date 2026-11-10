@@ -67,8 +67,11 @@
 	box-sizing: border-box;
 	padding: 13px 16px 13px 14px;
 	border-radius: 24px;
-	background: light-dark(rgb(from var(--pop-bg) r g b/30%), rgba(255, 255, 255, 0.11));
-	-webkit-backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.6) brightness(0.94);
+	background-color: light-dark(rgb(from var(--pop-bg) r g b/30%), rgba(255, 255, 255, 0.11));
+	/* the press tint's slot: ink over the glass, clear at rest */
+	background-image: linear-gradient(transparent, transparent);
+	-webkit-backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.6)
+		brightness(0.94);
 	backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.6) brightness(0.94);
 	box-shadow:
 		0 0 0 0.5px rgba(0, 0, 0, 0.1),
@@ -77,8 +80,16 @@
 	pointer-events: auto;
 	user-select: none;
 	animation: tnBnIn 0.52s var(--out);
+	transition: background-image 0.3s var(--out);
+	/* a press lands at once (the card is wider than anything that dips:
+	   it tints) and lets go slowly */
+	&:active {
+		background-image: linear-gradient(var(--l2), var(--l2));
+		transition: background-image 0s;
+	}
 	[data-theme='dark'] & {
-		-webkit-backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.5) brightness(0.7);
+		-webkit-backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.5)
+			brightness(0.7);
 		backdrop-filter: analytic-lens(18px, -10px -12px -14px, 20px) saturate(1.5) brightness(0.7);
 		box-shadow:
 			0 0 0 1px rgba(0, 0, 0, 0.6),
@@ -108,7 +119,7 @@
 	}
 	/* no glass to see through: the opaque popover surface, the rim kept */
 	@media (prefers-reduced-transparency: reduce) {
-		background: var(--pop-bg);
+		background-color: var(--pop-bg);
 	}
 	@media (prefers-contrast: more) {
 		box-shadow:
@@ -153,7 +164,6 @@
 @keyframes tnBnOut {
 	to {
 		opacity: 0;
-		transform: scale(0.95);
 	}
 }
 
@@ -231,7 +241,7 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-size: 13px;
-	font-weight: 600;
+	font-weight: 550;
 	letter-spacing: -0.01em;
 	color: var(--t1);
 }
@@ -261,6 +271,22 @@
 		font: 12px/17px var(--mono);
 		letter-spacing: 0;
 	}
+	/* a machine line in parts (inbox.rs machine_line) keeps to one line:
+	   its longest part (the command, a path) gives way, the facts beside
+	   it (`exit 1`, `1m 24s`) stay whole */
+	&.mono:has(> span) {
+		display: flex;
+		white-space: pre;
+		> span {
+			flex: none;
+		}
+		> .give {
+			flex: 0 1 auto;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+	}
 }
 
 /* ×: a glass bead on the card's corner while the pointer is over it */
@@ -285,16 +311,32 @@
 	transform: scale(0.8);
 	transition:
 		opacity 0.15s var(--ease),
-		transform 0.15s var(--ease);
+		transform 0.15s var(--ease),
+		color 0.15s var(--ease);
 	.ico {
 		width: 10px;
 		height: 10px;
 	}
+	/* the bead materializes as the hand arrives and eases away after it */
 	.tn-bn-card:hover & {
 		opacity: 1;
 		transform: none;
+		transition:
+			opacity 0.18s var(--out),
+			transform 0.18s var(--out),
+			color 0.15s var(--ease);
 	}
-	&:hover {
+	.tn-bn-card &:hover {
 		color: var(--t1);
+		transition:
+			opacity 0.18s var(--out),
+			transform 0.3s var(--out),
+			color 0s;
+	}
+	.tn-bn-card &:active {
+		transform: scale(0.97);
+		transition:
+			transform 0s,
+			color 0s;
 	}
 }

@@ -225,12 +225,16 @@
 		padding: 0 6px;
 		border-radius: var(--r-chip);
 		cursor: pointer;
-		transition: background 0.14s var(--ease);
+		transition: background 0.15s var(--ease);
 		&:hover {
 			background: rgb(from var(--t1) r g b / 6%);
+			transition-duration: 0s;
 			.url {
 				color: var(--t1);
 			}
+		}
+		&:active {
+			background: rgb(from var(--t1) r g b / 10%);
 		}
 	}
 	.n {

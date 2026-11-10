@@ -1,7 +1,7 @@
 //! Floating block cards: retained pane hosts and mounted cards share chrome and
 //! hooks.
 
-use stencil_kit::{AttachedPopover, Popover, PopoverDismiss};
+use stencil_kit::{AttachedPopover, Kbd, Popover, PopoverDismiss};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, Tag, Ui, ui};
 
@@ -100,7 +100,7 @@ pub fn pane(ui: &mut Ui<Tern>, root: NodeId, actions: PaneActions) {
 	.root;
 	ui.insert_before(header, button, close);
 	ui!(ui, root =>
-		<footer class="tn-gl-foot">"Click outside or press Esc to close · drag the header to keep it"</footer>
+		<footer class="tn-gl-foot">"Click outside or press"<Kbd key="esc"/>"to close · drag the header to keep it"</footer>
 	);
 }
 

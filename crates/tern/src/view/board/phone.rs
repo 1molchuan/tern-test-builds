@@ -1119,7 +1119,7 @@ fn move_card(app: &mut Tern, id: u64, card: CardId, lane: usize) {
 		.and_then(|l| l.title.clone())
 		.unwrap_or_else(|| render::UNTITLED.to_owned());
 	let before = view.board.find(card);
-	render::fly(app, id, card, |app| {
+	render::fly(app, id, render::Flight::card(card), |app| {
 		ops::move_to(app, id, card, lane, slot);
 		render::sync_view(app, id);
 	});

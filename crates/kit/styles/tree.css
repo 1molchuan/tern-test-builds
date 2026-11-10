@@ -32,9 +32,11 @@
 	font-size: 12.5px;
 	color: var(--t2);
 	white-space: nowrap;
-	transition:
-		background-color 0.12s,
-		color 0.12s;
+	/* hover lands at once and leaves eased; a press tints (rows never scale). Only the hover plate eases: the
+	   label's color and the selection (its own layer, .on below) change on the frame, so a selection a key moves
+	   leaves no trail on the row it left. The row is a stacking context for that layer */
+	z-index: 0;
+	transition: background-color 0.15s var(--ease);
 }
 /* flat rows (virtual container items filled by FlatRow::sync) paint their own guides: one 1px line per ancestor level at its chevron, sized by --d; nested .tree-node rows get theirs from .tree-kids */
 .tree-row {
@@ -52,6 +54,10 @@
 	&:hover {
 		background-color: var(--l1);
 		color: var(--t1);
+		transition: background-color 0s;
+	}
+	&:active {
+		background-color: var(--l2);
 	}
 	.ico {
 		width: 14px;
@@ -98,12 +104,30 @@
 		color: var(--t1);
 		font-weight: 550;
 	}
+	/* selected: the accent tint and its 2px bar sit on a layer of their own (::before, under the row's content),
+	   which no transition touches: they land and leave on the frame. The row's background is the hover plate's
+	   alone and stays clear under a selection (a selected row shows no plate under the pointer), so nothing is
+	   left to ease out when the selection moves on. A tree restyles its selection on this layer, never on the
+	   row's background, which would fade with the plate and tint twice */
 	&.on {
-		background-color: rgb(from var(--accent) r g b/10%);
+		background-color: transparent;
 		color: var(--t1);
-		box-shadow: inset 2px 0 0 var(--accent);
+		&::before {
+			content: '';
+			position: absolute;
+			inset: 0;
+			z-index: -1;
+			pointer-events: none;
+			background-color: rgb(from var(--accent) r g b/10%);
+			background-image: linear-gradient(var(--accent), var(--accent));
+			background-size: 2px 100%;
+			background-repeat: no-repeat;
+		}
 		> .ico:not(.tw) {
 			color: var(--accent);
+		}
+		&:active::before {
+			background-color: rgb(from var(--accent) r g b/16%);
 		}
 	}
 	.tree-node:focus-visible > & {

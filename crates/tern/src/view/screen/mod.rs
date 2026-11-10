@@ -1238,9 +1238,9 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		});
 	// The release chord switches to view only from the keyboard.
 	if !control {
-		let keys = keymap::shown_label(&Action::Run(Command::ReleaseScreen));
+		let keys = keymap::shown_caps(&Action::Run(Command::ReleaseScreen));
 		if !keys.is_empty() {
-			toggle = toggle.sub(keys);
+			toggle = toggle.sub(crate::view::menus::chord(&keys));
 		}
 	}
 	vec![

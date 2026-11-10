@@ -8,8 +8,21 @@
    under a zoom) keep the cards inside it at any size. */
 
 /* ---------- palette */
+/* ⌘K is pressed all day: the dim and the card are there on the frame the key lands (the kit fades
+   and scales them in; the pickers on this card keep their own arrival, picker.css) */
 #pal.tn-pal {
 	z-index: 95;
+	html:not(.tn-phone) & {
+		animation: none;
+		> .tn-cmdk {
+			animation: none;
+		}
+	}
+}
+/* the card (the palette's and the pickers') floats on the modal step of the shadow ladder
+   (themes.css): lifted the same way in both themes, no wide haze around it in the light */
+.cmdk.tn-cmdk {
+	box-shadow: var(--modal-shadow);
 }
 .tn-cmdk {
 	top: 12vh;
@@ -37,6 +50,20 @@
 	max-height: min(460px, 58vh, calc(88vh - 151px + 24px / var(--tn-zoom, 1)));
 	padding: 4px 8px 8px;
 }
+/* a long list ends in a fade over the footer's hairline, not a row cut mid-height; the last row
+   comes to rest with its text clear of the fade, and the arrow keys scroll a row clear of it */
+:where(html:not(.tn-phone)) .tn-cmdk .ck-list {
+	padding-bottom: 16px;
+	scroll-padding-bottom: 24px;
+	mask-image: linear-gradient(#000 calc(100% - 24px), transparent);
+}
+/* an icon's tile is a soft chip, not a ringed box: a column of them reads as one quiet rail
+   (low specificity: the tiles that stand bare below, app icons and avatars, stay bare) */
+:where(.tn-cmdk) .ck-ic {
+	color: var(--t3);
+	background: var(--l1);
+	box-shadow: none;
+}
 .tn-cmdk .ck-group {
 	padding: 12px 10px 6px;
 	font-size: 11.5px;
@@ -53,7 +80,7 @@
 	}
 	&[aria-selected='true'] .ck-ic {
 		color: var(--t1);
-		box-shadow: inset 0 0 0 1px var(--l3);
+		background: var(--l2);
 	}
 	/* a pane's app icon stands on its own, filling the slot */
 	.ck-ic.deck,
@@ -122,9 +149,25 @@
 		}
 	}
 }
+/* shown on the frame the row is selected (the arrow keys move it), eased away after */
 .tn-pl-item[aria-selected='true'] .tn-pl-acts,
 .tn-pl-item:hover .tn-pl-acts {
 	opacity: 1;
+	transition: none;
+}
+/* the scope pills (sessions.css): Tab and the arrows move the tinted one with no fade trailing
+   behind it; under the pointer a pill tints at once and eases out */
+.tn-cmdk .tn-pl-scope {
+	transition: none;
+}
+.tn-cmdk .tn-pl-scopes:hover .tn-pl-scope {
+	transition:
+		background 0.15s var(--ease),
+		color 0.15s var(--ease);
+	&:hover,
+	&[aria-selected='true'] {
+		transition: none;
+	}
 }
 .tn-keys,
 .tn-pl-item > .ck-hint {
@@ -216,6 +259,7 @@
 		&:hover {
 			color: var(--accent-ink);
 			background: rgb(from var(--accent) r g b/9%);
+			transition: none;
 		}
 	}
 	.ico {
@@ -229,7 +273,8 @@
 	font-size: 11.5px;
 	color: var(--t3);
 }
-.tn-pl-avatar {
+.tn-pl-avatar,
+.tn-pl-item .ck-ic.tn-pl-avatar {
 	background: none;
 	box-shadow: none;
 	.av-img {
@@ -246,14 +291,18 @@
 	z-index: 40;
 	zoom: var(--tn-zoom, 1);
 	transition: transform 0.5s cubic-bezier(0.34, 1.32, 0.64, 1);
-	&[hidden] { display: none; }
-	&.below-head { margin-top: 30px; }
+	&[hidden] {
+		display: none;
+	}
+	&.below-head {
+		margin-top: 30px;
+	}
 }
 
 /* ---------- FPS meter (stencil_devtools::fps, palette: Debug: Show FPS): a
    small pill in the bottom-right corner over everything, never in the
    pointer's way; every property of the devtools' own look is set here */
-[data-devtools="fps"] {
+[data-devtools='fps'] {
 	position: fixed;
 	right: 12px;
 	bottom: 12px;
@@ -297,10 +346,7 @@
 	background: var(--pop-bg);
 	-webkit-backdrop-filter: blur(28px) saturate(185%);
 	backdrop-filter: blur(28px) saturate(185%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 24px 60px -18px rgba(0, 0, 0, 0.45),
-		inset 0 1px 0 var(--glass-hi);
+	box-shadow: var(--modal-shadow);
 	animation: tnOpIn 0.32s var(--out);
 }
 @keyframes tnOpIn {
@@ -473,6 +519,8 @@
 	color: var(--t3);
 }
 .tn-rename-in {
+	box-sizing: border-box;
+	width: 100%;
 	height: 32px;
 	padding: 0 10px;
 	border-radius: 8px;
@@ -480,16 +528,36 @@
 	font-size: 13.5px;
 	color: var(--t1);
 	background: var(--well);
-	box-shadow:
-		inset 0 0 0 1px rgb(from var(--accent) r g b/45%),
-		0 0 0 3px rgb(from var(--accent) r g b/12%);
+	/* the field holds focus the whole time it is up: its ring is the focus ring (the kit clears an
+	   input's own, theme.css) */
+	&,
+	&:focus-visible {
+		box-shadow:
+			inset 0 0 0 1px rgb(from var(--accent) r g b/45%),
+			0 0 0 3px rgb(from var(--accent) r g b/12%);
+	}
 }
+/* its legend: the palette footer's at field scale, the keys as keycaps (menus.rs) */
 .tn-rename-s {
 	display: flex;
-	gap: 10px;
-	padding: 0 2px;
-	font: 11px var(--mono);
-	color: var(--t4);
+	align-items: center;
+	gap: 12px;
+	padding: 1px 2px 0;
+	font-size: 11.5px;
+	color: var(--t3);
+	white-space: nowrap;
+	> span {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+	}
+	.kbd {
+		min-width: 18px;
+		height: 18px;
+		padding: 0 4px;
+		font-size: 10.5px;
+		color: var(--t3);
+	}
 }
 
 /* ---------- image lightbox (lightbox.rs): the image over a dark scrim, a quiet bar on
@@ -984,8 +1052,29 @@ html.tn-phone {
 	body > & {
 		zoom: var(--tn-zoom, 1);
 	}
+	/* the house floating material (themes.css): the palette's tinted glass at popover density, the
+	   rim, a contact shadow and one soft drop, the same in both themes */
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	&,
+	&:focus-visible {
+		box-shadow: var(--pop-shadow);
+	}
+	/* a right-click menu is there on the frame of the click (menus.rs marks it .ctx), and so is a
+	   submenu the pointer or an arrow key opens; a button's menu keeps the kit's growth from its
+	   control */
+	&.ctx,
+	.mi-subpop {
+		animation: none;
+	}
+	/* a Mac context menu's density: 28px rows, their corners concentric with the card's (12 less
+	   the 6px padding); the highlight and the press tint are the kit's (controls.css) */
 	.mi {
-		height: 32px;
+		height: 28px;
+		gap: 9px;
+		padding: 0 8px;
+		border-radius: 6px;
 		font-size: 13px;
 		white-space: nowrap;
 	}
@@ -996,10 +1085,46 @@ html.tn-phone {
 		flex: none;
 	}
 	.mi-row {
-		height: 32px;
-		padding-right: 6px;
+		height: 28px;
+		gap: 9px;
+		padding: 0 4px 0 8px;
 		font-size: 13px;
 		white-space: nowrap;
+	}
+	.mi-sec {
+		padding: 6px 8px 2px;
+	}
+	.sep {
+		margin: 4px;
+	}
+	/* a row's shortcut is the kit's keycaps at menu scale (base.css); a note still written as
+	   text keeps the caps' face and weight beside them */
+	.mi > .sub {
+		font: 500 11.5px/1 var(--mono);
+	}
+}
+/* the phone's menus keep their finger-sized rows (phone.css) */
+:where(html.tn-phone) .pop {
+	.mi,
+	.mi-row {
+		height: 32px;
+		gap: 10px;
+		padding: 0 10px;
+		border-radius: 8px;
+	}
+	.mi-row {
+		padding-right: 6px;
+		border-radius: 0;
+	}
+	.mi-sec {
+		padding: 8px 10px 3px;
+	}
+	.sep {
+		margin: 5px 4px;
+	}
+	.mi > .sub {
+		padding-left: 0;
+		font: 12px var(--mono);
 	}
 }
 
@@ -1008,6 +1133,44 @@ html.tn-phone {
 body > .toast,
 body > .tooltip {
 	zoom: var(--tn-zoom, 1);
+}
+/* both float on the menus' material and shadow step; an error keeps its red rim over it, a toast
+   that takes a click firms its rim under the pointer (in at once, eased out) */
+.toast,
+.tooltip {
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
+}
+.toast {
+	&.err {
+		box-shadow:
+			0 0 0 1px light-dark(rgb(from var(--bad) r g b/35%), rgb(from var(--bad) r g b/40%)),
+			var(--pop-shadow);
+	}
+	&.click:hover {
+		box-shadow:
+			0 0 0 1px var(--l3),
+			var(--pop-shadow);
+	}
+}
+
+/* ---------- dialogs (the kit's .mdl): the modal step of the shadow ladder, as the palette's card */
+.mdl,
+.mdl:focus,
+.mdl:focus-visible,
+.mdl.mdl-alert,
+.mdl.mdl-alert:focus,
+.mdl.mdl-alert.danger,
+.mdl.mdl-alert.danger:focus {
+	box-shadow: var(--modal-shadow);
+}
+.mdl.danger:not(.mdl-alert),
+.mdl.danger:not(.mdl-alert):focus {
+	box-shadow:
+		var(--modal-shadow),
+		0 0 90px -36px rgb(from var(--bad) r g b/32%);
 }
 
 /* ---------- force-click peek (quicklook.rs): a glass card under the path or link, the file's
@@ -1154,9 +1317,9 @@ body > .tooltip {
 		width: 11.3px;
 		height: 11.3px;
 		transform: rotate(45deg);
-		background: var(--pop-bg);
-		backdrop-filter: blur(24px) saturate(180%);
-		box-shadow: 0 0 0 1px var(--l2);
+		background: var(--pop-glass, var(--pop-bg));
+		backdrop-filter: var(--pop-filter);
+		box-shadow: 0 0 0 1px light-dark(var(--l2), var(--l3));
 	}
 }
 .tn-ql-stat {

@@ -882,6 +882,13 @@ fn sync_width(app: &mut Tern) {
 	app.ui
 		.style(html)
 		.var("--tn-sheet", Length::Px(f32::from(w)));
+	// The width the sheet last had: where it fades after closing
+	// (`.pf.leaving` in `prefs.css`).
+	if w > 0 {
+		app.ui
+			.style(html)
+			.var("--tn-sheet-was", Length::Px(f32::from(w)));
+	}
 }
 
 /// Sizes the stage around the sheet, rebuilds the sheet when a setting

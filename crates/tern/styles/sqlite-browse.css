@@ -59,6 +59,9 @@
 	&:hover {
 		color: var(--t1);
 		background: var(--l1);
+		transition:
+			color 0s,
+			background 0s;
 	}
 	&.on {
 		color: var(--t1);
@@ -66,6 +69,7 @@
 		box-shadow:
 			0 0 0 1px var(--l2),
 			0 1px 0 var(--card);
+		transition: none;
 	}
 }
 .sq-br-tabs .kit-tab-close {
@@ -126,7 +130,7 @@
 }
 .sq-br-more {
 	width: 18px;
-	margin-left: -2px;
+	margin: 0 0 0 -2px;
 	.ico {
 		width: 12px;
 		height: 12px;
@@ -195,6 +199,24 @@
 }
 .sq-br-grid {
 	--gr-bg: var(--card);
+	/* the selection vocabulary on the grid: a selected column's head takes the row heads' tint, the
+	   current cell the house ring drawn inside its box, the editor the same ring under the one
+	   shadow of what floats */
+	&.gr .gr-h.on {
+		background: rgb(from var(--accent) r g b/8%);
+	}
+	&.gr.focused .gr-c.cur::after {
+		box-shadow:
+			inset 0 0 0 1px var(--accent),
+			inset 0 0 0 3px rgb(from var(--accent) r g b/18%);
+	}
+	.gr-ed,
+	.gr-ed:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%),
+			var(--pop-shadow);
+	}
 	/* The Data Browser font (settings: browse_font, browse_font_size) on every
      cell kind; per-cell format fonts stay inline over it. */
 	.gr-c,
@@ -265,13 +287,11 @@
 	padding: 4px;
 	overflow-y: auto;
 	border-radius: 10px;
-	background: var(--pop-bg);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 14px 40px -12px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.6)),
-		inset 0 1px 0 var(--glass-hi);
-	animation: sq-br-in 0.18s var(--out);
+	/* it follows the typing in the cell's editor, so it is there on the key: the popover glass, no arrival */
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 }
 .sq-br-opt {
 	flex: none;

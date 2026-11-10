@@ -972,7 +972,7 @@ fn context_menu(dt: &mut Front, i: usize, r: &Row, x: f32, y: f32) {
 		)
 		.item(
 			MenuItem::new("Edit attribute")
-				.sub("⏎")
+				.keys("⏎")
 				.disabled(first.is_none())
 				.on_click(move |dt: &mut Front| {
 					if let Some(n) = first.clone() {
@@ -1007,7 +1007,7 @@ fn context_menu(dt: &mut Front, i: usize, r: &Row, x: f32, y: f32) {
 		.item(MenuItem::separator())
 		.item(
 			MenuItem::new("Expand recursively")
-				.sub("⌥→")
+				.keys("⌥→")
 				.disabled(!r.has_children)
 				.on_click(send(R::ExpandRecursive)),
 		)

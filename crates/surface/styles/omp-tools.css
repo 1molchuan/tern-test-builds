@@ -78,11 +78,22 @@
 	margin: 0 -4px;
 	border-radius: 6px;
 }
+/* a row: the tint lands at once and eases away, a press deepens it, nothing scales */
+.sf-tool.collapsible > .sf-tool-head {
+	transition: background-color 0.15s var(--ease);
+}
 .sf-tool.collapsible > .sf-tool-head:hover {
 	background: var(--sf-shade);
+	transition-duration: 0s;
+}
+.sf-tool.collapsible > .sf-tool-head:active:not(:has(button:active)) {
+	background: var(--l2);
 }
 .sf-tool-head:focus-visible {
-	box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/45%);
+	outline: none;
+	box-shadow:
+		0 0 0 1px var(--accent),
+		0 0 0 4px rgb(from var(--accent) r g b/18%);
 }
 .sf-tool-ic {
 	flex: none;
@@ -296,8 +307,9 @@
 	opacity: 0;
 	transition:
 		opacity 0.15s var(--ease),
-		background 0.12s var(--ease),
-		color 0.12s var(--ease);
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 }
 .sf-tool-head:hover > .sf-tool-copy,
 .sf-tool-copy:focus-visible {
@@ -306,15 +318,22 @@
 .sf-tool-copy:hover {
 	color: var(--t1);
 	background: var(--l1);
+	transition:
+		opacity 0.15s var(--ease),
+		background-color 0s,
+		color 0s,
+		transform 0.3s var(--out);
 }
 .sf-tool-copy:active {
+	background: var(--l2);
 	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
 }
 .sf-tool-copy:focus-visible {
 	outline: none;
 	box-shadow:
 		0 0 0 1px var(--accent),
-		0 0 0 3px rgb(from var(--accent) r g b/18%);
+		0 0 0 4px rgb(from var(--accent) r g b/18%);
 }
 .sf-tool-copy .ico {
 	width: 13px;
@@ -331,10 +350,29 @@
 	color: var(--t2);
 	background: var(--chip-bg);
 	box-shadow: inset 0 0 0 1px var(--l2);
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 }
 .sf-tool-act:hover {
 	color: var(--t1);
 	background: var(--l1);
+	transition:
+		background-color 0s,
+		color 0s,
+		transform 0.3s var(--out);
+}
+.sf-tool-act:active {
+	background: var(--l2);
+	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
+}
+.sf-tool-act:focus-visible {
+	outline: none;
+	box-shadow:
+		0 0 0 1px var(--accent),
+		0 0 0 4px rgb(from var(--accent) r g b/18%);
 }
 .sf-tool-act .kbd,
 .sf-tool-more .kbd {
@@ -406,8 +444,9 @@
 		monospace;
 	color: var(--t3);
 	transition:
-		background 0.15s,
-		color 0.15s;
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 }
 .sf-tool.clamped > .sf-tool-more {
 	display: inline-flex;
@@ -425,6 +464,21 @@
 .sf-tool-more:hover {
 	background: var(--l1);
 	color: var(--t1);
+	transition:
+		background-color 0s,
+		color 0s,
+		transform 0.3s var(--out);
+}
+.sf-tool-more:active {
+	background: var(--l2);
+	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
+}
+.sf-tool-more:focus-visible {
+	outline: none;
+	box-shadow:
+		0 0 0 1px var(--accent),
+		0 0 0 4px rgb(from var(--accent) r g b/18%);
 }
 .sf-tool.inline > .sf-tool-more {
 	margin-left: 18px;
@@ -679,7 +733,9 @@
    the input, the output under a hairline, status lines, then a foot (state · time · facts). Its tool
    hands the clamps to the box's sections (preview "children"), so the head drops the facts the foot
    carries; images follow the box. The chat styles set the --run-* look. */
-.sf-tool.clamp-children > .sf-tool-head :is(.sf-tool-time, .sf-tool-st, .sf-tool-exit, .sf-tool-note) {
+.sf-tool.clamp-children
+	> .sf-tool-head
+	:is(.sf-tool-time, .sf-tool-st, .sf-tool-exit, .sf-tool-note) {
 	display: none;
 }
 .sf-tool.clamp-children > .sf-tool-body > .sf-tool-hr::before {
@@ -703,13 +759,50 @@
 	padding: var(--run-py, 8px) var(--run-px, 12px);
 }
 .sf-tool [data-role='omp.run'] > * + * {
-	box-shadow: inset 0 1px 0 var(--l1);
+	box-shadow: inset 0 1px 0 var(--run-line, var(--l1));
 }
 .sf-tool [data-role='omp.run'] > .sf-ansi {
 	color: var(--omp-toolOutput, var(--t2));
 }
 .sf-tool [data-role='omp.run'] > .sf-ansi > .sf-ansi-more:first-child {
 	margin: -2px 0 4px -8px;
+}
+/* a tool's fold rows (`5 earlier lines`, `12 more lines`), in a run box or a bare body: the
+   tint lands at once and eases away, a press deepens it and dips the button */
+.sf-tool :is(.sf-ansi-more, .sf-code-more) {
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
+}
+.sf-tool :is(.sf-ansi-more, .sf-code-more):hover {
+	transition:
+		background-color 0s,
+		color 0s,
+		transform 0.3s var(--out);
+}
+.sf-tool :is(.sf-ansi-more, .sf-code-more):active {
+	background: var(--l2);
+	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
+}
+.sf-tool :is(.sf-ansi-more, .sf-code-more):focus-visible {
+	outline: none;
+	box-shadow:
+		0 0 0 1px var(--accent),
+		0 0 0 4px rgb(from var(--accent) r g b/18%);
+}
+/* a settled run's output glides between its preview and the whole of it. Folded or open, the
+   clip is as tall as term.rs measured its lines (--sf-clip, px either way), so its height eases
+   instead of swapping to auto, and a tail preview's lines ride their offset up with it. Never
+   while the output still streams: a running tool's clip stays auto and grows with its lines */
+.sf-tool:not(.st-running, .st-pending) [data-role='omp.run'] > .sf-ansi > .sf-term-clip {
+	height: var(--sf-clip, auto);
+	overflow: hidden;
+	transition: height 0.3s var(--out);
+}
+.sf-tool:not(.st-running, .st-pending) [data-role='omp.run'] > .sf-ansi > .sf-term-clip > .tv-mini {
+	transition: margin-top 0.3s var(--out);
 }
 .sf-tool [data-role='omp.run'] > [data-role='omp.run.caption'] {
 	padding-top: 6px;
@@ -754,12 +847,17 @@
 	user-select: none;
 	-webkit-user-select: none;
 }
+/* Running → Done changes in place: the word stands where it stood and eases into its new
+   color, and the mark's slot (the same width either way, so the word never moves) lets the
+   pulse dot go as the check comes */
 .sf-tool [data-role='omp.run.state'] {
+	position: relative;
 	display: inline-flex;
 	flex: none;
 	align-items: center;
 	gap: 5px;
 	color: var(--t3);
+	transition: color 0.18s var(--ease);
 }
 .sf-tool [data-role='omp.run.state'][data-tone='success'] {
 	color: var(--omp-success, var(--ok));
@@ -773,18 +871,40 @@
 .sf-tool [data-role='omp.run.state'][data-tone='pending'] {
 	color: var(--live);
 }
-.sf-tool [data-role='omp.run.state'][data-tone='success']::before {
+.sf-tool [data-role='omp.run.state']:is([data-tone='success'], [data-tone='pending'])::before {
 	content: '✓';
 }
 .sf-tool [data-role='omp.run.state']:is([data-tone='error'], [data-tone='warning'])::before {
 	content: '✕';
 }
+.sf-tool [data-role='omp.run.state'][data-tone]::before {
+	transition:
+		opacity 0.18s var(--ease),
+		transform 0.18s var(--out);
+}
 .sf-tool [data-role='omp.run.state'][data-tone='pending']::before {
+	opacity: 0;
+	transform: scale(0.6);
+}
+.sf-tool [data-role='omp.run.state'][data-tone]::after {
 	content: '';
+	position: absolute;
+	left: calc(0.4em - 3px);
+	top: 50%;
 	width: 6px;
 	height: 6px;
+	margin-top: -3px;
 	border-radius: 50%;
 	background: var(--live);
+	opacity: 0;
+	transform: scale(0.6);
+	transition:
+		opacity 0.15s var(--ease),
+		transform 0.15s var(--ease);
+}
+.sf-tool [data-role='omp.run.state'][data-tone='pending']::after {
+	opacity: 1;
+	transform: none;
 	animation: sf-pulse 1.2s var(--ease) infinite;
 }
 .sf-tool [data-role='omp.run.time'] {
@@ -803,12 +923,20 @@
 	font-weight: 400;
 	color: var(--t4);
 }
-.sf-still .sf-tool [data-role='omp.run.state']::before {
+.sf-still .sf-tool [data-role='omp.run.state']::after {
 	animation: none;
 }
+.sf-still .sf-tool [data-role='omp.run'] > .sf-ansi > .sf-term-clip,
+.sf-still .sf-tool [data-role='omp.run'] > .sf-ansi > .sf-term-clip > .tv-mini {
+	transition: none;
+}
 @media (prefers-reduced-motion: reduce) {
-	.sf-tool [data-role='omp.run.state']::before {
+	.sf-tool [data-role='omp.run.state']::after {
 		animation: none;
+	}
+	.sf-tool [data-role='omp.run'] > .sf-ansi > .sf-term-clip,
+	.sf-tool [data-role='omp.run'] > .sf-ansi > .sf-term-clip > .tv-mini {
+		transition: none;
 	}
 }
 
@@ -850,8 +978,14 @@
 	padding: 0 4px;
 	border-radius: 6px;
 }
+.sf-ck-ph,
+.sf-ck-rh,
+.sf-agent.collapsible > .sf-agent-row {
+	transition: background-color 0.15s var(--ease);
+}
 .sf-ck-ph:hover {
 	background: var(--sf-shade);
+	transition-duration: 0s;
 }
 .sf-ck-ph .t {
 	flex: 1;
@@ -1005,10 +1139,26 @@
 	font: 12.5px/1 var(--sans);
 	color: var(--t1);
 }
+.sf-ck-pill {
+	transition:
+		background-color 0.15s var(--ease),
+		box-shadow 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
+}
 .sf-ck-pill:hover {
 	box-shadow:
 		inset 0 0 0 1px var(--l3),
 		0 4px 14px -8px rgba(0, 0, 0, 0.3);
+	transition:
+		background-color 0s,
+		box-shadow 0s,
+		color 0s,
+		transform 0.3s var(--out);
+}
+.sf-ck-pill:active {
+	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
 }
 .sf-ck-pill .t {
 	min-width: 0;
@@ -1054,6 +1204,7 @@
 }
 .sf-ck-rh:hover {
 	background: var(--sf-shade);
+	transition-duration: 0s;
 }
 .sf-ck-rh .ic {
 	display: grid;
@@ -1107,6 +1258,10 @@
 }
 .sf-agent.collapsible > .sf-agent-row:hover {
 	background: var(--sf-shade);
+	transition-duration: 0s;
+}
+.sf-agent.collapsible > .sf-agent-row:active {
+	background: var(--l2);
 }
 .sf-agent-g {
 	flex: none;
@@ -1467,11 +1622,15 @@
 		color: var(--t2);
 		text-align: left;
 		transition:
-			background-color 0.12s var(--ease),
-			color 0.12s var(--ease);
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease);
 		&:hover {
 			color: var(--t1);
 			background: var(--l1);
+			transition-duration: 0s;
+		}
+		&:active {
+			background: var(--l2);
 		}
 		&.on {
 			color: var(--t1);

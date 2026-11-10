@@ -520,20 +520,20 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	let empty = app.stage.sqlite(id).is_none_or(|v| v.log.rows == 0);
 	let items = vec![
 		MenuItem::new("Copy")
-			.sub("⌘C")
+			.sub(crate::view::menus::glyphs("⌘C"))
 			.disabled(!selection)
 			.on_click(move |app: &mut Tern| {
 				stencil_code::command(app, code_id, 0, stencil_ui::EditCommand::Copy);
 			}),
 		MenuItem::new("Select All")
-			.sub("⌘A")
+			.sub(crate::view::menus::glyphs("⌘A"))
 			.disabled(empty)
 			.on_click(move |app: &mut Tern| {
 				stencil_code::command(app, code_id, 0, stencil_ui::EditCommand::SelectAll);
 			}),
 		MenuItem::separator(),
 		MenuItem::new("Find…")
-			.sub("⌘F")
+			.sub(crate::view::menus::glyphs("⌘F"))
 			.on_click(move |app: &mut Tern| {
 				stencil_code::run_chord(app, code_id, 0, CodeChord::Find(false));
 			}),

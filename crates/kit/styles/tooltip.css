@@ -28,6 +28,10 @@
 	&.above {
 		transform-origin: 50% 100%;
 	}
+	/* shown right after another one hid (TooltipLayer marks it): there at once, as it is undelayed */
+	&.warm {
+		animation: none;
+	}
 	.tt-lbl {
 		min-width: 0;
 		overflow-wrap: anywhere;

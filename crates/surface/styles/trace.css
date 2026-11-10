@@ -92,6 +92,7 @@
 			transition: background 0.15s var(--ease);
 			&:hover {
 				background: var(--l1);
+				transition-duration: 0s;
 				.sf-chev {
 					color: var(--t2);
 				}
@@ -205,6 +206,7 @@
 			transition: background 0.15s var(--ease);
 			&:hover {
 				background: var(--l1);
+				transition-duration: 0s;
 				.sf-chev {
 					opacity: 1;
 				}
@@ -296,13 +298,18 @@
 		transition:
 			background 0.15s var(--ease),
 			color 0.15s var(--ease),
-			transform 0.12s var(--ease);
+			transform 0.3s var(--out);
 		&:hover {
 			background: var(--l2);
 			color: var(--t1);
+			transition:
+				background 0s,
+				color 0s,
+				transform 0.3s var(--out);
 		}
 		&:active {
-			transform: scale(0.96);
+			transform: scale(0.97);
+			transition: transform 0.1s var(--out);
 		}
 		.dot {
 			flex: none;

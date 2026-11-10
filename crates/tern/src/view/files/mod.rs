@@ -65,13 +65,13 @@ use stencil_files::{
 	proto::{Prio, rel_of},
 };
 use stencil_kit::{
-	ToastLevel, TypeAhead,
+	Kbd, ToastLevel, TypeAhead,
 	motion::{OUT, flip, timing},
 	rows as vrows,
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, Items, NodeId, PointerButton, ScrollBlock, TimerId,
+	Event, EventKind, Items, NodeId, PointerButton, ScrollBlock, Tag, TimerId,
 	anim::{AnimId, Fill},
 	css::{Length, Property as P},
 	ui,
@@ -229,6 +229,9 @@ pub struct TreeView {
 	pub titled:   Option<NodeId>,
 	/// The filter field shows.
 	filter_on:    bool,
+	/// A key is being handled (`input::keydown`): the rows it folds show
+	/// without moving ([`sync_rows`]).
+	keyed:        bool,
 	/// The active file auto-reveal last revealed.
 	revealed:     Option<FileRef>,
 	/// A compact row's earlier segment the row acts on (row, folder,
@@ -935,7 +938,21 @@ fn sync_head(app: &mut Tern) {
 	let (name, host, foot, git, meta, pin, root) =
 		(t.name, t.host, t.foot, t.git, t.meta, t.pin, t.root);
 	let ui = &mut app.ui;
-	ui.set_text(name, &key.name);
+	// A long name gives way in its middle (`.mid`): the head ends in the
+	// ellipsis, the tail stays whole; `title` holds all of it.
+	let tail = name_tail(&key.name);
+	ui.toggle_class(name, "mid", tail.is_some());
+	if let Some(at) = tail {
+		ui.clear_children(name);
+		for (class, part) in [("h", &key.name[..at]), ("t", &key.name[at..])] {
+			let span = ui.create(Tag::Span);
+			ui.add_class(span, class);
+			ui.append_text(span, part);
+			ui.append(name, span);
+		}
+	} else {
+		ui.set_text(name, &key.name);
+	}
 	ui.set_attr(name, "title", key.name.clone());
 	// "Files · stencil": the tree says whose files it holds.
 	ui.set_attr(t.body, "aria-label", format!("Files · {}", key.name));
@@ -966,6 +983,21 @@ fn sync_head(app: &mut Tern) {
 	ui.set_attr(pin, "title", pin_title);
 	ui.toggle_class(root, "offline", key.offline);
 	app.tree.head = Some(key);
+}
+
+/// Where root name `name`'s tail starts, the part the header keeps whole
+/// when it cuts the name in its middle: its last word with the separator
+/// before it (`-git` of `tern-files-git`) when that is 3 to 10 characters,
+/// else its last 6; none for a name under 12 characters, cut at its end.
+fn name_tail(name: &str) -> Option<usize> {
+	let chars = name.chars().count();
+	if chars < 12 {
+		return None;
+	}
+	let word = name
+		.rfind(['-', '_', '.', ' '])
+		.filter(|&at| (3..=10).contains(&name[at..].chars().count()));
+	word.or_else(|| name.char_indices().nth(chars - 6).map(|(at, _)| at))
 }
 
 /// Rebuilds the plugins' header buttons (`tern.files.button`) when they
@@ -1092,7 +1124,8 @@ pub fn sync_rows(app: &mut Tern, all: bool) {
 		.tree
 		.shown
 		.is_some_and(|s| s.root == key.root && s.filter == key.filter && key.filter.is_none());
-	app.tree.motion = (same && layout_changed && !app.ui.reduced_motion)
+	// Nor a fold a key made: keys never animate.
+	app.tree.motion = (same && layout_changed && !app.tree.keyed && !app.ui.reduced_motion)
 		.then(|| rows::Motion::new(moved))
 		.flatten();
 	app.tree.shown = Some(key);
@@ -1195,7 +1228,12 @@ fn sync_card(app: &mut Tern) {
 		},
 		NO_MATCH => {
 			let q = card.1.clone();
-			ui!(ui, state => <div class="ft-nomatch">"No files match "<em>{q}</em></div>);
+			ui!(ui, state =>
+				<div class="ft-nomatch">
+					<div class="ft-nomatch-t">"No files match "<em>{q}</em></div>
+					<div class="ft-nomatch-h"><Kbd key="esc"/>"clears the filter"</div>
+				</div>
+			);
 		},
 		_ => {},
 	}

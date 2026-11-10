@@ -119,35 +119,65 @@
 		font-size: 12px;
 	}
 }
+/* Idle is the kit's labeled switch at the bar's size: the mini track (30×18, ::before) under the
+   knob, the label beside it, not inside a capsule; the track carries the accent, the label stays ink */
 .fl-idle {
 	flex: none;
 	display: flex;
 	align-items: center;
-	gap: 4px;
+}
+.fl-idle.pf-sw.labeled {
+	width: auto;
 	height: 26px;
-	padding: 0 8px;
+	padding: 0 4px 0 36px;
 	border: 0;
 	border-radius: var(--r-chip);
 	background: none;
+	box-shadow: none;
 	font: 12px var(--sans);
 	color: var(--t3);
-	transition:
-		background 0.15s var(--ease),
-		color 0.15s var(--ease);
-	.ico {
-		width: 12px;
-		height: 12px;
-		display: none;
+	transition: color 0.15s var(--ease);
+	&::before {
+		content: '';
+		position: absolute;
+		left: 0;
+		top: 4px;
+		width: 30px;
+		height: 18px;
+		border-radius: 999px;
+		background: light-dark(var(--l3), rgb(255 255 255 / 13%));
+		box-shadow: inset 0 0 0 1px var(--l1);
+		transition: background 0.25s var(--out);
+	}
+	.knob {
+		top: 6px;
+		width: 14px;
+		height: 14px;
+	}
+	&:active .knob {
+		width: 17px;
 	}
 	&:hover {
-		background: var(--l1);
 		color: var(--t1);
+		transition: color 0s;
 	}
 	&.on {
-		color: var(--accent-ink);
-		.ico {
-			display: block;
+		color: var(--t1);
+		&::before {
+			background: var(--accent-fill);
+			box-shadow: inset 0 0 0 1px rgb(0 0 0 / 4%);
 		}
+		.knob {
+			left: 14px;
+		}
+		&:active .knob {
+			left: 11px;
+		}
+	}
+	&:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
 	}
 }
 .fl-find {
@@ -183,6 +213,13 @@
 	&.on {
 		background: var(--l2);
 		box-shadow: 0 0 0 1px rgb(from var(--accent) r g b/45%);
+	}
+	/* typing: a hairline of accent, no glow (the settings search) */
+	&.fld:focus-within {
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		transition:
+			box-shadow 0s,
+			background 0.15s var(--ease);
 	}
 }
 .fl-count {
@@ -249,6 +286,12 @@
 	&:hover {
 		background: var(--l1);
 		color: var(--t1);
+		transition:
+			background 0s,
+			color 0s;
+	}
+	&:active {
+		background: var(--l2);
 	}
 	&.root {
 		flex: none;
@@ -301,12 +344,10 @@
 	max-width: 380px;
 	padding: 8px 11px 9px;
 	border-radius: 10px;
-	background: var(--pop-bg);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 14px 40px -12px rgb(0 0 0 / 30%),
-		inset 0 1px 0 var(--glass-hi);
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	pointer-events: none;
 	opacity: 0;
 	transform: translateY(2px);
@@ -395,10 +436,15 @@
 	background: none;
 	font: 11.5px var(--sans);
 	color: var(--t3);
+	transition: color 0.15s var(--ease);
 	.ico {
 		width: 10px;
 		height: 10px;
 		opacity: 0;
+	}
+	&:hover {
+		color: var(--t1);
+		transition: color 0s;
 	}
 	&.own,
 	&.total {
@@ -423,17 +469,11 @@
 	overflow: auto;
 	outline: none;
 }
+/* a kit .tree-row: its hover plate and its selection (the tint and bar on .on::before) are the kit's */
 .fl-row {
 	gap: 6px;
 	padding: 0 10px;
 	font-size: 12px;
-	&:hover {
-		background: var(--l1);
-	}
-	&.on {
-		background: rgb(from var(--accent) r g b/10%);
-		box-shadow: inset 2px 0 0 var(--accent);
-	}
 	&.idle .fl-fn {
 		color: var(--t4);
 	}

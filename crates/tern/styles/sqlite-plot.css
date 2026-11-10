@@ -167,12 +167,10 @@
 	pointer-events: none;
 	font-size: 11.5px;
 	color: var(--t2);
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(16px) saturate(160%);
-	backdrop-filter: blur(16px) saturate(160%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 6px 20px -8px rgba(0, 0, 0, 0.25);
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	&.on {
 		display: flex;
 	}
@@ -202,13 +200,10 @@
 	pointer-events: none;
 	font-size: 11.5px;
 	color: var(--t1);
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(16px) saturate(160%);
-	backdrop-filter: blur(16px) saturate(160%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 8px 24px -10px rgba(0, 0, 0, 0.3),
-		inset 0 1px 0 var(--glass-hi);
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	&.on {
 		display: block;
 	}

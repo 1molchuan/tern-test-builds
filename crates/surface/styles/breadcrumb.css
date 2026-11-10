@@ -67,7 +67,7 @@
 		transition:
 			background-color 0.15s var(--ease),
 			color 0.15s var(--ease),
-			transform 0.3s var(--ease);
+			transform 0.3s var(--out);
 		/* the pointer's pill, and the program's keyboard cursor (`active`) */
 		&:hover,
 		&.active {
@@ -77,10 +77,13 @@
 				color: var(--t2);
 			}
 		}
+		&:hover {
+			transition-duration: 0s, 0s, 0.3s;
+		}
 		&:active {
 			background: var(--l3);
 			transform: scale(0.97);
-			transition-duration: 0s;
+			transition: transform 0.1s var(--out);
 		}
 		/* where the user is: full ink, nothing to press */
 		&.cur {
@@ -137,7 +140,7 @@
 		transition:
 			background-color 0.15s var(--ease),
 			color 0.15s var(--ease),
-			transform 0.3s var(--ease);
+			transform 0.3s var(--out);
 		.ico {
 			width: 14px;
 			height: 14px;
@@ -145,11 +148,12 @@
 		&:hover {
 			color: var(--t1);
 			background: var(--l2);
+			transition-duration: 0s, 0s, 0.3s;
 		}
 		&:active {
 			background: var(--l3);
 			transform: scale(0.94);
-			transition-duration: 0s;
+			transition: transform 0.1s var(--out);
 		}
 		&[aria-expanded='true'] {
 			color: var(--t1);

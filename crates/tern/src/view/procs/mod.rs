@@ -1156,6 +1156,14 @@ fn sync_meters(ui: &mut Ui<Tern>, view: &ProcsView, snap: &Snapshot, history: &V
 	ui.set_text(cpu.value, &format!("{:.0}", t.cpu));
 	ui.set_attr(cpu.root, "title", format!("CPU: {:.1}% of {} cores", t.cpu, t.cores.len()));
 	draw_meters(ui, view, history);
+	// Until two samples give the traces width, the CPU and GPU cards show their
+	// share as a bar, the way memory does (procs.css `.pr-m.still`).
+	let still = history.len() < 2;
+	for (meter, share) in [(cpu, t.cpu), (gpu, t.gpu.unwrap_or(0.0))] {
+		ui.toggle_class(meter.root, "still", still);
+		ui.style(meter.root)
+			.var("--p", stencil_ui::css::Length::Percent(share.clamp(0.0, 100.0)));
+	}
 	let (used, total) = (units::size(t.memory_used), units::size(t.memory_total));
 	ui.set_text(mem.value, &used);
 	ui.set_text(mem.sub, &format!("of {total}"));
@@ -1909,7 +1917,7 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	items.extend([
 		MenuItem::new(if one { "Quit…" } else { "Quit Processes…" })
 			.lead(Icon::X)
-			.sub("⌫")
+			.sub(crate::view::menus::glyphs("⌫"))
 			.on_click(move |app: &mut Tern| ask_quit(app, id, false)),
 		MenuItem::new(if one {
 			"Force Quit…"
@@ -1917,7 +1925,7 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 			"Force Quit Processes…"
 		})
 		.lead(Icon::Bolt)
-		.sub("⌘⌫")
+		.sub(crate::view::menus::glyphs("⌘⌫"))
 		.on_click(move |app: &mut Tern| ask_quit(app, id, true)),
 	]);
 	if !cfg!(windows) {
@@ -1931,7 +1939,7 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	items.push(
 		MenuItem::new(if one { "Copy" } else { "Copy Rows" })
 			.lead(Icon::Copy)
-			.sub("⌘C")
+			.sub(crate::view::menus::glyphs("⌘C"))
 			.on_click(move |app: &mut Tern| {
 				copy(app, id);
 			}),

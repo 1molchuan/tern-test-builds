@@ -482,7 +482,7 @@ impl Front {
 			.item(MenuItem::separator())
 			.item(
 				MenuItem::new("Close DevTools")
-					.sub("⌥⌘I")
+					.keys("⌥⌘I")
 					.on_click(Self::close),
 			);
 		self.open_menu_below(menu, self.shell.gear);

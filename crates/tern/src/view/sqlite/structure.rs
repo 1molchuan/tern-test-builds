@@ -1880,7 +1880,9 @@ fn item(label: impl Into<String>, icon: Option<Icon>, chord: Option<Chord>) -> M
 		item = item.lead(icon);
 	}
 	if let Some(chord) = chord {
-		item = item.sub(caps(SqliteChord::Structure(chord)));
+		item = item.sub(crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
+			SqliteChord::Structure(chord),
+		))));
 	}
 	item
 }

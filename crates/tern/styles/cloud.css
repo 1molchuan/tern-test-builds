@@ -23,7 +23,7 @@
 	-webkit-app-region: no-drag;
 	transition:
 		background 0.15s var(--ease),
-		transform 0.15s var(--ease);
+		transform 0.3s var(--out);
 	.ico {
 		position: relative;
 		width: 13px;
@@ -37,9 +37,16 @@
 	}
 	&:hover {
 		background: rgb(from var(--accent) r g b/16%);
+		transition:
+			background 0s,
+			transform 0.3s var(--out);
 	}
 	&:active {
+		background: rgb(from var(--accent) r g b/22%);
 		transform: scale(0.97);
+		transition:
+			background 0s,
+			transform 0.1s var(--out);
 	}
 	&:focus-visible {
 		outline: none;
@@ -145,6 +152,75 @@
 @media (prefers-contrast: more) {
 	.tn-kick .tn-kick-fx {
 		display: none;
+	}
+}
+
+/* ---------- the tab menu's limits (menus.rs `limit_rows`) and Send to
+   cloud's size tiles under them (`send_row`; the tiles' shape is
+   tabs.css's) */
+
+/* Off limits nothing. The handle rests at the rail's start, there to grab
+   (a press anywhere on the rail takes it and follows, the kit's `.drag`),
+   but reads as switched off: flat, a step down from the live handle, no
+   drop under it. Held or under the keys it is the live handle again. */
+.pop .mi-row .sld {
+	.sld-thumb {
+		transition:
+			left 0.14s var(--ease),
+			transform 0.3s var(--out),
+			background 0.15s var(--ease),
+			box-shadow 0.15s var(--ease);
+	}
+	&.min:not(.drag) .sld-track:not(:focus-visible) .sld-thumb {
+		background: light-dark(
+			color-mix(in oklab, var(--tn-pop), var(--ink) 20%),
+			color-mix(in oklab, var(--tn-pop), var(--ink) 42%)
+		);
+		box-shadow: 0 0 0 0.5px var(--l3);
+	}
+}
+
+/* The size Send would pick wears the house selection ring (peek.css) over
+   its tint; the keys' ring on it is the same ring a step stronger, and a
+   press on a tile tints a step deeper on its frame. Out of reach (signed
+   out) the pick keeps only a hairline. */
+.tn-sz {
+	&:hover {
+		transition:
+			transform 0.24s spring(240ms, 0),
+			background 0s,
+			box-shadow 0.12s var(--ease);
+	}
+	&:active {
+		background: var(--l2);
+	}
+	&:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
+	}
+	&.rec {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
+		&:active {
+			background: rgb(from var(--accent) r g b/20%);
+		}
+		&:focus-visible {
+			box-shadow:
+				0 0 0 1px var(--accent),
+				0 0 0 4px rgb(from var(--accent) r g b/30%);
+		}
+	}
+	&[disabled] {
+		&,
+		&:hover,
+		&:active {
+			background: none;
+		}
+		&.rec {
+			box-shadow: 0 0 0 1px rgb(from var(--accent) r g b/45%);
+		}
 	}
 }
 

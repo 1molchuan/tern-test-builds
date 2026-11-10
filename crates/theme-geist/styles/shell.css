@@ -18,9 +18,18 @@
 	place-items: center;
 	border-radius: 8px;
 	color: var(--t1);
-	transition: background 0.15s;
+	transition:
+		background-color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		background: var(--l1);
+		transition:
+			background-color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
 }
 .slash {
@@ -34,21 +43,20 @@
 .tile:active {
 	transform: scale(0.97);
 }
-/* the accent button glows in the gradient's blue (--a2); a sent one settles on the card */
+/* the accent button glows in its gradient's far stop (--a2), whatever theme sets it; a sent one settles on the card.
+   Its shadows go in --btn-shadow (kit's base.css), so the focus ring stacks over the glow */
 .btn {
 	&.accent {
-		box-shadow:
-			inset 0 1px 0 rgba(255, 255, 255, 0.35),
-			0 6px 18px -6px rgba(59, 108, 255, 0.55);
+		--btn-shadow:
+			inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 6px 18px -6px rgb(from var(--a2) r g b/55%);
 		&:hover {
-			box-shadow:
-				inset 0 1px 0 rgba(255, 255, 255, 0.35),
-				0 8px 22px -6px rgba(59, 108, 255, 0.7);
+			--btn-shadow:
+				inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 22px -6px rgb(from var(--a2) r g b/70%);
 		}
 		&.sent {
 			background: var(--card);
 			color: var(--ok);
-			box-shadow: inset 0 0 0 1px var(--l2);
+			--btn-shadow: inset 0 0 0 1px var(--l2);
 		}
 	}
 }

@@ -942,6 +942,10 @@ pub struct Session {
 	auto_updates:          Vec<hosts::HostId>,
 	/// The window has key focus.
 	pub window_focused:    bool,
+	/// The window draws a split tab one pane at a time, the focused one, as
+	/// a zoom would (the phone shell; `view::stage::sync` says so): what
+	/// [`Self::drawn`] counts as in sight.
+	pub solo:              bool,
 	/// The colors programs see ([`Session::set_colors`]).
 	colors:                stencil_term::Theme,
 	/// Lines of scrollback the panes keep, as told to the daemons
@@ -1185,6 +1189,7 @@ impl Session {
 			relaunch: false,
 			auto_updates: Vec::new(),
 			window_focused: true,
+			solo: false,
 			colors: stencil_term::Theme::default(),
 			scrollback,
 			native_prompt,
@@ -1462,6 +1467,20 @@ impl Session {
 	/// The active tab (`None` when the current space has none).
 	pub fn tab(&self) -> Option<&Tab> {
 		self.tabs.get(self.active).filter(|t| t.space == self.space)
+	}
+
+	/// Whether the window draws pane `id`: a block of the active tab
+	/// ([`Tab::visible`]); where the window shows a split one pane at a time
+	/// ([`Self::solo`]), only the focused leaf, the `PiPs` over it and the
+	/// glimpse.
+	fn drawn(&self, id: u64) -> bool {
+		self.tab().is_some_and(|tab| {
+			let leaf = tab.pip(id).map_or(id, |p| p.owner);
+			tab.visible().contains(&id)
+				&& (!self.solo
+					|| leaf == tab.focused_leaf()
+					|| tab.glimpse.is_some_and(|g| g.pane == id))
+		})
 	}
 
 	/// The active tab, mutably.
@@ -4350,6 +4369,9 @@ impl Session {
 				continue;
 			}
 			let kept = self.keeps_open(id);
+			// In sight (drawn in the window that has the keys), the pane's own
+			// card says how it ended: a toast would say it twice.
+			let in_sight = status != 0 && self.window_focused && self.drawn(id);
 			if status == 0 && !kept {
 				self.close_pane(id);
 			} else if let Some(place) = self.pane(id).map(|p| self.place(p).label)
@@ -4370,6 +4392,9 @@ impl Session {
 						Alert::Exited(status),
 						Some(crate::inbox::exited_detail(status, &place)),
 					));
+				}
+				if in_sight {
+					continue;
 				}
 				let what = if pane.plugin.is_some() {
 					"Block"

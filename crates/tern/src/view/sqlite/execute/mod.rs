@@ -163,7 +163,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> ExecuteView {
 				<button class="icon-btn sq-hb sq-x-add" aria-label="New SQL tab"
 					on:click={move |app: &mut Tern, _| tabs::new_tab(app, id, None, String::new())}><i:plus/></button>
 				<span class="sq-sp"/>
-				<span class="sq-x-acts" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
+				<span class="sq-x-acts sq-hbs" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
 					<button ref=run class="btn sm sq-x-run"
 						on:click={move |app: &mut Tern, _| run::execute(app, id, Scope::All)}>
 						<i:play/><span class="lbl">"Execute"</span><Kbds keys={&["⌘", "⏎"]}/>
@@ -303,8 +303,8 @@ fn chord_title(chord: Chord) -> String {
 }
 
 /// A chord's keycaps for a menu row.
-fn chord_sub(chord: Chord) -> String {
-	super::super::keymap::label(&super::super::keymap::shown_caps(
+fn chord_sub(chord: Chord) -> stencil_ui::Fragment<Tern> {
+	crate::view::menus::chord(&super::super::keymap::shown_caps(
 		&super::super::keymap::Action::Sqlite(super::super::keymap::SqliteChord::Execute(chord)),
 	))
 }
@@ -888,13 +888,13 @@ pub fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuCont
 	let code_id = super::code_id(block, slot);
 	let item = |label: &str, keys: &[&str], disabled: bool, cmd: stencil_ui::EditCommand| {
 		stencil_kit::MenuItem::new(label)
-			.sub(keys.concat())
+			.sub(crate::view::menus::chord(keys))
 			.disabled(disabled)
 			.on_click(move |app: &mut Tern| stencil_code::command(app, code_id, 0, cmd))
 	};
 	let chord_item = |label: &str, keys: &[&str], c: CodeChord, disabled: bool| {
 		stencil_kit::MenuItem::new(label)
-			.sub(keys.concat())
+			.sub(crate::view::menus::chord(keys))
 			.disabled(disabled)
 			.on_click(move |app: &mut Tern| stencil_code::run_chord(app, code_id, 0, c))
 	};
@@ -915,7 +915,7 @@ pub fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuCont
 		item("Cut", &["⌘", "X"], !selection || read_only, stencil_ui::EditCommand::Cut),
 		item("Copy", &["⌘", "C"], !selection, stencil_ui::EditCommand::Copy),
 		stencil_kit::MenuItem::new("Paste")
-			.sub("⌘V")
+			.sub(crate::view::menus::glyphs("⌘V"))
 			.disabled(read_only)
 			.on_click(move |app: &mut Tern| {
 				focus_editor(app, block);

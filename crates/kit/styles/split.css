@@ -39,7 +39,8 @@
 	width: 1px;
 	background: var(--l2);
 	cursor: col-resize;
-	transition: background 0.15s;
+	/* the line lights with the pointer and on the press (before .dragging lands), and eases back behind it */
+	transition: background-color 0.15s var(--ease);
 	.sv.col > & {
 		width: auto;
 		height: 1px;
@@ -60,10 +61,12 @@
 		right: 0;
 	}
 	&:hover,
+	&:active,
 	&.dragging,
 	&:focus-visible {
 		background: rgb(from var(--accent) r g b/45%);
 		box-shadow: none;
+		transition: background-color 0s;
 	}
 }
 .sv {

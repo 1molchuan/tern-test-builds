@@ -738,14 +738,14 @@ fn controls(app: &mut App) {
 	let r = ui.rect(menu_card);
 	let menu = Menu::<App>::default()
 		.item(MenuItem::section("Table users"))
-		.item(MenuItem::new("Browse table").lead(Icon::Grid).sub("⌘1"))
+		.item(MenuItem::new("Browse table").lead(Icon::Grid).keys("⌘1"))
 		.item(MenuItem::new("Copy create statement").lead(Icon::Copy))
 		.item(MenuItem::new("Show row ids").checked(true))
 		.item(MenuItem::new("Wrap long values").checked(false))
 		.item(MenuItem::separator())
 		.item(
 			MenuItem::submenu("Export", vec![
-				MenuItem::new("CSV…").sub("⌘⇧E"),
+				MenuItem::new("CSV…").keys("⌘⇧E"),
 				MenuItem::new("JSON…"),
 				MenuItem::new("SQL dump…").disabled(true),
 			])

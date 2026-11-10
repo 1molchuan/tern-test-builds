@@ -17,17 +17,19 @@
 		box-shadow 0.15s var(--ease),
 		background 0.15s var(--ease);
 }
-/* editor: paper with a hairline top; a soft accent ring while focused */
+/* editor: paper with a hairline top; a hairline of accent while focused, no glow (a field that
+   has the keys from the start must not be the loudest thing on screen), there on the press */
 .sf-editor {
 	padding: 6px 10px;
 	border-radius: var(--r-ctl);
 	box-shadow: inset 0 1px 0 var(--l1);
 }
 .sf-editor.focused {
-	box-shadow:
-		inset 0 0 0 1px
-			light-dark(rgb(from var(--accent) r g b/30%), rgb(from var(--accent) r g b/42%)),
-		0 0 0 3px light-dark(rgb(from var(--accent) r g b/8%), rgb(from var(--accent) r g b/14%));
+	box-shadow: inset 0 0 0 1px
+		light-dark(rgb(from var(--accent) r g b/30%), rgb(from var(--accent) r g b/42%));
+	transition:
+		box-shadow 0s,
+		background 0.15s var(--ease);
 }
 /* input: one line in a tinted well */
 .sf-input {
@@ -39,10 +41,11 @@
 }
 .sf-input.focused {
 	background: transparent;
-	box-shadow:
-		inset 0 0 0 1px
-			light-dark(rgb(from var(--accent) r g b/45%), rgb(from var(--accent) r g b/55%)),
-		0 0 0 3px light-dark(rgb(from var(--accent) r g b/12%), rgb(from var(--accent) r g b/18%));
+	box-shadow: inset 0 0 0 1px
+		light-dark(rgb(from var(--accent) r g b/45%), rgb(from var(--accent) r g b/55%));
+	transition:
+		box-shadow 0s,
+		background 0.15s var(--ease);
 }
 .sf-editor.readonly,
 .sf-input.readonly {
@@ -213,11 +216,10 @@
 	border-radius: var(--r-ctl);
 	background: var(--well);
 	box-shadow: inset 0 0 0 1px var(--l2);
+	/* the app's quiet field focus: a hairline of accent, no glow */
 	&.focused {
 		background: var(--well);
-		box-shadow:
-			inset 0 0 0 1px rgb(from var(--accent) r g b/55%),
-			0 0 0 3px rgb(from var(--accent) r g b/13%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
 	}
 }
 .sf-input[data-variant='field'] {
@@ -287,7 +289,7 @@
 		cursor: default;
 		transition:
 			background-color 0.15s var(--ease),
-			transform 0.3s var(--ease);
+			transform 0.3s var(--out);
 		.ico {
 			width: 10px;
 			height: 10px;
@@ -295,10 +297,14 @@
 		}
 		&:hover {
 			background: rgb(from var(--t1) r g b/46%);
+			transition:
+				background-color 0s,
+				transform 0.3s var(--out);
 		}
+		/* a 14px disc: the dip is deeper than a button's so it reads at that size */
 		&:active {
 			transform: scale(0.88);
-			transition-duration: 0s;
+			transition: transform 0.1s var(--out);
 		}
 	}
 	&:is(.empty, .readonly) .sf-in-x {
@@ -368,10 +374,10 @@
 		&:hover {
 			color: var(--t1);
 			background: var(--l1);
+			transition-duration: 0s;
 		}
 		&:active {
 			background: var(--l2);
-			transition-duration: 0s;
 		}
 		&.on {
 			color: var(--t1);
@@ -415,10 +421,10 @@
 			&:hover {
 				color: var(--t1);
 				background: var(--l1);
+				transition-duration: 0s;
 			}
 			&:active {
 				background: var(--l2);
-				transition-duration: 0s;
 			}
 		}
 		.ico {
@@ -532,11 +538,7 @@
 .sf-editor.markdown .md-link {
 	color: var(--omp-mdLink, var(--accent-ink));
 	text-decoration: underline;
-	text-decoration-color: color-mix(
-		in srgb,
-		var(--omp-mdLink, var(--accent-ink)) 38%,
-		transparent
-	);
+	text-decoration-color: color-mix(in srgb, var(--omp-mdLink, var(--accent-ink)) 38%, transparent);
 }
 .sf-editor.markdown :is(.md-h1, .md-h2, .md-h3, .md-h4) {
 	font-weight: 650;
@@ -638,6 +640,10 @@
 .sf-seg.sf-act:hover {
 	background: var(--l1);
 	color: var(--t1);
+	transition-duration: 0s;
+}
+.sf-seg.sf-act:active {
+	background: var(--l2);
 }
 .sf-seg.sf-drop {
 	display: none;
@@ -732,14 +738,18 @@
 	width: 480px;
 	max-width: 100%;
 	border-radius: 12px;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(32px) saturate(190%);
-	backdrop-filter: blur(32px) saturate(190%);
-	box-shadow:
+	/* a popover floats on the host's popover glass where it names one (--pop-glass, --pop-filter,
+	   --pop-shadow: Tern's menus), on the kit's frost otherwise */
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter, blur(32px) saturate(190%));
+	backdrop-filter: var(--pop-filter, blur(32px) saturate(190%));
+	box-shadow: var(
+		--pop-shadow,
 		0 0 0 1px var(--l2),
 		inset 0 1px 0 var(--glass-hi),
 		0 24px 64px -18px rgba(0, 0, 0, 0.32),
-		0 2px 6px -2px rgba(0, 0, 0, 0.06);
+		0 2px 6px -2px rgba(0, 0, 0, 0.06)
+	);
 	color: var(--tv-fg, var(--t1));
 	pointer-events: auto;
 	transform-origin: 50% 0;
@@ -753,10 +763,31 @@
 	backdrop-filter: var(--modal-filter);
 }
 [data-theme='dark'] .sf-ov-card {
-	box-shadow:
+	box-shadow: var(
+		--pop-shadow,
 		0 0 0 1px var(--l2),
 		inset 0 1px 0 var(--glass-hi),
-		0 28px 72px -16px rgba(0, 0, 0, 0.78);
+		0 28px 72px -16px rgba(0, 0, 0, 0.78)
+	);
+}
+/* and the modal's shadow, one step up the same ladder; after the twin above and no heavier than
+   it, so a chat style's own frame still comes first */
+:where(.sf-overlay.modal) > .sf-ov-card {
+	box-shadow: var(
+		--modal-shadow,
+		0 0 0 1px var(--l2),
+		inset 0 1px 0 var(--glass-hi),
+		0 24px 64px -18px rgba(0, 0, 0, 0.32),
+		0 2px 6px -2px rgba(0, 0, 0, 0.06)
+	);
+}
+[data-theme='dark'] :where(.sf-overlay.modal) > .sf-ov-card {
+	box-shadow: var(
+		--modal-shadow,
+		0 0 0 1px var(--l2),
+		inset 0 1px 0 var(--glass-hi),
+		0 28px 72px -16px rgba(0, 0, 0, 0.78)
+	);
 }
 /* rim: the edge catches light */
 .sf-ov-card::after {
@@ -807,6 +838,10 @@
 	left: 0;
 	top: 0;
 	transform-origin: 0 0;
+}
+/* a completion opens under the caret as it is typed: what the keyboard starts never animates */
+.sf-overlay.at-caret .sf-ov-card {
+	animation: none;
 }
 .sf-ov-card.above {
 	transform-origin: 0 100%;
@@ -1038,14 +1073,17 @@
 	padding: 10px 12px;
 	overflow: hidden;
 	border-radius: 10px;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(32px) saturate(190%);
-	backdrop-filter: blur(32px) saturate(190%);
-	box-shadow:
+	/* the popovers' material (.sf-ov-card above): the host's popover glass where it names one */
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter, blur(32px) saturate(190%));
+	backdrop-filter: var(--pop-filter, blur(32px) saturate(190%));
+	box-shadow: var(
+		--pop-shadow,
 		0 0 0 1px var(--l2),
 		inset 0 1px 0 var(--glass-hi),
 		0 14px 36px -12px rgba(0, 0, 0, 0.28),
-		0 2px 6px -2px rgba(0, 0, 0, 0.06);
+		0 2px 6px -2px rgba(0, 0, 0, 0.06)
+	);
 	color: var(--tv-fg, var(--t1));
 	font: 12px/1.35 var(--sans);
 	pointer-events: auto;
@@ -1065,10 +1103,12 @@
 	}
 }
 [data-theme='dark'] .sf-hovercard {
-	box-shadow:
+	box-shadow: var(
+		--pop-shadow,
 		0 0 0 1px var(--l2),
 		inset 0 1px 0 var(--glass-hi),
-		0 18px 44px -12px rgba(0, 0, 0, 0.72);
+		0 18px 44px -12px rgba(0, 0, 0, 0.72)
+	);
 }
 .sf-still .sf-hovercard {
 	animation: none;

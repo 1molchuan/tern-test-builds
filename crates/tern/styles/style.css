@@ -8,6 +8,65 @@
    (the default look); html.dense-islands makes every pane a padded card
    with a gutter, the panel behind them clear. Tiles is islands by nature. */
 
+/* ---------- tiles (layouts.css), compact: every card wears a hairline ring
+   in both themes, a step stronger in light, with a contact shadow there:
+   light's page and terminal share a color, and nothing else parts a card
+   from the page. The ring is one shape around the header and the grid
+   (::before, as studio's islands). A headed pane's header is the card's
+   top, as islands': the card's fill, its corners the card's (they clip the
+   focus stripe; the header is zoomed, so its 11px are --tn-tile-r), the body
+   squared under its hairline. */
+html.lay-tiles:not(.dense-islands) {
+	.tn-stage .tn-pane:not(.pip, .glimpse) {
+		&::before {
+			content: '';
+			position: absolute;
+			inset: var(--tn-tile-gap);
+			border-radius: var(--tn-tile-r);
+			pointer-events: none;
+			box-shadow:
+				0 0 0 1px light-dark(var(--l2), var(--l1)),
+				0 1px 2px light-dark(rgb(from var(--ink) r g b/7%), transparent);
+		}
+		&.headed {
+			.tn-head {
+				overflow: hidden;
+				border-radius: 11px 11px 0 0;
+				background-color: var(--panel);
+			}
+			.tn-body {
+				border-radius: 0 0 var(--tn-tile-r) var(--tn-tile-r);
+			}
+		}
+	}
+}
+
+/* ---------- cards (tiles, islands): the gap between two is their divider.
+   No line at rest; the accent's between the cards' corners with the pointer
+   or the drag (stage.css times it) */
+html.lay-tiles,
+html.dense-islands {
+	.tn-div {
+		&::before {
+			display: block;
+			border-radius: 1px;
+			background: transparent;
+		}
+		&.row::before {
+			top: var(--tn-island-r);
+			bottom: var(--tn-island-r);
+		}
+		&.col::before {
+			left: var(--tn-island-r);
+			right: var(--tn-island-r);
+		}
+		&:hover::before,
+		&.dragging::before {
+			background: rgb(from var(--accent) r g b/55%);
+		}
+	}
+}
+
 /* ---------- islands */
 html.dense-islands {
 	#panel {
@@ -43,19 +102,16 @@ html.dense-islands {
 		box-shadow: 0 0 0 1px var(--l2);
 	}
 	/* the header follows the font size (stage.css) as the card does: its own 12px are the card's corners, and clip the
-	   focus stripe */
+	   focus stripe; its ring is the body's in each theme */
 	.tn-pane.headed {
 		.tn-head {
 			overflow: hidden;
 			border-radius: 12px 12px 0 0;
 			background: var(--panel);
-			box-shadow: 0 0 0 1px var(--l1);
+			box-shadow: 0 0 0 1px light-dark(var(--l1), var(--l2));
 		}
 		.tn-body {
 			border-radius: 0 0 var(--tn-island-r) var(--tn-island-r);
 		}
-	}
-	.tn-div::before {
-		display: none;
 	}
 }

@@ -733,14 +733,14 @@ pub fn menu(app: &mut Tern, image: u64, x: f32, y: f32, pixel: bool) {
 	let mut items = vec![
 		MenuItem::new("Copy image")
 			.lead(Icon::Copy)
-			.sub("⌘C")
+			.sub(crate::view::menus::glyphs("⌘C"))
 			.on_click(move |app: &mut Tern| editor_media::copy_image(app, image)),
 	];
 	if pixel {
 		items.push(
 			MenuItem::new("Copy color")
 				.lead(Icon::Image)
-				.sub("⇧⌘C")
+				.sub(crate::view::menus::glyphs("⇧⌘C"))
 				.on_click(move |app: &mut Tern| editor_media::copy_color(app, image)),
 		);
 	}
@@ -748,7 +748,7 @@ pub fn menu(app: &mut Tern, image: u64, x: f32, y: f32, pixel: bool) {
 	items.push(
 		MenuItem::new("Fit")
 			.lead(Icon::Fit)
-			.sub("⌘0")
+			.sub(crate::view::menus::glyphs("⌘0"))
 			.on_click(move |app: &mut Tern| {
 				if let Some(ImageMut { ui, view }) = self::image(app, image) {
 					view.zoom(ui, ImageZoom::Fit, None);

@@ -203,14 +203,19 @@ fn place(tip: &Tooltip, side: Side, size: [f32; 2], viewport: [f32; 2]) -> ([f32
 /// `<body>`, `position:fixed` at the placed corner (`left`/`top`, written
 /// over the overlay's `zoom` when an app's sheet gives it one). It arrives
 /// with `popIn` (none with reduced motion) and, while warm, moves to the next
-/// anchor in place; it is `aria-hidden` because the anchor already carries
-/// the text as its accessible description.
+/// anchor in place; one shown again after a gap, still warm, is `.warm` and
+/// has no entrance, as it has no delay. It is `aria-hidden` because the
+/// anchor already carries the text as its accessible description.
 #[derive(Debug, Default)]
 pub struct TooltipLayer {
 	/// The overlay element, while shown.
 	node:  Option<NodeId>,
 	/// The tooltip it draws.
 	shown: Option<Tooltip>,
+	/// The document's own answer
+	/// ([`InputState::tooltip_warm`](stencil_ui::input::InputState::tooltip_warm))
+	/// when it last showed nothing: whether the next tooltip comes at once.
+	warm:  bool,
 }
 
 impl TooltipLayer {
@@ -219,6 +224,9 @@ impl TooltipLayer {
 	/// driver draws another frame).
 	pub fn sync(&mut self, doc: &mut Document) -> bool {
 		let tip = doc.input().tooltip();
+		if tip.is_none() {
+			self.warm = doc.input().tooltip_warm(doc.now);
+		}
 		if tip == self.shown.as_ref()
 			&& self
 				.node
@@ -251,6 +259,7 @@ impl TooltipLayer {
 			let body = doc.body();
 			let node = tooltip_node(doc, body);
 			doc.add_class(node, "tooltip");
+			doc.toggle_class(node, "warm", self.warm);
 			doc.set_attr(node, "aria-hidden", "true");
 			doc.set_native_hole(node, true);
 			node

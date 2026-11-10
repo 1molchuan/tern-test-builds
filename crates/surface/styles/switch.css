@@ -43,7 +43,7 @@
 		background: light-dark(var(--l3), rgb(255 255 255 / 13%));
 		box-shadow: inset 0 0 0 1px var(--l1);
 		transition:
-			background 0.25s var(--out),
+			background-color 0.25s var(--out),
 			box-shadow 0.15s var(--ease);
 	}
 	.sf-switch-knob {
@@ -52,25 +52,30 @@
 		left: 2px;
 		width: 18px;
 		height: 18px;
-		border-radius: 50%;
+		/* a pill, not 50%: the knob widens while held and must stay a capsule */
+		border-radius: 999px;
 		background: white;
 		box-shadow:
 			0 1px 3px rgb(0 0 0 / 25%),
 			0 0 0 0.5px rgb(0 0 0 / 6%);
+		/* kit's switch (.pf-sw): a click lands on a snappy spring; the swell follows the press */
 		transition:
-			left 0.32s var(--out),
-			width 0.16s var(--ease);
+			left 0.35s spring(0.35s, 0.15),
+			width 0.2s var(--out);
 	}
 	&:hover .sf-switch-track {
 		box-shadow: inset 0 0 0 1px var(--l2);
+		transition:
+			background-color 0.25s var(--out),
+			box-shadow 0s;
 	}
-	/* press: the knob stretches toward where it goes, as iOS does */
+	/* held: the knob swells toward its travel (from the far end when on) */
 	&:active .sf-switch-knob {
 		width: 22px;
 	}
 	&.on {
 		.sf-switch-track {
-			background: var(--accent);
+			background: var(--accent-fill, var(--accent));
 			box-shadow: inset 0 0 0 1px rgb(0 0 0 / 4%);
 		}
 		.sf-switch-knob {
@@ -139,9 +144,10 @@
 		font-weight: 500;
 		color: var(--t3);
 		white-space: nowrap;
-		transition: color 0.2s var(--ease);
+		transition: color 0.15s var(--ease);
 		&:hover {
 			color: var(--t2);
+			transition: color 0s;
 		}
 	}
 	.sf-switch-thumb {
@@ -155,9 +161,10 @@
 		box-shadow:
 			0 1px 2px rgb(0 0 0 / 8%),
 			0 0 0 1px var(--l2);
+		/* the thumb travels on the knob's spring; its tint follows */
 		transition:
-			left 0.32s var(--out),
-			background 0.2s var(--ease),
+			left 0.35s spring(0.35s, 0.15),
+			background-color 0.2s var(--ease),
 			box-shadow 0.2s var(--ease);
 	}
 	&:not(.on) .sf-switch-opt.off {

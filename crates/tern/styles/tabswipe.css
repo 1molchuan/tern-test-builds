@@ -34,12 +34,13 @@
 		letter-spacing: -0.003em;
 		color: var(--t2);
 		background: var(--pop-bg);
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
+		/* the app's float shadow under a ring that takes the accent once
+		   lifting would switch (same list both ways, so it fades) */
 		box-shadow:
-			0 0 0 1px var(--l2),
-			0 12px 30px -10px rgba(0, 0, 0, 0.3),
-			inset 0 1px 0 var(--glass-hi);
+			0 0 0 1px transparent,
+			var(--pop-shadow);
 		opacity: 0;
 		zoom: var(--tn-zoom, 1);
 		transition:
@@ -53,9 +54,8 @@
 	&.ready .tsw-chip {
 		color: var(--t1);
 		box-shadow:
-			0 0 0 1px rgb(from var(--accent) r g b/40%),
-			0 12px 30px -10px rgb(from var(--accent) r g b/40%),
-			inset 0 1px 0 var(--glass-hi);
+			0 0 0 1px rgb(from var(--accent) r g b/45%),
+			var(--pop-shadow);
 	}
 	.tsw-b,
 	.tsw-f {

@@ -75,6 +75,20 @@
 	.sf-slider-track:hover .sf-slider-fill {
 		background: var(--t2);
 	}
+	/* the hover lands with the pointer and eases out behind it (not while held: a drag has its
+	   own times below) */
+	&:not(.drag) .sf-slider-track:hover .sf-slider-thumb {
+		transition:
+			left 0.14s var(--ease),
+			transform 0.15s var(--ease),
+			box-shadow 0s;
+	}
+	&:not(.drag) .sf-slider-track:hover .sf-slider-fill {
+		transition:
+			left 0.14s var(--ease),
+			width 0.14s var(--ease),
+			background-color 0s;
+	}
 
 	/* held: the thumb swells a little and follows the pointer 1:1 (no glide) */
 	&.drag {

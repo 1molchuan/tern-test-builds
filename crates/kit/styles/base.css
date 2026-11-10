@@ -1,6 +1,7 @@
 /* the widgets' base skins (Button, IconButton, Kbd/Kbds, Segmented, Menu, NavGroup/NavRow, Badge, StatusDot) and the accessibility media policy, in the theme's tokens; kit adds it after a theme's tokens and before its skins, which carry the theme's deltas */
 
-/* segmented (Segmented, .seg.mode-seg): a sliding thumb under equal segments (--n) */
+/* segmented (Segmented, .seg.mode-seg): a sliding thumb under equal segments (--n). A segment's ink answers the pointer at
+   once and eases back; a press tints it on the pointerdown frame (a segment never dips: the thumb is what moves) */
 .seg.mode-seg {
 	position: relative;
 	display: grid;
@@ -24,9 +25,23 @@
 		font-size: 13px;
 		font-weight: 500;
 		color: var(--t3);
-		transition: color 0.2s;
+		transition:
+			color 0.15s var(--ease),
+			background-color 0.15s var(--ease);
+		&:hover {
+			color: var(--t2);
+			transition:
+				color 0s,
+				background-color 0s;
+		}
+		&:active {
+			background-color: var(--l2);
+			transition: none;
+		}
+		/* the chosen segment sits on the thumb: nothing to press */
 		&.on {
 			color: var(--t1);
+			background-color: transparent;
 		}
 		/* an icon segment (Segmented::icon_option): the glyph centered */
 		&.ico-seg {
@@ -50,7 +65,11 @@
 		box-shadow:
 			0 1px 2px rgba(0, 0, 0, 0.08),
 			0 0 0 1px var(--l1);
-		transition: transform 0.45s var(--out);
+		transition: transform 0.4s spring(0.4s, 0.15);
+	}
+	/* chosen with the arrow keys: no travel */
+	&:has(> button:focus-visible) .mthumb {
+		transition: none;
 	}
 }
 [data-theme='dark'] .mode-seg .mthumb {
@@ -84,7 +103,31 @@
 	font: 500 11px/1 var(--mono);
 	color: var(--t4);
 }
-/* buttons (Button: .sm, .quiet, .on, .accent; IconButton) */
+/* buttons (Button: .sm, .quiet, .on, .accent; IconButton). One feel for both: the hover lands with the pointer and eases
+   out behind it, a press dips on the pointerdown frame and lets go slowly; a button its row reveals fades with the row */
+.btn,
+.icon-btn {
+	transition:
+		background 0.15s var(--ease),
+		color 0.15s var(--ease),
+		box-shadow 0.15s var(--ease),
+		opacity 0.15s var(--ease),
+		transform 0.3s var(--out);
+	&:hover {
+		transition:
+			background 0s,
+			color 0s,
+			box-shadow 0s,
+			opacity 0.15s var(--ease),
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
+	}
+}
+/* a button's own shadow is --btn-shadow (its hairline --btn-line), so the theme's focus ring stacks over it instead of
+   being replaced by it: a variant or an app's skin sets the variable, never box-shadow */
 .btn {
 	height: 32px;
 	padding: 0 12px;
@@ -96,29 +139,22 @@
 	font-weight: 500;
 	color: var(--t1);
 	background: light-dark(var(--card), var(--raise));
-	box-shadow:
-		inset 0 0 0 1px var(--l2),
-		0 1px 2px rgba(0, 0, 0, 0.05);
-	transition:
-		box-shadow 0.15s,
-		background 0.15s,
-		transform 0.1s;
+	--btn-line: var(--l2);
+	--btn-shadow: inset 0 0 0 1px var(--btn-line), 0 1px 2px rgba(0, 0, 0, 0.05);
+	box-shadow: var(--btn-shadow);
 	white-space: nowrap;
 	[data-theme='dark'] & {
-		box-shadow:
-			inset 0 0 0 1px var(--l2),
-			inset 0 1px 0 rgba(255, 255, 255, 0.05);
+		--btn-shadow: inset 0 0 0 1px var(--btn-line), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 	}
 	&:hover {
-		box-shadow:
-			inset 0 0 0 1px var(--l3),
-			0 1px 2px rgba(0, 0, 0, 0.06);
+		--btn-line: var(--l3);
 	}
-}
-.btn:active,
-.nav-row:active,
-.icon-btn:active {
-	transform: scale(0.97);
+	&:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%),
+			var(--btn-shadow);
+	}
 }
 .btn {
 	&.sm {
@@ -132,7 +168,7 @@
 	}
 	&.quiet {
 		background: transparent;
-		box-shadow: none;
+		--btn-shadow: 0 0 0 0 transparent;
 		color: var(--t2);
 		&:hover {
 			background: var(--l1);
@@ -142,12 +178,12 @@
 	&.on {
 		background: rgb(from var(--accent) r g b/10%);
 		color: var(--accent-ink);
-		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/25%);
+		--btn-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/25%);
 	}
 	&.accent {
 		color: var(--grad-ink);
 		background: var(--grad);
-		box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+		--btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
 		.kbd {
 			color: inherit;
 			background: transparent;
@@ -161,10 +197,6 @@
 	place-items: center;
 	border-radius: 8px;
 	color: var(--t2);
-	transition:
-		background 0.15s,
-		color 0.15s,
-		transform 0.1s;
 	&:hover {
 		background: var(--l1);
 		color: var(--t1);
@@ -193,6 +225,28 @@
 		transform: scale(0.97) translateY(-3px);
 	}
 }
+/* a menu leaving after a choice (MenuHandle, menu.rs marks it inert on that frame): the chosen item's highlight goes
+   out for half a blink and comes back, then the card fades in half its entrance, a plain fade. Esc and input outside
+   it remove it at once. `body >` outranks a menu class that drops the entrance (a context menu's `animation: none`) */
+body > .pop.closing {
+	animation: popOut 0.11s var(--ease) both;
+	&.chose {
+		animation: popOut 0.11s var(--ease) 0.1s both;
+	}
+	.mi.chosen {
+		animation: miBlink 0.05s steps(1);
+	}
+}
+@keyframes popOut {
+	to {
+		opacity: 0;
+	}
+}
+@keyframes miBlink {
+	from {
+		background-color: transparent;
+	}
+}
 .pop {
 	.mi {
 		display: flex;
@@ -211,6 +265,30 @@
 			margin-left: auto;
 			font: 12px var(--mono);
 			color: var(--t3);
+		}
+		/* a row's shortcut is keycaps (Kbds, drawn from MenuData.keys or a host's own chord) at menu scale, beside
+		   any note still written as text; they firm up with the row's highlight */
+		> .sub {
+			display: inline-flex;
+			align-items: center;
+			gap: 8px;
+			padding-left: 14px;
+			.kbds {
+				gap: 2px;
+				margin-right: -3px;
+			}
+			.kbd {
+				min-width: 18px;
+				height: 18px;
+				padding: 0 4px;
+				font-size: 10.5px;
+				color: var(--t3);
+			}
+		}
+		&:hover > .sub .kbd,
+		&.sel > .sub .kbd {
+			color: var(--t2);
+			background: light-dark(var(--card), var(--l2));
 		}
 		.ico {
 			color: var(--t3);
@@ -281,9 +359,10 @@
 	color: var(--t3);
 	width: 100%;
 	border-radius: 6px;
-	transition: color 0.15s;
+	transition: color 0.15s var(--ease);
 	&:hover {
 		color: var(--t2);
+		transition: color 0s;
 	}
 	.chev {
 		width: 12px;
@@ -315,6 +394,10 @@
 		display: none;
 		place-items: center;
 		color: var(--t3);
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease),
+			transform 0.3s var(--out);
 		.ico {
 			width: 14px;
 			height: 14px;
@@ -324,9 +407,19 @@
 .nav-group:hover .nav-head .act {
 	display: grid;
 }
-.nav-head .act:hover {
-	background: var(--l2);
-	color: var(--t1);
+.nav-head .act {
+	&:hover {
+		background: var(--l2);
+		color: var(--t1);
+		transition:
+			background-color 0s,
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
+	}
 }
 .nav-group:hover .nav-head .n {
 	display: none;
@@ -345,6 +438,8 @@
 		grid-template-rows: 0fr;
 	}
 }
+/* a row answers like a button (the tint lands with the pointer and eases out behind it) but never dips: a press deepens
+   the tint on the pointerdown frame. transform stays in the list for the icon-sized skins that do dip (a tab strip, a rail) */
 .nav-row {
 	height: 32px;
 	width: 100%;
@@ -358,13 +453,13 @@
 	font-size: 14px;
 	position: relative;
 	transition:
-		background 0.15s,
-		color 0.15s,
-		transform 0.1s;
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	white-space: nowrap;
 	.ico {
 		color: var(--t3);
-		transition: color 0.15s;
+		transition: color 0.15s var(--ease);
 	}
 	.lbl {
 		flex: 1;
@@ -375,9 +470,18 @@
 	&:hover {
 		background: var(--l1);
 		color: var(--t1);
+		transition:
+			background-color 0s,
+			color 0s,
+			transform 0.3s var(--out);
 		.ico {
 			color: var(--t2);
+			transition: color 0s;
 		}
+	}
+	&:active {
+		background: var(--l2);
+		transition: transform 0.1s var(--out);
 	}
 	&.on {
 		background: light-dark(var(--card), rgba(255, 255, 255, 0.08));
@@ -387,6 +491,12 @@
 			0 1px 2px rgba(0, 0, 0, 0.05);
 		[data-theme='dark'] & {
 			box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+		}
+		/* the card's own shadow would replace the theme's focus ring */
+		&:focus-visible {
+			box-shadow:
+				0 0 0 1px var(--accent),
+				0 0 0 4px rgb(from var(--accent) r g b/18%);
 		}
 	}
 	.meta {

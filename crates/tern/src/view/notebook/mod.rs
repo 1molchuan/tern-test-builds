@@ -583,8 +583,8 @@ fn chord_title(chord: NotebookChord) -> String {
 }
 
 /// The keycaps a menu row shows for `chord`.
-fn chord_sub(chord: NotebookChord) -> String {
-	keymap::label(&keymap::shown_caps(&keymap::Action::Notebook(chord)))
+fn chord_sub(chord: NotebookChord) -> stencil_ui::Fragment<Tern> {
+	crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Notebook(chord)))
 }
 
 /// Applies what landed since the last poll: kernel events, finished
@@ -2061,13 +2061,13 @@ pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_code::M
 	use stencil_ui::EditCommand;
 	let item = |label: &'static str, keys: &'static str, disabled: bool, cmd: EditCommand| {
 		MenuItem::new(label)
-			.sub(keys)
+			.sub(crate::view::menus::glyphs(keys))
 			.disabled(disabled)
 			.on_click(move |app: &mut Tern| stencil_code::command(app, id, 0, cmd))
 	};
 	let code_chord = |label: &'static str, keys: &'static str, c: CodeChord| {
 		MenuItem::new(label)
-			.sub(keys)
+			.sub(crate::view::menus::glyphs(keys))
 			.on_click(move |app: &mut Tern| stencil_code::run_chord(app, id, 0, c))
 	};
 	let mut items = vec![
@@ -2077,7 +2077,7 @@ pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_code::M
 		item("Cut", "⌘X", !selection || read_only, EditCommand::Cut),
 		item("Copy", "⌘C", !selection, EditCommand::Copy),
 		MenuItem::new("Paste")
-			.sub("⌘V")
+			.sub(crate::view::menus::glyphs("⌘V"))
 			.on_click(|app: &mut Tern| app.paste = Some(super::Paste::Text)),
 		item("Select All", "⌘A", false, EditCommand::SelectAll),
 		MenuItem::separator(),
@@ -2085,7 +2085,7 @@ pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_code::M
 	if cell {
 		items.extend([
 			MenuItem::new("Find in Notebook…")
-				.sub("⌘F")
+				.sub(crate::view::menus::glyphs("⌘F"))
 				.on_click(move |app: &mut Tern| {
 					find::open(app, block, false);
 					app.render();

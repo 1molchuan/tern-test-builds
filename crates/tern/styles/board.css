@@ -27,6 +27,18 @@
 	--bd-card: light-dark(var(--tv-bg), color-mix(in srgb, var(--t1) 6%, transparent));
 	--bd-ring: light-dark(var(--l2), var(--l1));
 	--bd-shadow: 0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.28));
+	/* under the pointer a card lifts: a lighter face in the dark (lightness is elevation there), a
+	   longer shadow in both; pressed it sits back down a tint darker than it rests */
+	--bd-card-hover: light-dark(var(--tv-bg), color-mix(in srgb, var(--t1) 9%, transparent));
+	--bd-card-press: light-dark(
+		color-mix(in srgb, var(--tv-bg), var(--t1) 3%),
+		color-mix(in srgb, var(--t1) 11%, transparent)
+	);
+	--bd-shadow-hover:
+		0 1px 2px light-dark(rgba(0, 0, 0, 0.07), rgba(0, 0, 0, 0.3)),
+		0 8px 16px -10px light-dark(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.55));
+	/* the house selection ring (peek.css) */
+	--bd-sel: 0 0 0 1px var(--accent), 0 0 0 4px rgb(from var(--accent) r g b/18%);
 	--bd-w: 272px;
 	position: relative;
 	flex: 1;
@@ -152,6 +164,13 @@
 	.tn-board.filtering & {
 		width: 190px;
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
+	}
+	/* typing: a hairline of accent, no glow (the settings search) */
+	&.fld:focus-within {
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		transition:
+			width 0.2s var(--out),
+			box-shadow 0s;
 	}
 }
 .bd-hb {
@@ -305,7 +324,9 @@
 	opacity: 0;
 	transition:
 		opacity 0.15s var(--ease),
-		color 0.15s var(--ease);
+		color 0.15s var(--ease),
+		background 0.15s var(--ease),
+		transform 0.3s var(--out);
 	.ico {
 		width: 13px;
 		height: 13px;
@@ -356,6 +377,14 @@
 	&:hover {
 		color: var(--t1);
 		background: var(--l1);
+		transition:
+			background 0s,
+			color 0s;
+	}
+	/* a row as wide as its lane: the press is a tint, never a scale */
+	&:active {
+		background: var(--l2);
+		transition: none;
 	}
 }
 .bd-add-lane {
@@ -381,6 +410,13 @@
 	&:hover {
 		color: var(--t1);
 		border-color: var(--l4);
+		transition:
+			color 0s,
+			border-color 0s;
+	}
+	&:active {
+		background: var(--l1);
+		transition: none;
 	}
 }
 @keyframes bdIn {
@@ -411,26 +447,33 @@
 		box-shadow 0.15s var(--ease),
 		background 0.15s var(--ease),
 		opacity 0.15s var(--ease);
+	/* the lift is there with the pointer and eases off behind it; a card never scales */
 	&:hover {
+		background: var(--bd-card-hover);
 		box-shadow:
 			0 0 0 1px var(--l3),
-			var(--bd-shadow);
+			var(--bd-shadow-hover);
+		transition:
+			box-shadow 0s,
+			background 0s,
+			opacity 0.15s var(--ease);
+	}
+	/* the press lands on its frame (not for the done circle's own press) */
+	&:active:not(:has(.bd-ck:active)) {
+		background: var(--bd-card-press);
+		transition: none;
 	}
 	&.cur {
 		box-shadow:
 			0 0 0 1px rgb(from var(--accent) r g b/50%),
 			var(--bd-shadow);
 		.tn-pane.on .bd-lanes:focus & {
-			box-shadow:
-				0 0 0 1.5px var(--accent),
-				0 0 0 4px rgb(from var(--accent) r g b/16%);
+			box-shadow: var(--bd-sel);
 		}
 	}
 	&.editing,
 	&.draft {
-		box-shadow:
-			0 0 0 1.5px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/16%);
+		box-shadow: var(--bd-sel);
 	}
 }
 .bd-cm {
@@ -695,6 +738,9 @@
 			background: var(--l1);
 			box-shadow: none;
 		}
+		&:active:not(:has(.bd-ck:active)) {
+			background: var(--l2);
+		}
 		&.cur {
 			background: rgb(from var(--accent) r g b/7%);
 			box-shadow: none;
@@ -771,9 +817,7 @@
 	}
 }
 .bd-lane.draft {
-	box-shadow:
-		0 0 0 1.5px var(--accent),
-		0 0 0 4px rgb(from var(--accent) r g b/16%);
+	box-shadow: var(--bd-sel);
 	.tn-board.list & {
 		box-shadow: none;
 	}
@@ -929,8 +973,13 @@
 	font-size: 12.5px;
 	color: var(--t1);
 	text-align: left;
+	transition: background 0.15s var(--ease);
 	&:hover {
 		background: var(--l1);
+		transition: none;
+	}
+	&:active {
+		background: var(--l2);
 	}
 	.bd-ck {
 		width: 14px;
@@ -981,10 +1030,10 @@
 	color: var(--t1);
 	background: var(--l1);
 	transition: box-shadow 0.15s var(--ease);
+	/* a field: the accent hairline, no glow */
 	&:focus {
-		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/16%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		transition: box-shadow 0s;
 	}
 }
 
@@ -1003,15 +1052,14 @@
 	rotate: 1.5deg;
 	opacity: 0.97;
 	cursor: grabbing;
-	box-shadow:
-		0 0 0 1px var(--l3),
-		0 18px 40px -12px rgba(0, 0, 0, 0.38);
+	/* in the air it is opaque paper in both themes (the dark card's face is a tint, which would
+	   show the slot through it) under the one shadow of what floats */
+	background: light-dark(var(--tv-bg), color-mix(in srgb, var(--tv-bg), var(--t1) 14%));
+	box-shadow: var(--pop-shadow);
 	transition: none;
 	.tn-board.list & {
-		background: var(--tv-bg);
-		box-shadow:
-			0 0 0 1px var(--l3),
-			0 14px 30px -12px rgba(0, 0, 0, 0.3);
+		background: light-dark(var(--tv-bg), color-mix(in srgb, var(--tv-bg), var(--t1) 14%));
+		box-shadow: var(--pop-shadow);
 	}
 }
 .bd-slot {

@@ -406,8 +406,8 @@ fn chord_title(chord: BoardChord) -> String {
 }
 
 /// The keycaps a menu row shows for `chord`.
-fn chord_keys(chord: BoardChord) -> String {
-	keymap::label(&keymap::shown_caps(&keymap::Action::Board(chord)))
+fn chord_keys(chord: BoardChord) -> stencil_ui::Fragment<Tern> {
+	crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Board(chord)))
 }
 
 /// A menu item running `chord` in block `id`.

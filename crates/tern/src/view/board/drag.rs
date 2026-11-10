@@ -159,7 +159,7 @@ fn lift(app: &mut Tern, id: u64) {
 /// Puts the lifted card under the pointer and the slot where it would land.
 fn place(app: &mut Tern, id: u64) {
 	let target = target(app, id);
-	let Tern { ui, stage, .. } = app;
+	let Tern { ui, stage, .. } = &mut *app;
 	let Some(view) = stage.board_mut(id) else {
 		return;
 	};
@@ -191,7 +191,10 @@ fn place(app: &mut Tern, id: u64) {
 		.nth(slot)
 		.and_then(|c| view.cards.get(c))
 		.map(|n| n.root);
-	ui.insert_before(cards, hole, before);
+	let held = drag.card;
+	render::fly(app, id, render::Flight::around(held), move |app| {
+		app.ui.insert_before(cards, hole, before);
+	});
 }
 
 /// Where the lifted card would land under the pointer: the lane nearest it

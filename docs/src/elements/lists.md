@@ -275,7 +275,7 @@ reason, a `danger` tone; `"-"` is a separator and `{ header = "…" }` a
 section title. The same rows work in any node's right-click menu
 ([`actions.menu`](#right-click-menus-actionsmenu), below).
 
-Two looks: `default` is the kit menu, 32px rows; `dense` packs 24px rows of
+Two looks: `default` is the kit menu, 28px rows; `dense` packs 24px rows of
 12.5px text for long sort and filter menus. A row with a `detail` draws as
 a rich row in either: its icon in a soft tile, the label over the detail.
 
@@ -404,7 +404,7 @@ check while on.
 
 | `variant` | Look | Use |
 | --- | --- | --- |
-| `default` | Kit's menu: a 12px frosted sheet, 32px rows on 8px pills, 13px text, a 16px icon column, mono keys at the right, a › for submenus | Actions, "…" menus, right-click menus |
+| `default` | Kit's menu: a 12px frosted sheet, 28px rows on 6px pills, 13px text, a 16px icon column, the shortcut as a keycap at the right, a › for submenus | Actions, "…" menus, right-click menus |
 | `dense` | 24px rows on 6px pills, 12.5px text, a 10px sheet | Long sort, filter and view menus |
 | rows with `detail` | The icon in a 32px tile (24px in `dense`), a medium-weight label over a muted line | Few weighty choices that need a sentence each |
 

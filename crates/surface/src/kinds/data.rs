@@ -5,7 +5,8 @@
 //!   (`layout:inline`). DOM: `div.sf-kv(.inline) > div.sf-kv-item* >
 //!   [span.sf-kv-sep, div.sf-kv-k, div.sf-kv-v]` (in the grid layout each item
 //!   is a grid row inheriting the element's tracks, the key track as wide as
-//!   the widest key).
+//!   the widest key). A value of ` · `-separated facts holds each in a
+//!   `span.sf-fact` ([`render_facts`]), so a line breaks between facts.
 //! - `table`: `cols [{id, head, align, truncate, priority, grow, mono}]` and
 //!   `rows [{id, cells:{col: cell}, disabled, menu, title}]` as a CSS grid with
 //!   hairline rows and a small sans header. [`fit`] sizes the columns from
@@ -202,6 +203,57 @@ struct KvItem {
 	val:   Vec<Span>,
 }
 
+/// What separates the facts of a machine value (`$0.19 · 5 req · 7 tools`).
+const FACT_SEP: &str = " · ";
+
+/// The part of `spans` between bytes `start` and `end` of their joined text
+/// (both on character boundaries), each piece keeping its run's style.
+fn slice(spans: &[Span], start: usize, end: usize) -> Vec<Span> {
+	let mut out = Vec::new();
+	let mut at = 0;
+	for span in spans {
+		let next = at + span.t.len();
+		let (from, to) = (start.max(at), end.min(next));
+		if from < to {
+			out.push(Span { t: span.t[from - at..to - at].to_owned(), ..span.clone() });
+		}
+		at = next;
+	}
+	out
+}
+
+/// Replaces `parent`'s children with `spans`, drawn as [`text::render`] draws
+/// them, except that a value of [`FACT_SEP`]-separated facts holds each fact
+/// in its own `span.sf-fact` with the dot that ends it (`$0.19 ·`), the
+/// separator's last space between two as plain text: data.css keeps a fact
+/// whole, so the value wraps between facts and never inside one. A value
+/// that cites sources is left whole: its markers are numbered across it.
+fn render_facts<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
+	let plain = text::plain(spans);
+	if !plain.contains(FACT_SEP) || spans.iter().any(|span| !span.cite.is_empty()) {
+		text::render(ui, parent, spans);
+		return;
+	}
+	ui.clear_children(parent);
+	// A fact ends after its separator's dot; the next starts past the space.
+	let dot = FACT_SEP.trim_end().len();
+	let ends = plain
+		.match_indices(FACT_SEP)
+		.map(|(at, _)| at + dot)
+		.chain(std::iter::once(plain.len()));
+	let mut start = 0;
+	for end in ends {
+		if start > 0 {
+			ui.append_text(parent, " ");
+		}
+		let fact = ui.create(Tag::Span);
+		ui.add_class(fact, "sf-fact");
+		ui.append(parent, fact);
+		text::append(ui, fact, &slice(spans, start, end));
+		start = end + 1;
+	}
+}
+
 /// A content stamp of a raw item: changes with its source.
 fn stamp(value: &Value) -> u64 {
 	let mut h = FxHasher::default();
@@ -350,7 +402,7 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			drawn.key = key;
 		}
 		if drawn.val != val {
-			text::render(ui, drawn.v, &val);
+			render_facts(ui, drawn.v, &val);
 			drawn.val = val;
 		}
 		order.push(drawn.el);

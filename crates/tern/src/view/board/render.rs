@@ -1052,10 +1052,45 @@ pub(super) fn glide<R>(
 	motion::flip_children(app, root, cards, change, timing)
 }
 
-/// Runs `change`, then flies card `card` of block `id` from where it was
-/// to where `change` put it on the bouncy spring (.5 s, bounce .3; the
-/// phone's Move sheet); none under reduced motion.
-pub(super) fn fly(app: &mut Tern, id: u64, card: CardId, change: impl FnOnce(&mut Tern)) {
+/// The cards a [`Flight`] carries.
+#[derive(Clone, Copy, Debug)]
+enum Flying {
+	/// This card alone.
+	Only(CardId),
+	/// Every card but this one (the one held in a drag).
+	AllBut(CardId),
+}
+
+/// What a [`fly`] carries and the spring it rides.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Flight {
+	/// The cards that travel.
+	cards:    Flying,
+	/// The spring's duration (s).
+	duration: f64,
+	/// The spring's bounce (0: none).
+	bounce:   f64,
+}
+
+impl Flight {
+	/// `card` alone on the bouncy spring (.5 s, bounce .3): the phone's
+	/// Move sheet.
+	pub(super) const fn card(card: CardId) -> Self {
+		Self { cards: Flying::Only(card), duration: 0.5, bounce: 0.3 }
+	}
+
+	/// Every card but the `held` one on the smooth spring (.4 s, no
+	/// bounce): a dragged card's slot moving, so the lanes make room rather
+	/// than jump.
+	pub(super) const fn around(held: CardId) -> Self {
+		Self { cards: Flying::AllBut(held), duration: 0.4, bounce: 0.0 }
+	}
+}
+
+/// Runs `change`, then has the cards of block `id` that `flight` carries
+/// travel from where they were to where `change` left them on its spring;
+/// none under reduced motion.
+pub(super) fn fly(app: &mut Tern, id: u64, flight: Flight, change: impl FnOnce(&mut Tern)) {
 	let Some(root) = app.stage.board(id).map(|v| v.root) else {
 		change(app);
 		return;
@@ -1064,12 +1099,16 @@ pub(super) fn fly(app: &mut Tern, id: u64, card: CardId, change: impl FnOnce(&mu
 		app.stage.board(id).map_or_default(|v| {
 			v.cards
 				.iter()
-				.filter(|&(c, _)| *c == card)
+				.filter(|&(c, _)| match flight.cards {
+					Flying::Only(card) => *c == card,
+					Flying::AllBut(held) => *c != held,
+				})
 				.map(|(&c, n)| (c, n.root))
 				.collect()
 		})
 	};
-	let spring = stencil_kit::motion::fling::SpringParams::from_duration(0.5, 0.3);
+	let spring =
+		stencil_kit::motion::fling::SpringParams::from_duration(flight.duration, flight.bounce);
 	motion::flip_keyed(
 		app,
 		motion::FlipSpace::Container { node: root, stay_hidden: true },

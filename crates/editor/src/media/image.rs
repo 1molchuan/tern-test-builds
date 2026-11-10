@@ -1777,7 +1777,7 @@ fn zoom_menu<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 		})
 	};
 	let mut items = vec![
-		item(String::from("Fit"), fit, Zoom::Fit).sub("⌘0"),
+		item(String::from("Fit"), fit, Zoom::Fit).keys("⌘0"),
 		item(String::from("100%"), !fit && near(1.0), Zoom::Hundred),
 		item(String::from("Actual pixels"), !fit && near(actual) && !near(1.0), Zoom::Actual),
 		MenuItem::separator(),

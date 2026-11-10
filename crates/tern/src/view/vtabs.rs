@@ -364,6 +364,11 @@ pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("vertical_tabs").entered();
 	let vertical = vertical(app);
 	let html = app.ui.root();
+	// The list slides in when the tabs turn vertical (`.tn-vt.turn`,
+	// `tabs.css`); a window that opens with them vertical shows it in place.
+	if vertical && app.ui.has_class(html, "tabs-h") {
+		app.ui.add_class(app.vtabs.list, "turn");
+	}
 	app.ui.toggle_class(html, "tabs-v", vertical);
 	app.ui.toggle_class(html, "tabs-h", !vertical);
 	if !vertical {

@@ -57,8 +57,9 @@ Every glass surface needs opaque and contrast variants. Kit routes the real pref
 
 ## Nav row (and its active card)
 ```css
-.nav-row{height:32px;display:flex;align-items:center;gap:10px;padding:0 8px 0 10px;border-radius:8px;color:var(--t2);font-size:14px;white-space:nowrap;transition:background .15s,color .15s,transform .1s}
-.nav-row:hover{background:var(--l1);color:var(--t1)}
+.nav-row{height:32px;display:flex;align-items:center;gap:10px;padding:0 8px 0 10px;border-radius:8px;color:var(--t2);font-size:14px;white-space:nowrap;transition:background-color .15s var(--ease),color .15s var(--ease),transform .3s var(--out)}
+.nav-row:hover{background:var(--l1);color:var(--t1);transition:background-color 0s,color 0s,transform .3s var(--out)}   /* lands with the pointer, eases out behind it */
+.nav-row:active{background:var(--l2)}                                                                                  /* a row tints on press, never dips */
 .nav-row.on{background:light-dark(var(--card),rgba(255,255,255,.08));color:var(--t1);box-shadow:0 0 0 1px var(--l1),0 1px 2px rgba(0,0,0,.05)}
 [data-theme=dark] .nav-row.on{box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}   /* a shadow that changes shape stays a twin */
 .nav-row .meta{margin-left:auto;font:11.5px var(--mono);color:var(--t4)}

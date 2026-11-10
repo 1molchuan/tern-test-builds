@@ -653,11 +653,11 @@ fn title(chord: Chord) -> String {
 }
 
 /// A chord's keycaps for a menu's `.sub`.
-fn caps(chord: Chord) -> String {
+fn caps(chord: Chord) -> stencil_ui::Fragment<Tern> {
 	let caps = crate::view::keymap::shown_caps(&crate::view::keymap::Action::Sqlite(
 		crate::view::keymap::SqliteChord::Cell(chord),
 	));
-	crate::view::keymap::label(&caps)
+	crate::view::menus::chord(&caps)
 }
 
 /// Block `id`'s sheet with the UI and the settings.
@@ -1316,7 +1316,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 		|label: &str, icon: Icon, keys: &str, cmd: stencil_ui::EditCommand, disabled: bool| {
 			MenuItem::new(label)
 				.lead(icon)
-				.sub(keys.to_owned())
+				.sub(crate::view::menus::glyphs(keys))
 				.disabled(disabled)
 				.on_click(move |app: &mut Tern| stencil_code::command(app, editor, 0, cmd))
 		};
@@ -1325,7 +1325,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 		command("Copy", Icon::Copy, "⌘C", stencil_ui::EditCommand::Copy, !selection),
 		MenuItem::new("Paste")
 			.lead(Icon::Clipboard)
-			.sub("⌘V")
+			.sub(crate::view::menus::glyphs("⌘V"))
 			.disabled(read_only)
 			.on_click(move |app: &mut Tern| {
 				EditorHost::request_paste(app, editor);
@@ -1346,12 +1346,12 @@ fn hex_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let mut items = vec![
 		MenuItem::new("Copy")
 			.lead(Icon::Copy)
-			.sub("⌘C")
+			.sub(crate::view::menus::glyphs("⌘C"))
 			.disabled(!selection)
 			.on_click(move |app: &mut Tern| hex::copy_selection(app, id)),
 		MenuItem::new("Select All")
 			.lead(Icon::Selection)
-			.sub("⌘A")
+			.sub(crate::view::menus::glyphs("⌘A"))
 			.on_click(move |app: &mut Tern| hex::select_all(app, id)),
 		MenuItem::separator(),
 	];

@@ -259,6 +259,17 @@
 .sf-md .md .code-head > .code-run {
 	gap: 5px;
 }
+/* Copy → Copied (and back) changes in place: the button's own text dissolves into the new
+   word out of a small blur, nothing slides */
+.sf-md .md .code-head > .code-copy {
+	-stencil-text-effect: morph;
+	-stencil-text-scale: 0.96 0.96;
+	-stencil-text-blur: 2px;
+	-stencil-text-duration: 180ms;
+}
+.sf-still .sf-md .md .code-head > .code-copy {
+	-stencil-text-effect: none;
+}
 .sf-md .md .code-head > .code-run .ico,
 .sf-md .md .code-out-clear .ico {
 	width: 12px;
@@ -371,7 +382,7 @@
 }
 .sf-md .md .mfig-head > .btn.on {
 	background: var(--l1);
-	box-shadow: none;
+	--btn-shadow: 0 0 0 0 transparent;
 	color: var(--t1);
 }
 .sf-md .md .mfig-body {
@@ -676,8 +687,13 @@
 	background: light-dark(rgb(from var(--tc) r g b/10%), rgb(from var(--tc) r g b/14%));
 	box-shadow: inset 2px 0 0 rgb(from var(--tc) r g b/70%);
 }
+/* a row: the tint lands at once and eases away */
+.sf-code .sf-ln.sf-fold {
+	transition: background-color 0.15s var(--ease);
+}
 .sf-code .sf-ln.sf-fold:hover {
 	background: light-dark(rgb(from var(--t3) r g b/12%), rgb(from var(--t3) r g b/16%));
+	transition-duration: 0s;
 }
 .sf-code .sf-ln.sf-fold[data-tone]:hover {
 	background: light-dark(rgb(from var(--tc) r g b/13%), rgb(from var(--tc) r g b/18%));
@@ -866,12 +882,18 @@
 	font: 500 10.5px/1 var(--sans);
 	letter-spacing: 0.01em;
 }
-.sf-shell-toolbar, .sf-shell-g, .sf-shell-effects, .sf-shell-m, .sf-shell-annotations,
-.sf-shell-pane-title, .sf-shell-replay {
+.sf-shell-toolbar,
+.sf-shell-g,
+.sf-shell-effects,
+.sf-shell-m,
+.sf-shell-annotations,
+.sf-shell-pane-title,
+.sf-shell-replay {
 	user-select: none;
 	-webkit-user-select: none;
 }
-.sf-shell-view-toggle, .sf-shell-menu-trigger {
+.sf-shell-view-toggle,
+.sf-shell-menu-trigger {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -885,16 +907,27 @@
 	white-space: nowrap;
 	cursor: pointer;
 }
-.sf-shell-view-toggle { box-shadow: inset 0 0 0 1px var(--l2); }
-.sf-shell-menu-trigger { width: 18px; padding: 0; }
-.sf-shell-menu-trigger .ico { width: 12px; height: 12px; }
-.sf-shell-view-toggle:hover, .sf-shell-view-toggle:focus-visible,
-.sf-shell-menu-trigger:hover, .sf-shell-menu-trigger:focus-visible,
+.sf-shell-view-toggle {
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+.sf-shell-menu-trigger {
+	width: 18px;
+	padding: 0;
+}
+.sf-shell-menu-trigger .ico {
+	width: 12px;
+	height: 12px;
+}
+.sf-shell-view-toggle:hover,
+.sf-shell-view-toggle:focus-visible,
+.sf-shell-menu-trigger:hover,
+.sf-shell-menu-trigger:focus-visible,
 .sf-shell-menu.open > .sf-shell-menu-trigger {
 	color: var(--t1);
 	background: var(--l1);
 }
-.sf-shell-view-toggle:focus-visible, .sf-shell-menu-trigger:focus-visible {
+.sf-shell-view-toggle:focus-visible,
+.sf-shell-menu-trigger:focus-visible {
 	outline: 1px solid var(--accent);
 	outline-offset: 1px;
 }
@@ -908,7 +941,9 @@
 	width: 200px;
 	min-width: 0;
 }
-.sf-shell .sf-shell-menu.open > .sf-menu-pop { display: flex; }
+.sf-shell .sf-shell-menu.open > .sf-menu-pop {
+	display: flex;
+}
 /* Panes keep their natural height (flex-start) so a clamp measures what it hides. */
 .sf-shell-panes {
 	display: flex;
@@ -926,8 +961,11 @@
 	-webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 2.2 * var(--sf-lh)), transparent);
 }
 /* its button (looks: data.css .sf-code-more) */
-.sf-shell > .sf-shell-more { align-self: flex-start; }
-.sf-shell-original, .sf-shell-visual {
+.sf-shell > .sf-shell-more {
+	align-self: flex-start;
+}
+.sf-shell-original,
+.sf-shell-visual {
 	min-width: 0;
 	flex: 1 1 280px;
 }
@@ -937,8 +975,13 @@
 }
 /* The controls' corner: the first visual row ends in a flex spacer (shell.rs reserve_tools), so its
    code, notes and meta all stop before the controls; split panes reserve it on their titles. */
-.sf-shell-tools-gap { flex: none; width: var(--sv-tools-w); }
-.sf-shell-pane-title { padding-right: var(--sv-tools-w); }
+.sf-shell-tools-gap {
+	flex: none;
+	width: var(--sv-tools-w);
+}
+.sf-shell-pane-title {
+	padding-right: var(--sv-tools-w);
+}
 .sf-shell-pane-title {
 	height: var(--sf-lh);
 	font: 500 10.5px/1 var(--sans);
@@ -964,10 +1007,22 @@
 	color: var(--sf-c-error);
 	white-space: pre;
 }
-.sf-shell.sv-inspector .sf-shell-g { width: 1.4em; margin: 0; }
-.sf-shell-effects { flex: none; color: var(--t3); }
-.sf-shell-part-g { color: var(--sf-c-error); margin-right: 3px; }
-.sf-shell-effect { padding-right: 4px; cursor: help; }
+.sf-shell.sv-inspector .sf-shell-g {
+	width: 1.4em;
+	margin: 0;
+}
+.sf-shell-effects {
+	flex: none;
+	color: var(--t3);
+}
+.sf-shell-part-g {
+	color: var(--sf-c-error);
+	margin-right: 3px;
+}
+.sf-shell-effect {
+	padding-right: 4px;
+	cursor: help;
+}
 /* The code and its notes, indented to the row's depth: a line wraps the notes under the code
    (flush with it, column-gap only parts neighbors) instead of narrowing the code for them. */
 .sf-shell-line {
@@ -990,16 +1045,24 @@
 	font-variant-numeric: tabular-nums;
 	white-space: pre;
 }
-.sf-shell-row.st-fail > .sf-shell-m { color: var(--sf-c-error); }
+.sf-shell-row.st-fail > .sf-shell-m {
+	color: var(--sf-c-error);
+}
 /* Dim only leaf spans: never a parent row as well, so nested code retains
    the same syntax hues without compounded opacity. Scope scaffolding stays quiet. */
 .sf-shell-row.head .sf-shell-segment:not(.active),
 .sf-shell-row.mid .sf-shell-segment:not(.active),
-.sf-shell-row.tail .sf-shell-segment:not(.active) { opacity: 0.65; }
+.sf-shell-row.tail .sf-shell-segment:not(.active) {
+	opacity: 0.65;
+}
 .sf-shell-row.st-skipped .sf-shell-segment,
-.sf-shell-segment.st-skipped { opacity: 0.32; }
+.sf-shell-segment.st-skipped {
+	opacity: 0.32;
+}
 .sf-shell:is(.sv-running, .sv-trailing) .sf-shell-row:not(.active) .sf-shell-segment:not(.active),
-.sf-shell:is(.sv-running, .sv-trailing) .sf-shell-row.has-active-segment .sf-shell-segment:not(.active) {
+.sf-shell:is(.sv-running, .sv-trailing)
+	.sf-shell-row.has-active-segment
+	.sf-shell-segment:not(.active) {
 	opacity: 0.28;
 }
 .sf-shell.sv-running .sf-shell-segment.active {
@@ -1009,31 +1072,54 @@
 /* One actual completion identity, one linear 500ms trail. Negative delay
    resumes an existing execution when a live row's spans are patched. */
 @keyframes sf-shell-executed {
-	from { opacity: 1; }
-	to { opacity: 0.28; }
+	from {
+		opacity: 1;
+	}
+	to {
+		opacity: 0.28;
+	}
 }
 .sf-shell .sf-shell-segment.sf-shell-trail {
 	animation: sf-shell-executed 500ms linear both;
 	animation-delay: var(--sv-trail-delay, 0ms);
 }
-.sf-still .sf-shell .sf-shell-trail { animation: none; }
-@media (prefers-reduced-motion: reduce) {
-	.sf-shell .sf-shell-trail { animation: none; }
+.sf-still .sf-shell .sf-shell-trail {
+	animation: none;
 }
-.sf-shell-playhead { color: var(--accent); font-weight: 700; }
+@media (prefers-reduced-motion: reduce) {
+	.sf-shell .sf-shell-trail {
+		animation: none;
+	}
+}
+.sf-shell-playhead {
+	color: var(--accent);
+	font-weight: 700;
+}
 .sf-shell-row.mid > .sf-shell-m,
-.sf-shell-row.tail > .sf-shell-m { display: none; }
-.sf-shell-row.head > .sf-shell-m { opacity: 0.65; }
-.sf-shell-segment.linked { background: color-mix(in srgb, var(--accent) 5%, transparent); }
-.sf-shell [tabindex]:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
-.sf-shell .sv-chip, .sf-shell .sv-badge {
+.sf-shell-row.tail > .sf-shell-m {
+	display: none;
+}
+.sf-shell-row.head > .sf-shell-m {
+	opacity: 0.65;
+}
+.sf-shell-segment.linked {
+	background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.sf-shell [tabindex]:focus-visible {
+	outline: 1px solid var(--accent);
+	outline-offset: 1px;
+}
+.sf-shell .sv-chip,
+.sf-shell .sv-badge {
 	display: inline;
 	border-radius: 4px;
 	padding: 0 3px;
 	box-shadow: inset 0 0 0 1px var(--l2);
 	cursor: pointer;
 }
-.sf-shell .sv-badge { color: var(--t3); }
+.sf-shell .sv-badge {
+	color: var(--t3);
+}
 /* Latest-setter notes are adjacent to their code, never a detached watch strip.
    The notes box grows into the line's free width beside the code while the first note's measured
    name/value prefix (--sv-note-min) fits there, else it wraps under the code. Values come cut to
@@ -1053,7 +1139,9 @@
 	column-gap: 8px;
 	white-space: pre;
 }
-.sf-shell-annotations:empty { display: none; }
+.sf-shell-annotations:empty {
+	display: none;
+}
 .sf-shell-annotation {
 	display: inline-flex;
 	flex-grow: 1;
@@ -1063,15 +1151,24 @@
 	opacity: 0.48;
 	cursor: pointer;
 }
-.sf-shell-annotation > :not(.tk-string) { flex: none; }
+.sf-shell-annotation > :not(.tk-string) {
+	flex: none;
+}
 .sf-shell-annotation > .tk-string {
 	min-width: 1ch;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-.sf-shell-annotation:hover, .sf-shell-annotation:focus-visible { opacity: 0.85; }
-.sf-shell.sv-no-color .sf-shell-annotation > span { color: inherit; }
-.sf-shell-details { display: none; }
+.sf-shell-annotation:hover,
+.sf-shell-annotation:focus-visible {
+	opacity: 0.85;
+}
+.sf-shell.sv-no-color .sf-shell-annotation > span {
+	color: inherit;
+}
+.sf-shell-details {
+	display: none;
+}
 .sf-shell-details.open {
 	display: block;
 	white-space: pre-wrap;
@@ -1082,10 +1179,24 @@
 	color: var(--t2);
 }
 /* ---------- inspector only (the `inspector` prop mounts these): replay, its message, its output */
-.sf-shell-node-select { display: none; border: none; padding: 0; background: transparent; color: var(--t3); cursor: pointer; font: inherit; }
-.sf-shell.sv-inspector .sf-shell-node-select { display: inline; }
-.sf-shell.sv-inspector .sf-shell-node-select::before { content: '›'; }
-.sf-shell-node-select.selected { color: var(--accent); }
+.sf-shell-node-select {
+	display: none;
+	border: none;
+	padding: 0;
+	background: transparent;
+	color: var(--t3);
+	cursor: pointer;
+	font: inherit;
+}
+.sf-shell.sv-inspector .sf-shell-node-select {
+	display: inline;
+}
+.sf-shell.sv-inspector .sf-shell-node-select::before {
+	content: '›';
+}
+.sf-shell-node-select.selected {
+	color: var(--accent);
+}
 .sf-shell-replay {
 	display: flex;
 	flex-direction: column;
@@ -1110,21 +1221,39 @@
 	cursor: pointer;
 	white-space: nowrap;
 }
-.sf-shell-control:hover, .sf-shell-control:focus-visible { color: var(--t1); background: var(--l1); }
+.sf-shell-control:hover,
+.sf-shell-control:focus-visible {
+	color: var(--t1);
+	background: var(--l1);
+}
 .sf-shell-control.pressed {
 	color: var(--accent);
 	box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
 }
-.sf-shell-control.disabled { color: var(--t4); cursor: default; }
+.sf-shell-control.disabled {
+	color: var(--t4);
+	cursor: default;
+}
 .sf-shell-seek {
 	border-radius: 4px;
 	height: 6px;
 	min-height: 6px;
 	cursor: pointer;
-	background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 40%, transparent) var(--sv-progress, 0%), var(--l1) var(--sv-progress, 0%));
+	background: linear-gradient(
+		90deg,
+		color-mix(in srgb, var(--accent) 40%, transparent) var(--sv-progress, 0%),
+		var(--l1) var(--sv-progress, 0%)
+	);
 }
-.sf-shell-message { color: var(--t3); font: 11px/1.4 var(--sans); padding-top: 4px; }
-.sf-shell-message:empty, .sf-shell-output:empty { display: none; }
+.sf-shell-message {
+	color: var(--t3);
+	font: 11px/1.4 var(--sans);
+	padding-top: 4px;
+}
+.sf-shell-message:empty,
+.sf-shell-output:empty {
+	display: none;
+}
 .sf-shell-output {
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;

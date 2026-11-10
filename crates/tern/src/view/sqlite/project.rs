@@ -476,9 +476,10 @@ pub fn close(app: &mut Tern, id: u64) {
 
 /// A menu row running project `chord` in block `id`.
 fn row(chord: Chord, label: &str, icon: Option<Icon>, enabled: bool, id: u64) -> MenuItem<Tern> {
-	let caps =
-		keymap::label(&keymap::shown_caps(&keymap::Action::Sqlite(SqliteChord::Tools(chord))));
-	let mut item = MenuItem::new(label).sub(caps).disabled(!enabled);
+	let caps = keymap::shown_caps(&keymap::Action::Sqlite(SqliteChord::Tools(chord)));
+	let mut item = MenuItem::new(label)
+		.sub(crate::view::menus::chord(&caps))
+		.disabled(!enabled);
 	if let Some(icon) = icon {
 		item = item.lead(icon);
 	}

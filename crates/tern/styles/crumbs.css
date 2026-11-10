@@ -20,14 +20,13 @@
 	max-height: 360px;
 	border-radius: var(--r-card);
 	overflow: hidden;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 18px 50px -12px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.72)),
-		inset 0 1px 0 var(--glass-hi);
-	animation: crumbsIn 0.18s var(--out);
+	/* the popovers' glass, blur and shadow ladder (themes.css): one material for what floats */
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
+	/* it opens from its crumb as the kit's popovers do (popIn) */
+	animation: crumbsIn 0.22s var(--out);
 	transform-origin: 0 0;
 	&.up {
 		animation-name: crumbsUp;
@@ -128,11 +127,11 @@
 			overflow: hidden;
 			text-overflow: ellipsis;
 		}
+		/* a filter hit, as the Files pane marks its own (files.css): the accent ink and a weight step */
 		mark {
-			background: rgb(from var(--accent) r g b/16%);
+			background: none;
 			color: var(--accent-ink);
-			font-weight: inherit;
-			border-radius: 3px;
+			font-weight: 550;
 		}
 		&.on {
 			background: rgb(from var(--accent) r g b/10%);
@@ -155,7 +154,7 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		font-size: 12px;
-		color: var(--t4);
+		color: var(--t3);
 		.kit-empty-actions {
 			display: none;
 		}
@@ -165,12 +164,12 @@
 @keyframes crumbsIn {
 	from {
 		opacity: 0;
-		transform: translateY(-3px) scale(0.98);
+		transform: translateY(-3px) scale(0.97);
 	}
 }
 @keyframes crumbsUp {
 	from {
 		opacity: 0;
-		transform: translateY(3px) scale(0.98);
+		transform: translateY(3px) scale(0.97);
 	}
 }

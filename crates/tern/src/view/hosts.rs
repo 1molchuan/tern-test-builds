@@ -45,7 +45,7 @@ use stencil_ui::{Component, Event, ImageKey, InlineStyle, Key, NodeId, css::Prop
 
 use super::{Tern, account, commands::Command, palette, picture::Picture, sessions};
 use crate::{
-	daemon::identity::Identity,
+	daemon::identity::{Identity, Method},
 	session::hosts::{self, Host, HostId, HostState},
 };
 
@@ -326,13 +326,15 @@ pub fn mount(app: &mut Tern) {
 	let bar_parent = ui.parent(bar_at);
 	let body = ui.body();
 	let bar = ui!(ui, body =>
-		<button class="tn-host-tab" hidden aria-haspopup="dialog" on:click={|app: &mut Tern, _| toggle_popover(app)}>
+		<button class="tn-host-tab" hidden aria-haspopup="dialog" aria-expanded="false"
+			on:click={|app: &mut Tern, _| toggle_popover(app)}>
 			<span ref=dot class="tn-hdot" aria-hidden="true"/>
 			<span ref=nm class="nm"/>
 		</button>
 	);
 	let bar_peers = ui!(ui, body =>
-		<button class="tn-peers" hidden aria-haspopup="dialog" on:click={|app: &mut Tern, _| toggle_popover(app)}/>
+		<button class="tn-peers" hidden aria-haspopup="dialog" aria-expanded="false"
+			on:click={|app: &mut Tern, _| toggle_popover(app)}/>
 	)
 	.root;
 	if let Some(parent) = bar_parent {
@@ -648,6 +650,8 @@ fn toggle_popover(app: &mut Tern) {
 	let button = anchor(app);
 	let at = app.ui.rect(button);
 	open_popover(app, host, at.x, at.y + at.h + 6.0);
+	// The button keeps its open look while its popover shows.
+	app.ui.set_attr(button, "aria-expanded", "true");
 }
 
 /// Opens host `host`'s popover with its top-left at viewport (`x`, `y`).
@@ -706,6 +710,9 @@ pub fn close_popover(app: &mut Tern) {
 		&& app.ui.contains(back)
 	{
 		app.ui.remove(back);
+		for button in [app.hosts.bar, app.hosts.bar_peers] {
+			app.ui.set_attr(button, "aria-expanded", "false");
+		}
 		let prev = app.hosts.prev.take();
 		super::stage::return_focus(app, prev);
 	}
@@ -889,14 +896,50 @@ fn render_host(ui: &mut stencil_ui::Ui<Tern>, card: NodeId, host: &Card, line: &
 				};
 				ui.append_text(r.rest, &format!("{from}→ {}@{}", hop.user, hop.host));
 			}
-			let whoami = chain.to_string();
-			ui!(ui, card => <div class="tn-hp-whoami" title="What `tern whoami` prints in its panes">{whoami}</div>);
+			let whoami = ui!(ui, card =>
+				<div class="tn-hp-whoami" title="What `tern whoami` prints in its panes"/>
+			)
+			.root;
+			whoami_facts(ui, whoami, chain);
 		},
 		None => {
 			ui!(ui, card => <div class="tn-hp-none">"Known once connected"</div>);
 		},
 	}
 	text
+}
+
+/// Fills `host` with what `tern whoami` prints for `chain` ([`Identity`]'s
+/// `Display`), a span per fact: who, how, from where, as whom, and the arrow
+/// to the next hop. The line then breaks between facts and never inside one
+/// (`.tn-hp-whoami > span`).
+fn whoami_facts(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, chain: &Identity) {
+	let mut facts: Vec<String> = Vec::new();
+	for (nth, hop) in chain.hops.iter().enumerate() {
+		if nth > 0 {
+			facts.push(String::from("→"));
+		}
+		match hop.method {
+			Method::Local => facts.push(hop.to_string()),
+			method => facts.extend([
+				hop.principal.clone(),
+				format!("via {method}"),
+				format!("from {}", hop.from),
+				format!("as {}@{}", hop.user, hop.host),
+			]),
+		}
+	}
+	debug_assert_eq!(
+		facts.join(" "),
+		chain.to_string(),
+		"the facts spell what `tern whoami` prints"
+	);
+	for (nth, fact) in facts.into_iter().enumerate() {
+		if nth > 0 {
+			ui.append_text(host, " ");
+		}
+		ui!(ui, host => <span>{fact}</span>);
+	}
 }
 
 /// One popover action row: icon, label, keycaps; returns the row.

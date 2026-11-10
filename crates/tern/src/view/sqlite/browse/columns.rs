@@ -118,7 +118,7 @@ struct Finder {
 /// for block `id`.
 pub fn mount(ui: &mut Ui<Tern>, tools: NodeId, bar: NodeId, id: u64) -> ColumnsView {
 	let r = ui!(ui, tools =>
-		<span class="sq-coltools">
+		<span class="sq-coltools sq-hbs">
 			<button ref=clear_filters class="icon-btn sq-hb"
 				on:click={move |app: &mut Tern, _| run(app, id, Chord::ClearFilters)}><i:funnel-x/></button>
 			<button ref=clear_sort class="icon-btn sq-hb"
@@ -235,14 +235,17 @@ pub fn submit(view: &mut SqliteView, op: Op, then: impl FnOnce(&mut Tern, Reply)
 	view.browse.columns.jobs.push((ticket, Box::new(then)));
 }
 
-/// The keycaps of `chord` (empty: no key).
-pub fn caps(chord: Chord) -> String {
-	keymap::shown_caps(&keymap::Action::Sqlite(keymap::SqliteChord::Browse(chord))).concat()
+/// The keycaps of `chord` for a menu row (nothing: no key).
+pub fn caps(chord: Chord) -> stencil_ui::Fragment<Tern> {
+	crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
+		keymap::SqliteChord::Browse(chord),
+	)))
 }
 
 /// `"Label  ⌘K"` for a title.
 pub fn chord_title(chord: Chord) -> String {
-	let caps = caps(chord);
+	let caps =
+		keymap::shown_caps(&keymap::Action::Sqlite(keymap::SqliteChord::Browse(chord))).concat();
 	if caps.is_empty() {
 		chord.label().to_owned()
 	} else {

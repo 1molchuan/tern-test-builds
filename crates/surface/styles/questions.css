@@ -62,9 +62,10 @@
 			border-radius: var(--r-ctl);
 			background: var(--well);
 			box-shadow: inset 0 0 0 1px var(--l3);
-			transition: box-shadow 160ms var(--ease);
+			transition: box-shadow 150ms var(--ease);
 			&:hover {
 				box-shadow: inset 0 0 0 1px var(--l4);
+				transition: box-shadow 0s;
 			}
 		}
 	}
@@ -111,16 +112,20 @@
 			inset 0 0 0 1px var(--l3),
 			0 1px 1px rgb(0 0 0 / 3%);
 		cursor: default;
+		/* a card as wide as the form only tints: the tint lands with the pointer and eases out
+		   behind it, a press goes a step deeper on its frame */
 		transition:
-			background 160ms var(--ease),
-			box-shadow 160ms var(--ease),
-			transform 120ms var(--ease);
+			background-color 150ms var(--ease),
+			box-shadow 150ms var(--ease);
 		&:hover {
 			background: light-dark(var(--l1), var(--l2));
 			box-shadow: inset 0 0 0 1px var(--l4);
+			transition:
+				background-color 0s,
+				box-shadow 0s;
 		}
 		&:active {
-			transform: scale(0.995);
+			background: light-dark(var(--l2), var(--l3));
 		}
 		&.on {
 			background: rgb(from var(--accent) r g b / 9%);

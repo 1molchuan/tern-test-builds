@@ -1008,8 +1008,7 @@ fn table_rows(app: &Tern, id: u64, f: fn(&mut Tern, u64, ObjectId)) -> Vec<MenuI
 fn chord_item(app: &Tern, id: u64, label: &str, chord: Chord) -> MenuItem<Tern> {
 	let caps = crate::view::keymap::shown_caps(&crate::view::keymap::Action::Sqlite(
 		crate::view::keymap::SqliteChord::Dialogs(chord),
-	))
-	.concat();
+	));
 	let enabled = app.stage.sqlite(id).is_some_and(|v| ready(v, chord));
 	let item = MenuItem::new(label)
 		.disabled(!enabled)
@@ -1017,7 +1016,7 @@ fn chord_item(app: &Tern, id: u64, label: &str, chord: Chord) -> MenuItem<Tern> 
 	if caps.is_empty() {
 		item
 	} else {
-		item.sub(caps)
+		item.sub(crate::view::menus::chord(&caps))
 	}
 }
 

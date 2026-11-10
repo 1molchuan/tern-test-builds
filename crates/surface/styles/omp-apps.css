@@ -45,6 +45,10 @@
 .sf-tabs[data-role='omp.app.seg'] .sf-tab:hover {
 	color: var(--t1);
 	background-color: transparent;
+	transition:
+		color 0s,
+		background-color 0.2s var(--ease),
+		box-shadow 0.2s var(--ease);
 }
 .sf-tabs[data-role='omp.app.seg'] .sf-tab.on {
 	color: var(--t1);
@@ -65,17 +69,24 @@
 	height: 26px;
 	border-radius: 7px;
 	color: var(--t3);
+	/* the tint lands with the pointer and eases out behind it; the press dips on the pointer's
+	   frame and lets go slowly */
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease),
-		transform 0.1s var(--ease);
+		transform 0.3s var(--out);
 }
 :is(.sf-icon, .sf-button)[data-role^='omp.app.ibtn']:hover {
 	color: var(--t1);
 	background: var(--l1);
+	transition:
+		background-color 0s,
+		color 0s,
+		transform 0.3s var(--out);
 }
 :is(.sf-icon, .sf-button)[data-role^='omp.app.ibtn']:active {
-	transform: scale(0.94);
+	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
 }
 :is(.sf-icon, .sf-button)[data-role='omp.app.ibtn.set'] {
 	color: var(--accent-ink);
@@ -93,11 +104,20 @@
 	color: var(--t2);
 	transition:
 		background-color 0.15s var(--ease),
-		color 0.15s var(--ease);
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 }
 :is(.sf-row, .sf-button)[data-role='omp.app.qbtn']:hover {
 	color: var(--t1);
 	background: var(--l1);
+	transition:
+		background-color 0s,
+		color 0s,
+		transform 0.3s var(--out);
+}
+:is(.sf-row, .sf-button)[data-role='omp.app.qbtn']:active {
+	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
 }
 /* the panels' button, unavailable */
 :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='muted'] {
@@ -107,6 +127,10 @@
 :is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='muted']:hover {
 	background: var(--chip-bg, var(--l1));
 	color: var(--t2);
+}
+/* and it does not dip: nothing answers a press on it */
+:is(.sf-row, .sf-button)[data-role='omp.btn'][data-tone='muted']:active {
+	transform: none;
 }
 /* page chrome: title 15/550, freshness in mono --t4, the status line */
 .sf-row[data-role='omp.app.head'] {
@@ -462,11 +486,20 @@
 	color: var(--t2);
 	transition:
 		background-color 0.15s var(--ease),
-		color 0.15s var(--ease);
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 }
 .sf-row[data-role^='omp.app.git.toggle']:hover {
 	color: var(--t1);
 	background: var(--l1);
+	transition:
+		background-color 0s,
+		color 0s,
+		transform 0.3s var(--out);
+}
+.sf-row[data-role^='omp.app.git.toggle']:active {
+	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
 }
 .sf-row[data-role^='omp.app.git.toggle'] .sf-icon {
 	color: var(--t3);

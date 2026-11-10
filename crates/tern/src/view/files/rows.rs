@@ -430,6 +430,10 @@ impl Fill<'_> {
 			tree.status(tail)
 		};
 		let fresh = slot.node != r.node || slot.generation != tree.generation() || slot.row != row;
+		// A row element taking another entry (a fold above it moved the rows
+		// through the pool) shows that entry's chevron at once: only a folder
+		// folding in place turns it (`.swap`, files.css).
+		let swapped = slot.node != r.node;
 
 		if slot.depth != r.depth {
 			slot.depth = r.depth;
@@ -467,6 +471,7 @@ impl Fill<'_> {
 			if changed & Bit::DIM != 0 || slot.bits == u32::MAX {
 				ui.toggle_class(node, "dim", bits & Bit::DIM != 0);
 			}
+			ui.toggle_class(node, "swap", swapped);
 			ui.toggle_class(node, "shut", dir && bits & Bit::OPEN == 0);
 			ui.toggle_class(node, "leaf", !dir);
 			ui.set_attr(node, "aria-selected", if bits & Bit::ON != 0 { "true" } else { "false" });

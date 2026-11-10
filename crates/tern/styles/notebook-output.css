@@ -4,8 +4,8 @@
    from termview's --ansiN; stderr and errors sit on a faint --bad wash. Rich
    HTML maps onto native DOM (.nbo-html), images paint into img.nbo-img, JSON is
    a tree (.nbo-json), interactive pages are web views (.nbo-web). Documented
-   literal colors: the stderr wash (dark twin below), the image plates
-   (needs_background), the mark highlight. Text follows the notebook's text
+   literal colors: the image plates (needs_background), the mark highlight.
+   Text follows the notebook's text
    size (zoom:var(--nb-zoom), notebook.css); images and web pages keep their
    own px, so the rows' unzoomed lengths multiply by --nb-zoom. */
 
@@ -55,7 +55,7 @@
 	overflow-y: hidden;
 	.nbo-row.stderr &,
 	.nbo-row.error & {
-		background: light-dark(rgb(from var(--bad) r g b/5.5%), rgb(from var(--bad) r g b/7.5%));
+		background: rgb(from var(--bad) r g b/8%);
 		border-radius: 6px;
 		margin: 1px 0;
 	}
@@ -109,6 +109,7 @@
 	a[href]:hover,
 	.nbo-link:hover {
 		background: rgb(from var(--accent) r g b/10%);
+		transition: background 0s;
 	}
 	a[href]:focus-visible {
 		box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/45%);
@@ -171,13 +172,18 @@
 	transition:
 		background 0.15s var(--ease),
 		color 0.15s var(--ease),
-		transform 0.1s;
+		transform 0.3s var(--out);
 	&:hover {
 		color: var(--t1);
 		background: var(--l1);
+		transition:
+			background 0s,
+			color 0s,
+			transform 0.3s var(--out);
 	}
 	&:active {
 		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
 	&:focus-visible {
 		box-shadow:
@@ -361,7 +367,7 @@
 		border-radius: 6px;
 		font-size: 12px;
 		color: var(--t2);
-		box-shadow: inset 0 0 0 1px var(--l2);
+		--btn-shadow: inset 0 0 0 1px var(--l2);
 	}
 }
 .nbo-pic {
@@ -423,9 +429,10 @@
 			font-size: 12px;
 		}
 	}
+	/* a hovered row is a neutral tint, there with the pointer: the accent tint means selected */
 	tbody tr:hover td,
 	tbody tr:hover th {
-		background: rgb(from var(--accent) r g b/4.5%);
+		background: var(--l1);
 	}
 	.tfoot td,
 	.tfoot th {

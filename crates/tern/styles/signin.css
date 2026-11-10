@@ -53,30 +53,15 @@
 		width: 26px;
 		height: 26px;
 	}
+	/* the mark's own color under it, whatever the theme's accent. Waiting
+	   (.live) adds nothing here: the status line under the words carries
+	   the one live dot of the card (`.tn-signin-wait`) */
 	&.brand {
 		color: var(--grad-ink);
 		background: linear-gradient(135deg, var(--a1), var(--a2));
 		box-shadow:
-			inset 0 1px 0 rgba(255, 255, 255, 0.4),
-			0 12px 28px -10px rgba(59, 108, 255, 0.6);
-	}
-	&.live::after {
-		content: '';
-		position: absolute;
-		inset: -6px;
-		border-radius: 20px;
-		box-shadow: 0 0 0 1.5px rgb(from var(--accent) r g b/55%);
-		animation: tnSigninRing 1.8s var(--ease) infinite;
-	}
-}
-@keyframes tnSigninRing {
-	0% {
-		opacity: 0.9;
-		transform: scale(0.94);
-	}
-	100% {
-		opacity: 0;
-		transform: scale(1.12);
+			inset 0 1px 0 var(--white-alpha-4),
+			0 12px 28px -10px rgb(from var(--a2) r g b/60%);
 	}
 }
 .tn-signin-mark {
@@ -191,12 +176,21 @@
 	font-size: 12.5px;
 	font-weight: 500;
 	color: var(--accent-ink);
-	transition: background 0.15s var(--ease);
+	transition:
+		background 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		background: rgb(from var(--accent) r g b/8%);
+		transition:
+			background 0s,
+			transform 0.3s var(--out);
 	}
 	&:active {
+		background: rgb(from var(--accent) r g b/14%);
 		transform: scale(0.97);
+		transition:
+			background 0s,
+			transform 0.1s var(--out);
 	}
 	&:focus-visible {
 		outline: none;
@@ -245,10 +239,6 @@
 		svg {
 			width: 18px;
 			height: 18px;
-		}
-		&.live::after {
-			inset: -4px;
-			border-radius: 13px;
 		}
 	}
 	.tn-signin-acts {

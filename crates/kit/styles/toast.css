@@ -12,22 +12,31 @@
 			0 18px 40px -14px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.6));
 	}
 }
-/* sized to its text: one 40px line, wrapping past 560px or the window (the
-   page's fixed height clipped long notices and `left:50%` halved the room) */
+/* sized to its text: one 40px line while the title and its detail fit side by side, to 560px or the
+   window (the page's fixed height clipped long notices and `left:50%` halved the room). Past that the
+   detail gives way, never the title: it goes under the title on a line of its own, cut with an
+   ellipsis only where that line is too short for it; beside an action button it stays on the line
+   and is cut there. Only a title too long for a line of its own wraps */
 .toast {
 	box-sizing: border-box;
 	width: max-content;
 	max-width: min(560px, calc(100vw - 32px));
 	height: auto;
 	min-height: 40px;
-	padding: 10px 16px 10px 12px;
+	/* the icon keeps a column of its own (12 + 16 + the 10px gap), so a detail gone under the title
+	   starts at the title's edge */
+	padding: 10px 16px 10px 38px;
 	line-height: 20px;
+	flex-wrap: wrap;
+	row-gap: 0;
 	.ico {
-		flex: none;
-		align-self: flex-start;
-		margin-top: 2px;
+		position: absolute;
+		left: 12px;
+		top: 12px;
 	}
 	.mono {
+		flex: 0 1000 auto;
+		min-width: 0;
 		max-width: 520px;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -36,13 +45,19 @@
 			display: none;
 		}
 	}
+	&:has(> .toast-act) {
+		flex-wrap: nowrap;
+	}
 	/* replacing a toast still up (toast.rs show): it changes in place */
 	&.swap {
 		animation: none;
 	}
-	/* toast_click: the whole toast is the target */
+	/* toast_click: the whole toast is the target; its rim firms at once under the pointer and
+	   eases back */
 	&.click {
+		transition: box-shadow 0.15s var(--ease);
 		&:hover {
+			transition: box-shadow 0s;
 			box-shadow:
 				0 0 0 1px var(--l3),
 				0 18px 40px -14px rgba(0, 0, 0, 0.3);
@@ -63,12 +78,25 @@
 		font: inherit;
 		font-size: 12.5px;
 		font-weight: 600;
+		transition:
+			background 0.15s var(--ease),
+			transform 0.3s var(--out);
 		&:hover {
 			background: var(--l2);
+			transition:
+				background 0s,
+				transform 0.3s var(--out);
 		}
+		&:active {
+			transform: scale(0.97);
+			transition: transform 0.1s var(--out);
+		}
+		/* the kit's double ring (theme.css), not a second outline style */
 		&:focus-visible {
-			outline: 2px solid var(--accent);
-			outline-offset: 1px;
+			outline: none;
+			box-shadow:
+				0 0 0 1px var(--accent),
+				0 0 0 4px rgb(from var(--accent) r g b/18%);
 		}
 		kbd {
 			font: inherit;
@@ -87,6 +115,11 @@
 		grid-template-columns: auto minmax(0, 1fr);
 		align-items: start;
 		gap: 2px 10px;
+		padding-left: 12px;
+		.ico {
+			position: static;
+			margin-top: 2px;
+		}
 		> span {
 			grid-column: 2;
 		}

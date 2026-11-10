@@ -4,16 +4,22 @@
    drags it to stay somewhere; while it is dragged, the card and the dim step
    aside so the panes under them take the drop. */
 
+/* The dim stays laid out and fades both ways (a transition, so a glimpse closed while it arrives turns around):
+   in over .18s with the card, out in .11s, half the card's arrival, as the card goes. Its backdrop filter is
+   only there while it shows, so it drops first. */
 .tn-gl-scrim {
 	position: absolute;
 	inset: 0;
 	z-index: 28;
-	display: none;
 	background: var(--modal-dim);
-	backdrop-filter: var(--modal-dim-filter);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.11s var(--ease);
 	&.on {
-		display: block;
-		animation: tnGlDim 0.18s var(--ease) both;
+		opacity: 1;
+		pointer-events: auto;
+		backdrop-filter: var(--modal-dim-filter);
+		transition: opacity 0.18s var(--ease);
 	}
 	html.tn-dragging & {
 		opacity: 0;
@@ -38,18 +44,14 @@
 	z-index: 29;
 	border-radius: var(--pip-r);
 	background: var(--tv-bg);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 24px 70px -16px rgba(0, 0, 0, 0.42);
+	/* a modal over the dim: the modals' shadow ladder in both themes; its text keeps the terminal's surface, which
+	   in a glass window lies over the modals' glass */
+	box-shadow: var(--modal-shadow);
 	animation: tnGlIn 0.22s var(--out) both;
-	[data-theme='dark'] & {
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 0 0 1px rgba(0, 0, 0, 0.6),
-			0 24px 70px -16px rgba(0, 0, 0, 0.7);
-	}
 	html.glass & {
-		background: linear-gradient(var(--tv-bg), var(--tv-bg)), var(--pop-bg);
+		background: linear-gradient(var(--tv-bg), var(--tv-bg)), var(--modal-bg);
+		-webkit-backdrop-filter: var(--modal-filter);
+		backdrop-filter: var(--modal-filter);
 	}
 	/* dragged by its header: see-through and a little smaller, so the blocks
 	   under it and the drop overlay (above it) show where it lands, leaning
@@ -84,6 +86,7 @@
 		transition: background 0.15s var(--ease);
 		&:hover {
 			background: var(--l1);
+			transition: background 0s;
 		}
 		&:active {
 			cursor: grabbing;
@@ -141,10 +144,19 @@ html.dense-islands .tn-stage .tn-pane.glimpse::before {
 	height: 26px;
 	align-items: center;
 	justify-content: center;
+	/* the hint's key is a keycap between its two runs of text */
+	gap: 5px;
 	font-size: 11.5px;
 	color: var(--t3);
 	box-shadow: inset 0 1px 0 var(--l1);
 	zoom: var(--tn-zoom, 1);
+	.kbd {
+		height: 16px;
+		min-width: 16px;
+		padding: 0 4px;
+		border-radius: 4px;
+		font-size: 10px;
+	}
 }
 
 @keyframes tnGlIn {
@@ -153,15 +165,8 @@ html.dense-islands .tn-stage .tn-pane.glimpse::before {
 		scale: 0.97;
 	}
 }
-@keyframes tnGlDim {
-	from {
-		opacity: 0;
-	}
-}
-
 @media (prefers-reduced-motion: reduce) {
-	.tn-stage .tn-pane.glimpse,
-	.tn-gl-scrim.on {
+	.tn-stage .tn-pane.glimpse {
 		animation: none;
 	}
 }

@@ -278,7 +278,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	items.push(
 		MenuItem::new("Create branch…")
 			.lead(Icon::Branch)
-			.sub("⌘B")
+			.sub(crate::view::menus::glyphs("⌘B"))
 			.on_click(move |app: &mut Tern| new_branch(app, &o)),
 	);
 	let o = origin.clone();

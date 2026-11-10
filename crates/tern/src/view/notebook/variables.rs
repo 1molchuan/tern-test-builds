@@ -517,7 +517,7 @@ fn row_menu(app: &mut Tern, id: u64, name: &str, value: &str, x: f32, y: f32) {
 		copy("Copy Value", value.to_owned()),
 		MenuItem::separator(),
 		MenuItem::new("Inspect")
-			.sub("⇧Tab")
+			.sub(crate::view::menus::glyphs("⇧Tab"))
 			.on_click(move |app: &mut Tern| {
 				super::help::inspect(app, id, &inspect);
 			}),

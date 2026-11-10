@@ -18,18 +18,32 @@
 .sf-main > .sf-card[data-role='omp.user'] {
 	margin-top: 8px;
 }
+/* a new block resolves where it stands, out of a small blur: text never slides in. `backwards`:
+   once it has landed the block holds no filter of its own */
 @keyframes omp-arrive {
 	from {
 		opacity: 0;
-		transform: translateY(6px);
+		filter: blur(3px);
 	}
 	to {
 		opacity: 1;
-		transform: none;
+		filter: blur(0px);
 	}
 }
 .sf-main > :is([data-role='omp.user'], [data-role='omp.assistant'], [data-role='omp.error']) {
-	animation: omp-arrive 0.28s var(--out) both;
+	animation: omp-arrive 0.28s var(--out) backwards;
+}
+/* every disclosure head in the conversation (a thought, a notice, a recovered error, a tool
+   drawn as a card): its tint and ink land with the pointer and ease away after it */
+.sf-section[data-role^='omp.'].collapsible > .sf-section-head,
+.sf-card[data-role^='omp.'].collapsible > .sf-card-head {
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease);
+}
+.sf-section[data-role^='omp.'].collapsible > .sf-section-head:hover,
+.sf-card[data-role^='omp.'].collapsible > .sf-card-head:hover {
+	transition-duration: 0s;
 }
 
 /* ---------- the work fold (crate::fold, Tern's "Fold tool calls"): "Worked for
@@ -46,6 +60,7 @@
 }
 .sf-main > .sf-work-head:hover {
 	color: var(--t1);
+	transition-duration: 0s;
 }
 .sf-main > .sf-work-head:focus-visible {
 	box-shadow:
@@ -107,7 +122,8 @@
 	letter-spacing: 0;
 	color: var(--t4);
 	opacity: 0;
-	transition: opacity 0.16s var(--ease) 0.5s;
+	/* the way out: a plain fade, half the arrival, after the linger */
+	transition: opacity 0.1s var(--ease) 0.5s;
 }
 :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) > * {
 	pointer-events: none;
@@ -116,7 +132,7 @@
 .sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'],
 :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']):focus-within {
 	opacity: 1;
-	transition-delay: 0s;
+	transition: opacity 0.18s var(--out);
 }
 [data-role='omp.assistant']:hover > [data-role='omp.turn.usage'] > *,
 .sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'] > *,
@@ -149,19 +165,26 @@
 	user-select: text;
 }
 /* their Copy (the answer or the message onto the clipboard) leads them, Rewind after a
-   message's: a 14px glyph on the text's left edge, its 24px hit box, lit under the pointer,
-   spilling past the line without growing it; a press dips it */
+   message's: a 14px glyph on the text's left edge in the icons' ink, its 24px hit box
+   spilling past the line without growing it. The plate under the pointer is a 22px one
+   inside that box, so a message's two never join while the pointer crosses from one to
+   the other; a press darkens it and dips the button; the keyboard's focus rings it */
 .sf-icon:is([data-role='omp.turn.copy'], [data-role='omp.user.tool']) {
+	box-sizing: border-box;
 	width: 24px;
 	height: 24px;
 	margin: -5px;
-	border-radius: 5px;
+	padding: 1px;
+	border-radius: 7px;
+	background-clip: content-box;
+	color: var(--t3);
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease),
+		box-shadow 0.15s var(--ease),
 		transform 0.3s var(--out);
 	&:hover {
-		background: var(--l1);
+		background-color: var(--l1);
 		color: var(--t1);
 		transition:
 			background-color 0s,
@@ -169,8 +192,16 @@
 			transform 0.3s var(--out);
 	}
 	&:active {
-		transform: scale(0.94);
+		background-color: var(--l2);
+		transform: scale(0.97);
 		transition: transform 0.1s var(--out);
+	}
+	&:focus-visible {
+		outline: none;
+		color: var(--t1);
+		box-shadow:
+			inset 0 0 0 1px var(--accent),
+			0 0 0 3px rgb(from var(--accent) r g b/18%);
 	}
 	& .ico {
 		width: 14px;
@@ -400,8 +431,9 @@
 	border-radius: 6px;
 	color: var(--t2);
 	transition:
-		background 0.12s,
-		color 0.12s;
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 }
 [data-role='omp.error.action']:first-child {
 	color: var(--t1);
@@ -411,6 +443,21 @@
 [data-role='omp.error.action']:hover {
 	background: var(--l2);
 	color: var(--t1);
+	transition:
+		background-color 0s,
+		color 0s,
+		transform 0.3s var(--out);
+}
+[data-role='omp.error.action']:active {
+	background: var(--l3);
+	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
+}
+[data-role='omp.error.action']:focus-visible {
+	outline: none;
+	box-shadow:
+		0 0 0 1px var(--accent),
+		0 0 0 4px rgb(from var(--accent) r g b/18%);
 }
 /* recovered after a retry: an inline row that discloses the original error */
 .sf-section[data-role='omp.assistant.recovered'] > .sf-section-head {
@@ -523,6 +570,9 @@
 	background: var(--chip-bg);
 	box-shadow: inset 0 0 0 1px var(--l2);
 	order: 1;
+	transition:
+		box-shadow 0.15s var(--ease),
+		color 0.15s var(--ease);
 }
 .sf-section:is([data-role='omp.compaction'], [data-role='omp.handoff'], [data-role='omp.branch'])
 	> .sf-section-head
@@ -538,6 +588,7 @@
 	> .sf-head {
 	box-shadow: inset 0 0 0 1px var(--l3);
 	color: var(--t1);
+	transition-duration: 0s;
 }
 .sf-section:is([data-role='omp.compaction'], [data-role='omp.handoff'], [data-role='omp.branch'])
 	> .sf-section-body {
@@ -920,7 +971,10 @@
 		transition: none;
 	}
 	/* the hover footers still linger, without the fade */
-	:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
+	:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']),
+	[data-role='omp.assistant']:hover > [data-role='omp.turn.usage'],
+	.sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'],
+	:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']):focus-within {
 		transition-duration: 0s;
 	}
 }

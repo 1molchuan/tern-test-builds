@@ -76,11 +76,18 @@ html.side-collapsed #sidebar {
 	color: var(--t4);
 	white-space: nowrap;
 	transition:
-		background 0.15s,
-		color 0.15s;
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease);
 	&:hover {
 		background: var(--l1);
 		color: var(--t2);
+		transition:
+			background-color 0s,
+			color 0s;
+	}
+	/* a row: the press tints a step deeper, it never dips */
+	&:active {
+		background: var(--l2);
 	}
 	.ico {
 		width: 12px;
@@ -146,9 +153,21 @@ html.side-collapsed #sidebar {
 		display: grid;
 	}
 	.x {
+		transition:
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease),
+			transform 0.3s var(--out);
 		&:hover {
 			background: var(--l1);
 			color: var(--t1);
+			transition:
+				background-color 0s,
+				color 0s,
+				transform 0.3s var(--out);
+		}
+		&:active {
+			transform: scale(0.97);
+			transition: transform 0.1s var(--out);
 		}
 		.ico {
 			width: 12px;

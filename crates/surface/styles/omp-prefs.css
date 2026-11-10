@@ -67,6 +67,16 @@
 	display: inline-block;
 	vertical-align: middle;
 }
+/* the field with the keys (focus in it, or the program's caret): a hairline of accent, no glow,
+   as Tern's settings search and the find bar's field */
+.sf-prefs .pf-search {
+	transition: box-shadow 0.15s var(--ease);
+	&:focus-within,
+	&:has(.pf-caret) {
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		transition: box-shadow 0s;
+	}
+}
 
 /* text rows: the field look, the program's draft and a drawn caret while it edits */
 .sf-prefs .pf-in {
@@ -89,10 +99,9 @@
 	letter-spacing: 0.12em;
 	color: var(--t2);
 }
+/* the app's quiet field focus (Tern's settings sheet): a hairline of accent, no glow */
 .sf-prefs .pf-in.editing {
-	box-shadow:
-		inset 0 0 0 1px rgb(from var(--accent) r g b/55%),
-		0 0 0 3px rgb(from var(--accent) r g b/13%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
 }
 .sf-prefs .pf-caret {
 	flex: none;
@@ -265,4 +274,72 @@
 }
 .sf-prefs .pf-menu.still {
 	animation: none;
+}
+
+/* ---------- the docked sheet's page strip, as Tern's own settings sheet has it (tern prefs.css):
+   one row at every width. The icons give up width evenly down to their glyphs, and under that
+   the row scrolls sideways, its ends fading in the sheet's margin */
+.sf-prefs .pf.sheet {
+	.pf-groups {
+		flex-wrap: nowrap;
+		height: 36px;
+		min-height: 0;
+		margin: 0 -12px;
+		padding: 0 12px;
+		overflow-x: auto;
+		overflow-y: hidden;
+		scrollbar-width: none;
+		scroll-padding: 0 12px;
+		mask-image: linear-gradient(
+			90deg,
+			transparent,
+			#000 12px,
+			#000 calc(100% - 12px),
+			transparent
+		);
+	}
+	/* the groups give their icons to the row itself (so all of them shrink as one line); a group's
+	   hairline hangs before its first icon */
+	.pf-group,
+	.pf-items {
+		display: contents;
+	}
+	.pf-group:not(:first-child) {
+		&::before {
+			display: none;
+		}
+		.nav-row:first-child {
+			margin-left: 17px;
+			&::before {
+				content: '';
+				position: absolute;
+				left: -9px;
+				top: 7px;
+				bottom: 7px;
+				width: 1px;
+				background: var(--l2);
+			}
+		}
+	}
+	/* a tab answers on the press: the tint lands with the pointer and eases out behind it, the dip
+	   lets go slowly */
+	.pf-nav .nav-row {
+		flex: 0 1 32px;
+		width: auto;
+		min-width: 16px;
+		margin-left: 2px;
+		&:first-child {
+			margin-left: 0;
+		}
+		&:active {
+			transition: transform 0.1s var(--out);
+		}
+		/* the underline keeps its 16px whatever the icon's share of the row */
+		&.on::after {
+			left: 50%;
+			right: auto;
+			width: 16px;
+			margin-left: -8px;
+		}
+	}
 }

@@ -395,7 +395,7 @@ fn title(chord: Chord) -> String {
 fn chord_item(id: u64, chord: Chord, icon: Option<Icon>, disabled: bool) -> MenuItem<Tern> {
 	let caps = keymap::shown_caps(&keymap::Action::Sqlite(keymap::SqliteChord::Browse(chord)));
 	let mut item = MenuItem::new(chord.label())
-		.sub(keymap::label(&caps))
+		.sub(crate::view::menus::chord(&caps))
 		.disabled(disabled)
 		.on_click(move |app: &mut Tern| run(app, id, chord));
 	if let Some(icon) = icon {
@@ -409,7 +409,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> BrowseView {
 	let r = ui!(ui, parent =>
 		<section class="sq-area sq-browse" aria-label="Browse Data">
 			<div ref=tabstrip/>
-			<div ref=bar class="sq-br-bar" role="toolbar" aria-label="Browse Data">
+			<div ref=bar class="sq-br-bar sq-hbs" role="toolbar" aria-label="Browse Data">
 				<span ref=picker class="sq-br-picker"/>
 				<button ref=refresh class="icon-btn sq-hb" aria-label="Refresh"
 					on:click={move |app: &mut Tern, _| run(app, id, Chord::Refresh)}><i:repeat/></button>
@@ -1921,14 +1921,14 @@ fn cell_menu(app: &mut Tern, id: u64, p: Pos, x: f32, y: f32) {
 	items.extend([
 		MenuItem::new("Edit cell…")
 			.lead(Icon::Pen)
-			.sub("⌘E")
+			.sub(crate::view::menus::glyphs("⌘E"))
 			.on_click(move |app: &mut Tern| open_cell(app, id, p.row, p.col)),
 		MenuItem::separator(),
 		chord_item(id, Chord::SetNull, Some(Icon::SlashCircle), !can),
 		chord_item(id, Chord::Cut, None, !can),
 		MenuItem::new("Copy")
 			.lead(Icon::Copy)
-			.sub("⌘C")
+			.sub(crate::view::menus::glyphs("⌘C"))
 			.on_click(move |app: &mut Tern| {
 				copy_as(app, id, clipboard::Copy::Plain);
 			}),
@@ -1936,7 +1936,7 @@ fn cell_menu(app: &mut Tern, id: u64, p: Pos, x: f32, y: f32) {
 		chord_item(id, Chord::CopySql, None, false),
 		MenuItem::new("Paste")
 			.lead(Icon::Clipboard)
-			.sub("⌘V")
+			.sub(crate::view::menus::glyphs("⌘V"))
 			.disabled(!can)
 			.on_click(move |app: &mut Tern| {
 				app.paste = Some(crate::view::Paste::Pane);
@@ -1970,7 +1970,7 @@ fn record_menu(app: &mut Tern, id: u64, _row: usize, x: f32, y: f32) {
 		} else {
 			"Duplicate record"
 		})
-		.sub(keymap::label(&keymap::shown_caps(&keymap::Action::Sqlite(
+		.sub(crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
 			keymap::SqliteChord::Browse(Chord::DuplicateRecord),
 		))))
 		.disabled(!can)
@@ -1981,7 +1981,7 @@ fn record_menu(app: &mut Tern, id: u64, _row: usize, x: f32, y: f32) {
 			"Delete record"
 		})
 		.lead(Icon::Trash)
-		.sub(keymap::label(&keymap::shown_caps(&keymap::Action::Sqlite(
+		.sub(crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
 			keymap::SqliteChord::Browse(Chord::DeleteRecords),
 		))))
 		.disabled(!can)

@@ -83,6 +83,33 @@ pub fn keycap(key: &str) -> String {
 	glyph.to_owned()
 }
 
+/// The caps of a chord written as one label, as [`Kbds::keys`] takes them.
+///
+/// `⇧⌘C`, `⇧Tab`, `esc`, `Ctrl+Shift+T` and `⌃B %` all split: each modifier
+/// glyph or `+`-joined name is its own cap, the rest the key, with
+/// [`Kbds::THEN`] between a sequence's spaced chords.
+pub fn written_caps(written: &str) -> Vec<&str> {
+	let mut caps: Vec<&str> = Vec::new();
+	for (nth, part) in written.split(' ').filter(|p| !p.is_empty()).enumerate() {
+		if nth > 0 {
+			caps.push(Kbds::THEN);
+		}
+		let key = part.trim_start_matches(['⌃', '⌥', '⇧', '⌘']);
+		let mods = &part[..part.len() - key.len()];
+		caps.extend(
+			mods
+				.char_indices()
+				.map(|(at, glyph)| &mods[at..at + glyph.len_utf8()]),
+		);
+		caps.extend(key.split('+').filter(|name| !name.is_empty()));
+		// The `+` key itself (`⌘+`, `Ctrl++`).
+		if key.ends_with('+') {
+			caps.push("+");
+		}
+	}
+	caps
+}
+
 /// Returns the spoken name of a key.
 pub fn spoken_key(key: &str) -> String {
 	let lower = key.to_ascii_lowercase();
@@ -148,7 +175,18 @@ impl<A: 'static> Component<A> for Kbds {
 
 #[cfg(test)]
 mod tests {
-	use super::{keycap, spoken_key};
+	use super::{Kbds, keycap, spoken_key, written_caps};
+
+	#[test]
+	fn a_written_chord_splits_into_its_caps() {
+		assert_eq!(written_caps("⇧⌘C"), ["⇧", "⌘", "C"]);
+		assert_eq!(written_caps("Ctrl+Shift+T"), ["Ctrl", "Shift", "T"]);
+		assert_eq!(written_caps("⌃B %"), ["⌃", "B", Kbds::THEN, "%"]);
+		assert_eq!(written_caps("⌘+"), ["⌘", "+"]);
+		assert_eq!(written_caps("Ctrl++"), ["Ctrl", "+"]);
+		assert_eq!(written_caps("esc"), ["esc"]);
+		assert!(written_caps("").is_empty());
+	}
 
 	#[test]
 	fn modifiers_and_named_keys_take_platform_glyphs() {

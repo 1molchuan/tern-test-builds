@@ -554,7 +554,11 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		}
 		return;
 	}
-	if tree_key(app, key, ev.mods, ev.time) {
+	// Keys never animate: the rows a key folds just show (`sync_rows`).
+	app.tree.keyed = true;
+	let handled = tree_key(app, key, ev.mods, ev.time);
+	app.tree.keyed = false;
+	if handled {
 		ev.prevent();
 		ev.stop();
 	}

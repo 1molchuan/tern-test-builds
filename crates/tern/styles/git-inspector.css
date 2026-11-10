@@ -41,6 +41,8 @@
 		width: 0;
 		margin: 0;
 		cursor: col-resize;
+		/* over the sheet it sizes, so the strip's inner half and the line are not covered by it */
+		z-index: 1;
 		&::before {
 			content: '';
 			position: absolute;
@@ -49,6 +51,24 @@
 			left: -3px;
 			width: 7px;
 			cursor: col-resize;
+		}
+		/* the sheet's edge lights while the pointer is on it or drags it: there at once, gone over .15s */
+		&::after {
+			content: '';
+			position: absolute;
+			top: 0;
+			bottom: 0;
+			left: 0;
+			width: 1px;
+			background: rgb(from var(--accent) r g b/45%);
+			opacity: 0;
+			pointer-events: none;
+			transition: opacity 0.15s var(--ease);
+		}
+		&:hover::after,
+		&.dragging::after {
+			opacity: 1;
+			transition: opacity 0s;
 		}
 	}
 }
@@ -161,20 +181,22 @@
 	position: relative;
 	padding-bottom: 14px;
 	scrollbar-color: var(--l3) transparent;
-	&.enter > * {
-		animation: kiIn 0.34s var(--out) both;
-		&:nth-child(2) {
-			animation-delay: 30ms;
-		}
-		&:nth-child(3) {
-			animation-delay: 60ms;
-		}
-		&:nth-child(4) {
-			animation-delay: 90ms;
-		}
-		&:nth-child(n + 5) {
-			animation-delay: 110ms;
-		}
+}
+/* a new subject rises in only in the Changes tab (a tab or a repository opening); a block's sheet
+   follows the graph's selection, which moves with j / k, so its content just changes */
+.gb-changes .ki-scroll.enter > * {
+	animation: kiIn 0.34s var(--out) both;
+	&:nth-child(2) {
+		animation-delay: 30ms;
+	}
+	&:nth-child(3) {
+		animation-delay: 60ms;
+	}
+	&:nth-child(4) {
+		animation-delay: 90ms;
+	}
+	&:nth-child(n + 5) {
+		animation-delay: 110ms;
 	}
 }
 @keyframes kiIn {
@@ -231,11 +253,20 @@
 	color: var(--t3);
 	flex: none;
 	transition:
-		background 0.15s,
-		color 0.15s;
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		background: var(--l1);
 		color: var(--t1);
+		transition:
+			background-color 0s,
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
 	.ico {
 		width: 12px;
@@ -361,12 +392,14 @@
 		font-size: 11.5px;
 		font-weight: 500;
 		color: var(--accent-ink);
+		transition: color 0.15s var(--ease);
 		&.show {
 			display: inline-flex;
 			align-items: center;
 		}
 		&:hover {
-			text-decoration: underline;
+			color: var(--t1);
+			transition: color 0s;
 		}
 	}
 	.ki-grip {
@@ -394,6 +427,9 @@
 		&.dragging i {
 			background: rgb(from var(--accent) r g b/60%);
 			width: 34px;
+			transition:
+				background 0s,
+				width 0.2s var(--out);
 		}
 	}
 }
@@ -508,9 +544,18 @@
 		font: 500 11px/1 var(--mono);
 		color: var(--accent-ink);
 		background: rgb(from var(--accent) r g b/8%);
-		transition: background 0.15s;
+		transition:
+			background-color 0.15s var(--ease),
+			transform 0.3s var(--out);
 		&:hover {
 			background: rgb(from var(--accent) r g b/16%);
+			transition:
+				background-color 0s,
+				transform 0.3s var(--out);
+		}
+		&:active {
+			transform: scale(0.97);
+			transition: transform 0.1s var(--out);
 		}
 		.ico {
 			width: 11px;
@@ -757,7 +802,8 @@
 	.ki-counts {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: center;
+		/* sans labels beside mono numbers: one baseline */
+		align-items: baseline;
 		gap: 4px 6px;
 		margin-top: 4px;
 		font-size: 11.5px;
@@ -794,8 +840,10 @@
 	.ki-lines {
 		margin-left: auto;
 		display: inline-flex;
-		gap: 7px;
-		font: 500 11px var(--mono);
+		gap: 6px;
+		/* the size, gap and figures of the rows' own counts under it, so the columns line up */
+		font: 500 10.5px var(--mono);
+		font-variant-numeric: tabular-nums;
 		.a {
 			color: var(--ok);
 		}
@@ -805,7 +853,8 @@
 	}
 }
 
-/* segmented Path / Tree */
+/* segmented Path / Tree: the block's track (git.css) without a traveling thumb, as its segments
+   size to their labels; the chosen one wears the thumb's face itself */
 .ki .ki-seg {
 	display: flex;
 	padding: 2px;
@@ -827,29 +876,38 @@
 		font-weight: 500;
 		color: var(--t3);
 		transition:
-			color 0.15s,
-			background 0.2s,
-			box-shadow 0.2s;
+			color 0.15s var(--ease),
+			background-color 0.15s var(--ease),
+			box-shadow 0.15s var(--ease);
 		.ico {
 			width: 12px;
 			height: 12px;
 		}
 		&:hover {
 			color: var(--t1);
+			transition:
+				color 0s,
+				background-color 0.15s var(--ease),
+				box-shadow 0.15s var(--ease);
+		}
+		/* the press: a tint on the pointer's frame, the raised face on release */
+		&:active {
+			color: var(--t1);
+			background-color: var(--l1);
+			transition: none;
 		}
 		&.on {
 			color: var(--t1);
-			background: light-dark(var(--card), var(--raise));
+			background: var(--gb-thumb);
+			box-shadow: var(--gb-thumb-shadow);
+			transition: none;
+		}
+		&:focus-visible {
 			box-shadow:
-				0 1px 2px rgba(0, 0, 0, 0.08),
-				0 0 0 1px var(--l1);
+				0 0 0 1px var(--accent),
+				0 0 0 4px rgb(from var(--accent) r g b/18%);
 		}
 	}
-}
-[data-theme='dark'] .ki .ki-seg button.on {
-	box-shadow:
-		inset 0 1px 0 rgba(255, 255, 255, 0.08),
-		0 0 0 1px var(--l2);
 }
 .ki {
 	.ki-seg.compact button {
@@ -874,11 +932,20 @@
 	font-weight: 500;
 	color: var(--t2);
 	transition:
-		background 0.15s,
-		color 0.15s;
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		background: var(--l1);
 		color: var(--t1);
+		transition:
+			background-color 0s,
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
 	&.on {
 		color: var(--t1);
@@ -945,19 +1012,47 @@
 		display: flex;
 		align-items: center;
 		gap: 7px;
-		padding: 0 8px 0 10px;
+		/* the trailing counts end on the section's own (its 12px padding less the list's margin) */
+		padding: 0 6px 0 10px;
 		border-radius: 6px;
 		font-size: 12.5px;
 		color: var(--t1);
 		cursor: default;
 		white-space: nowrap;
-		transition: background 0.12s;
+		/* a row: the tint lands on the pointer's frame and eases off; a press tints deeper (its slot
+		   is the image layer) and lets go slowly */
+		z-index: 0;
+		background-image: linear-gradient(transparent, transparent);
+		transition:
+			background-color 0.15s var(--ease),
+			background-image 0.3s var(--out);
 		&:hover {
-			background: var(--l1);
+			background-color: var(--l1);
+			transition:
+				background-color 0s,
+				background-image 0.3s var(--out);
 		}
+		&:active {
+			background-image: linear-gradient(var(--l1), var(--l1));
+			transition:
+				background-color 0s,
+				background-image 0s;
+		}
+		/* the open file: the accent tint and a leading bar, on a layer of their own so a selection
+		   that moves (j / k) changes on the frame instead of fading with the hover tint */
 		&.on {
-			background: rgb(from var(--accent) r g b/10%);
-			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/20%);
+			&::before {
+				content: '';
+				position: absolute;
+				inset: 0;
+				z-index: -1;
+				border-radius: inherit;
+				background-color: rgb(from var(--accent) r g b/10%);
+				background-image: linear-gradient(var(--accent), var(--accent));
+				background-size: 2px 14px;
+				background-position: 0 50%;
+				background-repeat: no-repeat;
+			}
 			.ki-name {
 				color: var(--accent-ink);
 			}
@@ -977,11 +1072,11 @@
 		&:focus-visible {
 			box-shadow: none;
 		}
-		&:focus .ki-row.focus {
-			background: var(--l1);
+		/* the row the keyboard is on wears the ring; a pointer's focus shows nothing more */
+		&:focus-visible .ki-row.focus {
 			box-shadow:
 				inset 0 0 0 1px var(--accent),
-				0 0 0 3px rgb(from var(--accent) r g b/14%);
+				0 0 0 3px rgb(from var(--accent) r g b/18%);
 		}
 	}
 	.ki-st {
@@ -1069,6 +1164,7 @@
 		display: inline-flex;
 		gap: 6px;
 		font: 500 10.5px var(--mono);
+		font-variant-numeric: tabular-nums;
 		.a {
 			color: var(--ok);
 		}
@@ -1110,6 +1206,7 @@
 	.ki-count {
 		margin-left: auto;
 		font: 10.5px var(--mono);
+		font-variant-numeric: tabular-nums;
 		color: var(--t4);
 		font-weight: 400;
 	}
@@ -1122,7 +1219,7 @@
 		align-items: center;
 		gap: 3px;
 		flex: none;
-		margin-right: -4px;
+		margin-right: -2px;
 	}
 	.ki-row:hover .ki-acts {
 		display: flex;
@@ -1151,12 +1248,26 @@
 			inset 0 0 0 1px var(--l2),
 			0 1px 2px rgba(0, 0, 0, 0.05);
 		transition:
-			box-shadow 0.15s,
-			color 0.15s;
+			box-shadow 0.15s var(--ease),
+			color 0.15s var(--ease),
+			transform 0.3s var(--out);
 		&:hover {
 			box-shadow:
 				inset 0 0 0 1px var(--l3),
 				0 1px 2px rgba(0, 0, 0, 0.06);
+			transition:
+				box-shadow 0s,
+				color 0s,
+				transform 0.3s var(--out);
+		}
+		&:active {
+			transform: scale(0.97);
+			transition: transform 0.1s var(--out);
+		}
+		&:focus-visible {
+			box-shadow:
+				0 0 0 1px var(--accent),
+				0 0 0 4px rgb(from var(--accent) r g b/18%);
 		}
 		.ico {
 			width: 11px;
@@ -1212,9 +1323,21 @@
 		border-radius: 6px;
 		text-align: left;
 		min-width: 0;
-		transition: background 0.12s;
+		background-image: linear-gradient(transparent, transparent);
+		transition:
+			background-color 0.15s var(--ease),
+			background-image 0.3s var(--out);
 		&:hover {
-			background: var(--l1);
+			background-color: var(--l1);
+			transition:
+				background-color 0s,
+				background-image 0.3s var(--out);
+		}
+		&:active {
+			background-image: linear-gradient(var(--l1), var(--l1));
+			transition:
+				background-color 0s,
+				background-image 0s;
 		}
 		.s {
 			flex: 1;
@@ -1361,7 +1484,7 @@
 		flex: 1;
 		min-width: 0;
 		height: 34px;
-		font: 550 13px/34px var(--sans);
+		font: 550 14px/34px var(--sans);
 		letter-spacing: -0.01em;
 		color: var(--t1);
 	}
@@ -1378,7 +1501,7 @@
 		width: 100%;
 		height: 52px;
 		padding-bottom: 6px;
-		font: 12.5px/1.5 var(--sans);
+		font: 13px/1.5 var(--sans);
 		color: var(--t2);
 	}
 	.ki-summary::placeholder,
@@ -1449,11 +1572,20 @@
 		color: var(--t3);
 		white-space: nowrap;
 		transition:
-			background 0.15s,
-			color 0.15s;
+			background-color 0.15s var(--ease),
+			color 0.15s var(--ease),
+			transform 0.3s var(--out);
 		&:hover {
 			background: var(--l1);
 			color: var(--t1);
+			transition:
+				background-color 0s,
+				color 0s,
+				transform 0.3s var(--out);
+		}
+		&:active {
+			transform: scale(0.97);
+			transition: transform 0.1s var(--out);
 		}
 		.ico {
 			width: 12px;
@@ -1515,11 +1647,19 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	/* the submit spans the sheet, wider than anything that dips: a press tints it (the image layer
+	   is the tint's slot) and its two halves stay joined */
 	.ki-split .btn {
 		height: 26px;
 		font-size: 12px;
+		background-image: linear-gradient(transparent, transparent);
+		&:active {
+			transform: none;
+			background-image: linear-gradient(var(--l1), var(--l1));
+		}
 	}
-	.ki-commit {
+	/* (the halves' corners outrank the block's small-button radius, git.css) */
+	.ki-split .ki-commit {
 		border-radius: 7px 0 0 7px;
 		padding: 0 8px 0 10px;
 		.kbd {
@@ -1540,7 +1680,7 @@
 			}
 		}
 	}
-	.ki-chev {
+	.ki-split .ki-chev {
 		width: 24px;
 		margin-left: -1px;
 		padding: 0;
@@ -1555,7 +1695,7 @@
 	.ki-split .btn[disabled] {
 		color: var(--t4);
 		background: transparent;
-		box-shadow: inset 0 0 0 1px var(--l2);
+		--btn-shadow: inset 0 0 0 1px var(--l2);
 		pointer-events: none;
 		.kbd {
 			opacity: 0.6;
@@ -1629,8 +1769,8 @@
 			flex: none;
 		}
 		&.ok {
-			background: rgba(48, 164, 108, 0.06);
-			box-shadow: inset 0 0 0 1px rgba(48, 164, 108, 0.22);
+			background: rgb(from var(--ok) r g b/6%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--ok) r g b/22%);
 			.ki-ai-ic {
 				color: var(--ok);
 			}

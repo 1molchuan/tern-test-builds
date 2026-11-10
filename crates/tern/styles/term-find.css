@@ -14,6 +14,77 @@
 	display: none;
 }
 
+/* ---------- the desktop's bar, wherever Tern shows one (a terminal's, a
+   notebook's, a Git block's, a file's; SQLite's lies flat in its own strip):
+   stencil_code's bar (editor.css) on the menus' material and shadow step
+   (themes.css). ⌘F opens it, so it is there on the frame of the key. Its
+   field holds the keys from the start, so it wears an accent hairline and no
+   glow; the toggles and ↑ ↓ ✕ answer on the press (in at once, out over
+   .15s, the release over .3s) and ring for the keyboard. `div.` outranks
+   editor.css and nothing else: the phone's rules below, the touch editor's
+   and SQLite's still win. */
+div.find-bar {
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
+	animation: none;
+	.find-search {
+		transition: box-shadow 0.15s var(--ease);
+		&:focus-within {
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		}
+	}
+	.find-replace .find-in {
+		transition: box-shadow 0.15s var(--ease);
+		&:focus:not(.bad) {
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		}
+	}
+	.find-toggle,
+	.find-button,
+	.find-replace-button {
+		transition:
+			background 0.15s var(--ease),
+			color 0.15s var(--ease),
+			box-shadow 0.15s var(--ease),
+			transform 0.3s var(--out);
+		&:hover {
+			transition:
+				background 0s,
+				color 0s,
+				box-shadow 0.15s var(--ease),
+				transform 0.3s var(--out);
+		}
+		&:active {
+			background: var(--l2);
+			color: var(--t1);
+			transform: scale(0.97);
+			transition:
+				background 0s,
+				color 0s,
+				transform 0.1s var(--out);
+		}
+		&:focus-visible {
+			outline: none;
+			box-shadow:
+				0 0 0 1px var(--accent),
+				0 0 0 4px rgb(from var(--accent) r g b/18%);
+		}
+	}
+	.find-toggle.on:active {
+		background: rgb(from var(--accent) r g b/22%);
+		color: var(--accent-ink);
+	}
+}
+/* the terminal's bar steps out of the current match's way (find.rs follow)
+   on the frame of the key that moved the match under it: no travel. A
+   transition here also fed back into the step, which measures the bar where
+   it is drawn, so the bar never came to rest */
+div.tn-find {
+	transition: none;
+}
+
 html.tn-phone {
 	--ph-find: 56px;
 

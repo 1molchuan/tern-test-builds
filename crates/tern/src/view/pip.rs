@@ -3398,7 +3398,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 	let item = |label: &str, icon: Icon, keys: String, f: Box<dyn Fn(&mut Tern)>| {
 		MenuItem::new(label)
 			.lead(icon)
-			.sub(keys)
+			.sub(menus::glyphs(&keys))
 			.on_click(move |app: &mut Tern| f(app))
 	};
 	let mut items = vec![

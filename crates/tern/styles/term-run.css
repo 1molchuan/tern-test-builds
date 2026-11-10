@@ -18,13 +18,11 @@ html.tn-phone {
 		gap: 8px;
 		padding: 8px;
 		border-radius: 28px;
-		background: var(--pop-bg);
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 18px 50px -12px rgba(0, 0, 0, 0.45),
-			inset 0 1px 0 var(--glass-hi);
+		/* what floats here takes the menus' material and shadow step (themes.css) */
+		background: var(--pop-glass, var(--pop-bg));
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
 		pointer-events: auto;
 		animation: taBarIn 0.5s spring(500ms, 0) both;
 	}
@@ -107,12 +105,12 @@ html.tn-phone {
 		letter-spacing: -0.01em;
 		color: var(--t1);
 		background-color: rgb(from var(--bad) r g b / 14%);
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
+		/* its red rim over the floating shadow step, as an error toast's */
 		box-shadow:
 			0 0 0 1px rgb(from var(--bad) r g b / 30%),
-			0 12px 30px -12px rgba(0, 0, 0, 0.5),
-			inset 0 1px 0 var(--glass-hi);
+			var(--pop-shadow);
 		--tp-tint: rgb(from var(--bad) r g b / 18%);
 		&.tp-press.tp-btn:active {
 			transform: scale(0.95);
@@ -141,13 +139,10 @@ html.tn-phone {
 		padding: 4px 0;
 		border-radius: 16px;
 		overflow: hidden;
-		background: var(--pop-bg);
-		-webkit-backdrop-filter: blur(30px) saturate(180%);
-		backdrop-filter: blur(30px) saturate(180%);
-		box-shadow:
-			0 0 0 1px var(--l2),
-			0 24px 60px -16px rgba(0, 0, 0, 0.55),
-			inset 0 1px 0 var(--glass-hi);
+		background: var(--pop-glass, var(--pop-bg));
+		-webkit-backdrop-filter: var(--pop-filter);
+		backdrop-filter: var(--pop-filter);
+		box-shadow: var(--pop-shadow);
 		transform-origin: 85% 100%;
 		animation: taGrow 0.5s spring(500ms, 0);
 	}

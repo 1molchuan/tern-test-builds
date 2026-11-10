@@ -95,6 +95,14 @@
 	flex: 1 1 0;
 	min-width: 0;
 }
+/* the bar's tools abut: each is 28px on the row's 26px pitch (a pixel over the 2px gap on either
+   side), so the pointer never falls between two and one hover plate glides along a group instead of
+   flashing off and on. A tool's plate (::before) leaves through the edge facing the newly hovered
+   tool while that one's enters from the edge facing the old, on one snappy spring, so across
+   neighbours it is one plate whose two ends travel (the settings' segmented thumb). With the
+   pointer outside the bar a plate rests in place, faded; inside it waits clipped against the edge
+   nearer the pointer: the left by default, the right for the tools before the hovered one (the
+   :has() ladder) */
 .nb-acts {
 	flex: none;
 	display: flex;
@@ -102,21 +110,85 @@
 	gap: 2px;
 }
 .nb-hb {
-	width: 26px;
+	position: relative;
+	z-index: 0;
+	width: 28px;
 	height: 26px;
+	margin: 0 -1px;
 	border-radius: 7px;
 	color: var(--t3);
 	.ico {
 		width: 15px;
 		height: 15px;
 	}
+	&::before {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		border-radius: inherit;
+		background: var(--l1);
+		transform: translateX(0);
+		clip-path: inset(0);
+		opacity: 0;
+		pointer-events: none;
+		transition:
+			opacity 0.15s var(--ease),
+			transform 0s 0.15s,
+			clip-path 0s 0.15s;
+	}
 	&:hover {
 		color: var(--t1);
-		background: var(--l1);
+	}
+	&:hover:not(.on) {
+		background: none;
+	}
+	&:active::before {
+		background: var(--l2);
 	}
 	&.nb-run {
 		color: var(--t2);
 	}
+}
+.nb-acts:hover > .nb-hb::before {
+	transform: translateX(-100%);
+	clip-path: inset(0 0 0 100%);
+	transition:
+		transform 0.25s spring(0.25s, 0.15),
+		clip-path 0.25s spring(0.25s, 0.15),
+		opacity 0s linear 0.25s;
+}
+.nb-acts:has(> :nth-child(2):hover) > .nb-hb:nth-child(-n + 1)::before,
+.nb-acts:has(> :nth-child(3):hover) > .nb-hb:nth-child(-n + 2)::before,
+.nb-acts:has(> :nth-child(4):hover) > .nb-hb:nth-child(-n + 3)::before,
+.nb-acts:has(> :nth-child(5):hover) > .nb-hb:nth-child(-n + 4)::before,
+.nb-acts:has(> :nth-child(6):hover) > .nb-hb:nth-child(-n + 5)::before,
+.nb-acts:has(> :nth-child(7):hover) > .nb-hb:nth-child(-n + 6)::before,
+.nb-acts:has(> :nth-child(8):hover) > .nb-hb:nth-child(-n + 7)::before,
+.nb-acts:has(> :nth-child(9):hover) > .nb-hb:nth-child(-n + 8)::before,
+.nb-acts:has(> :nth-child(10):hover) > .nb-hb:nth-child(-n + 9)::before,
+.nb-acts:has(> :nth-child(11):hover) > .nb-hb:nth-child(-n + 10)::before,
+.nb-acts:has(> :nth-child(12):hover) > .nb-hb:nth-child(-n + 11)::before,
+.nb-acts:has(> :nth-child(13):hover) > .nb-hb:nth-child(-n + 12)::before,
+.nb-acts:has(> :nth-child(14):hover) > .nb-hb:nth-child(-n + 13)::before,
+.nb-acts:has(> :nth-child(15):hover) > .nb-hb:nth-child(-n + 14)::before,
+.nb-acts:has(> :nth-child(16):hover) > .nb-hb:nth-child(-n + 15)::before,
+.nb-acts:has(> :nth-child(17):hover) > .nb-hb:nth-child(-n + 16)::before,
+.nb-acts:has(> :nth-child(18):hover) > .nb-hb:nth-child(-n + 17)::before,
+.nb-acts:has(> :nth-child(19):hover) > .nb-hb:nth-child(-n + 18)::before,
+.nb-acts:has(> :nth-child(20):hover) > .nb-hb:nth-child(-n + 19)::before,
+.nb-acts:has(> :nth-child(21):hover) > .nb-hb:nth-child(-n + 20)::before {
+	transform: translateX(100%);
+	clip-path: inset(0 100% 0 0);
+}
+.nb-acts > .nb-hb:hover::before {
+	transform: translateX(0);
+	clip-path: inset(0);
+	opacity: 1;
+	transition:
+		transform 0.25s spring(0.25s, 0.15),
+		clip-path 0.25s spring(0.25s, 0.15),
+		opacity 0s;
 }
 .nb-tg.on {
 	color: var(--accent-ink);
@@ -126,11 +198,12 @@
 	opacity: 0.38;
 	pointer-events: none;
 }
+/* groups part at one hairline, with the row's own gap beside it and no more air */
 .nb-div {
 	flex: none;
 	width: 1px;
 	height: 16px;
-	margin: 0 4px;
+	margin: 0 2px;
 	background: var(--l2);
 }
 .nb-kind {
@@ -170,10 +243,19 @@
 	box-shadow: inset 0 0 0 1px var(--l1);
 	transition:
 		background 0.15s var(--ease),
-		color 0.15s var(--ease);
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		color: var(--t1);
 		background: var(--l2);
+		transition:
+			background 0s,
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
 	&:focus-visible {
 		box-shadow:
@@ -199,6 +281,11 @@
 	height: 7px;
 	border-radius: 50%;
 	background: var(--t4);
+	/* busy shows once a run has lasted 200ms (a quick cell never flashes it) and, once shown, stays
+	   300ms past the run's end: the delays here and under .busy */
+	transition:
+		background 0s 0.3s,
+		box-shadow 0s 0.3s;
 	.nb-chip.off & {
 		background: transparent;
 		box-shadow: inset 0 0 0 1.5px var(--t4);
@@ -213,7 +300,10 @@
 	.nb-chip.busy & {
 		background: var(--live);
 		box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 22%, transparent);
-		animation: nbPulse 1.2s var(--ease) infinite;
+		animation: nbPulse 1.2s var(--ease) 0.2s infinite;
+		transition:
+			background 0s 0.2s,
+			box-shadow 0s 0.2s;
 	}
 }
 .nb-chip.dead {
@@ -311,7 +401,7 @@
 	position: relative;
 	padding: 3px 0;
 	border-radius: 8px;
-	transition: background 0.15s var(--ease);
+	/* the selection moves with the keys: its tint and bar are there on the key, no fade */
 	+ .nb-cell {
 		margin-top: 2px;
 	}
@@ -324,10 +414,9 @@
 		width: 2px;
 		border-radius: 2px;
 		background: transparent;
-		transition: background 0.15s var(--ease);
 	}
 	&.sel {
-		background: rgb(from var(--accent) r g b/5.5%);
+		background: rgb(from var(--accent) r g b/8%);
 		&::before {
 			background: rgb(from var(--accent) r g b/50%);
 		}
@@ -349,15 +438,8 @@
 	&.lifted {
 		z-index: 6;
 		background: var(--panel);
-		box-shadow:
-			0 12px 32px -12px rgba(0, 0, 0, 0.28),
-			0 0 0 1px var(--l2);
+		box-shadow: var(--pop-shadow);
 		cursor: grabbing;
-		[data-theme='dark'] & {
-			box-shadow:
-				0 12px 40px -12px rgba(0, 0, 0, 0.8),
-				0 0 0 1px var(--l3);
-		}
 	}
 }
 .nb-drop {
@@ -398,8 +480,12 @@
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 	white-space: nowrap;
+	/* running shows in place: the prompt turns --live once the run has lasted 200ms and, once
+	   turned, holds 300ms past its end, so a quick cell never flashes */
+	transition: color 0s 0.3s;
 	&.live {
 		color: var(--live);
+		transition: color 0s 0.2s;
 		.nb-cell.queued & {
 			color: var(--t3);
 		}
@@ -416,7 +502,8 @@
 	color: var(--t3);
 	transition:
 		transform 0.18s var(--out),
-		background 0.15s var(--ease);
+		background 0.15s var(--ease),
+		color 0.15s var(--ease);
 	.ico {
 		width: 12px;
 		height: 12px;
@@ -424,6 +511,10 @@
 	&:hover {
 		color: var(--t1);
 		background: var(--l1);
+		transition:
+			transform 0.18s var(--out),
+			background 0s,
+			color 0s;
 	}
 	.nb-cell.heading & {
 		display: inline-flex;
@@ -491,7 +582,7 @@
 	.nb-cell.edit & {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/16%);
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
 	}
 	.nb-cell.kmd &,
 	.nb-cell.kraw & {
@@ -516,6 +607,9 @@
 	font: 12px var(--sans);
 	color: var(--t3);
 	zoom: var(--nb-zoom, 1);
+	transition:
+		background 0.15s var(--ease),
+		color 0.15s var(--ease);
 	.ico {
 		width: 13px;
 		height: 13px;
@@ -524,6 +618,12 @@
 	&:hover {
 		color: var(--t1);
 		background: var(--l1);
+		transition:
+			background 0s,
+			color 0s;
+	}
+	&:active {
+		background: var(--l2);
 	}
 }
 .nb-cell.in-hid .nb-src {
@@ -603,7 +703,7 @@ pre.nb-raw {
 	&.kraw.edit .nb-src {
 		box-shadow:
 			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/16%);
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
 	}
 }
 
@@ -692,10 +792,11 @@ pre.nb-raw {
 	background: var(--card);
 	box-shadow: inset 0 0 0 1px var(--l2);
 	outline: none;
+	transition: box-shadow 0.15s var(--ease);
+	/* a field: the accent hairline, no glow */
 	&:focus {
-		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/16%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		transition: box-shadow 0s;
 	}
 }
 @keyframes nbIn {
@@ -726,7 +827,8 @@ pre.nb-raw {
 	box-shadow: inset 0 0 0 1px var(--l1);
 	transition:
 		background 0.15s var(--ease),
-		color 0.15s var(--ease);
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	.ico {
 		width: 13px;
 		height: 13px;
@@ -734,9 +836,14 @@ pre.nb-raw {
 	&:hover {
 		color: var(--t1);
 		background: var(--l1);
+		transition:
+			background 0s,
+			color 0s,
+			transform 0.3s var(--out);
 	}
 	&:active {
 		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
 	}
 }
 
@@ -1024,6 +1131,7 @@ pre.nb-raw {
 	&:focus-visible {
 		background: var(--l1);
 		color: var(--t1);
+		transition: none;
 	}
 	&[data-level='1'] {
 		font-weight: 550;
@@ -1035,6 +1143,7 @@ pre.nb-raw {
 	&.cur {
 		color: var(--accent-ink);
 		background: rgb(from var(--accent) r g b/8%);
+		transition: none;
 		&::before {
 			content: '';
 			position: absolute;
@@ -1231,13 +1340,14 @@ pre.nb-raw {
 	border-radius: 7px;
 	background: var(--code-bg);
 	box-shadow: inset 0 0 0 1px var(--l1);
+	transition: box-shadow 0.15s var(--ease);
+	/* a field: the accent hairline, no glow */
 	&:focus-within {
-		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 4px rgb(from var(--accent) r g b/16%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		transition: box-shadow 0s;
 	}
 	&.bad {
-		box-shadow: 0 0 0 1px var(--bad);
+		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/70%);
 	}
 	.ed-code {
 		--ed-fs: 12px;
@@ -1275,10 +1385,10 @@ pre.nb-raw {
 		height: 13px;
 		flex: none;
 	}
+	transition: box-shadow 0.15s var(--ease);
 	&:focus-within {
-		box-shadow:
-			0 0 0 1px var(--accent),
-			0 0 0 3px rgb(from var(--accent) r g b/16%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		transition: box-shadow 0s;
 	}
 }
 .nb-vars-filter {
@@ -1314,6 +1424,7 @@ pre.nb-raw {
 	font-size: 12px;
 	color: var(--t2);
 	cursor: default;
+	transition: background 0.15s var(--ease);
 	> span {
 		min-width: 0;
 		overflow: hidden;
@@ -1323,6 +1434,7 @@ pre.nb-raw {
 	&:hover,
 	&:focus-visible {
 		background: var(--l1);
+		transition: none;
 	}
 	&.head {
 		min-height: 24px;
@@ -1464,22 +1576,13 @@ pre.nb-raw {
 	flex-direction: column;
 	border-radius: var(--r-card);
 	overflow: hidden;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 18px 50px -12px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.72)),
-		inset 0 1px 0 var(--glass-hi);
-	animation: nbTip 0.16s var(--out);
+	/* asked for with ⇧⇥, so it is there on the key: the popover glass, no arrival */
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	&.more {
 		width: 560px;
-	}
-}
-@keyframes nbTip {
-	from {
-		opacity: 0;
-		transform: translateY(-3px) scale(0.98);
 	}
 }
 .nb-tip .nb-tip-text {

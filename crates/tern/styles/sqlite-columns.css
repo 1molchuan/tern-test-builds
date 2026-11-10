@@ -24,7 +24,9 @@
 	min-width: 120px;
 }
 
-/* Filter fields in the grid's extra header row. */
+/* Filter fields in the grid's extra header row: a row of quiet placeholders until one is used. A
+   field draws its box under the pointer, while it is typed in and while it holds a filter
+   (.has-text) or a bad one, so the columns that are filtered are the ones that stand out. */
 .sq-filter {
 	width: 100%;
 	min-width: 0;
@@ -37,6 +39,30 @@
 	}
 	&.bad input {
 		color: var(--bad);
+	}
+}
+html:not(.tn-phone) .sq-filter.fld {
+	background: none;
+	box-shadow: none;
+	transition:
+		box-shadow 0.15s var(--ease),
+		background 0.15s var(--ease);
+	&:hover,
+	&.has-text,
+	&:focus-within {
+		background: light-dark(var(--well), rgb(255 255 255 / 4.5%));
+		box-shadow: inset 0 0 0 1px var(--l2);
+		transition: none;
+	}
+	&:focus-within {
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+	}
+	&.bad {
+		background: light-dark(var(--well), rgb(255 255 255 / 4.5%));
+		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/60%);
+	}
+	&.bad:focus-within {
+		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/70%);
 	}
 }
 
@@ -106,12 +132,10 @@
 	width: 320px;
 	padding: 12px 14px;
 	border-radius: var(--r-card);
-	background: var(--pop-bg);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 18px 50px -12px rgba(0, 0, 0, 0.3),
-		inset 0 1px 0 var(--glass-hi);
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter);
+	backdrop-filter: var(--pop-filter);
+	box-shadow: var(--pop-shadow);
 	animation: sq-help-in 0.22s var(--out);
 	outline: none;
 }

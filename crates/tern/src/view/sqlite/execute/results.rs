@@ -781,7 +781,7 @@ fn grid_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		.stage
 		.sqlite(id)
 		.is_some_and(|v| v.execute.tab().is_some_and(|t| t.results.has_rows()));
-	let copy_row = |label: &str, keys: String, mode: CopyMode| {
+	let copy_row = |label: &str, keys: stencil_ui::Fragment<Tern>, mode: CopyMode| {
 		MenuItem::new(label)
 			.sub(keys)
 			.disabled(!any)
@@ -790,7 +790,7 @@ fn grid_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 			})
 	};
 	let mut items = vec![
-		copy_row("Copy", String::from("⌘C"), CopyMode::Plain),
+		copy_row("Copy", crate::view::menus::glyphs("⌘C"), CopyMode::Plain),
 		copy_row("Copy with Headers", super::chord_sub(Chord::CopyHeaders), CopyMode::Headers),
 		copy_row("Copy as SQL", super::chord_sub(Chord::CopySql), CopyMode::Sql),
 		MenuItem::separator(),

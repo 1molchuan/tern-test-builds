@@ -518,9 +518,8 @@ fn row_menu(app: &mut Tern, id: u64, row: usize, invoker: Option<NodeId>, x: f32
 	if column.generated {
 		return;
 	}
-	let caps = keymap::label(&keymap::shown_caps(&keymap::Action::Sqlite(
-		keymap::SqliteChord::Dialogs(Chord::SetNull),
-	)));
+	let caps =
+		keymap::shown_caps(&keymap::Action::Sqlite(keymap::SqliteChord::Dialogs(Chord::SetNull)));
 	let default = match &column.default {
 		Some(v) => format!("Use the default ({v})"),
 		None => String::from("Leave blank (default)"),
@@ -529,7 +528,7 @@ fn row_menu(app: &mut Tern, id: u64, row: usize, invoker: Option<NodeId>, x: f32
 		.disabled(*entry == Entry::Null)
 		.on_click(move |app: &mut Tern| set_entry(app, id, row, Entry::Null, true));
 	if !caps.is_empty() {
-		null = null.sub(caps);
+		null = null.sub(crate::view::menus::chord(&caps));
 	}
 	let items = vec![
 		null,

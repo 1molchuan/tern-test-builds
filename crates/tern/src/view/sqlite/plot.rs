@@ -1657,12 +1657,12 @@ fn options_menu(app: &mut Tern, id: u64, ev: &Event) {
 	crate::view::menus::toggle_below(app, ev.current, items);
 }
 
-/// A chord's keycaps as a menu's `.sub` text.
-fn caps(chord: Chord) -> String {
+/// A chord's keycaps for a menu's `.sub`.
+fn caps(chord: Chord) -> stencil_ui::Fragment<Tern> {
 	let caps = crate::view::keymap::shown_caps(&crate::view::keymap::Action::Sqlite(
 		crate::view::keymap::SqliteChord::Plot(chord),
 	));
-	crate::view::keymap::label(&caps)
+	crate::view::menus::chord(&caps)
 }
 
 /// The plot's menu (DB4S's context menu, plus save, load all and reset).

@@ -16,6 +16,14 @@
 //! A press, scroll or pinch outside the menu and its invoker closes it
 //! ([`Ui::light_dismiss`]), whatever handles that input, as does focus
 //! moving out of it.
+//!
+//! Leaving: Esc and input or focus outside remove the menu at once. A
+//! choice inside it runs first, then the menu is closed for the app (inert,
+//! off the Escape stack, focus back; [`MenuHandle::is_open`] false, so
+//! another menu may open over it) while the chosen item blinks once
+//! ([`MENU_BLINK_MS`]) and the card fades ([`MENU_FADE_MS`]), on the
+//! document clock; reduced motion removes it at once. An action that closes
+//! the menu it sits in ([`MenuHandle::close`]) gets the same exit.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -23,10 +31,11 @@ use std::{
 };
 
 use stencil_ui::{
-	Child, EventKind, Handle, HasUi, IntoChild, Key, NodeId, Tag, Ui, css::Property as P,
+	Child, Component, EventKind, Fragment, Handle, HasUi, IntoChild, Key, NodeId, Tag, Ui,
+	css::Property as P,
 };
 
-use super::TypeAhead;
+use super::{Kbds, TypeAhead};
 
 /// Callback for choosing a host-independent menu item.
 type OnChoose<A, C> = Rc<dyn Fn(&mut A, C)>;
@@ -205,6 +214,14 @@ type Callback<A> = Rc<dyn Fn(&mut A)>;
 /// the way into an open submenu.
 pub const SUBMENU_DELAY_MS: f64 = 150.0;
 
+/// How long a chosen item blinks before its menu fades (`.mi.chosen` under
+/// `.pop.closing.chose`, base.css: its highlight off for the first half,
+/// back for the second), ms of document time.
+pub const MENU_BLINK_MS: f64 = 100.0;
+/// How long a menu fades after a choice (`.pop.closing`, `popOut` in
+/// base.css): half its entrance, ms of document time.
+pub const MENU_FADE_MS: f64 = 110.0;
+
 /// Gap kept between a menu and the viewport edge (px).
 const EDGE: f32 = 8.0;
 /// The least room (px) a menu opened below an anchor scrolls in rather
@@ -335,6 +352,25 @@ impl<A: 'static> MenuItem<A> {
 		self
 	}
 
+	/// Sets the trailing content to the keycaps ([`Kbds`]) of a shortcut
+	/// `written` as one label (`⇧⌘C`, `Ctrl+Shift+T`, `⌃B %`:
+	/// [`written_caps`](super::written_caps)); an empty one leaves the slot
+	/// as it is.
+	#[must_use]
+	pub fn keys(self, written: &str) -> Self {
+		let caps: Vec<String> = super::written_caps(written)
+			.into_iter()
+			.map(str::to_owned)
+			.collect();
+		if caps.is_empty() {
+			return self;
+		}
+		self.sub(Fragment::new(move |ui: &mut Ui<A>, slot: NodeId| {
+			let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
+			Component::<A>::mount(Kbds::default().keys(&caps), ui, slot);
+		}))
+	}
+
 	/// Sets an optional second line of descriptive text.
 	#[must_use]
 	pub fn detail(mut self, detail: impl Into<String>) -> Self {
@@ -438,7 +474,7 @@ pub fn menu_items<A: 'static, C: Clone + 'static>(
 				MenuItem::submenu(row.label, Vec::new())
 			};
 			if let Some(keys) = row.keys {
-				item = item.sub(keys);
+				item = item.keys(&keys);
 			}
 			if let Some(checked) = row.checked {
 				item = if row.radio || row.radio_group.is_some() {
@@ -516,15 +552,23 @@ impl Handle for MenuHandle {
 }
 
 impl MenuHandle {
-	/// Removes the menu (no-op when already removed). Focus still inside it
-	/// (or nowhere) goes back to where it was when the menu opened.
+	/// Removes the menu at once (no-op when already removed), also one
+	/// still fading after a choice. Focus still inside it (or nowhere) goes
+	/// back to where it was when the menu opened.
+	///
+	/// Called by the action of the item being chosen in it (`.choosing`: an
+	/// app's command closing its chrome before it runs), it closes the menu
+	/// for the app and leaves it drawn: the choice takes it away with its
+	/// exit once the action returns.
 	pub fn close<A: 'static>(self, ui: &mut Ui<A>) {
 		if !ui.contains(self.root) {
 			return;
 		}
-		let inside = ui
-			.focused()
-			.is_none_or(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root));
+		if ui.has_class(self.root, "choosing") {
+			self.retire(ui);
+			return;
+		}
+		let inside = self.holds_focus(ui);
 		super::popover::unregister_layer(ui, self.root);
 		ui.end_light_dismiss(self.root);
 		ui.remove(self.root);
@@ -533,10 +577,81 @@ impl MenuHandle {
 		}
 	}
 
-	/// Whether the menu is still mounted.
+	/// Whether the menu is open: mounted and not fading out after a choice
+	/// (it takes no input then, and another menu may open over it).
 	pub fn is_open<A: 'static>(self, ui: &Ui<A>) -> bool {
-		ui.contains(self.root)
+		ui.contains(self.root) && !ui.has_class(self.root, "closing")
 	}
+
+	/// Whether focus is in the menu, or nowhere.
+	fn holds_focus<A: 'static>(self, ui: &Ui<A>) -> bool {
+		ui.focused()
+			.is_none_or(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
+	}
+
+	/// Closes the menu for the app and leaves it drawn (`.closing`, `inert`):
+	/// off the Escape stack, the light dismissal and the accessibility tree,
+	/// hits passing through to what is under it, focus back as
+	/// [`MenuHandle::close`] gives it. [`MenuHandle::leave`] takes it away.
+	fn retire<A: 'static>(self, ui: &mut Ui<A>) {
+		if !self.is_open(ui) {
+			return;
+		}
+		let inside = self.holds_focus(ui);
+		super::popover::unregister_layer(ui, self.root);
+		ui.end_light_dismiss(self.root);
+		ui.add_class(self.root, "closing");
+		ui.set_attr(self.root, "inert", true);
+		if inside {
+			match self.restore.filter(|&r| ui.contains(r)) {
+				Some(restore) => ui.focus(restore),
+				// Nothing to give the keys back to: they leave the menu all the
+				// same.
+				None => ui.blur(),
+			}
+		}
+	}
+
+	/// Takes the menu away after a choice inside it: closed for the app at
+	/// once ([`MenuHandle::retire`]), drawn until the chosen `item` (if the
+	/// choice was one) has blinked ([`MENU_BLINK_MS`]) and the card has
+	/// faded ([`MENU_FADE_MS`]), then removed. Timed on the document clock;
+	/// removed at once with reduced motion.
+	fn leave<A: HasUi>(self, ui: &mut Ui<A>, item: Option<NodeId>) {
+		if !ui.contains(self.root) {
+			return;
+		}
+		ui.remove_class(self.root, "choosing");
+		if ui.reduced_motion {
+			self.close(ui);
+			return;
+		}
+		self.retire(ui);
+		let mut stay = MENU_FADE_MS;
+		if let Some(item) = item.filter(|&i| ui.contains(i)) {
+			ui.add_class(item, "chosen");
+			ui.add_class(self.root, "chose");
+			stay += MENU_BLINK_MS;
+		}
+		let root = self.root;
+		ui.after(stay, move |app: &mut A| {
+			let ui = app.ui();
+			if ui.contains(root) {
+				ui.remove(root);
+			}
+		});
+	}
+}
+
+/// How a menu leaves.
+#[derive(Clone, Copy, Debug)]
+enum Exit {
+	/// At once: Esc, input or focus outside it.
+	Dismissed,
+	/// After a choice inside it: the chosen item (when the choice was an
+	/// item, not a control row's control) blinks once, then the menu fades
+	/// ([`MenuHandle::leave`]).
+	Chose(Option<NodeId>),
 }
 
 /// One navigable item of a [`Level`].
@@ -705,17 +820,24 @@ impl<A: HasUi> Menu<A> {
 		let t = Rc::clone(&top);
 		ui.on(root, EventKind::Click, move |app: &mut A, ev| {
 			ev.stop();
-			close_all(app, &t);
+			let ui = app.ui();
+			let item = if ui.contains(ev.target) {
+				ui.closest(ev.target, ".mi")
+			} else {
+				None
+			};
+			close_all(app, &t, Exit::Chose(item));
 		});
 		let t = Rc::clone(&top);
-		ui.light_dismiss(root, invoker, move |app: &mut A| close_all(app, &t));
+		ui.light_dismiss(root, invoker, move |app: &mut A| close_all(app, &t, Exit::Dismissed));
 		// Focus moving elsewhere without a press (Tab out, a shortcut
 		// focusing a pane) closes it too. Focus going back to where it was
 		// or to the invoker is the menu's own closing or the invoker's
 		// toggle.
 		ui.on(root, EventKind::FocusOut, move |app: &mut A, _| {
 			let ui = app.ui();
-			if !ui.contains(root) {
+			// Removed, or fading after a choice: closed already.
+			if !top.handle.is_open(ui) {
 				return;
 			}
 			let stays = ui.focused().is_some_and(|to| {
@@ -725,7 +847,7 @@ impl<A: HasUi> Menu<A> {
 						.any(|a| a == root || Some(a) == invoker)
 			});
 			if !stays {
-				close_all(app, &top);
+				close_all(app, &top, Exit::Dismissed);
 			}
 		});
 		ui.focus(root);
@@ -985,7 +1107,16 @@ fn build<A: HasUi>(
 			&& child.is_none()
 			&& let Some(f) = on_click.clone()
 		{
-			ui.on(row, EventKind::Click, move |app: &mut A, _| f(app));
+			if keep_open {
+				ui.on(row, EventKind::Click, move |app: &mut A, _| f(app));
+			} else {
+				// The item closes the menu itself, around its action.
+				let t = Rc::clone(top);
+				ui.on(row, EventKind::Click, move |app: &mut A, ev| {
+					ev.stop();
+					chosen(app, &t, row, Some(&f));
+				});
+			}
 		}
 		if keep_open && !disabled && child.is_none() {
 			// The click stops short of the `.pop`'s closing handler.
@@ -1102,7 +1233,7 @@ fn key_down<A: HasUi>(app: &mut A, level: &Rc<Level<A>>, key: Key) -> bool {
 		},
 		Key::Escape => {
 			if !back_to_parent(ui, level) {
-				close_all(app, &level.top);
+				close_all(app, &level.top, Exit::Dismissed);
 			}
 		},
 		Key::Enter | Key::Space => {
@@ -1162,13 +1293,30 @@ fn choose<A: HasUi>(app: &mut A, level: &Rc<Level<A>>, i: usize) {
 		open_sub(app.ui(), level, i, true);
 		return;
 	}
-	let keep_open = entry.keep_open;
-	if let Some(f) = entry.on_click.clone() {
+	let node = entry.node;
+	let action = entry.on_click.clone();
+	if entry.keep_open {
+		if let Some(f) = action {
+			f(app);
+		}
+	} else {
+		chosen(app, &level.top, node, action.as_ref());
+	}
+}
+
+/// Runs the `action` of chosen item `node`, then closes the whole menu as a
+/// choice does ([`MenuHandle::leave`]). The menu is `.choosing` meanwhile:
+/// an action closing the menu it sits in ([`MenuHandle::close`], as an
+/// app's commands close its chrome) starts that exit instead of removing it.
+fn chosen<A: HasUi>(app: &mut A, top: &Top<A>, node: NodeId, action: Option<&Callback<A>>) {
+	let ui = app.ui();
+	if ui.contains(top.handle.root) {
+		ui.add_class(top.handle.root, "choosing");
+	}
+	if let Some(f) = action {
 		f(app);
 	}
-	if !keep_open {
-		close_all(app, &level.top);
-	}
+	close_all(app, top, Exit::Chose(Some(node)));
 }
 
 /// The pointer entered entry `i`: highlights it and, once it has rested
@@ -1185,7 +1333,8 @@ fn hover<A: HasUi>(app: &mut A, level: &Rc<Level<A>>, i: usize) {
 	let l = Rc::clone(level);
 	ui.after(SUBMENU_DELAY_MS, move |app: &mut A| {
 		let ui = app.ui();
-		if !ui.contains(l.root) || l.sel.get() != Some(i) || l.open.get() == Some(i) {
+		// Gone, or fading after a choice made while the pointer rested.
+		if !l.top.handle.is_open(ui) || l.sel.get() != Some(i) || l.open.get() == Some(i) {
 			return;
 		}
 		close_sub(ui, &l);
@@ -1294,9 +1443,18 @@ fn close_sub<A: 'static>(ui: &mut Ui<A>, level: &Level<A>) {
 	}
 }
 
-/// Closes the whole menu (focus goes back) and runs its `on_close`.
-fn close_all<A: HasUi>(app: &mut A, top: &Top<A>) {
-	top.handle.close(app.ui());
+/// Closes the whole menu (focus goes back) as `exit` says and runs its
+/// `on_close`; nothing for one already fading after a choice.
+fn close_all<A: HasUi>(app: &mut A, top: &Top<A>, exit: Exit) {
+	let ui = app.ui();
+	let root = top.handle.root;
+	if ui.contains(root) && ui.has_class(root, "closing") && !ui.has_class(root, "choosing") {
+		return;
+	}
+	match exit {
+		Exit::Dismissed => top.handle.close(ui),
+		Exit::Chose(item) => top.handle.leave(ui, item),
+	}
 	if let Some(f) = &top.on_close {
 		f(app);
 	}
@@ -1565,6 +1723,57 @@ mod tests {
 		assert!(!handle.is_open(&app.ui), "any other item closes it");
 		assert_eq!(*app.log.borrow(), ["Zoom in", "Zoom in", "Zoom in", "Zoom to fit", "closed"]);
 		assert_eq!(app.ui.focused(), Some(opener));
+	}
+
+	#[test]
+	fn a_chosen_item_blinks_and_its_menu_fades_before_it_goes() {
+		let (mut app, opener, handle) = open(Menu::default().item(item("Copy")).item(item("Paste")));
+		press(&mut app, Key::Down);
+		let row = app.ui.focused().expect("the first item");
+		press(&mut app, Key::Enter);
+		assert!(!handle.is_open(&app.ui), "closed for the app at once");
+		assert_eq!(app.ui.focused(), Some(opener), "the keys are back where they were");
+		assert!(app.ui.contains(handle.root), "still drawn while it fades");
+		assert!(app.ui.has_class(handle.root, "closing"));
+		assert!(app.ui.has_class(row, "chosen"), "the chosen item blinks");
+		assert!(app.ui.attr(handle.root, "inert").is_some(), "and takes no more input");
+		assert_eq!(*app.log.borrow(), ["Copy", "closed"]);
+		app.ui
+			.update(super::MENU_BLINK_MS + super::MENU_FADE_MS + 1.0);
+		stencil_ui::run_callbacks(&mut app);
+		assert!(!app.ui.contains(handle.root), "gone after the blink and the fade");
+	}
+
+	#[test]
+	fn an_action_closing_its_own_menu_still_leaves_with_the_exit() {
+		let slot: Rc<RefCell<Option<MenuHandle>>> = Rc::default();
+		let own = Rc::clone(&slot);
+		let split = MenuItem::new("Split").on_click(move |app: &mut App| {
+			if let Some(menu) = *own.borrow() {
+				menu.close(&mut app.ui);
+			}
+		});
+		let (mut app, opener, handle) = open(Menu::default().item(split));
+		*slot.borrow_mut() = Some(handle);
+		press(&mut app, Key::Down);
+		press(&mut app, Key::Enter);
+		assert!(!handle.is_open(&app.ui), "closed for the app by its own action");
+		assert!(app.ui.contains(handle.root), "its exit still plays");
+		assert_eq!(app.ui.focused(), Some(opener));
+		assert_eq!(*app.log.borrow(), ["closed"]);
+		app.ui
+			.update(super::MENU_BLINK_MS + super::MENU_FADE_MS + 1.0);
+		stencil_ui::run_callbacks(&mut app);
+		assert!(!app.ui.contains(handle.root));
+	}
+
+	#[test]
+	fn a_written_shortcut_becomes_keycaps() {
+		let (app, _, handle) = open(Menu::default().item(item("Copy").keys("⇧⌘C")));
+		let caps = app.ui.query_all(".mi > .sub .kbd").expect("parses");
+		let caps: Vec<String> = caps.iter().map(|&n| app.ui.text_content(n)).collect();
+		assert_eq!(caps, ["⇧", "⌘", "C"]);
+		assert!(handle.is_open(&app.ui));
 	}
 
 	#[test]

@@ -19,12 +19,22 @@
 	display: none;
 	outline: none;
 	pointer-events: none;
+	/* a thumbnail's shadow at rest, lifted under the pointer and pressed */
+	--tp-drop: 0 8px 22px -14px light-dark(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.85));
+	--tp-lift: 0 12px 28px -14px light-dark(rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.9));
+	--tp-press: 0 3px 10px -8px light-dark(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.85));
 	&.open,
 	&.zoom {
 		display: block;
 	}
 	&.zoom {
 		z-index: 0;
+	}
+	/* it takes the keys; the selected card is the focus indicator, never a ring around the whole overlay (the
+	   panel's edge used to clip it, a layout whose panel runs under its bar would show it) */
+	&:focus,
+	&:focus-visible {
+		box-shadow: none;
 	}
 	&.at-peek .tp-strip,
 	&.at-peek .tp-back,
@@ -66,18 +76,25 @@
 	}
 }
 
-/* ---------- Mission Control: every block of every tab, grouped by session */
+/* ---------- Mission Control: every block of every tab, grouped by session.
+   One centered column as wide as the busiest session's row (never past the
+   grid peek.rs laid out), so every heading shares its edges and the room
+   left over is split between the sides. */
 .tp-mc {
 	position: absolute;
 	inset: 0;
 	overflow-y: auto;
+	display: grid;
+	grid-template-columns: fit-content(var(--tp-grid-max));
+	justify-content: center;
+	align-content: start;
 	padding: 22px 16px 28px;
 	opacity: 0;
 	transform-origin: 50% 0;
 }
 .tp-group {
-	max-width: var(--tp-grid-max);
-	margin: 0 auto 22px;
+	min-width: 0;
+	margin: 0 0 22px;
 }
 .tp-gh {
 	display: flex;
@@ -180,35 +197,38 @@
 	background: var(--tv-bg);
 	box-shadow:
 		0 0 0 1px var(--tp-rim, var(--l2)),
-		0 8px 22px -14px rgba(0, 0, 0, 0.35);
-	transition:
-		transform 0.18s var(--ease),
-		box-shadow 0.18s var(--ease);
-	[data-theme='dark'] & {
+		var(--tp-drop);
+	/* the pointer's lift is a second hairline over the rim, on its own
+	   property: it eases away after the pointer, while the ring (the
+	   shadow, which the arrows move) lands and leaves at once */
+	outline: 1px solid transparent;
+	transition: outline-color 0.15s var(--ease);
+	&:hover {
+		outline-color: var(--l2);
 		box-shadow:
 			0 0 0 1px var(--tp-rim, var(--l2)),
-			0 10px 26px -14px rgba(0, 0, 0, 0.85);
-	}
-	&:hover {
-		transform: translateY(-2px);
-		box-shadow:
-			0 0 0 1px var(--tp-rim, var(--l3)),
-			0 12px 28px -14px rgba(0, 0, 0, 0.4);
+			var(--tp-lift);
+		transition: outline-color 0s;
 	}
 	&.alert {
 		box-shadow:
 			0 0 0 1px rgb(from var(--ink-pen) r g b/60%),
-			0 8px 22px -14px rgba(0, 0, 0, 0.35);
-	}
-	&.sel,
-	&.sel:hover {
-		box-shadow:
-			0 0 0 2px var(--accent),
-			0 0 0 5px rgb(from var(--accent) r g b/18%),
-			0 10px 26px -14px rgba(0, 0, 0, 0.4);
+			var(--tp-drop);
 	}
 	&:active {
-		transform: scale(0.985);
+		outline-color: var(--l3);
+		box-shadow:
+			0 0 0 1px var(--tp-rim, var(--l2)),
+			var(--tp-press);
+	}
+	&.sel,
+	&.sel:hover,
+	&.sel:active {
+		outline-color: transparent;
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%),
+			var(--tp-drop);
 	}
 }
 .tp-bh {
@@ -219,10 +239,33 @@
 	height: 22px;
 	padding: 0 7px;
 	font-size: 11.5px;
-	color: var(--t2);
+	position: relative;
+	/* the block's own name is its window chrome: the caption under the tab
+	   is the name to read, so the two never compete */
+	color: var(--t3);
 	background: var(--l1);
 	box-shadow: inset 0 -1px 0 var(--l1);
 	zoom: var(--tn-zoom, 1);
+	.tp-t {
+		font-weight: 400;
+	}
+	/* the pointer's tint: its own layer, eased away after the pointer */
+	&::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		background: var(--l1);
+		opacity: 0;
+		transition: opacity 0.15s var(--ease);
+	}
+	.tp-blk:hover &::after {
+		opacity: 1;
+		transition: opacity 0s;
+	}
+	.tp-blk:active &::after {
+		background: var(--l2);
+	}
 	.tp-dk .tn-dk {
 		--dk: 14px;
 	}
@@ -251,39 +294,36 @@
 	background: var(--tv-bg);
 	box-shadow:
 		0 0 0 1px var(--tp-rim, var(--l2)),
-		0 8px 22px -14px rgba(0, 0, 0, 0.35);
-	transition:
-		transform 0.18s var(--ease),
-		box-shadow 0.18s var(--ease);
-	[data-theme='dark'] & {
+		var(--tp-drop);
+	/* the pointer's lift and the ring, on separate properties as .tp-blk's */
+	outline: 1px solid transparent;
+	transition: outline-color 0.15s var(--ease);
+	.tp-card:hover & {
+		outline-color: var(--l2);
 		box-shadow:
 			0 0 0 1px var(--tp-rim, var(--l2)),
-			0 10px 26px -14px rgba(0, 0, 0, 0.85);
-	}
-	.tp-card:hover & {
-		box-shadow:
-			0 0 0 1px var(--tp-rim, var(--l3)),
-			0 12px 28px -14px rgba(0, 0, 0, 0.4);
-		[data-theme='dark'] & {
-			box-shadow:
-				0 0 0 1px var(--tp-rim, var(--l3)),
-				0 14px 32px -14px rgba(0, 0, 0, 0.9);
-		}
+			var(--tp-lift);
+		transition: outline-color 0s;
 	}
 	.tp-card.alert & {
 		box-shadow:
 			0 0 0 1px rgb(from var(--ink-pen) r g b/60%),
-			0 8px 22px -14px rgba(0, 0, 0, 0.35);
-	}
-	.tp-card.sel &,
-	.tp-card.sel:hover & {
-		box-shadow:
-			0 0 0 2px var(--accent),
-			0 0 0 5px rgb(from var(--accent) r g b/18%),
-			0 10px 26px -14px rgba(0, 0, 0, 0.4);
+			var(--tp-drop);
 	}
 	.tp-card:active & {
-		transform: scale(0.985);
+		outline-color: var(--l3);
+		box-shadow:
+			0 0 0 1px var(--tp-rim, var(--l2)),
+			var(--tp-press);
+	}
+	.tp-card.sel &,
+	.tp-card.sel:hover &,
+	.tp-card.sel:active & {
+		outline-color: transparent;
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%),
+			var(--tp-drop);
 	}
 }
 
@@ -363,6 +403,9 @@
 	font-size: 12.5px;
 	color: var(--t2);
 	zoom: var(--tn-zoom, 1);
+	.tp-card:hover & {
+		color: var(--t1);
+	}
 }
 .tp-dk {
 	display: inline-flex;
@@ -379,6 +422,23 @@
 	text-overflow: ellipsis;
 	font-weight: 500;
 	letter-spacing: -0.003em;
+	/* a title peek.rs fills as a path (place.rs: its parents, then its
+	   leaf) gives way in the middle: the parents shorten, the leaf stays */
+	&:has(> .leaf) {
+		display: flex;
+	}
+	> .dim {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	> .leaf {
+		flex: none;
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
 	.tp-card.cur &,
 	.tp-tab.cur .tp-cap &,
 	.tp-blk.cur & {

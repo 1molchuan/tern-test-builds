@@ -5,6 +5,72 @@
 .tn-pane.git .tn-body {
 	background: var(--tv-bg);
 }
+/* the raised face of a segmented control's chosen segment, shared by the block's header, sheets and
+   dialogs: a card lifted by a contact shadow in light, by a top light in dark, in a hairline */
+:root {
+	--gb-thumb: light-dark(var(--card), var(--raise));
+	--gb-thumb-shadow:
+		0 1px 2px light-dark(rgb(0 0 0/8%), transparent),
+		inset 0 1px 0 light-dark(transparent, rgb(255 255 255/8%)),
+		0 0 0 1px light-dark(var(--l1), var(--l2));
+}
+/* segmented tracks (the kit's Segmented at the block's compact tier, 24px in a radius of 7): the
+   diff header's view and side. Equal segments under one thumb, which travels on a spring; a press
+   tints on the pointer's frame, the thumb follows on release. (The sheets' list / tree track,
+   git-inspector.css, and the dialogs' tabs, git-dialog.css, wear the same face without a thumb.) */
+.gb-surface .kd-seg,
+.gb-surface .kd-sides {
+	position: relative;
+	display: grid;
+	grid-template-columns: repeat(var(--n), 1fr);
+	height: 24px;
+	padding: 2px;
+	border-radius: 7px;
+	background: var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l1);
+	flex: none;
+	button {
+		position: relative;
+		z-index: 1;
+		height: 20px;
+		padding: 0 7px;
+		border-radius: 5px;
+		font-size: 12px;
+		font-weight: 500;
+		color: var(--t3);
+		text-align: center;
+		white-space: nowrap;
+		transition:
+			color 0.15s var(--ease),
+			background-color 0.3s var(--out);
+		&:hover {
+			color: var(--t2);
+			transition:
+				color 0s,
+				background-color 0.3s var(--out);
+		}
+		&:active {
+			color: var(--t1);
+			background-color: var(--l1);
+			transition: none;
+		}
+		&.on {
+			color: var(--t1);
+			background-color: transparent;
+		}
+	}
+	.mthumb {
+		position: absolute;
+		top: 2px;
+		bottom: 2px;
+		left: 2px;
+		width: calc((100% - 4px) / var(--n));
+		border-radius: 5px;
+		background: var(--gb-thumb);
+		box-shadow: var(--gb-thumb-shadow);
+		transition: transform 0.4s spring(400ms, 0.15);
+	}
+}
 .gb {
 	position: relative;
 	flex: 1;

@@ -607,6 +607,19 @@
 	background: none;
 	color: var(--t2);
 }
+/* a terminal's page answers with ink: where no plate shows under the pointer a press adds
+   none, and nothing dips */
+.sf-chat-console .sf-tool.collapsible > .sf-tool-head:active:not(:has(button:active)),
+.sf-chat-console .sf-tool-more:active {
+	background: none;
+}
+.sf-chat-console .sf-tool-more:active,
+.sf-chat-console .sf-tool :is(.sf-ansi-more, .sf-code-more):active,
+.sf-chat-console [data-role='omp.composer.stop']:active,
+.sf-chat-console [data-role='omp.composer.send']:active .kbd {
+	transform: none;
+	scale: none;
+}
 .sf-chat-console .sf-tool-more .kbd {
 	height: auto;
 	min-width: 0;
@@ -674,11 +687,7 @@
 	color: var(--omp-mdLink, var(--accent-ink));
 	box-shadow: none;
 	text-decoration: underline;
-	text-decoration-color: color-mix(
-		in srgb,
-		var(--omp-mdLink, var(--accent-ink)) 38%,
-		transparent
-	);
+	text-decoration-color: color-mix(in srgb, var(--omp-mdLink, var(--accent-ink)) 38%, transparent);
 }
 .sf-chat-console .sf-md .md a:hover {
 	box-shadow: none;
@@ -1450,6 +1459,7 @@
 .sf-chat-console
 	.sf-row:is([data-role='omp.composer.model'], [data-role='omp.composer.effort']):active {
 	transform: none;
+	scale: none;
 }
 .sf-chat-console .sf-row[data-role='omp.composer.model'] {
 	color: var(--t1);

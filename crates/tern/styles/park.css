@@ -107,6 +107,14 @@
 	html.tn-dragging & {
 		opacity: 1;
 	}
+	/* it is there with the pointer at once, and fades as the pointer leaves */
+	.pk-pile:hover & {
+		transition:
+			transform 0.22s var(--out),
+			opacity 0s,
+			background 0.15s var(--ease),
+			box-shadow 0.15s var(--ease);
+	}
 	.pk-pile.drop & {
 		transform: scale(1.45);
 		opacity: 1;
@@ -162,8 +170,24 @@
 		0 4px 10px -6px rgba(0, 0, 0, 0.45);
 	pointer-events: auto;
 	cursor: default;
+	transition:
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&:hover {
 		color: var(--t1);
+		transition:
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
+	}
+	&:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%),
+			0 4px 10px -6px rgba(0, 0, 0, 0.45);
 	}
 	&.off {
 		display: none;
@@ -198,6 +222,18 @@
 	transition: transform 0.42s var(--out);
 	pointer-events: auto;
 	cursor: default;
+	/* the keyboard's ring is the card's, in its paper's tone as the hand's selected card, not the slot's (a box
+	   reaching under the edge) */
+	&:focus-visible {
+		box-shadow: none;
+		.pk-c {
+			box-shadow:
+				inset 0 1px 0 var(--pk-edge),
+				0 0 0 2px var(--pk-ring),
+				0 0 0 5px rgb(from var(--pk-ring) r g b/22%),
+				0 6px 16px -10px var(--pk-drop);
+		}
+	}
 	/* the slot reaches over its lifted picture, so the pointer can follow it */
 	&:hover::before {
 		content: '';
@@ -399,11 +435,19 @@
 	}
 }
 /* the card under the pointer and the hand's selected card come up out of
-   an idle card's dim */
+   an idle card's dim: at once with the pointer, sinking back over .15s as
+   it leaves (a card changing state keeps the paper's slower ease) */
 .pk-card:hover .pk-c.idle,
 .pk-hc:hover .pk-c.idle,
 .pk-hc.sel .pk-c.idle {
 	--pk-dim: 8%;
+}
+.pk-c.idle::after {
+	transition-duration: 0.15s;
+}
+.pk-card:hover .pk-c.idle::after,
+.pk-hc:hover .pk-c.idle::after {
+	transition-duration: 0s;
 }
 .pk-ix {
 	display: flex;

@@ -400,7 +400,12 @@
 }
 
 /* ---------- back to live: a faint round arrow button that unfolds into a
-   glass pill (arrow · "N lines below") only under the pointer */
+   glass pill (arrow · "N lines below") only under the pointer. It floats, so
+   it takes the host's floating material and shadow step where the host names
+   one (--pop-glass, --pop-filter, --pop-shadow), its own glass otherwise.
+   Scrolling back shows it, many times a day: a 100ms fade, no travel. It
+   lights under the pointer at once and eases back over .15s (the label folds
+   away in .2s); the press lands on its frame, the release takes .3s */
 .tv-back {
 	position: absolute;
 	right: calc(12px + var(--tv-aside, 0px));
@@ -417,24 +422,40 @@
 	color: var(--t2);
 	cursor: default;
 	opacity: 0.45;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 12px 30px -14px rgba(0, 0, 0, 0.4),
-		inset 0 1px 0 var(--glass-hi);
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	--tv-float-shadow:
+		0 0 0 1px var(--l2), 0 12px 30px -14px rgba(0, 0, 0, 0.4), inset 0 1px 0 var(--glass-hi);
+	box-shadow: var(--pop-shadow, var(--tv-float-shadow));
 	transition:
 		color 0.15s var(--ease),
-		opacity 0.3s var(--ease),
-		transform 0.15s var(--ease);
-	animation: tvBack 0.3s var(--out);
+		opacity 0.15s var(--ease),
+		box-shadow 0.15s var(--ease),
+		transform 0.3s var(--out);
+	animation: tvBack 0.1s var(--ease);
 	&:hover {
 		color: var(--t1);
 		opacity: 1;
+		transition:
+			color 0s,
+			opacity 0s,
+			box-shadow 0.15s var(--ease),
+			transform 0.3s var(--out);
 	}
 	&:active {
 		transform: scale(0.97);
+		transition:
+			color 0s,
+			opacity 0s,
+			transform 0.1s var(--out);
+	}
+	&:focus-visible {
+		outline: none;
+		opacity: 1;
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%);
 	}
 	.ico {
 		flex: none;
@@ -448,14 +469,18 @@
 		overflow: hidden;
 		white-space: nowrap;
 		transition:
-			max-width 0.4s var(--out),
-			padding 0.4s var(--out),
-			opacity 0.25s var(--ease);
+			max-width 0.2s var(--ease),
+			padding 0.2s var(--ease),
+			opacity 0.15s var(--ease);
 	}
 	&:hover .lbl {
 		max-width: 160px;
 		padding: 0 4px 0 6px;
 		opacity: 1;
+		transition:
+			max-width 0.4s var(--out),
+			padding 0.4s var(--out),
+			opacity 0.25s var(--ease);
 	}
 	/* the phone's label (below) */
 	.latest,
@@ -547,7 +572,6 @@ html.tn-phone .tv.live .tv-back {
 @keyframes tvBack {
 	from {
 		opacity: 0;
-		transform: translateY(6px) scale(0.96);
 	}
 }
 
@@ -675,13 +699,13 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 	border-radius: 999px;
 	overflow: hidden;
 	color: var(--t1);
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(24px) saturate(180%);
-	backdrop-filter: blur(24px) saturate(180%);
-	box-shadow:
-		0 0 0 1px var(--l2),
-		0 12px 30px -14px rgba(0, 0, 0, 0.4),
-		inset 0 1px 0 var(--glass-hi);
+	/* the host's floating material and shadow step, as the back pill */
+	background: var(--pop-glass, var(--pop-bg));
+	-webkit-backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	backdrop-filter: var(--pop-filter, blur(24px) saturate(180%));
+	--tv-float-shadow:
+		0 0 0 1px var(--l2), 0 12px 30px -14px rgba(0, 0, 0, 0.4), inset 0 1px 0 var(--glass-hi);
+	box-shadow: var(--pop-shadow, var(--tv-float-shadow));
 	opacity: 0;
 	transform: translateY(6px);
 	pointer-events: none;
@@ -767,11 +791,12 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 	}
 }
 
-/* ---------- overlay scrollbar: appears while scrolling (.on) or when the
-   pointer nears the right edge, fades after; the thumb widens under the
-   pointer and while dragged. The bar is the thumb's track (2px short of
-   each end); its hover backdrop (::before) runs the pane's full height so
-   the pane's rounded corners shape it */
+/* ---------- overlay scrollbar: appears on the frame of the scroll (.on) or
+   when the pointer nears the right edge, fades after; the thumb brightens
+   and widens under the pointer at once and while dragged, and eases back
+   over .15s. The bar is the thumb's track (2px short of each end); its hover
+   backdrop (::before) runs the pane's full height so the pane's rounded
+   corners shape it */
 .tv-bar {
 	position: absolute;
 	top: 2px;
@@ -802,7 +827,7 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 	&:hover,
 	&.drag {
 		opacity: 1;
-		transition: opacity 0.12s var(--ease);
+		transition: opacity 0s;
 	}
 	&.never {
 		display: none;
@@ -811,6 +836,7 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 	&.drag::before {
 		background: var(--l1);
 		box-shadow: inset 1px 0 0 var(--l1);
+		transition: background 0s;
 	}
 }
 .tv-thumb {
@@ -829,6 +855,10 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 		right: 3px;
 		width: 8px;
 		background: var(--ink2);
+		transition:
+			width 0s,
+			right 0s,
+			background 0s;
 	}
 }
 /* marks (Grid::set_marks): a chat's prompts as a minimap of dashes that
@@ -853,13 +883,18 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 	&:hover .tv-thumb,
 	&.drag .tv-thumb {
 		opacity: 1;
-		transition: opacity 0.12s var(--ease);
+		transition:
+			opacity 0s,
+			background 0.15s var(--ease);
 	}
 	&:hover .tv-thumb,
 	&.drag .tv-thumb {
 		right: 2px;
 		width: 10px;
 		background: var(--l3);
+		transition:
+			opacity 0s,
+			background 0s;
 	}
 }
 /* placed by Grid::sync_ticks with transform: translateY(…), which moves a
@@ -891,6 +926,9 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 	&:hover::before {
 		width: 12px;
 		background: var(--t1);
+		transition:
+			width 0.18s var(--out),
+			background 0s;
 	}
 	&.on:hover::before {
 		background: var(--accent);

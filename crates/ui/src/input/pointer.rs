@@ -164,6 +164,7 @@ pub(super) fn down<A: HasUi>(app: &mut A, hit: Option<NodeId>, mut p: PointerInp
 		return true;
 	}
 	if primary {
+		focus::pointer_pressed(doc);
 		set_chain(doc, ChainKind::Active, hit);
 	}
 	let mut down = event(EventKind::PointerDown, target, &p);

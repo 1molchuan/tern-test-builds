@@ -3868,7 +3868,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	use stencil_editor::{ContextCommand as C, encoding_entries, line_ending_entries};
 	use stencil_tern_icons::Icon;
 
-	use super::{commands::Command, keymap::chord_label, menus::item};
+	use super::{commands::Command, menus::item};
 	if app.session.focus_id() != Some(id) {
 		app.session.focus(id);
 		app.render();
@@ -3887,7 +3887,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 		if keys.is_empty() {
 			row
 		} else {
-			row.sub(chord_label(keys))
+			row.sub(super::menus::spelled(keys))
 		}
 	};
 	let (mut items, invoker) = match at {
@@ -4028,7 +4028,7 @@ fn block_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		items.push(
 			MenuItem::new("Reveal in Files")
 				.lead(Command::RevealActiveFile.icon())
-				.sub(Command::RevealActiveFile.shortcut())
+				.sub(super::menus::keycaps(Command::RevealActiveFile))
 				.on_click(|app: &mut Tern| Command::RevealActiveFile.run(app)),
 		);
 		if local {
@@ -4138,7 +4138,7 @@ fn action_item(
 		.lead(icon)
 		.on_click(move |app: &mut Tern| action(app, id, what));
 	match command_of(what) {
-		Some(command) => row.sub(command.shortcut()),
+		Some(command) => row.sub(super::menus::keycaps(command)),
 		None => row,
 	}
 }
@@ -4186,7 +4186,7 @@ fn entry_items(id: u64, entries: Vec<stencil_editor::MenuEntry>) -> Vec<MenuItem
 				.disabled(!e.enabled)
 				.on_click(move |app: &mut Tern| action(app, id, what));
 			if let Some(command) = command_of(what) {
-				row = row.sub(command.shortcut());
+				row = row.sub(super::menus::keycaps(command));
 			}
 			if e.radio {
 				row.radio(e.checked)

@@ -19,8 +19,10 @@
 	background: light-dark(var(--pop-bg), var(--raise));
 	-webkit-backdrop-filter: blur(18px) saturate(130%) analytic-lens(12px, 1px 1px 1px);
 	backdrop-filter: blur(18px) saturate(130%) analytic-lens(12px, 1px 1px 1px);
+	/* the hairline that sets the bar off the page: a chat style may weigh it per theme */
+	--composer-ring: var(--l2);
 	box-shadow:
-		0 0 0 1px var(--l2),
+		0 0 0 1px var(--composer-ring),
 		var(--composer-shadow),
 		inset 0 1px 0 var(--glass-hi);
 	transform-origin: 50% 100%;
@@ -31,7 +33,7 @@
 	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 	box-shadow:
-		0 0 0 1px var(--l2),
+		0 0 0 1px var(--composer-ring),
 		0 12px 30px -16px rgba(0, 0, 0, 0.6),
 		inset 0 1px 0 var(--glass-hi);
 }
@@ -85,28 +87,28 @@
 .sf-col[data-role='omp.editor.bash'] {
 	box-shadow:
 		inset 2px 0 0 var(--omp-bashMode, var(--warn)),
-		0 0 0 1px var(--l2),
+		0 0 0 1px var(--composer-ring),
 		var(--composer-shadow),
 		inset 0 1px 0 var(--glass-hi);
 }
 .sf-col[data-role='omp.editor.python'] {
 	box-shadow:
 		inset 2px 0 0 var(--omp-pythonMode, var(--sf-info)),
-		0 0 0 1px var(--l2),
+		0 0 0 1px var(--composer-ring),
 		var(--composer-shadow),
 		inset 0 1px 0 var(--glass-hi);
 }
 [data-theme='dark'] .sf-col[data-role='omp.editor.bash'] {
 	box-shadow:
 		inset 2px 0 0 var(--omp-bashMode, var(--warn)),
-		0 0 0 1px var(--l2),
+		0 0 0 1px var(--composer-ring),
 		var(--composer-shadow-dark),
 		inset 0 1px 0 var(--glass-hi);
 }
 [data-theme='dark'] .sf-col[data-role='omp.editor.python'] {
 	box-shadow:
 		inset 2px 0 0 var(--omp-pythonMode, var(--sf-info)),
-		0 0 0 1px var(--l2),
+		0 0 0 1px var(--composer-ring),
 		var(--composer-shadow-dark),
 		inset 0 1px 0 var(--glass-hi);
 }
@@ -123,7 +125,8 @@
    accent, all of it in error past omp's `bad` threshold). omp's boundary
    icons stand just above the line, clear of it: the line lies on the bar's
    own ring, which can't break for them, so it runs unbroken. The share at
-   the fill's end and the window at the line's end read faintly at rest;
+   the fill's end and the window at the line's end read as quiet meta at rest
+   (--t3, never fainter: they are 10px);
    hovering the box over it thickens the line, lifts the icons over ticks and
    brings the share and window to full ink. The box (what hovers and clicks)
    ends 2px under the line, so a click on the composer's text never opens
@@ -200,22 +203,21 @@
 	position: absolute;
 	top: -1px;
 	font: 500 10px/11px var(--tv-font, var(--mono));
-	opacity: 0.45;
-	transition: opacity 0.18s var(--ease);
+	font-variant-numeric: tabular-nums;
+	color: var(--t3);
+	transition: color 0.15s var(--ease);
 }
 [data-role='omp.composer.context'] .sf-mt-lbl {
 	left: calc(var(--sf-meter) * 100%);
 	width: 32px;
 	margin-left: -16px;
 	text-align: center;
-	color: var(--t1);
 }
 [data-role='omp.composer.context'][data-level='bad'] .sf-mt-lbl {
 	color: var(--bad);
 }
 [data-role='omp.composer.context'] .sf-mt-total {
 	right: 0;
-	color: var(--t3);
 }
 [data-role='omp.composer.context']:hover .sf-mt-track {
 	top: 11px;
@@ -240,7 +242,11 @@
 	opacity: 1;
 }
 [data-role='omp.composer.context']:hover :is(.sf-mt-lbl, .sf-mt-total) {
-	opacity: 1;
+	color: var(--t1);
+	transition-duration: 0s;
+}
+[data-role='omp.composer.context'][data-level='bad']:hover .sf-mt-lbl {
+	color: var(--bad);
 }
 /* the running turn's comet: a short ink stretch sweeping the line, light on dark and dark on light; ink, not
    the accent, so it adds motion without adding color to a bar whose chips already carry the theme's
@@ -341,6 +347,7 @@
 }
 [data-role='omp.composer.crumb']:hover {
 	color: var(--t1);
+	transition-duration: 0s;
 }
 [data-role='omp.composer.crumb']::after {
 	content: '›';
@@ -372,14 +379,19 @@
 	transition:
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease),
-		transform 0.1s var(--ease);
+		transform 0.3s var(--out);
 }
 .sf-row[data-role='omp.composer.exit']:hover {
 	background: var(--l2);
 	color: var(--t1);
+	transition:
+		background-color 0s,
+		color 0s,
+		transform 0.3s var(--out);
 }
 .sf-row[data-role='omp.composer.exit']:active {
 	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
 }
 [data-role='omp.composer.exit'] .kbd {
 	height: 15px;
@@ -509,7 +521,8 @@
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 }
-/* chips: 24px, radius 8, a whisper of fill; hover lifts, a press gives */
+/* chips: 24px, radius 8, a whisper of fill; hover lifts, a press gives (the bar's fold rule
+   below times both: the press is `scale`, the fold keeps `transform`) */
 .sf-row[data-role='omp.composer.model'],
 .sf-row[data-role='omp.composer.effort'] {
 	flex: none;
@@ -522,23 +535,15 @@
 	letter-spacing: -0.003em;
 	color: var(--t2);
 	white-space: nowrap;
-	transition:
-		background-color 0.15s var(--ease),
-		color 0.15s var(--ease),
-		transform 0.1s var(--ease);
 }
 .sf-row[data-role='omp.composer.model']:hover,
 .sf-row[data-role='omp.composer.effort']:hover {
 	background: var(--l2);
 	color: var(--t1);
-	transition:
-		background-color 0s,
-		color 0s,
-		transform 0.1s var(--ease);
 }
 .sf-row[data-role='omp.composer.model']:active,
 .sf-row[data-role='omp.composer.effort']:active {
-	transform: scale(0.97);
+	scale: 0.97;
 }
 /* model: ✦ name ⌄, the name in full ink, truncating once nothing else in the bar can go */
 .sf-row[data-role='omp.composer.model'] {
@@ -563,9 +568,11 @@
 	height: 13px;
 	border-radius: 50%;
 	cursor: pointer;
+	transition: box-shadow 0.15s var(--ease);
 }
 .sf-effort[data-role='omp.composer.model.effort']:hover {
 	box-shadow: 0 0 0 3px var(--l2);
+	transition-duration: 0s;
 }
 .sf-effort[data-role='omp.composer.model.effort']:hover .sf-eff .track {
 	stroke: var(--l4);
@@ -631,6 +638,10 @@
 .sf-status[data-role='omp.composer.extras'] .sf-seg.sf-act:hover {
 	background: var(--l1);
 	color: var(--t1);
+	transition-duration: 0s;
+}
+.sf-status[data-role='omp.composer.extras'] .sf-seg.sf-act:active {
+	background: var(--l2);
 }
 /* place: the folder the session works in (the host's `.sf-place`, the view's
    deco before the facts), drawn as a fact. It gives way first: its leading
@@ -689,7 +700,9 @@
 [data-role='omp.composer.usage'][data-tone='error'] {
 	color: var(--bad);
 }
-/* Send keycap, or Stop while a turn runs. Cancellation is visible on the first frame. */
+/* Send keycap, or Stop while a turn runs. Cancellation is visible on the first frame. The
+   tint lands with the pointer and eases away; a press dips the button on the same frame
+   (`scale`: the bar's fold keeps `transform`) and the release pushes back */
 [data-role='omp.composer.send'] .kbd {
 	height: 24px;
 	min-width: 28px;
@@ -698,10 +711,28 @@
 	color: var(--t3);
 	background: var(--l1);
 	box-shadow: inset 0 0 0 1px var(--l2);
+	transition:
+		height 0.32s var(--ease),
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		scale 0.3s var(--out);
 }
 [data-role='omp.composer.send']:hover .kbd {
 	color: var(--t1);
 	background: var(--l2);
+	transition:
+		height 0.32s var(--ease),
+		background-color 0s,
+		color 0s,
+		scale 0.3s var(--out);
+}
+[data-role='omp.composer.send']:active .kbd {
+	scale: 0.95;
+	transition:
+		height 0.32s var(--ease),
+		background-color 0s,
+		color 0s,
+		scale 0.1s var(--out);
 }
 [data-role='omp.composer.stop'] {
 	display: inline-flex;
@@ -717,6 +748,9 @@
 }
 [data-role='omp.composer.stop']:hover {
 	background: rgb(from var(--sf-bad) r g b/14%);
+}
+[data-role='omp.composer.stop']:active {
+	scale: 0.95;
 }
 /* attachments: a row of 44px tiles above the text, each a preview (the image,
    or a pasted text's leading lines as a tiny page) beside its `#N` token and
@@ -926,7 +960,9 @@
 		opacity 0.22s var(--ease) 0.1s,
 		transform 0.32s var(--ease);
 }
-/* the chips, facts and send fade and sink; their boxes, and so the usage, stay put */
+/* the chips, facts and send fade and sink; their boxes, and so the usage, stay put. The same
+   list times the chips' and Stop's pointer feedback: tints ease away over .15s and land at
+   once under the pointer, a press dips on the pointerdown frame and releases over .3s */
 .sf-row[data-role='omp.composer.bar']
 	> :is(
 		[data-role='omp.composer.model'],
@@ -942,7 +978,39 @@
 		transform 0.32s var(--ease),
 		height 0.32s var(--ease),
 		background-color 0.15s var(--ease),
-		color 0.15s var(--ease);
+		box-shadow 0.15s var(--ease),
+		color 0.15s var(--ease),
+		scale 0.3s var(--out);
+}
+.sf-row[data-role='omp.composer.bar']
+	> :is(
+		[data-role='omp.composer.model'],
+		[data-role='omp.composer.effort'],
+		[data-role='omp.composer.stop']
+	):hover {
+	transition:
+		opacity 0.16s var(--ease),
+		transform 0.32s var(--ease),
+		height 0.32s var(--ease),
+		background-color 0s,
+		box-shadow 0s,
+		color 0s,
+		scale 0.3s var(--out);
+}
+.sf-row[data-role='omp.composer.bar']
+	> :is(
+		[data-role='omp.composer.model'],
+		[data-role='omp.composer.effort'],
+		[data-role='omp.composer.stop']
+	):active {
+	transition:
+		opacity 0.16s var(--ease),
+		transform 0.32s var(--ease),
+		height 0.32s var(--ease),
+		background-color 0s,
+		box-shadow 0s,
+		color 0s,
+		scale 0.1s var(--out);
 }
 .sf-folded
 	.sf-row[data-role='omp.composer.bar']
@@ -1007,6 +1075,9 @@
 	background: var(--l1);
 	box-shadow: none;
 	color: var(--t1);
+}
+[data-role='omp.hud.activity'] .sf-ck-pill:active {
+	background: var(--l2);
 }
 [data-role='omp.hud.activity'] .sf-ck-pill .n {
 	color: var(--t4);
@@ -1111,10 +1182,23 @@
 	border-radius: 999px;
 	font: 500 11.5px/1 var(--sans);
 	color: var(--t3);
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 }
 [data-role='omp.queue.edit']:hover {
 	background: var(--l2);
 	color: var(--t1);
+	transition:
+		background-color 0s,
+		color 0s,
+		transform 0.3s var(--out);
+}
+[data-role='omp.queue.edit']:active {
+	background: var(--l3);
+	transform: scale(0.97);
+	transition: transform 0.1s var(--out);
 }
 [data-role='omp.queue.edit'] .kbd {
 	height: 15px;

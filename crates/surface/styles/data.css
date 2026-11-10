@@ -55,13 +55,14 @@
 	user-select: none;
 	-webkit-user-select: none;
 	transition:
-		background 0.15s,
-		color 0.15s;
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease);
 }
 .sf-ansi-more:hover,
 .sf-code-more:hover {
 	background: var(--l1);
 	color: var(--t1);
+	transition-duration: 0s;
 }
 .sf-ansi-more:focus-visible,
 .sf-code-more:focus-visible {
@@ -136,6 +137,12 @@
 	min-width: 0;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
+}
+/* a machine value's facts (`$0.19 · 5 req · 7 tools`, each with its dot: kinds/data.rs) stay whole:
+   the line breaks between two, never inside one, unless one alone is longer than the line */
+.sf-kv-v > .sf-fact {
+	display: inline-block;
+	max-width: 100%;
 }
 .sf-kv.inline {
 	display: flex;
@@ -254,12 +261,9 @@
 	font-family: var(--tv-font, var(--mono));
 	font-size: 12.5px;
 }
-/* rows: a selectable table's rows tint on hover and press (the press arrives at once, both leave
-   over .15s); the selected row is the accent tint with a 2px leading bar (list.css .sf-item.sel);
-   a disabled row dims */
-.sf-tbl-body > .sf-tbl-row {
-	transition: background-color 0.15s var(--ease);
-}
+/* rows: a selectable table's rows tint on hover and press, landing and leaving with the pointer
+   (no fade: one would trail the selection down the rows behind the arrow keys); the selected row
+   is the accent tint with a 2px leading bar (list.css .sf-item.sel); a disabled row dims */
 /* a selectable table's rows are controls, as list items are: a double click activates the row
    instead of selecting a word (Copy row is on its menu) */
 .sf-table.selectable .sf-tbl-body > .sf-tbl-row {
@@ -271,11 +275,9 @@
 }
 .sf-table.selectable .sf-tbl-body > .sf-tbl-row:not(.dis):hover {
 	background-color: var(--l1);
-	transition: none;
 }
 .sf-table.selectable .sf-tbl-body > .sf-tbl-row:not(.dis):active {
 	background-color: var(--l2);
-	transition: none;
 }
 .sf-tbl-body > .sf-tbl-row.sel,
 .sf-table.selectable .sf-tbl-body > .sf-tbl-row.sel:hover {
@@ -645,7 +647,6 @@
 	padding: 0 6px 0 calc(var(--d) * 14px);
 	border-radius: 5px;
 	white-space: nowrap;
-	transition: background-color 0.12s;
 }
 .sf-tree-row:hover {
 	background-color: var(--l1);

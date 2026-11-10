@@ -163,6 +163,9 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	background: none;
 	border-radius: 0;
 	transition: opacity 0.3s var(--ease);
+	/* the buttons' hover plate (layouts.css) travels this strip's pitch: 20px buttons, 6px apart */
+	--hp-gap: 6px;
+	--hp-d: 26px;
 }
 .tn-stage .tn-pane {
 	&.pip {
@@ -199,8 +202,17 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 			}
 		}
 	}
-	&.pip-glance .tn-zoomb {
-		display: none;
+	/* without the zoom button, close is the plate's second stop */
+	&.pip-glance {
+		.tn-zoomb {
+			display: none;
+		}
+		.tn-head > .tn-close {
+			--hp-x: var(--hp-d);
+		}
+		> .tn-head:has(> .tn-hb:hover):has(> .tn-close:hover) {
+			--hp-to: var(--hp-d);
+		}
 	}
 	&.pip-focus .tn-head::before {
 		content: '';
@@ -210,7 +222,6 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 		top: 0;
 		height: 1px;
 		background: var(--grad);
-		opacity: 0.85;
 	}
 	&.pip {
 		&.on .tn-head {
@@ -225,13 +236,14 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	}
 }
 
-/* the owner under a hovered PiP */
+/* the owner under a hovered PiP: ringed with the pointer at once, let go over .15s */
 .tn-stage .tn-pane {
 	.tn-body {
 		transition: box-shadow 0.15s var(--ease);
 	}
 	&.pip-owner .tn-body {
 		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		transition: box-shadow 0s;
 	}
 }
 
@@ -388,6 +400,19 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 	}
 	&:hover {
 		color: var(--t1);
+		transition:
+			color 0s,
+			background 0s;
+	}
+	&:active {
+		background: light-dark(rgb(from var(--pop-bg) r g b/74%), rgb(from var(--pop-bg) r g b/82%));
+	}
+	&:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%),
+			0 8px 24px -8px rgba(0, 0, 0, 0.3),
+			inset 0 1px 0 var(--glass-hi);
 	}
 	.ico {
 		width: 10px;
@@ -431,11 +456,28 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 		0 0 0 1px var(--l2),
 		0 6px 16px -6px rgba(0, 0, 0, 0.3),
 		inset 0 1px 0 var(--glass-hi);
+	transition:
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
 	&.on {
 		display: flex;
 	}
 	&:hover {
 		color: var(--t1);
+		transition:
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.97);
+		transition: transform 0.1s var(--out);
+	}
+	&:focus-visible {
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b/18%),
+			0 6px 16px -6px rgba(0, 0, 0, 0.3),
+			inset 0 1px 0 var(--glass-hi);
 	}
 }
 .tn-drop.float {

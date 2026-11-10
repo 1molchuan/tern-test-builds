@@ -976,11 +976,11 @@ pub struct InputState {
 	moved_all: bool,
 	/// Scratch of [`crate::paint::shows_moves`].
 	moved_seen: rustc_hash::FxHashSet<NodeId>,
-	/// The last user focus change was a click (Blink `LastFocusType() ==
-	/// kMouse`).
+	/// A pointer pressed or moved focus last (Blink `LastFocusType() ==
+	/// kMouse`, and any primary press: `focus::pointer_pressed`).
 	last_focus_mouse: bool,
-	/// A key without Control/Option/Command went down since the last click
-	/// focus change (Blink `HadKeyboardEvent`).
+	/// A key without Control/Option/Command went down since the last primary
+	/// press (Blink `HadKeyboardEvent`).
 	had_keyboard_event: bool,
 	/// The window is not key (no caret blinking).
 	window_blurred: bool,

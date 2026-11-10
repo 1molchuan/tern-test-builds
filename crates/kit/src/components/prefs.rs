@@ -809,10 +809,21 @@ pub fn set_query<A: PrefsApp>(app: &mut A, query: &str) {
 pub fn sync<A: PrefsApp>(app: &mut A) {
 	let root = app.prefs().root;
 	let Some(page) = app.prefs().page else {
-		app.ui().remove_class(root, "on");
+		let ui = app.ui();
+		// Just closed: `leaving` marks the root for a host that fades its
+		// sheet out (it must keep the sheet's box itself; unstyled, the
+		// page is simply gone).
+		if ui.has_class(root, "on") {
+			ui.remove_class(root, "on");
+			ui.add_class(root, "leaving");
+			ui.after(LEAVE_MS, move |app: &mut A| {
+				app.ui().remove_class(root, "leaving");
+			});
+		}
 		app.prefs().shown = None;
 		return;
 	};
+	app.ui().remove_class(root, "leaving");
 	app.ui().add_class(root, "on");
 	let moved = face(app, page);
 	rebuild(app, page);
@@ -938,6 +949,7 @@ fn rebuild<A: PrefsApp>(app: &mut A, page: A::Page) {
 	}
 	app.ui()
 		.scroll_to(scroll, 0.0, top, ScrollBehavior::Instant);
+	reveal_tab(app);
 	let key = app.key();
 	app.prefs().shown = Some((page, key, searching, rev, level));
 	if !searching && let Some(land) = app.prefs().land.take() {
@@ -951,8 +963,34 @@ fn rebuild<A: PrefsApp>(app: &mut A, page: A::Page) {
 	}
 }
 
+/// Brings the open page's icon into view in a sheet's strip, which a host
+/// may let scroll sideways when it is too narrow for every page. The
+/// stacked list keeps its own offset.
+fn reveal_tab<A: PrefsApp>(app: &mut A) {
+	let p = app.prefs();
+	if p.form != Form::Sheet || p.stacked {
+		return;
+	}
+	let groups = p.groups;
+	let ui = app.ui();
+	// `.pf-groups > .pf-group > .pf-items > .nav-row`
+	let on = ui
+		.children(groups)
+		.iter()
+		.filter_map(|&g| ui.children(g).last().copied())
+		.flat_map(|items| ui.children(items).to_vec())
+		.find(|&n| ui.has_class(n, "on"));
+	if let Some(on) = on {
+		ui.scroll_into_view(on, ScrollBlock::Nearest);
+	}
+}
+
 /// How long a landed-on row's flash lasts (ms; `pfFlash` in `prefs.css`).
 const FLASH_MS: f64 = 700.0;
+
+/// How long a closed page keeps `leaving` (ms): the time a host's exit
+/// fade has, about half an arrival.
+const LEAVE_MS: f64 = 120.0;
 
 /// Scrolls a page opened from search to the section `land` names and
 /// flashes its rows matching the query (all of them when its title
