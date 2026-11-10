@@ -51,9 +51,10 @@ pub(crate) fn overridden() -> bool {
 	OVERRIDE.lock().is_some()
 }
 
-/// Where this machine's plugin packages live: `<config>/plugins`, on iOS
-/// `<home>/Documents/Plugins` (the Files app's "On My iPad › Tern ›
-/// Plugins"); `None` when there is no config directory.
+/// Where this machine's plugin packages live; `None` without a config directory.
+///
+/// `<config>/plugins`, on iOS and Android `<home>/Documents/Plugins` (on iOS
+/// the Files app's "On My iPhone/iPad › Tern › Plugins").
 #[cfg(not(target_arch = "wasm32"))]
 pub fn dir() -> Option<PathBuf> {
 	let overridden = OVERRIDE.lock().clone();

@@ -685,10 +685,24 @@ impl Toplevel {
 		self.wm_state(on, self.x.atoms._NET_WM_STATE_FULLSCREEN, 0);
 	}
 
-	/// Maximizes (`true`) or restores the window.
+	/// Maximizes (`true`) or restores the window. An unmapped window is
+	/// maximized through its own `_NET_WM_STATE`, which the window manager
+	/// reads as it maps it (EWMH: it takes requests for mapped windows only).
 	pub fn set_maximized(&self, on: bool) {
 		let atoms = &self.x.atoms;
-		self.wm_state(on, atoms._NET_WM_STATE_MAXIMIZED_VERT, atoms._NET_WM_STATE_MAXIMIZED_HORZ);
+		let (vertical, horizontal) =
+			(atoms._NET_WM_STATE_MAXIMIZED_VERT, atoms._NET_WM_STATE_MAXIMIZED_HORZ);
+		if on && !self.mapped.get() {
+			let _ = self.x.xcb.change_property32(
+				PropMode::APPEND,
+				self.window,
+				atoms._NET_WM_STATE,
+				AtomEnum::ATOM,
+				&[vertical, horizontal],
+			);
+			return;
+		}
+		self.wm_state(on, vertical, horizontal);
 	}
 
 	/// Maps a hidden window; `activate` also asks to raise and focus it.

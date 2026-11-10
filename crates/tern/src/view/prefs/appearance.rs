@@ -829,6 +829,15 @@ const fn font_words(style: FontStyle) -> (&'static str, &'static str, &'static s
 	}
 }
 
+/// What a missing family's hint adds: on iOS, where Tern finds font files
+/// (registered as it launches, `world::register_fonts`).
+const ADD_FONTS: &str = if cfg!(target_os = "ios") {
+	" Add font files in the Files app, in On My iPhone or On My iPad › Tern › Fonts, then reopen \
+	 Tern."
+} else {
+	""
+};
+
 /// `style`'s font row's hint for `typed`, resolved to `face`; Font's also
 /// says what the size beside it sets.
 fn font_hint(style: FontStyle, typed: &str, face: &Face) -> String {
@@ -845,9 +854,11 @@ fn font_hint(style: FontStyle, typed: &str, face: &Face) -> String {
 			),
 		},
 		None if typed.contains(',') => {
-			format!("None of these is installed: {within} falls back to {fallback}.")
+			format!("None of these is installed: {within} falls back to {fallback}.{ADD_FONTS}")
 		},
-		None => format!("{} isn't installed: {within} falls back to {fallback}.", typed.trim()),
+		None => {
+			format!("{} isn't installed: {within} falls back to {fallback}.{ADD_FONTS}", typed.trim())
+		},
 	};
 	if style != FontStyle::Regular {
 		return family;
@@ -974,8 +985,15 @@ fn follow(app: &mut Tern, sec: NodeId) {
 }
 
 /// Shows theme `index` on the whole window (`None`: the saved one again)
-/// and marks its tile.
+/// and marks its tile, the chrome cross-fading to its colors.
 pub fn preview(app: &mut Tern, index: Option<usize>) {
+	show(app, index, true);
+}
+
+/// [`preview`], fading with `fade`. Only the window's theme changes
+/// ([`Tern::show_theme`]): the views render again only when the theme
+/// turns the appearance.
+fn show(app: &mut Tern, index: Option<usize>, fade: bool) {
 	if app.prefs.preview == index {
 		return;
 	}
@@ -987,7 +1005,7 @@ pub fn preview(app: &mut Tern, index: Option<usize>) {
 			app.ui.scroll_into_view(tile, ScrollBlock::Nearest);
 		}
 	}
-	app.render();
+	app.show_theme(fade);
 }
 
 /// The gallery's tiles with their catalog indices.
@@ -1007,8 +1025,9 @@ fn index_of(app: &Tern, tile: NodeId) -> Option<usize> {
 	app.ui.attr(tile, "data-i")?.text()?.parse().ok()
 }
 
-/// The pointer's preview. Leaving the gallery restores the saved theme
-/// unless the current preview is the focused tile's own (arrowing keeps it).
+/// The pointer's preview, shown at once (a sweep over the tiles fades
+/// nothing). Leaving the gallery restores the saved theme unless the
+/// current preview is the focused tile's own (arrowing keeps it).
 fn preview_pointer(app: &mut Tern, index: Option<usize>) {
 	if index.is_none() {
 		let focused = app
@@ -1020,7 +1039,7 @@ fn preview_pointer(app: &mut Tern, index: Option<usize>) {
 			return;
 		}
 	}
-	preview(app, index);
+	show(app, index, false);
 }
 
 /// Keeps theme `index` and ends the preview; the tiles update in place, so
@@ -1632,5 +1651,38 @@ mod tests {
 		app.render();
 		assert_eq!(app.session.theme(dark), index, "the tap kept the tile's theme");
 		assert_eq!(prefs::preview(&app), None);
+	}
+
+	/// A mouse sweeping the gallery previews each tile's theme on the window
+	/// at once: no view renders again (a render clears `screens_stale`) and
+	/// the chrome doesn't fade.
+	#[test]
+	fn a_pointer_sweep_previews_themes_without_a_render() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		prefs::open(&mut app, Some(prefs::Page::Appearance));
+		app.render();
+		app.ui.update(1000.0);
+		app.ui.update(2000.0);
+		let saved = app.session.theme(app.dark_slot());
+		let sweep: Vec<(NodeId, usize)> = shown(&mut app)
+			.into_iter()
+			.filter(|&(tile, i)| i != saved && !app.ui.has_class(tile, "other"))
+			.take(3)
+			.collect();
+		assert!(sweep.len() > 1, "tiles of the window's appearance show");
+		let root = app.ui.root();
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		for (tile, index) in sweep {
+			app.screens_stale = true;
+			let r = app.ui.rect(tile);
+			let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+			Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+			assert_eq!(prefs::preview(&app), Some(index), "the hovered tile previews");
+			let variant = app.session.themes.get(index).map(|t| t.variant);
+			assert_eq!(app.tint, variant, "the window shows the tile's colors");
+			assert!(app.screens_stale, "the preview rendered no view");
+			assert!(!app.ui.has_class(root, "tn-retint"), "the sweep fades nothing");
+		}
 	}
 }

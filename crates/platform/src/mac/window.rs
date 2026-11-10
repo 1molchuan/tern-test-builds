@@ -328,6 +328,15 @@ define_class!(
 			self.ivars().layout_traffic_lights();
 		}
 
+		/// Every zoom (`zoom:`, `performZoom:`, the zoom button): the frame
+		/// it leaves is where [`Host::restored_place`](crate::Host::restored_place)
+		/// says the window restores to.
+		#[unsafe(method(windowShouldZoom:toFrame:))]
+		fn window_should_zoom(&self, _window: &NSWindow, _frame: NSRect) -> Bool {
+			self.ivars().zooming();
+			Bool::YES
+		}
+
 		/// The close button (or ⌘W's `performClose:`): the app may keep the
 		/// window open by handling [`Event::CloseRequested`].
 		#[unsafe(method(windowShouldClose:))]

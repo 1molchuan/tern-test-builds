@@ -1764,6 +1764,7 @@ pub fn sync(app: &mut Tern) {
 		ime: settings.terminal_ime,
 		cursor: settings.cursor.style(settings.cursor.terminals),
 		composer: settings.cursor.style(settings.cursor.composer),
+		autocorrect: settings.chat_autocorrect,
 		pointer: settings.pointer_shape.pointer(),
 		scrollbar: settings.scrollbar.scrollbar(),
 		..profile::GRID

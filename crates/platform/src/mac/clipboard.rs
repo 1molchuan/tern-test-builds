@@ -33,10 +33,15 @@ pub fn read() -> ClipboardData {
 	ClipboardData {
 		text:   dropped.text,
 		html:   pasteboard.stringForType(html).map(|html| html.to_string()),
-		image:  pasteboard
-			.dataForType(png)
-			.or_else(|| pasteboard.dataForType(tiff))
-			.and_then(|data| decode(&data)),
+		// Copied files carry their icon: it is not a pasted image.
+		image:  if dropped.files.is_empty() {
+			pasteboard
+				.dataForType(png)
+				.or_else(|| pasteboard.dataForType(tiff))
+				.and_then(|data| decode(&data))
+		} else {
+			None
+		},
 		files:  dropped.files,
 		custom: Vec::new(),
 	}

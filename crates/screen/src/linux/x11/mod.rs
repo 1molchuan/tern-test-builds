@@ -44,6 +44,7 @@ use x11rb::{
 use crate::{
 	Button, Display, Failure, FailureKind, Rect,
 	keys::Code,
+	proto::SessionEnv,
 	source::{Sink, Source},
 };
 
@@ -54,18 +55,28 @@ const DETECT_TTL: Duration = Duration::from_secs(5);
 /// clipboard.
 const SET_CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The display [`probe`] found last and when.
-static DETECTED: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
-
-/// Whether an X server of the user's graphical session is reachable.
-pub fn detect() -> bool {
-	target().is_some()
+/// What [`probe`] found last.
+struct Detected {
+	/// When.
+	at:      Instant,
+	/// The session's `DISPLAY` it started from.
+	display: Option<String>,
+	/// The display that answered, if any.
+	target:  Option<String>,
 }
 
-/// The X screen's monitors (`RandR`), the primary one first.
-pub fn displays() -> Result<Vec<Display>, Failure> {
+/// [`target`]'s last answer.
+static DETECTED: Mutex<Option<Detected>> = Mutex::new(None);
+
+/// Whether an X server of graphical session `session` is reachable.
+pub fn detect(session: &SessionEnv) -> bool {
+	target(session).is_some()
+}
+
+/// The monitors (`RandR`) of `session`'s X screen, the primary one first.
+pub fn displays(session: &SessionEnv) -> Result<Vec<Display>, Failure> {
 	let _span = tracing::debug_span!("x11_displays").entered();
-	let x = X::connect()?;
+	let x = X::connect(session)?;
 	let scale = scale(&x.conn);
 	let monitors = monitors(&x.conn, x.root)?;
 	let mut displays = Vec::with_capacity(monitors.len());
@@ -84,10 +95,14 @@ pub fn displays() -> Result<Vec<Display>, Failure> {
 	Ok(displays)
 }
 
-/// Starts capturing `display` into `sink`.
-pub fn open(display: &Display, sink: Sink) -> Result<Box<dyn Source>, Failure> {
+/// Starts capturing `display` of `session`'s X screen into `sink`.
+pub fn open(
+	display: &Display,
+	session: &SessionEnv,
+	sink: Sink,
+) -> Result<Box<dyn Source>, Failure> {
 	let _span = tracing::debug_span!("x11_open").entered();
-	let x = X::connect()?;
+	let x = X::connect(session)?;
 	let known = monitors(&x.conn, x.root)?;
 	let mut monitor = None;
 	for candidate in &known {
@@ -110,7 +125,7 @@ pub fn open(display: &Display, sink: Sink) -> Result<Box<dyn Source>, Failure> {
 		clipboard: Mutex::new(None),
 		inbox,
 	});
-	let input = input::Input::new(X::connect()?, Arc::clone(&shared))?;
+	let input = input::Input::new(X::connect(session)?, Arc::clone(&shared))?;
 	let events = capture::Capture::new(x, monitor, known, sink, Arc::clone(&shared))?;
 	Builder::new("x11-screen", Qos::User)
 		.spawn(move || events.run())
@@ -119,17 +134,24 @@ pub fn open(display: &Display, sink: Sink) -> Result<Box<dyn Source>, Failure> {
 	Ok(Box::new(X11Source { input, shared, requests }))
 }
 
-/// The display to connect to: `DISPLAY` when it answers, else `:0` (a daemon
-/// started outside the graphical session), cached for [`DETECT_TTL`].
-fn target() -> Option<String> {
+/// The display to connect to: `session`'s `DISPLAY` when it answers, else
+/// `:0` (an environment from outside the graphical session), cached for
+/// [`DETECT_TTL`] while the session's `DISPLAY` stays the same.
+fn target(session: &SessionEnv) -> Option<String> {
+	let display = session.get("DISPLAY");
 	let mut detected = DETECTED.lock();
-	if let Some((at, target)) = &*detected
-		&& at.elapsed() < DETECT_TTL
+	if let Some(found) = &*detected
+		&& found.at.elapsed() < DETECT_TTL
+		&& found.display.as_deref() == display
 	{
-		return target.clone();
+		return found.target.clone();
 	}
-	let target = probe();
-	*detected = Some((Instant::now(), target.clone()));
+	let target = probe(display);
+	*detected = Some(Detected {
+		at:      Instant::now(),
+		display: display.map(str::to_owned),
+		target:  target.clone(),
+	});
 	target
 }
 
@@ -138,16 +160,16 @@ fn forget() {
 	*DETECTED.lock() = None;
 }
 
-/// Finds a display that accepts a connection.
-fn probe() -> Option<String> {
-	let display = std::env::var("DISPLAY").ok().filter(|d| !d.is_empty());
-	if let Some(name) = &display
+/// Finds a display that accepts a connection, `display` (a session's
+/// `DISPLAY`) first.
+fn probe(display: Option<&str>) -> Option<String> {
+	if let Some(name) = display
 		&& RustConnection::connect(Some(name)).is_ok()
 	{
-		return display;
+		return Some(name.to_owned());
 	}
 	// x11rb authenticates with `XAUTHORITY`, else `~/.Xauthority`.
-	if display.as_deref() != Some(":0")
+	if display != Some(":0")
 		&& Path::new("/tmp/.X11-unix/X0").exists()
 		&& RustConnection::connect(Some(":0")).is_ok()
 	{
@@ -167,9 +189,9 @@ struct X {
 }
 
 impl X {
-	/// Connects to [`target`].
-	fn connect() -> Result<Self, Failure> {
-		let Some(target) = target() else {
+	/// Connects to `session`'s [`target`].
+	fn connect(session: &SessionEnv) -> Result<Self, Failure> {
+		let Some(target) = target(session) else {
 			return Err(Failure::new(FailureKind::Unsupported, "No X server is reachable"));
 		};
 		let (conn, screen) = RustConnection::connect(Some(&target)).map_err(|e| {

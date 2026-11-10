@@ -865,9 +865,10 @@ impl Vm {
 	}
 
 	/// Settles due async results and returns queued callbacks, oldest first.
-	/// The owner calls each under [`Vm::call`]. Those of a paused hook wait
-	/// for its pause to end (a timer that came due again meanwhile runs
-	/// once), so a timer that schedules the next one keeps going.
+	/// The owner passes each through [`Vm::unpaused`] right before calling
+	/// it under [`Vm::call`]. Those of a paused hook wait for its pause to
+	/// end (a timer that came due again meanwhile runs once), so a timer
+	/// that schedules the next one keeps going.
 	#[must_use]
 	pub fn ready(&self) -> Vec<Ready> {
 		let now = Instant::now();
@@ -876,24 +877,44 @@ impl Vm {
 		api::awaitable::wake_sleepers(&self.lua, &self.state, now);
 		ready.extend(std::mem::take(&mut *self.state.await_ready.borrow_mut()));
 		ready.extend(std::mem::take(&mut *self.state.held.borrow_mut()));
+		let mut run: Vec<(Instant, Ready)> = ready
+			.into_iter()
+			.filter_map(|(at, r)| self.hold_paused(at, r, now).map(|r| (at, r)))
+			.collect();
+		run.sort_by_key(|(at, _)| *at);
+		run.into_iter().map(|(_, r)| r).collect()
+	}
+
+	/// `ready` when its hook may run now; otherwise holds it until the
+	/// hook's pause ends and returns `None`. A callback of [`Vm::ready`]'s
+	/// round whose hook paused earlier in that round thus waits instead of
+	/// being dropped.
+	#[must_use]
+	pub fn unpaused(&self, ready: Ready) -> Option<Ready> {
+		let now = Instant::now();
+		self.hold_paused(now, ready, now)
+	}
+
+	/// Holds `ready` (due at `at`) when its hook is paused at `now`, once
+	/// per hook and function.
+	fn hold_paused(&self, at: Instant, ready: Ready, now: Instant) -> Option<Ready> {
+		if self
+			.state
+			.paused
+			.borrow()
+			.get(ready.hook)
+			.is_none_or(|p| now >= p.until)
 		{
-			let paused = self.state.paused.borrow();
-			let (run, wait): (Vec<_>, Vec<_>) = ready
-				.into_iter()
-				.partition(|(_, r)| paused.get(r.hook).is_none_or(|p| now >= p.until));
-			let mut held = self.state.held.borrow_mut();
-			for (at, r) in wait {
-				if !held
-					.iter()
-					.any(|(_, h)| h.hook == r.hook && h.func == r.func)
-				{
-					held.push((at, r));
-				}
-			}
-			ready = run;
+			return Some(ready);
 		}
-		ready.sort_by_key(|(at, _)| *at);
-		ready.into_iter().map(|(_, r)| r).collect()
+		let mut held = self.state.held.borrow_mut();
+		if !held
+			.iter()
+			.any(|(_, h)| h.hook == ready.hook && h.func == ready.func)
+		{
+			held.push((at, ready));
+		}
+		None
 	}
 
 	/// When the earliest pending timer is due, or a pause ends

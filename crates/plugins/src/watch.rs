@@ -28,6 +28,26 @@ const POLL: Duration = Duration::from_secs(2);
 const MAX_DEPTH: usize = 8;
 /// Most entries the fingerprint reads.
 const MAX_ENTRIES: usize = 10_000;
+/// Version-control directories: changes inside them (`git status` taking
+/// `.git/index.lock`) are not edits to a plugin.
+const VCS_DIRS: [&str; 4] = [".git", ".hg", ".svn", ".jj"];
+
+/// Whether `path` lies in a version-control directory ([`VCS_DIRS`]).
+fn in_vcs(path: &Path) -> bool {
+	path
+		.components()
+		.any(|c| VCS_DIRS.iter().any(|d| c.as_os_str() == *d))
+}
+
+/// Whether `events` has a change outside version-control directories.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn edits(events: &[stencil_os::watch::Event]) -> bool {
+	use stencil_os::watch::Event;
+
+	events.iter().any(|e| match e {
+		Event::Dir(p) | Event::File(p) | Event::Removed(p) | Event::Rescan(p) => !in_vcs(p),
+	})
+}
 
 /// Watches a plugins directory and every linked package directory; `dirty()`
 /// takes the change flag. Calls `wake` on change.
@@ -91,7 +111,10 @@ fn trees(
 	let mut live = true;
 	for root in roots {
 		let (dirty, wake) = (Arc::clone(dirty), wake.clone());
-		let sink: watch::Sink = Box::new(move |_| {
+		let sink: watch::Sink = Box::new(move |events| {
+			if !edits(&events) {
+				return;
+			}
 			dirty.store(true, Ordering::Release);
 			wake.wake();
 		});
@@ -145,7 +168,7 @@ fn subdirs(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 		return;
 	};
 	for entry in read.filter_map(Result::ok) {
-		if entry.file_type().is_ok_and(|t| t.is_dir()) {
+		if entry.file_type().is_ok_and(|t| t.is_dir()) && !in_vcs(Path::new(&entry.file_name())) {
 			subdirs(&entry.path(), depth + 1, out);
 		}
 	}
@@ -203,7 +226,11 @@ fn fingerprint(roots: &[PathBuf]) -> u64 {
 		let Ok(read) = fs::read_dir(dir) else {
 			return;
 		};
-		let mut entries: Vec<PathBuf> = read.filter_map(Result::ok).map(|e| e.path()).collect();
+		let mut entries: Vec<PathBuf> = read
+			.filter_map(Result::ok)
+			.filter(|e| !in_vcs(Path::new(&e.file_name())))
+			.map(|e| e.path())
+			.collect();
 		entries.sort();
 		for path in entries {
 			*seen += 1;
@@ -248,5 +275,29 @@ mod tests {
 		let c = fingerprint(&roots);
 		assert_ne!(b, c);
 		assert_eq!(c, fingerprint(&roots));
+	}
+
+	#[test]
+	fn version_control_changes_are_not_edits() {
+		let tmp = tempfile::tempdir().unwrap();
+		let roots = vec![tmp.path().to_path_buf()];
+		fs::create_dir(tmp.path().join(".git")).unwrap();
+		let before = fingerprint(&roots);
+		fs::write(tmp.path().join(".git/index.lock"), "x").unwrap();
+		assert_eq!(before, fingerprint(&roots), "the poll ignores .git");
+		let mut dirs = Vec::new();
+		subdirs(tmp.path(), 0, &mut dirs);
+		assert_eq!(dirs, [tmp.path().to_path_buf()], "no watch inside .git");
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		{
+			use stencil_os::watch::Event;
+
+			let lock = tmp.path().join(".git/index.lock");
+			assert!(!edits(&[Event::Dir(tmp.path().join(".git")), Event::File(lock)]));
+			assert!(edits(&[
+				Event::Dir(tmp.path().join(".git")),
+				Event::Dir(tmp.path().to_path_buf()),
+			]));
+		}
 	}
 }

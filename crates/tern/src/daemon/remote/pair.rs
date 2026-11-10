@@ -378,6 +378,10 @@ fn private(file: &std::fs::File) -> io::Result<bool> {
 	Ok(file.metadata()?.is_file() && stencil_sys::fs::owned_by_me(file)?)
 }
 
+/// How long [`rewrite`] waits for another holder of the offers lock.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Rewrites the offers file in `dir` with what `change` makes of its
 /// live offers (expired ones dropped first), holding the lock beside it
 /// throughout; returns what `change` returned.
@@ -387,15 +391,36 @@ fn rewrite<T>(dir: &Path, now: i64, change: impl FnOnce(&mut Vec<Entry>) -> T) -
 	stencil_sys::fs::private_dirs()
 		.recursive(true)
 		.create(dir)?;
+	let path = dir.join(format!(".{OFFERS}.lock"));
 	let lock = open_no_follow(
-		&dir.join(format!(".{OFFERS}.lock")),
+		&path,
 		private_files()
 			.read(true)
 			.write(true)
 			.create(true)
 			.truncate(false),
 	)?;
-	lock.lock()?;
+	let deadline = std::time::Instant::now() + LOCK_WAIT;
+	loop {
+		match lock.try_lock() {
+			Ok(()) => break,
+			Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+				std::thread::sleep(std::time::Duration::from_millis(20));
+			},
+			Err(std::fs::TryLockError::WouldBlock) => {
+				return Err(io::Error::new(
+					io::ErrorKind::WouldBlock,
+					format!("Cannot lock {}: another process holds it", path.display()),
+				));
+			},
+			Err(std::fs::TryLockError::Error(error)) => {
+				return Err(io::Error::new(
+					error.kind(),
+					format!("Cannot lock {}: {error}", path.display()),
+				));
+			},
+		}
+	}
 	let mut live: Vec<Entry> = read(dir).into_iter().filter(|e| e.expires > now).collect();
 	let out = change(&mut live);
 	let text = live.iter().fold(String::new(), |mut text, e| {
@@ -747,6 +772,21 @@ mod tests {
 		assert_eq!(Link::parse(&swap("100.96.3.4%3A8376", "nowhere")), Err(LinkError::BadAddr));
 		let crowded = format!("{good}{}", "&alt=10.0.0.1%3A8376".repeat(MAX_ADDRS - 1));
 		assert_eq!(Link::parse(&crowded), Err(LinkError::BadAddr));
+	}
+
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	#[test]
+	fn a_held_offers_lock_fails_within_the_bound() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join(format!(".{OFFERS}.lock"));
+		let held = std::fs::File::create(&path).expect("create");
+		held.lock().expect("lock");
+		let start = std::time::Instant::now();
+		let error = mint(dir.path(), 1_800_000_000).expect_err("the lock is held");
+		assert!(start.elapsed() < LOCK_WAIT + std::time::Duration::from_secs(1));
+		assert!(error.to_string().contains(&path.display().to_string()), "{error}");
+		drop(held);
+		mint(dir.path(), 1_800_000_000).expect("free again");
 	}
 
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]

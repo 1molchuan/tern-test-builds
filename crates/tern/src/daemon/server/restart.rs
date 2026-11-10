@@ -89,7 +89,7 @@ impl Daemon {
 
 	/// Hands the daemon over for the restart under way once it is due
 	/// ([`Restarting`]). Back only when that failed: the command line that
-	/// asked hears why.
+	/// asked, and every window told to relaunch still attached, hear why.
 	pub(super) fn restart_due(&mut self, now: Instant) {
 		let clients = &self.clients;
 		let Some(restarting) = self
@@ -100,6 +100,12 @@ impl Daemon {
 		};
 		let error = self.hand_over(&restarting.exe);
 		tracing::warn!(error = %error, "cannot restart the daemon");
+		let failed = Reply::RestartFailed { error: error.clone() };
+		for &window in &restarting.windows {
+			if self.clients.contains_key(&window) {
+				self.send(window, &failed);
+			}
+		}
 		self.send(restarting.from, &Reply::Error { id: restarting.id, error });
 	}
 
@@ -204,6 +210,8 @@ mod tests {
 		},
 		*,
 	};
+	#[cfg(unix)]
+	use crate::daemon::wire::{Handoff, PaneState, State};
 	use crate::daemon::{
 		identity::{Hop, Identity, Method},
 		wire::{self, Request},
@@ -319,5 +327,100 @@ mod tests {
 			assert!(matches!(&heard(&cli)[..], [Reply::Error { id: 9, .. }]));
 			assert!(daemon.restarting.is_none());
 		}
+	}
+
+	#[test]
+	fn a_failed_handover_tells_the_windows_still_waiting_to_relaunch() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let lingering = client(&mut daemon, 1, ClientKind::Window, None, true);
+		let cli = client(&mut daemon, 4, ClientKind::Cli, None, false);
+		let now = Instant::now();
+		daemon.restarting = Some(Restarting {
+			from:     4,
+			id:       9,
+			windows:  vec![1, 2],
+			deadline: now,
+			exe:      String::from("tern"),
+		});
+		daemon.restart_due(now);
+		let error = String::from("this daemon runs inside another program");
+		assert_eq!(heard(&lingering), [Reply::RestartFailed { error: error.clone() }]);
+		assert_eq!(heard(&cli), [Reply::Error { id: 9, error }]);
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn the_state_file_is_still_saved_after_the_handoff_cannot_be_written() {
+		let dir = tempfile::tempdir().expect("temp dir");
+		let path = dir.path().join("daemon.state");
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(Some(path.clone())), notes);
+		// A directory where the handoff goes: it cannot be written.
+		let handoff = daemon.store.handoff().expect("a handoff path");
+		std::fs::create_dir_all(handoff.join("in the way")).expect("dir");
+		daemon.held = Some((-1, -1));
+		daemon
+			.layouts
+			.insert(String::new(), String::from(r#"{"panes":[]}"#));
+		let error = daemon.hand_over("tern");
+		assert!(error.starts_with("cannot write the handoff"), "{error}");
+		daemon.held = None;
+		daemon.store.close();
+		std::fs::remove_file(&path).expect("saved before the handoff");
+		let saved = daemon.state().expect("a structure to keep");
+		daemon.store.save(saved);
+		daemon.store.close();
+		assert!(crate::daemon::state::read_state(&path).is_ok(), "saving goes on");
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn a_pane_not_taken_over_leaves_the_structure() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let pane = |pane: u64| PaneState {
+			pane,
+			program: String::from("/bin/sh"),
+			args: Vec::new(),
+			omp_session_file: None,
+			omp_restore: false,
+			acp_session: None,
+			command: None,
+			cwd: String::from("/"),
+			width: 0,
+			height: 0,
+			identity: Identity { hops: Vec::new() },
+			cols: 80,
+			rows: 24,
+			exited: None,
+			keep_open: false,
+			prompt: None,
+			screen: Bytes::new(),
+			history: Bytes::new(),
+			plugin: None,
+			limits: None,
+		};
+		let layout = r#"{"panes":[{"id":7},{"id":9}],"space":1}"#;
+		let state = State {
+			next_block: 0,
+			layouts:    [(String::new(), String::from(layout))].into(),
+			theme:      stencil_term::Theme::default(),
+			surfaces:   None,
+			// Pane 7's program did not come over (its master is gone).
+			panes:      vec![pane(7)],
+		};
+		daemon.take_over(Handoff {
+			state,
+			panes: Vec::new(),
+			listener: -1,
+			lock: -1,
+			scrollback: 1000,
+			open_files: None,
+		});
+		assert!(!daemon.panes.contains_key(&7));
+		let kept: serde_json::Value = serde_json::from_str(&daemon.layouts[""]).expect("JSON");
+		assert_eq!(kept["panes"], serde_json::json!([{ "id": 9 }]), "its leaf goes");
+		assert_eq!(kept["space"], 1, "the rest stays");
 	}
 }

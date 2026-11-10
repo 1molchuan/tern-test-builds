@@ -558,7 +558,8 @@ impl Terminal {
 	/// and shell integration.
 	///
 	/// The child gets kitty's environment: `TERM=xterm-kitty` with `TERMINFO`
-	/// pointing at the generated entry, `COLORTERM=truecolor`, a fresh
+	/// pointing at the generated entry (`TERM=xterm-256color` when the entry
+	/// could not be written), `COLORTERM=truecolor`, a fresh
 	/// `KITTY_WINDOW_ID`, this process's `KITTY_PID`, `PWD` for the working
 	/// directory, and `LANG` when nothing else selects a locale. Supported
 	/// shells (`zsh`, `bash`, `fish`, `pwsh` and `powershell`) are pointed at
@@ -1584,12 +1585,21 @@ impl Terminal {
 	/// program; a remote terminal's far end answers for itself, but for TSP
 	/// behind tmux ([`Link::answers_surfaces`]). Host TSP events (acks,
 	/// pointer and view events) are input this window originates, so they go
-	/// out either way.
+	/// out either way. Once a local program has exited they are dropped: the
+	/// terminal now belongs to whatever started it (a shell), which would
+	/// take them as typed input.
 	fn flush_replies(&mut self) {
+		let exited = self.local_exited();
 		let screen = self.state.screen_mut();
 		let replies = screen.take_replies();
 		let answers = screen.take_surface_answers();
 		let input = screen.take_surface_input();
+		if exited {
+			if !(replies.is_empty() && answers.is_empty() && input.is_empty()) {
+				tracing::debug!("dropped answers queued for a program that exited");
+			}
+			return;
+		}
 		if !replies.is_empty() && !self.is_remote() {
 			self.send(&replies);
 		}
@@ -1598,6 +1608,16 @@ impl Terminal {
 		}
 		if !input.is_empty() {
 			self.send(&input);
+		}
+	}
+
+	/// Whether this is a local program that has exited; a remote terminal's
+	/// far end decides for itself what its answers reach.
+	fn local_exited(&mut self) -> bool {
+		match self.backend {
+			#[cfg(not(target_arch = "wasm32"))]
+			Backend::Pty(_) => self.exit_status().is_some(),
+			Backend::Remote(_) => false,
 		}
 	}
 
@@ -1644,7 +1664,14 @@ fn child_env(
 			.filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
 			.collect(),
 	};
-	set_env(&mut env, "TERM", terminfo::term_name());
+	// The terminal's own name only with its entry to look up: without one, a
+	// name every system has an entry for.
+	if let Some(dir) = terminfo_dir() {
+		set_env(&mut env, "TERM", terminfo::term_name());
+		set_env(&mut env, "TERMINFO", &dir.to_string_lossy());
+	} else {
+		set_env(&mut env, "TERM", "xterm-256color");
+	}
 	set_env(&mut env, "COLORTERM", "truecolor");
 	set_env(&mut env, "KITTY_WINDOW_ID", &next_window_id().to_string());
 	set_env(&mut env, "KITTY_PID", &std::process::id().to_string());
@@ -1671,9 +1698,6 @@ fn child_env(
 	}
 	if cwd.is_dir() {
 		set_env(&mut env, "PWD", &cwd.to_string_lossy());
-	}
-	if let Some(dir) = terminfo_dir() {
-		set_env(&mut env, "TERMINFO", &dir.to_string_lossy());
 	}
 	if cfg!(unix)
 		&& !env
@@ -1785,7 +1809,7 @@ impl CacheFiles {
 
 /// The directory holding the compiled terminfo entry (see [`CacheFiles`]);
 /// `None` when it could not be written, in which case the child runs without
-/// `TERMINFO`.
+/// `TERMINFO`, as `TERM=xterm-256color`.
 #[cfg(not(target_arch = "wasm32"))]
 fn terminfo_dir() -> Option<&'static Path> {
 	static FILES: std::sync::LazyLock<CacheFiles> = std::sync::LazyLock::new(|| {
@@ -1819,8 +1843,9 @@ fn shell_dir() -> Option<&'static Path> {
 /// (`shell/ssh/ssh.sh`); plain `ssh` when the scripts cannot be written.
 ///
 /// The first session with a pseudoterminal on a host copies the terminfo
-/// entry `TERM` names there, a host that cannot take it gets
-/// `TERM=xterm-256color`. `TERMINFO` names the entry's directory unless the
+/// entry `TERM` names there; a host that cannot take it, and any host when
+/// the entry is not here to copy, gets `TERM=xterm-256color`. `TERMINFO`
+/// names the entry's directory unless the
 /// environment names one. For ssh started where that function is not
 /// (`tern ssh` from scripts, tmux bindings, `command ssh`).
 #[cfg(unix)]

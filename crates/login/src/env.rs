@@ -144,9 +144,17 @@ const KEPT: [&str; 27] = [
 ];
 
 /// Prefixes of the variable families a program keeps ([`KEPT`]): the
-/// locale categories, the macOS XPC session and the desktop session.
+/// locale categories, the macOS XPC session and the desktop session (KDE's
+/// `KDE_SESSION_VERSION`, which `xdg-open` reads, among them).
 #[cfg(unix)]
-const KEPT_PREFIXES: [&str; 3] = ["LC_", "XPC_", "XDG_SESSION_"];
+const KEPT_PREFIXES: [&str; 4] = ["LC_", "XPC_", "XDG_SESSION_", "KDE_"];
+
+/// Whether a program keeps `key` from this process's environment: one of
+/// [`KEPT`], of the app's own (`kept`) or of the [`KEPT_PREFIXES`] families.
+#[cfg(unix)]
+fn is_kept(key: &str, kept: &[&str]) -> bool {
+	KEPT.contains(&key) || kept.contains(&key) || KEPT_PREFIXES.iter().any(|p| key.starts_with(p))
+}
 
 /// How long the login shell gets to report its `PATH` the first time
 /// ([`direct`]), which the program asking waits for.
@@ -615,11 +623,7 @@ fn local() -> Vec<(String, String)> {
 	env.extend(
 		std::env::vars_os()
 			.filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-			.filter(|(key, _)| {
-				KEPT.contains(&key.as_str())
-					|| kept.contains(&key.as_str())
-					|| KEPT_PREFIXES.iter().any(|p| key.starts_with(p))
-			}),
+			.filter(|(key, _)| is_kept(key, kept)),
 	);
 	env
 }
@@ -834,6 +838,17 @@ fn set(env: &mut Vec<(String, String)>, key: &str, value: String) {
 #[cfg(all(test, unix))]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn keeps_session_families() {
+		assert!(is_kept("KDE_SESSION_VERSION", &[]));
+		assert!(is_kept("KDE_FULL_SESSION", &[]));
+		assert!(is_kept("LC_ALL", &[]));
+		assert!(is_kept("LANG", &[]));
+		assert!(is_kept("TERN_HOME", &["TERN_HOME"]));
+		assert!(!is_kept("NO_COLOR", &[]));
+		assert!(!is_kept("KDEDIR", &[]));
+	}
 
 	/// A home holding `files` (name, contents) and the environment a capture
 	/// in it starts from; `None` without `/bin/zsh`.

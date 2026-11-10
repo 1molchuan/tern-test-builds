@@ -91,7 +91,6 @@ impl Daemon {
 			self.restart_plugins();
 			return format!("cannot save the canvases: {error}");
 		}
-		self.store.close();
 		let handoff = Handoff {
 			state: snapshot,
 			panes,
@@ -105,6 +104,9 @@ impl Daemon {
 			self.restart_plugins();
 			return format!("cannot write the handoff: {error}");
 		}
+		// The state file is written in full before the `exec`; the store
+		// starts its writer again with its next save, should that fail.
+		self.store.close();
 		let kept: Vec<RawFd> = [lock, listener]
 			.into_iter()
 			.chain(handoff.panes.iter().map(|p| p.master))
@@ -169,6 +171,7 @@ impl Daemon {
 					.map(|id| (id, window.clone()))
 			})
 			.collect();
+		let mut lost = Vec::new();
 		for saved in state.panes {
 			if saved.plugin.is_some() {
 				let window = owners.get(&saved.pane).cloned().unwrap_or_default();
@@ -176,6 +179,7 @@ impl Daemon {
 				continue;
 			}
 			let Some(pane) = held.remove(&saved.pane) else {
+				lost.push(saved.pane);
 				continue;
 			};
 			// SAFETY: the image before handed this descriptor over, open;
@@ -190,6 +194,7 @@ impl Daemon {
 				Ok(term) => term,
 				Err(error) => {
 					tracing::warn!(id = saved.pane, error = %error, "cannot take over daemon pane");
+					lost.push(saved.pane);
 					continue;
 				},
 			};
@@ -231,6 +236,11 @@ impl Daemon {
 			// The engine starts over; the shell's state comes with its
 			// next prompt.
 			self.prompt_open(saved.pane);
+		}
+		// A pane not taken over leaves the structure: no window keeps a
+		// leaf naming it.
+		for layout in self.layouts.values_mut() {
+			*layout = super::without_panes(layout, &lost);
 		}
 		// A descriptor no saved pane names (none should) closes.
 		for pane in held.into_values() {

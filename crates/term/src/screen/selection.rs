@@ -501,8 +501,13 @@ impl Screen {
 
 	/// The cells of the word around `p`, walking back from `from` and forward
 	/// from `to` across wrapped rows, or `None` when the cell at `to` is not
-	/// part of a word.
+	/// part of a word. A plain-text URL is one word, whatever its characters.
 	fn word_range_at(&self, from: Point, to: Point) -> Option<(Point, Point)> {
+		if from == to
+			&& let Some(url) = self.url_range_at(to)
+		{
+			return Some(url);
+		}
 		if !self.extends_word(to.line, to.col, false) {
 			return None;
 		}

@@ -928,12 +928,14 @@ impl Editor {
 		self.scroll_target.take()
 	}
 
-	/// The selection as Markdown (what Copy puts on the clipboard); `None`
-	/// for an empty selection.
+	/// The selection as the rendered document reads (what Copy puts on the
+	/// clipboard): Markdown, list markers and emphasis kept, but a table's
+	/// cells as tab-separated rows and a code block's text without its
+	/// fences ([`source::write_slice_text`]); `None` for an empty selection.
 	pub fn copy_text(&self) -> Option<String> {
 		let sel = self.state.selection;
 		(!sel.empty())
-			.then(|| source::write_slice(&sel.content(&self.state.doc), self.source.style()))
+			.then(|| source::write_slice_text(&sel.content(&self.state.doc), self.source.style()))
 	}
 
 	// -----------------------------------------------------------------
@@ -1157,12 +1159,17 @@ impl Editor {
 		self.apply(ui, tr, EditKind::Paste, Motion::default(), views);
 	}
 
-	/// Copy (and Cut): the selection's Markdown goes to the clipboard.
+	/// Copy (and Cut): the selection's text ([`Self::copy_text`]) goes to
+	/// the clipboard, with the HTML of its Markdown.
 	fn copy<A: 'static>(&mut self, ui: &mut Ui<A>, cut: bool, views: &mut dyn NodeViews<A>) -> bool {
-		let Some(text) = self.copy_text() else {
+		let sel = self.state.selection;
+		if sel.empty() {
 			return false;
-		};
-		ui.copy(text);
+		}
+		let slice = sel.content(&self.state.doc);
+		let style = self.source.style();
+		let html = crate::html::render(&source::write_slice(&slice, style));
+		ui.copy_html(source::write_slice_text(&slice, style), html);
 		if cut && self.editable {
 			let mut tr = self.state.tr();
 			tr.delete_selection();

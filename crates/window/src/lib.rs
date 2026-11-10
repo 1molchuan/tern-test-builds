@@ -496,6 +496,9 @@ pub struct HostSync {
 	ime:           Option<bool>,
 	/// The focused text input as last pushed.
 	text_input:    Option<platform::TextInput>,
+	/// Whether the window was focused at the last push: coming back on iOS,
+	/// the focused text input goes to the host again.
+	focused:       bool,
 	/// The document's touch slop as last pushed (iOS's text input document
 	/// tells taps from pans by it).
 	#[cfg(target_os = "ios")]
@@ -586,7 +589,9 @@ impl HostSync {
 	/// whether the focused text input takes the
 	/// input method ([`Document::set_ime`]), its caret (with the focused
 	/// field's text and glyphs for a host that reads fields), then carries
-	/// out its [`HostRequest`]s: a finger's or pen's tap (iOS, Android and
+	/// out its [`HostRequest`]s. On iOS the text input goes again as the
+	/// window comes back into focus (the app may have lost its field while it
+	/// was away). The requests: a finger's or pen's tap (iOS, Android and
 	/// phone browsers bring the software keyboard up on it), the edit menu a
 	/// long press asks for (iOS shows it), copied text, the primary
 	/// selection (Linux; dropped elsewhere), a hide of the pointer while
@@ -620,7 +625,10 @@ impl HostSync {
 			self.ime = Some(ime);
 			host.set_ime(ime);
 		}
-		if self.text_input != text_input {
+		let focused = doc.window_focused();
+		let refocused = cfg!(target_os = "ios") && focused && !self.focused;
+		self.focused = focused;
+		if self.text_input != text_input || (refocused && text_input.is_some()) {
 			host.set_text_input(text_input.as_ref());
 			self.text_input = text_input;
 		}

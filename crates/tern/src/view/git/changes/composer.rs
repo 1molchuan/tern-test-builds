@@ -2,7 +2,10 @@
 //! summary (with its 72-character count) and description, then one action
 //! row — "Write it" (compose with AI), the Amend toggle, and the Commit
 //! button with its "Commit and push" menu (⌘⏎ commits from either field,
-//! ⇧⌘⏎ commits and pushes).
+//! ⇧⌘⏎ commits and pushes). Both fields grow with their text (the summary
+//! wraps to three lines, the description to ten) and scroll past that.
+//! When the form keeps Commit off, the note under the fields says why:
+//! nothing staged in a changed tree, or no summary.
 //!
 //! The fields are the user's: a render writes them when the repository's
 //! composer stamp moved (prefill, AI, clearing after a commit), and a field
@@ -24,7 +27,7 @@ use stencil_git::{
 	ops::Op,
 	repo::{AiAsk, AiState, RepoSession},
 };
-use stencil_kit::{KeyHandled, MenuItem, SubmitPolicy, TextArea};
+use stencil_kit::{KeyHandled, MenuItem, SubmitPolicy, TextArea, TextAreaHandle};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, ui};
 
@@ -45,12 +48,12 @@ pub struct Refs {
 	root:    NodeId,
 	/// The amend switch row.
 	amend:   NodeId,
-	/// Summary `<input>`.
-	summary: NodeId,
+	/// Summary field (one line, wrapped).
+	summary: TextAreaHandle,
 	/// Character counter.
 	count:   NodeId,
-	/// Description `<textarea>`.
-	body:    NodeId,
+	/// Description field.
+	body:    TextAreaHandle,
 	/// Compose with AI.
 	ai:      NodeId,
 	/// Commit button.
@@ -87,9 +90,9 @@ struct Pill {
 }
 
 impl Refs {
-	/// The summary `<input>`.
+	/// The summary `<textarea>`.
 	pub const fn summary(&self) -> NodeId {
-		self.summary
+		self.summary.input
 	}
 }
 
@@ -104,6 +107,8 @@ struct State {
 	can:      bool,
 	/// Staged paths.
 	staged:   usize,
+	/// The working tree has changes, staged or not.
+	dirty:    bool,
 	/// A commit is running.
 	busy:     bool,
 	/// Compose with AI is running.
@@ -159,6 +164,7 @@ pub fn sync(app: &mut Tern, sheet: Sheet) {
 		len:      c.summary.trim_end().chars().count(),
 		can:      repo.can_commit(),
 		staged:   repo.snap.working.staged().count(),
+		dirty:    repo.snap.working.is_dirty(),
 		busy:     repo
 			.running
 			.iter()
@@ -196,8 +202,9 @@ pub fn sync(app: &mut Tern, sheet: Sheet) {
 	let moved = fields.0 != stamp;
 	let focused = app.ui.focused();
 	for (field, text) in [(fields.1, &summary), (fields.2, &body)] {
-		if moved || (focused != Some(field) && app.ui.input_value(field) != text.as_str()) {
-			app.ui.set_input_value(field, text);
+		if moved || (focused != Some(field.input) && app.ui.input_value(field.input) != text.as_str())
+		{
+			field.set_value(&mut app.ui, text);
 		}
 	}
 	let Some(r) = sheet.panel_mut(app).and_then(|p| p.composer.as_mut()) else {
@@ -301,7 +308,7 @@ pub fn spread(app: &mut Tern, sheet: Sheet, open: bool) {
 	let Some((root, summary, phone)) = sheet
 		.panel(app)
 		.and_then(|p| p.composer.as_ref())
-		.map(|r| (r.root, r.summary, r.phone.is_some()))
+		.map(|r| (r.root, r.summary.input, r.phone.is_some()))
 	else {
 		return;
 	};
@@ -390,10 +397,27 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 				app.render();
 			}}><i:x/></button>
 		);
+	} else if let Some(why) = blocked(s) {
+		ui!(ui, r.note => <span class="t">{why}</span>);
 	} else if s.len > LIMIT {
 		ui!(ui, r.note => <span class="t warn">{format!("Summary is {} characters over {LIMIT}.", s.len - LIMIT)}</span>);
 	} else {
 		ui.remove_class(r.note, "show");
+	}
+}
+
+/// Why the form keeps Commit off (never while a commit or Write it runs):
+/// nothing staged in a changed tree, or a staged commit (or an amend)
+/// without a summary. `None` when Commit is on or the tree is clean (its
+/// label then reads "Nothing to commit").
+const fn blocked(s: &State) -> Option<&'static str> {
+	let unstaged = s.staged == 0 && !s.amend;
+	if s.can || s.generate || s.busy || s.ai || (unstaged && !s.dirty) {
+		None
+	} else if unstaged {
+		Some("Stage changes to commit them.")
+	} else {
+		Some("Add a summary to commit.")
 	}
 }
 
@@ -446,16 +470,7 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 	let phone = crate::view::phone::on(app);
 	let r = ui!(&mut app.ui, foot =>
 		<div class="ki-composer">
-			<div class="ki-cm-sum">
-				<input ref=summary class="ki-summary" placeholder="Summary" aria-label="Commit summary" spellcheck="false" autocomplete="off"
-					on:input={move |app: &mut Tern, ev| {
-						let text = app.ui.input_value(ev.target).to_owned();
-						if let Some(origin) = sheet.origin(app) {
-							app.session.repos.with(&origin.root, |repo, _| repo.set_summary(&text));
-						}
-						sync_every(app);
-					}}
-					on:keydown={move |app: &mut Tern, ev| keydown(app, sheet, ev, true)}/>
+			<div ref=sum class="ki-cm-sum">
 				<span ref=count class="ki-count72 zero" title="Summary length (72 is the convention)">"0"</span>
 			</div>
 			<div ref=body_host/>
@@ -491,10 +506,24 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 			</div>
 		</div>
 	);
+	let summary = TextArea::default()
+		.placeholder("Summary")
+		.label("Commit summary")
+		.spellcheck(false)
+		.max_rows(3)
+		.submit_policy(SubmitPolicy::Never)
+		.on_input(move |app: &mut Tern, text| typed_summary(app, sheet, text))
+		.on_key(move |app: &mut Tern, ev| key(app, sheet, ev, true))
+		.mount(&mut app.ui, r.sum);
+	app.ui.insert_before(r.sum, summary.root, Some(r.count));
+	app.ui.add_class(summary.root, "ki-sum-frame");
+	app.ui.add_class(summary.input, "ki-summary");
 	let body = TextArea::default()
 		.placeholder("Why this change…")
 		.label("Commit description")
 		.spellcheck(false)
+		.min_rows(2)
+		.max_rows(10)
 		.submit_policy(SubmitPolicy::Never)
 		.on_input(move |app: &mut Tern, text| {
 			if let Some(origin) = sheet.origin(app) {
@@ -504,14 +533,7 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 			}
 			sync_every(app);
 		})
-		.on_key(move |app: &mut Tern, ev| {
-			if ev.key == Some(Key::Enter) && (ev.mods.primary || ev.mods.secondary) {
-				commit(app, sheet, ev.mods.shift);
-				KeyHandled::Handled
-			} else {
-				KeyHandled::Continue
-			}
-		})
+		.on_key(move |app: &mut Tern, ev| key(app, sheet, ev, false))
 		.mount(&mut app.ui, r.body_host);
 	app.ui.add_class(body.root, "ki-desc-frame");
 	app.ui.add_class(body.input, "ki-desc");
@@ -521,9 +543,9 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 		ai_text: r.ai_text,
 		root: r.root,
 		amend: r.amend,
-		summary: r.summary,
+		summary,
 		count: r.count,
-		body: body.input,
+		body,
 		ai: r.ai,
 		commit: r.commit,
 		label: r.label,
@@ -595,24 +617,46 @@ fn mount_pill(app: &mut Tern, sheet: Sheet, root: NodeId) -> Pill {
 
 /// Field keys of `sheet`'s composer: ⌘⏎ commits (⇧ also pushes); Enter in
 /// the summary moves to the description.
-fn keydown(app: &mut Tern, sheet: Sheet, ev: &mut Event, summary: bool) {
+fn key(app: &mut Tern, sheet: Sheet, ev: &Event, summary: bool) -> KeyHandled {
 	if ev.key != Some(Key::Enter) {
-		return;
+		return KeyHandled::Continue;
 	}
 	if ev.mods.primary || ev.mods.secondary {
-		ev.prevent();
-		ev.stop();
 		commit(app, sheet, ev.mods.shift);
+		KeyHandled::Handled
 	} else if summary {
-		ev.prevent();
 		let body = sheet
 			.panel(app)
 			.and_then(|p| p.composer.as_ref())
 			.map(|r| r.body);
 		if let Some(body) = body {
-			app.ui.focus(body);
+			body.focus(&mut app.ui);
 		}
+		KeyHandled::Handled
+	} else {
+		KeyHandled::Continue
 	}
+}
+
+/// The summary typed into `sheet`'s composer: a subject is one line, so a
+/// pasted line break becomes a space (in the field too).
+fn typed_summary(app: &mut Tern, sheet: Sheet, text: &str) {
+	let flat = text.contains('\n').then(|| text.replace('\n', " "));
+	if let Some(flat) = &flat
+		&& let Some(field) = sheet
+			.panel(app)
+			.and_then(|p| p.composer.as_ref())
+			.map(|r| r.summary)
+	{
+		field.set_value(&mut app.ui, flat);
+	}
+	let text = flat.as_deref().unwrap_or(text);
+	if let Some(origin) = sheet.origin(app) {
+		app.session
+			.repos
+			.with(&origin.root, |repo, _| repo.set_summary(text));
+	}
+	sync_every(app);
 }
 
 /// Commits (and pushes when `push`); an empty form instead generates the

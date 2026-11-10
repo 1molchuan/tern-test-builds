@@ -105,13 +105,17 @@ use crate::{
 /// [`HOST_SETTINGS_LEVEL`]).
 /// 44: git sessions read diff previews (`stencil_git::worker::Job::Peek`,
 /// [`GIT_PEEK_LEVEL`]).
+/// 45: a window told to relaunch hears when the restart failed
+/// ([`Reply::RestartFailed`], [`RESTART_FAILED_LEVEL`]).
+/// 46: a window on the daemon's machine names its graphical session when it
+/// opens a screen (`stencil_screen::proto::Open::session`).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 44;
+pub const VERSION: u32 = 46;
 
 /// The first level whose daemons read diff previews for a window's git
 /// sessions (`stencil_git::worker::Job::Peek`); an older one drops the job
@@ -189,6 +193,10 @@ pub const CONTROL_LEVEL: u32 = 34;
 /// The first level whose daemons restart Tern for a CLI
 /// ([`Request::Restart`]).
 pub const RESTART_LEVEL: u32 = 39;
+
+/// The first level whose windows hear that a restart they were told of
+/// failed ([`Reply::RestartFailed`]).
+pub const RESTART_FAILED_LEVEL: u32 = 45;
 
 /// How long a restarting daemon waits for the windows it told to leave
 /// before it hands itself over all the same ([`Request::Restart`]).
@@ -1711,6 +1719,12 @@ pub enum Reply {
 		/// build installed once those windows left.
 		kept:    Option<String>,
 	},
+	/// The restart a [`Reply::Relaunch`] announced failed, with why: the
+	/// window stays, on the daemon running its build ([`RESTART_FAILED_LEVEL`]).
+	RestartFailed {
+		/// Why.
+		error: String,
+	},
 	/// The panes of the window's key it may sync ([`PULL_LEVEL`]), right
 	/// after the [`Reply::Welcome`] (whose `panes` is then 0).
 	Panes {
@@ -3190,6 +3204,9 @@ impl From<&Reply> for pb::Reply {
 				Kind::Control(reply::Control { id: *id, reply: reply.clone() })
 			},
 			Reply::Relaunch => Kind::Relaunch(reply::Relaunch {}),
+			Reply::RestartFailed { error } => {
+				Kind::RestartFailed(reply::RestartFailed { error: error.clone() })
+			},
 			Reply::Restart { id, windows, kept } => {
 				Kind::Restart(reply::Restart { id: *id, windows: *windows, kept: kept.clone() })
 			},
@@ -3317,6 +3334,7 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::ControlCall(m) => Self::ControlCall { call: m.call, line: m.line },
 			Kind::Control(m) => Self::Control { id: m.id, reply: m.reply },
 			Kind::Relaunch(_) => Self::Relaunch,
+			Kind::RestartFailed(m) => Self::RestartFailed { error: m.error },
 			Kind::Restart(m) => Self::Restart { id: m.id, windows: m.windows, kept: m.kept },
 			Kind::Panes(m) => Self::Panes { epoch: m.epoch, panes: m.panes },
 			Kind::HostSettings(m) => Self::HostSettings { settings: m.settings, error: m.error },
@@ -4167,6 +4185,7 @@ mod tests {
 			Reply::Relaunch,
 			Reply::Restart { id: 5, windows: 2, kept: None },
 			Reply::Restart { id: 5, windows: 0, kept: Some(String::from("ü")) },
+			Reply::RestartFailed { error: String::from("cannot start ü") },
 		];
 		for message in replies {
 			let route = match &message {
@@ -4382,6 +4401,7 @@ mod tests {
 				display: Some(String::from("DP-1")),
 				fit:     Some([800, 600]),
 				lossy:   true,
+				session: Some(std::iter::once(("WAYLAND_DISPLAY", "wayland-1")).collect()),
 			}),
 			screen::Request::Open(Open::default()),
 			screen::Request::Fit(None),

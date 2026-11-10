@@ -30,8 +30,9 @@
 //!   plain connect could not reach or log in to, is set up over SSH in place
 //!   (`setup`: Tern installed, its service started, the key pinned).
 //! - **The palette's Hosts scope** ([`Pick`]): Switch host (⌃⌘H), New session
-//!   on host, Disconnect from host, Update remote host (those running an older
-//!   Tern: `update`).
+//!   on host, Disconnect from host, Forget saved host (those saved but not
+//!   connected; it asks first, `forget_saved`), Update remote host (those
+//!   running an older Tern: `update`).
 //!
 //! Connection states read calmly: a steady `--accent` dot while connected,
 //! a slow shimmer while reconnecting (a still tint and the attempt count
@@ -72,6 +73,8 @@ pub enum Pick {
 	NewSession,
 	/// Disconnect from it (remote hosts only).
 	Disconnect,
+	/// Forget it: a saved host that is not connected ([`Hosts::saved`]).
+	Forget,
 	/// Update its Tern (remote hosts running an older one).
 	Update,
 }
@@ -83,6 +86,7 @@ impl Pick {
 			Self::Switch => "Hosts",
 			Self::NewSession => "New session on",
 			Self::Disconnect => "Disconnect from",
+			Self::Forget => "Forget",
 			Self::Update => "Update",
 		}
 	}
@@ -96,6 +100,8 @@ impl Pick {
 		match self {
 			Self::Switch | Self::NewSession => true,
 			Self::Disconnect => !host.is_local(),
+			// Its rows are the saved hosts, none of them in the window.
+			Self::Forget => false,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Update => update::offered(app, host.id).is_some(),
 			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
@@ -295,6 +301,9 @@ pub struct Hosts {
 	dialog:    Dialog,
 	/// What the palette's Hosts scope does.
 	pub pick:  Pick,
+	/// The saved hosts the Hosts scope's [`Pick::Forget`] lists: those not
+	/// in the window when it opened.
+	pub saved: Vec<crate::daemon::remote::SavedHost>,
 	/// Updates of remote hosts under way.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	updates:   update::Updates,
@@ -1011,6 +1020,11 @@ pub fn disconnect(app: &mut Tern, id: HostId) {
 pub fn open_pick(app: &mut Tern, pick: Pick) {
 	palette::open(app);
 	app.hosts.pick = pick;
+	app.hosts.saved = if pick == Pick::Forget {
+		unconnected(app)
+	} else {
+		Vec::new()
+	};
 	palette::set_scope(app, palette::Scope::Hosts);
 }
 
@@ -1039,6 +1053,8 @@ pub fn pick(app: &mut Tern, id: HostId) {
 			app.session.new_space_on(id, None);
 		},
 		Pick::Disconnect => return disconnect(app, id),
+		// Its rows are saved hosts ([`pick_saved`]).
+		Pick::Forget => {},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Pick::Update => {
 			app.hosts.pick = Pick::Switch;
@@ -1049,6 +1065,201 @@ pub fn pick(app: &mut Tern, id: HostId) {
 	}
 	app.hosts.pick = Pick::Switch;
 	app.render();
+}
+
+/// Runs the palette's [`Pick::Forget`] on saved host `n` of
+/// [`Hosts::saved`].
+pub fn pick_saved(app: &mut Tern, n: usize) {
+	let saved = app.hosts.saved.get(n).cloned();
+	app.hosts.pick = Pick::Switch;
+	#[cfg(not(target_arch = "wasm32"))]
+	if let Some(crate::daemon::remote::SavedHost { spec, name }) = saved {
+		let name = name.unwrap_or_else(|| spec.name());
+		forget_saved(app, &spec, &name);
+	}
+	#[cfg(target_arch = "wasm32")]
+	let _ = saved;
+	app.render();
+}
+
+/// The saved hosts not in the window now (none in a session that saves no
+/// hosts).
+fn unconnected(app: &Tern) -> Vec<crate::daemon::remote::SavedHost> {
+	if app.session.is_ephemeral() {
+		return Vec::new();
+	}
+	let mut saved = crate::daemon::remote::hosts();
+	saved.retain(|h| {
+		let address = h.spec.to_string();
+		!app
+			.session
+			.hosts()
+			.iter()
+			.any(|shown| shown.address() == address)
+	});
+	saved
+}
+
+/// Forget…: asks first, saying exactly what goes, then takes host `spec`
+/// (shown as `name`) out of the saved hosts and un-pins its key; one in the
+/// window is disconnected too. An Undo toast pins the key again and saves
+/// the host under its name, where it was in the list.
+///
+/// The way to remove a host that is saved but not connected: Settings ›
+/// Hosts' saved rows and the palette's Forget saved host… call it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn forget_saved(app: &mut Tern, spec: &crate::daemon::remote::HostSpec, name: &str) {
+	use stencil_system::{DialogResult, MessageBox, MessageKind};
+	let address = spec.to_string();
+	let who = if name == address {
+		address
+	} else {
+		format!("{name} ({address})")
+	};
+	let question = MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(String::from("Forget host?")),
+		message:  format!("Forget {name}?"),
+		detail:   Some(format!(
+			"Removes {who} from your saved hosts and un-pins its host key. What runs on {name} keeps \
+			 running; add the host again to see it."
+		)),
+		buttons:  vec![String::from("Forget"), String::from("Cancel")],
+		default:  1,
+		cancel:   Some(1),
+		checkbox: None,
+	};
+	let (spec, name) = (spec.clone(), name.to_owned());
+	app.system
+		.message_box_then(question, move |app: &mut Tern, result| {
+			if matches!(result, DialogResult::Message { button: 0, .. }) {
+				forget_now(app, &spec, &name);
+			}
+		});
+	app.render();
+}
+
+/// Forgets host `spec`, shown as `name` ([`forget_saved`], once confirmed).
+#[cfg(not(target_arch = "wasm32"))]
+fn forget_now(app: &mut Tern, spec: &crate::daemon::remote::HostSpec, name: &str) {
+	use crate::daemon::remote;
+	let address = spec.to_string();
+	let saved = if app.session.is_ephemeral() {
+		Vec::new()
+	} else {
+		remote::hosts()
+	};
+	let found = saved.iter().enumerate().find(|(_, h)| &h.spec == spec);
+	let at = found.map(|(at, _)| at);
+	let stored = found.and_then(|(_, h)| h.name.clone());
+	let shown = app
+		.session
+		.hosts()
+		.iter()
+		.find(|h| h.address() == address)
+		.map(|h| h.id);
+	match shown {
+		Some(id) => app.session.disconnect_host(id),
+		// A session that saves no hosts has none to forget.
+		None if app.session.is_ephemeral() => return,
+		None => {
+			if let Err(error) = remote::remove_host(spec) {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					stencil_kit::ToastLevel::Error,
+					&format!("Could not forget {name}"),
+					&error.to_string(),
+				);
+				return;
+			}
+		},
+	}
+	let pins = unpin(app, spec);
+	stencil_kit::prefs::refresh(app);
+	app.render();
+	let (spec, name) = (spec.clone(), name.to_owned());
+	super::phone_sheet::undo_toast(app, &format!("Forgot {name}"), move |app| {
+		if let Some(known) = known_hosts(app) {
+			for (authority, fingerprint) in &pins {
+				if let Err(error) = known.trust(authority, fingerprint) {
+					tracing::warn!(error = %error, "cannot pin host key again");
+				}
+			}
+		}
+		let again = match shown {
+			Some(_) => app
+				.session
+				.add_host(&address)
+				.map(|id| app.session.rename_host(id, &name)),
+			None => remote::add_host(&spec)
+				.and_then(|()| remote::rename_host(&spec, stored.as_deref()))
+				.map_err(|error| error.to_string()),
+		}
+		.and_then(|()| {
+			at.map_or(Ok(()), |at| remote::move_host(&spec, at))
+				.map_err(|error| error.to_string())
+		});
+		if let Err(error) = again {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				stencil_kit::ToastLevel::Error,
+				&format!("Could not add {name} again"),
+				&error,
+			);
+		}
+		stencil_kit::prefs::refresh(app);
+		app.render();
+	});
+}
+
+/// Tern's pinned host keys (none in a session that saves nothing).
+#[cfg(not(target_arch = "wasm32"))]
+fn known_hosts(app: &Tern) -> Option<stencil_net::pins::KnownHosts> {
+	(!app.session.is_ephemeral())
+		.then(crate::daemon::remote::known_hosts_path)
+		.flatten()
+		.map(stencil_net::pins::KnownHosts::at)
+}
+
+/// Un-pins the keys pinned for `spec`'s host (any port), unless another
+/// saved host on that machine still goes by them; the pins removed, as
+/// `(authority, fingerprint)`.
+#[cfg(not(target_arch = "wasm32"))]
+fn unpin(app: &mut Tern, spec: &crate::daemon::remote::HostSpec) -> Vec<(String, String)> {
+	let Some(known) = known_hosts(app) else {
+		return Vec::new();
+	};
+	if crate::daemon::remote::hosts()
+		.iter()
+		.any(|h| h.spec.host.eq_ignore_ascii_case(&spec.host))
+	{
+		return Vec::new();
+	}
+	let authority = spec.authority();
+	let host = authority
+		.rsplit_once(':')
+		.map_or(authority.as_str(), |(host, _)| host);
+	let pins: Vec<(String, String)> = known
+		.entries()
+		.into_iter()
+		.filter(|(pinned, _)| {
+			pinned
+				.rsplit_once(':')
+				.map_or(pinned.as_str(), |(host, _)| host)
+				.eq_ignore_ascii_case(host)
+		})
+		.collect();
+	for (authority, _) in &pins {
+		if let Err(error) = known.forget(authority) {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				stencil_kit::ToastLevel::Error,
+				"Could not forget the key",
+				&error.to_string(),
+			);
+		}
+	}
+	pins
 }
 
 /// The sub-label of host `host` in the palette: its state, its sessions,

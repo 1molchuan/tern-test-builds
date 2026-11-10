@@ -386,6 +386,7 @@ pub const GRID: Options = Options {
 	smooth_scroll:  true,
 	cursor:         CursorStyle::PLAIN,
 	composer:       CursorStyle::PLAIN,
+	autocorrect:    true,
 	pointer:        Pointer::Text,
 	scrollbar:      Scrollbar::Auto,
 };

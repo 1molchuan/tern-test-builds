@@ -1,5 +1,5 @@
-//! The general pasteboard (`UIPasteboard`): text, HTML, a PNG image, file
-//! URLs and raw flavors of any UTI.
+//! The general pasteboard (`UIPasteboard`): text, HTML, a PNG or JPEG image,
+//! file URLs and raw flavors of any UTI.
 
 use std::sync::Arc;
 
@@ -11,6 +11,8 @@ use crate::{ClipboardData, Image};
 
 /// The UTI of HTML.
 const HTML: &str = "public.html";
+/// The UTI of JPEG images.
+const JPEG: &str = "public.jpeg";
 /// The UTI of PNG images.
 const PNG: &str = "public.png";
 /// The UTI of UTF-8 plain text.
@@ -36,6 +38,16 @@ pub fn has_text() -> bool {
 	unsafe { msg_send![&*general(), hasStrings] }
 }
 
+/// Whether the pasteboard holds text or an image (`hasStrings`,
+/// `hasImages`), what Paste takes; reads none of it, as [`has_text`].
+pub fn has_content() -> bool {
+	has_text() || {
+		// SAFETY: `hasImages` returns a `BOOL`.
+		let images: bool = unsafe { msg_send![&*general(), hasImages] };
+		images
+	}
+}
+
 /// Replaces the pasteboard with `text`.
 pub fn set_text(text: &str) {
 	// SAFETY: `setString:` takes a string.
@@ -55,7 +67,11 @@ pub fn read() -> ClipboardData {
 	ClipboardData {
 		text:   text(),
 		html:   data(HTML).map(|html| String::from_utf8_lossy_owned(html.to_vec())),
-		image:  data(PNG).and_then(|png| decode(&png.to_vec())),
+		image:  data(PNG)
+			.and_then(|png| decode(stencil_image::Format::Png, &png.to_vec()))
+			.or_else(|| {
+				data(JPEG).and_then(|jpeg| decode(stencil_image::Format::Jpeg, &jpeg.to_vec()))
+			}),
 		files:  urls.map_or_default(|urls| {
 			urls
 				.iter()
@@ -166,12 +182,12 @@ pub fn write(data: &ClipboardData) {
 	let _: () = unsafe { msg_send![&*general(), setItems: &*items] };
 }
 
-/// A PNG's size and straight-alpha pixels as an image at scale 1.
-fn decode(bytes: &[u8]) -> Option<Image> {
-	let image =
-		stencil_image::decode(stencil_image::Format::Png, bytes, stencil_image::Limits::NONE)
-			.inspect_err(|e| tracing::debug!(error = %e, "cannot decode the pasteboard image"))
-			.ok()?;
+/// The size and straight-alpha pixels of `bytes` in `format` as an image
+/// at scale 1.
+fn decode(format: stencil_image::Format, bytes: &[u8]) -> Option<Image> {
+	let image = stencil_image::decode(format, bytes, stencil_image::Limits::NONE)
+		.inspect_err(|e| tracing::debug!(error = %e, "cannot decode the pasteboard image"))
+		.ok()?;
 	Some(Image {
 		width:    image.width,
 		height:   image.height,

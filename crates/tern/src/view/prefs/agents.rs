@@ -2,9 +2,10 @@
 //! Notifications (which agent events post a system notification while Tern
 //! is in the background);
 //! on desktop also ACP chats (typed agent CLIs open as ACP chats, Claude's
-//! thinking, each built-in agent's CLI and adapter, whether it opens as one
-//! and uses its own file and terminal tools), Custom agents (the user's own
-//! ACP commands) and MCP servers (what agents' sessions get).
+//! thinking), a group per built-in agent (its CLI and adapter, whether it
+//! opens as one and uses its own file and terminal tools), Custom agents
+//! (the user's own ACP commands) and MCP servers (what agents' sessions
+//! get).
 //!
 //! Agent rows read [`crate::agents::Agents`], which detects off the UI
 //! thread; the page rebuilds when its answer or an install changes
@@ -242,8 +243,10 @@ fn notifications(app: &mut Tern) {
 	);
 }
 
-/// ACP chats: typed agent CLIs open as ACP chats (`auto_acp`); each built-in
-/// agent's CLI, adapter, install and whether it opens as one.
+/// ACP chats: typed agent CLIs open as ACP chats (`auto_acp`); then a group
+/// per built-in agent under its name: its CLI, adapter and install, whether
+/// it opens as an ACP chat (`keep_tui`) and whether it uses its own tools
+/// (`own_tools`), each on its own labeled row.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn acp_chats(app: &mut Tern) {
 	let sec = section(app, "ACP chats");
@@ -283,21 +286,28 @@ fn acp_chats(app: &mut Tern) {
 			(Launch::Npm { .. }, None) => String::from(" · adapter installs on first use"),
 			_ => String::new(),
 		};
+		let name = &agent.name;
+		let sec = section(app, name);
 		let ctl = agent_row(app, sec, &agent, &format!("{found}{adapter}"));
 		super::remote::place_key(app, ctl, "agents.keep_tui");
-		let own = host_agents(app).own_tools.contains(&agent.id);
-		let id = agent.id.clone();
-		own_tools_switch(&mut app.ui, ctl, &agent.name, own, move |agents| {
-			toggle_agent(&mut agents.own_tools, &id);
-			Some(agents.own_tools.contains(&id))
-		});
+		let label = format!("Open {name} as an ACP chat");
+		let ctl = row(
+			app,
+			sec,
+			&label,
+			&format!(
+				"Typing {} in a new Tern shell opens Tern's chat. Off, it runs {name}'s own interface.",
+				agent.id
+			),
+		);
+		super::remote::place_key(app, ctl, "agents.keep_tui");
 		let on = !host_agents(app).keep_tui.contains(&agent.id);
 		let id = agent.id.clone();
 		stencil_ui::Component::mount(
 			stencil_kit::Switch::default()
 				.checked(on)
-				.aria_label("Open as ACP chat")
-				.title("Open as ACP chat")
+				.aria_label(label.clone())
+				.title(label)
 				.on_change(move |app: &mut Tern, on| {
 					let keep = &mut host_agents(app).keep_tui;
 					if *on {
@@ -310,6 +320,22 @@ fn acp_chats(app: &mut Tern) {
 			&mut app.ui,
 			ctl,
 		);
+		let ctl = row(
+			app,
+			sec,
+			&format!("Use {name}'s own file and terminal tools"),
+			&format!(
+				"In its ACP chat, {name} reads and edits files and runs commands itself instead of \
+				 through Tern."
+			),
+		);
+		super::remote::place_key(app, ctl, "agents.own_tools");
+		let own = host_agents(app).own_tools.contains(&agent.id);
+		let id = agent.id.clone();
+		own_tools_switch(&mut app.ui, ctl, name, own, move |agents| {
+			toggle_agent(&mut agents.own_tools, &id);
+			Some(agents.own_tools.contains(&id))
+		});
 	}
 }
 
@@ -346,9 +372,9 @@ fn own_tools_switch(
 	);
 }
 
-/// A row for built-in `agent`, with Install/Update and Remove for its
-/// adapter (or its running job's step, or its failed job's error as the
-/// hint); returns the slot.
+/// The command line tool row in built-in `agent`'s group, with
+/// Install/Update and Remove for its adapter (or its running job's step, or
+/// its failed job's error as the hint); returns the slot.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn agent_row(app: &mut Tern, sec: NodeId, agent: &Agent, hint: &str) -> NodeId {
 	let job = app.session.agents.job(&agent.id).cloned();
@@ -356,7 +382,7 @@ fn agent_row(app: &mut Tern, sec: NodeId, agent: &Agent, hint: &str) -> NodeId {
 		Some(error) => error.to_owned(),
 		None => hint.to_owned(),
 	};
-	let ctl = actions(app, sec, &agent.name, &hint);
+	let ctl = actions(app, sec, "Command line tool", &hint);
 	let ui = &mut app.ui;
 	if let Some(job) = job.filter(|j| j.running()) {
 		ui!(ui, ctl => <span class="pf-db-path">{job.step}</span>);

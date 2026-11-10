@@ -266,7 +266,8 @@ fn row(ui: &mut Ui<Tern>, group: NodeId, item: &Item) {
 		if UPDATES {
 			acts.push(Act::new("Update", "park", move |app| update(app, id)));
 		}
-		acts.push(Act::new("Disconnect", "close", move |app| hosts::disconnect(app, id)));
+		acts.push(Act::new("Disconnect", "park", move |app| disconnect(app, id)));
+		acts.push(Act::new("Forget", "close", move |app| forget(app, id)));
 		phone_swipe::actions(ui, wrap, r.root, acts);
 	}
 }
@@ -280,7 +281,41 @@ fn update(app: &mut Tern, id: HostId) {
 	hosts::pick(app, id);
 }
 
-/// Host `id`'s long-press menu: Open, Update, Disconnect.
+/// Disconnects from host `id` and says so; it stays saved, with Connect. A
+/// cloud machine's host asks first, since disconnecting releases the
+/// machine.
+fn disconnect(app: &mut Tern, id: HostId) {
+	let Some(name) = app
+		.session
+		.host(id)
+		.filter(|h| !h.is_local())
+		.map(|h| h.name.clone())
+	else {
+		return;
+	};
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	if let Some(machine) = super::cloud::machine_of(app, id).map(|m| m.sandbox.clone()) {
+		super::ask::discard(app, id, machine, &name);
+		return;
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	app.session.detach_host(id);
+	stencil_kit::toast(
+		&mut app.ui,
+		&format!("Disconnected from {name}"),
+		"Its sessions keep running there; Settings › Hosts can connect again",
+	);
+	app.render();
+}
+
+/// Forgets host `id` once the user confirms: it disconnects and leaves the
+/// saved hosts.
+fn forget(app: &mut Tern, id: HostId) {
+	super::prefs::host::confirm_forget(app, id);
+}
+
+/// Host `id`'s long-press menu: Open, Update, Move up / down, Disconnect,
+/// Forget.
 fn menu(app: &mut Tern, id: HostId) {
 	let Some(host) = app.session.host(id) else {
 		return;
@@ -311,13 +346,37 @@ fn menu(app: &mut Tern, id: HostId) {
 					.mount(ui, group);
 			}
 			if remote {
+				let (up, down) =
+					(app.session.can_move_host(id, true), app.session.can_move_host(id, false));
+				let ui = &mut app.ui;
+				Row::new("Move up")
+					.icon(Icon::ArrowUp)
+					.disabled(!up)
+					.key("move-up")
+					.on_click(move |app| super::prefs::host::move_host(app, id, true))
+					.mount(ui, group);
+				Row::new("Move down")
+					.icon(Icon::ArrowDown)
+					.disabled(!down)
+					.key("move-down")
+					.on_click(move |app| super::prefs::host::move_host(app, id, false))
+					.mount(ui, group);
 				Row::new("Disconnect")
-					.icon(Icon::X)
-					.title("Its tabs keep running there")
-					.destructive()
+					.icon(Icon::Plug)
+					.title("It stays saved; its tabs keep running there")
+					.key("disconnect")
 					.on_click(move |app| {
 						phone_sheet::close(app);
-						hosts::disconnect(app, id);
+						disconnect(app, id);
+					})
+					.mount(ui, group);
+				Row::new("Forget…")
+					.icon(Icon::Trash)
+					.destructive()
+					.key("forget")
+					.on_click(move |app| {
+						phone_sheet::close(app);
+						forget(app, id);
 					})
 					.mount(ui, group);
 			}
@@ -351,5 +410,33 @@ fn key(app: &mut Tern, ev: &mut Event) {
 		ev.stop();
 		let id = app.session.current_host();
 		choose(app, id);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Disconnect on a phone host row takes it out of the window and keeps it
+	/// saved, for Settings › Hosts to connect again.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn disconnecting_a_host_row_keeps_it_saved() {
+		use crate::{daemon::remote, session::Session, settings};
+
+		let dir = tempfile::tempdir().expect("a config directory");
+		// SAFETY: nextest runs each test in a process of its own; nothing
+		// else reads the environment here.
+		unsafe { std::env::set_var(settings::CONFIG_DIR_ENV, dir.path()) };
+		std::fs::write(dir.path().join("hosts"), "me@devbox\n").expect("a hosts file");
+		let session = Session::new(settings::Settings::default(), dir.path().to_path_buf(), false);
+		let mut app = Tern::new(session);
+		let host = app.session.stage_host("me@devbox").expect("a host");
+		app.render();
+
+		disconnect(&mut app, host);
+		assert!(app.session.host(host).is_none(), "it left the window");
+		let saved: Vec<String> = remote::hosts().iter().map(|h| h.spec.to_string()).collect();
+		assert_eq!(saved, ["me@devbox"], "it stays saved");
 	}
 }

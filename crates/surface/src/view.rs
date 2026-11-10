@@ -961,6 +961,31 @@ struct Actions {
 	menu:     Vec<MenuItem>,
 }
 
+/// The composer bar's model and effort chips as last drawn, which an open
+/// ask shows read-only in the bar's absence ([`sync_ask_bar`]).
+#[derive(Clone, Default, PartialEq)]
+struct BarChips {
+	/// The model chip's icon name (its first `icon`).
+	icon:   String,
+	/// The model chip's text.
+	model:  String,
+	/// The session's thinking level ([`kinds::effort::session`]).
+	level:  String,
+	/// The effort chip's text.
+	effort: String,
+}
+
+/// The read-only copy of the bar's chips in an open ask, as drawn
+/// ([`sync_ask_bar`]).
+struct AskBar {
+	/// `div.sf-ask-bar`.
+	el:    NodeId,
+	/// What it shows.
+	shown: BarChips,
+	/// Its effort glyph.
+	glyph: kinds::effort::Glyph,
+}
+
 /// The folded composer's caption as drawn ([`sync_caption`]).
 struct Caption {
 	/// `div.sf-caption`.
@@ -992,6 +1017,11 @@ pub struct State {
 	/// The directory chip in the composer bar ([`sync_place`]), while
 	/// drawn, and the place it shows.
 	place:              Option<(NodeId, Placed)>,
+	/// The composer bar's chips as last read ([`sync_ask_bar`]), and the
+	/// bar's subtree stamp they were read at.
+	bar_chips:          (Option<u64>, BarChips),
+	/// Their copy in an open ask ([`sync_ask_bar`]), while drawn.
+	ask_bar:            Option<AskBar>,
 	/// What gave way in the composer bar at its last fit ([`crate::bar`]).
 	pub(crate) bar:     crate::bar::Bar,
 	/// The phone's rewind controls ([`crate::rewind`]), while drawn.
@@ -1111,6 +1141,10 @@ pub struct State {
 	clips:              FxHashSet<String>,
 	/// Region widths at the last fit.
 	widths:             [f32; 3],
+	/// The regions' layout revisions when the last fit pass left every
+	/// fitter but its `refit` fitted to the layout; `None` once a fitter is
+	/// registered or changed since.
+	fit_layout:         Option<[u64; 3]>,
 	/// `main`'s width its extents were last taken at ([`respace`]).
 	flow:               f32,
 	/// `main`: resolved row gap and content top, in px.
@@ -1599,9 +1633,14 @@ impl State {
 	/// Registers node `id`'s fit to run `when` ([`FitWhen`]).
 	pub(crate) fn fitter(&mut self, id: &str, when: FitWhen) {
 		match self.fitters.get_mut(id) {
-			Some(old) => *old = when,
+			Some(old) if *old == when => {},
+			Some(old) => {
+				*old = when;
+				self.fit_layout = None;
+			},
 			None => {
 				self.fitters.insert(id.to_owned(), when);
+				self.fit_layout = None;
 			},
 		}
 	}
@@ -1918,6 +1957,8 @@ impl View {
 			agents: crate::agents::Agents::default(),
 			brand: None,
 			place: None,
+			bar_chips: (None, BarChips::default()),
+			ask_bar: None,
 			bar: crate::bar::Bar::default(),
 			rewind: crate::rewind::Rewind::default(),
 			phone: false,
@@ -1965,6 +2006,7 @@ impl View {
 			fitters: FxHashMap::default(),
 			clips: FxHashSet::default(),
 			widths: [0.0; 3],
+			fit_layout: None,
 			flow: 0.0,
 			spacing: (0.0, 0.0),
 			folds: FxHashMap::default(),
@@ -2262,6 +2304,7 @@ impl View {
 		decos |= crate::agents::sync(&mut cx);
 		decos |= sync_brand(&mut cx);
 		decos |= sync_place(&mut cx);
+		decos |= sync_ask_bar(&mut cx);
 		decos |= crate::rewind::sync(&mut cx);
 		// The bar holds other decos, or its items measure anew: fit it again.
 		cx.st.bar.due |= decos || reflow;
@@ -3466,6 +3509,7 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 			"copy" => {
 				// A node with an `href` (a "Copy link" button) copies the link, not
 				// its label; a command block copies its raw output as plain text.
+				// With nothing to copy, the action is the plugin's.
 				let text = if node.kind() == Kind::Block {
 					cx.surface.block_text().unwrap_or_default()
 				} else {
@@ -3473,7 +3517,11 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 						.str("href")
 						.map_or_else(|| copy_text(cx.doc(), node), str::to_owned)
 				};
-				cx.st.out.push(Output::Copy { text, node: Some(id) });
+				if text.is_empty() {
+					send_action(cx, &id, node, &act, None, mods);
+				} else {
+					cx.st.out.push(Output::Copy { text, node: Some(id) });
+				}
 			},
 			"open" => {
 				let p = Props(node.props());
@@ -4148,6 +4196,137 @@ fn draw_place<A: 'static>(ui: &mut Ui<A>, el: NodeId, place: Place<'_>) {
 		ui.append(el, s);
 	}
 	ui.set_attr(el, "title", place.path.to_owned());
+}
+
+/// Keeps the composer bar's model and effort chips, as last drawn, in an
+/// open ask (omp's `omp.editor.ask`, which takes the composer's place and
+/// its bar with it) as a read-only `div.sf-deco.sf-ask-bar` in the ask's
+/// footer (its `omp.actions` row, before the spacer that pushes the answer
+/// actions to the end, else first), so it takes no height from the
+/// question: `span.sf-ask-model` (the model's icon and name) and
+/// `span.sf-ask-effort` (the level's glyph and label). Gone once the
+/// composer returns. True when the DOM changed.
+fn sync_ask_bar<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let doc = cx.doc();
+	if let Some(bar) = composer_bar(cx.st, doc)
+		&& cx.st.bar_chips.0 != Some(bar.subtree())
+	{
+		let chips = bar_chips(cx.st, doc, bar);
+		cx.st.bar_chips = (Some(bar.subtree()), chips);
+	}
+	let chips = &cx.st.bar_chips.1;
+	let shows = !chips.model.is_empty() || !chips.level.is_empty() || !chips.effort.is_empty();
+	let actions = composer_node(cx.st, doc)
+		.filter(|col| shows && Props(col.props()).str("role") == Some("omp.editor.ask"))
+		.and_then(|col| {
+			doc.children(col)
+				.filter(|n| Props(n.props()).str("role") == Some("omp.actions"))
+				.last()
+		});
+	let host = actions.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el);
+	let spacer = actions
+		.and_then(|n| doc.children(n).find(|k| k.kind() == Kind::Spacer))
+		.and_then(|k| cx.st.nodes.get(k.id()))
+		.map(|m| m.el);
+	let old = cx.st.ask_bar.take().filter(|b| cx.ui.contains(b.el));
+	let Some(host) = host else {
+		let Some(old) = old else {
+			return false;
+		};
+		cx.ui.remove(old.el);
+		return true;
+	};
+	let mut changed = false;
+	let mut drawn = old.unwrap_or_else(|| {
+		let el = cx.ui.create(Tag::Div);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-ask-bar");
+		AskBar { el, shown: BarChips::default(), glyph: kinds::effort::Glyph::default() }
+	});
+	let before = spacer
+		.filter(|&s| cx.ui.parent(s) == Some(host))
+		.or_else(|| cx.ui.children(host).first().copied());
+	let kids = cx.ui.children(host);
+	let placed = kids
+		.iter()
+		.position(|&k| k == drawn.el)
+		.is_some_and(|i| before.is_none_or(|b| b == drawn.el || kids.get(i + 1) == Some(&b)));
+	if !placed {
+		cx.ui
+			.insert_before(host, drawn.el, before.filter(|&b| b != drawn.el));
+		changed = true;
+	}
+	if drawn.shown != cx.st.bar_chips.1 {
+		draw_ask_bar(cx.ui, drawn.el, &cx.st.bar_chips.1, &mut drawn.glyph);
+		drawn.shown = cx.st.bar_chips.1.clone();
+		changed = true;
+	}
+	cx.st.ask_bar = Some(drawn);
+	changed
+}
+
+/// The model and effort chips of composer bar `bar`.
+fn bar_chips(st: &State, doc: &Document, bar: &Node) -> BarChips {
+	let mut out = BarChips::default();
+	for n in doc.children(bar) {
+		match composer_part(n) {
+			Some("model") => {
+				out.icon.clear();
+				if let Some(name) = doc
+					.children(n)
+					.find(|k| k.kind() == Kind::Icon)
+					.and_then(|k| Props(k.props()).str("name"))
+				{
+					out.icon.push_str(name);
+				}
+				out.model = copy_text(doc, n).replace('\n', " ");
+			},
+			Some("effort") => out.effort = copy_text(doc, n).replace('\n', " "),
+			_ => {},
+		}
+	}
+	out.level = kinds::effort::session(st, doc).map_or_default(|(_, level)| level);
+	out
+}
+
+/// Fills ask bar `el` with `shown` (see [`sync_ask_bar`]), its effort glyph
+/// drawn anew into `glyph`, still.
+fn draw_ask_bar<A: 'static>(
+	ui: &mut Ui<A>,
+	el: NodeId,
+	shown: &BarChips,
+	glyph: &mut kinds::effort::Glyph,
+) {
+	ui.clear_children(el);
+	*glyph = kinds::effort::Glyph::default();
+	if !shown.model.is_empty() {
+		let model = ui.create(Tag::Span);
+		ui.add_class(model, "sf-ask-model");
+		if let Some(icon) = crate::icons::named(&shown.icon) {
+			chips::append_icon(ui, model, icon);
+		}
+		let name = ui.create(Tag::Span);
+		ui.append_text(name, &shown.model);
+		ui.append(model, name);
+		ui.append(el, model);
+	}
+	if !shown.level.is_empty() || !shown.effort.is_empty() {
+		let effort = ui.create(Tag::Span);
+		ui.add_class(effort, "sf-ask-effort");
+		if !shown.level.is_empty() {
+			let g = ui.create(Tag::Span);
+			ui.add_class(g, "sf-effort");
+			kinds::effort::paint(ui, g, glyph, &shown.level, true);
+			ui.append(effort, g);
+		}
+		if !shown.effort.is_empty() {
+			let label = ui.create(Tag::Span);
+			ui.append_text(label, &shown.effort);
+			ui.append(effort, label);
+		}
+		ui.append(el, effort);
+	}
+	ui.set_attr(el, "title", "Model and thinking effort; change them once the question is answered");
 }
 
 /// The drawn element of the composer's bar ([`composer_bar`]).
@@ -5710,10 +5889,21 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let widths = cx.st.regions.map(|el| cx.ui.box_size(el).w);
 	let resized = widths != cx.st.widths;
 	cx.st.widths = widths;
+	let regions = cx.st.regions;
+	let mut layout = regions.map(|el| cx.ui.layout_revision(el));
+	// No box in any region moved since the last pass left the fitters
+	// fitted: only those watching their box, scrolling, rows or every pass
+	// can be due (a box size is compared with the one the last check took).
+	let still = !resized && cx.st.fit_layout == Some(layout);
+	// A fitter registered while the fits run clears it again.
+	cx.st.fit_layout = Some(layout);
 	let mut due = std::mem::take(&mut cx.st.refit);
 	due.append(&mut cx.st.fits);
 	let ui = &*cx.ui;
 	for (id, when) in &cx.st.fitters {
+		if still && !when.box_size && !when.scroll && !when.always && when.items.is_none() {
+			continue;
+		}
 		let mut m = cx.st.nodes.get_mut(id);
 		let laid_out = m
 			.as_ref()
@@ -5749,20 +5939,29 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	for round in 0..FIT_ROUNDS {
 		// Each level ends laid out, and nothing is written past the last.
 		run_fits(cx, due);
-		for id in cx.st.fitters.keys() {
-			if cx
-				.st
-				.nodes
-				.get(id)
-				.is_some_and(|m| cx.ui.layout_revision(m.el) != m.layout)
-			{
-				cx.st.refit.push(id.clone());
+		// Every fitter was fitted to `layout`: when no region's layout moved
+		// and none registered, none of theirs did.
+		let now = regions.map(|el| cx.ui.layout_revision(el));
+		if cx.ui.needs_flush() || now != layout || cx.st.fit_layout.is_none() {
+			layout = now;
+			for id in cx.st.fitters.keys() {
+				if cx
+					.st
+					.nodes
+					.get(id)
+					.is_some_and(|m| cx.ui.layout_revision(m.el) != m.layout)
+				{
+					cx.st.refit.push(id.clone());
+				}
 			}
 		}
 		if round + 1 == FIT_ROUNDS || cx.st.refit.is_empty() {
 			break;
 		}
 		due = std::mem::take(&mut cx.st.refit);
+	}
+	if cx.st.fit_layout.is_some() {
+		cx.st.fit_layout = (!cx.ui.needs_flush()).then_some(layout);
 	}
 	if !cx.st.refit.is_empty() {
 		let now = cx.ui.now;

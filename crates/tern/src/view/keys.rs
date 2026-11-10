@@ -492,9 +492,20 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		// filter; a screen block copies on its host.
 		Action::Run(Command::Copy) => !browser && file.is_none() && !git,
 		Action::Run(Command::Find) => !browser && file.is_none() && !git && !screen,
-		// A screen block pastes on its host.
+		// A screen block pastes on its host; a focused text field takes the
+		// editor's paste.
 		Action::Run(Command::Paste) => {
-			!browser && file.is_none() && !procs && !git && !sqlite && !notebook && !board
+			!browser
+				&& file.is_none()
+				&& !procs
+				&& !git
+				&& !sqlite
+				&& !notebook
+				&& !board
+				&& !app
+					.ui
+					.focused()
+					.is_some_and(|n| is_field(app, n) || app.ui.edit_context(n).is_some())
 		},
 		// Only in a chat: elsewhere its keys jump to the previous prompt.
 		Action::Run(Command::ReplyStart) => {
@@ -847,7 +858,7 @@ fn digit(press: &KeyPress) -> bool {
 
 /// Whether `node` is a text field (a terminal's or a screen's input is not
 /// one here).
-fn is_field(app: &Tern, node: NodeId) -> bool {
+pub(super) fn is_field(app: &Tern, node: NodeId) -> bool {
 	app.ui.contains(node)
 		&& matches!(app.ui.node(node).tag(), Some(Tag::Input | Tag::Textarea))
 		&& !app.ui.has_class(node, "tv-input")
@@ -1250,6 +1261,37 @@ mod tests {
 
 		type_key(&mut app, &letter('e', ctrl(false)));
 		assert_eq!(mode(&app), Some(Mode::Source));
+	}
+
+	/// On PC keyboards kitty's paste key over a terminal pastes into a
+	/// focused text field (an omp popup's), not the pane's program.
+	#[test]
+	fn ctrl_shift_v_pastes_into_a_focused_field_over_a_terminal() {
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			swap_ctrl_cmd: true,
+			..Default::default()
+		};
+		let keyboard = settings.keyboard();
+		assert!(keyboard.is_pc());
+		let dir = tempfile::tempdir().expect("tmp");
+		let session = crate::session::Session::new(settings, dir.path().to_path_buf(), true);
+		let mut app = Tern::new(session);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		apply(&mut app);
+		app.render();
+		let field = app.ui.create(Tag::Input);
+		let body = app.ui.body();
+		app.ui.append(body, field);
+		app.render();
+		app.ui.focus(field);
+		assert_eq!(app.ui.focused(), Some(field));
+		let ctrl = Held { shift: true, ctrl: true, ..Held::default() }.modifiers(keyboard.keymap());
+		let paste = letter('v', ctrl);
+		assert_eq!(resolve(&app, &paste), Some(Resolved::Run(Action::Edit(EditCommand::Paste))));
+		type_key(&mut app, &paste);
+		assert_eq!(app.paste, Some(crate::view::Paste::Text));
 	}
 
 	/// On PC keyboards Ctrl+S saves a Markdown block, as in every PC editor

@@ -13,7 +13,7 @@ use stencil_textbuf::{Bias, ChangeSet, Rope};
 
 use super::{
 	client::{FileEvent, Files, Origin},
-	hub::Hub,
+	hub::{Hub, WATCH_SETTLE},
 	wire::{DiskChange, Error},
 };
 use crate::session::{file::FileRef, hosts::LOCAL};
@@ -148,7 +148,7 @@ fn save_writes_the_acknowledged_text_and_every_window_turns_clean() {
 	assert_eq!(b.text(), a.text());
 	assert!(!a.files.dirty(a.doc) && !b.files.dirty(b.doc));
 	// The save's own write is not taken for an outside change.
-	thread::sleep(Duration::from_millis(300));
+	thread::sleep(WATCH_SETTLE + Duration::from_millis(300));
 	a.drive();
 	assert!(!a.heard(|e| matches!(e, FileEvent::Changed { .. })), "{:?}", a.heard);
 }
@@ -174,6 +174,71 @@ fn a_clean_buffer_follows_the_disk_as_an_edit_that_keeps_carets_on_their_text() 
 	let moved = changes.map(caret, Bias::After);
 	assert_eq!(&a.text()[moved..moved + 5], "gamma");
 	assert!(!a.files.dirty(a.doc));
+}
+
+/// How many times `window` heard its file changed on disk as `kind`.
+fn disk_changes(window: &Window, kind: DiskChange) -> usize {
+	window
+		.heard
+		.iter()
+		.filter(|e| matches!(e, FileEvent::Changed { kind: k, .. } if *k == kind))
+		.count()
+}
+
+#[test]
+fn a_file_written_in_steps_is_followed_once_it_rests() {
+	let (_dir, path) = fixture("steps.md", "# Draft 0\n");
+	let hub = hub();
+	let mut a = Window::open(&hub, &path);
+	for draft in 1..=5 {
+		std::fs::write(&path, format!("# Draft {draft}\n")).unwrap();
+		thread::sleep(Duration::from_millis(100));
+	}
+	a.drive();
+	assert_eq!(
+		(disk_changes(&a, DiskChange::Reloaded), a.text()),
+		(0, String::from("# Draft 0\n")),
+		"read before the write rested"
+	);
+	a.until(|w| disk_changes(w, DiskChange::Reloaded) == 1);
+	thread::sleep(WATCH_SETTLE + Duration::from_millis(300));
+	a.drive();
+	assert_eq!(
+		(disk_changes(&a, DiskChange::Reloaded), a.text()),
+		(1, String::from("# Draft 5\n")),
+		"one reload, of the last step"
+	);
+
+	// A write that never rests is read while it runs all the same.
+	let (start, mut steps, mut during) = (Instant::now(), 0, 0);
+	while start.elapsed() < Duration::from_secs(3) {
+		steps += 1;
+		std::fs::write(&path, format!("# Step {steps}\n")).unwrap();
+		thread::sleep(Duration::from_millis(100));
+		a.drive();
+		during = disk_changes(&a, DiskChange::Reloaded) - 1;
+	}
+	assert!(during > 0, "never read in {steps} steps of a write that did not rest");
+	let last = format!("# Step {steps}\n");
+	a.until(|w| w.text() == last);
+}
+
+#[test]
+fn a_dirty_buffer_hears_of_a_file_written_in_steps_once() {
+	let (_dir, path) = fixture("steps.txt", "x\n");
+	let hub = hub();
+	let mut a = Window::open(&hub, &path);
+	a.type_at(0, "mine ");
+	a.until(|w| w.heard(|e| matches!(e, FileEvent::Edited { ack: true, .. })));
+	for step in 1..=5 {
+		std::fs::write(&path, format!("theirs {step}\n")).unwrap();
+		thread::sleep(Duration::from_millis(100));
+	}
+	a.until(|w| disk_changes(w, DiskChange::Modified) == 1);
+	thread::sleep(WATCH_SETTLE + Duration::from_millis(300));
+	a.drive();
+	assert_eq!(disk_changes(&a, DiskChange::Modified), 1, "{:?}", a.heard);
+	assert_eq!(a.text(), "mine x\n");
 }
 
 #[test]

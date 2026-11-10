@@ -43,7 +43,7 @@ impl UserData for ScreenCx<'_> {
 				let (tx, rx) = flume::unbounded();
 				stencil_thread::Builder::new("screen-displays", stencil_thread::Qos::User)
 					.spawn(move || {
-						let result = stencil_screen::source::displays()
+						let result = stencil_screen::source::displays(None)
 							.map(|displays| {
 								serde_json::Value::Array(
 									displays

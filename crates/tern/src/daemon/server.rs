@@ -2123,7 +2123,7 @@ impl Daemon {
 			self.surfaces = surfaces;
 			self.told = true;
 		}
-		let mut restored = Vec::new();
+		let (mut restored, mut lost) = (Vec::new(), Vec::new());
 		// Each pane goes back to the window key whose structure names it.
 		let owners: HashMap<u64, &str> = saved
 			.layouts
@@ -2144,13 +2144,18 @@ impl Daemon {
 					self.panes.remove(&id);
 					self.prompts.close(id);
 					self.sync_panes();
+					lost.push(id);
 				},
 			}
 		}
+		// A pane left out leaves the structure too: no window keeps a leaf
+		// naming it.
 		self.layouts = saved
 			.layouts
 			.iter()
-			.map(|(window, layout)| (window.clone(), mark_restored(layout, &restored)))
+			.map(|(window, layout)| {
+				(window.clone(), without_panes(&mark_restored(layout, &restored), &lost))
+			})
 			.collect();
 		self.tell_notes();
 	}
@@ -3884,11 +3889,14 @@ impl Daemon {
 	/// [`screen::Request::Open`] starts the session where this machine can
 	/// host one (at most [`MAX_SCREENS`] per client: more are refused with
 	/// [`screen::Event::Failed`]), [`screen::Request::Close`] ends it, and
-	/// anything else for a session that is not open is dropped.
+	/// anything else for a session that is not open is dropped. The session
+	/// shares the graphical session a window on this machine named
+	/// ([`Daemon::screen_ask`]), else the daemon's own.
 	fn screen_request(&mut self, from: u64, id: u64, request: screen::Request) {
 		let Some(client) = self.clients.get_mut(&from) else {
 			return;
 		};
+		let request = Self::screen_ask(client.kind, request);
 		if matches!(request, screen::Request::Close) {
 			retire(client.screens.remove(&id).into_iter().collect());
 			return;
@@ -3924,6 +3932,20 @@ impl Daemon {
 		}
 		if let Some(session) = client.screens.get(&id) {
 			session.send(request);
+		}
+	}
+
+	/// `request` as a client of `kind` may ask it. A client on this machine
+	/// names the graphical session to share ([`screen::Open::session`]: the
+	/// daemon's own environment has none when it started before the
+	/// compositor); one on another machine ([`ClientKind::Remote`]) is in no
+	/// session here, so what it names is dropped.
+	fn screen_ask(kind: ClientKind, request: screen::Request) -> screen::Request {
+		match request {
+			screen::Request::Open(open) if kind == ClientKind::Remote => {
+				screen::Request::Open(screen::Open { session: None, ..open })
+			},
+			request => request,
 		}
 	}
 
@@ -4650,21 +4672,24 @@ fn pick_window(
 
 /// The window a browser op of window key `window`'s script goes to among
 /// `clients`: `pinned` (the window its block lives in) while it is
-/// connected, else `focused`, else the one that said hello last; only
-/// local windows of that key that run browser ops ([`Request::Browsers`]:
-/// not a remote client, whose pages are not this machine's, nor a browser
-/// tab of `tern web serve`, which drives none).
+/// connected, else `focused`, else the one that said hello last among the
+/// windows of that key, else among any key's (a JSON script, omp's
+/// `browser` tool, always says the first window's key, which may be closed
+/// or not the one showing its pane); only local windows that run browser
+/// ops ([`Request::Browsers`]: not a remote client, whose pages are not
+/// this machine's, nor a browser tab of `tern web serve`, which drives
+/// none).
 fn browser_window(
 	clients: &HashMap<u64, Client>,
 	window: &str,
 	focused: Option<u64>,
 	pinned: Option<u64>,
 ) -> Option<u64> {
-	let local =
-		|c: &Client| c.ready && c.kind == ClientKind::Window && c.browsers && c.window == window;
+	let browses = |c: &Client| c.ready && c.kind == ClientKind::Window && c.browsers;
 	pinned
-		.filter(|id| clients.get(id).is_some_and(local))
-		.or_else(|| pick_window(clients, focused, local))
+		.filter(|id| clients.get(id).is_some_and(browses))
+		.or_else(|| pick_window(clients, focused, |c| browses(c) && c.window == window))
+		.or_else(|| pick_window(clients, focused, browses))
 }
 
 /// Pane `pane`'s processes for [`Request::Process`]: the program it
@@ -4755,6 +4780,32 @@ fn mark_restored(layout: &str, panes: &[u64]) -> String {
 			entry.insert(String::from("restored"), serde_json::Value::Bool(true));
 		}
 	}
+	value.to_string()
+}
+
+/// The structure `layout` without the entries of its `panes` list whose
+/// `id` is in `gone` (panes the daemon could not bring back): a window
+/// then takes their leaves out of its tabs, and a tab of them alone
+/// closes. A structure that does not read is kept as it is.
+fn without_panes(layout: &str, gone: &[u64]) -> String {
+	if gone.is_empty() {
+		return layout.to_owned();
+	}
+	let Ok(mut value) = serde_json::from_str::<serde_json::Value>(layout) else {
+		return layout.to_owned();
+	};
+	let Some(list) = value
+		.get_mut("panes")
+		.and_then(serde_json::Value::as_array_mut)
+	else {
+		return layout.to_owned();
+	};
+	list.retain(|entry| {
+		!entry
+			.get("id")
+			.and_then(serde_json::Value::as_u64)
+			.is_some_and(|id| gone.contains(&id))
+	});
 	value.to_string()
 }
 
@@ -5299,6 +5350,17 @@ mod tests {
 		for opaque in ["{\"layout\":1}", "not json"] {
 			assert_eq!(mark_restored(opaque, &[4]), opaque);
 		}
+	}
+
+	#[test]
+	fn panes_not_brought_back_leave_the_structure_and_the_rest_stays() {
+		let layout = r#"{"panes":[{"id":3},{"id":4}],"space":1}"#;
+		let kept: serde_json::Value =
+			serde_json::from_str(&without_panes(layout, &[3])).expect("JSON");
+		assert_eq!(kept["panes"], serde_json::json!([{ "id": 4 }]));
+		assert_eq!(kept["space"], 1);
+		assert_eq!(without_panes(layout, &[]), layout);
+		assert_eq!(without_panes("not json", &[3]), "not json");
 	}
 
 	/// Connection `id` joining `daemon` without a transport; its frames
@@ -5962,6 +6024,36 @@ done
 	}
 
 	#[test]
+	fn a_browser_op_of_a_closed_first_window_goes_to_another_browsing_window() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let hello = |window: &str| Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   window.to_owned(),
+			fresh:    false,
+		};
+		let second = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello("2")));
+		let third = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello("3")));
+		heard(&second);
+		heard(&third);
+		assert_eq!(browser_window(&daemon.clients, "", None, None), None);
+		daemon.note(Note::Request(1, Request::Browsers));
+		daemon.note(Note::Request(2, Request::Browsers));
+		// No window of the first key: the focused browsing window, else the
+		// one that said hello last.
+		assert_eq!(browser_window(&daemon.clients, "", Some(1), None), Some(1));
+		assert_eq!(browser_window(&daemon.clients, "", None, None), Some(2));
+		// A window of the asked key still wins over the focused one.
+		assert_eq!(browser_window(&daemon.clients, "3", Some(1), None), Some(2));
+		// A block's window keeps its ops whatever key the script says.
+		assert_eq!(browser_window(&daemon.clients, "3", None, Some(1)), Some(1));
+	}
+
+	#[test]
 	fn a_launch_whose_first_window_closed_for_good_takes_a_kept_window() {
 		let (_wakeup, notes) = channel().expect("channel");
 		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
@@ -6449,6 +6541,64 @@ done
 		assert!(daemon.clients[&1].screens.contains_key(&5), "a closed screen frees its place");
 		daemon.note(Note::Gone(1));
 		assert!(daemon.clients.is_empty());
+	}
+
+	#[test]
+	fn a_screen_shares_the_graphical_session_a_window_on_this_machine_names() {
+		let session: screen::SessionEnv =
+			[("WAYLAND_DISPLAY", "wayland-1"), ("XDG_RUNTIME_DIR", "/run/user/1000")]
+				.into_iter()
+				.collect();
+		let named = || {
+			screen::Request::Open(screen::Open {
+				session: Some(session.clone()),
+				..screen::Open::default()
+			})
+		};
+		// This machine's clients are in its graphical sessions; the daemon,
+		// started at login before the compositor, may be in none.
+		for kind in [ClientKind::Window, ClientKind::Cli] {
+			assert_eq!(Daemon::screen_ask(kind, named()), named(), "{kind:?}");
+		}
+		// Another machine's session is not one of this machine's.
+		assert_eq!(
+			Daemon::screen_ask(ClientKind::Remote, named()),
+			screen::Request::Open(screen::Open::default())
+		);
+		// A client that names none leaves the daemon's own, and nothing else
+		// of a request changes.
+		for kind in [ClientKind::Window, ClientKind::Remote] {
+			let plain = screen::Request::Open(screen::Open { lossy: true, ..screen::Open::default() });
+			assert_eq!(Daemon::screen_ask(kind, plain.clone()), plain);
+			assert_eq!(Daemon::screen_ask(kind, screen::Request::Ack(3)), screen::Request::Ack(3));
+		}
+
+		// A window's open carrying its session starts the daemon's engine.
+		stencil_screen::source::force_synthetic();
+		let (wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let rx = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   String::new(),
+			fresh:    false,
+		}));
+		heard(&rx);
+		daemon.note(Note::Request(1, Request::Screen { id: 1, request: named() }));
+		let deadline = Instant::now() + Duration::from_secs(10);
+		let mut started = false;
+		while !started {
+			assert!(Instant::now() < deadline, "the screen never started");
+			if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(50)) {
+				daemon.note(note);
+			}
+			started = heard(&rx).iter().any(|reply| {
+				matches!(reply, Reply::Screen { id: 1, event: screen::Event::Started { .. } })
+			});
+		}
+		daemon.note(Note::Gone(1));
 	}
 
 	#[test]

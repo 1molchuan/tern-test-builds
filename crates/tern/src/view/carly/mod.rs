@@ -1445,14 +1445,23 @@ fn task_alert(app: &mut Tern, id: stencil_carly::schedule::TaskId, title: &str, 
 }
 
 fn notify_task(app: &mut Tern, text: &str) {
-	if !app.session.window_focused {
-		app.system.notify(stencil_system::Notification {
-			id: String::from(NOTIFICATION),
-			title: String::from("Carly"),
-			body: clip(text, 240),
-			..stencil_system::Notification::default()
-		});
+	if super::windows::any_focused(app) {
+		return;
 	}
+	if let Some(notification) = task_notification(text) {
+		app.system.notify(notification);
+	}
+}
+
+/// The notification for a scheduled task's `text`; `None` when it said
+/// nothing.
+fn task_notification(text: &str) -> Option<stencil_system::Notification> {
+	(!text.trim().is_empty()).then(|| stencil_system::Notification {
+		id: String::from(NOTIFICATION),
+		title: String::from("Carly"),
+		body: clip(text, 240),
+		..stencil_system::Notification::default()
+	})
 }
 
 /// Adds `turn` to the conversation, now: the card shows it in place of the
@@ -2101,6 +2110,15 @@ mod tests {
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
+
+	#[test]
+	fn a_task_that_said_nothing_posts_nothing() {
+		assert_eq!(task_notification(""), None);
+		assert_eq!(task_notification(" \n\t"), None);
+		let posted = task_notification("Disk is 91% full").expect("posts");
+		assert_eq!(posted.body, "Disk is 91% full");
+		assert_eq!(posted.id, NOTIFICATION);
+	}
 
 	/// An omp that starts each prompt, says "Partial" and settles the turn
 	/// only when stopped.

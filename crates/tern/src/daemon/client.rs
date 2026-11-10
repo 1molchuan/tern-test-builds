@@ -314,6 +314,9 @@ pub enum Update {
 	/// Tern restarts ([`wire::Reply::Relaunch`]; for a window that said it
 	/// starts again when asked, [`Client::offer_relaunch`]).
 	Relaunch,
+	/// The restart a [`Update::Relaunch`] announced failed, with why
+	/// ([`wire::Reply::RestartFailed`]): the window stays.
+	RestartFailed(String),
 	/// The daemon's machine's host preferences (JSON, `settings.json`'s
 	/// shape) after a [`Client::host_settings`], with why its patch was
 	/// refused (empty: it saved, or there was none).
@@ -1827,6 +1830,7 @@ impl Shared {
 			| Update::BrowserCall { .. }
 			| Update::ControlCall { .. }
 			| Update::Relaunch
+			| Update::RestartFailed(_)
 			| Update::Plugins { .. }
 			| Update::HostSettings { .. }
 			| Update::LensView { .. }
@@ -1929,6 +1933,7 @@ impl Shared {
 			| Reply::BrowserCall { .. }
 			| Reply::ControlCall { .. }
 			| Reply::Relaunch
+			| Reply::RestartFailed { .. }
 			| Reply::LensView { .. }
 			| Reply::Effects { .. }
 			| Reply::OpenCall { .. }
@@ -2141,6 +2146,7 @@ impl Shared {
 				self.push(Update::ControlCall { call, line, conn });
 			},
 			Reply::Relaunch => self.push(Update::Relaunch),
+			Reply::RestartFailed { error } => self.push(Update::RestartFailed(error)),
 			Reply::LensView { pane, block, view } => self.push(Update::LensView { pane, block, view }),
 			Reply::Effects { effects } => self.push(Update::Effects(effects)),
 			Reply::OpenCall { call, request } => self.push(Update::OpenCall { call, request }),

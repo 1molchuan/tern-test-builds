@@ -3,7 +3,7 @@
 //! hosts whose sessions join the window (connection, who acts there, rename /
 //! trust / retry / disconnect, and Update for one running an older Tern:
 //! [`crate::view::hosts::update`]), saved hosts not connected now (rename /
-//! connect), the host keys Tern pinned (trust on first use,
+//! connect / forget), the host keys Tern pinned (trust on first use,
 //! `stencil_net::pins::KnownHosts`), each forgettable, and Send to cloud's
 //! preferences ([`crate::settings::cloud`]; the self-hosted API key goes to
 //! the secret store, never `settings.json`).
@@ -245,7 +245,8 @@ fn remote_actions(ui: &mut Ui<Tern>, acts: NodeId, id: HostId, name: &str, state
 const RENAME_TITLE: &str = "Rename: only what Tern shows; no reconnect, the key stays trusted";
 
 /// Hosts saved for relaunch but not in the window now (reconnecting at
-/// launch is off, or they were never reached), each with Rename and Connect.
+/// launch is off, or they were never reached), each with Rename, Connect and
+/// Forget (which asks first: `crate::view::hosts::forget_saved`).
 #[cfg(not(target_arch = "wasm32"))]
 fn saved(app: &mut Tern, list: NodeId) {
 	if app.session.is_ephemeral() {
@@ -276,6 +277,10 @@ fn saved(app: &mut Tern, list: NodeId) {
 		);
 		let current = name.clone();
 		let label = format!("Rename {name}");
+		let forget = format!("Forget {name}");
+		let forget_title =
+			format!("{forget}: it leaves your saved hosts and its host key is un-pinned");
+		let (gone, gone_name) = (spec.clone(), name);
 		let target = spec;
 		ui!(ui, r.acts =>
 			<button class="icon-btn" aria-label={label} title={RENAME_TITLE}
@@ -288,6 +293,10 @@ fn saved(app: &mut Tern, list: NodeId) {
 				}
 				app.render();
 			}}><i:server/>"Connect"</button>
+		);
+		ui!(ui, r.acts =>
+			<button class="icon-btn" aria-label={forget} title={forget_title}
+				on:click={move |app: &mut Tern, _| crate::view::hosts::forget_saved(app, &gone, &gone_name)}><i:trash/></button>
 		);
 	}
 }

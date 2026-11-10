@@ -427,8 +427,12 @@ fn open_pane_menu(
 			.surfaces(id)
 			.and_then(|views| views.markdown_at(&app.ui, [p.x, p.y]))
 	});
-	let GridMenu { selected, link, hyperlink, .. } = press.unwrap_or_default();
-	if let Some(url) = link {
+	let GridMenu { selected, link, hyperlink, selection_url, .. } = press.unwrap_or_default();
+	// The link under the press, else the one the selection is.
+	let link = link
+		.map(|url| (url, hyperlink))
+		.or_else(|| selection_url.map(|url| (url, false)));
+	if let Some((url, hyperlink)) = link {
 		items.extend(link_items(app, id, url, hyperlink, target));
 	}
 	if selected {

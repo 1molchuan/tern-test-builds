@@ -483,6 +483,26 @@ html.tn-phone {
 			color: #0b0d10;
 		}
 	}
+	/* an approval: the command or diff scrolls in a shorter box, and Deny and Choose sit in the
+	   foot at finger size, clear of the medium detent's round corners */
+	.sf-overlay.ph[data-role='omp.overlay.permission'] {
+		.sf-ov-body > .sf-col > .sf-code > .sf-code-body,
+		.sf-ov-body > .sf-col > .sf-diff {
+			max-height: min(calc(8 * var(--sf-lh) + 8px), 30vh);
+		}
+		.sf-ov-foot {
+			padding: 10px 16px 14px;
+		}
+		.sf-ov-foot > .sf-row[data-role='omp.actions'] {
+			gap: 8px;
+		}
+		.sf-ov-foot [data-role='omp.btn'] {
+			min-height: var(--tp-ctl);
+			padding: 0 18px;
+			border-radius: 999px;
+			font: 500 16px/1 var(--sans);
+		}
+	}
 	/* a sheet at rest needs nothing under the dim to move */
 	.sf-still .sf-overlay.ph > .sf-ov-card {
 		transition: none;

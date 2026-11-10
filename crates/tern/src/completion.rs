@@ -558,6 +558,7 @@ const REMOTE: &[Cmd] = &[
 		..cmd("doctor", "find out why a host can't be reached")
 	},
 	cmd("hosts", "the hosts you added"),
+	Cmd { args: &[Arg::Host], ..cmd("forget", "forget a host you added") },
 	cmd("discover", "hosts on your networks"),
 ];
 

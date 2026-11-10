@@ -65,7 +65,7 @@ pub const fn runs_here(host: HostId) -> bool {
 }
 
 /// Why block `id`'s cells can't run, as a bar shows it (title, detail):
-/// an iPhone or iPad's own notebook, or a host running an older Tern.
+/// a phone or tablet's own notebook, or a host running an older Tern.
 pub fn note(app: &Tern, id: u64) -> Option<(String, String)> {
 	let host = host_of(id);
 	if runs_here(host) {
@@ -73,7 +73,7 @@ pub fn note(app: &Tern, id: u64) -> Option<(String, String)> {
 	}
 	if on_this_machine(host) {
 		return Some((
-			String::from("This iPhone can't run Python"),
+			String::from("This device can't run Python"),
 			String::from("Open the notebook from a remote host to run it."),
 		));
 	}

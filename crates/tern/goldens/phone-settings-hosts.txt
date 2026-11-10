@@ -2,7 +2,8 @@
 # remote hosts each with a status dot and who you are there or why it failed (a host whose key waits
 # shows Verify), the hosts in your SSH config to set up, and Scan code beside the white Add host pill
 # at the foot. Then a failed host's page: its status card with the whole error, Retry now, its
-# actions, and Disconnect… and Forget… set apart; Forget asks first, saying exactly what goes.
+# actions, Move up and Move down (Move up dimmed for the first host), and Disconnect… and Forget…
+# set apart; Forget asks first, saying exactly what goes.
 # Last, the page follows the host as its link changes: reconnecting, it counts down to the next try
 # ("Retrying in 12s") and on, Retry now at the foot.
 size 390 844 3

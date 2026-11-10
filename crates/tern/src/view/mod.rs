@@ -814,7 +814,7 @@ impl Tern {
 			.applies(self.system_motion);
 		self.ui.set_reduced_motion(reduce);
 		self.apply_text_snap();
-		self.apply_theme();
+		self.apply_theme(true);
 		plugins::sync_css(self);
 		phone::apply(self);
 		shell::sync(self);
@@ -1178,15 +1178,27 @@ impl Tern {
 		}
 	}
 
+	/// Shows the theme a preview picked ([`theme_picker::shown`]) without
+	/// re-rendering the views, which draw from the appearance: only a
+	/// preview that turns it renders them all ([`Self::render`]). With
+	/// `fade` (and motion allowed), the chrome cross-fades to the new
+	/// colors.
+	pub fn show_theme(&mut self, fade: bool) {
+		if self.apply_theme(fade) {
+			self.render();
+		}
+	}
+
 	/// Sets `data-theme` to the shown theme's own appearance (the picker's
 	/// preview, else the preferences gallery's, else the choice for the
 	/// wanted appearance), and re-tints the window and the programs when
-	/// the shown colors changed.
-	fn apply_theme(&mut self) {
+	/// the shown colors changed, cross-fading with `fade` once tinted.
+	/// True when the appearance turned.
+	fn apply_theme(&mut self, fade: bool) -> bool {
 		theme_picker::catalog(self);
 		let shown = theme_picker::shown(self);
 		let Some(chosen) = self.session.themes.get(shown) else {
-			return;
+			return false;
 		};
 		let (variant, sheet, theme) = (
 			chosen.variant,
@@ -1197,14 +1209,15 @@ impl Tern {
 				Theme::Light
 			},
 		);
-		if theme != self.theme || Theme::current(&self.ui) != theme {
+		let turned = theme != self.theme || Theme::current(&self.ui) != theme;
+		if turned {
 			self.theme = theme;
 			theme.apply(&mut self.ui);
 			git::theme_changed(self);
 		}
 		theme_picker::contrast(self, self.session.settings.contrast.applies(theme == Theme::Dark));
 		if self.tint != Some(variant) || self.overlay != sheet {
-			let fade = self.tint.is_some();
+			let fade = fade && self.tint.is_some();
 			self.tint = Some(variant);
 			theme_picker::tint(self, &variant, sheet.as_deref(), fade);
 			self.overlay = sheet;
@@ -1213,6 +1226,7 @@ impl Tern {
 		self
 			.session
 			.set_surface_view(theme == Theme::Dark, self.ui.reduced_motion);
+		turned
 	}
 }
 
@@ -1425,8 +1439,8 @@ pub(crate) fn routed_link(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::
 /// The built-in handling of link `url` in pane `id` with `mods` held
 /// ([`TermHost::open_url`]): a file in a file block (`routes`: through the
 /// plugins' `tern.route.open` handlers first), a folder in the Files pane,
-/// a web link in a browser block or the browser, anything else through
-/// the system.
+/// a web link in a browser block or the browser, anything else but a
+/// [`plugin_scheme`] through the system.
 pub(crate) fn follow_link(
 	app: &mut Tern,
 	id: u64,
@@ -1473,13 +1487,40 @@ pub(crate) fn follow_link(
 	if browser::is_web(url) && in_tern != mods.alt {
 		app.session.focus(id);
 		browser::open(app, url);
+	} else if plugin_scheme(url) {
+		tracing::info!(url, "no plugin claimed the link; dropped");
 	} else {
 		app.system.open_url(url);
 	}
 }
 
+/// `url` is in one of Tern's plugin schemes (`tern-<plugin>:`), which no
+/// other application handles: one no plugin claims is dropped, not handed
+/// to the system.
+fn plugin_scheme(url: &str) -> bool {
+	url.split_once(':').is_some_and(|(scheme, _)| {
+		scheme.len() > "tern-".len()
+			&& scheme
+				.get(.."tern-".len())
+				.is_some_and(|s| s.eq_ignore_ascii_case("tern-"))
+			&& scheme
+				.bytes()
+				.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+	})
+}
+
 #[cfg(test)]
 mod tests {
+	#[test]
+	fn plugin_scheme_links_are_never_handed_to_the_system() {
+		assert!(super::plugin_scheme("tern-x://hello"));
+		assert!(super::plugin_scheme("TERN-Example:thing"));
+		assert!(!super::plugin_scheme("tern://open"));
+		assert!(!super::plugin_scheme("https://tern-x.dev"));
+		assert!(!super::plugin_scheme("mailto:tern-x@example.com"));
+		assert!(!super::plugin_scheme("file:///tmp/tern-x"));
+	}
+
 	#[test]
 	fn stylesheets_parse() {
 		<super::Tern as stencil_window::App>::register_plugins();

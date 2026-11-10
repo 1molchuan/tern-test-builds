@@ -1,7 +1,8 @@
 //! The permission sheet for `session/request_permission` (← Hermes
 //! `prompts.tsx` approval): the tool's title, its command or diff, and the
-//! agent's options in order. Digits pick an option; Esc picks the first
-//! `reject_once`, else cancels.
+//! agent's options in order, with Deny and Choose in the sheet's foot so a
+//! long command never scrolls them away. Digits pick an option; Esc picks
+//! the first `reject_once`, else cancels.
 
 use std::path::Path;
 
@@ -178,24 +179,24 @@ impl Overlay for Permission {
 						&format!("{id}.body.options"),
 						&choices,
 						self.selected,
-					))
-					.child(actions_row(KEY, &[
-						Button {
-							act:     "deny",
-							label:   "Deny",
-							keys:    &["escape"],
-							hint:    "escape",
-							primary: false,
-						},
-						Button {
-							act:     "choose",
-							label:   "Choose",
-							keys:    &["enter"],
-							hint:    "enter · 1–9 pick · up/down move",
-							primary: true,
-						},
-					])),
+					)),
 			)
+			.foot(actions_row(KEY, &[
+				Button {
+					act:     "deny",
+					label:   "Deny",
+					keys:    &["escape"],
+					hint:    "escape",
+					primary: false,
+				},
+				Button {
+					act:     "choose",
+					label:   "Choose",
+					keys:    &["enter"],
+					hint:    "enter · 1–9 pick · up/down move",
+					primary: true,
+				},
+			]))
 			.into()
 	}
 
@@ -266,5 +267,48 @@ mod tests {
 		assert_eq!(chosen(sheet.key_press(&Key::named("escape"))).as_deref(), Some("reject"));
 		let mut sheet = Permission::new(Value::from(8), request(), None);
 		assert_eq!(chosen(sheet.key_press(&Key::named("2"))).as_deref(), Some("never"));
+	}
+
+	#[test]
+	fn deny_and_choose_sit_in_the_foot_not_the_scrolling_body() {
+		let sheet = Permission::new(Value::from(9), request(), None);
+		let node = sheet.node("layer.permission");
+		let prop = |n: &Node<Msg>, name: &str| {
+			n.props()
+				.get(name)
+				.and_then(Value::as_str)
+				.map(str::to_owned)
+		};
+		let child = |key: &str| {
+			node
+				.child_nodes()
+				.iter()
+				.find(|&c| prop(c, "key").as_deref() == Some(key))
+				.unwrap_or_else(|| panic!("the sheet's {key}"))
+		};
+		let foot = child("foot");
+		assert_eq!(prop(foot, "role").as_deref(), Some("omp.actions"));
+		let buttons: Vec<String> = foot
+			.child_nodes()
+			.iter()
+			.filter(|&b| prop(b, "role").as_deref() == Some("omp.btn"))
+			.filter_map(|b| prop(b, "key"))
+			.collect();
+		assert_eq!(buttons, ["deny", "choose"]);
+		let body = child("body");
+		assert!(
+			body
+				.child_nodes()
+				.iter()
+				.all(|c| prop(c, "role").as_deref() != Some("omp.actions")),
+			"the body scrolls; the buttons stay under it"
+		);
+		assert!(
+			body
+				.child_nodes()
+				.iter()
+				.any(|c| prop(c, "key").as_deref() == Some("detail")),
+			"the command is in the body"
+		);
 	}
 }

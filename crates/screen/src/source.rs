@@ -13,7 +13,11 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::{Button, Display, Failure, Os, Rect, keys::Code, proto::Cursor};
+use crate::{
+	Button, Display, Failure, Os, Rect,
+	keys::Code,
+	proto::{Cursor, SessionEnv},
+};
 
 /// One captured frame, borrowed for the duration of [`Sink::frame`].
 #[derive(Clone, Copy, Debug)]
@@ -135,31 +139,53 @@ pub const fn os() -> Os {
 	}
 }
 
-/// What the host can share now (its main display first).
+/// What the host can share now (its main display first), in graphical
+/// session `session` on Linux (`None`: the one this process is in).
 ///
 /// # Errors
 ///
 /// [`crate::FailureKind::Unsupported`] where nothing can be captured (no
 /// graphical session), [`crate::FailureKind::CapturePermission`] when the
 /// host's privacy settings hide the displays.
-pub fn displays() -> Result<Vec<Display>, Failure> {
+pub fn displays(session: Option<&SessionEnv>) -> Result<Vec<Display>, Failure> {
 	if synthetic() {
 		return Ok(crate::synthetic::displays());
 	}
-	platform::displays()
+	#[cfg(target_os = "linux")]
+	{
+		crate::linux::displays(session)
+	}
+	#[cfg(not(target_os = "linux"))]
+	{
+		let _ = session;
+		platform::displays()
+	}
 }
 
-/// Starts sharing `display` into `sink`.
+/// Starts sharing `display` of graphical session `session` (as for
+/// [`displays`]) into `sink`.
 ///
 /// # Errors
 ///
 /// As [`displays`], plus [`crate::FailureKind::DisplayGone`] for a display the
 /// host no longer has.
-pub fn open(display: &Display, sink: Sink) -> Result<Box<dyn Source>, Failure> {
+pub fn open(
+	display: &Display,
+	session: Option<&SessionEnv>,
+	sink: Sink,
+) -> Result<Box<dyn Source>, Failure> {
 	if synthetic() {
 		return Ok(crate::synthetic::open(display, sink));
 	}
-	platform::open(display, sink)
+	#[cfg(target_os = "linux")]
+	{
+		crate::linux::open(display, session, sink)
+	}
+	#[cfg(not(target_os = "linux"))]
+	{
+		let _ = session;
+		platform::open(display, sink)
+	}
 }
 
 /// Set by [`force_synthetic`].
@@ -180,8 +206,6 @@ fn synthetic() -> bool {
 		|| std::env::var_os("STENCIL_SCREEN_SOURCE").is_some_and(|v| v == "synthetic")
 }
 
-#[cfg(target_os = "linux")]
-use crate::linux as platform;
 #[cfg(target_os = "macos")]
 use crate::mac as platform;
 #[cfg(windows)]

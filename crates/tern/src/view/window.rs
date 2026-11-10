@@ -16,7 +16,7 @@ use stencil_platform::{
 	Role, Size, Submenu, SubmenuKind, WindowOptions,
 };
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-use stencil_platform::{Display, Rect};
+use stencil_platform::{Display, Point, Rect};
 use stencil_system::{Call, HasSystem, System, SystemEvent};
 use stencil_termview::Keyboard;
 use stencil_thread::Wake;
@@ -125,8 +125,8 @@ fn draggable(frame: Rect, displays: &[Display]) -> bool {
 /// Sizes and places window `app` as the saved structure kept it, once
 /// ([`Session::take_open_place`](crate::session::Session::take_open_place)):
 /// a restart or relaunch reopens it on the display it was on, where that
-/// display still shows it ([`draggable`]); else it stays where the system
-/// opened it.
+/// display still shows it ([`draggable`]), maximized again when it was;
+/// else it stays where the system opened it.
 #[cfg(not(target_arch = "wasm32"))]
 fn reopen(app: &mut Tern, host: &mut Host) {
 	let place = app.session.take_open_place();
@@ -139,20 +139,28 @@ fn reopen(app: &mut Tern, host: &mut Host) {
 		let frame = Rect { x: x as f32, y: y as f32, ..window.frame() };
 		if draggable(frame, &host.displays()) {
 			window.set_frame(frame);
+			if place.zoomed {
+				host.maximize();
+			}
 		}
 	}
 }
 
 /// Keeps where window `app` is for the structure as it quits or closes, so
-/// the next launch reopens it there. Read then rather than every turn: the
+/// the next launch reopens it there: a maximized window where it restores
+/// to, and that it was maximized. Read then rather than every turn: the
 /// window's frame is a server round trip on X11.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn keep_place(app: &mut Tern, host: &Host) {
-	let size = host.size();
-	let frame = host.window().frame();
+	let restored = host.restored_place();
+	let (size, at) = restored.unwrap_or_else(|| {
+		let frame = host.window().frame();
+		(host.size(), Point { x: frame.x, y: frame.y })
+	});
 	if app.session.set_window_place(
 		(f64::from(size.w), f64::from(size.h)),
-		Some((f64::from(frame.x), f64::from(frame.y))),
+		Some((f64::from(at.x), f64::from(at.y))),
+		Some(restored.is_some()),
 	) {
 		app.session.publish();
 	}
@@ -373,6 +381,13 @@ pub(super) fn quit(app: &mut Tern, last: bool) {
 /// pane, [`paste_pane`]). A focused grid takes either kind, every paste key
 /// and menu alike.
 fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipboard) {
+	// A focused text field (an omp popup's) takes a menu's or the palette's
+	// paste too.
+	let field = app
+		.ui
+		.focused()
+		.is_some_and(|n| super::keys::is_field(app, n) || app.ui.edit_context(n).is_some());
+	let to = if field { super::Paste::Text } else { to };
 	if let (super::Paste::Text, Some(pane)) = (to, super::composer::focused_grid(app)) {
 		paste_pane(app, pane, clipboard.data());
 		app.render();
@@ -462,7 +477,8 @@ fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::ClipboardData) {
 /// `text/uri-list`.
 fn flavors(data: stencil_window::ClipboardData) -> Vec<(String, Vec<u8>)> {
 	let mut out = Vec::new();
-	if let Some(image) = data.image {
+	// A copied file's icon is not a pasted image.
+	if let Some(image) = data.image.filter(|_| data.files.is_empty()) {
 		let mut png = Vec::new();
 		match stencil_image::encode_png(image.width, image.height, &image.pixels, &mut png) {
 			Ok(()) => out.push((String::from("image/png"), png)),
@@ -944,7 +960,7 @@ impl Tern {
 				let size = host.size();
 				if self
 					.session
-					.set_window_place((f64::from(size.w), f64::from(size.h)), None)
+					.set_window_place((f64::from(size.w), f64::from(size.h)), None, None)
 				{
 					self.session.publish();
 				}
@@ -1196,6 +1212,28 @@ mod tests {
 		let list = b"file:///tmp/a%20b.txt\r\nfile:///x\r\n".to_vec();
 		assert_eq!(flavors(data), [(String::from("text/uri-list"), list)]);
 		assert!(flavors(ClipboardData::default()).is_empty(), "text alone needs no flavor");
+	}
+
+	/// A copied file's icon is not offered as a pasted image.
+	#[test]
+	fn copied_files_are_not_offered_as_their_icon() {
+		let icon = stencil_window::Image {
+			width:    1,
+			height:   1,
+			scale:    1.0,
+			pixels:   std::sync::Arc::from([stencil_color::Rgba8([0, 0, 0, 255])]),
+			template: false,
+		};
+		let data = ClipboardData {
+			image: Some(icon.clone()),
+			files: vec![std::path::PathBuf::from("/tmp/a.csv")],
+			..ClipboardData::default()
+		};
+		let kinds: Vec<String> = flavors(data).into_iter().map(|(kind, _)| kind).collect();
+		assert_eq!(kinds, ["text/uri-list"]);
+		let image = ClipboardData { image: Some(icon), ..ClipboardData::default() };
+		let kinds: Vec<String> = flavors(image).into_iter().map(|(kind, _)| kind).collect();
+		assert_eq!(kinds, ["image/png"], "an image alone is still offered");
 	}
 
 	#[test]

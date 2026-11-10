@@ -39,11 +39,14 @@
 //! replacement where it loses nothing, else in place). The hub remembers
 //! the disk state (stat and content hash) each buffer last matched, so its
 //! own writes are not mistaken for outside changes. Every open file is
-//! watched (`stencil_os::watch::files`, 50 ms coalescing); an event
-//! stats the file, and only a changed stat reads and hashes it. A clean
-//! buffer then follows the disk *as an edit* ([`diff::line_changes`], origin
-//! [`DISK`]); a dirty one reports [`DiskChange::Modified`] once per disk
-//! state; a removed file [`DiskChange::Deleted`]. A file that now holds
+//! watched (`stencil_os::watch::files`, 50 ms coalescing); once the file
+//! has rested ([`WATCH_SETTLE`] with no further event, so a program writing
+//! it in steps is read once, written; a file written without pause is
+//! looked at every 2 s all the same) it is statted, and only a changed stat
+//! reads and hashes it. A clean buffer then follows the disk *as an edit*
+//! ([`diff::line_changes`], origin [`DISK`]); a dirty one reports
+//! [`DiskChange::Modified`] once per disk state it rested at; a removed
+//! file [`DiskChange::Deleted`]. A file that now holds
 //! binary content is not decoded: the hub lets go of the buffer and its
 //! windows read the file by range ([`DiskChange::Binary`]). A file with no
 //! buffer (a binary a window shows from disk or reads by range) is followed
@@ -146,6 +149,14 @@ const FLUSH_WAIT: Duration = Duration::from_secs(3);
 
 /// How the watcher coalesces a file's events.
 const WATCH_LATENCY: Duration = Duration::from_millis(50);
+
+/// How long an open text file must rest after a change before its buffer
+/// is compared with it (a binary's blocks wait as long before they read
+/// theirs again).
+pub const WATCH_SETTLE: Duration = Duration::from_millis(400);
+
+/// How long a file that never rests keeps its buffer waiting at most.
+const WATCH_SETTLE_MAX: Duration = Duration::from_secs(2);
 
 /// Changes kept per buffer for transforming late edits and resuming
 /// windows.
@@ -853,6 +864,9 @@ struct Entry {
 	checking:   bool,
 	/// The disk changed again meanwhile.
 	recheck:    bool,
+	/// The watcher saw the file change and the buffer is not compared with
+	/// it yet: when the first such batch came, and the last.
+	settling:   Option<(Instant, Instant)>,
 	/// When the journal is due.
 	journal_at: Option<Instant>,
 	/// A journal is being written.
@@ -901,6 +915,7 @@ impl Entry {
 			save_next: None,
 			checking: false,
 			recheck: false,
+			settling: None,
 			journal_at: None,
 			journaling: false,
 			journaled: None,
@@ -921,6 +936,16 @@ impl Entry {
 	/// The buffer matches the disk.
 	fn is_clean(&self) -> bool {
 		self.clean == Some(self.version())
+	}
+
+	/// When its changed file counts as rested and the buffer is compared
+	/// with it: [`WATCH_SETTLE`] after the watcher's last batch, and no
+	/// later than [`WATCH_SETTLE_MAX`] after the first (a file written
+	/// without pause).
+	fn settled_at(&self) -> Option<Instant> {
+		self
+			.settling
+			.map(|(first, last)| (last + WATCH_SETTLE).min(first + WATCH_SETTLE_MAX))
 	}
 
 	/// The oldest version the log reaches back to.
@@ -1071,7 +1096,8 @@ impl State {
 		}
 	}
 
-	/// The loop: messages, then due journals and lingering buffers.
+	/// The loop: messages, then files that rested, due journals and
+	/// lingering buffers.
 	fn run(&mut self, rx: &Receiver<Msg>) {
 		loop {
 			let timeout = self
@@ -1089,23 +1115,41 @@ impl State {
 		self.stop(rx);
 	}
 
-	/// When a journal or a note's save is due, or a lingering buffer
-	/// expires.
+	/// When a changed file has rested, a journal or a note's save is due,
+	/// or a lingering buffer expires.
 	fn next_deadline(&self) -> Option<Instant> {
 		self
 			.files
 			.values()
 			.flat_map(|e| {
 				let linger = e.idle_since.filter(|_| e.is_clean()).map(|at| at + LINGER);
-				[e.journal_at.filter(|_| !e.journaling), e.save_at.filter(|_| !e.saving), linger]
+				[
+					e.settled_at(),
+					e.journal_at.filter(|_| !e.journaling),
+					e.save_at.filter(|_| !e.saving),
+					linger,
+				]
 			})
 			.flatten()
 			.min()
 	}
 
-	/// Writes due journals and notes, and drops expired buffers.
+	/// Compares the buffers whose changed file has rested, writes due
+	/// journals and notes, and drops expired buffers.
 	fn timers(&mut self) {
 		let now = Instant::now();
+		let settled: Vec<u64> = self
+			.files
+			.iter()
+			.filter(|(_, e)| e.settled_at().is_some_and(|at| at <= now))
+			.map(|(&h, _)| h)
+			.collect();
+		for handle in settled {
+			if let Some(entry) = self.files.get_mut(&handle) {
+				entry.settling = None;
+			}
+			self.changed_on_disk(handle);
+		}
 		let due: Vec<u64> = self
 			.files
 			.iter()
@@ -1166,9 +1210,13 @@ impl State {
 			Msg::Watch(paths) => {
 				tracing::debug!(count = paths.len(), "file watcher batch received");
 				let mut git = false;
+				let now = Instant::now();
 				for path in &paths {
-					if let Some(&handle) = self.paths.get(path) {
-						self.changed_on_disk(handle);
+					if let Some(handle) = self.paths.get(path)
+						&& let Some(entry) = self.files.get_mut(handle)
+					{
+						let first = entry.settling.map_or(now, |(first, _)| first);
+						entry.settling = Some((first, now));
 					}
 					git |= self.git_watch.contains_key(path);
 				}
@@ -2029,7 +2077,8 @@ impl State {
 		}
 	}
 
-	/// The watcher saw `handle`'s file change.
+	/// `handle`'s file changed on disk and has rested
+	/// ([`Entry::settled_at`]).
 	fn changed_on_disk(&mut self, handle: u64) {
 		let Some(entry) = self.files.get_mut(&handle) else {
 			return;

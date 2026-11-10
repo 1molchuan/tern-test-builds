@@ -324,29 +324,40 @@ impl fmt::Display for Unreachable {
 		}
 		// Silence over UDP alone: the usual sign of UDP that does not get
 		// through.
-		let mut ports = Vec::new();
-		for way in &self.ways {
-			match way {
-				Way::Udp(addr) if !ports.contains(&addr.port()) => ports.push(addr.port()),
-				Way::Udp(_) => {},
-				Way::Relay { .. } => return Ok(()),
+		'udp: {
+			let mut ports = Vec::new();
+			for way in &self.ways {
+				match way {
+					Way::Udp(addr) if !ports.contains(&addr.port()) => ports.push(addr.port()),
+					Way::Udp(_) => {},
+					Way::Relay { .. } => break 'udp,
+				}
 			}
+			if self.timeout.is_none() || ports.is_empty() {
+				break 'udp;
+			}
+			let noun = if ports.len() == 1 { "port" } else { "ports" };
+			let ports = ports
+				.iter()
+				.map(ToString::to_string)
+				.collect::<Vec<_>>()
+				.join(", ");
+			write!(
+				f,
+				" (UDP {noun} {ports} must reach the host and its replies come back; SSH and TCP \
+				 tunnels don't carry it. A host that only SSH reaches can be reached by its endpoint \
+				 id through the relay instead)"
+			)?;
 		}
-		if self.timeout.is_none() || ports.is_empty() {
-			return Ok(());
+		// A host older than 0.9.9 answers only the transport this client no
+		// longer dials, and nothing says its version before it answers.
+		if !self.ways.is_empty() {
+			f.write_str(
+				". A host running a Tern older than 0.9.9 must be updated there (`tern remote update` \
+				 on the host) or set up again from this machine",
+			)?;
 		}
-		let noun = if ports.len() == 1 { "port" } else { "ports" };
-		let ports = ports
-			.iter()
-			.map(ToString::to_string)
-			.collect::<Vec<_>>()
-			.join(", ");
-		write!(
-			f,
-			" (UDP {noun} {ports} must reach the host and its replies come back; SSH and TCP tunnels \
-			 don't carry it. A host that only SSH reaches can be reached by its endpoint id through \
-			 the relay instead)"
-		)
+		Ok(())
 	}
 }
 
@@ -2707,7 +2718,8 @@ mod tests {
 		assert_eq!(
 			both.to_string(),
 			"The host did not answer: no answer within 4 s over UDP to 100.96.0.7:8376 nor to \
-			 endpoint ab12 (no relay configured)"
+			 endpoint ab12 (no relay configured). A host running a Tern older than 0.9.9 must be \
+			 updated there (`tern remote update` on the host) or set up again from this machine"
 		);
 		let mismatch = ConnectError::HostKeyMismatch {
 			expected: String::from("SHA256:a"),

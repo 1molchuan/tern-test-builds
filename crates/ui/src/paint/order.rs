@@ -2659,6 +2659,57 @@ mod tests {
 		same_geometry_and_hits(&doc);
 	}
 
+	/// A slow pan moves a scroller's children together: rows at fractional
+	/// layout offsets keep their snapped spacing at every 0.3 px step instead
+	/// of each crossing its own rounding threshold on another frame.
+	#[test]
+	fn slow_scrolling_moves_siblings_together() {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.port{position:absolute;left:0;top:0;width:120px;height:100px;overflow:auto}
+			.row{height:10.3px}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = doc.body();
+		let port = doc.create(Tag::Div);
+		doc.add_class(port, "port");
+		doc.append(body, port);
+		let rows: Vec<NodeId> = (0..40)
+			.map(|_| {
+				let row = doc.create(Tag::Div);
+				doc.add_class(row, "row");
+				doc.append(port, row);
+				row
+			})
+			.collect();
+		doc.update(0.0);
+		let tops = |doc: &Document| -> Vec<f32> {
+			let plan = crate::paint::plan(doc);
+			rows
+				.iter()
+				.map(|&row| {
+					let g = plan.geos[plan.recs.get(row).expect("placed").slots.place as usize];
+					geometry::BoxGeom::of(doc, row, g.origin, g.snap).border.y
+				})
+				.collect()
+		};
+		let gaps = |tops: &[f32]| -> Vec<f32> { tops.windows(2).map(|w| w[1] - w[0]).collect() };
+		let first = tops(&doc);
+		let spacing = gaps(&first);
+		for step in 1..=20 {
+			let y = 0.3 * step as f32;
+			doc.set_scroll(port, 0.0, y);
+			doc.update(step as f64);
+			let now = tops(&doc);
+			assert_eq!(gaps(&now), spacing, "spacing at scroll {y}");
+			assert_eq!(now[0], first[0] - geometry::snap(y), "whole px at scroll {y}");
+			assert_eq!(doc.node(port).scroll[1], y, "the offset stays fractional");
+			same_geometry_and_hits(&doc);
+		}
+	}
+
 	/// An overlay scrollbar paints over what scrolls under it. Positioned
 	/// and stacked descendants paint after a scroller's in-flow content, so a
 	/// scroller that is no stacking context paints its bar after the last of

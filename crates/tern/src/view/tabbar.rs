@@ -1,7 +1,7 @@
 //! The tabs of every layout, and the tab bar and status line (see
 //! [`Layout`]).
 //!
-//! [`tab_rows`] is what a tab shows anywhere (the sidebar's rows too):
+//! [`tab_rows`] is what a tab shows in the tab bar and the phone's drawer:
 //! its Deck icon (`deck`; where tabs are text alone, one flat icon per
 //! block before the title instead, the focused leaf's last), each icon
 //! wearing its own pane's state ([`deck::Mark`]), title, the focused leaf's

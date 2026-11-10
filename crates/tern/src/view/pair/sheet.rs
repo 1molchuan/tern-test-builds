@@ -227,7 +227,7 @@ fn mount_dialog(app: &mut Tern) {
 					</div>
 				</div>
 				<div ref=code class="tn-hd-step">
-					<div class="tn-hd-s">"Scan with your iPhone's camera"</div>
+					<div class="tn-hd-s">"Scan with your phone's camera"</div>
 					<div ref=card class="tn-pq-card busy">
 						<div ref=qr class="tn-pq-qr" role="img" aria-label="Pairing code"/>
 						<div ref=busy class="tn-pq-busy">"Preparing a code…"</div>
@@ -239,6 +239,7 @@ fn mount_dialog(app: &mut Tern) {
 						<span class="grow"/>
 						<span ref=left class="tn-pq-left"/>
 					</div>
+					<div class="tn-pq-note">"No Tern on your phone yet? Get it at build.stencil.so/tern: TestFlight on iPhone and iPad, an APK on Android."</div>
 					<div ref=error class="tn-hd-err" role="alert" hidden/>
 					<div class="tn-hd-foot">
 						<span class="tn-pq-note">"Works once, for 10 minutes"</span>

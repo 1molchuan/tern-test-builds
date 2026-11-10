@@ -29,13 +29,13 @@ pub mod welcome;
 
 use std::path::Path;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use tern_sdk::ui::{self, Node, Span};
 
 use crate::{
 	model::{Attachment, CardAction, Entry},
 	msg::Msg,
-	transcript::{Cost, Transcript},
+	transcript::{Cost, Item, Transcript},
 };
 
 /// What a transcript node asks of the app.
@@ -80,10 +80,19 @@ pub struct Context<'a> {
 /// The `main` region's nodes, cached per entry revision.
 #[derive(Default)]
 pub struct Main {
-	/// Entry id → (rev, node).
-	cache: FxHashMap<u64, (u64, Node<Msg>)>,
+	/// `(id, rev)` of the entry each of `nodes` was built from, in order.
+	built:   Vec<(u64, u64)>,
+	/// One node per entry, in transcript order.
+	nodes:   Vec<Node<Msg>>,
+	/// The `main` root over `nodes`, rebuilt only when one of them changes.
+	root:    Option<Node<Msg>>,
 	/// The [`Context::fork`] the cached nodes were built with.
-	fork:  bool,
+	fork:    bool,
+	/// The name, version and logo the welcome card was built with.
+	welcome: Option<(String, String, Option<String>)>,
+	/// Entries built by the last [`Main::nodes`].
+	#[cfg(test)]
+	rebuilt: usize,
 }
 
 impl Main {
@@ -92,37 +101,90 @@ impl Main {
 		Self::default()
 	}
 
-	/// The children of `main`: one node per entry, keyed `e<id>`. Entries
-	/// whose revision didn't move reuse their last node; the welcome card is
-	/// rebuilt every time (it reads the context).
-	pub fn nodes(&mut self, transcript: &Transcript, cx: &Context<'_>) -> Vec<Node<Msg>> {
+	/// The `main` root: a `col` with one node per entry, keyed `e<id>`.
+	/// Entries whose revision didn't move reuse their last node, the welcome
+	/// card while the agent's name, version and logo stay; when no entry
+	/// moved, the last root is returned as is.
+	pub fn nodes(&mut self, transcript: &Transcript, cx: &Context<'_>) -> Node<Msg> {
+		#[cfg(test)]
+		{
+			self.rebuilt = 0;
+		}
 		if cx.fork != self.fork {
 			// Every turn's footer changes.
-			self.cache.clear();
+			self.built.clear();
+			self.nodes.clear();
 			self.fork = cx.fork;
 		}
+		let relabelled = self.welcome.as_ref().is_none_or(|(name, version, logo)| {
+			(name.as_str(), version.as_str(), logo.as_deref()) != (cx.name, cx.version, cx.logo)
+		});
+		if relabelled {
+			self.welcome =
+				Some((cx.name.to_owned(), cx.version.to_owned(), cx.logo.map(str::to_owned)));
+		}
+		let stale = |item: &Item, rev: u64| {
+			rev != item.rev || (relabelled && matches!(item.entry, Entry::Welcome))
+		};
 		let items = transcript.items();
-		let mut out = Vec::with_capacity(items.len());
-		for (index, item) in items.iter().enumerate() {
-			if matches!(item.entry, Entry::Welcome) {
-				out.push(welcome::node(&format!("e{}", item.id), cx));
-				continue;
+		let same = self.built.len() == items.len()
+			&& self
+				.built
+				.iter()
+				.zip(items)
+				.all(|(&(id, _), item)| id == item.id);
+		let mut changed = !same;
+		if same {
+			for (index, item) in items.iter().enumerate() {
+				if stale(item, self.built[index].1) {
+					#[cfg(test)]
+					{
+						self.rebuilt += 1;
+					}
+					self.nodes[index] = entry_node(transcript, index, item, cx);
+					self.built[index].1 = item.rev;
+					changed = true;
+				}
 			}
-			if let Some((rev, node)) = self.cache.get(&item.id)
-				&& *rev == item.rev
-			{
-				out.push(node.clone());
-				continue;
+		} else {
+			let mut old: FxHashMap<u64, (u64, Node<Msg>)> = self
+				.built
+				.drain(..)
+				.zip(self.nodes.drain(..))
+				.map(|((id, rev), node)| (id, (rev, node)))
+				.collect();
+			for (index, item) in items.iter().enumerate() {
+				let node = match old.remove(&item.id) {
+					Some((rev, node)) if !stale(item, rev) => node,
+					_ => {
+						#[cfg(test)]
+						{
+							self.rebuilt += 1;
+						}
+						entry_node(transcript, index, item, cx)
+					},
+				};
+				self.built.push((item.id, item.rev));
+				self.nodes.push(node);
 			}
-			let node = transcript::entry(transcript, index, item, &format!("e{}", item.id), cx);
-			self.cache.insert(item.id, (item.rev, node.clone()));
-			out.push(node);
 		}
-		if self.cache.len() > items.len() {
-			let live: FxHashSet<u64> = items.iter().map(|i| i.id).collect();
-			self.cache.retain(|id, _| live.contains(id));
+		match &self.root {
+			Some(root) if !changed => root.clone(),
+			_ => {
+				let root = Node::from(self.nodes.clone());
+				self.root = Some(root.clone());
+				root
+			},
 		}
-		out
+	}
+}
+
+/// The node of `item`, entry `index`, keyed `e<id>`.
+fn entry_node(transcript: &Transcript, index: usize, item: &Item, cx: &Context<'_>) -> Node<Msg> {
+	let key = format!("e{}", item.id);
+	match item.entry {
+		Entry::Welcome => welcome::node(&key, cx),
+		_ => transcript::entry(transcript, index, item, &key, cx),
 	}
 }
 
@@ -245,4 +307,52 @@ pub fn grouped(n: u64) -> String {
 		out.push(c);
 	}
 	out
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::Path;
+
+	use serde_json::json;
+	use stencil_acp::acp;
+
+	use super::{Context, Main};
+	use crate::transcript::{End, Transcript};
+
+	#[test]
+	fn a_streamed_chunk_rebuilds_only_the_live_turn() {
+		let mut t = Transcript::new();
+		for turn in 0..250 {
+			t.submit(format!("question {turn}"), 0, turn * 10);
+			t.end_turn(End::Response(json!({"stopReason": "end_turn"})), turn * 10 + 5);
+		}
+		t.submit("last", 0, 5_000);
+		let lookup = |_: &str| None;
+		let cx = Context {
+			cwd:      Path::new("/work/app"),
+			now:      6_000,
+			terminal: &lookup,
+			name:     "Agent",
+			version:  "",
+			logo:     None,
+			fork:     true,
+		};
+		let mut main = Main::new();
+		let entries = main.nodes(&t, &cx).child_nodes().len();
+		assert_eq!(entries, t.items().len());
+		assert_eq!(main.rebuilt, entries, "the first view builds every entry");
+		main.nodes(&t, &cx);
+		assert_eq!(main.rebuilt, 0, "an unchanged transcript rebuilds nothing");
+		for (now, text) in [(5_100, "Parser "), (5_200, "looks fine.")] {
+			let chunk: acp::SessionUpdate = serde_json::from_value(json!({
+				"sessionUpdate": "agent_message_chunk",
+				"content": {"type": "text", "text": text},
+			}))
+			.expect("an agent chunk");
+			t.apply(chunk, now, &mut |_, _| None);
+			let root = main.nodes(&t, &cx);
+			assert_eq!(main.rebuilt, 1, "a streamed chunk rebuilds only the live turn");
+			assert_eq!(root.child_nodes().len(), entries);
+		}
+	}
 }

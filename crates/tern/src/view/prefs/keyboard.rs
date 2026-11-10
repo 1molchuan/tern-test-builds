@@ -772,6 +772,7 @@ const fn topic(command: Command) -> usize {
 		| Command::ConnectMobile
 		| Command::NewSessionOnHost
 		| Command::DisconnectHost
+		| Command::ForgetHost
 		| Command::SendToCloud
 		| Command::CloudEnvironment
 		| Command::SetUpCloudEnvironment => 0,

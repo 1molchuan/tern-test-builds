@@ -303,6 +303,48 @@ fn a_paused_hooks_due_callbacks_wait_for_the_pause_to_end() {
 }
 
 #[test]
+fn callbacks_due_in_a_round_wait_when_their_hook_pauses_mid_round() {
+	let f = fixture(&[]);
+	run(
+		&f,
+		r#"
+		fired = {}
+		tern.timer(0, function() table.insert(fired, "a") end)
+		tern.timer(0, function() table.insert(fired, "b") end)
+		tern.timer(0, function() table.insert(fired, "c") end)
+		"#,
+	)
+	.unwrap();
+	let round = f.vm.ready();
+	assert_eq!(round.len(), 3);
+	for (i, r) in round.into_iter().enumerate() {
+		let Some(r) = f.vm.unpaused(r) else { continue };
+		f.vm
+			.call(r.hook, BUDGET, |_| r.func.call::<()>(MultiValue::from_vec(r.args)))
+			.unwrap();
+		if i == 0 {
+			f.vm.pause("timer", Duration::from_millis(50));
+		}
+	}
+	assert_eq!(eval::<String>(&f.vm, "return table.concat(fired, ',')").unwrap(), "a");
+	assert!(f.vm.ready().is_empty(), "held while paused");
+	f.vm
+		.state
+		.paused
+		.borrow_mut()
+		.get_mut("timer")
+		.expect("paused")
+		.until = Instant::now();
+	for r in f.vm.ready() {
+		let r = f.vm.unpaused(r).expect("pause ended");
+		f.vm
+			.call(r.hook, BUDGET, |_| r.func.call::<()>(MultiValue::from_vec(r.args)))
+			.unwrap();
+	}
+	assert_eq!(eval::<String>(&f.vm, "return table.concat(fired, ',')").unwrap(), "a,b,c");
+}
+
+#[test]
 fn timer_delays_past_the_clock_raise_and_negative_ones_fire_at_once() {
 	let f = fixture(&[]);
 	for ms in ["math.huge", "-math.huge", "0/0", "1e300"] {

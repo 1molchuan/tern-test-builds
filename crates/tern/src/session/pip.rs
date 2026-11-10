@@ -41,6 +41,17 @@ pub(super) const OVER_CLOSED: &str = "It was a picture in picture over the close
 /// parked (`session::park`).
 pub(super) const OVER_PARKED: &str = "It was a picture in picture over the parked block";
 
+/// The many-`PiPs` note's detail, naming `keys` (a
+/// [`crate::view::keymap::label`]; empty when no key stashes them all) as the
+/// chord that hides them.
+fn stash_hint(keys: &str) -> String {
+	if keys.is_empty() {
+		String::from("They collapse into decks")
+	} else {
+		format!("They collapse into decks; {keys} hides them all")
+	}
+}
+
 impl Tab {
 	/// The panes of its split tree drawn: all of them, or only the zoomed
 	/// one.
@@ -225,7 +236,9 @@ impl Session {
 			self.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Info,
 				text:  format!("{n} pictures in picture over {name}"),
-				sub:   String::from("They collapse into decks; ⌃⌥⌘P hides them all"),
+				sub:   stash_hint(&crate::view::keymap::shown_label(
+					&crate::view::keymap::Action::Run(crate::view::commands::Command::PipStashAll),
+				)),
 				pane:  Some(owner),
 			});
 		}
@@ -673,5 +686,14 @@ mod tests {
 		assert!(s.move_focused_pip(Dir::Right));
 		assert_eq!(s.pip(b).and_then(|p| p.stashed), Some(Side::Right));
 		assert_ne!(s.focus_id(), Some(b), "a stashed PiP gives focus back");
+	}
+
+	#[test]
+	fn the_many_pips_note_names_the_given_chord() {
+		assert_eq!(
+			stash_hint("Ctrl+Shift+;"),
+			"They collapse into decks; Ctrl+Shift+; hides them all"
+		);
+		assert_eq!(stash_hint(""), "They collapse into decks");
 	}
 }

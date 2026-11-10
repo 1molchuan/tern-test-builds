@@ -2010,6 +2010,27 @@ mod tests {
 	}
 
 	#[test]
+	fn hint_chords_show_as_ctrl_chords_on_pcs() {
+		let (map, _) = Keymap::on(Keyboard::Windows, &Settings::default(), &[]);
+		// The many-PiPs note's stash-all chord and the closed-note toast's undo.
+		for command in [Command::PipStashAll, Command::ReopenNote, Command::AddRemoteHost] {
+			let action = Action::Run(command);
+			let keys = map.keys(&action).next().expect("bound on PCs");
+			let caps = caps_on(Keyboard::Windows, keys);
+			assert_eq!(caps.first(), Some(&"Ctrl"), "{command:?}: {caps:?}");
+			assert!(
+				caps.iter().all(|cap| !["⌘", "⌥", "⌃", "⇧"].contains(cap)),
+				"{command:?}: {caps:?}"
+			);
+		}
+		// `cmd+z` reopens a note; on PCs the ⌘ layer is Ctrl+Shift, so Ctrl+Z
+		// stays the program's undo.
+		let reopen = Action::Run(Command::ReopenNote);
+		let undo = map.keys(&reopen).next().expect("bound on PCs");
+		assert_eq!(caps_on(Keyboard::Windows, undo), ["Ctrl", "Shift", "Z"]);
+	}
+
+	#[test]
 	fn shared_keys_list_their_actions_in_priority_order() {
 		let (map, _) = Keymap::on(Keyboard::Apple, &Settings::default(), &[]);
 		assert_eq!(map.get(&keys("cmd+d")), [

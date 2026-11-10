@@ -175,6 +175,24 @@ impl Host {
 		self.shared.defer(Deferred::ToggleMaximized);
 	}
 
+	/// Maximizes the window unless it is in full screen or already
+	/// maximized: after the current callback returns, or for a window not
+	/// shown yet (in [`attached`](crate::App::attached)) as it shows (a
+	/// non-activating one shows restored).
+	pub fn maximize(&mut self) {
+		self.shared.maximize();
+	}
+
+	/// While the window is maximized (not in full screen), where it restores
+	/// to: its content size in points and its frame's top-left corner in
+	/// screen points (the space of [`Window::frame`]); `None` otherwise.
+	pub fn restored_place(&self) -> Option<(Size, Point)> {
+		self
+			.shared
+			.restored_place()
+			.map(|(size, at)| (size.into(), at.into()))
+	}
+
 	/// Enters or leaves full screen (F11) after the current callback
 	/// returns.
 	pub fn toggle_fullscreen(&mut self) {

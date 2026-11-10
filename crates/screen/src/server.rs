@@ -25,7 +25,7 @@ use stencil_thread::{Builder, Qos, Wake};
 use crate::{
 	Button, Buttons, Display, Failure, FailureKind, Mods, Rect,
 	keys::Code,
-	proto::{self, Cursor, Event, Open, Request},
+	proto::{self, Cursor, Event, Open, Request, SessionEnv},
 	source::{self, Frame, Sink, Source},
 	stream::{Grid, Stream},
 };
@@ -39,8 +39,10 @@ const CLIPBOARD_POLL: Duration = Duration::from_millis(500);
 /// Messages handled in a row before the session looks at its capture.
 const BATCH: usize = 256;
 
-/// Opens a display for a session: [`source::open`], or a stand-in in tests.
-pub type Opener = Box<dyn FnMut(&Display, Sink) -> Result<Box<dyn Source>, Failure> + Send>;
+/// Opens a display of a graphical session for a session: [`source::open`],
+/// or a stand-in in tests.
+pub type Opener =
+	Box<dyn FnMut(&Display, Option<&SessionEnv>, Sink) -> Result<Box<dyn Source>, Failure> + Send>;
 
 /// One viewer's screen sharing session on the host: a thread that opens the
 /// [`crate::source::Source`], turns captured frames into
@@ -131,6 +133,7 @@ impl Server {
 			inbox: inbox.clone(),
 			out: Out { events: events_tx, wake, pending: false },
 			open,
+			env: None,
 			live: None,
 			fit: None,
 			lossy: false,
@@ -309,6 +312,9 @@ struct Session {
 	out:        Out,
 	/// Opens displays.
 	open:       Opener,
+	/// The graphical session the viewer named ([`Open::session`]); `None`:
+	/// this process's own.
+	env:        Option<SessionEnv>,
 	/// The display being shared.
 	live:       Option<Live>,
 	/// What frames fit within.
@@ -505,10 +511,11 @@ impl Session {
 		self.close();
 		self.fit = open.fit;
 		self.lossy = open.lossy;
+		self.env = open.session;
 		// Frames still in flight belong to what was shared before: a viewer
 		// starting over need not acknowledge them.
 		self.acked = self.seq;
-		let displays = match source::displays() {
+		let displays = match source::displays(self.env.as_ref()) {
 			Ok(displays) => displays,
 			Err(failure) => {
 				tracing::debug!(kind = ?failure.kind, "no displays to share");
@@ -533,7 +540,7 @@ impl Session {
 			return;
 		};
 		let shared = Arc::new(Shared::new(self.inbox.clone()));
-		let mut source = match (self.open)(&display, Sink(shared.clone())) {
+		let mut source = match (self.open)(&display, self.env.as_ref(), Sink(shared.clone())) {
 			Ok(source) => source,
 			Err(failure) => {
 				tracing::debug!(kind = ?failure.kind, "cannot share the display");
@@ -621,7 +628,7 @@ impl Session {
 		let Some(live) = &mut self.live else {
 			return false;
 		};
-		let displays = match source::displays() {
+		let displays = match source::displays(self.env.as_ref()) {
 			Ok(displays) => displays,
 			Err(failure) => {
 				tracing::debug!(kind = ?failure.kind, "cannot list displays after a change");
@@ -913,9 +920,9 @@ mod tests {
 			let (log2, sink2) = (log.clone(), sink.clone());
 			let server = Server::start_with(
 				Wake::Channel(wake),
-				Box::new(move |display: &Display, sink: Sink| {
+				Box::new(move |display: &Display, session: Option<&SessionEnv>, sink: Sink| {
 					*sink2.lock() = Some(sink.clone());
-					let inner = source::open(display, sink)?;
+					let inner = source::open(display, session, sink)?;
 					Ok(Box::new(Logged { inner, log: log2.clone() }) as Box<dyn Source>)
 				}),
 			)

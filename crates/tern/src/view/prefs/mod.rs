@@ -60,7 +60,7 @@ mod appearance;
 mod carly;
 mod databases;
 pub(super) mod git;
-mod host;
+pub(crate) mod host;
 mod hosts;
 mod keyboard;
 mod lenses;

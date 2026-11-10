@@ -10,11 +10,10 @@
    Islands make each pane a rounded card on the tint; compact keeps them
    flush with hairline dividers. Vertical tabs become a sidebar of
    session groups under the traffic lights with a gear (Preferences) and
-   a filter at its foot. The pieces other layouts leave out of the pane
+   a filter at its foot, and the inbox bell under them. The pieces other layouts leave out of the pane
    header and filter row are hidden here by default. The active pill is
    tinted with the theme; overflowing tabs fade out at the strip's edges
-   (layouts.css); the inbox bell stays out of the strip (alerts ride on
-   the tabs, the inbox opens from its shortcut or the palette). Motion (tabbar.rs,
+   (layouts.css); the inbox bell follows the `+`. Motion (tabbar.rs,
    stage.rs): the fill flows to a new tab as a liquid .tb-pill, panes slide in
    and give way. Overlays (the ⌘K palette and pickers, omp's picker
    sheets, popovers and panels) speak the same language: the theme's
@@ -197,9 +196,6 @@ html.lay-studio {
 		&.leaving::before {
 			display: none;
 		}
-	}
-	#tabbar .tn-ib-badge {
-		display: none;
 	}
 }
 
@@ -481,6 +477,29 @@ html.lay-studio {
 		padding: 0 10px;
 		border-radius: 999px;
 		background: var(--l1);
+	}
+}
+/* under them the inbox bell (inbox.rs foot_badge): the column's head row,
+   which the titlebar shrinks to, has no room for the bar's */
+html.lay-studio.tabs-v {
+	#tabbar .tn-ib-badge {
+		display: none;
+	}
+	#sidebar .tn-ib-foot {
+		display: inline-flex;
+		flex: none;
+		align-self: flex-start;
+		width: 28px;
+		height: 28px;
+		margin: 6px 0 0;
+		align-items: center;
+		justify-content: center;
+		border-radius: 8px;
+		color: var(--t3);
+		.ico {
+			width: 15px;
+			height: 15px;
+		}
 	}
 }
 

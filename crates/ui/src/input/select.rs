@@ -92,7 +92,7 @@ fn paragraph_point(
 	pos: [f32; 2],
 ) -> Option<[f32; 2]> {
 	let [x, y] = paint::to_local(doc, holder, pos[0], pos[1])?;
-	let scroll = doc.node(holder).scroll;
+	let scroll = doc.node(holder).painted_scroll();
 	Some([x + scroll[0] - inline.origin[0], y + scroll[1] - inline.origin[1]])
 }
 

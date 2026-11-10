@@ -1076,6 +1076,11 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if !headless {
 		crate::syntaxes::install();
 	}
+	// Before the first text layout, so the Font setting finds their families.
+	#[cfg(target_os = "ios")]
+	if !headless {
+		register_fonts();
+	}
 	let launch = Launch::parse(args, Path::new(""))?;
 	let settings = if headless {
 		// Shots follow the `appearance` command; goldens are written against
@@ -1520,6 +1525,23 @@ fn file_manager_dir(cwd: &Path, home: &Path) -> bool {
 /// For automation: a key a test host already trusts;
 /// `SIMCTL_CHILD_TERN_DEVICE_KEY` through `simctl launch`.
 pub const DEVICE_KEY_ENV: &str = "TERN_DEVICE_KEY";
+
+/// iOS: registers the font files of `<home>/Documents/Fonts` (the Files app's
+/// "On My iPhone › Tern › Fonts", beside Themes and Plugins, made when
+/// missing) for this process: an app sees only the system's fonts and the
+/// ones it registers.
+#[cfg(target_os = "ios")]
+fn register_fonts() {
+	let Some(home) = stencil_sys::user::home() else {
+		return;
+	};
+	let dir = home.join("Documents").join("Fonts");
+	if let Err(error) = std::fs::create_dir_all(&dir) {
+		tracing::warn!(error = %error, dir = %dir.display(), "cannot make the fonts folder");
+		return;
+	}
+	stencil_ui::text::register_font_folder(&dir);
+}
 
 /// iOS launch: takes the device key from [`DEVICE_KEY_ENV`] when set (else
 /// makes or loads its own) and publishes its public half beside the

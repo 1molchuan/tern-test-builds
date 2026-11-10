@@ -255,6 +255,14 @@ fn host_menu(app: &mut Tern, id: HostId, x: f32, y: f32) {
 		return;
 	};
 	let items = vec![
+		MenuItem::new("Move up")
+			.lead(Icon::ArrowUp)
+			.disabled(!app.session.can_move_host(id, true))
+			.on_click(move |app: &mut Tern| move_host(app, id, true)),
+		MenuItem::new("Move down")
+			.lead(Icon::ArrowDown)
+			.disabled(!app.session.can_move_host(id, false))
+			.on_click(move |app: &mut Tern| move_host(app, id, false)),
 		MenuItem::new("Disconnect…")
 			.lead(Icon::Plug)
 			.on_click(move |app: &mut Tern| confirm_disconnect(app, id)),
@@ -398,7 +406,20 @@ fn page(app: &mut Tern, item: &Item) {
 	}
 	if !item.local {
 		let rows = section(app, "");
+		let (up, down) = (app.session.can_move_host(id, true), app.session.can_move_host(id, false));
 		let ui = &mut app.ui;
+		Row::new("Move up")
+			.icon(Icon::ArrowUp)
+			.disabled(!up)
+			.key("move-up")
+			.on_click(move |app| move_host(app, id, true))
+			.mount(ui, rows);
+		Row::new("Move down")
+			.icon(Icon::ArrowDown)
+			.disabled(!down)
+			.key("move-down")
+			.on_click(move |app| move_host(app, id, false))
+			.mount(ui, rows);
 		Row::new("Disconnect…")
 			.icon(Icon::Plug)
 			.tall()
@@ -641,9 +662,19 @@ fn confirm_disconnect(app: &mut Tern, id: HostId) {
 	);
 }
 
+/// Moves host `id` one place up (`up`) or down in every host list.
+pub(crate) fn move_host(app: &mut Tern, id: HostId, up: bool) {
+	#[cfg(not(target_arch = "wasm32"))]
+	app.session.move_host(id, up);
+	#[cfg(target_arch = "wasm32")]
+	let _ = (id, up);
+	touch::haptic(app, Haptic::Selection);
+	app.render();
+}
+
 /// Forget…: confirms its exact scope, then removes host `id` and its
 /// pinned key, goes back to the list and offers Undo.
-fn confirm_forget(app: &mut Tern, id: HostId) {
+pub(crate) fn confirm_forget(app: &mut Tern, id: HostId) {
 	let Some(name) = app.session.host(id).map(|h| h.name.clone()) else {
 		return;
 	};

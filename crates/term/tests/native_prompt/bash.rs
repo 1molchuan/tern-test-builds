@@ -10,7 +10,8 @@ use std::{
 };
 
 use stencil_term::{
-	Config, Prompt, PromptConfig, PromptStyle, ShellIntegration, ShellState, SpawnOptions, Terminal,
+	Config, Event, Prompt, PromptConfig, PromptStyle, ShellIntegration, ShellState, SpawnOptions,
+	Terminal,
 	prompt_bar::{BarLook, BarState, StyledRun},
 };
 
@@ -57,11 +58,29 @@ fn start_with(
 	style: PromptStyle,
 	extra: &[(String, String)],
 ) -> Terminal {
+	let mut env = vec![("TERN_PROMPT_ENV".to_owned(), "NPP_SET:NPP_UNSET:PATH".to_owned())];
+	env.extend_from_slice(extra);
+	spawn(bash, home, cwd, ShellIntegration::NativePrompt(style), &env)
+}
+
+/// `bash` in its home with the shell integration alone: the prompt is its
+/// own, as `.bashrc` and its prompt commands set it.
+fn start_plain(bash: &Path, home: &Home, env: &[(String, String)]) -> Terminal {
+	spawn(bash, home, &home.dir, ShellIntegration::Enabled, env)
+}
+
+/// `bash` in `cwd`, its home `home`, with `integration` and the spawn's own
+/// `env`.
+fn spawn(
+	bash: &Path,
+	home: &Home,
+	cwd: &Path,
+	integration: ShellIntegration,
+	env: &[(String, String)],
+) -> Terminal {
 	let mut base = home.env();
 	// macOS's /bin/bash would say that zsh is the default shell now.
 	base.push(("BASH_SILENCE_DEPRECATION_WARNING".to_owned(), "1".to_owned()));
-	let mut env = vec![("TERN_PROMPT_ENV".to_owned(), "NPP_SET:NPP_UNSET:PATH".to_owned())];
-	env.extend_from_slice(extra);
 	let program = bash.to_string_lossy();
 	Terminal::spawn_with(
 		SpawnOptions {
@@ -72,9 +91,9 @@ fn start_with(
 			cols: 100,
 			rows: 24,
 			config: Config::default(),
-			shell_integration: ShellIntegration::NativePrompt(style),
+			shell_integration: integration,
 			base_env: Some(&base),
-			env: &env,
+			env,
 		},
 		stencil_thread::Wake::Noop,
 	)
@@ -96,6 +115,28 @@ fn prompt_after(term: &Terminal, after: Option<u16>) -> Option<(u16, String)> {
 	let (row, _) = term.screen().cursor_cell()?;
 	(term.screen().prompt_mark(row) == Prompt::Start && after.is_none_or(|after| row > after))
 		.then(|| (row, row_text(term, row)))
+}
+
+/// How many rows start a prompt (OSC 133;A) whose text starts with `prefix`.
+fn marked_prompts(term: &Terminal, prefix: &str) -> usize {
+	(0..term.screen().rows())
+		.filter(|&row| {
+			term.screen().prompt_mark(row) == Prompt::Start && row_text(term, row).starts_with(prefix)
+		})
+		.count()
+}
+
+/// The command lines the shell said it started (OSC 133;C) since the last
+/// call.
+fn started(term: &mut Terminal) -> Vec<String> {
+	term
+		.events()
+		.into_iter()
+		.filter_map(|event| match event {
+			Event::CommandStarted { cmdline } => Some(cmdline),
+			_ => None,
+		})
+		.collect()
 }
 
 /// The shell state the live bar was drawn from.
@@ -484,19 +525,119 @@ fn bash_imported_draws_no_bar_but_marks_its_own_prompt() {
 		let home = home_for("imported", &bash);
 		home.write(".bashrc", "PS1='PLAIN> '\n");
 		let mut term = start(&bash, &home, &home.dir, PromptStyle::Imported);
-		let prompts = |term: &Terminal| {
-			(0..term.screen().rows())
-				.filter(|&row| {
-					term.screen().prompt_mark(row) == Prompt::Start
-						&& row_text(term, row).starts_with("PLAIN>")
-				})
-				.count()
-		};
-		let marked = wait_until(&mut term, PATIENCE, |term| prompts(term) == 1);
+		let marked = wait_until(&mut term, PATIENCE, |term| marked_prompts(term, "PLAIN>") == 1);
 		assert!(marked, "{}: {}", bash.display(), dump(&term));
 		run(&mut term, "true");
-		let again = wait_until(&mut term, PATIENCE, |term| prompts(term) == 2);
+		let again = wait_until(&mut term, PATIENCE, |term| marked_prompts(term, "PLAIN>") == 2);
 		assert!(again, "{}: {}", bash.display(), dump(&term));
 		assert!(bars(&term).is_empty(), "{}: {}", bash.display(), dump(&term));
+	}
+}
+
+#[test]
+fn bash_marks_the_prompt_its_prompt_command_sets_at_every_prompt() {
+	for bash in bashes() {
+		let home = home_for("theme-marks", &bash);
+		// A theme's prompt command: PS1 is new at every prompt, without the
+		// marks the integration put into the one it found.
+		home.write(".bashrc", "PROMPT_COMMAND='PS1=\"x\\$ \"'\n");
+		let mut term = start_plain(&bash, &home, &[]);
+		let marked = wait_until(&mut term, PATIENCE, |term| marked_prompts(term, "x$") == 1);
+		assert!(marked, "{}: {}", bash.display(), dump(&term));
+		run(&mut term, "true");
+		let again = wait_until(&mut term, PATIENCE, |term| marked_prompts(term, "x$") == 2);
+		assert!(again, "{}: {}", bash.display(), dump(&term));
+	}
+}
+
+#[test]
+fn bash_reports_the_line_typed_when_its_history_skips_it() {
+	for bash in bashes() {
+		let home = home_for("history", &bash);
+		home.write(".bashrc", "PS1='PLAIN> '\nHISTCONTROL=ignorespace\n");
+		let mut term = start_plain(&bash, &home, &[]);
+		let up = wait_until(&mut term, PATIENCE, |term| prompt_after(term, None).is_some());
+		assert!(up, "{}: {}", bash.display(), dump(&term));
+		// Each line typed, and the command line bash reports for it.
+		let lines = [
+			("echo one", "echo one"),
+			// Not recorded, for its leading blank: the last history entry is
+			// still `echo one`.
+			(" echo two", "echo two"),
+			("HISTCONTROL=ignoreboth", "HISTCONTROL=ignoreboth"),
+			("echo three | cat", "echo three | cat"),
+			// Not recorded either, as a repeat: the last entry is the line.
+			("echo three | cat", "echo three | cat"),
+			(" echo four", "echo four"),
+			("set +o history", "set +o history"),
+			("echo five", "echo five"),
+		];
+		for (line, reported) in lines {
+			let (row, _) = prompt_after(&term, None).expect("a prompt is up");
+			run(&mut term, line);
+			let next = wait_until(&mut term, PATIENCE, |term| prompt_after(term, Some(row)).is_some());
+			assert!(next, "{}: no prompt after {line:?}: {}", bash.display(), dump(&term));
+			assert_eq!(
+				started(&mut term),
+				[reported],
+				"{}: after {line:?}: {}",
+				bash.display(),
+				dump(&term)
+			);
+		}
+	}
+}
+
+#[test]
+fn bash_titles_the_window_with_the_whole_line_typed() {
+	for bash in bashes() {
+		let home = home_for("title", &bash);
+		home.write(".bashrc", "PS1='PLAIN> '\n");
+		let mut term = start_plain(&bash, &home, &[]);
+		let up = wait_until(&mut term, PATIENCE, |term| prompt_after(term, None).is_some());
+		assert!(up, "{}: {}", bash.display(), dump(&term));
+		// The `read` runs until the test opens the gate.
+		fifo(&home.dir.join("gate"));
+		let line = "read <gate && true";
+		run(&mut term, line);
+		let titled = wait_until(&mut term, PATIENCE, |term| term.title() == line);
+		assert!(titled, "{}: titled {:?}: {}", bash.display(), term.title(), dump(&term));
+		std::fs::write(home.dir.join("gate"), "\n").expect("opens the gate");
+	}
+}
+
+#[test]
+fn bash_completes_with_tab_whatever_its_version() {
+	for bash in bashes() {
+		let home = home_for("tab", &bash);
+		home.write(".bashrc", "PS1='PLAIN> '\n");
+		home.write("only-file", "its-contents\n");
+		// Native completion, as the daemon asks for it: bash 4 and later give
+		// it Tab, an older bash (macOS's 3.2) cannot and keeps readline's.
+		let complete = [("TERN_COMPLETE".to_owned(), "1".to_owned())];
+		let mut term = start_plain(&bash, &home, &complete);
+		let up = wait_until(&mut term, PATIENCE, |term| prompt_after(term, None).is_some());
+		assert!(up, "{}: {}", bash.display(), dump(&term));
+		term.write(b"cat onl\t");
+		let completed =
+			wait_until(&mut term, PATIENCE, |term| screen_text(term).contains("cat only-file"));
+		assert!(completed, "{}: {}", bash.display(), dump(&term));
+		term.write(b"\r");
+		let ran = wait_until(&mut term, PATIENCE, |term| screen_text(term).contains("its-contents"));
+		assert!(ran, "{}: {}", bash.display(), dump(&term));
+		// The key's own command is no command line: the one line run is.
+		let reported = started(&mut term);
+		assert!(
+			matches!(reported.as_slice(), [line] if line.trim_end() == "cat only-file"),
+			"{}: reported {reported:?}: {}",
+			bash.display(),
+			dump(&term)
+		);
+		assert!(
+			!screen_text(&term).contains("cannot find keymap"),
+			"{}: {}",
+			bash.display(),
+			dump(&term)
+		);
 	}
 }

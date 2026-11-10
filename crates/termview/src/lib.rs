@@ -484,17 +484,21 @@ pub enum Sending<'a> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GridMenu {
 	/// Viewport x of the press.
-	pub x:         f32,
+	pub x:             f32,
 	/// Viewport y of the press.
-	pub y:         f32,
+	pub y:             f32,
 	/// The grid has selected text to offer copying.
-	pub selected:  bool,
+	pub selected:      bool,
 	/// The URL under the press: a cell's OSC 8 or plain-text URL, or a link
 	/// in surface content ([`link_at`]).
-	pub link:      Option<String>,
+	pub link:          Option<String>,
 	/// [`GridMenu::link`] is a cell's OSC 8 hyperlink
 	/// ([`TermHost::open_hyperlink`]).
-	pub hyperlink: bool,
+	pub hyperlink:     bool,
+	/// The URL the selected text is, when it is exactly one
+	/// ([`stencil_term::Screen::selection_url`]): offered like
+	/// [`GridMenu::link`] when the press is not on a link.
+	pub selection_url: Option<String>,
 }
 
 /// The link `node` is part of in surface content.
@@ -551,6 +555,10 @@ pub struct Options {
 	/// The same for the composer's caret, a focused surface editor in the
 	/// dock ([`Grid::set_caret`]).
 	pub composer:       CursorStyle,
+	/// At the composer's caret the field turns `spellcheck` on, so the
+	/// host's text system corrects words and suggests the next one; off, it
+	/// takes what is typed as is ([`Grid::set_caret`]).
+	pub autocorrect:    bool,
 	/// The mouse pointer over the cells; a link a click opens shows the
 	/// hand either way.
 	pub pointer:        Pointer,
@@ -595,6 +603,7 @@ impl Default for Options {
 			smooth_scroll:  true,
 			cursor:         CursorStyle::PLAIN,
 			composer:       CursorStyle::PLAIN,
+			autocorrect:    true,
 			pointer:        Pointer::Text,
 			scrollbar:      Scrollbar::Auto,
 		}
@@ -1579,7 +1588,11 @@ impl Grid {
 		ui.toggle_class(self.bar, "never", options.scrollbar == Scrollbar::Never);
 		let (old, new) = (self.options.cursor, options.cursor);
 		self.restyled |= (old.shape, old.programs, old.blink) != (new.shape, new.programs, new.blink);
+		let respell = options.autocorrect != self.options.autocorrect;
 		self.options = options;
+		if respell {
+			self.spellcheck(ui);
+		}
 		self.style_composer(ui);
 		self.font_style(ui);
 	}
@@ -1883,6 +1896,13 @@ impl Grid {
 			.is_none_or(|y| (f64::from(y) - hold.at).abs() < 0.5)
 	}
 
+	/// Sets the field's `spellcheck`: on at the composer's caret while
+	/// [`Options::autocorrect`] is, off where the cells take commands.
+	fn spellcheck<A: 'static>(&self, ui: &mut Ui<A>) {
+		let on = self.composer && self.options.autocorrect;
+		ui.set_attr(self.input, "spellcheck", if on { "true" } else { "false" });
+	}
+
 	/// The IME composition under way in the field (`None`: none). At a
 	/// surface caret ([`Grid::set_caret`]) the cells leave it to the host,
 	/// which draws it in the editor (`stencil_surface::View::compose`).
@@ -1894,14 +1914,15 @@ impl Grid {
 	/// back at the terminal cursor with `None`. A caret inside the dock
 	/// marks that editor as the composer: sending from it (a plain Return)
 	/// follows the live end again, and the field takes prose there (its
-	/// `spellcheck` on: the host's text system corrects words, as in a chat
-	/// app's message field) where the cells take commands.
+	/// `spellcheck` on unless [`Options::autocorrect`] is off: the host's
+	/// text system corrects words, as in a chat app's message field) where
+	/// the cells take commands.
 	pub fn set_caret<A: 'static>(&mut self, ui: &mut Ui<A>, caret: Option<NodeId>) {
 		let composer = caret.is_some_and(|c| ui.ancestors(c).any(|a| a == self.dock));
 		if self.composer != composer {
-			ui.set_attr(self.input, "spellcheck", if composer { "true" } else { "false" });
+			self.composer = composer;
+			self.spellcheck(ui);
 		}
-		self.composer = composer;
 		self.field = caret.filter(|_| !composer);
 		self.follow_composer(ui, caret.filter(|_| self.composer));
 		// Mapped back into the cells' own px: a transform carrying the whole
@@ -4282,9 +4303,9 @@ const fn mouse_button(button: PointerButton) -> MouseButton {
 enum Pressed {
 	/// Nothing more to do.
 	Done,
-	/// Open the context menu (with a selection to copy or not, and the
-	/// link under the press).
-	Menu { selected: bool, link: Option<CellUrl> },
+	/// Open the context menu (with a selection to copy or not, the link
+	/// under the press and the URL the selection is).
+	Menu { selected: bool, link: Option<CellUrl>, selection_url: Option<String> },
 	/// Open this URL.
 	Url(CellUrl),
 	/// The Back side button no program took: the host goes back.
@@ -4308,7 +4329,7 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let touch_select = app.touch_select();
 	let (x, y) = (ev.x, ev.y);
 	let pressed = {
-		let Some(GridMut { ui, grid, term }) = app.grid(id) else {
+		let Some(GridMut { ui, grid, mut term }) = app.grid(id) else {
 			return;
 		};
 		grid.motion.clear();
@@ -4325,7 +4346,7 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		if Grid::on_surface(ui, ev.target) {
 			grid.focus(ui);
 			ev.keep_focus();
-			if let Some(term) = term {
+			if let Some(term) = term.as_deref_mut() {
 				term.screen_mut().clear_selection();
 				grid.draw(ui, term);
 			}
@@ -4344,9 +4365,11 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 			} else {
 				// Keeps the document selection a ⌃-click would clear.
 				ev.prevent();
+				let text = stencil_ui::input::selection_text(ui);
 				Pressed::Menu {
-					selected: !stencil_ui::input::selection_text(ui).is_empty(),
-					link:     link_at(ui, ev.target).map(|url| CellUrl { url, hyperlink: false }),
+					selected:      !text.is_empty(),
+					link:          link_at(ui, ev.target).map(|url| CellUrl { url, hyperlink: false }),
+					selection_url: term.as_deref().and_then(|term| term.screen().url_of(&text)),
 				}
 			}
 		} else if ui.direct(ev.pointer) && ev.button == PointerButton::Primary {
@@ -4374,7 +4397,11 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 				term.screen().url_at(at.0, at.1)
 			});
 			match url {
-				Some(link) => Pressed::Menu { selected: false, link: Some(link) },
+				Some(link) => Pressed::Menu {
+					selected:      false,
+					link:          Some(link),
+					selection_url: None,
+				},
 				None => Pressed::Hold,
 			}
 		} else {
@@ -4391,10 +4418,11 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		Pressed::Done => {},
 		// The press opened the menu: a document-level "press outside closes
 		// the menu" listener must not see it.
-		Pressed::Menu { selected, link } => {
+		Pressed::Menu { selected, link, selection_url } => {
 			ev.stop();
 			let hyperlink = link.as_ref().is_some_and(|l| l.hyperlink);
-			app.grid_menu(id, GridMenu { x, y, selected, link: link.map(|l| l.url), hyperlink });
+			let link = link.map(|l| l.url);
+			app.grid_menu(id, GridMenu { x, y, selected, link, hyperlink, selection_url });
 		},
 		Pressed::Url(link) => open_link(app, id, &link, ev.mods),
 		Pressed::Back => app.grid_back(id),
@@ -4475,7 +4503,11 @@ fn grid_press<A: 'static>(
 	if secondary(ev) {
 		let screen = term.screen();
 		let selected = screen.selection_text().is_some_and(|t| !t.is_empty());
-		return Pressed::Menu { selected, link: screen.url_at(at.0, at.1) };
+		return Pressed::Menu {
+			selected,
+			link: screen.url_at(at.0, at.1),
+			selection_url: screen.selection_url(),
+		};
 	}
 	match ev.button {
 		PointerButton::Primary => {},
@@ -5535,6 +5567,35 @@ mod tests {
 		};
 		assert!(glides(&mut ui, &mut grid, false), "Tern's caret glides");
 		assert!(!glides(&mut ui, &mut grid, true), "the host's caret stands alone");
+	}
+
+	/// The field corrects words at the composer's caret only, and not at all
+	/// with autocorrect off, which applies at once to the caret it is at.
+	#[test]
+	fn the_composer_spellchecks_unless_autocorrect_is_off() {
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		let mut ui = Ui::<BarApp>::new();
+		ui.add_compiled(&SHEET);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		let body = ui.body();
+		let mut grid = Grid::mount(&mut ui, body, 1);
+		ui.set_style(grid.root(), "width:800px;height:600px");
+		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		let caret = ui.create(Tag::Span);
+		ui.append(grid.dock(), caret);
+		let input = grid.input();
+		assert!(!ui.spellchecks(input), "the cells take commands");
+		grid.set_caret(&mut ui, Some(caret));
+		assert!(ui.spellchecks(input), "the composer takes prose");
+		grid.set_options(&mut ui, Options { autocorrect: false, ..Options::default() });
+		assert!(!ui.spellchecks(input), "turned off where the caret is");
+		grid.set_caret(&mut ui, None);
+		grid.set_caret(&mut ui, Some(caret));
+		assert!(!ui.spellchecks(input), "and stays off at the composer");
+		grid.set_options(&mut ui, Options::default());
+		assert!(ui.spellchecks(input), "back on at once");
+		grid.set_caret(&mut ui, None);
+		assert!(!ui.spellchecks(input), "off at the cells");
 	}
 
 	#[test]

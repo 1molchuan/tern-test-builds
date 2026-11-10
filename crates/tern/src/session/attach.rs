@@ -103,12 +103,18 @@ pub(super) struct Attached {
 	/// The window frame's top-left corner in screen points, as the
 	/// structure keeps it.
 	at:                    Option<(i32, i32)>,
+	/// Whether the window is maximized (zoomed), as the structure keeps
+	/// it.
+	zoomed:                bool,
 	/// The size the saved structure opens the window at, until the view
 	/// applies it.
 	open_size:             Option<(u32, u32)>,
 	/// Where the saved structure opens the window (its frame's top-left
 	/// corner), until the view applies it.
 	open_at:               Option<(i32, i32)>,
+	/// Whether the saved structure opens the window maximized, until the
+	/// view applies it.
+	open_zoomed:           bool,
 	/// Who else is attached to each host.
 	presence:              HashMap<HostId, Presence>,
 	/// How often another client changed each tab (tagged id).
@@ -222,37 +228,42 @@ struct Presence {
 #[serde(default)]
 pub struct Structure {
 	/// Sessions in switcher order.
-	pub(crate) spaces:    Vec<SavedSpace>,
+	pub(crate) spaces:        Vec<SavedSpace>,
 	/// The session shown.
-	pub(crate) space:     u64,
+	pub(crate) space:         u64,
 	/// Tabs of every session, in tab order.
-	pub(crate) tabs:      Vec<SavedTab>,
+	pub(crate) tabs:          Vec<SavedTab>,
 	/// The tab shown (id).
-	pub(crate) active:    Option<u64>,
+	pub(crate) active:        Option<u64>,
 	/// Every pane.
-	pub(crate) panes:     Vec<SavedPane>,
+	pub(crate) panes:         Vec<SavedPane>,
 	/// The tab each session showed last (session id, tab id).
-	pub(crate) recent:    Vec<(u64, u64)>,
+	pub(crate) recent:        Vec<(u64, u64)>,
 	/// The remote session the window showed (local structure only).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	shown:                Option<Shown>,
+	shown:                    Option<Shown>,
 	/// A pane every window adopting this structure shows at once (`tern
 	/// focus`); windows never publish it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) reveal:    Option<u64>,
+	pub(crate) reveal:        Option<u64>,
 	/// The window's content size in points (local structure only): the
 	/// next launch opens at it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) window:    Option<(u32, u32)>,
+	pub(crate) window:        Option<(u32, u32)>,
 	/// The window frame's top-left corner in screen points (local structure
 	/// only): the next launch opens there while a display shows it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) window_at: Option<(i32, i32)>,
+	pub(crate) window_at:     Option<(i32, i32)>,
+	/// The window was maximized (zoomed; local structure only): the next
+	/// launch opens it at [`Self::window`] and [`Self::window_at`], where it
+	/// restores to, then maximizes it.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub(crate) window_zoomed: bool,
 	/// The keys of the other windows whose sessions the daemon keeps but no
 	/// window shows (the first window's welcome only; windows never
 	/// publish it): the first window opens them.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	windows:              Vec<String>,
+	windows:                  Vec<String>,
 }
 
 /// A saved [`Space`].
@@ -873,6 +884,7 @@ impl Session {
 				if host == LOCAL && !rejoin {
 					self.attached.open_size = structure.window;
 					self.attached.open_at = structure.window_at;
+					self.attached.open_zoomed = structure.window_zoomed;
 				}
 				self.adopt(host, structure, mode);
 				if let Some(h) = self.host_mut(host) {
@@ -1206,6 +1218,7 @@ impl Session {
 			window_at: (host == LOCAL)
 				.then(|| self.attached.open_at.or(self.attached.at))
 				.flatten(),
+			window_zoomed: host == LOCAL && (self.attached.open_zoomed || self.attached.zoomed),
 			windows: Vec::new(),
 		}
 	}
@@ -1384,9 +1397,10 @@ impl Session {
 				glimpse: None,
 			}
 		}));
-		self.drop_missing_leaves(host);
+		let closed = self.drop_missing_leaves(host);
 		self.settle_parks(host);
 		self.rescue_orphans(host, s.active.map(tag));
+		self.refill_spaces(&closed);
 		self.note_skipped(&skipped);
 		if mode != Adopt::Update {
 			self.recent.retain(|&x, _| host_of(x) != host);
@@ -1409,13 +1423,15 @@ impl Session {
 			space
 		} else if let Some(back) = back {
 			back
-		} else if host_of(self.space) == host {
-			self
-				.host_spaces(host)
-				.first()
-				.map_or(self.spaces[0].id, |x| x.id)
 		} else {
-			self.spaces[0].id
+			let first = (host_of(self.space) == host)
+				.then(|| self.host_spaces(host).first().map(|x| x.id))
+				.flatten();
+			match first.or_else(|| self.spaces.first().map(|x| x.id)) {
+				Some(id) => id,
+				// No session left anywhere: a fresh one.
+				None => self.new_space(None),
+			}
 		};
 		self.space = space;
 		match active.and_then(|id| {
@@ -1440,8 +1456,8 @@ impl Session {
 	/// Takes the leaves naming panes this window doesn't have (skipped as
 	/// their restore failed, or named by a structure that lacks them) out of
 	/// host `host`'s split trees; a tab of such leaves alone closes. Returns
-	/// the tabs closed.
-	fn drop_missing_leaves(&mut self, host: HostId) -> Vec<u64> {
+	/// the tabs closed, each with its session.
+	fn drop_missing_leaves(&mut self, host: HostId) -> Vec<(u64, u64)> {
 		let known: std::collections::HashSet<u64> = self.panes.iter().map(|p| p.id).collect();
 		let mut closed = Vec::new();
 		self.tabs.retain_mut(|tab| {
@@ -1458,7 +1474,7 @@ impl Session {
 				// `remove` keeps only the root: the tab's last leaf.
 				if !tab.root.remove(pane) {
 					tracing::warn!(tab = tab.id, pane, "tab of a missing pane closed");
-					closed.push(tab.id);
+					closed.push((tab.id, tab.space));
 					return false;
 				}
 				tracing::warn!(tab = tab.id, pane, "missing pane taken out of its tab");
@@ -1466,6 +1482,27 @@ impl Session {
 			true
 		});
 		closed
+	}
+
+	/// Opens a fresh tab in each session whose tabs in `closed` (tab,
+	/// session: [`Self::drop_missing_leaves`]) were all it had, so no
+	/// session is left, or published, without a tab.
+	fn refill_spaces(&mut self, closed: &[(u64, u64)]) {
+		let mut spaces: Vec<u64> = closed.iter().map(|&(_, space)| space).collect();
+		spaces.sort_unstable();
+		spaces.dedup();
+		for space in spaces {
+			if self.space_of(space).is_none() || self.tabs.iter().any(|t| t.space == space) {
+				continue;
+			}
+			let cwd = if host_of(space) == LOCAL {
+				self.local_home()
+			} else {
+				hosts::remote_home()
+			};
+			tracing::warn!(space, "session of missing panes alone given a fresh tab");
+			self.open_tab(space, cwd);
+		}
 	}
 
 	/// Tells the user which blocks a restore skipped ([`crate::unwind`]),
@@ -1502,13 +1539,15 @@ impl Session {
 			.covers
 			.retain(|&(block, under)| block != id && under != id);
 		let shown = self.tab().map(|t| t.id);
-		for tab in self.drop_missing_leaves(host) {
+		let closed = self.drop_missing_leaves(host);
+		for &(tab, _) in &closed {
 			self
 				.plugin_events
 				.push(crate::plugins::Event::TabClosed { tab });
 		}
 		self.settle_parks(host);
 		self.rescue_orphans(host, shown);
+		self.refill_spaces(&closed);
 		match shown.and_then(|t| self.tabs.iter().position(|x| x.id == t)) {
 			Some(index) => self.active = index,
 			None => self.switch_space(self.space),
@@ -1776,6 +1815,7 @@ impl Session {
 					Update::BrowserCall { .. } => "browser_call",
 					Update::ControlCall { .. } => "control_call",
 					Update::Relaunch => "relaunch",
+					Update::RestartFailed(_) => "restart_failed",
 					Update::Plugins { .. } => "plugins",
 					Update::HostSettings { .. } => "host_settings",
 					Update::LensView { .. } => "lens_view",
@@ -1872,6 +1912,19 @@ impl Session {
 				Update::Relaunch => self.hear_relaunch(host),
 				#[cfg(target_arch = "wasm32")]
 				Update::Relaunch => {},
+				// A restart this window would have left failed: it stays, on
+				// the daemon as it was, and says so.
+				Update::RestartFailed(error) => {
+					if host == LOCAL {
+						self.relaunch = false;
+						self.toasts.push(Toast {
+							level: ToastLevel::Error,
+							text:  String::from("Couldn't restart Tern"),
+							sub:   error,
+							pane:  None,
+						});
+					}
+				},
 				Update::Plugins { catalog, plugin } => self.hear_reload(host, &catalog, &plugin),
 				Update::HostSettings { settings, error } => {
 					self.hear_host_prefs(host, &settings, error);
@@ -2288,13 +2341,20 @@ impl Session {
 	}
 
 	/// Keeps the window's content `size` (points) and, given `at`, its
-	/// frame's top-left corner (screen points) for the structure: the next
-	/// launch opens there. True when either changed. A size below
+	/// frame's top-left corner (screen points) and, given `zoomed`, whether
+	/// it is maximized for the structure: the next launch opens there,
+	/// maximized again when it was (a maximized window gives the size and
+	/// corner it restores to). True when any changed. A size below
 	/// [`MIN_WINDOW`] is no window's and keeps neither: a minimized window
 	/// measures 0×0 (on Windows it also sits far off screen). Nothing is kept
 	/// before the view applied the saved structure's
 	/// ([`Session::take_open_place`]).
-	pub fn set_window_place(&mut self, (width, height): (f64, f64), at: Option<(f64, f64)>) -> bool {
+	pub fn set_window_place(
+		&mut self,
+		(width, height): (f64, f64),
+		at: Option<(f64, f64)>,
+		zoomed: Option<bool>,
+	) -> bool {
 		#[expect(
 			clippy::cast_possible_truncation,
 			clippy::cast_sign_loss,
@@ -2306,16 +2366,23 @@ impl Session {
 			reason = "whole points; screens never reach `i32`'s limits"
 		)]
 		let at = at.map(|(x, y)| (x.round() as i32, y.round() as i32));
-		let pending = self.attached.open_size.is_some() || self.attached.open_at.is_some();
+		let pending = self.attached.open_size.is_some()
+			|| self.attached.open_at.is_some()
+			|| self.attached.open_zoomed;
 		if !fits(size) || pending {
 			return false;
 		}
 		let at = at.or(self.attached.at);
-		if self.attached.size == Some(size) && self.attached.at == at {
+		let zoomed = zoomed.unwrap_or(self.attached.zoomed);
+		if self.attached.size == Some(size)
+			&& self.attached.at == at
+			&& self.attached.zoomed == zoomed
+		{
 			return false;
 		}
 		self.attached.size = Some(size);
 		self.attached.at = at;
+		self.attached.zoomed = zoomed;
 		true
 	}
 
@@ -2326,18 +2393,24 @@ impl Session {
 	/// one for a window that was minimized): the window opens at its default
 	/// size and keeps its own from then on. No corner when the structure kept
 	/// none (an older build's): the window opens where the system puts it.
+	/// Zoomed when the window was maximized: the view maximizes it there.
 	pub fn take_open_place(&mut self) -> Place {
 		let size = self.attached.open_size.take().filter(|&size| fits(size));
 		let at = self.attached.open_at.take();
+		let zoomed = std::mem::take(&mut self.attached.open_zoomed);
 		if size.is_some() {
 			self.attached.size = size;
 		}
 		if at.is_some() {
 			self.attached.at = at;
 		}
+		if zoomed {
+			self.attached.zoomed = true;
+		}
 		Place {
 			size: size.map(|(w, h)| (f64::from(w), f64::from(h))),
-			at:   at.map(|(x, y)| (f64::from(x), f64::from(y))),
+			at: at.map(|(x, y)| (f64::from(x), f64::from(y))),
+			zoomed,
 		}
 	}
 }
@@ -2347,9 +2420,11 @@ impl Session {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Place {
 	/// Its content size in points.
-	pub size: Option<(f64, f64)>,
+	pub size:   Option<(f64, f64)>,
 	/// Its frame's top-left corner in screen points.
-	pub at:   Option<(f64, f64)>,
+	pub at:     Option<(f64, f64)>,
+	/// It was maximized (zoomed): `size` and `at` are where it restores to.
+	pub zoomed: bool,
 }
 
 /// Whether `size` (points) can be a window's content size: at least
@@ -2896,6 +2971,34 @@ mod tests {
 		assert!(toasted(&s, "Browser block https://lone.example/"));
 	}
 
+	/// A session whose every pane panics as it restores keeps a fresh tab:
+	/// none is left, or published, without a tab.
+	#[test]
+	fn a_session_whose_only_pane_fails_to_restore_keeps_a_fresh_tab() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let mut s = attached(dir.path());
+		let space = s.new_space(Some(String::from("solo")));
+		let only = s.focus_id().expect("its first tab has a pane");
+		let saved = s.structure(LOCAL);
+
+		crate::unwind::trip("adopt", only);
+		s.adopt(LOCAL, saved, Adopt::Show(Show::Saved));
+		assert!(s.pane(only).is_none(), "the pane that panicked is skipped");
+		assert!(s.space_of(space).is_some(), "the session stays");
+		let tabs: Vec<&Tab> = s.tabs.iter().filter(|t| t.space == space).collect();
+		assert_eq!(tabs.len(), 1, "a fresh tab in place of the closed one");
+		assert!(!tabs[0].root.leaves().contains(&only));
+		assert!(s.pane(tabs[0].focus).is_some(), "its pane exists");
+		let published = s.structure(LOCAL);
+		for x in &published.spaces {
+			assert!(
+				published.tabs.iter().any(|t| t.space == x.id),
+				"session {} is published with a tab",
+				x.name
+			);
+		}
+	}
+
 	#[test]
 	fn a_shells_own_directory_gives_way_only_to_a_followed_tmux_one() {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
@@ -3163,15 +3266,15 @@ mod tests {
 		// screen); neither may reach the structure the daemon keeps for every
 		// later launch.
 		let mut s = new();
-		assert!(!s.set_window_place((0.0, 0.0), Some((-32000.0, -32000.0))));
-		assert!(!s.set_window_place((1280.0, 100.0), None));
+		assert!(!s.set_window_place((0.0, 0.0), Some((-32000.0, -32000.0)), Some(false)));
+		assert!(!s.set_window_place((1280.0, 100.0), None, None));
 		assert_eq!(kept(&s), (None, None));
-		assert!(s.set_window_place((1280.0, 800.0), Some((1920.4, -120.6))));
+		assert!(s.set_window_place((1280.0, 800.0), Some((1920.4, -120.6)), Some(false)));
 		assert_eq!(kept(&s), (Some((1280, 800)), Some((1920, -121))));
 		// Minimized as it quits: where it was before stays.
-		assert!(!s.set_window_place((0.0, 0.0), Some((-32000.0, -32000.0))));
+		assert!(!s.set_window_place((0.0, 0.0), Some((-32000.0, -32000.0)), Some(false)));
 		// A size change alone keeps the corner last read.
-		assert!(s.set_window_place((1100.0, 700.0), None));
+		assert!(s.set_window_place((1100.0, 700.0), None, None));
 		assert_eq!(kept(&s), (Some((1100, 700)), Some((1920, -121))));
 
 		// A structure an older build saved with such a size: the window opens
@@ -3179,7 +3282,7 @@ mod tests {
 		let mut s = new();
 		s.attached.open_size = Some((0, 0));
 		assert_eq!(s.take_open_place(), Place::default());
-		assert!(s.set_window_place((1100.0, 700.0), None));
+		assert!(s.set_window_place((1100.0, 700.0), None, None));
 		assert_eq!(kept(&s), (Some((1100, 700)), None));
 
 		// Until the view applies the saved place, the window's own (where it
@@ -3187,12 +3290,57 @@ mod tests {
 		let mut s = new();
 		s.attached.open_size = Some((900, 600));
 		s.attached.open_at = Some((2000, 40));
-		assert!(!s.set_window_place((1280.0, 800.0), Some((320.0, 120.0))));
+		assert!(!s.set_window_place((1280.0, 800.0), Some((320.0, 120.0)), Some(false)));
 		assert_eq!(kept(&s), (Some((900, 600)), Some((2000, 40))));
-		let saved = Place { size: Some((900.0, 600.0)), at: Some((2000.0, 40.0)) };
+		let saved =
+			Place { size: Some((900.0, 600.0)), at: Some((2000.0, 40.0)), zoomed: false };
 		assert_eq!(s.take_open_place(), saved);
 		assert_eq!(s.take_open_place(), Place::default(), "once");
 		assert_eq!(kept(&s), (Some((900, 600)), Some((2000, 40))));
+	}
+
+	#[test]
+	fn a_maximized_window_reopens_maximized_where_it_restores_to() {
+		let new = || Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let saved = |s: &Session| {
+			let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+			let back: Structure = serde_json::from_str(&json).expect("structure parses");
+			(json, back)
+		};
+		let mut s = new();
+		assert!(s.set_window_place((1100.0, 700.0), Some((200.0, 80.0)), Some(false)));
+		// A structure that never kept the flag (an older build's) opens the
+		// window as it was: not maximized.
+		let (json, back) = saved(&s);
+		assert!(!json.contains("window_zoomed"), "{json}");
+		assert!(!back.window_zoomed);
+
+		// Quit maximized: the place it restores to and the flag.
+		assert!(s.set_window_place((1100.0, 700.0), Some((200.0, 80.0)), Some(true)));
+		assert!(!s.set_window_place((1100.0, 700.0), Some((200.0, 80.0)), Some(true)));
+		// The size each turn reads leaves the flag alone.
+		assert!(!s.set_window_place((1100.0, 700.0), None, None));
+		let (_, back) = saved(&s);
+		assert_eq!(
+			(back.window, back.window_at, back.window_zoomed),
+			(Some((1100, 700)), Some((200, 80)), true)
+		);
+
+		// The next launch: the window opens there, maximized, once.
+		let mut s = new();
+		s.attached.open_size = back.window;
+		s.attached.open_at = back.window_at;
+		s.attached.open_zoomed = back.window_zoomed;
+		assert!(saved(&s).1.window_zoomed, "kept until the view applies it");
+		assert!(!s.set_window_place((1280.0, 800.0), Some((0.0, 0.0)), Some(false)));
+		let place =
+			Place { size: Some((1100.0, 700.0)), at: Some((200.0, 80.0)), zoomed: true };
+		assert_eq!(s.take_open_place(), place);
+		assert_eq!(s.take_open_place(), Place::default(), "once");
+		assert!(saved(&s).1.window_zoomed);
+		// Restored before it quits: the flag goes.
+		assert!(s.set_window_place((1100.0, 700.0), Some((200.0, 80.0)), Some(false)));
+		assert!(!saved(&s).1.window_zoomed);
 	}
 
 	#[test]

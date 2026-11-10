@@ -279,9 +279,16 @@
 //! or `{"error": {"kind", "message"}}`, [`browser_error`]) goes back as
 //! [`Reply::Browser`](wire::Reply::Browser) under the script's id. An op
 //! goes to the window its `block` lives in: the one whose `open` answered
-//! with it, until a `close` of it succeeds; else to the focused window,
-//! else the one that said hello last. Remote clients neither send nor get
-//! these; with no window the op fails at once (`no_window`), and a window
+//! with it, until a `close` of it succeeds; else to the focused window of
+//! the script's key, else that key's window that said hello last, else the
+//! same among every key's (a JSON script always says the first window's
+//! key, though its pane may show in another window or the first may be
+//! closed). Remote clients neither send nor get these: an agent on a
+//! remote host reaches that host's daemon, which has no window of this
+//! machine to relay to, so it cannot drive this machine's browser blocks;
+//! it uses a browser on its own machine instead (a Tern window open there,
+//! or omp's own browser), or the agent runs on this machine. With no window
+//! the op fails at once (`no_window`), and a window
 //! leaving fails the ops it held (`window_closed`). The daemon never times
 //! an op out: callers do. What the ops do is the window's
 //! (`crate::view::automation`): `open` floats a browser picture in picture

@@ -238,7 +238,8 @@ const OVERLAY: &str = "user-theme.css";
 ///
 /// Its tokens go on the root element, and a CSS theme's `sheet` is laid over
 /// them (every declaration `!important`; its errors were logged when the
-/// catalog read the file). With `fade` (and motion allowed), the chrome
+/// catalog read the file), replaced only when it differs from the one shown
+/// ([`Tern::overlay`]). With `fade` (and motion allowed), the chrome
 /// cross-fades.
 pub fn tint(app: &mut Tern, variant: &Variant, sheet: Option<&str>, fade: bool) {
 	let root = app.ui.root();
@@ -264,13 +265,15 @@ pub fn tint(app: &mut Tern, variant: &Variant, sheet: Option<&str>, fade: bool) 
 			None => app.ui.style(root).clear_var(&name),
 		};
 	}
-	match sheet {
-		Some(css) => {
-			app.ui.replace_sheet_in(OVERLAY, css, SheetOrigin::Override);
-		},
-		None => {
-			app.ui.remove_sheet(OVERLAY);
-		},
+	if app.overlay.as_deref() != sheet {
+		match sheet {
+			Some(css) => {
+				app.ui.replace_sheet_in(OVERLAY, css, SheetOrigin::Override);
+			},
+			None => {
+				app.ui.remove_sheet(OVERLAY);
+			},
+		}
 	}
 	app.ui.add_class(root, "tn-themed");
 	if app.theme_picker.open && app.theme_picker.drawn != Some(app.dark_slot()) {

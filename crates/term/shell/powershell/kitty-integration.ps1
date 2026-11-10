@@ -23,7 +23,8 @@
 # host (see ../ssh/ssh.sh), unless the profiles defined one. Windows has no sh
 # to run that with, and its ssh shares no connections: there, ssh runs with
 # TERM=xterm-256color when TERM's entry is the terminal's own (in TERMINFO),
-# which hosts don't have.
+# which hosts don't have, and says so when TERM is xterm-kitty without its
+# entry (TERMINFO unset, the entry gone from it).
 #
 # `tern`'s command line completes through the Tern that started the session,
 # which names itself in TERN_EXE.
@@ -266,8 +267,12 @@ if ($global:__ksi.ssh -and -not (Get-Command ssh -CommandType Function, Alias -E
 		$term = $env:TERM
 		if (-not ($term -and $env:TERMINFO -and
 			[System.IO.File]::Exists([System.IO.Path]::Combine($env:TERMINFO, $term.Substring(0, 1), $term)))) {
-			& $exe @args
-			return
+			# Another terminal's TERM is not this function's to change.
+			if ($term -cne 'xterm-kitty') {
+				& $exe @args
+				return
+			}
+			[Console]::Error.WriteLine("ssh: no $term terminfo entry in TERMINFO; using TERM=xterm-256color")
 		}
 		$env:TERM = 'xterm-256color'
 		try {

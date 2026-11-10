@@ -1134,6 +1134,10 @@ body > .toast,
 body > .tooltip {
 	zoom: var(--tn-zoom, 1);
 }
+/* a toast stays over dialogs (90), the lightbox (92) and glass (93), under the menus (95 and up) */
+body > .toast {
+	z-index: 94;
+}
 /* both float on the menus' material and shadow step; an error keeps its red rim over it, a toast
    that takes a click firms its rim under the pointer (in at once, eased out) */
 .toast,

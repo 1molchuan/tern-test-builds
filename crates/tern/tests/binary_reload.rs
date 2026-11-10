@@ -4,6 +4,11 @@
 //! watched a file the hub keeps no buffer for: the block showed what it
 //! first read until it was closed and opened again.
 //!
+//! A text block follows its file once the file rests: a program writing a
+//! Markdown file in steps makes one reload, of what it wrote last, and a
+//! file written without pause is still read while it is written. Before,
+//! every step was a reload of its own.
+//!
 //! Headless ([`hermetic::session`]); the changes reach the block through
 //! the file watcher, in real time.
 
@@ -16,7 +21,13 @@ use std::{
 
 use stencil_color::Rgba8;
 use stencil_harness::{Session, Viewport};
-use stencil_tern::view::Tern;
+use stencil_tern::{
+	session::Pane,
+	view::{
+		Tern,
+		file::{self, DocHandle},
+	},
+};
 use stencil_webview::{WebDocument as _, WebNav};
 use stencil_window::Json;
 
@@ -81,6 +92,13 @@ fn picture(session: &mut Session<Tern>, block: u64) -> String {
 		.map_or_default(|i| i.summary())
 }
 
+/// How many times document `doc`'s text became its file's so far, and the
+/// text.
+fn followed(session: &mut Session<Tern>, doc: DocHandle) -> (u64, String) {
+	let state = file::document(session.app(), doc).expect("the document");
+	(state.disk_seq, state.text.map_or_default(|t| t.to_string()))
+}
+
 /// Opens `path` in a tab and waits for it; its block.
 fn open(session: &mut Session<Tern>, path: &Path) -> u64 {
 	run(session, &format!("file open {:?} tab", path.display().to_string()));
@@ -89,7 +107,7 @@ fn open(session: &mut Session<Tern>, path: &Path) -> u64 {
 }
 
 #[test]
-fn binary_blocks_follow_their_file_on_disk() {
+fn blocks_follow_their_file_on_disk() {
 	let mut session = hermetic::session("binary-reload");
 	let work = hermetic::work("binary-reload");
 	let (report, plot) = (work.join("report.pdf"), work.join("plot.png"));
@@ -129,4 +147,51 @@ fn binary_blocks_follow_their_file_on_disk() {
 	std::fs::write(&plot, png(3, 5)).expect("the PNG drawn again");
 	until(&mut session, "the new picture", |s| picture(s, block) == "3 × 5");
 	assert_eq!(session.app().session.focus_id(), Some(block), "the same block shows it");
+
+	// Text written in steps: read once, when the file rests.
+	let notes = work.join("notes.md");
+	std::fs::write(&notes, "# Draft 0\n").expect("the notes");
+	let block = open(&mut session, &notes);
+	let shown = session
+		.app()
+		.session
+		.pane(block)
+		.and_then(Pane::file)
+		.map(|b| b.file.clone())
+		.expect("the notes' block");
+	let doc = file::open_document(session.app(), block, &shown, false);
+	until(&mut session, "the notes' text", |s| followed(s, doc).1 == "# Draft 0\n");
+	let (seq, _) = followed(&mut session, doc);
+	for draft in 1..=5 {
+		std::fs::write(&notes, format!("# Draft {draft}\n")).expect("a step of the write");
+		std::thread::sleep(Duration::from_millis(100));
+	}
+	run(&mut session, "wait 50");
+	assert_eq!(
+		followed(&mut session, doc),
+		(seq, String::from("# Draft 0\n")),
+		"read before the write rested"
+	);
+	until(&mut session, "the notes read again", |s| followed(s, doc).0 > seq);
+	std::thread::sleep(Duration::from_millis(700));
+	run(&mut session, "wait 50");
+	assert_eq!(
+		followed(&mut session, doc),
+		(seq + 1, String::from("# Draft 5\n")),
+		"one reload, of the last step"
+	);
+
+	// Text written without pause for 3 s: read while it is written.
+	let seq = seq + 1;
+	let (start, mut steps, mut read) = (Instant::now(), 0, false);
+	while start.elapsed() < Duration::from_secs(3) {
+		steps += 1;
+		std::fs::write(&notes, format!("# Step {steps}\n")).expect("a step of the write");
+		std::thread::sleep(Duration::from_millis(100));
+		run(&mut session, "wait 50");
+		read |= followed(&mut session, doc).0 > seq;
+	}
+	assert!(read, "never read in {steps} steps of a write that did not rest");
+	let last = format!("# Step {steps}\n");
+	until(&mut session, "the last step", |s| followed(s, doc).1 == last);
 }

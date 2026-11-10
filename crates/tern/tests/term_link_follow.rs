@@ -6,6 +6,9 @@
 //! frame's layout) the underline moves with the path's cells, not left
 //! where they were.
 //!
+//! A selection that is a URL offers the link's items on a right-click
+//! anywhere in the pane, not only on the URL's cells.
+//!
 //! Headless ([`hermetic::session`]).
 
 mod hermetic;
@@ -85,6 +88,58 @@ fn underline_on_link(session: &mut Session<Tern>, when: &str) {
 		assert!((x - cx).abs() < 0.5 && (w - cw).abs() < 0.5, "{when}: {x}+{w} under {cx}+{cw}");
 		assert!(cy < bottom && bottom <= cy + ch + 0.5, "{when}: {bottom} in {cy}+{ch}");
 	}
+}
+
+#[test]
+fn a_selected_url_offers_its_link_items() {
+	let mut session = hermetic::session("term-link-selected");
+	let out =
+		std::env::temp_dir().join(format!("stencil-term-link-selected-out-{}", std::process::id()));
+	let viewport = Viewport { width: 1100.0, height: 700.0, scale: 1.0 };
+	session
+		.open("term-link-selected", out, viewport, false, "")
+		.expect("tern boots");
+	run(&mut session, "ready");
+	run(&mut session, r#"run "clear && printf 'see https://example.com/a. ok\\n'""#);
+	run(&mut session, r#"expect "example.com/a. ok""#);
+
+	let pane = session.app().session.focus_id().expect("a focused pane");
+	let mut center = |col: u16| {
+		let app = session.app();
+		let grid = app.stage.grid(pane).expect("the pane's grid");
+		let cell = grid
+			.cell_rect(&mut app.ui, 0, col, 1)
+			.expect("a measured grid");
+		(cell.x + cell.w / 2.0, cell.y + cell.h / 2.0)
+	};
+	// The space before the URL to the sentence's dot after it.
+	let (from, to, word) = (center(3), center(25), center(1));
+	run(&mut session, &format!("down {} {}", from.0, from.1));
+	run(&mut session, &format!("move {} {}", to.0, to.1));
+	run(&mut session, &format!("up {} {}", to.0, to.1));
+	let selected = session
+		.app()
+		.session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref())
+		.expect("the pane's terminal")
+		.screen()
+		.selection_text();
+	assert_eq!(selected.as_deref(), Some(" https://example.com/a."));
+
+	// Pressed on another word: no link is under the press.
+	run(&mut session, &format!("click {} {} right", word.0, word.1));
+	let items = run(&mut session, "tree [role=menuitem]").expect("menu items");
+	let texts: Vec<_> = items["nodes"]
+		.as_array()
+		.expect("menu item list")
+		.iter()
+		.filter_map(|item| item["text"].as_str())
+		.collect();
+	assert!(
+		texts.starts_with(&["Open link in Tern", "Open link in browser", "Copy link"]),
+		"the selected URL's items lead the menu: {texts:?}"
+	);
 }
 
 #[test]

@@ -9,6 +9,7 @@ use std::{
 	ffi::c_void,
 	hash::Hasher,
 	ops::Deref,
+	path::Path,
 	ptr::{self, NonNull},
 	sync::{
 		Once,
@@ -21,14 +22,15 @@ use harfrust::{
 	font::{BuiltinFontFuncs, FontFuncs},
 };
 use objc2_core_foundation::{
-	CFData, CFDictionary, CFNotificationCenter, CFNotificationName,
-	CFNotificationSuspensionBehavior, CFNumber, CFRange, CFRetained, CFString, CFType,
+	CFData, CFDictionary, CFError, CFNotificationCenter, CFNotificationName,
+	CFNotificationSuspensionBehavior, CFNumber, CFRange, CFRetained, CFString, CFType, CFURL,
 	CGAffineTransform, CGSize,
 };
 use objc2_core_graphics::{CGDataProvider, CGFont};
 use objc2_core_text::{
-	CTFont, CTFontDescriptor, CTFontManagerCopyAvailableFontFamilyNames, CTFontOrientation,
-	CTFontSymbolicTraits, CTFontTableOptions, CTFontUIFontType, kCTFontFamilyNameAttribute,
+	CTFont, CTFontDescriptor, CTFontManagerCopyAvailableFontFamilyNames, CTFontManagerError,
+	CTFontManagerRegisterFontsForURL, CTFontManagerScope, CTFontOrientation, CTFontSymbolicTraits,
+	CTFontTableOptions, CTFontUIFontType, kCTFontFamilyNameAttribute,
 	kCTFontManagerRegisteredFontsChangedNotification, kCTFontSymbolicTrait, kCTFontTraitsAttribute,
 	kCTFontVariationAttribute, kCTFontWeightTrait,
 };
@@ -354,6 +356,55 @@ unsafe extern "C-unwind" fn fonts_changed(
 	_info: *const CFDictionary,
 ) {
 	INSTALLED.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Registers the font files directly in `dir` (`.ttf`, `.otf`, `.ttc`) for
+/// this process, so family lookups find them, and counts the change in
+/// [`installed_generation`]. Files already registered are skipped, and a
+/// missing folder registers nothing; returns how many files registered.
+pub fn register_font_folder(dir: &Path) -> usize {
+	let entries = match std::fs::read_dir(dir) {
+		Ok(entries) => entries,
+		Err(error) => {
+			if error.kind() != std::io::ErrorKind::NotFound {
+				tracing::warn!(%error, dir = %dir.display(), "cannot read the font folder");
+			}
+			return 0;
+		},
+	};
+	let mut registered = 0;
+	for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+		let font = path
+			.extension()
+			.and_then(|ext| ext.to_str())
+			.is_some_and(|ext| {
+				["ttf", "otf", "ttc"]
+					.iter()
+					.any(|known| ext.eq_ignore_ascii_case(known))
+			});
+		let Some(url) = font.then(|| CFURL::from_file_path(&path)).flatten() else {
+			continue;
+		};
+		let mut error: *mut CFError = ptr::null_mut();
+		// SAFETY: `url` is a live file URL and `error` an out-pointer CoreText
+		// sets to a +1 error only when registration fails.
+		let ok =
+			unsafe { CTFontManagerRegisterFontsForURL(&url, CTFontManagerScope::Process, &mut error) };
+		if ok {
+			registered += 1;
+		} else if let Some(error) = NonNull::new(error) {
+			// SAFETY: the error is CoreText's +1 reference, released here.
+			let error = unsafe { CFRetained::from_raw(error) };
+			if error.code() != CTFontManagerError::AlreadyRegistered.0 {
+				tracing::warn!(%error, path = %path.display(), "cannot register font");
+			}
+		}
+	}
+	if registered > 0 {
+		INSTALLED.fetch_add(1, Ordering::Relaxed);
+		tracing::info!(registered, dir = %dir.display(), "fonts registered");
+	}
+	registered
 }
 
 thread_local! {
@@ -839,5 +890,30 @@ mod tests {
 		let face = skrifa::FontRef::new(&data).expect("the copy parses");
 		assert!(face.table_data(Tag::new(b"hvgl")).is_none());
 		assert!(face.table_data(Tag::new(b"cmap")).is_some());
+	}
+
+	/// A folder's font files registered for the process resolve by family
+	/// and move [`installed_generation`], once; an empty or missing folder,
+	/// and files that are not fonts, register nothing.
+	#[test]
+	fn registered_font_folders_resolve_their_families() {
+		let key = family_key("DejaVu Sans");
+		if installed_family(&key).is_some() {
+			return;
+		}
+		let dir = std::env::temp_dir().join(format!("stencil-text-fonts-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).expect("temporary font folder");
+		assert_eq!(register_font_folder(&dir.join("missing")), 0);
+		assert_eq!(register_font_folder(&dir), 0);
+		let fixture =
+			Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/web/DejaVuSans-Fallback.ttf");
+		std::fs::copy(fixture, dir.join("DejaVuSans-Fallback.ttf")).expect("copy the fixture");
+		std::fs::write(dir.join("README.txt"), "not a font").expect("write a non-font file");
+		let before = installed_generation();
+		assert_eq!(register_font_folder(&dir), 1, "the font, not the text file");
+		assert_ne!(installed_generation(), before);
+		assert_eq!(installed_family(&key).as_deref(), Some("DejaVu Sans"));
+		assert_eq!(register_font_folder(&dir), 0, "registered already");
+		std::fs::remove_dir_all(&dir).expect("remove the temporary font folder");
 	}
 }

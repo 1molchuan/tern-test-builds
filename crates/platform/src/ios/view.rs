@@ -947,9 +947,10 @@ impl StencilView {
 
 	/// Whether the text interaction's edit menu offers `action` over the
 	/// focused field: Copy and Cut over a selection, Paste while the
-	/// pasteboard holds text, Select All unless everything is selected,
-	/// Select at a caret in text; `UIKit`'s own items (Look Up, Translate,
-	/// Share…, which read the document) as `UIResponder` answers them.
+	/// pasteboard holds text or an image, Select All unless everything is
+	/// selected, Select at a caret in text; `UIKit`'s own items (Look Up,
+	/// Translate, Share…, which read the document) as `UIResponder` answers
+	/// them.
 	fn field_performs(&self, action: Sel, sender: Option<&AnyObject>) -> bool {
 		let (selection, end) = {
 			let document = self.ivars().document.borrow();
@@ -958,7 +959,7 @@ impl StencilView {
 		let selected = selection.0 != selection.1;
 		match edit_action(action) {
 			Some(EditCommand::Copy | EditCommand::Cut) => selected,
-			Some(EditCommand::Paste) => clipboard::has_text(),
+			Some(EditCommand::Paste) => clipboard::has_content(),
 			Some(EditCommand::SelectAll) => selection != (0, end),
 			Some(_) => false,
 			None if action == sel!(select:) => !selected && end > 0,
@@ -1709,12 +1710,16 @@ impl StencilView {
 	/// focused field when such a tap does ([`keyboard_touch`]), and makes
 	/// the view first responder again if it lost that (iPadOS's
 	/// hide-keyboard key resigns it; a page or a presented controller can
-	/// keep it): the field takes typing and its keyboard shows.
+	/// keep it): the field takes typing and its keyboard shows. With the
+	/// keyboard already meant up, UIKit fetches the input views again, so a
+	/// keyboard it lost (an app or pane switch) comes back.
 	pub(crate) fn tapped(&self, kind: PointerType) {
 		if !self.ivars().document.borrow().is_on() {
 			return;
 		}
-		if keyboard_touch(kind) {
+		let raise = keyboard_touch(kind);
+		let was_up = self.ivars().keyboard.get();
+		if raise {
 			self.show_keyboard(true);
 		}
 		// SAFETY: `isFirstResponder` and `becomeFirstResponder` take nothing
@@ -1726,6 +1731,34 @@ impl StencilView {
 				let _: bool = msg_send![self, becomeFirstResponder];
 			}
 		}
+		if raise && was_up {
+			self.reload_input_views();
+		}
+	}
+
+	/// The app is active again (its scene came back): with text input on,
+	/// the view takes first responder back, unless a web view's page holds
+	/// it, and UIKit fetches its input views again, so typing reaches the
+	/// focused field and its keyboard returns. A keyboard the user put away
+	/// stays away: its input view is the empty one
+	/// ([`Self::withholds_keyboard`]).
+	pub(crate) fn activated(&self) {
+		if !self.ivars().document.borrow().is_on() {
+			return;
+		}
+		// SAFETY: `isFirstResponder` and `becomeFirstResponder` take nothing
+		// and return a BOOL.
+		unsafe {
+			let first: bool = msg_send![self, isFirstResponder];
+			if !first {
+				if super::webview::holds_first_responder(self) {
+					return;
+				}
+				tracing::debug!("first responder again on activation");
+				let _: bool = msg_send![self, becomeFirstResponder];
+			}
+		}
+		self.reload_input_views();
 	}
 
 	/// Shows the system edit menu `menu` (a `UIEditMenuInteraction`,
@@ -2784,12 +2817,12 @@ fn preferred_pencil_action(kind: PencilGesture) -> PencilAction {
 }
 
 /// Whether edit menu `menu` offers `command` (one of [`edit_action`]'s):
-/// Paste only while the pasteboard holds text.
+/// Paste only while the pasteboard holds text or an image.
 fn offers(menu: &EditMenu, command: EditCommand) -> bool {
 	match command {
 		EditCommand::Copy => menu.copy,
 		EditCommand::Cut => menu.cut,
-		EditCommand::Paste => menu.paste && clipboard::has_text(),
+		EditCommand::Paste => menu.paste && clipboard::has_content(),
 		EditCommand::SelectAll => menu.select_all,
 		_ => false,
 	}

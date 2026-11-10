@@ -65,6 +65,11 @@
 html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	position: static;
 }
+/* the vertical tab column's foot keeps a second badge, which only studio
+   shows, in place of the bar's (studio.css) */
+#sidebar .tn-ib-foot {
+	display: none;
+}
 
 /* ---------- popover */
 .tn-ib {

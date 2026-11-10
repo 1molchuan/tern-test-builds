@@ -25,6 +25,8 @@
 //! notification is replaced by the outcome ("Allowed once · omp
 //! continues").
 
+use std::collections::HashMap;
+
 use stencil_system::Notification;
 
 use super::{
@@ -44,10 +46,13 @@ const PREFIX: &str = "pane:";
 #[derive(Debug, Default)]
 pub struct Notices {
 	/// Inbox entries numbered below it were considered already.
-	next:  u64,
+	next:   u64,
 	/// A click on a notification asked for this window to come to the front:
 	/// a desktop window shows itself on its next turn ([`take_raise`]).
-	raise: bool,
+	raise:  bool,
+	/// The last notification posted per pane (its alert and body), while
+	/// the pane has an inbox entry: a repeat of it does not post again.
+	posted: HashMap<u64, (Alert, String)>,
 }
 
 /// Starts after the entries the inbox holds as the window opens.
@@ -60,24 +65,34 @@ pub const fn mount(app: &mut Tern) {
 pub fn sync(app: &mut Tern) {
 	let next = app.session.inbox.next();
 	let from = std::mem::replace(&mut app.notices.next, next);
-	if from >= next {
-		return;
-	}
 	let active = super::windows::any_focused(app);
-	for notification in due(&app.session, from, active) {
+	for notification in due(&app.session, from, active, &mut app.notices.posted) {
 		app.system.notify(notification);
 	}
 }
 
 /// The notifications session `s`'s inbox entries numbered `from` up post
-/// ([`posts`]; Tern `active` or not), oldest first.
-fn due(s: &Session, from: u64, active: bool) -> Vec<Notification> {
-	s.inbox
-		.entries()
+/// ([`posts`]; Tern `active` or not), oldest first, skipping a repeat
+/// (an entry counted more than once) equal to the last `posted` for its
+/// pane.
+fn due(
+	s: &Session,
+	from: u64,
+	active: bool,
+	posted: &mut HashMap<u64, (Alert, String)>,
+) -> Vec<Notification> {
+	let entries = s.inbox.entries();
+	posted.retain(|pane, _| entries.iter().any(|e| e.pane == *pane));
+	entries
 		.iter()
 		.rev()
 		.filter(|e| e.seq >= from && posts(e.alert, active, &s.settings.agents))
-		.filter_map(|e| notification(s, e))
+		.filter_map(|e| Some((e, notification(s, e)?)))
+		.filter_map(|(e, n)| {
+			let last = (e.alert, n.body.clone());
+			let same = posted.insert(e.pane, last.clone()) == Some(last);
+			(e.count == 1 || !same).then_some(n)
+		})
 		.collect()
 }
 
@@ -354,15 +369,35 @@ mod tests {
 		assert_ne!(s.focus_id(), Some(pane));
 		let from = s.inbox.next();
 		s.record(pane, Alert::Waiting, String::from("Allow edit?"));
-		assert_eq!(due(&s, from, false), [Notification {
+		assert_eq!(due(&s, from, false, &mut HashMap::new()), [Notification {
 			id: format!("pane:{pane}"),
 			title: label,
 			subtitle: Some(String::from("api")),
 			body: String::from("Waiting for you: Allow edit?"),
 			..Notification::default()
 		}]);
-		assert!(due(&s, from, true).is_empty(), "never while Tern is active");
-		assert!(due(&s, s.inbox.next(), false).is_empty(), "each entry posts once");
+		assert!(due(&s, from, true, &mut HashMap::new()).is_empty(), "never while Tern is active");
+		assert!(
+			due(&s, s.inbox.next(), false, &mut HashMap::new()).is_empty(),
+			"each entry posts once"
+		);
+	}
+
+	#[test]
+	fn a_repeated_alert_posts_once_until_its_entry_is_cleared() {
+		let mut s = session(AgentSettings::default());
+		let pane = s.focus_id().expect("a pane");
+		let mut posted = HashMap::new();
+		let mut record = |s: &mut Session, alert, text: &str| {
+			let from = s.inbox.next();
+			s.record(pane, alert, String::from(text));
+			due(s, from, false, &mut posted).len()
+		};
+		assert_eq!(record(&mut s, Alert::Waiting, "Allow edit?"), 1);
+		assert_eq!(record(&mut s, Alert::Waiting, "Allow edit?"), 0, "a repeat stays quiet");
+		assert_eq!(record(&mut s, Alert::Waiting, "Allow write?"), 1, "a different one posts");
+		assert!(s.inbox.clear_pane(pane));
+		assert_eq!(record(&mut s, Alert::Waiting, "Allow write?"), 1, "posts again once cleared");
 	}
 
 	#[test]
@@ -371,9 +406,9 @@ mod tests {
 		let pane = s.focus_id().expect("a pane");
 		let from = s.inbox.next();
 		s.record(pane, Alert::Finished, String::from("Refactored the parser"));
-		assert!(due(&s, from, false).is_empty(), "off by default");
+		assert!(due(&s, from, false, &mut HashMap::new()).is_empty(), "off by default");
 		s.settings.agents.notify_turn_finished = true;
-		let posted = due(&s, from, false);
+		let posted = due(&s, from, false, &mut HashMap::new());
 		assert_eq!(posted.len(), 1);
 		assert_eq!(posted[0].body, "Finished: Refactored the parser");
 		assert_eq!(posted[0].subtitle, None, "the pane is in the current session");

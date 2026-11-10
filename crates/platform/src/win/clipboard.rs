@@ -151,26 +151,32 @@ pub fn read(owner: HWND) -> ClipboardData {
 	// SAFETY: the clipboard is open; the handles stay owned by it and are
 	// only used until it closes.
 	let get = |format: u32| unsafe { GetClipboardData(format) };
-	let image = with_bytes(get(FORMATS.png), decode_png)
-		.flatten()
-		.or_else(|| with_bytes(get(u32::from(CF_DIBV5)), decode_dib).flatten())
-		.map(|(width, height, pixels)| Image {
-			width,
-			height,
-			scale: 1.0,
-			pixels: Arc::from(pixels),
-			template: false,
-		});
 	let files = get(u32::from(CF_HDROP));
+	let files = if files.is_null() {
+		Vec::new()
+	} else {
+		drag::files(HDROP(files))
+	};
+	// Copied files carry their icon: it is not a pasted image.
+	let image = if files.is_empty() {
+		with_bytes(get(FORMATS.png), decode_png)
+			.flatten()
+			.or_else(|| with_bytes(get(u32::from(CF_DIBV5)), decode_dib).flatten())
+			.map(|(width, height, pixels)| Image {
+				width,
+				height,
+				scale: 1.0,
+				pixels: Arc::from(pixels),
+				template: false,
+			})
+	} else {
+		None
+	};
 	let data = ClipboardData {
 		text: global_text(get(u32::from(CF_UNICODETEXT))),
 		html: with_bytes(get(FORMATS.html), parse_html).flatten(),
 		image,
-		files: if files.is_null() {
-			Vec::new()
-		} else {
-			drag::files(HDROP(files))
-		},
+		files,
 		custom: Vec::new(),
 	};
 	tracing::debug!(

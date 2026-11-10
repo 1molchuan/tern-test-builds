@@ -255,9 +255,61 @@ pub fn rename_host(spec: &HostSpec, name: Option<&str>) -> io::Result<()> {
 /// When there is no config directory or the file cannot be written.
 pub fn remove_host(spec: &HostSpec) -> io::Result<()> {
 	let path = hosts_path().ok_or_else(|| io::Error::other("no config directory"))?;
-	let mut hosts = read_hosts(&path);
+	remove_in(&path, spec)?;
+	Ok(())
+}
+
+/// Forgets `spec`, which must be a saved host (`tern remote forget`).
+///
+/// # Errors
+/// When `spec` is not in the hosts file ([`io::ErrorKind::NotFound`]), there
+/// is no config directory or the file cannot be written.
+pub fn forget_host(spec: &HostSpec) -> io::Result<()> {
+	let path = hosts_path().ok_or_else(|| io::Error::other("no config directory"))?;
+	forget_in(&path, spec)
+}
+
+/// Moves saved host `spec` to place `to` among the saved hosts (0 is first;
+/// past the end is last); a spec not in the hosts file is left unsaved.
+///
+/// # Errors
+/// When there is no config directory or the file cannot be written.
+pub fn move_host(spec: &HostSpec, to: usize) -> io::Result<()> {
+	let path = hosts_path().ok_or_else(|| io::Error::other("no config directory"))?;
+	move_in(&path, spec, to)
+}
+
+/// Takes `spec` out of the hosts file at `path`; whether it was there (the
+/// file is left alone when it was not).
+fn remove_in(path: &Path, spec: &HostSpec) -> io::Result<bool> {
+	let mut hosts = read_hosts(path);
+	let saved = hosts.len();
 	hosts.retain(|h| &h.spec != spec);
-	write_hosts(&path, &hosts)
+	if hosts.len() == saved {
+		return Ok(false);
+	}
+	write_hosts(path, &hosts)?;
+	Ok(true)
+}
+
+/// [`forget_host`] on the hosts file at `path`.
+fn forget_in(path: &Path, spec: &HostSpec) -> io::Result<()> {
+	if remove_in(path, spec)? {
+		Ok(())
+	} else {
+		Err(io::Error::new(io::ErrorKind::NotFound, format!("{spec} is not a saved host")))
+	}
+}
+
+/// [`move_host`] on the hosts file at `path`.
+fn move_in(path: &Path, spec: &HostSpec, to: usize) -> io::Result<()> {
+	let mut hosts = read_hosts(path);
+	let Some(from) = hosts.iter().position(|h| &h.spec == spec) else {
+		return Ok(());
+	};
+	let host = hosts.remove(from);
+	hosts.insert(to.min(hosts.len()), host);
+	write_hosts(path, &hosts)
 }
 
 /// The address of the host whose session the window showed last (a
@@ -301,24 +353,34 @@ fn clean_name(name: &str) -> Option<String> {
 }
 
 /// The hosts in the hosts file at `path`: a spec per line, optionally
-/// followed by whitespace and a display name (the rest of the line).
+/// followed by whitespace and a display name (the rest of the line). A spec
+/// listed again is dropped: the first line keeps its place, and takes the
+/// later line's name when it has none (the next write stores it so).
 fn read_hosts(path: &Path) -> Vec<SavedHost> {
 	let _span = tracing::debug_span!("remote_hosts_load", path = %path.display()).entered();
-	std::fs::read_to_string(path)
-		.unwrap_or_else(|error| {
-			if error.kind() != io::ErrorKind::NotFound {
-				tracing::warn!(path = %path.display(), error = %error, "cannot read remote hosts");
-			}
-			String::new()
-		})
+	let text = std::fs::read_to_string(path).unwrap_or_else(|error| {
+		if error.kind() != io::ErrorKind::NotFound {
+			tracing::warn!(path = %path.display(), error = %error, "cannot read remote hosts");
+		}
+		String::new()
+	});
+	let mut hosts: Vec<SavedHost> = Vec::new();
+	for line in text
 		.lines()
 		.map(str::trim)
 		.filter(|line| !line.is_empty() && !line.starts_with('#'))
-		.filter_map(|line| {
-			let (spec, name) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
-			Some(SavedHost { spec: spec.parse().ok()?, name: clean_name(name) })
-		})
-		.collect()
+	{
+		let (spec, name) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+		let Ok(spec) = spec.parse::<HostSpec>() else {
+			continue;
+		};
+		let name = clean_name(name);
+		match hosts.iter_mut().find(|h| h.spec == spec) {
+			Some(first) => first.name = first.name.take().or(name),
+			None => hosts.push(SavedHost { spec, name }),
+		}
+	}
+	hosts
 }
 
 /// Writes `hosts` to the hosts file at `path`, one per line, atomically.
@@ -434,5 +496,60 @@ mod tests {
 		hosts.push(saved(spec(None, "d", DEFAULT_PORT), Some("Dee")));
 		write_hosts(&path, &hosts).expect("write");
 		assert_eq!(read_hosts(&path), hosts);
+	}
+
+	/// The saved hosts' names, in the file's order.
+	fn order(path: &Path) -> Vec<String> {
+		read_hosts(path).into_iter().map(|h| h.spec.host).collect()
+	}
+
+	#[test]
+	fn a_host_listed_twice_reads_once_and_the_next_write_cleans_the_file() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join("hosts");
+		std::fs::write(&path, "b\na@c:9\nb\tBee\na@c:9\tWork\nb\n").expect("write");
+		let saved = |spec, name: &str| SavedHost { spec, name: Some(name.to_owned()) };
+		assert_eq!(read_hosts(&path), vec![
+			saved(spec(None, "b", DEFAULT_PORT), "Bee"),
+			saved(spec(Some("a"), "c", 9), "Work"),
+		]);
+		move_in(&path, &spec(None, "b", DEFAULT_PORT), 0).expect("write");
+		let text = std::fs::read_to_string(&path).expect("read");
+		let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with('#')).collect();
+		assert_eq!(lines, ["b\tBee", "a@c:9\tWork"]);
+	}
+
+	#[test]
+	fn moving_a_host_reorders_the_file_and_clamps_past_the_end() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join("hosts");
+		std::fs::write(&path, "a\nb\tBee\nc\n").expect("write");
+		let host = |name| spec(None, name, DEFAULT_PORT);
+		move_in(&path, &host("c"), 0).expect("move");
+		assert_eq!(order(&path), ["c", "a", "b"]);
+		move_in(&path, &host("c"), 99).expect("move");
+		assert_eq!(order(&path), ["a", "b", "c"]);
+		move_in(&path, &host("a"), 1).expect("move");
+		assert_eq!(order(&path), ["b", "a", "c"]);
+		assert_eq!(read_hosts(&path)[0].name.as_deref(), Some("Bee"), "its name moves with it");
+		move_in(&path, &host("z"), 0).expect("not saved");
+		assert_eq!(order(&path), ["b", "a", "c"], "a host that is not saved is not added");
+	}
+
+	#[test]
+	fn forgetting_removes_a_saved_host_and_refuses_one_that_is_not() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join("hosts");
+		std::fs::write(&path, "a\nb\n").expect("write");
+		let host = |name| spec(None, name, DEFAULT_PORT);
+		forget_in(&path, &host("a")).expect("forget");
+		assert_eq!(order(&path), ["b"]);
+		let error = forget_in(&path, &host("a")).expect_err("no longer saved");
+		assert_eq!(error.kind(), io::ErrorKind::NotFound);
+		assert_eq!(error.to_string(), "a is not a saved host");
+		assert_eq!(order(&path), ["b"]);
+		let none = dir.path().join("none");
+		assert_eq!(forget_in(&none, &host("a")).map_err(|e| e.kind()), Err(io::ErrorKind::NotFound));
+		assert!(!none.exists(), "an unknown host writes no file");
 	}
 }

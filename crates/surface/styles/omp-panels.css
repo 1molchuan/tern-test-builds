@@ -82,6 +82,14 @@
 		box-shadow: inset 0 1px 0 var(--l1);
 	}
 }
+/* an approval's command or diff scrolls in its own box, so the options stay in reach under it
+   (Deny and Choose are the sheet's foot, under the body) */
+.sf-overlay[data-role='omp.overlay.permission'] .sf-ov-body > .sf-col > .sf-code > .sf-code-body,
+.sf-overlay[data-role='omp.overlay.permission'] .sf-ov-body > .sf-col > .sf-diff {
+	max-height: min(calc(12 * var(--sf-lh) + 8px), 40vh);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
 /* a sheet's button says what it does; its key is in its tooltip (`Close  esc`), not repeated on
    it. Sheets: panel overlays, dock sheets (extension input and editor, btw), the docked ask and
    the prefs editor card. A bare keycap button (no label) keeps its key. Every `omp.btn` rule
@@ -1817,7 +1825,8 @@
 	padding: var(--ask-t) var(--ask-x) 0;
 	/* a tall ask stays in its pane: the dock shrinks it to the pane (surface.css .sf-dock) and a
 	   tall pane caps it at the window's 60vh; the question, preview, options and Review's answers
-	   scroll, the tabs and actions stay */
+	   scroll, the tabs and actions stay. A long question keeps one line and the preview none
+	   before the options give way, so the actions never leave the ask */
 	max-height: 60vh;
 	overflow: hidden;
 	> * {
@@ -1831,6 +1840,12 @@
 		min-height: 3em;
 		overflow-y: auto;
 		overscroll-behavior: contain;
+	}
+	> .sf-md[data-role='omp.ask.question'] {
+		min-height: 1.8em;
+	}
+	> .sf-md[data-role='omp.ask.preview'] {
+		min-height: 0;
 	}
 	/* what is brought into view in the list (a form's focused field, the highlighted answer)
 	   keeps the label over it in sight, and some air under it */
@@ -1870,13 +1885,58 @@
 		box-shadow: inset 0 1px 0 var(--l1);
 	}
 }
+/* the composer bar's model and effort chips, read-only in the footer while the ask holds the
+   composer's place (view.rs sync_ask_bar): quiet chips, no pointer; the model's name gives way
+   first */
+.sf-col[data-role='omp.editor.ask'] > .sf-row[data-role='omp.actions'] > .sf-ask-bar {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	font: 500 11.5px/1 var(--sans);
+	letter-spacing: -0.003em;
+	color: var(--t3);
+	white-space: nowrap;
+	> :is(.sf-ask-model, .sf-ask-effort) {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		flex: none;
+		height: 22px;
+		padding: 0 8px;
+		border-radius: 8px;
+		background: var(--l1);
+	}
+	> .sf-ask-model {
+		flex: 0 1 auto;
+		min-width: 0;
+		color: var(--t2);
+		> :last-child {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+		.ico {
+			flex: none;
+			width: 13px;
+			height: 13px;
+		}
+	}
+}
 /* collapsed: one line in the composer's place — the countdown, the question, Skip and Show */
 .sf-dock .sf-col[data-role='omp.editor.ask.hidden'] {
 	> .sf-row[data-role='omp.actions'] {
 		gap: 8px;
 	}
 }
+/* the ask is a form in the composer's place, not its glass (omp-composer.css): an opaque face, so
+   the transcript behind it is neither frosted nor seen through it */
 .sf-col[data-role^='omp.editor.ask'] {
+	background: light-dark(rgb(from var(--pop-bg) r g b / 100%), var(--raise));
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
 	:is(.sf-row, .sf-button)[data-role='omp.btn'][data-id$='/hide'] {
 		color: var(--t3);
 		box-shadow: none;

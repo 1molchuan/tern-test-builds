@@ -602,6 +602,9 @@ impl Worker {
 				Ok(Msg::Poke) | Err(RecvTimeoutError::Timeout) => {},
 			}
 			for ready in self.vm.ready() {
+				let Some(ready) = self.vm.unpaused(ready) else {
+					continue;
+				};
 				let args = MultiValue::from_vec(ready.args);
 				let _: Option<()> = self.call(ready.hook, Target::All, &ready.func, args);
 			}

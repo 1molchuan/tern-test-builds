@@ -207,11 +207,6 @@ impl MarkdownEditor {
 					self
 						.editor
 						.before_input(ui, input, &mut self.kit.views(&hooks::<A>(self.id)));
-				if matches!(input, BeforeInput::Command(EditCommand::Copy | EditCommand::Cut))
-					&& let Some(text) = ui.copied().map(str::to_owned)
-				{
-					chrome::clipboard::put(ui, text);
-				}
 				self.drain(ui, doc, out);
 				overlay::update(self, ui);
 				return handled;

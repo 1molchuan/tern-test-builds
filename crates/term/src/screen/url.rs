@@ -7,6 +7,10 @@
 //! not part of the returned text. Trailing punctuation that cannot be part of
 //! a URL is trimmed (`http://moo.com.` gives `http://moo.com`), and a URL
 //! wrapped in brackets stops at the matching closing one.
+//!
+//! Beyond kitty, two shapes written without a scheme are URLs too, opened as
+//! `http://`: a `www.` host at a word start (as chat markdown links it) and
+//! `localhost` or `127.0.0.1` followed by a port.
 
 use super::{
 	Screen,
@@ -18,6 +22,13 @@ use crate::cell::{Cell, Width};
 const MIN_URL_LEN: usize = 5;
 
 const MAX_WRAPPED_ROWS: usize = 20;
+
+/// The scheme a URL written without one opens with.
+const BARE_SCHEME: &str = "http://";
+
+/// What a URL written without a scheme starts with, at a word start: a
+/// `www.` host, or a local host and the `:` of its port.
+const BARE_PREFIXES: [&str; 3] = ["www.", "localhost:", "127.0.0.1:"];
 
 /// The URL under a cell ([`Screen::url_at`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,18 +160,80 @@ impl Screen {
 		{
 			return Some(CellUrl { url: url.to_owned(), hyperlink: true });
 		}
-		let span = self.detect_url(y, x)?;
-		let selection = Selection {
-			start:     Point { line: self.abs_row(y), col: span.start },
-			end:       Point { line: self.abs_row(span.last_y), col: span.end },
-			anchor:    Point { line: self.abs_row(y), col: span.start },
-			mode:      SelectionMode::Char,
-			rectangle: false,
+		let (selection, bare) = self.url_selection_at(y, x)?;
+		let text = self.text_for_range(selection, false, false).concat();
+		let url = if bare {
+			format!("{BARE_SCHEME}{text}")
+		} else {
+			text
 		};
-		Some(CellUrl {
-			url:       self.text_for_range(selection, false, false).concat(),
-			hyperlink: false,
-		})
+		Some(CellUrl { url, hyperlink: false })
+	}
+
+	/// The URL the selection is, when its text is exactly one: whitespace
+	/// around it and the trailing punctuation a detected URL loses aside, a
+	/// configured scheme, `://` and URL characters, or a URL written without
+	/// a scheme (given `http://`). Rows count as one URL only where the
+	/// terminal wrapped them; a rectangle selection is never one.
+	#[must_use]
+	pub fn selection_url(&self) -> Option<String> {
+		let selection = self.selection.filter(|s| !s.rectangle)?;
+		self.url_of(&self.text_for_range(selection, true, false).concat())
+	}
+
+	/// The URL `text` is, by the rules of
+	/// [`selection_url`](Self::selection_url): for text selected outside the
+	/// cells.
+	#[must_use]
+	pub fn url_of(&self, text: &str) -> Option<String> {
+		let text = text.trim().trim_end_matches(Self::can_strip_from_url_end);
+		if text.is_empty()
+			|| !text
+				.chars()
+				.all(|ch| !ch.is_whitespace() && self.hostname_char(ch))
+		{
+			return None;
+		}
+		if let Some((scheme, rest)) = text.split_once("://") {
+			return (!rest.is_empty() && self.config.url_prefixes.iter().any(|p| p == scheme))
+				.then(|| text.to_owned());
+		}
+		is_bare_url(text).then(|| format!("{BARE_SCHEME}{text}"))
+	}
+
+	/// The first and last cell of the plain-text URL containing `p`, for a
+	/// word selection to take whole; `None` off a URL or outside the
+	/// viewport.
+	pub(super) fn url_range_at(&self, p: Point) -> Option<(Point, Point)> {
+		let y = usize::try_from(p.line.checked_sub(self.abs_row(0))?).ok()?;
+		let (selection, _) = self.url_selection_at(y, p.col)?;
+		Some((selection.start, selection.end))
+	}
+
+	/// The cells of the plain-text URL containing viewport cell (`y`, `x`),
+	/// and whether it is written without a scheme.
+	fn url_selection_at(&self, y: usize, x: usize) -> Option<(Selection, bool)> {
+		let x = if x > 0 && self.row(y)?.is_spacer(x) {
+			x - 1
+		} else {
+			x
+		};
+		let select = |span: UrlSpan| {
+			let start = Point { line: self.abs_row(y), col: span.start };
+			Selection {
+				start,
+				end: Point { line: self.abs_row(span.last_y), col: span.end },
+				anchor: start,
+				mode: SelectionMode::Char,
+				rectangle: false,
+			}
+		};
+		if let Some(span) = self.detect_url(y, x) {
+			return Some((select(span), false));
+		}
+		let selection = select(self.detect_bare_url(y, x)?);
+		is_bare_url(&self.text_for_range(selection, false, false).concat())
+			.then_some((selection, true))
 	}
 
 	/// Whether URLs are detected under the mouse (`detect_urls`).
@@ -249,6 +322,78 @@ impl Screen {
 			return None;
 		}
 		Some(self.extend_url(y, &row, start, end, sentinel, last_hostname))
+	}
+
+	/// The run of URL characters containing the cell at (`y`, `x`) from where
+	/// it starts like a URL written without a scheme ([`BARE_PREFIXES`]); the
+	/// caller checks what it holds ([`is_bare_url`]).
+	fn detect_bare_url(&self, y: usize, x: usize) -> Option<UrlSpan> {
+		let row = self.row(y)?;
+		if x >= row.cols || row.cols <= MIN_URL_LEN + 3 {
+			return None;
+		}
+		let start = self.bare_url_start_at(y, &row, x)?;
+		let sentinel = Self::url_sentinel(&row, start);
+		if sentinel != '\0' && (start..=x).any(|col| row.ch(col) == sentinel) {
+			return None;
+		}
+		let next_starts = self
+			.row(y + 1)
+			.is_some_and(|next| self.row_starts_with_url_chars(&next, false));
+		// No hostname column: an IPv6 literal's brackets need a scheme.
+		let end = self.url_end_at(&row, x, true, sentinel, next_starts, false, 0);
+		if end < x {
+			return None;
+		}
+		Some(self.extend_url(y, &row, start, end, sentinel, 0))
+	}
+
+	/// The column a URL written without a scheme and containing `x` starts
+	/// at: the first word start in the URL characters up to `x` that one of
+	/// [`BARE_PREFIXES`] follows.
+	fn bare_url_start_at(&self, y: usize, row: &Row<'_>, x: usize) -> Option<usize> {
+		if !self.url_char(row.ch(x)) {
+			return None;
+		}
+		let mut run = x;
+		loop {
+			let prev = row.prev(run);
+			if prev >= row.cols || !self.url_char(row.ch(prev)) {
+				break;
+			}
+			run = prev;
+		}
+		let mut col = run;
+		while col <= x {
+			let before = if col > 0 {
+				row.ch(row.prev(col))
+			} else {
+				// The end of the row this one continues.
+				y.checked_sub(1)
+					.and_then(|above| self.row(above))
+					.filter(|above| above.wrapped)
+					.map_or('\0', |above| above.ch(above.prev(above.cols)))
+			};
+			if starts_word(before)
+				&& BARE_PREFIXES
+					.iter()
+					.any(|prefix| Self::row_has_text_at(row, col, prefix))
+			{
+				return Some(col);
+			}
+			col = row.next(col);
+		}
+		None
+	}
+
+	/// Whether the row's characters from `col` on spell `text`.
+	fn row_has_text_at(row: &Row<'_>, col: usize, text: &str) -> bool {
+		let mut col = col;
+		text.chars().all(|expected| {
+			let matched = col < row.cols && row.ch(col) == expected;
+			col = row.next(col);
+			matched
+		})
 	}
 
 	/// The column a URL containing `x` starts at, or `cols` when `x` is not in
@@ -544,6 +689,39 @@ impl Screen {
 	}
 }
 
+/// Whether a URL written without a scheme may start after `before`: not
+/// inside a word, a host name, an address or a path.
+fn starts_word(before: char) -> bool {
+	!before.is_alphanumeric()
+		&& !matches!(
+			before,
+			'.' | '-' | '_' | '@' | '/' | ':' | '\\' | '%' | '#' | '?' | '&' | '+' | '~'
+		)
+}
+
+/// Whether `text` is a URL written without its scheme: a `www.` host of at
+/// least three labels (`www.conf` is a file), or `localhost` or `127.0.0.1`
+/// with a port; a path, query or fragment may follow either.
+fn is_bare_url(text: &str) -> bool {
+	let authority = &text[..text.find(['/', '?', '#']).unwrap_or(text.len())];
+	let is_port =
+		|port: &str| (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit());
+	let Some(rest) = authority.strip_prefix("www.") else {
+		return BARE_PREFIXES
+			.iter()
+			.any(|prefix| authority.strip_prefix(prefix).is_some_and(is_port));
+	};
+	let (host, port) = match rest.split_once(':') {
+		Some((host, port)) => (host, Some(port)),
+		None => (rest, None),
+	};
+	host.contains('.')
+		&& host.split('.').all(|label| {
+			!label.is_empty() && label.chars().all(|ch| ch.is_alphanumeric() || ch == '-')
+		})
+		&& port.is_none_or(is_port)
+}
+
 /// Whether `ch` is punctuation, Unicode general category `P*`, which is
 /// trimmed from the end of a detected URL.
 ///
@@ -617,6 +795,85 @@ mod tests {
 		assert_eq!(detect("see http://moo.com now", 0, 6).as_deref(), Some("http://moo.com"));
 		// Nothing when there is no URL.
 		assert_eq!(detect("just text", 0, 2), None);
+	}
+
+	#[test]
+	fn www_hosts_and_local_ports_link_without_a_scheme() {
+		detect_here("www.example.com.", "http://www.example.com");
+		assert_eq!(
+			detect("see www.example.com/a?b=1, ok", 0, 6).as_deref(),
+			Some("http://www.example.com/a?b=1")
+		);
+		assert_eq!(detect("(www.example.com)", 0, 2).as_deref(), Some("http://www.example.com"));
+		detect_here("localhost:3000/x", "http://localhost:3000/x");
+		assert_eq!(detect("at 127.0.0.1:8080.", 0, 5).as_deref(), Some("http://127.0.0.1:8080"));
+		// A scheme keeps the URL as written.
+		detect_here("https://www.example.com", "https://www.example.com");
+		// No port, no link; nor a file named like a host, nor inside a word.
+		for display in [
+			"localhost",
+			"localhost: ok",
+			"localhost:http",
+			"127.0.0.1",
+			"www.conf",
+			"a.www.example.com",
+			"me@localhost:22",
+		] {
+			let at = u16::try_from(display.len() - 1).expect("a short row");
+			for col in [1, at] {
+				assert_eq!(detect(display, 0, col), None, "display: {display} at {col}");
+			}
+		}
+	}
+
+	#[test]
+	fn a_word_selection_takes_the_whole_url() {
+		let mut screen = Screen::new(40, 2);
+		screen.feed(b"open http://localhost:3000/a?b=1 now\r\nsrc/main.rs:12 localhost:8080");
+		screen.select_word((0, 14));
+		assert_eq!(screen.selection_text().as_deref(), Some("http://localhost:3000/a?b=1"));
+		// On the port's colon too, which is no word character.
+		screen.select_word((0, 21));
+		assert_eq!(screen.selection_text().as_deref(), Some("http://localhost:3000/a?b=1"));
+		screen.select_word((1, 16));
+		assert_eq!(screen.selection_text().as_deref(), Some("localhost:8080"));
+		// A path and its line stay two words.
+		screen.select_word((1, 2));
+		assert_eq!(screen.selection_text().as_deref(), Some("src/main.rs"));
+		// A word drag from the URL keeps it whole.
+		screen.select_word((0, 14));
+		screen.extend_selection((0, 34), SelectionMode::Word);
+		assert_eq!(screen.selection_text().as_deref(), Some("http://localhost:3000/a?b=1 now"));
+	}
+
+	#[test]
+	fn a_selection_that_is_one_url_reads_as_it() {
+		let mut screen = Screen::new(30, 3);
+		screen.feed(b"see http://moo.com. ok\r\nwww.example.com localhost");
+		// The space before it and the sentence's dot are not the URL's.
+		screen.select((0, 3), (0, 18));
+		assert_eq!(screen.selection_url().as_deref(), Some("http://moo.com"));
+		screen.select((0, 0), (0, 18));
+		assert_eq!(screen.selection_url(), None, "more than the URL");
+		screen.select((1, 0), (1, 14));
+		assert_eq!(screen.selection_url().as_deref(), Some("http://www.example.com"));
+		screen.select((1, 16), (1, 24));
+		assert_eq!(screen.selection_url(), None, "localhost without a port");
+		screen.select((0, 4), (1, 14));
+		assert_eq!(screen.selection_url(), None, "two rows the terminal did not wrap");
+		screen.select_rectangle((0, 4), (0, 17));
+		assert_eq!(screen.selection_url(), None, "a rectangle");
+		screen.clear_selection();
+		assert_eq!(screen.selection_url(), None);
+
+		// A URL the terminal wrapped is one across its rows.
+		let url = "https://wraps-by-one-char.com";
+		let mut screen = Screen::new(30, 3);
+		screen.feed(format!("\x1b[1;22H{url}").as_bytes());
+		screen.select((0, 21), (1, 19));
+		assert_eq!(screen.selection_url().as_deref(), Some(url));
+		assert_eq!(screen.url_of(" file:///tmp/a.txt, "), Some("file:///tmp/a.txt".to_owned()));
+		assert_eq!(screen.url_of("nope://moo.com"), None, "not a configured scheme");
 	}
 
 	#[test]

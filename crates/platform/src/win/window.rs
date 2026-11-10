@@ -39,8 +39,8 @@ use windows_sys::{
 			Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
 			Gdi::{
 				BeginPaint, ClientToScreen, CreateSolidBrush, DeleteObject, EndPaint, FillRect,
-				GetMonitorInfoW, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-				PAINTSTRUCT, ScreenToClient,
+				GetMonitorInfoW, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+				MONITORINFO, MonitorFromPoint, MonitorFromWindow, PAINTSTRUCT, ScreenToClient,
 			},
 		},
 		System::{
@@ -75,12 +75,12 @@ use windows_sys::{
 				MessageBoxW, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_INPUT, PM_QS_POSTMESSAGE, PM_REMOVE,
 				PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW, SIZE_MINIMIZED,
 				SM_CXDOUBLECLK, SM_CYDOUBLECLK, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
-				SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
-				SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-				SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetMenu, SetTimer,
-				SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow, SystemParametersInfoW,
-				TPM_LEFTALIGN, TPM_TOPALIGN, TranslateMessage, WINDOWPLACEMENT, WM_APP,
-				WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE,
+				SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMAXIMIZED, SW_SHOWNOACTIVATE,
+				SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+				SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetMenu,
+				SetTimer, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
+				SystemParametersInfoW, TPM_LEFTALIGN, TPM_TOPALIGN, TranslateMessage, WINDOWPLACEMENT,
+				WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE,
 				WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE,
 				WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_GETOBJECT,
 				WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_KEYLAST,
@@ -189,6 +189,8 @@ pub enum Deferred {
 	Drag,
 	/// Maximize or restore.
 	ToggleMaximized,
+	/// Maximize unless maximized.
+	Maximize,
 	/// Enter or leave full screen.
 	ToggleFullScreen,
 	/// Minimize.
@@ -391,6 +393,9 @@ pub struct Shared {
 	pub live_resizing:       Cell<bool>,
 	/// Windowed placement while in full screen.
 	fullscreen:              RefCell<Option<Restore>>,
+	/// Show maximized as the window first shows ([`Self::maximize`] before
+	/// it showed).
+	show_maximized:          Cell<bool>,
 	/// The backdrop the app last asked for ([`Self::set_backdrop`]).
 	backdrop:                Cell<Backdrop>,
 	/// Last reported dark theme.
@@ -545,6 +550,8 @@ pub fn open(options: &WindowOptions, app: Box<dyn App>) -> Rc<Shared> {
 	if options.visible {
 		let show = if options.non_activating {
 			SW_SHOWNOACTIVATE
+		} else if shared.show_maximized.take() {
+			SW_SHOWMAXIMIZED
 		} else {
 			SW_SHOWNORMAL
 		};
@@ -766,6 +773,7 @@ impl Shared {
 			alt_code: Cell::default(),
 			live_resizing: Cell::new(false),
 			fullscreen: RefCell::new(None),
+			show_maximized: Cell::new(false),
 			backdrop: Cell::new(Backdrop::Material),
 			dark: Cell::new(false),
 			reduce_motion: Cell::new(false),
@@ -1643,6 +1651,17 @@ impl Shared {
 					ShowWindow(hwnd, command);
 				}
 			},
+			Deferred::Maximize => {
+				if self.is_fullscreen() {
+					return;
+				}
+				// SAFETY: plain show-state query and change of this window.
+				unsafe {
+					if IsZoomed(hwnd) == 0 {
+						ShowWindow(hwnd, SW_MAXIMIZE);
+					}
+				}
+			},
 			Deferred::ToggleFullScreen => self.toggle_fullscreen(),
 			// SAFETY: plain show-state change of this window.
 			Deferred::Minimize => unsafe {
@@ -2381,6 +2400,67 @@ impl Shared {
 				SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
 			);
 		}
+	}
+
+	/// Maximizes the window unless it is in full screen or maximized: a
+	/// shown window after the current callback returns, one not shown yet
+	/// as [`open`] shows it (a non-activating one shows restored).
+	pub fn maximize(&self) {
+		if self.is_fullscreen() {
+			return;
+		}
+		// SAFETY: plain query of this window.
+		if unsafe { IsWindowVisible(self.hwnd()) } != 0 {
+			self.defer(Deferred::Maximize);
+		} else {
+			self.show_maximized.set(true);
+		}
+	}
+
+	/// While the window is maximized (not in full screen), where it restores
+	/// to: its client size in points and its frame's top-left corner in
+	/// screen points (as [`system::window_frame`] measures it).
+	pub fn restored_place(&self) -> Option<(Size64, Point64)> {
+		let hwnd = self.hwnd();
+		// SAFETY: plain query of this window.
+		if self.is_fullscreen() || unsafe { IsZoomed(hwnd) } == 0 {
+			return None;
+		}
+		// SAFETY: `WINDOWPLACEMENT` is plain data; all-zero is valid.
+		let mut placement: WINDOWPLACEMENT = unsafe { mem::zeroed() };
+		placement.length = mem::size_of::<WINDOWPLACEMENT>() as u32;
+		// SAFETY: plain queries of this window; `placement` is sized.
+		let (dpi, ex_style) = unsafe {
+			GetWindowPlacement(hwnd, &mut placement);
+			(GetDpiForWindow(hwnd), GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32)
+		};
+		// Workspace coordinates: those of a window with a taskbar button
+		// count from the primary monitor's work area.
+		let (dx, dy) = if ex_style & accessory::WS_EX_TOOLWINDOW == 0 {
+			// SAFETY: `MONITORINFO` is plain data; all-zero is valid.
+			let mut info: MONITORINFO = unsafe { mem::zeroed() };
+			info.cbSize = mem::size_of::<MONITORINFO>() as u32;
+			// SAFETY: `info` is sized; the primary monitor always exists.
+			unsafe {
+				GetMonitorInfoW(
+					MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY),
+					&mut info,
+				)
+			};
+			(info.rcWork.left - info.rcMonitor.left, info.rcWork.top - info.rcMonitor.top)
+		} else {
+			(0, 0)
+		};
+		let normal = placement.rcNormalPosition;
+		let scale = f64::from(dpi.max(1)) / BASE_DPI;
+		let (border_width, border_height) = self.frame_size(Size64 { width: 0.0, height: 0.0 });
+		let size = Size64 {
+			width:  f64::from(normal.right - normal.left - border_width) / scale,
+			height: f64::from(normal.bottom - normal.top - border_height) / scale,
+		};
+		let at =
+			Point64 { x: f64::from(normal.left + dx) / scale, y: f64::from(normal.top + dy) / scale };
+		Some((size, at))
 	}
 
 	/// Resizes the client area to `size` points (restoring a maximized

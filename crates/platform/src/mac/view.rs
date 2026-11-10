@@ -116,6 +116,8 @@ pub enum Deferred {
 	Minimize,
 	/// `zoom:`.
 	Zoom,
+	/// `zoom:` unless zoomed or in full screen.
+	Maximize,
 	/// `toggleFullScreen:`.
 	ToggleFullScreen,
 	/// Terminate the application.
@@ -286,6 +288,9 @@ pub struct ViewIvars {
 	live_resizing: Cell<bool>,
 	/// Entering or in full screen.
 	fullscreen: Cell<bool>,
+	/// The window's frame (screen coordinates) before `zoom:` last zoomed
+	/// it, until it zooms back.
+	unzoomed: Cell<Option<NSRect>>,
 	/// Last reported dark appearance.
 	dark: Cell<bool>,
 	/// Last reported Reduce Motion setting.
@@ -378,6 +383,7 @@ impl ViewIvars {
 			marked_selection: Cell::new(NSRange::new(0, 0)),
 			live_resizing: Cell::new(false),
 			fullscreen: Cell::new(false),
+			unzoomed: Cell::new(None),
 			dark: Cell::new(false),
 			reduce_motion: Cell::new(false),
 			reduce_transparency: Cell::new(false),
@@ -1326,6 +1332,22 @@ impl StencilView {
 		self.ivars().fullscreen.get()
 	}
 
+	/// Notes the frame the window is about to zoom from
+	/// (`windowShouldZoom:toFrame:`), or forgets it as the window zooms back.
+	pub(crate) fn zooming(&self) {
+		let frame = self
+			.window()
+			.filter(|window| !window.isZoomed())
+			.map(|window| window.frame());
+		self.ivars().unzoomed.set(frame);
+	}
+
+	/// The frame (screen coordinates) the window had before `zoom:` last
+	/// zoomed it, unless it zoomed back since.
+	pub(crate) fn unzoomed(&self) -> Option<NSRect> {
+		self.ivars().unzoomed.get()
+	}
+
 	/// Inside a live resize.
 	pub(crate) fn live_resizing(&self) -> bool {
 		self.ivars().live_resizing.get()
@@ -2101,6 +2123,14 @@ impl StencilView {
 			},
 			Deferred::Zoom => {
 				if let Some(window) = self.window() {
+					window.zoom(None);
+				}
+			},
+			Deferred::Maximize => {
+				if let Some(window) = self.window()
+					&& !self.is_fullscreen()
+					&& !window.isZoomed()
+				{
 					window.zoom(None);
 				}
 			},

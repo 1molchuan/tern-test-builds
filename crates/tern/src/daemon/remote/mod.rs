@@ -313,8 +313,8 @@ mod spec;
 
 pub use service::{Service, Upgrade};
 pub use spec::{
-	DEFAULT_PORT, HostSpec, ParseError, SavedHost, add_host, hosts, last_shown, remove_host,
-	rename_host, saved_name, set_last_shown,
+	DEFAULT_PORT, HostSpec, ParseError, SavedHost, add_host, forget_host, hosts, last_shown,
+	move_host, remove_host, rename_host, saved_name, set_last_shown,
 };
 
 // The service's policy file: stencil-net's policy and Tern's `pam` switch.
@@ -441,6 +441,7 @@ pub fn main() -> ExitCode {
 			}
 			ExitCode::SUCCESS
 		},
+		"forget" => forget_main(rest),
 		"discover" => {
 			for peer in discover() {
 				println!("{}\t{}\t{}", peer.name, peer.spec, peer.source);
@@ -458,7 +459,8 @@ pub fn main() -> ExitCode {
 				 [--state-dir DIR]\n       tern remote update [HOST]\n       tern remote trust HOST \
 				 FINGERPRINT\n       tern remote setup [user@]HOST[:SSH-PORT]\n       tern remote \
 				 doctor [user@]HOST | --host [--state-dir DIR] [--access FILE] [--authorized-keys \
-				 FILE] [--port PORT] [--key SHA256:…]\n       tern remote hosts | discover"
+				 FILE] [--port PORT] [--key SHA256:…]\n       tern remote hosts | discover\n       \
+				 tern remote forget ADDRESS"
 			);
 			#[cfg(not(windows))]
 			eprintln!(
@@ -469,7 +471,8 @@ pub fn main() -> ExitCode {
 				 [HOST]\n       tern remote trust HOST FINGERPRINT\n       tern remote setup \
 				 [user@]HOST[:SSH-PORT]\n       tern remote doctor [user@]HOST | --host [--mode \
 				 system|user] [--state-dir DIR] [--access FILE] [--authorized-keys FILE] [--port \
-				 PORT] [--key SHA256:…] [--user NAME]\n       tern remote hosts | discover"
+				 PORT] [--key SHA256:…] [--user NAME]\n       tern remote hosts | discover\n       \
+				 tern remote forget ADDRESS"
 			);
 			ExitCode::from(2)
 		},
@@ -546,6 +549,31 @@ pub(super) fn tailnet_identity(
 	let hop =
 		Hop::new(&who.principal, Method::Tailscale, &from, &identity::hostname(), &account.name);
 	Ok(Identity::chain(Vec::new(), hop))
+}
+
+/// `tern remote forget ADDRESS`: takes a host out of the hosts the user
+/// added, named as `tern remote hosts` prints it (its pinned key stays; a
+/// window showing it keeps it until it is closed).
+#[cfg(not(target_arch = "wasm32"))]
+fn forget_main(args: &[String]) -> ExitCode {
+	let [address] = args else {
+		eprintln!("usage: tern remote forget ADDRESS");
+		return ExitCode::from(2);
+	};
+	let spec = match address.parse::<HostSpec>() {
+		Ok(spec) => spec,
+		Err(error) => {
+			eprintln!("tern remote forget: {error}");
+			return ExitCode::from(2);
+		},
+	};
+	match forget_host(&spec) {
+		Ok(()) => ExitCode::SUCCESS,
+		Err(error) => {
+			eprintln!("tern remote forget: {error}");
+			ExitCode::FAILURE
+		},
+	}
 }
 
 /// `tern remote trust HOST FINGERPRINT`: pins (or re-pins, after a

@@ -654,10 +654,15 @@ impl Node {
 	/// The offset paint shifts a scroll container's content by: the scroll
 	/// offset plus the rubber-band overscroll of a touch pan
 	/// ([`input::NodeInput::overscroll`]), which may lie outside the
-	/// scrollable range.
-	pub const fn painted_scroll(&self) -> [f32; 2] {
+	/// scrollable range. It rounds to whole CSS px, the grid box edges snap
+	/// to, so a slow pan moves every child on the same frame instead of each
+	/// crossing its own rounding threshold (`scroll` stays fractional).
+	pub fn painted_scroll(&self) -> [f32; 2] {
 		let over = self.input.overscroll;
-		[self.scroll[0] + over[0], self.scroll[1] + over[1]]
+		[
+			crate::paint::geometry::snap(self.scroll[0] + over[0]),
+			crate::paint::geometry::snap(self.scroll[1] + over[1]),
+		]
 	}
 
 	/// Whether the class list contains `class`.

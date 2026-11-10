@@ -237,6 +237,24 @@ impl Host {
 		self.win.toggle_maximized();
 	}
 
+	/// Maximizes the window unless it is in full screen or already
+	/// maximized; a window not shown yet (in
+	/// [`attached`](crate::App::attached)) shows maximized.
+	pub fn maximize(&mut self) {
+		self.win.maximize();
+	}
+
+	/// While the window is maximized (not in full screen), where it restores
+	/// to: its content size in points and, as no server tells where it puts
+	/// a restored window, its content's top-left corner now in screen points
+	/// (the space of [`Window::frame`]); `None` otherwise.
+	pub fn restored_place(&self) -> Option<(Size, Point)> {
+		self
+			.win
+			.restored_place()
+			.map(|(size, at)| (size.into(), at.into()))
+	}
+
 	/// Enters or leaves full screen.
 	pub fn toggle_fullscreen(&mut self) {
 		self.win.toggle_fullscreen();

@@ -118,6 +118,16 @@ message Cursor {
   bytes rgba = 5;
 }
 
+// The graphical session of a viewer running on the host itself: the
+// variables its process has that say where that session's compositor, X
+// server and D-Bus session bus are (`WAYLAND_DISPLAY`, `DISPLAY`,
+// `XDG_SESSION_TYPE`, `XDG_CURRENT_DESKTOP`, `DBUS_SESSION_BUS_ADDRESS`,
+// `XDG_RUNTIME_DIR`, `HYPRLAND_INSTANCE_SIGNATURE`).
+message SessionEnv {
+  // Each variable set (and not empty), by name.
+  map<string, string> vars = 1;
+}
+
 // Viewer → host.
 message Request {
   // Starts sharing, or starts over.
@@ -128,6 +138,10 @@ message Request {
     Size fit = 2;
     // Photographic tiles may go as JPEG.
     bool lossy = 3;
+    // The graphical session to share, from a viewer on the host itself (a
+    // Linux host started before that session, or outside it, has other
+    // variables or none); unset: the one the host's own process is in.
+    SessionEnv session = 4;
   }
   // Frames now fit within `size` (unset: the display's own).
   message Fit {

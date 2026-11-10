@@ -228,6 +228,9 @@ thread_local! {
 	/// ([`diagram`]) or drawn ([`diagram_raster`], [`diagram_svg`]) on this
 	/// thread.
 	static FONTS: Fonts = Fonts::from_data(crate::page_fonts());
+	/// Diagram recordings made on this thread.
+	#[cfg(test)]
+	static RECORDS: Cell<u32> = const { Cell::new(0) };
 }
 
 /// Largest copied raster, in pixels ([`diagram_raster`]).
@@ -642,18 +645,82 @@ impl Painted for DiagramPaint {
 			return;
 		};
 		let (w, h) = (diagram.width, diagram.height);
-		let Some((dest, slice)) = place(self.fit, rect, w, h) else {
+		if place(self.fit, rect, w, h).is_none() {
+			return;
+		}
+		let key = (self.hash, theme);
+		let Some(drawing) = drawing(cx, &diagram, key) else {
 			return;
 		};
-		let Some(drawing) = drawing(cx, &diagram, (self.hash, theme)) else {
+		let mut hasher = FxHasher::default();
+		key.hash(&mut hasher);
+		let fit = self.fit;
+		cx.retained(hasher.finish(), 0, rect, move |cx| {
+			#[cfg(test)]
+			RECORDS.set(RECORDS.get() + 1);
+			let rect = cx.content;
+			let Some((dest, slice)) = place(fit, rect, w, h) else {
+				return;
+			};
+			if slice {
+				cx.scene.push_clip(rect, gfx::Radii::ZERO);
+			}
+			drawing.draw(cx.scene, dest, None);
+			if slice {
+				cx.scene.pop_clip();
+			}
+		});
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::Document;
+
+	use super::*;
+
+	/// A diagram's recording is reused while it scrolls and repaints, and
+	/// recorded again for a new theme.
+	#[test]
+	fn diagrams_record_once_per_theme() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			tracing::warn!("no GPU; skipping");
 			return;
 		};
-		if slice {
-			cx.scene.push_clip(rect, gfx::Radii::ZERO);
-		}
-		drawing.draw(cx.scene, dest, None);
-		if slice {
-			cx.scene.pop_clip();
-		}
+		let mut fonts = stencil_ui::text::FontSystem::new();
+		stencil_theme_geist::GEIST
+			.register_fonts(&mut fonts)
+			.expect("the Geist faces parse");
+		crate::adopt_fonts(&fonts);
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors =
+			doc.add_sheet("t.css", "body{margin:0}svg{display:block;width:200px;height:120px}");
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(200.0, 120.0, 1.0);
+		let svg = doc.create(Tag::Svg);
+		let body = doc.body();
+		doc.append(body, svg);
+		doc.set_painted(
+			svg,
+			DiagramPaint::new(Arc::from("graph TD\n  A --> B"), DiagramFit::Contain),
+		);
+		let mut now = 0.0;
+		let mut frame = |doc: &mut Document| {
+			doc.mark_paint(svg);
+			doc.update(now);
+			doc.scene(&gpu, &mut renderer);
+			now += 16.0;
+			settle_diagrams();
+			RECORDS.get()
+		};
+		frame(&mut doc);
+		assert_eq!(frame(&mut doc), 1, "the drawing records once ready");
+		assert_eq!(frame(&mut doc), 1, "repainting reuses the recording");
+		let root = doc.root();
+		doc.set_attr(root, "data-theme", "dark");
+		frame(&mut doc);
+		assert_eq!(frame(&mut doc), 2, "a new theme records once");
+		assert_eq!(frame(&mut doc), 2, "and is reused");
 	}
 }

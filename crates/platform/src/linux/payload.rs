@@ -191,8 +191,13 @@ pub fn clipboard_of<'a>(
 	let mut read = |wanted: &[&'static str]| first(offered.clone(), wanted).and_then(&mut fetch);
 	let text = read(&TEXT).map(|b| text_of(&b));
 	let html = read(&[HTML]).map(|b| text_of(&b));
-	let image = read(&[PNG]).and_then(|png| decode_png(&png));
 	let files = read(&[URI_LIST]).map_or_default(|list| parse_uris(&text_of(&list)).0);
+	// Copied files carry their icon: it is not a pasted image.
+	let image = if files.is_empty() {
+		read(&[PNG]).and_then(|png| decode_png(&png))
+	} else {
+		None
+	};
 	ClipboardData { text, html, image, files, custom: Vec::new() }
 }
 

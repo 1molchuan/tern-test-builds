@@ -192,6 +192,9 @@ enum Action {
 	Pane(u64),
 	/// Run the Hosts scope's pick on host `id`.
 	Host(crate::session::hosts::HostId),
+	/// Run the Hosts scope's pick on saved host `n` of
+	/// [`Hosts::saved`](super::hosts::Hosts::saved).
+	SavedHost(usize),
 	/// Open the query's address.
 	OpenUrl(UrlIn),
 	/// Open file target `n` of [`Palette::targets`], split beside the
@@ -709,8 +712,8 @@ fn space_items(app: &Tern, query: &str, create: bool) -> Vec<Item> {
 }
 
 /// Every host for the Hosts scope's pick (remote ones only to disconnect,
-/// those running an older Tern to update), the current one checked;
-/// switching also offers Add remote host….
+/// those running an older Tern to update, the saved ones not connected to
+/// forget), the current one checked; switching also offers Add remote host….
 fn host_items(app: &Tern) -> Vec<Item> {
 	let pick = app.hosts.pick;
 	let s = &app.session;
@@ -739,6 +742,17 @@ fn host_items(app: &Tern) -> Vec<Item> {
 			danger: pick == super::hosts::Pick::Disconnect,
 		})
 		.collect();
+	if pick == super::hosts::Pick::Forget {
+		out.extend(app.hosts.saved.iter().enumerate().map(|(n, h)| Item {
+			action: Action::SavedHost(n),
+			group:  pick.group().into(),
+			icon:   Icon::Server,
+			label:  h.name.clone().unwrap_or_else(|| h.spec.name()),
+			sub:    format!("{} · saved, not connected", h.spec),
+			keys:   Vec::new(),
+			danger: true,
+		}));
+	}
 	if pick == super::hosts::Pick::Switch {
 		out.push(Item {
 			action: Action::Run(Command::AddRemoteHost),
@@ -755,7 +769,7 @@ fn host_items(app: &Tern) -> Vec<Item> {
 				group:  "Add".into(),
 				icon:   Command::ConnectMobile.icon(),
 				label:  Command::ConnectMobile.label().to_owned(),
-				sub:    String::from("scan a code with your iPhone"),
+				sub:    String::from("scan a code with your phone"),
 				keys:   Command::ConnectMobile.keys(),
 				danger: false,
 			});
@@ -1514,6 +1528,7 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 			app.render();
 		},
 		Action::Host(id) => super::hosts::pick(app, id),
+		Action::SavedHost(n) => super::hosts::pick_saved(app, n),
 		Action::OpenUrl(place) => {
 			if let Some(url) = address(&query) {
 				match place {

@@ -29,8 +29,19 @@ use crate::session::hosts::{self, HostId};
 /// Writes where `path` (as written) points into `into`: `~` is `home`, a
 /// relative path is under `cwd`; `.` and `..` are folded lexically (as
 /// editors and terminals do, see [`up`]).
+///
+/// A Windows path ([`windows_root`]), or a relative one under a Windows
+/// directory, follows Windows' rules whatever this machine's are (a remote
+/// Windows host's pane): split at `\` and `/`, written with `\`.
 pub fn resolve(into: &mut PathBuf, path: &str, cwd: &Path, home: &Path) {
 	into.as_mut_os_string().clear();
+	if path != "~"
+		&& !path.starts_with("~/")
+		&& let Some(native) = resolve_windows(path, cwd)
+	{
+		into.as_mut_os_string().push(native);
+		return;
+	}
 	let rest = if path == "~" {
 		into.push(home);
 		""
@@ -50,6 +61,73 @@ pub fn resolve(into: &mut PathBuf, path: &str, cwd: &Path, home: &Path) {
 			other => into.push(other),
 		}
 	}
+}
+
+/// [`resolve`] for a Windows path, or a relative path under a Windows `cwd`;
+/// `None` for any other.
+fn resolve_windows(path: &str, cwd: &Path) -> Option<String> {
+	fn fold<'a>(names: &mut Vec<&'a str>, rest: &'a str) {
+		for name in rest.split(['/', '\\']) {
+			match name {
+				"" | "." => {},
+				".." => {
+					names.pop();
+				},
+				name => names.push(name),
+			}
+		}
+	}
+	let cwd = cwd.to_str().and_then(windows_root);
+	let mut names = Vec::new();
+	let (root, rest) = match windows_root(path) {
+		// `\x` is on the directory's drive.
+		Some(("", rest)) => (cwd.map_or("", |(root, _)| root), rest),
+		Some(found) => found,
+		None if !path.starts_with('/') => {
+			let (root, above) = cwd?;
+			fold(&mut names, above);
+			(root, path)
+		},
+		None => return None,
+	};
+	fold(&mut names, rest);
+	let mut out = String::from(root);
+	for name in &names {
+		out.push('\\');
+		out.push_str(name);
+	}
+	if names.is_empty() && (root.is_empty() || root.ends_with(':')) {
+		out.push('\\');
+	}
+	Some(out)
+}
+
+/// A Windows path's root and the names below it: `C:\x` (or `C:/x`, or
+/// `/C:/x` as a `file:` URL and omp write it) is `("C:", "x")`,
+/// `\\server\share\x` is `(r"\\server\share", "x")` and `\x` is `("", "x")`.
+/// `None` for any other path.
+fn windows_root(path: &str) -> Option<(&str, &str)> {
+	let sep = |c: char| c == '/' || c == '\\';
+	let path = stencil_editor::file::drive_path(path);
+	let bytes = path.as_bytes();
+	if bytes.len() >= 2
+		&& bytes[0].is_ascii_alphabetic()
+		&& bytes[1] == b':'
+		&& bytes.get(2).is_none_or(|&b| b == b'/' || b == b'\\')
+	{
+		return Some((&path[..2], path.get(3..).unwrap_or("")));
+	}
+	if path.starts_with(r"\\") {
+		let end = |from: usize| path[from..].find(sep).map_or(path.len(), |at| from + at);
+		let server = end(2);
+		let share = if server < path.len() {
+			end(server + 1)
+		} else {
+			server
+		};
+		return Some((&path[..share], path.get(share + 1..).unwrap_or("")));
+	}
+	path.strip_prefix('\\').map(|rest| ("", rest))
 }
 
 /// [`resolve`] for a pane on `host`.
@@ -77,8 +155,9 @@ pub fn resolve_in(into: &mut PathBuf, host: HostId, path: &str, cwd: &Path, home
 /// Where Windows reaches `path`, a Linux path a program in WSL wrote (rooted,
 /// with no drive): `/mnt/c/x` (WSL's mount of drive C:) and `/c/x` (Git
 /// Bash's) are `C:\x`, anything else is in the default WSL distribution
-/// (`\\wsl.localhost\Ubuntu\home\me\x`). `None` for a path with a drive or a
-/// server, or a Linux path with no WSL distribution to hold it.
+/// (`\\wsl.localhost\Ubuntu\home\me\x`). `None` for a path with a drive
+/// (`/C:/x` too, a `file:` URL's form) or a server, or a Linux path with no WSL
+/// distribution to hold it.
 #[cfg(windows)]
 pub fn wsl(path: &Path) -> Option<PathBuf> {
 	static DISTRO: std::sync::LazyLock<Option<String>> =
@@ -90,6 +169,9 @@ pub fn wsl(path: &Path) -> Option<PathBuf> {
 /// the default WSL distribution.
 #[cfg(any(windows, test))]
 fn linux_native(path: &str, distro: Option<&str>) -> Option<String> {
+	if stencil_editor::file::drive_path(path).len() < path.len() {
+		return None;
+	}
 	let sep = |c: char| c == '/' || c == '\\';
 	let rest = path.strip_prefix(sep).filter(|r| !r.starts_with(sep))?;
 	let drive = |name: &str| name.len() == 1 && name.as_bytes()[0].is_ascii_alphabetic();
@@ -406,6 +488,32 @@ mod tests {
 	}
 
 	#[test]
+	fn windows_paths_resolve_by_windows_rules_on_any_machine() {
+		let (cwd, home) = (Path::new(r"C:\proj"), Path::new("/home/me"));
+		let mut out = PathBuf::new();
+		let mut at = |path: &str, cwd: &Path| {
+			resolve(&mut out, path, cwd, home);
+			out.clone()
+		};
+		// A remote Windows host's absolute path is not put under its directory.
+		assert_eq!(at(r"C:\proj\file.md", cwd), Path::new(r"C:\proj\file.md"));
+		assert_eq!(at("D:/x/y.md", cwd), Path::new(r"D:\x\y.md"));
+		// omp's form of a drive path.
+		assert_eq!(at("/C:/Users/me/a.png", Path::new("/w/proj")), Path::new(r"C:\Users\me\a.png"));
+		assert_eq!(at("/c:", cwd), Path::new(r"c:\"));
+		// Relative paths join and fold at either separator, not above a root.
+		assert_eq!(at(r"src\..\lib/./a.rs", cwd), Path::new(r"C:\proj\lib\a.rs"));
+		assert_eq!(at("../../x", cwd), Path::new(r"C:\x"));
+		assert_eq!(at("..", Path::new(r"C:\")), Path::new(r"C:\"));
+		assert_eq!(at(r"\\server\share\a\..\..\b", cwd), Path::new(r"\\server\share\b"));
+		assert_eq!(at("x", Path::new(r"\\server\share")), Path::new(r"\\server\share\x"));
+		// A rooted path with no drive is on the directory's.
+		assert_eq!(at(r"\x\y", Path::new(r"D:\proj")), Path::new(r"D:\x\y"));
+		// `~` is still the home directory.
+		assert_eq!(at("~/notes.txt", cwd), Path::new("/home/me/notes.txt"));
+	}
+
+	#[test]
 	fn wsl_paths_name_the_distributions_files_and_its_drive_mounts() {
 		let win = |path: &str| linux_native(path, Some("Ubuntu"));
 		assert_eq!(win("/home/me/x.rs").as_deref(), Some(r"\\wsl.localhost\Ubuntu\home\me\x.rs"));
@@ -417,9 +525,17 @@ mod tests {
 		assert_eq!(win("/c/Users/me").as_deref(), Some(r"C:\Users\me"));
 		assert_eq!(win("/mnt/data/x").as_deref(), Some(r"\\wsl.localhost\Ubuntu\mnt\data\x"));
 		// Windows paths and relative ones are not Linux paths.
-		for path in
-			[r"C:\Users\me", "C:/x", r"\\server\share\x", "//server/share", "src/a.rs", "~/x", ""]
-		{
+		for path in [
+			r"C:\Users\me",
+			"C:/x",
+			"/C:/Users/me/a.png",
+			"/d:",
+			r"\\server\share\x",
+			"//server/share",
+			"src/a.rs",
+			"~/x",
+			"",
+		] {
 			assert_eq!(win(path), None, "{path}");
 		}
 		// Without WSL only the drives are reached.

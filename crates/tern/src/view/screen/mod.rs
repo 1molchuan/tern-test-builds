@@ -53,7 +53,7 @@ use std::{cell::RefCell, fmt::Write as _, rc::Rc};
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle, SubmitPolicy, TextArea};
 use stencil_screen::{
 	Display, Failure, FailureKind, Mirror, Os, Region,
-	proto::{Cursor, Event, Open, Request},
+	proto::{Cursor, Event, Open, Request, SessionEnv},
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -587,12 +587,16 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 
 /// The [`Open`] block `id` sends, its frames fitting `fit` (device px;
 /// `None`: the display's own size). Frames from another machine may come
-/// lossy (photographic tiles as JPEG).
+/// lossy (photographic tiles as JPEG); a Linux host on this machine shares
+/// the graphical session this window is in, which a session daemon started
+/// before the compositor does not know.
 fn open_request(id: u64, block: &ScreenBlock, fit: Option<[u32; 2]>) -> Open {
+	let here = hosts::on_this_machine(hosts::host_of(id));
 	Open {
 		display: block.display.clone(),
 		fit:     if block.actual { None } else { fit },
-		lossy:   !hosts::on_this_machine(hosts::host_of(id)),
+		lossy:   !here,
+		session: (here && cfg!(target_os = "linux")).then(SessionEnv::current),
 	}
 }
 

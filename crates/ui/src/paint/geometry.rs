@@ -153,7 +153,9 @@ pub fn sticky_offset(doc: &Document, node: NodeId) -> [f32; 2] {
 	let sl = &doc.node(scroller).layout;
 	let client = doc.client_size(scroller);
 	let client = [client.w, client.h];
-	let scroll = doc.node(scroller).scroll;
+	// Whole px like the painted offset it is placed against, so a stuck box
+	// holds still while the scroller pans by fractions of a pixel.
+	let scroll = doc.node(scroller).scroll.map(snap);
 	// Rects in the scroll container's padding-box content space (scrolled
 	// content coordinates).
 	let border = [sl.border[3], sl.border[0]];

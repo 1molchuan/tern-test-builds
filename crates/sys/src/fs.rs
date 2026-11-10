@@ -236,3 +236,29 @@ pub fn copy_link(from: &Path, to: &Path) -> io::Result<()> {
 	let kind = LinkTo::File;
 	symlink(target, to, kind)
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+	use super::{LinkTo, symlink};
+
+	/// Without the privilege or Developer Mode Windows refuses with
+	/// `ERROR_PRIVILEGE_NOT_HELD`; with Developer Mode the link must be made.
+	#[test]
+	fn symlink_made_in_temp_dir() {
+		let dir = std::env::temp_dir().join(format!("stencil-sys-symlink-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let target = dir.join("target.txt");
+		std::fs::write(&target, "linked").unwrap();
+		let link = dir.join("link.txt");
+		let _ = std::fs::remove_file(&link);
+		match symlink(&target, &link, LinkTo::File) {
+			Ok(()) => {
+				assert_eq!(std::fs::read_link(&link).unwrap(), target);
+				assert_eq!(std::fs::read_to_string(&link).unwrap(), "linked");
+			},
+			Err(error) if error.raw_os_error() == Some(1314) => {},
+			Err(error) => panic!("symlink failed: {error}"),
+		}
+		std::fs::remove_dir_all(&dir).unwrap();
+	}
+}

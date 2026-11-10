@@ -592,6 +592,23 @@ impl Session {
 		self.hosts.iter().find(|h| h.id == id)
 	}
 
+	/// Where host `id` moves one place up (`up`) or down among the remote
+	/// hosts: the neighbour's index in [`Self::hosts`], `None` at the ends
+	/// and for this machine.
+	fn host_neighbor(&self, id: HostId, up: bool) -> Option<usize> {
+		if id == LOCAL {
+			return None;
+		}
+		let at = self.hosts.iter().position(|h| h.id == id)?;
+		let to = if up { at.checked_sub(1)? } else { at + 1 };
+		self.hosts.get(to).filter(|h| !h.is_local()).map(|_| to)
+	}
+
+	/// Whether remote host `id` can move one place up (`up`) or down.
+	pub fn can_move_host(&self, id: HostId, up: bool) -> bool {
+		self.host_neighbor(id, up).is_some()
+	}
+
 	/// Host `id`, mutably.
 	pub(super) fn host_mut(&mut self, id: HostId) -> Option<&mut Host> {
 		self.hosts.iter_mut().find(|h| h.id == id)
@@ -1664,6 +1681,36 @@ impl Session {
 		}
 	}
 
+	/// Moves remote host `id` one place up (`up`) or down, in the window's
+	/// list and in the hosts file (it takes its neighbour's saved place).
+	pub fn move_host(&mut self, id: HostId, up: bool) {
+		let Some(to) = self.host_neighbor(id, up) else {
+			return;
+		};
+		let Some(at) = self.hosts.iter().position(|h| h.id == id) else {
+			return;
+		};
+		self.hosts.swap(at, to);
+		if self.ephemeral {
+			return;
+		}
+		let (Some(spec), Some(other)) = (&self.hosts[to].spec, &self.hosts[at].spec) else {
+			return;
+		};
+		let Some(place) = remote::hosts().iter().position(|h| &h.spec == other) else {
+			return;
+		};
+		if let Err(error) = remote::move_host(spec, place) {
+			tracing::warn!(host = id, error = %error, "cannot reorder saved hosts");
+			self.toasts.push(Toast {
+				level: stencil_kit::ToastLevel::Error,
+				text:  format!("Could not move {}", self.hosts[to].name),
+				sub:   error.to_string(),
+				pane:  None,
+			});
+		}
+	}
+
 	/// Takes remote host `id` out of the window and detaches its client;
 	/// the host taken, `None` for this machine or an unknown id.
 	fn take_host(&mut self, id: HostId) -> Option<Host> {
@@ -2054,6 +2101,45 @@ mod tests {
 		assert_eq!(s.arriving().map(|h| h.id), Some(host), "a cloud machine waking");
 		s.set_host_state(host, HostState::Failed(String::from("timed out")));
 		assert!(s.arriving().is_none(), "it gave up");
+	}
+
+	/// Moving a host reorders the window's hosts and the hosts file alike;
+	/// the ends and this machine stay put, and disconnecting keeps it saved.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn moving_a_host_reorders_hosts_and_the_saved_list() {
+		let dir = tempfile::tempdir().expect("a config directory");
+		// SAFETY: nextest runs each test in a process of its own; nothing
+		// else reads the environment here.
+		unsafe { std::env::set_var(crate::settings::CONFIG_DIR_ENV, dir.path()) };
+		std::fs::write(dir.path().join("hosts"), "me@alpha\nme@beta\n").expect("a hosts file");
+		let mut s =
+			Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
+		s.ephemeral = false;
+		let alpha = s.stage_host("me@alpha").expect("a host");
+		let beta = s.stage_host("me@beta").expect("a host");
+		let order = |s: &Session| s.hosts().iter().map(|h| h.id).collect::<Vec<_>>();
+		let saved = || {
+			remote::hosts()
+				.into_iter()
+				.map(|h| h.spec.to_string())
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(order(&s), [LOCAL, alpha, beta]);
+		assert!(!s.can_move_host(alpha, true), "this machine stays first");
+		assert!(!s.can_move_host(beta, false), "the last host stays last");
+		assert!(!s.can_move_host(LOCAL, false), "this machine does not move");
+
+		s.move_host(beta, true);
+		assert_eq!(order(&s), [LOCAL, beta, alpha]);
+		assert_eq!(saved(), ["me@beta", "me@alpha"]);
+		s.move_host(beta, false);
+		assert_eq!(order(&s), [LOCAL, alpha, beta]);
+		assert_eq!(saved(), ["me@alpha", "me@beta"]);
+
+		s.detach_host(alpha);
+		assert_eq!(order(&s), [LOCAL, beta]);
+		assert_eq!(saved(), ["me@alpha", "me@beta"], "a disconnected host stays saved");
 	}
 
 	#[test]

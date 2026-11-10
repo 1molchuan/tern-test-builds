@@ -1,7 +1,7 @@
 //! The key row: one row of eight keys a phone keyboard lacks, riding it.
 //!
 //! It's drawn at the phone shell's foot, just over the software keyboard,
-//! while a terminal's cells have the keys ([`super::softkeys::key_row`]) on
+//! while a pane's input has the keys ([`super::softkeys::key_row`]) on
 //! every phone platform that shrinks the window above its keyboard
 //! ([`DRAWN`]: the iOS app, Android, or a window a scenario's `phone` made
 //! the phone client). Eight caps, each 47pt wide in a 48pt bar, labelled in
@@ -12,6 +12,9 @@
 //!   cross-fade as the program enters or leaves it ([`sync`]). Home, End and
 //!   the page keys left the row; the Terminal Actions sheet presses them
 //!   ([`press_key`]).
+//! - In a chat's composer only `esc tab ⏎` show ([`Look::chat`]): Tab for a `/`
+//!   or `@` completion, and a newline that doesn't send (Shift+Return,
+//!   [`newline`]).
 //! - A dim corner glyph marks a cap with alternates. Held .4s, `|` and `~` bud
 //!   a popover of them (`| \ & > <`, `` ~ / - ` $ ``) whose highlight follows
 //!   the finger, a selection tick per item crossed: lifting on an item types
@@ -196,6 +199,9 @@ struct Held {
 struct Look {
 	/// The full-screen program's layer ([`FULL`]) rather than the prompt's.
 	full:   bool,
+	/// A chat's composer has the keys: only esc, tab and the newline cap
+	/// show.
+	chat:   bool,
 	/// What ctrl and alt hold.
 	held:   Held,
 	/// Whether ctrl is locked.
@@ -237,6 +243,8 @@ pub struct ExtraKeys {
 	row:     NodeId,
 	/// Its caps, left to right.
 	caps:    [NodeId; 8],
+	/// The newline cap, shown in a chat's row ([`Look::chat`]).
+	newline: NodeId,
 	/// The alternates' popover (`.ek-pop`).
 	pop:     NodeId,
 	/// Its highlight (`.ek-hl`).
@@ -278,9 +286,17 @@ pub fn mount(app: &mut Tern) {
 	for (i, cap) in caps.iter_mut().enumerate() {
 		*cap = mount_cap(ui, r.row, i);
 	}
+	let line = ui!(ui, r.row =>
+		<button class="ek-k ek-nl tp-press" aria-label="New line" hidden
+			on:pointerdown={|_: &mut Tern, ev: &mut Event| ev.prevent()}
+			on:click={|app: &mut Tern, _: &mut Event| newline(app)}>
+			<span class="ek-l"><span class="ek-f ek-b">"⏎"</span></span>
+		</button>
+	)
+	.root;
 	ui.on_capture(body, EventKind::KeyDown, held_key);
 	app.softkeys.extra =
-		ExtraKeys { row: r.row, caps, pop: r.pop, hl: r.hl, ..ExtraKeys::default() };
+		ExtraKeys { row: r.row, caps, newline: line, pop: r.pop, hl: r.hl, ..ExtraKeys::default() };
 	paint(app);
 }
 
@@ -354,9 +370,9 @@ fn chord_label(chord: Chord) -> String {
 
 /// Shows the row while the phone shell shows and the user types.
 ///
-/// Typing is into a terminal's cells (`typing`: `#panel.ph-typing`), in the
-/// layer the focused pane's program asks for; hidden, it lets go of what it
-/// held. Runs after each press and render.
+/// Typing is into a pane's input (`typing`: `#panel.ph-typing`), in the
+/// layer the focused pane's program asks for, or a chat's; hidden or in a
+/// chat, it lets go of what it held. Runs after each press and render.
 pub fn sync(app: &mut Tern, typing: bool) {
 	if !DRAWN {
 		return;
@@ -376,7 +392,15 @@ pub fn sync(app: &mut Tern, typing: bool) {
 		}
 	}
 	if shown {
-		app.softkeys.extra.look.full = full_screen(app);
+		let chat = super::softkeys::chat_row(app);
+		let full = full_screen(app);
+		let look = &mut app.softkeys.extra.look;
+		look.chat = chat;
+		if chat {
+			look.held = Held::default();
+			look.locked = false;
+		}
+		look.full = full;
 	}
 	paint(app);
 }
@@ -426,9 +450,14 @@ pub fn state(app: &Tern) -> Value {
 		}),
 		Hold::Idle | Hold::Pending { .. } | Hold::Spent => Value::Null,
 	};
+	let layer = match (look.chat, look.full) {
+		(true, _) => "chat",
+		(false, true) => "full",
+		(false, false) => "prompt",
+	};
 	json!({
 		"shown": extra.shown,
-		"layer": if look.full { "full" } else { "prompt" },
+		"layer": layer,
 		"ctrl": look.held.ctrl,
 		"locked": look.locked,
 		"alt": look.held.alt,
@@ -686,10 +715,15 @@ fn paint(app: &mut Tern) {
 	if extra.painted == Some(look) {
 		return;
 	}
-	let (row, caps) = (extra.row, extra.caps);
+	let (row, caps, newline) = (extra.row, extra.caps, extra.newline);
 	app.softkeys.extra.painted = Some(look);
 	let ui = &mut app.ui;
 	ui.toggle_class(row, "ek-full", look.full);
+	ui.toggle_class(row, "ek-chat", look.chat);
+	ui.set_attr(newline, "hidden", !look.chat);
+	for &cap in &caps[CTRL..] {
+		ui.set_attr(cap, "hidden", look.chat);
+	}
 	ui.toggle_class(row, "ek-chords", look.held.ctrl);
 	let pressed = |on: bool| if on { "true" } else { "false" };
 	ui.set_attr(caps[CTRL], "aria-pressed", pressed(look.held.ctrl));
@@ -737,21 +771,30 @@ fn held_key(app: &mut Tern, ev: &mut Event) {
 /// (Alt where Option types, as on a Mac standing in for a phone) types its
 /// character.
 fn press(app: &mut Tern, key: Key, held: Held) {
-	let mods = modifiers(app, held);
-	let (code, unshifted) = key.us_physical();
-	let physical = Physical { code, unshifted };
 	let typed = match key {
-		Key::Char(c) => Some(c),
-		Key::Space => Some(' '),
+		Key::Char(c) if !held.ctrl => Some(c),
+		Key::Space if !held.ctrl => Some(' '),
 		_ => None,
 	};
+	keystroke(app, key, modifiers(app, held), typed);
+}
+
+/// The newline cap was tapped: Shift+Return in the focused chat's composer,
+/// which starts a new line where Return sends.
+fn newline(app: &mut Tern) {
+	let shift = Modifiers { shift: true, ..Modifiers::default() };
+	keystroke(app, Key::Enter, shift, None);
+}
+
+/// Presses and releases `key` with `mods` in the focused pane's input:
+/// `typed`, the character it types, goes as text when nothing took the key.
+fn keystroke(app: &mut Tern, key: Key, mods: Modifiers, typed: Option<char>) {
+	let (code, unshifted) = key.us_physical();
+	let physical = Physical { code, unshifted };
 	let key = key.lowercase();
 	let down = InputEvent::KeyDown { key, mods, repeat: false, physical };
 	let taken = Ui::handle_input(app, down);
-	if !taken
-		&& !held.ctrl
-		&& let Some(c) = typed
-	{
+	if !taken && let Some(c) = typed {
 		Ui::handle_input(app, InputEvent::Text(c.to_string()));
 	}
 	Ui::handle_input(app, InputEvent::KeyUp { key, mods, physical });
@@ -808,6 +851,34 @@ mod tests {
 		assert_eq!(labels(&PROMPT), "esc tab ctrl alt ↑ ↓ | ~");
 		assert_eq!(labels(&FULL), "esc tab ctrl alt ← ↓ ↑ →");
 		assert!(FULL.iter().all(|f| f.alts == Alts::None), "arrows have no alternates");
+	}
+
+	/// The newline cap presses Return with Shift (a chat composer's newline,
+	/// where Return sends), and only esc, tab and it show in a chat's row.
+	#[test]
+	fn the_newline_key_sends_shift_return() {
+		use std::{cell::Cell, path::PathBuf, rc::Rc};
+
+		use crate::{session::Session, settings::Settings};
+
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let body = app.ui.body();
+		let ui = &mut app.ui;
+		let field = ui!(ui, body => <textarea/>).root;
+		let seen = Rc::new(Cell::new(None));
+		let pressed = Rc::clone(&seen);
+		app.ui
+			.on(field, EventKind::KeyDown, move |_: &mut Tern, ev: &mut Event| {
+				pressed.set(ev.key.map(|key| (key, ev.mods.shift)));
+			});
+		app.render();
+		app.ui.focus(field);
+		newline(&mut app);
+		assert_eq!(seen.get(), Some((Key::Enter, true)));
+
+		let chat = Look { chat: true, ..Look::default() };
+		assert_eq!(label(chat, 1), "Tab");
+		assert_eq!(does(chat, 1), Does::Press(Key::Tab));
 	}
 
 	/// The popover centres over its cap and stays inside the row at its

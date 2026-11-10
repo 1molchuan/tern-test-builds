@@ -30,7 +30,7 @@ pub use advances::Advances;
 #[cfg(coretext)]
 pub use coretext::{
 	Advances, FaceHandle, SizedHandle, drawable_fallback, fallback, glyph_mask,
-	installed_generation, rasterize, system,
+	installed_generation, rasterize, register_font_folder, system,
 };
 #[cfg(dwrite)]
 pub use dwrite::{

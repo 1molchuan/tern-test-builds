@@ -357,16 +357,33 @@ _ksi_prompt_command() {
 	return 0
 }
 
-# The line the user typed, the way it was typed: bash keeps it as the last
-# history entry, since the trap sees only one command of the line at a time.
+# What `history 1` said when the prompt came up, which tells whether bash
+# recorded the line typed at it.
+_ksi_history=''
+
+# `_ksi_line` = the line the user typed, the way it was typed: bash keeps it as
+# the last history entry, since the trap sees only one command of the line at
+# a time (`$1`, the one about to run). A line bash does not record (a leading
+# blank under HISTCONTROL=ignorespace, a HISTIGNORE match, history off) leaves
+# the entry the prompt came up with, an earlier line: the command is then the
+# best there is. Unless bash skips a line that repeats the one before it
+# (ignoredups, erasedups, `&` in HISTIGNORE) and that entry is the line again:
+# it starts with the command, which bash prints in its own spacing, and goes
+# on, if it does, with an operator.
 _ksi_last_command() {
-	builtin local line
-	line=$(\builtin history 1)
-	# `history 1` is the number, then whitespace, then the line; an empty
-	# answer means history is off, and the command itself is the best we have.
-	line=${line#*[[:digit:]]*[[:space:]]}
-	line=${line#"${line%%[![:space:]]*}"}
-	builtin printf '%s' "${line:-${BASH_COMMAND-}}"
+	builtin local last typed ran=${1//[[:space:]]/}
+	# The number, then whitespace, then the line, with no timestamp between
+	# them; an empty answer means there is no history.
+	last=$(HISTTIMEFORMAT= \builtin history 1)
+	_ksi_line=${last#*[[:digit:]]*[[:space:]]}
+	_ksi_line=${_ksi_line#"${_ksi_line%%[![:space:]]*}"}
+	[[ $last == "$_ksi_history" || -z $_ksi_line ]] || return 0
+	typed=${_ksi_line//[[:space:]]/}
+	if builtin shopt -qo history && [[ $typed == "$ran" || $typed == "$ran"[\|\&\;]* ]] &&
+		[[ ${HISTCONTROL-} == *dups* || ${HISTCONTROL-} == *ignoreboth* || :${HISTIGNORE-}: == *:\&:* ]]; then
+		return 0
+	fi
+	_ksi_line=$1
 }
 
 # Command line `$1` with its aliases expanded the way bash expands them, in
@@ -492,19 +509,23 @@ _ksi_preexec() {
 	fi
 	[[ $PWD == "$_ksi_pwd" ]] || _ksi_report_cwd
 	[[ $_ksi_state == 0 ]] || return 0
+	# A key's command (`bind -x`: the native completion's Tab, fzf's keys) runs
+	# at the prompt, with the line readline holds in READLINE_LINE (bash 4 and
+	# later): the user's line is still to come.
+	[[ -z ${READLINE_LINE+x} ]] || return 0
 	! _ksi_in_prompt_command "${BASH_COMMAND-}" || return 0
 	_ksi_state=1
 	if [[ -n $_ksi_prev_debug ]]; then
 		builtin eval "$_ksi_prev_debug"
 	fi
-	builtin local line _ksi_expanded
-	line=$(\_ksi_last_command)
-	_ksi_expand_alias "$line"
-	(( _ksi_marks )) && _ksi_command_start "$line" "$_ksi_expanded"
-	_ksi_hint "${_ksi_expanded:-$line}"
-	_ksi_set_title "${BASH_COMMAND-}"
+	builtin local _ksi_line _ksi_expanded
+	_ksi_last_command "${BASH_COMMAND-}"
+	_ksi_expand_alias "$_ksi_line"
+	(( _ksi_marks )) && _ksi_command_start "$_ksi_line" "$_ksi_expanded"
+	_ksi_hint "${_ksi_expanded:-$_ksi_line}"
+	_ksi_set_title "$_ksi_line"
 	(( _ksi_cursor )) && _ksi_emit "$_ksi_block"
-	(( ! _ksi_npp )) || _npp_preexec "$line" "$_ksi_expanded"
+	(( ! _ksi_npp )) || _npp_preexec "$_ksi_line" "$_ksi_expanded"
 	return 0
 }
 
@@ -557,11 +578,14 @@ _ksi_pc='_ksi_status=$?;\_ksi_prompt_command 2>/dev/null'
 _ksi_armed='\_ksi_arm 2>/dev/null'
 
 # The last prompt command: a preset's native prompt sets PS1, after whatever
-# the user's prompt commands set, and then the next command is armed for,
+# the user's prompt commands set, the marks go back into a PS1 those set anew
+# (a theme's does at every prompt), and then the next command is armed for,
 # only once every prompt command has run since the trap fires for those too.
 _ksi_arm() {
 	[[ $- != *u* ]] || { _ksi_nounset_off _ksi_arm; return 0; }
 	(( ! _ksi_npp )) || _npp_precmd
+	(( ! _ksi_marks )) || _ksi_mark_prompt
+	_ksi_history=$(HISTTIMEFORMAT= \builtin history 1)
 	_ksi_state=0
 }
 
@@ -600,7 +624,6 @@ if [[ -n $_ksi_ble ]] && builtin declare -F blehook > /dev/null; then
 		_ksi_status=$?
 		\_ksi_prompt_command
 		\_ksi_arm
-		(( ! _ksi_marks )) || \_ksi_mark_prompt
 	}
 	blehook PRECMD+='\_ksi_ble_precmd 2>/dev/null'
 fi
@@ -699,8 +722,10 @@ if [[ -n ${TERN_EXE-} ]] && ! builtin complete -p tern > /dev/null 2>&1; then
 	builtin complete -F _ksi_tern tern
 fi
 
-# Tab opens Tern's native completion list: see tern-complete.bash, next to this file.
-[[ ${TERN_COMPLETE-} != 1 || ! -r ${BASH_SOURCE[0]%/*}/tern-complete.bash ]] ||
+# Tab opens Tern's native completion list: see tern-complete.bash, next to this
+# file. It edits the line readline holds, which a key's command can from bash 4
+# on: an older bash (macOS's is 3.2) keeps its own completion.
+[[ ${TERN_COMPLETE-} != 1 || ${BASH_VERSINFO[0]} -lt 4 || ! -r ${BASH_SOURCE[0]%/*}/tern-complete.bash ]] ||
 	builtin source "${BASH_SOURCE[0]%/*}/tern-complete.bash"
 (( ! _ksi_nounset )) || builtin set -u
 builtin unset _ksi_nounset

@@ -21,13 +21,16 @@
 # COLORTERM, TERM_PROGRAM and TERM_PROGRAM_VERSION go along (SendEnv), for the
 # host's sshd to take or not (AcceptEnv).
 #
-# ssh runs as asked, with nothing added, when TERM names no entry in TERMINFO,
-# when ssh is not to start a session with a pseudoterminal (a command without
-# -t, stdin not a terminal, -T, -N, -W, -f, -s), for -G, -O, -Q and -V, and for
-# options ssh would refuse. Nothing is copied with -M or -S (the user's own
-# shared connections), -n (stdin, which carries the entry, is closed) or -w (a
-# shared connection gives the session no tunnel): a host that has the entry
-# keeps it, any other gets TERM=xterm-256color.
+# ssh runs as asked, with nothing added, when TERM is not the terminal's own
+# (no entry of that name in TERMINFO, and not xterm-kitty), when ssh is not to
+# start a session with a pseudoterminal (a command without -t, stdin not a
+# terminal, -T, -N, -W, -f, -s), for -G, -O, -Q and -V, and for options ssh
+# would refuse. xterm-kitty without its entry here (TERMINFO unset, the entry
+# gone from it) has nothing to copy: the host gets TERM=xterm-256color.
+# Nothing is copied with -M or -S (the user's own shared connections), -n
+# (stdin, which carries the entry, is closed) or -w (a shared connection gives
+# the session no tunnel): a host that has the entry keeps it, any other gets
+# TERM=xterm-256color.
 
 # Prints when the entry is copied; anything else the host prints is ignored.
 marker=terminfo-installed
@@ -138,7 +141,11 @@ case ${TERM-} in
 esac
 first=${TERM%"${TERM#?}"}
 entry=${TERMINFO-}/$first/$TERM
-[ -n "${TERMINFO-}" ] && [ -f "$entry" ] && [ -r "$entry" ] || exec ssh "$@"
+if [ -z "${TERMINFO-}" ] || [ ! -f "$entry" ] || [ ! -r "$entry" ]; then
+	# Another terminal's TERM is not this script's to change.
+	[ "$TERM" = xterm-kitty ] || exec ssh "$@"
+	entry=
+fi
 
 split "$@" || exec ssh "$@"
 config=$(with_options settings "$@") || exec ssh "$@"
@@ -174,6 +181,12 @@ case $tty in
 		esac
 		;;
 esac
+
+if [ -z "$entry" ]; then
+	printf 'ssh: no %s terminfo entry to install on %s; using TERM=xterm-256color\n' \
+		"$TERM" "$hostname" >&2
+	run xterm-256color -o "$send" "$@"
+fi
 
 key=$user@$hostname:$port
 case $0 in
@@ -216,7 +229,11 @@ case $out in
 			rm -rf "$dir"
 			exit 255
 		fi
-		remember no
+		# A connection lost on the way (ssh's own failure again) says nothing
+		# about the host, which is tried again next time.
+		if [ "$status" -ne 255 ]; then
+			remember no
+		fi
 		printf 'ssh: could not install the %s terminfo entry on %s; using TERM=xterm-256color\n' \
 			"$TERM" "$hostname" >&2
 		term=xterm-256color

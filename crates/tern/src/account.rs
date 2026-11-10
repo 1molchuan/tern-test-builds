@@ -193,24 +193,23 @@ pub struct Stored {
 }
 
 impl Stored {
-	/// The stored session, `None` when there is none (an unreadable blob
-	/// counts as none).
+	/// The stored session, `None` when there is none.
 	///
 	/// # Errors
-	/// The secret store is unavailable or locked.
+	/// The secret store is unavailable or locked, or the stored blob does not
+	/// decode (it is left in place).
 	pub fn load(secrets: &Secrets) -> Result<Option<Self>, String> {
-		let bytes = secrets.get(SECRET_ACCOUNT).map_err(|e| e.to_string())?;
-		Ok(bytes.and_then(|b| {
-			serde_json::from_slice(&b)
-				.inspect_err(|error| {
-					tracing::warn!(
-						line = error.line(),
-						column = error.column(),
-						"cannot decode stored account session"
-					);
-				})
-				.ok()
-		}))
+		let Some(bytes) = secrets.get(SECRET_ACCOUNT).map_err(|e| e.to_string())? else {
+			return Ok(None);
+		};
+		serde_json::from_slice(&bytes).map(Some).map_err(|error| {
+			tracing::warn!(
+				line = error.line(),
+				column = error.column(),
+				"cannot decode stored account session"
+			);
+			format!("Cannot read the account session: {error}")
+		})
 	}
 
 	/// Replaces the stored session with this one.
@@ -1426,6 +1425,21 @@ mod tests {
 		};
 		stored.save(&secrets).expect("store session");
 		(secrets, stored)
+	}
+
+	#[test]
+	fn corrupt_session_is_unreachable_and_absent_is_signed_out() {
+		let tmp = tempfile::tempdir().expect("tempdir");
+		let (secrets, _) = signed_in();
+		secrets.set(SECRET_ACCOUNT, b"{").expect("corrupt session");
+		let (result, token) =
+			check("http://127.0.0.1:9", &secrets, true, &mut session(Some(tmp.path())));
+		assert!(matches!(result, Check::Unreachable(_)));
+		assert!(token.is_none());
+		assert_eq!(secrets.get(SECRET_ACCOUNT).expect("get").as_deref(), Some(&b"{"[..]));
+		Stored::delete(&secrets).expect("delete");
+		let (result, _) = check("http://127.0.0.1:9", &secrets, true, &mut session(Some(tmp.path())));
+		assert!(matches!(result, Check::SignedOut));
 	}
 
 	/// A worker's session state with a private lock directory.

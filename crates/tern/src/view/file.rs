@@ -770,7 +770,9 @@ pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Opt
 		},
 		Some(Decision::Handled) => return None,
 	}
-	if origin == plugins::Origin::Link
+	// A glimpse from the Files pane, the palette or the like keeps showing
+	// the source; a link's shows the page as it always did.
+	if (origin == plugins::Origin::Link || open.how != Where::Glimpse)
 		&& let Some(id) = open_web_page(app, &open)
 	{
 		return Some(id);
@@ -778,10 +780,10 @@ pub fn open_from(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Opt
 	self::open(app, open)
 }
 
-/// Shows a linked web page on this machine in a browser block; `None`,
-/// opening nothing, for any other file.
+/// Shows a web page on this machine in a browser block; `None`, opening
+/// nothing, for any other file.
 ///
-/// A page is a `.html`, `.htm` or `.xhtml` file linked without a line (a
+/// A page is a `.html`, `.htm` or `.xhtml` file opened without a line (a
 /// line asks for the source); it loads as a browser opening its `file://`
 /// address would, stylesheets, scripts and images beside it included.
 /// Where an editor would reuse a block (`Default`, `Preview`, `Replace`)
@@ -810,7 +812,7 @@ pub fn open_web_page(app: &mut Tern, open: &Open) -> Option<u64> {
 	} else {
 		app.session.new_browser(&url, open.how)
 	};
-	tracing::debug!(id, "web page opened from a link");
+	tracing::debug!(id, "web page opened");
 	app.render();
 	Some(id)
 }
@@ -2686,7 +2688,9 @@ fn close_note(app: &mut Tern, id: u64) {
 		"Note closed",
 		block.name(),
 		"Undo",
-		"⌘Z",
+		&super::keymap::shown_label(&super::keymap::Action::Run(
+			super::commands::Command::ReopenNote,
+		)),
 		move |app: &mut Tern| reopen_note(app, &undo),
 	);
 	app.ui.after(NOTE_UNDO_MS, move |app: &mut Tern| {
@@ -5261,6 +5265,29 @@ mod tests {
 				.iter()
 				.any(|f| f.extensions.iter().any(|e| e == "cpuprofile"))
 		);
+	}
+
+	#[test]
+	fn a_local_page_from_the_files_pane_opens_in_a_browser_block() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		// Opens resolve this machine's paths to canonical ones (macOS's
+		// `/var` is `/private/var`).
+		let path = dir.path().canonicalize().expect("dir").join("index.html");
+		std::fs::write(&path, "<h1>hi</h1>").expect("write");
+		let url = stencil_os::path::file_url(&path).expect("url");
+		let file = FileRef::local(&path);
+		let page = open_from(&mut app, Open::new(file.clone(), Where::Tab), plugins::Origin::Files)
+			.expect("page");
+		assert_eq!(app.session.browser_showing(&url), Some(page));
+		assert!(app.session.pane(page).and_then(Pane::file).is_none());
+		// A line asks for the source.
+		let mut source = Open::new(file, Where::Tab);
+		source.line = Some(1);
+		let source = open_from(&mut app, source, plugins::Origin::Files).expect("source");
+		assert!(app.session.pane(source).and_then(Pane::file).is_some());
 	}
 
 	/// A file dropped on a document links relative to the document's folder

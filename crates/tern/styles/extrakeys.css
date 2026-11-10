@@ -38,6 +38,10 @@ html.tn-phone {
 		&[hidden] {
 			display: none;
 		}
+		/* a chat's composer has the keys: esc, tab and the newline (.ek-nl) */
+		&.ek-chat {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
 	}
 
 	/* ---------- a cap */
@@ -48,6 +52,9 @@ html.tn-phone {
 		background-color: var(--l1);
 		color: var(--t1);
 		font: 500 15px/1 var(--mono);
+		&[hidden] {
+			display: none;
+		}
 		&.tp-press {
 			transition:
 				background-image 0.2s var(--out),

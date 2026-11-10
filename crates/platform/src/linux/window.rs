@@ -678,6 +678,25 @@ impl Win {
 		native!(&self.native, part => part.set_maximized(!states.maximized));
 	}
 
+	/// Maximizes the window unless it is in full screen or maximized.
+	pub fn maximize(&self) {
+		let states = self.states.get();
+		if !states.fullscreen && !states.maximized {
+			native!(&self.native, part => part.set_maximized(true));
+		}
+	}
+
+	/// While the window is maximized (not in full screen), where it restores
+	/// to: the content size it asks for unconstrained and its content's
+	/// top-left corner, as no server tells where it would put it.
+	pub fn restored_place(&self) -> Option<(Size64, Point64)> {
+		let states = self.states.get();
+		(states.maximized && !states.fullscreen).then(|| {
+			let frame = self.frame();
+			(self.wanted.get(), Point64 { x: frame.x, y: frame.y })
+		})
+	}
+
 	/// Minimizes the window (the server may ignore it).
 	pub fn minimize(&self) {
 		native!(&self.native, part => part.minimize());

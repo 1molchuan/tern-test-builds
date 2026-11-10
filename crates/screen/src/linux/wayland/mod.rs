@@ -21,6 +21,8 @@ mod portal;
 
 use std::{
 	collections::HashMap,
+	os::unix::net::UnixStream,
+	path::Path,
 	sync::{
 		Arc,
 		atomic::{AtomicBool, AtomicU64, Ordering},
@@ -35,6 +37,7 @@ use zbus::{OwnedObjectPath, Variant};
 use crate::{
 	Button, Display, Failure, FailureKind,
 	keys::Code,
+	proto::SessionEnv,
 	source::{Sink, Source},
 };
 
@@ -55,19 +58,35 @@ const AXIS_HORIZONTAL: u32 = 1;
 /// (0: none yet), for [`displays`] to report before the next one starts.
 static LAST_SIZE: AtomicU64 = AtomicU64::new(0);
 
-/// Whether the user's graphical session is a Wayland one: `WAYLAND_DISPLAY`
-/// or `XDG_SESSION_TYPE=wayland` say so; a process started outside the
-/// graphical session (a daemon launched over SSH or by systemd) finds the
-/// compositor's `wayland-0` socket in the runtime directory instead, unless
-/// the session type says X11.
-pub fn detect() -> bool {
-	let session_type = std::env::var_os("XDG_SESSION_TYPE");
-	std::env::var_os("WAYLAND_DISPLAY").is_some_and(|display| !display.is_empty())
-		|| session_type
-			.as_deref()
-			.is_some_and(|kind| kind == "wayland")
-		|| (session_type.as_deref().is_none_or(|kind| kind != "x11")
-			&& stencil_sys::user::runtime_dir().join("wayland-0").exists())
+/// Whether the graphical session `env` names is a Wayland one:
+/// `WAYLAND_DISPLAY` or `XDG_SESSION_TYPE=wayland` say so; an environment
+/// from outside the graphical session (a daemon launched over SSH, by
+/// systemd, or at login before the compositor) finds a compositor's socket
+/// in the runtime directory instead ([`compositor_listens`]), unless the
+/// session type says X11.
+pub fn detect(env: &SessionEnv) -> bool {
+	let kind = env.get("XDG_SESSION_TYPE");
+	env.get("WAYLAND_DISPLAY").is_some()
+		|| kind == Some("wayland")
+		|| (kind != Some("x11") && compositor_listens(&super::runtime_dir(env)))
+}
+
+/// Whether a Wayland compositor listens in runtime directory `dir`: any
+/// `wayland-*` socket there that takes a connection. A compositor takes the
+/// first free name, so not always `wayland-0` (Hyprland is often
+/// `wayland-1`); the `wayland-N.lock` beside each is a plain file, and a
+/// socket whose compositor is gone refuses.
+fn compositor_listens(dir: &Path) -> bool {
+	let Ok(entries) = std::fs::read_dir(dir) else {
+		return false;
+	};
+	entries.flatten().any(|entry| {
+		entry
+			.file_name()
+			.to_str()
+			.is_some_and(|name| name.starts_with("wayland-"))
+			&& UnixStream::connect(entry.path()).is_ok()
+	})
 }
 
 /// The one display a portal session offers (the host picks the monitor in
@@ -89,7 +108,8 @@ pub fn displays() -> Result<Vec<Display>, Failure> {
 	}])
 }
 
-/// Starts a portal session sharing into `sink`.
+/// Starts a portal session of the graphical session `env` names, sharing
+/// into `sink`.
 ///
 /// What the host's portal offers is checked here; the session itself starts
 /// on a thread of its own, since the host's sharing dialog may stay up for
@@ -102,7 +122,7 @@ pub fn displays() -> Result<Vec<Display>, Failure> {
 ///
 /// [`FailureKind::Unsupported`] without libpipewire, the session bus or the
 /// portal's `ScreenCast`; [`FailureKind::Other`] when a thread cannot start.
-pub fn open(display: &Display, sink: Sink) -> Result<Box<dyn Source>, Failure> {
+pub fn open(display: &Display, env: &SessionEnv, sink: Sink) -> Result<Box<dyn Source>, Failure> {
 	let _span = tracing::debug_span!("portal_open").entered();
 	if display.id != PORTAL_DISPLAY {
 		let asked = &display.id;
@@ -111,7 +131,7 @@ pub fn open(display: &Display, sink: Sink) -> Result<Box<dyn Source>, Failure> {
 	let lib = pipewire::Lib::get()?;
 	let status = Arc::new(Status::new(sink));
 	let (chores_tx, chores_rx) = flume::unbounded();
-	let portal = Arc::new(portal::Portal::connect(status.clone(), chores_tx.clone())?);
+	let portal = Arc::new(portal::Portal::connect(env, status.clone(), chores_tx.clone())?);
 	let plan = portal.plan()?;
 	let clipboard = plan
 		.clipboard
@@ -576,6 +596,35 @@ impl Lines {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_session_is_wayland_by_its_own_variables_or_any_compositor_socket() {
+		let dir = std::env::temp_dir().join(format!("stencil-screen-detect-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).expect("runtime directory");
+		let runtime = dir.to_str().expect("a UTF-8 temporary directory");
+		// A session with `vars` and that runtime directory: whatever this
+		// process's environment says, only the session's own decides.
+		let env = |vars: &[(&str, &str)]| {
+			vars
+				.iter()
+				.copied()
+				.chain([("XDG_RUNTIME_DIR", runtime)])
+				.collect::<SessionEnv>()
+		};
+		assert!(!detect(&env(&[])), "no variable and no compositor");
+		assert!(detect(&env(&[("WAYLAND_DISPLAY", "wayland-1")])));
+		assert!(detect(&env(&[("XDG_SESSION_TYPE", "wayland")])));
+		// A compositor under another name than `wayland-0`.
+		std::fs::write(dir.join("wayland-1.lock"), "").expect("lock file");
+		assert!(!detect(&env(&[])), "a lock file is no compositor");
+		let compositor =
+			std::os::unix::net::UnixListener::bind(dir.join("wayland-1")).expect("socket");
+		assert!(detect(&env(&[])));
+		assert!(!detect(&env(&[("XDG_SESSION_TYPE", "x11")])), "an X11 session, whatever listens");
+		drop(compositor);
+		assert!(!detect(&env(&[])), "a socket nobody listens on");
+		std::fs::remove_dir_all(&dir).expect("removing the runtime directory");
+	}
 
 	#[test]
 	fn buttons_are_evdev_codes() {

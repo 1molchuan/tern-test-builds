@@ -49,7 +49,7 @@ pub fn render(t: &Transcript) -> Vec<Node<Msg>> {
 		logo:     None,
 		fork:     true,
 	};
-	Main::new().nodes(t, &cx)
+	Main::new().nodes(t, &cx).child_nodes().to_vec()
 }
 
 /// Every node of `kind` in `node`'s subtree, depth first.

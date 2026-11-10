@@ -1104,6 +1104,11 @@ message Reply {
     uint32 windows = 2;
     optional string kept = 3;
   }
+  // The restart a `Relaunch` announced failed, with why: the window stays,
+  // on the daemon running its build (level 45).
+  message RestartFailed {
+    string error = 1;
+  }
   // The answer to `Request.Put`: the chunk is written; with `done` the
   // file is in place.
   message Put {
@@ -1308,6 +1313,8 @@ message Reply {
     Synced synced = 48;
     // Level 43.
     HostSettings host_settings = 49;
+    // Level 45.
+    RestartFailed restart_failed = 50;
   }
   reserved 17, 21;
 }

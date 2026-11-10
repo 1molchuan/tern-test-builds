@@ -70,7 +70,7 @@ pub(super) fn write_run(
 	style: &Style,
 	out: &mut String,
 ) -> (Vec<Range<usize>>, Option<(NodeType, u8)>) {
-	run(prev, nodes, style, out, false)
+	run(prev, nodes, style, out, false, false)
 }
 
 /// [`write_run`] of the document's last blocks: a fenced code block ending
@@ -81,19 +81,22 @@ pub(super) fn write_run_ending(
 	style: &Style,
 	out: &mut String,
 ) -> (Vec<Range<usize>>, Option<(NodeType, u8)>) {
-	run(prev, nodes, style, out, true)
+	run(prev, nodes, style, out, true, false)
 }
 
-/// [`write_run`]; `ends_doc`: the run ends the document.
+/// [`write_run`]; `ends_doc`: the run ends the document; `plain`: tables
+/// and code blocks as text ([`write_slice_text`]).
 fn run(
 	prev: Option<&Node>,
 	nodes: &[Node],
 	style: &Style,
 	out: &mut String,
 	ends_doc: bool,
+	plain: bool,
 ) -> (Vec<Range<usize>>, Option<(NodeType, u8)>) {
 	let mut w = Writer::new(style);
 	w.prev_list = prev.and_then(list_marker);
+	w.plain = plain;
 	let base = out.len();
 	let mut spans = Vec::with_capacity(nodes.len());
 	for (i, node) in nodes.iter().enumerate() {
@@ -120,6 +123,21 @@ fn list_marker(node: &Node) -> Option<(NodeType, u8)> {
 /// blocks; inline content as a paragraph, list items as a bulleted list,
 /// table rows or cells as a table.
 pub fn write_slice(slice: &Slice, style: &Style) -> String {
+	slice_text(slice, style, false)
+}
+
+/// [`write_slice`] as the text a reader of the rendered document sees.
+///
+/// What copying it takes: a table as its cells' text, tab-separated, a row
+/// a line, and a code block as its text without fences; everything else as
+/// Markdown (list markers, emphasis).
+pub fn write_slice_text(slice: &Slice, style: &Style) -> String {
+	slice_text(slice, style, true)
+}
+
+/// [`write_slice`], tables and code blocks as text when `plain`
+/// ([`write_slice_text`]).
+fn slice_text(slice: &Slice, style: &Style, plain: bool) -> String {
 	let content = &slice.content;
 	let Some(first) = content.first_child() else {
 		return String::new();
@@ -135,13 +153,27 @@ pub fn write_slice(slice: &Slice, style: &Style) -> String {
 		_ => {
 			let nodes: Vec<Node> = content.iter().cloned().collect();
 			let mut out = String::new();
-			write_blocks(&nodes, style, &mut out);
+			run(None, &nodes, style, &mut out, false, plain);
 			return out;
 		},
 	};
 	let mut out = String::new();
-	write_blocks(&[node], style, &mut out);
+	run(None, &[node], style, &mut out, false, plain);
 	out
+}
+
+/// Whether `node` is or holds a table or code block (what a plain writer
+/// writes as text, never from a source).
+fn holds_plain(node: &Node) -> bool {
+	let plain = |n: &Node| matches!(n.kind(), NodeType::Table | NodeType::CodeBlock);
+	let mut found = plain(node);
+	if !found && !node.is_textblock() {
+		node.descendants(&mut |n, _, _, _| {
+			found |= plain(n);
+			!found && !n.is_textblock()
+		});
+	}
+	found
 }
 
 /// Whether `node` is an empty paragraph (written as an empty line).
@@ -210,6 +242,8 @@ struct Writer<'a> {
 	autolink:   bool,
 	/// Inside a link's text.
 	in_link:    bool,
+	/// Tables and code blocks are written as text ([`write_slice_text`]).
+	plain:      bool,
 }
 
 impl<'a> Writer<'a> {
@@ -230,6 +264,7 @@ impl<'a> Writer<'a> {
 			mode: Line::Lines,
 			autolink: false,
 			in_link: false,
+			plain: false,
 		}
 	}
 
@@ -395,7 +430,10 @@ impl<'a> Writer<'a> {
 		let after_list = self.prev_list.is_some();
 		let ends_doc = self.ends_doc && self.delim.is_empty();
 		let reuse = node.source().filter(|s| {
-			!(joins || lead && s.starts_with('[') || node.kind() == NodeType::Heading)
+			!(joins
+				|| lead && s.starts_with('[')
+				|| node.kind() == NodeType::Heading
+				|| self.plain && holds_plain(node))
 				&& (node.kind() != NodeType::CodeBlock
 					|| ends_doc
 					|| code_source_stands(node, s, after_list))
@@ -602,6 +640,12 @@ impl<'a> Writer<'a> {
 	/// indented when written so and not empty.
 	fn code(&mut self, node: &Node) {
 		let text = node.text_content();
+		if self.plain {
+			if !text.is_empty() {
+				self.put_lines(&text);
+			}
+			return;
+		}
 		let (info, fence) = match node.attrs() {
 			Attrs::Code { info, fence } => (&**info, *fence),
 			_ => ("", Fence::Backtick(3)),
@@ -654,6 +698,10 @@ impl<'a> Writer<'a> {
 
 	/// A GFM table: the header row, the alignment row, the body rows.
 	fn table(&mut self, node: &Node) {
+		if self.plain {
+			self.table_text(node);
+			return;
+		}
 		let align: Arc<[Align]> = match node.attrs() {
 			Attrs::Table(a) => a.clone(),
 			_ => Arc::from([]),
@@ -690,6 +738,28 @@ impl<'a> Writer<'a> {
 						_ => " --- |",
 					});
 				}
+			}
+		}
+	}
+
+	/// A table as text: each row a line of its cells' text (tabs and line
+	/// breaks in a cell as spaces), separated by tabs.
+	fn table_text(&mut self, node: &Node) {
+		for (r, row) in node.content().iter().enumerate() {
+			if r > 0 {
+				self.newline();
+			}
+			self.line();
+			for (c, cell) in row.content().iter().enumerate() {
+				if c > 0 {
+					self.out.push('\t');
+				}
+				let text = cell.text_content();
+				self.out.extend(
+					text
+						.chars()
+						.map(|ch| if matches!(ch, '\t' | '\n') { ' ' } else { ch }),
+				);
 			}
 		}
 	}

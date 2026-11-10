@@ -481,7 +481,7 @@ impl WebView {
 }
 
 /// Whether `view` or a view inside it is first responder.
-fn holds_first_responder(view: &UIView) -> bool {
+pub(super) fn holds_first_responder(view: &UIView) -> bool {
 	// SAFETY: `isFirstResponder` takes nothing and returns a BOOL;
 	// `subviews` returns the view's subviews.
 	let (first, subviews) = unsafe {

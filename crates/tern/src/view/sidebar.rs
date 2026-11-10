@@ -1,5 +1,6 @@
 //! The sidebar: the vertical tab column (`vtabs`, while tabs are vertical):
-//! every session's tabs grouped by session, and the tab filter at its foot.
+//! every session's tabs grouped by session, the tab filter at its foot and,
+//! under it in studio, the inbox bell ([`inbox::foot_badge`]).
 //!
 //! `#sidebar` shows only with vertical tabs (`html.tabs-v`, `tabs.css`); the
 //! rows and the filter are `vtabs`'s.
@@ -24,7 +25,7 @@
 
 use stencil_ui::{Event, EventKind, TimerId};
 
-use super::{Tern, edge_panel::Hover, hosts, menus, vtabs};
+use super::{Tern, edge_panel::Hover, hosts, inbox, menus, vtabs};
 use crate::settings::Layout;
 
 /// Width of the strip an auto-hidden column leaves at the window's edge
@@ -60,12 +61,13 @@ pub struct Sidebar {
 	wait:   Option<TimerId>,
 }
 
-/// Mounts the tab list and the filter into `#sidebar`, and follows the
-/// pointer and focus for auto-hide.
+/// Mounts the tab list, the filter and studio's inbox bell into `#sidebar`,
+/// and follows the pointer and focus for auto-hide.
 pub fn mount(app: &mut Tern) {
 	let side = app.regions.sidebar;
 	vtabs::mount_list(app, side);
 	vtabs::mount_filter(app, side);
+	inbox::foot_badge(app, side);
 	let body = app.ui.body();
 	app.ui
 		.on(body, EventKind::PointerMove, |app: &mut Tern, ev: &mut Event| {

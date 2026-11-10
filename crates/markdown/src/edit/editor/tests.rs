@@ -535,6 +535,31 @@ fn a_drag_selects() {
 	assert_eq!(t.ed.copy_text().as_deref(), Some("ne two "));
 }
 
+/// Copy takes what the rendered document reads: a table's cells as
+/// tab-separated rows (an escaped pipe as the pipe it shows) and a code
+/// block's text without its fences, while list items keep their markers.
+#[test]
+fn copy_takes_tables_as_rows_of_cells_and_code_without_fences() {
+	const SRC: &str =
+		"- item\n\n| a | b |\n| --- | --- |\n| c \\| d | e |\n\n```tsx\nfunction()\n```\n";
+	let mut t = mount(SRC);
+	let at = |s: &str| SRC.find(s).expect("in the source");
+	let mut copy = |from: usize, to: usize| {
+		t.select(from, to);
+		t.ed.copy_text()
+	};
+	assert_eq!(copy(at("item"), at("item") + 4).as_deref(), Some("- item"));
+	assert_eq!(copy(at("b |"), at("b |") + 1).as_deref(), Some("b"), "inside one cell");
+	assert_eq!(copy(at("a |"), at("e |") + 1).as_deref(), Some("a\tb\nc | d\te"));
+	let code = at("function");
+	assert_eq!(copy(code, code + "function()".len()).as_deref(), Some("function()"));
+	assert_eq!(
+		copy(at("item"), code + "function()".len()).as_deref(),
+		Some("- item\n\na\tb\nc | d\te\n\nfunction()"),
+		"whole blocks are written as text too, never from their source"
+	);
+}
+
 #[test]
 fn composition_shows_preedit_then_commits_and_runs_rules() {
 	let mut t = mount("");

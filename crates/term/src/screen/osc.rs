@@ -704,10 +704,23 @@ fn path_from_osc7(url: &str) -> Option<(String, PathBuf)> {
 }
 
 /// A file URL's path as Windows names it: `/C:/x` is the drive path `C:\x`
-/// (RFC 8089's form for a drive letter), `//server/share` the UNC path
-/// `\\server\share`, and every `/` a `\`.
+/// (RFC 8089's form for a drive letter), `/c/x` (MSYS's, as Git Bash writes
+/// it) is `C:\x`, `//server/share` the UNC path `\\server\share`, and every
+/// `/` a `\`.
 fn windows_path(path: &str) -> String {
 	let bytes = path.as_bytes();
+	let msys = bytes.len() >= 2
+		&& bytes[0] == b'/'
+		&& bytes[1].is_ascii_alphabetic()
+		&& matches!(bytes.get(2), None | Some(b'/'));
+	if msys {
+		let mut native = format!("{}:", char::from(bytes[1].to_ascii_uppercase()));
+		native.push_str(&path[2..].replace('/', "\\"));
+		if native.len() == 2 {
+			native.push('\\');
+		}
+		return native;
+	}
 	let drive = bytes.len() >= 3
 		&& bytes[0] == b'/'
 		&& bytes[1].is_ascii_alphabetic()
@@ -1013,7 +1026,12 @@ mod tests {
 		assert_eq!(windows_path("/d:"), r"d:\");
 		assert_eq!(windows_path("/C:"), r"C:\");
 		assert_eq!(windows_path("//server/share/dir"), r"\\server\share\dir");
-		// Not a drive: a one-letter directory, or a colon further on.
+		// Git Bash's (MSYS) drive form.
+		assert_eq!(windows_path("/c/Users/me"), r"C:\Users\me");
+		assert_eq!(windows_path("/c"), r"C:\");
+		assert_eq!(windows_path("/d/"), r"D:\");
+		// Not a drive: a longer name, or a colon further on.
+		assert_eq!(windows_path("/cd/x"), r"\cd\x");
 		assert_eq!(windows_path("/C:x"), r"\C:x");
 		assert_eq!(windows_path("/tmp/x"), r"\tmp\x");
 		assert_eq!(windows_path("/"), r"\");

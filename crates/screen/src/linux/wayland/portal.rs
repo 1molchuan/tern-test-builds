@@ -41,7 +41,7 @@ use zbus::{
 };
 
 use super::{DEVICE_KEYBOARD, DEVICE_POINTER, Status, chores::Chore, options};
-use crate::{Failure, FailureKind};
+use crate::{Failure, FailureKind, proto::SessionEnv};
 
 /// The longest the host's sharing dialog may stay unanswered.
 pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(180);
@@ -170,10 +170,15 @@ pub struct Portal {
 }
 
 impl Portal {
-	/// Connects to the session bus and starts routing the portal's signals:
-	/// the session's end to `status`, clipboard signals to `chores`.
-	pub fn connect(status: Arc<Status>, chores: flume::Sender<Chore>) -> Result<Self, Failure> {
-		let address = session_bus();
+	/// Connects to the session bus of the graphical session `env` names and
+	/// starts routing the portal's signals: the session's end to `status`,
+	/// clipboard signals to `chores`.
+	pub fn connect(
+		env: &SessionEnv,
+		status: Arc<Status>,
+		chores: flume::Sender<Chore>,
+	) -> Result<Self, Failure> {
+		let address = session_bus(env);
 		let conn = {
 			// The connection's tasks and timers run on the shared I/O runtime.
 			let _runtime = stencil_io::io(Qos::User).enter();
@@ -593,13 +598,14 @@ fn route(
 	tracing::debug!("portal signals ended");
 }
 
-/// The session bus: `DBUS_SESSION_BUS_ADDRESS`, else the user's runtime
-/// directory's `bus` socket (a daemon started outside the session).
-fn session_bus() -> String {
-	std::env::var("DBUS_SESSION_BUS_ADDRESS")
-		.ok()
-		.filter(|address| !address.is_empty())
-		.unwrap_or_else(|| format!("unix:path={}/bus", stencil_sys::user::runtime_dir().display()))
+/// The session bus of the graphical session `env` names: its
+/// `DBUS_SESSION_BUS_ADDRESS`, else its runtime directory's `bus` socket (an
+/// environment from outside the session).
+fn session_bus(env: &SessionEnv) -> String {
+	env.get("DBUS_SESSION_BUS_ADDRESS").map_or_else(
+		|| format!("unix:path={}/bus", crate::linux::runtime_dir(env).display()),
+		str::to_owned,
+	)
 }
 
 /// A fresh `handle_token` / `session_handle_token` (a valid path element,
@@ -800,6 +806,19 @@ mod tests {
 		let ((code, results), _) = bytes.deserialize::<(u32, Results)>().expect("deserializes");
 		assert_eq!(code, 0);
 		results
+	}
+
+	#[test]
+	fn the_session_bus_is_the_named_sessions() {
+		let named: SessionEnv =
+			[("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/bus-7"), ("XDG_RUNTIME_DIR", "/run/user/7")]
+				.into_iter()
+				.collect();
+		assert_eq!(session_bus(&named), "unix:path=/tmp/bus-7");
+		// Without an address: the bus the user manager keeps in the
+		// session's runtime directory.
+		let bare: SessionEnv = [("XDG_RUNTIME_DIR", "/run/user/7")].into_iter().collect();
+		assert_eq!(session_bus(&bare), "unix:path=/run/user/7/bus");
 	}
 
 	#[test]

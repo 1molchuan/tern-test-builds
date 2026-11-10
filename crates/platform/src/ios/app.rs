@@ -204,6 +204,9 @@ define_class!(
 		fn did_become_active(&self, _scene: &UIScene) {
 			tracing::debug!("scene active");
 			deliver(Event::WindowFocus(true));
+			if let Some(view) = view() {
+				view.activated();
+			}
 		}
 
 		#[unsafe(method(sceneWillResignActive:))]

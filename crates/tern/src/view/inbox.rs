@@ -6,7 +6,9 @@
 //! carries the count in
 //! a pen-orange pip and toggles the popover. Rail's column draws it as a
 //! row like New tab and Files above it: the bell, Inbox, the count and the
-//! shortcut. The popover groups entries by
+//! shortcut. Studio with vertical tabs, whose bar is the column's head row,
+//! keeps a second badge at the column's foot ([`foot_badge`]) and shows that
+//! one. The popover groups entries by
 //! session (the current one first), one line each: kind icon · tab (and
 //! pane) · mono detail, then a repeat count and, outside headless runs, how
 //! long ago. ↑↓ (j/k) select, ↵ jumps to the pane (switching tab and
@@ -36,10 +38,11 @@ use stencil_ui::{
 };
 use stencil_window::grammar::Grammar;
 
-use super::{Tern, banners, commands::Command, menus, palette, picker, stage};
+use super::{Tern, banners, commands::Command, menus, palette, picker, stage, vtabs};
 use crate::{
 	inbox::{Entry, done_detail, exited_detail},
 	session::{Alert, Session},
+	settings::Layout,
 };
 
 /// Gap between the badge and the popover, and the popover and the window
@@ -152,6 +155,8 @@ pub struct Inbox {
 	list:    NodeId,
 	/// The tab bar badge.
 	bar:     Option<Badge>,
+	/// The vertical tab column's badge ([`foot_badge`]).
+	foot:    Option<Badge>,
 	/// Showing.
 	open:    bool,
 	/// The selected row (index into `rows`).
@@ -164,8 +169,27 @@ pub struct Inbox {
 	badged:  Option<usize>,
 }
 
-/// Mounts the count badge into `parent` (before `before`, else last).
+/// Mounts the tab bar's count badge into `parent` (before `before`, else
+/// last).
 pub fn badge(app: &mut Tern, parent: NodeId, before: Option<NodeId>) {
+	let badge = build(app, parent);
+	if before.is_some() {
+		app.ui.insert_before(parent, badge.button, before);
+	}
+	app.inbox.bar = Some(badge);
+}
+
+/// Mounts the count badge at the foot of the vertical tab column
+/// (`#sidebar`), which Studio shows in place of the tab bar's while its
+/// tabs are vertical (`studio.css`).
+pub fn foot_badge(app: &mut Tern, sidebar: NodeId) {
+	let badge = build(app, sidebar);
+	app.ui.add_class(badge.button, "tn-ib-foot");
+	app.inbox.foot = Some(badge);
+}
+
+/// Builds a count badge as `parent`'s last child.
+fn build(app: &mut Tern, parent: NodeId) -> Badge {
 	let ui = &mut app.ui;
 	let r = ui!(ui, parent =>
 		<button class="icon-btn tb-row tn-ib-badge" aria-label="Inbox" aria-haspopup="dialog"
@@ -177,24 +201,26 @@ pub fn badge(app: &mut Tern, parent: NodeId, before: Option<NodeId>) {
 			<Kbds keys={&Command::Inbox.keys()}/>
 		</button>
 	);
-	if before.is_some() {
-		ui.insert_before(parent, r.root, before);
-	}
-	app.inbox.bar = Some(Badge { button: r.root, pip: r.pip });
 	app.inbox.badged = None;
+	Badge { button: r.root, pip: r.pip }
 }
 
-/// The badge, once mounted (the update pill sits before it).
+/// The tab bar's badge, once mounted (the update pill sits before it).
 pub fn badge_button(app: &Tern) -> Option<NodeId> {
 	app.inbox.bar.map(|badge| badge.button)
 }
 
-/// The badge's bell, once mounted: banners fly into it and it swings as
-/// they land ([`land`]), wherever the badge's label puts it.
+/// The badge the chrome shows: the column's foot in Studio with vertical
+/// tabs (`studio.css`), else the tab bar's.
+fn current(app: &Tern) -> Option<Badge> {
+	let foot = super::shell::layout(app) == Some(Layout::Studio) && vtabs::vertical(app);
+	app.inbox.foot.filter(|_| foot).or(app.inbox.bar)
+}
+
+/// The shown badge's bell, once mounted: banners fly into it and it swings
+/// as they land ([`land`]), wherever the badge's label puts it.
 pub(super) fn bell(app: &Tern) -> Option<NodeId> {
-	app.inbox
-		.bar
-		.and_then(|badge| app.ui.children(badge.button).first().copied())
+	current(app).and_then(|badge| app.ui.children(badge.button).first().copied())
 }
 
 /// A long press on the bell (the phone): the Attention sheet with Carly's
@@ -250,7 +276,7 @@ pub fn open(app: &mut Tern) {
 	}
 	// The list shows what the banners announce.
 	banners::stow(app);
-	let badge = badge_button(app);
+	let badge = current(app).map(|badge| badge.button);
 	let popover = Popover::new()
 		.anchor(PopoverAnchor::Point(0.0, 0.0))
 		.dismiss(PopoverDismiss::Light { invoker: badge })
@@ -323,8 +349,8 @@ pub fn sync(app: &mut Tern) {
 		app.inbox.badged = Some(count);
 		sync_badges(app, count, grew);
 	}
-	if let Some(badge) = app.inbox.bar {
-		let open = app.inbox.open || super::attention::is_open(app);
+	let open = app.inbox.open || super::attention::is_open(app);
+	for badge in [app.inbox.bar, app.inbox.foot].into_iter().flatten() {
 		app.ui.toggle_class(badge.button, "on", open);
 		app.ui
 			.set_attr(badge.button, "aria-expanded", if open { "true" } else { "false" });
@@ -340,7 +366,7 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// Shows `count` on the badge. The pip pops in when it appears because the
+/// Shows `count` on both badges. The pip pops in when it appears because the
 /// count `grew` (shown at once otherwise), then rolls its digits as the
 /// count changes.
 fn sync_badges(app: &mut Tern, count: usize, grew: bool) {
@@ -349,22 +375,22 @@ fn sync_badges(app: &mut Tern, count: usize, grew: bool) {
 		0 => (format!("Nothing needs you  {keys}"), String::from("Inbox")),
 		n => (format!("{n} need attention  {keys}"), format!("Inbox, {n} need attention")),
 	};
-	if let Some(badge) = app.inbox.bar {
+	let text = if count > 99 {
+		String::from("99+")
+	} else {
+		count.to_string()
+	};
+	for badge in [app.inbox.bar, app.inbox.foot].into_iter().flatten() {
 		let ui = &mut app.ui;
 		ui.toggle_class(badge.button, "has", count > 0);
-		ui.set_attr(badge.button, "title", title);
-		ui.set_attr(badge.button, "aria-label", label);
+		ui.set_attr(badge.button, "title", title.clone());
+		ui.set_attr(badge.button, "aria-label", label.clone());
 		let appears = ui.attr(badge.pip, "hidden").is_some();
 		ui.set_attr(badge.pip, "hidden", count == 0);
 		if count == 0 {
 			ui.remove_class(badge.pip, "pop");
-			return;
+			continue;
 		}
-		let text = if count > 99 {
-			String::from("99+")
-		} else {
-			count.to_string()
-		};
 		ui.set_text(badge.pip, &text);
 		if appears {
 			ui.clear_glyph_effects(badge.pip);
@@ -377,12 +403,9 @@ fn sync_badges(app: &mut Tern, count: usize, grew: bool) {
 /// ([`super::banners`]): the count grows (its pip pops in, or rolls its
 /// digits and bumps) and the bell swings.
 pub(super) fn land(app: &mut Tern) {
-	let shown = app
-		.inbox
-		.bar
-		.is_some_and(|b| app.ui.attr(b.pip, "hidden").is_none());
+	let shown = current(app).is_some_and(|b| app.ui.attr(b.pip, "hidden").is_none());
 	sync(app);
-	let Some(badge) = app.inbox.bar.filter(|_| !app.ui.reduced_motion) else {
+	let Some(badge) = current(app).filter(|_| !app.ui.reduced_motion) else {
 		return;
 	};
 	let sway = TimingFunction::CubicBezier(0.37, 0.0, 0.63, 1.0);
@@ -724,14 +747,12 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	ev.stop();
 }
 
-/// Puts the popover under the badge, its right edge on the badge's, kept
+/// Puts the popover under the shown badge, its right edge on the badge's, kept
 /// inside the window (above the badge when it would run off the bottom;
 /// the top-right corner when no badge shows).
 fn place(app: &mut Tern) {
 	let root = app.inbox.root;
-	let anchor = app
-		.inbox
-		.bar
+	let anchor = current(app)
 		.map(|b| app.ui.rect(b.button))
 		.filter(|r| r.w > 0.0 && r.h > 0.0);
 	app.ui.style(root).clear(P::MaxHeight);
@@ -905,4 +926,60 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"entries": entries,
 		"banners": banners::state(app),
 	})
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+	use std::path::PathBuf;
+
+	use super::*;
+	use crate::settings::{Settings, TabOrientation};
+
+	fn app(layout: Layout, tabs: TabOrientation) -> Tern {
+		let settings = Settings { layout, tabs, ..Settings::default() };
+		Tern::new(Session::new(settings, PathBuf::from("/tmp"), true))
+	}
+
+	#[test]
+	fn studio_with_vertical_tabs_keeps_the_bell_at_the_columns_foot() {
+		let mut app = app(Layout::Studio, TabOrientation::Vertical);
+		let foot = app.inbox.foot.expect("a foot badge");
+		let bar = app.inbox.bar.expect("a bar badge");
+		assert_eq!(app.ui.parent(foot.button), Some(app.regions.sidebar));
+		assert_eq!(bell(&app), app.ui.children(foot.button).first().copied());
+		assert_ne!(foot.button, bar.button);
+
+		sync_badges(&mut app, 3, true);
+		for badge in [foot, bar] {
+			assert_eq!(app.ui.text_content(badge.pip), "3");
+			assert!(app.ui.attr(badge.pip, "hidden").is_none());
+			let label = app
+				.ui
+				.attr(badge.button, "aria-label")
+				.and_then(|v| v.text());
+			assert_eq!(label.as_deref(), Some("Inbox, 3 need attention"));
+		}
+	}
+
+	#[test]
+	fn other_chromes_keep_the_bell_in_the_tab_bar() {
+		for (layout, tabs) in [
+			(Layout::Studio, TabOrientation::Horizontal),
+			(Layout::Rail, TabOrientation::Vertical),
+			(Layout::Float, TabOrientation::Horizontal),
+		] {
+			let app = app(layout, tabs);
+			let bar = app.inbox.bar.expect("a bar badge");
+			assert!(
+				app.ui
+					.inclusive_ancestors(bar.button)
+					.all(|n| n != app.regions.sidebar)
+			);
+			assert_eq!(
+				bell(&app),
+				app.ui.children(bar.button).first().copied(),
+				"{layout:?} {tabs:?}"
+			);
+		}
+	}
 }

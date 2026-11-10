@@ -639,6 +639,15 @@ pub fn terminal(app: &mut Tern) {
 		|s| s.native_editing,
 		|s, v| s.native_editing = v,
 	);
+	switch(
+		app,
+		sec,
+		"Autocorrect in chat",
+		"The keyboard corrects words and suggests the next one in omp's and agent chats' composers, \
+		 as in a messaging app. Off, what you type goes in as typed.",
+		|s| s.chat_autocorrect,
+		|s, v| s.chat_autocorrect = v,
+	);
 
 	let sec = section(app, "Prompt");
 	switch(

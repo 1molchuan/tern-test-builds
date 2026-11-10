@@ -1819,9 +1819,15 @@ impl Session {
 		// iOS runs no programs of its own: this device's panes wait for a host.
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		if host == hosts::LOCAL {
-			pane.error = Some(String::from(
-				"Shells run on your hosts: add a machine running `tern remote serve` (⌃⌘N)",
+			let keys = crate::view::keymap::shown_label(&crate::view::keymap::Action::Run(
+				crate::view::commands::Command::AddRemoteHost,
 			));
+			let base = "Shells run on your hosts: add a machine running `tern remote serve`";
+			pane.error = Some(if keys.is_empty() {
+				base.to_owned()
+			} else {
+				format!("{base} ({keys})")
+			});
 			return;
 		}
 		if unreachable {

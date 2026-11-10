@@ -69,5 +69,8 @@ fn a_finger_reaches_the_agents_chip_and_passes_the_room_beside_it() {
 	let [left, top, _, height] = rect(&mut session, "[data-role='omp.hud']");
 	assert!(left + 24.0 < x, "the HUD row at {left} leaves room before the chip at {x}");
 	let hit = under(&mut session, left + 12.0, top + height / 2.0);
-	assert!(!hit.contains(".sf-dock"), "a finger beside the chips lands on {hit}, not the transcript");
+	assert!(
+		!hit.contains(".sf-dock"),
+		"a finger beside the chips lands on {hit}, not the transcript"
+	);
 }

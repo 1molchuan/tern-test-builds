@@ -5,7 +5,11 @@
 //! answers) scroll, and its actions stay at its foot.
 //!
 //! Headless: omp's three-question ask (`omp-panel-ask-multi.jsonl`) in the
-//! lower pane of a 760×600 window split down.
+//! lower pane of a 760×600 window split down, then an ask whose question
+//! runs to several paragraphs (`omp-panel-ask-tall.jsonl`), which used to
+//! push Submit and Skip off the ask's foot, in the composer's place: the
+//! question scrolls instead, and the composer's model and effort chips, which
+//! went with the composer, stay in sight in the ask's footer.
 //!
 //! An ask written as an HTML form (`omp-panel-ask-form.jsonl`: six tabs,
 //! sentence-long question labels) keeps what the user is on in sight: the
@@ -69,6 +73,13 @@ fn play(fixture: &str, until: u32) -> String {
 	format!("surface-play {:?} until {until}", path.display().to_string())
 }
 
+/// The control line that plays recording `fixture` on from after frame
+/// `from` up to frame `until`, in the pane already playing it.
+fn resume(fixture: &str, from: u32, until: u32) -> String {
+	let path = checkout::crate_dir().join("goldens/fixtures").join(fixture);
+	format!("surface-play {:?} from {from} until {until}", path.display().to_string())
+}
+
 /// Asserts the ask lies inside the lower pane with its actions at its foot.
 fn assert_inside(session: &mut Session<Tern>, tab: &str) {
 	const ASK: &str = ".sf-col[data-role='omp.editor.ask']";
@@ -104,6 +115,33 @@ fn a_tall_ask_stays_inside_a_split_pane() {
 		run(&mut session, line);
 	}
 	assert_inside(&mut session, "Review");
+
+	// The composer, its bar, then an ask with a long question in its place,
+	// in a fresh window: a replay leaves the replaced program's empty dock
+	// in the pane.
+	const TALL: &str = "omp-panel-ask-tall.jsonl";
+	const ASK: &str = ".sf-col[data-role='omp.editor.ask']";
+	drop(session);
+	let mut session = boot("dock-ask-tall");
+	for line in ["ready", "split down", &play(TALL, 1), "wait 500", &resume(TALL, 1, 2), "wait 500"]
+	{
+		run(&mut session, line);
+	}
+	assert_inside(&mut session, "a long question");
+	let ask = spans(&mut session, ASK)[0];
+	let question = spans(&mut session, &format!("{ASK} > [data-role='omp.ask.question']"))[0];
+	assert!(
+		question.1 - question.0 >= 20.0 && question.0 >= ask.0,
+		"the question spans {question:?} in an ask at {ask:?}"
+	);
+	const FOOT: &str = "> [data-role='omp.actions']";
+	let actions = spans(&mut session, &format!("{ASK} {FOOT}"))[0];
+	let [_, top, width, height] =
+		rects(&mut session, &format!("{ASK} {FOOT} > .sf-ask-bar .sf-ask-model"))[0];
+	assert!(
+		width > 0.0 && height > 0.0 && top >= actions.0 && top + height <= actions.1 + 0.5,
+		"the model chip is {width}×{height} at {top}, outside the ask's actions at {actions:?}"
+	);
 }
 
 #[test]

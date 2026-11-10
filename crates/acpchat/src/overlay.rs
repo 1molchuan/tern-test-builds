@@ -306,7 +306,8 @@ pub struct Button<'a> {
 	pub primary: bool,
 }
 
-/// The row of buttons at the bottom of an ask sheet (`omp.actions`).
+/// The row of buttons at the bottom of an ask sheet (`omp.actions`): the
+/// body's last child, or the overlay's `foot` (which keys it `foot`).
 pub fn actions_row(key: &str, buttons: &[Button<'_>]) -> Node<Msg> {
 	ui::row()
 		.align("center")

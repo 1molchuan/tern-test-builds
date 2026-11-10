@@ -11,6 +11,8 @@
 //! [`crate::Display::height`]); only frame tiles speak the frame's pixels,
 //! which [`Event::Started`] sizes (smaller when the frame fits a viewer).
 
+use std::collections::BTreeMap;
+
 use prost::Message as _;
 use stencil_color::Rgb8;
 
@@ -22,6 +24,64 @@ use crate::{
 
 /// Most frames a server keeps in flight without an [`Request::Ack`].
 pub const WINDOW: u64 = 2;
+
+/// The variables that say which graphical session a Linux process is in:
+/// where its compositor, X server and D-Bus session bus are, and what
+/// desktop it is.
+const SESSION_VARS: [&str; 7] = [
+	"WAYLAND_DISPLAY",
+	"DISPLAY",
+	"XDG_SESSION_TYPE",
+	"XDG_CURRENT_DESKTOP",
+	"DBUS_SESSION_BUS_ADDRESS",
+	"XDG_RUNTIME_DIR",
+	"HYPRLAND_INSTANCE_SIGNATURE",
+];
+
+/// A graphical session on a Linux host, as a process in it names it.
+///
+/// The variables are `WAYLAND_DISPLAY`, `DISPLAY`, `XDG_SESSION_TYPE`,
+/// `XDG_CURRENT_DESKTOP`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR` and
+/// `HYPRLAND_INSTANCE_SIGNATURE`.
+///
+/// A host shares the session its own process is in unless the viewer names
+/// one ([`Open::session`]): a host started before the compositor (a daemon
+/// at login) or outside it (over SSH) has none of these variables, or stale
+/// ones, for as long as it runs, while a window on its machine has them
+/// right.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionEnv(BTreeMap<String, String>);
+
+impl SessionEnv {
+	/// The session this process is in.
+	pub fn current() -> Self {
+		SESSION_VARS
+			.iter()
+			.filter_map(|&name| Some((name, std::env::var(name).ok()?)))
+			.collect()
+	}
+
+	/// Variable `name`, when the session sets it.
+	pub fn get(&self, name: &str) -> Option<&str> {
+		self.0.get(name).map(String::as_str)
+	}
+}
+
+/// The session the (name, value) pairs describe; an empty value is a
+/// variable that is not set.
+impl<K: Into<String>, V: Into<String>> FromIterator<(K, V)> for SessionEnv {
+	fn from_iter<I: IntoIterator<Item = (K, V)>>(vars: I) -> Self {
+		Self(
+			vars
+				.into_iter()
+				.filter_map(|(name, value)| {
+					let value: String = value.into();
+					(!value.is_empty()).then(|| (name.into(), value))
+				})
+				.collect(),
+		)
+	}
+}
 
 /// What a session shares and how.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -35,6 +95,10 @@ pub struct Open {
 	/// Photographic tiles may go as JPEG (a link where bandwidth counts);
 	/// otherwise every tile is lossless.
 	pub lossy:   bool,
+	/// The graphical session to share, named by a viewer on the host itself;
+	/// `None`: the one the host's own process is in. Only a Linux host
+	/// reads it.
+	pub session: Option<SessionEnv>,
 }
 
 /// Viewer → host.
@@ -419,6 +483,13 @@ impl From<&Request> for pb::Request {
 				display: open.display.clone(),
 				fit:     open.fit.map(Into::into),
 				lossy:   open.lossy,
+				session: open.session.as_ref().map(|session| pb::SessionEnv {
+					vars: session
+						.0
+						.iter()
+						.map(|(name, value)| (name.clone(), value.clone()))
+						.collect(),
+				}),
 			}),
 			Request::Fit(fit) => Kind::Fit(request::Fit { size: fit.map(Into::into) }),
 			Request::Ack(seq) => Kind::Ack(request::Ack { seq: *seq }),
@@ -460,6 +531,7 @@ impl TryFrom<pb::Request> for Request {
 				display: m.display,
 				fit:     m.fit.map(Into::into),
 				lossy:   m.lossy,
+				session: m.session.map(|session| session.vars.into_iter().collect()),
 			}),
 			Kind::Fit(m) => Self::Fit(m.size.map(Into::into)),
 			Kind::Ack(m) => Self::Ack(m.seq),
@@ -583,7 +655,17 @@ mod tests {
 				display: Some("é 1".into()),
 				fit:     Some([1280, 720]),
 				lossy:   true,
+				session: None,
 			}),
+			Request::Open(Open {
+				session: Some(
+					[("WAYLAND_DISPLAY", "wayland-1"), ("XDG_RUNTIME_DIR", "/run/user/1000")]
+						.into_iter()
+						.collect(),
+				),
+				..Open::default()
+			}),
+			Request::Open(Open { session: Some(SessionEnv::default()), ..Open::default() }),
 			Request::Fit(None),
 			Request::Fit(Some([640, 400])),
 			Request::Ack(u64::MAX - 3),
@@ -682,6 +764,37 @@ mod tests {
 		for event in events() {
 			let bytes = encoded(&event, Event::encode);
 			assert_eq!(Event::decode(&bytes), Ok(event));
+		}
+	}
+
+	#[test]
+	fn a_session_env_holds_the_variables_that_are_set() {
+		let session: SessionEnv = [("WAYLAND_DISPLAY", "wayland-1"), ("DISPLAY", "")]
+			.into_iter()
+			.collect();
+		assert_eq!(session.get("WAYLAND_DISPLAY"), Some("wayland-1"));
+		assert_eq!(session.get("DISPLAY"), None, "an empty variable is not set");
+		assert_eq!(session.get("XDG_SESSION_TYPE"), None);
+		// An older viewer names no session; a newer one's survives the wire.
+		let old = pb::Request {
+			kind: Some(request::Kind::Open(request::Open {
+				display: None,
+				fit:     None,
+				lossy:   false,
+				session: None,
+			})),
+		};
+		assert_eq!(Request::decode(&old.encode_to_vec()), Ok(Request::Open(Open::default())));
+		let open = Request::Open(Open { session: Some(session), ..Open::default() });
+		assert_eq!(Request::decode(&encoded(&open, Request::encode)), Ok(open));
+	}
+
+	#[test]
+	fn this_process_names_its_own_session() {
+		let own = SessionEnv::current();
+		for name in SESSION_VARS {
+			let set = std::env::var(name).ok().filter(|value| !value.is_empty());
+			assert_eq!(own.get(name), set.as_deref(), "{name}");
 		}
 	}
 

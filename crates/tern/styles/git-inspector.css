@@ -1467,9 +1467,9 @@
 	}
 	.ki-cm-sum {
 		display: flex;
-		align-items: center;
+		align-items: flex-start;
 		gap: 8px;
-		height: 34px;
+		min-height: 34px;
 	}
 	.ki-summary,
 	.ki-desc {
@@ -1480,14 +1480,7 @@
 		padding: 0;
 		background: transparent;
 	}
-	.ki-summary {
-		flex: 1;
-		min-width: 0;
-		height: 34px;
-		font: 550 14px/34px var(--sans);
-		letter-spacing: -0.01em;
-		color: var(--t1);
-	}
+	.fld.fld-area.ki-sum-frame,
 	.fld.fld-area.ki-desc-frame {
 		padding: 0;
 		gap: 0;
@@ -1497,9 +1490,25 @@
 			box-shadow: none;
 		}
 	}
+	/* The fields grow a line at a time (`--fld-rows`, the text's lines up
+	 * to the field's cap) and scroll past it. */
+	.fld.fld-area.ki-sum-frame {
+		flex: 1;
+		min-width: 0;
+	}
+	.ki-sum-frame .fld-area-input.ki-summary {
+		width: 100%;
+		height: calc(var(--fld-rows, 1) * 1.42em + 14px);
+		min-height: 34px;
+		padding: 7px 0;
+		font: 550 14px/1.42 var(--sans);
+		letter-spacing: -0.01em;
+		color: var(--t1);
+	}
 	.ki-desc-frame .fld-area-input.ki-desc {
 		width: 100%;
-		height: 52px;
+		height: calc(var(--fld-rows, 2) * 1.5em + 6px);
+		min-height: 52px;
 		padding-bottom: 6px;
 		font: 13px/1.5 var(--sans);
 		color: var(--t2);
@@ -1511,7 +1520,7 @@
 	}
 	.ki-count72 {
 		flex: none;
-		font: 500 10.5px/1 var(--mono);
+		font: 500 10.5px/34px var(--mono);
 		color: var(--t4);
 		font-variant-numeric: tabular-nums;
 		pointer-events: none;

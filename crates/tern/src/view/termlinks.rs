@@ -1190,11 +1190,36 @@ fn scan(
 			end: cells[end],
 			link,
 		};
+		let url_at = |at: usize| {
+			let cell = cells[at];
+			let row = r.checked_add(u16::try_from(cell / width).ok()?)?;
+			screen.url_at(row, u16::try_from(cell % width).ok()?)
+		};
 		// URLs first: what they hold is no path.
 		let urls = out.len();
 		let mut j = 0;
-		while j + 3 <= chars.len() && out.len() < MAX_MARKS {
-			if chars[j..j + 3] != [':', '/', '/'] {
+		while j < chars.len() && out.len() < MAX_MARKS {
+			if !chars[j..].starts_with(&[':', '/', '/']) {
+				// A URL written without a scheme starts a word; the screen
+				// tells which are (and opens them with the `http://` it adds).
+				if (j == 0 || !chars[j - 1].is_alphanumeric())
+					&& chars[j].is_ascii_alphanumeric()
+					&& let Some(url) = url_at(j).filter(|u| !u.hyperlink)
+					&& let Some(text) = url.url.strip_prefix("http://")
+				{
+					// Its cells are the text matched, not the URL's length; a
+					// URL the screen continued past this line ends with it.
+					let n = chars[j..]
+						.iter()
+						.zip(text.chars())
+						.take_while(|&(&a, b)| a == b)
+						.count();
+					if n > 0 && (n == text.chars().count() || j + n == chars.len()) {
+						out.push(mark(j, j + n, Link::Url { url: url.url, hyperlink: false }));
+						j += n;
+						continue;
+					}
+				}
 				j += 1;
 				continue;
 			}
@@ -1204,13 +1229,7 @@ fn scan(
 			{
 				s -= 1;
 			}
-			let cell = cells[s];
-			let url = (s < j)
-				.then(|| {
-					let row = r.checked_add(u16::try_from(cell / width).ok()?)?;
-					screen.url_at(row, u16::try_from(cell % width).ok()?)
-				})
-				.flatten();
+			let url = (s < j).then(|| url_at(s)).flatten();
 			let Some(url) = url else {
 				j += 3;
 				continue;
@@ -1362,4 +1381,37 @@ pub fn held(app: &mut Tern, id: u64, x: f32, y: f32) -> Option<(Link, Rect)> {
 	m.press(ui, None);
 	let k = m.at(x, y)?;
 	Some((m.marks[k].link.clone(), m.rect(k)?))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// The URL marks [`scan`] finds on a 30×3 screen showing `text`: their
+	/// first and after-last cells and URLs.
+	fn urls(text: &str) -> Vec<(u32, u32, String)> {
+		let mut screen = Screen::new(30, 3);
+		screen.feed(text.as_bytes());
+		let key = ScanKey { version: 0, offset: 0, history: 0, cols: 30, rows: 3 };
+		let mut out = Vec::new();
+		let (mut line, mut written) = (Row::default(), String::new());
+		scan(&mut out, &mut line, &mut written, &screen, key, hosts::LOCAL, None, Path::new("/"));
+		out.into_iter()
+			.filter_map(|m| match m.link {
+				Link::Url { url, .. } => Some((m.start, m.end, url)),
+				Link::Path { .. } => None,
+			})
+			.collect()
+	}
+
+	#[test]
+	fn a_url_without_a_scheme_marks_its_cells() {
+		assert_eq!(urls("see www.example.com now"), [(4, 19, "http://www.example.com".to_owned())]);
+		assert_eq!(urls("go https://www.example.com"), [(
+			3,
+			26,
+			"https://www.example.com".to_owned()
+		)]);
+		assert_eq!(urls("www.conf and a.www.example.com"), []);
+	}
 }

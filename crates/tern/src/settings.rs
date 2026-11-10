@@ -1283,6 +1283,11 @@ pub struct Settings {
 	/// (`view::composer`); off, and while the program edits in Vim mode,
 	/// every key is the program's.
 	pub native_editing:          bool,
+	/// The text system corrects words and suggests the next one as you type
+	/// in chat composers (omp's and agent chats'), as in a messaging app; off,
+	/// their field turns `spellcheck` off and keyboards type what you tap.
+	/// On by default.
+	pub chat_autocorrect:        bool,
 	/// Markdown headings on surfaces: annotated at body size, or sized;
 	/// `None` follows the chat style ([`Headings::of`]).
 	pub surface_headings:        Option<Headings>,
@@ -1696,6 +1701,7 @@ impl Default for Settings {
 			plugins_disabled: Vec::new(),
 			native_completion: true,
 			native_editing: true,
+			chat_autocorrect: true,
 			surface_headings: None,
 			surface_diffs: DiffLayout::default(),
 			surface_tab_width: TAB_WIDTH,
@@ -2586,6 +2592,18 @@ mod tests {
 		assert_eq!(Settings::parse(&json), settings);
 		assert_eq!(Settings::parse(br#"{"font_weight": 2000}"#).font_weight, WEIGHT_RANGE.1);
 		assert_eq!(Settings::parse(b"{}").font_weight, DEFAULT_WEIGHT);
+	}
+
+	#[test]
+	fn chat_autocorrect_defaults_on_and_round_trips_off() {
+		assert!(Settings::default().chat_autocorrect);
+		assert!(Settings::parse(b"{}").chat_autocorrect);
+		let settings = Settings { chat_autocorrect: false, ..Settings::default() };
+		let changes = settings.changes().expect("json");
+		assert_eq!(changes, serde_json::json!({"chat_autocorrect": false}));
+		let json = serde_json::to_vec(&settings).expect("serialize");
+		assert_eq!(Settings::parse(&json), settings);
+		assert!(!Settings::parse(br#"{"chat_autocorrect": false}"#).chat_autocorrect);
 	}
 
 	#[test]

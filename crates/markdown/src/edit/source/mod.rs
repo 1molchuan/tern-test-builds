@@ -64,7 +64,7 @@ pub use self::{
 	parse::{OPTIONS, Parsed, parse},
 	style::Style,
 	sync::{Source, TextEdit},
-	write::{write, write_blocks, write_slice},
+	write::{write, write_blocks, write_slice, write_slice_text},
 };
 #[cfg(doc)]
 use super::Node;

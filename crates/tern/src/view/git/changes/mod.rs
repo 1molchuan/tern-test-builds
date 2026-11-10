@@ -497,4 +497,35 @@ mod tests {
 		assert_eq!(repo.git(&["log", "-1", "--format=%s"]).trim(), "add staged file");
 		assert_eq!(repo.git(&["status", "--porcelain"]).trim(), "");
 	}
+
+	/// A description without a summary keeps Commit off and the note says
+	/// why; typing a summary turns Commit on and the note goes. A pasted
+	/// line break in the summary becomes a space.
+	#[test]
+	fn commit_off_says_why() {
+		let repo = TempRepo::new("why");
+		let mut app = changes_app(&repo.0);
+		let one = |app: &Tern, selector: &str| {
+			let found = app.ui.query_all(selector).expect("selector");
+			assert_eq!(found.len(), 1, "{selector}");
+			found[0]
+		};
+		let (note, commit, body) =
+			(one(&app, ".ki-cm-note"), one(&app, ".ki-commit"), one(&app, ".ki-desc"));
+		assert!(!app.ui.has_class(note, "show"), "an empty form generates the message");
+
+		app.ui.focus(body);
+		input(&mut app, InputEvent::Text(String::from("Why it changed")));
+		assert!(app.ui.has_class(note, "show"));
+		assert_eq!(app.ui.text_content(note), "Add a summary to commit.");
+		assert!(app.ui.attr(commit, "disabled").is_some());
+
+		let field = summary_field(&app);
+		app.ui.focus(field);
+		input(&mut app, InputEvent::Paste(String::from("fix: one\nline")));
+		assert_eq!(app.ui.input_value(field), "fix: one line");
+		assert_eq!(shown_repo(&app).composer.summary, "fix: one line");
+		assert!(!app.ui.has_class(note, "show"));
+		assert!(app.ui.attr(commit, "disabled").is_none());
+	}
 }

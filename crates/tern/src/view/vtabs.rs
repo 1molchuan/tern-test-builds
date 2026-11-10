@@ -300,8 +300,15 @@ fn heads(s: &Session) -> Vec<Head> {
 
 /// The groups for the session and `query`, by host (in host order), then in
 /// switcher order: the order stays put as sessions are switched. `picked`:
-/// the tabs picked together ([`tabbar::picked`]).
-fn groups(s: &Session, query: &str, picked: &[u64]) -> Vec<Group> {
+/// the tabs picked together ([`tabbar::picked`]). A plugin's
+/// `tern.chrome.tab_title` titles the rows where it gives one.
+fn groups(
+	s: &Session,
+	plugins: &crate::plugins::Window,
+	query: &str,
+	picked: &[u64],
+) -> Vec<Group> {
+	let retitle = plugins.formatters().tab;
 	let mut spaces: Vec<_> = s.spaces.iter().collect();
 	let rank = |host: HostId| {
 		s.hosts()
@@ -322,11 +329,17 @@ fn groups(s: &Session, query: &str, picked: &[u64]) -> Vec<Group> {
 				.filter_map(|(nth, i)| {
 					let tab = &s.tabs[i];
 					let deck = Deck::of(s, tab);
-					let title = deck.beside(if s.settings.layout == Layout::Studio {
-						s.tab_caption(tab)
-					} else {
-						s.tab_title(tab)
-					});
+					let title = retitle
+						.then(|| plugins.tab_title(&crate::plugins::TabInput::of(s, tab)))
+						.flatten()
+						.unwrap_or_else(|| {
+							if s.settings.layout == Layout::Studio {
+								s.tab_caption(tab)
+							} else {
+								s.tab_title(tab)
+							}
+						});
+					let title = deck.beside(title);
 					let option = ListboxRow { label: title, ..ListboxRow::default() };
 					let hits = option.matches(query)?.hits;
 					Some(Row {
@@ -378,7 +391,7 @@ pub fn sync(app: &mut Tern) {
 	let query = app.ui.input_value(app.vtabs.input).trim().to_owned();
 	let mut next = Shown {
 		heads: heads(&app.session),
-		groups: groups(&app.session, &query, &tabbar::picked(app)),
+		groups: groups(&app.session, &app.plugins, &query, &tabbar::picked(app)),
 		query,
 		collapsed: folded(&app.session),
 	};

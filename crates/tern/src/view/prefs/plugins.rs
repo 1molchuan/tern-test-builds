@@ -153,11 +153,18 @@ fn folder(app: &mut Tern, sec: NodeId) {
 			<button class="btn sm" on:click={|app: &mut Tern, _| open_folder(app)}><i:open/>"Open plugins folder"</button>
 		);
 	}
-	#[cfg(any(target_os = "ios", target_os = "android"))]
+	#[cfg(target_os = "ios")]
 	{
 		let ui = &mut app.ui;
 		ui!(ui, sec =>
-			<div class="pf-status"><i:info/><span>"Add plugins in the Files app: On My iPad › Tern › Plugins"</span></div>
+			<div class="pf-status"><i:info/><span>"Add plugins in the Files app: On My iPhone or On My iPad › Tern › Plugins"</span></div>
+		);
+	}
+	#[cfg(target_os = "android")]
+	{
+		let ui = &mut app.ui;
+		ui!(ui, sec =>
+			<div class="pf-status"><i:info/><span>"Add plugins to Tern's Documents › Plugins folder"</span></div>
 		);
 	}
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]

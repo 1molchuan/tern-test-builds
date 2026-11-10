@@ -2723,7 +2723,7 @@ mod tests {
 			logo:     None,
 			fork:     true,
 		};
-		Main::new().nodes(t, &cx)
+		Main::new().nodes(t, &cx).child_nodes().to_vec()
 	}
 
 	/// The node with TSP id `id` (`main.<key>.<key>…`) among the `main`
@@ -2865,8 +2865,8 @@ mod tests {
 			logo:     None,
 			fork:     true,
 		};
-		let nodes = Main::new().nodes(&t, &cx);
-		let tool = find(&nodes[1], "tool").expect("a tool node");
+		let main = Main::new().nodes(&t, &cx);
+		let tool = find(&main.child_nodes()[1], "tool").expect("a tool node");
 		let props = tool.props();
 		assert_eq!(props["role"], "omp.tool.edit");
 		assert_eq!(props["status"], "done");
@@ -3234,8 +3234,8 @@ mod tests {
 			logo:     None,
 			fork:     true,
 		};
-		let nodes = Main::new().nodes(&t, &cx);
-		let keys = nodes[1]
+		let main = Main::new().nodes(&t, &cx);
+		let keys = main.child_nodes()[1]
 			.child_nodes()
 			.iter()
 			.filter(|n| n.kind() == "tool")

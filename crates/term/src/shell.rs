@@ -2135,7 +2135,8 @@ mod tests {
 	/// `-T`. Anything else is a connection, logged to `$FAKE_LOG` with the
 	/// TERM it got; one that is to be shared (`-M`) leaves its socket and runs
 	/// its command as the host's login shell would, in `$FAKE_HOME`, unless
-	/// `$FAKE_DOWN` has it fail the way an unreachable host does.
+	/// `$FAKE_DOWN` has it fail the way an unreachable host does, or
+	/// `$FAKE_DROP` the way a connection lost before the command does.
 	#[cfg(unix)]
 	const FAKE_SSH: &str = r#"#!/bin/sh
 if [ "$1" = -G ]; then
@@ -2158,7 +2159,11 @@ for a in "$@"; do
 	previous=$a last=$a
 done
 case " $* " in
-	*" -M "*) : > "$socket"; HOME=$FAKE_HOME exec sh -c "$last" ;;
+	*" -M "*)
+		: > "$socket"
+		[ -z "$FAKE_DROP" ] || exit 255
+		HOME=$FAKE_HOME exec sh -c "$last"
+		;;
 esac
 "#;
 
@@ -2204,6 +2209,20 @@ esac
 		/// Runs `ssh args`, stdin not a terminal, `down` as [`FAKE_SSH`] has
 		/// it: the exit status, each connection made and what was printed.
 		fn run(&self, args: &[&str], down: bool) -> (Option<i32>, Vec<String>, String) {
+			let mut env = self.pane().to_vec();
+			if down {
+				env.push(("FAKE_DOWN", "1"));
+			}
+			self.run_in(&env, args)
+		}
+
+		/// TERM and TERMINFO as a pane has them.
+		fn pane(&self) -> [(&str, &str); 2] {
+			[("TERM", "xterm-kitty"), ("TERMINFO", self.terminfo.to_str().expect("UTF-8 path"))]
+		}
+
+		/// [`Self::run`] in the environment `env` instead of a pane's.
+		fn run_in(&self, env: &[(&str, &str)], args: &[&str]) -> (Option<i32>, Vec<String>, String) {
 			let _ = fs::remove_file(&self.log);
 			let path = format!(
 				"{}:{}",
@@ -2216,14 +2235,10 @@ esac
 				.args(args)
 				.env_clear()
 				.env("PATH", path)
-				.env("TERM", "xterm-kitty")
-				.env("TERMINFO", &self.terminfo)
 				.env("FAKE_LOG", &self.log)
 				.env("FAKE_HOME", &self.host)
+				.envs(env.iter().copied())
 				.stdin(std::process::Stdio::null());
-			if down {
-				command.env("FAKE_DOWN", "1");
-			}
 			let out = command.output().expect("run ssh.sh");
 			let calls = fs::read_to_string(&self.log).unwrap_or_default();
 			(
@@ -2304,6 +2319,59 @@ esac
 		// Not tried again.
 		let (_, calls, stderr) = rig.run(&["-tt", "box"], false);
 		assert_eq!(calls, [format!("TERM=xterm-256color {SEND_ENV} -tt box")]);
+		assert!(stderr.is_empty(), "{stderr}");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_that_loses_the_connection_while_copying_tries_again_next_time() {
+		let rig = SshRig::new("ssh-drop");
+		let mut env = rig.pane().to_vec();
+		env.push(("FAKE_DROP", "1"));
+
+		// Nothing was learned about the host: this session goes without the
+		// entry, and no record keeps the next from trying.
+		let (_, calls, stderr) = rig.run_in(&env, &["-tt", "box"]);
+		assert_eq!(calls.len(), 2, "{calls:#?}");
+		assert!(
+			calls[1].starts_with("TERM=xterm-256color -o ControlMaster=no -S /tmp/ssh-terminfo."),
+			"{}",
+			calls[1]
+		);
+		assert!(stderr.contains("TERM=xterm-256color"), "{stderr}");
+		assert_eq!(rig.hosts(), "");
+
+		let (_, calls, _) = rig.run(&["-tt", "box"], false);
+		assert_eq!(calls.len(), 2, "{calls:#?}");
+		assert!(calls[1].starts_with("TERM=xterm-kitty "), "{}", calls[1]);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn ssh_without_the_terminfo_entry_here_uses_xterm_256color() {
+		let rig = SshRig::new("ssh-no-entry");
+		let empty = rig.root.join("empty");
+		fs::create_dir_all(&empty).expect("empty TERMINFO");
+		let empty = empty.to_str().expect("UTF-8 path");
+		let term = ("TERM", "xterm-kitty");
+
+		// TERMINFO lost on the way to ssh (`sudo`, `env -i`), or the entry
+		// gone from it: no host can be given it, so none is sent its name.
+		for env in [&[term][..], &[term, ("TERMINFO", empty)]] {
+			let (status, calls, stderr) = rig.run_in(env, &["-tt", "box"]);
+			assert_eq!(status, Some(0));
+			assert_eq!(calls, [format!("TERM=xterm-256color {SEND_ENV} -tt box")]);
+			assert!(stderr.contains("TERM=xterm-256color"), "{stderr}");
+		}
+		assert_eq!(rig.hosts(), "");
+
+		// A session without a pseudoterminal sends no TERM, and another
+		// terminal's is the user's to choose.
+		let (_, calls, stderr) = rig.run_in(&[term], &["box", "uptime"]);
+		assert_eq!(calls, ["TERM=xterm-kitty box uptime"]);
+		assert!(stderr.is_empty(), "{stderr}");
+		let (_, calls, stderr) = rig.run_in(&[("TERM", "vt100")], &["-tt", "box"]);
+		assert_eq!(calls, ["TERM=vt100 -tt box"]);
 		assert!(stderr.is_empty(), "{stderr}");
 	}
 

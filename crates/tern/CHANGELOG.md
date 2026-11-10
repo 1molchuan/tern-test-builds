@@ -13,6 +13,89 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Guides for using tmux inside Tern and for Tern on iPhone, iPad and Android; Connect from mobile says where to get the phone app
+- Forget a saved computer that isn't connected: Settings › Hosts, "Forget saved host…" in the palette, or `tern remote forget ADDRESS`
+- Move a computer up or down in the hosts list from its settings page or its long-press menu
+
+#### iOS & Android
+
+- Fonts you put in the Files app under On My iPhone › Tern › Fonts can be chosen in the Font setting (iPhone and iPad)
+- Settings › Terminal › Autocorrect in chat turns off autocorrect and word suggestions in agent chat composers
+
+### Fixed
+
+- Selecting a URL and right-clicking offers Open link in Tern, Open link in browser and Copy link; double-clicking a URL selects all of it; `www.` addresses and `localhost:<port>` in terminal output are links
+- Markdown and other text files reload once a write settles instead of on every partial write, and the changed-on-disk bar appears once
+- Scrolling over large Mermaid diagrams in Markdown no longer stutters
+- Studio shows the Inbox bell again: at the foot of the side tab column, or in the title bar with top tabs
+- No more repeated or empty system notifications, and no Carly notifications while another Tern window is in front
+- Tern no longer signs you out of Stencil when it briefly can't read your saved sign-in
+- A session whose panes all fail to restore opens with a fresh tab instead of an empty session, also on the phone
+- A failed restart after an update no longer leaves a window naming panes that are gone, and says why the restart failed
+- Pasting a copied file, such as a `.csv` from Finder, pastes its path instead of attaching the file's icon as an image
+- bash: prompt marks survive themes that redraw the prompt, the command you typed is the one reported even when history skips it, Tab no longer prints an error on macOS's bash 3.2, and window titles show the whole command line
+- Copying rendered Markdown tables and code blocks gives their text (cells separated by tabs, code without fences) instead of pipes and fences
+- Pressing ⌘F (Ctrl+Shift+F) again selects the previous search term so you can type over it
+- The commit summary and description grow with their text, and a disabled Commit says why (nothing staged, or no summary)
+- Local `.html` files opened from the Files pane, the palette, `tern open` or a drop show the rendered page instead of the source
+- The Copied toast shows above dialogs instead of behind them
+- Tern reopens maximized if you closed it maximized, and un-maximizing puts it back where its normal window was
+- The tab close button is easier to click
+- Scrollbars in Settings and the file browser are visible in dark themes
+- Slow scrolling in Settings, notes and chats no longer shimmers
+- Hovering themes in Settings previews them without stalling the window
+- Settings › Agents groups each agent's switches under its name, with labels saying what each one does
+- The pairing screen, palette and notebook notes no longer assume an iPhone, and hints show the shortcuts your keyboard uses
+
+#### omp & agent chats
+
+- Long agent chats stay responsive while streaming instead of slowing down as the conversation grows
+- The model and thinking-effort chips stay visible while omp asks a question
+- A long question in omp's question form shrinks and scrolls, so Submit and Skip stay visible, and the form no longer blurs the chat behind it
+- With a very long command, an approval's Deny and Choose buttons stay in view; the command scrolls in its own box (also on phones)
+- omp's browser tools reach a Tern window even when the first window is closed or isn't the one showing omp
+- A reply from Tern no longer lands on the shell's command line after omp exits
+- Console style: status lines above the composer, such as autoresearch, line up with the chat, and the selected row's ❯ in Background jobs is centered
+
+#### Plugins
+
+- `tern.chrome.tab_title` also renames tabs in the vertical sidebar
+- A slow timer callback no longer drops the other timers due at the same moment; they run when its pause ends
+- A click action named `copy` reaches the plugin when Tern has nothing to copy
+- `tern plugin link` no longer reloads the plugin when `git` touches the `.git` folder
+- Links in a plugin's own `tern-<plugin>://` scheme that nothing claims are dropped instead of raising a "no application" dialog on macOS
+
+#### Remote
+
+- `ssh` from a pane no longer sends a terminal type the computer doesn't know ("unknown terminal type", garbled input) when Tern can't install its own there: it falls back to `xterm-256color` and says so
+- Pairing a phone no longer hangs when another Tern holds the pairing file
+- When a computer doesn't answer, the error says a computer running a Tern older than 0.9.9 must be updated there (`tern remote update`) or set up again
+- Opening a file on a remote Windows computer from a Mac or Linux machine no longer doubles the folder in its path
+
+#### Windows
+
+- Paths printed as `/C:/…`, by omp among others, open when clicked
+- With Git Bash as the shell, the Files panel follows the shell's folder instead of closing
+- Ctrl+Shift+V and Shift+Insert paste into a text field of an omp popup (`/tree` label, `/model`) instead of the chat composer (also on Linux)
+
+#### Linux
+
+- Screen blocks and computer use work on Hyprland (Omarchy) and other Wayland desktops when Tern's background service started before the desktop was ready
+- KDE session variables such as `KDE_SESSION_VERSION` reach the shell, so `xdg-open` works on Plasma
+- Side tabs in Rail no longer leave an empty band at the top when the system title bar is used (also on Windows)
+- The audio and video hint names WPE WebKit 2.54 or later instead of a package it no longer needs
+
+#### iOS & Android
+
+- Typing and the keyboard come back after switching away from Tern, or between sessions and panes, without restarting
+- Disconnect on a computer keeps it saved; a new Forget asks before removing it
+- Long-pressing the chat composer offers Paste, and a screenshot on the clipboard can be pasted
+- In agent chats, a key row with Tab and a newline key shows above the keyboard: accept `/` and `@` completions and add line breaks without sending
+- The keyboard comes up for fields in agent forms such as omp's `/btw` follow-up, and a tap in the margin around a plugin block no longer raises it
+- Links written without a scheme get the tap underline, and the selection menu offers link items when the selection is a URL
+
 ## 0.9.15
 
 ### Added

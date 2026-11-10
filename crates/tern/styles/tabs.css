@@ -243,6 +243,14 @@ html.lay-rail.tabs-v {
 		align-items: flex-end;
 		padding: calc(var(--tn-rail-top) / var(--tn-zoom, 1)) 6px 2px 10px;
 	}
+	/* only macOS's traffic lights (a --tl-inset) need the band; elsewhere without drawn
+	   controls it shrinks to a margin */
+	&:not(.csd, .csd-tl) {
+		--tn-rail-top: max(
+			calc(6px * var(--tn-zoom, 1)),
+			min(calc(52px * var(--tn-zoom, 1)), calc(var(--tl-inset, 0px) * 1000))
+		);
+	}
 	.tb-in {
 		flex-direction: row;
 		align-items: center;
@@ -758,6 +766,7 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 	flex: none;
 	width: 16px;
 	height: 16px;
+	position: relative;
 	margin: 0 -5px 0 auto;
 	padding: 0;
 	border: 0;
@@ -771,6 +780,12 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease),
 		transform 0.3s var(--out);
+	/* the hit area reaches 24px around the 16px look */
+	&::after {
+		content: '';
+		position: absolute;
+		inset: -4px;
+	}
 	.ico {
 		width: 10px;
 		height: 10px;

@@ -155,7 +155,8 @@ pub fn mount(app: &mut Tern) {
 }
 
 /// Opens the bar on the focused pane (moves it there when open on
-/// another) and focuses the query.
+/// another), focuses the query and selects it, so typing replaces the
+/// last search.
 pub fn open(app: &mut Tern) {
 	let Some(id) = app.session.focus_id() else {
 		return;
@@ -171,6 +172,7 @@ pub fn open(app: &mut Tern) {
 	docked(app, on_phone);
 	sync(app);
 	app.ui.focus(input);
+	app.ui.select_input(input);
 	apply(app);
 }
 
@@ -525,5 +527,37 @@ fn bar_keydown(app: &mut Tern, ev: &mut Event) {
 		close(app);
 		ev.prevent();
 		ev.stop();
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	/// The query, selected (anchor, caret) in the bar's field.
+	fn selection(app: &Tern) -> (usize, usize) {
+		let input = app.ui.node(app.find.input).input();
+		(input.anchor(), input.caret())
+	}
+
+	/// Find again on an open bar selects the query kept from the last
+	/// search, so typing replaces it.
+	#[test]
+	fn opening_again_selects_the_query() {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		open(&mut app);
+		set_query(&mut app, "needle");
+		assert_eq!(selection(&app), (6, 6));
+		open(&mut app);
+		assert!(is_open(&app));
+		assert_eq!(app.ui.input_value(app.find.input), "needle");
+		assert_eq!(selection(&app), (0, 6));
+		close(&mut app);
+		open(&mut app);
+		assert_eq!(selection(&app), (0, 6));
 	}
 }

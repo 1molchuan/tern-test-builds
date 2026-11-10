@@ -218,7 +218,9 @@ fn click<A: HasUi>(app: &mut A, target: NodeId) {
 /// open context menus on the secondary `PointerDown`): the assistive
 /// `ShowContextMenu` action and a touch's long press. A text field's own
 /// context menu, unless a handler prevented the press, is the system edit
-/// menu ([`field_menu`]). Returns whether a handler ran.
+/// menu ([`field_menu`]), as is a press inside the focused input's host
+/// text (a composer the app edits itself, [`super::HostText`]). Returns
+/// whether a handler ran.
 pub(super) fn context_menu<A: HasUi>(
 	app: &mut A,
 	target: NodeId,
@@ -242,11 +244,14 @@ pub(super) fn context_menu<A: HasUi>(
 		.inclusive_ancestors(target)
 		.find(|&n| field::is_field(doc, n))
 		.filter(|&n| doc.focused() == Some(n) && !disabled(doc, n));
-	if let Some(node) = focused
-		&& !down.is_prevented()
-	{
+	if down.is_prevented() {
+		return ran;
+	}
+	if let Some(node) = focused {
 		let rect = doc.input.caret.unwrap_or([pos[0], pos[1], 0.0, 0.0]);
 		field_menu(doc, node, rect);
+	} else if let Some(node) = super::touch::host_frame(doc, pos) {
+		super::handles::show_menu(doc, super::handles::Owner::Host(node));
 	}
 	ran
 }

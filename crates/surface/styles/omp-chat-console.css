@@ -1098,6 +1098,14 @@
 .sf-chat-console .sf-row[data-role='omp.track'] {
 	margin: 0 0 6px calc(max(0px, (100% - 1040px) / 2) + var(--cn-gut));
 }
+/* an extension's widget over the composer (autoresearch's status line or card) keeps the
+   transcript's measure: its text starts and ends with the chat's */
+.sf-chat-console.sf-dock [data-role^='omp.widget.'] {
+	flex: none;
+	box-sizing: border-box;
+	width: calc(min(100%, 1040px) - var(--cn-gut));
+	margin: 0 0 6px calc(max(0px, (100% - 1040px) / 2) + var(--cn-gut));
+}
 .sf-chat-console .sf-row:is([data-role='omp.hud.pill'], [data-role='omp.queue.item']) {
 	height: calc(var(--sf-lh) + 4px);
 	border-radius: 4px;
@@ -2376,6 +2384,11 @@
 	color: var(--accent);
 	pointer-events: none;
 }
+/* a panel sheet's own caret inset (omp-panels.css) outranks the rule above: ❯ stays centered */
+.sf-chat-console .sf-overlay[data-role^='omp.overlay.'] .sf-ov-card .sf-list .sf-item.sel::after {
+	top: 50%;
+	bottom: auto;
+}
 .sf-chat-console .sf-ov-card .sf-list .sf-item {
 	padding-left: calc(3 * var(--sf-cw));
 }
@@ -3410,7 +3423,12 @@
 .sf-chat-console .sf-list[data-role='omp.ask.options'] .sf-item .sf-item-ic {
 	display: none;
 }
-.sf-chat-console .sf-list[data-role='omp.ask.options'] .sf-item.sel::after {
+.sf-chat-console .sf-list[data-role='omp.ask.options'] .sf-item.sel::after,
+.sf-chat-console
+	.sf-overlay[data-role^='omp.overlay.']
+	.sf-ov-card
+	.sf-list[data-role='omp.ask.options']
+	.sf-item.sel::after {
 	top: 3px;
 	margin-top: 0;
 }

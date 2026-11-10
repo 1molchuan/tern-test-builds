@@ -1581,6 +1581,9 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 			}
 			for p in &w.plugins {
 				for ready in p.vm.ready() {
+					let Some(ready) = p.vm.unpaused(ready) else {
+						continue;
+					};
 					let vm::Ready { hook, func, args, .. } = ready;
 					invoke(p, app, hook, CALL, &func, |_| Ok(MultiValue::from_vec(args)), |_| Ok(()));
 				}
@@ -1692,6 +1695,51 @@ mod tests {
 		);
 		assert!(!files_button(&mut app, "probe", "missing", &files), "no such button");
 		assert!(!files_button(&mut app, "nobody", "probe", &files), "no such plugin");
+	}
+
+	/// The vertical sidebar's rows take their titles from
+	/// `tern.chrome.tab_title`, as the horizontal tabs do.
+	#[test]
+	fn the_tab_title_formatter_titles_the_vertical_sidebar() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let entry = r#"
+			local tern = require("tern")
+			tern.chrome.tab_title(function(tab) return "Formatted" end)
+		"#;
+		std::fs::write(dir.path().join("window.luau"), entry).expect("entry");
+		let package = Package {
+			dir:      dir.path().to_path_buf(),
+			manifest: manifest::Manifest {
+				schema: 1,
+				id: String::from("titles"),
+				name: String::from("Titles"),
+				version: String::from("0.1.0"),
+				window: Some(String::from("window.luau")),
+				..manifest::Manifest::default()
+			},
+			css:      String::new(),
+		};
+		let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
+		let plugin =
+			WindowPlugin::start(&package, "window.luau", &paths, "test", stencil_thread::Wake::Noop)
+				.expect("the entry loads");
+		let settings =
+			Settings { tabs: crate::settings::TabOrientation::Vertical, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.plugins = Window { plugins: vec![plugin], live: true, ..Window::default() };
+		app.plugins.rebuild();
+		app.render();
+		let labels: Vec<String> = app
+			.ui
+			.query_all(".tn-vt [aria-label]")
+			.expect("parses")
+			.into_iter()
+			.filter_map(|n| app.ui.attr(n, "aria-label")?.text().map(|t| t.into_owned()))
+			.collect();
+		assert!(
+			labels.iter().any(|l| l.starts_with("Formatted")),
+			"a sidebar row shows the formatted title: {labels:?}"
+		);
 	}
 
 	/// `tern.chrome.program_icon` choices reach the session once read, the

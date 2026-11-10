@@ -4020,8 +4020,9 @@ fn overscroll_stretches_with_resistance_and_springs_back() {
 	let over = app.ui.node(s).input.overscroll[1];
 	assert!(over < -20.0 && over > -60.0, "resisted: {over}");
 	assert_eq!(scroll_top(&app, s), 0.0, "the offset stays in range");
-	assert_eq!(app.ui.node(s).painted_scroll(), [0.0, over]);
-	assert!((app.ui.rect(items[0]).y + over).abs() < 1e-3, "painted pulled down");
+	let painted = crate::paint::geometry::snap(over);
+	assert_eq!(app.ui.node(s).painted_scroll(), [0.0, painted], "whole px");
+	assert!((app.ui.rect(items[0]).y + painted).abs() < 1e-3, "painted pulled down");
 
 	send(&mut app, touch_move(1, 50.0, 50.0), Some(items[0]));
 	let back = app.ui.node(s).input.overscroll[1];
@@ -4332,6 +4333,40 @@ fn a_host_text_handle_drag_delivers_select() {
 	let menu = app.ui.input.edit_menu.take().expect("the edit menu");
 	assert!(menu.copy && menu.cut && menu.paste && menu.select_all, "{menu:?}");
 	assert_eq!(menu.rect, [0.0, 0.0, 80.0, 20.0], "over the selection");
+}
+
+/// A long press on a composer the app edits itself (a `role=textbox` it
+/// reports as the focused input's host text) offers the field's edit menu
+/// with Paste, as a text field's does.
+#[test]
+fn a_long_press_in_host_text_offers_paste() {
+	let mut app = app();
+	let body = app.ui.body();
+	let area = el(&mut app, body, Tag::Textarea);
+	let composer = el(&mut app, body, Tag::Div);
+	app.ui.set_attr(composer, "role", "textbox");
+	app.ui
+		.on(composer, EventKind::PointerDown, |_: &mut App, e: &mut Event| e.keep_focus());
+	app.ui.focus(area);
+	app.ui.update(0.0);
+	app.ui.host.caps.edit_menus = true;
+	app.ui.set_host_text(
+		area,
+		Some(HostText {
+			text:      "hello".into(),
+			selection: (5, 5),
+			frame:     gfx::Rect::new(0.0, 0.0, 110.0, 20.0),
+			caret:     gfx::Rect::new(50.0, 0.0, 2.0, 20.0),
+			lines:     Vec::new(),
+		}),
+	);
+	send(&mut app, touch_down(1, 20.0, 10.0), Some(composer));
+	app.ui.update(tuning().long_press_ms);
+	crate::run_callbacks(&mut app);
+	send(&mut app, touch_up(1, 20.0, 10.0), Some(composer));
+	assert_eq!(app.ui.focused(), Some(area));
+	let menu = app.ui.input.edit_menu.take().expect("the edit menu");
+	assert!(menu.paste && menu.select_all && !menu.copy && !menu.cut, "{menu:?}");
 }
 
 /// Copy with a text field holding the keys but nothing selected in it (a

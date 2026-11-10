@@ -350,6 +350,8 @@ pub enum Command {
 	NewSessionOnHost,
 	/// Pick a remote host to disconnect from.
 	DisconnectHost,
+	/// Pick a saved host that is not connected to forget.
+	ForgetHost,
 	/// Pick a remote host running an older Tern to update.
 	UpdateRemoteHost,
 	/// Send the active tab — its checkouts, panes and omp conversations — to a
@@ -458,7 +460,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 216] = [
+	pub const ALL: [Self; 217] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -479,6 +481,7 @@ impl Command {
 		Self::ConnectMobile,
 		Self::NewSessionOnHost,
 		Self::DisconnectHost,
+		Self::ForgetHost,
 		Self::UpdateRemoteHost,
 		Self::SendToCloud,
 		Self::BringBackFromCloud,
@@ -856,6 +859,7 @@ impl Command {
 			Self::ConnectMobile => "Connect from mobile…",
 			Self::NewSessionOnHost => "New session on host…",
 			Self::DisconnectHost => "Disconnect from host…",
+			Self::ForgetHost => "Forget saved host…",
 			Self::UpdateRemoteHost => "Update remote host…",
 			Self::SendToCloud => "Send to cloud",
 			Self::BringBackFromCloud => "Bring back from cloud",
@@ -923,6 +927,7 @@ impl Command {
 			Self::MoveTabLeft => &["up"],
 			Self::MoveTabRight => &["down"],
 			Self::ReleaseScreen => &["release", "escape", "view only", "remote control"],
+			Self::ForgetHost => &["remove", "delete", "remote"],
 			Self::InstallOmp | Self::CheckOmpUpdates | Self::StopManagingOmp => {
 				&["oh-my-pi", "agent", "coding agent", "path"]
 			},
@@ -1106,6 +1111,7 @@ impl Command {
 			Self::ConnectMobile => "connect_mobile",
 			Self::NewSessionOnHost => "new_session_on_host",
 			Self::DisconnectHost => "disconnect_host",
+			Self::ForgetHost => "forget_host",
 			Self::UpdateRemoteHost => "update_remote_host",
 			Self::SendToCloud => "send_to_cloud",
 			Self::BringBackFromCloud => "bring_back_from_cloud",
@@ -1342,6 +1348,7 @@ impl Command {
 			Self::AddRemoteHost | Self::NewSessionOnHost => Icon::Plus,
 			Self::ConnectMobile => Icon::Smartphone,
 			Self::DisconnectHost => Icon::X,
+			Self::ForgetHost => Icon::Trash,
 			Self::UpdateRemoteHost => Icon::Download,
 			Self::SendToCloud => Icon::Rocket,
 			Self::BringBackFromCloud => Icon::Download,
@@ -1453,6 +1460,8 @@ impl Command {
 			Self::UpdateRemoteHost => hosts::update::any(app),
 			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 			Self::UpdateRemoteHost => false,
+			// A window that saves the hosts it adds (a browser tab has none).
+			Self::ForgetHost => cfg!(not(target_arch = "wasm32")) && !app.session.is_ephemeral(),
 			// A machine that serves its sessions: macOS, Linux and Windows.
 			Self::ConnectMobile => {
 				cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
@@ -2096,6 +2105,10 @@ impl Command {
 			},
 			Self::DisconnectHost => {
 				hosts::open_pick(app, hosts::Pick::Disconnect);
+				return;
+			},
+			Self::ForgetHost => {
+				hosts::open_pick(app, hosts::Pick::Forget);
 				return;
 			},
 			Self::UpdateRemoteHost => {
