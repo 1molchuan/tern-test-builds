@@ -21,89 +21,43 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- **A finishing pass on the interface**: buttons, tabs, rows and thumbnails across Tern react the moment you point at or press them and ease out when you leave
-- A clicked row shows only its highlight; the focus ring appears when you move with the keyboard
-- The focused pane stands out at a glance: unfocused panes and their headers step back together
-- Menus, completion lists, find bars and popovers float on the same tinted glass as the command palette, with shortcuts drawn as keycaps
-- The command palette and right-click menus on panes and tabs appear instantly, and a menu fades out once you choose from it
-- Confirming a destructive action shows a red-tinted button instead of a solid red one; Return still confirms
-- Tooltips appear at once when you move from one control to the next
-- The hover highlight glides between neighbouring toolbar buttons instead of flashing off and on
-- Text fields show focus as a thin accent line instead of a glow
-- Segmented controls share one look across Tern, and their thumb slides to the new choice
-- Mission Control's thumbnails grow to fill the window, and the selected thumbnail wears a quieter ring
-- The Tiles layout gives every pane a visible edge in light themes, and the gap between panes highlights while you resize
-- Settings opens a little quicker and fades out when closed, and its switches swell under the pointer
-- Streaming chats, the Files pane and Quick Look do less work each frame, so Tern stays more responsive while agents work
-
-#### Tabs
-
-- Tabs are evenly spaced, and Rail's active tab stands out in light themes
-- Float layout: the tab bar is a capsule, with its tabs and tools rounded to match
-- Rail layout: the shortcuts beside New tab, Files and Inbox stay quiet until you point at their row
-- The Find button stays lit while the find bar is open
-
-#### omp & agent chats
-
-- A command's output glides open and closed, Running eases into Done, and Send and Stop cross-fade in place
-- New messages resolve where they stand instead of sliding up
-- Tool cards, code blocks and the composer stand out from the page in light themes
-- Agent and model details keep each fact whole, and a value that does not fit goes under its label
-- Unavailable actions such as Revive look unavailable, and Kill reads as a danger action
-- omp's settings keep their pages on one row at any width
-
-#### Carly
-
-- Messages fade out under Carly's name card and message field instead of showing through them
-- A failed answer shows the service's message in an error box, and steps glide open and closed
-
-#### Git
-
-- The diff header's controls read as one set and stay in view in a narrow window
-- Moving through commits with J and K no longer replays the inspector's entrance or leaves fading highlights
-- Dialogs open with a quiet focused field, and a button that cannot submit looks disabled
-
-#### Files
-
-- A long folder name in the Files header keeps its ending when the buttons appear
-- A filter that matches nothing says which key clears it
-
-#### SQLite, notebooks and boards
-
-- SQLite's filter row stays quiet until you point at, type in or use a filter
+- **A finishing pass on the interface**: buttons, tabs, rows and thumbnails across Tern react the moment you point at or press them
+- Tern stays more responsive while agents work
+- Menus, completion lists, find bars and popovers float on the same glass as the command palette, with shortcuts drawn as keycaps
+- The command palette and right-click menus appear instantly, and tooltips show at once as you move between controls
+- The focused pane stands out at a glance
+- A clicked row shows only its highlight (the focus ring appears when you move with the keyboard), and text fields show focus as a thin accent line
+- Light themes: Tiles panes have a visible edge, and Rail's active tab and the tool cards, code blocks and composer in agent chats stand out
+- Float layout: the tab bar is a capsule
+- Mission Control's thumbnails grow to fill the window
+- Agent chats: command output glides open and closed, and new messages appear in place instead of sliding up
+- Carly shows the service's message when an answer fails
 - The process monitor shows CPU and GPU as bars until there is history to graph
-- Board cards lift under the pointer, and lanes make room while you drag a card
-- A quick notebook cell no longer flashes the running color
 
 ### Fixed
 
 - Closing every tab shows "No terminals open" with a New tab button instead of a blank window
-- A shell that exits in a pane you are looking at says so once, in the pane, without a second notice at the bottom
-- The find bar no longer drifts while you step through matches or jumps away over a command's output
-- The inbox opens exactly under the bell instead of a few pixels past the window's edge
+- A shell that exits in the pane you are looking at is reported once instead of twice
+- The find bar no longer drifts while you step through matches
+- The inbox opens under the bell instead of past the window's edge
+- Banners and the inbox no longer cut off a command's exit code and duration
 - The command palette no longer repeats a pane's name when it matches its folder
-- Banners and the inbox keep a command's exit code and duration whole when the line is too long
-- Settings: the page icons no longer wrap onto a second row, and Appearance no longer shows a cut-off row above the theme gallery
-- The Files button keeps its highlight while the pointer is over it
-- What you type to Carly sits in the middle of her bar again instead of pressed against its top edge
-- The vertical tab list no longer slides in when a window opens with it
-- A tab being dragged no longer lets the titles under it show through in light themes
-- Studio layout: menus float on glass like every other layout's, and Mission Control keeps clear of the title bar
-- The profiler's Idle switch looks like a switch again
-- A notice keeps its title on one line; the detail moves under it when both do not fit
-- Accent buttons glow in the theme's own color instead of blue
+- Settings' page icons no longer wrap onto a second row
+- Studio layout: Mission Control keeps clear of the title bar
+- What you type to Carly is centered in her bar again
+
+#### omp & agent chats
+
+- An agent's question form looks like a form again instead of terminal text, and scrolls to the field and question tab you are on
+- The question form's Review shows each answer under its question instead of squeezing it out
 - omp shows a turn's elapsed time once instead of twice
-- A form an agent asks you to fill in reads as a form again: its question as the title over prose and labelled fields, not monospaced terminal text
-- An agent's question tabs scroll to the one you are on when there are more than fit, and Review shows each answer under its question instead of squeezing it out
-- A tall question form scrolls to the field it puts the cursor in instead of leaving it below the fold
-- Spine chat style: the answer you picked in an agent's question shows its dot again
 
 #### iOS & Android
 
-- The sidebar switches to the tab or pane you choose after you touched a canvas, a board or a file, instead of staying on it
+- A tab or pane chosen in the sidebar now shows even after you touched a canvas, a board or a file
 - The first tap after swiping a row in the sidebar or in Hosts is no longer ignored
-- The agents chip above a chat's composer opens the agent hub again when you tap it, and lists the agents to jump to when you hold it
-- An autocorrection that finishes the word you typed no longer doubles its ending, as in becaus → becausee (Android)
+- Tapping the agents chip above a chat's composer opens the agent hub again, and holding it lists the agents
+- An autocorrection that completes the word you typed no longer doubles its ending (Android)
 
 ## 0.9.14
 
