@@ -1043,16 +1043,39 @@ fn partial_redraw_of_moving_content_matches_full_renders() {
 	}
 }
 
+/// How the layers of [`scrolled_scene`] group what they hold.
+#[derive(Clone, Copy, PartialEq)]
+enum Groups {
+	/// Each fades draws that overlap, as one: it needs a raster of its own.
+	Rastered,
+	/// Each only moves and clips its draws, or fades a single one: the
+	/// renderer draws them straight into the layer around it.
+	Folded,
+}
+
 /// A scrolled pane (a layer) holding two identical cards (layers, each with
 /// a nested layer) and text, its content moved up by `scroll` px.
-fn scrolled_scene(scroll: f32) -> Scene {
+fn scrolled_scene(scroll: f32, groups: Groups) -> Scene {
+	let rastered = groups == Groups::Rastered;
 	let mut scene = Scene::new();
 	scene.fill(Rect::new(0.0, 0.0, 220.0, 160.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
-	scene.push_layer(Layer::new(Rect::new(10.0, 10.0, 200.0, 140.0)));
+	let area = Rect::new(10.0, 10.0, 200.0, 140.0);
+	let mut pane = Layer::new(area);
+	if rastered {
+		pane.opacity = 0.9;
+	}
+	scene.push_layer(pane);
+	if rastered {
+		// Under the cards.
+		scene.fill(area, Radii::ZERO, &Paint::Solid(Rgba::new(0.0, 0.0, 1.0, 1.0)));
+	}
 	for top in [20.0, 80.0] {
 		let y = top - scroll;
 		let mut card = Layer::new(Rect::new(20.0, y, 120.0, 50.0));
 		card.clip = Some((Rect::new(20.0, y, 120.0, 50.0), Radii::all(10.0)));
+		if rastered {
+			card.opacity = 0.9;
+		}
 		scene.push_layer(card);
 		scene.fill(Rect::new(20.0, y, 120.0, 50.0), Radii::all(10.0), &Paint::Solid(RED));
 		let mut badge = Layer::new(Rect::new(30.0, y + 10.0, 30.0, 30.0));
@@ -1063,6 +1086,10 @@ fn scrolled_scene(scroll: f32) -> Scene {
 			Radii::all(15.0),
 			&Paint::Solid(Rgba::BLACK),
 		);
+		if rastered {
+			// Over the first draw.
+			scene.fill(Rect::new(38.0, y + 18.0, 14.0, 14.0), Radii::all(7.0), &Paint::Solid(RED));
+		}
 		scene.pop_layer();
 		let glyphs: Vec<GlyphInstance> = (0..5)
 			.map(|i| GlyphInstance { key: GlyphKey(i), x: 70.0 + i as f32 * 6.0, y: y + 30.0 })
@@ -1080,12 +1107,37 @@ fn scrolled_layers_reuse_their_rasters_and_match_fresh_renders() {
 	let mut renderer = Renderer::new(&gpu);
 	// (scroll, passes): the pane is redrawn whenever its content moves; the
 	// cards keep their rasters across whole-pixel moves (the twin card
-	// shares its raster even in the first frame), also after a frame that
-	// reused the pane's raster without visiting them, and are rasterized
-	// again when a fractional move puts them on another texel phase.
-	let steps = [(0.0, 4), (7.0, 2), (7.0, 0), (19.0, 2), (19.5, 4), (31.5, 2)];
+	// shares its raster even in the first frame, and the badge's, nested in
+	// it, is drawn once), also after a frame that reused the pane's raster
+	// without visiting them, and are rasterized again when a fractional
+	// move puts them on another texel phase.
+	let steps = [(0.0, 4), (7.0, 2), (7.0, 0), (19.0, 2), (19.5, 4), (31.5, 2), (40.25, 4)];
 	for (scroll, passes) in steps {
-		let scene = scrolled_scene(scroll);
+		let scene = scrolled_scene(scroll, Groups::Rastered);
+		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 220, 160, 1.0, Rgba::WHITE);
+		assert_eq!(img, render(&scene, 220, 160, Rgba::WHITE), "scroll {scroll}");
+		assert_eq!(renderer.frame_timings().passes, passes, "scroll {scroll}");
+	}
+	// Seven px and a 64th on: the cards' rasters are within a phase step
+	// (a 16th of a texel) of where they belong and stay; only the pane is
+	// redrawn, with the cards a 64th of a px off a fresh render's.
+	let scene = scrolled_scene(47.265_625, Groups::Rastered);
+	let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 220, 160, 1.0, Rgba::WHITE);
+	assert_eq!(renderer.frame_timings().passes, 2, "a phase step apart");
+	let fresh = render(&scene, 220, 160, Rgba::WHITE);
+	let off = max_diff_in(&img, &fresh, Rect::new(0.0, 0.0, 220.0, 160.0));
+	assert!(off <= 32, "edges {off} levels off a fresh render");
+}
+
+#[test]
+fn scrolled_layers_drawn_into_their_parent_match_fresh_renders() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	// (scroll, passes): no layer has a raster, so the frame's own pass
+	// redraws what moved, and nothing runs when nothing did.
+	let steps = [(0.0, 1), (7.0, 1), (7.0, 0), (19.0, 1), (19.5, 1), (31.5, 1)];
+	for (scroll, passes) in steps {
+		let scene = scrolled_scene(scroll, Groups::Folded);
 		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 220, 160, 1.0, Rgba::WHITE);
 		assert_eq!(img, render(&scene, 220, 160, Rgba::WHITE), "scroll {scroll}");
 		assert_eq!(renderer.frame_timings().passes, passes, "scroll {scroll}");

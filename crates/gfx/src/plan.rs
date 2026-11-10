@@ -8,9 +8,18 @@
 //! when it is finished; backdrop work (which reads the parent's content so
 //! far) is a segment of the parent, splitting its pass.
 
-use std::{borrow::Cow, hash::Hasher, ops::Range, sync::Arc};
+use std::{
+	borrow::Cow,
+	cell::RefCell,
+	hash::Hasher,
+	ops::Range,
+	ptr,
+	rc::Rc,
+	sync::{Arc, Weak},
+};
 
 use glam::{Affine2, Mat2, Mat3, Mat4, Vec2, Vec3, Vec4};
+use rustc_hash::FxHashMap;
 use stencil_color::{PremulRgba, Rgba};
 
 use crate::{
@@ -31,6 +40,7 @@ use crate::{
 		BlendMode, Cmd, Dash, Filter, Fragment, FragmentId, Layer, LineStyle, Mask, Paint, Radii,
 		Sampling, Scene, Shadow, ShapeSet, Stop, Tile,
 	},
+	slots::{SlotId, Slots},
 };
 
 /// Stroke tile edge, logical px.
@@ -41,6 +51,14 @@ const STROKE_MIN_TILE: f32 = 4.0;
 /// deepest downsampling level: a region's blur taps reach at most two such
 /// texels past its margin, so neighbors never bleed in.
 const SLOT_GUARD: u32 = 3;
+/// Most draws (commands and nested layers) of a layer planned without a
+/// raster of its own (`Canvas::folded`): a larger group keeps its cached
+/// raster, which moves and fades without planning its content again.
+const FOLD_UNITS: usize = 8;
+/// Steps per texel a cached layer raster's phases are told apart by: a
+/// raster drawn for one is reused within a step of it, a sixteenth of a
+/// texel off at most.
+const PHASES: f32 = 16.0;
 /// Largest total slot area (texels) of one backdrop atlas.
 const ATLAS_BUDGET: u64 = 4096 * 4096;
 
@@ -92,6 +110,38 @@ pub struct GlyphRun {
 	bounds: Option<Rect>,
 	/// Atlas epoch its slots were read under.
 	epoch:  u64,
+	/// Extent of the emitted glyphs' quads (`None` without any).
+	span:   Option<Span>,
+	/// The clip and paint indices every instance holds, when all hold the
+	/// same (`Canvas::clip_run`).
+	wrote:  Option<(u32, u32)>,
+}
+
+/// The extent of some quads as a clip's interior test reads it: their least
+/// left and top, and the greatest right and bottom (each quad's `x + w` and
+/// `y + h`, as `f32` adds them). Every one of the quads lies inside an
+/// interior exactly when the span does, so one test answers for a whole
+/// glyph run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Span {
+	lo: [f32; 2],
+	hi: [f32; 2],
+}
+
+impl Span {
+	/// The span of one `[x, y, w, h]` quad.
+	const fn of(quad: &[f32; 4]) -> Self {
+		Self { lo: [quad[0], quad[1]], hi: [quad[0] + quad[2], quad[1] + quad[3]] }
+	}
+
+	/// This span grown to hold `quad` too.
+	fn with(self, quad: &[f32; 4]) -> Self {
+		let quad = Self::of(quad);
+		Self {
+			lo: [self.lo[0].min(quad.lo[0]), self.lo[1].min(quad.lo[1])],
+			hi: [self.hi[0].max(quad.hi[0]), self.hi[1].max(quad.hi[1])],
+		}
+	}
 }
 
 /// A backdrop filter result to recompute, waiting in its surface's batch.
@@ -181,11 +231,80 @@ fn see_through(layer: &Layer) -> bool {
 
 /// One level of a surface's clip stack: the rounded rect covering the chain
 /// so far (see [`intersect_rounded`]), its data index and the chain's hash.
+/// A level's record links to the one below it, so the stack is the chain
+/// the shader's clip walk follows from its top.
 struct ClipEntry {
-	rect:  Rect,
-	radii: Radii,
-	data:  u32,
-	hash:  u64,
+	rect:     Rect,
+	radii:    Radii,
+	data:     u32,
+	hash:     u64,
+	/// A rounded rect's fully covered interior, `[left, top, right,
+	/// bottom]`: its rect inset by its largest corner radius and the
+	/// antialiasing reach of its surface (`Canvas::clip_pad`), computed once
+	/// as the level is pushed. `None` for a path or `ShapeSet` clip.
+	inner:    Option<[f32; 4]>,
+	/// This level and every one below it are rounded rects.
+	pathless: bool,
+}
+
+impl ClipEntry {
+	/// A rounded-rect level whose record holds the rows `r4(&rect)`, `r0`,
+	/// `r1` at `data`; `pad` is the antialiasing reach on its surface and
+	/// `pathless` whether the levels below are rounded rects too.
+	fn rounded(
+		(rect, radii): (Rect, Radii),
+		[r0, r1]: [[f32; 4]; 2],
+		data: u32,
+		hash: u64,
+		pad: f32,
+		pathless: bool,
+	) -> Self {
+		let radius = r0.iter().chain(&r1).copied().fold(0.0, f32::max);
+		let inset = radius + pad;
+		let inner =
+			[rect.x + inset, rect.y + inset, rect.x + rect.w - inset, rect.y + rect.h - inset];
+		Self { rect, radii, data, hash, inner: Some(inner), pathless }
+	}
+
+	/// A path or `ShapeSet` level over `rect`, which every draw keeps.
+	const fn curved(rect: Rect, data: u32, hash: u64) -> Self {
+		Self { rect, radii: Radii::ZERO, data, hash, inner: None, pathless: false }
+	}
+}
+
+/// How many levels of the clip stack `clips` a draw spanning `span` keeps,
+/// and whether every quad within `span` keeps as many. From the top, a
+/// level is dropped only when its fully covered interior contains the whole
+/// span, keeping the antialiased edge and rounded corners out of that
+/// interior; paths and `ShapeSet`s stay on the ordinary clip walk. Not
+/// settled where the span crosses the edge of the top level kept: a quad
+/// within it may still drop that level (asked of those levels alone).
+fn kept_clips(clips: &[ClipEntry], span: &Span) -> (usize, bool) {
+	for (below, clip) in clips.iter().enumerate().rev() {
+		let Some(inner) = clip.inner else {
+			return (below + 1, true);
+		};
+		if !(span.lo[0] >= inner[0]
+			&& span.lo[1] >= inner[1]
+			&& span.hi[0] <= inner[2]
+			&& span.hi[1] <= inner[3])
+		{
+			return (below + 1, false);
+		}
+	}
+	(0, true)
+}
+
+/// Data index of the top of the first `kept` levels of `clips` (`NONE`
+/// without any): the clip a draw keeping them carries.
+fn clip_index(clips: &[ClipEntry], kept: usize) -> u32 {
+	kept.checked_sub(1).map_or(NONE, |top| clips[top].data)
+}
+
+/// Whether the first `kept` levels of `clips` are all rounded rects: they
+/// need neither retained-path coverage nor `ShapeSet`s.
+fn clips_pathless(clips: &[ClipEntry], kept: usize) -> bool {
+	kept.checked_sub(1).is_none_or(|top| clips[top].pathless)
 }
 
 /// A render target being planned (the root or a layer).
@@ -220,6 +339,10 @@ struct Surf {
 	batch:       Option<BackdropBatch>,
 	/// The current command left glyphs out for want of atlas room.
 	missing:     bool,
+	/// Opacity of the layers folded into this surface around the current
+	/// command (`Canvas::plan_folded`), which what it draws takes on: 1
+	/// outside any.
+	alpha:       f32,
 }
 
 impl Surf {
@@ -490,7 +613,15 @@ fn intersect_rounded(a: (Rect, Radii), b: (Rect, Radii)) -> (Rect, Radii) {
 	const EPS: f32 = 0.01;
 	let (ra, rb) = (a.0, b.0);
 	let rect = ra.intersect(&rb);
-	if rect.is_empty() {
+	// Square corners stay square: clamping and merging radii that are all
+	// `+0.0` yields `+0.0` again.
+	let square = |r: &Radii| {
+		[r.tl, r.tr, r.br, r.bl]
+			.as_flattened()
+			.iter()
+			.all(|v| v.to_bits() == 0)
+	};
+	if rect.is_empty() || (square(&a.1) && square(&b.1)) {
 		return (rect, Radii::ZERO);
 	}
 	let (qa, qb) = (a.1.clamped(&ra), b.1.clamped(&rb));
@@ -515,6 +646,11 @@ fn intersect_rounded(a: (Rect, Radii), b: (Rect, Radii)) -> (Rect, Radii) {
 		bl: corner(rect.x, rect.bottom(), qa.bl, qb.bl),
 	};
 	(rect, radii.clamped(&rect))
+}
+
+/// `color` under a group opacity of `alpha`.
+fn faded(color: PremulRgba, alpha: f32) -> PremulRgba {
+	PremulRgba(color.0.map(|c| c * alpha))
 }
 
 /// A primitive of `k` with no paint, clip or extra data.
@@ -622,6 +758,15 @@ fn stroke_tiles(pts: &[[f32; 2]], area: Rect, pad: f32, min_tile: f32) -> Vec<(R
 /// Local-space bounds of the parent rect `r` under the inverse of `m`
 /// (a 2D homography on the z = 0 plane); `None` when it crosses the horizon.
 fn inverse_bounds(m: &Mat4, r: &Rect) -> Option<Rect> {
+	// Most layers only move or scale along the axes: two corners decide.
+	if let Some((sx, sy, tx, ty)) = axis_aligned(m) {
+		if (sx * sy).abs() < 1e-12 {
+			return None;
+		}
+		let (x0, x1) = ((r.x - tx) / sx, (r.right() - tx) / sx);
+		let (y0, y1) = ((r.y - ty) / sy, (r.bottom() - ty) / sy);
+		return Some(Rect::new(x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs()));
+	}
 	let h = Mat3::from_cols(
 		Vec3::new(m.x_axis.x, m.x_axis.y, m.x_axis.w),
 		Vec3::new(m.y_axis.x, m.y_axis.y, m.y_axis.w),
@@ -652,7 +797,15 @@ const MAX_DENSITY: f32 = 1.45;
 /// high zoom, unless the layer holds it ([`Layer::raster_hold`]). Only the
 /// device's real texture limit reduces quality.
 fn layer_scale(layer: &Layer, parent: f32, device: f32, area: &Rect, max: f32) -> f32 {
-	let ideal = (parent * transform_scale(&layer.transform, area)).max(device / 64.0);
+	// A turning layer's stretch is 1 give or take rounding: taken as 1, it
+	// keeps one density and with it its cached raster.
+	let stretch = transform_scale(&layer.transform, area);
+	let stretch = if (stretch - 1.0).abs() < 1e-4 {
+		1.0
+	} else {
+		stretch
+	};
+	let ideal = (parent * stretch).max(device / 64.0);
 	let s = layer
 		.raster_scale
 		.filter(|s| s.is_finite() && *s > 0.0)
@@ -871,29 +1024,174 @@ fn layer_geom(
 /// of what planning sees), so every reference planning composites is
 /// reported, with every part of it planning can composite. `device` is the
 /// frame's device scale, `max` the texture size limit.
+///
+/// The scene of a fragment met by an earlier walk on this thread is walked
+/// once per set of these parameters and slot values ([`Analysed`]); asked
+/// again, its references are reported from what that walk found.
 pub fn fragment_refs(
 	scene: &Scene,
 	bounds: Rect,
 	base: f32,
 	device: f32,
 	max: f32,
-	slots: &crate::slots::Slots,
+	slots: &Slots,
 	f: &mut dyn FnMut(&Arc<Fragment>, f32, Rect),
 ) {
-	/// A surface of the walk: its density and clip stack (visible rects).
-	struct Level {
-		scale: f32,
-		clips: Vec<Rect>,
-	}
-	// Nothing past the last reference can report one.
-	let cmds = scene.cmds_to_last_fragment();
-	if cmds.is_empty() {
+	// Nothing past the last reference can report one, and only the layers
+	// and clips around a reference decide what shows of it.
+	let structure = scene.structure_to_last_fragment();
+	if structure.is_empty() {
 		return;
 	}
-	let mut levels = vec![Level { scale: base, clips: vec![bounds] }];
+	let at = ptr::from_ref(scene).addr();
+	let params = [bounds.x, bounds.y, bounds.w, bounds.h, base, device, max].map(f32::to_bits);
+	let (known, found) = ANALYSED.with_borrow(|analysed| analysed.recall(at, &params, slots));
+	if let Some(refs) = found {
+		for seen in refs.iter() {
+			if let Cmd::Fragment { fragment, .. } = &scene.cmds[seen.cmd as usize] {
+				f(fragment, seen.scale, seen.visible);
+			}
+		}
+		return;
+	}
+	let mut walked = known.then(Walked::default);
+	walk_refs(&scene.cmds, structure, bounds, base, device, max, slots, walked.as_mut(), f);
+	if let Some(walked) = walked {
+		ANALYSED.with_borrow_mut(|analysed| analysed.keep(at, params, walked));
+	}
+}
+
+/// A fragment reference a walk reported: its command in the scene, the
+/// device scale it draws at and the visible rect around it in the
+/// fragment's local px.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+	cmd:     u32,
+	scale:   f32,
+	visible: Rect,
+}
+
+/// What a walk of a fragment's scene read besides the scene and found.
+#[derive(Debug, Default)]
+struct Walked {
+	/// The slots of the layers it resolved, each with the hash of its value
+	/// then ([`Slots::hash`]).
+	slots: Vec<(SlotId, u64)>,
+	refs:  Vec<Seen>,
+}
+
+/// A fragment whose scene [`fragment_refs`] may be asked about, and what its
+/// last walk found. An `Arc<Fragment>` never changes, so the references
+/// found hold while everything else the walk read does: the parameters
+/// (compared by their bits) and the values of the slots its layers name
+/// (by their hashes, as the canvases' own dependencies are). Anything else
+/// walks again and replaces what was found.
+#[derive(Debug)]
+struct Analysed {
+	/// Keeps the fragment's address from being reused while this entry
+	/// names its scene by it.
+	pin:   Weak<Fragment>,
+	found: Option<(Bits, Vec<(SlotId, u64)>, Rc<[Seen]>)>,
+}
+
+/// Bits of a walk's `bounds`, `base`, `device` and `max`.
+type Bits = [u32; 7];
+
+/// The fragments whose scenes hold references themselves, as met by the
+/// walks of this thread, by the address of their scene.
+#[derive(Debug, Default)]
+struct Analyses {
+	by_scene: FxHashMap<usize, Analysed>,
+	/// Entries at which those of dropped fragments are next looked for.
+	sweep:    usize,
+}
+
+impl Analyses {
+	/// Whether the scene at `scene` is a known fragment's, and its
+	/// references when its last walk read what a walk would read now.
+	fn recall(&self, scene: usize, params: &Bits, slots: &Slots) -> (bool, Option<Rc<[Seen]>>) {
+		let Some(known) = self.by_scene.get(&scene) else {
+			return (false, None);
+		};
+		let found = known
+			.found
+			.as_ref()
+			.filter(|(bits, read, _)| {
+				bits == params && read.iter().all(|&(id, hash)| slots.hash(id) == hash)
+			})
+			.map(|(.., refs)| Rc::clone(refs));
+		(true, found)
+	}
+
+	/// Makes `fragment`'s scene known, so that its next walk is kept.
+	fn pin(&mut self, fragment: &Arc<Fragment>) {
+		let scene = ptr::from_ref(&fragment.scene).addr();
+		if self.by_scene.contains_key(&scene) {
+			return;
+		}
+		if self.by_scene.len() >= self.sweep {
+			self
+				.by_scene
+				.retain(|_, known| known.pin.strong_count() > 0);
+			self.sweep = (self.by_scene.len() * 2).max(16);
+		}
+		self
+			.by_scene
+			.insert(scene, Analysed { pin: Arc::downgrade(fragment), found: None });
+	}
+
+	/// Keeps what a walk of the known scene at `scene` found.
+	fn keep(&mut self, scene: usize, params: Bits, walked: Walked) {
+		if let Some(known) = self.by_scene.get_mut(&scene) {
+			known.found = Some((params, walked.slots, walked.refs.into()));
+		}
+	}
+}
+
+thread_local! {
+	/// What [`fragment_refs`] found on this thread (the one scheduling
+	/// fragment canvases).
+	static ANALYSED: RefCell<Analyses> = RefCell::new(Analyses::default());
+}
+
+#[cfg(test)]
+thread_local! {
+	/// Walks [`walk_refs`] made on this thread.
+	static WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// [`fragment_refs`] by walking the commands of `cmds` (a scene's) that
+/// `structure` lists: its layers, clips and references up to the last
+/// reference (`Scene::structure_to_last_fragment`), never what it draws
+/// between them. With `walked`, records there what it finds and the slot
+/// values it reads.
+fn walk_refs(
+	cmds: &[Cmd],
+	structure: &[u32],
+	bounds: Rect,
+	base: f32,
+	device: f32,
+	max: f32,
+	slots: &Slots,
+	mut walked: Option<&mut Walked>,
+	f: &mut dyn FnMut(&Arc<Fragment>, f32, Rect),
+) {
+	/// A surface of the walk: its density and where its visible rects start
+	/// in the walk's stack of them (the first is the surface's own).
+	struct Level {
+		scale: f32,
+		clips: usize,
+	}
+	#[cfg(test)]
+	WALKS.set(WALKS.get() + 1);
+	let mut levels = vec![Level { scale: base, clips: 0 }];
+	// The visible rect of every clip open on a surface being walked: the
+	// last is the one around the next command.
+	let mut clips = vec![bounds];
 	// Depth of nested layers inside a skipped one.
 	let mut skipped = 0_usize;
-	for cmd in cmds {
+	for &at in structure {
+		let cmd = &cmds[at as usize];
 		if skipped > 0 {
 			match cmd {
 				Cmd::PushLayer(_) => skipped += 1,
@@ -902,14 +1200,16 @@ pub fn fragment_refs(
 			}
 			continue;
 		}
-		let Some(level) = levels.last_mut() else {
-			return;
-		};
-		let visible = level.clips.last().copied().unwrap_or(bounds);
 		match cmd {
 			Cmd::PushLayer(layer) => {
+				let (Some(level), Some(visible)) = (levels.last(), clips.last()) else {
+					return;
+				};
+				if let (Some(walked), Some(id)) = (walked.as_deref_mut(), layer.slot) {
+					walked.slots.push((id, slots.hash(id)));
+				}
 				let layer = slots.resolve(layer);
-				let Some(g) = layer_geom(&layer, &layer.transform, &visible, level.scale, device, max)
+				let Some(g) = layer_geom(&layer, &layer.transform, visible, level.scale, device, max)
 				else {
 					skipped = 1;
 					continue;
@@ -924,26 +1224,53 @@ pub fn fragment_refs(
 				if let Some(shape) = &layer.shape {
 					clip = clip.intersect(&shape.bounds());
 				}
-				levels.push(Level { scale: g.scale, clips: vec![clip] });
+				levels.push(Level { scale: g.scale, clips: clips.len() });
+				clips.push(clip);
 			},
 			Cmd::PopLayer => {
-				if levels.len() > 1 {
-					levels.pop();
+				if levels.len() > 1
+					&& let Some(level) = levels.pop()
+				{
+					clips.truncate(level.clips);
 				}
 			},
-			Cmd::PushClip(rect, _) => level.clips.push(visible.intersect(rect)),
+			Cmd::PushClip(rect, _) => {
+				if let Some(visible) = clips.last() {
+					let clip = visible.intersect(rect);
+					clips.push(clip);
+				}
+			},
 			// Curved clips keep what is visible (a superset).
-			Cmd::PushPathClip { .. } => level.clips.push(visible),
+			Cmd::PushPathClip { .. } => {
+				if let Some(&visible) = clips.last() {
+					clips.push(visible);
+				}
+			},
 			Cmd::PopClip => {
-				if level.clips.len() > 1 {
-					level.clips.pop();
+				if levels
+					.last()
+					.is_some_and(|level| clips.len() > level.clips + 1)
+				{
+					clips.pop();
 				}
 			},
 			Cmd::Fragment { rect, fragment } => {
+				let (Some(level), Some(visible)) = (levels.last(), clips.last()) else {
+					return;
+				};
+				// A fragment drawing fragments is asked about in turn.
+				if fragment.scene.fragments().next().is_some() {
+					ANALYSED.with_borrow_mut(|analysed| analysed.pin(fragment));
+				}
 				let [w, h] = fragment.size;
 				let k = (rect.w / w).abs().max((rect.h / h).abs());
-				if k.is_finite() && k > 0.0 && fragment_shows(rect, &visible) {
-					f(fragment, level.scale * k, local_visible(rect, fragment.size, &visible));
+				if k.is_finite() && k > 0.0 && fragment_shows(rect, visible) {
+					let scale = level.scale * k;
+					let local = local_visible(rect, fragment.size, visible);
+					if let Some(walked) = walked.as_deref_mut() {
+						walked.refs.push(Seen { cmd: at, scale, visible: local });
+					}
+					f(fragment, scale, local);
 				}
 			},
 			_ => {},
@@ -1053,6 +1380,12 @@ const fn contains(outer: [i64; 4], inner: [i64; 4]) -> bool {
 /// Bounds of `r` (local) mapped through `m` into parent px; `None` when a
 /// corner falls behind the eye.
 fn project_bounds(m: &Mat4, r: &Rect) -> Option<Rect> {
+	// Most composites only move or scale along the axes: two corners decide.
+	if let Some((sx, sy, tx, ty)) = axis_aligned(m) {
+		let (x0, x1) = (r.x * sx + tx, r.right() * sx + tx);
+		let (y0, y1) = (r.y * sy + ty, r.bottom() * sy + ty);
+		return Some(Rect::new(x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs()));
+	}
 	let mut out: Option<Rect> = None;
 	for (x, y) in corners(r) {
 		let h = *m * Vec4::new(x, y, 0.0, 1.0);
@@ -1319,6 +1652,7 @@ impl Canvas {
 			through: false,
 			batch: None,
 			missing: false,
+			alpha: 1.0,
 		}
 	}
 
@@ -1473,39 +1807,6 @@ impl Canvas {
 		at
 	}
 
-	/// Drops only clip links whose fully covered interior contains the whole
-	/// draw quad. Keep the antialiased edge and rounded corners out of that
-	/// interior; paths and `ShapeSet`s remain on the ordinary clip walk. `pad`
-	/// is the antialiasing reach in logical px.
-	fn clip_for_quad(data: &[[f32; 4]], mut clip: u32, quad: &[f32; 4], pad: f32) -> u32 {
-		while clip != NONE {
-			let at = clip as usize;
-			let record = data[at + 3];
-			if record[0] > 0.5 {
-				break;
-			}
-			let radius = data[at + 1]
-				.iter()
-				.chain(&data[at + 2])
-				.copied()
-				.fold(0.0, f32::max);
-			let inset = radius + pad;
-			let rect = data[at];
-			if !(quad[0] >= rect[0] + inset
-				&& quad[1] >= rect[1] + inset
-				&& quad[0] + quad[2] <= rect[0] + rect[2] - inset
-				&& quad[1] + quad[3] <= rect[1] + rect[3] - inset)
-			{
-				break;
-			}
-			if record[1] < 0.0 || record[1] as u32 >= clip {
-				return NONE;
-			}
-			clip = record[1] as u32;
-		}
-		clip
-	}
-
 	/// Rounded-rect clips need neither retained-path coverage nor `ShapeSet`s.
 	/// Links only point backward, as in the shader's clip walk.
 	fn pathless_clip(&self, mut clip: u32) -> bool {
@@ -1522,14 +1823,15 @@ impl Canvas {
 		true
 	}
 
-	/// The narrowest pipeline that shades primitive `kind` under `clip` with
-	/// `paint`: [`Pipe::Prim`] for a retained path or under a path or
-	/// `ShapeSet` clip.
-	fn prim_pipe(&self, kind: u32, clip: u32, paint: u32) -> Pipe {
+	/// The narrowest pipeline that shades primitive `kind` with `paint`
+	/// under the clips it keeps (`pathless`: all rounded rects,
+	/// [`clips_pathless`]): [`Pipe::Prim`] for a retained path or under a
+	/// path or `ShapeSet` clip.
+	fn prim_pipe(&self, kind: u32, pathless: bool, paint: u32) -> Pipe {
 		if let Some(kind) = self.custom_paint(paint) {
 			return Pipe::Paint(kind);
 		}
-		if kind != kind::PATH && self.pathless_clip(clip) {
+		if kind != kind::PATH && pathless {
 			match kind {
 				kind::RRECT if paint == NONE => Pipe::Rect,
 				kind::SHADOW => Pipe::Shadow,
@@ -1630,7 +1932,8 @@ impl Canvas {
 	}
 
 	/// Antialiasing reach of a clip edge on `surf`, in logical px: a pixel
-	/// plus the edge ramp ([`Self::clip_for_quad`]'s `pad`).
+	/// plus the edge ramp (what [`ClipEntry::rounded`] insets a level's
+	/// interior by).
 	fn clip_pad(&self, surf: &Surf) -> f32 {
 		(1.0
 			+ self.globals[surf.globals as usize / SLOT as usize]
@@ -1640,11 +1943,21 @@ impl Canvas {
 	}
 
 	fn push_prim(&mut self, surf: &mut Surf, mut p: Prim, tex: Tex) {
-		p.clip = Self::clip_for_quad(&self.data, surf.clip_idx(), &p.quad, self.clip_pad(surf));
+		if surf.alpha < 1.0 {
+			// A folded layer's opacity (`Self::folded` admits only what
+			// scales with these): an image's own, else the solid color.
+			if p.kind == kind::IMAGE {
+				p.p0[0] *= surf.alpha;
+			} else {
+				p.color = faded(p.color, surf.alpha);
+			}
+		}
+		let (kept, _) = kept_clips(&surf.clips, &Span::of(&p.quad));
+		p.clip = clip_index(&surf.clips, kept);
 		let quad = Rect::new(p.quad[0], p.quad[1], p.quad[2], p.quad[3]);
 		surf.touch(quad);
 		let idx = self.prims.len() as u32;
-		let pipe = match self.prim_pipe(p.kind, p.clip, p.paint) {
+		let pipe = match self.prim_pipe(p.kind, clips_pathless(&surf.clips, kept), p.paint) {
 			Pipe::Rect if p.p0 == [0.0; 4] => Pipe::Fill,
 			pipe => pipe,
 		};
@@ -1653,6 +1966,8 @@ impl Canvas {
 	}
 
 	fn push_comp(&mut self, surf: &mut Surf, mut comp: Comp, pipe: Pipe, tex: Tex) {
+		// Every composite's first parameter is its opacity.
+		comp.params[0] *= surf.alpha;
 		let pipe = self.comp_pipe(surf, pipe, &comp);
 		if pipe == Pipe::CompBlit {
 			// Integer source edges give the padded AA fringe zero coverage.
@@ -1679,16 +1994,18 @@ impl Canvas {
 		let (a, b) = radii4(&radii);
 		let data = self.push_data(&[r4(&rect), a, b, [0.0, surf.clip_f(), 0.0, 0.0]]);
 		let hash = mix(surf.clip_hash(), hash_of(&(rect, radii)));
-		surf.clips.push(ClipEntry { rect, radii, data, hash });
+		let pathless = clips_pathless(&surf.clips, surf.clips.len());
+		let pad = self.clip_pad(surf);
+		surf
+			.clips
+			.push(ClipEntry::rounded((rect, radii), [a, b], data, hash, pad, pathless));
 	}
 
-	/// Encodes a bounded grid of tile-local edges. Interior tiles carry only
-	/// a winding number; no edges, textures or per-pixel whole-path traversal.
-	/// Each bin is two rows: `[edge list, count, reference.xy]`,
-	/// `[winding, 0, 0, 0]`, or for a bin split into `k`x`k` sub-bins (whose
-	/// records follow the grid's, and may split again), `[first sub-bin
-	/// record, 0, 0, 0]`, `[0, k, 0, 0]`. No list holds more than
-	/// [`MAX_BIN_EDGES`](crate::limits::MAX_BIN_EDGES) edges.
+	/// Appends the data rows `path_cov` reads for `path` under `transform`
+	/// (a bounded grid of tile-local edges, `crate::path::Tiles::encode`):
+	/// copied from the canvas's tile cache when the path was drawn the same
+	/// lately, binned otherwise. Returns the target bounds of its bins and
+	/// its first row; `None` when nothing shows.
 	fn push_path(
 		&mut self,
 		surf: &Surf,
@@ -1697,57 +2014,14 @@ impl Canvas {
 		stroke: Option<&tiny_skia::Stroke>,
 		transform: glam::Affine2,
 	) -> Option<(Rect, u32)> {
-		let stretch = crate::path::stretch(transform);
-		if !stretch.is_finite()
-			|| stretch <= 0.0
-			|| !transform.is_finite()
-			|| transform.matrix2.determinant() == 0.0
-		{
-			return None;
-		}
 		let visible = surf.visible();
 		if visible.is_empty() {
 			return None;
 		}
-		let edges = path.edges(surf.scale * stretch, stroke);
 		let support = visible.outset(1.0 / surf.scale).intersect(&surf.bounds);
-		let (bounds, grid) = self
+		self
 			.path_tiles
-			.prepare(&edges, transform, support, surf.scale)?;
-		// `grid` borrows the cache: rows go straight into `data`.
-		let data = &mut self.data;
-		let base = data.len() as u32;
-		data.push([bounds.x, bounds.y, grid.size, grid.width as f32]);
-		data.push([
-			grid.height as f32,
-			flag(rule == crate::FillRule::EvenOdd),
-			flag(path.antialias()),
-			0.0,
-		]);
-		let records = data.len();
-		data.resize(records + grid.count() * 2, [0.0; 4]);
-		let edge_base = data.len() as u32;
-		data.extend_from_slice(&grid.tile_edges);
-		for (i, (bin, reference)) in grid.bins().zip(&grid.references).enumerate() {
-			let [factor, first] = grid.splits[i];
-			if factor > 0 {
-				data[records + 2 * i] = [(records + 2 * first as usize) as f32, 0.0, 0.0, 0.0];
-				data[records + 2 * i + 1] = [0.0, factor as f32, 0.0, 0.0];
-				continue;
-			}
-			let indices = data.len();
-			// Four indices per row; endpoints are clipped and tile-relative.
-			for chunk in bin.chunks(4) {
-				let mut row = [0.0; 4];
-				for (dst, &src) in row.iter_mut().zip(chunk) {
-					*dst = (edge_base + src) as f32;
-				}
-				data.push(row);
-			}
-			data[records + 2 * i] = [indices as f32, bin.len() as f32, reference[0], reference[1]];
-			data[records + 2 * i + 1] = [reference[2], 0.0, 0.0, 0.0];
-		}
-		Some((bounds, base))
+			.append(path, rule, stroke, transform, support, surf.scale, &mut self.data)
 	}
 
 	fn path_prim(
@@ -1800,9 +2074,7 @@ impl Canvas {
 			0.0,
 		]]);
 		let hash = mix(surf.clip_hash(), hash);
-		surf
-			.clips
-			.push(ClipEntry { rect, radii: Radii::ZERO, data, hash });
+		surf.clips.push(ClipEntry::curved(rect, data, hash));
 	}
 
 	/// Pushes the shapes of `shape` moved by `shift` into the current
@@ -1841,9 +2113,7 @@ impl Canvas {
 			0.0,
 		]]);
 		let hash = mix(surf.clip_hash(), hash_of(shape));
-		surf
-			.clips
-			.push(ClipEntry { rect, radii: Radii::ZERO, data, hash });
+		surf.clips.push(ClipEntry::curved(rect, data, hash));
 	}
 
 	fn shape_prim(&mut self, scale: f32, surf: &mut Surf, shape: &ShapeSet, paint: &Paint) {
@@ -2042,7 +2312,7 @@ impl Canvas {
 		if rect.is_empty() || widths.iter().all(|w| *w <= 0.0) || !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let extra = self.push_data(&colors.map(|c| c.clamp().premultiply().0));
+		let extra = self.push_data(&colors.map(|c| faded(c.clamp().premultiply(), surf.alpha).0));
 		let (r0, r1) = radii4(&radii.clamped(&rect));
 		let mut p = prim(kind::RRECT);
 		p.quad = r4(&quad);
@@ -2111,48 +2381,48 @@ impl Canvas {
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
+		let color = faded(color, surf.alpha);
 		let vis = surf.visible();
-		let clip = surf.clip_idx();
-		let pad = self.clip_pad(surf);
-		// Glyphs only drop links from `clip`, so its chain decides the pipeline.
-		let pipe = if paint_idx == NONE
-			&& effects.is_none()
-			&& scale == surf.glyph_scale
-			&& self.pathless_clip(clip)
+		// Glyphs only drop clip levels, so the whole stack decides the
+		// pipeline.
+		let pathless = clips_pathless(&surf.clips, surf.clips.len());
+		let pipe = if paint_idx == NONE && effects.is_none() && scale == surf.glyph_scale && pathless
 		{
 			Pipe::Text
 		} else {
-			self.prim_pipe(kind::GLYPH, clip, paint_idx)
+			self.prim_pipe(kind::GLYPH, pathless, paint_idx)
 		};
 		let start = self.prims.len() as u32;
-		let key = mix(hash, hash_of(&((vis, (scale, surf.glyph_scale)), surf.anchor)));
+		let key = mix(hash, hash_of(&((vis, (scale, surf.glyph_scale)), (surf.anchor, surf.alpha))));
 		let epoch = sh.atlas.epoch();
 		if let Some(run) = self.prev_runs.get(&key).filter(|r| r.epoch == epoch) {
 			let run = run.clone();
 			self
 				.prims
 				.extend_from_slice(&self.prev_prims[run.prims.start as usize..run.prims.end as usize]);
-			for p in &mut self.prims[start as usize..] {
-				p.clip = Self::clip_for_quad(&self.data, clip, &p.quad, pad);
-				p.paint = paint_idx;
-			}
+			let wrote = self.clip_run(surf, start, run.span, run.wrote, paint_idx);
 			// Its pages were marked used by the prepass (`Canvas::prepare`).
 			let end = self.prims.len() as u32;
 			if let Some(bounds) = run.bounds {
 				surf.touch(bounds);
 				surf.add_draw(pipe, Tex::Dummy, start..end, bounds);
 			}
-			self.runs.insert(key, GlyphRun { prims: start..end, ..run });
+			self
+				.runs
+				.insert(key, GlyphRun { prims: start..end, wrote, ..run });
 			return;
 		}
 		let missing = self.missing;
 		let mut bounds: Option<Rect> = None;
-		let span = tracing::trace_span!("place_glyphs", count = range.len()).entered();
+		let mut span: Option<Span> = None;
+		// The run's effects, sliced once (when its first glyph would).
+		let run_effects = effects
+			.as_ref()
+			.filter(|_| !range.is_empty())
+			.map(|r| &cx.scene.glyph_effects[r.clone()]);
+		let placing = tracing::trace_span!("place_glyphs", count = range.len()).entered();
 		for (i, g) in cx.scene.glyphs[range].iter().enumerate() {
-			let effect = effects
-				.as_ref()
-				.and_then(|r| cx.scene.glyph_effects[r.clone()].get(i))
-				.copied();
+			let effect = run_effects.and_then(|effects| effects.get(i)).copied();
 			// The prepass placed every glyph that found room.
 			let slot = match sh.atlas.lookup(g.key) {
 				Lookup::Placed(slot) => slot,
@@ -2214,11 +2484,16 @@ impl Canvas {
 			p.p1 = [slot.x as f32, slot.y as f32, slot.w as f32, slot.h as f32];
 			p.color = color;
 			p.paint = paint_idx;
-			p.clip = Self::clip_for_quad(&self.data, clip, &p.quad, pad);
+			span = Some(match span {
+				Some(span) => span.with(&p.quad),
+				None => Span::of(&p.quad),
+			});
 			bounds = Some(bounds.map_or(quad, |r| r.union(&quad)));
 			self.prims.push(p);
 		}
-		drop(span);
+		drop(placing);
+		// So far the instances hold no clip, and this paint.
+		let wrote = self.clip_run(surf, start, span, Some((NONE, paint_idx)), paint_idx);
 		// Every glyph uses the same pipeline and texture. Publish the run
 		// once, retaining only the bounds of glyphs actually emitted.
 		let end = self.prims.len() as u32;
@@ -2231,8 +2506,42 @@ impl Canvas {
 		if self.missing == missing {
 			self
 				.runs
-				.insert(key, GlyphRun { prims: start..end, bounds, epoch });
+				.insert(key, GlyphRun { prims: start..end, bounds, epoch, span, wrote });
 		}
+	}
+
+	/// Gives a glyph run's instances (`prims` from `start`, their quads
+	/// within `span`) the clip each keeps on `surf` and `paint`: one walk of
+	/// the clip stack for the run ([`kept_clips`]), and one per glyph only
+	/// where the run crosses the edge of the clip it keeps. `wrote` is the
+	/// clip and paint every instance holds already, if all hold the same;
+	/// returns what they hold now, likewise.
+	fn clip_run(
+		&mut self,
+		surf: &Surf,
+		start: u32,
+		span: Option<Span>,
+		wrote: Option<(u32, u32)>,
+		paint: u32,
+	) -> Option<(u32, u32)> {
+		let (kept, settled) = kept_clips(&surf.clips, &span?);
+		let prims = &mut self.prims[start as usize..];
+		if !settled {
+			let clips = &surf.clips[..kept];
+			for p in prims {
+				p.clip = clip_index(clips, kept_clips(clips, &Span::of(&p.quad)).0);
+				p.paint = paint;
+			}
+			return None;
+		}
+		let now = (clip_index(&surf.clips, kept), paint);
+		if wrote != Some(now) {
+			for p in prims {
+				p.clip = now.0;
+				p.paint = now.1;
+			}
+		}
+		Some(now)
 	}
 
 	/// Evaluates only retained raster/effect commands, at the active surface's
@@ -2569,6 +2878,166 @@ impl Canvas {
 		(k, geo, base, stops.len() as f32)
 	}
 
+	/// Whether `layer` (the command at `at`, landing in `parent` through `m`
+	/// at `scale` texels per px with `opacity`) draws the same straight into
+	/// `parent`, without a raster and a pass of its own; then where its local
+	/// px land in `parent`'s. That holds for a layer that only moves by a
+	/// translation, clips and fades at most [`FOLD_UNITS`] draws at the
+	/// parent's density: nothing blends or filters the group as a whole, no
+	/// backdrop inside reads it, and when it fades, every draw can take the
+	/// opacity itself (solid paints, images, composites) and no two can
+	/// overlap (one draw, or bounds known apart), so fading each is fading
+	/// the group.
+	fn folded(
+		&self,
+		cx: &Cx<'_>,
+		sh: &Shared,
+		parent: &Surf,
+		layer: &Layer,
+		m: &Mat4,
+		(scale, opacity): (f32, f32),
+		at: usize,
+	) -> Option<[f32; 2]> {
+		let plain = layer.filters.is_empty()
+			&& layer.backdrop.is_empty()
+			&& layer.mask.is_none()
+			&& layer.blend == BlendMode::Normal
+			&& !self.hashes.backdrop_below[at]
+			&& (scale - parent.scale).abs() <= parent.scale * 1e-3;
+		let (sx, sy, tx, ty) = axis_aligned(m).filter(|_| plain)?;
+		if (sx - 1.0).abs() > 1e-6 || (sy - 1.0).abs() > 1e-6 {
+			return None;
+		}
+		let cmds = &cx.scene.cmds;
+		let end = self.hashes.end[at];
+		if !matches!(cmds.get(end - 1), Some(Cmd::PopLayer)) {
+			return None;
+		}
+		// Inside a folded layer that fades, its draws fade with that one's.
+		let fades = opacity * parent.alpha < 1.0;
+		let solid = |paint: &Paint| matches!(paint, Paint::Solid(_));
+		// Bounds of each draw, in the layer's px, where the command tells.
+		let mut units = [None; FOLD_UNITS];
+		let mut count = 0;
+		let mut clips = 0_usize;
+		let mut next = at + 1;
+		while next < end - 1 {
+			let i = next;
+			next += 1;
+			let (bounds, fadable) = match &cmds[i] {
+				Cmd::PushClip(..) | Cmd::PushPathClip { .. } => {
+					clips += 1;
+					continue;
+				},
+				Cmd::PopClip => {
+					// One the raster's own surface would ignore.
+					clips = clips.checked_sub(1)?;
+					continue;
+				},
+				Cmd::PopLayer => return None,
+				Cmd::PushLayer(inner) => {
+					// A nested layer composites as one draw; blending it with
+					// the group's content alone needs the group's raster.
+					next = self.hashes.end[i];
+					let inner = sh.slots.resolve(inner);
+					if inner.blend != BlendMode::Normal {
+						return None;
+					}
+					// Its filters spread it; a registered one who knows where.
+					let custom = |f: &Filter| matches!(f, Filter::Custom { .. });
+					let spread = inner.bounds.outset(filter_margin(&inner.filters));
+					let bounds = if inner.filters.iter().any(custom) {
+						None
+					} else {
+						project_bounds(&inner.transform, &spread)
+					};
+					(bounds, true)
+				},
+				Cmd::Fill { rect, paint, .. }
+				| Cmd::Ring { rect, paint, .. }
+				| Cmd::Mask { rect, paint, .. } => (Some(*rect), solid(paint)),
+				Cmd::Border { rect, .. } | Cmd::Image { rect, .. } | Cmd::Fragment { rect, .. } => {
+					(Some(*rect), true)
+				},
+				Cmd::FillShape { shape, paint } => (Some(shape.bounds()), solid(paint)),
+				Cmd::Shadow { .. } => (None, true),
+				Cmd::Glyphs { paint, .. }
+				| Cmd::GlyphsEffects { paint, .. }
+				| Cmd::FillPath { paint, .. }
+				| Cmd::StrokePath { paint, .. }
+				| Cmd::Stroke { paint, .. } => (None, solid(paint)),
+				_ => (None, false),
+			};
+			if count == FOLD_UNITS || (fades && !fadable) {
+				return None;
+			}
+			units[count] = bounds;
+			count += 1;
+		}
+		if fades && count > 1 {
+			// Apart by more than their antialiased edges.
+			let pad = 1.0 / scale;
+			for (i, a) in units[..count].iter().enumerate() {
+				let a = (*a)?.outset(pad);
+				for b in &units[i + 1..count] {
+					if a.intersects(&(*b)?) {
+						return None;
+					}
+				}
+			}
+		}
+		Some([tx, ty])
+	}
+
+	/// Plans `layer`, which [`Self::folded`] found to need no raster, as
+	/// part of `parent`: its commands (up to its pop) draw there with their
+	/// px moved to `shift`, under its bounds and clips and with its
+	/// `opacity`, at its glyph density. Their items are told apart by where
+	/// the layer lands and how it fades, which their own hashes (relative to
+	/// its anchor) leave out.
+	fn plan_folded(
+		&mut self,
+		cx: &mut Cx<'_>,
+		sh: &mut Access<'_>,
+		cursor: &mut usize,
+		parent: &mut Surf,
+		layer: &Layer,
+		shift: [f32; 2],
+		opacity: f32,
+		glyph_scale: f32,
+	) {
+		let outer = (parent.offset, parent.anchor, parent.glyph_scale, parent.alpha);
+		let clips = parent.clips.len();
+		let first = self.items.get(parent.depth).map_or(0, Vec::len);
+		let anchor = crate::damage::anchor(layer);
+		let landed = [anchor[0] + shift[0], anchor[1] + shift[1]];
+		let placed = [landed[0] - parent.anchor[0], landed[1] - parent.anchor[1]];
+		parent.offset = shift;
+		parent.anchor = landed;
+		parent.glyph_scale = glyph_scale;
+		parent.alpha *= opacity;
+		let how = hash_of(&(parent.alpha, placed));
+		// What the raster would leave out: content past the layer's bounds,
+		// clip and shape.
+		let moved = |r: &Rect| r.translate(shift[0], shift[1]);
+		self.push_clip(parent, moved(&layer.bounds), Radii::ZERO);
+		if let Some((r, radii)) = &layer.clip {
+			self.push_clip(parent, moved(r), *radii);
+		}
+		if let Some(shape) = &layer.shape {
+			self.push_shape_clip(parent, shape);
+		}
+		self.plan_cmds(cx, sh, cursor, parent, false);
+		parent.clips.truncate(clips);
+		(parent.offset, parent.anchor, parent.glyph_scale, parent.alpha) = outer;
+		parent.pending = None;
+		if let Some(items) = self.items.get_mut(parent.depth) {
+			for (_, hash) in items.iter_mut().skip(first) {
+				*hash = mix(*hash, how);
+			}
+		}
+	}
+
 	fn plan_layer(
 		&mut self,
 		cx: &mut Cx<'_>,
@@ -2607,6 +3076,10 @@ impl Canvas {
 		} else {
 			snap_transform(&to_parent, origin_of(need), scale, parent)
 		};
+		if let Some(shift) = self.folded(cx, sh, parent, layer, &m, (scale, opacity), at) {
+			self.plan_folded(cx, sh, cursor, parent, layer, shift, opacity, glyph_scale);
+			return;
+		}
 		// Minified far below 1 texel per pixel (a raster scale lagging a zoom,
 		// or clamped): box-filter down so bilinear compositing does not alias.
 		let need_src = Rect::new(
@@ -2623,20 +3096,29 @@ impl Canvas {
 		// The layer's content hash is relative to its anchor: the raster is
 		// keyed by it and the anchor's phase on the texel grid, and placed
 		// by the texel the anchor falls in, so a layer moved by whole texels
-		// (scrolled, or shifted by content above) keeps its raster.
+		// (scrolled, or shifted by content above) keeps its raster. Phases
+		// are told apart in steps ([`PHASES`]): such a move changes them by
+		// rounding alone, at coordinates that are not whole fractions.
+		let step = |v: f32| (v * PHASES).round();
 		let anchor = crate::damage::anchor(layer);
-		let at_texel = [anchor[0] * scale + fx, anchor[1] * scale + fy];
+		let at_texel = [anchor[0] * scale + fx, anchor[1] * scale + fy].map(|v| step(v) / PHASES);
 		let grid = [at_texel[0].floor(), at_texel[1].floor()];
 		let phase = [at_texel[0] - grid[0], at_texel[1] - grid[1]];
 		let grid = [grid[0] as i64, grid[1] as i64];
 		// That texel's origin in local px, which cached items are relative to.
 		let lift = [grid[0] as f32 / scale, grid[1] as f32 / scale];
-		let key = mix(self.hashes.layer[at], hash_of(&(((scale, glyph_scale), [fx, fy]), phase)));
+		// What the fragments referenced inside show is part of the content:
+		// a recording kept around a fragment that recorded anew still holds
+		// the old one, while its references draw the newest.
+		let content = self
+			.hashes
+			.layer_showing(cx.scene, at, |id| cx.frags.get(id).map_or(0, |p| p.generation));
+		let key = mix(content, hash_of(&(((scale, glyph_scale), [fx, fy].map(step)), phase)));
 		let hit = !through
 			&& self.cache.get(&key).is_some_and(|e| {
 				(e.created < frame || e.ordered)
 					&& e.scale == scale
-					&& e.offset == [fx, fy]
+					&& e.offset.map(step) == [fx, fy].map(step)
 					&& e.factor == factor
 					&& e.complete
 					&& contains(shift(e.rect, grid), need)
@@ -4458,5 +4940,138 @@ mod tests {
 				.all(|s| dist(s) >= farthest_kept),
 			"the dropped segments are the farthest"
 		);
+	}
+
+	/// How many passes `scene` plans into targets other than the frame's,
+	/// and the instances it draws.
+	fn planned(scene: &Scene) -> (usize, Vec<Prim>) {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let mut glyphs = NoGlyphs;
+		renderer.plan_frame(&gpu, scene, &mut glyphs, 64, 64, 1.0, Rgba::TRANSPARENT, None);
+		let rasters = renderer
+			.root
+			.ops
+			.iter()
+			.filter(|op| matches!(op, Op::Pass { target, .. } if *target != Tex::Frame))
+			.count();
+		(rasters, renderer.root.prims.clone())
+	}
+
+	#[test]
+	fn a_fading_layer_over_draws_that_cannot_overlap_needs_no_raster() {
+		let white = Paint::Solid(Rgba::new(1.0, 1.0, 1.0, 1.0));
+		let group = |rects: &[Rect]| {
+			let mut scene = Scene::new();
+			let mut layer = Layer::new(Rect::new(0.0, 0.0, 40.0, 40.0));
+			layer.opacity = 0.5;
+			layer.transform = Mat4::from_translation(Vec3::new(8.0, 4.0, 0.0));
+			scene.push_layer(layer);
+			for rect in rects {
+				scene.fill(*rect, Radii::ZERO, &white);
+			}
+			scene.pop_layer();
+			scene
+		};
+		let (a, b) = (Rect::new(2.0, 2.0, 10.0, 10.0), Rect::new(20.0, 2.0, 10.0, 10.0));
+		// Fills apart: drawn in place, moved and faded.
+		let (rasters, prims) = planned(&group(&[a, b]));
+		assert_eq!(rasters, 0);
+		assert_eq!(prims.len(), 2);
+		assert_eq!(prims[0].rect, [10.0, 6.0, 10.0, 10.0]);
+		assert_eq!(prims[1].color, PremulRgba([0.5; 4]));
+		// Fills that overlap fade as one: the group keeps its raster.
+		let (rasters, prims) = planned(&group(&[a, a.translate(4.0, 4.0)]));
+		assert_eq!(rasters, 1);
+		assert_eq!(prims[0].color, PremulRgba([1.0; 4]));
+	}
+
+	/// A rounded-rect clip level over `rect` with data index `data`, half a
+	/// px of antialiasing reach.
+	fn level(rect: Rect, radius: f32, data: u32) -> ClipEntry {
+		let radii = Radii::all(radius);
+		let (r0, r1) = radii4(&radii);
+		ClipEntry::rounded((rect, radii), [r0, r1], data, 0, 0.5, true)
+	}
+
+	#[test]
+	fn a_run_asks_its_clips_once_unless_it_crosses_the_edge_it_keeps() {
+		// The middle level's corners reach 20.5 px in; the top one is square.
+		let clips = [
+			level(Rect::new(0.0, 0.0, 200.0, 100.0), 0.0, 4),
+			level(Rect::new(10.0, 10.0, 100.0, 50.0), 20.0, 8),
+			level(Rect::new(12.0, 12.0, 96.0, 46.0), 0.0, 12),
+		];
+		let inside = [[40.0, 32.0, 8.0, 6.0], [70.0, 31.0, 8.0, 6.0]];
+		// Within the middle level's corner reach; past the top level's edge.
+		let (corner, outside) = ([20.0, 20.0, 8.0, 12.0], [104.0, 30.0, 8.0, 12.0]);
+		let alone = |quad: &[f32; 4]| clip_index(&clips, kept_clips(&clips, &Span::of(quad)).0);
+		assert_eq!(inside.map(|quad| alone(&quad)), [NONE, NONE]);
+		assert_eq!([alone(&corner), alone(&outside)], [8, 12]);
+		// A run inside every interior: no clip, for all of its quads at once.
+		let run = Span::of(&inside[0]).with(&inside[1]);
+		assert_eq!(kept_clips(&clips, &run), (0, true));
+		// A run crossing an edge: each quad is asked, from the level crossed.
+		for (crossing, from) in [(corner, 2), (outside, 3)] {
+			let run = run.with(&crossing);
+			assert_eq!(kept_clips(&clips, &run), (from, false));
+			for quad in [inside[0], inside[1], crossing] {
+				let kept = kept_clips(&clips[..from], &Span::of(&quad)).0;
+				assert_eq!(clip_index(&clips[..from], kept), alone(&quad), "{quad:?}");
+			}
+		}
+		// Under a path clip every quad keeps it.
+		let [outer, middle, top] = clips;
+		let curved = [outer, middle, top, ClipEntry::curved(Rect::new(0.0, 0.0, 50.0, 50.0), 16, 0)];
+		assert_eq!(kept_clips(&curved, &run), (4, true));
+		assert!(!clips_pathless(&curved, 4) && clips_pathless(&curved, 3));
+	}
+
+	#[test]
+	fn a_known_fragment_scene_is_walked_once_per_parameters_and_slot_values() {
+		let fragment = |scene: Scene| {
+			Arc::new(Fragment { id: FragmentId::next(), version: 1, size: [100.0, 100.0], scene })
+		};
+		let whole = Rect::new(0.0, 0.0, 100.0, 100.0);
+		let leaf = fragment(Scene::new());
+		let slot = SlotId::next();
+		let mut scene = Scene::new();
+		scene.fragment(whole, &leaf);
+		scene.push_layer(Layer { slot: Some(slot), ..Layer::new(whole) });
+		scene.fragment(Rect::new(10.0, 10.0, 50.0, 50.0), &leaf);
+		scene.pop_layer();
+		let inner = fragment(scene);
+		let mut outer = Scene::new();
+		outer.fragment(whole, &inner);
+		let refs = |scene: &Scene, bounds: Rect, base: f32, slots: &Slots| {
+			let mut out = Vec::new();
+			fragment_refs(scene, bounds, base, 2.0, 8192.0, slots, &mut |f, scale, visible| {
+				out.push((f.id, scale, visible));
+			});
+			out
+		};
+		let mut slots = Slots::default();
+		// Walking the scene that draws it makes `inner` known.
+		assert_eq!(refs(&outer, whole, 2.0, &slots), [(inner.id, 2.0, whole)]);
+		let walks = WALKS.get();
+		let first = refs(&inner.scene, whole, 2.0, &slots);
+		assert_eq!(first.len(), 2);
+		assert_eq!(first[0], (leaf.id, 2.0, whole));
+		assert_eq!(WALKS.get(), walks + 1);
+		assert_eq!(refs(&inner.scene, whole, 2.0, &slots), first);
+		assert_eq!(WALKS.get(), walks + 1, "reported again without a walk");
+		// Other bounds, another scale and a new slot value each walk again.
+		let left = Rect::new(0.0, 0.0, 30.0, 100.0);
+		let narrowed = refs(&inner.scene, left, 2.0, &slots);
+		assert_eq!(narrowed[0], (leaf.id, 2.0, left));
+		assert_eq!(narrowed[1], first[1], "the layer's surface holds the reference whole");
+		let denser = refs(&inner.scene, left, 4.0, &slots);
+		assert_eq!(denser[0], (leaf.id, 4.0, left));
+		slots.set(slot, crate::SlotValue { opacity: Some(0.0), transform: None });
+		assert_eq!(refs(&inner.scene, left, 4.0, &slots), [(leaf.id, 4.0, left)], "layer gone");
+		assert_eq!(WALKS.get(), walks + 4);
+		// The scene nothing drew is walked every time.
+		assert_eq!(refs(&outer, whole, 2.0, &slots).len(), 1);
+		assert_eq!(WALKS.get(), walks + 5);
 	}
 }

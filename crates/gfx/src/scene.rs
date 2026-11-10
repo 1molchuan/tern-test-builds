@@ -2,14 +2,16 @@
 //! logical (CSS) px and replayed by [`Renderer`](crate::Renderer).
 
 use std::{
+	fmt,
 	ops::Range,
 	sync::{
-		Arc, Weak,
+		Arc, OnceLock, Weak,
 		atomic::{AtomicU64, Ordering},
 	},
 };
 
 use parking_lot::Mutex;
+use rustc_hash::FxHashSet;
 use stencil_color::Rgba;
 
 use crate::{Rect, limits::MAX_SHAPES};
@@ -507,6 +509,17 @@ pub enum Filter {
 	},
 }
 
+impl Filter {
+	/// The image the filter samples besides its input.
+	pub(crate) const fn image(&self) -> Option<ImageId> {
+		match self {
+			Self::Displacement { map, .. } => Some(*map),
+			Self::Custom { aux, .. } => *aux,
+			_ => None,
+		}
+	}
+}
+
 /// Border / outline side style: solid, or dashes / round dots laid out along
 /// the rounded perimeter with a whole number of periods per side.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -777,16 +790,112 @@ pub enum Cmd {
 	},
 }
 
+/// A [`Cmd::Fragment`] of a scene, placed among the scene's own image uses.
+#[derive(Copy, Clone, Debug)]
+struct Ref {
+	/// Index of the command.
+	cmd:    u32,
+	/// How many of the scene's own image uses were recorded before it.
+	images: u32,
+}
+
+/// What a scene draws itself and through the fragments it references,
+/// nested ones included. A scene in an `Arc<Fragment>` never changes, so a
+/// scene referencing it reads this instead of walking it.
+#[derive(Clone, Debug)]
+struct Reach {
+	/// Every image sampled, once each, in order of first use.
+	images: Box<[ImageId]>,
+	/// Whether a render node is drawn.
+	#[cfg(feature = "custom-gpu")]
+	nodes:  bool,
+}
+
+/// Names what a scene has recorded: 0 until asked for and again after every
+/// mutation, process-unique in between.
+#[derive(Debug, Default)]
+struct Stamp(AtomicU64);
+
+impl Stamp {
+	/// The name, given on first ask.
+	fn get(&self) -> u64 {
+		static NEXT: AtomicU64 = AtomicU64::new(1);
+		let named = self.0.load(Ordering::Relaxed);
+		if named != 0 {
+			return named;
+		}
+		let fresh = NEXT.fetch_add(1, Ordering::Relaxed);
+		match self
+			.0
+			.compare_exchange(0, fresh, Ordering::Relaxed, Ordering::Relaxed)
+		{
+			Ok(_) => fresh,
+			Err(named) => named,
+		}
+	}
+
+	/// Drops the name: what it stood for changes.
+	fn forget(&mut self) {
+		*self.0.get_mut() = 0;
+	}
+}
+
+impl Clone for Stamp {
+	/// A copy records the same content, so it keeps the name.
+	fn clone(&self) -> Self {
+		Self(AtomicU64::new(self.0.load(Ordering::Relaxed)))
+	}
+}
+
 /// A display list in logical px, replayed by the renderer in order.
-#[derive(Clone, Debug, Default)]
+///
+/// Beside the commands it indexes what the renderer asks of every new
+/// recording (the images it samples, the fragments it references and the
+/// layers and clips around them, its layers' slots, its render nodes) as
+/// they are recorded, so none of those
+/// questions walks the commands. The buffers other modules read are written
+/// only by the methods here, which keeps those indexes and the content's
+/// stamp true.
+#[derive(Clone, Default)]
 pub struct Scene {
 	pub(crate) cmds:          Vec<Cmd>,
 	pub(crate) glyphs:        Vec<GlyphInstance>,
 	pub(crate) points:        Vec<[f32; 2]>,
 	pub(crate) glyph_effects: Vec<GlyphEffect>,
 	pub(crate) leases:        Vec<ImageLease>,
-	/// Indices of the [`Cmd::Fragment`] commands, in recording order.
-	refs:                     Vec<u32>,
+	/// The [`Cmd::Fragment`] commands, in recording order.
+	refs:                     Vec<Ref>,
+	/// Indices of the commands that open or close a layer or a clip or
+	/// reference a fragment, in recording order
+	/// ([`Self::structure_to_last_fragment`]).
+	structure:                Vec<u32>,
+	/// Images the scene's own draws and layer filters sample: one entry per
+	/// use, in recording order.
+	images:                   Vec<ImageId>,
+	/// Slots of the scene's own layers, in recording order.
+	slots:                    Vec<crate::SlotId>,
+	/// Indices of the [`Cmd::Node`] commands, in recording order.
+	#[cfg(feature = "custom-gpu")]
+	nodes:                    Vec<u32>,
+	/// [`Self::reach`], listed on first use. `images`, `refs` and `nodes`
+	/// decide it, so recording into one of them or clearing forgets it.
+	reach:                    OnceLock<Reach>,
+	/// [`Self::stamp`], forgotten whenever what is recorded changes.
+	stamp:                    Stamp,
+}
+
+impl fmt::Debug for Scene {
+	/// What is recorded. The indexes and caches derived from it are left
+	/// out, so equal recordings print alike.
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("Scene")
+			.field("cmds", &self.cmds)
+			.field("glyphs", &self.glyphs)
+			.field("points", &self.points)
+			.field("glyph_effects", &self.glyph_effects)
+			.field("leases", &self.leases)
+			.finish_non_exhaustive()
+	}
 }
 
 impl Scene {
@@ -803,6 +912,13 @@ impl Scene {
 		self.glyph_effects.clear();
 		self.leases.clear();
 		self.refs.clear();
+		self.structure.clear();
+		self.images.clear();
+		self.slots.clear();
+		#[cfg(feature = "custom-gpu")]
+		self.nodes.clear();
+		self.reach = OnceLock::new();
+		self.stamp.forget();
 	}
 
 	/// True when nothing has been recorded.
@@ -810,30 +926,99 @@ impl Scene {
 		self.cmds.is_empty()
 	}
 
-	/// Images actually sampled by recorded draws and layer filters, in
-	/// recording order, referenced fragments' scenes included (at the point
-	/// of reference). Handles can repeat; iteration allocates only to descend
-	/// into fragments. Immutable deferred SVG sources own their
-	/// renderer-local uploads; they have no externally mutable image revision
-	/// to track here.
-	pub fn image_dependencies(&self) -> impl Iterator<Item = ImageId> + '_ {
-		ImageDependencies {
-			cmds:    self.cmds.iter(),
-			outer:   Vec::new(),
-			filters: std::slice::Iter::default().chain(std::slice::Iter::default()),
-			descend: true,
+	/// Appends `cmd`. Every command enters here, where the content's stamp
+	/// is forgotten and a structural command is indexed.
+	#[inline]
+	fn push(&mut self, cmd: Cmd) {
+		self.stamp.forget();
+		if matches!(
+			cmd,
+			Cmd::PushLayer(_)
+				| Cmd::PopLayer
+				| Cmd::PushClip(..)
+				| Cmd::PushPathClip { .. }
+				| Cmd::PopClip
+				| Cmd::Fragment { .. }
+		) {
+			self.structure.push(self.cmds.len() as u32);
 		}
+		self.cmds.push(cmd);
+	}
+
+	/// Notes that a recorded draw or layer filter samples `image`.
+	#[inline]
+	fn sample(&mut self, image: ImageId) {
+		self.images.push(image);
+		self.reach = OnceLock::new();
+	}
+
+	/// A name for what is recorded, process-unique and kept until the next
+	/// mutation: equal stamps promise equal commands, glyphs, points and
+	/// glyph effects. [`SceneHashes`](crate::damage::SceneHashes) keeps
+	/// what it derived from the scene alone under it.
+	pub(crate) fn stamp(&self) -> u64 {
+		self.stamp.get()
+	}
+
+	/// Images actually sampled by recorded draws and layer filters, in
+	/// recording order, referenced fragments' included at the point of
+	/// reference: each image a fragment reaches (through nested fragments
+	/// too) once. The scene's own handles can repeat. Iteration reads the
+	/// scene's image uses and references, never its other commands, and a
+	/// referenced fragment lists what it reaches once, when first asked.
+	/// Immutable deferred SVG sources own their renderer-local uploads; they
+	/// have no externally mutable image revision to track here.
+	pub fn image_dependencies(&self) -> impl Iterator<Item = ImageId> + '_ {
+		let tail = self.refs.last().map_or_default(|r| r.images as usize);
+		let mut from = 0;
+		self
+			.refs
+			.iter()
+			.flat_map(move |&r| {
+				let own = &self.images[from..r.images as usize];
+				from = r.images as usize;
+				own.iter().chain(self.reached(r))
+			})
+			.chain(&self.images[tail..])
+			.copied()
 	}
 
 	/// [`Self::image_dependencies`] without entering referenced fragments:
 	/// for recorders that track each fragment's own images separately.
 	pub fn own_image_dependencies(&self) -> impl Iterator<Item = ImageId> + '_ {
-		ImageDependencies {
-			cmds:    self.cmds.iter(),
-			outer:   Vec::new(),
-			filters: std::slice::Iter::default().chain(std::slice::Iter::default()),
-			descend: false,
+		self.images.iter().copied()
+	}
+
+	/// What the scene draws itself and through its references, listed on
+	/// first use and kept until the scene next records an image use, a
+	/// reference or a node, or is cleared.
+	fn reach(&self) -> &Reach {
+		self.reach.get_or_init(|| {
+			let mut seen = FxHashSet::default();
+			Reach {
+				images: self
+					.image_dependencies()
+					.filter(|id| seen.insert(*id))
+					.collect(),
+				#[cfg(feature = "custom-gpu")]
+				nodes: !self.nodes.is_empty() || self.fragments().any(|f| f.scene.reach().nodes),
+			}
+		})
+	}
+
+	/// The fragment reference `r` draws.
+	fn referenced(&self, r: Ref) -> Option<&Arc<Fragment>> {
+		match &self.cmds[r.cmd as usize] {
+			Cmd::Fragment { fragment, .. } => Some(fragment),
+			_ => None,
 		}
+	}
+
+	/// The images the fragment of reference `r` reaches.
+	fn reached(&self, r: Ref) -> &[ImageId] {
+		self
+			.referenced(r)
+			.map_or_default(|fragment| &fragment.scene.reach().images[..])
 	}
 
 	/// Every layer in recording order with its nesting depth (0 = top level),
@@ -856,60 +1041,101 @@ impl Scene {
 
 	/// The slots of this scene's own layers, not entering referenced fragments.
 	pub fn own_slots(&self) -> impl Iterator<Item = crate::SlotId> + '_ {
-		self.cmds.iter().filter_map(|cmd| match cmd {
-			Cmd::PushLayer(l) => l.slot,
-			_ => None,
-		})
+		self.slots.iter().copied()
 	}
 
 	/// Starts an offscreen group; commands until [`Self::pop_layer`] are in its
 	/// local px.
 	pub fn push_layer(&mut self, layer: Layer) {
-		self.cmds.push(Cmd::PushLayer(Box::new(layer)));
+		for filter in layer.filters.iter().chain(&layer.backdrop) {
+			if let Some(image) = filter.image() {
+				self.sample(image);
+			}
+		}
+		self.slots.extend(layer.slot);
+		self.push(Cmd::PushLayer(Box::new(layer)));
 	}
 
 	/// Ends the innermost group.
 	pub fn pop_layer(&mut self) {
-		self.cmds.push(Cmd::PopLayer);
+		self.push(Cmd::PopLayer);
 	}
 
 	/// Intersects the clip with a rounded rect (per-fragment, anti-aliased).
 	pub fn push_clip(&mut self, rect: Rect, radii: Radii) {
-		self.cmds.push(Cmd::PushClip(rect, radii));
+		self.push(Cmd::PushClip(rect, radii));
 	}
 
 	/// Restores the clip before the matching [`Self::push_clip`].
 	pub fn pop_clip(&mut self) {
-		self.cmds.push(Cmd::PopClip);
+		self.push(Cmd::PopClip);
 	}
 
 	/// Draws `fragment`'s local `[0, 0, size]` mapped onto `rect` (current
 	/// space: transforms, clips and layers around it apply as for any draw).
 	pub fn fragment(&mut self, rect: Rect, fragment: &Arc<Fragment>) {
-		self.refs.push(self.cmds.len() as u32);
 		self
-			.cmds
-			.push(Cmd::Fragment { rect, fragment: fragment.clone() });
+			.refs
+			.push(Ref { cmd: self.cmds.len() as u32, images: self.images.len() as u32 });
+		self.reach = OnceLock::new();
+		self.push(Cmd::Fragment { rect, fragment: fragment.clone() });
 	}
 
 	/// The fragments this scene references (not those nested in them), in
 	/// recording order: one per [`Cmd::Fragment`], without walking the rest.
 	pub(crate) fn fragments(&self) -> impl Iterator<Item = &Arc<Fragment>> {
-		self
-			.refs
-			.iter()
-			.filter_map(|&i| match &self.cmds[i as usize] {
-				Cmd::Fragment { fragment, .. } => Some(fragment),
-				_ => None,
-			})
+		self.refs.iter().filter_map(|&r| self.referenced(r))
 	}
 
-	/// Commands up to and including the last [`Cmd::Fragment`]: all a walk
-	/// for fragment references needs (empty without any).
+	/// Commands up to and including the last [`Cmd::Fragment`] (empty
+	/// without any): what a fragment canvas reads to see whether a recording
+	/// only places other fragments.
 	pub(crate) fn cmds_to_last_fragment(&self) -> &[Cmd] {
 		match self.refs.last() {
-			Some(&i) => &self.cmds[..=i as usize],
+			Some(r) => &self.cmds[..=r.cmd as usize],
 			None => &[],
+		}
+	}
+
+	/// Indices of the commands that open or close a layer or a clip
+	/// (`PushLayer`, `PopLayer`, `PushClip`, `PushPathClip`, `PopClip`) or
+	/// reference a fragment, in recording order up to and including the last
+	/// [`Cmd::Fragment`]: all a walk for fragment references reads, whatever
+	/// else the scene draws (empty without a reference).
+	pub(crate) fn structure_to_last_fragment(&self) -> &[u32] {
+		match self.refs.last() {
+			Some(last) => {
+				let end = self.structure.partition_point(|&at| at <= last.cmd);
+				&self.structure[..end]
+			},
+			None => &[],
+		}
+	}
+
+	/// Appends every render node the scene draws, a referenced fragment's at
+	/// the point of reference ([`crate::node::collect`]). Reads the node and
+	/// reference indexes only, and enters only the fragments that reach a
+	/// node.
+	#[cfg(feature = "custom-gpu")]
+	pub(crate) fn collect_nodes(&self, out: &mut Vec<Weak<dyn crate::RenderNode>>) {
+		let own = |at: u32, out: &mut Vec<Weak<dyn crate::RenderNode>>| {
+			if let Cmd::Node { node, .. } = &self.cmds[at as usize] {
+				out.push(Arc::downgrade(&node.0));
+			}
+		};
+		let mut nodes = self.nodes.iter().peekable();
+		for &r in &self.refs {
+			while let Some(&at) = nodes.next_if(|&&at| at < r.cmd) {
+				own(at, out);
+			}
+			if let Some(fragment) = self.referenced(r)
+				&& fragment.scene.reach().nodes
+			{
+				fragment.scene.collect_nodes(out);
+			}
+		}
+		for &at in nodes {
+			own(at, out);
 		}
 	}
 
@@ -929,9 +1155,7 @@ impl Scene {
 		transform: glam::Affine2,
 		paint: &Paint,
 	) {
-		self
-			.cmds
-			.push(Cmd::FillPath { path: path.clone(), rule, transform, paint: paint.clone() });
+		self.push(Cmd::FillPath { path: path.clone(), rule, transform, paint: paint.clone() });
 	}
 
 	/// Strokes retained curves with local-space caps, joins, miter and dashes,
@@ -961,7 +1185,7 @@ impl Scene {
 		transform: glam::Affine2,
 		paint: &Paint,
 	) {
-		self.cmds.push(Cmd::StrokePath {
+		self.push(Cmd::StrokePath {
 			path: path.clone(),
 			stroke: Arc::clone(stroke),
 			stroke_key,
@@ -977,16 +1201,12 @@ impl Scene {
 		rule: crate::FillRule,
 		transform: glam::Affine2,
 	) {
-		self
-			.cmds
-			.push(Cmd::PushPathClip { path: path.clone(), rule, transform });
+		self.push(Cmd::PushPathClip { path: path.clone(), rule, transform });
 	}
 
 	/// Fills a retained smooth-union analytic shape.
 	pub fn fill_shape(&mut self, shape: &ShapeSet, paint: &Paint) {
-		self
-			.cmds
-			.push(Cmd::FillShape { shape: shape.clone(), paint: paint.clone() });
+		self.push(Cmd::FillShape { shape: shape.clone(), paint: paint.clone() });
 	}
 
 	/// Draws glyphs with optional per-glyph effects without changing static
@@ -1007,7 +1227,7 @@ impl Scene {
 		self
 			.glyph_effects
 			.extend_from_slice(&effects[..effects.len().min(glyphs.len())]);
-		self.cmds.push(Cmd::GlyphsEffects {
+		self.push(Cmd::GlyphsEffects {
 			range:   start..self.glyphs.len(),
 			effects: effect_start..self.glyph_effects.len(),
 			paint:   paint.clone(),
@@ -1016,9 +1236,7 @@ impl Scene {
 
 	/// Fills a rounded rect.
 	pub fn fill(&mut self, rect: Rect, radii: Radii, paint: &Paint) {
-		self
-			.cmds
-			.push(Cmd::Fill { rect, radii, paint: paint.clone() });
+		self.push(Cmd::Fill { rect, radii, paint: paint.clone() });
 	}
 
 	/// CSS border: per-side widths, colors and styles `[t, r, b, l]`, corners
@@ -1031,23 +1249,19 @@ impl Scene {
 		colors: [Rgba; 4],
 		styles: [LineStyle; 4],
 	) {
-		self
-			.cmds
-			.push(Cmd::Border { rect, radii, widths, colors, styles });
+		self.push(Cmd::Border { rect, radii, widths, colors, styles });
 	}
 
 	/// A uniform-width rim just inside `rect` filled with `paint` (gradient
 	/// borders).
 	pub fn ring(&mut self, rect: Rect, radii: Radii, width: f32, paint: &Paint) {
-		self
-			.cmds
-			.push(Cmd::Ring { rect, radii, width, paint: paint.clone() });
+		self.push(Cmd::Ring { rect, radii, width, paint: paint.clone() });
 	}
 
 	/// A box shadow of the box `rect`/`radii`: the border box for outer
 	/// shadows, the padding box for inset shadows.
 	pub fn shadow(&mut self, rect: Rect, radii: Radii, shadow: &Shadow) {
-		self.cmds.push(Cmd::Shadow { rect, radii, shadow: *shadow });
+		self.push(Cmd::Shadow { rect, radii, shadow: *shadow });
 	}
 
 	/// A glyph run painted with `paint` (solid, or a gradient for
@@ -1055,9 +1269,7 @@ impl Scene {
 	pub fn glyphs(&mut self, glyphs: &[GlyphInstance], paint: &Paint) {
 		let start = self.glyphs.len();
 		self.glyphs.extend_from_slice(glyphs);
-		self
-			.cmds
-			.push(Cmd::Glyphs { range: start..self.glyphs.len(), paint: paint.clone() });
+		self.push(Cmd::Glyphs { range: start..self.glyphs.len(), paint: paint.clone() });
 	}
 
 	/// [`Self::glyphs`], joined to the last command when that is a glyph run
@@ -1071,6 +1283,7 @@ impl Scene {
 		{
 			self.glyphs.extend_from_slice(glyphs);
 			range.end = self.glyphs.len();
+			self.stamp.forget();
 			return;
 		}
 		self.glyphs(glyphs, paint);
@@ -1082,9 +1295,7 @@ impl Scene {
 		source: &Arc<crate::svg::DeferredSvg>,
 		transform: glam::Affine2,
 	) {
-		self
-			.cmds
-			.push(Cmd::SvgRaster { source: source.clone(), transform });
+		self.push(Cmd::SvgRaster { source: source.clone(), transform });
 	}
 
 	/// An uploaded image stretched over `rect`, clipped to `radii`, its
@@ -1097,9 +1308,8 @@ impl Scene {
 		opacity: f32,
 		sampling: Sampling,
 	) {
-		self
-			.cmds
-			.push(Cmd::Image { rect, radii, image, opacity, sampling });
+		self.sample(image);
+		self.push(Cmd::Image { rect, radii, image, opacity, sampling });
 	}
 
 	/// `node`'s render over `rect`, clipped to `radii`, composited like an
@@ -1108,16 +1318,15 @@ impl Scene {
 	/// their own GPU work (3D views, video) call it.
 	#[cfg(feature = "custom-gpu")]
 	pub fn node(&mut self, rect: Rect, radii: Radii, node: &Arc<dyn crate::RenderNode>) {
-		self
-			.cmds
-			.push(Cmd::Node { rect, radii, node: crate::node::NodeRef(Arc::clone(node)) });
+		self.nodes.push(self.cmds.len() as u32);
+		self.reach = OnceLock::new();
+		self.push(Cmd::Node { rect, radii, node: crate::node::NodeRef(Arc::clone(node)) });
 	}
 
 	/// Coverage from an A8 image stretched over `rect`, times `paint`.
 	pub fn mask(&mut self, rect: Rect, mask: ImageId, paint: &Paint) {
-		self
-			.cmds
-			.push(Cmd::Mask { rect, mask, paint: paint.clone() });
+		self.sample(mask);
+		self.push(Cmd::Mask { rect, mask, paint: paint.clone() });
 	}
 
 	/// An anti-aliased polyline with round joins, optional dashes and round
@@ -1132,56 +1341,13 @@ impl Scene {
 	) {
 		let start = self.points.len();
 		self.points.extend_from_slice(points);
-		self.cmds.push(Cmd::Stroke {
+		self.push(Cmd::Stroke {
 			points: start..self.points.len(),
 			width,
 			paint: paint.clone(),
 			dash,
 			round_caps,
 		});
-	}
-}
-
-/// [`Scene::image_dependencies`]: a depth-first walk over a scene's commands
-/// and, at each reference, the referenced fragment's commands.
-struct ImageDependencies<'a> {
-	/// Commands still to visit at the current depth.
-	cmds:    std::slice::Iter<'a, Cmd>,
-	/// Suspended command iterators of the enclosing scenes.
-	outer:   Vec<std::slice::Iter<'a, Cmd>>,
-	/// Filters and backdrop filters of the last visited layer.
-	filters: std::iter::Chain<std::slice::Iter<'a, Filter>, std::slice::Iter<'a, Filter>>,
-	/// Whether referenced fragments' commands are visited.
-	descend: bool,
-}
-
-impl Iterator for ImageDependencies<'_> {
-	type Item = ImageId;
-
-	fn next(&mut self) -> Option<ImageId> {
-		loop {
-			for filter in self.filters.by_ref() {
-				match filter {
-					Filter::Displacement { map, .. } => return Some(*map),
-					Filter::Custom { aux: Some(image), .. } => return Some(*image),
-					_ => {},
-				}
-			}
-			let Some(cmd) = self.cmds.next() else {
-				self.cmds = self.outer.pop()?;
-				continue;
-			};
-			match cmd {
-				Cmd::Image { image, .. } => return Some(*image),
-				Cmd::Mask { mask, .. } => return Some(*mask),
-				Cmd::PushLayer(layer) => self.filters = layer.filters.iter().chain(&layer.backdrop),
-				Cmd::Fragment { fragment, .. } if self.descend => {
-					let inner = fragment.scene.cmds.iter();
-					self.outer.push(std::mem::replace(&mut self.cmds, inner));
-				},
-				_ => {},
-			}
-		}
 	}
 }
 
@@ -1216,5 +1382,207 @@ mod shape_tests {
 		let bounds = set.bounds();
 		assert!(bounds.x <= distance && bounds.right() >= 10.0 - distance);
 		assert_eq!(ShapeSet::new(vec![shape; 16], 0.0).bounds(), shape.rect);
+	}
+}
+
+#[cfg(test)]
+mod index_tests {
+	use super::*;
+
+	/// Every image use found by walking `scene`'s commands and, at each
+	/// reference, the fragment's: what the indexes must agree with.
+	fn walked(scene: &Scene, out: &mut Vec<ImageId>) {
+		for cmd in &scene.cmds {
+			match cmd {
+				Cmd::Image { image, .. } => out.push(*image),
+				Cmd::Mask { mask, .. } => out.push(*mask),
+				Cmd::PushLayer(layer) => {
+					for filter in layer.filters.iter().chain(&layer.backdrop) {
+						match filter {
+							Filter::Displacement { map, .. } => out.push(*map),
+							Filter::Custom { aux: Some(image), .. } => out.push(*image),
+							_ => {},
+						}
+					}
+				},
+				Cmd::Fragment { fragment, .. } => walked(&fragment.scene, out),
+				_ => {},
+			}
+		}
+	}
+
+	/// `ids` without repeats, in order of first appearance.
+	fn once(ids: impl IntoIterator<Item = ImageId>) -> Vec<ImageId> {
+		let mut out = Vec::new();
+		for id in ids {
+			if !out.contains(&id) {
+				out.push(id);
+			}
+		}
+		out
+	}
+
+	/// Asserts that `scene` lists the images a walk of its commands finds,
+	/// which are `expect`.
+	fn assert_listed(scene: &Scene, expect: &[u64]) {
+		let mut walk = Vec::new();
+		walked(scene, &mut walk);
+		let listed = once(scene.image_dependencies());
+		assert_eq!(listed, once(walk));
+		assert_eq!(listed, expect.iter().map(|&id| ImageId(id)).collect::<Vec<_>>());
+	}
+
+	const fn at() -> Rect {
+		Rect::new(0.0, 0.0, 8.0, 8.0)
+	}
+
+	fn image(scene: &mut Scene, id: u64) {
+		scene.image(at(), Radii::ZERO, ImageId(id), 1.0, Sampling::Linear);
+	}
+
+	fn fragment(scene: Scene) -> Arc<Fragment> {
+		Arc::new(Fragment { id: FragmentId::next(), version: 1, size: [8.0; 2], scene })
+	}
+
+	const fn displaced(map: u64) -> Filter {
+		Filter::Displacement { map: ImageId(map), scale: [1.0; 3], pre_blur: 0.0 }
+	}
+
+	#[test]
+	fn image_dependencies_follow_references_in_recording_order() {
+		let mut inner = Scene::new();
+		image(&mut inner, 1);
+		let mut glass = Layer::new(at());
+		glass.filters.push(displaced(5));
+		glass.backdrop.push(displaced(6));
+		inner.push_layer(glass);
+		image(&mut inner, 2);
+		inner.pop_layer();
+		image(&mut inner, 1);
+		let inner = fragment(inner);
+		// Reaches images only through its reference.
+		let mut middle = Scene::new();
+		middle.fragment(at(), &inner);
+		let middle = fragment(middle);
+		let mut outer = Scene::new();
+		image(&mut outer, 4);
+		outer.fragment(at(), &middle);
+		outer.mask(at(), ImageId(2), &Paint::Solid(Rgba::BLACK));
+		outer.fragment(at(), &inner);
+		image(&mut outer, 4);
+		image(&mut outer, 3);
+		assert_listed(&outer, &[4, 1, 5, 6, 2, 3]);
+		assert_eq!(outer.own_image_dependencies().collect::<Vec<_>>(), [
+			ImageId(4),
+			ImageId(2),
+			ImageId(4),
+			ImageId(3)
+		]);
+		assert_eq!(middle.scene.own_image_dependencies().count(), 0);
+		// Recorded after the images were listed.
+		let mut late = Scene::new();
+		image(&mut late, 9);
+		outer.fragment(at(), &fragment(late));
+		assert_listed(&outer, &[4, 1, 5, 6, 2, 3, 9]);
+		outer.clear();
+		assert_eq!(outer.image_dependencies().count(), 0);
+		image(&mut outer, 7);
+		outer.fragment(at(), &inner);
+		assert_listed(&outer, &[7, 1, 5, 6, 2]);
+	}
+
+	/// The recorder records into the buffers of a recording the renderer
+	/// let go of, which listed what it reached while it was referenced.
+	#[test]
+	fn a_recording_reused_as_buffers_lists_what_it_now_draws() {
+		let referencing = |fragment: &Arc<Fragment>| {
+			let mut scene = Scene::new();
+			scene.fragment(at(), fragment);
+			scene
+		};
+		let mut first = Scene::new();
+		image(&mut first, 1);
+		let first = fragment(first);
+		assert_listed(&referencing(&first), &[1]);
+		let mut scene = Arc::try_unwrap(first).unwrap().scene;
+		image(&mut scene, 2);
+		let grown = fragment(scene);
+		assert_listed(&referencing(&grown), &[1, 2]);
+		let mut scene = Arc::try_unwrap(grown).unwrap().scene;
+		scene.clear();
+		image(&mut scene, 3);
+		assert_listed(&referencing(&fragment(scene)), &[3]);
+	}
+
+	#[test]
+	fn structure_lists_layers_clips_and_references_to_the_last_reference() {
+		let structural = |scene: &Scene| {
+			let last = scene
+				.cmds
+				.iter()
+				.rposition(|cmd| matches!(cmd, Cmd::Fragment { .. }));
+			let end = last.map_or(0, |last| last + 1);
+			(0..end as u32)
+				.filter(|&at| {
+					matches!(
+						scene.cmds[at as usize],
+						Cmd::PushLayer(_)
+							| Cmd::PopLayer
+							| Cmd::PushClip(..)
+							| Cmd::PushPathClip { .. }
+							| Cmd::PopClip
+							| Cmd::Fragment { .. }
+					)
+				})
+				.collect::<Vec<_>>()
+		};
+		let leaf = fragment(Scene::new());
+		let path = crate::PathBuilder::from_rect(at()).unwrap();
+		let mut scene = Scene::new();
+		image(&mut scene, 1);
+		scene.push_clip(at(), Radii::ZERO);
+		scene.push_layer(Layer::new(at()));
+		image(&mut scene, 2);
+		scene.fragment(at(), &leaf);
+		scene.pop_layer();
+		scene.push_path_clip(&path, crate::FillRule::NonZero, glam::Affine2::IDENTITY);
+		assert_eq!(scene.structure_to_last_fragment(), [1, 2, 4]);
+		scene.fragment(at(), &leaf);
+		scene.pop_clip();
+		scene.pop_clip();
+		image(&mut scene, 3);
+		assert_eq!(scene.structure_to_last_fragment(), [1, 2, 4, 5, 6, 7]);
+		assert_eq!(scene.structure_to_last_fragment(), structural(&scene));
+		// A copy lists the same; cleared, the buffers list what is recorded next.
+		assert_eq!(scene.clone().structure_to_last_fragment(), structural(&scene));
+		scene.clear();
+		assert!(scene.structure_to_last_fragment().is_empty());
+		scene.push_clip(at(), Radii::ZERO);
+		assert!(scene.structure_to_last_fragment().is_empty(), "no reference yet");
+		scene.fragment(at(), &leaf);
+		assert_eq!(scene.structure_to_last_fragment(), [0, 1]);
+	}
+
+	#[test]
+	fn own_slots_are_the_scenes_layers_slots_until_cleared() {
+		let (a, b) = (crate::SlotId::next(), crate::SlotId::next());
+		let layer = |slot| {
+			let mut layer = Layer::new(at());
+			layer.slot = slot;
+			layer
+		};
+		let mut inner = Scene::new();
+		inner.push_layer(layer(Some(b)));
+		inner.pop_layer();
+		let mut scene = Scene::new();
+		scene.push_layer(layer(Some(a)));
+		scene.push_layer(layer(None));
+		scene.fragment(at(), &fragment(inner));
+		scene.pop_layer();
+		scene.pop_layer();
+		scene.push_layer(layer(Some(a)));
+		assert_eq!(scene.own_slots().collect::<Vec<_>>(), [a, a]);
+		scene.clear();
+		assert_eq!(scene.own_slots().count(), 0);
 	}
 }

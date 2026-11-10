@@ -34,7 +34,16 @@
 //! scratch) canvas then continues ([`Rendered::encoder`]), so a frame
 //! without workers finishes one command buffer of passes; it is finished
 //! early only before a level's worker buffers, which must follow the levels
-//! below in submission. Their frame-data copies (the root's too) go to one
+//! below in submission, and, once every level rendered, when it holds
+//! [`EARLY_PASSES`] render passes or more: the renderer's courier thread
+//! ([`Courier`]) then finishes it (wgpu replays every recorded pass into
+//! the backend at finish, the bulk of a frame's submission cost) while the
+//! caller plans and records the root canvas into an encoder of its own
+//! ([`Fragments::finish_early`]). The courier also submits the passes of a
+//! window frame whose copy waits for a drawable
+//! ([`Fragments::submit_ahead`]); nothing that must follow them in
+//! submission happens before [`Fragments::land`]. Their frame-data copies
+//! (the root's too) go to one
 //! more encoder submitted first ([`Rendered::uploads`]), so they run in one
 //! transfer section rather than each splitting the passes; a fragment
 //! canvas whose plan encodes nothing uploads nothing. On unified memory
@@ -61,6 +70,12 @@
 //! dropped canvas. So free textures move between canvases, and none is
 //! handed to another canvas while an operation of its frame may name it.
 //!
+//! Hoisting. A window frame need not composite its top-level fragments at
+//! all: where its scene, from its first reference on, only clips and
+//! references, the pass copying the frame into its drawable draws their
+//! canvases over the frame's own ([`Hoisting`], [`Piece`]), and fragments
+//! that only place other fragments need no canvas.
+//!
 //! Windows. A fragment canvas rasters only the part of its recording that
 //! shows ([`window_of`]), never its full extent: the frame target holds a
 //! window of the full raster, on whole damage tiles from its top-left and
@@ -81,6 +96,8 @@
 //! capture gets the whole fragment.
 
 use std::{
+	collections::VecDeque,
+	ops::Range,
 	sync::{
 		Arc, Weak,
 		atomic::{AtomicBool, Ordering},
@@ -126,6 +143,12 @@ const CMD_MS: f64 = 0.001;
 /// time.
 #[cfg(not(target_arch = "wasm32"))]
 const HANDOFF_MS: f64 = 0.25;
+/// Render passes the fragment canvases of a frame must have recorded on the
+/// caller's thread for their encoder to be finished on the courier thread
+/// ([`Fragments::finish_early`]): finishing fewer costs the caller less
+/// than waking the courier and a command buffer more to submit.
+#[cfg(not(target_arch = "wasm32"))]
+const EARLY_PASSES: u32 = 2;
 
 /// How planning reaches the shared state.
 pub enum Access<'a> {
@@ -193,6 +216,38 @@ impl FragViews {
 	pub(crate) fn get(&self, id: FragmentId) -> Option<&Published> {
 		self.0.get(&id).map(|p| &**p)
 	}
+
+	/// [`Self::get`] as the canvas shares it: the present pass keeps it to
+	/// composite the canvas itself ([`Piece`]).
+	pub(crate) fn shared(&self, id: FragmentId) -> Option<&Arc<Published>> {
+		self.0.get(&id)
+	}
+}
+
+/// Who composites the fragments a frame's scene references at its top level.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Compose {
+	/// The frame's own canvas, always: a side render's, whose target is the
+	/// result.
+	Canvas,
+	/// The pass that copies the frame's canvas into its drawable, when the
+	/// scene allows ([`Schedule::pieces`]): a window frame's.
+	Present,
+}
+
+/// A fragment canvas the present pass draws 1:1 over the frame's own canvas
+/// instead of that canvas compositing it ([`Fragments::schedule`] with
+/// [`Compose::Present`]), in device px of the frame.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Piece {
+	/// The fragment whose canvas is drawn.
+	pub(crate) id:   FragmentId,
+	/// Where the fragment's local origin lands.
+	pub(crate) at:   [i32; 2],
+	/// What it is clipped to (`[x0, y0, x1, y1]`): the clips around its
+	/// references and the boxes of the fragments it was hoisted out of,
+	/// within the frame.
+	pub(crate) clip: [i32; 4],
 }
 
 /// Regions of a [`FrameBuf`], in buffer order: the arrays every frame
@@ -747,7 +802,7 @@ pub struct Recycler(Mutex<Recycled>);
 #[derive(Debug, Default)]
 struct Recycled {
 	/// Free targets with the frame each arrived in, oldest first.
-	free:  std::collections::VecDeque<(Target, u64)>,
+	free:  VecDeque<(Target, u64)>,
 	/// Texel bytes of `free`.
 	bytes: u64,
 	/// The frame [`Recycler::age`] last advanced to: arrivals carry it.
@@ -1921,18 +1976,25 @@ impl Canvas {
 			d.remap();
 		}
 		if frame.saturating_sub(self.uploaded) >= POOL_FRAMES {
-			self.belt.trim();
+			// A belt owning nothing has nothing in flight either.
+			if self.belt.bytes() > 0 {
+				self.belt.trim();
+			}
 			self.shrink_frame_data(sh);
 		}
 		let recycler = &sh.recycler;
 		let idle = |t: &Target| !t.busy && frame.saturating_sub(t.used) >= POOL_FRAMES;
-		recycler.put(
-			self
-				.pool
-				.extract_if(.., |slot| slot.as_ref().is_none_or(idle))
-				.flatten(),
-		);
-		recycler.put(self.retired.drain(..));
+		if !self.pool.is_empty() {
+			recycler.put(
+				self
+					.pool
+					.extract_if(.., |slot| slot.as_ref().is_none_or(idle))
+					.flatten(),
+			);
+		}
+		if !self.retired.is_empty() {
+			recycler.put(self.retired.drain(..));
+		}
 		self.shift = None;
 	}
 
@@ -2044,26 +2106,102 @@ pub struct FragCanvas {
 	/// Wall time (ms) of its last render: planning, uploading, encoding and
 	/// its share of finishing the command buffer (`None` before the first).
 	cost:              Option<f64>,
+	/// Its last plan left the fragments its recording references out: the
+	/// present pass draws them over it ([`Schedule::hoists`]). A frame that
+	/// wants it the other way plans it again.
+	hoists:            bool,
 }
 
 /// What a frame plans of the fragments its scene draws
-/// ([`Fragments::schedule`]).
+/// ([`Fragments::schedule`]). [`Fragments::recycle`] takes it back once the
+/// frame rendered, so the next one fills the same allocations.
 #[derive(Debug, Default)]
 pub struct Schedule {
 	/// The newest recording of every fragment drawn.
-	latest: FxHashMap<FragmentId, Arc<Fragment>>,
+	latest:  FxHashMap<FragmentId, Arc<Fragment>>,
 	/// Canvases to plan per dependency level: each canvas in a level after
-	/// every canvas it draws that plans too.
-	levels: Vec<Vec<FragmentId>>,
+	/// every canvas it draws that plans too. Levels past the frame's last
+	/// are empty (kept for their allocations).
+	levels:  Vec<Vec<FragmentId>>,
 	/// Every canvas to plan, children first: the submission order (less
 	/// the canvases [`Fragments::settle`] drops).
-	order:  Vec<FragmentId>,
+	order:   Vec<FragmentId>,
 	/// Canvases scheduled only because canvases they draw plan, with those
-	/// canvases: each plans only when one of them shows something new
-	/// ([`Fragments::settle`]).
-	waits:  FxHashMap<FragmentId, Vec<FragmentId>>,
+	/// canvases (a range of `waiting`): each plans only when one of them
+	/// shows something new ([`Fragments::settle`]).
+	waits:   FxHashMap<FragmentId, Range<usize>>,
+	/// The canvases `waits` names, one run per waiting canvas.
+	waiting: Vec<FragmentId>,
 	/// What every scheduled canvas showed parents before this frame.
-	shown:  FxHashMap<FragmentId, Option<Shown>>,
+	shown:   FxHashMap<FragmentId, Option<Shown>>,
+	/// The present pass composites the scene's top-level fragments
+	/// ([`Compose::Present`], and the scene allowed it): `pieces` in paint
+	/// order over the frame's own canvas, which plans without them.
+	direct:  bool,
+	/// The canvases the present pass draws when `direct`.
+	pieces:  Vec<Piece>,
+	/// The fragments among them whose recordings reference others drawn as
+	/// pieces of their own: their canvases plan without those (with no
+	/// fragment views at all, as every reference of theirs is hoisted).
+	hoists:  Vec<FragmentId>,
+}
+
+impl Schedule {
+	/// Empties it, keeping its allocations and none of its recordings.
+	fn clear(&mut self) {
+		self.latest.clear();
+		for level in &mut self.levels {
+			level.clear();
+		}
+		self.order.clear();
+		self.waits.clear();
+		self.waiting.clear();
+		self.shown.clear();
+		self.direct = false;
+		self.pieces.clear();
+		self.hoists.clear();
+	}
+
+	/// The canvases the present pass draws over the frame's own, in paint
+	/// order, when it composites the scene's top-level fragments; `None`
+	/// when the frame's own canvas composites them.
+	pub(crate) fn pieces(&self) -> Option<&[Piece]> {
+		self.direct.then_some(&self.pieces[..])
+	}
+}
+
+/// Working memory of [`Fragments::schedule`], kept between frames: once it
+/// has grown to a scene's fragments, scheduling allocates nothing. Every
+/// collection is cleared before use, so nothing in it outlives a call.
+#[derive(Debug, Default)]
+struct Scheduling {
+	/// Every fragment the scene reaches, children before their parents.
+	all:       Vec<FragmentId>,
+	/// The fragments being walked ([`post_order`]).
+	stack:     Vec<FragmentId>,
+	/// The fragments walked ([`post_order`]).
+	visited:   FxHashSet<FragmentId>,
+	/// The scale each fragment's references want and what they show of it.
+	wanted:    FxHashMap<FragmentId, (f32, Seen)>,
+	/// Ideal scale, raster scale, window and extent of every fragment that
+	/// shows.
+	views:     FxHashMap<FragmentId, (f32, f32, Window, [u32; 2])>,
+	/// The fragments each one's window draws: a range of `kid_ids`.
+	kids:      FxHashMap<FragmentId, Range<usize>>,
+	/// The fragments `kids` names, one run per parent.
+	kid_ids:   Vec<FragmentId>,
+	/// The fragments whose references were walked.
+	done:      FxHashSet<FragmentId>,
+	/// The dependency level of every canvas that plans.
+	level_of:  FxHashMap<FragmentId, usize>,
+	/// The images listed for a recording so far ([`FragCanvas::deps`]).
+	image_set: FxHashSet<ImageId>,
+	/// The slots listed for a recording so far ([`FragCanvas::deps`]).
+	slot_set:  FxHashSet<crate::SlotId>,
+	/// The clips open around the commands [`Hoisting::walk`] is at.
+	clips:     Vec<Option<[i32; 4]>>,
+	/// The last frame's schedule, emptied ([`Fragments::recycle`]).
+	spare:     Schedule,
 }
 
 /// What a parent's plan reads of a fragment canvas besides its target's
@@ -2115,6 +2253,19 @@ pub struct Rendered {
 	/// The canvases recorded into `encoder` and the render passes each
 	/// began: they share the cost of finishing it ([`Fragments::charge`]).
 	members:            Vec<(FragmentId, u32)>,
+	/// The encoder those canvases recorded into, once handed to the courier
+	/// thread to finish ([`Fragments::finish_early`]) while the frame's own
+	/// canvas plans and records into another: its buffer follows `buffers`
+	/// and precedes the frame's last in submission.
+	#[cfg(not(target_arch = "wasm32"))]
+	early:              Option<Early>,
+	/// What every fragment canvas publishes now that these rendered
+	/// ([`Self::take_views`]; `None` when none did).
+	views:              Option<FragViews>,
+	/// The canvases the present pass draws over the frame's own, which
+	/// planned without them ([`Schedule::pieces`]); `None` when that canvas
+	/// composites every fragment itself.
+	pub(crate) pieces:  Option<Vec<Piece>>,
 	/// The fragments rendered, children before their parents.
 	pub(crate) planned: Vec<FragmentId>,
 	/// Render passes they began.
@@ -2125,7 +2276,82 @@ pub struct Rendered {
 	pub(crate) stamped: bool,
 }
 
+/// The encoder a frame's fragment canvases recorded into on the caller's
+/// thread, finishing on the courier thread, with those canvases and the
+/// render passes each began ([`Rendered::members`] until handed over).
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+struct Early {
+	flight:  Arc<Flight<Passes>>,
+	members: Vec<(FragmentId, u32)>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Early {
+	/// The finished buffer, awaited, and its canvases with the time (ms)
+	/// finishing took ([`Finished::early`]); `None` when finishing
+	/// panicked on the courier: the passes are lost.
+	fn land(self) -> Option<(wgpu::CommandBuffer, (Vec<(FragmentId, u32)>, f64))> {
+		let Some((buffer, ms)) = self.flight.land() else {
+			tracing::error!("finishing a frame's fragment passes panicked; they are dropped");
+			return None;
+		};
+		Some((buffer, (self.members, ms)))
+	}
+}
+
+/// What finishing a frame's command buffers took ([`Rendered::submit`]),
+/// for the canvases recorded into them to share
+/// ([`Fragments::charge_finished`]).
+#[derive(Debug, Default)]
+pub(crate) struct Finished {
+	/// The canvases recorded into the frame's last command buffer with the
+	/// render passes each began, and the time (ms) finishing it and the
+	/// uploads took.
+	last:  (Vec<(FragmentId, u32)>, f64),
+	/// The same of the buffer the courier finished early, if one was.
+	early: Option<(Vec<(FragmentId, u32)>, f64)>,
+}
+
 impl Rendered {
+	/// What every fragment canvas publishes after [`Fragments::render`], for
+	/// the frame's own canvas to composite; `None` when the frame rendered
+	/// none (their views are then as before it) or it was taken.
+	pub(crate) const fn take_views(&mut self) -> Option<FragViews> {
+		self.views.take()
+	}
+
+	/// Finishes `encoder`, the frame's last command buffer, and submits it
+	/// after these canvases' buffers (the one finished early last of them,
+	/// awaited here), all after their upload encoder. Runs on any thread.
+	pub(crate) fn submit(self, queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) -> Finished {
+		let Self {
+			buffers,
+			uploads,
+			members,
+			#[cfg(not(target_arch = "wasm32"))]
+			early,
+			..
+		} = self;
+		let start = web_time::Instant::now();
+		let uploads = uploads.map(wgpu::CommandEncoder::finish);
+		let last = finish_passes(encoder);
+		let ms = ms_since(start);
+		#[cfg(not(target_arch = "wasm32"))]
+		let early = early.and_then(Early::land);
+		#[cfg(target_arch = "wasm32")]
+		let early = None::<(wgpu::CommandBuffer, (Vec<(FragmentId, u32)>, f64))>;
+		let (early, charged) = early.unzip();
+		queue.submit(
+			uploads
+				.into_iter()
+				.chain(buffers)
+				.chain(early)
+				.chain([last]),
+		);
+		Finished { last: (members, ms), early: charged }
+	}
+
 	/// The encoder the frame's own canvas records into after the fragment
 	/// canvases: their open [`Self::encoder`], else a new one labeled
 	/// `label`. [`Fragments::submit`] finishes it.
@@ -2155,6 +2381,43 @@ impl Rendered {
 			_ => encoder,
 		};
 		canvas.upload(sh, device, to);
+	}
+}
+
+/// Finishes an encoder holding a frame's render passes. On Metal its
+/// consecutive passes then share one command buffer instead of having one
+/// each (wgpu ends a backend encoding per pass), which
+/// `wgpu::hal::metal::share_pass_command_buffers` allows for encoders like
+/// these: every draw is direct, and a query set is resolved only after the
+/// last pass (the frame timer's, after the copy into the drawable). Render
+/// nodes record into these encoders too and must keep to that.
+pub(crate) fn finish_passes(encoder: wgpu::CommandEncoder) -> wgpu::CommandBuffer {
+	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	let _sharing = SharedPasses::on();
+	encoder.finish()
+}
+
+/// Metal command buffer sharing among the passes of the encodings this
+/// thread begins, until dropped ([`finish_passes`]): off again before
+/// anything is submitted, as what wgpu encodes then must not join a shared
+/// command buffer.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+struct SharedPasses {
+	/// Whether the thread shared them before.
+	before: bool,
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+impl SharedPasses {
+	fn on() -> Self {
+		Self { before: wgpu::hal::metal::share_pass_command_buffers(true) }
+	}
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+impl Drop for SharedPasses {
+	fn drop(&mut self) {
+		wgpu::hal::metal::share_pass_command_buffers(self.before);
 	}
 }
 
@@ -2203,21 +2466,38 @@ type Encoded = (wgpu::CommandBuffer, Recorded, bool);
 /// ([`Self::end_frame`], [`Self::trim`]).
 #[derive(Debug, Default)]
 pub struct Fragments {
-	map:      FxHashMap<FragmentId, FragCanvas>,
+	map:        FxHashMap<FragmentId, FragCanvas>,
 	/// Canvases created so far: seeds each new canvas's generations, so a
 	/// canvas made again for an id never repeats a generation of the one
 	/// dropped before it (parents key their copies by id and generation).
-	born:     u64,
+	born:       u64,
 	/// Recordings published newer than the references scenes may still hold
 	/// ([`Self::publish`]): the newest version of their id is drawn.
-	newest:   FxHashMap<FragmentId, Arc<Fragment>>,
+	newest:     FxHashMap<FragmentId, Arc<Fragment>>,
 	/// Scratch of [`Self::end_frame`]: the canvases the frame did not draw.
-	hidden:   Vec<Hidden>,
+	hidden:     Vec<Hidden>,
 	/// What of those stays ([`Self::set_options`]).
-	retain:   Retention,
+	retain:     Retention,
 	/// Threads planning the canvases a parallel level hands over.
 	#[cfg(not(target_arch = "wasm32"))]
-	planners: Planners,
+	planners:   Planners,
+	/// [`Self::schedule`]'s working memory.
+	scheduling: Scheduling,
+	/// Frames that rendered canvases so far ([`Self::epoch`]).
+	epoch:      u64,
+	/// The thread finishing and submitting command buffers off the caller's
+	/// ([`Self::finish_early`], [`Self::submit_ahead`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	courier:    Courier,
+	/// A window frame was finished and submitted on the caller's thread
+	/// ([`Self::end_setup`]): the next ones may go through the courier.
+	#[cfg(not(target_arch = "wasm32"))]
+	past_setup: bool,
+	/// A frame's passes the courier is submitting ([`Self::submit_ahead`])
+	/// with the render passes of the frame's own canvas among them, until
+	/// [`Self::land`].
+	#[cfg(not(target_arch = "wasm32"))]
+	ahead:      Option<(Arc<Flight<Outgoing>>, u32)>,
 }
 
 /// The budget of the canvases the last window frame did not draw
@@ -2332,36 +2612,247 @@ fn post_order(
 	}
 }
 
+/// Commands of a recording [`Hoisting::walk`] reads looking for its first
+/// fragment reference.
+const HOIST_PREFIX: usize = 64;
+
+/// The device px `v` logical px lies at when that is a whole one at `scale`
+/// (within a thousandth), which a 1:1 copy of texels needs.
+fn whole_px(v: f32, scale: f32) -> Option<i32> {
+	let px = v * scale;
+	let whole = px.round();
+	((px - whole).abs() <= 1e-3 && whole.abs() < 1e7).then_some(whole as i32)
+}
+
+/// The part two `[x0, y0, x1, y1]` rects share (empty when an end is not
+/// past its start).
+fn meet(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
+	[a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
+}
+
+/// Lists the fragment canvases the present pass can draw itself
+/// ([`Fragments::schedule`] with [`Compose::Present`]) instead of the canvas
+/// of the scene referencing them compositing them into its own target.
+///
+/// A scene is composed this way when, from its first fragment reference on,
+/// it holds nothing but references and plain clips: whatever it draws itself
+/// then lies under every fragment it references, so its canvas without them
+/// followed by theirs in recording order paints the same picture. Each
+/// reference must draw its fragment 1:1 at a whole device px (the present
+/// pass copies texels) outside any layer, under clips that are whole device
+/// px rects. A referenced fragment whose recording is composed this way too
+/// is hoisted in turn: its canvas (none when it draws nothing itself) is a
+/// piece and its references are pieces after it, clipped to its box.
+/// Recordings that are not stay one piece, composited by their own canvas.
+/// Not attempted: content of the scene after a reference that happens not to
+/// overlap it, rounded clips, references inside layers or drawn scaled.
+struct Hoisting<'a> {
+	/// The newest recording of every fragment the frame draws.
+	latest: &'a FxHashMap<FragmentId, Arc<Fragment>>,
+	/// Device px per logical px of the frame.
+	scale:  f32,
+	/// The fragments being walked: a reference to one of them is cut, as
+	/// planning cuts it.
+	stack:  &'a mut Vec<FragmentId>,
+	/// The clips open around the command walked, each with everything
+	/// around it (`None`: one of them is no whole device px rect).
+	clips:  &'a mut Vec<Option<[i32; 4]>>,
+	/// The canvases to draw, in paint order.
+	pieces: &'a mut Vec<Piece>,
+	/// The fragments among them whose references became pieces.
+	hoists: &'a mut Vec<FragmentId>,
+}
+
+impl Hoisting<'_> {
+	/// Lists the pieces of `scene`, the recording of fragment `me` with the
+	/// clip around its reference (`None`: the frame's scene, whose own
+	/// canvas the present pass draws first anyway), with its local origin at
+	/// device px `at` and its content clipped to `clip`. False, with nothing
+	/// listed, when the scene is not composed this way (it references
+	/// nothing, or [`Self::commands`] refuses it).
+	fn walk(
+		&mut self,
+		scene: &Scene,
+		me: Option<(FragmentId, [i32; 4])>,
+		at: [i32; 2],
+		clip: [i32; 4],
+	) -> bool {
+		// Looked for among its first commands only: a long recording is a
+		// canvas of its own, and is not read again every frame to find out.
+		let Some(first) = scene
+			.cmds_to_last_fragment()
+			.iter()
+			.take(HOIST_PREFIX)
+			.position(|cmd| matches!(cmd, Cmd::Fragment { .. }))
+		else {
+			return false;
+		};
+		let (clips, pieces, hoists) = (self.clips.len(), self.pieces.len(), self.hoists.len());
+		let composed = self.commands(&scene.cmds, first, me, at, clip);
+		self.clips.truncate(clips);
+		if !composed {
+			self.pieces.truncate(pieces);
+			self.hoists.truncate(hoists);
+		}
+		composed
+	}
+
+	/// [`Self::walk`] of `cmds`, whose first fragment reference is at
+	/// `first`; what it listed is taken back by the caller when it refuses.
+	fn commands(
+		&mut self,
+		cmds: &[Cmd],
+		first: usize,
+		me: Option<(FragmentId, [i32; 4])>,
+		at: [i32; 2],
+		clip: [i32; 4],
+	) -> bool {
+		let scale = self.scale;
+		let base = self.clips.len();
+		// The rect in device px of the frame, when its edges are whole ones.
+		let px = |r: &Rect| {
+			Some([
+				at[0] + whole_px(r.x, scale)?,
+				at[1] + whole_px(r.y, scale)?,
+				at[0] + whole_px(r.right(), scale)?,
+				at[1] + whole_px(r.bottom(), scale)?,
+			])
+		};
+		// What the clips open here leave of `clip`.
+		let open = |clips: &[Option<[i32; 4]>]| {
+			if clips.len() > base {
+				clips.last().copied().flatten()
+			} else {
+				Some(clip)
+			}
+		};
+		// What the scene draws itself: its canvas keeps it.
+		let (mut own, mut layers) = (false, 0_usize);
+		for cmd in &cmds[..first] {
+			match cmd {
+				Cmd::PushClip(rect, radii) => {
+					let around = open(&self.clips[..]);
+					let inner = px(rect).filter(|_| radii.is_zero());
+					self.clips.push(around.zip(inner).map(|(a, b)| meet(a, b)));
+				},
+				// No rect: nothing is hoisted from under it.
+				Cmd::PushPathClip { .. } => self.clips.push(None),
+				Cmd::PopClip => {
+					if self.clips.len() == base {
+						return false;
+					}
+					self.clips.pop();
+				},
+				Cmd::PushLayer(_) => {
+					layers += 1;
+					own = true;
+				},
+				Cmd::PopLayer => {
+					layers = layers.saturating_sub(1);
+				},
+				_ => own = true,
+			}
+		}
+		if layers != 0 || open(&self.clips[..]).is_none() {
+			return false;
+		}
+		if own && let Some((id, clip)) = me {
+			self.pieces.push(Piece { id, at, clip });
+			self.hoists.push(id);
+		}
+		for cmd in &cmds[first..] {
+			match cmd {
+				Cmd::PushClip(rect, radii) => {
+					let (Some(around), Some(inner)) = (open(&self.clips[..]), px(rect)) else {
+						return false;
+					};
+					if !radii.is_zero() {
+						return false;
+					}
+					self.clips.push(Some(meet(around, inner)));
+				},
+				Cmd::PopClip => {
+					if self.clips.len() == base {
+						return false;
+					}
+					self.clips.pop();
+				},
+				Cmd::Fragment { rect, fragment } => {
+					let Some(around) = open(&self.clips[..]) else {
+						return false;
+					};
+					let frag = self.latest.get(&fragment.id).unwrap_or(fragment);
+					let [w, h] = frag.size;
+					if (rect.w - w).abs() > 1e-3 || (rect.h - h).abs() > 1e-3 {
+						return false;
+					}
+					let (Some(x), Some(y)) = (whole_px(rect.x, scale), whole_px(rect.y, scale)) else {
+						return false;
+					};
+					let at = [at[0] + x, at[1] + y];
+					// Its content is clipped to its box, as its canvas is.
+					let [bw, bh] = [w, h].map(|v| (v * scale - 1e-3).ceil().clamp(0.0, 1e7) as i32);
+					let inside = meet(around, [at[0], at[1], at[0] + bw, at[1] + bh]);
+					if inside[2] <= inside[0] || inside[3] <= inside[1] {
+						continue;
+					}
+					if self.stack.len() >= MAX_DEPTH || self.stack.contains(&frag.id) {
+						continue;
+					}
+					let id = frag.id;
+					let frag = Arc::clone(frag);
+					self.stack.push(id);
+					let hoisted = self.walk(&frag.scene, Some((id, around)), at, inside);
+					self.stack.pop();
+					if !hoisted {
+						self.pieces.push(Piece { id, at, clip: around });
+					}
+				},
+				_ => return false,
+			}
+		}
+		true
+	}
+}
+
 impl FragCanvas {
 	/// Hash of the content of every image `recording` draws, nested
 	/// recordings' included (an image rewritten in place changes the canvas
 	/// without a new recording). The images are listed once per recording
 	/// (an `Arc<Fragment>` never changes, nor do the recordings it
 	/// references); each frame only hashes their contents (`images`).
+	/// `image_set` and `slot_set` are scratch for a listing.
 	fn deps(
 		&mut self,
 		recording: &Arc<Fragment>,
 		images: &FxHashMap<u64, crate::renderer::ImageEntry>,
 		slots: &crate::slots::Slots,
+		image_set: &mut FxHashSet<ImageId>,
+		slot_set: &mut FxHashSet<crate::SlotId>,
 	) -> u64 {
 		if !self
 			.images
 			.as_ref()
 			.is_some_and(|(r, _)| same_recording(r, recording))
 		{
-			let mut seen = FxHashSet::default();
-			let ids = recording
-				.scene
-				.image_dependencies()
-				.filter(|id| seen.insert(*id))
-				.collect();
-			self.images = Some((Arc::downgrade(recording), ids));
-			let mut seen = FxHashSet::default();
-			self.slots = recording
-				.scene
-				.own_slots()
-				.filter(|id| seen.insert(*id))
-				.collect();
+			let (listed, ids) = self.images.get_or_insert_with(|| (Weak::new(), Vec::new()));
+			*listed = Arc::downgrade(recording);
+			image_set.clear();
+			ids.clear();
+			ids.extend(
+				recording
+					.scene
+					.image_dependencies()
+					.filter(|id| image_set.insert(*id)),
+			);
+			slot_set.clear();
+			self.slots.clear();
+			self.slots.extend(
+				recording
+					.scene
+					.own_slots()
+					.filter(|id| slot_set.insert(*id)),
+			);
 			#[cfg(feature = "custom-gpu")]
 			{
 				self.nodes.clear();
@@ -2410,6 +2901,7 @@ impl FragCanvas {
 			uploads: false,
 			cmds: 0,
 			cost: None,
+			hoists: false,
 		}
 	}
 
@@ -2507,7 +2999,7 @@ impl FragCanvas {
 		let mut writes = stamp.map(Stamp::writes);
 		let recorded = self.render(sh, device, frags, id, recording, None, &mut encoder, &mut writes);
 		let stamped = stamp.is_some() && writes.is_none();
-		let buffer = encoder.finish();
+		let buffer = finish_passes(encoder);
 		self.cost = Some(ms_since(start));
 		(buffer, recorded, stamped)
 	}
@@ -2755,6 +3247,17 @@ impl Fragments {
 		self.map.get(&id)
 	}
 
+	/// What fragment `id`'s canvas publishes now, if it has a target.
+	pub(crate) fn published(&self, id: FragmentId) -> Option<&Arc<Published>> {
+		self.map.get(&id)?.published.as_ref()
+	}
+
+	/// Bumped whenever a frame renders canvases: what a canvas published
+	/// before may since have been drawn over or replaced.
+	pub(crate) const fn epoch(&self) -> u64 {
+		self.epoch
+	}
+
 	/// What every fragment canvas published so far.
 	pub(crate) fn views(&self) -> FragViews {
 		FragViews(
@@ -2788,6 +3291,18 @@ impl Fragments {
 	/// new ([`Self::settle`]). When one frame references several versions
 	/// of an id, the newest plans and every reference shows it. `scale` is
 	/// the frame's device scale, which caps every canvas's raster scale.
+	///
+	/// With [`Compose::Present`], a scene whose top-level fragments the
+	/// present pass can draw itself ([`Hoisting`]) schedules them as its
+	/// [`Schedule::pieces`]: the fragments that only place others get no
+	/// canvas, those that draw under the ones they reference plan without
+	/// them, and so does the frame's own canvas. It falls back to the
+	/// frame's canvas compositing them when a piece would not raster at the
+	/// frame's scale or a canvas that hoists is referenced elsewhere too.
+	///
+	/// Works in memory kept between frames ([`Scheduling`]) and fills the
+	/// schedule the last frame gave back ([`Self::recycle`]): a frame whose
+	/// fragments are those of the last allocates nothing here.
 	pub(crate) fn schedule(
 		&mut self,
 		sh: &Shared,
@@ -2795,22 +3310,55 @@ impl Fragments {
 		scene: &Scene,
 		bounds: Rect,
 		scale: f32,
+		compose: Compose,
 	) -> Schedule {
-		let mut latest = FxHashMap::default();
-		latest_versions(scene, 0, &self.newest, &mut latest);
-		if latest.is_empty() {
-			return Schedule::default();
+		// Planning writes to the queue (glyphs, images), which the passes of
+		// the frame before must not see.
+		#[cfg(not(target_arch = "wasm32"))]
+		debug_assert!(self.ahead.is_none(), "a frame plans once the last one's passes are submitted");
+		let Self { map, born, newest, scheduling, .. } = self;
+		let Scheduling {
+			all,
+			stack,
+			visited,
+			wanted,
+			views,
+			kids,
+			kid_ids,
+			done,
+			level_of,
+			image_set,
+			slot_set,
+			clips,
+			spare,
+		} = scheduling;
+		let mut out = std::mem::take(spare);
+		out.clear();
+		latest_versions(scene, 0, newest, &mut out.latest);
+		if out.latest.is_empty() {
+			return out;
 		}
+		let Schedule {
+			latest,
+			levels,
+			order: planned,
+			waits,
+			waiting,
+			shown,
+			direct,
+			pieces,
+			hoists,
+		} = &mut out;
 		let _span = tracing::trace_span!("schedule_fragments", fragments = latest.len()).entered();
-		let mut order = Vec::with_capacity(latest.len());
-		post_order(scene, &latest, &mut Vec::new(), &mut FxHashSet::default(), &mut order);
+		all.clear();
+		stack.clear();
+		visited.clear();
+		post_order(scene, latest, stack, visited, all);
 		// Raster scales, parents first: a fragment's references draw at its
 		// own canvas's scale.
 		let max = sh.max_dim as f32;
 		let frame = sh.frame;
 		let now = Instant::now();
-		// The scale each fragment's references want and what they show of it.
-		let mut wanted: FxHashMap<FragmentId, (f32, Seen)> = FxHashMap::default();
 		let want = |wanted: &mut FxHashMap<FragmentId, (f32, Seen)>,
 		            f: &Arc<Fragment>,
 		            s: f32,
@@ -2819,92 +3367,142 @@ impl Fragments {
 			*w = w.max(s);
 			seen.add(visible, f.size);
 		};
-		crate::plan::fragment_refs(
-			scene,
-			bounds,
-			scale,
-			scale,
-			max,
-			&sh.slots,
-			&mut |f, s, visible| {
-				want(&mut wanted, f, s, visible);
-			},
-		);
-		let mut views: FxHashMap<FragmentId, (f32, f32, Window, [u32; 2])> = FxHashMap::default();
-		let mut kids: FxHashMap<FragmentId, Vec<FragmentId>> = FxHashMap::default();
-		let mut done: FxHashSet<FragmentId> = FxHashSet::default();
-		for &id in order.iter().rev() {
-			done.insert(id);
-			let frag = &latest[&id];
-			let (s, seen) = wanted.get(&id).copied().unwrap_or_default();
-			let prev = self.map.get(&id);
-			let Some((ideal, raster, full)) = raster_of(prev, s, scale, frag.size, max) else {
-				continue;
-			};
-			// Only what shows of its full raster, the last window while it
-			// holds that (same scale, a target to keep).
-			let last = prev
-				.filter(|p| p.scale == raster && p.published.is_some())
-				.map(|p| (p.window, p.px));
-			let (window, px) = window_of(last, seen, raster, full);
-			views.insert(id, (ideal, raster, window, px));
-			let mine = kids.entry(id).or_default();
-			// Its references show only what lies in its window.
-			let local = Rect::new(
-				window.at[0] as f32 / raster,
-				window.at[1] as f32 / raster,
-				px[0] as f32 / raster,
-				px[1] as f32 / raster,
-			);
-			crate::plan::fragment_refs(
-				&frag.scene,
-				local,
-				raster,
+		// Whether the present pass draws the scene's top-level fragments: its
+		// commands from the first reference on then only clip and reference.
+		if compose == Compose::Present && bounds.x == 0.0 && bounds.y == 0.0 {
+			let frame_px = [bounds.w, bounds.h].map(|v| (v * scale).round() as i32);
+			stack.clear();
+			clips.clear();
+			let mut hoisting = Hoisting {
+				latest: &*latest,
 				scale,
-				max,
-				&sh.slots,
-				&mut |f, s, v| {
-					if done.contains(&f.id) {
-						return;
-					}
-					want(&mut wanted, f, s, v);
-					if !mine.contains(&f.id) {
-						mine.push(f.id);
-					}
-				},
-			);
+				stack: &mut *stack,
+				clips: &mut *clips,
+				pieces: &mut *pieces,
+				hoists: &mut *hoists,
+			};
+			*direct = hoisting.walk(scene, None, [0; 2], [0, 0, frame_px[0], frame_px[1]]);
+		}
+		loop {
+			let composed = *direct;
+			wanted.clear();
+			if composed {
+				// A piece is a reference drawn 1:1 showing what its clip leaves.
+				for piece in pieces.iter() {
+					let Some(frag) = latest.get(&piece.id) else {
+						continue;
+					};
+					let [x0, y0, x1, y1] = piece.clip;
+					let visible = Rect::new(
+						(x0 - piece.at[0]) as f32 / scale,
+						(y0 - piece.at[1]) as f32 / scale,
+						(x1 - x0) as f32 / scale,
+						(y1 - y0) as f32 / scale,
+					);
+					want(&mut *wanted, frag, scale, visible);
+				}
+			} else {
+				crate::plan::fragment_refs(
+					scene,
+					bounds,
+					scale,
+					scale,
+					max,
+					&sh.slots,
+					&mut |f, s, visible| {
+						want(&mut *wanted, f, s, visible);
+					},
+				);
+			}
+			views.clear();
+			kids.clear();
+			kid_ids.clear();
+			done.clear();
+			// A canvas that hoists is referenced elsewhere too: that reference
+			// needs it whole.
+			let mut clash = false;
+			for &id in all.iter().rev() {
+				done.insert(id);
+				let frag = &latest[&id];
+				let (s, seen) = wanted.get(&id).copied().unwrap_or_default();
+				let prev = map.get(&id);
+				let Some((ideal, raster, full)) = raster_of(prev, s, scale, frag.size, max) else {
+					continue;
+				};
+				// Only what shows of its full raster, the last window while it
+				// holds that (same scale, a target to keep).
+				let last = prev
+					.filter(|p| p.scale == raster && p.published.is_some())
+					.map(|p| (p.window, p.px));
+				let (window, px) = window_of(last, seen, raster, full);
+				views.insert(id, (ideal, raster, window, px));
+				let first = kid_ids.len();
+				// Every reference of a canvas that hoists is a piece of its own.
+				if composed && hoists.contains(&id) {
+					kids.insert(id, first..first);
+					continue;
+				}
+				// Its references show only what lies in its window.
+				let local = Rect::new(
+					window.at[0] as f32 / raster,
+					window.at[1] as f32 / raster,
+					px[0] as f32 / raster,
+					px[1] as f32 / raster,
+				);
+				crate::plan::fragment_refs(
+					&frag.scene,
+					local,
+					raster,
+					scale,
+					max,
+					&sh.slots,
+					&mut |f, s, v| {
+						if done.contains(&f.id) {
+							return;
+						}
+						clash |= composed && hoists.contains(&f.id);
+						want(&mut *wanted, f, s, v);
+						if !kid_ids[first..].contains(&f.id) {
+							kid_ids.push(f.id);
+						}
+					},
+				);
+				kids.insert(id, first..kid_ids.len());
+			}
+			// The present pass copies texels: every piece rasters at the
+			// frame's scale, or the frame's own canvas composites as ever.
+			let scaled = |p: &Piece| views.get(&p.id).is_some_and(|v| v.1 != scale);
+			if composed && (clash || pieces.iter().any(scaled)) {
+				*direct = false;
+				pieces.clear();
+				hoists.clear();
+				continue;
+			}
+			break;
 		}
 		// Children first: a canvas plans one level above the deepest
 		// planning canvas it draws.
-		let mut levels: Vec<Vec<FragmentId>> = Vec::new();
-		let mut level_of: FxHashMap<FragmentId, usize> = FxHashMap::default();
-		let mut planned = Vec::new();
-		let mut waits: FxHashMap<FragmentId, Vec<FragmentId>> = FxHashMap::default();
-		let mut shown: FxHashMap<FragmentId, Option<Shown>> = FxHashMap::default();
-		for &id in &order {
+		level_of.clear();
+		for &id in all.iter() {
 			// A fragment no reference shows does not plan (a canvas it has
 			// stays hidden, within the budget of [`Self::end_frame`]).
 			let Some(&(ideal, raster, window, px)) = views.get(&id) else {
 				continue;
 			};
 			let frag = &latest[&id];
-			let below = kids
-				.get(&id)
-				.into_iter()
-				.flatten()
-				.filter_map(|k| level_of.get(k))
-				.max()
-				.copied();
-			let born = &mut self.born;
-			let f = self.map.entry(id).or_insert_with(|| {
+			let mine: &[FragmentId] = kids.get(&id).map_or_default(|run| &kid_ids[run.clone()]);
+			let below = mine.iter().filter_map(|k| level_of.get(k)).max().copied();
+			let f = map.entry(id).or_insert_with(|| {
 				*born += 1;
 				FragCanvas::new(device, sh, *born, now)
 			});
 			f.used = frame;
 			f.shown = now;
 			f.ideal = ideal;
-			let deps = f.deps(frag, &sh.images, &sh.slots);
+			let deps = f.deps(frag, &sh.images, &sh.slots, image_set, slot_set);
+			let hoisting = *direct && hoists.contains(&id);
 			let own = f.canvas.full_redraw
+				|| f.hoists != hoisting
 				|| f.version != frag.version
 				|| f.size != frag.size
 				|| f.scale != raster
@@ -2916,12 +3514,9 @@ impl Fragments {
 				continue;
 			}
 			if !own {
-				let drawn = kids.get(&id).into_iter().flatten();
-				let planning = drawn
-					.filter(|k| level_of.contains_key(*k))
-					.copied()
-					.collect();
-				waits.insert(id, planning);
+				let first = waiting.len();
+				waiting.extend(mine.iter().filter(|k| level_of.contains_key(*k)).copied());
+				waits.insert(id, first..waiting.len());
 			}
 			shown.insert(id, Shown::of(f));
 			f.version = frag.version;
@@ -2930,6 +3525,7 @@ impl Fragments {
 			f.px = px;
 			f.window = window;
 			f.deps = deps;
+			f.hoists = hoisting;
 			f.cmds = frag.scene.cmds.len();
 			f.next = Some(View {
 				px,
@@ -2947,7 +3543,7 @@ impl Fragments {
 			levels[level].push(id);
 			planned.push(id);
 		}
-		Schedule { latest, levels, order: planned, waits, shown }
+		out
 	}
 
 	/// The serial prepass of every canvas `schedule` plans
@@ -2979,8 +3575,8 @@ impl Fragments {
 	pub(crate) fn settle(&mut self, schedule: &Schedule, level: &[FragmentId]) -> Vec<FragmentId> {
 		let mut out = Vec::with_capacity(level.len());
 		for &id in level {
-			let new = schedule.waits.get(&id).is_none_or(|kids| {
-				kids.iter().any(|k| {
+			let new = schedule.waits.get(&id).is_none_or(|run| {
+				schedule.waiting[run.clone()].iter().any(|k| {
 					let before = schedule.shown.get(k).copied().flatten();
 					self.map.get(k).is_none_or(|f| Shown::of(f) != before)
 				})
@@ -3020,9 +3616,15 @@ impl Fragments {
 		let _span =
 			tracing::trace_span!("render_fragments", canvases = schedule.order.len()).entered();
 		let mut stamp = stamp;
+		self.epoch += 1;
+		// What the canvases publish, listed once and kept current level by
+		// level: a level changes only what its own canvases publish.
+		let mut views = Arc::new(self.views());
 		for level in &schedule.levels {
 			let level = self.settle(schedule, level);
-			let views = Arc::new(self.views());
+			if level.is_empty() {
+				continue;
+			}
 			let (writers, local): (Vec<FragmentId>, Vec<FragmentId>) = level
 				.iter()
 				.partition(|id| self.map.get(*id).is_some_and(|f| f.uploads));
@@ -3037,8 +3639,31 @@ impl Fragments {
 				let mut access = Access::Write(shared_mut(sh), gpu);
 				self.render_local(&mut access, &gpu.device, &views, schedule, id, &mut stamp, &mut out);
 			}
+			// The planners dropped their handles before reporting.
+			match Arc::get_mut(&mut views) {
+				Some(views) => self.republish(views, &level),
+				None => views = Arc::new(self.views()),
+			}
 		}
+		out.views = Arc::into_inner(views);
 		out
+	}
+
+	/// Brings `views` up to what the canvases of `level` publish after they
+	/// rendered: each one's new target, or none for a canvas without one or
+	/// dropped mid-frame. Every other canvas publishes what it did before
+	/// the level, so `views` then equals [`Self::views`].
+	fn republish(&self, views: &mut FragViews, level: &[FragmentId]) {
+		for id in level {
+			match self.map.get(id).and_then(|f| f.published.as_ref()) {
+				Some(published) => {
+					views.0.insert(*id, Arc::clone(published));
+				},
+				None => {
+					views.0.remove(id);
+				},
+			}
+		}
 	}
 
 	/// [`FragCanvas::render`] of the scheduled canvas `id` on the caller's
@@ -3057,6 +3682,14 @@ impl Fragments {
 	) {
 		let (Some(recording), Some(f)) = (schedule.latest.get(&id), self.map.get_mut(&id)) else {
 			return;
+		};
+		// A canvas that hoists composites none of the fragments it references:
+		// the present pass draws them over it.
+		let none = FragViews::default();
+		let views = if schedule.hoists.contains(&id) {
+			&none
+		} else {
+			views
 		};
 		let encoder = out.encoder.get_or_insert_with(|| {
 			device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -3082,7 +3715,9 @@ impl Fragments {
 	/// that canvas's alone. Submits it after `rendered`'s buffers, all after
 	/// `rendered`'s upload encoder, and charges the fragment canvases
 	/// recorded into it their share of the finish (the uploads' included,
-	/// [`Self::charge`]).
+	/// [`Self::charge`]). The buffer the courier finished early
+	/// ([`Self::finish_early`]) goes between `rendered`'s buffers and the
+	/// last, where its passes were recorded, and is awaited here.
 	pub(crate) fn submit(
 		&mut self,
 		queue: &wgpu::Queue,
@@ -3090,14 +3725,121 @@ impl Fragments {
 		encoder: wgpu::CommandEncoder,
 		passes: u32,
 	) {
-		let Rendered { buffers, uploads, members, .. } = rendered;
-		let start = web_time::Instant::now();
-		let uploads = uploads.map(wgpu::CommandEncoder::finish);
-		let last = encoder.finish();
-		let ms = ms_since(start);
+		let finished = rendered.submit(queue, encoder);
+		self.charge_finished(&finished, passes);
+	}
+
+	/// Charges the fragment canvases their shares of finishing the command
+	/// buffers they were recorded into ([`Self::charge`]): the frame's last,
+	/// which also holds `passes` render passes of the frame's own canvas,
+	/// and the one finished early.
+	fn charge_finished(&mut self, finished: &Finished, passes: u32) {
+		let (members, ms) = &finished.last;
 		let passes = passes + members.iter().map(|&(_, p)| p).sum::<u32>();
-		self.charge(&members, ms, passes);
-		queue.submit(uploads.into_iter().chain(buffers).chain([last]));
+		self.charge(members, *ms, passes);
+		if let Some((members, ms)) = &finished.early {
+			self.charge(members, *ms, members.iter().map(|&(_, p)| p).sum());
+		}
+	}
+
+	/// [`Self::submit`] on the courier thread, for a frame whose last pass
+	/// waits (for a drawable): the caller goes on while the passes are
+	/// finished and submitted, in the order handed over. [`Self::land`]
+	/// must come before anything that has to follow them in submission
+	/// (another submission, a queue write, mapping the frame buffers they
+	/// read again at the end of the frame). Submits here when the courier
+	/// cannot start, during setup ([`Self::end_setup`]) and always on
+	/// wasm32.
+	pub(crate) fn submit_ahead(
+		&mut self,
+		queue: &wgpu::Queue,
+		rendered: Rendered,
+		encoder: wgpu::CommandEncoder,
+		passes: u32,
+	) {
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			self.land();
+			if !self.past_setup {
+				self.submit(queue, rendered, encoder, passes);
+				return;
+			}
+			let flight = Flight::new(Outgoing { queue: queue.clone(), rendered, encoder });
+			let fly = Arc::clone(&flight);
+			let sent = self.courier.send(fly);
+			self.ahead = Some((flight, passes));
+			if !sent {
+				self.land();
+			}
+		}
+		#[cfg(target_arch = "wasm32")]
+		self.submit(queue, rendered, encoder, passes);
+	}
+
+	/// Returns once the passes [`Self::submit_ahead`] handed to the courier
+	/// are submitted (running them here when it has not started them) and
+	/// charges the fragment canvases as [`Self::submit`] does. Nothing to
+	/// wait for is free.
+	pub(crate) fn land(&mut self) {
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			let Some((flight, passes)) = self.ahead.take() else {
+				return;
+			};
+			match flight.land() {
+				Some(finished) => self.charge_finished(&finished, passes),
+				None => tracing::error!("submitting a frame's passes panicked; they are dropped"),
+			}
+		}
+	}
+
+	/// Hands the encoder `out`'s canvases recorded into on the caller's
+	/// thread to the courier to finish, when they began at least
+	/// [`EARLY_PASSES`] render passes: wgpu replays every pass into the
+	/// backend at finish, most of a frame's submission cost, which then
+	/// runs while the caller plans and records the frame's own canvas into
+	/// an encoder of its own ([`Rendered::take_encoder`]). Its buffer keeps
+	/// its place in submission ([`Rendered::submit`]). Called once every
+	/// level rendered.
+	pub(crate) fn finish_early(&mut self, out: &mut Rendered) {
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			let passes: u32 = out.members.iter().map(|&(_, p)| p).sum();
+			if !self.past_setup || passes < EARLY_PASSES {
+				return;
+			}
+			let Some(encoder) = out.encoder.take() else {
+				return;
+			};
+			let flight = Flight::new(Passes(encoder));
+			let fly = Arc::clone(&flight);
+			// Unsent (no courier), it is finished where it is submitted.
+			self.courier.send(fly);
+			out.early = Some(Early { flight, members: std::mem::take(&mut out.members) });
+		}
+		#[cfg(target_arch = "wasm32")]
+		let _ = out;
+	}
+
+	/// Lets the frames that follow use the courier thread
+	/// ([`Self::finish_early`], [`Self::submit_ahead`]): called once a
+	/// window frame was finished and submitted on the caller's thread. A
+	/// renderer's first frames are a window's setup, drawn under error
+	/// scopes that catch only what the caller's thread raises
+	/// ([`crate::ErrorScope`]), so they stay on it.
+	pub(crate) fn end_setup(&mut self) {
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			self.past_setup = true;
+		}
+	}
+
+	/// Takes back the frame's `schedule` once its canvases rendered: the
+	/// next [`Self::schedule`] fills its allocations. Its recordings are
+	/// released here.
+	pub(crate) fn recycle(&mut self, mut schedule: Schedule) {
+		schedule.clear();
+		self.scheduling.spare = schedule;
 	}
 
 	/// Adds `ms`, the time finishing a command buffer of `passes` render
@@ -3127,7 +3869,7 @@ impl Fragments {
 			return;
 		};
 		let start = web_time::Instant::now();
-		out.buffers.push(encoder.finish());
+		out.buffers.push(finish_passes(encoder));
 		let ms = ms_since(start);
 		let passes = out.members.iter().map(|&(_, p)| p).sum();
 		self.charge(&out.members, ms, passes);
@@ -3214,7 +3956,11 @@ impl Fragments {
 				frag,
 				recording: Arc::clone(recording),
 				sh: Arc::clone(sh),
-				views: Arc::clone(views),
+				views: if schedule.hoists.contains(&id) {
+					Arc::default()
+				} else {
+					Arc::clone(views)
+				},
 				device: device.clone(),
 				stamp: stamp.take().cloned(),
 			});
@@ -3278,6 +4024,10 @@ impl Fragments {
 	/// the next plan loads from the target), but only within the budget of
 	/// [`Self::trim`].
 	pub(crate) fn end_frame(&mut self, sh: &Shared, frame: u64, evict: bool) {
+		// Ending a frame maps its frame buffers again, which a submission
+		// still to come could not read.
+		#[cfg(not(target_arch = "wasm32"))]
+		debug_assert!(self.ahead.is_none(), "a frame ends once its passes are submitted");
 		for f in self.map.values_mut() {
 			if f.planned == frame {
 				f.canvas.end_frame(sh, frame);
@@ -3584,12 +4334,245 @@ impl Job {
 	}
 }
 
-// What crosses to the planning threads must be `Send` (and what they share
-// `Sync`), without unsafe impls.
+/// Work the courier thread does for the caller ([`Flight`]).
+#[cfg(not(target_arch = "wasm32"))]
+trait Cargo: Send + 'static {
+	/// What the work yields.
+	type Out: Send + 'static;
+
+	/// Does the work, on whichever thread got to it.
+	fn run(self) -> Self::Out;
+}
+
+/// A command encoder to finish: its command buffer and the time (ms)
+/// finishing took ([`Fragments::finish_early`]).
+#[cfg(not(target_arch = "wasm32"))]
+struct Passes(wgpu::CommandEncoder);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Cargo for Passes {
+	type Out = (wgpu::CommandBuffer, f64);
+
+	fn run(self) -> Self::Out {
+		let _span = tracing::trace_span!("finish_passes").entered();
+		let start = web_time::Instant::now();
+		let buffer = finish_passes(self.0);
+		(buffer, ms_since(start))
+	}
+}
+
+/// A frame's passes to finish and submit ([`Fragments::submit_ahead`]).
+#[cfg(not(target_arch = "wasm32"))]
+struct Outgoing {
+	queue:    wgpu::Queue,
+	rendered: Rendered,
+	encoder:  wgpu::CommandEncoder,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Cargo for Outgoing {
+	type Out = Finished;
+
+	fn run(self) -> Finished {
+		let _span = tracing::trace_span!("submit_passes").entered();
+		let Self { queue, rendered, encoder } = self;
+		rendered.submit(&queue, encoder)
+	}
+}
+
+/// A [`Flight`] as the courier thread sees it.
+#[cfg(not(target_arch = "wasm32"))]
+trait Fly: Send + Sync {
+	/// Runs the cargo on this thread, unless the caller took it back.
+	fn fly(&self);
+}
+
+/// One piece of work handed to the [`Courier`], shared with the caller:
+/// whoever gets to it first runs it, exactly once, and the caller collects
+/// what it yields ([`Self::land`]).
+#[cfg(not(target_arch = "wasm32"))]
+struct Flight<C: Cargo> {
+	state:  Mutex<FlightState<C>>,
+	/// Signalled when the courier is done with it.
+	landed: Condvar,
+}
+
+/// Where a [`Flight`]'s cargo is.
+#[cfg(not(target_arch = "wasm32"))]
+enum FlightState<C: Cargo> {
+	/// With no thread yet.
+	Queued(C),
+	/// The courier runs it.
+	Flying,
+	/// The courier ran it: what it yielded, `None` when it panicked.
+	Landed(Option<C::Out>),
+	/// The caller took the cargo or what it yielded.
+	Taken,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<C: Cargo> Flight<C> {
+	fn new(cargo: C) -> Arc<Self> {
+		Arc::new(Self { state: Mutex::new(FlightState::Queued(cargo)), landed: Condvar::new() })
+	}
+
+	/// What the cargo yields, once: runs it here when the courier has not
+	/// started it, else waits (parked) for the courier to finish it. `None`
+	/// when it panicked on the courier, or was collected before.
+	fn land(&self) -> Option<C::Out> {
+		let mut state = self.state.lock();
+		loop {
+			match std::mem::replace(&mut *state, FlightState::Taken) {
+				FlightState::Queued(cargo) => {
+					drop(state);
+					return Some(cargo.run());
+				},
+				FlightState::Flying => {
+					*state = FlightState::Flying;
+					self.landed.wait(&mut state);
+				},
+				FlightState::Landed(out) => return out,
+				FlightState::Taken => return None,
+			}
+		}
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<C: Cargo> Fly for Flight<C> {
+	fn fly(&self) {
+		let cargo = {
+			let mut state = self.state.lock();
+			match std::mem::replace(&mut *state, FlightState::Flying) {
+				FlightState::Queued(cargo) => cargo,
+				other => {
+					*state = other;
+					return;
+				},
+			}
+		};
+		let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || cargo.run()));
+		*self.state.lock() = FlightState::Landed(out.ok());
+		self.landed.notify_all();
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<C: Cargo> std::fmt::Debug for Flight<C> {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Flight").finish_non_exhaustive()
+	}
+}
+
+/// The renderer's courier thread: finishes command encoders and submits
+/// command buffers for the caller, one [`Flight`] at a time in the order
+/// sent, so the backend work of a frame's passes (wgpu replays every
+/// recorded pass at finish) runs beside the caller instead of in its
+/// frame. Started on the first flight, parked on [`Desk::ready`] between
+/// flights and joined on drop; flights still queued then are dropped.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Courier {
+	/// The flights shared with the thread.
+	desk:   Arc<Desk>,
+	/// The thread (`None`: not started, or the OS refused it).
+	thread: Option<std::thread::JoinHandle<()>>,
+	/// A start was tried: a refused thread is not asked for again.
+	tried:  bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Courier {
+	/// Queues `flight` for the thread, starting it on the first. False,
+	/// with nothing queued, when the OS refuses the thread: the caller runs
+	/// the cargo itself ([`Flight::land`]).
+	fn send(&mut self, flight: Arc<dyn Fly>) -> bool {
+		if !std::mem::replace(&mut self.tried, true) {
+			let desk = Arc::clone(&self.desk);
+			self.thread = stencil_thread::Builder::new("gfx-courier", Qos::Interactive)
+				.spawn(move || desk.work())
+				.inspect_err(|err| tracing::warn!(%err, "cannot start the courier"))
+				.ok();
+		}
+		if self.thread.is_none() {
+			return false;
+		}
+		self.desk.outbox.lock().flights.push_back(flight);
+		self.desk.ready.notify_one();
+		true
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Courier {
+	fn drop(&mut self) {
+		let Some(thread) = self.thread.take() else {
+			return;
+		};
+		self.desk.outbox.lock().stop = true;
+		self.desk.ready.notify_all();
+		if thread.join().is_err() {
+			tracing::error!("the courier thread panicked");
+		}
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::fmt::Debug for Courier {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Courier")
+			.field("started", &self.thread.is_some())
+			.finish_non_exhaustive()
+	}
+}
+
+/// What the [`Courier`] shares with its thread.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Desk {
+	outbox: Mutex<Outbox>,
+	/// Signalled once per flight sent (and on stop): wakes the thread.
+	ready:  Condvar,
+}
+
+/// The flights sent to the [`Courier`]'s thread; the lock is held only to
+/// move one in or out.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Outbox {
+	/// Flights the thread has not looked at, the next one first.
+	flights: VecDeque<Arc<dyn Fly>>,
+	/// The thread returns ([`Courier`] dropped).
+	stop:    bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Desk {
+	/// The thread's loop: flies the flights in the order sent, parked on
+	/// [`Self::ready`] while none is queued, until stopped.
+	fn work(&self) {
+		let mut outbox = self.outbox.lock();
+		while !outbox.stop {
+			let Some(flight) = outbox.flights.pop_front() else {
+				self.ready.wait(&mut outbox);
+				continue;
+			};
+			MutexGuard::unlocked(&mut outbox, || flight.fly());
+		}
+	}
+}
+
+// What crosses to the planning threads and the courier must be `Send` (and
+// what they share `Sync`), without unsafe impls.
 #[cfg(not(target_arch = "wasm32"))]
 const _: fn() = || {
 	const fn send<T: Send>() {}
 	const fn sync<T: Sync>() {}
+	send::<Passes>();
+	send::<Outgoing>();
+	sync::<Flight<Passes>>();
+	sync::<Flight<Outgoing>>();
+	sync::<Desk>();
 	send::<Job>();
 	send::<Done>();
 	sync::<Batch>();
@@ -3835,11 +4818,13 @@ mod tests {
 	}
 
 	/// Cheap fragment canvases, over two dependency levels, render in turn
-	/// on the caller's thread into one encoder left open for the root
-	/// canvas, their uploads into one more (none when they write their
-	/// frame data in place): the frame finishes one command buffer of passes.
+	/// on the caller's thread into one encoder, their uploads into one more
+	/// (none when they write their frame data in place). The encoder stays
+	/// open for the root canvas in a renderer's first frame; past it, one
+	/// holding [`EARLY_PASSES`] passes or more goes to the courier to finish
+	/// while the root canvas plans.
 	#[test]
-	fn serial_fragment_canvases_share_the_frame_command_buffer() {
+	fn serial_fragment_canvases_share_one_command_buffer() {
 		let gpu = Gpu::new().unwrap();
 		let mut outer = Scene::new();
 		content(&mut outer);
@@ -3864,6 +4849,367 @@ mod tests {
 			!renderer.sh.direct,
 			"their copies precede all of their passes; written in place, nothing is copied"
 		);
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			let mut renderer = Renderer::new(&gpu);
+			renderer.render_offscreen(&gpu, &Scene::new(), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+			let (rendered, _) =
+				renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
+			assert!(rendered.buffers.is_empty(), "nothing finished on this thread");
+			assert!(rendered.encoder.is_none(), "their encoder went to the courier");
+			let members = rendered.early.as_ref().map(|early| early.members.len());
+			assert_eq!(members, Some(3), "every canvas shares its finish");
+			let mut lone = Scene::new();
+			lone.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &fragment(1, FragmentId::next()));
+			let mut renderer = Renderer::new(&gpu);
+			renderer.render_offscreen(&gpu, &Scene::new(), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+			let (rendered, _) =
+				renderer.plan_frame(&gpu, &lone, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
+			assert_eq!(rendered.planned.len(), 1);
+			assert!(rendered.encoder.is_some(), "one pass stays with the root canvas");
+		}
+	}
+
+	/// The views kept current level by level while a frame's canvases
+	/// render are those listed afresh once they did, in a first frame and
+	/// in one that replans only the canvases that changed.
+	#[test]
+	fn views_kept_while_rendering_match_a_fresh_listing() {
+		let gpu = Gpu::new().unwrap();
+		let ids = [FragmentId::next(), FragmentId::next(), FragmentId::next()];
+		let scene_of = |version: u64| {
+			let mut outer = Scene::new();
+			content(&mut outer);
+			outer.fragment(Rect::new(0.0, 0.0, 20.0, 15.0), &fragment(version, ids[0]));
+			let outer = Arc::new(Fragment { id: ids[1], version, size: [40.0, 30.0], scene: outer });
+			let mut scene = Scene::new();
+			scene.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &fragment(1, ids[2]));
+			scene.fragment(Rect::new(20.0, 30.0, 40.0, 30.0), &outer);
+			scene
+		};
+		let mut renderer = Renderer::new(&gpu);
+		let same = |renderer: &Renderer, kept: &FragViews| {
+			let fresh = renderer.fragments.views();
+			assert_eq!(kept.0.len(), fresh.0.len());
+			for (id, published) in &fresh.0 {
+				let held = kept.0.get(id).is_some_and(|p| Arc::ptr_eq(p, published));
+				assert!(held, "{id:?} publishes what was kept for it");
+			}
+		};
+		let (rendered, kept) =
+			renderer.plan_frame(&gpu, &scene_of(1), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
+		assert_eq!(rendered.planned.len(), 3);
+		same(&renderer, &kept);
+		drop((rendered, kept));
+		renderer.render_offscreen(&gpu, &scene_of(1), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+		let (rendered, kept) =
+			renderer.plan_frame(&gpu, &scene_of(2), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
+		assert!(!rendered.planned.is_empty() && rendered.planned.len() < 3);
+		same(&renderer, &kept);
+	}
+
+	/// A schedule filled into the last frame's allocations holds its own
+	/// frame's facts alone, and one taken back keeps no recording alive.
+	#[test]
+	fn schedules_reuse_allocations_without_leaking_frames() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let bounds = Rect::new(0.0, 0.0, 64.0, 64.0);
+		let inner = fragment(1, FragmentId::next());
+		let mut outer = Scene::new();
+		content(&mut outer);
+		outer.fragment(Rect::new(0.0, 0.0, 20.0, 15.0), &inner);
+		let outer = Arc::new(Fragment {
+			id:      FragmentId::next(),
+			version: 1,
+			size:    [40.0, 30.0],
+			scene:   outer,
+		});
+		let mut nested = Scene::new();
+		nested.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &outer);
+		let first = renderer.fragments.schedule(
+			&renderer.sh,
+			&gpu.device,
+			&nested,
+			bounds,
+			1.0,
+			Compose::Canvas,
+		);
+		assert_eq!(first.order, [inner.id, outer.id]);
+		assert_eq!(first.levels.iter().filter(|l| !l.is_empty()).count(), 2);
+		let held = Arc::strong_count(&inner);
+		renderer.fragments.recycle(first);
+		assert_eq!(Arc::strong_count(&inner), held - 1, "taken back, it holds no recording");
+		let lone = fragment(1, FragmentId::next());
+		let mut flat = Scene::new();
+		flat.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &lone);
+		let second = renderer.fragments.schedule(
+			&renderer.sh,
+			&gpu.device,
+			&flat,
+			bounds,
+			1.0,
+			Compose::Canvas,
+		);
+		assert_eq!(second.order, [lone.id]);
+		assert_eq!(second.levels.concat(), [lone.id], "no level keeps the last frame's canvases");
+		assert!(second.latest.keys().eq([&lone.id]));
+		assert!(second.waits.is_empty() && second.shown.len() == 1);
+	}
+
+	/// A recording of `size` drawing what `record` records.
+	fn recording(size: [f32; 2], record: impl FnOnce(&mut Scene)) -> Arc<Fragment> {
+		let mut scene = Scene::new();
+		record(&mut scene);
+		Arc::new(Fragment { id: FragmentId::next(), version: 1, size, scene })
+	}
+
+	/// The pieces of `scene` in a 100 x 100 px frame at `scale` and the
+	/// fragments that hoist, when the present pass can composite it.
+	fn hoisted(scene: &Scene, scale: f32) -> Option<(Vec<Piece>, Vec<FragmentId>)> {
+		let mut latest = FxHashMap::default();
+		latest_versions(scene, 0, &FxHashMap::default(), &mut latest);
+		let (mut stack, mut clips, mut pieces, mut hoists) =
+			(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+		let mut hoisting = Hoisting {
+			latest: &latest,
+			scale,
+			stack: &mut stack,
+			clips: &mut clips,
+			pieces: &mut pieces,
+			hoists: &mut hoists,
+		};
+		hoisting
+			.walk(scene, None, [0; 2], [0, 0, 100, 100])
+			.then_some((pieces, hoists))
+	}
+
+	/// The present pass composites a scene's references once nothing but
+	/// plain clips and references follows the first: a fragment that only
+	/// places others dissolves into them, one that draws under them keeps a
+	/// canvas without them, each clipped to the boxes and clips around it.
+	#[test]
+	fn references_with_nothing_painted_over_them_are_hoisted() {
+		let leaf = recording([20.0, 10.0], content);
+		let placer = recording([30.0, 30.0], |s| {
+			s.push_clip(Rect::new(0.0, 0.0, 30.0, 25.0), Radii::ZERO);
+			s.fragment(Rect::new(2.0, 3.0, 20.0, 10.0), &leaf);
+			s.fragment(Rect::new(15.0, 20.0, 20.0, 10.0), &leaf);
+			s.pop_clip();
+		});
+		let framed = recording([40.0, 20.0], |s| {
+			fill(s, Rect::new(0.0, 0.0, 40.0, 20.0), Rgba::WHITE);
+			s.fragment(Rect::new(4.0, 4.0, 20.0, 10.0), &leaf);
+		});
+		let mut scene = Scene::new();
+		fill(&mut scene, Rect::new(0.0, 0.0, 100.0, 100.0), Rgba::BLACK);
+		scene.fragment(Rect::new(10.0, 10.0, 30.0, 30.0), &placer);
+		scene.fragment(Rect::new(50.0, 60.0, 40.0, 20.0), &framed);
+		let (pieces, hoists) = hoisted(&scene, 1.0).expect("references last");
+		let piece = |id, at, clip| Piece { id, at, clip };
+		assert_eq!(pieces, [
+			piece(leaf.id, [12, 13], [10, 10, 40, 35]),
+			piece(leaf.id, [25, 30], [10, 10, 40, 35]),
+			piece(framed.id, [50, 60], [0, 0, 100, 100]),
+			piece(leaf.id, [54, 64], [50, 60, 90, 80]),
+		]);
+		assert_eq!(hoists, [framed.id], "the placer has no canvas, the framed one keeps its fill");
+		let (doubled, _) = hoisted(&scene, 2.0).expect("whole px at any whole scale");
+		assert_eq!(doubled[1], piece(leaf.id, [50, 60], [20, 20, 80, 70]));
+	}
+
+	/// What is painted after a reference may cover it, a rounded clip or a
+	/// layer cannot be a scissor, and a scaled or half-px reference is no
+	/// copy of texels: such a scene's own canvas composites its fragments,
+	/// and such a fragment stays one piece.
+	#[test]
+	fn references_that_need_compositing_are_not_hoisted() {
+		let leaf = recording([20.0, 10.0], content);
+		let reference = |s: &mut Scene| s.fragment(Rect::new(2.0, 3.0, 20.0, 10.0), &leaf);
+		let refused = |record: &dyn Fn(&mut Scene)| {
+			let mut scene = Scene::new();
+			record(&mut scene);
+			hoisted(&scene, 1.0).is_none()
+		};
+		assert!(refused(&|s| fill(s, Rect::new(0.0, 0.0, 5.0, 5.0), Rgba::WHITE)), "no reference");
+		assert!(refused(&|s| {
+			reference(s);
+			fill(s, Rect::new(0.0, 0.0, 5.0, 5.0), Rgba::WHITE);
+		}));
+		assert!(refused(&|s| {
+			s.push_clip(Rect::new(0.0, 0.0, 50.0, 50.0), Radii::all(4.0));
+			reference(s);
+			s.pop_clip();
+		}));
+		assert!(refused(&|s| s.fragment(Rect::new(2.5, 3.0, 20.0, 10.0), &leaf)), "half a px");
+		assert!(refused(&|s| s.fragment(Rect::new(2.0, 3.0, 10.0, 5.0), &leaf)), "scaled");
+		assert!(refused(&|s| {
+			s.push_layer(Layer::new(Rect::new(0.0, 0.0, 50.0, 50.0)));
+			reference(s);
+			s.pop_layer();
+		}));
+		// Inside another fragment the same recordings are one piece each.
+		let covered = recording([30.0, 30.0], |s| {
+			reference(s);
+			fill(s, Rect::new(0.0, 0.0, 5.0, 5.0), Rgba::WHITE);
+		});
+		let mut scene = Scene::new();
+		scene.fragment(Rect::new(10.0, 10.0, 30.0, 30.0), &covered);
+		let (pieces, hoists) = hoisted(&scene, 1.0).expect("the scene itself only references");
+		assert_eq!(pieces, [Piece { id: covered.id, at: [10, 10], clip: [0, 0, 100, 100] }]);
+		assert!(hoists.is_empty());
+	}
+
+	/// A window frame whose copy draws the scene's fragment canvases itself
+	/// shows what the root canvas compositing them shows, with a canvas and
+	/// passes fewer.
+	#[test]
+	fn fragments_drawn_by_the_copy_match_the_root_canvas_compositing_them() {
+		let gpu = Gpu::new().unwrap();
+		let leaf = recording([40.0, 30.0], content);
+		let small = recording([20.0, 10.0], |s| {
+			fill(s, Rect::new(0.0, 0.0, 20.0, 10.0), Rgba::new(0.9, 0.6, 0.1, 0.7));
+		});
+		// Only places others, the second past its right and bottom edges.
+		let placer = recording([60.0, 50.0], |s| {
+			s.push_clip(Rect::new(0.0, 0.0, 60.0, 50.0), Radii::ZERO);
+			s.fragment(Rect::new(4.0, 4.0, 40.0, 30.0), &leaf);
+			s.fragment(Rect::new(30.0, 26.0, 40.0, 30.0), &leaf);
+			s.pop_clip();
+		});
+		// Draws under the one it references.
+		let framed = recording([30.0, 20.0], |s| {
+			fill(s, Rect::new(0.0, 0.0, 30.0, 20.0), Rgba::new(0.2, 0.7, 0.3, 0.6));
+			s.fragment(Rect::new(6.0, 5.0, 20.0, 10.0), &small);
+		});
+		let scene_of = |sealed: bool| {
+			let mut scene = Scene::new();
+			fill(&mut scene, Rect::new(0.0, 0.0, 96.0, 80.0), Rgba::new(0.1, 0.1, 0.3, 1.0));
+			scene.fragment(Rect::new(8.0, 6.0, 60.0, 50.0), &placer);
+			scene.fragment(Rect::new(60.0, 56.0, 30.0, 20.0), &framed);
+			// Something painted after the references leaves them to the root
+			// canvas, and paints nothing.
+			if sealed {
+				fill(&mut scene, Rect::new(0.0, 0.0, 1.0, 1.0), Rgba::TRANSPARENT);
+			}
+			scene
+		};
+		for scale in [1.0, 2.0] {
+			let (w, h) = ((96.0 * scale) as u32, (80.0 * scale) as u32);
+			let shown = |scene: &Scene| {
+				let mut renderer = Renderer::new(&gpu);
+				renderer.render_offscreen(&gpu, scene, &mut NoGlyphs, w, h, scale, Rgba::BLACK);
+				let t = renderer.frame_timings();
+				// Shown again unchanged, as any later frame.
+				renderer.render_offscreen(&gpu, scene, &mut NoGlyphs, w, h, scale, Rgba::BLACK);
+				assert_eq!(renderer.frame_timings().canvases, 0, "nothing replans");
+				(renderer.offscreen_texels(&gpu), t)
+			};
+			let (direct, t) = shown(&scene_of(false));
+			let (composited, u) = shown(&scene_of(true));
+			assert_eq!((t.canvases, u.canvases), (3, 4), "the placer needs no canvas");
+			assert!(t.passes < u.passes, "{} passes against {}", t.passes, u.passes);
+			assert_eq!(direct.len(), (w * h * 4) as usize);
+			let off = direct
+				.iter()
+				.zip(&composited)
+				.map(|(a, b)| a.abs_diff(*b))
+				.max();
+			assert!(off <= Some(1), "scale {scale}: texels differ by {off:?}");
+		}
+	}
+
+	/// The window's frame version follows what the copy draws besides the
+	/// root canvas: the same pieces keep it (the frame needs no present), a
+	/// piece whose canvas redrew or that moved advances it.
+	#[test]
+	fn pieces_drawn_by_the_copy_advance_the_frame_version() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let id = FragmentId::next();
+		let scene_of = |version: u64, x: f32| {
+			let mut scene = Scene::new();
+			scene.fragment(Rect::new(x, 4.0, 40.0, 30.0), &fragment(version, id));
+			scene
+		};
+		let mut frame = |scene: &Scene| {
+			renderer.render_offscreen(&gpu, scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+			renderer.frame_version
+		};
+		let first = frame(&scene_of(1, 4.0));
+		assert_eq!(frame(&scene_of(1, 4.0)), first, "the same pieces");
+		let redrawn = frame(&scene_of(2, 4.0));
+		assert!(redrawn > first, "a piece's canvas redrew");
+		assert!(frame(&scene_of(2, 8.0)) > redrawn, "a piece moved");
+	}
+
+	/// Fragment passes handed to the courier for submission draw what passes
+	/// submitted on the caller's thread do, and a side render that follows
+	/// waits for them: it composites the canvases they drew without planning
+	/// them again.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn passes_submitted_ahead_draw_like_passes_submitted_here() {
+		let gpu = Gpu::new().unwrap();
+		let mut scene = Scene::new();
+		scene.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &fragment(1, FragmentId::next()));
+		scene.fragment(Rect::new(20.0, 30.0, 40.0, 30.0), &fragment(2, FragmentId::next()));
+		let mut renderer = Renderer::new(&gpu);
+		renderer.render_offscreen(&gpu, &Scene::new(), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+		let (mut rendered, _) =
+			renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
+		assert_eq!(rendered.planned.len(), 2);
+		let encoder = rendered.take_encoder(&gpu.device, "stencil frame");
+		renderer
+			.fragments
+			.submit_ahead(&gpu.queue, rendered, encoder, 0);
+		assert!(renderer.fragments.ahead.is_some(), "the courier has them");
+		let ahead = renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+		assert!(renderer.fragments.ahead.is_none(), "the side render waited for them");
+		assert_eq!(renderer.frame_timings().canvases, 0, "it planned no canvas again");
+		let here =
+			Renderer::new(&gpu).render_to_image(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+		for (i, (p, q)) in ahead.pixels.iter().zip(&here.pixels).enumerate() {
+			assert_eq!(p.0, q.0, "pixel {} {}", i % 64, i / 64);
+		}
+	}
+
+	/// A flight's cargo runs once, whoever gets to it: taken back by the
+	/// caller, the courier leaves it; flown by the courier, the caller
+	/// collects what it yielded once, and nothing when it panicked there.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn a_flight_runs_its_cargo_once() {
+		struct Count(Arc<std::sync::atomic::AtomicU32>);
+		impl Cargo for Count {
+			type Out = u32;
+
+			fn run(self) -> u32 {
+				self.0.fetch_add(1, Ordering::Relaxed) + 1
+			}
+		}
+		struct Boom;
+		impl Cargo for Boom {
+			type Out = ();
+
+			fn run(self) {
+				panic!("the cargo fails");
+			}
+		}
+		let runs = Arc::new(std::sync::atomic::AtomicU32::new(0));
+		let reclaimed = Flight::new(Count(Arc::clone(&runs)));
+		assert_eq!(reclaimed.land(), Some(1));
+		reclaimed.fly();
+		assert_eq!(reclaimed.land(), None, "collected once");
+		let flown = Flight::new(Count(Arc::clone(&runs)));
+		let mut courier = Courier::default();
+		assert!(courier.send(flown.clone()));
+		assert_eq!(flown.land(), Some(2));
+		drop(courier);
+		assert_eq!(runs.load(Ordering::Relaxed), 2);
+		let failed = Flight::new(Boom);
+		failed.fly();
+		assert_eq!(failed.land(), None, "a panic on the courier is not the caller's");
 	}
 
 	/// A lone canvas, canvases cheaper than the handoff, or no worker keep
@@ -4157,9 +5503,12 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 0, "then it rests again");
 	}
 
-	/// A parent scheduled only because a fragment it draws plans keeps its
-	/// last plan when that fragment then shows nothing new, and plans when
-	/// it does.
+	/// A parent scheduled only because a fragment it draws into its own
+	/// canvas plans keeps its last plan when that fragment then shows
+	/// nothing new, and plans when it does. A parent that paints nothing
+	/// over the fragment leaves it to the present pass in a window frame
+	/// ([`Hoisting`]): it draws none of it, so it never plans for it, and
+	/// the frame shows the fragment's new pixels all the same.
 	#[test]
 	fn parents_replan_only_when_children_show_something_new() {
 		let gpu = Gpu::new().unwrap();
@@ -4175,6 +5524,9 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		let mut inner = Scene::new();
 		fill(&mut inner, Rect::new(0.0, 0.0, 60.0, 40.0), Rgba::new(0.2, 0.2, 0.2, 1.0));
 		inner.fragment(Rect::new(2.0, 2.0, 40.0, 30.0), &first);
+		// Painted over the child: only the parent's own canvas can composite
+		// the two in order.
+		fill(&mut inner, Rect::new(30.0, 20.0, 20.0, 15.0), Rgba::new(0.9, 0.9, 0.9, 0.5));
 		let host =
 			Arc::new(Fragment { id: parent, version: 1, size: [60.0, 40.0], scene: inner });
 		// The window draws the parent and, below it, the child's newest
@@ -4193,6 +5545,28 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		assert!(kept.next.is_none(), "the parent drops the view it was scheduled for");
 		let t = frame(&mut renderer, &gpu, &window(&kid(3, 2)));
 		assert_eq!(t.canvases, 2, "a child showing something new replans its parent");
+		// The same parent without anything over the child.
+		let mut renderer = Renderer::new(&gpu);
+		let (parent, child) = (FragmentId::next(), FragmentId::next());
+		let kid = |version: u64| fragment(version, child);
+		let mut inner = Scene::new();
+		fill(&mut inner, Rect::new(0.0, 0.0, 60.0, 40.0), Rgba::new(0.2, 0.2, 0.2, 1.0));
+		inner.fragment(Rect::new(2.0, 2.0, 40.0, 30.0), &kid(1));
+		let host =
+			Arc::new(Fragment { id: parent, version: 1, size: [60.0, 40.0], scene: inner });
+		let window = |newest: &Arc<Fragment>| {
+			let mut scene = Scene::new();
+			scene.fragment(Rect::new(0.0, 0.0, 60.0, 40.0), &host);
+			scene.fragment(Rect::new(10.0, 42.0, 40.0, 30.0), newest);
+			scene
+		};
+		assert_eq!(frame(&mut renderer, &gpu, &window(&kid(1))).canvases, 2);
+		let shown = renderer.frame_version;
+		let planned = renderer.fragments.get(parent).unwrap().planned;
+		let t = frame(&mut renderer, &gpu, &window(&kid(2)));
+		assert_eq!(t.canvases, 1, "the child alone: the parent's canvas holds none of it");
+		assert_eq!(renderer.fragments.get(parent).unwrap().planned, planned);
+		assert!(renderer.frame_version > shown, "the copy draws the child's new pixels");
 	}
 
 	/// Free targets move between canvases through the recycler, and only

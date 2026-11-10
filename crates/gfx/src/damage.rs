@@ -18,8 +18,8 @@ use crate::{
 	Rect,
 	renderer::ImageEntry,
 	scene::{
-		BlendMode, Cmd, Dash, Filter, GlyphEffect, GlyphInstance, ImageId, Layer, Mask, Paint, Radii,
-		Scene, Shadow, ShapeSet, Stop, Tile,
+		BlendMode, Cmd, Dash, Filter, FragmentId, GlyphEffect, GlyphInstance, ImageId, Layer, Mask,
+		Paint, Radii, Scene, Shadow, ShapeSet, Stop, Tile,
 	},
 };
 
@@ -328,8 +328,8 @@ pub fn filters_hash(filters: &[Filter], images: &FxHashMap<u64, ImageEntry>) -> 
 	let mut h = FxHasher::default();
 	filters.feed(&mut h);
 	for f in filters {
-		if let Filter::Displacement { map, .. } | Filter::Custom { aux: Some(map), .. } = f {
-			h.write_u64(image_hash(images, *map));
+		if let Some(map) = f.image() {
+			h.write_u64(image_hash(images, map));
 		}
 	}
 	h.finish()
@@ -342,22 +342,96 @@ pub const fn anchor(layer: &Layer) -> [f32; 2] {
 	[layer.bounds.x, layer.bounds.y]
 }
 
-/// `r` relative to origin `o`.
-fn rel(r: &Rect, o: [f32; 2]) -> Rect {
-	Rect::new(r.x - o[0], r.y - o[1], r.w, r.h)
+/// The step geometry inside a layer is hashed in, from the layer's
+/// [`anchor`]: 1/64 logical px.
+///
+/// The same content recorded somewhere else comes out of f32 arithmetic with
+/// other last bits (a third of a px is no binary fraction), and a layer that
+/// only moved must hash the same to keep its raster. The step is the
+/// layout's own unit, which the UI rounds coordinates to before it snaps
+/// them to pixels, so geometry that differs on purpose differs by a step or
+/// more. The device grids of 1x, 2x and 4x are whole steps, half a step
+/// from where rounding turns; the thirds of 3x lie a sixth of a step
+/// (0.0026 px) from there, ten times the rounding error of coordinates
+/// below 4096 px. Contents that hash the same differ by less than a step in
+/// every coordinate: under 1/32 device px at 2x and 3/64 at 3x, a twentieth
+/// of an edge pixel's coverage at most, never a moved or missing pixel.
+pub const STEP: f32 = 1.0 / 64.0;
+
+/// What, added to a distance and taken off again, leaves the distance
+/// rounded to [`STEP`]: f32 values from 2^17 to 2^18 lie one step apart,
+/// which holds distances under 65536 px (farther ones round to the coarser
+/// spacing they reach). Two additions and no call, where `f32::round` is a
+/// call on baseline x86-64, twice a glyph.
+const SNAP: f32 = 1.5 * 8_388_608.0 * STEP;
+
+/// Steps per texel a layer's raster offset is hashed in: as coarse as the
+/// planner tells the phases of a raster's texel grid apart (`PHASES` in
+/// plan.rs), which a layer moved by whole texels changes by rounding alone.
+const PHASES: f32 = 16.0;
+
+/// A raster offset in whole [`PHASES`] steps (one zero for both signs).
+fn phase(v: f32) -> f32 {
+	let steps = (v * PHASES).round();
+	if steps == 0.0 { 0.0 } else { steps }
+}
+
+/// What a command's geometry is hashed from: the [`anchor`] of the layer it
+/// is drawn in, in whole [`STEP`]s, or the canvas itself, exactly (where
+/// something sits on its canvas decides what is damaged).
+#[derive(Copy, Clone, Debug)]
+struct Origin {
+	at:   [f32; 2],
+	/// [`SNAP`], or 0 to keep every distance as it is.
+	snap: f32,
+}
+
+impl Origin {
+	/// The canvas's own origin: distances from it are positions, kept exact.
+	const CANVAS: Self = Self { at: [0.0; 2], snap: 0.0 };
+
+	/// `layer`'s anchor.
+	const fn of(layer: &Layer) -> Self {
+		Self { at: anchor(layer), snap: SNAP }
+	}
+
+	/// `v`, a length or a distance from the origin, as it is hashed.
+	const fn snapped(self, v: f32) -> f32 {
+		(v + self.snap) - self.snap
+	}
+
+	/// Horizontal position `x` from the origin.
+	const fn x(self, x: f32) -> f32 {
+		self.snapped(x - self.at[0])
+	}
+
+	/// Vertical position `y` from the origin.
+	const fn y(self, y: f32) -> f32 {
+		self.snapped(y - self.at[1])
+	}
+
+	/// The point `[x, y]` from the origin.
+	const fn point(self, [x, y]: [f32; 2]) -> [f32; 2] {
+		[self.x(x), self.y(y)]
+	}
+}
+
+/// `r` as it is hashed from `o`: where it lies and how large it is.
+const fn rel(r: &Rect, o: Origin) -> Rect {
+	Rect::new(o.x(r.x), o.y(r.y), o.snapped(r.w), o.snapped(r.h))
 }
 
 /// Hash of what `layer`'s own raster depends on besides its content (how it
 /// composites — transform, opacity, blend, mask, backdrop — is excluded),
 /// relative to its [`anchor`].
 fn raster_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>, h: &mut FxHasher) {
-	let o = anchor(layer);
-	[layer.bounds.w, layer.bounds.h].feed(h);
+	let o = Origin::of(layer);
+	[o.snapped(layer.bounds.w), o.snapped(layer.bounds.h)].feed(h);
 	layer.clip.map(|(r, radii)| (rel(&r, o), radii)).feed(h);
 	layer.shape.feed(h);
 	h.write_u64(filters_hash(&layer.filters, images));
 	layer.raster_scale.feed(h);
-	layer.raster_offset.feed(h);
+	layer.raster_offset.map(|at| at.map(phase)).feed(h);
 	h.write_u8(u8::from(layer.raster_hold));
 }
 
@@ -370,7 +444,7 @@ pub fn composite_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>) -> u
 	layer.mask.feed(&mut h);
 	layer.shape.feed(&mut h);
 	h.write_u64(filters_hash(&layer.backdrop, images));
-	let o = anchor(layer);
+	let o = Origin::of(layer);
 	layer
 		.backdrop_shape
 		.map(|(r, radii)| (rel(&r, o), radii))
@@ -378,28 +452,29 @@ pub fn composite_params(layer: &Layer, images: &FxHashMap<u64, ImageEntry>) -> u
 	h.finish()
 }
 
-/// Hash of where `layer`'s content lands in its parent's content, relative
-/// to the parent's anchor `parent`: an affine transform with its
-/// translation taken between the two anchors; a perspective one (not
-/// translation-invariant) with both anchors.
-fn placement(layer: &Layer, parent: [f32; 2]) -> u64 {
+/// Hash of where `layer`'s content lands in its parent's content, from the
+/// parent's origin `parent`: an affine transform with its translation taken
+/// between the two anchors; a perspective one (not translation-invariant)
+/// with both anchors.
+fn placement(layer: &Layer, parent: Origin) -> u64 {
 	let m = layer.transform;
 	let o = anchor(layer);
 	let mut h = FxHasher::default();
 	if m.x_axis.w == 0.0 && m.y_axis.w == 0.0 && m.z_axis.w == 0.0 && m.w_axis.w == 1.0 {
 		let at = m.transform_point3(Vec3::new(o[0], o[1], 0.0));
 		let mut moved = m;
-		moved.w_axis = Vec4::new(at.x - parent[0], at.y - parent[1], at.z, 1.0);
+		moved.w_axis = Vec4::new(parent.x(at.x), parent.y(at.y), at.z, 1.0);
 		moved.feed(&mut h);
 	} else {
-		(m, (o, parent)).feed(&mut h);
+		(m, (o, parent.at)).feed(&mut h);
 	}
 	h.finish()
 }
 
 /// Per-command hashes of a scene. Every hash is relative to the [`anchor`]
-/// of the innermost enclosing layer (top-level commands: absolute), so
-/// planners that need the absolute content mix in that anchor.
+/// of the innermost enclosing layer, in whole [`STEP`]s (top-level commands:
+/// absolute and exact), so planners that need the absolute content mix in
+/// that anchor.
 #[derive(Debug, Default)]
 pub struct SceneHashes {
 	/// Per command: the command's own content (drawing commands and clips).
@@ -412,10 +487,25 @@ pub struct SceneHashes {
 	pub end:            Vec<usize>,
 	/// Per `PushLayer`: a descendant (not the layer itself) has a backdrop.
 	pub backdrop_below: Vec<bool>,
+	/// [`Scene::stamp`] of the scene `kept` was computed from (0: none yet).
+	source:             u64,
+	/// `cmd` as the last full pass over that scene left it (a copy: `cmd` is
+	/// public), read for the commands the scene alone decides
+	/// ([`cmd_hash`]).
+	kept:               Vec<u64>,
+	/// Indices of that scene's fragment references ([`Cmd::Fragment`]),
+	/// ascending.
+	refs:               Vec<u32>,
 }
 
 impl SceneHashes {
 	/// Recomputes the hashes of `scene`, whose images are `images`.
+	///
+	/// A scene hashed again unchanged ([`Scene::stamp`]: an image it draws
+	/// was rewritten in place, a slot moved) rehashes only what reads
+	/// `images`, `slots` or a render node. Its other commands keep the
+	/// hashes [`cmd_hash`] gave them, which only another scene, or this one
+	/// mutated (a new stamp), can change.
 	pub fn compute(
 		&mut self,
 		scene: &Scene,
@@ -423,6 +513,9 @@ impl SceneHashes {
 		slots: &crate::slots::Slots,
 	) {
 		let n = scene.cmds.len();
+		let stamp = scene.stamp();
+		let same = self.source == stamp && self.kept.len() == n;
+		self.source = stamp;
 		self.cmd.clear();
 		self.cmd.resize(n, 0);
 		self.layer.clear();
@@ -431,21 +524,24 @@ impl SceneHashes {
 		self.end.resize(n, n);
 		self.backdrop_below.clear();
 		self.backdrop_below.resize(n, false);
+		if !same {
+			self.refs.clear();
+		}
 		// Number of backdrop layers seen so far. Comparing at push/pop
 		// marks descendants without walking every open ancestor.
 		let mut backdrops = 0usize;
 		// Open layers: (push index, subtree hasher, backdrop count at push,
-		// anchor).
-		let mut open: Vec<(usize, FxHasher, usize, [f32; 2])> = Vec::new();
+		// what its content is hashed from).
+		let mut open: Vec<(usize, FxHasher, usize, Origin)> = Vec::new();
 		let mut top = FxHasher::default();
 		for (i, cmd) in scene.cmds.iter().enumerate() {
-			let origin = open.last().map_or_default(|o| o.3);
+			let origin = open.last().map_or(Origin::CANVAS, |o| o.3);
 			let own = match cmd {
 				Cmd::PushLayer(layer) => {
 					let mut h = FxHasher::default();
 					raster_params(layer, images, &mut h);
 					backdrops += usize::from(!layer.backdrop.is_empty());
-					open.push((i, h, backdrops, anchor(layer)));
+					open.push((i, h, backdrops, Origin::of(layer)));
 					continue;
 				},
 				Cmd::PopLayer => {
@@ -460,11 +556,20 @@ impl SceneHashes {
 						continue;
 					};
 					let layer = slots.resolve(layer);
-					let parent = open.last().map_or_default(|p| p.3);
+					let parent = open.last().map_or(Origin::CANVAS, |p| p.3);
 					let at = placement(&layer, parent);
 					mix(mix(composite_params(&layer, images), content), at)
 				},
-				_ => cmd_hash(scene, cmd, images, origin),
+				_ => match live_hash(cmd, images, origin) {
+					Some(own) => own,
+					None if same => self.kept[i],
+					None => {
+						if matches!(cmd, Cmd::Fragment { .. }) {
+							self.refs.push(i as u32);
+						}
+						cmd_hash(scene, cmd, origin)
+					},
+				},
 			};
 			self.cmd[i] = own;
 			let h = open.last_mut().map_or(&mut top, |o| &mut o.1);
@@ -475,17 +580,53 @@ impl SceneHashes {
 			self.backdrop_below[at] = backdrops != before;
 			self.layer[at] = h.finish();
 		}
+		if !same {
+			self.kept.clone_from(&self.cmd);
+		}
+	}
+
+	/// Indices of the fragment references inside the layer pushed at `at`,
+	/// those in nested layers included.
+	fn refs_in(&self, at: usize) -> &[u32] {
+		let end = self.end.get(at).copied().unwrap_or(at);
+		let from = self.refs.partition_point(|&i| (i as usize) <= at);
+		let to = self.refs.partition_point(|&i| (i as usize) < end);
+		&self.refs[from..to.max(from)]
+	}
+
+	/// [`Self::layer`] of the layer pushed at `at` in `scene` (the scene
+	/// hashed), together with what every fragment referenced inside it, in
+	/// nested layers too, shows now. `shown` tells that per fragment id, by
+	/// a value that changes whenever the fragment's canvas shows other
+	/// pixels (its published generation; references nested in the fragment
+	/// change it in turn). A recording holds the fragment recordings it was
+	/// made with while its references draw the newest one of each id, so
+	/// `layer` alone would still name a raster whose fragments have since
+	/// drawn something else. Equal to `layer` for a layer without
+	/// references.
+	pub fn layer_showing(
+		&self,
+		scene: &Scene,
+		at: usize,
+		mut shown: impl FnMut(FragmentId) -> u64,
+	) -> u64 {
+		self
+			.refs_in(at)
+			.iter()
+			.fold(self.layer[at], |h, &i| match scene.cmds.get(i as usize) {
+				Some(Cmd::Fragment { fragment, .. }) => mix(h, shown(fragment.id)),
+				_ => h,
+			})
 	}
 }
 
-/// Hash of a glyph run's glyphs (each one's key and position relative to
+/// Hash of a glyph run's glyphs (each one's key and position as hashed from
 /// `o`). Text dominates a frame's hashing, and one hasher would wait out a
 /// multiply per word, so glyphs are dealt round-robin to [`LANES`]
 /// independent hashers, two words per glyph.
-fn glyphs_hash(run: &[GlyphInstance], o: [f32; 2]) -> u64 {
-	let word = |g: &GlyphInstance| {
-		u64::from((g.x - o[0]).to_bits()) | u64::from((g.y - o[1]).to_bits()) << 32
-	};
+fn glyphs_hash(run: &[GlyphInstance], o: Origin) -> u64 {
+	let word =
+		|g: &GlyphInstance| u64::from(o.x(g.x).to_bits()) | u64::from(o.y(g.y).to_bits()) << 32;
 	let mut lanes: [FxHasher; LANES] = Default::default();
 	let (chunks, rest) = run.as_chunks::<LANES>();
 	for chunk in chunks {
@@ -509,11 +650,49 @@ fn glyphs_hash(run: &[GlyphInstance], o: [f32; 2]) -> u64 {
 /// Hashers [`glyphs_hash`] interleaves: enough to hide multiply latency.
 const LANES: usize = 4;
 
-/// Hash of one non-layer command's content, its geometry relative to `o`.
-fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f32; 2]) -> u64 {
+/// Hash of a command showing what can change under an unchanged recording
+/// (an image's texels, a render node's version), its geometry hashed from
+/// `o`; `None` for every other command, which [`cmd_hash`] hashes.
+fn live_hash(cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: Origin) -> Option<u64> {
 	let mut h = FxHasher::default();
 	match cmd {
-		Cmd::PushLayer(_) | Cmd::PopLayer => {},
+		Cmd::Image { rect, radii, image, opacity, sampling } => {
+			h.write_u8(8);
+			rel(rect, o).feed(&mut h);
+			radii.feed(&mut h);
+			h.write_u64(image_hash(images, *image));
+			opacity.feed(&mut h);
+			h.write_u8(*sampling as u8);
+		},
+		#[cfg(feature = "custom-gpu")]
+		Cmd::Node { rect, radii, node } => {
+			h.write_u8(19);
+			rel(rect, o).feed(&mut h);
+			radii.feed(&mut h);
+			h.write_usize(node.key());
+			h.write_u64(node.0.version());
+		},
+		Cmd::Mask { rect, mask, paint } => {
+			h.write_u8(9);
+			rel(rect, o).feed(&mut h);
+			h.write_u64(image_hash(images, *mask));
+			paint.feed(&mut h);
+		},
+		_ => return None,
+	}
+	Some(h.finish())
+}
+
+/// Hash of one command's content, its geometry hashed from `o`, for the
+/// commands the scene alone decides. It is given nothing else to read, so
+/// [`SceneHashes::compute`] keeps its result while the scene is unchanged.
+/// Layers and what [`live_hash`] hashes are the caller's.
+fn cmd_hash(scene: &Scene, cmd: &Cmd, o: Origin) -> u64 {
+	let mut h = FxHasher::default();
+	match cmd {
+		Cmd::PushLayer(_) | Cmd::PopLayer | Cmd::Image { .. } | Cmd::Mask { .. } => {},
+		#[cfg(feature = "custom-gpu")]
+		Cmd::Node { .. } => {},
 		Cmd::PushClip(rect, radii) => {
 			h.write_u8(1);
 			rel(rect, o).feed(&mut h);
@@ -525,7 +704,7 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f
 			h.write_u64(path.hash());
 			h.write_u8(*rule as u8);
 			transform.matrix2.to_cols_array().feed(&mut h);
-			[transform.translation.x - o[0], transform.translation.y - o[1]].feed(&mut h);
+			o.point(transform.translation.to_array()).feed(&mut h);
 			paint.feed(&mut h);
 		},
 		Cmd::StrokePath { path, stroke_key, transform, paint, .. } => {
@@ -533,7 +712,7 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f
 			h.write_u64(path.hash());
 			h.write_u64(*stroke_key);
 			transform.matrix2.to_cols_array().feed(&mut h);
-			[transform.translation.x - o[0], transform.translation.y - o[1]].feed(&mut h);
+			o.point(transform.translation.to_array()).feed(&mut h);
 			paint.feed(&mut h);
 		},
 		Cmd::PushPathClip { path, rule, transform } => {
@@ -541,7 +720,7 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f
 			h.write_u64(path.hash());
 			h.write_u8(*rule as u8);
 			transform.matrix2.to_cols_array().feed(&mut h);
-			[transform.translation.x - o[0], transform.translation.y - o[1]].feed(&mut h);
+			o.point(transform.translation.to_array()).feed(&mut h);
 		},
 		Cmd::FillShape { shape, paint } => {
 			h.write_u8(11);
@@ -592,36 +771,14 @@ fn cmd_hash(scene: &Scene, cmd: &Cmd, images: &FxHashMap<u64, ImageEntry>, o: [f
 			h.write_u8(16);
 			h.write_u64(source.id());
 			transform.matrix2.to_cols_array().feed(&mut h);
-			[transform.translation.x - o[0], transform.translation.y - o[1]].feed(&mut h);
-		},
-		Cmd::Image { rect, radii, image, opacity, sampling } => {
-			h.write_u8(8);
-			rel(rect, o).feed(&mut h);
-			radii.feed(&mut h);
-			h.write_u64(image_hash(images, *image));
-			opacity.feed(&mut h);
-			h.write_u8(*sampling as u8);
-		},
-		#[cfg(feature = "custom-gpu")]
-		Cmd::Node { rect, radii, node } => {
-			h.write_u8(19);
-			rel(rect, o).feed(&mut h);
-			radii.feed(&mut h);
-			h.write_usize(node.key());
-			h.write_u64(node.0.version());
-		},
-		Cmd::Mask { rect, mask, paint } => {
-			h.write_u8(9);
-			rel(rect, o).feed(&mut h);
-			h.write_u64(image_hash(images, *mask));
-			paint.feed(&mut h);
+			o.point(transform.translation.to_array()).feed(&mut h);
 		},
 		Cmd::Stroke { points, width, paint, dash, round_caps } => {
 			h.write_u8(10);
 			let pts = &scene.points[points.clone()];
 			h.write_usize(pts.len());
 			for p in pts {
-				[p[0] - o[0], p[1] - o[1]].feed(&mut h);
+				o.point(*p).feed(&mut h);
 			}
 			width.feed(&mut h);
 			paint.feed(&mut h);
@@ -923,5 +1080,208 @@ mod tests {
 		slots.remove(id);
 		let (_, d_item) = hashes(&slots);
 		assert_ne!(c_item, d_item, "a removed slot composites the layer's own values");
+	}
+
+	/// What a second pass over an unchanged scene keeps is what a first pass
+	/// computes, and a changed scene is not taken for an unchanged one.
+	#[test]
+	fn a_scene_hashed_again_matches_a_first_computation() {
+		use crate::{
+			SlotId, SlotValue,
+			scene::{GlyphKey, Sampling},
+			slots::Slots,
+		};
+		let all = |hashes: &SceneHashes| {
+			(
+				hashes.cmd.clone(),
+				hashes.layer.clone(),
+				hashes.end.clone(),
+				hashes.backdrop_below.clone(),
+			)
+		};
+		let first = |scene: &Scene, slots: &Slots| {
+			let mut hashes = SceneHashes::default();
+			hashes.compute(scene, &FxHashMap::default(), slots);
+			all(&hashes)
+		};
+		let id = SlotId::next();
+		let paint = Paint::Solid(Rgba::BLACK);
+		let at = Rect::new(4.0, 6.0, 10.0, 10.0);
+		let run = [GlyphInstance { key: GlyphKey(1), x: 5.0, y: 9.0 }];
+		let mut scene = Scene::new();
+		scene.fill(at, Radii::ZERO, &paint);
+		let mut layer = Layer::new(at);
+		layer.slot = Some(id);
+		scene.push_layer(layer);
+		scene.image(at, Radii::ZERO, ImageId(1), 1.0, Sampling::Linear);
+		scene.fill(at, Radii::all(2.0), &paint);
+		scene.pop_layer();
+		scene.glyphs(&run, &paint);
+		let mut slots = Slots::default();
+		let mut hashes = SceneHashes::default();
+		hashes.compute(&scene, &FxHashMap::default(), &slots);
+		slots.set(id, SlotValue { opacity: Some(0.5), transform: None });
+		hashes.compute(&scene, &FxHashMap::default(), &slots);
+		assert_eq!(all(&hashes), first(&scene, &slots), "unchanged, under a new slot value");
+		scene.extend_glyphs(&run, &paint);
+		hashes.compute(&scene, &FxHashMap::default(), &slots);
+		assert_eq!(all(&hashes), first(&scene, &slots), "a run joined in place: as many commands");
+		scene.clear();
+		for x in (0..6_u8).map(f32::from) {
+			scene.fill(Rect::new(x, 0.0, 3.0, 3.0), Radii::ZERO, &paint);
+		}
+		hashes.compute(&scene, &FxHashMap::default(), &slots);
+		assert_eq!(all(&hashes), first(&scene, &slots), "cleared, refilled with as many commands");
+	}
+
+	/// The hashes of `scene`, which draws no uploaded image and names no
+	/// slot with a value.
+	fn hashes_of(scene: &Scene) -> SceneHashes {
+		let mut hashes = SceneHashes::default();
+		hashes.compute(scene, &FxHashMap::default(), &crate::slots::Slots::default());
+		hashes
+	}
+
+	/// Tag of the coordinates of [`layered`] that no test moves.
+	const FIXED: usize = usize::MAX;
+
+	/// A layer at `at` holding one of each kind of geometry hashed from an
+	/// anchor, and a nested layer, on the thirds of a px a 3x device grid
+	/// has. Every coordinate is a sum and every size a difference of edges,
+	/// as a painter leaves them. The left edge tagged `which` (the fill's
+	/// right edge for 6) lies `by` px further right.
+	fn layered(at: [f32; 2], which: Option<usize>, by: f32) -> Scene {
+		use crate::scene::{GlyphKey, Sampling};
+		let x = |thirds: u16, tag: usize| {
+			let moved = if Some(tag) == which { by } else { 0.0 };
+			at[0] + (f32::from(thirds) / 3.0 + moved)
+		};
+		let y = |thirds: u16| at[1] + f32::from(thirds) / 3.0;
+		let rect = |l: f32, t: f32, r: f32, b: f32| Rect::new(l, t, r - l, b - t);
+		let paint = Paint::Solid(Rgba::BLACK);
+		let mut scene = Scene::new();
+		let mut layer = Layer::new(rect(at[0], at[1], x(270, FIXED), y(120)));
+		layer.clip = Some((rect(x(1, 0), y(1), x(200, FIXED), y(100)), Radii::ZERO));
+		scene.push_layer(layer);
+		scene.fill(rect(x(4, 1), y(5), x(40, 6), y(20)), Radii::all(2.0), &paint);
+		scene.push_clip(rect(x(2, 2), y(2), x(80, FIXED), y(50)), Radii::ZERO);
+		let run = [GlyphInstance { key: GlyphKey(7), x: x(10, 3), y: y(31) }, GlyphInstance {
+			key: GlyphKey(8),
+			x:   x(35, FIXED),
+			y:   y(31),
+		}];
+		scene.glyphs(&run, &paint);
+		scene.stroke(&[[x(7, 4), y(8)], [x(50, FIXED), y(44)]], 1.0, &paint, None, false);
+		let image = rect(x(61, FIXED), y(7), x(91, FIXED), y(37));
+		scene.image(image, Radii::ZERO, ImageId(1), 1.0, Sampling::Linear);
+		scene.pop_clip();
+		scene.push_layer(Layer::new(rect(x(100, 5), y(10), x(160, FIXED), y(40))));
+		scene.fill(rect(x(101, FIXED), y(11), x(130, FIXED), y(30)), Radii::ZERO, &paint);
+		scene.pop_layer();
+		scene.pop_layer();
+		scene
+	}
+
+	#[test]
+	fn a_layer_moved_off_the_binary_grid_keeps_its_content_hashes() {
+		let home = hashes_of(&layered([0.0; 2], None, 0.0));
+		for at in [[1234.3, 987.1], [57.7, 2000.9], [-311.3, 0.1]] {
+			let moved = hashes_of(&layered(at, None, 0.0));
+			assert_eq!(moved.layer[0], home.layer[0], "{at:?}: the layer's content");
+			assert_eq!(moved.layer[7], home.layer[7], "{at:?}: the nested layer's content");
+			assert_eq!(moved.cmd[1..10], home.cmd[1..10], "{at:?}: every command inside");
+			assert_ne!(moved.cmd[10], home.cmd[10], "{at:?}: where the layer lies on its canvas");
+		}
+	}
+
+	#[test]
+	fn a_change_past_the_step_changes_the_hash_and_one_within_it_does_not() {
+		let content = |which: Option<usize>, by: f32| {
+			let hashes = hashes_of(&layered([1234.3, 987.1], which, by));
+			(hashes.layer[0], hashes.cmd[1..10].to_vec())
+		};
+		let base = content(None, 0.0);
+		for which in 0..7 {
+			let far = content(Some(which), 2.0 * STEP);
+			assert_ne!(far.0, base.0, "geometry {which} moved by two steps");
+			let near = content(Some(which), STEP / 16.0);
+			assert_eq!(near, base, "geometry {which} moved by a sixteenth of a step");
+		}
+	}
+
+	#[test]
+	fn positions_on_the_canvas_are_hashed_exactly() {
+		use crate::scene::GlyphKey;
+		let paint = Paint::Solid(Rgba::BLACK);
+		// A fill, a glyph run and a layer with a fill, all starting at `x`.
+		let top = |x: f32| {
+			let mut scene = Scene::new();
+			scene.fill(Rect::new(x, 3.0, 5.0, 5.0), Radii::ZERO, &paint);
+			scene.glyphs(&[GlyphInstance { key: GlyphKey(1), x, y: 9.0 }], &paint);
+			scene.push_layer(Layer::new(Rect::new(x, 20.0, 8.0, 8.0)));
+			scene.fill(Rect::new(x + 1.0, 21.0, 5.0, 5.0), Radii::ZERO, &paint);
+			scene.pop_layer();
+			let hashes = hashes_of(&scene);
+			(hashes.cmd[0], hashes.cmd[1], hashes.layer[2], hashes.cmd[4])
+		};
+		let (fill, run, content, placed) = top(100.0);
+		let (fill_hair, run_hair, content_hair, placed_hair) = top(100.0 + STEP / 16.0);
+		assert_ne!(fill, fill_hair, "a top-level fill a hair further");
+		assert_ne!(run, run_hair, "a top-level glyph run a hair further");
+		assert_ne!(placed, placed_hair, "a top-level layer a hair further");
+		assert_eq!(content, content_hair, "whose content moved with it");
+	}
+
+	#[test]
+	fn a_layer_hash_follows_what_the_fragments_inside_it_show() {
+		use std::sync::Arc;
+
+		use crate::scene::Fragment;
+		let fragment = || {
+			let (id, scene) = (FragmentId::next(), Scene::new());
+			Arc::new(Fragment { id, version: 1, size: [8.0; 2], scene })
+		};
+		let (inside, nested, outside) = (fragment(), fragment(), fragment());
+		let at = Rect::new(0.0, 0.0, 8.0, 8.0);
+		let mut scene = Scene::new();
+		scene.push_layer(Layer::new(at)); // 0
+		scene.fragment(at, &inside);
+		scene.push_layer(Layer::new(at)); // 2
+		scene.fragment(at, &nested);
+		scene.pop_layer();
+		scene.pop_layer();
+		scene.fragment(at, &outside);
+		scene.push_layer(Layer::new(at)); // 7: no reference inside.
+		scene.fill(at, Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+		scene.pop_layer();
+		let mut hashes = hashes_of(&scene);
+		// The hashes of layers 0, 2 and 7 when `newer` shows something new.
+		let showing = |hashes: &SceneHashes, newer: Option<FragmentId>| {
+			[0, 2, 7].map(|at| hashes.layer_showing(&scene, at, |id| u64::from(Some(id) == newer)))
+		};
+		let rest = showing(&hashes, None);
+		assert_eq!(rest[2], hashes.layer[7], "without a reference inside: the layer hash");
+		let direct = showing(&hashes, Some(inside.id));
+		assert_ne!(direct[0], rest[0], "a reference directly inside");
+		assert_eq!(direct[1..], rest[1..], "is outside the nested layer");
+		let deep = showing(&hashes, Some(nested.id));
+		assert_ne!(deep[0], rest[0], "a reference in a nested layer changes the outer one");
+		assert_ne!(deep[1], rest[1], "and the nested one");
+		assert_eq!(deep[2], rest[2]);
+		assert_eq!(showing(&hashes, Some(outside.id)), rest, "a reference outside every layer");
+		hashes.compute(&scene, &FxHashMap::default(), &crate::slots::Slots::default());
+		assert_eq!(showing(&hashes, Some(nested.id)), deep, "hashed again unchanged");
+		// Its reference lies where the first scene had none.
+		let mut other = Scene::new();
+		other.push_layer(Layer::new(at));
+		other.fill(at, Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+		other.fragment(at, &inside);
+		other.pop_layer();
+		hashes.compute(&other, &FxHashMap::default(), &crate::slots::Slots::default());
+		assert_ne!(
+			hashes.layer_showing(&other, 0, |_| 1),
+			hashes.layer_showing(&other, 0, |_| 2),
+			"another scene's references replace the last one's"
+		);
 	}
 }

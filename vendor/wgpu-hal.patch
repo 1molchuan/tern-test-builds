@@ -24,6 +24,22 @@ the fence signal on the last of them (on a new one when none has one, as for an
 empty submit). `metal::CommandEncoder::raw_command_buffer` takes `&mut self`
 to create it.
 
+Lets the consecutive render and compute passes of a Metal command encoder share
+one command buffer (`wgpu_hal::metal::share_pass_command_buffers`, a switch per
+thread, off by default): wgpu-core ends an encoding per pass, so a frame of N
+passes created, committed and completed N command buffers. An encoding whose
+first command begins a pass continues the command buffer of the encoder's last
+such encoding while nothing was encoded in between; any other encoding that
+encodes something gets a command buffer of its own and ends the run, and
+`submit` commits a shared one once, where its first encoding stands. wgpu-core
+encodes some work after a pass and orders it before it, which a pass already
+sharing cannot honor: clears of attachments an earlier pass did not store (the
+encoder stops sharing from the first pass that discards one), the validation of
+indirect draws and dispatches (it stops sharing and warns once), and query set
+resolves between passes, encoded at submit (the caller's promise). Callers turn
+it on around `CommandEncoder::finish` of encoders that draw directly and
+resolve after their last pass, and off before submitting.
+
 Exposes Direct3D 12 adapters with Resource Binding Tier 1 and without shader
 model 6.0 (Direct3D 11 class GPUs, Parallels' virtual GPU), which upstream drops
 so such machines rendered on WARP: a pipeline layout there gets one sampler
@@ -1223,17 +1239,54 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              msl_version,
 --- a/src/metal/command.rs
 +++ b/src/metal/command.rs
-@@ -153,14 +153,51 @@
+@@ -152,15 +152,146 @@
+     }
  }
  
++std::thread_local! {
++    /// stencil patch: whether encodings begun on this thread share pass
++    /// command buffers (`share_pass_command_buffers`).
++    static SHARE_PASSES: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
++}
++
++/// stencil patch: whether the Metal command buffers warned about a pass that
++/// could not keep its order while sharing.
++static SHARING_WARNED: atomic::AtomicBool = atomic::AtomicBool::new(false);
++
++/// stencil patch: turns the sharing of Metal command buffers among the passes
++/// of an encoder on or off for encodings this thread begins from now on, and
++/// returns what it was. Off by default.
++///
++/// wgpu-core ends an encoding per render or compute pass, which cost a
++/// command buffer each (created, committed, completed, and counted by Core
++/// Animation's frame pacing). While this is on, the consecutive passes of an
++/// encoder go into one command buffer instead, in the order they were encoded.
++///
++/// wgpu-core also encodes work it orders *before* a pass after that pass
++/// (clears of attachments an earlier pass of the encoder discarded, the
++/// validation of the pass's indirect draws) and, at submit, work it orders
++/// between passes (query set resolves). The backend cannot move a pass that
++/// already shares its command buffer behind such work, so turn this on only
++/// around `CommandEncoder::finish` of encoders that
++/// - draw and dispatch directly (no indirect calls), and
++/// - resolve query sets only after their last pass.
++///
++/// Attachments that are not stored are handled here: from the first pass
++/// that discards one, the encoder's later passes get command buffers of their
++/// own again. Leave it off while submitting: the work wgpu-core encodes then
++/// runs first and must not join a shared command buffer.
++pub fn share_pass_command_buffers(on: bool) -> bool {
++    SHARE_PASSES.replace(on)
++}
++
  impl super::CommandEncoder {
 -    pub fn raw_command_buffer(&self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
 +    // stencil patch: takes `&mut self` to create the command buffer `begin_encoding` deferred.
 +    pub fn raw_command_buffer(&mut self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
 +        self.create_command_buffer();
          self.raw_cmd_buf.as_deref()
-     }
- 
++    }
++
 +    /// stencil patch: creates the command buffer `begin_encoding` deferred, unless a command
 +    /// already did. wgpu-core begins an encoding for every pass and every batch of barriers,
 +    /// and barriers encode nothing on Metal, so most encodings would otherwise create, commit
@@ -1243,6 +1296,19 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +        let Some(deferred) = self.deferred_cmd_buf.take() else {
 +            return;
 +        };
++        // stencil patch: a command buffer of its own ends the run of passes
++        // sharing one (`Sharing`): what is encoded after it runs after it.
++        self.sharing.cmd_buf = None;
++        if deferred.before_pass
++            && self.sharing.joined
++            && !SHARING_WARNED.swap(true, atomic::Ordering::Relaxed)
++        {
++            log::warn!(
++                "metal: work ordered before a pass was encoded after it, and the pass shares its \
++                 command buffer with earlier ones (`share_pass_command_buffers`): it runs before \
++                 that work. Share only among passes that draw directly."
++            );
++        }
 +        let queue = &self.queue_shared.raw;
 +        let raw = autoreleasepool(|_| {
 +            let raw = if self.shared.settings.retain_command_buffer_references {
@@ -1266,6 +1332,51 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +            raw
 +        });
 +        self.raw_cmd_buf = Some(raw);
+     }
+ 
++    /// stencil patch: the command buffer of an encoding whose first command
++    /// begins a render or compute pass: the one the encoder's last such
++    /// encoding left when both share (`share_pass_command_buffers`) and
++    /// nothing was encoded in between, else a new one (`create_command_buffer`).
++    /// A pass begun later in an encoding goes into the command buffer it has.
++    fn create_pass_command_buffer(&mut self) {
++        let Some(deferred) = &self.deferred_cmd_buf else {
++            return;
++        };
++        let (share, before_pass) = (deferred.share, deferred.before_pass);
++        if before_pass {
++            // What wgpu-core orders before the pass just encoded: it lands
++            // before that pass's command buffer, in one of its own.
++            self.create_command_buffer();
++            return;
++        }
++        let share = share && !self.sharing.unshared;
++        self.sharing.pass_first = true;
++        self.sharing.shares = share;
++        match self.sharing.cmd_buf.take().filter(|_| share) {
++            Some(shared) => {
++                self.deferred_cmd_buf = None;
++                self.raw_cmd_buf = Some(shared);
++                self.sharing.joined = true;
++            }
++            None => {
++                self.create_command_buffer();
++                self.sharing.joined = false;
++            }
++        }
++    }
++
++    /// stencil patch: an indirect draw or dispatch: wgpu-core validates it in
++    /// work it orders before the pass, which a pass sharing its command
++    /// buffer cannot honor (`share_pass_command_buffers` asks for none).
++    fn indirect(&mut self) {
++        if self.sharing.joined && !SHARING_WARNED.swap(true, atomic::Ordering::Relaxed) {
++            log::warn!(
++                "metal: an indirect draw or dispatch in a pass sharing its command buffer \
++                 (`share_pass_command_buffers`): its validation may run after it."
++            );
++        }
++        self.sharing.unshared = true;
 +    }
 +
      fn enter_blit(&mut self) -> Retained<ProtocolObject<dyn MTLBlitCommandEncoder>> {
@@ -1276,7 +1387,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              let cmd_buf = self.raw_cmd_buf.as_ref().unwrap();
  
              // This code path is currently unused since the written timestamp is always 0.
-@@ -271,6 +308,7 @@
+@@ -271,6 +402,7 @@
                      && self.state.compute.is_none()
                      && self.state.blit.is_none()
              );
@@ -1284,7 +1395,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              let cmd_buf = self.raw_cmd_buf.as_ref().unwrap();
              autoreleasepool(|_| {
                  self.state.acceleration_structure_builder =
-@@ -477,13 +515,12 @@
+@@ -477,13 +609,12 @@
      type A = super::Api;
  
      unsafe fn begin_encoding(&mut self, label: crate::Label) -> Result<(), crate::DeviceError> {
@@ -1301,7 +1412,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          let previous = self
              .queue_shared
              .command_buffer_created_not_submitted
-@@ -500,24 +537,22 @@
+@@ -500,24 +631,28 @@
              return Err(crate::DeviceError::Lost);
          }
  
@@ -1336,13 +1447,19 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +            .relay
 +            .get()
 +            .map(|relay| relay.next_release_value.load(atomic::Ordering::Acquire));
++        // stencil patch: whether its passes may share a command buffer, and
++        // whether it is what wgpu-core orders before the pass just encoded.
++        self.sharing.pass_first = false;
++        self.sharing.shares = false;
 +        self.deferred_cmd_buf = Some(super::DeferredCommandBuffer {
 +            labeled: label.is_some(),
 +            relay_wait,
++            share: SHARE_PASSES.get(),
++            before_pass: core::mem::take(&mut self.sharing.after_pass),
          });
  
          // Queries should either be closed out, or cleared in `discard_encoding`.
-@@ -525,8 +560,6 @@
+@@ -525,8 +660,6 @@
          // backends, which clear in `begin_encoding` rather than `discard_encoding`.
          debug_assert!(self.state.pending_timer_queries.is_empty());
  
@@ -1351,11 +1468,13 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          Ok(())
      }
  
-@@ -542,7 +575,10 @@
+@@ -542,7 +675,12 @@
              encoder.endEncoding();
          }
          self.state.pending_timer_queries.clear();
 -        let had_command_buffer = self.raw_cmd_buf.is_some();
++        // stencil patch: nothing of an abandoned encoder is shared on.
++        self.sharing = super::Sharing::default();
 +        // stencil patch: an encoding whose command buffer is still deferred
 +        // counts as one too.
 +        let had_command_buffer =
@@ -1363,7 +1482,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          // Clear the Option first so the underlying `metal::CommandBuffer` is
          // dropped before we update the counter.
          self.raw_cmd_buf = None;
-@@ -566,8 +602,17 @@
+@@ -566,8 +704,24 @@
          debug_assert!(self.state.compute.is_none());
          debug_assert!(self.state.pending_timer_queries.is_empty());
  
@@ -1376,21 +1495,55 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +                .command_buffer_created_not_submitted
 +                .fetch_sub(1, atomic::Ordering::AcqRel);
 +        }
++        // stencil patch: the command buffer of an encoding that began with a
++        // pass carries the next one while sharing (`Sharing`); an encoding
++        // that encoded nothing leaves the one before it standing.
++        self.sharing.after_pass = core::mem::take(&mut self.sharing.pass_first);
++        if core::mem::take(&mut self.sharing.shares) {
++            self.sharing.cmd_buf = raw.clone();
++        }
          Ok(super::CommandBuffer {
 -            raw: self.raw_cmd_buf.take().unwrap(),
 +            raw,
              queue_shared: Arc::clone(&self.queue_shared),
          })
      }
-@@ -901,6 +946,7 @@
+@@ -576,7 +730,9 @@
+     where
+         I: Iterator<Item = super::CommandBuffer>,
+     {
+-        //do nothing
++        // stencil patch: the encoder's next command buffers share nothing
++        // with the ones it made.
++        self.sharing = super::Sharing::default();
+     }
+ 
+     unsafe fn transition_buffers<'a, T>(&mut self, _barriers: T)
+@@ -901,6 +1057,23 @@
          assert!(self.state.compute.is_none());
          assert!(self.state.render.is_none());
  
-+        self.create_command_buffer(); // stencil patch
++        self.create_pass_command_buffer(); // stencil patch
++        // stencil patch: wgpu-core clears an attachment a pass did not store
++        // before a later pass of the encoder reads it, in work it encodes
++        // after that pass and orders before it: no later pass shares.
++        let stored = |ops: crate::AttachmentOps| ops.contains(crate::AttachmentOps::STORE);
++        if !desc
++            .color_attachments
++            .iter()
++            .flatten()
++            .all(|at| stored(at.ops))
++            || desc
++                .depth_stencil_attachment
++                .as_ref()
++                .is_some_and(|at| !stored(at.depth_ops) || !stored(at.stencil_ops))
++        {
++            self.sharing.unshared = true;
++        }
          autoreleasepool(|_| {
              let descriptor = MTLRenderPassDescriptor::new();
  
-@@ -1260,15 +1306,23 @@
+@@ -1260,15 +1433,23 @@
      unsafe fn begin_debug_marker(&mut self, group_label: &str) {
          if let Some(encoder) = self.active_encoder() {
              encoder.pushDebugGroup(&NSString::from_str(group_label));
@@ -1418,15 +1571,47 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          }
      }
  
-@@ -1689,6 +1743,7 @@
+@@ -1592,6 +1773,7 @@
+         mut offset: wgt::BufferAddress,
+         draw_count: u32,
+     ) {
++        self.indirect(); // stencil patch
+         let encoder = self.state.render.as_ref().unwrap();
+         for _ in 0..draw_count {
+             unsafe {
+@@ -1611,6 +1793,7 @@
+         mut offset: wgt::BufferAddress,
+         draw_count: u32,
+     ) {
++        self.indirect(); // stencil patch
+         let encoder = self.state.render.as_ref().unwrap();
+         let index = self.state.index.as_ref().unwrap();
+         for _ in 0..draw_count {
+@@ -1634,6 +1817,7 @@
+         mut offset: wgt::BufferAddress,
+         draw_count: u32,
+     ) {
++        self.indirect(); // stencil patch
+         let encoder = self.state.render.as_ref().unwrap();
+         for _ in 0..draw_count {
+             unsafe {
+@@ -1689,6 +1873,7 @@
          debug_assert!(self.state.compute.is_none());
          debug_assert!(self.state.render.is_none());
  
-+        self.create_command_buffer(); // stencil patch
++        self.create_pass_command_buffer(); // stencil patch
          let raw = self.raw_cmd_buf.as_ref().unwrap();
  
          autoreleasepool(|_| {
-@@ -1897,18 +1952,22 @@
+@@ -1822,6 +2007,7 @@
+         buffer: &super::Buffer,
+         offset: wgt::BufferAddress,
+     ) {
++        self.indirect(); // stencil patch
+         let encoder = self.state.compute.as_ref().unwrap();
+         unsafe {
+             encoder
+@@ -1897,18 +2083,22 @@
          command_buffers: &[&super::CommandBuffer],
          dependencies: &[&super::AccelerationStructure],
      ) {
@@ -1454,7 +1639,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          }
          for dependency in dependencies {
              residency_set.addAllocation(ProtocolObject::from_ref(&*dependency.raw));
-@@ -1965,7 +2024,13 @@
+@@ -1965,7 +2155,13 @@
          // `command_buffer_created_not_submitted` is usually decremented when the command
          // buffer is submitted. But if we're dropping a command buffer that was never
          // submitted, we need to decrement the count here.
@@ -1471,11 +1656,12 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          {
 --- a/src/metal/device.rs
 +++ b/src/metal/device.rs
-@@ -773,6 +773,7 @@
+@@ -773,6 +773,8 @@
              shared: Arc::clone(&self.shared),
              queue_shared: Arc::clone(&desc.queue.shared),
              raw_cmd_buf: None,
 +            deferred_cmd_buf: None, // stencil patch
++            sharing: super::Sharing::default(), // stencil patch
              state: super::CommandState::default(),
              temp: super::Temp::default(),
              counters: Arc::clone(&self.counters),
@@ -1626,28 +1812,30 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
  mod library_from_metallib;
  mod surface;
  mod time;
-@@ -58,6 +60,10 @@
+@@ -58,6 +60,12 @@
  use objc2_quartz_core::CAMetalLayer;
  use parking_lot::{Condvar, Mutex, RwLock};
  
 +// stencil patch: how many command buffers hung the GPU (see `fault`).
 +pub use fault::command_buffer_hangs;
++// stencil patch: one command buffer for the consecutive passes of an encoder.
++pub use command::share_pass_command_buffers;
 +
 +
  #[derive(Clone, Debug)]
  pub struct Api;
  
-@@ -622,6 +628,9 @@
+@@ -621,6 +629,9 @@
+     // Tracks command buffers created via `CommandEncoder::begin_encoding` that
      // have not yet been submitted or discarded. Used to proactively fail
      // before hitting Metal's `maxCommandBufferCount`.
-     //
++    //
 +    // (stencil patch: and encodings that have not created theirs yet, see
 +    // `CommandEncoder::create_command_buffer`.)
-+    //
+     //
      // (In a few places we call `.commandBuffer{,WithUnretainedReferences}` directly
      // to create command buffers for internal purposes. In those cases we always
-     // commit the buffer immediately, so we don't adjust the counter for them.)
-@@ -730,6 +739,7 @@
+@@ -730,6 +741,7 @@
                              .fetch_add(1, atomic::Ordering::AcqRel);
                          wait_cb.encodeSignalEvent_value(relay.event.as_ref(), release);
                      }
@@ -1655,7 +1843,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
                      wait_cb.commit();
                  }
              }
-@@ -741,8 +751,14 @@
+@@ -741,8 +753,14 @@
                      fence_sync.1.notify_all();
                  });
  
@@ -1672,7 +1860,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
                      None => {
                          // We do not bother adjusting `command_buffer_created_not_submitted`
                          // because we immediately commit this buffer.
-@@ -775,17 +791,22 @@
+@@ -775,17 +793,26 @@
                  }
  
                  // only return an extra one if it's extra
@@ -1688,20 +1876,24 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 -                // One command buffer per `end_encoding` call moves from the
 -                // "created but not yet submitted" bucket into the submitted
 -                // set, so update the counter.
-+            // stencil patch: commits only the command buffers encodings created.
++            // stencil patch: commits only the command buffers encodings created,
++            // and one that several encodings share (`Sharing`) once, where the
++            // first of them stands: the passes sharing it were encoded in a row.
 +            for raw in command_buffers
 +                .iter()
 +                .filter_map(|cmd_buf| cmd_buf.raw.as_ref())
 +            {
-+                fault::watch(raw);
-+                raw.commit();
++                if raw.status() == MTLCommandBufferStatus::NotEnqueued {
++                    fault::watch(raw);
++                    raw.commit();
++                }
 +                // One command buffer per `end_encoding` call that created one
 +                // moves from the "created but not yet submitted" bucket into
 +                // the submitted set, so update the counter.
                  let previous = self
                      .shared
                      .command_buffer_created_not_submitted
-@@ -794,6 +815,7 @@
+@@ -794,6 +821,7 @@
              }
  
              if let Some(raw) = extra_command_buffer {
@@ -1709,7 +1901,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
                  raw.commit();
              }
              Ok(())
-@@ -815,6 +837,7 @@
+@@ -815,6 +843,7 @@
                  command_buffer.presentDrawable(&texture.drawable);
              }
  
@@ -1717,7 +1909,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              command_buffer.commit();
  
              if texture.present_with_transaction {
-@@ -833,6 +856,7 @@
+@@ -833,6 +862,7 @@
          autoreleasepool(|_| {
              let command_buffer = self.shared.raw.commandBuffer().unwrap();
              command_buffer.setLabel(Some(ns_string!("(wgpu internal) wait_for_idle")));
@@ -1725,15 +1917,15 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              command_buffer.commit();
              command_buffer.waitUntilCompleted();
          });
-@@ -1305,6 +1329,19 @@
+@@ -1305,8 +1335,60 @@
  #[derive(Default)]
  struct Temp {
      binding_sizes: Vec<u32>,
 +    // stencil patch: the label `begin_encoding` got, for the command buffer it
 +    // defers (`DeferredCommandBuffer::labeled`).
 +    label: String,
-+}
-+
+ }
+ 
 +/// stencil patch: what `begin_encoding` sets up on the command buffer it leaves
 +/// to the first command that encodes into one (`create_command_buffer`).
 +#[derive(Debug)]
@@ -1742,19 +1934,62 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +    labeled: bool,
 +    /// The strict event sync relay value to wait for, as of `begin_encoding`.
 +    relay_wait: Option<u64>,
- }
- 
++    /// Whether the thread shared pass command buffers as of `begin_encoding`
++    /// (`share_pass_command_buffers`).
++    share: bool,
++    /// Whether the encoding began right after one holding a pass ended: it is
++    /// what wgpu-core orders before that pass (`Sharing::after_pass`).
++    before_pass: bool,
++}
++
++/// stencil patch: what lets the passes of one encoder share a command buffer
++/// (`share_pass_command_buffers`, `CommandEncoder::create_pass_command_buffer`).
++///
++/// wgpu-core ends an encoding per pass, so each pass had a command buffer of
++/// its own to create, commit and complete. Metal runs the encoders of one
++/// command buffer in the order they were made, so consecutive passes can
++/// share one as long as nothing wgpu-core orders between them encodes
++/// anything: whatever does gets a command buffer of its own and ends the run.
++#[derive(Debug, Default)]
++struct Sharing {
++    /// The command buffer of the last encoding that began with a pass while
++    /// sharing, until an encoding creates one of its own: the next such
++    /// encoding continues it.
++    cmd_buf: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
++    /// The encoding in progress began with a pass (and is not what wgpu-core
++    /// orders before one).
++    pass_first: bool,
++    /// Its command buffer may carry the next pass too.
++    shares: bool,
++    /// The last encoding that began with a pass continued `cmd_buf` rather
++    /// than starting it: work ordered before it cannot run before it alone.
++    joined: bool,
++    /// The encoding that just ended began with a pass: wgpu-core's next one
++    /// is the work it orders before that pass (barriers, which encode
++    /// nothing here; clears of attachments discarded before; the validation
++    /// of indirect draws).
++    after_pass: bool,
++    /// A pass of the encoder did not store an attachment, or drew or
++    /// dispatched indirectly: wgpu-core may then order work that encodes
++    /// something before a later pass, so none shares from here on.
++    unshared: bool,
++}
++
  // Any state in this struct that may be dirty after an abandoned encoding must
-@@ -1354,6 +1391,8 @@
+ // be reset in `discard_encoding` for possible encoder reuse.
+ struct CommandState {
+@@ -1354,6 +1436,10 @@
      shared: Arc<AdapterShared>,
      queue_shared: Arc<QueueShared>,
      raw_cmd_buf: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
 +    // stencil patch: set by `begin_encoding` until a command creates `raw_cmd_buf`.
 +    deferred_cmd_buf: Option<DeferredCommandBuffer>,
++    // stencil patch: the command buffer consecutive passes share.
++    sharing: Sharing,
      state: CommandState,
      temp: Temp,
      counters: Arc<wgt::HalCounters>,
-@@ -1363,6 +1402,7 @@
+@@ -1363,6 +1449,7 @@
      fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
          f.debug_struct("CommandEncoder")
              .field("raw_cmd_buf", &self.raw_cmd_buf)
@@ -1762,7 +1997,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              .finish()
      }
  }
-@@ -1372,7 +1412,9 @@
+@@ -1372,7 +1459,9 @@
  
  #[derive(Debug)]
  pub struct CommandBuffer {

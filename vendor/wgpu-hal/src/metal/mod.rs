@@ -62,6 +62,8 @@ use parking_lot::{Condvar, Mutex, RwLock};
 
 // stencil patch: how many command buffers hung the GPU (see `fault`).
 pub use fault::command_buffer_hangs;
+// stencil patch: one command buffer for the consecutive passes of an encoder.
+pub use command::share_pass_command_buffers;
 
 
 #[derive(Clone, Debug)]
@@ -797,13 +799,17 @@ impl crate::Queue for Queue {
                 }
             };
 
-            // stencil patch: commits only the command buffers encodings created.
+            // stencil patch: commits only the command buffers encodings created,
+            // and one that several encodings share (`Sharing`) once, where the
+            // first of them stands: the passes sharing it were encoded in a row.
             for raw in command_buffers
                 .iter()
                 .filter_map(|cmd_buf| cmd_buf.raw.as_ref())
             {
-                fault::watch(raw);
-                raw.commit();
+                if raw.status() == MTLCommandBufferStatus::NotEnqueued {
+                    fault::watch(raw);
+                    raw.commit();
+                }
                 // One command buffer per `end_encoding` call that created one
                 // moves from the "created but not yet submitted" bucket into
                 // the submitted set, so update the counter.
@@ -1342,6 +1348,45 @@ struct DeferredCommandBuffer {
     labeled: bool,
     /// The strict event sync relay value to wait for, as of `begin_encoding`.
     relay_wait: Option<u64>,
+    /// Whether the thread shared pass command buffers as of `begin_encoding`
+    /// (`share_pass_command_buffers`).
+    share: bool,
+    /// Whether the encoding began right after one holding a pass ended: it is
+    /// what wgpu-core orders before that pass (`Sharing::after_pass`).
+    before_pass: bool,
+}
+
+/// stencil patch: what lets the passes of one encoder share a command buffer
+/// (`share_pass_command_buffers`, `CommandEncoder::create_pass_command_buffer`).
+///
+/// wgpu-core ends an encoding per pass, so each pass had a command buffer of
+/// its own to create, commit and complete. Metal runs the encoders of one
+/// command buffer in the order they were made, so consecutive passes can
+/// share one as long as nothing wgpu-core orders between them encodes
+/// anything: whatever does gets a command buffer of its own and ends the run.
+#[derive(Debug, Default)]
+struct Sharing {
+    /// The command buffer of the last encoding that began with a pass while
+    /// sharing, until an encoding creates one of its own: the next such
+    /// encoding continues it.
+    cmd_buf: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+    /// The encoding in progress began with a pass (and is not what wgpu-core
+    /// orders before one).
+    pass_first: bool,
+    /// Its command buffer may carry the next pass too.
+    shares: bool,
+    /// The last encoding that began with a pass continued `cmd_buf` rather
+    /// than starting it: work ordered before it cannot run before it alone.
+    joined: bool,
+    /// The encoding that just ended began with a pass: wgpu-core's next one
+    /// is the work it orders before that pass (barriers, which encode
+    /// nothing here; clears of attachments discarded before; the validation
+    /// of indirect draws).
+    after_pass: bool,
+    /// A pass of the encoder did not store an attachment, or drew or
+    /// dispatched indirectly: wgpu-core may then order work that encodes
+    /// something before a later pass, so none shares from here on.
+    unshared: bool,
 }
 
 // Any state in this struct that may be dirty after an abandoned encoding must
@@ -1393,6 +1438,8 @@ pub struct CommandEncoder {
     raw_cmd_buf: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     // stencil patch: set by `begin_encoding` until a command creates `raw_cmd_buf`.
     deferred_cmd_buf: Option<DeferredCommandBuffer>,
+    // stencil patch: the command buffer consecutive passes share.
+    sharing: Sharing,
     state: CommandState,
     temp: Temp,
     counters: Arc<wgt::HalCounters>,

@@ -24,7 +24,7 @@ use crate::{
 	canvas::Canvas,
 	damage::mix,
 	renderer::{Shared, TARGET_FORMAT},
-	scene::{Cmd, Scene},
+	scene::Scene,
 };
 
 /// Frames a node's renders survive without being drawn while its `Arc`
@@ -133,7 +133,7 @@ impl<'a> NodeEncode<'a> {
 	}
 }
 
-/// A node as a scene holds it ([`Cmd::Node`]).
+/// A node as a scene holds it ([`Cmd::Node`](crate::scene::Cmd::Node)).
 #[derive(Clone)]
 pub struct NodeRef(pub(crate) Arc<dyn RenderNode>);
 
@@ -183,13 +183,7 @@ pub struct NodePass {
 
 /// Appends every node `scene` draws, referenced fragments' included.
 pub fn collect(scene: &Scene, out: &mut Vec<Weak<dyn RenderNode>>) {
-	for cmd in &scene.cmds {
-		match cmd {
-			Cmd::Node { node, .. } => out.push(Arc::downgrade(&node.0)),
-			Cmd::Fragment { fragment, .. } => collect(&fragment.scene, out),
-			_ => {},
-		}
-	}
+	scene.collect_nodes(out);
 }
 
 /// Hash of the versions of `nodes` (a dropped one counts as 0): what a

@@ -152,6 +152,42 @@ impl Encoder<'_> {
     }
 }
 
+std::thread_local! {
+    /// stencil patch: whether encodings begun on this thread share pass
+    /// command buffers (`share_pass_command_buffers`).
+    static SHARE_PASSES: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// stencil patch: whether the Metal command buffers warned about a pass that
+/// could not keep its order while sharing.
+static SHARING_WARNED: atomic::AtomicBool = atomic::AtomicBool::new(false);
+
+/// stencil patch: turns the sharing of Metal command buffers among the passes
+/// of an encoder on or off for encodings this thread begins from now on, and
+/// returns what it was. Off by default.
+///
+/// wgpu-core ends an encoding per render or compute pass, which cost a
+/// command buffer each (created, committed, completed, and counted by Core
+/// Animation's frame pacing). While this is on, the consecutive passes of an
+/// encoder go into one command buffer instead, in the order they were encoded.
+///
+/// wgpu-core also encodes work it orders *before* a pass after that pass
+/// (clears of attachments an earlier pass of the encoder discarded, the
+/// validation of the pass's indirect draws) and, at submit, work it orders
+/// between passes (query set resolves). The backend cannot move a pass that
+/// already shares its command buffer behind such work, so turn this on only
+/// around `CommandEncoder::finish` of encoders that
+/// - draw and dispatch directly (no indirect calls), and
+/// - resolve query sets only after their last pass.
+///
+/// Attachments that are not stored are handled here: from the first pass
+/// that discards one, the encoder's later passes get command buffers of their
+/// own again. Leave it off while submitting: the work wgpu-core encodes then
+/// runs first and must not join a shared command buffer.
+pub fn share_pass_command_buffers(on: bool) -> bool {
+    SHARE_PASSES.replace(on)
+}
+
 impl super::CommandEncoder {
     // stencil patch: takes `&mut self` to create the command buffer `begin_encoding` deferred.
     pub fn raw_command_buffer(&mut self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
@@ -168,6 +204,19 @@ impl super::CommandEncoder {
         let Some(deferred) = self.deferred_cmd_buf.take() else {
             return;
         };
+        // stencil patch: a command buffer of its own ends the run of passes
+        // sharing one (`Sharing`): what is encoded after it runs after it.
+        self.sharing.cmd_buf = None;
+        if deferred.before_pass
+            && self.sharing.joined
+            && !SHARING_WARNED.swap(true, atomic::Ordering::Relaxed)
+        {
+            log::warn!(
+                "metal: work ordered before a pass was encoded after it, and the pass shares its \
+                 command buffer with earlier ones (`share_pass_command_buffers`): it runs before \
+                 that work. Share only among passes that draw directly."
+            );
+        }
         let queue = &self.queue_shared.raw;
         let raw = autoreleasepool(|_| {
             let raw = if self.shared.settings.retain_command_buffer_references {
@@ -191,6 +240,51 @@ impl super::CommandEncoder {
             raw
         });
         self.raw_cmd_buf = Some(raw);
+    }
+
+    /// stencil patch: the command buffer of an encoding whose first command
+    /// begins a render or compute pass: the one the encoder's last such
+    /// encoding left when both share (`share_pass_command_buffers`) and
+    /// nothing was encoded in between, else a new one (`create_command_buffer`).
+    /// A pass begun later in an encoding goes into the command buffer it has.
+    fn create_pass_command_buffer(&mut self) {
+        let Some(deferred) = &self.deferred_cmd_buf else {
+            return;
+        };
+        let (share, before_pass) = (deferred.share, deferred.before_pass);
+        if before_pass {
+            // What wgpu-core orders before the pass just encoded: it lands
+            // before that pass's command buffer, in one of its own.
+            self.create_command_buffer();
+            return;
+        }
+        let share = share && !self.sharing.unshared;
+        self.sharing.pass_first = true;
+        self.sharing.shares = share;
+        match self.sharing.cmd_buf.take().filter(|_| share) {
+            Some(shared) => {
+                self.deferred_cmd_buf = None;
+                self.raw_cmd_buf = Some(shared);
+                self.sharing.joined = true;
+            }
+            None => {
+                self.create_command_buffer();
+                self.sharing.joined = false;
+            }
+        }
+    }
+
+    /// stencil patch: an indirect draw or dispatch: wgpu-core validates it in
+    /// work it orders before the pass, which a pass sharing its command
+    /// buffer cannot honor (`share_pass_command_buffers` asks for none).
+    fn indirect(&mut self) {
+        if self.sharing.joined && !SHARING_WARNED.swap(true, atomic::Ordering::Relaxed) {
+            log::warn!(
+                "metal: an indirect draw or dispatch in a pass sharing its command buffer \
+                 (`share_pass_command_buffers`): its validation may run after it."
+            );
+        }
+        self.sharing.unshared = true;
     }
 
     fn enter_blit(&mut self) -> Retained<ProtocolObject<dyn MTLBlitCommandEncoder>> {
@@ -550,9 +644,15 @@ impl crate::CommandEncoder for super::CommandEncoder {
             .relay
             .get()
             .map(|relay| relay.next_release_value.load(atomic::Ordering::Acquire));
+        // stencil patch: whether its passes may share a command buffer, and
+        // whether it is what wgpu-core orders before the pass just encoded.
+        self.sharing.pass_first = false;
+        self.sharing.shares = false;
         self.deferred_cmd_buf = Some(super::DeferredCommandBuffer {
             labeled: label.is_some(),
             relay_wait,
+            share: SHARE_PASSES.get(),
+            before_pass: core::mem::take(&mut self.sharing.after_pass),
         });
 
         // Queries should either be closed out, or cleared in `discard_encoding`.
@@ -575,6 +675,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
             encoder.endEncoding();
         }
         self.state.pending_timer_queries.clear();
+        // stencil patch: nothing of an abandoned encoder is shared on.
+        self.sharing = super::Sharing::default();
         // stencil patch: an encoding whose command buffer is still deferred
         // counts as one too.
         let had_command_buffer =
@@ -611,6 +713,13 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 .command_buffer_created_not_submitted
                 .fetch_sub(1, atomic::Ordering::AcqRel);
         }
+        // stencil patch: the command buffer of an encoding that began with a
+        // pass carries the next one while sharing (`Sharing`); an encoding
+        // that encoded nothing leaves the one before it standing.
+        self.sharing.after_pass = core::mem::take(&mut self.sharing.pass_first);
+        if core::mem::take(&mut self.sharing.shares) {
+            self.sharing.cmd_buf = raw.clone();
+        }
         Ok(super::CommandBuffer {
             raw,
             queue_shared: Arc::clone(&self.queue_shared),
@@ -621,7 +730,9 @@ impl crate::CommandEncoder for super::CommandEncoder {
     where
         I: Iterator<Item = super::CommandBuffer>,
     {
-        //do nothing
+        // stencil patch: the encoder's next command buffers share nothing
+        // with the ones it made.
+        self.sharing = super::Sharing::default();
     }
 
     unsafe fn transition_buffers<'a, T>(&mut self, _barriers: T)
@@ -946,7 +1057,23 @@ impl crate::CommandEncoder for super::CommandEncoder {
         assert!(self.state.compute.is_none());
         assert!(self.state.render.is_none());
 
-        self.create_command_buffer(); // stencil patch
+        self.create_pass_command_buffer(); // stencil patch
+        // stencil patch: wgpu-core clears an attachment a pass did not store
+        // before a later pass of the encoder reads it, in work it encodes
+        // after that pass and orders before it: no later pass shares.
+        let stored = |ops: crate::AttachmentOps| ops.contains(crate::AttachmentOps::STORE);
+        if !desc
+            .color_attachments
+            .iter()
+            .flatten()
+            .all(|at| stored(at.ops))
+            || desc
+                .depth_stencil_attachment
+                .as_ref()
+                .is_some_and(|at| !stored(at.depth_ops) || !stored(at.stencil_ops))
+        {
+            self.sharing.unshared = true;
+        }
         autoreleasepool(|_| {
             let descriptor = MTLRenderPassDescriptor::new();
 
@@ -1646,6 +1773,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         mut offset: wgt::BufferAddress,
         draw_count: u32,
     ) {
+        self.indirect(); // stencil patch
         let encoder = self.state.render.as_ref().unwrap();
         for _ in 0..draw_count {
             unsafe {
@@ -1665,6 +1793,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         mut offset: wgt::BufferAddress,
         draw_count: u32,
     ) {
+        self.indirect(); // stencil patch
         let encoder = self.state.render.as_ref().unwrap();
         let index = self.state.index.as_ref().unwrap();
         for _ in 0..draw_count {
@@ -1688,6 +1817,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         mut offset: wgt::BufferAddress,
         draw_count: u32,
     ) {
+        self.indirect(); // stencil patch
         let encoder = self.state.render.as_ref().unwrap();
         for _ in 0..draw_count {
             unsafe {
@@ -1743,7 +1873,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         debug_assert!(self.state.compute.is_none());
         debug_assert!(self.state.render.is_none());
 
-        self.create_command_buffer(); // stencil patch
+        self.create_pass_command_buffer(); // stencil patch
         let raw = self.raw_cmd_buf.as_ref().unwrap();
 
         autoreleasepool(|_| {
@@ -1877,6 +2007,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         buffer: &super::Buffer,
         offset: wgt::BufferAddress,
     ) {
+        self.indirect(); // stencil patch
         let encoder = self.state.compute.as_ref().unwrap();
         unsafe {
             encoder

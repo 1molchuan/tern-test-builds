@@ -49,6 +49,8 @@ pub struct Svg {
 	root:   Group,
 	/// Its shapes ([`Self::shapes`]).
 	shapes: u32,
+	/// `root` as one list, drawn in its place while every shape is whole.
+	flat:   Option<Flat>,
 }
 
 impl Svg {
@@ -74,7 +76,8 @@ impl Svg {
 		} else {
 			Group::new(tree.root(), false, &mut shapes)
 		};
-		Self { size, root, shapes }
+		let flat = Flat::new(&root, size);
+		Self { size, root, shapes, flat }
 	}
 
 	/// The intrinsic SVG canvas size in user units.
@@ -108,7 +111,13 @@ impl Svg {
 		let transform = Affine2::from_translation(Vec2::new(rect.x, rect.y))
 			* Affine2::from_scale(Vec2::new(rect.w / self.size[0], rect.h / self.size[1]));
 		scene.push_clip(rect, crate::Radii::ZERO);
-		self.root.draw(scene, transform, tint, rect, reveal);
+		match &self.flat {
+			// Past its last shape a reveal draws every one of them whole.
+			Some(flat) if reveal.drawn > self.shapes as usize => {
+				flat.draw(scene, transform, tint);
+			},
+			_ => self.root.draw(scene, transform, tint, rect, reveal),
+		}
 		scene.pop_clip();
 	}
 }
@@ -269,7 +278,7 @@ impl Group {
 				_ => {},
 			}
 		}
-		Self {
+		let mut converted = Self {
 			transform: affine(group.transform()),
 			bounds: rect(group.layer_bounding_box().to_rect()),
 			opacity: if clip_only {
@@ -287,6 +296,54 @@ impl Group {
 			},
 			shapes: first..*shapes,
 			whole: None,
+		};
+		converted.fold_opacity();
+		converted
+	}
+
+	/// Hands a group opacity that covers a single fill or stroke to that
+	/// brush and leaves the group plain: one primitive under a layer of some
+	/// opacity shows as the primitive drawn at that opacity, as nothing else
+	/// in the layer overlaps it. A fill with a stroke, several shapes, a
+	/// clip or a mask keep the layer.
+	fn fold_opacity(&mut self) {
+		if self.opacity == 1.0 || self.clip.is_some() || self.mask.is_some() {
+			return;
+		}
+		let opacity = self.opacity;
+		let Some(brush) = self.only_brush() else {
+			return;
+		};
+		brush.fade(opacity);
+		self.opacity = 1.0;
+		self.isolate = false;
+	}
+
+	/// The brush of the single fill or stroke that is all this group draws,
+	/// through plain groups around it; `None` for anything more, for a
+	/// pattern and for a clip, mask or layer on the way.
+	fn only_brush(&mut self) -> Option<&mut Brush> {
+		let [op] = self.children.as_mut_slice() else {
+			return None;
+		};
+		match op {
+			Op::Path(path) => {
+				let brush = match (&mut path.fill, &mut path.stroke) {
+					(Some((brush, _)), None) | (None, Some((brush, ..))) => brush,
+					_ => return None,
+				};
+				matches!(brush.paint, BrushPaint::Paint(Paint::Solid(_) | Paint::SvgGradient(_)))
+					.then_some(brush)
+			},
+			Op::Group(group)
+				if group.clip.is_none()
+					&& group.mask.is_none()
+					&& !group.isolate
+					&& group.opacity == 1.0 =>
+			{
+				group.only_brush()
+			},
+			_ => None,
 		}
 	}
 
@@ -536,6 +593,17 @@ impl Brush {
 		Self { paint, opacity }
 	}
 
+	/// Multiplies its opacity by `opacity`, in its own paint and for a tint
+	/// alike ([`Group::fold_opacity`]).
+	fn fade(&mut self, opacity: f32) {
+		self.opacity *= opacity;
+		if let BrushPaint::Paint(paint) = &mut self.paint
+			&& let Some(folded) = faded(paint, opacity)
+		{
+			*paint = folded;
+		}
+	}
+
 	#[expect(clippy::too_many_arguments, reason = "one SVG paint's full drawing context")]
 	fn draw(
 		&self,
@@ -549,22 +617,10 @@ impl Brush {
 		viewport: Rect,
 	) {
 		let draw = |scene: &mut Scene, paint: &Paint| {
-			if let Some((style, key)) = stroke {
-				scene.stroke_path_styled(path, style, key, transform, paint);
-			} else {
-				scene.fill_path(path, rule, transform, paint);
-			}
+			ink(scene, path, rule, stroke, transform, paint);
 		};
 		if let Some(tint) = tint {
-			if self.opacity == 1.0 {
-				draw(scene, tint);
-			} else {
-				let mut layer = Layer::new(transformed(bounds, transform));
-				layer.opacity = self.opacity;
-				scene.push_layer(layer);
-				draw(scene, tint);
-				scene.pop_layer();
-			}
+			ink_tinted(scene, path, bounds, rule, stroke, transform, self.opacity, tint);
 			return;
 		}
 		match &self.paint {
@@ -609,10 +665,273 @@ impl Brush {
 	}
 }
 
+/// Fills `path` by `rule` with `paint`, or strokes it with its interned
+/// `stroke`.
+fn ink(
+	scene: &mut Scene,
+	path: &Path,
+	rule: FillRule,
+	stroke: Option<(&Arc<tiny_skia::Stroke>, u64)>,
+	transform: Affine2,
+	paint: &Paint,
+) {
+	if let Some((style, key)) = stroke {
+		scene.stroke_path_styled(path, style, key, transform, paint);
+	} else {
+		scene.fill_path(path, rule, transform, paint);
+	}
+}
+
+/// Multiplies the alpha of every stop by `opacity`.
+fn fade_stops(stops: &mut [Stop], opacity: f32) {
+	for stop in stops {
+		stop.color = stop.color.fade(opacity);
+	}
+}
+
+/// `paint` with its alpha multiplied by `opacity`, when its kind carries
+/// one: what a layer of that opacity shows of a single fill or stroke in
+/// `paint`. `None` for a mesh and for a custom paint.
+fn faded(paint: &Paint, opacity: f32) -> Option<Paint> {
+	match paint {
+		Paint::Solid(c) => Some(Paint::Solid(c.fade(opacity))),
+		Paint::Linear(gradient) => {
+			let mut gradient = gradient.clone();
+			fade_stops(&mut gradient.stops, opacity);
+			Some(Paint::Linear(gradient))
+		},
+		Paint::Radial(gradient) => {
+			let mut gradient = gradient.clone();
+			fade_stops(&mut gradient.stops, opacity);
+			Some(Paint::Radial(gradient))
+		},
+		Paint::SvgGradient(gradient) => Some(Paint::SvgGradient(Arc::new(gradient.faded(opacity)))),
+		Paint::Mesh(_) | Paint::Custom { .. } => None,
+	}
+}
+
+/// [`ink`] with `tint` in place of a brush of `opacity`: the tint at that
+/// opacity ([`faded`]: one fill or stroke, so no layer is needed), or under
+/// a layer of it over the path's local `bounds` when the tint's kind
+/// carries no alpha.
+#[expect(clippy::too_many_arguments, reason = "one SVG paint's full drawing context")]
+fn ink_tinted(
+	scene: &mut Scene,
+	path: &Path,
+	bounds: Rect,
+	rule: FillRule,
+	stroke: Option<(&Arc<tiny_skia::Stroke>, u64)>,
+	transform: Affine2,
+	opacity: f32,
+	tint: &Paint,
+) {
+	if opacity == 1.0 {
+		ink(scene, path, rule, stroke, transform, tint);
+	} else if let Some(tint) = faded(tint, opacity) {
+		ink(scene, path, rule, stroke, transform, &tint);
+	} else {
+		let mut layer = Layer::new(transformed(bounds, transform));
+		layer.opacity = opacity;
+		scene.push_layer(layer);
+		ink(scene, path, rule, stroke, transform, tint);
+		scene.pop_layer();
+	}
+}
+
+/// A drawing resolved into one contiguous list in paint order: what
+/// [`Group::draw`] records with every shape whole, with each group's
+/// transform composed, its viewport narrowed and every cull decided once,
+/// in the drawing's canvas space. Drawing it maps each op through the box
+/// transform and pushes it: no group to enter, no bounds to test and no
+/// pointer to chase (an icon is one to three ops in one allocation).
+///
+/// The commands are the tree's in kind and order. Transforms and layer
+/// bounds may differ from the tree's in their last bits, being composed in
+/// another order, and a shape lying exactly on a viewport edge may be
+/// culled by one and not the other (it covers no pixel either way).
+///
+/// It holds group layers, paths in plain paints and rasters. A drawing with
+/// a clip, a mask or a pattern has none ([`Self::new`]) and draws from its
+/// tree, as does any partial [`SvgReveal`]. Built with the tree for its
+/// canvas size, neither of which changes afterwards, so nothing invalidates
+/// it.
+#[derive(Debug)]
+struct Flat {
+	ops:    Vec<FlatOp>,
+	/// The paints [`FlatPath::paint`] indexes.
+	paints: Vec<Paint>,
+}
+
+#[derive(Debug)]
+enum FlatOp {
+	/// Opens a group's layer over `bounds` in canvas space, closed by the
+	/// matching [`Self::PopLayer`].
+	PushLayer {
+		bounds:  Rect,
+		opacity: f32,
+	},
+	PopLayer,
+	Path(FlatPath),
+	/// Pixels and their space's transform to canvas space.
+	Raster(Arc<DeferredSvg>, Affine2),
+}
+
+/// One fill or stroke of a path; a path with both is two, in paint order.
+#[derive(Debug)]
+struct FlatPath {
+	path:      Path,
+	/// The path's space to canvas space.
+	transform: Affine2,
+	/// The path's bounds in its own space.
+	bounds:    Rect,
+	/// The interned stroke; `None` fills by `rule`.
+	stroke:    Option<(Arc<tiny_skia::Stroke>, u64)>,
+	rule:      FillRule,
+	/// The brush's opacity, which a tint draws at.
+	opacity:   f32,
+	/// The brush's own paint, drawn untinted.
+	paint:     u32,
+}
+
+impl Flat {
+	/// How far back [`Self::paint`] looks for an equal paint: a drawing's
+	/// neighboring shapes mostly share a fill and a stroke.
+	const RECENT_PAINTS: usize = 4;
+
+	/// `root` of a drawing whose canvas is `size` as a list; `None` when a
+	/// group it draws clips or masks, a brush it draws is a pattern or its
+	/// paints outgrow 32-bit indices.
+	fn new(root: &Group, size: [f32; 2]) -> Option<Self> {
+		let mut flat = Self { ops: Vec::new(), paints: Vec::new() };
+		flat.group(root, Affine2::IDENTITY, Rect::new(0.0, 0.0, size[0], size[1]))?;
+		flat.ops.shrink_to_fit();
+		flat.paints.shrink_to_fit();
+		Some(flat)
+	}
+
+	/// Appends `group`, whose parent's space `parent` takes to canvas space,
+	/// unless it lies outside `viewport` (canvas space).
+	fn group(&mut self, group: &Group, parent: Affine2, viewport: Rect) -> Option<()> {
+		if group.clip.is_some() || group.mask.is_some() {
+			return None;
+		}
+		let transform = parent * group.transform;
+		let bounds = transformed(group.bounds, transform).intersect(&viewport);
+		if bounds.is_empty() {
+			return Some(());
+		}
+		let layered = group.isolate || group.opacity != 1.0;
+		if layered {
+			self
+				.ops
+				.push(FlatOp::PushLayer { bounds, opacity: group.opacity });
+		}
+		for op in &group.children {
+			match op {
+				Op::Group(g) => self.group(g, transform, bounds)?,
+				Op::Path(p) => self.path(p, transform, bounds)?,
+				Op::Raster(source, _) => {
+					self.ops.push(FlatOp::Raster(Arc::clone(source), transform));
+				},
+			}
+		}
+		if layered {
+			self.ops.push(FlatOp::PopLayer);
+		}
+		Some(())
+	}
+
+	/// Appends `path`'s fill and stroke in its paint order, unless it lies
+	/// outside `viewport`; `transform` takes its space to canvas space.
+	fn path(&mut self, path: &DrawPath, transform: Affine2, viewport: Rect) -> Option<()> {
+		if !transformed(path.bounds, transform).intersects(&viewport) {
+			return Some(());
+		}
+		let fill = path.fill.as_ref().map(|(brush, rule)| (brush, *rule, None));
+		let stroke = path
+			.stroke
+			.as_ref()
+			.map(|(brush, style, key)| (brush, FillRule::NonZero, Some((Arc::clone(style), *key))));
+		let order = if path.stroke_first {
+			[stroke, fill]
+		} else {
+			[fill, stroke]
+		};
+		for (brush, rule, stroke) in order.into_iter().flatten() {
+			let BrushPaint::Paint(paint) = &brush.paint else {
+				return None;
+			};
+			let paint = self.paint(paint)?;
+			self.ops.push(FlatOp::Path(FlatPath {
+				path: path.path.clone(),
+				transform,
+				bounds: path.bounds,
+				stroke,
+				rule,
+				opacity: brush.opacity,
+				paint,
+			}));
+		}
+		Some(())
+	}
+
+	/// The index of `paint` in `paints`, shared with an equal recent one.
+	fn paint(&mut self, paint: &Paint) -> Option<u32> {
+		let recent = self.paints.len().saturating_sub(Self::RECENT_PAINTS);
+		let at = match self.paints[recent..].iter().position(|p| p == paint) {
+			Some(at) => recent + at,
+			None => {
+				self.paints.push(paint.clone());
+				self.paints.len() - 1
+			},
+		};
+		u32::try_from(at).ok()
+	}
+
+	/// Draws the list, `canvas` taking the drawing's canvas space to the
+	/// scene's.
+	fn draw(&self, scene: &mut Scene, canvas: Affine2, tint: Option<&Paint>) {
+		for op in &self.ops {
+			match op {
+				FlatOp::PushLayer { bounds, opacity } => {
+					let mut layer = Layer::new(transformed(*bounds, canvas));
+					layer.opacity = *opacity;
+					scene.push_layer(layer);
+				},
+				FlatOp::PopLayer => scene.pop_layer(),
+				FlatOp::Path(p) => {
+					let transform = canvas * p.transform;
+					let stroke = p.stroke.as_ref().map(|(style, key)| (style, *key));
+					match tint {
+						Some(tint) => ink_tinted(
+							scene, &p.path, p.bounds, p.rule, stroke, transform, p.opacity, tint,
+						),
+						None => {
+							let paint = &self.paints[p.paint as usize];
+							ink(scene, &p.path, p.rule, stroke, transform, paint);
+						},
+					}
+				},
+				FlatOp::Raster(source, local) => scene.svg_raster(source, canvas * *local),
+			}
+		}
+	}
+}
+
 impl SvgGradient {
 	/// Ordered straight-alpha color stops, including the path's paint opacity.
 	pub fn stops(&self) -> &[Stop] {
 		&self.stops
+	}
+
+	/// This gradient with the alpha of every stop multiplied by `opacity`.
+	fn faded(&self, opacity: f32) -> Self {
+		let stops = self
+			.stops
+			.iter()
+			.map(|&stop| Stop { color: stop.color.fade(opacity), ..stop })
+			.collect();
+		Self { stops, ..self.clone() }
 	}
 
 	/// Relocates this paint within its path-local user coordinate space.
@@ -1018,9 +1337,186 @@ impl DeferredSvg {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::scene::Cmd;
 
 	fn parsed(source: &str) -> Svg {
 		Svg::new(Arc::new(usvg::Tree::from_str(source, &usvg::Options::default()).unwrap()))
+	}
+
+	/// The commands `svg` draws into `rect`.
+	fn recorded(svg: &Svg, rect: Rect, tint: Option<&Paint>) -> Vec<Cmd> {
+		let mut scene = Scene::new();
+		svg.draw(&mut scene, rect, tint);
+		scene.cmds.clone()
+	}
+
+	/// Whether `a` and `b` are one rect to within rounding.
+	fn close(a: Rect, b: Rect) -> bool {
+		[a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h]
+			.iter()
+			.all(|d| d.abs() < 1e-3)
+	}
+
+	/// Asserts that `a` and `b` are the same commands on the same paths in
+	/// the same paints, their transforms and layer bounds equal to within
+	/// rounding.
+	fn assert_same(a: &[Cmd], b: &[Cmd]) {
+		assert_eq!(a.len(), b.len(), "{a:?}\n{b:?}");
+		for (a, b) in a.iter().zip(b) {
+			let same = match (a, b) {
+				(Cmd::PushClip(a, ar), Cmd::PushClip(b, br)) => a == b && ar == br,
+				(Cmd::PopClip, Cmd::PopClip) | (Cmd::PopLayer, Cmd::PopLayer) => true,
+				(Cmd::PushLayer(a), Cmd::PushLayer(b)) => {
+					let mut moved = (**b).clone();
+					moved.bounds = a.bounds;
+					close(a.bounds, b.bounds) && **a == moved
+				},
+				(
+					Cmd::FillPath { path: ap, rule: ar, transform: at, paint: aw },
+					Cmd::FillPath { path: bp, rule: br, transform: bt, paint: bw },
+				) => ap.hash() == bp.hash() && ar == br && at.abs_diff_eq(*bt, 1e-3) && aw == bw,
+				(
+					Cmd::StrokePath { stroke_key: ak, transform: at, paint: aw, .. },
+					Cmd::StrokePath { stroke_key: bk, transform: bt, paint: bw, .. },
+				) => ak == bk && at.abs_diff_eq(*bt, 1e-3) && aw == bw,
+				(
+					Cmd::SvgRaster { source: a, transform: at },
+					Cmd::SvgRaster { source: b, transform: bt },
+				) => Arc::ptr_eq(a, b) && at.abs_diff_eq(*bt, 1e-3),
+				_ => false,
+			};
+			assert!(same, "{a:?}\n{b:?}");
+		}
+	}
+
+	/// How many layers `svg` draws into its own canvas and the alphas of
+	/// its solid fills and strokes.
+	fn layers_and_alphas(svg: &Svg, tint: Option<&Paint>) -> (usize, Vec<f32>) {
+		let cmds = recorded(svg, Rect::new(0.0, 0.0, 16.0, 16.0), tint);
+		let layers = cmds
+			.iter()
+			.filter(|c| matches!(c, Cmd::PushLayer(_)))
+			.count();
+		let alphas = cmds
+			.iter()
+			.filter_map(|c| match c {
+				Cmd::FillPath { paint: Paint::Solid(c), .. }
+				| Cmd::StrokePath { paint: Paint::Solid(c), .. } => Some(c.a()),
+				_ => None,
+			})
+			.collect();
+		(layers, alphas)
+	}
+
+	#[test]
+	fn an_opacity_over_one_primitive_draws_in_its_alpha() {
+		let tint = Paint::Solid(Rgba::new(0.2, 0.4, 0.6, 0.8));
+		// Each drawing with its layers and its alphas, untinted and tinted.
+		let cases = [
+			// A translucent fill: no layer, and a tint takes its opacity.
+			(r##"<path fill="#c70007" fill-opacity="0.5" d="M2 2h12v12H2z"/>"##, 0, vec![0.5], vec![
+				0.4,
+			]),
+			// A group opacity over one stroke goes into the stroke.
+			(
+				r##"<g opacity="0.5"><path fill="none" stroke="#c70007" stroke-opacity="0.5" d="M2 2h12v12"/></g>"##,
+				0,
+				vec![0.25],
+				vec![0.2],
+			),
+			// As it does through a plain group.
+			(
+				r##"<g opacity="0.5"><g transform="translate(1 1)"><path fill="#c70007" d="M2 2h12v12H2z"/></g></g>"##,
+				0,
+				vec![0.5],
+				vec![0.4],
+			),
+			// A fill and a stroke under one opacity overlap: the layer stays.
+			(
+				r##"<g opacity="0.5"><path fill="#c70007" stroke="#000" d="M2 2h12v12H2z"/></g>"##,
+				1,
+				vec![1.0, 1.0],
+				vec![0.8, 0.8],
+			),
+		];
+		for (body, layers, own, tinted) in cases {
+			let mut svg = parsed(&format!(
+				r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">{body}</svg>"#
+			));
+			assert!(svg.flat.is_some(), "{body}");
+			let list = [layers_and_alphas(&svg, None), layers_and_alphas(&svg, Some(&tint))];
+			assert_eq!(list, [(layers, own), (layers, tinted)], "{body}");
+			svg.flat = None;
+			let tree = [layers_and_alphas(&svg, None), layers_and_alphas(&svg, Some(&tint))];
+			assert_eq!(tree, list, "{body}");
+		}
+	}
+
+	#[test]
+	fn the_flat_list_draws_what_the_tree_draws() {
+		// Nested transformed groups, one of them a layer; fills and strokes
+		// in both paint orders, translucent, dashed and in a gradient; a
+		// filtered group; a path off the canvas.
+		let mut svg = parsed(
+			r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><defs><linearGradient id="g"><stop offset="0" stop-color="#44cfff"/><stop offset="1" stop-color="#3b6cff"/></linearGradient><filter id="f"><feGaussianBlur stdDeviation="1"/></filter></defs><g transform="matrix(0.5 0 0 0.5 1 2)"><path fill-opacity="0.45" d="M2 2h12v12H2z"/><g transform="rotate(30 8 8)" opacity="0.5"><path fill="#c70007" stroke="url(#g)" stroke-width="1.45" stroke-linecap="round" d="m3.5 8.5 3 3 6-7"/><path fill="none" stroke="#000" stroke-opacity="0.3" stroke-dasharray="2 1" d="M1 1h30"/></g></g><g filter="url(#f)"><path d="M1 12h3v3H1z"/></g><path paint-order="stroke" fill="#123456" stroke="#000" d="M40 40h4v4h-4z"/><path paint-order="stroke" fill="#123456" stroke="#000" d="M9 9h4v4H9z"/></svg>"##,
+		);
+		assert!(svg.flat.is_some());
+		let tint = Paint::Solid(Rgba::new(0.2, 0.4, 0.6, 0.8));
+		let rects = [
+			Rect::new(0.0, 0.0, 16.0, 16.0),
+			Rect::new(12.25, 7.5, 21.0, 13.0),
+			Rect::new(-3.0, 4.0, 3.0, 400.0),
+		];
+		let draws = |svg: &Svg| -> Vec<Vec<Cmd>> {
+			rects
+				.iter()
+				.flat_map(|&rect| [recorded(svg, rect, None), recorded(svg, rect, Some(&tint))])
+				.collect()
+		};
+		// A reveal ending on the last shape draws from the tree, all of it.
+		let mut scene = Scene::new();
+		let all = SvgReveal { drawn: svg.shapes(), progress: 0.0 };
+		svg.draw_revealed(&mut scene, rects[1], all);
+		assert_same(&recorded(&svg, rects[1], None), &scene.cmds);
+		let flat = draws(&svg);
+		svg.flat = None;
+		for (flat, tree) in flat.iter().zip(draws(&svg)) {
+			assert_same(flat, &tree);
+		}
+	}
+
+	#[test]
+	fn a_partial_reveal_draws_from_the_tree() {
+		let svg = parsed(
+			r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M0 0h8v8H0z"/><path d="M8 8h8v8H8z"/></svg>"#,
+		);
+		assert!(svg.flat.is_some());
+		let fills = |reveal: SvgReveal| {
+			let mut scene = Scene::new();
+			svg.draw_revealed(&mut scene, Rect::new(0.0, 0.0, 16.0, 16.0), reveal);
+			scene
+				.cmds
+				.iter()
+				.filter(|c| matches!(c, crate::scene::Cmd::FillPath { .. }))
+				.count()
+		};
+		assert_eq!(fills(SvgReveal { drawn: 0, progress: 0.0 }), 0);
+		assert_eq!(fills(SvgReveal { drawn: 1, progress: 0.0 }), 1);
+		assert_eq!(fills(SvgReveal::ALL), 2);
+	}
+
+	#[test]
+	fn clips_masks_and_patterns_keep_the_tree() {
+		for body in [
+			r#"<defs><clipPath id="c"><circle cx="8" cy="8" r="6"/></clipPath></defs><g clip-path="url(#c)"><path d="M0 0H16V16H0Z"/></g>"#,
+			r#"<defs><mask id="m"><rect width="16" height="8" fill="white"/></mask></defs><g mask="url(#m)"><path d="M0 0H16V16H0Z"/></g>"#,
+			r#"<defs><pattern id="p" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 0H3V4H0Z"/></pattern></defs><path d="M0 0H16V16H0Z" fill="url(#p)"/>"#,
+		] {
+			let svg = parsed(&format!(
+				r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16">{body}</svg>"#
+			));
+			assert!(svg.flat.is_none(), "{body}");
+		}
 	}
 
 	#[test]
