@@ -34,7 +34,9 @@
 //!   span.sf-item-value (right) + span.sf-item-hint.kbds (keycaps)`.
 //! - `tabs`: `div.sf-tabs(role=tablist)[.seg] > div.sf-tab(role=tab,
 //!   aria-selected, data-tab, .on)`; `.seg` is `variant:"segmented"` (a well of
-//!   pills sized to its tabs) over the default underline strip.
+//!   pills sized to its tabs) over the default underline strip. A strip a
+//!   stylesheet lets scroll sideways (`overflow-x: auto`) keeps its active tab
+//!   in view, inside the strip's `scroll-padding`.
 
 use std::ops::Range;
 
@@ -69,12 +71,17 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 }
 
-/// After layout: keeps the selected item in view and mounts the rows the
-/// virtual container wants.
+/// After layout: a list keeps its selected item in view and mounts the rows
+/// its virtual container wants; a `tabs` strip keeps its active tab in view.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
-	if node.kind() != Kind::List {
-		return;
+	match node.kind() {
+		Kind::List => fit_list(cx, m),
+		Kind::Tabs => reveal_tab(cx.ui, m),
+		_ => {},
 	}
+}
+
+fn fit_list<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
 	let ls = m.state::<ListState>();
 	if let Some(item) = ls.reveal.take() {
 		scroll_to_item(cx.ui, &cx.st.nodes, ls, &item, RevealAt::Nearest);
@@ -985,6 +992,41 @@ fn render_tabs<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			e.stop();
 			st.event(json!({ "ev": "select", "id": id, "item": tab }));
 		});
+	}
+	// What the strip shows changed, or the region's width will: the active tab
+	// stays in view ([`reveal_tab`]).
+	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
+}
+
+/// Scrolls a strip the user can scroll sideways so its active tab shows
+/// whole, inside the strip's `scroll-padding` (where a stylesheet fades its
+/// ends). Only the strip moves: one out of sight never pulls the pane to it.
+fn reveal_tab<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
+	let strip = m.el;
+	let ts = m.state::<TabsState>();
+	let Some(tab) = ts
+		.tabs
+		.iter()
+		.find(|t| Some(&t.id) == ts.active.as_ref())
+		.map(|t| t.el)
+	else {
+		return;
+	};
+	let max = ui.max_scroll(strip)[0];
+	if max <= 0.0 || !ui.user_scrollable(strip)[0] {
+		return;
+	}
+	let view = ui.client_size(strip).w;
+	let node = ui.node(strip);
+	let [current, top] = node.scroll;
+	let style = &node.style().computed;
+	let [before, after] = [P::ScrollPaddingLeft, P::ScrollPaddingRight].map(|p| style.px(p, view));
+	// The tab's box in the strip's scroll coordinates, grown by the padding.
+	let start = ui.offset_in(tab, strip)[0] - node.layout().border[3] - before;
+	let width = ui.box_size(tab).w + before + after;
+	let at = reveal_offset(start, width, current, view, RevealAt::Nearest).clamp(0.0, max);
+	if (at - current).abs() > 0.5 {
+		ui.scroll_to(strip, at, top, ScrollBehavior::Instant);
 	}
 }
 

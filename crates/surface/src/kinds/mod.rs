@@ -291,7 +291,7 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Ansi | Kind::Rows => term::settle(cx, m),
 		Kind::Editor | Kind::Input => editor::settle(cx, node, m),
 		Kind::Code => code::fit(cx, node, m),
-		Kind::List => list::fit(cx, node, m),
+		Kind::List | Kind::Tabs => list::fit(cx, node, m),
 		Kind::Md => run::settle(cx, node.id()),
 		// A scroll area pins to its end and redraws its bar and counts.
 		Kind::Scroll => scroll::settle(cx, m),

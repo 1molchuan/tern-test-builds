@@ -3449,6 +3449,11 @@
 .sf-chat-console .sf-tabs[data-role='omp.ask.questions'] {
 	align-self: flex-start;
 }
+/* an ask form's list markers take cells: the marker's and the space's */
+.sf-chat-console .sf-col[data-role='omp.editor.ask'] .sf-col[data-role='omp.ask.form'] {
+	--ask-hang: 2ch;
+	--ask-hang-space: 1ch;
+}
 
 /* usage: provider rows, windows of label · cell meter · left · reset on tracks counted in cells */
 .sf-chat-console [data-role='omp.usage.provider.head'] {

@@ -86,6 +86,9 @@ versions (`src/changelog.rs`).
 - A notice keeps its title on one line; the detail moves under it when both do not fit
 - Accent buttons glow in the theme's own color instead of blue
 - omp shows a turn's elapsed time once instead of twice
+- A form an agent asks you to fill in reads as a form again: its question as the title over prose and labelled fields, not monospaced terminal text
+- An agent's question tabs scroll to the one you are on when there are more than fit, and Review shows each answer under its question instead of squeezing it out
+- Spine chat style: the answer you picked in an agent's question shows its dot again
 
 #### iOS & Android
 

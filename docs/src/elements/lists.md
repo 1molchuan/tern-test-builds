@@ -666,7 +666,9 @@ off under reduced motion, `.sf-still` and `.sf-paused`.
 ## `tabs`
 
 A row of tabs over a hairline; the active one is underlined with the accent.
-The strip does not scroll: tabs past its width are clipped. The active tab
+The strip does not scroll: tabs past its width are clipped. A sheet that
+gives it `overflow-x: auto` lets it scroll sideways, and Tern then keeps the
+active tab in view, inside the strip's `scroll-padding`. The active tab
 is yours: a click sends `select`, and the strip changes only when you send
 a new `active`.
 

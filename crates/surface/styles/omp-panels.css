@@ -1832,11 +1832,15 @@
 		overflow-y: auto;
 		overscroll-behavior: contain;
 	}
-	/* the question tabs: quiet pills, the active one filled, an answered one checked */
+	/* the question tabs run to the shell's edges; the first rests with its label on the edge of
+	   the text under it (the shell's inset and that text's 12px, less the tab's own padding) */
 	> .sf-row[data-role='omp.ask.head'] {
-		margin: 0;
-		padding: 0 4px;
+		margin: 0 calc(0px - var(--ask-x));
+		padding: 0;
 		justify-content: flex-start;
+		> .sf-tabs {
+			--ask-edge: calc(var(--ask-x) + 12px - var(--ask-tab-x));
+		}
 	}
 	> .sf-md[data-role='omp.ask.question'] {
 		padding: 2px 12px 2px;
@@ -1890,12 +1894,15 @@
 		color: var(--t1);
 	}
 }
+/* the question tabs, as a picker's chip row (omp-pickers.css .pk-tabs.chips): quiet chips, the
+   active one filled, an answered one checked */
 .sf-tabs[data-role='omp.ask.questions'] {
+	--ask-tab-x: 10px;
 	gap: 2px;
 	box-shadow: none;
 	.sf-tab {
 		height: 26px;
-		padding: 0 10px;
+		padding: 0 var(--ask-tab-x);
 		border-radius: 999px;
 		font: 500 12.5px/1 var(--sans);
 		color: var(--t3);
@@ -1910,21 +1917,39 @@
 		}
 	}
 }
+/* more tabs than fit scroll sideways: the far end fades a short word deep, the near end over the
+   strip's inset (--ask-edge), and the active tab is brought clear of both (scroll-padding:
+   surface's `tabs` reveals it there). Under its head row, so it outranks a chat style's own
+   strip padding */
+.sf-row[data-role='omp.ask.head'] > .sf-tabs {
+	--ask-fade: 56px;
+	padding: 0 var(--ask-fade) 0 var(--ask-edge, 0px);
+	overflow-x: auto;
+	scrollbar-width: none;
+	scroll-padding: 0 var(--ask-fade) 0 var(--ask-edge, 0px);
+	mask-image: linear-gradient(
+		90deg,
+		transparent,
+		#000 var(--ask-edge, 0px),
+		#000 calc(100% - var(--ask-fade)),
+		transparent
+	);
+}
 .sf-md[data-role='omp.ask.question'] {
 	font: 550 15px/1.45 var(--sans);
 	letter-spacing: -0.012em;
 	color: var(--t1);
 }
-/* ---------- ask form: an agent-written HTML form in the ask shell (omp's `omp.ask.form` inside
-   `omp.editor.ask`). All of it in the UI face: each fieldset a titled group (its legend as the
-   title, no disclosure rail), the context as quiet prose, each field a label over its control —
-   choices as the ask's option rows, text as the login prompt's tinted wells — and the ask's
-   footer under it. The form scrolls inside the shell's cap; the footer stays. */
-.sf-col[data-role='omp.editor.ask'] > .sf-col[data-role='omp.ask.form'] {
-	flex: 0 1 auto;
-	min-height: 3em;
-	overflow-y: auto;
-	overscroll-behavior: contain;
+/* ---------- ask form: an agent-written HTML form in the ask shell (omp's `omp.ask.form`, the one
+   row of the `omp.ask.options` list that scrolls it inside `omp.editor.ask`'s cap; the footer
+   stays). All of it in the UI face: each fieldset a titled group (its legend as the title, in
+   the question's type, no disclosure rail), the context as quiet prose, each field a label over
+   its control — choices as the ask's option rows, text as the login prompt's tinted wells. */
+.sf-col[data-role='omp.editor.ask'] .sf-col[data-role='omp.ask.form'] {
+	/* a list marker's column and, of it, the space omp writes after the marker, in the text's
+	   face */
+	--ask-hang: 1.15em;
+	--ask-hang-space: 0.25em;
 	gap: 24px;
 	padding: 6px 12px 4px;
 	font: 13px/19px var(--sans);
@@ -1935,7 +1960,7 @@
 	.sf-section[data-role='omp.ask.section'] {
 		> .sf-section-head {
 			min-height: 0;
-			font: 600 15px/1.35 var(--sans);
+			font: 550 15px/20px var(--sans);
 			letter-spacing: -0.012em;
 			color: var(--t1);
 			.sf-chev {
@@ -1951,20 +1976,37 @@
 	}
 	[data-role='omp.ask.text'] {
 		font: 13.5px/20px var(--sans);
+		letter-spacing: -0.003em;
 		color: var(--t2);
 	}
 	[data-role='omp.ask.heading'] {
-		font: 600 13.5px/20px var(--sans);
+		font: 550 13.5px/20px var(--sans);
+		letter-spacing: -0.006em;
 		color: var(--t1);
 	}
+	/* a list item hangs from its marker: the marker (omp's leading muted span, then a space) takes
+	   a fixed column in the item's inset, so wrapped lines start under the text, not the bullet */
 	[data-role='omp.ask.bullets'] {
-		gap: 3px;
+		gap: 6px;
+		> .sf-text {
+			padding-left: var(--ask-hang);
+			> .sf-t-muted:first-child {
+				display: inline-block;
+				width: calc(var(--ask-hang) - var(--ask-hang-space));
+				margin-left: calc(0px - var(--ask-hang));
+				color: var(--t4);
+			}
+		}
+	}
+	.sf-t-strong {
+		font-weight: 550;
 	}
 	.sf-t-code {
 		font: 12.5px var(--tv-font, var(--mono));
 		padding: 1px 4px;
 		border-radius: 4px;
 		background: var(--l1);
+		box-shadow: none;
 	}
 	[data-role='omp.ask.pre'] {
 		border-radius: 10px;
@@ -1988,7 +2030,7 @@
 		font: 12.5px/17px var(--sans);
 		color: var(--bad);
 	}
-	/* the option rows bleed to the shell's inset so their markers align with the text above */
+	/* the option rows bleed to the shell's inset, their markers on the edge of the text above */
 	.sf-list[data-role='omp.ask.options'] {
 		margin: 0 -12px;
 	}
@@ -2060,13 +2102,14 @@
 		column-gap: 10px;
 		row-gap: 1px;
 		min-height: 36px;
-		padding: var(--ask-row-y) 12px var(--ask-row-y) 40px;
+		padding: var(--ask-row-y) 12px var(--ask-row-y) 38px;
 		border-radius: 10px;
-		/* the radio (a check is a rounded square): a ring until chosen */
+		/* the radio (a check is a rounded square): a ring until chosen, on the edge of the
+		   question's text (the row's 12px, as the question's) */
 		&::before {
 			content: '';
 			position: absolute;
-			left: 14px;
+			left: 12px;
 			top: calc(var(--ask-row-y) + (var(--ask-line) - var(--ask-mark)) / 2);
 			width: var(--ask-mark);
 			height: var(--ask-mark);
@@ -2115,7 +2158,7 @@
 		}
 		.sf-item-ic {
 			position: absolute;
-			left: 14px;
+			left: 12px;
 			top: calc(var(--ask-row-y) + (var(--ask-line) - var(--ask-mark)) / 2);
 			width: var(--ask-mark);
 			height: var(--ask-mark);
@@ -2169,21 +2212,26 @@
 		}
 	}
 }
-/* Review: one row per question, the question's name over a hairline-ruled table */
+/* Review: one hairline-ruled row per question, its answer under its name. A name is a tab's word
+   or a form label a sentence long: stacked, either leaves the answer the whole row (the kind's
+   key column, as wide as the widest key, would leave a long label's answer none) */
 .sf-kv[data-role='omp.ask.answers'] {
-	column-gap: 16px;
 	row-gap: 0;
 	margin: 0 4px;
 	.sf-kv-item {
-		padding: 8px;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding: 9px 8px 10px;
 		box-shadow: inset 0 -1px 0 var(--l1);
 		&:last-child {
 			box-shadow: none;
 		}
 	}
 	.sf-kv-k {
-		font: 13px/20px var(--sans);
+		font: 12.5px/18px var(--sans);
 		color: var(--t3);
+		white-space: normal;
 	}
 	.sf-kv-v {
 		font: 500 13.5px/20px var(--sans);

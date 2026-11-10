@@ -1571,6 +1571,8 @@
 .sf-chat-spine.sf-dock .sf-col[data-role='omp.editor.ask'] {
 	--ask-t: 0px;
 	--ask-x: 0px;
+	/* the rail's node fill, which only the transcript and the sheets define */
+	--sp-node: var(--tv-bg, var(--panel));
 	gap: 10px;
 	padding: 0;
 }
@@ -1655,7 +1657,6 @@
 }
 .sf-chat-spine .sf-tabs[data-role='omp.ask.questions'] {
 	gap: 2px;
-	padding: 0;
 	border-radius: 0;
 	background: none;
 	box-shadow: none;

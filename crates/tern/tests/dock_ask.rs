@@ -6,6 +6,12 @@
 //!
 //! Headless: omp's three-question ask (`omp-panel-ask-multi.jsonl`) in the
 //! lower pane of a 760×600 window split down.
+//!
+//! An ask written as an HTML form (`omp-panel-ask-form.jsonl`: six tabs,
+//! sentence-long question labels) keeps what the user is on in sight: the
+//! tab strip scrolls to the active tab, which used to stay clipped past the
+//! strip's end, and Review's answers keep their room, which the labels used
+//! to take whole.
 
 mod checkout;
 
@@ -19,18 +25,47 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	result.unwrap_or_else(|e| panic!("{line}: {e}"))
 }
 
-/// The top and bottom (px) of every element `selector` matches.
-fn spans(session: &mut Session<Tern>, selector: &str) -> Vec<(f64, f64)> {
+/// The box (`[left, top, width, height]`, px) of every element `selector`
+/// matches.
+fn rects(session: &mut Session<Tern>, selector: &str) -> Vec<[f64; 4]> {
 	let dump = run(session, &format!("dump {selector}")).expect("dump");
-	let spans: Vec<(f64, f64)> = dump["elements"]
+	let rects: Vec<[f64; 4]> = dump["elements"]
 		.as_array()
 		.into_iter()
 		.flatten()
-		.filter_map(|e| Some((e["rect"][1].as_f64()?, e["rect"][3].as_f64()?)))
-		.map(|(top, h)| (top, top + h))
+		.filter_map(|e| {
+			let rect = &e["rect"];
+			Some([rect[0].as_f64()?, rect[1].as_f64()?, rect[2].as_f64()?, rect[3].as_f64()?])
+		})
 		.collect();
-	assert!(!spans.is_empty(), "no {selector} box: {dump}");
-	spans
+	assert!(!rects.is_empty(), "no {selector} box: {dump}");
+	rects
+}
+
+/// The top and bottom (px) of every element `selector` matches.
+fn spans(session: &mut Session<Tern>, selector: &str) -> Vec<(f64, f64)> {
+	rects(session, selector)
+		.into_iter()
+		.map(|[_, top, _, h]| (top, top + h))
+		.collect()
+}
+
+/// A headless 760×600 Tern named `name`.
+fn boot(name: &str) -> Session<Tern> {
+	let args = vec![String::from("--dir"), std::env::temp_dir().to_string_lossy().into_owned()];
+	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
+	let viewport = Viewport { width: 760.0, height: 600.0, scale: 1.0 };
+	session
+		.open(name, std::env::temp_dir().join(format!("stencil-{name}")), viewport, false, "")
+		.expect("tern boots");
+	session
+}
+
+/// The control line that plays recording `fixture` (of `goldens/fixtures`)
+/// up to frame `until`.
+fn play(fixture: &str, until: u32) -> String {
+	let path = checkout::crate_dir().join("goldens/fixtures").join(fixture);
+	format!("surface-play {:?} until {until}", path.display().to_string())
 }
 
 /// Asserts the ask lies inside the lower pane with its actions at its foot.
@@ -56,24 +91,45 @@ fn assert_inside(session: &mut Session<Tern>, tab: &str) {
 
 #[test]
 fn a_tall_ask_stays_inside_a_split_pane() {
-	let name = "dock-ask";
-	let args = vec![String::from("--dir"), std::env::temp_dir().to_string_lossy().into_owned()];
-	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
-	let viewport = Viewport { width: 760.0, height: 600.0, scale: 1.0 };
-	session
-		.open(name, std::env::temp_dir().join(format!("stencil-{name}")), viewport, false, "")
-		.expect("tern boots");
-	let fixture = checkout::crate_dir().join("goldens/fixtures/omp-panel-ask-multi.jsonl");
-	let play =
-		|until: u32| format!("surface-play {:?} until {until}", fixture.display().to_string());
+	const FIXTURE: &str = "omp-panel-ask-multi.jsonl";
+	let mut session = boot("dock-ask");
 
-	for line in ["ready", "split down", &play(8), "wait 500"] {
+	for line in ["ready", "split down", &play(FIXTURE, 8), "wait 500"] {
 		run(&mut session, line);
 	}
 	assert_inside(&mut session, "the Tests question");
 
-	for line in [&play(9), "wait 500"] {
+	for line in [&play(FIXTURE, 9), "wait 500"] {
 		run(&mut session, line);
 	}
 	assert_inside(&mut session, "Review");
+}
+
+#[test]
+fn a_form_ask_keeps_what_the_user_is_on_in_sight() {
+	const FIXTURE: &str = "omp-panel-ask-form.jsonl";
+	const TABS: &str = ".sf-tabs[data-role='omp.ask.questions']";
+	const ANSWERS: &str = ".sf-kv[data-role='omp.ask.answers']";
+	let mut session = boot("dock-ask-form");
+
+	// The fifth question's tab lies past the strip's width.
+	for line in ["ready", &play(FIXTURE, 9), "wait 500"] {
+		run(&mut session, line);
+	}
+	let [left, _, width, _] = rects(&mut session, TABS)[0];
+	let [tab, _, tab_width, _] = rects(&mut session, &format!("{TABS} > .sf-tab.on"))[0];
+	assert!(
+		tab >= left && tab + tab_width <= left + width + 0.5,
+		"the active tab spans {tab}..{}, outside its strip at {left}..{}",
+		tab + tab_width,
+		left + width
+	);
+
+	for line in [&play(FIXTURE, 10), "wait 500"] {
+		run(&mut session, line);
+	}
+	let [.., room, _] = rects(&mut session, ANSWERS)[0];
+	for [.., answer, _] in rects(&mut session, &format!("{ANSWERS} .sf-kv-v")) {
+		assert!(answer >= room / 2.0, "an answer is {answer} px wide in a review {room} px wide");
+	}
 }

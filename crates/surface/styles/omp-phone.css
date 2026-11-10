@@ -367,10 +367,12 @@ html.tn-phone {
 			}
 		}
 		/* several questions' step chips: finger-sized */
-		> .sf-row[data-role='omp.ask.head'] .sf-tab {
-			min-height: 40px;
-			padding: 0 14px;
-			font-size: 14px;
+		> .sf-row[data-role='omp.ask.head'] > .sf-tabs {
+			--ask-tab-x: 14px;
+			.sf-tab {
+				min-height: 40px;
+				font-size: 14px;
+			}
 		}
 		.sf-list[data-role='omp.ask.options'] {
 			--sf-row: 60px;
@@ -381,6 +383,11 @@ html.tn-phone {
 				height: auto;
 				padding: 12px 14px 12px 44px;
 				border-radius: 18px;
+				/* the marker keeps the card row's own inset */
+				&::before,
+				.sf-item-ic {
+					left: 14px;
+				}
 				&::after {
 					display: none;
 				}

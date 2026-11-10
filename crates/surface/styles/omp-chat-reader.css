@@ -1791,6 +1791,13 @@
 	gap: 12px;
 	padding: var(--ask-t) var(--ask-x) 0;
 }
+/* the question tabs at the size of the pickers' chips (.pk-tab above) */
+.sf-chat-reader .sf-tabs[data-role='omp.ask.questions'] {
+	--ask-tab-x: 11px;
+	.sf-tab {
+		height: 28px;
+	}
+}
 .sf-chat-reader.sf-dock .sf-col[data-role='omp.editor.ask.hidden'] {
 	min-height: 44px;
 	padding: 6px 8px 6px 18px;
