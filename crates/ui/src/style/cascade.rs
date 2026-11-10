@@ -4,9 +4,10 @@
 use std::{
 	borrow::Cow,
 	cell::{Cell, RefCell},
-	rc::Rc,
+	rc::{Rc, Weak},
 };
 
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use super::{
@@ -54,6 +55,11 @@ pub(super) struct CascadeInput<'a> {
 	pub svg_content: bool,
 	/// The element's previous custom properties, reused when unchanged.
 	pub old_vars:    Option<&'a Rc<Vars>>,
+	/// Set by [`cascade`] when a declaration took a reset longhand's value
+	/// from the parent (`inherit`): the result then depends on more of the
+	/// parent than its inherited values, custom properties and whether it
+	/// blockifies (what [`super::Walk::shared_style`] compares).
+	pub reads_reset: Cell<bool>,
 }
 
 /// A longhand's cascaded (declared) value.
@@ -368,7 +374,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 		Slot::None | Slot::Wide(_) | Slot::Inline => parent.scheme(),
 		Slot::Unresolved(k) => {
 			let (property, raw) = declared.unresolved[usize::from(k)];
-			resolve(property, raw, &vars, parent.scheme())
+			resolve_kept(property, raw, &vars, parent.scheme())
 				.and_then(|list| {
 					list
 						.iter()
@@ -402,6 +408,13 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 			let cascaded = match declared.slot(i) {
 				Slot::None => Err(CssWide::Unset),
 				Slot::Wide(w) => Err(w),
+				// No unit conversion touches it: it goes in as it is, copied
+				// only where it differs from the value the group starts with.
+				Slot::Value(v) if unitless(v) && !matches!(p, Property::Zoom | Property::FontSize) => {
+					fresh[word] |= bit;
+					values.copy(p, v);
+					continue;
+				},
 				Slot::Value(v) => Ok(v.clone()),
 				Slot::Inline => match input.inline.and_then(|inline| inline.value(p)) {
 					Some(Value::Wide(w)) => Err(w),
@@ -412,7 +425,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 					let k = usize::from(k);
 					let list = resolved[k].get_or_insert_with(|| {
 						let (property, raw) = declared.unresolved[k];
-						resolve(property, raw, &vars, scheme)
+						resolve_kept(property, raw, &vars, scheme)
 					});
 					match list
 						.as_deref()
@@ -437,6 +450,9 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 					if matches!(w, CssWide::Inherit)
 						|| (matches!(w, CssWide::Unset) && inherits[word] & bit != 0) =>
 				{
+					if inherits[word] & bit == 0 {
+						input.reads_reset.set(true);
+					}
 					inherited[word] |= bit;
 					values.copy(p, parent.get(p));
 				},
@@ -520,6 +536,111 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 		values.set(Property::Display, Value::Keyword(blockified(k)));
 	}
 	ComputedStyle { values, vars, reads_viewport: units.read_viewport }
+}
+
+/// Whether [`absolutize`] leaves `value` as it is under any units: it holds
+/// no length, so the cascade stores it without a copy to convert.
+const fn unitless(value: &Value) -> bool {
+	matches!(
+		value,
+		Value::Keyword(_)
+			| Value::Color(_)
+			| Value::Number(_)
+			| Value::Integer(_)
+			| Value::Percentage(_)
+			| Value::Time(_)
+			| Value::Keywords(_)
+			| Value::FontFamilies(_)
+			| Value::Timings(_)
+			| Value::Times(_)
+			| Value::TransitionProperties(_)
+			| Value::AnimationNames(_)
+			| Value::IterationCounts(_)
+			| Value::Ident(_)
+	)
+}
+
+/// A [`resolve`] result kept with what it was computed from.
+struct Resolution {
+	/// The custom properties, held weakly: their allocation stays reserved,
+	/// so their address in the key cannot come back as another map, yet the
+	/// map itself goes with its last element.
+	vars:     Weak<Vars>,
+	/// The declared text: its address in the key can come back as other
+	/// text (an inline declaration rewritten in place, a dropped sheet).
+	raw:      Box<str>,
+	/// What it resolved to.
+	expanded: Option<Expanded>,
+}
+
+/// The property, whether the scheme is dark, and the addresses of the custom
+/// properties and of the declared text, with its length.
+type ResolutionKey = (Property, bool, usize, usize, usize);
+
+/// [`Resolution`]s kept at most; the memo starts over past it.
+const RESOLUTIONS: usize = 2048;
+
+/// [`resolve`] results by declaration, custom properties and scheme.
+#[derive(Default)]
+struct Resolutions {
+	/// The results.
+	entries:       FxHashMap<ResolutionKey, Resolution>,
+	/// [`css::registrations`] when they were computed.
+	registrations: usize,
+}
+
+thread_local! {
+	/// A declaration under the same custom properties and scheme resolves
+	/// to the same values until longhands or functions register
+	/// ([`resolve_kept`]).
+	static RESOLVED: RefCell<Resolutions> = RefCell::default();
+}
+
+/// [`resolve`], computed once per declaration, custom properties in scope
+/// and scheme: every element reading a token under one theme root, and each
+/// restyle of it, substitutes and looks up the same text.
+///
+/// The result is a pure function of the property, the declared text, the
+/// values in `vars` (a map is never changed once shared), the scheme and
+/// the registered longhands and functions. An entry is used only for the
+/// same `vars` allocation and equal text, and all go when something
+/// registers.
+fn resolve_kept(
+	property: Property,
+	raw: &str,
+	vars: &Rc<Vars>,
+	scheme: Scheme,
+) -> Option<Expanded> {
+	let dark = scheme == Scheme::Dark;
+	let key = (property, dark, Rc::as_ptr(vars).addr(), raw.as_ptr().addr(), raw.len());
+	let registrations = css::registrations();
+	let kept = RESOLVED.with_borrow_mut(|memo| {
+		if memo.registrations != registrations {
+			memo.entries.clear();
+			memo.registrations = registrations;
+		}
+		memo
+			.entries
+			.get(&key)
+			.filter(|hit| std::ptr::eq(hit.vars.as_ptr(), Rc::as_ptr(vars)) && *hit.raw == *raw)
+			.map(|hit| hit.expanded.clone())
+	});
+	if let Some(expanded) = kept {
+		return expanded;
+	}
+	let expanded = resolve(property, raw, vars, scheme);
+	RESOLVED.with_borrow_mut(|memo| {
+		if memo.entries.len() >= RESOLUTIONS {
+			memo.entries.clear();
+		}
+		let resolution = Resolution {
+			vars:     Rc::downgrade(vars),
+			raw:      raw.into(),
+			expanded: expanded.clone(),
+		};
+		memo.entries.insert(key, resolution);
+	});
+	expanded
 }
 
 /// Border and outline styles with the width that computes to 0 under them

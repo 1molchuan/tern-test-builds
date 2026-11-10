@@ -20,7 +20,10 @@
 //! everything (the viewport, focus, a new `auto` element, the lazy switch)
 //! or so much that checking all is cheaper. What the walk inside a big moved
 //! box finds stays cached ([`VisibilityState::found`]) until its contents
-//! change, so a box that only moves again costs no walk. A skipped element
+//! change, so a box that only moves again costs no walk. Every walk also
+//! leaves on each element it passes whether anything inside is an `auto`
+//! element ([`Holds`]), so later walks pass over the subtrees that hold
+//! none and visit only the paths to those that do. A skipped element
 //! becomes relevant within one clip-viewport extent of its clip viewport on
 //! each side and is skipped again past two, so a viewport moving a little
 //! lays nothing out.
@@ -47,6 +50,27 @@ const FOUND_MIN: usize = 64;
 /// Cached walks [`VisibilityState::found`] holds before it starts over.
 const FOUND_MAX: usize = 16;
 
+/// Whether an [`affected`] walk from an element reaches a
+/// `content-visibility: auto` element: the element itself, or one below it
+/// that no skipped element between cuts off.
+///
+/// Valid until the element's child list or its own `auto` or skipped state
+/// changes, or that of an element the walk reaches below it:
+/// [`restructured`] forgets it then, from the change up to the nearest
+/// skipped ancestor (whose own answer does not look inside). A known answer
+/// on an element that is not skipped therefore means every child's is known
+/// too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Holds {
+	/// No walk passed it since it last changed.
+	#[default]
+	Unknown,
+	/// A walk from it finds nothing: it is passed over.
+	No,
+	/// A walk from it finds an `auto` element.
+	Yes,
+}
+
 /// `content-visibility: auto` state of an element.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Visibility {
@@ -69,6 +93,11 @@ pub struct Visibility {
 	/// The [`VisibilityState::walk`] of the last [`affected`] walk that
 	/// reached it.
 	walked:         u64,
+	/// Whether a walk from it finds an `auto` element.
+	holds:          Holds,
+	/// The [`VisibilityState::walk`] of the last [`affected`] walk found not
+	/// to reach it ([`reached`]).
+	missed:         u64,
 }
 
 /// Document-wide `content-visibility` state.
@@ -110,9 +139,20 @@ struct Scratch {
 	/// Virtual containers to look at.
 	containers: Vec<NodeId>,
 	/// The walk's stack.
-	stack:      Vec<NodeId>,
+	stack:      Vec<Visit>,
 	/// Moved boxes whose cached walk this check used.
 	roots:      Vec<NodeId>,
+	/// Every virtual container, while the ones the walks reach are picked.
+	candidates: Vec<NodeId>,
+}
+
+/// A step of an [`affected`] walk.
+#[derive(Clone, Copy, Debug)]
+enum Visit {
+	/// Look at the element and at what it holds.
+	Enter(NodeId),
+	/// Its children were looked at: record what it holds ([`Holds`]).
+	Leave(NodeId),
 }
 
 impl Default for VisibilityState {
@@ -364,9 +404,13 @@ pub fn check(doc: &mut Document) -> bool {
 /// inside the boxes in `moved`, and the containers holding one of them as
 /// an item; false when the walk would visit more nodes than checking every
 /// element costs. A box with a cached walk ([`VisibilityState::found`])
-/// is not walked; a big one walked whole is cached.
+/// is not walked; a big one walked whole is cached. A walk passes over the
+/// subtrees known to hold no `auto` element ([`Holds`]) and records what the
+/// others hold as it leaves them, so it visits the paths to `auto` elements
+/// and whatever changed since the last walk; containers, which are few, are
+/// found from each up ([`reached`]).
 fn affected(doc: &mut Document, moved: &[NodeId], scratch: &mut Scratch) -> bool {
-	let Scratch { auto, containers, stack, roots } = scratch;
+	let Scratch { auto, containers, stack, roots, candidates } = scratch;
 	auto.clear();
 	containers.clear();
 	roots.clear();
@@ -376,6 +420,8 @@ fn affected(doc: &mut Document, moved: &[NodeId], scratch: &mut Scratch) -> bool
 	let mut budget = 4 * (doc.visibility.auto.len() + doc.virtuals.len()) + 256;
 	// Walks (cached or not) collected from: past one, they may overlap.
 	let mut walks = 0_usize;
+	// Some moved box is live: containers inside one are looked for.
+	let mut stamped = false;
 	for &m in moved {
 		if !doc.contains(m) {
 			continue;
@@ -387,7 +433,11 @@ fn affected(doc: &mut Document, moved: &[NodeId], scratch: &mut Scratch) -> bool
 		{
 			containers.push(p);
 		}
+		stamped = true;
 		if std::mem::replace(&mut doc.nodes[m].visibility.walked, walk) == walk {
+			continue;
+		}
+		if doc.nodes[m].visibility.holds == Holds::No {
 			continue;
 		}
 		walks += 1;
@@ -402,62 +452,119 @@ fn affected(doc: &mut Document, moved: &[NodeId], scratch: &mut Scratch) -> bool
 		// No earlier walk reached into `m`: `auto[from..]` is all it holds.
 		let mut whole = true;
 		stack.clear();
-		stack.push(m);
-		while let Some(n) = stack.pop() {
+		stack.push(Visit::Enter(m));
+		while let Some(visit) = stack.pop() {
+			let n = match visit {
+				Visit::Enter(n) => n,
+				Visit::Leave(n) => {
+					summarize(doc, n);
+					continue;
+				},
+			};
+			// What the walk left behind it is recorded: the next one gets
+			// further.
 			if budget == 0 {
 				return false;
 			}
 			budget -= 1;
-			let node = &doc.nodes[n];
-			if node.visibility.auto {
+			let v = doc.nodes[n].visibility;
+			if v.auto {
 				auto.push(n);
 			}
-			if doc.virtuals.contains_key(&n) && !containers.contains(&n) {
-				containers.push(n);
-			}
 			// Nothing inside skipped contents has a box to check.
-			if node.visibility.skipped {
+			if v.skipped {
+				doc.nodes[n].visibility.holds = if v.auto { Holds::Yes } else { Holds::No };
 				continue;
 			}
-			for i in 0..node.children.len() {
+			if v.holds == Holds::Unknown {
+				stack.push(Visit::Leave(n));
+			}
+			for i in 0..doc.nodes[n].children.len() {
 				let c = doc.nodes[n].children[i];
-				if std::mem::replace(&mut doc.nodes[c].visibility.walked, walk) == walk {
+				let child = &mut doc.nodes[c].visibility;
+				if child.holds == Holds::No {
+					continue;
+				}
+				if std::mem::replace(&mut child.walked, walk) == walk {
 					whole = false;
 				} else {
-					stack.push(c);
+					stack.push(Visit::Enter(c));
 				}
 			}
 		}
-		if whole && left - budget >= FOUND_MIN {
+		// A cached walk is dropped with what its box holds ([`restructured`]).
+		if whole && left - budget >= FOUND_MIN && doc.nodes[m].visibility.holds != Holds::Unknown {
 			remember(doc, m, &auto[from..]);
 		}
 	}
-	if !roots.is_empty() {
-		// Containers are few: found from each up, not cached.
-		for &c in doc.virtuals.keys() {
-			if !containers.contains(&c) && reached(doc, roots, c) {
+	if stamped {
+		// Containers are few: found from each up, not by the walks.
+		candidates.clear();
+		candidates.extend(doc.virtuals.keys().copied());
+		for &c in candidates.iter() {
+			if !containers.contains(&c) && reached(doc, walk, c) {
 				containers.push(c);
 			}
 		}
-		if walks > 1 {
-			auto.sort_unstable();
-			auto.dedup();
-		}
+	}
+	if !roots.is_empty() && walks > 1 {
+		auto.sort_unstable();
+		auto.dedup();
 	}
 	true
 }
 
-/// Whether a walk from one of `roots` reaches `node`: one is an inclusive
-/// ancestor and none from it down to `node`'s parent is skipped.
-fn reached(doc: &Document, roots: &[NodeId], node: NodeId) -> bool {
-	let mut at = node;
-	loop {
-		if roots.contains(&at) {
-			return true;
+/// Records what `node` holds once a walk looked at all its children: an
+/// `auto` element when it is one or a child holds one. Left unknown while a
+/// child's answer is.
+fn summarize(doc: &mut Document, node: NodeId) {
+	let n = &doc.nodes[node];
+	let mut holds = if n.visibility.auto {
+		Holds::Yes
+	} else {
+		Holds::No
+	};
+	for &c in &n.children {
+		match doc.nodes[c].visibility.holds {
+			Holds::Unknown => return,
+			Holds::Yes => holds = Holds::Yes,
+			Holds::No => {},
 		}
-		match doc.nodes[at].parent {
+	}
+	doc.nodes[node].visibility.holds = holds;
+}
+
+/// Whether walk `walk` reaches `node`: it reached an inclusive ancestor (a
+/// moved box, or an element it visited below one) and none from that down to
+/// `node`'s parent is skipped. The answer is left on every element the climb
+/// passed, so the climbs of one check pass each element once.
+fn reached(doc: &mut Document, walk: u64, node: NodeId) -> bool {
+	let mut at = node;
+	let found = loop {
+		let n = &doc.nodes[at];
+		if n.visibility.walked == walk {
+			break true;
+		}
+		if n.visibility.missed == walk {
+			break false;
+		}
+		match n.parent {
 			Some(p) if !doc.nodes[p].visibility.skipped => at = p,
-			_ => return false,
+			_ => break false,
+		}
+	};
+	// `at` ended the climb: the elements below it share its answer.
+	let mut below = node;
+	loop {
+		let n = &mut doc.nodes[below];
+		if found {
+			n.visibility.walked = walk;
+		} else {
+			n.visibility.missed = walk;
+		}
+		match n.parent {
+			Some(p) if below != at => below = p,
+			_ => return found,
 		}
 	}
 }
@@ -476,21 +583,23 @@ fn remember(doc: &mut Document, root: NodeId, found: &[NodeId]) {
 }
 
 /// What a walk reaches at or below `node` changed (its child list, or its
-/// own `auto` or skipped state): drops the cached walks
-/// ([`VisibilityState::found`]) from the boxes that reach it.
+/// own `auto` or skipped state): forgets what the elements that reach it
+/// hold ([`Holds`]) and drops their cached walks
+/// ([`VisibilityState::found`]). An element whose answer is unknown already
+/// ends the climb: those above it lost theirs when it did (or never had one),
+/// and none has a cached walk.
 pub fn restructured(doc: &mut Document, node: NodeId) {
-	if doc.visibility.found.is_empty() {
-		return;
-	}
 	let mut at = node;
 	loop {
 		let n = &mut doc.nodes[at];
 		let parent = n.parent;
-		if std::mem::take(&mut n.visibility.cached) {
+		let known = std::mem::take(&mut n.visibility.holds) != Holds::Unknown;
+		let cached = std::mem::take(&mut n.visibility.cached);
+		if cached {
 			doc.visibility.found.remove(&at);
-			if doc.visibility.found.is_empty() {
-				return;
-			}
+		}
+		if !known && !cached {
+			return;
 		}
 		// A walk from above stops at a skipped box.
 		match parent {
@@ -676,5 +785,116 @@ impl Document {
 			self.visibility.lazy = lazy;
 			self.visibility.dirty = true;
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::Tag;
+
+	/// Appends a `div` with `class` to `parent`.
+	fn el(doc: &mut Document, parent: NodeId, class: &str) -> NodeId {
+		let node = doc.create(Tag::Div);
+		if !class.is_empty() {
+			doc.add_class(node, class);
+		}
+		doc.append(parent, node);
+		node
+	}
+
+	/// A 300px scroller of a lead box and a wrapper of `n` groups, each a
+	/// plain box with a child and a `content-visibility: auto` item (a 50px
+	/// placeholder for 120px of content): `(doc, lead, wrapper, plain, items)`.
+	fn groups(n: usize) -> (Document, NodeId, NodeId, Vec<NodeId>, Vec<NodeId>) {
+		let mut d = Document::new();
+		let errors = d.add_sheet(
+			"t.css",
+			"html,body{margin:0}.s{overflow:auto;height:300px}.i{content-visibility:auto;\
+			 contain-intrinsic-height:auto 50px}.c{height:120px}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = d.body();
+		let s = el(&mut d, body, "s");
+		let lead = el(&mut d, s, "");
+		let wrapper = el(&mut d, s, "");
+		let mut plain = Vec::new();
+		let mut items = Vec::new();
+		for _ in 0..n {
+			let group = el(&mut d, wrapper, "");
+			let p = el(&mut d, group, "");
+			el(&mut d, p, "");
+			plain.push(p);
+			let i = el(&mut d, group, "i");
+			el(&mut d, i, "c");
+			items.push(i);
+		}
+		d.flush();
+		(d, lead, wrapper, plain, items)
+	}
+
+	/// Resizes `lead`, moving the wrapper after it, and flushes: whether a
+	/// full check then finds nothing the flush's own checks missed.
+	fn lead_to(d: &mut Document, lead: NodeId, px: u32) -> bool {
+		d.set_style(lead, format!("height:{px}px"));
+		d.flush();
+		d.visibility.dirty = true;
+		!check(d)
+	}
+
+	#[test]
+	fn walks_pass_over_what_holds_no_auto_element_until_it_changes() {
+		let (mut d, lead, wrapper, plain, items) = groups(8);
+		let holds = |d: &Document, n: NodeId| d.nodes[n].visibility.holds;
+		assert!(lead_to(&mut d, lead, 3));
+		assert!(plain.iter().all(|&p| holds(&d, p) == Holds::No), "nothing inside them");
+		assert_eq!(holds(&d, wrapper), Holds::Yes);
+
+		// An `auto` element joining a box known to hold none: the answers of
+		// the boxes that reach it go, and the next walk finds it.
+		let late = el(&mut d, plain[0], "i");
+		el(&mut d, late, "c");
+		assert_eq!(holds(&d, plain[0]), Holds::Unknown, "its child list changed");
+		assert_eq!(holds(&d, wrapper), Holds::Unknown);
+		assert_eq!(holds(&d, plain[7]), Holds::No, "nothing changed inside");
+		d.flush();
+		assert!(!d.skips_contents(late), "in view: laid out");
+		assert!(lead_to(&mut d, lead, 3000), "the walk inside the wrapper found the new element");
+		assert!(d.skips_contents(late) && items.iter().all(|&i| d.skips_contents(i)));
+		assert!(lead_to(&mut d, lead, 3003));
+		assert_eq!(holds(&d, plain[0]), Holds::Yes);
+		assert!(lead_to(&mut d, lead, 0));
+		assert!(!d.skips_contents(late) && !d.skips_contents(items[0]), "back in view");
+
+		// Leaving `auto` changes what the boxes above it hold too.
+		d.remove_class(late, "i");
+		d.flush();
+		assert!(lead_to(&mut d, lead, 3));
+		assert_eq!(holds(&d, plain[0]), Holds::No);
+		assert!(lead_to(&mut d, lead, 3000));
+		assert!(d.node(late).layout.has_box && items.iter().all(|&i| d.skips_contents(i)));
+	}
+
+	#[test]
+	fn a_flush_that_moves_nothing_checks_nothing() {
+		let (mut d, lead, _, _, items) = groups(8);
+		assert!(lead_to(&mut d, lead, 3));
+		let skipped = |d: &Document| {
+			items
+				.iter()
+				.map(|&i| d.skips_contents(i))
+				.collect::<Vec<_>>()
+		};
+		let before = skipped(&d);
+		let walk = d.visibility.walk;
+		// A repaint moves no box and scrolls nothing.
+		d.mark_paint(items[0]);
+		d.flush();
+		assert!(!d.visibility.pending());
+		assert_eq!(d.visibility.walk, walk, "no walk");
+		assert_eq!(skipped(&d), before);
+		// A move is checked again.
+		assert!(lead_to(&mut d, lead, 6));
+		assert!(d.visibility.walk > walk);
 	}
 }

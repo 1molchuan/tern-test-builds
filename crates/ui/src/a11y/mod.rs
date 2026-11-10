@@ -105,7 +105,13 @@
 //! adapters pay per updated node (macOS filters each through its ancestry),
 //! so a document changing every frame reaches them ten times a second.
 //! While a wheel scroll goes on, geometry alone waits for it to pause, as
-//! hover does: a scroll reaches them once it settles.
+//! hover does: a scroll reaches them once it settles. A change at or inside
+//! the focused element is urgent as the echo of what the user just did
+//! ([`Document::accessibility_echo`]): the ones the document makes on its
+//! own (a field following streamed output, hover styles in a focused list)
+//! would otherwise send an update every frame, so a host lets those
+//! coalesce too unless the user or an assistive technology acted since the
+//! last update.
 //!
 //! # Actions
 //!
@@ -138,6 +144,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use slotmap::{Key, KeyData};
 use smallvec::SmallVec;
 
+use self::build::Trim;
 use crate::{
 	AccessibleText, Atom, ComputedStyle, Document, EventKind, HasUi, NodeId, Nodes, Ui,
 	css::Property,
@@ -323,7 +330,8 @@ pub enum Pending {
 	Deferrable,
 	/// The first tree, a focus move, or a change at or inside the focused
 	/// element (typing, its selection, its state, the item a focused list
-	/// selects): send now, an assistive technology echoes it.
+	/// selects): send now, an assistive technology echoes it. A host tells
+	/// the last kind apart with [`Document::accessibility_echo`].
 	Urgent,
 }
 
@@ -473,15 +481,23 @@ impl A11yState {
 		}
 	}
 
-	/// Node `node` is freed: its painted text goes.
+	/// Node `node` is freed: its painted text goes, and the next update
+	/// drops what the walk kept of it.
 	pub(crate) fn freed(&mut self, node: NodeId) {
 		if !self.contents.is_empty() {
 			self.contents.remove(&node);
 		}
+		self.cache.freed(node);
 	}
 }
 
-/// Attribute names the tree builder reads, interned once per build.
+thread_local! {
+	/// The names as this thread's interner numbers them (it keeps every
+	/// atom for the thread's lifetime, so they never go stale).
+	static NAMES: Names = Names::intern();
+}
+
+/// Attribute names the tree builder reads, interned once per thread.
 #[derive(Clone, Copy)]
 struct Names {
 	/// `alt`.
@@ -571,8 +587,13 @@ struct Names {
 }
 
 impl Names {
-	/// Interns every name.
+	/// The names, interned on the thread's first call.
 	fn new() -> Self {
+		NAMES.with(|names| *names)
+	}
+
+	/// Interns every name.
+	fn intern() -> Self {
 		Self {
 			alt:                  Atom::new("alt"),
 			aria_atomic:          Atom::new("aria-atomic"),
@@ -661,6 +682,8 @@ impl Document {
 		state.focus = focus;
 		state.scanned = 0;
 		state.urgent = false;
+		// Sized by the changes of this update, not by a past burst's.
+		state.outside.trim();
 		state.outside.clear();
 		if retitled {
 			state.title = title.map(str::to_owned);
@@ -714,6 +737,21 @@ impl Document {
 		self.a11y.scanned = scanned;
 		self.a11y.urgent = urgent;
 		pending
+	}
+
+	/// Whether the [`Pending::Urgent`] that
+	/// [`Document::accessibility_pending`] last reported is an echo: nothing
+	/// but a change at or inside the focused element (`false` for the first
+	/// tree and a focus move). An assistive technology speaks those as the
+	/// outcome of what the user just did, so a host sends them at once after
+	/// an action and lets the ones the document makes on its own coalesce
+	/// like [`Pending::Deferrable`] ones (see [Updates](self#updates)).
+	pub fn accessibility_echo(&self) -> bool {
+		let state = &self.a11y;
+		state.urgent
+			&& state.cache.built()
+			&& matches!(state.changes, Changes::Some(_))
+			&& self.focused() == state.focus
 	}
 
 	/// The complete accessibility tree for a window titled `title`, for

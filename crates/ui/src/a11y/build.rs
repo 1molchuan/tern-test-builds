@@ -3,7 +3,8 @@
 //! element's name, description, bounds, states and actions.
 //!
 //! The walk is incremental. [`Cache`] keeps what it made of every node it
-//! visited (an [`Entry`]) and which of those nodes the platform holds.
+//! visited (an [`Entry`], until the update after the node is freed) and
+//! which of those nodes the platform holds.
 //! [`Cache::invalidate`] marks what recorded changes affect: a changed node
 //! goes stale with the ancestors whose names come from their content (the
 //! others only gather their children again) and the elements naming or
@@ -75,8 +76,11 @@ impl Record {
 		self.nodes.is_empty() && self.subtrees.is_empty()
 	}
 
-	/// Forgets everything recorded (keeping the allocations).
+	/// Forgets everything recorded, keeping allocations the size of what
+	/// was recorded this time (an update walks the map: a past burst must
+	/// not size it for good).
 	pub(super) fn clear(&mut self) {
+		self.nodes.trim();
 		self.nodes.clear();
 		self.changed.clear();
 		self.subtrees.clear();
@@ -422,6 +426,9 @@ struct Scratch {
 	/// Whether a node is or is below a recorded node, memoized for the
 	/// invalidation pass ([`Cache::under`]).
 	under:    FxHashMap<NodeId, bool>,
+	/// The nodes the last update built or refreshed, in walk order.
+	#[cfg(test)]
+	visited:  Vec<NodeId>,
 }
 
 /// What the incremental walk keeps between updates.
@@ -448,6 +455,12 @@ pub(super) struct Cache {
 	/// their space root. A change or move of one of their ancestors (all
 	/// their place derives from) refreshes them.
 	dependents: FxHashSet<NodeId>,
+	/// Nodes freed since the last update, which forgets them
+	/// ([`Cache::sweep`]).
+	freed:      Vec<NodeId>,
+	/// More nodes were freed than `freed` may hold (no update ran for a
+	/// while): the next update checks every node it knows instead.
+	swamped:    bool,
 	/// Reused buffers.
 	scratch:    Scratch,
 }
@@ -466,6 +479,41 @@ impl Cache {
 	/// Whether it holds a tree the platform has.
 	pub(super) const fn built(&self) -> bool {
 		self.window.is_some()
+	}
+
+	/// Node `node` is freed: the next update forgets it. Nothing is kept of
+	/// any node before the first tree is built.
+	pub(super) fn freed(&mut self, node: NodeId) {
+		if self.swamped || self.entries.is_empty() {
+			return;
+		}
+		// Each update empties the list: one longer than everything known
+		// means updates stopped, and must not grow with the document's churn.
+		if self.freed.len() > self.entries.len() {
+			self.freed = Vec::new();
+			self.swamped = true;
+		} else {
+			self.freed.push(node);
+		}
+	}
+
+	/// Forgets the nodes freed since the last update, once the walk settled
+	/// which of them the platform dropped (releasing a dropped subtree reads
+	/// their entries).
+	fn sweep(&mut self, doc: &Document) {
+		if std::mem::take(&mut self.swamped) {
+			self.entries.retain(|&node, _| doc.contains(node));
+			self.holders.retain(|&node, _| doc.contains(node));
+			self.referrers.retain(|&node| doc.contains(node));
+			self.dependents.retain(|&node| doc.contains(node));
+			return;
+		}
+		for node in self.freed.drain(..) {
+			self.entries.remove(&node);
+			self.holders.remove(&node);
+			self.referrers.remove(&node);
+			self.dependents.remove(&node);
+		}
 	}
 
 	/// Whether the platform holds node `id`.
@@ -842,6 +890,8 @@ pub(super) fn update(
 	cache.scratch.spaces.clear();
 	cache.scratch.roots.clear();
 	cache.scratch.kids.clear();
+	#[cfg(test)]
+	cache.scratch.visited.clear();
 	let mut w =
 		Walk { doc, names: Names::new(), cache, sink: Sink::default(), focused: doc.focused() };
 	w.visit(doc.root(), Ctx::default(), false, force);
@@ -864,12 +914,7 @@ pub(super) fn update(
 		.filter(|&id| cache.live(id))
 		.unwrap_or(WINDOW);
 	let refocused = cache.focus.replace(focus) != Some(focus);
-	if cache.entries.len() > 2 * doc.nodes.len() + 64 {
-		cache.entries.retain(|&node, _| doc.contains(node));
-		cache.holders.retain(|&node, _| doc.contains(node));
-		cache.referrers.retain(|&node| doc.contains(node));
-		cache.dependents.retain(|&node| doc.contains(node));
-	}
+	cache.sweep(doc);
 	cache.trim();
 	if !full && sink.nodes.is_empty() && !refocused {
 		return None;
@@ -881,7 +926,7 @@ pub(super) fn update(
 const TRIM_FLOOR: usize = 1024;
 
 /// A hash table whose capacity can be cut back to its length.
-trait Trim {
+pub(super) trait Trim {
 	/// Shrinks to twice the length once capacity exceeds four times it
 	/// (and [`TRIM_FLOOR`]), so a steady size never reallocates.
 	fn trim(&mut self);
@@ -1004,6 +1049,8 @@ impl Walk<'_> {
 
 	/// Builds `id` anew (its subtree is visited).
 	fn build(&mut self, id: NodeId, ctx: Ctx, moved: bool, force: bool) {
+		#[cfg(test)]
+		self.cache.scratch.visited.push(id);
 		let doc = self.doc;
 		match &doc.node(id).kind {
 			NodeKind::Text(text) => {
@@ -1098,6 +1145,8 @@ impl Walk<'_> {
 	/// Revisits valid entry `id` whose frame or subtree changed: refreshes
 	/// its bounds (`moved`: an ancestor's frame moved) and its children.
 	fn refresh(&mut self, id: NodeId, ctx: Ctx, moved: bool) {
+		#[cfg(test)]
+		self.cache.scratch.visited.push(id);
 		let doc = self.doc;
 		let n = doc.node(id);
 		let e = &self.cache.entries[&id];
@@ -1998,5 +2047,196 @@ mod trim_tests {
 		let cap = small.capacity();
 		small.trim();
 		assert_eq!(small.capacity(), cap);
+	}
+}
+
+#[cfg(test)]
+mod update_tests {
+	use std::collections::BTreeMap;
+
+	use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
+
+	use super::*;
+	use crate::{
+		HasUi, Ui,
+		a11y::{Changes, Pending},
+	};
+
+	struct App {
+		ui: Ui<Self>,
+	}
+
+	impl HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	/// Takes an applied update's changes without a word.
+	struct Quiet;
+
+	impl TreeChangeHandler for Quiet {
+		fn node_added(&mut self, _: &NodeRef) {}
+
+		fn node_updated(&mut self, _: &NodeRef, _: &NodeRef) {}
+
+		fn focus_moved(&mut self, _: Option<&NodeRef>, _: Option<&NodeRef>) {}
+
+		fn node_removed(&mut self, _: &NodeRef) {}
+	}
+
+	/// Appends a paragraph reading `text` to `parent`; returns it and its
+	/// text node.
+	fn row(ui: &mut Ui<App>, parent: NodeId, text: &str) -> (NodeId, NodeId) {
+		let p = ui.create(Tag::P);
+		ui.append(parent, p);
+		(p, ui.append_text(p, text))
+	}
+
+	/// An app whose `main` holds `rows` paragraphs ([`row`]).
+	fn app(rows: usize) -> (App, NodeId, Vec<(NodeId, NodeId)>) {
+		let mut ui = Ui::new();
+		let body = ui.body();
+		let main = ui.create(Tag::Main);
+		ui.append(body, main);
+		let rows = (0..rows)
+			.map(|at| row(&mut ui, main, &format!("row {at}")))
+			.collect();
+		(App { ui }, main, rows)
+	}
+
+	/// The nodes of `update` by id.
+	fn by_id(update: TreeUpdate) -> BTreeMap<AkId, Node> {
+		update.nodes.into_iter().collect()
+	}
+
+	/// The complete tree a fresh walk builds.
+	fn fresh(app: &App) -> BTreeMap<AkId, Node> {
+		by_id(app.ui.accessibility_tree(Some("T")))
+	}
+
+	#[test]
+	fn a_tree_sent_after_skipped_updates_is_the_fresh_one() {
+		let (mut app, main, mut rows) = app(12);
+		// A frame's worth of changes: a row leaves, one changes, one joins.
+		let frame = |app: &mut App, rows: &mut Vec<(NodeId, NodeId)>, round: usize| {
+			let (gone, _) = rows.remove(0);
+			app.ui.remove(gone);
+			app.ui.set_text(rows[0].1, &format!("changed {round}"));
+			rows.push(row(&mut app.ui, main, &format!("new {round}")));
+			app.ui.update(0.0);
+		};
+		// Nobody reads the window yet: frames pass without an update.
+		for round in 0..3 {
+			frame(&mut app, &mut rows, round);
+		}
+		let first = app
+			.ui
+			.accessibility_update(Some("T"), true)
+			.expect("complete tree");
+		assert!(first.tree.is_some(), "the first update is complete");
+		let mut platform = Tree::new(first.clone(), true);
+		assert_eq!(by_id(first), fresh(&app), "on activation");
+
+		// The host sends nothing for longer than the record holds.
+		for round in 3..200 {
+			frame(&mut app, &mut rows, round);
+		}
+		assert!(matches!(app.ui.a11y.changes, Changes::All), "the record overflowed");
+		let update = app
+			.ui
+			.accessibility_update(Some("T"), false)
+			.expect("changes");
+		assert!(update.tree.is_none(), "incremental against the tree it sent");
+		platform.update_and_process_changes(update, &mut Quiet);
+		let state = platform.state();
+		let mut held = BTreeMap::new();
+		let mut stack = vec![state.root()];
+		while let Some(node) = stack.pop() {
+			held.insert(node.locate().0, node.data().clone());
+			stack.extend(node.children());
+		}
+		assert_eq!(held, fresh(&app), "after the skipped updates");
+		let cache = &app.ui.a11y.cache;
+		assert!(cache.entries.keys().all(|&node| app.ui.contains(node)), "freed nodes forgotten");
+
+		// Asked for again (another reader activates) after more of them.
+		for round in 200..203 {
+			frame(&mut app, &mut rows, round);
+		}
+		let again = app
+			.ui
+			.accessibility_update(Some("T"), true)
+			.expect("complete tree");
+		assert_eq!(by_id(again), fresh(&app), "on another activation");
+	}
+
+	#[test]
+	fn freed_nodes_are_forgotten_by_the_next_update() {
+		let (mut app, main, mut rows) = app(4);
+		app.ui.update(0.0);
+		app.ui.accessibility_update(Some("T"), false);
+		let known = app.ui.a11y.cache.entries.len();
+		for round in 0..50 {
+			let (gone, _) = rows.remove(0);
+			app.ui.remove(gone);
+			rows.push(row(&mut app.ui, main, &format!("new {round}")));
+			app.ui.update(0.0);
+			app.ui.accessibility_update(Some("T"), false);
+			assert_eq!(app.ui.a11y.cache.entries.len(), known, "round {round}");
+		}
+		// More freed between two updates than the list holds.
+		for round in 50..80 {
+			let (gone, _) = rows.remove(0);
+			app.ui.remove(gone);
+			rows.push(row(&mut app.ui, main, &format!("new {round}")));
+		}
+		assert!(app.ui.a11y.cache.swamped, "the list gave up");
+		app.ui.update(0.0);
+		app.ui.accessibility_update(Some("T"), false);
+		assert_eq!(app.ui.a11y.cache.entries.len(), known, "every node checked");
+	}
+
+	#[test]
+	fn a_text_change_walks_its_ancestors_and_itself() {
+		let (mut app, main, rows) = app(8);
+		app.ui.update(0.0);
+		app.ui.accessibility_update(Some("T"), false);
+		let (p, text) = rows[3];
+		app.ui.set_text(text, "row X");
+		app.ui.update(0.0);
+		let update = app
+			.ui
+			.accessibility_update(Some("T"), false)
+			.expect("text changed");
+		assert!(by_id(update).contains_key(&node_id(text)), "the changed node is sent");
+		let chain = [app.ui.root(), app.ui.body(), main, p, text];
+		let visited = &app.ui.a11y.cache.scratch.visited;
+		assert!(visited.contains(&text), "the changed node is rebuilt");
+		assert!(visited.iter().all(|node| chain.contains(node)), "{visited:?} outside {chain:?}");
+	}
+
+	#[test]
+	fn only_a_change_at_the_focus_is_an_echo() {
+		let (mut app, main, rows) = app(1);
+		let field = app.ui.create(Tag::Input);
+		app.ui.append(main, field);
+		let button = app.ui.create(Tag::Button);
+		app.ui.append(main, button);
+		app.ui.focus(field);
+		let pending = |app: &mut App| {
+			app.ui.update(0.0);
+			(app.ui.accessibility_pending(Some("T")), app.ui.accessibility_echo())
+		};
+		assert_eq!(pending(&mut app), (Pending::Urgent, false), "the first tree");
+		app.ui.accessibility_update(Some("T"), false);
+
+		app.ui.set_text(rows[0].1, "changed");
+		assert_eq!(pending(&mut app), (Pending::Deferrable, false), "away from the focus");
+		app.ui.set_input_value(field, "typed");
+		assert_eq!(pending(&mut app), (Pending::Urgent, true), "typing into the focused field");
+		// Unsent, the typing stays recorded: the move still outranks it.
+		app.ui.focus(button);
+		assert_eq!(pending(&mut app), (Pending::Urgent, false), "a focus move");
 	}
 }

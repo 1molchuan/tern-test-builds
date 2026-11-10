@@ -200,6 +200,41 @@ impl FilterCx<'_> {
 		key: K,
 		build: impl FnOnce(&mut Self) -> Option<Texture>,
 	) -> Option<gfx::ImageId> {
+		self.kept(key, |cx| {
+			let texture = build(cx)?;
+			Some(cx.renderer.render_to_texture(
+				cx.gpu,
+				&texture.scene,
+				&mut *cx.fonts,
+				texture.size[0],
+				texture.size[1],
+				texture.scale,
+				stencil_color::Rgba::TRANSPARENT,
+			))
+		})
+	}
+
+	/// [`Self::texture`] for texels the filter works out itself (a ramp, a
+	/// table): `build`'s pixels are uploaded as they are, without the render
+	/// pass a scene costs.
+	pub fn pixels<K: PartialEq + 'static>(
+		&mut self,
+		key: K,
+		build: impl FnOnce(&mut Self) -> Option<gfx::ImageData>,
+	) -> Option<gfx::ImageId> {
+		self.kept(key, |cx| {
+			let pixels = build(cx)?;
+			Some(cx.renderer.upload_image(cx.gpu, &pixels))
+		})
+	}
+
+	/// The image kept for this filter of the element while `key` holds, else
+	/// the one `make` produces now, kept in its place.
+	fn kept<K: PartialEq + 'static>(
+		&mut self,
+		key: K,
+		make: impl FnOnce(&mut Self) -> Option<gfx::ImageId>,
+	) -> Option<gfx::ImageId> {
 		let (property, index, function) = (self.property, self.index, self.function);
 		{
 			let n = self.doc.node(self.node);
@@ -211,16 +246,7 @@ impl FilterCx<'_> {
 				return Some(id);
 			}
 		}
-		let texture = build(self)?;
-		let id = self.renderer.render_to_texture(
-			self.gpu,
-			&texture.scene,
-			&mut *self.fonts,
-			texture.size[0],
-			texture.size[1],
-			texture.scale,
-			stencil_color::Rgba::TRANSPARENT,
-		);
+		let id = make(self)?;
 		let lease = self.renderer.retire_image_on_drop(id);
 		let id = lease.id();
 		self.scene.retain_image(&lease);

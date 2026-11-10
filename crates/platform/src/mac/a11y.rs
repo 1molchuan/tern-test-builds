@@ -9,7 +9,14 @@
 //!   queue) the app receives `Event::AccessibilityActive(true)` and a frame, in
 //!   which it pushes its full tree. The adapter has no way back to inactive:
 //!   once an assistive technology asked, the window stays active until it
-//!   closes.
+//!   closes. Any accessibility client asks this way, not only `VoiceOver`:
+//!   window managers, launchers, text expanders and password managers read the
+//!   focused element of every app, so most windows end up active. Which client
+//!   it is, whether it still listens and what it reads off AccessKit's own
+//!   nodes afterwards cannot be told from here, so nothing is ever held back
+//!   for a quiet client; before the first request the app builds no tree at all
+//!   ([`Accessibility::is_active`]), after it the app bounds the cost by
+//!   coalescing its updates.
 //! - Updates ([`Host::update_accessibility`](crate::Host::update_accessibility))
 //!   arrive in view points; AccessKit's macOS adapter expects backing pixels
 //!   (top-left origin in the flipped view), so the root node gets a

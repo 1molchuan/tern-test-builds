@@ -135,6 +135,10 @@ pub struct DocWindow<D: Doc> {
 	/// App time (ms) of the last accessibility update sent: deferrable
 	/// changes wait until [`a11y::DEFER_MS`] after it.
 	a11y_sent:              f64,
+	/// The user or an assistive technology acted ([`echoed`]) since the last
+	/// urgent accessibility update sent: a change at the focused element
+	/// goes out at once, as its echo.
+	a11y_acted:             bool,
 	/// The window shows the desktop (vibrancy, or a bare window's) through
 	/// transparent pixels.
 	pub(crate) transparent: bool,
@@ -604,6 +608,31 @@ const fn interactive(event: &Event) -> bool {
 	)
 }
 
+/// Whether `event` is something the user or an assistive technology did
+/// whose outcome at the focused element a screen reader echoes (a press, a
+/// drag, a key, text, a command, a requested action), unlike hovering,
+/// scrolling and what the document changes on its own: the accessibility
+/// update after one is not held back ([`a11y::Pending::Urgent`]).
+const fn echoed(event: &Event) -> bool {
+	matches!(
+		event,
+		Event::PointerDown { .. }
+			| Event::PointerUp { .. }
+			| Event::PointerMove { pressed: true, .. }
+			| Event::Pencil { .. }
+			| Event::Back
+			| Event::Key { down: true, .. }
+			| Event::Text(_)
+			| Event::Preedit { .. }
+			| Event::Command(_)
+			| Event::SelectText { .. }
+			| Event::FocusTextField { .. }
+			| Event::Menu(_)
+			| Event::AccessibilityAction(_)
+			| Event::Drop { .. }
+	)
+}
+
 /// The platform's current keyboard layout id, interned for
 /// [`stencil_ui::HostCaps::keyboard_layout`].
 fn keyboard_layout() -> Option<stencil_ui::Atom> {
@@ -704,6 +733,7 @@ impl<D: Doc> DocWindow<D> {
 			title: options.title.clone(),
 			a11y_full: false,
 			a11y_sent: f64::NEG_INFINITY,
+			a11y_acted: false,
 			// macOS, Linux and Windows make a bare window translucent; elsewhere
 			// it is a frameless opaque one.
 			transparent: if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
@@ -1821,17 +1851,29 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				host.request_frame_after(due.as_secs_f64());
 			}
 		}
-		// A frame that waits for a drawable presents later; the rest now.
+		// Its passes go to the GPU from here, finished and submitted beside
+		// this thread (a setup's first frames on it, inside their error
+		// scope); only the copy into a drawable is left for the present.
+		if staged.is_some() {
+			self.renderer.submit_drawn(&self.gpu);
+		}
+		// A frame that waits for a drawable presents later
+		// (`Self::present_held`). One carrying native view geometry presents
+		// now, before the sync below opens or closes the views it staged,
+		// and so does a window setting up, whose error scope ends here. The
+		// rest present after the sync, which runs while the passes are
+		// submitted, and before the accessibility update.
+		let mut presents = false;
 		let hold = match staged {
-			Some((web, true)) => {
-				// Rendered while it waits for a drawable; only its copy waits.
-				self.renderer.submit_drawn(&self.gpu);
-				Some(web)
-			},
-			Some((web, false)) => {
+			Some((web, true)) => Some(web),
+			Some((web, false)) if web || scope.is_some() => {
 				self.present(host, web, now);
 				sample.web = web;
 				sample.gfx = self.renderer.frame_timings();
+				None
+			},
+			Some((_, false)) => {
+				presents = true;
 				None
 			},
 			None => None,
@@ -1853,17 +1895,31 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		sample.thread = perf::thread_cpu_ms() - cpu;
 		sample.why = perf::Why::of(self.doc.ui(), ticking, more);
 		self.sync(host);
+		if presents {
+			// The frame's CPU time on this thread counts the present, not
+			// the sync before it. A due accessibility update follows: it
+			// must not hold the frame back.
+			let cpu = perf::thread_cpu_ms();
+			self.present(host, false, now);
+			sample.thread += perf::thread_cpu_ms() - cpu;
+			sample.gfx = self.renderer.frame_timings();
+		}
 		if host.accessibility_active() {
 			let full = std::mem::take(&mut self.a11y_full);
 			let title = Some(self.title.as_str());
 			let ui = self.doc.ui();
 			// Changes away from the focus coalesce: the platform pays per
-			// updated node, and streaming content changes every frame.
+			// updated node, and streaming content changes every frame. So do
+			// those at the focus nobody acted for (a field following streamed
+			// output, hover styles in a focused list): they are no echo.
 			let send = full
 				|| match ui.accessibility_pending(title) {
 					a11y::Pending::None => false,
-					a11y::Pending::Urgent => true,
-					a11y::Pending::Deferrable => {
+					a11y::Pending::Urgent if self.a11y_acted || !ui.accessibility_echo() => {
+						self.a11y_acted = false;
+						true
+					},
+					a11y::Pending::Urgent | a11y::Pending::Deferrable => {
 						let wait = self.a11y_sent + a11y::DEFER_MS - self.now;
 						if wait > 0.0 {
 							host.request_frame_after(wait / 1000.0);
@@ -1930,6 +1986,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			#[cfg(target_os = "macos")]
 			self.cap_display(host, None);
 		}
+		self.a11y_acted |= echoed(&event);
 		// Host hover moves wait for the next frame (the latest one wins).
 		// Moves with a button down apply at once: a drag out of the window
 		// begins from the event being dispatched (macOS). Injected ones too,

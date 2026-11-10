@@ -32,8 +32,9 @@
 //! pseudo-element's style (inheriting from the host) and whose single text
 //! child holds the generated text. Text nodes share their parent's computed
 //! style `Rc` (refreshed whenever the parent's computed style changes);
-//! elements whose cascade inputs are identical (same matched rules and
-//! parent style, no inline style) may share one base style `Rc`.
+//! elements whose cascade inputs are identical (same matched rules, a
+//! parent style equal in what the cascade reads of it, no inline style) may
+//! share one base style `Rc`.
 //! Generated text commits bypass extensions' text replacement
 //! ([`crate::ElementExtension::replace_text`]): the cascade already owns style
 //! resolution, and layout shapes the updated text afterward.
@@ -56,7 +57,7 @@ mod trace;
 
 use std::{
 	borrow::Cow,
-	cell::RefCell,
+	cell::{Cell, RefCell},
 	hash::{Hash, Hasher},
 	rc::{Rc, Weak},
 };
@@ -73,8 +74,8 @@ use self::{
 	cascade::{CascadeInput, WORDS, cascade},
 	groups::Values,
 	matching::{
-		AncestorDeps, Bloom, Feature, HasReach, STATES, Subject, element_bounds, matches_any,
-		push_subject,
+		AncestorDeps, Bloom, Feature, HasChange, HasReach, Placement, STATES, Subject,
+		element_bounds, matches_any, push_subject,
 	},
 	sheet::{Matched, Rule, RuleIndex, SheetRecord},
 };
@@ -205,12 +206,43 @@ struct NodeCache {
 	/// First and last element children at the last restyle (`:first-child` /
 	/// `:last-child` invalidation).
 	edges:             (Option<NodeId>, Option<NodeId>),
-	/// Hash of the element children and their selector features at the last
-	/// restyle (`:nth-*` / `:*-of-type` invalidation).
+	/// The `place` of the last element child when the children were last
+	/// hashed, 0 for none (`:nth-last-*` invalidation: a change of it says
+	/// the element children changed).
 	siblings:          u64,
 	/// An element child was marked for restyle since `siblings` was hashed
 	/// ([`child_marked`]): inserted, or a tested class or attribute changed.
 	children_marked:   bool,
+	/// The lowest index in the child list of the children marked since
+	/// `siblings` was hashed, 0 when one was not among the last few
+	/// ([`child_marked`]) and before the first hash: the children before it
+	/// keep their `place` ([`sign_children`]).
+	marked_from:       usize,
+	/// Hash of the element children of the parent up to and including this
+	/// one, with their sibling-tested features, as the parent last hashed
+	/// them ([`sign_children`]; 0 before): one that differs says the element
+	/// or a sibling before it changed (`:nth-child()`, `+`).
+	place:             u64,
+	/// A child was a list item when the walk last left the children: only
+	/// then, or for a child it restyles, does the next walk look at the
+	/// children's `display` to number markers ([`Frame::next_child`]).
+	lists:             bool,
+	/// What [`mark_has_anchors`] last saw of the element.
+	has_seen:          HasSeen,
+	/// A lower bound on the index, in the child list, of every child with a
+	/// style flag set (`Dirty::STYLE`, `CASCADE`, `ANIMATED` or `DESCENDANT`)
+	/// since the walk last entered the children; `usize::MAX` when none, 0
+	/// before the first walk. Kept by everything that sets one of the flags
+	/// ([`child_dirty`]) or moves children down the list
+	/// ([`children_changed`], [`children_cleared`]): the walk enters the
+	/// children from there when nothing else reaches them
+	/// ([`Frame::element`]).
+	dirty_from:        usize,
+	/// How the ancestor compounds holding a `:has()` the element anchors
+	/// matched it when its descendants last re-matched for them
+	/// ([`matching::AncestorDeps::has_results`]); 0 when unknown (never
+	/// tested, or the element's own features changed since).
+	has_results:       u64,
 	/// Hash of the previous element sibling and its sibling-tested features
 	/// when its siblings last changed (`+` invalidation; 0 for none).
 	prev:              u64,
@@ -225,6 +257,20 @@ struct NodeCache {
 	/// Properties in the last animation overlay. With an unchanged base,
 	/// only these and the current overlay can change computed values.
 	overlay:           Longhands,
+}
+
+/// What [`mark_has_anchors`] saw of an element when it last ran for it: at
+/// the next change it tells whether the element stood there before and
+/// which `:has()` arguments it could match then.
+#[derive(Clone, Copy, Debug, Default)]
+struct HasSeen {
+	/// Its parent.
+	parent:     Option<NodeId>,
+	/// The generation of the argument groups `groups` was read in
+	/// ([`AncestorDeps::has_groups`]).
+	generation: u32,
+	/// The `:has()` argument groups it was in.
+	groups:     u32,
 }
 
 /// The selector-relevant features of an element at its last match.
@@ -787,10 +833,10 @@ struct Pass {
 	full:           bool,
 	/// Selectors must be re-evaluated (an ancestor's tested features changed).
 	rematch:        bool,
-	/// The node's siblings changed (`:nth-*`, `:first-child`…, `+`): what
-	/// selectors testing its place reach is re-matched
-	/// ([`matching::AncestorDeps::sibling_change`]).
-	resibling:      bool,
+	/// How the node's place among its siblings changed (`:nth-*`,
+	/// `:first-child`…, `+`): what selectors testing that reach is
+	/// re-matched ([`matching::AncestorDeps::sibling_change`]).
+	placement:      Placement,
 	/// The node's previous element sibling, as the walk passed it.
 	prev:           Option<NodeId>,
 	/// The parent's inheritance-relevant values changed.
@@ -966,17 +1012,37 @@ const SHARED: usize = 8;
 #[derive(Debug)]
 struct Shared {
 	/// The matched rules of the element that computed it.
-	matched:  Vec<Matched>,
+	matched:     Vec<Matched>,
 	/// Its parent's computed style, held so a pointer match is that style.
-	parent:   Rc<ComputedStyle>,
+	parent:      Rc<ComputedStyle>,
+	/// Its cascade took a reset longhand from the parent (`inherit`): only
+	/// a parent equal in every value gives the same result.
+	reads_reset: bool,
 	/// The base style it stored.
-	style:    Rc<ComputedStyle>,
+	style:       Rc<ComputedStyle>,
 	/// Its box was blockified.
-	blockify: bool,
+	blockify:    bool,
 	/// It was its first style: the cascade had no previous custom properties.
-	first:    bool,
+	first:       bool,
 	/// The viewport it was computed in (`vw` / `vh`).
-	viewport: gfx::Size,
+	viewport:    gfx::Size,
+}
+
+impl Shared {
+	/// Whether a cascade under `parent` reads what the one that gave the
+	/// style read of its parent: the same custom properties and equal
+	/// inherited values (the same style, or another row's that differs in
+	/// its own box only), and every value equal when a declaration took a
+	/// reset one from it.
+	fn reads_like(&self, parent: &Rc<ComputedStyle>) -> bool {
+		Rc::ptr_eq(&self.parent, parent)
+			|| (Rc::ptr_eq(&self.parent.vars, &parent.vars)
+				&& if self.reads_reset {
+					self.parent.values == parent.values
+				} else {
+					self.parent.values.inherits_alike(&parent.values)
+				})
+	}
 }
 
 impl Walk {
@@ -987,8 +1053,13 @@ impl Walk {
 	///
 	/// The cascade is a pure function of its input ([`CascadeInput`]): the
 	/// matched rules (compared by rule identity, the entry holding them), the
-	/// parent's computed style (the same `Rc`, held by the entry),
-	/// `blockify`, the viewport, and the initial style, which never changes.
+	/// parent's computed style, `blockify`, the viewport, and the initial
+	/// style, which never changes. Of the parent's style it reads the
+	/// custom properties, the inherited values and, where a declaration says
+	/// `inherit`, reset ones ([`Shared::reads_like`]): the children of rows
+	/// that differ in their own boxes (an inline position) take one style.
+	/// The inherited value groups of a style taken from under another
+	/// parent are that parent's: equal, not shared with this one's.
 	/// The previous custom properties only decide which equal `vars` map is
 	/// returned: a styled element takes the style only when it holds that
 	/// very map (the cascade would keep it), a first style when the giver's
@@ -1014,42 +1085,30 @@ impl Walk {
 						s.first || Rc::ptr_eq(&s.style.vars, &parent.vars)
 					}
 				};
-				Rc::ptr_eq(&s.parent, parent)
-					&& s.blockify == blockify
+				s.blockify == blockify
 					&& s.viewport == doc.viewport
 					&& vars()
 					&& s.matched == n.style.cache.matched
+					&& s.reads_like(parent)
 			})
 			.map(|s| Rc::clone(&s.style))
 	}
 
-	/// Keeps the cascade result `style` of an element with `matched` rules
-	/// under `parent` for later elements, replacing the oldest when full
-	/// (reusing its rule list's allocation).
-	fn keep_shared(
-		&mut self,
-		matched: &[Matched],
-		parent: Rc<ComputedStyle>,
-		style: Rc<ComputedStyle>,
-		blockify: bool,
-		first: bool,
-		viewport: gfx::Size,
-	) {
+	/// Keeps cascade result `kept` of an element with `matched` rules for
+	/// later elements, replacing the oldest when full (reusing its rule
+	/// list's allocation). `kept` comes without the rules, which are copied
+	/// from `matched`.
+	fn keep_shared(&mut self, matched: &[Matched], mut kept: Shared) {
 		if self.shared.len() < SHARED {
-			let matched = matched.to_vec();
-			self
-				.shared
-				.push(Shared { matched, parent, style, blockify, first, viewport });
+			kept.matched = matched.to_vec();
+			self.shared.push(kept);
 			return;
 		}
 		let entry = &mut self.shared[self.oldest];
-		entry.matched.clear();
-		entry.matched.extend_from_slice(matched);
-		entry.parent = parent;
-		entry.style = style;
-		entry.blockify = blockify;
-		entry.first = first;
-		entry.viewport = viewport;
+		kept.matched = std::mem::take(&mut entry.matched);
+		kept.matched.clear();
+		kept.matched.extend_from_slice(matched);
+		*entry = kept;
 		self.oldest = (self.oldest + 1) % SHARED;
 	}
 
@@ -1124,7 +1183,7 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 	let pass = Pass {
 		full,
 		rematch: full,
-		resibling: false,
+		placement: Placement::default(),
 		prev: None,
 		recascade: full,
 		prune: None,
@@ -1133,7 +1192,10 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 		fresh: false,
 		force: false,
 	};
-	visit(doc, root, pass, &mut walk);
+	// Nothing is marked from the root down: no node is entered.
+	if !untouched(doc, root, &pass, &walk) {
+		visit(doc, root, pass, &mut walk);
+	}
 	// The walk prunes the clean subtree of an element that stopped or started
 	// rendering, so the CSS effects there stop, or the CSS animations
 	// configured while hidden start, now: a pass samples the changed ones.
@@ -1270,6 +1332,9 @@ fn request_resolution(doc: &mut Document, node: NodeId) {
 	while let Some(id) = at {
 		doc.nodes[id].dirty.insert(Dirty::DESCENDANT);
 		at = doc.nodes[id].parent;
+		if let Some(parent) = at {
+			child_dirty(&mut doc.nodes, parent, id);
+		}
 	}
 	doc.styles.dirty = true;
 }
@@ -1495,14 +1560,17 @@ struct DeferredPlan {
 pub(crate) fn deferred_animation(doc: &mut Document, node: NodeId) {
 	doc.nodes[node].style.cache.resume_animation = true;
 	doc.nodes[node].dirty.insert(Dirty::ANIMATED);
+	let mut child = node;
 	let mut at = doc.nodes[node].parent;
 	while let Some(id) = at {
+		child_dirty(&mut doc.nodes, id, child);
 		if hides(&doc.nodes, id) {
 			doc.nodes[id].style.cache.deferred_dirty = true;
 			break;
 		}
 		let n = &mut doc.nodes[id];
 		n.dirty.insert(Dirty::DESCENDANT);
+		child = id;
 		at = n.parent;
 	}
 }
@@ -1529,10 +1597,16 @@ pub(crate) fn retime_below(doc: &mut Document, node: NodeId) {
 		n.style.cache.retime = true;
 		n.dirty.insert(Dirty::ANIMATED);
 		marked = true;
+		let mut child = id;
 		let mut at = n.parent;
-		while let Some(p) = at.filter(|&p| p != node) {
+		while let Some(p) = at {
+			child_dirty(&mut doc.nodes, p, child);
+			if p == node {
+				break;
+			}
 			let n = &mut doc.nodes[p];
 			n.dirty.insert(Dirty::DESCENDANT);
+			child = p;
 			at = n.parent;
 		}
 	}
@@ -1547,6 +1621,9 @@ pub(crate) fn retime_below(doc: &mut Document, node: NodeId) {
 		}
 		n.dirty.insert(Dirty::DESCENDANT);
 		at = n.parent;
+		if let Some(parent) = at {
+			child_dirty(&mut doc.nodes, parent, id);
+		}
 	}
 	doc.styles.dirty = true;
 }
@@ -1699,16 +1776,16 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 		// The placeholder is laid out as the field's text.
 		doc.mark_layout(node);
 	}
-	if doc.spell_checker().is_some()
-		&& (name.is("spellcheck")
-			|| (tag.is_text_field()
-				&& ["type", "readonly", "disabled"]
-					.iter()
-					.any(|attr| name.is(attr))))
-	{
-		// Which fields are spell-checked may have changed (`spellcheck`
-		// inherits).
-		doc.recheck_spelling();
+	if doc.spell_checker().is_some() {
+		if name.is("spellcheck") {
+			spelling_changed(doc, node, SpellScope::Below);
+		} else if tag.is_text_field()
+			&& ["type", "readonly", "disabled"]
+				.iter()
+				.any(|attr| name.is(attr))
+		{
+			spelling_changed(doc, node, SpellScope::Field);
+		}
 	}
 	let tested = doc.styles.deps.selector_attrs.contains(&name);
 	if !tested && (name.is("title") || name.text().starts_with("aria-")) {
@@ -1724,17 +1801,123 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 	}
 }
 
-/// Marks the elements whose `:has()` a change at element `node` may flip
-/// (its features changed, it was inserted, or it is about to leave) for
+/// The text fields an attribute decides the spell checking of
+/// ([`spelling_changed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpellScope {
+	/// The field carrying it (`type`, `readonly`, `disabled`).
+	Field,
+	/// The fields at and below the element carrying it (`spellcheck`
+	/// inherits).
+	Below,
+}
+
+/// Which text fields are spell-checked may have changed with an attribute
+/// of `node`, for the fields in `scope`.
+///
+/// [`Document::recheck_spelling`] walks every node of the document, so it
+/// runs only when one of those fields is checked after the change: it may
+/// hold misspellings to check again, or have focus. A field the change
+/// leaves unchecked only repaints, which is all a recheck does for it (its
+/// marks stop showing; nothing is queued for a field that is not checked),
+/// and a change that reaches no text field does nothing (an input mounted
+/// with `spellcheck="false"` scans nothing).
+fn spelling_changed(doc: &mut Document, node: NodeId, scope: SpellScope) {
+	let mut fields: SmallVec<[NodeId; 4]> = SmallVec::new();
+	let mut stack: SmallVec<[NodeId; 16]> = SmallVec::new();
+	stack.push(node);
+	while let Some(id) = stack.pop() {
+		let n = &doc.nodes[id];
+		if n.tag().is_some_and(|tag| tag.is_text_field()) {
+			fields.push(id);
+		}
+		if scope == SpellScope::Below {
+			stack.extend_from_slice(&n.children);
+		}
+	}
+	if fields.iter().any(|&field| doc.spellchecks(field)) {
+		doc.recheck_spelling();
+		return;
+	}
+	for field in fields {
+		doc.mark_paint(field);
+	}
+}
+
+/// How an element changes for the `:has()`s that may test it
+/// ([`has_event`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HasEvent {
+	/// A feature of it changed where it stands (or it was marked for any
+	/// other reason).
+	Changed,
+	/// It was inserted, with everything below it.
+	Entered,
+	/// It is about to leave its parent, with everything below it.
+	Leaving,
+}
+
+/// Marks the elements whose `:has()` a change of a feature of element
+/// `node` may flip for re-matching ([`Document::mark_style`]).
+pub(crate) fn mark_has_anchors(doc: &mut Document, node: NodeId) {
+	has_event(doc, node, HasEvent::Changed, None);
+}
+
+/// [`mark_has_anchors`] for element `node` just inserted at `index` of its
+/// parent's children ([`Document::insert_before`]).
+pub(crate) fn entered(doc: &mut Document, node: NodeId, index: usize) {
+	has_event(doc, node, HasEvent::Entered, Some(index));
+}
+
+/// [`mark_has_anchors`] for element `node` about to leave its parent, while
+/// it still stands where the `:has()`s it leaves are anchored, at `index`
+/// of its parent's children when the caller has it.
+pub(crate) fn leaving(doc: &mut Document, node: NodeId, index: Option<usize>) {
+	has_event(doc, node, HasEvent::Leaving, index);
+}
+
+/// Marks the elements whose `:has()` `event` at element `node` may flip for
 /// re-matching, with what their `:has()` decides for
 /// ([`matching::AncestorDeps::has_anchors`]).
-pub(crate) fn mark_has_anchors(doc: &mut Document, node: NodeId) {
+///
+/// A `:has()` whose argument only elements matching its compounds can flip
+/// is left alone by a change at an element that matches none of them, nor
+/// did before, and, when the element comes or goes, has no such element
+/// below it (a feature change moves nothing below it, so nothing there is
+/// looked at). What it matched before is what this function saw the last
+/// time it ran for the element ([`HasSeen`]): it runs for every insertion,
+/// removal and change of a feature some selector tests, so nothing an
+/// argument tests changes between two runs. An inserted element, or one
+/// under another parent than at the last run, is new where it stands and
+/// matched nothing there before (a leaving one is recorded as standing
+/// nowhere); groups read before the sheets' arguments changed count as
+/// every group.
+fn has_event(doc: &mut Document, node: NodeId, event: HasEvent, index: Option<usize>) {
 	let n = &doc.nodes[node];
 	if n.is_text() || n.pseudo.is_some() {
 		return;
 	}
+	let parent = n.parent;
+	let seen = n.style.cache.has_seen;
+	let (generation, groups) = doc.styles.deps.has_groups(doc, node);
+	let came = event == HasEvent::Entered || seen.parent != parent;
+	let before = if came {
+		0
+	} else if seen.generation == generation {
+		seen.groups
+	} else {
+		u32::MAX
+	};
+	let stands = if event == HasEvent::Leaving {
+		None
+	} else {
+		parent
+	};
+	doc.nodes[node].style.cache.has_seen = HasSeen { parent: stands, generation, groups };
+	let change =
+		HasChange { groups: before | groups, subtree: came || event == HasEvent::Leaving, index };
 	let mut anchors = SmallVec::new();
-	doc.styles.deps.has_anchors(doc, node, &mut anchors);
+	doc.styles.deps.has_anchors(doc, node, change, &mut anchors);
 	for (anchor, reach) in anchors {
 		let target = match reach {
 			HasReach::Anchor => anchor,
@@ -1749,23 +1932,38 @@ pub(crate) fn mark_has_anchors(doc: &mut Document, node: NodeId) {
 	}
 }
 
-/// The child list of element `parent` changed by a removal: `:first-child` /
-/// `:last-child` and list-item ordinals of the remaining children may change.
+/// The child list of element `parent` changed by the removal of the child
+/// at `index`: `:first-child` / `:last-child` and list-item ordinals of the
+/// remaining children may change, and the children after it moved down.
 /// (Insertions mark the inserted node, which already reaches the parent.)
-pub(crate) fn children_changed(doc: &mut Document, parent: NodeId) {
+pub(crate) fn children_changed(doc: &mut Document, parent: NodeId, index: usize) {
+	// A marked child after the removed one stands one lower now.
+	let from = &mut doc.nodes[parent].style.cache.dirty_from;
+	if *from != usize::MAX && *from > index {
+		*from -= 1;
+	}
 	let n = &doc.nodes[parent];
 	if n.is_text() || n.pseudo.is_some() {
 		return;
 	}
-	let lists = n.children.iter().any(|&c| {
-		doc.nodes[c]
-			.style
-			.computed
-			.is(Property::Display, Keyword::ListItem)
-	});
+	// A list item among the children the walk last entered: one not styled
+	// yet is numbered when it is.
+	let lists = n.style.cache.lists;
 	if doc.styles.uses_position || doc.styles.uses_siblings || lists {
+		// The places from the removed child's on are hashed again.
+		let cache = &mut doc.nodes[parent].style.cache;
+		cache.children_marked = true;
+		cache.marked_from = cache.marked_from.min(index);
 		doc.mark_style(parent);
 	}
+}
+
+/// Every child of `parent` but its generated ones was taken out at once
+/// ([`Document::clear_children`]): the ones left moved down the list.
+pub(crate) fn children_cleared(nodes: &mut Nodes, parent: NodeId) {
+	let cache = &mut nodes[parent].style.cache;
+	cache.dirty_from = 0;
+	cache.marked_from = 0;
 }
 
 /// Whether element `node` matches `:empty`: no children but generated ones
@@ -1795,7 +1993,8 @@ fn visit(doc: &mut Document, root: NodeId, pass: Pass, walk: &mut Walk) {
 	frames.extend(enter(doc, root, pass, walk));
 	while let Some(frame) = frames.last_mut() {
 		if let Some((child, pass)) = frame.next_child(doc) {
-			if !untouched(doc, child, &pass, walk) {
+			frame.entered = !untouched(doc, child, &pass, walk);
+			if frame.entered {
 				frames.extend(enter(doc, child, pass, walk));
 			}
 		} else if let Some(frame) = frames.pop() {
@@ -1813,7 +2012,7 @@ fn untouched(doc: &Document, node: NodeId, pass: &Pass, walk: &Walk) -> bool {
 	if pass.force
 		|| pass.full
 		|| pass.rematch
-		|| pass.resibling
+		|| pass.placement.any()
 		|| pass.recascade
 		|| !walk.subjects.is_empty()
 		|| walk.resolve == Some(node)
@@ -1869,7 +2068,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	// place can reach: the node when one tests the subject's, its subtree
 	// when one tests an ancestor's. Toggling a class on one child does not
 	// re-match every sibling and its whole subtree.
-	let (resibling, resibling_below) = if pass.resibling && n.pseudo.is_none() {
+	let (resibling, resibling_below) = if pass.placement.any() && n.pseudo.is_none() {
 		// `+` selectors see only the previous sibling: whether it changed.
 		let prev = pass.prev.map_or_default(|p| {
 			let mut hasher = FxHasher::default();
@@ -1879,7 +2078,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		let adjacent = std::mem::replace(&mut doc.nodes[node].style.cache.prev, prev) != prev;
 		doc.styles
 			.deps
-			.sibling_change(doc, node, adjacent, &walk.bloom)
+			.sibling_change(doc, node, pass.placement, adjacent, &walk.bloom)
 	} else {
 		(false, false)
 	};
@@ -1980,12 +2179,32 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		// or moved element (or a universal subject not tied to a keyed compound
 		// by `>` steps) re-matches its whole subtree.
 		let deps = &doc.styles.deps;
+		let same = sig == cache.sig;
+		// A `:has()` it anchors on an ancestor compound re-matches the
+		// descendants only when one of those compounds matches it differently
+		// than when they last re-matched for them. That is known while its
+		// own features stay (a change of them re-matches the descendants by
+		// itself, under other results) and the sheets do; a flagged element
+		// that is new, moved or re-matching everything below is not tested.
+		let kept = if same && !pass.full {
+			cache.has_results
+		} else {
+			0
+		};
+		let has_results = if !has_changed {
+			kept
+		} else if styled && !moved && !rematch_children {
+			deps.has_results(doc, node)
+		} else {
+			0
+		};
+		let has_flipped = has_changed && (has_results == 0 || has_results != kept);
 		if !rematch_children
 			&& (!styled
 				|| moved
-				|| (sig != cache.sig
+				|| (!same
 					&& !sig.descendant_subjects(&cache.sig, n.tag(), deps, node, &mut walk.subjects))
-				|| (has_changed && !sig.has_subjects(n.tag(), deps, node, &mut walk.subjects)))
+				|| (has_flipped && !sig.has_subjects(n.tag(), deps, node, &mut walk.subjects)))
 		{
 			rematch_children = true;
 		}
@@ -1995,7 +2214,18 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		// SVG elements may have presentational hints from changed attributes.
 		let hinted = n.tag().is_some_and(|t| t == Tag::Svg || t.is_svg_content());
 		rules_changed = cache.matched != matched;
-		if rules_changed || has_inline || cache.had_inline || hinted {
+		// With the same rules the cascade reads what it read before unless
+		// the inline declarations changed, which comes with `Dirty::CASCADE`
+		// (or as them appearing or going), or the presentational hints did,
+		// with the element's attributes (`Dirty::STYLE`). An element
+		// catching up after hiding with either still runs it, to start its
+		// CSS animations from the result.
+		let declares = has_inline || cache.had_inline || hinted;
+		if rules_changed
+			|| has_inline != cache.had_inline
+			|| (hinted && style_dirty)
+			|| (declares && pass.fresh)
+		{
 			need_cascade = true;
 		}
 		let cache = &mut doc.nodes[node].style.cache;
@@ -2003,6 +2233,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			cache.matched.clone_from(&matched);
 		}
 		cache.sig = sig;
+		cache.has_results = has_results;
 		cache.had_inline = has_inline;
 		matched.clear();
 		walk.matched = matched;
@@ -2064,11 +2295,12 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			.filter(|_| shares)
 			.and_then(|p| walk.shared_style(doc, node, p, blockify));
 		let reused = shared.is_some();
+		let mut reads_reset = false;
 		let new = if let Some(style) = shared {
 			Cascaded::Shared(style)
 		} else {
 			let hints = presentational_hints(n);
-			Cascaded::Own(cascade(&CascadeInput {
+			let input = CascadeInput {
 				matched: &n.style.cache.matched,
 				pseudo: None,
 				inline: n.inline.as_deref(),
@@ -2079,7 +2311,11 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 				blockify,
 				svg_content: n.tag().is_some_and(Tag::is_svg_content),
 				old_vars: styled.then_some(&n.style.base.vars),
-			}))
+				reads_reset: Cell::new(false),
+			};
+			let own = cascade(&input);
+			reads_reset = input.reads_reset.get();
+			Cascaded::Own(own)
 		};
 		let own_vars = parent_style
 			.as_deref()
@@ -2114,8 +2350,16 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			&& let Some(parent) = parent_style
 		{
 			let n = &doc.nodes[node];
-			let (style, viewport) = (Rc::clone(&n.style.base), doc.viewport);
-			walk.keep_shared(&n.style.cache.matched, parent, style, blockify, !styled, viewport);
+			let kept = Shared {
+				matched: Vec::new(),
+				parent,
+				reads_reset,
+				style: Rc::clone(&n.style.base),
+				blockify,
+				first: !styled,
+				viewport: doc.viewport,
+			};
+			walk.keep_shared(&n.style.cache.matched, kept);
 		}
 	} else if resume_animation {
 		let base = Rc::clone(&doc.nodes[node].style.base);
@@ -2222,21 +2466,35 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	if doc.styles.uses_position {
 		let edges = element_bounds(doc, node);
 		let old = std::mem::replace(&mut doc.nodes[node].style.cache.edges, edges);
-		if old != edges {
-			edge_changed.extend([old.0, old.1, edges.0, edges.1].into_iter().flatten());
+		// The elements that became or stopped being an end: an appended
+		// child leaves the first one as it is.
+		if old.0 != edges.0 {
+			edge_changed.extend([old.0, edges.0].into_iter().flatten());
+		}
+		if old.1 != edges.1 {
+			edge_changed.extend([old.1, edges.1].into_iter().flatten());
 		}
 	}
-	// `:nth-*` / `:*-of-type` invalidation: any change to the element children
-	// (order, tags, classes, attributes) re-matches all of them.
-	let marked = std::mem::take(&mut doc.nodes[node].style.cache.children_marked);
-	let siblings_changed = doc.styles.uses_siblings && (style_dirty || replay || marked) && {
-		let sig = sibling_signature(doc, node);
-		std::mem::replace(&mut doc.nodes[node].style.cache.siblings, sig) != sig
+	// `:nth-*` / `:*-of-type` / `+` invalidation: a change to the element
+	// children (order, tags, classes, attributes) reaches the children from
+	// the first one whose place changed on, and every child only where a
+	// selector counts siblings from the end. A marked child near the end of
+	// the list (an appended one) leaves the places before it unhashed; a
+	// removal, new sheets or a reveal hash them all.
+	let cache = &mut doc.nodes[node].style.cache;
+	let marked = std::mem::take(&mut cache.children_marked);
+	let marked_from = std::mem::replace(&mut cache.marked_from, usize::MAX);
+	let (shifted, resized) = if doc.styles.uses_siblings && (pass.full || replay || marked) {
+		let from = if pass.full || replay { 0 } else { marked_from };
+		sign_children(doc, node, from)
+	} else {
+		(None, false)
 	};
 	let plan = ChildPlan {
 		full: pass.full || replay_full,
 		rematch: rematch_children || replay_rematch,
-		siblings_changed,
+		shifted,
+		shifted_back: resized && doc.styles.deps.placed.after,
 		edge_changed,
 		change,
 		fresh: pass.fresh || replay,
@@ -2249,28 +2507,52 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 #[derive(Debug, Default)]
 struct ChildPlan {
 	/// Everything is recomputed.
-	full:             bool,
+	full:         bool,
 	/// Every descendant re-matches.
-	rematch:          bool,
-	/// The element children changed (`:nth-*`, `+`).
-	siblings_changed: bool,
+	rematch:      bool,
+	/// The index of the first child whose place changed
+	/// ([`sign_children`]): it and the children after it have other
+	/// siblings before them (`:nth-child()`, `+`).
+	shifted:      Option<usize>,
+	/// The element children changed and some selector counts them from the
+	/// end (`:nth-last-child()`): every child's place may have.
+	shifted_back: bool,
 	/// Children whose `:first-child` / `:last-child` state may have changed.
-	edge_changed:     SmallVec<[NodeId; 4]>,
+	edge_changed: SmallVec<[NodeId; 4]>,
 	/// What the element's restyle changed.
-	change:           Change,
+	change:       Change,
 	/// No before-change style for descendants catching up after hiding.
-	fresh:            bool,
+	fresh:        bool,
 	/// An explicit read includes hidden descendants.
-	force:            bool,
+	force:        bool,
 }
 
 impl ChildPlan {
-	/// How the walk reaches `child`, after element sibling `prev`.
-	fn pass(&self, child: NodeId, prev: Option<NodeId>) -> Pass {
+	/// Whether it reaches no child: each is entered for its own marks only.
+	fn idle(&self) -> bool {
+		!(self.full
+			|| self.rematch
+			|| self.shifted.is_some()
+			|| self.shifted_back
+			|| !self.edge_changed.is_empty()
+			|| self.change.changed
+			|| self.change.inherit
+			|| !self.change.vars.is_empty()
+			|| self.fresh
+			|| self.force)
+	}
+
+	/// How the walk reaches `child`, the `index`th of the child list, after
+	/// element sibling `prev`.
+	fn pass(&self, child: NodeId, index: usize, prev: Option<NodeId>) -> Pass {
 		Pass {
 			full: self.full,
 			rematch: self.full || self.rematch,
-			resibling: self.siblings_changed || self.edge_changed.contains(&child),
+			placement: Placement {
+				edge:   self.edge_changed.contains(&child),
+				before: self.shifted.is_some_and(|from| index >= from),
+				after:  self.shifted_back,
+			},
 			prev,
 			recascade: self.full || self.change.inherit,
 			prune: if self.full { None } else { self.change.prune },
@@ -2285,14 +2567,17 @@ impl ChildPlan {
 /// A node whose children the walk is in ([`visit`]).
 #[derive(Debug)]
 struct Frame {
-	node: NodeId,
+	node:    NodeId,
 	/// Its child count: visiting a child can change that child's generated
 	/// children, but never this sibling list (the host's generated children
 	/// were synchronized when it was entered).
-	len:  usize,
+	len:     usize,
 	/// The index of the child the walk enters next.
-	next: usize,
-	kind: FrameKind,
+	next:    usize,
+	/// The walk entered the child before `next` ([`enter`]): its style may
+	/// have changed.
+	entered: bool,
+	kind:    FrameKind,
 }
 
 /// What a [`Frame`] enters its node's children with.
@@ -2308,6 +2593,9 @@ enum FrameKind {
 		prev:     Option<NodeId>,
 		/// The list items visited (`::marker` ordinals).
 		ordinal:  usize,
+		/// A child was a list item when the walk last left the children
+		/// ([`NodeCache::lists`]): every child's `display` is read.
+		lists:    bool,
 	},
 	/// A generated node's children, all entered with `pass`.
 	Generated { pass: Pass },
@@ -2316,30 +2604,54 @@ enum FrameKind {
 impl Frame {
 	/// Enters element `node`'s children as `plan` says, adding its features
 	/// to the bloom filter.
+	///
+	/// When nothing reaches the children but their own marks (an idle
+	/// `plan`, no active subject, no demand read) and none is a list item to
+	/// number, the walk starts at the first marked child
+	/// ([`NodeCache::dirty_from`]) instead of the first: the children before
+	/// it would all be skipped ([`untouched`]). The element sibling before
+	/// it is found from there; no list item stands before it.
 	fn element(
-		doc: &Document,
+		doc: &mut Document,
 		node: NodeId,
 		plan: ChildPlan,
 		subjects: usize,
 		walk: &mut Walk,
 	) -> Self {
-		let n = &doc.nodes[node];
+		let n = &mut doc.nodes[node];
+		// Every marked child is entered from here: the bound starts over.
+		let from = std::mem::replace(&mut n.style.cache.dirty_from, usize::MAX);
+		let lists = n.style.cache.lists;
+		let len = n.children.len();
 		walk.bloom.push(n);
-		let kind = FrameKind::Element { plan, subjects, prev: None, ordinal: 0 };
-		Self { node, len: n.children.len(), next: 0, kind }
+		let marked_only = plan.idle() && !lists && walk.subjects.is_empty() && walk.resolve.is_none();
+		let next = if marked_only { from.min(len) } else { 0 };
+		let prev = doc.nodes[node].children[..next]
+			.iter()
+			.rev()
+			.copied()
+			.find(|&c| {
+				let c = &doc.nodes[c];
+				c.pseudo.is_none() && !c.is_text()
+			});
+		let kind = FrameKind::Element { plan, subjects, prev, ordinal: 0, lists };
+		Self { node, len, next, entered: false, kind }
 	}
 
 	/// Finishes the child visited last (its subtree is done) and returns the
 	/// next one with how the walk reaches it, if any.
 	fn next_child(&mut self, doc: &mut Document) -> Option<(NodeId, Pass)> {
 		if self.next > 0
-			&& let FrameKind::Element { prev, ordinal, .. } = &mut self.kind
+			&& let FrameKind::Element { prev, ordinal, lists, .. } = &mut self.kind
 		{
 			let child = doc.nodes[self.node].children[self.next - 1];
 			let c = &doc.nodes[child];
 			if c.pseudo.is_none() && !c.is_text() {
 				*prev = Some(child);
-				if c.style.computed.is(Property::Display, Keyword::ListItem) {
+				// With no list item among the children before this walk, only
+				// a child it restyled can be one.
+				if (*lists || self.entered) && c.style.computed.is(Property::Display, Keyword::ListItem)
+				{
 					*ordinal += 1;
 					renumber_marker(doc, child, *ordinal);
 				}
@@ -2348,10 +2660,11 @@ impl Frame {
 		if self.next == self.len {
 			return None;
 		}
-		let child = doc.nodes[self.node].children[self.next];
+		let index = self.next;
+		let child = doc.nodes[self.node].children[index];
 		self.next += 1;
 		let pass = match &self.kind {
-			FrameKind::Element { plan, prev, .. } => plan.pass(child, *prev),
+			FrameKind::Element { plan, prev, .. } => plan.pass(child, index, *prev),
 			FrameKind::Generated { pass } => *pass,
 		};
 		Some((child, pass))
@@ -2361,44 +2674,137 @@ impl Frame {
 	/// features from the bloom filter and the descendant invalidation
 	/// subjects it pushed.
 	fn leave(self, doc: &mut Document, walk: &mut Walk) {
-		if let FrameKind::Element { subjects, .. } = self.kind {
+		if let FrameKind::Element { subjects, ordinal, .. } = self.kind {
 			walk.bloom.pop(&doc.nodes[self.node]);
 			walk.subjects.truncate(subjects);
+			doc.nodes[self.node].style.cache.lists = ordinal > 0;
 		}
 		clear_style_flags(doc, self.node);
 	}
 }
 
-/// Records that element `node`, just marked for restyle
-/// ([`Document::mark_style`]), may have changed its parent's
-/// [`sibling_signature`]: insertions and tested class and attribute changes
-/// mark the child, removals the parent itself ([`children_changed`]), so a
-/// parent with neither keeps its signature without hashing its children.
+/// How far from the end of its parent's child list [`child_marked`] looks
+/// for the marked child (an appended one stands before a generated
+/// `::after` at most).
+const MARKED_TAIL: usize = 4;
+
+/// The index of `child` in `children` when it is among the last
+/// [`MARKED_TAIL`], else 0: a lower bound on it found without walking the
+/// list (children are added at the end).
+fn tail_index(children: &[NodeId], child: NodeId) -> usize {
+	children
+		.iter()
+		.rev()
+		.take(MARKED_TAIL)
+		.position(|&c| c == child)
+		.map_or(0, |back| children.len() - 1 - back)
+}
+
+/// Records that `node`, just marked for restyle
+/// ([`Document::mark_style`]), is a marked child of its parent
+/// ([`NodeCache::dirty_from`]) and, when it is an element, may have changed
+/// the places of its parent's children ([`sign_children`]): insertions and
+/// tested class and attribute changes mark the child, removals the parent
+/// itself ([`children_changed`]), so a parent with neither keeps its
+/// children's places without hashing them. A child found near the end of
+/// the list leaves the children before it alone; any other has the walk
+/// start at the first one and all the places hashed, without looking for
+/// it.
 pub(crate) fn child_marked(nodes: &mut Nodes, node: NodeId) {
 	let n = &nodes[node];
-	if n.pseudo.is_none()
-		&& !n.is_text()
-		&& let Some(parent) = n.parent
-	{
-		nodes[parent].style.cache.children_marked = true;
+	let Some(parent) = n.parent else {
+		return;
+	};
+	let element = n.pseudo.is_none() && !n.is_text();
+	let at = tail_index(&nodes[parent].children, node);
+	let cache = &mut nodes[parent].style.cache;
+	cache.dirty_from = cache.dirty_from.min(at);
+	if element {
+		cache.children_marked = true;
+		cache.marked_from = cache.marked_from.min(at);
 	}
 }
 
-/// Hash of `parent`'s element children in order with the features structural
-/// selectors test on siblings: identity and tag (`:nth-*`, `:*-of-type`),
-/// and only the classes, attributes and state flags a `+` step's sibling or
-/// an `of S` filter tests ([`matching::AncestorDeps::sibling_classes`]), so
-/// a class no such selector names (a pane shown or hidden) changes nothing.
-fn sibling_signature(doc: &Document, parent: NodeId) -> u64 {
-	let mut hasher = FxHasher::default();
-	for &c in &doc.nodes[parent].children {
-		let n = &doc.nodes[c];
-		if n.pseudo.is_some() || n.is_text() {
+/// [`child_marked`] for `child` just inserted at `index` of `parent`'s
+/// children ([`Document::insert_before`]): nothing before it changed.
+pub(crate) fn child_inserted(nodes: &mut Nodes, parent: NodeId, child: NodeId, index: usize) {
+	let n = &nodes[child];
+	let element = n.pseudo.is_none() && !n.is_text();
+	let cache = &mut nodes[parent].style.cache;
+	cache.dirty_from = cache.dirty_from.min(index);
+	if element {
+		cache.children_marked = true;
+		cache.marked_from = cache.marked_from.min(index);
+	}
+}
+
+/// Records that `child` of `parent` has a style flag set (it is marked, or
+/// a node below it is): the walk enters `parent`'s children from it at the
+/// latest ([`NodeCache::dirty_from`]). Every writer of `Dirty::STYLE`,
+/// `CASCADE`, `ANIMATED` or `DESCENDANT` calls it for the node it flags.
+pub(crate) fn child_dirty(nodes: &mut Nodes, parent: NodeId, child: NodeId) {
+	let n = &nodes[parent];
+	if n.style.cache.dirty_from == 0 {
+		return;
+	}
+	let at = tail_index(&n.children, child);
+	let cache = &mut nodes[parent].style.cache;
+	cache.dirty_from = cache.dirty_from.min(at);
+}
+
+/// Hashes `parent`'s element children from child index `from` on, in order,
+/// each with the features structural selectors test on siblings and chained
+/// to the one before it, into their places ([`NodeCache::place`]): identity
+/// and tag (`:nth-*`, `:*-of-type`), and only the classes, attributes and
+/// state flags a `+` step's sibling or an `of S` filter tests
+/// ([`matching::AncestorDeps::sibling_classes`]), so a class no such
+/// selector names (a pane shown or hidden) changes nothing.
+///
+/// The children before `from` keep their places: the caller knows nothing
+/// before it came, went or changed a tested feature since they were hashed
+/// (0 hashes every child; so does an element before `from` that was never
+/// hashed). Returns the index of the first child whose place changed, none
+/// when no place did, and whether the last element child's place (the
+/// parent's [`NodeCache::siblings`]) changed: a child came or went, or one
+/// changed a tested feature.
+fn sign_children(doc: &mut Document, parent: NodeId, from: usize) -> (Option<usize>, bool) {
+	let len = doc.nodes[parent].children.len();
+	let from = from.min(len);
+	// The chain goes on from the last element before `from`.
+	let seed = doc.nodes[parent].children[..from]
+		.iter()
+		.rev()
+		.map(|&c| &doc.nodes[c])
+		.find(|c| c.pseudo.is_none() && !c.is_text())
+		.map(|c| c.style.cache.place);
+	let (start, mut place) = match seed {
+		Some(0) => (0, 0),
+		Some(place) => (from, place),
+		None => (from, 0),
+	};
+	let mut first = None;
+	for index in start..len {
+		let child = doc.nodes[parent].children[index];
+		let c = &doc.nodes[child];
+		if c.pseudo.is_some() || c.is_text() {
 			continue;
 		}
-		hash_sibling(doc, c, &mut hasher);
+		let mut hasher = FxHasher::default();
+		place.hash(&mut hasher);
+		hash_sibling(doc, child, &mut hasher);
+		// 0 stands for a child never hashed.
+		place = hasher.finish() | 1;
+		let cache = &mut doc.nodes[child].style.cache;
+		if cache.place != place {
+			cache.place = place;
+			if first.is_none() {
+				first = Some(index);
+			}
+		}
 	}
-	hasher.finish()
+	let last = &mut doc.nodes[parent].style.cache.siblings;
+	let resized = std::mem::replace(last, place) != place;
+	(first, resized)
 }
 
 /// Hashes element `c` as selectors testing it as a sibling see it: its
@@ -2464,7 +2870,7 @@ fn enter_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool)
 	let pass = Pass {
 		full:           pass.full,
 		rematch:        false,
-		resibling:      false,
+		placement:      Placement::default(),
 		prev:           None,
 		recascade:      change.inherit || pass.full,
 		prune:          None,
@@ -2474,7 +2880,7 @@ fn enter_generated(doc: &mut Document, node: NodeId, pass: Pass, animated: bool)
 		force:          pass.force,
 	};
 	let len = doc.nodes[node].children.len();
-	Some(Frame { node, len, next: 0, kind: FrameKind::Generated { pass } })
+	Some(Frame { node, len, next: 0, entered: false, kind: FrameKind::Generated { pass } })
 }
 
 /// Applies `node`'s animation overlay onto its base without a restyle (value
@@ -2485,6 +2891,12 @@ pub(crate) fn slot_restyle(doc: &mut Document, node: NodeId) -> Rc<ComputedStyle
 	let mut effective = (*n.style.base).clone();
 	cascade::apply_overlay(&mut effective, n.anim.overlay(), doc.viewport);
 	let new = Rc::new(effective);
+	// The walk numbers list markers only where it knows of a list item.
+	if new.is(Property::Display, Keyword::ListItem)
+		&& let Some(parent) = doc.nodes[node].parent
+	{
+		doc.nodes[parent].style.cache.lists = true;
+	}
 	let old = std::mem::replace(&mut doc.nodes[node].style.computed, Rc::clone(&new));
 	for i in 0..doc.nodes[node].children.len() {
 		let c = doc.nodes[node].children[i];
@@ -2928,6 +3340,7 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 		blockify:    false,
 		svg_content: n.tag().is_some_and(Tag::is_svg_content),
 		old_vars:    Some(&base.vars),
+		reads_reset: Cell::new(false),
 	};
 	let vars = cascade::custom_vars(&input);
 	if Rc::ptr_eq(&vars, &base.vars) {
@@ -2993,6 +3406,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 			blockify,
 			svg_content: false,
 			old_vars: None,
+			reads_reset: Cell::new(false),
 		})
 	};
 	let rendered = !host.is(Property::Display, Keyword::None);
@@ -3628,5 +4042,567 @@ pub(crate) fn viewport_changed(doc: &mut Document, old: gfx::Size) {
 		} else if s.computed.reads_viewport {
 			doc.mark_animated(node);
 		}
+	}
+}
+
+/// Incremental restyles: what a change re-matches, and that what the walk
+/// keeps between restyles (child places, list flags, `:has()` argument
+/// groups, resolved declarations) follows every change it depends on.
+#[cfg(test)]
+#[allow(clippy::float_cmp, reason = "tests compare exact px values")]
+mod incremental {
+	use std::{ops::Range, rc::Rc, sync::Arc};
+
+	use super::{ComputedStyle, restyle};
+	use crate::{
+		Document, ElementState, FlushTimes, NodeId, NodeKind, SpellChecker, Tag,
+		css::{Property, PseudoElement},
+	};
+
+	/// A spelling service that finds nothing.
+	struct NoMisspellings;
+
+	impl SpellChecker for NoMisspellings {
+		fn check(&self, _: &str) -> Vec<Range<usize>> {
+			Vec::new()
+		}
+
+		fn guesses(&self, _: &str, _: Range<usize>) -> Vec<String> {
+			Vec::new()
+		}
+
+		fn learn(&self, _: &str) {}
+
+		fn ignore(&self, _: &str) {}
+	}
+
+	/// A document with one author sheet (asserting it parses cleanly).
+	fn doc_with(css: &str) -> Document {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet("test.css", css);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc
+	}
+
+	/// Appends an element with classes to `parent`.
+	fn el(doc: &mut Document, parent: NodeId, tag: Tag, classes: &str) -> NodeId {
+		let node = doc.create(tag);
+		for class in classes.split_whitespace() {
+			doc.add_class(node, class);
+		}
+		doc.append(parent, node);
+		node
+	}
+
+	/// `count` rows appended to a new list in the body.
+	fn list_of(doc: &mut Document, count: usize) -> (NodeId, Vec<NodeId>) {
+		let body = doc.body();
+		let list = el(doc, body, Tag::Div, "");
+		let rows = (0..count).map(|_| el(doc, list, Tag::Div, "row")).collect();
+		(list, rows)
+	}
+
+	/// The node's computed style after a restyle.
+	fn computed(doc: &mut Document, node: NodeId) -> Rc<ComputedStyle> {
+		restyle(doc);
+		Rc::clone(&doc.node(node).style.computed)
+	}
+
+	/// A length of the node's computed style in px, after a restyle.
+	fn px(doc: &mut Document, node: NodeId, p: Property) -> f32 {
+		computed(doc, node).px(p, 0.0)
+	}
+
+	/// The red channel of a color of the node's computed style, after a
+	/// restyle.
+	fn red(doc: &mut Document, node: NodeId, p: Property) -> u8 {
+		computed(doc, node).color(p).to_rgba8().rgb().0[0]
+	}
+
+	/// Restyles and starts counting restyled elements.
+	fn settle(doc: &mut Document) {
+		restyle(doc);
+		doc.flush_times = FlushTimes::default();
+	}
+
+	/// Restyles; how many elements matched or cascaded since [`settle`].
+	fn restyled(doc: &mut Document) -> u64 {
+		restyle(doc);
+		doc.flush_times.restyled
+	}
+
+	/// The text of `item`'s list marker.
+	fn marker(doc: &Document, item: NodeId) -> Option<String> {
+		let marker = doc
+			.children(item)
+			.iter()
+			.copied()
+			.find(|&c| doc.node(c).pseudo == Some(PseudoElement::Marker))?;
+		let &text = doc.children(marker).first()?;
+		match &doc.node(text).kind {
+			NodeKind::Text(text) => Some(text.clone()),
+			NodeKind::Element(_) => None,
+		}
+	}
+
+	/// An appended child restyles itself and the child that stops being the
+	/// last one, however many came before; the others keep their style.
+	#[test]
+	fn an_appended_child_leaves_the_earlier_ones_alone() {
+		let mut doc = doc_with(
+			".row{margin-left:1px} .row:nth-child(even){margin-left:2px} .row+.row{margin-top:3px} \
+			 .row:last-child{padding-left:4px}",
+		);
+		let (list, rows) = list_of(&mut doc, 30);
+		let kept = computed(&mut doc, rows[5]);
+		assert_eq!(px(&mut doc, rows[29], Property::PaddingLeft), 4.0);
+		settle(&mut doc);
+		let new = el(&mut doc, list, Tag::Div, "row");
+		assert_eq!(restyled(&mut doc), 2, "the new row and the one that was last");
+		assert!(Rc::ptr_eq(&kept, &doc.node(rows[5]).style.computed), "an earlier row is kept");
+		assert_eq!(px(&mut doc, rows[29], Property::PaddingLeft), 0.0, "no longer the last");
+		assert_eq!(px(&mut doc, rows[29], Property::MarginLeft), 2.0);
+		assert_eq!(px(&mut doc, new, Property::PaddingLeft), 4.0);
+		assert_eq!(px(&mut doc, new, Property::MarginLeft), 1.0, "the 31st: odd");
+		assert_eq!(px(&mut doc, new, Property::MarginTop), 3.0, "after a row");
+	}
+
+	/// An insertion re-matches the children after it where a selector counts
+	/// from the start, none before it; so does a removal.
+	#[test]
+	fn an_insertion_re_matches_the_children_after_it() {
+		let mut doc = doc_with(".row:nth-child(even){margin-left:2px}");
+		let (list, rows) = list_of(&mut doc, 10);
+		let kept = computed(&mut doc, rows[5]);
+		assert_eq!(px(&mut doc, rows[6], Property::MarginLeft), 0.0, "the 7th");
+		settle(&mut doc);
+		let new = doc.create(Tag::Div);
+		doc.add_class(new, "row");
+		doc.insert_before(list, new, Some(rows[6]));
+		assert_eq!(restyled(&mut doc), 5, "the new row and the four after it");
+		assert!(Rc::ptr_eq(&kept, &doc.node(rows[5]).style.computed));
+		assert_eq!(px(&mut doc, rows[6], Property::MarginLeft), 2.0, "now the 8th");
+		assert_eq!(px(&mut doc, rows[7], Property::MarginLeft), 0.0);
+		settle(&mut doc);
+		doc.remove(new);
+		assert_eq!(restyled(&mut doc), 5, "the parent (a removal re-checks it) and the four");
+		assert_eq!(px(&mut doc, rows[6], Property::MarginLeft), 0.0, "the 7th again");
+	}
+
+	/// A selector counting from the end reaches the children before a change.
+	#[test]
+	fn counting_from_the_end_reaches_the_children_before_a_change() {
+		let mut doc = doc_with(".row:nth-last-child(2){padding-left:3px}");
+		let (list, rows) = list_of(&mut doc, 6);
+		assert_eq!(px(&mut doc, rows[4], Property::PaddingLeft), 3.0);
+		let new = el(&mut doc, list, Tag::Div, "row");
+		assert_eq!(px(&mut doc, rows[5], Property::PaddingLeft), 3.0, "now the second to last");
+		assert_eq!(px(&mut doc, rows[4], Property::PaddingLeft), 0.0);
+		doc.remove(new);
+		assert_eq!(px(&mut doc, rows[4], Property::PaddingLeft), 3.0, "the second to last again");
+		assert_eq!(px(&mut doc, rows[5], Property::PaddingLeft), 0.0);
+	}
+
+	/// A change near the end of a list hashes the places from it on, going
+	/// on from the place before it: the next row still sees its previous
+	/// sibling change. A change further up hashes them all.
+	#[test]
+	fn a_change_near_the_end_reaches_the_next_sibling() {
+		let mut doc = doc_with(".on+.row{margin-left:5px}");
+		let (list, rows) = list_of(&mut doc, 6);
+		restyle(&mut doc);
+		doc.add_class(rows[5], "on");
+		restyle(&mut doc);
+		let last = el(&mut doc, list, Tag::Div, "row");
+		assert_eq!(px(&mut doc, last, Property::MarginLeft), 5.0, "after the `.on` row");
+		doc.remove_class(rows[5], "on");
+		assert_eq!(px(&mut doc, last, Property::MarginLeft), 0.0, "the `.on` went");
+		settle(&mut doc);
+		doc.add_class(rows[1], "on");
+		assert_eq!(restyled(&mut doc), 2, "the row and the one after it");
+		assert_eq!(px(&mut doc, rows[2], Property::MarginLeft), 5.0);
+	}
+
+	/// Only the children that become or stop being an end re-match
+	/// `:first-child`, `:last-child` and `:only-child`.
+	#[test]
+	fn ends_follow_insertions_and_removals() {
+		let mut doc = doc_with(
+			".row:first-child{margin-left:1px} .row:last-child{margin-right:1px} \
+			 .row:only-child{padding-left:2px}",
+		);
+		let (list, rows) = list_of(&mut doc, 5);
+		let first = computed(&mut doc, rows[0]);
+		settle(&mut doc);
+		let last = el(&mut doc, list, Tag::Div, "row");
+		assert_eq!(restyled(&mut doc), 2, "the new row and the one that was last");
+		assert!(Rc::ptr_eq(&first, &doc.node(rows[0]).style.computed), "still the first");
+		assert_eq!(px(&mut doc, rows[4], Property::MarginRight), 0.0);
+		assert_eq!(px(&mut doc, last, Property::MarginRight), 1.0);
+		settle(&mut doc);
+		let front = doc.create(Tag::Div);
+		doc.add_class(front, "row");
+		doc.insert_before(list, front, Some(rows[0]));
+		assert_eq!(restyled(&mut doc), 2, "the new row and the one that was first");
+		assert_eq!(px(&mut doc, rows[0], Property::MarginLeft), 0.0);
+		assert_eq!(px(&mut doc, front, Property::MarginLeft), 1.0);
+		doc.remove(front);
+		assert_eq!(px(&mut doc, rows[0], Property::MarginLeft), 1.0, "the first again");
+		for &row in &rows[1..] {
+			doc.remove(row);
+		}
+		doc.remove(last);
+		assert_eq!(px(&mut doc, rows[0], Property::PaddingLeft), 2.0, "the only child");
+		let second = el(&mut doc, list, Tag::Div, "row");
+		assert_eq!(px(&mut doc, rows[0], Property::PaddingLeft), 0.0);
+		assert_eq!(px(&mut doc, second, Property::MarginRight), 1.0);
+	}
+
+	/// A `:has()` an ancestor anchors is left alone by a change its argument
+	/// cannot match and follows the ones it can: a class, an attribute
+	/// value, an element inside what comes or goes.
+	#[test]
+	fn has_heeds_only_what_its_argument_can_match() {
+		let mut doc = doc_with(
+			".dock:has(.work) .seg{margin-left:1px} .dock:has([data-role='w']) .seg{margin-top:1px} \
+			 .row{padding-left:1px}",
+		);
+		let body = doc.body();
+		let dock = el(&mut doc, body, Tag::Div, "dock");
+		let log = el(&mut doc, dock, Tag::Div, "log");
+		let bar = el(&mut doc, dock, Tag::Div, "bar");
+		let seg = el(&mut doc, bar, Tag::Div, "seg");
+		for _ in 0..20 {
+			el(&mut doc, log, Tag::Div, "row");
+		}
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 0.0);
+		settle(&mut doc);
+		let row = el(&mut doc, log, Tag::Div, "row");
+		assert_eq!(restyled(&mut doc), 1, "a row no argument can match: the row alone");
+		doc.add_class(row, "work");
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 1.0);
+		doc.remove_class(row, "work");
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 0.0);
+		doc.set_attr(row, "data-role", "w");
+		assert_eq!(px(&mut doc, seg, Property::MarginTop), 1.0);
+		doc.set_attr(row, "data-role", "x");
+		assert_eq!(px(&mut doc, seg, Property::MarginTop), 0.0, "another value");
+		// Inside an element the argument does not match.
+		let wrap = doc.create(Tag::Div);
+		el(&mut doc, wrap, Tag::Div, "work");
+		doc.append(log, wrap);
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 1.0, "came with its parent");
+		doc.remove(wrap);
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 0.0, "went with it");
+		// Among more elements than a change looks at.
+		let wide = doc.create(Tag::Div);
+		el(&mut doc, wide, Tag::Div, "work");
+		for _ in 0..80 {
+			el(&mut doc, wide, Tag::Div, "");
+		}
+		doc.append(log, wide);
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 1.0);
+		doc.remove(wide);
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 0.0);
+	}
+
+	/// An argument a later sheet adds is heeded for an element last marked
+	/// before it was there.
+	#[test]
+	fn has_arguments_of_a_later_sheet_are_heeded() {
+		let mut doc = doc_with(".dock:has(.work) .seg{margin-left:1px}");
+		let body = doc.body();
+		let dock = el(&mut doc, body, Tag::Div, "dock");
+		let log = el(&mut doc, dock, Tag::Div, "log");
+		let seg = el(&mut doc, dock, Tag::Div, "seg");
+		let late = el(&mut doc, log, Tag::Div, "late");
+		restyle(&mut doc);
+		let errors = doc.add_sheet("late.css", ".dock:has(.late) .seg{margin-top:2px}");
+		assert!(errors.is_empty(), "{errors:?}");
+		assert_eq!(px(&mut doc, seg, Property::MarginTop), 2.0);
+		doc.remove_class(late, "late");
+		assert_eq!(px(&mut doc, seg, Property::MarginTop), 0.0);
+	}
+
+	/// Markers are numbered across the items a walk does not restyle, and a
+	/// list that had no item notices its first.
+	#[test]
+	fn list_markers_follow_items_that_come_and_go() {
+		let mut doc = doc_with(".plain{display:block}");
+		let body = doc.body();
+		let list = el(&mut doc, body, Tag::Ol, "");
+		let a = el(&mut doc, list, Tag::Li, "plain");
+		let b = el(&mut doc, list, Tag::Li, "plain");
+		let c = el(&mut doc, list, Tag::Li, "plain");
+		restyle(&mut doc);
+		assert_eq!(marker(&doc, b), None);
+		doc.remove_class(b, "plain");
+		restyle(&mut doc);
+		assert_eq!(marker(&doc, b).as_deref(), Some("1. "), "the first item of the list");
+		doc.remove_class(a, "plain");
+		restyle(&mut doc);
+		assert_eq!(marker(&doc, a).as_deref(), Some("1. "));
+		assert_eq!(marker(&doc, b).as_deref(), Some("2. "), "renumbered without a restyle");
+		doc.add_class(a, "plain");
+		doc.add_class(b, "plain");
+		restyle(&mut doc);
+		doc.remove_class(c, "plain");
+		restyle(&mut doc);
+		assert_eq!(marker(&doc, c).as_deref(), Some("1. "), "the first item again");
+	}
+
+	/// A re-match that finds what it found before keeps the style, inline
+	/// declarations included; each input of the cascade that changes
+	/// replaces it.
+	#[test]
+	fn a_kept_style_follows_every_input() {
+		let mut doc = doc_with(
+			".p{color:rgb(1,0,0)} .p.warm{color:rgb(2,0,0)} .c{margin-left:1px} \
+			 .c.on{margin-left:2px} .c:hover{margin-left:3px} .c+.c{margin-top:4px} \
+			 .c:nth-child(3){padding-left:5px}",
+		);
+		let body = doc.body();
+		let p = el(&mut doc, body, Tag::Div, "p");
+		let c1 = el(&mut doc, p, Tag::Div, "c");
+		let c2 = el(&mut doc, p, Tag::Div, "c");
+		doc.style(c1).set(Property::Top, 4.0);
+		let kept = [computed(&mut doc, c1), computed(&mut doc, c2)];
+		// The same inputs.
+		doc.mark_style(c1);
+		doc.mark_style(c2);
+		restyle(&mut doc);
+		assert!(Rc::ptr_eq(&kept[0], &doc.node(c1).style.computed), "inline style and all");
+		assert!(Rc::ptr_eq(&kept[1], &doc.node(c2).style.computed));
+		// The parent's inherited values.
+		doc.add_class(p, "warm");
+		assert_eq!(red(&mut doc, c1, Property::Color), 2);
+		assert_eq!(red(&mut doc, c2, Property::Color), 2);
+		assert!(!Rc::ptr_eq(&kept[1], &doc.node(c2).style.computed));
+		assert_eq!(px(&mut doc, c1, Property::Top), 4.0);
+		// Its classes and state.
+		doc.add_class(c2, "on");
+		assert_eq!(px(&mut doc, c2, Property::MarginLeft), 2.0);
+		doc.node_mut(c2)
+			.element_state
+			.set(ElementState::HOVER, true);
+		doc.mark_style(c2);
+		assert_eq!(px(&mut doc, c2, Property::MarginLeft), 3.0);
+		// Its inline declarations, re-matched at once.
+		doc.style(c1).set(Property::Top, 9.0);
+		doc.mark_style(c1);
+		assert_eq!(px(&mut doc, c1, Property::Top), 9.0);
+		doc.style(c1).clear(Property::Top);
+		doc.mark_style(c1);
+		assert_eq!(computed(&mut doc, c1).px_opt(Property::Top, 0.0), None);
+		doc.style(c1).set(Property::Top, 4.0);
+		assert_eq!(px(&mut doc, c1, Property::Top), 4.0);
+		// Its siblings.
+		assert_eq!(px(&mut doc, c1, Property::MarginTop), 0.0);
+		let c3 = el(&mut doc, p, Tag::Div, "c");
+		assert_eq!(px(&mut doc, c3, Property::PaddingLeft), 5.0);
+		let front = doc.create(Tag::Div);
+		doc.add_class(front, "c");
+		doc.insert_before(p, front, Some(c1));
+		assert_eq!(px(&mut doc, c1, Property::MarginTop), 4.0, "after an element now");
+		assert_eq!(px(&mut doc, c1, Property::Top), 4.0);
+		assert_eq!(px(&mut doc, c2, Property::PaddingLeft), 5.0, "the third now");
+		assert_eq!(px(&mut doc, c3, Property::PaddingLeft), 0.0);
+	}
+
+	/// A declaration resolved once per custom properties and scheme follows
+	/// the scheme, the properties and its own text.
+	#[test]
+	fn resolved_declarations_follow_scheme_properties_and_text() {
+		let mut doc = doc_with(
+			".p{--bg:light-dark(#0a0000,#140000);--k1:#280000;--k2:#320000} \
+			 .p.dark{color-scheme:dark} .p.alt{--bg:#1e0000} .c{background-color:var(--bg)}",
+		);
+		let body = doc.body();
+		let p = el(&mut doc, body, Tag::Div, "p");
+		let c = el(&mut doc, p, Tag::Div, "c");
+		let twin = el(&mut doc, p, Tag::Div, "c");
+		let bg = |doc: &mut Document, node: NodeId| red(doc, node, Property::BackgroundColor);
+		assert_eq!([bg(&mut doc, c), bg(&mut doc, twin)], [10, 10]);
+		for _ in 0..2 {
+			doc.add_class(p, "dark");
+			assert_eq!([bg(&mut doc, c), bg(&mut doc, twin)], [20, 20]);
+			doc.remove_class(p, "dark");
+			assert_eq!([bg(&mut doc, c), bg(&mut doc, twin)], [10, 10]);
+		}
+		doc.add_class(p, "alt");
+		assert_eq!(bg(&mut doc, c), 30);
+		doc.remove_class(p, "alt");
+		assert_eq!(bg(&mut doc, c), 10);
+		doc.style(c).text(Property::BackgroundColor, "var(--k1)");
+		assert_eq!(bg(&mut doc, c), 40);
+		doc.style(c).text(Property::BackgroundColor, "var(--k2)");
+		assert_eq!(bg(&mut doc, c), 50, "other text of the same length");
+		assert_eq!(bg(&mut doc, twin), 10, "the rule's declaration is another");
+	}
+
+	/// The children of rows that differ in their own boxes take one style;
+	/// not under a row with another value to inherit, nor a child that
+	/// takes a reset value from its row.
+	#[test]
+	fn cousins_share_what_their_parents_agree_on() {
+		let mut doc = doc_with(".c{margin-left:1px} .k{top:inherit} .warm{color:rgb(2,0,0)}");
+		let body = doc.body();
+		let rows: Vec<NodeId> = (0..3).map(|_| el(&mut doc, body, Tag::Div, "")).collect();
+		for (&row, top) in rows.iter().zip([4.0_f32, 9.0, 14.0]) {
+			doc.style(row).set(Property::Top, top);
+		}
+		doc.add_class(rows[2], "warm");
+		let plain: Vec<NodeId> = rows
+			.iter()
+			.map(|&row| el(&mut doc, row, Tag::Div, "c"))
+			.collect();
+		let keyed: Vec<NodeId> = rows
+			.iter()
+			.map(|&row| el(&mut doc, row, Tag::Div, "k"))
+			.collect();
+		restyle(&mut doc);
+		let base = |doc: &Document, node: NodeId| Rc::clone(&doc.node(node).style.base);
+		assert!(Rc::ptr_eq(&base(&doc, plain[0]), &base(&doc, plain[1])), "rows apart in `top`");
+		assert!(!Rc::ptr_eq(&base(&doc, plain[0]), &base(&doc, plain[2])), "another color");
+		assert_eq!(red(&mut doc, plain[2], Property::Color), 2);
+		assert_eq!(px(&mut doc, plain[1], Property::MarginLeft), 1.0);
+		assert_eq!(px(&mut doc, keyed[0], Property::Top), 4.0);
+		assert_eq!(px(&mut doc, keyed[1], Property::Top), 9.0, "its own row's");
+		assert_eq!(px(&mut doc, keyed[2], Property::Top), 14.0);
+	}
+
+	/// A marked child is entered wherever it stands by the time of the
+	/// walk: after children before it left, with others marked far from the
+	/// end, below a late child, and for an inline write.
+	#[test]
+	fn marked_children_are_entered_after_the_list_shifts() {
+		let mut doc = doc_with(".on{margin-left:1px}");
+		let (list, rows) = list_of(&mut doc, 10);
+		restyle(&mut doc);
+		doc.add_class(rows[9], "on");
+		doc.remove(rows[0]);
+		assert_eq!(px(&mut doc, rows[9], Property::MarginLeft), 1.0, "moved down after its mark");
+		doc.add_class(rows[2], "on");
+		doc.add_class(rows[8], "on");
+		assert_eq!(px(&mut doc, rows[2], Property::MarginLeft), 1.0, "far from the end");
+		assert_eq!(px(&mut doc, rows[8], Property::MarginLeft), 1.0);
+		let deep = el(&mut doc, rows[9], Tag::Div, "");
+		restyle(&mut doc);
+		doc.add_class(deep, "on");
+		let front = doc.create(Tag::Div);
+		doc.insert_before(list, front, Some(rows[1]));
+		assert_eq!(px(&mut doc, deep, Property::MarginLeft), 1.0, "below a late child");
+		assert!(doc.node(front).style.cache.styled, "the inserted one too");
+		doc.style(rows[7]).set(Property::Top, 3.0);
+		doc.remove(rows[1]);
+		doc.remove(rows[3]);
+		assert_eq!(px(&mut doc, rows[7], Property::Top), 3.0, "an inline write, moved down twice");
+	}
+
+	/// A flagged `:has()` anchor re-matches its descendants only when the
+	/// compound holding the `:has()` matches it differently; a result taken
+	/// before the anchor's own features changed says nothing.
+	#[test]
+	fn has_re_matches_below_only_when_it_flips() {
+		let mut doc = doc_with(".dock.open:has(.work) .seg{margin-left:1px} .row{padding-left:1px}");
+		let body = doc.body();
+		let dock = el(&mut doc, body, Tag::Div, "dock open");
+		let log = el(&mut doc, dock, Tag::Div, "log");
+		let seg = el(&mut doc, dock, Tag::Div, "seg");
+		let first = el(&mut doc, log, Tag::Div, "row work");
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 1.0);
+		let second = el(&mut doc, log, Tag::Div, "row work");
+		settle(&mut doc);
+		let third = el(&mut doc, log, Tag::Div, "row work");
+		assert_eq!(restyled(&mut doc), 2, "the new row and the anchor: the `:has()` still matches");
+		doc.remove(first);
+		doc.remove(second);
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 1.0, "one is left");
+		doc.remove(third);
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 0.0, "the last one went");
+		// Tested while the anchor's own attribute keeps the compound from
+		// matching, which then matches by that attribute alone.
+		let mut doc = doc_with(".dock[data-m='on']:has(.work) .seg{margin-left:1px}");
+		let body = doc.body();
+		let dock = el(&mut doc, body, Tag::Div, "dock");
+		doc.set_attr(dock, "data-m", "off");
+		let log = el(&mut doc, dock, Tag::Div, "log");
+		let seg = el(&mut doc, dock, Tag::Div, "seg");
+		restyle(&mut doc);
+		let first = el(&mut doc, log, Tag::Div, "work");
+		restyle(&mut doc);
+		let second = el(&mut doc, log, Tag::Div, "work");
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 0.0);
+		doc.set_attr(dock, "data-m", "on");
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 1.0);
+		doc.remove(first);
+		doc.remove(second);
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 0.0, "not what it was under `off`");
+	}
+
+	/// A feature change on an element is not taken for what stands below
+	/// it; leaving and coming back with it are.
+	#[test]
+	fn has_tells_a_feature_change_from_coming_and_going() {
+		let mut doc = doc_with(".dock:has(.work) .seg{margin-left:1px} .wrap.sel{padding-left:1px}");
+		let body = doc.body();
+		let dock = el(&mut doc, body, Tag::Div, "dock");
+		let log = el(&mut doc, dock, Tag::Div, "log");
+		let seg = el(&mut doc, dock, Tag::Div, "seg");
+		let wrap = el(&mut doc, log, Tag::Div, "wrap");
+		el(&mut doc, wrap, Tag::Div, "work");
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 1.0);
+		settle(&mut doc);
+		doc.add_class(wrap, "sel");
+		assert_eq!(restyled(&mut doc), 1, "the wrapper alone: nothing below it moved");
+		doc.detach(wrap);
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 0.0, "left with what is below it");
+		doc.append(log, wrap);
+		assert_eq!(px(&mut doc, seg, Property::MarginLeft), 1.0, "came back with it");
+	}
+
+	/// An attribute that decides spell checking re-checks the document only
+	/// for a field it leaves checked: one mounted unchecked, or a wrapper
+	/// without fields, queues nothing for the fields checked elsewhere.
+	#[test]
+	fn spelling_attributes_recheck_only_for_checked_fields() {
+		let mut doc = doc_with("");
+		doc.set_spell_checker(Some(Arc::new(NoMisspellings)));
+		let body = doc.body();
+		let checked = el(&mut doc, body, Tag::Input, "");
+		restyle(&mut doc);
+		doc.focus(checked);
+		let queued = |doc: &mut Document| -> Vec<NodeId> {
+			doc.take_spell_requests()
+				.into_iter()
+				.map(|request| request.field)
+				.collect()
+		};
+		assert_eq!(queued(&mut doc), [checked], "checked from its first focus");
+		let quiet = doc.create(Tag::Input);
+		doc.set_attr(quiet, "spellcheck", "false");
+		doc.append(body, quiet);
+		let wrap = doc.create(Tag::Div);
+		doc.set_attr(wrap, "spellcheck", "true");
+		doc.append(body, wrap);
+		assert!(queued(&mut doc).is_empty(), "no field they reach is checked");
+		doc.set_attr(checked, "spellcheck", "false");
+		assert!(!doc.spellchecks(checked));
+		assert!(queued(&mut doc).is_empty());
+		doc.set_attr(checked, "spellcheck", "true");
+		assert_eq!(queued(&mut doc), [checked], "checked again");
+	}
+
+	/// Presentational hints re-run the cascade when their attribute changes
+	/// under the same rules.
+	#[test]
+	fn presentational_hints_follow_their_attribute() {
+		let mut doc = doc_with("[opacity]{margin-left:1px}");
+		let body = doc.body();
+		let svg = el(&mut doc, body, Tag::Svg, "");
+		doc.set_attr(svg, "opacity", "0.5");
+		assert_eq!(computed(&mut doc, svg).number(Property::Opacity), Some(0.5));
+		doc.set_attr(svg, "opacity", "0.25");
+		assert_eq!(computed(&mut doc, svg).number(Property::Opacity), Some(0.25));
 	}
 }

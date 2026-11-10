@@ -5,13 +5,72 @@ use glam::{Affine2, Vec2};
 
 use crate::{Atom, AttrValue, Node, gfx::svg_path::Scanner};
 
-/// The attribute's text or number.
-fn value<'n>(n: &'n Node, name: &str) -> Option<&'n AttrValue> {
-	n.attr(Atom::new(name))
+/// Declares [`Name`]: each attribute the painter reads with its text.
+macro_rules! names {
+	($($name:ident = $text:literal),* $(,)?) => {
+		/// An attribute the SVG painter reads. The atoms of all of them are
+		/// interned once per thread, so reading one hashes no name.
+		#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+		pub enum Name {
+			$(
+				#[doc = concat!("`", $text, "`.")]
+				$name,
+			)*
+		}
+
+		impl Name {
+			/// Every name's text, in declaration order.
+			const TEXTS: &[&str] = &[$($text),*];
+		}
+	};
+}
+
+names! {
+	Cx = "cx",
+	Cy = "cy",
+	D = "d",
+	FillRule = "fill-rule",
+	GradientTransform = "gradientTransform",
+	GradientUnits = "gradientUnits",
+	Height = "height",
+	Mask = "mask",
+	MaskContentUnits = "maskContentUnits",
+	MaskUnits = "maskUnits",
+	Offset = "offset",
+	PathLength = "pathLength",
+	PreserveAspectRatio = "preserveAspectRatio",
+	R = "r",
+	TextAnchor = "text-anchor",
+	Transform = "transform",
+	ViewBox = "viewBox",
+	Width = "width",
+	X = "x",
+	X1 = "x1",
+	X2 = "x2",
+	Y = "y",
+	Y1 = "y1",
+	Y2 = "y2",
+}
+
+thread_local! {
+	/// The atom of every [`Name`], by discriminant.
+	static ATOMS: Box<[Atom]> = Name::TEXTS.iter().map(|&text| Atom::new(text)).collect();
+}
+
+impl Name {
+	/// The interned name.
+	fn atom(self) -> Atom {
+		ATOMS.with(|atoms| atoms[self as usize])
+	}
+}
+
+/// The attribute's value, if present.
+pub fn value(n: &Node, name: Name) -> Option<&AttrValue> {
+	n.attr(name.atom())
 }
 
 /// A plain number attribute (`pathLength`, `offset` without `%`).
-pub fn number(n: &Node, name: &str) -> Option<f32> {
+pub fn number(n: &Node, name: Name) -> Option<f32> {
 	match value(n, name)? {
 		#[expect(clippy::cast_possible_truncation, reason = "attribute numbers fit f32")]
 		AttrValue::Num(v) => Some(*v as f32),
@@ -22,7 +81,7 @@ pub fn number(n: &Node, name: &str) -> Option<f32> {
 
 /// A length attribute in user units: bare numbers and `px`, `%` of `basis`,
 /// `em` of `font_size`.
-pub fn length(n: &Node, name: &str, basis: f32, font_size: f32) -> Option<f32> {
+pub fn length(n: &Node, name: Name, basis: f32, font_size: f32) -> Option<f32> {
 	match value(n, name)? {
 		#[expect(clippy::cast_possible_truncation, reason = "attribute numbers fit f32")]
 		AttrValue::Num(v) => Some(*v as f32),
@@ -45,7 +104,7 @@ pub fn parse_length(s: &str, basis: f32, font_size: f32) -> Option<f32> {
 }
 
 /// A number or percentage in `0..=1` (`stop` `offset`).
-pub fn fraction(n: &Node, name: &str) -> Option<f32> {
+pub fn fraction(n: &Node, name: Name) -> Option<f32> {
 	match value(n, name)? {
 		#[expect(clippy::cast_possible_truncation, reason = "attribute numbers fit f32")]
 		AttrValue::Num(v) => Some(*v as f32),
@@ -55,14 +114,14 @@ pub fn fraction(n: &Node, name: &str) -> Option<f32> {
 }
 
 /// The attribute as text (numbers formatted).
-pub fn text<'n>(n: &'n Node, name: &str) -> Option<std::borrow::Cow<'n, str>> {
+pub fn text(n: &Node, name: Name) -> Option<std::borrow::Cow<'_, str>> {
 	value(n, name)?.text()
 }
 
 /// `viewBox` as `[min-x, min-y, width, height]`; `None` when absent or
 /// invalid (negative size).
 pub fn view_box(n: &Node) -> Option<[f32; 4]> {
-	let text = text(n, "viewBox")?;
+	let text = text(n, Name::ViewBox)?;
 	let mut sc = Scanner { b: text.as_bytes(), i: 0 };
 	let v = [sc.number()?, sc.number()?, sc.number()?, sc.number()?];
 	(v[2] >= 0.0 && v[3] >= 0.0).then_some(v)
@@ -82,7 +141,7 @@ impl Aspect {
 	/// Parses the attribute (default `xMidYMid meet`).
 	pub fn of(n: &Node) -> Self {
 		let mut out = Self { align: Some([0.5, 0.5]), slice: false };
-		let Some(text) = text(n, "preserveAspectRatio") else {
+		let Some(text) = text(n, Name::PreserveAspectRatio) else {
 			return out;
 		};
 		let mut words = text.split_ascii_whitespace();
@@ -124,11 +183,11 @@ impl Aspect {
 /// The `transform` attribute (`matrix`, `translate`, `scale`, `rotate`,
 /// `skewX`, `skewY`); identity when absent, the valid prefix on errors.
 pub fn transform(n: &Node) -> Affine2 {
-	transform_named(n, "transform")
+	transform_named(n, Name::Transform)
 }
 
 /// A transform-list attribute `name` (`transform`, `gradientTransform`).
-pub fn transform_named(n: &Node, name: &str) -> Affine2 {
+pub fn transform_named(n: &Node, name: Name) -> Affine2 {
 	text(n, name).map_or(Affine2::IDENTITY, |t| parse_transform(&t))
 }
 

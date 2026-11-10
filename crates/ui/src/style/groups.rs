@@ -429,18 +429,39 @@ impl Values {
 		&mut Rc::make_mut(group)[i]
 	}
 
+	/// Stores `value` for longhand `p`, its group unshared first. A group
+	/// other styles share is copied around the new value: the one replaced
+	/// is not copied to be dropped.
+	fn store(&mut self, p: Property, value: Value) {
+		let Some(&(g, i)) = PLACE.get(p.index()) else {
+			*self.get_mut(p) = value;
+			return;
+		};
+		let (group, i) = (&mut self.groups[usize::from(g)], usize::from(i));
+		if let Some(values) = Rc::get_mut(group) {
+			values[i] = value;
+			return;
+		}
+		let mut value = Some(value);
+		*group = group
+			.iter()
+			.enumerate()
+			.map(|(at, old)| value.take_if(|_| at == i).unwrap_or_else(|| old.clone()))
+			.collect();
+	}
+
 	/// Sets longhand `p` to `value`, unsharing its group unless it holds
 	/// that value already.
 	pub(super) fn set(&mut self, p: Property, value: Value) {
 		if *self.get(p) != value {
-			*self.get_mut(p) = value;
+			self.store(p, value);
 		}
 	}
 
 	/// [`Self::set`] with a copy of `value`, made only when it differs.
 	pub(super) fn copy(&mut self, p: Property, value: &Value) {
 		if self.get(p) != value {
-			*self.get_mut(p) = value.clone();
+			self.store(p, value.clone());
 		}
 	}
 
@@ -460,6 +481,18 @@ impl Values {
 			}
 		}
 		false
+	}
+
+	/// Whether every inherited longhand has the same value in `self` and
+	/// `other`: their inherited groups are shared or hold equal values.
+	pub(super) fn inherits_alike(&self, other: &Self) -> bool {
+		self
+			.groups
+			.iter()
+			.zip(&other.groups)
+			.zip(GROUP_INHERITED)
+			.all(|((a, b), inherited)| !inherited || Rc::ptr_eq(a, b) || a == b)
+			&& self.registered_eq(other, 1)
 	}
 
 	/// Calls `f` with every longhand whose value differs between `self`

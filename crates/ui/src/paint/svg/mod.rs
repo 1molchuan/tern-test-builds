@@ -76,11 +76,13 @@ mod attrs;
 use std::sync::{Arc, LazyLock};
 
 use glam::{Affine2, Mat4, Vec2, Vec4};
+use rustc_hash::FxHashMap;
 use stencil_color::Rgba;
 
+use self::attrs::Name;
 use super::{convert, emit::Emitter, geometry};
 use crate::{
-	ComputedStyle, Document, Node, NodeId, Tag,
+	AttrValue, ComputedStyle, Document, Node, NodeId, Tag,
 	css::{Keyword, Length, Property, Value},
 	gfx::{
 		self,
@@ -92,10 +94,97 @@ use crate::{
 /// Curve flattening tolerance, device px.
 const TOLERANCE_PX: f32 = 0.2;
 
-/// A shape's last user-space outline; placement changes keep its GPU caches.
+/// What the painter keeps of a node between scene builds: what it parsed
+/// from the node's attributes, each part beside the values it was parsed
+/// from, so that a repaint finding those unchanged parses nothing. Dropped
+/// with the node.
+#[derive(Default)]
 pub struct CachedPath {
-	segments: Vec<path::Seg>,
-	path:     gfx::Path,
+	/// A shape's outline.
+	shape:     Option<KeptShape>,
+	/// An `svg` element's `viewBox` and `preserveAspectRatio` values and the
+	/// [`View`] they parse to.
+	view:      Option<([Option<AttrValue>; 2], View)>,
+	/// The `transform` attribute's value and the matrix it parses to.
+	transform: Option<(AttrValue, Affine2)>,
+}
+
+/// A shape's last user-space outline; placement changes keep its GPU caches.
+struct KeptShape {
+	/// The values of the shape's geometry attributes ([`geometry_attrs`]) the
+	/// outline was built from.
+	attrs:   [Option<AttrValue>; 4],
+	/// What their lengths resolved against. With `attrs`, all the outline
+	/// depends on: it stands while both do.
+	metrics: Metrics,
+	/// The outline's segments.
+	outline: Path,
+	/// The outline's exact bounds.
+	bounds:  Option<[Vec2; 2]>,
+	path:    gfx::Path,
+}
+
+/// What a shape's lengths resolve against ([`shape`]).
+#[derive(Clone, Copy, PartialEq)]
+struct Metrics {
+	/// The font size (`em`).
+	font_size: f32,
+	/// The viewport size in user units (percentages).
+	vp:        [f32; 2],
+	/// A `rect`'s computed `rx` and `ry`.
+	radii:     [Option<f32>; 2],
+}
+
+impl Metrics {
+	fn of(tag: Tag, style: &ComputedStyle, vp: [f32; 2]) -> Self {
+		let radii = if tag == Tag::Rect {
+			[style.px_opt(Property::Rx, vp[0]), style.px_opt(Property::Ry, vp[1])]
+		} else {
+			[None; 2]
+		};
+		Self { font_size: style.font_size(), vp, radii }
+	}
+}
+
+/// An `svg` element's `viewBox` with how `preserveAspectRatio` fits it into
+/// the box; `None` without a valid `viewBox`.
+type View = Option<([f32; 4], attrs::Aspect)>;
+
+/// Parses `svg` element `n`'s [`View`].
+fn parse_view(n: &Node) -> View {
+	attrs::view_box(n).map(|view_box| (view_box, attrs::Aspect::of(n)))
+}
+
+/// [`parse_view`] of `svg` element `n` (node `node`), parsed again only when
+/// the value of `viewBox` or `preserveAspectRatio` differs from the one kept.
+fn kept_view(kept: &mut FxHashMap<NodeId, CachedPath>, node: NodeId, n: &Node) -> View {
+	let values = [attrs::value(n, Name::ViewBox), attrs::value(n, Name::PreserveAspectRatio)];
+	let entry = kept.entry(node).or_default();
+	if let Some((last, view)) = &entry.view
+		&& last.each_ref().map(Option::as_ref) == values
+	{
+		return *view;
+	}
+	let view = parse_view(n);
+	entry.view = Some((values.map(|value| value.cloned()), view));
+	view
+}
+
+/// The `transform` attribute of `n` (node `node`) as a matrix, parsed again
+/// only when its value differs from the one kept; identity when absent.
+fn kept_transform(kept: &mut FxHashMap<NodeId, CachedPath>, node: NodeId, n: &Node) -> Affine2 {
+	let Some(value) = attrs::value(n, Name::Transform) else {
+		return Affine2::IDENTITY;
+	};
+	let entry = kept.entry(node).or_default();
+	if let Some((last, m)) = &entry.transform
+		&& last == value
+	{
+		return *m;
+	}
+	let m = attrs::transform(n);
+	entry.transform = Some((value.clone(), m));
+	m
 }
 
 /// Unit-square clip shared by every mask region.
@@ -156,7 +245,8 @@ struct Cx<'c, 'a> {
 	masks: Vec<NodeId>,
 }
 
-/// The user space of `svg` element `n` with box geometry `g`: user → scene
+/// The user space of `svg` element `n` with box geometry `g` and `view`
+/// ([`parse_view`]): user → scene
 /// transform and the viewport size in user units. `None` when a zero-size
 /// `viewBox` disables rendering. Without a `viewBox` a user unit is a CSS px
 /// at the `svg`'s zoom (its content is never zoomed itself).
@@ -166,7 +256,7 @@ struct Cx<'c, 'a> {
 /// edges fall, and a `viewBox` stretched over it would scale the drawing up
 /// and down as the box moves by fractions of a px (a formula shrinking and
 /// growing as its transcript scrolls).
-fn viewport(n: &Node, g: &geometry::BoxGeom) -> Option<(Affine2, [f32; 2])> {
+fn viewport(n: &Node, g: &geometry::BoxGeom, view: View) -> Option<(Affine2, [f32; 2])> {
 	let snapped = g.content_box();
 	let l = &n.layout;
 	let [bt, br, bb, bl] = l.border;
@@ -178,9 +268,9 @@ fn viewport(n: &Node, g: &geometry::BoxGeom) -> Option<(Affine2, [f32; 2])> {
 		(l.height - bt - bb - pt - pb).max(0.0),
 	);
 	let base = Affine2::from_translation(Vec2::new(content.x, content.y));
-	match attrs::view_box(n) {
-		Some(vb) if vb[2] > 0.0 && vb[3] > 0.0 => {
-			Some((base * attrs::Aspect::of(n).map(vb, content.w, content.h), [vb[2], vb[3]]))
+	match view {
+		Some((vb, aspect)) if vb[2] > 0.0 && vb[3] > 0.0 => {
+			Some((base * aspect.map(vb, content.w, content.h), [vb[2], vb[3]]))
 		},
 		Some(_) => None,
 		None => {
@@ -206,7 +296,7 @@ pub(super) fn paint(e: &mut Emitter<'_>, node: NodeId, g: &geometry::BoxGeom) {
 	if !has_content(doc, n) {
 		return;
 	}
-	let Some((m, vp)) = viewport(n, g) else {
+	let Some((m, vp)) = viewport(n, g, kept_view(e.svg_paths, node, n)) else {
 		return;
 	};
 	let mut cx = Cx {
@@ -231,7 +321,7 @@ pub(super) fn ink(doc: &Document, node: NodeId) -> Option<gfx::Rect> {
 		return None;
 	}
 	let g = geometry::BoxGeom::of(doc, node, [0.0, 0.0], [0.0, 0.0]);
-	let (m, vp) = viewport(n, &g)?;
+	let (m, vp) = viewport(n, &g, parse_view(n))?;
 	let mut sc = Scratch::default();
 	let mut out: Option<[Vec2; 2]> = None;
 	for &c in &n.children {
@@ -270,7 +360,7 @@ pub(super) fn client_rect(doc: &Document, node: NodeId) -> gfx::Rect {
 		return gfx::Rect::default();
 	}
 	let g = geometry::BoxGeom::of(doc, root, [0.0, 0.0], [0.0, 0.0]);
-	let Some((mut m, vp)) = viewport(rn, &g) else {
+	let Some((mut m, vp)) = viewport(rn, &g, parse_view(rn)) else {
 		return gfx::Rect::default();
 	};
 	for &c in chain.iter().rev() {
@@ -293,7 +383,7 @@ pub(super) fn hit(doc: &Document, node: NodeId, g: &geometry::BoxGeom, p: Vec2) 
 	if !has_content(doc, n) {
 		return None;
 	}
-	let (m, vp) = viewport(n, g)?;
+	let (m, vp) = viewport(n, g, parse_view(n))?;
 	let mut sc = Scratch::default();
 	n.children
 		.iter()
@@ -312,13 +402,24 @@ const fn renders(tag: Tag) -> bool {
 /// The element's own transform: CSS `transform` when set (about
 /// `transform-origin`, view-box reference), else the `transform` attribute.
 fn local_transform(doc: &Document, node: NodeId, style: &ComputedStyle, vp: [f32; 2]) -> Affine2 {
+	local_transform_with(doc, node, style, vp, || attrs::transform(doc.node(node)))
+}
+
+/// [`local_transform`] with the `transform` attribute's matrix from
+/// `attribute`, asked only when no CSS `transform` is set.
+fn local_transform_with(
+	doc: &Document,
+	node: NodeId,
+	style: &ComputedStyle,
+	vp: [f32; 2],
+	attribute: impl FnOnce() -> Affine2,
+) -> Affine2 {
 	let affine = |m: Mat4| {
 		Affine2::from_cols_array(&[
 			m.x_axis.x, m.x_axis.y, m.y_axis.x, m.y_axis.y, m.w_axis.x, m.w_axis.y,
 		])
 	};
-	let authored = geometry::transform(style, vp[0], vp[1])
-		.map_or_else(|| attrs::transform(doc.node(node)), affine);
+	let authored = geometry::transform(style, vp[0], vp[1]).map_or_else(attribute, affine);
 	let set = super::look::Look::of_node(doc.node(node)).transforms;
 	if set == 0 {
 		return authored;
@@ -392,7 +493,9 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2) {
 	if convert::display_none(style) {
 		return;
 	}
-	let m = parent * local_transform(doc, node, style, cx.vp);
+	let vp = cx.vp;
+	let kept = &mut *cx.e.svg_paths;
+	let m = parent * local_transform_with(doc, node, style, vp, || kept_transform(kept, node, n));
 	if m.matrix2.determinant().abs() < 1e-12 {
 		return;
 	}
@@ -528,15 +631,15 @@ fn shape(
 	let fs = style.font_size();
 	let [w, h] = vp;
 	let diag = (w.hypot(h)) / std::f32::consts::SQRT_2;
-	let len = |name: &str, basis: f32| attrs::length(n, name, basis, fs).unwrap_or(0.0);
+	let len = |name: Name, basis: f32| attrs::length(n, name, basis, fs).unwrap_or(0.0);
 	path.clear();
 	match tag {
 		Tag::Circle => {
-			let r = len("r", diag);
-			(r > 0.0).then(|| Shape::Circle { c: Vec2::new(len("cx", w), len("cy", h)), r })
+			let r = len(Name::R, diag);
+			(r > 0.0).then(|| Shape::Circle { c: Vec2::new(len(Name::Cx, w), len(Name::Cy, h)), r })
 		},
 		Tag::Rect => {
-			let s = Vec2::new(len("width", w), len("height", h));
+			let s = Vec2::new(len(Name::Width, w), len(Name::Height, h));
 			if s.x <= 0.0 || s.y <= 0.0 {
 				return None;
 			}
@@ -549,23 +652,85 @@ fn shape(
 				(None, None) => (0.0, 0.0),
 			};
 			let rr = Vec2::new(rx.min(s.x * 0.5), ry.min(s.y * 0.5));
-			Some(Shape::Rect { p: Vec2::new(len("x", w), len("y", h)), s, rr })
+			Some(Shape::Rect { p: Vec2::new(len(Name::X, w), len(Name::Y, h)), s, rr })
 		},
 		Tag::Line => {
 			path
 				.segs
-				.push(path::Seg::Move(Vec2::new(len("x1", w), len("y1", h))));
+				.push(path::Seg::Move(Vec2::new(len(Name::X1, w), len(Name::Y1, h))));
 			path
 				.segs
-				.push(path::Seg::Line(Vec2::new(len("x2", w), len("y2", h))));
+				.push(path::Seg::Line(Vec2::new(len(Name::X2, w), len(Name::Y2, h))));
 			Some(Shape::Outline)
 		},
 		Tag::Path => {
-			path.parse(&attrs::text(n, "d")?);
+			path.parse(&attrs::text(n, Name::D)?);
 			(!path.segs.is_empty()).then_some(Shape::Outline)
 		},
 		_ => None,
 	}
+}
+
+/// The geometry attributes of shape `tag`: every attribute [`shape`] reads
+/// of the element.
+const fn geometry_attrs(tag: Tag) -> &'static [Name] {
+	match tag {
+		Tag::Circle => &[Name::R, Name::Cx, Name::Cy],
+		Tag::Rect => &[Name::Width, Name::Height, Name::X, Name::Y],
+		Tag::Line => &[Name::X1, Name::Y1, Name::X2, Name::Y2],
+		Tag::Path => &[Name::D],
+		_ => &[],
+	}
+}
+
+/// The retained outline of shape `n` (node `node`) and its user-space
+/// bounds: the kept one while the attribute values and metrics it was built
+/// from stand, else built again in `scratch`, keeping the retained path (and
+/// its GPU caches) when the segments come out the same. `None` for
+/// non-shapes and degenerate shapes.
+fn kept_outline(
+	kept: &mut FxHashMap<NodeId, CachedPath>,
+	scratch: &mut Path,
+	node: NodeId,
+	n: &Node,
+	tag: Tag,
+	style: &ComputedStyle,
+	vp: [f32; 2],
+) -> Option<(gfx::Path, Option<[Vec2; 2]>)> {
+	let names = geometry_attrs(tag);
+	let values: [Option<&AttrValue>; 4] =
+		std::array::from_fn(|i| names.get(i).and_then(|&name| attrs::value(n, name)));
+	let metrics = Metrics::of(tag, style, vp);
+	if let Some(CachedPath { shape: Some(shape), .. }) = kept.get(&node)
+		&& shape.metrics == metrics
+		&& shape.attrs.each_ref().map(Option::as_ref) == values
+	{
+		return Some((shape.path.clone(), shape.bounds));
+	}
+	let built = shape(n, tag, style, vp, scratch)?;
+	outline(built, scratch);
+	let attrs = values.map(|value| value.cloned());
+	let entry = kept.entry(node).or_default();
+	if let Some(shape) = &mut entry.shape
+		&& shape.outline.segs == scratch.segs
+	{
+		shape.attrs = attrs;
+		shape.metrics = metrics;
+		return Some((shape.path.clone(), shape.bounds));
+	}
+	let path = retained_path(scratch)?;
+	let bounds = scratch.bounds();
+	if let Some(shape) = &mut entry.shape {
+		shape.attrs = attrs;
+		shape.metrics = metrics;
+		shape.outline.segs.clone_from(&scratch.segs);
+		shape.bounds = bounds;
+		shape.path = path.clone();
+	} else {
+		let outline = scratch.clone();
+		entry.shape = Some(KeptShape { attrs, metrics, outline, bounds, path: path.clone() });
+	}
+	Some((path, bounds))
 }
 
 /// Writes `shape`'s outline to `path` (already there for `Outline`).
@@ -719,8 +884,8 @@ fn text_estimate(
 ) -> (Vec2, f32, f32) {
 	let fs = style.font_size();
 	let origin = Vec2::new(
-		first_length(n, "x", vp[0], fs).unwrap_or(0.0),
-		first_length(n, "y", vp[1], fs).unwrap_or(0.0),
+		first_length(n, Name::X, vp[0], fs).unwrap_or(0.0),
+		first_length(n, Name::Y, vp[1], fs).unwrap_or(0.0),
 	);
 	let chars = text_of(doc, n).chars().count();
 	#[expect(clippy::cast_precision_loss, reason = "text lengths are small")]
@@ -729,7 +894,7 @@ fn text_estimate(
 }
 
 /// The first length of a list attribute (`x="10 20"` → 10).
-fn first_length(n: &Node, name: &str, basis: f32, fs: f32) -> Option<f32> {
+fn first_length(n: &Node, name: Name, basis: f32, fs: f32) -> Option<f32> {
 	let t = attrs::text(n, name)?;
 	let first = t
 		.split(|c: char| c == ',' || c.is_ascii_whitespace())
@@ -755,12 +920,11 @@ fn text_of(doc: &Document, n: &Node) -> String {
 
 /// Finds the element with `id` in `root`'s subtree.
 fn find_id(doc: &Document, root: NodeId, id: &str) -> Option<NodeId> {
-	let id_atom = crate::Atom::new("id");
 	let mut stack: smallvec::SmallVec<[NodeId; 32]> = smallvec::smallvec![root];
 	while let Some(at) = stack.pop() {
 		let n = doc.node(at);
 		if n
-			.attr(id_atom)
+			.attr(crate::Atom::ID)
 			.and_then(crate::AttrValue::text)
 			.is_some_and(|t| t == id)
 		{
@@ -824,7 +988,7 @@ fn gradient(
 		if s.tag() != Some(Tag::Stop) || convert::display_none(&s.style.computed) {
 			continue;
 		}
-		let offset = attrs::fraction(s, "offset")
+		let offset = attrs::fraction(s, Name::Offset)
 			.unwrap_or(0.0)
 			.clamp(0.0, 1.0)
 			.max(last);
@@ -843,15 +1007,15 @@ fn gradient(
 		_ => {},
 	}
 	let stops = unpremultiplied(stops);
-	let user = attrs::text(g, "gradientUnits").is_some_and(|u| u == "userSpaceOnUse");
-	let gt = attrs::transform_named(g, "gradientTransform");
+	let user = attrs::text(g, Name::GradientUnits).is_some_and(|u| u == "userSpaceOnUse");
+	let gt = attrs::transform_named(g, Name::GradientTransform);
 	let (space, p1, p2) = if user {
 		let fs = g.style.computed.font_size();
-		let l = |name: &str, basis: f32, default: f32| {
+		let l = |name: Name, basis: f32, default: f32| {
 			attrs::length(g, name, basis, fs).unwrap_or(default)
 		};
-		let p1 = Vec2::new(l("x1", vp[0], 0.0), l("y1", vp[1], 0.0));
-		let p2 = Vec2::new(l("x2", vp[0], vp[0]), l("y2", vp[1], 0.0));
+		let p1 = Vec2::new(l(Name::X1, vp[0], 0.0), l(Name::Y1, vp[1], 0.0));
+		let p2 = Vec2::new(l(Name::X2, vp[0], vp[0]), l(Name::Y2, vp[1], 0.0));
 		(*m * gt, p1, p2)
 	} else {
 		let [lo, hi] = bbox?;
@@ -860,8 +1024,10 @@ fn gradient(
 			return None;
 		}
 		let bb = Affine2::from_cols_array(&[size.x, 0.0, 0.0, size.y, lo.x, lo.y]);
-		let f = |name: &str, default: f32| attrs::fraction(g, name).unwrap_or(default);
-		(*m * bb * gt, Vec2::new(f("x1", 0.0), f("y1", 0.0)), Vec2::new(f("x2", 1.0), f("y2", 0.0)))
+		let f = |name: Name, default: f32| attrs::fraction(g, name).unwrap_or(default);
+		let p1 = Vec2::new(f(Name::X1, 0.0), f(Name::Y1, 0.0));
+		let p2 = Vec2::new(f(Name::X2, 1.0), f(Name::Y2, 0.0));
+		(*m * bb * gt, p1, p2)
 	};
 	let d = p2 - p1;
 	let len2 = d.length_squared();
@@ -934,15 +1100,16 @@ fn resolve_mask(
 	vp: [f32; 2],
 	sc: &mut Scratch,
 ) -> Option<MaskRef> {
-	let text = attrs::text(doc.node(target), "mask")?;
+	let text = attrs::text(doc.node(target), Name::Mask)?;
 	let id = attrs::url_id(&text)?;
 	let node = find_id(doc, root, id)?;
 	let mk = doc.node(node);
 	if mk.tag() != Some(Tag::Mask) {
 		return None;
 	}
-	let user_region = attrs::text(mk, "maskUnits").is_some_and(|u| u == "userSpaceOnUse");
-	let bbox_content = attrs::text(mk, "maskContentUnits").is_some_and(|u| u == "objectBoundingBox");
+	let user_region = attrs::text(mk, Name::MaskUnits).is_some_and(|u| u == "userSpaceOnUse");
+	let bbox_content =
+		attrs::text(mk, Name::MaskContentUnits).is_some_and(|u| u == "objectBoundingBox");
 	let mut bbox = || -> Option<Affine2> {
 		let [lo, hi] = content_extent(doc, target, Affine2::IDENTITY, vp, false, sc)?;
 		let s = hi - lo;
@@ -950,22 +1117,22 @@ fn resolve_mask(
 	};
 	let fs = mk.style.computed.font_size();
 	let region = if user_region {
-		let l = |name: &str, basis: f32, default: f32| {
+		let l = |name: Name, basis: f32, default: f32| {
 			attrs::length(mk, name, basis, fs).unwrap_or(default)
 		};
-		let (x, y) = (l("x", vp[0], -0.1 * vp[0]), l("y", vp[1], -0.1 * vp[1]));
-		let (w, h) = (l("width", vp[0], 1.2 * vp[0]), l("height", vp[1], 1.2 * vp[1]));
+		let (x, y) = (l(Name::X, vp[0], -0.1 * vp[0]), l(Name::Y, vp[1], -0.1 * vp[1]));
+		let (w, h) = (l(Name::Width, vp[0], 1.2 * vp[0]), l(Name::Height, vp[1], 1.2 * vp[1]));
 		m * Affine2::from_cols_array(&[w, 0.0, 0.0, h, x, y])
 	} else {
-		let f = |name: &str, default: f32| attrs::fraction(mk, name).unwrap_or(default);
+		let f = |name: Name, default: f32| attrs::fraction(mk, name).unwrap_or(default);
 		m * bbox()?
 			* Affine2::from_cols_array(&[
-				f("width", 1.2),
+				f(Name::Width, 1.2),
 				0.0,
 				0.0,
-				f("height", 1.2),
-				f("x", -0.1),
-				f("y", -0.1),
+				f(Name::Height, 1.2),
+				f(Name::X, -0.1),
+				f(Name::Y, -0.1),
 			])
 	};
 	let content = if bbox_content { m * bbox()? } else { m };
@@ -996,7 +1163,7 @@ fn paint_mask(cx: &mut Cx<'_, '_>, mask: &MaskRef, bounds: gfx::Rect) {
 
 /// `fill-rule` from the attribute (`evenodd` / default `nonzero`).
 fn fill_rule(n: &Node) -> gfx::FillRule {
-	if attrs::text(n, "fill-rule").is_some_and(|r| r == "evenodd") {
+	if attrs::text(n, Name::FillRule).is_some_and(|r| r == "evenodd") {
 		gfx::FillRule::EvenOdd
 	} else {
 		gfx::FillRule::NonZero
@@ -1059,7 +1226,7 @@ fn dashes(
 	};
 	let diag = vp[0].hypot(vp[1]) / std::f32::consts::SQRT_2;
 	let cx = style.length_context(diag);
-	let unit = match attrs::number(n, "pathLength") {
+	let unit = match attrs::number(n, Name::PathLength) {
 		Some(pl) if pl > 0.0 => len / pl,
 		_ => k,
 	};
@@ -1092,27 +1259,9 @@ fn paint_shape(cx: &mut Cx<'_, '_>, node: NodeId, tag: Tag, m: Affine2, alpha: f
 	if convert::hidden(style) {
 		return;
 	}
-	let Some(shape) = shape(n, tag, style, cx.vp, &mut cx.path) else {
+	let kept = kept_outline(cx.e.svg_paths, &mut cx.path, node, n, tag, style, cx.vp);
+	let Some((path, bbox)) = kept else {
 		return;
-	};
-	outline(shape, &mut cx.path);
-	let bbox = cx.path.bounds();
-	let path = if let Some(cached) = cx.e.svg_paths.get(&node)
-		&& cached.segments == cx.path.segs
-	{
-		cached.path.clone()
-	} else {
-		let Some(path) = retained_path(&cx.path) else {
-			return;
-		};
-		let cached = cx
-			.e
-			.svg_paths
-			.entry(node)
-			.or_insert_with(|| CachedPath { segments: Vec::new(), path: path.clone() });
-		cached.segments.clone_from(&cx.path.segs);
-		cached.path = path.clone();
-		path
 	};
 	let paint = |property, opacity| {
 		paint_of(doc, cx.root, style, property, opacity, alpha, bbox, &Affine2::IDENTITY, cx.vp)
@@ -1126,10 +1275,12 @@ fn paint_shape(cx: &mut Cx<'_, '_>, node: NodeId, tag: Tag, m: Affine2, alpha: f
 		&& let Some(stroke) = paint(Property::Stroke, Property::StrokeOpacity)
 	{
 		let length = if matches!(style.get(Property::StrokeDasharray), Value::Dashes(_))
-			&& attrs::number(n, "pathLength").is_some_and(|length| length > 0.0)
+			&& attrs::number(n, Name::PathLength).is_some_and(|length| length > 0.0)
+			&& let Some(CachedPath { shape: Some(kept), .. }) = cx.e.svg_paths.get(&node)
 		{
 			let scale = m.matrix2.x_axis.length().max(m.matrix2.y_axis.length()) * cx.e.scale;
-			cx.path
+			kept
+				.outline
 				.flatten(TOLERANCE_PX / scale.max(1e-6), &mut cx.lines);
 			cx.lines.length()
 		} else {
@@ -1165,12 +1316,12 @@ fn paint_text(cx: &mut Cx<'_, '_>, node: NodeId, m: Affine2, alpha: f32) {
 		return;
 	};
 	let fs = style.font_size();
-	let x = first_length(n, "x", cx.vp[0], fs).unwrap_or(0.0);
-	let y = first_length(n, "y", cx.vp[1], fs).unwrap_or(0.0);
+	let x = first_length(n, Name::X, cx.vp[0], fs).unwrap_or(0.0);
+	let y = first_length(n, Name::Y, cx.vp[1], fs).unwrap_or(0.0);
 	let anchor = doc
 		.inclusive_ancestors(node)
 		.take_while(|&a| a != cx.root)
-		.find_map(|a| attrs::text(doc.node(a), "text-anchor").map(|t| t.into_owned()));
+		.find_map(|a| attrs::text(doc.node(a), Name::TextAnchor).map(|t| t.into_owned()));
 	let shift = match anchor.as_deref() {
 		Some("middle") => -line.width * 0.5,
 		Some("end") => -line.width,
@@ -1257,4 +1408,136 @@ fn hit_node(
 	let stroked = paints(style, Property::Stroke)
 		&& sc.lines.distance(p) <= stroke_width(style, vp) * scale_of(&m) * 0.5;
 	(filled || stroked).then_some(node)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A document with an `svg` holding one `tag` element with `attrs`:
+	/// the document, the `svg` and the element.
+	fn document(tag: Tag, attrs: &[(&'static str, &'static str)]) -> (Document, NodeId, NodeId) {
+		let mut doc = Document::new();
+		doc.set_viewport(200.0, 200.0, 1.0);
+		let svg = doc.create(Tag::Svg);
+		let body = doc.body();
+		doc.append(body, svg);
+		let node = doc.create(tag);
+		for &(name, value) in attrs {
+			doc.set_attr(node, name, value);
+		}
+		doc.append(svg, node);
+		doc.update(0.0);
+		(doc, svg, node)
+	}
+
+	/// The outline kept for shape `node` after a paint at viewport `vp`.
+	fn outlined(
+		kept: &mut FxHashMap<NodeId, CachedPath>,
+		scratch: &mut Path,
+		doc: &Document,
+		node: NodeId,
+		vp: [f32; 2],
+	) -> Vec<path::Seg> {
+		let n = doc.node(node);
+		let tag = n.tag().expect("an element");
+		kept_outline(kept, scratch, node, n, tag, &n.style.computed, vp).expect("a shape");
+		let shape = kept[&node].shape.as_ref().expect("a kept shape");
+		shape.outline.segs.clone()
+	}
+
+	/// The outline of shape `node` built with nothing kept.
+	fn fresh(doc: &Document, node: NodeId, vp: [f32; 2]) -> Vec<path::Seg> {
+		outlined(&mut FxHashMap::default(), &mut Path::default(), doc, node, vp)
+	}
+
+	#[test]
+	fn a_changed_geometry_attribute_rebuilds_the_outline() {
+		let cases: [(Tag, &[(&str, &str)], &[(&str, &str)]); 4] = [
+			(Tag::Circle, &[("r", "5"), ("cx", "10"), ("cy", "10")], &[
+				("r", "6"),
+				("cx", "50%"),
+				("cy", "2em"),
+			]),
+			(Tag::Rect, &[("width", "8"), ("height", "6"), ("x", "1"), ("y", "2")], &[
+				("width", "9"),
+				("height", "7"),
+				("x", "3"),
+				("y", "4"),
+			]),
+			(Tag::Line, &[("x1", "0"), ("y1", "0"), ("x2", "8"), ("y2", "8")], &[
+				("x1", "1"),
+				("y1", "2"),
+				("x2", "9"),
+				("y2", "10"),
+			]),
+			(Tag::Path, &[("d", "M0 0h8v8z")], &[("d", "M0 0h9v9z")]),
+		];
+		let vp = [100.0, 100.0];
+		for (tag, attrs, changes) in cases {
+			let (mut doc, _, node) = document(tag, attrs);
+			let mut kept = FxHashMap::default();
+			let mut scratch = Path::default();
+			let mut before = outlined(&mut kept, &mut scratch, &doc, node, vp);
+			for &(name, value) in changes {
+				doc.set_attr(node, name, value);
+				let now = outlined(&mut kept, &mut scratch, &doc, node, vp);
+				assert_eq!(now, fresh(&doc, node, vp), "{tag:?} {name}");
+				assert_ne!(now, before, "{tag:?} {name} kept the outline before");
+				before = now;
+			}
+			// A repaint with nothing changed leaves the scratch alone: it
+			// parses and builds nothing.
+			scratch.segs.clear();
+			assert_eq!(outlined(&mut kept, &mut scratch, &doc, node, vp), before);
+			assert!(scratch.segs.is_empty(), "{tag:?} was built again");
+		}
+	}
+
+	#[test]
+	fn an_outline_follows_the_viewport_and_the_computed_radii() {
+		let (mut doc, _, node) = document(Tag::Rect, &[("width", "50%"), ("height", "10")]);
+		let mut kept = FxHashMap::default();
+		let mut scratch = Path::default();
+		let narrow = outlined(&mut kept, &mut scratch, &doc, node, [100.0, 100.0]);
+		let wide = outlined(&mut kept, &mut scratch, &doc, node, [200.0, 100.0]);
+		assert_ne!(wide, narrow);
+		assert_eq!(wide, fresh(&doc, node, [200.0, 100.0]));
+		doc.set_style(node, "rx: 3px");
+		doc.update(1.0);
+		let round = outlined(&mut kept, &mut scratch, &doc, node, [200.0, 100.0]);
+		assert_ne!(round, wide);
+		assert_eq!(round, fresh(&doc, node, [200.0, 100.0]));
+	}
+
+	#[test]
+	fn a_changed_view_or_transform_attribute_parses_again() {
+		let (mut doc, svg, node) = document(Tag::G, &[("transform", "translate(4 2)")]);
+		let mut kept = FxHashMap::default();
+		let view = |kept: &mut FxHashMap<NodeId, CachedPath>, doc: &Document| {
+			kept_view(kept, svg, doc.node(svg))
+		};
+		let meet = attrs::Aspect { align: Some([0.5, 0.5]), slice: false };
+		assert_eq!(view(&mut kept, &doc), None);
+		doc.set_attr(svg, "viewBox", "0 0 16 8");
+		assert_eq!(view(&mut kept, &doc), Some(([0.0, 0.0, 16.0, 8.0], meet)));
+		assert_eq!(view(&mut kept, &doc), Some(([0.0, 0.0, 16.0, 8.0], meet)));
+		doc.set_attr(svg, "viewBox", "0 0 32 8");
+		assert_eq!(view(&mut kept, &doc), Some(([0.0, 0.0, 32.0, 8.0], meet)));
+		doc.set_attr(svg, "preserveAspectRatio", "none");
+		let stretch = attrs::Aspect { align: None, slice: false };
+		assert_eq!(view(&mut kept, &doc), Some(([0.0, 0.0, 32.0, 8.0], stretch)));
+		doc.remove_attr(svg, "viewBox");
+		assert_eq!(view(&mut kept, &doc), None);
+
+		let origin = |kept: &mut FxHashMap<NodeId, CachedPath>, doc: &Document| {
+			kept_transform(kept, node, doc.node(node)).transform_point2(Vec2::ZERO)
+		};
+		assert_eq!(origin(&mut kept, &doc), Vec2::new(4.0, 2.0));
+		assert_eq!(origin(&mut kept, &doc), Vec2::new(4.0, 2.0));
+		doc.set_attr(node, "transform", "translate(1 3)");
+		assert_eq!(origin(&mut kept, &doc), Vec2::new(1.0, 3.0));
+		doc.remove_attr(node, "transform");
+		assert_eq!(origin(&mut kept, &doc), Vec2::ZERO);
+	}
 }

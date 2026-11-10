@@ -3,11 +3,13 @@
 //! gradient-rim mask idiom (painted as a ring), `background-clip: text` paint,
 //! and `mask-image` gradients as layer masks.
 
-use std::cell::Cell;
+use std::{cell::Cell, ptr};
+
+use smallvec::SmallVec;
 
 use super::{PaintCx, emit::Emitter, geometry::BoxGeom};
 use crate::{
-	ComputedStyle, NodeId,
+	ComputedStyle, Document, NodeId,
 	css::{
 		self, BgRepeat, BgSize, ColorStop, Image, Keyword, Length, Position, Property, RepeatStyle,
 		Value,
@@ -122,7 +124,7 @@ pub fn stops(list: &[ColorStop], len: f32, style: &ComputedStyle, out: &mut Vec<
 	out.clear();
 	let cx = style.length_context(len);
 	let count = list.len();
-	let mut offsets: smallvec::SmallVec<[Option<f32>; 8]> = list
+	let mut offsets: SmallVec<[Option<f32>; 8]> = list
 		.iter()
 		.map(|s| {
 			s.position
@@ -194,6 +196,56 @@ pub fn gradient_paint(image: &Image, w: f32, h: f32, style: &ComputedStyle) -> O
 			})
 		},
 	})
+}
+
+/// A background layer's gradient paint as built last ([`layer_paint`]).
+#[derive(Clone, Debug)]
+pub(super) struct Gradient {
+	/// The layer's index in `background-image`.
+	layer: usize,
+	/// The tile size it was built for.
+	size:  [f32; 2],
+	/// [`gradient_paint`] for that size (`None`: the layer paints nothing).
+	paint: Option<gfx::Paint>,
+}
+
+/// A node's retained [`Gradient`]s, one per gradient layer painted.
+pub(super) type Gradients = SmallVec<[Gradient; 1]>;
+
+/// [`gradient_paint`] of `node`'s background layer `i` (`image`, of its
+/// computed style `style`) over a `size` tile.
+///
+/// A CSS gradient's paint follows from the style and the tile size alone,
+/// so it is retained per layer in the node's [`super::NodePaint`] and built
+/// again only for another tile size. The entries belong to the style the
+/// node's look was derived from, and [`super::look::refresh`] drops them
+/// with it: they serve only while `style` is that one. Registered image
+/// functions may read anything and are asked every time.
+fn layer_paint(
+	doc: &Document,
+	node: NodeId,
+	style: &ComputedStyle,
+	i: usize,
+	image: &Image,
+	size: [f32; 2],
+) -> Option<gfx::Paint> {
+	let paint = &doc.node(node).paint;
+	let retained = matches!(image, Image::Linear(_) | Image::Radial(_))
+		&& paint
+			.style
+			.as_deref()
+			.is_some_and(|held| ptr::eq(held, style));
+	if !retained {
+		return gradient_paint(image, size[0], size[1], style);
+	}
+	let mut gradients = paint.gradients.get_or_init(Box::default).borrow_mut();
+	if let Some(built) = gradients.iter().find(|g| g.layer == i && g.size == size) {
+		return built.paint.clone();
+	}
+	let built = gradient_paint(image, size[0], size[1], style);
+	gradients.retain(|g| g.layer != i);
+	gradients.push(Gradient { layer: i, size, paint: built.clone() });
+	built
 }
 
 /// A gradient `mask-image` over a `w`×`h` box as a layer mask.
@@ -423,7 +475,7 @@ fn paint_layer(
 		}
 		return;
 	}
-	let Some(mut paint) = gradient_paint(image, tile.size[0], tile.size[1], style) else {
+	let Some(mut paint) = layer_paint(e.doc, node, style, i, image, tile.size) else {
 		return;
 	};
 	if matches!(paint, gfx::Paint::SvgGradient(_)) {

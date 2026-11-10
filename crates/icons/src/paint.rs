@@ -63,16 +63,97 @@ impl IconHandle {
 				.set(Property::Width, w)
 				.set(Property::Height, h);
 		}
-		ui.set_painted(root, IconPainted(icon));
+		ui.set_painted(root, IconPainted::new(icon));
 	}
 }
 
 /// An icon's painted content; never culled, as strokes reach past the box.
-struct IconPainted(AnyIcon);
+struct IconPainted {
+	icon:  AnyIcon,
+	/// How it paints: the icon's own, kept here so that a paint reads it
+	/// beside the rest of its state.
+	style: IconStyle,
+	/// The drawing of the last paint under its [`tree`] key: a repaint in
+	/// the same look takes it from here, without a lookup in the shared
+	/// cache. The key names all a drawing depends on and every paint
+	/// compares it, so nothing else invalidates it.
+	last:  Option<(TreeKey, Option<Rc<ParsedIcon>>)>,
+}
+
+/// What an icon's computed style asks of its drawing ([`IconPainted::draw`]).
+struct Look {
+	/// The stroke width in viewBox units; 0 unless a stroke icon.
+	stroke_width: f32,
+	/// Whether it strokes with the page's `#ag` gradient.
+	gradient:     bool,
+	/// A mixed icon's `currentColor`.
+	current:      Option<Rgba8>,
+	/// The tint; `None` draws the file's own paint (a color icon, or a
+	/// stroke icon keeping its `#ag` gradient stroke).
+	tint:         Option<gfx::Paint>,
+}
+
+impl IconPainted {
+	fn new(icon: AnyIcon) -> Self {
+		Self { icon, style: icon.style(), last: None }
+	}
+
+	/// Draws the icon as `look` says, fitted into `rect`: its retained
+	/// drawing mapped onto the box and tinted, nothing parsed or looked up
+	/// while the look's stroke width, gradient and current color stay.
+	fn draw(&mut self, scene: &mut gfx::Scene, rect: gfx::Rect, look: &Look) {
+		if let Some(gfx::Paint::Solid(c)) = &look.tint
+			&& c.a() <= 0.0
+		{
+			return;
+		}
+		let key = (self.icon, look.stroke_width.to_bits(), look.gradient, look.current);
+		if !matches!(&self.last, Some((last, _)) if *last == key) {
+			let parsed = tree(self.icon, look.stroke_width, look.gradient, look.current);
+			self.last = Some((key, parsed));
+		}
+		let Some((_, Some(parsed))) = &self.last else {
+			return;
+		};
+		// A box off the icon's aspect fits it centered, as SVG's default
+		// `xMidYMid meet` does (a wide logo in a square mark).
+		let [w, h] = parsed.drawing.size();
+		let scale = (rect.w / w).min(rect.h / h);
+		let fit = gfx::Rect::new(
+			rect.x + (rect.w - w * scale) / 2.0,
+			rect.y + (rect.h - h * scale) / 2.0,
+			w * scale,
+			h * scale,
+		);
+		parsed.drawing.draw(scene, fit, look.tint.as_ref());
+	}
+}
 
 impl Painted for IconPainted {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		paint(self.0, cx);
+		let rect = cx.content;
+		if rect.w <= 0.0 || rect.h <= 0.0 {
+			return;
+		}
+		let stroke_width = match self.style {
+			IconStyle::Stroke => cx
+				.style
+				.px_opt(Property::StrokeWidth, 0.0)
+				.or_else(|| cx.style.number(Property::StrokeWidth))
+				.unwrap_or(1.0),
+			IconStyle::Fill | IconStyle::Mixed | IconStyle::Color => 0.0,
+		};
+		let (tint, gradient) = match self.style {
+			IconStyle::Stroke => match cx.style.get(Property::Stroke) {
+				Value::Url(url) if url.trim_start_matches('#') == "ag" => (None, true),
+				_ => (Some(gfx::Paint::Solid(cx.style.color(Property::Stroke))), false),
+			},
+			IconStyle::Fill => (Some(gfx::Paint::Solid(cx.style.color(Property::Color))), false),
+			IconStyle::Mixed | IconStyle::Color => (None, false),
+		};
+		let current =
+			(self.style == IconStyle::Mixed).then(|| cx.style.color(Property::Color).to_rgba8());
+		self.draw(cx.scene, rect, &Look { stroke_width, gradient, current, tint });
 	}
 
 	fn ink(&self, _border_box: gfx::Rect) -> Option<gfx::Rect> {
@@ -128,10 +209,14 @@ struct ParsedIcon {
 	drawing: gfx::Svg,
 }
 
-/// Parsed drawings per (icon, stroke-width bits, gradient, a mixed icon's
-/// current color); independent of rendered size. `None` caches a parse
-/// failure.
-type TreeCache = FxHashMap<(AnyIcon, u32, bool, Option<Rgba8>), Option<Rc<ParsedIcon>>>;
+/// What a parsed drawing depends on: the icon, its stroke-width bits,
+/// whether it strokes with the `#ag` gradient and a mixed icon's current
+/// color.
+type TreeKey = (AnyIcon, u32, bool, Option<Rgba8>);
+
+/// Parsed drawings by key; independent of rendered size. `None` caches a
+/// parse failure.
+type TreeCache = FxHashMap<TreeKey, Option<Rc<ParsedIcon>>>;
 
 /// Mixed icons parsed in this many colors at most; a color past them starts
 /// the cache over (a `color` transition must not grow it without bound).
@@ -205,56 +290,11 @@ pub fn mask(icon: AnyIcon, size: [u32; 2]) -> Vec<Rgba8> {
 	pixels
 }
 
-/// The icon painter.
-fn paint(icon: AnyIcon, cx: &mut PaintCx<'_>) {
-	let rect = cx.content;
-	if rect.w <= 0.0 || rect.h <= 0.0 {
-		return;
-	}
-	let stroke_width = match icon.style() {
-		IconStyle::Stroke => cx
-			.style
-			.px_opt(Property::StrokeWidth, 0.0)
-			.or_else(|| cx.style.number(Property::StrokeWidth))
-			.unwrap_or(1.0),
-		IconStyle::Fill | IconStyle::Mixed | IconStyle::Color => 0.0,
-	};
-	// The tint; `None` draws the file's own paint (a color icon, or a
-	// stroke icon keeping its `#ag` gradient stroke).
-	let (paint, gradient) = match icon.style() {
-		IconStyle::Stroke => match cx.style.get(Property::Stroke) {
-			Value::Url(url) if url.trim_start_matches('#') == "ag" => (None, true),
-			_ => (Some(gfx::Paint::Solid(cx.style.color(Property::Stroke))), false),
-		},
-		IconStyle::Fill => (Some(gfx::Paint::Solid(cx.style.color(Property::Color))), false),
-		IconStyle::Mixed | IconStyle::Color => (None, false),
-	};
-	let current =
-		(icon.style() == IconStyle::Mixed).then(|| cx.style.color(Property::Color).to_rgba8());
-	if let Some(gfx::Paint::Solid(c)) = &paint
-		&& c.a() <= 0.0
-	{
-		return;
-	}
-	let Some(tree) = tree(icon, stroke_width, gradient, current) else {
-		return;
-	};
-	// A box off the icon's aspect fits it centered, as SVG's default
-	// `xMidYMid meet` does (a wide logo in a square mark).
-	let [w, h] = tree.drawing.size();
-	let scale = (rect.w / w).min(rect.h / h);
-	let fit = gfx::Rect::new(
-		rect.x + (rect.w - w * scale) / 2.0,
-		rect.y + (rect.h - h * scale) / 2.0,
-		w * scale,
-		h * scale,
-	);
-	tree.drawing.draw(cx.scene, fit, paint.as_ref());
-}
-
 #[cfg(test)]
 mod tests {
-	use super::{Rgb8, Rgba8, document, tree};
+	use stencil_color::Rgba;
+
+	use super::{IconPainted, Look, Rgb8, Rgba8, document, gfx, tree};
 	use crate::{AnyIcon, Icon, IconData, IconSet, IconStyle};
 
 	#[test]
@@ -324,5 +364,66 @@ mod tests {
 		};
 		assert_eq!(fills(Rgba8([0xee, 0xee, 0xf0, 0xff])), [[0xee, 0xee, 0xf0], [0xc7, 0, 7]]);
 		assert_eq!(fills(Rgba8([0x11, 0x11, 0x12, 0xff])), [[0x11, 0x11, 0x12], [0xc7, 0, 7]]);
+	}
+
+	/// A mark with nested groups: a translucent `currentColor` square under
+	/// a stroke in brand red.
+	static NESTED: IconData = IconData {
+		name:   "nested",
+		source: r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g transform="matrix(0.5 0 0 0.5 0 0)"><path fill="currentColor" fill-opacity="0.45" d="M2 2h12v12H2z"/><g transform="translate(4 4)"><path fill="none" stroke="#c70007" stroke-width="2" d="M4 4h20v20"/></g></g></svg>"##,
+		size:   [16.0, 16.0],
+		style:  IconStyle::Mixed,
+	};
+
+	/// What `painted` draws into `rect` as `look`, as the scene's debug text.
+	fn drawn(painted: &mut IconPainted, rect: gfx::Rect, look: &Look) -> String {
+		let mut scene = gfx::Scene::new();
+		painted.draw(&mut scene, rect, look);
+		format!("{scene:?}")
+	}
+
+	/// Paints `looks` one after another with one painter: each draws what a
+	/// painter new to it draws, and not what the look before it drew.
+	fn repaints(icon: AnyIcon, looks: &[(gfx::Rect, Look)]) {
+		let mut reused = IconPainted::new(icon);
+		let mut before = String::new();
+		for (rect, look) in looks {
+			let now = drawn(&mut reused, *rect, look);
+			assert_eq!(now, drawn(&mut IconPainted::new(icon), *rect, look), "{icon:?}");
+			assert_ne!(now, before, "{icon:?} drew the look before again");
+			before = now;
+		}
+	}
+
+	#[test]
+	fn a_repaint_in_another_look_or_box_draws_what_a_first_paint_does() {
+		let small = gfx::Rect::new(4.0, 6.0, 16.0, 16.0);
+		let large = gfx::Rect::new(4.0, 6.0, 24.0, 20.0);
+		let tint = |red: f32| Some(gfx::Paint::Solid(Rgba::new(red, 0.5, 0.5, 1.0)));
+		let stroke = |stroke_width: f32, tint: Option<gfx::Paint>| Look {
+			stroke_width,
+			gradient: tint.is_none(),
+			current: None,
+			tint,
+		};
+		repaints(Icon::Check.any(), &[
+			(small, stroke(1.45, tint(0.0))),
+			(small, stroke(3.0, tint(0.0))),
+			(small, stroke(3.0, tint(1.0))),
+			(large, stroke(3.0, tint(1.0))),
+			(large, stroke(3.0, None)),
+			(small, stroke(1.45, tint(0.0))),
+		]);
+		let mixed = |current: Rgba8| Look {
+			stroke_width: 0.0,
+			gradient:     false,
+			current:      Some(current),
+			tint:         None,
+		};
+		repaints(AnyIcon(&NESTED), &[
+			(small, mixed(Rgba8([0xee, 0xee, 0xf0, 0xff]))),
+			(small, mixed(Rgba8([0x11, 0x11, 0x12, 0xff]))),
+			(large, mixed(Rgba8([0x11, 0x11, 0x12, 0xff]))),
+		]);
 	}
 }

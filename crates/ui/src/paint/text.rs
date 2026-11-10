@@ -11,7 +11,10 @@
 //! and each glyph run's atlas keys and device-snapped positions. A build
 //! re-emits those by copy, recomputing only what moved: glyph keys and x
 //! when the paragraph moves horizontally (or the raster scale or
-//! translation changes), glyph y when it moves vertically.
+//! translation changes), glyph y when it moves vertically. A paragraph
+//! painted whole is emitted again from the list of its runs as painted
+//! ([`Replay`]), without a walk of its lines, also where it moved up or down
+//! by whole pixels: its baked glyphs move with it.
 
 use std::{
 	cell::{Ref, RefCell},
@@ -115,6 +118,64 @@ struct ParagraphPaint {
 	/// Reused only by extensions' run effects; the static path never fills
 	/// it.
 	effects:    Vec<gfx::GlyphEffect>,
+	/// The glyph runs as the last paint emitted them, when it emitted the
+	/// paragraph whole.
+	replay:     Replay,
+}
+
+/// One glyph run as a paint emitted it ([`Replay::emits`]).
+#[derive(Clone, Copy, Debug)]
+struct Emit {
+	/// Its [`RunPaint`] in [`ParagraphPaint::runs`].
+	run:      u32,
+	/// How many glyphs it has.
+	len:      u32,
+	/// Its span.
+	span:     u32,
+	/// Whether it joined the glyph command emitted before it.
+	joined:   bool,
+	/// Its line's baseline, from the paragraph's top.
+	baseline: f32,
+	/// Where the top of its span's inline box (the baseline less
+	/// [`SpanInfo::pad`]) snapped to, in the scene, when its glyphs' y were
+	/// baked.
+	top:      f32,
+	/// Its left edge in the scene.
+	x:        f32,
+	/// Its advance width.
+	width:    f32,
+}
+
+impl Emit {
+	/// Where the top of its span's inline box snaps to, from origin `snap`,
+	/// with the paragraph's top at `dy` (as the glyph loop places it).
+	fn top_at(&self, spans: &[SpanInfo], dy: f32, snap: f32) -> f32 {
+		geometry::snap_from(dy + self.baseline - spans[self.span as usize].pad, snap)
+	}
+}
+
+/// The glyph commands of a paragraph the last paint emitted whole: every
+/// line, no run culled, none shaped by a capture, a field's highlights or a
+/// reaching extension, no span painted by where the paragraph lies.
+///
+/// [`ParagraphPaint::emit_whole`] emits them again without walking the
+/// paragraph's lines, where a walk would emit the same. They hold while the
+/// paragraph's retained paint does ([`ParagraphPaint::prepare`] drops them
+/// with it) at the horizontal place and the raster `at` names; any paint
+/// that walks the lines replaces them.
+#[derive(Clone, Debug, Default)]
+struct Replay {
+	/// What the baked x of the runs depend on (the paragraph's left edge,
+	/// the raster scale and x offset, as bits) and, besides the paragraph's
+	/// top, their y (the snapping origin's y, the raster scale and y
+	/// offset); `None` while there is nothing to emit again.
+	at:    Option<([u32; 3], [u32; 3])>,
+	/// The runs in paint order.
+	emits: Vec<Emit>,
+	/// The bounds `[left, top, right, bottom]` of the runs' line boxes from
+	/// the paragraph's origin: while they lie inside the clips' bounds no
+	/// run is culled.
+	ink:   [f32; 4],
 }
 
 /// A glyph run's baked instances in [`ParagraphPaint::glyphs`] and what
@@ -158,6 +219,7 @@ impl ParagraphPaint {
 		self.line_runs.clear();
 		self.runs.clear();
 		self.glyphs.clear();
+		self.replay.at = None;
 		for line in &inline.paragraph.lines {
 			self.line_runs.push(self.runs.len() as u32);
 			self
@@ -165,6 +227,76 @@ impl ParagraphPaint {
 				.resize(self.runs.len() + line.runs.len(), RunPaint::UNBAKED);
 		}
 		self.ready = true;
+	}
+
+	/// Emits the paragraph's glyph runs as the last whole paint did
+	/// ([`Replay`]), its origin now at `(dx, dy)`: what walking its lines
+	/// would emit. `false`, with nothing emitted, when they must be walked:
+	/// nothing is kept for this horizontal place and raster (`x_at` and all
+	/// of `y_at` but the top, as the glyph loop keys baked runs); a run may
+	/// be culled (the runs' bounds reach out of `view`); or the paragraph
+	/// moved vertically other than by one whole number of CSS px for every
+	/// run (lines snap to whole CSS px one by one, so any other move places
+	/// them anew) on a raster where adding that to the baked y is exact
+	/// (texels a power of two per px, on the px grid). Such a move shifts the
+	/// baked glyphs to where snapping them again would put them.
+	fn emit_whole(
+		&mut self,
+		e: &mut Emitter<'_>,
+		[dx, dy]: [f32; 2],
+		view: Option<gfx::Rect>,
+		x_at: [u32; 3],
+		y_at: [u32; 4],
+	) -> bool {
+		let Self { spans, positional, runs, glyphs, replay, .. } = self;
+		if replay.at != Some((x_at, [y_at[1], y_at[2], y_at[3]])) || !positional.is_empty() {
+			return false;
+		}
+		let [left, top, right, bottom] = replay.ink;
+		let shows_whole = view.is_none_or(|v| {
+			v.x <= dx + left && dx + right <= v.right() && v.y <= dy + top && dy + bottom <= v.bottom()
+		});
+		if !shows_whole {
+			return false;
+		}
+		let snap = e.snap[1];
+		let mut moved = None;
+		for emit in &replay.emits {
+			let top = emit.top_at(spans, dy, snap);
+			let by = (top - emit.top).round();
+			if (top - (emit.top + by)).abs() > 1e-3 || *moved.get_or_insert(by) != by {
+				return false;
+			}
+		}
+		let moved = moved.unwrap_or(0.0);
+		if moved != 0.0 {
+			let texels = moved * e.scale;
+			if e.offset[1] != 0.0 || e.scale.log2().fract() != 0.0 || texels.fract() != 0.0 {
+				return false;
+			}
+			for emit in &mut replay.emits {
+				let bake = &mut runs[emit.run as usize];
+				for glyph in &mut glyphs[bake.start as usize..][..emit.len as usize] {
+					glyph.y += moved;
+				}
+				bake.y = Some(y_at);
+				emit.top = emit.top_at(spans, dy, snap);
+			}
+		}
+		for emit in &replay.emits {
+			let info = &spans[emit.span as usize];
+			let Some(paint) = &info.paint else {
+				continue;
+			};
+			let out = &glyphs[runs[emit.run as usize].start as usize..][..emit.len as usize];
+			if emit.joined {
+				e.scene.extend_glyphs(out, paint);
+			} else {
+				e.scene.glyphs(out, paint);
+			}
+			line_decorations(e, info, emit.x, emit.width, emit.top + info.pad);
+		}
+		true
 	}
 }
 
@@ -529,7 +661,8 @@ fn paragraph(
 	}
 	// Effects may move glyphs in from outside the ordinary paragraph bounds.
 	// Scene clips still apply; only this coarse pre-effect culling is disabled.
-	let view = view.filter(|_| !extension::affects_subtree(e.doc, root));
+	let affected = extension::affects_subtree(e.doc, root);
+	let view = view.filter(|_| !affected);
 	let dx = bx + inline.origin[0];
 	let dy = by + inline.origin[1];
 	if let Some(v) = view
@@ -555,8 +688,25 @@ fn paragraph(
 	// What baked glyph keys and x, and glyph y, depend on.
 	let x_at = [dx.to_bits(), scale.to_bits(), ox.to_bits()];
 	let y_at = [dy.to_bits(), snap[1].to_bits(), scale.to_bits(), oy.to_bits()];
-	let ParagraphPaint { spans, memos, positional, line_runs, runs, glyphs, effects, .. } = baked;
-	for li in info.lines(para, dy, view) {
+	let lines = info.lines(para, dy, view);
+	// Every run paints as baked whatever the paint: no line or run is left
+	// to cull, and no capture, field highlight or reaching extension (whose
+	// run effects come with `affects_subtree`) picks or reshapes runs.
+	let plain =
+		lines == (0..para.lines.len()) && !affected && atoms.is_none() && e.capture_root.is_none();
+	if plain && baked.emit_whole(e, [dx, dy], view, x_at, y_at) {
+		return;
+	}
+	let ParagraphPaint {
+		spans, memos, positional, line_runs, runs, glyphs, effects, replay, ..
+	} = baked;
+	replay.at = None;
+	replay.emits.clear();
+	// Whether the walk emits the paragraph whole, for the next paint to
+	// emit again ([`Replay`]), and the bounds of what it emits.
+	let mut whole = plain;
+	let mut ink = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+	for li in lines {
 		let line = &para.lines[li];
 		let exact = dy + line.baseline;
 		let first = line_runs[li] as usize;
@@ -578,6 +728,7 @@ fn paragraph(
 			if let Some(v) = view {
 				let ink = gfx::Rect::new(dx + run.x, dy + line.y, run.width, line.height);
 				if emit::outside(&ink.outset(reach(run.size)), &v) {
+					whole = false;
 					continue;
 				}
 			}
@@ -598,7 +749,8 @@ fn paragraph(
 			// top padding and border) to whole CSS px in the local snapping
 			// space and paints the text that far below it, before the device
 			// scale applies.
-			let base = geometry::snap_from(exact - info.pad, snap[1]) + info.pad;
+			let top = geometry::snap_from(exact - info.pad, snap[1]);
+			let base = top + info.pad;
 			let bake = &mut runs[first + ri];
 			if bake.start == RunPaint::UNBAKED.start {
 				bake.start = glyphs.len() as u32;
@@ -637,6 +789,7 @@ fn paragraph(
 			) {
 				e.scene.glyphs_effects(out, effects, paint);
 				joined = false;
+				whole = false;
 			} else if let Some(atoms) = &atoms {
 				// The run splits where atoms start and end, each part in its paint.
 				let mut at = 0;
@@ -651,6 +804,24 @@ fn paragraph(
 				}
 				joined = false;
 			} else {
+				if whole {
+					replay.emits.push(Emit {
+						run: (first + ri) as u32,
+						len: run.glyphs.len() as u32,
+						span: run.span,
+						joined,
+						baseline: line.baseline,
+						top,
+						x: dx + run.x,
+						width: run.width,
+					});
+					ink = [
+						ink[0].min(run.x),
+						ink[1].min(line.y),
+						ink[2].max(run.x + run.width),
+						ink[3].max(line.y + line.height),
+					];
+				}
 				if joined {
 					e.scene.extend_glyphs(out, paint);
 				} else {
@@ -658,25 +829,38 @@ fn paragraph(
 				}
 				joined = true;
 			}
-			if info.underline.is_some() || info.strike.is_some() {
-				let metrics = &info.metrics;
-				let thickness =
-					emit::snap(metrics.underline_thickness.max(1.0 / scale), scale).max(1.0 / scale);
-				let x = dx + run.x;
-				if let Some(color) = info.underline {
-					let y = e.snap_y(base + metrics.underline_offset);
-					let r = gfx::Rect::new(x, y, run.width, thickness);
-					e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
-				}
-				if let Some(color) = info.strike {
-					let y = e.snap_y(base - metrics.x_height * 0.5 - thickness * 0.5);
-					let r = gfx::Rect::new(x, y, run.width, thickness);
-					e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
-				}
+			if line_decorations(e, info, dx + run.x, run.width, base) {
 				joined = false;
 			}
 		}
 	}
+	if whole && positional.is_empty() {
+		replay.at = Some((x_at, [y_at[1], y_at[2], y_at[3]]));
+		replay.ink = ink;
+	}
+}
+
+/// Paints the underline and line-through of a glyph run of the span `info`
+/// describes, from scene `x` across `width` with its baseline at `base`;
+/// whether the span has either.
+fn line_decorations(e: &mut Emitter<'_>, info: &SpanInfo, x: f32, width: f32, base: f32) -> bool {
+	if info.underline.is_none() && info.strike.is_none() {
+		return false;
+	}
+	let scale = e.scale;
+	let metrics = &info.metrics;
+	let thickness = emit::snap(metrics.underline_thickness.max(1.0 / scale), scale).max(1.0 / scale);
+	if let Some(color) = info.underline {
+		let y = e.snap_y(base + metrics.underline_offset);
+		let r = gfx::Rect::new(x, y, width, thickness);
+		e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
+	}
+	if let Some(color) = info.strike {
+		let y = e.snap_y(base - metrics.x_height * 0.5 - thickness * 0.5);
+		let r = gfx::Rect::new(x, y, width, thickness);
+		e.scene.fill(r, gfx::Radii::ZERO, &gfx::Paint::Solid(color));
+	}
+	true
 }
 
 /// The highlighted ranges of a text field

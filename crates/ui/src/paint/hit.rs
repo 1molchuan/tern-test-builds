@@ -1,5 +1,10 @@
 //! Hit testing, node rects (`Document::rect_now`) and viewport → local mapping
 //! over the same paint order and property trees the painter uses.
+//!
+//! A hit test looks at the boxes of the paint order topmost first, but not
+//! at every one: a box whose clips or whose [`Extent`] (the bounds of the box,
+//! its inline content and the boxes of its run, which the paint order keeps
+//! while they hold) miss the point is passed over with its whole run.
 
 use glam::Vec2;
 use rustc_hash::FxHashSet;
@@ -9,7 +14,7 @@ use super::{
 	convert,
 	geometry::{self, BoxGeom},
 	look::Look,
-	order::{Item, NO_CLIP, Plan},
+	order::{Extent, Item, NO_CLIP, Plan},
 	plan,
 };
 use crate::{
@@ -119,32 +124,258 @@ pub fn hits(doc: &Document, x: f32, y: f32) -> Hits {
 
 /// [`hits`] over paint order `plan`.
 pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Hits {
-	let name = Atom::new("inert");
-	// The topmost box only the wheel stops at, above the pointer's.
-	let mut wheel = None;
-	// Boxes share few spaces and clip chains, mostly in runs: the point in
-	// the last space met and the verdict of every chain met are kept, and a
-	// box outside its clips is passed over without reading its node.
-	let mut clips: Vec<Option<bool>> = vec![None; plan.clips.len()];
-	let mut space: Option<(u32, Option<Vec2>)> = None;
+	let hits = Probe::new(doc, plan, x, y).run();
+	#[cfg(test)]
+	assert_eq!(hits, scan(doc, plan, x, y), "passing over runs changed the hit at ({x}, {y})");
+	hits
+}
+
+/// [`hit_in`] looking at every box, passing none over: what it must find.
+#[cfg(test)]
+fn scan(doc: &Document, plan: &Plan, x: f32, y: f32) -> Hits {
+	let mut probe = Probe::new(doc, plan, x, y);
 	for item in plan.items.iter().rev() {
-		let Item::Box { node, geo, .. } = *item else {
+		if let Item::Box { node, geo, .. } = *item
+			&& let Some(hits) = probe.test(node, geo)
+		{
+			return hits;
+		}
+	}
+	Hits { pointer: None, wheel: probe.wheel }
+}
+
+/// How far (CSS px) a box edge may lie from where an [`Extent`] has it:
+/// pixel snapping moves an edge by less than one.
+const SLACK: f32 = 2.0;
+
+/// How far a box edge may drift from where an [`Extent`] has it, as a share
+/// of the origins it was summed from: a box that moved with its run since
+/// has them summed anew.
+const DRIFT: f32 = 4.0 * f32::EPSILON;
+
+/// Lines of an inline formatting context past which its caret stops are not
+/// measured: it counts as unbounded.
+const LINES_MAX: usize = 256;
+
+/// Bounds (`[left, top, right, bottom]`) holding every point.
+const UNBOUNDED: [f32; 4] = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
+
+/// Bounds holding no point.
+const EMPTY: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+
+/// The smallest bounds holding `a` and `b`.
+fn unite(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+	[a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+}
+
+/// What the caret stops of `inline` cover, from its holder's border-box
+/// origin with the holder scrolled by `scroll`: where
+/// [`super::text::hit_span`] may find a span.
+fn stops(inline: &layout::InlineLayout, scroll: [f32; 2]) -> [f32; 4] {
+	let para = &inline.paragraph;
+	if para.lines.len() > LINES_MAX {
+		return UNBOUNDED;
+	}
+	let mut rect = EMPTY;
+	for line in 0..para.lines.len() {
+		for (_, (x, y, w, h)) in para.stop_boxes(line) {
+			rect = unite(rect, [x, y, x + w, y + h]);
+		}
+	}
+	let (dx, dy) = (inline.origin[0] - scroll[0], inline.origin[1] - scroll[1]);
+	[rect[0] + dx, rect[1] + dy, rect[2] + dx, rect[3] + dy]
+}
+
+/// What a hit test may meet of box item `at` of `plan` and its run
+/// ([`Extent`]): the plan's while it holds, else worked out from the box
+/// (its border box, its inline content, anywhere for the shapes of an `svg`
+/// that does not clip them) and the extents of the boxes of its run, and
+/// handed to the plan. A box of the run placed from another box than this
+/// one need not move with it: nothing bounds the run then.
+fn extent(doc: &Document, plan: &Plan, at: usize) -> Extent {
+	let Item::Box { node, geo, run, .. } = plan.items[at] else {
+		unreachable!("extents are those of box items")
+	};
+	if let Some(kept) = plan.extent(node) {
+		return kept;
+	}
+	let n = doc.node(node);
+	let l = &n.layout;
+	let shapes =
+		n.tag() == Some(crate::Tag::Svg) && convert::overflow_clip(&n.style.computed) == [false; 2];
+	let mut rect = if shapes || !(l.width.is_finite() && l.height.is_finite()) {
+		UNBOUNDED
+	} else {
+		[0.0, 0.0, l.width, l.height]
+	};
+	let scroll = n.painted_scroll();
+	for inline in l.inline.iter().chain(&l.anonymous) {
+		rect = unite(rect, stops(inline, scroll));
+	}
+	let origin = plan.geos[geo as usize].origin;
+	let (mut child, end) = (at + 1, at + 1 + run as usize);
+	while child < end {
+		let Item::Box { geo: inner, run, .. } = plan.items[child] else {
+			child += 1;
 			continue;
 		};
-		let geo = plan.geos[geo as usize];
-		let p = match space {
-			Some((at, p)) if at == geo.space => p,
+		let below = extent(doc, plan, child);
+		let from = plan.geos[inner as usize].origin;
+		let d = [from[0] - origin[0], from[1] - origin[1]];
+		let follows = below.base.is_none_or(|base| base == geo);
+		rect = if follows && d[0].is_finite() && d[1].is_finite() {
+			let far = from[0]
+				.abs()
+				.max(from[1].abs())
+				.max(origin[0].abs())
+				.max(origin[1].abs());
+			let pad = DRIFT * far;
+			let [left, top, right, bottom] = below.rect;
+			let moved = [left + d[0] - pad, top + d[1] - pad, right + d[0] + pad, bottom + d[1] + pad];
+			unite(rect, moved)
+		} else {
+			UNBOUNDED
+		};
+		child += 1 + run as usize;
+	}
+	let found = Extent { rect, base: plan.base(doc, node) };
+	plan.set_extent(node, found);
+	found
+}
+
+/// A box item a hit test has yet to look at, by its index in the order.
+#[derive(Clone, Copy, Debug)]
+enum Visit {
+	/// The box and its run, unless the point misses all of them.
+	Run(usize),
+	/// The box itself, its run done.
+	Own(usize),
+}
+
+/// Lists the box items of `items[from..to]` that are in no other's run
+/// there, in paint order: taken from the end of `out`, the topmost comes
+/// first.
+fn boxes(items: &[Item], from: usize, to: usize, out: &mut Vec<Visit>) {
+	let mut at = from;
+	while at < to {
+		let run = match items[at] {
+			Item::Box { run, .. } => {
+				out.push(Visit::Run(at));
+				run as usize
+			},
+			_ => 0,
+		};
+		at += 1 + run;
+	}
+}
+
+/// One hit test over a paint order: its point, and what it met so far.
+struct Probe<'a> {
+	doc:   &'a Document,
+	plan:  &'a Plan,
+	/// The point, in viewport px.
+	x:     f32,
+	y:     f32,
+	/// The name of the `inert` attribute.
+	inert: Atom,
+	/// The topmost box only the wheel stops at, above the pointer's.
+	wheel: Option<NodeId>,
+	/// The verdict of every clip chain met ([`clipped_in`]).
+	clips: Vec<Option<bool>>,
+	/// The point in the last space met.
+	space: Option<(u32, Option<Vec2>)>,
+}
+
+impl<'a> Probe<'a> {
+	/// A hit test of viewport point `(x, y)` over `plan`.
+	fn new(doc: &'a Document, plan: &'a Plan, x: f32, y: f32) -> Self {
+		Self {
+			doc,
+			plan,
+			x,
+			y,
+			inert: Atom::new("inert"),
+			wheel: None,
+			// Boxes share few spaces and clip chains, mostly in runs: the
+			// point in the last space met and the verdict of every chain
+			// met are kept, and a box outside its clips is passed over
+			// without reading its node.
+			clips: vec![None; plan.clips.len()],
+			space: None,
+		}
+	}
+
+	/// The point in `space`; `None` when the space is degenerate.
+	fn local(&mut self, space: u32) -> Option<Vec2> {
+		match self.space {
+			Some((at, p)) if at == space => p,
 			_ => {
-				let p = in_space(plan, geo.space, x, y);
-				space = Some((geo.space, p));
+				let p = in_space(self.plan, space, self.x, self.y);
+				self.space = Some((space, p));
 				p
 			},
+		}
+	}
+
+	/// Looks at the boxes topmost first, passing over every run the point
+	/// cannot hit a box of ([`Probe::reaches`]).
+	fn run(mut self) -> Hits {
+		let plan = self.plan;
+		let mut pending = Vec::new();
+		boxes(&plan.items, 0, plan.items.len(), &mut pending);
+		while let Some(visit) = pending.pop() {
+			let (Visit::Run(at) | Visit::Own(at)) = visit;
+			let Item::Box { node, geo, run, .. } = plan.items[at] else {
+				continue;
+			};
+			if let Visit::Run(_) = visit {
+				if !self.reaches(at, geo) {
+					continue;
+				}
+				if run > 0 {
+					// The run paints over its box: it is looked at first.
+					pending.push(Visit::Own(at));
+					boxes(&plan.items, at + 1, at + 1 + run as usize, &mut pending);
+					continue;
+				}
+			}
+			if let Some(hits) = self.test(node, geo) {
+				return hits;
+			}
+		}
+		Hits { pointer: None, wheel: self.wheel }
+	}
+
+	/// Whether the point may hit box item `at` (at geometry `geo`) or a box
+	/// of its run: they share its space and its clips (a box paints inside
+	/// the clips of the boxes above it), and its [`Extent`] bounds them.
+	fn reaches(&mut self, at: usize, geo: u32) -> bool {
+		let (doc, plan) = (self.doc, self.plan);
+		let g = plan.geos[geo as usize];
+		let Some(p) = self.local(g.space) else {
+			return false;
 		};
-		let Some(p) = p else {
-			continue;
-		};
-		if !clipped_in(plan, geo.clip, x, y, &mut clips) {
-			continue;
+		if !clipped_in(plan, g.clip, self.x, self.y, &mut self.clips) {
+			return false;
+		}
+		let [left, top, right, bottom] = extent(doc, plan, at).rect;
+		let [x, y] = g.origin;
+		let slack = SLACK + DRIFT * x.abs().max(y.abs());
+		!(p.x < x + left - slack
+			|| p.x > x + right + slack
+			|| p.y < y + top - slack
+			|| p.y > y + bottom + slack)
+	}
+
+	/// Looks at box `node` at geometry `geo`: what the point hits when the
+	/// pointer stops at it or at a span of its inline content. A box only
+	/// the wheel stops at is noted.
+	fn test(&mut self, node: NodeId, geo: u32) -> Option<Hits> {
+		let (doc, plan) = (self.doc, self.plan);
+		let geo = plan.geos[geo as usize];
+		let p = self.local(geo.space)?;
+		if !clipped_in(plan, geo.clip, self.x, self.y, &mut self.clips) {
+			return None;
 		}
 		let n = doc.node(node);
 		let svg = n.tag() == Some(crate::Tag::Svg) && !convert::hidden(&n.style.computed);
@@ -158,7 +389,7 @@ pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Hits {
 				geo.snap,
 			);
 			if p.x < border.x || p.y < border.y || p.x >= border.right() || p.y >= border.bottom() {
-				continue;
+				return None;
 			}
 		}
 		let g = BoxGeom::of(doc, node, geo.origin, geo.snap);
@@ -170,13 +401,13 @@ pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Hits {
 			};
 			if inside
 				&& let Some(shape) = super::svg::hit(doc, node, &g, p)
-				&& !inert(doc, shape, name)
+				&& !inert(doc, shape, self.inert)
 			{
-				return Hits::at(shape, wheel);
+				return Some(Hits::at(shape, self.wheel));
 			}
 		}
 		if !geometry::contains_rounded(&g.border, &g.radii, p.x, p.y) && n.layout.inline.is_none() {
-			continue;
+			return None;
 		}
 		let scroll = n.painted_scroll();
 		let (bx, by) = (geo.origin[0] - scroll[0], geo.origin[1] - scroll[1]);
@@ -188,30 +419,30 @@ pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Hits {
 		if let Some(span) = hit_span
 			&& let Some(t) = span_target(doc, span, node)
 			&& t != node
-			&& !inert(doc, t, name)
+			&& !inert(doc, t, self.inert)
 		{
-			return Hits::at(t, wheel);
+			return Some(Hits::at(t, self.wheel));
 		}
 		if !geometry::contains_rounded(&g.border, &g.radii, p.x, p.y) {
-			continue;
+			return None;
 		}
 		let style = &n.style.computed;
 		if convert::hidden(style) {
-			continue;
+			return None;
 		}
 		let pointer = !convert::no_pointer(style);
-		if !pointer && (wheel.is_some() || !convert::wheel_only(style)) {
-			continue;
+		if !pointer && (self.wheel.is_some() || !convert::wheel_only(style)) {
+			return None;
 		}
-		if inert(doc, node, name) {
-			continue;
+		if inert(doc, node, self.inert) {
+			return None;
 		}
 		if pointer {
-			return Hits::at(node, wheel);
+			return Some(Hits::at(node, self.wheel));
 		}
-		wheel = Some(node);
+		self.wheel = Some(node);
+		None
 	}
-	Hits { pointer: None, wheel }
 }
 
 /// Whether viewport point `pos` may show any of the changes `moved`: to the
@@ -553,6 +784,118 @@ mod tests {
 			assert!(r.y > 0.0 && r.bottom() < 100.0, "{m:?} scrolled into view: {r:?}");
 			assert_eq!(hit(&doc, r.x + r.w * 0.5, r.y + r.h * 0.5), Some(m));
 		}
+	}
+
+	/// Hit-tests a grid of points over the document's cached order and over
+	/// one built afresh; [`hit_in`] checks every hit against a look at every
+	/// box.
+	fn sweep(doc: &Document) {
+		for y in (0..260).step_by(11) {
+			for x in (0..420).step_by(13) {
+				hit(doc, x as f32 + 0.25, y as f32 + 0.5);
+			}
+		}
+	}
+
+	/// Overlapping, clipped, scrolled and transformed boxes, content that
+	/// overflows boxes which do not clip it (boxes at negative margins,
+	/// unwrapped text): passing over runs by their extents finds what
+	/// looking at every box finds, before and after the boxes move, scroll,
+	/// resize, come and go.
+	#[test]
+	fn runs_passed_over_hide_no_hit() {
+		let mut doc = Document::new();
+		let _ = doc.add_sheet(
+			"t.css",
+			"body{margin:0;font:14px/18px sans-serif}
+			.list{position:absolute;left:0;top:0;width:150px;height:120px;overflow:auto}
+			.row{height:30px}
+			.out{margin-left:-20px;margin-top:-6px;width:260px;height:12px}
+			.pane{position:absolute;left:160px;top:20px;width:120px;height:90px}
+			.tall{height:40px}
+			.wide{width:60px;height:18px;white-space:nowrap}
+			.turn{position:absolute;left:60px;top:150px;width:80px;height:50px;transform:rotate(20deg)}
+			.over{position:absolute;left:100px;top:40px;width:100px;height:60px;z-index:2}
+			.pass{height:20px;pointer-events:none}",
+		);
+		let el = |doc: &mut Document, parent: NodeId, class: &str| {
+			let n = doc.create(Tag::Div);
+			doc.add_class(n, class);
+			doc.append(parent, n);
+			n
+		};
+		let body = doc.body();
+		let list = el(&mut doc, body, "list");
+		let mut rows = Vec::new();
+		for _ in 0..12 {
+			let row = el(&mut doc, list, "row");
+			el(&mut doc, row, "out");
+			rows.push(row);
+		}
+		let pane = el(&mut doc, body, "pane");
+		let mut talls = Vec::new();
+		for _ in 0..3 {
+			let tall = el(&mut doc, pane, "tall");
+			el(&mut doc, tall, "out");
+			talls.push(tall);
+		}
+		let wide = el(&mut doc, talls[0], "wide");
+		let word = doc.create(Tag::Span);
+		doc.append_text(word, "unwrapped text running far out of its box and its pane");
+		doc.append(wide, word);
+		let turn = el(&mut doc, body, "turn");
+		el(&mut doc, turn, "row");
+		let over = el(&mut doc, body, "over");
+		el(&mut doc, over, "pass");
+		doc.update(0.0);
+		sweep(&doc);
+		// The text hits where it runs out of its holder and of the pane.
+		let r = client_rect(&doc, word);
+		assert!(r.right() > 300.0, "the text overflows the pane: {r:?}");
+		assert_eq!(hit(&doc, r.right() - 4.0, r.y + r.h * 0.5), Some(word));
+
+		// A scroll moves the rows under their clip: they keep what the hit
+		// tests worked out of them, their scroll container does not.
+		doc.set_scroll(list, 0.0, 47.5);
+		doc.update(1.0);
+		drop(super::plan(&doc));
+		assert!(doc.paint.order.plan.borrow().extent(rows[3]).is_some());
+		assert!(doc.paint.order.plan.borrow().extent(list).is_none(), "its rows moved in it");
+		sweep(&doc);
+
+		// The pane moves with everything in it.
+		doc.style(pane).set(P::Left, 131.5);
+		doc.update(2.0);
+		drop(super::plan(&doc));
+		assert!(doc.paint.order.plan.borrow().extent(pane).is_none(), "the pane itself moved");
+		sweep(&doc);
+		let r = client_rect(&doc, word);
+		assert_eq!(hit(&doc, r.right() - 4.0, r.y + r.h * 0.5), Some(word));
+
+		// A box growing pushes the ones after it out of the pane's box.
+		doc.style(talls[0]).set(P::Height, 95.0);
+		doc.update(3.0);
+		sweep(&doc);
+		let r = client_rect(&doc, talls[2]);
+		assert!(r.y > client_rect(&doc, pane).bottom(), "pushed below the pane: {r:?}");
+		assert_eq!(hit(&doc, r.x + 30.0, r.y + 30.0), Some(talls[2]));
+
+		// An overlap reordered: before and after the flush that applies it.
+		doc.style(over).set(P::ZIndex, -1);
+		sweep(&doc);
+		doc.update(4.0);
+		sweep(&doc);
+
+		// Text growing, a box joining and one leaving.
+		doc.set_text(word, "longer unwrapped text running farther out of its box and its pane");
+		let late = el(&mut doc, pane, "tall");
+		doc.remove(talls[1]);
+		doc.update(5.0);
+		sweep(&doc);
+		let r = client_rect(&doc, late);
+		assert_eq!(hit(&doc, r.x + 30.0, r.y + 30.0), Some(late));
+		let r = client_rect(&doc, word);
+		assert_eq!(hit(&doc, r.right() - 4.0, r.y + r.h * 0.5), Some(word));
 	}
 
 	#[test]

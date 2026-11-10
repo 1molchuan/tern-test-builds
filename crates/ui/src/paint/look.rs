@@ -231,18 +231,23 @@ impl Look {
 }
 
 /// Brings the look cached in `n`'s [`NodePaint`] up to date with its
-/// computed style. Text nodes, which share their parent's style and paint
-/// through it, keep none.
+/// computed style: the one a read already memoized for that style
+/// ([`Look::of_node`]), else derived now. Text nodes, which share their
+/// parent's style and paint through it, keep none.
 pub fn refresh(n: &mut Node) {
 	if n.is_text() {
 		return;
 	}
-	let NodePaint { style, look, native, memo, radii, .. } = &mut n.paint;
+	let NodePaint { style, look, native, memo, radii, gradients, .. } = &mut n.paint;
 	if !style
 		.as_ref()
 		.is_some_and(|s| Rc::ptr_eq(s, &n.style.computed))
 	{
-		*look = Look::of(&n.style.computed);
+		*look = memo
+			.get_mut()
+			.as_deref()
+			.filter(|(held, _)| Rc::ptr_eq(held, &n.style.computed))
+			.map_or_else(|| Look::of(&n.style.computed), |&(_, memoized)| memoized);
 		if let Some(native) = native.get_mut() {
 			native
 				.get_mut()
@@ -251,6 +256,9 @@ pub fn refresh(n: &mut Node) {
 		*style = Some(Rc::clone(&n.style.computed));
 		if let Some(radii) = radii.get_mut() {
 			radii.set(None);
+		}
+		if let Some(gradients) = gradients.get_mut() {
+			gradients.get_mut().clear();
 		}
 	}
 	*memo.get_mut() = None;

@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use smallvec::SmallVec;
 
 use crate::{
-	Atom, AttrValue, Document, ElementState, Node, NodeId, Tag,
+	Atom, AttrValue, Document, ElementState, Node, NodeId, Nodes, Tag,
 	css::{self, AttrSelector, Combinator, Compound, Nth, PseudoClass, PseudoElement, Selector},
 };
 
@@ -34,16 +34,17 @@ pub(super) struct CompiledSelector {
 pub(super) struct AncestorFilter(SmallVec<[u32; 4]>);
 
 impl AncestorFilter {
-	/// The required features of the compounds of `parts` linked to the last
-	/// one by ancestor steps (a `+` sibling and everything before it are not
-	/// ancestors).
+	/// The required features of the compounds of `parts` that are ancestors
+	/// of the last one's element: those linked to the next compound by a
+	/// child or descendant step. A compound before a `+` is a sibling, of
+	/// the last one's element or of one of its ancestors, and siblings share
+	/// their ancestors: it is skipped, what stands before it counts.
 	fn of(parts: &[(Combinator, CompiledCompound)]) -> Self {
 		let mut hashes = SmallVec::new();
 		for i in (0..parts.len().saturating_sub(1)).rev() {
-			if parts[i + 1].0 == Combinator::NextSibling {
-				break;
+			if parts[i + 1].0 != Combinator::NextSibling {
+				parts[i].1.required_hashes(&mut hashes);
 			}
-			parts[i].1.required_hashes(&mut hashes);
 		}
 		Self(hashes)
 	}
@@ -170,7 +171,7 @@ impl Alternative {
 				} else {
 					None
 				};
-				compound.record_descendants(&Relaxed::default(), below.as_ref(), deps);
+				compound.record_descendants(&Relaxed::default(), below.as_ref(), deps, true);
 			}
 		}
 		// Context compounds testing a place among siblings are the host's
@@ -180,10 +181,8 @@ impl Alternative {
 			if parts[j + 1].0 == Combinator::NextSibling {
 				ancestor = false;
 			}
-			if ancestor && parts[j].1.uses_own(&|p| p.is_edge() || p.is_indexed()) {
-				deps
-					.sibling_prefixes
-					.push((Prefix::new(&parts[..=j]), true));
+			if ancestor {
+				deps.record_placed(&parts[..=j], true);
 			}
 		}
 		for j in 1..=last {
@@ -191,7 +190,7 @@ impl Alternative {
 				if j == last && subject {
 					deps.adjacent_subject = true;
 				} else {
-					deps.adjacent_prefixes.push(Prefix::new(&parts[..=j]));
+					deps.record_adjacent(&parts[..=j]);
 				}
 			}
 		}
@@ -248,6 +247,37 @@ impl Relative {
 	/// Whether no element can ever match it.
 	fn never(&self) -> bool {
 		self.compounds().any(|c| c.never)
+	}
+
+	/// The compounds, relaxed, when only an element matching one of them
+	/// can flip the `:has()` by coming, going or changing below the anchor;
+	/// `None` when any element may.
+	///
+	/// That holds for an argument of child and descendant steps whose
+	/// compounds test only their own element ([`CompiledCompound::plain`]):
+	/// it matches through a chain of elements below the anchor, one per
+	/// compound, so a change makes or breaks a chain only at an element
+	/// that is in one before or after, and such an element matches its
+	/// compound, hence the relaxed one, then. A position among siblings is
+	/// decided by elements in no chain. So are the `+` steps an argument
+	/// may start with, but only by siblings coming and going after the
+	/// anchor, which [`AncestorDeps::has_anchors`] always heeds; a `+` step
+	/// further on has no such bound.
+	fn heeded(&self) -> Option<Box<[CompiledCompound]>> {
+		let plain = self
+			.parts
+			.iter()
+			.enumerate()
+			.all(|(i, (link, c))| (i < self.span || *link != Combinator::NextSibling) && c.plain());
+		if !plain {
+			return None;
+		}
+		let relaxed: Box<[CompiledCompound]> =
+			self.compounds().map(|c| c.clone().relaxed()).collect();
+		relaxed
+			.iter()
+			.all(CompiledCompound::named)
+			.then_some(relaxed)
 	}
 }
 
@@ -334,9 +364,118 @@ impl Prefix {
 	}
 }
 
-/// A relaxed selector prefix with whether its position-testing compound is an
-/// ancestor's.
-type SiblingPrefix = (Prefix, bool);
+/// How an element's place among its element siblings changed, by the
+/// selectors that test it; also what a compound tests of that place.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Placement {
+	/// It became or stopped being the first or last one (`:first-child`,
+	/// `:last-child`, `:only-child`).
+	pub edge:   bool,
+	/// The siblings up to it changed: its index from the start may have
+	/// (`:nth-child()`, `:nth-of-type()`).
+	pub before: bool,
+	/// The siblings from it on changed: its index from the end may have
+	/// (`:nth-last-child()`, `:nth-last-of-type()`).
+	pub after:  bool,
+}
+
+impl Placement {
+	/// Whether anything changed (or is tested).
+	pub(super) const fn any(self) -> bool {
+		self.edge || self.before || self.after
+	}
+
+	/// Whether a change of `self` concerns a compound testing `tests`.
+	const fn concerns(self, tests: Self) -> bool {
+		(self.edge && tests.edge) || (self.before && tests.before) || (self.after && tests.after)
+	}
+
+	/// Both.
+	const fn with(self, other: Self) -> Self {
+		Self {
+			edge:   self.edge || other.edge,
+			before: self.before || other.before,
+			after:  self.after || other.after,
+		}
+	}
+}
+
+/// A relaxed selector prefix ending with a compound whose match depends on
+/// its element's siblings ([`AncestorDeps::sibling_change`]).
+#[derive(Debug)]
+struct SiblingPrefix {
+	/// The prefix, relaxed ([`relaxed_prefix`]) so it matches a superset of
+	/// the elements the prefix can match whatever the siblings.
+	prefix:   Prefix,
+	/// What its last compound tests of its element's place.
+	tests:    Placement,
+	/// Its last compound follows a `+` step: the previous sibling decides.
+	adjacent: bool,
+	/// Its last compound is an ancestor's, not the subject's: the subtree
+	/// of an element it matches re-matches.
+	ancestor: bool,
+}
+
+/// Sibling prefixes filed by a feature of the elements their last compound
+/// matches, so an element whose siblings changed tests the few it may
+/// match instead of all of them.
+#[derive(Debug, Default)]
+struct PrefixIndex {
+	/// By the last compound's first class.
+	by_class:  FxHashMap<Atom, Vec<SiblingPrefix>>,
+	/// By its tag, when it names no class.
+	by_tag:    FxHashMap<Tag, Vec<SiblingPrefix>>,
+	/// A last compound naming neither, linked by `>` to a compound naming a
+	/// class (`.log > *`): by that class, tested on the children of the
+	/// elements having it.
+	by_parent: FxHashMap<Atom, Vec<SiblingPrefix>>,
+	/// Everything else.
+	rest:      Vec<SiblingPrefix>,
+}
+
+impl PrefixIndex {
+	/// Files `entry` where the elements it may match look for it.
+	fn file(&mut self, entry: SiblingPrefix) {
+		let parts = &entry.prefix.parts;
+		let last = parts.len() - 1;
+		let own = &parts[last].1;
+		let list = if let Some(&class) = own.classes.first() {
+			self.by_class.entry(class).or_default()
+		} else if let Some(tag) = own.tag {
+			self.by_tag.entry(tag).or_default()
+		} else if last > 0
+			&& parts[last].0 == Combinator::Child
+			&& let Some(&class) = parts[last - 1].1.classes.first()
+		{
+			self.by_parent.entry(class).or_default()
+		} else {
+			&mut self.rest
+		};
+		list.push(entry);
+	}
+
+	/// Calls `consider` with every list element `n` may match an entry of.
+	fn each(&self, nodes: &Nodes, n: &Node, mut consider: impl FnMut(&[SiblingPrefix])) {
+		consider(&self.rest);
+		if let Some(list) = n.tag().and_then(|tag| self.by_tag.get(&tag)) {
+			consider(list);
+		}
+		for class in &n.classes {
+			if let Some(list) = self.by_class.get(class) {
+				consider(list);
+			}
+		}
+		if !self.by_parent.is_empty()
+			&& let Some(parent) = n.parent
+		{
+			for class in &nodes[parent].classes {
+				if let Some(list) = self.by_parent.get(class) {
+					consider(list);
+				}
+			}
+		}
+	}
+}
 
 impl Relaxed {
 	/// These requirements and `compound`'s (tested on the same element).
@@ -435,6 +574,12 @@ struct DescendantEntry {
 	/// not tied to a keyed compound by `>` steps ([`AncestorDeps::intern`]):
 	/// every descendant is re-matched.
 	subject: Option<Subject>,
+	/// For a `:has()` entry, the compound holding the `:has()`, when it is
+	/// tested on the element that anchors it: its descendants match
+	/// differently only when that compound does
+	/// ([`AncestorDeps::has_results`]). `None` for the other features, and
+	/// for a `:has()` in an `of S` filter, which siblings are tested with.
+	test:    Option<CompiledCompound>,
 }
 
 /// A feature of an element that changed.
@@ -489,6 +634,217 @@ struct HasAnchor {
 	positional: bool,
 	/// What a flip re-matches.
 	reach:      HasReach,
+	/// The bit of its argument's compounds in [`HasArgs`] when only a change
+	/// at an element matching one of them can flip it
+	/// ([`Relative::heeded`]); 0 when any change below can.
+	group:      u32,
+}
+
+impl HasAnchor {
+	/// Whether an anchor may stand `level` levels above the changed element.
+	fn reaches(&self, level: usize) -> bool {
+		self.depth.is_none_or(|d| level <= d)
+	}
+}
+
+/// The [`HasAnchor`]s of one kind, filed by a class their anchors have, so
+/// an element is tested against the few it may anchor.
+#[derive(Debug, Default)]
+struct HasAnchors {
+	/// By the first class of their filter.
+	by_class:   FxHashMap<Atom, Vec<HasAnchor>>,
+	/// Those whose filter names no class.
+	rest:       Vec<HasAnchor>,
+	/// Whether there is one.
+	any:        bool,
+	/// The deepest [`HasAnchor::depth`].
+	depth:      usize,
+	/// Some has no depth.
+	open:       bool,
+	/// The longest [`HasAnchor::span`] of those not positional.
+	span:       usize,
+	/// Some is positional.
+	positional: bool,
+	/// The [`HasAnchor::group`]s of those that have one.
+	groups:     u32,
+	/// Some has no group: any change may flip it.
+	ungrouped:  bool,
+}
+
+impl HasAnchors {
+	/// Adds `anchor` (once).
+	fn insert(&mut self, anchor: HasAnchor) {
+		let (depth, span, positional) = (anchor.depth, anchor.span, anchor.positional);
+		let group = anchor.group;
+		let list = match anchor.filter.classes.first() {
+			Some(&class) => self.by_class.entry(class).or_default(),
+			None => &mut self.rest,
+		};
+		if list.contains(&anchor) {
+			return;
+		}
+		list.push(anchor);
+		self.any = true;
+		self.groups |= group;
+		self.ungrouped |= group == 0;
+		match depth {
+			Some(depth) => self.depth = self.depth.max(depth),
+			None => self.open = true,
+		}
+		if positional {
+			self.positional = true;
+		} else {
+			self.span = self.span.max(span);
+		}
+	}
+
+	/// Whether one may stand `level` levels above the changed element.
+	const fn reaches(&self, level: usize) -> bool {
+		self.any && (self.open || level <= self.depth)
+	}
+
+	/// Calls `f` with every one whose filter element `n` meets.
+	fn each(&self, n: &Node, mut f: impl FnMut(&HasAnchor)) {
+		let has = |name: Atom| n.attr(name).and_then(AttrValue::text).is_some();
+		let mut test = |list: &[HasAnchor]| {
+			for anchor in list {
+				if anchor.filter.matches(n.tag(), n.classes.as_slice(), &has) {
+					f(anchor);
+				}
+			}
+		};
+		test(&self.rest);
+		for class in &n.classes {
+			if let Some(list) = self.by_class.get(class) {
+				test(list);
+			}
+		}
+	}
+}
+
+/// A change at an element, as the `:has()`s that may test it see it
+/// ([`AncestorDeps::has_anchors`]).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HasChange {
+	/// The `:has()` argument groups the element is in, and was in before
+	/// the change ([`AncestorDeps::has_groups`]; every group when unknown,
+	/// only its present ones when it is new where it stands).
+	pub groups:  u32,
+	/// The element comes or goes with everything below it (an insertion, a
+	/// removal), rather than changing a feature where it stands.
+	pub subtree: bool,
+	/// Its index in its parent's child list, when the caller has it.
+	pub index:   Option<usize>,
+}
+
+/// How many elements below a changed one [`HasArgs::below`] tests before
+/// taking the change to concern every `:has()`.
+const HAS_BELOW: usize = 64;
+
+/// The relaxed compounds of the `:has()` arguments that only elements
+/// matching them can flip ([`Relative::heeded`]), each argument a group (a
+/// bit, shared once there are more than 32), filed by a feature of the
+/// elements they match.
+#[derive(Debug, Default)]
+struct HasArgs {
+	/// By the compound's first class.
+	by_class:   FxHashMap<Atom, Vec<(CompiledCompound, u32)>>,
+	/// By its tag, when it names no class.
+	by_tag:     FxHashMap<Tag, Vec<(CompiledCompound, u32)>>,
+	/// By an attribute it tests (`id` for an id), when it names neither.
+	by_attr:    FxHashMap<Atom, Vec<(CompiledCompound, u32)>>,
+	/// The arguments filed, with their group.
+	sets:       Vec<(Box<[CompiledCompound]>, u32)>,
+	/// How many times the groups changed: the groups an element was found
+	/// in before ([`AncestorDeps::has_groups`]) hold for one generation.
+	generation: u32,
+}
+
+impl HasArgs {
+	/// The group of the argument with these relaxed compounds, filed first
+	/// when new.
+	fn group(&mut self, compounds: Box<[CompiledCompound]>) -> u32 {
+		if let Some((_, group)) = self.sets.iter().find(|(set, _)| *set == compounds) {
+			return *group;
+		}
+		let group = 1 << (self.sets.len() % 32);
+		for compound in compounds.iter() {
+			self.file(compound.clone(), group);
+		}
+		self.sets.push((compounds, group));
+		self.generation += 1;
+		group
+	}
+
+	/// Files `compound` (which names a class, tag, id or attribute) in
+	/// `group`.
+	fn file(&mut self, compound: CompiledCompound, group: u32) {
+		let list = if let Some(&class) = compound.classes.first() {
+			self.by_class.entry(class).or_default()
+		} else if let Some(tag) = compound.tag {
+			self.by_tag.entry(tag).or_default()
+		} else {
+			let name = match compound.attrs.first() {
+				Some((name, _)) if compound.id.is_none() => *name,
+				_ => Atom::ID,
+			};
+			self.by_attr.entry(name).or_default()
+		};
+		match list.iter_mut().find(|(filed, _)| *filed == compound) {
+			Some((_, groups)) => *groups |= group,
+			None => list.push((compound, group)),
+		}
+	}
+
+	/// The groups with a compound element `id` matches.
+	fn groups(&self, cx: &MatchCx<'_>, id: NodeId) -> u32 {
+		let n = &cx.doc.nodes[id];
+		let mut groups = 0;
+		let mut test = |list: &[(CompiledCompound, u32)]| {
+			for (compound, group) in list {
+				if (groups & *group) != *group && cx.compound_matches(compound, id) {
+					groups |= *group;
+				}
+			}
+		};
+		for class in &n.classes {
+			if let Some(list) = self.by_class.get(class) {
+				test(list);
+			}
+		}
+		if let Some(list) = n.tag().and_then(|tag| self.by_tag.get(&tag)) {
+			test(list);
+		}
+		for (name, _) in &n.attrs {
+			if let Some(list) = self.by_attr.get(name) {
+				test(list);
+			}
+		}
+		groups
+	}
+
+	/// The groups with a compound some element below `node` matches; every
+	/// group when there are more than [`HAS_BELOW`] elements there.
+	fn below(&self, doc: &Document, node: NodeId) -> u32 {
+		let cx = MatchCx { doc };
+		let mut stack: SmallVec<[NodeId; 16]> = SmallVec::new();
+		stack.extend_from_slice(&doc.nodes[node].children);
+		let mut groups = 0;
+		let mut seen = 0;
+		while let Some(id) = stack.pop() {
+			let n = &doc.nodes[id];
+			if !is_element_sibling(n) {
+				continue;
+			}
+			seen += 1;
+			if seen > HAS_BELOW || stack.len() + n.children.len() > 4 * HAS_BELOW {
+				return u32::MAX;
+			}
+			groups |= self.groups(&cx, id);
+			stack.extend_from_slice(&n.children);
+		}
+		groups
+	}
 }
 
 /// What selectors test, for invalidation: descendant invalidation sets for
@@ -505,9 +861,15 @@ pub(super) struct AncestorDeps {
 	/// Descendant invalidation entries of ancestor compounds holding a
 	/// `:has()` ([`Feature::Has`]).
 	descendant_has:      Vec<DescendantEntry>,
-	/// The `:has()`s, by what a change elsewhere can flip
+	/// The `:has()`s whose anchors are ancestors of the elements their
+	/// argument tests, by what a change elsewhere can flip
 	/// ([`AncestorDeps::has_anchors`]).
-	has_anchors:         Vec<HasAnchor>,
+	has_inside:          HasAnchors,
+	/// The `:has()`s whose argument starts with a `+` step: their anchors
+	/// are siblings of the changed element or of one of its ancestors.
+	has_beside:          HasAnchors,
+	/// The arguments only elements matching them can flip.
+	has_args:            HasArgs,
 	/// The context compounds of `:is()` / `:not()` alternatives inside
 	/// `:has()` arguments, relaxed: a change on an element meeting one may
 	/// flip a `:has()` anywhere below its parent.
@@ -526,17 +888,18 @@ pub(super) struct AncestorDeps {
 	pub selector_attrs:  FxHashSet<Atom>,
 	/// Selector prefixes up to a subject or ancestor compound that tests the
 	/// element's position among its siblings (`:nth-*`, `:first-child`…),
-	/// relaxed ([`relaxed_prefix`]) so they match a superset of the elements
-	/// the prefix can match whatever the siblings; with whether the compound
-	/// is an ancestor's ([`AncestorDeps::sibling_change`]).
-	sibling_prefixes:    Vec<SiblingPrefix>,
+	/// and up to an ancestor compound that follows a `+` step (an element
+	/// they match whose previous sibling changed re-matches its subtree)
+	/// ([`AncestorDeps::sibling_change`]).
+	prefixes:            PrefixIndex,
+	/// Everything some prefix tests of its element's place: a change no
+	/// selector tests re-matches nothing.
+	pub placed:          Placement,
+	/// Some prefix follows a `+` step.
+	adjacent_below:      bool,
 	/// Some selector's subject follows a `+` step: an element whose previous
 	/// sibling changed may match differently.
 	adjacent_subject:    bool,
-	/// Relaxed prefixes up to an ancestor compound that follows a `+` step:
-	/// an element they match whose previous sibling changed re-matches its
-	/// subtree.
-	adjacent_prefixes:   Vec<Prefix>,
 	/// Classes tested on an element's siblings: on a `+` step's previous
 	/// sibling and in `:nth-child(… of S)` filters. Only these (with
 	/// [`AncestorDeps::sibling_attrs`]) make a change among siblings.
@@ -645,14 +1008,68 @@ impl AncestorDeps {
 				}
 		};
 		if !list.iter().any(same) {
-			list.push(DescendantEntry { filter, subject: subject.cloned() });
+			list.push(DescendantEntry { filter, subject: subject.cloned(), test: None });
 		}
+	}
+
+	/// Adds a descendant invalidation entry (once) for the `:has()` of
+	/// `compound`, an ancestor compound whose elements meet `filter`; `own`
+	/// tells whether it is tested on the anchor itself ([`DescendantEntry`]).
+	fn add_has_descendant(
+		&mut self,
+		compound: &CompiledCompound,
+		own: bool,
+		filter: Relaxed,
+		subject: Option<&Subject>,
+	) {
+		let test = own.then_some(compound);
+		let same = |e: &DescendantEntry| {
+			e.filter == filter
+				&& e.test.as_ref() == test
+				&& match (&e.subject, subject) {
+					(Some(a), Some(b)) => Rc::ptr_eq(a, b),
+					(a, b) => a.is_none() && b.is_none(),
+				}
+		};
+		if !self.descendant_has.iter().any(same) {
+			self.descendant_has.push(DescendantEntry {
+				filter,
+				subject: subject.cloned(),
+				test: test.cloned(),
+			});
+		}
+	}
+
+	/// A fingerprint (never 0) of how the ancestor compounds holding a
+	/// `:has()` that element `node` may anchor match it now: while it stays
+	/// the same, and `node`'s own features with it, no descendant matches
+	/// such a selector differently. 0 when one of them cannot be tested on
+	/// `node` alone: its descendants may always match differently.
+	pub(super) fn has_results(&self, doc: &Document, node: NodeId) -> u64 {
+		let n = &doc.nodes[node];
+		let has = |name: Atom| n.attr(name).and_then(AttrValue::text).is_some();
+		let cx = MatchCx { doc };
+		let mut hasher = FxHasher::default();
+		for (index, entry) in self.descendant_has.iter().enumerate() {
+			if !entry.filter.matches(n.tag(), n.classes.as_slice(), &has) {
+				continue;
+			}
+			let Some(test) = &entry.test else {
+				return 0;
+			};
+			index.hash(&mut hasher);
+			cx.compound_matches(test, node).hash(&mut hasher);
+		}
+		hasher.finish() | 1
 	}
 
 	/// Records `:has()` argument `rel` anchored at the elements meeting
 	/// `filter`, a flip re-matching what `reach` says, with the context
 	/// compounds of its `:is()` / `:not()` alternatives.
 	fn add_has(&mut self, rel: &Relative, filter: Relaxed, reach: HasReach) {
+		let group = rel
+			.heeded()
+			.map_or(0, |compounds| self.has_args.group(compounds));
 		let anchor = HasAnchor {
 			filter,
 			span: rel.span,
@@ -661,38 +1078,75 @@ impl AncestorDeps {
 				.compounds()
 				.any(|c| c.uses(&|p| p.is_edge() || p.is_indexed())),
 			reach,
+			group,
 		};
-		if !self.has_anchors.contains(&anchor) {
-			self.has_anchors.push(anchor);
+		if rel.span == 0 {
+			self.has_inside.insert(anchor);
+		} else {
+			self.has_beside.insert(anchor);
 		}
 		for compound in rel.compounds() {
 			compound.record_has_contexts(self);
 		}
 	}
 
+	/// The generation of the `:has()` argument groups and the groups element
+	/// `node` is in now ([`HasAnchor::group`]): 0 and none while no argument
+	/// is filed. A style marker keeps both per element, to tell at its next
+	/// change which groups it was in before ([`AncestorDeps::has_anchors`]).
+	pub(super) fn has_groups(&self, doc: &Document, node: NodeId) -> (u32, u32) {
+		let args = &self.has_args;
+		if args.generation == 0 {
+			return (0, 0);
+		}
+		(args.generation, args.groups(&MatchCx { doc }, node))
+	}
+
+	/// Whether `change` at element `node` may flip `anchor`'s `:has()`:
+	/// `node` is or was in the anchor's argument group, or it comes or goes
+	/// and an element below it is in the group, or (`beside`) it is itself
+	/// a sibling coming or going after the anchor. `below` keeps the groups
+	/// found below `node` for the next anchor; a feature change never looks
+	/// there.
+	fn heeds(
+		&self,
+		doc: &Document,
+		node: NodeId,
+		anchor: &HasAnchor,
+		change: HasChange,
+		beside: bool,
+		below: &mut Option<u32>,
+	) -> bool {
+		anchor.group == 0
+			|| (change.groups & anchor.group) != 0
+			|| (change.subtree
+				&& (beside
+					|| (*below.get_or_insert_with(|| self.has_args.below(doc, node)) & anchor.group)
+						!= 0))
+	}
+
 	/// Pushes onto `out` (once each) the elements whose `:has()` may match
-	/// differently after a change at element `node` (its features changed, it
-	/// was inserted or is about to leave), with what each flip re-matches.
+	/// differently after `change` at element `node` (its features changed,
+	/// it was inserted or is about to leave), with what each flip
+	/// re-matches.
+	///
+	/// Each ancestor up to the deepest level a `:has()` argument reaches
+	/// (every one for an argument with a descendant step) looks up the
+	/// anchors filed under its classes. Only an argument starting with `+`
+	/// needs the element's place among its siblings, and only for a change
+	/// such an argument heeds: the caller's index, or a search from the end
+	/// of the child list.
 	pub(super) fn has_anchors(
 		&self,
 		doc: &Document,
 		node: NodeId,
+		change: HasChange,
 		out: &mut SmallVec<[(NodeId, HasReach); 4]>,
 	) {
-		if self.has_anchors.is_empty() {
+		if !(self.has_inside.any || self.has_beside.any) {
 			return;
 		}
 		let nodes = &doc.nodes;
-		let meets = |filter: &Relaxed, id: NodeId| {
-			let n = &nodes[id];
-			let has = |name: Atom| n.attr(name).and_then(AttrValue::text).is_some();
-			filter.matches(n.tag(), n.classes.as_slice(), &has)
-		};
-		let mut push = |id: NodeId, reach: HasReach| {
-			if !out.contains(&(id, reach)) {
-				out.push((id, reach));
-			}
-		};
 		// Such a context may stand anywhere above or before the elements it
 		// lets match, so their anchors may be anywhere below its parent (and
 		// above it: every `:has()` with one has no depth).
@@ -701,95 +1155,151 @@ impl AncestorDeps {
 		if self
 			.has_contexts
 			.any_matches(n.tag(), n.classes.as_slice(), &has)
+			&& !out.contains(&(node, HasReach::Siblings))
 		{
-			push(node, HasReach::Siblings);
+			out.push((node, HasReach::Siblings));
 		}
 		let element = |c: &&NodeId| is_element_sibling(&nodes[**c]);
+		let mut below = None;
 		let mut level = 0;
 		let mut at = Some(node);
-		while let Some(x) = at {
-			let mut deeper = false;
-			for anchor in &self.has_anchors {
-				if anchor.depth.is_some_and(|d| level > d) {
-					continue;
-				}
-				deeper = true;
-				if anchor.span == 0 {
-					if level > 0 && meets(&anchor.filter, x) {
-						push(x, anchor.reach);
+		while let Some(x) = at
+			&& (self.has_inside.reaches(level) || self.has_beside.reaches(level))
+		{
+			if level > 0 {
+				self.has_inside.each(&nodes[x], |anchor| {
+					if anchor.reaches(level)
+						&& !out.contains(&(x, anchor.reach))
+						&& self.heeds(doc, node, anchor, change, false, &mut below)
+					{
+						out.push((x, anchor.reach));
 					}
-					continue;
-				}
-				let Some(parent) = nodes[x].parent else {
-					continue;
-				};
-				let siblings = &nodes[parent].children;
-				let Some(i) = siblings.iter().position(|&c| c == x) else {
-					continue;
-				};
+				});
+			}
+			let parent = nodes[x].parent;
+			// Without an argument that heeds the change, no sibling is looked at.
+			let beside = self.has_beside.reaches(level)
+				&& (change.subtree
+					|| self.has_beside.ungrouped
+					|| (change.groups & self.has_beside.groups) != 0);
+			let siblings: &[NodeId] = match parent {
+				Some(parent) if beside => nodes[parent].children.as_slice(),
+				_ => &[],
+			};
+			let index = change
+				.index
+				.filter(|&i| level == 0 && siblings.get(i) == Some(&x))
+				.or_else(|| siblings.iter().rposition(|&c| c == x));
+			if let Some(i) = index {
 				// The siblings `x` is within `span` `+` steps of; with positions
 				// tested, every one: `x` coming or going shifts those after it.
-				let (before, after) = if anchor.positional {
-					(usize::MAX, usize::MAX)
+				let near = if self.has_beside.positional {
+					usize::MAX
 				} else {
-					(anchor.span, 0)
+					self.has_beside.span
 				};
-				let earlier = siblings[..i].iter().rev().filter(element).take(before);
-				let later = siblings[i + 1..].iter().filter(element).take(after);
-				for &sibling in earlier.chain(later) {
-					if meets(&anchor.filter, sibling) {
-						push(sibling, anchor.reach);
+				let earlier = siblings[..i].iter().rev().filter(element).take(near);
+				for (steps, &sibling) in earlier.enumerate() {
+					self.has_beside.each(&nodes[sibling], |anchor| {
+						if anchor.reaches(level)
+							&& (anchor.positional || steps < anchor.span)
+							&& !out.contains(&(sibling, anchor.reach))
+							&& self.heeds(doc, node, anchor, change, level == 0, &mut below)
+						{
+							out.push((sibling, anchor.reach));
+						}
+					});
+				}
+				if self.has_beside.positional {
+					for &sibling in siblings[i + 1..].iter().filter(element) {
+						self.has_beside.each(&nodes[sibling], |anchor| {
+							if anchor.reaches(level)
+								&& anchor.positional
+								&& !out.contains(&(sibling, anchor.reach))
+							{
+								out.push((sibling, anchor.reach));
+							}
+						});
 					}
 				}
 			}
-			if !deeper {
-				break;
-			}
 			level += 1;
-			at = nodes[x].parent;
+			at = parent;
 		}
+	}
+
+	/// Records that the last compound of selector prefix `parts` (the
+	/// subject's, or an `ancestor`'s) tests its element's place among its
+	/// siblings, when it does.
+	fn record_placed(&mut self, parts: &[(Combinator, CompiledCompound)], ancestor: bool) {
+		let tests = parts[parts.len() - 1].1.placement();
+		if !tests.any() {
+			return;
+		}
+		self.placed = self.placed.with(tests);
+		let prefix = Prefix::new(parts);
+		self
+			.prefixes
+			.file(SiblingPrefix { prefix, tests, adjacent: false, ancestor });
+	}
+
+	/// Records that the last compound of selector prefix `parts`, an
+	/// ancestor's, follows a `+` step.
+	fn record_adjacent(&mut self, parts: &[(Combinator, CompiledCompound)]) {
+		self.adjacent_below = true;
+		self.prefixes.file(SiblingPrefix {
+			prefix:   Prefix::new(parts),
+			tests:    Placement::default(),
+			adjacent: true,
+			ancestor: true,
+		});
 	}
 
 	/// What a change among `node`'s siblings can change: whether `node`
 	/// itself may match differently (a selector tests the subject's
-	/// position, or follows a `+` step while `adjacent`: `node`'s previous
-	/// sibling changed) and whether its descendants may (the same, tested on
-	/// an ancestor), each on a compound that, pseudo-classes aside, matches
-	/// `node`. `bloom` holds `node`'s ancestors.
+	/// position as `placement` says it changed, or follows a `+` step while
+	/// `adjacent`: `node`'s previous sibling changed) and whether its
+	/// descendants may (the same, tested on an ancestor), each on a compound
+	/// that, pseudo-classes aside, matches `node`. `bloom` holds `node`'s
+	/// ancestors.
+	///
+	/// Nothing is tested when no selector tests what changed; otherwise only
+	/// the prefixes filed under `node`'s tag and classes (and its parent's
+	/// classes) are.
 	pub(super) fn sibling_change(
 		&self,
 		doc: &Document,
 		node: NodeId,
+		placement: Placement,
 		adjacent: bool,
 		bloom: &Bloom,
 	) -> (bool, bool) {
-		let cx = MatchCx { doc };
 		let mut own = adjacent && self.adjacent_subject;
-		let mut below = adjacent
-			&& self
-				.adjacent_prefixes
-				.iter()
-				.any(|prefix| prefix.matches(&cx, node, bloom));
-		for (prefix, ancestor) in &self.sibling_prefixes {
-			let seen = if *ancestor { below } else { own };
-			if seen || !prefix.matches(&cx, node, bloom) {
-				continue;
-			}
-			if *ancestor {
-				below = true;
-			} else {
-				own = true;
-			}
-			if own && below {
-				break;
-			}
+		let mut below = false;
+		if !(placement.concerns(self.placed) || (adjacent && self.adjacent_below)) {
+			return (own, below);
 		}
+		let cx = MatchCx { doc };
+		self.prefixes.each(&doc.nodes, &doc.nodes[node], |list| {
+			for entry in list {
+				let seen = if entry.ancestor { below } else { own };
+				let concerned = placement.concerns(entry.tests) || (adjacent && entry.adjacent);
+				if seen || !concerned || !entry.prefix.matches(&cx, node, bloom) {
+					continue;
+				}
+				if entry.ancestor {
+					below = true;
+				} else {
+					own = true;
+				}
+			}
+		});
 		(own, below)
 	}
 }
 
 /// `parts` (a selector prefix) relaxed for
-/// [`AncestorDeps::sibling_prefixes`]: each compound [`CompiledCompound::relaxed`],
+/// [`AncestorDeps::sibling_change`]: each compound [`CompiledCompound::relaxed`],
 /// and each compound tested on a previous sibling (`X + Y`) dropped, `Y`
 /// taking `X`'s link to what came before (siblings share their ancestors).
 /// So `.log > * + *` becomes `.log > *`.
@@ -834,7 +1344,7 @@ impl CompiledSelector {
 					let subject = deps.intern(&parts[i + 1..]);
 					parts[i]
 						.1
-						.record_descendants(&Relaxed::default(), subject.as_ref(), deps);
+						.record_descendants(&Relaxed::default(), subject.as_ref(), deps, true);
 				}
 			}
 		}
@@ -861,16 +1371,12 @@ impl CompiledSelector {
 				continue;
 			}
 			// Contexts inside its `:is()`s are `record_contexts`'.
-			if parts[i].1.uses_own(&|p| p.is_edge() || p.is_indexed()) {
-				deps
-					.sibling_prefixes
-					.push((Prefix::new(&parts[..=i]), i < last));
-			}
+			deps.record_placed(&parts[..=i], i < last);
 			if i > 0 && selector.parts[i].0 == Combinator::NextSibling {
 				if i == last {
 					deps.adjacent_subject = true;
 				} else {
-					deps.adjacent_prefixes.push(Prefix::new(&parts[..=i]));
+					deps.record_adjacent(&parts[..=i]);
 				}
 			}
 		}
@@ -1251,12 +1757,16 @@ impl CompiledCompound {
 	/// Records the descendant invalidation entries of this ancestor compound
 	/// (or a nested compound, with its host's requirements `outer`): one per
 	/// class, attribute and state flag it tests, filtered by its tag and
-	/// classes, invalidating `subject`.
+	/// classes, invalidating `subject`. `own` tells whether the compound is
+	/// tested on the ancestor itself rather than, as an `of S` filter, on its
+	/// siblings: a `:has()` it holds is then tested there for a flip
+	/// ([`AncestorDeps::has_results`]).
 	fn record_descendants(
 		&self,
 		outer: &Relaxed,
 		subject: Option<&Subject>,
 		deps: &mut AncestorDeps,
+		own: bool,
 	) {
 		let relaxed = outer.with(self);
 		for &class in &self.classes {
@@ -1273,17 +1783,19 @@ impl CompiledCompound {
 				CompiledPseudo::State(state) => {
 					deps.add_descendant(Feature::State(*state), relaxed.clone(), subject);
 				},
-				CompiledPseudo::Has(_) => deps.add_descendant(Feature::Has, relaxed.clone(), subject),
+				CompiledPseudo::Has(_) => {
+					deps.add_has_descendant(self, own, relaxed.clone(), subject);
+				},
 				// The context compounds are recorded by `record_contexts`.
 				CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
 					list
 						.iter()
-						.for_each(|alt| alt.own().record_descendants(&relaxed, subject, deps));
+						.for_each(|alt| alt.own().record_descendants(&relaxed, subject, deps, own));
 				},
 				CompiledPseudo::NthChild { of: Some(list), .. } => {
 					list
 						.iter()
-						.for_each(|c| c.record_descendants(&relaxed, subject, deps));
+						.for_each(|c| c.record_descendants(&relaxed, subject, deps, false));
 				},
 				_ => {},
 			}
@@ -1334,6 +1846,43 @@ impl CompiledCompound {
 				},
 				_ => {},
 			}
+		}
+	}
+
+	/// Whether the compound tests nothing but its own element's features
+	/// and state: no pseudo-class but state flags and `:is()` / `:not()` of
+	/// such compounds alone (no context compound).
+	fn plain(&self) -> bool {
+		self.pseudo.iter().all(|p| match p {
+			CompiledPseudo::State(_) => true,
+			CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => {
+				list.iter().all(|alt| alt.0.len() == 1 && alt.own().plain())
+			},
+			_ => false,
+		})
+	}
+
+	/// Whether the compound itself names a tag, id, class or attribute its
+	/// elements have.
+	fn named(&self) -> bool {
+		self.tag.is_some() || self.id.is_some() || !self.classes.is_empty() || !self.attrs.is_empty()
+	}
+
+	/// What the compound tests of its element's place among its siblings
+	/// (inside `:not()` / `:is()` too, but not on their context compounds).
+	fn placement(&self) -> Placement {
+		let from = |end: bool| {
+			move |p: &CompiledPseudo| match p {
+				CompiledPseudo::NthChild { last, .. } | CompiledPseudo::NthOfType { last, .. } => {
+					*last == end
+				},
+				_ => false,
+			}
+		};
+		Placement {
+			edge:   self.uses_own(&CompiledPseudo::is_edge),
+			before: self.uses_own(&from(false)),
+			after:  self.uses_own(&from(true)),
 		}
 	}
 
@@ -1524,7 +2073,7 @@ impl MatchCx<'_> {
 				return false;
 			};
 			let siblings = &nodes[parent].children;
-			let Some(at) = siblings.iter().position(|&c| c == anchor) else {
+			let Some(at) = siblings.iter().rposition(|&c| c == anchor) else {
 				return false;
 			};
 			let Some(&top) = siblings[at + 1..]
@@ -1639,11 +2188,13 @@ const fn is_element_sibling(node: &Node) -> bool {
 }
 
 /// The element sibling immediately before `id`, ignoring text and generated
-/// nodes.
+/// nodes. `id` is looked for from the end of the child list, where children
+/// are added (a streamed row tests its `+` selectors without walking the
+/// rows before it).
 fn prev_element_sibling(doc: &Document, id: NodeId) -> Option<NodeId> {
 	let parent = doc.nodes[id].parent?;
 	let children = &doc.nodes[parent].children;
-	let at = children.iter().position(|c| *c == id)?;
+	let at = children.iter().rposition(|c| *c == id)?;
 	children[..at]
 		.iter()
 		.rev()

@@ -21,17 +21,23 @@
 //! (opacity, transform, filters) and what it paints outside its border box
 //! (outer shadows, outline) stay in the parent. Inside a recording culling
 //! stops at the fragment's own box, never the clips around it. A root
-//! nested in a recording and drawn there at a plain translation is a
-//! barrier: a change inside it records it alone, after the build painted,
-//! while the recording around it is kept (as long as the root is drawn
-//! there alike) and shows its newest recording, which the renderer is
-//! handed. Painting promotes elements whose endless animations would
-//! re-record a large recording around them to barriers of their own while
-//! they run ([`super::promote`]). Under a layer rastered at another scale
-//! than the device's, a nested root paints inline. A windowed root
-//! ([`crate::retention::Recording::Windowed`]) records only a window of its
-//! ink around what the clips around it show, so a tall one moved by layout (a
-//! terminal block scrolling by) keeps its recording while the window still
+//! nested in a recording and drawn there at a translation (plainly, or in a
+//! layer of its own for its opacity, mask, filters or clip path, but one no
+//! value slot drives) is a
+//! barrier: a change inside it (a repaint, a box a scroll or its
+//! surroundings placed anew, an image it samples) records it alone, after
+//! the build painted, while the recording around it is kept (as long as the
+//! root is drawn there alike) and shows its newest recording, which the
+//! renderer is handed. What changes where or how the root itself is drawn
+//! (it moved, its size, its layer or what it paints outside its border box
+//! changed, it left the order or paints inline) records the recording
+//! around it, up to the next barrier. Painting promotes elements whose endless
+//! animations would re-record a large recording around them to barriers of
+//! their own while they run ([`super::promote`]). Under a layer rastered at
+//! another scale than the device's, a nested root paints inline. A windowed
+//! root ([`crate::retention::Recording::Windowed`]) records only a window of
+//! its ink around what the clips around it show, so a tall one moved by layout
+//! (a terminal block scrolling by) keeps its recording while the window still
 //! covers what shows, and is merely referenced at its new place.
 
 use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
@@ -157,6 +163,18 @@ pub struct Emitter<'a> {
 	pub counts:         super::PaintCounts,
 }
 
+/// What the layer of a stacking context holds, for its bounds
+/// ([`Emitter::layer`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holds {
+	/// The context's subtree, painted inline.
+	Subtree,
+	/// A fragment root's recording over its border box, and what the root
+	/// paints around it itself ([`own_ink`]): nothing a change inside the
+	/// root moves.
+	Recording,
+}
+
 /// What of a box [`Emitter::paint_box`] paints.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
@@ -174,10 +192,27 @@ pub struct Clips {
 	/// Clips pushed in every open layer, outermost first; the current
 	/// layer's are `active[start..]`.
 	active: Vec<u32>,
-	/// Saved `(base, start, scale, offset)` of enclosing layers.
-	layers: Vec<(u32, usize, f32, [f32; 2])>,
+	/// The layers around the current one, outermost first.
+	layers: Vec<Enclosing>,
 	/// Scratch chain for clip syncing.
 	chain:  Vec<u32>,
+}
+
+/// What a layer goes on with once the one opened inside it closes
+/// ([`Emitter::suspend`], [`Emitter::resume`]).
+struct Enclosing {
+	/// Clip chain at its boundary ([`Emitter::base`]).
+	base:   u32,
+	/// Where its clips start in [`Clips::active`].
+	start:  usize,
+	/// Its raster scale and translation.
+	scale:  f32,
+	offset: [f32; 2],
+	/// The clip chain its pushed clips are synced to and their bounds
+	/// ([`Emitter::synced`], [`Emitter::view`]): they stay pushed, under the
+	/// layer inside, until it goes on.
+	synced: Option<u32>,
+	view:   Option<(gfx::Rect, u32)>,
 }
 
 impl<'a> Emitter<'a> {
@@ -342,11 +377,12 @@ impl<'a> Emitter<'a> {
 			}
 			match item {
 				Item::Push { node, geo, space } => {
-					// Inside a recording, a layer rastered at another scale than
-					// the device's would resample a nested recording made at the
-					// device scale: the root paints inline there, as rastered.
-					let resampled = self.bound.is_some() && self.scale != self.device;
-					if root.is_none() {
+					if root.is_none() && self.doc.paint.is_fragment(node) {
+						// Inside a recording, a layer rastered at another scale
+						// than the device's would resample a nested recording made
+						// at the device scale: the root paints inline there, as
+						// rastered.
+						let resampled = self.bound.is_some() && self.scale != self.device;
 						if !resampled && let Some(end) = self.fragment_end(plan, at - 1) {
 							self.fragment_root(plan, at - 1, end);
 							at = end + 1;
@@ -366,7 +402,7 @@ impl<'a> Emitter<'a> {
 					} else {
 						geo.snap
 					};
-					let layer = self.layer(node, geo.origin, transform);
+					let layer = self.layer(node, geo.origin, transform, Holds::Subtree);
 					let to_screen = self.screen(plan, node, space);
 					self.open(node, layer, to_screen, geo.clip);
 				},
@@ -425,10 +461,7 @@ impl<'a> Emitter<'a> {
 		layer.raster_scale = Some(scale);
 		layer.raster_offset = Some(offset);
 		self.scene.push_layer(layer);
-		self
-			.clips
-			.layers
-			.push((self.base, self.start, self.scale, self.offset));
+		self.suspend();
 		self.start = self.clips.active.len();
 		self.scale = scale;
 		self.offset = offset;
@@ -443,13 +476,37 @@ impl<'a> Emitter<'a> {
 		// Pops the layer's own clips: `active` ends at `start`.
 		self.sync(plan, self.base);
 		self.scene.pop_layer();
-		if let Some((base, start, scale, offset)) = self.clips.layers.pop() {
-			self.base = base;
-			self.start = start;
-			self.scale = scale;
-			self.offset = offset;
-		}
-		self.synced = None;
+		self.resume();
+	}
+
+	/// Sets the current layer aside while one opens inside it.
+	fn suspend(&mut self) {
+		let enclosing = Enclosing {
+			base:   self.base,
+			start:  self.start,
+			scale:  self.scale,
+			offset: self.offset,
+			synced: self.synced,
+			view:   self.view,
+		};
+		self.clips.layers.push(enclosing);
+	}
+
+	/// Goes on with the layer [`Self::suspend`] set aside last, the one
+	/// inside it closed with none of its clips left in [`Clips::active`]:
+	/// the clips this one had pushed are the pushed ones again, so what it
+	/// was synced to and their bounds hold without another [`Self::sync`].
+	fn resume(&mut self) {
+		let Some(enclosing) = self.clips.layers.pop() else {
+			self.synced = None;
+			return;
+		};
+		self.base = enclosing.base;
+		self.start = enclosing.start;
+		self.scale = enclosing.scale;
+		self.offset = enclosing.offset;
+		self.synced = enclosing.synced;
+		self.view = enclosing.view;
 	}
 
 	/// The index of the [`Item::Pop`] closing the [`Item::Push`] at `push`
@@ -480,6 +537,15 @@ impl<'a> Emitter<'a> {
 	/// translation (else the fragment lands at the translation in the current
 	/// layer), its outer shadows, its recording ([`Self::record`]) over its
 	/// border box and its outline.
+	///
+	/// Drawn at a translation the root is a barrier
+	/// ([`super::Fragmented::barrier`]), also in a layer of its own: all the
+	/// recording around it holds of it then is that layer, its outer shadows
+	/// and outline and the reference, none of which a change inside the root
+	/// moves, and the renderer rasters a layer around a reference again when
+	/// the fragment under it shows other pixels. Not while a value slot moves
+	/// or fades the layer (the plan decides that with the slot), nor while
+	/// the layer's raster has yet to settle, which takes another record.
 	fn fragment_root(&mut self, plan: &Plan, push: usize, end: usize) {
 		let (Item::Push { node, geo, space }, Item::Box { geo: inner, .. }) =
 			(plan.items[push], plan.items[push + 1])
@@ -488,10 +554,8 @@ impl<'a> Emitter<'a> {
 		};
 		let outer = plan.geos[geo as usize];
 		let inner = plan.geos[inner as usize];
-		let transform = space.map(|s| plan.spaces[s as usize].transform);
 		self.sync(plan, outer.clip);
-		self.snap = [0.0, 0.0];
-		let layer = self.layer(node, outer.origin, transform);
+		let layer = self.root_layer(plan, push);
 		let plain = inner.clip == outer.clip
 			&& layer.slot.is_none()
 			&& layer.opacity >= 1.0
@@ -504,11 +568,7 @@ impl<'a> Emitter<'a> {
 		let translation = plain
 			.then(|| geometry::as_translation(&layer.transform))
 			.flatten();
-		// Drawn at a plain translation, it is a barrier while drawn there alike.
-		let barrier = translation.and_then(|_| self.placement(plan, push));
-		if let Some(state) = self.doc.paint.fragments.borrow_mut().get_mut(&node) {
-			state.barrier = if state.windowed { None } else { barrier };
-		}
+		let mut barrier = self.placement(plan, push).filter(|_| layer.slot.is_none());
 		let (origin, space) = if let Some(t) = translation {
 			// Nothing to composite: the fragment lands at the translation,
 			// its box snapping from there as from a layer's local origin.
@@ -516,12 +576,23 @@ impl<'a> Emitter<'a> {
 			self.snap = t;
 			(t, outer.space)
 		} else {
+			if let Some(placed) = &mut barrier {
+				placed.layer = Some(layer.clone());
+			}
 			let to_screen = self.screen(plan, node, space);
+			let settling = std::mem::replace(&mut self.settling, false);
 			self.open(node, layer, to_screen, outer.clip);
+			if self.settling {
+				barrier = None;
+			}
+			self.settling |= settling;
 			self.sync(plan, inner.clip);
 			self.snap = inner.snap;
 			(inner.origin, inner.space)
 		};
+		if let Some(state) = self.doc.paint.fragments.borrow_mut().get_mut(&node) {
+			state.barrier = if state.windowed { None } else { barrier };
+		}
 		let view = self.view.and_then(|(rect, s)| (s == space).then_some(rect));
 		self.outer_ink(node, origin, view, false);
 		let seen = view.map(|v| v.translate(-origin[0], -origin[1]));
@@ -536,11 +607,32 @@ impl<'a> Emitter<'a> {
 		}
 	}
 
+	/// The layer fragment root context `plan.items[push..]` composites its
+	/// recording in, as derived from the document before [`Self::open`]
+	/// settles its raster: what [`super::Placement::layer`] keeps and
+	/// [`Self::check_barriers`] derives again to compare. Its bounds hold the
+	/// recording and the root's own ink ([`Holds::Recording`]) unless the
+	/// root is windowed (its window may reach past its border box).
+	fn root_layer(&mut self, plan: &Plan, push: usize) -> gfx::Layer {
+		let Item::Push { node, geo, space } = plan.items[push] else {
+			unreachable!("a fragment root's context starts with its layer");
+		};
+		let transform = space.map(|s| plan.spaces[s as usize].transform);
+		self.snap = [0.0, 0.0];
+		let holds = if self.doc.paint.windowed(node) {
+			Holds::Subtree
+		} else {
+			Holds::Recording
+		};
+		self.layer(node, plan.geos[geo as usize].origin, transform, holds)
+	}
+
 	/// Where fragment root context `plan.items[push..]` is drawn when it
-	/// paints through its recording at a plain translation as far as the
-	/// paint order tells ([`super::Placement`]; its style tells the rest).
-	/// `None` when it paints inline, or composites in a layer of its own for
-	/// a clip of its own or more than a translation.
+	/// paints through its recording at a translation, as far as the paint
+	/// order tells ([`super::Placement`]; its style tells the rest, and
+	/// [`Self::root_layer`] a layer of its own). `None` when it paints
+	/// inline, or composites under a clip of its own, by more than a
+	/// translation or in a layer a value slot forces.
 	fn placement(&self, plan: &Plan, push: usize) -> Option<super::Placement> {
 		self.fragment_end(plan, push)?;
 		let (Item::Push { node, geo, space: Some(space) }, Item::Box { geo: inner, .. }) =
@@ -560,6 +652,7 @@ impl<'a> Emitter<'a> {
 			at,
 			size: [n.layout.width, n.layout.height],
 			style: Rc::clone(&n.style.computed),
+			layer: None,
 		})
 	}
 
@@ -568,9 +661,12 @@ impl<'a> Emitter<'a> {
 	/// recordings around them drew them (moved, resized, restyled outside
 	/// their border boxes, painting inline or gone from the order) make
 	/// those recordings stale, up to the first barrier, as a change inside
-	/// them would.
-	fn check_barriers(&self, plan: &Plan) {
-		let checks = &self.doc.paint.barriers;
+	/// them would. A root drawn in a layer of its own is drawn alike while
+	/// the layer derived now equals the one drawn (every field: none may
+	/// change under the recording around it).
+	fn check_barriers(&mut self, plan: &Plan) {
+		let doc = self.doc;
+		let checks = &doc.paint.barriers;
 		if checks.is_empty() {
 			return;
 		}
@@ -583,11 +679,22 @@ impl<'a> Emitter<'a> {
 			}
 		}
 		for &node in checks {
-			let now = found
-				.iter()
-				.find(|&&(n, _)| n == node)
-				.and_then(|&(_, at)| self.placement(plan, at));
-			let mut fragments = self.doc.paint.fragments.borrow_mut();
+			let at = found.iter().find(|&&(n, _)| n == node).map(|&(_, at)| at);
+			let mut now = at.and_then(|at| self.placement(plan, at));
+			let layered = doc
+				.paint
+				.fragments
+				.borrow()
+				.get(&node)
+				.and_then(|state| state.barrier.as_ref())
+				.is_some_and(|was| was.layer.is_some());
+			if layered
+				&& let Some(at) = at
+				&& let Some(now) = now.as_mut()
+			{
+				now.layer = Some(self.root_layer(plan, at));
+			}
+			let mut fragments = doc.paint.fragments.borrow_mut();
 			let kept = fragments
 				.get(&node)
 				.and_then(|state| state.barrier.as_ref())
@@ -599,14 +706,7 @@ impl<'a> Emitter<'a> {
 			if let Some(state) = fragments.get_mut(&node) {
 				state.barrier = None;
 			}
-			for at in self.doc.ancestors(node) {
-				if let Some(state) = fragments.get_mut(&at) {
-					state.stale = true;
-					if state.barrier.is_some() {
-						break;
-					}
-				}
-			}
+			super::stale_up(&mut fragments, doc.ancestors(node));
 		}
 	}
 
@@ -765,7 +865,7 @@ impl<'a> Emitter<'a> {
 		std::mem::swap(self.scene, &mut recording);
 		let outer = plan.geos[geo as usize];
 		let inner = plan.geos[inner as usize];
-		let saved = (self.synced, self.view, self.snap, self.bound, self.local);
+		let saved = (self.snap, self.bound, self.local);
 		self.local =
 			Some(plan.spaces[inner.space as usize].to_viewport.inverse()).filter(Mat4::is_finite);
 		let omitted = self.capture_omit_clips.len();
@@ -776,10 +876,7 @@ impl<'a> Emitter<'a> {
 			self.capture_omit_clips.push(at);
 			at = plan.clips[at as usize].parent;
 		}
-		self
-			.clips
-			.layers
-			.push((self.base, self.start, self.scale, self.offset));
+		self.suspend();
 		self.start = self.clips.active.len();
 		self.base = outer.clip;
 		self.synced = Some(outer.clip);
@@ -810,18 +907,13 @@ impl<'a> Emitter<'a> {
 		if shifted {
 			self.scene.pop_layer();
 		}
-		if let Some((base, start, scale, offset)) = self.clips.layers.pop() {
-			self.base = base;
-			self.start = start;
-			self.scale = scale;
-			self.offset = offset;
-		}
-		(self.synced, self.view, self.snap, self.bound, self.local) = saved;
+		self.resume();
+		(self.snap, self.bound, self.local) = saved;
 		self.capture_omit_clips.truncate(omitted);
 		std::mem::swap(self.scene, &mut recording);
 		// Only the recording's own images: a fragment it references tracks
-		// its own, and one changing marks every recording containing it stale
-		// (`refresh_fragments`).
+		// its own, and one changing records it again with the recordings
+		// around it up to the first barrier (`refresh_fragments`).
 		images.clear();
 		for image in recording.own_image_dependencies() {
 			if !images.iter().any(|&(known, _)| known == image) {
@@ -967,8 +1059,15 @@ impl<'a> Emitter<'a> {
 	}
 
 	/// The layer for stacking context `node` with its box at `origin` (outer
-	/// space) and optional space-changing `transform`.
-	fn layer(&mut self, node: NodeId, origin: [f32; 2], transform: Option<Mat4>) -> gfx::Layer {
+	/// space) and optional space-changing `transform`, bounded by what it
+	/// `holds` (or, masked, by its border box).
+	fn layer(
+		&mut self,
+		node: NodeId,
+		origin: [f32; 2],
+		transform: Option<Mat4>,
+		holds: Holds,
+	) -> gfx::Layer {
 		let doc = self.doc;
 		let n = doc.node(node);
 		let style = &*n.style.computed;
@@ -1001,7 +1100,11 @@ impl<'a> Emitter<'a> {
 		let bounds = if mask.is_some() {
 			border
 		} else {
-			source_ink(doc, node).translate(local[0], local[1])
+			let ink = match holds {
+				Holds::Subtree => source_ink(doc, node),
+				Holds::Recording => own_ink(n),
+			};
+			ink.translate(local[0], local[1])
 		};
 		let mut layer = gfx::Layer::new(bounds);
 		if let Some(m) = transform {
@@ -1154,7 +1257,7 @@ impl<'a> Emitter<'a> {
 			// An inline-only capture uses its ancestor's paragraph item,
 			// never that ancestor's background, painter or other runs.
 			let g = BoxGeom::of(doc, node, origin, self.snap);
-			let axes = convert::overflow_clip(&n.style.computed);
+			let axes = look.clip;
 			let clipped = axes[0] || axes[1] || n.tag().is_some_and(crate::Tag::is_text_field);
 			if clipped {
 				let (rect, radii) = if axes[0] || axes[1] {
@@ -1241,7 +1344,7 @@ impl<'a> Emitter<'a> {
 			}
 			return;
 		}
-		let axes = convert::overflow_clip(style);
+		let axes = look.clip;
 		let clipped = axes[0] || axes[1] || n.tag().is_some_and(crate::Tag::is_text_field);
 		// The box's own clip bounds its content too.
 		let mut inner = view;
@@ -1785,13 +1888,29 @@ fn source_ink(doc: &Document, node: NodeId) -> gfx::Rect {
 
 /// Computes [`source_ink`].
 fn measure_ink(doc: &Document, node: NodeId, n: &Node) -> gfx::Rect {
+	content_ink(doc, node, n, decorated_extent(n))
+}
+
+/// What box `n`'s box shadows and outline reach, in its border-box space.
+fn decorated_extent(n: &Node) -> gfx::Rect {
 	let style = &*n.style.computed;
 	let l = &n.layout;
 	let mut r = convert::shadow_extent(style, l.width, l.height);
 	if let Some((outset, ..)) = outline(style).filter(|(outset, ..)| *outset > 0.0) {
 		r = r.union(&gfx::Rect::new(0.0, 0.0, l.width, l.height).outset(outset));
 	}
-	content_ink(doc, node, n, r)
+	r
+}
+
+/// What box `n` paints of its own in and around its border box, in
+/// border-box space: the box, its outer shadows and outline and its layer
+/// shape. A fragment root's recording lies within its border box, so this
+/// bounds the layer around it whatever its subtree paints
+/// ([`Holds::Recording`]).
+fn own_ink(n: &Node) -> gfx::Rect {
+	let l = &n.layout;
+	let own = decorated_extent(n).union(&gfx::Rect::new(0.0, 0.0, l.width, l.height));
+	super::filters::source_bounds(n, l.width, l.height).map_or(own, |shape| own.union(&shape))
 }
 
 /// Paint extent of `node`'s subtree in its border-box space, without what
@@ -2970,5 +3089,367 @@ mod tests {
 			assert!(off * 100 <= a.pixels.len(), "t={t}: {off} pixels differ from the full paint");
 		}
 		assert!(doc.fragment(pane).is_some());
+	}
+
+	/// Appends a `div` of `class` to `parent`.
+	fn div(doc: &mut Document, parent: NodeId, class: &str) -> NodeId {
+		let node = doc.create(Tag::Div);
+		doc.add_class(node, class);
+		doc.append(parent, node);
+		node
+	}
+
+	/// Paints `doc` as it is; returns how many fragment roots the build
+	/// recorded and reused.
+	fn painted(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> (u32, u32) {
+		doc.scene(gpu, renderer);
+		let counts = std::mem::take(&mut doc.paint_counts);
+		(counts.recorded, counts.reused)
+	}
+
+	/// Updates `doc` to `t`, then [`painted`].
+	fn build(
+		doc: &mut Document,
+		t: f64,
+		gpu: &gfx::Gpu,
+		renderer: &mut gfx::Renderer,
+	) -> (u32, u32) {
+		doc.update(t);
+		painted(doc, gpu, renderer)
+	}
+
+	/// The commands of fragment root `root`'s last recording.
+	fn recording(doc: &Document, root: NodeId) -> String {
+		format!("{:?}", doc.fragment(root).expect("recorded").scene)
+	}
+
+	/// Fragment roots three deep: `.outer` holds `.mid`, whose scroll port
+	/// holds `.inner` (of a fixed size) above a tall filler; in `.inner` a
+	/// bar lies over a row whose label is a box of its own, so a taller bar
+	/// moves the row by layout and the label by placement alone.
+	const NESTED_CSS: &str = "body{margin:0;font:14px/20px sans-serif;color:#222;background:#fff}
+		.outer{position:absolute;left:10px;top:10px;width:300px;height:220px;background:#eee}
+		.mid{position:absolute;left:10px;top:10px;width:220px;height:180px;background:#dde}
+		.port{height:120px;overflow:auto;scrollbar-width:none}
+		.inner{width:160px;height:100px;background:#cdc}
+		.bar{height:20px;background:#abc}
+		.fill{height:400px}";
+
+	/// Builds the [`NESTED_CSS`] page into `doc`; returns the outer, middle
+	/// and inner roots, the scroll port and the bar.
+	fn nested_page(doc: &mut Document) -> [NodeId; 5] {
+		let errors = doc.add_sheet("t.css", NESTED_CSS);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(360.0, 260.0, 2.0);
+		let body = doc.body();
+		let outer = div(doc, body, "outer");
+		let mid = div(doc, outer, "mid");
+		let port = div(doc, mid, "port");
+		let inner = div(doc, port, "inner");
+		let bar = div(doc, inner, "bar");
+		let row = div(doc, inner, "row");
+		let label = div(doc, row, "label");
+		doc.append_text(label, "label");
+		div(doc, port, "fill");
+		for root in [outer, mid, inner] {
+			doc.set_retention(root, Retention::FRAGMENT);
+		}
+		[outer, mid, port, inner, bar]
+	}
+
+	/// A box placed anew inside a nested root without a repaint of its own
+	/// (the label, under a row a taller bar pushed down) records that root
+	/// alone, into what a fresh page records for it: the roots around it
+	/// keep their recordings and show its newest. Resized, it is drawn anew
+	/// by the root around it and no further out.
+	#[test]
+	fn boxes_placed_anew_in_a_nested_root_record_it_alone() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [outer, mid, _, inner, bar] = nested_page(&mut doc);
+		assert_eq!(build(&mut doc, 0.0, &gpu, &mut renderer), (3, 0));
+		assert_eq!(build(&mut doc, 16.0, &gpu, &mut renderer), (0, 1), "nothing changed");
+		let around = [outer, mid].map(|root| doc.fragment(root).expect("recorded"));
+		let before = doc.fragment(inner).expect("recorded");
+		doc.style(bar).set(P::Height, 40.0);
+		assert_eq!(
+			build(&mut doc, 32.0, &gpu, &mut renderer),
+			(1, 1),
+			"the inner root records alone"
+		);
+		for (root, kept) in [outer, mid].into_iter().zip(&around) {
+			let now = doc.fragment(root).expect("still recorded");
+			assert!(std::sync::Arc::ptr_eq(kept, &now), "the recordings around it are kept");
+		}
+		let now = doc.fragment(inner).expect("recorded again");
+		assert_eq!((now.id, now.version), (before.id, before.version + 1));
+		let ours = render(&mut doc, &gpu, &mut renderer);
+		let mut fresh = Document::new();
+		let [.., fresh_inner, fresh_bar] = nested_page(&mut fresh);
+		fresh.style(fresh_bar).set(P::Height, 40.0);
+		let mut fresh_renderer = gfx::Renderer::new(&gpu);
+		build(&mut fresh, 0.0, &gpu, &mut fresh_renderer);
+		assert_eq!(
+			recording(&doc, inner),
+			recording(&fresh, fresh_inner),
+			"it records what a fresh page records"
+		);
+		let theirs = render(&mut fresh, &gpu, &mut fresh_renderer);
+		same(&ours, &theirs, "the kept recordings show the newest inner one");
+		doc.style(inner).set(P::Height, 120.0);
+		assert_eq!(
+			build(&mut doc, 48.0, &gpu, &mut renderer),
+			(2, 1),
+			"resized, the middle root draws it anew"
+		);
+		let now = doc.fragment(outer).expect("still recorded");
+		assert!(std::sync::Arc::ptr_eq(&around[0], &now), "the outer recording is kept still");
+	}
+
+	/// A nested root a scroll moves as a whole is placed anew by the root
+	/// drawing it, which records again; its own recording and the one
+	/// further out are kept, and the page paints like a fresh one scrolled
+	/// alike.
+	#[test]
+	fn a_scrolled_nested_root_is_placed_anew_by_the_root_around_it() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [outer, mid, port, inner, _] = nested_page(&mut doc);
+		assert_eq!(build(&mut doc, 0.0, &gpu, &mut renderer), (3, 0));
+		let kept = [outer, inner].map(|root| doc.fragment(root).expect("recorded"));
+		let before = doc.fragment(mid).expect("recorded");
+		doc.set_scroll(port, 0.0, 30.0);
+		assert_eq!(painted(&mut doc, &gpu, &mut renderer), (1, 2), "the middle root alone records");
+		for (root, kept) in [outer, inner].into_iter().zip(&kept) {
+			let now = doc.fragment(root).expect("still recorded");
+			assert!(std::sync::Arc::ptr_eq(kept, &now), "the moved root and the outer one are kept");
+		}
+		let now = doc.fragment(mid).expect("recorded again");
+		assert_eq!((now.id, now.version), (before.id, before.version + 1));
+		let ours = render(&mut doc, &gpu, &mut renderer);
+		let mut fresh = Document::new();
+		let [_, _, fresh_port, ..] = nested_page(&mut fresh);
+		let mut fresh_renderer = gfx::Renderer::new(&gpu);
+		fresh.update(0.0);
+		fresh.set_scroll(fresh_port, 0.0, 30.0);
+		fresh.scene(&gpu, &mut fresh_renderer);
+		let theirs = render(&mut fresh, &gpu, &mut fresh_renderer);
+		same(&ours, &theirs, "the moved root shows where a fresh page draws it");
+	}
+
+	/// A full-width box with a gradient background whose middle stop lies
+	/// at a fixed length, in a viewport `width` wide; returns the box.
+	fn gradient_page(doc: &mut Document, width: f32) -> NodeId {
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;background:#fff}
+			.g{height:60px;background-image:linear-gradient(90deg,#f00,#00f 40px,#0f0)}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(width, 120.0, 2.0);
+		let body = doc.body();
+		div(doc, body, "g")
+	}
+
+	/// A gradient layer's retained paint is built again for another tile
+	/// size and for another style: resized, then restyled, its box paints
+	/// like a fresh page.
+	#[test]
+	fn retained_gradient_paints_follow_the_size_and_the_style() {
+		const RESTYLED: &str = "linear-gradient(90deg,#000,#fff 30px,#f0f)";
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let fresh = |image: Option<&str>| {
+			let mut renderer = gfx::Renderer::new(&gpu);
+			let mut doc = Document::new();
+			let g = gradient_page(&mut doc, 180.0);
+			if let Some(image) = image {
+				doc.style(g).text(P::BackgroundImage, image);
+			}
+			build(&mut doc, 0.0, &gpu, &mut renderer);
+			render(&mut doc, &gpu, &mut renderer)
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let g = gradient_page(&mut doc, 240.0);
+		build(&mut doc, 0.0, &gpu, &mut renderer);
+		doc.set_viewport(180.0, 120.0, 2.0);
+		build(&mut doc, 16.0, &gpu, &mut renderer);
+		same(&render(&mut doc, &gpu, &mut renderer), &fresh(None), "resized");
+		doc.style(g).text(P::BackgroundImage, RESTYLED);
+		build(&mut doc, 32.0, &gpu, &mut renderer);
+		same(&render(&mut doc, &gpu, &mut renderer), &fresh(Some(RESTYLED)), "restyled");
+	}
+
+	/// A scroll pane of short wrapped paragraphs with underlined and struck
+	/// spans, every other one on lines a fraction of a px apart (they snap
+	/// one by one, so only whole moves shift them alike); returns the pane.
+	fn prose_page(doc: &mut Document) -> NodeId {
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;font:14px/20px sans-serif;color:#222;background:#fff}
+			.pane{position:absolute;left:10px;top:10px;width:240px;height:150px;overflow:auto;
+				scrollbar-width:none}
+			.p{margin:0 0 6px}
+			.odd{line-height:19.5px}
+			.u{text-decoration:underline}
+			.s{text-decoration:line-through}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(280.0, 180.0, 2.0);
+		let body = doc.body();
+		let pane = div(doc, body, "pane");
+		for i in 0..12 {
+			let p = div(doc, pane, "p");
+			if i % 2 == 1 {
+				doc.add_class(p, "odd");
+			}
+			doc.append_text(p, &format!("Paragraph {i} wraps over a couple of lines, with an "));
+			for (class, text) in [("u", "underlined"), ("s", "struck")] {
+				let span = doc.create(Tag::Span);
+				doc.add_class(span, class);
+				doc.append_text(span, text);
+				doc.append(p, span);
+				doc.append_text(p, " word and more text after it. ");
+			}
+		}
+		pane
+	}
+
+	/// Paragraphs a scroll moved paint like a fresh page scrolled alike,
+	/// whether they are emitted again as painted (a move by whole px) or
+	/// walked anew (a fraction of a px, or back where lines snap apart).
+	#[test]
+	fn moved_paragraphs_paint_like_fresh_ones() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let pane = prose_page(&mut doc);
+		build(&mut doc, 0.0, &gpu, &mut renderer);
+		for top in [20.0, 40.0, 47.5, 60.0, 13.25, 0.0, 26.0, 126.0] {
+			doc.set_scroll(pane, 0.0, top);
+			painted(&mut doc, &gpu, &mut renderer);
+			let ours = render(&mut doc, &gpu, &mut renderer);
+			let mut fresh = Document::new();
+			let fresh_pane = prose_page(&mut fresh);
+			let mut fresh_renderer = gfx::Renderer::new(&gpu);
+			fresh.update(0.0);
+			fresh.set_scroll(fresh_pane, 0.0, top);
+			fresh.scene(&gpu, &mut fresh_renderer);
+			let theirs = render(&mut fresh, &gpu, &mut fresh_renderer);
+			same(&ours, &theirs, &format!("scrolled to {top}"));
+		}
+	}
+
+	/// A fragment root with a mask and a blur of its own (`.veil`, holding a
+	/// row of text) inside another; returns the outer root, the veiled one
+	/// and the row.
+	fn veiled_page(doc: &mut Document) -> [NodeId; 3] {
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;font:14px/20px sans-serif;color:#222;background:#fff}
+			.outer{position:absolute;left:10px;top:10px;width:300px;height:200px;background:#eee}
+			.veil{width:240px;height:120px;background:#cde;filter:blur(1px);
+				mask-image:linear-gradient(180deg,#000 50%,transparent)}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(340.0, 230.0, 2.0);
+		let body = doc.body();
+		let outer = div(doc, body, "outer");
+		let veil = div(doc, outer, "veil");
+		let row = div(doc, veil, "row");
+		doc.append_text(row, "veiled");
+		for root in [outer, veil] {
+			doc.set_retention(root, Retention::FRAGMENT);
+		}
+		[outer, veil, row]
+	}
+
+	/// A change inside a root drawn in a layer of its own (a mask and a
+	/// blur) records that root alone, into what a fresh page records for it;
+	/// the recording around it is kept and its layer shows the new pixels.
+	#[test]
+	fn a_change_inside_a_layered_root_records_it_alone() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [outer, veil, row] = veiled_page(&mut doc);
+		assert_eq!(build(&mut doc, 0.0, &gpu, &mut renderer), (2, 0));
+		assert_eq!(build(&mut doc, 16.0, &gpu, &mut renderer), (0, 1), "nothing changed");
+		let kept = doc.fragment(outer).expect("recorded");
+		doc.set_text(row, "changed");
+		assert_eq!(
+			build(&mut doc, 32.0, &gpu, &mut renderer),
+			(1, 1),
+			"the veiled root records alone"
+		);
+		let now = doc.fragment(outer).expect("still recorded");
+		assert!(std::sync::Arc::ptr_eq(&kept, &now), "the recording around it is kept");
+		let ours = render(&mut doc, &gpu, &mut renderer);
+		let mut fresh = Document::new();
+		let [_, fresh_veil, fresh_row] = veiled_page(&mut fresh);
+		fresh.set_text(fresh_row, "changed");
+		let mut fresh_renderer = gfx::Renderer::new(&gpu);
+		build(&mut fresh, 0.0, &gpu, &mut fresh_renderer);
+		assert_eq!(
+			recording(&doc, veil),
+			recording(&fresh, fresh_veil),
+			"it records what a fresh page records"
+		);
+		let theirs = render(&mut fresh, &gpu, &mut fresh_renderer);
+		same(&ours, &theirs, "the kept layer shows the root's newest recording");
+	}
+
+	/// A layered root restyled where its layer reads (its mask, its opacity,
+	/// its filter) is drawn anew by the recording around it, which then
+	/// paints like a fresh page.
+	#[test]
+	fn restyling_a_layered_root_records_the_recording_around_it() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let edits: [(&str, fn(&mut Document, NodeId)); 3] = [
+			("mask", |doc, veil| {
+				doc.style(veil)
+					.text(P::MaskImage, "linear-gradient(180deg,#000 20%,transparent)");
+			}),
+			("opacity", |doc, veil| {
+				doc.style(veil).set(P::Opacity, 0.5);
+			}),
+			("filter", |doc, veil| {
+				doc.style(veil).text(P::Filter, "blur(3px)");
+			}),
+		];
+		for (what, edit) in edits {
+			let mut renderer = gfx::Renderer::new(&gpu);
+			let mut doc = Document::new();
+			let [outer, veil, _] = veiled_page(&mut doc);
+			build(&mut doc, 0.0, &gpu, &mut renderer);
+			build(&mut doc, 16.0, &gpu, &mut renderer);
+			let before = doc.fragment(outer).expect("recorded");
+			edit(&mut doc, veil);
+			build(&mut doc, 32.0, &gpu, &mut renderer);
+			let now = doc.fragment(outer).expect("recorded again");
+			assert!(!std::sync::Arc::ptr_eq(&before, &now), "{what}: the outer root records again");
+			let ours = render(&mut doc, &gpu, &mut renderer);
+			let mut fresh = Document::new();
+			let [_, fresh_veil, _] = veiled_page(&mut fresh);
+			edit(&mut fresh, fresh_veil);
+			let mut fresh_renderer = gfx::Renderer::new(&gpu);
+			build(&mut fresh, 0.0, &gpu, &mut fresh_renderer);
+			let theirs = render(&mut fresh, &gpu, &mut fresh_renderer);
+			same(&ours, &theirs, what);
+		}
 	}
 }

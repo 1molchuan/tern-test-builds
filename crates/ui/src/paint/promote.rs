@@ -5,7 +5,11 @@
 //! layer effects (opacity, transforms, filters, shadows), which the
 //! recording around a root draws, promote the smallest box holding it.
 //! Promotion is all or nothing per enclosing root, and demotes a second
-//! after the effect stops.
+//! after the effect stops. A root that records build after build for
+//! something else (output streaming into it) records the effect with it at
+//! no extra cost, while a promoted element would add a canvas to draw each
+//! frame: promotion under it stops until it has been calm for a while
+//! ([`Load`]).
 
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -30,6 +34,12 @@ const REFUSE_MS: f64 = 5_000.0;
 const SUBTREE_LIMIT: usize = 256;
 /// Ink past the border box (CSS px) still counted inside it.
 const INK_SLACK: f32 = 0.5;
+/// How many builds in a row may repaint something of a root that no
+/// promotion under it isolates before promotion under it stops.
+const BUSY_BUILDS: u32 = 4;
+/// How long (ms) such a root then goes without such a repaint before
+/// promotion under it starts again.
+const CALM_MS: f64 = 400.0;
 
 /// The roots promoted automatically ([`sync`]).
 #[derive(Default)]
@@ -40,6 +50,8 @@ pub(super) struct Promotion {
 	refused:  FxHashMap<NodeId, f64>,
 	/// The earliest demotion due, while a promoted root idles.
 	due:      Option<f64>,
+	/// How busy each root with something to promote under it is.
+	loads:    FxHashMap<NodeId, Load>,
 	/// Reused buffer of the nodes with running effects.
 	running:  Vec<NodeId>,
 	/// Reused buffer of the targets under each enclosing root.
@@ -52,6 +64,40 @@ struct Promoted {
 	frame: u64,
 	/// Since when (document ms) nothing wanted it.
 	idle:  Option<f64>,
+}
+
+/// How busy a root with promotion targets under it is with repaints of its
+/// own: those of nodes it records outside every target (and outside the
+/// barrier roots nested in it), found in each build's repainted nodes
+/// ([`repainted`]). The effects' own ticks never count, promoted or not, so
+/// stopping promotion does not make the root look busy.
+#[derive(Default)]
+struct Load {
+	/// Builds in a row with such a repaint.
+	run:    u32,
+	/// Since when (document ms) no build had one.
+	calm:   Option<f64>,
+	/// Whether promotion under the root is stopped: after [`BUSY_BUILDS`]
+	/// such builds in a row, until [`CALM_MS`] without one.
+	loaded: bool,
+}
+
+impl Load {
+	/// Notes whether the last build repainted the root for something else
+	/// (`busy`), at document time `now`; whether promotion under it is
+	/// stopped.
+	fn note(&mut self, busy: bool, now: f64) -> bool {
+		if busy {
+			self.run = self.run.saturating_add(1);
+			self.calm = None;
+			self.loaded |= self.run >= BUSY_BUILDS;
+		} else {
+			self.run = 0;
+			let since = *self.calm.get_or_insert(now);
+			self.loaded &= now - since < CALM_MS;
+		}
+		self.loaded
+	}
 }
 
 /// The targets under one enclosing root.
@@ -74,6 +120,7 @@ impl Promotion {
 	pub(super) fn forget(&mut self, node: NodeId) {
 		self.promoted.remove(&node);
 		self.refused.remove(&node);
+		self.loads.remove(&node);
 	}
 }
 
@@ -121,6 +168,7 @@ const fn class(property: Property, spill: bool) -> Class {
 pub(super) fn sync(doc: &mut Document, frame: u64) {
 	if doc.anim.running().is_empty() && doc.paint.promotion.promoted.is_empty() {
 		doc.paint.promotion.due = None;
+		doc.paint.promotion.loads.clear();
 		return;
 	}
 	let mut p = std::mem::take(&mut doc.paint.promotion);
@@ -166,14 +214,34 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 			None => g.failed = true,
 		}
 	}
+	let repainted = repainted(doc, &groups);
+	p.loads
+		.retain(|root, _| groups.iter().any(|g| g.root == *root));
 	let mut wanted: SmallVec<[NodeId; 16]> = SmallVec::new();
-	for g in &mut groups {
+	// Promoted roots under a root that records every build anyway.
+	let mut shed: SmallVec<[NodeId; 4]> = SmallVec::new();
+	for (g, &busy) in groups.iter_mut().zip(&repainted) {
 		let targets = g.targets.clone();
 		g.targets
 			.retain(|t| !doc.ancestors(*t).any(|a| targets.contains(&a)));
-		if !g.failed && g.targets.len() <= MAX_PER_ROOT {
+		if g.failed || g.targets.len() > MAX_PER_ROOT {
+			// Nothing to promote under it: its load starts over when there is.
+			p.loads.remove(&g.root);
+		} else if p.loads.entry(g.root).or_default().note(busy, now) {
+			shed.extend(
+				g.targets
+					.iter()
+					.copied()
+					.filter(|t| p.promoted.contains_key(t)),
+			);
+		} else {
 			wanted.extend_from_slice(&g.targets);
 		}
+	}
+	for t in shed {
+		p.promoted.remove(&t);
+		doc.set_recording(t, Recording::Inline);
+		tracing::debug!(?t, "the root around it records every build: promotion stopped");
 	}
 	// Roots promoted already keep their place under the cap.
 	wanted.sort_by_key(|t| !p.promoted.contains_key(t));
@@ -213,6 +281,40 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 	p.running = running;
 	p.groups = groups;
 	doc.paint.promotion = p;
+}
+
+/// Per group, whether the last build repainted something its root records
+/// that no promotion under it would isolate: a repainted node
+/// ([`super::PaintState::dirty_nodes`]) whose way up to the root passes no
+/// target of any group and no barrier root (a change under either records
+/// that one alone, or would once promoted).
+fn repainted(doc: &Document, groups: &[Group]) -> SmallVec<[bool; 4]> {
+	let mut busy: SmallVec<[bool; 4]> = SmallVec::from_elem(false, groups.len());
+	if groups.is_empty() {
+		return busy;
+	}
+	let fragments = doc.paint.fragments.borrow();
+	for &node in &doc.paint.dirty_nodes {
+		if !doc.contains(node) {
+			continue;
+		}
+		for at in doc.inclusive_ancestors(node) {
+			if groups.iter().any(|g| g.targets.contains(&at)) {
+				break;
+			}
+			if let Some(group) = groups.iter().position(|g| g.root == at) {
+				busy[group] = true;
+				break;
+			}
+			if fragments.get(&at).is_some_and(|s| s.barrier.is_some()) {
+				break;
+			}
+		}
+		if busy.iter().all(|&b| b) {
+			break;
+		}
+	}
+	busy
 }
 
 /// Whether `e` or an ancestor is not rendered, or a strict ancestor skips
@@ -384,7 +486,7 @@ fn overlaps_sibling(doc: &Document, t: NodeId) -> bool {
 mod tests {
 	use std::sync::Arc;
 
-	use crate::{Document, NodeId, Retention, Tag, gfx};
+	use crate::{Document, NodeId, Retention, Tag, css::Property, gfx};
 
 	/// A pane at `(10, 20)` of 400×300 px holding ten text rows and a holder
 	/// after them; returns the pane and the holder. `extra` is more CSS.
@@ -642,6 +744,46 @@ mod tests {
 		paint(&mut doc, &gpu, &mut renderer, 0.0);
 		paint(&mut doc, &gpu, &mut renderer, 16.0);
 		assert_eq!(roots(&doc), vec![pane], "a small root promotes nothing");
+	}
+
+	/// While something else in the pane repaints build after build, the
+	/// pane records anyway and the glint's promotion stops; once only the
+	/// glint repaints for a while it is promoted again and records alone.
+	#[test]
+	fn promotion_stops_while_the_root_records_anyway() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, holder] = page(&mut doc, "");
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.add_class(holder, "glint");
+		doc.add_class(holder, "on");
+		let row = doc.children(pane)[0];
+		paint(&mut doc, &gpu, &mut renderer, 0.0);
+		assert_eq!(roots(&doc), sorted([pane, holder]));
+		let mut t = 0.0;
+		let mut counts = (0, 0);
+		for i in 0..8 {
+			t += 16.0;
+			let color = if i % 2 == 0 { "#f00" } else { "#00f" };
+			doc.style(row).text(Property::BackgroundColor, color);
+			counts = paint(&mut doc, &gpu, &mut renderer, t);
+		}
+		assert_eq!(roots(&doc), vec![pane], "the busy pane holds no promoted root");
+		assert_eq!(counts, (1, 0), "the pane records the glint with the row");
+		for _ in 0..4 {
+			t += 16.0;
+			paint(&mut doc, &gpu, &mut renderer, t);
+		}
+		assert_eq!(roots(&doc), vec![pane], "not at once: the pane may get busy again");
+		for _ in 0..40 {
+			t += 16.0;
+			paint(&mut doc, &gpu, &mut renderer, t);
+		}
+		assert_eq!(roots(&doc), sorted([pane, holder]), "promoted again in the calm pane");
+		assert_eq!(paint(&mut doc, &gpu, &mut renderer, t + 16.0), (1, 1), "it records alone");
 	}
 
 	/// An element under a layer rastered at another scale than the device's

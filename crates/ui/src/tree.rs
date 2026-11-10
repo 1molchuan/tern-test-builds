@@ -16,6 +16,13 @@ use crate::{
 	Atom, Event, EventKind, InlineStyle, a11y, anim, css, gfx, input, layout, paint, style, text,
 };
 
+/// Most nodes whose storage one frame drops of what [`Ui::discard`] took out
+/// of the document: a few hundred microseconds of destructors at most.
+const REAP_NODES: usize = 1024;
+/// Document ms between the frames dropping them (a 120 Hz frame): never the
+/// frame that discarded them.
+const REAP_MS: f64 = 8.0;
+
 slotmap::new_key_type! {
 	/// Handle to a node in a [`Document`]. Stays valid until the node is removed; a removed
 	/// node's id never aliases a later node (slotmap versioning). A removed id is still safe to
@@ -729,9 +736,9 @@ impl Nodes {
 		self.map.insert(node)
 	}
 
-	/// Frees `id`'s node.
-	fn remove(&mut self, id: NodeId) {
-		self.map.remove(id);
+	/// Takes `id`'s node out: the id is dead from here on.
+	fn take(&mut self, id: NodeId) -> Option<Node> {
+		self.map.remove(id)
 	}
 }
 
@@ -1153,7 +1160,7 @@ impl Document {
 		crate::extension::linked(self, child, parent);
 		self.element_moved(parent, child, true);
 		self.a11y.reparented(child);
-		self.mark_style(child);
+		self.mark_inserted(parent, child, index);
 		if filled {
 			self.mark_style(parent);
 		}
@@ -1194,23 +1201,23 @@ impl Document {
 	/// when it had none.
 	fn unlink(&mut self, id: NodeId) -> Option<NodeId> {
 		let parent = self.nodes[id].parent?;
-		// While it still stands where the `:has()` it leaves are anchored.
-		style::mark_has_anchors(self, id);
-		self.nodes[id].parent = None;
-		let siblings = &mut self.nodes[parent].children;
+		let siblings = &self.nodes[parent].children;
 		// Children leave from the end most often (`set_text`, list tails).
 		let index = if siblings.last() == Some(&id) {
 			Some(siblings.len() - 1)
 		} else {
 			siblings.iter().position(|&c| c == id)
 		};
+		// While it still stands where the `:has()` it leaves are anchored.
+		style::leaving(self, id, index);
+		self.nodes[id].parent = None;
 		if let Some(index) = index {
-			siblings.remove(index);
+			self.nodes[parent].children.remove(index);
 		}
 		self.element_moved(parent, id, false);
 		self.a11y.reparented(id);
 		self.children_dirty(parent);
-		style::children_changed(self, parent);
+		style::children_changed(self, parent, index.unwrap_or(0));
 		// The last content leaving flips the parent's `:empty`.
 		if self.styles.tests_empty() && style::has_content(self, id) && style::is_empty(self, parent)
 		{
@@ -1223,6 +1230,16 @@ impl Document {
 	/// Unlike [`Self::detach`], it leaves the subtree's animations alone: they
 	/// are freed with it.
 	pub fn remove(&mut self, id: NodeId) {
+		self.free(id, None);
+	}
+
+	/// [`Self::remove`], the one place nodes stop existing: every node of
+	/// the subtree leaves the document's tables and its id is dead at once
+	/// ([`Self::contains`] is false). With `kept`, the nodes' own storage
+	/// (their styles, layout and paint records) is not dropped here but
+	/// handed over in batches of at most [`REAP_NODES`], for the caller to
+	/// drop when it has the time ([`Ui::discard`]).
+	fn free(&mut self, id: NodeId, mut kept: Option<&mut Vec<Vec<Node>>>) {
 		crate::memo::leaving(self, id);
 		self.retain_item_models(id);
 		if let Some(parent) = self.unlink(id) {
@@ -1250,7 +1267,16 @@ impl Document {
 			self.anchors.remove(&node);
 			self.a11y.freed(node);
 			self.states.freed(node);
-			self.nodes.remove(node);
+			if let Some(freed) = self.nodes.take(node)
+				&& let Some(kept) = &mut kept
+			{
+				if kept.last().is_none_or(|batch| batch.len() >= REAP_NODES) {
+					kept.push(Vec::new());
+				}
+				if let Some(batch) = kept.last_mut() {
+					batch.push(freed);
+				}
+			}
 		}
 		self.prune_native_views();
 	}
@@ -1285,6 +1311,12 @@ impl Document {
 	/// Removes every child of `id`.
 	pub fn clear_children(&mut self, id: NodeId) {
 		crate::memo::leaving(self, id);
+		// While they still stand where the `:has()` they leave are anchored.
+		for index in 0..self.nodes[id].children.len() {
+			let child = self.nodes[id].children[index];
+			style::leaving(self, child, Some(index));
+		}
+		style::children_cleared(&mut self.nodes, id);
 		let children = std::mem::take(&mut self.nodes[id].children);
 		let mut removed = false;
 		let mut emptied = false;
@@ -1582,7 +1614,19 @@ impl Document {
 		self.changed(id);
 		self.nodes[id].dirty.insert(Dirty::STYLE);
 		style::child_marked(&mut self.nodes, id);
-		self.mark_ancestors(id);
+		let parent = self.nodes[id].parent;
+		self.mark_descendant(parent);
+	}
+
+	/// [`Self::mark_style`] for `child` just inserted at `index` of
+	/// `parent`'s children: the style walk and the `:has()`s above take the
+	/// index as it is, so neither looks for the child among its siblings.
+	fn mark_inserted(&mut self, parent: NodeId, child: NodeId, index: usize) {
+		self.changed(child);
+		self.nodes[child].dirty.insert(Dirty::STYLE);
+		style::child_inserted(&mut self.nodes, parent, child, index);
+		self.mark_descendant(Some(parent));
+		style::entered(self, child, index);
 	}
 
 	/// Marks `id` for a cascade re-run with its cached selector matches (its
@@ -1696,8 +1740,22 @@ impl Document {
 		self.flag_paint(id, Dirty::PAINT);
 	}
 
+	/// Flags `id`'s ancestors as having a dirty descendant, after a style
+	/// flag was set on `id`.
 	fn mark_ancestors(&mut self, id: NodeId) {
-		let mut at = self.nodes[id].parent;
+		let parent = self.nodes[id].parent;
+		if let Some(parent) = parent {
+			style::child_dirty(&mut self.nodes, parent, id);
+		}
+		self.mark_descendant(parent);
+	}
+
+	/// Flags `at` and its ancestors as having a dirty descendant, up to the
+	/// first one already flagged (whose ancestors are too). Each newly
+	/// flagged node is recorded in its parent as a marked child
+	/// ([`style::child_dirty`]); the caller records the node it flagged
+	/// below `at`.
+	fn mark_descendant(&mut self, mut at: Option<NodeId>) {
 		while let Some(node) = at {
 			let n = &mut self.nodes[node];
 			if n.dirty.contains(Dirty::DESCENDANT) {
@@ -1705,6 +1763,9 @@ impl Document {
 			}
 			n.dirty.insert(Dirty::DESCENDANT);
 			at = n.parent;
+			if let Some(parent) = at {
+				style::child_dirty(&mut self.nodes, parent, node);
+			}
 		}
 		self.styles.dirty = true;
 	}
@@ -1888,6 +1949,29 @@ impl<A: 'static> Ui<A> {
 
 	/// Removes `id`'s subtree and its handlers.
 	pub fn remove(&mut self, id: NodeId) {
+		self.unhook(id);
+		self.doc.remove(id);
+	}
+
+	/// [`Self::remove`] for a subtree whose replacement is built in the same
+	/// frame (a virtual window's items leaving as others mount): the subtree
+	/// leaves the document just the same, its ids dead at once, but the
+	/// nodes' own storage is dropped on the following frames, at most
+	/// [`REAP_NODES`] nodes each, instead of on this one.
+	pub fn discard(&mut self, id: NodeId) {
+		self.unhook(id);
+		let mut dead = Vec::new();
+		self.doc.free(id, Some(&mut dead));
+		let mut delay = REAP_MS;
+		for batch in dead {
+			self.after(delay, move |_: &mut A| drop(batch));
+			delay += REAP_MS;
+		}
+	}
+
+	/// Lets go of the handlers, item closures and captures of `id`'s subtree,
+	/// about to be removed.
+	fn unhook(&mut self, id: NodeId) {
 		let mut stack = vec![id];
 		while let Some(node) = stack.pop() {
 			if let Some(list) = self.handlers.remove(&node) {
@@ -1909,7 +1993,6 @@ impl<A: 'static> Ui<A> {
 				stack.extend(n.children.iter().copied());
 			}
 		}
-		self.doc.remove(id);
 	}
 
 	/// Removes every child of `id` and their handlers.
@@ -1959,8 +2042,76 @@ impl<A: 'static> DerefMut for Ui<A> {
 
 #[cfg(test)]
 mod tests {
-	use super::{Document, Tag};
-	use crate::css::Property;
+	use super::{Document, REAP_MS, REAP_NODES, Tag, Ui};
+	use crate::{EventKind, HasUi, css::Property, run_callbacks};
+
+	struct App {
+		ui: Ui<Self>,
+	}
+
+	impl HasUi for App {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	/// What a discard took out is gone for the document at once, handlers
+	/// and all; only the nodes' storage waits, a batch a frame.
+	#[test]
+	fn a_discarded_subtree_is_dead_at_once_and_its_storage_goes_over_later_frames() {
+		let mut app = App { ui: Ui::new() };
+		let ui = &mut app.ui;
+		let body = ui.body();
+		let list = ui.create(Tag::Ul);
+		ui.append(body, list);
+		let rows: Vec<_> = (0..=REAP_NODES)
+			.map(|_| {
+				let row = ui.create(Tag::Li);
+				ui.append(list, row);
+				row
+			})
+			.collect();
+		ui.on(rows[0], EventKind::Click, |_: &mut App, _| {});
+		let live = ui.nodes.len();
+		ui.discard(list);
+		assert!(!ui.contains(list) && rows.iter().all(|&row| !ui.contains(row)));
+		assert!(ui.children(body).is_empty() && ui.children(list).is_empty());
+		assert!(!ui.has_handler(rows[0], EventKind::Click));
+		assert_eq!(ui.nodes.len(), live - rows.len() - 1);
+		assert!(ui.has_callbacks(), "the storage is still to drop");
+		ui.set_time(REAP_MS);
+		assert!(run_callbacks(&mut app), "the second batch waits for its own frame");
+		app.ui.set_time(2.0 * REAP_MS);
+		assert!(!run_callbacks(&mut app), "nothing is kept past the last batch");
+		// A dead or unknown id discards nothing.
+		app.ui.discard(list);
+		assert!(!app.ui.has_callbacks());
+	}
+
+	/// Telling a virtual container the items it already holds changes
+	/// nothing; the same elements under another window are bound anew.
+	#[test]
+	fn mounting_the_items_already_mounted_leaves_the_document_as_it_was() {
+		let mut doc = Document::new();
+		let list = doc.create(Tag::Div);
+		doc.append(doc.body(), list);
+		doc.sync_items(list, (0..4).map(|key| (key, 0)), |_, _| 10.0);
+		let rows: Vec<_> = (0..2)
+			.map(|_| {
+				let row = doc.create(Tag::Div);
+				doc.append(list, row);
+				row
+			})
+			.collect();
+		doc.set_mounted_items(list, 0, &rows);
+		doc.flush();
+		let generation = doc.generation();
+		doc.set_mounted_items(list, 0, &rows);
+		assert_eq!(doc.generation(), generation, "nothing is marked for layout again");
+		doc.set_mounted_items(list, 1, &rows);
+		assert_eq!(doc.mounted_items(list), 1..3);
+		assert_ne!(doc.generation(), generation, "another window lays out again");
+	}
 
 	/// Ids held past their node's removal (an event target an earlier handler
 	/// re-rendered, a timer's element) read as an empty, detached node.

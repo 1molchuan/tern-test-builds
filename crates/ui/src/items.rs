@@ -457,6 +457,22 @@ impl Virtual {
 		if to <= 0.0 { to } else { to / self.scale }
 	}
 
+	/// Whether the app already told exactly this ([`Document::mount`]): the
+	/// items from `first` as `elements`, under the keys they have now, with
+	/// `pin`. Nothing is bound or measured anew then.
+	fn holds(&self, first: usize, elements: &[NodeId], pin: Option<(usize, NodeId)>) -> bool {
+		let len = self.model.len();
+		let first = first.min(len);
+		let end = (first + elements.len() / self.span).min(len);
+		self.window == (first..end)
+			&& self.pin_element == pin
+			&& self.elements == elements[..(end - first) * self.span]
+			&& match &self.model {
+				Model::Keyed(e) => self.keys.iter().eq((first..end).map(|i| e.key(i))),
+				Model::Uniform { .. } => true,
+			}
+	}
+
 	/// Whether the mounted items (and the pinned one) differ from what the
 	/// viewport wants.
 	fn pending(&self) -> bool {
@@ -956,6 +972,15 @@ impl Document {
 		elements: &[NodeId],
 		pin: Option<(usize, NodeId)>,
 	) {
+		// Told what it holds already (a view syncing rows that all stayed):
+		// no item left or came, so nothing is laid out or checked again.
+		if self
+			.virtuals
+			.get(&container)
+			.is_some_and(|v| v.holds(first, elements, pin))
+		{
+			return;
+		}
 		// Items leaving the window that the app has not removed yet leave
 		// what they measured behind ([`crate::memo`]) while they are still
 		// known as items.

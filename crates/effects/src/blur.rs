@@ -3,7 +3,9 @@
 //! coverage.
 //!
 //! The mask is stretched over the border box. The mask
-//! is a real GPU texture, kept for the element while its geometry holds:
+//! is a real GPU texture, kept for the element while its geometry holds
+//! (a gradient along one axis read by its alpha is a strip of coverage
+//! worked out here and uploaded; any other mask is rendered):
 //! gradients (and registered images such as `color-field()`), or `url()`s
 //! (`data:`, `file://`, local paths; SVG or a supported raster codec). A
 //! missing or undecodable resource has no coverage. `mask-mode: alpha` /
@@ -175,7 +177,8 @@ struct MaskKey {
 	image:     Image,
 	/// The border box's horizontal and vertical length contexts.
 	context:   [LengthContext; 2],
-	/// The filter's input bounds.
+	/// What the texture holds of the filter's input bounds: all of them, or
+	/// for a strip ([`ramp`]) their extent along its axis alone.
 	bounds:    gfx::Rect,
 	/// Texels per px.
 	scale:     f32,
@@ -207,7 +210,26 @@ fn variable_mask(cx: &mut FilterCx<'_>, image: &Image, w: f32, h: f32) -> Option
 		0.0
 	};
 	let luminance = luminance(style, cx.index);
-	let key = MaskKey { image: image.clone(), context, bounds, scale, time, luminance };
+	// A gradient along one axis, read by its alpha, is the same all across
+	// the other: a strip of coverage one texel across holds it, which the
+	// filter stretches over its bounds, so a new one (the box resized, the
+	// gradient restyled) costs no render pass.
+	let strip = linear_axis(image)
+		.filter(|_| !luminance && matches!(image, Image::Linear(g) if !g.repeating));
+	let held = match strip {
+		Some(0) => gfx::Rect::new(bounds.x, 0.0, bounds.w, 0.0),
+		Some(_) => gfx::Rect::new(0.0, bounds.y, 0.0, bounds.h),
+		None => bounds,
+	};
+	let key = MaskKey { image: image.clone(), context, bounds: held, scale, time, luminance };
+	if let Some(axis) = strip {
+		return cx.pixels(key, |cx| {
+			let gfx::Paint::Linear(gradient) = cx.image_paint(image, [w, h])? else {
+				return None;
+			};
+			Some(ramp(&gradient, axis, [w, h], bounds, scale))
+		});
+	}
 	cx.texture(key, |cx| {
 		// A linear gradient along one axis is the same all across the other:
 		// a strip one texel across holds it, and the filter stretches the
@@ -247,4 +269,109 @@ fn variable_mask(cx: &mut FilterCx<'_>, image: &Image, w: f32, h: f32) -> Option
 		let height = if axis == Some(0) { 1 } else { texels(bounds.h) };
 		Some(Texture { scene, size: [width, height], scale })
 	})
+}
+
+/// The coverage of `gradient` (filling a box of `size` at the origin and
+/// varying along `axis` alone, [`linear_axis`]) across `bounds`, as an A8
+/// strip one texel wide across the other axis at `scale` texels per px:
+/// each texel the gradient's alpha at its middle, less what of the texel
+/// lies outside the box, as filling the box into such a strip renders it.
+fn ramp(
+	gradient: &gfx::LinearGradient,
+	axis: usize,
+	size: [f32; 2],
+	bounds: gfx::Rect,
+	scale: f32,
+) -> gfx::ImageData {
+	let (from, extent) = if axis == 0 {
+		(bounds.x, bounds.w)
+	} else {
+		(bounds.y, bounds.h)
+	};
+	let texels = (extent * scale).ceil().max(1.0) as u32;
+	let start = gradient.start[axis];
+	let span = gradient.end[axis] - start;
+	let bytes = (0..texels)
+		.map(|i| {
+			let lo = from + i as f32 / scale;
+			let hi = lo + 1.0 / scale;
+			let inside = ((hi.min(size[axis]) - lo.max(0.0)) * scale).clamp(0.0, 1.0);
+			let offset = if span == 0.0 {
+				0.0
+			} else {
+				(f32::midpoint(lo, hi) - start) / span
+			};
+			(alpha_at(&gradient.stops, offset) * inside * 255.0).round() as u8
+		})
+		.collect();
+	let (width, height) = if axis == 0 { (texels, 1) } else { (1, texels) };
+	gfx::ImageData { width, height, format: gfx::ImageFormat::A8, bytes }
+}
+
+/// The alpha of a gradient's `stops` (in ascending offset order) at
+/// `offset`: between two stops their alphas mixed, past the ends the end
+/// stop's, at stops sharing an offset the last one's.
+fn alpha_at(stops: &[gfx::Stop], offset: f32) -> f32 {
+	let Some(after) = stops.iter().position(|stop| stop.offset > offset) else {
+		return stops.last().map_or(0.0, |stop| stop.color.a());
+	};
+	let Some(before) = after.checked_sub(1) else {
+		return stops[after].color.a();
+	};
+	let (a, b) = (stops[before], stops[after]);
+	let along = (offset - a.offset) / (b.offset - a.offset);
+	(b.color.a() - a.color.a()).mul_add(along, a.color.a())
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_color::Rgba;
+
+	use super::*;
+
+	/// A gradient down a box 100 px tall: clear to a quarter, opaque from
+	/// three quarters.
+	fn fade() -> gfx::LinearGradient {
+		let stop = |offset, alpha| gfx::Stop { offset, color: Rgba::new(0.0, 0.0, 0.0, alpha) };
+		gfx::LinearGradient {
+			start:     [50.0, 0.0],
+			end:       [50.0, 100.0],
+			stops:     vec![stop(0.25, 0.0), stop(0.75, 1.0)],
+			repeating: false,
+			tile:      None,
+		}
+	}
+
+	/// The strip holds the gradient's alpha at each texel's middle along the
+	/// axis, held past the end stops, and nothing where the bounds leave the
+	/// box.
+	#[test]
+	fn ramp_samples_the_gradient_over_the_box_alone() {
+		let bounds = gfx::Rect::new(-30.0, -10.0, 260.0, 120.0);
+		let strip = ramp(&fade(), 1, [200.0, 100.0], bounds, 1.0);
+		assert_eq!((strip.width, strip.height, strip.format), (1, 120, gfx::ImageFormat::A8));
+		// Rows 0..10 lie above the box, 110.. below it.
+		assert!(strip.bytes[..10].iter().all(|&coverage| coverage == 0));
+		assert!(strip.bytes[110..].iter().all(|&coverage| coverage == 0));
+		// Box y = row - 10: clear to 25, half at 50, opaque from 75.
+		assert_eq!(strip.bytes[10 + 20], 0);
+		assert_eq!(strip.bytes[10 + 49], 125);
+		assert_eq!(strip.bytes[10 + 50], 130);
+		assert_eq!(strip.bytes[10 + 80], 255);
+		assert_eq!(strip.bytes[10 + 99], 255);
+	}
+
+	/// A gradient running up the box reads the same stops from its far end,
+	/// and stops sharing an offset switch there at once.
+	#[test]
+	fn ramp_follows_the_gradient_line_and_hard_stops() {
+		let mut up = fade();
+		(up.start, up.end) = (up.end, up.start);
+		let strip = ramp(&up, 1, [200.0, 100.0], gfx::Rect::new(0.0, 0.0, 200.0, 100.0), 1.0);
+		assert_eq!((strip.bytes[10], strip.bytes[90]), (255, 0));
+		let stop = |offset, alpha| gfx::Stop { offset, color: Rgba::new(0.0, 0.0, 0.0, alpha) };
+		let hard = [stop(0.0, 0.0), stop(0.5, 0.0), stop(0.5, 1.0), stop(1.0, 1.0)];
+		assert_eq!(alpha_at(&hard, 0.499), 0.0);
+		assert_eq!(alpha_at(&hard, 0.5), 1.0);
+	}
 }

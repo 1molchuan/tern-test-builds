@@ -488,6 +488,10 @@ pub struct NodePaint {
 	/// `(generation, rect)` of the box's subtree ink before its filters
 	/// ([`emit::source_ink`]).
 	ink:               Cell<Option<(u64, gfx::Rect)>>,
+	/// The gradient paints of `style`'s background layers at the tile sizes
+	/// painted last (`background::layer_paint`), once a gradient layer
+	/// painted; dropped with that style ([`look::refresh`]).
+	gradients:         OnceCell<Box<RefCell<background::Gradients>>>,
 }
 
 impl NodePaint {
@@ -497,6 +501,7 @@ impl NodePaint {
 	pub(crate) fn shed(&mut self) {
 		self.native = OnceCell::new();
 		self.inline = OnceCell::new();
+		self.gradients = OnceCell::new();
 		self.flow.set(None);
 		self.ink.set(None);
 	}
@@ -632,13 +637,15 @@ struct Fragmented {
 	/// The device scale `last` was recorded at.
 	scale:    f32,
 	/// Something `last` shows changed since it was recorded: a repaint in
-	/// the subtree short of what barrier roots inside record themselves
-	/// (`stale_from`), or without one (an image it samples, a retained
-	/// raster an extension draws, a box placed anew).
+	/// the subtree (`stale_from`), or a change without one (an image it
+	/// samples, a retained raster an extension draws, a box placed anew),
+	/// each short of what barrier roots inside record themselves
+	/// (`stale_up`).
 	stale:    bool,
-	/// Where it was last drawn through its recording at a plain translation,
-	/// unwindowed: then it is a barrier, recording a change inside it alone
-	/// while the recording around it stays (drawing its newest recording,
+	/// How it was last drawn through its recording, unwindowed, at a
+	/// translation (in a layer of its own or without one): then it is a
+	/// barrier, recording a change inside it alone while the recording
+	/// around it stays (drawing its newest recording,
 	/// [`gfx::Renderer::publish_fragment`]) as long as it is drawn there
 	/// alike. `None` otherwise.
 	barrier:  Option<Placement>,
@@ -754,10 +761,11 @@ fn outside_alike(a: &ComputedStyle, b: &ComputedStyle) -> bool {
 	alike
 }
 
-/// Where a barrier fragment root ([`Fragmented::barrier`]) is drawn in the
-/// recording around it: everything that recording reads of the root itself
-/// (its own layer, outer shadows and outline follow from its style and
-/// size, plain while they do).
+/// How a barrier fragment root ([`Fragmented::barrier`]) is drawn in the
+/// recording around it: everything that recording reads of the root itself.
+/// Its outer shadows and outline follow from its style and size; so does a
+/// layer of its own, as far as built-in effects go, but registered filters
+/// may read more, so the layer drawn is kept and compared as a whole.
 #[derive(Debug)]
 struct Placement {
 	/// Its translation in the space around it.
@@ -766,14 +774,20 @@ struct Placement {
 	size:  [f32; 2],
 	/// Its computed style.
 	style: Rc<ComputedStyle>,
+	/// The layer its recording composites in, as derived before its raster
+	/// is settled (`Emitter::root_layer`); `None` for a root drawn straight
+	/// into the layer around it.
+	layer: Option<gfx::Layer>,
 }
 
 impl Placement {
 	/// Whether `self` and `other` draw the root alike: same place and size,
-	/// and its style the same outside its border box ([`outside_alike`]).
+	/// the same layer of its own (or none), and its style the same outside
+	/// its border box ([`outside_alike`]).
 	fn same(&self, other: &Self) -> bool {
 		self.at == other.at
 			&& self.size == other.size
+			&& self.layer == other.layer
 			&& (Rc::ptr_eq(&self.style, &other.style) || outside_alike(&self.style, &other.style))
 	}
 }
@@ -939,31 +953,45 @@ impl Document {
 		Some(results.swap_remove(at).1)
 	}
 
-	/// Marks the recordings of the fragment roots containing `node` (itself
-	/// included) stale: something it paints changed without a repaint, such
-	/// as a retained raster an extension draws in it.
+	/// Marks the recordings showing `node` stale (its own when it is a
+	/// fragment root, and those of the roots around it up to the first
+	/// barrier, as a repaint would): something it paints changed without a
+	/// repaint, such as a retained raster an extension draws in it.
 	pub fn stale_recordings(&self, node: NodeId) {
 		stale_fragments(self, node);
 	}
 }
 
-/// Marks the recordings of the fragment roots containing `node` (itself
-/// included) stale: something it paints changed without a repaint.
+/// Marks stale the recordings of the fragment roots among `nodes`, a walk up
+/// the tree from something that changed, up to the first barrier
+/// ([`Fragmented::barrier`]): it records the change alone, and the
+/// recordings around it, which reference it where it still is, show its
+/// newest one. What moves, resizes or restyles a barrier itself starts a
+/// walk above it (`shifted_fragments`, `Emitter::check_barriers`).
+fn stale_up(fragments: &mut FxHashMap<NodeId, Fragmented>, nodes: impl Iterator<Item = NodeId>) {
+	for at in nodes {
+		if let Some(state) = fragments.get_mut(&at) {
+			state.stale = true;
+			if state.barrier.is_some() {
+				return;
+			}
+		}
+	}
+}
+
+/// Marks the recordings showing `node` stale ([`stale_up`] from `node`
+/// itself): something it paints changed without a repaint.
 fn stale_fragments(doc: &Document, node: NodeId) {
 	let mut fragments = doc.paint.fragments.borrow_mut();
 	if fragments.is_empty() {
 		return;
 	}
-	for at in doc.inclusive_ancestors(node) {
-		if let Some(state) = fragments.get_mut(&at) {
-			state.stale = true;
-		}
-	}
+	stale_up(&mut fragments, doc.inclusive_ancestors(node));
 }
 
 /// Drops the state of removed fragment roots and marks stale the recordings
-/// whose sampled images changed since (and those containing them, which
-/// reference them).
+/// whose sampled images changed since (and those around them that record
+/// them, up to the first barrier).
 fn refresh_fragments(doc: &mut Document, renderer: &gfx::Renderer) {
 	let nodes = &doc.nodes;
 	if !doc.paint.parked.is_empty() {
@@ -1056,10 +1084,19 @@ fn plan_key(doc: &Document) -> Option<Key> {
 }
 
 /// Brings `plan`, up to date at `built`, up to date with `doc`: kept while
-/// the key holds, replayed while the order holds, otherwise patched (rebuilt
-/// without a plan up to date at a key).
+/// the key holds, replayed while the order holds, otherwise patched (walked
+/// afresh in place without a plan up to date at a key,
+/// [`order::Plan::refresh`], which builds one never built).
 /// Consumes every node whose paint-order inputs changed since its last
 /// update. Returns the key the plan is now up to date at.
+///
+/// Only a build makes every fragment recording stale
+/// ([`shifted_fragments`]). After any other walk the recordings follow what
+/// changed: a repainted node's through its paint flags (`stale_from`), a
+/// box placed anew without one through the plan's shifted list. Nothing
+/// here keeps an index into the plan's arenas past the walk: barrier
+/// placements ([`Placement`]) hold values, and [`PaintState::emitted`]
+/// names the items by [`order::Plan::items_id`], which every walk renews.
 fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<Key> {
 	let mut changed = doc.paint.order.changed.borrow_mut();
 	let key = plan_key(doc);
@@ -1069,7 +1106,7 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 		(Some(built), Some(key)) if built == key => {
 			// A value slot moved nodes without a change the key sees.
 			if replay && !plan.replay(doc, changed.iter().copied()) {
-				plan.build(doc);
+				plan.patch(doc, &changed);
 			}
 			#[cfg(test)]
 			{
@@ -1101,7 +1138,7 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 				assert!(plan.same(&fresh), "a patched paint order differs from a fresh one");
 			}
 		},
-		_ => plan.build(doc),
+		_ => plan.refresh(doc),
 	}
 	shifted_fragments(doc, plan);
 	for &node in changed.iter() {
@@ -1115,9 +1152,10 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 
 /// Marks stale the recordings of the fragment roots holding a box whose
 /// placement `plan` found changed without a repaint
-/// ([`order::Plan::take_shifted`]): the roots above it, not itself (a root
-/// moved as a whole keeps its recording). Every recording after an order built
-/// afresh.
+/// ([`order::Plan::take_shifted`]): the roots above it up to the first
+/// barrier ([`stale_up`]), not itself (a root moved as a whole keeps its
+/// recording, and the one around it places it anew). Every recording after
+/// an order built afresh.
 fn shifted_fragments(doc: &Document, plan: &mut order::Plan) {
 	let mut fragments = doc.paint.fragments.borrow_mut();
 	if fragments.is_empty() {
@@ -1125,20 +1163,14 @@ fn shifted_fragments(doc: &Document, plan: &mut order::Plan) {
 		return;
 	}
 	// Boxes moved together (a scrolled list's rows and their contents) share
-	// ancestors: each is walked once, as are those above it.
+	// ancestors: each is walked once, as are those above it (a walk that
+	// meets another's path would mark what that one marked).
 	let mut walked = rustc_hash::FxHashSet::default();
 	let kept = plan.take_shifted(|node| {
 		if !doc.contains(node) {
 			return;
 		}
-		for at in doc.ancestors(node) {
-			if !walked.insert(at) {
-				break;
-			}
-			if let Some(state) = fragments.get_mut(&at) {
-				state.stale = true;
-			}
-		}
+		stale_up(&mut fragments, doc.ancestors(node).take_while(|&at| walked.insert(at)));
 	});
 	if !kept {
 		for state in fragments.values_mut() {
@@ -1346,8 +1378,11 @@ fn invalidate(doc: &mut Document, frame: u64) {
 /// root repainted itself goes no further but is listed in
 /// [`PaintState::barriers`]: whether the recording around it changes too
 /// depends on where it is drawn, known once the paint order is up to date.
-/// Walks from several nodes meet once: above a node one walked past, the
-/// others' would mark the same.
+/// A `display: none` box above `id` ends the walk too: nothing under it
+/// paints, so no recording around it shows the change, and showing it again
+/// repaints that box itself (its own recording, when it is a root, is marked
+/// for then). Walks from several nodes meet once: above a node one walked
+/// past, the others' would mark the same.
 fn stale_from(doc: &mut Document, id: NodeId, content: bool, frame: u64) {
 	let PaintState { fragments, barriers, .. } = &mut doc.paint;
 	let fragments = fragments.get_mut();
@@ -1365,7 +1400,7 @@ fn stale_from(doc: &mut Document, id: NodeId, content: bool, frame: u64) {
 			}
 		}
 		let n = &mut doc.nodes[node];
-		if n.paint.staled == frame {
+		if (node != id && convert::display_none(&n.style.computed)) || n.paint.staled == frame {
 			return;
 		}
 		n.paint.staled = frame;
@@ -1999,6 +2034,38 @@ mod tests {
 			(2, 0),
 			"the pane draws the row's outer shadow"
 		);
+	}
+
+	/// A repaint under a `display: none` box shows nowhere: the recording
+	/// around it is kept. Shown again, the box paints with what changed.
+	#[test]
+	fn repaints_under_a_hidden_box_keep_the_recording_around() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, row, _] = fragment_page(&mut doc);
+		let cell = doc.create(Tag::Div);
+		doc.append_text(cell, "cell");
+		doc.append(row, cell);
+		doc.set_retention(pane, Retention::FRAGMENT);
+		let mut paint = |doc: &mut Document, t: f64| {
+			doc.update(t);
+			doc.scene(&gpu, &mut renderer);
+			let counts = std::mem::take(&mut doc.paint_counts);
+			(counts.recorded, counts.reused)
+		};
+		assert_eq!(paint(&mut doc, 0.0), (1, 0));
+		doc.style(row).text(Property::Display, "none");
+		assert_eq!(paint(&mut doc, 16.0), (1, 0), "the row left the pane");
+		let kept = doc.fragment(pane).expect("recorded");
+		doc.style(cell).text(Property::BackgroundColor, "#f00");
+		assert_eq!(paint(&mut doc, 32.0), (0, 1), "nothing under the hidden row paints");
+		let now = doc.fragment(pane).expect("still recorded");
+		assert!(std::sync::Arc::ptr_eq(&kept, &now), "the pane's recording is kept");
+		doc.style(row).text(Property::Display, "block");
+		assert_eq!(paint(&mut doc, 48.0), (1, 0), "shown again, the row paints the cell's change");
 	}
 
 	/// A clipped pane holding a host placed at `top` with a hundred rows of
