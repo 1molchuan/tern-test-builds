@@ -182,9 +182,6 @@
 		}
 	}
 
-	/* What a paste became (view/carly/attach.rs) sits in the text as a token
-	   (the field's atom: the Nerd glyph, then `#N`), in the accent as omp's
-	   composer shows its own; the Nerd-patched mono face draws the glyph. */
 	.cy-editor {
 		flex: 1;
 		min-width: 0;
@@ -199,12 +196,11 @@
 		.fld-area-row {
 			height: 100%;
 		}
-		.fld-area-input {
-			height: 100%;
-			line-height: 1;
-		}
 	}
 
+	/* What a paste became (view/carly/attach.rs) sits in the text as a token
+	   (the field's atom: the Nerd glyph, then `#N`), in the accent as omp's
+	   composer shows its own; the Nerd-patched mono face draws the glyph. */
 	.cy-input::highlight(carly-attachment) {
 		color: var(--accent-ink);
 	}
@@ -213,12 +209,15 @@
 		z-index: 2;
 		flex: 1;
 		min-width: 0;
+		/* one line in a field as tall as the pill: a textarea draws from
+		   its top, so the line is padded to the middle (14 + 20 + 14) */
+		box-sizing: border-box;
 		height: 100%;
-		padding: 0;
+		padding: 14px 0;
 		border: 0;
 		background: none;
 		font:
-			600 16px/1 var(--sans),
+			600 16px/20px var(--sans),
 			'Ioskeley Mono Term';
 		letter-spacing: -0.012em;
 		color: var(--t1);

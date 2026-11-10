@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- What you type to Carly sits in the middle of her bar again instead of pressed against its top edge
+
 ## 0.9.14
 
 ### Added
