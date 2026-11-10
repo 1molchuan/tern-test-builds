@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.16
+
 ### Added
 
 - **Search in project**: ⇧⌘F (Ctrl+Alt+Shift+F on PCs) searches every file of the pane's project, local or remote
