@@ -87,6 +87,10 @@ versions (`src/changelog.rs`).
 - Accent buttons glow in the theme's own color instead of blue
 - omp shows a turn's elapsed time once instead of twice
 
+#### iOS & Android
+
+- The agents chip above a chat's composer opens the agent hub again when you tap it, and lists the agents to jump to when you hold it
+
 ## 0.9.14
 
 ### Added

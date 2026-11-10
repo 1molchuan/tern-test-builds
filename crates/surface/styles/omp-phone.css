@@ -540,13 +540,16 @@ html.tn-phone {
 		margin: -10px 0;
 	}
 	/* the dock's own box (its clear band over the transcript's end, the gaps between its parts)
-	   lets a finger through to the transcript under it; only its parts take taps */
+	   lets a finger through to the transcript under it; only its parts take taps: each row it
+	   holds, and of the two that span it with room to spare (the composer's column, the HUD row
+	   with its chips at one end) what they hold */
 	.tv-dock:has(> .sf-region.sf-dock.sf-chat-reader),
 	.sf-region.sf-dock.sf-chat-reader,
-	.sf-region.sf-dock.sf-chat-reader > .sf-col:not([data-role]) {
+	.sf-region.sf-dock.sf-chat-reader > :is(.sf-col:not([data-role]), [data-role='omp.hud']) {
 		pointer-events: none;
 	}
-	.sf-region.sf-dock.sf-chat-reader > .sf-col:not([data-role]) > * {
+	.sf-region.sf-dock.sf-chat-reader > *,
+	.sf-region.sf-dock.sf-chat-reader > :is(.sf-col:not([data-role]), [data-role='omp.hud']) > * {
 		pointer-events: auto;
 	}
 	/* the status line under the composer: a 44px row, each segment its full height, on the
