@@ -11,7 +11,8 @@
 //!   fold the card), span.sf-chip.st-<status>, span.sf-chev] + div.sf-card-body
 //!   (the other children) + button.sf-more ("N more lines")`. Without an icon
 //!   (`.noic`) the body lines up with the head text. Collapsed with a `preview`
-//!   the body is clamped to that many lines under a fade (`.clamped`, decided
+//!   the body is clamped to that many lines under a fade (`.clamped`, guessed
+//!   from the content's estimated height as the card is first drawn and decided
 //!   in [`fit`]); collapsed without one it is hidden (`.nopreview`).
 //!   `variant:"bare"` (`.bare`) drops the ring, fill and insets: a plain head
 //!   row over its body, for grouped and compact presentations (a read group, a
@@ -423,6 +424,16 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 	}
 	m.slot = body;
 	m.fit = card.then_some(FitWhen { resize: true, ..FitWhen::default() });
+	let previews = m
+		.get::<Fold>()
+		.is_some_and(|s| s.collapsed && s.preview.is_some());
+	if pass.first && previews {
+		// Clamped by what its content is estimated to take, so its first
+		// style pass already has what the first fit would add after it and
+		// restyle the whole card for; that fit corrects a wrong guess.
+		let estimate = estimated_height(cx, rest.iter().copied(), cx.st.text_line());
+		clamp(cx, m, Some(estimate));
+	}
 }
 
 /// Card statuses the chip knows.
@@ -618,6 +629,12 @@ pub fn title(m: &Mounted) -> Option<NodeId> {
 /// Collapsed cards with a preview: clamps the body to the preview when it
 /// is taller, with the "N more lines" affordance.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+	clamp(cx, m, None);
+}
+
+/// Applies the clamp the body's content height decides: as laid out, or
+/// `estimate` (px) before it is ([`fold`]'s first draw).
+fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted, estimate: Option<f32>) {
 	let el = m.el;
 	let line = cx.st.text_line();
 	let s = m.state::<Fold>();
@@ -630,7 +647,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	};
 	#[expect(clippy::cast_precision_loss, reason = "a small line count")]
 	let clamp = lines as f32 * line;
-	let natural = content_height(cx.ui, body);
+	let natural = match estimate {
+		Some(px) => px,
+		None => content_height(cx.ui, body),
+	};
 	match clamp_state(natural, clamp, line) {
 		Some(hidden) => {
 			cx.ui.add_class(el, "clamped");
@@ -655,6 +675,26 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		},
 		None => cx.ui.remove_class(el, "clamped"),
 	}
+}
+
+/// What the children `kids` of a body are estimated to take (px) before
+/// they are laid out: their content's rows wrapped at `main`'s columns
+/// ([`view::content_rows`]), `line` px each; a hidden child takes none. A
+/// collapsed card or tool guesses its clamp from it as it is first drawn.
+pub fn estimated_height<'a, A: HasUi>(
+	cx: &Cx<'_, A>,
+	kids: impl IntoIterator<Item = &'a str>,
+	line: f32,
+) -> f32 {
+	let doc = cx.doc();
+	let cols = cx.cols(cx.ui.node(cx.st.regions[0]).layout().width);
+	let rows: f32 = kids
+		.into_iter()
+		.filter_map(|id| doc.get(id))
+		.filter(|kid| !Props(kid.props()).flag("hidden"))
+		.map(|kid| view::content_rows(doc, kid, cols))
+		.sum();
+	rows * line
 }
 
 /// Height of `body`'s content: from its first laid-out child's top to its

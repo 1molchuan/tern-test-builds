@@ -69,6 +69,19 @@ impl Editors {
 	fn doc(&self) -> Option<&Document> {
 		self.file.as_ref().filter(|_| self.shows).map(|(_, d)| d)
 	}
+
+	/// Fits the shown file view to the frame's layout ([`FileView::fit`]):
+	/// its toolbar gives way to the room the frame leaves it. The stage's
+	/// post-layout pass calls it for every git block.
+	pub fn fit(&mut self, ui: &mut Ui<Tern>) {
+		if !self.shows {
+			return;
+		}
+		let doc = self.file.as_ref().map(|(_, d)| d);
+		if let Some(view) = self.view.as_mut() {
+			view.fit(ui, doc);
+		}
+	}
 }
 
 /// What the column header and the minimap last showed.

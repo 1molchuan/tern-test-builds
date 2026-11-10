@@ -34,6 +34,7 @@ versions (`src/changelog.rs`).
 - Mission Control's thumbnails grow to fill the window, and the selected thumbnail wears a quieter ring
 - The Tiles layout gives every pane a visible edge in light themes, and the gap between panes highlights while you resize
 - Settings opens a little quicker and fades out when closed, and its switches swell under the pointer
+- Streaming chats, the Files pane and Quick Look do less work each frame, so Tern stays more responsive while agents work
 
 #### Tabs
 

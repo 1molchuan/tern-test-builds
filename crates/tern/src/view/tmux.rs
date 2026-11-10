@@ -329,6 +329,10 @@ pub(super) fn fit(
 	cx: &Cx,
 	asks: &mut Vec<Ask>,
 ) {
+	// Only a pane hosting tmux has anything to place, or a caption to name.
+	if pane.tmux.is_none() {
+		return;
+	}
 	let caption = pane.label();
 	let Pane { term: host_term, tmux, .. } = pane;
 	let Some(tmux) = tmux.as_mut() else {
@@ -426,6 +430,11 @@ pub(super) fn tick(
 	window: bool,
 	cx: &Cx,
 ) -> bool {
+	// A pane without tmux, or with no overlay showing, steps nothing: its
+	// caption is not built.
+	if pane.tmux.is_none() || !layer.overlays.iter().any(|o| o.shown) {
+		return false;
+	}
 	let caption = pane.label();
 	let Some(tmux) = pane.tmux.as_mut() else {
 		return false;

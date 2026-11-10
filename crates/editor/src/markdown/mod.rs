@@ -76,6 +76,7 @@ use stencil_code::{
 	find::FindBar,
 };
 use stencil_kit::caret::{self, CursorStyle};
+pub use stencil_markdown::edit::editor::Parsed;
 use stencil_markdown::edit::{
 	Attrs, Editor, EditorEvent, Image, Node, NodeType, Output, Selection as TreeSelection,
 	commands::blocks, view::input as view_input,
@@ -387,6 +388,30 @@ impl MarkdownEditor {
 		self
 			.editor
 			.read_text(ui, &edits, &src, selection, &mut self.kit.views(&hooks));
+		self.caught_up(doc);
+	}
+
+	/// [`Self::show`] for an editor never shown whose text the host read
+	/// ahead off the UI thread ([`Parsed::of`]): the editor takes the
+	/// parsed tree, and `doc`'s text is not parsed here. An editor already
+	/// showing, or a `parsed` that is not of `doc`'s text as it stands, is
+	/// shown the usual way.
+	pub fn show_parsed<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, parsed: Parsed) {
+		if self.version.is_some() || doc.text.text(0..doc.text.len()) != parsed.text() {
+			self.show(ui, doc);
+			return;
+		}
+		let _span = tracing::trace_span!("md_show", version = doc.version).entered();
+		let hooks = hooks::<A>(self.id);
+		// A fresh view's caret starts at the top.
+		self
+			.editor
+			.read_parsed(ui, parsed, Some((0, 0)), &mut self.kit.views(&hooks));
+		self.caught_up(doc);
+	}
+
+	/// The editor's tree is `doc`'s text as it stands: what follows a read.
+	fn caught_up(&mut self, doc: &Document) {
 		self.version = Some(doc.version);
 		self.find.edited();
 		// Selection changes only: the host reads the selection when told.

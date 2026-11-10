@@ -69,7 +69,7 @@ use std::{fmt::Write as _, path::Path, sync::Arc};
 
 use rustc_hash::FxHashSet;
 use stencil_code::{
-	OpenTarget,
+	OpenTarget, within,
 	work::{self, Budget, Handle, Task},
 };
 use stencil_color::Rgba;
@@ -629,18 +629,6 @@ fn with<A: EditorHost, R>(
 ) -> Option<R> {
 	let MediaMut { ui, view } = app.media(id)?;
 	Some(f(ui, view.model_mut()?))
-}
-
-/// Whether `node` or an ancestor has `class` (picture-in-picture states).
-fn within<A: 'static>(ui: &Ui<A>, node: NodeId, class: &str) -> bool {
-	let mut at = Some(node);
-	while let Some(n) = at {
-		if ui.has_class(n, class) {
-			return true;
-		}
-		at = ui.parent(n);
-	}
-	false
 }
 
 impl ModelView {

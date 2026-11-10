@@ -141,6 +141,9 @@ pub struct Views {
 	/// [`View::unmount`]), which the next [`Views::after_draw`] passes on
 	/// before the mounted views' own.
 	parted:  Vec<Ask>,
+	/// Whether omp works on a turn ([`working`]), as last found for this
+	/// surface with its dock at this subtree stamp ([`Views::works`]).
+	working: Option<((SurfaceId, Option<u64>), bool)>,
 }
 
 /// What a pane's views need from the window this frame.
@@ -656,7 +659,10 @@ impl Views {
 		}
 		grid.set_floor(floor);
 		grid.set_bare(bare);
-		grid.set_live(ui, tail.and_then(|key| surfaces.get(key)).is_some_and(working));
+		let works = tail
+			.and_then(|key| surfaces.get(key))
+			.is_some_and(|surface| self.works(surface));
+		grid.set_live(ui, works);
 		// The IME composition in the grid's field draws in the live view's
 		// focused editor, at the caret the field sits at ([`Self::place_caret`]).
 		let live = surfaces.live_id();
@@ -666,6 +672,22 @@ impl Views {
 				.compose(ui, preedit.as_ref().filter(|_| Some(m.key) == live));
 		}
 		changed
+	}
+
+	/// Whether omp works on a turn in `surface` ([`working`]). Its dock is
+	/// walked again only once the dock's subtree stamp moved (a frame
+	/// changed something in it) or another surface is asked about: every
+	/// frame asks, and most change nothing there.
+	fn works(&mut self, surface: &stencil_term::Surface) -> bool {
+		let at = (surface.key(), surface.doc().get("dock").map(|dock| dock.subtree()));
+		if let Some((seen, found)) = self.working
+			&& seen == at
+		{
+			return found;
+		}
+		let found = working(surface);
+		self.working = Some((at, found));
+		found
 	}
 
 	/// Fits the views to the laid-out frame ([`View::fit`]): every view,

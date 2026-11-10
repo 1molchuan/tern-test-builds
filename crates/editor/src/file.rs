@@ -956,10 +956,10 @@ impl FileView {
 
 	/// Fits the toolbar to its room ([`fit`]): measures its parts after a
 	/// content change, then applies the least giving way that fits and
-	/// drops folder crumbs from the middle to the room left. Reads
-	/// this frame's layout (brought up to date here, as the frame's update
-	/// would; a no-op when nothing changed), so a resize or a pane's new
-	/// size is fitted in the frame that shows it.
+	/// drops folder crumbs from the middle to the room left. Reads the
+	/// layout as it stands: [`Self::fit`] calls it on the frame's own, so a
+	/// resize or a pane's new size is fitted in the frame that shows it,
+	/// at no forced layout.
 	fn fit_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		// The pill shows what it has: nothing folds.
 		if self.touch {
@@ -967,7 +967,6 @@ impl FileView {
 		}
 		let f = &mut self.fitting;
 		let bar = f.parts.bar;
-		ui.flush();
 		// Hidden (a PiP strip, another tab), or the location being typed
 		// (the field stands in for the location until it closes).
 		if !ui.node(bar).layout().has_box || ui.has_class(bar, "loc-edit") {
@@ -1260,6 +1259,31 @@ impl FileView {
 	/// current mode. Cheap when nothing changed: views replay only the
 	/// document's changes since the version they show.
 	pub fn show<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>) {
+		self.show_as(ui, doc, None);
+	}
+
+	/// [`Self::show`] with `doc`'s Markdown read ahead
+	/// ([`crate::markdown::Parsed`], parsed off the UI thread from the text
+	/// `doc` holds): a rendered view showing for the first time takes the
+	/// parsed tree instead of parsing the text here. Any other mode, and a
+	/// view already showing, ignore it.
+	pub fn show_parsed<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &Document,
+		parsed: crate::markdown::Parsed,
+	) {
+		self.show_as(ui, Some(doc), Some(parsed));
+	}
+
+	/// [`Self::show`], a rendered view's first text taken from `parsed`
+	/// when the host read it ahead.
+	fn show_as<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: Option<&Document>,
+		parsed: Option<crate::markdown::Parsed>,
+	) {
 		let _span = tracing::trace_span!("file_show", mode = ?self.mode).entered();
 		self.apply_chrome(ui);
 		self.sync_views(ui);
@@ -1287,7 +1311,10 @@ impl FileView {
 					md.set_ime(ui, prefs.ime);
 				}
 				md.set_editable(ui, !doc.read_only());
-				md.show(ui, doc);
+				match parsed {
+					Some(parsed) => md.show_parsed(ui, doc, parsed),
+					None => md.show(ui, doc),
+				}
 				if let Some((at, y, sel)) = self.pending_anchor.take() {
 					if let Some(sel) = sel {
 						md.take_selection(sel);
@@ -1617,6 +1644,46 @@ impl FileView {
 		self.git = None;
 		self.git_shown = None;
 		ui.remove_class(self.git_chip, "on");
+	}
+
+	/// Starts over as a view just mounted ([`Self::mount`]) for a `kind`
+	/// file in `mode` stands, on the nodes it has: what [`Self::reset`]
+	/// drops, and the host's text settings and the table and conflict state
+	/// with it (the status follows from the host, as after `reset`). A host
+	/// showing one file after another in the same view (a hover card
+	/// following the pointer) calls it between them instead of mounting a
+	/// view per file.
+	pub fn restart<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		kind: Kind,
+		mode: Mode,
+		rendered: bool,
+	) {
+		self.reset(ui);
+		self.drop_merge(ui);
+		self.merge_seen = None;
+		self.merge_head = None;
+		self.raw_conflicts = false;
+		self.prefs = None;
+		self.table = false;
+		self.kind = kind;
+		self.mode = mode;
+		self.rendered = rendered;
+		self.apply_chrome(ui);
+		// Views mounted on first need show as the mode says.
+		self.media.reveal(ui, self.media_shown());
+		ui.remove_class(self.root, "split");
+	}
+
+	/// The load the status shows starts at `at` (document ms): the
+	/// skeleton's delay counts from then. For a host that holds a read back
+	/// (a hover card reads its file once the pointer rests on the row); a
+	/// no-op unless a skeleton waits to show.
+	pub const fn loading_from(&mut self, at: f64) {
+		if self.opening.is_some() {
+			self.opening = Some(at);
+		}
 	}
 
 	/// Whether keyboard focus is anywhere in this block: its toolbar,
@@ -2078,15 +2145,15 @@ impl FileView {
 				more = true;
 			}
 		}
-		self.fit_bar(ui);
 		more
 	}
 
 	/// Once the frame is laid out (the host's post-layout pass, `Doc::fit`):
 	/// the rendered Markdown view lays its caret, selection and change
 	/// marks over the text as this frame draws it
-	/// ([`crate::markdown::MarkdownEditor::fit`]). Hosts that can show
-	/// rendered Markdown call it every frame they call [`Self::tick`].
+	/// ([`crate::markdown::MarkdownEditor::fit`]), and the toolbar gives
+	/// way to the room this frame leaves it. Every host calls it each
+	/// frame it calls [`Self::tick`], which forces no layout of its own.
 	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>) {
 		if let (Some(md), Some(doc)) = (
 			self
@@ -2097,6 +2164,7 @@ impl FileView {
 		) {
 			md.fit(ui, doc);
 		}
+		self.fit_bar(ui);
 	}
 
 	/// Relabels the mode control's tooltips from the host's current

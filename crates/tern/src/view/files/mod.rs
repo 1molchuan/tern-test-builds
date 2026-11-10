@@ -24,7 +24,7 @@
 //!   header.ft-head  glyph · root name · host chip · pin · new file · collapse · more · hide
 //!   div.ft-tabs[role=tablist]  Files · Changes · Refs (shown in a git checkout)
 //!   div.ft-filter   funnel · input · count (shown on ⌘F or /)
-//!   div.ft-main
+//!   div.ft-main                 a retained fragment ([`sync_retention`])
 //!     div.ft-body[role=tree]   the scroller: div.rows virtual container (rows.rs)
 //!     div.ft-sticky            the cursor's ancestors pinned over the top
 //!     div.ft-ta                the type-ahead chip
@@ -71,7 +71,7 @@ use stencil_kit::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, Items, NodeId, PointerButton, ScrollBlock, Tag, TimerId,
+	Event, EventKind, Items, NodeId, PointerButton, Retention, ScrollBlock, Tag, TimerId,
 	anim::{AnimId, Fill},
 	css::{Length, Property as P},
 	ui,
@@ -186,6 +186,12 @@ pub struct TreeView {
 	ta:           NodeId,
 	/// The state card.
 	state:        NodeId,
+	/// `div.ft-main`: the tree, its pinned stack, the cards and the git
+	/// tabs' bodies.
+	main:         NodeId,
+	/// Whether `main` paints into a fragment of its own
+	/// ([`sync_retention`]).
+	retained:     bool,
 	/// The zoom the rows were last filled at (0 before the first fill).
 	zoom:         f32,
 	/// The body's scroll offset at the last fill, in the sheet's px: a new
@@ -409,7 +415,7 @@ fn mount(app: &mut Tern) {
 				<input ref=input type="text" placeholder="Filter files" spellcheck="false" aria-label="Filter files"/>
 				<span ref=count class="ft-count"/>
 			</div>
-			<div class="ft-main">
+			<div ref=main class="ft-main">
 				<div ref=body class="ft-body" role="tree" aria-multiselectable="true" aria-label="Files"/>
 				<div ref=sticky class="ft-sticky" aria-hidden="true"/>
 				<div ref=ta class="ft-ta" aria-hidden="true"/>
@@ -455,6 +461,7 @@ fn mount(app: &mut Tern) {
 	t.sticky = r.sticky;
 	t.ta = r.ta;
 	t.state = r.state;
+	t.main = r.main;
 	t.items = Some(items);
 	stencil_kit::focus::roving(&mut app.ui, r.tabs, stencil_kit::focus::Axis::Row);
 	input::attach(app);
@@ -658,6 +665,7 @@ pub fn sync(app: &mut Tern) {
 	}
 	sync_rows(app, rezoomed);
 	sync_card(app);
+	sync_retention(app);
 	// Expansion, scroll and selection go to `files.json` (the store writes
 	// 2 s after the last change, off the UI thread).
 	let generation = app.session.files.generation;
@@ -675,6 +683,35 @@ pub fn sync(app: &mut Tern) {
 		app.tree.saved = (generation, now);
 		app.ui
 			.after(2100.0, |app: &mut Tern| app.session.files.store.flush_due(false));
+	}
+}
+
+/// Paints `div.ft-main` into a retained fragment of its own: a hovered or
+/// selected row, a scroll, the pinned stack and the git tabs' lists then
+/// record it alone, not the window around the pane. Nothing on it keeps the
+/// fragment from standing alone (no opacity, filter, mask, clip or transform
+/// of its own; its zoom is in its lengths), and the pane's grip, which
+/// paints past the pane's edge, lies outside it.
+///
+/// A fragment clips its content to its box, so while the inline rename
+/// field floats in it ([`ops`]: from the first row its ring reaches over
+/// what is above the tree, from the last its message over what is below) it
+/// paints with the window again.
+fn sync_retention(app: &mut Tern) {
+	let main = app.tree.main;
+	let ui = &app.ui;
+	let renaming = ui
+		.children(main)
+		.iter()
+		.any(|&child| ui.has_class(child, "ft-rename-msg"));
+	if app.tree.retained == renaming {
+		let retention = if renaming {
+			Retention::NONE
+		} else {
+			Retention::FRAGMENT
+		};
+		app.ui.set_retention(main, retention);
+		app.tree.retained = !renaming;
 	}
 }
 

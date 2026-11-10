@@ -65,6 +65,34 @@ use crate::edit::{
 /// when it is scrolled into view.
 const SCROLL_MARGIN: f32 = 5.0;
 
+/// A whole text read ahead for [`Editor::read_parsed`]: its tree and its
+/// source index.
+///
+/// [`Parsed::of`] reads nothing but the text, so a host parses a file's
+/// first text on a worker and hands the editor the result, where
+/// [`Editor::read_text`] would parse it on the UI thread.
+pub struct Parsed {
+	/// The text.
+	text:   String,
+	/// Its document.
+	doc:    Node,
+	/// Its block spans.
+	source: Source,
+}
+
+impl Parsed {
+	/// Parses `text`.
+	pub fn of(text: String) -> Self {
+		let (doc, source) = Source::open(&text);
+		Self { text, doc, source }
+	}
+
+	/// The text it was parsed from.
+	pub fn text(&self) -> &str {
+		&self.text
+	}
+}
+
 /// A change the editor made to the text, for the host's document and
 /// history.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -461,12 +489,54 @@ impl Editor {
 			// The source and the tree disagree: read the text afresh.
 			tracing::warn!("outside change did not apply to the tree: {e}");
 			let (doc, source) = Source::open(new_src);
-			self.source = source;
-			self.state = EditorState::new(doc);
-			// No mapping leads into the fresh tree.
-			self.drag = None;
+			self.reopen(doc, source);
 			tr = self.state.tr();
 		}
+		self.land(ui, &old, tr, selection, views);
+	}
+
+	/// [`Self::read_text`] for a whole text read ahead ([`Parsed`]): its
+	/// tree and index are taken as parsed, and nothing is parsed here. The
+	/// text replaces all the editor held (a file's first showing);
+	/// `selection` is as there.
+	pub fn read_parsed<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		parsed: Parsed,
+		selection: Option<(usize, usize)>,
+		views: &mut dyn NodeViews<A>,
+	) {
+		let _span =
+			tracing::trace_span!("md_editor_read_parsed", bytes = parsed.text.len()).entered();
+		let old = self.state.clone();
+		let Parsed { text, doc, source } = parsed;
+		self.text = text;
+		self.preedit = None;
+		self.reopen(doc, source);
+		let tr = self.state.tr();
+		self.land(ui, &old, tr, selection, views);
+	}
+
+	/// Starts over on `doc` and the `source` index of its text.
+	fn reopen(&mut self, doc: Node, source: Source) {
+		self.source = source;
+		self.state = EditorState::new(doc);
+		// No mapping leads into the fresh tree.
+		self.drag = None;
+	}
+
+	/// Applies `tr`, an outside change of the text (never history's;
+	/// `selection`, offsets in the new text, replaces the mapped one), and
+	/// brings the view, the caret and the listeners up to it. `old` is the
+	/// state before the change.
+	fn land<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		old: &EditorState,
+		mut tr: Transaction,
+		selection: Option<(usize, usize)>,
+		views: &mut dyn NodeViews<A>,
+	) {
 		tr.meta.add_to_history = Some(false);
 		tr.meta.prevent_clear_document = true;
 		if let Some((anchor, head)) = selection {

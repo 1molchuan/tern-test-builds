@@ -135,6 +135,16 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	apply_collapsed(cx.ui, m, collapsed);
 	let body = m.state::<Tool>().body;
 	let ids: Vec<&str> = node.children().iter().map(|id| &**id).collect();
+	let previews = m
+		.get::<Tool>()
+		.is_some_and(|s| s.collapsed && matches!(s.preview, Preview::Lines(_) | Preview::Tail(_)));
+	if pass.first && previews {
+		// Clamped by what its content is estimated to take, so its first
+		// style pass already has what the first fit would add after it and
+		// restyle the whole card for; that fit corrects a wrong guess.
+		let estimate = layout::estimated_height(cx, ids.iter().copied(), cx.st.line);
+		clamp(cx, m, Some(estimate));
+	}
 	if let Some(body) = body {
 		m.kids = cx.place_children(body, &ids);
 		divide(cx, &m.kids);
@@ -923,7 +933,7 @@ pub fn toggle<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> Option<layout::Tog
 /// content somewhere new they fit again: output paints only the lines where
 /// it sits ([`super::term`]).
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
-	let lift = clamp(cx, m);
+	let lift = clamp(cx, m, None);
 	let s = m.state::<Tool>();
 	if s.lift == lift {
 		return;
@@ -932,9 +942,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	cx.st.refit_below(&m.kids);
 }
 
-/// Applies the clamp [`fit`] decides; returns how far it lifts the body's
-/// content.
-fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) -> f32 {
+/// Applies the clamp the body's content height decides: as laid out, or
+/// `estimate` (px) before it is ([`render`]'s first draw). Returns how far
+/// it lifts the body's content.
+fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted, estimate: Option<f32>) -> f32 {
 	let el_ = m.el;
 	let line = cx.st.line;
 	let s = m.state::<Tool>();
@@ -948,7 +959,10 @@ fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) -> f32 {
 	let tail = matches!(s.preview, Preview::Tail(_));
 	#[expect(clippy::cast_precision_loss, reason = "a small line count")]
 	let clamp = lines as f32 * line;
-	let natural = layout::content_height(cx.ui, body);
+	let natural = match estimate {
+		Some(px) => px,
+		None => layout::content_height(cx.ui, body),
+	};
 	let Some(hidden) = layout::clamp_state(natural, clamp, line) else {
 		cx.ui.remove_class(el_, "clamped");
 		return 0.0;

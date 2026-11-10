@@ -1119,6 +1119,12 @@ pub struct Session {
 	/// the block was dropped on. Blocks that open later (after a dialog or a
 	/// host's answer) still open beside.
 	pub landing:           Landing,
+	/// This machine's home directory ([`home_dir`]) as the environment
+	/// named it when the session started: [`Self::place`] names every
+	/// shown pane's directory against it each frame, and reading the
+	/// environment takes its lock. Nothing changes it under a running
+	/// session (what sets `HOME` does so before one starts).
+	user_home:             PathBuf,
 	/// The host halves of this machine's plugins, run here while no daemon
 	/// runs this machine's panes (started with the first pane that runs
 	/// here).
@@ -1265,6 +1271,7 @@ impl Session {
 			covers: Vec::new(),
 			glimpsed: None,
 			landing: Landing::Beside,
+			user_home: home_dir(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			plugins: None,
 		};
@@ -1534,7 +1541,7 @@ impl Session {
 		if pane.is_carly() {
 			return place::Place::default();
 		}
-		place::Place::of(&pane.cwd, &home_dir(), self.checkout(pane))
+		place::Place::of(&pane.cwd, &self.user_home, self.checkout(pane))
 	}
 
 	/// Tells the git reader which directories are on screen: those of the

@@ -39,7 +39,7 @@
 use std::{any::Any, fmt::Write as _, path::Path, sync::Arc};
 
 use stencil_code::{
-	MenuContext,
+	MenuContext, within,
 	work::{self, Handle},
 };
 use stencil_color::Rgba8;
@@ -319,25 +319,18 @@ pub struct ImageView {
 	hud_until:   Option<f64>,
 	/// The chip's shown label: Fit, or the zoom (percent ×10).
 	shown_chip:  Option<(bool, i32)>,
+	/// Whether the stage's `pan` class is on, as [`Self::sync_chrome`]
+	/// last wrote it (nothing else writes it); `None` before the first.
+	shown_pan:   Option<bool>,
+	/// The root's `strip` and `paused` classes as [`Self::sync_chrome`]
+	/// last wrote them for an animation (nothing else writes them).
+	shown_strip: Option<(bool, bool)>,
 	/// Scratch text for the labels that change per frame.
 	label:       String,
 	/// The draw list being built (swapped with the scene's on change).
 	scratch:     Vec<paint::Draw>,
 	/// Keeps the view's share of the GPU budget.
 	_live:       Live,
-}
-
-/// Whether `node` or an ancestor has `class` (picture-in-picture states),
-/// without parsing a selector.
-fn within<A: 'static>(ui: &Ui<A>, node: NodeId, class: &str) -> bool {
-	let mut at = Some(node);
-	while let Some(n) = at {
-		if ui.has_class(n, class) {
-			return true;
-		}
-		at = ui.parent(n);
-	}
-	false
 }
 
 /// Image view `id`, through the host.
@@ -482,6 +475,8 @@ impl ImageView {
 			detent: false,
 			hud_until: None,
 			shown_chip: None,
+			shown_pan: None,
+			shown_strip: None,
 			scratch: Vec::new(),
 			label: String::with_capacity(16),
 			_live: Live::new(),
@@ -895,10 +890,13 @@ impl ImageView {
 			let next = &mut self.scratch;
 			match &mut self.content {
 				Content::Raster(p) => {
-					more |= p.update(ui, cam, dpr, &self.wake, next);
+					// An update that changed nothing leaves the spare list
+					// as it was: there is nothing to compare.
+					let update = p.update(ui, cam, dpr, &self.wake, next);
+					more |= update.pending;
 					probed = p.take_landed();
 					scene.alpha = !p.opaque;
-					changed = *next != scene.draws;
+					changed = update.drawn && *next != scene.draws;
 				},
 				Content::Anim(p) => {
 					let level = if cam.zoom() >= 1.0 {
@@ -1037,7 +1035,12 @@ impl ImageView {
 				ui.set_attr(p.chip, "aria-label", format!("Zoom {text}"));
 				ui.set_text(p.chip_t, &text);
 			}
-			ui.toggle_class(self.stage, "pan", cam.pannable());
+			// Written when it changes: an idle tick interns no class name.
+			let pan = cam.pannable();
+			if self.shown_pan != Some(pan) {
+				self.shown_pan = Some(pan);
+				ui.toggle_class(self.stage, "pan", pan);
+			}
 		}
 		if let Content::Anim(p) = &self.content {
 			let tapped = self.strip_until.is_some_and(|until| now < until);
@@ -1045,8 +1048,12 @@ impl ImageView {
 				self.strip_until = None;
 			}
 			let up = self.hover || !p.playing || tapped;
-			ui.toggle_class(self.root, "strip", up);
-			ui.toggle_class(self.root, "paused", !p.playing);
+			let strip = (up, !p.playing);
+			if self.shown_strip != Some(strip) {
+				self.shown_strip = Some(strip);
+				ui.toggle_class(self.root, "strip", up);
+				ui.toggle_class(self.root, "paused", !p.playing);
+			}
 			if up {
 				let frame = Some((p.index() + 1, p.count));
 				if frame != self.shown_frame {

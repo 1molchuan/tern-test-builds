@@ -35,7 +35,9 @@
 //! once per depth rather than once per sibling. Output windows and carets
 //! settle after the depth's geometry writes share a layout. A fit pass with
 //! nothing due reads the layout and writes nothing; after one that changed
-//! nothing, a fit is idle until either document changes.
+//! nothing, a fit is idle (it flushes no layout and reads no fitter) until
+//! the surface document or what the view reads of the UI document changes
+//! ([`State::fit_idle`]).
 //!
 //! `main` is an engine virtual container ([`stencil_ui::Document::sync_items`])
 //! whose items are its blocks, keyed by id ([`Blocks`]): the engine keeps
@@ -908,6 +910,22 @@ impl Mounted {
 	pub fn get<T: 'static>(&self) -> Option<&T> {
 		self.state.as_ref()?.downcast_ref::<T>()
 	}
+
+	/// Whether nothing `when` has a fit pass run this node's fit for moved
+	/// since the last pass took it ([`fit_pass`]): its subtree's layout, its
+	/// box's size, what its clip viewports show of it, its rows' extents.
+	/// Reads the layout as last flushed and takes nothing.
+	fn fitted<A: 'static>(&self, ui: &Ui<A>, when: FitWhen) -> bool {
+		ui.layout_revision(self.el) == self.layout
+			&& (!when.box_size || {
+				let gfx::Size { w, h } = ui.box_size(self.el);
+				self.size == [w, h]
+			})
+			&& (!when.scroll || self.sight == ui.visible_part(self.el))
+			&& when
+				.items
+				.is_none_or(|c| self.items == ui.items_revision(c))
+	}
 }
 
 /// A pointer action waiting for the document (resolved in the next sync).
@@ -1176,11 +1194,10 @@ pub struct State {
 	aside:              bool,
 	/// The engine virtual containers in the regions ([`State::track_items`]).
 	tracked:            FxHashSet<NodeId>,
-	/// The UI document's generation and the surface document's version at
-	/// the last [`View::fit`], when it changed nothing in the UI document
-	/// (else `None`): while both hold and nothing local waits, a fit is
-	/// idle ([`State::fit_idle`]).
-	settled:            Option<(u64, u64)>,
+	/// What the last [`View::fit`] left ([`Settled`]), when it changed
+	/// nothing in the UI document (else `None`): while it holds and nothing
+	/// local waits, a fit is idle ([`State::fit_idle`]).
+	settled:            Option<Settled>,
 	/// The dock's composer and its bar as last found ([`composer_node`]).
 	composer:           RefCell<ComposerIds>,
 	/// The hosts of hover cards and the card shown ([`crate::hovercard`]).
@@ -1299,6 +1316,37 @@ impl Drawn {
 		}
 		if !d.place.holds(env.place) {
 			d.place.set(env.place);
+		}
+	}
+}
+
+/// What a [`View::fit`] that changed nothing left behind: while a later fit
+/// finds it holding ([`State::fit_idle`]), it has nothing to do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Settled {
+	/// The UI document's generation: the same, nothing at all changed in it.
+	generation: u64,
+	/// The surface document's version ([`Document::version`]).
+	doc:        u64,
+	/// The regions' layout revisions
+	/// ([`stencil_ui::Document::layout_revision`]): the same, no box in the
+	/// view moved, resized or reflowed.
+	layout:     [u64; 3],
+	/// What the host's clip viewports show of each region
+	/// ([`stencil_ui::Document::visible_part`]): the same, the host neither
+	/// scrolled the view nor resized what it shows through.
+	sight:      [Option<[f32; 2]>; 3],
+}
+
+impl Settled {
+	/// `regions` as `ui` lays them out and shows them now, drawn from
+	/// surface document version `doc`. Reads the layout as last flushed.
+	fn of<A: 'static>(ui: &Ui<A>, regions: [NodeId; 3], doc: u64) -> Self {
+		Self {
+			generation: ui.generation(),
+			doc,
+			layout: regions.map(|el| ui.layout_revision(el)),
+			sight: regions.map(|el| ui.visible_part(el)),
 		}
 	}
 }
@@ -1473,16 +1521,56 @@ impl State {
 	}
 
 	/// Whether a [`View::fit`] now would find nothing due and change
-	/// nothing: the last one left the documents as it found them, and since
-	/// then neither the UI document (its generation moves with every DOM,
-	/// style, layout and scroll change) nor the surface's (its `reveal` and
-	/// `scroll` requests too) changed, and nothing local waits (queued fits,
-	/// arrivals, folds, a glide, a pin, a find match, the bar's own due fit).
-	/// Windows that still want items and overlays fitted on every pass
-	/// always fit.
+	/// nothing: the last one left the documents as it found them
+	/// ([`Settled`]), the surface's (its `reveal` and `scroll` requests
+	/// too) has not changed since, nothing local waits ([`State::quiet`]),
+	/// and the UI document either has not changed at all (its generation
+	/// moves with every DOM, style, layout and scroll change) or changed
+	/// nothing the fits read ([`State::still`]).
 	fn fit_idle<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
-		self.settled == Some((ui.generation(), surface.doc().version()))
-			&& self.refit.is_empty()
+		self.settled.is_some_and(|settled| {
+			settled.doc == surface.doc().version()
+				&& self.quiet(ui)
+				&& (settled.generation == ui.generation() || self.still(ui, &settled))
+		})
+	}
+
+	/// Whether the UI document, changed since `settled` was taken, still
+	/// shows this view what its fits read of it: the change was elsewhere
+	/// in the window (another pane streaming, a row hovered).
+	///
+	/// It does not once any of these moved: style or layout work is pending
+	/// (what the next flush lays out is not known yet); a region's layout
+	/// revision (every box the fits measure is inside one: a node's size,
+	/// the composer bar's width, a clipped node's overflow); what the host
+	/// shows of a region (it scrolled or resized the view); `main`'s row
+	/// gap; or what a fitter's own trigger watches ([`Mounted::fitted`]:
+	/// scrolling inside the view, its rows' extents). Never on the phone,
+	/// with a toast kept or a hover card drawn: their fits follow window
+	/// positions, which none of the above tells.
+	fn still<A: 'static>(&self, ui: &Ui<A>, settled: &Settled) -> bool {
+		let regions = self.regions;
+		!ui.needs_flush()
+			&& !self.phone
+			&& self.toasts.is_empty()
+			&& regions.map(|el| ui.layout_revision(el)) == settled.layout
+			&& regions.map(|el| ui.visible_part(el)) == settled.sight
+			&& spacing(ui, regions[0]) == self.spacing
+			&& !ui
+				.children(regions[2])
+				.iter()
+				.any(|&c| ui.has_class(c, "sf-hovercard"))
+			&& self
+				.fitters
+				.iter()
+				.all(|(id, when)| self.nodes.get(id).is_none_or(|m| m.fitted(ui, *when)))
+	}
+
+	/// Whether nothing local waits for a fit: queued fits, arrivals, folds,
+	/// a glide, a pin, a find match, the bar's own due fit. Windows that
+	/// still want items and overlays fitted on every pass always fit.
+	fn quiet<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		self.refit.is_empty()
 			&& self.fits.is_empty()
 			&& self.arrivals.is_empty()
 			&& self.fold_due.is_empty()
@@ -2212,9 +2300,11 @@ impl View {
 	/// measures `main`.
 	///
 	/// Reads the layout as it is: nothing is flushed unless a fit wrote
-	/// what the next one reads. Idle (nothing fits, nothing is written)
-	/// while the last fit changed nothing and neither document changed since
-	/// ([`State::fit_idle`]): a still frame costs no fit work.
+	/// what the next one reads. Idle (nothing is flushed, fitted or written)
+	/// while the last fit changed nothing and since then neither the
+	/// surface document nor what the view reads of the UI document changed
+	/// ([`State::fit_idle`]): a still frame costs no fit work, nor does one
+	/// that only changed another part of the window.
 	///
 	/// A `main` out of the render tree (its host hidden, as a pane in a tab
 	/// out of sight is) has no layout to read. The fits wait until it is
@@ -2261,17 +2351,25 @@ impl View {
 		let rc = Rc::clone(&self.st);
 		let mut guard = rc.borrow_mut();
 		let st = &mut *guard;
-		// A host fitting outside its frame lays out first.
-		ui.flush();
-		if !ui.node(st.regions[0]).layout().has_box {
-			// Nothing shows: what arrived meanwhile is simply there when it does.
-			st.arrivals.clear();
-			st.flip = None;
-			return synced;
+		// Layout another writer left pending may move what this view reads:
+		// the fit is told idle only once that is flushed.
+		let pending = ui.needs_flush();
+		let mut idle = !synced && st.fit_idle(ui, surface);
+		if !idle {
+			// A host fitting outside its frame lays out first.
+			ui.flush();
+			if !ui.node(st.regions[0]).layout().has_box {
+				// Nothing shows: what arrived meanwhile is simply there when it
+				// does.
+				st.arrivals.clear();
+				st.flip = None;
+				return synced;
+			}
+			idle = pending && !synced && st.fit_idle(ui, surface);
 		}
 		// The blob store evicts on its own clock: an idle fit still lets go
 		// of the uploads it dropped.
-		if !synced && st.fit_idle(ui, surface) {
+		if idle {
 			st.images.prune(ui, env.surfaces);
 			return false;
 		}
@@ -2304,7 +2402,9 @@ impl View {
 		cx.st.images.prune(cx.ui, env.surfaces);
 		repin(&mut cx);
 		changed |= find::fit(&mut cx);
-		cx.st.settled = (cx.ui.generation() == at).then_some((at, surface.doc().version()));
+		let settled = (cx.ui.generation() == at)
+			.then(|| Settled::of(&*cx.ui, cx.st.regions, surface.doc().version()));
+		cx.st.settled = settled;
 		changed
 	}
 
@@ -3188,8 +3288,10 @@ impl View {
 		for (name, _) in &st.sheets {
 			ui.remove_sheet(&sheet_name(&st.scope, name));
 		}
+		// A whole view goes, often as the one replacing it mounts: its nodes'
+		// storage is freed over the frames after.
 		for &el in &st.regions {
-			ui.remove(el);
+			ui.discard(el);
 		}
 		out
 	}
@@ -4782,7 +4884,10 @@ fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &st
 	}
 	match exit {
 		Some(ms) => ghost(ui, st, id, m.el, ms),
-		None => ui.remove(m.el),
+		None if m.kids.is_empty() => ui.remove(m.el),
+		// A drawn subtree (a block leaving `main`'s window): gone at once,
+		// its storage freed off the frame that mounts what replaces it.
+		None => ui.discard(m.el),
 	}
 }
 
@@ -5599,6 +5704,8 @@ fn spacing<A: 'static>(ui: &Ui<A>, main: NodeId) -> (f32, f32) {
 
 /// Runs pending fits; true only when they changed the rendered document.
 fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	// The blocks just mounted, the bar's fit and a reveal wrote: the
+	// triggers below read the layout with them in.
 	cx.ui.flush();
 	let widths = cx.st.regions.map(|el| cx.ui.box_size(el).w);
 	let resized = widths != cx.st.widths;
@@ -5640,8 +5747,8 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	// exact visible interval. Drain their layout revisions in this batch,
 	// deepest first. Cap oscillating fits; queued work wakes the next frame.
 	for round in 0..FIT_ROUNDS {
+		// Each level ends laid out, and nothing is written past the last.
 		run_fits(cx, due);
-		cx.ui.flush();
 		for id in cx.st.fitters.keys() {
 			if cx
 				.st
@@ -5725,7 +5832,11 @@ fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
 		for (_, id) in level {
 			with_mounted(cx, id, kinds::unfit);
 		}
-		cx.ui.flush();
+		// Only when one restored something: the layout the fits measure is
+		// otherwise the one the pass (or the level before) just flushed.
+		if cx.ui.needs_flush() {
+			cx.ui.flush();
+		}
 		for (_, id) in level {
 			with_mounted(cx, id, kinds::fit);
 		}
@@ -5753,21 +5864,21 @@ pub(crate) fn with_mounted<A: HasUi>(
 	let Some(node) = cx.doc().get(id) else {
 		return;
 	};
-	let Some(mut m) = cx.st.nodes.remove(id) else {
+	let Some((key, mut m)) = cx.st.nodes.remove_entry(id) else {
 		return;
 	};
 	f(cx, node, &mut m);
 	if let Some(when) = m.fit {
 		cx.st.fitter(id, when);
 	}
-	cx.st.nodes.insert(id.to_owned(), m);
+	cx.st.nodes.insert(key, m);
 }
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{HasUi, Tag, Ui};
+	use stencil_ui::{HasUi, Tag, Ui, css::Property};
 
-	use super::{Hosts, View, isolating};
+	use super::{Hosts, Settled, View, isolating};
 
 	struct App {
 		ui: Ui<Self>,
@@ -5777,6 +5888,32 @@ mod tests {
 		fn ui(&mut self) -> &mut Ui<Self> {
 			&mut self.ui
 		}
+	}
+
+	#[test]
+	fn a_settled_fit_holds_while_only_another_part_of_the_window_lays_out() {
+		let mut ui = Ui::<App>::new();
+		let body = ui.body();
+		let [main, dock, layer, other] = [(); 4].map(|()| {
+			let el = ui.create(Tag::Div);
+			ui.append(body, el);
+			el
+		});
+		let regions = [main, dock, layer];
+		let grow = |ui: &mut Ui<App>, parent| {
+			let el = ui.create(Tag::Div);
+			ui.style(el).set(Property::Height, 10.0);
+			ui.append(parent, el);
+			ui.flush();
+		};
+		ui.flush();
+		let settled = Settled::of(&ui, regions, 7);
+		grow(&mut ui, other);
+		let elsewhere = Settled::of(&ui, regions, 7);
+		assert_ne!(elsewhere.generation, settled.generation, "the document did change");
+		assert_eq!((elsewhere.layout, elsewhere.sight), (settled.layout, settled.sight));
+		grow(&mut ui, dock);
+		assert_ne!(Settled::of(&ui, regions, 7).layout, settled.layout, "a region grew");
 	}
 
 	#[test]

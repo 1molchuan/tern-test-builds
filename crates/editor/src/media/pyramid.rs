@@ -38,6 +38,14 @@
 //! frame, nearest the viewport's center first. Once the needed level is
 //! complete, other levels leave; beyond the view's share of
 //! [`IMAGE_GPU_BUDGET`] the least recently needed tiles leave too.
+//!
+//! The GPU takes a texture's pixels whole while its level keeps its own
+//! for the next time the tile is needed, so every upload starts with a
+//! copy of a tile (4 MB at [`IMAGE_TILE`]): a worker makes it
+//! ([`Duplicate`]), as one cuts level 0's. Once an update leaves nothing
+//! to bring in, later ones with the same view are a compare ([`Rest`]):
+//! no list is rebuilt and the document is not touched until the view, the
+//! levels or the budget change.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -489,6 +497,29 @@ impl Task for Crop {
 	}
 }
 
+/// Copies built levels' tiles for upload, off the UI thread.
+struct Duplicate {
+	/// Tiles still to copy, each with its level's tiles and its place in
+	/// them, the next last.
+	want: Vec<(Cell3, Arc<[Tile<PremulRgba8>]>, usize)>,
+}
+
+impl Task for Duplicate {
+	type Out = (Cell3, PremulBitmap);
+
+	fn run(&mut self, budget: &Budget, out: &mut Vec<Self::Out>) -> bool {
+		while let Some((cell, tiles, at)) = self.want.pop() {
+			if let Some(tile) = tiles.get(at) {
+				out.push((cell, tile.bitmap.clone()));
+			}
+			if budget.over() {
+				return self.want.is_empty();
+			}
+		}
+		true
+	}
+}
+
 /// A re-decode's result: the exact pixels and the decode time (ms).
 type Redecoded = Result<(Arc<Bitmap>, f64), Failure>;
 
@@ -606,6 +637,35 @@ struct Upload {
 	bitmap: PremulBitmap,
 }
 
+/// The view an update left nothing to bring in for: what decides which
+/// tiles are needed, wanted on the GPU and drawn.
+///
+/// While it stands ([`Pyramid::rest`]) an update with the same view finds
+/// the same textures and the same list to draw, so it does nothing. It
+/// falls with everything else an update reads: a level, the exact pixels or
+/// a placeholder arriving, a re-decode starting, the textures released
+/// ([`Pyramid::park`], [`Pyramid::release`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Rest {
+	/// Device px per image px (picks the level).
+	scale:  f32,
+	/// The image-px rectangle in view (picks the tiles).
+	vis:    [f32; 4],
+	/// The view's share of the GPU budget (other views come and go).
+	budget: usize,
+}
+
+/// What a [`Pyramid::update`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Update {
+	/// Work is still pending (uploads queued, tiles being cut or copied):
+	/// frames are needed.
+	pub pending: bool,
+	/// The list to draw was written anew. Else nothing changed since the
+	/// last update, and the list was left as it was passed in.
+	pub drawn:   bool,
+}
+
 /// The view's side of a still: the exact pixels, the pyramid and what of it
 /// is on the GPU (see the module docs).
 pub struct Pyramid {
@@ -634,8 +694,9 @@ pub struct Pyramid {
 	sharp:      bool,
 	/// Every level's size.
 	sizes:      Vec<[u32; 2]>,
-	/// Levels' premultiplied tiles as they arrive (level 0 only when small).
-	levels:     Vec<Option<Vec<Tile<PremulRgba8>>>>,
+	/// Levels' premultiplied tiles as they arrive (level 0 only when
+	/// small), shared with the worker copying them for upload.
+	levels:     Vec<Option<Arc<[Tile<PremulRgba8>]>>>,
 	/// Tiles on the GPU.
 	resident:   FxHashMap<Cell3, Resident>,
 	/// Bytes on the GPU.
@@ -648,8 +709,15 @@ pub struct Pyramid {
 	crop:       Option<Handle<(u32, u32, PremulBitmap)>>,
 	/// Tiles the running crop was asked for.
 	asked:      FxHashSet<(u32, u32)>,
+	/// Built levels' tiles being copied for upload.
+	copy:       Option<Handle<(Cell3, PremulBitmap)>>,
+	/// Tiles the running copy was asked for.
+	copying:    FxHashSet<Cell3>,
 	/// Scratch: the cells needed this frame.
 	needed:     Vec<Cell3>,
+	/// The view the last update settled for, while nothing it read
+	/// changed since ([`Rest`]).
+	rest:       Option<Rest>,
 }
 
 impl Pyramid {
@@ -683,7 +751,10 @@ impl Pyramid {
 			queue: VecDeque::new(),
 			crop: None,
 			asked: FxHashSet::default(),
+			copy: None,
+			copying: FxHashSet::default(),
 			needed: Vec::new(),
+			rest: None,
 		}
 	}
 
@@ -693,6 +764,8 @@ impl Pyramid {
 		self.decoded = true;
 		self.landed = true;
 		self.opaque = opaque;
+		// Level 0 can be had now.
+		self.rest = None;
 	}
 
 	/// The exact straight pixels (readout, copy): `None` before the load
@@ -749,8 +822,17 @@ impl Pyramid {
 	/// Level `n`'s tiles arrived.
 	pub fn level(&mut self, n: usize, tiles: Vec<Tile<PremulRgba8>>) {
 		if let Some(slot) = self.levels.get_mut(n) {
-			*slot = Some(tiles);
+			*slot = Some(Arc::from(tiles));
+			self.rest = None;
 		}
+	}
+
+	/// Where level `n` keeps tile `(col, row)`, when it is built and holds
+	/// it.
+	fn kept(&self, (n, col, row): Cell3) -> Option<(&Arc<[Tile<PremulRgba8>]>, usize)> {
+		let tiles = self.levels[n].as_ref()?;
+		let at = (row * self.sizes[n][0].div_ceil(IMAGE_TILE) + col) as usize;
+		(at < tiles.len()).then_some((tiles, at))
 	}
 
 	/// The cover level: the first that fits one tile.
@@ -809,8 +891,12 @@ impl Pyramid {
 	}
 
 	/// Brings the GPU up to date for `camera` at device scale `dpr`, and
-	/// writes the textures to draw into `draws`. Returns whether work is
-	/// still pending (uploads queued, tiles being cut).
+	/// writes the textures to draw into `draws`.
+	///
+	/// An update that left nothing to bring in is not done again while the
+	/// view and everything else it read stay as they were ([`Rest`]): the
+	/// next ones compare the view and return, leaving `draws` alone
+	/// ([`Update::drawn`]).
 	pub fn update<A: HasUi>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -818,13 +904,21 @@ impl Pyramid {
 		dpr: f32,
 		wake: &Wake,
 		draws: &mut Vec<Draw>,
-	) -> bool {
-		self.clock += 1;
+	) -> Update {
 		// Ticked while shown: hidden for the release timer only from its
-		// next check on.
-		if shown(ui, self.straight.stage) {
+		// next check on. Only a check that found the view hidden left
+		// anything to take back.
+		if self.straight.hidden.get().is_some() && shown(ui, self.straight.stage) {
 			self.straight.hidden.set(None);
 		}
+		let view = Rest { scale: camera.pose().k * dpr, vis: camera.visible(), budget: budget() };
+		if self.rest == Some(view) && self.decoding.is_none() && self.thumb.is_none() {
+			return Update { pending: false, drawn: false };
+		}
+		self.rest = None;
+		// Counts the updates that looked at the tiles: the order they were
+		// last needed in is all the eviction reads from it.
+		self.clock += 1;
 		// The exact pixels decoded again.
 		let mut again = None;
 		if self
@@ -859,13 +953,27 @@ impl Pyramid {
 			self.crop = None;
 			self.asked.clear();
 		}
-		let want = camera::level(camera.pose().k * dpr, self.sizes.len());
+		// Tiles copied since the last frame.
+		let mut copied = Vec::new();
+		let done = self
+			.copy
+			.as_ref()
+			.is_some_and(|copy| copy.drain(|t| copied.push(t)));
+		for (cell, bitmap) in copied {
+			self.copying.remove(&cell);
+			self.queue.push_back(Upload { cell, bitmap });
+		}
+		if done {
+			self.copy = None;
+			self.copying.clear();
+		}
+		let want = camera::level(view.scale, self.sizes.len());
 		// Below the cover's scale (a glance-sized view) a smaller level is
 		// the whole picture on its own.
 		let cover = self.cover().max(want);
 		// The needed level, or the finest built one above it meanwhile.
 		let level = (want..cover).find(|&n| self.built(n)).unwrap_or(cover);
-		let vis = camera.visible();
+		let vis = view.vis;
 		// What this frame needs, nearest the center first.
 		self.needed.clear();
 		self.needed.push((cover, 0, 0));
@@ -888,6 +996,7 @@ impl Pyramid {
 		}
 		// Request what is missing.
 		let mut missing_full = Vec::new();
+		let mut missing_copy = false;
 		for i in 0..self.needed.len() {
 			let cell = self.needed[i];
 			if let Some(res) = self.resident.get_mut(&cell) {
@@ -898,18 +1007,30 @@ impl Pyramid {
 				continue;
 			}
 			let (n, col, row) = cell;
-			match &self.levels[n] {
-				Some(tiles) => {
-					let cols = self.sizes[n][0].div_ceil(IMAGE_TILE);
-					if let Some(t) = tiles.get((row * cols + col) as usize) {
-						self
-							.queue
-							.push_back(Upload { cell, bitmap: t.bitmap.clone() });
-					}
-				},
-				None if n == 0 && !self.asked.contains(&(col, row)) => missing_full.push((col, row)),
-				None => {},
+			if self.levels[n].is_some() {
+				if !self.copying.contains(&cell) && self.kept(cell).is_some() {
+					self.copying.insert(cell);
+					missing_copy = true;
+				}
+			} else if n == 0 && !self.asked.contains(&(col, row)) {
+				missing_full.push((col, row));
 			}
+		}
+		if missing_copy {
+			// One copier at a time, asked for every copy still needed: the
+			// cover first, then nearest the center (it pops from the end).
+			self.copying.retain(|cell| self.needed.contains(cell));
+			let want = self
+				.needed
+				.iter()
+				.rev()
+				.filter(|&cell| self.copying.contains(cell))
+				.filter_map(|&cell| {
+					let (tiles, at) = self.kept(cell)?;
+					Some((cell, Arc::clone(tiles), at))
+				})
+				.collect();
+			self.copy = Some(stencil_code::work::spawn(Duplicate { want }, wake.clone()));
 		}
 		if !missing_full.is_empty() {
 			if let Some(full) = self.straight.get() {
@@ -997,7 +1118,12 @@ impl Pyramid {
 				}
 			}
 		}
-		!self.queue.is_empty() || self.crop.is_some()
+		let pending = !self.queue.is_empty() || self.crop.is_some() || self.copy.is_some();
+		// Nothing left to bring in: the same view finds all this again.
+		if !pending && self.decoding.is_none() {
+			self.rest = Some(view);
+		}
+		Update { pending, drawn: true }
 	}
 
 	/// Releases tiles: other levels once the needed one is complete, then
@@ -1050,8 +1176,11 @@ impl Pyramid {
 	/// Releases everything but the cover (the view is hidden).
 	pub fn park<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		let cover = self.cover();
+		self.rest = None;
 		self.crop = None;
 		self.asked.clear();
+		self.copy = None;
+		self.copying.clear();
 		self.queue.clear();
 		for (_, res) in self.resident.extract_if(|&(n, ..), _| n != cover) {
 			ui.remove_image(res.key);
@@ -1068,8 +1197,12 @@ impl Pyramid {
 			ui.remove_image(key);
 		}
 		self.bytes = 0;
+		self.rest = None;
 		self.queue.clear();
 		self.crop = None;
+		self.asked.clear();
+		self.copy = None;
+		self.copying.clear();
 	}
 }
 

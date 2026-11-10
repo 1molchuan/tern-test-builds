@@ -7,7 +7,10 @@
 //! DOM: `div.sf-text[.nowrap|.char][.prose]` holding the spans
 //! ([`crate::text::append`]). Wrapping is CSS; truncation and clamping are
 //! computed in [`fit`] from the element's width in cells, since CSS can only
-//! cut at the end of one line.
+//! cut at the end of one line. A cut is measured with the full text shown
+//! ([`unfit`]); once a measurement confirmed it, it stands, undrawn and
+//! unmeasured, for as long as its row lays out the same ([`row`]): a text
+//! only carried along by what streams above it costs no fit.
 //!
 //! Citations: `cite` picks how cited spans look (`.cite-chip`, `.cite-pill`,
 //! `.cite-note` on the element, `styles/cite.css`) and which part hosts the
@@ -15,14 +18,17 @@
 //! (on by default for `note`) appends `div.sf-cite-list`, the numbered
 //! sources, under an unfitted text.
 
+use std::hash::{Hash, Hasher};
+
+use rustc_hash::FxHasher;
 use stencil_term::Node;
-use stencil_ui::{HasUi, NodeId};
+use stencil_ui::{HasUi, NodeId, Ui};
 
 use crate::{
 	hovercard::Hover,
 	props::Props,
 	text::{self, Span, Truncate, Wrap},
-	view::{Cx, FitWhen, Mounted, Pass},
+	view::{self, Cx, FitWhen, Mounted, Pass},
 };
 
 /// How cited spans look (`cite`).
@@ -61,15 +67,45 @@ impl Look {
 #[derive(Default)]
 struct TextState {
 	/// The node's full spans.
-	full:  Vec<Span>,
+	full:   Vec<Span>,
 	/// The spans in the DOM (cut or full).
-	shown: Vec<Span>,
+	shown:  Vec<Span>,
 	/// The elements hosting citation cards.
-	hosts: Vec<NodeId>,
+	hosts:  Vec<NodeId>,
 	/// The citation look drawn.
-	look:  Look,
+	look:   Look,
 	/// Whether the sources list is drawn.
-	list:  bool,
+	list:   bool,
+	/// The row geometry ([`row`]) under which a measurement last confirmed
+	/// the cut in `shown`: while the row lays out the same, the cut stands.
+	/// `None` for a full text, after a draw from new props ([`render`]) and
+	/// after a fit that changed the cut.
+	row:    Option<u64>,
+	/// The cut [`unfit`] undid for this pass's measurement, with the row
+	/// geometry it stood in; [`fit`] takes it.
+	undone: Option<(u64, Vec<Span>)>,
+	/// [`unfit`] found the cut standing: [`fit`] leaves it.
+	stands: bool,
+}
+
+/// What decides the room `el` gets across its row, as laid out: the inner
+/// widths of its parent and of the box around that, and where each of the
+/// parent's children (`el` among them) sits and how wide. Carried up or down
+/// with its row, a text keeps it; a sibling growing, shrinking, coming or
+/// going, or the row resizing, changes it.
+fn row<A: 'static>(ui: &Ui<A>, el: NodeId) -> u64 {
+	let mut h = FxHasher::default();
+	if let Some(parent) = ui.parent(el) {
+		ui.client_size(parent).w.to_bits().hash(&mut h);
+		if let Some(outer) = ui.parent(parent) {
+			ui.client_size(outer).w.to_bits().hash(&mut h);
+		}
+		for &child in ui.children(parent) {
+			let l = ui.node(child).layout();
+			(l.x.to_bits(), l.width.to_bits()).hash(&mut h);
+		}
+	}
+	h.finish()
 }
 
 /// Draws `spans` into node `id`'s element `el`, the sources list under them
@@ -192,6 +228,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	let s = m.state::<TextState>();
 	s.full = spans;
+	// New props may cut anew whatever the row does.
+	s.row = None;
 	m.fit = Fitting::of(p).map(|_| FitWhen { resize: true, ..FitWhen::default() });
 }
 
@@ -202,7 +240,9 @@ fn fitting<A: HasUi>(cx: &Cx<'_, A>, node: &Node) -> Option<Fitting> {
 }
 
 /// Shows the full spans again where [`fit`] cut them, so the next layout
-/// measures the width the full text gets, not the cut text's.
+/// measures the width the full text gets, not the cut text's. A cut whose
+/// row lays out as it did when a measurement last confirmed it stands
+/// instead ([`row`]): nothing is drawn, and [`fit`] leaves it.
 pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if fitting(cx, node).is_none() {
 		return;
@@ -211,13 +251,25 @@ pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let p = Props(node.props());
 	let look = Look::of(p);
 	let s = m.state::<TextState>();
-	if s.shown != s.full {
-		let (full, mut hosts) = (s.full.clone(), std::mem::take(&mut s.hosts));
-		draw(cx, node.id(), el, &full, look, false, &mut hosts);
-		let s = m.state::<TextState>();
-		s.hosts = hosts;
-		s.shown = full;
+	s.undone = None;
+	s.stands = false;
+	if s.shown == s.full {
+		return;
 	}
+	let at = row(cx.ui, el);
+	// The composer bar measures its facts whole on its own, with no fit of
+	// theirs to follow ([`crate::bar`]): there the text is always undone.
+	let barred =
+		view::composer_bar(cx.st, cx.doc()).is_some_and(|bar| node.parent() == Some(bar.id()));
+	if s.row == Some(at) && !barred {
+		s.stands = true;
+		return;
+	}
+	let (full, mut hosts) = (s.full.clone(), std::mem::take(&mut s.hosts));
+	draw(cx, node.id(), el, &full, look, false, &mut hosts);
+	let s = m.state::<TextState>();
+	s.hosts = hosts;
+	s.undone = Some((at, std::mem::replace(&mut s.shown, full)));
 }
 
 /// Truncates or clamps the spans to the element's width, as laid out after
@@ -230,6 +282,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let cell = cx.env.cell.0;
 	let el = m.el;
 	let s = m.state::<TextState>();
+	if std::mem::take(&mut s.stands) {
+		return;
+	}
+	let undone = s.undone.take();
 	let stencil_ui::gfx::Size { w: width, h: _ } = cx.ui.client_size(el);
 	let cut = match (fitting.wrap, fitting.lines) {
 		(Wrap::None, _) | (_, Some(1)) => {
@@ -297,13 +353,45 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		}
 		s.shown = cut;
 	}
+	// The measurement gave the cut it undid: that cut stands while the row
+	// it stood in lays out the same.
+	let s = m.state::<TextState>();
+	s.row = undone
+		.filter(|(_, was)| *was == s.shown)
+		.map(|(row, _)| row);
 }
 
 #[cfg(test)]
 mod tests {
 	use serde_json::{Value, json};
+	use stencil_ui::{Tag, css::Property};
 
 	use super::*;
+
+	#[test]
+	fn a_row_reads_the_same_carried_down_and_anew_once_a_sibling_resizes() {
+		let mut ui = Ui::<()>::new();
+		let body = ui.body();
+		let [above, parent] = [(); 2].map(|()| {
+			let el = ui.create(Tag::Div);
+			ui.append(body, el);
+			el
+		});
+		let [text, sibling] = [(); 2].map(|()| {
+			let el = ui.create(Tag::Div);
+			ui.append(parent, el);
+			el
+		});
+		ui.style(sibling).set(Property::Width, 40.0);
+		ui.flush();
+		let before = row(&ui, text);
+		ui.style(above).set(Property::Height, 30.0);
+		ui.flush();
+		assert_eq!(row(&ui, text), before, "carried down with its row");
+		ui.style(sibling).set(Property::Width, 60.0);
+		ui.flush();
+		assert_ne!(row(&ui, text), before, "a sibling took another width");
+	}
 
 	fn wrap(props: &Value) -> Wrap {
 		wrap_of(Props(props.as_object().expect("props are an object")))

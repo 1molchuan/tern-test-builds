@@ -119,7 +119,7 @@ use stencil_textbuf::{
 };
 use stencil_thread::Wake;
 use stencil_ui::{
-	EditContext, Modifiers, NodeId, PointerButton, Sheet, TimerId, Ui, WheelScroll,
+	Atom, EditContext, Modifiers, NodeId, PointerButton, Sheet, TimerId, Ui, WheelScroll,
 	css::{Length, Property as P, Value},
 	gfx, sheet, ui,
 };
@@ -644,6 +644,11 @@ impl CodeView {
 			find::CodeTarget,
 			find::FindSkin::EDITOR,
 		);
+		if layout == Layout::Block {
+			// A block view follows its box as each frame lays it out, so its
+			// tick forces no layout to learn it ([`Self::fit`]).
+			ui.observe_size(r.root, move |app: &mut A, root, _| box_changed(app, id, slot, root));
+		}
 		Self {
 			id,
 			slot,
@@ -2093,9 +2098,22 @@ impl CodeView {
 	/// Measures the cell at the font size and face (the computed
 	/// `font-family`: the host's `--code-font`, else its `--tv-font`) and
 	/// follows the box size; true when the layout must be redone.
+	///
+	/// An inline view fills its rows around the window's viewport, so it
+	/// reads where it lies on a layout brought up to date here. A block
+	/// view reads its own styles and box alone: the styles are resolved
+	/// when a pending change may reach them, and the box is the last
+	/// layout's (a newer one is followed as the frame makes it,
+	/// [`Self::follow_box`]), so its tick forces no layout unless the cell
+	/// is measured anew.
 	fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, now: f64) -> bool {
 		let mut changed = false;
-		self.zoom = ui.current_zoom(self.root);
+		self.zoom = if self.layout == Layout::Inline {
+			ui.current_zoom(self.root)
+		} else {
+			ui.resolve_pending_styles(self.probe);
+			ui.node(self.root).style().computed.zoom()
+		};
 		let px = f32::from(self.font) * self.zoom;
 		let face = ui.node(self.probe).style().computed.get(P::FontFamily);
 		let refaced = self.face.as_ref() != Some(face);
@@ -2107,8 +2125,9 @@ impl CodeView {
 				ui.style(self.root)
 					.var("--ed-fs", Length::Px(f32::from(self.font)))
 					.var("--ed-lh", Length::Px(h / self.zoom));
-				ui.flush();
 			}
+			// The probe as the face and the size now lay it out.
+			ui.flush();
 			let w = ui.box_size(self.probe).w / PROBE as f32;
 			if w <= 0.0 {
 				return false;
@@ -2132,7 +2151,11 @@ impl CodeView {
 		// without resizing it.
 		let gfx::Size { w, h } = ui.box_size(self.root);
 		let size = [w, h];
-		if size != self.size {
+		// A block view the last layout gave no box was hidden then (another
+		// mode, another tab): it keeps the size it had, and the layout that
+		// shows it is followed as it is made.
+		let hidden = self.layout == Layout::Block && (w <= 0.0 || h <= 0.0);
+		if size != self.size && !hidden {
 			let wrapping = self.map.wraps();
 			match self.pending {
 				_ if !wrapping || self.size == [0.0, 0.0] => {
@@ -2162,6 +2185,32 @@ impl CodeView {
 			self.apply_wrap(doc);
 		}
 		changed
+	}
+
+	/// Follows the box this frame's layout gave a block view (its size
+	/// observer), as its tick did on a layout it forced: re-wraps and
+	/// refills the rows before the frame draws them, and asks for a frame
+	/// so the tick carries on from there (measurement, highlighting).
+	///
+	/// A hidden view (no box) keeps what it had, as one that is not ticked
+	/// does. A view not ticked yet has nothing to follow with: its first
+	/// tick reads this layout. One waiting to reveal a place, or behind on
+	/// its text, leaves the box to its next tick, which a frame is asked
+	/// for.
+	fn follow_box<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		let gfx::Size { w, h } = ui.box_size(self.root);
+		if !self.waker_set || w <= 0.0 || h <= 0.0 {
+			return;
+		}
+		let now = ui.now;
+		if self.seen != Some(doc.version) || self.reveal_due.is_some() {
+			ui.wake_at(now);
+			return;
+		}
+		if self.fit(ui, doc, now) {
+			self.layout(ui, doc);
+			ui.wake_at(now);
+		}
 	}
 
 	/// Rebuilds the frame's rows for the current anchor (reusing rows that
@@ -3091,8 +3140,13 @@ impl CodeView {
 		}
 	}
 
-	/// Reports the primary caret's rectangle for IME candidates.
+	/// Reports the primary caret's rectangle for IME candidates: a focused
+	/// view's only (no other view's is asked for), read off the last layout
+	/// so no tick forces one for it.
 	fn report_caret<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if !self.focused {
+			return;
+		}
 		let rect = self.caret_viewport(ui);
 		if rect != self.caret_rect {
 			self.caret_rect = rect;
@@ -3103,11 +3157,11 @@ impl CodeView {
 	}
 
 	/// The primary caret in viewport px, when on screen.
-	fn caret_viewport<A: 'static>(&self, ui: &mut Ui<A>) -> Option<gfx::Rect> {
+	fn caret_viewport<A: 'static>(&self, ui: &Ui<A>) -> Option<gfx::Rect> {
 		let m = self.metrics?;
 		let frame = self.frame.borrow();
 		let c = frame.carets.first()?;
-		let origin = ui.rect(self.text_el);
+		let origin = ui.rect_now(self.text_el);
 		let y = (c.row as f64 - frame.first as f64).mul_add(f64::from(m.h), frame.top) as f32;
 		let x = frame.gutter as f32 * m.w + c.col as f32 * m.w - frame.scroll_x;
 		Some(gfx::Rect::new(origin.x + x, origin.y + y, 2.0, m.h))
@@ -3442,7 +3496,27 @@ impl CodeView {
 /// Whether `node` or an ancestor has class `class` (a class walk: no
 /// selector parsing, so frame ticks allocate nothing).
 pub fn within<A: 'static>(ui: &Ui<A>, node: NodeId, class: &str) -> bool {
-	ui.inclusive_ancestors(node).any(|n| ui.has_class(n, class))
+	// Interned once for the walk, not once per ancestor.
+	let class = Atom::new(class);
+	ui.inclusive_ancestors(node)
+		.any(|n| ui.node(n).has_class(class))
+}
+
+/// The box of the block code view rooted at `root` (view `slot` of block
+/// `id`) changed in the layout just made (its size observer): the view
+/// follows it before the frame draws ([`CodeView::follow_box`]). A view its
+/// host does not hand out now follows at its next tick, which a frame is
+/// asked for.
+fn box_changed<A: CodeHost>(app: &mut A, id: u64, slot: u32, root: NodeId) {
+	if let Some(CodeMut { ui, view, doc }) = app.code(id, slot)
+		&& view.root == root
+	{
+		view.follow_box(ui, &doc);
+		return;
+	}
+	let ui = app.ui();
+	let now = ui.now;
+	ui.wake_at(now);
 }
 
 /// The text Enter inserts for `eol` (the file's dominant ending, never

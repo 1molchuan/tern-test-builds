@@ -766,6 +766,11 @@ impl Stage {
 			.and_then(|v| v.body.git_mut())
 	}
 
+	/// Every git block's view, mutably.
+	pub fn gits_mut(&mut self) -> impl Iterator<Item = &mut super::git::GitView> {
+		self.panes.iter_mut().filter_map(|v| v.body.git_mut())
+	}
+
 	/// Every git block's view with its block's id, in mount order.
 	pub fn gits(&self) -> impl Iterator<Item = (u64, &super::git::GitView)> {
 		self
@@ -3172,6 +3177,10 @@ pub fn fit(app: &mut Tern) {
 		super::tabbar::sync(app);
 	}
 	super::file::fit(app, &visible);
+	// The git blocks' file views fit as the file blocks' do.
+	for git in app.stage.gits_mut() {
+		git.editor.fit(&mut app.ui);
+	}
 	super::carly::block::fit(app);
 	// The composer as the frame laid it out, for the host's text system.
 	super::composer::publish(app);
@@ -3274,14 +3283,11 @@ pub fn tick(app: &mut Tern) -> bool {
 			let focused = typed == Some(view.id);
 			frames |= super::tmux::tick(ui, &mut view.tmux, pane, focused, window, &shown);
 		}
-		// A pane that never had a surface, or whose last one is dropped, has
-		// nothing to sync.
-		if view.surfaces.is_empty()
-			&& session
-				.pane(view.id)
-				.and_then(|p| p.term.as_ref())
-				.is_none_or(|t| t.screen().surfaces().iter().len() == 0)
-		{
+		// A pane without a live terminal, one that never had a surface, or
+		// whose last one is dropped, has nothing to sync: its place, caption
+		// and directory are not worked out.
+		let live = session.pane(view.id).and_then(|p| p.term.as_ref());
+		if live.is_none_or(|t| view.surfaces.is_empty() && t.screen().surfaces().iter().len() == 0) {
 			continue;
 		}
 		let place = composer_place(session, view.id, places);

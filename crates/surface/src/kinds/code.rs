@@ -782,8 +782,14 @@ impl Lit for CodeState {
 		if l.spans.as_ref() == Some(&spans) {
 			return;
 		}
-		self.rev += 1;
+		// No spans paint what none did: a plain line stays as drawn (same
+		// revision), its highlight kept for the memo.
+		let plain = l.spans.is_none() && spans.is_empty();
 		l.spans = Some(spans);
+		if plain {
+			return;
+		}
+		self.rev += 1;
 		l.rev = self.rev;
 		let Some(at) = self
 			.position(line)
@@ -1138,7 +1144,9 @@ impl CodeState {
 	}
 
 	/// Mounts exactly the rows of `window` (reusing mounted ones) and
-	/// refreshes the stale ones; fold heads leaving drop their card.
+	/// refreshes the stale ones; fold heads leaving drop their card. The
+	/// engine is told (and lays the container out again) only when the
+	/// rows or their window changed.
 	fn sync_rows<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -1146,6 +1154,7 @@ impl CodeState {
 		dom: Dom,
 		window: Range<usize>,
 	) {
+		let was: Vec<NodeId> = self.rows.iter().map(|row| row.el).collect();
 		let mut old: FxHashMap<u64, Row> = std::mem::take(&mut self.rows)
 			.into_iter()
 			.map(|row| (row.key, row))
@@ -1174,8 +1183,10 @@ impl CodeState {
 			ui.remove(row.el);
 		}
 		let order: Vec<NodeId> = rows.iter().map(|r| r.el).collect();
-		place(ui, dom.lines, &order);
-		ui.set_mounted_items(dom.lines, window.start, &order);
+		if order != was || ui.mounted_items(dom.lines) != window {
+			place(ui, dom.lines, &order);
+			ui.set_mounted_items(dom.lines, window.start, &order);
+		}
 		self.rows = rows;
 		self.window = window;
 	}
@@ -1747,6 +1758,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if let Some(map) = map.filter(|_| built) {
 		hook_map(cx, node.id(), map);
 	}
+	// The lines' height is the engine's (measured rows, estimated ones), known
+	// without a layout: clamped here, the block's first style pass has what
+	// the first fit would otherwise add after it and restyle the block for.
+	clamp(cx, node, m);
 	if let Some(epoch) = started {
 		poll::<A, CodeState>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
 	}
@@ -1785,7 +1800,8 @@ pub(crate) fn unhost(hover: &mut Hover, m: &Mounted) {
 }
 
 /// Clamps the body to the preview (see the module docs) before [`fit`]
-/// mounts the rows the clamped body reaches.
+/// mounts the rows the clamped body reaches. [`render`] clamps too, by the
+/// same height, so a fit only changes what a measurement moved.
 pub fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let opened = cx.opened(node);
 	let fold = cx.folded(node);
@@ -1933,6 +1949,8 @@ pub(crate) fn clear_hit(m: &mut Mounted) {
 
 #[cfg(test)]
 mod tests {
+	use stencil_highlight::Token;
+
 	use super::*;
 
 	#[test]
@@ -1954,6 +1972,22 @@ mod tests {
 			unreachable!()
 		};
 		assert_eq!(Numbering::of(Props(&props), 0).num(0), 7);
+	}
+
+	#[test]
+	fn empty_spans_land_on_a_plain_line_without_a_new_revision() {
+		let mut ui = Ui::<()>::new();
+		let mut s = CodeState::default();
+		assert!(s.set_text("let a;\n"));
+		let revs: Vec<u64> = s.lines.iter().map(|l| l.rev).collect();
+		s.land(&mut ui, 0, 1, Spans::new());
+		assert_eq!(s.lines[1].rev, revs[1], "nothing to paint anew");
+		assert_eq!(s.lines[1].spans, Some(Spans::new()), "the highlight is kept");
+		s.land(&mut ui, 0, 0, vec![(Token::Keyword, 0..3)]);
+		assert_ne!(s.lines[0].rev, revs[0], "tokens repaint the line");
+		let painted = s.lines[0].rev;
+		s.land(&mut ui, 0, 0, Spans::new());
+		assert_ne!(s.lines[0].rev, painted, "losing them does too");
 	}
 
 	#[test]

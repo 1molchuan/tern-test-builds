@@ -188,13 +188,19 @@ pub(super) fn peeked(app: &Tern) -> Option<Peeked> {
 	let text = doc.text.as_ref().filter(|_| doc.load == Load::Ready);
 	Some(text.map_or(Peeked::Loading, |text| {
 		let text = text.borrow();
-		let git = if doc.git_known {
-			PeekGit::Ready(Box::new(doc.git.clone()))
-		} else {
-			PeekGit::Pending
-		};
-		Peeked::Text(text.text.clone(), text.meta.clone(), git)
+		Peeked::Text(text.text.clone(), text.meta.clone(), doc.peek_git())
 	}))
+}
+
+/// The stored git versions of the document [`hold_peek`] holds, for a card
+/// that shows its text already and waits only for them: what [`peeked`]
+/// would say of them, without copying the text again. `None` while
+/// `peeked` has no text to give.
+pub(super) fn peeked_git(app: &Tern) -> Option<PeekGit> {
+	let id = app.files.peeked?;
+	let doc = app.files.docs.iter().find(|d| d.id == id)?;
+	let failed = doc.error.is_some() || matches!(doc.load, Load::Failed(_));
+	(!failed && doc.text.is_some() && doc.load == Load::Ready).then(|| doc.peek_git())
 }
 
 /// Pastes clipboard `image` into the focused rendered Markdown view.
@@ -670,6 +676,15 @@ struct Doc {
 }
 
 impl Doc {
+	/// Its stored git versions as a hover card takes them ([`peeked`]).
+	fn peek_git(&self) -> PeekGit {
+		if self.git_known {
+			PeekGit::Ready(Box::new(self.git.clone()))
+		} else {
+			PeekGit::Pending
+		}
+	}
+
 	/// A document about to open `file` as client doc `id`.
 	fn new(id: u64, file: FileRef, kind: Kind) -> Self {
 		Self {

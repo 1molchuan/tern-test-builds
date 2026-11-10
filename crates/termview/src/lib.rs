@@ -1906,7 +1906,7 @@ impl Grid {
 		self.follow_composer(ui, caret.filter(|_| self.composer));
 		// Mapped back into the cells' own px: a transform carrying the whole
 		// pane (a picture in picture moving and tilting) leaves it alone, so
-		// the field restyles (and the grid lays out) only when the caret moves.
+		// the field restyles only when the caret moves.
 		let caret = caret.and_then(|c| {
 			let at = ui.rect(c);
 			ui.to_local(self.rows_el, at.x, at.y)
@@ -1999,18 +1999,25 @@ impl Grid {
 	/// Moves the IME field to the surface caret (after the composition the
 	/// editor draws there), else the terminal cursor's cell or the caret of
 	/// the composition drawn inline: the system anchors its candidate window
-	/// at the field.
+	/// at the field. The field moves by a transform from the cells' origin:
+	/// the cursor takes it along at every write of the program, which only
+	/// composites again, where `left` / `top` would lay the grid out each
+	/// time. The place it has writes nothing.
 	fn place_input<A: 'static>(&self, ui: &mut Ui<A>) {
-		if let Some([x, y]) = self.caret_at {
-			ui.set_style(self.input, InlineStyle::new().with(P::Left, x).with(P::Top, y));
-			return;
-		}
-		let (Some(m), Some((r, c))) = (self.metrics, self.caret.as_ref().and_then(|c| c.field))
-		else {
-			return;
+		let [x, y] = match self.caret_at {
+			Some(at) => at,
+			None => {
+				let (Some(m), Some((r, c))) = (self.metrics, self.caret.as_ref().and_then(|c| c.field))
+				else {
+					return;
+				};
+				[f32::from(c) * m.w, self.row_top(ui, r)]
+			},
 		};
-		let (x, y) = (f32::from(c) * m.w, self.row_top(ui, r));
-		ui.set_style(self.input, InlineStyle::new().with(P::Left, x).with(P::Top, y));
+		ui.style(self.input)
+			.set(P::Left, Length::ZERO)
+			.set(P::Top, Length::ZERO)
+			.set(P::Transform, TransformFn::translate(x, y));
 	}
 
 	/// The top of visible row `row` (px below the cells' origin) as last
@@ -5528,6 +5535,35 @@ mod tests {
 		};
 		assert!(glides(&mut ui, &mut grid, false), "Tern's caret glides");
 		assert!(!glides(&mut ui, &mut grid, true), "the host's caret stands alone");
+	}
+
+	#[test]
+	fn the_input_field_follows_the_cursor() {
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		let mut ui = Ui::<BarApp>::new();
+		ui.add_compiled(&SHEET);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		let body = ui.body();
+		let mut grid = Grid::mount(&mut ui, body, 1);
+		ui.set_style(grid.root(), "width:800px;height:600px");
+		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		let inbox = stencil_term::Inbox::new();
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		inbox.push(b"$ ");
+		ui.update(0.0);
+		grid.focus(&mut ui);
+		term.pump();
+		grid.draw(&mut ui, &mut term);
+		let before = ui.rect(grid.input);
+		inbox.push(b"ls");
+		term.pump();
+		grid.draw(&mut ui, &mut term);
+		let after = ui.rect(grid.input);
+		assert_eq!([after.x - before.x, after.y - before.y], [16.0, 0.0], "two cells right");
+		// Drawn again where it is, the field is left alone.
+		let generation = ui.generation();
+		grid.place_input(&mut ui);
+		assert_eq!(ui.generation(), generation, "nothing marked");
 	}
 
 	#[test]

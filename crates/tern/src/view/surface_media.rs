@@ -65,6 +65,7 @@ use std::{
 	sync::Arc,
 };
 
+use smallvec::SmallVec;
 use stencil_code::{Kind, limits::FULL};
 use stencil_editor::{
 	EditorHost, ImageMut, MediaMut, MediaView, SNIFF_LEN,
@@ -1019,7 +1020,8 @@ pub fn tick(app: &mut Tern) -> bool {
 		return false;
 	}
 	let now = ui.now;
-	let mut views: Vec<&mut MediaView> = surface_media
+	// The frame's list of viewers: on the stack for the usual handful.
+	let mut views: SmallVec<[&mut MediaView; 8]> = surface_media
 		.hosted
 		.iter_mut()
 		.map(|h| &mut h.view)
