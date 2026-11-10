@@ -1,5 +1,5 @@
-//! Swipe a row aside on the phone (the drawer's tab rows, the Hosts page's
-//! hosts).
+//! Swipe a row aside on the phone (the drawer's tab and pane rows, the Hosts
+//! page's hosts).
 //!
 //! A finger moving it left reveals its actions under it, following
 //! 1:1 and rubber-banding past them. Let go past half of them (or thrown
@@ -7,8 +7,9 @@
 //! it closes. Dragged past [`FULL`] of its width, the last action (Close,
 //! Disconnect) arms with a rigid impact and runs on release. A tap on the
 //! open row ([`swallow`]), or a press on another, closes it; a swipe's release
-//! clicks nothing. Each action is also in the row's long-press menu, so nothing
-//! is swipe-only.
+//! clicks nothing. Nothing is swipe-only: a tab's and a host's actions are also
+//! in the row's long-press menu, a pane's among the search pill's actions once
+//! it has focus.
 //!
 //! Rows opt in with [`wrap`] (the clip box the row and its actions sit in)
 //! and [`actions`] (the buttons under the row). One row swipes at a time

@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### iOS & Android
+
+- Swipe a pane under a split tab in the sidebar to Park or Close just that pane
+
 ### Changed
 
 - **A finishing pass on the interface**: buttons, tabs, rows and thumbnails across Tern react the moment you point at or press them and ease out when you leave

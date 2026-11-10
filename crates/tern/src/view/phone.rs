@@ -36,19 +36,19 @@
 //!   `⋯` its actions, `+` a tab there): each tab its Deck icon, title, what it
 //!   runs or its directory and a status chip (what needs you in it, else that
 //!   it runs; [`mark`]), a split tab's panes under it on a tree guide. A press
-//!   on a tab shows it, on a pane focuses it; a swipe left offers Park and
-//!   Close ([`super::phone_swipe`]), a long press the tab's menu. As cards,
-//!   each tab shows its last picture instead ([`super::thumbs`]). Then New
-//!   session, Parked for later (while any are), Carly, Files, Settings, and
-//!   Auto | Dark | Light at its foot. The Deck opens it; the scrim, Esc or
-//!   choosing a row closes it. At the focused pane's root a finger pulls it in
-//!   from the left edge (`#tn-ph-edge`; in a child page that edge pops the page
-//!   instead) and pushes it back out (a sideways drag on it or the scrim),
-//!   following 1:1; let go, it settles by how far it is out and how fast it
-//!   moved ([`FLING`]); cancellation keeps its prior open state. On Android,
-//!   the system owns its reserved Back edges: completing Back, after the
-//!   keyboard and other transients dismiss, closes the open drawer, else goes
-//!   up a level of a child page, else opens the drawer.
+//!   on a tab shows it, on a pane focuses it; a swipe left on either offers
+//!   Park and Close ([`super::phone_swipe`]), a long press on a tab its menu.
+//!   As cards, each tab shows its last picture instead ([`super::thumbs`]).
+//!   Then New session, Parked for later (while any are), Carly, Files,
+//!   Settings, and Auto | Dark | Light at its foot. The Deck opens it; the
+//!   scrim, Esc or choosing a row closes it. At the focused pane's root a
+//!   finger pulls it in from the left edge (`#tn-ph-edge`; in a child page that
+//!   edge pops the page instead) and pushes it back out (a sideways drag on it
+//!   or the scrim), following 1:1; let go, it settles by how far it is out and
+//!   how fast it moved ([`FLING`]); cancellation keeps its prior open state. On
+//!   Android, the system owns its reserved Back edges: completing Back, after
+//!   the keyboard and other transients dismiss, closes the open drawer, else
+//!   goes up a level of a child page, else opens the drawer.
 //! - **One pane at a time**: a split tab shows its focused pane over the whole
 //!   stage, as a zoom would (`stage`); the drawer reaches the others. The
 //!   parked panes' pile, which would cover a chat's composer, hides.
@@ -80,6 +80,7 @@ use super::{
 	commands::Command,
 	deck::{self, Card, Deck},
 	edge_panel::Drag,
+	guard::{self, Target},
 	hosts, inbox, menus, palette, place, prefs, stage,
 	tabbar::{self, TabRow},
 	touch::{self, Haptic},
@@ -1305,7 +1306,8 @@ fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space, cards:
 
 /// Mounts tab `tab`'s row into `tabs`: its Deck icon, title, the command it
 /// runs or its directory, its status chip; a swipe left offers Park and
-/// Close, a long press its menu. A split tab's panes follow, indented.
+/// Close, a long press its menu. A split tab's panes follow, indented, each
+/// with a Park and Close of its own under a swipe left.
 fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	let row = &tab.row;
 	let index = row.index;
@@ -1344,7 +1346,9 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	});
 	super::phone_swipe::actions(ui, wrap, root, vec![
 		super::phone_swipe::Act::new("Park", "park", move |app| park_tab(app, tab_id)),
-		super::phone_swipe::Act::new("Close", "close", move |app| close_tab(app, tab_id)),
+		super::phone_swipe::Act::new("Close", "close", move |app| {
+			close_swiped(app, Target::Tab(tab_id))
+		}),
 	]);
 	deck::mount(ui, icon, &row.deck, None);
 	tabbar::color(ui, root, row.color);
@@ -1359,10 +1363,15 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	ui.set_attr(root, "aria-label", label);
 	for pane in &tab.panes {
 		let id = pane.id;
-		let p = ui!(ui, tabs =>
+		let wrap = super::phone_swipe::wrap(ui, tabs);
+		let p = ui!(ui, wrap =>
 			<button class="dw-pane tp-press" class:on={pane.on && row.on} role="listitem"
 				aria-label={format!("{}, pane of {}", pane.label, row.title)}
-				on:click={move |app: &mut Tern, _| show_pane(app, index, id)}>
+				on:click={move |app: &mut Tern, _| {
+					if !super::phone_swipe::swallow(app) {
+						show_pane(app, index, id);
+					}
+				}}>
 				<span ref=dk class="dw-dk"/>
 				<span class="dw-tt">{pane.label.clone()}</span>
 				<span ref=live class="dw-live" aria-hidden="true"/>
@@ -1370,6 +1379,12 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 		);
 		ui.set_attr(p.live, "hidden", !pane.busy);
 		deck::mount(ui, p.dk, &Deck { cards: vec![pane.card], ..Deck::default() }, None);
+		super::phone_swipe::actions(ui, wrap, p.root, vec![
+			super::phone_swipe::Act::new("Park", "park", move |app| park_panes(app, &[id])),
+			super::phone_swipe::Act::new("Close", "close", move |app| {
+				close_swiped(app, Target::Pane(id))
+			}),
+		]);
 	}
 }
 
@@ -1525,17 +1540,22 @@ fn park_tab(app: &mut Tern, id: u64) {
 	else {
 		return;
 	};
-	for pane in leaves {
+	park_panes(app, &leaves);
+}
+
+/// Parks `panes` (their row's swipe): they wait in Parked for later.
+fn park_panes(app: &mut Tern, panes: &[u64]) {
+	for &pane in panes {
 		super::park::park(app, pane);
 	}
 	touch::haptic(app, Haptic::Light);
 	app.render();
 }
 
-/// Closes tab `id` (its row's swipe), asking first when it runs something
-/// or its session is locked.
-fn close_tab(app: &mut Tern, id: u64) {
-	super::guard::close(app, super::guard::Target::Tab(id));
+/// Closes `target` (its row's swipe), asking first when it runs something;
+/// a locked session refuses.
+fn close_swiped(app: &mut Tern, target: Target) {
+	guard::close(app, target);
 	app.render();
 }
 
