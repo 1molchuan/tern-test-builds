@@ -369,13 +369,15 @@ impl Host {
 	/// Web: an `<iframe>`; a cross-origin page reports only loading, focus
 	/// and the address asked for, and sites refusing to be framed show the
 	/// browser's refusal. Every frame keeps its data in the browser's store
-	/// for its site (`store` is not honored).
+	/// for its site (`store` is not honored) and loads through the
+	/// browser's network (nor is `proxy`).
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
 		url: &str,
 		rect: Rect,
 		_store: crate::WebStore<'_>,
+		_proxy: Option<crate::WebProxy<'_>>,
 	) -> WebViewId {
 		webview::create(&self.shared, url, Rect64::from(rect))
 	}

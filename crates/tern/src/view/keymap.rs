@@ -809,6 +809,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	// DB4S's Ctrl+Shift+O splits down on PCs (Windows Terminal's).
 	("pc:ctrl+alt+shift+o", "open_database_read_only"),
 	("pc:ctrl+f12", "open_file"),
+	// VS Code's Find in Files. PCs' Ctrl+Shift+F finds in the pane (⌘F's
+	// chord there): Ctrl+Alt+Shift+F searches the project.
+	("apple:shift+cmd+f", "search_project"),
+	("pc:ctrl+alt+shift+f", "search_project"),
 	("alt+cmd+n", "new_note"),
 	("cmd+z", "reopen_note"),
 	// Save keeps ⌘ on Ctrl as the editors' chords do: Ctrl+S, as in every
@@ -1876,6 +1880,7 @@ mod tests {
 		assert_eq!(cs(Key::Left), run(Command::PrevTab));
 		assert_eq!(pc(&map, Key::Left, true, true, true, false), Some(Action::Focus(Dir::Left)));
 		assert_eq!(pc(&map, Key::Char('t'), true, true, true, false), run(Command::Rename));
+		assert_eq!(pc(&map, Key::Char('f'), true, true, true, false), run(Command::SearchProject));
 		assert_eq!(pc(&map, Key::Char('q'), true, true, true, false), None);
 	}
 
@@ -1891,6 +1896,7 @@ mod tests {
 		assert_eq!(shift_cmd(Key::Char('G')), Some(Action::FindStep(false)));
 		assert_eq!(cmd(Key::Char('g')), Some(Action::FindStep(true)));
 		assert_eq!(cmd(Key::Char('p')), run(Command::OpenFile));
+		assert_eq!(shift_cmd(Key::Char('F')), run(Command::SearchProject));
 		assert_eq!(shift_cmd(Key::Char('P')), run(Command::ShowCommands));
 		assert_eq!(first(Key::Char('p'), false, false, true, true), run(Command::InsertPath));
 		assert_eq!(first(Key::Left, false, true, false, true), Some(Action::Resize(Dir::Left)));

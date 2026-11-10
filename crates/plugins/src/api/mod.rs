@@ -20,7 +20,9 @@ use std::{
 use mlua::{Function, Lua, Table, Value};
 use stencil_thread::{Builder, Qos};
 
-use crate::vm::{Cap, Profile, Ready, State};
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use crate::vm::children::Exit;
+use crate::vm::{Cap, ProcessExit, Profile, Ready, State};
 
 pub(crate) mod awaitable;
 
@@ -49,11 +51,19 @@ pub(crate) struct Finished {
 	outcome: Outcome,
 }
 
+impl Finished {
+	/// Child `exit`'s end for its callback or awaitable `id`, ending now.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	pub(crate) fn process(id: u64, exit: Exit) -> Self {
+		Self { id, at: Instant::now(), outcome: Outcome::Process(exit) }
+	}
+}
+
 /// What a process or request ended with.
 enum Outcome {
 	/// `tern.process.run`'s exit.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	Process(process::Exit),
+	Process(Exit),
 	/// `tern.fetch`'s whole response, or why none arrived.
 	Fetch(Result<fetch::Answer, ureq::Error>),
 	/// An owner's blocking work: bytes (a Lua string), nothing (`nil`) or
@@ -153,6 +163,19 @@ pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
 	ready
 }
 
+/// The ends of the processes among `done`, results a VM never took, as
+/// `process_exit` events tell them; requests' results are dropped.
+pub(crate) fn orphaned(done: Vec<Finished>) -> Vec<ProcessExit> {
+	done
+		.into_iter()
+		.filter_map(|f| match f.outcome {
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			Outcome::Process(exit) => Some(exit.orphaned()),
+			_ => None,
+		})
+		.collect()
+}
+
 /// Work [`off_thread`] hands to a thread: it runs, queues its outcome and
 /// wakes the VM's owner.
 type Job = Box<dyn FnOnce() + Send>;
@@ -194,32 +217,6 @@ fn off_thread(
 /// [`off_thread`]'s start on a new thread of its own named `name`.
 fn thread(name: &str) -> impl FnOnce(Job) -> std::io::Result<()> + '_ {
 	move |job| Builder::new(name, Qos::User).spawn(job).map(drop)
-}
-
-/// Runs asynchronous work on the shared I/O runtime and queues its result for
-/// the VM.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-fn off_async(
-	state: &State,
-	id: u64,
-	cb: Option<Function>,
-	work: impl Future<Output = Outcome> + Send + 'static,
-) {
-	let finished = Arc::clone(&state.finished);
-	let wake = state.wake.clone();
-	stencil_io::io(Qos::User).spawn(async move {
-		let outcome = work.await;
-		finished
-			.lock()
-			.push(Finished { id, at: Instant::now(), outcome });
-		wake.wake();
-	});
-	if let Some(cb) = cb {
-		state
-			.callbacks
-			.borrow_mut()
-			.insert(id, (cb, state.callback_scope.get()));
-	}
 }
 
 /// Optional options and callback of a process or fetch call; rejects other

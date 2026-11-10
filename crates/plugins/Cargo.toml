@@ -45,6 +45,11 @@ flume.workspace = true
 # Plugin blocks' TSP blobs are named by their SHA-256.
 sha2.workspace = true
 
+# Watching the children of `tern.process.run` a daemon handover passed on:
+# reaping and killing them by pid.
+[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dependencies]
+libc.workspace = true
+
 [features]
 # Luau's native code generator, the workspace's one member-selected dependency
 # feature: release builds of Tern turn it on (`stencil-tern/luau-jit`); dev

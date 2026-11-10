@@ -44,7 +44,9 @@
 //! Find searches surface text too ([`find_hits`]): each occurrence of the
 //! query in a node's text is a hit, which its view opens if folded away and
 //! marks ([`stencil_surface::find`]), and the pane scrolls to. A command
-//! block is one hit when its raw output's plain text holds it, ringed whole.
+//! block showing its lens's native view is searched in that view's nodes;
+//! showing its raw output, it is one hit when that output's plain text holds
+//! the query, ringed whole.
 //!
 //! World command (`surface-play`, [`Play`]): feeds a
 //! recording of a program's TSP output (omp's `PI_TUI_TSP_RECORD` JSONL: one
@@ -268,6 +270,16 @@ pub enum Ask {
 		y:     f32,
 		/// The entries.
 		items: Vec<stencil_surface::view::MenuItem>,
+	},
+	/// Show the text menu of pane `pane`'s focused field
+	/// ([`menus::field_menu`]).
+	FieldMenu {
+		/// The pane.
+		pane: u64,
+		/// Viewport x.
+		x:    f32,
+		/// Viewport y.
+		y:    f32,
 	},
 	/// Play this haptic ([`super::touch::haptic`]; the phone shell only).
 	Haptic(stencil_surface::Haptic),
@@ -880,6 +892,7 @@ impl Views {
 					Output::Menu { node, item, x, y, items } => {
 						asks.push(Ask::Menu { pane, key: m.key, node, item, x, y, items });
 					},
+					Output::FieldMenu { x, y } => asks.push(Ask::FieldMenu { pane, x, y }),
 					Output::Haptic(h) => asks.push(Ask::Haptic(h)),
 				}
 			}
@@ -1197,6 +1210,22 @@ impl Views {
 			.find(|m| m.key == key)?
 			.view
 			.rect(ui, id)
+	}
+
+	/// The id of the native view command block `block` of surface `key`
+	/// shows, `None` while it shows its raw output ([`View::block_native`]).
+	fn block_native<'s>(
+		&self,
+		key: SurfaceId,
+		surface: &'s stencil_term::Surface,
+		block: &str,
+	) -> Option<&'s str> {
+		self
+			.mounted
+			.iter()
+			.find(|m| m.key == key && !m.cover)?
+			.view
+			.block_native(surface, block)
 	}
 
 	/// The rendered markdown block under viewport point `at` in any of the
@@ -1613,6 +1642,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				let items = kit_menu(pane, key, &node, item.as_deref(), items);
 				menus::open_at(app, x, y, items);
 			},
+			Ask::FieldMenu { pane, x, y } => menus::field_menu(app, pane, x, y),
 			Ask::Haptic(h) => super::touch::haptic(app, haptic(h)),
 		}
 	}
@@ -1815,9 +1845,10 @@ fn working(surface: &stencil_term::Surface) -> bool {
 	false
 }
 
-/// Every occurrence of `query` in the nodes of `term`'s inline surfaces,
-/// by anchor row, then document order, then place in the node.
-pub fn find_hits(term: &Terminal, query: &Query) -> Vec<NodeHit> {
+/// Every occurrence of `query` in the nodes of `term`'s inline surfaces
+/// (a command block's: those of the native view `views` show it in), by
+/// anchor row, then document order, then place in the node.
+pub fn find_hits(term: &Terminal, views: &Views, query: &Query) -> Vec<NodeHit> {
 	let screen = term.screen();
 	let mut hits = Vec::new();
 	for (row, key) in screen.anchors() {
@@ -1828,19 +1859,31 @@ pub fn find_hits(term: &Terminal, query: &Query) -> Vec<NodeHit> {
 		let Some(main) = doc.get("main") else {
 			continue;
 		};
-		// A command block is found by its raw output's text, whichever of
-		// its views shows, and rings as a whole.
-		if surface.mode() == SurfaceMode::Block {
-			if let Some(block) = main.children().first()
-				&& surface
+		// A command block showing its lens's native view is searched there;
+		// showing its raw output, it is found by that output's text and
+		// rings as a whole.
+		let root = if surface.mode() == SurfaceMode::Block {
+			let Some(block) = main.children().first() else {
+				continue;
+			};
+			if let Some(native) = views
+				.block_native(key, surface, block)
+				.and_then(|id| doc.get(id))
+			{
+				native
+			} else {
+				if surface
 					.block_text()
 					.is_some_and(|text| query.find_in(&text).next().is_some())
-			{
-				hits.push(NodeHit { key, row, id: block.to_string(), nth: None });
+				{
+					hits.push(NodeHit { key, row, id: block.to_string(), nth: None });
+				}
+				continue;
 			}
-			continue;
-		}
-		let mut stack = vec![main];
+		} else {
+			main
+		};
+		let mut stack = vec![root];
 		while let Some(node) = stack.pop() {
 			let n = query.find_in(&node_text(node)).count();
 			hits.extend((0..n).map(|nth| NodeHit {
@@ -1877,8 +1920,9 @@ pub fn shows(term: &Terminal, text: &str) -> bool {
 	})
 }
 
-/// A node's own searchable text: its primary text and the text of its
-/// span props (`spans`, `head`, `label`, `detail`, `value`).
+/// A node's own searchable text: its primary text, the text of its span
+/// props (`spans`, `head`, `label`, `detail`, `value`) and a data node's
+/// rows ([`stencil_surface::kinds::data::find_text`]).
 fn node_text(node: &stencil_term::Node) -> String {
 	let mut text = node.text().to_owned();
 	for prop in ["spans", "head", "label", "detail", "value"] {
@@ -1890,6 +1934,13 @@ fn node_text(node: &stencil_term::Node) -> String {
 				text.push_str(t);
 			}
 		}
+	}
+	let rows = stencil_surface::kinds::data::find_text(node);
+	if !rows.is_empty() {
+		if !text.is_empty() {
+			text.push('\n');
+		}
+		text.push_str(&rows);
 	}
 	text
 }

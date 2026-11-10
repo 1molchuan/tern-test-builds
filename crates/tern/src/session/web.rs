@@ -13,6 +13,8 @@
 //! it was sent somewhere since.
 
 use stencil_kit::browser::Page;
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_webview::WebProxy;
 use stencil_webview::{WebEvent, WebProfile};
 
 use super::{Pane, Session, file::Where, hosts::HostId};
@@ -107,23 +109,28 @@ impl Session {
 	}
 
 	/// Opens a browser block on `url` (blank while empty) where `how` places
-	/// a new block, in the focused pane's directory and the website data
-	/// store new blocks start in there ([`Session::new_page_profile`]); it
-	/// takes focus. Returns its id.
+	/// a new block, on the focused pane's host (its pages load from there,
+	/// [`Session::page_route`]), in its directory and the website data store
+	/// new blocks start in there ([`Session::new_page_profile`]); it takes
+	/// focus. Returns its id.
 	pub fn new_browser(&mut self, url: &str, how: Where) -> u64 {
 		let cwd = self.start_dir();
-		let profile = self.new_page_profile(&cwd, self.current_host());
-		self.open_browser(Page { profile, ..Page::new(url.to_owned()) }, how)
+		let host = self
+			.focus_id()
+			.map_or_else(|| self.current_host(), super::hosts::host_of);
+		let profile = self.new_page_profile(&cwd, host);
+		self.open_browser(Page { profile, ..Page::new(url.to_owned()) }, how, host)
 	}
 
 	/// Opens a browser block on `url` beside block `beside` (beside its
-	/// owner when it floats), keeping its page in `profile`'s store: a
-	/// page's new window, which stays in its opener's store. It takes
-	/// focus. Returns its id.
+	/// owner when it floats), on its host and keeping its page in
+	/// `profile`'s store: a page's new window, which stays in its opener's
+	/// store and loads from where it does. It takes focus. Returns its id.
 	pub fn new_browser_beside(&mut self, beside: u64, url: &str, profile: WebProfile) -> u64 {
+		let host = super::hosts::host_of(beside);
 		let beside = self.pip(beside).map_or(beside, |p| p.owner);
 		self.focus(beside);
-		self.open_browser(Page { profile, ..Page::new(url.to_owned()) }, Where::Beside)
+		self.open_browser(Page { profile, ..Page::new(url.to_owned()) }, Where::Beside, host)
 	}
 
 	/// Opens a browser block showing `page` docked by block `by` (its owner
@@ -146,13 +153,14 @@ impl Session {
 		Some(id)
 	}
 
-	/// Opens a browser block showing `page` where `how` places a new block,
-	/// in the focused pane's directory; it takes focus. Returns its id.
-	fn open_browser(&mut self, page: Page, how: Where) -> u64 {
+	/// Opens a browser block on host `host` showing `page` where `how`
+	/// places a new block, in the focused pane's directory; it takes focus.
+	/// Returns its id.
+	fn open_browser(&mut self, page: Page, how: Where, host: HostId) -> u64 {
 		tracing::debug!(kind = "browser", "browser block requested");
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
-		let id = self.id();
+		let id = self.id_on(host);
 		self.push_pane(Pane::browser(id, cwd, page));
 		self.put(focus, id, how);
 		id
@@ -206,6 +214,27 @@ impl Session {
 		self.created(id);
 		self.set_pip_natural(id, natural);
 		Some(id)
+	}
+
+	/// Where browser block `id`'s page loads from when not this machine: the
+	/// name of the remote host the block belongs to (a link followed from a
+	/// pane there opens one there, as does every block of a session there)
+	/// and the proxy carrying its pages through that host
+	/// ([`Client::page_proxy`], the host's address naming the stores its
+	/// pages keep their data in). `None`, loaded from this machine: a block
+	/// of this machine's, a host not attached, or one whose service
+	/// forwards nothing (its access policy, or a Tern before forwarding).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn page_route(&self, id: u64) -> Option<(String, WebProxy)> {
+		let host = super::hosts::host_of(id);
+		if super::hosts::on_this_machine(host) {
+			return None;
+		}
+		let host = self.host(host)?;
+		let proxy = host.client.as_ref()?.page_proxy()?;
+		let realm = host.address().to_owned();
+		let proxy = WebProxy { realm, port: proxy.port, user: proxy.user, password: proxy.password };
+		Some((host.name.clone(), proxy))
 	}
 
 	/// Points browser block `id` at `url`: every window's web view of it

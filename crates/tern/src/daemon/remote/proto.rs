@@ -33,7 +33,10 @@
 //! From then on the control stream carries [`wire`](crate::daemon::wire)
 //! frames; each server-opened unidirectional stream starts with the `u64`
 //! id of the pane or screen sharing session it carries
-//! ([`read_stream_header`](stencil_net::frame::read_stream_header)).
+//! ([`read_stream_header`](stencil_net::frame::read_stream_header)); each
+//! bidirectional stream the client opens beside control starts with an
+//! [`Open`] frame, which the host answers with an [`Opened`] frame
+//! ([`super::tunnel`]).
 //!
 //! What the host sends after `Accepted` is in the [`Codec`] that message
 //! names, one the hello offered (none for a peer before version 6): the
@@ -74,11 +77,13 @@ use crate::{
 /// the service says what it is, and updates over the link; 4: the hello
 /// carries a pairing secret; 5: the hello carries a proof bound to the
 /// connection and the daemon's hello; 6: the hello offers codecs and the
-/// acceptance names the one the host sends in, [`Codec`]).
+/// acceptance names the one the host sends in, [`Codec`]; 7: the service
+/// says whether it forwards connections, and the client opens [`Open`]
+/// streams).
 ///
 /// Bumped when a message, a field or a value is added, never a gate: the
 /// server serves a client of any version, skipping what it does not know.
-pub(super) const VERSION: u32 = 6;
+pub(super) const VERSION: u32 = 7;
 /// The largest frame accepted before authentication completes.
 pub(super) const MAX_AUTH_FRAME: usize = 64 << 10;
 /// What [`read_server`] says of an answer in JSON: the service there is
@@ -162,6 +167,25 @@ pub(super) struct Build {
 	pub download:   String,
 }
 
+/// What a bidirectional stream the client opens beside control carries
+/// (its first frame).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Open {
+	/// Connect to `host` on TCP `port` from the host, then carry that
+	/// connection's bytes both ways.
+	Dial {
+		/// A name, or an IP address.
+		host: String,
+		/// The TCP port.
+		port: u16,
+	},
+}
+
+/// The host's answer to an [`Open`]: `Err` with why the stream did not
+/// open; `Ok`, the connection's bytes follow.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Opened(pub Result<(), String>);
+
 /// What the server answers before the client is authenticated.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ServerMsg {
@@ -224,6 +248,48 @@ impl Msg for ClientMsg {
 impl Msg for ServerMsg {
 	fn encode(&self) -> Vec<u8> {
 		pb::ServerMsg::from(self).encode_to_vec()
+	}
+}
+
+impl Msg for Open {
+	fn encode(&self) -> Vec<u8> {
+		let kind = match self {
+			Self::Dial { host, port } => {
+				pb::open::Kind::Dial(pb::open::Dial { host: host.clone(), port: u32::from(*port) })
+			},
+		};
+		pb::Open { kind: Some(kind) }.encode_to_vec()
+	}
+}
+
+impl TryFrom<pb::Open> for Open {
+	type Error = DecodeError;
+
+	/// A port past 65535 is malformed.
+	fn try_from(msg: pb::Open) -> Result<Self, DecodeError> {
+		Ok(match msg.kind.ok_or(DecodeError::Unknown)? {
+			pb::open::Kind::Dial(m) => Self::Dial {
+				host: m.host,
+				port: u16::try_from(m.port).map_err(|_| DecodeError::Malformed)?,
+			},
+		})
+	}
+}
+
+impl Msg for Opened {
+	fn encode(&self) -> Vec<u8> {
+		let error = self.0.as_ref().err().cloned().unwrap_or_default();
+		pb::Opened { error }.encode_to_vec()
+	}
+}
+
+impl From<pb::Opened> for Opened {
+	fn from(msg: pb::Opened) -> Self {
+		Self(if msg.error.is_empty() {
+			Ok(())
+		} else {
+			Err(msg.error)
+		})
 	}
 }
 
@@ -392,6 +458,7 @@ impl From<&Service> for pb::Service {
 			target:  s.target.clone(),
 			system:  s.system,
 			updates: s.updates,
+			forward: s.forward,
 		}
 	}
 }
@@ -404,6 +471,7 @@ impl From<pb::Service> for Service {
 			target:  s.target,
 			system:  s.system,
 			updates: s.updates,
+			forward: s.forward,
 		}
 	}
 }
@@ -483,6 +551,31 @@ fn decode<P: prost::Message + Default, M: TryFrom<P, Error = DecodeError>>(
 		|e: &dyn std::fmt::Display| io::Error::new(io::ErrorKind::InvalidData, e.to_string());
 	let pb = P::decode(payload).map_err(|e| invalid(&e))?;
 	M::try_from(pb).map_err(|e| invalid(&e))
+}
+
+/// The largest [`Open`] or [`Opened`] frame.
+const MAX_OPEN_FRAME: usize = 4 << 10;
+
+/// Reads the [`Open`] frame a stream starts with.
+///
+/// # Errors
+/// When the stream fails, or the frame is too large or not a kind this
+/// build opens.
+#[cfg(any(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")), test))]
+pub(super) async fn read_open(r: &mut (impl AsyncRead + Unpin)) -> io::Result<Open> {
+	let payload = read_frame(r, MAX_OPEN_FRAME).await?;
+	decode::<pb::Open, _>(&payload)
+}
+
+/// Reads the host's [`Opened`] answer.
+///
+/// # Errors
+/// When the stream fails or ends first, or the frame is too large or
+/// broken.
+pub(super) async fn read_opened(r: &mut (impl AsyncRead + Unpin)) -> io::Result<Opened> {
+	let payload = read_frame(r, MAX_OPEN_FRAME).await?;
+	let invalid = |e: prost::DecodeError| io::Error::new(io::ErrorKind::InvalidData, e.to_string());
+	Ok(Opened::from(pb::Opened::decode(payload.as_slice()).map_err(invalid)?))
 }
 
 /// Writes one handshake message.
@@ -880,6 +973,7 @@ mod tests {
 			target:  String::from("linux-x86_64"),
 			system:  false,
 			updates: true,
+			forward: true,
 		}
 	}
 

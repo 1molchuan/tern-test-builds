@@ -58,7 +58,7 @@ use stencil_kit::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollBlock,
+	Component, Event, EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollBlock, ScrollPhase,
 	anim::Fill,
 	css::{Keyword, Property},
 	gfx::Rect,
@@ -92,6 +92,11 @@ const SETTLE_MS: f64 = 300.0;
 const FADE_OUT_MS: f64 = 90.0;
 /// How long a row that comes takes to fade in (ms).
 const FADE_IN_MS: f64 = 120.0;
+
+/// Vertical travel (CSS px) one trackpad gesture over the list gathers
+/// before it switches tab
+/// ([`Settings::wheel_tabs`](crate::settings::Settings)).
+const WHEEL_STEP: f32 = 24.0;
 
 /// One tab row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,6 +209,10 @@ pub struct Vtabs {
 	selection: Selection<NodeId>,
 	/// What was last shown.
 	shown:     Option<Shown>,
+	/// Vertical wheel travel gathered toward a tab switch ([`wheel`]).
+	wheel:     f32,
+	/// The current trackpad gesture switched tab already.
+	wheeled:   bool,
 }
 
 /// Mounts the list host into the sidebar.
@@ -213,6 +222,7 @@ pub fn mount_list(app: &mut Tern, side: NodeId) {
 		ui!(ui, side => <nav class="tn-vt" aria-label="Tabs by session" on:keydown={list_key}/>).root;
 	let ghosts = ui!(ui, side => <div class="tn-vt tn-vt-ghosts" aria-hidden="true"/>).root;
 	tabdrag::attach(ui, list, List::Vertical);
+	ui.on(list, EventKind::Wheel, wheel);
 	app.vtabs.list = list;
 	app.vtabs.ghosts = ghosts;
 }
@@ -238,6 +248,64 @@ pub fn mount_filter(app: &mut Tern, side: NodeId) {
 	app.vtabs.find = r.root;
 	app.vtabs.input = field.input;
 	app.vtabs.field = Some(field);
+}
+
+/// With [`Settings::wheel_tabs`](crate::settings::Settings) on, a wheel
+/// over the list selects the next or previous listed tab (down: next)
+/// instead of scrolling it, wrapping. A mouse wheel moves one tab a notch;
+/// a trackpad gesture moves one tab once it travels [`WHEEL_STEP`], and its
+/// coast none, so a swipe never skips tabs. Sideways travel scrolls as ever.
+fn wheel(app: &mut Tern, ev: &mut Event) {
+	let [dx, dy] = ev.delta;
+	if !app.session.settings.wheel_tabs || dy.abs() <= dx.abs() {
+		return;
+	}
+	ev.prevent();
+	let vt = &mut app.vtabs;
+	if ev.momentum != ScrollPhase::None {
+		return;
+	}
+	let step = if ev.precise {
+		if ev.phase == ScrollPhase::Began {
+			vt.wheel = 0.0;
+			vt.wheeled = false;
+		}
+		vt.wheel += dy;
+		if vt.wheeled || vt.wheel.abs() < WHEEL_STEP {
+			return;
+		}
+		let step = vt.wheel.signum();
+		vt.wheel = 0.0;
+		// Without phases (most Linux and Windows trackpads) each further
+		// `WHEEL_STEP` moves on.
+		vt.wheeled = ev.phase != ScrollPhase::None;
+		step
+	} else {
+		dy.signum()
+	};
+	let Some(shown) = &vt.shown else {
+		return;
+	};
+	let listed: Vec<usize> = shown
+		.groups
+		.iter()
+		.filter(|g| !shown.folded(g.space))
+		.flat_map(|g| g.rows.iter().map(|r| r.index))
+		.collect();
+	let Some(n) = isize::try_from(listed.len()).ok().filter(|&n| n > 0) else {
+		return;
+	};
+	let at = listed.iter().position(|&i| i == app.session.active);
+	let to = match at.and_then(|a| isize::try_from(a).ok()) {
+		Some(from) => (from + if step > 0.0 { 1 } else { -1 }).rem_euclid(n),
+		None if step > 0.0 => 0,
+		None => n - 1,
+	};
+	let Some(&index) = usize::try_from(to).ok().and_then(|to| listed.get(to)) else {
+		return;
+	};
+	app.session.select_tab(index);
+	app.render();
 }
 
 /// `.tn-vt`, the list host.
@@ -1178,5 +1246,61 @@ mod tests {
 			.position(|t| t.id == tab)
 			.expect("the tab");
 		assert_eq!(app.session.active, index, "the tap selected the row's tab");
+	}
+
+	/// With the setting on, a trackpad swipe down the list selects the next
+	/// tab once, however far it travels, and a mouse notch up the previous;
+	/// off, the same swipe scrolls the list.
+	#[test]
+	fn a_wheel_over_the_list_switches_tabs_when_set() {
+		use stencil_ui::{InputEvent, Modifiers, ScrollPhase, Ui};
+
+		let mut app = long_list();
+		app.session.switch_space(app.session.spaces[0].id);
+		app.render();
+		app.ui.update(3000.0);
+		let list = app.vtabs.list;
+		let b = app.ui.rect(list);
+		let (x, y) = (b.x + b.w / 2.0, b.y + b.h / 2.0);
+		let wheel = |app: &mut Tern, dy: f32, precise: bool, phase: ScrollPhase| {
+			let momentum = ScrollPhase::None;
+			let mods = Modifiers::default();
+			let ev = InputEvent::Wheel { x, y, dx: 0.0, dy, precise, phase, momentum, mods };
+			Ui::handle_input(app, ev);
+			app.render();
+		};
+		let swipe = |app: &mut Tern| {
+			wheel(app, 10.0, true, ScrollPhase::Began);
+			for _ in 0..20 {
+				wheel(app, 30.0, true, ScrollPhase::Changed);
+			}
+			wheel(app, 0.0, true, ScrollPhase::Ended);
+		};
+
+		app.session.settings.wheel_tabs = true;
+		let first = app.session.active;
+		let shown = app.vtabs.shown.as_ref().expect("shown");
+		let order: Vec<usize> = shown
+			.groups
+			.iter()
+			.flat_map(|g| g.rows.iter().map(|r| r.index))
+			.collect();
+		let at = order
+			.iter()
+			.position(|&i| i == first)
+			.expect("active listed");
+		let rest = app.ui.node(list).scroll[1];
+		swipe(&mut app);
+		assert_eq!(app.session.active, order[at + 1], "one swipe moved one tab down");
+		assert_eq!(app.ui.node(list).scroll[1], rest, "the swipe did not scroll the list");
+
+		wheel(&mut app, -100.0, false, ScrollPhase::None);
+		assert_eq!(app.session.active, first, "a notch up went back");
+
+		app.session.settings.wheel_tabs = false;
+		let rest = app.ui.node(list).scroll[1];
+		swipe(&mut app);
+		assert_eq!(app.session.active, first, "off, the swipe selected nothing");
+		assert!(app.ui.node(list).scroll[1] > rest, "off, the swipe scrolled the list");
 	}
 }

@@ -1471,10 +1471,13 @@ fn session_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 /// switcher order.
 fn other_spaces(app: &Tern, pane: u64) -> Vec<&crate::session::Space> {
 	let s = &app.session;
-	s.host_spaces(crate::session::hosts::host_of(pane))
+	let mut out: Vec<_> = s
+		.host_spaces(crate::session::hosts::host_of(pane))
 		.into_iter()
 		.filter(|space| space.id != s.space)
-		.collect()
+		.collect();
+	out.sort_by_key(|space| s.switcher_rank(space.id));
+	out
 }
 
 /// Rebuilds the list.

@@ -387,6 +387,8 @@ pub enum Command {
 	ShowCommands,
 	/// Open a file (the palette's Files scope).
 	OpenFile,
+	/// Find text in the focused pane's project (the palette's Search scope).
+	SearchProject,
 	/// Open a new note (Markdown kept with the session) beside the
 	/// focused block.
 	NewNote,
@@ -460,7 +462,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 217] = [
+	pub const ALL: [Self; 218] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -648,6 +650,7 @@ impl Command {
 		Self::Devtools,
 		Self::ShowCommands,
 		Self::OpenFile,
+		Self::SearchProject,
 		Self::NewNote,
 		Self::SessionNote,
 		Self::PaneNote,
@@ -870,6 +873,7 @@ impl Command {
 			Self::Screenshot => "Screenshot",
 			Self::ShowCommands => "Show all commands",
 			Self::OpenFile => "Open file…",
+			Self::SearchProject => "Search in project…",
 			Self::NewNote => "New note",
 			Self::SessionNote => "Session note",
 			Self::PaneNote => "Block note",
@@ -919,6 +923,7 @@ impl Command {
 	pub const fn keywords(self) -> &'static [&'static str] {
 		match self {
 			Self::Help => &["docs", "manual", "guide"],
+			Self::SearchProject => &["find in files", "grep", "text"],
 			Self::ReleaseNotes => &["changelog", "updates", "version", "news"],
 			Self::NextTabAcross | Self::PrevTabAcross => &["session"],
 			Self::NewCarlyBlock => &["chat", "messages", "assistant"],
@@ -1125,6 +1130,7 @@ impl Command {
 			Self::Screenshot => "screenshot",
 			Self::ShowCommands => "show_commands",
 			Self::OpenFile => "open_file",
+			Self::SearchProject => "search_project",
 			Self::NewNote => "new_note",
 			Self::SessionNote => "session_note",
 			Self::PaneNote => "pane_note",
@@ -1359,6 +1365,7 @@ impl Command {
 			Self::Screenshot => Icon::Image,
 			Self::ShowCommands => Icon::Slash,
 			Self::OpenFile => Icon::File,
+			Self::SearchProject => Icon::Search,
 			Self::NewNote | Self::SessionNote | Self::PaneNote => Icon::Pen,
 			Self::ReopenNote => Icon::Rewind,
 			Self::Save | Self::SaveAs => Icon::Save,
@@ -2165,6 +2172,10 @@ impl Command {
 			},
 			Self::OpenFile => {
 				palette::open_scope(app, palette::Scope::Files);
+				return;
+			},
+			Self::SearchProject => {
+				palette::open_scope(app, palette::Scope::Search);
 				return;
 			},
 			Self::NewNote => {

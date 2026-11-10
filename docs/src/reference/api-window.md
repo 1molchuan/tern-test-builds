@@ -660,6 +660,8 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `session_ended` | `({session, name, shown}, cx)`: a session went away (closed here, elsewhere or by `tern kill session`, or ended by an `--end-on-success` block that exited 0); when it was the one shown (`shown`), the window already shows the session it showed before |
 | `budget` | `({hook, state, ms?, paused_ms?}, cx)`: one of this plugin's own hooks paused for running over its budget (`state = "paused"`, its budget `ms`, the pause `paused_ms`) or resumed (`state = "resumed"`) |
 | `canvas_action` | `(ev: CanvasAction, cx) -> boolean?`, only for canvases owned by this plugin |
+| `process_exit` | `({pid, status, stdout, stderr, timed_out}, cx)`: a `tern.process.run` child a previous VM of this plugin in this window started ended after that VM was gone ([Events](events.md#unload-and-process_exit)) |
+| `unload` | `(cx)`: a reload is about to replace this plugin's VM in this window, or the plugin is being turned off |
 
 Raises ``tern.on: unknown window event `<name>` ``. Hook names are the event
 names. [Events](events.md#window-events) covers when each fires and in what

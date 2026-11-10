@@ -1636,6 +1636,10 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			watched(app, doc, stat);
 			false
 		},
+		FileEvent::Found { ticket, root, files, done, capped } => {
+			super::palette::found(app, ticket, &root, files, done, capped);
+			false
+		},
 		FileEvent::Stat { ticket, stat, .. } => {
 			if let Some(at) = app.files.stats.iter().position(|(t, _)| *t == ticket) {
 				let (_, reply) = app.files.stats.swap_remove(at);
@@ -1871,6 +1875,9 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			true
 		},
 		FileEvent::Failed { ticket, error } => {
+			if super::palette::search_failed(app, ticket, &error) {
+				return false;
+			}
 			if let Some(at) = app.files.stats.iter().position(|(t, _)| *t == ticket) {
 				let (_, reply) = app.files.stats.swap_remove(at);
 				reply(app, Err(error));
@@ -3508,6 +3515,22 @@ pub fn stat(
 	let ticket = app.files.client.stat(file);
 	let reply: StatReply = Box::new(reply);
 	app.files.stats.push((ticket, reply));
+}
+
+/// Finds `query` in the project holding `dir` on `host` through its hub
+/// ([`client::Files::search`]), ending the search before; the finds go to
+/// [`super::palette::found`].
+pub(super) fn search(app: &mut Tern, host: HostId, dir: &Path, query: &str) -> u64 {
+	let ticket = app.files.client.search(host, dir, query);
+	// A search that fails at once (no link, an old daemon) is heard on the
+	// next poll.
+	app.files.waker.wake();
+	ticket
+}
+
+/// Stops search `ticket` ([`search`]).
+pub(super) fn end_search(app: &mut Tern, ticket: u64) {
+	app.files.client.end_search(ticket);
 }
 
 /// Reads `file` whole through its host's hub for block `block`: the bytes,
@@ -5576,6 +5599,43 @@ mod tests {
 	/// Handle `h`'s text.
 	fn text_of(app: &Tern, h: DocHandle) -> Option<String> {
 		document(app, h)?.text.map(|t| t.to_string())
+	}
+
+	/// The palette's Search scope finds a line through the hub, marks the
+	/// match and opens the file at it.
+	#[test]
+	fn project_search_lists_matching_lines_and_opens_the_file_at_one() {
+		use super::super::palette::{self, Scope};
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let hub = hub();
+		let (mut app, _) = window_on(&hub, dir.path());
+		file_in(dir.path(), "notes.txt", "alpha\nbeta needle\n");
+		palette::open_scope(&mut app, Scope::Search);
+		palette::set_query(&mut app, "needle");
+		let deadline = Instant::now() + Duration::from_secs(10);
+		let rows = loop {
+			poll(&mut app);
+			let rows = palette::find(&mut app, Scope::Search, "needle");
+			if !rows.is_empty() {
+				break rows;
+			}
+			assert!(Instant::now() < deadline, "gave up waiting for the search");
+			thread::sleep(Duration::from_millis(5));
+		};
+		let row = &rows[0];
+		assert_eq!(rows.len(), 1);
+		assert_eq!((row.group.as_str(), row.label.as_str()), ("notes.txt", "beta needle"));
+		assert_eq!((row.sub.as_str(), &row.marks[..]), ("line 2", &[5, 6, 7, 8, 9, 10][..]));
+		palette::run_found(&mut app, row, "needle");
+		let opened = app
+			.session
+			.panes
+			.iter()
+			.filter_map(Pane::file)
+			.find(|b| b.file.name() == "notes.txt")
+			.expect("the file opened");
+		assert_eq!(opened.goto, Some((1, 5)));
 	}
 
 	/// One block holds a document on each of two files, each saving its

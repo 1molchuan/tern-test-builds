@@ -214,7 +214,15 @@ impl App {
 	/// The scenario pen touching with `pressure` (0 hovering), tilted
 	/// `[tiltX, tiltY]` degrees.
 	const fn pen_pointer(pressure: f32, tilt: [f32; 2]) -> Pointer {
-		Pointer { kind: PointerType::Pen, id: PEN_ID, pressure, tilt, primary: true, eraser: false }
+		Pointer {
+			kind: PointerType::Pen,
+			id: PEN_ID,
+			pressure,
+			tilt,
+			primary: true,
+			eraser: false,
+			activating: false,
+		}
 	}
 
 	/// The pen down, or the error a command that needs it down gives.

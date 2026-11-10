@@ -82,13 +82,17 @@ pub(super) fn bound_transcript(exporter: &[u8; 32], user: &str, key: &str) -> Ve
 	stencil_net::proof::ssh::transcript(&BOUND, exporter, exporter, user, key)
 }
 
+/// How many tunnel streams (`super::tunnel`) a client may have open toward
+/// the host at once: its pages' connections beyond them wait their turn.
+pub(super) const TUNNELS: u32 = 256;
+
 /// Tern's QUIC settings with idle timeout `idle`: [`ALPN_BOUND`] then
 /// [`ALPN`] (only [`ALPN`] without `bound`, as builds before the bound
 /// login), 0-RTT both ways (the first flight carries only the client's
 /// hello; nothing acts on it before the exporter-bound proof), and one
-/// control stream per client toward the host plus one spare (the host
-/// opens the rest); the congestion controller [`CONGESTION_ENV`] picks
-/// ([`congestion`]).
+/// control stream per client toward the host plus one spare and
+/// [`TUNNELS`] tunnel streams (the host opens the rest); the congestion
+/// controller [`CONGESTION_ENV`] picks ([`congestion`]).
 pub(super) fn tls(idle: Duration, bound: bool) -> TlsOpts {
 	TlsOpts {
 		alpns: if bound {
@@ -97,7 +101,7 @@ pub(super) fn tls(idle: Duration, bound: bool) -> TlsOpts {
 			vec![ALPN]
 		},
 		idle,
-		bidi: 2,
+		bidi: 2 + TUNNELS,
 		uni: 0,
 		early_data: true,
 		client_auth: ClientAuth::Off,
@@ -144,7 +148,7 @@ mod tests {
 		let opts = tls(Duration::from_secs(30), false);
 		assert_eq!(
 			(opts.alpns, opts.bidi, opts.uni, opts.early_data),
-			(vec![&b"tern"[..]], 2, 0, true)
+			(vec![&b"tern"[..]], 2 + TUNNELS, 0, true)
 		);
 	}
 }

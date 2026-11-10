@@ -41,7 +41,12 @@ use crate::{
 	manifest::Package,
 };
 
+pub(crate) mod children;
 mod os_time;
+
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+pub use children::Running;
+pub use children::{Children, ProcessExit};
 
 pub use crate::api::awaitable::Awaitable;
 
@@ -366,11 +371,21 @@ pub(crate) struct State {
 	pub(crate) callbacks: RefCell<HashMap<u64, (Function, u64)>>,
 	/// Processes and requests that ended on their threads.
 	pub(crate) finished: Arc<Mutex<Vec<Finished>>>,
+	/// The plugin's children this VM's processes join, and the VM's serial
+	/// among the plugin's VMs ([`Vm::join`]).
+	children: RefCell<(Children, u64)>,
 	/// `kv.json` as this VM last read or wrote it.
 	pub(crate) kv: RefCell<crate::api::kv::Cache>,
 }
 
 impl State {
+	/// The plugin's children the processes this VM starts join, and the
+	/// VM's serial among the plugin's VMs.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	pub(crate) fn children(&self) -> (Children, u64) {
+		self.children.borrow().clone()
+	}
+
 	/// A fresh timer or callback id.
 	pub(crate) fn id(&self) -> u64 {
 		let id = self.next_id.get() + 1;
@@ -482,6 +497,10 @@ impl Vm {
 			tracing::warn!(plugin = setup.owner.id, %error, "cannot create the VM data directory");
 		}
 		let jit = codegen();
+		// Its own until the owner shares the plugin's (`Vm::join`).
+		let children = Children::default();
+		let finished = Arc::default();
+		let serial = children.join(&finished, &setup.wake);
 		let state = Rc::new(State {
 			context: setup.context,
 			callback_scope: Cell::new(0),
@@ -513,7 +532,8 @@ impl Vm {
 			next_id: Cell::new(0),
 			timers: RefCell::default(),
 			callbacks: RefCell::default(),
-			finished: Arc::default(),
+			finished,
+			children: RefCell::new((children, serial)),
 			kv: RefCell::default(),
 		});
 
@@ -725,6 +745,27 @@ impl Vm {
 			Some((_, v)) => value.clone_into(v),
 			None => env.push((name.to_owned(), value.to_owned())),
 		}
+	}
+
+	/// Makes `children` the plugin's children this VM's `tern.process.run`
+	/// starts, and this VM the newest of the plugin's VMs sharing them: a
+	/// child whose VM is gone when it ends reaches this one through
+	/// [`Vm::exits`]. The owner passes the same set to every VM it makes for
+	/// the plugin, before it runs the entry.
+	pub fn join(&self, children: &Children) {
+		let serial = children.join(&self.state.finished, &self.state.wake);
+		let (own, own_serial) = self.state.children.replace((children.clone(), serial));
+		own.quit(own_serial);
+	}
+
+	/// The ends of children an earlier VM of the plugin started that ended
+	/// after it was gone (a reload, a daemon handover), oldest first; the
+	/// owner hands each to `tern.on("process_exit")`. None unless this is
+	/// the newest VM of the plugin's [`Children`].
+	#[must_use]
+	pub fn exits(&self) -> Vec<ProcessExit> {
+		let (children, serial) = &*self.state.children.borrow();
+		children.take(*serial)
 	}
 
 	/// Whether native code generation is active for this VM.
@@ -941,6 +982,8 @@ impl Vm {
 
 impl Drop for Vm {
 	fn drop(&mut self) {
+		let (children, serial) = &*self.state.children.borrow();
+		children.leave(*serial, &self.state.finished);
 		// Release callbacks while the VM is still open.
 		self.state.timers.borrow_mut().clear();
 		self.state.callbacks.borrow_mut().clear();

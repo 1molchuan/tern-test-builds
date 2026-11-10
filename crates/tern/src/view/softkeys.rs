@@ -16,8 +16,7 @@
 //!
 //! The key row (`esc tab ctrl alt ↑ ↓ | ~`, the arrows in a full-screen
 //! program) rides the keyboard only while a pane's input has the keys
-//! ([`key_row`]); a chat's composer gets `esc tab ⏎`, the last a newline
-//! that doesn't send. The phone shell
+//! ([`key_row`]); a chat's composer gets the plain keyboard. The phone shell
 //! draws it at the window's foot on the iOS app and Android alike, whose
 //! windows shrink above the keyboard ([`super::extrakeys`]); the web client,
 //! whose browser lays the keyboard over the page, has none. While the
@@ -66,10 +65,11 @@ pub struct SoftKeys {
 	pub extra: super::extrakeys::ExtraKeys,
 }
 
-/// Marks `#panel.ph-chat` while the focused pane is a chat, and
-/// `#panel.ph-typing` while a touch client types: typing engaged and what
-/// takes it ([`TYPING`]: a pane's input, a surface's field) holding focus
-/// (after each press and render).
+/// Marks `#panel.ph-chat` and `#panel.ph-typing` (after each press and render).
+///
+/// `ph-chat` holds while the focused pane is a chat; `ph-typing` while a
+/// touch client types: typing engaged and what takes it ([`TYPING`]: a
+/// pane's input, a surface's field) holding focus.
 pub fn sync(app: &mut Tern) {
 	let panel = app.regions.panel;
 	let typing = touch_client(app)
@@ -312,21 +312,15 @@ fn blur_field(app: &mut Tern) {
 }
 
 /// Whether the key row rides the keyboard: the focused pane's input has the
-/// keys (its cells, or a chat's composer, which [`chat_row`] gives its own
-/// caps), or its completion sheet, which they type on in, with nothing
-/// covering the pane.
+/// keys (or its completion sheet, which they type on in), with no chat over
+/// or under them.
 pub fn key_row(app: &Tern) -> bool {
 	let Some(grid) = app.session.focus_id().and_then(|id| app.stage.grid(id)) else {
 		return false;
 	};
-	(grid.focused(&app.ui) || completing(app)) && app.ui.children(grid.cover()).is_empty()
-}
-
-/// Whether the key row is a chat's (`esc tab ⏎`): the focused pane, whose
-/// input has the keys ([`key_row`]), is a chat, so they go to its composer
-/// (a `/` or `@` completion's Tab, a newline).
-pub const fn chat_row(app: &Tern) -> bool {
-	app.softkeys.chat
+	(grid.focused(&app.ui) || completing(app))
+		&& !chat(&app.ui, grid.root())
+		&& app.ui.children(grid.cover()).is_empty()
 }
 
 /// Whether the completion sheet (`super::complete`) holds focus.
@@ -341,7 +335,6 @@ pub fn state(app: &Tern) -> Value {
 	json!({
 		"typing": app.softkeys.engaged,
 		"key_row": key_row(app),
-		"chat_row": key_row(app) && chat_row(app),
 		"extra_keys": super::extrakeys::state(app),
 	})
 }
@@ -533,37 +526,5 @@ mod tests {
 		super::sync(&mut app);
 		assert!(app.softkeys.typing, "the field types");
 		assert!(app.ui.has_class(app.regions.panel, "ph-typing"));
-	}
-
-	/// A chat's composer with a `/` completion open gets the key row, Tab
-	/// in it, as its chat layer (`esc tab ⏎`).
-	#[test]
-	#[cfg(not(target_arch = "wasm32"))]
-	fn a_chat_with_a_completion_open_shows_the_key_row() {
-		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
-		app.ui.set_viewport(390.0, 844.0, 1.0);
-		phone::Script::Phone(None)
-			.run(&mut app)
-			.expect("the phone client");
-		app.render();
-		let id = app.session.focus_id().expect("a pane");
-		let (dock, input) = {
-			let grid = app.stage.grid(id).expect("its grid");
-			(grid.dock(), grid.input())
-		};
-		let ui = &mut app.ui;
-		ui!(ui, dock =>
-			<div class="sf-region sf-dock">
-				<div data-role="omp.editor"/>
-				<div data-role="omp.autocomplete"/>
-			</div>
-		);
-		app.softkeys.engaged = true;
-		app.ui.focus(input);
-		super::sync(&mut app);
-		assert!(super::key_row(&app) && super::chat_row(&app), "the chat's key row");
-		let state = super::super::extrakeys::state(&app);
-		assert_eq!(state["shown"], true);
-		assert_eq!(state["layer"], "chat");
 	}
 }

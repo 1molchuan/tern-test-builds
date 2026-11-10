@@ -41,7 +41,12 @@
 //! without the focus (and not `readonly`) it asks the program for the keys
 //! with a `focus` event instead. A double click selects the word under it
 //! in the text itself, whole wherever the caret or a decoration splits its
-//! drawing, and dragging on extends that selection by words. Undo goes to
+//! drawing, and dragging on extends that selection by words. A finger's
+//! long press in the focused field (not `readonly`) is the field's, not the
+//! pane's context menu: it puts the caret under the finger (a native
+//! selection stays), dragging on moves the caret through the text, and a
+//! lift that did not drag asks the host for the field's menu
+//! ([`crate::Output::FieldMenu`]). Undo goes to
 //! the program as an `undo` event: the text's history is the program's. On
 //! a phone ⌫ at the end of a token omp styles `strong` (a file reference,
 //! a mention, a skill) deletes the whole token, as omp's own editor does.
@@ -134,7 +139,7 @@ use crate::{
 	},
 	props::Props,
 	text::{self, Span},
-	view::{self, Cx, FitWhen, LocalKey, Mounted, Pass, State},
+	view::{self, Cx, FitWhen, LocalKey, Mounted, Output, Pass, State},
 };
 
 /// A decoration in UTF-16 offsets (`decor` entries).
@@ -393,6 +398,8 @@ struct Ed {
 	/// The word (text bytes) a double click selected, while its button
 	/// stays down: moves extend the selection from it by words.
 	word:     Option<(usize, usize)>,
+	/// A finger held in the focused field ([`hold`]), until it lifts.
+	hold:     Option<Hold>,
 	/// The x (viewport px) a run of ↑/↓ keeps to.
 	goal:     Option<f32>,
 	/// How far the caret is drawn from where it is laid out (px,
@@ -422,6 +429,16 @@ struct Ed {
 	reveal:   Option<bool>,
 	/// The node's local-state identity while secret (the eye's choice).
 	key:      Option<LocalKey<'static>>,
+}
+
+/// A finger's long press in the focused field ([`hold`]).
+#[derive(Clone, Copy)]
+struct Hold {
+	/// Where the long press fired (viewport px).
+	at:      [f32; 2],
+	/// The finger moved past the touch slop since: it drags the caret, and
+	/// its lift asks for no menu.
+	dragged: bool,
 }
 
 /// Where an editor's text is drawn, for the host's text system
@@ -750,12 +767,16 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let el = m.el;
 	if pass.first {
 		let id = node.id().to_owned();
-		let (down, moved, canceled) = (id.clone(), id.clone(), id.clone());
+		let (down, held, moved, canceled) = (id.clone(), id.clone(), id.clone(), id.clone());
 		cx.on(el, EventKind::PointerDown, move |st, ui, ev| pointer_down(st, ui, ev, &down));
+		// Before the node's own `menu` actions.
+		cx.on_capture(el, EventKind::PointerDown, move |st, ui, ev| hold(st, ui, ev, &held));
 		cx.on(el, EventKind::PointerMove, move |st, ui, ev| pointer_move(st, ui, ev, &moved));
 		cx.on(el, EventKind::PointerCancel, move |st, _, _| {
 			if let Some(m) = st.nodes.get_mut(&canceled) {
-				m.state::<Ed>().word = None;
+				let ed = m.state::<Ed>();
+				ed.word = None;
+				ed.hold = None;
 			}
 		});
 		let clicked = id.clone();
@@ -1568,10 +1589,123 @@ fn pointer_down<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: 
 	ed.reselect(ui, el);
 }
 
-/// The pointer moved over editor `id`: while a double click's button stays
-/// down, the selection runs from its word through the word under the
-/// pointer.
-fn pointer_move<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) {
+/// A secondary press in editor `id`: a finger's long press (the context
+/// menu's press of `stencil_ui`'s touch rules) in the focused field, unless
+/// `readonly` or on an addon's button, is the field's own, not the pane's
+/// context menu. It puts the caret under the finger unless text is selected
+/// natively (for the menu to cut or copy); moves past the touch slop drag
+/// the caret ([`drag_hold`]), and a lift without them asks the host for the
+/// field's menu ([`Output::FieldMenu`], [`pointer_up`]). Without native
+/// editing the caret stays where the program has it.
+fn hold<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
+	// The finger's own press is still down (an assistive context menu
+	// request has none).
+	if ev.button != PointerButton::Secondary
+		|| !ui.direct(ev.pointer)
+		|| ui.input().pressed() != Some(PointerButton::Primary)
+		|| st.focus.as_deref() != Some(id)
+	{
+		return;
+	}
+	let Some(m) = st.nodes.get_mut(id) else {
+		return;
+	};
+	if ui.has_class(m.el, "readonly") || part_at(ui, m.el, ev.target).is_some() {
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	// The finger's moves and lift come here wherever it goes.
+	ui.set_pointer_capture(m.el);
+	let ed = m.state::<Ed>();
+	ed.word = None;
+	ed.hold = Some(Hold { at: [ev.x, ev.y], dragged: false });
+	let selected = ed.sel.is_some_and(|s| !s.is_empty());
+	if st.native_edit && !selected {
+		caret_under(st, ui, id, [ev.x, ev.y]);
+	}
+}
+
+/// The finger holding editor `id` ([`hold`]) moved: once past the touch
+/// slop from where it held, it drags the caret, which follows it to the
+/// text under it. Its moves are the field's (the pane would pan under
+/// them). Whether a hold is under way.
+fn drag_hold<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) -> bool {
+	let slop = ui.host_config().tuning.touch_slop;
+	let Some(hold) = st
+		.nodes
+		.get_mut(id)
+		.and_then(|m| m.state::<Ed>().hold.as_mut())
+	else {
+		return false;
+	};
+	let [x, y] = hold.at;
+	hold.dragged |= (ev.x - x).hypot(ev.y - y) > slop;
+	let dragged = hold.dragged;
+	ev.stop();
+	if dragged && st.native_edit {
+		caret_under(st, ui, id, [ev.x, ev.y]);
+	}
+	true
+}
+
+/// Puts editor `id`'s caret at the text under viewport point `at`
+/// ([`place`]), drawn there at once, and sends the program its `edit`
+/// event when it moved. Nothing off the text, before it is drawn, or while
+/// the program edits modally.
+fn caret_under<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, at: [f32; 2]) {
+	let Some(m) = st.nodes.get_mut(id) else {
+		return;
+	};
+	let el = m.el;
+	let ed = m.state::<Ed>();
+	let (Some(flow), Some(d), false) = (ed.text, &ed.drawn, ed.modal) else {
+		return;
+	};
+	let text = d.text.clone();
+	let Some(runs) = runs(ui, flow, text.len()) else {
+		return;
+	};
+	let Some(b) = ui.text_position_at(at).and_then(|p| byte_at(&runs, p)) else {
+		return;
+	};
+	let event = place(ed, id, text, b, ui.now);
+	ed.goal = None;
+	ed.reselect(ui, el);
+	if let Some(event) = event {
+		st.event(event);
+	}
+	st.refit.push(id.to_owned());
+	st.dirty = true;
+}
+
+/// Puts editor `id`'s caret at byte `b` of `text` (the text drawn), as a
+/// click does: the native selection goes, and the `edit` event moving the
+/// program's caret is returned when it moved. Typing the program has yet
+/// to show leaves the caret in a text it will not hold: the event goes as
+/// before (its `len` lets the program drop it), expecting nothing.
+fn place(ed: &mut Ed, id: &str, text: String, b: usize, now: f64) -> Option<Value> {
+	let at = byte_to_utf16(&text, b);
+	ed.sel = None;
+	let expected = ed.echo(now).filter(|e| e.text == text);
+	if at == expected.as_ref().map_or(ed.cursor, |e| e.cursor) {
+		return None;
+	}
+	ed.cursor = at;
+	let event = edit_event(id, &text, (at, at), "", at);
+	if expected.is_some() {
+		ed.expect(Echo { text, cursor: at }, now);
+	}
+	Some(event)
+}
+
+/// The pointer moved over editor `id`: a finger holding it drags the caret
+/// ([`drag_hold`]); while a double click's button stays down, the selection
+/// runs from its word through the word under the pointer.
+fn pointer_move<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: &str) {
+	if drag_hold(st, ui, ev, id) {
+		return;
+	}
 	let Some(m) = st.nodes.get_mut(id) else {
 		return;
 	};
@@ -1587,12 +1721,25 @@ fn pointer_move<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str
 }
 
 /// A primary press ending in editor `id`: on a field without the focus it
-/// asks the program for it (the `focus` event); on the focused one, text
-/// selected by dragging (or a triple click) inside it becomes its native
-/// selection, a double click keeps the words it selected ([`pointer_down`])
-/// and a plain click places the program's caret.
+/// first asks the program for it (the `focus` event). Then text selected by
+/// dragging (or a triple click) inside it becomes its native selection, a
+/// double click keeps the words it selected ([`pointer_down`]) and a plain
+/// click places the program's caret, except on the click that activated the
+/// window ([`Pointer::activating`](stencil_ui::Pointer::activating)). A
+/// finger that held the field ([`hold`]) and did not drag asks the host for
+/// the field's menu where it lifts.
 fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) {
 	if ev.button != PointerButton::Primary {
+		return;
+	}
+	if let Some(hold) = st
+		.nodes
+		.get_mut(id)
+		.and_then(|m| m.state::<Ed>().hold.take())
+	{
+		if !hold.dragged {
+			st.out.push(Output::FieldMenu { x: ev.x, y: ev.y });
+		}
 		return;
 	}
 	// A press of an addon's button is its click's ([`click`]).
@@ -1615,12 +1762,13 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 			.nodes
 			.get(id)
 			.is_some_and(|m| ui.has_class(m.el, "readonly"));
-		if !readonly {
-			st.event(json!({ "ev": "focus", "id": id }));
+		if readonly {
+			return;
 		}
-		return;
+		st.event(json!({ "ev": "focus", "id": id }));
 	}
-	if !st.native_edit {
+	// The click that brought the window forward (macOS) only focuses.
+	if !st.native_edit || ev.pointer.activating {
 		return;
 	}
 	let Some(m) = st.nodes.get_mut(id) else {
@@ -1660,19 +1808,7 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 		.text_position_at([ev.x, ev.y])
 		.and_then(|p| byte_at(&runs, p))
 	{
-		let at = byte_to_utf16(&text, b);
-		ed.sel = None;
-		// Typing the program has yet to show leaves the click in a text it
-		// will not hold: the event goes as before (its `len` lets the program
-		// drop it), expecting nothing.
-		let expected = ed.echo(now).filter(|e| e.text == text);
-		if at != expected.as_ref().map_or(ed.cursor, |e| e.cursor) {
-			ed.cursor = at;
-			event = Some(edit_event(id, &text, (at, at), "", at));
-			if expected.is_some() {
-				ed.expect(Echo { text, cursor: at }, now);
-			}
-		}
+		event = place(ed, id, text, b, now);
 	} else {
 		return;
 	}

@@ -1054,6 +1054,31 @@ fn an_input_deletes_to_its_end_and_ignores_yank() {
 	assert_eq!(app.ui.input_value(input), "hello ");
 }
 
+/// The click that brought the window forward (macOS) focuses without moving
+/// a field's caret; the next click places it.
+#[test]
+fn the_window_activating_click_leaves_a_fields_caret() {
+	let (mut app, input) = field_app();
+	send(&mut app, InputEvent::Text("hello".into()), None);
+	app.ui.update(0.0);
+	let click = |app: &mut App, activating: bool| {
+		let pointer = Pointer { activating, ..Pointer::MOUSE };
+		let button = PointerButton::Primary;
+		let mods = Modifiers::default();
+		send(
+			app,
+			InputEvent::PointerDown { x: 1.0, y: 1.0, button, clicks: 1, pointer, mods },
+			Some(input),
+		);
+		send(app, InputEvent::PointerUp { x: 1.0, y: 1.0, button, pointer, mods }, Some(input));
+	};
+	click(&mut app, true);
+	assert_eq!(caret(&app, input), (5, 5));
+	assert_eq!(app.ui.focused(), Some(input));
+	click(&mut app, false);
+	assert_ne!(caret(&app, input), (5, 5), "a later click places the caret");
+}
+
 #[test]
 fn field_typing_word_motion_and_grapheme_deletion() {
 	let (mut app, input) = field_app();
@@ -3089,12 +3114,13 @@ fn pointer_events_carry_their_pointer_and_mouse_pressure() {
 
 	app.log.clear();
 	let pen = Pointer {
-		kind:     PointerType::Pen,
-		id:       7,
-		pressure: 0.3,
-		tilt:     [10.0, -5.0],
-		primary:  true,
-		eraser:   false,
+		kind:       PointerType::Pen,
+		id:         7,
+		pressure:   0.3,
+		tilt:       [10.0, -5.0],
+		primary:    true,
+		eraser:     false,
+		activating: false,
 	};
 	let mods = Modifiers::default();
 	let at = |pointer| InputEvent::PointerDown {

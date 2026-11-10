@@ -18,7 +18,9 @@ use std::{path::PathBuf, sync::Arc};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use serde_json::Value;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-use stencil_plugins::host::{BlockLaunch, HostEvent, Out, PaneInfo, Runtime, SpawnSpec, Target};
+use stencil_plugins::host::{
+	BlockLaunch, HostEvent, Origin, Out, PaneInfo, Runtime, SpawnSpec, Target,
+};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use stencil_term::{Inbox, Screen, Terminal, surface::SurfaceId};
 
@@ -339,20 +341,49 @@ impl Daemon {
 			.unwrap_or_else(|| stencil_plugins::catalog::Catalog::default().to_json())
 	}
 
-	/// Pane `pane`'s lens block `block` heard `event` (JSON) from a window:
-	/// to the plugin whose lens it shows, with what the block keeps for a
-	/// worker that never saw its capture (after a reload or a restart).
-	pub(super) fn block_event(&self, pane: u64, block: u32, event: String) {
+	/// Pane `pane`'s lens block `block` heard `event` (JSON) from window
+	/// `from`: to the plugin whose lens it shows, with what the block keeps
+	/// for a worker that never saw its capture (after a reload or a restart).
+	pub(super) fn block_event(&self, from: u64, pane: u64, block: u32, event: String) {
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		if let Some(plugins) = &self.plugins {
 			let seed = SurfaceId::new(block)
 				.zip(self.panes.get(&pane))
 				.and_then(|(key, p)| p.term.screen().surfaces().get(key))
 				.and_then(crate::plugins::lens_seed);
-			plugins.lens_event(pane, block, event, seed);
+			plugins.lens_event(pane, block, event, seed, self.origin(from));
 		}
 		#[cfg(any(target_os = "ios", target_os = "android"))]
-		let _ = (pane, block, event);
+		let _ = (from, pane, block, event);
+	}
+
+	/// Writes the keys window `from` typed to pane `pane`'s program; a
+	/// plugin block hears which window they came from.
+	pub(super) fn input(&mut self, from: u64, pane: u64, bytes: &[u8]) {
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		let origin = self.origin(from);
+		let Some(p) = self.panes.get_mut(&pane) else {
+			return;
+		};
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		if let Some(plugins) = &self.plugins {
+			plugins.set_origin(origin);
+			p.input(bytes);
+			plugins.set_origin(None);
+			return;
+		}
+		#[cfg(any(target_os = "ios", target_os = "android"))]
+		let _ = from;
+		p.input(bytes);
+	}
+
+	/// Client `from` as the window plugin handlers act in.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	fn origin(&self, from: u64) -> Option<Origin> {
+		self
+			.clients
+			.get(&from)
+			.map(|client| Origin { conn: from, window: client.window.clone() })
 	}
 
 	/// Sends `reply` to every welcomed window, whatever its key (not
@@ -362,6 +393,22 @@ impl Daemon {
 		for client in self.clients.values() {
 			if client.ready
 				&& client.kind != ClientKind::Cli
+				&& let Some(frame) = frame.get_or_insert_with(|| super::framed(reply))
+			{
+				let _ = client.tx.send(frame.clone());
+			}
+		}
+	}
+
+	/// Sends `reply` to every welcomed window of window key `key` (not
+	/// scripts).
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	fn tell_window_key(&self, key: &str, reply: &Reply) {
+		let mut frame = None;
+		for client in self.clients.values() {
+			if client.ready
+				&& client.kind != ClientKind::Cli
+				&& client.window == key
 				&& let Some(frame) = frame.get_or_insert_with(|| super::framed(reply))
 			{
 				let _ = client.tx.send(frame.clone());
@@ -429,6 +476,14 @@ impl Daemon {
 				match to {
 					Target::Pane(pane) => self.tell_pane(pane, &reply),
 					Target::All => self.tell_windows(&reply),
+					Target::Client { pane, conn } => {
+						if self.clients.contains_key(&conn) {
+							self.send(conn, &reply);
+						} else if let Some(pane) = pane {
+							self.tell_pane(pane, &reply);
+						}
+					},
+					Target::Window { key, .. } => self.tell_window_key(&key, &reply),
 				}
 			},
 			Out::PaneWrite { pane, bytes } => {

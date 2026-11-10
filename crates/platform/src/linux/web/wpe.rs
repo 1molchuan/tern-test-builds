@@ -30,7 +30,7 @@
 use std::{
 	cell::{Cell, RefCell},
 	collections::HashMap,
-	ffi::{CStr, c_char, c_int, c_void},
+	ffi::{CStr, c_char, c_int, c_uint, c_void},
 	path::Path,
 	process::{Command, Stdio},
 	rc::Rc,
@@ -49,7 +49,7 @@ use super::{
 	webkit::{self, Report, View},
 	wpe_platform::{self, Platform},
 };
-use crate::{PointerButton, WebInspector, WebStore, linux::now};
+use crate::{PointerButton, WebInspector, WebProxy, WebStore, linux::now};
 
 api! {
 	/// libwpe (reached through WebKit, which links it).
@@ -123,6 +123,13 @@ api! {
 	/// The legacy API's view backend (WPE WebKit built with libwpe).
 	struct Legacy {
 		fn webkit_web_view_backend_new(*mut c_void, Option<Destroy>, *mut c_void) -> *mut c_void;
+	}
+}
+
+api! {
+	/// WPE WebKit's setter of a network session's proxy.
+	struct WpeProxy {
+		fn webkit_network_session_set_proxy_settings(*mut c_void, c_uint, *mut c_void);
 	}
 }
 
@@ -334,6 +341,8 @@ pub struct Engine {
 	/// Network sessions of the persistent stores, by directory
 	/// ([`store_dir`]; kept for the process's life).
 	sessions: RefCell<HashMap<String, usize>>,
+	/// Its network proxy settings, when it has them.
+	proxy:    Option<(webkit::ProxyApi, WpeProxy)>,
 }
 
 /// What WPE WebKit's pages draw into and take input through.
@@ -380,7 +389,11 @@ impl Engine {
 				Backend::Platform(Platform::load(lib, caps, new, &glib)?)
 			},
 		};
-		Ok(Self { glib, webkit, wpe_kit, new, backend, sessions: RefCell::default() })
+		let proxy = webkit::ProxyApi::load(lib)
+			.and_then(|settings| Ok((settings, WpeProxy::load(lib)?)))
+			.inspect_err(|why| tracing::debug!(error = %why, "WPE WebKit proxies no page"))
+			.ok();
+		Ok(Self { glib, webkit, wpe_kit, new, backend, sessions: RefCell::default(), proxy })
 	}
 
 	/// GLib.
@@ -501,6 +514,20 @@ impl Engine {
 		session
 	}
 
+	/// Sends network `session`'s connections through `proxy`.
+	fn route(&self, session: *mut c_void, proxy: WebProxy<'_>) {
+		let Some((settings, set)) = &self.proxy else {
+			tracing::warn!("this WPE WebKit cannot proxy a page; it loads directly");
+			return;
+		};
+		webkit::with_proxy(settings, proxy, |raw| {
+			// SAFETY: a live session and settings, which it copies.
+			unsafe {
+				(set.webkit_network_session_set_proxy_settings)(session, webkit::PROXY_CUSTOM, raw);
+			}
+		});
+	}
+
 	/// Erases every cookie, storage and cache entry of the persistent store
 	/// kept in `dir` ([`store_dir`]), then runs `then`.
 	pub fn clear(&'static self, dir: &str, then: impl FnOnce() + 'static) {
@@ -511,11 +538,13 @@ impl Engine {
 		webkit::clear_data(&self.webkit, &self.glib, manager, DATA_ALL, then);
 	}
 
-	/// A page keeping its data in `store`: its persistent session, or an
-	/// ephemeral one of its own.
+	/// A page keeping its data in `store` (its persistent session, or an
+	/// ephemeral one of its own), loading through `proxy` when given (set
+	/// on that session).
 	pub fn page(
 		&'static self,
 		store: WebStore<'_>,
+		proxy: Option<WebProxy<'_>>,
 		report: Report,
 		sink: Sink,
 	) -> Result<Page, String> {
@@ -546,7 +575,7 @@ impl Engine {
 				let view_backend = unsafe {
 					(legacy.webkit_web_view_backend_new)(backend, Some(backend_destroyed), data)
 				};
-				let raw = self.web_view(store, c"backend", view_backend)?;
+				let raw = self.web_view(store, proxy, c"backend", view_backend)?;
 				let surface = FdoSurface {
 					wpe,
 					fdo,
@@ -559,7 +588,7 @@ impl Engine {
 				(raw, Surface::Fdo(surface))
 			},
 			Backend::Platform(platform) => {
-				let raw = self.web_view(store, c"display", platform.display())?;
+				let raw = self.web_view(store, proxy, c"display", platform.display())?;
 				match platform.surface(&self.glib, raw, sink) {
 					Ok(surface) => (raw, Surface::Platform(surface)),
 					Err(e) => {
@@ -582,11 +611,13 @@ impl Engine {
 	}
 
 	/// A web view drawing through `backend` (the construct property naming
-	/// it, and its value: a view backend or a display) and keeping its data
-	/// in `store`: its persistent session, or an ephemeral one of its own.
+	/// it, and its value: a view backend or a display), keeping its data
+	/// in `store` (its persistent session, or an ephemeral one of its own)
+	/// and loading through `proxy` when given.
 	fn web_view(
 		&self,
 		store: WebStore<'_>,
+		proxy: Option<WebProxy<'_>>,
 		backend: &CStr,
 		value: *mut c_void,
 	) -> Result<*mut c_void, String> {
@@ -596,6 +627,9 @@ impl Engine {
 			// SAFETY: a plain constructor; the reference is ours.
 			None => unsafe { (self.wpe_kit.webkit_network_session_new_ephemeral)() },
 		};
+		if let Some(proxy) = proxy {
+			self.route(session, proxy);
+		}
 		// SAFETY: the web view type with its construct properties, the list
 		// NUL-terminated; a view backend is handed over, a display referenced.
 		let raw = unsafe {

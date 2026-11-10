@@ -1212,6 +1212,10 @@ pub struct Settings {
 	/// and slides out while the pointer rests there (or the filter, ⌥'s tab
 	/// numbers or one of its menus needs it): `view::sidebar`.
 	pub tabs_autohide:           bool,
+	/// A wheel or trackpad scroll over the side tabs selects the next or
+	/// previous tab instead of scrolling them (Settings › Appearance ›
+	/// Scroll over side tabs to switch tabs): `view::vtabs`.
+	pub wheel_tabs:              bool,
 	/// Icons worn in place of programs' own on tabs, the palette's pane rows
 	/// and parked cards (Settings › Appearance › Program icons), by the
 	/// program's key (`codex`, `vim`: its icons' `data-program`) or its
@@ -1683,6 +1687,7 @@ impl Default for Settings {
 			omp_dir: String::new(),
 			tabs: TabOrientation::default(),
 			tabs_autohide: false,
+			wheel_tabs: false,
 			program_icons: BTreeMap::new(),
 			system_title_bar: false,
 			system_traffic_lights: true,

@@ -110,6 +110,26 @@ message GitBases {
   bool stage = 3;
 }
 
+// A line a project search found.
+message FoundLine {
+  // Its number (1-based).
+  uint32 number = 1;
+  // The first match's column (1-based, in characters).
+  uint32 column = 2;
+  // Its text without leading whitespace, cut around the first match when
+  // long.
+  string text = 3;
+  // The matches in `text`: start and end byte offsets, in pairs.
+  repeated uint32 ranges = 4;
+}
+
+// A file with lines a project search found.
+message FoundFile {
+  // Its path below the searched folder, `/`-separated.
+  string path = 1;
+  repeated FoundLine lines = 2;
+}
+
 // What a window asks a file hub.
 message Request {
   // Open `path` as text: `Reply.Meta` then `Reply.Chunk`s, or
@@ -204,6 +224,20 @@ message Request {
   message Unwatch {
     uint64 id = 1;
   }
+  // Find `query` in the files of the project holding `dir` (its
+  // repository's root, else `dir`): `Reply.Found` pieces, the last with
+  // `done`, or `Reply.Failed`. A window searches one thing at a time: a
+  // newer search of its connection ends the one before.
+  message Search {
+    uint64 id = 1;
+    // Absolute, or `~`/`~/…` for the hub user's home.
+    string dir = 2;
+    string query = 3;
+  }
+  // Stop search `id`; nothing more is heard of it.
+  message EndSearch {
+    uint64 id = 1;
+  }
 
 
   oneof kind {
@@ -220,6 +254,8 @@ message Request {
     Stage stage = 11;
     Watch watch = 12;
     Unwatch unwatch = 13;
+    Search search = 14;
+    EndSearch end_search = 15;
   }
 }
 
@@ -346,7 +382,7 @@ message Reply {
     uint64 handle = 1;
     string reason = 2;
   }
-  // A request (`Open`, `Resume`, `Bytes`) failed.
+  // A request (`Open`, `Resume`, `Bytes`, `Search`) failed.
   message Failed {
     uint64 id = 1;
     Error error = 2;
@@ -376,6 +412,17 @@ message Reply {
     // With `STAGED_FAILED`: why.
     string why = 4;
   }
+  // Files `Request.Search` found since its last piece.
+  message Found {
+    uint64 id = 1;
+    // The folder searched (`files`' paths are below it).
+    string root = 2;
+    repeated FoundFile files = 3;
+    // The search ended.
+    bool done = 4;
+    // It ended at a bound: the files are the first ones found.
+    bool capped = 5;
+  }
 
   oneof kind {
     Meta meta = 1;
@@ -390,5 +437,6 @@ message Reply {
     Failed failed = 10;
     Resumed resumed = 11;
     Git git = 12;
+    Found found = 13;
   }
 }

@@ -1011,15 +1011,21 @@ impl Host {
 	/// closing removes it. The default store is `WebKit`'s default website
 	/// data store, a named one a persistent store of its own (macOS 14 and
 	/// later; before, one kept for the process's life), a private page a
-	/// non-persistent store of its own.
+	/// non-persistent store of its own. With a `proxy` (macOS 14 and later)
+	/// the page loads through it, in a store of the proxy's realm beside
+	/// `store` (`WKWebsiteDataStore.proxyConfigurations`); older systems
+	/// load it directly.
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
 		url: &str,
 		rect: Rect,
 		store: crate::WebStore<'_>,
+		proxy: Option<crate::WebProxy<'_>>,
 	) -> WebViewId {
-		self.webviews.create(&self.view, url, rect.into(), store)
+		self
+			.webviews
+			.create(&self.view, url, rect.into(), store, proxy)
 	}
 
 	/// Erases every cookie, storage and cache entry of `store` (a private

@@ -84,6 +84,7 @@ pub fn pointer(event: &PointerEvent) -> Pointer {
 		tilt,
 		primary: event.is_primary(),
 		eraser: pen && is_eraser(event.button(), event.buttons()),
+		activating: false,
 	}
 }
 

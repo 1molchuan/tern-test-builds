@@ -340,3 +340,36 @@
 			color 0s;
 	}
 }
+
+/* ---------- the session daemon's card (view/daemon.rs, renew): it stays at
+   the foot of the stack until Restart or Later. Not a notification: no
+   press tint, a warning glyph in the icon slot, its text whole and its
+   buttons under it. */
+.tn-renew .tn-bn-card {
+	align-items: flex-start;
+	&:active {
+		background-image: linear-gradient(transparent, transparent);
+	}
+}
+.tn-renew-ic {
+	display: grid;
+	place-items: center;
+	color: var(--warn);
+	.ico {
+		width: 20px;
+		height: 20px;
+	}
+}
+.tn-renew-b {
+	margin-top: 2px;
+	font-size: 13px;
+	line-height: 17px;
+	letter-spacing: -0.003em;
+	color: var(--t2);
+}
+.tn-renew-do {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 10px;
+}

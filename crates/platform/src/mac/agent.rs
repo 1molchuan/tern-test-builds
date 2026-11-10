@@ -5,7 +5,7 @@
 //! does).
 
 use std::{
-	path::PathBuf,
+	path::{Path, PathBuf},
 	process::{Command, Stdio},
 };
 
@@ -57,7 +57,33 @@ pub fn process(agent: &Agent) -> Result<Option<u32>, AgentError> {
 /// See [`crate::start_agent`].
 pub fn start(agent: &Agent) -> Result<(), AgentError> {
 	let label = enable(agent)?;
+	if agent.helper {
+		reload_moved(agent, &label)?;
+	}
 	kickstart(&label)
+}
+
+/// Has launchd load helper agent `agent` ([`Agent::helper`], job `label`)
+/// again when its job runs no process and runs a program outside the
+/// app's helper: launchd keeps a job as it was loaded, from a bundle
+/// before the agent moved into the helper, until the job is unloaded (at
+/// logout, or as it is unregistered).
+fn reload_moved(agent: &Agent, label: &str) -> Result<(), AgentError> {
+	let Some(description) = describe(label) else {
+		return Ok(());
+	};
+	let helper = Path::new(&crate::helper_bundle(crate::app_identity())).join("Contents/MacOS");
+	let moved = job_program(&description).is_some_and(|program| {
+		!Path::new(program)
+			.parent()
+			.is_some_and(|dir| dir.ends_with(&helper))
+	});
+	if !moved || job_pid(&description).is_some() {
+		return Ok(());
+	}
+	tracing::info!(label, "launch agent predates the app's helper; registering it again");
+	unregister(agent)?;
+	enable(agent).map(drop)
 }
 
 /// See [`crate::register_login_agent`]. launchd starts a `RunAtLoad` job
@@ -134,6 +160,13 @@ fn enable(agent: &Agent) -> Result<String, AgentError> {
 /// The process launchd runs for job `label` of this user's login session;
 /// `None` when it runs none, or `launchctl` does not say.
 fn running_pid(label: &str) -> Option<u32> {
+	job_pid(&describe(label)?)
+}
+
+/// `launchctl print`'s description of job `label` of this user's login
+/// session; `None` when launchd has no such job, or `launchctl` does not
+/// run.
+fn describe(label: &str) -> Option<String> {
 	let uid = stencil_sys::user::uid();
 	let output = Command::new("/bin/launchctl")
 		.arg("print")
@@ -146,7 +179,16 @@ fn running_pid(label: &str) -> Option<u32> {
 	if !output.status.success() {
 		return None;
 	}
-	job_pid(&String::from_utf8_lossy(&output.stdout))
+	Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// The `program = PATH` line of a `launchctl print` job description: the
+/// program launchd runs for it.
+fn job_program(description: &str) -> Option<&str> {
+	description
+		.lines()
+		.find_map(|line| line.trim().strip_prefix("program = "))
+		.map(str::trim)
 }
 
 /// The `pid = N` line of a `launchctl print` job description: present while
@@ -180,7 +222,7 @@ fn kickstart(label: &str) -> Result<(), AgentError> {
 
 #[cfg(test)]
 mod tests {
-	use super::job_pid;
+	use super::{job_pid, job_program};
 
 	#[test]
 	fn a_running_jobs_pid_is_read_and_a_stopped_one_has_none() {
@@ -190,6 +232,7 @@ mod tests {
 		               /Applications/Example.app/Contents/MacOS/example\n\tpid = 4242\n\timmediate \
 		               reason = speculative\n}\n";
 		assert_eq!(job_pid(running), Some(4242));
+		assert_eq!(job_program(running), Some("/Applications/Example.app/Contents/MacOS/example"));
 		let stopped = "gui/501/com.example.app.daemon = {\n\tactive count = 0\n\tstate = not \
 		               running\n\tlast exit code = 0\n}\n";
 		assert_eq!(job_pid(stopped), None);

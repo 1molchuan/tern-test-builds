@@ -11,6 +11,8 @@
 //!   into visible rows ([`model::Flat`]).
 //! - [`matcher`] and [`index`]: the filter's path index and its fuzzy,
 //!   path-aware matcher.
+//! - [`search`]: project search, the lines of the files under a root that hold
+//!   a piece of text.
 //! - [`ops`]: file operations and the records that undo them.
 //! - [`proto`]: the requests and events a front end and the engine exchange,
 //!   locally or over a daemon's wire.
@@ -18,7 +20,7 @@
 //!   listings, the watcher, git status, the index and operations.
 //!
 //! On wasm32 (the web client, where every tree is remote) only the model,
-//! the sort, the matcher and the protocol build.
+//! the sort, the matcher, the protocol and search results build.
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod index;
@@ -29,6 +31,7 @@ pub mod model;
 pub mod ops;
 mod pb;
 pub mod proto;
+pub mod search;
 pub mod sort;
 pub mod status;
 #[cfg(not(target_arch = "wasm32"))]

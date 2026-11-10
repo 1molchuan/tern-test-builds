@@ -119,8 +119,12 @@
 //! pane stream behind both); and one **screen stream** per
 //! screen sharing session (its `u64` session id, then everything the session
 //! reports), finished when the client closes the session, so frames never delay
-//! output or control replies. The server starts each connection with a 64 KiB
-//! congestion window ([`stencil_net::tls::INITIAL_WINDOW`]), so a welcome
+//! output or control replies. The client opens a bidirectional **tunnel
+//! stream** for each TCP connection the host makes for it, where the
+//! acceptance said the host's policy forwards ([`tunnel`]): browser blocks on
+//! the host load their pages that way ([`pages`]). The server starts each
+//! connection with a 64 KiB congestion window
+//! ([`stencil_net::tls::INITIAL_WINDOW`]), so a welcome
 //! with several panes' screens goes out in the first round trip rather than
 //! at slow start's pace. Both ends run `BBRv3`
 //! ([`stencil_net::tls::Congestion`]), which keeps the queues on the path (a
@@ -348,6 +352,9 @@ mod login;
 // serving side.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pair;
+// Browser blocks' pages through the host: the proxy on this machine.
+#[cfg(not(target_arch = "wasm32"))]
+mod pages;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod pam;
 #[cfg(not(target_arch = "wasm32"))]
@@ -362,6 +369,9 @@ mod serve;
 // Setting a host up runs the system's `ssh`; an iOS app has none.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod setup;
+// Connections the host makes for a client, over the link.
+#[cfg(not(target_arch = "wasm32"))]
+mod tunnel;
 /// `known_hosts` in Tern's config directory: the host keys it pins.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn known_hosts_path() -> Option<std::path::PathBuf> {
@@ -385,6 +395,8 @@ pub use client::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use discover::{Peer, PeerSource, discover};
+#[cfg(not(target_arch = "wasm32"))]
+pub use pages::PageProxy;
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub use relay::use_relay;

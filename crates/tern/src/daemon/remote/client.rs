@@ -40,7 +40,9 @@ use stencil_sshkey::PrivateKey;
 use tokio::{sync::mpsc, time::Instant};
 
 use super::{
-	HostSpec, addresses, profile,
+	HostSpec, addresses,
+	pages::{PageProxy, Tunnels},
+	profile,
 	proto::{self, Build, ClientMsg, ServerMsg},
 	relay,
 	service::Service,
@@ -482,7 +484,12 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 	let (pinned, seen) = (link.pinned.clone(), Arc::clone(&link.seen));
 	let (tx, rx) = mpsc::unbounded_channel();
 	let (retry, retries) = mpsc::unbounded_channel();
-	let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt: Arc::clone(&link.rtt), retry })));
+	let shared = Arc::new(Shared::new(Box::new(Remote {
+		tx,
+		rtt: Arc::clone(&link.rtt),
+		retry,
+		tunnels: Arc::clone(&link.tunnels),
+	})));
 	let (first_tx, first_rx) = flume::bounded(1);
 	let weak = Arc::downgrade(&shared);
 	stencil_thread::Builder::new(format!("tern-remote-{}", spec.name()), stencil_thread::Qos::User)
@@ -771,12 +778,14 @@ enum Ask {
 /// thread (and wait out outages there).
 struct Remote {
 	/// To the link.
-	tx:    mpsc::UnboundedSender<Outgoing>,
+	tx:      mpsc::UnboundedSender<Outgoing>,
 	/// Smoothed RTT in microseconds (0: unknown).
-	rtt:   Arc<AtomicU64>,
+	rtt:     Arc<AtomicU64>,
 	/// The window's asks ([`Ask`]): beside the requests, which wait out a
 	/// stalled write or an outage.
-	retry: mpsc::UnboundedSender<Ask>,
+	retry:   mpsc::UnboundedSender<Ask>,
+	/// What the link shares with its page proxy.
+	tunnels: Arc<Tunnels>,
 }
 
 impl Transport for Remote {
@@ -813,6 +822,14 @@ impl Transport for Remote {
 
 	fn check(&self) {
 		let _ = self.retry.send(Ask::Check);
+	}
+
+	fn page_proxy(&self) -> Option<PageProxy> {
+		self
+			.tunnels
+			.proxy()
+			.inspect_err(|error| tracing::warn!(error = %error, "cannot start the page proxy"))
+			.ok()
 	}
 }
 
@@ -949,6 +966,8 @@ struct Link {
 	/// the host's last welcome gave (it may hand a window sessions it kept
 	/// under another key), so a reconnect gets the same sessions back.
 	window:  Mutex<String>,
+	/// What it shares with its page proxy: its runtime and connection.
+	tunnels: Arc<Tunnels>,
 }
 
 /// How a link reaches its host: a lane per way, and what they dial from,
@@ -1280,6 +1299,7 @@ impl Link {
 			update: false,
 			pair: Mutex::new(options.pair.clone()),
 			window: Mutex::new(options.window.clone()),
+			tunnels: Arc::default(),
 		}
 	}
 
@@ -1294,6 +1314,7 @@ impl Link {
 		mut retry: mpsc::UnboundedReceiver<Ask>,
 		first: Sender<Result<Welcome, ConnectError>>,
 	) {
+		self.tunnels.runs_on(tokio::runtime::Handle::current());
 		let dialer = match self.dialer() {
 			Ok(dialer) => dialer,
 			Err(error) => {
@@ -1681,6 +1702,7 @@ impl Link {
 			if let Some(state) = shared.upgrade() {
 				state.serviced(service.unwrap_or_default());
 			}
+			self.tunnels.connected(&conn);
 			if !greeted {
 				write_frame(&mut send, &hello)
 					.await
@@ -2478,7 +2500,8 @@ mod tests {
 		let (tx, mut rx) = mpsc::unbounded_channel();
 		let rtt = Arc::new(AtomicU64::new(0));
 		let (retry, _) = mpsc::unbounded_channel();
-		let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt, retry })));
+		let shared =
+			Arc::new(Shared::new(Box::new(Remote { tx, rtt, retry, tunnels: Arc::default() })));
 		shared.welcomed(0, wire::GIT_LEVEL, None);
 		let client = Client::from_shared(Arc::clone(&shared));
 		let engine = client
@@ -2659,7 +2682,8 @@ mod tests {
 		let (tx, _) = mpsc::unbounded_channel();
 		let (retry, mut asked) = mpsc::unbounded_channel();
 		let rtt = Arc::new(AtomicU64::new(0));
-		let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt, retry })));
+		let shared =
+			Arc::new(Shared::new(Box::new(Remote { tx, rtt, retry, tunnels: Arc::default() })));
 		let client = Client::from_shared(shared);
 		let runtime = tokio::runtime::Builder::new_current_thread()
 			.enable_time()
@@ -2684,7 +2708,8 @@ mod tests {
 		let (tx, _) = mpsc::unbounded_channel();
 		let (retry, mut asked) = mpsc::unbounded_channel();
 		let rtt = Arc::new(AtomicU64::new(0));
-		let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt, retry })));
+		let shared =
+			Arc::new(Shared::new(Box::new(Remote { tx, rtt, retry, tunnels: Arc::default() })));
 		let client = Client::from_shared(shared);
 		let runtime = tokio::runtime::Builder::new_current_thread()
 			.enable_time()

@@ -65,6 +65,15 @@
 //! [`Request::Stage`] applies one hunk to the index on a worker; the
 //! stager learns how it went with the fresh versions.
 //!
+//! # Search
+//!
+//! [`Request::Search`] runs `stencil_files::search` over the project holding
+//! the folder named (its repository's root, else the folder) on a thread of
+//! its own, so the workers stay free for opens and saves; its finds go
+//! straight to the asking connection as [`Reply::Found`] pieces. A
+//! connection has one search at a time: a newer one, [`Request::EndSearch`]
+//! or the connection leaving stops it.
+//!
 //! # Hot exit
 //!
 //! A dirty buffer is journaled ([`journal`]) a second after its last edit;
@@ -98,7 +107,7 @@ use std::{
 	path::{Path, PathBuf},
 	sync::{
 		Arc,
-		atomic::{AtomicU64, Ordering},
+		atomic::{AtomicBool, AtomicU64, Ordering},
 	},
 	thread::JoinHandle,
 	time::{Duration, Instant},
@@ -241,6 +250,32 @@ pub(crate) fn expand_home(path: &str) -> PathBuf {
 		Some("") => home,
 		Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
 		_ => home.join(path),
+	}
+}
+
+/// Runs [`Request::Search`] `id` (on its own thread): `query` in the
+/// project holding `dir`, its finds to `sink` as they come, until `stop`.
+fn search(sink: &Sink, id: u64, dir: &str, query: &str, stop: &AtomicBool) {
+	use stencil_files::search::{self, End};
+
+	let root = search::project_root(&expand_home(dir));
+	let public = stencil_files::proto::path_string(&root);
+	let result = search::run(&root, query, stop, &mut |files: Vec<search::File>| {
+		sink.send(Reply::Found { id, root: public.clone(), files, done: false, capped: false });
+	});
+	match result {
+		Ok(End::Canceled) => {},
+		Ok(end) => sink.send(Reply::Found {
+			id,
+			root: public,
+			files: Vec::new(),
+			done: true,
+			capped: end == End::Capped,
+		}),
+		Err(error) => {
+			tracing::debug!(root = %root.display(), error = %error, "cannot search project");
+			sink.send(Reply::Failed { id, error: error.into() });
+		},
 	}
 }
 
@@ -1038,6 +1073,9 @@ struct State {
 	/// Files followed without a buffer ([`Request::Watch`]) by connection
 	/// and watch id.
 	watched:      HashMap<(u64, u64), PathBuf>,
+	/// Each connection's running search ([`Request::Search`]): its id and
+	/// the flag that stops it.
+	searches:     HashMap<u64, (u64, Arc<AtomicBool>)>,
 }
 
 impl State {
@@ -1063,6 +1101,7 @@ impl State {
 			reconciled: false,
 			git_watch: HashMap::new(),
 			watched: HashMap::new(),
+			searches: HashMap::new(),
 		}
 	}
 
@@ -1267,6 +1306,9 @@ impl State {
 	/// Connection `conn` left: its replicas wait for it.
 	fn leave(&mut self, conn: u64) {
 		self.conns.remove(&conn);
+		if let Some((_, stop)) = self.searches.remove(&conn) {
+			stop.store(true, Ordering::Relaxed);
+		}
 		let gone: Vec<PathBuf> = self
 			.watched
 			.extract_if(|&(c, _), _| c == conn)
@@ -1481,6 +1523,29 @@ impl State {
 			Request::Unwatch { id } => {
 				if let Some(path) = self.watched.remove(&(conn, id)) {
 					self.unwatch(&path);
+				}
+			},
+			Request::Search { id, dir, query } => {
+				let stop = Arc::new(AtomicBool::new(false));
+				if let Some((_, before)) = self.searches.insert(conn, (id, Arc::clone(&stop))) {
+					before.store(true, Ordering::Relaxed);
+				}
+				let to = sink.clone();
+				let worker = stencil_thread::Builder::new("files-search", stencil_thread::Qos::User)
+					.spawn(move || search(&to, id, &dir, &query, &stop));
+				if let Err(error) = worker {
+					tracing::error!(error = %error, "cannot start a project search");
+					sink.send(Reply::Failed { id, error: error.into() });
+				}
+			},
+			Request::EndSearch { id } => {
+				if self
+					.searches
+					.get(&conn)
+					.is_some_and(|(running, _)| *running == id)
+					&& let Some((_, stop)) = self.searches.remove(&conn)
+				{
+					stop.store(true, Ordering::Relaxed);
 				}
 			},
 			Request::DeleteNote { path } => {

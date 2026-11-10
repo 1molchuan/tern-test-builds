@@ -121,9 +121,11 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, HasUi, InlineStyle, NodeId, PointerButton, ScrollBlock, Tag, Ui,
 	css::{Length, Property as P, TrackSize, Value as CssValue},
+	gfx,
 };
 
 use crate::{
+	find::Query,
 	icons,
 	kinds::{
 		button, chart, chips, json,
@@ -1755,6 +1757,129 @@ fn cell_text(value: &Value) -> String {
 		(Some(Shape::Button(b)), _) => Props(&b).str("text").unwrap_or_default().to_owned(),
 		(_, spans) => text::plain(&spans),
 	}
+}
+
+/// The text a host's find searches in a `kv`, `table` or `tree` node.
+///
+/// Their rows are data rather than nodes: each row's keys and values, heads and
+/// cells (as Copy row reads them), or label in drawn order, each on a line
+/// of its own so no match spans two; a tree's rows under branches its
+/// program shows open. Empty for other kinds.
+pub fn find_text(node: &Node) -> String {
+	let rows: Vec<String> = find_rows(node).into_iter().map(|(_, text)| text).collect();
+	rows.join("\n")
+}
+
+/// The rows [`find_text`] searches, in order, each with its id: a table's
+/// head row (always first, empty without heads) and a `kv` item have none.
+fn find_rows(node: &Node) -> Vec<(Option<&str>, String)> {
+	let p = Props(node.props());
+	let mut rows = Vec::new();
+	match node.kind() {
+		Kind::Kv => {
+			for item in p.arr("items") {
+				let item = item.as_object().map(Props);
+				let [k, v] = ["k", "v"].map(|key| item.map_or_default(|o| text::plain(&o.text(key))));
+				rows.push((None, format!("{k}\n{v}")));
+			}
+		},
+		Kind::Table => {
+			let cols: Vec<Col> = p.arr("cols").iter().filter_map(Col::parse).collect();
+			let heads: Vec<String> = cols.iter().map(|c| text::plain(&c.head)).collect();
+			rows.push((None, heads.join("\n")));
+			let mut seen = FxHashSet::default();
+			for row in p
+				.arr("rows")
+				.iter()
+				.filter_map(|r| r.as_object().map(Props))
+			{
+				let Some(id) = row.str("id").filter(|id| seen.insert(*id)) else {
+					continue;
+				};
+				let cells = row.obj("cells");
+				let texts: Vec<String> = cols
+					.iter()
+					.map(|c| {
+						cells
+							.and_then(|cells| cells.0.get(&c.id))
+							.map_or_default(cell_text)
+					})
+					.collect();
+				rows.push((Some(id), texts.join("\n")));
+			}
+		},
+		Kind::Tree => tree_find_rows(p.arr("nodes"), &mut FxHashSet::default(), &mut rows),
+		_ => {},
+	}
+	rows
+}
+
+/// Appends the labels of tree `nodes` and of the children of those open
+/// (by their `open` prop) to `rows`, in preorder.
+fn tree_find_rows<'a>(
+	nodes: &'a [Value],
+	seen: &mut FxHashSet<&'a str>,
+	rows: &mut Vec<(Option<&'a str>, String)>,
+) {
+	for p in nodes.iter().filter_map(|v| v.as_object().map(Props)) {
+		let Some(id) = p.str("id").filter(|id| seen.insert(*id)) else {
+			continue;
+		};
+		rows.push((Some(id), text::plain(&p.text("label"))));
+		if p.bool("open") == Some(true) {
+			tree_find_rows(p.arr("children"), seen, rows);
+		}
+	}
+}
+
+/// The drawn row of data node `node` (a `kv`, `table` or `tree`) holding
+/// find occurrence `nth` of `query`, counted as [`find_text`] counts them,
+/// and the occurrence's number within it, scrolled into view; `Err` with
+/// where the row will be (viewport px) while it is not mounted, its
+/// container scrolled to bring it in. `None` when every row is drawn (an
+/// inline `kv`) or no row holds the occurrence.
+pub(crate) fn reveal_hit<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	node: &Node,
+	m: &Mounted,
+	query: &Query,
+	nth: usize,
+) -> Option<Result<(NodeId, usize), gfx::Rect>> {
+	let rows = find_rows(node);
+	let mut before = 0;
+	let (row, nth) = rows.iter().enumerate().find_map(|(i, (_, text))| {
+		let n = query.find_in(text).count();
+		before += n;
+		(nth < before).then_some((i, nth + n - before))
+	})?;
+	let (container, index) = match node.kind() {
+		Kind::Kv if m.get::<Kv>()?.virt => (m.el, row),
+		Kind::Table => {
+			let s = m.get::<Table>()?;
+			match row.checked_sub(1) {
+				Some(index) => (s.body?, index),
+				None => return s.head.as_ref().map(|&(head, _)| Ok((head, nth))),
+			}
+		},
+		Kind::Tree => {
+			let id = rows[row].0?;
+			(m.el, m.get::<Tree>()?.rows.iter().position(|r| r.id == id)?)
+		},
+		_ => return None,
+	};
+	if let Some(el) = cx.ui.item_element(container, index) {
+		cx.ui.scroll_into_view(el, ScrollBlock::Nearest);
+		return Some(Ok((el, nth)));
+	}
+	cx.ui.reveal_item(container, index, ScrollBlock::Nearest);
+	let top = cx.ui.item_top(container, index);
+	let h = if index + 1 < cx.ui.items_len(container) {
+		cx.ui.item_top(container, index + 1) - top
+	} else {
+		cx.st.text_line()
+	};
+	let r = cx.ui.rect(container);
+	Some(Err(gfx::Rect::new(r.x, r.y + top, r.w, h.max(1.0))))
 }
 
 /// Width in cells from the wire ([`text::cells`]: a wide character takes

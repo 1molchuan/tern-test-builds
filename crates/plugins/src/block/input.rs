@@ -489,7 +489,7 @@ impl stencil_term::Link for LuaLink {
 	fn write(&mut self, bytes: &[u8]) {
 		let input = self.decoder.feed(bytes);
 		if !input.is_empty() {
-			self.send(In::BlockInput { pane: self.pane, input });
+			self.send(In::BlockInput { pane: self.pane, input, origin: self.router.origin() });
 		}
 	}
 

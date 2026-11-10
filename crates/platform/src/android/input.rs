@@ -220,12 +220,13 @@ fn mouse(
 	let pos = state.point(actor.x(), actor.y());
 	let mods = modifiers(motion.meta_state());
 	let pointer = Pointer {
-		kind:     PointerType::Mouse,
-		id:       1,
-		pressure: 0.0,
-		tilt:     [0.0, 0.0],
-		primary:  true,
-		eraser:   false,
+		kind:       PointerType::Mouse,
+		id:         1,
+		pressure:   0.0,
+		tilt:       [0.0, 0.0],
+		primary:    true,
+		eraser:     false,
+		activating: false,
 	};
 	let pressed = buttons_held(motion.button_state());
 	let event = match motion.action() {

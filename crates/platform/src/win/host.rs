@@ -812,13 +812,16 @@ impl Host {
 	/// asynchronously (calls meanwhile apply once it exists); without the
 	/// `WebView2` runtime, [`WebViewEvent::Failed`](crate::WebViewEvent::Failed)
 	/// follows. Every page keeps its data in the app's one `WebView2` user
-	/// data folder (`store` is not honored).
+	/// data folder (`store` is not honored) and loads directly: `WebView2`
+	/// sets a proxy for a whole browser process, not a view (`proxy` is not
+	/// honored either).
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
 		url: &str,
 		rect: Rect,
 		_store: crate::WebStore<'_>,
+		_proxy: Option<crate::WebProxy<'_>>,
 	) -> WebViewId {
 		self.shared.webviews.create(&self.shared, url, rect.into())
 	}

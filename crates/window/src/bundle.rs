@@ -49,7 +49,12 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> BundleError + '_ {
 /// launch agents in `Contents/Library/LaunchAgents`
 /// ([`stencil_platform::agent_plist`]), and the app icon (`<exe>.icns`
 /// holding `icns`, when given) and the file types' document icons in
-/// `Contents/Resources`. Returns the bundle's path.
+/// `Contents/Resources`. When an agent runs from the app's helper
+/// ([`stencil_platform::Agent::in_helper`]) the helper is written as well
+/// ([`stencil_platform::helper_bundle`]): its own copy of `exe` (code
+/// signing takes no link for a bundle's executable), `Info.plist`
+/// ([`stencil_platform::helper_plist`]), `PkgInfo` and app icon. Returns
+/// the bundle's path.
 ///
 /// # Errors
 /// See [`BundleError`].
@@ -74,16 +79,22 @@ pub fn write(
 		fs::remove_dir_all(&bundle).map_err(at(&bundle))?;
 	}
 	let contents = bundle.join("Contents");
-	let macos = contents.join("MacOS");
-	fs::create_dir_all(&macos).map_err(at(&macos))?;
-	let binary = macos.join(&exe_name);
-	fs::copy(exe, &binary).map_err(at(&binary))?;
-	let plist = contents.join("Info.plist");
 	let icon = icns.map(|_| exe_name.as_str());
 	let text = stencil_platform::info_plist(app, associations, &exe_name, version, icon);
-	fs::write(&plist, text).map_err(at(&plist))?;
-	let pkg_info = contents.join("PkgInfo");
-	fs::write(&pkg_info, "APPL????").map_err(at(&pkg_info))?;
+	write_app(&contents, exe, &exe_name, &text)?;
+	if app.bundle.agents.iter().any(|agent| agent.helper) {
+		let helper = bundle
+			.join(stencil_platform::helper_bundle(app))
+			.join("Contents");
+		let text = stencil_platform::helper_plist(app, &exe_name, version, icon);
+		write_app(&helper, exe, &exe_name, &text)?;
+		if let Some(icns) = icns {
+			let resources = helper.join("Resources");
+			fs::create_dir_all(&resources).map_err(at(&resources))?;
+			let path = resources.join(format!("{exe_name}.icns"));
+			fs::write(&path, icns).map_err(at(&path))?;
+		}
+	}
 	if !app.bundle.agents.is_empty() {
 		let agents = contents.join("Library/LaunchAgents");
 		fs::create_dir_all(&agents).map_err(at(&agents))?;
@@ -115,4 +126,65 @@ pub fn write(
 		}
 	}
 	Ok(bundle)
+}
+
+/// Writes an app bundle's `contents` (its `Contents` folder):
+/// `MacOS/<exe_name>` copied from `exe`, `Info.plist` holding `info` and
+/// `PkgInfo`.
+fn write_app(contents: &Path, exe: &Path, exe_name: &str, info: &str) -> Result<(), BundleError> {
+	let macos = contents.join("MacOS");
+	fs::create_dir_all(&macos).map_err(at(&macos))?;
+	let binary = macos.join(exe_name);
+	fs::copy(exe, &binary).map_err(at(&binary))?;
+	let plist = contents.join("Info.plist");
+	fs::write(&plist, info).map_err(at(&plist))?;
+	let pkg_info = contents.join("PkgInfo");
+	fs::write(&pkg_info, "APPL????").map_err(at(&pkg_info))?;
+	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use std::fs;
+
+	use stencil_platform::{Agent, AppIdentity, Associations, BundleConfig, MacBundle};
+
+	#[test]
+	fn a_helper_agent_runs_the_helper_app_the_bundle_carries() {
+		const AGENTS: &[Agent] = &[
+			Agent::new("daemon", &["daemon"]).in_helper(),
+			Agent::login("login", &["daemon", "--login"]),
+		];
+		let app = AppIdentity {
+			id:     "so.stencil.example".into(),
+			name:   "Example".into(),
+			icon:   None,
+			bundle: BundleConfig {
+				agents: AGENTS,
+				mac: MacBundle { helper: "Daemon", ..MacBundle::DEFAULT },
+				..BundleConfig::DEFAULT
+			},
+		};
+		let root = tempfile::tempdir().expect("a temporary folder");
+		let exe = root.path().join("example");
+		fs::write(&exe, "the executable").expect("the executable");
+		let out = root.path().join("out");
+		let bundle = super::write(&app, &Associations::default(), &exe, Some(b"icon"), &out, "1.2")
+			.expect("the bundle is written");
+		let read = |path: &str| fs::read_to_string(bundle.join(path)).expect(path);
+		let helper = "Contents/Helpers/Example Daemon.app/Contents";
+		assert_eq!(read(&format!("{helper}/MacOS/example")), "the executable");
+		assert_eq!(read(&format!("{helper}/Resources/example.icns")), "icon");
+		assert_eq!(read(&format!("{helper}/PkgInfo")), "APPL????");
+		let info = read(&format!("{helper}/Info.plist"));
+		assert!(info.contains("<string>so.stencil.example.daemon</string>"), "{info}");
+		assert!(info.contains("<key>LSBackgroundOnly</key>"), "{info}");
+		let daemon = read("Contents/Library/LaunchAgents/so.stencil.example.daemon.plist");
+		let program = format!("{helper}/MacOS/example");
+		assert!(daemon.contains(&format!("<string>{program}</string>")), "{daemon}");
+		let login = read("Contents/Library/LaunchAgents/so.stencil.example.login.plist");
+		assert!(login.contains("<string>Contents/MacOS/example</string>"), "{login}");
+		assert_eq!(read("Contents/MacOS/example"), "the executable");
+		assert!(read("Contents/Info.plist").contains("<string>so.stencil.example</string>"));
+	}
 }

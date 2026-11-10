@@ -104,6 +104,49 @@ pub(super) fn exe(pid: u32) -> Option<std::path::PathBuf> {
 	Some(std::path::PathBuf::from(String::from_utf8_lossy_owned(buf)))
 }
 
+/// Whether process `pid` runs an older build than `program` holds now: it
+/// started before the program file was made (an update makes a new one,
+/// the old bundle renamed aside and later deleted). Becoming another build
+/// in place (`exec`) keeps the process's start.
+#[cfg(target_os = "macos")]
+pub(super) fn runs_replaced(pid: u32, program: &std::path::Path) -> bool {
+	let Ok(made) = std::fs::metadata(program).and_then(|m| m.created()) else {
+		return false;
+	};
+	let (Ok(pid), Ok(size)) = (
+		libc::c_int::try_from(pid),
+		libc::c_int::try_from(std::mem::size_of::<libc::proc_bsdinfo>()),
+	) else {
+		return false;
+	};
+	// SAFETY: the struct is plain data, valid all zeroes.
+	let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+	// SAFETY: `info` is writable for `size` bytes, what PROC_PIDTBSDINFO
+	// fills.
+	let written =
+		unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+	if written != size {
+		return false;
+	}
+	let started = std::time::UNIX_EPOCH
+		+ std::time::Duration::from_secs(info.pbi_start_tvsec)
+		+ std::time::Duration::from_micros(info.pbi_start_tvusec);
+	started < made
+}
+
+/// Whether process `pid` holds another code identity than `program` as
+/// installed now, which macOS privacy (TCC) holds against the programs it
+/// starts: it runs another executable file (one an update set aside, or
+/// another copy), or it started before `program` was made
+/// ([`runs_replaced`]: becoming it in place since keeps the process's
+/// launch-time identity).
+#[cfg(target_os = "macos")]
+pub(super) fn runs_other_identity(pid: u32, program: &std::path::Path) -> bool {
+	let real =
+		|path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+	exe(pid).is_some_and(|exe| real(&exe) != real(program)) || runs_replaced(pid, program)
+}
+
 /// Its arguments and environment from `KERN_PROCARGS2` ([`split_procargs`]).
 #[cfg(target_os = "macos")]
 fn procargs(pid: u32) -> Option<(Vec<String>, Vec<String>)> {
@@ -367,6 +410,33 @@ const fn children(_pid: u32) -> Vec<u32> {
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {
 	use super::*;
+
+	/// A daemon holds this window's code identity when it runs the window's
+	/// executable and started after it was installed; another program, or
+	/// one installed after it started, is another identity.
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_process_holds_another_identity_when_it_runs_another_program_or_predates_it() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let older = dir.path().join("older");
+		std::fs::write(&older, "old").expect("write");
+		std::thread::sleep(std::time::Duration::from_millis(20));
+		let mut child = std::process::Command::new("/bin/sleep")
+			.arg("5")
+			.spawn()
+			.expect("sleep");
+		std::thread::sleep(std::time::Duration::from_millis(20));
+		let newer = dir.path().join("newer");
+		std::fs::write(&newer, "new").expect("write");
+		let pid = child.id();
+		let own = runs_other_identity(pid, std::path::Path::new("/bin/sleep"));
+		let (other, later) = (runs_other_identity(pid, &older), runs_other_identity(pid, &newer));
+		let _ = child.kill();
+		let _ = child.wait();
+		assert!(!own, "it runs the program as installed before it started");
+		assert!(other, "it runs another program");
+		assert!(later, "the program was installed after it started");
+	}
 
 	#[test]
 	fn this_process_is_described() {

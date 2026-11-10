@@ -50,12 +50,19 @@
 //!   buffer ([`GitBases`]), for the inline diff. [`Request::Stage`] applies one
 //!   hunk of the window's text to the index.
 //!
+//! - [`Request::Search`] finds a piece of text in the files of the project
+//!   holding a folder (`stencil_files::search`, on the hub's host):
+//!   [`Reply::Found`] pieces as files turn up, the last one `done`. A
+//!   connection searches one thing at a time: a newer search ends the one
+//!   before, as [`Request::EndSearch`] does.
+//!
 //! Offsets in text are UTF-8 byte offsets into the buffer; `Meta::text`
 //! says how the file's bytes decode to it and encode back.
 
 use std::{ops::Range, sync::Arc};
 
 use bytes::Bytes;
+use stencil_files::search;
 use stencil_textbuf::{
 	Rope,
 	change::ChangeSet,
@@ -353,6 +360,23 @@ pub enum Request {
 		/// The watch.
 		id: u64,
 	},
+	/// Find `query` in the files of the project holding `dir` (its
+	/// repository's root, else `dir`): [`Reply::Found`] pieces, the last
+	/// one `done`, or [`Reply::Failed`]. It ends the connection's search
+	/// before.
+	Search {
+		/// The window's id for the answers.
+		id:    u64,
+		/// The folder, absolute or `~`/`~/…` for the hub user's home.
+		dir:   String,
+		/// The text to find.
+		query: String,
+	},
+	/// Stop search `id`: nothing more is heard of it.
+	EndSearch {
+		/// The search.
+		id: u64,
+	},
 }
 
 /// What a file hub tells a window.
@@ -466,7 +490,7 @@ pub enum Reply {
 		reason: String,
 	},
 	/// Request `id` ([`Request::Open`], [`Request::Resume`],
-	/// [`Request::Bytes`]) failed.
+	/// [`Request::Bytes`], [`Request::Search`]) failed.
 	Failed {
 		/// The request.
 		id:    u64,
@@ -494,6 +518,19 @@ pub enum Reply {
 		bases:  Option<GitBases>,
 		/// This window's [`Request::Stage`] ran: staged, or why not.
 		staged: Option<Result<(), String>>,
+	},
+	/// Files [`Request::Search`] `id` found since its last piece.
+	Found {
+		/// The search.
+		id:     u64,
+		/// The folder searched (`files`' paths are below it).
+		root:   String,
+		/// The files, with their matching lines.
+		files:  Vec<search::File>,
+		/// The search ended.
+		done:   bool,
+		/// It ended at a bound: the files are the first ones found.
+		capped: bool,
 	},
 }
 
@@ -543,6 +580,10 @@ impl From<&Request> for pb::Request {
 			},
 			Request::Watch { id, path } => Kind::Watch(w::Watch { id: *id, path: path.clone() }),
 			Request::Unwatch { id } => Kind::Unwatch(w::Unwatch { id: *id }),
+			Request::Search { id, dir, query } => {
+				Kind::Search(w::Search { id: *id, dir: dir.clone(), query: query.clone() })
+			},
+			Request::EndSearch { id } => Kind::EndSearch(w::EndSearch { id: *id }),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -587,6 +628,8 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Stage(m) => Self::Stage { handle: m.handle, hunk: m.hunk },
 			Kind::Watch(m) => Self::Watch { id: m.id, path: m.path },
 			Kind::Unwatch(m) => Self::Unwatch { id: m.id },
+			Kind::Search(m) => Self::Search { id: m.id, dir: m.dir, query: m.query },
+			Kind::EndSearch(m) => Self::EndSearch { id: m.id },
 		})
 	}
 }
@@ -679,6 +722,13 @@ impl From<&Reply> for pb::Reply {
 					why,
 				})
 			},
+			Reply::Found { id, root, files, done, capped } => Kind::Found(w::Found {
+				id:     *id,
+				root:   root.clone(),
+				files:  files.iter().map(pb::FoundFile::from).collect(),
+				done:   *done,
+				capped: *capped,
+			}),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -762,6 +812,17 @@ impl TryFrom<pb::Reply> for Reply {
 					w::Staged::Ok => Some(Ok(())),
 					w::Staged::Failed => Some(Err(m.why)),
 				},
+			},
+			Kind::Found(m) => Self::Found {
+				id:     m.id,
+				root:   m.root,
+				files:  m
+					.files
+					.into_iter()
+					.map(search::File::try_from)
+					.collect::<Result<_, _>>()?,
+				done:   m.done,
+				capped: m.capped,
 			},
 		})
 	}
@@ -979,6 +1040,45 @@ impl TryFrom<pb::Error> for Error {
 	}
 }
 
+impl From<&search::File> for pb::FoundFile {
+	fn from(file: &search::File) -> Self {
+		let lines = file
+			.lines
+			.iter()
+			.map(|line| pb::FoundLine {
+				number: line.number,
+				column: line.column,
+				text:   line.text.clone(),
+				ranges: line.ranges.iter().flat_map(|r| [r.start, r.end]).collect(),
+			})
+			.collect();
+		Self { path: file.path.clone(), lines }
+	}
+}
+
+impl TryFrom<pb::FoundFile> for search::File {
+	type Error = DecodeError;
+
+	/// A match range that is not a pair, runs backwards or past its line
+	/// is malformed.
+	fn try_from(file: pb::FoundFile) -> Result<Self, DecodeError> {
+		let lines = file
+			.lines
+			.into_iter()
+			.map(|line| {
+				let (pairs, odd) = line.ranges.as_chunks::<2>();
+				let len = line.text.len() as u32;
+				if !odd.is_empty() || pairs.iter().any(|&[start, end]| start > end || end > len) {
+					return Err(DecodeError::Malformed);
+				}
+				let ranges = pairs.iter().map(|&[start, end]| start..end).collect();
+				Ok(search::Line { number: line.number, column: line.column, text: line.text, ranges })
+			})
+			.collect::<Result<_, _>>()?;
+		Ok(Self { path: file.path, lines })
+	}
+}
+
 impl From<&GitBases> for pb::GitBases {
 	fn from(bases: &GitBases) -> Self {
 		Self { index: bases.index.clone(), head: bases.head.clone(), stage: bases.stage }
@@ -1061,6 +1161,12 @@ mod tests {
 			Request::Stage { handle: 19, hunk: String::from("@@ -1,1 +1,1 @@\n-a\n+b\n") },
 			Request::Watch { id: 20, path: String::from("/f.pdf") },
 			Request::Unwatch { id: 20 },
+			Request::Search {
+				id:    21,
+				dir:   String::from("~/proj"),
+				query: String::from("fn ünï"),
+			},
+			Request::EndSearch { id: 21 },
 		];
 		for request in requests {
 			let framed = DaemonRequest::File(request);
@@ -1153,6 +1259,28 @@ mod tests {
 				bases:  None,
 				staged: Some(Err(String::from("hunk does not apply"))),
 			},
+			Reply::Found {
+				id:     32,
+				root:   String::from("/w/proj"),
+				files:  vec![search::File {
+					path:  String::from("src/ünï.rs"),
+					lines: vec![search::Line {
+						number: 33,
+						column: 5,
+						text:   String::from("let needle = needle;"),
+						ranges: vec![4..10, 13..19],
+					}],
+				}],
+				done:   false,
+				capped: false,
+			},
+			Reply::Found {
+				id:     32,
+				root:   String::from("/w/proj"),
+				files:  Vec::new(),
+				done:   true,
+				capped: true,
+			},
 		];
 		for reply in replies {
 			let framed = DaemonReply::File(reply);
@@ -1209,6 +1337,20 @@ mod tests {
 			..Default::default()
 		});
 		assert_eq!(Reply::try_from(pb::Reply { kind: Some(chunk) }), Err(DecodeError::Malformed));
+	}
+
+	#[test]
+	fn a_found_line_whose_ranges_are_unpaired_or_outside_it_is_malformed() {
+		let found = |ranges: Vec<u32>| {
+			let line = pb::FoundLine { number: 1, column: 1, text: String::from("abc"), ranges };
+			let files = vec![pb::FoundFile { path: String::from("a"), lines: vec![line] }];
+			let found = pb::reply::Found { id: 1, files, ..Default::default() };
+			Reply::try_from(pb::Reply { kind: Some(pb::reply::Kind::Found(found)) })
+		};
+		assert!(found(vec![0, 3]).is_ok());
+		assert_eq!(found(vec![0]), Err(DecodeError::Malformed));
+		assert_eq!(found(vec![2, 1]), Err(DecodeError::Malformed));
+		assert_eq!(found(vec![1, 4]), Err(DecodeError::Malformed));
 	}
 
 	#[test]

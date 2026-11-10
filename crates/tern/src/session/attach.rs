@@ -617,6 +617,18 @@ impl Session {
 		self.daemon_version <= wire::VERSION && self.host(LOCAL).is_some_and(|h| h.client.is_some())
 	}
 
+	/// Whether this machine's attached daemon process holds another code
+	/// identity than this window, as it did when it attached
+	/// ([`Client::runs_other_identity`]: one an update replaced since it
+	/// started, even after it became this build in place), so macOS privacy
+	/// refuses its programs Documents and other folders until a restart
+	/// that stops it ([`Session::restart_daemon`], not in place). False
+	/// when it may not be restarted ([`Session::daemon_restartable`]).
+	#[cfg(target_os = "macos")]
+	pub fn daemon_other_identity(&self) -> bool {
+		self.daemon_stale_identity && self.daemon_restartable()
+	}
+
 	/// Whether restarting this machine's attached daemon
 	/// ([`Session::restart_daemon`]) keeps its programs running: it upgrades
 	/// in place ([`client::upgrades_in_place`](crate::daemon::client::upgrades_in_place)),
@@ -671,18 +683,18 @@ impl Session {
 
 	/// Restarts this machine's attached daemon as this build's
 	/// ([`Client::restart_local`]) and takes its panes' screens afresh: one
-	/// that upgrades in place keeps every program running; an older one's
-	/// programs end, agent panes resume their omp sessions, agents and
-	/// editors start again and the rest come back as shells under their
-	/// scrollback. Other windows reconnect
+	/// that upgrades in place, when that may be (`in_place`), keeps every
+	/// program running; else its programs end, agent panes resume their omp
+	/// sessions, agents and editors start again and the rest come back as
+	/// shells under their scrollback. Other windows reconnect
 	/// by themselves.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn restart_daemon(&mut self) {
+	pub fn restart_daemon(&mut self, in_place: bool) {
 		let _span = tracing::debug_span!("daemon_restart").entered();
 		let Some(client) = self.host(LOCAL).and_then(|h| h.client.clone()) else {
 			return;
 		};
-		match client.restart_local(&self.window_key, self.daemon_version) {
+		match client.restart_local(&self.window_key, self.daemon_version, in_place) {
 			Ok((client, welcome, restart)) => {
 				self.drop_terminals(LOCAL, "The session daemon restarted");
 				self.join_host(LOCAL, client, welcome, true);
@@ -793,6 +805,10 @@ impl Session {
 		if host == LOCAL {
 			self.daemon_build = welcome.build;
 			self.daemon_version = welcome.version;
+			#[cfg(target_os = "macos")]
+			{
+				self.daemon_stale_identity = crate::commit().is_some() && client.runs_other_identity();
+			}
 		}
 		// The key this machine's daemon took the window for: a fresh window
 		// whose key another window shows gets one of its own. A remote host

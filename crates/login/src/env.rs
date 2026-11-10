@@ -288,8 +288,8 @@ fn with_own_bin(env: &'static [(String, String)]) -> &'static [(String, String)]
 }
 
 /// The folder of a macOS app bundle's executable (`…/App.app/Contents/
-/// MacOS`); `None` unless the app asks for it ([`App::own_bin`]) or outside
-/// a bundle.
+/// MacOS`, [`bundle_bin`]); `None` unless the app asks for it
+/// ([`App::own_bin`]) or outside a bundle.
 #[cfg(target_os = "macos")]
 fn own_bin() -> Option<&'static str> {
 	static DIR: LazyLock<Option<String>> = LazyLock::new(|| {
@@ -297,10 +297,27 @@ fn own_bin() -> Option<&'static str> {
 			return None;
 		}
 		let exe = std::fs::canonicalize(std::env::current_exe().ok()?).ok()?;
-		let dir = exe.parent().filter(|dir| dir.ends_with("Contents/MacOS"))?;
-		dir.to_str().map(str::to_owned)
+		bundle_bin(&exe)?.into_os_string().into_string().ok()
 	});
 	DIR.as_deref()
+}
+
+/// The `Contents/MacOS` of the app executable `exe` is of: its own folder,
+/// or for a helper app the app's bundle carries
+/// (`App.app/Contents/Helpers/Helper.app`) the app's, so the command-line
+/// tool the helper's programs run is the app's, not the background
+/// helper's. `None` outside a bundle.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn bundle_bin(exe: &Path) -> Option<PathBuf> {
+	let dir = exe.parent().filter(|dir| dir.ends_with("Contents/MacOS"))?;
+	let app = dir
+		.parent()
+		.and_then(Path::parent)
+		.and_then(Path::parent)
+		.filter(|helpers| helpers.ends_with("Contents/Helpers"))
+		.map(|helpers| helpers.with_file_name("MacOS"))
+		.filter(|app| app.is_dir());
+	Some(app.unwrap_or_else(|| dir.to_owned()))
 }
 
 /// `env` with `dir` at the end of its `PATH`, unless it is on it already.
@@ -838,6 +855,21 @@ fn set(env: &mut Vec<(String, String)>, key: &str, value: String) {
 #[cfg(all(test, unix))]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_bundled_helpers_programs_run_the_apps_command_line() {
+		let root = std::env::temp_dir().join(format!("stencil-login-bin-{}", std::process::id()));
+		let app = root.join("App.app/Contents/MacOS");
+		let helper = root.join("App.app/Contents/Helpers/App Helper.app/Contents/MacOS");
+		std::fs::create_dir_all(&helper).unwrap();
+		// A helper outside an app's bundle keeps its own.
+		assert_eq!(bundle_bin(&helper.join("app")), Some(helper.clone()));
+		std::fs::create_dir_all(&app).unwrap();
+		assert_eq!(bundle_bin(&helper.join("app")), Some(app.clone()));
+		assert_eq!(bundle_bin(&app.join("app")), Some(app));
+		assert_eq!(bundle_bin(&root.join("app")), None);
+		std::fs::remove_dir_all(&root).unwrap();
+	}
 
 	#[test]
 	fn keeps_session_families() {

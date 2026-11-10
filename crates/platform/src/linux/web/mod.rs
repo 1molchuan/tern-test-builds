@@ -102,7 +102,7 @@ use super::{
 };
 use crate::{
 	ClipboardData, Cursor, EditCommand, Event, Point64, PointerButton, Rect64, WebInspector, WebNav,
-	WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
+	WebProxy, WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
 	conventions::{MultiClick, Press},
 	linux::now,
 };
@@ -133,6 +133,10 @@ pub struct Web {
 	/// The directory of the persistent store its page keeps its data in
 	/// ([`engine::store_dir`]); `None`: a private one of its own.
 	store:    Option<String>,
+	/// The directory of the store its page's proxied one sits beside
+	/// ([`engine::proxied_name`]), erased with it; `None` for a page
+	/// loading directly.
+	family:   Option<String>,
 	/// The page.
 	page:     RefCell<Option<Page>>,
 	/// Its surfaces.
@@ -247,9 +251,22 @@ impl WebViews {
 	}
 
 	/// Adds a web view loading `url` at `rect` (points) to `win`, its data
-	/// in `store`; a page that cannot exist reports why
+	/// in `store` (through `proxy`: in the store of the proxy's realm beside
+	/// it, [`engine::proxied_name`]); a page that cannot exist reports why
 	/// ([`WebViewEvent::Failed`]).
-	pub fn create(&self, win: &Win, url: &str, rect: Rect64, store: WebStore<'_>) -> WebViewId {
+	pub fn create(
+		&self,
+		win: &Win,
+		url: &str,
+		rect: Rect64,
+		store: WebStore<'_>,
+		proxy: Option<WebProxy<'_>>,
+	) -> WebViewId {
+		let proxied = proxy.and_then(|proxy| engine::proxied_name(store, proxy));
+		let (store, family) = match &proxied {
+			Some(name) => (WebStore::Named(name), engine::store_dir(store)),
+			None => (store, None),
+		};
 		let id = WebViewId::next();
 		let shared = &win.shared;
 		let made = match (win.wayland(), win.x11()) {
@@ -287,6 +304,7 @@ impl WebViews {
 		let web = Rc::new(Web {
 			id,
 			store: engine::store_dir(store),
+			family,
 			page: RefCell::new(None),
 			present: RefCell::new(presenter),
 			visible: Cell::new(true),
@@ -308,7 +326,7 @@ impl WebViews {
 		shared.glib.set(Some(engine.glib()));
 		let events = Rc::clone(&self.events);
 		let report = Box::new(move |event| events.borrow_mut().push((id, event)));
-		let page = match engine.page(store, report, sink(&web)) {
+		let page = match engine.page(store, proxy, report, sink(&web)) {
 			Ok(page) => page,
 			Err(why) => {
 				tracing::warn!(error = %why, "cannot create a web page");
@@ -403,8 +421,9 @@ impl WebViews {
 		}
 	}
 
-	/// Erases every cookie, storage and cache entry of `store` (nothing for
-	/// a private one: its data goes with its page), then reloads this
+	/// Erases every cookie, storage and cache entry of `store` and of the
+	/// proxied stores beside it this window's pages keep theirs in (nothing
+	/// for a private one: its data goes with its page), then reloads this
 	/// window's pages keeping their data there. Before any page loaded the
 	/// engine, nothing holds the store: its directories are removed.
 	pub fn clear(&self, store: WebStore<'_>) {
@@ -425,19 +444,38 @@ impl WebViews {
 			});
 			return;
 		};
-		let pages: Vec<Weak<Web>> = self
-			.views
-			.borrow()
-			.iter()
-			.filter(|web| web.store.as_ref() == Some(&dir))
-			.map(Rc::downgrade)
-			.collect();
-		tracing::debug!(pages = pages.len(), "erasing website data");
-		engine.clear(&dir, move || {
-			for web in pages.iter().filter_map(Weak::upgrade) {
-				web.with_page(|page| page.go(WebNav::Reload));
+		let erased: Vec<(String, Vec<Weak<Web>>)> = {
+			let views = self.views.borrow();
+			let mut dirs = vec![dir.clone()];
+			for own in views
+				.iter()
+				.filter(|web| web.family.as_ref() == Some(&dir))
+				.filter_map(|web| web.store.clone())
+			{
+				if !dirs.contains(&own) {
+					dirs.push(own);
+				}
 			}
-		});
+			dirs
+				.into_iter()
+				.map(|dir| {
+					let pages = views
+						.iter()
+						.filter(|web| web.store.as_ref() == Some(&dir))
+						.map(Rc::downgrade)
+						.collect();
+					(dir, pages)
+				})
+				.collect()
+		};
+		for (dir, pages) in erased {
+			tracing::debug!(pages = pages.len(), "erasing website data");
+			engine.clear(&dir, move || {
+				for web in pages.iter().filter_map(Weak::upgrade) {
+					web.with_page(|page| page.go(WebNav::Reload));
+				}
+			});
+		}
 	}
 
 	/// Runs `op` on web view `id`'s page (driven from its first call on);

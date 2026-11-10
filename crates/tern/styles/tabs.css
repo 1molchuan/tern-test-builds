@@ -220,7 +220,6 @@ html.tabs-v {
 		display: none;
 	}
 }
-html.lay-float.tabs-v #tabbar,
 html.lay-tiles.tabs-v #tabbar {
 	left: var(--vt-room);
 }
@@ -231,10 +230,31 @@ html.lay-rail.tabs-h.tn-status #statusline {
 	left: 212px;
 }
 
-/* rail: the head is one row under the traffic lights, where rail's own
-   column starts: the account, the session button with its name (taking
-   the room, down to its icon), then +, Files and the bell as bare icons */
-html.lay-rail.tabs-v {
+/* rail and float: the head is one row under the traffic lights, where
+   rail's own column starts: the account, the session button with its name
+   (taking the room, down to its icon), then +, Files and the bell as bare
+   icons. Float gives up its top bar: the terminal runs to the window's top */
+html.lay-float.tabs-v {
+	--tn-rail-top: calc(52px * var(--tn-zoom, 1));
+	#tabbar {
+		right: auto;
+		justify-content: flex-start;
+	}
+	.tb-in,
+	.tb-in.tn-typing {
+		flex: 1 1 auto;
+		padding: 0;
+		border-radius: 0;
+		background: none;
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+		box-shadow: none;
+		opacity: 1;
+		transform: none;
+		pointer-events: auto;
+	}
+}
+html:is(.lay-rail, .lay-float).tabs-v {
 	#tabbar {
 		bottom: auto;
 		width: var(--vt-w);
@@ -300,7 +320,7 @@ html.tabs-v .tn-host-tab {
 /* rail's and studio's column head: + opens its blocks as a card under the
    head (#tabbar, fixed, holds it), the icons wrapping to the column's
    width, rather than stretching the strip past the column */
-html.tabs-v:is(.lay-rail, .lay-studio) #tabbar {
+html.tabs-v:is(.lay-rail, .lay-studio, .lay-float) #tabbar {
 	/* a crowd of peers gives way before the head outgrows the column */
 	.tn-peers {
 		flex-shrink: 1;
@@ -544,7 +564,8 @@ html.csd {
 	/* the rail has no top bar: the controls take the top of its tab column, the
      room it keeps above the tabs (at least the controls' 52 window px), never
      the terminal's */
-	&.lay-rail {
+	&.lay-rail,
+	&.lay-float.tabs-v {
 		#tabbar {
 			padding-right: 0;
 		}
@@ -554,7 +575,8 @@ html.csd {
 			right: auto;
 		}
 	}
-	&.lay-rail {
+	&.lay-rail,
+	&.lay-float.tabs-v {
 		--tn-rail-top: max(52px, calc(52px * var(--tn-zoom, 1)));
 	}
 	/* float's islands run the panes up under the bar: here they start under

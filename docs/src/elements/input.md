@@ -140,6 +140,16 @@ shows, typing, deleting and cut replace it with one `edit`. Everything else
 still reaches `key`: typing and deleting with no selection, ↑ on the first
 line and ↓ on the last, Enter, Tab and Escape.
 
+On a touch screen (the iPhone app), a finger held in the focused field (not
+`readonly`) is the field's, not the pane's context menu. With `edit` on, the
+hold moves the caret under the finger (unless Tern's selection shows) and
+dragging on moves it through the text, each move a caret-moving `edit`.
+Lifted without dragging, the finger opens the field's menu: Paste, plus Cut
+and Copy over Tern's selection and Select All over text, which need `edit`
+(without it the menu offers Paste alone). After a row the field keeps the
+keys and the keyboard comes back up. A field's own `menu` actions don't
+change this.
+
 ## IME
 
 Tern composes IME input in its own hidden text area and places the

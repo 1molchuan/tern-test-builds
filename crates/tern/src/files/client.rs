@@ -27,8 +27,16 @@
 //! A binary document has no buffer at the hub: [`Files::watch`] follows its
 //! file on disk instead ([`FileEvent::Watched`]), across dropped links, until
 //! the document closes.
+//!
+//! [`Files::search`] finds text in a project on a host
+//! ([`FileEvent::Found`] pieces); a window runs one search at a time.
 
-use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
+use std::{
+	collections::HashMap,
+	ops::Range,
+	path::{Path, PathBuf},
+	sync::Arc,
+};
 
 use stencil_files::proto::path_string;
 use stencil_textbuf::{ChangeSet, ot};
@@ -217,6 +225,21 @@ pub enum FileEvent {
 		/// A stage ran: staged, or why not.
 		staged: Option<Result<(), String>>,
 	},
+	/// Files search `ticket` ([`Files::search`]) found since its last
+	/// piece; `done` ends it.
+	Found {
+		/// The search.
+		ticket: u64,
+		/// The folder searched (`files`' paths are below it), as its host
+		/// spells it.
+		root:   String,
+		/// The files, with their matching lines.
+		files:  Vec<stencil_files::search::File>,
+		/// The search ended.
+		done:   bool,
+		/// It ended at a bound: the files are the first ones found.
+		capped: bool,
+	},
 	/// Request `ticket` failed (an open: the document is gone).
 	Failed {
 		/// The request.
@@ -304,6 +327,8 @@ enum Ticket {
 	/// A binary document's file followed on a host ([`Files::watch`]), by
 	/// the path the hub is asked.
 	Watch(HostId, String),
+	/// A project search on a host ([`Files::search`]).
+	Search(HostId),
 }
 
 impl Ticket {
@@ -311,7 +336,7 @@ impl Ticket {
 	/// link comes back, so failed when it drops.
 	const fn read_on(&self) -> Option<HostId> {
 		match self {
-			Self::Bytes(host) | Self::Stat(host) => Some(*host),
+			Self::Bytes(host) | Self::Stat(host) | Self::Search(host) => Some(*host),
 			Self::Open | Self::Resume(_) | Self::Watch(..) => None,
 		}
 	}
@@ -567,6 +592,48 @@ impl Files {
 			link.send(Request::Watch { id: doc, path: path.clone() });
 		}
 		self.tickets.insert(doc, Ticket::Watch(file.host, path));
+	}
+
+	/// Finds `query` in the files of the project holding `dir` on `host`
+	/// (its repository's root, else `dir`): [`FileEvent::Found`] pieces, the
+	/// last one `done`, or [`FileEvent::Failed`] (a host whose daemon is too
+	/// old to search fails at once). The window's search before ends: its
+	/// pieces are no longer heard.
+	pub fn search(&mut self, host: HostId, dir: &Path, query: &str) -> u64 {
+		let before: Vec<u64> = self
+			.tickets
+			.iter()
+			.filter(|(_, t)| matches!(t, Ticket::Search(_)))
+			.map(|(&id, _)| id)
+			.collect();
+		for ticket in before {
+			self.end_search(ticket);
+		}
+		let ticket = self.ticket();
+		self.tickets.insert(ticket, Ticket::Search(host));
+		if let Some(Link::Daemon { client, .. }) = self.links.get(&host)
+			&& !client.runs_search()
+		{
+			let why = "the host runs an older Tern that cannot search; update it";
+			self.fail(ticket, Error::Io(String::from(why)));
+			return ticket;
+		}
+		let request =
+			Request::Search { id: ticket, dir: path_string(dir), query: query.to_owned() };
+		self.ask(host, ticket, request);
+		ticket
+	}
+
+	/// Stops search `ticket` ([`Self::search`]); nothing more is heard of
+	/// it.
+	pub fn end_search(&mut self, ticket: u64) {
+		let Some(Ticket::Search(host)) = self.tickets.get(&ticket) else {
+			return;
+		};
+		if let Some(link) = self.links.get(host) {
+			link.send(Request::EndSearch { id: ticket });
+		}
+		self.tickets.remove(&ticket);
 	}
 
 	/// Sends `request` (answered by `ticket`) to `host`'s hub, or fails
@@ -886,6 +953,7 @@ impl Files {
 				Reply::Failed { .. } => "failed",
 				Reply::Git { .. } => "git",
 				Reply::Resumed { .. } => "resumed",
+				Reply::Found { .. } => "found",
 			},
 			"file message received"
 		);
@@ -1067,6 +1135,17 @@ impl Files {
 				if let Some(doc) = self.doc_of(host, handle) {
 					self.events.push(FileEvent::Git { doc, bases, staged });
 				}
+			},
+			Reply::Found { id, root, files, done, capped } => {
+				if !matches!(self.tickets.get(&id), Some(Ticket::Search(_))) {
+					return;
+				}
+				if done {
+					self.tickets.remove(&id);
+				}
+				self
+					.events
+					.push(FileEvent::Found { ticket: id, root, files, done, capped });
 			},
 			Reply::Resumed { id, handle, version: _ } => {
 				let Some(Ticket::Resume(doc)) = self.tickets.remove(&id) else {

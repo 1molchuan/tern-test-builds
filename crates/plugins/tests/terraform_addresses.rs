@@ -100,7 +100,8 @@ fn terraform_resource_click_copies_complete_special_character_addresses() {
 	for (action, address) in actions.iter().zip(addresses) {
 		// Surface custom actions separate act/value at the first '=' only.
 		let (act, value) = action.split_once('=').expect("action carries a value");
-		rt.lens_event(7, 3, json!({ "ev": "action", "act": act, "value": value }).to_string(), None);
+		let event = json!({ "ev": "action", "act": act, "value": value }).to_string();
+		rt.lens_event(7, 3, event, None, None);
 		let outs = collect(&rt, |outs| outs.iter().any(|out| matches!(out, Out::Effects { .. })));
 		let copied: Vec<&str> = outs
 			.iter()

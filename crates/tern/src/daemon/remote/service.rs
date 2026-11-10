@@ -3,8 +3,10 @@
 //! ([`Service::upgrade`]).
 //!
 //! A service says its version, its commit, its build target, whether it is
-//! the system service and whether it takes an update over the link (a
-//! user's own packaged service that may write its installation does). One
+//! the system service, whether it takes an update over the link (a user's
+//! own packaged service that may write its installation does) and whether
+//! it connects to addresses for the login (browser blocks' pages,
+//! `super::pages`). One
 //! from before updates over the link says nothing: the link records it as
 //! [`Service::default`], no version, older than every build that says.
 
@@ -22,6 +24,10 @@ pub struct Service {
 	pub system:  bool,
 	/// It takes an update over the link.
 	pub updates: bool,
+	/// It connects to addresses for this login, as its access policy's
+	/// `forward` allows: browser blocks on the host load their pages
+	/// through it (`super::pages`).
+	pub forward: bool,
 }
 
 /// How a host's service is brought to the newest build.
@@ -156,6 +162,7 @@ mod tests {
 			target: String::from("linux-x86_64"),
 			system,
 			updates,
+			forward: false,
 		};
 		// A user's own service updates over the link.
 		assert_eq!(service("0.5.1", false, true).upgrade("0.5.2"), Some(Upgrade::Link));

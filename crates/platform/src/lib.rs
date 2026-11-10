@@ -354,8 +354,8 @@ pub use accelerator::{AccelMods, Accelerator, AcceleratorError};
 /// [`Event::AccessibilityAction`].
 pub use accesskit;
 pub use agent::{
-	Agent, AgentError, agent_process, login_agent_registered, register_login_agent, start_agent,
-	unregister_login_agent,
+	Agent, AgentError, agent_process, agent_program, login_agent_registered, register_login_agent,
+	start_agent, unregister_login_agent,
 };
 #[cfg(windows)]
 pub use agent::{login_command, register_login_command, unregister_login_command};
@@ -398,7 +398,7 @@ pub use mac::{Host, Proxy, Window};
 pub use menu::Tray;
 pub use menu::{Action, Check, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind};
 pub use permission::{Permission, permission, request_permission};
-pub use plist::{PlistValue, agent_plist};
+pub use plist::{PlistValue, agent_plist, helper_bundle, helper_plist};
 pub(crate) use points::{Point64, Rect64, Size64};
 pub use power::saving_power;
 #[cfg(feature = "share")]
@@ -427,8 +427,9 @@ pub use webcall::{
 };
 #[cfg(feature = "webview")]
 pub use webview::{
-	UserAgent, WebContextMenu, WebInspector, WebNav, WebStore, WebViewEvent, WebViewHole, WebViewId,
-	WebViewLook, WebViewPolicy, WebViewSnapshot, set_webview_policy, webview_policy,
+	UserAgent, WebContextMenu, WebInspector, WebNav, WebProxy, WebStore, WebViewEvent, WebViewHole,
+	WebViewId, WebViewLook, WebViewPolicy, WebViewSnapshot, set_webview_policy, webview_policy,
+	webview_proxies,
 };
 #[cfg(windows)]
 pub use win::{Host, Proxy, Window};

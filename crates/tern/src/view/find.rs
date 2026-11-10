@@ -11,9 +11,11 @@
 //! while the pointer rests on the bar it stays put (its buttons never move
 //! under the cursor) and settles when the pointer leaves. Esc or closing
 //! clears the marks; the query is kept for the next ⌘F. Program surfaces
-//! (`super::surface`) are searched too: every occurrence of the query in a
-//! node's text is a match, in place among the cells' (at its surface's
-//! anchor row). The current one is opened by its view when folded away
+//! (`super::surface`) are searched too, a command block's lens in the native
+//! view it shows (`ls`, `git status`: their rows and cells): every occurrence
+//! of the query in a node's text is a match, in place among the cells' (at
+//! its surface's anchor row). The current one is opened by its view when
+//! folded away
 //! (a collapsed tool card, a folded work run) and marked there
 //! ([`stencil_surface::find`]); once the view has measured it, the pane
 //! scrolls it into view, a node not drawn yet first brought near by its
@@ -391,9 +393,9 @@ fn search(app: &mut Tern, id: u64) -> bool {
 		.into_iter()
 		.map(|(r, c, n)| Hit::Cells(r, c, n))
 		.collect();
-	if let Some(query) = &query {
+	if let (Some(query), Some(views)) = (&query, app.stage.surfaces(id)) {
 		hits.extend(
-			super::surface::find_hits(term, query)
+			super::surface::find_hits(term, views, query)
 				.into_iter()
 				.map(Hit::Node),
 		);
@@ -559,5 +561,69 @@ mod tests {
 		close(&mut app);
 		open(&mut app);
 		assert_eq!(selection(&app), (0, 6));
+	}
+
+	/// Renders, lays out and fits a frame.
+	fn frame(app: &mut Tern) {
+		app.render();
+		app.ui.update(0.0);
+		stencil_window::Doc::fit(app, 0.0);
+		app.ui.update(0.0);
+	}
+
+	/// A far end that takes nothing.
+	struct Quiet;
+
+	impl stencil_term::Link for Quiet {
+		fn write(&mut self, _: &[u8]) {}
+
+		fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
+
+		fn paste(&mut self, _: &str, _: Vec<(String, Vec<u8>)>) {}
+
+		fn exit_status(&mut self) -> Option<i32> {
+			None
+		}
+
+		fn clear(&mut self) {}
+	}
+
+	/// A lens block's native view is searched: each match in it counts, and
+	/// the current one is marked where the view draws it rather than the
+	/// block ringed whole.
+	#[test]
+	fn matches_in_a_lens_blocks_native_view_are_counted_and_marked() {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let id = app.session.focus_id().expect("a pane");
+		let lenses = std::sync::Arc::new(stencil_lens::Registry::default());
+		let config = crate::profile::config(stencil_term::Theme::default(), 1000, lenses);
+		let mut screen = stencil_term::Screen::with_config(80, 24, config);
+		screen.set_surface_env(stencil_term::SurfaceEnv {
+			enabled: true,
+			lenses: true,
+			..stencil_term::SurfaceEnv::default()
+		});
+		let inbox = stencil_term::Inbox::new();
+		app.session.pane_mut(id).expect("the pane").term =
+			Some(stencil_term::Terminal::remote(screen, Box::new(Quiet), &inbox));
+		inbox.push(
+			b"\x1b]133;A\x07$ \x1b]133;C;cmdline=env\x07OTHER=straw\r\nFOUND=needle\r\nTWICE=a needle, a needle\r\n\x1b]133;D;0\x07",
+		);
+		app.session.poll();
+		frame(&mut app);
+		open(&mut app);
+		set_query(&mut app, "needle");
+		frame(&mut app);
+		frame(&mut app);
+		assert_eq!(state(&app).map(|(_, n, at, _)| (n, at)), Some((3, Some(3))));
+		let Some(Hit::Node(hit)) = app.find.hits.last() else {
+			panic!("the newest match is in the block: {:?}", app.find.hits);
+		};
+		assert!(hit.id.starts_with("native"), "a node of the native view: {hit:?}");
+		assert_eq!(hit.nth, Some(2));
+		let marks = app.ui.query_all(".sf-find-mark").expect("a selector");
+		assert_eq!(marks.len(), 1, "the current match is marked in the view");
 	}
 }

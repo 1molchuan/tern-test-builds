@@ -25,7 +25,9 @@ use super::{
 	webkit::{self, Report, View},
 	wpe,
 };
-use crate::{PointerButton, WebInspector, WebNav, WebStore, WebViewSnapshot, webdrive::fnv};
+use crate::{
+	PointerButton, WebInspector, WebNav, WebProxy, WebStore, WebViewSnapshot, webdrive::fnv,
+};
 
 /// A page's frame, handed to the presenter while the engine's callback
 /// runs.
@@ -379,17 +381,18 @@ impl Engine {
 		}
 	}
 
-	/// A page keeping its data in `store`, reporting through `report` and
-	/// handing frames to `sink`.
+	/// A page keeping its data in `store` and loading through `proxy` when
+	/// given, reporting through `report` and handing frames to `sink`.
 	pub fn page(
 		&'static self,
 		store: WebStore<'_>,
+		proxy: Option<WebProxy<'_>>,
 		report: Report,
 		sink: Sink,
 	) -> Result<Page, String> {
 		match self {
-			Self::Wpe(engine) => engine.page(store, report, sink).map(Page::Wpe),
-			Self::Gtk(engine) => engine.page(store, report, sink).map(Page::Gtk),
+			Self::Wpe(engine) => engine.page(store, proxy, report, sink).map(Page::Wpe),
+			Self::Gtk(engine) => engine.page(store, proxy, report, sink).map(Page::Gtk),
 		}
 	}
 
@@ -424,6 +427,20 @@ pub fn store_dir(store: WebStore<'_>) -> Option<String> {
 		.map(|c| if plain(c) { c } else { '_' })
 		.collect();
 	Some(format!("{kept}.{:016x}", fnv(name)))
+}
+
+/// What separates a proxied store's name from its proxy's realm.
+const REALM: char = '\u{1f}';
+
+/// The name of the store pages of `store` loading through `proxy` keep
+/// their data in, beside `store`'s own (an engine sets a proxy on a whole
+/// store); `None` for a private one, which is its page's own anyway.
+pub fn proxied_name(store: WebStore<'_>, proxy: WebProxy<'_>) -> Option<String> {
+	match store {
+		WebStore::Default => Some(format!("{REALM}{}", proxy.realm)),
+		WebStore::Named(name) => Some(format!("{name}{REALM}{}", proxy.realm)),
+		WebStore::Private => None,
+	}
 }
 
 /// The data and cache directories of the store kept in `dir`

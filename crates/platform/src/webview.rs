@@ -143,6 +143,53 @@ impl WebStore<'_> {
 	}
 }
 
+/// An HTTP proxy on this machine's loopback that a web view's pages load
+/// through.
+///
+/// See [`Host::create_webview`](crate::Host::create_webview). Every
+/// connection a `CONNECT` tunnel (or, for `http:` on Linux, an
+/// absolute-form request) to `127.0.0.1:port`, with Basic credentials
+/// `user` and `password`.
+///
+/// Engines set a proxy on a whole website data store, so a proxied view
+/// keeps its data in a store of the proxy's own beside the one it names:
+/// the views of one `realm` (where the proxy leads, the same in every run)
+/// and one store share theirs. macOS (14 and later) and Linux honor it;
+/// on the other hosts, and older macOS, the page loads directly
+/// ([`webview_proxies`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WebProxy<'a> {
+	/// Where the proxy leads: names the stores of its views.
+	pub realm:    &'a str,
+	/// The loopback port it listens on.
+	pub port:     u16,
+	/// The user name it asks for.
+	pub user:     &'a str,
+	/// The password it asks for.
+	pub password: &'a str,
+}
+
+/// Whether this host's web views load through a [`WebProxy`].
+///
+/// They do on macOS 14 and later (`WKWebsiteDataStore.proxyConfigurations`) and
+/// Linux (`WebKit`'s network proxy settings); Windows (`WebView2` sets a proxy
+/// for a whole browser process), iOS, Android and the web load every page
+/// directly.
+pub fn webview_proxies() -> bool {
+	#[cfg(target_os = "macos")]
+	{
+		crate::mac::web_proxies()
+	}
+	#[cfg(target_os = "linux")]
+	{
+		true
+	}
+	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+	{
+		false
+	}
+}
+
 /// A history or loading command for a web view
 /// ([`Host::webview_go`](crate::Host::webview_go)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

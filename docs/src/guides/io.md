@@ -153,7 +153,17 @@ call's wall limit, not its Lua budget.
 The callback runs on the context's own thread like any handler, with that
 context's budget, as hook `process` (an awaitable's `:next` callback as hook
 `await`): window callbacks get a fresh `cx` and 50 ms; host callbacks get no
-`cx` and 2 s. The callbacks of a VM that was dropped by a reload never run.
+`cx` and 2 s.
+
+A process outlives a reload. The callback of a VM that a reload dropped
+never runs; the process runs on (its `timeout_ms` too), and when it ends
+the plugin's new VM hears it as the
+[`process_exit` event](../reference/events.md#unload-and-process_exit)
+with its pid, status and the last 64 KiB of each stream. On Unix the same
+holds across a daemon upgrade in place: the new daemon takes the host
+half's processes over. A plugin that supervises a program should stop it
+in a `tern.on("unload")` handler, or it starts a second copy after every
+reload.
 
 On iOS there are no processes: `tern.process.run` raises `tern.process is not
 available on iOS`. Check `tern.runtime.os` when a window half should also

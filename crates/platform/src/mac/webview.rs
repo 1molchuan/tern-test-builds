@@ -91,7 +91,8 @@ use objc2_web_kit::{
 use super::webcall::Driver;
 use super::{view::StencilView, webinput, webstore};
 use crate::{
-	Event, Rect64, Size64, WebInspector, WebNav, WebStore, WebViewEvent, WebViewId, WebViewLook,
+	Event, Rect64, Size64, WebInspector, WebNav, WebProxy, WebStore, WebViewEvent, WebViewId,
+	WebViewLook,
 	layers::{
 		even_corners, holes_mask, in_hole, intersect, layer_transform, pixels, raster_scale, rounded,
 		set_mask, set_raster,
@@ -558,13 +559,15 @@ fn safari_version() -> String {
 
 impl WebView {
 	/// A web view in `view` at `rect` reporting as `id`, with its watcher,
-	/// keeping its data in `store`; loads `url` (nothing while empty).
+	/// keeping its data in `store` and loading through `proxy` when given;
+	/// loads `url` (nothing while empty).
 	fn open(
 		view: &StencilView,
 		id: WebViewId,
 		url: &str,
 		rect: Rect64,
 		store: WebStore<'_>,
+		proxy: Option<WebProxy<'_>>,
 	) -> (Retained<Self>, Retained<Watcher>) {
 		let mtm = view.mtm();
 		let policy = crate::webview_policy();
@@ -578,7 +581,7 @@ impl WebView {
 			};
 		}
 		// SAFETY: setting the store of a configuration no view uses yet.
-		unsafe { configuration.setWebsiteDataStore(&webstore::for_view(store, mtm)) };
+		unsafe { configuration.setWebsiteDataStore(&webstore::for_view(store, proxy, mtm)) };
 		// The Web Inspector ([`WebViews::inspect`]) and the context menu's
 		// Inspect Element.
 		// SAFETY: a plain property read on the main thread.
@@ -1115,20 +1118,22 @@ impl WebViews {
 	}
 
 	/// Embeds a web view loading `url` at `rect` in `view`, in front of the
-	/// others, its data kept in `store`.
+	/// others, its data kept in `store`, loading through `proxy` when given
+	/// ([`webstore::for_view`]).
 	pub fn create(
 		&mut self,
 		view: &StencilView,
 		url: &str,
 		rect: Rect64,
 		store: WebStore<'_>,
+		proxy: Option<WebProxy<'_>>,
 	) -> WebViewId {
 		let id = WebViewId::next();
 		let frame = WebFrame::open(view);
 		let tilt = NSView::initWithFrame(view.mtm().alloc(), NSRect::ZERO);
 		tilt.setWantsLayer(true);
 		frame.addSubview(&tilt);
-		let (web, watcher) = WebView::open(view, id, url, rect, store);
+		let (web, watcher) = WebView::open(view, id, url, rect, store, proxy);
 		tilt.addSubview(&web);
 		let dock = NSView::initWithFrame(view.mtm().alloc(), NSRect::ZERO);
 		if web.respondsToSelector(sel!(_setInspectorAttachmentView:)) {
@@ -1349,28 +1354,28 @@ impl WebViews {
 		}
 	}
 
-	/// Erases every cookie, storage and cache entry of `store` (nothing for
+	/// Erases every cookie, storage and cache entry of `store` and of the
+	/// stores its pages loading through proxies keep theirs in (nothing for
 	/// a private one: its data goes with its view), then reloads the views
 	/// of this window keeping their data there.
 	pub fn clear(&self, store: WebStore<'_>, mtm: MainThreadMarker) {
-		let Some(data) = webstore::shared(store, mtm) else {
-			return;
-		};
-		let pages: Vec<Weak<WebView>> = self
-			.0
-			.iter()
-			// SAFETY: plain property reads on the main thread.
-			.filter(|e| unsafe { std::ptr::eq(&*e.web.configuration().websiteDataStore(), &*data) })
-			.map(|e| Weak::from(&*e.web))
-			.collect();
-		tracing::debug!(pages = pages.len(), "erasing website data");
-		webstore::erase(&data, mtm, move || {
-			for web in pages.iter().filter_map(Weak::load) {
-				// SAFETY: a loading call on the main thread (the completion
-				// runs there); the navigation token is unused.
-				drop(unsafe { web.reload() });
-			}
-		});
+		for data in webstore::family(store, mtm) {
+			let pages: Vec<Weak<WebView>> = self
+				.0
+				.iter()
+				// SAFETY: plain property reads on the main thread.
+				.filter(|e| unsafe { std::ptr::eq(&*e.web.configuration().websiteDataStore(), &*data) })
+				.map(|e| Weak::from(&*e.web))
+				.collect();
+			tracing::debug!(pages = pages.len(), "erasing website data");
+			webstore::erase(&data, mtm, move || {
+				for web in pages.iter().filter_map(Weak::load) {
+					// SAFETY: a loading call on the main thread (the completion
+					// runs there); the navigation token is unused.
+					drop(unsafe { web.reload() });
+				}
+			});
+		}
 	}
 
 	/// Removes web view `id`.

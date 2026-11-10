@@ -39,7 +39,7 @@
 //! mark brightens its underline; a tap opens it as ⌘-click does, a URL as
 //! the grid opens it. Holding one previews it ([`held`],
 //! [`super::path_preview`]). Full-screen programs and programs that take
-//! the mouse get no marks.
+//! the mouse get no marks, nor do rows a surface stands over (a chat).
 
 use std::{
 	ops::Range,
@@ -47,7 +47,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use stencil_term::Screen;
+use stencil_term::{Screen, SurfaceMode, SurfaceState};
 use stencil_termview::{Grid, TermHost};
 use stencil_ui::{
 	Event, EventKind, InlineStyle, Modifiers, NodeId, PointerButton, Ui, css::Property as P,
@@ -913,6 +913,7 @@ impl PaneMarks {
 	fn place(&mut self, ui: &mut Ui<Tern>, grid: &Grid, exists: &pathlink::Exists) {
 		self.segs.clear();
 		self.waiting = false;
+		let offset = self.scan.map_or(0, |key| key.offset);
 		for (k, mark) in self.marks.iter().enumerate() {
 			if let Link::Path { file, .. } = &mark.link {
 				match exists.get(file.host, &file.path) {
@@ -929,10 +930,19 @@ impl PaneMarks {
 			while at < mark.end {
 				let (row, col) = (at / width, at % width);
 				let stop = mark.end.min((row + 1) * width);
-				let Some(r) = cells(ui, grid, mark.row, row, col, stop - at) else {
+				let Some(row) = u16::try_from(row)
+					.ok()
+					.and_then(|r| mark.row.checked_add(r))
+				else {
 					break;
 				};
-				self.segs.push((k, r));
+				// A row a chat, a block or the dock stands over gets no mark:
+				// its text doesn't show.
+				if grid.row_shows(ui, row, offset)
+					&& let Some(r) = cells(ui, grid, row, col, stop - at)
+				{
+					self.segs.push((k, r));
+				}
 				at = stop;
 			}
 		}
@@ -962,22 +972,9 @@ impl PaneMarks {
 	}
 }
 
-/// The viewport rect of `cols` cells from column `col` of row `row` of the
-/// line whose first visible row is `first`.
-fn cells(
-	ui: &mut Ui<Tern>,
-	grid: &Grid,
-	first: u16,
-	row: u32,
-	col: u32,
-	cols: u32,
-) -> Option<Rect> {
-	grid.cell_rect(
-		ui,
-		first.checked_add(u16::try_from(row).ok()?)?,
-		u16::try_from(col).ok()?,
-		u16::try_from(cols).ok()?,
-	)
+/// The viewport rect of `cols` cells from column `col` of visible row `row`.
+fn cells(ui: &mut Ui<Tern>, grid: &Grid, row: u16, col: u32, cols: u32) -> Option<Rect> {
+	grid.cell_rect(ui, row, u16::try_from(col).ok()?, u16::try_from(cols).ok()?)
 }
 
 /// Marks the links in the visible rows of each pane's grid on the phone.
@@ -1098,7 +1095,7 @@ fn fit_pane(app: &mut Tern, id: u64, root: NodeId) {
 		return;
 	};
 	let screen = term.screen();
-	if screen.alt_screen() || screen.mouse_reporting() {
+	if !marked(screen) {
 		m.clear(ui);
 		return;
 	}
@@ -1145,6 +1142,20 @@ fn fit_pane(app: &mut Tern, id: u64, root: NodeId) {
 		m.place(ui, grid, exists);
 		m.place = Some(place);
 	}
+}
+
+/// Whether the phone marks the links in `screen`'s rows: not for a
+/// full-screen program or one that takes the mouse, nor while a surface
+/// stands over the grid (a screen surface covering the pane, a live inline
+/// one owning it: a chat's transcript and composer show where the rows'
+/// text would).
+fn marked(screen: &Screen) -> bool {
+	!screen.alt_screen()
+		&& !screen.mouse_reporting()
+		&& screen.surfaces().live().is_none_or(|s| {
+			s.mode() != SurfaceMode::Screen
+				&& !(s.mode() == SurfaceMode::Inline && s.state() == SurfaceState::Live)
+		})
 }
 
 /// Reads `screen`'s visible rows (`key`) into `out`: each URL, and each
@@ -1392,16 +1403,50 @@ mod tests {
 	fn urls(text: &str) -> Vec<(u32, u32, String)> {
 		let mut screen = Screen::new(30, 3);
 		screen.feed(text.as_bytes());
-		let key = ScanKey { version: 0, offset: 0, history: 0, cols: 30, rows: 3 };
-		let mut out = Vec::new();
-		let (mut line, mut written) = (Row::default(), String::new());
-		scan(&mut out, &mut line, &mut written, &screen, key, hosts::LOCAL, None, Path::new("/"));
-		out.into_iter()
+		scanned(&screen)
+			.into_iter()
 			.filter_map(|m| match m.link {
 				Link::Url { url, .. } => Some((m.start, m.end, url)),
 				Link::Path { .. } => None,
 			})
 			.collect()
+	}
+
+	/// The marks the phone draws over `screen`'s rows, as [`fit_pane`]
+	/// reads them.
+	fn scanned(screen: &Screen) -> Vec<Mark> {
+		let mut out = Vec::new();
+		if !marked(screen) {
+			return out;
+		}
+		let key = ScanKey {
+			version: 0,
+			offset:  0,
+			history: 0,
+			cols:    screen.cols(),
+			rows:    screen.rows(),
+		};
+		let (mut line, mut written) = (Row::default(), String::new());
+		scan(&mut out, &mut line, &mut written, screen, key, hosts::LOCAL, None, Path::new("/"));
+		out
+	}
+
+	#[test]
+	fn rows_a_chat_stands_over_get_no_marks() {
+		let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+		let mut screen = Screen::with_config(40, 6, config);
+		let tsp = |verb: &str, body: Value| format!("\x1b_tsp;{verb};{body}\x1b\\");
+		screen.feed(b"$ omp\r\n");
+		screen.feed(tsp("o", json!({"id": "s1"})).as_bytes());
+		// What the shell or the program left on the grid under the chat.
+		screen.feed(b"\r\n/tmp/x/ovnfs.sock see https://example.com/a\r\n");
+		assert_eq!(scanned(&screen).len(), 0, "the live chat owns the pane");
+		screen.feed(tsp("f", json!({"sf": "s1", "s": 1, "ops": [["suspend"]]})).as_bytes());
+		assert_eq!(scanned(&screen).len(), 1, "suspended, it hands the rows back");
+		screen.feed(tsp("o", json!({"id": "s2", "mode": "screen"})).as_bytes());
+		assert_eq!(scanned(&screen).len(), 0, "a screen surface covers them");
+		screen.feed(tsp("x", json!({"id": "s2"})).as_bytes());
+		assert_eq!(scanned(&screen).len(), 1, "plain terminal output keeps its marks");
 	}
 
 	#[test]

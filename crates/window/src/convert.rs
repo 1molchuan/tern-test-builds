@@ -239,12 +239,13 @@ mod tests {
 	#[test]
 	fn pointer_events_carry_the_pointer() {
 		let pen = platform::Pointer {
-			kind:     PointerType::Pen,
-			id:       7,
-			pressure: 0.25,
-			tilt:     [10.0, -20.0],
-			primary:  false,
-			eraser:   false,
+			kind:       PointerType::Pen,
+			id:         7,
+			pressure:   0.25,
+			tilt:       [10.0, -20.0],
+			primary:    false,
+			eraser:     false,
+			activating: false,
 		};
 		let down = translate(Event::PointerDown {
 			pos:     AT,
@@ -254,12 +255,13 @@ mod tests {
 			mods:    platform::Modifiers::default(),
 		});
 		let want = Pointer {
-			kind:     PointerType::Pen,
-			id:       7,
-			pressure: 0.25,
-			tilt:     [10.0, -20.0],
-			primary:  false,
-			eraser:   false,
+			kind:       PointerType::Pen,
+			id:         7,
+			pressure:   0.25,
+			tilt:       [10.0, -20.0],
+			primary:    false,
+			eraser:     false,
+			activating: false,
 		};
 		assert!(matches!(
 			down,

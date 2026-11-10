@@ -85,16 +85,23 @@ pub struct MacBundle {
 	/// Further `Info.plist` keys, written after the others; none may repeat
 	/// a key the bundle already declares.
 	pub plist: &'static [(&'static str, PlistValue)],
+	/// What the app's helper, the background app its
+	/// [`Agent::in_helper`](crate::Agent::in_helper) agents run from, is
+	/// called after the app (`Helper`: `<App> Helper`, bundle id
+	/// `<app id>.helper`; [`helper_bundle`](crate::helper_bundle)). ASCII
+	/// letters and digits.
+	pub helper: &'static str,
 }
 
 impl MacBundle {
 	/// macOS 13, App Transport Security's and `AutoFill`'s defaults, no
-	/// further keys.
+	/// further keys, the helper `<App> Helper`.
 	pub const DEFAULT: Self = Self {
 		min_version: "13.0",
 		web_content_arbitrary_loads: false,
 		one_time_codes_need_content_type: false,
 		plist: &[],
+		helper: "Helper",
 	};
 }
 

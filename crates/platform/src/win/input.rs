@@ -412,6 +412,7 @@ pub fn contact(id: u32) -> Option<Contact> {
 		tilt,
 		primary: flags & POINTER_FLAG_PRIMARY != 0,
 		eraser,
+		activating: false,
 	};
 	Some(Contact { pointer, flags, screen })
 }

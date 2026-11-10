@@ -51,7 +51,8 @@ pub(crate) fn overridden() -> bool {
 	OVERRIDE.lock().is_some()
 }
 
-/// Where this machine's plugin packages live; `None` without a config directory.
+/// Where this machine's plugin packages live; `None` without a config
+/// directory.
 ///
 /// `<config>/plugins`, on iOS and Android `<home>/Documents/Plugins` (on iOS
 /// the Files app's "On My iPhone/iPad › Tern › Plugins").

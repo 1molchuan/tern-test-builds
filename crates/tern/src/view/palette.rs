@@ -42,6 +42,13 @@
 //! `path:line[:col]` opens at that line. ↵ opens it in the default place,
 //! ⌘↵ in a split, ⌥↵ in a tab of its own ([`super::file::open`]).
 //!
+//! The Search scope (⇧⌘F, Search in project…) finds the query in the files
+//! of the focused pane's project (its repository's root, else its folder),
+//! on the pane's host through its file hub ([`super::file::search`]): a
+//! row per matching line under its file's path, its matches marked, as
+//! they arrive; each new query ends the search before. The footer counts
+//! what was found. ↵ opens the file at the line as a Files row does.
+//!
 //! In a git repository (the focused git block's, or the checkout holding
 //! the focused pane's directory) the All scope also lists the git rows
 //! ([`super::git::palette`]): the open diff's commands, git commands, a
@@ -52,6 +59,7 @@
 use std::{
 	borrow::Cow,
 	cell::RefCell,
+	fmt::Write as _,
 	path::{Path, PathBuf},
 	rc::Rc,
 };
@@ -72,6 +80,9 @@ use crate::{session::display_path, settings::LinkTarget};
 
 /// Most rows the Files scope lists.
 const FILE_ROWS: usize = 80;
+
+/// Most rows (matching lines) the Search scope lists.
+const SEARCH_ROWS: usize = 200;
 
 /// The selected session row's rename key.
 const RENAME: &str = "f2";
@@ -96,6 +107,8 @@ pub enum Scope {
 	Hosts,
 	/// Files under the focused pane's directory, recent ones first.
 	Files,
+	/// Lines of the focused pane's project holding the query.
+	Search,
 	/// The focused repository's branches to check out.
 	Branches,
 	/// The focused repository's loaded commits.
@@ -108,6 +121,7 @@ impl Scope {
 		Self::All,
 		Self::Commands,
 		Self::Files,
+		Self::Search,
 		Self::Branches,
 		Self::Commits,
 		Self::Sessions,
@@ -122,6 +136,7 @@ impl Scope {
 			Self::Sessions => "Sessions",
 			Self::Hosts => "Hosts",
 			Self::Files => "Files",
+			Self::Search => "Search",
 			Self::Branches => "Branches",
 			Self::Commits => "Commits",
 		}
@@ -135,6 +150,7 @@ impl Scope {
 			Self::Sessions => "Find or create a session…",
 			Self::Hosts => "Find a host…",
 			Self::Files => "Open a file…  (path:line, > for commands)",
+			Self::Search => "Search in project…  (> for commands)",
 			Self::Branches => "Switch to a branch…",
 			Self::Commits => "Find a commit by message, author or SHA…",
 		}
@@ -200,6 +216,9 @@ enum Action {
 	/// Open file target `n` of [`Palette::targets`], split beside the
 	/// focused pane when `true` (else where ↵'s modifiers say).
 	OpenFile(usize, bool),
+	/// Open file target `n` of [`Palette::targets`] at the line a search
+	/// found (where ↵'s modifiers say).
+	Hit(usize),
 	/// Run a command.
 	Run(Command),
 	/// Run git row `n` of [`Palette::git`].
@@ -271,6 +290,14 @@ pub struct Palette {
 	walk:              Option<(PathBuf, crate::browse::Listing)>,
 	/// Files the walk found so far (relative to its root).
 	entries:           Vec<crate::browse::Entry>,
+	/// The Search scope's search.
+	search:            Search,
+	/// The marked characters of each listed search row's label (set while
+	/// the rows are listed).
+	hit_marks:         RefCell<Vec<Vec<usize>>>,
+	/// What the empty list says instead of "Nothing matches" (the Search
+	/// scope's state), shared with its slot.
+	empty_note:        Rc<RefCell<Option<(String, String)>>>,
 	/// The files the listed rows open: file, line, column (set while the
 	/// rows are listed, which only reads the app).
 	targets:           std::cell::RefCell<Vec<FileTarget>>,
@@ -291,6 +318,25 @@ pub struct Palette {
 
 /// A file row's target: file, line, column.
 type FileTarget = (FileRef, Option<u32>, Option<u32>);
+
+/// The Search scope's search: what it asked and what came back.
+#[derive(Debug, Default)]
+struct Search {
+	/// Its ticket while it runs ([`super::file::search`]).
+	ticket: Option<u64>,
+	/// The host, the folder whose project it covers, and the query.
+	asked:  Option<(crate::session::hosts::HostId, PathBuf, String)>,
+	/// The project's folder, as its host spells it (once heard).
+	root:   Option<String>,
+	/// The files found so far, with their lines.
+	files:  Vec<stencil_files::search::File>,
+	/// How many lines `files` hold.
+	lines:  usize,
+	/// It stopped at a bound.
+	capped: bool,
+	/// Why it failed.
+	error:  Option<String>,
+}
 
 /// Shared group labels, row counts, and their optional scopes.
 type Groups = Rc<RefCell<Vec<(String, usize, Option<Scope>)>>>;
@@ -380,6 +426,8 @@ pub fn mount(app: &mut Tern) {
 	let tab_slot = Rc::clone(&tabs);
 	let hint_slot = Rc::clone(&hint);
 	let empty_input = Rc::clone(&input);
+	let empty_note: Rc<RefCell<Option<(String, String)>>> = Rc::default();
+	let note = Rc::clone(&empty_note);
 	let ui = &mut app.ui;
 	let body = ui.body();
 	let handle = stencil_kit::Palette::new(Source { groups })
@@ -421,12 +469,15 @@ pub fn mount(app: &mut Tern) {
 			ui!(ui, foot => <span class="grow"><Kbd key="esc"/>"close"</span>);
 		})
 		.empty(move |ui, parent| {
-			let input = *empty_input.borrow();
-			let query = if ui.contains(input) { ui.input_value(input).trim() } else { "" };
+			let (title, body) = note.borrow().clone().unwrap_or_else(|| {
+				let input = *empty_input.borrow();
+				let query = if ui.contains(input) { ui.input_value(input).trim() } else { "" };
+				(format!("Nothing matches “{query}”"), String::from("Try a command name, a pane title or a directory."))
+			});
 			let empty = Empty::<Tern>::default()
 				.icon(Icon::Search)
-				.title(format!("Nothing matches “{query}”"))
-				.body("Try a command name, a pane title or a directory.")
+				.title(title)
+				.body(body)
 				.skin(stencil_kit::EmptySkin { root: "tn-pl-empty", icon: "tn-pl-empty-ic", title: "tn-pl-empty-t", body: "tn-pl-empty-s", ..Default::default() })
 				.mount(ui, parent);
 			ui.add_class(empty.root, "ck-empty");
@@ -439,7 +490,10 @@ pub fn mount(app: &mut Tern) {
 		}).collect())
 		.on_input(typed)
 		.on_key(palette_key)
-		.on_close(|app| app.palette.open = false)
+		.on_close(|app| {
+			app.palette.open = false;
+			stop_search(app);
+		})
 		.on_dismiss(|app| {
 			let opener = app.palette.handle.and_then(|handle| handle.opener(&app.ui));
 			super::stage::return_focus(app, opener);
@@ -458,6 +512,7 @@ pub fn mount(app: &mut Tern) {
 		list,
 		hint: *hint.borrow(),
 		scopes: tabs.borrow().clone(),
+		empty_note,
 		..Palette::default()
 	};
 }
@@ -508,6 +563,11 @@ pub fn set_scope(app: &mut Tern, scope: Scope) {
 	}
 	app.palette.scope = scope;
 	app.palette.back = None;
+	if scope == Scope::Search {
+		start_search(app);
+	} else {
+		app.palette.empty_note.replace(None);
+	}
 	let input = app.palette.input;
 	let tab_focused = app
 		.ui
@@ -535,6 +595,10 @@ pub fn set_scope(app: &mut Tern, scope: Scope) {
 /// the switcher from anywhere (the keymap's, so a rebinding shows); hidden
 /// elsewhere or while no key runs it.
 fn set_hint(app: &mut Tern, scope: Scope) {
+	if scope == Scope::Search {
+		search_status(app);
+		return;
+	}
 	let hint = app.palette.hint;
 	let keys = if scope == Scope::Sessions {
 		Command::SwitchSession.keys()
@@ -613,6 +677,9 @@ fn typed(app: &mut Tern) {
 			app.palette.back = Some(from);
 			return;
 		}
+	}
+	if app.palette.scope == Scope::Search {
+		start_search(app);
 	}
 	app.palette.plugin_rows = if matches!(app.palette.scope, Scope::All | Scope::Commands) {
 		crate::plugins::palette_commands(app)
@@ -697,6 +764,10 @@ fn space_items(app: &Tern, query: &str, create: bool) -> Vec<Item> {
 			}
 		})
 		.collect();
+	out.sort_by_key(|item| match item.action {
+		Action::Space(id) => s.switcher_rank(id),
+		_ => usize::MAX,
+	});
 	if create && !query.is_empty() && !s.spaces.iter().any(|x| x.name.eq_ignore_ascii_case(query)) {
 		out.push(Item {
 			action: Action::CreateSpace,
@@ -788,6 +859,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 		Scope::Sessions => return space_items(app, query, true),
 		Scope::Hosts => return host_items(app),
 		Scope::Files => return file_items(app, query),
+		Scope::Search => return search_items(app),
 		Scope::Commands => return command_items(app, query),
 		Scope::Branches | Scope::Commits => return git_items(app, query),
 		Scope::All => {},
@@ -1181,6 +1253,18 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 					.map_or_default(|m| m.hits);
 				return Some((item, marks, score, i));
 			}
+			// Search rows keep their order (file by file, line by line) and
+			// mark the search's matches.
+			if let Action::Hit(n) = item.action {
+				let marks = app
+					.palette
+					.hit_marks
+					.borrow()
+					.get(n)
+					.cloned()
+					.unwrap_or_default();
+				return Some((item, marks, 0.0, i));
+			}
 			// Git rows were ranked by their own source (keywords, sub
 			// lines, commit subjects).
 			if let Action::Git(n) = item.action {
@@ -1476,7 +1560,8 @@ fn presses(ev: &Event, spelled: &str) -> bool {
 
 /// Runs an app-specific source action with the requested file placement.
 fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
-	if let Action::OpenFile(n, split) = action {
+	if let Action::OpenFile(n, _) | Action::Hit(n) = action {
+		let split = matches!(action, Action::OpenFile(_, true));
 		let Some((file, line, col)) = app.palette.targets.borrow().get(n).cloned() else {
 			return;
 		};
@@ -1574,7 +1659,7 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 				app.render();
 			}
 		},
-		Action::OpenFile(..) => {},
+		Action::OpenFile(..) | Action::Hit(_) => {},
 		Action::Git(_) => {},
 	}
 	// Rows that opened another overlay already focused it.
@@ -1756,6 +1841,194 @@ fn path_items(app: &Tern, query: &str) -> Vec<Item> {
 		.collect()
 }
 
+/// Searches the focused pane's project (on its host) for the query, ending
+/// the search before: nothing new while that search runs or after it ran,
+/// and an empty query only ends it.
+fn start_search(app: &mut Tern) {
+	let query = query(app);
+	let asked = app.session.focused().map(|pane| {
+		let dir = match pane.file() {
+			Some(b) if !b.is_note() => b.file.dir(),
+			_ => pane.cwd.clone(),
+		};
+		(crate::session::hosts::host_of(pane.id), dir, query)
+	});
+	if asked.is_some() && app.palette.search.asked == asked {
+		return;
+	}
+	stop_search(app);
+	if let Some((host, dir, query)) = asked.filter(|(.., query)| !query.is_empty()) {
+		let ticket = super::file::search(app, host, &dir, &query);
+		app.palette.search =
+			Search { ticket: Some(ticket), asked: Some((host, dir, query)), ..Search::default() };
+	}
+	search_status(app);
+}
+
+/// Ends the Search scope's search and forgets what it found.
+fn stop_search(app: &mut Tern) {
+	if let Some(ticket) = app.palette.search.ticket {
+		super::file::end_search(app, ticket);
+	}
+	app.palette.search = Search::default();
+}
+
+/// Shows the Search scope's state: the footer counts what was found so
+/// far, the empty list says why nothing is listed.
+fn search_status(app: &mut Tern) {
+	if app.palette.scope != Scope::Search {
+		return;
+	}
+	let s = &app.palette.search;
+	let running = s.ticket.is_some();
+	let note = match (&s.error, &s.asked) {
+		(Some(error), _) => (String::from("Cannot search"), error.clone()),
+		(None, None) => (
+			String::from("Search in project"),
+			String::from(
+				"Finds text in the files of the focused pane's project: its git repository, else its \
+				 folder.",
+			),
+		),
+		(None, Some(_)) if running => (String::from("Searching…"), String::new()),
+		(None, Some((.., query))) => (
+			format!("No results for “{query}”"),
+			String::from("Git-ignored, hidden, binary and large files are not searched."),
+		),
+	};
+	let (lines, files) = (s.lines, s.files.len());
+	let mut status = String::new();
+	if lines > 0 {
+		let counts = format!(
+			"{lines} {} in {files} {}",
+			if lines == 1 { "line" } else { "lines" },
+			if files == 1 { "file" } else { "files" },
+		);
+		status = if running {
+			format!("Searching… {counts}")
+		} else if s.capped {
+			format!("First {counts}")
+		} else {
+			counts
+		};
+		if lines > SEARCH_ROWS {
+			let _ = write!(status, " · {SEARCH_ROWS} listed");
+		}
+	}
+	app.palette.empty_note.replace(Some(note));
+	let hint = app.palette.hint;
+	app.ui.clear_children(hint);
+	app.ui.set_attr(hint, "hidden", status.is_empty());
+	if !status.is_empty() {
+		app.ui.append_text(hint, &status);
+	}
+}
+
+/// The Search scope's rows: each matching line under its file's path, in
+/// the order found, at most [`SEARCH_ROWS`]; their matches are marked
+/// ([`Palette::hit_marks`]).
+fn search_items(app: &Tern) -> Vec<Item> {
+	let s = &app.palette.search;
+	let mut targets = Vec::new();
+	let mut marks = Vec::new();
+	let mut out = Vec::new();
+	if let (Some((host, ..)), Some(root)) = (&s.asked, &s.root) {
+		let root = Path::new(root);
+		'files: for file in &s.files {
+			let path = stencil_files::proto::join(root, file.path.as_bytes());
+			let icon: Icon = stencil_code::Kind::guess(&path).icon().into();
+			for line in &file.lines {
+				if out.len() == SEARCH_ROWS {
+					break 'files;
+				}
+				marks.push(
+					line
+						.text
+						.char_indices()
+						.enumerate()
+						.filter(|(_, (at, _))| {
+							line
+								.ranges
+								.iter()
+								.any(|r| (r.start as usize..r.end as usize).contains(at))
+						})
+						.map(|(i, _)| i)
+						.collect(),
+				);
+				out.push(Item {
+					action: Action::Hit(out.len()),
+					group: file.path.clone().into(),
+					icon,
+					label: line.text.clone(),
+					sub: format!("line {}", line.number),
+					keys: Vec::new(),
+					danger: false,
+				});
+				targets.push((
+					FileRef { host: *host, path: path.clone() },
+					Some(line.number),
+					Some(line.column),
+				));
+			}
+		}
+	}
+	set_targets(app, targets);
+	app.palette.hit_marks.replace(marks);
+	out
+}
+
+/// Takes what the Search scope's search `ticket` found
+/// ([`super::file::search`]): the project's folder `root` and more files;
+/// re-lists while the rows listed grow and once it ends.
+pub(super) fn found(
+	app: &mut Tern,
+	ticket: u64,
+	root: &str,
+	files: Vec<stencil_files::search::File>,
+	done: bool,
+	capped: bool,
+) {
+	let s = &mut app.palette.search;
+	if s.ticket != Some(ticket) {
+		return;
+	}
+	let listed = s.lines.min(SEARCH_ROWS);
+	if s.root.is_none() {
+		s.root = Some(root.to_owned());
+	}
+	s.lines += files.iter().map(|f| f.lines.len()).sum::<usize>();
+	s.files.extend(files);
+	if done {
+		s.ticket = None;
+		s.capped = capped;
+	}
+	let grew = s.lines.min(SEARCH_ROWS) > listed;
+	search_status(app);
+	if app.palette.open && app.palette.scope == Scope::Search && (grew || done) {
+		refresh(app);
+	}
+}
+
+/// Whether request `ticket` is the Search scope's search, which failed with
+/// `error` (the empty list says why).
+pub(super) fn search_failed(
+	app: &mut Tern,
+	ticket: u64,
+	error: &crate::files::wire::Error,
+) -> bool {
+	let s = &mut app.palette.search;
+	if s.ticket != Some(ticket) {
+		return false;
+	}
+	s.ticket = None;
+	s.error = Some(error.to_string());
+	search_status(app);
+	if app.palette.open && app.palette.scope == Scope::Search {
+		refresh(app);
+	}
+	true
+}
+
 /// Remembers the file rows' targets (the palette re-lists from scratch on
 /// each render, so the last list's targets are the ones its rows name).
 fn set_targets(app: &Tern, targets: Vec<(FileRef, Option<u32>, Option<u32>)>) {
@@ -1903,11 +2176,12 @@ mod tests {
 
 	#[test]
 	fn tab_skips_the_git_scopes_outside_a_repository() {
-		assert_eq!(Scope::Files.cycle(1, false), Scope::Sessions);
-		assert_eq!(Scope::Sessions.cycle(-1, false), Scope::Files);
+		assert_eq!(Scope::Files.cycle(1, false), Scope::Search);
+		assert_eq!(Scope::Search.cycle(1, false), Scope::Sessions);
+		assert_eq!(Scope::Sessions.cycle(-1, false), Scope::Search);
 		assert_eq!(Scope::All.cycle(-1, false), Scope::Hosts);
 		assert_eq!(Scope::Hosts.cycle(1, false), Scope::All);
-		assert_eq!(Scope::Files.cycle(1, true), Scope::Branches);
+		assert_eq!(Scope::Search.cycle(1, true), Scope::Branches);
 		assert_eq!(Scope::Sessions.cycle(-1, true), Scope::Commits);
 	}
 }

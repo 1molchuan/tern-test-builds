@@ -6,20 +6,32 @@
 //! for the process's life on older systems; a private page gets a fresh
 //! non-persistent store of its own. [`erase`] empties a store
 //! (`removeDataOfTypes:modifiedSince:completionHandler:`).
+//!
+//! A page loading through a [`WebProxy`] (macOS 14 and later, [`proxies`])
+//! keeps its data in a store of the proxy's realm beside its own (the
+//! default store's, a profile's; a private page's is still its own), whose
+//! `proxyConfigurations` name the proxy: an HTTP `CONNECT` proxy on
+//! loopback with its credentials (Network's `nw_proxy_config_t`, looked up
+//! at run time).
 
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+	cell::RefCell,
+	collections::HashMap,
+	ffi::{CString, c_char, c_void},
+	sync::OnceLock,
+};
 
 use block2::RcBlock;
-use objc2::{AnyThread, ClassType, MainThreadMarker, rc::Retained, sel};
+use objc2::{AnyThread, ClassType, MainThreadMarker, msg_send, rc::Retained, sel};
 #[cfg(feature = "webview-drive")]
 use objc2::{Message, runtime::AnyObject};
+use objc2_foundation::{NSArray, NSDate, NSString, NSUUID};
 #[cfg(feature = "webview-drive")]
 use objc2_foundation::{
-	NSArray, NSDictionary, NSHTTPCookie, NSHTTPCookieDomain, NSHTTPCookieExpires, NSHTTPCookieName,
+	NSDictionary, NSHTTPCookie, NSHTTPCookieDomain, NSHTTPCookieExpires, NSHTTPCookieName,
 	NSHTTPCookiePath, NSHTTPCookiePropertyKey, NSHTTPCookieSameSiteLax, NSHTTPCookieSameSitePolicy,
 	NSHTTPCookieSameSiteStrict, NSHTTPCookieSecure, NSHTTPCookieValue,
 };
-use objc2_foundation::{NSDate, NSString, NSUUID};
 #[cfg(feature = "webview-drive")]
 use objc2_web_kit::WKHTTPCookieStore;
 use objc2_web_kit::WKWebsiteDataStore;
@@ -27,23 +39,161 @@ use stencil_encoding::hex;
 
 #[cfg(feature = "webview-drive")]
 use super::webview::Target;
-use crate::WebStore;
 #[cfg(feature = "webview-drive")]
 use crate::{WebAnswer, WebCookie, WebViewEvent};
+use crate::{WebProxy, WebStore};
 
 thread_local! {
 	/// The stores handed out, by profile name.
 	static STORES: RefCell<HashMap<String, Retained<WKWebsiteDataStore>>> = RefCell::new(HashMap::new());
 }
 
+/// What separates a proxied store's name from its proxy's realm.
+const REALM: char = '\u{1f}';
+
 /// The website data store a new view keeping its data in `store` uses: the
 /// one its pages share ([`shared`]), or for a private page a fresh
-/// non-persistent one of its own.
-pub fn for_view(store: WebStore<'_>, mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
-	shared(store, mtm).unwrap_or_else(|| {
+/// non-persistent one of its own; through `proxy` (where [`proxies`]), the
+/// store of its realm beside that one, routed through it.
+pub fn for_view(
+	store: WebStore<'_>,
+	proxy: Option<WebProxy<'_>>,
+	mtm: MainThreadMarker,
+) -> Retained<WKWebsiteDataStore> {
+	let private = || {
 		// SAFETY: a plain class constructor on the main thread.
 		unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) }
+	};
+	let Some(proxy) = proxy else {
+		return shared(store, mtm).unwrap_or_else(private);
+	};
+	let Some(network) = network().filter(|_| proxies()) else {
+		tracing::debug!("this macOS cannot proxy a web view; its page loads directly");
+		return shared(store, mtm).unwrap_or_else(private);
+	};
+	let data = match store {
+		WebStore::Default => self::store(&format!("{REALM}{}", proxy.realm), mtm),
+		WebStore::Named(name) => self::store(&format!("{name}{REALM}{}", proxy.realm), mtm),
+		WebStore::Private => private(),
+	};
+	route(&data, network, proxy);
+	data
+}
+
+/// Every store of this run keeping data for `store`: its own ([`shared`])
+/// and those of the proxies its pages loaded through ([`for_view`]); none
+/// for a private one.
+pub fn family(store: WebStore<'_>, mtm: MainThreadMarker) -> Vec<Retained<WKWebsiteDataStore>> {
+	let prefix = match store {
+		WebStore::Default => String::from(REALM),
+		WebStore::Named(name) => format!("{name}{REALM}"),
+		WebStore::Private => return Vec::new(),
+	};
+	let proxied: Vec<_> = STORES.with_borrow(|stores| {
+		stores
+			.iter()
+			.filter(|(name, _)| name.starts_with(&prefix))
+			.map(|(_, data)| data.clone())
+			.collect()
+	});
+	shared(store, mtm).into_iter().chain(proxied).collect()
+}
+
+/// Network's proxy configuration functions (macOS 14 and later).
+#[derive(Clone, Copy)]
+struct Network {
+	/// `nw_endpoint_create_host`.
+	endpoint: unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_void,
+	/// `nw_proxy_config_create_http_connect`.
+	connect:  unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void,
+	/// `nw_proxy_config_set_username_and_password`.
+	login:    unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char),
+}
+
+/// [`Network`], when this macOS has it.
+fn network() -> Option<Network> {
+	static NETWORK: OnceLock<Option<Network>> = OnceLock::new();
+	*NETWORK.get_or_init(|| {
+		// SAFETY: a NUL-terminated framework path; the handle is never
+		// closed, so the symbols stay valid for the process's life.
+		let handle = unsafe {
+			libc::dlopen(
+				c"/System/Library/Frameworks/Network.framework/Network".as_ptr(),
+				libc::RTLD_LAZY | libc::RTLD_LOCAL,
+			)
+		};
+		if handle.is_null() {
+			return None;
+		}
+		let symbol = |name: &std::ffi::CStr| {
+			// SAFETY: a live handle and a NUL-terminated name.
+			let found = unsafe { libc::dlsym(handle, name.as_ptr()) };
+			(!found.is_null()).then_some(found)
+		};
+		let (endpoint, connect, login) = (
+			symbol(c"nw_endpoint_create_host")?,
+			symbol(c"nw_proxy_config_create_http_connect")?,
+			symbol(c"nw_proxy_config_set_username_and_password")?,
+		);
+		// SAFETY: each symbol is Network's function of the signature its
+		// field declares.
+		unsafe {
+			Some(Network {
+				endpoint: std::mem::transmute::<
+					*mut c_void,
+					unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_void,
+				>(endpoint),
+				connect:  std::mem::transmute::<
+					*mut c_void,
+					unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void,
+				>(connect),
+				login:    std::mem::transmute::<
+					*mut c_void,
+					unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char),
+				>(login),
+			})
+		}
 	})
+}
+
+/// Whether this macOS loads pages through a [`WebProxy`]: it has
+/// [`Network`]'s proxy configurations and `WKWebsiteDataStore` takes them
+/// (macOS 14 and later).
+pub fn proxies() -> bool {
+	network().is_some() && WKWebsiteDataStore::class().responds_to(sel!(setProxyConfigurations:))
+}
+
+/// Routes `data`'s connections through `proxy`.
+fn route(data: &WKWebsiteDataStore, network: Network, proxy: WebProxy<'_>) {
+	let text = |s: &str| CString::new(s).ok();
+	let (Some(port), Some(user), Some(password)) =
+		(text(&proxy.port.to_string()), text(proxy.user), text(proxy.password))
+	else {
+		tracing::warn!("a web view proxy's credentials hold a NUL; its page loads directly");
+		return;
+	};
+	// SAFETY: Network's constructors return +1 references to its objects
+	// (Objective-C objects), each taken over once; the endpoint is retained
+	// by the configuration; `setProxyConfigurations:` exists (`proxies`)
+	// and copies the array, on the main thread like every store call here.
+	unsafe {
+		let endpoint = (network.endpoint)(c"127.0.0.1".as_ptr(), port.as_ptr());
+		let Some(endpoint) = Retained::<objc2::runtime::AnyObject>::from_raw(endpoint.cast()) else {
+			tracing::warn!("Network made no proxy endpoint; the page loads directly");
+			return;
+		};
+		let at = Retained::as_ptr(&endpoint).cast_mut().cast();
+		let config = (network.connect)(at, std::ptr::null_mut());
+		let Some(config) = Retained::<objc2::runtime::AnyObject>::from_raw(config.cast()) else {
+			tracing::warn!("Network made no proxy configuration; the page loads directly");
+			return;
+		};
+		let raw = Retained::as_ptr(&config).cast_mut().cast();
+		(network.login)(raw, user.as_ptr(), password.as_ptr());
+		let configs = NSArray::from_retained_slice(&[config]);
+		let () = msg_send![data, setProxyConfigurations: &*configs];
+	}
+	tracing::debug!("website data store routed through a proxy");
 }
 
 /// The website data store every page of `store` shares: the default one or

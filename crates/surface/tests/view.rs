@@ -3890,6 +3890,70 @@ fn a_double_click_selects_the_whole_word_and_drags_by_words() {
 	assert_eq!(pane.selected("ed"), "alpha beta");
 }
 
+/// A click places the program's caret, also in a composer that did not
+/// hold the keys; the click that brought the window forward (macOS) only
+/// focuses, leaving the caret where it was.
+#[test]
+fn a_click_places_the_caret_but_the_window_activating_click_does_not() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "alpha beta gamma", "cursor": 8}},
+			{"id": "other", "k": "editor", "p": {"text": "other", "cursor": 0}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let caret = pane.app.ui.query_all(".sf-caret").expect("selector")[0];
+	let c = pane.app.ui.rect(caret);
+	let on_beta = (c.x - 2.0, c.y + c.h / 2.0);
+	pane.frame(json!([["set", "ed", {"cursor": 16}]]));
+	pane.sync();
+	let click = |pane: &mut Pane, activating: bool| {
+		let pointer = Pointer { activating, ..Pointer::MOUSE };
+		let (x, y) = on_beta;
+		let mods = Modifiers::default();
+		let button = PointerButton::Primary;
+		Ui::handle_input(&mut pane.app, InputEvent::PointerDown {
+			x,
+			y,
+			button,
+			clicks: 1,
+			pointer,
+			mods,
+		});
+		Ui::handle_input(&mut pane.app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		pane.view.take()
+	};
+	let placed = |out: &[Output]| {
+		matches!(out, [Output::Event(ev)]
+			if ev["ev"] == "edit" && ev["from"] == ev["to"] && (ev["cursor"] == 7 || ev["cursor"] == 8))
+	};
+	assert_eq!(click(&mut pane, true), [], "the activating click leaves the caret");
+	assert_eq!(pane.selected("ed"), "");
+	let out = click(&mut pane, false);
+	assert!(placed(&out));
+	// The program applies the edit (an earlier caret would still read as
+	// not yet applied), then moves its caret to the end and the keys away.
+	let Output::Event(edit) = &out[0] else {
+		panic!("an edit event: {out:?}");
+	};
+	pane.frame(json!([["set", "ed", {"cursor": edit["cursor"]}]]));
+	pane.sync();
+	// Without the keys: it asks for them and places the caret.
+	pane.frame(json!([["set", "ed", {"cursor": 16}], ["focus", "other"]]));
+	pane.sync();
+	let out = click(&mut pane, false);
+	assert_eq!(out[0], Output::Event(json!({"ev": "focus", "sf": "s1", "id": "ed"})));
+	assert!(placed(&out[1..]));
+	// The activating click only asks for them.
+	pane.frame(json!([["focus", "other"]]));
+	pane.sync();
+	assert_eq!(click(&mut pane, true), [Output::Event(
+		json!({"ev": "focus", "sf": "s1", "id": "ed"})
+	)]);
+}
+
 #[test]
 fn a_program_that_does_not_apply_edits_keeps_every_key() {
 	// Its `hello` lists no `edit` (omp before native editing): a native
@@ -3947,7 +4011,7 @@ fn clicks_ask_for_the_keys_between_the_composer_and_a_settings_sheet() {
 	let mut pane = Pane::new();
 	pane.frame(json!([
 		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
-			{"id": "ed", "k": "editor", "p": {"text": "draft", "cursor": 5}},
+			{"id": "ed", "k": "editor", "p": {"text": "draft", "cursor": 0}},
 			{"id": "ro", "k": "editor", "p": {"text": "shown", "readonly": true}},
 		]}],
 		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
@@ -6500,6 +6564,56 @@ mod find {
 		let marks = marks(&mut pane);
 		assert_eq!(marks.len(), 1, "marked once drawn");
 		assert!((marks[0].y - block.y).abs() < 1.0, "{marks:?} on {block:?}");
+		let rect = pane.view.hit_rect(&mut pane.app.ui).expect("measured");
+		assert!((rect.y - marks[0].y).abs() < 0.5, "{rect:?} vs {marks:?}");
+	}
+
+	#[test]
+	fn a_match_in_a_table_row_out_of_sight_is_scrolled_to_and_marked_in_its_row() {
+		let mut pane = Pane::new();
+		let rows: Vec<Value> = (0..300)
+			.map(|i| {
+				let name = if i == 250 {
+					String::from("needle.rs")
+				} else {
+					format!("row {i}")
+				};
+				json!({"id": format!("r{i}"), "cells": {"name": name, "size": "1 KB"}})
+			})
+			.collect();
+		let table = json!({"id": "t", "k": "table", "p": {
+			"cols": [{"id": "name", "head": "Name"}, {"id": "size", "head": "Size"}],
+			"rows": rows,
+		}});
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [table]}]]));
+		let doc = pane
+			.screen
+			.surfaces()
+			.iter()
+			.next()
+			.expect("a surface")
+			.doc();
+		let text = stencil_surface::kinds::data::find_text(doc.get("t").expect("the table"));
+		assert_eq!(
+			Query::new("NEEDLE")
+				.expect("a query")
+				.find_in(&text)
+				.count(),
+			1
+		);
+		assert!(text.starts_with("Name\nSize\nrow 0\n1 KB\n"), "{text:.40}");
+		pane.clip(300.0);
+		pane.sync();
+		pane
+			.view
+			.set_hit(&mut pane.app.ui, Some(hit("t", "needle", 0)));
+		for _ in 0..3 {
+			pane.sync();
+		}
+		assert!(pane.scroll_top() > 0.0, "the row scrolled into sight");
+		let marks = marks(&mut pane);
+		assert_eq!(marks.len(), 1, "{marks:?}");
+		assert!(text_at(&pane, marks[0]).starts_with("needle.rs"));
 		let rect = pane.view.hit_rect(&mut pane.app.ui).expect("measured");
 		assert!((rect.y - marks[0].y).abs() < 0.5, "{rect:?} vs {marks:?}");
 	}

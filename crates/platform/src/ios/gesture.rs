@@ -397,6 +397,7 @@ const fn pointer(id: u32, touch: &Touch, primary: bool) -> Pointer {
 		tilt: touch.tilt,
 		primary,
 		eraser: false,
+		activating: false,
 	}
 }
 

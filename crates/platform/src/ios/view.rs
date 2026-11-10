@@ -2311,6 +2311,7 @@ impl StencilView {
 				tilt,
 				primary: true,
 				eraser: false,
+				activating: false,
 			},
 			mods:    Modifiers::default(),
 		};

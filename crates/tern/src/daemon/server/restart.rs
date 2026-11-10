@@ -417,6 +417,7 @@ mod tests {
 			lock: -1,
 			scrollback: 1000,
 			open_files: None,
+			children: Vec::new(),
 		});
 		assert!(!daemon.panes.contains_key(&7));
 		let kept: serde_json::Value = serde_json::from_str(&daemon.layouts[""]).expect("JSON");

@@ -734,3 +734,52 @@ fn closing_right_after_typing_keeps_the_last_keystrokes() {
 		thread::sleep(Duration::from_millis(5));
 	}
 }
+
+#[test]
+fn a_search_brings_the_projects_matching_lines_and_a_newer_one_silences_it() {
+	use stencil_files::{proto::path_string, search};
+
+	let dir = tempfile::tempdir().unwrap();
+	let src = dir.path().join("src");
+	std::fs::create_dir_all(&src).unwrap();
+	std::fs::write(src.join("a.rs"), "one\n  needle two\n").unwrap();
+	std::fs::write(src.join("b.rs"), "nothing\n").unwrap();
+	let hub = hub();
+	let mut files = Files::new();
+	files.in_process(LOCAL, &hub);
+	let mut heard = Vec::new();
+	let first = files.search(LOCAL, &src, "needle");
+	let ticket = files.search(LOCAL, &src, "two");
+	wait(
+		&mut files,
+		&mut heard,
+		|e| matches!(e, FileEvent::Found { ticket: t, done: true, .. } if *t == ticket),
+	);
+	let mut found = Vec::new();
+	for event in &heard {
+		match event {
+			FileEvent::Found { ticket: t, root, files, capped, .. } if *t == ticket => {
+				assert_eq!((root.as_str(), *capped), (path_string(&src).as_str(), false));
+				found.extend(files.iter().cloned());
+			},
+			other => panic!("only the newer search is heard: {other:?}"),
+		}
+	}
+	assert_eq!(found, [search::File {
+		path:  String::from("a.rs"),
+		lines: vec![search::Line {
+			number: 2,
+			column: 10,
+			text:   String::from("needle two"),
+			ranges: vec![std::ops::Range { start: 7, end: 10 }],
+		}],
+	}]);
+	assert_ne!(first, ticket);
+
+	let missing = files.search(LOCAL, &dir.path().join("gone"), "x");
+	wait(
+		&mut files,
+		&mut heard,
+		|e| matches!(e, FileEvent::Failed { ticket, error: Error::NotFound } if *ticket == missing),
+	);
+}

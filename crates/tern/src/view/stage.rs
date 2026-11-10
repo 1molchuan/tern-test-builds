@@ -301,6 +301,9 @@ struct PaneView {
 	waited:   Option<Wait>,
 	/// Progress last shown (the bar mounts hidden: none).
 	prog:     Option<(ProgressState, u8)>,
+	/// The theme of its omp profile laid over its body ([`sync_profiles`]);
+	/// `None`: the window's.
+	profile:  Option<crate::themes::Variant>,
 	/// What it draws over its grid for a tmux client in it.
 	tmux:     super::tmux::Layer,
 }
@@ -1399,8 +1402,41 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		shown: None,
 		waited: None,
 		prog: None,
+		profile: None,
 		tmux: super::tmux::Layer::default(),
 	});
+}
+
+/// Lays the theme each pane's omp profile shows over its body.
+///
+/// The theme ([`crate::session::Session::pane_theme`]) goes on as the
+/// `--omp-<token>` properties its omp surfaces read; tokens that theme
+/// leaves out are made invalid there, so they fall back to the surfaces'
+/// own colors rather than the window theme's. A pane without a profile
+/// keeps the window's.
+pub fn sync_profiles(app: &mut Tern) {
+	let dark = app.theme == stencil_kit::Theme::Dark;
+	let Tern { ui, session, stage, .. } = app;
+	for view in &mut stage.panes {
+		let variant = session.pane_theme(view.id, dark);
+		if view.profile == variant {
+			continue;
+		}
+		let mut style = ui.style(view.inner);
+		match variant {
+			Some(variant) => {
+				for (name, value) in variant.omp_tokens() {
+					style.var(&name, value.as_deref().unwrap_or("initial"));
+				}
+			},
+			None => {
+				for (name, _) in view.profile.iter().flat_map(|v| v.omp_tokens()) {
+					style.clear_var(&name);
+				}
+			},
+		}
+		view.profile = variant;
+	}
 }
 
 /// Developer crash injection for CLI requests and scenarios.
@@ -1727,6 +1763,7 @@ pub fn sync(app: &mut Tern) {
 			mount_isolated(app, id);
 		}
 	}
+	sync_profiles(app);
 	let empty = tab.is_none();
 	app.ui.toggle_class(app.stage.root, "empty", empty);
 	let visible = tab.as_ref().map_or_default(|t| t.laid());
@@ -1810,6 +1847,9 @@ pub fn sync(app: &mut Tern) {
 			// Its store's name follows switches and session renames.
 			let store = super::webdata::chip_label(session, me);
 			web_view.show_profile(ui, store.as_deref());
+			// Its pages load from its host, named in its toolbar.
+			let route = super::browser::route(session, me);
+			web_view.show_route(ui, route.as_ref().map(|(via, proxy)| (via.as_str(), proxy)));
 		}
 		let Some(r) = rect else {
 			if let Some(pane) = session.pane_mut(view.id) {

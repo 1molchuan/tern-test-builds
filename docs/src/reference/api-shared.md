@@ -439,8 +439,12 @@ Raises at the call:
 - `tern.process is not available on iOS` on iOS, in every case.
 
 A non-zero exit is not an error: check `status`. Pending callbacks are
-dropped when the VM is (a reload); the process itself keeps running to its
-end. A failing host callback is toasted to every window.
+dropped when the VM is (a reload, a daemon upgrade in place); the process
+itself keeps running to its end, `timeout_ms` included, and the plugin's
+new VM hears that end as a
+[`process_exit` event](events.md#unload-and-process_exit) (pid, status, the
+last 64 KiB of each stream). A failing host callback is toasted to every
+window.
 
 ```lua
 local repo = (tern.getenv("HOME") or "") .. "/src/project"

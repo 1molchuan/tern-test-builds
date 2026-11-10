@@ -17,7 +17,7 @@ use super::{
 	dl::api,
 	glib::{self, AsyncReady, GError, GList, Glib},
 };
-use crate::{WebContextMenu, WebNav, WebViewEvent, webview::SCRIPT_WORLD};
+use crate::{WebContextMenu, WebNav, WebProxy, WebViewEvent, webview::SCRIPT_WORLD};
 
 api! {
 	/// The `WebKitWebView` functions both engines export.
@@ -117,6 +117,52 @@ api! {
 		fn webkit_hit_test_result_get_link_uri(*mut c_void) -> *const c_char;
 		fn webkit_hit_test_result_get_image_uri(*mut c_void) -> *const c_char;
 	}
+}
+
+api! {
+	/// WebKit's network proxy settings, which both engines export (each
+	/// sets them its own way: `super::gtk`, `super::wpe`).
+	pub struct ProxyApi {
+		fn webkit_network_proxy_settings_new(*const c_char, *const *const c_char) -> *mut c_void;
+		fn webkit_network_proxy_settings_free(*mut c_void);
+	}
+}
+
+/// `WEBKIT_NETWORK_PROXY_MODE_CUSTOM`.
+pub const PROXY_CUSTOM: c_uint = 2;
+
+/// Hands `set` network proxy settings sending every connection of a store
+/// through `proxy` (no host excepted; its credentials in the proxy's URI,
+/// which libsoup answers the proxy's `407` with), freed once set.
+pub fn with_proxy(api: &ProxyApi, proxy: WebProxy<'_>, set: impl FnOnce(*mut c_void)) {
+	let uri = glib::c_string(&proxy_uri(proxy));
+	let none: [*const c_char; 1] = [std::ptr::null()];
+	// SAFETY: a NUL-terminated URI and an empty NUL-terminated list, which
+	// the settings copy.
+	let settings = unsafe { (api.webkit_network_proxy_settings_new)(uri.as_ptr(), none.as_ptr()) };
+	if settings.is_null() {
+		tracing::warn!("WebKit made no proxy settings; the page loads directly");
+		return;
+	}
+	set(settings);
+	// SAFETY: the settings made above, which the setter copied.
+	unsafe { (api.webkit_network_proxy_settings_free)(settings) };
+}
+
+/// `proxy` as a URI: `http://user:password@127.0.0.1:port`, the credentials
+/// percent-encoded.
+fn proxy_uri(proxy: WebProxy<'_>) -> String {
+	let encode = |text: &str| {
+		text.bytes().fold(String::new(), |mut out, byte| {
+			if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+				out.push(char::from(byte));
+			} else {
+				out.push_str(&format!("%{byte:02X}"));
+			}
+			out
+		})
+	};
+	format!("http://{}:{}@127.0.0.1:{}", encode(proxy.user), encode(proxy.password), proxy.port)
 }
 
 /// Erases every entry of `types` (the engine's `WEBKIT_WEBSITE_DATA_ALL`)

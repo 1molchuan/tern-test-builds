@@ -434,6 +434,17 @@ pub enum Output {
 		/// The node's (or row's) `menu` actions, then Copy.
 		items: Vec<MenuItem>,
 	},
+	/// Show the focused field's text menu at viewport (`x`, `y`): a finger
+	/// held still in that `editor` or `input` and lifted. The host offers
+	/// Paste, and Cut, Copy and Select All as [`View::accepts`] takes them
+	/// (native editing over a selection, text to select), in place of its
+	/// own context menu.
+	FieldMenu {
+		/// Viewport x (CSS px).
+		x: f32,
+		/// Viewport y (CSS px).
+		y: f32,
+	},
 	/// Scroll the pane so node `id` shows ([`View::rect`]).
 	Reveal {
 		/// The node.
@@ -3130,6 +3141,15 @@ impl View {
 		let st = self.st.borrow();
 		let caret = st.nodes.get(st.focus.as_deref()?)?.caret?;
 		ui.contains(caret).then_some(caret)
+	}
+
+	/// The id of the native view command block `block` (a `block` node of
+	/// `surface`) shows, `None` while it shows its raw output: the user's
+	/// Native/Raw pick, else [`Env::native_output`] as last synced.
+	pub fn block_native<'s>(&self, surface: &'s Surface, block: &str) -> Option<&'s str> {
+		let doc = surface.doc();
+		let st = self.st.borrow();
+		kinds::block::shown_native(&st, doc, doc.get(block)?, st.native_output)
 	}
 
 	/// The viewport rect of node `id`, `None` when not drawn (virtualized

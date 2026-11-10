@@ -40,9 +40,11 @@ reach it as an event it drops.
   keys and the drawn-line moves below are Tern's: ⌘C, ⌘X, ⌃X, deletes and
   on PC keyboards Ctrl+V stay yours. An empty field has nothing to select,
   so every key there stays yours (undo aside).
-- A click in the focused field places the caret: an `edit` event with
-  `from == to`, sent only when the caret moved. A click in a field without
-  the focus sends `focus` instead ([Events](#events)).
+- A click in a field places the caret: an `edit` event with `from == to`,
+  sent only when the caret moved. In a field without the focus it follows
+  a `focus` event ([Events](#events)). On macOS the click that brings the
+  window forward only focuses: it sends `focus` when the field lacks it, and
+  no `edit`.
 - Only Tern knows where text soft-wraps, so a plain ↑ or ↓ moves the caret to
   the drawn line above or below (at the x a run of them started from), and
   ⌘← or ⌘→ (Home, End) to the drawn line's start or end. Each of these goes to

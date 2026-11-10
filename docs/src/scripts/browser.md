@@ -18,6 +18,17 @@ blank input opens a blank page. An explicit scheme is kept, dotted host
 names gain `https://`, and `localhost` or IP addresses gain `http://`.
 Other text becomes a web search.
 
+A browser block opens on the focused pane's host. On a remote host its
+pages load through that host: the window's link runs a proxy on this
+machine's loopback, and the host connects to each page's server, so the
+host's `localhost` and the names and addresses of its networks load as
+they would there. The toolbar names the host (`.kit-web-via`). The host's
+`access.toml` decides where it connects with `forward`: `"any"` (the
+default), `"private"` (the host itself and private networks), `"local"`
+(the host itself) or `"off"`, which loads pages from this machine as a
+host running an older Tern does. Pages load this way on macOS 14 and later
+and on Linux; Windows, iOS and Android load them from this machine.
+
 `address` does nothing when the focused pane is not a browser block. Its
 parser also accepts and ignores trailing words; they have no effect.
 Both commands settle for 450 ms. This is not a real-time page-load wait:

@@ -60,7 +60,7 @@ use stencil_tern_icons::Icon;
 use stencil_thread::{Qos, Wake};
 use stencil_ui::{Component, Event, EventKind, NodeId, Ui, ui};
 use stencil_webview::{
-	WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile,
+	WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile, WebProxy,
 	call::{WebCall, WebWorld},
 };
 use stencil_window::grammar::Grammar;
@@ -420,6 +420,28 @@ pub fn open(app: &mut Tern, url: &str) {
 	app.render();
 	if url.is_empty() {
 		focus_field(app);
+	}
+}
+
+/// Where browser block `id`'s pages load from and through what, for its
+/// toolbar to name and its web view to use ([`Session::page_route`]):
+/// `None` where they load from this machine, and wherever this window's
+/// web views take no proxy (`stencil_platform::webview_proxies`: Windows,
+/// iOS, Android, macOS before 14), which load them from here as before.
+///
+/// [`Session::page_route`]: crate::session::Session::page_route
+pub(super) fn route(session: &crate::session::Session, id: u64) -> Option<(String, WebProxy)> {
+	#[cfg(target_arch = "wasm32")]
+	{
+		let _ = (session, id);
+		None
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		if !stencil_platform::webview_proxies() {
+			return None;
+		}
+		session.page_route(id)
 	}
 }
 

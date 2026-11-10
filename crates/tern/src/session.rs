@@ -1029,6 +1029,11 @@ pub struct Session {
 	/// welcome (0 until attached; [`Self::daemon_outdated`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	daemon_version:        u32,
+	/// This machine's attached daemon process holds another code identity
+	/// than this window, as it was when it attached
+	/// ([`Self::daemon_other_identity`]).
+	#[cfg(target_os = "macos")]
+	daemon_stale_identity: bool,
 	/// This machine's daemon is not asked for until
 	/// [`Self::resume_daemon`] ([`Self::defer_daemon`]); this machine's
 	/// panes wait for it.
@@ -1230,6 +1235,8 @@ impl Session {
 			daemon_build: None,
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_version: 0,
+			#[cfg(target_os = "macos")]
+			daemon_stale_identity: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_deferred: false,
 			attached: attach::Attached::default(),
@@ -3150,6 +3157,21 @@ impl Session {
 			.find(|&id| id != gone && self.space_of(id).is_some())
 	}
 
+	/// Where space `id` goes in a switcher list (lower first): the space
+	/// shown before the current one, then the current one (so the first
+	/// pick switches back), then the rest most recently shown first; spaces
+	/// never shown last.
+	pub fn switcher_rank(&self, id: u64) -> usize {
+		let Some(age) = self.visited.iter().rev().position(|&v| v == id) else {
+			return usize::MAX;
+		};
+		let current = self.visited.iter().rev().position(|&v| v == self.space);
+		match current {
+			Some(0) if age <= 1 => 1 - age,
+			_ => age,
+		}
+	}
+
 	/// A fresh two-word name no space has yet ("drifting cedar").
 	fn random_name(&mut self) -> String {
 		loop {
@@ -3749,6 +3771,24 @@ impl Session {
 	pub fn reset_font(&mut self) {
 		self.settings.reset_font();
 		self.save_settings();
+	}
+
+	/// The theme the omp profile of pane `id` shows for appearance `dark`:
+	/// the profile its running command, else its agent command, runs omp
+	/// with ([`crate::themes::profile_of`]), resolved as omp would from
+	/// Tern's environment ([`crate::themes::Source::named`]). `None` for a
+	/// pane without one, or whose profile is the one Tern itself reads,
+	/// which wear the window's theme.
+	pub fn pane_theme(&mut self, id: u64, dark: bool) -> Option<crate::themes::Variant> {
+		let pane = self.pane(id)?;
+		let line = pane
+			.running
+			.as_ref()
+			.map(|r| r.line.as_str())
+			.filter(|l| !l.is_empty())
+			.or(pane.command.as_deref())?;
+		let source = crate::themes::Source::named(&crate::themes::profile_of(line)?)?;
+		self.themes.shown_by(source, dark).map(|t| t.variant)
 	}
 
 	/// Cycles the appearance (system, light, dark) and saves it.
@@ -5591,6 +5631,21 @@ mod tests {
 				_ => None,
 			})
 			.collect()
+	}
+
+	#[test]
+	fn switchers_list_spaces_most_recently_shown_first() {
+		let mut s = session();
+		let a = s.new_space(Some(String::from("a")));
+		let b = s.new_space(Some(String::from("b")));
+		let c = s.new_space(Some(String::from("c")));
+		s.switch_space(a);
+		s.switch_space(b);
+		s.switch_space(c);
+		let mut ids: Vec<u64> = s.spaces.iter().map(|x| x.id).collect();
+		ids.sort_by_key(|&id| s.switcher_rank(id));
+		assert_eq!(ids[..4], [b, c, a, ids[3]], "previous, current, then older");
+		assert_ne!(ids[3], c);
 	}
 
 	#[test]

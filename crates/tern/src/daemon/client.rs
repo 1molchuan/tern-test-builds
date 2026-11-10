@@ -174,8 +174,10 @@ pub struct Welcome {
 pub enum Attach {
 	/// Opening afresh (a launch, New Window): when another of the daemon's
 	/// machine's windows already shows the key asked for, the daemon gives
-	/// this one a key of its own ([`Welcome::window`]); another machine's
-	/// window showing it is mirrored.
+	/// this one a key of its own ([`Welcome::window`]), a launch's first
+	/// window the sessions of a window of this machine that left without
+	/// closing for good if there are any; another machine's window showing
+	/// it is mirrored.
 	Fresh,
 	/// Taking the key asked for as it is: a window reconnecting, or
 	/// reopening the sessions the daemon kept for it.
@@ -432,6 +434,13 @@ pub(super) trait Transport: Send + Sync {
 	/// connection still answers, connecting afresh soon when it does not;
 	/// nothing for a local socket.
 	fn check(&self) {}
+	/// The proxy that loads pages through a network link's host, started
+	/// the first time ([`Client::page_proxy`]); `None` for a local socket,
+	/// or when it cannot start.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn page_proxy(&self) -> Option<crate::daemon::remote::PageProxy> {
+		None
+	}
 }
 
 /// The local daemon's socket (a named pipe on Windows).
@@ -2518,8 +2527,8 @@ impl Client {
 	/// (its protocol level `version`, from the welcome), as this build's,
 	/// and attaches to it as a window of key `window`.
 	///
-	/// A daemon that [`upgrades_in_place`] becomes this executable
-	/// ([`Request::Upgrade`]) and keeps every program running
+	/// Asked to (`in_place`), a daemon that [`upgrades_in_place`] becomes
+	/// this executable ([`Request::Upgrade`]) and keeps every program running
 	/// ([`Restart::HandedOver`]), unless the restart moves it under Tern's
 	/// launch agent (macOS: `Client::moves_to_agent`). Else, or when that
 	/// fails, it is asked to stop ([`Request::Stop`]: its programs end and
@@ -2537,6 +2546,7 @@ impl Client {
 		&self,
 		window: &str,
 		version: u32,
+		in_place: bool,
 	) -> Result<(Self, Welcome, Restart), String> {
 		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
 		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -2546,7 +2556,7 @@ impl Client {
 		let to_agent = false;
 		if to_agent {
 			tracing::info!("moving the session daemon under its launch agent");
-		} else if upgrades_in_place(version) {
+		} else if in_place && upgrades_in_place(version) {
 			match self.upgrade(&exe) {
 				Ok(()) => {
 					let (client, welcome) = Self::await_daemon(&path, window, UPGRADE, Attach::Restore)?;
@@ -2588,15 +2598,33 @@ impl Client {
 			&& stencil_platform::agent_process(&super::AGENT).is_ok_and(|running| running != Some(pid))
 	}
 
-	/// Has the daemon become `exe` in place ([`Request::Upgrade`]; this
-	/// client must be a window on its machine): done once it closes this
-	/// connection without answering.
+	/// Whether this client's daemon process holds another code identity than
+	/// this executable's daemon program ([`daemon_program`]), which macOS
+	/// privacy (TCC) holds against every program it starts (Documents and
+	/// other folders refuse them): it runs another executable file (one an
+	/// update set aside, another copy of Tern), or it started before that
+	/// one was installed (becoming this build in place keeps the launch-time
+	/// identity). Only stopping it and starting this build's daemon gives it
+	/// this one. False when the daemon's process or this executable is
+	/// unknown.
+	#[cfg(target_os = "macos")]
+	pub fn runs_other_identity(&self) -> bool {
+		let Some(&pid) = self.shared.daemon_pid.get() else {
+			return false;
+		};
+		std::env::current_exe()
+			.is_ok_and(|exe| super::process::runs_other_identity(pid, &daemon_program(&exe)))
+	}
+
+	/// Has the daemon become `exe`'s daemon program ([`daemon_program`]) in
+	/// place ([`Request::Upgrade`]; this client must be a window on its
+	/// machine): done once it closes this connection without answering.
 	///
 	/// # Errors
 	/// When it answers why it cannot, or does not close within [`UPGRADE`].
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(in crate::daemon) fn upgrade(&self, exe: &Path) -> io::Result<()> {
-		let exe = exe.to_string_lossy().into_owned();
+		let exe = daemon_program(exe).to_string_lossy().into_owned();
 		match self.ask(|id| Request::Upgrade { id, exe }, Some(UPGRADE)) {
 			Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => Ok(()),
 			Err(error) => Err(error),
@@ -3494,6 +3522,19 @@ impl Client {
 		self.shared.service.lock().clone()
 	}
 
+	/// The proxy on this machine through which pages load from this
+	/// client's remote host (started the first time; it lives as long as
+	/// the link, through reconnects): `None` for a daemon on this machine,
+	/// or while the host's service does not forward connections for this
+	/// login (its access policy, or a Tern before forwarding).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn page_proxy(&self) -> Option<crate::daemon::remote::PageProxy> {
+		if !self.service().is_some_and(|service| service.forward) {
+			return None;
+		}
+		self.shared.transport.page_proxy()
+	}
+
 	/// The smoothed round-trip time to a daemon on another machine (for
 	/// predictive echo); `None` for the local one.
 	pub fn rtt(&self) -> Option<Duration> {
@@ -3741,6 +3782,12 @@ impl Client {
 	/// Sends the daemon's file hub `request`.
 	pub fn file(&self, request: crate::files::wire::Request) {
 		self.shared.send(&Request::File(request));
+	}
+
+	/// Whether the daemon's file hub (as its last welcome said) searches
+	/// projects ([`wire::SEARCH_LEVEL`]).
+	pub fn runs_search(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::SEARCH_LEVEL
 	}
 
 	/// Whether the daemon (as its last welcome said) keeps canvases
@@ -5128,8 +5175,8 @@ fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 /// parent, and macOS keeps an app that quit while a process it started runs
 /// on in the Dock as "Running in Background". Else, or when the agent does
 /// not start (the user turned Tern's background items off), this process
-/// spawns it detached: no stdio, on Unix its own process group, on Windows
-/// no console.
+/// spawns its daemon program ([`daemon_program`]) detached: no stdio, on
+/// Unix its own process group, on Windows no console.
 ///
 /// # Errors
 /// When the process cannot start.
@@ -5147,7 +5194,7 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 			},
 		}
 	}
-	let mut command = std::process::Command::new(exe);
+	let mut command = std::process::Command::new(daemon_program(exe));
 	command
 		.arg("daemon")
 		.arg("--socket")
@@ -5191,8 +5238,20 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 	Ok(())
 }
 
+/// The program `exe`'s `tern daemon` runs: on macOS the copy of `exe` in
+/// Tern's helper app `Tern Daemon` when its bundle carries one
+/// ([`stencil_platform::agent_program`]), as Tern's launch agent does
+/// ([`super::AGENT`]), else `exe`. Run as Tern.app itself, Launch Services
+/// would take the daemon for Tern.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn daemon_program(exe: &Path) -> std::path::PathBuf {
+	let tern = <crate::view::Tern as stencil_window::App>::identity();
+	stencil_platform::agent_program(&tern, &super::AGENT, exe)
+}
+
 /// Whether Tern's launch agent is `exe`'s daemon on `socket`: it runs this
-/// process's bundle's executable in launchd's environment, which sets none
+/// process's bundle's executable (its helper's copy, [`daemon_program`])
+/// in launchd's environment, which sets none
 /// of the variables that move the socket ([`super::SOCKET_ENV`],
 /// `TERN_CONFIG_DIR`, `XDG_RUNTIME_DIR`), so it serves the user's default
 /// socket.

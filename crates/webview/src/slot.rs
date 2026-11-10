@@ -223,6 +223,35 @@ pub enum WebProfile {
 	Private,
 }
 
+/// An HTTP proxy on this machine's loopback that a page loads through.
+///
+/// See [`WebDocument::set_web_proxy`]: `CONNECT` tunnels (and absolute-form
+/// requests) to `127.0.0.1:port` with Basic credentials `user` and
+/// `password`. Hosts set a proxy on a whole website data store, so the
+/// page keeps its data in a store of `realm` (where the proxy leads, the
+/// same in every run) beside its profile's. Hosts that cannot proxy a page
+/// (`stencil_platform::webview_proxies`) load it directly.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct WebProxy {
+	/// Where the proxy leads: names the stores of its pages.
+	pub realm:    String,
+	/// The loopback port it listens on.
+	pub port:     u16,
+	/// The user name it asks for.
+	pub user:     String,
+	/// The password it asks for.
+	pub password: String,
+}
+
+impl std::fmt::Debug for WebProxy {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("WebProxy")
+			.field("realm", &self.realm)
+			.field("port", &self.port)
+			.finish_non_exhaustive()
+	}
+}
+
 /// One element's web view: what the document wants it to show and what it
 /// reported last (the element's native view slot,
 /// [`Document::native_slot`](stencil_ui::Document::native_slot)).
@@ -260,6 +289,9 @@ pub struct WebSlot {
 	/// Where the page keeps its cookies and storage
 	/// ([`WebDocument::set_web_profile`]).
 	pub profile:   WebProfile,
+	/// The proxy the page loads through ([`WebDocument::set_web_proxy`];
+	/// `None`: directly).
+	pub proxy:     Option<WebProxy>,
 	/// The page zoom asked for ([`WebDocument::set_web_page_zoom`]; 1:
 	/// none).
 	pub page_zoom: f32,
@@ -295,6 +327,7 @@ impl WebSlot {
 			still: None,
 			focused: false,
 			profile: WebProfile::Default,
+			proxy: None,
 			page_zoom: 1.0,
 			isolated: false,
 			offstage: None,
@@ -368,6 +401,12 @@ pub trait WebDocument {
 	/// in another store is made again in this one: it loads the slot's
 	/// address afresh there, its history gone.
 	fn set_web_profile(&mut self, node: NodeId, profile: &WebProfile);
+
+	/// Loads element `node`'s page through `proxy` (`None`: directly),
+	/// giving the element a slot with no address yet when it has none. A
+	/// web view made already another way is made again this way: it loads
+	/// the slot's address afresh, its history gone.
+	fn set_web_proxy(&mut self, node: NodeId, proxy: Option<&WebProxy>);
 
 	/// Erases every cookie, storage and cache entry of the store `profile`
 	/// names: the driver asks the host at its next sync ([`Private`] is
@@ -479,6 +518,14 @@ impl WebDocument for Document {
 			&& slot.profile != *profile
 		{
 			slot.profile = profile.clone();
+		}
+	}
+
+	fn set_web_proxy(&mut self, node: NodeId, proxy: Option<&WebProxy>) {
+		if let Some(slot) = slot_or_new(self, node)
+			&& slot.proxy.as_ref() != proxy
+		{
+			slot.proxy = proxy.cloned();
 		}
 	}
 

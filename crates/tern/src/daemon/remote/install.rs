@@ -68,6 +68,8 @@ use stencil_thread::{Builder, Qos};
 #[cfg(unix)]
 use super::access;
 use super::serve;
+#[cfg(target_os = "macos")]
+use crate::daemon::process::runs_replaced;
 
 /// The system's systemd unit.
 #[cfg(unix)]
@@ -1245,35 +1247,6 @@ fn user_pid(account: &Account) -> Option<u32> {
 		.find_map(|line| line.trim().strip_prefix(key))
 		.and_then(|pid| pid.trim().parse().ok())
 		.filter(|&pid| pid != 0)
-}
-
-/// Whether process `pid` runs an older build than `program` holds now: it
-/// started before the program file was made (an update makes a new one,
-/// the old bundle renamed aside and later deleted).
-#[cfg(target_os = "macos")]
-fn runs_replaced(pid: u32, program: &Path) -> bool {
-	let Ok(made) = fs::metadata(program).and_then(|m| m.created()) else {
-		return false;
-	};
-	let (Ok(pid), Ok(size)) = (
-		libc::c_int::try_from(pid),
-		libc::c_int::try_from(std::mem::size_of::<libc::proc_bsdinfo>()),
-	) else {
-		return false;
-	};
-	// SAFETY: the struct is plain data, valid all zeroes.
-	let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-	// SAFETY: `info` is writable for `size` bytes, what PROC_PIDTBSDINFO
-	// fills.
-	let written =
-		unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
-	if written != size {
-		return false;
-	}
-	let started = std::time::UNIX_EPOCH
-		+ Duration::from_secs(info.pbi_start_tvsec)
-		+ Duration::from_micros(info.pbi_start_tvusec);
-	started < made
 }
 
 /// Whether process `pid` runs an older build than the program: the file it

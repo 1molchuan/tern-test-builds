@@ -128,7 +128,7 @@ use stencil_ui::{
 	css::{Length, Property as P},
 	gfx, ui,
 };
-use stencil_webview::{WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile};
+use stencil_webview::{WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile, WebProxy};
 
 use super::{IconButton, Listbox, ListboxHandle, ListboxReveal, ListboxRow, TextField};
 
@@ -533,6 +533,13 @@ pub struct BrowserView {
 	chip_text: NodeId,
 	/// What the profile chip says (`None`: hidden).
 	store:     Option<String>,
+	/// `.kit-web-via`: where the page loads from.
+	via:       NodeId,
+	/// Its label.
+	via_text:  NodeId,
+	/// Where the page loads from and the proxy it loads through
+	/// ([`BrowserView::show_route`]; `None`: directly).
+	route:     Option<(String, WebProxy)>,
 	/// `.kit-web-page`: the web view's element.
 	page_el:   NodeId,
 	/// The card's title.
@@ -600,7 +607,9 @@ impl BrowserView {
 	/// back, forward, reload (`button.icon-btn.kit-web-btn`), the address
 	/// field (`input.kit-web-url`) with its predicted searches' list
 	/// (`.pop.kit-web-sugg`, `.mi` rows, `.sel` highlighted) in
-	/// `.kit-web-addr`, the profile chip (`button.kit-web-chip`: icon,
+	/// `.kit-web-addr`, where the page loads from (`.kit-web-via`: icon,
+	/// `.kit-web-via-t` label; `hidden` until [`Self::show_route`] names
+	/// it), the profile chip (`button.kit-web-chip`: icon,
 	/// `.kit-web-chip-t` label, chevron; `hidden` until
 	/// [`Self::show_profile`] labels it, `.private` for a private page),
 	/// open in the default browser `</div><div class="kit-web-page">` (the
@@ -625,6 +634,10 @@ impl BrowserView {
 				<div ref=bar class="kit-web-bar" role="toolbar" aria-label="Browser">
 					<div ref=nav class="kit-web-nav"/>
 					<div ref=addr class="kit-web-addr"/>
+					<span ref=via class="kit-web-via" role="note" hidden>
+						<span class="kit-web-via-ic" aria-hidden="true"><i:server/></span>
+						<span ref=via_text class="kit-web-via-t"/>
+					</span>
 					<button ref=chip class="kit-web-chip" aria-haspopup="menu" hidden
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| profile_menu(app, id)}>
@@ -742,6 +755,9 @@ impl BrowserView {
 			chip_icon: r.chip_icon,
 			chip_text: r.chip_text,
 			store: None,
+			via: r.via,
+			via_text: r.via_text,
+			route: None,
 			page_el: r.page_el,
 			title: r.title,
 			address: r.address,
@@ -823,6 +839,32 @@ impl BrowserView {
 			ui.set_attr(self.chip, "aria-label", title);
 		}
 		self.store = label.map(str::to_owned);
+	}
+
+	/// Loads the page through `route`'s proxy and says where it loads from:
+	/// `Some((via, proxy))` shows `.kit-web-via` in the toolbar labeled
+	/// `via` (the host the page loads from), titled "Loads from `via`";
+	/// `None` (the default) loads it directly and hides that. Another proxy
+	/// makes the web view again, loading the address afresh. Does nothing
+	/// when it says that already.
+	pub fn show_route<A: 'static>(&mut self, ui: &mut Ui<A>, route: Option<(&str, &WebProxy)>) {
+		let same = match (&self.route, route) {
+			(None, None) => true,
+			(Some((was, kept)), Some((via, proxy))) => was == via && kept == proxy,
+			_ => false,
+		};
+		if same {
+			return;
+		}
+		ui.set_web_proxy(self.page_el, route.map(|(_, proxy)| proxy));
+		ui.set_attr(self.via, "hidden", route.is_none());
+		if let Some((via, _)) = route {
+			set_text(ui, self.via_text, via);
+			let title = format!("Loads from {via}");
+			ui.set_attr(self.via, "title", title.clone());
+			ui.set_attr(self.via, "aria-label", title);
+		}
+		self.route = route.map(|(via, proxy)| (via.to_owned(), proxy.clone()));
 	}
 
 	/// Asks for a still of the page ahead of a [`Self::freeze`] (on press,
@@ -1781,6 +1823,45 @@ mod tests {
 		let node = view.page();
 		assert!(app.ui.has_class(chip, "private"));
 		assert_eq!(app.ui.web_slot(node).map(|s| &s.profile), Some(&WebProfile::Private));
+	}
+
+	/// A page loading through a host names it in the toolbar and gives its
+	/// web view the proxy; loading directly again hides the name and drops
+	/// the proxy.
+	#[test]
+	fn a_routed_page_names_its_host_and_loads_through_its_proxy() {
+		let mut app = app("https://a.dev");
+		let (via, node) = {
+			let view = app.view.as_ref().expect("the view");
+			(view.via, view.page())
+		};
+		let attr = |app: &App, name: &str| {
+			app.ui
+				.attr(via, name)
+				.and_then(stencil_ui::AttrValue::text)
+				.map(|v| v.into_owned())
+		};
+		assert!(attr(&app, "hidden").is_some(), "hidden while the page loads directly");
+		let proxy = WebProxy {
+			realm:    String::from("me@devbox"),
+			port:     4321,
+			user:     String::from("tern"),
+			password: String::from("secret"),
+		};
+		let App { ui, view, .. } = &mut app;
+		view
+			.as_mut()
+			.expect("the view")
+			.show_route(ui, Some(("devbox", &proxy)));
+		app.ui.update(0.0);
+		assert_eq!(attr(&app, "hidden"), None);
+		assert_eq!(attr(&app, "title").as_deref(), Some("Loads from devbox"));
+		assert_eq!(app.ui.web_slot(node).and_then(|s| s.proxy.as_ref()), Some(&proxy));
+		let App { ui, view, .. } = &mut app;
+		view.as_mut().expect("the view").show_route(ui, None);
+		app.ui.update(0.0);
+		assert!(attr(&app, "hidden").is_some());
+		assert_eq!(app.ui.web_slot(node).and_then(|s| s.proxy.as_ref()), None);
 	}
 
 	#[test]

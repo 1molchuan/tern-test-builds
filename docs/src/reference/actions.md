@@ -22,7 +22,7 @@ from every loaded plugin.
 
 ## Commands
 
-Tern has 174 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
+Tern has 175 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
 
 ```lua
 tern.override("split_right", function(cx)
@@ -171,6 +171,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | Id | Palette label | Apple | PC | Notes |
 | --- | --- | --- | --- | --- |
 | `open_file` | Open file… | ⌘O, ⌘P | Ctrl+F12 | |
+| `search_project` | Search in project… | ⇧⌘F | Ctrl+Alt+Shift+F | The palette's Search scope: every line holding the query in the files of the focused pane's project (its git repository's root, else its folder), on the pane's host; git-ignored, hidden and binary files and files over 1 MiB are skipped; an uppercase letter makes the case count. ↵ opens the file at the line |
 | `new_note` | New note | ⌥⌘N | Ctrl+Alt+Shift+N | |
 | `session_note` | Session note | | | |
 | `pane_note` | Block note | | | |

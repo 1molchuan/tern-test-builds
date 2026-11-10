@@ -1,5 +1,5 @@
 //! The session daemon in the window: replacing a stale one, restarting an
-//! outdated one.
+//! outdated one or, on macOS, one under a stale code identity.
 //!
 //! Only a daemon from before protocol 12 hangs up on the window's hello
 //! ([`Session::stale_daemon`]): [`ask`] opens a native dialog and
@@ -29,6 +29,15 @@
 //! ([`Session::restart_daemon`]). New Window stays shut beside an outdated
 //! daemon ([`refuse_window`] offers the restart instead).
 //!
+//! On macOS a daemon process keeps the code identity it started with, even
+//! once it became this build in place, and macOS privacy (TCC) holds it
+//! against every program it starts: after an update replaced Tern, they are
+//! refused Documents and other folders. `renew` shows a card at the foot
+//! of the banner stack while the attached daemon runs under another
+//! identity than this window (`Session::daemon_other_identity`): its
+//! Restart stops the daemon and starts this build's (never in place),
+//! asking first when programs would end; Later puts it away in this window.
+//!
 //! [`Session::stale_daemon`]: crate::session::Session::stale_daemon
 //! [`Session::replace_daemon`]: crate::session::Session::replace_daemon
 //! [`Session::keep_stale_daemon`]: crate::session::Session::keep_stale_daemon
@@ -41,6 +50,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use stencil_kit::ToastLevel;
 use stencil_system::{DialogResult, MessageBox, MessageKind};
+#[cfg(target_os = "macos")]
+use stencil_tern_icons::Icon;
+#[cfg(target_os = "macos")]
+use stencil_ui::{NodeId, ui};
 
 use super::Tern;
 
@@ -176,7 +189,7 @@ pub fn offer(app: &mut Tern) {
 	match upgrade(packaged, keeps_programs, restarted, || session.daemon_restart_loses_nothing()) {
 		Upgrade::Now => {
 			tracing::info!(keeps_programs, restarted, "restarting the outdated session daemon");
-			app.session.restart_daemon();
+			app.session.restart_daemon(true);
 		},
 		Upgrade::Ask if !ASKED.swap(true, Ordering::Relaxed) => ask_restart(app, keeps_programs),
 		Upgrade::Ask => {},
@@ -253,7 +266,139 @@ pub fn refuse_window(app: &mut Tern) {
 
 /// Restarts the outdated daemon as this build's.
 pub fn restart(app: &mut Tern) {
-	app.session.restart_daemon();
+	app.session.restart_daemon(true);
+	app.render();
+}
+
+/// The card offering to restart a daemon whose code identity macOS privacy
+/// holds against its programs ([`renew`]).
+#[cfg(target_os = "macos")]
+#[derive(Debug, Default)]
+pub struct Renew {
+	/// The card's slot at the foot of the banner stack, while it shows.
+	slot:   Option<NodeId>,
+	/// Later: it stays away in this window.
+	later:  bool,
+	/// The question whether to end the programs is open.
+	asking: bool,
+}
+
+/// Shows or takes down the card saying this machine's daemon runs under
+/// another code identity than this window, so macOS privacy refuses its
+/// programs Documents and other folders.
+///
+/// A packaged window of the build installed shows it while
+/// [`Session::daemon_other_identity`] holds and Later was not chosen; a
+/// restart that stops the daemon takes it down. It stays under Carly with
+/// the banners ([`super::banners::place`]).
+///
+/// [`Session::daemon_other_identity`]: crate::session::Session::daemon_other_identity
+#[cfg(target_os = "macos")]
+pub fn renew(app: &mut Tern) {
+	let shows = !app.renew.later
+		&& crate::commit().is_some()
+		&& !super::update::behind(app)
+		&& app.session.daemon_other_identity();
+	match app.renew.slot {
+		None if shows => {
+			app.renew.slot = Some(mount_renew(app));
+			super::banners::place(app);
+		},
+		Some(slot) if !shows => {
+			app.renew.slot = None;
+			if app.ui.contains(slot) {
+				app.ui.remove(slot);
+			}
+		},
+		Some(_) => super::banners::place(app),
+		None => {},
+	}
+}
+
+/// Mounts the card at the foot of the banner stack (the banners arrive
+/// above it): what is wrong, that a restart ends the daemon's programs,
+/// Later and Restart. Its slot.
+#[cfg(target_os = "macos")]
+fn mount_renew(app: &mut Tern) -> NodeId {
+	let stack = super::banners::root(app);
+	let ui = &mut app.ui;
+	let r = ui!(ui, stack =>
+		<div class="tn-bn tn-renew">
+			<div class="tn-bn-in">
+				<div ref=card class="tn-bn-card" role="alert" aria-label="Restart the session daemon">
+					<span class="tn-bn-ic tn-renew-ic" aria-hidden="true"><i:warn/></span>
+					<div class="tn-bn-tx">
+						<div class="tn-bn-hd">
+							<span class="tn-bn-t">"Restart the session daemon"</span>
+						</div>
+						<div class="tn-renew-b">"It runs an older copy of Tern than this window, so macOS \
+							may keep its programs out of Documents and other folders. Restarting it \
+							ends the programs it runs: omp sessions resume, agents and editors start \
+							again, other panes come back as shells."</div>
+						<div class="tn-renew-do">
+							<button class="btn sm quiet" on:click={|app: &mut Tern, _| later(app)}>"Later"</button>
+							<button class="btn sm accent" on:click={|app: &mut Tern, _| renew_daemon(app)}>"Restart"</button>
+						</div>
+					</div>
+				</div>
+			</div>
+		</div>
+	);
+	ui.set_native_hole(r.card, true);
+	r.root
+}
+
+/// Later: the card goes for the rest of this window's life.
+#[cfg(target_os = "macos")]
+fn later(app: &mut Tern) {
+	app.renew.later = true;
+	app.render();
+}
+
+/// The card's Restart: stops the daemon and starts this build's
+/// ([`renew_now`]), asking first unless nothing would be lost
+/// ([`Session::daemon_restart_loses_nothing`], which asks the daemon).
+///
+/// [`Session::daemon_restart_loses_nothing`]: crate::session::Session::daemon_restart_loses_nothing
+#[cfg(target_os = "macos")]
+fn renew_daemon(app: &mut Tern) {
+	if app.renew.asking {
+		return;
+	}
+	if app.session.daemon_restart_loses_nothing() {
+		renew_now(app);
+		return;
+	}
+	app.renew.asking = true;
+	let question = MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(String::from("Session daemon")),
+		message:  String::from("Restart the session daemon and end its programs?"),
+		detail:   Some(String::from(
+			"Programs are running in it, in this window or others. Restarting it ends them: omp \
+			 sessions resume, agents and editors start again, other panes come back as shells with \
+			 their scrollback.",
+		)),
+		buttons:  vec![String::from("Restart"), String::from("Cancel")],
+		default:  0,
+		cancel:   Some(1),
+		checkbox: None,
+	};
+	app.system
+		.message_box_then(question, |app: &mut Tern, result| {
+			app.renew.asking = false;
+			if matches!(result, DialogResult::Message { button: 0, .. }) {
+				renew_now(app);
+			}
+		});
+}
+
+/// Stops the daemon and starts this build's, which takes the identity of
+/// this window's executable (never in place: that keeps the old one).
+#[cfg(target_os = "macos")]
+fn renew_now(app: &mut Tern) {
+	tracing::info!("restarting the session daemon under this build's code identity");
+	app.session.restart_daemon(false);
 	app.render();
 }
 

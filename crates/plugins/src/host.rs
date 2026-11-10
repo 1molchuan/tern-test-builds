@@ -7,7 +7,11 @@
 //! views, effects) after `wake`. Blocks and lens captures reach their
 //! worker through a [`Router`], so a reload hands running blocks to the new
 //! worker (restarted from their last saved state) while running lens
-//! captures finish on the worker that opened them.
+//! captures finish on the worker that opened them. Each plugin's
+//! `tern.process.run` children stay the runtime's across its workers
+//! ([`Children`]): one that ends after its worker is gone reaches the new
+//! worker's `process_exit` handlers, and a daemon handing itself over passes
+//! them on (`Runtime::hand_over`, `Runtime::adopt`, Unix).
 
 use std::{
 	collections::{BTreeMap, HashMap, VecDeque},
@@ -25,12 +29,15 @@ use serde_json::Value;
 use stencil_lens::{Invocation, OutputLine, Registry, command::Command};
 use stencil_thread::Wake;
 
+#[cfg(unix)]
+use crate::vm::{ProcessExit, Running};
 use crate::{
 	block::input::{ExitCell, Input, LuaLink},
 	catalog::{Catalog, Entry, Status},
 	effect::Effect,
 	lens::{HostLink, Lenses, Rules},
 	manifest::{self, Paths, Switches},
+	vm::Children,
 	watch::Watcher,
 };
 
@@ -44,12 +51,37 @@ const RETIRE_WAIT: Duration = Duration::from_secs(3);
 const LENS_OWNERS: usize = 4096;
 
 /// Where effects go.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
 	/// Every window of the pane's window key.
 	Pane(u64),
 	/// Every window.
 	All,
+	/// The one window, connection `conn`, whose input the handler was
+	/// handling ([`Origin`]); `pane`: the block's pane, when a block.
+	Client {
+		/// The pane the effect came from.
+		pane: Option<u64>,
+		/// The window's connection.
+		conn: u64,
+	},
+	/// Every window of window key `key` (`cx:open(url, { window = key })`).
+	Window {
+		/// The pane the effect came from.
+		pane: Option<u64>,
+		/// The window key.
+		key:  String,
+	},
+}
+
+/// The window whose input a block or lens is handling: `cx:open` acts there,
+/// and block events name it (`ev.window`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Origin {
+	/// Its connection to the daemon.
+	pub conn:   u64,
+	/// Its window key.
+	pub window: String,
 }
 
 /// A pane event host hooks hear (`tern.on`).
@@ -238,9 +270,11 @@ pub enum In {
 	/// Keys and events for a block (decoded by [`LuaLink`]).
 	BlockInput {
 		/// The pane.
-		pane:  u64,
+		pane:   u64,
 		/// What arrived.
-		input: Vec<Input>,
+		input:  Vec<Input>,
+		/// The window that sent it, when known.
+		origin: Option<Origin>,
 	},
 	/// A block's pane resized.
 	BlockResize {
@@ -312,6 +346,8 @@ pub enum In {
 		event:     String,
 		/// What to re-run the lens from when the worker has no state for it.
 		rehydrate: Option<LensSeed>,
+		/// The window that sent it, when known.
+		origin:    Option<Origin>,
 	},
 	/// A pane event for `tern.on` hooks.
 	Hook(HostEvent),
@@ -381,11 +417,34 @@ pub(crate) enum Msg {
 	In(In),
 	/// A timer, process or fetch callback may be due.
 	Poke,
-	/// A reload replaced the worker: drop blocks and hooks, finish the lens
-	/// captures in flight, then end; acknowledge on the sender.
+	/// A reload replaced the worker: run the `unload` handlers, drop blocks
+	/// and hooks, finish the lens captures in flight, then end; acknowledge
+	/// on the sender.
 	Retire(Sender<()>),
 	/// End now.
 	Stop,
+}
+
+/// A plugin's `tern.process.run` child crossing a daemon handover
+/// ([`Runtime::hand_over`], [`Runtime::adopt`]).
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct Handed {
+	/// The plugin that started it.
+	pub plugin: String,
+	/// Whether it runs on, or what it ended with.
+	pub child:  HandedChild,
+}
+
+/// Where a [`Handed`] child stands.
+#[cfg(unix)]
+#[derive(Debug)]
+pub enum HandedChild {
+	/// It runs: the new image watches it on.
+	Running(Running),
+	/// It ended with no VM of the plugin there to hear it: the new image
+	/// hands its end to the plugin's `process_exit` handlers.
+	Ended(ProcessExit),
 }
 
 /// A running plugin block, as the runtime restarts it after a reload.
@@ -421,6 +480,8 @@ struct Routes {
 	blocks:  Mutex<HashMap<u64, BlockRecord>>,
 	/// Recent lens blocks' plugins.
 	lenses:  Mutex<LensOwners>,
+	/// The window whose input is being written to blocks now.
+	origin:  Mutex<Option<Origin>>,
 }
 
 /// Routes blocks' and lenses' traffic to the worker currently serving their
@@ -439,6 +500,11 @@ impl Router {
 		self
 			.sender(plugin)
 			.is_some_and(|tx| tx.send(Msg::In(input)).is_ok())
+	}
+
+	/// The window whose input is being written to blocks now.
+	pub(crate) fn origin(&self) -> Option<Origin> {
+		self.0.origin.lock().clone()
 	}
 
 	/// Remembers that `plugin` captured lens block `block` of `pane`.
@@ -561,6 +627,8 @@ pub struct Runtime {
 	retired:  Vec<Worker>,
 	/// The plugins directory watch.
 	watcher:  Option<Watcher>,
+	/// Each plugin's `tern.process.run` children, kept across its workers.
+	children: HashMap<String, Children>,
 }
 
 impl std::fmt::Debug for Runtime {
@@ -605,6 +673,7 @@ impl Runtime {
 			workers: Vec::new(),
 			retired: Vec::new(),
 			watcher: None,
+			children: HashMap::new(),
 		};
 		runtime.start();
 		runtime.rules.set(runtime.catalog.clone());
@@ -632,7 +701,12 @@ impl Runtime {
 				continue;
 			}
 			let data = package.data_dir(paths);
-			match worker::spawn(package.clone(), data, self.shared.clone()) {
+			let children = self
+				.children
+				.entry(package.id().to_owned())
+				.or_default()
+				.clone();
+			match worker::spawn(package.clone(), data, self.shared.clone(), children) {
 				Ok(spawned) => starting.push((at, spawned)),
 				Err(error) => entries[at].status = Status::Failed(error),
 			}
@@ -730,7 +804,8 @@ impl Runtime {
 		let installed = manifest::load(&paths.plugins);
 		self.catalog.plugins.retain(|e| e.id != id);
 		if let Some(package) = installed.packages.iter().find(|p| p.id() == id) {
-			let (entry, worker) = self.launch_one(package, &paths);
+			let children = self.children.entry(id.to_owned()).or_default().clone();
+			let (entry, worker) = self.launch_one(package, &paths, children);
 			if let Some((worker, jit)) = worker {
 				self.catalog.jit |= jit;
 				self
@@ -752,11 +827,13 @@ impl Runtime {
 	}
 
 	/// Plugin `package`'s catalog entry and, when its host half loaded,
-	/// its worker and whether its VM generates native code.
+	/// its worker (its processes joining `children`) and whether its VM
+	/// generates native code.
 	fn launch_one(
 		&self,
 		package: &manifest::Package,
 		paths: &Paths,
+		children: Children,
 	) -> (Entry, Option<(Worker, bool)>) {
 		if !self.switches.allows(package.id()) {
 			return (package.entry(Status::Disabled), None);
@@ -766,7 +843,7 @@ impl Runtime {
 			return (entry, None);
 		}
 		let data = package.data_dir(paths);
-		let spawned = match worker::spawn(package.clone(), data, self.shared.clone()) {
+		let spawned = match worker::spawn(package.clone(), data, self.shared.clone(), children) {
 			Ok(spawned) => spawned,
 			Err(error) => {
 				entry.status = Status::Failed(error);
@@ -920,9 +997,24 @@ impl Runtime {
 		Ok(Box::new(LuaLink::new(pane, plugin, router.clone(), exit)))
 	}
 
-	/// A user event `event` (JSON) from lens block `block` of `pane`; `seed`
-	/// re-runs the lens when its worker has no state for the block.
-	pub fn lens_event(&self, pane: u64, block: u32, event: String, seed: Option<LensSeed>) {
+	/// Names `origin` as the window whose input the owner writes to block
+	/// panes until the next call (`None`: none known): handlers of that
+	/// input see it as `ev.window`, and their `cx:open` acts in it.
+	pub fn set_origin(&self, origin: Option<Origin>) {
+		*self.shared.router.0.origin.lock() = origin;
+	}
+
+	/// A user event `event` (JSON) from lens block `block` of `pane`, sent by
+	/// window `origin` when known; `seed` re-runs the lens when its worker has
+	/// no state for the block.
+	pub fn lens_event(
+		&self,
+		pane: u64,
+		block: u32,
+		event: String,
+		seed: Option<LensSeed>,
+		origin: Option<Origin>,
+	) {
 		let router = &self.shared.router;
 		let claimed = seed.as_ref().and_then(|s| {
 			let run = Invocation { line: &s.line, typed: &s.typed, cwd: None };
@@ -933,7 +1025,7 @@ impl Runtime {
 			tracing::debug!(pane, block, "lens event for a block no plugin claims");
 			return;
 		};
-		router.send(&plugin, In::LensEvent { pane, block, event, rehydrate: seed });
+		router.send(&plugin, In::LensEvent { pane, block, event, rehydrate: seed, origin });
 	}
 
 	/// Runs the `tern.on` hooks of every plugin on `event`.
@@ -992,6 +1084,38 @@ impl Runtime {
 			worker.stop();
 		}
 		self.watcher = None;
+	}
+
+	/// The plugins' `tern.process.run` children for the image a daemon
+	/// `exec`s ([`Runtime::adopt`]), after [`Runtime::stop`]: each running
+	/// one, which this runtime no longer watches or reaps, and the ends no
+	/// worker heard.
+	#[cfg(unix)]
+	#[must_use]
+	pub fn hand_over(&self) -> Vec<Handed> {
+		let mut handed = Vec::new();
+		for (plugin, children) in &self.children {
+			let (running, ended) = children.hand_over();
+			let hand = |child| Handed { plugin: plugin.clone(), child };
+			handed.extend(running.into_iter().map(HandedChild::Running).map(hand));
+			handed.extend(ended.into_iter().map(HandedChild::Ended).map(hand));
+		}
+		handed
+	}
+
+	/// Takes over the children an earlier image handed over
+	/// ([`Runtime::hand_over`]): running ones are watched on, reaped and
+	/// killed at their `timeout_ms`; each end reaches its plugin's
+	/// `process_exit` handlers.
+	#[cfg(unix)]
+	pub fn adopt(&mut self, handed: Vec<Handed>) {
+		for Handed { plugin, child } in handed {
+			let children = self.children.entry(plugin).or_default();
+			match child {
+				HandedChild::Running(running) => children.adopt(running),
+				HandedChild::Ended(exit) => children.orphan(exit),
+			}
+		}
 	}
 }
 

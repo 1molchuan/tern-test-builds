@@ -131,7 +131,7 @@ fn fixture_lens_end_to_end() {
 	assert_eq!(greeting(shown[shown.len() - 1]), (3, "Hello".into()));
 
 	let flip = r#"{"ev":"action","id":"main.0","act":"flip"}"#;
-	rt.lens_event(7, 3, flip.into(), None);
+	rt.lens_event(7, 3, flip.into(), None, None);
 	let outs =
 		collect(&rt, Duration::from_secs(5), |o| !views(o).is_empty() && !toasts(o).is_empty());
 	let flipped = views(&outs)[0].clone();
@@ -155,7 +155,7 @@ fn fixture_lens_end_to_end() {
 		cols:  80,
 		exit:  Some(0),
 	};
-	rt.lens_event(7, 3, flip.into(), Some(seed));
+	rt.lens_event(7, 3, flip.into(), Some(seed), None);
 	let outs = collect(&rt, Duration::from_secs(5), |o| !views(o).is_empty());
 	assert_eq!(views(&outs)[0], &flipped);
 	drop(lens);
@@ -529,4 +529,172 @@ fn reloading_one_plugin_leaves_the_others_running() {
 		"the other plugin kept its worker"
 	);
 	assert_eq!(rt.catalog().plugins.len(), 2);
+}
+
+/// The `cx:open` effects in `outs`, with where each goes.
+fn opens(outs: &[Out]) -> Vec<(Target, String)> {
+	outs
+		.iter()
+		.flat_map(|o| match o {
+			Out::Effects { to, effects } => effects
+				.iter()
+				.filter_map(|e| match e {
+					Effect::Open(target) => Some((to.clone(), target.clone())),
+					_ => None,
+				})
+				.collect(),
+			_ => Vec::new(),
+		})
+		.collect()
+}
+
+#[test]
+fn a_block_event_opens_in_the_window_that_sent_it() {
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	plugin(
+		&plugins,
+		"links",
+		"[[blocks]]\nid = \"links\"\ntitle = \"Links\"\n",
+		r#"
+		tern.block.define("links", {
+			init = function() return {} end,
+			view = function() return {} end,
+			event = function(s, ev, cx)
+				if ev.act == "here" then
+					cx:open("https://x/" .. (ev.window or "none"))
+				else
+					cx:open("https://pinned", { window = "9" })
+				end
+			end,
+		})
+		"#,
+	);
+	let rt = runtime(&plugins, &tmp.path().join("data"));
+	ready(&rt, "links");
+	let launch = BlockLaunch { kind: "links.links".into(), ..BlockLaunch::default() };
+	let mut link = rt.start_block(5, &launch, 80, 24).expect("starts");
+	collect(&rt, Duration::from_secs(5), |o| bytes(o, 5).contains("tsp;f;"));
+	let here = b"\x1b_tsp;e;{\"ev\":\"action\",\"id\":\"main\",\"act\":\"here\"}\x1b\\";
+
+	rt.set_origin(Some(Origin { conn: 7, window: "2".into() }));
+	link.write(here);
+	rt.set_origin(None);
+	let outs = collect(&rt, Duration::from_secs(5), |o| !opens(o).is_empty());
+	assert_eq!(opens(&outs), [(Target::Client { pane: Some(5), conn: 7 }, "https://x/2".into())]);
+
+	// Input no window is named for keeps the pane's windows.
+	link.write(here);
+	let outs = collect(&rt, Duration::from_secs(5), |o| !opens(o).is_empty());
+	assert_eq!(opens(&outs), [(Target::Pane(5), "https://x/none".into())]);
+
+	rt.set_origin(Some(Origin { conn: 7, window: "2".into() }));
+	link.write(b"\x1b_tsp;e;{\"ev\":\"action\",\"id\":\"main\",\"act\":\"pin\"}\x1b\\");
+	rt.set_origin(None);
+	let outs = collect(&rt, Duration::from_secs(5), |o| !opens(o).is_empty());
+	assert_eq!(opens(&outs), [(
+		Target::Window { pane: Some(5), key: "9".into() },
+		"https://pinned".into()
+	)]);
+}
+
+/// What `tern.pane.write` sent, in order.
+#[cfg(unix)]
+fn writes(outs: &[Out]) -> String {
+	outs
+		.iter()
+		.filter_map(|o| match o {
+			Out::PaneWrite { bytes, .. } => Some(String::from_utf8_lossy(bytes).into_owned()),
+			_ => None,
+		})
+		.collect()
+}
+
+/// A plugin whose first load starts the children `runs` (Lua calls) and
+/// whose every load reports `unload` and `process_exit` through
+/// `tern.pane.write`; a child waits for a file `go` in the plugin folder
+/// with `while [ ! -e go ]; do sleep 0.02; done`.
+#[cfg(unix)]
+fn supervisor(plugins: &Path, runs: &str) {
+	plugin(
+		plugins,
+		"sup",
+		"",
+		&format!(
+			r#"
+			if not tern.fs.exists("started") then
+				tern.fs.write("started", "")
+				{runs}
+			end
+			tern.on("unload", function(cx) tern.pane.write(1, "unload;") end)
+			tern.on("process_exit", function(ev, cx)
+				local out, err = ev.stdout:gsub("\n", ","), ev.stderr:gsub("\n", ",")
+				tern.pane.write(1, string.format("exit %s %d %s|%s %s;", tostring(ev.pid > 0), ev.status,
+					out, err, tostring(ev.timed_out)))
+			end)
+			"#
+		),
+	);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reload_runs_unload_and_hands_a_running_childs_end_to_the_new_vm() {
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	supervisor(
+		&plugins,
+		r#"tern.process.run({"sh", "-c", "while [ ! -e go ]; do sleep 0.02; done; echo out; echo err >&2; exit 7"},
+			function() tern.pane.write(1, "callback;") end)"#,
+	);
+	let mut rt = runtime(&plugins, &tmp.path().join("data"));
+	ready(&rt, "sup");
+	rt.reload_one("sup", Switches::default());
+	// The old VM is gone before the child ends: its callback went with it.
+	let until = Instant::now() + Duration::from_secs(5);
+	while Instant::now() < until
+		&& rt
+			.retired
+			.iter()
+			.any(|w| w.thread.as_ref().is_some_and(|t| !t.is_finished()))
+	{
+		thread::sleep(Duration::from_millis(5));
+	}
+	fs::write(plugins.join("sup/go"), "").unwrap();
+	let outs = collect(&rt, Duration::from_secs(10), |o| writes(o).contains("exit"));
+	assert_eq!(writes(&outs), "unload;exit true 7 out,|err, false;");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_handed_over_child_is_reaped_killed_at_its_timeout_and_heard_after_the_handover() {
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	supervisor(
+		&plugins,
+		r#"tern.process.run({"sh", "-c", "echo early; while [ ! -e go ]; do sleep 0.02; done; echo late; exit 3"},
+			function() end)
+		tern.process.run({"sh", "-c", "echo slow; exec sleep 30"}, {timeout_ms = 1000}, function() end)"#,
+	);
+	let data = tmp.path().join("data");
+	let mut old = runtime(&plugins, &data);
+	ready(&old, "sup");
+	old.stop();
+	let handed = old.hand_over();
+	assert_eq!(handed.len(), 2, "{handed:?}");
+	assert!(
+		handed
+			.iter()
+			.all(|h| h.plugin == "sup" && matches!(h.child, HandedChild::Running(_))),
+		"{handed:?}"
+	);
+	drop(old);
+	// The new image's plugin starts no child of its own: `started` is there.
+	let mut new = runtime(&plugins, &data);
+	new.adopt(handed);
+	let outs = collect(&new, Duration::from_secs(10), |o| writes(o).contains("exit"));
+	assert_eq!(writes(&outs), "exit true -1 slow,| true;", "killed at its timeout");
+	fs::write(plugins.join("sup/go"), "").unwrap();
+	let outs = collect(&new, Duration::from_secs(10), |o| writes(o).contains("exit"));
+	assert_eq!(writes(&outs), "exit true 3 early,late,| false;", "reaped with its status");
 }

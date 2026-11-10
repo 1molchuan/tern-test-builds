@@ -61,7 +61,16 @@ use super::{
 	glib::{self, AsyncReady, GError, Glib},
 	webkit::{self, Report, View},
 };
-use crate::{PointerButton, WebStore, WebViewSnapshot, linux::now, webview::SCRIPT_WORLD};
+use crate::{
+	PointerButton, WebProxy, WebStore, WebViewSnapshot, linux::now, webview::SCRIPT_WORLD,
+};
+
+api! {
+	/// WebKitGTK's setter of a store's network proxy (2.32 and later).
+	struct GtkProxy {
+		fn webkit_website_data_manager_set_network_proxy_settings(*mut c_void, c_uint, *mut c_void);
+	}
+}
 
 api! {
 	/// GTK 3, GDK 3, cairo and the WebKitGTK-only functions (reached
@@ -417,6 +426,8 @@ pub struct Engine {
 	/// WebKitGTK steps a mouse's wheel tick by the view's size, not
 	/// [`LINE_STEP`] (2.42 and later): see [`wheel_ticks`].
 	steps:    bool,
+	/// Its network proxy settings, when it has them.
+	proxy:    Option<(webkit::ProxyApi, GtkProxy)>,
 }
 
 impl Engine {
@@ -481,6 +492,10 @@ impl Engine {
 			contexts: RefCell::default(),
 			dark: Cell::new(None),
 			steps: version >= (2, 42),
+			proxy: webkit::ProxyApi::load(lib)
+				.and_then(|settings| Ok((settings, GtkProxy::load(lib)?)))
+				.inspect_err(|why| tracing::debug!(error = %why, "WebKitGTK proxies no page"))
+				.ok(),
 		})
 	}
 
@@ -655,6 +670,26 @@ impl Engine {
 		Ok(context)
 	}
 
+	/// Sends the connections of web `context`'s store through `proxy`.
+	fn route(&self, context: *mut c_void, proxy: WebProxy<'_>) {
+		let Some((settings, set)) = &self.proxy else {
+			tracing::warn!("this WebKitGTK cannot proxy a page; it loads directly");
+			return;
+		};
+		// SAFETY: a live context, which owns its manager.
+		let manager = unsafe { (self.gtk.webkit_web_context_get_website_data_manager)(context) };
+		webkit::with_proxy(settings, proxy, |raw| {
+			// SAFETY: a live manager and settings, which it copies.
+			unsafe {
+				(set.webkit_website_data_manager_set_network_proxy_settings)(
+					manager,
+					webkit::PROXY_CUSTOM,
+					raw,
+				);
+			}
+		});
+	}
+
 	/// Erases every cookie, storage and cache entry of the persistent store
 	/// kept in `dir` ([`store_dir`]), then runs `then`.
 	pub fn clear(&'static self, dir: &str, then: impl FnOnce() + 'static) {
@@ -672,11 +707,13 @@ impl Engine {
 	}
 
 	/// A page keeping its data in `store` (its persistent context, or an
-	/// ephemeral one of its own), in its own offscreen window, shown (at
-	/// 1 × 1 px until resized).
+	/// ephemeral one of its own), loading through `proxy` when given (set
+	/// on that store), in its own offscreen window, shown (at 1 × 1 px
+	/// until resized).
 	pub fn page(
 		&'static self,
 		store: WebStore<'_>,
+		proxy: Option<WebProxy<'_>>,
 		report: Report,
 		sink: Sink,
 	) -> Result<Page, String> {
@@ -687,6 +724,9 @@ impl Engine {
 			// SAFETY: a plain constructor; the reference is ours.
 			None => unsafe { (self.gtk.webkit_web_context_new_ephemeral)() },
 		};
+		if let Some(proxy) = proxy {
+			self.route(context, proxy);
+		}
 		let gtk = &self.gtk;
 		// SAFETY: a live context (an ephemeral one's reference handed to the
 		// view, which keeps its own); the new view's floating reference is

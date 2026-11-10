@@ -39,6 +39,8 @@ window's.
 | `cwd` | A pane's working directory changes | `{pane, path}` |
 | `title` | A pane's title changes | `{pane, title}` |
 | `pane_exited` | A pane's program exits | `{pane, status}` |
+| `process_exit` | A `tern.process.run` child ends after the VM that started it is gone (a reload, a daemon upgrade) | `{pid, status, stdout, stderr, timed_out}`; see [Events](../reference/events.md#unload-and-process_exit) |
+| `unload` | A reload is about to replace the plugin, or it is being turned off | none (`fn(cx)`) |
 | `spawn` | A shell pane is about to start | the spawn spec; see [below](#the-spawn-filter) |
 
 - `pane` is the pane's id on this host, the id `tern.pane.write` takes.

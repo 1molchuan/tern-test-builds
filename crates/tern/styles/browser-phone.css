@@ -27,7 +27,8 @@ html.tn-phone {
 			height 0.3s var(--ease),
 			margin 0.3s var(--ease);
 		> div:not(.kit-web-nav):not(.kit-web-addr),
-		.kit-web-chip {
+		.kit-web-chip,
+		.kit-web-via {
 			display: none;
 		}
 		.kit-web-nav {

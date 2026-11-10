@@ -334,6 +334,9 @@ pub struct ViewIvars {
 	drag_source: Cell<Option<Source>>,
 	/// Three fingers on the trackpad, as the swipe tracker follows them.
 	fingers: Cell<Fingers>,
+	/// The `eventNumber` of the press AppKit asked `acceptsFirstMouse:`
+	/// about while the window was not key: the click that activates it.
+	first_mouse: Cell<Option<isize>>,
 }
 
 /// Three fingers on the trackpad, as [`StencilView::track_fingers`] follows
@@ -404,6 +407,7 @@ impl ViewIvars {
 			drop_target: DropTarget::new(),
 			drag_source: Cell::new(None),
 			fingers: Cell::new(Fingers::Idle),
+			first_mouse: Cell::new(None),
 		}
 	}
 }
@@ -436,7 +440,11 @@ define_class!(
 		}
 
 		#[unsafe(method(acceptsFirstMouse:))]
-		fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+		fn accepts_first_mouse(&self, event: Option<&NSEvent>) -> bool {
+			let key = self.window().is_some_and(|window| window.isKeyWindow());
+			self.ivars()
+				.first_mouse
+				.set(event.filter(|_| !key).map(NSEvent::eventNumber));
 			true
 		}
 
@@ -2287,10 +2295,11 @@ impl StencilView {
 	/// button).
 	fn pointer_button(&self, event: &NSEvent, button: PointerButton, down: bool) {
 		let pos = self.event_pos(event);
-		let pointer = input::pointer(event);
+		let mut pointer = input::pointer(event);
 		let mods = modifiers(event.modifierFlags());
 		let translated = if down {
 			self.pointer_dragging(event);
+			pointer.activating = self.ivars().first_mouse.take() == Some(event.eventNumber());
 			let clicks = event.clickCount().max(0) as u32;
 			Event::PointerDown { pos, button, clicks, pointer, mods }
 		} else {

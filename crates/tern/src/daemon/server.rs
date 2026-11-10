@@ -26,8 +26,11 @@
 //! screens only once it synced the pane, [`Daemon::sync`]), a structure
 //! only its key's other windows, and among a key's windows sizes follow the one
 //! focused last. A window opening afresh (`fresh`) whose key another window
-//! of the daemon's own user shows gets a key of its own ([`Daemon::claim`]);
-//! one whose key only another machine's window shows mirrors that window.
+//! of the daemon's own user shows gets a key of its own ([`Daemon::claim`]),
+//! unless it is a launch's first window and a window of this machine left
+//! sessions without closing for good: then it takes that window's key
+//! ([`Daemon::dropped_for_launch`]). One whose key only another machine's
+//! window shows mirrors that window.
 //! A window closed for good ends its key's panes ([`Request::CloseWindow`]);
 //! a launch's first window, its key's structure gone so, takes a kept
 //! window's key instead ([`Daemon::kept_for_first`]).
@@ -806,6 +809,12 @@ struct Daemon {
 	waits:          Vec<Waiter>,
 	/// The structure the last window of each key sent, by window key.
 	layouts:        BTreeMap<String, String>,
+	/// The window keys whose last window, one of this machine's
+	/// ([`ClientKind::Window`]), left without closing for good (killed,
+	/// crashed, quit, its connection lost) and that no window showed since:
+	/// a launch beside another window takes their sessions
+	/// ([`Daemon::dropped_for_launch`]).
+	dropped:        FxHashSet<String>,
 	/// The next window's id block.
 	next_block:     u64,
 	/// The colors programs get.
@@ -1299,6 +1308,7 @@ impl Daemon {
 			clients: HashMap::new(),
 			waits: Vec::new(),
 			layouts: BTreeMap::new(),
+			dropped: FxHashSet::default(),
 			next_block: 1,
 			theme: Theme::default(),
 			focused: None,
@@ -1474,20 +1484,32 @@ impl Daemon {
 	/// unless it opens afresh (`fresh`: a launch, New Window) while another
 	/// window of the daemon's own user shows that key
 	/// ([`Daemon::shown_here`]), or (a numbered key) its structure waits for
-	/// its own window to reopen. Then the lowest key from 2 that no window
-	/// (another machine's included) shows and no structure holds: a window
-	/// of its own, as New Window gives, whichever way it opened. Another
-	/// machine's window (`remote`: a window the network service vouched
-	/// for, not a script) may take kept sessions instead
+	/// its own window to reopen. Then a launch's first window of this
+	/// machine (the empty key; by `kind` a window, not a script, that the
+	/// network service did not vouch for, `vouched`) takes the sessions a
+	/// window of this machine left running ([`Daemon::dropped_for_launch`]),
+	/// if there are any; any other (New Window among them) gets the lowest
+	/// key from 2 that no window (another machine's included) shows and no
+	/// structure holds: a window of its own. Another machine's window
+	/// (`vouched` for, and a window) may take kept sessions instead
 	/// ([`Daemon::orphan_for`]).
-	fn claim(&self, asked: String, fresh: bool, remote: bool) -> String {
-		if remote && let Some(kept) = self.orphan_for(&asked) {
+	fn claim(&self, asked: String, fresh: bool, vouched: bool, kind: ClientKind) -> String {
+		if vouched
+			&& kind == ClientKind::Window
+			&& let Some(kept) = self.orphan_for(&asked)
+		{
 			tracing::info!(asked = %asked, kept = %kept, "remote window takes kept sessions");
 			return kept;
 		}
 		let held = |key: &str| !key.is_empty() && self.layouts.contains_key(key);
 		if !fresh || !(self.shown_here(&asked) || held(&asked)) {
 			return asked;
+		}
+		// Not a script: a hello cannot claim to be another machine's.
+		let launch = asked.is_empty() && !vouched && kind != ClientKind::Cli;
+		if launch && let Some(kept) = self.dropped_for_launch() {
+			tracing::info!(kept = %kept, "launch takes a dropped window's sessions");
+			return kept;
 		}
 		// Every taken key is a client's or a structure's, so one of the first
 		// `clients + layouts + 1` numbers is free.
@@ -1508,7 +1530,6 @@ impl Daemon {
 	/// beside them. Keys of windows alone (empty or numbered): a cloud
 	/// job's work window neither takes nor gives any.
 	fn orphan_for(&self, asked: &str) -> Option<String> {
-		let window_key = |key: &str| key.bytes().all(|b| b.is_ascii_digit());
 		if !window_key(asked) || self.layouts.contains_key(asked) || self.shows(asked) {
 			return None;
 		}
@@ -1519,6 +1540,30 @@ impl Daemon {
 				window_key(key.as_str()) && !self.shows(key) && !pane_ids(layout).is_empty()
 			})
 			.map(|(key, _)| key.as_str())
+			// Keys count from 2 after the empty one: shorter is lower.
+			.min_by_key(|key| (key.len(), *key))
+			.map(str::to_owned)
+	}
+
+	/// The key whose sessions a launch's first window takes, beside another
+	/// window of this machine showing the first key, rather than a key of
+	/// its own; `None` for none: the lowest key whose window of this machine
+	/// left without closing for good and no window showed since
+	/// ([`Daemon::dropped`]), and whose structure still names panes. That
+	/// window was killed, crashed or replaced by a relaunch: without this
+	/// each relaunch would leave its programs running unseen, and the next
+	/// launch with no window open would reopen them all.
+	fn dropped_for_launch(&self) -> Option<String> {
+		self
+			.dropped
+			.iter()
+			.map(String::as_str)
+			.filter(|&key| {
+				self
+					.layouts
+					.get(key)
+					.is_some_and(|layout| !pane_ids(layout).is_empty())
+			})
 			// Keys count from 2 after the empty one: shorter is lower.
 			.min_by_key(|key| (key.len(), *key))
 			.map(str::to_owned)
@@ -2631,6 +2676,17 @@ impl Daemon {
 				}
 				if let Some(mut client) = self.clients.remove(&id) {
 					tracing::info!(id, kind = ?client.kind, "daemon client detached");
+					// The last window of its key, one of this machine's,
+					// leaving without closing for good leaves its sessions
+					// for a launch beside another window to take.
+					if client.ready
+						&& client.kind == ClientKind::Window
+						&& !client.closed
+						&& window_key(&client.window)
+						&& !self.shows(&client.window)
+					{
+						self.dropped.insert(client.window.clone());
+					}
 					// A script that used none of the ids its welcome gave it
 					// (`tern ls`) hands the block back while it is the last
 					// one out, so scripts polling the daemon don't push the
@@ -2768,19 +2824,14 @@ impl Daemon {
 		}
 		match request {
 			Request::Hello { version, identity, kind, window, fresh } => {
-				let remote = identity.is_some() && kind == ClientKind::Window;
-				let window = self.claim(window, fresh, remote);
+				let window = self.claim(window, fresh, identity.is_some(), kind);
 				self.hello(from, version, identity, kind, window, fresh);
 			},
 			Request::Spawn(spawn) => {
 				self.spend(from);
 				self.spawn(from, &spawn);
 			},
-			Request::Input { pane, bytes } => {
-				if let Some(p) = self.panes.get_mut(&pane) {
-					p.input(&bytes);
-				}
-			},
+			Request::Input { pane, bytes } => self.input(from, pane, &bytes),
 			Request::Resize { pane, cols, rows, width, height } => {
 				let size = (cols, rows, width, height);
 				let Some(client) = self.clients.get_mut(&from) else {
@@ -2902,7 +2953,9 @@ impl Daemon {
 				}
 			},
 			Request::PluginReload { id, plugin } => self.reload_plugins(from, id, &plugin),
-			Request::BlockEvent { pane, block, event } => self.block_event(pane, block, event),
+			Request::BlockEvent { pane, block, event } => {
+				self.block_event(from, pane, block, event);
+			},
 			Request::Open { id, request } => {
 				let window = self.window_of(from);
 				let to = open_window(&self.clients, &window, self.focused);
@@ -3116,7 +3169,8 @@ impl Daemon {
 		let (files::wire::Request::Open { id, .. }
 		| files::wire::Request::Resume { id, .. }
 		| files::wire::Request::Bytes { id, .. }
-		| files::wire::Request::Stat { id, .. }) = request
+		| files::wire::Request::Stat { id, .. }
+		| files::wire::Request::Search { id, .. }) = request
 		else {
 			return;
 		};
@@ -4032,6 +4086,10 @@ impl Daemon {
 		client.version = version;
 		tracing::info!(id, kind = ?kind, "daemon client attached");
 		client.window = window;
+		// Shown again, its sessions are no launch's to take.
+		if client.kind != ClientKind::Cli {
+			self.dropped.remove(&client.window);
+		}
 		// A JSON script asks for no files or canvases.
 		if !client.json {
 			// Scripts only look; windows edit as the daemon's user could.
@@ -4728,6 +4786,12 @@ fn pane_ids(layout: &str) -> Vec<u64> {
 				.filter_map(|entry| entry.get("id")?.as_u64())
 				.collect()
 		})
+}
+
+/// Whether `key` is a window's own key (empty: the first window's; else
+/// numbered from 2), not another client's (a cloud job's work window).
+fn window_key(key: &str) -> bool {
+	key.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Whether structure `layout` names the remote session its window shows
@@ -6111,6 +6175,71 @@ done
 		let beside = join(&mut daemon, 6);
 		daemon.note(Note::Request(6, hello("", true)));
 		assert_eq!(welcome(&heard(&beside)), (Some(String::new()), None));
+	}
+
+	#[test]
+	fn a_launch_beside_a_window_takes_the_sessions_a_killed_window_left() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let hello = |window: &str, fresh| Request::Hello {
+			version: wire::VERSION,
+			identity: None,
+			kind: ClientKind::Window,
+			window: window.to_owned(),
+			fresh,
+		};
+		let welcome = |replies: &[Reply]| match replies {
+			[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
+			other => panic!("no welcome: {other:?}"),
+		};
+		let shown = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello("", true)));
+		heard(&shown);
+		daemon.note(Note::Request(1, Request::Layout(String::from(r#"{"panes":[{"id":6}]}"#))));
+		// Two more Terns launch beside the first window, each in a window of
+		// its own, and are killed: neither closes its window.
+		let left = [
+			(2, "2", r#"{"panes":[{"id":7}],"spaces":[1]}"#),
+			(3, "3", r#"{"panes":[{"id":8}],"spaces":[1]}"#),
+		];
+		for (id, key, layout) in left {
+			let launch = join(&mut daemon, id);
+			daemon.note(Note::Request(id, hello("", true)));
+			assert_eq!(welcome(&heard(&launch)).0.as_deref(), Some(key));
+			daemon.note(Note::Request(id, Request::Layout(layout.to_owned())));
+		}
+		daemon.note(Note::Gone(2));
+		daemon.note(Note::Gone(3));
+		// New Window in the first window's Tern still opens a window of its
+		// own.
+		let new = join(&mut daemon, 4);
+		daemon.note(Note::Request(4, hello("2", true)));
+		assert_eq!(welcome(&heard(&new)), (Some(String::from("4")), None));
+		// Relaunched beside it, each takes a killed window's sessions, the
+		// lowest key first, rather than leaving them running unseen.
+		for (id, (_, key, layout)) in (5..).zip(left) {
+			let relaunch = join(&mut daemon, id);
+			daemon.note(Note::Request(id, hello("", true)));
+			assert_eq!(welcome(&heard(&relaunch)), (Some(key.to_owned()), Some(layout.to_owned())));
+		}
+		// None is left: the next opens a window of its own.
+		let more = join(&mut daemon, 7);
+		daemon.note(Note::Request(7, hello("", true)));
+		assert_eq!(welcome(&heard(&more)), (Some(String::from("5")), None));
+		// A window reconnecting keeps its key, which no launch takes from it.
+		daemon.note(Note::Gone(5));
+		let back = join(&mut daemon, 8);
+		daemon.note(Note::Request(8, hello("2", false)));
+		assert_eq!(welcome(&heard(&back)).0.as_deref(), Some("2"));
+		let beside = join(&mut daemon, 9);
+		daemon.note(Note::Request(9, hello("", true)));
+		assert_eq!(welcome(&heard(&beside)), (Some(String::from("6")), None));
+		// A window closed for good ends its sessions: none are left to take.
+		daemon.note(Note::Request(6, Request::CloseWindow));
+		daemon.note(Note::Gone(6));
+		let after = join(&mut daemon, 10);
+		daemon.note(Note::Request(10, hello("", true)));
+		assert_eq!(welcome(&heard(&after)), (Some(String::from("3")), None));
 	}
 
 	/// The window that started the daemon connects after its first frame,

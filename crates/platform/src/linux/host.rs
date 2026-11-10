@@ -368,7 +368,8 @@ impl Host {
 		self.win.shared.server.set_primary(text);
 	}
 
-	/// Shows an open-file (or folder) dialog (`zenity`, else `kdialog`);
+	/// Shows an open-file (or folder) dialog (the desktop portal's file
+	/// chooser, else `zenity`, else `kdialog`);
 	/// answers with [`Event::Dialog`](crate::Event::Dialog).
 	/// [`Pick::Both`](crate::Pick::Both) picks files; [`OpenDialog::message`]
 	/// and hidden-file listing are the tool's.
@@ -405,9 +406,14 @@ impl Host {
 		Err(HostError::Unsupported)
 	}
 
-	/// Runs a dialog for this window.
+	/// Runs a dialog for this window, parented to it where the portal can
+	/// name it (X11; a Wayland toplevel has no exported handle).
 	fn show(&self, kind: Kind) -> DialogId {
-		dialog::show(&self.win.shared.waker, self.win.id, kind)
+		let parent = match &self.win.native {
+			super::window::Native::X11(toplevel) => format!("x11:{:x}", toplevel.window),
+			super::window::Native::Wayland(_) => String::new(),
+		};
+		dialog::show(&self.win.shared.waker, self.win.id, parent, kind)
 	}
 
 	/// Opens `url` with the handler of its scheme (`xdg-open`). Text without
@@ -791,15 +797,21 @@ impl Host {
 	/// the packages to install. The page runs in the engine's web process:
 	/// when that dies (a crash, its memory limit) the view reports
 	/// [`WebViewEvent::Failed`](crate::WebViewEvent::Failed) and shows
-	/// nothing more until reloaded or navigated.
+	/// nothing more until reloaded or navigated. With a `proxy` the page
+	/// loads through it, in a store of the proxy's realm beside `store`
+	/// (the engine's network proxy settings, set on that store).
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
 		url: &str,
 		rect: Rect,
 		store: crate::WebStore<'_>,
+		proxy: Option<crate::WebProxy<'_>>,
 	) -> WebViewId {
-		self.win.webviews.create(&self.win, url, rect.into(), store)
+		self
+			.win
+			.webviews
+			.create(&self.win, url, rect.into(), store, proxy)
 	}
 
 	/// Erases every cookie, storage and cache entry of `store` (a private

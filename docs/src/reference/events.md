@@ -37,10 +37,13 @@ window half with two windows open hears each window event once per window.
 | `cwd` | `(ev, cx)` | `{pane: number, path: string}` |
 | `title` | `(ev, cx)` | `{pane: number, title: string}` |
 | `pane_exited` | `(ev, cx)` | `{pane: number, status: number}` |
+| `process_exit` | `(ev, cx)` | See [`unload` and `process_exit`](#unload-and-process_exit) |
+| `unload` | `(cx)` | None |
 | `spawn` | `(spec) -> spec?` | See [The spawn filter](#the-spawn-filter) |
 
 Any other name raises `tern.on: unknown host event "<name>" (spawn,
-command_started, command_finished, cwd, title, pane_exited)`.
+command_started, command_finished, cwd, title, pane_exited, process_exit,
+unload)`.
 
 ### `command_started`
 
@@ -175,6 +178,51 @@ Semantics:
 
 See [Host Hooks and the Spawn Filter](../guides/hooks.md).
 
+## `unload` and `process_exit`
+
+Both contexts have these two. They keep a plugin that supervises a
+long-running program (`tern.process.run`) in charge of it across reloads.
+
+```lua
+-- The server writes its pid to server.pid (in the plugin folder).
+tern.process.run({"sh", "-c", "echo $$ > server.pid; exec ./server"}, function(r)
+	tern.log.warn("server ended with " .. r.status)
+end)
+
+tern.on("unload", function(cx)
+	-- Stop it before the reloaded plugin starts a new one.
+	tern.process.run({"sh", "-c", "kill $(cat server.pid)"}, function() end)
+end)
+
+tern.on("process_exit", function(ev, cx)
+	-- The server the previous VM started ended after that VM was gone.
+	tern.log.warn("server " .. ev.pid .. " ended with " .. ev.status)
+end)
+```
+
+`unload` runs just before a reload replaces the plugin's VM or the plugin
+is turned off, under the context's usual budget (2 s on the host, 50 ms in
+a window). It runs on every reload: `tern plugin reload`, a change under
+a linked plugin's folder, Preferences, or a switch that disables it. It
+does not run when the daemon quits or upgrades in place, nor when a window
+closes.
+
+A child of `tern.process.run` doesn't end with the VM that started it: it
+runs on, and so does its `timeout_ms`. If that VM is still there when the
+child ends, its callback runs as usual. If it is gone (a reload replaced
+it, or the daemon upgraded in place), the callback went with it, and the
+plugin's new VM hears the end as `process_exit`, in the same context and
+window. A plugin that is turned off and back on hears the ends that
+happened meanwhile (at most 64 per plugin). The payload:
+
+| Field | Meaning |
+| --- | --- |
+| `pid` | The child's process id |
+| `status` | Exit code; `-1` when it was killed (timeout) or ended by a signal |
+| `stdout` | The last 64 KiB it wrote to standard output |
+| `stderr` | The last 64 KiB it wrote to standard error |
+| `timed_out` | `true` when its `timeout_ms` killed it |
+
 ## Window events
 
 | Event | Handler | Payload |
@@ -195,6 +243,8 @@ See [Host Hooks and the Spawn Filter](../guides/hooks.md).
 | `session_ended` | `(ev, cx)` | `{session: number, name: string, shown: boolean}` |
 | `budget` | `(ev, cx)` | `{hook: string, state: "paused" \| "resumed", ms: number?, paused_ms: number?}` |
 | `canvas_action` | `(ev, cx) -> boolean?` | `CanvasAction`: `{pane, owner, act, node, value?, mods?, text?, title?, about?}` |
+| `process_exit` | `(ev, cx)` | See [`unload` and `process_exit`](#unload-and-process_exit) |
+| `unload` | `(cx)` | None |
 
 Any other name raises ``tern.on: unknown window event `<name>` ``.
 

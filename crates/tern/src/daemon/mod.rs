@@ -43,7 +43,11 @@
 //! remote client the network service vouched for) already shows the key it
 //! asked for, the daemon gives it the lowest numbered key no window shows
 //! nor structure holds, and its welcome names the key. So a second Tern
-//! started from a shell opens a window of its own, as New Window does.
+//! started from a shell opens a window of its own, as New Window does,
+//! except that a launch's first window takes, before any new key, the
+//! lowest key whose window of this machine left without closing for good
+//! (killed, crashed, replaced by a relaunch) and whose structure names
+//! panes, so relaunches do not pile up windows running unseen.
 //! Windows reconnecting, browser tabs and other machines keep the key they
 //! ask for, and two windows of one key mirror each other: a launch whose
 //! key only another machine's window shows mirrors that window, so the
@@ -466,8 +470,11 @@ pub const SOCKET_ENV: &str = "TERN_DAEMON_SOCKET";
 /// `tern daemon` on the default socket, which launchd starts on macOS when
 /// a window or command finds none running
 /// ([`stencil_platform::start_agent`]). Tern's bundle metadata
-/// (`view::world::BUNDLE`) bundles it.
-pub const AGENT: Agent = Agent::new("daemon", &["daemon"]);
+/// (`view::world::BUNDLE`) bundles it, run from the helper app `Tern
+/// Daemon` (bundle id `so.stencil.tern.daemon`, [`Agent::in_helper`]): run
+/// as Tern.app, Launch Services takes the daemon for Tern, and opening Tern
+/// then activates the daemon instead of opening a window.
+pub const AGENT: Agent = Agent::new("daemon", &["daemon"]).in_helper();
 
 /// What the system runs at login while Settings › Sessions › Start at login
 /// is on.

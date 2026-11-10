@@ -90,6 +90,12 @@ builds on.
   `theme.dark` and `theme.light` settings in omp's `config.yml`, which may
   name a theme from either folder. Settings › Appearance › **Follow omp**
   clears your picks so Tern follows omp again.
+- **omp profiles.** A pane running omp with another profile
+  (`omp --profile work`, or `OMP_PROFILE=work omp`) colors its omp chat
+  with that profile's `theme.dark` or `theme.light`, read from
+  `~/.omp/profiles/work/agent/config.yml` and that profile's `themes/`
+  folder. The rest of the window keeps its theme, and so do panes without
+  a profile.
 
 ## omp's themes
 

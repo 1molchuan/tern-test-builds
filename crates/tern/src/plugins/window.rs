@@ -28,7 +28,7 @@ use stencil_kit::ToastLevel;
 use stencil_plugins::{
 	catalog::{Entry, Problem, Status},
 	manifest::{self, Package, Paths},
-	vm::{self, Context, Failure, Setup, Vm},
+	vm::{self, Children, Context, Failure, Setup, Vm},
 	watch::Watcher,
 };
 use stencil_ui::Ui;
@@ -49,7 +49,7 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 16] = [
+const EVENTS: [&str; 18] = [
 	"window_start",
 	"canvas_action",
 	"budget",
@@ -66,6 +66,8 @@ const EVENTS: [&str; 16] = [
 	"agent_finished",
 	"float_moved",
 	"session_ended",
+	"process_exit",
+	"unload",
 ];
 
 /// The window half of this machine's plugins (`Tern.plugins`). The default
@@ -132,6 +134,10 @@ pub struct Window {
 	agents_at:     Option<Instant>,
 	/// A look put off to then (the last was too recent).
 	agents_due:    Option<Instant>,
+	/// Each plugin's `tern.process.run` children, kept across reloads: one
+	/// that ends after its VM is gone reaches the new VM's `process_exit`
+	/// handlers.
+	children:      HashMap<String, Children>,
 }
 
 /// One loaded plugin's window half.
@@ -413,13 +419,15 @@ impl Def {
 impl WindowPlugin {
 	/// Runs `package`'s window entry `entry` in a fresh VM of the window
 	/// with key `key` (`TERN_WINDOW_KEY` for its processes; each call with
-	/// a `cx` sets it again, [`cx::scoped`]).
+	/// a `cx` sets it again, [`cx::scoped`]), its processes joining
+	/// `children`.
 	fn start(
 		package: &Package,
 		entry: &str,
 		paths: &Paths,
 		key: &str,
 		wake: stencil_thread::Wake,
+		children: &Children,
 	) -> Result<Self, String> {
 		let vm = Vm::new(Setup {
 			context: Context::Window,
@@ -428,6 +436,7 @@ impl WindowPlugin {
 			data:    package.data_dir(paths),
 			wake:    wake.clone(),
 		})?;
+		vm.join(children);
 		Vm::set_process_env(vm.lua(), crate::daemon::identity::WINDOW_KEY_ENV, key);
 		// No pane runs them: a pane this window's process was started from
 		// must not take `tern` commands to that pane's window
@@ -909,6 +918,43 @@ fn budget_events(p: &WindowPlugin, app: &mut Tern) {
 	}
 }
 
+/// Plugin `p`'s `tern.on(name)` handlers.
+fn handlers(p: &WindowPlugin, name: &str) -> Vec<Function> {
+	p.handlers
+		.borrow()
+		.events
+		.iter()
+		.filter(|(e, _)| e == name)
+		.map(|(_, f)| f.clone())
+		.collect()
+}
+
+/// Runs plugin `p`'s `unload` handlers: a reload replaces it, or it was
+/// turned off.
+fn unload(p: &WindowPlugin, app: &mut Tern) {
+	for func in &handlers(p, "unload") {
+		invoke(p, app, "unload", CALL, func, |_| Ok(MultiValue::new()), |_| Ok(()));
+	}
+}
+
+/// Hands plugin `p`'s `process_exit` handlers the ends of children an
+/// earlier VM of it started.
+fn process_exits(p: &WindowPlugin, app: &mut Tern) {
+	let exits = p.vm.exits();
+	if exits.is_empty() {
+		return;
+	}
+	let funcs = handlers(p, "process_exit");
+	for exit in &exits {
+		for func in &funcs {
+			let args = |lua: &Lua| -> mlua::Result<MultiValue> {
+				Ok(MultiValue::from_vec(vec![Value::Table(exit.table(lua)?)]))
+			};
+			invoke(p, app, "process_exit", CALL, func, args, |_| Ok(()));
+		}
+	}
+}
+
 /// How often agents' states are compared at most ([`agent_states`]).
 const AGENT_LOOK: Duration = Duration::from_millis(250);
 
@@ -1070,21 +1116,25 @@ pub fn load(app: &mut Tern) {
 	// plugins, and load them only when asked (world command `plugins
 	// fixtures`).
 	let wanted = !app.session.ephemeral();
-	app.plugins = start(app, wanted, wake, version, &[]);
+	app.plugins = start(app, wanted, wake, version, &[], HashMap::new());
 	settle(app);
 }
 
 /// Drops and recreates every plugin's VM, sheets and keymap layer.
 ///
-/// The watcher, Reload plugins and Preferences ask for it; `window_start`
-/// runs only for plugins whose handlers never ran in this window. Asked
-/// during a plugin call, it runs once the call returns.
+/// The watcher, Reload plugins and Preferences ask for it; every plugin's
+/// `unload` handlers run first, and `window_start` runs only for plugins
+/// whose handlers never ran in this window. Asked during a plugin call, it
+/// runs once the call returns.
 pub fn reload(app: &mut Tern) {
 	if !app.plugins.live {
 		app.plugins.reload_asked = true;
 		return;
 	}
 	let mut old = std::mem::take(&mut app.plugins);
+	for p in &old.plugins {
+		unload(p, app);
+	}
 	carly::reload(&old);
 	for name in &old.sheets {
 		app.ui.remove_sheet(name);
@@ -1092,9 +1142,10 @@ pub fn reload(app: &mut Tern) {
 	let wake = old.wake.clone();
 	let (settled, started, version) = (old.settled, std::mem::take(&mut old.started), old.version);
 	let failed = std::mem::take(&mut old.failed);
+	let children = std::mem::take(&mut old.children);
 	drop(old);
 	let wanted = !app.session.ephemeral() || super::overridden();
-	app.plugins = start(app, wanted, wake, version, &failed);
+	app.plugins = start(app, wanted, wake, version, &failed, children);
 	app.plugins.started = started;
 	settle(app);
 	crate::view::keys::apply(app);
@@ -1105,17 +1156,19 @@ pub fn reload(app: &mut Tern) {
 }
 
 /// A loaded runtime: every allowed package's styles, every window entry
-/// run, the directory watched (`wanted` false: none of them). Load
-/// failures are toasted unless they are exactly `prior`'s.
+/// run, the directory watched (`wanted` false: none of them), the plugins'
+/// processes joining their `children`. Load failures are toasted unless
+/// they are exactly `prior`'s.
 fn start(
 	app: &mut Tern,
 	wanted: bool,
 	wake: stencil_thread::Later,
 	version: u64,
 	prior: &[(String, String)],
+	children: HashMap<String, Children>,
 ) -> Window {
 	let _span = tracing::debug_span!("plugins_window_load").entered();
-	let mut window = Window { live: true, version, wake, ..Window::default() };
+	let mut window = Window { live: true, version, wake, children, ..Window::default() };
 	let Some(paths) = super::paths().filter(|_| wanted) else {
 		window.rebuild();
 		return window;
@@ -1170,8 +1223,9 @@ fn start_package(
 	let status = match package.manifest.window.as_deref() {
 		None => Status::Ready,
 		Some(entry) => {
-			match WindowPlugin::start(package, entry, paths, app.session.window_key(), vm_wake.clone())
-			{
+			let children = window.children.entry(id.to_owned()).or_default();
+			let key = app.session.window_key();
+			match WindowPlugin::start(package, entry, paths, key, vm_wake.clone(), children) {
 				Ok(plugin) => {
 					window.plugins.push(plugin);
 					Status::Ready
@@ -1209,6 +1263,7 @@ pub fn reload_one(app: &mut Tern, id: &str) {
 	let mut window = std::mem::take(&mut app.plugins);
 	if let Some(at) = window.plugins.iter().position(|p| p.vm.id() == id) {
 		let old = window.plugins.remove(at);
+		unload(&old, app);
 		// Its unanswered Carly exports fail before its VM goes.
 		carly::reload(&Window { plugins: vec![old], ..Window::default() });
 	}
@@ -1589,6 +1644,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 				}
 			}
 			for p in &w.plugins {
+				process_exits(p, app);
 				budget_events(p, app);
 			}
 		});
@@ -1664,9 +1720,15 @@ mod tests {
 			css:      String::new(),
 		};
 		let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
-		let plugin =
-			WindowPlugin::start(&package, "window.luau", &paths, "test", stencil_thread::Wake::Noop)
-				.expect("the entry loads");
+		let plugin = WindowPlugin::start(
+			&package,
+			"window.luau",
+			&paths,
+			"test",
+			stencil_thread::Wake::Noop,
+			&Children::default(),
+		)
+		.expect("the entry loads");
 		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
 		app.plugins = Window { plugins: vec![plugin], live: true, ..Window::default() };
 		app.plugins.rebuild();
@@ -1720,9 +1782,15 @@ mod tests {
 			css:      String::new(),
 		};
 		let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
-		let plugin =
-			WindowPlugin::start(&package, "window.luau", &paths, "test", stencil_thread::Wake::Noop)
-				.expect("the entry loads");
+		let plugin = WindowPlugin::start(
+			&package,
+			"window.luau",
+			&paths,
+			"test",
+			stencil_thread::Wake::Noop,
+			&Children::default(),
+		)
+		.expect("the entry loads");
 		let settings =
 			Settings { tabs: crate::settings::TabOrientation::Vertical, ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
@@ -1765,8 +1833,15 @@ mod tests {
 				css:      String::new(),
 			};
 			let paths = Paths { plugins: dir.path().to_path_buf(), data: root.join("data") };
-			WindowPlugin::start(&package, "window.luau", &paths, "test", stencil_thread::Wake::Noop)
-				.expect("the entry loads")
+			WindowPlugin::start(
+				&package,
+				"window.luau",
+				&paths,
+				"test",
+				stencil_thread::Wake::Noop,
+				&Children::default(),
+			)
+			.expect("the entry loads")
 		};
 		let alpha = start(
 			"alpha",

@@ -124,6 +124,23 @@ fn main() -> ExitCode {
 		use stencil_window::App as _;
 		stencil_platform::set_app_identity(stencil_tern::view::Tern::identity());
 	}
+	// A `tern` typed in a shell leaves it: its window runs as a process of
+	// its own, as `tern.com` has it on Windows.
+	#[cfg(any(target_os = "linux", target_os = "macos"))]
+	{
+		let detached = std::env::var_os(DETACHED_ENV).is_some();
+		// SAFETY: no other thread runs yet. The marker is for this process
+		// alone, not the daemon, windows and shells it starts.
+		unsafe { std::env::remove_var(DETACHED_ENV) };
+		if detached {
+			stencil_tern::view::world::mark_typed();
+		} else {
+			let args: Vec<String> = std::env::args().skip(1).collect();
+			if detaches(&args, std::io::IsTerminal::is_terminal(&std::io::stdin())) && detach() {
+				return ExitCode::SUCCESS;
+			}
+		}
+	}
 	let command = std::env::args().nth(1);
 	#[cfg(windows)]
 	stencil_tern::crashlog::install(!command.as_deref().is_some_and(is_command_line));
@@ -348,12 +365,63 @@ fn hand_off() -> bool {
 	command.spawn().is_ok()
 }
 
+/// Set on the window [`detach`] starts, which then opens the window of a
+/// typed `tern` ([`stencil_tern::view::world::mark_typed`]) and never
+/// detaches again.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const DETACHED_ENV: &str = "TERN_DETACHED";
+
+/// Whether launch `args` (without the program) restarts detached from the
+/// shell it was typed in ([`detach`]): a window launch from a terminal
+/// (`typed`, which a Launch Services or desktop launch is not), unless it is
+/// a command-line command ([`is_command_line`], `ssh`), runs a command (`-e`)
+/// or is for automation and measurement (`--control`, `--out`,
+/// `--exit-after-first-frame`), whose output and exit the caller follows.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn detaches(args: &[String], typed: bool) -> bool {
+	typed
+		&& !args
+			.first()
+			.is_some_and(|command| command == "ssh" || is_command_line(command))
+		&& !args.iter().any(|arg| {
+			arg == "-e"
+				|| ["--control", "--out", "--exit-after-first-frame"]
+					.iter()
+					.any(|flag| {
+						arg.strip_prefix(flag)
+							.is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+					})
+		})
+}
+
+/// Restarts this window launch as a process of its own and says whether it
+/// did: in a process group of its own, so the shell neither waits for it
+/// nor ends it with its job, standard streams on `/dev/null`, in this one's
+/// directory, with [`DETACHED_ENV`] set. When it can't start, this process
+/// opens the window itself.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn detach() -> bool {
+	use std::os::unix::process::CommandExt as _;
+	let Ok(exe) = std::env::current_exe() else {
+		return false;
+	};
+	let mut command = std::process::Command::new(exe);
+	command
+		.args(std::env::args_os().skip(1))
+		.env(DETACHED_ENV, "1")
+		.process_group(0)
+		.stdin(std::process::Stdio::null())
+		.stdout(std::process::Stdio::null())
+		.stderr(std::process::Stdio::null());
+	command.spawn().is_ok()
+}
+
 /// Whether `tern COMMAND …` runs on the command line rather than opening a
 /// window: `--version`, [`stencil_tern::daemon`]'s commands and the runtime's
 /// own (`stencil_harness::cli::run`: `shot`, `serve`, `ctl`, `register`,
 /// `unregister`, `bundle`, `help`). On Windows these borrow the console;
 /// they never go to a running Tern.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn is_command_line(command: &str) -> bool {
 	matches!(
 		command,
@@ -378,4 +446,39 @@ fn is_command_line(command: &str) -> bool {
 			| "--help"
 	) || command == stencil_tern::crash::COMMAND
 		|| stencil_tern::daemon::cli::handles(command)
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod tests {
+	use super::detaches;
+
+	fn args(words: &[&str]) -> Vec<String> {
+		words.iter().map(|word| (*word).to_owned()).collect()
+	}
+
+	#[test]
+	fn typed_window_launches_detach() {
+		for launch in [&[][..], &["~/src"], &["notes.md"], &["--new-window"]] {
+			assert!(detaches(&args(launch), true), "{launch:?}");
+			assert!(
+				!detaches(&args(launch), false),
+				"{launch:?} from Launch Services or a desktop launcher"
+			);
+		}
+		for stays in [
+			&["daemon"][..],
+			&["--version"],
+			&["help"],
+			&["shot"],
+			&["ssh", "host"],
+			&["-e", "htop"],
+			&["~/src", "-e", "ls"],
+			&["--control", "/tmp/s"],
+			&["--control=/tmp/s"],
+			&["--out=/tmp/o"],
+			&["--exit-after-first-frame"],
+		] {
+			assert!(!detaches(&args(stays), true), "{stays:?}");
+		}
+	}
 }

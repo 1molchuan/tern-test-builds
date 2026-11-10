@@ -548,6 +548,10 @@ pub struct Tern {
 	/// ([`daemon::offer`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub daemon_offered: bool,
+	/// The card offering to restart a daemon whose code identity macOS
+	/// privacy holds against its programs ([`daemon::renew`]).
+	#[cfg(target_os = "macos")]
+	pub renew:          daemon::Renew,
 	/// The GPUs that stopped responding while windows drew ([`hangs`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub hangs:          hangs::Hangs,
@@ -713,6 +717,8 @@ impl Tern {
 			daemon_asking: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_offered: false,
+			#[cfg(target_os = "macos")]
+			renew: daemon::Renew::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			hangs: hangs::Hangs::default(),
 			whats_new: None,
@@ -863,6 +869,8 @@ impl Tern {
 		carly::configure(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		daemon::offer(self);
+		#[cfg(target_os = "macos")]
+		daemon::renew(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		self.session.toast_repo_notes();
 		for toast in std::mem::take(&mut self.session.toasts) {
@@ -1226,6 +1234,7 @@ impl Tern {
 		self
 			.session
 			.set_surface_view(theme == Theme::Dark, self.ui.reduced_motion);
+		stage::sync_profiles(self);
 		turned
 	}
 }

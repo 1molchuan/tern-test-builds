@@ -216,6 +216,13 @@ pub fn sync(app: &mut Tern) {
 	place(app);
 }
 
+/// The stack (`#banners`), for a card no inbox entry makes (the session
+/// daemon's, [`super::daemon`]), which stays at its foot: the cards arrive
+/// above it.
+pub const fn root(app: &Tern) -> NodeId {
+	app.banners.stack.root()
+}
+
 /// How many inbox entries cards still hold (up, or on their way into the
 /// bell): the badge counts them once they land.
 pub fn held(app: &Tern) -> usize {
@@ -673,7 +680,7 @@ fn land(app: &mut Tern, slot: NodeId) {
 
 /// Keeps the stack under Carly while she shows (she takes the same
 /// corner); under the layout's bar otherwise (banners.css).
-fn place(app: &mut Tern) {
+pub fn place(app: &mut Tern) {
 	let below = super::carly::bottom(app);
 	let stack = app.banners.stack.root();
 	match below {

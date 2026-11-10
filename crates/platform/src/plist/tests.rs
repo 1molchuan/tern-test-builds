@@ -194,6 +194,7 @@ fn the_apps_mac_policy_and_own_keys_are_declared() {
 					("ExampleNames", PlistValue::Array(&[PlistValue::String("a & b")])),
 					("ExampleDict", PlistValue::Dict(&[("Key", PlistValue::String("v"))])),
 				],
+				..crate::MacBundle::DEFAULT
 			},
 			..crate::BundleConfig::DEFAULT
 		},
@@ -219,6 +220,40 @@ fn login_agent_runs_at_load() {
 		parse(&agent_plist(&app(), &Agent::login("login", &["daemon", "--login"]), "example")),
 		expected
 	);
+}
+
+#[test]
+fn a_helper_agent_runs_the_helpers_copy_which_is_a_background_app_of_its_own() {
+	let app = AppIdentity {
+		bundle: crate::BundleConfig {
+			usage: &[("NSMicrophoneUsageDescription", "Programs <run> here")],
+			mac: crate::MacBundle { helper: "Daemon", ..crate::MacBundle::DEFAULT },
+			..crate::BundleConfig::DEFAULT
+		},
+		..app()
+	};
+	assert_eq!(helper_bundle(&app), "Contents/Helpers/Example & Co Daemon.app");
+	let mut agent = expected_agent(json!(["example", "daemon"]));
+	agent["BundleProgram"] =
+		json!("Contents/Helpers/Example & Co Daemon.app/Contents/MacOS/example");
+	assert_eq!(
+		parse(&agent_plist(&app, &Agent::new("daemon", &["daemon"]).in_helper(), "example")),
+		agent
+	);
+	let mut info = base_info();
+	info["CFBundleIdentifier"] = json!("so.stencil.example.daemon");
+	info["CFBundleName"] = json!("Example & Co Daemon");
+	info["CFBundleDisplayName"] = json!("Example & Co Daemon");
+	info["CFBundleIconFile"] = json!("example");
+	info["LSBackgroundOnly"] = json!(true);
+	info["NSMicrophoneUsageDescription"] = json!("Programs <run> here");
+	for window_key in ["NSHighResolutionCapable", "NSSupportsAutomaticGraphicsSwitching"] {
+		info
+			.as_object_mut()
+			.expect("a dictionary")
+			.remove(window_key);
+	}
+	assert_eq!(parse(&helper_plist(&app, "example", "1", Some("example"))), info);
 }
 
 #[test]

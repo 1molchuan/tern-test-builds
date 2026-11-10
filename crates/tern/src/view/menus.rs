@@ -1,4 +1,5 @@
-//! Context menus as kit popovers (pane and tab menus) and the rename field.
+//! Context menus as kit popovers (pane, field and tab menus) and the rename
+//! field.
 //!
 //! One is open at a time; input outside it ([`dismissible`]), Esc, or a
 //! second click on the control that opened it ([`toggle_at`]) closes it.
@@ -355,6 +356,64 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	open_pane_menu(app, id, Some(menu), None, x, y);
 }
 
+/// The text menu of pane `id`'s focused field at viewport (`x`, `y`).
+///
+/// The field is a block's `editor` or `input` a finger held still in
+/// ([`stencil_surface::Output::FieldMenu`]). It stands in place of the pane
+/// menu: the guesses for a word misspelled there ([`spelling_items`]), then Cut
+/// and Copy over a selection, Paste, and Select All, each where native editing
+/// takes it ([`super::composer::applies`]; Paste always, through the pane).
+/// Nothing once the pane's grid lost the keys. A row gives the keys back to the
+/// field ([`retype`]); Select All shows the menu again over the selection,
+/// to cut or copy it.
+pub fn field_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
+	use stencil_ui::EditCommand as E;
+	if super::composer::focused_grid(app) != Some(id) {
+		return;
+	}
+	let row = |label: &str, icon: Icon, keys: &str, command: E| {
+		MenuItem::new(label)
+			.lead(icon)
+			.sub(spelled(keys))
+			.on_click(move |app: &mut Tern| {
+				close(app);
+				if command == E::Paste {
+					Command::Paste.run(app);
+				} else {
+					super::composer::run(app, command);
+				}
+				if command == E::SelectAll {
+					field_menu(app, id, x, y);
+				} else {
+					retype(app);
+				}
+			})
+	};
+	let applies = |command| super::composer::applies(app, command);
+	let mut items = spelling_items(app, id, x, y, true);
+	if applies(E::Cut) {
+		items.push(row("Cut", Icon::Scissors, "cmd+x", E::Cut));
+	}
+	if applies(E::Copy) {
+		items.push(row("Copy", Command::Copy.icon(), "cmd+c", E::Copy));
+	}
+	items.push(row("Paste", Command::Paste.icon(), "cmd+v", E::Paste));
+	if applies(E::SelectAll) {
+		items.push(row("Select All", Icon::Selection, "cmd+a", E::SelectAll));
+	}
+	let menu = open(app, x, y, None, items);
+	at_pointer(app, menu, None);
+}
+
+/// Gives the keys back to the focused pane's field after a row of its text
+/// menu ([`field_menu`]), which took them: typing engaged again, the grid
+/// focused, and a touch client's keyboard brought back up.
+fn retype(app: &mut Tern) {
+	super::softkeys::resume(app, true);
+	super::stage::focus_grid(app);
+	app.ui.raise_keyboard();
+}
+
 /// Pane `id`'s menu from a click on its grip (`grip`, the `.tn-grip`
 /// handle), under the grip: the pane's own items, none about content. The
 /// grip toggles it.
@@ -405,7 +464,7 @@ fn open_pane_menu(
 	let target = app.session.settings.link_target;
 	let mut items = press
 		.as_ref()
-		.map_or_default(|p| spelling_items(app, id, p.x, p.y));
+		.map_or_default(|p| spelling_items(app, id, p.x, p.y, false));
 	// A SQLite block: write, revert, undo, its areas and its database menu
 	// first.
 	items.extend(super::sqlite::pane_items(app, id));
@@ -539,8 +598,10 @@ fn open_pane_menu(
 
 /// The pane menu's guesses for the word misspelled under (`x`, `y`) in
 /// pane `id`'s composer, then a separator; none off a misspelled word or
-/// without guesses. A guess replaces the word through the program.
-fn spelling_items(app: &Tern, id: u64, x: f32, y: f32) -> Vec<MenuItem<Tern>> {
+/// without guesses. A guess replaces the word through the program; in the
+/// field's menu (`field`, [`field_menu`]) the field then takes the keys
+/// back ([`retype`]).
+fn spelling_items(app: &Tern, id: u64, x: f32, y: f32, field: bool) -> Vec<MenuItem<Tern>> {
 	let typo = app
 		.session
 		.pane(id)
@@ -556,8 +617,15 @@ fn spelling_items(app: &Tern, id: u64, x: f32, y: f32) -> Vec<MenuItem<Tern>> {
 		.take(MAX_GUESSES)
 		.map(|guess| {
 			let (typo, guess) = (typo.clone(), guess.clone());
-			MenuItem::new(guess.clone())
-				.on_click(move |app: &mut Tern| correct(app, id, &typo, &guess))
+			MenuItem::new(guess.clone()).on_click(move |app: &mut Tern| {
+				if field {
+					close(app);
+				}
+				correct(app, id, &typo, &guess);
+				if field {
+					retype(app);
+				}
+			})
 		})
 		.collect();
 	items.push(MenuItem::separator());
@@ -1175,5 +1243,70 @@ fn rename_cancel(app: &mut Tern) {
 	if open {
 		let restore = app.menus.opener.take();
 		super::stage::return_focus(app, restore);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use stencil_ui::{InputEvent, Modifiers, NodeId, Pointer, PointerButton, PointerType, Ui};
+
+	use super::super::{Paste, Tern, phone, softkeys};
+	use crate::{session::Session, settings::Settings};
+
+	/// The text menu a finger held still in a block's focused field asks
+	/// for: Paste (no native editing here to cut, copy or select), none of
+	/// the pane menu's rows. A finger's tap on Paste, which would let go of
+	/// the field as a tap off it does, gives the field the keys back and
+	/// keeps typing engaged, so the phone's keyboard comes back up.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn a_fields_menu_offers_paste_and_gives_the_keys_back() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(390.0, 844.0, 1.0);
+		phone::Script::Phone(None)
+			.run(&mut app)
+			.expect("the phone client");
+		app.render();
+		app.ui.update(1000.0);
+		let id = app.session.focus_id().expect("a pane");
+		let input = app.stage.grid(id).expect("its grid").input();
+		softkeys::resume(&mut app, true);
+		app.ui.focus(input);
+
+		super::field_menu(&mut app, id, 100.0, 300.0);
+		app.ui.update(2000.0);
+		let rows = app.ui.query_all(".pop .mi").expect("selector");
+		let labels: Vec<String> = rows.iter().map(|&r| app.ui.text_content(r)).collect();
+		assert!(matches!(&labels[..], [paste] if paste.contains("Paste")), "{labels:?}");
+		assert_ne!(app.ui.focused(), Some(input), "the menu has the keys");
+
+		let pointer = Pointer {
+			kind: PointerType::Touch,
+			id: 1,
+			pressure: 0.5,
+			primary: true,
+			..Pointer::MOUSE
+		};
+		let (button, mods) = (PointerButton::Primary, Modifiers::default());
+		let center = |app: &mut Tern, node: NodeId| {
+			let r = app.ui.rect(node);
+			(r.x + r.w / 2.0, r.y + r.h / 2.0)
+		};
+		let (x, y) = center(&mut app, rows[0]);
+		Ui::handle_input(&mut app, InputEvent::PointerDown {
+			x,
+			y,
+			button,
+			clicks: 1,
+			pointer,
+			mods,
+		});
+		Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		assert_eq!(app.paste, Some(Paste::Pane), "Paste pastes into the pane");
+		assert!(!super::is_open(&app), "the menu closed");
+		assert_eq!(app.ui.focused(), Some(input), "the field has the keys again");
+		assert!(softkeys::engaged(&app), "typing stays engaged");
 	}
 }

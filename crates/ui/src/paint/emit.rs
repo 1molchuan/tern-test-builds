@@ -2572,12 +2572,13 @@ mod tests {
 		}
 
 		let finger = Pointer {
-			kind:     PointerType::Touch,
-			id:       1,
-			pressure: 0.5,
-			tilt:     [0.0; 2],
-			primary:  true,
-			eraser:   false,
+			kind:       PointerType::Touch,
+			id:         1,
+			pressure:   0.5,
+			tilt:       [0.0; 2],
+			primary:    true,
+			eraser:     false,
+			activating: false,
 		};
 		let mods = Modifiers::default();
 		let (button, x) = (PointerButton::Primary, 150.0);

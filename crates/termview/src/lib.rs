@@ -3565,6 +3565,20 @@ impl Grid {
 		))
 	}
 
+	/// Whether visible row `row` showed as cells in the last draw, the
+	/// terminal scrolled `offset` rows back: in the viewport above the dock,
+	/// not replaced by a surface block, inside the content (a live inline
+	/// surface owning the pane shows no row around its anchor) and not under
+	/// a screen surface's cover. [`Grid::cell_rect`] places hidden rows too;
+	/// hosts marking text check this first.
+	pub fn row_shows<A: 'static>(&self, ui: &Ui<A>, row: u16, offset: usize) -> bool {
+		let Some(m) = self.metrics else {
+			return false;
+		};
+		let range = i64::from(row) - i64::try_from(offset).unwrap_or(i64::MAX);
+		!ui.has_class(self.root, "covered") && self.shows(range, self.row_top(ui, row), m.h)
+	}
+
 	/// Flashes the selected cells and raises the "Copied" chip from the
 	/// selection's first row, starting this frame.
 	fn flash_copied<A: 'static>(&mut self, ui: &mut Ui<A>) {
@@ -4404,6 +4418,12 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 				},
 				None => Pressed::Hold,
 			}
+		} else if ev.pointer.activating && ev.button == PointerButton::Primary && !secondary(ev) {
+			// The click that brought the window forward (macOS) only focuses
+			// the grid: the selections stay and the program sees no press.
+			ev.prevent();
+			grid.focus(ui);
+			Pressed::Done
 		} else {
 			ev.prevent();
 			ui.clear_selection();

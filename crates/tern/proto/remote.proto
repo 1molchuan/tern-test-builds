@@ -129,6 +129,38 @@ message Service {
   bool system = 4;
   // It takes `Update` over the link.
   bool updates = 5;
+  // It connects to addresses for this login (`Open.Dial` streams): the
+  // access policy's `forward` lets it.
+  bool forward = 6;
+}
+
+// The first frame of a bidirectional stream the client opens beside the
+// control stream once accepted, saying what the stream carries; raw,
+// whatever codec the acceptance named. The client opens one only where
+// the acceptance's `Service.forward` said so (a host before handshake 7
+// takes none).
+message Open {
+  // Connect to `host` (a name, or an IP address) on TCP `port` from the
+  // host, where its access policy's `forward` allows, then carry that
+  // connection's bytes both ways.
+  message Dial {
+    string host = 1;
+    uint32 port = 2;
+  }
+
+  oneof kind {
+    Dial dial = 1;
+  }
+}
+
+// The host's answer to an `Open`: the first frame it sends on that
+// stream.
+message Opened {
+  // Why it did not open (the policy refused, the name did not resolve,
+  // nothing answered); empty when it did: the stream carries the
+  // connection's bytes from the next byte on, each way until that side
+  // finishes.
+  string error = 1;
 }
 
 // What the server answers before the client is authenticated.

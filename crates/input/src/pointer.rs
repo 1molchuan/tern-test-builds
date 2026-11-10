@@ -37,36 +37,42 @@ pub enum PointerType {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pointer {
 	/// Device kind.
-	pub kind:     PointerType,
+	pub kind:       PointerType,
 	/// Id, stable while the contact lasts (DOM `pointerId`): 1 for the
 	/// mouse; touches and pens carry the host's ids.
-	pub id:       u32,
+	pub id:         u32,
 	/// Normalized pressure `0..=1` (DOM `pressure`); 0 for a mouse (the
 	/// document reports DOM's 0.5 while a button is down).
-	pub pressure: f32,
+	pub pressure:   f32,
 	/// Pen tilt from vertical in degrees, `[x, y]` in `-90..=90` (DOM
 	/// `tiltX` / `tiltY`); zero for other kinds.
-	pub tilt:     [f32; 2],
+	pub tilt:       [f32; 2],
 	/// The primary pointer of its kind: the mouse, the pen, the first finger
 	/// down (DOM `isPrimary`).
-	pub primary:  bool,
+	pub primary:    bool,
 	/// A pen is used by its eraser end (DOM: `button` 5 on the press and
 	/// release, `buttons & 32` while it touches): a flipped tablet pen
 	/// (macOS `NSPointingDeviceType.eraser` from its proximity event,
 	/// Windows `PEN_FLAG_ERASER` / `PEN_FLAG_INVERTED`). Its press and
 	/// release are still [`PointerButton::Primary`]; `false` for other kinds.
-	pub eraser:   bool,
+	pub eraser:     bool,
+	/// The press is the click that brought an inactive window forward on
+	/// macOS (AppKit's first mouse): it moves focus and presses controls,
+	/// but places no caret and starts no selection in text. The release and
+	/// click of that press carry it too; `false` everywhere else.
+	pub activating: bool,
 }
 
 impl Pointer {
 	/// The mouse (and trackpad): id 1, no pressure or tilt.
 	pub const MOUSE: Self = Self {
-		kind:     PointerType::Mouse,
-		id:       1,
-		pressure: 0.0,
-		tilt:     [0.0, 0.0],
-		primary:  true,
-		eraser:   false,
+		kind:       PointerType::Mouse,
+		id:         1,
+		pressure:   0.0,
+		tilt:       [0.0, 0.0],
+		primary:    true,
+		eraser:     false,
+		activating: false,
 	};
 }
 

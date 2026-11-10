@@ -124,6 +124,7 @@ pub fn pointer(event: &NSEvent) -> Pointer {
 		tilt,
 		primary: true,
 		eraser: ERASERS.with_borrow(|erasers| erasers.contains(&device)),
+		activating: false,
 	}
 }
 

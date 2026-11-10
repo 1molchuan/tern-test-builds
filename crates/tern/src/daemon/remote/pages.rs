@@ -1,0 +1,474 @@
+//! Browser blocks on a remote host load their pages through it: the
+//! window's link to the host runs an HTTP proxy on this machine's loopback
+//! ([`PageProxy`]), which the blocks' web views use, and carries each of
+//! its connections over the link to the host, which connects to the page's
+//! server ([`super::tunnel`]). Names resolve on the host, so its
+//! `localhost` and the names and addresses of its networks load as they
+//! would there; what the host connects to is up to its access policy
+//! (`forward` in `access.toml`).
+//!
+//! The proxy takes `CONNECT host:port` (HTTPS, `WebSockets`, and anything an
+//! engine tunnels) and absolute-form requests for `http://` addresses,
+//! which go to the server in origin form with `Connection: close` (an
+//! upgrade, a plain WebSocket, keeps its own). Every request must carry
+//! the proxy's Basic credentials (`Proxy-Authorization`), random per link:
+//! another program or user on this machine cannot reach the host's
+//! networks through it, and a page's own requests to it are refused.
+
+use std::{
+	fmt::{self, Write as _},
+	io,
+	net::Ipv4Addr,
+	sync::{Arc, OnceLock},
+	time::Duration,
+};
+
+use noq::{RecvStream, SendStream};
+use parking_lot::Mutex;
+use stencil_encoding::base64::{Engine as _, STANDARD};
+use stencil_net::Conn;
+use tokio::{
+	io::{AsyncReadExt as _, AsyncWriteExt},
+	net::{TcpListener, TcpStream},
+	runtime::Handle,
+};
+
+use super::tunnel;
+
+/// The proxy on this machine through which browser blocks load pages from
+/// a remote host (`Client::page_proxy`): HTTP on loopback (`127.0.0.1`)
+/// port `port`, asking for Basic credentials `user` and `password`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PageProxy {
+	/// The loopback port it listens on.
+	pub port:     u16,
+	/// The user name it asks for.
+	pub user:     String,
+	/// The password it asks for: random, for this link's life.
+	pub password: String,
+}
+
+impl fmt::Debug for PageProxy {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("PageProxy")
+			.field("port", &self.port)
+			.field("user", &self.user)
+			.finish_non_exhaustive()
+	}
+}
+
+/// The most a request's head may take, request line and headers.
+const MAX_HEAD: usize = 32 << 10;
+/// How long a connection may take to send its request's head.
+const HEAD_WAIT: Duration = Duration::from_secs(30);
+/// The user name of every [`PageProxy`].
+const USER: &str = "tern";
+
+/// What a link shares with its [`PageProxy`]: the runtime the proxy runs
+/// on (the link's), the connection its tunnels open on (the link's
+/// current one) and the proxy once started.
+#[derive(Default)]
+pub(super) struct Tunnels {
+	/// The link's runtime, once the link runs.
+	runtime: OnceLock<Handle>,
+	/// The connection the link established last.
+	conn:    Mutex<Option<Conn>>,
+	/// The proxy, once asked for.
+	proxy:   Mutex<Option<PageProxy>>,
+}
+
+impl Tunnels {
+	/// Notes the runtime the link runs on: the proxy's from then on.
+	pub(super) fn runs_on(&self, runtime: Handle) {
+		let _ = self.runtime.set(runtime);
+	}
+
+	/// Notes the connection the link established: tunnels open on it.
+	pub(super) fn connected(&self, conn: &Conn) {
+		*self.conn.lock() = Some(conn.clone());
+	}
+
+	/// The proxy, started on the link's runtime the first time.
+	///
+	/// # Errors
+	/// When the link is not running yet, or no loopback port or randomness
+	/// is to be had.
+	pub(super) fn proxy(self: &Arc<Self>) -> io::Result<PageProxy> {
+		let mut proxy = self.proxy.lock();
+		if let Some(proxy) = &*proxy {
+			return Ok(proxy.clone());
+		}
+		let runtime = self
+			.runtime
+			.get()
+			.ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "the link is not running"))?;
+		let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+		listener.set_nonblocking(true)?;
+		let mut secret = [0u8; 16];
+		getrandom::fill(&mut secret).map_err(io::Error::other)?;
+		let made = PageProxy {
+			port:     listener.local_addr()?.port(),
+			user:     String::from(USER),
+			password: stencil_encoding::hex::encode(&secret),
+		};
+		let credentials: Arc<[u8]> = format!("{}:{}", made.user, made.password)
+			.into_bytes()
+			.into();
+		runtime.spawn(tracing::Instrument::instrument(
+			listen(listener, Arc::clone(self), credentials),
+			tracing::debug_span!("page_proxy"),
+		));
+		tracing::debug!(port = made.port, "page proxy listening");
+		*proxy = Some(made.clone());
+		Ok(made)
+	}
+
+	/// Opens a tunnel to `host`'s TCP `port` from the host.
+	async fn dial(&self, host: &str, port: u16) -> io::Result<(SendStream, RecvStream)> {
+		let conn = self.conn.lock().clone().ok_or_else(|| {
+			io::Error::new(io::ErrorKind::NotConnected, "not connected to the host yet")
+		})?;
+		tunnel::open(&conn, host, port).await
+	}
+}
+
+/// Takes the proxy's connections on `listener`, each served on a task of
+/// its own ([`serve`]) if it carries `credentials` (`user:password`).
+async fn listen(listener: std::net::TcpListener, tunnels: Arc<Tunnels>, credentials: Arc<[u8]>) {
+	let listener = match TcpListener::from_std(listener) {
+		Ok(listener) => listener,
+		Err(error) => {
+			tracing::warn!(error = %error, "page proxy cannot listen");
+			return;
+		},
+	};
+	loop {
+		match listener.accept().await {
+			Ok((client, _)) => {
+				tokio::spawn(serve(client, Arc::clone(&tunnels), Arc::clone(&credentials)));
+			},
+			Err(error) => {
+				// Out of descriptors, most likely: wait for some to free up.
+				tracing::debug!(kind = ?error.kind(), "page proxy cannot accept");
+				tokio::time::sleep(Duration::from_millis(100)).await;
+			},
+		}
+	}
+}
+
+/// Serves one connection to the proxy: reads its request's head, refuses
+/// it or opens a tunnel to the server it names, then carries it.
+async fn serve(mut client: TcpStream, tunnels: Arc<Tunnels>, credentials: Arc<[u8]>) {
+	let _ = client.set_nodelay(true);
+	let Ok(Ok((head, rest))) = tokio::time::timeout(HEAD_WAIT, read_head(&mut client)).await else {
+		return;
+	};
+	let route = match route(&head, &credentials) {
+		Ok(route) => route,
+		Err(refusal) => {
+			let _ = client.write_all(refusal.response().as_bytes()).await;
+			return;
+		},
+	};
+	let (host, port) = match &route {
+		Route::Tunnel { host, port } | Route::Forward { host, port, .. } => (host.as_str(), *port),
+	};
+	let (mut send, recv) = match tunnels.dial(host, port).await {
+		Ok(stream) => stream,
+		Err(error) => {
+			tracing::debug!(kind = ?error.kind(), "page proxy cannot open a tunnel");
+			let _ = client
+				.write_all(bad_gateway(&error.to_string()).as_bytes())
+				.await;
+			return;
+		},
+	};
+	let opened = async {
+		match &route {
+			Route::Tunnel { .. } => {
+				client
+					.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+					.await?;
+			},
+			Route::Forward { head, .. } => AsyncWriteExt::write_all(&mut send, head).await?,
+		}
+		AsyncWriteExt::write_all(&mut send, &rest).await
+	};
+	if opened.await.is_err() {
+		return;
+	}
+	let _ = tunnel::splice(client, send, recv).await;
+}
+
+/// Reads `client`'s request head: the bytes through its blank line, and
+/// those that came behind it.
+///
+/// # Errors
+/// When the connection fails or ends first, or the head passes
+/// [`MAX_HEAD`].
+async fn read_head(client: &mut TcpStream) -> io::Result<(Vec<u8>, Vec<u8>)> {
+	let mut buf = Vec::with_capacity(4 << 10);
+	let mut chunk = [0u8; 4 << 10];
+	loop {
+		let read = client.read(&mut chunk).await?;
+		if read == 0 {
+			return Err(io::ErrorKind::UnexpectedEof.into());
+		}
+		let from = buf.len().saturating_sub(3);
+		buf.extend_from_slice(&chunk[..read]);
+		if let Some(at) = buf[from..].windows(4).position(|w| w == b"\r\n\r\n") {
+			let rest = buf.split_off(from + at + 4);
+			return Ok((buf, rest));
+		}
+		if buf.len() > MAX_HEAD {
+			return Err(io::Error::new(io::ErrorKind::InvalidData, "request head too large"));
+		}
+	}
+}
+
+/// Where a request to the proxy goes.
+#[derive(Debug, PartialEq, Eq)]
+enum Route {
+	/// `CONNECT host:port`: a tunnel, the client speaking once it hears
+	/// `200`.
+	Tunnel {
+		/// The server's name or address.
+		host: String,
+		/// Its port.
+		port: u16,
+	},
+	/// An absolute-form request for an `http://` address: `head` is what
+	/// goes to the server.
+	Forward {
+		/// The server's name or address.
+		host: String,
+		/// Its port (80 when the address names none).
+		port: u16,
+		/// The request's head in origin form, without the proxy's headers.
+		head: Vec<u8>,
+	},
+}
+
+/// Why the proxy refuses a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refusal {
+	/// It is no proxy request this proxy serves.
+	Malformed,
+	/// It lacks the proxy's credentials.
+	Unauthorized,
+}
+
+impl Refusal {
+	/// The response saying so; the connection closes behind it.
+	const fn response(self) -> &'static str {
+		match self {
+			Self::Malformed => {
+				"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+			},
+			Self::Unauthorized => {
+				"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic \
+				 realm=\"Tern\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+			},
+		}
+	}
+}
+
+/// The response saying the host could not connect, and `why`.
+fn bad_gateway(why: &str) -> String {
+	format!(
+		"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \
+		 {}\r\nConnection: close\r\n\r\n{why}",
+		why.len()
+	)
+}
+
+/// Where request head `head` goes, if it carries `credentials`
+/// (`user:password`, Basic).
+fn route(head: &[u8], credentials: &[u8]) -> Result<Route, Refusal> {
+	let head = std::str::from_utf8(head).map_err(|_| Refusal::Malformed)?;
+	let mut lines = head.split("\r\n").take_while(|line| !line.is_empty());
+	let mut first = lines.next().ok_or(Refusal::Malformed)?.split(' ');
+	let (Some(method), Some(target), Some(version), None) =
+		(first.next(), first.next(), first.next(), first.next())
+	else {
+		return Err(Refusal::Malformed);
+	};
+	if !version.starts_with("HTTP/1.") {
+		return Err(Refusal::Malformed);
+	}
+	let headers: Vec<(&str, &str)> = lines
+		.map(|line| {
+			line
+				.split_once(':')
+				.map(|(name, value)| (name.trim(), value.trim()))
+				.ok_or(Refusal::Malformed)
+		})
+		.collect::<Result<_, _>>()?;
+	let authorized = headers.iter().any(|&(name, value)| {
+		name.eq_ignore_ascii_case("proxy-authorization")
+			&& value.split_once(' ').is_some_and(|(scheme, token)| {
+				scheme.eq_ignore_ascii_case("basic")
+					&& STANDARD
+						.decode(token.trim())
+						.is_ok_and(|decoded| decoded == credentials)
+			})
+	});
+	if !authorized {
+		return Err(Refusal::Unauthorized);
+	}
+	if method == "CONNECT" {
+		let (host, port) = authority(target, None).ok_or(Refusal::Malformed)?;
+		return Ok(Route::Tunnel { host, port });
+	}
+	let rest = target
+		.get(.."http://".len())
+		.filter(|scheme| scheme.eq_ignore_ascii_case("http://"))
+		.map(|_| &target["http://".len()..])
+		.ok_or(Refusal::Malformed)?;
+	let (named, path) = match rest.find(['/', '?']) {
+		Some(at) => rest.split_at(at),
+		None => (rest, ""),
+	};
+	let server = named.rsplit_once('@').map_or(named, |(_, at)| at);
+	let (host, port) = authority(server, Some(80)).ok_or(Refusal::Malformed)?;
+	let path = match path {
+		"" => String::from("/"),
+		query if query.starts_with('?') => format!("/{query}"),
+		path => path.to_owned(),
+	};
+	let has = |wanted: &str| {
+		headers
+			.iter()
+			.any(|&(name, _)| name.eq_ignore_ascii_case(wanted))
+	};
+	let upgrade = has("upgrade");
+	let mut out = format!("{method} {path} {version}\r\n");
+	for &(name, value) in &headers {
+		let proxy_only = name.eq_ignore_ascii_case("proxy-authorization")
+			|| name.eq_ignore_ascii_case("proxy-connection");
+		let persistence =
+			name.eq_ignore_ascii_case("connection") || name.eq_ignore_ascii_case("keep-alive");
+		if proxy_only || (persistence && !upgrade) {
+			continue;
+		}
+		let _ = write!(out, "{name}: {value}\r\n");
+	}
+	if !has("host") {
+		let _ = write!(out, "Host: {server}\r\n");
+	}
+	if !upgrade {
+		out.push_str("Connection: close\r\n");
+	}
+	out.push_str("\r\n");
+	Ok(Route::Forward { host, port, head: out.into_bytes() })
+}
+
+/// The host and port of `authority` (`host:port`, `[v6]:port`); without a
+/// port, `default` (none: no authority).
+fn authority(authority: &str, default: Option<u16>) -> Option<(String, u16)> {
+	let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
+		let (host, after) = bracketed.split_once(']')?;
+		match after {
+			"" => (host, None),
+			port => (host, Some(port.strip_prefix(':')?)),
+		}
+	} else {
+		match authority.rsplit_once(':') {
+			Some((host, _)) if host.contains(':') => return None,
+			Some((host, port)) => (host, Some(port)),
+			None => (authority, None),
+		}
+	};
+	let port = match port {
+		Some(port) => port.parse().ok().filter(|&p| p != 0)?,
+		None => default?,
+	};
+	(!host.is_empty()).then(|| (host.to_owned(), port))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	const CREDENTIALS: &[u8] = b"tern:secret";
+
+	/// `head`'s lines with the proxy's credentials (`auth`) after the first.
+	fn request(first: &str, rest: &[&str], auth: bool) -> Vec<u8> {
+		let token = STANDARD.encode(CREDENTIALS);
+		let mut out = format!("{first}\r\n");
+		if auth {
+			let _ = write!(out, "Proxy-Authorization: Basic {token}\r\n");
+		}
+		for line in rest {
+			out.push_str(line);
+			out.push_str("\r\n");
+		}
+		out.push_str("\r\n");
+		out.into_bytes()
+	}
+
+	/// A `CONNECT` names a tunnel's server; a request without the proxy's
+	/// credentials, or with others, is asked for them, and anything but a
+	/// proxy request is malformed.
+	#[test]
+	fn connects_tunnel_and_only_with_the_proxys_credentials() {
+		let connect = request("CONNECT localhost:3000 HTTP/1.1", &["Host: localhost:3000"], true);
+		assert_eq!(
+			route(&connect, CREDENTIALS),
+			Ok(Route::Tunnel { host: String::from("localhost"), port: 3000 })
+		);
+		let v6 = request("CONNECT [fd00::1]:443 HTTP/1.1", &[], true);
+		assert_eq!(
+			route(&v6, CREDENTIALS),
+			Ok(Route::Tunnel { host: String::from("fd00::1"), port: 443 })
+		);
+		let bare = request("CONNECT localhost:3000 HTTP/1.1", &[], false);
+		assert_eq!(route(&bare, CREDENTIALS), Err(Refusal::Unauthorized));
+		assert_eq!(route(&connect, b"tern:other"), Err(Refusal::Unauthorized));
+		// A page's own request to the proxy (origin form) is no proxy request.
+		let page = request("GET / HTTP/1.1", &["Host: 127.0.0.1:1234"], true);
+		assert_eq!(route(&page, CREDENTIALS), Err(Refusal::Malformed));
+		let no_port = request("CONNECT localhost HTTP/1.1", &[], true);
+		assert_eq!(route(&no_port, CREDENTIALS), Err(Refusal::Malformed));
+	}
+
+	/// An absolute-form request goes to its server in origin form, without
+	/// the proxy's headers and asking the server to close after it; an
+	/// upgrade keeps its own `Connection`.
+	#[test]
+	fn plain_http_goes_to_the_server_in_origin_form() {
+		let get = request(
+			"GET http://dev.lan:8080/app?x=1 HTTP/1.1",
+			&[
+				"Host: dev.lan:8080",
+				"Proxy-Connection: keep-alive",
+				"Connection: keep-alive",
+				"Accept: */*",
+			],
+			true,
+		);
+		let Ok(Route::Forward { host, port, head }) = route(&get, CREDENTIALS) else {
+			panic!("not forwarded");
+		};
+		assert_eq!((host.as_str(), port), ("dev.lan", 8080));
+		assert_eq!(
+			String::from_utf8(head).expect("text"),
+			"GET /app?x=1 HTTP/1.1\r\nHost: dev.lan:8080\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+		);
+		let socket = request(
+			"GET http://localhost HTTP/1.1",
+			&["Connection: Upgrade", "Upgrade: websocket"],
+			true,
+		);
+		let Ok(Route::Forward { host, port, head }) = route(&socket, CREDENTIALS) else {
+			panic!("not forwarded");
+		};
+		assert_eq!((host.as_str(), port), ("localhost", 80));
+		assert_eq!(
+			String::from_utf8(head).expect("text"),
+			"GET / HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nHost: localhost\r\n\r\n"
+		);
+		let tls = request("GET https://example.com/ HTTP/1.1", &[], true);
+		assert_eq!(route(&tls, CREDENTIALS), Err(Refusal::Malformed), "HTTPS tunnels");
+	}
+}

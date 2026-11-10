@@ -21,7 +21,8 @@
 //!
 //! Host services beyond the display server go through the desktop's command
 //! line tools: `xdg-open` and the file manager's D-Bus interface (`gdbus`),
-//! `gio trash`, `notify-send`, `zenity` or `kdialog`, `xdg-mime`; the
+//! `gio trash`, `notify-send`, `zenity` or `kdialog` (file dialogs try the
+//! portal's file chooser over the session bus first), `xdg-mime`; the
 //! appearance, reduced motion and the accent color come from the settings
 //! portal (`gdbus`). Secrets are the Secret Service's, spoken to over the
 //! D-Bus session bus directly (`secrets`). Sounds play through `PulseAudio`'s
@@ -35,6 +36,7 @@ pub mod agent;
 pub mod associations;
 mod desktop;
 mod dialog;
+mod file_chooser;
 mod host;
 mod keyboard;
 mod payload;

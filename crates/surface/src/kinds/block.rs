@@ -43,7 +43,7 @@
 //! then div.sf-block-body (the shown child) and div.sf-block-foot >
 //! [span.sf-badge + span.sf-block-took]`.
 
-use stencil_term::{Kind, Node};
+use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
 
@@ -144,19 +144,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		build(cx, node.id(), m);
 	}
 	let p = Props(node.props());
-	let doc = cx.doc();
-	let kids: Vec<&str> = node.children().iter().map(|id| &**id).collect();
-	let raw = kids.iter().copied().find(|id| *id == RAW).or_else(|| {
-		kids
-			.iter()
-			.copied()
-			.rev()
-			.find(|id| doc.get(id).is_some_and(|n| n.kind() == Kind::Ansi))
-	});
-	let native = kids.iter().copied().find(|id| Some(*id) != raw);
+	let (raw, native) = parts(cx.doc(), node);
 	let key = local_key(node);
-	let picked = cx.st.raw.get(&key).copied();
-	let show_raw = native.is_none() || picked.unwrap_or(!cx.env.native_output);
+	let show_raw = shows_raw(cx.st, &key, native, cx.env.native_output);
 	if pass.props {
 		chrome(cx.ui, m, p);
 	}
@@ -177,6 +167,44 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let shown: Vec<&str> = (if show_raw { raw } else { native }).into_iter().collect();
 	m.kids = body.map_or_default(|body| cx.place_children(body, &shown));
 	m.slot = body;
+}
+
+/// Block `node`'s raw output (`raw`, else its last `ansi` child) and its
+/// native view (its other child), by id.
+fn parts<'n>(doc: &Document, node: &'n Node) -> (Option<&'n str>, Option<&'n str>) {
+	let kids = node.children();
+	let raw = kids
+		.iter()
+		.map(|id| &**id)
+		.find(|id| *id == RAW)
+		.or_else(|| {
+			kids
+				.iter()
+				.rev()
+				.map(|id| &**id)
+				.find(|id| doc.get(id).is_some_and(|n| n.kind() == Kind::Ansi))
+		});
+	let native = kids.iter().map(|id| &**id).find(|id| Some(*id) != raw);
+	(raw, native)
+}
+
+/// Whether the block of local `key` with native view `native` shows its raw
+/// output: it has no native view, the user picked Raw ([`State::raw`]), or
+/// picked neither and `native_output` ([`crate::Env::native_output`]) is off.
+fn shows_raw(st: &State, key: &LocalKey<'_>, native: Option<&str>, native_output: bool) -> bool {
+	native.is_none() || st.raw.get(key).copied().unwrap_or(!native_output)
+}
+
+/// The id of the native view block `node` shows, `None` while it shows its
+/// raw output (as [`render`] draws it with `native_output`).
+pub(crate) fn shown_native<'n>(
+	st: &State,
+	doc: &Document,
+	node: &'n Node,
+	native_output: bool,
+) -> Option<&'n str> {
+	let (_, native) = parts(doc, node);
+	native.filter(|_| !shows_raw(st, &local_key(node), native, native_output))
 }
 
 /// Mounts the toolbar, body and foot, and hooks the toolbar's buttons.

@@ -203,7 +203,11 @@ fn default_down(doc: &mut Document, down: &Event, p: &PointerInput) -> bool {
 	// A finger (or a pen that touches as one) places the caret; dragging it
 	// pans instead of selecting.
 	let finger = p.touch() || doc.input.touch.holds(p.pointer.id);
-	let drag = if field::is_field(doc, target) && doc.focused() == Some(target) {
+	// The click that activates the window only focuses: the caret and any
+	// selection stay as they were.
+	let drag = if p.pointer.activating {
+		None
+	} else if field::is_field(doc, target) && doc.focused() == Some(target) {
 		select::set_selection(doc, None);
 		if finger && touch::host_owned(doc, target, p.pos) {
 			None
@@ -327,6 +331,9 @@ pub(super) fn up<A: HasUi>(app: &mut A, hit: Option<NodeId>, mut p: PointerInput
 	if press.is_some() {
 		doc.input.press = None;
 		doc.input.drag = None;
+	}
+	if let Some(press) = press {
+		p.pointer.activating = press.pointer.activating;
 	}
 	let primary = p.button == PointerButton::Primary;
 	if primary {

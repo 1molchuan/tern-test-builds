@@ -109,13 +109,20 @@ use crate::{
 /// ([`Reply::RestartFailed`], [`RESTART_FAILED_LEVEL`]).
 /// 46: a window on the daemon's machine names its graphical session when it
 /// opens a screen (`stencil_screen::proto::Open::session`).
+/// 47: the file hub searches projects
+/// (`crate::files::wire::Request::Search`, [`SEARCH_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 46;
+pub const VERSION: u32 = 47;
+
+/// The first level whose daemons' file hubs answer
+/// `crate::files::wire::Request::Search`; an older one drops it as an
+/// unknown request and never answers.
+pub const SEARCH_LEVEL: u32 = 47;
 
 /// The first level whose daemons read diff previews for a window's git
 /// sessions (`stencil_git::worker::Job::Peek`); an older one drops the job
@@ -309,8 +316,10 @@ pub enum Request {
 		/// A window opening afresh (a launch, New Window), not reconnecting:
 		/// when another of the daemon's machine's windows already shows
 		/// `window` (or, for a numbered key, its structure waits to reopen),
-		/// it gets a key of its own, which [`Reply::Welcome`]'s `window`
-		/// names; another machine's window showing it is mirrored.
+		/// it gets a key of its own (a launch's first window: first the key
+		/// of a window of this machine that left without closing for good),
+		/// which [`Reply::Welcome`]'s `window` names; another machine's
+		/// window showing it is mirrored.
 		fresh:    bool,
 	},
 	/// Start a program in a new pane.
@@ -1793,6 +1802,34 @@ pub struct Handoff {
 	/// before it raised its own, which the `exec` keeps. `None` when none
 	/// was recorded, or from a build before it.
 	pub open_files: Option<u64>,
+	/// The plugins' `tern.process.run` children, running or ended with no
+	/// plugin VM there to hear it.
+	pub children:   Vec<HandoffChild>,
+}
+
+/// A plugin's `tern.process.run` child as it crosses the `exec` of a
+/// [`Handoff`]: running (its pipes, still open, and the time left before
+/// its `timeout_ms`) or, with a `status`, ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandoffChild {
+	/// The plugin that started it.
+	pub plugin:      String,
+	/// Its process, still the daemon's child while it runs.
+	pub pid:         u32,
+	/// The read end of its standard output's pipe, while it runs.
+	pub stdout:      Option<i32>,
+	/// The read end of its standard error's pipe, while it runs.
+	pub stderr:      Option<i32>,
+	/// Milliseconds left before its `timeout_ms` kills it.
+	pub timeout_ms:  Option<u64>,
+	/// The last bytes it wrote to standard output.
+	pub stdout_tail: Bytes,
+	/// The last bytes it wrote to standard error.
+	pub stderr_tail: Bytes,
+	/// Its exit status once it ended (`None`: it runs).
+	pub status:      Option<i32>,
+	/// Whether its `timeout_ms` killed it.
+	pub timed_out:   bool,
 }
 
 /// A pane's program as it crosses the `exec` of a [`Handoff`].
@@ -1811,7 +1848,12 @@ pub struct HandoffPane {
 impl Handoff {
 	/// The handoff file's bytes.
 	pub fn encode(&self) -> Vec<u8> {
-		let mut out = Vec::with_capacity(self.state.size() + 64 * self.panes.len());
+		let children: usize = self
+			.children
+			.iter()
+			.map(|c| 64 + c.plugin.len() + c.stdout_tail.len() + c.stderr_tail.len())
+			.sum();
+		let mut out = Vec::with_capacity(self.state.size() + 64 * self.panes.len() + children);
 		out.extend_from_slice(HANDOFF_MAGIC);
 		pb::Handoff {
 			state:      Some(pb::State::from(&self.state)),
@@ -1829,6 +1871,21 @@ impl Handoff {
 			lock:       self.lock,
 			scrollback: self.scrollback,
 			open_files: self.open_files,
+			children:   self
+				.children
+				.iter()
+				.map(|c| pb::HandoffChild {
+					plugin:      c.plugin.clone(),
+					pid:         c.pid,
+					stdout:      c.stdout,
+					stderr:      c.stderr,
+					timeout_ms:  c.timeout_ms,
+					stdout_tail: c.stdout_tail.clone(),
+					stderr_tail: c.stderr_tail.clone(),
+					status:      c.status,
+					timed_out:   c.timed_out,
+				})
+				.collect(),
 		}
 		.encode(&mut out)
 		.expect("a Vec has room for any message");
@@ -1860,6 +1917,21 @@ impl Handoff {
 			lock:       pb.lock,
 			scrollback: pb.scrollback,
 			open_files: pb.open_files,
+			children:   pb
+				.children
+				.into_iter()
+				.map(|c| HandoffChild {
+					plugin:      c.plugin,
+					pid:         c.pid,
+					stdout:      c.stdout,
+					stderr:      c.stderr,
+					timeout_ms:  c.timeout_ms,
+					stdout_tail: c.stdout_tail,
+					stderr_tail: c.stderr_tail,
+					status:      c.status,
+					timed_out:   c.timed_out,
+				})
+				.collect(),
 		})
 	}
 }
@@ -4769,6 +4841,30 @@ mod tests {
 			lock:       4,
 			scrollback: 200_000,
 			open_files: Some(256),
+			children:   vec![
+				HandoffChild {
+					plugin:      String::from("sup"),
+					pid:         4250,
+					stdout:      Some(14),
+					stderr:      Some(15),
+					timeout_ms:  Some(1500),
+					stdout_tail: Bytes::from_static(b"so far\n"),
+					stderr_tail: Bytes::new(),
+					status:      None,
+					timed_out:   false,
+				},
+				HandoffChild {
+					plugin:      String::from("sup"),
+					pid:         4251,
+					stdout:      None,
+					stderr:      None,
+					timeout_ms:  None,
+					stdout_tail: Bytes::from_static(b"done\n"),
+					stderr_tail: Bytes::from_static(b"warn\n"),
+					status:      Some(-1),
+					timed_out:   true,
+				},
+			],
 		};
 		let bytes = handoff.encode();
 		assert_eq!(&bytes[..4], b"TDH1");

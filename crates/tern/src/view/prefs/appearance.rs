@@ -354,6 +354,15 @@ fn window_tabs(app: &mut Tern, sec: NodeId) {
 		|s| s.tabs_autohide,
 		|s, v| s.tabs_autohide = v,
 	);
+	switch(
+		app,
+		sec,
+		"Scroll over side tabs to switch tabs",
+		"A mouse wheel or trackpad scroll over the side tabs selects the next or previous tab \
+		 instead of scrolling the list; one trackpad swipe moves one tab.",
+		|s| s.wheel_tabs,
+		|s, v| s.wheel_tabs = v,
+	);
 	#[cfg(any(target_os = "linux", windows))]
 	switch(
 		app,

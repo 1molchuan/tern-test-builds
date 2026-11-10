@@ -371,6 +371,7 @@ impl Remote {
 						target:  String::from("linux-x86_64"),
 						system:  *system,
 						updates: !*system,
+						forward: true,
 					},
 				};
 				app.session.set_host_service(id, service);

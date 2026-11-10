@@ -15,7 +15,10 @@
 //!   fewer occurrences than the document's (markup the source holds, such as a
 //!   link's URL) marks its last one; none at all, or a whole-node hit (a
 //!   command block, found in raw output its drawn view may not show), rings the
-//!   node (`.sf-hit`) instead.
+//!   node (`.sf-hit`) instead. A `kv`, `table` or `tree` counts its rows' text
+//!   ([`crate::kinds::data::find_text`]) and marks the occurrence in the row
+//!   drawing it; a row not mounted yet is scrolled toward, its estimated place
+//!   standing for the match until it mounts.
 //!
 //! [`View::hit_offset`] then says where the match is in `main`, for the host
 //! to scroll the pane to it, and [`View::hit_rect`] where it is on screen.
@@ -242,21 +245,38 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		found.boxes.clear();
 		return found.unmark(cx.ui);
 	};
-	// Long Markdown, code and diffs lay out only what is near the viewport:
-	// their kinds bring the occurrence's part in, whatever is laid out now.
+	// Long Markdown, code, diffs and data rows lay out only what is near the
+	// viewport: their kinds bring the occurrence's part in, whatever is laid
+	// out now.
 	let prepared = found.hit.occurrence.as_ref().and_then(|(query, nth)| {
 		let node = cx.doc().get(&found.hit.id)?;
 		let mut mounted = cx.st.nodes.remove(&found.hit.id)?;
 		let target = match mounted.kind {
-			stencil_term::Kind::Md => kinds::md::reveal_hit(cx, node, &mounted, query, *nth),
-			stencil_term::Kind::Code => kinds::code::reveal_hit(cx, &mut mounted, query, *nth),
-			stencil_term::Kind::Diff => kinds::diff::reveal_hit(cx, &mounted, query, *nth),
+			stencil_term::Kind::Md => kinds::md::reveal_hit(cx, node, &mounted, query, *nth).map(Ok),
+			stencil_term::Kind::Code => kinds::code::reveal_hit(cx, &mut mounted, query, *nth).map(Ok),
+			stencil_term::Kind::Diff => kinds::diff::reveal_hit(cx, &mounted, query, *nth).map(Ok),
+			stencil_term::Kind::Kv | stencil_term::Kind::Table | stencil_term::Kind::Tree => {
+				kinds::data::reveal_hit(cx, node, &mounted, query, *nth)
+			},
 			_ => None,
 		};
 		cx.st.nodes.insert(found.hit.id.clone(), mounted);
 		target
 	});
 	let origin = cx.ui.rect(main);
+	let local = |b: gfx::Rect| gfx::Rect::new(b.x - origin.x, b.y - origin.y, b.w, b.h);
+	let prepared = match prepared {
+		Some(Ok(target)) => Some(target),
+		// A row not mounted yet: where it will be, for the host to scroll
+		// to; marked once it mounts.
+		Some(Err(away)) => {
+			found.drawn = None;
+			let changed = found.unmark(cx.ui);
+			found.boxes = vec![local(away)];
+			return changed;
+		},
+		None => None,
+	};
 	let r = cx.ui.rect(el);
 	let drawn = (el, subtree, [r.x - origin.x, r.y - origin.y, r.w, r.h]);
 	if found.drawn == Some(drawn) {
@@ -271,7 +291,6 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 			let (target, nth) = prepared.unwrap_or((el, *nth));
 			occurrence(cx.ui, target, query, nth)
 		});
-	let local = |b: gfx::Rect| gfx::Rect::new(b.x - origin.x, b.y - origin.y, b.w, b.h);
 	found.unmark(cx.ui);
 	if lines.is_empty() {
 		found.boxes = vec![local(r)];

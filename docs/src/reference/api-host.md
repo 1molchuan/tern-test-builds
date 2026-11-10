@@ -223,6 +223,11 @@ changes) does not:
 | `edit` | Native editing in an editor | `id`, `from`, `to`, `text`, `cursor`, `len` |
 | `undo` | ⌃Z (⌘Z on macOS) under native editing | `id` |
 
+Every event also carries `window`: the window key of the window that sent it,
+when the daemon knows it. Pass it to [`cx:open`](#effect-cx) as
+`{ window = ev.window }` to act in that window's key later, from a timer or a
+fetch callback.
+
 `id` is the node id the worker assigned (`main.0.2`, or `main.rows` for a
 child keyed `rows`; see [View model](#view-model)). The payloads are the
 surface protocol's ([Input and Events](../protocol/input.md#events)). Tern sends
@@ -502,7 +507,7 @@ match = ["rg TODO*", "grep * TODO *"]
 ```lua
 declare extern type EffectCx with
 	function toast(self, level: ToastLevel, text: string, sub: string?): ()
-	function open(self, target: string): ()
+	function open(self, target: string, opts: { window: string? }?): ()
 	function copy(self, text: string): ()
 end
 ```
@@ -515,7 +520,7 @@ target, so it may be kept and used later.
 | Method | Behavior |
 | --- | --- |
 | `cx:toast(level, text, sub?)` | Shows a toast. `"success"` is success; `"error"`, `"warn"` and `"warning"` show as errors; any other level shows as info |
-| `cx:open(target)` | Opens a path or URL in each receiving window as a link clicked in the pane would open, so that window's `tern.route.link` and `tern.route.open` handlers apply |
+| `cx:open(target, opts?)` | Opens a path or URL in each receiving window as a link clicked in the pane would open, so that window's `tern.route.link` and `tern.route.open` handlers apply. Called while handling a block's or lens's event or key, it goes only to the window that sent it, so a tap on a phone client acts on the phone. `opts.window` names a window key: every window of that key receives it instead |
 | `cx:copy(text)` | Puts `text` on each receiving window's clipboard |
 
 None raise. With no window attached, the requests are dropped.
@@ -538,9 +543,11 @@ different plugins run concurrently and in no defined order.
 | `cwd` | `(ev, cx: EffectCx)` | `{pane, path}` |
 | `title` | `(ev, cx: EffectCx)` | `{pane, title}` |
 | `pane_exited` | `(ev, cx: EffectCx)` | `{pane, status}` |
+| `process_exit` | `(ev, cx: EffectCx)` | `{pid, status, stdout, stderr, timed_out}` |
+| `unload` | `(cx: EffectCx)` | None |
 
 Raises `tern.on: unknown host event "<name>" (spawn, command_started,
-command_finished, cwd, title, pane_exited)`.
+command_finished, cwd, title, pane_exited, process_exit, unload)`.
 
 The hook name of each handler is the event name. [Events](events.md#host-events)
 gives each event's fields and when it fires.

@@ -12,7 +12,11 @@
 //! the new image's command line names (`tern daemon --handoff PATH`) and
 //! [`take`] reads back. Plugin blocks have no pseudoterminal: the plugins
 //! stop before the `exec`, and the new image starts each block again from
-//! the state it saved last, as a restore does.
+//! the state it saved last, as a restore does. The plugins' running
+//! `tern.process.run` children stay the process's too: their output pipes
+//! stay open across the `exec`, and the new image watches them on, reaps
+//! them, kills them at their `timeout_ms` and hands each end to its
+//! plugin's `process_exit` handlers.
 
 use std::{
 	collections::HashMap,
@@ -26,17 +30,31 @@ use std::{
 	time::Instant,
 };
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use bytes::Bytes;
 use stencil_os::fd::OnExec;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use stencil_plugins::{
+	host::{Handed, HandedChild},
+	vm::{ProcessExit, Running},
+};
 use stencil_term::{Lenses, Screen, Terminal};
 
 use super::{Daemon, Note, Pane, replay::Replay};
 use crate::{
 	daemon::{
 		state::{self, Handle},
-		wire::{Handoff, HandoffPane, PaneState},
+		wire::{Handoff, HandoffChild, HandoffPane, PaneState},
 	},
 	profile,
 };
+
+/// The plugins' `tern.process.run` children a handover passes on.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+type Children = Vec<Handed>;
+/// None: no plugin host runs here.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+type Children = Vec<std::convert::Infallible>;
 
 impl Daemon {
 	/// Becomes the build at `exe` ([module docs](self)). Returns only when
@@ -91,6 +109,8 @@ impl Daemon {
 			self.restart_plugins();
 			return format!("cannot save the canvases: {error}");
 		}
+		// From here this image no longer reaps the plugins' processes.
+		let children = self.hand_over_children();
 		let handoff = Handoff {
 			state: snapshot,
 			panes,
@@ -98,10 +118,12 @@ impl Daemon {
 			lock,
 			scrollback: u64::try_from(self.scrollback).unwrap_or(u64::MAX),
 			open_files: stencil_os::open_files::inherited(),
+			children: records(&children),
 		};
 		if let Err(error) = state::write(&path, &handoff.encode()) {
 			self.resume_reading();
 			self.restart_plugins();
+			self.adopt_children(children);
 			return format!("cannot write the handoff: {error}");
 		}
 		// The state file is written in full before the `exec`; the store
@@ -110,10 +132,22 @@ impl Daemon {
 		let kept: Vec<RawFd> = [lock, listener]
 			.into_iter()
 			.chain(handoff.panes.iter().map(|p| p.master))
+			.chain(
+				handoff
+					.children
+					.iter()
+					.flat_map(|c| [c.stdout, c.stderr])
+					.flatten(),
+			)
 			.collect();
 		let error = match set_on_exec(&kept, OnExec::Inherit) {
 			Ok(()) => {
-				tracing::info!(exe, count = handoff.panes.len(), "daemon handing over");
+				tracing::info!(
+					exe,
+					count = handoff.panes.len(),
+					children = handoff.children.len(),
+					"daemon handing over"
+				);
 				let error = Command::new(exe)
 					.arg("daemon")
 					.arg("--socket")
@@ -130,7 +164,35 @@ impl Daemon {
 		let _ = std::fs::remove_file(&path);
 		self.resume_reading();
 		self.restart_plugins();
+		self.adopt_children(children);
 		error
+	}
+
+	/// The plugins' `tern.process.run` children for the image the `exec`
+	/// starts, once the plugins stopped: this image watches them no more.
+	fn hand_over_children(&self) -> Children {
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		if let Some(plugins) = &self.plugins {
+			return plugins.hand_over();
+		}
+		Vec::new()
+	}
+
+	/// Watches the plugins' `children` on, which the image before handed
+	/// over or this image's handover kept: reaps them, kills them at their
+	/// `timeout_ms` and hands each end to its plugin's `process_exit`
+	/// handlers.
+	fn adopt_children(&mut self, children: Children) {
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		match &mut self.plugins {
+			Some(plugins) => plugins.adopt(children),
+			None if !children.is_empty() => {
+				tracing::warn!(count = children.len(), "no plugin host to take plugin processes over");
+			},
+			None => {},
+		}
+		#[cfg(any(target_os = "ios", target_os = "android"))]
+		let _ = children;
 	}
 
 	/// Has every pane's reader read on after a handoff failed.
@@ -148,7 +210,8 @@ impl Daemon {
 	/// scrollback, running on; each plugin block starts again from the
 	/// state it saved last.
 	pub(super) fn take_over(&mut self, handoff: Handoff) {
-		let Handoff { state, panes, scrollback, .. } = handoff;
+		let Handoff { state, panes, scrollback, children, .. } = handoff;
+		self.adopt_children(adopted(children));
 		tracing::info!(count = panes.len(), "taking over daemon panes");
 		self.next_block = self.next_block.max(state.next_block);
 		self.theme = state.theme;
@@ -292,12 +355,102 @@ pub(super) fn take(path: &Path) -> Option<Handoff> {
 	Some(handoff)
 }
 
+/// The plugins' children as the handoff file keeps them, their pipes by
+/// number.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn records(children: &[Handed]) -> Vec<HandoffChild> {
+	use std::os::fd::AsRawFd;
+
+	children
+		.iter()
+		.map(|Handed { plugin, child }| match child {
+			HandedChild::Running(running) => HandoffChild {
+				plugin:      plugin.clone(),
+				pid:         running.pid,
+				stdout:      running.stdout.as_ref().map(AsRawFd::as_raw_fd),
+				stderr:      running.stderr.as_ref().map(AsRawFd::as_raw_fd),
+				timeout_ms:  running
+					.timeout
+					.map(|left| u64::try_from(left.as_millis()).unwrap_or(u64::MAX)),
+				stdout_tail: Bytes::copy_from_slice(&running.stdout_tail),
+				stderr_tail: Bytes::copy_from_slice(&running.stderr_tail),
+				status:      None,
+				timed_out:   false,
+			},
+			HandedChild::Ended(exit) => HandoffChild {
+				plugin:      plugin.clone(),
+				pid:         exit.pid,
+				stdout:      None,
+				stderr:      None,
+				timeout_ms:  None,
+				stdout_tail: Bytes::copy_from_slice(&exit.stdout),
+				stderr_tail: Bytes::copy_from_slice(&exit.stderr),
+				status:      Some(exit.status),
+				timed_out:   exit.timed_out,
+			},
+		})
+		.collect()
+}
+
+/// None: no plugin host runs here.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn records(_children: &[std::convert::Infallible]) -> Vec<HandoffChild> {
+	Vec::new()
+}
+
+/// The plugins' children the image before handed over, their pipes this
+/// image's now.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn adopted(records: Vec<HandoffChild>) -> Children {
+	let pipe = |fd: Option<RawFd>| {
+		// SAFETY: the image before handed this descriptor over, open;
+		// nothing else in this one owns it.
+		fd.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) })
+	};
+	records
+		.into_iter()
+		.map(|record| {
+			let child = match record.status {
+				Some(status) => HandedChild::Ended(ProcessExit {
+					pid: record.pid,
+					status,
+					stdout: record.stdout_tail.to_vec(),
+					stderr: record.stderr_tail.to_vec(),
+					timed_out: record.timed_out,
+				}),
+				None => HandedChild::Running(Running {
+					pid:         record.pid,
+					stdout:      pipe(record.stdout),
+					stderr:      pipe(record.stderr),
+					timeout:     record.timeout_ms.map(std::time::Duration::from_millis),
+					stdout_tail: record.stdout_tail.to_vec(),
+					stderr_tail: record.stderr_tail.to_vec(),
+				}),
+			};
+			Handed { plugin: record.plugin, child }
+		})
+		.collect()
+}
+
+/// None: no plugin host runs here.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn adopted(_records: Vec<HandoffChild>) -> Children {
+	Vec::new()
+}
+
 /// Closes every descriptor `handoff` holds (its programs hang up): this
 /// image could not take the socket over.
 pub(super) fn release(handoff: &Handoff) {
 	let fds = [handoff.lock, handoff.listener]
 		.into_iter()
-		.chain(handoff.panes.iter().map(|p| p.master));
+		.chain(handoff.panes.iter().map(|p| p.master))
+		.chain(
+			handoff
+				.children
+				.iter()
+				.flat_map(|c| [c.stdout, c.stderr])
+				.flatten(),
+		);
 	for fd in fds {
 		// SAFETY: descriptors the image before handed over; nothing in this
 		// one took them.

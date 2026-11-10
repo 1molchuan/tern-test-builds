@@ -1,10 +1,10 @@
-//! Dialogs through the desktop's dialog tools: `zenity` (GNOME and most
-//! desktops), else `kdialog` (KDE). Each runs on a thread as its own window
-//! (Wayland has no way to parent another process's window); the answer
-//! arrives as [`Event::Dialog`]. Without either tool, file dialogs answer
-//! as canceled and message boxes as [`DialogResult::Unshown`]. These
-//! subprocess tools expose no API for choosing an answer,
-//! so control responses explicitly report unsupported.
+//! Dialogs: file dialogs through the xdg-desktop-portal `FileChooser`
+//! ([`file_chooser`]), else, like message boxes, through the desktop's
+//! dialog tools: `zenity` (GNOME and most desktops), else `kdialog` (KDE).
+//! Each runs on a thread; the answer arrives as [`Event::Dialog`]. Without
+//! a portal or either tool, file dialogs answer as canceled and message
+//! boxes as [`DialogResult::Unshown`]. Neither exposes an API for choosing
+//! an answer, so control responses explicitly report unsupported.
 
 use std::{
 	path::PathBuf,
@@ -14,7 +14,10 @@ use std::{
 
 use stencil_thread::{Builder, Qos};
 
-use super::shared::{Message, Waker};
+use super::{
+	file_chooser,
+	shared::{Message, Waker},
+};
 use crate::{
 	Contents, DialogId, DialogResult, Event, FileFilter, MessageBox, OpenDialog, Pick, SaveDialog,
 };
@@ -32,12 +35,13 @@ pub enum Kind {
 }
 
 /// Runs `kind` on a thread; its answer goes to window `window` under a
-/// fresh id, which is returned.
-pub fn show(waker: &Arc<Waker>, window: u64, kind: Kind) -> DialogId {
+/// fresh id, which is returned. `parent` is the window's handle as the
+/// portal takes it (`x11:<XID>`, empty when it has none).
+pub fn show(waker: &Arc<Waker>, window: u64, parent: String, kind: Kind) -> DialogId {
 	let id = DialogId::next();
 	let waker = Arc::clone(waker);
 	let spawned = Builder::new("stencil-dialog", Qos::User).spawn(move || {
-		let result = answer(&kind);
+		let result = answer(&parent, &kind);
 		waker.send(Message::Event(window, Event::Dialog { id, result }));
 	});
 	if let Err(err) = spawned {
@@ -46,17 +50,17 @@ pub fn show(waker: &Arc<Waker>, window: u64, kind: Kind) -> DialogId {
 	id
 }
 
-/// Shows `kind` and waits for its answer.
-fn answer(kind: &Kind) -> DialogResult {
-	let tool = Tool::find();
+/// Shows `kind` for the window `parent` and waits for its answer.
+fn answer(parent: &str, kind: &Kind) -> DialogResult {
 	match kind {
 		Kind::Open(dialog) => {
-			let files = tool.map_or_default(|t| t.open(dialog));
+			let files = file_chooser::open(parent, dialog)
+				.unwrap_or_else(|| Tool::find().map_or_default(|t| t.open(dialog)));
 			DialogResult::Open { files, blobs: Vec::new() }
 		},
-		Kind::Save(dialog) => DialogResult::Save(tool.and_then(|t| t.save(dialog))),
+		Kind::Save(dialog) => DialogResult::Save(save(parent, dialog)),
 		Kind::SaveFile(dialog, contents) => {
-			let written = match tool.and_then(|t| t.save(dialog)) {
+			let written = match save(parent, dialog) {
 				Some(path) => std::fs::write(&path, &contents[..])
 					.map(|()| true)
 					.map_err(|err| format!("{}: {err}", path.display())),
@@ -65,7 +69,7 @@ fn answer(kind: &Kind) -> DialogResult {
 			DialogResult::Written(written)
 		},
 		Kind::Message(message) => {
-			let Some(tool) = tool else {
+			let Some(tool) = Tool::find() else {
 				return DialogResult::Unshown;
 			};
 			let button = tool
@@ -79,6 +83,23 @@ fn answer(kind: &Kind) -> DialogResult {
 			DialogResult::Message { button, checked }
 		},
 	}
+}
+
+/// The chosen save path (portal, else dialog tool), with the first filter's
+/// extension appended to a name typed without one (`None` when canceled).
+fn save(parent: &str, dialog: &SaveDialog) -> Option<PathBuf> {
+	let mut path = file_chooser::save(parent, dialog)
+		.unwrap_or_else(|| Tool::find().and_then(|t| t.save(dialog)))?;
+	if path.extension().is_none()
+		&& let Some(ext) = dialog
+			.filters
+			.first()
+			.and_then(|f| f.extensions.first())
+			.filter(|ext| ext.as_str() != "*")
+	{
+		path.set_extension(ext);
+	}
+	Some(path)
 }
 
 /// The dialog tool found on `$PATH`.
@@ -215,8 +236,7 @@ impl Tool {
 		}
 	}
 
-	/// The chosen save path, with the first filter's extension appended to
-	/// a name typed without one (`None` when canceled).
+	/// The chosen save path (`None` when canceled).
 	fn save(self, dialog: &SaveDialog) -> Option<PathBuf> {
 		let dir = dialog
 			.directory
@@ -254,17 +274,7 @@ impl Tool {
 		let (0, out) = self.run(&args)? else {
 			return None;
 		};
-		let mut path = PathBuf::from(out.lines().next()?);
-		if path.extension().is_none()
-			&& let Some(ext) = dialog
-				.filters
-				.first()
-				.and_then(|f| f.extensions.first())
-				.filter(|ext| ext.as_str() != "*")
-		{
-			path.set_extension(ext);
-		}
-		Some(path)
+		Some(PathBuf::from(out.lines().next()?))
 	}
 
 	/// The index of the chosen button (`None`: closed without a choice).

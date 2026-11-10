@@ -45,6 +45,7 @@
 //!         Output::Crashed => view.focus_crash(ui), // when its page fills the pane
 //!         Output::Haptic(h) => haptics.play(h), // where there is an actuator
 //!         Output::Menu { .. }
+//!         | Output::FieldMenu { .. }
 //!         | Output::Reveal { .. }
 //!         | Output::Zoom { .. }
 //!         | Output::Diagram(_)

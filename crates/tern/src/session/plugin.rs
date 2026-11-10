@@ -451,7 +451,7 @@ impl Session {
 				.zip(self.pane(pane).and_then(|p| p.term.as_ref()))
 				.and_then(|(key, term)| term.screen().surfaces().get(key))
 				.and_then(crate::plugins::lens_seed);
-			local.runtime.lens_event(pane, block, event, seed);
+			local.runtime.lens_event(pane, block, event, seed, None);
 		}
 	}
 
@@ -729,6 +729,7 @@ impl Session {
 			Out::Effects { to, effects } => {
 				let pane = match to {
 					Target::Pane(pane) => Some(pane),
+					Target::Client { pane, .. } | Target::Window { pane, .. } => pane,
 					Target::All => None,
 				};
 				self

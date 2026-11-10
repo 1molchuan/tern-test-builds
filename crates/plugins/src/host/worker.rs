@@ -4,7 +4,8 @@
 //! (`tern.block`, `tern.lens`, `tern.on`, `tern.pane`), reports whether it
 //! loaded, then serves [`Msg`]s, due timers and ended processes and requests
 //! until it is stopped (or, retired by a reload, until its last lens capture
-//! ends).
+//! ends). Retiring runs the plugin's `unload` handlers; the ends of children
+//! an earlier VM of the plugin started reach its `process_exit` handlers.
 //! What Lua asks for through a `cx` (renders, saves, exits, frames, blobs,
 //! effects) is queued and applied after each call returns, so no handler
 //! runs inside another.
@@ -34,7 +35,9 @@ use stencil_term::LENS_TICK;
 use stencil_thread::{Builder, Qos, Wake};
 use tern_sdk::reconcile::Doc;
 
-use super::{HostEvent, In, LensRun, LensSeed, Msg, Out, PaneInfo, Shared, SpawnSpec, Target};
+use super::{
+	HostEvent, In, LensRun, LensSeed, Msg, Origin, Out, PaneInfo, Shared, SpawnSpec, Target,
+};
 use crate::{
 	api::json::{from_json, to_json},
 	block::{
@@ -44,7 +47,7 @@ use crate::{
 	catalog::{Catalog, Status},
 	effect::Effect,
 	manifest::Package,
-	vm::{Context, Failure, Owner, Profile, Setup, Vm},
+	vm::{Children, Context, Failure, Owner, ProcessExit, Profile, Setup, Vm},
 };
 
 /// Most lens captures a worker keeps state for.
@@ -53,8 +56,16 @@ const LENS_STATES: usize = 256;
 /// calling `cx:render` would loop forever).
 const QUEUE_ROUNDS: usize = 8;
 /// Hooks `tern.on` accepts in the host context.
-const HOOKS: [&str; 6] =
-	["spawn", "command_started", "command_finished", "cwd", "title", "pane_exited"];
+const HOOKS: [&str; 8] = [
+	"spawn",
+	"command_started",
+	"command_finished",
+	"cwd",
+	"title",
+	"pane_exited",
+	"process_exit",
+	"unload",
+];
 /// Block events a block's `event` handler hears (the rest are protocol
 /// traffic: acks, resizes, theme and visibility changes, errors).
 const USER_EVENTS: [&str; 8] =
@@ -72,11 +83,17 @@ pub(super) struct Spawned {
 	pub(super) loaded: Receiver<Result<bool, String>>,
 }
 
-/// Starts the worker of `package`, its data in `data`.
+/// Starts the worker of `package`, its data in `data`, its processes
+/// joining `children`.
 ///
 /// # Errors
 /// When the thread cannot start.
-pub(super) fn spawn(package: Package, data: PathBuf, shared: Shared) -> Result<Spawned, String> {
+pub(super) fn spawn(
+	package: Package,
+	data: PathBuf,
+	shared: Shared,
+	children: Children,
+) -> Result<Spawned, String> {
 	let (tx, rx) = flume::unbounded();
 	let (report, loaded) = flume::bounded(1);
 	let spawn = Arc::new(AtomicBool::new(false));
@@ -87,7 +104,7 @@ pub(super) fn spawn(package: Package, data: PathBuf, shared: Shared) -> Result<S
 			let wake = Wake::new(move || {
 				let _ = poke.send(Msg::Poke);
 			});
-			match Worker::load(&package, data, shared, wake, flag) {
+			match Worker::load(&package, data, shared, wake, flag, &children) {
 				Ok(mut worker) => {
 					let _ = report.send(Ok(worker.vm.jit()));
 					worker.flush();
@@ -143,6 +160,8 @@ struct HostState {
 	hooks:           RefCell<Vec<(String, Function)>>,
 	/// Requests waiting for the current call to return.
 	queue:           RefCell<Vec<Cmd>>,
+	/// The window whose input the worker is handling now.
+	origin:          RefCell<Option<Origin>>,
 	/// Set once a `spawn` hook exists.
 	spawn:           Arc<AtomicBool>,
 	/// What `tern.pane.list()` returns.
@@ -318,6 +337,24 @@ trait Effects {
 	fn target(&self) -> Target;
 	/// Where requests queue.
 	fn host(&self) -> &HostState;
+
+	/// Where `cx:open` acts: windows of key `window` when named, else the
+	/// window whose input is being handled, else [`Effects::target`].
+	fn open_target(&self, window: Option<String>) -> Target {
+		let target = self.target();
+		let pane = match target {
+			Target::Pane(pane) => Some(pane),
+			Target::Client { pane, .. } | Target::Window { pane, .. } => pane,
+			Target::All => None,
+		};
+		if let Some(key) = window {
+			return Target::Window { pane, key };
+		}
+		match self.host().origin.borrow().as_ref() {
+			Some(origin) => Target::Client { pane, conn: origin.conn },
+			None => target,
+		}
+	}
 }
 
 /// `cx:toast(level, text, sub?)`, `cx:open(target)`, `cx:copy(text)`.
@@ -328,10 +365,14 @@ fn effect_methods<T: Effects + 'static, M: UserDataMethods<T>>(methods: &mut M) 
 			.push(Cmd::Effect(this.target(), Effect::Toast { level, text, sub }));
 		Ok(())
 	});
-	methods.add_method("open", |_, this, target: String| {
+	methods.add_method("open", |_, this, (target, opts): (String, Option<Table>)| {
+		let window = match opts {
+			Some(opts) => opts.get::<Option<String>>("window")?,
+			None => None,
+		};
 		this
 			.host()
-			.push(Cmd::Effect(this.target(), Effect::Open(target)));
+			.push(Cmd::Effect(this.open_target(window), Effect::Open(target)));
 		Ok(())
 	});
 	methods.add_method("copy", |_, this, text: String| {
@@ -352,7 +393,7 @@ struct EffectCx {
 
 impl Effects for EffectCx {
 	fn target(&self) -> Target {
-		self.target
+		self.target.clone()
 	}
 
 	fn host(&self) -> &HostState {
@@ -507,15 +548,16 @@ impl Drop for Worker {
 }
 
 impl Worker {
-	/// Creates the VM, installs the host API and runs the plugin's host
-	/// entry; errors when it fails or leaves a declared block or lens
-	/// undefined.
+	/// Creates the VM (its processes joining `children`), installs the host
+	/// API and runs the plugin's host entry; errors when it fails or leaves
+	/// a declared block or lens undefined.
 	fn load(
 		package: &Package,
 		data: PathBuf,
 		shared: Shared,
 		wake: Wake,
 		spawn: Arc<AtomicBool>,
+		children: &Children,
 	) -> Result<Self, String> {
 		let vm = Vm::new(Setup {
 			context: Context::Host,
@@ -524,6 +566,7 @@ impl Worker {
 			data,
 			wake,
 		})?;
+		vm.join(children);
 		let manifest = &package.manifest;
 		let host = Rc::new(HostState {
 			declared_blocks: manifest.blocks.iter().map(|b| b.id.clone()).collect(),
@@ -532,6 +575,7 @@ impl Worker {
 			lenses: RefCell::default(),
 			hooks: RefCell::default(),
 			queue: RefCell::default(),
+			origin: RefCell::default(),
 			spawn,
 			panes: Arc::clone(&shared.panes),
 		});
@@ -595,6 +639,7 @@ impl Worker {
 					self.retired = true;
 					self.blocks.clear();
 					self.host.queue.borrow_mut().clear();
+					self.unload();
 					self.flush();
 					let _ = ack.send(());
 				},
@@ -608,8 +653,50 @@ impl Worker {
 				let args = MultiValue::from_vec(ready.args);
 				let _: Option<()> = self.call(ready.hook, Target::All, &ready.func, args);
 			}
+			for exit in self.vm.exits() {
+				self.process_exit(&exit);
+			}
 			self.tick_lenses();
 			self.flush();
+		}
+	}
+
+	/// Runs the `unload` handlers: a reload replaces the plugin, or it was
+	/// turned off.
+	fn unload(&self) {
+		let handlers = self.host.handlers("unload");
+		if handlers.is_empty() {
+			return;
+		}
+		let cx = EffectCx { target: Target::All, host: Rc::clone(&self.host) };
+		let Ok(cx) = self.vm.lua().create_userdata(cx) else {
+			return;
+		};
+		for f in handlers {
+			let _: Option<()> = self.call("unload", Target::All, &f, cx.clone());
+		}
+	}
+
+	/// Runs the `process_exit` handlers on `exit`, the end of a child an
+	/// earlier VM of the plugin started.
+	fn process_exit(&self, exit: &ProcessExit) {
+		let handlers = self.host.handlers("process_exit");
+		if handlers.is_empty() {
+			tracing::debug!(plugin = self.plugin, pid = exit.pid, "no process_exit handler");
+			return;
+		}
+		let lua = self.vm.lua();
+		let made = (|| {
+			let cx =
+				lua.create_userdata(EffectCx { target: Target::All, host: Rc::clone(&self.host) })?;
+			Ok::<_, mlua::Error>((exit.table(lua)?, cx))
+		})();
+		let Ok((table, cx)) = made else {
+			return;
+		};
+		for f in handlers {
+			let _: Option<()> =
+				self.call("process_exit", Target::All, &f, (table.clone(), cx.clone()));
 		}
 	}
 
@@ -686,7 +773,8 @@ impl Worker {
 			In::BlockStart { pane, kind, args, state, cwd, cols, rows } => {
 				self.start_block(pane, &kind, &args, state.as_deref(), cwd, (cols, rows));
 			},
-			In::BlockInput { pane, input } => {
+			In::BlockInput { pane, input, origin } => {
+				self.host.origin.replace(origin);
 				for item in input {
 					match item {
 						Input::Key(key) => self.block_key(pane, &key),
@@ -694,6 +782,7 @@ impl Worker {
 						Input::Canvas(_) => {},
 					}
 				}
+				self.host.origin.replace(None);
 			},
 			In::BlockResize { pane, cols, rows } => {
 				let Some(b) = self.blocks.get(&pane) else {
@@ -736,8 +825,10 @@ impl Worker {
 			In::LensDrop { pane, block } => {
 				self.lenses.remove(&(pane, block));
 			},
-			In::LensEvent { pane, block, event, rehydrate } => {
+			In::LensEvent { pane, block, event, rehydrate, origin } => {
+				self.host.origin.replace(origin);
 				self.lens_event(pane, block, &event, rehydrate.as_ref());
+				self.host.origin.replace(None);
 			},
 			In::Hook(event) => self.hook(&event),
 			In::Spawn { spec, reply } => self.spawn(spec, &reply),
@@ -871,9 +962,21 @@ impl Worker {
 		let Ok(ev) = from_json(self.vm.lua(), event) else {
 			return;
 		};
+		if !self.name_window(&ev) {
+			return;
+		}
 		let _: Option<()> =
 			self.call(&format!("{id}.event"), Target::Pane(pane), &f, (state, ev, cx));
 		self.after(pane);
+	}
+
+	/// Sets event table `ev`'s `window` to the key of the window whose input
+	/// is being handled, when known; false when it cannot be set.
+	fn name_window(&self, ev: &Value) -> bool {
+		match (ev, self.host.origin.borrow().as_ref()) {
+			(Value::Table(t), Some(origin)) => t.set("window", origin.window.as_str()).is_ok(),
+			_ => true,
+		}
 	}
 
 	/// What follows every block handler: a render and a save.
@@ -893,7 +996,8 @@ impl Worker {
 			return;
 		};
 		let hook = format!("{id}.view");
-		let Some(view) = self.call::<Value>(&hook, target, &view_fn, (state.clone(), cx)) else {
+		let Some(view) = self.call::<Value>(&hook, target.clone(), &view_fn, (state.clone(), cx))
+		else {
 			return;
 		};
 		let next = match to_json(&view)
@@ -1079,6 +1183,9 @@ impl Worker {
 		let Ok(ev) = ev else {
 			return;
 		};
+		if !self.name_window(&ev) {
+			return;
+		}
 		if let Ok(f) = def.get::<Function>("event") {
 			let _: Option<()> =
 				self.call(&format!("{lens}.event"), Target::Pane(pane), &f, (state, ev, cx));
@@ -1179,14 +1286,16 @@ impl Worker {
 		let target = Target::Pane(event.pane());
 		let lua = self.vm.lua();
 		let made = (|| {
-			let cx = lua.create_userdata(EffectCx { target, host: Rc::clone(&self.host) })?;
+			let cx = lua
+				.create_userdata(EffectCx { target: target.clone(), host: Rc::clone(&self.host) })?;
 			Ok::<_, mlua::Error>((event_table(lua, event)?, cx))
 		})();
 		let Ok((table, cx)) = made else {
 			return;
 		};
 		for f in handlers {
-			let _: Option<()> = self.call(event.name(), target, &f, (table.clone(), cx.clone()));
+			let _: Option<()> =
+				self.call(event.name(), target.clone(), &f, (table.clone(), cx.clone()));
 		}
 	}
 

@@ -4,7 +4,9 @@
 //!
 //! On macOS each [`Agent`] is a launch agent the bundle carries
 //! (`Contents/Library/LaunchAgents/<label>.plist`, which `<app> bundle`
-//! writes from [`agent_plist`](crate::agent_plist)). [`start_agent`]
+//! writes from [`agent_plist`](crate::agent_plist)); an [`Agent::in_helper`]
+//! one runs from the app's helper, a background app the bundle carries too
+//! ([`helper_bundle`](crate::helper_bundle)). [`start_agent`]
 //! registers it with `SMAppService` the first time (the system says so once
 //! and lists it under System Settings › General › Login Items & Extensions,
 //! where the user may turn it off) and has launchd start it. Its parent is
@@ -36,15 +38,17 @@
 //! }
 //! ```
 
-#[cfg(windows)]
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use crate::AppIdentity;
 
 /// A helper process the system runs for the app from its bundle.
 ///
 /// The app's executable with [`Agent::args`], as launch agent
-/// `<bundle id>.<name>` on macOS. Declared in
-/// [`BundleConfig::agents`](crate::BundleConfig::agents) (`#[app(bundle =
-/// …)]`), started by [`start_agent`], or at each login while
+/// `<bundle id>.<name>` on macOS, where an [`Agent::in_helper`] one runs the
+/// copy of it in the app's helper ([`helper_bundle`](crate::helper_bundle)).
+/// Declared in [`BundleConfig::agents`](crate::BundleConfig::agents)
+/// (`#[app(bundle = …)]`), started by [`start_agent`], or at each login while
 /// [`register_login_agent`] registered an [`Agent::login`] one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Agent {
@@ -55,18 +59,30 @@ pub struct Agent {
 	/// The system runs it at each login while registered
 	/// ([`register_login_agent`]); macOS launch agents get `RunAtLoad`.
 	pub at_login: bool,
+	/// On macOS it runs from the app's helper, a background app of its own
+	/// bundle id inside the app's bundle
+	/// ([`helper_bundle`](crate::helper_bundle)), not as the app: Launch
+	/// Services takes a long-lived process run from the app's executable
+	/// for the app, and opening the app then activates it instead of
+	/// starting the app.
+	pub helper:   bool,
 }
 
 impl Agent {
 	/// Agent `name`, running the app's executable with `args`.
 	pub const fn new(name: &'static str, args: &'static [&'static str]) -> Self {
-		Self { name, args, at_login: false }
+		Self { name, args, at_login: false, helper: false }
 	}
 
 	/// Login agent `name`: the system runs the app's executable with `args`
 	/// at each login while [`register_login_agent`] registered it.
 	pub const fn login(name: &'static str, args: &'static [&'static str]) -> Self {
-		Self { name, args, at_login: true }
+		Self { name, args, at_login: true, helper: false }
+	}
+
+	/// This agent, run from the app's helper on macOS ([`Agent::helper`]).
+	pub const fn in_helper(self) -> Self {
+		Self { helper: true, ..self }
 	}
 
 	/// Its launchd label in the app whose bundle id is `app_id`
@@ -74,6 +90,35 @@ impl Agent {
 	pub fn label(&self, app_id: &str) -> String {
 		format!("{app_id}.{}", self.name)
 	}
+}
+
+/// The program the system runs `agent` of `app`, whose executable is `exe`,
+/// with.
+///
+/// For an [`Agent::in_helper`] one the helper's copy of `exe` when
+/// `exe` is a macOS bundle's (`<App>.app/Contents/MacOS/<exe>`) and the
+/// bundle carries it (`<App>.app/` + [`helper_bundle`](crate::helper_bundle) +
+/// `/Contents/MacOS/<exe>`), else `exe`. A process that starts an agent's
+/// program itself, the system having started none, runs this one: the
+/// agent then has the identity the system gives it.
+pub fn agent_program(app: &AppIdentity, agent: &Agent, exe: &Path) -> PathBuf {
+	if agent.helper
+		&& let Some(name) = exe.file_name()
+		&& let Some(bundle) = exe
+			.parent()
+			.filter(|dir| dir.ends_with("Contents/MacOS"))
+			.and_then(Path::parent)
+			.and_then(Path::parent)
+	{
+		let program = bundle
+			.join(crate::helper_bundle(app))
+			.join("Contents/MacOS")
+			.join(name);
+		if program.is_file() {
+			return program;
+		}
+	}
+	exe.to_owned()
 }
 
 /// Why [`start_agent`] did not start an agent, or a login agent's
@@ -284,5 +329,44 @@ pub fn login_agent_registered(agent: &Agent) -> Result<bool, AgentError> {
 	{
 		let _ = agent;
 		Err(AgentError::Unavailable)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::fs;
+
+	use super::{Agent, agent_program};
+	use crate::{AppIdentity, BundleConfig, MacBundle};
+
+	#[test]
+	fn a_helper_agent_runs_the_copy_in_the_bundles_helper_when_it_has_one() {
+		let app = AppIdentity {
+			id:     "so.stencil.example".into(),
+			name:   "Example".into(),
+			icon:   None,
+			bundle: BundleConfig {
+				mac: MacBundle { helper: "Daemon", ..MacBundle::DEFAULT },
+				..BundleConfig::DEFAULT
+			},
+		};
+		let root = tempfile::tempdir().expect("a temporary folder");
+		let macos = root.path().join("Example.app/Contents/MacOS");
+		fs::create_dir_all(&macos).expect("the bundle's folder");
+		let exe = macos.join("example");
+		fs::write(&exe, "").expect("the executable");
+		let daemon = Agent::new("daemon", &["daemon"]).in_helper();
+		// An older bundle carries no helper.
+		assert_eq!(agent_program(&app, &daemon, &exe), exe);
+		let helper = root
+			.path()
+			.join("Example.app/Contents/Helpers/Example Daemon.app/Contents/MacOS");
+		fs::create_dir_all(&helper).expect("the helper's folder");
+		fs::write(helper.join("example"), "").expect("the helper's executable");
+		assert_eq!(agent_program(&app, &daemon, &exe), helper.join("example"));
+		assert_eq!(agent_program(&app, &Agent::new("daemon", &["daemon"]), &exe), exe);
+		// The helper's own executable is the program already.
+		let own = helper.join("example");
+		assert_eq!(agent_program(&app, &daemon, &own), own);
 	}
 }

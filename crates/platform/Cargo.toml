@@ -17,12 +17,8 @@ camera = ["dep:objc2-av-foundation", "dep:objc2-core-media", "dep:objc2-core-vid
 # The system's secret store and safe storage (`secrets`).
 secrets = [
 	"dep:aes-gcm",
-	"dep:futures-core",
 	"dep:getrandom",
 	"dep:objc2-security",
-	"dep:pollster",
-	"dep:stencil-io",
-	"dep:zbus",
 ]
 # The system's spell checker (`spelling`).
 spelling = []
@@ -68,6 +64,7 @@ accesskit_macos.workspace = true
 aes-gcm = { workspace = true, optional = true }
 block2.workspace = true
 dispatch2.workspace = true
+libc.workspace = true
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["objc2-uniform-type-identifiers"] }
 objc2-avf-audio = { workspace = true, optional = true }
@@ -118,11 +115,11 @@ webview2-com = { workspace = true, optional = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 aes-gcm = { workspace = true, optional = true }
 encoding_rs.workspace = true
-futures-core = { workspace = true, optional = true }
-stencil-io = { workspace = true, optional = true }
+futures-core.workspace = true
+stencil-io.workspace = true
 getrandom = { workspace = true, optional = true }
 libc.workspace = true
-pollster = { workspace = true, optional = true }
+pollster.workspace = true
 stencil-image.workspace = true
 wayland-backend.workspace = true
 wayland-client.workspace = true
@@ -131,7 +128,7 @@ wayland-protocols.workspace = true
 wayland-protocols-wlr.workspace = true
 x11rb.workspace = true
 xkbcommon-dl.workspace = true
-zbus = { workspace = true, optional = true }
+zbus.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity.workspace = true

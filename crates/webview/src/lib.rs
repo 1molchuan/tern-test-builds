@@ -46,7 +46,8 @@ use std::any::Any;
 pub use call::{WebCalls, WebReport};
 pub use extension::WebViews;
 pub use slot::{
-	WebDocument, WebEvent, WebInspector, WebLayer, WebNav, WebProfile, WebRequests, WebSlot, deliver,
+	WebDocument, WebEvent, WebInspector, WebLayer, WebNav, WebProfile, WebProxy, WebRequests,
+	WebSlot, deliver,
 };
 use stencil_ui::NodeId;
 

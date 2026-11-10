@@ -614,13 +614,15 @@ impl Host {
 	/// Embeds a web view (`WKWebView`) loading `url` (nothing while empty)
 	/// at `rect` (view points) over the app's view; its changes arrive as
 	/// [`Event::WebView`](crate::Event::WebView). iOS keeps every page in the
-	/// app's default website data store (`store` is not honored).
+	/// app's default website data store (`store` is not honored) and loads
+	/// it directly (nor is `proxy`).
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
 		url: &str,
 		rect: Rect,
 		_store: crate::WebStore<'_>,
+		_proxy: Option<crate::WebProxy<'_>>,
 	) -> WebViewId {
 		self.webviews.create(&self.view, url, rect.into())
 	}

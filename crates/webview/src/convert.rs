@@ -3,7 +3,7 @@
 
 use stencil_platform as platform;
 
-use crate::{WebEvent, WebInspector, WebNav, WebProfile, WebReport};
+use crate::{WebEvent, WebInspector, WebNav, WebProfile, WebProxy, WebReport};
 
 /// A platform web view report as the extension delivers it.
 pub enum WebIn {
@@ -59,6 +59,16 @@ pub const fn host_web_nav(nav: WebNav) -> platform::WebNav {
 		WebNav::Forward => platform::WebNav::Forward,
 		WebNav::Reload => platform::WebNav::Reload,
 		WebNav::Stop => platform::WebNav::Stop,
+	}
+}
+
+/// Document → platform web view proxy.
+pub fn host_web_proxy(proxy: &WebProxy) -> platform::WebProxy<'_> {
+	platform::WebProxy {
+		realm:    &proxy.realm,
+		port:     proxy.port,
+		user:     &proxy.user,
+		password: &proxy.password,
 	}
 }
 

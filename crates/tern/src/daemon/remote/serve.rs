@@ -79,10 +79,12 @@ use tokio::{
 #[cfg(windows)]
 use super::control;
 use super::{
-	DEFAULT_PORT, access, install, pair, profile,
+	DEFAULT_PORT,
+	access::{self, Forward},
+	install, pair, profile,
 	proto::{self, ClientMsg, Codec, Compressor, ServerMsg, Tally},
 	service::Service,
-	update,
+	tunnel, update,
 };
 #[cfg(unix)]
 use super::{access::Pam, login};
@@ -149,6 +151,8 @@ enum Mode {
 		/// The service's state directory: its "Connect from mobile" offers
 		/// ([`pair`]).
 		state:      PathBuf,
+		/// Where it connects for a login (`--access`'s `forward`).
+		forward:    Forward,
 	},
 	/// Root: any user the policy (re-read per connection) allows, through a
 	/// real login.
@@ -200,17 +204,19 @@ impl Restart {
 }
 
 impl Server {
-	/// What the service is, as every acceptance says.
-	fn service(&self) -> Service {
+	/// What the service is, as every acceptance says: `forward`, whether it
+	/// connects to addresses for this login.
+	fn service(&self, forward: bool) -> Service {
 		Service {
-			version:                crate::VERSION.to_owned(),
-			commit:                 crate::commit().unwrap_or_default().to_owned(),
-			target:                 crate::update::target().to_owned(),
+			version: crate::VERSION.to_owned(),
+			commit: crate::commit().unwrap_or_default().to_owned(),
+			target: crate::update::target().to_owned(),
 			#[cfg(unix)]
-			system:                 matches!(self.mode, Mode::System { .. }),
+			system: matches!(self.mode, Mode::System { .. }),
 			#[cfg(windows)]
-			system:                 false,
-			updates:                self.install.is_some(),
+			system: false,
+			updates: self.install.is_some(),
+			forward,
 		}
 	}
 }
@@ -796,9 +802,12 @@ fn user_mode(args: &Args) -> Result<(Mode, PathBuf), String> {
 	#[cfg(windows)]
 	let no_account = "this user has no user name or profile (%USERNAME%, %USERPROFILE%)";
 	let account = Account::current().ok_or(no_account)?;
-	let policy = match &args.access {
-		Some(path) => access::load(path)?.0,
-		None => Policy::own_keys(&account.name),
+	let (policy, forward) = match &args.access {
+		Some(path) => {
+			let (policy, switches) = access::load(path)?;
+			(policy, switches.forward)
+		},
+		None => (Policy::own_keys(&account.name), Forward::default()),
 	};
 	let authorized = args
 		.authorized_keys
@@ -806,7 +815,7 @@ fn user_mode(args: &Args) -> Result<(Mode, PathBuf), String> {
 		.unwrap_or_else(|| account.home.join(".ssh").join("authorized_keys"));
 	let dir = state_dir(true, args.state_dir.as_deref())
 		.ok_or("no config directory for the host key; pass --state-dir DIR")?;
-	Ok((Mode::User { account, policy, authorized, state: dir.clone() }, dir))
+	Ok((Mode::User { account, policy, authorized, state: dir.clone(), forward }, dir))
 }
 
 /// The system service `args` ask for, from its state directory and policy
@@ -1109,15 +1118,16 @@ async fn handle(server: Arc<Server>, direct: Option<Direct>, arriving: Arriving)
 			return;
 		},
 	};
+	let forward = server.forward();
 	let accepted = ServerMsg::Accepted {
 		identity: authed.identity.clone(),
 		compress: authed.codec,
-		service:  Some(server.service()),
+		service:  Some(server.service(forward != Forward::Off)),
 	};
 	if proto::write_msg(&mut send, &accepted).await.is_ok() {
+		let streams = Streams { codec: authed.codec, forward };
 		let outcome =
-			proxy(&conn, send, recv, attached.daemon, authed.identity, authed.greeting, authed.codec)
-				.await;
+			proxy(&conn, send, recv, attached.daemon, authed.identity, authed.greeting, streams).await;
 		log(
 			&peer,
 			&format!(
@@ -1161,7 +1171,7 @@ async fn update_service(
 	recv: &mut RecvStream,
 ) -> io::Result<Option<PathBuf>> {
 	let accepted =
-		ServerMsg::Accepted { identity, compress: Codec::None, service: Some(server.service()) };
+		ServerMsg::Accepted { identity, compress: Codec::None, service: Some(server.service(false)) };
 	proto::write_msg(send, &accepted).await?;
 	let build = match tokio::time::timeout(UPDATE_WAIT, proto::read_client(recv)).await {
 		Ok(Ok(ClientMsg::Update(build))) => build,
@@ -1988,7 +1998,24 @@ impl Server {
 	fn pam(&self) -> Result<Pam, String> {
 		match &self.mode {
 			Mode::User { .. } => Ok(Pam::default()),
-			Mode::System { access } => access::load(access).map(|(_, pam)| pam),
+			Mode::System { access } => access::load(access).map(|(_, switches)| switches.pam),
+		}
+	}
+
+	/// Where the service connects for this connection's login, as the
+	/// policy says (system mode's file read afresh, as for the login; one
+	/// that cannot be read forwards nothing).
+	fn forward(&self) -> Forward {
+		match &self.mode {
+			Mode::User { forward, .. } => *forward,
+			#[cfg(unix)]
+			Mode::System { access } => match access::load(access) {
+				Ok((_, switches)) => switches.forward,
+				Err(error) => {
+					tracing::warn!(error = %error, "cannot read the access policy; forwarding nothing");
+					Forward::Off
+				},
+			},
 		}
 	}
 
@@ -2432,10 +2459,21 @@ impl Lanes {
 	}
 }
 
+/// How a session's streams beside control go, as its login was accepted.
+#[derive(Clone, Copy, Debug)]
+struct Streams {
+	/// The codec of the replies.
+	codec:   Codec,
+	/// Where the tunnel streams the client opens may connect.
+	forward: Forward,
+}
+
 /// Relays between the client and its daemon until either leaves: requests
 /// up the control stream (the hello stamped with the verified identity),
-/// replies down in `codec` — each pane's, each pane's scrollback and each
-/// screen sharing session's on its own stream, the rest on control.
+/// replies down in `streams.codec` — each pane's, each pane's scrollback
+/// and each screen sharing session's on its own stream, the rest on
+/// control — and serves the tunnel streams the client opens as
+/// `streams.forward` allows ([`tunnel`]).
 async fn proxy(
 	conn: &Conn,
 	send: SendStream,
@@ -2443,8 +2481,9 @@ async fn proxy(
 	daemon: AsyncClientStream,
 	identity: Identity,
 	greeting: Option<Bytes>,
-	codec: Codec,
+	streams: Streams,
 ) -> io::Result<()> {
+	let Streams { codec, forward } = streams;
 	#[cfg(unix)]
 	let (from_daemon, to_daemon) = daemon.into_split();
 	#[cfg(windows)]
@@ -2454,6 +2493,7 @@ async fn proxy(
 	let outcome = tokio::select! {
 		result = upstream(recv, greeting, to_daemon, identity, &lanes) => result,
 		result = downstream(conn, send, from_daemon, &lanes, codec, &tally) => result,
+		result = tunnel::accept(conn, forward) => result,
 	};
 	tracing::debug!(
 		stats = %conn.link_stats(),
@@ -3045,6 +3085,7 @@ mod tests {
 						policy,
 						authorized: authorized.clone(),
 						state: dir.path().to_path_buf(),
+						forward: Forward::Any,
 					},
 					host:    String::from("test"),
 					gate:    Gate::new(GateOpts { max_pending: 1, ..GateOpts::default() }),
@@ -3170,6 +3211,7 @@ mod tests {
 				policy,
 				authorized,
 				state: dir.path().join("state"),
+				forward: Forward::Any,
 			},
 			host:    String::from("test"),
 			gate:    Gate::new(GateOpts { max_pending: 4, ..GateOpts::default() }),
@@ -3240,6 +3282,15 @@ mod tests {
 
 	/// A user's own service in `dir` letting `listed` in, and its host key.
 	fn letting_in(dir: &Path, listed: &proof::ssh::Credential) -> (Arc<Server>, NodeKey) {
+		forwarding(dir, listed, Forward::Any)
+	}
+
+	/// [`letting_in`], connecting for its logins as `forward` allows.
+	fn forwarding(
+		dir: &Path,
+		listed: &proof::ssh::Credential,
+		forward: Forward,
+	) -> (Arc<Server>, NodeKey) {
 		let host = NodeKey::load_or_create(dir, KeyFiles::TERN).expect("host key");
 		let authorized = dir.join("authorized_keys");
 		std::fs::write(&authorized, listed.openssh() + "\n").expect("authorized_keys");
@@ -3249,7 +3300,7 @@ mod tests {
 				.expect("parses")
 				.0;
 		let server = Arc::new(Server {
-			mode:    Mode::User { account: me, policy, authorized, state: dir.to_path_buf() },
+			mode:    Mode::User { account: me, policy, authorized, state: dir.to_path_buf(), forward },
 			host:    String::from("test"),
 			gate:    Gate::new(GateOpts { max_pending: 4, ..GateOpts::default() }),
 			whois:   Arc::new(Semaphore::new(1)),
@@ -3361,6 +3412,150 @@ mod tests {
 				reason: String::from(proto::DENIED),
 				detail: String::new(),
 			});
+		});
+	}
+
+	/// A browser block's connection through the host: the page proxy on the
+	/// client's machine takes a `CONNECT` carrying its credentials, the host
+	/// connects to a TCP echo server on its loopback and bytes go round
+	/// trip; a host whose policy forwards nothing says so in its
+	/// acceptance and refuses with its reason, and a request without the
+	/// proxy's credentials is asked for them.
+	#[test]
+	fn a_page_proxy_tunnels_to_a_tcp_server_through_the_host_as_its_policy_allows() {
+		use std::net::Ipv4Addr;
+
+		use stencil_encoding::base64::{Engine as _, STANDARD};
+		use tokio::{
+			io::{AsyncReadExt as _, AsyncWriteExt as _},
+			net::{TcpListener, TcpStream},
+		};
+
+		use super::super::pages::Tunnels;
+
+		/// Reads `stream` through its response head's blank line.
+		async fn head(stream: &mut TcpStream) -> String {
+			let mut read = Vec::new();
+			while !read.ends_with(b"\r\n\r\n") {
+				let byte = stream.read_u8().await.expect("a response");
+				read.push(byte);
+			}
+			String::from_utf8(read).expect("text")
+		}
+
+		let listed =
+			proof::ssh::Credential::from_key(stencil_sshkey::PrivateKey::ed25519("").expect("key"));
+		let me = Account::current().expect("an account").name;
+		let runtime = tokio::runtime::Builder::new_current_thread()
+			.enable_all()
+			.build()
+			.expect("runtime");
+		runtime.block_on(async {
+			let echo = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+				.await
+				.expect("bind");
+			let echo_port = echo.local_addr().expect("addr").port();
+			tokio::spawn(async move {
+				while let Ok((mut socket, _)) = echo.accept().await {
+					tokio::spawn(async move {
+						let (mut from, mut to) = socket.split();
+						let _ = tokio::io::copy(&mut from, &mut to).await;
+					});
+				}
+			});
+			for forward in [Forward::Any, Forward::Off] {
+				let dir = tempfile::tempdir().expect("tmp");
+				let (server, host) = forwarding(dir.path(), &listed, forward);
+				let pinned = host.fingerprint().to_owned();
+				let endpoint = Endpoint::server(
+					tls::server_config(&host, &profile::tls(IDLE, true)).expect("config"),
+					SocketAddr::from(([127, 0, 0, 1], 0)),
+				)
+				.expect("bind");
+				let addr = endpoint.local_addr().expect("addr");
+				let client = Endpoint::client(SocketAddr::from(([127, 0, 0, 1], 0))).expect("client");
+				// The host's side once it accepted the login, as `handle` and
+				// `proxy` do.
+				let serve = async {
+					let incoming = endpoint.accept().await.expect("a connection");
+					let Ok(mut admitted) = preauth(&server, Arriving::from(incoming)).await else {
+						panic!("not logged in");
+					};
+					let forward = server.forward();
+					let accepted = ServerMsg::Accepted {
+						identity: admitted.authed.identity.clone(),
+						compress: Codec::None,
+						service:  Some(server.service(forward != Forward::Off)),
+					};
+					proto::write_msg(&mut admitted.send, &accepted)
+						.await
+						.expect("accepted");
+					let _ = tunnel::accept(&admitted.conn, forward).await;
+				};
+				let browse = async {
+					let conn = dial(&client, &pinned, addr).await;
+					let proof = bound_proof(&conn, &listed, &me);
+					let (mut send, mut recv) = conn.open_bi().await.expect("stream");
+					let hello = bound_hello(&me, &[&listed], proof, None);
+					proto::write_msg(&mut send, &hello).await.expect("hello");
+					let ServerMsg::Accepted { service: Some(service), .. } =
+						proto::read_server(&mut recv).await.expect("an answer")
+					else {
+						panic!("not accepted with what the service is");
+					};
+					assert_eq!(service.forward, forward == Forward::Any, "{forward:?}");
+					let tunnels = Arc::new(Tunnels::default());
+					tunnels.runs_on(tokio::runtime::Handle::current());
+					tunnels.connected(&conn);
+					let proxy = tunnels.proxy().expect("the proxy starts");
+					assert_eq!(tunnels.proxy().expect("the same proxy"), proxy, "started once");
+					let token = STANDARD.encode(format!("{}:{}", proxy.user, proxy.password));
+					let connect = |auth: bool| {
+						let auth = if auth {
+							format!("Proxy-Authorization: Basic {token}\r\n")
+						} else {
+							String::new()
+						};
+						format!("CONNECT 127.0.0.1:{echo_port} HTTP/1.1\r\n{auth}\r\n")
+					};
+
+					let mut stranger = TcpStream::connect((Ipv4Addr::LOCALHOST, proxy.port))
+						.await
+						.expect("proxy");
+					stranger
+						.write_all(connect(false).as_bytes())
+						.await
+						.expect("request");
+					let refused = head(&mut stranger).await;
+					assert!(refused.starts_with("HTTP/1.1 407 "), "{refused}");
+
+					let mut page = TcpStream::connect((Ipv4Addr::LOCALHOST, proxy.port))
+						.await
+						.expect("proxy");
+					page
+						.write_all(connect(true).as_bytes())
+						.await
+						.expect("request");
+					let answer = head(&mut page).await;
+					if forward == Forward::Any {
+						assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+						page
+							.write_all(b"ping through the host")
+							.await
+							.expect("write");
+						let mut echoed = [0u8; 21];
+						page.read_exact(&mut echoed).await.expect("echo");
+						assert_eq!(&echoed, b"ping through the host");
+					} else {
+						assert!(answer.starts_with("HTTP/1.1 502 "), "{answer}");
+						let mut why = String::new();
+						page.read_to_string(&mut why).await.expect("the reason");
+						assert!(why.contains("forwards no connections"), "{why}");
+					}
+					conn.close(0, b"bye");
+				};
+				tokio::join!(serve, browse);
+			}
 		});
 	}
 
@@ -3482,6 +3677,7 @@ mod tests {
 				policy:     Policy::own_keys(&me.name),
 				authorized: authorized.clone(),
 				state:      state.clone(),
+				forward:    Forward::Any,
 			},
 			host:    String::from("test"),
 			gate:    Gate::new(GateOpts { max_pending: 4, ..GateOpts::default() }),

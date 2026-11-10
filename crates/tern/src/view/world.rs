@@ -15,7 +15,7 @@
 //! only for built-in fixtures; explicit file paths and ordinary commands work
 //! without it.
 
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
 	fmt,
@@ -1034,6 +1034,9 @@ pub const BUNDLE: stencil_window::BundleConfig = stencil_window::BundleConfig {
 		// Only explicitly marked code-entry fields should receive security
 		// codes from Mail or Messages, never terminals or prose composers.
 		one_time_codes_need_content_type: true,
+		// The session daemon's background app, `Tern Daemon`
+		// (`crate::daemon::AGENT`).
+		helper: "Daemon",
 		..stencil_window::MacBundle::DEFAULT
 	},
 	// A terminal emulator: started in a folder (a file manager's "Open
@@ -1487,15 +1490,17 @@ fn here_or_home(cwd: Option<PathBuf>, typed: bool) -> (PathBuf, bool) {
 }
 
 /// Set by [`mark_typed`].
-#[cfg(windows)]
+#[cfg(any(windows, unix))]
 static TYPED: AtomicBool = AtomicBool::new(false);
 
 /// Marks this window launch as a typed `tern` ([`typed`]).
 ///
 /// On Windows `main` calls it for a launch `tern.com` started: a
 /// GUI-subsystem program has no terminal for standard input, whether
-/// started from a console, Explorer's address bar or Run.
-#[cfg(windows)]
+/// started from a console, Explorer's address bar or Run. On macOS and
+/// Linux it calls it for the window a typed `tern` restarted detached from
+/// its shell, its standard input no longer the terminal.
+#[cfg(any(windows, unix))]
 pub fn mark_typed() {
 	TYPED.store(true, Ordering::Relaxed);
 }
@@ -1504,7 +1509,7 @@ pub fn mark_typed() {
 /// standard input a terminal) or, on Windows, anywhere `tern.com` runs
 /// ([`mark_typed`]).
 fn typed() -> bool {
-	#[cfg(windows)]
+	#[cfg(any(windows, unix))]
 	if TYPED.load(Ordering::Relaxed) {
 		return true;
 	}

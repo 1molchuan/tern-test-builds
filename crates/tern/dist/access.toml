@@ -48,10 +48,21 @@
 # (`sudo tern remote host-key` prints it, as does `tern remote install`):
 # the same rules apply either way.
 #
+# Browser blocks a client opens from this host's panes load their pages
+# through this service, which connects to each page's server for the
+# logged-in client (names resolve here, so this host's localhost and its
+# networks load as they would here). `forward` says where it may connect:
+# "any" (the default: as far as the user's own programs reach), "private"
+# (this host and private networks: loopback, 10/8, 172.16/12, 192.168/16,
+# 100.64/10, link-local, fc00::/7), "local" (this host alone) or "off" (the
+# pages load on the client's machine). It connects as the service's user
+# (root, for the system service).
+#
 # Switches go above the first [[allow]]:
 #
 # tailscale = true
 # pam = "optional"
+# forward = "private"
 #
 # More examples:
 #
