@@ -150,12 +150,20 @@ fi
 # themselves are named in the bridge's object file) and the run path Swift
 # links with; the linker's dependency info, which the App Intents metadata
 # step reads; and for the simulator the entitlements section.
+# Swift's `#available` checks in the bridge call ___isPlatformVersionAtLeast,
+# which is in clang's runtime archive. clang's driver links that archive by
+# itself, but rustc asks for no default libraries, and a release profile's
+# link has no other definition of the symbol.
+clang_rt=$(xcrun --sdk "$sdk" clang -print-resource-dir)/lib/darwin/libclang_rt.ios
+[[ $kind == sim ]] && clang_rt+=sim
+clang_rt+=.a
 link_args=(
 	"-Wl,-force_load,$bridge/libTernActivityBridge.a"
 	"-L$toolchain/usr/lib/swift/$sdk"
 	"-L$sdk_path/usr/lib/swift"
 	"-Wl,-rpath,/usr/lib/swift"
 	"-Wl,-dependency_info,$bridge/$profile.dependency_info"
+	"$clang_rt"
 )
 if [[ $kind == sim ]]; then
 	link_args+=("-Wl,-sectcreate,__TEXT,__entitlements,$PWD/tools/ios/Tern.entitlements")

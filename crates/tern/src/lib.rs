@@ -68,6 +68,8 @@ pub mod crashlog;
 pub mod daemon;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod device;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod entry;
 pub mod files;
 pub mod filetree;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -160,7 +162,7 @@ pub fn exe() -> Option<&'static str> {
 /// A profile records gitoxide's coarse spans too, and a desktop Tern's
 /// panics leave crash reports (`crash`). Every Tern process starts its
 /// diagnostics with it (`#[app(trace)]`, which the web client's shares, and
-/// `main.rs`).
+/// `entry`).
 pub const fn trace(config: stencil_trace::Config<'_>) -> stencil_trace::Config<'_> {
 	crash_reports(config.with_profile("gix=info"))
 }
@@ -177,10 +179,64 @@ const fn crash_reports(config: stencil_trace::Config<'_>) -> stencil_trace::Conf
 	config
 }
 
-/// The allocator of `libtern.so`, as `main.rs` declares it for the binary.
-#[cfg(target_os = "android")]
+/// The allocator of the libraries Tern ships as (Android's `libtern.so`, a
+/// macOS bundle's `libtern.dylib`), as `main.rs` declares it for the binary.
+#[cfg(any(target_os = "android", tern_dylib))]
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// Tags mimalloc's OS memory `VM_MEMORY_APPLICATION_SPECIFIC_1` (240).
+///
+/// Its default tag, 100, is `VM_MEMORY_IOACCELERATOR`, so `vmmap`,
+/// `footprint` and Instruments would count the Rust heap as GPU memory.
+/// mimalloc reads the tag on every mmap, so it must be set before the
+/// first arena is reserved, i.e. before the first Rust allocation. That
+/// can precede `main` (std runtime setup, other crates' static
+/// initializers), so the image that allocates through mimalloc runs this
+/// as a Mach-O static initializer: the `tern` binary (`main.rs`), or a
+/// macOS bundle's `libtern.dylib` (`tern_main`); mimalloc's own
+/// constructor reserves nothing by default.
+#[cfg(target_vendor = "apple")]
+pub extern "C" fn tag_mimalloc_memory() {
+	// SAFETY: `mi_option_set` only stores an option value; it is safe to
+	// call at any time, including before mimalloc's init.
+	unsafe { libmimalloc_sys::mi_option_set(libmimalloc_sys::mi_option_os_tag, 240) };
+}
+
+/// [`tag_mimalloc_memory`] as a Mach-O static initializer of
+/// `libtern.dylib`: dyld runs it as it loads the library, before any of its
+/// code.
+#[cfg(all(tern_dylib, target_vendor = "apple"))]
+#[used]
+#[unsafe(link_section = "__DATA,__mod_init_func")]
+static TAG_MIMALLOC_MEMORY: extern "C" fn() = tag_mimalloc_memory;
+
+/// Tern's entry point in a macOS bundle.
+///
+/// Tern's code there is this library, built as `libtern.dylib` with
+/// `cfg(tern_dylib)` (`tools/build/package-tern.sh`), which
+/// `Tern.app/Contents/MacOS/tern` and the helper `Tern Daemon.app`'s
+/// executable, both `tern-loader` (`crates/tern-loader`), load from
+/// `Contents/Frameworks` and run this as their `main`: two apps of their own
+/// identity share one copy of Tern.
+///
+/// Runs [`entry::main`] as a binary's `main` would: a panic that reaches it
+/// ends the process with 101, since it cannot unwind into the loader, whose
+/// standard library is another copy; this library's standard output, which
+/// the loader's exit does not flush, is flushed first.
+#[cfg(tern_dylib)]
+#[unsafe(no_mangle)]
+#[expect(
+	clippy::no_mangle_with_rust_abi,
+	reason = "tern-loader, built by the same compiler in the same build, calls it as `fn() -> \
+	          ExitCode`"
+)]
+pub fn tern_main() -> std::process::ExitCode {
+	let code =
+		std::panic::catch_unwind(entry::main).unwrap_or_else(|_| std::process::ExitCode::from(101));
+	let _ = std::io::Write::flush(&mut std::io::stdout());
+	code
+}
 
 /// Tern on Android: the `NativeActivity` loads this library as `libtern.so`
 /// (`tools/android/build.sh`) and calls this on a thread of its own, which

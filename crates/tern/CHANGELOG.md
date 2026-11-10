@@ -24,6 +24,12 @@ versions (`src/changelog.rs`).
 - **Live Activity**: while agents on a connected computer work, the Lock Screen shows what they are doing and tells you when one needs you; Allow or Deny right there (iPhone: also in the Dynamic Island; Android: an ongoing notification, a Live Update on Android 16; Settings › Agents › Notifications › Live Activity)
 - Android: notifications for agents that need you and for finished turns, each kind with its own channel in the system's notification settings
 
+### Changed
+
+#### macOS
+
+- Tern takes half the download and disk space it did in 0.9.16: its background app, Tern Daemon, now shares Tern's copy of the app instead of carrying its own
+
 ## 0.9.16
 
 ### Added

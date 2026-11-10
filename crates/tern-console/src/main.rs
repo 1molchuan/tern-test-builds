@@ -18,7 +18,7 @@
 //! returns without waiting.
 //!
 //! `tern.exe` learns how it was started from `TERN_CONSOLE_LAUNCHER` (named
-//! again in `crates/tern/src/main.rs`): either way a window launch (`tern`,
+//! again in `crates/tern/src/entry.rs`): either way a window launch (`tern`,
 //! `tern DIR`) is a typed `tern`, which opens a tab in the current
 //! directory; one the launcher waits for first restarts itself outside the
 //! job and returns at once.

@@ -231,7 +231,8 @@ tern_release := "--release --locked --features luau-jit"
 tern dir=invocation_directory() *flags:
     cargo run -p stencil-tern {{ tern_release }} -- {{ dir }} {{ flags }}
 
-# Build Tern (release) as a dev bundle and install it as /Applications/Tern.app, replacing the one
+# Build Tern (release: the library Tern.app and its helper app load, and their loader) as a dev
+# bundle, written by the dev `tern`, and install it as /Applications/Tern.app, replacing the one
 # there, then restart a running Tern into it (`tern restart`: every window opens again, and the
 # session daemon becomes the new build in place, every program running on). Signed as
 # `MACOS_SIGN_IDENTITY`, default your `Apple Development` certificate (`security find-identity -v
@@ -244,10 +245,17 @@ tern dir=invocation_directory() *flags:
 tern-install:
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo build -p stencil-tern {{ tern_release }}
+    cargo rustc -p stencil-tern --lib --crate-type cdylib {{ tern_release }} \
+        -- --cfg tern_dylib -C linker="$PWD/tools/build/link-tern-dylib.sh"
+    cargo build -p stencil-tern-loader --release --locked
+    cargo build -p stencil-tern --locked
+    target=${CARGO_TARGET_DIR:-target}
     stage=$(mktemp -d)
     trap 'rm -rf "$stage"' EXIT
-    "${CARGO_TARGET_DIR:-target}/release/tern" bundle --out "$stage"
+    mkdir "$stage/loader"
+    cp "$target/release/tern-loader" "$stage/loader/tern"
+    "$target/debug/tern" bundle --exe "$stage/loader/tern" \
+        --lib "$target/release/libstencil_tern.dylib" --out "$stage"
     codesign --force --deep --sign "${MACOS_SIGN_IDENTITY:-Apple Development}" \
         --entitlements crates/tern/assets/macos-entitlements.plist "$stage/Tern.app"
     rm -rf /Applications/Tern.app

@@ -4,7 +4,7 @@
 //! ```text
 //! <app> [--exit-after-first-frame] [ARGS]      the window
 //! <app> register | unregister                   URL schemes and file types for this user
-//! <app> bundle [--out DIR] [--version V] [--exe PATH] [--icns FILE]
+//! <app> bundle [--out DIR] [--version V] [--exe PATH] [--lib PATH] [--icns FILE]
 //!                                               a macOS `<Name>.app` of this executable
 //! <app> help                                    the usage
 //! ```
@@ -34,7 +34,10 @@
 //! the workspace version), the app's launch agents (its [`App::BUNDLE`]'s),
 //! the app icon and the document icons. Off macOS it packages a
 //! macOS build of the app instead (`--exe PATH`, required there), whose icon
-//! it reads from `--icns FILE`: only macOS builds embed the `.icns`.
+//! it reads from `--icns FILE`: only macOS builds embed the `.icns`. An
+//! executable that loads the app's code (Tern's `tern-loader`) comes with
+//! that code, `--lib PATH`, which the bundle carries in
+//! `Contents/Frameworks` ([`crate::bundle::write`]).
 
 use std::{path::PathBuf, process::ExitCode};
 
@@ -325,7 +328,7 @@ fn apply<A: App>(
 pub fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	let mut out = PathBuf::from("target/bundle");
 	let mut version = env!("CARGO_PKG_VERSION").to_owned();
-	let (mut exe, mut icns) = (None, None);
+	let (mut exe, mut library, mut icns) = (None, None, None);
 	let mut it = args.into_iter();
 	while let Some(arg) = it.next() {
 		let mut value = |flag: &str| {
@@ -336,6 +339,7 @@ pub fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 			"--out" => out = PathBuf::from(value("--out")?),
 			"--version" => version = value("--version")?,
 			"--exe" => exe = Some(PathBuf::from(value("--exe")?)),
+			"--lib" => library = Some(PathBuf::from(value("--lib")?)),
 			"--icns" => icns = Some(PathBuf::from(value("--icns")?)),
 			other => return Err(Usage(format!("bundle: unexpected argument {other:?}"))),
 		}
@@ -370,7 +374,16 @@ pub fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		},
 		(None, None) => None,
 	};
-	match crate::bundle::write(app, launch::associations(), &exe, icns, &out, &version) {
+	let written = crate::bundle::write(
+		app,
+		launch::associations(),
+		&exe,
+		library.as_deref(),
+		icns,
+		&out,
+		&version,
+	);
+	match written {
 		Ok(path) => {
 			outln!("{}: wrote {} ({} {version})", A::NAME, path.display(), app.id);
 			Ok(ExitCode::SUCCESS)
@@ -387,8 +400,8 @@ fn help<A: App>(args: &[String]) -> Result<ExitCode, Usage> {
 	let name = A::NAME;
 	outln!(
 		"usage: {name} [{EXIT_AFTER_FIRST_FRAME}] [ARGS]\n       {name} register | \
-		 unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--icns \
-		 FILE]\n       {name} help"
+		 unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--lib PATH] \
+		 [--icns FILE]\n       {name} help"
 	);
 	Ok(ExitCode::SUCCESS)
 }

@@ -8900,6 +8900,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-tern-loader"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "tempfile",
+]
+
+[[package]]
 name = "stencil-tern-web"
 version = "0.1.0"
 dependencies = [

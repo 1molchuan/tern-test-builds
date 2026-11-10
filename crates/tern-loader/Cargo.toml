@@ -1,0 +1,23 @@
+[package]
+name = "stencil-tern-loader"
+description = "The executable of Tern's macOS bundle and of its helper app: loads Tern, the library the bundle carries in Contents/Frameworks, and runs it, so two apps of their own identity share one copy of Tern."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+# Not `tern`: that is stencil-tern's binary, and both land in one target
+# directory. Packaging renames it `tern` (tools/build/package-tern.sh).
+[[bin]]
+name = "tern-loader"
+path = "src/main.rs"
+
+# Empty elsewhere: the loader only runs on macOS.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

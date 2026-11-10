@@ -49,10 +49,13 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> BundleError + '_ {
 /// launch agents in `Contents/Library/LaunchAgents`
 /// ([`stencil_platform::agent_plist`]), and the app icon (`<exe>.icns`
 /// holding `icns`, when given) and the file types' document icons in
-/// `Contents/Resources`. When an agent runs from the app's helper
-/// ([`stencil_platform::Agent::in_helper`]) the helper is written as well
-/// ([`stencil_platform::helper_bundle`]): its own copy of `exe` (code
-/// signing takes no link for a bundle's executable), `Info.plist`
+/// `Contents/Resources`. An app whose `exe` is a loader of its code (Tern's
+/// `tern-loader`) gives that code as `library`, copied to
+/// `Contents/Frameworks/lib<exe>.dylib`, where the loader looks. When an
+/// agent runs from the app's helper ([`stencil_platform::Agent::in_helper`])
+/// the helper is written as well ([`stencil_platform::helper_bundle`]): its
+/// own copy of `exe` (code signing takes no link for a bundle's executable;
+/// a loader loads the app's library), `Info.plist`
 /// ([`stencil_platform::helper_plist`]), `PkgInfo` and app icon. Returns
 /// the bundle's path.
 ///
@@ -62,6 +65,7 @@ pub fn write(
 	app: &AppIdentity,
 	associations: &Associations,
 	exe: &Path,
+	library: Option<&Path>,
 	icns: Option<&[u8]>,
 	out: &Path,
 	version: &str,
@@ -82,6 +86,12 @@ pub fn write(
 	let icon = icns.map(|_| exe_name.as_str());
 	let text = stencil_platform::info_plist(app, associations, &exe_name, version, icon);
 	write_app(&contents, exe, &exe_name, &text)?;
+	if let Some(library) = library {
+		let frameworks = contents.join("Frameworks");
+		fs::create_dir_all(&frameworks).map_err(at(&frameworks))?;
+		let path = frameworks.join(format!("lib{exe_name}.dylib"));
+		fs::copy(library, &path).map_err(at(&path))?;
+	}
 	if app.bundle.agents.iter().any(|agent| agent.helper) {
 		let helper = bundle
 			.join(stencil_platform::helper_bundle(app))
@@ -150,7 +160,7 @@ mod tests {
 	use stencil_platform::{Agent, AppIdentity, Associations, BundleConfig, MacBundle};
 
 	#[test]
-	fn a_helper_agent_runs_the_helper_app_the_bundle_carries() {
+	fn a_helper_agent_runs_the_helper_app_the_bundle_carries_beside_the_library() {
 		const AGENTS: &[Agent] = &[
 			Agent::new("daemon", &["daemon"]).in_helper(),
 			Agent::login("login", &["daemon", "--login"]),
@@ -167,13 +177,19 @@ mod tests {
 		};
 		let root = tempfile::tempdir().expect("a temporary folder");
 		let exe = root.path().join("example");
-		fs::write(&exe, "the executable").expect("the executable");
+		fs::write(&exe, "the loader").expect("the executable");
+		let library = root.path().join("libexample_code.dylib");
+		fs::write(&library, "the code").expect("the library");
 		let out = root.path().join("out");
-		let bundle = super::write(&app, &Associations::default(), &exe, Some(b"icon"), &out, "1.2")
-			.expect("the bundle is written");
+		let associations = Associations::default();
+		let bundle =
+			super::write(&app, &associations, &exe, Some(&library), Some(b"icon"), &out, "1.2")
+				.expect("the bundle is written");
 		let read = |path: &str| fs::read_to_string(bundle.join(path)).expect(path);
 		let helper = "Contents/Helpers/Example Daemon.app/Contents";
-		assert_eq!(read(&format!("{helper}/MacOS/example")), "the executable");
+		assert_eq!(read(&format!("{helper}/MacOS/example")), "the loader");
+		assert_eq!(read("Contents/Frameworks/libexample.dylib"), "the code");
+		assert!(!bundle.join(helper).join("Frameworks").exists(), "one copy of the code");
 		assert_eq!(read(&format!("{helper}/Resources/example.icns")), "icon");
 		assert_eq!(read(&format!("{helper}/PkgInfo")), "APPL????");
 		let info = read(&format!("{helper}/Info.plist"));
@@ -184,7 +200,7 @@ mod tests {
 		assert!(daemon.contains(&format!("<string>{program}</string>")), "{daemon}");
 		let login = read("Contents/Library/LaunchAgents/so.stencil.example.login.plist");
 		assert!(login.contains("<string>Contents/MacOS/example</string>"), "{login}");
-		assert_eq!(read("Contents/MacOS/example"), "the executable");
+		assert_eq!(read("Contents/MacOS/example"), "the loader");
 		assert!(read("Contents/Info.plist").contains("<string>so.stencil.example</string>"));
 	}
 }
