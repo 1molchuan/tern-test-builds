@@ -1932,7 +1932,10 @@ impl Session {
 				// the daemon as it was, and says so.
 				Update::RestartFailed(error) => {
 					if host == LOCAL {
-						self.relaunch = false;
+						#[cfg(not(target_arch = "wasm32"))]
+						{
+							self.relaunch = false;
+						}
 						self.toasts.push(Toast {
 							level: ToastLevel::Error,
 							text:  String::from("Couldn't restart Tern"),
