@@ -723,7 +723,7 @@
 
 /* ---------- an empty chat: the horizon. Until something is said, omp's welcome card closes on
    a slot as tall as the dock with room around it (View::slot), and the pane seats the composer
-   over it in its middle (Grid::set_slot), larger than the docked one and lit by the aurora
+   over it in its middle (Grid::set_slot), taller than the docked one over the aurora
    (below): the lockup above, omp's notices under it on its width. A hairline in omp's colors
    crosses the pane through the composer (its column's ::after, over a glow, its ::before),
    drawn out from the middle with a light running across it as the chat opens; a field of dots
@@ -734,8 +734,6 @@
 .sf-chat-reader {
 	--rd-slot-gap: 28px;
 	--rd-glide: 0.6s spring(600ms, 0.12);
-	/* the empty chat's composer width, which omp's notices under it share */
-	--rd-fresh-w: 880px;
 	/* omp's colors (the logo's) around a turn, pink again at the end so the seam doesn't show */
 	--rd-aurora:
 		light-dark(#d6259f, #ed4abf), light-dark(#7a3fe6, #9b4dff), light-dark(#0f9fb5, #5ad8e6),
@@ -883,45 +881,25 @@
 			0 0;
 	}
 }
-/* the aurora: while the chat is empty, omp's colors orbit the composer's rim (a conic gradient
-   turning on the ring its ::after cuts) and pool in a soft bloom that tints the glass and
-   glows past its edges (its ::before, blurred). They sweep once around as the chat opens, then
-   wind up with the draft: each character the editor draws (`--sf-chars`, kinds/editor.rs)
-   turns them 6° on, each one deleted turns them back, easing there. Nothing moves while
-   nothing is typed. */
+/* the aurora: while the chat is empty, omp's colors glow under the composer, lighting the
+   foot of the glass and the horizon below it (its ::before in place of the specular: a conic
+   gradient, blurred). They sweep once around as the chat opens, then wind up with the draft:
+   each character the editor draws (`--sf-chars`, kinds/editor.rs) turns them 6° on, each one
+   deleted turns them back, easing there. Nothing moves while nothing is typed. */
 .sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor'] {
 	--rd-wind: calc(var(--sf-chars, 0) * 6deg);
-	&::after {
-		padding: 1.5px;
-		background: conic-gradient(from var(--rd-wind), var(--rd-aurora));
-		opacity: 0.75;
-		animation: rd-aurora 3s cubic-bezier(0.3, 0.2, 0.2, 1) 0.2s backwards;
-		transition: background-image 0.45s var(--out);
-	}
-	/* a thick ring (the rim's mask idiom), blurred: the glow gathers at the edges, the middle
-	   of the glass stays clear for the text */
 	&::before {
-		inset: -6px;
-		padding: 12px;
+		inset: auto 10% -18px;
+		height: 44px;
 		background: conic-gradient(from var(--rd-wind), var(--rd-aurora));
-		-webkit-mask:
-			linear-gradient(#000 0 0) content-box,
-			linear-gradient(#000 0 0);
-		-webkit-mask-composite: xor;
-		mask-composite: exclude;
-		filter: blur(18px);
-		opacity: 0.4;
+		filter: blur(26px);
+		opacity: 0.32;
 		animation: rd-aurora 3s cubic-bezier(0.3, 0.2, 0.2, 1) 0.2s backwards;
 		transition: background-image 0.45s var(--out);
 	}
 }
-[data-theme='dark'] .sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor'] {
-	&::after {
-		opacity: 0.9;
-	}
-	&::before {
-		opacity: 0.32;
-	}
+[data-theme='dark'] .sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor']::before {
+	opacity: 0.45;
 }
 /* one turn up to where the draft has wound them */
 @keyframes rd-aurora {
@@ -932,10 +910,9 @@
 		background-image: conic-gradient(from var(--rd-wind), var(--rd-aurora));
 	}
 }
-/* the empty chat's composer: wider, three lines tall, its text larger; it settles to the
-   docked size as it glides down */
+/* the empty chat's composer: three lines tall, its text larger; it settles to the docked size
+   as it glides down */
 .sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor'] {
-	max-width: var(--rd-fresh-w);
 	padding: 18px 14px 12px 22px;
 	border-radius: 26px;
 	.sf-editor {
@@ -956,7 +933,7 @@
 		padding-right var(--rd-glide);
 }
 .sf-chat-reader.sf-main.sf-fresh > :is([data-role^='omp.notice.'], [data-role='omp.status-block']) {
-	max-width: var(--rd-fresh-w);
+	max-width: 736px;
 	padding-left: 22px;
 	padding-right: 22px;
 	transition: none;
@@ -969,7 +946,6 @@
 	.sf-chat-reader .sf-slot,
 	.sf-chat-reader .sf-slot::before,
 	.sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor']::before,
-	.sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor']::after,
 	.sf-chat-reader.sf-dock > .sf-col:not([data-role])::before,
 	.sf-chat-reader.sf-dock > .sf-col:not([data-role])::after,
 	.sf-chat-reader.sf-main > :is([data-role^='omp.notice.'], [data-role='omp.status-block']) {
@@ -988,12 +964,11 @@
 	border-radius: 22px;
 	--composer-ring: var(--rd-ring, var(--l2));
 	animation-name: omp-reader-droplet;
-	/* omp-composer.css's, and the empty chat's size (above) easing back as the composer docks */
+	/* omp-composer.css's, and the empty chat's corners (above) easing back as the composer docks */
 	transition:
 		box-shadow 0.3s var(--ease),
 		padding 0.32s var(--ease),
 		gap 0.32s var(--ease),
-		max-width var(--rd-glide),
 		border-radius var(--rd-glide);
 }
 @keyframes omp-reader-droplet {
@@ -2576,8 +2551,7 @@
 	animation: none;
 }
 /* the aurora rests where the draft winds it */
-.sf-still.sf-chat-reader .sf-col[data-role^='omp.editor']::before,
-.sf-still.sf-chat-reader .sf-col[data-role^='omp.editor']::after {
+.sf-still.sf-chat-reader .sf-col[data-role^='omp.editor']::before {
 	animation: none;
 	transition: none;
 }
