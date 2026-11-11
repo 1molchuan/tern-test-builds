@@ -160,7 +160,7 @@ impl<D: Doc> Driver for WindowDriver<'_, D> {
 
 	fn click(&mut self, node: NodeId) -> bool {
 		self.host.request_frame();
-		Ui::click(&mut self.window.doc, node)
+		Ui::click(&mut *self.window.doc, node)
 	}
 
 	fn state(&mut self) -> Json {
@@ -178,7 +178,7 @@ impl<D: Doc> Driver for WindowDriver<'_, D> {
 	fn synced(&mut self) -> Synced<'_> {
 		Synced {
 			host:      Some(&mut *self.host),
-			doc:       Lent::new(&mut self.window.doc),
+			doc:       Lent::new(&mut *self.window.doc),
 			title:     &mut self.window.title,
 			clipboard: None,
 		}

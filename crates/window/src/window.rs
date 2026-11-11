@@ -123,8 +123,11 @@ pub struct DocWindow<D: Doc> {
 	/// A frame drawn while the surface held every drawable, presented as
 	/// soon as one comes back ([`PlatformApp::frame`]).
 	held:                   Option<Held>,
-	/// The app.
-	pub(crate) doc:         D,
+	/// The app, on the heap: boxed once as it boots and never moved again.
+	/// An app can be large (Tern's is some 90 KiB), and one held by value is
+	/// copied onto the main thread's stack (1 MiB on iOS) by every frame that
+	/// builds or hands on the window.
+	pub(crate) doc:         Box<D>,
 	/// Name for the control protocol's `target` (`main` for the first).
 	pub(crate) name:        &'static str,
 	/// The window title: the accessibility tree's root name.
@@ -337,7 +340,7 @@ pub fn open<D: Doc>(
 	name: &'static str,
 ) -> stencil_platform::Window {
 	let (gpu, options) = shared_gpu(options);
-	let window = DocWindow::new(gpu, doc, extensions, &options).named(name);
+	let window = DocWindow::new(gpu, Box::new(doc), extensions, &options).named(name);
 	host.open_window(options, window)
 }
 
@@ -352,7 +355,7 @@ pub fn open_app<A: crate::App>(
 	name: &'static str,
 ) -> stencil_platform::Window {
 	let (gpu, options) = shared_gpu(options);
-	let window = DocWindow::app(gpu, app, &options).named(name);
+	let window = DocWindow::app(gpu, Box::new(app), &options).named(name);
 	host.open_window(options, window)
 }
 
@@ -681,7 +684,7 @@ impl<D: Doc> DocWindow<D> {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows, target_arch = "wasm32"))]
 	pub(crate) fn new(
 		gpu: Rc<Gpu>,
-		doc: D,
+		doc: Box<D>,
 		extensions: Extensions<D>,
 		options: &WindowOptions,
 	) -> Self {
@@ -692,7 +695,7 @@ impl<D: Doc> DocWindow<D> {
 	/// (`app`) or of others ([`set_channels`](crate::set_channels)).
 	pub(crate) fn with_channel(
 		gpu: Rc<Gpu>,
-		doc: D,
+		doc: Box<D>,
 		extensions: Extensions<D>,
 		options: &WindowOptions,
 		app: bool,
@@ -869,14 +872,14 @@ impl<D: Doc> DocWindow<D> {
 		let media = self.settings.emulated(self.emulated);
 		#[cfg(target_arch = "wasm32")]
 		let media = self.settings;
-		media.apply(&mut self.doc, &mut self.applied);
+		media.apply(&mut *self.doc, &mut self.applied);
 	}
 
 	/// The document's frame at `now` ([`crate::update`]), then the
 	/// extensions ([`Extension::updated`](crate::Extension::updated)).
 	/// Returns whether another frame is needed.
 	pub(crate) fn update_doc(&mut self, now: f64) -> bool {
-		let more = crate::update(&mut self.doc, now);
+		let more = crate::update(&mut *self.doc, now);
 		self.extensions.updated(self.doc.ui()) || more
 	}
 
@@ -968,14 +971,14 @@ impl<D: Doc> DocWindow<D> {
 	/// events an earlier turn queued, and a stale Focus would reach its
 	/// handlers after focus moved on.
 	fn deliver_queued(&mut self, host: &mut Host) {
-		if Ui::dispatch_pending(&mut self.doc) {
+		if Ui::dispatch_pending(&mut *self.doc) {
 			host.request_frame();
 		}
 	}
 
 	/// Feeds one input event to the document.
 	pub(crate) fn dispatch(&mut self, event: InputEvent) -> bool {
-		Ui::handle_input(&mut self.doc, event)
+		Ui::handle_input(&mut *self.doc, event)
 	}
 
 	/// Pushes document state (the cursor unless the pointer is injected), the
@@ -995,14 +998,14 @@ impl<D: Doc> DocWindow<D> {
 			self.synced.drop_drag(self.doc.ui());
 		}
 		#[cfg(any(target_os = "ios", target_os = "android"))]
-		if Ui::drag_inside(&mut self.doc) {
+		if Ui::drag_inside(&mut *self.doc) {
 			host.request_frame();
 		}
 		// A browser drags out only from the mouse or pen press it is
 		// delivering; one asked for later (past a move threshold, as pane and
 		// file drags are) or from a finger is carried inside the page.
 		#[cfg(target_arch = "wasm32")]
-		if !host.drags_out() && Ui::drag_inside(&mut self.doc) {
+		if !host.drags_out() && Ui::drag_inside(&mut *self.doc) {
 			host.request_frame();
 		}
 		self.synced.push(host, self.doc.ui(), cursor);
@@ -1018,7 +1021,7 @@ impl<D: Doc> DocWindow<D> {
 		}
 		let mut cx = Synced {
 			host:      Some(&mut *host),
-			doc:       Lent::new(&mut self.doc),
+			doc:       Lent::new(&mut *self.doc),
 			title:     &mut self.title,
 			clipboard: None,
 		};
@@ -1112,7 +1115,7 @@ impl<D: Doc> DocWindow<D> {
 	fn drawn_menu_ended(&mut self, host: &mut Host, chosen: Option<menu::Command>) {
 		host.set_drawn_menu(false);
 		if let Some(owner) = self.extension_menu.take() {
-			let doc = crate::Lent::new(&mut self.doc);
+			let doc = crate::Lent::new(&mut *self.doc);
 			self
 				.extensions
 				.menu_ended(owner, host, doc, chosen.as_ref());
@@ -1146,7 +1149,7 @@ impl<D: Doc> DocWindow<D> {
 	/// # Errors
 	/// No extension consumed `event`.
 	fn extension_event(&mut self, host: &mut Host, event: Event) -> Result<bool, Event> {
-		let doc = Lent::new(&mut self.doc);
+		let doc = Lent::new(&mut *self.doc);
 		self.extensions.host_event(Some(host), doc, event)
 	}
 
@@ -1518,7 +1521,7 @@ impl<D: Doc> DocWindow<D> {
 				self.a11y_full = active;
 				true
 			},
-			Event::AccessibilityAction(request) => Ui::accessibility_action(&mut self.doc, &request),
+			Event::AccessibilityAction(request) => Ui::accessibility_action(&mut *self.doc, &request),
 			ref other if self.doc.host_event(host, other) => true,
 			Event::Command(EditCommand::Paste) => {
 				if self.doc.paste(&*host) {
@@ -1650,7 +1653,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		#[cfg(target_arch = "wasm32")]
 		self.doc.waker(page_wake(host.proxy()));
 		self.sync_media();
-		self.extensions.attached(host, Lent::new(&mut self.doc));
+		self.extensions.attached(host, Lent::new(&mut *self.doc));
 		self.doc.attached(host);
 		// The control sources the document added as it attached.
 		#[cfg(not(target_arch = "wasm32"))]
@@ -1805,7 +1808,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let clear = clear_color(self.doc.background(), self.transparent);
 		#[cfg(target_os = "linux")]
 		let clear = self.round_corners(host, clear);
-		let options = crate::render_options(&mut self.doc);
+		let options = crate::render_options(&mut *self.doc);
 		// Around the view (status bar, home indicator) shows the page's color.
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		host.set_background(clear);

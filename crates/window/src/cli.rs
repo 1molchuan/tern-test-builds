@@ -167,6 +167,20 @@ fn fail_window<A: App>(err: impl std::fmt::Display) -> ExitCode {
 	fail::<A>(message)
 }
 
+/// The app booted for its window, on the heap.
+///
+/// Never inlined: its frame, which holds the app by value, is gone before the
+/// window launches, so the frames that stay for the life of the process
+/// ([`window`], [`boot::run`]) hold a pointer. An app can be large (Tern's is
+/// some 90 KiB) and the main thread's stack small (1 MiB on iOS).
+///
+/// # Errors
+/// The app does not boot ([`App::boot`]'s message).
+#[inline(never)]
+fn booted<A: App>(args: &[String]) -> Result<Box<A>, String> {
+	A::boot(args, Mode::Window).map(Box::new)
+}
+
 /// The window, booted from `args`; `launcher` takes its flags and runs
 /// right before it launches.
 ///
@@ -210,7 +224,7 @@ pub fn window<A: App>(args: Vec<String>, mut launcher: impl Launcher) -> Result<
 		Err(err) => return Ok(fail_window::<A>(format!("no GPU: {err}"))),
 	};
 	let booting = tracing::debug_span!("app_boot").entered();
-	let app = A::boot(&app_args, Mode::Window).map_err(|message| {
+	let app = booted::<A>(&app_args).map_err(|message| {
 		stencil_sys::console::alert(A::DISPLAY_NAME, &message);
 		Usage(message)
 	})?;

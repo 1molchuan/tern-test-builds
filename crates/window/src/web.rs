@@ -68,6 +68,6 @@ pub async fn mount<A: App>(
 		.map_err(|err| JsError::new(&err.to_string()))?;
 	let app = A::web_boot(args).await.map_err(|err| JsError::new(&err))?;
 	let options = A::window();
-	let window = DocWindow::new(Rc::new(gpu), app, A::extensions(), &options);
+	let window = DocWindow::new(Rc::new(gpu), Box::new(app), A::extensions(), &options);
 	Ok(Mounted { mount: stencil_platform::run(canvas, options, window) })
 }

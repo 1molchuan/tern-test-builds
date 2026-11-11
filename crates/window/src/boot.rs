@@ -17,7 +17,7 @@ impl<A: App> DocWindow<A> {
 	/// [`run`] adapts them), with its extensions ([`App::extensions`]), its
 	/// `state` and the app's control channel
 	/// ([`set_channels`](crate::set_channels)).
-	pub(crate) fn app(gpu: Rc<Gpu>, app: A, options: &WindowOptions) -> Self {
+	pub(crate) fn app(gpu: Rc<Gpu>, app: Box<A>, options: &WindowOptions) -> Self {
 		let mut window = Self::with_channel(gpu, app, A::extensions(), options, true);
 		window.state = Some(A::state);
 		window
@@ -28,7 +28,7 @@ impl<D: crate::Doc> DocWindow<D> {
 	/// The app's state as the `state` command reports it (`null` for a
 	/// window other than the app's main one).
 	pub(crate) fn app_state(&mut self) -> Json {
-		self.state.map_or(Json::Null, |state| state(&mut self.doc))
+		self.state.map_or(Json::Null, |state| state(&mut *self.doc))
 	}
 }
 
@@ -77,7 +77,7 @@ pub fn open_gpu(choice: fn() -> GpuChoice) -> std::io::Result<GpuOpening> {
 /// redirection surface, which only Direct3D 12's swapchains draw in
 /// ([`Gpu::direct_composition`]), so the device opens first and a window on
 /// the Vulkan or OpenGL fallback goes without its material.
-pub fn run<A: App>(app: A, gpu: GpuOpening, opens: Vec<Event>) -> ! {
+pub fn run<A: App>(app: Box<A>, gpu: GpuOpening, opens: Vec<Event>) -> ! {
 	let options = A::window();
 	#[cfg(windows)]
 	let (gpu, options) = {
@@ -124,7 +124,7 @@ fn opened<A: App>(opening: GpuOpening) -> Gpu {
 /// platform drops events and resizes before attaching).
 struct Launch<A: App> {
 	/// What the window is built from once it attaches.
-	pending: Option<(A, Device, WindowOptions, Vec<Event>)>,
+	pending: Option<(Box<A>, Device, WindowOptions, Vec<Event>)>,
 	/// The window, once attached.
 	window:  Option<DocWindow<A>>,
 }

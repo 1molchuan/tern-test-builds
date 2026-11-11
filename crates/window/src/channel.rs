@@ -182,7 +182,7 @@ impl<D: Doc> ChannelWindow for DocWindow<D> {
 	}
 
 	fn pane(&mut self) -> &mut dyn Pane {
-		&mut self.doc
+		&mut *self.doc
 	}
 
 	fn state(&mut self) -> Json {
@@ -220,7 +220,7 @@ impl<D: Doc> ChannelWindow for DocWindow<D> {
 	}
 
 	fn gpu(&mut self) -> (&Gpu, &mut Renderer, &mut dyn Pane) {
-		(&self.gpu, &mut self.renderer, &mut self.doc)
+		(&self.gpu, &mut self.renderer, &mut *self.doc)
 	}
 
 	fn transparent(&self) -> bool {

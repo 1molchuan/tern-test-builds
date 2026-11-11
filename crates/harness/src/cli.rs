@@ -248,6 +248,10 @@ fn joined_opens(args: Vec<String>) -> Vec<String> {
 }
 
 /// `shot`: runs scenarios headless.
+// Not inlined into `run`: the session holds the app by value (some 180 KiB of
+// frame for Tern), and the window would launch on top of it, on a main thread
+// whose stack is 1 MiB on iOS.
+#[inline(never)]
 fn shot<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	let opts = parse::<A>(joined_opens(args), &["--out", "--size", "--scale", "--theme", "--flat"])?;
 	let out = opts.out.unwrap_or_else(|| default_out(A::NAME));
@@ -416,6 +420,8 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 }
 
 /// `serve`: a headless session on a control endpoint until `quit`.
+// Not inlined into `run`, as `shot`.
+#[inline(never)]
 fn serve<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	let opts = parse::<A>(joined_opens(args), &["--control", "--out"])?;
 	let mut app_args = opts.positional;
