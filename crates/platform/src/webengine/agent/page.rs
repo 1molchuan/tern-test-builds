@@ -1,0 +1,789 @@
+//! A page that is a block of the host process.
+//!
+//! The block opens with the page and its id arrives later, so what is
+//! asked of the page before that waits its turn. From then on the page
+//! long-polls the block's `events` and reports them as the in-process
+//! engines report theirs; a visible page is presented to the app's Mach
+//! service and its frames go to its sink as the buffers arrive.
+//!
+//! The user's input goes in as the host's trusted `input` steps, a step a
+//! request so each goes at once. The host answers a request once the page
+//! drew its result, so pointer moves with no button held, which come faster
+//! than that, go one at a time: the latest waits for the one before.
+//!
+//! A page nobody drives answers JavaScript dialogs as the engines do on
+//! their own (dismissed) and holds the keyboard only while its view does;
+//! a driven one ([`Page::call`]) is the host's to drive, with the system
+//! clipboard carried to and from the host's own around its Edit commands.
+
+use std::{
+	cell::{Cell, RefCell},
+	collections::HashMap,
+	rc::Rc,
+};
+
+use objc2_core_foundation::CFRetained;
+use objc2_io_surface::IOSurfaceRef;
+use serde_json::{Value as Json, json};
+use stencil_input::Held;
+
+#[cfg(feature = "webview-drive")]
+use super::calls::{self, Answers};
+use super::{
+	super::{
+		Clipboard,
+		engine::{Frame, Input, IoSurface, Sink},
+		keys,
+		webkit::Report,
+	},
+	Answered, Edit, Host, mach,
+	wire::{self, Answer, Event, Fault, FaultKind},
+};
+use crate::{ClipboardData, Code, Cursor, PointerButton, WebNav, WebViewEvent, keycodes};
+#[cfg(feature = "webview-drive")]
+use crate::{WebAnswer, WebCall};
+
+/// The scales the host draws a block at (device px per CSS px).
+const SCALES: (f64, f64) = (0.25, 8.0);
+
+/// A page of the host process.
+pub struct Page {
+	/// Its state, which its requests' answers reach while it lives.
+	inner: Rc<Inner>,
+}
+
+/// Where a page's block is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Block {
+	/// Asked for: its id is on its way.
+	Opening,
+	/// Open, with this id.
+	Open(u64),
+	/// Closed, never opened, or gone with the host.
+	Closed,
+}
+
+/// A buffer the host draws the page's frames into.
+struct Buffer {
+	/// The surface (a reference of the page's own).
+	surface: CFRetained<IOSurfaceRef>,
+	/// Width in device px.
+	width:   u32,
+	/// Height in device px.
+	height:  u32,
+}
+
+/// The pointer's moves with no button held, one request at a time.
+#[derive(Default)]
+struct Hover {
+	/// A move is with the host, not yet answered.
+	flying: bool,
+	/// The latest move since, which goes when that one is answered.
+	next:   Option<Json>,
+}
+
+/// The JavaScript dialog a driven page reported.
+#[cfg(feature = "webview-drive")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Dialog {
+	/// None.
+	#[default]
+	None,
+	/// One the host holds for the app's answer.
+	Held,
+	/// One the host answered itself (an alert, a `beforeunload`): the
+	/// app's answer has nothing left to do.
+	Answered,
+}
+
+/// What driving a page keeps.
+#[cfg(feature = "webview-drive")]
+#[derive(Default)]
+struct Drive {
+	/// Driven (from its first call on): it reports what driven pages do.
+	driven:  Cell<bool>,
+	/// The app hears of JavaScript dialogs and answers them.
+	dialogs: Cell<bool>,
+	/// The dialog reported last, until the app answers it.
+	dialog:  Cell<Dialog>,
+	/// The host holds a file chooser for the app's answer.
+	chooser: Cell<bool>,
+}
+
+/// A page's state.
+pub(super) struct Inner {
+	/// The host.
+	host:    Rc<Host>,
+	/// Its block.
+	block:   Cell<Block>,
+	/// What was asked of the block before it opened, in order: an op's
+	/// name, its fields and what hears its answer.
+	queued:  RefCell<Vec<(&'static str, Json, Option<Answered>)>>,
+	/// Where the page reports.
+	report:  Report,
+	/// Where its frames go.
+	sink:    Sink,
+	/// Where its cursor goes.
+	cursor:  Box<dyn Fn(Cursor)>,
+	/// Device px of its frames per CSS px, as its host laid it out.
+	scale:   Cell<f64>,
+	/// Shown: presented to the app's Mach service.
+	shown:   Cell<bool>,
+	/// Its view holds the keyboard.
+	focused: Cell<bool>,
+	/// The buffers of its presentation, by their ids.
+	buffers: RefCell<HashMap<u32, Buffer>>,
+	/// The pointer's moves.
+	hover:   RefCell<Hover>,
+	/// What driving it keeps.
+	#[cfg(feature = "webview-drive")]
+	drive:   Drive,
+}
+
+/// The presenter's key of buffer `buffer` of block `block`.
+const fn key(block: u64, buffer: u32) -> usize {
+	((block as usize) << 32) | buffer as usize
+}
+
+/// The names of the modifiers `held` holds.
+fn mods(held: Held) -> Vec<&'static str> {
+	[(held.shift, "shift"), (held.ctrl, "ctrl"), (held.alt, "alt"), (held.meta, "meta")]
+		.into_iter()
+		.filter_map(|(held, name)| held.then_some(name))
+		.collect()
+}
+
+/// What a request of a page that is gone answers.
+fn gone() -> Fault {
+	Fault::failed("the page is gone")
+}
+
+impl Page {
+	/// Opens a block of `host` keeping its data in `profile` (`None`: a
+	/// store of its own), drawn at `scale` until its host lays it out.
+	pub(super) fn open(
+		host: &Rc<Host>,
+		profile: Option<&str>,
+		scale: f64,
+		report: Report,
+		sink: Sink,
+		cursor: Box<dyn Fn(Cursor)>,
+	) -> Self {
+		let inner = Rc::new(Inner {
+			host: Rc::clone(host),
+			block: Cell::new(Block::Opening),
+			queued: RefCell::default(),
+			report,
+			sink,
+			cursor,
+			scale: Cell::new(scale),
+			shown: Cell::new(false),
+			focused: Cell::new(false),
+			buffers: RefCell::default(),
+			hover: RefCell::default(),
+			#[cfg(feature = "webview-drive")]
+			drive: Drive::default(),
+		});
+		host.adopt(&inner);
+		let (this, back) = (Rc::downgrade(&inner), Rc::downgrade(host));
+		let scale = scale.clamp(SCALES.0, SCALES.1);
+		let open = wire::op("open", None, json!({ "profile": profile, "scale": scale }));
+		let opened: Answered = Box::new(move |answer: Answer| {
+			let block = answer.and_then(|opened| {
+				let block = opened.get("block").and_then(Json::as_u64);
+				block.ok_or_else(|| Fault::failed("open: the host named no block"))
+			});
+			match this
+				.upgrade()
+				.filter(|inner| inner.block.get() == Block::Opening)
+			{
+				Some(inner) => inner.opened(block),
+				// Closed meanwhile: the block has no page.
+				None => {
+					if let (Ok(block), Some(host)) = (block, back.upgrade()) {
+						host.request(wire::op("close", Some(block), json!({})), None);
+					}
+				},
+			}
+		});
+		host.request(open, Some(opened));
+		// What a page nobody drives is to its user: its dialogs answered as
+		// the engine would, the keyboard its view's, its frames on screen.
+		inner.tell("dialogs", json!({ "policy": "dismiss" }));
+		inner.tell("focus", json!({ "value": false }));
+		inner.show(true);
+		Self { inner }
+	}
+
+	/// Loads `url`.
+	pub fn load(&self, url: &str) {
+		self.inner.tell("goto", json!({ "url": url }));
+	}
+
+	/// Moves through history, reloads or stops.
+	pub fn go(&self, nav: WebNav) {
+		let go = match nav {
+			WebNav::Back => "back",
+			WebNav::Forward => "forward",
+			WebNav::Reload => "reload",
+			WebNav::Stop => "stop",
+		};
+		self.inner.tell("nav", json!({ "go": go }));
+	}
+
+	/// Lays the page out at `width` × `height` CSS px, drawn at `scale`
+	/// device px per CSS px (as near as the host draws).
+	pub fn resize(&self, width: u32, height: u32, scale: f64) {
+		let scale = if scale > 0.0 { scale } else { 1.0 };
+		self.inner.scale.set(scale);
+		let scale = scale.clamp(SCALES.0, SCALES.1);
+		self
+			.inner
+			.tell("viewport", json!({ "width": width, "height": height, "scale": scale }));
+	}
+
+	/// Shows (`true`: it renders, and its frames come) or hides the page.
+	pub fn set_visible(&self, visible: bool) {
+		self.inner.show(visible);
+	}
+
+	/// Gives the page keyboard focus (`true`) or takes it away.
+	pub fn set_focused(&self, focused: bool) {
+		if self.inner.focused.replace(focused) != focused {
+			self.inner.tell("focus", json!({ "value": focused }));
+		}
+	}
+
+	/// Feeds `input` to the page.
+	pub fn input(&self, input: &Input) {
+		self.inner.input(input);
+	}
+
+	/// The presenter is done with GPU buffer `key` (a buffer of this
+	/// page's block): the host may draw into it again.
+	pub fn release(&self, key: usize) {
+		let (block, buffer) = ((key >> 32) as u32, key as u32);
+		if self.inner.block() == Some(u64::from(block)) && !mach::released(block, buffer) {
+			tracing::debug!("a web page's buffer was not handed back: the host is not listening");
+		}
+	}
+
+	/// Carries out `edit` on the page's selection, `clipboard` (the
+	/// system's) standing in for the host's own.
+	pub fn edit(&self, edit: Edit, clipboard: Rc<dyn Clipboard>) {
+		let done: Answered = Box::new(move |answer: Answer| {
+			if let Err(fault) = answer {
+				tracing::debug!(?edit, error = %fault.message, "a web page's edit did nothing");
+			}
+		});
+		self.inner.edit(edit, clipboard, done);
+	}
+
+	/// Runs `op` on the page (driven from its first call on) with the
+	/// host's own op for it; `None` when the answer follows as
+	/// [`WebViewEvent::Answer`]. `clipboard` is the system's, for the Edit
+	/// commands.
+	#[cfg(feature = "webview-drive")]
+	pub fn call(
+		&self,
+		call: u64,
+		op: WebCall,
+		clipboard: Rc<dyn Clipboard>,
+	) -> Option<Result<WebAnswer, String>> {
+		self.inner.call(call, op, clipboard)
+	}
+}
+
+impl Drop for Page {
+	fn drop(&mut self) {
+		self.inner.close();
+	}
+}
+
+impl Inner {
+	/// The block's id, while it is open.
+	pub(super) const fn block(&self) -> Option<u64> {
+		match self.block.get() {
+			Block::Open(block) => Some(block),
+			Block::Opening | Block::Closed => None,
+		}
+	}
+
+	/// Asks the block for op `name` with `fields`, once it is open; `then`
+	/// hears the answer.
+	fn send(&self, name: &'static str, fields: Json, then: Option<Answered>) {
+		match self.block.get() {
+			Block::Open(block) => self.host.request(wire::op(name, Some(block), fields), then),
+			Block::Opening => self.queued.borrow_mut().push((name, fields, then)),
+			Block::Closed => {
+				if let Some(then) = then {
+					self.host.refuse(then, gone());
+				}
+			},
+		}
+	}
+
+	/// Asks the block for op `name` with `fields`, whose answer says
+	/// nothing more than that it took effect.
+	fn tell(&self, name: &'static str, fields: Json) {
+		let told: Answered = Box::new(move |answer: Answer| {
+			if let Err(fault) = answer
+				&& fault.kind != FaultKind::NotFound
+			{
+				tracing::debug!(op = name, error = %fault.message, "the web host refused an op");
+			}
+		});
+		self.send(name, fields, Some(told));
+	}
+
+	/// The host answered the page's `open`.
+	fn opened(self: &Rc<Self>, block: Result<u64, Fault>) {
+		let queued = self.queued.take();
+		match block {
+			Ok(block) => {
+				tracing::debug!(block, "web page opened in the host");
+				self.block.set(Block::Open(block));
+				for (name, fields, then) in queued {
+					self.host.request(wire::op(name, Some(block), fields), then);
+				}
+				self.poll(0);
+			},
+			Err(fault) => {
+				tracing::warn!(error = %fault.message, "the web host opened no page");
+				self.block.set(Block::Closed);
+				for then in queued.into_iter().filter_map(|(.., then)| then) {
+					then(Err(fault.clone()));
+				}
+				(self.report)(WebViewEvent::Failed(fault.message));
+			},
+		}
+	}
+
+	/// Waits for the block's events after number `after`, reports them and
+	/// waits again, until the block closes.
+	fn poll(self: &Rc<Self>, after: u64) {
+		let this = Rc::downgrade(self);
+		let heard: Answered = Box::new(move |answer: Answer| {
+			let Some(inner) = this.upgrade() else {
+				return;
+			};
+			let answer = match answer {
+				Ok(answer) => answer,
+				Err(fault) => {
+					if fault.kind != FaultKind::NotFound && inner.block().is_some() {
+						tracing::warn!(error = %fault.message, "a web page reports no more");
+					}
+					return;
+				},
+			};
+			if answer.get("dropped").and_then(Json::as_u64).unwrap_or(0) > 0 {
+				tracing::warn!("a web page's reports were dropped: the app fell behind");
+			}
+			let events = answer.get("events").and_then(Json::as_array);
+			for event in events.into_iter().flatten().filter_map(wire::event) {
+				// A report may have closed the page.
+				if inner.block().is_none() {
+					return;
+				}
+				inner.event(event);
+			}
+			if inner.block().is_some() {
+				inner.poll(answer.get("next").and_then(Json::as_u64).unwrap_or(after));
+			}
+		});
+		self.send("events", json!({ "after": after, "wait": true }), Some(heard));
+	}
+
+	/// Reports `event` of the block.
+	fn event(&self, event: Event) {
+		match event {
+			Event::View(event) => (self.report)(event),
+			Event::Cursor(name) => (self.cursor)(super::cursor(&name)),
+			#[cfg(feature = "webview-drive")]
+			Event::Page(event) => {
+				if self.drive.driven.get() {
+					(self.report)(WebViewEvent::Page(event));
+				}
+			},
+			#[cfg(feature = "webview-drive")]
+			Event::Dialog { event, held } => {
+				if self.drive.driven.get() && self.drive.dialogs.get() {
+					self
+						.drive
+						.dialog
+						.set(if held { Dialog::Held } else { Dialog::Answered });
+					(self.report)(WebViewEvent::Page(event));
+				}
+			},
+			#[cfg(feature = "webview-drive")]
+			Event::Chooser(event) => {
+				self.drive.chooser.set(true);
+				if self.drive.driven.get() {
+					(self.report)(WebViewEvent::Page(event));
+				}
+			},
+		}
+	}
+
+	/// Presents the page to the app (`true`) or stops.
+	fn show(self: &Rc<Self>, shown: bool) {
+		if self.shown.replace(shown) == shown {
+			return;
+		}
+		self.host.showing(shown);
+		if !shown {
+			self.tell("present", json!({ "to": null }));
+			self.forget();
+			return;
+		}
+		let this = Rc::downgrade(self);
+		let presented: Answered = Box::new(move |answer: Answer| {
+			if let (Err(fault), Some(inner)) = (answer, this.upgrade())
+				&& inner.shown.get()
+				&& inner.block.get() != Block::Closed
+			{
+				tracing::error!(error = %fault.message, "a web page cannot be presented");
+				(inner.report)(WebViewEvent::Failed(fault.message));
+			}
+		});
+		let to = json!({ "mach": self.host.service() });
+		self.send("present", json!({ "to": to }), Some(presented));
+	}
+
+	/// The host has a new buffer for the page's frames.
+	pub(super) fn buffer(
+		&self,
+		buffer: u32,
+		surface: CFRetained<IOSurfaceRef>,
+		width: u32,
+		height: u32,
+	) {
+		self
+			.buffers
+			.borrow_mut()
+			.insert(buffer, Buffer { surface, width, height });
+	}
+
+	/// A frame of the page is in buffer `buffer`: it goes to the sink,
+	/// which hands the buffer back once it shows another. A frame of a
+	/// page no longer shown, or in a buffer unknown here, goes back at
+	/// once.
+	pub(super) fn frame(&self, buffer: u32) {
+		let Some(block) = self.block() else {
+			return;
+		};
+		let found = self
+			.buffers
+			.borrow()
+			.get(&buffer)
+			.map(|buffer| (buffer.surface.clone(), buffer.width, buffer.height));
+		let Some((surface, width, height)) = found.filter(|_| self.shown.get()) else {
+			// Blocks are numbered in 32 bits on the frame channel.
+			mach::released(block as u32, buffer);
+			return;
+		};
+		(self.sink.frame)(Frame::IoSurface(IoSurface {
+			key: key(block, buffer),
+			width,
+			height,
+			surface: CFRetained::as_ptr(&surface).as_ptr().cast(),
+		}));
+	}
+
+	/// The host destroyed buffer `buffer`.
+	pub(super) fn gone(&self, buffer: u32) {
+		let known = self.buffers.borrow_mut().remove(&buffer);
+		if let (Some(_), Some(block)) = (known, self.block()) {
+			(self.sink.gone)(key(block, buffer));
+		}
+	}
+
+	/// The page's presentation ended: its buffers are gone.
+	pub(super) fn forget(&self) {
+		let buffers = self.buffers.take();
+		if let Some(block) = self.block() {
+			for buffer in buffers.into_keys() {
+				(self.sink.gone)(key(block, buffer));
+			}
+		}
+	}
+
+	/// The host is gone: the page reports `why` and does nothing more.
+	pub(super) fn lost(&self, why: &str) {
+		self.forget();
+		if self.block.replace(Block::Closed) == Block::Closed {
+			return;
+		}
+		self.shown.set(false);
+		for then in self.queued.take().into_iter().filter_map(|(.., then)| then) {
+			then(Err(Fault::failed(why)));
+		}
+		(self.report)(WebViewEvent::Failed(why.to_owned()));
+	}
+
+	/// Closes the block with its page.
+	fn close(&self) {
+		let block = self.block.replace(Block::Closed);
+		if self.shown.replace(false) {
+			self.host.showing(false);
+		}
+		self.buffers.take();
+		// Nobody is left to hear what was asked of it.
+		self.queued.take();
+		if let Block::Open(block) = block {
+			tracing::debug!(block, "web page closed in the host");
+			self
+				.host
+				.request(wire::op("close", Some(block), json!({})), None);
+		}
+	}
+
+	/// Feeds `input` to the page: positions and distances in CSS px, keys
+	/// as their DOM key values and codes.
+	fn input(self: &Rc<Self>, input: &Input) {
+		let scale = self.scale.get();
+		match input {
+			Input::Motion { x, y, buttons, held } => {
+				let step = json!({
+					"type": "mouse", "action": "move", "x": x / scale, "y": y / scale,
+					"mods": mods(*held),
+				});
+				if *buttons == 0 {
+					self.hover(step);
+				} else {
+					self.play(step);
+				}
+			},
+			Input::Button { x, y, button, pressed, clicks, held, .. } => {
+				let button = match button {
+					PointerButton::Primary => "left",
+					PointerButton::Secondary => "right",
+					PointerButton::Auxiliary => "middle",
+					PointerButton::Back | PointerButton::Forward => {
+						tracing::debug!("a mouse button the web host has no name for");
+						return;
+					},
+				};
+				self.play(json!({
+					"type": "mouse", "action": if *pressed { "down" } else { "up" },
+					"x": x / scale, "y": y / scale, "button": button, "clicks": clicks,
+					"mods": mods(*held),
+				}));
+			},
+			// The host's pointer cannot leave its view: it goes where no
+			// element is.
+			Input::Leave => {
+				self.hover(json!({ "type": "mouse", "action": "move", "x": -1, "y": -1 }));
+			},
+			Input::Scroll { x, y, dx, dy, held } => self.play(json!({
+				"type": "wheel", "x": x / scale, "y": y / scale, "dx": dx / scale, "dy": dy / scale,
+				"mods": mods(*held),
+			})),
+			Input::Key { code, sym, pressed, text, held } => {
+				// More than a character is no key's: it is typed as an input
+				// method commits it.
+				if let Some(text) = text.as_deref().filter(|text| text.chars().nth(1).is_some()) {
+					if *pressed {
+						self.play(json!({ "type": "text", "text": text }));
+					}
+					return;
+				}
+				let Some(key) = keys::dom_key(*sym) else {
+					tracing::debug!(sym, "a key the web host has no name for");
+					return;
+				};
+				let mut step = json!({
+					"type": "key", "action": if *pressed { "down" } else { "up" }, "key": key,
+					"mods": mods(*held),
+				});
+				let code = keycodes::from_evdev(*code);
+				if code != Code::Unidentified {
+					step["code"] = json!(code.name());
+				}
+				self.play(step);
+			},
+			// The host's pages take no touches.
+			Input::Touch { .. } => {},
+		}
+	}
+
+	/// Plays `step`, a move of the pointer with no button held: at once
+	/// when the last such move was answered, else when it is (only the
+	/// latest waits).
+	fn hover(self: &Rc<Self>, step: Json) {
+		{
+			let mut hover = self.hover.borrow_mut();
+			if hover.flying {
+				hover.next = Some(step);
+				return;
+			}
+			hover.flying = true;
+		}
+		let this = Rc::downgrade(self);
+		let landed: Answered = Box::new(move |_: Answer| {
+			let Some(inner) = this.upgrade() else {
+				return;
+			};
+			let next = {
+				let mut hover = inner.hover.borrow_mut();
+				hover.flying = false;
+				hover.next.take()
+			};
+			if let Some(next) = next {
+				inner.hover(next);
+			}
+		});
+		self.send("input", json!({ "events": [step] }), Some(landed));
+	}
+
+	/// Plays `step` at once, behind the pointer's move that waits, if one
+	/// does.
+	fn play(&self, step: Json) {
+		let waited = self.hover.borrow_mut().next.take();
+		let steps: Vec<Json> = waited.into_iter().chain([step]).collect();
+		self.tell("input", json!({ "events": steps }));
+	}
+
+	/// Reads the host's own clipboard (`None`) or puts `text` on it.
+	fn clipboard(&self, text: Option<&str>, then: Answered) {
+		let fields = text.map_or_else(|| json!({}), |text| json!({ "text": text }));
+		self
+			.host
+			.request(wire::op("clipboard", None, fields), Some(then));
+	}
+
+	/// Carries out `edit`, the system clipboard (`clipboard`) standing in
+	/// for the host's own: a paste puts its text there first; a copy or a
+	/// cut empties the host's, then carries what the page put there to the
+	/// system's (nothing, with nothing selected). `then` hears how the
+	/// last step went.
+	fn edit(self: &Rc<Self>, edit: Edit, clipboard: Rc<dyn Clipboard>, then: Answered) {
+		let action = json!({ "action": edit.action() });
+		let this = Rc::downgrade(self);
+		match edit {
+			Edit::Paste => {
+				let text = clipboard.read().text.unwrap_or_default();
+				let staged: Answered = Box::new(move |staged: Answer| match (staged, this.upgrade()) {
+					(Ok(_), Some(inner)) => inner.send("edit", action, Some(then)),
+					(Ok(_), None) => then(Err(gone())),
+					(Err(fault), _) => then(Err(fault)),
+				});
+				self.clipboard(Some(&text), staged);
+			},
+			Edit::Copy | Edit::Cut => {
+				let carried: Answered = Box::new(move |read: Answer| {
+					if let Ok(read) = &read
+						&& let Some(text) = read.get("text").and_then(Json::as_str)
+						&& !text.is_empty()
+					{
+						let text = Some(text.to_owned());
+						clipboard.write(&ClipboardData { text, ..ClipboardData::default() });
+					}
+					then(read);
+				});
+				let back = this.clone();
+				let edited: Answered = Box::new(move |edited: Answer| match (edited, back.upgrade()) {
+					(Ok(_), Some(inner)) => inner.clipboard(None, carried),
+					(Ok(_), None) => carried(Err(gone())),
+					(Err(fault), _) => carried(Err(fault)),
+				});
+				let emptied: Answered =
+					Box::new(move |emptied: Answer| match (emptied, this.upgrade()) {
+						(Ok(_), Some(inner)) => inner.send("edit", action, Some(edited)),
+						(Ok(_), None) => edited(Err(gone())),
+						(Err(fault), _) => edited(Err(fault)),
+					});
+				self.clipboard(Some(""), emptied);
+			},
+			_ => self.send("edit", action, Some(then)),
+		}
+	}
+}
+
+#[cfg(feature = "webview-drive")]
+impl Inner {
+	/// Answers call `call`.
+	fn answer(&self, call: u64, result: Result<WebAnswer, String>) {
+		tracing::debug!(call, ok = result.is_ok(), "web call answered");
+		(self.report)(WebViewEvent::Answer { call, result });
+	}
+
+	/// What turns the host's answer to an op into call `call`'s answer,
+	/// then runs `after`.
+	fn answering(
+		self: &Rc<Self>,
+		call: u64,
+		answers: Answers,
+		after: impl FnOnce(&Self) + 'static,
+	) -> Answered {
+		let this = Rc::downgrade(self);
+		Box::new(move |answer: Answer| {
+			let Some(inner) = this.upgrade() else {
+				return;
+			};
+			after(inner.as_ref());
+			let result = answer
+				.map_err(|fault| fault.message)
+				.and_then(|value| calls::answer(answers, &value));
+			inner.answer(call, result);
+		})
+	}
+
+	/// Runs `op` as call `call`.
+	fn call(
+		self: &Rc<Self>,
+		call: u64,
+		op: WebCall,
+		clipboard: Rc<dyn Clipboard>,
+	) -> Option<Result<WebAnswer, String>> {
+		let _span = tracing::debug_span!("web_call", call).entered();
+		// Said here, not reported: the caller may still hold the page.
+		if self.block.get() == Block::Closed {
+			return Some(Err(String::from("the page is gone")));
+		}
+		self.drive.driven.set(true);
+		let mut typing = false;
+		match &op {
+			WebCall::Edit(edit) => {
+				let then = self.answering(call, Answers::Done, |_| {});
+				self.edit(Edit::from(*edit), clipboard, then);
+				return None;
+			},
+			WebCall::Dialogs(report) => {
+				self.drive.dialogs.set(*report);
+				// The dialog the host still holds gets the engine's answer.
+				if !report && self.drive.dialog.take() == Dialog::Held {
+					self.tell("dialog", json!({ "accept": false }));
+				}
+			},
+			WebCall::Dialog { .. } => match self.drive.dialog.take() {
+				Dialog::None => return Some(Err(String::from("dialog: no dialog is open"))),
+				Dialog::Answered => return Some(Ok(WebAnswer::Done)),
+				Dialog::Held => {},
+			},
+			WebCall::Files(_) => {
+				if !self.drive.chooser.replace(false) {
+					return Some(Err(String::from("files: no file chooser is open")));
+				}
+			},
+			// Keys reach only a page that holds the keyboard: one that does
+			// not holds it while they play.
+			WebCall::Input(steps) => typing = calls::types(steps) && !self.focused.get(),
+			_ => {},
+		}
+		let (name, fields, answers) = match calls::op(op) {
+			Ok(op) => op,
+			Err(why) => return Some(Err(why)),
+		};
+		if typing {
+			self.tell("focus", json!({ "value": true }));
+		}
+		let then = self.answering(call, answers, move |inner| {
+			if typing && !inner.focused.get() {
+				inner.tell("focus", json!({ "value": false }));
+			}
+		});
+		self.send(name, fields, Some(then));
+		None
+	}
+}

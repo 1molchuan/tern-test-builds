@@ -16,9 +16,16 @@
 //! `crate::win::wpe` (a child window), for apps started with
 //! `STENCIL_WEBKIT=wpe`.
 //!
+//! On macOS the engine may also run outside the app: started with
+//! `STENCIL_WEBKIT=agent`, the app's pages are blocks of a `WPEAgentHost`
+//! child process ([`agent`]), shown by the same host (`crate::mac::wpe`)
+//! from the buffers the host's web processes draw into.
+//!
 //! [`Web`] is one web view's state as both sides see it: the host places
 //! and feeds it, the driver reads its layout and grabs its frames.
 
+#[cfg(target_os = "macos")]
+pub mod agent;
 #[cfg(feature = "webview-drive")]
 pub mod capture;
 #[cfg(feature = "webview-drive")]

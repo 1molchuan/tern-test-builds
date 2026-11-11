@@ -1067,7 +1067,9 @@ impl Host {
 	/// load it directly. An app started with `STENCIL_WEBKIT=wpe` draws its
 	/// pages with the WPE WebKit it ships instead ([`wpe`]): a layer-backed
 	/// view of the page's frames in the same place, its stores directories
-	/// of the app's own as on Linux.
+	/// of the app's own as on Linux. With `STENCIL_WEBKIT=agent` that engine
+	/// runs in a `WPEAgentHost` child process, a page one of its blocks and
+	/// a store one of its profiles; it loads every page directly.
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,

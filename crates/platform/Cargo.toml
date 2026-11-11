@@ -8,8 +8,15 @@ authors.workspace = true
 
 [features]
 default = []
-# Native web views (`Host::create_webview`, `Event::WebView`).
-webview = ["dep:objc2-io-surface", "dep:objc2-web-kit", "dep:webview2-com", "dep:xkbcommon-dl"]
+# Native web views (`Host::create_webview`, `Event::WebView`). `serde_json` is
+# what macOS speaks to a `WPEAgentHost` process in (`webengine::agent`).
+webview = [
+	"dep:objc2-io-surface",
+	"dep:objc2-web-kit",
+	"dep:serde_json",
+	"dep:webview2-com",
+	"dep:xkbcommon-dl",
+]
 # Driving web views' pages (`Host::webview_call`, `WebCall`).
 webview-drive = ["webview", "dep:getrandom", "dep:serde_json"]
 # The camera (`camera`).
@@ -90,6 +97,7 @@ objc2-service-management.workspace = true
 objc2-uniform-type-identifiers.workspace = true
 objc2-user-notifications = { workspace = true, optional = true }
 objc2-web-kit = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 stencil-image.workspace = true
 # The keysyms of the keys WPE WebKit's pages get (`webengine::keys`).
 xkbcommon-dl = { workspace = true, optional = true }

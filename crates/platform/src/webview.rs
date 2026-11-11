@@ -7,7 +7,9 @@
 //! destroys it through the other `Host::*webview*` calls, and what the page
 //! does comes back as [`Event::WebView`](crate::Event::WebView). macOS embeds
 //! a `WKWebView` above the `CAMetalLayer` (started with `STENCIL_WEBKIT=wpe`:
-//! the frames of a page of the WPE WebKit the app ships, in a view there),
+//! the frames of a page of the WPE WebKit the app ships, in a view there;
+//! with `STENCIL_WEBKIT=agent`: the same, the engine in a `WPEAgentHost`
+//! child process of the app),
 //! Windows a `WebView2` controller in a
 //! child window, Linux a WPE WebKit page (the app's own build when it ships
 //! one, else the system's, else WebKitGTK 4.1's, rendered
@@ -175,7 +177,8 @@ pub struct WebProxy<'a> {
 /// Whether this host's web views load through a [`WebProxy`].
 ///
 /// They do on macOS 14 and later (`WKWebsiteDataStore.proxyConfigurations`;
-/// on any macOS when the app draws its pages with WPE WebKit), Linux
+/// on any macOS when the app draws its pages with WPE WebKit in its own
+/// process, never when in a `WPEAgentHost` process), Linux
 /// (`WebKit`'s network proxy settings) and Windows when the app draws its
 /// pages with WPE WebKit; Windows otherwise (`WebView2` sets a proxy for a
 /// whole browser process), iOS, Android and the web load every page
@@ -183,7 +186,11 @@ pub struct WebProxy<'a> {
 pub fn webview_proxies() -> bool {
 	#[cfg(target_os = "macos")]
 	{
-		crate::mac::wpe::enabled() || crate::mac::web_proxies()
+		if crate::mac::wpe::enabled() {
+			crate::mac::wpe::proxies()
+		} else {
+			crate::mac::web_proxies()
+		}
 	}
 	#[cfg(target_os = "linux")]
 	{

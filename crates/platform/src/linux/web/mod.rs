@@ -960,7 +960,11 @@ impl WebViews {
 		if clipboard(win, &web, command, false) {
 			return;
 		}
-		web.with_page(|page| page.view().edit(name));
+		web.with_page(|page| {
+			if let Some(view) = page.view() {
+				view.edit(name);
+			}
+		});
 	}
 
 	/// Where the context menu web view `id` asked for opens (window points):
@@ -999,6 +1003,9 @@ fn clipboard(win: &Win, web: &Web, command: EditCommand, plain: bool) -> bool {
 	if !wpe && win.wayland().is_none() {
 		return false;
 	}
+	let Some(view) = page.view() else {
+		return false;
+	};
 	let shared = &win.shared;
 	match command {
 		EditCommand::Paste => {
@@ -1025,20 +1032,20 @@ fn clipboard(win: &Win, web: &Web, command: EditCommand, plain: bool) -> bool {
 				"system clipboard pasted into a page"
 			);
 			if !wpe {
-				page.view().paste(&text, html, flavor(PNG));
+				view.paste(&text, html, flavor(PNG));
 				return true;
 			}
 			if let Some(engine) = Engine::loaded() {
 				engine.stage_paste(&text, html);
 			}
 			if plain {
-				page.view().edit(c"PasteAsPlainText");
+				view.edit(c"PasteAsPlainText");
 			}
 			plain
 		},
 		EditCommand::Copy | EditCommand::Cut => {
 			let shared = Rc::downgrade(shared);
-			page.view().watch_copy(move |text| {
+			view.watch_copy(move |text| {
 				let Some(text) = text.filter(|text| !text.is_empty()) else {
 					return;
 				};

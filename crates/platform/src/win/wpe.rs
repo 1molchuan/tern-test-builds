@@ -767,17 +767,17 @@ impl PageState {
 		};
 		let owner = shared.hwnd();
 		let mut used = false;
-		web.with_page(|page| match command {
-			EditCommand::Paste => {
+		web.with_page(|page| match (command, page.view()) {
+			(EditCommand::Paste, view) => {
 				let clip = clipboard::read(owner);
 				let html = if plain { None } else { clip.html.as_deref() };
 				engine.stage_paste(&clip.text.unwrap_or_default(), html);
-				if plain {
-					page.view().edit(c"PasteAsPlainText");
+				if plain && let Some(view) = view {
+					view.edit(c"PasteAsPlainText");
 					used = true;
 				}
 			},
-			EditCommand::Copy | EditCommand::Cut => page.view().watch_copy(move |text| {
+			(EditCommand::Copy | EditCommand::Cut, Some(view)) => view.watch_copy(move |text| {
 				// `None`: nothing was selected, so the clipboard stays.
 				if let Some(text) = text.filter(|text| !text.is_empty()) {
 					let data = ClipboardData { text: Some(text), ..ClipboardData::default() };

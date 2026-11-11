@@ -93,9 +93,9 @@ mod webinput {
 mod webstore;
 #[cfg(feature = "webview")]
 mod webview;
+mod window;
 #[cfg(feature = "webview")]
 pub mod wpe;
-mod window;
 
 pub use host::{Host, Proxy, Window};
 pub use keyboard::keyboard_layout;

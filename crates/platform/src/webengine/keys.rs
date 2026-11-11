@@ -208,6 +208,59 @@ fn named(key: &str, code: Option<&str>) -> Option<Stroke> {
 	Some(Stroke { code, sym: keysym, text: text.map(str::to_owned) })
 }
 
+/// The DOM key value of keysym `keysym`, [`stroke`]'s inverse: a named
+/// key's name (a keypad key's is what it types), else the character the
+/// keysym stands for. `None` for a keysym no key value stands for.
+#[cfg(target_os = "macos")]
+pub fn dom_key(keysym: u32) -> Option<String> {
+	let named = match keysym {
+		sym::Return | sym::KP_Enter => "Enter",
+		sym::Tab => "Tab",
+		sym::BackSpace => "Backspace",
+		sym::Escape => "Escape",
+		sym::Delete => "Delete",
+		sym::Home => "Home",
+		sym::End => "End",
+		sym::Prior => "PageUp",
+		sym::Next => "PageDown",
+		sym::Up => "ArrowUp",
+		sym::Down => "ArrowDown",
+		sym::Left => "ArrowLeft",
+		sym::Right => "ArrowRight",
+		sym::Insert => "Insert",
+		sym::Help => "Help",
+		sym::Menu => "ContextMenu",
+		sym::Clear => "Clear",
+		sym::Num_Lock => "NumLock",
+		sym::Caps_Lock => "CapsLock",
+		sym::Shift_L | sym::Shift_R => "Shift",
+		sym::Control_L | sym::Control_R => "Control",
+		sym::Alt_L | sym::Alt_R => "Alt",
+		sym::ISO_Level3_Shift => "AltGraph",
+		sym::Super_L | sym::Super_R => "Meta",
+		sym::KP_Decimal => ".",
+		sym::KP_Add => "+",
+		sym::KP_Subtract => "-",
+		sym::KP_Multiply => "*",
+		sym::KP_Divide => "/",
+		sym::KP_Equal => "=",
+		_ => "",
+	};
+	if !named.is_empty() {
+		return Some(named.to_owned());
+	}
+	if (sym::F1..=sym::F35).contains(&keysym) {
+		return Some(format!("F{}", keysym - sym::F1 + 1));
+	}
+	let ch = match keysym {
+		0x20..=0x7e | 0xa0..=0xff => char::from_u32(keysym),
+		sym::KP_0..=sym::KP_9 => char::from_digit(keysym - sym::KP_0, 10),
+		_ if keysym & 0xff00_0000 == 0x0100_0000 => char::from_u32(keysym & 0x00ff_ffff),
+		_ => None,
+	};
+	ch.map(String::from)
+}
+
 /// The evdev code of the key DOM `code` names.
 fn evdev_from_dom(code: &str) -> Option<u32> {
 	keycodes::to_evdev(keycodes::from_dom(code))
@@ -241,6 +294,57 @@ mod tests {
 		assert_eq!((q.code, q.text.as_deref()), (16, Some("à")));
 		assert!(stroke("Hyper", None, None).is_err());
 		assert!(stroke("a", Some("KeyAB"), None).is_err());
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn key_values_come_back_from_their_keysyms() {
+		for key in [
+			"Enter",
+			"Tab",
+			"Backspace",
+			"Escape",
+			"Delete",
+			"Home",
+			"End",
+			"PageUp",
+			"PageDown",
+			"ArrowUp",
+			"ArrowDown",
+			"ArrowLeft",
+			"ArrowRight",
+			"Insert",
+			"Help",
+			"ContextMenu",
+			"Clear",
+			"NumLock",
+			"CapsLock",
+			"Shift",
+			"Control",
+			"Alt",
+			"AltGraph",
+			"Meta",
+			"F1",
+			"F12",
+			"F35",
+			"a",
+			"A",
+			" ",
+			"~",
+			"é",
+			"€",
+			"日",
+		] {
+			let stroke = stroke(key, None, None).expect(key);
+			assert_eq!(dom_key(stroke.sym).as_deref(), Some(key));
+		}
+		let right = stroke("Shift", Some("ShiftRight"), None).expect("right Shift");
+		assert_eq!(dom_key(right.sym).as_deref(), Some("Shift"));
+		for (key, code) in [("Enter", "NumpadEnter"), ("7", "Numpad7"), ("+", "NumpadAdd")] {
+			let stroke = stroke(key, Some(code), None).expect(code);
+			assert_eq!(dom_key(stroke.sym).as_deref(), Some(key), "the keypad's {code}");
+		}
+		assert_eq!(dom_key(0), None);
 	}
 
 	#[cfg(target_os = "macos")]

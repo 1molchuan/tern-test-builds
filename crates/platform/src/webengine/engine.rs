@@ -8,6 +8,10 @@
 //! [`View`](super::webkit::View)'s; page driving (`super::drive`) asks the
 //! engine here for what differs between them.
 //!
+//! On macOS a page may instead be a block of a `WPEAgentHost` process
+//! ([`super::agent`], `STENCIL_WEBKIT=agent`): the same [`Page`] to its
+//! host, with no view in this process.
+//!
 //! On Linux `STENCIL_WEBKIT=wpe` or `=gtk` picks one engine (no fallback),
 //! for comparing them and for systems where one misbehaves.
 
@@ -19,6 +23,8 @@ use std::{
 
 use stencil_input::Held;
 
+#[cfg(target_os = "macos")]
+use super::agent;
 use super::{
 	glib::Glib,
 	webkit::{self, Report, View},
@@ -245,13 +251,16 @@ pub enum Display {
 }
 
 /// One refresh of the display, to report to the engine: made by the engine
-/// for [`Clock::run`], fired from any thread.
+/// for [`Clock::run`], fired from any thread. The engine in this process
+/// hears of it through its sync observer; a host process (macOS) through
+/// its presentation channel, which needs no observer.
 #[cfg(not(target_os = "linux"))]
 #[derive(Clone, Copy, Debug)]
 pub struct Tick {
-	/// The engine's sync observer, as an address (it lives for the process).
+	/// The engine's sync observer, as an address (it lives for the
+	/// process); 0 for a host process.
 	pub(super) observer: usize,
-	/// What tells it of a refresh.
+	/// What tells the engine of a refresh, given the observer.
 	pub(super) sync:     unsafe extern "C" fn(*mut c_void),
 }
 
@@ -260,7 +269,7 @@ impl Tick {
 	/// The display refreshed: pages waiting for it draw their next frame.
 	pub fn fire(self) {
 		// SAFETY: the observer lives for the process, and its class's `sync`
-		// may be called from any thread.
+		// may be called from any thread; a host process's takes none.
 		unsafe { (self.sync)(self.observer as *mut c_void) };
 	}
 }
@@ -588,13 +597,16 @@ pub fn remove_store(dir: &str) {
 	});
 }
 
-/// One page of either engine.
+/// One page of either engine, or of a host process.
 pub enum Page {
 	/// WPE WebKit's.
 	Wpe(wpe::Page),
 	/// WebKitGTK's.
 	#[cfg(target_os = "linux")]
 	Gtk(gtk::Page),
+	/// A block of the app's `WPEAgentHost` process.
+	#[cfg(target_os = "macos")]
+	Agent(agent::Page),
 }
 
 /// Forwards a call to the engine's page.
@@ -604,14 +616,27 @@ macro_rules! each {
 			Self::Wpe($page) => $call,
 			#[cfg(target_os = "linux")]
 			Self::Gtk($page) => $call,
+			#[cfg(target_os = "macos")]
+			Self::Agent($page) => $call,
 		}
 	};
 }
 
 impl Page {
-	/// The shared view.
-	pub const fn view(&self) -> &View {
-		each!(self, page => page.view())
+	/// The shared view; `None` for a page of a host process, which has
+	/// none in this one.
+	#[cfg_attr(
+		not(target_os = "macos"),
+		expect(clippy::unnecessary_wraps, reason = "only a host process's page has none")
+	)]
+	pub const fn view(&self) -> Option<&View> {
+		match self {
+			Self::Wpe(page) => Some(page.view()),
+			#[cfg(target_os = "linux")]
+			Self::Gtk(page) => Some(page.view()),
+			#[cfg(target_os = "macos")]
+			Self::Agent(_) => None,
+		}
 	}
 
 	/// Whether it is WPE WebKit's (which renders only what it shows).
@@ -635,6 +660,10 @@ impl Page {
 			Self::Wpe(_) => {
 				then(Err(String::from("capture: WPE pages snapshot through their frames")));
 			},
+			#[cfg(target_os = "macos")]
+			Self::Agent(_) => {
+				then(Err(String::from("capture: a host process captures its own pages")));
+			},
 			#[cfg(target_os = "linux")]
 			Self::Gtk(page) => page.snapshot(full, then),
 		}
@@ -650,6 +679,8 @@ impl Page {
 	) {
 		match self {
 			Self::Wpe(_) => then(Err(String::from("pdf: WPE WebKit cannot print"))),
+			#[cfg(target_os = "macos")]
+			Self::Agent(_) => then(Err(String::from("pdf: WPEAgentHost cannot print"))),
 			#[cfg(target_os = "linux")]
 			Self::Gtk(page) => page.print_pdf(path, then),
 		}
@@ -664,6 +695,8 @@ impl Page {
 	pub fn inspect(&self) -> Option<WebInspector> {
 		match self {
 			Self::Wpe(_) => Some(wpe::inspector()),
+			#[cfg(target_os = "macos")]
+			Self::Agent(_) => Some(agent::inspector()),
 			#[cfg(target_os = "linux")]
 			Self::Gtk(page) => {
 				page.inspect();
@@ -674,12 +707,26 @@ impl Page {
 
 	/// Loads `url`.
 	pub fn load(&self, url: &str) {
-		each!(self, page => page.view().load(url));
+		#[cfg(target_os = "macos")]
+		if let Self::Agent(page) = self {
+			page.load(url);
+			return;
+		}
+		if let Some(view) = self.view() {
+			view.load(url);
+		}
 	}
 
 	/// Moves through history, reloads or stops.
 	pub fn go(&self, nav: WebNav) {
-		each!(self, page => page.view().go(nav));
+		#[cfg(target_os = "macos")]
+		if let Self::Agent(page) = self {
+			page.go(nav);
+			return;
+		}
+		if let Some(view) = self.view() {
+			view.go(nav);
+		}
 	}
 
 	/// Lays the page out at `width` × `height` CSS px, drawn at `scale`
@@ -705,7 +752,14 @@ impl Page {
 
 	/// The last frame is on screen: the page may draw the next.
 	pub fn frame_done(&self) {
-		each!(self, page => page.frame_done());
+		match self {
+			Self::Wpe(page) => page.frame_done(),
+			#[cfg(target_os = "linux")]
+			Self::Gtk(page) => page.frame_done(),
+			// A host process paces its pages by the display's refreshes.
+			#[cfg(target_os = "macos")]
+			Self::Agent(_) => {},
+		}
 	}
 
 	/// The presenter is done with GPU buffer `key`.

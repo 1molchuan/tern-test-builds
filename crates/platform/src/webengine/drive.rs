@@ -308,7 +308,7 @@ impl Driver {
 		clipboard: Rc<dyn Clipboard>,
 		report: Report,
 	) -> Option<Self> {
-		let view = web.page.borrow().as_ref()?.view().raw();
+		let view = web.page.borrow().as_ref()?.view()?.raw();
 		let api = engine.webkit();
 		// SAFETY: a live view.
 		let manager = unsafe { (api.webkit_web_view_get_user_content_manager)(view) };

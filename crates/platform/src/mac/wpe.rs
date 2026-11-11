@@ -11,6 +11,13 @@
 //! container under the same look ([`Placement`]), so stacking, clips,
 //! corners, opacity, holes and transforms are the system engine's.
 //!
+//! Started with `STENCIL_WEBKIT=agent` instead, the engine runs in a
+//! `WPEAgentHost` child process ([`agent`]) and each web view is one of its
+//! blocks. The views, the presenter and the calls are the same; what
+//! differs is that there is no GLib main context here to pump, that the
+//! display link ticks the host process, that the page's cursor comes as a
+//! report, and that Edit commands and driven calls are the host's ops.
+//!
 //! Keys: plain keys go to the page as WPE key events (the US position of
 //! the key and the keysym of what it types). ⌘ chords pass the app's view
 //! first, as for a `WKWebView`; the Edit menu's Cut, Copy, Paste and Select
@@ -50,21 +57,24 @@ use objc2_foundation::{NSProcessInfo, NSRect, NSRunLoop, NSRunLoopCommonModes};
 use objc2_io_surface::{IOSurfaceLockOptions, IOSurfaceRef};
 use objc2_quartz_core::{CADisplayLink, CAShapeLayer, CATransaction, kCAGravityResize};
 use stencil_input::Held;
+use stencil_thread::Wake;
 
 use super::{
-	clipboard, input,
+	clipboard,
+	cursor::ns_cursor,
+	input,
 	view::StencilView,
 	webview::{Placement, Target, WebFrame, by_rank},
 };
 #[cfg(feature = "webview-drive")]
-use crate::webengine::{Clipboard, drive};
+use crate::webengine::drive;
 use crate::{
-	ClipboardData, PointerButton, Rect64, WebInspector, WebNav, WebProxy, WebStore, WebViewEvent,
-	WebViewId, WebViewLook, WebViewSnapshot, keycodes,
+	ClipboardData, Cursor, PointerButton, Rect64, WebInspector, WebNav, WebProxy, WebStore,
+	WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot, keycodes,
 	layers::pixels,
 	webengine::{
-		Effects, Web,
-		engine::{self, Buttons, Caps, Clock, Engine, Format, Frame, Input, Shm, Sink, Tick},
+		Clipboard, Effects, Web, agent,
+		engine::{self, Buttons, Caps, Clock, Engine, Format, Frame, Input, Page, Shm, Sink, Tick},
 		keys,
 		pump::Pump,
 	},
@@ -72,12 +82,41 @@ use crate::{
 #[cfg(feature = "webview-drive")]
 use crate::{WebAnswer, WebCall};
 
+/// What draws this process's web views.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drawn {
+	/// The system's `WKWebView`.
+	System,
+	/// WPE WebKit, loaded into this process (`STENCIL_WEBKIT=wpe`).
+	Wpe,
+	/// WPE WebKit in a `WPEAgentHost` child process
+	/// (`STENCIL_WEBKIT=agent`).
+	Agent,
+}
+
+/// What draws this process's web views, as `STENCIL_WEBKIT` said when it
+/// started.
+fn drawn() -> Drawn {
+	static DRAWN: LazyLock<Drawn> = LazyLock::new(|| match std::env::var_os("STENCIL_WEBKIT") {
+		Some(engine) if engine == "wpe" => Drawn::Wpe,
+		Some(engine) if engine == "agent" => Drawn::Agent,
+		_ => Drawn::System,
+	});
+	*DRAWN
+}
+
 /// Whether this process draws its web views with WPE WebKit rather than
-/// `WKWebView`: it was started with `STENCIL_WEBKIT=wpe`.
+/// `WKWebView`: it was started with `STENCIL_WEBKIT=wpe` (the engine in
+/// this process) or `STENCIL_WEBKIT=agent` (in a host process).
 pub fn enabled() -> bool {
-	static ENABLED: LazyLock<bool> =
-		LazyLock::new(|| std::env::var_os("STENCIL_WEBKIT").is_some_and(|engine| engine == "wpe"));
-	*ENABLED
+	drawn() != Drawn::System
+}
+
+/// Whether the engine [`enabled`] loads pages through a
+/// [`WebProxy`]: the one in this process does, a host process has no proxy
+/// to set.
+pub fn proxies() -> bool {
+	drawn() == Drawn::Wpe
 }
 
 /// Seconds on the clock of `NSEvent.timestamp` (since the system started).
@@ -88,7 +127,8 @@ pub fn now() -> f64 {
 // --------------------------------------------------------------- clock
 
 /// The tick the pages' display link fires; `None` while the engine observes
-/// no refreshes (no page animates or composites).
+/// no refreshes (no page animates or composites; a host process: none of
+/// its pages is shown).
 static TICK: parking_lot::Mutex<Option<Tick>> = parking_lot::Mutex::new(None);
 
 thread_local! {
@@ -374,6 +414,9 @@ pub struct PageIvars {
 	web:     RefCell<Weak<Web>>,
 	/// Mouse buttons held over the page.
 	buttons: Cell<Buttons>,
+	/// The cursor the page asks for (a host process's page says; the
+	/// engine in this process does not, so its pages keep the arrow).
+	cursor:  Cell<Cursor>,
 }
 
 define_class!(
@@ -468,6 +511,11 @@ define_class!(
 			self.motion(event);
 		}
 
+		#[unsafe(method(cursorUpdate:))]
+		fn cursor_update(&self, _event: &NSEvent) {
+			ns_cursor(self.ivars().cursor.get()).set();
+		}
+
 		#[unsafe(method(mouseExited:))]
 		fn mouse_exited(&self, _event: &NSEvent) {
 			if self.ivars().buttons.get() == 0 {
@@ -548,6 +596,7 @@ impl PageView {
 			target,
 			web: RefCell::new(Weak::new()),
 			buttons: Cell::new(0),
+			cursor: Cell::new(Cursor::Default),
 		});
 		// SAFETY: `initWithFrame:` is NSView's designated initializer.
 		let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
@@ -558,6 +607,7 @@ impl PageView {
 			layer.setContentsGravity(unsafe { kCAGravityResize });
 		}
 		let options = NSTrackingAreaOptions::MouseMoved
+			| NSTrackingAreaOptions::CursorUpdate
 			| NSTrackingAreaOptions::MouseEnteredAndExited
 			| NSTrackingAreaOptions::ActiveAlways
 			| NSTrackingAreaOptions::InVisibleRect;
@@ -574,6 +624,21 @@ impl PageView {
 		};
 		this.addTrackingArea(&area);
 		this
+	}
+
+	/// Shows `cursor` while the pointer is over the page: at once when it
+	/// is, and whenever it comes back.
+	fn set_cursor(&self, cursor: Cursor) {
+		if self.ivars().cursor.replace(cursor) == cursor {
+			return;
+		}
+		let over = self.window().is_some_and(|window| {
+			let at = self.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
+			self.mouse_inRect(at, self.bounds())
+		});
+		if over {
+			ns_cursor(cursor).set();
+		}
 	}
 
 	/// The web view it shows, while it exists.
@@ -682,31 +747,43 @@ impl PageView {
 		let Some(web) = self.web() else {
 			return;
 		};
-		let Some(engine) = Engine::loaded() else {
-			return;
-		};
 		let command = match edit {
 			Edit::Copy => c"Copy",
 			Edit::Cut => c"Cut",
 			Edit::Paste => c"Paste",
 			Edit::SelectAll => c"SelectAll",
 		};
-		web.with_page(|page| match edit {
-			Edit::Paste => {
-				let clip = clipboard::read();
-				engine.stage_paste(&clip.text.unwrap_or_default(), clip.html.as_deref());
-				page.view().edit(command);
-			},
-			Edit::Copy | Edit::Cut => {
-				page.view().watch_copy(|text| {
-					// `None`: nothing was selected, so the clipboard stays.
-					if text.is_some() {
-						clipboard::write(&ClipboardData { text, ..ClipboardData::default() });
-					}
-				});
-				page.view().edit(command);
-			},
-			Edit::SelectAll => page.view().edit(command),
+		web.with_page(|page| {
+			if let Page::Agent(page) = page {
+				let edit = match edit {
+					Edit::Copy => agent::Edit::Copy,
+					Edit::Cut => agent::Edit::Cut,
+					Edit::Paste => agent::Edit::Paste,
+					Edit::SelectAll => agent::Edit::SelectAll,
+				};
+				page.edit(edit, Rc::new(Pasteboard));
+				return;
+			}
+			let (Some(engine), Some(view)) = (Engine::loaded(), page.view()) else {
+				return;
+			};
+			match edit {
+				Edit::Paste => {
+					let clip = clipboard::read();
+					engine.stage_paste(&clip.text.unwrap_or_default(), clip.html.as_deref());
+					view.edit(command);
+				},
+				Edit::Copy | Edit::Cut => {
+					view.watch_copy(|text| {
+						// `None`: nothing was selected, so the clipboard stays.
+						if text.is_some() {
+							clipboard::write(&ClipboardData { text, ..ClipboardData::default() });
+						}
+					});
+					view.edit(command);
+				},
+				Edit::SelectAll => view.edit(command),
+			}
 		});
 	}
 }
@@ -719,11 +796,10 @@ const fn held(flags: NSEventModifierFlags) -> Held {
 
 // --------------------------------------------------------------- views
 
-/// The system clipboard, for a driven page's Edit commands.
-#[cfg(feature = "webview-drive")]
+/// The system clipboard, for a driven page's Edit commands and a host
+/// process's.
 struct Pasteboard;
 
-#[cfg(feature = "webview-drive")]
 impl Clipboard for Pasteboard {
 	fn read(&self) -> ClipboardData {
 		clipboard::read()
@@ -886,20 +962,7 @@ impl Views {
 		entry.placement().arrange(|_| {});
 		entry.placement().restyle();
 		self.0.push(entry);
-		let engine = match Engine::get(Caps { clock: MainThreadMarker::new().and_then(clock) }) {
-			Ok(engine) => engine,
-			Err(why) => {
-				tracing::debug!("web view created without an engine");
-				target.report(WebViewEvent::Failed(why));
-				return id;
-			},
-		};
-		Pump::start(engine.glib(), || DispatchQueue::main().exec_async(Pump::ready));
-		let report = {
-			let target = target.clone();
-			Box::new(move |event| target.report(event))
-		};
-		let page = match engine.page(store, proxy, report, sink(&web)) {
+		let page = match open(&web, &target, store, proxy) {
 			Ok(page) => page,
 			Err(why) => {
 				tracing::warn!(error = %why, "cannot create a web page");
@@ -1030,8 +1093,17 @@ impl Views {
 		let Some(dir) = engine::store_dir(store) else {
 			return;
 		};
-		let Some(engine) = Engine::loaded() else {
-			engine::remove_store(&dir);
+		let eraser = if drawn() == Drawn::Agent {
+			agent::Host::started().map(Eraser::Host)
+		} else {
+			Engine::loaded().map(Eraser::Engine)
+		};
+		let Some(eraser) = eraser else {
+			if drawn() == Drawn::Agent {
+				agent::remove_profile(&dir);
+			} else {
+				engine::remove_store(&dir);
+			}
 			return;
 		};
 		let mut dirs = vec![dir.clone()];
@@ -1053,11 +1125,15 @@ impl Views {
 				.map(|entry| Rc::downgrade(&entry.web))
 				.collect();
 			tracing::debug!(pages = pages.len(), "erasing website data");
-			engine.clear(&dir, move || {
+			let reload = move || {
 				for web in pages.iter().filter_map(Weak::upgrade) {
 					web.with_page(|page| page.go(WebNav::Reload));
 				}
-			});
+			};
+			match &eraser {
+				Eraser::Engine(engine) => engine.clear(&dir, reload),
+				Eraser::Host(host) => host.clear(&dir, reload),
+			}
 		}
 	}
 
@@ -1068,10 +1144,16 @@ impl Views {
 		let Some(entry) = self.entry(id) else {
 			return Some(Err(format!("no web view {}", id.0)));
 		};
+		let web = &entry.web;
+		// A host process's page is the host's to drive.
+		if let Ok(page) = web.page.try_borrow()
+			&& let Some(Page::Agent(page)) = page.as_ref()
+		{
+			return page.call(call, op, Rc::new(Pasteboard));
+		}
 		let Some(engine) = Engine::loaded() else {
 			return Some(Err(String::from("the page did not load: no web engine")));
 		};
-		let web = &entry.web;
 		if web.driver.borrow().is_none() {
 			let target = entry.target.clone();
 			let report = Box::new(move |event| target.report(event));
@@ -1103,6 +1185,49 @@ impl Drop for Views {
 			entry.close();
 		}
 	}
+}
+
+/// What erases a store's website data: the engine in this process, or the
+/// host process.
+enum Eraser {
+	/// WPE WebKit in this process.
+	Engine(&'static Engine),
+	/// The app's `WPEAgentHost`.
+	Host(Rc<agent::Host>),
+}
+
+/// A page for `web` keeping its data in `store` and loading through
+/// `proxy` when given, reporting to `target`: the engine's in this process
+/// (loaded, and its main context pumped, with the first), or a block of
+/// the host process (started with the first).
+fn open(
+	web: &Rc<Web>,
+	target: &Target,
+	store: WebStore<'_>,
+	proxy: Option<WebProxy<'_>>,
+) -> Result<Page, String> {
+	let caps = Caps { clock: MainThreadMarker::new().and_then(clock) };
+	let report = {
+		let target = target.clone();
+		Box::new(move |event| target.report(event))
+	};
+	if drawn() != Drawn::Agent {
+		let engine = Engine::get(caps)?;
+		Pump::start(engine.glib(), || DispatchQueue::main().exec_async(Pump::ready));
+		return engine.page(store, proxy, report, sink(web));
+	}
+	let wake = Wake::new(|| DispatchQueue::main().exec_async(agent::drain));
+	let host = agent::Host::get(caps, wake)?;
+	if proxy.is_some() {
+		tracing::warn!("WPEAgentHost cannot proxy a page; it loads directly");
+	}
+	let cursor = {
+		let view = web.present.borrow().view.clone();
+		Box::new(move |cursor| view.set_cursor(cursor))
+	};
+	host
+		.page(web.store.as_deref(), report, sink(web), cursor)
+		.map(Page::Agent)
 }
 
 /// Where `web`'s frames go: its presenter, then its page for what the

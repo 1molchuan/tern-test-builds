@@ -394,9 +394,10 @@ const LIBRARY: &str = "WPEWebKit-2.0.dll";
 /// processes and injected bundle beside it, where the library looks for
 /// them): the one `STENCIL_WEBKIT_DIR` names, else `WebKit` beside the
 /// executable, else on macOS `Contents/Frameworks/WebKit` of the app's
-/// bundle. `None` when the app ships none.
-fn bundled() -> Option<PathBuf> {
-	let holds = |dir: &PathBuf| dir.join(LIBRARY).is_file();
+/// bundle. `None` when the app ships none: the directory must hold `file`
+/// (the library, or the host process's executable).
+pub(super) fn bundled(file: &str) -> Option<PathBuf> {
+	let holds = |dir: &PathBuf| dir.join(file).is_file();
 	if let Some(dir) = std::env::var_os("STENCIL_WEBKIT_DIR").map(PathBuf::from) {
 		return Some(dir).filter(holds);
 	}
@@ -413,7 +414,7 @@ fn bundled() -> Option<PathBuf> {
 /// Opens WPE WebKit: the app's own build ([`bundled`]), else on Linux the
 /// system's.
 fn open() -> Result<Library, String> {
-	if let Some(dir) = bundled() {
+	if let Some(dir) = bundled(LIBRARY) {
 		let path = glib::c_string(&dir.join(LIBRARY).to_string_lossy());
 		if let Some(lib) = Library::open(&[&path]) {
 			tracing::debug!("the app's own WPE WebKit loaded");
