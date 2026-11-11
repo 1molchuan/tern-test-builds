@@ -1,0 +1,43 @@
+# Widget cards: the Agents card pinned above its widget (`widgets card agents`). First with no agent
+# anywhere (its empty state: what shows here, and New agent), then, left pinned, filling in place as
+# six omp sessions report their status (OSC 7501, the tab-status fixtures and three more) across two
+# tabs and a second session: one waiting on an approval, two working (one at 45%), one done, one
+# failed and one idle. The tally splits the count by state; each section lists its agents most
+# pressing first, each row its tile (the session's icon), title, what it says, how long (the clock
+# is pinned: under a minute) and where it lives (Here, a tab, `· cedar` for the other session).
+size 1280 800
+ready
+widgets fixture
+widgets set cwd git spacer agents clock
+session rename main
+widgets card agents
+wait 400
+shot widgets-card-agents-empty
+split right
+running "omp"
+feed "goldens/fixtures/status-blocked.txt"
+tab new
+ready
+rename "Cards"
+running "omp"
+feed "goldens/fixtures/status-working.txt"
+split right
+running "omp"
+feed "goldens/fixtures/status-progress.txt"
+split down
+running "omp"
+feed "goldens/fixtures/status-done.txt"
+session new "cedar"
+ready
+running "omp"
+feed "goldens/fixtures/status-idle.txt"
+split right
+running "omp"
+feed "goldens/fixtures/status-error.txt"
+session switch main
+tab 1
+focus left
+wait 400
+widgets card agents
+wait 400
+shot widgets-card-agents

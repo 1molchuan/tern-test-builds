@@ -40,7 +40,12 @@ use super::{
 	pack::{self, Codec, Corrupt},
 	packer::{Buffer, Packed},
 };
-use crate::{cell::Line, pb::term as pb, prompt_bar::RowBar, surface::SurfaceId};
+use crate::{
+	cell::{Cell, Line},
+	pb::term as pb,
+	prompt_bar::RowBar,
+	surface::SurfaceId,
+};
 
 /// Lines per cold page.
 pub(crate) const PAGE: usize = 128;
@@ -414,6 +419,33 @@ impl Scrollback {
 		}
 		self.pending.pop_front();
 		true
+	}
+
+	/// Bytes the scrollback holds in memory, about: the cold pages' compressed
+	/// bytes, the lines kept unpacked (the hot tail, cold pages being read)
+	/// and the spare cell buffers. A page whose job still packs it counts
+	/// nothing yet. A pass over the pages that unpacks none.
+	pub(crate) fn footprint(&self) -> usize {
+		let line = |l: &Line| size_of::<Line>() + l.heap_bytes();
+		let pages: usize = self
+			.pages
+			.iter()
+			.map(|p| {
+				let packed = p.packed.as_ref().and_then(Packed::packed_len);
+				let open = p
+					.lines
+					.get()
+					.map_or(0, |lines| lines.iter().map(line).sum());
+				packed.unwrap_or(0) + open
+			})
+			.sum();
+		let hot: usize = self.hot.iter().map(line).sum();
+		let spares: usize = self
+			.spares
+			.iter()
+			.map(|(cells, _)| cells.capacity() * size_of::<Cell>())
+			.sum();
+		pages + hot + spares
 	}
 
 	/// Lines in the cold pages.

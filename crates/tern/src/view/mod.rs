@@ -2,8 +2,8 @@
 //!
 //! One document ([`Tern`]) whose chrome follows the layout setting
 //! ([`Layout`](crate::settings::Layout), `html.lay-*`). Every layout is
-//! terminal-first: the tab bar ([`tabbar`]) and widget bar ([`widgets`]) frame the
-//! panel, which holds the active tab's panes ([`stage`]: one
+//! terminal-first: the tab bar ([`tabbar`]) and widget bar ([`widgets`]) frame
+//! the panel, which holds the active tab's panes ([`stage`]: one
 //! `stencil_termview::Grid` per pane, dividers, exit and error cards, the
 //! empty state). Overlays: the ⌘K palette ([`palette`]), the find bar
 //! ([`find`]), the rename field and context menus ([`menus`]), the
@@ -275,6 +275,22 @@ const SHEETS: &[Sheet] = &[
 	sheet!("files.css", "../../styles/files.css"),
 	sheet!("procs.css", "../../styles/procs.css"),
 	sheet!("widgets.css", "../../styles/widgets.css"),
+	sheet!("widget-cards.css", "../../styles/widget-cards.css"),
+	sheet!("widget-card-cwd.css", "../../styles/cards/cwd.css"),
+	sheet!("widget-card-git.css", "../../styles/cards/git.css"),
+	sheet!("widget-card-run.css", "../../styles/cards/run.css"),
+	sheet!("widget-card-lines.css", "../../styles/cards/lines.css"),
+	sheet!("widget-card-size.css", "../../styles/cards/size.css"),
+	sheet!("widget-card-status.css", "../../styles/cards/status.css"),
+	sheet!("widget-card-cpu.css", "../../styles/cards/cpu.css"),
+	sheet!("widget-card-memory.css", "../../styles/cards/memory.css"),
+	sheet!("widget-card-gpu.css", "../../styles/cards/gpu.css"),
+	sheet!("widget-card-disk.css", "../../styles/cards/disk.css"),
+	sheet!("widget-card-network.css", "../../styles/cards/network.css"),
+	sheet!("widget-card-load.css", "../../styles/cards/load.css"),
+	sheet!("widget-card-agents.css", "../../styles/cards/agents.css"),
+	sheet!("widget-card-clock.css", "../../styles/cards/clock.css"),
+	sheet!("widget-card-usage.css", "../../styles/cards/usage.css"),
 	sheet!("profiler.css", "../../styles/profiler.css"),
 	sheet!("screen.css", "../../styles/screen.css"),
 	sheet!("sqlite.css", "../../styles/sqlite.css"),

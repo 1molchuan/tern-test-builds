@@ -21,6 +21,7 @@ use crate::{
 		self, BlockKind, Headings, Layout, PaneHeaders, TabOrientation, ThemePref,
 		prompt::Part as PromptPart,
 	},
+	widgets::Look,
 };
 
 /// One-step font size change (px).
@@ -297,6 +298,8 @@ pub enum Command {
 	PaneHeaders(PaneHeaders),
 	/// Arrange, restyle, add and remove the widget bar's widgets.
 	EditWidgets,
+	/// How the widget bar sets its widgets apart.
+	WidgetLook(Look),
 	/// Pick the layout, material and density with a live preview.
 	InterfaceStyle,
 	/// Open a tab in a directory browsed from the focused pane's.
@@ -465,7 +468,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 219] = [
+	pub const ALL: [Self; 223] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::KeepQuick,
@@ -648,6 +651,10 @@ impl Command {
 		Self::PaneHeaders(PaneHeaders::Split),
 		Self::PaneHeaders(PaneHeaders::Always),
 		Self::EditWidgets,
+		Self::WidgetLook(Look::Plain),
+		Self::WidgetLook(Look::Pills),
+		Self::WidgetLook(Look::Outline),
+		Self::WidgetLook(Look::Divided),
 		Self::InterfaceStyle,
 		Self::Screenshot,
 		Self::Fps,
@@ -831,6 +838,10 @@ impl Command {
 			Self::PaneHeaders(PaneHeaders::Split) => "Pane headers: When split",
 			Self::PaneHeaders(PaneHeaders::Always) => "Pane headers: Always",
 			Self::EditWidgets => "Edit widgets…",
+			Self::WidgetLook(Look::Plain) => "Widget bar style: Plain",
+			Self::WidgetLook(Look::Pills) => "Widget bar style: Pills",
+			Self::WidgetLook(Look::Outline) => "Widget bar style: Outline",
+			Self::WidgetLook(Look::Divided) => "Widget bar style: Divided",
 			Self::InterfaceStyle => "Change interface style…",
 			Self::GotoDirectory => "Go to directory…",
 			Self::InsertPath => "Insert path…",
@@ -1086,6 +1097,10 @@ impl Command {
 			Self::PaneHeaders(PaneHeaders::Split) => "pane_headers:split",
 			Self::PaneHeaders(PaneHeaders::Always) => "pane_headers:always",
 			Self::EditWidgets => "edit_widgets",
+			Self::WidgetLook(Look::Plain) => "widget_look:plain",
+			Self::WidgetLook(Look::Pills) => "widget_look:pills",
+			Self::WidgetLook(Look::Outline) => "widget_look:outline",
+			Self::WidgetLook(Look::Divided) => "widget_look:divided",
 			Self::InterfaceStyle => "interface_style",
 			Self::GotoDirectory => "goto_directory",
 			Self::InsertPath => "insert_path",
@@ -1340,6 +1355,7 @@ impl Command {
 			Self::FocusTabs => Icon::TabsH,
 			Self::PaneHeaders(_) => Icon::Layers,
 			Self::EditWidgets => Icon::Sliders,
+			Self::WidgetLook(_) => Icon::Sliders,
 			Self::InterfaceStyle => Icon::Layers,
 			Self::GotoDirectory => Icon::FolderGo,
 			Self::InsertPath => Icon::PathInsert,
@@ -1553,7 +1569,7 @@ impl Command {
 			Self::Devtools => {
 				cfg!(all(feature = "devtools", any(target_os = "macos", target_os = "linux", windows)))
 			},
-			Self::EditWidgets => super::widgets::has_bar(app),
+			Self::EditWidgets | Self::WidgetLook(_) => super::widgets::has_bar(app),
 			// The devtools' meter.
 			Self::Fps => cfg!(feature = "devtools"),
 			_ => true,
@@ -1567,6 +1583,7 @@ impl Command {
 			Self::PipStashAll => s.pips_hidden(),
 			Self::Tabs(tabs) => s.settings.tabs == tabs,
 			Self::PaneHeaders(heads) => s.settings.pane_headers == heads,
+			Self::WidgetLook(look) => s.settings.widget_look == look,
 			Self::SecureKeyboardEntry => s.settings.secure_keyboard_entry,
 			Self::Clawdi => s.settings.clawdi,
 			#[cfg(feature = "devtools")]
@@ -2034,6 +2051,7 @@ impl Command {
 				}
 			},
 			Self::PaneHeaders(heads) => s.set_pane_headers(heads),
+			Self::WidgetLook(look) => s.set_widget_look(look),
 			Self::EditWidgets => {
 				palette::close(app);
 				super::widgets::edit(app);

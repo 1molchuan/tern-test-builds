@@ -1,0 +1,20 @@
+# Widget cards: the AI usage card pinned above its widget (`widgets card usage:anthropic`), from
+# fixed data: Claude's six accounts pooled over 5h, 7d and the Fable meter, each window's bar with a
+# tick per account; then every account's row (its 5h, 7d and Fable cells, the one that stops it first
+# tinted, three spent); then an account with only extra usage and one signed out. The bar widget
+# shows Fable beside 5h and 7d and no refresh button (the card's head has it).
+size 1280 800
+ready
+widgets fixture
+widgets set cwd git spacer cpu memory usage:anthropic usage:openai-codex usage:github-copilot clock
+widgets card usage:anthropic
+wait 400
+shot widgets-card-usage
+# Codex: three accounts on one metered window, one more without usage.
+widgets card usage:openai-codex
+wait 400
+shot widgets-card-usage-codex
+# Copilot: a single account, its window counted in requests.
+widgets card usage:github-copilot
+wait 400
+shot widgets-card-usage-copilot

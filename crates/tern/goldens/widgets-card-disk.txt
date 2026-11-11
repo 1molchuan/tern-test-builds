@@ -1,0 +1,13 @@
+# Widget cards: the Disk card pinned above its widget (`widgets card disk`):
+# the home volume's name with its file system and medium, the space left
+# over a gauge of the space used, the disk's read and write rates over the
+# last minute, the other volumes a person mounted (an external drive, a
+# nearly full archive disk tinted bad, a read-only installer image), and the
+# volume sharing home's space in the foot with the Storage settings button.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd git spacer cpu memory disk clock
+widgets card disk
+wait 400
+shot widgets-card-disk

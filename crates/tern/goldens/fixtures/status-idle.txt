@@ -1,0 +1,1 @@
+\e]2;📚 DOCS: Document the widget bar\a\e]7501;state=idle:app=omp\a> \e[?25h

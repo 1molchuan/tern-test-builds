@@ -116,6 +116,7 @@ impl Gpu {
 			device,
 			procs: HashMap::new(),
 			rest: Usage { busy: Some(0.0), memory: Some(0) },
+			..Reading::default()
 		};
 		for &(pid, started) in procs {
 			let fds = self.procs.entry(pid).or_insert_with(|| Fds::new(started));

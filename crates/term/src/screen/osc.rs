@@ -175,6 +175,15 @@ impl Screen {
 		self.command_running
 	}
 
+	/// Where the last command the shell started (`OSC 133;C`) began its
+	/// output: an absolute row, counted as [`Screen::lines_pushed`] counts
+	/// (the live screen's top row is `lines_pushed()`), so a viewer can
+	/// scroll back to it while the scrollback keeps it.
+	#[must_use]
+	pub const fn command_row(&self) -> Option<u64> {
+		self.command_row
+	}
+
 	/// The progress the running program reported with `OSC 9;4` (state and
 	/// percent) until it clears it, its shell command ends (`OSC 133;D`, as
 	/// [`Event::CommandFinished`] tells the embedder) or a hard reset.
@@ -500,6 +509,7 @@ impl Screen {
 				// The bar stays live over the command; updates stop.
 				self.prompt_bar_command();
 				self.grid[self.cursor.row].prompt = Prompt::Output;
+				self.command_row = Some(self.pushed + self.cursor.row as u64);
 				let (cmdline, expanded) = params
 					.filter(|params| params.starts_with(b"cmdline"))
 					.map_or_else(

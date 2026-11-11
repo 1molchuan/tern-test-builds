@@ -309,19 +309,18 @@ fn clock(now: Timestamp) -> Meter {
 
 /// Provider `id`'s usage widget in `style`: its logo, the fullest window's
 /// gauge, each headline window's share and time to reset (`7% 28m · 33%
-/// 4d 3h`), every window in the tooltip, and a refresh button.
+/// 4d3h · Fab 69%`), every window in the tooltip. Its card
+/// (`cards::usage`) tells each account's and refreshes.
 fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
 	let feeds = &cx.app.widgets.feeds;
-	let busy = feeds.fetching();
 	let icon = Some(Glyph::Named(format!("provider:{id}")));
-	let action = Some((Act::Refresh, busy));
 	let Some(report) = &feeds.usage else {
 		let (text, title) = match &feeds.failed {
 			Some(why) => (String::from("—"), why.clone()),
 			None => (String::from("…"), String::from("Reading usage from omp…")),
 		};
 		let tone = Some(String::from("muted"));
-		return Face::Meter(Meter { icon, text, title, tone, action, ..Meter::default() }, style);
+		return Face::Meter(Meter { icon, text, title, tone, ..Meter::default() }, style);
 	};
 	let Some(p) = report.provider(id) else {
 		return Face::Blank(format!("{id} usage"));
@@ -332,23 +331,34 @@ fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
 		value: Some(peak),
 		text: usage_text(p, cx.now),
 		title: usage_title(p, cx.now, feeds.failed.as_deref()),
-		level: level(peak, (0.75, 0.9)),
-		action,
+		level: level(peak, (0.75, 1.0)),
 		..Meter::default()
 	};
 	Face::Meter(meter, style)
 }
 
 /// A provider's headline windows: each one's share, then its time to reset
-/// (else its name): `7% 28m · 33% 4d 3h`.
+/// (else its name): `7% 28m · 33% 4d3h`. A meter beside the plain windows
+/// goes by its name and leaves out a reset its plain window of the same
+/// length already tells (`… · 80% 1h21m · Fab 69%`).
 pub fn usage_text(p: &Provider, now: Timestamp) -> String {
-	p.headline()
+	let headline = p.headline();
+	headline
 		.iter()
 		.map(|w| {
-			let when = w
-				.resets
-				.map_or_else(|| w.label.clone(), |at| crate::usage::left(at, now));
-			format!("{} {when}", percent(w.used))
+			let pct = percent(w.used);
+			let when = w.resets.map(|at| crate::usage::left(at, now));
+			let name = p.window_name(w, true);
+			if w.meter.is_none() || name == w.label {
+				return format!("{pct} {}", when.unwrap_or_else(|| w.label.clone()));
+			}
+			let told = headline
+				.iter()
+				.any(|o| o.meter.is_none() && o.duration == w.duration && o.resets == w.resets);
+			match when {
+				Some(when) if !told => format!("{name} {pct} {when}"),
+				_ => format!("{name} {pct}"),
+			}
 		})
 		.collect::<Vec<_>>()
 		.join(" · ")
@@ -361,7 +371,7 @@ fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>) -> String {
 	let mut out = format!("{} usage, as omp reports it", p.name);
 	for w in &p.windows {
 		let name = match &w.meter {
-			Some(meter) => format!("{} ({meter})", w.label),
+			Some(_) => format!("{} ({})", w.label, p.window_name(w, false)),
 			None => w.label.clone(),
 		};
 		let _ = write!(out, "\n{name}: {} used", percent(w.used));
@@ -427,12 +437,24 @@ mod tests {
 	fn usage_says_each_window_by_its_reset_else_its_name() {
 		let now = Timestamp::UNIX_EPOCH;
 		let soon = now.checked_add(jiff::SignedDuration::from_mins(28)).ok();
-		let p = Provider {
-			id:      String::from("anthropic"),
-			name:    String::from("Claude"),
-			windows: vec![window("5h", 0.0, None), window("7d", 0.334, soon)],
+		let mut p = Provider {
+			id:       String::from("anthropic"),
+			name:     String::from("Claude"),
+			windows:  vec![window("5h", 0.0, None), window("7d", 0.334, soon)],
+			accounts: Vec::new(),
+			quiet:    Vec::new(),
 		};
 		assert_eq!(usage_text(&p, now), "0% 5h · 33% 28m");
+		// A meter beside them by name, its reset only when its own.
+		let fable =
+			|resets| Window { meter: Some(String::from("fable")), ..window("7d", 0.69, resets) };
+		p.windows.push(fable(soon));
+		assert_eq!(usage_text(&p, now), "0% 5h · 33% 28m · Fab 69%");
+		p.windows[2] = fable(None);
+		assert_eq!(usage_text(&p, now), "0% 5h · 33% 28m · Fab 69%");
+		let later = now.checked_add(jiff::SignedDuration::from_hours(26)).ok();
+		p.windows[2] = fable(later);
+		assert_eq!(usage_text(&p, now), "0% 5h · 33% 28m · Fab 69% 1d2h");
 	}
 
 	#[test]

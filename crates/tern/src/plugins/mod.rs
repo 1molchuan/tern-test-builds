@@ -578,6 +578,20 @@ pub struct Segment {
 	pub command: Option<String>,
 }
 
+/// A plugin with a `tern.chrome.status` formatter, as the `status`
+/// widget's card names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusSource {
+	/// The plugin's id ([`Segment::plugin`]).
+	pub id:     String,
+	/// Its manifest name.
+	pub name:   String,
+	/// Its manifest icon's name, if it has one.
+	pub icon:   Option<String>,
+	/// Whether its formatter is paused for running over its budget.
+	pub paused: bool,
+}
+
 /// A widget a plugin offers the widget bar (`tern.chrome.widget`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WidgetDecl {
@@ -920,6 +934,11 @@ impl Window {
 
 	/// No formatter adds status segments.
 	pub const fn status(&self, _: &PaneInput) -> Vec<Segment> {
+		Vec::new()
+	}
+
+	/// No plugin has a status formatter.
+	pub const fn status_sources(&self) -> Vec<StatusSource> {
 		Vec::new()
 	}
 

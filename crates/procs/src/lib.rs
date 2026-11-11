@@ -7,8 +7,9 @@
 //! one.
 //!
 //! [`Vitals`] are the machine-wide figures alone (CPU, memory, GPU, home
-//! volume, network rates, load) without the process table, so far cheaper to
-//! take; a [`VitalsMonitor`] samples them on its own thread like [`Monitor`].
+//! volume, network rates, load; on macOS what memory holds and its pressure)
+//! without the process table, so far cheaper to take; a [`VitalsMonitor`]
+//! samples them on its own thread like [`Monitor`].
 //!
 //! GPU figures come from the platform's own accounting: the `IOAccelerator`
 //! registry on macOS, DRM fdinfo on Linux, PDH GPU counters on Windows. Values
@@ -49,14 +50,16 @@ mod threads;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod users;
 mod vitals;
+#[cfg(target_os = "macos")]
+mod vm;
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use monitor::Monitor;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use sampler::Sampler;
-pub use vitals::Vitals;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use vitals::VitalsMonitor;
+pub use vitals::{MemoryParts, Pressure, Tasks, Vitals};
 
 /// Whether this target can sample processes ([`Sampler`] and [`Monitor`]
 /// exist).

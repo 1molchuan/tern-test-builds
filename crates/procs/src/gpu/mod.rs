@@ -42,6 +42,10 @@ pub struct Reading {
 	pub procs:  HashMap<u32, Usage>,
 	/// Usage of the processes missing from `procs`.
 	pub rest:   Usage,
+	/// Bytes of memory the GPU has in use, where the platform tells.
+	pub memory: Option<u64>,
+	/// The GPU's cores, where the platform tells.
+	pub cores:  Option<u32>,
 }
 
 impl Reading {

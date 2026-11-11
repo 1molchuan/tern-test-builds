@@ -113,7 +113,7 @@ impl Gpu {
 			.into_values()
 			.reduce(f64::max)
 			.map(|p| p.min(100.0) as f32);
-		Reading { device: Some(device.unwrap_or(0.0)), procs, rest }
+		Reading { device: Some(device.unwrap_or(0.0)), procs, rest, ..Reading::default() }
 	}
 }
 

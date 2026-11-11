@@ -5,8 +5,7 @@
 //!
 //! DOM: `.wg[data-widget][data-style]` holding, by face:
 //! - a meter: `span.wg-ico` (its icon), the style's gauge (`.wg-bar >
-//!   .wg-fill`, `svg.wg-ring`, `svg.wg-graph`), `span.wg-v` (its text), and a
-//!   `button.wg-act` when it has an action of its own (usage: refresh);
+//!   .wg-fill`, `svg.wg-ring`, `svg.wg-graph`) and `span.wg-v` (its text);
 //!   `data-level` (`warn`, `bad`) as it fills, `data-tone` and `data-plugin`
 //!   for a plugin's;
 //! - the directory: `span.wg-v`;
@@ -53,14 +52,14 @@ impl Glyph {
 	}
 }
 
-/// What a click on a meter (or its action button) does.
+/// What a click on a meter (or a button of its card) does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Act {
 	/// Runs an action by name (a plugin widget's `command`).
 	Command(String),
 	/// Focuses agent pane `.0` (the Agents widget).
 	Focus(u64),
-	/// Fetches provider usage afresh (the usage widgets' refresh button).
+	/// Fetches provider usage afresh (the usage cards' refresh button).
 	Refresh,
 }
 
@@ -84,9 +83,6 @@ pub struct Meter {
 	pub level:  Option<&'static str>,
 	/// What a click on it does.
 	pub click:  Option<Act>,
-	/// Its trailing action button (usage: refresh), and whether that works
-	/// now (spins).
-	pub action: Option<(Act, bool)>,
 	/// The plugin it comes from (`data-plugin`).
 	pub plugin: Option<String>,
 }
@@ -162,13 +158,11 @@ pub enum Parts {
 pub struct MeterParts {
 	/// The icon's slot (`span.wg-ico`, its svg remounted when the icon
 	/// changes).
-	ico:    NodeId,
+	ico:   NodeId,
 	/// The gauge: a bar's fill, a ring's arc, a graph's `[area, line]`.
-	gauge:  Gauge,
+	gauge: Gauge,
 	/// `span.wg-v`.
-	text:   NodeId,
-	/// `button.wg-act`.
-	action: Option<NodeId>,
+	text:  NodeId,
 }
 
 /// A meter's gauge.
@@ -187,9 +181,7 @@ enum Gauge {
 /// Whether `parts` (mounted for `was`) can show `face` in place.
 fn fits(was: &Face, face: &Face) -> bool {
 	match (was, face) {
-		(Face::Meter(a, sa), Face::Meter(b, sb)) => {
-			sa == sb && a.action.is_some() == b.action.is_some()
-		},
+		(Face::Meter(_, sa), Face::Meter(_, sb)) => sa == sb,
 		_ => std::mem::discriminant(was) == std::mem::discriminant(face),
 	}
 }
@@ -237,7 +229,7 @@ fn mount(ui: &mut Ui<super::Tern>, root: NodeId, face: &Face) -> Parts {
 			Parts::Run { run: r.root, dot, say: r.say }
 		},
 		Face::Segments(_) => Parts::Segments,
-		Face::Meter(meter, style) => {
+		Face::Meter(_, style) => {
 			let ico = ui!(ui, root => <span class="wg-ico" aria-hidden="true"/>).root;
 			let gauge = match style {
 				Style::Text => Gauge::None,
@@ -268,18 +260,7 @@ fn mount(ui: &mut Ui<super::Tern>, root: NodeId, face: &Face) -> Parts {
 				},
 			};
 			let text = ui!(ui, root => <span class="wg-v"/>).root;
-			let action = meter.action.as_ref().map(|_| {
-				let b = ui!(ui, root =>
-					<button class="wg-act" aria-label="Refresh usage" title="Ask omp for usage again"><i:refresh/></button>
-				)
-				.root;
-				ui.on(b, EventKind::Click, |app: &mut super::Tern, ev| {
-					ev.stop();
-					super::act(app, &Act::Refresh);
-				});
-				b
-			});
-			Parts::Meter(MeterParts { ico, gauge, text, action })
+			Parts::Meter(MeterParts { ico, gauge, text })
 		},
 	}
 }
@@ -329,11 +310,8 @@ fn meter_into(
 ) {
 	if old.is_none_or(|o| o.icon != m.icon) {
 		ui.clear_children(p.ico);
-		if let Some(icon) = m.icon.as_ref().and_then(Glyph::icon) {
-			// A brand logo comes sized to its viewBox: the sheet sizes
-			// every icon alike instead.
-			let svg = Component::<super::Tern>::mount(icon, ui, p.ico).root;
-			ui.style(svg).clear(Property::Width).clear(Property::Height);
+		if let Some(glyph) = &m.icon {
+			glyph_into(ui, p.ico, glyph);
 		}
 		ui.toggle_class(p.ico, "none", m.icon.is_none());
 	}
@@ -373,17 +351,24 @@ fn meter_into(
 		Some(plugin) => ui.set_attr(root, "data-plugin", plugin.clone()),
 		None => ui.remove_attr(root, "data-plugin"),
 	}
-	if let (Some(button), Some((_, busy))) = (p.action, &m.action) {
-		ui.toggle_class(button, "busy", *busy);
-	}
 	// A widget a click acts on is a button (outside the editor, which
-	// takes its clicks: `super::slot_click`).
+	// takes its clicks: `super::slot_click`), as is one a click shows the
+	// card of (`.carded`).
 	let on = m.click.is_some();
 	ui.toggle_class(root, "on", on);
 	if on {
 		ui.set_attr(root, "role", "button");
-	} else if !super::editing_root(ui, root) {
+	} else if !super::editing_root(ui, root) && !ui.has_class(root, "carded") {
 		ui.remove_attr(root, "role");
+	}
+}
+
+/// Mounts `glyph`'s icon into `host`, sized by the sheet: a brand logo
+/// comes sized to its viewBox, so its own size is cleared.
+pub fn glyph_into(ui: &mut Ui<super::Tern>, host: NodeId, glyph: &Glyph) {
+	if let Some(icon) = glyph.icon() {
+		let svg = Component::<super::Tern>::mount(icon, ui, host).root;
+		ui.style(svg).clear(Property::Width).clear(Property::Height);
 	}
 }
 

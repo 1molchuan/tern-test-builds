@@ -1,0 +1,19 @@
+# Widget cards: the Clock card pinned above its widget (`widgets card clock`):
+# the time to the second, the date and week, the zone (UTC headless), this
+# month's calendar with week numbers and today marked, the instant as ISO
+# 8601 and Unix seconds (a click copies), and the day of the year.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd git spacer cpu memory clock
+widgets card clock
+wait 400
+shot widgets-card-clock
+# The next month: the dot back to this one lights.
+click .wgc-clock-next
+wait 200
+shot widgets-card-clock-next
+# A click on the ISO 8601 row copies it; the foot says so.
+click .wgc-clock-row
+wait 200
+shot widgets-card-clock-copied

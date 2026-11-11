@@ -1,16 +1,21 @@
 //! The AI providers' usage limits as omp reports them (`omp usage --json`),
-//! for the widget bar's `usage:<provider>` widgets ([`crate::widgets`]).
+//! for the widget bar's `usage:<provider>` widgets ([`crate::widgets`]) and
+//! their cards.
 //!
 //! omp pools each provider's accounts into `capacity` windows (how many
 //! accounts' worth of a window is spent) and lists every account's limits in
 //! `reports`. A [`Window`] is one pooled window, its reset taken from the
 //! matching limits; a provider omp has no capacity for gets windows averaged
-//! from its limits instead. `Fetcher` runs omp off the window's thread.
+//! from its limits instead. Each [`Account`] keeps its own limit in every
+//! window it has one in (a [`Cell`]), so a card can tell which account is
+//! spent and when it comes back; accounts omp knows but has no usage for
+//! (none reported, credentials it disabled) are [`Quiet`]. `Fetcher` runs
+//! omp off the window's thread.
 
 use std::time::Duration;
 
 use jiff::Timestamp;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use self::fetcher::Fetcher;
@@ -20,6 +25,8 @@ pub use self::fetcher::Fetcher;
 pub struct Report {
 	/// The providers with a window, by display name.
 	pub providers: Vec<Provider>,
+	/// When omp made it (`generatedAt`).
+	pub generated: Option<Timestamp>,
 }
 
 impl Report {
@@ -29,38 +36,63 @@ impl Report {
 	}
 }
 
-/// One provider's usage windows.
+/// One provider's usage windows and the accounts behind them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Provider {
 	/// omp's id for it (`anthropic`), as in the widget id `usage:<id>`.
-	pub id:      String,
+	pub id:       String,
 	/// What the widget calls it (`Claude`).
-	pub name:    String,
+	pub name:     String,
 	/// Its windows: omp's capacity order, else shortest first.
-	pub windows: Vec<Window>,
+	pub windows:  Vec<Window>,
+	/// The accounts that report limits, in omp's order.
+	pub accounts: Vec<Account>,
+	/// The accounts omp knows without usage to tell.
+	pub quiet:    Vec<Quiet>,
 }
 
 impl Provider {
-	/// The windows a compact widget shows: those without a meter (all of
-	/// them when every one has a meter); of them the timed ones (shortest
-	/// first) when any, else all.
-	pub fn headline(&self) -> Vec<&Window> {
-		let unmetered = self.windows.iter().any(|w| w.meter.is_none());
-		let mut shown: Vec<&Window> = self
-			.windows
-			.iter()
-			.filter(|w| !unmetered || w.meter.is_none())
-			.collect();
-		if shown.iter().any(|w| w.duration.is_some()) {
-			shown.retain(|w| w.duration.is_some());
-			shown.sort_by_key(|w| w.duration);
+	/// The windows a compact widget shows, as indices into `windows`: the
+	/// timed ones, shortest first (a meter after the plain window as long
+	/// as it), else all of them.
+	pub fn columns(&self) -> Vec<usize> {
+		let mut shown: Vec<usize> = (0..self.windows.len()).collect();
+		if self.windows.iter().any(|w| w.duration.is_some()) {
+			shown.retain(|&i| self.windows[i].duration.is_some());
+			shown.sort_by_key(|&i| (self.windows[i].duration, self.windows[i].meter.is_some()));
 		}
 		shown
+	}
+
+	/// The windows a compact widget shows ([`Self::columns`]).
+	pub fn headline(&self) -> Vec<&Window> {
+		self
+			.columns()
+			.into_iter()
+			.map(|i| &self.windows[i])
+			.collect()
 	}
 
 	/// The fullest headline window's share (0 without one).
 	pub fn peak(&self) -> f32 {
 		self.headline().iter().map(|w| w.used).fold(0.0, f32::max)
+	}
+
+	/// What a widget or card calls window `w`: its meter's name (`Fable`;
+	/// `short`: its first three letters, `Fab`) when the provider has
+	/// windows without one too, else its label (`5h`).
+	pub fn window_name(&self, w: &Window, short: bool) -> String {
+		match &w.meter {
+			Some(meter) if self.windows.iter().any(|o| o.meter.is_none()) => {
+				let name = capitalized(meter);
+				if short {
+					name.chars().take(3).collect()
+				} else {
+					name
+				}
+			},
+			_ => w.label.clone(),
+		}
 	}
 }
 
@@ -80,6 +112,86 @@ pub struct Window {
 	pub resets:   Option<Timestamp>,
 	/// How many accounts it pools.
 	pub accounts: u32,
+}
+
+/// One account of a provider: who it is and its own limits.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Account {
+	/// Who it is: its email, else its login.
+	pub who:     Option<String>,
+	/// Its plan, as omp names it, in sentence case (`Max`, `Individual
+	/// pro`).
+	pub plan:    Option<String>,
+	/// When omp last asked the provider about it.
+	pub fetched: Option<Timestamp>,
+	/// Its own limit in each of the provider's windows, by index into
+	/// [`Provider::windows`]; `None` where it has none.
+	pub cells:   Vec<Option<Cell>>,
+}
+
+impl Account {
+	/// Which of windows `columns` stops it first: an exhausted one, else
+	/// the fullest one it has used.
+	pub fn binding(&self, columns: &[usize]) -> Option<usize> {
+		columns
+			.iter()
+			.filter_map(|&i| Some((i, self.cells.get(i)?.as_ref()?)))
+			.filter(|(_, c)| c.used > 0.0 || c.exhausted)
+			.max_by(|(_, a), (_, b)| {
+				a.exhausted
+					.cmp(&b.exhausted)
+					.then(a.used.total_cmp(&b.used))
+			})
+			.map(|(i, _)| i)
+	}
+
+	/// Whether any of windows `columns` is spent for it.
+	pub fn exhausted(&self, columns: &[usize]) -> bool {
+		columns.iter().any(|&i| {
+			self
+				.cells
+				.get(i)
+				.and_then(Option::as_ref)
+				.is_some_and(|c| c.exhausted)
+		})
+	}
+}
+
+/// One account's limit in one window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cell {
+	/// The share spent, 0–1 (its fullest limit's, when it has several).
+	pub used:      f32,
+	/// When it resets, if that is still to come.
+	pub resets:    Option<Timestamp>,
+	/// Whether it is spent: omp says so (`status: exhausted`), or it is
+	/// full.
+	pub exhausted: bool,
+	/// What it counts, when that is not a percentage (dollars, requests).
+	pub amount:    Option<Amount>,
+}
+
+/// A limit counted in a unit of its own: `used` of `limit` `unit`s.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Amount {
+	/// How much is spent.
+	pub used:  f64,
+	/// How much there is.
+	pub limit: f64,
+	/// What it counts (`usd`, `requests`, `tokens`), when omp knows.
+	pub unit:  Option<String>,
+}
+
+/// An account omp knows but reports no usage for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Quiet {
+	/// Who it is (its email), when omp says.
+	pub who:      Option<String>,
+	/// Whether it signs in with an API key.
+	pub key:      bool,
+	/// Why omp stopped using its credentials, when it did: it is signed
+	/// out until it logs in again.
+	pub disabled: Option<String>,
 }
 
 /// Why `omp usage --json`'s output does not read as a [`Report`].
@@ -103,7 +215,11 @@ pub fn parse(json: &[u8]) -> Result<Report, UsageError> {
 	let doc: Value = serde_json::from_slice(json)?;
 	let doc = doc.as_object().ok_or(UsageError::NotObject)?;
 	let now = doc.get("generatedAt").and_then(timestamp);
-	let limits = limits(doc);
+	let reports = doc
+		.get("reports")
+		.and_then(Value::as_array)
+		.map_or(&[][..], Vec::as_slice);
+	let limits = limits(reports);
 	let capacity = doc.get("capacity").and_then(Value::as_object);
 
 	let mut ids: Vec<&str> = capacity
@@ -123,30 +239,60 @@ pub fn parse(json: &[u8]) -> Result<Report, UsageError> {
 				Some(entries) => pooled(entries, &own, now),
 				None => derived(&own, now),
 			};
-			(!windows.is_empty()).then(|| Provider {
+			if windows.is_empty() {
+				return None;
+			}
+			let mut indices: Vec<usize> = reports
+				.iter()
+				.enumerate()
+				.filter(|(_, r)| r.get("provider").and_then(Value::as_str) == Some(id))
+				.map(|(i, _)| i)
+				.chain(own.iter().map(|l| l.account))
+				.collect();
+			indices.sort_unstable();
+			indices.dedup();
+			let accounts: Vec<Account> = indices
+				.into_iter()
+				.map(|i| {
+					let cells = windows
+						.iter()
+						.map(|(_, members)| cell(&own, members, i, now))
+						.collect();
+					account(reports[i].as_object(), cells)
+				})
+				.collect();
+			let quiet = quiet(doc, id, &accounts);
+			Some(Provider {
 				id: id.to_owned(),
 				name: display_name(id),
-				windows,
+				windows: windows.into_iter().map(|(w, _)| w).collect(),
+				accounts,
+				quiet,
 			})
 		})
 		.collect();
 	providers.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
-	Ok(Report { providers })
+	Ok(Report { providers, generated: now })
 }
 
-/// Time until `at` from `now`, as the widget says it: "4d 3h", "2h 5m",
-/// "12m", "<1m" (past: "now"). Units are whole and rounded down; from a day
-/// on the minutes are dropped.
+/// Time until `at` from `now`, as widgets and cards say it: "4d3h", "19d",
+/// "2h05m", "2h", "12m", "<1m" (past: "now"). Units are whole and rounded
+/// down; from a day on the minutes are dropped, and a second unit that is
+/// zero goes too.
 pub fn left(at: Timestamp, now: Timestamp) -> String {
 	let secs = at.duration_since(now).as_secs();
 	if secs <= 0 {
 		return String::from("now");
 	}
 	let (days, hours, minutes) = (secs / 86_400, secs % 86_400 / 3_600, secs % 3_600 / 60);
-	if days > 0 {
-		format!("{days}d {hours}h")
+	if days > 0 && hours > 0 {
+		format!("{days}d{hours}h")
+	} else if days > 0 {
+		format!("{days}d")
+	} else if hours > 0 && minutes > 0 {
+		format!("{hours}h{minutes:02}m")
 	} else if hours > 0 {
-		format!("{hours}h {minutes}m")
+		format!("{hours}h")
 	} else if minutes > 0 {
 		format!("{minutes}m")
 	} else {
@@ -172,12 +318,7 @@ fn display_name(id: &str) -> String {
 			return id
 				.split('-')
 				.filter(|word| !word.is_empty())
-				.map(|word| {
-					let mut chars = word.chars();
-					chars
-						.next()
-						.map_or_default(|first| first.to_uppercase().chain(chars).collect::<String>())
-				})
+				.map(capitalized)
 				.collect::<Vec<_>>()
 				.join(" ");
 		},
@@ -185,12 +326,28 @@ fn display_name(id: &str) -> String {
 	String::from(known)
 }
 
+/// `word` with its first letter upper-cased (`fable`: `Fable`).
+fn capitalized(word: &str) -> String {
+	let mut chars = word.chars();
+	chars
+		.next()
+		.map_or_default(|first| first.to_uppercase().chain(chars).collect())
+}
+
+/// A plan as omp names it, in sentence case (`individual_pro`:
+/// `Individual pro`).
+fn plan(name: &str) -> String {
+	capitalized(&name.replace(['_', '-'], " "))
+}
+
 /// One account's limit from `reports`, as much of it as windows use.
 struct Limit<'a> {
 	provider: &'a str,
+	/// The index of its report in `reports`: the account it is of.
+	account:  usize,
 	/// `scope.tier`: the meter it counts, if any.
 	tier:     Option<&'a str>,
-	/// `window.id`.
+	/// `window.id`, else `scope.windowId`.
 	id:       Option<&'a str>,
 	/// `window.label`.
 	label:    Option<&'a str>,
@@ -199,6 +356,10 @@ struct Limit<'a> {
 	resets:   Option<Timestamp>,
 	/// The share spent: `amount.usedFraction`, else `used / limit`.
 	used:     Option<f32>,
+	/// `status` (`ok`, `warning`, `exhausted`).
+	status:   Option<&'a str>,
+	/// `amount`, when it counts something other than percent.
+	amount:   Option<Amount>,
 }
 
 impl Limit<'_> {
@@ -216,25 +377,29 @@ impl Limit<'_> {
 }
 
 /// Every account's limits from `reports`.
-fn limits(doc: &Map<String, Value>) -> Vec<Limit<'_>> {
-	let reports = doc.get("reports").and_then(Value::as_array);
+fn limits(reports: &[Value]) -> Vec<Limit<'_>> {
 	reports
-		.into_iter()
-		.flatten()
-		.filter_map(Value::as_object)
-		.flat_map(|report| {
+		.iter()
+		.enumerate()
+		.filter_map(|(i, report)| Some((i, report.as_object()?)))
+		.flat_map(|(account, report)| {
 			let provider = report.get("provider").and_then(Value::as_str);
 			let limits = report.get("limits").and_then(Value::as_array);
 			limits
 				.into_iter()
 				.flatten()
-				.filter_map(move |limit| self::limit(provider, limit.as_object()?))
+				.filter_map(move |limit| self::limit(account, provider, limit.as_object()?))
 		})
 		.collect()
 }
 
-/// `limit` of `provider`'s report; `None` when it names no provider.
-fn limit<'a>(provider: Option<&'a str>, limit: &'a Map<String, Value>) -> Option<Limit<'a>> {
+/// `limit` of account `account`'s report of `provider`; `None` when it
+/// names no provider.
+fn limit<'a>(
+	account: usize,
+	provider: Option<&'a str>,
+	limit: &'a Map<String, Value>,
+) -> Option<Limit<'a>> {
 	let scope = limit.get("scope").and_then(Value::as_object);
 	let field = |object: Option<&'a Map<String, Value>>, key: &str| {
 		object.and_then(|o| o.get(key)).and_then(Value::as_str)
@@ -242,24 +407,122 @@ fn limit<'a>(provider: Option<&'a str>, limit: &'a Map<String, Value>) -> Option
 	let window = limit.get("window").and_then(Value::as_object);
 	let amount = limit.get("amount").and_then(Value::as_object);
 	let number = |key: &str| amount.and_then(|a| a.get(key)).and_then(Value::as_f64);
-	let used = number("usedFraction").or_else(|| {
-		let cap = number("limit").filter(|cap| *cap > 0.0)?;
-		Some(number("used")? / cap)
-	});
+	let cap = number("limit").filter(|cap| cap.is_finite() && *cap > 0.0);
+	let used = number("usedFraction").or_else(|| Some(number("used")? / cap?));
+	let unit = field(amount, "unit").filter(|u| !u.is_empty());
+	let counted = match (unit, cap, number("used").filter(|u| u.is_finite())) {
+		(Some("percent"), ..) | (_, None, _) | (_, _, None) => None,
+		(unit, Some(limit), Some(used)) => {
+			Some(Amount { used, limit, unit: unit.filter(|u| *u != "unknown").map(str::to_owned) })
+		},
+	};
 	Some(Limit {
 		provider: provider.or_else(|| field(scope, "provider"))?,
-		tier:     field(scope, "tier").filter(|t| !t.is_empty()),
-		id:       field(window, "id"),
-		label:    field(window, "label"),
+		account,
+		tier: field(scope, "tier").filter(|t| !t.is_empty()),
+		id: field(window, "id").or_else(|| field(scope, "windowId")),
+		label: field(window, "label"),
 		duration: window.and_then(|w| w.get("durationMs")).and_then(millis),
-		resets:   window.and_then(|w| w.get("resetsAt")).and_then(timestamp),
-		used:     used.filter(|u| u.is_finite()).map(|u| u as f32),
+		resets: window.and_then(|w| w.get("resetsAt")).and_then(timestamp),
+		used: used.filter(|u| u.is_finite()).map(|u| u as f32),
+		status: field(Some(limit), "status"),
+		amount: counted,
 	})
 }
 
+/// Account `account`'s cell in a window whose limits are `members`
+/// (indices into the provider's limits `own`): its fullest limit there.
+fn cell(
+	own: &[&Limit<'_>],
+	members: &[usize],
+	account: usize,
+	now: Option<Timestamp>,
+) -> Option<Cell> {
+	members
+		.iter()
+		.map(|&i| own[i])
+		.filter(|l| l.account == account)
+		.filter_map(|l| Some((l, l.used?)))
+		.max_by(|(_, a), (_, b)| a.total_cmp(b))
+		.map(|(l, used)| Cell {
+			used:      share(f64::from(used)),
+			resets:    l.resets.filter(|at| now.is_none_or(|now| *at > now)),
+			exhausted: l.status == Some("exhausted") || used >= 1.0,
+			amount:    l.amount.clone(),
+		})
+}
+
+/// The account of report `report`, its `cells` read.
+fn account(report: Option<&Map<String, Value>>, cells: Vec<Option<Cell>>) -> Account {
+	let meta = report
+		.and_then(|r| r.get("metadata"))
+		.and_then(Value::as_object);
+	let text = |key: &str| {
+		meta
+			.and_then(|m| m.get(key))
+			.and_then(Value::as_str)
+			.map(str::trim)
+			.filter(|s| !s.is_empty())
+	};
+	Account {
+		who: ["email", "login", "username"]
+			.into_iter()
+			.find_map(text)
+			.map(str::to_owned),
+		plan: text("planType").or_else(|| text("plan")).map(plan),
+		fetched: report.and_then(|r| r.get("fetchedAt")).and_then(timestamp),
+		cells,
+	}
+}
+
+/// Provider `id`'s accounts omp knows without usage: `accountsWithoutUsage`,
+/// then `disabledCredentials` (one entry per email), leaving out those
+/// that report usage among `accounts` all the same.
+fn quiet(doc: &Map<String, Value>, id: &str, accounts: &[Account]) -> Vec<Quiet> {
+	let entries = |key: &str| {
+		doc.get(key)
+			.and_then(Value::as_array)
+			.map_or(&[][..], Vec::as_slice)
+			.iter()
+			.filter_map(Value::as_object)
+			.filter(|e| e.get("provider").and_then(Value::as_str) == Some(id))
+			.collect::<Vec<_>>()
+	};
+	let text = |e: &Map<String, Value>, key: &str| {
+		e.get(key)
+			.and_then(Value::as_str)
+			.map(str::trim)
+			.filter(|s| !s.is_empty())
+			.map(str::to_owned)
+	};
+	let mut out: Vec<Quiet> = Vec::new();
+	for e in entries("accountsWithoutUsage") {
+		let who = text(e, "email");
+		let key = text(e, "type").as_deref() == Some("api_key");
+		out.push(Quiet { who, key, disabled: None });
+	}
+	for e in entries("disabledCredentials") {
+		let who = text(e, "email");
+		let why = text(e, "cause").unwrap_or_else(|| String::from("omp disabled its credentials"));
+		match out.iter_mut().find(|q| q.who.is_some() && q.who == who) {
+			Some(known) => known.disabled = Some(why),
+			None => {
+				let key = text(e, "type").as_deref() == Some("api_key");
+				out.push(Quiet { who, key, disabled: Some(why) });
+			},
+		}
+	}
+	out.retain(|q| q.who.is_none() || !accounts.iter().any(|a| a.who == q.who));
+	out
+}
+
 /// The windows of a provider's `capacity` entries, their resets from its
-/// limits `own`.
-fn pooled(entries: &[Value], own: &[&Limit<'_>], now: Option<Timestamp>) -> Vec<Window> {
+/// limits `own`, each with the limits it counts (indices into `own`).
+fn pooled(
+	entries: &[Value],
+	own: &[&Limit<'_>],
+	now: Option<Timestamp>,
+) -> Vec<(Window, Vec<usize>)> {
 	entries
 		.iter()
 		.filter_map(Value::as_object)
@@ -281,37 +544,40 @@ fn pooled(entries: &[Value], own: &[&Limit<'_>], now: Option<Timestamp>) -> Vec<
 				.get("meter")
 				.and_then(Value::as_str)
 				.filter(|m| !m.is_empty());
-			let counted: Vec<&Limit<'_>> = own
-				.iter()
-				.copied()
-				.filter(|l| l.counts(duration, word))
+			let counted: Vec<usize> = (0..own.len())
+				.filter(|&i| own[i].counts(duration, word))
 				.collect();
-			let metered = counted.iter().any(|l| l.tier == meter);
-			let resets = soonest(counted.into_iter().filter(|l| !metered || l.tier == meter), now);
-			Some(Window {
+			let metered = counted.iter().any(|&i| own[i].tier == meter);
+			let members: Vec<usize> = counted
+				.into_iter()
+				.filter(|&i| !metered || own[i].tier == meter)
+				.collect();
+			let resets = soonest(members.iter().map(|&i| own[i]), now);
+			let window = Window {
 				label: compact(duration, word),
 				duration: duration.map(Duration::from_millis),
 				meter: meter.map(str::to_owned),
 				used: share(spent / accounts as f64),
 				resets,
 				accounts: u32::try_from(accounts).unwrap_or(u32::MAX),
-			})
+			};
+			Some((window, members))
 		})
 		.collect()
 }
 
 /// A provider's windows from its limits `own` alone: those without a tier,
 /// grouped by window (its duration, else its id), shortest first and the
-/// untimed after.
-fn derived<'a>(own: &[&'a Limit<'a>], now: Option<Timestamp>) -> Vec<Window> {
+/// untimed after, each with its limits (indices into `own`).
+fn derived(own: &[&Limit<'_>], now: Option<Timestamp>) -> Vec<(Window, Vec<usize>)> {
 	/// What sets a limit's window apart: its duration, else its id.
 	#[derive(PartialEq)]
 	enum Key<'a> {
 		Timed(u64),
 		Named(&'a str),
 	}
-	let mut groups: Vec<(Key<'a>, &'a str, Vec<&'a Limit<'a>>)> = Vec::new();
-	for &limit in own {
+	let mut groups: Vec<(Key<'_>, &str, Vec<usize>)> = Vec::new();
+	for (i, limit) in own.iter().enumerate() {
 		let key = match (limit.duration, limit.id) {
 			(Some(ms), _) => Key::Timed(ms),
 			(None, Some(id)) => Key::Named(id),
@@ -321,8 +587,8 @@ fn derived<'a>(own: &[&'a Limit<'a>], now: Option<Timestamp>) -> Vec<Window> {
 			continue;
 		}
 		match groups.iter_mut().find(|(k, ..)| *k == key) {
-			Some((.., members)) => members.push(limit),
-			None => groups.push((key, limit.label.or(limit.id).unwrap_or_default(), vec![limit])),
+			Some((.., members)) => members.push(i),
+			None => groups.push((key, limit.label.or(limit.id).unwrap_or_default(), vec![i])),
 		}
 	}
 	groups.sort_by_key(|(key, ..)| match key {
@@ -336,15 +602,20 @@ fn derived<'a>(own: &[&'a Limit<'a>], now: Option<Timestamp>) -> Vec<Window> {
 				Key::Timed(ms) => Some(ms),
 				Key::Named(_) => None,
 			};
-			let total: f64 = members.iter().filter_map(|l| l.used).map(f64::from).sum();
-			Window {
+			let total: f64 = members
+				.iter()
+				.filter_map(|&i| own[i].used)
+				.map(f64::from)
+				.sum();
+			let window = Window {
 				label:    compact(duration, name),
 				duration: duration.map(Duration::from_millis),
 				meter:    None,
 				used:     share(total / members.len() as f64),
-				resets:   soonest(members.iter().copied(), now),
+				resets:   soonest(members.iter().map(|&i| own[i]), now),
 				accounts: u32::try_from(members.len()).unwrap_or(u32::MAX),
-			}
+			};
+			(window, members)
 		})
 		.collect()
 }
@@ -401,6 +672,124 @@ fn timestamp(value: &Value) -> Option<Timestamp> {
 		Value::String(s) => s.parse().ok(),
 		_ => None,
 	}
+}
+
+/// The usage `widgets fixture` lays out, as omp would report it at `now`
+/// (made up, read by [`parse`]): six Claude accounts pooled over 5h, 7d and
+/// the 7-day Fable meter (two of them spent on Fable, one on its week), a
+/// seventh with only extra usage and one signed out; three Codex accounts
+/// on its chat meter and one without usage; Copilot's and Grok's single
+/// accounts.
+pub fn fixture(now: Timestamp) -> Report {
+	const HOUR: i64 = 3_600_000;
+	const DAY: i64 = 24 * HOUR;
+	let base = now.as_millisecond();
+	let at = |minutes: i64| base + minutes * 60_000;
+	// A percent limit: `window` lasting `ms`, `used`, resetting in `resets`
+	// minutes (`None`: no reset known).
+	let limit = |provider: &str,
+	             window: &str,
+	             ms: i64,
+	             tier: Option<&str>,
+	             used: f64,
+	             resets: Option<i64>| {
+		let mut scope = json!({"provider": provider, "windowId": window});
+		if let Some(tier) = tier {
+			scope["tier"] = json!(tier);
+		}
+		let mut span = json!({"id": window, "label": window, "durationMs": ms});
+		if let Some(minutes) = resets {
+			span["resetsAt"] = json!(at(minutes));
+		}
+		let status = if used >= 1.0 {
+			"exhausted"
+		} else if used >= 0.9 {
+			"warning"
+		} else {
+			"ok"
+		};
+		json!({
+			"scope": scope,
+			"window": span,
+			"amount": {"usedFraction": used, "unit": "percent"},
+			"status": status,
+		})
+	};
+	let report = |provider: &str, email: Option<&str>, plan: &str, limits: Vec<Value>| {
+		json!({
+			"provider": provider,
+			"fetchedAt": at(-2),
+			"metadata": {"email": email, "planType": plan},
+			"limits": limits,
+		})
+	};
+	// A Claude account: its 5h (if any), 7d and Fable shares and resets.
+	let claude = |email: &str,
+	              plan: &str,
+	              five: Option<(f64, Option<i64>)>,
+	              week: (f64, i64),
+	              fable: (f64, i64)| {
+		let mut limits: Vec<Value> = five
+			.map(|(used, resets)| limit("anthropic", "5h", 5 * HOUR, None, used, resets))
+			.into_iter()
+			.collect();
+		limits.push(limit("anthropic", "7d", 7 * DAY, None, week.0, Some(week.1)));
+		limits.push(limit("anthropic", "7d", 7 * DAY, Some("fable"), fable.0, Some(fable.1)));
+		report("anthropic", Some(email), plan, limits)
+	};
+	let codex = |email: &str, plan: &str, used: f64, resets: i64| {
+		let week = limit("openai-codex", "7d", 7 * DAY, None, used, Some(resets));
+		report("openai-codex", Some(email), plan, vec![week])
+	};
+	let doc = json!({
+		"generatedAt": at(-2),
+		"capacity": {
+			"anthropic": [
+				{"window": "5h", "durationMs": 5 * HOUR, "accounts": 4, "usedAccounts": 0.55},
+				{"window": "7d", "durationMs": 7 * DAY, "accounts": 6, "usedAccounts": 4.84},
+				{"window": "7d", "durationMs": 7 * DAY, "meter": "fable", "accounts": 6, "usedAccounts": 4.12},
+				{"window": "extra", "accounts": 1, "usedAccounts": 0.100_945},
+			],
+			"openai-codex": [
+				{"window": "7d", "durationMs": 7 * DAY, "meter": "chat", "accounts": 3, "usedAccounts": 1.33},
+			],
+			"github-copilot": [{"window": "Monthly", "accounts": 1, "usedAccounts": 0.2747}],
+			"xai-oauth": [{"window": "7d", "durationMs": 7 * DAY, "accounts": 1, "usedAccounts": 0.03}],
+		},
+		"reports": [
+			claude("ada@example.com", "max", Some((0.13, Some(231))), (0.78, 2 * 1440 + 381), (0.51, 2 * 1440 + 381)),
+			claude("grace@hopper.dev", "max", Some((0.0, Some(299))), (0.81, 81), (1.0, 81)),
+			claude("alan@turing.io", "pro", None, (1.0, 981), (0.61, 981)),
+			claude("linus@example.org", "max", None, (0.74, 4 * 1440 + 120), (1.0, 4 * 1440 + 120)),
+			claude("edsger@example.com", "max", Some((0.42, Some(65))), (0.96, 3 * 1440 + 30), (0.88, 3 * 1440 + 30)),
+			claude("barbara@example.net", "pro", Some((0.0, None)), (0.55, 6 * 1440), (0.12, 6 * 1440)),
+			report("anthropic", Some("katherine@example.com"), "team", vec![json!({
+				"scope": {"provider": "anthropic", "windowId": "extra"},
+				"amount": {"used": 1009.45, "limit": 10000, "usedFraction": 0.100_945, "unit": "usd"},
+				"status": "ok",
+			})]),
+			codex("ada@example.com", "plus", 0.12, 5 * 1440),
+			codex("grace@hopper.dev", "pro", 0.81, 2 * 1440 + 300),
+			codex("joan@example.org", "plus", 0.40, 3 * 1440),
+			report("github-copilot", None, "individual_pro", vec![json!({
+				"scope": {"provider": "github-copilot", "tier": "individual_pro", "windowId": "monthly"},
+				"window": {"id": "monthly", "label": "Monthly", "resetsAt": at(19 * 1440)},
+				"amount": {"used": 412, "limit": 1500, "usedFraction": 0.2747, "unit": "requests"},
+				"status": "ok",
+			})]),
+			report("xai-oauth", Some("ada@example.com"), "supergrok", vec![
+				limit("xai-oauth", "1w", 7 * DAY, None, 0.03, Some(3 * 1440 + 240)),
+			]),
+		],
+		"accountsWithoutUsage": [
+			{"provider": "openai-codex", "type": "oauth", "email": "ken@example.com"},
+		],
+		"disabledCredentials": [
+			{"provider": "anthropic", "type": "oauth", "email": "margaret@example.com",
+			 "cause": "oauth refresh failed: invalid_grant"},
+		],
+	});
+	parse(doc.to_string().as_bytes()).unwrap_or_default()
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -573,7 +962,8 @@ mod tests {
 	const NOW: i64 = 1_800_000_000_000;
 
 	/// A trimmed `omp usage --json`: two Claude accounts, a Copilot and a
-	/// Codex account, and a provider omp has no capacity for.
+	/// Codex account, a provider omp has no capacity for, and accounts
+	/// without usage.
 	const SAMPLE: &str = r#"{
 		"generatedAt": 1800000000000,
 		"capacity": {
@@ -591,13 +981,14 @@ mod tests {
 			]
 		},
 		"reports": [
-			{"provider": "anthropic", "limits": [
+			{"provider": "anthropic", "fetchedAt": 1799999880000,
+			 "metadata": {"email": "ada@example.com", "planType": "max_20x"}, "limits": [
 				{"id": "anthropic:5h", "scope": {"provider": "anthropic", "windowId": "5h"},
 				 "window": {"id": "5h", "label": "5 Hour", "durationMs": 18000000, "resetsAt": 1800010800000},
 				 "amount": {"usedFraction": 0.5}},
 				{"id": "anthropic:7d", "scope": {"provider": "anthropic", "windowId": "7d"},
 				 "window": {"id": "7d", "label": "7 Day", "durationMs": 604800000, "resetsAt": 1799996400000},
-				 "amount": {"usedFraction": 1}},
+				 "amount": {"usedFraction": 0.97}, "status": "exhausted"},
 				{"id": "anthropic:7d:fable", "scope": {"provider": "anthropic", "windowId": "7d", "tier": "fable"},
 				 "window": {"id": "7d", "label": "7 Day", "durationMs": 604800000, "resetsAt": 1800007200000},
 				 "amount": {"usedFraction": 0.6}},
@@ -613,7 +1004,8 @@ mod tests {
 				{"id": "anthropic:7d:fable", "scope": {"provider": "anthropic", "windowId": "7d", "tier": "fable"},
 				 "window": {"id": "7d", "label": "7 Day", "durationMs": 604800000, "resetsAt": 1800018000000},
 				 "amount": {"usedFraction": 0.4}},
-				{"id": "anthropic:extra", "scope": {"provider": "anthropic"}, "amount": {"usedFraction": 0.1}}
+				{"id": "anthropic:extra", "scope": {"provider": "anthropic", "windowId": "extra"},
+				 "amount": {"used": 10, "limit": 100, "usedFraction": 0.1, "unit": "usd"}}
 			]},
 			{"provider": "github-copilot", "limits": [
 				{"id": "copilot:premium", "scope": {"provider": "github-copilot", "tier": "individual"},
@@ -644,6 +1036,15 @@ mod tests {
 			]},
 			{"provider": "ollama-cloud", "limits": []},
 			42
+		],
+		"accountsWithoutUsage": [
+			{"provider": "openai-codex", "type": "oauth", "email": "ken@example.com"},
+			{"provider": "anthropic", "type": "api_key"}
+		],
+		"disabledCredentials": [
+			{"provider": "openai-codex", "type": "oauth", "email": "ken@example.com", "cause": "token expired"},
+			{"provider": "openai-codex", "type": "oauth", "email": "joan@example.org"},
+			{"provider": "anthropic", "type": "oauth", "email": "ada@example.com", "cause": "stale"}
 		]
 	}"#;
 
@@ -701,17 +1102,107 @@ mod tests {
 	}
 
 	#[test]
-	fn headlines_skip_meters_and_prefer_timed_windows() {
+	fn headlines_prefer_timed_windows_a_meter_after_its_plain_one() {
 		let report = report();
 		let claude = report.provider("anthropic").expect("claude");
-		assert_eq!(labels(&claude.headline()), ["5h", "7d"]);
+		assert_eq!(claude.columns(), [0, 1, 2]);
+		assert_eq!(labels(&claude.headline()), ["5h", "7d", "7d"]);
 		assert!((claude.peak() - 1.0).abs() < f32::EPSILON);
+		// A meter is named apart only beside plain windows.
+		let names: Vec<String> = claude
+			.windows
+			.iter()
+			.map(|w| claude.window_name(w, true))
+			.collect();
+		assert_eq!(names, ["5h", "7d", "Fab", "extra"]);
+		assert_eq!(claude.window_name(&claude.windows[2], false), "Fable");
 		let copilot = report.provider("github-copilot").expect("copilot");
 		assert_eq!(labels(&copilot.headline()), ["Monthly"]);
 		// Every window metered: they all head.
 		let codex = report.provider("openai-codex").expect("codex");
 		assert_eq!(labels(&codex.headline()), ["7d"]);
+		assert_eq!(codex.window_name(&codex.windows[0], true), "7d");
 		assert!((codex.peak() - 0.4).abs() < 1e-6);
+	}
+
+	#[test]
+	fn accounts_keep_their_own_limit_in_each_window() {
+		let report = report();
+		let claude = report.provider("anthropic").expect("claude");
+		assert_eq!(claude.accounts.len(), 2);
+		let ada = &claude.accounts[0];
+		assert_eq!(ada.who.as_deref(), Some("ada@example.com"));
+		assert_eq!(ada.plan.as_deref(), Some("Max 20x"));
+		assert_eq!(ada.fetched, Timestamp::from_millisecond(NOW - 120_000).ok());
+		let cells: Vec<Option<(f32, Option<Timestamp>, bool)>> = ada
+			.cells
+			.iter()
+			.map(|c| c.as_ref().map(|c| (c.used, c.resets, c.exhausted)))
+			.collect();
+		// 7d: omp's status says spent; its past reset is dropped. No extra.
+		assert_eq!(cells, [
+			Some((0.5, at(3), false)),
+			Some((0.97, None, true)),
+			Some((0.6, at(2), false)),
+			None,
+		]);
+		assert_eq!(ada.binding(&claude.columns()), Some(1));
+		assert!(ada.exhausted(&claude.columns()));
+		let other = &claude.accounts[1];
+		assert_eq!((other.who.as_deref(), other.plan.as_deref()), (None, None));
+		assert!(other.cells[1].as_ref().is_some_and(|c| c.exhausted), "full is spent");
+		let extra = other.cells[3].as_ref().expect("its extra usage, by scope");
+		assert_eq!(
+			extra.amount,
+			Some(Amount { used: 10.0, limit: 100.0, unit: Some(String::from("usd")) })
+		);
+		// A limit counted in a unit of its own keeps it; percentages don't.
+		let copilot = report.provider("github-copilot").expect("copilot");
+		let premium = copilot.accounts[0].cells[0].as_ref().expect("premium");
+		assert_eq!(premium.amount, Some(Amount { used: 5.0, limit: 20.0, unit: None }));
+		assert_eq!(ada.cells[0].as_ref().and_then(|c| c.amount.clone()), None);
+	}
+
+	#[test]
+	fn quiet_accounts_merge_by_email_and_skip_reporting_ones() {
+		let report = report();
+		let codex = report.provider("openai-codex").expect("codex");
+		assert_eq!(codex.quiet, [
+			Quiet {
+				who:      Some(String::from("ken@example.com")),
+				key:      false,
+				disabled: Some(String::from("token expired")),
+			},
+			Quiet {
+				who:      Some(String::from("joan@example.org")),
+				key:      false,
+				disabled: Some(String::from("omp disabled its credentials")),
+			},
+		]);
+		// ada reports usage, signed out or not.
+		let claude = report.provider("anthropic").expect("claude");
+		assert_eq!(claude.quiet, [Quiet { who: None, key: true, disabled: None }]);
+	}
+
+	#[test]
+	fn the_fixture_reads_whole() {
+		let now = Timestamp::from_millisecond(NOW).expect("a valid time");
+		let report = fixture(now);
+		let names: Vec<&str> = report.providers.iter().map(|p| p.name.as_str()).collect();
+		assert_eq!(names, ["Claude", "Codex", "Copilot", "Grok"]);
+		let claude = report.provider("anthropic").expect("claude");
+		assert_eq!((claude.windows.len(), claude.accounts.len(), claude.quiet.len()), (4, 7, 1));
+		let spent = claude
+			.accounts
+			.iter()
+			.filter(|a| a.exhausted(&claude.columns()))
+			.count();
+		assert_eq!(spent, 3);
+		assert!(
+			claude.accounts[6].cells[3]
+				.as_ref()
+				.is_some_and(|c| c.amount.is_some())
+		);
 	}
 
 	#[test]
@@ -746,10 +1237,13 @@ mod tests {
 		assert_eq!(left(59), "<1m");
 		assert_eq!(left(60), "1m");
 		assert_eq!(left(3_599), "59m");
-		assert_eq!(left(3_600), "1h 0m");
-		assert_eq!(left(2 * 3_600 + 5 * 60 + 59), "2h 5m");
-		assert_eq!(left(86_399), "23h 59m");
-		assert_eq!(left(86_400), "1d 0h");
-		assert_eq!(left(4 * 86_400 + 3 * 3_600 + 59 * 60), "4d 3h");
+		assert_eq!(left(3_600), "1h");
+		assert_eq!(left(2 * 3_600 + 59), "2h");
+		assert_eq!(left(2 * 3_600 + 5 * 60 + 59), "2h05m");
+		assert_eq!(left(86_399), "23h59m");
+		assert_eq!(left(86_400), "1d");
+		assert_eq!(left(19 * 86_400 + 59 * 60), "19d");
+		assert_eq!(left(2 * 86_400 + 5 * 3_600), "2d5h");
+		assert_eq!(left(4 * 86_400 + 3 * 3_600 + 59 * 60), "4d3h");
 	}
 }

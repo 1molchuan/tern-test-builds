@@ -1,0 +1,1 @@
+\e]2;🔤 FONTS: Bisect the font regression\a\e]7501;state=error:app=omp:msg=UmF0ZSBsaW1pdGVkIGJ5IHRoZSBwcm92aWRlcjsgcmV0cnkgaW4gMiBtaW51dGVz\a\e[31mError\e[0m Rate limited by the provider\e[?25h

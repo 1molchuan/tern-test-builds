@@ -1263,6 +1263,10 @@ pub struct Settings {
 	/// the Directory widget, the pane headers drop the directory and branch.
 	#[serde(deserialize_with = "crate::widgets::lenient")]
 	pub widgets:                 Vec<crate::widgets::Placed>,
+	/// How the widget bar sets its widgets apart: plain by default, pills,
+	/// outlined or divided.
+	#[serde(deserialize_with = "crate::widgets::look_lenient")]
+	pub widget_look:             crate::widgets::Look,
 	/// tmux running in a pane has its status line drawn as Tern's own, in
 	/// the pane headers' look (`view::tmux`).
 	pub tmux_status:             bool,
@@ -1740,6 +1744,7 @@ impl Default for Settings {
 			system_traffic_lights: true,
 			pane_headers: PaneHeaders::default(),
 			widgets: Vec::new(),
+			widget_look: crate::widgets::Look::default(),
 			tmux_status: true,
 			material: Material::default(),
 			opacity: DEFAULT_OPACITY,

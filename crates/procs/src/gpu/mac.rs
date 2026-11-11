@@ -2,7 +2,9 @@
 //! clients (one per Metal device a process opened) carry their creator
 //! (`IOUserClientCreator`: "pid 123, name") and GPU time per command queue
 //! (`AppUsage`: dictionaries with `accumulatedGPUTime` in nanoseconds); the
-//! service's `PerformanceStatistics` carry `Device Utilization %`.
+//! service's `PerformanceStatistics` carry `Device Utilization %` and the
+//! memory the GPU has in use (`In use system memory`), the service itself its
+//! cores (`gpu-core-count`).
 //!
 //! The registry has no per-process GPU memory, so `memory` is always `None`.
 
@@ -58,7 +60,13 @@ impl Gpu {
 			})
 			.collect();
 		self.prev = registry.times;
-		Reading { device: registry.device, procs, rest: Usage { busy: Some(0.0), memory: None } }
+		Reading {
+			device: registry.device,
+			procs,
+			rest: Usage { busy: Some(0.0), memory: None },
+			memory: registry.memory,
+			cores: registry.cores,
+		}
 	}
 }
 
@@ -68,6 +76,10 @@ struct Registry {
 	device: Option<f32>,
 	/// Accumulated GPU nanoseconds per pid, summed over its clients and queues.
 	times:  HashMap<u32, u64>,
+	/// `In use system memory` summed over the accelerators.
+	memory: Option<u64>,
+	/// `gpu-core-count` summed over the accelerators.
+	cores:  Option<u32>,
 }
 
 /// An `IOKit` object handle released on drop.
@@ -112,6 +124,8 @@ fn read() -> Option<Registry> {
 
 	let stats_key = CFString::from_static_str("PerformanceStatistics");
 	let device_key = CFString::from_static_str("Device Utilization %");
+	let memory_key = CFString::from_static_str("In use system memory");
+	let cores_key = CFString::from_static_str("gpu-core-count");
 	let creator_key = CFString::from_static_str("IOUserClientCreator");
 	let usage_key = CFString::from_static_str("AppUsage");
 	let time_key = CFString::from_static_str("accumulatedGPUTime");
@@ -120,16 +134,24 @@ fn read() -> Option<Registry> {
 		*to = *from as c_char;
 	}
 
-	let mut registry = Registry { device: None, times: HashMap::new() };
+	let mut registry = Registry { device: None, times: HashMap::new(), memory: None, cores: None };
 	let mut found = false;
 	while let Some(service) = services.next() {
 		found = true;
-		let device = service
-			.property(&stats_key)
-			.and_then(|stats| dictionary(stats)?.get(&device_key))
-			.and_then(|v| v.downcast::<CFNumber>().ok()?.as_f64());
-		if let Some(device) = device {
+		let stats = service.property(&stats_key).and_then(dictionary);
+		let number = |key: &CFString| stats.as_ref()?.get(key)?.downcast::<CFNumber>().ok();
+		if let Some(device) = number(&device_key).and_then(|v| v.as_f64()) {
 			registry.device = Some(registry.device.unwrap_or(0.0).max(device as f32));
+		}
+		if let Some(bytes) = number(&memory_key).and_then(|v| v.as_i64()) {
+			registry.memory = Some(registry.memory.unwrap_or(0) + bytes.max(0) as u64);
+		}
+		let cores = service
+			.property(&cores_key)
+			.and_then(|v| v.downcast::<CFNumber>().ok()?.as_i64())
+			.and_then(|n| u32::try_from(n).ok());
+		if let Some(cores) = cores {
+			registry.cores = Some(registry.cores.unwrap_or(0) + cores);
 		}
 
 		let mut children = 0;

@@ -15,6 +15,8 @@ states or move a pane without clicking through menus.
 | `widgets set [ID[@STYLE]...]` | Fills the widget bar with these widgets, each in its style (`text`, `bar`, `ring`, `graph`) or its default; no ids empties it. |
 | `widgets edit [on\|off]` | Opens or closes the widget bar's editor; bare, opens it. |
 | `widgets fixture` | Feeds the meters, usage and clock widgets fixed data, so shots are deterministic. |
+| `widgets look plain\|pills\|outline\|divided` | Sets how the bar sets its widgets apart: an even space, soft pills, hairline outlines, or hairlines between them. |
+| `widgets card [ID]` | Pins the card of the bar's first widget `ID` (as a click on it does), settling once what the card reads in the background arrived; bare, hides the card. |
 | `pane-headers never\|split\|always` | Shows no pane headers, headers only in split tabs, or headers on every pane. |
 | `style rail\|float\|tiles\|studio\|glass\|clear\|solid\|islands\|compact` | Keeps a layout, material or density choice. |
 | `cross-session-click switch\|stay` | Makes a single press on another session's tab switch to it or keep the current session. |

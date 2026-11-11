@@ -1,0 +1,12 @@
+# Widget cards: the Memory card pinned above its widget (`widgets card memory`):
+# the pressure badge, 25.9 GB of 36 GB with what is left, the bar split into
+# app, wired, compressed and cached files with its legend, the last 80 s of
+# use with its peak and swap, the five apps holding the most memory, and the
+# task manager button. Fixed data (`widgets fixture`).
+size 1280 800
+ready
+widgets fixture
+widgets set cwd git spacer cpu memory clock
+widgets card memory
+wait 400
+shot widgets-card-memory

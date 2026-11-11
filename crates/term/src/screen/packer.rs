@@ -104,6 +104,12 @@ impl Packed {
 		packed
 	}
 
+	/// How many compressed bytes the page takes; `None` while its job still
+	/// packs it.
+	pub(super) fn packed_len(&self) -> Option<usize> {
+		self.bytes.get().map(|bytes| bytes.len())
+	}
+
 	/// The packed lines, uncompressed (waiting for live work).
 	///
 	/// # Errors

@@ -5,6 +5,8 @@
 //! [`addresses`] reads every IPv4 and IPv6 address of every interface, in the
 //! system's order, with the interface's name and whether it is up.
 //! `system_https_proxy` reads System Settings' "Secure web proxy (HTTPS)".
+//! [`primary`] names the interface the default route goes through, its kind
+//! and its router.
 
 #[cfg(unix)]
 use std::ffi::CStr;
@@ -236,4 +238,167 @@ pub fn system_https_proxy() -> Option<(String, String)> {
 				.join(",")
 		});
 	Some((proxy, bypass))
+}
+
+/// What kind of link an interface is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkKind {
+	/// Wi-Fi.
+	WiFi,
+	/// A cable: Ethernet, Thunderbolt, USB.
+	Ethernet,
+	/// A cellular modem.
+	Cellular,
+	/// A tunnel: a VPN, WireGuard, Tailscale.
+	Vpn,
+	/// Something else (a bridge, an unknown driver).
+	Other,
+}
+
+/// The interface the system sends the internet's traffic through: the
+/// default route's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Primary {
+	/// The interface's name (`en0`, `wlan0`, `utun4`).
+	pub interface: String,
+	/// What kind of link it is.
+	pub kind:      LinkKind,
+	/// What the network settings call it (macOS: its service, `Wi-Fi`,
+	/// `Thunderbolt Ethernet`, a VPN's name); `None` where they name none.
+	pub label:     Option<String>,
+	/// The router the default route goes through, if it names one.
+	pub router:    Option<IpAddr>,
+}
+
+/// The interface the default route goes through, from the system's network
+/// state (macOS: the dynamic store's primary IPv4, else IPv6, service;
+/// Linux: `/proc/net/route` and `/sys/class/net`); `None` offline, or on a
+/// system this does not read (Windows). Cheap: no process, one IPC or two
+/// file reads.
+#[must_use]
+pub fn primary() -> Option<Primary> {
+	#[cfg(target_os = "macos")]
+	return primary_macos();
+	#[cfg(target_os = "linux")]
+	return primary_linux();
+	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+	None
+}
+
+/// Whether `interface` is a tunnel's name (`utun3`, `wg0`, `tailscale0`,
+/// `ppp0`).
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn tunnel(interface: &str) -> bool {
+	["utun", "ipsec", "ppp", "tun", "tap", "wg", "tailscale", "zt"]
+		.iter()
+		.any(|p| interface.starts_with(p))
+}
+
+/// [`primary`] from the dynamic store: `State:/Network/Global/IPv4` (or
+/// `IPv6`) names the primary interface, service and router; the service's
+/// setup names it and its hardware.
+#[cfg(target_os = "macos")]
+fn primary_macos() -> Option<Primary> {
+	use objc2_core_foundation::{CFDictionary, CFRetained, CFString, CFType};
+	use objc2_system_configuration::SCDynamicStore;
+	let dict = |key: &str| {
+		let value = SCDynamicStore::value(None, &CFString::from_str(key))?;
+		let dict = value.downcast::<CFDictionary>().ok()?;
+		// SAFETY: the network state and setup dictionaries map `CFString`
+		// keys (`kSCProp…`) to CF values.
+		Some(unsafe { CFRetained::cast_unchecked::<CFDictionary<CFString, CFType>>(dict) })
+	};
+	let text = |dict: &CFDictionary<CFString, CFType>, key: &'static str| {
+		dict
+			.get(&CFString::from_static_str(key))
+			.and_then(|value| value.downcast::<CFString>().ok())
+			.map(|s| s.to_string())
+			.filter(|s| !s.is_empty())
+	};
+	let global =
+		dict("State:/Network/Global/IPv4").or_else(|| dict("State:/Network/Global/IPv6"))?;
+	let interface = text(&global, "PrimaryInterface")?;
+	let router = text(&global, "Router").and_then(|r| r.parse().ok());
+	let service = text(&global, "PrimaryService");
+	let setup = service
+		.as_deref()
+		.and_then(|s| dict(&format!("Setup:/Network/Service/{s}/Interface")));
+	let label = service
+		.as_deref()
+		.and_then(|s| dict(&format!("Setup:/Network/Service/{s}")))
+		.and_then(|d| text(&d, "UserDefinedName"))
+		.or_else(|| setup.as_ref().and_then(|d| text(d, "UserDefinedName")));
+	let hardware = setup.as_ref().and_then(|d| text(d, "Hardware"));
+	let kind = setup.as_ref().and_then(|d| text(d, "Type"));
+	let kind = match (hardware.as_deref(), kind.as_deref()) {
+		(Some("AirPort"), _) => LinkKind::WiFi,
+		(Some("WWAN"), _) | (_, Some("WWAN")) => LinkKind::Cellular,
+		(_, Some("PPP" | "IPSec" | "VPN" | "L2TP")) => LinkKind::Vpn,
+		_ if tunnel(&interface) => LinkKind::Vpn,
+		(Some("Ethernet" | "FireWire" | "Modem"), _) | (_, Some("Ethernet")) => LinkKind::Ethernet,
+		_ => LinkKind::Other,
+	};
+	Some(Primary { interface, kind, label, router })
+}
+
+/// [`primary`] from `/proc/net/route`: the up default route with the lowest
+/// metric; its interface's kind from `/sys/class/net`.
+#[cfg(target_os = "linux")]
+fn primary_linux() -> Option<Primary> {
+	let routes = std::fs::read_to_string("/proc/net/route").ok()?;
+	let (interface, gateway) = default_route(&routes)?;
+	let sys = std::path::Path::new("/sys/class/net").join(&interface);
+	let kind = if sys.join("wireless").exists() || sys.join("phy80211").exists() {
+		LinkKind::WiFi
+	} else if tunnel(&interface) {
+		LinkKind::Vpn
+	} else if interface.starts_with("wwan") || interface.starts_with("rmnet") {
+		LinkKind::Cellular
+	} else if std::fs::read_to_string(sys.join("type")).is_ok_and(|t| t.trim() == "1") {
+		LinkKind::Ethernet
+	} else {
+		LinkKind::Other
+	};
+	Some(Primary { interface, kind, label: None, router: gateway.map(IpAddr::V4) })
+}
+
+/// The interface and gateway of the up default route with the lowest
+/// metric in a `/proc/net/route` table (hex fields in the kernel's byte
+/// order).
+#[cfg(any(target_os = "linux", test))]
+fn default_route(table: &str) -> Option<(String, Option<Ipv4Addr>)> {
+	/// `RTF_UP`.
+	const UP: u32 = 1;
+	table
+		.lines()
+		.skip(1)
+		.filter_map(|line| {
+			let f: Vec<&str> = line.split_whitespace().collect();
+			let hex = |i: usize| f.get(i).and_then(|v| u32::from_str_radix(v, 16).ok());
+			let (dest, gateway, flags) = (hex(1)?, hex(2)?, hex(3)?);
+			let metric: u32 = f.get(6)?.parse().ok()?;
+			(dest == 0 && flags & UP != 0).then(|| {
+				let gateway = (gateway != 0).then(|| Ipv4Addr::from(gateway.to_ne_bytes()));
+				(metric, f[0].to_owned(), gateway)
+			})
+		})
+		.min_by_key(|(metric, ..)| *metric)
+		.map(|(_, interface, gateway)| (interface, gateway))
+}
+
+#[cfg(test)]
+mod route_tests {
+	use super::*;
+
+	#[test]
+	fn default_route_takes_the_lowest_metric() {
+		let table = "Iface\tDestination\tGateway \
+		             \tFlags\tRefCnt\tUse\tMetric\tMask\neth0\t00000000\t0101A8C0\t0003\t0\t0\t600\\
+		             t00000000\nwlan0\t00000000\t0100000A\t0003\t0\t0\t100\t00000000\nwlan0\\
+		             t0000000A\t00000000\t0001\t0\t0\t100\t00FFFFFF\n";
+		assert_eq!(
+			default_route(table),
+			Some((String::from("wlan0"), Some(Ipv4Addr::new(10, 0, 0, 1))))
+		);
+	}
 }

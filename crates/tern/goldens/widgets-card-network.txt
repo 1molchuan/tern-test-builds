@@ -1,0 +1,17 @@
+# Widget cards: the Network card pinned above its widget (`widgets card network`), from fixed data:
+# download and upload now over a mirrored graph of the window (received above the axis, sent below,
+# its scale in the corner), the window's peak, average and traffic beside what the link moved since
+# boot, then the link (Wi-Fi · en0 in the header; its IP address with a copy button, its router, a
+# VPN's address) and the foot's cadence and Network settings button. Then the network widget as a
+# graph, its card above it.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd git spacer cpu memory network clock
+widgets card network
+wait 400
+shot widgets-card-network
+widgets set cwd git spacer cpu memory network@graph load clock
+widgets card network
+wait 400
+shot widgets-card-network-graph

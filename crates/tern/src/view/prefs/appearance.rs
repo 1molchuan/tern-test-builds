@@ -66,6 +66,7 @@ use crate::{
 		PointerShape, ReduceMotion, TAB_WIDTH_RANGE, TabOrientation, ThemePref, WEIGHT_RANGE,
 	},
 	view::{commands::Command, keymap},
+	widgets,
 };
 
 /// The gallery's tiles per row as laid out (`prefs.css`: three, four in a
@@ -257,6 +258,18 @@ pub fn build(app: &mut Tern) {
 				super::close(app);
 				crate::view::widgets::edit(app);
 			}}><i:sliders/>"Edit widgets…"</button>
+		);
+		let looks: Vec<(widgets::Look, &str)> =
+			widgets::Look::ALL.iter().map(|&l| (l, l.label())).collect();
+		segmented(
+			app,
+			sec,
+			"Widget bar style",
+			"How the bar sets its widgets apart: an even space, soft pills, hairline outlines, or \
+			 hairlines between them.",
+			&looks,
+			|s| s.widget_look,
+			|s, v| s.widget_look = v,
 		);
 	}
 	switch(

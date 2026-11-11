@@ -1,7 +1,7 @@
 //! The widget bar's model: the widgets a window shows along its foot
 //! ([`Settings::widgets`](crate::settings::Settings::widgets)), each drawn in
-//! a [`Style`], and the catalog they come from. The view draws and edits
-//! them (`view::widgets`).
+//! a [`Style`], the bar's [`Look`] (how it sets them apart), and the catalog
+//! they come from. The view draws and edits them (`view::widgets`).
 //!
 //! A widget is named by its id ([`Kind::of`]):
 //!
@@ -60,6 +60,62 @@ impl Style {
 			Self::Bar => "bar",
 			Self::Ring => "ring",
 			Self::Graph => "graph",
+		}
+	}
+}
+
+/// How the bar sets its widgets apart (`html.tn-wl-*`), whatever each
+/// draws: Settings › Appearance › Widget bar style, the editor's header, and
+/// the palette's Widget bar style commands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+	/// Bare on the bar, an even space apart.
+	#[default]
+	#[op("plain")]
+	Plain,
+	/// Each on a soft capsule.
+	#[op("pills")]
+	Pills,
+	/// Each in a hairline capsule.
+	#[op("outline")]
+	Outline,
+	/// Hairlines between them.
+	#[op("divided")]
+	Divided,
+}
+
+impl Look {
+	/// Every look, in the pickers' order.
+	pub const ALL: [Self; 4] = [Self::Plain, Self::Pills, Self::Outline, Self::Divided];
+
+	/// Its name in the pickers and the palette.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Plain => "Plain",
+			Self::Pills => "Pills",
+			Self::Outline => "Outline",
+			Self::Divided => "Divided",
+		}
+	}
+
+	/// The word settings and the pickers name it by.
+	pub const fn word(self) -> &'static str {
+		match self {
+			Self::Plain => "plain",
+			Self::Pills => "pills",
+			Self::Outline => "outline",
+			Self::Divided => "divided",
+		}
+	}
+
+	/// The `html` class the sheet reads.
+	pub const fn class(self) -> &'static str {
+		match self {
+			Self::Plain => "tn-wl-plain",
+			Self::Pills => "tn-wl-pills",
+			Self::Outline => "tn-wl-outline",
+			Self::Divided => "tn-wl-divided",
 		}
 	}
 }
@@ -391,6 +447,16 @@ pub fn lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Placed>, D::Error>
 		.filter_map(|entry| Placed::deserialize(entry).ok())
 		.filter(|w| !w.id.is_empty())
 		.collect())
+}
+
+/// [`Settings::widget_look`](crate::settings::Settings::widget_look) read
+/// leniently: a word this build does not know is the default.
+///
+/// # Errors
+/// Only when `d` itself fails to produce a value.
+pub fn look_lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Look, D::Error> {
+	let value = Value::deserialize(d)?;
+	Ok(Look::deserialize(value).unwrap_or_default())
 }
 
 /// [`Placed::style`] read leniently: a word this build does not know is the

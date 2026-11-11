@@ -1399,6 +1399,15 @@ impl Line {
 		self.len_bound().min(len)
 	}
 
+	/// Bytes the row's cell buffer takes on the heap, its spare capacity
+	/// included.
+	pub(crate) fn heap_bytes(&self) -> usize {
+		// SAFETY: as in `Line::buffer`: no mutable borrow of the buffer is
+		// alive, and this shared one ends here.
+		let capacity = unsafe { (*self.cells.get()).capacity() };
+		capacity * size_of::<Cell>()
+	}
+
 	/// The row's cells.
 	pub(crate) fn cells(&self) -> &[Cell] {
 		let cells = self.buffer();

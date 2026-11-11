@@ -19,8 +19,12 @@
 //! it to rearrange, or out of it to remove it; a widget's menu picks its
 //! style. A secondary click on the bar opens the same menu outside it.
 //!
+//! Outside the editor, the pointer resting on a widget (or a click on it)
+//! shows its card above it ([`cards`]): what the widget sums up, in full.
+//!
 //! Styles: `styles/widgets.css`.
 
+mod cards;
 mod draw;
 mod edit;
 mod face;
@@ -46,7 +50,7 @@ pub use self::{
 use super::{Tern, keymap, menus};
 use crate::{
 	plugins::PaneInput,
-	widgets::{Builtin, Kind, Placed, Style, USAGE_STYLES},
+	widgets::{Builtin, Kind, Look, Placed, Style, USAGE_STYLES},
 };
 
 /// The widget bar: its elements, the widgets it shows, and their feeds.
@@ -68,6 +72,8 @@ pub struct Widgets {
 	pub feeds: Feeds,
 	/// The editor, while it is open.
 	editor:    Option<edit::Editor>,
+	/// The widgets' cards.
+	cards:     cards::Cards,
 }
 
 /// One widget in the bar.
@@ -101,6 +107,7 @@ pub fn mount(app: &mut Tern) {
 	ui.set_retention(r.root, Retention::FRAGMENT);
 	ui.on(r.root, EventKind::PointerDown, bar_press);
 	edit::attach(ui, r.root);
+	cards::attach(ui, r.root);
 	app.widgets.bar = r.root;
 	app.widgets.row = r.row;
 	app.widgets.empty = r.empty;
@@ -123,9 +130,10 @@ pub const fn bar(app: &Tern) -> NodeId {
 }
 
 /// Takes what the feeds brought (the window's wake for the widgets) and
-/// shows it.
+/// shows it; while a card shows, the wake may be its own background job's
+/// ([`feeds::Feeds::wake`]), so the card reads again.
 pub fn poll(app: &mut Tern) {
-	if feeds::poll(app) {
+	if feeds::poll(app) || cards::shown(app).is_some() {
 		sync(app);
 	}
 }
@@ -147,6 +155,7 @@ pub fn sync(app: &mut Tern) {
 		return;
 	}
 	reconcile(app);
+	cards::sync(app);
 	let editing = editing(app);
 	let shows = bar && (!app.widgets.slots.is_empty() || editing);
 	let html = app.ui.root();
@@ -158,6 +167,10 @@ pub fn sync(app: &mut Tern) {
 	);
 	app.ui.toggle_class(html, "tn-w-cwd", cwd);
 	app.ui.toggle_class(html, "tn-w-git", git);
+	let look = app.session.settings.widget_look;
+	for each in Look::ALL {
+		app.ui.toggle_class(html, each.class(), each == look);
+	}
 	if shows {
 		draw_all(app, editing);
 	}
@@ -196,6 +209,7 @@ fn draw_all(app: &mut Tern, editing: bool) {
 		})
 		.flatten();
 	let now = stencil_ui::clock::now();
+	let mut card = cards::take(app);
 	let cx = Cx { app, facts: facts.as_ref(), decls: &decls, pane: pane.clone(), now };
 	let faces: Vec<Face> = app
 		.widgets
@@ -203,6 +217,7 @@ fn draw_all(app: &mut Tern, editing: bool) {
 		.iter()
 		.map(|s| face::named(app, face::face(&cx, &s.placed), &s.placed))
 		.collect();
+	let read = card.as_mut().is_some_and(|c| c.read(&cx));
 	let Tern { ui, widgets, .. } = app;
 	for (slot, face) in widgets.slots.iter_mut().zip(faces) {
 		if slot.face.as_ref() == Some(&face) {
@@ -212,8 +227,20 @@ fn draw_all(app: &mut Tern, editing: bool) {
 		ui.toggle_class(slot.root, "blank", face.blank());
 		slot.face = Some(face);
 	}
+	// A widget shown after another, with no space between them, is `.next`:
+	// the divided look draws a hairline before it.
+	let mut after = false;
+	for slot in &widgets.slots {
+		let space = matches!(slot.face, Some(Face::Spacer));
+		let shown = editing || !slot.face.as_ref().is_some_and(Face::blank);
+		ui.toggle_class(slot.root, "next", shown && after && !space);
+		if shown {
+			after = !space;
+		}
+	}
 	let empty = widgets.slots.is_empty();
 	ui.set_attr(widgets.empty, "hidden", !(editing && empty));
+	cards::give(app, card, read);
 	if editing {
 		edit::sync(app, &Seen { facts: facts.as_ref(), decls: &decls, pane, now });
 	}
@@ -267,7 +294,7 @@ fn reconcile(app: &mut Tern) {
 			.and_then(Option::take);
 		let slot = kept.unwrap_or_else(|| {
 			widgets.keys += 1;
-			mount_slot(ui, widgets.row, placed, widgets.keys)
+			mount_slot(ui, widgets.row, widgets.empty, placed, widgets.keys)
 		});
 		slots.push(slot);
 	}
@@ -290,12 +317,20 @@ fn reconcile(app: &mut Tern) {
 }
 
 /// Mounts a `.wg` element for `placed` (key `key`) into `row`, before the
-/// empty bar's words.
-fn mount_slot(ui: &mut Ui<Tern>, row: NodeId, placed: Placed, key: u64) -> Slot {
+/// empty bar's words (`empty`).
+fn mount_slot(ui: &mut Ui<Tern>, row: NodeId, empty: NodeId, placed: Placed, key: u64) -> Slot {
 	let style = style_of(&placed);
 	let root =
 		ui!(ui, row => <div class="wg" data-widget={placed.id.clone()} data-style={style.word()}/>)
 			.root;
+	// Before the empty bar's words, which stay last: a drag drops at the
+	// bar's end by going before them.
+	ui.insert_before(row, root, Some(empty));
+	if cards::has_card(&placed) {
+		ui.add_class(root, "carded");
+		ui.set_attr(root, "role", "button");
+		ui.set_attr(root, "aria-haspopup", "dialog");
+	}
 	ui.on(root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| slot_click(app, key, ev));
 	ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 		edit::press_slot(app, key, ev);
@@ -365,20 +400,27 @@ fn index_of(app: &Tern, key: u64) -> Option<usize> {
 }
 
 /// A click on widget `key`: in the editor, its menu; else what the widget
-/// does on a click (a plugin's command, the agent to see).
+/// does on a click (a plugin's command, the agent to see), or its card.
 fn slot_click(app: &mut Tern, key: u64, ev: &mut Event) {
 	if editing(app) {
 		ev.stop();
 		edit::open_menu(app, key);
 		return;
 	}
-	let act = index_of(app, key).and_then(|at| match &app.widgets.slots[at].face {
+	let Some(slot) = index_of(app, key).map(|at| &app.widgets.slots[at]) else {
+		return;
+	};
+	let act = match &slot.face {
 		Some(Face::Meter(m, _)) => m.click.clone(),
 		_ => None,
-	});
+	};
+	let carded = cards::has_card(&slot.placed);
 	if let Some(act) = act {
 		ev.stop();
 		self::act(app, &act);
+	} else if carded {
+		ev.stop();
+		cards::toggle(app, key);
 	}
 }
 

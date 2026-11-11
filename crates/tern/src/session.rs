@@ -40,7 +40,7 @@ use std::sync::{
 	atomic::{AtomicBool, Ordering},
 };
 use std::{
-	collections::HashMap,
+	collections::{HashMap, VecDeque},
 	num::NonZeroU32,
 	path::{Path, PathBuf},
 	time::Duration,
@@ -134,6 +134,25 @@ pub struct Finished {
 	/// How long it ran.
 	pub took:   Duration,
 }
+
+/// A command a pane ran, as its history keeps it ([`Pane::ran`]).
+#[derive(Clone, Debug)]
+pub struct Ran {
+	/// The command line.
+	pub line:   String,
+	/// Its exit status.
+	pub status: i32,
+	/// How long it ran.
+	pub took:   Duration,
+	/// When it finished, on the wall clock ([`stencil_ui::clock::now`]).
+	pub at:     jiff::Timestamp,
+	/// Where its output starts in the pane's scrollback
+	/// ([`stencil_term::Screen::command_row`]).
+	pub row:    Option<u64>,
+}
+
+/// How many finished commands a pane's history keeps ([`Pane::ran`]).
+pub const RAN: usize = 9;
 
 /// Something a pane did while nobody was looking.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,6 +276,12 @@ pub struct Pane {
 	pub running:             Option<Running>,
 	/// The last command that finished.
 	pub last:                Option<Finished>,
+	/// The commands that finished, newest first ([`Self::last`] the first),
+	/// at most [`RAN`]: the Last command widget's card lists them.
+	pub ran:                 VecDeque<Ran>,
+	/// When the running command started, on the wall clock, and where its
+	/// output starts in the scrollback ([`stencil_term::Screen::command_row`]).
+	pub run_mark:            Option<(jiff::Timestamp, Option<u64>)>,
 	/// The program exited with this status (the pane stays to show it).
 	pub exited:              Option<i32>,
 	/// Why the program could not start.
@@ -268,6 +293,11 @@ pub struct Pane {
 	/// Pieces of work its program said it finished so far (OSC 7501
 	/// `done`; the view closes the edge ring when it grows).
 	pub turns:               u32,
+	/// When its program's status ([`Pane::state`]) last changed
+	/// ([`stencil_ui::clock::now`]: pinned in headless runs); `None` before
+	/// it said any or once it cleared it. The Agents widget's card tells how
+	/// long each agent has been working or waiting.
+	pub state_since:         Option<jiff::Timestamp>,
 	/// Progress the program reported (OSC 9;4): state and percent.
 	pub progress:            Option<(ProgressState, u8)>,
 	/// The running command reported its status or progress at least once,
@@ -327,11 +357,14 @@ impl Pane {
 			command_generation: 0,
 			finished_generation: None,
 			last: None,
+			ran: VecDeque::new(),
+			run_mark: None,
 			exited: None,
 			error: None,
 			alert: None,
 			bells: 0,
 			turns: 0,
+			state_since: None,
 			progress: None,
 			reports: false,
 			ended: None,
@@ -3891,6 +3924,12 @@ impl Session {
 		self.save_settings();
 	}
 
+	/// Sets how the widget bar sets its widgets apart, and saves it.
+	pub fn set_widget_look(&mut self, look: crate::widgets::Look) {
+		self.settings.widget_look = look;
+		self.save_settings();
+	}
+
 	/// Puts `widgets` in the widget bar, in order, and saves it.
 	pub fn set_widgets(&mut self, widgets: Vec<crate::widgets::Placed>) {
 		self.settings.widgets = widgets;
@@ -4214,6 +4253,7 @@ impl Session {
 							.checked_add(1)
 							.expect("shell command generation exhausted");
 						pane.running = Some(Running { line: cmdline, started: Instant::now() });
+						pane.run_mark = Some((stencil_ui::clock::now(), term.screen().command_row()));
 						pane.surfaced = false;
 						pane.reports = false;
 					},
@@ -4277,6 +4317,14 @@ impl Session {
 							toasts.push(finished_toast(pane.id, &run.line, exit_status, took));
 						}
 						pane.finished_generation = Some(pane.command_generation);
+						pane.ran.push_front(Ran {
+							line: run.line.clone(),
+							status: exit_status,
+							took,
+							at: stencil_ui::clock::now(),
+							row: pane.run_mark.take().and_then(|(_, row)| row),
+						});
+						pane.ran.truncate(RAN);
 						pane.last = Some(Finished { line: run.line, status: exit_status, took });
 					},
 					Event::Notification(n) => {
@@ -4306,6 +4354,7 @@ impl Session {
 					Event::Status(record) => {
 						pane.reports |= record.is_some();
 						let (state, msg) = record.map_or_default(|r| (Some(r.state), r.msg));
+						pane.state_since = state.map(|_| stencil_ui::clock::now());
 						if state.is_some_and(State::under_way) {
 							// The agent took up the prompt handed to it.
 							if pane.agent_prompt.is_none() {

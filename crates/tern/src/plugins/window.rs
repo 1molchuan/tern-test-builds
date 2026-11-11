@@ -36,7 +36,7 @@ use stencil_ui::Ui;
 
 use super::{
 	Command, Decision, Event, FilesButton, FilesInput, Formatters, LinkRequest, OpenRequest,
-	PaneInput, Segment, TabInput, WidgetDecl, WidgetView, WinInput, cx, ops::lua_id,
+	PaneInput, Segment, StatusSource, TabInput, WidgetDecl, WidgetView, WinInput, cx, ops::lua_id,
 };
 use crate::{session::Toast, view::Tern, widgets::Style};
 
@@ -370,6 +370,28 @@ impl Window {
 				})
 				.collect()
 		})
+	}
+
+	/// The plugins with a `tern.chrome.status` formatter, in plugin order
+	/// (the order of [`Self::status`]'s segments).
+	pub fn status_sources(&self) -> Vec<StatusSource> {
+		self
+			.plugins
+			.iter()
+			.filter(|p| p.handlers.borrow().status.is_some())
+			.map(|p| {
+				let id = p.vm.id();
+				let entry = self.entries.iter().find(|e| e.id == id);
+				StatusSource {
+					id:     id.to_owned(),
+					name:   entry.map_or_else(|| id.to_owned(), |e| e.name.clone()),
+					icon:   entry
+						.map(|e| e.icon.clone())
+						.filter(|icon| !icon.is_empty()),
+					paused: p.vm.paused().iter().any(|hook| hook == "status"),
+				}
+			})
+			.collect()
 	}
 
 	/// Every widget the plugins offer, by plugin id then registration order.

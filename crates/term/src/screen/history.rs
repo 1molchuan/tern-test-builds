@@ -72,6 +72,14 @@ impl Screen {
 			.count()
 	}
 
+	/// Bytes the scrollback holds in memory, about: its compressed pages,
+	/// the recent lines kept as they are and the pages being read. A pass
+	/// over its pages that unpacks none.
+	#[must_use]
+	pub fn history_bytes(&self) -> usize {
+		self.history.footprint()
+	}
+
 	/// Lines that ever entered the scrollback, the ones its cap dropped
 	/// since included (a resize rewrapping it moves the count with its
 	/// length). A scrolled-back viewport kept on its text moves as far back

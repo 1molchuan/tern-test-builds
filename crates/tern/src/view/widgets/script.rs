@@ -6,7 +6,7 @@ use stencil_harness::{CommandError, Settle};
 use stencil_window::grammar::{Grammar, OnOff};
 
 use super::{Tern, done, edit, editing};
-use crate::widgets::{Placed, Style};
+use crate::widgets::{Look, Placed, Style};
 
 /// Settle after a command (ms): the gallery's rise and the bar's FLIP.
 const SETTLED_MS: f64 = 450.0;
@@ -29,6 +29,14 @@ pub enum Script {
 	/// Stops the meters', usage and clock feeds and lays out fixed data.
 	#[op("widgets fixture")]
 	Fixture,
+	/// Sets how the bar sets its widgets apart.
+	#[op("widgets look {look}")]
+	Look(Look),
+	/// Pins the card of the bar's first widget `ID` (`cpu`,
+	/// `usage:anthropic`), as a click on it does, settling once what it
+	/// reads in the background arrived; bare: hides the card.
+	#[op("widgets card [{id}]")]
+	Card(Option<String>),
 }
 
 impl Script {
@@ -49,6 +57,17 @@ impl Script {
 			},
 			Self::Fixture => {
 				app.widgets.feeds.fixture(stencil_ui::clock::now());
+			},
+			Self::Look(look) => app.session.set_widget_look(*look),
+			Self::Card(None) => super::cards::close(app),
+			Self::Card(Some(id)) => {
+				if !super::cards::open(app, id) {
+					return Err(CommandError::Failed(format!(
+						"widgets card: the bar shows no widget {id:?} with a card"
+					)));
+				}
+				app.render();
+				return Ok(Settle::Until { done: |app| !super::cards::busy(app), then: SETTLED_MS });
 			},
 		}
 		app.render();
@@ -79,7 +98,7 @@ fn parse(ids: &str) -> Result<Vec<Placed>, String> {
 }
 
 /// The bar as `state` reports it: its widgets (`ID` or `ID@STYLE`), whether
-/// it shows and whether the editor is open.
+/// it shows, whether the editor is open, and the widget whose card shows.
 pub fn state(app: &Tern) -> serde_json::Value {
 	let ids: Vec<String> = app
 		.session
@@ -96,6 +115,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"ids": ids,
 		"shown": app.ui.has_class(html, "tn-widgets"),
 		"editing": editing(app),
+		"card": super::cards::shown(app),
 	})
 }
 

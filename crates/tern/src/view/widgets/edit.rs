@@ -13,18 +13,21 @@
 //!   it out of the bar to remove it, or press its `×`.
 //! - Click a widget (⏎ / Space) for its menu: its styles, Remove. With keyboard
 //!   focus on it, ⌫ removes it and ⌥← / ⌥→ move it.
+//! - The header's picker sets the bar's look (plain, pills, outline, divided),
+//!   the bar restyling as it changes.
 //! - Done, Esc or a click on the scrim closes the editor; Esc during a drag
 //!   puts the widget back.
 //!
 //! [`TAB_SPRING`]: super::super::tabbar::TAB_SPRING
 
 use stencil_kit::{
+	Segmented,
 	drag::{self, Arm, Axis},
 	motion::{self, FlipMotion, FlipSpace, Frame, frames, timing, translate},
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, EventKind, Key, NodeId, PointerButton, Ui,
+	Component, Event, EventKind, Key, NodeId, PointerButton, Ui,
 	anim::Fill,
 	css::{Keyword, Length, Property, TimingFunction},
 	gfx::Rect,
@@ -36,7 +39,7 @@ use super::{
 	draw::{self, Face, Parts},
 	edit_key, face, index_of, menus, name, set, widget_items,
 };
-use crate::widgets::{Builtin, Group, Placed, plugin_id, usage_id};
+use crate::widgets::{Builtin, Group, Look, Placed, plugin_id, usage_id};
 
 /// Pointer travel (px) before a press on a tile or a widget lifts it.
 const THRESHOLD: f32 = 4.0;
@@ -139,6 +142,7 @@ pub fn edit(app: &mut Tern) {
 	}
 	super::super::menus::close(app);
 	let body = app.ui.body();
+	let look = app.session.settings.widget_look;
 	let ui = &mut app.ui;
 	let scrim = ui!(ui, body =>
 		<div class="wg-scrim" aria-hidden="true" on:click={|app: &mut Tern, _| done(app)}/>
@@ -151,12 +155,30 @@ pub fn edit(app: &mut Tern) {
 					<span class="wg-gn">"Widgets"</span>
 					<span class="wg-gs">"Drag a widget into the bar, along it to move it, or out of it to remove it."</span>
 				</div>
+				<div ref=looks class="wg-looks"/>
 				<button ref=done class="btn sm primary" on:click={|app: &mut Tern, _| done(app)}>"Done"</button>
 			</div>
 			<div ref=secs class="wg-secs"/>
 		</div>
 	);
 	attach(ui, g.root);
+	let looks = Segmented::<Tern>::default()
+		.options(
+			Look::ALL
+				.iter()
+				.map(|l| (l.word().to_owned(), l.label().to_owned()))
+				.collect(),
+		)
+		.value(look.word())
+		.on_change(|app: &mut Tern, word: &str| {
+			if let Some(look) = Look::ALL.into_iter().find(|l| l.word() == word) {
+				app.session.set_widget_look(look);
+				app.render();
+			}
+		})
+		.mount(ui, g.looks);
+	ui.add_class(looks.root, "mode-seg");
+	ui.set_attr(looks.root, "aria-label", "Widget bar style");
 	let bar = app.widgets.bar;
 	ui.add_class(bar, "editing");
 	if !ui.reduced_motion {
@@ -283,7 +305,11 @@ fn catalog(app: &Tern, decls: &[crate::plugins::WidgetDecl]) -> Vec<Entry> {
 		.collect();
 	if let Some(report) = &app.widgets.feeds.usage {
 		out.extend(report.providers.iter().map(|p| {
-			let windows: Vec<&str> = p.headline().iter().map(|w| w.label.as_str()).collect();
+			let windows: Vec<String> = p
+				.headline()
+				.iter()
+				.map(|w| p.window_name(w, false))
+				.collect();
 			Entry {
 				group:  Group::Usage,
 				placed: Placed::new(usage_id(&p.id)),
@@ -497,13 +523,13 @@ fn mark_slots(app: &mut Tern) {
 	}
 }
 
-/// Takes the edit controls off widget `root` (one a click acts on stays a
-/// button).
+/// Takes the edit controls off widget `root` (one a click acts on, or shows
+/// the card of, stays a button).
 fn unmark(ui: &mut Ui<Tern>, root: NodeId) {
 	for attr in ["tabindex", "aria-label", "aria-description"] {
 		ui.remove_attr(root, attr);
 	}
-	if !ui.has_class(root, "on") {
+	if !ui.has_class(root, "on") && !ui.has_class(root, "carded") {
 		ui.remove_attr(root, "role");
 	}
 	ui.remove_class(root, "held");
@@ -992,6 +1018,50 @@ mod tests {
 		assert!(ed.tiles[cpu].placed);
 		done(&mut app);
 		assert!(app.ui.has_class(html, "tn-widgets"), "a bar holding a widget stays");
+	}
+
+	/// A tile dragged past the bar's last widget opens its gap after that
+	/// widget, not at the bar's start, and drops at the end.
+	#[test]
+	fn a_tile_dragged_past_the_last_widget_opens_its_gap_at_the_end() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer};
+
+		let mut app = app();
+		app.session.set_widgets(vec![Placed::new("cpu")]);
+		edit(&mut app);
+		app.ui.update(1100.0);
+		let ed = app.widgets.editor.as_ref().expect("editor");
+		let cwd = ed
+			.catalog
+			.iter()
+			.position(|e| e.placed.id == "cwd")
+			.expect("cwd tile");
+		let tile = app.ui.rect(ed.tiles[cwd].root);
+		let bar = app.ui.rect(app.widgets.bar);
+		let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
+		let (x, y) = (tile.x + tile.w / 2.0, tile.y + tile.h / 2.0);
+		Ui::handle_input(&mut app, InputEvent::PointerDown {
+			x,
+			y,
+			button,
+			clicks: 1,
+			pointer,
+			mods,
+		});
+		let end = (bar.x + bar.w - 60.0, bar.y + bar.h / 2.0);
+		for (x, y) in [(x + 10.0, y + 10.0), end] {
+			Ui::handle_input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+		}
+		let row = app.ui.children(app.widgets.row).to_vec();
+		let at = |node: NodeId| row.iter().position(|&n| n == node);
+		let gap = row
+			.iter()
+			.position(|&n| app.ui.has_class(n, "wg-gap"))
+			.expect("a gap opened");
+		assert!(at(app.widgets.slots[0].root) < Some(gap), "the gap opens after the CPU widget");
+		let (x, y) = end;
+		Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		assert_eq!(app.session.settings.widgets, [Placed::new("cpu"), Placed::new("cwd")]);
 	}
 
 	/// Spaces come in any number; ⌥→ moves a widget and ⌫ removes it.

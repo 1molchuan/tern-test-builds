@@ -1,27 +1,27 @@
 //! Where the widgets' data comes from, and only while a widget shows it:
 //! this machine's meters ([`stencil_procs::VitalsMonitor`], every
 //! [`EVERY`], paused while the window is out of sight), the providers' usage
-//! (`omp usage --json` through [`crate::usage`], every [`STALE`] and on the
-//! refresh button) and the clock (a timer at each minute's turn). The editor
-//! wants all of them for its previews.
+//! (`omp usage --json` through [`crate::usage`], every [`STALE`] and on its
+//! card's refresh button) and the clock (a timer at each minute's turn). The
+//! editor wants all of them for its previews.
 //!
 //! `widgets fixture` ([`Feeds::fixture`]) stops them and lays out fixed
 //! data instead, so scenarios shoot the same pixels every run.
 
 use std::{collections::VecDeque, time::Duration};
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use stencil_procs::Vitals;
 use stencil_ui::TimerId;
 
 use super::{Tern, draw::SPAN};
 use crate::{
-	usage::{Provider, Report, Window},
+	usage::Report,
 	widgets::{Builtin, Kind},
 };
 
 /// How often the meters sample.
-const EVERY: Duration = Duration::from_secs(2);
+pub(super) const EVERY: Duration = Duration::from_secs(2);
 /// How old a usage report may get before it is fetched again.
 const STALE: Duration = Duration::from_mins(5);
 
@@ -75,6 +75,19 @@ impl Feeds {
 		self.wake = wake;
 	}
 
+	/// The window's wake, tagged for the widgets: a card's background job
+	/// wakes the window with it to have the card read again
+	/// ([`super::poll`]).
+	pub const fn wake(&self) -> &stencil_thread::Wake {
+		&self.wake
+	}
+
+	/// Whether fixed data stands in ([`Self::fixture`]): cards show fixed
+	/// data too, sampling nothing.
+	pub const fn fixed(&self) -> bool {
+		self.fixture
+	}
+
 	/// The newest meters' sample.
 	pub fn latest(&self) -> Option<&Vitals> {
 		self.vitals.back()
@@ -95,6 +108,23 @@ impl Feeds {
 	/// the harness's pinned one), stopping the samplers.
 	pub fn fixture(&mut self, now: Timestamp) {
 		const GB: u64 = 1 << 30;
+		// Traffic in bursts and lulls, ending at 742 KB/s down and 138 KB/s
+		// up: a base and three waves (amplitude, frequency, phase), in kB/s.
+		const RX: (f64, [(f64, f64, f64); 3]) =
+			(520.0, [(330.0, 8.0, 5.6), (210.0, 19.0, 3.6), (90.0, 41.0, 4.0)]);
+		const TX: (f64, [(f64, f64, f64); 3]) =
+			(150.0, [(95.0, 6.0, 3.3), (60.0, 23.0, 2.2), (25.0, 47.0, 1.8)]);
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_sign_loss,
+			reason = "a fixture's curve, kept positive"
+		)]
+		let traffic = |u: f64, (base, waves): (f64, [(f64, f64, f64); 3])| {
+			let k = waves
+				.iter()
+				.fold(base, |s, &(a, f, p)| a.mul_add(u.mul_add(f, p).sin(), s));
+			(k.max(1.0) * 1000.0) as u64
+		};
 		self.fixture = true;
 		self.sampling = false;
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -106,56 +136,42 @@ impl Feeds {
 			.map(|i| {
 				#[expect(clippy::cast_precision_loss, reason = "a fixture's curve")]
 				let t = i as f32 / SPAN as f32;
+				// The load climbs with a wobble to its last sample's 3.21.
+				#[expect(clippy::cast_precision_loss, reason = "a fixture's curve")]
+				let u = i as f64 / (SPAN - 1) as f64;
+				let wobble = 0.3 * (u * std::f64::consts::PI * 3.0).sin();
 				Vitals {
 					seq:          i + 1,
 					cpu:          18.0 + 30.0 * (t * 9.0).sin().abs() * t,
 					cores:        12,
 					memory_used:  21 * GB + i * GB / 8,
 					memory_total: 36 * GB,
+					memory_parts: Some(stencil_procs::MemoryParts {
+						app:        15 * GB + i * GB / 8 + GB / 3,
+						wired:      3 * GB + GB / 2,
+						compressed: 2 * GB + GB / 6,
+						cached:     6 * GB + GB / 5,
+					}),
+					pressure:     Some(stencil_procs::Pressure::Normal),
+					swap_used:    GB + GB / 5,
+					swap_total:   2 * GB,
 					gpu:          Some(8.0 + 24.0 * (t * 5.0).cos().abs()),
+					gpu_memory:   Some(3 * GB + i * GB / 64),
+					gpu_cores:    Some(18),
 					disk_used:    612 * GB,
 					disk_total:   994 * GB,
-					net_rx:       40_000 + (i % 7) * 180_000,
-					net_tx:       12_000 + (i % 5) * 9_000,
-					load:         Some([3.21, 2.87, 2.40]),
+					net_rx:       traffic(u, RX),
+					net_tx:       traffic(u, TX),
+					load:         Some([2.4 + 0.81 * u + wobble, 2.70 + 0.17 * u + wobble / 6.0, 2.40]),
+					tasks:        Some(stencil_procs::Tasks {
+						processes: Some(684),
+						threads:   3_412,
+						running:   None,
+					}),
 				}
 			})
 			.collect();
-		let at = |m: i64| now.checked_add(SignedDuration::from_mins(m)).ok();
-		let window = |label: &str, hours: u64, used: f32, resets: i64| Window {
-			label: label.to_owned(),
-			duration: Some(Duration::from_hours(hours)),
-			meter: None,
-			used,
-			resets: at(resets),
-			accounts: 1,
-		};
-		self.usage = Some(Report {
-			providers: vec![
-				Provider {
-					id:      String::from("anthropic"),
-					name:    String::from("Claude"),
-					windows: vec![window("5h", 5, 0.07, 28), window("7d", 168, 0.33, 4 * 1440 + 180)],
-				},
-				Provider {
-					id:      String::from("openai-codex"),
-					name:    String::from("Codex"),
-					windows: vec![window("7d", 168, 0.81, 2 * 1440 + 300)],
-				},
-				Provider {
-					id:      String::from("github-copilot"),
-					name:    String::from("Copilot"),
-					windows: vec![Window {
-						label:    String::from("Monthly"),
-						duration: None,
-						meter:    None,
-						used:     0.12,
-						resets:   at(19 * 1440),
-						accounts: 1,
-					}],
-				},
-			],
-		});
+		self.usage = Some(crate::usage::fixture(now));
 		self.failed = None;
 	}
 }

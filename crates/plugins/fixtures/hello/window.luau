@@ -174,10 +174,20 @@ tern.chrome.tab_title(function(tab)
 	return string.format("Hello · %d panes", tab.panes)
 end)
 
-tern.chrome.status(function(_pane)
-	return {
-		{ text = "hello", icon = "sparkle", tone = "accent", command = "plugin.hello.say_hi" },
-	}
+tern.chrome.status(function(pane)
+	local hello = { text = "hello", icon = "sparkle", tone = "accent", command = "plugin.hello.say_hi" }
+	-- After `echo hello-status` a segment of every kind (the status widget's
+	-- card golden): each tone, with and without an icon or a command.
+	if pane.last and string.find(pane.last.line, "hello-status", 1, true) then
+		return {
+			hello,
+			{ text = "CI passing", icon = "check", tone = "ok" },
+			{ text = "2 reviews", icon = "eye", tone = "warn", command = "new_tab" },
+			{ text = "deploy failed", icon = "x-circle", tone = "error", command = "plugin.hello.say_hi" },
+			{ text = "staging", tone = "muted" },
+		}
+	end
+	return { hello }
 end)
 
 tern.chrome.widget("greeting", {

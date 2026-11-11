@@ -36,8 +36,27 @@ pub struct Vitals {
 	pub memory_used:  u64,
 	/// Physical memory in bytes.
 	pub memory_total: u64,
+	/// What the used memory holds and the file cache beside it, where the OS
+	/// tells (macOS).
+	#[serde(default)]
+	pub memory_parts: Option<MemoryParts>,
+	/// How hard the OS works to find memory, where it tells (macOS).
+	#[serde(default)]
+	pub pressure:     Option<Pressure>,
+	/// Used swap in bytes.
+	#[serde(default)]
+	pub swap_used:    u64,
+	/// Swap in bytes (macOS grows it on demand; 0 without any).
+	#[serde(default)]
+	pub swap_total:   u64,
 	/// GPU device utilisation, 0–100; `None` where unknown.
 	pub gpu:          Option<f32>,
+	/// Bytes of memory the GPU has in use; `None` where unknown.
+	#[serde(default)]
+	pub gpu_memory:   Option<u64>,
+	/// The GPU's cores; `None` where unknown.
+	#[serde(default)]
+	pub gpu_cores:    Option<u32>,
 	/// Used bytes on the volume holding the user's home directory.
 	pub disk_used:    u64,
 	/// Size in bytes of that volume.
@@ -49,6 +68,128 @@ pub struct Vitals {
 	pub net_tx:       u64,
 	/// 1, 5 and 15-minute load averages where the OS keeps them.
 	pub load:         Option<[f64; 3]>,
+	/// What the scheduler juggles, which the load averages count; `None`
+	/// where the OS doesn't tell cheaply.
+	#[serde(default)]
+	pub tasks:        Option<Tasks>,
+}
+
+/// What physical memory holds, as Activity Monitor splits it: the parts of
+/// [`Vitals::memory_used`] (they add up to it) and the file cache, which
+/// the system takes back on demand and so counts as free.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryParts {
+	/// Apps' own memory (anonymous pages less purgeable ones), in bytes.
+	pub app:        u64,
+	/// Memory the kernel keeps resident, in bytes.
+	pub wired:      u64,
+	/// What the compressor holds, in bytes.
+	pub compressed: u64,
+	/// Cached files (file-backed and purgeable pages), in bytes.
+	pub cached:     u64,
+}
+
+/// How hard the OS works to find memory for what runs: macOS's memory
+/// pressure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Pressure {
+	/// Memory is used efficiently.
+	Normal,
+	/// The system compresses and swaps to keep up.
+	Elevated,
+	/// The system is short of memory: apps slow down or get asked to quit.
+	Critical,
+}
+
+/// What the scheduler juggles now: the work the load averages count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tasks {
+	/// Processes; `None` where unknown (Linux).
+	pub processes: Option<u32>,
+	/// Threads across every process.
+	pub threads:   u32,
+	/// Threads running or ready to run this instant; `None` where unknown
+	/// (macOS).
+	pub running:   Option<u32>,
+}
+
+/// The process and thread counts of the default processor set: one Mach
+/// call.
+#[cfg(target_os = "macos")]
+fn tasks() -> Option<Tasks> {
+	// Declared here: libc's Mach functions are deprecated for the mach2
+	// crate.
+	unsafe extern "C" {
+		static mach_task_self_: libc::mach_port_t;
+		fn mach_host_self() -> libc::mach_port_t;
+		fn processor_set_default(
+			host: libc::mach_port_t,
+			set: *mut libc::mach_port_t,
+		) -> libc::kern_return_t;
+		fn processor_set_statistics(
+			set: libc::mach_port_t,
+			flavor: libc::c_int,
+			info: *mut libc::integer_t,
+			count: *mut libc::mach_msg_type_number_t,
+		) -> libc::kern_return_t;
+		fn mach_port_deallocate(
+			task: libc::mach_port_t,
+			name: libc::mach_port_t,
+		) -> libc::kern_return_t;
+	}
+	// SAFETY: plain Mach calls; `info` is valid for `count` integers, and
+	// the send rights taken are given back.
+	unsafe {
+		let host = mach_host_self();
+		let mut set: libc::mach_port_t = 0;
+		let mut out = None;
+		if processor_set_default(host, &raw mut set) == libc::KERN_SUCCESS {
+			let mut info: libc::processor_set_load_info = std::mem::zeroed();
+			let mut count = (size_of::<libc::processor_set_load_info>() / size_of::<libc::integer_t>())
+				as libc::mach_msg_type_number_t;
+			if processor_set_statistics(
+				set,
+				libc::PROCESSOR_SET_LOAD_INFO,
+				(&raw mut info).cast(),
+				&raw mut count,
+			) == libc::KERN_SUCCESS
+			{
+				out = Some(Tasks {
+					processes: u32::try_from(info.task_count).ok(),
+					threads:   u32::try_from(info.thread_count).unwrap_or(0),
+					running:   None,
+				});
+			}
+			mach_port_deallocate(mach_task_self_, set);
+		}
+		mach_port_deallocate(mach_task_self_, host);
+		out
+	}
+}
+
+/// The running and total threads `/proc/loadavg` lists (`0.20 0.18 0.12
+/// 1/80 11206`).
+#[cfg(target_os = "linux")]
+fn tasks() -> Option<Tasks> {
+	let text = std::fs::read_to_string("/proc/loadavg").ok()?;
+	let (running, threads) = text.split_whitespace().nth(3)?.split_once('/')?;
+	Some(Tasks {
+		processes: None,
+		threads:   threads.parse().ok()?,
+		running:   running.parse().ok(),
+	})
+}
+
+/// Elsewhere the counts stay unknown.
+#[cfg(not(any(
+	target_os = "macos",
+	target_os = "linux",
+	target_arch = "wasm32",
+	target_os = "ios",
+	target_os = "android"
+)))]
+const fn tasks() -> Option<Tasks> {
+	None
 }
 
 /// Synchronous vitals sampler; network rates are deltas against its previous
@@ -60,6 +201,9 @@ struct Probe {
 	disks:    Disks,
 	/// Index in `disks` of the volume holding home.
 	home:     Option<usize>,
+	/// The virtual memory statistics, for [`MemoryParts`].
+	#[cfg(target_os = "macos")]
+	vm:       crate::vm::Vm,
 	networks: Networks,
 	/// Received and sent byte totals of the previous sample, and when.
 	prev:     Option<(u64, u64, Instant)>,
@@ -82,6 +226,8 @@ impl Probe {
 			gpu: Gpu::new(),
 			disks,
 			home,
+			#[cfg(target_os = "macos")]
+			vm: crate::vm::Vm::new(),
 			networks: Networks::new().expect("sysinfo has a backend on every `SUPPORTED` platform"),
 			prev: None,
 			seq: 0,
@@ -94,7 +240,11 @@ impl Probe {
 			.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
 		self
 			.sys
-			.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+			.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram().with_swap());
+		#[cfg(target_os = "macos")]
+		let (memory_parts, pressure) = (self.vm.parts(), crate::vm::pressure());
+		#[cfg(not(target_os = "macos"))]
+		let (memory_parts, pressure) = (None, None);
 		let (disk_used, disk_total) =
 			self
 				.home
@@ -129,6 +279,7 @@ impl Probe {
 		#[cfg(not(unix))]
 		let load = None;
 
+		let gpu = self.gpu.sample(&[]);
 		self.seq += 1;
 		Vitals {
 			seq: self.seq,
@@ -136,12 +287,19 @@ impl Probe {
 			cores: self.sys.cpus().len(),
 			memory_used: self.sys.used_memory(),
 			memory_total: self.sys.total_memory(),
-			gpu: self.gpu.sample(&[]).device,
+			memory_parts,
+			pressure,
+			swap_used: self.sys.used_swap(),
+			swap_total: self.sys.total_swap(),
+			gpu: gpu.device,
+			gpu_memory: gpu.memory,
+			gpu_cores: gpu.cores,
 			disk_used,
 			disk_total,
 			net_rx,
 			net_tx,
 			load,
+			tasks: tasks(),
 		}
 	}
 }

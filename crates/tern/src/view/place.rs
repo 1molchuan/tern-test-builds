@@ -2,9 +2,9 @@
 //! after it (branch icon, branch, change counts, upstream distance).
 //!
 //! Shared by the pane headers ([`super::stage`]), the widget bar's Branch
-//! widget ([`super::widgets`]) and the file tree's footer ([`super::files`]). The
-//! summaries come from [`crate::gitinfo`]; outside a git checkout there is no
-//! git part. Styles: `styles/place.css`.
+//! widget ([`super::widgets`]) and the file tree's footer ([`super::files`]).
+//! The summaries come from [`crate::gitinfo`]; outside a git checkout there is
+//! no git part. Styles: `styles/place.css`.
 //!
 //! DOM: `span.tn-git[title] > [svg (branch), span.br[.det], span.n.bad
 //! (conflicted), span.n.mod (modified), span.n.stg (staged), span.n.new

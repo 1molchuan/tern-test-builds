@@ -531,6 +531,9 @@ pub struct Screen {
 	/// `OSC 133;D` pops frames the command pushed and left behind (a program
 	/// killed before it could restore the keyboard).
 	command_key_depth:   Option<usize>,
+	/// The absolute row (in [`Screen::lines_pushed`]'s count) the last
+	/// `OSC 133;C` marked as its command's output start.
+	command_row:         Option<u64>,
 	/// Folded and over-budget command output (see `screen/elide.rs`).
 	elided:              elide::Elided,
 	/// Desktop notifications (OSC 9/99/777).
@@ -694,6 +697,7 @@ impl Screen {
 			last_exit_status: 0,
 			command_running: false,
 			command_key_depth: None,
+			command_row: None,
 			elided: elide::Elided::default(),
 			notifications: Notifications::new(),
 			notify_support: NotifySupport::default(),
