@@ -14,7 +14,7 @@
 
 use std::{
 	borrow::Cow,
-	ffi::OsStr,
+	ffi::{OsStr, OsString},
 	io::Read,
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
@@ -95,62 +95,108 @@ fn resolved() -> Cow<'static, Resolved> {
 	if let Some(done) = RESOLVED.get() {
 		return Cow::Borrowed(done);
 	}
-	let (login, fallback) = LOGIN_PATH
-		.get()
-		.map_or_default(|path| ((path.login)(), Some((path.fallback)())));
-	let process = std::env::var_os("PATH");
+	let search = SearchPath::read();
 	let cwd = std::env::current_dir().ok();
-	let paths: Vec<&OsStr> = [login.map(OsStr::new), process.as_deref(), fallback.map(OsStr::new)]
-		.into_iter()
-		.flatten()
-		.collect();
-	let found = resolve(&paths, cwd.as_deref(), probe);
+	let found = resolve(&search.lists(), cwd.as_deref(), probe);
 	match &found {
 		Resolved::Found(path) => tracing::debug!(git = %path.display(), "git resolved"),
 		Resolved::Broken(why) => tracing::warn!(why = %why, "no git runs"),
 	}
 	// "None works" may change once the login shell's `PATH` is known.
-	if matches!(found, Resolved::Found(_)) || login.is_some() || LOGIN_PATH.get().is_none() {
+	if matches!(found, Resolved::Found(_)) || search.login.is_some() || LOGIN_PATH.get().is_none() {
 		return Cow::Borrowed(RESOLVED.get_or_init(|| found));
 	}
 	Cow::Owned(found)
 }
 
-/// The first `git` in `paths` (`PATH` lists, in order) that `runs`; else
-/// why none did. Relative entries are anchored at `cwd` (skipped without
-/// one) and empty ones skipped, so the answer is an absolute path: git later
-/// runs from each repository's directory, where a relative one names another
-/// file.
+/// The first file named `name` (with the platform's executable suffix) on
+/// the search path [`program`] looks along, as an absolute path.
+///
+/// For the user's other tools a repository's state depends on (ovnfs): an
+/// app started from the Dock does not find them on its own `PATH`. Neither
+/// probed nor kept: the caller runs it and sees.
+pub fn on_path(name: &str) -> Option<PathBuf> {
+	let search = SearchPath::read();
+	let cwd = std::env::current_dir().ok();
+	let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+	candidates(&search.lists(), cwd.as_deref(), &exe).next()
+}
+
+/// The `PATH` lists searched.
+struct SearchPath {
+	/// The login shell's, `None` while it is unknown.
+	login:    Option<&'static str>,
+	/// This process's.
+	process:  Option<OsString>,
+	/// What a program gets until the login shell answers.
+	fallback: Option<&'static str>,
+}
+
+impl SearchPath {
+	/// The lists as they are now ([`set_login_path`]).
+	fn read() -> Self {
+		let (login, fallback) = LOGIN_PATH
+			.get()
+			.map_or_default(|path| ((path.login)(), Some((path.fallback)())));
+		Self { login, process: std::env::var_os("PATH"), fallback }
+	}
+
+	/// The lists in search order: the login shell's, this process's, the
+	/// fallback.
+	fn lists(&self) -> Vec<&OsStr> {
+		[self.login.map(OsStr::new), self.process.as_deref(), self.fallback.map(OsStr::new)]
+			.into_iter()
+			.flatten()
+			.collect()
+	}
+}
+
+/// Every file named `exe` in `paths` (`PATH` lists, in order), each real
+/// file once. Relative entries are anchored at `cwd` (skipped without one)
+/// and empty ones skipped, so each is an absolute path: the program later
+/// runs from another directory, where a relative one names another file.
+fn candidates<'a>(
+	paths: &'a [&OsStr],
+	cwd: Option<&'a Path>,
+	exe: &'a str,
+) -> impl Iterator<Item = PathBuf> + 'a {
+	let mut tried: Vec<PathBuf> = Vec::new();
+	paths
+		.iter()
+		.flat_map(std::env::split_paths)
+		.filter_map(move |dir| {
+			// An empty entry means whatever directory the process happens to
+			// be in: never a program to trust.
+			if dir.is_empty() {
+				return None;
+			}
+			let dir = if dir.is_absolute() {
+				dir
+			} else {
+				cwd?.join(dir)
+			};
+			let candidate = dir.join(exe);
+			if !candidate.is_file() {
+				return None;
+			}
+			let real = std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
+			if tried.contains(&real) {
+				return None;
+			}
+			tried.push(real);
+			Some(candidate)
+		})
+}
+
+/// The first `git` among the [`candidates`] of `paths` that `runs`; else why
+/// none did.
 fn resolve(
 	paths: &[&OsStr],
 	cwd: Option<&Path>,
 	runs: impl Fn(&Path) -> Result<(), String>,
 ) -> Resolved {
-	let mut tried: Vec<PathBuf> = Vec::new();
 	let mut failures = Vec::new();
-	let dirs = paths.iter().flat_map(std::env::split_paths);
-	for dir in dirs {
-		// An empty entry means whatever directory the process happens to be
-		// in: never a git to trust.
-		if dir.is_empty() {
-			continue;
-		}
-		let dir = if dir.is_absolute() {
-			dir
-		} else if let Some(cwd) = cwd {
-			cwd.join(dir)
-		} else {
-			continue;
-		};
-		let candidate = dir.join(EXE);
-		if !candidate.is_file() {
-			continue;
-		}
-		let real = std::fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
-		if tried.contains(&real) {
-			continue;
-		}
-		tried.push(real);
+	for candidate in candidates(paths, cwd, EXE) {
 		match runs(&candidate) {
 			Ok(()) => return Resolved::Found(candidate),
 			Err(why) => {

@@ -14,7 +14,10 @@
 //! 1. `rev-parse --absolute-git-dir --git-common-dir`;
 //! 2. `for-each-ref` over every ref (targets, peeled tags, upstreams with
 //!    ahead/behind, tag subjects; also the input of [`refs_signature`]);
-//! 3. `config --get-regexp` for the remotes;
+//! 3. `config --get-regexp` for the remotes (ovnfs' checkout remotes are not
+//!    among them: the `ovnfs` module reads those checkouts as worktrees, which
+//!    costs a few git and ovnfs calls per checkout, several at once, and
+//!    nothing in a repository without checkouts);
 //! 4. `worktree list --porcelain`, plus one `status --porcelain` per *linked*
 //!    worktree (none in the common case, and none past [`COUNTED_WORKTREES`]);
 //! 5. one `log --date-order` over every tip, fed on stdin (skipped when there
@@ -43,9 +46,10 @@ use crate::{
 	model::{
 		Branch, Change, Commit, CommitDetail, Conflict, FileChange, Head, Operation, OperationKind,
 		RangeDetail, RefKind, RefLabel, Remote, RepoPrefs, Scope, Snapshot, Stash, Submodule,
-		SubmoduleState, Tag, Working, WorkingFile, Worktree,
+		SubmoduleState, Tag, Working, WorkingFile, Worktree, WorktreeKind,
 	},
 	ops::Gitflow,
+	ovnfs,
 };
 
 /// The empty tree of SHA-1 repositories (the "parent" of a root commit).
@@ -85,14 +89,31 @@ const STASH_FIELDS: usize = 4;
 
 /// Reads everything the graph, sidebar and status views show, with history
 /// cut at `limit` commits.
+///
+/// A commit an ovnfs checkout has and the repository lacks is fetched first
+/// from the checkout's remote: the one thing a snapshot writes.
 pub fn snapshot(repo: &Repo, limit: usize) -> Result<Snapshot, GitError> {
+	snapshot_in(repo, limit, &mut ovnfs::Checkouts::default())
+}
+
+/// [`snapshot`] for a repository's worker, which keeps its `checkouts`
+/// between snapshots: only those touched since are read again.
+pub(crate) fn snapshot_in(
+	repo: &Repo,
+	limit: usize,
+	checkouts: &mut ovnfs::Checkouts,
+) -> Result<Snapshot, GitError> {
 	let _span = tracing::debug_span!("snapshot", limit).entered();
 	let dirs = Dirs::read(repo)?;
+	// Before the refs are read: this may fetch.
+	let (checkout_remotes, checkouts) = checkouts.read(repo, &dirs.common);
 	let head_ref = read_head(repo, &dirs.git)?;
 	let refs_out = repo.git(&["for-each-ref", REF_FORMAT])?;
-	let refs = parse_refs(&refs_out);
+	let mut refs = parse_refs(&refs_out);
 	let refs_sig = signature(refs.iter().map(|r| (r.name, r.oid)), &head_ref, &dirs.common);
-	let remotes = remotes(repo)?;
+	// A checkout's tracking ref is its `HEAD` as last fetched, not a branch.
+	refs.retain(|r| !checkout_remotes.track(r.name));
+	let remotes = remotes(repo, &checkout_remotes)?;
 	let head = resolve_head(head_ref, &refs);
 	let (branches, tags) = classify(&refs, &remotes, &head);
 	let stashes = if refs.iter().any(|r| r.name == "refs/stash") {
@@ -100,7 +121,8 @@ pub fn snapshot(repo: &Repo, limit: usize) -> Result<Snapshot, GitError> {
 	} else {
 		Vec::new()
 	};
-	let worktrees = worktrees(repo)?;
+	let mut worktrees = worktrees(repo)?;
+	worktrees.extend(checkouts);
 	let submodules = if repo.abs(".gitmodules").is_file() {
 		submodules(repo)?
 	} else {
@@ -109,7 +131,8 @@ pub fn snapshot(repo: &Repo, limit: usize) -> Result<Snapshot, GitError> {
 	let tips = tips(&head, &branches, &tags, &worktrees);
 	let (mut commits, has_more) = history(repo, &tips, limit)?;
 	let has_remotes = branches.iter().any(|b| b.remote.is_some());
-	let unpushed = unpushed(repo, &tips, has_remotes && !commits.is_empty())?;
+	let walk = has_remotes && !commits.is_empty();
+	let unpushed = unpushed(repo, &tips, &checkout_remotes, walk)?;
 	mark_local(&mut commits, unpushed.as_ref());
 	label(&mut commits, &head, &branches, &tags, &worktrees);
 	let layout = graph::layout(&commits, head.oid());
@@ -250,7 +273,13 @@ pub fn file_history(repo: &Repo, path: &str, limit: usize) -> Result<Vec<Commit>
 		.git(&["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes"])?
 		.trim()
 		.is_empty();
-	let unpushed = unpushed(repo, &["HEAD"], has_remotes && !commits.is_empty())?;
+	let walk = has_remotes && !commits.is_empty();
+	let checkouts = if walk {
+		ovnfs::Remotes::read(repo, &Dirs::read(repo)?.common)
+	} else {
+		ovnfs::Remotes::default()
+	};
+	let unpushed = unpushed(repo, &["HEAD"], &checkouts, walk)?;
 	mark_local(&mut commits, unpushed.as_ref());
 	Ok(commits)
 }
@@ -315,6 +344,7 @@ pub fn patch_path(
 pub fn repo_prefs(repo: &Repo) -> Result<RepoPrefs, GitError> {
 	let config = config_regexp(
 		repo,
+		&[],
 		r"^(gitflow\.(branch|prefix)\..*|filter\.lfs\..*|core\.sparsecheckout)$",
 	)?;
 	let value = |key: &str| {
@@ -447,7 +477,7 @@ fn resolve(repo: &Repo, rev: &str) -> Result<Option<String>, GitError> {
 }
 
 /// A full hex object id (SHA-1 or SHA-256).
-fn is_oid(text: &str) -> bool {
+pub(crate) fn is_oid(text: &str) -> bool {
 	matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -552,11 +582,11 @@ fn resolve_head(head: HeadRef, refs: &[RawRef<'_>]) -> Head {
 	}
 }
 
-/// Configured remotes, sorted by name.
-fn remotes(repo: &Repo) -> Result<Vec<Remote>, GitError> {
+/// Configured remotes, sorted by name, without the ovnfs `checkouts`' own.
+fn remotes(repo: &Repo, checkouts: &ovnfs::Remotes) -> Result<Vec<Remote>, GitError> {
 	let mut remotes: Vec<Remote> = Vec::new();
 	let mut push_urls: Vec<(String, String)> = Vec::new();
-	for (key, value) in config_regexp(repo, r"^remote\..*\.(url|pushurl)$")? {
+	for (key, value) in config_regexp(repo, &[], r"^remote\..*\.(url|pushurl)$")? {
 		let Some(rest) = key.strip_prefix("remote.") else {
 			continue;
 		};
@@ -564,6 +594,7 @@ fn remotes(repo: &Repo) -> Result<Vec<Remote>, GitError> {
 			push_urls.push((name.to_owned(), value));
 		} else if let Some(name) = rest.strip_suffix(".url")
 			&& !remotes.iter().any(|r| r.name == name)
+			&& !checkouts.has(name)
 		{
 			remotes.push(Remote { name: name.to_owned(), url: value, push_url: None });
 		}
@@ -580,10 +611,18 @@ fn remotes(repo: &Repo) -> Result<Vec<Remote>, GitError> {
 	Ok(remotes)
 }
 
-/// `git config -z --get-regexp <pattern>` as `(key, value)` pairs (keys are
-/// lowercase except subsections; a bare key's value is empty).
-fn config_regexp(repo: &Repo, pattern: &str) -> Result<Vec<(String, String)>, GitError> {
-	let out = match repo.git(&["config", "-z", "--get-regexp", pattern]) {
+/// `git config <options> -z --get-regexp <pattern>` as `(key, value)` pairs
+/// (keys are lowercase except subsections; a bare key's value is empty, as
+/// every value is with `--name-only`). `--file <path>` reads that file alone.
+pub(crate) fn config_regexp(
+	repo: &Repo,
+	options: &[&str],
+	pattern: &str,
+) -> Result<Vec<(String, String)>, GitError> {
+	let mut args = vec!["config"];
+	args.extend(options);
+	args.extend(["-z", "--get-regexp", pattern]);
+	let out = match repo.git(&args) {
 		Ok(out) => out,
 		Err(GitError::Failed { code: Some(1), .. }) => return Ok(Vec::new()),
 		Err(error) => return Err(error),
@@ -715,10 +754,11 @@ fn stashes(repo: &Repo) -> Result<Vec<Stash>, GitError> {
 		.collect())
 }
 
-/// The most linked worktrees whose changes a snapshot counts. Counting runs
-/// `git status` in each, so a repository with hundreds of them (one per agent
-/// task) would take minutes to open; past this many none is counted.
-const COUNTED_WORKTREES: usize = 16;
+/// The most linked worktrees whose changes a snapshot counts, and the most
+/// ovnfs checkouts. Counting runs `git status` in each, so a repository with
+/// hundreds of them (one per agent task) would take minutes to open; past
+/// this many none is counted.
+pub(crate) const COUNTED_WORKTREES: usize = 16;
 
 /// Linked worktrees other than this one, with their changed-path counts
 /// while there are at most [`COUNTED_WORKTREES`].
@@ -793,6 +833,7 @@ fn parse_worktrees(out: &str) -> Vec<WorktreeEntry> {
 				head:    None,
 				changes: 0,
 				locked:  false,
+				kind:    WorktreeKind::Linked,
 			},
 			bare:     false,
 			prunable: false,
@@ -1003,16 +1044,25 @@ fn parse_log(out: &str) -> Vec<Commit> {
 		.collect()
 }
 
-/// Commits reachable from `tips` but from no remote-tracking branch; `None`
-/// (everything is local) when `walk` is false because there are no remotes.
-fn unpushed(repo: &Repo, tips: &[&str], walk: bool) -> Result<Option<FxHashSet<String>>, GitError> {
+/// Commits reachable from `tips` but from no remote-tracking branch (the
+/// tracking refs of the ovnfs `checkouts` are not such); `None` (everything
+/// is local) when `walk` is false because there are no remotes.
+fn unpushed(
+	repo: &Repo,
+	tips: &[&str],
+	checkouts: &ovnfs::Remotes,
+	walk: bool,
+) -> Result<Option<FxHashSet<String>>, GitError> {
 	if !walk {
 		return Ok(None);
 	}
 	let mut input = tips.join("\n");
 	input.push('\n');
-	let out =
-		repo.git_bytes(&["rev-list", "--stdin", "--not", "--remotes"], Some(input.as_bytes()))?;
+	let excluded: Vec<String> = checkouts.excluded().collect();
+	let mut args = vec!["rev-list", "--stdin", "--not"];
+	args.extend(excluded.iter().map(String::as_str));
+	args.push("--remotes");
+	let out = repo.git_bytes(&args, Some(input.as_bytes()))?;
 	Ok(Some(
 		String::from_utf8_lossy(&out)
 			.lines()
@@ -1045,6 +1095,7 @@ fn label(
 		local,
 		remotes: Vec::new(),
 		head,
+		checkout: false,
 	};
 	if let Head::Detached { oid } = head {
 		at.entry(oid)
@@ -1076,9 +1127,9 @@ fn label(
 	}
 	for worktree in worktrees {
 		if let Some(oid) = &worktree.head {
-			at.entry(oid)
-				.or_default()
-				.push(new(RefKind::Worktree, &worktree.name, false, false));
+			let mut label = new(RefKind::Worktree, &worktree.name, false, false);
+			label.checkout = worktree.kind == WorktreeKind::Checkout;
+			at.entry(oid).or_default().push(label);
 		}
 	}
 	for commit in commits {
@@ -1559,11 +1610,12 @@ mod tests {
 		assert_eq!(s.layout.rows.len(), 3);
 
 		let main = RefLabel {
-			kind:    RefKind::Branch,
-			name:    "main".into(),
-			local:   true,
-			remotes: Vec::new(),
-			head:    true,
+			kind:     RefKind::Branch,
+			name:     "main".into(),
+			local:    true,
+			remotes:  Vec::new(),
+			head:     true,
+			checkout: false,
 		};
 		assert_eq!(labels(&s, &third), [main]);
 		let merged = &labels(&s, &second)[0];
@@ -1783,6 +1835,57 @@ mod tests {
 		let s = snapshot(&t.repo, 100).unwrap();
 		assert_eq!(s.worktrees.len(), COUNTED_WORKTREES + 1);
 		assert!(s.worktrees.iter().all(|w| w.changes == 0));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn an_ovnfs_checkout_is_a_worktree_with_its_commits_not_a_remote() {
+		use crate::ovnfs::fixture::{Fixture, commit, git};
+
+		let f = Fixture::new("snapshot");
+		let first = git(&f.repo.root, &["rev-parse", "HEAD"]).trim().to_owned();
+		// `main` is pushed.
+		git(&f.repo.root, &["remote", "add", "origin", "https://example.com/origin.git"]);
+		git(&f.repo.root, &["update-ref", "refs/remotes/origin/main", &first]);
+		let path = f.checkout("agent");
+		let made = commit(&path, "b.txt", "two\n");
+		fs::write(path.join("b.txt"), "edited\n").unwrap();
+		f.set_changed("agent", &["b.txt"]);
+
+		let s = snapshot_in(&f.repo, 100, &mut f.checkouts()).unwrap();
+		let remotes: Vec<&str> = s.remotes.iter().map(|r| r.name.as_str()).collect();
+		assert_eq!(remotes, ["origin"]);
+		let branches: Vec<&str> = s.branches.iter().map(|b| b.name.as_str()).collect();
+		assert_eq!(branches, ["main", "origin/main"]);
+		assert_eq!(s.worktrees.len(), 1);
+		let w = &s.worktrees[0];
+		assert_eq!((w.kind, w.name.as_str(), w.changes), (WorktreeKind::Checkout, "agent", 1));
+		assert_eq!((w.head.as_deref(), w.branch.as_deref()), (Some(made.as_str()), Some("main")));
+		// The checkout's commit is in the graph under the checkout's name,
+		// and pushed nowhere although a tracking ref now points at it.
+		let commit = s.commits.iter().find(|c| c.id == made).unwrap();
+		assert!(commit.local);
+		assert!(
+			commit
+				.refs
+				.iter()
+				.any(|l| l.kind == RefKind::Worktree && l.checkout && l.name == "agent")
+		);
+		assert!(!s.commits.iter().find(|c| c.id == first).unwrap().local);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn fetching_a_checkouts_commit_leaves_the_snapshot_current() {
+		use crate::ovnfs::fixture::{Fixture, commit};
+
+		let f = Fixture::new("signature");
+		let path = f.checkout("agent");
+		commit(&path, "b.txt", "two\n");
+		// The snapshot fetches the commit, moving a tracking ref: its digest
+		// is of the refs after, or every refresh would read it all again.
+		let s = snapshot_in(&f.repo, 10, &mut f.checkouts()).unwrap();
+		assert_eq!(refs_signature(&f.repo).unwrap(), s.refs_sig);
 	}
 
 	#[test]

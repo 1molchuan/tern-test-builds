@@ -3,8 +3,9 @@
 //! One commit ([`detail`]: message, people, parents, conflicts, the AI
 //! panel and its files; stash entries add apply / pop / drop), a range of
 //! commits (the commits and their combined files), or a working tree (the
-//! block's own or a linked worktree's: staging and the commit composer,
-//! [`super::changes`]). File lists are [`super::changes::files`]'
+//! block's own, a linked worktree's or an ovnfs checkout's: staging and the
+//! commit composer, [`super::changes`]). File lists are
+//! [`super::changes::files`]'
 //! (virtualized, flat or as a folder tree).
 //!
 //! Like the other views it keeps what it last rendered: the frame (header
@@ -15,14 +16,17 @@ mod detail;
 
 use std::{fmt, rc::Rc};
 
-use stencil_git::{repo::Selection, repos::Place};
+use stencil_git::{model::WorktreeKind, repo::Selection, repos::Place};
 use stencil_kit::Chip;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, ScrollBehavior, Ui, ui};
 
-use super::changes::{
-	self, Panel, View,
-	files::{self, Sheet},
+use super::{
+	changes::{
+		self, Panel, View,
+		files::{self, Sheet},
+	},
+	ref_label,
 };
 use crate::view::{Tern, git};
 
@@ -86,8 +90,9 @@ impl Frame {
 struct Tree {
 	/// Its repository.
 	root:   Place,
-	/// A linked worktree's name (`None`: the block's own working tree).
-	linked: Option<String>,
+	/// The name and kind of a linked worktree or an ovnfs checkout (`None`:
+	/// the block's own working tree).
+	linked: Option<(String, WorktreeKind)>,
 	/// The branch checked out there, once read.
 	branch: Option<String>,
 	/// What shows of it.
@@ -157,17 +162,20 @@ fn frame(app: &mut Tern, id: u64) -> Option<Frame> {
 		},
 		Selection::Wip => None,
 		Selection::Worktree(path) => {
-			let name = repo
+			let named = repo
 				.snap
 				.worktrees
 				.iter()
 				.find(|w| w.path == *path)
-				.map_or_else(|| path.display().to_string(), |w| w.name.clone());
-			Some((path.clone(), name))
+				.map_or_else(
+					|| (path.display().to_string(), WorktreeKind::Linked),
+					|w| (w.name.clone(), w.kind),
+				);
+			Some((path.clone(), named))
 		},
 	};
 	let (dir, linked) = match linked {
-		Some((path, name)) => (Place::new(own.host, path), Some(name)),
+		Some((path, named)) => (Place::new(own.host, path), Some(named)),
 		None => (own, None),
 	};
 	let (root, view) = changes::follow(app, dir);
@@ -237,7 +245,8 @@ fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 		Some(Frame::Range(r)) => detail::mount_range(app, id, r),
 		Some(Frame::Tree(t)) => {
 			let (icon, label) = match &t.linked {
-				Some(name) => (Icon::Layers, name.as_str()),
+				Some((name, WorktreeKind::Linked)) => (Icon::Layers, name.as_str()),
+				Some((name, WorktreeKind::Checkout)) => (ref_label::CHECKOUT, name.as_str()),
 				None => (Icon::Diff, "Working tree"),
 			};
 			let tag = t.branch.as_deref().unwrap_or_default();

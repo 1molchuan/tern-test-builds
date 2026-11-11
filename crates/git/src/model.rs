@@ -26,7 +26,8 @@ pub struct Snapshot {
 	pub tags:        Vec<Tag>,
 	/// Stash entries, newest (`stash@{0}`) first.
 	pub stashes:     Vec<Stash>,
-	/// Linked worktrees (not the one this snapshot reads).
+	/// The repository's other working trees: linked worktrees (not the one
+	/// this snapshot reads), then its ovnfs checkouts by name.
 	pub worktrees:   Vec<Worktree>,
 	/// Submodules from `git submodule status`.
 	pub submodules:  Vec<Submodule>,
@@ -166,23 +167,43 @@ pub struct Stash {
 	pub time:    i64,
 }
 
-/// A linked worktree.
+/// Another working tree of the repository: a linked worktree or an ovnfs
+/// checkout ([`WorktreeKind`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Worktree {
-	/// The directory name, with as many parent directories as tell it from
-	/// the repository's other worktrees of that name (`.tree/pi`, `weft/pi`).
+	/// A linked worktree's directory name, with as many parent directories
+	/// as tell it from the repository's other worktrees of that name
+	/// (`.tree/pi`, `weft/pi`); a checkout's name in ovnfs.
 	pub name:    String,
 	/// Its root.
 	pub path:    std::path::PathBuf,
 	/// The branch checked out there (`None` when detached).
 	pub branch:  Option<String>,
-	/// Its `HEAD` commit.
+	/// Its `HEAD` commit; a checkout's only once the repository has that
+	/// commit (a snapshot fetches it).
 	pub head:    Option<Oid>,
 	/// Changed paths there (its WIP row shows when non-zero); 0 when not
-	/// counted, as in a repository with many worktrees.
+	/// counted, as in a repository with many worktrees. A checkout's are
+	/// among the paths it changed since it was opened, not the edits it
+	/// started with.
 	pub changes: usize,
 	/// `git worktree lock`ed.
 	pub locked:  bool,
+	/// What it is.
+	#[serde(default)]
+	pub kind:    WorktreeKind,
+}
+
+/// What a [`Worktree`] is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorktreeKind {
+	/// A `git worktree`: it shares the repository's refs and objects.
+	#[default]
+	Linked,
+	/// An ovnfs checkout: a copy-on-write copy of the folder with a git
+	/// directory of its own, so its branch and commits are not the
+	/// repository's (`crate::ovnfs`).
+	Checkout,
 }
 
 /// A submodule.
@@ -288,15 +309,19 @@ pub fn short(id: &str) -> &str {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefLabel {
 	/// What it labels.
-	pub kind:    RefKind,
+	pub kind:     RefKind,
 	/// Short name (a branch without its remote prefix, a tag, a worktree).
-	pub name:    String,
+	pub name:     String,
 	/// A local branch of this name points here.
-	pub local:   bool,
+	pub local:    bool,
 	/// Remotes whose `<remote>/<name>` points here.
-	pub remotes: Vec<String>,
+	pub remotes:  Vec<String>,
 	/// The checked-out branch (or the detached `HEAD` label).
-	pub head:    bool,
+	pub head:     bool,
+	/// A [`RefKind::Worktree`] label of an ovnfs checkout
+	/// ([`WorktreeKind::Checkout`]), not of a linked worktree.
+	#[serde(default)]
+	pub checkout: bool,
 }
 
 /// The kind of a [`RefLabel`].
@@ -306,7 +331,7 @@ pub enum RefKind {
 	Branch,
 	/// A tag.
 	Tag,
-	/// A linked worktree's `HEAD`.
+	/// The `HEAD` of a linked worktree or an ovnfs checkout.
 	Worktree,
 	/// A detached `HEAD`.
 	Head,

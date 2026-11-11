@@ -34,7 +34,7 @@ use std::{fmt::Write as _, rc::Rc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_git::{
-	model::{Commit, Head, Oid, PullMode, ResetMode, short},
+	model::{Commit, Head, Oid, PullMode, ResetMode, WorktreeKind, short},
 	ops::Op,
 	repo::Selection,
 };
@@ -745,8 +745,8 @@ enum RefRow {
 	Remote { name: String, url: String, branches: usize, folded: bool },
 	/// A remote's branch.
 	RemoteBranch { remote: String, name: String, target: Oid },
-	/// A linked worktree.
-	Worktree { name: String, path: String },
+	/// A linked worktree, or an ovnfs checkout (`checkout`).
+	Worktree { name: String, path: String, checkout: bool },
 }
 
 /// One section of the digest.
@@ -919,7 +919,11 @@ fn refs_model(app: &Tern, id: u64) -> Option<RefsModel> {
 		.worktrees
 		.iter()
 		.filter(|w| hit(&w.name))
-		.map(|w| RefRow::Worktree { name: w.name.clone(), path: w.path.display().to_string() })
+		.map(|w| RefRow::Worktree {
+			name:     w.name.clone(),
+			path:     w.path.display().to_string(),
+			checkout: w.kind == WorktreeKind::Checkout,
+		})
 		.collect();
 	push_section(
 		&mut sections,
@@ -1227,10 +1231,15 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 			let b = BranchRef { name: name.clone(), remote: Some(remote.clone()) };
 			wire_branch(app, id, r.root, b);
 		},
-		RefRow::Worktree { name, path } => {
+		RefRow::Worktree { name, path, checkout } => {
+			let icon = if *checkout {
+				super::ref_label::CHECKOUT
+			} else {
+				Icon::Layers
+			};
 			ui!(ui, card =>
 				<div class="gp-row gp-wt">
-					<span class="gp-ri"><i:layers/></span>
+					<span class="gp-ri">{icon}</span>
 					<span class="gp-two">
 						<span class="gp-nm">{name.clone()}</span>
 						<span class="gp-sub mono">{path.clone()}</span>

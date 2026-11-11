@@ -1,6 +1,7 @@
 //! The UI-free git core of Tern's git blocks, through the `git` executable.
 //!
-//! Reading snapshots, diffs and files (`read`, `diff`), mutating the repository
+//! Reading snapshots, diffs and files (`read`, `diff`; `ovnfs` reads a
+//! repository's ovnfs checkouts as worktrees), mutating the repository
 //! ([`ops`], `lines`), laying out the commit graph ([`graph`]), the undo
 //! journal ([`undo`]), the on-disk snapshot cache (`cache`) and the
 //! background worker that runs all of it off the UI thread (`worker`).
@@ -39,6 +40,8 @@ pub mod notes;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod omp;
 pub mod ops;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+mod ovnfs;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod read;
 pub mod repo;

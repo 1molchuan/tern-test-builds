@@ -8,7 +8,9 @@
 //! 24px rows (the checked-out one bold with a check, ahead/behind in mono),
 //! remotes as one row per remote with its branches beneath in a sub-list
 //! capped at 5½ rows that scrolls inside behind a fade, tags and stashes as
-//! chip clouds (the newest tag tinted), worktrees and submodules as rows.
+//! chip clouds (the newest tag tinted), worktrees (linked ones, then the
+//! repository's ovnfs checkouts, each with its branch and count of changes)
+//! and submodules as rows.
 //! Kinds with nothing to list fold into one dim line. Changes are not here:
 //! the graph's working-tree row opens the Changes tab.
 //!
@@ -28,7 +30,7 @@ use std::{cmp::Ordering, path::PathBuf};
 
 use rustc_hash::FxHashSet;
 use stencil_git::{
-	model::{Branch, Head, Oid, OperationKind, SubmoduleState, short},
+	model::{Branch, Head, Oid, OperationKind, SubmoduleState, WorktreeKind, short},
 	ops::Op,
 	repos::Place,
 };
@@ -74,7 +76,7 @@ pub enum Kind {
 	/// Stash entries.
 	#[op("stashes")]
 	Stashes,
-	/// Linked worktrees.
+	/// Linked worktrees and ovnfs checkouts.
 	#[op("worktrees")]
 	Worktrees,
 	/// Submodules.
@@ -284,10 +286,12 @@ enum Item {
 		/// Its commit.
 		target: Oid,
 	},
-	/// A linked worktree.
+	/// A linked worktree or an ovnfs checkout.
 	Worktree {
 		/// Its root.
 		path: PathBuf,
+		/// Which of the two.
+		kind: WorktreeKind,
 	},
 	/// A submodule.
 	Submodule {
@@ -901,7 +905,7 @@ fn section(app: &Tern, kind: Kind) -> Section {
 				.iter()
 				.filter(|w| keep(&w.name))
 				.map(|w| Row {
-					item:  Item::Worktree { path: w.path.clone() },
+					item:  Item::Worktree { path: w.path.clone(), kind: w.kind },
 					dim:   String::new(),
 					label: w.name.clone(),
 					depth: 0,
@@ -1288,29 +1292,38 @@ fn mount_row(app: &mut Tern, items: NodeId, row: &Row) {
 	let icon = match &row.item {
 		Item::Folder { .. } => Icon::Folder,
 		Item::Branch { .. } => super::ref_label::icon(super::ref_label::Identity {
-			kind:  stencil_git::model::RefKind::Branch,
-			local: true,
-			head:  row.cur,
+			kind:     stencil_git::model::RefKind::Branch,
+			local:    true,
+			head:     row.cur,
+			checkout: false,
 		}),
 		Item::Remote { .. } => super::ref_label::icon(super::ref_label::Identity {
-			kind:  stencil_git::model::RefKind::Branch,
-			local: true,
-			head:  false,
+			kind:     stencil_git::model::RefKind::Branch,
+			local:    true,
+			head:     false,
+			checkout: false,
 		}),
 		Item::Tag { .. } => super::ref_label::icon(super::ref_label::Identity {
-			kind:  stencil_git::model::RefKind::Tag,
-			local: false,
-			head:  false,
+			kind:     stencil_git::model::RefKind::Tag,
+			local:    false,
+			head:     false,
+			checkout: false,
 		}),
 		Item::Stash { .. } => Icon::Stash,
-		Item::Worktree { .. } => super::ref_label::icon(super::ref_label::Identity {
-			kind:  stencil_git::model::RefKind::Worktree,
-			local: false,
-			head:  false,
+		Item::Worktree { kind, .. } => super::ref_label::icon(super::ref_label::Identity {
+			kind:     stencil_git::model::RefKind::Worktree,
+			local:    false,
+			head:     false,
+			checkout: *kind == WorktreeKind::Checkout,
 		}),
 		Item::Submodule { .. } => Icon::Box,
 	};
-	let full = format!("{}{}", row.dim, row.label);
+	let full = match &row.item {
+		Item::Worktree { path, kind: WorktreeKind::Checkout } => {
+			format!("ovnfs checkout {} — {}", row.label, path.display())
+		},
+		_ => format!("{}{}", row.dim, row.label),
+	};
 	let r = ui!(ui, items =>
 		<button ref=el class="nav-row" class:cur={row.cur} class:folder={folder} class:closed={closed} title={full}>
 			if folder { <i:chev class="fchev"/> }
@@ -1434,7 +1447,7 @@ fn click(app: &mut Tern, item: &Item) {
 				.with(&root, |repo, _| repo.inspect(target));
 			app.render();
 		},
-		Item::Worktree { path } => go(app, &root, root.at(path.clone())),
+		Item::Worktree { path, .. } => go(app, &root, root.at(path.clone())),
 		Item::Submodule { path } => {
 			let to = stencil_files::proto::join(&root.root, path.as_bytes());
 			go(app, &root, root.at(to));

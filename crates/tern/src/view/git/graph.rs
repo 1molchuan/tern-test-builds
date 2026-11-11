@@ -7,7 +7,8 @@
 //! window; it refills in place when what it shows changes.
 //!
 //! Rows, top to bottom: the working-tree rows (the main worktree when
-//! dirty, then every linked worktree with changes, each tied to its `HEAD`
+//! dirty, then every linked worktree and ovnfs checkout with changes, each
+//! tied to its `HEAD`
 //! row by a dashed line), the commits (ref chips, lanes, message, author,
 //! date, SHA) and a footer (paging, end of history, the empty and loading
 //! states). Selecting a working-tree row shows its staging and commit
@@ -38,7 +39,7 @@ use rustc_hash::FxHashSet;
 use stencil_color::{Rgb8, Rgba};
 use stencil_git::{
 	graph::{Segment, Y},
-	model::{Change, Commit, RefKind, RefLabel, Snapshot, short},
+	model::{Change, Commit, RefKind, RefLabel, Snapshot, WorktreeKind, short},
 	ops::Op,
 	repo::Selection,
 };
@@ -261,8 +262,11 @@ struct Model {
 /// A working-tree row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Wip {
-	/// A linked worktree's root (`None` for the main working tree).
+	/// The root of a linked worktree or an ovnfs checkout (`None` for the
+	/// main working tree).
 	linked:    Option<PathBuf>,
+	/// What `linked` is.
+	kind:      WorktreeKind,
 	/// The worktree name (linked) or the composer summary (main).
 	name:      String,
 	/// Staged paths (main) or changed paths (linked).
@@ -402,8 +406,20 @@ enum ChipKind {
 	Tag,
 	/// A linked worktree's `HEAD`.
 	Worktree,
+	/// An ovnfs checkout's `HEAD`.
+	Checkout,
 	/// A detached `HEAD`.
 	Detached,
+}
+
+impl ChipKind {
+	/// The chip of a working tree of `kind`.
+	const fn of(kind: WorktreeKind) -> Self {
+		match kind {
+			WorktreeKind::Linked => Self::Worktree,
+			WorktreeKind::Checkout => Self::Checkout,
+		}
+	}
 }
 
 impl Chip {
@@ -413,6 +429,7 @@ impl Chip {
 			RefKind::Branch if label.local => ChipKind::Local,
 			RefKind::Branch => ChipKind::Remote,
 			RefKind::Tag => ChipKind::Tag,
+			RefKind::Worktree if label.checkout => ChipKind::Checkout,
 			RefKind::Worktree => ChipKind::Worktree,
 			RefKind::Head => ChipKind::Detached,
 		};
@@ -431,6 +448,7 @@ impl Chip {
 			ChipKind::Remote => 2,
 			ChipKind::Tag => 3,
 			ChipKind::Worktree => 4,
+			ChipKind::Checkout => 5,
 		}
 	}
 
@@ -449,10 +467,15 @@ impl Chip {
 			ChipKind::Local => (RefKind::Branch, true),
 			ChipKind::Remote => (RefKind::Branch, false),
 			ChipKind::Tag => (RefKind::Tag, false),
-			ChipKind::Worktree => (RefKind::Worktree, false),
+			ChipKind::Worktree | ChipKind::Checkout => (RefKind::Worktree, false),
 			ChipKind::Detached => (RefKind::Head, false),
 		};
-		ref_label::icon(ref_label::Identity { kind, local, head: self.head })
+		ref_label::icon(ref_label::Identity {
+			kind,
+			local,
+			head: self.head,
+			checkout: matches!(self.kind, ChipKind::Checkout),
+		})
 	}
 
 	/// Its CSS kind class.
@@ -461,7 +484,7 @@ impl Chip {
 			ChipKind::Local => "br",
 			ChipKind::Remote => "rm",
 			ChipKind::Tag => "tg",
-			ChipKind::Worktree => "wt",
+			ChipKind::Worktree | ChipKind::Checkout => "wt",
 			ChipKind::Detached => "hd",
 		}
 	}
@@ -484,6 +507,7 @@ impl Chip {
 			ChipKind::Remote => format!("{} — double-click to check out", remotes()),
 			ChipKind::Tag => format!("Tag {} — double-click to check out", self.name),
 			ChipKind::Worktree => format!("Worktree {} — double-click to open", self.name),
+			ChipKind::Checkout => format!("ovnfs checkout {} — double-click to open", self.name),
 			ChipKind::Detached => String::from("Detached HEAD"),
 		}
 	}
@@ -912,6 +936,7 @@ fn wips(snap: &Snapshot, summary: &str) -> Vec<Wip> {
 		let conflicted = |c: Option<Change>| c == Some(Change::Conflicted);
 		out.push(Wip {
 			linked: None,
+			kind: WorktreeKind::Linked,
 			name: summary.trim().to_owned(),
 			staged: working.staged().count(),
 			unstaged: working.unstaged().count(),
@@ -929,6 +954,7 @@ fn wips(snap: &Snapshot, summary: &str) -> Vec<Wip> {
 		let (lane, color, target) = at(wt.head.as_deref());
 		out.push(Wip {
 			linked: Some(wt.path.clone()),
+			kind: wt.kind,
 			name: wt.name.clone(),
 			staged: wt.changes,
 			unstaged: 0,
@@ -1319,15 +1345,16 @@ fn fill_wip(app: &mut Tern, id: u64, slot: Slot, wip: &Wip, links: Vec<Dashed>) 
 		},
 		Some(path) => {
 			let chip = Chip {
-				kind:    ChipKind::Worktree,
+				kind:    ChipKind::of(wip.kind),
 				name:    wip.name.clone(),
 				remotes: Vec::new(),
 				head:    false,
 			};
 			let wrap = ui!(ui, slot.refs => <div class="kg-chips"/>).root;
 			mount_chip_el(app, wrap, &chip, wip.color);
+			let (icon, what) = (chip.icon(), noun(wip.kind));
 			let ui = &mut app.ui;
-			ui!(ui, slot.msg => <span class="kg-wip-ic wt"><i:layers/></span>);
+			ui!(ui, slot.msg => <span class="kg-wip-ic wt">{icon}</span>);
 			ui!(ui, slot.msg => <span class="kg-subj">{format!("Uncommitted changes in {}", wip.name)}</span>);
 			ui!(ui, slot.msg =>
 				<span class="kg-counts"><span class="cnt wt">{fmt::count(wip.staged, "change", "changes")}</span></span>
@@ -1336,7 +1363,7 @@ fn fill_wip(app: &mut Tern, id: u64, slot: Slot, wip: &Wip, links: Vec<Dashed>) 
 				slot.root,
 				"title",
 				format!(
-					"{} — click to review and commit, double-click to open this worktree",
+					"{} — click to review and commit, double-click to open this {what}",
 					path.display()
 				),
 			);
@@ -1492,7 +1519,7 @@ fn wire_chip(app: &mut Tern, id: u64, el: NodeId, chip: &Chip, commit: &str) {
 			ChipKind::Tag => {
 				refdrag::attach(app, &origin, el, &RefTarget { name: chip.name.clone(), tag: true });
 			},
-			ChipKind::Worktree | ChipKind::Detached => {},
+			ChipKind::Worktree | ChipKind::Checkout | ChipKind::Detached => {},
 		}
 	}
 	let ui = &mut app.ui;
@@ -1525,15 +1552,23 @@ fn wire_chip(app: &mut Tern, id: u64, el: NodeId, chip: &Chip, commit: &str) {
 	});
 }
 
+/// What the UI calls a working tree of `kind`.
+const fn noun(kind: WorktreeKind) -> &'static str {
+	match kind {
+		WorktreeKind::Linked => "worktree",
+		WorktreeKind::Checkout => "checkout",
+	}
+}
+
 /// Double-click on a chip in git block `id`: checks the ref out (tags
-/// detached) or opens the worktree.
+/// detached) or opens the worktree or checkout.
 fn chip_open(app: &mut Tern, id: u64, chip: &Chip) {
 	let op = match chip.kind {
 		ChipKind::Local if chip.head => return,
 		ChipKind::Local | ChipKind::Remote => Op::Checkout(chip.target()),
 		ChipKind::Tag => Op::CheckoutDetached(chip.name.clone()),
-		ChipKind::Worktree => {
-			if let Some(path) = worktree_path(app, id, &chip.name) {
+		ChipKind::Worktree | ChipKind::Checkout => {
+			if let Some((_, path)) = worktree(app, id, chip) {
 				open_worktree(app, id, &path);
 			}
 			return;
@@ -1546,19 +1581,20 @@ fn chip_open(app: &mut Tern, id: u64, chip: &Chip) {
 	app.render();
 }
 
-/// The root of linked worktree `name` of git block `id`'s repository.
-fn worktree_path(app: &Tern, id: u64, name: &str) -> Option<PathBuf> {
+/// The kind and root of the linked worktree or ovnfs checkout `chip` names
+/// in git block `id`'s repository.
+fn worktree(app: &Tern, id: u64, chip: &Chip) -> Option<(WorktreeKind, PathBuf)> {
 	super::repo(app, id).and_then(|r| {
 		r.snap
 			.worktrees
 			.iter()
-			.find(|w| w.name == name)
-			.map(|w| w.path.clone())
+			.find(|w| ChipKind::of(w.kind) == chip.kind && w.name == chip.name)
+			.map(|w| (w.kind, w.path.clone()))
 	})
 }
 
-/// Takes git block `id` to the linked worktree at `path`, in place (its
-/// toolbar's Back returns).
+/// Takes git block `id` to the linked worktree or ovnfs checkout at `path`,
+/// in place (its toolbar's Back returns).
 fn open_worktree(app: &mut Tern, id: u64, path: &Path) {
 	let to = stencil_git::repos::Place::new(crate::session::hosts::host_of(id), path.to_path_buf());
 	super::navigate(app, id, &to);
@@ -1576,13 +1612,13 @@ fn chip_menu(app: &mut Tern, id: u64, chip: &Chip, x: f32, y: f32) {
 			menus::branch(app, &origin, &chip.name, Some(&remote), x, y);
 		},
 		ChipKind::Tag => menus::tag(app, &origin, &chip.name, x, y),
-		ChipKind::Worktree => {
-			let Some(path) = worktree_path(app, id, &chip.name) else {
+		ChipKind::Worktree | ChipKind::Checkout => {
+			let Some((kind, path)) = worktree(app, id, chip) else {
 				return;
 			};
 			let open = path.clone();
 			let items = vec![
-				MenuItem::new("Open worktree")
+				MenuItem::new(format!("Open {}", noun(kind)))
 					.lead(Icon::Open)
 					.on_click(move |app: &mut Tern| open_worktree(app, id, &open)),
 				MenuItem::new("Copy path")
@@ -1671,8 +1707,8 @@ fn row_press(app: &mut Tern, id: u64, item: usize) {
 	}
 }
 
-/// A double-click on item row `item` of git block `id`: a linked
-/// worktree's row takes the block to it.
+/// A double-click on item row `item` of git block `id`: the row of a linked
+/// worktree or an ovnfs checkout takes the block to it.
 fn row_open(app: &mut Tern, id: u64, item: usize) {
 	if let Some(Target::Wip(Some(root))) = target(app, id, item) {
 		open_worktree(app, id, &root);
@@ -2211,6 +2247,7 @@ mod tests {
 			local,
 			remotes: remotes.iter().map(|r| (*r).to_owned()).collect(),
 			head,
+			checkout: false,
 		}
 	}
 
@@ -2253,6 +2290,7 @@ mod tests {
 	#[test]
 	fn chips_put_head_first_then_branches_remotes_tags_worktrees() {
 		let refs = [
+			RefLabel { checkout: true, ..label(RefKind::Worktree, "agent", false, &[], false) },
 			label(RefKind::Tag, "v1", false, &[], false),
 			label(RefKind::Worktree, "wt", false, &[], false),
 			label(RefKind::Branch, "feature", false, &["origin"], false),
@@ -2267,6 +2305,7 @@ mod tests {
 			(ChipKind::Remote, "feature"),
 			(ChipKind::Tag, "v1"),
 			(ChipKind::Worktree, "wt"),
+			(ChipKind::Checkout, "agent"),
 		]);
 	}
 
@@ -2340,6 +2379,7 @@ mod tests {
 	fn dashed_connectors_run_from_each_wip_row_to_its_commit() {
 		let wip = |lane: u8, target| Wip {
 			linked: None,
+			kind: WorktreeKind::Linked,
 			name: String::new(),
 			staged: 1,
 			unstaged: 0,

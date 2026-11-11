@@ -15,7 +15,9 @@ use parking_lot::{Condvar, Mutex};
 use stencil_thread::{Builder, Qos};
 
 use super::{Engine, Event, Job, Peeked};
-use crate::{Repo, ai_stage, asset, cache, diff, model::DiffRequest, ops, read, redact, stream};
+use crate::{
+	Repo, ai_stage, asset, cache, diff, model::DiffRequest, ops, ovnfs, read, redact, stream,
+};
 
 /// Commits in a file's history.
 const FILE_HISTORY_LIMIT: usize = 2_000;
@@ -108,6 +110,7 @@ impl Worker {
 			cache_dir,
 			limit: limit.max(1),
 			refs_sig: None,
+			checkouts: ovnfs::Checkouts::default(),
 			inbox: Arc::clone(&inbox),
 			wake,
 		};
@@ -224,6 +227,8 @@ struct Runner {
 	limit:     usize,
 	/// The refs digest of the last real snapshot.
 	refs_sig:  Option<u64>,
+	/// The repository's ovnfs checkouts as the last real snapshot read them.
+	checkouts: ovnfs::Checkouts,
 	/// Events for the UI.
 	inbox:     Inbox,
 	/// Tells the UI to drain.
@@ -308,7 +313,7 @@ impl Runner {
 
 	/// Reads and queues a full snapshot, then caches it.
 	fn snapshot(&mut self, ticket: u64) {
-		let snapshot = match read::snapshot(&self.repo, self.limit) {
+		let snapshot = match read::snapshot_in(&self.repo, self.limit, &mut self.checkouts) {
 			Ok(snapshot) => snapshot,
 			Err(error) => {
 				let error = error.to_string();
@@ -327,11 +332,11 @@ impl Runner {
 		}
 	}
 
-	/// Status alone when no ref moved since the last snapshot, else a new
-	/// snapshot.
+	/// Status alone when neither a ref nor an ovnfs checkout moved since the
+	/// last snapshot, else a new snapshot.
 	fn refresh(&mut self, ticket: u64) {
 		match read::refs_signature(&self.repo) {
-			Ok(sig) if self.refs_sig == Some(sig) => {
+			Ok(sig) if self.refs_sig == Some(sig) && !self.checkouts.moved(&self.repo) => {
 				let event = match read::status(&self.repo) {
 					Ok((working, operation)) => Event::Status { working, operation },
 					Err(error) => Event::Failed { what: "status".into(), error: error.to_string() },

@@ -9,11 +9,13 @@ use crate::view::Tern;
 /// Ref identity needed to choose an icon.
 pub(super) struct Identity {
 	/// Ref kind.
-	pub kind:  RefKind,
+	pub kind:     RefKind,
 	/// Whether the branch is local.
-	pub local: bool,
+	pub local:    bool,
 	/// Whether it is checked out.
-	pub head:  bool,
+	pub head:     bool,
+	/// Whether a [`RefKind::Worktree`] is an ovnfs checkout.
+	pub checkout: bool,
 }
 
 /// Icon for a ref kind, accounting for the checked-out branch.
@@ -23,10 +25,14 @@ pub(super) const fn icon(identity: Identity) -> Icon {
 		RefKind::Branch if identity.local => Icon::Branch,
 		RefKind::Branch => Icon::Globe,
 		RefKind::Tag => Icon::Tag,
+		RefKind::Worktree if identity.checkout => CHECKOUT,
 		RefKind::Worktree => Icon::Layers,
 		RefKind::Head => Icon::Commit,
 	}
 }
+
+/// The icon of an ovnfs checkout: a copy laid over the folder.
+pub(super) const CHECKOUT: Icon = Icon::Cards;
 
 /// Context-specific spelling and classes for a ref label.
 pub(super) enum Style {
@@ -55,7 +61,12 @@ pub(super) fn mount(app: &mut Tern, parent: NodeId, label: &RefLabel, style: Sty
 				(RefKind::Head, ..) => String::from("HEAD"),
 				_ => label.name.clone(),
 			};
-			let icon = icon(Identity { kind: label.kind, local: label.local, head: label.head });
+			let icon = icon(Identity {
+				kind:     label.kind,
+				local:    label.local,
+				head:     label.head,
+				checkout: label.checkout,
+			});
 			("kpk-ref", class, text, icon)
 		},
 		Style::Inspector => {
@@ -76,9 +87,10 @@ pub(super) fn mount(app: &mut Tern, parent: NodeId, label: &RefLabel, style: Sty
 			// The inspector marks any head branch, including a remote, with a
 			// check.
 			let icon = icon(Identity {
-				kind:  label.kind,
-				local: label.local || label.head,
-				head:  label.head,
+				kind:     label.kind,
+				local:    label.local || label.head,
+				head:     label.head,
+				checkout: label.checkout,
 			});
 			("ki-ref", class, text, icon)
 		},

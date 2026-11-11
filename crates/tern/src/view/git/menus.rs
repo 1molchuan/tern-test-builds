@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use stencil_git::{
-	model::{DiffRequest, Head, ResetMode, Scope, Snapshot},
+	model::{DiffRequest, Head, ResetMode, Scope, Snapshot, WorktreeKind},
 	notes::Level,
 	ops::Op,
 	repo::{OpenMode, RowAction},
@@ -305,11 +305,11 @@ impl FolderBranches {
 					.is_some_and(|rest| rest.starts_with('/'))
 		});
 		for b in under {
+			// An ovnfs checkout's branch is its own repository's.
 			let held = b.current
-				|| snap
-					.worktrees
-					.iter()
-					.any(|w| w.branch.as_deref() == Some(b.name.as_str()));
+				|| snap.worktrees.iter().any(|w| {
+					w.kind == WorktreeKind::Linked && w.branch.as_deref() == Some(b.name.as_str())
+				});
 			if held {
 				folder.held.push(b.name.clone());
 				continue;
@@ -903,7 +903,7 @@ pub fn remote_page(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-	use stencil_git::model::{Branch, Snapshot, Worktree};
+	use stencil_git::model::{Branch, Snapshot, Worktree, WorktreeKind};
 
 	use super::{FolderBranches, remote_page};
 
@@ -934,14 +934,27 @@ mod tests {
 				// remote.
 				branch("feature/ui/c", Some("feature"), false, false),
 			],
-			worktrees: vec![Worktree {
-				name:    String::from("linked"),
-				path:    "/tmp/linked".into(),
-				branch:  Some(String::from("feature/ui/linked")),
-				head:    None,
-				changes: 0,
-				locked:  false,
-			}],
+			worktrees: vec![
+				Worktree {
+					name:    String::from("linked"),
+					path:    "/tmp/linked".into(),
+					branch:  Some(String::from("feature/ui/linked")),
+					head:    None,
+					changes: 0,
+					locked:  false,
+					kind:    WorktreeKind::Linked,
+				},
+				// A checkout on a branch of the same name holds nothing here.
+				Worktree {
+					name:    String::from("agent"),
+					path:    "/tmp/agent".into(),
+					branch:  Some(String::from("feature/ui/a")),
+					head:    None,
+					changes: 0,
+					locked:  false,
+					kind:    WorktreeKind::Checkout,
+				},
+			],
 			..Snapshot::default()
 		};
 		let names = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();

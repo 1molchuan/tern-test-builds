@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - **Tern in the menu bar**: while sessions run, even with no window open, an icon shows what is working and what needs you; its menu jumps to a waiting pane, opens Tern and stops the sessions (macOS menu bar, Windows and KDE system trays; Settings › Sessions turns it off)
 - `tern daemon stop` ends every running program and the sessions' background process; the sessions come back the next time Tern starts
+- **ovnfs checkouts**: a repository's checkouts show in its git block and the Refs tab as working trees, with their branch, commits and uncommitted changes, instead of one remote each
 
 #### iOS & Android
 

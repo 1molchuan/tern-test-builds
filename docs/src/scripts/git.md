@@ -68,8 +68,8 @@ at least one letter to be treated as a revision. Missing rows or unresolved
 revisions fail. A stash is inspected rather than located in the graph.
 
 State reflects these commands in `git_blocks.blocks[].repo.selection`
-(`kind`: `none`, `wip`, `worktree` with a linked worktree's `root`, or
-`commits` with commit `ids`) and `repo.search`.
+(`kind`: `none`, `wip`, `worktree` with the `root` of a linked worktree or an
+ovnfs checkout, or `commits` with commit `ids`) and `repo.search`.
 
 ## Diffs and files
 
