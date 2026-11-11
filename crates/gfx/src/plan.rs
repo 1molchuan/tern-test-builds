@@ -2162,6 +2162,11 @@ impl Canvas {
 				let geo = [g.center[0] + o[0], g.center[1] + o[1], g.radius[0], g.radius[1]];
 				self.push_gradient(1.0, geo, &g.stops, g.repeating, g.tile, origin)
 			},
+			Paint::Conic(g) => {
+				let o = if g.tile.is_some() { [0.0; 2] } else { origin };
+				let geo = [g.center[0] + o[0], g.center[1] + o[1], g.angle, 0.0];
+				self.push_gradient(2.0, geo, &g.stops, g.repeating, g.tile, origin)
+			},
 			Paint::SvgGradient(g) => {
 				let inv = (Affine2::from_translation(Vec2::from(shift)) * g.transform).inverse();
 				if !inv.is_finite() {
@@ -2864,6 +2869,9 @@ impl Canvas {
 				stops,
 				*repeating,
 			),
+			Mask::Conic { center, angle, stops, repeating } => {
+				(3.0, [center[0] + origin[0], center[1] + origin[1], *angle, 0.0], stops, *repeating)
+			},
 		};
 		if stops.is_empty() {
 			return (0.0, [0.0; 4], 0.0, 0.0);

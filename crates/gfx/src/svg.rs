@@ -705,6 +705,11 @@ fn faded(paint: &Paint, opacity: f32) -> Option<Paint> {
 			fade_stops(&mut gradient.stops, opacity);
 			Some(Paint::Radial(gradient))
 		},
+		Paint::Conic(gradient) => {
+			let mut gradient = gradient.clone();
+			fade_stops(&mut gradient.stops, opacity);
+			Some(Paint::Conic(gradient))
+		},
 		Paint::SvgGradient(gradient) => Some(Paint::SvgGradient(Arc::new(gradient.faded(opacity)))),
 		Paint::Mesh(_) | Paint::Custom { .. } => None,
 	}

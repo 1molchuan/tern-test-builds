@@ -174,6 +174,14 @@ impl Feed for Paint {
 				g.repeating.feed(h);
 				g.tile.feed(h);
 			},
+			Self::Conic(g) => {
+				h.write_u8(3);
+				g.center.feed(h);
+				g.angle.feed(h);
+				g.stops.feed(h);
+				g.repeating.feed(h);
+				g.tile.feed(h);
+			},
 			Self::SvgGradient(g) => {
 				h.write_u8(6);
 				g.transform.to_cols_array().feed(h);
@@ -287,6 +295,13 @@ impl Feed for Mask {
 				h.write_u8(1);
 				center.feed(h);
 				radius.feed(h);
+				stops.feed(h);
+				repeating.feed(h);
+			},
+			Self::Conic { center, angle, stops, repeating } => {
+				h.write_u8(2);
+				center.feed(h);
+				angle.feed(h);
 				stops.feed(h);
 				repeating.feed(h);
 			},

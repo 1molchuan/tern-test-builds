@@ -69,8 +69,10 @@ fn mask_alpha(c: Comp, lp: vec2f) -> f32 {
 		let d = c.mask.zw - c.mask.xy;
 		let l2 = dot(d, d);
 		t = select(0.0, dot(lp - c.mask.xy, d) / l2, l2 > 0.0);
-	} else {
+	} else if kind < 2.5 {
 		t = length((lp - c.mask.xy) / max(c.mask.zw, vec2f(1e-6)));
+	} else {
+		t = conic_offset(lp, c.mask.xy, c.mask.z);
 	}
 	// Stop rows: offset, alpha, repeating flag.
 	let base = u32(c.extra.z);

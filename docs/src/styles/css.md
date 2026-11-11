@@ -174,22 +174,27 @@ untyped and do not animate.
 
 ### Positions
 
-A `<position>` (`background-position`, `mask-position`, `transform-origin`, a radial gradient's `at`) takes one,
+A `<position>` (`background-position`, `mask-position`, `transform-origin`, a radial or conic gradient's `at`) takes one,
 two or four components: `center`, `left 20%`, `30% 8px`, `right 8px bottom 4px`. Keywords are `left`, `right`,
 `top`, `bottom` and `center`. Three-value positions (`left 10px top`) are rejected.
 
 ### Images
 
 `background-image`, `mask-image` and `list-style-image` accept `none`, `url()`, `linear-gradient()`,
-`repeating-linear-gradient()`, `radial-gradient()` and `repeating-radial-gradient()`:
+`repeating-linear-gradient()`, `radial-gradient()`, `repeating-radial-gradient()`, `conic-gradient()` and
+`repeating-conic-gradient()`:
 
 - Linear direction: `<angle>` or `to <side or corner>` (default: to bottom).
 - Radial: `circle` / `ellipse`, `closest-side` / `closest-corner` / `farthest-side` / `farthest-corner` or explicit
   sizes, `at <position>` (default: ellipse, farthest-corner, at center).
+- Conic: `from <angle>` where the sweep starts, clockwise from up, and `at <position>` (default: from
+  `0deg`, at center). Its stop positions are angles or percentages of the turn (`90deg` is `25%`).
 - Color stops take one or two positions; a gradient needs at least two stops. A stop color cannot be
   `currentColor`.
 - The `repeating-` forms repeat their stop range: stripes along the gradient line, concentric rings outward
-  from the center.
+  from the center, wedges around it.
+- Animating between two conic gradients turns `from`: `conic-gradient(from 0deg, …)` to
+  `conic-gradient(from 360deg, …)` spins the colors once.
 - `url()` paints in `background-image` only: a `data:` image, or in a plugin's global sheets a file of the
   plugin ([Chrome and Styling](../guides/chrome.md#images-url)). A view's own stylesheets drop `url()`, and
   `mask-image` takes gradients. The document decodes `data:` SVG itself; other images (files, `data:`
@@ -215,7 +220,7 @@ two or four components: `center`, `left 20%`, `30% 8px`, `right 8px bottom 4px`.
 <figcaption>The five rules above, one tile each.</figcaption>
 </figure>
 
-`conic-gradient()`, `image-set()` and `cross-fade()` are rejected with `unsupported image function`. Stencil adds
+`image-set()` and `cross-fade()` are rejected with `unsupported image function`. Stencil adds
 three native image functions. Coordinates are relative to the box's top-left corner; percentages are of its width
 or height, and radius percentages of its shorter side:
 

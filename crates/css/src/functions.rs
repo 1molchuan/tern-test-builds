@@ -59,6 +59,8 @@ const BUILTIN_IMAGES: &[&str] = &[
 	"repeating-linear-gradient",
 	"radial-gradient",
 	"repeating-radial-gradient",
+	"conic-gradient",
+	"repeating-conic-gradient",
 	"paint",
 	"url",
 ];

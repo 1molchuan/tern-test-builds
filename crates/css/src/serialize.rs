@@ -33,12 +33,12 @@ use cssparser::{serialize_identifier, serialize_string};
 use stencil_color::Rgba;
 
 use crate::{
-	AttrOp, AttrSelector, BgRepeat, BgSize, ColorStop, Combinator, Compound, ContentItem, CssWide,
-	DeclValue, Declaration, FilterFn, FitMode, FitTarget, FontFamily, GenericFamily, GridLine,
-	Image, InsetRect, Keyword, Length, LinearDirection, LinearGradient, MediaQuery, Nth, Position,
-	Property, PseudoClass, PseudoElement, RadialGradient, RadialShape, RadialSize, RepeatStyle,
-	Scheme, Selector, Shadow, StepPosition, Syntax, TextFit, TimingFunction, TrackSize, TransformFn,
-	TransitionTarget, Value,
+	AttrOp, AttrSelector, BgRepeat, BgSize, ColorStop, Combinator, Compound, ConicGradient,
+	ContentItem, CssWide, DeclValue, Declaration, FilterFn, FitMode, FitTarget, FontFamily,
+	GenericFamily, GridLine, Image, InsetRect, Keyword, Length, LinearDirection, LinearGradient,
+	MediaQuery, Nth, Position, Property, PseudoClass, PseudoElement, RadialGradient, RadialShape,
+	RadialSize, RepeatStyle, Scheme, Selector, Shadow, StepPosition, Syntax, TextFit,
+	TimingFunction, TrackSize, TransformFn, TransitionTarget, Value,
 };
 
 // ---------------------------------------------------------------------------
@@ -397,6 +397,29 @@ impl Display for RadialGradient {
 	}
 }
 
+/// `[repeating-]conic-gradient([from <angle>] [at <position>], …)`; a zero
+/// `from` and the center are omitted.
+impl Display for ConicGradient {
+	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+		if self.repeating {
+			f.write_str("repeating-")?;
+		}
+		f.write_str("conic-gradient(")?;
+		let from = self.from != 0.0;
+		let at = self.position != Position::center();
+		if from {
+			write!(f, "from {}", Deg(self.from))?;
+		}
+		if at {
+			write!(f, "{}at {}", if from { " " } else { "" }, self.position)?;
+		}
+		if from || at {
+			f.write_str(", ")?;
+		}
+		write!(f, "{})", Sep(&self.stops, ", "))
+	}
+}
+
 /// `none`, `url(…)` or an image function.
 impl Display for Image {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
@@ -405,6 +428,7 @@ impl Display for Image {
 			Self::Url(u) => write!(f, "{}", Url(u)),
 			Self::Linear(g) => write!(f, "{g}"),
 			Self::Radial(g) => write!(f, "{g}"),
+			Self::Conic(g) => write!(f, "{g}"),
 			Self::Registered { id, args } => write!(f, "{}({})", id.name(), Sep(args, " ")),
 			Self::Paint { source, args } => {
 				f.write_str("paint(")?;
@@ -1335,9 +1359,30 @@ mod tests {
 			"radial-gradient(closest-side, red, blue)",
 			"radial-gradient(circle closest-corner at 10% 10%, red, blue)",
 			"repeating-radial-gradient(farthest-side at 30% 40%, red, blue 10px)",
+			"conic-gradient(red, blue)",
+			"conic-gradient(from 45deg, red 0 25%, blue 90deg 50%, #0f0)",
+			"conic-gradient(at 10px 30%, red, blue)",
+			"conic-gradient(from 0.5turn at left top, red, blue)",
+			"repeating-conic-gradient(red 0 10%, blue 10% 20%)",
 			"linear-gradient(red, blue), url(x.svg), none",
 		]);
-		all(Property::MaskImage, &["linear-gradient(black, transparent)"]);
+		all(Property::MaskImage, &[
+			"linear-gradient(black, transparent)",
+			"conic-gradient(from 90deg, black, transparent)",
+		]);
+		let image = |text| parse_value(Property::BackgroundImage, text);
+		assert_eq!(
+			image("conic-gradient(red 90deg, blue 0.5turn)").expect("parses"),
+			image("conic-gradient(red 25%, blue 50%)").expect("parses"),
+			"angle stops are fractions of a turn"
+		);
+		for bad in [
+			"conic-gradient(red 10px, blue)",
+			"conic-gradient(from 10%, red, blue)",
+			"conic-gradient(from 90deg red, blue)",
+		] {
+			assert!(image(bad).is_err(), "{bad} should be rejected");
+		}
 		all(Property::ListStyleImage, &["url(x.png)", "none", "linear-gradient(red, blue)"]);
 		all(Property::BackgroundSize, &[
 			"cover, contain, auto, 10px, auto 20px, 10px 50%",

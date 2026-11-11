@@ -495,6 +495,20 @@ pub struct RadialGradient {
 	pub repeating: bool,
 }
 
+/// `conic-gradient()` / `repeating-conic-gradient()`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConicGradient {
+	/// Where offset 0 points, in degrees clockwise from up (`from <angle>`).
+	pub from:      f32,
+	/// Center (`at <position>`).
+	pub position:  Position,
+	/// Rgba stops in order, positioned in percentages of a turn (`90deg` is
+	/// `25%`).
+	pub stops:     Vec<ColorStop>,
+	/// `repeating-` variant.
+	pub repeating: bool,
+}
+
 /// One `<image>` layer.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Image {
@@ -506,6 +520,8 @@ pub enum Image {
 	Linear(LinearGradient),
 	/// Radial gradient.
 	Radial(RadialGradient),
+	/// Conic gradient.
+	Conic(ConicGradient),
 	/// A registered image function ([`crate::register_image_fn`]).
 	Registered {
 		/// The function.
@@ -1887,6 +1903,8 @@ pub fn image(input: &mut Parser<'_>) -> PResult<Image> {
 		"repeating-linear-gradient" => input.parse_nested_block(|i| linear_gradient(i, true)),
 		"radial-gradient" => input.parse_nested_block(|i| radial_gradient(i, false)),
 		"repeating-radial-gradient" => input.parse_nested_block(|i| radial_gradient(i, true)),
+		"conic-gradient" => input.parse_nested_block(|i| conic_gradient(i, false)),
+		"repeating-conic-gradient" => input.parse_nested_block(|i| conic_gradient(i, true)),
 		"paint" => input.parse_nested_block(paint),
 		_ => match crate::functions::image_fn(&name) {
 			Some((id, parse)) => {
@@ -1932,12 +1950,20 @@ fn paint_arg(input: &mut Parser<'_>) -> PResult<Value> {
 
 /// Parses the color stop list (after the optional prelude).
 pub fn color_stops(input: &mut Parser<'_>) -> PResult<Vec<ColorStop>> {
+	stop_list(input, |i| length(i, false))
+}
+
+/// Parses a color stop list whose stop positions `place` reads.
+fn stop_list(
+	input: &mut Parser<'_>,
+	place: fn(&mut Parser<'_>) -> PResult<Length>,
+) -> PResult<Vec<ColorStop>> {
 	let mut stops = Vec::new();
 	loop {
 		let color = color(input)?;
-		let first = input.try_parse(|i| length(i, false)).ok();
+		let first = input.try_parse(place).ok();
 		let second = if first.is_some() {
-			input.try_parse(|i| length(i, false)).ok()
+			input.try_parse(place).ok()
 		} else {
 			None
 		};
@@ -2063,6 +2089,48 @@ fn radial_gradient(input: &mut Parser<'_>, repeating: bool) -> PResult<Image> {
 	));
 	let stops = color_stops(input)?;
 	Ok(Image::Radial(RadialGradient { shape, size, position, stops, repeating }))
+}
+
+/// Parses `[from <angle>] [at <position>]` followed by a comma.
+fn conic_prelude(input: &mut Parser<'_>) -> PResult<(f32, Position)> {
+	let from = input
+		.try_parse(|i| {
+			i.expect_ident_matching("from")?;
+			angle(i)
+		})
+		.ok();
+	let center = input
+		.try_parse(|i| {
+			i.expect_ident_matching("at")?;
+			position(i)
+		})
+		.ok();
+	if from.is_none() && center.is_none() {
+		return invalid("no conic-gradient prelude");
+	}
+	input.expect_comma()?;
+	Ok((from.unwrap_or(0.0), center.unwrap_or_else(Position::center)))
+}
+
+/// A conic stop's position: an `<angle>` or a `<percentage>`, as a percentage
+/// of a turn.
+fn turn_position(input: &mut Parser<'_>) -> PResult<Length> {
+	if let Ok(deg) = input.try_parse(angle) {
+		return Ok(Length::Percent(deg / 3.6));
+	}
+	match length(input, false)? {
+		Length::Percent(p) => Ok(Length::Percent(p)),
+		_ => invalid("a conic-gradient stop takes an angle or a percentage"),
+	}
+}
+
+/// `conic-gradient()` arguments.
+fn conic_gradient(input: &mut Parser<'_>, repeating: bool) -> PResult<Image> {
+	let (from, position) = input
+		.try_parse(conic_prelude)
+		.unwrap_or_else(|_| (0.0, Position::center()));
+	let stops = stop_list(input, turn_position)?;
+	Ok(Image::Conic(ConicGradient { from, position, stops, repeating }))
 }
 
 /// Parses one `background-size` layer.

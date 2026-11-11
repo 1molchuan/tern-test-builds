@@ -17,7 +17,8 @@ pub fn glyph_mask(style: &ComputedStyle, paint: &gfx::Paint) -> text::GlyphMask 
 	let color = match paint {
 		gfx::Paint::Solid(c) => *c,
 		gfx::Paint::Linear(gfx::LinearGradient { stops, .. })
-		| gfx::Paint::Radial(gfx::RadialGradient { stops, .. }) => {
+		| gfx::Paint::Radial(gfx::RadialGradient { stops, .. })
+		| gfx::Paint::Conic(gfx::ConicGradient { stops, .. }) => {
 			let n = stops.len().max(1) as f32;
 			let [r, g, b] = stops.iter().fold([0.0; 3], |sum, s| {
 				[sum[0] + s.color.r() / n, sum[1] + s.color.g() / n, sum[2] + s.color.b() / n]

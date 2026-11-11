@@ -988,6 +988,10 @@ fn image(image: &mut Image, cx: &mut Units) {
 				.filter_map(|s| s.position.as_mut())
 				.for_each(|l| length(l, cx));
 		},
+		Image::Conic(g) => {
+			length(&mut g.position.x, cx);
+			length(&mut g.position.y, cx);
+		},
 		Image::Registered { args, .. } | Image::Paint { args, .. } => self::args(args, cx),
 		Image::None | Image::Url(_) => {},
 	}

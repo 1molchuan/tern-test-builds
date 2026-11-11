@@ -123,7 +123,7 @@ pub fn lerp_color(a: Rgba, b: Rgba, t: f32) -> Rgba {
 }
 
 /// Interpolates positions component-wise.
-fn lerp_position(a: &Position, b: &Position, t: f32) -> Position {
+pub fn lerp_position(a: &Position, b: &Position, t: f32) -> Position {
 	Position { x: lerp_length(&a.x, &b.x, t), y: lerp_length(&a.y, &b.y, t) }
 }
 

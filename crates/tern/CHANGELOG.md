@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - **ovnfs checkouts**: a repository's checkouts show in its git block and the Refs tab as working trees, with their branch, commits and uncommitted changes, instead of one remote each
 - **Widgets**: a bar along the window's foot holds the widgets you pick: the focused pane's directory, branch and last command, CPU, memory, GPU, disk, network and load, your AI providers' usage limits from omp, the agents at work, a clock and plugins' widgets, each as a bar, ring, graph or text. Edit widgets… (palette, a right-click on the bar, Settings › Appearance) opens it to drag widgets in, along and out
 - Plugins add widgets to the bar with `tern.chrome.widget`
+- Plugin stylesheets take `conic-gradient()` and `repeating-conic-gradient()`
 
 #### iOS & Android
 

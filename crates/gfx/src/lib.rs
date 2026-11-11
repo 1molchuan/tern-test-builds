@@ -94,9 +94,10 @@ pub use plan::filter_margin;
 pub use raster::{axis_aligned, raster_scale, transform_scale};
 pub use renderer::Renderer;
 pub use scene::{
-	BlendMode, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphImage, GlyphInstance, GlyphKey,
-	GlyphSource, ImageId, ImageLease, Layer, LineStyle, LinearGradient, Mask, Mesh, MeshVertex,
-	Paint, RadialGradient, Radii, Sampling, Scene, Shadow, Shape, ShapeSet, Stop, Tile,
+	BlendMode, ConicGradient, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphImage,
+	GlyphInstance, GlyphKey, GlyphSource, ImageId, ImageLease, Layer, LineStyle, LinearGradient,
+	Mask, Mesh, MeshVertex, Paint, RadialGradient, Radii, Sampling, Scene, Shadow, Shape, ShapeSet,
+	Stop, Tile,
 };
 pub use scope::ErrorScope;
 pub use slots::{SlotId, SlotValue};

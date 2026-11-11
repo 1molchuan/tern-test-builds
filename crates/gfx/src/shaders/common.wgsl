@@ -627,9 +627,17 @@ fn svg_gradient(base: u32, p_in: vec2f) -> vec4f {
 	return vec4f(color.rgb * color.a, color.a);
 }
 
+// Offset of `p` around a conic gradient: the turns swept clockwise (y down)
+// from `angle` radians off up, about `center`, in [0, 1).
+fn conic_offset(p: vec2f, center: vec2f, angle: f32) -> f32 {
+	let d = p - center;
+	return fract((atan2(d.x, -d.y) - angle) / 6.283185307179586);
+}
+
 // Gradient record at `base`:
-//   [0] kind (0 linear, 1 radial), stop count, repeating, tiled
-//   [1] linear x0 y0 x1 y1 | radial cx cy rx ry (surface px, or tile px when tiled)
+//   [0] kind (0 linear, 1 radial, 2 conic), stop count, repeating, tiled
+//   [1] linear x0 y0 x1 y1 | radial cx cy rx ry | conic cx cy angle - (surface px, or
+//       tile px when tiled)
 //   [2] tile origin xy, tile size zw
 //   [3] tile repeat.xy, spacing.zw
 //   [4 + 2i] stop offset, [5 + 2i] premultiplied stop color
@@ -659,8 +667,10 @@ fn gradient(base: u32, p_in: vec2f, fp: vec2f) -> vec4f {
 		let d = geo.zw - geo.xy;
 		let l2 = dot(d, d);
 		t = select(0.0, dot(p - geo.xy, d) / l2, l2 > 0.0);
-	} else {
+	} else if h.x < 1.5 {
 		t = length((p - geo.xy) / max(geo.zw, vec2f(1e-6)));
+	} else {
+		t = conic_offset(p, geo.xy, geo.z);
 	}
 	let s0 = base + 4u;
 	let first = data[s0].x;

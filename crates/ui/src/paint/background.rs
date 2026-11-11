@@ -23,6 +23,14 @@ enum Geometry {
 	Linear { start: [f32; 2], end: [f32; 2], len: f32, repeating: bool },
 	/// Ellipse center and radii (`rx` is the stop-length base).
 	Radial { center: [f32; 2], radius: [f32; 2], repeating: bool },
+	/// Sweep center and offset 0's direction (radians clockwise from up); stops
+	/// are in turns.
+	Conic { center: [f32; 2], angle: f32, repeating: bool },
+}
+
+/// A gradient's `at <position>` in a `w`×`h` box.
+fn center(position: &Position, w: f32, h: f32, style: &ComputedStyle) -> [f32; 2] {
+	[position.x.resolve(&style.length_context(w)), position.y.resolve(&style.length_context(h))]
 }
 
 /// Geometry and stops of a gradient image.
@@ -61,8 +69,7 @@ fn geometry<'a>(
 			))
 		},
 		Image::Radial(g) => {
-			let cx = g.position.x.resolve(&style.length_context(w));
-			let cy = g.position.y.resolve(&style.length_context(h));
+			let [cx, cy] = center(&g.position, w, h, style);
 			let (l, r, t, b) = (cx.abs(), (w - cx).abs(), cy.abs(), (h - cy).abs());
 			let circle = g.shape == css::RadialShape::Circle;
 			let radius = match &g.size {
@@ -113,6 +120,14 @@ fn geometry<'a>(
 				&g.stops[..],
 			))
 		},
+		Image::Conic(g) => Some((
+			Geometry::Conic {
+				center:    center(&g.position, w, h, style),
+				angle:     g.from.to_radians(),
+				repeating: g.repeating,
+			},
+			&g.stops,
+		)),
 		Image::None | Image::Url(_) | Image::Registered { .. } | Image::Paint { .. } => None,
 	}
 }
@@ -195,6 +210,10 @@ pub fn gradient_paint(image: &Image, w: f32, h: f32, style: &ComputedStyle) -> O
 				tile: None,
 			})
 		},
+		Geometry::Conic { center, angle, repeating } => {
+			stops(list, 1.0, style, &mut out);
+			gfx::Paint::Conic(gfx::ConicGradient { center, angle, stops: out, repeating, tile: None })
+		},
 	})
 }
 
@@ -230,7 +249,7 @@ fn layer_paint(
 	size: [f32; 2],
 ) -> Option<gfx::Paint> {
 	let paint = &doc.node(node).paint;
-	let retained = matches!(image, Image::Linear(_) | Image::Radial(_))
+	let retained = matches!(image, Image::Linear(_) | Image::Radial(_) | Image::Conic(_))
 		&& paint
 			.style
 			.as_deref()
@@ -261,6 +280,10 @@ fn gradient_mask(image: &Image, w: f32, h: f32, style: &ComputedStyle) -> Option
 		Geometry::Radial { center, radius, repeating } => {
 			stops(list, radius[0], style, &mut out);
 			gfx::Mask::Radial { center, radius, stops: alpha(&out), repeating }
+		},
+		Geometry::Conic { center, angle, repeating } => {
+			stops(list, 1.0, style, &mut out);
+			gfx::Mask::Conic { center, angle, stops: alpha(&out), repeating }
 		},
 	})
 }

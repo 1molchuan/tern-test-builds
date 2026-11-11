@@ -1,5 +1,5 @@
-//! Repeating gradients as backgrounds and masks: real Document scenes and
-//! GPU pixels.
+//! Repeating and conic gradients as backgrounds and masks: real Document
+//! scenes and GPU pixels.
 
 use stencil_color::Rgba;
 use stencil_ui::{Document, NodeId, Tag, gfx};
@@ -62,6 +62,78 @@ fn repeating_radial_gradient_repeats_its_rings_out_to_the_box_edge() {
 	assert!(white(75, 60), "second ring repeats the gap");
 	assert!(red(60, 88), "fourth ring repeats vertically");
 	assert!(red(31, 60), "rings repeat on the near side too");
+}
+
+/// The point `r` px from `center` at `deg` degrees clockwise from up.
+fn polar(center: [f32; 2], r: f32, deg: f32) -> (u32, u32) {
+	let a = deg.to_radians();
+	((center[0] + r * a.sin()) as u32, (center[1] - r * a.cos()) as u32)
+}
+
+#[test]
+fn conic_gradient_sweeps_clockwise_from_its_start_angle_around_its_center() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let mut renderer = gfx::Renderer::new(&gpu);
+	// Quarters from 90deg (pointing right) clockwise, about (30, 60); the first
+	// stop ends at an angle, the rest at percentages of the turn.
+	let mut doc = document(
+		".box{position:absolute;left:0;top:0;width:120px;height:120px;background:\
+		 conic-gradient(from 90deg at 25% 50%,red 0 90deg,lime 0 50%,blue 0 75%,black 0)}",
+		120.0,
+		120.0,
+	);
+	let body = doc.body();
+	element(&mut doc, body, "box");
+	doc.update(0.0);
+	let image = frame(&mut doc, &gpu, &mut renderer, 120, 120);
+	let is = |(x, y): (u32, u32), want: [u8; 3]| {
+		let px = image.pixel(x, y).0;
+		(0..3).all(|c| px[c].abs_diff(want[c]) < 16)
+	};
+	let c = [30.0, 60.0];
+	assert!(is(polar(c, 25.0, 110.0), [255, 0, 0]), "right, a little down: the first quarter");
+	assert!(is(polar(c, 25.0, 200.0), [0, 255, 0]), "down, a little left: the second");
+	assert!(is(polar(c, 25.0, 290.0), [0, 0, 255]), "left, a little up: the third");
+	assert!(is(polar(c, 25.0, 20.0), [0, 0, 0]), "up, a little right: the last");
+}
+
+#[test]
+fn repeating_conic_gradients_and_conic_masks_sweep_around_their_center() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		return;
+	};
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let mut doc = document(
+		r"
+		.spokes{position:absolute;left:0;top:0;width:120px;height:120px;
+		 background:repeating-conic-gradient(red 0 10%,transparent 0 20%)}
+		.half{position:absolute;left:0;top:120px;width:120px;height:120px;background:blue;
+		 mask-image:conic-gradient(black 0 50%,transparent 0)}
+	",
+		120.0,
+		240.0,
+	);
+	let body = doc.body();
+	element(&mut doc, body, "spokes");
+	element(&mut doc, body, "half");
+	doc.update(0.0);
+	let image = frame(&mut doc, &gpu, &mut renderer, 120, 240);
+	let shown = |(x, y): (u32, u32), channel: usize| {
+		let px = image.pixel(x, y).0;
+		px[channel] > 240 && (0..3).filter(|&c| c != channel).all(|c| px[c] < 16)
+	};
+	let white = |(x, y): (u32, u32)| image.pixel(x, y).0.iter().all(|&c| c > 240);
+	// Spokes: a 72° period, red for its first 36°.
+	let c = [60.0, 60.0];
+	assert!(shown(polar(c, 40.0, 18.0), 0), "first spoke");
+	assert!(white(polar(c, 40.0, 54.0)), "first gap");
+	assert!(shown(polar(c, 40.0, 90.0), 0), "the spoke repeats a period on");
+	assert!(white(polar(c, 40.0, 342.0)), "the last gap closes the turn");
+	// The mask keeps the half swept first: the right one.
+	assert!(shown((100, 180), 2), "right half shows the box");
+	assert!(white((20, 180)), "left half is masked out");
 }
 
 #[test]

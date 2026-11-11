@@ -2,7 +2,7 @@
 //! layers; topology changes are discrete.
 use crate::{
 	ColorStop, Image, Value,
-	interpolate::{lerp_color, lerp_length},
+	interpolate::{lerp_color, lerp_length, lerp_position},
 	values::lerp,
 };
 
@@ -81,10 +81,7 @@ pub fn image(a: &Image, b: &Image, t: f32) -> Option<Image> {
 				shape:     a.shape,
 				repeating: a.repeating,
 				stops:     stops(&a.stops, &b.stops, t)?,
-				position:  crate::Position {
-					x: lerp_length(&a.position.x, &b.position.x, t),
-					y: lerp_length(&a.position.y, &b.position.y, t),
-				},
+				position:  lerp_position(&a.position, &b.position, t),
 				size:      match (&a.size, &b.size) {
 					(crate::RadialSize::Circle(a), crate::RadialSize::Circle(b)) => {
 						crate::RadialSize::Circle(lerp_length(a, b, t))
@@ -95,6 +92,14 @@ pub fn image(a: &Image, b: &Image, t: f32) -> Option<Image> {
 					(a, b) if a == b => a.clone(),
 					_ => return None,
 				},
+			})
+		},
+		(Image::Conic(a), Image::Conic(b)) if a.repeating == b.repeating => {
+			Image::Conic(crate::ConicGradient {
+				from:      lerp(a.from, b.from, t),
+				position:  lerp_position(&a.position, &b.position, t),
+				stops:     stops(&a.stops, &b.stops, t)?,
+				repeating: a.repeating,
 			})
 		},
 		_ => return (a == b).then(|| a.clone()),

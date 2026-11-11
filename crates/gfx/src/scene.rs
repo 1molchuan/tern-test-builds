@@ -150,6 +150,22 @@ pub struct RadialGradient {
 	pub tile:      Option<Tile>,
 }
 
+/// `conic-gradient()` / `repeating-conic-gradient()`: stops swept clockwise
+/// around a center, offset 1 a full turn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConicGradient {
+	/// Sweep center.
+	pub center:    [f32; 2],
+	/// Direction of offset 0, in radians clockwise from up.
+	pub angle:     f32,
+	/// Color stops in ascending offset order.
+	pub stops:     Vec<Stop>,
+	/// Repeat the stop range around the turn.
+	pub repeating: bool,
+	/// Optional tiling; geometry is then relative to each tile's top-left.
+	pub tile:      Option<Tile>,
+}
+
 /// An analytic rounded rectangle with gradient-normalized implicit distance.
 ///
 /// Exponent 2 uses elliptical corners; larger exponents produce squircle
@@ -260,6 +276,8 @@ pub enum Paint {
 	Linear(LinearGradient),
 	/// Radial gradient.
 	Radial(RadialGradient),
+	/// Conic gradient.
+	Conic(ConicGradient),
 	/// SVG gradient with its own coordinate transform, focal circle and spread.
 	SvgGradient(Arc<crate::svg::SvgGradient>),
 	/// Vertex-colored triangles.
@@ -297,6 +315,7 @@ impl Paint {
 				g.end = [g.end[0] + dx, g.end[1] + dy];
 			},
 			Self::Radial(g) => g.center = [g.center[0] + dx, g.center[1] + dy],
+			Self::Conic(g) => g.center = [g.center[0] + dx, g.center[1] + dy],
 			Self::SvgGradient(g) => Arc::make_mut(g).translate(dx, dy),
 			Self::Mesh(g) => {
 				for v in Arc::make_mut(&mut g.vertices) {
@@ -317,6 +336,7 @@ impl Paint {
 			Self::Solid(_) | Self::SvgGradient(_) => {},
 			Self::Linear(g) => g.tile = Some(tile),
 			Self::Radial(g) => g.tile = Some(tile),
+			Self::Conic(g) => g.tile = Some(tile),
 			Self::Mesh(g) => g.tile = Some(tile),
 			Self::Custom { tile: t, .. } => *t = Some(tile),
 		}
@@ -579,6 +599,17 @@ pub enum Mask {
 		/// `(offset, alpha)` stops in ascending order.
 		stops:     Vec<(f32, f32)>,
 		/// Repeat the stop range outward as concentric rings.
+		repeating: bool,
+	},
+	/// Alpha swept clockwise around a center.
+	Conic {
+		/// Sweep center.
+		center:    [f32; 2],
+		/// Direction of offset 0, in radians clockwise from up.
+		angle:     f32,
+		/// `(offset, alpha)` stops in ascending order; offset 1 is a full turn.
+		stops:     Vec<(f32, f32)>,
+		/// Repeat the stop range around the turn.
 		repeating: bool,
 	},
 }
