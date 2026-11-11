@@ -1,7 +1,8 @@
 //! The widget bar along the window's foot (`#widgetbar`) and its editor.
 //!
 //! The bar shows the widgets the settings place ([`crate::widgets`]), in
-//! order, while it holds any (`html.tn-widgets`; never in the phone shell):
+//! order, while it holds any (`html.tn-widgets`; never in the phone shell
+//! or the quick terminal: [`has_bar`]):
 //! the focused pane's directory, branch, last command, scrollback and grid
 //! size ([`pane`]), plugins' status segments and widgets, this machine's
 //! meters, providers' usage from omp, the agents at work, the clock, and
@@ -105,6 +106,12 @@ pub fn mount(app: &mut Tern) {
 	app.widgets.empty = r.empty;
 }
 
+/// Whether window `app` has a widget bar: not the phone shell (its top bar
+/// names the directory and branch) nor the quick terminal, a terminal alone.
+pub const fn has_bar(app: &Tern) -> bool {
+	!super::phone::on(app) && !app.is_quick()
+}
+
 /// Hands the feeds the window's wake (tagged for the widgets).
 pub fn set_wake(app: &mut Tern, wake: stencil_thread::Wake) {
 	app.widgets.feeds.set_wake(wake);
@@ -133,15 +140,15 @@ pub fn tick(app: &mut Tern) {
 /// element per widget, and redraws those whose face changed.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("widgets_sync").entered();
-	let phone = super::phone::on(app);
-	// A window narrowed into the phone shell has no bar to edit.
-	if phone && editing(app) {
+	let bar = has_bar(app);
+	// A window narrowed into the phone shell has none left to edit.
+	if !bar && editing(app) {
 		done(app);
 		return;
 	}
 	reconcile(app);
 	let editing = editing(app);
-	let shows = !phone && (!app.widgets.slots.is_empty() || editing);
+	let shows = bar && (!app.widgets.slots.is_empty() || editing);
 	let html = app.ui.root();
 	app.ui.toggle_class(html, "tn-widgets", shows);
 	let list = &app.session.settings.widgets;

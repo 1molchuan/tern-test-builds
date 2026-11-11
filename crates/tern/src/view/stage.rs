@@ -1786,7 +1786,7 @@ pub fn sync(app: &mut Tern) {
 	}
 	let focus = tab.as_ref().map(|t| t.focus);
 	let typed = typed_in(app, focus);
-	let places = places_shown(&app.session);
+	let places = places_shown(app);
 	let zoomed = tab.as_ref().is_some_and(|t| t.zoomed);
 	hand_off_focus(app, tab.as_ref().map(|t| (t.id, t.focus)), &rects);
 	sync_dividers(app, &dividers, tab.as_ref().map(|t| &t.root));
@@ -2571,10 +2571,12 @@ pub fn sync_heads(app: &mut Tern) {
 }
 
 /// Whether the window names its panes' directories itself: the widget bar's
-/// Directory widget (the focused pane's), or headers on the current tab's
-/// panes.
-fn places_shown(session: &crate::session::Session) -> bool {
-	crate::widgets::holds(&session.settings.widgets, crate::widgets::Builtin::Cwd)
+/// Directory widget (the focused pane's; the quick terminal has no bar), or
+/// headers on the current tab's panes.
+fn places_shown(app: &Tern) -> bool {
+	let session = &app.session;
+	(!app.is_quick()
+		&& crate::widgets::holds(&session.settings.widgets, crate::widgets::Builtin::Cwd))
 		|| session
 			.tab()
 			.is_some_and(|t| session.settings.pane_headers.shows(t.laid().len() > 1))
@@ -3160,7 +3162,7 @@ pub fn fit(app: &mut Tern) {
 	let _span = tracing::trace_span!("stage_fit").entered();
 	let visible = shown(app).map_or_default(Tab::visible);
 	let typed = typed_in(app, shown(app).map(|t| t.focus));
-	let places = places_shown(&app.session);
+	let places = places_shown(app);
 	let shown = super::surface::Cx::of(app, true);
 	let mut asks = Vec::new();
 	let mut resized = false;
@@ -3283,7 +3285,7 @@ pub fn tick(app: &mut Tern) -> bool {
 	}
 	let visible = shown(app).map_or_default(Tab::visible);
 	let typed = typed_in(app, shown(app).map(|t| t.focus));
-	let places = places_shown(&app.session);
+	let places = places_shown(app);
 	let window = app.session.window_focused;
 	let shown = super::surface::Cx::of(app, true);
 	let Tern { ui, session, stage, .. } = app;

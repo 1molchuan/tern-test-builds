@@ -131,10 +131,10 @@ pub const fn editing(app: &Tern) -> bool {
 }
 
 /// Opens the editor: the bar opens and outlines itself, the gallery rises
-/// over a scrim, and keyboard focus goes to its first tile. Not in the
-/// phone shell, which has no bar.
+/// over a scrim, and keyboard focus goes to its first tile. Not in a window
+/// without a bar ([`super::has_bar`]).
 pub fn edit(app: &mut Tern) {
-	if editing(app) || super::super::phone::on(app) {
+	if editing(app) || !super::has_bar(app) {
 		return;
 	}
 	super::super::menus::close(app);

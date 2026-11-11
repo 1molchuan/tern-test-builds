@@ -243,8 +243,7 @@ pub fn build(app: &mut Tern) {
 		|s| s.pane_headers,
 		|s, v| s.pane_headers = v,
 	);
-	// The phone's top bar names the directory and branch: no widget bar.
-	if !phone {
+	if crate::view::widgets::has_bar(app) {
 		let ctl = actions(
 			app,
 			sec,

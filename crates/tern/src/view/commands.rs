@@ -1553,8 +1553,7 @@ impl Command {
 			Self::Devtools => {
 				cfg!(all(feature = "devtools", any(target_os = "macos", target_os = "linux", windows)))
 			},
-			// The phone shell has no widget bar.
-			Self::EditWidgets => !super::phone::on(app),
+			Self::EditWidgets => super::widgets::has_bar(app),
 			// The devtools' meter.
 			Self::Fps => cfg!(feature = "devtools"),
 			_ => true,

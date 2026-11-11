@@ -162,7 +162,7 @@ impl Feeds {
 
 /// What the bar (and the editor, for its previews) needs fed now.
 fn needs(app: &Tern) -> Needs {
-	if super::super::phone::on(app) {
+	if !super::has_bar(app) {
 		return Needs::default();
 	}
 	if super::editing(app) {
