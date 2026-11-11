@@ -910,19 +910,12 @@
 		background-image: conic-gradient(from var(--rd-wind), var(--rd-aurora));
 	}
 }
-/* the empty chat's composer: three lines tall, its text larger; it settles to the docked size
-   as it glides down */
+/* the empty chat's composer: three lines tall; it settles to the docked size as it glides down */
 .sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor'] {
 	padding: 18px 14px 12px 22px;
 	border-radius: 26px;
 	.sf-editor {
-		--sf-lh: 26px;
-		min-height: 78px;
-		font-size: 16px;
-		line-height: 26px;
-	}
-	.sf-editor.code {
-		font-size: 15px;
+		min-height: 66px;
 	}
 }
 /* omp's notices (a warning at startup) line up under the composer, then widen to the measure */
@@ -1001,9 +994,7 @@
 	transition:
 		box-shadow 0s,
 		background 0.15s var(--ease),
-		min-height var(--rd-glide),
-		font-size var(--rd-glide),
-		line-height var(--rd-glide);
+		min-height var(--rd-glide);
 }
 /* a shell-mode draft is code: the mono face on the same line box */
 .sf-chat-reader .sf-col[data-role^='omp.editor'] .sf-editor.code {
