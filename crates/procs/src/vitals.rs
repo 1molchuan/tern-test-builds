@@ -1,0 +1,347 @@
+//! Machine-wide vital signs: a sampler far cheaper than
+//! [`Sampler`](crate::Sampler) (no process table), and the thread that runs it.
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+use std::{
+	path::Path,
+	sync::Arc,
+	thread::JoinHandle,
+	time::{Duration, Instant},
+};
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+use parking_lot::{Condvar, Mutex};
+use serde::{Deserialize, Serialize};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+use stencil_thread::{Builder, Qos, Wake};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+use sysinfo::{
+	CpuRefreshKind, DiskRefreshKind, Disks, MemoryRefreshKind, Networks, RefreshKind, System,
+};
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+use crate::gpu::Gpu;
+
+/// This machine's vital signs: what the widget bar's meters show.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Vitals {
+	/// 1 for the first sample, one more for each after.
+	pub seq:          u64,
+	/// CPU use across every core, 0–100.
+	pub cpu:          f32,
+	/// Logical CPUs.
+	pub cores:        usize,
+	/// Used physical memory in bytes (as
+	/// [`Totals::memory_used`](crate::Totals::memory_used)).
+	pub memory_used:  u64,
+	/// Physical memory in bytes.
+	pub memory_total: u64,
+	/// GPU device utilisation, 0–100; `None` where unknown.
+	pub gpu:          Option<f32>,
+	/// Used bytes on the volume holding the user's home directory.
+	pub disk_used:    u64,
+	/// Size in bytes of that volume.
+	pub disk_total:   u64,
+	/// Bytes per second received on non-loopback interfaces since the previous
+	/// sample (0 on the first).
+	pub net_rx:       u64,
+	/// Bytes per second sent on non-loopback interfaces, likewise.
+	pub net_tx:       u64,
+	/// 1, 5 and 15-minute load averages where the OS keeps them.
+	pub load:         Option<[f64; 3]>,
+}
+
+/// Synchronous vitals sampler; network rates are deltas against its previous
+/// call.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+struct Probe {
+	sys:      System,
+	gpu:      Gpu,
+	disks:    Disks,
+	/// Index in `disks` of the volume holding home.
+	home:     Option<usize>,
+	networks: Networks,
+	/// Received and sent byte totals of the previous sample, and when.
+	prev:     Option<(u64, u64, Instant)>,
+	seq:      u64,
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+impl Probe {
+	fn new() -> Self {
+		let disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing())
+			.unwrap_or_else(|error| {
+				tracing::debug!(%error, "cannot list disks");
+				Disks::new().expect("sysinfo has a backend on every `SUPPORTED` platform")
+			});
+		let home = stencil_sys::user::home()
+			.and_then(|home| home_volume(&home, disks.iter().map(|d| d.mount_point())));
+		Self {
+			sys: System::new_with_specifics(RefreshKind::nothing())
+				.expect("sysinfo has a backend on every `SUPPORTED` platform"),
+			gpu: Gpu::new(),
+			disks,
+			home,
+			networks: Networks::new().expect("sysinfo has a backend on every `SUPPORTED` platform"),
+			prev: None,
+			seq: 0,
+		}
+	}
+
+	fn sample(&mut self) -> Vitals {
+		self
+			.sys
+			.refresh_cpu_specifics(CpuRefreshKind::nothing().with_usage());
+		self
+			.sys
+			.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+		let (disk_used, disk_total) =
+			self
+				.home
+				.and_then(|i| self.disks.get_mut(i))
+				.map_or((0, 0), |disk| {
+					disk.refresh_specifics(DiskRefreshKind::nothing().with_storage());
+					let total = disk.total_space();
+					(total.saturating_sub(disk.available_space()), total)
+				});
+
+		self.networks.refresh(true);
+		let (rx, tx) = self
+			.networks
+			.iter()
+			.filter(|&(name, data)| {
+				!loopback(&name.to_string_lossy(), data.ip_networks().iter().map(|n| n.addr))
+			})
+			.fold((0u64, 0u64), |(rx, tx), (_, d)| {
+				(rx.wrapping_add(d.total_received()), tx.wrapping_add(d.total_transmitted()))
+			});
+		let now = Instant::now();
+		let (net_rx, net_tx) = self.prev.map_or((0, 0), |(prx, ptx, at)| {
+			let secs = now.duration_since(at).as_secs_f64();
+			(rate(prx, rx, secs), rate(ptx, tx, secs))
+		});
+		self.prev = Some((rx, tx, now));
+
+		#[cfg(unix)]
+		let load = System::load_average()
+			.ok()
+			.map(|l| [l.one, l.five, l.fifteen]);
+		#[cfg(not(unix))]
+		let load = None;
+
+		self.seq += 1;
+		Vitals {
+			seq: self.seq,
+			cpu: self.sys.global_cpu_usage(),
+			cores: self.sys.cpus().len(),
+			memory_used: self.sys.used_memory(),
+			memory_total: self.sys.total_memory(),
+			gpu: self.gpu.sample(&[]).device,
+			disk_used,
+			disk_total,
+			net_rx,
+			net_tx,
+			load,
+		}
+	}
+}
+
+/// Index of the mount point holding `home`: the longest one it lies under.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+fn home_volume<'a>(home: &Path, mounts: impl Iterator<Item = &'a Path>) -> Option<usize> {
+	mounts
+		.enumerate()
+		.filter(|(_, mount)| home.starts_with(mount))
+		.max_by_key(|(_, mount)| mount.as_os_str().len())
+		.map(|(i, _)| i)
+}
+
+/// Whether an interface only loops back: named so, or all its addresses are.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+fn loopback(name: &str, mut addrs: impl Iterator<Item = std::net::IpAddr>) -> bool {
+	if name == "lo" || name == "lo0" || name.contains("Loopback") {
+		return true;
+	}
+	let Some(first) = addrs.next() else {
+		return false;
+	};
+	first.is_loopback() && addrs.all(|a| a.is_loopback())
+}
+
+/// Bytes per second between two cumulative counters `secs` apart; a counter
+/// that went backwards (reset, interface gone) reads 0.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+fn rate(prev: u64, now: u64, secs: f64) -> u64 {
+	if secs <= 0.0 || now < prev {
+		return 0;
+	}
+	((now - prev) as f64 / secs) as u64
+}
+
+/// Samples [`Vitals`] on its own thread every interval, waking the caller after
+/// each. Dropping it stops the thread promptly.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub struct VitalsMonitor {
+	shared: Arc<Shared>,
+	thread: Option<JoinHandle<()>>,
+}
+
+/// State the thread and the handle share.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+struct Shared {
+	control: Mutex<Control>,
+	changed: Condvar,
+	latest:  Mutex<Option<Vitals>>,
+}
+
+/// What the handle asks of the thread.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+struct Control {
+	interval: Duration,
+	paused:   bool,
+	/// Sample now, then resume the interval.
+	refresh:  bool,
+	stop:     bool,
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+impl VitalsMonitor {
+	/// Starts the thread: samples at once, then every `interval`.
+	pub fn start(interval: Duration, wake: Wake) -> Self {
+		let shared = Arc::new(Shared {
+			control: Mutex::new(Control { interval, paused: false, refresh: false, stop: false }),
+			changed: Condvar::new(),
+			latest:  Mutex::new(None),
+		});
+		let thread = Builder::new("vitals", Qos::Utility)
+			.spawn({
+				let shared = shared.clone();
+				move || run(&shared, &wake)
+			})
+			.expect("spawn the vitals thread");
+		Self { shared, thread: Some(thread) }
+	}
+
+	/// The latest sample, `None` before the first one landed.
+	pub fn latest(&self) -> Option<Vitals> {
+		self.shared.latest.lock().clone()
+	}
+
+	/// Samples every `interval` from now on (measured from the previous sample).
+	pub fn set_interval(&self, interval: Duration) {
+		self.shared.control.lock().interval = interval;
+		self.shared.changed.notify_one();
+	}
+
+	/// Pauses or resumes sampling; while paused the latest sample stays.
+	pub fn set_paused(&self, paused: bool) {
+		self.shared.control.lock().paused = paused;
+		self.shared.changed.notify_one();
+	}
+
+	/// Samples now, also while paused.
+	pub fn refresh(&self) {
+		self.shared.control.lock().refresh = true;
+		self.shared.changed.notify_one();
+	}
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+impl Drop for VitalsMonitor {
+	fn drop(&mut self) {
+		self.shared.control.lock().stop = true;
+		self.shared.changed.notify_one();
+		if self
+			.thread
+			.take()
+			.is_some_and(|thread| thread.join().is_ok())
+		{
+			tracing::debug!("vitals thread done");
+		}
+	}
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+impl std::fmt::Debug for VitalsMonitor {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		let c = self.shared.control.lock();
+		f.debug_struct("VitalsMonitor")
+			.field("interval", &c.interval)
+			.field("paused", &c.paused)
+			.finish()
+	}
+}
+
+/// The thread: sample, publish, wait for the next turn or a stop.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+fn run(shared: &Shared, wake: &Wake) {
+	tracing::debug!("vitals thread started");
+	let mut probe = Probe::new();
+	loop {
+		if shared.control.lock().stop {
+			return;
+		}
+		let at = Instant::now();
+		let vitals = probe.sample();
+		*shared.latest.lock() = Some(vitals);
+		wake.wake();
+
+		let mut c = shared.control.lock();
+		loop {
+			if c.stop {
+				return;
+			}
+			if c.refresh {
+				c.refresh = false;
+				break;
+			}
+			if c.paused {
+				shared.changed.wait(&mut c);
+				continue;
+			}
+			let Some(due) = at.checked_add(c.interval) else {
+				shared.changed.wait(&mut c);
+				continue;
+			};
+			if Instant::now() >= due {
+				break;
+			}
+			shared.changed.wait_until(&mut c, due);
+		}
+	}
+}
+
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
+mod tests {
+	use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+	use super::*;
+
+	#[test]
+	fn rate_divides_by_elapsed_and_zeroes_resets() {
+		assert_eq!(rate(1000, 3000, 2.0), 1000);
+		assert_eq!(rate(1000, 1500, 0.5), 1000);
+		assert_eq!(rate(5000, 10, 1.0), 0);
+		assert_eq!(rate(0, 10, 0.0), 0);
+	}
+
+	#[test]
+	fn home_volume_is_the_deepest_mount_above_home() {
+		let mounts = [Path::new("/"), Path::new("/home"), Path::new("/home/other"), Path::new("/ho")];
+		let home = Path::new("/home/me");
+		assert_eq!(home_volume(home, mounts.into_iter()), Some(1));
+		assert_eq!(home_volume(Path::new("/srv"), mounts.into_iter()), Some(0));
+		assert_eq!(home_volume(home, [Path::new("/mnt")].into_iter()), None);
+	}
+
+	#[test]
+	fn loopback_by_name_or_addresses() {
+		let lo4 = IpAddr::V4(Ipv4Addr::LOCALHOST);
+		let lo6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
+		let lan = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 2));
+		assert!(loopback("lo0", std::iter::empty()));
+		assert!(loopback("weird", [lo4, lo6].into_iter()));
+		assert!(!loopback("en0", [lo4, lan].into_iter()));
+		assert!(!loopback("en0", std::iter::empty()));
+	}
+}

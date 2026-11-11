@@ -6,6 +6,10 @@
 //! at an interval, keeps the latest snapshot and wakes the front end after each
 //! one.
 //!
+//! [`Vitals`] are the machine-wide figures alone (CPU, memory, GPU, home
+//! volume, network rates, load) without the process table, so far cheaper to
+//! take; a [`VitalsMonitor`] samples them on its own thread like [`Monitor`].
+//!
 //! GPU figures come from the platform's own accounting: the `IOAccelerator`
 //! registry on macOS, DRM fdinfo on Linux, PDH GPU counters on Windows. Values
 //! a platform cannot tell are `None`, never zero.
@@ -17,7 +21,9 @@
 //! ```no_run
 //! # #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 //! # {
-//! use std::{sync::Arc, time::Duration};
+//! use std::time::Duration;
+//!
+//! use stencil_thread::Wake;
 //!
 //! let monitor = stencil_procs::Monitor::start(Duration::from_secs(1), Wake::Noop);
 //! std::thread::sleep(Duration::from_millis(100));
@@ -42,11 +48,15 @@ mod sampler;
 mod threads;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod users;
+mod vitals;
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use monitor::Monitor;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use sampler::Sampler;
+pub use vitals::Vitals;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub use vitals::VitalsMonitor;
 
 /// Whether this target can sample processes ([`Sampler`] and [`Monitor`]
 /// exist).
