@@ -721,6 +721,184 @@
 	background: var(--l2);
 }
 
+/* ---------- an empty chat: the horizon. Until something is said, omp's welcome card closes on
+   a slot as tall as the dock with room around it (View::slot), and the pane seats the composer
+   over it in its middle (Grid::set_slot): the lockup above, omp's notices under it on its
+   width. A lit hairline crosses the pane through the composer (its column's ::after, over a
+   glow, its ::before), drawn out from the middle with a light running across it as the chat
+   opens; a field of dots over it brightens toward it (the slot's ::before). Once a prompt
+   goes, the slot closes and the composer glides down to the pane's bottom (termview.css, on
+   the same spring), the line sliding up to its top edge and narrowing into the context line
+   as it fades. */
+.sf-chat-reader {
+	--rd-slot-gap: 28px;
+	--rd-glide: 0.6s spring(600ms, 0.12);
+}
+.sf-chat-reader .sf-slot {
+	position: relative;
+	flex: none;
+	align-self: stretch;
+	height: 0;
+	transition: height var(--rd-glide);
+	&.open {
+		/* the host's px, unzoomed */
+		height: calc(var(--tv-dock-h, 0px) / var(--sf-zoom, 1) + 2 * var(--rd-slot-gap));
+		transition: none;
+	}
+	/* the sky: dots in the ink over the horizon, densest and lit by the accent near it, fading
+	   up and out to the sides */
+	&::before {
+		content: '';
+		position: absolute;
+		left: -1200px;
+		right: -1200px;
+		bottom: 50%;
+		z-index: -1;
+		height: 300px;
+		pointer-events: none;
+		background-image:
+			radial-gradient(560px 110px at 50% 100%, rgb(from var(--accent) r g b/12%), transparent),
+			radial-gradient(circle, var(--l4) 0 1px, transparent 1.5px);
+		background-size:
+			100% 100%,
+			14px 14px;
+		background-repeat: no-repeat, repeat;
+		background-position:
+			0 0,
+			50% 100%;
+		mask-image: radial-gradient(700px 300px at 50% 100%, #000, transparent);
+		opacity: 0;
+		transition: opacity 0.4s var(--ease);
+	}
+	&.open::before {
+		opacity: 1;
+		animation: rd-sky 1.4s var(--out) 0.2s both;
+	}
+}
+@keyframes rd-sky {
+	from {
+		opacity: 0;
+		transform: translateY(10px);
+	}
+}
+/* the horizon on the composer's column, at rest on its top edge, unseen */
+.sf-chat-reader.sf-dock > .sf-col:not([data-role]):has(> [data-role^='omp.editor']) {
+	position: relative;
+	&::before,
+	&::after {
+		content: '';
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		/* under the composer, which frosts the line passing behind it */
+		z-index: -1;
+		pointer-events: none;
+		opacity: 0;
+		transform: scaleX(0.6);
+		transition:
+			opacity 0.45s var(--ease),
+			top var(--rd-glide),
+			transform var(--rd-glide);
+	}
+	/* the glow: the accent pooling around the line, fading out to the pane's sides */
+	&::before {
+		height: 28px;
+		margin-top: -14px;
+		background: radial-gradient(
+			50% 50% at 50% 50%,
+			light-dark(rgb(from var(--accent) r g b/34%), rgb(from var(--accent) r g b/26%)),
+			transparent
+		);
+	}
+	/* the line in the brand's colors, under a light that runs across it once */
+	&::after {
+		height: 1px;
+		background:
+			linear-gradient(
+					90deg,
+					transparent,
+					light-dark(var(--accent), color-mix(in oklab, var(--accent), white 72%)),
+					transparent
+				)
+				no-repeat,
+			linear-gradient(
+				90deg,
+				transparent,
+				var(--a1, var(--accent)) 20%,
+				var(--accent) 50%,
+				var(--a2, var(--accent)) 80%,
+				transparent
+			);
+		background-size:
+			22% 100%,
+			100% 100%;
+		background-position:
+			-40% 0,
+			0 0;
+	}
+}
+.sf-chat-reader.sf-dock.sf-fresh {
+	padding-top: 0;
+	> .sf-col:not([data-role]):has(> [data-role^='omp.editor']) {
+		&::before,
+		&::after {
+			/* the composer's middle: the column holds it and the 10px margin under it */
+			top: calc(50% - 5px);
+			opacity: 1;
+			transform: none;
+			transition: none;
+			animation: rd-horizon 1.1s var(--out) both;
+		}
+		&::after {
+			animation:
+				rd-horizon 1.1s var(--out) both,
+				rd-sweep 1.8s var(--ease) 0.5s both;
+		}
+	}
+}
+@keyframes rd-horizon {
+	from {
+		opacity: 0;
+		transform: scaleX(0);
+	}
+}
+@keyframes rd-sweep {
+	from {
+		background-position:
+			-40% 0,
+			0 0;
+	}
+	to {
+		background-position:
+			140% 0,
+			0 0;
+	}
+}
+/* omp's notices (a warning at startup) line up under the composer, then widen to the measure */
+.sf-chat-reader.sf-main > :is([data-role^='omp.notice.'], [data-role='omp.status-block']) {
+	transition:
+		max-width var(--rd-glide),
+		padding-left var(--rd-glide),
+		padding-right var(--rd-glide);
+}
+.sf-chat-reader.sf-main.sf-fresh > :is([data-role^='omp.notice.'], [data-role='omp.status-block']) {
+	max-width: 736px;
+	padding-left: 18px;
+	padding-right: 18px;
+	transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+	.sf-chat-reader .sf-slot,
+	.sf-chat-reader .sf-slot::before,
+	.sf-chat-reader.sf-dock > .sf-col:not([data-role])::before,
+	.sf-chat-reader.sf-dock > .sf-col:not([data-role])::after,
+	.sf-chat-reader.sf-main > :is([data-role^='omp.notice.'], [data-role='omp.status-block']) {
+		animation: none;
+		transition: none;
+	}
+}
+
 .sf-chat-reader .sf-col[data-role^='omp.editor'] {
 	align-self: center;
 	width: calc(100% - 24px);

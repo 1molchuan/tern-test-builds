@@ -622,7 +622,7 @@ impl Views {
 			.iter()
 			.rfind(|surface| surface.mode() != SurfaceMode::Screen)
 			.map(|surface| surface.key());
-		let (mut floor, mut bare) = (None, None);
+		let (mut floor, mut bare, mut slot) = (None, None, None);
 		for surface in surfaces.iter() {
 			let key = surface.key();
 			let cover = surface.mode() == SurfaceMode::Screen;
@@ -665,12 +665,15 @@ impl Views {
 			if tail == Some(key) {
 				floor = m.view.floor(ui, surface);
 				bare = floor.and_then(|f| m.view.bare(ui, f));
+				// An empty chat's composer waits in the pane's middle.
+				slot = m.view.slot(ui);
 			}
 			m.remark |= drawn;
 			changed |= drawn;
 		}
 		grid.set_floor(floor);
 		grid.set_bare(bare);
+		grid.set_slot(slot);
 		let works = tail
 			.and_then(|key| surfaces.get(key))
 			.is_some_and(|surface| self.works(surface));

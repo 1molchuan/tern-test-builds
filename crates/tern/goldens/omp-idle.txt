@@ -1,4 +1,4 @@
-# omp at rest in a native surface: the welcome splash settled in the transcript, the editor and status line docked at the pane's bottom.
+# omp at rest in a native surface: the welcome splash settled, the editor and status line waiting under it in the pane's middle, on the horizon of an empty chat.
 ready
 surface-play "goldens/fixtures/omp-idle.jsonl" until 2
 motion-at 3000

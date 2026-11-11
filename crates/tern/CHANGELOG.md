@@ -32,6 +32,7 @@ versions (`src/changelog.rs`).
 - **Settings window**: Settings (⌘, or the new gear at the top right) opens over your terminals with every page named down its side, instead of a strip of icons at the right edge; hold a theme, or the eye at its top corner, to see through it to the terminals (computers and iPad)
 #### omp & agent chats
 
+- **A new chat opens on the horizon**: the composer starts in the middle of the pane under omp's logo, on a lit line across the pane, with startup warnings under it; when you send your first message it glides down to the bottom (Reader chat style)
 - **Bash previews follow along**: a long command's preview keeps the line being written, then the running line, in sight, with the loops and ifs around it pinned on top; Expand shows it all
 
 #### macOS

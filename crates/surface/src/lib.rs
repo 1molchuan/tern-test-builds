@@ -74,7 +74,10 @@
 //! the one DOM those sheets style. Any skin can fold runs of tool calls and
 //! thoughts under one "Worked · …" head ([`fold`], [`Env::fold_work`]), and
 //! consecutive thoughts read as one disclosure ([`thoughts`]), or as plain
-//! open text that never folds ([`Env::expand_thoughts`]).
+//! open text that never folds ([`Env::expand_thoughts`]). A skin whose
+//! composer floats (Reader) seats it in the middle of an empty chat, under
+//! omp's welcome and over its notices, until the first prompt
+//! ([`View::slot`]).
 //!
 //! A host's find shows its current match in surface text through the view
 //! ([`find`]): opened if folded away, marked and measured for scrolling.

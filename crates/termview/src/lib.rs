@@ -136,7 +136,9 @@
 //! [`RISE_MS`]. At the end nothing runs on under
 //! the dock and the edge is dropped, so the blocks draw without a layer
 //! ([`Grid::sync_edge`]); under Reduce Transparency the blocks end at the
-//! dock's top.
+//! dock's top. A chat with nothing said yet seats the dock over a slot in
+//! its block instead, in the pane's middle, and lets it glide back down
+//! once something is ([`Grid::set_slot`]).
 //!
 //! A shell prompt's bar ([`stencil_term::PromptBar`]) is a gap of one row's
 //! height the layout inserts above the prompt's first row (no grid row, no
@@ -975,6 +977,11 @@ pub struct Grid {
 	/// a fill of its own, which the scroll edge blurs behind
 	/// ([`Grid::set_bare`]).
 	bare:          Option<NodeId>,
+	/// The element in a surface block the dock sits over instead of the
+	/// pane's bottom ([`Grid::set_slot`]).
+	slot:          Option<NodeId>,
+	/// Where the dock sits over the slot, as last styled ([`Grid::place_seat`]).
+	seat:          Option<Seat>,
 	/// The dock the dock's styles were last set for ([`Grid::dock_styles`]).
 	docked:        Option<Docked>,
 	/// How the dock sits in the pane ([`Grid::set_docking`]).
@@ -1354,6 +1361,31 @@ impl Docked {
 	/// full fade's height (0 to 1).
 	fn risen(self, rows: f32) -> (f32, f32) {
 		(self.under - self.floor + rows, (rows / self.fade).min(1.0))
+	}
+}
+
+/// The dock seated over a slot in a surface block ([`Grid::set_slot`]), as
+/// last styled ([`Grid::place_seat`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Seat {
+	/// The slot's `.tv-block` (`.lifted`).
+	block:  NodeId,
+	/// The block's top padding, which puts the slot's middle at the pane's
+	/// (px).
+	lift:   f32,
+	/// The dock's height the block was told (`--tv-dock-h`, px).
+	dock:   f32,
+	/// The dock's `bottom` (px from the pane's bottom edge, `.seated`).
+	bottom: f32,
+}
+
+impl Seat {
+	/// Whether `other` styles anything differently (by half a px or more).
+	fn moved(self, other: Self) -> bool {
+		self.block != other.block
+			|| (self.lift - other.lift).abs() >= 0.5
+			|| (self.dock - other.dock).abs() >= 0.5
+			|| (self.bottom - other.bottom).abs() >= 0.5
 	}
 }
 
@@ -1854,6 +1886,19 @@ impl Grid {
 		self.docking = docking;
 	}
 
+	/// Seats the dock over `slot`, an element in a surface block (an empty
+	/// chat's place for its composer), instead of on the pane's bottom, or
+	/// lets it go with `None`. Seated, the block takes a top padding that
+	/// puts the slot's middle at the pane's (no more than keeps the block's
+	/// end in the pane) and the dock's height as `--tv-dock-h`, which the
+	/// slot sizes itself by (`.tv-block.lifted`); the dock centers on the
+	/// slot (`.tv-dock.seated`), reserving no room at the pane's bottom, and
+	/// nothing runs on under it. Let go, the padding and the dock glide back
+	/// (`termview.css`). Applies from the next [`Grid::draw`].
+	pub const fn set_slot(&mut self, slot: Option<NodeId>) {
+		self.slot = slot;
+	}
+
 	/// The part of surface `key`'s block drawn in the pane (the viewport and
 	/// what runs on under the dock), as (top, bottom) px from
 	/// the block's top (a view's virtualization window); `None` while the
@@ -1883,6 +1928,88 @@ impl Grid {
 				.all(|b| held(b.el, b.height))
 			&& self.docked.is_none_or(|d| held(self.dock, d.h))
 			&& self.anchor_held(ui)
+			&& self.seat_held(ui)
+	}
+
+	/// Whether the dock sits where the slot as laid out wants it
+	/// ([`Grid::seat_for`]).
+	fn seat_held<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		match (self.seat_for(ui, ui.box_size(self.dock).h), self.seat) {
+			(None, None) => true,
+			(Some(want), Some(seat)) => !seat.moved(want),
+			_ => false,
+		}
+	}
+
+	/// The slot ([`Grid::set_slot`]) as last laid out and the block it is
+	/// in; `None` while it isn't drawn in a block placed in the pane.
+	fn slotted<A: 'static>(&self, ui: &Ui<A>) -> Option<(NodeId, &Block)> {
+		let slot = self
+			.slot
+			.filter(|&s| ui.contains(s) && ui.node(s).layout().has_box)?;
+		let block = self
+			.blocks
+			.iter()
+			.find(|b| b.shown.is_some() && ui.ancestors(slot).any(|a| a == b.el))?;
+		Some((slot, block))
+	}
+
+	/// Where a dock `dock` px tall sits over the slot as last laid out: the
+	/// lift that puts the slot's middle at the pane's (no more than keeps
+	/// the block's end above the pane's bottom padding), and the dock's
+	/// `bottom` that centers it on the slot so lifted, kept inside the
+	/// pane. `None` while the slot isn't drawn ([`Grid::slotted`]).
+	fn seat_for<A: 'static>(&self, ui: &Ui<A>, dock: f32) -> Option<Seat> {
+		let (slot, block) = self.slotted(ui)?;
+		let lifted = self
+			.seat
+			.filter(|s| s.block == block.el)
+			.map_or(0.0, |s| s.lift);
+		let py = self.options.padding.1;
+		let pane = ui.box_size(self.root).h;
+		// Both as they would lie without the lift, in the pane's px.
+		let mid = ui.offset_in(slot, self.root)[1] + ui.box_size(slot).h / 2.0 - lifted;
+		let end = ui.offset_in(block.el, self.root)[1] + ui.box_size(block.el).h - lifted;
+		let lift = (pane / 2.0 - mid).min(pane - py - end).max(0.0).round();
+		let top = mid + lift - dock / 2.0;
+		let bottom = (pane - top - dock).min(pane - py - dock).max(py).round();
+		Some(Seat { block: block.el, lift, dock, bottom })
+	}
+
+	/// Seats the dock over the slot ([`Grid::seat_for`]) or lets it go: the
+	/// slot's block takes the lift as its top padding and the dock's height
+	/// as `--tv-dock-h` (`.lifted`), the dock its `bottom` (`.seated`). Let
+	/// go, they lose them, and the sheet's transitions glide them back.
+	fn place_seat<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		let want = self.seat_for(ui, ui.box_size(self.dock).h);
+		let same = match (want, self.seat) {
+			(None, None) => true,
+			(Some(want), Some(seat)) => !seat.moved(want),
+			_ => false,
+		};
+		if same {
+			return;
+		}
+		if let Some(old) = self.seat
+			&& want.is_none_or(|w| w.block != old.block)
+			&& ui.contains(old.block)
+		{
+			ui.style(old.block)
+				.clear(P::PaddingTop)
+				.clear_var("--tv-dock-h");
+			ui.toggle_class(old.block, "lifted", false);
+		}
+		if let Some(seat) = want {
+			ui.style(seat.block)
+				.set(P::PaddingTop, seat.lift)
+				.var("--tv-dock-h", Length::Px(seat.dock));
+			ui.toggle_class(seat.block, "lifted", true);
+			ui.style(self.dock).set(P::Bottom, seat.bottom);
+		} else {
+			ui.style(self.dock).clear(P::Bottom);
+		}
+		ui.toggle_class(self.dock, "seated", want.is_some());
+		self.seat = want;
 	}
 
 	/// Whether the line the viewport's top is held on is where the last
@@ -2300,6 +2427,7 @@ impl Grid {
 		};
 		let docked = self.docked;
 		self.lay_out(ui, term, m);
+		self.place_seat(ui);
 		let preedit = ui.node(self.input).input().preedit().cloned();
 		let recomposed = preedit != self.preedit;
 		self.preedit = preedit;
@@ -2738,7 +2866,13 @@ impl Grid {
 		} else {
 			segments::rows(rows) * row_h
 		};
-		self.view_h = (floor - f64::from(dock)).max(row_h);
+		// Seated over a slot, the dock reserves no room at the bottom.
+		let reserved = if self.slotted(ui).is_some() {
+			0.0
+		} else {
+			dock
+		};
+		self.view_h = (floor - f64::from(reserved)).max(row_h);
 		let back = i64::try_from(offset).unwrap_or(0);
 		if !self.layout.segmented() && !self.pixels {
 			self.pos = Pos { lead: 0, px: 0.0, follow: offset == 0 };
@@ -2820,6 +2954,11 @@ impl Grid {
 	/// Reduce Transparency, which ends them at the dock's top.
 	fn docked_for<A: 'static>(&self, ui: &Ui<A>, dock: f32) -> Docked {
 		let docking = self.docking;
+		if self.slotted(ui).is_some() {
+			// Seated over a slot (Grid::set_slot): the blocks end at the
+			// pane's bottom, nothing running on under the dock.
+			return Docked { h: dock, under: dock, fade: 0.0, floor: dock, bare: dock, docking };
+		}
 		let Some(fade) = self
 			.underlap
 			.filter(|_| dock > 0.0 && !ui.reduced_transparency)

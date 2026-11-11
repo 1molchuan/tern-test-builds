@@ -364,7 +364,8 @@ impl Chat {
 
 	/// How this style's dock sits in the pane: the Reader's composer card
 	/// floats clear of its edges, the scrollbar and the transcript running
-	/// on beside and under it to the pane's bottom; the other docks lie
+	/// on beside and under it to the pane's bottom, and waits in the pane's
+	/// middle while nothing is said yet ([`View::slot`]); the other docks lie
 	/// flush across it.
 	pub const fn docking(self) -> Docking {
 		match self {
@@ -1028,6 +1029,13 @@ pub struct State {
 	/// The directory chip in the composer bar ([`sync_place`]), while
 	/// drawn, and the place it shows.
 	place:              Option<(NodeId, Placed)>,
+	/// The transcript shows only its opening ([`opening`]) in a chat style
+	/// whose composer floats, the live inline surface's (`.sf-fresh` on the
+	/// regions): the composer waits in the pane's middle ([`View::slot`]).
+	fresh:              bool,
+	/// The composer's place in the opening's welcome card ([`sync_slot`]),
+	/// while drawn.
+	slot:               Option<NodeId>,
 	/// The composer bar's chips as last read ([`sync_ask_bar`]), and the
 	/// bar's subtree stamp they were read at.
 	bar_chips:          (Option<u64>, BarChips),
@@ -1968,6 +1976,8 @@ impl View {
 			agents: crate::agents::Agents::default(),
 			brand: None,
 			place: None,
+			fresh: false,
+			slot: None,
 			bar_chips: (None, BarChips::default()),
 			ask_bar: None,
 			bar: crate::bar::Bar::default(),
@@ -2239,6 +2249,12 @@ impl View {
 			!is_output(surface) && surface.role().is_some_and(|role| role.starts_with("omp."));
 		let fold_composer = composer_node(st, surface.doc())
 			.is_some_and(|n| Props(n.props()).bool("foldUnfocused").unwrap_or(true));
+		st.fresh = chat_skin
+			&& env.chat.docking() == Docking::Floating
+			&& !env.phone
+			&& surface.mode() == SurfaceMode::Inline
+			&& env.surfaces.live_id() == Some(surface.key())
+			&& opening(surface.doc()).is_some();
 		for &el in &st.regions {
 			ui.toggle_class(el, "sf-still", env.reduce_motion);
 			ui.toggle_class(el, "sf-paused", !env.visible);
@@ -2247,6 +2263,7 @@ impl View {
 			ui.toggle_class(el, "sf-blurred", !env.window_focused);
 			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
 			ui.toggle_class(el, "sf-thoughts-open", env.expand_thoughts);
+			ui.toggle_class(el, "sf-fresh", st.fresh);
 			for chat in Chat::ALL {
 				ui.toggle_class(el, chat.class(), chat_skin && chat == env.chat);
 			}
@@ -2314,6 +2331,7 @@ impl View {
 		let mut decos = sync_caption(&mut cx);
 		decos |= crate::agents::sync(&mut cx);
 		decos |= sync_brand(&mut cx);
+		changed |= sync_slot(&mut cx);
 		decos |= sync_place(&mut cx);
 		decos |= sync_ask_bar(&mut cx);
 		decos |= crate::rewind::sync(&mut cx);
@@ -2441,6 +2459,8 @@ impl View {
 		{
 			changed |= sync_region(&mut cx, "main", main, reflow);
 		}
+		// The welcome card mounts with main's window: its slot with it.
+		changed |= sync_slot(&mut cx);
 		// A fork's strip mounts as it scrolls into reach: its pills with it.
 		changed |= crate::rewind::sync(&mut cx);
 		// Before the fits: the bar leaves its facts to their own fit.
@@ -2703,6 +2723,16 @@ impl View {
 		let el = st.nodes.get(composer_node(&st, surface.doc())?.id())?.el;
 		ui.inclusive_ancestors(el)
 			.find(|&a| ui.parent(a) == Some(dock))
+	}
+
+	/// The composer's place in an empty chat: `div.sf-slot` closing omp's
+	/// welcome card while the transcript shows only its opening, in a chat
+	/// style whose composer floats ([`sync_slot`]). The host seats its dock
+	/// over it ([`stencil_termview::Grid::set_slot`]), the welcome's lockup
+	/// above and omp's notices under; `None` once something is said.
+	pub fn slot<A: 'static>(&self, ui: &Ui<A>) -> Option<NodeId> {
+		let st = self.st.borrow();
+		st.slot.filter(|&el| st.fresh && ui.contains(el))
 	}
 
 	/// The first of the dock's children over its `floor` ([`View::floor`])
@@ -3809,6 +3839,24 @@ fn find<'d>(doc: &'d Document, root: &'d Node, want: impl Fn(&Node) -> bool) -> 
 	None
 }
 
+/// omp's welcome card while `doc`'s transcript has nothing said yet:
+/// `main` holds the card (`omp.welcome`) and otherwise only what omp shows
+/// before the first prompt (spacers, toasts, role-less text, notices:
+/// `omp.notice.*`, `omp.status-block`). Stops at the first child that is
+/// none of these, so a long transcript costs its first few children.
+fn opening(doc: &Document) -> Option<&Node> {
+	let mut welcome = None;
+	for node in doc.children(doc.get("main")?) {
+		match (node.kind(), Props(node.props()).str("role")) {
+			(Kind::Card, Some("omp.welcome")) => welcome = Some(node),
+			(Kind::Spacer | Kind::Toast, _) | (Kind::Text, None) => {},
+			(_, Some(role)) if role.starts_with("omp.notice.") || role == "omp.status-block" => {},
+			_ => return None,
+		}
+	}
+	welcome
+}
+
 /// The dock's composer column (omp's `omp.editor*`) node in `doc`, if omp
 /// shows one.
 pub(crate) fn composer_node<'d>(st: &State, doc: &'d Document) -> Option<&'d Node> {
@@ -4141,6 +4189,44 @@ fn sync_brand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		cx.ui.insert_before(host, el, first);
 	}
 	cx.st.brand = Some((el, app.to_owned()));
+	moved
+}
+
+/// Keeps the composer's place in an empty chat ([`State::fresh`]) as a
+/// `div.sf-deco.sf-slot` closing the welcome card ([`opening`]): `.open`
+/// while fresh, as tall as the dock with room around it (the chat sheet's,
+/// by the host's `--tv-dock-h`), where the host seats the dock
+/// ([`View::slot`]). Once something is said it closes (the sheet's
+/// transition) and stays, empty, with its card. True when the DOM changed.
+fn sync_slot<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let old = cx.st.slot.filter(|&el| cx.ui.contains(el));
+	let card = cx
+		.st
+		.fresh
+		.then(|| opening(cx.doc()))
+		.flatten()
+		.and_then(|n| cx.st.nodes.get(n.id()))
+		.map(|m| m.el);
+	let Some(card) = card else {
+		if let Some(el) = old {
+			cx.ui.toggle_class(el, "open", false);
+		}
+		cx.st.slot = old;
+		return false;
+	};
+	let el = old.unwrap_or_else(|| {
+		let el = cx.ui.create(Tag::Div);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-slot");
+		cx.ui.set_attr(el, "aria-hidden", "true");
+		el
+	});
+	let moved = cx.ui.children(card).last() != Some(&el);
+	if moved {
+		cx.ui.append(card, el);
+	}
+	cx.ui.toggle_class(el, "open", true);
+	cx.st.slot = Some(el);
 	moved
 }
 

@@ -178,6 +178,26 @@
 	flex-direction: column;
 	max-height: calc(100% - 2 * var(--tv-py, 0px));
 	cursor: auto;
+	/* let go of a slot (Grid::set_slot), it glides from there back down to the bottom;
+	   seated, it follows the slot at once */
+	transition: bottom 0.6s spring(600ms, 0.12);
+	&.seated {
+		transition: none;
+	}
+}
+/* the block of a slot the dock sits over, lifted to center it (Grid::set_slot): let go, it
+   settles back as the dock glides down */
+.tv-block {
+	transition: padding-top 0.6s spring(600ms, 0.12);
+	&.lifted {
+		transition: none;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.tv-dock,
+	.tv-block {
+		transition: none;
+	}
 }
 .tv-layer {
 	position: absolute;
