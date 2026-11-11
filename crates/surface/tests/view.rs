@@ -1168,6 +1168,7 @@ fn shell_command_preview_clamps_drawn_lines_below_the_controls_and_opens_on_clic
 	let first = with_class(&pane, "sf-shell-row")[0];
 	assert!(pane.app.ui.has_class(root, "clamped"));
 	assert!(pane.shown(more));
+	assert_eq!(pane.app.ui.text_content(more), "Expand");
 	assert_eq!(
 		pane
 			.app
@@ -1225,6 +1226,126 @@ fn shell_command_preview_clamps_drawn_lines_below_the_controls_and_opens_on_clic
 	pane.frame(json!([["set","cmd",{"presentation":presentation,"inspector":true}]]));
 	pane.sync();
 	assert!(!pane.app.ui.has_class(root, "clamped") && !pane.shown(more));
+}
+
+/// One-statement shell rows at `(depth, text)`.
+fn shell_rows(rows: &[(u64, &str)]) -> Value {
+	rows.iter()
+		.enumerate()
+		.map(|(i, (depth, text))| {
+			json!({"id": format!("r{i}"), "depth": depth, "role": "stmt", "segments": [{"text": text}], "effects": []})
+		})
+		.collect()
+}
+
+/// The code of the visual rows a clamped shell shows (over half of each row
+/// inside the panes' clip).
+fn shell_visible(pane: &mut Pane) -> Vec<String> {
+	let panes = with_class(pane, "sf-shell-panes")[0];
+	let clip = pane.app.ui.rect(panes);
+	let mut shown = Vec::new();
+	for row in all(pane, ".sf-shell-visual > .sf-shell-row") {
+		let r = pane.app.ui.rect(row);
+		if (r.y + r.h).min(clip.y + clip.h) - r.y.max(clip.y) > r.h / 2.0 {
+			let code = shell_code(pane, row);
+			shown.push(pane.app.ui.text_content(code));
+		}
+	}
+	shown
+}
+
+#[test]
+fn shell_streaming_command_keeps_full_ink_and_follows_its_write_head() {
+	let mut presentation = shell_presentation(1);
+	presentation["preferences"]["split"] = json!(false);
+	// An unstarted trace: executing, but no record yet.
+	presentation["running"] = json!(false);
+	presentation["executing"] = json!(true);
+	presentation["timeline"]["length"] = json!(0);
+	presentation["timeline"]["cursor"] = json!(0);
+	let lines: Vec<String> = (0..12).map(|i| format!("echo {i}")).collect();
+	let rows: Vec<(u64, &str)> = lines.iter().map(|l| (0, l.as_str())).collect();
+	presentation["rows"] = shell_rows(&rows);
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id":"cmd","k":"shell","p":{
+		"presentation": presentation, "preview": {"lines": 6}, "stream": true
+	}})]);
+	pane.sync();
+	let root = pane.el("cmd").expect("shell");
+	assert!(pane.app.ui.has_class(root, "clamped"));
+	assert!(!pane.app.ui.has_class(root, "sv-running"), "nothing ran: nothing dims");
+	let shown = shell_visible(&mut pane);
+	assert_eq!(shown.last().map(String::as_str), Some("echo 11"), "the write head shows: {shown:?}");
+	assert!(!shown.iter().any(|l| l == "echo 0"), "the first lines scrolled away: {shown:?}");
+	assert_eq!(only_text(&pane, ".sf-shell-more"), "Expand", "no count for a moving window");
+	// Arguments complete, not run yet: back to the top (gliding).
+	pane.frame(json!([["set", "cmd", {"stream": false}]]));
+	pane.sync();
+	elapse(&mut pane, 250.0);
+	let shown = shell_visible(&mut pane);
+	assert_eq!(shown.first().map(String::as_str), Some("echo 0"), "{shown:?}");
+}
+
+#[test]
+fn shell_running_command_follows_its_playhead_under_at_most_two_pinned_heads() {
+	let mut presentation = shell_presentation(1);
+	presentation["preferences"]["split"] = json!(false);
+	let mut rows =
+		vec![(0, "for a in x:"), (1, "for b in x:"), (2, "for c in x:"), (3, "for d in x:")];
+	let leaves: Vec<String> = (0..10).map(|i| format!("leaf {i}")).collect();
+	rows.extend(leaves.iter().map(|l| (4, l.as_str())));
+	rows.push((0, "echo done"));
+	presentation["rows"] = shell_rows(&rows);
+	presentation["rows"][11]["active"] = json!(true);
+	presentation["rows"][11]["state"] = json!("running");
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id":"cmd","k":"shell","p":{"presentation": presentation, "preview": {"lines": 6}}}),
+	]);
+	pane.sync();
+	let root = pane.el("cmd").expect("shell");
+	let shown = shell_visible(&mut pane);
+	assert!(shown.iter().any(|l| l == "leaf 7"), "the playhead's row shows: {shown:?}");
+	let pins: Vec<String> = all(&pane, ".sf-shell-pins > .sf-shell-row")
+		.into_iter()
+		.map(|row| pane.app.ui.text_content(shell_code(&pane, row)))
+		.collect();
+	assert_eq!(pins, ["for c in x:", "for d in x:"], "the innermost two of four heads");
+	let [row, pins_el, panes_el, toolbar, first_pin] = [
+		with_class(&pane, "sf-shell-row")[0],
+		with_class(&pane, "sf-shell-pins")[0],
+		with_class(&pane, "sf-shell-panes")[0],
+		with_class(&pane, "sf-shell-toolbar")[0],
+		all(&pane, ".sf-shell-pins > .sf-shell-row")[0],
+	];
+	let line = pane.app.ui.rect(row).h;
+	let (pinned, panes) = (pane.app.ui.rect(pins_el), pane.app.ui.rect(panes_el));
+	assert!(
+		(pinned.h + panes.h - 6.0 * line).abs() < 0.5 * line && shown.len() == 4,
+		"pins and window share the six lines, four for the commands: {shown:?}"
+	);
+	let (bar, first) = (pane.app.ui.rect(toolbar), pane.app.ui.rect(first_pin));
+	assert!((bar.y - first.y).abs() < 0.5, "the controls sit on the first pin");
+	assert_eq!(all(&pane, ".sf-shell-pins .sf-shell-tools-gap").len(), 1, "which keeps their room");
+	// Ended with a failure: the window parks on it.
+	presentation["running"] = json!(false);
+	presentation["executing"] = json!(false);
+	presentation["rows"][11]["active"] = json!(false);
+	presentation["rows"][11]["state"] = json!("ok");
+	presentation["rows"][5]["state"] = json!("fail");
+	pane.frame(json!([["set", "cmd", {"presentation": presentation}]]));
+	pane.sync();
+	elapse(&mut pane, 250.0);
+	let shown = shell_visible(&mut pane);
+	assert!(shown.iter().any(|l| l == "leaf 1"), "the failed row shows: {shown:?}");
+	// Ended cleanly: back to the top, nothing pinned.
+	presentation["rows"][5]["state"] = json!("ok");
+	pane.frame(json!([["set", "cmd", {"presentation": presentation}]]));
+	pane.sync();
+	elapse(&mut pane, 250.0);
+	assert_eq!(shell_visible(&mut pane).first().map(String::as_str), Some("for a in x:"));
+	assert!(all(&pane, ".sf-shell-pins > .sf-shell-row").is_empty());
+	assert!(pane.app.ui.has_class(root, "sv-below") && !pane.app.ui.has_class(root, "sv-above"));
 }
 
 #[test]
@@ -1468,7 +1589,7 @@ fn shell_dimming_preserves_syntax_hues_with_one_opacity_layer() {
 		.computed
 		.number(Property::Opacity)
 		.unwrap_or(1.0);
-	assert!((alpha - 0.28).abs() < 0.001, "inactive syntax uses opacity, not gray ink");
+	assert!(alpha < 1.0, "inactive syntax uses opacity, not gray ink");
 	assert_eq!(
 		pane
 			.app

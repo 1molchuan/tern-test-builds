@@ -29,6 +29,9 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - **Settings window**: Settings (⌘, or the new gear at the top right) opens over your terminals with every page named down its side, instead of a strip of icons at the right edge; hold a theme, or the eye at its top corner, to see through it to the terminals (computers and iPad)
+#### omp & agent chats
+
+- **Bash previews follow along**: a long command's preview keeps the line being written, then the running line, in sight, with the loops and ifs around it pinned on top; Expand shows it all
 
 #### macOS
 
@@ -38,6 +41,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- A bash command no longer shows dimmed while it is still streaming in
 - The caret in a question form's text field spans the whole line of text instead of sitting high and stopping at the baseline
 
 ## 0.9.16

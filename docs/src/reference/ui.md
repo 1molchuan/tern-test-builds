@@ -570,7 +570,8 @@ presentation. Successful commands have no marker; `×` marks failed executable
 parts, including failures inside a successful pipeline/list. There is no header:
 one Raw/Pseudo switch plus a menu sit on the first code line; layers/split/Inspect
 stay in the menu, replay only in an explicit inspector, with no event counter.
-`preview: {lines}` clamps the command under "N more lines" while folded. Ordinary code
+`preview: {lines}` clamps the command under Expand while folded, the window following the
+write head while `stream`, then the playhead, with the enclosing scope heads pinned. Ordinary code
 clicks/drags select text normally, without AST actions or source underlines.
 Actual `executionSeq`/`executedAtNs` identities trail for exactly 500ms and do not
 restart on patches. `inspector` reveals replay/gutter controls, `replayEpoch`

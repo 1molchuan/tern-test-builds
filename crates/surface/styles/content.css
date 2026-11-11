@@ -952,13 +952,94 @@
 	gap: 4px 16px;
 	min-width: 0;
 }
-/* the folded command preview (shell.rs fit): the first N drawn lines under the bottom fade a
-   `code` preview has; only the panes clip, the controls stay on the first line */
+/* the folded command preview (shell.rs fit): N drawn lines, each pane scrolled (--sv-off) to keep
+   the cursor in sight, the scope heads enclosing the first line pinned above (.sf-shell-pins).
+   Only the panes clip, the controls stay on the first visible line; an edge fades only where lines
+   hide past it, and under pins their hairline marks it instead */
 .sf-shell.clamped .sf-shell-panes {
 	max-height: var(--sf-clamp);
 	overflow: hidden;
+	/* the clip reaches into the segment's left padding, where the playhead and × hang */
+	margin-left: calc(-1 * var(--sf-cw, 7.2px) - 3px);
+	padding-left: calc(var(--sf-cw, 7.2px) + 3px);
+}
+.sf-shell.clamped.sv-below .sf-shell-panes {
 	mask-image: linear-gradient(180deg, #000 calc(100% - 2.2 * var(--sf-lh)), transparent);
 	-webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 2.2 * var(--sf-lh)), transparent);
+}
+.sf-shell.clamped.sv-above:not(.sv-pinned) .sf-shell-panes {
+	mask-image: linear-gradient(180deg, transparent, #000 calc(1.6 * var(--sf-lh)));
+	-webkit-mask-image: linear-gradient(180deg, transparent, #000 calc(1.6 * var(--sf-lh)));
+}
+.sf-shell.clamped.sv-above.sv-below:not(.sv-pinned) .sf-shell-panes {
+	mask-image: linear-gradient(
+		180deg,
+		transparent,
+		#000 calc(1.6 * var(--sf-lh)),
+		#000 calc(100% - 2.2 * var(--sf-lh)),
+		transparent
+	);
+	-webkit-mask-image: linear-gradient(
+		180deg,
+		transparent,
+		#000 calc(1.6 * var(--sf-lh)),
+		#000 calc(100% - 2.2 * var(--sf-lh)),
+		transparent
+	);
+}
+.sf-shell-original,
+.sf-shell-visual {
+	margin-top: var(--sv-off, 0px);
+}
+/* it glides after the playhead (never under reduced motion or .sf-still: shell.rs drops
+   sv-glide); the write head of a streaming command it keeps at once */
+.sf-shell.sv-glide .sf-shell-panes > :is(.sf-shell-original, .sf-shell-visual) {
+	transition: margin-top 0.2s var(--out);
+}
+/* scrolled split panes: the visual pane's first visible line runs under the controls */
+.sf-shell.clamped.sv-above .sf-shell-panes.split > .sf-shell-visual {
+	padding-right: var(--sv-tools-w);
+}
+/* the pinned scope heads: copies of the rows, one line each, never wrapping or taking input */
+.sf-shell-pins {
+	pointer-events: none;
+}
+.sf-shell.sv-pinned .sf-shell-pins {
+	box-shadow: 0 1px 0 var(--l1);
+}
+.sf-shell-pins > .sf-shell-row {
+	height: var(--sf-lh);
+	overflow: hidden;
+	white-space: pre;
+}
+.sf-shell-pins .sf-shell-line {
+	flex-wrap: nowrap;
+	overflow: hidden;
+}
+.sf-shell-pins .sf-shell-t {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+/* a command still streaming in: its last line is provisional and the caret marks the write head,
+   as in streaming Markdown */
+.sf-shell.sv-stream .sf-shell-visual > .sf-shell-row:last-child .sf-shell-segment {
+	opacity: 0.86;
+}
+.sf-shell.sv-stream .sf-shell-visual > .sf-shell-row:last-child .sf-shell-t::after {
+	content: '';
+	display: inline-block;
+	width: 2px;
+	height: 1.15em;
+	margin-left: 2px;
+	vertical-align: -0.2em;
+	border-radius: 1px;
+	background: var(--accent);
+	animation: sf-pulse 1.2s var(--ease) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+	.sf-shell.sv-stream .sf-shell-t::after {
+		animation: none;
+	}
 }
 /* its button (looks: data.css .sf-code-more) */
 .sf-shell > .sf-shell-more {
@@ -1063,7 +1144,7 @@
 .sf-shell:is(.sv-running, .sv-trailing)
 	.sf-shell-row.has-active-segment
 	.sf-shell-segment:not(.active) {
-	opacity: 0.28;
+	opacity: 0.45;
 }
 .sf-shell.sv-running .sf-shell-segment.active {
 	opacity: 1;
@@ -1076,7 +1157,7 @@
 		opacity: 1;
 	}
 	to {
-		opacity: 0.28;
+		opacity: 0.45;
 	}
 }
 .sf-shell .sf-shell-segment.sf-shell-trail {

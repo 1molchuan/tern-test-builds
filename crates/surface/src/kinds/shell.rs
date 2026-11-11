@@ -13,14 +13,19 @@
 //! `inspector` prop it also mounts replay controls, the replay message and the
 //! output retained up to the replay cursor.
 //!
-//! `preview: {lines}` clamps the command like a `code` command's preview: the
-//! panes clip to that many drawn lines under a "N more lines" button (which
-//! opens a folded parent disclosure, else expands in place, then offers
-//! "Show less"); an open disclosure and the inspector show every line.
+//! `preview: {lines}` clamps the command to that many drawn lines under an
+//! Expand button (which opens a folded parent disclosure, else expands in
+//! place, then offers "Show less"); an open disclosure and the inspector show
+//! every line. The clamped window follows a cursor ([`Follow`]): the write
+//! head while the command streams in (`stream`), the playhead while it runs,
+//! the first failure once it ends, else the top. Scrolled down, it pins the
+//! scope heads enclosing its first line above itself, a third of its lines
+//! at most, so deep nesting never crowds out the commands.
 //!
 //! DOM: `div.sf-shell[data-view] > [div.sf-shell-main > [div.sf-shell-toolbar >
 //! [button.sf-shell-view-toggle, div.sf-shell-menu >
-//! [button.sf-shell-menu-trigger, div.sf-menu-pop]], div.sf-shell-panes >
+//! [button.sf-shell-menu-trigger, div.sf-menu-pop]], div.sf-shell-pins >
+//! div.sf-shell-row*, div.sf-shell-panes >
 //! [div.sf-shell-original?, div.sf-shell-visual] > div.sf-shell-row*],
 //! button.sf-shell-more, div.sf-shell-details,
 //! (inspector) div.sf-shell-replay, div.sf-shell-message,
@@ -69,6 +74,60 @@ const REPLAY: [(&str, &str); 9] = [
 /// Width the options menu opens at; it hangs from the trigger's right edge.
 const MENU_WIDTH: f32 = 200.0;
 
+/// The panes a clamped window scrolls, in [`Window::off`] order.
+const PANES: [&str; 2] = ["original", "visual"];
+
+/// Lines a clamped window keeps in sight around its cursor's row.
+const CONTEXT: f32 = 2.0;
+
+/// What a clamped command keeps in sight ([`fit`]), from its props.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Follow {
+	/// The first lines: not run yet, or ended without a failure.
+	#[default]
+	Top,
+	/// Wherever the window is: between two commands of a run.
+	Hold,
+	/// The last line: the command is still streaming in.
+	End,
+	/// The executing row; [`Follow::Hold`] between two.
+	Playhead,
+	/// The first failed command of an ended run, else [`Follow::Top`].
+	Failure,
+}
+
+/// One drawn row of a pane, as a clamped window sees it.
+struct Placed {
+	/// Its [`Shell::rows`] key.
+	key:    String,
+	/// Its top, px down the pane.
+	top:    f32,
+	/// Its bottom, px down the pane.
+	bottom: f32,
+	depth:  u64,
+	/// The playhead's row.
+	active: bool,
+	/// A failed command, not a scope around one.
+	failed: bool,
+}
+
+/// A clamped command's window ([`fit`]): how far each pane scrolls and which
+/// scope heads pin above it.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Window {
+	/// Each pane's scroll offset (px), in [`PANES`] order.
+	off:   [f32; 2],
+	/// The visual rows pinned above the window (row ids), outermost first.
+	pins:  Vec<String>,
+	/// Lines hide above the window.
+	above: bool,
+	/// Lines hide below the window.
+	below: bool,
+	/// The [`Shell::rows`] key of the row drawing the first visible line,
+	/// which keeps the switch and menu's room.
+	lead:  Option<String>,
+}
+
 #[derive(Clone)]
 struct Reference {
 	node:  Option<String>,
@@ -95,7 +154,7 @@ impl Reference {
 mod tests {
 	use serde_json::json;
 
-	use super::{Reference, note_value};
+	use super::{Follow, Placed, Reference, Window, note_value, pinned, scroll, window};
 
 	#[test]
 	fn native_identity_keeps_unit_and_source_distinct() {
@@ -123,6 +182,73 @@ mod tests {
 		// eighth would not.
 		assert_eq!(note_value("界".repeat(9).as_str()), format!("{}…", "界".repeat(7)));
 		assert_eq!(note_value("界".repeat(8).as_str()), "界".repeat(8), "exactly 16 cells");
+	}
+
+	/// Rows one 10 px line each, at `depths`.
+	fn rows(depths: &[u64]) -> Vec<Placed> {
+		(0..depths.len())
+			.zip(depths)
+			.map(|(i, &depth)| {
+				#[expect(clippy::cast_precision_loss, reason = "a small row index")]
+				let top = i as f32 * 10.0;
+				Placed {
+					key: format!("visual/r{i}"),
+					top,
+					bottom: top + 10.0,
+					depth,
+					active: false,
+					failed: false,
+				}
+			})
+			.collect()
+	}
+
+	#[test]
+	fn a_window_moves_only_once_its_cursor_nears_an_edge_and_never_past_the_ends() {
+		// Six 10 px lines over twenty.
+		let at =
+			|prev, row: f32| scroll(prev, Some((row * 10.0, row * 10.0 + 10.0)), 60.0, 200.0, 10.0);
+		assert_eq!(at(0.0, 3.0), 0.0, "two lines below row 3 still show");
+		assert_eq!(at(0.0, 4.0), 10.0, "row 4 scrolls one line to keep two below it");
+		assert_eq!(at(50.0, 8.0), 50.0, "inside the window it holds");
+		assert_eq!(at(50.0, 6.0), 40.0, "near the top it scrolls back up, two lines above");
+		assert_eq!(at(100.0, 0.0), 0.0);
+		assert_eq!(at(0.0, 19.0), 140.0, "the last row ends the window: no blank below");
+		assert_eq!(scroll(70.0, None, 60.0, 200.0, 10.0), 70.0, "between commands it holds");
+		assert_eq!(scroll(70.0, None, 60.0, 100.0, 10.0), 40.0, "a held window stays on the content");
+		assert_eq!(scroll(0.0, Some((200.0, 200.0)), 60.0, 200.0, 10.0), 140.0, "the write head");
+		// A row taller than the window shows its first lines.
+		assert_eq!(scroll(0.0, Some((50.0, 150.0)), 60.0, 200.0, 10.0), 50.0);
+		// A two-line window keeps the cursor's row and one line of context.
+		assert_eq!(scroll(0.0, Some((100.0, 110.0)), 20.0, 200.0, 10.0), 100.0);
+	}
+
+	#[test]
+	fn a_scrolled_window_pins_the_innermost_heads_enclosing_its_first_line() {
+		// for → if → for → while → leaf, then a sibling of the outer for.
+		let nested = rows(&[0, 1, 2, 3, 4, 4, 4, 0]);
+		assert!(pinned(&nested, 0.0, 2).is_empty(), "at the top every head shows");
+		assert_eq!(pinned(&nested, 40.0, 2), [2, 3], "two innermost of four enclosing heads");
+		assert_eq!(pinned(&nested, 40.0, 9), [0, 1, 2, 3], "outermost first");
+		assert_eq!(pinned(&nested, 30.0, 2), [1, 2], "a visible head is not pinned");
+		assert!(pinned(&nested, 70.0, 2).is_empty(), "top-level rows have no scope");
+		assert!(pinned(&nested, 40.0, 0).is_empty(), "no room, no pins");
+		// A sibling scope's head never pins: only rows of lesser depth enclose.
+		assert_eq!(pinned(&rows(&[0, 1, 1, 1]), 30.0, 2), [0]);
+		// A first row cut at its top is still the first line.
+		assert_eq!(pinned(&rows(&[0, 1, 1]), 15.0, 2), [0]);
+	}
+
+	#[test]
+	fn a_scope_head_reaching_the_top_edge_pins_rather_than_fading() {
+		// A loop head (row 3) over six commands, the playhead on its third.
+		let mut visual = rows(&[0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0]);
+		visual[6].active = true;
+		let at = window(&[Vec::new(), visual], &Window::default(), Follow::Playhead, 60.0, 10.0, 2);
+		assert_eq!(at.pins, ["r3"], "the head pins");
+		assert_eq!(at.off[1], 40.0, "its body scrolls up under it");
+		assert_eq!(at.lead.as_deref(), Some("pin/r3"), "the controls sit on the pin");
+		assert!(at.above && at.below);
 	}
 }
 
@@ -205,9 +331,40 @@ struct Shell {
 	expanded:     bool,
 	/// The folded disclosure the preview button opens instead (last fit).
 	fold:         Option<String>,
-	/// What the preview button says: lines hidden, `Some(0)` Show less,
-	/// `None` hidden.
-	note:         Option<usize>,
+	/// What the preview button offers: `Some(false)` Expand, `Some(true)`
+	/// Show less, `None` hidden.
+	note:         Option<bool>,
+	/// The pinned scope heads' container, over the panes.
+	pins:         Option<NodeId>,
+	/// What the clamped window keeps in sight (last props pass).
+	follow:       Follow,
+	/// The clamped window (last fit).
+	window:       Window,
+	/// The window may glide (not streaming, motion allowed; last props pass).
+	glide:        bool,
+	/// The last fit clamped the command: a first placement never glides.
+	clamped:      bool,
+}
+
+impl Shell {
+	/// The row drawing the command's first visible line, which keeps the
+	/// switch and menu's room: the window's, else the visual pane's first
+	/// row; none in split panes (their titles keep it).
+	fn lead<A: 'static>(&self, ui: &Ui<A>, split: bool) -> Option<NodeId> {
+		if split {
+			return None;
+		}
+		self
+			.window
+			.lead
+			.as_ref()
+			.and_then(|key| self.rows.get(key))
+			.map(|(row, _)| *row)
+			.or_else(|| {
+				let (visual, _) = self.rows.get("visual")?;
+				ui.children(*visual).first().copied()
+			})
+	}
 }
 
 fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
@@ -503,6 +660,10 @@ fn mount<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId, shell: &mut Shell, id: &str
 	shell.toolbar = Some(toolbar);
 	shell.menu = Some(menu);
 	shell.menu_trigger = Some(trigger);
+	let pins = el(cx.ui, main, Tag::Div, "sf-shell-pins");
+	// Copies of rows the panes draw as well.
+	cx.ui.set_attr(pins, "aria-hidden", "true");
+	shell.pins = Some(pins);
 	shell.body = Some(el(cx.ui, main, Tag::Div, "sf-shell-panes"));
 	// Outside `main`, so the clamp never clips it or the first line's controls.
 	let more = el(cx.ui, root, Tag::Button, "sf-shell-more sf-code-more sf-hidden");
@@ -535,33 +696,40 @@ fn hook_more<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, more: NodeId) {
 	});
 }
 
-/// Draws the preview button: `Some(0)` offers to fold again, `None` hides it.
-fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<usize>) {
+/// Draws the preview button: Expand while clamped, Show less once expanded
+/// (`Some(true)`), hidden for `None`. The window moves, so it names no count.
+fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<bool>) {
 	ui.clear_children(more);
-	let Some(hidden) = note else {
+	let Some(open) = note else {
 		ui.add_class(more, "sf-hidden");
 		return;
 	};
 	ui.remove_class(more, "sf-hidden");
-	let (label, title) = match hidden {
-		0 => (String::from("Show less"), "Show fewer lines"),
-		1 => (String::from("1 more line"), "Show all lines"),
-		n => (format!("{n} more lines"), "Show all lines"),
-	};
-	ui.append_text(more, &label);
+	ui.append_text(more, if open { "Show less" } else { "Expand" });
 	let chev = chips::append_icon(ui, more, Icon::Chev);
 	ui.add_class(chev, "chev");
-	ui.toggle_class(more, "open", hidden == 0);
-	ui.set_attr(more, "title", title);
-	ui.set_attr(more, "aria-expanded", if hidden == 0 { "true" } else { "false" });
+	ui.toggle_class(more, "open", open);
+	ui.set_attr(
+		more,
+		"title",
+		if open {
+			"Show fewer lines"
+		} else {
+			"Show all lines"
+		},
+	);
+	ui.set_attr(more, "aria-expanded", if open { "true" } else { "false" });
 }
 
-/// Clamps the command to its preview's drawn lines.
+/// Clamps the command to its preview's drawn lines, scrolled to keep its
+/// cursor ([`Follow`]) in sight.
 ///
 /// A wrapped line counts as many. The clamp holds while the disclosure is
 /// folded or until the user expands it; an open disclosure, or the
-/// inspector, shows every line. Only the panes clip: the switch and menu
-/// stay on the first line.
+/// inspector, shows every line. Each pane scrolls on its own; scrolled down,
+/// the visual pane (unsplit) pins the scope heads enclosing its first line,
+/// the innermost third of the window's lines at most. Only the panes clip:
+/// the switch and menu stay on the first visible line.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let opened = cx.opened(node);
 	let fold = cx.folded(node);
@@ -572,26 +740,261 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		return;
 	};
 	s.fold = fold;
-	// The panes' content keeps its natural height under the clamp.
-	let natural = layout::content_height(cx.ui, body);
-	let preview = s.preview.filter(|_| !opened).and_then(|n| {
+	let panes = PANES.map(|key| s.rows.get(key).map(|(pane, _)| *pane));
+	let rows = panes.map(|pane| pane.map_or_default(|pane| placed(cx.ui, pane, &s.rows)));
+	// The panes' content keeps its natural height under the clamp: measured
+	// as if unscrolled.
+	let (mut top, mut bottom) = (f32::INFINITY, f32::NEG_INFINITY);
+	for (pane, off) in panes.into_iter().zip(s.window.off) {
+		if let Some(pane) = pane {
+			let rect = cx.ui.rect(pane);
+			top = top.min(rect.y + off);
+			bottom = bottom.max(rect.y + off + rect.h);
+		}
+	}
+	let natural = (bottom - top).max(0.0);
+	let budget = s.preview.filter(|_| !opened).and_then(|n| {
 		#[expect(clippy::cast_precision_loss, reason = "a small line count")]
 		let px = n as f32 * line;
-		layout::clamp_state(natural, px, line).map(|hidden| (px, hidden))
+		layout::clamp_state(natural, px, line).map(|_| px)
 	});
 	// Inside a folded disclosure the button opens it: the command stays clamped.
-	let shut = preview.filter(|_| !s.expanded || s.fold.is_some());
+	let shut = budget.filter(|_| !s.expanded || s.fold.is_some());
 	cx.ui.toggle_class(el, "clamped", shut.is_some());
-	if let Some((px, _)) = shut {
+	cx.ui
+		.toggle_class(el, "sv-glide", s.glide && s.clamped && shut.is_some());
+	s.clamped = shut.is_some();
+	let split = cx.ui.has_class(body, "split");
+	let next = shut.map_or_default(|budget| {
+		let cap = if split { 0 } else { s.preview.unwrap_or(0) / 3 };
+		window(&rows, &s.window, s.follow, budget, line, cap)
+	});
+	if let Some(budget) = shut {
+		#[expect(clippy::cast_precision_loss, reason = "two pins at most")]
+		let pinned = next.pins.len() as f32 * line;
 		cx.ui
 			.style(body)
-			.var("--sf-clamp", Length::Px(cx.st.css(px)));
+			.var("--sf-clamp", Length::Px(cx.st.css(budget - pinned)));
 	}
-	let note = preview.map(|(_, hidden)| if shut.is_some() { hidden } else { 0 });
+	if next != s.window {
+		let repin = next.pins != s.window.pins;
+		s.window = next;
+		scroll_panes(cx, s);
+		cx.ui.toggle_class(el, "sv-above", s.window.above);
+		cx.ui.toggle_class(el, "sv-below", s.window.below);
+		cx.ui
+			.toggle_class(el, "sv-pinned", !s.window.pins.is_empty());
+		if repin {
+			unpin(cx.ui, s);
+			let presented = Props(node.props())
+				.obj("presentation")
+				.map_or(&[][..], |p| p.arr("rows"));
+			draw_pins(cx, s, node.id(), presented);
+		}
+		let lead = s.lead(cx.ui, split);
+		reserve_tools(cx.ui, s, lead);
+	}
+	let note = budget.map(|_| shut.is_none());
 	if note != s.note {
 		s.note = note;
 		more_note(cx.ui, more, note);
 	}
+}
+
+/// The window `budget` px tall over each pane's `rows`, moved as little as
+/// possible from `prev` to keep `follow` in sight, with `cap` pins at most.
+fn window(
+	rows: &[Vec<Placed>; 2],
+	prev: &Window,
+	follow: Follow,
+	budget: f32,
+	line: f32,
+	cap: usize,
+) -> Window {
+	let mut next = Window::default();
+	for (pane, rows) in rows.iter().enumerate() {
+		let Some(content) = rows.last().map(|row| row.bottom) else {
+			continue;
+		};
+		let focus = match follow {
+			Follow::Top => Some((0.0, 0.0)),
+			Follow::Hold => None,
+			Follow::End => Some((content, content)),
+			Follow::Playhead => rows
+				.iter()
+				.find(|row| row.active)
+				.map(|row| (row.top, row.bottom)),
+			Follow::Failure => Some(
+				rows
+					.iter()
+					.find(|row| row.failed)
+					.map_or((0.0, 0.0), |row| (row.top, row.bottom)),
+			),
+		};
+		let cap = if PANES[pane] == "visual" { cap } else { 0 };
+		// Pins shorten the view they pin over, which can move the first line
+		// and with it the pins: settle both.
+		let view = |pins: usize| {
+			#[expect(clippy::cast_precision_loss, reason = "two pins at most")]
+			let pinned = pins as f32 * line;
+			budget - pinned
+		};
+		let mut pins = Vec::new();
+		let mut off = scroll(prev.off[pane], focus, budget, content, line);
+		for _ in 0..3 {
+			let again = pinned(rows, off, cap);
+			if again == pins {
+				break;
+			}
+			pins = again;
+			off = scroll(prev.off[pane], focus, view(pins.len()), content, line);
+		}
+		// A scope head on the scrolled window's first line pins too, rather
+		// than fading at the edge: its body scrolls up under it, the window's
+		// bottom edge stays put, and the cursor below it stays in sight.
+		if off > 0.5
+			&& pins.len() < cap
+			&& let Some(first) = rows.iter().position(|row| row.bottom > off + 0.5)
+			&& let (Some(head), Some(body)) = (rows.get(first), rows.get(first + 1))
+			&& head.top > off - 0.5
+			&& body.depth > head.depth
+			&& focus.is_none_or(|(top, _)| top >= head.bottom - 0.5)
+			&& head.bottom <= content - view(pins.len() + 1) + 0.5
+		{
+			off = head.bottom;
+			pins = pinned(rows, off, cap);
+		}
+		next.off[pane] = off;
+		next.above |= off > 0.5;
+		next.below |= off + view(pins.len()) < content - line * 0.25;
+		if cap > 0 {
+			next.pins = pins
+				.iter()
+				.filter_map(|&pin| rows[pin].key.strip_prefix("visual/"))
+				.map(str::to_owned)
+				.collect();
+			next.lead = match next.pins.first() {
+				Some(pin) => Some(format!("pin/{pin}")),
+				None => rows
+					.iter()
+					.find(|row| row.bottom > off + 0.5)
+					.map(|row| row.key.clone()),
+			};
+		}
+	}
+	next
+}
+
+/// The scroll offset (px down the pane) of a window `view` px tall over
+/// `content`, moved as little as possible from `prev` to keep `focus` (a top
+/// and bottom; `None` holds) in sight with [`CONTEXT`] lines around it, as an
+/// editor's scroll-off does: whole lines, never past either end.
+fn scroll(prev: f32, focus: Option<(f32, f32)>, view: f32, content: f32, line: f32) -> f32 {
+	let mut off = prev;
+	if let Some((top, bottom)) = focus {
+		// In a short window the context gives way to the row itself.
+		let context = (CONTEXT * line).min(((view - (bottom - top)) / 2.0).max(0.0));
+		if bottom + context > off + view {
+			off = bottom + context - view;
+		}
+		if top - context < off {
+			off = top - context;
+		}
+	}
+	if line > 0.0 {
+		off = (off / line).round() * line;
+	}
+	off.clamp(0.0, (content - view).max(0.0))
+}
+
+/// The rows a window starting `off` px down pins above itself: the scope
+/// heads enclosing its first line (rows of lesser depth before it), the
+/// innermost `cap` of them, outermost first.
+fn pinned(rows: &[Placed], off: f32, cap: usize) -> Vec<usize> {
+	let Some(first) = rows.iter().position(|row| row.bottom > off + 0.5) else {
+		return Vec::new();
+	};
+	let mut depth = rows[first].depth;
+	let mut pins = Vec::new();
+	for (at, row) in rows[..first].iter().enumerate().rev() {
+		if pins.len() == cap || depth == 0 {
+			break;
+		}
+		if row.depth < depth {
+			depth = row.depth;
+			pins.push(at);
+		}
+	}
+	pins.reverse();
+	pins
+}
+
+/// Pane `pane`'s drawn rows, px down from its top.
+fn placed<A: 'static>(
+	ui: &mut Ui<A>,
+	pane: NodeId,
+	rows: &FxHashMap<String, (NodeId, Value)>,
+) -> Vec<Placed> {
+	let origin = ui.rect(pane).y;
+	ui.children(pane)
+		.iter()
+		.filter_map(|&row| {
+			let key = ui.node(row).attr("data-row".into())?.text()?.into_owned();
+			let depth = rows.get(&key)?.1["depth"].as_u64().unwrap_or(0);
+			let rect = ui.rect_now(row);
+			let scope = ["head", "mid", "tail"]
+				.iter()
+				.any(|role| ui.has_class(row, role));
+			Some(Placed {
+				top: rect.y - origin,
+				bottom: rect.y - origin + rect.h,
+				depth,
+				active: ui.has_class(row, "active") || ui.has_class(row, "has-active-segment"),
+				failed: ui.has_class(row, "st-fail") && !scope,
+				key,
+			})
+		})
+		.collect()
+}
+
+/// Scrolls each pane to its [`Window::off`].
+fn scroll_panes<A: HasUi>(cx: &mut Cx<'_, A>, s: &Shell) {
+	for (key, off) in PANES.into_iter().zip(s.window.off) {
+		if let Some((pane, _)) = s.rows.get(key) {
+			cx.ui
+				.style(*pane)
+				.var("--sv-off", Length::Px(cx.st.css(-off)));
+		}
+	}
+}
+
+/// Draws the pinned scope heads ([`Window::pins`]) from the presentation's
+/// `rows`: copies of the visual rows, outermost first.
+fn draw_pins<A: HasUi>(cx: &mut Cx<'_, A>, s: &mut Shell, id: &str, rows: &[Value]) {
+	let Some(pins) = s.pins else {
+		return;
+	};
+	let ids = std::mem::take(&mut s.window.pins);
+	for pin in &ids {
+		if let Some(row) = rows.iter().find(|row| row["id"].as_str() == Some(pin)) {
+			draw_row(cx, pins, row, s, id, "pin");
+		}
+	}
+	s.window.pins = ids;
+}
+
+/// Removes the pinned copies and what tracked them.
+fn unpin<A: 'static>(ui: &mut Ui<A>, s: &mut Shell) {
+	let Some(pins) = s.pins else {
+		return;
+	};
+	ui.clear_children(pins);
+	s.rows.retain(|key, _| !key.starts_with("pin/"));
+	s.markers.retain(|(row, _)| ui.contains(*row));
+	s.local
+		.borrow_mut()
+		.links
+		.retain(|link| ui.contains(link.owner));
 }
 
 /// Draws the options menu's rows for the current view, split and layers.
@@ -1121,15 +1524,10 @@ fn cells(cell: f32, n: usize) -> f32 {
 	f32::from(u16::try_from(n).unwrap_or(u16::MAX)) * cell
 }
 
-/// Keeps the switch and menu's room at the end of the first visual row (a
-/// redrawn row loses its spacer, so it is re-added). Split panes reserve it
-/// on their titles in CSS instead.
-fn reserve_tools<A: 'static>(ui: &mut Ui<A>, shell: &mut Shell, visual: NodeId, split: bool) {
-	let lead = if split {
-		None
-	} else {
-		ui.children(visual).first().copied()
-	};
+/// Keeps the switch and menu's room at the end of row `lead` ([`Shell::lead`];
+/// a redrawn row loses its spacer, so it is re-added). Split panes reserve it
+/// in CSS instead.
+fn reserve_tools<A: 'static>(ui: &mut Ui<A>, shell: &mut Shell, lead: Option<NodeId>) {
 	if let Some(gap) = shell.tools_gap {
 		let placed = lead
 			.is_some_and(|row| ui.parent(gap) == Some(row) && ui.children(row).last() == Some(&gap));
@@ -1278,11 +1676,27 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			shell.selection = selected;
 		}
 	}
-	cx.ui.toggle_class(
-		root,
-		"sv-running",
-		p.flag("running") || p.flag("executing") || prefs.is_some_and(|p| p.flag("playing")),
-	);
+	// A run starts with its first retained record: before that nothing ran
+	// (the command may still stream in), so nothing dims, although an
+	// unstarted trace counts as executing.
+	let underway = p.flag("executing") && length > 0;
+	cx.ui
+		.toggle_class(root, "sv-running", p.flag("running") || underway || playing);
+	let stream = props.flag("stream");
+	cx.ui.toggle_class(root, "sv-stream", stream);
+	shell.follow = if stream {
+		Follow::End
+	} else if p.flag("running") || playing {
+		Follow::Playhead
+	} else if underway {
+		Follow::Hold
+	} else if p.flag("executing") {
+		Follow::Top
+	} else {
+		Follow::Failure
+	};
+	// The window glides after the playhead; the write head it keeps at once.
+	shell.glide = !stream && !reduced;
 	cx.ui
 		.toggle_class(root, "sv-no-color", layers.is_some_and(|layers| !layers.flag("color")));
 	cx.ui.set_attr(root, "data-view", view.to_owned());
@@ -1366,6 +1780,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			local.hovered.clear();
 			local.hover = None;
 		}
+		// The pins copied rows of the old shape: the next fit pins anew.
+		if let Some(pins) = shell.pins {
+			cx.ui.clear_children(pins);
+		}
+		shell.window.pins.clear();
 		shell.shape = shape;
 		cx.ui.toggle_class(body, "split", split);
 		if split {
@@ -1382,6 +1801,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		shell
 			.rows
 			.insert(String::from("visual"), (visual, Value::Null));
+		scroll_panes(cx, shell);
 	}
 	if split && let Some((original, _)) = shell.rows.get("original") {
 		let original = *original;
@@ -1396,7 +1816,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	for row in p.arr("rows") {
 		draw_row(cx, visual, row, shell, id, "visual");
 	}
-	reserve_tools(cx.ui, shell, visual, split);
+	draw_pins(cx, shell, id, p.arr("rows"));
+	let lead = shell.lead(cx.ui, split);
+	reserve_tools(cx.ui, shell, lead);
 	let executing = (p.flag("running") || playing)
 		.then(|| executing_row(cx.ui, visual))
 		.flatten();

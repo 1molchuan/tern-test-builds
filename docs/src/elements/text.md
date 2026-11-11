@@ -735,7 +735,8 @@ Check `supports("shell")`; unsupported hosts can use `code` with `lang = "bash"`
 | `inspector` | `false` by default; mounts replay controls, the replay message, replay output and explicit command-gutter selection |
 | `replayEpoch` | Monotonic UI epoch changed only by explicit seek/reset/live or restart-from-end Play; ordinary playback ticks, speed changes, pause/resume and Step do not change it |
 | `liveOrigin` | Set only when this mount observed actual live execution, never for historical loading; allows a first already-completed snapshot to show its fast-command trail |
-| `preview` | `{lines}`: clamp the command to that many drawn lines (wrapped lines count) under a "N more lines" button. Inside a folded tool/card the button opens it; elsewhere it expands in place, then offers "Show less". The switch and menu stay on the first line; an open disclosure and the inspector show every line. omp passes `{lines: 6}`, as for a plain command |
+| `stream` | `true` while the command text is still streaming in: its last line is provisional, a caret marks the write head and the preview follows it. Like `md`'s `stream` |
+| `preview` | `{lines}`: clamp the command to that many drawn lines (wrapped lines count) under an Expand button. The window follows a cursor: the write head while `stream`, the playhead while the command runs, the first failed command once it ends, else the top, keeping two lines around it. Scrolled down, it pins the scope heads (`for`, `if`, …) enclosing its first line above itself, the innermost third of its lines at most. Inside a folded tool/card the button opens it; elsewhere it expands in place, then offers "Show less". The switch and menu stay on the first visible line; an open disclosure and the inspector show every line. omp passes `{lines: 6}`, as for a plain command |
 
 **Code and source links.** Normal code clicks and drags perform ordinary text
 selection; they do not select AST nodes, draw underlines/borders or open details.
@@ -749,6 +750,8 @@ nested literal scripts. The renderer strips at most one structural trailing LF
 
 **Execution and motion.** Only actual active executable leaves stay fully bright,
 with one playhead; inactive spans keep the **same syntax hues** at lower opacity.
+Until the run's first retained record (`timeline.length` 0) nothing dims, although
+an unstarted trace reports `executing`.
 Opacity applies once, on leaf spans, never again to an enclosing row. Scope
 scaffolding is quiet; successful commands have no marker, failures show `×`,
 including failed parts of otherwise successful pipelines/lists. A row's aggregate
