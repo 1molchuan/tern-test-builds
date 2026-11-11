@@ -19,6 +19,10 @@ use std::{
 
 use stencil_input::Held;
 
+#[cfg(target_os = "macos")]
+use super::engine::IoSurface;
+#[cfg(not(target_os = "linux"))]
+use super::engine::{Clock, Tick};
 #[cfg(target_os = "linux")]
 use super::wpe::gpu_disabled;
 use super::{
@@ -103,6 +107,39 @@ api! {
 		fn wpe_buffer_dma_buf_get_offset(*mut c_void, u32) -> u32;
 		fn wpe_buffer_dma_buf_get_stride(*mut c_void, u32) -> u32;
 		fn wpe_buffer_dma_buf_get_modifier(*mut c_void) -> u64;
+	}
+}
+
+#[cfg(target_os = "macos")]
+api! {
+	/// WPE Platform's macOS GPU buffers (`WPEBufferIOSurface`), which only
+	/// a build that draws pages into `IOSurface`s has.
+	struct SurfaceApi {
+		fn wpe_buffer_iosurface_get_type() -> usize;
+		fn wpe_buffer_iosurface_get_surface(*mut c_void) -> *mut c_void;
+	}
+}
+
+#[cfg(windows)]
+api! {
+	/// WPE Platform's Windows presentation: the web process draws a view's
+	/// frames straight into a window of the host's. Only a build that can
+	/// has it.
+	struct WindowApi {
+		fn wpe_view_set_native_window(*mut c_void, *mut c_void);
+	}
+}
+
+#[cfg(not(target_os = "linux"))]
+api! {
+	/// WPE Platform's screens and their sync observers, which the host
+	/// subclasses to pace pages by its display's refreshes.
+	struct ScreenApi {
+		fn wpe_screen_get_type() -> usize;
+		fn wpe_screen_sync_observer_get_type() -> usize;
+		fn wpe_screen_set_size(*mut c_void, c_int, c_int);
+		fn wpe_screen_set_scale(*mut c_void, f64);
+		fn wpe_screen_set_refresh_rate(*mut c_void, c_int);
 	}
 }
 
@@ -212,9 +249,9 @@ struct DisplayClass {
 	/// `get_preferred_buffer_formats`.
 	get_preferred_buffer_formats: *mut c_void,
 	/// `get_n_screens`.
-	get_n_screens: *mut c_void,
+	get_n_screens: Option<unsafe extern "C" fn(*mut c_void) -> c_uint>,
 	/// `get_screen`.
-	get_screen: *mut c_void,
+	get_screen: Option<unsafe extern "C" fn(*mut c_void, c_uint) -> *mut c_void>,
 	/// `get_drm_device`.
 	get_drm_device: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
 	/// `use_explicit_sync`.
@@ -227,6 +264,54 @@ struct DisplayClass {
 	create_gamepad_manager: *mut c_void,
 	/// Padding.
 	padding: [*mut c_void; 32],
+}
+
+/// `WPEScreenClass` (WPE Platform 2.54).
+#[cfg(not(target_os = "linux"))]
+#[repr(C)]
+#[allow(dead_code, reason = "GLib makes class structures; the host only writes into them")]
+struct ScreenClass {
+	/// `GObjectClass`.
+	parent:            ObjectClass,
+	/// `invalidate`.
+	invalidate:        *mut c_void,
+	/// `get_sync_observer`.
+	get_sync_observer: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+	/// Padding.
+	padding:           [*mut c_void; 8],
+}
+
+/// `WPEScreenSyncObserverClass` (WPE Platform 2.54).
+#[cfg(not(target_os = "linux"))]
+#[repr(C)]
+#[allow(dead_code, reason = "GLib makes class structures; the host only writes into them")]
+struct SyncClass {
+	/// `GObjectClass`.
+	parent:  ObjectClass,
+	/// `start`: the first callback was added.
+	start:   Option<unsafe extern "C" fn(*mut c_void)>,
+	/// `stop`: the last callback was removed.
+	stop:    Option<unsafe extern "C" fn(*mut c_void)>,
+	/// `sync`: calls the callbacks (the parent's; any thread).
+	sync:    Option<unsafe extern "C" fn(*mut c_void)>,
+	/// Padding.
+	padding: [*mut c_void; 8],
+}
+
+/// The id of the host's one screen (0 is WebKit's "no display").
+#[cfg(not(target_os = "linux"))]
+const SCREEN_ID: c_uint = 1;
+
+/// The host's screen, whose sync observer paces pages by the display's
+/// refreshes.
+#[cfg(not(target_os = "linux"))]
+struct Screen {
+	/// The `WPEScreen` (kept for the process), as an address.
+	handle:   usize,
+	/// Its `WPEScreenSyncObserver` (kept for the process), as an address.
+	observer: usize,
+	/// The display's clock.
+	clock:    Clock,
 }
 
 /// `WPEEventType`s.
@@ -285,6 +370,17 @@ struct Shared {
 	/// GPU buffers: the host's `EGLDisplay` and the `WPEDRMDevice` behind it
 	/// (kept for the process), as addresses; `None`: shared memory only.
 	gpu:           Option<(usize, usize)>,
+	/// The host's screen; `None`: pages run on the engine's own timer.
+	#[cfg(not(target_os = "linux"))]
+	screen:        Option<Screen>,
+	/// `WPEBufferIOSurface`'s functions and type; `None` in a build that
+	/// sends shared memory only.
+	#[cfg(target_os = "macos")]
+	iosurface:     Option<(SurfaceApi, usize)>,
+	/// Presenting into the host's windows; `None` in a build that sends
+	/// shared memory only.
+	#[cfg(windows)]
+	window:        Option<WindowApi>,
 }
 
 /// The process's WPE Platform types and functions.
@@ -318,7 +414,13 @@ impl Platform {
 		// GPU buffers are `linux-dmabuf`s: the other hosts' frames are
 		// shared memory.
 		#[cfg(not(target_os = "linux"))]
-		let (Caps {}, wanted, gpu) = (caps, false, None);
+		let (Caps { clock }, wanted, gpu) = (caps, false, None);
+		#[cfg(not(target_os = "linux"))]
+		let screen = clock.and_then(|clock| {
+			screen(lib, &api, new, clock)
+				.inspect_err(|why| tracing::warn!(why, "pages run on WPE WebKit's own frame timer"))
+				.ok()
+		});
 		#[cfg(target_os = "linux")]
 		let wanted = caps.dmabuf && !gpu_disabled();
 		#[cfg(target_os = "linux")]
@@ -364,7 +466,25 @@ impl Platform {
 			display_class_init,
 		)?;
 		SHARED
-			.set(Shared { api, new, view_type, toplevel_type, dmabuf, shm_type, gpu })
+			.set(Shared {
+				api,
+				new,
+				view_type,
+				toplevel_type,
+				dmabuf,
+				shm_type,
+				gpu,
+				#[cfg(not(target_os = "linux"))]
+				screen,
+				#[cfg(target_os = "macos")]
+				iosurface: SurfaceApi::load(lib).ok().map(|surfaces| {
+					// SAFETY: a type getter.
+					let kind = unsafe { (surfaces.wpe_buffer_iosurface_get_type)() };
+					(surfaces, kind)
+				}),
+				#[cfg(windows)]
+				window: WindowApi::load(lib).ok(),
+			})
 			.map_err(|_| String::from("WPE Platform is already set up"))?;
 		let shared = SHARED.get().ok_or("WPE Platform is not set up")?;
 		// SAFETY: the display type registered above, without properties
@@ -501,9 +621,115 @@ fn register(
 	Ok(registered)
 }
 
+/// Makes the host's screen and its sync observer, of types registered here,
+/// for `clock`'s display.
+#[cfg(not(target_os = "linux"))]
+fn screen(lib: Library, api: &Api, new: ObjectNew, clock: Clock) -> Result<Screen, String> {
+	let screens = ScreenApi::load(lib)?;
+	// SAFETY: type getters.
+	let (screen_parent, sync_parent) =
+		unsafe { ((screens.wpe_screen_get_type)(), (screens.wpe_screen_sync_observer_get_type)()) };
+	let sync_type =
+		register(api, sync_parent, c"StencilWPEScreenSync", size_of::<SyncClass>(), sync_class_init)?;
+	let screen_type = register(
+		api,
+		screen_parent,
+		c"StencilWPEScreen",
+		size_of::<ScreenClass>(),
+		screen_class_init,
+	)?;
+	// SAFETY: the types registered above; the screen's `id` is a `guint`
+	// construct property, and both lists are NUL-terminated.
+	let (screen, observer) = unsafe {
+		(
+			new(screen_type, c"id".as_ptr(), SCREEN_ID, std::ptr::null::<c_char>()),
+			new(sync_type, std::ptr::null::<c_char>()),
+		)
+	};
+	if screen.is_null() || observer.is_null() {
+		return Err(String::from("WPE Platform cannot make a screen"));
+	}
+	// SAFETY: a live screen; the refresh rate is in mHz.
+	unsafe {
+		(screens.wpe_screen_set_size)(screen, clock.size.0, clock.size.1);
+		(screens.wpe_screen_set_scale)(screen, clock.scale);
+		(screens.wpe_screen_set_refresh_rate)(screen, (clock.hz * 1000.0).round() as c_int);
+	}
+	Ok(Screen { handle: screen.addr(), observer: observer.addr(), clock })
+}
+
+/// The host's screen, once WPE Platform is set up with one.
+#[cfg(not(target_os = "linux"))]
+fn host_screen() -> Option<&'static Screen> {
+	SHARED.get()?.screen.as_ref()
+}
+
+/// Fills the screen class in: its sync observer is the host's.
+#[cfg(not(target_os = "linux"))]
+unsafe extern "C" fn screen_class_init(class: *mut c_void, _: *mut c_void) {
+	// SAFETY: the class structure GLib made at the parent's size, which
+	// `register` checked covers `ScreenClass`.
+	unsafe { (*class.cast::<ScreenClass>()).get_sync_observer = Some(screen_sync_observer) };
+}
+
+/// The screen's sync observer (the screen does not own a reference).
+#[cfg(not(target_os = "linux"))]
+unsafe extern "C" fn screen_sync_observer(_: *mut c_void) -> *mut c_void {
+	host_screen().map_or(std::ptr::null_mut(), |screen| screen.observer as *mut c_void)
+}
+
+/// Fills the sync observer class in: the host's clock runs while WebKit
+/// observes; `sync` stays the parent's, which calls WebKit back.
+#[cfg(not(target_os = "linux"))]
+unsafe extern "C" fn sync_class_init(class: *mut c_void, _: *mut c_void) {
+	let class = class.cast::<SyncClass>();
+	// SAFETY: as above, for `SyncClass`.
+	unsafe {
+		(*class).start = Some(sync_start);
+		(*class).stop = Some(sync_stop);
+	}
+}
+
+/// WebKit observes the display's refreshes: the host's clock fires its
+/// tick on each.
+#[cfg(not(target_os = "linux"))]
+unsafe extern "C" fn sync_start(observer: *mut c_void) {
+	let Some(screen) = host_screen() else {
+		return;
+	};
+	// SAFETY: a live instance of the host's observer type, which starts with
+	// the address of its class, a `SyncClass`.
+	let sync = unsafe { (**observer.cast::<*const SyncClass>()).sync };
+	if let Some(sync) = sync {
+		(screen.clock.run)(Some(Tick { observer: observer.addr(), sync }));
+	}
+}
+
+/// WebKit no longer observes the display's refreshes.
+#[cfg(not(target_os = "linux"))]
+unsafe extern "C" fn sync_stop(_: *mut c_void) {
+	if let Some(screen) = host_screen() {
+		(screen.clock.run)(None);
+	}
+}
+
+/// The display's one screen, the host's.
+#[cfg(not(target_os = "linux"))]
+const unsafe extern "C" fn display_n_screens(_: *mut c_void) -> c_uint {
+	1
+}
+
+/// The host's screen (the display has no other; not a new reference).
+#[cfg(not(target_os = "linux"))]
+unsafe extern "C" fn display_screen(_: *mut c_void, index: c_uint) -> *mut c_void {
+	host_screen()
+		.filter(|_| index == 0)
+		.map_or(std::ptr::null_mut(), |screen| screen.handle as *mut c_void)
+}
+
 /// Fills the display class in: connecting succeeds at once, views are the
 /// host's, toplevels headless; with GPU buffers, the host's EGL display and
-/// its device.
+/// its device; with a clock, the host's screen.
 unsafe extern "C" fn display_class_init(class: *mut c_void, _: *mut c_void) {
 	let gpu = SHARED.get().is_some_and(|shared| shared.gpu.is_some());
 	let class = class.cast::<DisplayClass>();
@@ -516,6 +742,11 @@ unsafe extern "C" fn display_class_init(class: *mut c_void, _: *mut c_void) {
 		if gpu {
 			(*class).get_egl_display = Some(display_egl);
 			(*class).get_drm_device = Some(display_drm_device);
+		}
+		#[cfg(not(target_os = "linux"))]
+		if host_screen().is_some() {
+			(*class).get_n_screens = Some(display_n_screens);
+			(*class).get_screen = Some(display_screen);
 		}
 	}
 }
@@ -652,6 +883,11 @@ impl State {
 			.as_ref()
 			.filter(|(_, kind)| is(*kind))
 			.map(|(gpu, _)| gpu);
+		#[cfg(target_os = "macos")]
+		if let Some((surfaces, _)) = self.shared.iosurface.as_ref().filter(|(_, kind)| is(*kind)) {
+			self.iosurface(surfaces, buffer);
+			return;
+		}
 		let shm = is(self.shared.shm_type);
 		let handed = if let Some(gpu) = gpu {
 			self.dmabuf(gpu, buffer);
@@ -675,15 +911,14 @@ impl State {
 		}
 	}
 
-	/// Hands GPU buffer `buffer` over, its destruction watched so the
-	/// presenter drops its own buffer.
-	fn dmabuf(&self, gpu: &DmabufApi, buffer: *mut c_void) {
-		let api = &self.shared.api;
+	/// Watches GPU buffer `buffer` for its destruction, so the presenter
+	/// drops what it kept of it; its key.
+	fn watch(&self, buffer: *mut c_void) -> usize {
 		let key = buffer as usize;
 		if !self.watched.borrow().contains(&key) {
 			// SAFETY: a live buffer; the state stops watching before it goes.
 			unsafe {
-				(api.g_object_weak_ref)(
+				(self.shared.api.g_object_weak_ref)(
 					buffer,
 					buffer_finalized,
 					std::ptr::from_ref(self).cast_mut().cast(),
@@ -691,6 +926,31 @@ impl State {
 			}
 			self.watched.borrow_mut().push(key);
 		}
+		key
+	}
+
+	/// Hands `IOSurface` buffer `buffer` over, watched.
+	#[cfg(target_os = "macos")]
+	fn iosurface(&self, surfaces: &SurfaceApi, buffer: *mut c_void) {
+		let api = &self.shared.api;
+		let key = self.watch(buffer);
+		// SAFETY: a live `WPEBufferIOSurface`, which keeps its surface.
+		let frame = unsafe {
+			IoSurface {
+				key,
+				width: (api.wpe_buffer_get_width)(buffer).max(0) as u32,
+				height: (api.wpe_buffer_get_height)(buffer).max(0) as u32,
+				surface: (surfaces.wpe_buffer_iosurface_get_surface)(buffer),
+			}
+		};
+		(self.sink.frame)(Frame::IoSurface(frame));
+	}
+
+	/// Hands GPU buffer `buffer` over, its destruction watched so the
+	/// presenter drops its own buffer.
+	fn dmabuf(&self, gpu: &DmabufApi, buffer: *mut c_void) {
+		let api = &self.shared.api;
+		let key = self.watch(buffer);
 		// SAFETY: a live `WPEBufferDMABuf` and its planes.
 		let frame = unsafe {
 			let modifier = (gpu.wpe_buffer_dma_buf_get_modifier)(buffer);
@@ -804,6 +1064,22 @@ pub struct Surface {
 }
 
 impl Surface {
+	/// Has the web process present the page's frames straight into `window`
+	/// (an `HWND`, as an address) with a swap chain of its own, or (`None`)
+	/// hand them over as buffers again, the window keeping the last frame
+	/// presented into it. Whether this build of the engine can: one that
+	/// cannot goes on handing buffers over.
+	#[cfg(windows)]
+	pub fn present_into(&self, window: Option<usize>) -> bool {
+		let Some(windows) = &self.state.shared.window else {
+			return false;
+		};
+		let window = window.map_or(std::ptr::null_mut(), |window| window as *mut c_void);
+		// SAFETY: a live view; the window is the host's own, or null.
+		unsafe { (windows.wpe_view_set_native_window)(self.state.view, window) };
+		true
+	}
+
 	/// Lays out at `width` × `height` CSS px at `scale` device px per CSS px.
 	pub fn resize(&self, width: u32, height: u32, scale: f64) {
 		let api = &self.state.shared.api;

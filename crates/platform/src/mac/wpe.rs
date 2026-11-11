@@ -25,6 +25,7 @@
 use std::{
 	cell::{Cell, RefCell},
 	ffi::c_void,
+	ptr::NonNull,
 	rc::{Rc, Weak},
 	sync::LazyLock,
 };
@@ -33,18 +34,21 @@ use dispatch2::DispatchQueue;
 use objc2::{
 	AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
 	rc::Retained,
-	runtime::{AnyObject, NSObject},
+	runtime::{AnyObject, NSObject, NSObjectProtocol},
+	sel,
 };
 use objc2_app_kit::{
-	NSEvent, NSEventModifierFlags, NSResponder, NSTrackingArea, NSTrackingAreaOptions, NSView,
+	NSEvent, NSEventModifierFlags, NSResponder, NSScreen, NSTrackingArea, NSTrackingAreaOptions,
+	NSView,
 };
 use objc2_core_foundation::{CFData, CFRetained};
 use objc2_core_graphics::{
 	CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
 	CGImageByteOrderInfo, kCGColorSpaceSRGB,
 };
-use objc2_foundation::{NSProcessInfo, NSRect};
-use objc2_quartz_core::{CAShapeLayer, CATransaction, kCAGravityResize};
+use objc2_foundation::{NSProcessInfo, NSRect, NSRunLoop, NSRunLoopCommonModes};
+use objc2_io_surface::{IOSurfaceLockOptions, IOSurfaceRef};
+use objc2_quartz_core::{CADisplayLink, CAShapeLayer, CATransaction, kCAGravityResize};
 use stencil_input::Held;
 
 use super::{
@@ -60,7 +64,7 @@ use crate::{
 	layers::pixels,
 	webengine::{
 		Effects, Web,
-		engine::{self, Buttons, Caps, Engine, Format, Frame, Input, Shm, Sink},
+		engine::{self, Buttons, Caps, Clock, Engine, Format, Frame, Input, Shm, Sink, Tick},
 		keys,
 		pump::Pump,
 	},
@@ -81,7 +85,99 @@ pub fn now() -> f64 {
 	NSProcessInfo::processInfo().systemUptime()
 }
 
+// --------------------------------------------------------------- clock
+
+/// The tick the pages' display link fires; `None` while the engine observes
+/// no refreshes (no page animates or composites).
+static TICK: parking_lot::Mutex<Option<Tick>> = parking_lot::Mutex::new(None);
+
+thread_local! {
+	/// The pages' display link, on the main run loop; paused while there is
+	/// no [`TICK`].
+	static LINK: RefCell<Option<Retained<CADisplayLink>>> = const { RefCell::new(None) };
+}
+
+define_class!(
+	/// The target of the pages' display link.
+	#[unsafe(super(NSObject))]
+	#[thread_kind = MainThreadOnly]
+	#[name = "StencilWebClock"]
+	struct WebClock;
+
+	impl WebClock {
+		#[unsafe(method(stencilWebTick:))]
+		fn tick(&self, _link: &CADisplayLink) {
+			let tick = *TICK.lock();
+			if let Some(tick) = tick {
+				tick.fire();
+			}
+		}
+	}
+);
+
+/// The main screen and its refreshes as the pages' clock, so pages animate
+/// and composite at the display's rate and phase; `None` before macOS 14,
+/// whose screens have no display link (the engine's 60 Hz timer runs).
+fn clock(mtm: MainThreadMarker) -> Option<Clock> {
+	let screen = NSScreen::mainScreen(mtm)?;
+	if !screen.respondsToSelector(sel!(displayLinkWithTarget:selector:)) {
+		return None;
+	}
+	LINK.with_borrow_mut(|link| {
+		if link.is_some() {
+			return;
+		}
+		// SAFETY: a new object of the class defined above, which has no state.
+		let target: Retained<WebClock> = unsafe { msg_send![WebClock::alloc(mtm), init] };
+		let target: &AnyObject = &target;
+		// SAFETY: the target implements `stencilWebTick:` taking the
+		// CADisplayLink, which retains it.
+		let new = unsafe { screen.displayLinkWithTarget_selector(target, sel!(stencilWebTick:)) };
+		new.setPaused(true);
+		// SAFETY: scheduling on the main run loop from the main thread; the
+		// mode is an immutable Foundation constant.
+		unsafe { new.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes) };
+		*link = Some(new);
+	});
+	let size = screen.frame().size;
+	let hz = screen.maximumFramesPerSecond() as f64;
+	Some(Clock {
+		size: (size.width as i32, size.height as i32),
+		scale: screen.backingScaleFactor(),
+		hz: if hz >= 1.0 { hz } else { 60.0 },
+		run,
+	})
+}
+
+/// Starts ([`Tick`]) or stops the display link's ticks; the engine calls
+/// from any thread, the link is the main thread's.
+fn run(tick: Option<Tick>) {
+	*TICK.lock() = tick;
+	DispatchQueue::main().exec_async(|| {
+		let paused = TICK.lock().is_none();
+		LINK.with_borrow(|link| {
+			if let Some(link) = link {
+				link.setPaused(paused);
+			}
+		});
+	});
+}
+
 // ----------------------------------------------------------- presenter
+
+/// What a page's layer shows.
+enum Shown {
+	/// A copy of a shared-memory frame.
+	Image(CFRetained<CGImage>),
+	/// The engine's GPU buffer, as is.
+	Surface {
+		/// The buffer's key, for its release when another frame replaces
+		/// it; `None` once the engine destroyed the buffer.
+		key:     Option<usize>,
+		/// The surface (a reference of the presenter's own).
+		surface: CFRetained<IOSurfaceRef>,
+	},
+}
 
 /// Where a page shows: its frames as the contents of its view's layer.
 pub struct Presenter {
@@ -89,8 +185,8 @@ pub struct Presenter {
 	view:  Retained<PageView>,
 	/// The page's rectangle (view points).
 	page:  Rect64,
-	/// The frame shown, for stills.
-	shown: Option<CFRetained<CGImage>>,
+	/// What the layer shows.
+	shown: Option<Shown>,
 	/// Frames are read instead of shown until one of this aspect (width
 	/// over height) comes ([`grab`](Self::grab)).
 	grab:  Option<f64>,
@@ -113,34 +209,125 @@ impl Presenter {
 	/// The page may draw its next at once: the engine paces itself.
 	pub fn frame(&mut self, frame: Frame<'_>) -> Effects {
 		let _span = tracing::trace_span!("web_present").entered();
-		let done = Effects { frame_done: true, ..Effects::default() };
-		let Frame::Shm(shm) = frame else {
-			// No GPU buffers were offered, so the engine sends none.
-			return done;
+		let mut effects = Effects { frame_done: true, ..Effects::default() };
+		let fits = |width: u32, height: u32, aspect: f64| {
+			(f64::from(width) - aspect * f64::from(height)).abs() <= 2.0
 		};
-		if let Some(aspect) = self.grab {
-			let fits = (f64::from(shm.width) - aspect * f64::from(shm.height)).abs() <= 2.0;
-			return Effects { grabbed: fits.then(|| shm.still()), ..done };
+		match frame {
+			Frame::Shm(shm) => {
+				if let Some(aspect) = self.grab {
+					effects.grabbed = fits(shm.width, shm.height, aspect).then(|| shm.still());
+				} else if let Some(image) = image(&shm) {
+					self.show(image.as_ref());
+					self.keep(Shown::Image(image), &mut effects);
+				}
+			},
+			Frame::IoSurface(frame) => {
+				// SAFETY: the engine's live surface; the presenter keeps a
+				// reference of its own.
+				let surface = NonNull::new(frame.surface.cast::<IOSurfaceRef>())
+					.map(|surface| unsafe { CFRetained::retain(surface) });
+				match (surface, self.grab) {
+					(Some(surface), None) => {
+						self.show(surface.as_ref());
+						self.keep(Shown::Surface { key: Some(frame.key), surface }, &mut effects);
+					},
+					(surface, grab) => {
+						// Read (or unusable), not shown: the engine has it back.
+						if let (Some(surface), Some(aspect)) = (surface, grab)
+							&& fits(frame.width, frame.height, aspect)
+						{
+							effects.grabbed = still(&surface);
+						}
+						effects.release.push(frame.key);
+					},
+				}
+			},
+			// The engine has no `linux-dmabuf` buffers here.
+			Frame::Dmabuf(_) => {},
 		}
-		let Some(image) = image(&shm) else {
-			return done;
-		};
+		effects
+	}
+
+	/// Makes `contents` (a `CGImage` or an `IOSurface`) the layer's, at once.
+	fn show(&self, contents: &AnyObject) {
 		if let Some(layer) = self.view.layer() {
-			let contents: &AnyObject = image.as_ref();
 			CATransaction::begin();
 			CATransaction::setDisableActions(true);
-			// SAFETY: a layer takes a `CGImage` as its contents.
+			// SAFETY: a layer takes a `CGImage` or an `IOSurface` as its
+			// contents.
 			unsafe { layer.setContents(Some(contents)) };
 			CATransaction::commit();
 		}
-		self.shown = Some(image);
-		done
+	}
+
+	/// Keeps `shown` as what the layer shows; the GPU buffer it replaces
+	/// goes back to the engine.
+	fn keep(&mut self, shown: Shown, effects: &mut Effects) {
+		let new = match &shown {
+			Shown::Surface { key, .. } => *key,
+			Shown::Image(_) => None,
+		};
+		if let Some(Shown::Surface { key: Some(old), .. }) = self.shown.replace(shown)
+			&& Some(old) != new
+		{
+			effects.release.push(old);
+		}
+	}
+
+	/// The engine destroyed GPU buffer `key`: the layer keeps its surface,
+	/// and there is nothing to release for it any more.
+	pub fn gone(&mut self, gone: usize) {
+		if let Some(Shown::Surface { key, .. }) = &mut self.shown
+			&& *key == Some(gone)
+		{
+			*key = None;
+		}
+	}
+
+	/// The GPU buffer the layer shows, which the engine gets back when the
+	/// page closes.
+	pub fn held(&self) -> Vec<usize> {
+		match self.shown {
+			Some(Shown::Surface { key: Some(key), .. }) => vec![key],
+			_ => Vec::new(),
+		}
 	}
 
 	/// A still of the frame shown; `None` before the first.
 	pub fn snapshot(&self) -> Option<WebViewSnapshot> {
-		self.shown.as_deref().and_then(pixels)
+		match self.shown.as_ref()? {
+			Shown::Image(image) => pixels(image),
+			Shown::Surface { surface, .. } => still(surface),
+		}
 	}
+}
+
+/// `surface`'s pixels as a still, read under its lock.
+fn still(surface: &IOSurfaceRef) -> Option<WebViewSnapshot> {
+	// SAFETY: no seed is asked for.
+	if unsafe { surface.lock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) } != 0 {
+		return None;
+	}
+	let (width, height, stride) = (surface.width(), surface.height(), surface.bytes_per_row());
+	let still = (width > 0 && height > 0 && stride >= width * 4).then(|| {
+		// SAFETY: the locked surface's `stride * height` bytes, read before
+		// it unlocks.
+		let data = unsafe {
+			std::slice::from_raw_parts(surface.base_address().as_ptr().cast::<u8>(), stride * height)
+		};
+		Shm {
+			width: width as u32,
+			height: height as u32,
+			stride: stride as u32,
+			format: Format::Argb8888,
+			data,
+		}
+		.still()
+	});
+	// SAFETY: as for the lock.
+	unsafe { surface.unlock(IOSurfaceLockOptions::ReadOnly, std::ptr::null_mut()) };
+	still
 }
 
 /// `shm`'s pixels as an image for a layer (copied: the frame's memory is
@@ -594,7 +781,8 @@ impl Entry {
 	/// keyboard back to the app's view.
 	fn close(&self) {
 		focus(&self.view, &self.target, false);
-		self.web.close(Vec::new());
+		let held = self.web.present.borrow().held();
+		self.web.close(held);
 		self.frame.removeFromSuperview();
 	}
 }
@@ -698,7 +886,7 @@ impl Views {
 		entry.placement().arrange(|_| {});
 		entry.placement().restyle();
 		self.0.push(entry);
-		let engine = match Engine::get(Caps {}) {
+		let engine = match Engine::get(Caps { clock: MainThreadMarker::new().and_then(clock) }) {
 			Ok(engine) => engine,
 			Err(why) => {
 				tracing::debug!("web view created without an engine");
@@ -921,6 +1109,7 @@ impl Drop for Views {
 /// presenter asks back.
 fn sink(web: &Rc<Web>) -> Sink {
 	let web = Rc::downgrade(web);
+	let gone = web.clone();
 	Sink {
 		frame: Box::new(move |frame| {
 			let Some(web) = web.upgrade() else {
@@ -929,6 +1118,10 @@ fn sink(web: &Rc<Web>) -> Sink {
 			let effects = web.present.borrow_mut().frame(frame);
 			web.apply(effects);
 		}),
-		gone:  Box::new(|_| {}),
+		gone:  Box::new(move |key| {
+			if let Some(web) = gone.upgrade() {
+				web.present.borrow_mut().gone(key);
+			}
+		}),
 	}
 }

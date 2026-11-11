@@ -48,7 +48,7 @@ pub fn now() -> f64 {
 
 /// The display refresh interval in seconds: DWM's composition rate, else the
 /// primary display mode's frequency, else 60 Hz.
-fn refresh_period() -> f64 {
+pub(super) fn refresh_period() -> f64 {
 	// SAFETY: `DWM_TIMING_INFO` is plain data; all-zero is valid.
 	let mut timing: DWM_TIMING_INFO = unsafe { mem::zeroed() };
 	timing.cbSize = mem::size_of::<DWM_TIMING_INFO>() as u32;

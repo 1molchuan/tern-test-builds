@@ -28,38 +28,46 @@
 use std::{
 	cell::{Cell, RefCell},
 	rc::{Rc, Weak},
-	sync::LazyLock,
+	sync::{LazyLock, OnceLock},
+	thread::{self, Thread},
+	time::Duration,
 };
 
+use stencil_thread::{Builder, Qos};
 use windows::core::{PCWSTR, w};
 use windows_sys::Win32::{
 	Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-	Graphics::Gdi::{
-		BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, COLORONCOLOR, DIB_RGB_COLORS, EndPaint,
-		InvalidateRect, PAINTSTRUCT, SRCCOPY, ScreenToClient, SetStretchBltMode, StretchDIBits,
+	Graphics::{
+		Dwm::DwmFlush,
+		Gdi::{
+			BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, COLORONCOLOR, DIB_RGB_COLORS, EndPaint,
+			InvalidateRect, PAINTSTRUCT, SRCCOPY, ScreenToClient, SetStretchBltMode, StretchDIBits,
+		},
 	},
 	System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount64},
 	UI::{
 		Controls::WM_MOUSELEAVE,
+		HiDpi::GetDpiForSystem,
 		Input::KeyboardAndMouse::{
 			EnableWindow, GetDoubleClickTime, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE,
 			TRACKMOUSEEVENT, TrackMouseEvent, VK_F1, VK_F24,
 		},
 		WindowsAndMessaging::{
 			CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
-			GetMessageTime, GetWindowLongPtrW, HWND_MESSAGE, HWND_TOP, IDC_ARROW, LoadCursorW, MSG,
-			PostMessageW, RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-			SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_APP, WM_ERASEBKGND,
-			WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-			WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
-			WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
-			WM_XBUTTONUP, WNDCLASSW, WS_CHILD, WS_VISIBLE,
+			GetMessageTime, GetSystemMetrics, GetWindowLongPtrW, HWND_MESSAGE, HWND_TOP, IDC_ARROW,
+			LoadCursorW, MSG, PostMessageW, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE,
+			SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
+			SetWindowPos, ShowWindow, WM_APP, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+			WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+			WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS,
+			WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSW, WS_CHILD,
+			WS_CLIPCHILDREN, WS_VISIBLE,
 		},
 	},
 };
 
 use super::{
-	clipboard,
+	clipboard, clock,
 	input::{self, KeyMessage},
 	webview::{arrange, frame_window, holds_focus, report},
 	window::Shared,
@@ -71,7 +79,7 @@ use crate::{
 	WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
 	webengine::{
 		Effects, Web,
-		engine::{self, Buttons, Caps, Engine, Format, Frame, Input, Shm, Sink},
+		engine::{self, Buttons, Caps, Clock, Engine, Format, Frame, Input, Shm, Sink, Tick},
 		glib::Glib,
 		keys,
 		pump::Pump,
@@ -79,6 +87,10 @@ use crate::{
 };
 #[cfg(feature = "webview-drive")]
 use crate::{WebAnswer, WebCall};
+
+/// How long (ms) a still waits for a frame from an engine that presents
+/// into the page window itself.
+const STILL_PATIENCE: u32 = 1000;
 
 /// The page windows' class.
 const PAGE_CLASS: PCWSTR = w!("StencilWebPage");
@@ -172,6 +184,71 @@ unsafe extern "system" fn pump_proc(
 	unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
+// --------------------------------------------------------------- clock
+
+/// The tick the pages' clock thread fires after each composition; `None`
+/// while the engine observes no refreshes (the thread parks).
+static TICK: parking_lot::Mutex<Option<Tick>> = parking_lot::Mutex::new(None);
+
+/// The pages' clock thread, once the engine first observed the display.
+static VSYNC: OnceLock<Thread> = OnceLock::new();
+
+/// The primary display and its compositions as the pages' clock, so pages
+/// animate and composite at the display's rate and phase.
+fn display_clock() -> Clock {
+	// SAFETY: plain getters of the primary display's size and the system DPI.
+	let (width, height, dpi) =
+		unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), GetDpiForSystem()) };
+	let scale = f64::from(dpi.max(96)) / 96.0;
+	Clock {
+		size: ((f64::from(width) / scale) as i32, (f64::from(height) / scale) as i32),
+		scale,
+		hz: 1.0 / clock::refresh_period(),
+		run,
+	}
+}
+
+/// Starts ([`Tick`]) or stops the clock thread's ticks; the engine calls
+/// from any thread.
+fn run(tick: Option<Tick>) {
+	*TICK.lock() = tick;
+	if tick.is_some() {
+		VSYNC
+			.get_or_init(|| {
+				Builder::new("stencil-web-vsync", Qos::Interactive)
+					.spawn(vsync)
+					.expect("spawning the pages' clock thread")
+					.thread()
+					.clone()
+			})
+			.unpark();
+	}
+}
+
+/// The clock thread: while there is a tick, waits for the next composition
+/// (`DwmFlush`) and fires it; parks otherwise. A wait that returns early
+/// (composition idle, or no DWM) is padded to a full refresh, so pages never
+/// run faster than the display.
+fn vsync() {
+	let mut period = clock::refresh_period();
+	loop {
+		let Some(tick) = *TICK.lock() else {
+			thread::park();
+			// The display mode may have changed meanwhile.
+			period = clock::refresh_period();
+			continue;
+		};
+		let start = clock::now();
+		// SAFETY: no arguments; blocks until the next composition.
+		let flushed = unsafe { DwmFlush() } >= 0;
+		let elapsed = clock::now() - start;
+		if !flushed || elapsed < period / 4.0 {
+			thread::sleep(Duration::from_secs_f64((period - elapsed).max(0.0)));
+		}
+		tick.fire();
+	}
+}
+
 // ----------------------------------------------------------- presenter
 
 /// A frame as its page window paints it: rows of 32-bit pixels, blue first.
@@ -197,6 +274,10 @@ pub struct Presenter {
 	/// Frames are read instead of shown until one of this aspect (width
 	/// over height) comes ([`grab`](Self::grab)).
 	grab:   Option<f64>,
+	/// Has the engine present into the window itself (`true`) or hand its
+	/// frames over (`false`); `None` before the page exists, and with an
+	/// engine that only hands frames over.
+	direct: Option<Box<dyn Fn(bool)>>,
 }
 
 impl Presenter {
@@ -208,8 +289,19 @@ impl Presenter {
 	/// Reads the page's next frames instead of showing them (the one shown
 	/// stays) until one of `aspect` (width over height, within 2 px) comes,
 	/// which goes out as [`Effects::grabbed`]; `None` shows frames again.
-	pub const fn grab(&mut self, aspect: Option<f64>) {
+	/// An engine that presents into the window itself hands its frames over
+	/// meanwhile.
+	pub fn grab(&mut self, aspect: Option<f64>) {
 		self.grab = aspect;
+		if let Some(direct) = &self.direct {
+			direct(aspect.is_none());
+		}
+	}
+
+	/// Whether the engine presents the page into the window itself, so the
+	/// presenter sees a frame only while it grabs.
+	pub const fn direct(&self) -> bool {
+		self.direct.is_some()
 	}
 
 	/// Shows a new frame of the page (or reads it, [`grab`](Self::grab)).
@@ -324,7 +416,9 @@ fn page_window(frame: HWND, state: &Rc<PageState>) -> HWND {
 			0,
 			PAGE_CLASS.0,
 			std::ptr::null(),
-			WS_CHILD | WS_VISIBLE,
+			// The engine's web process presents into a child of its own in
+			// here, which the window's own painting leaves alone.
+			WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
 			0,
 			0,
 			0,
@@ -831,6 +925,7 @@ impl Views {
 				state:  Rc::clone(&state),
 				page:   rect,
 				grab:   None,
+				direct: None,
 			}),
 			visible: Cell::new(true),
 			layout: Cell::new((0, 0, 0.0)),
@@ -852,7 +947,7 @@ impl Views {
 		entry.arrange(scale);
 		entry.show();
 		self.0.borrow_mut().push(entry);
-		let engine = match Engine::get(Caps {}) {
+		let engine = match Engine::get(Caps { clock: Some(display_clock()) }) {
 			Ok(engine) => engine,
 			Err(why) => {
 				tracing::debug!("web view created without an engine");
@@ -875,6 +970,21 @@ impl Views {
 		};
 		tracing::debug!(id = id.0, store = store.kind(), "web view created");
 		web.page.replace(Some(page));
+		// The engine presents into the page window itself where it can, and
+		// hands frames over only while they are grabbed.
+		let window = web.present.borrow().window.addr();
+		let presents = Cell::new(false);
+		web.with_page(|page| presents.set(page.present_into(Some(window))));
+		if presents.get() {
+			let page = Rc::downgrade(&web);
+			web.present.borrow_mut().direct = Some(Box::new(move |on| {
+				if let Some(web) = page.upgrade() {
+					web.with_page(|page| {
+						page.present_into(on.then_some(window));
+					});
+				}
+			}));
+		}
 		web.relayout(&WebViewLook::default(), scale);
 		if !url.is_empty() {
 			web.with_page(|page| page.load(url));
@@ -1030,13 +1140,48 @@ impl Views {
 		unsafe { SetFocus(page) };
 	}
 
-	/// Reports a still of web view `id`'s frame ([`WebViewEvent::Snapshot`]);
-	/// nothing before its first frame.
+	/// Reports a still of web view `id`'s frame ([`WebViewEvent::Snapshot`]):
+	/// the frame its window paints, or, where the engine presents into the
+	/// window itself, its next frame, handed over for this. Nothing before
+	/// the first frame, nor from a page that draws none in time.
 	pub fn snapshot(&self, shared: &Rc<Shared>, id: WebViewId) {
-		let still = self.web(id).and_then(|web| web.present.borrow().snapshot());
+		let Some(web) = self.web(id) else {
+			return;
+		};
+		let window = Rc::downgrade(shared);
+		let still = web.present.borrow().snapshot();
 		if let Some(still) = still {
-			report(&Rc::downgrade(shared), id, WebViewEvent::Snapshot(still));
+			report(&window, id, WebViewEvent::Snapshot(still));
+			return;
 		}
+		let (width, height, _) = web.layout.get();
+		let grabs = web.present.borrow().direct()
+			&& width > 0
+			&& height > 0
+			&& web.grabbing.borrow().is_none();
+		let Some(engine) = Engine::loaded().filter(|_| grabs) else {
+			return;
+		};
+		let glib = engine.glib();
+		let resume = {
+			let web = Rc::downgrade(&web);
+			move || {
+				if let Some(web) = web.upgrade() {
+					web.grabbing.take();
+					web.present.borrow_mut().grab(None);
+				}
+			}
+		};
+		let timeout = glib.after(STILL_PATIENCE, resume.clone());
+		web.grabbing.replace(Some(Box::new(move |still| {
+			glib.cancel(timeout);
+			// Out of the engine's frame callback before it presents again.
+			glib.after(0, resume);
+			report(&window, id, WebViewEvent::Snapshot(still));
+		})));
+		web.present
+			.borrow_mut()
+			.grab(Some(f64::from(width) / f64::from(height)));
 	}
 
 	/// Says where web view `id`'s Web Inspector is (`None` without such a

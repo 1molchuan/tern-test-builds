@@ -849,6 +849,14 @@ impl Page {
 	pub fn release(&self, key: usize) {
 		surface!(self, surface => surface.release(key));
 	}
+
+	/// Has the web process present into `window` itself, or (`None`) hand
+	/// frames over again; whether the engine can
+	/// ([`Surface::present_into`](super::wpe_platform::Surface::present_into)).
+	#[cfg(windows)]
+	pub fn present_into(&self, window: Option<usize>) -> bool {
+		surface!(self, surface => surface.present_into(window))
+	}
 }
 
 /// A page's libwpe view backend.

@@ -9,7 +9,7 @@ authors.workspace = true
 [features]
 default = []
 # Native web views (`Host::create_webview`, `Event::WebView`).
-webview = ["dep:objc2-web-kit", "dep:webview2-com", "dep:xkbcommon-dl"]
+webview = ["dep:objc2-io-surface", "dep:objc2-web-kit", "dep:webview2-com", "dep:xkbcommon-dl"]
 # Driving web views' pages (`Host::webview_call`, `WebCall`).
 webview-drive = ["webview", "dep:getrandom", "dep:serde_json"]
 # The camera (`camera`).
@@ -83,6 +83,7 @@ objc2-avf-audio = { workspace = true, optional = true }
 objc2-core-foundation.workspace = true
 objc2-core-graphics.workspace = true
 objc2-foundation.workspace = true
+objc2-io-surface = { workspace = true, optional = true }
 objc2-quartz-core.workspace = true
 objc2-security = { workspace = true, optional = true }
 objc2-service-management.workspace = true

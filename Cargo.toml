@@ -353,6 +353,16 @@ objc2-image-io = { version = "0.3.2", default-features = false, features = [
 # stencil-procs (macOS): per-process GPU time and device utilization from the
 # IOAccelerator registry entries.
 objc2-io-kit = { version = "0.3.2", default-features = false, features = ["std", "libc"] }
+# stencil-platform (macOS): the GPU buffers WPE WebKit draws pages into
+# (already in the tree).
+objc2-io-surface = { version = "0.3.2", default-features = false, features = [
+	"std",
+	"IOSurfaceRef",
+	"IOSurfaceTypes",
+	"libc",
+	"objc2",
+	"objc2-core-foundation",
+] }
 # stencil-gfx (macOS): whether a GPU drives displays, to draw on an Intel Mac's
 # Intel GPU rather than its AMD one (already in the tree through wgpu).
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice"] }

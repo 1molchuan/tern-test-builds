@@ -36,9 +36,28 @@ pub enum Frame<'a> {
 	/// Pixels in memory (copied before the call returns).
 	Shm(Shm<'a>),
 	/// A GPU buffer the presenter shows as is until it calls
-	/// [`Page::release`] with its key (Linux: the other hosts offer the
-	/// engine none, so it sends shared memory).
+	/// [`Page::release`] with its key (Linux only: the engine has none
+	/// elsewhere).
 	Dmabuf(Dmabuf),
+	/// macOS's GPU buffer, shown as is until the presenter calls
+	/// [`Page::release`] with its key.
+	#[cfg(target_os = "macos")]
+	IoSurface(IoSurface),
+}
+
+/// A GPU buffer of macOS the page was drawn into (an `IOSurface`): 32-bit
+/// premultiplied BGRA, top row first. The engine draws into it again only
+/// after its release.
+#[cfg(target_os = "macos")]
+pub struct IoSurface {
+	/// Identifies the buffer while it lives (the engine reuses it).
+	pub key:     usize,
+	/// Width in device px.
+	pub width:   u32,
+	/// Height in device px.
+	pub height:  u32,
+	/// The `IOSurfaceRef` (the engine's; retained by whoever keeps it).
+	pub surface: *mut c_void,
 }
 
 /// The pixel format of a [`Shm`] frame: 32-bit pixels, blue first in
@@ -225,11 +244,52 @@ pub enum Display {
 	},
 }
 
+/// One refresh of the display, to report to the engine: made by the engine
+/// for [`Clock::run`], fired from any thread.
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone, Copy, Debug)]
+pub struct Tick {
+	/// The engine's sync observer, as an address (it lives for the process).
+	pub(super) observer: usize,
+	/// What tells it of a refresh.
+	pub(super) sync:     unsafe extern "C" fn(*mut c_void),
+}
+
+#[cfg(not(target_os = "linux"))]
+impl Tick {
+	/// The display refreshed: pages waiting for it draw their next frame.
+	pub fn fire(self) {
+		// SAFETY: the observer lives for the process, and its class's `sync`
+		// may be called from any thread.
+		unsafe { (self.sync)(self.observer as *mut c_void) };
+	}
+}
+
+/// The host's display as pages see it, and its refreshes, which pace their
+/// animation frames and compositing (macOS and Windows; a Linux presenter
+/// paces pages by its compositor's frame callbacks). Without one the engine
+/// runs a 60 Hz timer of its own.
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone, Copy, Debug)]
+pub struct Clock {
+	/// The display's size in points.
+	pub size:  (i32, i32),
+	/// Device pixels per point.
+	pub scale: f64,
+	/// Refreshes per second.
+	pub hz:    f64,
+	/// Starts firing the tick once per refresh (`Some`), or stops (`None`);
+	/// called from any thread.
+	pub run:   fn(Option<Tick>),
+}
+
 /// What the host offers the engines: on Linux its display server and
-/// whether GPU buffers can show; elsewhere frames are shared memory and
-/// there is nothing to say.
+/// whether GPU buffers can show; elsewhere its display's clock.
 #[derive(Clone, Copy, Debug)]
 pub struct Caps {
+	/// The display's refreshes; `None`: the engine's own timer.
+	#[cfg(not(target_os = "linux"))]
+	pub clock:   Option<Clock>,
 	/// The display server's connection.
 	#[cfg(target_os = "linux")]
 	pub display: Display,
@@ -651,6 +711,15 @@ impl Page {
 	/// The presenter is done with GPU buffer `key`.
 	pub fn release(&self, key: usize) {
 		each!(self, page => page.release(key));
+	}
+
+	/// Has the engine's web process present the page's frames straight into
+	/// `window` (an `HWND`, as an address), or (`None`) hand them to the
+	/// presenter again, the window keeping the last frame presented.
+	/// Whether the engine can; one that cannot goes on handing frames over.
+	#[cfg(windows)]
+	pub fn present_into(&self, window: Option<usize>) -> bool {
+		each!(self, page => page.present_into(window))
 	}
 }
 
