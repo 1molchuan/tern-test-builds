@@ -221,10 +221,14 @@
 		flex: 1;
 		min-width: 0;
 		/* one line in a field as tall as the pill: a textarea draws from
-		   its top, so the line is padded to the middle (14 + 20 + 14) */
+		   its top, so the line is padded to the middle (14 + 20 + 14); a
+		   long question scrolls sideways, as a text box's does, instead of
+		   wrapping */
 		box-sizing: border-box;
 		height: 100%;
 		padding: 14px 0;
+		white-space: pre;
+		scrollbar-width: none;
 		border: 0;
 		background: none;
 		font:

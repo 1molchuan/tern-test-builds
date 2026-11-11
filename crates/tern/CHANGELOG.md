@@ -39,6 +39,10 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+#### Carly
+
+- A long question in Carly's field stays on one line and scrolls like a text box instead of wrapping out of sight
+
 #### omp & agent chats
 
 - A bash command no longer shows dimmed while it is still streaming in

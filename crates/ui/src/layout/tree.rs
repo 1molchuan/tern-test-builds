@@ -227,7 +227,8 @@ pub(super) struct FieldText {
 	/// Content height (an input's single line; the empty paragraph's caret
 	/// height when there is no text).
 	pub line:      f32,
-	/// Width the paragraph wraps at (`None`: unwrapped, `<input>`).
+	/// Width the paragraph wraps at (`None`: unwrapped, an `<input>` or a
+	/// textarea whose `white-space` keeps lines whole).
 	pub wrap:      Option<f32>,
 }
 
@@ -879,9 +880,10 @@ impl Tree<'_> {
 	}
 
 	/// Shapes a text field's content (value with preedit, or placeholder),
-	/// wrapping at `wrap` (a textarea's content width; `None` for an input);
-	/// returns its height. Reuses the shaped content while the field is clean
-	/// and the wrap width unchanged.
+	/// wrapping at `wrap` (a textarea's content width; `None` for an input
+	/// and a textarea whose `white-space` keeps lines whole); returns its
+	/// height. Reuses the shaped content while the field is clean and the
+	/// wrap width unchanged.
 	fn input_paragraph(&mut self, n: NodeId, wrap: Option<f32>) -> f32 {
 		if let Some(field) = &self.doc.nodes[n].layout.data.input
 			&& field.wrap == wrap
@@ -909,14 +911,15 @@ impl Tree<'_> {
 			}
 			// A trailing line break opens an empty last line for the caret; a
 			// space gives it a caret stop (offsets past the value are clamped).
-			if wrap.is_some() && content.ends_with('\n') {
+			// Only a textarea's value holds line breaks.
+			if content.ends_with('\n') {
 				content.push(' ');
 			}
 			(content, Rc::clone(&node.style.computed))
 		};
 		let mut para = style::paragraph_style(&node.style.computed);
-		// Fields always preserve their value's spaces; only a textarea wraps
-		// (and breaks its lines at `\n`).
+		// Fields always preserve their value's spaces and break lines at a
+		// textarea's `\n`; only a wrapping textarea soft-wraps.
 		para.white_space = if wrap.is_some() {
 			text::WhiteSpace::PreWrap
 		} else {
@@ -1392,14 +1395,20 @@ impl Tree<'_> {
 	}
 
 	/// Publishes a text field's paragraph: an input's line centered vertically
-	/// in its content box, a textarea's text wrapped at its content width from
-	/// the content-box top (see [`Tree::emit_textarea`]).
+	/// in its content box, a textarea's text from the content-box top, wrapped
+	/// at its content width unless `white-space: pre` or `nowrap` keeps its
+	/// lines whole, which then scroll sideways (see [`Tree::emit_textarea`]).
 	fn emit_input(&mut self, n: NodeId) {
 		let textarea = self.doc.nodes[n].tag() == Some(Tag::Textarea);
 		if textarea {
-			let nl = &self.doc.nodes[n].layout;
+			let node = &self.doc.nodes[n];
+			let wraps = matches!(
+				style::white_space(&node.style.computed),
+				text::WhiteSpace::Normal | text::WhiteSpace::PreWrap
+			);
+			let nl = &node.layout;
 			let width = nl.width - nl.border[1] - nl.border[3] - nl.padding[1] - nl.padding[3];
-			self.input_paragraph(n, Some(width.max(0.0)));
+			self.input_paragraph(n, wraps.then_some(width.max(0.0)));
 		}
 		let nl = &self.doc.nodes[n].layout;
 		let Some(field) = &nl.data.input else {

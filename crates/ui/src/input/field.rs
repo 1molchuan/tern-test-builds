@@ -6,7 +6,8 @@
 //! into `node.layout.inline` (span 0, positions relative to the border box).
 //! An input's value is one unwrapped line this module scrolls horizontally
 //! via `scroll_x`. A textarea's value keeps its line breaks and wraps at the
-//! content width; the textarea is a scroll container whose offset this
+//! content width (unless `white-space: pre` or `nowrap` keeps its lines
+//! whole); the textarea is a scroll container whose offset this
 //! module moves to keep the caret in view, and whose caret moves by visual
 //! line (Up/Down keep a goal x, Home/End go to the logical ends of the
 //! visual line).

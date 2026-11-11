@@ -356,6 +356,34 @@ fn textarea_wraps_its_value_and_scrolls_the_overflow() {
 }
 
 #[test]
+fn textarea_under_white_space_pre_keeps_lines_whole_and_scrolls_sideways() {
+	let mut d = doc(
+		"textarea{font-size:15px;line-height:20px;padding:0;border:0;width:50px;height:20px;\
+		 white-space:pre}",
+	);
+	let body = d.body();
+	let area = el(&mut d, body, Tag::Textarea, "");
+	d.set_input_value(area, "aaaa bbbb cccc");
+	d.flush();
+	let para = &d
+		.node(area)
+		.layout
+		.inline
+		.as_ref()
+		.expect("textarea paragraph")
+		.paragraph;
+	assert_eq!(para.lines.len(), 1, "the line runs past the 50px box");
+	let [x, y] = d.max_scroll(area);
+	assert!(x > 0.0, "the overflow scrolls sideways");
+	assert_eq!(y, 0.0, "nothing wraps below the one line");
+
+	d.set_input_value(area, "aaaa\nbb");
+	d.flush();
+	let para = &d.node(area).layout.inline.as_ref().unwrap().paragraph;
+	assert_eq!(para.lines.len(), 2, "a line break still breaks");
+}
+
+#[test]
 fn scrolled_offsets_ignore_transforms_and_count_each_parent_scroll_once() {
 	let mut d = doc(
 		".outer{height:100px;overflow:auto}.inner{height:300px;overflow:auto}

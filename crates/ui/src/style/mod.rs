@@ -3838,6 +3838,18 @@ fn generic_family(generic: GenericFamily) -> text::Family {
 	}
 }
 
+/// `white-space`, with `text-wrap: nowrap` keeping lines whole too. A
+/// textarea reads it to tell whether its lines wrap.
+pub fn white_space(style: &ComputedStyle) -> text::WhiteSpace {
+	match style.keyword(Property::WhiteSpace) {
+		Some(Keyword::Nowrap) => text::WhiteSpace::NoWrap,
+		Some(Keyword::Pre) => text::WhiteSpace::Pre,
+		Some(Keyword::PreWrap | Keyword::BreakSpaces) => text::WhiteSpace::PreWrap,
+		_ if style.keyword(Property::TextWrap) == Some(Keyword::Nowrap) => text::WhiteSpace::NoWrap,
+		_ => text::WhiteSpace::Normal,
+	}
+}
+
 /// Paragraph settings of a block container.
 ///
 /// Reads `white-space`, `text-wrap`, `overflow-wrap`/`word-break`,
@@ -3845,14 +3857,6 @@ fn generic_family(generic: GenericFamily) -> text::Family {
 /// `ellipsis` mirrors `text-overflow: ellipsis`; layout applies it only
 /// where it is effective (overflow clipped, no wrapping).
 pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
-	let text_wrap = style.keyword(Property::TextWrap);
-	let white_space = match style.keyword(Property::WhiteSpace) {
-		Some(Keyword::Nowrap) => text::WhiteSpace::NoWrap,
-		Some(Keyword::Pre) => text::WhiteSpace::Pre,
-		Some(Keyword::PreWrap | Keyword::BreakSpaces) => text::WhiteSpace::PreWrap,
-		_ if text_wrap == Some(Keyword::Nowrap) => text::WhiteSpace::NoWrap,
-		_ => text::WhiteSpace::Normal,
-	};
 	let break_anywhere =
 		matches!(style.keyword(Property::OverflowWrap), Some(Keyword::BreakWord | Keyword::Anywhere))
 			|| matches!(
@@ -3870,8 +3874,8 @@ pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
 		_ => 8.0,
 	};
 	text::ParagraphStyle {
-		white_space,
-		wrap: if text_wrap == Some(Keyword::Balance) {
+		white_space: white_space(style),
+		wrap: if style.keyword(Property::TextWrap) == Some(Keyword::Balance) {
 			text::Wrap::Balance
 		} else {
 			text::Wrap::Normal
