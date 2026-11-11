@@ -106,10 +106,10 @@
 
 /* ---------- pane header of a tab's only pane: the tab pill names it, the
    header leads with the place (title kept in the header's tooltip) — unless
-   the place lives in the status line, when the title is all it has to say */
+   the place lives in the widget bar, when the title is all it has to say */
 .tn-pane.lone .tn-head .tn-title {
 	display: none;
-	html.tn-status & {
+	html.tn-w-cwd & {
 		display: block;
 	}
 }
@@ -127,42 +127,5 @@
 	}
 	.br {
 		color: var(--t1);
-	}
-}
-
-/* ---------- status lines: only a segment a click runs (a plugin's, `.on`) answers the pointer: its ink lifts
-   (layouts.css) on the status bar's --l1 plate, 3px around the text (drawn as shadows, so nothing moves and a
-   plugin's own fill shows through), there at once and let go over .15s; a press deepens the plate and dips on
-   the pointerdown frame, and lets go slowly. The directory, the branch, the run state and the counts are facts:
-   no hover. The corner is :where's, for a plugin's sheet to round its own */
-.sl-git {
-	flex: 0 1 auto;
-}
-:where(#statusline) .sl-plugin {
-	border-radius: 2px;
-}
-#statusline .sl-plugin {
-	transition:
-		color 0.15s var(--ease),
-		box-shadow 0.15s var(--ease),
-		transform 0.3s var(--out);
-	&.on:hover {
-		box-shadow:
-			inset 0 0 0 20px var(--l1),
-			0 0 0 3px var(--l1);
-		transition:
-			color 0s,
-			box-shadow 0s,
-			transform 0.3s var(--out);
-	}
-	&.on:active {
-		box-shadow:
-			inset 0 0 0 20px var(--l2),
-			0 0 0 3px var(--l2);
-		transform: scale(0.97);
-		transition:
-			color 0s,
-			box-shadow 0s,
-			transform 0.1s var(--out);
 	}
 }

@@ -261,7 +261,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `pane_headers:never` | Pane headers: Never | | | |
 | `pane_headers:split` | Pane headers: When split | | | |
 | `pane_headers:always` | Pane headers: Always | | | |
-| `status_bar` | Show status line | | | |
+| `edit_widgets` | Edit widgets… | | | |
 | `interface_style` | Change interface style… | | | |
 
 ### Remote hosts

@@ -223,10 +223,10 @@ html.tabs-v {
 html.lay-tiles.tabs-v #tabbar {
 	left: var(--vt-room);
 }
-html.tabs-v.tn-status #statusline {
+html.tabs-v.tn-widgets #widgetbar {
 	left: var(--vt-room);
 }
-html.lay-rail.tabs-h.tn-status #statusline {
+html.lay-rail.tabs-h.tn-widgets #widgetbar {
 	left: 212px;
 }
 

@@ -2570,10 +2570,11 @@ pub fn sync_heads(app: &mut Tern) {
 	}
 }
 
-/// Whether the window names its panes' directories itself: the status bar
-/// (the focused pane's), or headers on the current tab's panes.
+/// Whether the window names its panes' directories itself: the widget bar's
+/// Directory widget (the focused pane's), or headers on the current tab's
+/// panes.
 fn places_shown(session: &crate::session::Session) -> bool {
-	session.status_bar()
+	crate::widgets::holds(&session.settings.widgets, crate::widgets::Builtin::Cwd)
 		|| session
 			.tab()
 			.is_some_and(|t| session.settings.pane_headers.shows(t.laid().len() > 1))

@@ -1,12 +1,13 @@
 /* Layouts (html.lay-*, Settings::layout, ⌃⌘L): how much chrome frames the
    terminals. Every layout is terminal-first: no panel card, the window is
-   the terminal, with #tabbar and #statusline (view/tabbar.rs) placed and
+   the terminal, with #tabbar (view/tabbar.rs) and #widgetbar
+   (view/widgets, its widgets in widgets.css) placed and
    styled here (studio, which restyles the pane headers, lives in
    studio.css). Pane headers follow Preferences › Panes (stage.css). The window's
    traffic lights follow each bar (tabbar::titlebar_height).
 
    The frame follows the font size (view/zoom.rs): #tabbar, #sidebar and
-   #statusline carry `zoom:var(--tn-zoom)`, their px drawn for the default
+   #widgetbar carry `zoom:var(--tn-zoom)`, their px drawn for the default
    size, so what places the unzoomed panel and stage beside them multiplies
    its px by the zoom. --tn-bar is a layout's top bar in window px: its px at
    the zoom, never under 28px (a standard macOS title bar, so the traffic
@@ -19,7 +20,7 @@
    --tn-home-clear how far content keeps above the window's bottom edge to
    clear its pill (the phone shell's clearance, phone.css; never more than
    the indicator's reach, so 0 without one). Whatever reaches the bottom
-   edge (the stage, the status line, the tab column) still does; its
+   edge (the stage, the widget bar, the tab column) still does; its
    content keeps the greater of its own spacing and --tn-home-clear above
    the edge, so the strip under the pill is the panes' and nothing moves
    while it is 0. */
@@ -39,7 +40,7 @@ html {
 }
 
 #tabbar,
-#statusline,
+#widgetbar,
 #sidebar {
 	display: none;
 	zoom: var(--tn-zoom, 1);
@@ -623,130 +624,29 @@ html.tabs-h.lay-tiles #tabbar .tb-add {
 	}
 }
 
-/* ---------- status line: under the panes while the status bar shows. It
-   runs to the bottom edge; its row (its text 6px off the row's foot) rises
-   by --tn-sl-lift (window px) to keep the text --tn-home-clear above it */
-html.tn-status {
-	--tn-sl-lift: max(0px, calc(var(--tn-home-clear) - 6px * var(--tn-zoom, 1)));
+/* ---------- widget bar: under the panes while it holds a widget or its
+   editor is open. It runs to the bottom edge; its row (its text 6px off
+   the row's foot) rises by --tn-wg-lift (window px) to keep the text
+   --tn-home-clear above it */
+html.tn-widgets {
+	--tn-wg-lift: max(0px, calc(var(--tn-home-clear) - 6px * var(--tn-zoom, 1)));
 	.tn-stage {
-		bottom: calc(26px * var(--tn-zoom, 1) + var(--tn-sl-lift));
+		bottom: calc(26px * var(--tn-zoom, 1) + var(--tn-wg-lift));
 	}
-	#statusline {
+	#widgetbar {
 		position: fixed;
 		z-index: 30;
 		left: 0;
 		right: 0;
 		bottom: 0;
-		height: calc(26px + var(--tn-sl-lift) / var(--tn-zoom, 1));
+		height: calc(26px + var(--tn-wg-lift) / var(--tn-zoom, 1));
 		display: flex;
-		align-items: center;
-		gap: 14px;
-		padding: 0 16px calc(var(--tn-sl-lift) / var(--tn-zoom, 1));
+		align-items: stretch;
+		padding: 0 16px calc(var(--tn-wg-lift) / var(--tn-zoom, 1));
 		font: 11.5px var(--mono);
 		color: var(--t4);
 		white-space: nowrap;
 		font-variant-numeric: tabular-nums;
-	}
-}
-.sl-cwd {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	color: var(--t3);
-}
-.sl-run {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	min-width: 0;
-	color: var(--t3);
-	transition: color 0.24s var(--ease);
-	&.ok {
-		color: var(--ok);
-	}
-	&.bad {
-		color: var(--bad);
-	}
-	/* the live dot while the command is busy; it folds away as a finished
-	   command's line morphs into how it ended (tabbar.rs) */
-	.sdot {
-		background: var(--live);
-		transition:
-			width 0.24s var(--ease),
-			margin-right 0.24s var(--ease),
-			opacity 0.12s var(--ease);
-	}
-	&.idle .sdot {
-		width: 0;
-		margin-right: -6px;
-		opacity: 0;
-	}
-	.sl-say {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		-stencil-text-effect: morph;
-		-stencil-text-offset: 0 3px;
-		-stencil-text-scale: 0.96 0.96;
-		-stencil-text-blur: 3px;
-		-stencil-text-duration: 240ms;
-	}
-	/* a command starting, a pane switch, an image's readout: at once */
-	&.snap {
-		transition: none;
-		.sdot {
-			transition: none;
-		}
-		.sl-say {
-			-stencil-text-effect: none;
-		}
-	}
-}
-.sl-n {
-	flex: none;
-}
-/* Plugins' segments (tern.chrome.status), after the size: tone by
-   data-tone, a pointer where a click runs the segment's command. */
-.sl-plugins {
-	display: inline-flex;
-	flex: none;
-	align-items: center;
-	gap: 10px;
-	&:empty {
-		display: none;
-	}
-}
-.sl-plugin {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	color: var(--t3);
-	/* Every icon, `.ico` or a brand logo (`provider-*`), at one size. */
-	svg {
-		flex: none;
-		width: 12px;
-		height: 12px;
-	}
-	&.on {
-		&:hover {
-			color: var(--t1);
-		}
-	}
-	&[data-tone='accent'] {
-		color: var(--accent);
-	}
-	&[data-tone='muted'] {
-		color: var(--t4);
-	}
-	&[data-tone='ok'] {
-		color: var(--ok);
-	}
-	&[data-tone='warn'] {
-		color: var(--warn);
-	}
-	&[data-tone='error'],
-	&[data-tone='bad'] {
-		color: var(--bad);
 	}
 }
 
@@ -1102,10 +1002,10 @@ html.lay-tiles {
 	/* the cards' rows keep the panel's gap, the pane's and the grid's
 	   padding (--tn-pad-y, stage.css) or the home indicator's clearance
 	   off the window's foot; islands' panes pad their own gap (style.css) */
-	&:not(.tn-status) .tn-stage {
+	&:not(.tn-widgets) .tn-stage {
 		bottom: max(0px, calc(var(--tn-home-clear) - 2 * var(--tn-tile-gap) - var(--tn-pad-y)));
 	}
-	&.dense-islands:not(.tn-status) .tn-stage {
+	&.dense-islands:not(.tn-widgets) .tn-stage {
 		bottom: max(
 			var(--tn-island-gap),
 			calc(var(--tn-home-clear) - var(--tn-tile-gap) - var(--tn-island-gap) - var(--tn-pad-y))

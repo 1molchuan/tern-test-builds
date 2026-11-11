@@ -4,7 +4,8 @@
 //! Tabs of split panes, each a shell on a pseudoterminal parsed by
 //! `stencil-term` and drawn by `stencil-termview`, the window the terminal
 //! under a tab bar (four layouts: rail, float, tiles, studio), the focused
-//! pane's directory and running command in a status line on request, a
+//! pane's directory, running command, the machine's meters and AI usage in
+//! a widget bar on request ([`widgets`], [`usage`]), a
 //! ⌘K palette over every command, find in
 //! scrollback, shell-integration alerts (bells and long commands finishing
 //! out of sight), a native zsh prompt (the user's powerlevel10k config or a
@@ -110,9 +111,11 @@ pub mod tray;
 pub mod unwind;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod update;
+pub mod usage;
 pub mod view;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
+pub mod widgets;
 
 /// The release this build is, else the crate's version.
 ///

@@ -3885,20 +3885,15 @@ impl Session {
 		self.save_settings();
 	}
 
-	/// Whether the status line shows.
-	pub const fn status_bar(&self) -> bool {
-		self.settings.status_bar
-	}
-
 	/// Sets when panes wear their headers, and saves it.
 	pub fn set_pane_headers(&mut self, heads: PaneHeaders) {
 		self.settings.pane_headers = heads;
 		self.save_settings();
 	}
 
-	/// Shows or hides the status line, and saves it.
-	pub fn toggle_status_bar(&mut self) {
-		self.settings.status_bar = !self.settings.status_bar;
+	/// Puts `widgets` in the widget bar, in order, and saves it.
+	pub fn set_widgets(&mut self, widgets: Vec<crate::widgets::Placed>) {
+		self.settings.widgets = widgets;
 		self.save_settings();
 	}
 

@@ -872,7 +872,7 @@ fn page_press(app: &mut Tern, pane: u64) -> bool {
 fn sync_top(app: &mut Tern) {
 	super::phone_agent::title(app);
 	let s = &app.session;
-	let status = tabbar::status(s, &app.plugins);
+	let status = super::widgets::status(s);
 	let tab = s.tab();
 	let page = tab.and_then(|t| page_title(app, t.focus));
 	let top = Top {

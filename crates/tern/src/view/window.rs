@@ -583,6 +583,7 @@ impl Doc for Tern {
 		self.session.set_woken(woken.clone());
 		self.files.set_wake(woken.tagged(Source::Files));
 		self.procs.set_wake(woken.tagged(Source::Procs));
+		super::widgets::set_wake(self, woken.tagged(Source::Widgets));
 		#[cfg(not(target_arch = "wasm32"))]
 		self.sqlite.set_wake(woken.tagged(Source::Sqlite));
 		self.notebooks.set_wake(woken.tagged(Source::Notebooks));
@@ -771,6 +772,7 @@ impl Doc for Tern {
 		super::softkeys::sync(self);
 		super::canvas::tick(self);
 		super::procs::tick(self);
+		super::widgets::tick(self);
 		let stage = stage::tick(self);
 		let pip = super::pip::tick(self);
 		let peek = peek::tick(self, now_ms);

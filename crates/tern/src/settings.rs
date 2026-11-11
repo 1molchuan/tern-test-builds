@@ -297,8 +297,8 @@ impl Layout {
 /// close buttons), the same in every layout (`html.tn-heads-*`).
 ///
 /// The header also names the pane's directory and branch — unless the
-/// status line shows ([`Settings::status_bar`]), which is then their one
-/// home; nothing is said twice. Automation names it by its word
+/// widget bar holds the Directory widget ([`Settings::widgets`]), which is
+/// then their one home; nothing is said twice. Automation names it by its word
 /// (`pane-headers never|split|always`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
 pub enum PaneHeaders {
@@ -772,12 +772,6 @@ pub const DEFAULT_PREFIX: &str = "ctrl+b";
 fn prompt_parts_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Parts, D::Error> {
 	let value = serde_json::Value::deserialize(d)?;
 	Ok(Parts::deserialize(value).unwrap_or_default())
-}
-
-/// [`Settings::status_bar`] tolerating the `null` earlier releases wrote
-/// for "automatic": `null` is off.
-fn status_bar_lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
-	Ok(Option::<bool>::deserialize(d)?.unwrap_or(false))
 }
 
 /// [`Settings::prompt_style`] stored by [`PromptStyle::name`]; an unknown
@@ -1264,11 +1258,11 @@ pub struct Settings {
 	pub system_traffic_lights:   bool,
 	/// When panes wear their headers.
 	pub pane_headers:            PaneHeaders,
-	/// The status line under the panes shows: the focused pane's
-	/// directory and branch, last run, scrollback and size. While it does,
-	/// the pane headers drop the directory and branch.
-	#[serde(deserialize_with = "status_bar_lenient")]
-	pub status_bar:              bool,
+	/// The widget bar along the window's foot, in order ([`crate::widgets`]);
+	/// none by default, and the bar shows while it holds any. While it holds
+	/// the Directory widget, the pane headers drop the directory and branch.
+	#[serde(deserialize_with = "crate::widgets::lenient")]
+	pub widgets:                 Vec<crate::widgets::Placed>,
 	/// tmux running in a pane has its status line drawn as Tern's own, in
 	/// the pane headers' look (`view::tmux`).
 	pub tmux_status:             bool,
@@ -1745,7 +1739,7 @@ impl Default for Settings {
 			system_title_bar: false,
 			system_traffic_lights: true,
 			pane_headers: PaneHeaders::default(),
-			status_bar: false,
+			widgets: Vec::new(),
 			tmux_status: true,
 			material: Material::default(),
 			opacity: DEFAULT_OPACITY,
@@ -2079,8 +2073,20 @@ impl Settings {
 				Self::default()
 			}
 		});
+		settings.migrate(text);
 		settings.clamp();
 		settings
+	}
+
+	/// Carries a retired setting over to its successor: `"status_bar": true`
+	/// in a file without `widgets` loads the widgets the status line showed.
+	fn migrate(&mut self, text: &[u8]) {
+		if let Ok(Value::Object(values)) = serde_json::from_slice::<Value>(text)
+			&& !values.contains_key("widgets")
+			&& values.get("status_bar") == Some(&Value::Bool(true))
+		{
+			self.widgets = crate::widgets::classic();
+		}
 	}
 
 	/// The entries of `values`, at `path` inside the settings, that read:
@@ -2269,6 +2275,9 @@ fn keep_unread(
 	base: &Settings,
 ) {
 	for (key, value) in old {
+		if path.is_empty() && RETIRED.contains(&key.as_str()) {
+			continue;
+		}
 		let inner: Vec<&str> = path.iter().copied().chain([key.as_str()]).collect();
 		match value {
 			Value::Object(old) if schema::is_section(&inner.join(".")) => {
@@ -2296,6 +2305,11 @@ fn keep_unread(
 		}
 	}
 }
+
+/// Root keys earlier releases wrote that [`Settings::migrate`] carried over:
+/// a save drops them, so a successor the user changed since (an emptied
+/// widget bar) is not migrated again.
+const RETIRED: &[&str] = &["status_bar"];
 
 /// `changes` ([`Settings::changes`]) with what the file's previous `old`
 /// text holds that the settings did not read ([`keep_unread`]).
@@ -2574,7 +2588,7 @@ mod tests {
 			theme_light: Some(String::from("dark-nord")),
 			layout: Layout::Rail,
 			font_size: 15,
-			status_bar: true,
+			widgets: crate::widgets::classic(),
 			overscroll: false,
 			native_prompt: false,
 			prompt_style: PromptStyle::Starship,
@@ -2652,17 +2666,17 @@ mod tests {
 		std::fs::create_dir_all(&dir).expect("dir");
 		std::fs::write(
 			dir.join(FILE),
-			br#"{"tabs": "vertical", "status_bar": true, "surface_fold": true, "font_size": 15,
+			br#"{"tabs": "vertical", "widgets": [{"id": "cwd"}], "surface_fold": true, "font_size": 15,
 			"from_a_newer_tern": {"x": 1}, "cursor": {"glide": "fast", "blink": false}}"#,
 		)
 		.expect("write");
 		let mut loaded = Settings::load_from(&dir);
 		assert_eq!(loaded.tabs, TabOrientation::default());
-		assert!(loaded.status_bar && loaded.surface_fold);
+		assert!(!loaded.widgets.is_empty() && loaded.surface_fold);
 		assert_eq!(loaded.font_size, 15);
 		assert_eq!((loaded.cursor.blink, loaded.cursor.glide), (false, 0));
 		loaded.font_size = 16;
-		loaded.status_bar = false;
+		loaded.widgets.clear();
 		write(&dir, loaded.changes().expect("json")).expect("save");
 		let saved: Value =
 			serde_json::from_slice(&std::fs::read(dir.join(FILE)).expect("read")).expect("json");
@@ -2680,22 +2694,41 @@ mod tests {
 	}
 
 	#[test]
-	fn removed_layout_names_and_null_status_bar_load_leniently() {
+	fn removed_layout_names_and_null_widgets_load_leniently() {
 		let loaded: Settings =
-			serde_json::from_str(r#"{"layout":"Classic","font_size":15,"status_bar":null}"#)
+			serde_json::from_str(r#"{"layout":"Classic","font_size":15,"widgets":null}"#)
 				.expect("parse");
 		assert_eq!(loaded.layout, Layout::default());
 		assert_eq!(loaded.font_size, 15);
-		assert!(!loaded.status_bar);
+		assert!(loaded.widgets.is_empty());
 		for name in ["Edge", "Strip", "bogus"] {
 			let loaded: Settings =
 				serde_json::from_str(&format!(r#"{{"layout":"{name}"}}"#)).expect("parse");
 			assert_eq!(loaded.layout, Layout::Tiles, "{name}");
 		}
-		let loaded: Settings =
-			serde_json::from_str(r#"{"layout":"Studio","status_bar":true}"#).expect("parse");
+		let loaded: Settings = serde_json::from_str(r#"{"layout":"Studio"}"#).expect("parse");
 		assert_eq!(loaded.layout, Layout::Studio);
-		assert!(loaded.status_bar);
+	}
+
+	#[test]
+	fn a_shown_status_bar_migrates_to_the_classic_widgets_once() {
+		let dir = std::env::temp_dir().join(format!("tern-settings-widgets-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).expect("dir");
+		std::fs::write(dir.join(FILE), br#"{"status_bar": true}"#).expect("write");
+		let mut loaded = Settings::load_from(&dir);
+		assert_eq!(loaded.widgets, crate::widgets::classic());
+		write(&dir, loaded.changes().expect("json")).expect("save");
+		let saved: Value =
+			serde_json::from_slice(&std::fs::read(dir.join(FILE)).expect("read")).expect("json");
+		assert!(saved.get("widgets").is_some() && saved.get("status_bar").is_none(), "{saved}");
+		loaded.widgets.clear();
+		write(&dir, loaded.changes().expect("json")).expect("save");
+		let emptied = Settings::load_from(&dir);
+		std::fs::write(dir.join(FILE), br#"{"status_bar": true, "widgets": []}"#).expect("write");
+		let both = Settings::load_from(&dir);
+		let _ = std::fs::remove_dir_all(&dir);
+		assert!(emptied.widgets.is_empty());
+		assert!(both.widgets.is_empty());
 	}
 
 	#[test]

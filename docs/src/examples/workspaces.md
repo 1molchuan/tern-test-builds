@@ -18,7 +18,7 @@ plugin changes.
 | `tern.on("tab_closed")` | Forgetting a workspace when its last tab closes |
 | `tern.override("new_tab", fn)` | New tabs at the workspace root |
 | `cx.layout:new_tab`, `cx:open` | The override's tab; opening the file |
-| `tern.chrome.status`, `tern.chrome.refresh` | The workspace's name in the status line, redrawn when a workspace opens or closes |
+| `tern.chrome.status`, `tern.chrome.refresh` | The workspace's name in the widget bar's Plugin segments widget, redrawn when a workspace opens or closes |
 | `styles` in the manifest | Styling the plugin's own segment |
 
 ## Install
@@ -53,7 +53,7 @@ TERN_WORKSPACE=~/src/webapp tern
 
 | Field | Where | Meaning |
 | --- | --- | --- |
-| `name` | Top level | Shown in toasts and the status line; default: the root folder's name |
+| `name` | Top level | Shown in toasts and the plugin's segment; default: the root folder's name |
 | `tabs` | Top level | Non-empty array of tabs, opened in order |
 | `name` | Tab | The tab's name |
 | `cwd` | Tab, group, pane | Directory, relative to the enclosing one (the root at the top); absolute and `~/` paths work |
@@ -158,12 +158,12 @@ the root would keep its cached answer, no segment, after the workspace
 opens. Every change to `opened` (a build, adopting restored tabs at launch,
 the last tab of a workspace closing) therefore calls
 `tern.chrome.refresh()`, which drops the cached answers and redraws the
-status line with the current `opened`.
+widget bar with the current `opened`.
 
 Clicking the segment runs "Edit workspace file". The manifest's
 `workspaces.css` makes the segment bold; Tern installs it as the sheet
 `plugin:local:workspaces:styles`, and the selector
-`#statusline .sl-plugin[data-plugin="workspaces"]` touches only this
+`#widgetbar .wg-seg[data-plugin="workspaces"]` touches only this
 plugin's segments. See [Chrome and Styling](../guides/chrome.md).
 
 ## Limits

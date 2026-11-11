@@ -1070,7 +1070,6 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				format!("{}px", s.settings.font_size)
 			},
 			Command::ShowPreviousTab => s.previous_tab().map_or_default(|i| s.tab_title(&s.tabs[i])),
-			Command::StatusBar => String::from(if s.status_bar() { "On" } else { "Off" }),
 			Command::SecureKeyboardEntry => {
 				String::from(match (s.settings.secure_keyboard_entry, s.settings.auto_secure_input) {
 					(true, _) => "Always on",

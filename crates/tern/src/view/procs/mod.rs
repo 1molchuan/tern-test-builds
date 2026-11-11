@@ -40,7 +40,7 @@
 
 mod phone;
 pub(crate) mod table;
-mod units;
+pub(crate) mod units;
 
 use std::{
 	collections::{HashMap, HashSet, VecDeque},

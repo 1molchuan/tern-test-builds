@@ -27,22 +27,6 @@ html.glass {
 	overflow: clip;
 }
 
-/* StatusBar groups retain the terminal status line's spacing and truncation. */
-#statusline .sb-grp {
-	display: flex;
-	align-items: center;
-	gap: 14px;
-	min-width: 0;
-}
-#statusline .sb-sp {
-	flex: 1;
-}
-#statusline .sb-it {
-	padding: 0;
-	font: inherit;
-	color: inherit;
-}
-
 /* ---------- the vertical tab column */
 #sidebar {
 	gap: 10px;

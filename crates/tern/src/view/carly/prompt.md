@@ -29,7 +29,7 @@ Examples:
 ```json
 {"object":"hosts"}
 {"operation":"switch","session":"Build"}
-{"settings":{"layout":"Studio","font_size":14,"status_bar":true,"confirm_close":"never"}}
+{"settings":{"layout":"Studio","font_size":14,"pane_headers":"split","confirm_close":"never"}}
 {"query":"screen"}
 {"operation":"signal","pid":42,"signal":"terminate"}
 {"edits":[{"op":"add","type":"rect","x":0,"y":0,"w":160,"h":80,"text":"Client","ref":"a"},{"op":"add","type":"rect","x":320,"y":0,"w":160,"h":80,"text":"Server","ref":"b"},{"op":"add","type":"arrow","from_shape":"a","to_shape":"b","text":"HTTP"},{"op":"style","ids":["a","b"],"fill":"pale slate"}]}

@@ -130,6 +130,8 @@ hook name.
 | ``a route decision has an unknown how `<how>` `` | `route.open`, `route.link` | `how` is not `default`, `beside`, `below`, `split`, `tab`, `replace`, `over`, `preview` or `glimpse` |
 | `a title formatter returns a string or nil` | `tab_title`, `window_title` | |
 | `a status formatter returns a list of segments or nil` | `status` | |
+| `a widget's render returns a view table or nil` | `widget <id>` | |
+| ``a widget view's `<field>` is <type>`` | `widget <id>` | `text` missing, or a field of the wrong type ([Widgets](../guides/chrome.md#widgets)) |
 
 A route handler that fails counts as declining; the next handler, or Tern's
 own open, runs.
@@ -166,6 +168,9 @@ Raised by `tern` members; the member pages give each in context.
 | `tern.chrome.refresh: not from a formatter` | `tern.chrome.refresh` | Called while a chrome formatter runs; call it from a timer, event or command |
 | ``tern.chrome.program_icon: unknown icon `<name>` `` | `tern.chrome.program_icon` | No Tern icon has that name; see [Icon names](../elements/data.md#icon-names) |
 | `tern.chrome.program_icon: empty program` | `tern.chrome.program_icon` | The program is blank |
+| ``tern.chrome.widget: bad id `<id>` (…)`` | `tern.chrome.widget` | The id is not a lowercase letter followed by up to 31 lowercase letters, digits and `-` |
+| ``tern.chrome.widget `<id>`: no name`` / `no render function` | `tern.chrome.widget` | The spec lacks `name` or `render` |
+| ``tern.chrome.widget `<id>`: unknown icon `<name>` `` / ``unknown style `<word>` (…)`` | `tern.chrome.widget` | No Tern icon has that name, or a style isn't `text`, `bar`, `ring` or `graph` |
 
 ## Blocks that cannot start
 

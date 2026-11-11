@@ -1,6 +1,6 @@
 -- The window half of the hello fixture: a command, a key bind, an override,
--- routes, chrome formatters, a Files pane button, CSS, a workspace and
--- questions to the user.
+-- routes, chrome formatters, a widget, a Files pane button, CSS, a workspace
+-- and questions to the user.
 
 local tern = require("tern")
 
@@ -180,6 +180,23 @@ tern.chrome.status(function(_pane)
 	}
 end)
 
+tern.chrome.widget("greeting", {
+	name = "Greeting",
+	description = "Says hello to the focused pane",
+	icon = "sparkle",
+	styles = { "bar", "text" },
+	render = function(pane)
+		return {
+			text = if pane then "Hello" else "Hello, nobody",
+			tone = "accent",
+			title = "The hello fixture's widget",
+			command = "plugin.hello.say_hi",
+			-- Past 1: values clamp, so the bar draws full.
+			value = 1.5,
+		}
+	end,
+})
+
 tern.files.button({
 	id = "greet",
 	title = "Hello files",
@@ -192,11 +209,15 @@ tern.files.button({
 })
 
 tern.css("chrome", [[
-#statusline .sl-plugin[data-plugin="hello"] {
+#widgetbar .wg-seg[data-plugin="hello"] {
 	background: #f5c542;
 	color: #2b2100;
 	border-radius: 4px;
 	padding: 0 6px;
+}
+
+#widgetbar .wg[data-plugin="hello"] .wg-fill {
+	background: #f5c542;
 }
 ]])
 

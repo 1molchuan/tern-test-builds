@@ -2,7 +2,7 @@
 //!
 //! One document ([`Tern`]) whose chrome follows the layout setting
 //! ([`Layout`](crate::settings::Layout), `html.lay-*`). Every layout is
-//! terminal-first: the tab bar and status line ([`tabbar`]) frame the
+//! terminal-first: the tab bar ([`tabbar`]) and widget bar ([`widgets`]) frame the
 //! panel, which holds the active tab's panes ([`stage`]: one
 //! `stencil_termview::Grid` per pane, dividers, exit and error cards, the
 //! empty state). Overlays: the ⌘K palette ([`palette`]), the find bar
@@ -18,8 +18,9 @@
 //! (`stencil_devtools::fps`). Tabs lie along the top or
 //! down the side ([`vtabs`], ⇧⌘S), each with its Deck icon ([`deck`]), and are
 //! dragged to new places in either list ([`tabdrag`]); panes
-//! are dragged onto each other or onto tabs ([`panedrag`]); the status line
-//! shows in every layout on request ([`tabbar::sync_line`]); tab peek and
+//! are dragged onto each other or onto tabs ([`panedrag`]); the widget bar
+//! runs along the foot of every layout once it holds a widget, and edits
+//! itself in place ([`widgets`]); tab peek and
 //! Mission Control float over the panel ([`peek`]); parked panes wait in a
 //! pile on the stage's bottom edge and rise from it as a hand ([`park`]);
 //! three fingers swiping sideways cycle the tabs ([`tabswipe`]). Settings… (⌘,)
@@ -184,6 +185,7 @@ pub mod update;
 pub mod upload;
 pub mod vtabs;
 pub mod webdata;
+pub mod widgets;
 pub mod window;
 pub mod windows;
 pub(crate) mod woken;
@@ -272,6 +274,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("phone-settings-pair.css", "../../styles/phone-settings-pair.css"),
 	sheet!("files.css", "../../styles/files.css"),
 	sheet!("procs.css", "../../styles/procs.css"),
+	sheet!("widgets.css", "../../styles/widgets.css"),
 	sheet!("profiler.css", "../../styles/profiler.css"),
 	sheet!("screen.css", "../../styles/screen.css"),
 	sheet!("sqlite.css", "../../styles/sqlite.css"),
@@ -376,8 +379,10 @@ pub struct Tern {
 	pub system_motion:  bool,
 	/// Mount points.
 	pub regions:        Regions,
-	/// Tab bar and status line refs.
+	/// Tab bar refs.
 	pub tabbar:         tabbar::Tabbar,
+	/// The widget bar, its editor and feeds.
+	pub widgets:        widgets::Widgets,
 	/// The top bar height the window's traffic lights were last centered
 	/// in (window px, [`tabbar::titlebar_height`]).
 	pub lights:         Option<f64>,
@@ -657,6 +662,7 @@ impl Tern {
 			system_motion: false,
 			regions: Regions::default(),
 			tabbar: tabbar::Tabbar::default(),
+			widgets: widgets::Widgets::default(),
 			lights: None,
 			backdrop: None,
 			home_indicator: 0.0,
@@ -863,7 +869,7 @@ impl Tern {
 		// After the stage's files marked the window edited.
 		csd::sync(self);
 		// The stage fits the grids to their panes: the views naming grid
-		// sizes (the status line, the tabs' details) catch up in this same
+		// sizes (the widget bar, the tabs' details) catch up in this same
 		// render rather than with whatever renders next.
 		tabbar::sync(self);
 		tabdrag::sync(self);
@@ -1000,6 +1006,9 @@ impl Tern {
 		}
 		if sources.has(Source::Procs) {
 			procs::poll(self);
+		}
+		if sources.has(Source::Widgets) {
+			widgets::poll(self);
 		}
 		if sources.has(Source::Screen) {
 			screen::poll(self);
@@ -1173,7 +1182,7 @@ impl Tern {
 
 	/// Re-syncs the views that read panes' screens after output that
 	/// changed nothing else: the stage's grids, then the line counts and
-	/// sizes the status line, the pane rows and the tabs show, the peek's
+	/// sizes the widget bar, the pane rows and the tabs show, the peek's
 	/// thumbnails and find's matches. The rest of the chrome, the theme and
 	/// the published structure depend on the session's state alone.
 	fn render_screens(&mut self) {

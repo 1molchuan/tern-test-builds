@@ -1,10 +1,11 @@
 # Chrome and Styling
 
-A plugin's window half can retitle tabs and the window, add segments to the
-status line, choose the icons programs show, and add global CSS. Titles and
-segments come from chrome formatters: pure functions of a small input table
-that Tern calls while it draws, so they run under a tight budget and their
-results are cached.
+A plugin's window half can retitle tabs and the window, offer widgets to the
+widget bar along the window's foot, add segments to its "Plugin segments"
+widget, choose the icons programs show, and add global CSS. Titles, widgets
+and segments come from chrome formatters: pure functions of a small input
+table that Tern calls while it draws, so they run under a tight budget and
+their results are cached.
 Styles come from the manifest's `styles` files and from `tern.css`.
 
 ```lua
@@ -23,8 +24,10 @@ end)
 | `tern.chrome.tab_title(fn)` | Each tab of the current session. | A title string, or `nil` for Tern's own. | The first plugin, in id order, that gives a title wins. |
 | `tern.chrome.window_title(fn)` | The window. | A title string, or `nil` for Tern's own. | The first plugin that gives a title wins. |
 | `tern.chrome.status(fn)` | The focused pane. | A list of segments, or `nil` for none. | Every plugin's segments show, in plugin id order. |
+| `render` of `tern.chrome.widget(id, spec)` | The focused pane, or `nil` with none focused. | A [widget view](#widgets), or `nil` to show nothing. | Each widget is its own; the user places the ones they want. |
 
-Each plugin has one formatter per slot; registering again replaces it. An
+Each plugin has one formatter per slot (and one `render` per widget);
+registering again replaces it. An
 empty string counts as `nil`. A formatter's title replaces Tern's even for a
 tab the user renamed, so check `tab.name` when user names should win.
 
@@ -33,16 +36,19 @@ Formatters are pure:
 - **No `cx`.** A formatter receives only its input table. It can read
   `tern.kv`, `tern.fs` and upvalues, but it cannot act on the window.
 - **4 ms budget.** A formatter that runs longer raises `tern: tab_title
-  exceeded 4 ms` (or `window_title`, `status`), is toasted, and pauses:
+  exceeded 4 ms` (or `window_title`, `status`, `widget <id>`), is toasted,
+  and pauses:
   5 s at first, longer if it keeps tripping.
 - **Cached by input.** Each distinct input table is formatted once; Tern
   reuses the result until the input changes. The cache keeps up to 256
   inputs per formatter and is dropped whenever a plugin reloads or registers
-  anything (a command, bind or formatter), and on `tern.chrome.refresh()`.
+  anything (a command, bind, formatter or widget), and on
+  `tern.chrome.refresh()`.
 
 Failures (an error, a wrong return type, running over budget) are toasted as
-`Plugin <name>: <slot> failed` after the frame that hit them; the frame uses
-Tern's own title or no segments.
+`Plugin <name>: <slot> failed` (`widget <id>` for a widget's `render`) after
+the frame that hit them; the frame uses Tern's own title, no segments, or an
+empty widget.
 
 ## Refreshing
 
@@ -54,8 +60,8 @@ Keep that data in an upvalue and call `tern.chrome.refresh()` after it
 changes:
 
 - It drops this window's cached results of every formatter (tab titles, the
-  window title, status segments).
-- It wakes the window and redraws its tabs, status line and title on the
+  window title, status segments, widget views).
+- It wakes the window and redraws its tabs, widget bar and title on the
   next frame, so every formatter runs again with the current input.
 
 Only that window refreshes; each window has its own window half. Calling
@@ -63,9 +69,9 @@ Only that window refreshes; each window has its own window half. Calling
 formatter` (it would run the formatter again on every frame): call it from a
 timer, a process or fetch callback, an event handler or a command.
 
-A segment that ticks calls it from a `tern.timer`, once a second while there
-is something to count, and stops the timer when there isn't, so an idle
-window runs no Lua. [Long-Running Commands](../examples/longrun.md) shows
+A segment or widget that ticks calls it from a `tern.timer`, once a second
+while there is something to count, and stops the timer when there isn't, so
+an idle window runs no Lua. [Long-Running Commands](../examples/longrun.md) shows
 the focused pane's running time this way. The
 [example below](#a-segment-fed-by-a-process) refreshes after each poll.
 
@@ -93,7 +99,8 @@ the focused pane's running time this way. The
 | `cwd` | `string?` | The focused pane's directory. |
 | `tabs` | `number` | How many tabs the current session has. |
 
-`status(pane)` gets the focused pane:
+`status(pane)` and a widget's `render(pane)` get the focused pane (`render`
+gets `nil` when no pane is focused):
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -106,9 +113,91 @@ the focused pane's running time this way. The
 shapes as `tab_title` and `status` receive. A pane on a remote host reports a
 directory on that host; `tern.fs` reads the window's own machine.
 
+## Widgets
+
+The widget bar runs along the window's foot and holds the widgets the user
+placed there: Tern's own (directory, branch, CPU, memory, usage limits, a
+clock, …) and the ones plugins offer. The user adds, orders, restyles and
+removes them in the bar's editor (palette › **Edit widgets…**, or the same
+button in Settings › Appearance); a plugin only offers a widget, it never
+places one. The bar shows while it holds a widget; the phone shell has none.
+
+`tern.chrome.widget(id, spec)` offers widget `id`, which the bar names
+`<plugin>/<id>`:
+
+```lua
+local pending: number? = nil -- set by a poll, as in the example below
+
+tern.chrome.widget("reviews", {
+	name = "Reviews",
+	description = "Pull requests awaiting your review",
+	icon = "branch",
+	styles = { "ring", "text" },
+	render = function(_pane)
+		if pending == nil then
+			return nil
+		end
+		return {
+			text = tostring(pending),
+			value = pending / 10,
+			command = "plugin.reviews.open",
+		}
+	end,
+})
+```
+
+`id` is a lowercase letter, then up to 31 lowercase letters, digits and
+`-`. Offering the same id again replaces the widget in place; `nil` as
+`spec` takes it away (a placed widget whose plugin no longer offers it draws
+nothing, and the editor offers to remove it). The spec:
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | yes | The widget's name in the editor's gallery. |
+| `description` | no | A line under the name in the gallery. |
+| `icon` | no | A Tern icon name drawn before the widget; an unknown name raises. |
+| `styles` | no | The styles the user may pick, its default first: `text`, `bar`, `ring`, `graph`. Default `{ "text" }`; an unknown word raises. |
+| `render` | yes | `(pane: StatusPaneInfo?) -> WidgetView?`: what the widget shows for the focused pane (`nil` when none is), a [formatter](#formatters). |
+
+`render` returns `nil` to show nothing, or a view table:
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `text` | yes | The widget's text (may be empty). |
+| `icon` | no | A Tern icon name in place of the declared one. |
+| `tone` | no | Color, as a segment's `tone`. |
+| `title` | no | Its tooltip. |
+| `command` | no | An action name run on click, as a segment's `command`. |
+| `value` | no | How full the `bar` and `ring` styles draw: 0 to 1, clamped. |
+| `series` | no | The `graph` style's samples, 0 to 1 each (clamped), oldest first; the newest 120 are kept. |
+
+Every style shows `text`; `bar` and `ring` draw `value` before it (empty
+without one), and `graph` draws `series` as a sparkline. A field of the
+wrong type (a number for `text`, a string in `series`) fails the render.
+
+A widget's view is cached per focused pane like any formatter's, so one that
+shows more than its input (a count a process fetched, a clock) calls
+`tern.chrome.refresh()` when that changes: from a `tern.timer`, a process
+callback or an event handler, as in [Refreshing](#refreshing). A `graph`
+widget keeps its own samples in an upvalue, appends one per tick and
+returns them as `series`.
+
+Each placed widget renders as `.wg` inside `#widgetbar`:
+
+| What | Selector |
+| --- | --- |
+| A plugin's widget | `#widgetbar .wg[data-plugin='<plugin>']`, also `[data-widget='<plugin>/<id>']` |
+| Its style | `[data-style='text'\|'bar'\|'ring'\|'graph']` |
+| Its tone | `[data-tone='…']`, present when the view sets `tone` |
+| One that runs a command | `.wg.on` (`role="button"`) |
+| Its parts | `.wg-ico` (icon), `.wg-bar > .wg-fill` (bar), `.wg-ring`, `.wg-graph`, `.wg-v` (text) |
+
 ## Status segments
 
-A status formatter returns a list of segment tables:
+Segments are the older, lighter way to show a plugin's state: every plugin's
+segments for the focused pane share one widget, **Plugin segments**
+(`status`), which the user places like any other. A status formatter
+returns a list of segment tables:
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -119,24 +208,14 @@ A status formatter returns a list of segment tables:
 
 A segment without `text`, or a list item that isn't a table, fails the
 formatter. A `command` is parsed when the segment is clicked; one that
-doesn't parse toasts `A status segment's command is unknown`.
+doesn't parse toasts `A widget's command is unknown`.
 
-Segments render at the end of the status line, after the pane size:
-
-```html
-<footer id="statusline">
-	…
-	<span class="sl-plugins">
-		<span class="sl-plugin" data-plugin="ID" data-tone="TONE">ICON TEXT</span>
-		<span class="sl-plugin on" data-plugin="ID" role="button" title="COMMAND">…</span>
-	</span>
-</footer>
-```
-
+Segments render inside the `status` widget as
+`#widgetbar .wg-seg[data-plugin='<plugin>']`, in plugin id order.
 `data-tone` is present only when the segment sets `tone`. A segment with a
 `command` gets the class `on`, `role="button"` and its action name as the
-tooltip. The status line shows only while the status bar is on (the
-`status_bar` command).
+tooltip. They show only while the user's bar holds the Plugin segments
+widget.
 
 ## Files pane buttons
 
@@ -275,7 +354,8 @@ errors` with the sheet's name.
 
 | What | Selector |
 | --- | --- |
-| A plugin's status segments | `#statusline .sl-plugin[data-plugin='<id>']`, with `[data-tone='…']` and `.on` |
+| A plugin's widgets | `#widgetbar .wg[data-plugin='<id>']`, one with `[data-widget='<id>/<widget>']`, with `[data-style='…']`, `[data-tone='…']` and `.on` ([Widgets](#widgets)) |
+| A plugin's status segments | `#widgetbar .wg-seg[data-plugin='<id>']`, with `[data-tone='…']` and `.on` |
 | A plugin's Files pane buttons | `.ft-head .ft-plugin[data-plugin='<id>']`, one with `[data-id='<button>']` |
 | A pane's program icon on tabs, pane rows and parked cards | `.tn-dk-c` (an app tile) and `.tn-face` (a flat symbol), with `[data-program='<key>']` ([Program icons](#program-icons)), `[data-icon='<name>']` when one was chosen, `[data-pane='<id>']` and `[data-st='waiting'\|'failed'\|'working'\|'done'\|'bell']` |
 | A plugin block's regions | `.sf-main[data-surface='plugin.<plugin>.<block>']`, likewise `.sf-dock` and `.sf-layer` |
@@ -476,7 +556,7 @@ poll()
 `tern.process.run` raises on iOS; a plugin meant for iPad checks
 `tern.runtime.os` first. See [Files, Processes, and Storage](io.md).
 
-### Styling segments and a block
+### Styling segments, a widget and a block
 
 `plugin.toml`:
 
@@ -487,11 +567,15 @@ styles = ["reviews.css"]
 `reviews.css`:
 
 ```css
-#statusline .sl-plugin[data-plugin='reviews'] {
+#widgetbar .wg-seg[data-plugin='reviews'] {
 	padding: 0 6px;
 	border-radius: 4px;
 	background: var(--accent-fill);
 	color: white;
+}
+
+#widgetbar .wg[data-widget='reviews/reviews'] .wg-ring {
+	color: var(--warn);
 }
 
 .sf-main[data-surface='plugin.reviews.queue'] [data-role='reviews.stale'] {
@@ -522,7 +606,7 @@ tern.command({
 - [Commands, Keys, and Overrides](commands.md#action-names): action names
   for segment `command`s.
 - [Window API](../reference/api-window.md): `TabInfo`, `PaneInfo`,
-  `StatusSegment`.
+  `StatusSegment`, `WidgetSpec`, `WidgetView`.
 - [Limits](../reference/limits.md): budgets and the styles size limit.
 - [Custom Themes](themes.md): recolor and restyle Tern, its terminal palette
   included, with a CSS file instead of a plugin.

@@ -208,8 +208,9 @@ fn icon(name: Option<&str>) -> String {
 		.to_owned()
 }
 
-/// Whether `id` matches `^[a-z][a-z0-9-]{0,31}$`.
-fn valid_id(id: &str) -> bool {
+/// Whether `id` matches `^[a-z][a-z0-9-]{0,31}$`: a plugin's id, or a
+/// widget's within its plugin.
+pub fn valid_id(id: &str) -> bool {
 	let mut bytes = id.bytes();
 	bytes.next().is_some_and(|b| b.is_ascii_lowercase())
 		&& id.len() <= 32

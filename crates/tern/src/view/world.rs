@@ -288,6 +288,9 @@ pub enum World {
 	/// Task-manager blocks ([`super::procs::Script`]).
 	#[op(flatten)]
 	Procs(super::procs::Script),
+	/// The widget bar and its editor ([`super::widgets::Script`]).
+	#[op(flatten)]
+	Widgets(super::widgets::Script),
 	/// Screen blocks ([`super::screen::world::Script`]).
 	#[op(flatten)]
 	Screen(super::screen::world::Script),
@@ -716,6 +719,7 @@ impl scenario::World for World {
 				app.render();
 				return script.run(app);
 			},
+			Self::Widgets(script) => return script.run(app),
 			Self::Screen(script) => {
 				app.render();
 				return script.run(app);
@@ -1674,7 +1678,7 @@ impl Tern {
 			"layout": s.settings.layout.label().to_lowercase(),
 			"tab_orientation": if s.settings.tabs == crate::settings::TabOrientation::Vertical { "vertical" } else { "horizontal" },
 			"tab_badges": super::tabbar::numbers(self),
-			"status_bar": s.status_bar(),
+			"widgets": super::widgets::state(self),
 			"pane_headers": s.settings.pane_headers.label(),
 			"material": s.settings.material.label(),
 			"opacity": s.settings.opacity,

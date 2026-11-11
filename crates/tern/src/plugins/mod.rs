@@ -562,7 +562,8 @@ pub struct Command {
 	pub group:  String,
 }
 
-/// A status line segment a plugin's `tern.chrome.status` formatter added.
+/// A segment a plugin's `tern.chrome.status` formatter added; the `status`
+/// widget shows them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Segment {
 	/// The plugin's id (`data-plugin` on the segment).
@@ -575,6 +576,44 @@ pub struct Segment {
 	pub tone:    Option<String>,
 	/// The action name a click runs (`new_tab`, `plugin.<plugin>.<id>`).
 	pub command: Option<String>,
+}
+
+/// A widget a plugin offers the widget bar (`tern.chrome.widget`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WidgetDecl {
+	/// The plugin's id.
+	pub plugin:      String,
+	/// The plugin's manifest name (the gallery's subtitle).
+	pub plugin_name: String,
+	/// The widget's id within the plugin.
+	pub id:          String,
+	/// Its name in the gallery.
+	pub name:        String,
+	/// What it shows, for the gallery; empty when none.
+	pub description: String,
+	/// Its icon's name (`stencil_surface::icons::named`).
+	pub icon:        Option<String>,
+	/// The styles it offers: never empty, the first its default.
+	pub styles:      Vec<crate::widgets::Style>,
+}
+
+/// What a plugin widget shows: its `render`'s result.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WidgetView {
+	/// Its text.
+	pub text:    String,
+	/// Its icon's name, in place of the declared one.
+	pub icon:    Option<String>,
+	/// Its tone (`data-tone`: `accent`, `muted`, `error`, …).
+	pub tone:    Option<String>,
+	/// Its tooltip.
+	pub title:   Option<String>,
+	/// The action name a click runs (`new_tab`, `plugin.<plugin>.<id>`).
+	pub command: Option<String>,
+	/// How full its bar or ring is, 0–1.
+	pub value:   Option<f32>,
+	/// Its graph's samples, 0–1 each, oldest first.
+	pub series:  Vec<f32>,
 }
 
 /// A button a plugin added to the Files pane's header
@@ -882,6 +921,16 @@ impl Window {
 	/// No formatter adds status segments.
 	pub const fn status(&self, _: &PaneInput) -> Vec<Segment> {
 		Vec::new()
+	}
+
+	/// The plugins' widgets: none.
+	pub const fn widgets(&self) -> Vec<WidgetDecl> {
+		Vec::new()
+	}
+
+	/// No plugin widget renders here.
+	pub const fn widget(&self, _: &str, _: &str, _: Option<&PaneInput>) -> Option<WidgetView> {
+		None
 	}
 
 	/// The Files pane's plugin buttons: none.

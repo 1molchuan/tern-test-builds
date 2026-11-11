@@ -4,8 +4,9 @@
    the brand bar), a veil over unfocused panes, the bell flash and ripple,
    the drop ripple, an agent's edge glow, the OSC 9;4 progress bar, the
    exit/error card and the empty state. The header names the pane's
-   directory and branch unless the status
-   line shows (html.tn-status), which is then their one home.
+   directory and branch unless the widget bar names them (its Directory
+   and Branch widgets: html.tn-w-cwd, html.tn-w-git), which is then their
+   one home.
 
    The pane's chrome follows the font size (view/zoom.rs): the header, the
    card, the progress bar and the empty state carry
@@ -120,8 +121,8 @@
 		background: var(--grad);
 	}
 }
-html.tn-status .tn-head .tn-cwd,
-html.tn-status .tn-head .tn-git {
+html.tn-w-cwd .tn-head .tn-cwd,
+html.tn-w-git .tn-head .tn-git {
 	display: none;
 }
 .tn-pane.on .tn-head {

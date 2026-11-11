@@ -31,7 +31,7 @@ Examples:
 ```json
 {"object":"hosts"}
 {"operation":"switch","session":"Build"}
-{"settings":{"layout":"Studio","font_size":14,"status_bar":true,"confirm_close":"never"}}
+{"settings":{"layout":"Studio","font_size":14,"pane_headers":"split","confirm_close":"never"}}
 {"query":"screen"}
 {"operation":"signal","pid":42,"signal":"terminate"}
 {"block":"git"}

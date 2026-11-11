@@ -42,9 +42,6 @@ pub enum Nav {
 	/// Types into the vertical tab list's filter (none: clears it).
 	#[op("filter {query...}")]
 	Filter(String),
-	/// Shows or hides the status line (bare: toggles it).
-	#[op("status-bar [{on}]")]
-	StatusBar(Option<OnOff>),
 	/// Sets when panes wear their headers.
 	#[op("pane-headers {headers}")]
 	PaneHeaders(PaneHeaders),
@@ -175,11 +172,6 @@ impl Nav {
 				app.session.save_settings();
 			},
 			Self::Filter(query) => vtabs::set_filter(app, query),
-			Self::StatusBar(want) => {
-				if want.is_none_or(|on| on.on() != app.session.status_bar()) {
-					app.session.toggle_status_bar();
-				}
-			},
 			Self::PaneHeaders(heads) => app.session.set_pane_headers(*heads),
 			Self::Style(option) => {
 				let s = &mut app.session.settings;

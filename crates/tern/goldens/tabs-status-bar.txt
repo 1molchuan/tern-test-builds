@@ -1,13 +1,13 @@
-# Show status bar: off by default in every layout; turned on, the mono status line sits under the
-# stage and persists across layout switches. Tidy tab title names the tab after its program.
+# Widget bar: empty and hidden by default in every layout; with the classic widgets, the widget bar
+# sits under the stage and persists across layout switches. Tidy tab title names the tab after its program.
 ready
 run "git log --oneline -4"
 running "nvim ~/src/tern/notes.md"
 tidy
-status-bar on
+widgets classic
 shot tabs-status-bar
 layout rail
 shot tabs-status-bar-rail
-status-bar off
+widgets set
 layout float
 shot tabs-status-bar-float-off

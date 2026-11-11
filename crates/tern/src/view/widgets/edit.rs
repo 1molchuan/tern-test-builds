@@ -1,0 +1,1041 @@
+//! The widget bar's editor: the bar opens (empty, it says "Drag widgets
+//! here"), wears a dashed outline (`#widgetbar.editing`), and a gallery of
+//! every widget rises above it over a scrim (`#wg-gallery`, `.wg-scrim`),
+//! in sections: the focused pane's, this computer's meters, each provider
+//! omp reports usage for, agents, clock and spacer, then the plugins'. Each
+//! tile previews its widget live.
+//!
+//! - Drag a tile into the bar, or click it (⏎ / Space) to add it at the bar's
+//!   end. A widget already in the bar dims in the gallery; spaces come in any
+//!   number.
+//! - Drag a widget along the bar to move it: the others make way (FLIP on
+//!   [`TAB_SPRING`]) and a lifted copy follows the pointer (`.wg-ghost`). Drag
+//!   it out of the bar to remove it, or press its `×`.
+//! - Click a widget (⏎ / Space) for its menu: its styles, Remove. With keyboard
+//!   focus on it, ⌫ removes it and ⌥← / ⌥→ move it.
+//! - Done, Esc or a click on the scrim closes the editor; Esc during a drag
+//!   puts the widget back.
+//!
+//! [`TAB_SPRING`]: super::super::tabbar::TAB_SPRING
+
+use stencil_kit::{
+	drag::{self, Arm, Axis},
+	motion::{self, FlipMotion, FlipSpace, Frame, frames, timing, translate},
+};
+use stencil_tern_icons::Icon;
+use stencil_ui::{
+	Event, EventKind, Key, NodeId, PointerButton, Ui,
+	anim::Fill,
+	css::{Keyword, Length, Property, TimingFunction},
+	gfx::Rect,
+	ui,
+};
+
+use super::{
+	EditKey, Seen, Tern,
+	draw::{self, Face, Parts},
+	edit_key, face, index_of, menus, name, set, widget_items,
+};
+use crate::widgets::{Builtin, Group, Placed, plugin_id, usage_id};
+
+/// Pointer travel (px) before a press on a tile or a widget lifts it.
+const THRESHOLD: f32 = 4.0;
+/// How far above or below the bar (px at the bar's zoom) a lifted widget
+/// still drops into it.
+const REACH: f32 = 30.0;
+/// How long the gallery takes to rise, and to go (ms).
+const RISE_MS: f64 = 260.0;
+/// See [`RISE_MS`].
+const SINK_MS: f64 = 160.0;
+
+/// The open editor.
+pub struct Editor {
+	/// `.wg-scrim`: a click on it closes the editor.
+	scrim:   NodeId,
+	/// `#wg-gallery`.
+	gallery: NodeId,
+	/// `.wg-secs`, the gallery's sections.
+	secs:    NodeId,
+	/// The usage section's note (reading, or why there is no report).
+	note:    Option<NodeId>,
+	/// What the tiles were built from.
+	catalog: Vec<Entry>,
+	/// The tiles, as [`Self::catalog`] lists them.
+	tiles:   Vec<Tile>,
+	/// A press on a tile or a widget, and once it lifted, the drag.
+	press:   Option<Press>,
+}
+
+/// A widget the gallery offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Entry {
+	/// Its section.
+	group:  Group,
+	/// The widget, in its default style.
+	placed: Placed,
+	/// Its name.
+	name:   String,
+	/// What it shows.
+	about:  String,
+}
+
+/// A mounted tile.
+struct Tile {
+	/// `.wg-tile`.
+	root:   NodeId,
+	/// Its preview's `.wg`.
+	view:   NodeId,
+	/// The preview's drawn parts.
+	parts:  Option<Parts>,
+	/// What the preview shows.
+	face:   Option<Face>,
+	/// Its widget is in the bar already (and isn't a space).
+	placed: bool,
+}
+
+/// What a press holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+	/// The gallery's tile `.0` (its index).
+	Tile(usize),
+	/// The bar's widget keyed `.0`.
+	Slot(u64),
+}
+
+/// A press on a tile or a widget, and once it lifted, the drag.
+struct Press {
+	/// What it holds.
+	held:    Held,
+	/// The pointer now (window px).
+	at:      [f32; 2],
+	/// The armed press.
+	arm:     Arm,
+	/// The lifted copy following the pointer (`.wg-ghost`) and its `.wg`.
+	ghost:   Option<(NodeId, NodeId)>,
+	/// Where the pointer holds the copy, from its top left (window px).
+	grab:    [f32; 2],
+	/// The copy's size (window px).
+	size:    [f32; 2],
+	/// The other widgets' centers along the bar as they stood at the lift
+	/// (window px), in order.
+	centers: Vec<f32>,
+	/// Where it would drop among the other widgets; `None`: out of the bar.
+	to:      Option<usize>,
+	/// A tile's drag: the gap that opens where it would drop.
+	gap:     Option<NodeId>,
+}
+
+/// Whether the editor is open.
+pub const fn editing(app: &Tern) -> bool {
+	app.widgets.editor.is_some()
+}
+
+/// Opens the editor: the bar opens and outlines itself, the gallery rises
+/// over a scrim, and keyboard focus goes to its first tile. Not in the
+/// phone shell, which has no bar.
+pub fn edit(app: &mut Tern) {
+	if editing(app) || super::super::phone::on(app) {
+		return;
+	}
+	super::super::menus::close(app);
+	let body = app.ui.body();
+	let ui = &mut app.ui;
+	let scrim = ui!(ui, body =>
+		<div class="wg-scrim" aria-hidden="true" on:click={|app: &mut Tern, _| done(app)}/>
+	)
+	.root;
+	let g = ui!(ui, body =>
+		<div id="wg-gallery" role="dialog" aria-label="Widgets" tabindex="-1">
+			<div class="wg-gh">
+				<div class="wg-gt">
+					<span class="wg-gn">"Widgets"</span>
+					<span class="wg-gs">"Drag a widget into the bar, along it to move it, or out of it to remove it."</span>
+				</div>
+				<button ref=done class="btn sm primary" on:click={|app: &mut Tern, _| done(app)}>"Done"</button>
+			</div>
+			<div ref=secs class="wg-secs"/>
+		</div>
+	);
+	attach(ui, g.root);
+	let bar = app.widgets.bar;
+	ui.add_class(bar, "editing");
+	if !ui.reduced_motion {
+		let rise = frames([
+			Frame::new()
+				.set(Property::Transform, translate(0.0, 14.0))
+				.set(Property::Opacity, "0"),
+			Frame::new()
+				.set(Property::Transform, translate(0.0, 0.0))
+				.set(Property::Opacity, "1"),
+		]);
+		ui.animate(g.root, rise, timing(RISE_MS, motion::OUT, Fill::Backwards));
+		ui.animate(scrim, fade(0.0, 1.0), timing(RISE_MS, motion::OUT, Fill::Backwards));
+	}
+	app.widgets.editor = Some(Editor {
+		scrim,
+		gallery: g.root,
+		secs: g.secs,
+		note: None,
+		catalog: Vec::new(),
+		tiles: Vec::new(),
+		press: None,
+	});
+	// The bar may open: the stage makes room for it.
+	app.render();
+	let first = app
+		.widgets
+		.editor
+		.as_ref()
+		.and_then(|e| e.tiles.iter().find(|t| !t.placed).map(|t| t.root))
+		.unwrap_or(g.done);
+	stencil_kit::focus::focus(&mut app.ui, first);
+}
+
+/// Closes the editor (a drag under way puts its widget back): the gallery
+/// sinks, the outline goes, an empty bar closes, and the keys go back to
+/// the focused pane.
+pub fn done(app: &mut Tern) {
+	if !editing(app) {
+		return;
+	}
+	cancel(app);
+	let Some(ed) = app.widgets.editor.take() else {
+		return;
+	};
+	let ui = &mut app.ui;
+	ui.remove_class(app.widgets.bar, "editing");
+	for slot in &mut app.widgets.slots {
+		unmark(ui, slot.root);
+		if let Some(x) = slot.remove.take()
+			&& ui.contains(x)
+		{
+			ui.remove(x);
+		}
+	}
+	for node in [ed.gallery, ed.scrim] {
+		ui.set_attr(node, "inert", true);
+		if ui.reduced_motion {
+			ui.remove(node);
+			continue;
+		}
+		let keys = if node == ed.gallery {
+			frames([
+				Frame::new().set(Property::Opacity, "1"),
+				Frame::new()
+					.set(Property::Transform, translate(0.0, 10.0))
+					.set(Property::Opacity, "0"),
+			])
+		} else {
+			fade(1.0, 0.0)
+		};
+		let anim = ui.animate(node, keys, timing(SINK_MS, TimingFunction::EASE, Fill::Forwards));
+		ui.on_finish(anim, move |app: &mut Tern| {
+			if app.ui.contains(node) {
+				app.ui.remove(node);
+			}
+		});
+	}
+	app.render();
+	super::super::stage::focus_grid(app);
+}
+
+/// An opacity fade `from` → `to`.
+fn fade(from: f32, to: f32) -> Vec<stencil_ui::anim::KeyframeSpec> {
+	frames([
+		Frame::new().set(Property::Opacity, format!("{from}")),
+		Frame::new().set(Property::Opacity, format!("{to}")),
+	])
+}
+
+/// Makes `host` (the bar, the gallery) carry the drags it captures (the
+/// pointer's moves, release and loss reach it while a press lasts), and
+/// Esc within it close the editor, or put a dragged widget back.
+pub fn attach(ui: &mut Ui<Tern>, host: NodeId) {
+	ui.on(host, EventKind::PointerMove, |app: &mut Tern, ev: &mut Event| follow(app, ev));
+	ui.on(host, EventKind::PointerUp, |app: &mut Tern, _: &mut Event| release(app));
+	ui.on(host, EventKind::PointerCancel, |app: &mut Tern, _: &mut Event| {
+		cancel(app);
+	});
+	ui.on(host, EventKind::KeyDown, |app: &mut Tern, ev: &mut Event| {
+		if ev.key == Some(Key::Escape) && editing(app) {
+			ev.prevent();
+			ev.stop();
+			if !cancel(app) {
+				done(app);
+			}
+		}
+	});
+}
+
+/// What the gallery offers now: every builtin (the meters where this
+/// machine can be sampled), each provider omp reports usage for, then the
+/// plugins' widgets, by section.
+fn catalog(app: &Tern, decls: &[crate::plugins::WidgetDecl]) -> Vec<Entry> {
+	let mut out: Vec<Entry> = Builtin::ALL
+		.into_iter()
+		.filter(|b| !b.metered() || stencil_procs::SUPPORTED)
+		.map(|b| Entry {
+			group:  b.group(),
+			placed: Placed::new(b.id()),
+			name:   b.name().to_owned(),
+			about:  b.about().to_owned(),
+		})
+		.collect();
+	if let Some(report) = &app.widgets.feeds.usage {
+		out.extend(report.providers.iter().map(|p| {
+			let windows: Vec<&str> = p.headline().iter().map(|w| w.label.as_str()).collect();
+			Entry {
+				group:  Group::Usage,
+				placed: Placed::new(usage_id(&p.id)),
+				name:   p.name.clone(),
+				about:  format!("{} limits", windows.join(" and ")),
+			}
+		}));
+	}
+	out.extend(decls.iter().map(|d| Entry {
+		group:  Group::Plugins,
+		placed: Placed::new(plugin_id(&d.plugin, &d.id)),
+		name:   d.name.clone(),
+		about:  if d.description.is_empty() {
+			d.plugin_name.clone()
+		} else {
+			d.description.clone()
+		},
+	}));
+	out.sort_by_key(|e| Group::ALL.iter().position(|&g| g == e.group));
+	out
+}
+
+/// Brings the open editor up to date: the bar's widgets wear their edit
+/// controls, the gallery lists what there is (rebuilt when that changed)
+/// with live previews, and dims the tiles already in the bar.
+pub(super) fn sync(app: &mut Tern, seen: &Seen<'_>) {
+	if !editing(app) {
+		return;
+	}
+	mark_slots(app);
+	let catalog = catalog(app, seen.decls);
+	if app
+		.widgets
+		.editor
+		.as_ref()
+		.is_some_and(|e| e.catalog != catalog)
+	{
+		build(app, catalog);
+	}
+	let Some(ed) = app.widgets.editor.as_ref() else {
+		return;
+	};
+	let cx = seen.cx(app);
+	let faces: Vec<Face> = ed
+		.catalog
+		.iter()
+		.map(|e| match face::face(&cx, &e.placed) {
+			f if f.empty() => Face::Blank(e.name.clone()),
+			f => f,
+		})
+		.collect();
+	let list = &app.session.settings.widgets;
+	let placed: Vec<bool> = ed
+		.catalog
+		.iter()
+		.map(|e| e.placed.id != Builtin::Spacer.id() && list.iter().any(|w| w.id == e.placed.id))
+		.collect();
+	let note = note(app);
+	let Tern { ui, widgets, .. } = app;
+	let Some(ed) = widgets.editor.as_mut() else {
+		return;
+	};
+	for ((tile, face), placed) in ed.tiles.iter_mut().zip(faces).zip(placed) {
+		if tile.face.as_ref() != Some(&face) {
+			tile.parts = Some(draw::draw(ui, tile.view, tile.parts, tile.face.as_ref(), &face));
+			ui.toggle_class(tile.view, "blank", face.blank());
+			tile.face = Some(face);
+		}
+		if tile.placed != placed {
+			tile.placed = placed;
+			ui.toggle_class(tile.root, "placed", placed);
+			ui.set_attr(tile.root, "aria-disabled", if placed { "true" } else { "false" });
+		}
+	}
+	if let Some(node) = ed.note {
+		match note {
+			Some(text) => {
+				ui.set_text(node, &text);
+				ui.remove_attr(node, "hidden");
+			},
+			None => ui.set_attr(node, "hidden", true),
+		}
+	}
+	// A press whose widget left the bar meanwhile ends.
+	if let Some(Held::Slot(key)) = ed.press.as_ref().map(|p| p.held)
+		&& !widgets.slots.iter().any(|s| s.key == key)
+	{
+		cancel(app);
+	}
+}
+
+/// What the usage section says without tiles: omp is being asked, or why
+/// it gave nothing.
+fn note(app: &Tern) -> Option<String> {
+	let feeds = &app.widgets.feeds;
+	let empty = feeds.usage.as_ref().is_none_or(|r| r.providers.is_empty());
+	if !empty {
+		return None;
+	}
+	Some(match (&feeds.failed, &feeds.usage) {
+		(Some(why), _) => format!("No usage from omp: {why}"),
+		(None, Some(_)) => String::from("omp reports no usage limits for your accounts."),
+		(None, None) => String::from("Reading usage from omp…"),
+	})
+}
+
+/// Rebuilds the gallery's sections and tiles from `catalog`.
+fn build(app: &mut Tern, catalog: Vec<Entry>) {
+	let Tern { ui, widgets, .. } = app;
+	let Some(ed) = widgets.editor.as_mut() else {
+		return;
+	};
+	ui.clear_children(ed.secs);
+	ed.tiles.clear();
+	ed.note = None;
+	let secs = ed.secs;
+	for group in Group::ALL {
+		let entries: Vec<(usize, &Entry)> = catalog
+			.iter()
+			.enumerate()
+			.filter(|(_, e)| e.group == group)
+			.collect();
+		let usage = group == Group::Usage
+			&& !cfg!(any(target_arch = "wasm32", target_os = "ios", target_os = "android"));
+		if entries.is_empty() && !usage {
+			continue;
+		}
+		let s = ui!(ui, secs =>
+			<section class="wg-sec" aria-label={group.title()}>
+				<div class="wg-sh">{group.title()}</div>
+				<div ref=tiles class="wg-tiles"/>
+			</section>
+		);
+		if usage {
+			ed.note = Some(ui!(ui, s.tiles => <div class="wg-note" hidden/>).root);
+		}
+		for (index, entry) in entries {
+			let style = entry
+				.placed
+				.kind()
+				.map_or(crate::widgets::Style::Text, |_| super::style_of(&entry.placed));
+			let label = format!("Add {}: {}", entry.name, entry.about);
+			let t = ui!(ui, s.tiles =>
+				<button class="wg-tile" aria-label={label} title="Drag it into the bar, or click to add it at its end">
+					<span class="wg-pv"><div ref=view class="wg" data-widget={entry.placed.id.clone()} data-style={style.word()}/></span>
+					<span class="wg-tn">{entry.name.clone()}</span>
+					<span class="wg-ta">{entry.about.clone()}</span>
+				</button>
+			);
+			ui.on(t.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+				press(app, Held::Tile(index), ev);
+			});
+			ui.on(t.root, EventKind::Click, move |app: &mut Tern, _: &mut Event| add(app, index));
+			ed.tiles.push(Tile {
+				root:   t.root,
+				view:   t.view,
+				parts:  None,
+				face:   None,
+				placed: false,
+			});
+		}
+	}
+	ed.catalog = catalog;
+}
+
+/// Gives each of the bar's widgets its edit controls: keyboard focus, a
+/// name saying where it is, and a remove button.
+fn mark_slots(app: &mut Tern) {
+	let names: Vec<String> = app
+		.widgets
+		.slots
+		.iter()
+		.map(|s| name(app, &s.placed))
+		.collect();
+	let n = names.len();
+	let Tern { ui, widgets, .. } = app;
+	for (i, (slot, name)) in widgets.slots.iter_mut().zip(names).enumerate() {
+		let label = format!("{name}, widget {} of {n}", i + 1);
+		let armed = slot
+			.remove
+			.is_some_and(|x| ui.contains(x) && ui.parent(x) == Some(slot.root));
+		let named = ui
+			.attr(slot.root, "aria-label")
+			.and_then(|v| v.text())
+			.is_some_and(|t| t == label);
+		if armed && named {
+			continue;
+		}
+		ui.set_attr(slot.root, "tabindex", "0");
+		ui.set_attr(slot.root, "role", "button");
+		ui.set_attr(slot.root, "aria-label", label);
+		ui.set_attr(
+			slot.root,
+			"aria-description",
+			"Opens its style menu. Delete removes it; Option-arrows move it.",
+		);
+		if !armed {
+			let key = slot.key;
+			let label = format!("Remove {name}");
+			let x = ui!(ui, slot.root =>
+				<button class="wg-x" aria-label={label} title="Remove" tabindex="-1"><i:x/></button>
+			)
+			.root;
+			ui.on(x, EventKind::PointerDown, |_: &mut Tern, ev: &mut Event| ev.stop());
+			ui.on(x, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+				ev.stop();
+				super::remove(app, key);
+			});
+			slot.remove = Some(x);
+		}
+	}
+}
+
+/// Takes the edit controls off widget `root` (one a click acts on stays a
+/// button).
+fn unmark(ui: &mut Ui<Tern>, root: NodeId) {
+	for attr in ["tabindex", "aria-label", "aria-description"] {
+		ui.remove_attr(root, attr);
+	}
+	if !ui.has_class(root, "on") {
+		ui.remove_attr(root, "role");
+	}
+	ui.remove_class(root, "held");
+	ui.remove_class(root, "out");
+}
+
+/// Adds tile `index`'s widget at the bar's end (unless it is in the bar
+/// already).
+fn add(app: &mut Tern, index: usize) {
+	let Some(ed) = app.widgets.editor.as_ref() else {
+		return;
+	};
+	let (Some(entry), Some(tile)) = (ed.catalog.get(index), ed.tiles.get(index)) else {
+		return;
+	};
+	if tile.placed {
+		return;
+	}
+	let mut list = app.session.settings.widgets.clone();
+	list.push(entry.placed.clone());
+	flip(app, |app| set(app, list));
+}
+
+/// Opens widget `key`'s menu under it: its styles, Remove.
+pub fn open_menu(app: &mut Tern, key: u64) {
+	let Some(root) = index_of(app, key).map(|at| app.widgets.slots[at].root) else {
+		return;
+	};
+	let items = widget_items(app, key);
+	if !items.is_empty() {
+		menus::toggle_below(app, root, items);
+	}
+}
+
+/// Keys on widget `key` in the editor ([`edit_key`]).
+pub fn slot_key(app: &mut Tern, key: u64, ev: &mut Event) {
+	if !editing(app) {
+		return;
+	}
+	let Some(edit) = edit_key(ev) else {
+		return;
+	};
+	ev.prevent();
+	ev.stop();
+	let Some(at) = index_of(app, key) else {
+		return;
+	};
+	match edit {
+		EditKey::Menu => open_menu(app, key),
+		EditKey::Remove => {
+			let next = app
+				.widgets
+				.slots
+				.get(at + 1)
+				.or_else(|| at.checked_sub(1).and_then(|i| app.widgets.slots.get(i)))
+				.map(|s| s.key);
+			super::remove(app, key);
+			if let Some(root) = next
+				.and_then(|k| index_of(app, k))
+				.map(|i| app.widgets.slots[i].root)
+			{
+				stencil_kit::focus::focus(&mut app.ui, root);
+			}
+		},
+		EditKey::Move(by) => {
+			let to = at.saturating_add_signed(by);
+			let mut list = app.session.settings.widgets.clone();
+			if to >= list.len() || to == at {
+				return;
+			}
+			let w = list.remove(at);
+			list.insert(to, w);
+			flip(app, |app| set(app, list));
+			if let Some(i) = index_of(app, key) {
+				let root = app.widgets.slots[i].root;
+				stencil_kit::focus::focus(&mut app.ui, root);
+			}
+		},
+	}
+}
+
+/// Runs `change` to the bar with its widgets travelling from where they
+/// were to where it puts them (FLIP on
+/// [`TAB_SPRING`](super::super::tabbar::TAB_SPRING)).
+pub fn flip<R>(app: &mut Tern, change: impl FnOnce(&mut Tern) -> R) -> R {
+	let row = app.widgets.row;
+	motion::flip_keyed(
+		app,
+		FlipSpace::Container { node: row, stay_hidden: true },
+		|app: &Tern| {
+			let gap = app
+				.widgets
+				.editor
+				.as_ref()
+				.and_then(|e| e.press.as_ref()?.gap)
+				.map(|gap| (0, gap));
+			app.widgets
+				.slots
+				.iter()
+				.map(|s| (s.key, s.root))
+				.chain(gap)
+				.collect::<Vec<_>>()
+		},
+		|app, _| change(app),
+		FlipMotion::Spring(super::super::tabbar::TAB_SPRING, Fill::Backwards),
+		|_, _| {},
+	)
+}
+
+/// A press on widget `key` in the bar: in the editor a primary one arms a
+/// drag.
+pub fn press_slot(app: &mut Tern, key: u64, ev: &Event) {
+	if editing(app) {
+		press(app, Held::Slot(key), ev);
+	}
+}
+
+/// Arms a drag of `held` on press `ev`, unless it isn't a primary press
+/// (⌃ on a Mac), or holds a tile already in the bar.
+fn press(app: &mut Tern, held: Held, ev: &Event) {
+	if ev.button != PointerButton::Primary || (cfg!(target_os = "macos") && ev.mods.secondary) {
+		return;
+	}
+	let Some(ed) = app.widgets.editor.as_ref() else {
+		return;
+	};
+	let (host, placed) = match held {
+		Held::Tile(i) => (ed.gallery, ed.tiles.get(i).is_none_or(|t| t.placed)),
+		Held::Slot(_) => (app.widgets.bar, false),
+	};
+	if placed {
+		return;
+	}
+	cancel(app);
+	drag::capture(&mut app.ui, host);
+	if let Some(ed) = app.widgets.editor.as_mut() {
+		ed.press = Some(Press {
+			held,
+			at: [ev.x, ev.y],
+			arm: Arm::new([ev.x, ev.y], THRESHOLD, Axis::Both),
+			ghost: None,
+			grab: [0.0, 0.0],
+			size: [0.0, 0.0],
+			centers: Vec::new(),
+			to: None,
+			gap: None,
+		});
+	}
+}
+
+/// The pointer moved under a press: past the threshold its widget lifts,
+/// then follows, and the bar makes way where it would drop.
+fn follow(app: &mut Tern, ev: &Event) {
+	let Some(p) = app.widgets.editor.as_mut().and_then(|e| e.press.as_mut()) else {
+		return;
+	};
+	p.at = [ev.x, ev.y];
+	if p.ghost.is_none() {
+		if !p.arm.advance(p.at) {
+			return;
+		}
+		lift(app);
+	}
+	place(app);
+}
+
+/// The source element of `held`: the tile's preview, or the widget.
+fn source(app: &Tern, held: Held) -> Option<(NodeId, Option<&Face>)> {
+	match held {
+		Held::Tile(i) => {
+			let tile = app.widgets.editor.as_ref()?.tiles.get(i)?;
+			Some((tile.view, tile.face.as_ref()))
+		},
+		Held::Slot(key) => {
+			let slot = &app.widgets.slots[index_of(app, key)?];
+			Some((slot.root, slot.face.as_ref()))
+		},
+	}
+}
+
+/// Lifts the pressed widget: a copy rises under the pointer, a widget in
+/// the bar leaves its place as a gap, and the bar measures where the others
+/// stand.
+fn lift(app: &mut Tern) {
+	let Some(held) = app
+		.widgets
+		.editor
+		.as_ref()
+		.and_then(|e| e.press.as_ref())
+		.map(|p| p.held)
+	else {
+		return;
+	};
+	app.ui.deny_click();
+	let Some((node, face)) = source(app, held) else {
+		cancel(app);
+		return;
+	};
+	let face = face.cloned().unwrap_or(Face::Spacer);
+	let attr = |app: &Tern, name: &str| {
+		app.ui
+			.attr(node, name)
+			.and_then(|v| v.text().map(|t| t.into_owned()))
+			.unwrap_or_default()
+	};
+	let (widget, style) = (attr(app, "data-widget"), attr(app, "data-style"));
+	let rect = app.ui.rect(node);
+	let centers: Vec<f32> = app
+		.widgets
+		.slots
+		.iter()
+		.filter(|s| held != Held::Slot(s.key))
+		.map(|s| {
+			let r = app.ui.rect(s.root);
+			r.x + r.w / 2.0
+		})
+		.collect();
+	let to = match held {
+		Held::Slot(key) => index_of(app, key),
+		Held::Tile(_) => None,
+	};
+	let body = app.ui.body();
+	let bar = app.widgets.bar;
+	let ui = &mut app.ui;
+	let g = ui!(ui, body =>
+		<div class="wg-ghost" aria-hidden="true"><div ref=view class="wg" data-widget={widget} data-style={style}/></div>
+	);
+	draw::draw(ui, g.view, None, None, &face);
+	ui.add_class(bar, "dragging");
+	let gap = match held {
+		Held::Slot(_) => {
+			ui.add_class(node, "held");
+			None
+		},
+		Held::Tile(_) => {
+			let row = app.widgets.row;
+			let gap = ui!(ui, row => <span class="wg-gap" style="display:none"/>).root;
+			let zoom = ui.current_zoom(row).max(0.01);
+			ui.style(gap)
+				.set(Property::Width, Length::Px(rect.w / zoom));
+			Some(gap)
+		},
+	};
+	let Some(p) = app.widgets.editor.as_mut().and_then(|e| e.press.as_mut()) else {
+		return;
+	};
+	p.grab = [p.at[0] - rect.x, p.at[1] - rect.y];
+	p.size = [rect.w, rect.h];
+	p.ghost = Some((g.root, g.view));
+	p.centers = centers;
+	p.to = to;
+	p.gap = gap;
+}
+
+/// Moves the copy with the pointer and, when where it would drop changed,
+/// makes way there in the bar (or closes its gap once it is out of it).
+fn place(app: &mut Tern) {
+	let bar = app.widgets.bar;
+	let r = app.ui.rect(bar);
+	let zoom = app.ui.current_zoom(bar);
+	let Some(p) = app.widgets.editor.as_ref().and_then(|e| e.press.as_ref()) else {
+		return;
+	};
+	let Some((ghost, _)) = p.ghost else {
+		return;
+	};
+	let [x, y] = [p.at[0] - p.grab[0], p.at[1] - p.grab[1]];
+	app.ui
+		.style(ghost)
+		.text(Property::Transform, &translate(f64::from(x), f64::from(y)));
+	// Only rising off the bar takes a widget out: past either end it drops
+	// at that end.
+	let over = p.at[1] >= r.y - REACH * zoom;
+	let center = x + p.size[0] / 2.0;
+	let to = over.then(|| p.centers.iter().filter(|&&c| c < center).count());
+	app.ui.toggle_class(ghost, "out", to.is_none());
+	if to == p.to {
+		return;
+	}
+	let held = p.held;
+	let gap = p.gap;
+	flip(app, |app| {
+		let row = app.widgets.row;
+		let others: Vec<NodeId> = app
+			.widgets
+			.slots
+			.iter()
+			.filter(|s| held != Held::Slot(s.key))
+			.map(|s| s.root)
+			.collect();
+		let before = to.map(|t| others.get(t).copied().unwrap_or(app.widgets.empty));
+		let node = match held {
+			Held::Slot(key) => index_of(app, key).map(|i| app.widgets.slots[i].root),
+			Held::Tile(_) => gap,
+		};
+		let Some(node) = node else {
+			return;
+		};
+		let ui = &mut app.ui;
+		match before {
+			Some(before) => {
+				ui.insert_before(row, node, Some(before));
+				ui.remove_class(node, "out");
+				ui.style(node).clear(Property::Display);
+			},
+			None if gap == Some(node) => {
+				ui.style(node).set(Property::Display, Keyword::None);
+			},
+			None => ui.add_class(node, "out"),
+		}
+	});
+	if let Some(p) = app.widgets.editor.as_mut().and_then(|e| e.press.as_mut()) {
+		p.to = to;
+	}
+}
+
+/// The pointer let go: a lifted widget drops where the bar made way for it
+/// (a tile adds its widget there, a widget moves there), or, out of the
+/// bar, a widget is removed and a tile goes back. An unmoved press stays a
+/// click.
+fn release(app: &mut Tern) {
+	let Some(p) = app.widgets.editor.as_mut().and_then(|e| e.press.take()) else {
+		return;
+	};
+	let Some((ghost, view)) = p.ghost else {
+		return;
+	};
+	let landed = app.ui.rect(view);
+	let mut list = app.session.settings.widgets.clone();
+	let placed = match (p.held, p.to) {
+		(Held::Tile(i), Some(to)) => {
+			let entry = app
+				.widgets
+				.editor
+				.as_ref()
+				.and_then(|e| e.catalog.get(i))
+				.map(|e| e.placed.clone());
+			entry.map(|placed| {
+				list.insert(to.min(list.len()), placed);
+				to
+			})
+		},
+		(Held::Slot(key), to) => index_of(app, key).map(|at| {
+			let w = list.remove(at);
+			if let Some(to) = to {
+				list.insert(to.min(list.len()), w);
+			}
+			to.unwrap_or(usize::MAX)
+		}),
+		(Held::Tile(_), None) => None,
+	};
+	if let Some(gap) = p.gap {
+		app.ui.remove(gap);
+	}
+	app.ui.remove_class(app.widgets.bar, "dragging");
+	if let Held::Slot(key) = p.held
+		&& let Some(at) = index_of(app, key)
+	{
+		let root = app.widgets.slots[at].root;
+		app.ui.remove_class(root, "held");
+	}
+	match placed {
+		Some(to) if to != usize::MAX => {
+			set(app, list);
+			let root = app.widgets.slots.get(to).map(|s| s.root);
+			app.ui.remove(ghost);
+			if let Some(root) = root {
+				land(&mut app.ui, root, landed);
+			}
+		},
+		Some(_) => {
+			// Dragged out of the bar: removed, its copy fades where it was
+			// let go.
+			set(app, list);
+			vanish(&mut app.ui, ghost, 0.85);
+		},
+		None => vanish(&mut app.ui, ghost, 1.0),
+	}
+}
+
+/// Has widget `root` travel from where its copy was let go (`from`, window
+/// px) into its place.
+fn land(ui: &mut Ui<Tern>, root: NodeId, from: Rect) {
+	let zoom = ui.current_zoom(root).max(0.01);
+	let to = ui.rect(root);
+	let local = |r: Rect| Rect::new(r.x / zoom, r.y / zoom, r.w / zoom, r.h / zoom);
+	motion::flip_spring(
+		ui,
+		root,
+		local(from),
+		local(to),
+		super::super::tabbar::TAB_SPRING,
+		Fill::Backwards,
+	);
+}
+
+/// Fades copy `ghost` out (shrinking to `scale`) and removes it.
+fn vanish(ui: &mut Ui<Tern>, ghost: NodeId, scale: f32) {
+	ui.set_attr(ghost, "inert", true);
+	if ui.reduced_motion {
+		ui.remove(ghost);
+		return;
+	}
+	let keys = frames([
+		Frame::new().set(Property::Opacity, "1"),
+		Frame::new()
+			.set(Property::Opacity, "0")
+			.set(Property::Scale, format!("{scale}")),
+	]);
+	let anim = ui.animate(ghost, keys, timing(SINK_MS, TimingFunction::EASE, Fill::Forwards));
+	ui.on_finish(anim, move |app: &mut Tern| {
+		if app.ui.contains(ghost) {
+			app.ui.remove(ghost);
+		}
+	});
+}
+
+/// Ends a press: a lifted widget goes back to its place, a tile's gap
+/// closes, the copy fades. Returns whether a drag was under way.
+fn cancel(app: &mut Tern) -> bool {
+	let Some(p) = app.widgets.editor.as_mut().and_then(|e| e.press.take()) else {
+		return false;
+	};
+	let Some((ghost, _)) = p.ghost else {
+		return false;
+	};
+	flip(app, |app| {
+		if let Some(gap) = p.gap {
+			app.ui.remove(gap);
+		}
+		if let Held::Slot(key) = p.held
+			&& let Some(at) = index_of(app, key)
+		{
+			let root = app.widgets.slots[at].root;
+			let before = app
+				.widgets
+				.slots
+				.get(at + 1)
+				.map_or(app.widgets.empty, |s| s.root);
+			let row = app.widgets.row;
+			app.ui.insert_before(row, root, Some(before));
+			app.ui.remove_class(root, "held");
+			app.ui.remove_class(root, "out");
+		}
+	});
+	app.ui.remove_class(app.widgets.bar, "dragging");
+	vanish(&mut app.ui, ghost, 1.0);
+	true
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	fn app() -> Tern {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1100.0, 640.0, 1.0);
+		app.render();
+		app.ui.update(1000.0);
+		app
+	}
+
+	/// The editor opens an empty bar, offers every builtin by section, and
+	/// a click on a tile adds its widget once: its tile then dims.
+	#[test]
+	fn the_editor_opens_an_empty_bar_and_tiles_add_their_widget_once() {
+		let mut app = app();
+		let html = app.ui.root();
+		assert!(!app.ui.has_class(html, "tn-widgets"), "an empty bar hides");
+		edit(&mut app);
+		assert!(app.ui.has_class(html, "tn-widgets"), "the editor opens it");
+		let ed = app.widgets.editor.as_ref().expect("editor");
+		let cpu = ed
+			.catalog
+			.iter()
+			.position(|e| e.placed.id == "cpu")
+			.expect("cpu tile");
+		assert_eq!(ed.catalog[cpu].group, Group::System);
+		add(&mut app, cpu);
+		add(&mut app, cpu);
+		assert_eq!(app.session.settings.widgets, [Placed::new("cpu")]);
+		let ed = app.widgets.editor.as_ref().expect("editor");
+		assert!(ed.tiles[cpu].placed);
+		done(&mut app);
+		assert!(app.ui.has_class(html, "tn-widgets"), "a bar holding a widget stays");
+	}
+
+	/// Spaces come in any number; ⌥→ moves a widget and ⌫ removes it.
+	#[test]
+	fn keys_move_and_remove_widgets_in_the_editor() {
+		let mut app = app();
+		app.session.set_widgets(vec![
+			Placed::new("cwd"),
+			Placed::new("spacer"),
+			Placed::new("clock"),
+		]);
+		edit(&mut app);
+		let spacer = app
+			.widgets
+			.editor
+			.as_ref()
+			.and_then(|e| e.catalog.iter().position(|e| e.placed.id == "spacer"))
+			.expect("spacer tile");
+		add(&mut app, spacer);
+		let ids = |app: &Tern| {
+			app.session
+				.settings
+				.widgets
+				.iter()
+				.map(|w| w.id.clone())
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(ids(&app), ["cwd", "spacer", "clock", "spacer"]);
+		let root = app.widgets.slots[0].root;
+		app.ui.focus(root);
+		let press = |app: &mut Tern, key: Key, alt: bool| {
+			let mods = stencil_ui::Modifiers { alt, ..Default::default() };
+			let event = stencil_ui::InputEvent::KeyDown {
+				key,
+				mods,
+				repeat: false,
+				physical: Default::default(),
+			};
+			Ui::handle_input(app, event);
+		};
+		press(&mut app, Key::Right, true);
+		assert_eq!(ids(&app), ["spacer", "cwd", "clock", "spacer"]);
+		assert_eq!(app.ui.focused(), Some(root), "the moved widget keeps focus");
+		press(&mut app, Key::Backspace, false);
+		assert_eq!(ids(&app), ["spacer", "clock", "spacer"]);
+	}
+}

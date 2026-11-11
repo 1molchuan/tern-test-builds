@@ -84,8 +84,8 @@ html.dense-islands {
 			calc(var(--tn-home-clear) - var(--tn-island-gap) - var(--tn-pad-y))
 		);
 	}
-	&.tn-status .tn-stage {
-		bottom: calc(26px * var(--tn-zoom, 1) + var(--tn-island-gap) + var(--tn-sl-lift));
+	&.tn-widgets .tn-stage {
+		bottom: calc(26px * var(--tn-zoom, 1) + var(--tn-island-gap) + var(--tn-wg-lift));
 	}
 	.tn-pane {
 		padding: var(--tn-island-gap);

@@ -49,7 +49,7 @@ pub fn open(app: &mut Tern) {
 		return;
 	};
 	let tab_title = s.tab_title(tab);
-	let status = tabbar::status(s, &app.plugins);
+	let status = super::widgets::status(s);
 	let pane = s.focused();
 	let title = pane.map_or_else(|| tab_title.clone(), |p| p.label());
 	let sub = if status.place.path.is_empty() {
@@ -99,7 +99,7 @@ fn search(ui: &mut Ui<Tern>, page: NodeId) {
 /// Files, Git, Find and Note.
 fn quick_tiles(app: &mut Tern, page: NodeId) {
 	let s = &app.session;
-	let status = tabbar::status(s, &app.plugins);
+	let status = super::widgets::status(s);
 	let folder = status
 		.place
 		.label

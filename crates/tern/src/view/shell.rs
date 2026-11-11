@@ -3,8 +3,8 @@
 //!
 //! The skeleton is the ambient glow, the vertical tab column's `#sidebar`, the
 //! panel, the drag band an auto-hidden column leaves in rail and studio, the
-//! tab bar and the status line, and the phone shell's top bar and drawer; the
-//! tab column, the tab strip and the status line each paint into a retained
+//! tab bar and the widget bar, and the phone shell's top bar and drawer; the
+//! tab column, the tab strip and the widget bar each paint into a retained
 //! fragment, nested in the window's own (`<body>`).
 
 use stencil_ui::{Retention, ui};
@@ -37,6 +37,7 @@ pub fn mount(app: &mut Tern) {
 	super::sidebar::mount(app);
 	super::stage::mount(app);
 	super::tabbar::mount(app);
+	super::widgets::mount(app);
 	super::phone::mount(app);
 	super::find::mount(app);
 	super::palette::mount(app);

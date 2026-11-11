@@ -1276,7 +1276,7 @@ pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
 		frames |= view.tick(ui, doc, now, window);
 	});
 	if first_changes(app, visible) {
-		// The status line names the caret's new line.
+		// The widget bar names the caret's new line.
 		app.render();
 		frames = true;
 	}
@@ -4869,7 +4869,7 @@ impl CodeHost for Tern {
 			return;
 		}
 		super::stage::sync_heads(self);
-		super::tabbar::sync_line(self);
+		super::widgets::sync(self);
 		record_soon(self);
 	}
 

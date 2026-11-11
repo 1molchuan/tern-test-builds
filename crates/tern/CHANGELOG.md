@@ -19,6 +19,8 @@ versions (`src/changelog.rs`).
 - **Tern in the menu bar**: while sessions run, even with no window open, an icon shows what is working and what needs you; its menu jumps to a waiting pane, opens Tern and stops the sessions (macOS menu bar, Windows and KDE system trays; Settings › Sessions turns it off)
 - `tern daemon stop` ends every running program and the sessions' background process; the sessions come back the next time Tern starts
 - **ovnfs checkouts**: a repository's checkouts show in its git block and the Refs tab as working trees, with their branch, commits and uncommitted changes, instead of one remote each
+- **Widgets**: a bar along the window's foot holds the widgets you pick: the focused pane's directory, branch and last command, CPU, memory, GPU, disk, network and load, your AI providers' usage limits from omp, the agents at work, a clock and plugins' widgets, each as a bar, ring, graph or text. Edit widgets… (palette, a right-click on the bar, Settings › Appearance) opens it to drag widgets in, along and out
+- Plugins add widgets to the bar with `tern.chrome.widget`
 
 #### iOS & Android
 
@@ -30,6 +32,8 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - **Settings window**: Settings (⌘, or the new gear at the top right) opens over your terminals with every page named down its side, instead of a strip of icons at the right edge; hold a theme, or the eye at its top corner, to see through it to the terminals (computers and iPad)
+- The status line is now the widget bar: if you had it on, its widgets are already in place, and Show status line in the palette is Edit widgets…
+
 #### omp & agent chats
 
 - **A new chat opens on the horizon**: the composer starts in the middle of the pane under omp's logo, on a lit line across the pane, with startup warnings under it; when you send your first message it glides down to the bottom (Reader chat style)
@@ -51,6 +55,10 @@ versions (`src/changelog.rs`).
 
 - A bash command no longer shows dimmed while it is still streaming in
 - The caret in a question form's text field spans the whole line of text instead of sitting high and stopping at the baseline
+
+### Breaking Changes
+
+- Plugin style sheets that styled status segments with `#statusline .sl-plugin` now target `#widgetbar .wg-seg`; the segments show in the bar's Plugin segments widget
 
 ## 0.9.16
 

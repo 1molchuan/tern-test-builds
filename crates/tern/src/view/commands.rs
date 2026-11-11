@@ -295,8 +295,8 @@ pub enum Command {
 	FocusTabs,
 	/// When panes wear their headers.
 	PaneHeaders(PaneHeaders),
-	/// Show or hide the status line.
-	StatusBar,
+	/// Arrange, restyle, add and remove the widget bar's widgets.
+	EditWidgets,
 	/// Pick the layout, material and density with a live preview.
 	InterfaceStyle,
 	/// Open a tab in a directory browsed from the focused pane's.
@@ -647,7 +647,7 @@ impl Command {
 		Self::PaneHeaders(PaneHeaders::Never),
 		Self::PaneHeaders(PaneHeaders::Split),
 		Self::PaneHeaders(PaneHeaders::Always),
-		Self::StatusBar,
+		Self::EditWidgets,
 		Self::InterfaceStyle,
 		Self::Screenshot,
 		Self::Fps,
@@ -830,7 +830,7 @@ impl Command {
 			Self::PaneHeaders(PaneHeaders::Never) => "Pane headers: Never",
 			Self::PaneHeaders(PaneHeaders::Split) => "Pane headers: When split",
 			Self::PaneHeaders(PaneHeaders::Always) => "Pane headers: Always",
-			Self::StatusBar => "Show status line",
+			Self::EditWidgets => "Edit widgets…",
 			Self::InterfaceStyle => "Change interface style…",
 			Self::GotoDirectory => "Go to directory…",
 			Self::InsertPath => "Insert path…",
@@ -1085,7 +1085,7 @@ impl Command {
 			Self::PaneHeaders(PaneHeaders::Never) => "pane_headers:never",
 			Self::PaneHeaders(PaneHeaders::Split) => "pane_headers:split",
 			Self::PaneHeaders(PaneHeaders::Always) => "pane_headers:always",
-			Self::StatusBar => "status_bar",
+			Self::EditWidgets => "edit_widgets",
 			Self::InterfaceStyle => "interface_style",
 			Self::GotoDirectory => "goto_directory",
 			Self::InsertPath => "insert_path",
@@ -1339,7 +1339,7 @@ impl Command {
 			Self::TidyTabTitle => Icon::Wand,
 			Self::FocusTabs => Icon::TabsH,
 			Self::PaneHeaders(_) => Icon::Layers,
-			Self::StatusBar => Icon::Minus,
+			Self::EditWidgets => Icon::Sliders,
 			Self::InterfaceStyle => Icon::Layers,
 			Self::GotoDirectory => Icon::FolderGo,
 			Self::InsertPath => Icon::PathInsert,
@@ -1553,6 +1553,8 @@ impl Command {
 			Self::Devtools => {
 				cfg!(all(feature = "devtools", any(target_os = "macos", target_os = "linux", windows)))
 			},
+			// The phone shell has no widget bar.
+			Self::EditWidgets => !super::phone::on(app),
 			// The devtools' meter.
 			Self::Fps => cfg!(feature = "devtools"),
 			_ => true,
@@ -1566,7 +1568,6 @@ impl Command {
 			Self::PipStashAll => s.pips_hidden(),
 			Self::Tabs(tabs) => s.settings.tabs == tabs,
 			Self::PaneHeaders(heads) => s.settings.pane_headers == heads,
-			Self::StatusBar => s.status_bar(),
 			Self::SecureKeyboardEntry => s.settings.secure_keyboard_entry,
 			Self::Clawdi => s.settings.clawdi,
 			#[cfg(feature = "devtools")]
@@ -2034,7 +2035,10 @@ impl Command {
 				}
 			},
 			Self::PaneHeaders(heads) => s.set_pane_headers(heads),
-			Self::StatusBar => s.toggle_status_bar(),
+			Self::EditWidgets => {
+				palette::close(app);
+				super::widgets::edit(app);
+			},
 			Self::InterfaceStyle => {
 				picker::open_style(app);
 				return;

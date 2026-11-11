@@ -1,0 +1,446 @@
+//! What each widget shows now ([`face`]), from the session, the feeds and
+//! the plugins: one [`Face`] per placed widget, compared with the last one
+//! drawn so only a changed widget redraws.
+
+use std::fmt::Write as _;
+
+use jiff::Timestamp;
+use stencil_procs::Vitals;
+use stencil_term::status::State;
+use stencil_tern_icons::Icon;
+
+use super::{
+	Tern,
+	draw::{Act, Face, Glyph, Meter},
+	pane::Facts,
+};
+use crate::{
+	plugins::{PaneInput, WidgetDecl},
+	usage::Provider,
+	view::procs::units,
+	widgets::{Builtin, Kind, Placed, Style, USAGE_STYLES},
+};
+
+/// What computing faces reads, gathered once per sync.
+pub struct Cx<'a> {
+	/// The window.
+	pub app:   &'a Tern,
+	/// The pane widgets' facts (when a pane widget shows).
+	pub facts: Option<&'a Facts>,
+	/// The plugins' widgets (when a plugin widget shows).
+	pub decls: &'a [WidgetDecl],
+	/// The focused pane as plugins see it.
+	pub pane:  Option<PaneInput>,
+	/// The time.
+	pub now:   Timestamp,
+}
+
+/// What `placed` shows.
+pub fn face(cx: &Cx<'_>, placed: &Placed) -> Face {
+	match placed.kind() {
+		Some(Kind::Builtin(b)) => builtin(cx, b, placed.style_in(b.styles())),
+		Some(Kind::Usage(provider)) => usage(cx, provider, placed.style_in(USAGE_STYLES)),
+		Some(Kind::Plugin { plugin, widget }) => plugin_widget(cx, placed, plugin, widget),
+		None => Face::Blank(placed.id.clone()),
+	}
+}
+
+/// `face`, or for one with nothing to show now ([`Face::empty`]) a blank
+/// naming widget `placed`.
+pub fn named(app: &Tern, face: Face, placed: &Placed) -> Face {
+	if face.empty() {
+		Face::Blank(super::name(app, placed))
+	} else {
+		face
+	}
+}
+
+/// A builtin's face in `style`.
+fn builtin(cx: &Cx<'_>, b: Builtin, style: Style) -> Face {
+	let facts = cx.facts;
+	let meter = |m: Meter| Face::Meter(m, style);
+	match b {
+		Builtin::Spacer => Face::Spacer,
+		Builtin::Cwd => Face::Cwd(facts.map_or_default(|f| f.cwd.clone())),
+		Builtin::Git => Face::Git(facts.and_then(|f| f.git.clone())),
+		Builtin::Run => Face::Run(facts.map_or_default(|f| f.run.clone())),
+		Builtin::Lines | Builtin::Size => {
+			let line = facts
+				.map(|f| {
+					if b == Builtin::Lines {
+						&f.lines
+					} else {
+						&f.size
+					}
+				})
+				.cloned()
+				.unwrap_or_default();
+			meter(Meter { text: line.text, title: line.title, ..Meter::default() })
+		},
+		Builtin::Status => {
+			let segments = match &cx.pane {
+				Some(pane) if cx.app.plugins.formatters().status => cx.app.plugins.status(pane),
+				_ => Vec::new(),
+			};
+			if segments.is_empty() {
+				Face::Blank(b.name().to_owned())
+			} else {
+				Face::Segments(segments)
+			}
+		},
+		Builtin::Cpu
+		| Builtin::Memory
+		| Builtin::Gpu
+		| Builtin::Disk
+		| Builtin::Network
+		| Builtin::Load => match system(&cx.app.widgets.feeds.vitals, b) {
+			Some(m) => meter(m),
+			None => Face::Blank(b.name().to_owned()),
+		},
+		Builtin::Agents => meter(agents(cx.app)),
+		Builtin::Clock => meter(clock(cx.now)),
+	}
+}
+
+/// The share past which a meter's gauge warns, and past which it alarms.
+const fn levels(b: Builtin) -> (f32, f32) {
+	match b {
+		Builtin::Memory | Builtin::Disk => (0.85, 0.95),
+		_ => (0.8, 0.95),
+	}
+}
+
+/// `data-level` for `share` against `(warn, bad)`.
+fn level(share: f32, (warn, bad): (f32, f32)) -> Option<&'static str> {
+	if share >= bad {
+		Some("bad")
+	} else if share >= warn {
+		Some("warn")
+	} else {
+		None
+	}
+}
+
+/// `share` (0–1) as a whole percent: `33%`.
+fn percent(share: f32) -> String {
+	format!("{:.0}%", (share * 100.0).clamp(0.0, 100.0))
+}
+
+/// `part` of `whole` (0 without a whole).
+#[expect(clippy::cast_precision_loss, reason = "a meter's share")]
+fn share(part: u64, whole: u64) -> f32 {
+	if whole == 0 {
+		0.0
+	} else {
+		part as f32 / whole as f32
+	}
+}
+
+/// A system meter's face from the samples `history` (oldest first); `None`
+/// before the first sample, or where the machine can't tell (no GPU
+/// reading).
+fn system(history: &std::collections::VecDeque<Vitals>, b: Builtin) -> Option<Meter> {
+	let now = history.back()?;
+	let of = |f: fn(&Vitals) -> f32| history.iter().map(f).collect::<Vec<_>>();
+	let icon = Some(Glyph::Icon(b.icon()));
+	let m = match b {
+		Builtin::Cpu => {
+			let v = now.cpu / 100.0;
+			Meter {
+				value: Some(v),
+				series: of(|s| s.cpu / 100.0),
+				text: percent(v),
+				title: format!("CPU {} across {} cores", percent(v), now.cores),
+				level: level(v, levels(b)),
+				..Meter::default()
+			}
+		},
+		Builtin::Memory => {
+			let v = share(now.memory_used, now.memory_total);
+			Meter {
+				value: Some(v),
+				series: of(|s| share(s.memory_used, s.memory_total)),
+				text: percent(v),
+				title: format!(
+					"Memory {} in use of {} ({})",
+					units::size(now.memory_used),
+					units::size(now.memory_total),
+					percent(v)
+				),
+				level: level(v, levels(b)),
+				..Meter::default()
+			}
+		},
+		Builtin::Gpu => {
+			let v = now.gpu? / 100.0;
+			Meter {
+				value: Some(v),
+				series: of(|s| s.gpu.unwrap_or(0.0) / 100.0),
+				text: percent(v),
+				title: format!("GPU {}", percent(v)),
+				level: level(v, levels(b)),
+				..Meter::default()
+			}
+		},
+		Builtin::Disk => {
+			let v = share(now.disk_used, now.disk_total);
+			Meter {
+				value: Some(v),
+				text: percent(v),
+				title: format!(
+					"Home volume {} used of {}, {} free",
+					units::size(now.disk_used),
+					units::size(now.disk_total),
+					units::size(now.disk_total.saturating_sub(now.disk_used))
+				),
+				level: level(v, levels(b)),
+				..Meter::default()
+			}
+		},
+		Builtin::Network => {
+			// The graph scales to its busiest sample, and never below
+			// 64 KB/s, so an idle line stays low.
+			let total = |s: &Vitals| s.net_rx + s.net_tx;
+			let peak = history.iter().map(total).max().unwrap_or(0).max(64 << 10);
+			let speed = |n: u64| {
+				let rate = units::rate(n);
+				if rate.is_empty() {
+					String::from("0 B/s")
+				} else {
+					rate
+				}
+			};
+			Meter {
+				series: history.iter().map(|s| share(total(s), peak)).collect(),
+				text: format!("↓ {} ↑ {}", speed(now.net_rx), speed(now.net_tx)),
+				title: format!("Network: {} down, {} up", speed(now.net_rx), speed(now.net_tx)),
+				..Meter::default()
+			}
+		},
+		Builtin::Load => {
+			let text = now
+				.load
+				.map_or_else(|| String::from("—"), |[a, b, c]| format!("{a:.2} {b:.2} {c:.2}"));
+			Meter {
+				text,
+				title: format!("Load average over 1, 5 and 15 minutes, on {} cores", now.cores),
+				..Meter::default()
+			}
+		},
+		_ => return None,
+	};
+	Some(Meter { icon, ..m })
+}
+
+/// The Agents widget: how many agents work, wait on the user, and have
+/// results unseen, across every tab; a click focuses the one that most
+/// needs the user.
+fn agents(app: &Tern) -> Meter {
+	let (mut working, mut waiting, mut done) = (0, 0, 0);
+	let mut title = String::new();
+	let mut next: Option<(u8, u64)> = None;
+	for p in app.session.panes.iter().filter(|p| p.is_agent()) {
+		let (word, rank) = match p.state() {
+			Some(State::Blocked) => {
+				waiting += 1;
+				("waiting on you", 3)
+			},
+			Some(State::Done) => {
+				done += 1;
+				("done", 2)
+			},
+			Some(State::Working) => {
+				working += 1;
+				("working", 1)
+			},
+			_ => continue,
+		};
+		let _ = writeln!(title, "{}: {word}", p.label());
+		if next.is_none_or(|(r, _)| rank > r) {
+			next = Some((rank, p.id));
+		}
+	}
+	let mut parts = Vec::new();
+	for (n, word) in [(working, "working"), (waiting, "waiting"), (done, "done")] {
+		if n > 0 {
+			parts.push(format!("{n} {word}"));
+		}
+	}
+	let idle = parts.is_empty();
+	Meter {
+		icon: Some(Glyph::Icon(Icon::Sparkle)),
+		text: if idle {
+			String::from("No agents at work")
+		} else {
+			parts.join(" · ")
+		},
+		title: if idle {
+			String::from("No agent is working or waiting")
+		} else {
+			title.trim_end().to_owned()
+		},
+		tone: if waiting > 0 {
+			Some(String::from("accent"))
+		} else if idle {
+			Some(String::from("muted"))
+		} else {
+			None
+		},
+		click: next.map(|(_, id)| Act::Focus(id)),
+		..Meter::default()
+	}
+}
+
+/// The clock: `14:05`, the date in its tooltip. A headless run (whose clock
+/// the harness pinned) tells it in UTC, so its shots match everywhere.
+fn clock(now: Timestamp) -> Meter {
+	let tz = if stencil_ui::clock::pinned().is_some() {
+		jiff::tz::TimeZone::UTC
+	} else {
+		jiff::tz::TimeZone::system()
+	};
+	let at = now.to_zoned(tz);
+	Meter {
+		text: at.strftime("%H:%M").to_string(),
+		title: at.strftime("%A %-d %B %Y").to_string(),
+		..Meter::default()
+	}
+}
+
+/// Provider `id`'s usage widget in `style`: its logo, the fullest window's
+/// gauge, each headline window's share and time to reset (`7% 28m · 33%
+/// 4d 3h`), every window in the tooltip, and a refresh button.
+fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
+	let feeds = &cx.app.widgets.feeds;
+	let busy = feeds.fetching();
+	let icon = Some(Glyph::Named(format!("provider:{id}")));
+	let action = Some((Act::Refresh, busy));
+	let Some(report) = &feeds.usage else {
+		let (text, title) = match &feeds.failed {
+			Some(why) => (String::from("—"), why.clone()),
+			None => (String::from("…"), String::from("Reading usage from omp…")),
+		};
+		let tone = Some(String::from("muted"));
+		return Face::Meter(Meter { icon, text, title, tone, action, ..Meter::default() }, style);
+	};
+	let Some(p) = report.provider(id) else {
+		return Face::Blank(format!("{id} usage"));
+	};
+	let peak = p.peak();
+	let meter = Meter {
+		icon,
+		value: Some(peak),
+		text: usage_text(p, cx.now),
+		title: usage_title(p, cx.now, feeds.failed.as_deref()),
+		level: level(peak, (0.75, 0.9)),
+		action,
+		..Meter::default()
+	};
+	Face::Meter(meter, style)
+}
+
+/// A provider's headline windows: each one's share, then its time to reset
+/// (else its name): `7% 28m · 33% 4d 3h`.
+pub fn usage_text(p: &Provider, now: Timestamp) -> String {
+	p.headline()
+		.iter()
+		.map(|w| {
+			let when = w
+				.resets
+				.map_or_else(|| w.label.clone(), |at| crate::usage::left(at, now));
+			format!("{} {when}", percent(w.used))
+		})
+		.collect::<Vec<_>>()
+		.join(" · ")
+}
+
+/// A usage widget's tooltip: the provider, then every window (meters too)
+/// with its share, accounts and reset; `failed`: why the last refresh
+/// brought nothing new.
+fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>) -> String {
+	let mut out = format!("{} usage, as omp reports it", p.name);
+	for w in &p.windows {
+		let name = match &w.meter {
+			Some(meter) => format!("{} ({meter})", w.label),
+			None => w.label.clone(),
+		};
+		let _ = write!(out, "\n{name}: {} used", percent(w.used));
+		if w.accounts > 1 {
+			let _ = write!(out, " across {} accounts", w.accounts);
+		}
+		if let Some(at) = w.resets {
+			let _ = write!(out, ", resets in {}", crate::usage::left(at, now));
+		}
+	}
+	if let Some(why) = failed {
+		let _ = write!(out, "\nLast refresh: {why}");
+	}
+	out
+}
+
+/// Plugin `plugin`'s widget `widget`, as its `render` gives it for the
+/// focused pane.
+fn plugin_widget(cx: &Cx<'_>, placed: &Placed, plugin: &str, widget: &str) -> Face {
+	let Some(decl) = cx
+		.decls
+		.iter()
+		.find(|d| d.plugin == plugin && d.id == widget)
+	else {
+		return Face::Blank(placed.id.clone());
+	};
+	let Some(view) = cx.app.plugins.widget(plugin, widget, cx.pane.as_ref()) else {
+		return Face::Blank(decl.name.clone());
+	};
+	let meter = Meter {
+		icon: view.icon.or_else(|| decl.icon.clone()).map(Glyph::Named),
+		value: view.value,
+		series: view.series,
+		text: view.text,
+		title: view.title.unwrap_or_else(|| decl.name.clone()),
+		tone: view.tone,
+		click: view.command.map(Act::Command),
+		plugin: Some(plugin.to_owned()),
+		..Meter::default()
+	};
+	Face::Meter(meter, placed.style_in(&decl.styles))
+}
+
+#[cfg(test)]
+mod tests {
+	use std::time::Duration;
+
+	use super::*;
+	use crate::usage::Window;
+
+	fn window(label: &str, used: f32, resets: Option<Timestamp>) -> Window {
+		Window {
+			label: label.to_owned(),
+			duration: Some(Duration::from_hours(5)),
+			meter: None,
+			used,
+			resets,
+			accounts: 1,
+		}
+	}
+
+	#[test]
+	fn usage_says_each_window_by_its_reset_else_its_name() {
+		let now = Timestamp::UNIX_EPOCH;
+		let soon = now.checked_add(jiff::SignedDuration::from_mins(28)).ok();
+		let p = Provider {
+			id:      String::from("anthropic"),
+			name:    String::from("Claude"),
+			windows: vec![window("5h", 0.0, None), window("7d", 0.334, soon)],
+		};
+		assert_eq!(usage_text(&p, now), "0% 5h · 33% 28m");
+	}
+
+	#[test]
+	fn gauges_warn_then_alarm_at_their_thresholds() {
+		let cpu = levels(Builtin::Cpu);
+		assert_eq!(level(0.79, cpu), None);
+		assert_eq!(level(0.8, cpu), Some("warn"));
+		assert_eq!(level(0.95, cpu), Some("bad"));
+		assert_eq!(share(1, 0), 0.0, "an unknown total is empty, not NaN");
+	}
+}

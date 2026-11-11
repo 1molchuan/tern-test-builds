@@ -23,6 +23,6 @@ motion-at 1
 shot chrome-accessibility-preferences
 prefs close
 pane-headers always
-status-bar off
+widgets set
 motion-at 1
 shot chrome-accessibility-header-place

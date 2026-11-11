@@ -1,5 +1,4 @@
-//! The tabs of every layout, and the tab bar and status line (see
-//! [`Layout`]).
+//! The tabs of every layout, and the tab bar (see [`Layout`]).
 //!
 //! [`tab_rows`] is what a tab shows in the tab bar and the phone's drawer:
 //! its Deck icon (`deck`; where tabs are text alone, one flat icon per
@@ -25,13 +24,7 @@
 //! (`files::drag::attach_new_tab`), and tabs are dragged to new places
 //! ([`tabdrag`]). Shift-clicks and ⌘-clicks (Ctrl on PCs) pick tabs
 //! together (`.picked`), which closing closes together ([`pick`],
-//! [`close_picked`]). `#statusline` holds the focused pane's
-//! directory, last run, scrollback and size while the status bar shows
-//! ([`Session::status_bar`], `html.tn-status`). Both rebuild only when what
-//! they show changes. When the focused pane's command finishes, its line
-//! morphs into how it ended (`cargo build` → `✓ 412ms`, `.sl-say`); a
-//! command starting, a pane switch and an image's readout show at once
-//! (`.sl-run.snap`).
+//! [`close_picked`]). The strip rebuilds only when what it shows changes.
 //!
 //! In the float layout the tab pill fades while you type into a grid
 //! ([`typed`]) and returns when the pointer moves.
@@ -61,7 +54,7 @@
 use std::collections::HashMap;
 
 use stencil_kit::{
-	DotState, Kbd, Kbds, StatusBar, StatusDot, StatusSegment,
+	Kbd, Kbds,
 	motion::{
 		FlipMotion, FlipSpace, Frame, OUT, Spring, flip_keyed, frames, lerp, px, spring_frames,
 		timing, translate,
@@ -84,11 +77,7 @@ use super::{
 	keymap, menus, palette, panedrag,
 	tabdrag::{self, List},
 };
-use crate::{
-	limits::Limits,
-	session::{Session, TabColor, duration, place::Place},
-	settings::Layout,
-};
+use crate::{limits::Limits, session::TabColor, settings::Layout};
 
 /// The tabs' slides and the active fill's leading end: a critically damped
 /// spring, ω ≈ 23 rad/s (stiffness ω², damping 2ω), τ ≈ 43 ms: 90 % in
@@ -156,29 +145,6 @@ pub struct TabRow {
 	pub peer:   u32,
 }
 
-/// What the status line shows about the focused pane.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Status {
-	/// The focused pane (another pane's run state shows at once).
-	pub pane:    u64,
-	/// Working directory as the window names it.
-	pub place:   Place,
-	/// Its git summary ([`super::place::GitPart`]).
-	pub git:     Option<crate::gitinfo::Summary>,
-	/// The running command.
-	pub running: Option<String>,
-	/// The pane is [busy](crate::session::Pane::busy).
-	pub busy:    bool,
-	/// The last command: status and duration.
-	pub last:    Option<(i32, String)>,
-	/// Scrollback lines.
-	pub lines:   usize,
-	/// Grid size.
-	pub size:    (u16, u16),
-	/// The plugins' segments (`tern.chrome.status`), after the size.
-	pub plugin:  Vec<crate::plugins::Segment>,
-}
-
 /// One mounted tab button and the parts [`fill`] changes in place.
 #[derive(Clone, Copy, Debug)]
 struct Item {
@@ -221,7 +187,7 @@ struct Spot {
 	color: Option<TabColor>,
 }
 
-/// Mounted tab bar and status line refs.
+/// Mounted tab bar refs.
 #[derive(Default)]
 pub struct Tabbar {
 	/// `#tabbar`.
@@ -241,29 +207,8 @@ pub struct Tabbar {
 	prefs_open:     bool,
 	/// The tab buttons, in tab order.
 	items:          Vec<Item>,
-	/// `#statusline` directory.
-	cwd:            NodeId,
-	/// `#statusline` git part.
-	git:            super::place::GitPart,
-	/// `#statusline` run state.
-	run:            NodeId,
-	/// `.sl-run`'s live dot (collapsed, `.sl-run.idle`, unless the command
-	/// is busy).
-	dot:            NodeId,
-	/// `.sl-run`'s words: the command line, else how the last one ended.
-	say:            NodeId,
-	/// `#statusline` scrollback lines.
-	lines:          NodeId,
-	/// `#statusline` grid size.
-	size:           NodeId,
-	/// `#statusline` plugin segments.
-	plugin:         NodeId,
 	/// Tabs last shown.
 	shown:          Option<Vec<TabRow>>,
-	/// Status last shown.
-	status:         Option<Status>,
-	/// The focused image or model block's facts last shown instead.
-	facts:          Option<MediaFacts>,
 	/// `.tb-in.tn-typing` is set (float: the pill is hidden).
 	typing:         bool,
 	/// Where the pointer last moved to (viewport px): a move to the same
@@ -732,8 +677,7 @@ pub fn titlebar_height(layout: Layout, zoom: f32) -> f64 {
 	(px * f64::from(zoom)).max(MIN_TITLEBAR)
 }
 
-/// Mounts the tab bar and the status line (hidden until a layout shows
-/// them).
+/// Mounts the tab bar (hidden until a layout shows it).
 pub fn mount(app: &mut Tern) {
 	let body = app.ui.body();
 	let files = super::files::is_open(app);
@@ -783,34 +727,11 @@ pub fn mount(app: &mut Tern) {
 			</div>
 		</nav>
 	);
-	let status = StatusBar.mount(ui, body);
-	ui.set_attr(status.root, "id", "statusline");
-	ui.set_attr(status.root, "aria-label", "Focused pane");
-	let cwd = ui!(ui, status.lead => <span class="sl-cwd"/>).root;
-	let git = ui!(ui, status.lead => <span class="tn-git sl-git" style="display:none"/>).root;
-	let run = ui!(ui, status.lead =>
-		<span class="sl-run"><span ref=say class="sl-say"/></span>
-	);
-	let lines = StatusSegment::<Tern>::fact().mount(ui, status.trail).root;
-	ui.add_class(lines, "sl-n");
-	ui.set_attr(lines, "title", "Scrollback");
-	let size = StatusSegment::<Tern>::fact().mount(ui, status.trail).root;
-	ui.add_class(size, "sl-n");
-	ui.set_attr(size, "title", "Columns × rows");
-	let plugin = ui!(ui, status.trail => <span class="sl-plugins"/>).root;
-	// The strip and the status line paint into retained fragments: a change in
-	// one records it alone, and the window's own scene stays a few references.
-	// The strip, not the bar: float's strip filters its backdrop, which a root
-	// draws in the scene around it.
+	// The strip paints into a retained fragment: a change in it records it
+	// alone, and the window's own scene stays a few references. The strip,
+	// not the bar: float's strip filters its backdrop, which a root draws in
+	// the scene around it.
 	ui.set_retention(r.inner, Retention::FRAGMENT);
-	ui.set_retention(status.root, Retention::FRAGMENT);
-	let dot = StatusDot::new(DotState::Idle)
-		.title("Running")
-		.mount(ui, run.root)
-		.root;
-	ui.insert_before(run.root, dot, Some(run.say));
-	ui.add_class(run.root, "idle");
-	ui.set_attr(dot, "aria-hidden", "true");
 	let add = super::addstrip::mount(ui, r.add, r.blocks);
 	panedrag::attach_space(ui, r.add, None);
 	super::files::drag::attach_new_tab(ui, r.add);
@@ -830,14 +751,6 @@ pub fn mount(app: &mut Tern) {
 		tabs: r.tabs,
 		find: r.find,
 		prefs: r.prefs,
-		cwd,
-		git: super::place::GitPart::mount(ui, git),
-		run: run.root,
-		dot,
-		say: run.say,
-		lines,
-		size,
-		plugin,
 		add,
 		..Tabbar::default()
 	};
@@ -865,13 +778,13 @@ pub fn focus_tabs(app: &mut Tern) {
 	}
 }
 
-/// Esc with keyboard focus on a window chrome control (the tab bar, status
-/// line, tab column, a pane header, the window controls): back to the
+/// Esc with keyboard focus on a window chrome control (the tab bar, widget
+/// bar, tab column, a pane header, the window controls): back to the
 /// focused pane. False when focus is elsewhere.
 pub fn escape_chrome(app: &mut Tern) -> bool {
 	let on_chrome = app.ui.focused().is_some_and(|f| {
 		app.ui
-			.closest(f, "#tabbar,#statusline,#sidebar,.tn-head,.csd-ctl")
+			.closest(f, "#tabbar,#widgetbar,#sidebar,.tn-head,.csd-ctl")
 			.is_some()
 	});
 	if on_chrome {
@@ -952,7 +865,7 @@ fn sync_prefs(app: &mut Tern) {
 		.set_attr(tool, "aria-pressed", if open { "true" } else { "false" });
 }
 
-/// Syncs the tabs and the status line.
+/// Syncs the tabs and the widget bar.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("tabbar_sync").entered();
 	sync_find(app);
@@ -976,7 +889,7 @@ pub fn sync(app: &mut Tern) {
 		}
 		app.tabbar.shown = Some(rows);
 	}
-	sync_line(app);
+	super::widgets::sync(app);
 }
 
 /// Scrolls the strip to the active tab where its tabs overflow it (every
@@ -1011,112 +924,6 @@ fn active_shows(app: &Tern, rows: &[TabRow]) -> bool {
 fn active_root(app: &Tern, rows: &[TabRow]) -> Option<NodeId> {
 	let at = rows.iter().position(|r| r.on)?;
 	app.tabbar.items.get(at).map(|item| item.root)
-}
-
-/// What the status line shows in place of the terminal's for a focused
-/// file block's media.
-#[derive(Clone, Debug, PartialEq)]
-enum MediaFacts {
-	/// An image's.
-	Image(stencil_editor::ImageFacts),
-	/// A 3D model's.
-	Model(stencil_editor::ModelFacts),
-}
-
-/// Shows `#statusline` while the status bar is on (`html.tn-status`) and
-/// fills it: the focused pane's status, or the focused image or model
-/// block's facts.
-pub fn sync_line(app: &mut Tern) {
-	let _span = tracing::trace_span!("status_line").entered();
-	let html = app.ui.root();
-	app.ui
-		.toggle_class(html, "tn-status", app.session.status_bar());
-	if let Some(facts) = focused_media(app) {
-		if app.tabbar.facts.as_ref() != Some(&facts) {
-			match &facts {
-				MediaFacts::Image(image) => sync_image(app, image),
-				MediaFacts::Model(model) => sync_model(app, model),
-			}
-			app.tabbar.facts = Some(facts);
-			app.tabbar.status = None;
-		}
-		return;
-	}
-	let status = status(&app.session, &app.plugins);
-	if app.tabbar.status.as_ref() != Some(&status) || app.tabbar.facts.is_some() {
-		app.tabbar.facts = None;
-		sync_status(app, &status);
-		app.tabbar.status = Some(status);
-	}
-}
-
-/// The focused block's image or model facts while it shows one (the status
-/// line shows them in place of the terminal's).
-fn focused_media(app: &Tern) -> Option<MediaFacts> {
-	let view = app.session.focus_id().and_then(|id| app.stage.file(id))?;
-	view
-		.image_facts()
-		.map(MediaFacts::Image)
-		.or_else(|| view.model_facts().map(MediaFacts::Model))
-}
-
-/// Fills the status line with a model's facts: format and file size, its
-/// vertices and what it draws.
-fn sync_model(app: &mut Tern, facts: &stencil_editor::ModelFacts) {
-	let t = &app.tabbar;
-	let (cwd, git, run, dot, say) = (t.cwd, t.git, t.run, t.dot, t.say);
-	let (lines, size) = (t.lines, t.size);
-	let ui = &mut app.ui;
-	git.sync(ui, None);
-	let kind = if facts.format.is_empty() {
-		"3D model"
-	} else {
-		facts.format
-	};
-	ui.set_text(cwd, &format!("{kind} · {}", stencil_editor::human_size(facts.bytes)));
-	ui.set_attr(cwd, "title", "Format and file size");
-	ui.add_class(run, "idle");
-	ui.remove_class(run, "bad");
-	ui.remove_class(run, "ok");
-	ui.remove_class(dot, "live");
-	ui.set_attr(dot, "aria-hidden", "true");
-	ui.set_text(say, "");
-	ui.set_attr(run, "title", "");
-	if facts.format.is_empty() {
-		ui.set_text(lines, "");
-		ui.set_text(size, "");
-	} else {
-		ui.set_text(lines, &facts.vertex_count());
-		ui.set_text(size, &facts.primitives());
-	}
-}
-
-/// Fills the status line with an image's facts: the pixel under the
-/// pointer (or the frame), format and file size, dimensions and zoom.
-fn sync_image(app: &mut Tern, facts: &stencil_editor::ImageFacts) {
-	let t = &app.tabbar;
-	let (cwd, git, run, dot, say) = (t.cwd, t.git, t.run, t.dot, t.say);
-	let (lines, size) = (t.lines, t.size);
-	let ui = &mut app.ui;
-	git.sync(ui, None);
-	ui.set_text(cwd, &format!("{} · {}", facts.kind(), stencil_editor::human_size(facts.bytes)));
-	ui.set_attr(cwd, "title", "Format and file size");
-	// The readout follows the pointer: it never morphs.
-	ui.add_class(run, "snap");
-	ui.add_class(run, "idle");
-	ui.remove_class(run, "bad");
-	ui.remove_class(run, "ok");
-	ui.remove_class(dot, "live");
-	ui.set_attr(dot, "aria-hidden", "true");
-	let (text, title) = match (facts.readout(), facts.frame) {
-		(Some(readout), _) => (readout, "Pixel under the pointer  ⇧⌘C copies its color"),
-		(None, Some((at, of))) => (format!("Frame {at} / {of}"), "Frame"),
-		(None, None) => (String::new(), ""),
-	};
-	ui.set_text(say, &text);
-	ui.set_attr(run, "title", title);
-	ui.set_text(lines, &format!("{} × {}", facts.width, facts.height));
-	ui.set_text(size, &format!("{:.0}%", facts.zoom));
 }
 
 /// Marks the strip's edges that tabs hide past, every frame.
@@ -1169,32 +976,6 @@ fn set_typing(app: &mut Tern, on: bool) {
 		app.ui.toggle_class(peek, "tn-typing", on);
 		app.ui.toggle_class(app.tabbar.bar, "tn-typing", on);
 	}
-}
-
-/// The focused pane's status, with the plugins' segments for it.
-pub fn status(s: &Session, plugins: &crate::plugins::Window) -> Status {
-	s.focused().map_or_default(|p| Status {
-		pane:    p.id,
-		plugin:  if plugins.formatters().status {
-			plugins.status(&crate::plugins::PaneInput::of(s, p))
-		} else {
-			Vec::new()
-		},
-		place:   s.place(p),
-		git:     s.git_of(p.id).cloned(),
-		running: p
-			.running
-			.as_ref()
-			.map(|r| r.line.clone())
-			.filter(|l| !l.is_empty()),
-		busy:    p.busy(),
-		last:    p.last.as_ref().map(|l| (l.status, duration(l.took))),
-		lines:   p.term.as_ref().map_or_default(|t| t.screen().history_len()),
-		size:    p
-			.term
-			.as_ref()
-			.map_or_default(|t| (t.screen().cols(), t.screen().rows())),
-	})
 }
 
 /// Syncs the tab buttons with `rows` (`before`: the rows shown until now,
@@ -1762,98 +1543,6 @@ pub(super) fn end_motion(app: &mut Tern) {
 	app.ui.remove_class(app.tabbar.tabs, "flying");
 }
 
-/// Rebuilds the status line: `~/dir ⎇ main ●1  ✓ 412ms … 1204 lines  128×44`.
-fn sync_status(app: &mut Tern, s: &Status) {
-	let t = &app.tabbar;
-	let (cwd, git, run, dot, say) = (t.cwd, t.git, t.run, t.dot, t.say);
-	let (lines, size) = (t.lines, t.size);
-	// The same pane's command line morphs into how it ended; a command
-	// starting and another pane's state show at once.
-	let snap = s.running.is_some() || t.status.as_ref().is_none_or(|was| was.pane != s.pane);
-	let ui = &mut app.ui;
-	ui.set_text(cwd, &s.place.label);
-	ui.set_attr(cwd, "title", s.place.path.clone());
-	git.sync(ui, s.git.as_ref());
-	let (tone, text, title) = match (&s.running, &s.last) {
-		(Some(line), _) => (None, line.clone(), line.clone()),
-		(None, Some((0, took))) => {
-			(Some("ok"), format!("✓ {took}"), format!("Last command finished in {took}"))
-		},
-		(None, Some((status, took))) => (
-			Some("bad"),
-			format!("✗ {status} · {took}"),
-			format!("Last command failed with {status} after {took}"),
-		),
-		(None, None) => (None, String::new(), String::new()),
-	};
-	// The dot pings only while it shows; finishing, it folds away as the
-	// line morphs.
-	let live = s.running.is_some() && s.busy;
-	ui.toggle_class(run, "snap", snap);
-	ui.toggle_class(run, "idle", !live);
-	ui.toggle_class(dot, "live", live);
-	ui.set_attr(dot, "aria-hidden", if live { "false" } else { "true" });
-	ui.toggle_class(run, "ok", tone == Some("ok"));
-	ui.toggle_class(run, "bad", tone == Some("bad"));
-	ui.set_text(say, &text);
-	ui.set_attr(run, "title", title);
-	ui.set_text(lines, &match s.lines {
-		0 => String::new(),
-		1 => String::from("1 line"),
-		n => format!("{n} lines"),
-	});
-	let grid = if s.size.0 > 0 {
-		format!("{}×{}", s.size.0, s.size.1)
-	} else {
-		String::new()
-	};
-	ui.set_text(size, &grid);
-	sync_segments(app, &s.plugin);
-}
-
-/// Rebuilds the plugins' status segments: `.sl-plugin` spans (with
-/// `data-plugin` and `data-tone`), a click running a segment's command.
-fn sync_segments(app: &mut Tern, segments: &[crate::plugins::Segment]) {
-	let host = app.tabbar.plugin;
-	let ui = &mut app.ui;
-	ui.clear_children(host);
-	for segment in segments {
-		let span =
-			ui!(ui, host => <span class="sl-plugin" data-plugin={segment.plugin.clone()}/>).root;
-		if let Some(tone) = &segment.tone {
-			ui.set_attr(span, "data-tone", tone.clone());
-		}
-		if let Some(icon) = segment
-			.icon
-			.as_deref()
-			.and_then(stencil_surface::icons::named)
-		{
-			// A brand logo (`provider-*`) comes sized to its viewBox
-			// inline, not by `.ico`: the segment's CSS sizes it instead.
-			let svg = icon.mount(ui, span).root;
-			ui.style(svg).clear(Property::Width).clear(Property::Height);
-		}
-		ui.append_text(span, &segment.text);
-		let Some(command) = &segment.command else {
-			continue;
-		};
-		let action = command.parse::<keymap::Action>();
-		ui.add_class(span, "on");
-		ui.set_attr(span, "role", "button");
-		ui.set_attr(span, "title", command.clone());
-		let command = command.clone();
-		ui.on(span, EventKind::Click, move |app: &mut Tern, _| match action.clone() {
-			Ok(action) => super::keys::run(app, action),
-			Err(err) => stencil_kit::toast_level(
-				&mut app.ui,
-				stencil_kit::ToastLevel::Error,
-				"A status segment's command is unknown",
-				&format!("{command}: {err}"),
-			),
-		});
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use std::path::PathBuf;
@@ -1861,7 +1550,7 @@ mod tests {
 	use stencil_ui::{InputEvent, Modifiers, Pointer, Ui};
 
 	use super::*;
-	use crate::settings::Settings;
+	use crate::{session::Session, settings::Settings};
 
 	/// Typing fades the float pill and moving the pointer brings it back,
 	/// but not a move to where the pointer already rests: Windows repeats
@@ -1886,29 +1575,5 @@ mod tests {
 		assert!(app.tabbar.typing, "a repeated move where the pointer rests keeps it hidden");
 		to(&mut app, 302.0, 300.0);
 		assert!(!app.tabbar.typing, "moving the pointer brings it back");
-	}
-
-	/// A plugin's status segment draws a brand logo (`provider:openai`, a
-	/// 24-unit mark) as large as any other icon, not at its own 24 px.
-	#[test]
-	fn status_segment_brand_logos_take_the_icon_size() {
-		let settings = Settings { status_bar: true, ..Settings::default() };
-		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
-		app.ui.set_viewport(1280.0, 800.0, 1.0);
-		app.render();
-		let segment = |icon: &str| crate::plugins::Segment {
-			plugin:  String::from("probe"),
-			text:    String::from("label"),
-			icon:    Some(icon.to_owned()),
-			tone:    None,
-			command: None,
-		};
-		sync_segments(&mut app, &[segment("provider:openai"), segment("sparkle")]);
-		app.ui.update(1000.0);
-		let icons = app.ui.query_all(".sl-plugin svg").unwrap();
-		assert_eq!(icons.len(), 2, "both segments show an icon");
-		for icon in icons {
-			assert_eq!(app.ui.box_size(icon), stencil_ui::gfx::Size::new(12.0, 12.0));
-		}
 	}
 }

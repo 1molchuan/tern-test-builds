@@ -72,6 +72,7 @@ serves both entries.
 | `tern.chrome.tab_title`, `window_title`, `status` | no | yes | [Window](api-window.md#chrome-formatters) |
 | `tern.chrome.refresh` | no | yes | [Window](api-window.md#ternchromerefresh) |
 | `tern.chrome.program_icon` | no | yes | [Window](api-window.md#ternchromeprogram_icon) |
+| `tern.chrome.widget` | no | yes | [Window](api-window.md#ternchromewidget) |
 | `tern.files.button` | no | yes | [Window](api-window.md#ternfilesbutton) |
 | `tern.css` | no | yes | [Window](api-window.md#terncss) |
 

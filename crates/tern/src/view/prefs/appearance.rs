@@ -1,6 +1,6 @@
 //! Appearance: the theme gallery, appearance, text (fonts, line height,
 //! cell width, snapping text to pixels, thickening), the cursor's motion,
-//! interface style, panes (headers and the status line: what a pane says
+//! interface style, panes (headers and the widget bar: what a pane says
 //! about itself, the same in every layout) and the chat style.
 //!
 //! The gallery shows every omp theme (the current appearance's first) as a
@@ -28,7 +28,7 @@
 //! the window itself in that theme, scaled to a card, with Use and Copy
 //! name under it, until a choice or a press elsewhere. Styles of the window
 //! the phone shell doesn't have (layout, material, tabs, title bar, the
-//! status line, the mouse pointer) are left out there.
+//! widget bar, the mouse pointer) are left out there.
 
 use std::collections::BTreeMap;
 
@@ -228,8 +228,8 @@ pub fn build(app: &mut Tern) {
 	);
 
 	// What a pane says about itself, the same in every layout: its
-	// directory and branch have one home — the status line while it shows,
-	// else the pane headers.
+	// directory and branch have one home — the widget bar while it holds the
+	// Directory widget, else the pane headers.
 	let sec = section(app, "Panes");
 	let heads: Vec<(PaneHeaders, &str)> = PaneHeaders::ALL.iter().map(|&h| (h, h.label())).collect();
 	segmented(
@@ -237,22 +237,27 @@ pub fn build(app: &mut Tern) {
 		sec,
 		"Pane headers",
 		"The pane's title with its split, float, zoom and close buttons; never, once a tab is \
-		 split, or on every pane. Without the status line, the header also names the directory and \
-		 branch.",
+		 split, or on every pane. Unless the widget bar holds the Directory widget, the header also \
+		 names the directory and branch.",
 		&heads,
 		|s| s.pane_headers,
 		|s, v| s.pane_headers = v,
 	);
-	// The phone's top bar names the directory and branch: no status line.
+	// The phone's top bar names the directory and branch: no widget bar.
 	if !phone {
-		switch(
+		let ctl = actions(
 			app,
 			sec,
-			"Status line",
-			"The focused pane's directory and branch, last run, scrollback and size under the panes. \
-			 While it shows, pane headers keep to the title.",
-			|s| s.status_bar,
-			|s, v| s.status_bar = v,
+			"Widgets",
+			"Widgets along the window's foot: the focused pane's directory and branch, its last \
+			 command, this computer's meters, AI usage from omp, and plugins' widgets.",
+		);
+		let ui = &mut app.ui;
+		ui!(ui, ctl =>
+			<button class="btn sm" on:click={|app: &mut Tern, _| {
+				super::close(app);
+				crate::view::widgets::edit(app);
+			}}><i:sliders/>"Edit widgets…"</button>
 		);
 	}
 	switch(

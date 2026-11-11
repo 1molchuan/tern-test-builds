@@ -245,7 +245,7 @@ pub struct PaneCx<'a> {
 	pub caption:  &'a str,
 	/// The pane's directory for the composer bar
 	/// ([`stencil_surface::Env::place`]), none when the window shows it
-	/// already (the status bar, a pane header).
+	/// already (the widget bar's Directory widget, a pane header).
 	pub place:    Option<&'a Place>,
 	/// Shell code blocks offer Run ([`stencil_surface::Env::run_code`]):
 	/// the pane's program runs on this machine ([`runs::here`]).

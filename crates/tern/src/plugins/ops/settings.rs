@@ -107,7 +107,7 @@ fn meta(key: &str) -> Result<Map<String, Value>, String> {
 	if let Some(range) = effective_range(key, shape.range)? {
 		meta.insert(String::from("range"), range);
 	}
-	if shape.nullable && key != "status_bar" {
+	if shape.nullable {
 		meta.insert(String::from("nullable"), json!(true));
 	}
 	if key == "prompt_parts.layout" {
@@ -296,8 +296,17 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 			return Err(format!("Unknown cloud size `{size}`."));
 		}
 	}
-	if !value["status_bar"].is_boolean() {
-		return Err(String::from("status_bar must be a boolean"));
+	let widgets = value["widgets"]
+		.as_array()
+		.ok_or("widgets must be a list of {id, style} objects")?;
+	for widget in widgets {
+		if widget["id"].as_str().is_none_or(str::is_empty) {
+			return Err(String::from("Each widget needs a non-empty string `id`."));
+		}
+		let style = &widget["style"];
+		if !style.is_null() && crate::widgets::Style::deserialize(style).is_err() {
+			return Err(format!("Unknown widget style {style}: text, bar, ring or graph."));
+		}
 	}
 	for key in ["adjust_cell_width", "adjust_cell_height"] {
 		if stencil_termview::CellAdjust::deserialize(&value[key]).is_err() {

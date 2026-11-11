@@ -4,8 +4,8 @@ Tern plugins are Luau packages that extend and modify Tern. A plugin can add
 block types (native panes drawn from Lua), read shell commands' output as
 command lenses, react to pane lifecycle, add palette commands and key binds,
 override built-in commands, route file opens and links, format the tab bar,
-window title and status line, restyle the app with CSS, and script the window
-layout.
+window title, offer widgets to the widget bar, restyle the app with CSS, and
+script the window layout.
 
 A plugin is a folder holding a `plugin.toml` manifest and up to two Luau entry
 files. Put it under `<config>/plugins/` (or link it there with

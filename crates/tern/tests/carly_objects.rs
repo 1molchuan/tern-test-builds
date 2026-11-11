@@ -82,7 +82,7 @@ fn native_objects_preferences_sessions_and_actions() {
 		json!({"settings": {
 			"theme":"Light", "layout":"Studio", "font_size":14,
 			"font_family":"monospace", "tabs":"Vertical", "tabs_autohide":false,
-			"status_bar":false, "pane_headers":"Always", "confirm_close":"always", "material":"Solid",
+			"widgets":[], "pane_headers":"Always", "confirm_close":"always", "material":"Solid",
 			"density":"Islands", "opacity":80, "blur":20, "scrollback_lines":1200,
 			"shell":"/bin/sh", "agent_command":agent_command,
 			"new_tabs":"Home", "new_blocks":"Agent", "agent_placement":"new_tab",

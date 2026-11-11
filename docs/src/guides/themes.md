@@ -218,7 +218,7 @@ theme:
 	--tk-string: #4d7a35;
 }
 
-#statusline {
+#widgetbar {
 	letter-spacing: 0.01em;
 }
 ```

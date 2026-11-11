@@ -141,9 +141,10 @@ the command, not a second "New Slow Commands block" row.
 
 ### A status segment that ticks
 
-While the focused pane runs a command, the status line shows its program
-and how long it has been running, "cargo · 1m 12s", counting up; clicking
-it runs `plugin.longrun.show`, which opens the block.
+While the focused pane runs a command, the widget bar's Plugin segments
+widget shows its program and how long it has been running, "cargo · 1m
+12s", counting up; clicking it runs `plugin.longrun.show`, which opens the
+block.
 
 The window half keeps its own `running` table from the window's
 `command_started` and `command_finished` events: the program

@@ -347,8 +347,9 @@ A bad result is reported as a failure of the route's hook and counts as
 ## Chrome formatters
 
 Pure functions over a small input table: no `cx`, 4 ms budget, hook names
-`tab_title`, `window_title` and `status`. Each plugin has one formatter of
-each kind (a later call replaces it). Results are cached per distinct input
+`tab_title`, `window_title`, `status` and `widget <id>` (a widget's
+`render`). Each plugin has one formatter of each kind and one `render` per
+widget (a later call replaces it). Results are cached per distinct input
 (up to 256 inputs per kind, then the cache starts over) and the cache is
 cleared whenever a plugin's registrations change or a plugin calls
 [`tern.chrome.refresh`](#ternchromerefresh), so otherwise a formatter runs
@@ -428,7 +429,8 @@ type StatusSegment = {
 }
 ```
 
-Status line segments for the focused pane. Every plugin's segments show, in
+Segments for the focused pane, shown in the widget bar's **Plugin segments**
+widget (`status`) when the user placed it. Every plugin's segments show, in
 plugin order; `nil` adds none. The declaration types `cwd` as optional; the
 window always sets it, to `""` when the directory is unknown.
 
@@ -443,9 +445,9 @@ cache key; it does not infer activity for programs without shell integration.
 | `tone` | Sets `data-tone` (`"accent"`, `"muted"`, `"error"`, …) |
 | `command` | Any action name ([Built-in Actions](actions.md)), run on click |
 
-Segments render as `<span class="sl-plugin" data-plugin="<id>">` inside the
-status line, with `data-tone` when set, and class `on` and `role="button"`
-when clickable. A `command` that doesn't parse toasts "A status segment's
+Segments render as `.wg-seg[data-plugin="<id>"]` inside the `status` widget
+of `#widgetbar`, with `data-tone` when set, and class `on` and
+`role="button"` when clickable. A `command` that doesn't parse toasts "A status segment's
 command is unknown" on click. A result that isn't a list or `nil` fails with
 `a status formatter returns a list of segments or nil`.
 
@@ -456,6 +458,82 @@ tern.chrome.status(function(pane)
 	end
 	return nil
 end)
+```
+
+### `tern.chrome.widget`
+
+```lua
+tern.chrome.widget: (id: string, spec: WidgetSpec?) -> ()
+
+type WidgetSpec = {
+	name: string,
+	description: string?,
+	icon: string?,
+	styles: { "text" | "bar" | "ring" | "graph" }?,
+	render: (pane: StatusPaneInfo?) -> WidgetView?,
+}
+
+type WidgetView = {
+	text: string,
+	icon: string?,
+	tone: string?,
+	title: string?,
+	command: string?,
+	value: number?,
+	series: { number }?,
+}
+```
+
+Offers widget `id` to the widget bar along the window's foot, where it is
+`<plugin>/<id>`; the user places it from the bar's editor (palette › **Edit
+widgets…**). It is a registration, read when the call that made it returns;
+offering the same `id` again replaces the widget in place, and `nil` as
+`spec` takes it away. Widgets list by plugin id, then in the order they were
+offered.
+
+| Spec field | Meaning |
+| --- | --- |
+| `name` | The widget's name in the editor (required) |
+| `description` | A line under the name in the editor |
+| `icon` | A Tern icon name drawn before the widget |
+| `styles` | The styles the user may pick, the default first; default `{ "text" }` |
+| `render` | A formatter (required): the view for the focused pane, `nil` when none is focused |
+
+| View field | Meaning |
+| --- | --- |
+| `text` | Its text (required; may be empty) |
+| `icon` | A Tern icon name, in place of the declared one |
+| `tone` | Sets `data-tone` (`"accent"`, `"muted"`, `"error"`, …) |
+| `title` | Its tooltip |
+| `command` | Any action name ([Built-in Actions](actions.md)), run on click |
+| `value` | 0–1 (clamped; NaN reads as none): how full `bar` and `ring` draw |
+| `series` | 0–1 each (clamped), oldest first; `graph` draws the newest 120 |
+
+Every style shows `text`; `bar` and `ring` draw `value` before it, `graph`
+draws `series` as a sparkline. A widget renders as
+`#widgetbar .wg[data-widget="<plugin>/<id>"][data-plugin="<plugin>"]` with
+`data-style`, `data-tone` when set, and class `on` and `role="button"` when
+clickable; see [Chrome and Styling](../guides/chrome.md#widgets).
+
+Raises ``tern.chrome.widget: bad id `<id>` `` for an id that isn't a
+lowercase letter followed by up to 31 lowercase letters, digits and `-`, and
+``tern.chrome.widget `<id>`: `` followed by `no name`, `no render function`,
+``unknown icon `<name>` `` or ``unknown style `<word>` ``. A `render` result
+that isn't a table or `nil` fails with `a widget's render returns a view
+table or nil`; a field of the wrong type with ``a widget view's `<field>` is
+<type>``. Failures toast as `Plugin <name>: widget <id> failed`.
+
+```lua
+tern.chrome.widget("context", {
+	name = "Kube context",
+	icon = "box",
+	render = function(pane)
+		if pane == nil or pane.program ~= "kubectl" then
+			return nil
+		end
+		return { text = context, tone = "accent", command = "plugin.k8s.contexts" }
+	end,
+})
 ```
 
 ### `tern.chrome.program_icon`
@@ -496,7 +574,7 @@ tern.chrome.refresh: () -> ()
 ```
 
 Drops this window's cached results of every formatter and wakes the window,
-which redraws its tabs, status line and title on the next frame: every
+which redraws its tabs, widget bar and title on the next frame: every
 formatter runs again with the current input. Call it after data a formatter
 reads outside its input changes (an upvalue fed by a timer, a process, an
 event). Other windows keep their caches; each runs its own window half.
@@ -631,7 +709,7 @@ A plugin block's region elements (`.sf-main`, `.sf-dock`, `.sf-layer`) carry
 
 ```lua
 tern.css("status", [[
-#statusline .sl-plugin[data-plugin="k8s"] { color: var(--accent); }
+#widgetbar .wg-seg[data-plugin="k8s"] { color: var(--accent); }
 ]])
 ```
 

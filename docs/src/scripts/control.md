@@ -89,7 +89,8 @@ inactive features may be `null` or empty.
 | `tabs`, `focused`, `panes`, `sessions`, `decks`, `tabs_out` | Tabs, focused terminal, pane grid dimensions and session/navigation layout. |
 | `palette`, `palette_scope`, `find`, `menu`, `picker`, `pane_drag`, `focused_element` | Open navigation UI, search and element focus. |
 | `theme_dark`, `theme_light`, `theme_preview`, `theme` | Selected themes and preview. |
-| `layout`, `tab_orientation`, `tab_badges`, `status_bar`, `pane_headers` | Pane and tab presentation. |
+| `layout`, `tab_orientation`, `tab_badges`, `pane_headers` | Pane and tab presentation. |
+| `widgets` | The widget bar: its `ids`, whether it is `shown`, whether its editor is `editing`. |
 | `material`, `opacity`, `blur`, `glass_hud`, `density`, `viewport`, `csd` | Window appearance, viewport and decorations. |
 | `font`, `ui_font`, `font_family`, `face`, `faces` | Terminal and interface font sizes, requested family and resolved faces by style. |
 | `inbox`, `hosts`, `prefs`, `peek`, `pips`, `pip_commits`, `files` | Feature-specific state. |

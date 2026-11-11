@@ -3,7 +3,8 @@
 //! command and hands the view to the windows mirroring it, runs its
 //! `counter` block as a pane that survives a restart, relays a CLI's open
 //! to a window, and runs its hooks and spawn filter on shell panes; beside
-//! the plugins' claims, a built-in lens a window turns off reads nothing.
+//! the plugins' claims, a built-in lens a window turns off reads nothing. In
+//! a window, the fixture's window half offers a widget to the widget bar.
 #![cfg(unix)]
 
 mod checkout;
@@ -624,4 +625,120 @@ fn a_plugin_reload_answers_the_asker_and_tells_every_window() {
 		})
 	});
 	assert_eq!(told, catalog);
+}
+
+/// A window plugin checking `tern.chrome.widget`'s refusals, then offering
+/// `trend` twice (the second replaces the first in place), `gone` (taken
+/// back) and `wrong`, whose render returns a number as its text.
+const PROBE_WINDOW: &str = r#"
+local tern = require("tern")
+local function refused(id, spec, why)
+	local ok, err = pcall(tern.chrome.widget, id, spec)
+	assert(not ok and string.find(tostring(err), why, 1, true), tostring(err))
+end
+local function none() return nil end
+refused("Bad", { name = "x", render = none }, "bad id")
+refused("x", { render = none }, "no name")
+refused("x", { name = "x" }, "no render function")
+refused("x", { name = "x", styles = { "pie" }, render = none }, "unknown style `pie`")
+refused("x", { name = "x", icon = "no-such-icon", render = none }, "unknown icon")
+tern.chrome.widget("trend", { name = "First", render = none })
+tern.chrome.widget("gone", { name = "Gone", render = none })
+tern.chrome.widget("wrong", { name = "Wrong", render = function() return { text = 42 } end })
+tern.chrome.widget("gone", nil)
+tern.chrome.widget("trend", {
+	name = "Trend",
+	styles = { "graph", "text", "graph" },
+	render = function(pane)
+		local series = {}
+		for i = 1, 130 do
+			series[i] = (i - 1) / 100
+		end
+		return { text = pane and pane.cwd or "idle", series = series, value = 0 / 0 }
+	end,
+})
+"#;
+
+#[test]
+fn window_plugins_offer_widgets_that_render_for_the_bar() {
+	use stencil_tern::{
+		plugins::{self, WidgetDecl},
+		session::Session,
+		settings::Settings,
+		view::Tern,
+		widgets::Style,
+	};
+
+	let dir = tempfile::tempdir().expect("a plugins directory");
+	let fixture = checkout::crate_dir().join("../plugins/fixtures/hello");
+	copy_dir(&fixture, &dir.path().join("hello"));
+	let probe = dir.path().join("probe");
+	std::fs::create_dir_all(&probe).expect("the probe's directory");
+	let manifest = r#"
+schema = 1
+id = "probe"
+name = "Probe"
+version = "1"
+window = "window.luau"
+"#;
+	std::fs::write(probe.join("plugin.toml"), manifest).expect("a manifest");
+	std::fs::write(probe.join("window.luau"), PROBE_WINDOW).expect("a window entry");
+	plugins::use_dir(dir.path().to_path_buf());
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	plugins::reload(&mut app);
+
+	let decl = |plugin: &str, name: &str, id: &str, title: &str, styles: &[Style]| WidgetDecl {
+		plugin:      plugin.to_owned(),
+		plugin_name: name.to_owned(),
+		id:          id.to_owned(),
+		name:        title.to_owned(),
+		description: String::new(),
+		icon:        None,
+		styles:      styles.to_vec(),
+	};
+	assert_eq!(app.plugins.widgets(), [
+		WidgetDecl {
+			description: String::from("Says hello to the focused pane"),
+			icon: Some(String::from("sparkle")),
+			..decl("hello", "Hello", "greeting", "Greeting", &[Style::Bar, Style::Text])
+		},
+		decl("probe", "Probe", "trend", "Trend", &[Style::Graph, Style::Text]),
+		decl("probe", "Probe", "wrong", "Wrong", &[Style::Text]),
+	]);
+
+	let greeting = app
+		.plugins
+		.widget("hello", "greeting", None)
+		.expect("the greeting renders");
+	assert_eq!(greeting.text, "Hello, nobody", "no pane is focused");
+	assert_eq!(greeting.value, Some(1.0), "1.5 clamps to a full bar");
+	assert_eq!(greeting.command.as_deref(), Some("plugin.hello.say_hi"));
+	assert_eq!(greeting.tone.as_deref(), Some("accent"));
+
+	let trend = app
+		.plugins
+		.widget("probe", "trend", None)
+		.expect("the trend renders");
+	assert_eq!(trend.value, None, "NaN is no value");
+	assert_eq!(trend.series.len(), 120, "the newest 120 samples stay");
+	assert_eq!(trend.series[0], 0.1, "the oldest kept is the 11th");
+	assert_eq!(trend.series[119], 1.0, "1.29 clamps");
+
+	assert_eq!(app.plugins.widget("probe", "gone", None), None, "taken back");
+	assert_eq!(app.plugins.widget("probe", "wrong", None), None, "a number is no text");
+	assert_eq!(app.plugins.widget("probe", "wrong", None), None, "the failure is cached");
+	plugins::poll(&mut app);
+	let shown: Vec<String> = app
+		.ui
+		.query_all(".toast")
+		.unwrap()
+		.into_iter()
+		.map(|t| app.ui.text_content(t))
+		.collect();
+	assert!(
+		shown
+			.iter()
+			.any(|t| t.contains("Plugin Probe: widget wrong failed")),
+		"the failure toasts: {shown:?}"
+	);
 }

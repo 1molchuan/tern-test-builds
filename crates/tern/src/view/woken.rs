@@ -28,6 +28,8 @@ pub enum Source {
 	Termlinks,
 	/// Process sampler replies.
 	Procs,
+	/// The widget bar's meters and usage reports.
+	Widgets,
 	/// SQLite engine replies and file watches.
 	Sqlite,
 	/// Notebook kernels and decoded images.

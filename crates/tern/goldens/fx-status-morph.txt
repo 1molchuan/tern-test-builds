@@ -1,8 +1,8 @@
-# Status line morph: the running command's line (live dot) morphs into how it ended when it finishes,
+# Last-command widget morph: the widget bar's running command (live dot) morphs into how it ended when it finishes,
 # `build` → `✓ 2.0s` (frozen ~60, ~120 and ~180 ms in), then at rest; a failing one (`check`) ends
 # in red the same way. A command starting shows at once.
 ready
-status-bar on
+widgets classic
 run "build() { sleep 2; }; check() { sleep 2; return 1; }; clear"
 run "build"
 shot fx-status-morph-running
