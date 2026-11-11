@@ -20,11 +20,11 @@ use std::{
 	ffi::{CStr, CString, c_char, c_void},
 };
 
-use super::{
+use super::engine::{Display, Dmabuf};
+use crate::{
+	WebViewSnapshot,
 	dl::{Library, api},
-	engine::{Display, Dmabuf},
 };
-use crate::WebViewSnapshot;
 
 /// `EGLint`.
 type Int = i32;

@@ -21,22 +21,8 @@ mod x11;
 
 pub use wayland::{BufferData, Slot, WebFrame, WebSurface};
 
-use super::{
-	egl,
-	engine::{Format, Frame},
-};
-use crate::{Rect64, WebViewHole, WebViewId, WebViewLook, WebViewSnapshot};
-
-/// What the presenter asks of the page after a call.
-#[derive(Debug, Default)]
-pub struct Effects {
-	/// GPU buffers to hand back to the engine.
-	pub release:    Vec<usize>,
-	/// The page may draw its next frame.
-	pub frame_done: bool,
-	/// The frame [`Presenter::grab`] waited for.
-	pub grabbed:    Option<WebViewSnapshot>,
-}
+use super::{egl, engine::Frame};
+use crate::{Rect64, WebViewHole, WebViewId, WebViewLook, WebViewSnapshot, webengine::Effects};
 
 /// A web view's surfaces (Wayland) or child window (X11) and its frames.
 #[expect(clippy::large_enum_variant, reason = "one per web view, behind its `Rc`")]
@@ -180,20 +166,7 @@ fn still(frame: &Frame<'_>, aspect: f64) -> Option<WebViewSnapshot> {
 	let fits =
 		|width: u32, height: u32| (f64::from(width) - aspect * f64::from(height)).abs() <= 2.0;
 	match frame {
-		Frame::Shm(shm) => fits(shm.width, shm.height).then(|| {
-			let mut rgba = Vec::with_capacity(shm.width as usize * shm.height as usize * 4);
-			let opaque = shm.format == Format::Xrgb8888;
-			for row in shm
-				.data
-				.chunks(shm.stride as usize)
-				.take(shm.height as usize)
-			{
-				for px in row[..shm.width as usize * 4].as_chunks::<4>().0 {
-					rgba.extend_from_slice(&[px[2], px[1], px[0], if opaque { 255 } else { px[3] }]);
-				}
-			}
-			WebViewSnapshot { width: shm.width, height: shm.height, rgba }
-		}),
+		Frame::Shm(shm) => fits(shm.width, shm.height).then(|| shm.still()),
 		Frame::Dmabuf(dmabuf) => fits(dmabuf.width, dmabuf.height)
 			.then(|| egl::read_back(dmabuf))
 			.flatten(),

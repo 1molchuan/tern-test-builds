@@ -27,13 +27,13 @@ use super::menu;
 use super::notify;
 #[cfg(feature = "share")]
 use super::share;
-#[cfg(feature = "webview")]
-use super::webview::WebViews;
 use super::{
 	clipboard, dialog, dock, secure_input, shell, shortcuts, system,
 	view::{Deferred, StencilView},
 	window,
 };
+#[cfg(feature = "webview")]
+use super::{webview::WebViews, wpe};
 #[cfg(feature = "notifications")]
 use crate::Notification;
 #[cfg(feature = "share")]
@@ -88,6 +88,10 @@ pub struct Host {
 	/// The app's web views.
 	#[cfg(feature = "webview")]
 	webviews: WebViews,
+	/// The app's web views while the process draws them with WPE WebKit
+	/// ([`wpe::enabled`]) instead: `webviews` then stays empty.
+	#[cfg(feature = "webview")]
+	wpe:      wpe::Views,
 }
 
 impl Host {
@@ -108,6 +112,8 @@ impl Host {
 			shadow: None,
 			#[cfg(feature = "webview")]
 			webviews: WebViews::new(),
+			#[cfg(feature = "webview")]
+			wpe: wpe::Views::new(),
 		}
 	}
 
@@ -1058,7 +1064,10 @@ impl Host {
 	/// non-persistent store of its own. With a `proxy` (macOS 14 and later)
 	/// the page loads through it, in a store of the proxy's realm beside
 	/// `store` (`WKWebsiteDataStore.proxyConfigurations`); older systems
-	/// load it directly.
+	/// load it directly. An app started with `STENCIL_WEBKIT=wpe` draws its
+	/// pages with the WPE WebKit it ships instead ([`wpe`]): a layer-backed
+	/// view of the page's frames in the same place, its stores directories
+	/// of the app's own as on Linux.
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
@@ -1067,6 +1076,9 @@ impl Host {
 		store: crate::WebStore<'_>,
 		proxy: Option<crate::WebProxy<'_>>,
 	) -> WebViewId {
+		if wpe::enabled() {
+			return self.wpe.create(&self.view, url, rect.into(), store, proxy);
+		}
 		self
 			.webviews
 			.create(&self.view, url, rect.into(), store, proxy)
@@ -1077,7 +1089,11 @@ impl Host {
 	/// window's web views keeping their data there reload.
 	#[cfg(feature = "webview")]
 	pub fn clear_web_data(&mut self, store: crate::WebStore<'_>) {
-		self.webviews.clear(store, self.view.mtm());
+		if wpe::enabled() {
+			self.wpe.clear(store);
+		} else {
+			self.webviews.clear(store, self.view.mtm());
+		}
 	}
 
 	/// Runs `op` on web view `id`'s page ([`WebCall`](crate::WebCall)); the
@@ -1090,6 +1106,9 @@ impl Host {
 		call: u64,
 		op: crate::WebCall,
 	) -> Option<Result<crate::WebAnswer, String>> {
+		if wpe::enabled() {
+			return self.wpe.call(id, call, op);
+		}
 		self.webviews.call(id, call, op)
 	}
 
@@ -1097,32 +1116,52 @@ impl Host {
 	/// app's view.
 	#[cfg(feature = "webview")]
 	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
-		self.webviews.set_visible(id, visible);
+		if wpe::enabled() {
+			self.wpe.set_visible(id, visible);
+		} else {
+			self.webviews.set_visible(id, visible);
+		}
 	}
 
 	/// Loads `url` in web view `id`.
 	#[cfg(feature = "webview")]
 	pub fn webview_navigate(&mut self, id: WebViewId, url: &str) {
-		self.webviews.navigate(id, url);
+		if wpe::enabled() {
+			self.wpe.navigate(id, url);
+		} else {
+			self.webviews.navigate(id, url);
+		}
 	}
 
 	/// Moves web view `id` through its history, reloads or stops it.
 	#[cfg(feature = "webview")]
 	pub fn webview_go(&mut self, id: WebViewId, nav: WebNav) {
-		self.webviews.go(id, nav);
+		if wpe::enabled() {
+			self.wpe.go(id, nav);
+		} else {
+			self.webviews.go(id, nav);
+		}
 	}
 
 	/// Gives web view `id` keyboard focus (`true`: it becomes first
 	/// responder), or hands it back to the app's view.
 	#[cfg(feature = "webview")]
 	pub fn focus_webview(&mut self, id: WebViewId, focus: bool) {
-		self.webviews.focus(id, focus);
+		if wpe::enabled() {
+			self.wpe.focus(id, focus);
+		} else {
+			self.webviews.focus(id, focus);
+		}
 	}
 
 	/// Removes web view `id`.
 	#[cfg(feature = "webview")]
 	pub fn destroy_webview(&mut self, id: WebViewId) {
-		self.webviews.destroy(id);
+		if wpe::enabled() {
+			self.wpe.destroy(id);
+		} else {
+			self.webviews.destroy(id);
+		}
 	}
 
 	/// Moves web view `id` to `rect` (view points) and, with `look` (the CSS
@@ -1137,14 +1176,22 @@ impl Host {
 	/// `CAShapeLayer` mask.
 	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
-		self.webviews.update(id, rect.into(), look);
+		if wpe::enabled() {
+			self.wpe.update(id, rect.into(), look);
+		} else {
+			self.webviews.update(id, rect.into(), look);
+		}
 	}
 
 	/// Stacks the web views in `order`, back to front (views it leaves out
 	/// go behind), without taking any out of the window.
 	#[cfg(feature = "webview")]
 	pub fn order_webviews(&mut self, order: &[WebViewId]) {
-		self.webviews.order(&self.view, order);
+		if wpe::enabled() {
+			self.wpe.order(&self.view, order);
+		} else {
+			self.webviews.order(&self.view, order);
+		}
 	}
 
 	/// Takes a still of web view `id`'s page, delivered as
@@ -1153,7 +1200,11 @@ impl Host {
 	/// thread).
 	#[cfg(feature = "webview")]
 	pub fn webview_snapshot(&mut self, id: WebViewId) {
-		self.webviews.snapshot(id);
+		if wpe::enabled() {
+			self.wpe.snapshot(id);
+		} else {
+			self.webviews.snapshot(id);
+		}
 	}
 
 	/// Opens web view `id`'s Web Inspector in a window of its own (`None`,
@@ -1162,6 +1213,9 @@ impl Host {
 	/// macOS: `WebKit`'s inspector window, as Safari's Develop menu opens it.
 	#[cfg(feature = "webview")]
 	pub fn inspect_webview(&mut self, id: WebViewId) -> Option<crate::WebInspector> {
+		if wpe::enabled() {
+			return self.wpe.inspect(id);
+		}
 		self.webviews.inspect(id)
 	}
 

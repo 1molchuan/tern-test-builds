@@ -150,6 +150,16 @@ pub struct Target {
 }
 
 impl Target {
+	/// The target of web view `id` in `view`.
+	pub(super) fn new(id: WebViewId, view: &StencilView) -> Self {
+		Self { id, view: Weak::from(view) }
+	}
+
+	/// The app's view, while it is open.
+	pub(super) fn view(&self) -> Option<Retained<StencilView>> {
+		self.view.load()
+	}
+
 	/// The web view's id, as a number for logs.
 	#[cfg(feature = "webview-drive")]
 	pub(super) const fn id(&self) -> u64 {
@@ -591,9 +601,7 @@ impl WebView {
 			// BOOL, on preferences no view uses yet.
 			let () = unsafe { msg_send![&preferences, _setDeveloperExtrasEnabled: true] };
 		}
-		let this = mtm
-			.alloc::<Self>()
-			.set_ivars(Target { id, view: Weak::from(view) });
+		let this = mtm.alloc::<Self>().set_ivars(Target::new(id, view));
 		// SAFETY: `initWithFrame:configuration:` is WKWebView's designated
 		// initializer.
 		let web: Retained<Self> = unsafe {
@@ -621,7 +629,7 @@ impl WebView {
 				});
 			}
 		}
-		let watcher = Watcher::install(&web, Target { id, view: Weak::from(view) });
+		let watcher = Watcher::install(&web, Target::new(id, view));
 		web.load(url);
 		(web, watcher)
 	}
@@ -711,20 +719,20 @@ pub(super) fn isolated_world(mtm: MainThreadMarker) -> Retained<WKContentWorld> 
 }
 
 /// `rect` as an `NSRect` in the (flipped) view's coordinates.
-const fn frame(rect: Rect64) -> NSRect {
+pub(super) const fn frame(rect: Rect64) -> NSRect {
 	NSRect::new(NSPoint::new(rect.x, rect.y), NSSize::new(rect.width.max(0.0), rect.height.max(0.0)))
 }
 
 /// Instance variables of [`WebFrame`].
 pub struct FrameIvars {
 	/// The page takes clicks and pointer moves.
-	interactive: Cell<bool>,
+	interactive:     Cell<bool>,
 	/// The page takes the wheel.
-	wheel:       Cell<bool>,
+	wheel:           Cell<bool>,
 	/// Its place in the stacking order (higher: in front).
-	rank:        Cell<usize>,
+	pub(super) rank: Cell<usize>,
 	/// Its layer mask while holes cut it.
-	holes:       RefCell<Option<Retained<CAShapeLayer>>>,
+	holes:           RefCell<Option<Retained<CAShapeLayer>>>,
 }
 
 define_class!(
@@ -783,7 +791,7 @@ define_class!(
 
 impl WebFrame {
 	/// A clipping container for a web view, in `view`.
-	fn open(view: &StencilView) -> Retained<Self> {
+	pub(super) fn open(view: &StencilView) -> Retained<Self> {
 		let mtm = view.mtm();
 		let this = mtm.alloc::<Self>().set_ivars(FrameIvars {
 			interactive: Cell::new(true),
@@ -804,7 +812,7 @@ impl WebFrame {
 
 /// Orders two subviews of the app's view by their frames' ranks (other
 /// views first).
-unsafe extern "C-unwind" fn by_rank(
+pub(super) unsafe extern "C-unwind" fn by_rank(
 	a: NonNull<NSView>,
 	b: NonNull<NSView>,
 	_context: *mut c_void,
@@ -859,6 +867,81 @@ struct Entry {
 }
 
 impl Entry {
+	/// How the page's views are placed and styled ([`Placement`]).
+	fn placement(&self) -> Placement<'_> {
+		Placement {
+			frame:   &self.frame,
+			tilt:    &self.tilt,
+			content: &self.web,
+			rect:    self.rect.get(),
+			look:    &self.look,
+			corners: &self.corners,
+			tilted:  &self.tilted,
+		}
+	}
+
+	/// Places the container, the page's box and the web view
+	/// ([`Placement::arrange`]), a transformed page rasterized.
+	fn arrange(&self) {
+		self.placement().arrange(|shrunk| self.rasterize(shrunk));
+	}
+
+	/// Draws the page as one rasterized surface while it is transformed at
+	/// `shrunk` (its scale), else as live tiles ([`set_raster`]).
+	fn rasterize(&self, shrunk: Option<f64>) {
+		let Some(layer) = self.web.layer() else {
+			return;
+		};
+		let raster = shrunk.map(|scale| raster_scale(scale, layer.contentsScale()));
+		if raster.is_none() && self.raster.replace(None).is_none() {
+			return;
+		}
+		self.raster.set(raster);
+		set_raster(&layer, raster);
+	}
+
+	/// Applies the look ([`Placement::restyle`]), then what only `WebKit`'s
+	/// view has: its scrollbars and page zoom.
+	fn restyle(&self) {
+		self.placement().restyle();
+		let look = self.look.borrow();
+		if look.scrollbars != self.bars.get() {
+			self.bars.set(look.scrollbars);
+			self.install_scripts();
+			self.web.show_scrollbars(look.scrollbars);
+		}
+		// SAFETY: plain property accesses on the main thread.
+		unsafe {
+			if (self.web.pageZoom() - look.page_zoom).abs() > 1e-6 {
+				self.web.setPageZoom(look.page_zoom);
+			}
+		}
+	}
+}
+
+/// Where a page shows in the app's view, whatever draws it (a `WKWebView`,
+/// or the frames of a WPE WebKit page, [`super::wpe`]): its clipping
+/// container, the page's box inside it and the view drawing the page,
+/// placed and styled from its rectangle and look.
+pub(super) struct Placement<'a> {
+	/// The container: shows the part of the page its clip leaves.
+	pub frame:   &'a WebFrame,
+	/// The page's box in `frame`.
+	pub tilt:    &'a NSView,
+	/// The view drawing the page, filling `tilt`.
+	pub content: &'a NSView,
+	/// Where the page shows (view points).
+	pub rect:    Rect64,
+	/// How it shows.
+	pub look:    &'a RefCell<WebViewLook>,
+	/// `tilt`'s layer mask while its corners are uneven.
+	pub corners: &'a RefCell<Option<Retained<CAShapeLayer>>>,
+	/// `tilt`'s layer carries a transform of the page's own (as last
+	/// applied), not AppKit's scale.
+	pub tilted:  &'a Cell<bool>,
+}
+
+impl Placement<'_> {
 	/// Places the container at the part of the page that shows and the page
 	/// inside it. Moving an unclipped, untransformed page moves the
 	/// container only: the page keeps its size, so `WebKit` lays nothing out
@@ -869,9 +952,10 @@ impl Entry {
 	/// and maps clicks and the wheel into it (a page zoom would clamp text
 	/// to `WebKit`'s minimum logical font size and reflow it; a
 	/// magnification lays it out at the smaller size). A transformed page
-	/// keeps its box too, under the layer transform.
-	fn arrange(&self) {
-		let rect = self.rect.get();
+	/// keeps its box too, under the layer transform; `rasterize` gets its
+	/// scale (`None` for a flat page) once its box is placed.
+	pub fn arrange(&self, rasterize: impl FnOnce(Option<f64>)) {
+		let rect = self.rect;
 		let shown = self.shown();
 		self.frame.setFrame(frame(shown));
 		let look = self.look.borrow();
@@ -916,10 +1000,10 @@ impl Entry {
 			self.tilt.setBounds(frame(bounds));
 		}
 		let page = frame(bounds);
-		if self.web.frame() != page {
-			self.web.setFrame(page);
+		if self.content.frame() != page {
+			self.content.setFrame(page);
 		}
-		self.rasterize(shrunk);
+		rasterize(shrunk);
 		if let Some(transform) = transform
 			&& let Some(layer) = self.tilt.layer()
 		{
@@ -935,23 +1019,9 @@ impl Entry {
 		self.cut_holes();
 	}
 
-	/// Draws the page as one rasterized surface while it is transformed at
-	/// `shrunk` (its scale), else as live tiles ([`set_raster`]).
-	fn rasterize(&self, shrunk: Option<f64>) {
-		let Some(layer) = self.web.layer() else {
-			return;
-		};
-		let raster = shrunk.map(|scale| raster_scale(scale, layer.contentsScale()));
-		if raster.is_none() && self.raster.replace(None).is_none() {
-			return;
-		}
-		self.raster.set(raster);
-		set_raster(&layer, raster);
-	}
-
 	/// The part of the page's rectangle its clip leaves.
-	fn shown(&self) -> Rect64 {
-		let rect = self.rect.get();
+	pub fn shown(&self) -> Rect64 {
+		let rect = self.rect;
 		self
 			.look
 			.borrow()
@@ -960,7 +1030,7 @@ impl Entry {
 	}
 
 	/// Applies the look: opacity, pointer input, corners and holes.
-	fn restyle(&self) {
+	pub fn restyle(&self) {
 		let look = self.look.borrow();
 		self.frame.setAlphaValue(look.alpha.clamp(0.0, 1.0));
 		let iv = self.frame.ivars();
@@ -973,7 +1043,7 @@ impl Entry {
 		// The corners are in the page's own box, the web view's.
 		let radius = look.radius;
 		let even = even_corners(radius);
-		if let Some(layer) = self.web.layer() {
+		if let Some(layer) = self.content.layer() {
 			// One radius on the masked corners is all a layer's corners take;
 			// uneven radii mask the page's box instead.
 			let (radius, corners) = even.unwrap_or((0.0, 0));
@@ -981,25 +1051,14 @@ impl Entry {
 			layer.setMaskedCorners(CACornerMask(corners));
 			layer.setMasksToBounds(radius > 0.0);
 		}
-		if look.scrollbars != self.bars.get() {
-			self.bars.set(look.scrollbars);
-			self.install_scripts();
-			self.web.show_scrollbars(look.scrollbars);
-		}
-		// SAFETY: plain property accesses on the main thread.
-		unsafe {
-			if (self.web.pageZoom() - look.page_zoom).abs() > 1e-6 {
-				self.web.setPageZoom(look.page_zoom);
-			}
-		}
 		let uneven = even.is_none().then_some(radius);
-		let size = self.web.frame().size;
+		let size = self.content.frame().size;
 		drop(look);
 		if let Some(layer) = self.tilt.layer() {
 			let path = uneven.map(|radius| {
 				rounded(Rect64 { x: 0.0, y: 0.0, width: size.width, height: size.height }, radius)
 			});
-			set_mask(&layer, &self.corners, path.as_deref().map(|p| &**p));
+			set_mask(&layer, self.corners, path.as_deref().map(|p| &**p));
 		}
 		self.cut_holes();
 	}
@@ -1019,7 +1078,9 @@ impl Entry {
 		let path = holes_mask(self.shown(), &look.holes);
 		set_mask(&layer, slot, Some(&path));
 	}
+}
 
+impl Entry {
 	/// Puts the scripts every document of the page runs at its start in
 	/// place: [`SECURITY_KEY_SCRIPT`], the one hiding scrollbars while they
 	/// are hidden, then the driver's

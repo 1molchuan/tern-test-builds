@@ -2,9 +2,6 @@
 //! would reach a page goes to the app, and every question about the views
 //! has the answer of a window without one.
 
-#[cfg(feature = "sound")]
-pub mod dl;
-
 use engine::TouchPhase;
 use stencil_input::Held;
 

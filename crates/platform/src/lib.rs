@@ -268,6 +268,12 @@ mod conventions;
 #[cfg(any(target_os = "macos", target_os = "linux", windows, target_arch = "wasm32"))]
 mod custom_cursor;
 mod dialog;
+// Shared libraries loaded at run time: the web engines, Linux's sounds.
+#[cfg(any(
+	all(target_os = "linux", any(feature = "webview", feature = "sound")),
+	all(any(target_os = "macos", windows), feature = "webview")
+))]
+mod dl;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod drawables;
 #[cfg(feature = "global-input")]
@@ -357,6 +363,8 @@ mod web;
 mod webcall;
 #[cfg(all(feature = "webview", any(target_os = "macos", target_os = "linux", windows)))]
 mod webdrive;
+#[cfg(all(feature = "webview", any(target_os = "macos", target_os = "linux", windows)))]
+mod webengine;
 #[cfg(feature = "webview")]
 mod webview;
 #[cfg(windows)]

@@ -56,13 +56,15 @@ use std::{
 use stencil_input::Held;
 
 use super::{
-	dl::{Library, api},
 	engine::{Buttons, Display, Format, Frame, Input, Shm, Sink, TouchPhase, store_dir, store_dirs},
 	glib::{self, AsyncReady, GError, Glib},
 	webkit::{self, Report, View},
 };
 use crate::{
-	PointerButton, WebProxy, WebStore, WebViewSnapshot, linux::now, webview::SCRIPT_WORLD,
+	PointerButton, WebProxy, WebStore, WebViewSnapshot,
+	dl::{Library, api},
+	linux::now,
+	webview::SCRIPT_WORLD,
 };
 
 api! {

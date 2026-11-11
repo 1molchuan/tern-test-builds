@@ -19,14 +19,20 @@ use std::{
 
 use stencil_input::Held;
 
+#[cfg(target_os = "linux")]
+use super::wpe::gpu_disabled;
 use super::{
-	dl::{Library, api},
-	egl,
 	engine::{Buttons, Caps, Dmabuf, Format, Frame, Input, Plane, Shm, Sink, TouchPhase},
 	glib::{self, GError, Glib},
-	wpe::{ObjectNew, gpu_disabled},
+	now,
+	wpe::ObjectNew,
 };
-use crate::{PointerButton, linux::now};
+#[cfg(target_os = "linux")]
+use crate::linux::web::egl;
+use crate::{
+	PointerButton,
+	dl::{Library, api},
+};
 
 api! {
 	/// WPE WebKit's version.
@@ -52,7 +58,6 @@ api! {
 		fn wpe_display_get_type() -> usize;
 		fn wpe_view_get_type() -> usize;
 		fn wpe_toplevel_headless_get_type() -> usize;
-		fn wpe_buffer_dma_buf_get_type() -> usize;
 		fn wpe_buffer_shm_get_type() -> usize;
 		fn wpe_display_connect(*mut c_void, *mut *mut GError) -> c_int;
 		fn wpe_display_set_available_input_devices(*mut c_void, c_uint);
@@ -82,14 +87,22 @@ api! {
 		fn wpe_event_unref(*mut c_void);
 		fn wpe_buffer_get_width(*mut c_void) -> c_int;
 		fn wpe_buffer_get_height(*mut c_void) -> c_int;
+		fn wpe_buffer_shm_get_data(*mut c_void) -> *mut c_void;
+		fn wpe_buffer_shm_get_stride(*mut c_void) -> c_uint;
+	}
+}
+
+api! {
+	/// WPE Platform's GPU buffers (`WPEBufferDMABuf`): file descriptors, so
+	/// only its Unix builds have them.
+	struct DmabufApi {
+		fn wpe_buffer_dma_buf_get_type() -> usize;
 		fn wpe_buffer_dma_buf_get_format(*mut c_void) -> u32;
 		fn wpe_buffer_dma_buf_get_n_planes(*mut c_void) -> u32;
 		fn wpe_buffer_dma_buf_get_fd(*mut c_void, u32) -> c_int;
 		fn wpe_buffer_dma_buf_get_offset(*mut c_void, u32) -> u32;
 		fn wpe_buffer_dma_buf_get_stride(*mut c_void, u32) -> u32;
 		fn wpe_buffer_dma_buf_get_modifier(*mut c_void) -> u64;
-		fn wpe_buffer_shm_get_data(*mut c_void) -> *mut c_void;
-		fn wpe_buffer_shm_get_stride(*mut c_void) -> c_uint;
 	}
 }
 
@@ -264,8 +277,9 @@ struct Shared {
 	view_type:     usize,
 	/// `WPEToplevelHeadless`.
 	toplevel_type: usize,
-	/// `WPEBufferDMABuf`.
-	dmabuf_type:   usize,
+	/// `WPEBufferDMABuf`'s functions and type; `None` in a build without
+	/// GPU buffers (Windows).
+	dmabuf:        Option<(DmabufApi, usize)>,
 	/// `WPEBufferSHM`.
 	shm_type:      usize,
 	/// GPU buffers: the host's `EGLDisplay` and the `WPEDRMDevice` behind it
@@ -301,7 +315,13 @@ impl Platform {
 			));
 		}
 		let api = Api::load(lib)?;
+		// GPU buffers are `linux-dmabuf`s: the other hosts' frames are
+		// shared memory.
+		#[cfg(not(target_os = "linux"))]
+		let (Caps {}, wanted, gpu) = (caps, false, None);
+		#[cfg(target_os = "linux")]
 		let wanted = caps.dmabuf && !gpu_disabled();
+		#[cfg(target_os = "linux")]
 		let gpu = wanted
 			.then(|| egl::display(caps.display))
 			.flatten()
@@ -321,15 +341,19 @@ impl Platform {
 			tracing::warn!("WPE WebKit has no EGL device on the host's display, frames use shm");
 		}
 		// SAFETY: type getters.
-		let (display_parent, view_parent, toplevel_type, dmabuf_type, shm_type) = unsafe {
+		let (display_parent, view_parent, toplevel_type, shm_type) = unsafe {
 			(
 				(api.wpe_display_get_type)(),
 				(api.wpe_view_get_type)(),
 				(api.wpe_toplevel_headless_get_type)(),
-				(api.wpe_buffer_dma_buf_get_type)(),
 				(api.wpe_buffer_shm_get_type)(),
 			)
 		};
+		let dmabuf = DmabufApi::load(lib).ok().map(|gpu| {
+			// SAFETY: a type getter.
+			let kind = unsafe { (gpu.wpe_buffer_dma_buf_get_type)() };
+			(gpu, kind)
+		});
 		let view_type =
 			register(&api, view_parent, c"StencilWPEView", size_of::<ViewClass>(), view_class_init)?;
 		let display_type = register(
@@ -340,7 +364,7 @@ impl Platform {
 			display_class_init,
 		)?;
 		SHARED
-			.set(Shared { api, new, view_type, toplevel_type, dmabuf_type, shm_type, gpu })
+			.set(Shared { api, new, view_type, toplevel_type, dmabuf, shm_type, gpu })
 			.map_err(|_| String::from("WPE Platform is already set up"))?;
 		let shared = SHARED.get().ok_or("WPE Platform is not set up")?;
 		// SAFETY: the display type registered above, without properties
@@ -360,13 +384,7 @@ impl Platform {
 		unsafe {
 			(shared.api.wpe_display_set_available_input_devices)(display, MOUSE_AND_KEYBOARD);
 		}
-		tracing::debug!(
-			gpu = gpu.is_some(),
-			dmabuf = caps.dmabuf,
-			major,
-			minor,
-			"WPE Platform loaded"
-		);
+		tracing::debug!(gpu = gpu.is_some(), major, minor, "WPE Platform loaded");
 		Ok(Self { shared, display })
 	}
 
@@ -626,15 +644,17 @@ impl State {
 			// SAFETY: the reference taken for the previous frame.
 			unsafe { self.glib.unref(previous) };
 		}
-		// SAFETY: a live buffer and the types it may be.
-		let (dmabuf, shm) = unsafe {
-			(
-				(api.g_type_check_instance_is_a)(buffer, self.shared.dmabuf_type) != 0,
-				(api.g_type_check_instance_is_a)(buffer, self.shared.shm_type) != 0,
-			)
-		};
-		let handed = if dmabuf {
-			self.dmabuf(buffer);
+		// SAFETY: a live buffer and a type it may be.
+		let is = |kind: usize| unsafe { (api.g_type_check_instance_is_a)(buffer, kind) != 0 };
+		let gpu = self
+			.shared
+			.dmabuf
+			.as_ref()
+			.filter(|(_, kind)| is(*kind))
+			.map(|(gpu, _)| gpu);
+		let shm = is(self.shared.shm_type);
+		let handed = if let Some(gpu) = gpu {
+			self.dmabuf(gpu, buffer);
 			true
 		} else {
 			let copied = shm && self.shm(buffer);
@@ -657,7 +677,7 @@ impl State {
 
 	/// Hands GPU buffer `buffer` over, its destruction watched so the
 	/// presenter drops its own buffer.
-	fn dmabuf(&self, buffer: *mut c_void) {
+	fn dmabuf(&self, gpu: &DmabufApi, buffer: *mut c_void) {
 		let api = &self.shared.api;
 		let key = buffer as usize;
 		if !self.watched.borrow().contains(&key) {
@@ -673,12 +693,12 @@ impl State {
 		}
 		// SAFETY: a live `WPEBufferDMABuf` and its planes.
 		let frame = unsafe {
-			let modifier = (api.wpe_buffer_dma_buf_get_modifier)(buffer);
-			let planes = (0..(api.wpe_buffer_dma_buf_get_n_planes)(buffer).min(4))
+			let modifier = (gpu.wpe_buffer_dma_buf_get_modifier)(buffer);
+			let planes = (0..(gpu.wpe_buffer_dma_buf_get_n_planes)(buffer).min(4))
 				.map(|i| Plane {
-					fd: (api.wpe_buffer_dma_buf_get_fd)(buffer, i),
-					offset: (api.wpe_buffer_dma_buf_get_offset)(buffer, i),
-					stride: (api.wpe_buffer_dma_buf_get_stride)(buffer, i),
+					fd: (gpu.wpe_buffer_dma_buf_get_fd)(buffer, i),
+					offset: (gpu.wpe_buffer_dma_buf_get_offset)(buffer, i),
+					stride: (gpu.wpe_buffer_dma_buf_get_stride)(buffer, i),
 					modifier,
 				})
 				.collect();
@@ -686,7 +706,7 @@ impl State {
 				key,
 				width: (api.wpe_buffer_get_width)(buffer).max(0) as u32,
 				height: (api.wpe_buffer_get_height)(buffer).max(0) as u32,
-				format: (api.wpe_buffer_dma_buf_get_format)(buffer),
+				format: (gpu.wpe_buffer_dma_buf_get_format)(buffer),
 				planes,
 			}
 		};

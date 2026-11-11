@@ -9,7 +9,7 @@ authors.workspace = true
 [features]
 default = []
 # Native web views (`Host::create_webview`, `Event::WebView`).
-webview = ["dep:objc2-web-kit", "dep:webview2-com"]
+webview = ["dep:objc2-web-kit", "dep:webview2-com", "dep:xkbcommon-dl"]
 # Driving web views' pages (`Host::webview_call`, `WebCall`).
 webview-drive = ["webview", "dep:getrandom", "dep:serde_json"]
 # The camera (`camera`).
@@ -74,6 +74,8 @@ accesskit_macos.workspace = true
 aes-gcm = { workspace = true, optional = true }
 block2.workspace = true
 dispatch2.workspace = true
+# The token of a driven WPE WebKit page's frame calls (`webengine::drive`).
+getrandom = { workspace = true, optional = true }
 libc.workspace = true
 objc2.workspace = true
 objc2-app-kit = { workspace = true, features = ["objc2-uniform-type-identifiers"] }
@@ -88,6 +90,8 @@ objc2-uniform-type-identifiers.workspace = true
 objc2-user-notifications = { workspace = true, optional = true }
 objc2-web-kit = { workspace = true, optional = true }
 stencil-image.workspace = true
+# The keysyms of the keys WPE WebKit's pages get (`webengine::keys`).
+xkbcommon-dl = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-core-graphics.workspace = true
@@ -122,6 +126,8 @@ windows-sys = { workspace = true, features = [
 	"Win32_UI_Accessibility",
 ] }
 webview2-com = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
+xkbcommon-dl = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 aes-gcm = { workspace = true, optional = true }

@@ -13,11 +13,8 @@
 
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 
-use super::{
-	dl::api,
-	glib::{self, AsyncReady, GError, GList, Glib},
-};
-use crate::{WebContextMenu, WebNav, WebProxy, WebViewEvent, webview::SCRIPT_WORLD};
+use super::glib::{self, AsyncReady, GError, GList, Glib};
+use crate::{WebContextMenu, WebNav, WebProxy, WebViewEvent, dl::api, webview::SCRIPT_WORLD};
 
 api! {
 	/// The `WebKitWebView` functions both engines export.

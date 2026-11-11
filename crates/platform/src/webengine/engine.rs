@@ -1,18 +1,18 @@
-//! The two engines behind one interface: WPE WebKit ([`super::wpe`]) when
-//! it is installed and its sandbox starts, else WebKitGTK 4.1
-//! ([`super::gtk`]). Each loads once per process, on the first web view;
-//! [`Engine`] creates [`Page`]s, which hand their frames to the presenter
+//! The engines behind one interface: WPE WebKit ([`super::wpe`]: the build
+//! shipped with the app, else on Linux the system's when it is installed
+//! and its sandbox starts), else on Linux WebKitGTK 4.1
+//! (`crate::linux::web::gtk`). Each loads once per process, on the first web
+//! view; [`Engine`] creates [`Page`]s, which hand their frames to the presenter
 //! ([`Frame`]) and take input in device pixels of their frames
 //! ([`Input`]). Navigation and page reports are the shared
 //! [`View`](super::webkit::View)'s; page driving (`super::drive`) asks the
 //! engine here for what differs between them.
 //!
-//! `STENCIL_WEBKIT=wpe` or `=gtk` picks one engine (no fallback), for
-//! comparing them and for systems where one misbehaves.
+//! On Linux `STENCIL_WEBKIT=wpe` or `=gtk` picks one engine (no fallback),
+//! for comparing them and for systems where one misbehaves.
 
 use std::{
-	ffi::{CStr, c_void},
-	os::fd::RawFd,
+	ffi::{CStr, c_int, c_void},
 	path::PathBuf,
 	sync::OnceLock,
 };
@@ -21,10 +21,11 @@ use stencil_input::Held;
 
 use super::{
 	glib::Glib,
-	gtk,
 	webkit::{self, Report, View},
 	wpe,
 };
+#[cfg(target_os = "linux")]
+use crate::linux::web::gtk;
 use crate::{
 	PointerButton, WebInspector, WebNav, WebProxy, WebStore, WebViewSnapshot, webdrive::fnv,
 };
@@ -35,7 +36,8 @@ pub enum Frame<'a> {
 	/// Pixels in memory (copied before the call returns).
 	Shm(Shm<'a>),
 	/// A GPU buffer the presenter shows as is until it calls
-	/// [`Page::release`] with its key.
+	/// [`Page::release`] with its key (Linux: the other hosts offer the
+	/// engine none, so it sends shared memory).
 	Dmabuf(Dmabuf),
 }
 
@@ -63,6 +65,25 @@ pub struct Shm<'a> {
 	pub data:   &'a [u8],
 }
 
+impl Shm<'_> {
+	/// The frame as a still: premultiplied RGBA, an opaque frame's unused
+	/// byte made full alpha.
+	pub fn still(&self) -> WebViewSnapshot {
+		let mut rgba = Vec::with_capacity(self.width as usize * self.height as usize * 4);
+		let opaque = self.format == Format::Xrgb8888;
+		for row in self
+			.data
+			.chunks(self.stride as usize)
+			.take(self.height as usize)
+		{
+			for px in row[..self.width as usize * 4].as_chunks::<4>().0 {
+				rgba.extend_from_slice(&[px[2], px[1], px[0], if opaque { 255 } else { px[3] }]);
+			}
+		}
+		WebViewSnapshot { width: self.width, height: self.height, rgba }
+	}
+}
+
 /// A GPU buffer (`linux-dmabuf`): its planes stay valid until released.
 pub struct Dmabuf {
 	/// Identifies the buffer while it lives (the engine reuses it).
@@ -80,8 +101,8 @@ pub struct Dmabuf {
 /// One plane of a [`Dmabuf`].
 #[derive(Clone, Copy, Debug)]
 pub struct Plane {
-	/// Its descriptor (the engine's; duplicated by whoever keeps it).
-	pub fd:       RawFd,
+	/// Its file descriptor (the engine's; duplicated by whoever keeps it).
+	pub fd:       c_int,
 	/// Offset in bytes.
 	pub offset:   u32,
 	/// Bytes per row.
@@ -190,6 +211,7 @@ pub enum TouchPhase {
 /// The display server the host is a client of: what EGL opens on (for
 /// WPE WebKit's GPU buffers and reading them back) and which backend GDK
 /// uses (WebKitGTK).
+#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug)]
 pub enum Display {
 	/// The connection's `wl_display`.
@@ -203,23 +225,31 @@ pub enum Display {
 	},
 }
 
-/// What the host offers the engines.
+/// What the host offers the engines: on Linux its display server and
+/// whether GPU buffers can show; elsewhere frames are shared memory and
+/// there is nothing to say.
 #[derive(Clone, Copy, Debug)]
 pub struct Caps {
 	/// The display server's connection.
+	#[cfg(target_os = "linux")]
 	pub display: Display,
 	/// The presenter takes GPU buffers: the compositor imports them
 	/// (`zwp_linux_dmabuf_v1`, Wayland), or the presenter reads them back
 	/// (X11).
+	#[cfg(target_os = "linux")]
 	pub dmabuf:  bool,
 }
 
 /// The process's web engine.
-#[expect(clippy::large_enum_variant, reason = "one per process, in a static")]
+#[cfg_attr(
+	target_os = "linux",
+	expect(clippy::large_enum_variant, reason = "one per process, in a static")
+)]
 pub enum Engine {
 	/// WPE WebKit.
 	Wpe(wpe::Engine),
 	/// WebKitGTK 4.1.
+	#[cfg(target_os = "linux")]
 	Gtk(gtk::Engine),
 }
 
@@ -242,15 +272,7 @@ impl Engine {
 			.get_or_init(|| {
 				let loaded = Self::load(caps);
 				match &loaded {
-					Ok(engine) => tracing::debug!(
-						engine = if matches!(engine, Self::Wpe(_)) {
-							"wpe"
-						} else {
-							"gtk"
-						},
-						dmabuf = caps.dmabuf,
-						"web engine loaded"
-					),
+					Ok(engine) => tracing::debug!(engine = engine.name(), "web engine loaded"),
 					Err(e) => tracing::error!(error = %e, "no web engine is available"),
 				}
 				loaded
@@ -259,8 +281,24 @@ impl Engine {
 			.map_err(Clone::clone)
 	}
 
+	/// The engine's short name, for logs.
+	const fn name(&self) -> &'static str {
+		match self {
+			Self::Wpe(_) => "wpe",
+			#[cfg(target_os = "linux")]
+			Self::Gtk(_) => "gtk",
+		}
+	}
+
+	/// Loads WPE WebKit: the build shipped with the app.
+	#[cfg(not(target_os = "linux"))]
+	fn load(caps: Caps) -> Result<Self, String> {
+		wpe::Engine::load(caps).map(Self::Wpe)
+	}
+
 	/// Loads the engine `STENCIL_WEBKIT` names, else WPE WebKit, else
 	/// WebKitGTK.
+	#[cfg(target_os = "linux")]
 	fn load(caps: Caps) -> Result<Self, String> {
 		let choice = std::env::var("STENCIL_WEBKIT").unwrap_or_default();
 		let wpe = || wpe::Engine::load(caps).map(Self::Wpe);
@@ -292,6 +330,7 @@ impl Engine {
 	pub const fn glib(&'static self) -> &'static Glib {
 		match self {
 			Self::Wpe(engine) => engine.glib(),
+			#[cfg(target_os = "linux")]
 			Self::Gtk(engine) => engine.glib(),
 		}
 	}
@@ -300,6 +339,7 @@ impl Engine {
 	pub const fn webkit(&'static self) -> &'static webkit::Api {
 		match self {
 			Self::Wpe(engine) => engine.webkit(),
+			#[cfg(target_os = "linux")]
 			Self::Gtk(engine) => engine.webkit(),
 		}
 	}
@@ -309,6 +349,7 @@ impl Engine {
 	pub fn register_handler(&self, manager: *mut c_void, name: &CStr, world: Option<&CStr>) {
 		match self {
 			Self::Wpe(engine) => engine.register_handler(manager, name, world),
+			#[cfg(target_os = "linux")]
 			Self::Gtk(engine) => engine.register_handler(manager, name, world),
 		}
 	}
@@ -317,14 +358,20 @@ impl Engine {
 	pub fn unregister_handler(&self, manager: *mut c_void, name: &CStr, world: Option<&CStr>) {
 		match self {
 			Self::Wpe(engine) => engine.unregister_handler(manager, name, world),
+			#[cfg(target_os = "linux")]
 			Self::Gtk(engine) => engine.unregister_handler(manager, name, world),
 		}
 	}
 
 	/// The `JSCValue` of a `script-message-received` argument.
+	#[cfg_attr(
+		not(target_os = "linux"),
+		expect(clippy::missing_const_for_fn, reason = "WebKitGTK's unwraps it at run time")
+	)]
 	pub fn message_value(&self, argument: *mut c_void) -> *mut c_void {
 		match self {
 			Self::Wpe(_) => argument,
+			#[cfg(target_os = "linux")]
 			Self::Gtk(engine) => engine.message_value(argument),
 		}
 	}
@@ -333,6 +380,7 @@ impl Engine {
 	pub fn cookie_manager(&self, view: *mut c_void) -> *mut c_void {
 		match self {
 			Self::Wpe(engine) => engine.cookie_manager(view),
+			#[cfg(target_os = "linux")]
 			Self::Gtk(engine) => engine.cookie_manager(view),
 		}
 	}
@@ -343,6 +391,7 @@ impl Engine {
 	pub fn downloads_source(&self, view: *mut c_void) -> *mut c_void {
 		match self {
 			Self::Wpe(engine) => engine.network_session(view),
+			#[cfg(target_os = "linux")]
 			Self::Gtk(engine) => engine.web_context(view),
 		}
 	}
@@ -351,6 +400,7 @@ impl Engine {
 	pub fn allow_certificate(&self, view: *mut c_void, certificate: *mut c_void, host: &CStr) {
 		match self {
 			Self::Wpe(engine) => engine.allow_certificate(view, certificate, host),
+			#[cfg(target_os = "linux")]
 			Self::Gtk(engine) => engine.allow_certificate(view, certificate, host),
 		}
 	}
@@ -360,11 +410,16 @@ impl Engine {
 	///
 	/// # Errors
 	/// WPE WebKit has no appearance to set.
+	#[cfg_attr(
+		not(target_os = "linux"),
+		expect(unused_variables, reason = "only WebKitGTK has an appearance to set")
+	)]
 	pub fn set_dark(&self, dark: Option<bool>) -> Result<(), String> {
 		match self {
 			Self::Wpe(_) => Err(String::from(
 				"appearance: WPE WebKit has no appearance setting (WebKitGTK has: STENCIL_WEBKIT=gtk)",
 			)),
+			#[cfg(target_os = "linux")]
 			Self::Gtk(engine) => {
 				engine.set_dark(dark);
 				Ok(())
@@ -377,6 +432,7 @@ impl Engine {
 	pub fn stage_paste(&self, text: &str, html: Option<&str>) {
 		match self {
 			Self::Wpe(engine) => engine.stage_paste(text, html),
+			#[cfg(target_os = "linux")]
 			Self::Gtk(engine) => engine.stage_paste(text),
 		}
 	}
@@ -392,6 +448,7 @@ impl Engine {
 	) -> Result<Page, String> {
 		match self {
 			Self::Wpe(engine) => engine.page(store, proxy, report, sink).map(Page::Wpe),
+			#[cfg(target_os = "linux")]
 			Self::Gtk(engine) => engine.page(store, proxy, report, sink).map(Page::Gtk),
 		}
 	}
@@ -401,6 +458,7 @@ impl Engine {
 	pub fn clear(&'static self, dir: &str, then: impl FnOnce() + 'static) {
 		match self {
 			Self::Wpe(engine) => engine.clear(dir, then),
+			#[cfg(target_os = "linux")]
 			Self::Gtk(engine) => engine.clear(dir, then),
 		}
 	}
@@ -453,11 +511,29 @@ pub fn store_dirs(dir: &str) -> (Option<PathBuf>, Option<PathBuf>) {
 	(at(env.state_dir(app)), at(env.cache_dir(app)))
 }
 
+/// Removes the data and cache directories of the store kept in `dir`
+/// ([`store_dirs`]) on a background thread: how a store is erased while no
+/// engine is loaded to hold it.
+pub fn remove_store(dir: &str) {
+	let (data, cache) = store_dirs(dir);
+	tracing::debug!("removing an unused web store's directories");
+	stencil_thread::pool(stencil_thread::Qos::Background).spawn(move || {
+		for dir in [data, cache].into_iter().flatten() {
+			if let Err(e) = std::fs::remove_dir_all(&dir)
+				&& e.kind() != std::io::ErrorKind::NotFound
+			{
+				tracing::warn!(error = %e, "cannot remove website data");
+			}
+		}
+	});
+}
+
 /// One page of either engine.
 pub enum Page {
 	/// WPE WebKit's.
 	Wpe(wpe::Page),
 	/// WebKitGTK's.
+	#[cfg(target_os = "linux")]
 	Gtk(gtk::Page),
 }
 
@@ -466,6 +542,7 @@ macro_rules! each {
 	($self:ident, $page:ident => $call:expr) => {
 		match $self {
 			Self::Wpe($page) => $call,
+			#[cfg(target_os = "linux")]
 			Self::Gtk($page) => $call,
 		}
 	};
@@ -485,6 +562,10 @@ impl Page {
 	/// A snapshot of the viewport, or of the whole document (`full`), in
 	/// device px, handed to `then` (WebKitGTK only: WPE pages are captured
 	/// from their frames).
+	#[cfg_attr(
+		not(target_os = "linux"),
+		expect(unused_variables, reason = "only WebKitGTK snapshots")
+	)]
 	pub fn snapshot(
 		&self,
 		full: bool,
@@ -494,12 +575,14 @@ impl Page {
 			Self::Wpe(_) => {
 				then(Err(String::from("capture: WPE pages snapshot through their frames")));
 			},
+			#[cfg(target_os = "linux")]
 			Self::Gtk(page) => page.snapshot(full, then),
 		}
 	}
 
 	/// Prints the document to a PDF file at `path`, then calls `then`
 	/// (WebKitGTK only: WPE WebKit cannot print).
+	#[cfg_attr(not(target_os = "linux"), expect(unused_variables, reason = "only WebKitGTK prints"))]
 	pub fn print_pdf(
 		&self,
 		path: &std::path::Path,
@@ -507,15 +590,21 @@ impl Page {
 	) {
 		match self {
 			Self::Wpe(_) => then(Err(String::from("pdf: WPE WebKit cannot print"))),
+			#[cfg(target_os = "linux")]
 			Self::Gtk(page) => page.print_pdf(path, then),
 		}
 	}
 
 	/// Opens the page's Web Inspector in WebKitGTK's own window (`None`), or
 	/// says where WPE WebKit's is ([`wpe::inspector`]).
+	#[cfg_attr(
+		not(target_os = "linux"),
+		expect(clippy::unnecessary_wraps, reason = "WebKitGTK opens its own and answers nothing")
+	)]
 	pub fn inspect(&self) -> Option<WebInspector> {
 		match self {
 			Self::Wpe(_) => Some(wpe::inspector()),
+			#[cfg(target_os = "linux")]
 			Self::Gtk(page) => {
 				page.inspect();
 				None

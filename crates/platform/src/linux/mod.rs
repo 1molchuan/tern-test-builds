@@ -53,8 +53,8 @@ pub mod spelling;
 mod tray;
 mod wayland;
 #[cfg(feature = "webview")]
-mod web;
-// Without web views: a stand-in that has none (and the loader the sounds use).
+pub mod web;
+// Without web views: a stand-in that has none.
 #[cfg(not(feature = "webview"))]
 #[path = "web/off.rs"]
 mod web;

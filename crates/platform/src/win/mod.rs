@@ -133,6 +133,8 @@ mod webfile;
 #[cfg(feature = "webview")]
 mod webview;
 mod window;
+#[cfg(feature = "webview")]
+pub mod wpe;
 
 pub use host::{Host, Proxy, Window};
 pub use system::idle_seconds;

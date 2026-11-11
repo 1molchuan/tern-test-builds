@@ -20,8 +20,11 @@ use std::{
 
 use stencil_thread::{Builder, Qos};
 
-use super::web::dl::{Library, api};
-use crate::{HostError, Sound, app_identity, wav::Pcm};
+use crate::{
+	HostError, Sound, app_identity,
+	dl::{Library, api},
+	wav::Pcm,
+};
 
 /// `PA_STREAM_PLAYBACK`.
 const PLAYBACK: c_int = 1;

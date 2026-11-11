@@ -39,7 +39,7 @@ use std::{
 use stencil_encoding::hex;
 
 use super::{
-	Web, capture,
+	Clipboard, Web, capture,
 	engine::{Buttons, Engine},
 	glib::{self, GError, GList, Glib},
 	play,
@@ -48,7 +48,6 @@ use super::{
 use crate::{
 	ClipboardData, DialogKind, DownloadState, Rect64, WebAnswer, WebCall, WebCookie, WebEdit,
 	WebPageEvent, WebScript, WebViewEvent, WebWorld,
-	linux::shared::Shared,
 	webdrive::{
 		ARGS, FRAME, MESSAGE, allow_rules, eval_body, fnv, host_allowed, host_of, tagged, unique_path,
 	},
@@ -284,8 +283,8 @@ pub struct Inner {
 	source:      *mut c_void,
 	/// The web view.
 	pub web:     Weak<Web>,
-	/// The connection (for the clipboard).
-	shared:      Weak<Shared>,
+	/// The system clipboard.
+	clipboard:   Rc<dyn Clipboard>,
 	/// Where the page reports.
 	report:      Report,
 	/// The mouse buttons played input left down.
@@ -306,7 +305,7 @@ impl Driver {
 	pub fn new(
 		engine: &'static Engine,
 		web: &Rc<Web>,
-		shared: &Rc<Shared>,
+		clipboard: Rc<dyn Clipboard>,
 		report: Report,
 	) -> Option<Self> {
 		let view = web.page.borrow().as_ref()?.view().raw();
@@ -321,7 +320,7 @@ impl Driver {
 			manager,
 			source: engine.downloads_source(view),
 			web: Rc::downgrade(web),
-			shared: Rc::downgrade(shared),
+			clipboard,
 			report,
 			buttons: Cell::new(0),
 			drive: RefCell::new(Drive::default()),
@@ -959,11 +958,9 @@ impl Inner {
 				None
 			},
 			WebEdit::Paste => {
-				if let Some(shared) = self.shared.upgrade() {
-					let clip = shared.server.clipboard(&shared);
-					if let Some(text) = &clip.text {
-						self.engine.stage_paste(text, clip.html.as_deref());
-					}
+				let clip = self.clipboard.read();
+				if let Some(text) = &clip.text {
+					self.engine.stage_paste(text, clip.html.as_deref());
 				}
 				self.command(command);
 				self.after_round_trip(call);
@@ -1017,15 +1014,13 @@ impl Inner {
 					return;
 				};
 				let html = html.ok().flatten().filter(|h| !h.is_empty());
-				if let Some(shared) = this.shared.upgrade() {
-					tracing::debug!(
-						bytes = text.len(),
-						html_bytes = html.as_ref().map_or_default(String::len),
-						"web copy placed on the clipboard"
-					);
-					let data = ClipboardData { text: Some(text), html, ..ClipboardData::default() };
-					shared.server.set_clipboard(&shared, &data);
-				}
+				tracing::debug!(
+					bytes = text.len(),
+					html_bytes = html.as_ref().map_or_default(String::len),
+					"web copy placed on the clipboard"
+				);
+				let data = ClipboardData { text: Some(text), html, ..ClipboardData::default() };
+				this.clipboard.write(&data);
 				this.answer(call, Ok(WebAnswer::Done));
 			});
 		});

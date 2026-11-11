@@ -28,8 +28,10 @@
 //! [`WebViews::edit`] and the history.
 //!
 //! A page's first [`WebCall`] makes it driven ([`drive`]): scripts in the
-//! page and an isolated world, captures ([`capture`]), trusted input
-//! ([`play`]) and the page's dialogs, downloads and policies, reported as
+//! page and an isolated world, captures
+//! ([`capture`](crate::webengine::capture)), trusted input
+//! ([`play`](crate::webengine::play)) and the page's dialogs, downloads and
+//! policies, reported as
 //! [`WebPageEvent`](crate::WebPageEvent)s.
 //!
 //! Each page keeps its data in the store it was made in
@@ -39,50 +41,9 @@
 //! Everything a page reports is queued and delivered by the window's next
 //! turn of the loop, never from inside the engine or an app callback.
 
-#[cfg(feature = "webview-drive")]
-mod capture;
-pub mod dl;
-#[cfg(feature = "webview-drive")]
-mod drive;
-mod egl;
-#[cfg_attr(
-	not(feature = "webview-drive"),
-	allow(dead_code, reason = "the engines' page-driving calls serve only `drive`")
-)]
-pub mod engine;
-#[cfg_attr(
-	not(feature = "webview-drive"),
-	allow(dead_code, reason = "the engines' page-driving calls serve only `drive`")
-)]
-pub mod glib;
-#[cfg_attr(
-	not(feature = "webview-drive"),
-	allow(dead_code, reason = "the engines' page-driving calls serve only `drive`")
-)]
-mod gtk;
-#[cfg_attr(
-	not(feature = "webview-drive"),
-	allow(dead_code, reason = "DOM key strokes serve only `play`")
-)]
-mod keys;
-#[cfg(feature = "webview-drive")]
-mod play;
-#[cfg_attr(
-	not(feature = "webview-drive"),
-	allow(dead_code, reason = "frame grabs serve only `capture`")
-)]
+pub mod egl;
+pub mod gtk;
 pub mod present;
-#[cfg_attr(
-	not(feature = "webview-drive"),
-	allow(dead_code, reason = "the engines' page-driving calls serve only `drive`")
-)]
-mod webkit;
-#[cfg_attr(
-	not(feature = "webview-drive"),
-	allow(dead_code, reason = "the engines' page-driving calls serve only `drive`")
-)]
-mod wpe;
-mod wpe_platform;
 
 use std::{
 	cell::{Cell, RefCell},
@@ -100,11 +61,15 @@ use super::{
 	shared::{Shared, Touch},
 	window::Win,
 };
+#[cfg(feature = "webview-drive")]
+use crate::webengine::{Clipboard, drive};
+pub use crate::webengine::{Web, engine};
 use crate::{
 	ClipboardData, Cursor, EditCommand, Event, Point64, PointerButton, Rect64, WebInspector, WebNav,
-	WebProxy, WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
+	WebProxy, WebStore, WebViewEvent, WebViewId, WebViewLook,
 	conventions::{MultiClick, Press},
 	linux::now,
+	webengine::{glib, keys, webkit},
 };
 #[cfg(feature = "webview-drive")]
 use crate::{WebAnswer, WebCall};
@@ -123,87 +88,24 @@ const BUTTONS: [(u32, PointerButton, Buttons); 5] = [
 /// Events the pages reported, waiting for the loop.
 type Queue = Rc<RefCell<Vec<(WebViewId, WebViewEvent)>>>;
 
-/// What a frame the presenter grabbed goes to.
-type Grabbed = Box<dyn FnOnce(WebViewSnapshot)>;
+/// The system clipboard a driven page's Edit commands use: the display
+/// server's, while its connection lasts.
+#[cfg(feature = "webview-drive")]
+struct SystemClipboard(Weak<Shared>);
 
-/// One web view: its page (none when no engine loads) and its surfaces.
-pub struct Web {
-	/// The id the app knows it by.
-	id:       WebViewId,
-	/// The directory of the persistent store its page keeps its data in
-	/// ([`engine::store_dir`]); `None`: a private one of its own.
-	store:    Option<String>,
-	/// The directory of the store its page's proxied one sits beside
-	/// ([`engine::proxied_name`]), erased with it; `None` for a page
-	/// loading directly.
-	family:   Option<String>,
-	/// The page.
-	page:     RefCell<Option<Page>>,
-	/// Its surfaces.
-	present:  RefCell<Presenter>,
-	/// Shown by the app.
-	visible:  Cell<bool>,
-	/// What the page was last laid out at: CSS px and device scale.
-	layout:   Cell<(u32, u32, f64)>,
-	/// The page has keyboard focus.
-	focused:  Cell<bool>,
-	/// Its driver, from the first call on.
-	#[cfg(feature = "webview-drive")]
-	driver:   RefCell<Option<drive::Driver>>,
-	/// What the frame the presenter grabs goes to.
-	grabbing: RefCell<Option<Grabbed>>,
-}
-
-impl Web {
-	/// Gives the page keyboard focus or takes it away.
-	fn set_focused(&self, focused: bool) {
-		self.focused.set(focused);
-		self.with_page(|page| page.set_focused(focused));
+#[cfg(feature = "webview-drive")]
+impl Clipboard for SystemClipboard {
+	fn read(&self) -> ClipboardData {
+		self
+			.0
+			.upgrade()
+			.map_or_default(|shared| shared.server.clipboard(&shared))
 	}
 
-	/// Runs `f` with the page, if it has one.
-	fn with_page(&self, f: impl FnOnce(&Page)) {
-		if let Ok(page) = self.page.try_borrow()
-			&& let Some(page) = page.as_ref()
-		{
-			f(page);
+	fn write(&self, data: &ClipboardData) {
+		if let Some(shared) = self.0.upgrade() {
+			shared.server.set_clipboard(&shared, data);
 		}
-	}
-
-	/// Carries out what the presenter asked of the page, and hands a grabbed
-	/// frame on.
-	fn apply(&self, effects: present::Effects) {
-		self.with_page(|page| {
-			for key in effects.release {
-				page.release(key);
-			}
-			if effects.frame_done {
-				page.frame_done();
-			}
-		});
-		if let Some(still) = effects.grabbed {
-			let then = self.grabbing.take();
-			if let Some(then) = then {
-				then(still);
-			}
-		}
-	}
-
-	/// Device px of the page's frames per window point.
-	fn density(&self) -> (f64, f64) {
-		let page = self.present.borrow().page();
-		let (width, height, scale) = self.layout.get();
-		(
-			f64::from(width) * scale / page.width.max(1.0),
-			f64::from(height) * scale / page.height.max(1.0),
-		)
-	}
-
-	/// `pos` (window points) in device px of the page's frames.
-	fn to_page(&self, pos: Point64) -> (f64, f64) {
-		let page = self.present.borrow().page();
-		let (sx, sy) = self.density();
-		((pos.x - page.x) * sx, (pos.y - page.y) * sy)
 	}
 }
 
@@ -431,17 +333,7 @@ impl WebViews {
 			return;
 		};
 		let Some(engine) = Engine::loaded() else {
-			let (data, cache) = engine::store_dirs(&dir);
-			tracing::debug!("removing an unused web store's directories");
-			stencil_thread::pool(stencil_thread::Qos::Background).spawn(move || {
-				for dir in [data, cache].into_iter().flatten() {
-					if let Err(e) = std::fs::remove_dir_all(&dir)
-						&& e.kind() != std::io::ErrorKind::NotFound
-					{
-						tracing::warn!(error = %e, "cannot remove website data");
-					}
-				}
-			});
+			engine::remove_store(&dir);
 			return;
 		};
 		let erased: Vec<(String, Vec<Weak<Web>>)> = {
@@ -499,7 +391,8 @@ impl WebViews {
 		if web.driver.borrow().is_none() {
 			let events = Rc::clone(&self.events);
 			let report = Box::new(move |event| events.borrow_mut().push((id, event)));
-			let Some(driver) = drive::Driver::new(engine, &web, &win.shared, report) else {
+			let clipboard = Rc::new(SystemClipboard(Rc::downgrade(&win.shared)));
+			let Some(driver) = drive::Driver::new(engine, &web, clipboard, report) else {
 				tracing::warn!(id = id.0, "cannot start driving a web view");
 				return Some(Err(String::from("the page did not load")));
 			};
@@ -1185,46 +1078,14 @@ fn sink(web: &Rc<Web>) -> Sink {
 /// look's page box (else the rectangle over its zoom) over its page zoom,
 /// drawn at the window's scale times both zooms.
 fn relayout(win: &Win, web: &Web) {
-	let (rect, look) = {
-		let present = web.present.borrow();
-		(present.page(), present.look().clone())
-	};
-	let zoom = if look.zoom > 0.0 { look.zoom } else { 1.0 };
-	let page_zoom = if look.page_zoom > 0.0 {
-		look.page_zoom
-	} else {
-		1.0
-	};
-	let (css_w, css_h) = if look.size.w > 0.0 && look.size.h > 0.0 {
-		(f64::from(look.size.w), f64::from(look.size.h))
-	} else {
-		(rect.width / zoom, rect.height / zoom)
-	};
-	let (css_w, css_h) = (css_w / page_zoom, css_h / page_zoom);
-	let layout = (
-		css_w.round().max(1.0) as u32,
-		css_h.round().max(1.0) as u32,
-		win.scale() * zoom * page_zoom,
-	);
-	if web.layout.replace(layout) != layout {
-		web.with_page(|page| page.resize(layout.0, layout.1, layout.2));
-	}
+	let look = web.present.borrow().look().clone();
+	web.relayout(&look, win.scale());
 }
 
 /// Stops driving `web`'s page, destroys its surfaces, then the page.
 fn close(web: &Web) {
-	#[cfg(feature = "webview-drive")]
-	if let Some(driver) = web.driver.take() {
-		driver.close();
-	}
-	web.grabbing.take();
 	let release = web.present.borrow_mut().destroy();
-	web.with_page(|page| {
-		for key in release {
-			page.release(key);
-		}
-	});
-	drop(web.page.take());
+	web.close(release);
 }
 
 /// X11: the server exposed child window `window` of a page: its frame goes

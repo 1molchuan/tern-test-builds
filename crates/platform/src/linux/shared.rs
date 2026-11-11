@@ -16,8 +16,6 @@ use stencil_input::Held;
 
 #[cfg(not(feature = "webview"))]
 use super::web::WebViewId;
-#[cfg(feature = "webview")]
-use super::web::glib::Glib;
 use super::{
 	keyboard::Keyboard,
 	now, wayland,
@@ -30,6 +28,8 @@ use crate::GlobalInput;
 use crate::WebViewId;
 #[cfg(feature = "tray")]
 use crate::menu::Command;
+#[cfg(feature = "webview")]
+use crate::webengine::glib::Glib;
 use crate::{App, ClipboardData, DragData, DragOps, DropOp, Event, Image, Point64, WindowOptions};
 
 /// Client-side key repeat of the key held last.

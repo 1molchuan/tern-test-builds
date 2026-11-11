@@ -1,0 +1,934 @@
+//! Web views drawn by WPE WebKit ([`crate::webengine`]) instead of the
+//! system's `WKWebView`: the engine the app ships, the same on every desktop
+//! host. An app started with `STENCIL_WEBKIT=wpe` uses it for all its web
+//! views ([`enabled`]); the calls are [`super::webview::WebViews`]' own.
+//!
+//! A page renders offscreen in its web process and hands each frame over as
+//! shared memory. [`PageView`], a layer-backed view, shows the frames
+//! ([`Presenter`]) and takes the page's input from `AppKit`: the mouse and
+//! the wheel while the pointer is over it, the keyboard while it is first
+//! responder. It sits where a `WKWebView` would, in the same clipping
+//! container under the same look ([`Placement`]), so stacking, clips,
+//! corners, opacity, holes and transforms are the system engine's.
+//!
+//! Keys: plain keys go to the page as WPE key events (the US position of
+//! the key and the keysym of what it types). ⌘ chords pass the app's view
+//! first, as for a `WKWebView`; the Edit menu's Cut, Copy, Paste and Select
+//! All reach the view as actions and run the page's editing commands, with
+//! the system clipboard carried to and from the engine's own. Pages get no
+//! input method composition (committed text only, as typed keys).
+//!
+//! The engine's GLib main context runs on the main thread without a loop of
+//! its own ([`Pump`]): a helper thread waits on its descriptors and timer,
+//! and the main queue dispatches what became ready.
+
+use std::{
+	cell::{Cell, RefCell},
+	ffi::c_void,
+	rc::{Rc, Weak},
+	sync::LazyLock,
+};
+
+use dispatch2::DispatchQueue;
+use objc2::{
+	AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+	rc::Retained,
+	runtime::{AnyObject, NSObject},
+};
+use objc2_app_kit::{
+	NSEvent, NSEventModifierFlags, NSResponder, NSTrackingArea, NSTrackingAreaOptions, NSView,
+};
+use objc2_core_foundation::{CFData, CFRetained};
+use objc2_core_graphics::{
+	CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
+	CGImageByteOrderInfo, kCGColorSpaceSRGB,
+};
+use objc2_foundation::{NSProcessInfo, NSRect};
+use objc2_quartz_core::{CAShapeLayer, CATransaction, kCAGravityResize};
+use stencil_input::Held;
+
+use super::{
+	clipboard, input,
+	view::StencilView,
+	webview::{Placement, Target, WebFrame, by_rank},
+};
+#[cfg(feature = "webview-drive")]
+use crate::webengine::{Clipboard, drive};
+use crate::{
+	ClipboardData, PointerButton, Rect64, WebInspector, WebNav, WebProxy, WebStore, WebViewEvent,
+	WebViewId, WebViewLook, WebViewSnapshot, keycodes,
+	layers::pixels,
+	webengine::{
+		Effects, Web,
+		engine::{self, Buttons, Caps, Engine, Format, Frame, Input, Shm, Sink},
+		keys,
+		pump::Pump,
+	},
+};
+#[cfg(feature = "webview-drive")]
+use crate::{WebAnswer, WebCall};
+
+/// Whether this process draws its web views with WPE WebKit rather than
+/// `WKWebView`: it was started with `STENCIL_WEBKIT=wpe`.
+pub fn enabled() -> bool {
+	static ENABLED: LazyLock<bool> =
+		LazyLock::new(|| std::env::var_os("STENCIL_WEBKIT").is_some_and(|engine| engine == "wpe"));
+	*ENABLED
+}
+
+/// Seconds on the clock of `NSEvent.timestamp` (since the system started).
+pub fn now() -> f64 {
+	NSProcessInfo::processInfo().systemUptime()
+}
+
+// ----------------------------------------------------------- presenter
+
+/// Where a page shows: its frames as the contents of its view's layer.
+pub struct Presenter {
+	/// The view.
+	view:  Retained<PageView>,
+	/// The page's rectangle (view points).
+	page:  Rect64,
+	/// The frame shown, for stills.
+	shown: Option<CFRetained<CGImage>>,
+	/// Frames are read instead of shown until one of this aspect (width
+	/// over height) comes ([`grab`](Self::grab)).
+	grab:  Option<f64>,
+}
+
+impl Presenter {
+	/// The page's rectangle (view points).
+	pub const fn page(&self) -> Rect64 {
+		self.page
+	}
+
+	/// Reads the page's next frames instead of showing them (the one shown
+	/// stays) until one of `aspect` (width over height, within 2 px) comes,
+	/// which goes out as [`Effects::grabbed`]; `None` shows frames again.
+	pub const fn grab(&mut self, aspect: Option<f64>) {
+		self.grab = aspect;
+	}
+
+	/// Shows a new frame of the page (or reads it, [`grab`](Self::grab)).
+	/// The page may draw its next at once: the engine paces itself.
+	pub fn frame(&mut self, frame: Frame<'_>) -> Effects {
+		let _span = tracing::trace_span!("web_present").entered();
+		let done = Effects { frame_done: true, ..Effects::default() };
+		let Frame::Shm(shm) = frame else {
+			// No GPU buffers were offered, so the engine sends none.
+			return done;
+		};
+		if let Some(aspect) = self.grab {
+			let fits = (f64::from(shm.width) - aspect * f64::from(shm.height)).abs() <= 2.0;
+			return Effects { grabbed: fits.then(|| shm.still()), ..done };
+		}
+		let Some(image) = image(&shm) else {
+			return done;
+		};
+		if let Some(layer) = self.view.layer() {
+			let contents: &AnyObject = image.as_ref();
+			CATransaction::begin();
+			CATransaction::setDisableActions(true);
+			// SAFETY: a layer takes a `CGImage` as its contents.
+			unsafe { layer.setContents(Some(contents)) };
+			CATransaction::commit();
+		}
+		self.shown = Some(image);
+		done
+	}
+
+	/// A still of the frame shown; `None` before the first.
+	pub fn snapshot(&self) -> Option<WebViewSnapshot> {
+		self.shown.as_deref().and_then(pixels)
+	}
+}
+
+/// `shm`'s pixels as an image for a layer (copied: the frame's memory is
+/// the engine's again once the call returns).
+fn image(shm: &Shm<'_>) -> Option<CFRetained<CGImage>> {
+	let rows = shm.stride as usize * shm.height as usize;
+	let data = CFData::from_bytes(shm.data.get(..rows)?);
+	let provider = CGDataProvider::with_cf_data(Some(&data))?;
+	// SAFETY: immutable CoreGraphics color-space name constant.
+	let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
+	// Blue first in memory: 32-bit little-endian pixels, alpha (or the
+	// unused byte) in the high one.
+	let alpha = match shm.format {
+		Format::Argb8888 => CGImageAlphaInfo::PremultipliedFirst,
+		Format::Xrgb8888 => CGImageAlphaInfo::NoneSkipFirst,
+	};
+	let info = CGBitmapInfo(alpha.0 | CGImageByteOrderInfo::Order32Little.0);
+	// SAFETY: `data` holds `height` rows of `stride` bytes of 32-bit pixels
+	// in `space`, and the provider keeps it alive.
+	unsafe {
+		CGImage::new(
+			shm.width as usize,
+			shm.height as usize,
+			8,
+			32,
+			shm.stride as usize,
+			Some(&space),
+			info,
+			Some(&provider),
+			std::ptr::null(),
+			false,
+			CGColorRenderingIntent::RenderingIntentDefault,
+		)
+	}
+}
+
+// ---------------------------------------------------------------- view
+
+/// Instance variables of [`PageView`].
+pub struct PageIvars {
+	/// Where the page reports to.
+	target:  Target,
+	/// The web view it shows (set once it exists).
+	web:     RefCell<Weak<Web>>,
+	/// Mouse buttons held over the page.
+	buttons: Cell<Buttons>,
+}
+
+define_class!(
+	// SAFETY:
+	// - NSView may be subclassed; it is main-thread-only, declared below.
+	// - `PageView` does not implement `Drop`.
+	#[unsafe(super(NSView, NSResponder, NSObject))]
+	#[thread_kind = MainThreadOnly]
+	#[ivars = PageIvars]
+	pub struct PageView;
+
+	// SAFETY: the method signatures match `NSView`'s and `NSResponder`'s.
+	impl PageView {
+		#[unsafe(method(isFlipped))]
+		fn is_flipped(&self) -> bool {
+			true
+		}
+
+		#[unsafe(method(acceptsFirstResponder))]
+		fn accepts_first_responder(&self) -> bool {
+			true
+		}
+
+		#[unsafe(method(acceptsFirstMouse:))]
+		fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+			true
+		}
+
+		#[unsafe(method(becomeFirstResponder))]
+		fn become_first_responder(&self) -> bool {
+			self.focused(true);
+			true
+		}
+
+		#[unsafe(method(resignFirstResponder))]
+		fn resign_first_responder(&self) -> bool {
+			self.focused(false);
+			true
+		}
+
+		#[unsafe(method(mouseDown:))]
+		fn mouse_down(&self, event: &NSEvent) {
+			self.button(event, PointerButton::Primary, true);
+		}
+
+		#[unsafe(method(mouseUp:))]
+		fn mouse_up(&self, event: &NSEvent) {
+			self.button(event, PointerButton::Primary, false);
+		}
+
+		#[unsafe(method(rightMouseDown:))]
+		fn right_mouse_down(&self, event: &NSEvent) {
+			self.button(event, PointerButton::Secondary, true);
+		}
+
+		#[unsafe(method(rightMouseUp:))]
+		fn right_mouse_up(&self, event: &NSEvent) {
+			self.button(event, PointerButton::Secondary, false);
+		}
+
+		#[unsafe(method(otherMouseDown:))]
+		fn other_mouse_down(&self, event: &NSEvent) {
+			if let Some(button) = input::other_button(event) {
+				self.button(event, button, true);
+			}
+		}
+
+		#[unsafe(method(otherMouseUp:))]
+		fn other_mouse_up(&self, event: &NSEvent) {
+			if let Some(button) = input::other_button(event) {
+				self.button(event, button, false);
+			}
+		}
+
+		#[unsafe(method(mouseMoved:))]
+		fn mouse_moved(&self, event: &NSEvent) {
+			self.motion(event);
+		}
+
+		#[unsafe(method(mouseDragged:))]
+		fn mouse_dragged(&self, event: &NSEvent) {
+			self.motion(event);
+		}
+
+		#[unsafe(method(rightMouseDragged:))]
+		fn right_mouse_dragged(&self, event: &NSEvent) {
+			self.motion(event);
+		}
+
+		#[unsafe(method(otherMouseDragged:))]
+		fn other_mouse_dragged(&self, event: &NSEvent) {
+			self.motion(event);
+		}
+
+		#[unsafe(method(mouseExited:))]
+		fn mouse_exited(&self, _event: &NSEvent) {
+			if self.ivars().buttons.get() == 0 {
+				self.feed(&Input::Leave);
+			}
+		}
+
+		#[unsafe(method(scrollWheel:))]
+		fn scroll_wheel(&self, event: &NSEvent) {
+			let Some(web) = self.web() else {
+				return;
+			};
+			let (x, y) = self.at(&web, event);
+			let (dx, dy, _) = input::scroll_delta(event);
+			let (sx, sy) = web.density();
+			let held = held(event.modifierFlags());
+			web.with_page(|page| {
+				page.input(&Input::Scroll { x, y, dx: dx * sx, dy: dy * sy, held });
+			});
+		}
+
+		#[unsafe(method(keyDown:))]
+		fn key_down(&self, event: &NSEvent) {
+			self.key(event, true);
+		}
+
+		#[unsafe(method(keyUp:))]
+		fn key_up(&self, event: &NSEvent) {
+			self.key(event, false);
+		}
+
+		#[unsafe(method(flagsChanged:))]
+		fn flags_changed(&self, event: &NSEvent) {
+			let down = input::modifier_key_down(event.keyCode(), event.modifierFlags());
+			self.key(event, down);
+		}
+
+		// The Edit menu's actions, which reach the first responder.
+		#[unsafe(method(copy:))]
+		fn copy(&self, _sender: Option<&AnyObject>) {
+			self.edit(Edit::Copy);
+		}
+
+		#[unsafe(method(cut:))]
+		fn cut(&self, _sender: Option<&AnyObject>) {
+			self.edit(Edit::Cut);
+		}
+
+		#[unsafe(method(paste:))]
+		fn paste(&self, _sender: Option<&AnyObject>) {
+			self.edit(Edit::Paste);
+		}
+
+		#[unsafe(method(selectAll:))]
+		fn select_all(&self, _sender: Option<&AnyObject>) {
+			self.edit(Edit::SelectAll);
+		}
+	}
+);
+
+/// An Edit menu action a page carries out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Edit {
+	/// Copies the selection.
+	Copy,
+	/// Cuts the selection.
+	Cut,
+	/// Pastes the system clipboard.
+	Paste,
+	/// Selects everything.
+	SelectAll,
+}
+
+impl PageView {
+	/// A view for the frames of the page reporting to `target`.
+	fn open(target: Target, mtm: MainThreadMarker) -> Retained<Self> {
+		let this = mtm.alloc::<Self>().set_ivars(PageIvars {
+			target,
+			web: RefCell::new(Weak::new()),
+			buttons: Cell::new(0),
+		});
+		// SAFETY: `initWithFrame:` is NSView's designated initializer.
+		let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
+		this.setWantsLayer(true);
+		if let Some(layer) = this.layer() {
+			// A frame fills the page's box, whatever it is scaled to.
+			// SAFETY: an immutable Core Animation constant.
+			layer.setContentsGravity(unsafe { kCAGravityResize });
+		}
+		let options = NSTrackingAreaOptions::MouseMoved
+			| NSTrackingAreaOptions::MouseEnteredAndExited
+			| NSTrackingAreaOptions::ActiveAlways
+			| NSTrackingAreaOptions::InVisibleRect;
+		let owner: &AnyObject = &this;
+		// SAFETY: the view owns the area and outlives it; no user info.
+		let area = unsafe {
+			NSTrackingArea::initWithRect_options_owner_userInfo(
+				NSTrackingArea::alloc(),
+				NSRect::ZERO,
+				options,
+				Some(owner),
+				None,
+			)
+		};
+		this.addTrackingArea(&area);
+		this
+	}
+
+	/// The web view it shows, while it exists.
+	fn web(&self) -> Option<Rc<Web>> {
+		self.ivars().web.borrow().upgrade()
+	}
+
+	/// Feeds `input` to the page.
+	fn feed(&self, input: &Input) {
+		if let Some(web) = self.web() {
+			web.with_page(|page| page.input(input));
+		}
+	}
+
+	/// Where `event` is in device px of `web`'s frames.
+	fn at(&self, web: &Web, event: &NSEvent) -> (f64, f64) {
+		// The page's rectangle is in the app's view, which is flipped too.
+		let within = self.ivars().target.view();
+		let within: Option<&NSView> = within.as_deref().map(|view| &**view);
+		let p = within.map_or_else(
+			|| self.convertPoint_fromView(event.locationInWindow(), None),
+			|view| view.convertPoint_fromView(event.locationInWindow(), None),
+		);
+		web.to_page(crate::Point64 { x: p.x, y: p.y })
+	}
+
+	/// The page gained or lost the keyboard with the view.
+	fn focused(&self, focused: bool) {
+		if let Some(web) = self.web() {
+			web.set_focused(focused);
+		}
+		self.ivars().target.report(WebViewEvent::Focus(focused));
+	}
+
+	/// The pointer moved (a drag included).
+	fn motion(&self, event: &NSEvent) {
+		let Some(web) = self.web() else {
+			return;
+		};
+		let (x, y) = self.at(&web, event);
+		let buttons = self.ivars().buttons.get();
+		let held = held(event.modifierFlags());
+		web.with_page(|page| page.input(&Input::Motion { x, y, buttons, held }));
+	}
+
+	/// `button` went down or up: a press focuses the page.
+	fn button(&self, event: &NSEvent, button: PointerButton, pressed: bool) {
+		let Some(web) = self.web() else {
+			return;
+		};
+		let bit: Buttons = match button {
+			PointerButton::Primary => 1,
+			PointerButton::Secondary => 2,
+			PointerButton::Auxiliary => 4,
+			PointerButton::Back => 8,
+			PointerButton::Forward => 16,
+		};
+		let iv = self.ivars();
+		if pressed {
+			iv.buttons.update(|held| held | bit);
+			if let Some(window) = self.window() {
+				let responder: &NSResponder = self;
+				window.makeFirstResponder(Some(responder));
+			}
+		} else {
+			iv.buttons.update(|held| held & !bit);
+		}
+		let (x, y) = self.at(&web, event);
+		let input = Input::Button {
+			x,
+			y,
+			button,
+			pressed,
+			buttons: iv.buttons.get(),
+			clicks: event.clickCount().max(1) as u32,
+			held: held(event.modifierFlags()),
+		};
+		web.with_page(|page| page.input(&input));
+	}
+
+	/// A key went down or up: the key at its US position, with the keysym
+	/// of what it types (a named key's own).
+	fn key(&self, event: &NSEvent, pressed: bool) {
+		let code = keycodes::from_mac(event.keyCode());
+		let typed = (event.r#type() != objc2_app_kit::NSEventType::FlagsChanged)
+			.then(|| event.characters())
+			.flatten()
+			.and_then(|chars| chars.to_string().chars().next())
+			.filter(|ch| !ch.is_control() && !('\u{f700}'..='\u{f8ff}').contains(ch));
+		let Some(stroke) = keys::host_stroke(code, typed) else {
+			tracing::debug!(?code, "a key the web engine has no keysym for");
+			return;
+		};
+		self.feed(&Input::Key {
+			code: stroke.code,
+			sym: stroke.sym,
+			pressed,
+			text: stroke.text,
+			held: held(event.modifierFlags()),
+		});
+	}
+
+	/// Carries out an Edit menu action in the page, the system clipboard
+	/// standing in for the engine's own.
+	fn edit(&self, edit: Edit) {
+		let Some(web) = self.web() else {
+			return;
+		};
+		let Some(engine) = Engine::loaded() else {
+			return;
+		};
+		let command = match edit {
+			Edit::Copy => c"Copy",
+			Edit::Cut => c"Cut",
+			Edit::Paste => c"Paste",
+			Edit::SelectAll => c"SelectAll",
+		};
+		web.with_page(|page| match edit {
+			Edit::Paste => {
+				let clip = clipboard::read();
+				engine.stage_paste(&clip.text.unwrap_or_default(), clip.html.as_deref());
+				page.view().edit(command);
+			},
+			Edit::Copy | Edit::Cut => {
+				page.view().watch_copy(|text| {
+					// `None`: nothing was selected, so the clipboard stays.
+					if text.is_some() {
+						clipboard::write(&ClipboardData { text, ..ClipboardData::default() });
+					}
+				});
+				page.view().edit(command);
+			},
+			Edit::SelectAll => page.view().edit(command),
+		});
+	}
+}
+
+/// The engines' held modifiers of `flags` (⌘ is their Super key).
+const fn held(flags: NSEventModifierFlags) -> Held {
+	let mods = input::modifiers(flags);
+	Held { shift: mods.shift, ctrl: mods.secondary, alt: mods.alt, meta: mods.primary }
+}
+
+// --------------------------------------------------------------- views
+
+/// The system clipboard, for a driven page's Edit commands.
+#[cfg(feature = "webview-drive")]
+struct Pasteboard;
+
+#[cfg(feature = "webview-drive")]
+impl Clipboard for Pasteboard {
+	fn read(&self) -> ClipboardData {
+		clipboard::read()
+	}
+
+	fn write(&self, data: &ClipboardData) {
+		clipboard::write(data);
+	}
+}
+
+/// One embedded web view.
+struct Entry {
+	/// Its page and where it shows.
+	web:     Rc<Web>,
+	/// Where it reports to.
+	target:  Target,
+	/// The container: shows the part of the page its clip leaves.
+	frame:   Retained<WebFrame>,
+	/// The page's box in `frame`.
+	tilt:    Retained<NSView>,
+	/// The view showing the frames, filling `tilt`.
+	view:    Retained<PageView>,
+	/// How it shows.
+	look:    RefCell<WebViewLook>,
+	/// `tilt`'s layer mask while its corners are uneven.
+	corners: RefCell<Option<Retained<CAShapeLayer>>>,
+	/// `tilt`'s layer carries a transform of the page's own.
+	tilted:  Cell<bool>,
+}
+
+impl Entry {
+	/// How the page's views are placed and styled.
+	fn placement(&self) -> Placement<'_> {
+		Placement {
+			frame:   &self.frame,
+			tilt:    &self.tilt,
+			content: &self.view,
+			rect:    self.web.present.borrow().page(),
+			look:    &self.look,
+			corners: &self.corners,
+			tilted:  &self.tilted,
+		}
+	}
+
+	/// Lays the page out for its rectangle and look at the window's scale.
+	fn relayout(&self) {
+		let scale = self
+			.view
+			.window()
+			.map_or(1.0, |window| window.backingScaleFactor());
+		self.web.relayout(&self.look.borrow(), scale);
+	}
+
+	/// Stops the page and takes its views out of the window, handing the
+	/// keyboard back to the app's view.
+	fn close(&self) {
+		focus(&self.view, &self.target, false);
+		self.web.close(Vec::new());
+		self.frame.removeFromSuperview();
+	}
+}
+
+/// Gives `view` the keyboard (`on`), or hands it back to the app's view
+/// when `view` has it.
+fn focus(view: &PageView, target: &Target, on: bool) {
+	let Some(window) = view.window() else {
+		return;
+	};
+	let has = window.firstResponder().is_some_and(|responder| {
+		std::ptr::eq(Retained::as_ptr(&responder).cast::<c_void>(), std::ptr::from_ref(view).cast())
+	});
+	if on && !has {
+		let responder: &NSResponder = view;
+		window.makeFirstResponder(Some(responder));
+	} else if !on
+		&& has
+		&& let Some(app) = target.view()
+	{
+		let responder: &NSResponder = &app;
+		window.makeFirstResponder(Some(responder));
+	}
+}
+
+/// A window's web views drawn by WPE WebKit.
+pub struct Views(Vec<Entry>);
+
+impl Views {
+	/// None yet.
+	pub const fn new() -> Self {
+		Self(Vec::new())
+	}
+
+	/// Web view `id`'s entry, while it exists.
+	fn entry(&self, id: WebViewId) -> Option<&Entry> {
+		self.0.iter().find(|entry| entry.web.id == id)
+	}
+
+	/// Embeds a web view loading `url` at `rect` in `view`, in front of the
+	/// others, its data kept in `store` (through `proxy`: in the store of
+	/// the proxy's realm beside it); a page that cannot exist reports why
+	/// ([`WebViewEvent::Failed`]).
+	pub fn create(
+		&mut self,
+		view: &StencilView,
+		url: &str,
+		rect: Rect64,
+		store: WebStore<'_>,
+		proxy: Option<WebProxy<'_>>,
+	) -> WebViewId {
+		let proxied = proxy.and_then(|proxy| engine::proxied_name(store, proxy));
+		let (store, family) = match &proxied {
+			Some(name) => (WebStore::Named(name), engine::store_dir(store)),
+			None => (store, None),
+		};
+		let id = WebViewId::next();
+		let target = Target::new(id, view);
+		let frame = WebFrame::open(view);
+		let tilt = NSView::initWithFrame(view.mtm().alloc(), NSRect::ZERO);
+		tilt.setWantsLayer(true);
+		frame.addSubview(&tilt);
+		let page_view = PageView::open(target.clone(), view.mtm());
+		tilt.addSubview(&page_view);
+		let rank = self
+			.0
+			.iter()
+			.map(|entry| entry.frame.ivars().rank.get() + 1)
+			.max()
+			.unwrap_or(0);
+		frame.ivars().rank.set(rank);
+		let web = Rc::new(Web {
+			id,
+			store: engine::store_dir(store),
+			family,
+			page: RefCell::new(None),
+			present: RefCell::new(Presenter {
+				view:  page_view.clone(),
+				page:  rect,
+				shown: None,
+				grab:  None,
+			}),
+			visible: Cell::new(true),
+			layout: Cell::new((0, 0, 0.0)),
+			focused: Cell::new(false),
+			#[cfg(feature = "webview-drive")]
+			driver: RefCell::new(None),
+			grabbing: RefCell::new(None),
+		});
+		page_view.ivars().web.replace(Rc::downgrade(&web));
+		let entry = Entry {
+			web: Rc::clone(&web),
+			target: target.clone(),
+			frame,
+			tilt,
+			view: page_view,
+			look: RefCell::new(WebViewLook::default()),
+			corners: RefCell::new(None),
+			tilted: Cell::new(false),
+		};
+		entry.placement().arrange(|_| {});
+		entry.placement().restyle();
+		self.0.push(entry);
+		let engine = match Engine::get(Caps {}) {
+			Ok(engine) => engine,
+			Err(why) => {
+				tracing::debug!("web view created without an engine");
+				target.report(WebViewEvent::Failed(why));
+				return id;
+			},
+		};
+		Pump::start(engine.glib(), || DispatchQueue::main().exec_async(Pump::ready));
+		let report = {
+			let target = target.clone();
+			Box::new(move |event| target.report(event))
+		};
+		let page = match engine.page(store, proxy, report, sink(&web)) {
+			Ok(page) => page,
+			Err(why) => {
+				tracing::warn!(error = %why, "cannot create a web page");
+				target.report(WebViewEvent::Failed(why));
+				return id;
+			},
+		};
+		tracing::debug!(id = id.0, count = self.0.len(), store = store.kind(), "web view created");
+		web.page.replace(Some(page));
+		if let Some(entry) = self.entry(id) {
+			entry.relayout();
+		}
+		if !url.is_empty() {
+			web.with_page(|page| page.load(url));
+		}
+		id
+	}
+
+	/// Moves web view `id` to `rect` and, with `look`, restyles it, in one
+	/// arrangement.
+	pub fn update(&self, id: WebViewId, rect: Rect64, look: Option<&WebViewLook>) {
+		let Some(entry) = self.entry(id) else {
+			return;
+		};
+		let mut placed = {
+			let mut present = entry.web.present.borrow_mut();
+			std::mem::replace(&mut present.page, rect) != rect
+		};
+		if let Some(look) = look {
+			let mut old = entry.look.borrow_mut();
+			placed |= old.clip != look.clip
+				|| old.size != look.size
+				|| old.transform != look.transform
+				|| old.zoom != look.zoom;
+			old.clone_from(look);
+		} else if !placed {
+			return;
+		}
+		CATransaction::begin();
+		CATransaction::setDisableActions(true);
+		if placed {
+			entry.placement().arrange(|_| {});
+		}
+		if look.is_some() {
+			entry.placement().restyle();
+		}
+		CATransaction::commit();
+		entry.relayout();
+	}
+
+	/// Stacks the web views in `order` (back to front); ones it leaves out
+	/// go behind, in their current order.
+	pub fn order(&self, view: &StencilView, order: &[WebViewId]) {
+		for entry in &self.0 {
+			let at = order.iter().position(|id| *id == entry.web.id);
+			entry.frame.ivars().rank.set(at.map_or_default(|at| at + 1));
+		}
+		// SAFETY: the comparator only reads ranks of the view's own subviews.
+		unsafe { view.sortSubviewsUsingFunction_context(by_rank, std::ptr::null_mut()) };
+	}
+
+	/// Shows or hides web view `id` (a hidden one gives up focus). A driven
+	/// page draws on while hidden: its scripts wait for its frames.
+	pub fn set_visible(&self, id: WebViewId, visible: bool) {
+		let Some(entry) = self.entry(id) else {
+			return;
+		};
+		if entry.web.visible.replace(visible) == visible {
+			return;
+		}
+		if !visible {
+			focus(&entry.view, &entry.target, false);
+		}
+		entry.frame.setHidden(!visible);
+		#[cfg(feature = "webview-drive")]
+		let running = visible || entry.web.driver.borrow().is_some();
+		#[cfg(not(feature = "webview-drive"))]
+		let running = visible;
+		entry.web.with_page(|page| page.set_visible(running));
+	}
+
+	/// Loads `url` in web view `id`.
+	pub fn navigate(&self, id: WebViewId, url: &str) {
+		if let Some(entry) = self.entry(id) {
+			entry.web.with_page(|page| page.load(url));
+		}
+	}
+
+	/// Moves web view `id` through its history, reloads or stops it.
+	pub fn go(&self, id: WebViewId, nav: WebNav) {
+		if let Some(entry) = self.entry(id) {
+			entry.web.with_page(|page| page.go(nav));
+		}
+	}
+
+	/// Gives web view `id` the keyboard, or hands it back to the app's view.
+	pub fn focus(&self, id: WebViewId, on: bool) {
+		if let Some(entry) = self.entry(id) {
+			focus(&entry.view, &entry.target, on);
+		}
+	}
+
+	/// Reports a still of web view `id`'s frame ([`WebViewEvent::Snapshot`]);
+	/// nothing before its first frame.
+	pub fn snapshot(&self, id: WebViewId) {
+		let Some(entry) = self.entry(id) else {
+			return;
+		};
+		let still = entry.web.present.borrow().snapshot();
+		if let Some(still) = still {
+			entry.target.report(WebViewEvent::Snapshot(still));
+		}
+	}
+
+	/// Says where web view `id`'s Web Inspector is (`None` without such a
+	/// view or a page): WPE WebKit inspects pages through its server.
+	pub fn inspect(&self, id: WebViewId) -> Option<WebInspector> {
+		let page = self.entry(id)?.web.page.try_borrow().ok()?;
+		page.as_ref()?.inspect()
+	}
+
+	/// Erases every cookie, storage and cache entry of `store` and of the
+	/// proxied stores beside it this window's pages keep theirs in (nothing
+	/// for a private one), then reloads this window's pages keeping their
+	/// data there. Before any page loaded the engine, the store's
+	/// directories are removed.
+	pub fn clear(&self, store: WebStore<'_>) {
+		let Some(dir) = engine::store_dir(store) else {
+			return;
+		};
+		let Some(engine) = Engine::loaded() else {
+			engine::remove_store(&dir);
+			return;
+		};
+		let mut dirs = vec![dir.clone()];
+		for own in self
+			.0
+			.iter()
+			.filter(|entry| entry.web.family.as_ref() == Some(&dir))
+			.filter_map(|entry| entry.web.store.clone())
+		{
+			if !dirs.contains(&own) {
+				dirs.push(own);
+			}
+		}
+		for dir in dirs {
+			let pages: Vec<Weak<Web>> = self
+				.0
+				.iter()
+				.filter(|entry| entry.web.store.as_ref() == Some(&dir))
+				.map(|entry| Rc::downgrade(&entry.web))
+				.collect();
+			tracing::debug!(pages = pages.len(), "erasing website data");
+			engine.clear(&dir, move || {
+				for web in pages.iter().filter_map(Weak::upgrade) {
+					web.with_page(|page| page.go(WebNav::Reload));
+				}
+			});
+		}
+	}
+
+	/// Runs `op` on web view `id`'s page (driven from its first call on);
+	/// `None` when the answer follows as [`WebViewEvent::Answer`].
+	#[cfg(feature = "webview-drive")]
+	pub fn call(&self, id: WebViewId, call: u64, op: WebCall) -> Option<Result<WebAnswer, String>> {
+		let Some(entry) = self.entry(id) else {
+			return Some(Err(format!("no web view {}", id.0)));
+		};
+		let Some(engine) = Engine::loaded() else {
+			return Some(Err(String::from("the page did not load: no web engine")));
+		};
+		let web = &entry.web;
+		if web.driver.borrow().is_none() {
+			let target = entry.target.clone();
+			let report = Box::new(move |event| target.report(event));
+			let Some(driver) = drive::Driver::new(engine, web, Rc::new(Pasteboard), report) else {
+				tracing::warn!(id = id.0, "cannot start driving a web view");
+				return Some(Err(String::from("the page did not load")));
+			};
+			web.driver.replace(Some(driver));
+			if !web.visible.get() {
+				web.with_page(|page| page.set_visible(true));
+			}
+		}
+		let driver = web.driver.borrow();
+		driver.as_ref().and_then(|driver| driver.call(call, op))
+	}
+
+	/// Removes web view `id`.
+	pub fn destroy(&mut self, id: WebViewId) {
+		if let Some(at) = self.0.iter().position(|entry| entry.web.id == id) {
+			self.0.swap_remove(at).close();
+			tracing::debug!(id = id.0, count = self.0.len(), "web view destroyed");
+		}
+	}
+}
+
+impl Drop for Views {
+	fn drop(&mut self) {
+		for entry in self.0.drain(..) {
+			entry.close();
+		}
+	}
+}
+
+/// Where `web`'s frames go: its presenter, then its page for what the
+/// presenter asks back.
+fn sink(web: &Rc<Web>) -> Sink {
+	let web = Rc::downgrade(web);
+	Sink {
+		frame: Box::new(move |frame| {
+			let Some(web) = web.upgrade() else {
+				return;
+			};
+			let effects = web.present.borrow_mut().frame(frame);
+			web.apply(effects);
+		}),
+		gone:  Box::new(|_| {}),
+	}
+}

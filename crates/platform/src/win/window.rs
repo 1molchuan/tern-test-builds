@@ -446,6 +446,10 @@ pub struct Shared {
 	pub sharing:             Sharing,
 	/// The app's web views (`WebView2`).
 	pub webviews:            WebViews,
+	/// The app's web views drawn by WPE WebKit instead
+	/// ([`super::wpe::enabled`]).
+	#[cfg(feature = "webview")]
+	pub wpe:                 super::wpe::Views,
 	/// Clicks do not activate the window
 	/// ([`WindowOptions::non_activating`]).
 	non_activating:          bool,
@@ -811,6 +815,8 @@ impl Shared {
 			#[cfg(feature = "share")]
 			sharing: Sharing::new(),
 			webviews: WebViews::new(),
+			#[cfg(feature = "webview")]
+			wpe: super::wpe::Views::new(),
 			non_activating: options.non_activating,
 			resign_to: Cell::new(ptr::null_mut()),
 		}
@@ -1406,6 +1412,8 @@ impl Shared {
 		self.taskbar.detach();
 		self.icons.release(self.hwnd());
 		self.webviews.close_all();
+		#[cfg(feature = "webview")]
+		self.wpe.close_all();
 		system::detach(self.hwnd());
 		#[cfg(feature = "global-input")]
 		global_input::window_closed(self.hwnd());
@@ -1457,6 +1465,8 @@ impl Shared {
 		let measured = self.measure();
 		self.a11y.rescale(self.scale.get());
 		self.webviews.rescale(self.scale.get());
+		#[cfg(feature = "webview")]
+		self.wpe.rescale(self.scale.get());
 		if measured.0 <= 0 || measured.1 <= 0 || self.delivered.get() == Some(measured) {
 			return;
 		}

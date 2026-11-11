@@ -6,9 +6,12 @@
 //! [`WebViewId`]; the app moves, shows, hides, navigates, focuses and
 //! destroys it through the other `Host::*webview*` calls, and what the page
 //! does comes back as [`Event::WebView`](crate::Event::WebView). macOS embeds
-//! a `WKWebView` above the `CAMetalLayer`, Windows a `WebView2` controller in a
-//! child window, Linux a WPE WebKit page (else WebKitGTK 4.1's, rendered
-//! offscreen; either loaded at run time when installed) on subsurfaces of the
+//! a `WKWebView` above the `CAMetalLayer` (started with `STENCIL_WEBKIT=wpe`:
+//! the frames of a page of the WPE WebKit the app ships, in a view there),
+//! Windows a `WebView2` controller in a
+//! child window, Linux a WPE WebKit page (the app's own build when it ships
+//! one, else the system's, else WebKitGTK 4.1's, rendered
+//! offscreen; each loaded at run time) on subsurfaces of the
 //! window, the web an `<iframe>` over the canvas (cross-origin frames report
 //! no title, history or focus beyond the frame's own `focus`).
 //!
@@ -171,20 +174,26 @@ pub struct WebProxy<'a> {
 
 /// Whether this host's web views load through a [`WebProxy`].
 ///
-/// They do on macOS 14 and later (`WKWebsiteDataStore.proxyConfigurations`) and
-/// Linux (`WebKit`'s network proxy settings); Windows (`WebView2` sets a proxy
-/// for a whole browser process), iOS, Android and the web load every page
+/// They do on macOS 14 and later (`WKWebsiteDataStore.proxyConfigurations`;
+/// on any macOS when the app draws its pages with WPE WebKit), Linux
+/// (`WebKit`'s network proxy settings) and Windows when the app draws its
+/// pages with WPE WebKit; Windows otherwise (`WebView2` sets a proxy for a
+/// whole browser process), iOS, Android and the web load every page
 /// directly.
 pub fn webview_proxies() -> bool {
 	#[cfg(target_os = "macos")]
 	{
-		crate::mac::web_proxies()
+		crate::mac::wpe::enabled() || crate::mac::web_proxies()
 	}
 	#[cfg(target_os = "linux")]
 	{
 		true
 	}
-	#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+	#[cfg(windows)]
+	{
+		crate::win::wpe::enabled()
+	}
+	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 	{
 		false
 	}

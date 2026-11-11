@@ -15,7 +15,7 @@ use std::{
 
 use stencil_thread::{Qos, pool};
 
-use super::dl::{Library, api};
+use crate::dl::{Library, api};
 
 /// A `GCallback`: any handler, cast to the signal's signature by GObject.
 pub type Callback = unsafe extern "C" fn();
@@ -28,6 +28,31 @@ type SourceFunc = unsafe extern "C" fn(*mut c_void) -> c_int;
 
 /// `GAsyncReadyCallback`: the source object, the `GAsyncResult`, the data.
 pub type AsyncReady = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
+
+/// `GPollFD`, what a main context waits on: a file descriptor on Unix,
+/// where it is `pollfd`.
+#[cfg(unix)]
+pub type PollFd = libc::pollfd;
+
+/// `GPollFD`, what a main context waits on: a waitable handle on Windows.
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct PollFd {
+	/// The handle (64 bits wide on 64-bit Windows).
+	pub fd:      i64,
+	/// What to wait for.
+	pub events:  u16,
+	/// What happened.
+	pub revents: u16,
+}
+
+/// A [`PollFd`] that waits on nothing.
+#[cfg(unix)]
+const IDLE: PollFd = PollFd { fd: -1, events: 0, revents: 0 };
+/// A [`PollFd`] that waits on nothing.
+#[cfg(windows)]
+const IDLE: PollFd = PollFd { fd: 0, events: 0, revents: 0 };
 
 /// `GList`.
 #[repr(C)]
@@ -57,9 +82,14 @@ api! {
 		fn g_main_context_default() -> *mut c_void;
 		fn g_main_context_acquire(*mut c_void) -> c_int;
 		fn g_main_context_prepare(*mut c_void, *mut c_int) -> c_int;
-		fn g_main_context_query(*mut c_void, c_int, *mut c_int, *mut libc::pollfd, c_int) -> c_int;
-		fn g_main_context_check(*mut c_void, c_int, *mut libc::pollfd, c_int) -> c_int;
+		fn g_main_context_query(*mut c_void, c_int, *mut c_int, *mut PollFd, c_int) -> c_int;
+		fn g_main_context_check(*mut c_void, c_int, *mut PollFd, c_int) -> c_int;
 		fn g_main_context_dispatch(*mut c_void);
+		#[cfg_attr(
+			target_os = "linux",
+			expect(dead_code, reason = "the Linux hosts wait in their own poll loop")
+		)]
+		fn g_poll(*mut PollFd, c_uint, c_int) -> c_int;
 		fn g_signal_connect_data(*mut c_void, *const c_char, Callback, *mut c_void, Option<Destroy>, c_uint) -> u64;
 		fn g_signal_handlers_disconnect_matched(*mut c_void, c_uint, c_uint, u32, *mut c_void, *mut c_void, *mut c_void) -> c_uint;
 		fn g_object_ref(*mut c_void) -> *mut c_void;
@@ -110,7 +140,7 @@ pub struct Glib {
 	/// The default main context (acquired by the main thread).
 	context: *mut c_void,
 	/// Its descriptors for the current poll, and the priority it prepared.
-	polled:  RefCell<(Vec<libc::pollfd>, c_int)>,
+	polled:  RefCell<(Vec<PollFd>, c_int)>,
 }
 
 impl Glib {
@@ -133,7 +163,7 @@ impl Glib {
 
 	/// Prepares the context for a poll: appends its descriptors to `fds`
 	/// and returns the milliseconds it may sleep (`-1`: forever).
-	pub fn prepare(&self, fds: &mut Vec<libc::pollfd>) -> c_int {
+	pub fn prepare(&self, fds: &mut Vec<PollFd>) -> c_int {
 		let mut polled = self.polled.borrow_mut();
 		let (own, priority) = &mut *polled;
 		let mut timeout = -1;
@@ -156,7 +186,7 @@ impl Glib {
 					own.truncate(n);
 					break;
 				}
-				own.resize(n, libc::pollfd { fd: -1, events: 0, revents: 0 });
+				own.resize(n, IDLE);
 			}
 			if timeout != 0 {
 				timeout = wait;
@@ -169,7 +199,7 @@ impl Glib {
 	/// Hands the context what the poll found on its descriptors (`fds`,
 	/// in the order [`prepare`](Self::prepare) appended them) and runs
 	/// whatever became ready.
-	pub fn dispatch(&self, fds: &[libc::pollfd]) {
+	pub fn dispatch(&self, fds: &[PollFd]) {
 		let ready = {
 			let mut polled = self.polled.borrow_mut();
 			let (own, priority) = &mut *polled;

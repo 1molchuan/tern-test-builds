@@ -78,6 +78,48 @@ pub fn stroke(key: &str, code: Option<&str>, text: Option<&str>) -> Result<Strok
 	Ok(stroke)
 }
 
+/// The stroke of a key event of a host that has no keysyms (macOS,
+/// Windows): the key at `code`, typing `typed` (the event's character, when
+/// it has a printable one). Named keys (Enter, the arrows, the modifiers,
+/// F1–F35) are their own; any other key is what it types. `None` for a key
+/// that is neither.
+#[cfg(not(target_os = "linux"))]
+pub fn host_stroke(code: Code, typed: Option<char>) -> Option<Stroke> {
+	let function;
+	let named = match code {
+		Code::Enter | Code::NumpadEnter => "Enter",
+		Code::Tab => "Tab",
+		Code::Backspace => "Backspace",
+		Code::Escape => "Escape",
+		Code::Delete => "Delete",
+		Code::Home => "Home",
+		Code::End => "End",
+		Code::PageUp => "PageUp",
+		Code::PageDown => "PageDown",
+		Code::ArrowUp => "ArrowUp",
+		Code::ArrowDown => "ArrowDown",
+		Code::ArrowLeft => "ArrowLeft",
+		Code::ArrowRight => "ArrowRight",
+		Code::CapsLock => "CapsLock",
+		Code::ShiftLeft | Code::ShiftRight => "Shift",
+		Code::ControlLeft | Code::ControlRight => "Control",
+		Code::AltLeft | Code::AltRight => "Alt",
+		Code::MetaLeft | Code::MetaRight => "Meta",
+		code => match code.function() {
+			Some(n) => {
+				function = format!("F{n}");
+				function.as_str()
+			},
+			None => "",
+		},
+	};
+	if named.is_empty() {
+		let mut key = [0; char::MAX_LEN_UTF8];
+		return stroke(typed?.encode_utf8(&mut key), Some(code.name()), None).ok();
+	}
+	stroke(named, Some(code.name()), None).ok()
+}
+
 /// The only character of `key`, when it has exactly one.
 fn single(key: &str) -> Option<char> {
 	let mut chars = key.chars();
@@ -199,6 +241,22 @@ mod tests {
 		assert_eq!((q.code, q.text.as_deref()), (16, Some("à")));
 		assert!(stroke("Hyper", None, None).is_err());
 		assert!(stroke("a", Some("KeyAB"), None).is_err());
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn host_keys_are_named_by_position_and_typed_by_character() {
+		let enter = host_stroke(Code::NumpadEnter, Some('\r')).expect("keypad Enter");
+		assert_eq!((enter.code, enter.sym), (96, sym::KP_Enter), "named, at its own key");
+		let right = host_stroke(Code::ShiftRight, None).expect("right Shift");
+		assert_eq!((right.code, right.sym), (54, sym::Shift_R), "a modifier's side");
+		assert_eq!(host_stroke(Code::F5, None).expect("F5").sym, sym::F5);
+		// AZERTY's A is on the Q key: the key pressed, the character typed.
+		let a = host_stroke(Code::KeyQ, Some('a')).expect("a on KeyQ");
+		assert_eq!((a.code, a.sym, a.text.as_deref()), (16, u32::from('a'), Some("a")));
+		let euro = host_stroke(Code::KeyE, Some('€')).expect("€");
+		assert_eq!((euro.code, euro.sym), (18, 0x0100_20ac));
+		assert_eq!(host_stroke(Code::KeyA, None), None, "a dead key types nothing yet");
 	}
 
 	#[test]

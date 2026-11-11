@@ -93,6 +93,8 @@ mod webinput {
 mod webstore;
 #[cfg(feature = "webview")]
 mod webview;
+#[cfg(feature = "webview")]
+pub mod wpe;
 mod window;
 
 pub use host::{Host, Proxy, Window};

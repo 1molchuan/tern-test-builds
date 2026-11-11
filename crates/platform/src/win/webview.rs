@@ -647,7 +647,7 @@ fn close(
 }
 
 /// Whether the keyboard focus is in `frame` (its page).
-fn holds_focus(frame: windows_sys::Win32::Foundation::HWND) -> bool {
+pub(super) fn holds_focus(frame: windows_sys::Win32::Foundation::HWND) -> bool {
 	// SAFETY: plain queries of this thread's focus and a child window.
 	unsafe {
 		let focus = GetFocus();
@@ -655,8 +655,8 @@ fn holds_focus(frame: windows_sys::Win32::Foundation::HWND) -> bool {
 	}
 }
 
-/// A hidden container child window of `parent` for one controller.
-fn frame_window(
+/// A hidden container child window of `parent` for one web view's page.
+pub(super) fn frame_window(
 	parent: windows_sys::Win32::Foundation::HWND,
 ) -> windows_sys::Win32::Foundation::HWND {
 	thread_local! {
@@ -722,9 +722,38 @@ fn show(entry: &Entry) {
 /// window's pixels), the page inside it, and shapes the container to the
 /// page's corners minus its holes.
 fn place(entry: &mut Entry, scale: f64) {
+	let page = arrange(entry.frame, entry.rect, &entry.look, &mut entry.shaped, scale);
+	if let Some(controller) = &entry.controller {
+		// A uniformly scaled page is a page zoom: WebView2 keeps the layout
+		// viewport at the bounds over the zoom and maps input itself, so the
+		// scale and the page's own zoom multiply. Set only when it changes
+		// (each change re-renders the page).
+		let want = entry.look.zoom * entry.look.page_zoom;
+		let mut current = 1.0;
+		// SAFETY: a live controller on its own thread.
+		unsafe {
+			let _ = controller.SetBounds(page);
+			let _ = controller.ZoomFactor(&mut current);
+			if (current - want).abs() > 1e-6 {
+				let _ = controller.SetZoomFactor(want);
+			}
+		}
+	}
+}
+
+/// Places a web view's container `frame` at the part of its page (`rect`,
+/// points) that `look`'s clip leaves (the window's pixels at `scale`), and
+/// shapes it to the page's corners minus its holes (`shaped`: it has a
+/// region). Returns the page's box inside the container, in pixels.
+pub(super) fn arrange(
+	frame: windows_sys::Win32::Foundation::HWND,
+	rect: Rect64,
+	look: &WebViewLook,
+	shaped: &mut bool,
+	scale: f64,
+) -> RECT {
 	let px = |v: f64| (v * scale).round() as i32;
-	let r = entry.rect;
-	let look = &entry.look;
+	let r = rect;
 	let shown = look.clip.map(Rect64::from).map_or(r, |c| {
 		let (x, y) = (r.x.max(c.x), r.y.max(c.y));
 		let right = (r.x + r.width).min(c.x + c.width);
@@ -735,7 +764,7 @@ fn place(entry: &mut Entry, scale: f64) {
 	// SAFETY: this thread's own child window.
 	unsafe {
 		SetWindowPos(
-			entry.frame,
+			frame,
 			std::ptr::null_mut(),
 			left,
 			top,
@@ -750,34 +779,18 @@ fn place(entry: &mut Entry, scale: f64) {
 		right:  px(r.x + r.width.max(0.0)) - left,
 		bottom: px(r.y + r.height.max(0.0)) - top,
 	};
-	if let Some(controller) = &entry.controller {
-		// A uniformly scaled page is a page zoom: WebView2 keeps the layout
-		// viewport at the bounds over the zoom and maps input itself, so the
-		// scale and the page's own zoom multiply. Set only when it changes
-		// (each change re-renders the page).
-		let want = look.zoom * look.page_zoom;
-		let mut current = 1.0;
-		// SAFETY: a live controller on its own thread.
-		unsafe {
-			let _ = controller.SetBounds(page);
-			let _ = controller.ZoomFactor(&mut current);
-			if (current - want).abs() > 1e-6 {
-				let _ = controller.SetZoomFactor(want);
-			}
-		}
-	}
-	let shaped = look.radius.iter().any(|r| *r > 0.0) || !look.holes.is_empty();
+	let shape = look.radius.iter().any(|r| *r > 0.0) || !look.holes.is_empty();
 	// SAFETY: regions created here are handed to the window (which owns
 	// them from `SetWindowRgn`) or deleted.
 	unsafe {
-		if !shaped {
+		if !shape {
 			// Clearing a region redraws the window: only when it has one.
-			if std::mem::take(&mut entry.shaped) {
-				SetWindowRgn(entry.frame, std::ptr::null_mut(), 1);
+			if std::mem::take(shaped) {
+				SetWindowRgn(frame, std::ptr::null_mut(), 1);
 			}
-			return;
+			return page;
 		}
-		entry.shaped = true;
+		*shaped = true;
 		let radius = look.radius.map(|v| px(v * look.zoom));
 		let region = rounded_region(page, radius);
 		for hole in &look.holes {
@@ -794,8 +807,9 @@ fn place(entry: &mut Entry, scale: f64) {
 			CombineRgn(region, region, cut, RGN_DIFF);
 			DeleteObject(cut);
 		}
-		SetWindowRgn(entry.frame, region, 1);
+		SetWindowRgn(frame, region, 1);
 	}
+	page
 }
 
 /// A GDI region of `r` with corner radii `radius` (top-left, top-right,

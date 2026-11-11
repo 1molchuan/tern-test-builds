@@ -27,30 +27,43 @@
 //! the server), and inspecting a page points at the server when the app was
 //! started with it ([`inspector`]).
 
+#[cfg(target_os = "linux")]
 use std::{
-	cell::{Cell, RefCell},
-	collections::HashMap,
-	ffi::{CStr, c_char, c_int, c_uint, c_void},
+	cell::Cell,
 	path::Path,
 	process::{Command, Stdio},
 	rc::Rc,
 };
+use std::{
+	cell::RefCell,
+	collections::HashMap,
+	ffi::{CStr, c_char, c_int, c_uint, c_void},
+	path::PathBuf,
+};
 
+#[cfg(target_os = "linux")]
 use stencil_input::Held;
 
+#[cfg(target_os = "linux")]
 use super::{
-	dl::{Library, api},
-	egl,
-	engine::{
-		Buttons, Caps, Dmabuf, Format, Frame, Input, Plane, Shm, Sink, TouchPhase, store_dir,
-		store_dirs,
-	},
-	glib::{self, Destroy, Glib},
+	engine::{Buttons, Dmabuf, Format, Frame, Plane, Shm, TouchPhase},
+	glib::Destroy,
+	now,
+};
+use super::{
+	engine::{Caps, Input, Sink, store_dir, store_dirs},
+	glib::{self, Glib},
 	webkit::{self, Report, View},
 	wpe_platform::{self, Platform},
 };
-use crate::{PointerButton, WebInspector, WebProxy, WebStore, linux::now};
+#[cfg(target_os = "linux")]
+use crate::{PointerButton, linux::web::egl};
+use crate::{
+	WebInspector, WebProxy, WebStore,
+	dl::{Library, api},
+};
 
+#[cfg(target_os = "linux")]
 api! {
 	/// libwpe (reached through WebKit, which links it).
 	struct Wpe {
@@ -70,6 +83,7 @@ api! {
 
 /// `wpe_pasteboard_string`.
 #[repr(C)]
+#[cfg(target_os = "linux")]
 struct PasteboardString {
 	/// The bytes (not NUL-terminated).
 	data:   *const c_char,
@@ -79,6 +93,7 @@ struct PasteboardString {
 
 /// `wpe_pasteboard_string_pair`.
 #[repr(C)]
+#[cfg(target_os = "linux")]
 struct PasteboardPair {
 	/// The MIME type.
 	kind:  PasteboardString,
@@ -88,6 +103,7 @@ struct PasteboardPair {
 
 /// `wpe_pasteboard_string_map`.
 #[repr(C)]
+#[cfg(target_os = "linux")]
 struct PasteboardMap {
 	/// The pairs.
 	pairs:  *const PasteboardPair,
@@ -95,6 +111,7 @@ struct PasteboardMap {
 	length: u64,
 }
 
+#[cfg(target_os = "linux")]
 api! {
 	/// WPEBackend-fdo and the libwayland-server it links.
 	struct Fdo {
@@ -119,6 +136,7 @@ api! {
 	}
 }
 
+#[cfg(target_os = "linux")]
 api! {
 	/// The legacy API's view backend (WPE WebKit built with libwpe).
 	struct Legacy {
@@ -156,6 +174,7 @@ const DATA_ALL: std::ffi::c_uint = (1 << 13) - 1;
 
 /// `wpe_view_backend_exportable_fdo_client`.
 #[repr(C)]
+#[cfg(target_os = "linux")]
 struct Client {
 	/// A buffer that is neither shared memory nor `linux-dmabuf` (`wl_drm`).
 	export_buffer_resource: unsafe extern "C" fn(*mut c_void, *mut c_void),
@@ -169,6 +188,7 @@ struct Client {
 
 /// `wpe_view_backend_exportable_fdo_dmabuf_resource`.
 #[repr(C)]
+#[cfg(target_os = "linux")]
 struct DmabufResource {
 	/// The nested compositor's `wl_buffer` resource.
 	buffer_resource: *mut c_void,
@@ -192,6 +212,7 @@ struct DmabufResource {
 
 /// `struct wl_list`.
 #[repr(C)]
+#[cfg(target_os = "linux")]
 struct WlList {
 	/// Previous.
 	prev: *mut Self,
@@ -201,6 +222,7 @@ struct WlList {
 
 /// `struct wl_listener` with what its notification needs after it.
 #[repr(C)]
+#[cfg(target_os = "linux")]
 struct Listener {
 	/// Its link in the resource's destroy signal.
 	link:   WlList,
@@ -214,6 +236,7 @@ struct Listener {
 
 /// `wpe_input_keyboard_event`.
 #[repr(C)]
+#[cfg(target_os = "linux")]
 struct KeyboardEvent {
 	/// Milliseconds.
 	time:              u32,
@@ -229,6 +252,7 @@ struct KeyboardEvent {
 
 /// `wpe_input_pointer_event`.
 #[repr(C)]
+#[cfg(target_os = "linux")]
 struct PointerEvent {
 	/// Motion 1, button 2.
 	kind:      c_int,
@@ -248,6 +272,7 @@ struct PointerEvent {
 
 /// `wpe_input_axis_2d_event`.
 #[repr(C)]
+#[cfg(target_os = "linux")]
 struct AxisEvent {
 	/// Smooth motion with the 2D mask.
 	kind:      c_int,
@@ -272,6 +297,7 @@ struct AxisEvent {
 /// `wpe_input_touch_event_raw`.
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[cfg(target_os = "linux")]
 struct TouchPoint {
 	/// Down 1, motion 2, up 3.
 	kind: c_int,
@@ -287,6 +313,7 @@ struct TouchPoint {
 
 /// `wpe_input_touch_event`.
 #[repr(C)]
+#[cfg(target_os = "linux")]
 struct TouchEvent {
 	/// Every point down.
 	points:    *const TouchPoint,
@@ -303,22 +330,30 @@ struct TouchEvent {
 }
 
 /// `wpe_view_activity_state` bits.
+#[cfg(target_os = "linux")]
 const VISIBLE: u32 = 1;
 /// Focused.
+#[cfg(target_os = "linux")]
 const FOCUSED: u32 = 2;
 /// In a window.
+#[cfg(target_os = "linux")]
 const IN_WINDOW: u32 = 4;
 /// `wpe_input_pointer_event_type_motion`.
+#[cfg(target_os = "linux")]
 const POINTER_MOTION: c_int = 1;
 /// `wpe_input_pointer_event_type_button`.
+#[cfg(target_os = "linux")]
 const POINTER_BUTTON: c_int = 2;
 /// `wpe_input_axis_event_type_motion_smooth |
 /// wpe_input_axis_event_type_mask_2d`.
+#[cfg(target_os = "linux")]
 const AXIS_SMOOTH_2D: c_int = 2 | (1 << 16);
 /// `WL_SHM_FORMAT_XRGB8888`.
+#[cfg(target_os = "linux")]
 const SHM_XRGB: u32 = 1;
 
 /// The fdo client's callbacks.
+#[cfg(target_os = "linux")]
 static CLIENT: Client = Client {
 	export_buffer_resource,
 	export_dmabuf_resource,
@@ -345,10 +380,64 @@ pub struct Engine {
 	proxy:    Option<(webkit::ProxyApi, WpeProxy)>,
 }
 
+/// WPE WebKit's library, as the loader knows it.
+#[cfg(target_os = "linux")]
+const LIBRARY: &str = "libWPEWebKit-2.0.so.1";
+/// WPE WebKit's library, as the loader knows it.
+#[cfg(target_os = "macos")]
+const LIBRARY: &str = "libWPEWebKit-2.0.1.dylib";
+/// WPE WebKit's library, as the loader knows it.
+#[cfg(windows)]
+const LIBRARY: &str = "WPEWebKit-2.0.dll";
+
+/// The directory of the app's own WPE WebKit (its library with its helper
+/// processes and injected bundle beside it, where the library looks for
+/// them): the one `STENCIL_WEBKIT_DIR` names, else `WebKit` beside the
+/// executable, else on macOS `Contents/Frameworks/WebKit` of the app's
+/// bundle. `None` when the app ships none.
+fn bundled() -> Option<PathBuf> {
+	let holds = |dir: &PathBuf| dir.join(LIBRARY).is_file();
+	if let Some(dir) = std::env::var_os("STENCIL_WEBKIT_DIR").map(PathBuf::from) {
+		return Some(dir).filter(holds);
+	}
+	let exe = std::env::current_exe().ok()?;
+	let beside = exe.parent()?;
+	let places = [
+		beside.join("WebKit"),
+		#[cfg(target_os = "macos")]
+		beside.join("../Frameworks/WebKit"),
+	];
+	places.into_iter().find(holds)
+}
+
+/// Opens WPE WebKit: the app's own build ([`bundled`]), else on Linux the
+/// system's.
+fn open() -> Result<Library, String> {
+	if let Some(dir) = bundled() {
+		let path = glib::c_string(&dir.join(LIBRARY).to_string_lossy());
+		if let Some(lib) = Library::open(&[&path]) {
+			tracing::debug!("the app's own WPE WebKit loaded");
+			return Ok(lib);
+		}
+		tracing::warn!("the app's own WPE WebKit does not load");
+	}
+	#[cfg(target_os = "linux")]
+	{
+		let name = glib::c_string(LIBRARY);
+		Library::open(&[&name]).ok_or_else(|| format!("{LIBRARY} not found"))
+	}
+	#[cfg(not(target_os = "linux"))]
+	Err(String::from(
+		"this app ships no WPE WebKit (STENCIL_WEBKIT_DIR names the directory of a build)",
+	))
+}
+
 /// What WPE WebKit's pages draw into and take input through.
-#[expect(clippy::large_enum_variant, reason = "one per process")]
+#[cfg_attr(target_os = "linux", expect(clippy::large_enum_variant, reason = "one per process"))]
 enum Backend {
-	/// libwpe and WPEBackend-fdo's exportable view backend (the legacy API).
+	/// libwpe and WPEBackend-fdo's exportable view backend (the legacy API
+	/// of the system's WPE WebKit before 2.54).
+	#[cfg(target_os = "linux")]
 	Fdo {
 		/// libwpe.
 		wpe:    Wpe,
@@ -362,14 +451,15 @@ enum Backend {
 }
 
 impl Engine {
-	/// Loads WPE WebKit 2.0 with libwpe and WPEBackend-fdo where both are
-	/// installed ([`load_fdo`]), else with WPE Platform (2.54 and later), either
+	/// Loads WPE WebKit 2.0 ([`open`]: the app's own build, else on Linux
+	/// the system's), drawing through WPE Platform (2.54 and later), either
 	/// set up for GPU buffers (`caps` and [`gpu_disabled`] permitting) or
-	/// shared memory; fails where its sandbox cannot start
-	/// ([`sandbox_starts`]).
+	/// shared memory. On Linux a system build with libwpe and
+	/// WPEBackend-fdo installed draws through those instead (`load_fdo`),
+	/// and loading fails where its sandbox cannot start (`sandbox_starts`).
 	pub fn load(caps: Caps) -> Result<Self, String> {
-		let lib =
-			Library::open(&[c"libWPEWebKit-2.0.so.1"]).ok_or("libWPEWebKit-2.0.so.1 not found")?;
+		let lib = open()?;
+		#[cfg(target_os = "linux")]
 		sandbox_starts()?;
 		let webkit = webkit::Api::load(lib)?;
 		let wpe_kit = WebKitWpe::load(lib)?;
@@ -377,6 +467,9 @@ impl Engine {
 		// SAFETY: `g_object_new`'s address.
 		let new: ObjectNew = unsafe { std::mem::transmute(new) };
 		let glib = Glib::load(lib)?;
+		#[cfg(not(target_os = "linux"))]
+		let backend = Backend::Platform(Platform::load(lib, caps, new, &glib)?);
+		#[cfg(target_os = "linux")]
 		let backend = match Library::open(&[c"libWPEBackend-fdo-1.0.so.1"]) {
 			Some(fdo_lib) if lib.symbol(c"webkit_web_view_backend_new").is_some() => {
 				load_fdo(lib, fdo_lib, caps)?
@@ -469,27 +562,31 @@ impl Engine {
 			html_bytes = html.map_or_default(str::len),
 			"web paste staged"
 		);
-		let wpe = match &self.backend {
-			Backend::Fdo { wpe, .. } => wpe,
-			Backend::Platform(platform) => {
-				platform.stage_paste(&self.glib, text, html);
-				return;
+		match &self.backend {
+			#[cfg(target_os = "linux")]
+			Backend::Fdo { wpe, .. } => {
+				let string =
+					|s: &str| PasteboardString { data: s.as_ptr().cast(), length: s.len() as u64 };
+				let mut pairs = vec![PasteboardPair {
+					kind:  string("text/plain;charset=utf-8"),
+					value: string(text),
+				}];
+				if let Some(html) = html {
+					pairs.push(PasteboardPair {
+						kind:  string("text/html;charset=utf-8"),
+						value: string(html),
+					});
+				}
+				let mut map = PasteboardMap { pairs: pairs.as_ptr(), length: pairs.len() as u64 };
+				// SAFETY: libwpe copies the strings, which outlive the call.
+				unsafe {
+					let pasteboard = (wpe.wpe_pasteboard_get_singleton)();
+					if !pasteboard.is_null() {
+						(wpe.wpe_pasteboard_write)(pasteboard, &mut map);
+					}
+				}
 			},
-		};
-		let string = |s: &str| PasteboardString { data: s.as_ptr().cast(), length: s.len() as u64 };
-		let mut pairs =
-			vec![PasteboardPair { kind: string("text/plain;charset=utf-8"), value: string(text) }];
-		if let Some(html) = html {
-			pairs
-				.push(PasteboardPair { kind: string("text/html;charset=utf-8"), value: string(html) });
-		}
-		let mut map = PasteboardMap { pairs: pairs.as_ptr(), length: pairs.len() as u64 };
-		// SAFETY: libwpe copies the strings, which outlive the call.
-		unsafe {
-			let pasteboard = (wpe.wpe_pasteboard_get_singleton)();
-			if !pasteboard.is_null() {
-				(wpe.wpe_pasteboard_write)(pasteboard, &mut map);
-			}
+			Backend::Platform(platform) => platform.stage_paste(&self.glib, text, html),
 		}
 	}
 
@@ -549,6 +646,7 @@ impl Engine {
 		sink: Sink,
 	) -> Result<Page, String> {
 		let (raw, surface) = match &self.backend {
+			#[cfg(target_os = "linux")]
 			Backend::Fdo { wpe, fdo, legacy } => {
 				let state = Rc::new(State {
 					fdo,
@@ -601,6 +699,7 @@ impl Engine {
 		};
 		// SAFETY: a new view of this engine, whose reference is handed over.
 		let view = unsafe { View::new(&self.webkit, &self.glib, raw, report, false) };
+		#[cfg(target_os = "linux")]
 		if let Surface::Fdo(surface) = &surface {
 			// SAFETY: a live backend.
 			unsafe {
@@ -661,6 +760,7 @@ impl Engine {
 }
 
 /// What the backend's callbacks reach: the frame sink and the exportable.
+#[cfg(target_os = "linux")]
 struct State {
 	/// WPEBackend-fdo.
 	fdo:        &'static Fdo,
@@ -672,6 +772,7 @@ struct State {
 	listeners:  RefCell<Vec<*mut Listener>>,
 }
 
+#[cfg(target_os = "linux")]
 impl Drop for State {
 	fn drop(&mut self) {
 		for listener in self.listeners.take() {
@@ -696,6 +797,7 @@ pub struct Page {
 /// What a page draws into and takes input through.
 enum Surface {
 	/// A libwpe view backend of WPEBackend-fdo's.
+	#[cfg(target_os = "linux")]
 	Fdo(FdoSurface),
 	/// A WPE Platform view.
 	Platform(wpe_platform::Surface),
@@ -705,6 +807,7 @@ enum Surface {
 macro_rules! surface {
 	($page:expr, $surface:ident => $call:expr) => {
 		match &$page.surface {
+			#[cfg(target_os = "linux")]
 			Surface::Fdo($surface) => $call,
 			Surface::Platform($surface) => $call,
 		}
@@ -749,6 +852,7 @@ impl Page {
 }
 
 /// A page's libwpe view backend.
+#[cfg(target_os = "linux")]
 struct FdoSurface {
 	/// libwpe.
 	wpe:     &'static Wpe,
@@ -766,6 +870,7 @@ struct FdoSurface {
 	touches: RefCell<Vec<TouchPoint>>,
 }
 
+#[cfg(target_os = "linux")]
 impl FdoSurface {
 	/// Lays out at `width` × `height` CSS px at `scale` device px per CSS px.
 	fn resize(&self, width: u32, height: u32, scale: f64) {
@@ -946,6 +1051,7 @@ impl FdoSurface {
 /// Loads libwpe and WPEBackend-fdo (`fdo_lib`) for WPE WebKit `lib` and
 /// sets the backend up for GPU buffers (`caps` and [`gpu_disabled`]
 /// permitting) or shared memory.
+#[cfg(target_os = "linux")]
 fn load_fdo(lib: Library, fdo_lib: Library, caps: Caps) -> Result<Backend, String> {
 	let wpe = Wpe::load(lib)?;
 	let fdo = Fdo::load(fdo_lib)?;
@@ -973,6 +1079,7 @@ fn load_fdo(lib: Library, fdo_lib: Library, caps: Caps) -> Result<Backend, Strin
 /// Whether WebKit's GPU switches (`WEBKIT_DISABLE_COMPOSITING_MODE`,
 /// `WEBKIT_DISABLE_DMABUF_RENDERER`) are on: set to anything but `0`, as
 /// WebKitGTK reads them.
+#[cfg(target_os = "linux")]
 pub fn gpu_disabled() -> bool {
 	["WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_DISABLE_DMABUF_RENDERER"]
 		.into_iter()
@@ -986,6 +1093,7 @@ pub fn gpu_disabled() -> bool {
 /// or cannot make its namespaces (unprivileged user namespaces restricted,
 /// a Docker container) makes WebKit abort the app on the first page. So
 /// `bwrap` is tried here first, as WebKit tries it in a container.
+#[cfg(target_os = "linux")]
 fn sandbox_starts() -> Result<(), String> {
 	let set = |name: &str| std::env::var_os(name);
 	let off = set("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_some_and(|value| value != "0");
@@ -1035,6 +1143,7 @@ pub fn inspector() -> WebInspector {
 }
 
 /// libwpe's modifier bits for `held` and `buttons`.
+#[cfg(target_os = "linux")]
 const fn modifiers(held: Held, buttons: Buttons) -> u32 {
 	let mut bits = 0;
 	if held.ctrl {
@@ -1063,6 +1172,7 @@ const fn modifiers(held: Held, buttons: Buttons) -> u32 {
 
 /// WebKit is done with the view backend: destroys the exportable and drops
 /// the callbacks' reference.
+#[cfg(target_os = "linux")]
 unsafe extern "C" fn backend_destroyed(data: *mut c_void) {
 	// SAFETY: `data` is the reference `Engine::page` handed over.
 	let state = unsafe { Rc::from_raw(data.cast::<State>()) };
@@ -1073,6 +1183,7 @@ unsafe extern "C" fn backend_destroyed(data: *mut c_void) {
 
 /// A `wl_drm` buffer: not shown (Mesa offers GPU buffers as `linux-dmabuf`);
 /// released and the page let on.
+#[cfg(target_os = "linux")]
 unsafe extern "C" fn export_buffer_resource(data: *mut c_void, resource: *mut c_void) {
 	// SAFETY: `data` is the callbacks' state, alive while the exportable is.
 	let state = unsafe { &*data.cast::<State>() };
@@ -1095,6 +1206,7 @@ unsafe extern "C" fn export_buffer_resource(data: *mut c_void, resource: *mut c_
 
 /// A GPU frame: shown as is; its key is the nested buffer resource, whose
 /// destruction is watched so the presenter drops its own buffer.
+#[cfg(target_os = "linux")]
 unsafe extern "C" fn export_dmabuf_resource(data: *mut c_void, resource: *const DmabufResource) {
 	// SAFETY: as above; `resource` is valid during the call.
 	let (state, resource) = unsafe { (&*data.cast::<State>(), &*resource) };
@@ -1133,6 +1245,7 @@ unsafe extern "C" fn export_dmabuf_resource(data: *mut c_void, resource: *const 
 }
 
 /// A GPU buffer's resource is going.
+#[cfg(target_os = "linux")]
 unsafe extern "C" fn buffer_destroyed(listener: *mut Listener, _: *mut c_void) {
 	// SAFETY: a listener `export_dmabuf_resource` made; libwayland unlinks
 	// nothing itself, so it is unlinked here, then freed.
@@ -1147,6 +1260,7 @@ unsafe extern "C" fn buffer_destroyed(listener: *mut Listener, _: *mut c_void) {
 }
 
 /// A shared-memory frame: copied, then handed back at once.
+#[cfg(target_os = "linux")]
 unsafe extern "C" fn export_shm_buffer(data: *mut c_void, exported: *mut c_void) {
 	// SAFETY: as above.
 	let state = unsafe { &*data.cast::<State>() };
