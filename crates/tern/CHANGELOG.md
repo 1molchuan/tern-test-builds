@@ -34,6 +34,12 @@ versions (`src/changelog.rs`).
 
 - Tern takes half the download and disk space it did in 0.9.16: its background app, Tern Daemon, now shares Tern's copy of the app instead of carrying its own
 
+### Fixed
+
+#### omp & agent chats
+
+- The caret in a question form's text field spans the whole line of text instead of sitting high and stopping at the baseline
+
 ## 0.9.16
 
 ### Added

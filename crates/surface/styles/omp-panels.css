@@ -2124,6 +2124,8 @@
 	}
 	.sf-input,
 	.sf-editor {
+		/* the caret and an empty line take --sf-lh: the text's line below, not the terminal's */
+		--sf-lh: 20px;
 		padding: 0 12px;
 		border-radius: 10px;
 		background: var(--l1);
