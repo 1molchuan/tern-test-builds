@@ -12,8 +12,10 @@
 //! It is a non-activating panel on every Space and over full-screen apps:
 //! showing it takes the keyboard but leaves the app in front active (its
 //! menu bar stays), brings no other Tern window forward and switches no
-//! Space; hiding it hands the keyboard back. It hides on its hotkey and when
-//! it loses the focus ([`Settings::quick_autohide`]).
+//! Space; hiding it hands the keyboard back. It hides on its hotkey, when
+//! it loses the focus ([`Settings::quick_autohide`]) and when its last tab
+//! closes, a fresh shell waiting for its next show. Its Files pane is its
+//! own, hidden as it opens whatever the other windows show.
 //!
 //! Its style ([`QuickStyle`]):
 //! - **Drop**: a glass card hanging just below the menu bar, most of the
@@ -150,8 +152,10 @@ pub fn options() -> WindowOptions {
 	}
 }
 
-/// Makes window `app` the quick terminal: its state and Summon's foot.
+/// Makes window `app` the quick terminal: its state, Summon's foot and a
+/// Files pane of its own, hidden.
 pub fn mount(app: &mut Tern) {
+	app.tree.own = Some(false);
 	let keep_keys = keymap::command_label(Command::KeepQuick, "cmd+enter");
 	let clear_keys = keymap::command_label(Command::Clear, "shift+cmd+k");
 	let ui = &mut app.ui;
@@ -281,7 +285,8 @@ pub fn keep(app: &mut Tern) {
 /// last other window did: it keeps its sessions).
 ///
 /// It shows or hides as its hotkey, `tern quick`, Keep as a tab or the
-/// focus ask; places itself on the display under the pointer as it shows;
+/// focus ask, and hides once its last tab closed, a fresh shell taking its
+/// place; places itself on the display under the pointer as it shows;
 /// sizes Summon's card to its content; pushes the reveal's shape to the
 /// window's vibrancy, and orders the window out once a dismissal settles,
 /// keeping Drop's size as its user left it.
@@ -294,6 +299,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) -> bool {
 		host.close();
 		return true;
 	}
+	refill(app);
 	let place = (!quick(app).placed).then(|| app.session.take_open_place());
 	let asked = super::windows::take_quick_asked(app);
 	let focused = app.session.window_focused;
@@ -330,6 +336,21 @@ pub fn sync(app: &mut Tern, host: &mut Host) -> bool {
 		settle_hidden(app, host);
 	}
 	false
+}
+
+/// Puts the quick terminal in window `app` away once its last tab closed
+/// (⌘W, `exit`), a fresh shell waiting for its next show: it never shows
+/// the empty state.
+fn refill(app: &mut Tern) {
+	if !app.session.tabs.is_empty() {
+		return;
+	}
+	app.session.new_tab();
+	app.render();
+	let q = quick_mut(app);
+	if q.shown && !q.hiding {
+		q.want = Some(false);
+	}
 }
 
 /// Shows the quick terminal on the display under the pointer, placed for
@@ -732,6 +753,50 @@ const fn quick_mut(app: &mut Tern) -> &mut Quick {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::{
+		session::Session,
+		settings::{ConfirmClose, Settings},
+		view::files,
+	};
+
+	/// A quick terminal showing as Drop, closing without asking, in a
+	/// process whose other windows show the Files pane.
+	fn shown() -> Tern {
+		let mut settings = Settings {
+			shell: String::from("/bin/sh"),
+			confirm_close: ConfirmClose::Never,
+			..Default::default()
+		};
+		settings.file_tree.open = true;
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		stage(&mut app, QuickStyle::Drop);
+		app
+	}
+
+	/// Closing its last tab puts it away instead of showing the empty
+	/// state, a fresh shell waiting for its next show.
+	#[test]
+	fn closing_the_last_tab_hides_it_with_a_fresh_shell() {
+		for command in [Command::ClosePane, Command::CloseTab] {
+			let mut app = shown();
+			command.run(&mut app);
+			assert!(app.session.tabs.is_empty(), "{}", command.id());
+			refill(&mut app);
+			assert_eq!(app.session.tabs.len(), 1, "{}: a fresh shell", command.id());
+			assert_eq!(quick(&app).want, Some(false), "{}: it hides", command.id());
+		}
+	}
+
+	/// Its Files pane starts hidden whatever the setting says, and showing it
+	/// there leaves the setting alone.
+	#[test]
+	fn its_files_pane_is_its_own() {
+		let mut app = shown();
+		assert!(!files::is_open(&app));
+		files::toggle(&mut app);
+		assert!(files::is_open(&app));
+		assert!(app.session.settings.file_tree.open, "the other windows' setting");
+	}
 
 	fn display(frame: Rect, work_area: Rect, primary: bool) -> Display {
 		Display { frame, work_area, scale: 2.0, primary }

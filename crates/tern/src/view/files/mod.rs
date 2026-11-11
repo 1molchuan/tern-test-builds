@@ -219,6 +219,10 @@ pub struct TreeView {
 	width:        Option<(u16, bool)>,
 	/// Shown (the stage narrows or widens at once: [`sync_width`]).
 	open:         bool,
+	/// The pane's on state when this window keeps its own apart from the
+	/// setting: the quick terminal's, hidden as it opens whatever the other
+	/// windows show ([`super::quick::mount`]).
+	pub own:      Option<bool>,
 	/// The slide-out under way: the pane's travel and the timer that hides
 	/// it.
 	leaving:      Option<(Option<AnimId>, TimerId)>,
@@ -271,10 +275,14 @@ pub fn has_focus(app: &Tern) -> bool {
 			.is_some_and(|f| f == app.tree.root || app.ui.ancestors(f).any(|a| a == app.tree.root))
 }
 
-/// Whether the pane is on (the setting the toggles show); it shows unless
+/// Whether the pane is on (what the toggles show: the window's own state
+/// when it keeps one, [`TreeView::own`], else the setting); it shows unless
 /// [`unreadable`].
 pub const fn is_open(app: &Tern) -> bool {
-	app.session.settings.file_tree.open
+	match app.tree.own {
+		Some(open) => open,
+		None => app.session.settings.file_tree.open,
+	}
 }
 
 /// Whether the Files tab follows a folder it can't show
@@ -516,9 +524,13 @@ pub fn toggle(app: &mut Tern) {
 	app.render();
 }
 
-/// Shows or hides the pane, keeping the setting.
+/// Shows or hides the pane, keeping the setting (a window with a state of its
+/// own keeps that instead: [`TreeView::own`]).
 pub fn set_open(app: &mut Tern, open: bool) {
-	if app.session.settings.file_tree.open != open {
+	if let Some(own) = &mut app.tree.own {
+		*own = open;
+		app.render();
+	} else if app.session.settings.file_tree.open != open {
 		app.session.settings.file_tree.open = open;
 		app.session.save_settings();
 	}
