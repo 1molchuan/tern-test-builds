@@ -1,5 +1,5 @@
-//! The Mach channel a `WPEAgentHost` presents its blocks' frames over (the
-//! host's `Protocol.md`, "The Mach channel"). The app checks one service in
+//! The Mach channel an `ABHost` presents its blocks' frames over (ABKit's
+//! `docs/presentation.md`, "The Mach channel"). The app checks one service in
 //! ([`check_in`]) and names it in `present`; the host looks it up and sends
 //! its `hello` (with a send right for the app's messages), then each
 //! presented block's buffers (`IOSurface`s, as port rights) and frames

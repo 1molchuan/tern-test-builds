@@ -1,8 +1,8 @@
-//! `WPEAgentHost` as the app's web engine (macOS, `STENCIL_WEBKIT=agent`):
-//! the headless browser host of the app's WebKit build runs as a child
-//! process, started with the first web view, and each web view is one of
-//! its blocks. The engine, its helper processes and its GLib loop are the
-//! host's; this process holds no part of them.
+//! `ABHost` as the app's web engine (macOS, `STENCIL_WEBKIT=agent`):
+//! the headless browser host of the installed WPE WebKit (`~/.o2/lib/abkit`,
+//! [`wpe::host`]) runs as a child process, started with the first web view,
+//! and each web view is one of its blocks. The engine, its helper processes
+//! and its GLib loop are the host's; this process holds no part of them.
 //!
 //! The host is driven over its standard streams ([`wire`]): requests go to
 //! its input through a writer thread, a reader thread hands its answers to
@@ -53,9 +53,6 @@ use super::{
 #[cfg(feature = "webview-drive")]
 use crate::WebEdit;
 use crate::{Cursor, WebInspector};
-
-/// The host's executable, in the directory of the app's WebKit build.
-const EXECUTABLE: &str = "WPEAgentHost";
 
 /// What hears a request's answer, on the main thread.
 type Answered = Box<dyn FnOnce(Answer)>;
@@ -133,12 +130,12 @@ impl Host {
 
 	/// Starts the host process and its threads, and greets it.
 	fn start(caps: Caps, wake: Wake) -> Result<Self, String> {
-		let dir = wpe::bundled(EXECUTABLE).ok_or(
-			"this app ships no WPEAgentHost (STENCIL_WEBKIT_DIR names the directory of a build)",
+		let executable = wpe::host().ok_or(
+			"no ABHost is installed (~/.o2/lib/abkit; STENCIL_WEBKIT_DIR names the directory of a build)",
 		)?;
 		let service = format!("{}.webhost.{}", crate::app_identity().id, std::process::id());
 		let port = mach::check_in(&service)?;
-		let mut command = Command::new(dir.join(EXECUTABLE));
+		let mut command = Command::new(executable);
 		if let Some(data) = data_dir() {
 			command.arg("--data-dir").arg(data);
 		}
@@ -147,11 +144,11 @@ impl Host {
 			.stdout(Stdio::piped())
 			.stderr(Stdio::piped())
 			.spawn()
-			.map_err(|e| format!("WPEAgentHost does not start: {e}"))?;
+			.map_err(|e| format!("ABHost does not start: {e}"))?;
 		let (Some(input), Some(output), Some(errors)) =
 			(child.stdin.take(), child.stdout.take(), child.stderr.take())
 		else {
-			return Err(String::from("WPEAgentHost started without its streams"));
+			return Err(String::from("ABHost started without its streams"));
 		};
 		let pid = child.id();
 		let (requests, frames) = flume::unbounded();
@@ -177,7 +174,7 @@ impl Host {
 		// A thread that did not start leaves the host's input closed, so it
 		// exits.
 		for thread in threads {
-			thread.map_err(|e| format!("WPEAgentHost's threads do not start: {e}"))?;
+			thread.map_err(|e| format!("ABHost's threads do not start: {e}"))?;
 		}
 		let host = Self {
 			requests: RefCell::new(Some(requests)),
@@ -329,7 +326,7 @@ impl Host {
 				Incoming::Message(Message::Welcome(ops)) => {
 					tracing::debug!(?ops, "web host welcomed the app");
 					if !ops.iter().any(|op| op == "present") {
-						self.lost("This WPEAgentHost cannot present its pages (an older build)");
+						self.lost("This ABHost cannot present its pages (an older build)");
 					}
 				},
 				Incoming::Message(Message::Answer { id, answer }) => {
@@ -455,7 +452,7 @@ pub fn remove_profile(profile: &str) {
 /// inspector server.
 pub fn inspector() -> WebInspector {
 	WebInspector::Unavailable(String::from(
-		"WPEAgentHost's pages cannot be inspected: start the app with STENCIL_WEBKIT=wpe and \
+		"ABHost's pages cannot be inspected: start the app with STENCIL_WEBKIT=wpe and \
 		 WEBKIT_INSPECTOR_HTTP_SERVER=127.0.0.1:9222 set to inspect its pages",
 	))
 }

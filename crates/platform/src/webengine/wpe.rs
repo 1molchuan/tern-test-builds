@@ -390,37 +390,51 @@ const LIBRARY: &str = "libWPEWebKit-2.0.1.dylib";
 #[cfg(windows)]
 const LIBRARY: &str = "WPEWebKit-2.0.dll";
 
-/// The directory of the app's own WPE WebKit (its library with its helper
-/// processes and injected bundle beside it, where the library looks for
-/// them): the one `STENCIL_WEBKIT_DIR` names, else `WebKit` beside the
-/// executable, else on macOS `Contents/Frameworks/WebKit` of the app's
-/// bundle. `None` when the app ships none: the directory must hold `file`
-/// (the library, or the host process's executable).
-pub(super) fn bundled(file: &str) -> Option<PathBuf> {
-	let holds = |dir: &PathBuf| dir.join(file).is_file();
-	if let Some(dir) = std::env::var_os("STENCIL_WEBKIT_DIR").map(PathBuf::from) {
-		return Some(dir).filter(holds);
-	}
-	let exe = std::env::current_exe().ok()?;
-	let beside = exe.parent()?;
-	let places = [
-		beside.join("WebKit"),
-		#[cfg(target_os = "macos")]
-		beside.join("../Frameworks/WebKit"),
-	];
-	places.into_iter().find(holds)
+/// The ABKit engine installed for this user: `~/.o2/lib/abkit`, where omp
+/// runs it from too.
+fn installed_dir() -> Option<PathBuf> {
+	Some(stencil_sys::user::home()?.join(".o2").join("lib").join("abkit"))
 }
 
-/// Opens WPE WebKit: the app's own build ([`bundled`]), else on Linux the
+/// The directory of the user's ABKit engine (its library with its helper
+/// processes, injected bundle and host beside it, where the library looks
+/// for them): the one `STENCIL_WEBKIT_DIR` names (a build's), else the
+/// installed one ([`installed_dir`]). `None` when there is none: the
+/// directory must hold `file`.
+fn installed(file: &str) -> Option<PathBuf> {
+	let dir = match std::env::var_os("STENCIL_WEBKIT_DIR") {
+		Some(dir) => PathBuf::from(dir),
+		None => installed_dir()?,
+	};
+	dir.join(file).is_file().then_some(dir)
+}
+
+/// The engine's host process's executable: `ABHost` in the user's engine
+/// directory ([`installed`]). `None` when there is none: an app that was
+/// not told which engine to use then keeps the system's.
+#[cfg(target_os = "macos")]
+pub fn host() -> Option<PathBuf> {
+	const HOST: &str = "ABHost";
+	installed(HOST).map(|dir| dir.join(HOST))
+}
+
+/// Whether the user has WPE WebKit ([`installed`]): what makes it the
+/// engine of an app that was not told which to use.
+#[cfg(windows)]
+pub fn is_installed() -> bool {
+	installed(LIBRARY).is_some()
+}
+
+/// Opens WPE WebKit: the user's own ([`installed`]), else on Linux the
 /// system's.
 fn open() -> Result<Library, String> {
-	if let Some(dir) = bundled(LIBRARY) {
+	if let Some(dir) = installed(LIBRARY) {
 		let path = glib::c_string(&dir.join(LIBRARY).to_string_lossy());
 		if let Some(lib) = Library::open(&[&path]) {
-			tracing::debug!("the app's own WPE WebKit loaded");
+			tracing::debug!("the installed WPE WebKit loaded");
 			return Ok(lib);
 		}
-		tracing::warn!("the app's own WPE WebKit does not load");
+		tracing::warn!("the installed WPE WebKit does not load");
 	}
 	#[cfg(target_os = "linux")]
 	{
@@ -429,7 +443,7 @@ fn open() -> Result<Library, String> {
 	}
 	#[cfg(not(target_os = "linux"))]
 	Err(String::from(
-		"this app ships no WPE WebKit (STENCIL_WEBKIT_DIR names the directory of a build)",
+		"no ABKit engine is installed (~/.o2/lib/abkit; STENCIL_WEBKIT_DIR names the directory of a build)",
 	))
 }
 
@@ -452,7 +466,7 @@ enum Backend {
 }
 
 impl Engine {
-	/// Loads WPE WebKit 2.0 ([`open`]: the app's own build, else on Linux
+	/// Loads WPE WebKit 2.0 ([`open`]: the installed one, else on Linux
 	/// the system's), drawing through WPE Platform (2.54 and later), either
 	/// set up for GPU buffers (`caps` and [`gpu_disabled`] permitting) or
 	/// shared memory. On Linux a system build with libwpe and

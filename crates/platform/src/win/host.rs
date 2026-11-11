@@ -854,9 +854,9 @@ impl Host {
 	/// follows. Every page keeps its data in the app's one `WebView2` user
 	/// data folder (`store` is not honored) and loads directly: `WebView2`
 	/// sets a proxy for a whole browser process, not a view (`proxy` is not
-	/// honored either). An app started with `STENCIL_WEBKIT=wpe` draws its
-	/// pages with the WPE WebKit it ships instead ([`wpe`]), which honors
-	/// both.
+	/// honored either). Where WPE WebKit is installed (`~/.o2/lib/abkit`),
+	/// and with `STENCIL_WEBKIT=wpe`, the app's pages are drawn by it instead
+	/// ([`wpe`]), which honors both; any other value keeps `WebView2`.
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,

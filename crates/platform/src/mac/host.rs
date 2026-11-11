@@ -1064,12 +1064,14 @@ impl Host {
 	/// non-persistent store of its own. With a `proxy` (macOS 14 and later)
 	/// the page loads through it, in a store of the proxy's realm beside
 	/// `store` (`WKWebsiteDataStore.proxyConfigurations`); older systems
-	/// load it directly. An app started with `STENCIL_WEBKIT=wpe` draws its
-	/// pages with the WPE WebKit it ships instead ([`wpe`]): a layer-backed
-	/// view of the page's frames in the same place, its stores directories
-	/// of the app's own as on Linux. With `STENCIL_WEBKIT=agent` that engine
-	/// runs in a `WPEAgentHost` child process, a page one of its blocks and
-	/// a store one of its profiles; it loads every page directly.
+	/// load it directly. Where WPE WebKit is installed (`~/.o2/lib/abkit`), and
+	/// with `STENCIL_WEBKIT=agent`, the app's pages are drawn by it instead
+	/// ([`wpe`]): a layer-backed view of the page's frames in the same place,
+	/// the engine in an `ABHost` child process, a page one of its blocks
+	/// and a store one of its profiles; it loads every page directly. With
+	/// `STENCIL_WEBKIT=wpe` the engine runs in this process, its stores
+	/// directories of the app's own as on Linux; any other value keeps
+	/// `WKWebView`.
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,

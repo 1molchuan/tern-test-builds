@@ -6,12 +6,12 @@
 //! [`WebViewId`]; the app moves, shows, hides, navigates, focuses and
 //! destroys it through the other `Host::*webview*` calls, and what the page
 //! does comes back as [`Event::WebView`](crate::Event::WebView). macOS embeds
-//! a `WKWebView` above the `CAMetalLayer` (started with `STENCIL_WEBKIT=wpe`:
-//! the frames of a page of the WPE WebKit the app ships, in a view there;
-//! with `STENCIL_WEBKIT=agent`: the same, the engine in a `WPEAgentHost`
-//! child process of the app),
+//! a `WKWebView` above the `CAMetalLayer` (where WPE WebKit is installed,
+//! `~/.o2/lib/abkit`: the frames of a page of it, in a view there, the engine
+//! in an `ABHost` child process of the app; started with
+//! `STENCIL_WEBKIT=wpe`: the same, the engine in the app's process),
 //! Windows a `WebView2` controller in a
-//! child window, Linux a WPE WebKit page (the app's own build when it ships
+//! child window, Linux a WPE WebKit page (the installed one when there is
 //! one, else the system's, else WebKitGTK 4.1's, rendered
 //! offscreen; each loaded at run time) on subsurfaces of the
 //! window, the web an `<iframe>` over the canvas (cross-origin frames report
@@ -178,7 +178,7 @@ pub struct WebProxy<'a> {
 ///
 /// They do on macOS 14 and later (`WKWebsiteDataStore.proxyConfigurations`;
 /// on any macOS when the app draws its pages with WPE WebKit in its own
-/// process, never when in a `WPEAgentHost` process), Linux
+/// process, never when in an `ABHost` process), Linux
 /// (`WebKit`'s network proxy settings) and Windows when the app draws its
 /// pages with WPE WebKit; Windows otherwise (`WebView2` sets a proxy for a
 /// whole browser process), iOS, Android and the web load every page

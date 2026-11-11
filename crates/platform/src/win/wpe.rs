@@ -1,7 +1,9 @@
 //! Web views drawn by WPE WebKit ([`crate::webengine`]) instead of
-//! `WebView2`: the engine the app ships, the same on every desktop host. An
-//! app started with `STENCIL_WEBKIT=wpe` uses it for all its web views
-//! ([`enabled`]); the calls are [`super::webview::WebViews`]' own.
+//! `WebView2`: the engine installed for the user (`~/.o2/lib/abkit`), the
+//! same on every desktop host. An app uses it for all its web views when it
+//! is installed, or when started with `STENCIL_WEBKIT=wpe` ([`enabled`]; any
+//! other value keeps `WebView2`); the calls are
+//! [`super::webview::WebViews`]' own.
 //!
 //! A page renders offscreen in its web process and hands each frame over as
 //! shared memory. Its page window (`StencilWebPage`) paints the frames and
@@ -102,10 +104,13 @@ const WM_PUMP: u32 = WM_APP;
 const CLICK_SLOP: i32 = 4;
 
 /// Whether this process draws its web views with WPE WebKit rather than
-/// `WebView2`: it was started with `STENCIL_WEBKIT=wpe`.
+/// `WebView2`: as `STENCIL_WEBKIT` said when it started (`wpe`; any other
+/// value `WebView2`), else when WPE WebKit is installed.
 pub fn enabled() -> bool {
-	static ENABLED: LazyLock<bool> =
-		LazyLock::new(|| std::env::var_os("STENCIL_WEBKIT").is_some_and(|engine| engine == "wpe"));
+	static ENABLED: LazyLock<bool> = LazyLock::new(|| match std::env::var_os("STENCIL_WEBKIT") {
+		Some(engine) => engine == "wpe",
+		None => crate::webengine::wpe::is_installed(),
+	});
 	*ENABLED
 }
 

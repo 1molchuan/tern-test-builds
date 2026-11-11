@@ -1,5 +1,5 @@
-//! [`WebCall`]s as the host's ops: the vocabulary is the same (the host's
-//! `Protocol.md`; `stencil-webview`'s `call` module is its JSON form), so a
+//! [`WebCall`]s as the host's ops: the vocabulary is the same (ABKit's
+//! `docs/protocol.md`; `stencil-webview`'s `call` module is its JSON form), so a
 //! call is one op and its answer one [`WebAnswer`]. The calls that need
 //! more than that (the system clipboard, a held dialog or chooser, the
 //! keyboard) are the page's ([`super::page`]).
@@ -185,7 +185,7 @@ fn step(step: &WebInput) -> Result<Json, String> {
 				PointerButton::Auxiliary => "middle",
 				PointerButton::Back | PointerButton::Forward => {
 					return Err(String::from(
-						"input: WPEAgentHost plays the left, right and middle buttons only",
+						"input: ABHost plays the left, right and middle buttons only",
 					));
 				},
 			},

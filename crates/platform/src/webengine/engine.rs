@@ -8,7 +8,7 @@
 //! [`View`](super::webkit::View)'s; page driving (`super::drive`) asks the
 //! engine here for what differs between them.
 //!
-//! On macOS a page may instead be a block of a `WPEAgentHost` process
+//! On macOS a page may instead be a block of an `ABHost` process
 //! ([`super::agent`], `STENCIL_WEBKIT=agent`): the same [`Page`] to its
 //! host, with no view in this process.
 //!
@@ -604,7 +604,7 @@ pub enum Page {
 	/// WebKitGTK's.
 	#[cfg(target_os = "linux")]
 	Gtk(gtk::Page),
-	/// A block of the app's `WPEAgentHost` process.
+	/// A block of the app's `ABHost` process.
 	#[cfg(target_os = "macos")]
 	Agent(agent::Page),
 }
@@ -680,7 +680,7 @@ impl Page {
 		match self {
 			Self::Wpe(_) => then(Err(String::from("pdf: WPE WebKit cannot print"))),
 			#[cfg(target_os = "macos")]
-			Self::Agent(_) => then(Err(String::from("pdf: WPEAgentHost cannot print"))),
+			Self::Agent(_) => then(Err(String::from("pdf: ABHost cannot print"))),
 			#[cfg(target_os = "linux")]
 			Self::Gtk(page) => page.print_pdf(path, then),
 		}

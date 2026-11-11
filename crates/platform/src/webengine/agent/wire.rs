@@ -1,5 +1,5 @@
-//! What crosses a `WPEAgentHost`'s standard streams (the host's
-//! `Protocol.md`): frames of a 4-byte little-endian payload length and that
+//! What crosses an `ABHost`'s standard streams (ABKit's
+//! `docs/protocol.md`): frames of a 4-byte little-endian payload length and that
 //! many bytes of UTF-8 JSON. The app sends its greeting and requests
 //! (`{"id":N,"browser":{"op":NAME,…}}`); the host sends its welcome and one
 //! answer per request, in any order. A block's own reports come as the

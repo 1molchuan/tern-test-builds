@@ -1,6 +1,6 @@
 //! Web engines speaking WebKit's GLib API, loaded at run time and drawn
-//! offscreen: WPE WebKit ([`wpe`]: the build the app ships beside its
-//! executable, else the system's) and, on Linux, WebKitGTK 4.1
+//! offscreen: WPE WebKit ([`wpe`]: the one installed for the user,
+//! `~/.o2/lib/abkit`, else on Linux the system's) and, on Linux, WebKitGTK 4.1
 //! (`crate::linux::web::gtk`). One [`engine::Engine`] per process makes
 //! [`engine::Page`]s; a page hands its frames to its host's presenter and
 //! takes input the host routes to it.
@@ -13,13 +13,14 @@
 //! [`Presenter`]), how GLib's main context runs inside its loop, and input.
 //! Linux's is `crate::linux::web` (Wayland subsurfaces, X11 child windows);
 //! macOS's is `crate::mac::wpe` (a layer-backed view) and Windows' is
-//! `crate::win::wpe` (a child window), for apps started with
-//! `STENCIL_WEBKIT=wpe`.
+//! `crate::win::wpe` (a child window). There WPE WebKit draws an app's pages
+//! when it is installed; `STENCIL_WEBKIT` overrides that either way (`wpe`,
+//! on macOS also `agent`; any other value keeps the system's web view).
 //!
-//! On macOS the engine may also run outside the app: started with
-//! `STENCIL_WEBKIT=agent`, the app's pages are blocks of a `WPEAgentHost`
-//! child process ([`agent`]), shown by the same host (`crate::mac::wpe`)
-//! from the buffers the host's web processes draw into.
+//! On macOS the engine runs outside the app unless `STENCIL_WEBKIT=wpe`
+//! loads it into it: the app's pages are blocks of an `ABHost` child
+//! process ([`agent`]), shown by the same host (`crate::mac::wpe`) from the
+//! buffers the host's web processes draw into.
 //!
 //! [`Web`] is one web view's state as both sides see it: the host places
 //! and feeds it, the driver reads its layout and grabs its frames.

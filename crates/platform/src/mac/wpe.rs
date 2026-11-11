@@ -1,7 +1,9 @@
 //! Web views drawn by WPE WebKit ([`crate::webengine`]) instead of the
-//! system's `WKWebView`: the engine the app ships, the same on every desktop
-//! host. An app started with `STENCIL_WEBKIT=wpe` uses it for all its web
-//! views ([`enabled`]); the calls are [`super::webview::WebViews`]' own.
+//! system's `WKWebView`: the engine installed for the user (`~/.o2/lib/abkit`),
+//! the same on every desktop host. An app uses it for all its web views
+//! when it is installed, or when started with `STENCIL_WEBKIT=wpe` or
+//! `=agent` ([`enabled`]; any other value keeps `WKWebView`); the calls are
+//! [`super::webview::WebViews`]' own.
 //!
 //! A page renders offscreen in its web process and hands each frame over as
 //! shared memory. [`PageView`], a layer-backed view, shows the frames
@@ -11,8 +13,8 @@
 //! container under the same look ([`Placement`]), so stacking, clips,
 //! corners, opacity, holes and transforms are the system engine's.
 //!
-//! Started with `STENCIL_WEBKIT=agent` instead, the engine runs in a
-//! `WPEAgentHost` child process ([`agent`]) and each web view is one of its
+//! By default, and with `STENCIL_WEBKIT=agent`, the engine runs in an
+//! `ABHost` child process ([`agent`]) and each web view is one of its
 //! blocks. The views, the presenter and the calls are the same; what
 //! differs is that there is no GLib main context here to pump, that the
 //! display link ticks the host process, that the page's cursor comes as a
@@ -73,7 +75,7 @@ use crate::{
 	WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot, keycodes,
 	layers::pixels,
 	webengine::{
-		Clipboard, Effects, Web, agent,
+		self, Clipboard, Effects, Web, agent,
 		engine::{self, Buttons, Caps, Clock, Engine, Format, Frame, Input, Page, Shm, Sink, Tick},
 		keys,
 		pump::Pump,
@@ -89,25 +91,30 @@ enum Drawn {
 	System,
 	/// WPE WebKit, loaded into this process (`STENCIL_WEBKIT=wpe`).
 	Wpe,
-	/// WPE WebKit in a `WPEAgentHost` child process
-	/// (`STENCIL_WEBKIT=agent`).
+	/// WPE WebKit in an `ABHost` child process
+	/// (`STENCIL_WEBKIT=agent`, and the default when it is installed).
 	Agent,
 }
 
-/// What draws this process's web views, as `STENCIL_WEBKIT` said when it
-/// started.
+/// What draws this process's web views: what `STENCIL_WEBKIT` said when it
+/// started (`wpe`, `agent`; any other value the system's), else the
+/// installed WPE WebKit's host process when there is one
+/// ([`webengine::wpe::host`]), else the system's.
 fn drawn() -> Drawn {
 	static DRAWN: LazyLock<Drawn> = LazyLock::new(|| match std::env::var_os("STENCIL_WEBKIT") {
 		Some(engine) if engine == "wpe" => Drawn::Wpe,
 		Some(engine) if engine == "agent" => Drawn::Agent,
-		_ => Drawn::System,
+		Some(_) => Drawn::System,
+		None if webengine::wpe::host().is_some() => Drawn::Agent,
+		None => Drawn::System,
 	});
 	*DRAWN
 }
 
 /// Whether this process draws its web views with WPE WebKit rather than
-/// `WKWebView`: it was started with `STENCIL_WEBKIT=wpe` (the engine in
-/// this process) or `STENCIL_WEBKIT=agent` (in a host process).
+/// `WKWebView`: the engine is installed and `STENCIL_WEBKIT` did not say
+/// otherwise (in a host process), or the app was started with
+/// `STENCIL_WEBKIT=wpe` (the engine in this process) or `=agent`.
 pub fn enabled() -> bool {
 	drawn() != Drawn::System
 }
@@ -1192,7 +1199,7 @@ impl Drop for Views {
 enum Eraser {
 	/// WPE WebKit in this process.
 	Engine(&'static Engine),
-	/// The app's `WPEAgentHost`.
+	/// The app's `ABHost`.
 	Host(Rc<agent::Host>),
 }
 
@@ -1219,7 +1226,7 @@ fn open(
 	let wake = Wake::new(|| DispatchQueue::main().exec_async(agent::drain));
 	let host = agent::Host::get(caps, wake)?;
 	if proxy.is_some() {
-		tracing::warn!("WPEAgentHost cannot proxy a page; it loads directly");
+		tracing::warn!("ABHost cannot proxy a page; it loads directly");
 	}
 	let cursor = {
 		let view = web.present.borrow().view.clone();

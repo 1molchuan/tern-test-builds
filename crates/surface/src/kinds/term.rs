@@ -11,9 +11,9 @@
 //!   an "N earlier lines" button above them. The button expands the block
 //!   locally; inside a folded disclosure (card, section or tool) it reads
 //!   "Expand" and opens that instead, and inside an open one the preview gives
-//!   way. With its own max
-//!   height (`max.h`) the block scrolls, and `follow` keeps the tail in view
-//!   until the user scrolls away from it. ⌘-click on an OSC 8 link opens it.
+//!   way. With its own max height (`max.h`) the block scrolls, and `follow`
+//!   keeps the tail in view until the user scrolls away from it. ⌘-click on an
+//!   OSC 8 link opens it.
 //! - `rows`: pre-rendered rows at exactly `cols` columns (no rewrap), every
 //!   line shown, with a dim `fallback` marker for debugging.
 //!
@@ -486,7 +486,15 @@ fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<(Note, bool)
 	ui.toggle_class(more, "open", open);
 	ui.toggle_class(more, "tail", tail);
 	ui.add_class(chev, "chev");
-	ui.set_attr(more, "title", if open { "Collapse the output" } else { "Show all output" });
+	ui.set_attr(
+		more,
+		"title",
+		if open {
+			"Collapse the output"
+		} else {
+			"Show all output"
+		},
+	);
 	ui.set_attr(more, "aria-expanded", if open { "true" } else { "false" });
 }
 
