@@ -198,6 +198,9 @@ pub struct Agent {
 	active:       Instant,
 	/// The voice is on (or starting).
 	voice:        bool,
+	/// The user stopped the voice: whatever omp then says failed (a start it
+	/// cut short, the session it could not close cleanly) is no news.
+	voice_quit:   bool,
 	/// Voice choice to restore across an orderly child replacement.
 	voice_name:   String,
 	voice_resume: Option<String>,
@@ -223,6 +226,7 @@ impl Agent {
 			turn: 0,
 			active: Instant::now(),
 			voice: false,
+			voice_quit: false,
 			voice_name: String::new(),
 			voice_resume: None,
 			refresh: false,
@@ -403,6 +407,7 @@ impl Agent {
 			return;
 		}
 		self.voice = true;
+		self.voice_quit = false;
 		voice.clone_into(&mut self.voice_name);
 		self.ensure_child();
 		let id = self.id();
@@ -422,6 +427,7 @@ impl Agent {
 		if !self.voice {
 			return;
 		}
+		self.voice_quit = true;
 		if let Some(child) = &self.child {
 			child.process.send(&json!({ "type": "live_stop" }));
 		}
@@ -829,6 +835,7 @@ impl Agent {
 				let error = frame
 					.get("error")
 					.and_then(Value::as_str)
+					.filter(|_| !self.voice_quit)
 					.map(str::to_owned);
 				self.events.push(Event::Voice(Voice::Ended(error)));
 			},
@@ -866,7 +873,9 @@ impl Agent {
 		}
 		if child.live.as_deref() == Some(id) {
 			child.live = None;
-			if !ok {
+			// A start that ended before its answer (`live_end` came first)
+			// was reported then; this failure only says it was cut short.
+			if !ok && self.voice {
 				self.voice = false;
 				let error = error();
 				let error = if error.starts_with("Unknown command") {
@@ -874,7 +883,8 @@ impl Agent {
 				} else {
 					error
 				};
-				self.events.push(Event::Voice(Voice::Ended(Some(error))));
+				let error = (!self.voice_quit).then_some(error);
+				self.events.push(Event::Voice(Voice::Ended(error)));
 			}
 			return;
 		}
@@ -1477,15 +1487,31 @@ while IFS= read -r line; do
 		if [ -f "$log.cancel-reset" ]; then cancelled=true; fi
 		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"new_session\",\"success\":true,\"data\":{\"cancelled\":$cancelled}}" ;;
 	*'"type":"live_start"'*)
-		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_start\",\"success\":true}"
+		cut_short="{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_start\",\"success\":false,\"error\":\"Native live WebRTC peer was closed while starting\"}"
 		case $line in
-		*hold-voice*)
-			echo '{"type":"agent_start"}'
-			call read_block '{"block":"3"}'
-			echo '{"type":"agent_end","isTerminal":true}' ;;
+		*slow-voice*)
+			# Still connecting when a stop comes.
+			starting=$cut_short ;;
+		*broken-voice*)
+			echo '{"type":"live_end","error":"No microphone"}'
+			echo "$cut_short" ;;
+		*)
+			echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_start\",\"success\":true}"
+			case $line in
+			*hold-voice*)
+				echo '{"type":"agent_start"}'
+				call read_block '{"block":"3"}'
+				echo '{"type":"agent_end","isTerminal":true}' ;;
+			esac ;;
 		esac ;;
 	*'"type":"live_stop"'*)
-		echo '{"type":"live_end"}'
+		if [ -n "$starting" ]; then
+			echo '{"type":"live_end","error":"Codex live sideband is not connected"}'
+			echo "$starting"
+			starting=
+		else
+			echo '{"type":"live_end"}'
+		fi
 		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_stop\",\"success\":true}" ;;
 	esac
 done
@@ -1886,6 +1912,34 @@ done
 		assert!(!fake.carly.busy());
 		assert!(!fake.carly.voice());
 		assert_eq!(fake.carly.load_day().turns, 0);
+	}
+
+	#[test]
+	fn a_voice_stopped_while_starting_ends_without_a_failure() {
+		let mut fake = Fake::new();
+		fake.carly.voice_start("slow-voice");
+		fake.carly.voice_stop();
+		let events = fake.until(|agent, _| {
+			!agent.voice() && agent.child.as_ref().is_some_and(|c| c.live.is_none())
+		});
+		assert!(
+			!events
+				.iter()
+				.any(|e| matches!(e, Event::Voice(Voice::Ended(Some(_))))),
+			"{events:?}"
+		);
+	}
+
+	#[test]
+	fn a_voice_failing_while_starting_reports_why_not_that_it_was_cut_short() {
+		let mut fake = Fake::new();
+		fake.carly.voice_start("broken-voice");
+		let events = fake.until(|agent, _| agent.child.as_ref().is_some_and(|c| c.live.is_none()));
+		let ended: Vec<&Event> = events
+			.iter()
+			.filter(|e| matches!(e, Event::Voice(Voice::Ended(_))))
+			.collect();
+		assert_eq!(ended, [&Event::Voice(Voice::Ended(Some(String::from("No microphone"))))]);
 	}
 
 	#[test]
