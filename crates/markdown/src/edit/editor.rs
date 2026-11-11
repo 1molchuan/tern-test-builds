@@ -166,7 +166,8 @@ pub struct Preedit {
 	pub text:   String,
 	/// The IME's selected byte range inside `text`.
 	pub cursor: Option<(usize, usize)>,
-	/// The document position it shows at.
+	/// The document position it shows at, mapped through changes made
+	/// while composing (a command the IME passed on).
 	pub pos:    usize,
 }
 
@@ -547,7 +548,7 @@ impl Editor {
 		let (state, trs) = self.state.apply_transaction(tr);
 		self.state = state;
 		self.motion = Motion::default();
-		self.map_drag(&trs);
+		self.map_held(&trs);
 		self.view.update(ui, &self.state.doc, views);
 		self.sync_caret(ui);
 		if self.state.selection != old.selection || !self.state.doc.ptr_eq(&old.doc) {
@@ -806,20 +807,24 @@ impl Editor {
 		true
 	}
 
-	/// Moves a drag's anchor (and word) through `trs`, so a change landing
-	/// mid-drag (a reload, another window) leaves it in the new document.
-	fn map_drag(&mut self, trs: &[Transaction]) {
-		let Some(drag) = &mut self.drag else {
-			return;
-		};
-		if !trs.iter().any(|t| t.doc_changed()) {
+	/// Moves the positions held across changes through `trs` into the new
+	/// document: a drag's anchor (and word), for a change landing mid-drag
+	/// (a reload, another window), and the composition's, for a command run
+	/// while composing (one the IME passed on, such as deleting the line).
+	fn map_held(&mut self, trs: &[Transaction]) {
+		if (self.drag.is_none() && self.preedit.is_none()) || !trs.iter().any(|t| t.doc_changed()) {
 			return;
 		}
 		let mapping = mapping_of(trs);
-		drag.anchor = mapping.map(drag.anchor, 1);
-		drag.word = drag
-			.word
-			.map(|(from, to)| (mapping.map(from, 1), mapping.map(to, 1)));
+		if let Some(drag) = &mut self.drag {
+			drag.anchor = mapping.map(drag.anchor, 1);
+			drag.word = drag
+				.word
+				.map(|(from, to)| (mapping.map(from, 1), mapping.map(to, 1)));
+		}
+		if let Some(preedit) = &mut self.preedit {
+			preedit.pos = mapping.map(preedit.pos, 1);
+		}
 	}
 
 	/// The primary button was released: the drag ends. Whether one was on.
@@ -965,7 +970,7 @@ impl Editor {
 		} else {
 			Vec::new()
 		};
-		self.map_drag(&trs);
+		self.map_held(&trs);
 		let scroll = trs.iter().any(Transaction::scrolled_into_view);
 		let break_group = trs
 			.iter()

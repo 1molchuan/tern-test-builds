@@ -592,6 +592,18 @@ fn composition_shows_preedit_then_commits_and_runs_rules() {
 }
 
 #[test]
+fn a_command_run_while_composing_keeps_the_composition_at_the_caret() {
+	let mut t = mount("one two three\n");
+	t.select(13, 13);
+	let input = BeforeInput::Preedit { text: "に".to_owned(), cursor: None };
+	assert!(t.ed.before_input(&mut t.ui, &input, &mut PlainViews));
+	assert!(t.cmd(EditCommand::DeleteToLineStart));
+	let pos = t.ed.preedit().expect("still composing").pos;
+	assert_eq!(pos, t.sel().head(), "the marked text moved with the caret");
+	assert!(t.ed.coords_at_pos(&mut t.ui, pos, 1).is_some());
+}
+
+#[test]
 fn paste_reads_markdown() {
 	let mut t = mount("x\n");
 	t.select(1, 1);
