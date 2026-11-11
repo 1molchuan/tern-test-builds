@@ -59,6 +59,10 @@ versions (`src/changelog.rs`).
 - A bash command no longer shows dimmed while it is still streaming in
 - The caret in a question form's text field spans the whole line of text instead of sitting high and stopping at the baseline
 
+#### Windows
+
+- Tern and its remote sessions no longer crash when Windows runs short of system resources
+
 ### Breaking Changes
 
 - Plugin style sheets that styled status segments with `#statusline .sl-plugin` now target `#widgetbar .wg-seg`; the segments show in the bar's Plugin segments widget

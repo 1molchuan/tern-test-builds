@@ -1139,10 +1139,18 @@ strip = "none"
 # fraction of a megabit. Upstream (main) still has it. The change is also kept
 # as vendor/noq-proto.patch, to reapply on an upgrade; drop it once upstream
 # marks an idle sender app-limited on every ACK.
+# mio 1.2.4 with a `// stencil patch:` fix on Windows: a socket whose
+# `IOCTL_AFD_POLL` the kernel had no resources to start
+# (ERROR_NO_SYSTEM_RESOURCES under nonpaged pool pressure) failed the whole
+# poll, and Tokio panics on any poll error, crashing Tern and `tern-remote`.
+# The socket stays queued and the poll retries it within 50 ms instead. The
+# change is also kept as vendor/mio.patch, to reapply on an upgrade; drop it
+# once upstream retries such sockets.
 [patch.crates-io]
 android-activity = { path = "vendor/android-activity" }
 khronos-egl = { path = "vendor/khronos-egl" }
 merman-render = { path = "vendor/merman-render" }
+mio = { path = "vendor/mio" }
 noq-proto = { path = "vendor/noq-proto" }
 tracing-core = { path = "vendor/tracing-core" }
 wgpu-core = { path = "vendor/wgpu-core" }

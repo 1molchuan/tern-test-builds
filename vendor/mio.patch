@@ -1,0 +1,103 @@
+Stencil's patch on mio 1.2.4 (crates.io), vendored as vendor/mio.
+
+On Windows, `SelectorInner::select2` starts each queued socket's
+`IOCTL_AFD_POLL` before waiting. When the kernel had no resources for one
+(`STATUS_INSUFFICIENT_RESOURCES`, `ERROR_NO_SYSTEM_RESOURCES` 1450, under
+nonpaged pool pressure), the error failed the whole poll (leaving
+`is_polling` set), and Tokio's I/O driver panics on any poll error ("unexpected
+error when polling the I/O driver"), crashing Tern and `tern-remote`. Such a
+socket now keeps its error, so it stays queued, the other sockets are still
+updated, and the wait ends within 50 ms to start its poll again. Other errors
+fail the poll as before.
+
+Reapply on a fresh copy of a newer mio:
+`patch -p1 -d vendor/mio < vendor/mio.patch`.
+
+--- a/src/sys/windows/selector.rs
++++ b/src/sys/windows/selector.rs
+@@ -24,7 +24,9 @@
+ use std::time::Duration;
+ 
+ use windows_sys::Win32::Foundation::{
+-    ERROR_INVALID_HANDLE, ERROR_IO_PENDING, HANDLE, STATUS_CANCELLED, WAIT_TIMEOUT,
++    ERROR_INVALID_HANDLE, ERROR_IO_PENDING, ERROR_NONPAGED_SYSTEM_RESOURCES,
++    ERROR_NOT_ENOUGH_MEMORY, ERROR_NOT_ENOUGH_QUOTA, ERROR_NO_SYSTEM_RESOURCES,
++    ERROR_OUTOFMEMORY, ERROR_PAGED_SYSTEM_RESOURCES, HANDLE, STATUS_CANCELLED, WAIT_TIMEOUT,
+ };
+ use windows_sys::Win32::System::IO::OVERLAPPED;
+ 
+@@ -399,6 +401,27 @@
+     }
+ }
+ 
++/// stencil patch: how soon a poll retries sockets whose poll could not
++/// start for want of system resources ([`is_shortage`]).
++const SHORTAGE_RETRY: Duration = Duration::from_millis(50);
++
++/// stencil patch: whether `e` says the system was short of memory, pool or
++/// quota (`STATUS_INSUFFICIENT_RESOURCES` from `IOCTL_AFD_POLL` is
++/// `ERROR_NO_SYSTEM_RESOURCES`): transient, unlike the socket being wrong.
++fn is_shortage(e: &io::Error) -> bool {
++    matches!(
++        e.raw_os_error().map(|code| code as u32),
++        Some(
++            ERROR_NO_SYSTEM_RESOURCES
++                | ERROR_NONPAGED_SYSTEM_RESOURCES
++                | ERROR_PAGED_SYSTEM_RESOURCES
++                | ERROR_NOT_ENOUGH_MEMORY
++                | ERROR_OUTOFMEMORY
++                | ERROR_NOT_ENOUGH_QUOTA
++        )
++    )
++}
++
+ #[derive(Debug)]
+ pub struct SelectorInner {
+     pub(super) cp: Arc<CompletionPort>,
+@@ -453,7 +476,17 @@
+     ) -> io::Result<usize> {
+         assert!(!self.is_polling.swap(true, Ordering::AcqRel));
+ 
+-        unsafe { self.update_sockets_events() }?;
++        // stencil patch: sockets whose poll the kernel had no resources to
++        // start stay queued, and the wait ends within `SHORTAGE_RETRY` to
++        // start them again. Upstream returned the error, which failed this
++        // poll for every socket (and left `is_polling` set), and Tokio
++        // panicked on it ("unexpected error when polling the I/O driver").
++        let timeout = match unsafe { self.update_sockets_events() } {
++            Err(e) if is_shortage(&e) => {
++                Some(timeout.map_or(SHORTAGE_RETRY, |t| t.min(SHORTAGE_RETRY)))
++            }
++            result => result.map(|()| timeout)?,
++        };
+ 
+         let result = self.cp.get_many(statuses, timeout);
+ 
+@@ -468,10 +501,17 @@
+ 
+     unsafe fn update_sockets_events(&self) -> io::Result<()> {
+         let mut update_queue = self.update_queue.lock().unwrap();
++        // stencil patch: a socket short of resources keeps its error (so it
++        // stays queued) and the rest are still updated; the shortage is
++        // returned once all were tried.
++        let mut shortage = None;
+         for sock in update_queue.iter_mut() {
+             let mut sock_internal = sock.lock().unwrap();
+             if !sock_internal.is_pending_deletion() {
+-                sock_internal.update(sock)?;
++                match sock_internal.update(sock) {
++                    Err(e) if is_shortage(&e) => shortage = Some(e),
++                    result => result?,
++                }
+             }
+         }
+ 
+@@ -479,7 +519,7 @@
+         update_queue.retain(|sock| sock.lock().unwrap().has_error());
+ 
+         self.afd_group.release_unused_afd();
+-        Ok(())
++        shortage.map_or(Ok(()), Err)
+     }
+ 
+     // It returns processed count of iocp_events rather than the events itself.
