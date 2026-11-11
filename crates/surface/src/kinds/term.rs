@@ -9,8 +9,9 @@
 //!   `preview:{lines:N}` clamps the block to N lines under a fade: the first N
 //!   with an "N more lines" button under them, or the last N when `follow` with
 //!   an "N earlier lines" button above them. The button expands the block
-//!   locally; inside a folded disclosure (card, section or tool) it opens that
-//!   instead, and inside an open one the preview gives way. With its own max
+//!   locally; inside a folded disclosure (card, section or tool) it reads
+//!   "Expand" and opens that instead, and inside an open one the preview gives
+//!   way. With its own max
 //!   height (`max.h`) the block scrolls, and `follow` keeps the tail in view
 //!   until the user scrolls away from it. ⌘-click on an OSC 8 link opens it.
 //! - `rows`: pre-rendered rows at exactly `cols` columns (no rewrap), every
@@ -38,7 +39,7 @@ use stencil_ui::{
 };
 
 use crate::{
-	kinds::chips,
+	kinds::{chips, layout::Note},
 	props::Props,
 	view::{self, Cx, FitWhen, Mounted, Output, Pass, State},
 };
@@ -74,11 +75,13 @@ pub(crate) struct Panel {
 	pub wraps:    bool,
 	/// The user expanded a clamped preview.
 	pub expanded: bool,
+	/// The note opens a folded disclosure around the block (its owner sets
+	/// it before each fit): the preview holds and the note reads "Expand".
+	pub opens:    bool,
 	/// The user scrolled a following block that scrolls away from its tail.
 	pub unpinned: bool,
-	/// The note drawn (hidden lines, or 0 for "Show less") and whether it
-	/// named earlier lines.
-	more_at:      Option<(usize, bool)>,
+	/// The note drawn and whether it sat over earlier lines.
+	more_at:      Option<(Note, bool)>,
 	/// Clip height, full height and tail offset last written by the fit.
 	geometry:     Option<[f32; 3]>,
 }
@@ -107,6 +110,7 @@ impl Panel {
 			cap: None,
 			wraps: true,
 			expanded: false,
+			opens: false,
 			unpinned: false,
 			more_at: None,
 			geometry: None,
@@ -149,7 +153,7 @@ impl Panel {
 		// The preview: which lines show and whether the note offers more.
 		let clamp = self.preview.filter(|&n| lines > n && !opened);
 		let (offset, shown) = match clamp {
-			Some(n) if !self.expanded => (if self.follow { lines - n } else { 0 }, n),
+			Some(n) if !self.expanded || self.opens => (if self.follow { lines - n } else { 0 }, n),
 			_ => (0, lines),
 		};
 		let clamped = shown < lines;
@@ -171,7 +175,16 @@ impl Panel {
 			self.geometry = Some(geometry);
 		}
 		if let Some(more) = self.more {
-			let note = clamp.map(|n| (if self.expanded { 0 } else { lines - n }, self.follow));
+			let note = clamp.map(|n| {
+				let offer = if self.opens {
+					Note::Open
+				} else if self.expanded {
+					Note::Less
+				} else {
+					Note::More(lines - n)
+				};
+				(offer, self.follow)
+			});
 			if note != self.more_at {
 				self.more_at = note;
 				more_note(ui, more, note);
@@ -411,10 +424,11 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let fold = cx.folded(node);
 	let zoom = cx.st.zoom;
 	let t = m.state::<Term>();
-	t.fold = fold;
 	if let Some(panel) = t.panel.as_mut() {
+		panel.opens = fold.is_some();
 		panel.fit(cx.ui, opened, zoom);
 	}
+	t.fold = fold;
 }
 
 /// Paints the output window after all sibling blocks applied their geometry.
@@ -449,35 +463,31 @@ fn place_note<A: 'static>(ui: &mut Ui<A>, clip: NodeId, more: NodeId, above: boo
 	}
 }
 
-/// Draws the "N more lines" button (`(hidden, tail)`; a tail preview's
-/// reads "N earlier lines"): `(0, _)` offers to collapse again, `None`
-/// hides it.
-fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<(usize, bool)>) {
+/// Draws the preview's button (`(note, tail)`; a tail preview's "N more
+/// lines" reads "N earlier lines"), `None` hides it.
+fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<(Note, bool)>) {
 	ui.clear_children(more);
-	let Some((hidden, tail)) = note else {
+	let Some((note, tail)) = note else {
 		ui.add_class(more, "sf-hidden");
 		return;
 	};
 	ui.remove_class(more, "sf-hidden");
-	let label = match (hidden, tail) {
-		(0, _) => "Show less".to_owned(),
-		(1, true) => "1 earlier line".to_owned(),
-		(n, true) => format!("{n} earlier lines"),
-		(1, false) => "1 more line".to_owned(),
-		(n, false) => format!("{n} more lines"),
+	let label = match (note, tail) {
+		(Note::Less, _) => "Show less".to_owned(),
+		(Note::Open, _) => "Expand".to_owned(),
+		(Note::More(1), true) => "1 earlier line".to_owned(),
+		(Note::More(n), true) => format!("{n} earlier lines"),
+		(Note::More(1), false) => "1 more line".to_owned(),
+		(Note::More(n), false) => format!("{n} more lines"),
 	};
-	let title = if hidden == 0 {
-		"Collapse the output"
-	} else {
-		"Show all output"
-	};
+	let open = note == Note::Less;
 	ui.append_text(more, &label);
 	let chev = chips::append_icon(ui, more, Icon::Chev);
-	ui.toggle_class(more, "open", hidden == 0);
+	ui.toggle_class(more, "open", open);
 	ui.toggle_class(more, "tail", tail);
 	ui.add_class(chev, "chev");
-	ui.set_attr(more, "title", title);
-	ui.set_attr(more, "aria-expanded", if hidden == 0 { "true" } else { "false" });
+	ui.set_attr(more, "title", if open { "Collapse the output" } else { "Show all output" });
+	ui.set_attr(more, "aria-expanded", if open { "true" } else { "false" });
 }
 
 /// The `(first, count)` lines to paint for visible px `lo..hi`.

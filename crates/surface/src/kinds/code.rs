@@ -66,8 +66,8 @@
 //! clip, so the engine mounts only the rows it reaches, and mounts the rest
 //! once the clamp lifts. "N more lines" expands the block locally ("Show
 //! less" folds it again); inside a folded disclosure (card, section or tool)
-//! it opens that instead, and inside an open one the preview gives way
-//! ([`Cx::opened`]).
+//! it reads "Expand" and opens that instead, and inside an open one the
+//! preview gives way ([`Cx::opened`]).
 //!
 //! Highlighting runs on kit's background [`Job`] over the text from its
 //! first line (so multi-line constructs color right): the first
@@ -126,7 +126,10 @@ use stencil_ui::{
 
 use crate::{
 	hovercard::Hover,
-	kinds::{chips, layout},
+	kinds::{
+		chips,
+		layout::{self, Note},
+	},
 	props::Props,
 	text::{self, Span},
 	tokens::TONES,
@@ -761,8 +764,8 @@ struct CodeState {
 	expanded:  bool,
 	/// The folded disclosure the preview's button opens (last fit).
 	fold:      Option<String>,
-	/// The button drawn: hidden lines, 0 for "Show less", `None` hidden.
-	note:      Option<usize>,
+	/// The button drawn, `None` hidden.
+	note:      Option<Note>,
 	/// The clamp height (CSS px) last written on the body.
 	clamp_px:  Option<f32>,
 }
@@ -1831,33 +1834,38 @@ pub fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			cx.ui.style(dom.body).var("--sf-clamp", Length::Px(css));
 		}
 	}
-	let note = preview.map(|(_, hidden)| if shut.is_some() { hidden } else { 0 });
+	let note = preview.map(|(_, hidden)| match shut {
+		None => Note::Less,
+		Some(_) if s.fold.is_some() => Note::Open,
+		Some(_) => Note::More(hidden),
+	});
 	if note != s.note {
 		s.note = note;
 		more_note(cx.ui, dom.more, note);
 	}
 }
 
-/// Draws the preview button: `Some(0)` offers to fold again, `None` hides
-/// it.
-fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<usize>) {
+/// Draws the preview button (`None` hides it).
+fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<Note>) {
 	ui.clear_children(more);
-	let Some(hidden) = note else {
+	let Some(note) = note else {
 		ui.add_class(more, "sf-hidden");
 		return;
 	};
 	ui.remove_class(more, "sf-hidden");
-	let (label, title) = match hidden {
-		0 => ("Show less".to_owned(), "Show fewer lines"),
-		1 => ("1 more line".to_owned(), "Show all lines"),
-		n => (format!("{n} more lines"), "Show all lines"),
+	let (label, title) = match note {
+		Note::Less => ("Show less".to_owned(), "Show fewer lines"),
+		Note::Open => ("Expand".to_owned(), "Show all lines"),
+		Note::More(1) => ("1 more line".to_owned(), "Show all lines"),
+		Note::More(n) => (format!("{n} more lines"), "Show all lines"),
 	};
+	let open = note == Note::Less;
 	ui.append_text(more, &label);
 	let chev = chips::append_icon(ui, more, Icon::Chev);
 	ui.add_class(chev, "chev");
-	ui.toggle_class(more, "open", hidden == 0);
+	ui.toggle_class(more, "open", open);
 	ui.set_attr(more, "title", title);
-	ui.set_attr(more, "aria-expanded", if hidden == 0 { "true" } else { "false" });
+	ui.set_attr(more, "aria-expanded", if open { "true" } else { "false" });
 }
 
 /// Mounts the rows the engine wants for the block's line container (a

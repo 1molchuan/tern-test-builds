@@ -149,9 +149,9 @@ reach your block's `key` handler, not the tool.
 A collapsible tool is a disclosure for the previews inside it, like a card: while
 it is open, the `preview` of an `ansi` or `code` in its body gives way and they
 show whole; folded (by the head, the program's `collapsed` or a Show all button)
-they clamp again. While it is folded, their "N more lines" / "N earlier lines"
-buttons open the whole tool (the `toggle` event, as a head click) rather than
-expanding only their own block.
+they clamp again. While it is folded, their buttons read "Expand" in place of
+"N more lines" / "N earlier lines" and open the whole tool (the `toggle` event,
+as a head click) rather than expanding only their own block.
 
 **Copy command.** With a `command` prop, or a string `target` of `targetKind =
 "command"` when `command` is absent, the head offers a Copy command button (on

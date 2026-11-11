@@ -718,6 +718,19 @@ pub fn content_height<A: 'static>(ui: &Ui<A>, body: NodeId) -> f32 {
 	(bottom - top).max(0.0)
 }
 
+/// What a clamped preview's button offers: code's and an output's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Note {
+	/// "N more lines" (a tail preview's "N earlier lines"): expands the block
+	/// in place.
+	More(usize),
+	/// "Expand": opens the folded disclosure around the block, which shows
+	/// more than these lines, so it names no count.
+	Open,
+	/// "Show less": folds the expanded block again.
+	Less,
+}
+
 /// Whether content `natural` px tall overflows a `clamp` px preview of
 /// `line` px lines: the lines it hides, `None` when it fits.
 ///

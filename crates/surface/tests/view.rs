@@ -3064,7 +3064,9 @@ fn a_children_preview_keeps_a_collapsed_tools_body_whole() {
 	assert!(pane.shown(pane.child(tool, "sf-tool-body")), "the body shows");
 	assert!(!pane.shown(pane.child(tool, "sf-tool-more")), "no Show all");
 	assert!(pane.code_clamped("t.in"), "the children clamp instead");
-	assert_eq!(pane.ansi_more("t.out").as_deref(), Some("8 earlier lines"));
+	// Their buttons open the tool, which shows more than their lines.
+	assert_eq!(pane.code_more("t.in").as_deref(), Some("Expand"));
+	assert_eq!(pane.ansi_more("t.out").as_deref(), Some("Expand"));
 	pane.frame(json!([["set", "t", {"preview": {"lines": 3}}]]));
 	pane.sync();
 	assert!(!pane.app.ui.has_class(tool, "clamp-children"));

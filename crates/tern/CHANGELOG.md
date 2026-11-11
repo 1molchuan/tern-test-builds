@@ -38,6 +38,7 @@ versions (`src/changelog.rs`).
 
 - **A new chat opens on the horizon**: the composer starts in the middle of the pane under omp's logo, on a lit line across the pane, with startup warnings under it; when you send your first message it glides down to the bottom (Reader chat style)
 - **Bash previews follow along**: a long command's preview keeps the line being written, then the running line, in sight, with the loops and ifs around it pinned on top; Expand shows it all
+- A folded bash run shows one Expand button, sitting on the line between the command and its output, instead of one under the command and another over the output
 
 #### macOS
 

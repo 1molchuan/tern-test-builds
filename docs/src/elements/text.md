@@ -530,8 +530,8 @@ its first N under a bottom fade (class `clamped`), with a `button.sf-code-more` 
 lines" ("1 more line"). Only the rows inside the clamp are mounted (with the usual overscan); the rest mount once
 it lifts, and unwrapped lines still scroll sideways. The button expands the block in place ("Show less" folds it
 again); a new `preview` value resets that. Inside a collapsible card, section or tool, the preview applies only
-while that disclosure is folded: open, the block shows whole and the button hides; folded, the button opens the
-disclosure (the `toggle` event, as a head click) rather than expanding only the block.
+while that disclosure is folded: open, the block shows whole and the button hides; folded, the button reads
+"Expand" and opens the disclosure (the `toggle` event, as a head click) rather than expanding only the block.
 
 **Wash.** A mark's `wash` (a list of numbers) washes its row on the same ten-step amber-to-red ramp as `heat`,
 each value a score clamped to 0–1 (a value that is not a number reads as 0). One value washes the row flat;
@@ -1024,7 +1024,7 @@ change starts the terminal over.
 | --- | --- | --- | --- |
 | `text` | string | `""` | The output, with escape sequences |
 | `cols` | integer | none | The most columns: wrap at this width when the block is wider |
-| `preview` | `{lines = N}` | none | Clamp to N lines under a fade, with a button that expands it in place ("Show less" folds it again). The first N lines with "K more lines" under them, or with `follow` the last N with "K earlier lines" ("1 earlier line") above them. A new `preview` value resets the expansion. Inside a collapsible card, section or tool it applies only while that is folded, and the button opens it instead (see below) |
+| `preview` | `{lines = N}` | none | Clamp to N lines under a fade, with a button that expands it in place ("Show less" folds it again). The first N lines with "K more lines" under them, or with `follow` the last N with "K earlier lines" ("1 earlier line") above them. A new `preview` value resets the expansion. Inside a collapsible card, section or tool it applies only while that is folded, and the button reads "Expand" and opens it instead (see below) |
 | `follow` | bool | `false` | Keep the tail in view. With `preview`, the clamp shows the tail. With a `max.h` bound, the block keeps scrolled to the bottom until the user scrolls away from it, and follows again once they scroll back to the bottom |
 | `max` | `{h = …}` | none | The common size bound. On `ansi`, a `max.h` (`"10lines"`) makes the block scroll vertically (`.scroll`) instead of clipping |
 

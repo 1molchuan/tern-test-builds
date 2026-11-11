@@ -792,6 +792,60 @@
 		0 0 0 1px var(--accent),
 		0 0 0 4px rgb(from var(--accent) r g b/18%);
 }
+/* a folded run's sections each offer "Expand", and each opens the tool: where the command's
+   would sit over the output's, the output's alone stays */
+.sf-tool.collapsed
+	[data-role='omp.run']
+	> :has(+ .sf-ansi > .sf-ansi-more.tail:not(.sf-hidden))
+	> .sf-code-more {
+	display: none;
+}
+/* in Reader and Spine it rides the hairline it folds at, centered: the command's on the one under
+   it, the output's on the one over it. The console draws no hairlines; a phone keeps its bars */
+html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [data-role='omp.run'] {
+	> :is(.sf-code, .sf-shell):not(:last-child):has(> .sf-code-more:not(.sf-hidden)),
+	> .sf-ansi:has(> .sf-ansi-more.tail:not(.sf-hidden)) {
+		position: relative;
+		overflow: visible;
+	}
+	> :is(.sf-code, .sf-shell):not(:last-child):has(> .sf-code-more:not(.sf-hidden)),
+	> :has(+ .sf-ansi > .sf-ansi-more.tail:not(.sf-hidden)) {
+		padding-bottom: calc(var(--run-py, 8px) + 6px);
+	}
+	> .sf-ansi:has(> .sf-ansi-more.tail:not(.sf-hidden)) {
+		padding-top: calc(var(--run-py, 8px) + 6px);
+	}
+	> :is(.sf-code, .sf-shell):not(:last-child) > .sf-code-more,
+	> .sf-ansi > .sf-ansi-more.tail {
+		position: absolute;
+		left: 50%;
+		translate: -50% 0;
+		z-index: 1;
+		height: 20px;
+		margin: 0;
+		border-radius: 6px;
+		background: var(--run-bg, var(--code-bg));
+		box-shadow: inset 0 0 0 1px var(--run-ring, var(--l2));
+		&:is(:hover, :active) {
+			background: var(--run-bg, var(--code-bg));
+			box-shadow: inset 0 0 0 1px var(--l3);
+		}
+		&:focus-visible {
+			box-shadow:
+				0 0 0 1px var(--accent),
+				0 0 0 4px rgb(from var(--accent) r g b/18%);
+		}
+	}
+	> :is(.sf-code, .sf-shell):not(:last-child) > .sf-code-more {
+		bottom: -10px;
+	}
+	> .sf-ansi > .sf-ansi-more.tail {
+		top: -10px;
+		.ico {
+			transform: none;
+		}
+	}
+}
 /* a settled run's output glides between its preview and the whole of it. Folded or open, the
    clip is as tall as term.rs measured its lines (--sf-clip, px either way), so its height eases
    instead of swapping to auto, and a tail preview's lines ride their offset up with it. Never
