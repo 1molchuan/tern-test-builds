@@ -914,7 +914,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ed.decor = decor;
 	ed.atomic = cx.env.phone;
 	let ahead = ed.ahead_shown(&shown, ui.now).into_owned();
-	ui.toggle_class(el, "empty", text.is_empty() && ahead.is_empty());
+	mark_draft(ui, el, text, &ahead);
 	let (cursor, anchor) = ed.selection();
 	ui.toggle_class(el, "selecting", ed.sel.is_some());
 	let next = Drawn {
@@ -1070,10 +1070,27 @@ fn redraw_ahead<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
 	let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, ed.drawn.as_mut()) else {
 		return;
 	};
-	ui.toggle_class(el, "empty", d.text.is_empty() && ahead.is_empty());
+	mark_draft(ui, el, &d.text, &ahead);
 	d.ahead = ahead;
 	draw(ui, flow, caret, d);
 	ed.geom = None;
+}
+
+/// Marks editor `el` `.empty` while it draws nothing, and publishes how many
+/// characters it draws (the program's `text`, then the typing `ahead` at the
+/// caret) as `--sf-chars` on the composer holding it
+/// (`[data-composer-part=composer]`), for styles that react to typing.
+fn mark_draft<A: 'static>(ui: &mut Ui<A>, el: NodeId, text: &str, ahead: &str) {
+	ui.toggle_class(el, "empty", text.is_empty() && ahead.is_empty());
+	let composer = ui.ancestors(el).find(|&a| {
+		ui.attr(a, "data-composer-part")
+			.and_then(|v| v.text())
+			.is_some_and(|v| v == "composer")
+	});
+	if let Some(composer) = composer {
+		let chars = text.chars().count() + ahead.chars().count();
+		ui.style(composer).var("--sf-chars", chars);
+	}
 }
 
 /// Whether this editor requests Markdown drawing, directly or on its container.
