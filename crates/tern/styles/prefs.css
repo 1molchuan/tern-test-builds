@@ -999,14 +999,18 @@ html .tn-stage > .pf.sheet {
 	scroll-padding: 8px;
 	mask-image: linear-gradient(transparent, #000 8px, #000 calc(100% - 8px), transparent);
 }
-/* how the tiles answer the pointer, tucked under them (no hairline of its own) */
-.pf-rows > .tn-pg-hint {
+/* a line of how-to in a section's card: how the rows under it answer the pointer; under the theme gallery it says
+   how the tiles do, tucked under them with no hairline of its own */
+.pf-rows > .tn-pf-hint {
 	margin: 0;
-	padding: 2px 14px 10px;
-	box-shadow: none;
+	padding: 9px 14px 10px;
 	font-size: 12px;
 	line-height: 16px;
 	color: var(--t3);
+}
+.pf-rows > .tn-pg + .tn-pf-hint {
+	padding-top: 2px;
+	box-shadow: none;
 }
 .tn-pg-t {
 	display: flex;

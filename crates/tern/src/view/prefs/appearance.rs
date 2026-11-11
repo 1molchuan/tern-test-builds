@@ -975,7 +975,7 @@ fn gallery(app: &mut Tern, sec: NodeId) {
 	// One Tab stop: the kept theme's tile.
 	focus::rove(ui, grid);
 	ui!(ui, sec =>
-		<p class="tn-pg-hint">"Hover a theme to try it on, click to keep it. Hold one to see the whole window in it."</p>
+		<p class="tn-pf-hint">"Hover a theme to try it on, click to keep it. Hold one to see the whole window in it."</p>
 	);
 }
 

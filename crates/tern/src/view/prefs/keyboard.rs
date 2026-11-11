@@ -131,6 +131,14 @@ pub fn build(app: &mut Tern) {
 			edit,
 		);
 	}
+	// The settings window heads a page with its name alone: what the lead
+	// says about the rows below goes here.
+	if app.prefs.kit.wide() {
+		let ui = &mut app.ui;
+		ui!(ui, sec =>
+			<p class="tn-pf-hint">"Hover a command below: + records a shortcut, × on a keycap removes it. Keys typed one after another make a sequence, and a modifier tapped alone counts, like ⌘ twice."</p>
+		);
+	}
 	if !app.session.settings.keybinds.is_empty() {
 		let sec = section(app, "Your changes");
 		let ctl = actions(
