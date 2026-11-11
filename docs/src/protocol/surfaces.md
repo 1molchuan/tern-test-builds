@@ -272,9 +272,9 @@ scrolls itself (a `reveal` scrolls it, not the pane), and `dock` sits under
 `main`.
 
 **Aside** (feature `aside`). A `prefs` node in an inline surface's `layer` is
-a sheet docked at the pane's right edge, not an overlay: the pane reserves the
-width of Tern's own settings sheet for it (at most 60% of the pane), the grid
-rows, `main` and `dock` end beside it, and you get the narrower `cols` in a
-`resize`. The rest of the surface stays live beside the sheet; keys go wherever
-your `focus` says, and a click moves them with a `focus` event. Closing the
-node or the surface gives the width back.
+a sheet docked at the pane's right edge, not an overlay: the pane reserves
+440 px for it, or the `prefs_width` in `settings.json` (at most 60% of the
+pane), the grid rows, `main` and `dock` end beside it, and you get the narrower
+`cols` in a `resize`. The rest of the surface stays live beside the sheet; keys
+go wherever your `focus` says, and a click moves them with a `focus` event.
+Closing the node or the surface gives the width back.

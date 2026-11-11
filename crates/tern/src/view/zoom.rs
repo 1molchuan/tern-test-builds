@@ -18,8 +18,8 @@
 //! own: a pinch over a page zooms that page alone ([`magnify_page`]). A
 //! notebook's cells follow the notebook's text size instead (`--nb-zoom`:
 //! the terminal's font size until ⌘+ ⌘− change it in that block). Dims and
-//! backdrops, dragged widths (the Files pane, the settings sheet) and live
-//! thumbnails stay window px.
+//! backdrops, dragged widths (the Files pane) and live thumbnails stay
+//! window px.
 //!
 //! Under a zoom, measured lengths (rects, box sizes, scroll offsets) are
 //! window px, while a px length written into a zoomed element's style is

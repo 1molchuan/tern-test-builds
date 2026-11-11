@@ -1,11 +1,11 @@
 /* Preferences (src/view/prefs): the kit's sheet (kit styles/prefs.css,
-   .pf.sheet) docked at the stage's right edge; the theme gallery (tn-pg),
+   .pf.sheet) as a window centered over the stage on the modals' glass and
+   dim (.tn-pf-scrim), the panes live behind it; the theme gallery (tn-pg),
    the prompt style and shape pickers (tn-ps), the prompt segment designer
    (tn-sd), host rows (tn-ph), pinned keys (tn-pk), copyable values
    (tn-pf-val) and, in a remote tab, the machine each row applies at
-   (tn-at). The sheet's content (nav strip, search,
-   document) follows the font size (--tn-zoom); the sheet itself, its width
-   (--tn-sheet) and its edge grip stay window px. */
+   (tn-at). The window and its content (pages, search, document) follow the
+   font size (--tn-zoom); its margin to the stage stays window px. */
 
 /* ---------- a remote tab: under each row's label, the machine it applies at (a tag), or for a setting
    each machine keeps, a choice of the two; a host row waits, dimmed and inert, for the host's settings */
@@ -34,8 +34,6 @@
 	pointer-events: none;
 }
 
-/* ---------- the sheet: --tn-sheet (set from Rust, 0 while closed) is taken off the stage's right (stage.css) and the sheet
-   hangs just outside it (left:100%), so it keeps the stage's top and bottom under every layout's tab bar and status line */
 /* Scheduled tasks share the Hosts page's quiet, hairline-separated rows. */
 .tn-ct-list {
 	list-style: none;
@@ -114,16 +112,40 @@
 	}
 }
 
-:root {
-	--tn-sheet: 0px;
+/* ---------- the window: centered over the stage (so it keeps clear of every layout's tab bar and status line), as wide
+   as a settings window wants at the font size (view/prefs mirrors the width and the margin) and as tall, or four fifths
+   of a tall stage, short of the stage by a margin; with room (view/prefs sets the kit's .wide) its pages are a labeled
+   column, else the icon strip. The dim stays laid out and fades both ways, as the glimpse's does; it lifts while a
+   theme is tried on or the window is held see-through (html.tn-pf-try), so the panes show in their true colors */
+.tn-pf-scrim {
+	position: absolute;
+	inset: 0;
+	z-index: 30;
+	background: var(--modal-dim);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.11s var(--ease);
+	&.on {
+		opacity: 1;
+		pointer-events: auto;
+		backdrop-filter: var(--modal-dim-filter);
+		transition: opacity 0.18s var(--ease);
+	}
+	html.tn-pf-try &.on {
+		opacity: 0;
+	}
 }
 .tn-stage > .pf {
+	--tn-pf-w: min(calc(980px * var(--tn-zoom, 1)), calc(100% - 48px));
+	--tn-pf-h: min(max(calc(720px * var(--tn-zoom, 1)), 80%), calc(100% - 48px));
 	position: absolute;
-	top: 0;
-	bottom: 0;
-	left: 100%;
-	width: var(--tn-sheet);
-	z-index: 30;
+	z-index: 31;
+	left: calc(50% - var(--tn-pf-w) / 2);
+	top: calc(50% - var(--tn-pf-h) / 2);
+	width: var(--tn-pf-w);
+	height: var(--tn-pf-h);
+	border-radius: 16px;
+	overflow: hidden;
 	> .pf-nav,
 	> .pf-scroll {
 		zoom: var(--tn-zoom, 1);
@@ -149,40 +171,116 @@
 	}
 }
 /* ---------- the stage's own sheet (the phone shell reparents its stack to <body>; a program's settings sit in
-   .sf-prefs under their skin): one margin for header, search, strip and cards, the pages on one row, quiet
-   field rings, a segmented thumb that travels, and controls that answer on the press */
+   .sf-prefs under their skin): quiet field rings, a segmented thumb that travels, controls that answer on the
+   press and, while it is too narrow for its column of pages, one margin for header, search, strip and cards
+   with the pages on one row */
 .tn-stage > .pf.sheet {
-	/* arrival: the card slides 14px and its content resolves 40ms behind; short enough for ⌘, */
+	/* held see-through (view/prefs peek): gone at once, back a little slower */
+	transition: opacity 0.2s var(--out);
+	html.tn-pf-peek & {
+		opacity: 0;
+		transition: opacity 0.12s var(--ease);
+	}
+	/* arrival: the window rises 6px and its content resolves 40ms behind; short enough for ⌘, */
 	&.on {
-		animation: tnSheetIn 0.24s var(--out);
+		animation: tnPfIn 0.22s var(--out);
 		> .pf-nav,
 		> .pf-scroll {
-			animation: tnSheetFill 0.2s var(--out) 0.04s backwards;
+			animation: tnPfFill 0.2s var(--out) 0.04s backwards;
 		}
 	}
-	/* closed (the kit keeps `leaving` on it for the fade): the stage has its width back at once, and the sheet
-	   fades where it stood, over the stage's right edge */
+	/* closed (the kit keeps `leaving` on it for the fade): it fades where it stood, with the dim */
 	&.leaving {
 		display: flex;
-		left: auto;
-		right: 0;
-		width: var(--tn-sheet-was, 0px);
 		pointer-events: none;
-		animation: tnSheetOut 0.12s var(--ease) both;
+		animation: tnPfOut 0.12s var(--ease) both;
 	}
-	/* a page chosen from the strip dissolves in place; one reached from the keyboard (search, arrows) just shows */
+	/* a page chosen from the pages dissolves in place; one reached from the keyboard (search, arrows) just shows */
 	.pf-doc.arrive {
-		animation: tnSheetFill 0.1s var(--ease);
+		animation: tnPfFill 0.1s var(--ease);
 	}
 	.pf-nav:has(:focus-visible) + .pf-scroll .pf-doc.arrive {
 		animation: none;
 	}
-	.pf-nav {
-		padding: 8px 16px 0;
+	/* hold to see the panes behind the window: beside the ×, in the header's row or, wide, at the document's corner */
+	.tn-pf-eye {
+		width: 26px;
+		height: 26px;
+		margin-left: auto;
+		color: var(--t3);
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+		& + .pf-close {
+			margin-left: 2px;
+		}
 	}
-	/* the bare ×: its glyph, not its hit box, ends on the margin */
-	.pf-close {
-		margin-right: -6px;
+	&.wide .tn-pf-eye {
+		position: absolute;
+		top: 15px;
+		right: 38px;
+		z-index: 5;
+		margin: 0;
+	}
+	/* wide: the column of pages is the window's sidebar, a shade off the document like a settings window's, with
+	   the build and settings.json at its foot */
+	&.wide > .pf-nav {
+		background: rgb(from var(--t1) r g b/3%);
+	}
+	.tn-pf-foot {
+		display: none;
+	}
+	&.wide .tn-pf-foot {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: 6px;
+		margin-top: auto;
+		padding: 10px 6px 0;
+		box-shadow: inset 0 1px 0 var(--l1);
+		font-size: 11.5px;
+		color: var(--t3);
+		.v {
+			flex: 1;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+			font: 11px var(--mono);
+			font-variant-numeric: tabular-nums;
+		}
+		.btn {
+			height: 22px;
+			padding: 0 7px;
+			gap: 5px;
+			border-radius: 6px;
+			font: 11px var(--mono);
+			color: var(--t3);
+			background: none;
+			box-shadow: none;
+			.ico {
+				width: 12px;
+				height: 12px;
+			}
+			&:hover {
+				color: var(--t1);
+				background: var(--l1);
+			}
+		}
+	}
+	/* wide: four themes a row */
+	&.wide .tn-pg {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+	}
+	&:not(.wide) {
+		.pf-nav {
+			padding: 8px 16px 0;
+		}
+		/* the bare ×: its glyph, not its hit box, ends on the margin */
+		.pf-close {
+			margin-right: -6px;
+		}
 	}
 	/* focus starts in the search field: a hairline of accent, no glow (the find bar's field) */
 	.pf-search {
@@ -193,59 +291,61 @@
 		}
 	}
 	/* the page strip is one row at every width: the icons give up width evenly down to their glyphs (16px),
-	   and under that (a very large font in a narrow sheet) the row scrolls sideways, its ends fading in the
+	   and under that (a very large font in a narrow window) the row scrolls sideways, its ends fading in the
 	   sheet's margin */
-	.pf-groups {
-		flex-wrap: nowrap;
-		height: 36px;
-		min-height: 0;
-		margin: 0 -16px;
-		padding: 0 10px;
-		overflow-x: auto;
-		overflow-y: hidden;
-		scrollbar-width: none;
-		scroll-padding: 0 10px;
-		mask-image: linear-gradient(
-			90deg,
-			transparent,
-			#000 10px,
-			#000 calc(100% - 10px),
-			transparent
-		);
-	}
-	/* the groups give their icons to the row itself (so all of them shrink as one line); a group's hairline
-	   hangs before its first icon */
-	.pf-group,
-	.pf-items {
-		display: contents;
-	}
-	.pf-group:not(:first-child) {
-		&::before {
-			display: none;
+	&:not(.wide) {
+		.pf-groups {
+			flex-wrap: nowrap;
+			height: 36px;
+			min-height: 0;
+			margin: 0 -16px;
+			padding: 0 10px;
+			overflow-x: auto;
+			overflow-y: hidden;
+			scrollbar-width: none;
+			scroll-padding: 0 10px;
+			mask-image: linear-gradient(
+				90deg,
+				transparent,
+				#000 10px,
+				#000 calc(100% - 10px),
+				transparent
+			);
 		}
-		.nav-row:first-child {
-			margin-left: 13px;
+		/* the groups give their icons to the row itself (so all of them shrink as one line); a group's hairline
+		   hangs before its first icon */
+		.pf-group,
+		.pf-items {
+			display: contents;
+		}
+		.pf-group:not(:first-child) {
 			&::before {
-				content: '';
-				position: absolute;
-				left: -7px;
-				top: 7px;
-				bottom: 7px;
-				width: 1px;
-				background: var(--l2);
+				display: none;
+			}
+			.nav-row:first-child {
+				margin-left: 13px;
+				&::before {
+					content: '';
+					position: absolute;
+					left: -7px;
+					top: 7px;
+					bottom: 7px;
+					width: 1px;
+					background: var(--l2);
+				}
 			}
 		}
-	}
-	.pf-nav .nav-row {
-		flex: 0 1 34px;
-		width: auto;
-		min-width: 16px;
-		/* the underline keeps its 16px whatever the icon's share of the row */
-		&.on::after {
-			left: 50%;
-			right: auto;
-			width: 16px;
-			margin-left: -8px;
+		.pf-nav .nav-row {
+			flex: 0 1 34px;
+			width: auto;
+			min-width: 16px;
+			/* the underline keeps its 16px whatever the icon's share of the row */
+			&.on::after {
+				left: 50%;
+				right: auto;
+				width: 16px;
+				margin-left: -8px;
+			}
 		}
 	}
 
@@ -387,29 +487,18 @@
 		}
 	}
 }
-/* islands and tiles hang the sheet a gutter in: so does its fade */
-html.dense-islands .tn-stage > .pf.sheet.leaving {
-	right: var(--tn-island-gap);
-	margin-left: 0;
-	width: calc(var(--tn-sheet-was, 0px) - 2 * var(--tn-island-gap));
-}
-html.lay-tiles .tn-stage > .pf.sheet.leaving {
-	right: var(--tn-tile-gap);
-	margin-left: 0;
-	width: calc(var(--tn-sheet-was, 0px) - 2 * var(--tn-tile-gap));
-}
-@keyframes tnSheetIn {
+@keyframes tnPfIn {
 	from {
 		opacity: 0;
-		transform: translateX(14px);
+		transform: translateY(6px) scale(0.985);
 	}
 }
-@keyframes tnSheetFill {
+@keyframes tnPfFill {
 	from {
 		opacity: 0;
 	}
 }
-@keyframes tnSheetOut {
+@keyframes tnPfOut {
 	to {
 		opacity: 0;
 	}
@@ -417,49 +506,13 @@ html.lay-tiles .tn-stage > .pf.sheet.leaving {
 html.tn-themed .pf.sheet {
 	background: rgb(from var(--ink) r g b/3%);
 }
-/* islands and tiles: the sheet is one more card, a gutter from the panes and the window */
-html.dense-islands .tn-stage > .pf {
-	top: var(--tn-island-gap);
-	bottom: var(--tn-island-gap);
-	margin-left: var(--tn-island-gap);
-	width: calc(var(--tn-sheet) - 2 * var(--tn-island-gap));
-	border-radius: var(--tn-island-r);
-}
-html.lay-tiles .tn-stage > .pf {
-	top: var(--tn-tile-gap);
-	bottom: var(--tn-tile-gap);
-	margin-left: var(--tn-tile-gap);
-	width: calc(var(--tn-sheet) - 2 * var(--tn-tile-gap));
-	border-radius: var(--tn-tile-r);
-}
-html.dense-islands .tn-stage > .pf,
-html.lay-tiles .tn-stage > .pf {
-	background: var(--panel);
-	box-shadow: 0 0 0 1px light-dark(var(--l1), var(--l2));
-}
-/* the edge grip: drag to resize (or ←→ while focused), a hairline of accent while held, hovered or focused */
-.tn-pf-grip {
-	position: absolute;
-	z-index: 6;
-	top: 0;
-	bottom: 0;
-	left: -4px;
-	width: 7px;
-	cursor: col-resize;
-	transition: background 0.15s;
-	&:hover,
-	&.dragging,
-	&:focus-visible {
-		background: linear-gradient(
-			90deg,
-			transparent 3px,
-			rgb(from var(--accent) r g b/45%) 3px 4px,
-			transparent 4px
-		);
-	}
-	&:focus-visible {
-		box-shadow: none;
-	}
+/* the window's material: the modals' glass and shadow under every theme and layout (after the kit's sheet tints, and
+   a themed sheet's above) */
+html .tn-stage > .pf.sheet {
+	background: var(--modal-bg);
+	-webkit-backdrop-filter: var(--modal-filter);
+	backdrop-filter: var(--modal-filter);
+	box-shadow: var(--modal-shadow);
 }
 
 /* ---------- prompt styles (prompt.rs): each style's name over a sample of its prompt, drawn by the grid's renderer on the
@@ -945,6 +998,15 @@ html.lay-tiles .tn-stage > .pf {
 	   the rows beyond start exactly outside; rows passing either end by wheel fade instead of being cut */
 	scroll-padding: 8px;
 	mask-image: linear-gradient(transparent, #000 8px, #000 calc(100% - 8px), transparent);
+}
+/* how the tiles answer the pointer, tucked under them (no hairline of its own) */
+.pf-rows > .tn-pg-hint {
+	margin: 0;
+	padding: 2px 14px 10px;
+	box-shadow: none;
+	font-size: 12px;
+	line-height: 16px;
+	color: var(--t3);
 }
 .tn-pg-t {
 	display: flex;

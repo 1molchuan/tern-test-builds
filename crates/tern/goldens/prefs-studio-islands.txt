@@ -1,5 +1,5 @@
-# Studio, islands with Settings (⌘,) open: the sheet docked at the stage's right edge (one more rounded card, a gutter from the pane cards and the window),
-# the panes live and narrowed beside it. Shot at 1280×800, then at 1440×900 (prefs-studio-islands-1440).
+# Studio, islands with Settings (⌘,) open: the settings window centered over the stage on the dim,
+# the panes live behind it. Shot at 1280×800, then at 1440×900 (prefs-studio-islands-1440).
 layout studio
 style islands
 ready

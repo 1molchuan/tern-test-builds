@@ -122,10 +122,10 @@ pub const TAB_WIDTH_RANGE: (u8, u8) = (1, 16);
 /// acrylic), so Blur is on/off.
 pub const FIXED_BLUR: bool = cfg!(windows);
 
-/// The settings sheet's default width (px).
+/// A program's settings sheet's default width (px).
 pub const DEFAULT_PREFS_WIDTH: u16 = 440;
 
-/// The narrowest settings sheet (px).
+/// The narrowest a program's settings sheet docks (px).
 pub const MIN_PREFS_WIDTH: u16 = 360;
 
 /// Smallest and largest [`Settings::park_pile_size`] (times its own size).
@@ -1416,10 +1416,9 @@ pub struct Settings {
 	/// Tern registers there only when asked, and that switch shows and
 	/// changes the registration itself.
 	pub desktop_integration:     bool,
-	/// The settings sheet's width (px, at least [`MIN_PREFS_WIDTH`]; the
-	/// view also keeps it within the panel), set by dragging its edge. A
-	/// program's settings sheet (omp's `/settings`) docks as wide, within
-	/// its pane.
+	/// How wide a program's settings sheet (omp's `/settings`) docks in
+	/// its pane (px, at least [`MIN_PREFS_WIDTH`]; the pane also keeps it
+	/// within its own width).
 	pub prefs_width:             u16,
 	/// Where the parked panes' pile rests on the stage's bottom edge: its
 	/// center as a share of the stage's width (0.5, the middle), set by

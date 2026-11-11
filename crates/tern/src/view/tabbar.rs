@@ -15,8 +15,10 @@
 //! [`Deck::working`]). One `#tabbar` serves
 //! every layout (`vtabs` has the orientation rule; rail with vertical tabs
 //! makes it the tab column's head): its tabs, a new-tab button and the pane
-//! tools, which `layouts.css` (studio: `studio.css`) places and styles per
-//! layout (`html.lay-*`) and hides where a layout leaves them out. Tabs take
+//! tools (Files, the splits, Find, the palette and Settings, pressed while
+//! its window shows: [`sync_prefs`]), which `layouts.css` (studio:
+//! `studio.css`, Settings alone) places and styles per layout (`html.lay-*`)
+//! and hides where a layout leaves them out. Tabs take
 //! dropped panes
 //! (`panedrag::attach_tab`), the new-tab button takes one into a tab of its
 //! own (`panedrag::attach_space`) and opens dropped files in new tabs
@@ -232,6 +234,11 @@ pub struct Tabbar {
 	find:           NodeId,
 	/// The Find button is pressed: the find bar is open ([`sync_find`]).
 	finding:        bool,
+	/// The tools' Settings button.
+	prefs:          NodeId,
+	/// The Settings button is pressed: the settings window shows
+	/// ([`sync_prefs`]).
+	prefs_open:     bool,
 	/// The tab buttons, in tab order.
 	items:          Vec<Item>,
 	/// `#statusline` directory.
@@ -761,6 +768,17 @@ pub fn mount(app: &mut Tern) {
 						title={format!("Run a command…  {}", keymap::shown_label(&keymap::Action::Palette))}
 						aria-label="Run a command"
 						on:click={|app: &mut Tern, _| palette::open(app)}><i:slash/></button>
+					<button ref=prefs class="icon-btn tb-prefs" title={Command::Preferences.title()}
+						aria-label="Settings" aria-pressed="false"
+						on:click={|app: &mut Tern, _| {
+							// The press took focus from the window: a click on a
+							// pressed gear closes it rather than focusing it again.
+							if super::prefs::is_open(app) {
+								super::prefs::close(app);
+							} else {
+								super::prefs::open(app, None);
+							}
+						}}><i:gear/></button>
 				</div>
 			</div>
 		</nav>
@@ -811,6 +829,7 @@ pub fn mount(app: &mut Tern) {
 		inner: r.inner,
 		tabs: r.tabs,
 		find: r.find,
+		prefs: r.prefs,
 		cwd,
 		git: super::place::GitPart::mount(ui, git),
 		run: run.root,
@@ -920,10 +939,24 @@ fn sync_find(app: &mut Tern) {
 		.set_attr(tool, "aria-pressed", if open { "true" } else { "false" });
 }
 
+/// Keeps the tools' Settings button pressed while the settings window
+/// shows, as Find is while its bar is open.
+fn sync_prefs(app: &mut Tern) {
+	let open = super::prefs::is_open(app);
+	if app.tabbar.prefs_open == open {
+		return;
+	}
+	app.tabbar.prefs_open = open;
+	let tool = app.tabbar.prefs;
+	app.ui
+		.set_attr(tool, "aria-pressed", if open { "true" } else { "false" });
+}
+
 /// Syncs the tabs and the status line.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("tabbar_sync").entered();
 	sync_find(app);
+	sync_prefs(app);
 	// Picked tabs that no longer hold (closed, another tab or session
 	// active) are dropped for good.
 	app.tabbar.picked = picked(app);

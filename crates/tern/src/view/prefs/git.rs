@@ -508,7 +508,9 @@ fn path(
 ) {
 	let v = get(&app.session.settings);
 	let ctl = row(app, sec, label, hint);
-	stack(app, ctl);
+	if !app.prefs.kit.wide() {
+		stack(app, ctl);
+	}
 	app.ui.add_class(ctl, "wide");
 	let opts = pathpick::Opts {
 		value: &v,

@@ -27,6 +27,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **Settings window**: Settings (⌘, or the new gear at the top right) opens over your terminals with every page named down its side, instead of a strip of icons at the right edge; hold a theme, or the eye at its top corner, to see through it to the terminals (computers and iPad)
+
 #### macOS
 
 - Tern takes half the download and disk space it did in 0.9.16: its background app, Tern Daemon, now shares Tern's copy of the app instead of carrying its own

@@ -92,6 +92,14 @@ html.lay-studio {
 	.tb-tools {
 		display: none;
 	}
+	/* of the tools, Settings alone, between + and the bell (vertical tabs keep theirs by the filter) */
+	&:not(.tabs-v) .tb-tools {
+		display: flex;
+		margin-left: auto;
+		> :not(.tb-prefs) {
+			display: none;
+		}
+	}
 	.tb-add {
 		margin-left: 4px;
 	}
@@ -312,7 +320,7 @@ html.lay-studio.dense-islands {
 	.tn-stage {
 		top: calc(var(--tn-bar) - var(--tn-island-gap));
 		left: var(--tn-island-gap);
-		right: calc(var(--tn-sheet) + var(--tn-island-gap));
+		right: var(--tn-island-gap);
 		bottom: max(
 			var(--tn-island-gap),
 			calc(var(--tn-home-clear) - var(--tn-island-gap) - var(--tn-pad-y))

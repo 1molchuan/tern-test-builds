@@ -1438,6 +1438,138 @@
 	}
 }
 
+/* wide (prefs::set_wide: a sheet with room, a desktop settings window): the pages as a labeled column beside the document
+   (the full page's nav at the sheet's density, the open page tinted), close at the document's top corner, the page's name
+   its only header, pinned as the page scrolls and frosting what passes under it, and the document a centered measure.
+   The brand, the page's name and the close button share one line, 28px down */
+.pf.sheet.wide {
+	flex-direction: row;
+	.pf-nav {
+		width: 212px;
+		gap: 10px;
+		padding: 10px 10px 12px;
+		overflow-y: auto;
+		box-shadow: inset -1px 0 0 var(--l1);
+	}
+	/* the header keeps its height over pages that scroll */
+	.pf-brand {
+		flex: none;
+		padding: 0 6px;
+	}
+	.pf-search {
+		flex: none;
+	}
+	.pf-close {
+		position: absolute;
+		top: 15px;
+		right: 10px;
+		z-index: 5;
+		margin: 0;
+	}
+	/* one column however short the sheet: the nav scrolls */
+	.pf-groups {
+		flex: none;
+		flex-direction: column;
+		flex-wrap: nowrap;
+		align-items: stretch;
+		gap: 16px;
+		height: auto;
+		margin-top: 6px;
+	}
+	.pf-group {
+		display: block;
+		&:not(:first-child) {
+			margin-left: 0;
+			padding-left: 0;
+			&::before {
+				display: none;
+			}
+		}
+	}
+	.nav-head {
+		display: flex;
+	}
+	.pf-items {
+		flex-direction: column;
+		gap: 1px;
+	}
+	.pf-nav .nav-row {
+		width: auto;
+		height: 30px;
+		justify-content: flex-start;
+		gap: 9px;
+		padding: 0 8px;
+		border-radius: 8px;
+		font-size: 13px;
+		color: var(--t2);
+		.pf-txt {
+			display: block;
+			flex: 1;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.pf-sub {
+			display: none;
+		}
+		.meta {
+			position: static;
+			min-width: 0;
+			height: auto;
+			padding: 0;
+			border-radius: 0;
+			font: 11px var(--mono);
+			color: var(--t3);
+			background: none;
+			box-shadow: none;
+		}
+		/* a row, not an icon tab: it tints, no dip */
+		&:active {
+			transform: none;
+		}
+	}
+	.pf-doc {
+		max-width: 680px;
+		margin: 0 auto;
+		padding: 0 32px 64px;
+	}
+	.pf-head {
+		position: sticky;
+		top: 0;
+		z-index: 4;
+		margin: 0 -32px;
+		padding: 14px 32px 10px;
+		border-bottom: 0;
+		-webkit-backdrop-filter: blur(14px);
+		backdrop-filter: blur(14px);
+		mask-image: linear-gradient(#000 calc(100% - 8px), transparent);
+		& + * {
+			margin-top: 10px;
+		}
+	}
+	.pf-title {
+		margin: 0;
+		font-size: 20px;
+		line-height: 28px;
+		letter-spacing: -0.02em;
+	}
+	.pf-found .pf-title {
+		font-size: 20px;
+	}
+}
+.pf.sheet.wide .pf-nav .nav-row.on {
+	&,
+	[data-theme='dark'] & {
+		background: rgb(from var(--accent) r g b/12%);
+		color: var(--t1);
+	}
+	font-weight: 500;
+	&::after {
+		display: none;
+	}
+}
+
 /* stacked (prefs::set_stacked, a phone): a full-screen column; the header is a back button and the page's name, the list a
    column of touch rows under the search pill, a page pushed in from the right over it; .listing / .searching say which shows */
 .pf.sheet.stack {

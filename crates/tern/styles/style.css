@@ -78,7 +78,7 @@ html.dense-islands {
 	.tn-stage {
 		top: var(--tn-island-gap);
 		left: var(--tn-island-gap);
-		right: calc(var(--tn-sheet) + var(--tn-island-gap));
+		right: var(--tn-island-gap);
 		bottom: max(
 			var(--tn-island-gap),
 			calc(var(--tn-home-clear) - var(--tn-island-gap) - var(--tn-pad-y))

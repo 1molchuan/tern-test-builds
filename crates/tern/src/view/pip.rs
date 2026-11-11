@@ -16,8 +16,8 @@
 //! the frame's vertical edge per corner, newest in the corner slot; a
 //! column that doesn't fit collapses into a deck (front card, up to three
 //! peeks, a `+N` chip; a click fans it). Positions are written as
-//! `calc(<owner edge>% + <px>)`, so window resizes, the settings sheet and
-//! divider drags move `PiPs` through CSS alone.
+//! `calc(<owner edge>% + <px>)`, so window resizes and divider drags move
+//! `PiPs` through CSS alone.
 //!
 //! **Guests.** An agent's page (a browser `PiP` scripts drive) floating in
 //! a tab not shown also shows in the tab shown, stacked behind its own

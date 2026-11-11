@@ -1,5 +1,5 @@
-# The studio layout with Settings (⌘,) open: the sheet docked at the stage's right edge,
-# the panes live and narrowed beside it. Shot at 1280×800, then at 1440×900 (prefs-studio-1440).
+# The studio layout with Settings (⌘,) open: the settings window centered over the stage on the dim,
+# the panes live behind it. Shot at 1280×800, then at 1440×900 (prefs-studio-1440).
 layout studio
 ready
 running "btop"

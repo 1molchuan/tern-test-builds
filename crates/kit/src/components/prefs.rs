@@ -13,6 +13,11 @@
 //! a page to the list, else closes; [`list`] opens at the list and [`show`]
 //! pushes a page directly.
 //!
+//! A sheet with room is wide ([`set_wide`], a desktop settings window;
+//! `.pf.sheet.wide`): its pages are a labeled column beside the document
+//! instead of the icon strip, a page's header is its name alone, and text
+//! fields sit beside their labels. Stacking wins over it.
+//!
 //! The nav lists the app's pages in [`Group`]s (a group may be off, with the
 //! reason as its rows' title) under a brand line and, optionally, a search
 //! field. The document is an eyebrow (`01 · General`), a headline, a lead,
@@ -226,7 +231,8 @@ pub enum Form {
 	/// header with the title, close and search, the pages as an icon tab
 	/// strip (`role=tablist`, each titled), a narrow document whose text
 	/// fields sit under their labels. The app places and sizes `.pf.sheet`;
-	/// [`set_stacked`] turns it into a phone's list-and-push stack.
+	/// [`set_stacked`] turns it into a phone's list-and-push stack and
+	/// [`set_wide`] its strip into a labeled column of pages.
 	Sheet,
 }
 
@@ -306,6 +312,9 @@ pub struct Prefs<A: PrefsApp> {
 	form:         Form,
 	/// Whether the sheet is stacked ([`set_stacked`]).
 	stacked:      bool,
+	/// Whether the sheet has room for its pages as a labeled column
+	/// ([`set_wide`]; [`Prefs::wide`] says whether it shows so).
+	wide:         bool,
 	/// Whether a stacked sheet shows its page list rather than the page.
 	listing:      bool,
 	/// What the stacked sheet showed at the last [`sync`] (`None` unstacked).
@@ -374,6 +383,7 @@ impl<A: PrefsApp> Default for Prefs<A> {
 			page:         None,
 			form:         Form::Page,
 			stacked:      false,
+			wide:         false,
 			listing:      false,
 			face:         None,
 			title:        "",
@@ -429,6 +439,12 @@ impl<A: PrefsApp> Prefs<A> {
 	/// route its own back gestures).
 	pub const fn stacked(&self) -> bool {
 		self.stacked
+	}
+
+	/// Whether the sheet shows its pages as a labeled column beside the
+	/// document ([`set_wide`]; a stacked sheet never does).
+	pub const fn wide(&self) -> bool {
+		self.wide && !self.stacked
 	}
 
 	/// Whether a stacked sheet shows its page list rather than a page (the
@@ -519,12 +535,17 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 	);
 	ui.set_attr(r.groups, "role", "tablist");
 	ui.set_attr(r.groups, "aria-label", "Pages");
-	let (orientation, axis) = match form {
-		Form::Page => ("vertical", Axis::Column),
-		Form::Sheet => ("horizontal", Axis::Row),
-	};
-	ui.set_attr(r.groups, "aria-orientation", orientation);
-	focus::roving(ui, r.groups, axis);
+	match form {
+		Form::Page => {
+			ui.set_attr(r.groups, "aria-orientation", "vertical");
+			focus::roving(ui, r.groups, Axis::Column);
+		},
+		// A strip, or a column once the sheet is wide ([`face`]).
+		Form::Sheet => {
+			ui.set_attr(r.groups, "aria-orientation", "horizontal");
+			focus::roving_oriented(ui, r.groups);
+		},
+	}
 	focus::contain(ui, r.root);
 	ui.on(r.root, EventKind::KeyDown, page_key::<A>);
 	let back_button = match form {
@@ -684,6 +705,22 @@ pub fn set_stacked<A: PrefsApp>(app: &mut A, on: bool) {
 		p.edit = None;
 		// Rows build differently stacked (text rows push an editor, wide
 		// choices become menus).
+		p.rev += 1;
+	}
+}
+
+/// Gives a sheet room for its pages as a labeled column (a desktop settings
+/// window), or takes it back (the icon strip).
+///
+/// The app calls it as the box it gives the sheet crosses its own
+/// breakpoint. Sheet form only (no-op for [`Form::Page`]); a stacked sheet
+/// stays stacked; applied by the next [`sync`] (it does not render).
+pub fn set_wide<A: PrefsApp>(app: &mut A, on: bool) {
+	let p = app.prefs();
+	if p.form == Form::Sheet && p.wide != on {
+		p.wide = on;
+		// The nav's rows, a page's header and its text rows build
+		// differently.
 		p.rev += 1;
 	}
 }
@@ -864,11 +901,17 @@ fn face<A: PrefsApp>(app: &mut A, page: A::Page) -> bool {
 		_ => (sheet.to_owned(), exit),
 	};
 	let p = app.prefs();
-	let (root, name, label, back) = (p.root, p.name, p.back_label, p.back);
+	let wide = p.wide();
+	let (root, name, label, back, groups) = (p.root, p.name, p.back_label, p.back, p.groups);
 	let ui = app.ui();
 	ui.toggle_class(root, "stack", face.is_some());
 	ui.toggle_class(root, "listing", face == Some(Face::List));
 	ui.toggle_class(root, "searching", face == Some(Face::Search));
+	if ui.has_class(root, "wide") != wide {
+		ui.toggle_class(root, "wide", wide);
+		let orientation = if wide { "vertical" } else { "horizontal" };
+		ui.set_attr(groups, "aria-orientation", orientation);
+	}
 	ui.set_text(name, &title);
 	if face.is_some() {
 		ui.set_text(label, &to);
@@ -1388,7 +1431,7 @@ fn page_key<A: PrefsApp>(app: &mut A, ev: &mut Event) {
 fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 	let groups = app.groups();
 	let (into, sheet) = (app.prefs().groups, app.prefs().form == Form::Sheet);
-	let stacked = app.prefs().stacked;
+	let (stacked, wide) = (app.prefs().stacked, app.prefs().wide());
 	app.ui().clear_children(into);
 	for group in groups {
 		let ui = app.ui();
@@ -1422,11 +1465,14 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 			)
 			.root;
 			// The sheet's strip shows icons only: the title is the tooltip
-			// (stacked, the list spells out the title and headline).
+			// (stacked, the list spells out the title and headline; wide,
+			// the column shows the title).
 			if sheet {
-				let title =
-					off.map_or_else(|| p.title().to_owned(), |why| format!("{} · {why}", p.title()));
-				ui.set_attr(row, "title", title);
+				if !wide {
+					let title =
+						off.map_or_else(|| p.title().to_owned(), |why| format!("{} · {why}", p.title()));
+					ui.set_attr(row, "title", title);
+				}
 				ui.set_attr(row, "aria-label", p.title());
 			}
 			built.push((p, row));
@@ -1441,11 +1487,17 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 	focus::rove(app.ui(), into);
 }
 
-/// The eyebrow, headline and lead.
+/// The eyebrow, headline and lead; in a wide sheet the page's name alone
+/// (its column of pages already says where this is).
 fn header<A: PrefsApp>(app: &mut A, page: A::Page) {
+	let doc = app.prefs().doc;
+	if app.prefs().wide() {
+		let ui = app.ui();
+		ui!(ui, doc => <header class="pf-head"><h1 class="pf-title">{page.title()}</h1></header>);
+		return;
+	}
 	let all: Vec<A::Page> = app.groups().into_iter().flat_map(|g| g.pages).collect();
 	let index = all.iter().position(|&p| p == page).unwrap_or(0) + 1;
-	let doc = app.prefs().doc;
 	let ui = app.ui();
 	ui!(ui, doc =>
 		<header class="pf-head">
@@ -2840,7 +2892,7 @@ pub fn text<A: PrefsApp>(
 		link_row(app, ctl, label, placeholder, get, set);
 		return ctl;
 	}
-	if app.prefs().form == Form::Sheet {
+	if app.prefs().form == Form::Sheet && !app.prefs().wide() {
 		stack(app, ctl);
 	}
 	let input = text_input(app, ctl, placeholder, get, set);
@@ -3591,7 +3643,7 @@ mod tests {
 
 		use super::super::{
 			Form, Group, Options, Page, Prefs, PrefsApp, back, find, list, mount, section, segmented,
-			set_query, set_stacked, show, switch,
+			set_query, set_stacked, set_wide, show, switch,
 		};
 
 		#[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3824,6 +3876,29 @@ mod tests {
 			assert!(app.prefs.is_open() && app.prefs.listing(), "and only that");
 			back(&mut app);
 			assert!(!app.prefs.is_open(), "back on the list closes");
+		}
+
+		#[test]
+		fn a_wide_sheet_walks_its_pages_as_a_column_and_stacking_wins() {
+			let (mut app, _) = open();
+			set_wide(&mut app, true);
+			app.render();
+			let doc = app.prefs.doc();
+			assert!(find(&app.ui, doc, "pf-eyebrow").is_none(), "the page's name is its only header");
+			let tab = find(&app.ui, app.prefs.groups, "on").expect("the open page's tab");
+			app.ui.focus(tab);
+			key(&mut app, Key::Down);
+			assert_eq!(app.prefs.page(), Some(P::Two), "↓ on a page: the next page");
+			key(&mut app, Key::Up);
+			assert_eq!(app.prefs.page(), Some(P::One), "↑: the previous one");
+			key(&mut app, Key::Down);
+			key(&mut app, Key::Down);
+			assert_eq!(at(&app), "extra", "↓ past the last page: the document's first row");
+
+			set_stacked(&mut app, true);
+			app.render();
+			assert!(!app.prefs.wide(), "a stacked sheet is never wide");
+			assert!(!app.ui.has_class(app.prefs.root(), "wide"));
 		}
 
 		#[test]

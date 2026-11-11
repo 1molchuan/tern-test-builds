@@ -1,5 +1,5 @@
-# The tiles layout with Settings (⌘,) open: the sheet docked at the stage's right edge (one more card, a gutter from the panes and the window),
-# the panes live and narrowed beside it. Shot at 1280×800, then at 1440×900 (prefs-tiles-1440).
+# The tiles layout with Settings (⌘,) open: the settings window centered over the stage on the dim,
+# the panes live behind it. Shot at 1280×800, then at 1440×900 (prefs-tiles-1440).
 layout tiles
 ready
 run "ls -G"

@@ -1,6 +1,6 @@
-# Float, islands with Settings (⌘,) open: the stage runs up under the tab pill, so the sheet's
-# close button sits in the bar's strip; only the pill takes the pointer there, and a click on the
-# ✕ closes the sheet (prefs-float-islands-closed: the panes back to the full width).
+# Float, islands with Settings (⌘,) open: the settings window centered over the stage, which
+# runs up under the tab pill; a click on the ✕ closes it (prefs-float-islands-closed: the panes
+# undimmed again).
 layout float
 style islands
 ready

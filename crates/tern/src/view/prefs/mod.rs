@@ -1,16 +1,22 @@
-//! Preferences (Settings…, ⌘,): the kit's sheet docked at the stage's
-//! right edge.
+//! Preferences (Settings…, ⌘,): the kit's sheet as a window centered over
+//! the stage.
 //!
 //! The kit's preferences in their sheet form ([`stencil_kit::prefs`],
-//! [`Form::Sheet`]). The stage gives up the sheet's width (`--tn-sheet` on
-//! `<html>`) and its panes stay live beside it, so a theme hovered in the
-//! gallery previews on the real terminals. The sheet's left edge is a grip:
-//! drag to resize (kept in [`Settings::prefs_width`]), double-click for the
-//! default width. The sheet's width and grip are window px; its content
-//! follows the font size (`--tn-zoom`, [`zoom`]), keeping its scroll
-//! position when the size changes under it. Under the phone shell
+//! [`Form::Sheet`]), placed by `prefs.css` as a card on the modals' glass
+//! over a dim (`.tn-pf-scrim`; a press on it closes). With room
+//! ([`roomy`]) the sheet is wide: its pages a labeled column beside the
+//! document; in a small window it keeps the icon strip. The card and its
+//! content follow the font size (`--tn-zoom`, [`zoom`]), keeping the
+//! scroll position when the size changes under it. Under the phone shell
 //! ([`super::phone`]) the sheet covers the window as the kit's stack: the
 //! pages as a list, each pushed with a back arrow.
+//!
+//! The panes stay live behind the window, so what a setting changes shows
+//! on the real terminals. While the gallery tries a theme on, the dim
+//! lifts (`html.tn-pf-try`) and the panes around the window wear its true
+//! colors. Holding the eye in the window's header, or a mouse press on a
+//! theme's tile, makes the window see-through until let go ([`peek`],
+//! `html.tn-pf-peek`): the whole window shows as it is, or in that theme.
 //!
 //! Pages: General (shell, what new tabs and splits open,
 //! where new tabs start and the start folder, copy on select, the Files
@@ -43,17 +49,18 @@
 //! (headless sessions never write), so changes apply live. A setting changed
 //! elsewhere while the page shows (⌘+, the palette, a reload) rebuilds it.
 //!
-//! Opening focuses the search field. Keys while focus is in the sheet: the
-//! kit page's (`stencil_kit::prefs`: Tab stays in the sheet, ↑↓ rows, ←→
-//! pages, ⏎ acts, letters search, Esc one layer back), ⌘F search, ⌘W
-//! closes; on the edge grip ←→ resize and ⏎ restores the default width.
-//! The Close block and Close tab keys close the sheet wherever focus is
+//! Opening focuses the search field. Keys while focus is in the window: the
+//! kit page's (`stencil_kit::prefs`: Tab stays in it, ↑↓ rows or, on the
+//! column of pages, pages, ←→ pages, ⏎ acts, letters search, Esc one layer
+//! back), ⌘F search, ⌘W closes; on the eye Space or ⏎ held peeks.
+//! The Close block and Close tab keys close the window wherever focus is
 //! (`keys::pressed`), so they never end a block behind it.
 //! The theme gallery, the prompt style and shape lists and each of the
 //! segment designer's lists are one Tab stop each whose arrows move inside
 //! them and on to the rows around them at their ends.
-//! With focus in a pane every other key is the terminal's, and commands
-//! leave the sheet open; closing gives the focused pane its keys back.
+//! With focus in a pane (a tab switched to behind the window) every other
+//! key is the terminal's, and commands leave the window open; closing gives
+//! the focused pane its keys back.
 
 mod agents;
 mod appearance;
@@ -82,15 +89,40 @@ use stencil_harness::{CommandError, Settle};
 use stencil_kit::prefs::{self as kit, Form, Group, PrefsApp};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Event, Key, Modifiers, NodeId, PointerButton, ScrollBehavior, ScrollBlock, css::Length, ui,
+	Event, EventKind, Key, Modifiers, NodeId, PointerButton, ScrollBehavior, ScrollBlock, ui,
 };
 use stencil_window::grammar::Grammar;
 
 use super::{Tern, fixture::Fixture, menus, palette, stage, zoom};
-use crate::settings::{DEFAULT_PREFS_WIDTH, MIN_PREFS_WIDTH, Settings};
+use crate::settings::Settings;
 
-/// The widest sheet, as a fraction of the panel.
-const MAX_WIDTH: f32 = 0.6;
+/// The window's width at the default font size (px; `--tn-pf-w` in
+/// `prefs.css`).
+const WINDOW_W: f32 = 980.0;
+
+/// The least room the window keeps to each edge of the stage (px;
+/// `prefs.css`).
+const MARGIN: f32 = 24.0;
+
+/// The narrowest window, at the default font size, whose pages are a
+/// labeled column (px): the column and a document of 500.
+const WIDE_W: f32 = 712.0;
+
+/// How long a mouse press rests on a theme's tile before it peeks (ms).
+const HOLD_MS: f64 = 350.0;
+
+/// What holds the window see-through ([`peek`]).
+#[derive(Default)]
+struct Peek {
+	/// Whether it is held.
+	on:   bool,
+	/// Bumped by each press and release on a theme's tile: a pending hold
+	/// whose count is stale is dropped.
+	seq:  u64,
+	/// A press held on a theme's tile peeked: the click its release makes
+	/// keeps nothing.
+	held: bool,
+}
 
 /// A preferences page, spelled by its slug (`prefs appearance`, the
 /// `state` JSON's `page`).
@@ -319,10 +351,10 @@ pub struct Prefs {
 	/// `known_hosts` (automation: a fixture).
 	#[cfg(not(target_arch = "wasm32"))]
 	known:          Option<PathBuf>,
-	/// The edge grip being dragged: pointer x and width at the press.
-	grip:           Option<(f32, f32)>,
-	/// The `--tn-sheet` width last set (px, 0 while closed).
-	width:          Option<u16>,
+	/// The dim under the window (`.tn-pf-scrim`).
+	scrim:          NodeId,
+	/// The window held see-through.
+	peek:           Peek,
 	/// The font zoom the sheet's content was last laid out at (0 before
 	/// the first sync).
 	zoom:           f32,
@@ -365,8 +397,8 @@ pub fn poll(app: &mut Tern) {
 }
 
 /// `settings` without what changes without restructuring the page: the
-/// text fields as they are typed, the sheet's width as its edge is dragged,
-/// the parked panes' pile as it is dragged along the stage's edge or sized.
+/// text fields as they are typed, a program's settings sheet width, the
+/// parked panes' pile as it is dragged along the stage's edge or sized.
 fn discrete(settings: &Settings) -> Settings {
 	Settings {
 		shell: String::new(),
@@ -638,6 +670,8 @@ impl PrefsApp for Tern {
 	}
 
 	fn closed(&mut self) {
+		self.prefs.peek = Peek::default();
+		sync_look(self);
 		self.prefs.host = None;
 		prompt::end_preview(self);
 		self.prefs.seen = None;
@@ -779,137 +813,140 @@ pub fn key(app: &mut Tern, key: &Key, m: Modifiers) -> bool {
 	}
 }
 
-/// Mounts the sheet, closed, at the stage's right edge (`prefs.css` hangs
-/// it just outside the stage, so it keeps the stage's top and bottom in
-/// every layout), with its resize grip.
+/// Mounts the window, closed, over the stage on its dim.
+///
+/// `prefs.css` centers it there, so it keeps clear of every layout's tab
+/// bar and status line. The eye that holds it see-through goes beside its
+/// close button.
 pub fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
+	let ui = &mut app.ui;
+	app.prefs.scrim = ui!(ui, stage =>
+		<div class="tn-pf-scrim" aria-hidden="true" on:click={|app: &mut Tern, _| close(app)}/>
+	)
+	.root;
 	kit::mount(app, stage, kit::Options { title: "Settings", search: true, form: Form::Sheet });
 	let root = app.prefs.kit.root();
 	phone::mount(app, root);
+	let Some(close) = appearance::find(&app.ui, root, "pf-close") else {
+		return;
+	};
+	let Some(brand) = app.ui.parent(close) else {
+		return;
+	};
 	let ui = &mut app.ui;
-	let grip = ui!(ui, root =>
-		<div class="tn-pf-grip" title="Drag to resize · double-click for the default width"
-			role="separator" aria-orientation="vertical" aria-label="Resize settings" tabindex="0"
-			on:keydown={grip_key}
-			on:pointerdown={grip_down} on:pointermove={grip_move} on:pointerup={grip_up}
-			on:dblclick={|app: &mut Tern, _| {
-				app.session.settings.prefs_width = DEFAULT_PREFS_WIDTH;
-				app.session.save_settings();
-				app.render();
-			}}/>
+	let eye = ui!(ui, brand =>
+		<button class="icon-btn tn-pf-eye" title="Hold to see behind Settings"
+			aria-label="See behind Settings"
+			on:pointerdown={|app: &mut Tern, ev: &mut Event| {
+				if ev.button == PointerButton::Primary {
+					app.ui.set_pointer_capture(ev.current);
+					peek(app, true);
+				}
+			}}
+			on:pointerup={|app: &mut Tern, _| peek(app, false)}
+			on:pointercancel={|app: &mut Tern, _| peek(app, false)}
+			on:focusout={|app: &mut Tern, _| peek(app, false)}
+			on:keydown={|app: &mut Tern, ev: &mut Event| eye_key(app, ev, true)}><i:eye/></button>
 	)
 	.root;
-	let first = app.ui.children(root).first().copied();
-	app.ui.insert_before(root, grip, first);
-}
-
-/// ← → move the sheet's edge 16 px (⇧: 64), ⏎ restores the default width.
-fn grip_key(app: &mut Tern, ev: &mut Event) {
-	let m = ev.mods;
-	if m.primary || m.secondary || m.alt {
+	app.ui
+		.on(eye, EventKind::KeyUp, |app: &mut Tern, ev: &mut Event| eye_key(app, ev, false));
+	app.ui.insert_before(brand, eye, Some(close));
+	// The column of pages' foot (wide only, `prefs.css`): this build, and
+	// the file every setting here lives in.
+	let Some(nav) = app.ui.parent(brand) else {
 		return;
-	}
-	let step = if m.shift { 64.0 } else { 16.0 };
-	let now = f32::from(width(app));
-	let want = match ev.key {
-		Some(Key::Left) => now + step,
-		Some(Key::Right) => now - step,
-		Some(Key::Enter) => f32::from(DEFAULT_PREFS_WIDTH),
-		_ => return,
 	};
-	ev.prevent();
-	ev.stop();
-	app.session.settings.prefs_width = clamp(app, want);
-	app.session.save_settings();
-	app.render();
+	let ui = &mut app.ui;
+	ui!(ui, nav =>
+		<div class="tn-pf-foot">
+			<span class="v" title={format!("Tern {}", crate::VERSION)}>{format!("v{}", crate::VERSION)}</span>
+			<button class="btn tn-pf-json" title={super::commands::Command::OpenConfig.title()}
+				on:click={|app: &mut Tern, _| {
+					kit::close(app);
+					super::commands::Command::OpenConfig.run(app);
+				}}><i:braces/>"settings.json"</button>
+		</div>
+	);
 }
 
-/// Starts dragging the sheet's edge.
-fn grip_down(app: &mut Tern, ev: &mut Event) {
-	if ev.button != PointerButton::Primary {
+/// Space or ⏎ on the eye: down holds the window see-through, up shows it
+/// again.
+fn eye_key(app: &mut Tern, ev: &mut Event, down: bool) {
+	if !matches!(ev.key, Some(Key::Space | Key::Enter)) {
 		return;
 	}
 	ev.prevent();
 	ev.stop();
-	app.ui.set_pointer_capture(ev.current);
-	app.ui.add_class(ev.current, "dragging");
-	app.prefs.grip = Some((ev.x, f32::from(width(app))));
+	peek(app, down);
 }
 
-/// Follows the pointer with the sheet's edge.
-fn grip_move(app: &mut Tern, ev: &mut Event) {
-	let Some((x0, w0)) = app.prefs.grip else {
-		return;
+/// Holds the window see-through (the panes behind it show whole, in the
+/// theme the gallery tries on if any), or shows it again.
+fn peek(app: &mut Tern, on: bool) {
+	if app.prefs.peek.on != on {
+		app.prefs.peek.on = on;
+		sync_look(app);
+	}
+}
+
+/// Marks `<html>` while the window is held see-through (`tn-pf-peek`) and
+/// while that, or a theme tried on, lifts its dim (`tn-pf-try`).
+fn sync_look(app: &mut Tern) {
+	let window = is_open(app) && !super::phone::on(app);
+	let peek = window && app.prefs.peek.on;
+	let trying = peek || (window && app.prefs.preview.is_some());
+	let html = app.ui.root();
+	app.ui.toggle_class(html, "tn-pf-peek", peek);
+	app.ui.toggle_class(html, "tn-pf-try", trying);
+}
+
+/// Whether the stage has room for the window with its pages as a labeled
+/// column, at font zoom `zoom`.
+fn roomy(app: &Tern, zoom: f32) -> bool {
+	let stage = app.session.stage_size[0];
+	// Before the first layout (the session's unit square): the window's
+	// width.
+	let stage = if stage > 1.0 {
+		stage
+	} else {
+		app.ui.viewport.w
 	};
-	app.session.settings.prefs_width = clamp(app, w0 + x0 - ev.x);
-	sync_width(app);
+	(WINDOW_W * zoom).min(stage - 2.0 * MARGIN) >= WIDE_W * zoom
 }
 
-/// Ends the drag and keeps the width.
-fn grip_up(app: &mut Tern, ev: &mut Event) {
-	if app.prefs.grip.take().is_some() {
-		app.ui.remove_class(ev.current, "dragging");
-		app.session.save_settings();
+/// The stage resized (its size observer, `stage::resized`): the open window
+/// takes its column of pages, or gives it up for the strip.
+pub fn stage_resized(app: &mut Tern) {
+	if !is_open(app) || super::phone::on(app) {
+		return;
+	}
+	let wide = roomy(app, zoom::factor(app));
+	if app.prefs.kit.wide() != wide {
+		kit::set_wide(app, wide);
 		app.render();
 	}
 }
 
-/// The sheet's width: the setting, [`clamp`]ed to the panel.
-fn width(app: &mut Tern) -> u16 {
-	clamp(app, f32::from(app.session.settings.prefs_width))
-}
-
-/// `want` px kept within [`MAX_WIDTH`] of the panel, never under
-/// [`MIN_PREFS_WIDTH`].
-#[expect(
-	clippy::cast_possible_truncation,
-	clippy::cast_sign_loss,
-	reason = "clamped to MIN_PREFS_WIDTH..=u16::MAX"
-)]
-fn clamp(app: &mut Tern, want: f32) -> u16 {
-	let min = f32::from(MIN_PREFS_WIDTH);
-	let max = (app.ui.rect(app.regions.panel).w * MAX_WIDTH).clamp(min, f32::from(u16::MAX));
-	want.clamp(min, max).round() as u16
-}
-
-/// Sets `--tn-sheet` on `<html>`: the sheet's width while open beside the
-/// stage, else 0 (the stage takes the whole panel again; the phone shell's
-/// sheet covers the window instead).
-fn sync_width(app: &mut Tern) {
-	let w = if is_open(app) && !super::phone::on(app) {
-		width(app)
-	} else {
-		0
-	};
-	if app.prefs.width == Some(w) {
-		return;
-	}
-	app.prefs.width = Some(w);
-	let html = app.ui.root();
-	app.ui
-		.style(html)
-		.var("--tn-sheet", Length::Px(f32::from(w)));
-	// The width the sheet last had: where it fades after closing
-	// (`.pf.leaving` in `prefs.css`).
-	if w > 0 {
-		app.ui
-			.style(html)
-			.var("--tn-sheet-was", Length::Px(f32::from(w)));
-	}
-}
-
-/// Sizes the stage around the sheet, rebuilds the sheet when a setting
-/// changed elsewhere, then syncs it.
+/// Shows the window's dim, gives the sheet its column of pages when there
+/// is room, rebuilds it when a setting changed elsewhere, then syncs it.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("prefs_sync").entered();
 	let stacked = super::phone::on(app);
 	kit::set_stacked(app, stacked);
-	sync_width(app);
 	let open = is_open(app);
+	let window = open && !stacked;
+	let scrim = app.prefs.scrim;
+	app.ui.toggle_class(scrim, "on", window);
+	sync_look(app);
+	let zoom = zoom::factor(app);
+	if window {
+		let wide = roomy(app, zoom);
+		kit::set_wide(app, wide);
+	}
 	// The font size changed: the document's scroll offset (window px)
 	// scales with its content, so the same rows stay in view.
-	let zoom = zoom::factor(app);
 	let rescroll = (open && app.prefs.zoom > 0.0 && (app.prefs.zoom - zoom).abs() > f32::EPSILON)
 		.then(|| scroller(app).map(|s| (s, app.ui.node(s).scroll[1] * zoom / app.prefs.zoom)))
 		.flatten();
@@ -984,8 +1021,10 @@ pub fn state(app: &Tern) -> Value {
 		Some(page) => json!({
 			"page": page.to_string(),
 			"listing": p.kit.listing(),
+			"wide": p.kit.wide(),
 			"query": p.kit.query(),
 			"preview": p.preview.and_then(|i| app.session.themes.get(i)).map(|t| t.name.clone()),
+			"peek": p.peek.on,
 			"prompt_preview": prompt::state(app),
 			"look": appearance::state(app),
 		}),

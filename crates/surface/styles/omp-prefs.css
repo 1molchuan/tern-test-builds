@@ -22,7 +22,7 @@
 	flex: 1;
 }
 /* in the layer: a sheet docked at the pane's right edge, as wide as the host reserves (--tv-aside, Grid::set_aside: Tern's
-   settings sheet width), unzoomed (--sf-zoom) so it ends where the grid and dock do; 440px is Tern's default
+   prefs_width setting), unzoomed (--sf-zoom) so it ends where the grid and dock do; 440px is Tern's default
    (DEFAULT_PREFS_WIDTH) for a host that reserves none */
 .sf-layer .sf-prefs {
 	position: absolute;

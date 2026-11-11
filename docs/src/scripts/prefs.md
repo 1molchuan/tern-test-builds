@@ -1,6 +1,6 @@
 # Preferences
 
-`prefs` drives the settings sheet: open a page, search its settings, preview a
+`prefs` drives the settings window: open a page, search its settings, preview a
 window theme or supply pinned host keys. Use it to capture settings screens
 and to reach controls with the harness's click and keyboard commands.
 
@@ -9,7 +9,7 @@ and to reach controls with the harness's click and keyboard commands.
 | Command | Does |
 | --- | --- |
 | `prefs [<page>]` | Opens the named page and focuses the search field. Without a page, uses the last selected page, or General if none has been selected. |
-| `prefs close` | Closes the sheet, saves pending edits and returns focus to the terminal. Does nothing if already closed. |
+| `prefs close` | Closes the settings window, saves pending edits and returns focus to the terminal. Does nothing if already closed. |
 
 Page names are lowercase and case-sensitive:
 
@@ -40,20 +40,22 @@ Trailing arguments after a valid page or `close` are ignored.
 
 | Command | Does |
 | --- | --- |
-| `prefs search [<query>]` | Sets the search query, opening the sheet if needed. Omitting the query or passing `""` clears the search. |
+| `prefs search [<query>]` | Sets the search query, opening the settings window if needed. Omitting the query or passing `""` clears the search. |
 | `prefs preview <theme>` | Previews a catalog theme on the whole window, as if its gallery tile were hovered. |
 
 Search finds settings across pages, not just the selected page. Search and
 preview join all remaining words with spaces; quote multiword text to make
 its boundaries clear. Preview requires a nonempty theme name and fails with
 `no theme called …` when the theme is absent from the catalog. It does not
-open the sheet or save the theme; open `prefs appearance` first to show its
-gallery tile. Closing the sheet restores the saved theme.
+open the settings window or save the theme; open `prefs appearance` first to show its
+gallery tile. Closing the settings window restores the saved theme.
 
 `tern ctl state` exposes `prefs.query` and `prefs.preview` (the previewed
-theme name, or `null`). `prefs.prompt_preview` describes the prompt preview
-controlled through the Terminal page's controls; there is no separate
-`prefs` subcommand for it.
+theme name, or `null`), `prefs.wide` (whether the pages show as a labeled
+column rather than the icon strip of a small window) and `prefs.peek` (whether
+the settings window is held see-through). `prefs.prompt_preview` describes the
+prompt preview controlled through the Terminal page's controls; there is no
+separate `prefs` subcommand for it.
 
 This example follows the Appearance golden:
 
@@ -82,7 +84,7 @@ prefs close
 
 | Command | Does |
 | --- | --- |
-| `prefs known-hosts <file>` | Makes the Hosts page read pinned keys from this file instead of Tern's normal `known_hosts` file, and refreshes the sheet. |
+| `prefs known-hosts <file>` | Makes the Hosts page read pinned keys from this file instead of Tern's normal `known_hosts` file, and refreshes the page. |
 
 The file argument is required; all remaining words are joined as its path.
 An absolute path is used as given. A relative path that exists in the current

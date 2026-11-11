@@ -178,8 +178,8 @@ pub struct Cx {
 	pub ui_font:           f32,
 	/// The pane is shown.
 	pub visible:           bool,
-	/// How wide a program's settings sheet docks (px): Tern's own
-	/// settings sheet width ([`crate::settings::Settings::prefs_width`]).
+	/// How wide a program's settings sheet docks (px,
+	/// [`crate::settings::Settings::prefs_width`]).
 	pub aside:             f32,
 	/// Program composers keep a native selection ([`super::composer`]).
 	pub native_editing:    bool,

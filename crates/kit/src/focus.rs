@@ -232,7 +232,16 @@ fn stepped(ev: &Event, axis: Axis, len: usize, at: usize) -> Option<usize> {
 /// group's container. A click on one makes it the Tab stop. Call once the
 /// choices are mounted; a group that rebuilds them calls [`rove`] after.
 pub fn roving<A: HasUi>(ui: &mut Ui<A>, root: NodeId, axis: Axis) {
-	wire(ui, root, axis, Activation::Follow);
+	wire(ui, root, Some(axis), Activation::Follow);
+}
+
+/// [`roving`] along the axis `root`'s `aria-orientation` names when a key
+/// arrives (`vertical`: the column, else the row).
+///
+/// For a group whose layout turns at runtime (a settings sheet's pages: a
+/// strip, or a column once it has room).
+pub fn roving_oriented<A: HasUi>(ui: &mut Ui<A>, root: NodeId) {
+	wire(ui, root, None, Activation::Follow);
 }
 
 /// [`roving`] without choosing.
@@ -242,7 +251,7 @@ pub fn roving<A: HasUi>(ui: &mut Ui<A>, root: NodeId, axis: Axis) {
 /// click does more than choose (a window's tab strip switching tabs and
 /// handing the keys to the tab).
 pub fn roving_manual<A: HasUi>(ui: &mut Ui<A>, root: NodeId, axis: Axis) {
-	wire(ui, root, axis, Activation::Manual);
+	wire(ui, root, Some(axis), Activation::Manual);
 }
 
 /// Whether a [`roving`] group's arrows choose what they land on.
@@ -254,8 +263,9 @@ enum Activation {
 	Manual,
 }
 
-/// Wires a roving group (see [`roving`]).
-fn wire<A: HasUi>(ui: &mut Ui<A>, root: NodeId, axis: Axis, activation: Activation) {
+/// Wires a roving group (see [`roving`]); without an `axis`, each key reads
+/// it from `root`'s `aria-orientation` ([`roving_oriented`]).
+fn wire<A: HasUi>(ui: &mut Ui<A>, root: NodeId, axis: Option<Axis>, activation: Activation) {
 	rove(ui, root);
 	ui.on(root, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
 		let ui = app.ui();
@@ -266,6 +276,13 @@ fn wire<A: HasUi>(ui: &mut Ui<A>, root: NodeId, axis: Axis, activation: Activati
 		else {
 			return;
 		};
+		let axis = axis.unwrap_or_else(|| {
+			let vertical = ui
+				.attr(root, "aria-orientation")
+				.and_then(|v| v.text())
+				.is_some_and(|v| v == "vertical");
+			if vertical { Axis::Column } else { Axis::Row }
+		});
 		let Some(next) = stepped(ev, axis, items.len(), at) else {
 			return;
 		};

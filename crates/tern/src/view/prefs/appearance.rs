@@ -6,8 +6,12 @@
 //! The gallery shows every omp theme (the current appearance's first) as a
 //! tile: its background, text and swatch colors. Hovering or arrowing onto
 //! a tile previews it on the whole window (as the theme picker does,
-//! [`super::super::theme_picker::shown`]); leaving the gallery restores the
-//! current theme; a click or ⏎ keeps it as the current appearance's theme.
+//! [`super::super::theme_picker::shown`]), the settings window's dim
+//! lifting meanwhile; leaving the gallery restores the current theme; a
+//! click or ⏎ keeps it as the current appearance's theme. A mouse press
+//! held on a tile peeks instead ([`hold_down`]): the settings window goes
+//! see-through until let go, the panes behind it whole in that theme, and
+//! the release keeps nothing.
 //! A finger previews nothing: its press may start a pan through the
 //! gallery, so it moves no focus and the tap alone keeps the theme.
 //! While Tern follows omp's choice the section says so, naming the omp
@@ -64,8 +68,19 @@ use crate::{
 	view::{commands::Command, keymap},
 };
 
-/// Tiles per gallery row (`prefs.css`), for ↑↓.
-const COLUMNS: usize = 3;
+/// The gallery's tiles per row as laid out (`prefs.css`: three, four in a
+/// wide window), for ↑↓: the tiles sharing the first one's row.
+fn columns(app: &mut Tern, tiles: &[NodeId]) -> usize {
+	let Some(&first) = tiles.first() else {
+		return 1;
+	};
+	let y = app.ui.rect(first).y;
+	tiles
+		.iter()
+		.take_while(|&&t| (app.ui.rect(t).y - y).abs() < 0.5)
+		.count()
+		.max(1)
+}
 
 /// The font sizes beside the Font and UI font fields: whole px, the number
 /// alone.
@@ -905,8 +920,12 @@ fn gallery(app: &mut Tern, sec: NodeId) {
 				// (`Click`) keeps the theme.
 				if app.ui.direct(ev.pointer) {
 					ev.keep_focus();
+				} else {
+					hold_down(app, ev);
 				}
 			}}
+			on:pointerup={hold_up}
+			on:pointercancel={hold_up}
 			on:focusout={|app: &mut Tern, ev: &mut Event| {
 				// Tabbing out of the gallery ends an arrowed preview.
 				let grid = ev.current;
@@ -930,7 +949,12 @@ fn gallery(app: &mut Tern, sec: NodeId) {
 				aria-checked={on.to_string()} aria-label={name.clone()} title={title} data-i={i.to_string()}
 				on:pointerenter={move |app: &mut Tern, _| preview_pointer(app, Some(i))}
 				on:focus={move |app: &mut Tern, _| preview(app, Some(i))}
-				on:click={move |app: &mut Tern, _| commit(app, i)}>
+				on:click={move |app: &mut Tern, _| {
+					// A held press peeked: its release keeps nothing.
+					if !std::mem::take(&mut app.prefs.peek.held) {
+						commit(app, i);
+					}
+				}}>
 				<span ref=sw class="tn-pg-sw" aria-hidden="true">
 					<span ref=fg class="tn-pg-fg">"Aa"</span>
 					<span ref=dots class="tn-pg-dots"/>
@@ -950,6 +974,9 @@ fn gallery(app: &mut Tern, sec: NodeId) {
 	}
 	// One Tab stop: the kept theme's tile.
 	focus::rove(ui, grid);
+	ui!(ui, sec =>
+		<p class="tn-pg-hint">"Hover a theme to try it on, click to keep it. Hold one to see the whole window in it."</p>
+	);
 }
 
 /// Where the themes come from: following omp's choice (what a running omp
@@ -993,6 +1020,50 @@ fn follow(app: &mut Tern, sec: NodeId) {
 	);
 }
 
+/// A mouse press on a tile: resting [`super::HOLD_MS`], it peeks at the
+/// tile's theme ([`super::peek`]) until [`hold_up`].
+fn hold_down(app: &mut Tern, ev: &Event) {
+	app.prefs.peek.seq += 1;
+	app.prefs.peek.held = false;
+	if ev.button != PointerButton::Primary {
+		return;
+	}
+	let tile = std::iter::once(ev.target)
+		.chain(app.ui.ancestors(ev.target))
+		.find(|&n| app.ui.has_class(n, "tn-pg-t"));
+	let Some(tile) = tile else {
+		return;
+	};
+	let seq = app.prefs.peek.seq;
+	app.ui.after(super::HOLD_MS, move |app: &mut Tern| {
+		if app.prefs.peek.seq != seq || !app.ui.contains(tile) {
+			return;
+		}
+		app.prefs.peek.held = true;
+		// The release reaches the gallery wherever the pointer went.
+		app.ui.set_pointer_capture(tile);
+		if let Some(index) = index_of(app, tile) {
+			show(app, Some(index), false);
+		}
+		super::peek(app, true);
+	});
+}
+
+/// The press on a tile ended: a pending hold is dropped, a peek ends (the
+/// preview with it once the pointer is off the gallery).
+fn hold_up(app: &mut Tern, ev: &mut Event) {
+	app.prefs.peek.seq += 1;
+	if !app.prefs.peek.held {
+		return;
+	}
+	super::peek(app, false);
+	let r = app.ui.rect(ev.current);
+	let inside = ev.x >= r.x && ev.x < r.x + r.w && ev.y >= r.y && ev.y < r.y + r.h;
+	if !inside {
+		preview_pointer(app, None);
+	}
+}
+
 /// Shows theme `index` on the whole window (`None`: the saved one again)
 /// and marks its tile, the chrome cross-fading to its colors.
 pub fn preview(app: &mut Tern, index: Option<usize>) {
@@ -1015,6 +1086,7 @@ fn show(app: &mut Tern, index: Option<usize>, fade: bool) {
 		}
 	}
 	app.show_theme(fade);
+	super::sync_look(app);
 }
 
 /// The gallery's tiles with their catalog indices.
@@ -1038,6 +1110,10 @@ fn index_of(app: &Tern, tile: NodeId) -> Option<usize> {
 /// nothing). Leaving the gallery restores the saved theme unless the
 /// current preview is the focused tile's own (arrowing keeps it).
 fn preview_pointer(app: &mut Tern, index: Option<usize>) {
+	// A peek keeps its theme while the pointer strays off the gallery.
+	if index.is_none() && app.prefs.peek.held && app.prefs.peek.on {
+		return;
+	}
 	if index.is_none() {
 		let focused = app
 			.ui
@@ -1090,8 +1166,8 @@ fn gallery_key(app: &mut Tern, ev: &mut Event) {
 	let to = match ev.key {
 		Some(Key::Left) => at.checked_sub(1),
 		Some(Key::Right) => Some(at + 1),
-		Some(Key::Up) => at.checked_sub(COLUMNS),
-		Some(Key::Down) => Some(at + COLUMNS),
+		Some(Key::Up) => at.checked_sub(columns(app, &tiles)),
+		Some(Key::Down) => Some(at + columns(app, &tiles)),
 		Some(Key::Home) => Some(0),
 		Some(Key::End) => tiles.len().checked_sub(1),
 		Some(Key::Enter) => {
@@ -1117,7 +1193,7 @@ fn gallery_key(app: &mut Tern, ev: &mut Event) {
 }
 
 /// The first descendant of `root` with `class`.
-fn find(ui: &Ui<Tern>, root: NodeId, class: &str) -> Option<NodeId> {
+pub(super) fn find(ui: &Ui<Tern>, root: NodeId, class: &str) -> Option<NodeId> {
 	ui.children(root).iter().find_map(|&n| {
 		if ui.has_class(n, class) {
 			Some(n)
@@ -1693,5 +1769,45 @@ mod tests {
 			assert!(app.screens_stale, "the preview rendered no view");
 			assert!(!app.ui.has_class(root, "tn-retint"), "the sweep fades nothing");
 		}
+	}
+
+	/// A mouse press resting on a tile peeks: the settings window goes
+	/// see-through with the tile's theme on the whole window, and letting go
+	/// brings it back keeping nothing. A plain click keeps the theme.
+	#[test]
+	fn a_held_press_on_a_tile_peeks_and_keeps_nothing() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		prefs::open(&mut app, Some(prefs::Page::Appearance));
+		app.render();
+		stencil_window::update(&mut app, 1000.0);
+		stencil_window::update(&mut app, 2000.0);
+		let dark = app.dark_slot();
+		let saved = app.session.theme(dark);
+		let (tile, index) = shown(&mut app)
+			.into_iter()
+			.find(|&(tile, i)| i != saved && !app.ui.has_class(tile, "other"))
+			.expect("another tile shows");
+		let r = app.ui.rect(tile);
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
+		let root = app.ui.root();
+
+		input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		assert!(!app.ui.has_class(root, "tn-pf-peek"), "a press alone hides nothing");
+		stencil_window::update(&mut app, 2000.0 + super::super::HOLD_MS + 50.0);
+		assert!(app.ui.has_class(root, "tn-pf-peek"), "held, the settings window is see-through");
+		assert_eq!(prefs::preview(&app), Some(index), "and the window wears the tile's theme");
+		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.render();
+		assert!(!app.ui.has_class(root, "tn-pf-peek"), "letting go shows the window again");
+		assert_eq!(app.session.theme(dark), saved, "the peek kept nothing");
+
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.render();
+		assert_eq!(app.session.theme(dark), index, "a click keeps the theme");
 	}
 }

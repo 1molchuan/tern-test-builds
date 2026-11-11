@@ -310,7 +310,10 @@ fn start_folder(app: &mut Tern, sec: NodeId) {
 			.map_or_default(crate::browse::Source::Remote),
 		_ => crate::browse::Source::Local,
 	};
-	stack(app, ctl);
+	// The strip's narrow sheet has no room beside the label.
+	if !app.prefs.kit.wide() {
+		stack(app, ctl);
+	}
 	app.ui.add_class(ctl, "wide");
 	let opts = pathpick::Opts {
 		value: &value,
@@ -1025,7 +1028,9 @@ fn omp_folder(app: &mut Tern, sec: NodeId) {
 		 them as they change. Empty uses the folder omp itself would{profile}.{android}"
 	);
 	let ctl = row(app, sec, "omp folder", &hint);
-	stack(app, ctl);
+	if !app.prefs.kit.wide() {
+		stack(app, ctl);
+	}
 	app.ui.add_class(ctl, "wide");
 	let opts = pathpick::Opts {
 		value:       &value,

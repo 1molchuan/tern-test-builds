@@ -873,8 +873,8 @@ pub fn named(app: &mut Tern, name: &str) -> Result<(), String> {
 }
 
 /// Runs the action keys pressed (a chord, a sequence's last key, a modifier
-/// tap). While the Settings sheet shows, the Close block and Close tab keys
-/// close it instead, wherever focus is: a close meant for the sheet never
+/// tap). While the settings window shows, the Close block and Close tab
+/// keys close it instead, wherever focus is: a close meant for it never
 /// ends the block behind it.
 fn pressed(app: &mut Tern, action: Action) {
 	if prefs::is_open(app) && matches!(action, Action::Run(Command::ClosePane | Command::CloseTab)) {
