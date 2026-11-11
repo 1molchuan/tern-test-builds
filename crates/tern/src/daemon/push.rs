@@ -33,7 +33,7 @@ mod store;
 use self::send::What;
 pub(super) use self::{
 	live::{Asks, Event, Post, Seen, Step, Surface, mint},
-	policy::{Fact, Looker, Push, Watched, decide, falls_back},
+	policy::{Desk, Fact, Looker, Push, Watch, Watched, decide, falls_back, watch},
 	poll::{Heard, Polled, Poller},
 	send::{End, Message, Outcome, Sender, Told},
 	store::{Grant, Store},

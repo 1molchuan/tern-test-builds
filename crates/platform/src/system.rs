@@ -13,9 +13,29 @@
 //! Differentiate Without Color remain unavailable, not inferred from theme.
 //! Missing signals read false, meaning no observed preference, not support.
 
-use std::fmt;
+use std::{fmt, time::Duration};
 
 use crate::{Clipboard, ClipboardData, Host, Rect};
+
+/// How long ago the user last touched this login session's keyboard or
+/// pointer.
+///
+/// It is [`Host::idle_seconds`] for a process without a window to ask
+/// through: Tern's session daemon, which pushes nothing to a phone while its
+/// user is at the machine.
+///
+/// `None` where the system tells no such process: on Linux the display
+/// server tells its clients only, and phones and browsers tell nobody.
+#[must_use]
+pub fn user_idle() -> Option<Duration> {
+	#[cfg(target_os = "macos")]
+	let seconds = Some(crate::mac::idle_seconds());
+	#[cfg(windows)]
+	let seconds = crate::win::idle_seconds();
+	#[cfg(not(any(target_os = "macos", windows)))]
+	let seconds = None::<f64>;
+	seconds.and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+}
 
 /// Why a host service did not run.
 #[derive(Clone, Debug, PartialEq, Eq)]

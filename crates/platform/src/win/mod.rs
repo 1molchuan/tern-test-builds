@@ -135,4 +135,5 @@ mod webview;
 mod window;
 
 pub use host::{Host, Proxy, Window};
+pub use system::idle_seconds;
 pub use window::run;

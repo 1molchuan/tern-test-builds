@@ -46,3 +46,37 @@ your `authorized_keys`, so later connections need no code.
 
 On the phone's first screen, **Add a host by address** connects to a host
 you name instead of scanning a code.
+
+## Notifications and the Live Activity
+
+A paired computer reaches the phone while Tern is closed there:
+
+- An agent that starts waiting for you (an approval, a question) sends a
+  notification. Tap it to open its pane.
+- While agents work, the Lock Screen shows a Live Activity with what they
+  are doing, one per computer, and **Allow** and **Deny** when one asks for
+  approval. On an iPhone (iOS 17.2 or later) it is also in the Dynamic
+  Island; on Android it is an ongoing notification, a Live Update on
+  Android 16.
+
+**Settings › Agents › Notifications** on the phone chooses what it gets:
+**Needs attention** (on), **Turn finished** (off) and **Live Activity**
+(on). With the first two off, no computer reaches the phone.
+
+The phone is told only when nothing nearer to you is:
+
+| Where you are | What the phone does |
+| --- | --- |
+| Tern is in front on the phone | Tern shows everything itself and runs no Live Activity. A wait you leave unanswered for 30 seconds is sent as a notification all the same. |
+| At the computer: you touched its keyboard or pointer within the last minute, and Tern has a window open there (macOS and Windows) | Nothing. Tern tells you on the computer. No notification is sent and no Live Activity is started, however long you stay. |
+| Away from both | A notification as soon as an agent waits, and a Live Activity while agents work. |
+
+A minute after you stop using the computer, the phone hears about whatever
+still waits, and the Live Activity starts if agents are still at work. Come
+back, and the phone goes quiet again; a Live Activity that is already
+showing stays and keeps up without a sound.
+
+The Live Activity ends when you open Tern on the phone, or three minutes
+after the last agent stops. On Linux, Tern cannot tell whether you are at
+the computer: its focused window holds a notification back for 30 seconds
+instead.

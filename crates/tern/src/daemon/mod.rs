@@ -392,16 +392,22 @@
 //! once where it happens:
 //!
 //! - A pane starts waiting on its user: every grant with `needs` is pushed
-//!   `needs-you` at once, unless an attached client is active (a window on the
-//!   host that is the focused one, or a client on another machine that did not
-//!   say [`Request::Presence`](wire::Request::Presence) `false`, which a phone
-//!   says when its app leaves the front, [`client::Client::presence`]). Then
-//!   the user may be about to answer there: the push goes 30 seconds later, or
-//!   the moment no attached client is active any more, if the pane still waits.
+//!   `needs-you` at once, unless somebody watches.
+//! - The host's own user is at the machine: they touched its keyboard or
+//!   pointer within the last minute (`stencil_platform::user_idle`; macOS and
+//!   Windows say) and a window of the host is attached, which tells them
+//!   itself. Nothing is pushed while they stay, however long; the push goes the
+//!   moment they are gone, if the pane still waits.
+//! - Somebody may be watching: a client on another machine that did not say
+//!   [`Request::Presence`](wire::Request::Presence) `false`, which a phone says
+//!   when its app leaves the front ([`client::Client::presence`]), or, on a
+//!   host that cannot tell where its user is (Linux), its window that was
+//!   focused last. They may be about to answer there: the push goes 30 seconds
+//!   later, or the moment they left, if the pane still waits.
 //! - A pushed pane stops waiting or closes: `clear` takes its notification
 //!   back, unless a newer push about the pane replaces it.
-//! - A pane's program finishes or fails its turn while no client is active:
-//!   grants with `turns` are pushed `finished` or `failed`.
+//! - A pane's program finishes or fails its turn while nobody watches: grants
+//!   with `turns` are pushed `finished` or `failed`.
 //!
 //! A notification's id is `<grant>.pane-<pane>`, so a newer push about a
 //! pane replaces the older notification on that phone. Its title is the
@@ -453,6 +459,10 @@
 //!   push starts one (`start`), once per stretch of work, as it does for work
 //!   that begins after the host ended the surface. No second surface is started
 //!   beside one a push started.
+//! - No push starts a surface while the host's own user is at the machine (as
+//!   above): it would light their phone up for what the host tells them itself.
+//!   A surface that runs is posted as ever. The start is made once they are
+//!   gone, if agents are still under way.
 //! - `410`: that surface is gone for good. Nothing more is posted for the grant
 //!   until the client that gave it hands it over again, which a phone does when
 //!   it has a new surface; the grant itself stays, and notifications go on.
@@ -466,8 +476,8 @@
 //! another gateway, secret or key keeps only its numbers.
 //!
 //! One alert per event: while a grant's surface is posted to, a pane that
-//! starts waiting (held back 30 seconds while somebody looks, as its
-//! notification is) or, for grants with `turns`, a turn that finished or
+//! starts waiting (held back while somebody watches, as its notification
+//! is) or, for grants with `turns`, a turn that finished or
 //! failed alerts with the surface's next state, and no notification is
 //! pushed for it. A wait is delivered at high priority, as an `end` is;
 //! every other state is silent and may wait. When that state does not reach

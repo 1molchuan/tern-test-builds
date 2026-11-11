@@ -437,7 +437,7 @@ pub use stencil_input::{
 };
 pub use system::{
 	AppPhase, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
-	PowerEvent, Progress,
+	PowerEvent, Progress, user_idle,
 };
 #[cfg(feature = "notifications")]
 pub use system::{

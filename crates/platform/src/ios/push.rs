@@ -153,7 +153,11 @@ pub fn set_keys(keys: &[PushKey]) {
 	let status = if keys.is_empty() {
 		// SAFETY: the query is a valid dictionary.
 		let status = unsafe { SecItemDelete(item(&app, &[]).as_ref()) };
-		if status == errSecItemNotFound { errSecSuccess } else { status }
+		if status == errSecItemNotFound {
+			errSecSuccess
+		} else {
+			status
+		}
 	} else {
 		let Some(value) = encode(keys) else {
 			return;

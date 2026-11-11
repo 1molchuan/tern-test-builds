@@ -1109,6 +1109,9 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 			.expect("cannot start daemon blob cache pruning");
 	}
 	let mut daemon = Daemon::new(socket, Store::new(state::path(socket)), notes.try_clone()?);
+	// Its machine has a user, who is told there while they are at it.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	daemon.push.idle_from(stencil_platform::user_idle);
 	// Whoever started this daemon, its user is back: phones and windows may
 	// start it again from now on.
 	if let Some(marker) = daemon.store.marker() {

@@ -34,12 +34,16 @@ use crate::{
 	daemon::{
 		identity::{self, Actor},
 		push::{
-			self, Asks, End, Event, Fact, Heard, Kind, Looker, Outcome, Polled, Poller, Post, Push,
-			Seen, Sender, Step, Store, Surface, Told, Watched,
+			self, Asks, Desk, End, Event, Fact, Heard, Kind, Looker, Outcome, Polled, Poller, Post,
+			Push, Seen, Sender, Step, Store, Surface, Told, Watch, Watched,
 		},
 		wire::PushGrant,
 	},
 };
+
+/// How long an answer that the host's user is gone stands before the system
+/// is asked again: one who came back is found within it.
+const DESK_EVERY: Duration = Duration::from_secs(1);
 
 /// One grant's live surface on its phone, as the loop keeps it.
 struct Live {
@@ -94,6 +98,16 @@ pub(super) struct Pushes {
 	/// Something the surfaces show changed that no pane's attention tells
 	/// (a grant handed over, an approval answered): the next turn looks.
 	stale:    bool,
+	/// Asks the system how long ago the host's user last touched the
+	/// machine ([`Pushes::idle_from`]); `None` asks nobody, and a focused
+	/// window stands in for its user.
+	idle:     Option<fn() -> Option<Duration>>,
+	/// Where the host's user was when the system was last asked, and until
+	/// when that stands.
+	desk:     Option<(Desk, Instant)>,
+	/// Until when the host's user holds back a push or the start of a
+	/// surface, as last found: the loop looks again then.
+	here:     Option<Instant>,
 }
 
 impl Pushes {
@@ -124,7 +138,17 @@ impl Pushes {
 				polled.send(Note::Answers(answers));
 			}),
 			stale: false,
+			idle: None,
+			desk: None,
+			here: None,
 		}
+	}
+
+	/// Finds the host's user through `idle`, which says how long ago they
+	/// last touched the machine: nothing is pushed to a phone while they
+	/// are at it with a window open ([`Watch::Here`]).
+	pub(super) const fn idle_from(&mut self, idle: fn() -> Option<Duration>) {
+		self.idle = Some(idle);
 	}
 
 	/// Forgets how the panes stood: the next look is a first one.
@@ -317,6 +341,45 @@ impl Daemon {
 			})
 	}
 
+	/// Where the host's user is at `now`. The system is not asked again
+	/// while they are known to be at the machine, and once in
+	/// [`DESK_EVERY`] otherwise.
+	fn desk(&mut self, now: Instant) -> Desk {
+		let Some(idle) = self.push.idle else {
+			return Desk::Unknown;
+		};
+		if let Some((desk, fresh)) = self.push.desk
+			&& now < fresh
+		{
+			return desk;
+		}
+		let desk = Desk::of(idle(), now);
+		let fresh = match desk {
+			Desk::Here { until } => until,
+			Desk::Away | Desk::Unknown => now + DESK_EVERY,
+		};
+		self.push.desk = Some((desk, fresh));
+		desk
+	}
+
+	/// Who may see the panes ask at `now` ([`push::watch`]), noting until
+	/// when the host's user holds things back.
+	fn watch(&mut self, now: Instant) -> Watch {
+		let lookers: Vec<Looker> = self.lookers().collect();
+		// Only a window on the host makes its user count.
+		let desk = if lookers.iter().any(|looker| !looker.remote) {
+			self.desk(now)
+		} else {
+			Desk::Unknown
+		};
+		let watch = push::watch(&lookers, desk);
+		self.push.here = match watch {
+			Watch::Here { until } => Some(until),
+			Watch::Nobody | Watch::Maybe => None,
+		};
+		watch
+	}
+
 	/// Whether the phone that handed a grant over on connection `conn` is
 	/// attached, and whether its app is in front.
 	fn phone(&self, conn: Option<u64>) -> (bool, bool) {
@@ -327,9 +390,10 @@ impl Daemon {
 	}
 
 	/// Pushes what the panes' changes since the last call ask for at `now`,
-	/// and what was held back until now or until the last active client
-	/// left, and posts the live surfaces what the panes amount to when that
-	/// changed or their time came. Runs every loop turn.
+	/// and what was held back until now or until whoever watched left, and
+	/// posts the live surfaces what the panes amount to when that changed,
+	/// their time came or the host's user who kept one from starting is
+	/// gone. Runs every loop turn.
 	pub(super) fn push_due(&mut self, now: Instant) {
 		if self.push.store.grants().is_empty() {
 			return;
@@ -344,14 +408,26 @@ impl Daemon {
 				panes.2.wrapping_add(pane.attention.question()),
 			);
 		}
+		// Somebody holds back a push or the start of a surface: whether
+		// they still do.
+		let held = self.push.next.is_some()
+			|| self
+				.push
+				.surfaces
+				.values()
+				.any(|live| live.surface.withheld());
+		let watch = held.then(|| self.watch(now));
 		let due = self
 			.push
 			.next
-			.is_some_and(|at| at <= now || !self.lookers().any(Looker::active));
+			.is_some_and(|at| at <= now || watch == Some(Watch::Nobody));
+		let gone = !matches!(watch, Some(Watch::Here { .. }));
 		let live = self.push.stale
 			|| self.push.ask_due.is_some_and(|at| at <= now)
 			|| self.push.surfaces.values().any(|live| {
-				live.surface.next().is_some_and(|at| at <= now) || live.front != self.phone(live.conn).1
+				live.surface.next().is_some_and(|at| at <= now)
+					|| live.front != self.phone(live.conn).1
+					|| (gone && live.surface.withheld())
 			});
 		if !turned && !due && !live && self.push.panes == Some(panes) {
 			return;
@@ -369,7 +445,7 @@ impl Daemon {
 				entered: p.attention.take_entered(),
 			})
 			.collect();
-		let lookers: Vec<Looker> = self.lookers().collect();
+		let watch = watch.unwrap_or_else(|| self.watch(now));
 		let fronts: Vec<bool> = self
 			.push
 			.surfaces
@@ -387,14 +463,8 @@ impl Daemon {
 			.filter(|(_, live)| live.surface.announces(live.front))
 			.map(|(grant, _)| grant.as_str())
 			.collect();
-		let decision = push::decide(
-			&self.push.watched,
-			&facts,
-			&lookers,
-			self.push.store.grants(),
-			&telling,
-			now,
-		);
+		let decision =
+			push::decide(&self.push.watched, &facts, watch, self.push.store.grants(), &telling, now);
 		let at = unix_now();
 		for told in &decision.pushes {
 			self.notify(told, at, now);
@@ -411,7 +481,7 @@ impl Daemon {
 				live.owed.push(call);
 			}
 		}
-		self.surfaces_due(&announced, at, now);
+		self.surfaces_due(&announced, matches!(watch, Watch::Here { .. }), at, now);
 		self.push.store.flush();
 		self.push.watched = decision.watched;
 		self.push.next = decision.next;
@@ -437,8 +507,9 @@ impl Daemon {
 
 	/// Posts each live surface what the panes amount to at `now` (`at` in
 	/// Unix seconds) when that changed, when the policy left it a call
-	/// (the grants in `announced`) or when its time came.
-	fn surfaces_due(&mut self, announced: &[String], at: u64, now: Instant) {
+	/// (the grants in `announced`) or when its time came. With the host's
+	/// user at the machine (`here`) no push starts one.
+	fn surfaces_due(&mut self, announced: &[String], here: bool, at: u64, now: Instant) {
 		if self.push.surfaces.is_empty() {
 			return;
 		}
@@ -488,6 +559,7 @@ impl Daemon {
 				shown: shown.as_ref(),
 				front: live.front,
 				attached,
+				here,
 				announced: announced.contains(&grant),
 				owed: !live.owed.is_empty(),
 				now,
@@ -577,15 +649,22 @@ impl Daemon {
 
 	/// Milliseconds from `now` until the next look is due though no pane
 	/// changes ([`Daemon::push_due`]): a push held back while somebody
-	/// looked, a live surface's state to post again or its end, an
-	/// approval's buttons to take back; `None` while none is.
+	/// watched, a live surface's state to post again, its end or the start
+	/// its host's user kept from it, an approval's buttons to take back;
+	/// `None` while none is.
 	pub(super) fn push_wait(&self, now: Instant) -> Option<i32> {
+		let withheld = self
+			.push
+			.surfaces
+			.values()
+			.any(|live| live.surface.withheld());
 		let next = self
 			.push
 			.surfaces
 			.values()
 			.filter_map(|live| live.surface.next())
 			.chain(self.push.next)
+			.chain(self.push.here.filter(|_| withheld))
 			.chain(self.push.ask_due)
 			.min()?;
 		let left = next.saturating_duration_since(now).as_millis();
@@ -738,6 +817,7 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
 	use std::{
+		cell::Cell,
 		io::{BufRead as _, BufReader, Read as _, Write as _},
 		net::{TcpListener, TcpStream},
 		path::Path,
@@ -1159,6 +1239,91 @@ mod tests {
 		assert!(body.contains(r#""kind":"clear""#), "{body}");
 		outcome(&mut daemon, &wakeup);
 		assert!(daemon.push.store.grants().is_empty());
+	}
+
+	thread_local! {
+		/// How long ago this test's host was last touched, as [`idle`] says.
+		static IDLE: Cell<Option<Duration>> = const { Cell::new(None) };
+	}
+
+	/// The system's idle time, as the test sets it.
+	fn idle() -> Option<Duration> {
+		IDLE.get()
+	}
+
+	#[test]
+	fn a_user_at_the_host_keeps_a_wait_from_their_phone_until_they_are_gone() {
+		let (url, asked) = gateway(vec![202]);
+		let (_wakeup, mut daemon) = daemon();
+		daemon.push.idle_from(idle);
+		let phone = phone(&mut daemon, 2, "alice@github");
+		let given = grant(&url);
+		daemon.note(Note::Request(2, Request::PushGrant { id: 1, grant: given.clone() }));
+		assert_eq!(heard(&phone), [Reply::PushGrant { id: 1, error: None }]);
+		daemon.note(Note::Request(2, Request::Presence { active: false }));
+		// A window is open on the host, which they touched twenty seconds
+		// ago: it never had the focus.
+		let _window = welcomed(&mut daemon, 3);
+		IDLE.set(Some(Duration::from_secs(20)));
+		fed_pane(&mut daemon, 7, "");
+		let now = Instant::now();
+		written(&mut daemon, 7, BLOCKED);
+		daemon.push_due(now);
+		assert_eq!(daemon.push_wait(now), Some(40_000), "until they may be gone");
+
+		// Its thirty seconds are over, and they touched the host again.
+		IDLE.set(Some(Duration::from_secs(5)));
+		let later = now + Duration::from_secs(40);
+		daemon.push_due(later);
+		assert_eq!(daemon.push_wait(later), Some(55_000));
+		assert!(asked.try_recv().is_err(), "the host tells them itself");
+
+		// A minute without a touch: their phone hears.
+		IDLE.set(Some(Duration::from_mins(1)));
+		let gone = later + Duration::from_secs(55);
+		daemon.push_due(gone);
+		assert_eq!(daemon.push_wait(gone), None);
+		let (request, _, body) = asked.recv_timeout(WAIT).expect("a post");
+		assert_eq!(request, format!("POST /v1/grants/{}/notify HTTP/1.1", given.grant));
+		let body: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+		assert_eq!(body["kind"].as_str(), Some("needs-you"));
+	}
+
+	#[test]
+	fn no_push_starts_a_surface_for_a_user_at_the_host_until_they_are_gone() {
+		let (url, posts) = live_gateway(vec![409, 409, 202], &Arc::default());
+		let (wakeup, mut daemon, _given, _phone) = live(&url);
+		daemon.push.idle_from(idle);
+		// The phone is gone, and its user sits at the host with a window
+		// open.
+		daemon.note(Note::Gone(2));
+		let _window = welcomed(&mut daemon, 3);
+		IDLE.set(Some(Duration::ZERO));
+		let now = Instant::now();
+		written(&mut daemon, 7, WORKING);
+		daemon.push_due(now);
+		assert_eq!(surface_post(&next_post(&posts).1), ("update", false, "normal"));
+		outcome(&mut daemon, &wakeup);
+		// The phone runs none, and none is started: the next look is when
+		// they may be gone.
+		assert_eq!(daemon.push_wait(now), Some(60_000));
+
+		IDLE.set(Some(Duration::from_secs(10)));
+		let later = now + Duration::from_mins(1);
+		daemon.push_due(later);
+		assert_eq!(daemon.push_wait(later), Some(50_000));
+		assert!(posts.try_recv().is_err(), "nothing is posted while they stay");
+
+		// A minute without a touch: the state again, and a push starts one.
+		IDLE.set(Some(Duration::from_mins(1)));
+		let gone = later + Duration::from_secs(50);
+		daemon.push_due(gone);
+		assert_eq!(surface_post(&next_post(&posts).1), ("update", false, "normal"));
+		outcome(&mut daemon, &wakeup);
+		let (path, start) = next_post(&posts);
+		assert_eq!((path.as_str(), surface_post(&start)), ("activity", ("start", true, "normal")));
+		outcome(&mut daemon, &wakeup);
+		assert_eq!(daemon.push_wait(gone), None);
 	}
 
 	#[test]

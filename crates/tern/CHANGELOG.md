@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 
 - **Notifications while Tern is closed**: an agent on a connected computer that starts waiting for you notifies your phone even when Tern isn't open; tap it to go to its pane (Settings › Agents › Notifications)
 - **Live Activity**: while agents on a connected computer work, the Lock Screen shows what they are doing and tells you when one needs you; Allow or Deny right there (iPhone: also in the Dynamic Island; Android: an ongoing notification, a Live Update on Android 16; Settings › Agents › Notifications › Live Activity)
+- Your phone stays quiet while you are using the computer the agents run on: notifications and the Live Activity wait until a minute after you leave it (macOS and Windows hosts)
 - Android: notifications for agents that need you and for finished turns, each kind with its own channel in the system's notification settings
 
 ### Changed

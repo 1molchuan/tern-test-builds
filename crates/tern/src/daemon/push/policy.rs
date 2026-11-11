@@ -2,14 +2,20 @@
 //! changed, who looks at them, what each grant asks for and what its phone
 //! already shows.
 //!
-//! - A pane starts waiting on its user: with nobody looking, every grant that
-//!   takes them is pushed at once ([`Kind::NeedsYou`]). With an active client
-//!   (a focused window on the host, a phone whose app is in front) the user may
-//!   be about to answer there: the push waits [`DEFER`], or until no client is
-//!   active any more, and goes only if the pane still waits.
+//! - A pane starts waiting on its user: with nobody watching ([`watch`]), every
+//!   grant that takes them is pushed at once ([`Kind::NeedsYou`]).
+//! - The host's user is at the machine with a window of it open
+//!   ([`Watch::Here`]: they touched its keyboard or pointer within
+//!   [`AWAY_AFTER`]): the window tells them, and nothing is pushed for as long
+//!   as they stay. The push goes the moment they are gone, if the pane still
+//!   waits.
+//! - Somebody may be watching ([`Watch::Maybe`]: a phone whose app is in front,
+//!   or the focused window of a host that cannot tell where its user is): they
+//!   may be about to answer there, so the push waits [`DEFER`], or until they
+//!   left, and goes only if the pane still waits.
 //! - A pane that was pushed stops waiting: its notification is taken back
 //!   ([`Kind::Clear`]), unless a newer push about the pane replaces it.
-//! - A pane's program finishes or fails its turn with nobody looking: grants
+//! - A pane's program finishes or fails its turn with nobody watching: grants
 //!   that take turns are pushed ([`Kind::Finished`], [`Kind::Failed`]).
 //! - One alert per event: a grant whose live surface tells its phone what the
 //!   agents do hears of a wait or a turn's end there, with the surface's next
@@ -29,8 +35,71 @@ use super::{Grant, Kind};
 use crate::{attention::AttentionState, inbox::notice_body, session::Alert};
 
 /// How long a pane waits on its user before a phone hears of it while
-/// somebody looks at the host.
+/// somebody may be watching it ([`Watch::Maybe`]).
 pub(in crate::daemon) const DEFER: Duration = Duration::from_secs(30);
+
+/// How long the host's user may leave its keyboard and pointer alone and
+/// still count as at the machine.
+pub(in crate::daemon) const AWAY_AFTER: Duration = Duration::from_mins(1);
+
+/// Where the host's own user is, as far as the daemon can tell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::daemon) enum Desk {
+	/// At the machine: they touched its keyboard or pointer within
+	/// [`AWAY_AFTER`].
+	Here {
+		/// When they count as gone unless they touch it again.
+		until: Instant,
+	},
+	/// Gone: they touched nothing for [`AWAY_AFTER`] or longer.
+	Away,
+	/// The system does not say (Linux, a host no login session runs the
+	/// daemon of): the window focused last stands in for its user.
+	Unknown,
+}
+
+impl Desk {
+	/// What it comes to at `now` that the user last touched the machine
+	/// `idle` ago (`None`: the system does not say).
+	pub(in crate::daemon) fn of(idle: Option<Duration>, now: Instant) -> Self {
+		match idle {
+			Some(idle) if idle < AWAY_AFTER => {
+				Self::Here { until: now + AWAY_AFTER.saturating_sub(idle) }
+			},
+			Some(_) => Self::Away,
+			None => Self::Unknown,
+		}
+	}
+}
+
+/// Who may see a pane ask, on the host or a phone: what holds a push back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::daemon) enum Watch {
+	/// Nobody: what the panes ask is pushed at once.
+	Nobody,
+	/// Somebody may ([`Looker::active`]): a push waits [`DEFER`] for them.
+	Maybe,
+	/// The host's user is at the machine with a window of it open, which
+	/// tells them what the panes ask: nothing is pushed until they are
+	/// gone.
+	Here {
+		/// When they count as gone unless they touch the machine again:
+		/// the soonest another look can find them so.
+		until: Instant,
+	},
+}
+
+/// Who watches: of the attached clients that show panes (`lookers`) and the
+/// host's user at `desk`.
+pub(in crate::daemon) fn watch(lookers: &[Looker], desk: Desk) -> Watch {
+	// Without a window on the host nothing there tells its user anything.
+	let window = lookers.iter().any(|looker| !looker.remote);
+	match desk {
+		Desk::Here { until } if window => Watch::Here { until },
+		_ if lookers.iter().any(|looker| looker.active(desk)) => Watch::Maybe,
+		_ => Watch::Nobody,
+	}
+}
 
 /// One attached client that shows panes (a script shows none).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,12 +116,13 @@ pub(in crate::daemon) struct Looker {
 impl Looker {
 	/// Whether its user may see a pane ask: a client on another machine
 	/// until it says its app left the front, a window on the host while it
-	/// is the focused one.
-	pub(in crate::daemon) const fn active(self) -> bool {
+	/// is the focused one, when the host cannot tell where its user is
+	/// (`desk`; one that can, and finds them gone, has nobody before it).
+	pub(in crate::daemon) const fn active(self, desk: Desk) -> bool {
 		if self.remote {
 			!self.away
 		} else {
-			self.focused
+			self.focused && matches!(desk, Desk::Unknown)
 		}
 	}
 }
@@ -76,8 +146,9 @@ pub(in crate::daemon) struct Fact {
 /// What the last look left of a pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::daemon) struct Watched {
-	/// When the push of its wait, held back while somebody looks, goes at
-	/// the latest if it still waits.
+	/// When the push of its wait, held back while somebody may be
+	/// watching, goes at the latest if it still waits and the host's user
+	/// is not at the machine then.
 	due: Option<Instant>,
 }
 
@@ -115,8 +186,9 @@ pub(in crate::daemon) struct Decision {
 	/// that state does not reach the phone.
 	pub(in crate::daemon) announced: Vec<Push>,
 	/// When to look again though no pane changed: the earliest held-back
-	/// push. While it is set, the caller also looks again as soon as no
-	/// looker is active ([`Looker::active`]).
+	/// push, or when the host's user who holds them back may be gone
+	/// ([`Watch::Here`]). While it is set, the caller also looks again as
+	/// soon as nobody watches ([`Watch::Nobody`]).
 	pub(in crate::daemon) next:      Option<Instant>,
 }
 
@@ -164,8 +236,8 @@ pub(in crate::daemon) const fn falls_back(grant: &Grant, kind: Kind) -> bool {
 /// What to push at `now`.
 ///
 /// `previous` is the last decision's [`Decision::watched`] (empty for a
-/// daemon that just started), `facts` every pane by id, `lookers` the
-/// attached clients that show panes, `grants` the grants with their
+/// daemon that just started), `facts` every pane by id, `watch` who may
+/// see them ask ([`watch`]), `grants` the grants with their
 /// numbers and what each phone shows ([`Grant::pushed`]), `surfaces` the
 /// grants (by id) whose live surface announces what the panes ask. Each
 /// push takes the next number of its grant; the caller records it
@@ -177,12 +249,18 @@ pub(in crate::daemon) const fn falls_back(grant: &Grant, kind: Kind) -> bool {
 pub(in crate::daemon) fn decide(
 	previous: &BTreeMap<u64, Watched>,
 	facts: &[Fact],
-	lookers: &[Looker],
+	watch: Watch,
 	grants: &[Grant],
 	surfaces: &[&str],
 	now: Instant,
 ) -> Decision {
-	let active = lookers.iter().any(|looker| looker.active());
+	let active = watch != Watch::Nobody;
+	// Whether a wait held back until `at` is held no longer.
+	let over = |at: Instant| match watch {
+		Watch::Nobody => true,
+		Watch::Maybe => at <= now,
+		Watch::Here { .. } => false,
+	};
 	let mut seqs: Vec<u64> = grants.iter().map(|g| g.seq).collect();
 	let mut decision = Decision::default();
 	for fact in facts {
@@ -198,9 +276,9 @@ pub(in crate::daemon) fn decide(
 			due = None;
 		} else if changed && active {
 			due = Some(now + DEFER);
-		} else if changed || due.is_some_and(|at| !active || at <= now) {
-			// Nobody looks, its time came, or whoever looked left: a
-			// looker who is back by now leaves its time as it was.
+		} else if changed || due.is_some_and(over) {
+			// Nobody watches, its time came, or whoever watched left:
+			// somebody who is back by now leaves its time as it was.
 			due = None;
 			waits = true;
 		}
@@ -245,6 +323,13 @@ pub(in crate::daemon) fn decide(
 			decision.pushes.push(push(grant, fact, kind, *seq, message));
 		}
 		if let Some(at) = due {
+			// Nothing goes while the host's user stays: the next look is
+			// when they may be gone.
+			let at = if let Watch::Here { until } = watch {
+				until
+			} else {
+				at
+			};
 			decision.next = Some(decision.next.map_or(at, |next| next.min(at)));
 		}
 		decision.watched.insert(fact.pane, Watched { due });
@@ -298,6 +383,8 @@ mod tests {
 		next:      Option<Instant>,
 		/// The grants whose live surface announces what the panes ask.
 		live:      Vec<String>,
+		/// Where its user is: [`Desk::Unknown`] unless a test says.
+		desk:      Desk,
 		/// What the surfaces announced at the last look, as `(grant, kind)`.
 		announced: Vec<(String, Kind)>,
 	}
@@ -330,6 +417,7 @@ mod tests {
 				watched: BTreeMap::new(),
 				next: None,
 				live: Vec::new(),
+				desk: Desk::Unknown,
 				announced: Vec::new(),
 			}
 		}
@@ -343,7 +431,8 @@ mod tests {
 			now: Instant,
 		) -> Vec<(String, u64, Kind, u64)> {
 			let live: Vec<&str> = self.live.iter().map(String::as_str).collect();
-			let decision = decide(&self.watched, facts, lookers, self.store.grants(), &live, now);
+			let watch = watch(lookers, self.desk);
+			let decision = decide(&self.watched, facts, watch, self.store.grants(), &live, now);
 			for push in &decision.pushes {
 				self.store.pushed(push, 1);
 			}
@@ -400,7 +489,7 @@ mod tests {
 		let now = Instant::now();
 		let grants = Host::with(&[(true, false)]).store;
 		let facts = [entered(Waiting, "Allow edit to src/main.rs?")];
-		let decision = decide(&BTreeMap::new(), &facts, &[], grants.grants(), &[], now);
+		let decision = decide(&BTreeMap::new(), &facts, Watch::Nobody, grants.grants(), &[], now);
 		assert_eq!(decision.pushes, [Push {
 			grant: id(1),
 			pane:  PANE,
@@ -411,8 +500,14 @@ mod tests {
 		}]);
 		assert_eq!(decision.next, None);
 		// A program that only says it waits reads as the window puts it.
-		let silent =
-			decide(&BTreeMap::new(), &[entered(Waiting, "")], &[], grants.grants(), &[], now);
+		let silent = decide(
+			&BTreeMap::new(),
+			&[entered(Waiting, "")],
+			Watch::Nobody,
+			grants.grants(),
+			&[],
+			now,
+		);
 		assert_eq!(silent.pushes[0].body, "Waiting for you");
 	}
 
@@ -426,7 +521,7 @@ mod tests {
 		let facts = [entered(Waiting, "Allow edit?")];
 		let live = [id(1)];
 		let live: Vec<&str> = live.iter().map(String::as_str).collect();
-		let decision = decide(&host.watched, &facts, &[], host.store.grants(), &live, now);
+		let decision = decide(&host.watched, &facts, Watch::Nobody, host.store.grants(), &live, now);
 		assert_eq!(decision.announced, [Push {
 			grant: id(1),
 			pane:  PANE,
@@ -523,6 +618,91 @@ mod tests {
 		assert!(!holds(&[Looker { focused: false, ..WINDOW }]));
 		assert!(!holds(&[Looker { focused: false, away: true, ..WINDOW }]));
 		assert!(holds(&[Looker { away: true, ..PHONE }, WINDOW]), "one of several");
+	}
+
+	#[test]
+	fn the_hosts_user_counts_as_there_for_a_minute_after_touching_it() {
+		let now = Instant::now();
+		assert_eq!(Desk::of(Some(Duration::ZERO), now), Desk::Here { until: now + AWAY_AFTER });
+		let nearly = AWAY_AFTER.saturating_sub(Duration::from_millis(1));
+		assert_eq!(Desk::of(Some(nearly), now), Desk::Here { until: now + Duration::from_millis(1) });
+		assert_eq!(Desk::of(Some(AWAY_AFTER), now), Desk::Away);
+		assert_eq!(Desk::of(None, now), Desk::Unknown);
+	}
+
+	#[test]
+	fn a_user_at_the_host_is_watching_only_with_a_window_of_it_open() {
+		let until = Instant::now() + AWAY_AFTER;
+		let here = Desk::Here { until };
+		let behind = Looker { focused: false, ..WINDOW };
+		let away = Looker { away: true, ..PHONE };
+		assert_eq!(watch(&[behind], here), Watch::Here { until }, "focused or not");
+		assert_eq!(watch(&[behind, away], here), Watch::Here { until });
+		// Nothing on the host tells them: its phones hear at once.
+		assert_eq!(watch(&[], here), Watch::Nobody);
+		assert_eq!(watch(&[away], here), Watch::Nobody);
+		assert_eq!(watch(&[PHONE], here), Watch::Maybe, "a phone in front, as ever");
+		// Gone from a host that can tell: its focused window has nobody
+		// before it.
+		assert_eq!(watch(&[WINDOW], Desk::Away), Watch::Nobody);
+		assert_eq!(watch(&[WINDOW, PHONE], Desk::Away), Watch::Maybe);
+		assert_eq!(watch(&[WINDOW], Desk::Unknown), Watch::Maybe);
+	}
+
+	#[test]
+	fn a_user_at_the_host_holds_a_wait_until_they_are_gone_however_long() {
+		let start = Instant::now();
+		let behind = [Looker { focused: false, ..WINDOW }];
+		let mut host = Host::with(&[(true, false)]);
+		let until = start + AWAY_AFTER;
+		host.desk = Desk::Here { until };
+		assert_eq!(host.look(&[entered(Waiting, "Allow?")], &behind, start), NONE);
+		assert_eq!(host.next, Some(until), "the next look is when they may be gone");
+		// Its thirty seconds pass, and they touched the machine again.
+		let later = start + DEFER * 4;
+		let still_here = later + AWAY_AFTER;
+		host.desk = Desk::Here { until: still_here };
+		assert_eq!(host.look(&[still(Waiting, "Allow?")], &behind, later), NONE);
+		assert_eq!(host.next, Some(still_here));
+		// Gone: the phone hears at once, once.
+		host.desk = Desk::Away;
+		let pushes = host.look(&[still(Waiting, "Allow?")], &behind, still_here);
+		assert_eq!(pushes, [pushed(Kind::NeedsYou, 1)]);
+		assert_eq!(host.next, None);
+		assert_eq!(host.look(&[still(Waiting, "Allow?")], &behind, still_here + DEFER), NONE);
+	}
+
+	#[test]
+	fn a_wait_answered_while_its_user_is_at_the_host_never_reaches_a_phone() {
+		let start = Instant::now();
+		let window = [Looker { focused: false, ..WINDOW }];
+		let mut host = Host::with(&[(true, true)]);
+		host.desk = Desk::Here { until: start + AWAY_AFTER };
+		assert_eq!(host.look(&[entered(Waiting, "Allow?")], &window, start), NONE);
+		// Answered, and its turn ends before their eyes: neither is told.
+		let soon = start + Duration::from_secs(5);
+		assert_eq!(host.look(&[entered(Working, "")], &window, soon), NONE);
+		assert_eq!(host.next, None);
+		assert_eq!(host.look(&[entered(Finished, "Done")], &window, soon), NONE);
+		host.desk = Desk::Away;
+		assert_eq!(host.look(&[still(Finished, "Done")], &window, start + AWAY_AFTER), NONE);
+	}
+
+	#[test]
+	fn a_user_who_leaves_the_host_for_a_phone_in_front_keeps_the_waits_first_deadline() {
+		let start = Instant::now();
+		let both = [Looker { focused: false, ..WINDOW }, PHONE];
+		let mut host = Host::with(&[(true, false)]);
+		host.desk = Desk::Here { until: start + AWAY_AFTER };
+		assert_eq!(host.look(&[entered(Waiting, "Allow?")], &both, start), NONE);
+		// Gone from the host within the wait's thirty seconds: the phone
+		// in front may still answer.
+		host.desk = Desk::Away;
+		let soon = start + Duration::from_secs(10);
+		assert_eq!(host.look(&[still(Waiting, "Allow?")], &both, soon), NONE);
+		assert_eq!(host.next, Some(start + DEFER));
+		let pushes = host.look(&[still(Waiting, "Allow?")], &both, start + DEFER);
+		assert_eq!(pushes, [pushed(Kind::NeedsYou, 1)]);
 	}
 
 	#[test]
@@ -632,8 +812,14 @@ mod tests {
 		assert_eq!(host.look(&[entered(Finished, "Done")], &[], now), [turns(Kind::Finished, 1)]);
 		assert_eq!(host.look(&[still(Finished, "Done")], &[], now), NONE);
 		assert_eq!(host.look(&[entered(Working, "")], &[], now), [], "no turn is taken back");
-		let failed =
-			decide(&host.watched, &[entered(Failed, "")], &[], host.store.grants(), &[], now);
+		let failed = decide(
+			&host.watched,
+			&[entered(Failed, "")],
+			Watch::Nobody,
+			host.store.grants(),
+			&[],
+			now,
+		);
 		assert_eq!(failed.pushes.len(), 1);
 		assert_eq!((failed.pushes[0].kind, failed.pushes[0].body.as_str()), (Kind::Failed, "Failed"));
 		// A turn that ends a pushed wait replaces its notification where it
