@@ -42,6 +42,7 @@ versions (`src/changelog.rs`).
 #### Carly
 
 - A long question in Carly's field stays on one line and scrolls like a text box instead of wrapping out of sight
+- Carly's card no longer leaves an empty gap above a message shown on its own
 
 #### omp & agent chats
 

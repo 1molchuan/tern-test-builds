@@ -629,10 +629,12 @@
 		&[hidden] {
 			display: none;
 		}
+	}
 
-		&:first-child {
-			border-top: 0;
-		}
+	/* With no answer above, a notice needs no rule: the link's own bottom
+	   rule, if it shows, divides them. */
+	.cy-log[hidden] + .cy-notice {
+		border-top: 0;
 	}
 
 	/* Thinking: the orbits hurry, the glow brightens, the spinner turns. */

@@ -1744,9 +1744,10 @@ pub fn sync(app: &mut Tern) {
 	if let Some(i) = last {
 		draw(app, i);
 	}
-	let shows = app.carly.turns.last().is_some_and(|t| !t.past && t.shows())
-		|| notice.is_some()
-		|| link.is_some();
+	// The log's padding would leave a gap over a notice or link shown alone.
+	let answers = app.carly.turns.last().is_some_and(|t| !t.past && t.shows());
+	app.ui.set_attr(n.log, "hidden", !answers);
+	let shows = answers || notice.is_some() || link.is_some();
 	app.ui.set_attr(n.card, "hidden", !shows);
 	block::sync(app);
 }
