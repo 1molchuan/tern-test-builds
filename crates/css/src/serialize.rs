@@ -1376,10 +1376,17 @@ mod tests {
 			image("conic-gradient(red 25%, blue 50%)").expect("parses"),
 			"angle stops are fractions of a turn"
 		);
+		assert_eq!(
+			image("conic-gradient(from calc(7 * 6deg - 0.5turn), red, blue)").expect("parses"),
+			image("conic-gradient(from -138deg, red, blue)").expect("parses"),
+			"math over angles folds at parse time"
+		);
 		for bad in [
 			"conic-gradient(red 10px, blue)",
 			"conic-gradient(from 10%, red, blue)",
 			"conic-gradient(from 90deg red, blue)",
+			"conic-gradient(from calc(6deg + 2), red, blue)",
+			"conic-gradient(from calc(7 * 6), red, blue)",
 		] {
 			assert!(image(bad).is_err(), "{bad} should be rejected");
 		}

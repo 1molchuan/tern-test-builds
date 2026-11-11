@@ -136,8 +136,8 @@ Bare numbers count as px only in SVG properties (`stroke-width`, `stroke-dashoff
 .gap  { margin-top: calc(1em + 2px); }
 ```
 
-Times also take math (`calc(2 * 30ms)`), folded at parse time. Other math functions (`round()`, `abs()`, `sin()`, …)
-are rejected.
+Times and angles also take math (`calc(2 * 30ms)`, `calc(var(--n) * 6deg)`), folded at parse time. Other math
+functions (`round()`, `abs()`, `sin()`, …) are rejected.
 
 ### Other units
 

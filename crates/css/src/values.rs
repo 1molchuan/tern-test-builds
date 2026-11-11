@@ -1062,7 +1062,7 @@ pub fn number(input: &mut Parser<'_>) -> PResult<f32> {
 		Token::Number { value, .. } => value,
 		Token::Function(name) if is_math_fn(&name) => {
 			let name = name.to_ascii_lowercase();
-			match input.parse_nested_block(|i| time_math(&name, i))? {
+			match input.parse_nested_block(|i| dim_math(TIME, &name, i))? {
 				(value, false) => value,
 				(_, true) => return invalid("expected a number, not a time"),
 			}
@@ -1213,13 +1213,26 @@ fn calc_value(input: &mut Parser<'_>) -> PResult<Calc> {
 	}
 }
 
-/// Parses an `<angle>` in degrees (unitless zero allowed).
+/// Parses an `<angle>` in degrees (unitless zero allowed; math functions over
+/// angles and numbers fold at parse time, e.g. `calc(7 * 6deg)`).
 pub fn angle(input: &mut Parser<'_>) -> PResult<f32> {
 	let token = input.next()?.clone();
 	match token {
 		Token::Dimension { .. } => angle_of(&token),
 		Token::Number { value, .. } if is_zero(value) => Ok(0.0),
+		Token::Function(name) if is_math_fn(&name) => dim_fn(ANGLE, &name, input),
 		t => unexpected(&t),
+	}
+}
+
+/// Degrees per unit of an `<angle>` dimension.
+fn angle_unit(unit: &str) -> PResult<f32> {
+	match unit.to_ascii_lowercase().as_str() {
+		"deg" => Ok(1.0),
+		"rad" => Ok(180.0 / std::f32::consts::PI),
+		"grad" => Ok(0.9),
+		"turn" => Ok(360.0),
+		_ => invalid(format!("unsupported angle unit `{unit}`")),
 	}
 }
 
@@ -1232,51 +1245,70 @@ fn time_unit(unit: &str) -> PResult<f32> {
 	}
 }
 
+/// A dimension whose math functions fold at parse time ([`time`], [`angle`]).
+#[derive(Clone, Copy)]
+struct Dim {
+	/// The type, for errors (`<time>`).
+	name: &'static str,
+	/// The factor from a unit to the canonical one (seconds, degrees).
+	unit: fn(&str) -> PResult<f32>,
+}
+
+/// `<time>`, in seconds.
+const TIME: Dim = Dim { name: "<time>", unit: time_unit };
+
+/// `<angle>`, in degrees.
+const ANGLE: Dim = Dim { name: "<angle>", unit: angle_unit };
+
+/// Folds math function `name` (its `(` already read) to a value of `dim`.
+fn dim_fn(dim: Dim, name: &str, input: &mut Parser<'_>) -> PResult<f32> {
+	let name = name.to_ascii_lowercase();
+	match input.parse_nested_block(|i| dim_math(dim, &name, i))? {
+		(value, true) => Ok(value),
+		(_, false) => invalid(format!("math function does not resolve to a {}", dim.name)),
+	}
+}
+
 /// Parses a `<time>` in seconds (math functions over times and numbers fold
 /// at parse time, e.g. `calc(2 * 30ms)`).
 pub fn time(input: &mut Parser<'_>) -> PResult<f32> {
 	let token = input.next()?.clone();
 	match token {
 		Token::Dimension { value, unit, .. } => Ok(value * time_unit(&unit)?),
-		Token::Function(name) if is_math_fn(&name) => {
-			let name = name.to_ascii_lowercase();
-			match input.parse_nested_block(|i| time_math(&name, i))? {
-				(seconds, true) => Ok(seconds),
-				(_, false) => invalid("math function does not resolve to a <time>"),
-			}
-		},
+		Token::Function(name) if is_math_fn(&name) => dim_fn(TIME, &name, input),
 		t => unexpected(&t),
 	}
 }
 
-/// A folded time math value: `(value, is_time)` (seconds, or a plain number).
-type TimeCalc = (f32, bool);
+/// A folded math value: `(value, has_dim)` (in the dimension's canonical
+/// unit, or a plain number).
+type Folded = (f32, bool);
 
-/// The arguments of a math function over `<time>` values.
-fn time_math(name: &str, input: &mut Parser<'_>) -> PResult<TimeCalc> {
+/// The arguments of a math function over values of `dim` and numbers.
+fn dim_math(dim: Dim, name: &str, input: &mut Parser<'_>) -> PResult<Folded> {
 	let items = match name {
-		"calc" => return time_sum(input),
-		_ => input.parse_comma_separated(time_sum)?,
+		"calc" => return dim_sum(dim, input),
+		_ => input.parse_comma_separated(|i| dim_sum(dim, i))?,
 	};
-	let Some(&(_, is_time)) = items.first() else {
+	let Some(&(_, is_dim)) = items.first() else {
 		return invalid("empty math function");
 	};
-	if items.iter().any(|&(_, t)| t != is_time) {
-		return invalid("mixed types in a time math function");
+	if items.iter().any(|&(_, d)| d != is_dim) {
+		return invalid(format!("mixed types in a {} math function", dim.name));
 	}
 	let values = items.iter().map(|&(v, _)| v);
 	let value = match (name, items.as_slice()) {
 		("min", _) => values.fold(f32::INFINITY, f32::min),
 		("max", _) => values.fold(f32::NEG_INFINITY, f32::max),
 		("clamp", &[(lo, _), (v, _), (hi, _)]) => v.min(hi).max(lo),
-		_ => return invalid(format!("unsupported time math function `{name}()`")),
+		_ => return invalid(format!("unsupported {} math function `{name}()`", dim.name)),
 	};
-	Ok((value, is_time))
+	Ok((value, is_dim))
 }
 
-/// `<calc-sum>` over times and numbers.
-fn time_sum(input: &mut Parser<'_>) -> PResult<TimeCalc> {
-	let (mut acc, is_time) = time_product(input)?;
+/// `<calc-sum>` over values of `dim` and numbers.
+fn dim_sum(dim: Dim, input: &mut Parser<'_>) -> PResult<Folded> {
+	let (mut acc, is_dim) = dim_product(dim, input)?;
 	loop {
 		let state = input.state();
 		let sign = match input.next().ok().cloned() {
@@ -1284,57 +1316,57 @@ fn time_sum(input: &mut Parser<'_>) -> PResult<TimeCalc> {
 			Some(Token::Delim('-')) => -1.0,
 			_ => {
 				input.reset(&state);
-				return Ok((acc, is_time));
+				return Ok((acc, is_dim));
 			},
 		};
-		let (value, time) = time_product(input)?;
-		if time != is_time {
-			return invalid("cannot add a <time> and a <number>");
+		let (value, d) = dim_product(dim, input)?;
+		if d != is_dim {
+			return invalid(format!("cannot add a {} and a <number>", dim.name));
 		}
 		acc += sign * value;
 	}
 }
 
-/// `<calc-product>` over times and numbers.
-fn time_product(input: &mut Parser<'_>) -> PResult<TimeCalc> {
-	let (mut acc, mut is_time) = time_value(input)?;
+/// `<calc-product>` over values of `dim` and numbers.
+fn dim_product(dim: Dim, input: &mut Parser<'_>) -> PResult<Folded> {
+	let (mut acc, mut is_dim) = dim_value(dim, input)?;
 	loop {
 		let state = input.state();
 		let token = input.next().ok().cloned();
 		match token {
 			Some(Token::Delim('*')) => {
-				let (value, time) = time_value(input)?;
-				if time && is_time {
-					return invalid("cannot multiply two <time>s");
+				let (value, d) = dim_value(dim, input)?;
+				if d && is_dim {
+					return invalid(format!("cannot multiply two {}s", dim.name));
 				}
 				acc *= value;
-				is_time |= time;
+				is_dim |= d;
 			},
 			Some(Token::Delim('/')) => {
-				let (value, time) = time_value(input)?;
-				if time || is_zero(value) {
-					return invalid("invalid divisor in a <time> calculation");
+				let (value, d) = dim_value(dim, input)?;
+				if d || is_zero(value) {
+					return invalid(format!("invalid divisor in a {} calculation", dim.name));
 				}
 				acc /= value;
 			},
 			_ => {
 				input.reset(&state);
-				return Ok((acc, is_time));
+				return Ok((acc, is_dim));
 			},
 		}
 	}
 }
 
-/// `<calc-value>` over times and numbers.
-fn time_value(input: &mut Parser<'_>) -> PResult<TimeCalc> {
+/// `<calc-value>` over values of `dim` and numbers.
+fn dim_value(dim: Dim, input: &mut Parser<'_>) -> PResult<Folded> {
 	let token = input.next()?.clone();
 	match token {
 		Token::Number { value, .. } => Ok((value, false)),
-		Token::Dimension { value, unit, .. } => Ok((value * time_unit(&unit)?, true)),
-		Token::ParenthesisBlock => input.parse_nested_block(time_sum),
+		Token::Dimension { value, unit, .. } => Ok((value * (dim.unit)(&unit)?, true)),
+		Token::ParenthesisBlock => input.parse_nested_block(|i| dim_sum(dim, i)),
 		Token::Function(name) if is_math_fn(&name) => {
 			let name = name.to_ascii_lowercase();
-			input.parse_nested_block(|i| time_math(&name, i))
+			input.parse_nested_block(|i| dim_math(dim, &name, i))
 		},
 		t => unexpected(&t),
 	}
@@ -1509,13 +1541,7 @@ fn scalar_value(
 /// An `<angle>` dimension token in degrees.
 fn angle_of(token: &Token<'_>) -> PResult<f32> {
 	match token {
-		Token::Dimension { value, unit, .. } => match unit.to_ascii_lowercase().as_str() {
-			"deg" => Ok(*value),
-			"rad" => Ok(value.to_degrees()),
-			"grad" => Ok(value * 0.9),
-			"turn" => Ok(value * 360.0),
-			_ => invalid(format!("unsupported angle unit `{unit}`")),
-		},
+		Token::Dimension { value, unit, .. } => Ok(value * angle_unit(unit)?),
 		t => unexpected(t),
 	}
 }
