@@ -45,6 +45,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Tern no longer crashes when a file open in a pane changes on disk, in another pane or on the remote computer
+
 #### Carly
 
 - A long question in Carly's field stays on one line and scrolls like a text box instead of wrapping out of sight

@@ -752,6 +752,7 @@ impl CodeView {
 		doc: &Document,
 		list: Vec<Diagnostic>,
 	) {
+		self.catch_up(doc);
 		self.diags.set(list, doc.text.len());
 		self.close_note(ui);
 		self.layout(ui, doc);
@@ -877,6 +878,7 @@ impl CodeView {
 		doc: &Document,
 		bases: Option<git::Bases>,
 	) {
+		self.catch_up(doc);
 		self.git.set_bases(bases);
 		if !self.git.active() {
 			self.close_peek(ui);
@@ -895,6 +897,7 @@ impl CodeView {
 		base: Rope,
 		hunks: Vec<git::Hunk>,
 	) {
+		self.catch_up(doc);
 		self.git.set_diff(doc, base, hunks);
 		self.close_peek(ui);
 		self.close_hover(ui);
@@ -1662,6 +1665,18 @@ impl CodeView {
 		self.layout(ui, doc);
 	}
 
+	/// [`Self::follow`]s `doc` when it changed since the version shown. A
+	/// host can change a shared document before this view's next tick (a
+	/// remote edit, another block's typing): the view's carets, rows and
+	/// anchor are offsets into the version shown until it follows, so every
+	/// method that reads them against the text or sets ones the caller
+	/// computed on the current text catches up first.
+	fn catch_up(&mut self, doc: &Document) {
+		if self.seen != Some(doc.version) {
+			self.follow(doc);
+		}
+	}
+
 	/// Replays the document's changes since the version shown.
 	fn follow(&mut self, doc: &Document) {
 		if self.seen != Some(doc.version) {
@@ -2216,6 +2231,7 @@ impl CodeView {
 	/// Rebuilds the frame's rows for the current anchor (reusing rows that
 	/// stay), then the marks and the scrollbar.
 	pub fn layout<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		self.catch_up(doc);
 		let Some(m) = self.metrics else {
 			return;
 		};
@@ -3236,6 +3252,7 @@ impl CodeView {
 	/// frame. Before the first layout it waits for it ([`CodeView::tick`]);
 	/// every caller reveals the primary caret.
 	pub fn reveal<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize, center: bool) {
+		self.catch_up(doc);
 		self.clear_wheel();
 		// A caret revealed inside a fold unfolds it (find, go to line, git
 		// changes).
@@ -3282,6 +3299,7 @@ impl CodeView {
 	/// start; with that row's top below the viewport's top (px, negative:
 	/// above). Both views address text by source offset.
 	pub fn source_anchor(&mut self, doc: &Document) -> (usize, f32) {
+		self.catch_up(doc);
 		let Some(m) = self.metrics else {
 			return (doc.text.line_to_byte(self.anchor.line), 0.0);
 		};
@@ -3303,13 +3321,16 @@ impl CodeView {
 	}
 
 	/// Scrolls so byte `at`'s row top sits `y` px below the viewport's top,
-	/// snapped to device pixels so the toggle holds the line to ±0 px.
+	/// snapped to device pixels so the toggle holds the line to ±0 px. An
+	/// `at` taken from an older text (a position saved before edits landed)
+	/// is clamped to the text and to the start of the character it is in.
 	pub fn place<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, at: usize, y: f32) {
+		self.catch_up(doc);
 		self.clear_wheel();
 		let Some(m) = self.metrics else {
 			return;
 		};
-		let (_, row, _) = self.map.point(&doc.text, at);
+		let (_, row, _) = self.map.point(&doc.text, doc.text.floor_char(at));
 		let scale = f64::from(ui.scale.max(1.0));
 		let target = (row as f64).mul_add(f64::from(m.h), -f64::from(y));
 		self.set_offset((target * scale).round() / scale);
@@ -3319,6 +3340,7 @@ impl CodeView {
 	/// Replaces the selections (a motion, a click, find), keeping the carets
 	/// on screen and restarting the blink.
 	pub fn set_selections<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, sels: Selections) {
+		self.catch_up(doc);
 		self.sels = sels;
 		self.sels.clamp(&doc.text);
 		self.epoch = ui.now;
@@ -3341,6 +3363,7 @@ impl CodeView {
 		line: usize,
 		col: Option<u32>,
 	) {
+		self.catch_up(doc);
 		let line = line.clamp(1, doc.text.len_lines()) - 1;
 		self.unfold_hiding(line);
 		let row = self.map.row_of(line);
@@ -3365,6 +3388,7 @@ impl CodeView {
 
 	/// Restores a saved anchor (a reopened block).
 	pub fn set_anchor<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document, anchor: Anchor) {
+		self.catch_up(doc);
 		self.clear_wheel();
 		self.anchor = Anchor {
 			line: anchor.line.min(doc.text.len_lines() - 1),
@@ -3390,6 +3414,7 @@ impl CodeView {
 
 	/// The status facts.
 	pub fn facts(&mut self, doc: &Document) -> Facts {
+		self.catch_up(doc);
 		let p = self.sels.primary();
 		let (line, _, col) = self.map.point(&doc.text, p.head);
 		let selected = self
@@ -3412,6 +3437,7 @@ impl CodeView {
 	/// Copies the selections (or the carets' lines) to the clipboard with a
 	/// copy flash; false when there is nothing to copy.
 	pub fn copy<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) -> bool {
+		self.catch_up(doc);
 		let text = edit::copied(&doc.text, &self.sels);
 		if text.is_empty() {
 			return false;
@@ -3457,6 +3483,7 @@ impl CodeView {
 		if doc.read_only() {
 			return None;
 		}
+		self.catch_up(doc);
 		let tx = {
 			let quoted = |_: usize| false;
 			let cx = self.ctx(doc, &quoted, ui.now);

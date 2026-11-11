@@ -13,7 +13,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use stencil_textbuf::{Rope, Selection, Selections, Transaction, encoding};
+use stencil_textbuf::{ChangeSet, Rope, Selection, Selections, Transaction, encoding};
 use stencil_thread::Wake;
 use stencil_ui::{
 	EditCommand, HasUi, HostRequest, InputEvent, Pointer, PointerButton, ScrollPhase, Ui,
@@ -335,6 +335,27 @@ fn a_lone_caret_boxes_the_pair_beside_or_around_it_and_several_carets_none() {
 	// A selection, or more than one caret: nothing.
 	assert!(boxes(&mut app, &[(11, 12)], 48.0).is_empty());
 	assert!(boxes(&mut app, &[(11, 11), (13, 13)], 64.0).is_empty());
+}
+
+#[test]
+fn a_view_handed_a_document_changed_since_its_last_tick_follows_it_first() {
+	// `日` is bytes 0..3: a byte inserted ahead puts the caret before `本`
+	// (3) inside `日` until the view follows.
+	let (mut app, _) = app("日本語\n", Layout::Block, 320.0, 200.0);
+	frame(&mut app, 0.0);
+	select_ranges(&mut app, &[(3, 3)]);
+	let App { ui, view: Some(view), doc } = &mut app else {
+		panic!("mounted");
+	};
+	doc.apply_remote(&ChangeSet::insert(doc.text.len(), 0, "a"));
+	// The file's git state lands before the next tick.
+	view.set_git_bases(ui, doc, None);
+	assert_eq!(view.selections().primary().head, 4, "the caret moved with the edit");
+	let facts = view.facts(doc);
+	assert_eq!((facts.line, facts.col), (1, 4), "past `a` and the wide `日`");
+	// A position saved before the edit, now inside `日`.
+	view.place(ui, doc, 2, 0.0);
+	assert_eq!(view.offset(), 0.0);
 }
 
 #[test]
