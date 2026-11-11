@@ -42,10 +42,20 @@ pub fn mount(app: &mut Tern) {
 	super::palette::mount(app);
 }
 
-/// The layout framing the terminals: the setting's, none while the phone
+/// The layout framing the terminals ([`chrome`]), none while the phone
 /// shell stands in for it ([`super::phone`]).
 pub fn layout(app: &Tern) -> Option<Layout> {
-	(!super::phone::on(app)).then_some(app.session.settings.layout)
+	(!super::phone::on(app)).then_some(chrome(app))
+}
+
+/// The layout window `app`'s chrome follows: the setting's, but the quick
+/// terminal's is always float, its tabs in a pill ([`super::quick`]).
+pub const fn chrome(app: &Tern) -> Layout {
+	if app.is_quick() {
+		Layout::Float
+	} else {
+		app.session.settings.layout
+	}
 }
 
 /// Syncs the `<html>` classes with the layout, pane headers and omp's
@@ -70,6 +80,8 @@ pub fn sync(app: &mut Tern) {
 	for each in PaneHeaders::ALL {
 		app.ui.toggle_class(html, each.class(), each == heads);
 	}
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	super::quick::sync_classes(app);
 }
 
 /// The `<html>` class of `layout`.

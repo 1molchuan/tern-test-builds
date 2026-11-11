@@ -569,6 +569,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("pc:ctrl+shift+t", "new_tab"),
 	("cmd+t", "new_tab"),
 	("cmd+n", "new_window"),
+	// The quick terminal keeps its terminal as a tab of the main window
+	// (elsewhere the keys stay the focused view's or program's).
+	("apple:cmd+enter", "keep_quick"),
+	("pc:ctrl+alt+enter", "keep_quick"),
 	// Carly: ⌘ tapped twice (on PCs Ctrl, in ⌘'s place).
 	("cmd>cmd", "carly"),
 	("apple:ctrl+cmd+k", "switch_session"),
@@ -1149,14 +1153,15 @@ pub fn prefix(settings: &Settings) -> Shortcut {
 	keybind_chord(keyboard, spelled).expect("the prefix parses")
 }
 
-/// [`Settings::global_hotkey`] as the system sees its keys: `None` while
+/// A system-wide hotkey setting spelled `spelled` ([`Settings::global_hotkey`],
+/// [`Settings::quick_hotkey`]) as the system sees its keys: `None` while
 /// unset, else its chord or why it names none. It is spelled as `keybinds`
 /// are (on PCs `ctrl` is the Ctrl key, `cmd` the Windows key), which is
 /// what Windows sees; a Mac with Ctrl and ⌘ swapped sees them swapped, as
 /// Tern's own keys do.
-pub fn global_hotkey(settings: &Settings) -> Option<Result<Shortcut, String>> {
+pub fn hotkey(settings: &Settings, spelled: &str) -> Option<Result<Shortcut, String>> {
 	let keyboard = settings.keyboard();
-	Some(global_hotkey_chord(settings)?.map(|chord| {
+	Some(hotkey_chord(settings, spelled)?.map(|chord| {
 		if matches!(keyboard, Keyboard::Swapped) {
 			chord
 		} else {
@@ -1165,10 +1170,10 @@ pub fn global_hotkey(settings: &Settings) -> Option<Result<Shortcut, String>> {
 	}))
 }
 
-/// [`Settings::global_hotkey`] as its host reports the chord (what
-/// [`caps`] shows), or why it names none; `None` while unset.
-pub fn global_hotkey_chord(settings: &Settings) -> Option<Result<Shortcut, String>> {
-	let spelled = settings.global_hotkey.trim();
+/// A hotkey setting spelled `spelled` as its host reports the chord (what
+/// [`caps`] shows), or why it names none; `None` while unset ([`hotkey`]).
+pub fn hotkey_chord(settings: &Settings, spelled: &str) -> Option<Result<Shortcut, String>> {
+	let spelled = spelled.trim();
 	if spelled.is_empty() {
 		return None;
 	}
@@ -2281,6 +2286,8 @@ mod tests {
 			// view chord's place.
 			Action::Edit(_) => TEXT,
 			Action::FindStep(_) => return (&[Place::Terminal], true),
+			// Only in the quick terminal.
+			Action::Run(Command::KeepQuick) => return (&[Place::Terminal], true),
 			Action::Run(Command::ReopenNote) => return (ALL, true),
 			Action::Run(Command::FocusAddress) => &[Place::Code, Place::Markdown, Place::Browser],
 			Action::Run(Command::InspectPage) => &[Place::Browser],

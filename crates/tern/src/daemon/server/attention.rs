@@ -24,7 +24,10 @@ use super::{
 	ClientKind, Daemon, Pane, Reply, framed,
 	wire::{ClientSummary, PaneSummary, Summary},
 };
-use crate::attention::{self, Approval, AttentionState};
+use crate::{
+	attention::{self, Approval, AttentionState},
+	daemon::QUICK_WINDOW,
+};
 
 /// The least time between two summaries to the followers: a pane whose
 /// program changes state many times a second is told once per stretch, as
@@ -386,7 +389,7 @@ impl Daemon {
 			kept: self
 				.layouts
 				.keys()
-				.filter(|key| !self.shows(key))
+				.filter(|key| *key != QUICK_WINDOW && !self.shows(key))
 				.cloned()
 				.collect(),
 			clients,

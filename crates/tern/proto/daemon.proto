@@ -65,6 +65,8 @@ message Show {
   message Settings {}
   // Open Connect from mobile.
   message Pairing {}
+  // Show the quick terminal, or hide it while it has focus (level 52).
+  message Quick {}
 
   oneof what {
     Front front = 1;
@@ -74,6 +76,7 @@ message Show {
     Window window = 5;
     Settings settings = 6;
     Pairing pairing = 7;
+    Quick quick = 8;
   }
 }
 

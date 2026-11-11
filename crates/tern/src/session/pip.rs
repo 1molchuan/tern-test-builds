@@ -40,6 +40,10 @@ pub(super) const OVER_CLOSED: &str = "It was a picture in picture over the close
 /// Why a `PiP` became its tab's block: the block it floated over was
 /// parked (`session::park`).
 pub(super) const OVER_PARKED: &str = "It was a picture in picture over the parked block";
+/// Why a `PiP` became its tab's block: the block it floated over went to
+/// another window (`session::handoff`).
+pub(super) const OVER_MOVED: &str =
+	"It was a picture in picture over the block that went to another window";
 
 /// The many-`PiPs` note's detail, naming `keys` (a
 /// [`crate::view::keymap::label`]; empty when no key stashes them all) as the

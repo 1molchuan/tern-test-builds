@@ -138,6 +138,8 @@ pub mod profiler;
 pub mod push;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod qol;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub mod quick;
 pub mod quicklook;
 pub mod read;
 #[cfg(target_os = "macos")]
@@ -254,6 +256,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("tabswipe.css", "../../styles/tabswipe.css"),
 	sheet!("deck.css", "../../styles/deck.css"),
 	sheet!("tabs.css", "../../styles/tabs.css"),
+	sheet!("quick.css", "../../styles/quick.css"),
 	sheet!("picker.css", "../../styles/picker.css"),
 	sheet!("sessions.css", "../../styles/sessions.css"),
 	sheet!("hosts.css", "../../styles/hosts.css"),
@@ -571,6 +574,10 @@ pub struct Tern {
 	pub picture:        picture::Picture,
 	/// This window among the process's windows.
 	pub windows:        windows::Window,
+	/// The quick terminal's side of this window, when it is the quick
+	/// terminal ([`quick`]).
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	pub quick:          Option<quick::Quick>,
 	/// The desktop pet's setting as this window last saw it.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	pub clawdi:         clawdi::Seen,
@@ -618,6 +625,15 @@ pub struct Tern {
 }
 
 impl Tern {
+	/// Whether this window is the quick terminal ([`quick`]; never off the
+	/// desktop).
+	pub const fn is_quick(&self) -> bool {
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		return self.quick.is_some();
+		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+		false
+	}
+
 	/// Boots the document over `session`: design system, stylesheets, the
 	/// shell and every view, then the first render.
 	pub fn new(session: Session) -> Self {
@@ -733,6 +749,8 @@ impl Tern {
 			account: account::View::default(),
 			picture: picture::Picture::default(),
 			windows: windows::Window::default(),
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			quick: None,
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			clawdi: clawdi::Seen::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]

@@ -697,6 +697,15 @@ pub use whoami::main as whoami;
 /// daemons side by side).
 pub const SOCKET_ENV: &str = "TERN_DAEMON_SOCKET";
 
+/// The quick terminal's window key.
+///
+/// The quick terminal (toggled by a global key, [`wire::Show::Quick`]) is a
+/// window like any other to the daemon, which keeps its sessions while it is
+/// hidden or closed and gives them back when it opens again, but never
+/// reopens it as a window or lists it as kept ([`wire::Summary::kept`],
+/// [`wire::QUICK_LEVEL`]).
+pub const QUICK_WINDOW: &str = "quick";
+
 /// The daemon as Tern's launch agent (`so.stencil.tern.daemon`).
 ///
 /// `tern daemon` on the default socket, which launchd starts on macOS when

@@ -115,6 +115,9 @@ pub(super) struct Attached {
 	/// Whether the saved structure opens the window maximized, until the
 	/// view applies it.
 	open_zoomed:           bool,
+	/// The smallest size the structure keeps and reopens the window at
+	/// ([`Session::set_min_window`]); `None`: [`MIN_WINDOW`].
+	min_size:              Option<(u32, u32)>,
 	/// Who else is attached to each host.
 	presence:              HashMap<HostId, Presence>,
 	/// How often another client changed each tab (tagged id).
@@ -1576,6 +1579,19 @@ impl Session {
 		self.touch();
 	}
 
+	/// Lets pane `id` (tagged) go to another window of this process, its
+	/// program running on ([`Session::release_pane`]): its daemon
+	/// connection keeps no mirror of it any more, and no screen, scrollback
+	/// page or start waits for it here.
+	pub(super) fn let_go(&mut self, id: u64) {
+		if let Some(client) = self.host(host_of(id)).and_then(|h| h.client.as_ref()) {
+			client.forget(native(id));
+		}
+		self.attached.histories.retain(|(pane, _)| *pane != id);
+		self.attached.resyncs.remove(&id);
+		self.attached.deferred.remove(&id);
+	}
+
 	/// Applies what every host's daemon sent since the last call; true when
 	/// anything changed.
 	pub(super) fn apply_daemon(&mut self) -> bool {
@@ -2374,8 +2390,9 @@ impl Session {
 	/// frame's top-left corner (screen points) and, given `zoomed`, whether
 	/// it is maximized for the structure: the next launch opens there,
 	/// maximized again when it was (a maximized window gives the size and
-	/// corner it restores to). True when any changed. A size below
-	/// [`MIN_WINDOW`] is no window's and keeps neither: a minimized window
+	/// corner it restores to). True when any changed. A size below the
+	/// window's smallest ([`MIN_WINDOW`] unless [`Session::set_min_window`]
+	/// says otherwise) is no window's and keeps neither: a minimized window
 	/// measures 0×0 (on Windows it also sits far off screen). Nothing is kept
 	/// before the view applied the saved structure's
 	/// ([`Session::take_open_place`]).
@@ -2399,7 +2416,7 @@ impl Session {
 		let pending = self.attached.open_size.is_some()
 			|| self.attached.open_at.is_some()
 			|| self.attached.open_zoomed;
-		if !fits(size) || pending {
+		if !self.fits(size) || pending {
 			return false;
 		}
 		let at = at.or(self.attached.at);
@@ -2425,7 +2442,11 @@ impl Session {
 	/// none (an older build's): the window opens where the system puts it.
 	/// Zoomed when the window was maximized: the view maximizes it there.
 	pub fn take_open_place(&mut self) -> Place {
-		let size = self.attached.open_size.take().filter(|&size| fits(size));
+		let size = self
+			.attached
+			.open_size
+			.take()
+			.filter(|&size| self.fits(size));
 		let at = self.attached.open_at.take();
 		let zoomed = std::mem::take(&mut self.attached.open_zoomed);
 		if size.is_some() {
@@ -2443,6 +2464,24 @@ impl Session {
 			zoomed,
 		}
 	}
+
+	/// Keeps and reopens window sizes down to `min` (points) instead of
+	/// [`MIN_WINDOW`]: the quick terminal's card may be smaller than any
+	/// window (`view::quick`).
+	pub const fn set_min_window(&mut self, min: (u32, u32)) {
+		self.attached.min_size = Some(min);
+	}
+
+	/// Whether `size` (points) can be this window's content size: at least
+	/// its smallest ([`Session::set_min_window`], else [`MIN_WINDOW`]) either
+	/// way.
+	const fn fits(&self, (width, height): (u32, u32)) -> bool {
+		let (least_w, least_h) = match self.attached.min_size {
+			Some(min) => min,
+			None => MIN_WINDOW,
+		};
+		width >= least_w && height >= least_h
+	}
 }
 
 /// Where the saved structure opens the window
@@ -2455,12 +2494,6 @@ pub struct Place {
 	pub at:     Option<(f64, f64)>,
 	/// It was maximized (zoomed): `size` and `at` are where it restores to.
 	pub zoomed: bool,
-}
-
-/// Whether `size` (points) can be a window's content size: at least
-/// [`MIN_WINDOW`] either way.
-const fn fits((width, height): (u32, u32)) -> bool {
-	width >= MIN_WINDOW.0 && height >= MIN_WINDOW.1
 }
 
 /// Whether stopping its daemon loses nothing of pane `pane`, whose processes

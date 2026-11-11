@@ -1,6 +1,7 @@
 //! Keyboard: on macOS the Option and Ctrl/⌘ keys and Secure Keyboard
-//! Entry, the global hotkey, whether input methods compose in terminals and
-//! editors, then the preset the defaults come from (another terminal's keys
+//! Entry, the global hotkeys, the quick terminal, whether input methods
+//! compose in terminals and editors, then the preset the defaults come from
+//! (another terminal's keys
 //! over Tern's, and tmux's prefix), then every command and its shortcuts,
 //! read off the keymap (`keymap::current`), by topic. Each row names the
 //! action, when it applies and the name `settings.json`'s `keybinds` binds
@@ -27,7 +28,7 @@ use stencil_ui::{Key, KeyPress, Modifiers, Shortcut, ui};
 use super::{At, Tern};
 use crate::{
 	layout::Dir,
-	settings::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, Settings},
+	settings::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, QuickStyle, Settings},
 	view::{
 		commands::Command,
 		keymap::{self, Action, Keymap},
@@ -92,7 +93,10 @@ pub fn build(app: &mut Tern) {
 		secure_input(app);
 	}
 	if cfg!(any(target_os = "macos", windows)) {
-		global_hotkey(app);
+		global_hotkeys(app);
+	}
+	if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
+		quick_terminal(app);
 	}
 	// Browsers give a page no way to turn the input method off.
 	if cfg!(not(target_arch = "wasm32")) {
@@ -201,37 +205,82 @@ fn modifiers(app: &mut Tern) {
 	);
 }
 
-/// The global hotkey (macOS, Windows): one chord, recorded, that brings
-/// Tern to the front from any app or hides it (`super::super::windows`).
-fn global_hotkey(app: &mut Tern) {
-	let sec = section(app, "Global hotkey");
-	let chord = keymap::global_hotkey_chord(&app.session.settings).and_then(Result::ok);
-	let caps = chord.map_or_default(|chord| keymap::caps(&[chord]));
-	let chords: Vec<&[&str]> = if caps.is_empty() {
-		Vec::new()
-	} else {
-		vec![caps.as_slice()]
-	};
-	let edit = KeyEdit {
-		key:    (),
-		remove: Some(clear_hotkey),
-		add:    set_hotkey,
-		reset:  None,
-		then:   None,
-	};
-	keys(
-		app,
-		sec,
-		"Show and hide Tern",
-		"From any app: brings Tern to the front, or hides it when it is in front. · global_hotkey",
-		&chords,
-		edit,
-	);
+/// A system-wide hotkey a Global hotkeys row records.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hotkey {
+	/// Show and hide Tern ([`Settings::global_hotkey`]).
+	Global,
+	/// Show and hide the quick terminal ([`Settings::quick_hotkey`]).
+	Quick,
 }
 
-/// The global hotkey row's recorder: makes the chord the hotkey.
+impl Hotkey {
+	/// How its setting spells it.
+	const fn spelled(self, settings: &Settings) -> &String {
+		match self {
+			Self::Global => &settings.global_hotkey,
+			Self::Quick => &settings.quick_hotkey,
+		}
+	}
+
+	/// The setting it records into.
+	const fn setting(self, settings: &mut Settings) -> &mut String {
+		match self {
+			Self::Global => &mut settings.global_hotkey,
+			Self::Quick => &mut settings.quick_hotkey,
+		}
+	}
+
+	/// The other row's hotkey, which may not take the same chord.
+	const fn other(self) -> Self {
+		match self {
+			Self::Global => Self::Quick,
+			Self::Quick => Self::Global,
+		}
+	}
+}
+
+/// The global hotkeys (macOS, Windows): a chord each, recorded, that brings
+/// Tern to the front from any app or hides it, and that shows or hides the
+/// quick terminal (`super::super::windows`, `super::super::quick`).
+fn global_hotkeys(app: &mut Tern) {
+	let sec = section(app, "Global hotkeys");
+	let rows = [
+		(
+			Hotkey::Global,
+			"Show and hide Tern",
+			"From any app: brings Tern to the front, or hides it when it is in front. · global_hotkey",
+		),
+		(
+			Hotkey::Quick,
+			"Quick terminal",
+			"From any app: shows the quick terminal on the screen under the pointer, or hides it \
+			 when it has focus. · quick_hotkey",
+		),
+	];
+	for (hotkey, label, hint) in rows {
+		let settings = &app.session.settings;
+		let chord = keymap::hotkey_chord(settings, hotkey.spelled(settings)).and_then(Result::ok);
+		let caps = chord.map_or_default(|chord| keymap::caps(&[chord]));
+		let chords: Vec<&[&str]> = if caps.is_empty() {
+			Vec::new()
+		} else {
+			vec![caps.as_slice()]
+		};
+		let edit = KeyEdit {
+			key:    hotkey,
+			remove: Some(clear_hotkey),
+			add:    set_hotkey,
+			reset:  None,
+			then:   None,
+		};
+		keys(app, sec, label, hint, &chords, edit);
+	}
+}
+
+/// A global hotkey row's recorder: makes the chord that hotkey.
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "`KeyEdit::add`'s signature")]
-fn set_hotkey(app: &mut Tern, _: &(), presses: &[KeyPress]) -> Result<(), String> {
+fn set_hotkey(app: &mut Tern, hotkey: &Hotkey, presses: &[KeyPress]) -> Result<(), String> {
 	let chord = presses
 		.first()
 		.and_then(Shortcut::recorded)
@@ -243,14 +292,55 @@ fn set_hotkey(app: &mut Tern, _: &(), presses: &[KeyPress]) -> Result<(), String
 	if !(m.secondary || m.alt || m.primary) {
 		return Err(String::from("Hold ⌃, ⌥ or ⌘ (Ctrl, Alt or Win) with the key"));
 	}
-	app.session.settings.global_hotkey = keymap::spelled(std::slice::from_ref(&chord));
+	let spelled = keymap::spelled(std::slice::from_ref(&chord));
+	let settings = &mut app.session.settings;
+	let other = hotkey.other().spelled(settings);
+	if keymap::hotkey_chord(settings, other).and_then(Result::ok) == Some(chord) {
+		return Err(String::from("The other global hotkey already uses it"));
+	}
+	*hotkey.setting(settings) = spelled;
 	Ok(())
 }
 
-/// The global hotkey row's ×: no hotkey.
+/// A global hotkey row's ×: no such hotkey.
 #[expect(clippy::trivially_copy_pass_by_ref, reason = "`KeyEdit::remove`'s signature")]
-fn clear_hotkey(app: &mut Tern, _: &(), _: usize) {
-	app.session.settings.global_hotkey.clear();
+fn clear_hotkey(app: &mut Tern, hotkey: &Hotkey, _: usize) {
+	hotkey.setting(&mut app.session.settings).clear();
+}
+
+/// The quick terminal (`super::super::quick`): its style and whether it
+/// hides when it loses the focus. Linux has no global hotkeys: there the
+/// desktop's own shortcut runs `tern quick`.
+fn quick_terminal(app: &mut Tern) {
+	let sec = section(app, "Quick terminal");
+	let styles: Vec<(QuickStyle, &str)> = QuickStyle::ALL.iter().map(|&s| (s, s.label())).collect();
+	let how = if cfg!(target_os = "linux") {
+		"Bind `tern quick` to a key in your desktop's keyboard settings to show and hide it."
+	} else {
+		"Global hotkeys › Quick terminal shows and hides it; so does `tern quick`."
+	};
+	segmented(
+		app,
+		sec,
+		"Style",
+		&format!(
+			"Drop hangs a card from the top of the screen; drag its edges to size it. Summon opens a \
+			 single line near the top, as Spotlight does, and grows with the output. {how} · \
+			 quick_style"
+		),
+		&styles,
+		|s| s.quick_style,
+		|s, v| s.quick_style = v,
+	);
+	switch(
+		app,
+		sec,
+		"Hide when it loses focus",
+		"Clicking another app or window hides the quick terminal; off, it stays until you press its \
+		 hotkey again. · quick_autohide",
+		|s| s.quick_autohide,
+		|s, v| s.quick_autohide = v,
+	);
 }
 
 /// Input method: whether input methods (IME) compose in terminals and in
@@ -707,6 +797,7 @@ fn hint(action: &Action) -> String {
 		Action::Board(_) => "In board blocks.",
 		Action::Canvas(_) => "In canvas blocks.",
 		Action::Plugin(_) => "A plugin's action.",
+		Action::Run(Command::KeepQuick) => "In the quick terminal.",
 		_ => "",
 	};
 	if when.is_empty() {

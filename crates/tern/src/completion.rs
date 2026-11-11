@@ -420,6 +420,7 @@ const COMMANDS: &[Cmd] = &[
 		..cmd("plugin", "manage plugins")
 	},
 	Cmd { flags: &[JSON], ..cmd("restart", "restart Tern as installed now") },
+	cmd("quick", "show the quick terminal, or hide it while it has focus"),
 	Cmd { flags: &[JSON], ..cmd("whoami", "the identity chain of this pane") },
 	#[cfg(unix)]
 	Cmd { program: true, ..cmd("ssh", "ssh, carrying Tern's terminfo entry to the host") },

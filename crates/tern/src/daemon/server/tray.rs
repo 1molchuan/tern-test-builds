@@ -29,7 +29,7 @@ use stencil_os::watch::FileWatch;
 use super::Note;
 use super::{
 	ClientKind, Daemon, Reply,
-	wire::{Show, TRAY_LEVEL},
+	wire::{QUICK_LEVEL, Show, TRAY_LEVEL},
 };
 
 /// How often the daemon looks whether its helper still runs.
@@ -285,17 +285,17 @@ impl Daemon {
 	/// key holding the pane it names, when it names one a window shows,
 	/// else among all, the one focused last, else the first attached.
 	/// `None` when none is attached, or only ones of a build from before
-	/// the tray ([`TRAY_LEVEL`]), which would ignore the ask.
+	/// the tray ([`TRAY_LEVEL`]), or for the quick terminal from before it
+	/// ([`QUICK_LEVEL`]), which would ignore the ask.
 	fn show_window(&self, what: &Show) -> Option<u64> {
+		let level = match what {
+			Show::Quick => QUICK_LEVEL,
+			_ => TRAY_LEVEL,
+		};
 		let windows: Vec<u64> = self
 			.local_windows()
 			.into_iter()
-			.filter(|conn| {
-				self
-					.clients
-					.get(conn)
-					.is_some_and(|c| c.version >= TRAY_LEVEL)
-			})
+			.filter(|conn| self.clients.get(conn).is_some_and(|c| c.version >= level))
 			.collect();
 		let key = match what {
 			Show::Pane(pane) => self.panes.get(pane).map(|p| p.window.as_str()),

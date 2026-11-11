@@ -554,9 +554,17 @@ impl Doc for Tern {
 	// starts again for `tern restart`; headless sessions never attach.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn attached(&mut self, host: &mut Host) {
-		super::csd::request(self, host);
-		// Before it shows, after the window controls that set its frame.
-		reopen(self, host);
+		if self.is_quick() {
+			// No controls at all: the app's chrome, which draws none here.
+			stencil_chrome::controls::WindowControls::request(host, false);
+			// The press that opened it shows it now: a hidden window may wait
+			// long for its next turn.
+			super::quick::sync(self, host);
+		} else {
+			super::csd::request(self, host);
+			// Before it shows, after the window controls that set its frame.
+			reopen(self, host);
+		}
 		if let Some(lines) = self.session.enable_control_routes() {
 			stencil_harness::control::add_source(crate::daemon::ctl::PANE.name, lines);
 		}
@@ -699,6 +707,8 @@ impl Doc for Tern {
 				// traffic lights' colors.
 				super::secure::sync(self);
 				super::csd::sync(self);
+				#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+				super::quick::blurred(self);
 			}
 		}
 		false
@@ -766,7 +776,11 @@ impl Doc for Tern {
 		let peek = peek::tick(self, now_ms);
 		let park = super::park::tick(self, now_ms);
 		let git = super::git::tick(self, now_ms);
-		stage || pip || peek || park || git || launching || backlogged
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		let quick = super::quick::tick(self, now_ms);
+		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+		let quick = false;
+		stage || pip || peek || park || git || quick || launching || backlogged
 	}
 
 	/// The post-layout work of every frame. What only follows a node's size
@@ -972,7 +986,7 @@ impl Tern {
 				set_home_indicator(self, host.home_indicator());
 			}
 			let lights =
-				tabbar::titlebar_height(self.session.settings.layout, super::zoom::factor(self));
+				tabbar::titlebar_height(super::shell::chrome(self), super::zoom::factor(self));
 			if self.lights != Some(lights) {
 				self.lights = Some(lights);
 				host.set_titlebar_height(lights);
@@ -985,9 +999,10 @@ impl Tern {
 			// The window opens at the size and place the saved structure kept
 			// (one that came after it showed), and the structure keeps its size
 			// for the next launch (a browser tab's page size is no window's);
-			// its place as it quits ([`keep_place`]).
+			// its place as it quits ([`keep_place`]). The quick terminal places
+			// itself ([`super::quick::sync`]).
 			#[cfg(not(target_arch = "wasm32"))]
-			{
+			if !self.is_quick() {
 				reopen(self, host);
 				let size = host.size();
 				if self
@@ -1053,7 +1068,9 @@ impl Tern {
 			// holding its pane, in front of Tern's others.
 			let raise = super::notices::take_raise(self);
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-			if raise {
+			if raise && self.is_quick() {
+				super::quick::reveal(self);
+			} else if raise {
 				host.window().show(true);
 			}
 			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
@@ -1061,7 +1078,11 @@ impl Tern {
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			super::clawdi::sync(self, host);
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-			if super::csd::apply(self, host) {
+			if super::quick::sync(self, host) {
+				return;
+			}
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			if !self.is_quick() && super::csd::apply(self, host) {
 				return;
 			}
 			// Each window quits once: the host may still deliver events (each

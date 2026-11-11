@@ -1149,7 +1149,7 @@ fn moved(app: &mut Tern, ev: &mut Event) {
 
 /// The user typed into a grid: under the float layout the pill fades.
 pub fn typed(app: &mut Tern) {
-	if app.session.settings.layout == Layout::Float {
+	if super::shell::chrome(app) == Layout::Float {
 		set_typing(app, true);
 	}
 }

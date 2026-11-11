@@ -688,6 +688,35 @@ impl<'de> Deserialize<'de> for KeymapPreset {
 	}
 }
 
+/// How the quick terminal looks ([`Settings::quick_style`], `view::quick`).
+/// Automation names it by its word (`quick summon`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
+#[serde(rename_all = "snake_case")]
+pub enum QuickStyle {
+	/// A glass card hanging from the top of the screen, as tall as its user
+	/// dragged it (Visor, Guake).
+	#[default]
+	#[op("drop")]
+	Drop,
+	/// A card a fifth of the way down the screen (Spotlight's place), as
+	/// tall as what its terminal shows: one line at a fresh prompt.
+	#[op("summon")]
+	Summon,
+}
+
+impl QuickStyle {
+	/// Every style, in the order Settings › Keyboard lists them.
+	pub const ALL: [Self; 2] = [Self::Drop, Self::Summon];
+
+	/// Its name on Settings › Keyboard.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Drop => "Drop",
+			Self::Summon => "Summon",
+		}
+	}
+}
+
 /// Which Option keys send Alt (Meta) to programs on macOS
 /// ([`Settings::option_as_alt`]); the others type the layout's
 /// characters.
@@ -1504,6 +1533,17 @@ pub struct Settings {
 	/// `keybinds` key; empty (the default) for none. macOS and Windows
 	/// (`view::windows`).
 	pub global_hotkey:           String,
+	/// A system-wide key that shows the quick terminal, a Tern window of its
+	/// own over whatever app is in front, or hides it while it has focus
+	/// (`ctrl+grave`), spelled like a `keybinds` key; empty (the default) for
+	/// none. macOS and Windows; anywhere, `tern quick` does the same
+	/// (`view::quick`).
+	pub quick_hotkey:            String,
+	/// How the quick terminal looks ([`QuickStyle`]).
+	pub quick_style:             QuickStyle,
+	/// The quick terminal hides when another app or window takes the focus
+	/// from it. On by default.
+	pub quick_autohide:          bool,
 	/// macOS: Secure Keyboard Entry turns on while the focused pane waits
 	/// for a password (its program reads a line without echoing it), so
 	/// other apps can't read the keys typed into it. On by default.
@@ -1776,6 +1816,9 @@ impl Default for Settings {
 			secure_keyboard_entry: false,
 			secure_input_indication: true,
 			global_hotkey: String::new(),
+			quick_hotkey: String::new(),
+			quick_style: QuickStyle::default(),
+			quick_autohide: true,
 			clawdi: false,
 		}
 	}

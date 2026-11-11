@@ -125,13 +125,34 @@ use crate::{
 /// [`PUSH_LEVEL`]).
 /// 51: a phone's grant asks the host to keep its Live Activity or Live
 /// Update current ([`PushGrant::activity`], [`ACTIVITY_LEVEL`]).
+/// 52: windows show the quick terminal ([`Show::Quick`]), and the daemon
+/// keeps the quick terminal's window out of the windows it reopens and
+/// keeps ([`QUICK_LEVEL`]); a structure taking another window key's pane
+/// re-lists both keys' panes ([`HANDOFF_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 51;
+pub const VERSION: u32 = 52;
+
+/// The first level whose windows show the quick terminal for
+/// [`Show::Quick`], and whose daemons keep the quick terminal's window key
+/// (`daemon::QUICK_WINDOW`) out of the windows they reopen and list as
+/// kept ([`Summary::kept`]).
+///
+/// An older window ignores the request, and an older daemon would reopen
+/// the quick terminal as a plain window.
+pub const QUICK_LEVEL: u32 = 52;
+
+/// The first level whose daemons re-list the panes of both window keys
+/// ([`Reply::Panes`]) when a structure ([`Request::Layout`]) takes a pane
+/// from another key.
+///
+/// An older one leaves the pane listed under the key it left, so a window
+/// hands a pane off to another window only on daemons from here on.
+pub const HANDOFF_LEVEL: u32 = 52;
 
 /// The first level whose daemons post a host's activity for a grant that
 /// asks for it ([`PushGrant::activity`]); an older one keeps the grant and
@@ -947,6 +968,9 @@ pub enum Show {
 	Settings,
 	/// Open Connect from mobile.
 	Pairing,
+	/// Show the quick terminal, or hide it while it has focus
+	/// ([`QUICK_LEVEL`]).
+	Quick,
 }
 
 /// What a phone gives a host to push notifications to it
@@ -1349,7 +1373,8 @@ pub struct Summary {
 	/// window's).
 	pub attached: Vec<String>,
 	/// The window keys whose structure the daemon keeps while no window
-	/// shows them, in order.
+	/// shows them, in order; never the quick terminal's
+	/// (`daemon::QUICK_WINDOW`, from [`QUICK_LEVEL`]).
 	pub kept:     Vec<String>,
 	/// The windows attached, by connection id; scripts are not listed.
 	pub clients:  Vec<ClientSummary>,
@@ -2579,6 +2604,7 @@ impl From<&Show> for pb::Show {
 			Show::Window(key) => What::Window(pb::show::Window { key: key.clone() }),
 			Show::Settings => What::Settings(pb::show::Settings {}),
 			Show::Pairing => What::Pairing(pb::show::Pairing {}),
+			Show::Quick => What::Quick(pb::show::Quick {}),
 		};
 		Self { what: Some(what) }
 	}
@@ -2622,6 +2648,7 @@ fn show_of(show: Option<pb::Show>) -> Result<Show, DecodeError> {
 		What::Window(m) => Show::Window(m.key),
 		What::Settings(_) => Show::Settings,
 		What::Pairing(_) => Show::Pairing,
+		What::Quick(_) => Show::Quick,
 	})
 }
 
@@ -4585,6 +4612,7 @@ mod tests {
 			Request::Show { id: 12, what: Show::Window(String::from("ü2")) },
 			Request::Show { id: 13, what: Show::Settings },
 			Request::Show { id: 14, what: Show::Pairing },
+			Request::Show { id: 15, what: Show::Quick },
 			hello(None, ClientKind::Tray, ""),
 			Request::PushGrant {
 				id:    u64::MAX,
@@ -4986,6 +5014,7 @@ mod tests {
 			Reply::Show(Show::Window(String::from("ü2"))),
 			Reply::Show(Show::Settings),
 			Reply::Show(Show::Pairing),
+			Reply::Show(Show::Quick),
 			Reply::Shown { id: 7, window: true },
 			Reply::Shown { id: 8, window: false },
 			Reply::Attention(Summary { outdated: true, ..Summary::default() }),

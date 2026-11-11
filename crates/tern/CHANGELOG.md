@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Quick terminal**: a hotkey (Settings › Keyboard › Global hotkeys) brings up a terminal of its own over any app, even full-screen ones, on the screen under the pointer; Drop hangs it from the top of the screen at the size you drag it to, Summon opens one line that grows with the output, and ⌘⏎ (Ctrl+Alt+Enter) keeps it as a tab in your main window. Its programs keep running while it's hidden (macOS and Windows; anywhere, `tern quick` shows and hides it)
 - **Tern in the menu bar**: while sessions run, even with no window open, an icon shows what is working and what needs you; its menu jumps to a waiting pane, opens Tern and stops the sessions (macOS menu bar, Windows and KDE system trays; Settings › Sessions turns it off)
 - `tern daemon stop` ends every running program and the sessions' background process; the sessions come back the next time Tern starts
 - **ovnfs checkouts**: a repository's checkouts show in its git block and the Refs tab as working trees, with their branch, commits and uncommitted changes, instead of one remote each

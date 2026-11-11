@@ -53,6 +53,9 @@
 //! - `tern restart` restarts Tern as installed now: every window opens again
 //!   and the daemon becomes a build installed over its own in place, every
 //!   program running on (`crate::daemon::cli`).
+//! - `tern quick` shows the quick terminal, or hides it while it has focus,
+//!   starting Tern when none runs: a key bound to it where Tern's own global
+//!   shortcut can't reach (Linux) (`crate::daemon::cli`).
 //! - `tern __complete WORD…` answers the integrated shells' completion of
 //!   `tern`'s own command line (`crate::completion`).
 //! - `tern debug crash-pane` (hidden) crashes the invoking pane's surface view

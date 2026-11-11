@@ -27,7 +27,8 @@
 //! Tabs belong to named sessions ([`Space`], "session" in the UI); the tab
 //! bar, ⌘1–9 and next/previous tab only see the current one; panes parked
 //! out of every tab, their programs still running, wait in their session's
-//! deck ([`park`]). Each pane is
+//! deck ([`park`]); a program pane moves to another window of this process
+//! as a [`Handoff`] (`handoff`). Each pane is
 //! a block: the login shell, or an agent command through it. In a window
 //! the programs run in the session daemon ([`crate::daemon`]; `attach`
 //! adopts what it kept and publishes changes), so they outlive the window;
@@ -4579,6 +4580,7 @@ mod control;
 pub mod file;
 pub mod git;
 pub mod glimpse;
+mod handoff;
 pub mod host_prefs;
 pub mod hosts;
 pub mod mark;
@@ -4603,6 +4605,7 @@ pub use canvas::CanvasBlock;
 pub use file::FileBlock;
 pub use git::GitBlock;
 pub use glimpse::Glimpse;
+pub use handoff::Handoff;
 pub use notebook::NotebookBlock;
 pub use park::Park;
 pub use plugin::{PluginBlock, PluginPane};

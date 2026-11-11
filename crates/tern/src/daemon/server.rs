@@ -75,6 +75,7 @@ use stencil_term::{
 };
 
 use super::{
+	QUICK_WINDOW,
 	identity::{IDENTITY_ENV, Identity, PANE_ENV, PANE_SOCKET_ENV, WINDOW_KEY_ENV},
 	json, process,
 	relay::Relay,
@@ -1493,13 +1494,14 @@ impl Daemon {
 	}
 
 	/// The keys after the first whose structure no window shows: windows a
-	/// launch reopens.
+	/// launch reopens. The quick terminal's ([`QUICK_WINDOW`]) is never
+	/// one: its structure waits for the quick terminal to open again.
 	fn detached(&self) -> impl Iterator<Item = &str> {
 		self
 			.layouts
 			.keys()
 			.map(String::as_str)
-			.filter(move |&key| !key.is_empty() && !self.shows(key))
+			.filter(move |&key| reopens(key) && !self.shows(key))
 	}
 
 	/// The kept window a launch's first window takes instead of the empty
@@ -4558,14 +4560,28 @@ impl Daemon {
 	/// Adopts structure `json` client `by` made for window key `window`:
 	/// relays it to the key's windows (but `by`, when it is one of them and
 	/// has it already), gives them the panes it names and keeps it for the
-	/// key's next window.
+	/// key's next window. Panes it takes from another key (a window of
+	/// this process handed one to another, `session::Handoff`) are listed
+	/// again to both keys' windows ([`Daemon::relist`]).
 	fn relay_layout(&mut self, by: u64, window: String, json: String) {
 		self.broadcast(&Reply::Layout(json.clone()), Some(by), &window);
 		let named = pane_ids(&json);
-		for id in &named {
-			if let Some(p) = self.panes.get_mut(id) {
-				p.window.clone_from(&window);
+		let (mut moved, mut keys) = (Vec::new(), Vec::new());
+		for &id in &named {
+			if let Some(p) = self.panes.get_mut(&id)
+				&& p.window != window
+			{
+				let left = std::mem::replace(&mut p.window, window.clone());
+				tracing::debug!(id, from = %left, to = %window, "pane changed window keys");
+				moved.push(id);
+				if !keys.contains(&left) {
+					keys.push(left);
+				}
 			}
+		}
+		if !moved.is_empty() {
+			keys.push(window.clone());
+			self.relist(&moved, &keys);
 		}
 		// Another window whose blocks are all closed is forgotten
 		// (no launch reopens it); the first window's stays, as does one
@@ -4579,6 +4595,33 @@ impl Daemon {
 		self.relaid = true;
 		self.tell_notes();
 		self.emit(&Event::LayoutChanged { by });
+	}
+
+	/// Lists again to each window of keys `keys` that pulls its screens the
+	/// panes it may sync, as its welcome did ([`Reply::Panes`]): panes
+	/// `moved` changed keys, so the windows they came to sync them
+	/// ([`Request::Sync`]) and those they left stop counting them as their
+	/// own (they hear them no more: their replies go to their key's
+	/// windows alone). None of these windows hears a moved pane until it
+	/// syncs it again: output counted on a mirror without its screen would
+	/// have a later sync skip that screen.
+	fn relist(&mut self, moved: &[u64], keys: &[String]) {
+		for client in self.clients.values_mut() {
+			if !client.ready || !client.pulls() || !keys.contains(&client.window) {
+				continue;
+			}
+			client.synced.retain(|pane| !moved.contains(pane));
+			let tmux = watch::takes_tmux(client.version);
+			let panes = self
+				.panes
+				.iter()
+				.filter(|(_, p)| p.window == client.window && (tmux || p.shadow.is_none()))
+				.map(|(&pane, _)| pane)
+				.collect();
+			if let Some(frame) = client.frame(&Reply::Panes { epoch: self.epoch, panes }) {
+				let _ = client.tx.send(frame);
+			}
+		}
 	}
 
 	/// Starts `spawn`'s program as pane `spawn.pane` of window key
@@ -4941,6 +4984,14 @@ fn pane_ids(layout: &str) -> Vec<u64> {
 /// numbered from 2), not another client's (a cloud job's work window).
 fn window_key(key: &str) -> bool {
 	key.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether a launch reopens the window of key `key` whose structure no
+/// window shows, and the tray offers it ([`wire::Summary::kept`]): any but
+/// the first window's (the empty key) and the quick terminal's
+/// ([`QUICK_WINDOW`]), which only the quick terminal opens.
+fn reopens(key: &str) -> bool {
+	!key.is_empty() && key != QUICK_WINDOW
 }
 
 /// Whether structure `layout` names the remote session its window shows
@@ -6349,6 +6400,69 @@ done
 		let beside = join(&mut daemon, 6);
 		daemon.note(Note::Request(6, hello("", true)));
 		assert_eq!(welcome(&heard(&beside)), (Some(String::new()), None));
+	}
+
+	#[test]
+	fn the_quick_terminal_keeps_its_sessions_and_no_launch_reopens_it() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let hello = |kind, window: &str, fresh| Request::Hello {
+			version: wire::VERSION,
+			identity: None,
+			kind,
+			window: window.to_owned(),
+			fresh,
+		};
+		let welcome = |replies: &[Reply]| match replies {
+			[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
+			other => panic!("no welcome: {other:?}"),
+		};
+		let first = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello(ClientKind::Window, "", true)));
+		let quick = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello(ClientKind::Window, QUICK_WINDOW, false)));
+		let second = join(&mut daemon, 3);
+		daemon.note(Note::Request(3, hello(ClientKind::Window, "2", true)));
+		heard(&first);
+		assert_eq!(welcome(&heard(&quick)).0.as_deref(), Some(QUICK_WINDOW));
+		heard(&second);
+		let kept = r#"{"panes":[{"id":7}],"spaces":[1]}"#;
+		let quick_layout = r#"{"panes":[{"id":9}],"spaces":[1]}"#;
+		for (id, layout) in
+			[(1, r#"{"panes":[{"id":6}],"spaces":[1]}"#), (2, quick_layout), (3, kept)]
+		{
+			daemon.note(Note::Request(id, Request::Layout(layout.to_owned())));
+		}
+		// The first window closes for good while the others stay; then Tern
+		// quits, keeping theirs.
+		daemon.note(Note::Request(1, Request::CloseWindow));
+		for id in 1..=3 {
+			daemon.note(Note::Gone(id));
+		}
+		// The tray offers window 2 to reopen, never the quick terminal.
+		let tray = join(&mut daemon, 4);
+		daemon.note(Note::Request(4, hello(ClientKind::Tray, "", false)));
+		daemon.note(Note::Request(4, Request::Attention { on: true }));
+		let summary = summaries(&tray).pop().expect("a summary");
+		assert_eq!(summary.kept, vec![String::from("2")]);
+		// The next launch's first window takes window 2's sessions and
+		// reopens no other window: the quick terminal's wait for it.
+		let launch = join(&mut daemon, 5);
+		daemon.note(Note::Request(5, hello(ClientKind::Window, "", true)));
+		assert_eq!(welcome(&heard(&launch)), (Some(String::from("2")), Some(kept.to_owned())));
+		// With window 2 gone for good, a launch takes nothing at all.
+		daemon.note(Note::Request(5, Request::CloseWindow));
+		daemon.note(Note::Gone(5));
+		let beside = join(&mut daemon, 6);
+		daemon.note(Note::Request(6, hello(ClientKind::Window, "", true)));
+		assert_eq!(welcome(&heard(&beside)), (Some(String::new()), None));
+		// The quick terminal opening again gets its sessions back.
+		let back = join(&mut daemon, 7);
+		daemon.note(Note::Request(7, hello(ClientKind::Window, QUICK_WINDOW, false)));
+		assert_eq!(
+			welcome(&heard(&back)),
+			(Some(String::from(QUICK_WINDOW)), Some(quick_layout.to_owned()))
+		);
 	}
 
 	#[test]
@@ -8071,6 +8185,94 @@ done
 		}
 		written(&mut daemon, 7, b"hi");
 		assert!(heard(&window).is_empty());
+	}
+
+	/// A structure naming a pane another window key runs takes it over, as
+	/// one window of a process hands a pane to another: the taking key's
+	/// windows have it listed and sync its screen, output and all; the
+	/// giving key's have it listed no more, find it gone and hear none of
+	/// its output; its program runs on.
+	#[test]
+	fn a_structure_naming_another_keys_pane_takes_it_with_its_screen() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let epoch = daemon.epoch;
+		let hello = |window: &str| Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   window.to_owned(),
+			fresh:    false,
+		};
+		let listed = |replies: Vec<Reply>| -> Vec<Vec<u64>> {
+			replies
+				.into_iter()
+				.filter_map(|r| match r {
+					Reply::Panes { epoch: run, panes } if run == epoch => Some(panes),
+					_ => None,
+				})
+				.collect()
+		};
+		fed_pane(&mut daemon, 7, "quick");
+		fed_pane(&mut daemon, 8, "main");
+		let giver = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello("quick")));
+		let taker = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello("main")));
+		assert_eq!(listed(heard(&giver)), [vec![7]]);
+		assert_eq!(listed(heard(&taker)), [vec![8]]);
+		synced(&mut daemon, &giver, 1, 7, epoch, None);
+		written(&mut daemon, 7, b"kept\r\n");
+		assert_eq!(outputs(&heard(&giver)).len(), 1);
+		// The giving window publishes itself without the pane (nothing
+		// changes hands yet), then the taking one names it.
+		daemon.note(Note::Request(1, Request::Layout(String::from(r#"{"panes":[]}"#))));
+		assert!(heard(&taker).is_empty());
+		assert!(listed(heard(&giver)).is_empty());
+		let taking = String::from(r#"{"panes":[{"id":8},{"id":7}]}"#);
+		daemon.note(Note::Request(2, Request::Layout(taking)));
+		assert_eq!(listed(heard(&taker)), [vec![7, 8]]);
+		assert_eq!(listed(heard(&giver)), [Vec::<u64>::new()]);
+		let replies = synced(&mut daemon, &taker, 2, 7, epoch, None);
+		let [
+			Reply::Snapshot { pane: 7, screen, .. },
+			Reply::PasswordInput { pane: 7, .. },
+			Reply::Synced { pane: 7, seq: 1, replayed: false, gone: false, .. },
+		] = &replies[..]
+		else {
+			panic!("the pane's screen, in sync after output 1: {replies:?}");
+		};
+		let screen =
+			stencil_term::Screen::restore(screen, stencil_term::Config::default()).expect("restores");
+		assert!(screen.scrollback_text().starts_with("kept\n"), "{:?}", screen.scrollback_text());
+		assert_eq!(synced(&mut daemon, &giver, 1, 7, epoch, Some(1)), [Reply::Synced {
+			pane:       7,
+			seq:        0,
+			lines:      0,
+			replayed:   false,
+			gone:       true,
+			generation: 0,
+		}]);
+		written(&mut daemon, 7, b"on");
+		assert!(heard(&giver).is_empty(), "the giving window hears it no more");
+		assert_eq!(outputs(&heard(&taker)), [(2, Bytes::from_static(b"on"))]);
+		assert!(daemon.panes.contains_key(&7), "its program runs on");
+		// Handed back, it reaches the window that had it in sync before only
+		// once that window syncs it again, from its screen.
+		daemon.note(Note::Request(1, Request::Layout(String::from(r#"{"panes":[{"id":7}]}"#))));
+		assert_eq!(listed(heard(&giver)), [vec![7]]);
+		assert_eq!(listed(heard(&taker)), [vec![8]]);
+		written(&mut daemon, 7, b"back");
+		assert!(heard(&giver).is_empty(), "nothing before its screen");
+		let replies = synced(&mut daemon, &giver, 1, 7, epoch, None);
+		assert!(
+			matches!(&replies[..], [
+				Reply::Snapshot { pane: 7, .. },
+				Reply::PasswordInput { pane: 7, .. },
+				Reply::Synced { pane: 7, seq: 3, gone: false, .. },
+			]),
+			"{replies:?}"
+		);
 	}
 
 	#[test]

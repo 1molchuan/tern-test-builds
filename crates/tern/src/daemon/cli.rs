@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// The commands, as `tern <command>` (`crate::completion` completes each).
-pub(crate) const COMMANDS: [&str; 23] = [
+pub(crate) const COMMANDS: [&str; 24] = [
 	"ls",
 	"inspect",
 	"new",
@@ -54,12 +54,13 @@ pub(crate) const COMMANDS: [&str; 23] = [
 	"browser",
 	"plugin",
 	"restart",
+	"quick",
 ];
 
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them (`crate::completion` completes every
 /// flag they name).
-pub(crate) const SYNTAX: [(&str, &str); 33] = [
+pub(crate) const SYNTAX: [(&str, &str); 34] = [
 	("ls", "tern ls [--json]                          sessions, tabs and blocks"),
 	("inspect", "tern inspect [--json]                     that, every pane and every client"),
 	("new", "tern new session NAME [LAUNCH]            a session with one tab"),
@@ -100,6 +101,7 @@ pub(crate) const SYNTAX: [(&str, &str); 33] = [
 	("plugin", "tern plugin types DIR                     writes DIR/tern.d.luau for luau-lsp"),
 	("plugin", "      every verb also takes [--json] [--window KEY]"),
 	("restart", "tern restart [--json]                     Tern again, as installed now"),
+	("quick", "tern quick                                shows the quick terminal, or hides it"),
 ];
 
 /// Which window's sessions a command works on.
@@ -124,8 +126,15 @@ BLOCK is an id, @focused, a title or a program name, as SESSION/BLOCK to
 look in one session. --json prints what a command found or did as JSON.";
 
 /// Details of the commands that have more to say than their syntax.
-const DETAILS: [(&str, &str); 9] = [
+const DETAILS: [(&str, &str); 10] = [
 	("capture", "--surfaces includes surface main-region text in text and HTML; ANSI stays raw."),
+	(
+		"quick",
+		"\
+`tern quick` shows the quick terminal, or hides it while it has focus, as
+its shortcut (Settings › Keyboard) does; with no Tern running it starts
+one. Bind it to a key where that shortcut can't reach (Linux).",
+	),
 	("wait", "`tern wait` exits with the program's status (124: out of time)."),
 	(
 		"pip",
@@ -253,8 +262,9 @@ fn usage(name: &str) -> String {
 		text.push_str("\n\n");
 		text.push_str(details);
 	}
-	// The plugins directory and restarts are the machine's, not a window's.
-	if name != "plugin" && name != "restart" {
+	// The plugins directory, restarts and the quick terminal are the
+	// machine's, not a window's.
+	if name != "plugin" && name != "restart" && name != "quick" {
 		text.push_str("\n\n");
 		text.push_str(WINDOW_NOTE);
 	}
@@ -906,6 +916,10 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			args.allow(&[])?;
 			restart(json)
 		},
+		("quick", []) => {
+			args.allow(&[])?;
+			quick()
+		},
 		("plugin", ["list"]) => {
 			args.allow(&[])?;
 			let catalog = plugin::catalog(&args.window());
@@ -1100,6 +1114,72 @@ fn restart(json: bool) -> Result<ExitCode, Fail> {
 	};
 	out(&format!("{windows}; {daemon}"));
 	Ok(ExitCode::SUCCESS)
+}
+
+/// `tern quick`: has a window on this machine show the quick terminal, or
+/// hide it while it has focus ([`wire::Show::Quick`]). With none to ask,
+/// starts Tern ([`crate::tray::launch`]) and asks its window once one
+/// attaches (within [`crate::tray::LAUNCH_WAIT`]).
+fn quick() -> Result<ExitCode, Fail> {
+	let socket = script::socket().ok_or_else(|| {
+		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
+	})?;
+	let asked = |client: &Client| client.show(wire::Show::Quick).map_err(io::Error::other);
+	match Client::connect_as(&socket, ClientKind::Cli, "") {
+		Ok((client, welcome)) => {
+			if welcome.version < wire::QUICK_LEVEL {
+				return Err(Fail::Io(io::Error::new(
+					io::ErrorKind::Unsupported,
+					"the session daemon predates `tern quick`: run Restart session daemon from Tern's \
+					 palette first",
+				)));
+			}
+			if asked(&client)? {
+				return Ok(ExitCode::SUCCESS);
+			}
+		},
+		Err(error)
+			if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => {},
+		Err(error) => return Err(error.into()),
+	}
+	launched(&socket, asked)
+}
+
+/// Starts Tern for `tern quick` and asks (`asked`) the window that
+/// attaches to the daemon on `socket` (the daemon too, when it was not
+/// running).
+///
+/// # Errors
+/// When Tern cannot start, or no window attaches in time.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn launched(socket: &Path, asked: impl Fn(&Client) -> io::Result<bool>) -> Result<ExitCode, Fail> {
+	crate::tray::launch().map_err(io::Error::other)?;
+	let deadline = Instant::now() + crate::tray::LAUNCH_WAIT;
+	let mut client = None;
+	while Instant::now() < deadline {
+		if client.is_none() {
+			client = Client::connect_as(socket, ClientKind::Cli, "")
+				.ok()
+				.map(|(client, _)| client);
+		}
+		if let Some(client) = &client
+			&& asked(client)?
+		{
+			return Ok(ExitCode::SUCCESS);
+		}
+		std::thread::sleep(Duration::from_millis(50));
+	}
+	Err(Fail::Io(io::Error::new(io::ErrorKind::TimedOut, "no Tern window attached in time")))
+}
+
+/// Without a tray's launcher, `tern quick` with no window to ask only
+/// says so.
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+fn launched(
+	_socket: &Path,
+	_asked: impl Fn(&Client) -> io::Result<bool>,
+) -> Result<ExitCode, Fail> {
+	Err(Fail::Io(io::Error::new(io::ErrorKind::NotFound, "Tern isn't running")))
 }
 
 /// `tern daemon stop`: stops the session daemon on `socket` for its user

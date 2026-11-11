@@ -25,15 +25,28 @@
 //! them apart.
 //!
 //! The global hotkey ([`Settings::global_hotkey`], Settings › Keyboard ›
-//! Show and hide Tern) brings Tern to the front from any app, or hides it
-//! while one of its windows has focus, as a quick terminal's does (iTerm2's
-//! hotkey). The process registers it once,
-//! from its first open window ([`sync_hotkey`]); the window whose settings
-//! last named it decides which key it is, and the next window takes it
-//! over when the first closes. Where the system refuses it (another app
-//! holds the key; Linux, which has no global shortcuts) a toast says so.
+//! Global hotkeys › Show and hide Tern) brings Tern to the front from any
+//! app, or hides it while one of its windows has focus (iTerm2's hotkey);
+//! the quick terminal's
+//! ([`Settings::quick_hotkey`]) shows or hides the quick terminal, a window
+//! of its own ([`super::quick`]) the process opens on its first press
+//! ([`ask_quick`]) and keeps open, hidden, from then on. The process
+//! registers both once, from its first open window other than the quick
+//! terminal ([`sync_global`]); the window whose settings last named them
+//! decides which keys they are, and the next window takes them over when
+//! the first closes. Where the system refuses one (another app holds the
+//! key; Linux, which has no global shortcuts) a toast says so. The quick
+//! terminal's style and whether it hides on losing the focus are the
+//! process's alike, so the quick window follows a change made in another
+//! window's Settings.
+//!
+//! The quick terminal counts for none of the rules above about the last
+//! window: closing the last other window quits the app, closing the quick
+//! window with it and keeping its sessions. A program pane it hands over
+//! ([`hand_over`]) opens as a tab in the main window focused last.
 //!
 //! [`Settings::global_hotkey`]: crate::settings::Settings::global_hotkey
+//! [`Settings::quick_hotkey`]: crate::settings::Settings::quick_hotkey
 
 use std::{
 	cell::RefCell,
@@ -47,6 +60,7 @@ use stencil_window::Accelerator;
 use super::Tern;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use crate::daemon::client::{Attach, ConnectError};
+use crate::{session::Handoff, settings::QuickStyle};
 
 /// The control protocol's `target` name of the windows after the first
 /// (`main`): it reaches the earliest of them still open.
@@ -67,11 +81,67 @@ struct Registry {
 	next:      u64,
 	/// A quit under way.
 	quitting:  Option<Quitting>,
-	/// The global hotkey the process registers (from the settings a window
-	/// last saw change), `None` while unset.
-	hotkey:    Option<Accelerator>,
+	/// The settings every window follows, as the window that last changed
+	/// one has them ([`sync_global`]).
+	global:    Common,
+	/// The global hotkeys the process registers (from [`Registry::global`]).
+	hotkeys:   Hotkeys,
 	/// The window with focus.
 	focused:   Option<u64>,
+	/// The window other than the quick terminal that had the focus last:
+	/// panes the quick terminal hands over open there.
+	main:      Option<u64>,
+	/// The quick terminal.
+	quick:     Quick,
+}
+
+/// The process-wide settings ([`sync_global`]), each `None` until a window
+/// first decided it.
+#[derive(Default)]
+struct Common {
+	/// [`Settings::global_hotkey`](crate::settings::Settings::global_hotkey).
+	global_hotkey:  Option<String>,
+	/// [`Settings::quick_hotkey`](crate::settings::Settings::quick_hotkey).
+	quick_hotkey:   Option<String>,
+	/// [`Settings::quick_style`](crate::settings::Settings::quick_style).
+	quick_style:    Option<QuickStyle>,
+	/// [`Settings::quick_autohide`](crate::settings::Settings::quick_autohide).
+	quick_autohide: Option<bool>,
+}
+
+/// The global hotkeys as accelerators, `None` while unset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Hotkeys {
+	/// Show and hide Tern.
+	show:  Option<Accelerator>,
+	/// Show and hide the quick terminal.
+	quick: Option<Accelerator>,
+}
+
+/// Where the process's quick terminal stands ([`super::quick`]).
+#[derive(Default)]
+struct Quick {
+	/// Its window.
+	window:   QuickWindow,
+	/// A press of its hotkey (or `tern quick`) it has yet to act on.
+	asked:    bool,
+	/// The last other window closed: it closes too, keeping its sessions.
+	closing:  bool,
+	/// Panes it handed over ([`hand_over`]), each with the slot of the
+	/// window to open it.
+	handoffs: Vec<(u64, Handoff)>,
+}
+
+/// The quick terminal's window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum QuickWindow {
+	/// None is open.
+	#[default]
+	Closed,
+	/// A window opens it on its next sync.
+	Opening,
+	/// Open (shown or hidden), in this slot.
+	Open(u64),
 }
 
 /// A quit under way: the window that asked runs its quit (and the
@@ -104,12 +174,16 @@ pub struct Window {
 	/// opens them.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	reopens:  Vec<String>,
+	/// The quick terminal's hotkey asked for it while none was open:
+	/// [`sync`] opens it.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	quick:    bool,
 	/// Its entry among the open windows, once it can be woken.
 	slot:     Option<Slot>,
-	/// The `global_hotkey` setting as this window last saw it.
-	seen:     Option<String>,
-	/// The global hotkey this window holds for the process.
-	hotkey:   Option<Accelerator>,
+	/// The process-wide settings as this window last saw them.
+	seen:     Common,
+	/// The global hotkeys this window holds for the process.
+	held:     Hotkeys,
 }
 
 /// A window a launch handed over to this Tern opens (Linux,
@@ -138,17 +212,35 @@ impl Drop for Slot {
 		let wakes = REGISTRY
 			.try_with(|registry| {
 				let mut r = registry.borrow_mut();
-				let first = r.open.first().is_some_and(|(slot, _)| *slot == id);
+				let held = r.holder() == Some(id);
 				r.open.retain(|(slot, _)| *slot != id);
 				r.open_keys.remove(&id);
 				if r.focused == Some(id) {
 					r.focused = None;
 				}
-				// The window after it takes the global hotkey over.
-				let takeover: Vec<stencil_thread::Wake> = match (first, r.hotkey, r.open.first()) {
-					(true, Some(_), Some((_, wake))) => vec![wake.clone()],
-					_ => Vec::new(),
-				};
+				if r.main == Some(id) {
+					r.main = None;
+				}
+				if r.quick.window == QuickWindow::Open(id) {
+					r.quick.window = QuickWindow::Closed;
+					r.quick.closing = false;
+				}
+				let mut takeover: Vec<stencil_thread::Wake> = Vec::new();
+				// The window after it takes the global hotkeys over.
+				if held && r.hotkeys != Hotkeys::default() {
+					takeover.extend(r.holder().and_then(|slot| r.wake_of(slot)));
+				}
+				// Panes on their way to it open in another window.
+				if let Some(to) = r.main_window()
+					&& r.quick.handoffs.iter().any(|(slot, _)| *slot == id)
+				{
+					for (slot, _) in &mut r.quick.handoffs {
+						if *slot == id {
+							*slot = to;
+						}
+					}
+					takeover.extend(r.wake_of(to));
+				}
 				let Some(q) = &mut r.quitting else {
 					return takeover;
 				};
@@ -182,68 +274,163 @@ pub enum Quit {
 	App,
 }
 
+impl Registry {
+	/// The quick terminal's slot, while its window is open.
+	const fn quick_slot(&self) -> Option<u64> {
+		match self.quick.window {
+			QuickWindow::Open(slot) => Some(slot),
+			QuickWindow::Closed | QuickWindow::Opening => None,
+		}
+	}
+
+	/// The window that registers the global hotkeys: the first open one
+	/// other than the quick terminal.
+	fn holder(&self) -> Option<u64> {
+		let quick = self.quick_slot();
+		self
+			.open
+			.iter()
+			.map(|(slot, _)| *slot)
+			.find(|&slot| Some(slot) != quick)
+	}
+
+	/// The window a pane the quick terminal hands over opens in: the one
+	/// other than the quick terminal that had the focus last, else the
+	/// [`Registry::holder`].
+	fn main_window(&self) -> Option<u64> {
+		self
+			.main
+			.filter(|main| self.open.iter().any(|(slot, _)| slot == main))
+			.or_else(|| self.holder())
+	}
+
+	/// The wake of open window `slot`.
+	fn wake_of(&self, slot: u64) -> Option<stencil_thread::Wake> {
+		self
+			.open
+			.iter()
+			.find(|(open, _)| *open == slot)
+			.map(|(_, wake)| wake.clone())
+	}
+}
+
 /// Registers the window `app`, woken by `wake`, among the open windows
 /// (once it can be woken): its key is taken from now on.
 pub fn attach(app: &mut Tern, wake: stencil_thread::Wake) {
 	let key = app.session.window_key().to_owned();
+	let quick = app.is_quick();
 	let id = REGISTRY.with_borrow_mut(|r| {
 		r.keys.insert(key.clone());
 		r.next += 1;
 		r.open_keys.insert(r.next, key);
 		r.open.push((r.next, wake));
+		if quick {
+			r.quick.window = QuickWindow::Open(r.next);
+		}
 		r.next
 	});
 	app.windows.slot = Some(Slot(id));
 }
 
-/// Keeps the process's global hotkey in step with window `app`'s
-/// `global_hotkey` setting: a change it sees names the key for the
-/// process (a toast says why a spelling names none) and wakes the first
-/// window, which registers it through its [`stencil_system::System`].
-fn sync_hotkey(app: &mut Tern) {
-	let spelled = app.session.settings.global_hotkey.clone();
-	if app.windows.seen.as_ref() != Some(&spelled) {
-		app.windows.seen = Some(spelled);
-		let parsed = super::keymap::global_hotkey(&app.session.settings).map(|chord| {
-			chord.and_then(|chord| {
-				chord
-					.to_string()
-					.parse::<Accelerator>()
-					.map_err(|e| e.to_string())
-			})
-		});
-		let wanted = match parsed {
-			None => None,
-			Some(Ok(accelerator)) => Some(accelerator),
-			Some(Err(why)) => {
-				stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "No global hotkey", &why);
-				None
-			},
-		};
-		REGISTRY.with_borrow_mut(|r| r.hotkey = wanted);
+/// The slot of window `app`, once it can be woken.
+fn slot_of(app: &Tern) -> Option<u64> {
+	app.windows.slot.as_ref().map(|slot| slot.0)
+}
+
+/// Brings window `app` in step with the process-wide settings
+/// ([`Registry::global`]). A change of one it sees in its own settings
+/// decides it for the process and wakes every window, which takes it on (so
+/// a later save of theirs keeps it); a window opening takes on what the
+/// process has. A global hotkey decided anew is parsed in the window that
+/// decided it (a toast there says why a spelling names no key), and the
+/// [`Registry::holder`] registers the hotkeys through its
+/// [`stencil_system::System`].
+fn sync_global(app: &mut Tern) {
+	let s = &mut app.session.settings;
+	let seen = &mut app.windows.seen;
+	let (show, quick, decided) = REGISTRY.with_borrow_mut(|r| {
+		let process = &mut r.global;
+		let show = follow(&mut seen.global_hotkey, &mut process.global_hotkey, &mut s.global_hotkey);
+		let quick = follow(&mut seen.quick_hotkey, &mut process.quick_hotkey, &mut s.quick_hotkey);
+		let style = follow(&mut seen.quick_style, &mut process.quick_style, &mut s.quick_style);
+		let autohide =
+			follow(&mut seen.quick_autohide, &mut process.quick_autohide, &mut s.quick_autohide);
+		(show, quick, show || quick || style || autohide)
+	});
+	if show {
+		let spelled = app.session.settings.global_hotkey.clone();
+		let accelerator = accelerator(app, &spelled);
+		REGISTRY.with_borrow_mut(|r| r.hotkeys.show = accelerator);
+	}
+	if quick {
+		let spelled = app.session.settings.quick_hotkey.clone();
+		let accelerator = accelerator(app, &spelled);
+		REGISTRY.with_borrow_mut(|r| r.hotkeys.quick = accelerator);
+	}
+	if decided {
 		wake_all();
 	}
-	let first = app.windows.slot.as_ref().is_none_or(|slot| {
-		REGISTRY.with_borrow(|r| r.open.first().is_some_and(|(open, _)| *open == slot.0))
+	let wanted = REGISTRY.with_borrow(|r| {
+		if slot_of(app).is_none_or(|id| r.holder() == Some(id)) {
+			r.hotkeys
+		} else {
+			Hotkeys::default()
+		}
 	});
-	let wanted = if first {
-		REGISTRY.with_borrow(|r| r.hotkey)
-	} else {
-		None
-	};
-	if app.windows.hotkey != wanted {
-		if let Some(held) = app.windows.hotkey.take() {
-			app.system.unregister_global_shortcut(held);
+	let held = app.windows.held;
+	for (old, new) in [(held.show, wanted.show), (held.quick, wanted.quick)] {
+		if old == new {
+			continue;
 		}
-		if let Some(key) = wanted {
-			app.system.register_global_shortcut(key);
+		if let Some(old) = old {
+			app.system.unregister_global_shortcut(old);
 		}
-		app.windows.hotkey = wanted;
+		if let Some(new) = new {
+			app.system.register_global_shortcut(new);
+		}
 	}
+	app.windows.held = wanted;
+}
+
+/// One process-wide setting in step ([`sync_global`]): this window's value
+/// `mine`, which it last saw as `seen`, decides for the process (`process`)
+/// when it changed here or no window decided yet; else the window takes the
+/// process's on. Returns whether it decided.
+fn follow<T: Clone + PartialEq>(
+	seen: &mut Option<T>,
+	process: &mut Option<T>,
+	mine: &mut T,
+) -> bool {
+	let opening = seen.is_none() && process.is_some();
+	let decided = seen.as_ref() != Some(mine) && !opening && process.as_ref() != Some(mine);
+	if decided {
+		*process = Some(mine.clone());
+	} else if let Some(value) = process.as_ref() {
+		mine.clone_from(value);
+	}
+	*seen = Some(mine.clone());
+	decided
+}
+
+/// The accelerator global hotkey setting `spelled` names for the system,
+/// `None` while unset; a toast in window `app` says why a spelling names
+/// none.
+fn accelerator(app: &mut Tern, spelled: &str) -> Option<Accelerator> {
+	let parsed = super::keymap::hotkey(&app.session.settings, spelled)?.and_then(|chord| {
+		chord
+			.to_string()
+			.parse::<Accelerator>()
+			.map_err(|e| e.to_string())
+	});
+	parsed
+		.inspect_err(|why| {
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "No global hotkey", why);
+		})
+		.ok()
 }
 
 /// Wakes every open window, so each syncs with process-wide state that
-/// changed (the global hotkey, the desktop pet).
+/// changed (the global hotkeys, the quick terminal, the desktop pet).
 pub fn wake_all() {
 	let wakes: Vec<stencil_thread::Wake> =
 		REGISTRY.with_borrow(|r| r.open.iter().map(|(_, wake)| wake.clone()).collect());
@@ -253,35 +440,137 @@ pub fn wake_all() {
 }
 
 /// Window `app` gained or lost focus (the global hotkey hides Tern while
-/// one of its windows has it).
+/// one of its windows has it; a pane the quick terminal hands over opens
+/// in the other window focused last).
 pub fn focus(app: &mut Tern, focused: bool) {
-	let Some(id) = app.windows.slot.as_ref().map(|slot| slot.0) else {
+	let Some(id) = slot_of(app) else {
 		return;
 	};
 	REGISTRY.with_borrow_mut(|r| {
 		if focused {
 			r.focused = Some(id);
+			if r.quick_slot() != Some(id) {
+				r.main = Some(id);
+			}
 		} else if r.focused == Some(id) {
 			r.focused = None;
 		}
 	});
 }
 
-/// Global shortcut `accelerator` was pressed: the hotkey window `app`
-/// holds hides Tern while one of its windows has focus, else brings it to
-/// the front. False for a shortcut it does not hold.
+/// Global shortcut `accelerator` was pressed: false for a shortcut window
+/// `app` does not hold.
+///
+/// Show and hide Tern hides Tern while one of its windows has focus, else
+/// brings it to the front; the quick terminal's shows or hides that
+/// ([`ask_quick`]).
 pub fn hotkey_pressed(app: &mut Tern, accelerator: Accelerator) -> bool {
-	if app.windows.hotkey != Some(accelerator) {
+	let held = app.windows.held;
+	if held.show == Some(accelerator) {
+		toggle(app);
+	} else if held.quick == Some(accelerator) {
+		ask_quick(app);
+	} else {
 		return false;
 	}
-	toggle(app);
 	true
 }
 
-/// Hides Tern while one of its windows has focus, else brings it to the
-/// front: the global hotkey, and a click on the tray icon.
+/// Shows the quick terminal, or hides it while it has focus: its hotkey,
+/// `tern quick`.
+///
+/// Its window does so as it next syncs ([`super::quick::sync`]); with none
+/// open, window `app` opens it first ([`sync`]), or a toast says why it
+/// can't.
+pub fn ask_quick(app: &mut Tern) {
+	let window = REGISTRY.with_borrow_mut(|r| {
+		r.quick.asked = true;
+		r.quick.window
+	});
+	let wake = match window {
+		QuickWindow::Open(slot) => slot,
+		QuickWindow::Opening => return,
+		QuickWindow::Closed if can_open(app) => {
+			REGISTRY.with_borrow_mut(|r| r.quick.window = QuickWindow::Opening);
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			{
+				app.windows.quick = true;
+			}
+			let Some(slot) = slot_of(app) else {
+				return;
+			};
+			slot
+		},
+		QuickWindow::Closed => {
+			REGISTRY.with_borrow_mut(|r| r.quick.asked = false);
+			refuse(app);
+			return;
+		},
+	};
+	let wake = REGISTRY.with_borrow(|r| r.wake_of(wake));
+	if let Some(wake) = wake {
+		wake.wake();
+	}
+}
+
+/// Whether window `app`, the quick terminal, was asked to show or hide
+/// ([`ask_quick`]) since it last looked.
+pub fn take_quick_asked(app: &Tern) -> bool {
+	let Some(id) = slot_of(app) else {
+		return false;
+	};
+	REGISTRY.with_borrow_mut(|r| {
+		r.quick.window == QuickWindow::Open(id) && std::mem::take(&mut r.quick.asked)
+	})
+}
+
+/// Whether window `app`, the quick terminal, closes because the last other
+/// window closed ([`close`]): it keeps its sessions.
+pub fn take_quick_closing(app: &Tern) -> bool {
+	let Some(id) = slot_of(app) else {
+		return false;
+	};
+	REGISTRY.with_borrow_mut(|r| {
+		r.quick.window == QuickWindow::Open(id) && std::mem::take(&mut r.quick.closing)
+	})
+}
+
+/// Whether another window than the quick terminal is open to take a pane
+/// it hands over ([`hand_over`]).
+pub fn has_main() -> bool {
+	REGISTRY.with_borrow(|r| r.main_window().is_some())
+}
+
+/// Hands `handoff`, a pane the quick terminal let go, to another window.
+///
+/// The window other than the quick terminal focused last takes it: it
+/// opens it as a tab and comes to the front as it syncs ([`sync`]). Gives
+/// `handoff` back while no such window is open ([`has_main`]).
+pub fn hand_over(handoff: Handoff) -> Option<Handoff> {
+	let Some((to, wake)) = REGISTRY.with_borrow(|r| r.main_window().map(|to| (to, r.wake_of(to))))
+	else {
+		return Some(handoff);
+	};
+	REGISTRY.with_borrow_mut(|r| r.quick.handoffs.push((to, handoff)));
+	if let Some(wake) = wake {
+		wake.wake();
+	}
+	None
+}
+
+/// Whether one of the process's windows other than the quick terminal has
+/// focus: what Show and hide Tern goes by.
+fn main_focused(app: &Tern) -> bool {
+	(!app.is_quick() && app.ui.window_focused())
+		|| (app.windows.slot.is_some()
+			&& REGISTRY.with_borrow(|r| r.focused.is_some_and(|f| Some(f) != r.quick_slot())))
+}
+
+/// Hides Tern while one of its windows other than the quick terminal has
+/// focus, else brings it to the front: the global hotkey, and a click on
+/// the tray icon.
 fn toggle(app: &mut Tern) {
-	if any_focused(app) {
+	if main_focused(app) {
 		app.system.hide_app();
 	} else {
 		app.system.activate_app();
@@ -307,6 +596,7 @@ pub fn tray_asked(app: &mut Tern, what: crate::daemon::wire::Show) {
 			super::notices::bring_forward(app, Some(hosts::tagged(hosts::LOCAL, pane)));
 		},
 		Show::Toggle => toggle(app),
+		Show::Quick => ask_quick(app),
 		Show::NewWindow => {
 			app.system.activate_app();
 			super::commands::Command::NewWindow.run(app);
@@ -359,19 +649,35 @@ pub fn is_open_key(key: &str) -> bool {
 }
 
 /// The window keys of the process's open windows, in the order they opened
-/// (a restart's replacement shows them: [`crate::update::relaunch`]).
+/// (a restart's replacement shows them: [`crate::update::relaunch`]); not
+/// the quick terminal's, which opens again on its hotkey.
 pub fn open_keys() -> Vec<String> {
-	REGISTRY.with_borrow(|r| r.open_keys.values().cloned().collect())
+	REGISTRY.with_borrow(|r| {
+		r.open_keys
+			.values()
+			.filter(|key| *key != crate::daemon::QUICK_WINDOW)
+			.cloned()
+			.collect()
+	})
 }
 
-/// Whether closing window `app` now ends its sessions: another of the
-/// process's windows stays open and no quit is under way. Closing the last
-/// window quits the app, which keeps them for the next launch.
+/// Whether closing window `app` now ends its sessions.
+///
+/// It does while another of the process's windows than the quick terminal
+/// stays open and no quit is under way. Closing the last window quits the
+/// app, which keeps them for the next launch.
 pub fn close_ends_sessions(app: &Tern) -> bool {
-	let Some(id) = app.windows.slot.as_ref().map(|slot| slot.0) else {
+	let Some(id) = slot_of(app) else {
 		return false;
 	};
-	REGISTRY.with_borrow(|r| r.quitting.is_none() && r.open.iter().any(|(slot, _)| *slot != id))
+	REGISTRY.with_borrow(|r| {
+		let quick = r.quick_slot();
+		r.quitting.is_none()
+			&& r
+				.open
+				.iter()
+				.any(|(slot, _)| *slot != id && Some(*slot) != quick)
+	})
 }
 
 /// Window `app` closes now, running its side of quitting first.
@@ -390,15 +696,32 @@ pub fn close(app: &mut Tern) {
 	if ends {
 		app.session.close_window();
 	}
+	// The quick terminal goes with the last other window, keeping its
+	// sessions: its window would keep the app running.
+	if last && !app.is_quick() {
+		let wake = REGISTRY.with_borrow_mut(|r| {
+			let slot = r.quick_slot()?;
+			r.quick.closing = true;
+			r.wake_of(slot)
+		});
+		if let Some(wake) = wake {
+			wake.wake();
+		}
+	}
 }
 
-/// Whether window `app` is the process's only open window (one that can't
-/// be woken is on its own).
+/// Whether window `app` is the process's only open window, the quick
+/// terminal aside unless it is that (one that can't be woken is on its own).
 fn alone(app: &Tern) -> bool {
-	let Some(id) = app.windows.slot.as_ref().map(|slot| slot.0) else {
+	let Some(id) = slot_of(app) else {
 		return true;
 	};
-	REGISTRY.with_borrow(|r| r.open.iter().all(|(slot, _)| *slot == id))
+	REGISTRY.with_borrow(|r| {
+		let quick = r.quick_slot().filter(|&quick| quick != id);
+		r.open
+			.iter()
+			.all(|(slot, _)| *slot == id || Some(*slot) == quick)
+	})
 }
 
 /// Whether window `app` can open another.
@@ -484,6 +807,32 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 				Err(error) => failed(app, "Couldn't open a new window", &error),
 			}
 		}
+		if std::mem::take(&mut app.windows.quick) {
+			let dir = app.session.settings.start_folder_dir();
+			if let Err(error) = open_quick(host, dir) {
+				REGISTRY.with_borrow_mut(|r| {
+					r.quick.window = QuickWindow::Closed;
+					r.quick.asked = false;
+				});
+				failed(app, "Couldn't open the quick terminal", &error);
+			}
+		}
+		// Panes the quick terminal handed over open here, in front.
+		let id = slot_of(app);
+		let handed: Vec<Handoff> = REGISTRY.with_borrow_mut(|r| {
+			r.quick
+				.handoffs
+				.extract_if(.., |(to, _)| Some(*to) == id)
+				.map(|(_, handoff)| handoff)
+				.collect()
+		});
+		if !handed.is_empty() {
+			for handoff in handed {
+				app.session.adopt_pane(handoff);
+			}
+			host.window().show(true);
+			app.render();
+		}
 		if std::mem::take(&mut app.windows.new) {
 			// Taken once the window opens: a refused one leaves it free.
 			let key = REGISTRY.with_borrow(|r| lowest_free(&r.keys));
@@ -506,7 +855,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 	}
 	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 	let _ = host;
-	sync_hotkey(app);
+	sync_global(app);
 	let session = &app.session;
 	let titled = app
 		.plugins
@@ -555,6 +904,27 @@ fn open(
 ) -> Result<String, ConnectError> {
 	let session = crate::session::Session::new(crate::settings::Settings::load(), dir, false);
 	show(host, session, key, attach, |_| {})
+}
+
+/// Opens the quick terminal's window, hidden, attached to the sessions this
+/// machine's daemon keeps for it ([`crate::daemon::QUICK_WINDOW`]; a new
+/// one's first tab starts in `dir`): it shows itself as it syncs
+/// ([`super::quick::sync`]).
+///
+/// # Errors
+/// As [`open`].
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn open_quick(host: &mut Host, dir: std::path::PathBuf) -> Result<(), ConnectError> {
+	let mut session = crate::session::Session::new(crate::settings::Settings::load(), dir, false);
+	session.set_window_key(String::from(crate::daemon::QUICK_WINDOW));
+	session.set_min_window(super::quick::MIN_KEPT);
+	session.join_daemon(Attach::Restore)?;
+	let mut app = Tern::new(session);
+	stencil_kit::set_glass(&mut app.ui);
+	super::quick::mount(&mut app);
+	let options = super::quick::options();
+	let _ = stencil_window::open_app(host, app, &options, super::quick::TARGET);
+	Ok(())
 }
 
 /// Opens a window of key `key` (or another the daemon gives it, as for
@@ -664,29 +1034,48 @@ pub fn quitting(app: &Tern, asked: bool) -> Quit {
 mod tests {
 	use super::*;
 
-	/// The `global_hotkey` setting registers its key from the window (alone
-	/// in its process), unregisters it when cleared, and a press of it is
-	/// the window's; a bad spelling registers nothing.
+	/// The global hotkey settings register their keys from the window (alone
+	/// in its process), unregister one when cleared, and a press of either
+	/// is the window's; a bad spelling registers nothing.
 	#[test]
-	fn the_global_hotkey_follows_the_setting() {
+	fn the_global_hotkeys_follow_the_settings() {
 		let settings = crate::settings::Settings {
 			shell: String::from("/bin/sh"),
 			global_hotkey: String::from("alt+space"),
+			quick_hotkey: String::from("alt+k"),
 			..Default::default()
 		};
 		let mut app = Tern::new(crate::session::Session::new(settings, std::env::temp_dir(), true));
-		sync_hotkey(&mut app);
+		sync_global(&mut app);
 		let alt_space: Accelerator = "Alt+Space".parse().expect("accelerator");
-		assert_eq!(app.windows.hotkey, Some(alt_space));
+		let alt_k: Accelerator = "Alt+K".parse().expect("accelerator");
+		assert_eq!(app.windows.held, Hotkeys { show: Some(alt_space), quick: Some(alt_k) });
 		assert!(hotkey_pressed(&mut app, alt_space));
-		assert!(!hotkey_pressed(&mut app, "Alt+K".parse().expect("accelerator")));
+		assert!(hotkey_pressed(&mut app, alt_k));
+		assert!(!hotkey_pressed(&mut app, "Alt+J".parse().expect("accelerator")));
 		app.session.settings.global_hotkey.clear();
-		sync_hotkey(&mut app);
-		assert_eq!(app.windows.hotkey, None);
+		sync_global(&mut app);
+		assert_eq!(app.windows.held, Hotkeys { show: None, quick: Some(alt_k) });
 		assert!(!hotkey_pressed(&mut app, alt_space));
 		app.session.settings.global_hotkey = String::from("alt");
-		sync_hotkey(&mut app);
-		assert_eq!(app.windows.hotkey, None, "a modifier alone is no hotkey");
+		sync_global(&mut app);
+		assert_eq!(app.windows.held.show, None, "a modifier alone is no hotkey");
+	}
+
+	/// A window opening takes on the process's settings; one whose own
+	/// setting changed decides it for the process, and the others follow.
+	#[test]
+	fn the_window_that_changed_a_global_setting_decides_it() {
+		let mut process = None;
+		let mut first = (None, QuickStyle::Drop);
+		assert!(follow(&mut first.0, &mut process, &mut first.1), "the first window decides");
+		let mut opening = (None, QuickStyle::Summon);
+		assert!(!follow(&mut opening.0, &mut process, &mut opening.1));
+		assert_eq!(opening.1, QuickStyle::Drop, "a window opening takes the process's on");
+		opening.1 = QuickStyle::Summon;
+		assert!(follow(&mut opening.0, &mut process, &mut opening.1), "its own change decides");
+		assert!(!follow(&mut first.0, &mut process, &mut first.1));
+		assert_eq!(first.1, QuickStyle::Summon, "the other window follows");
 	}
 
 	#[test]

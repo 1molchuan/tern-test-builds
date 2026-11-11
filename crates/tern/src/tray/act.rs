@@ -31,9 +31,9 @@ use crate::{
 	settings::Settings,
 };
 
-/// How long a Tern the helper started gets to attach a window before the
-/// row that needed one gives up.
-const LAUNCH_WAIT: Duration = Duration::from_secs(10);
+/// How long a Tern the helper (or `tern quick`) started gets to attach a
+/// window before the row (or command) that needed one gives up.
+pub const LAUNCH_WAIT: Duration = Duration::from_secs(10);
 
 /// What the loop asks of the worker: a row of the menu, mostly.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -349,14 +349,15 @@ fn restart_daemon(client: &Client, version: u32, shared: &Shared) {
 	shared.wake.wake();
 }
 
-/// Starts Tern, detached from the helper, so that a window attaches to
-/// the daemon: an installed macOS app through its bundle
-/// ([`crate::firstrun::open`]), as the Dock would; else this executable,
-/// which on Windows and Linux hands the launch to a Tern that already runs.
+/// Starts Tern, detached from this process (the helper, `tern quick`), so
+/// that a window attaches to the daemon: an installed macOS app through
+/// its bundle ([`crate::firstrun::open`]), as the Dock would; else this
+/// executable, which on Windows and Linux hands the launch to a Tern that
+/// already runs.
 ///
 /// # Errors
 /// Tern could not start; the message to log.
-fn launch() -> Result<(), String> {
+pub fn launch() -> Result<(), String> {
 	let exe = std::env::current_exe().map_err(|e| format!("Tern can't find itself: {e}"))?;
 	#[cfg(target_os = "macos")]
 	if let Some(bundle) = bundle(&exe) {

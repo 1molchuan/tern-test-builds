@@ -37,6 +37,9 @@ pub enum Command {
 	/// Open another window with sessions of its own, kept apart from this
 	/// window's by the session daemon ([`super::windows`]).
 	NewWindow,
+	/// The quick terminal: keep its focused terminal as a tab of the main
+	/// window, its program running on ([`super::quick::keep`]).
+	KeepQuick,
 	/// Show Carly, the assistant, with the keys in her field; hide her when
 	/// she shows ([`super::carly`]).
 	Carly,
@@ -462,9 +465,10 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 218] = [
+	pub const ALL: [Self; 219] = [
 		Self::NewTab,
 		Self::NewWindow,
+		Self::KeepQuick,
 		Self::Carly,
 		Self::CarlyNewConversation,
 		Self::CarlyTasks,
@@ -688,6 +692,7 @@ impl Command {
 		match self {
 			Self::NewTab => "New tab",
 			Self::NewWindow => "New window",
+			Self::KeepQuick => "Keep as a tab in the main window",
 			Self::Carly => "Ask Carly…",
 			Self::CarlyNewConversation => "Carly: New conversation",
 			Self::CarlyTasks => "Carly: Scheduled tasks",
@@ -945,6 +950,7 @@ impl Command {
 		match self {
 			Self::NewTab => "new_tab",
 			Self::NewWindow => "new_window",
+			Self::KeepQuick => "keep_quick",
 			Self::Carly => "carly",
 			Self::CarlyNewConversation => "carly_new_conversation",
 			Self::CarlyTasks => "carly_tasks",
@@ -1221,6 +1227,7 @@ impl Command {
 	pub const fn icon(self) -> Icon {
 		match self {
 			Self::NewTab | Self::NewWindow => Icon::Plus,
+			Self::KeepQuick => Icon::Expand,
 			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks => Icon::Sparkle,
 			Self::NewCarlyBlock => Icon::Message,
 			Self::SwitchSession => Icon::Layers,
@@ -1523,6 +1530,11 @@ impl Command {
 			Self::OpenAsBoard => super::board::markdown_file(app).is_some(),
 			Self::NewCanvasBlock | Self::OpenCanvas => crate::session::canvas::SUPPORTED,
 			Self::NewWindow => super::windows::can_open(app),
+			// The quick terminal's focused block runs a program here.
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			Self::KeepQuick => super::quick::keeps(app),
+			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+			Self::KeepQuick => false,
 			// A column to hide: tabs down the side.
 			Self::Sidebar => vtabs::vertical(app),
 			// The focused pane shows a chat with a prompt.
@@ -1633,6 +1645,11 @@ impl Command {
 			Self::NewWindow => {
 				palette::close(app);
 				super::windows::request(app);
+			},
+			Self::KeepQuick => {
+				palette::close(app);
+				#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+				super::quick::keep(app);
 			},
 			Self::SwitchSession => {
 				palette::toggle_scope(app, palette::Scope::Sessions);

@@ -3581,6 +3581,16 @@ impl Client {
 		self.shared.level.load(Ordering::Relaxed) >= wire::ACTIVITY_LEVEL
 	}
 
+	/// Whether the daemon (as its last welcome said) lists a pane to the
+	/// windows of the key whose structure takes it from another key, and
+	/// no more to the other's ([`wire::HANDOFF_LEVEL`]): only then may a
+	/// window of this process hand a pane to another
+	/// (`session::Session::release_pane`), whose screen would never come
+	/// from an older one.
+	pub fn hands_off(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::HANDOFF_LEVEL
+	}
+
 	/// Hands the host `grant` ([`Request::PushGrant`]), with which its
 	/// daemon pushes what its panes ask of their user to this phone while
 	/// nobody looks, replacing an earlier grant of the same id. Waits for

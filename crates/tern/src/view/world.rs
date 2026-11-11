@@ -41,7 +41,7 @@ use crate::{
 	layout::{Axis, Dir},
 	profile::FontStyle,
 	session::{Alert, Session, TabColor, display_path},
-	settings::{Layout, Settings, ThemePref},
+	settings::{Layout, QuickStyle, Settings, ThemePref},
 };
 
 /// Settle time after a command (ms): animations, then the theme.
@@ -194,6 +194,11 @@ pub enum World {
 	/// Switches the window layout.
 	#[op("layout {layout}")]
 	Layout(Layout),
+	/// Makes the window the quick terminal in this style as it shows on a
+	/// display of the viewport's size ([`super::quick::stage`]): its chrome,
+	/// and Summon's terminal rows and foot; the window stays the viewport.
+	#[op("quick {style}")]
+	Quick(QuickStyle),
 	/// Needs-attention entries recorded on the focused pane
 	/// ([`super::inbox::Seed`]).
 	#[op(flatten)]
@@ -621,6 +626,15 @@ impl scenario::World for World {
 			Self::Layout(layout) => {
 				tracing::debug!(kind = ?layout, "layout switching");
 				s.set_layout(*layout);
+			},
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			Self::Quick(style) => {
+				super::quick::stage(app, *style);
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+			Self::Quick(_) => {
+				return Err(CommandError::Failed(String::from("quick: no quick terminal here")));
 			},
 			Self::Alert(seed) => seed.apply(s).map_err(CommandError::Failed)?,
 			Self::Inbox(op) => {
@@ -1742,6 +1756,10 @@ impl Tern {
 			state["update"] = super::update::state(self);
 		}
 		state["carly"] = super::carly::state(self);
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		{
+			state["quick"] = super::quick::state(self);
+		}
 		state
 	}
 }

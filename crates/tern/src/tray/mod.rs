@@ -79,6 +79,8 @@ mod icon;
 mod menu;
 mod stop;
 
+pub(crate) use act::{LAUNCH_WAIT, launch};
+
 /// `tern tray`'s command word: what the daemon runs this executable with.
 pub const COMMAND: &str = "tray";
 

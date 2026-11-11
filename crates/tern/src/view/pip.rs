@@ -2900,7 +2900,7 @@ fn set_see(app: &mut Tern, see: Option<u64>) {
 /// fades aside (28 %, click-through) until typing pauses or the caret leaves
 /// it. It never moves on its own.
 pub fn typed(app: &mut Tern, id: u64) {
-	if app.session.settings.layout == Layout::Float {
+	if super::shell::chrome(app) == Layout::Float {
 		set_typing(app, true);
 	}
 	let now = app.ui.now;

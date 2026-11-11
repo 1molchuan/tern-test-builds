@@ -1,0 +1,72 @@
+/* The quick terminal (quick.rs), in its own window alone (html.tn-quick).
+   Its chrome is float's (shell::chrome): Drop keeps it, its tabs in the
+   pill; Summon is a single card without the pill, its terminals keeping
+   the rows of its tallest card while the window shows only down to their
+   cursors. */
+
+/* ---------- the unroll (macOS; quick.rs pushes the body's clip to the
+   window's vibrancy): from a strip at the window's top edge down to the
+   whole card, and back up, faster, as it hides */
+html.tn-quick-unroll body {
+	clip-path: inset(0 round 12px);
+	transition: clip-path 340ms spring(340ms, 0.12);
+}
+html.tn-quick-unroll.tn-quick-away body {
+	clip-path: inset(0 0 100% 0 round 12px);
+	transition: clip-path 200ms spring(200ms, 0);
+}
+/* where an unroll starts: no transition into the strip */
+html.tn-quick-unroll.tn-quick-rest body {
+	transition: none;
+}
+
+/* ---------- Summon: the panel keeps the tallest card's height
+   (--tn-quick-panel, window px) whatever the window's, so the terminals'
+   rows never change as the card grows */
+html.tn-quick-summon {
+	#tabbar {
+		display: none;
+	}
+	#panel {
+		bottom: auto;
+		height: var(--tn-quick-panel, 100%);
+	}
+	/* no pill: the stage (and tab peek over it) takes the bar's strip */
+	:is(.tn-stage, .tp) {
+		top: 0;
+	}
+}
+
+/* its foot, once the card shows more than the prompt: the card's own keys */
+#tn-quick-foot {
+	display: none;
+}
+html.tn-quick-summon.tn-quick-foot #tn-quick-foot {
+	position: fixed;
+	z-index: 20;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	height: 32px;
+	padding: 0 6px;
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 2px;
+	border-top: 1px solid var(--l1);
+	background: var(--panel);
+	.tn-qf-act {
+		height: 24px;
+		padding: 0 8px;
+		gap: 6px;
+		font-size: 12px;
+		font-weight: 450;
+		color: var(--t3);
+		&:hover {
+			color: var(--t1);
+		}
+	}
+	.kbd {
+		color: var(--t4);
+	}
+}
