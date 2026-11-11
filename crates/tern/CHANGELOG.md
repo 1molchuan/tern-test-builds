@@ -57,6 +57,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- The menu beside a bash command's Raw/Pseudo switch (layers, Split, Inspect) opens under it instead of doing nothing
 - A bash command no longer shows dimmed while it is still streaming in
 - The caret in a question form's text field spans the whole line of text instead of sitting high and stopping at the baseline
 

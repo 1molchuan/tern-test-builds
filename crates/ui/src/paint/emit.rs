@@ -2829,6 +2829,46 @@ mod tests {
 		assert_eq!(at(150, 100), Rgba8([0, 204, 0, 255]), "the overflowing child paints");
 	}
 
+	/// A `position: fixed` box inside a fragment root paints at its viewport
+	/// place, where hit tests and `rect` find it, not that far from the
+	/// root's origin, and stays there as the root moves.
+	#[test]
+	fn fixed_boxes_in_fragment_roots_paint_at_their_viewport_place() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;background:#fff}
+			.root{position:absolute;left:40px;top:30px;width:270px;height:200px}
+			.pin{position:fixed;left:200px;top:120px;width:20px;height:20px;background:#c00}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(320.0, 240.0, 2.0);
+		let root = doc.create(Tag::Div);
+		doc.add_class(root, "root");
+		let body = doc.body();
+		doc.append(body, root);
+		doc.set_retention(root, Retention::FRAGMENT);
+		let pin = doc.create(Tag::Div);
+		doc.add_class(pin, "pin");
+		doc.append(root, pin);
+		let red = Rgba8([204, 0, 0, 255]);
+		for (t, left) in [(0.0, 40.0), (1.0, 10.0)] {
+			doc.style(root).set(P::Left, left);
+			doc.update(t);
+			doc.scene(&gpu, &mut renderer);
+			let image = render(&mut doc, &gpu, &mut renderer);
+			let at = |x: f32, y: f32| image.pixel((x * 2.0) as u32, (y * 2.0) as u32);
+			assert_eq!(doc.rect(pin), gfx::Rect::new(200.0, 120.0, 20.0, 20.0));
+			assert_eq!(at(210.0, 130.0), red, "left {left}: the fixed box paints in place");
+			assert_ne!(at(210.0 + left, 160.0), red, "left {left}: not offset by the root");
+		}
+	}
+
 	/// A box clipping one axis (`overflow-x: auto`) more than a million px
 	/// down a terminal block pulled up into view, as a figure deep in a long
 	/// chat transcript.

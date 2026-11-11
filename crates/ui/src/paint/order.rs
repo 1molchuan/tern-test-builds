@@ -230,8 +230,10 @@ enum Step {
 	/// The origin of box `node` in geometry `geo`: `base`'s origin (its
 	/// layout parent's, or its walk parent's before that is placed) plus the
 	/// box's layout position and sticky offset (when `sticky`), less the
-	/// painted scroll offset of `scroll`. The snapping origin follows walk
-	/// parent `parent`.
+	/// painted scroll offset of `scroll`. A `base` in another space (the
+	/// viewport a `position: fixed` box is laid out in, seen from inside a
+	/// fragment root or transform) maps into `geo`'s through the viewport.
+	/// The snapping origin follows walk parent `parent`.
 	Place {
 		node:   NodeId,
 		geo:    u32,
@@ -1367,11 +1369,16 @@ impl Plan {
 		for (at, &step) in self.steps.iter().enumerate() {
 			let at = index(at);
 			match step {
-				Step::Place { node, base, parent, scroll, sticky, .. } => {
+				Step::Place { node, geo, base, parent, scroll, sticky } => {
 					d.node(node, at);
 					d.geo(base, at);
 					if parent != base {
 						d.geo(parent, at);
+					}
+					let [from, to] = [base, geo].map(|g| self.geos[g as usize].space);
+					if from != to {
+						d.space(from, at);
+						d.space(to, at);
 					}
 					if let Some(scroll) = scroll {
 						d.node(scroll, at);
@@ -1431,7 +1438,7 @@ impl Plan {
 		match step {
 			Step::Place { node, geo, base, parent, scroll, sticky } => {
 				let l = &doc.node(node).layout;
-				let base = self.geos[base as usize].origin;
+				let base = self.origin_in(base, self.geos[geo as usize].space);
 				let scroll = scroll.map_or_default(|p| doc.node(p).painted_scroll());
 				let sticky = if sticky {
 					geometry::sticky_offset(doc, node)
@@ -1480,6 +1487,20 @@ impl Plan {
 				wants_scrollbar(n, &Look::of_node(n)) == shown
 			},
 		}
+	}
+
+	/// The origin of geometry `geo` in space `space`, mapped through the
+	/// viewport when `geo` lies in another; as it is where `space` cannot
+	/// show it (edge-on or behind the viewer).
+	fn origin_in(&self, geo: u32, space: u32) -> [f32; 2] {
+		let g = self.geos[geo as usize];
+		if g.space == space {
+			return g.origin;
+		}
+		let to_viewport = |s: u32| self.spaces[s as usize].to_viewport;
+		geometry::project(&to_viewport(g.space), g.origin[0], g.origin[1])
+			.and_then(|v| geometry::unproject(&to_viewport(space), v.x, v.y))
+			.map_or(g.origin, |p| p.to_array())
 	}
 
 	/// Records infallible `step` and runs it.

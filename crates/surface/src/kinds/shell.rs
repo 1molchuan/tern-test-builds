@@ -630,12 +630,13 @@ fn mount<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId, shell: &mut Shell, id: &str
 		if !open {
 			return;
 		}
-		// Fixed, so the run box's clip never cuts the menu off.
+		// Fixed, so the run box's clip never cuts the menu off: the trigger's
+		// window px in the region's zoomed CSS px.
 		let anchor = ui.rect(trigger);
-		ui.style(menu)
-			.var("--sv-menu-x", &format!("{}px", (anchor.x + anchor.w - MENU_WIDTH).max(4.0)));
-		ui.style(menu)
-			.var("--sv-menu-y", &format!("{}px", anchor.y + anchor.h + 4.0));
+		let x = (anchor.right() - MENU_WIDTH * st.zoom).max(4.0);
+		let y = anchor.bottom() + 4.0 * st.zoom;
+		ui.style(menu).var("--sv-menu-x", Length::Px(st.css(x)));
+		ui.style(menu).var("--sv-menu-y", Length::Px(st.css(y)));
 		let rc = Rc::clone(&rc);
 		ui.light_dismiss(menu, Some(trigger), move |app: &mut A| {
 			let ui = app.ui();
