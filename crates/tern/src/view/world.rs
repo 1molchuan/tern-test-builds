@@ -348,9 +348,11 @@ pub enum Plugins {
 	/// `plugin.hello.say_hi`).
 	#[op("plugins run {action}")]
 	Run(String),
-	/// Waits (real time) until a surface of the focused pane shows the text.
+	/// Waits until a surface of the focused pane shows the text.
 	///
-	/// A plugin block's view, a lens block's native view.
+	/// A plugin block's view, a lens block's native view. In real time while
+	/// the plugins work; while they wait on their timers alone, virtual time
+	/// runs until the timers fire.
 	#[op("plugins expect {text}")]
 	Expect(String),
 }
@@ -784,7 +786,7 @@ impl scenario::World for World {
 			},
 			Self::Plugins(Plugins::Expect(text)) => {
 				app.script.expect = Some(text.clone());
-				return Ok(Settle::Until { done: surface_expected, then: SETTLED_MS });
+				return Ok(Settle::Await { on: surface_awaiting, then: SETTLED_MS });
 			},
 		}
 		app.render();
@@ -864,6 +866,19 @@ fn surface_expected(app: &Tern) -> bool {
 		.focused()
 		.and_then(|p| p.term.as_ref())
 		.is_some_and(|t| super::surface::shows(t, text))
+}
+
+/// What `plugins expect` still waits for: the plugins' work, or, while they
+/// wait on their timers alone, the session's clock.
+fn surface_awaiting(app: &Tern) -> Awaiting {
+	if surface_expected(app) {
+		return Awaiting::Nothing;
+	}
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	if app.session.plugins_wait_for_clock() {
+		return Awaiting::Clock;
+	}
+	Awaiting::Work
 }
 
 /// Whether the `run` deadline passed.

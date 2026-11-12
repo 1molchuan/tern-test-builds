@@ -1,5 +1,6 @@
-//! `tern.timer(ms, fn) -> handle` and `handle:cancel()`. Timers fire through
-//! [`crate::vm::Vm::ready`] once due; the owner schedules its wake-up from
+//! `tern.timer(ms, fn) -> handle` and `handle:cancel()`. Timers come due on
+//! the VM's clock ([`crate::vm::Vm::clock`]) and fire through
+//! [`crate::vm::Vm::ready`]; the owner schedules its wake-up from
 //! [`crate::vm::Vm::next_deadline`].
 
 use std::{
@@ -15,7 +16,7 @@ use crate::vm::{Ready, State};
 pub struct Timer {
 	/// Its id (the handle's).
 	id:      u64,
-	/// When it fires.
+	/// When it fires, on the VM's clock.
 	pub due: Instant,
 	/// The callback.
 	func:    Function,
@@ -51,14 +52,14 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 			if !ms.is_finite() {
 				return Err(mlua::Error::runtime("tern.timer: ms must be finite"));
 			}
-			// A negative delay is due at once.
-			let due = Duration::try_from_secs_f64(ms.max(0.0) / 1000.0)
-				.ok()
-				.and_then(|delay| Instant::now().checked_add(delay))
-				.ok_or_else(|| mlua::Error::runtime("tern.timer: ms is too large"))?;
 			let state = weak
 				.upgrade()
 				.ok_or_else(|| mlua::Error::runtime("the plugin is gone"))?;
+			// A negative delay is due at once.
+			let due = Duration::try_from_secs_f64(ms.max(0.0) / 1000.0)
+				.ok()
+				.and_then(|delay| state.clock.now().checked_add(delay))
+				.ok_or_else(|| mlua::Error::runtime("tern.timer: ms is too large"))?;
 			let id = state.id();
 			let scope = state.callback_scope.get();
 			state
@@ -70,7 +71,7 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 	)
 }
 
-/// Removes and returns the timers due at `now`.
+/// Removes and returns the timers due at `now` (on the VM's clock).
 pub fn due(state: &State, now: Instant) -> Vec<(Instant, Ready)> {
 	state
 		.timers

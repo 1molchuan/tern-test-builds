@@ -9,6 +9,7 @@ use std::{
 };
 
 use stencil_plugins::{
+	clock::Clock,
 	host::{BlockLaunch, Out, Runtime, SpawnSpec},
 	manifest::{Paths, Switches},
 };
@@ -33,6 +34,7 @@ impl Project {
 			Paths { plugins, data: tmp.path().join("data") },
 			Switches::default(),
 			stencil_thread::Wake::Noop,
+			Clock::default(),
 		);
 		Self { tmp, rt }
 	}

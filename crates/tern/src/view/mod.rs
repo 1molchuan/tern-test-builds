@@ -652,6 +652,10 @@ pub struct Tern {
 	/// When the timer re-polling for the plugins' next timer fires
 	/// ([`Self::wake_for_plugins`]).
 	pub plugin_wake:    Option<Instant>,
+	/// App time (ms) of the frame asked for the host halves' next timer on a
+	/// headless session's clock ([`Self::tick_plugin_clock`]).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	pub plugin_due:     Option<f64>,
 	/// The remote hosts' plugin style sheets ([`plugins::sync_css`]).
 	pub plugin_sheets:  plugins::Sheets,
 	/// The fonts of `tern web serve`'s host a browser tab loads for the
@@ -813,6 +817,8 @@ impl Tern {
 			#[cfg(target_arch = "wasm32")]
 			plugins: crate::plugins::Window,
 			plugin_wake: None,
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			plugin_due: None,
 			plugin_sheets: plugins::Sheets::default(),
 			#[cfg(target_arch = "wasm32")]
 			web_fonts: crate::web::fonts::Fonts::default(),
@@ -1193,6 +1199,25 @@ impl Tern {
 		self.plugin_wake = Some(due);
 		let ms = due.saturating_duration_since(now).as_secs_f64() * 1000.0 + 1.0;
 		self.ui.after(ms, |app: &mut Self| app.poll());
+	}
+
+	/// Moves a headless session's plugin clock to app time `now_ms` (the
+	/// host halves' timers due by then run on their workers, which the frame
+	/// waits for: [`crate::session::Session::plugin_clock_work`]), and asks
+	/// for a frame when the next one comes due, so a session idling between
+	/// commands fires it too. Nothing in a window, whose plugins run on real
+	/// time.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	pub(crate) fn tick_plugin_clock(&mut self, now_ms: f64) {
+		let Some(due) = self.session.tick_plugin_clock(now_ms) else {
+			return;
+		};
+		if self.plugin_due.is_some_and(|at| at > now_ms && at <= due) {
+			return;
+		}
+		self.plugin_due = Some(due);
+		// Its frame moves the clock to the timer: nothing more to do then.
+		self.ui.after(due - now_ms, |_: &mut Self| {});
 	}
 
 	/// Schedules a poll for when the earliest held synchronized update times

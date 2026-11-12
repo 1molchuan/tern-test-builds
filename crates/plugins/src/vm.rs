@@ -14,7 +14,9 @@
 //! between two interrupts and is left out, up to [`WALL_FACTOR`] times the
 //! budget in all. Timer, process
 //! and fetch callbacks never run on other threads: they surface through
-//! [`Vm::ready`] and the owner runs each under [`Vm::call`].
+//! [`Vm::ready`] and the owner runs each under [`Vm::call`]. Timers, sleeps
+//! and `tern.now` read the VM's [`Clock`] ([`Setup::clock`]); budgets and
+//! pauses always run on real time.
 //! Carly chunks use persistent globals and sliced root coroutines instead;
 //! async operations share awaitable results with ordinary plugin callbacks.
 
@@ -38,6 +40,7 @@ use stencil_thread::Wake;
 
 use crate::{
 	api::{self, Finished, timer::Timer},
+	clock::Clock,
 	manifest::Package,
 };
 
@@ -213,6 +216,9 @@ pub struct Setup {
 	pub data:    PathBuf,
 	/// Called when a timer, process or fetch callback may be ready.
 	pub wake:    Wake,
+	/// What its timers, sleeps and `tern.now` read: real time, or a headless
+	/// session's virtual time ([`Clock::manual`]).
+	pub clock:   Clock,
 }
 
 /// A failed or refused call into Lua.
@@ -345,6 +351,8 @@ pub(crate) struct State {
 	pub(crate) process_env: RefCell<Vec<(String, String)>>,
 	/// Wakes the owner.
 	pub(crate) wake: Wake,
+	/// What timers, sleeps and `tern.now` read.
+	pub(crate) clock: Clock,
 	/// Whether native code generation is active.
 	pub(crate) jit: bool,
 	/// Budgets of the running calls, innermost last.
@@ -521,6 +529,7 @@ impl Vm {
 			data: setup.data,
 			process_env: RefCell::default(),
 			wake: setup.wake,
+			clock: setup.clock,
 			jit,
 			frames: RefCell::default(),
 			lua_time: Cell::default(),
@@ -912,7 +921,7 @@ impl Vm {
 	/// that schedules the next one keeps going.
 	#[must_use]
 	pub fn ready(&self) -> Vec<Ready> {
-		let now = Instant::now();
+		let (now, real) = (self.state.clock.now(), Instant::now());
 		let mut ready: Vec<(Instant, Ready)> = api::timer::due(&self.state, now);
 		ready.extend(api::finished(&self.lua, &self.state));
 		api::awaitable::wake_sleepers(&self.lua, &self.state, now);
@@ -920,7 +929,7 @@ impl Vm {
 		ready.extend(std::mem::take(&mut *self.state.held.borrow_mut()));
 		let mut run: Vec<(Instant, Ready)> = ready
 			.into_iter()
-			.filter_map(|(at, r)| self.hold_paused(at, r, now).map(|r| (at, r)))
+			.filter_map(|(at, r)| self.hold_paused(at, r, real).map(|r| (at, r)))
 			.collect();
 		run.sort_by_key(|(at, _)| *at);
 		run.into_iter().map(|(_, r)| r).collect()
@@ -932,12 +941,11 @@ impl Vm {
 	/// being dropped.
 	#[must_use]
 	pub fn unpaused(&self, ready: Ready) -> Option<Ready> {
-		let now = Instant::now();
-		self.hold_paused(now, ready, now)
+		self.hold_paused(self.state.clock.now(), ready, Instant::now())
 	}
 
-	/// Holds `ready` (due at `at`) when its hook is paused at `now`, once
-	/// per hook and function.
+	/// Holds `ready` (due at `at` on the VM's clock) when its hook is paused
+	/// at real instant `now`, once per hook and function.
 	fn hold_paused(&self, at: Instant, ready: Ready, now: Instant) -> Option<Ready> {
 		if self
 			.state
@@ -958,11 +966,10 @@ impl Vm {
 		None
 	}
 
-	/// When the earliest pending timer is due, or a pause ends
-	/// ([`Vm::notices`] has news then).
+	/// When the earliest pending timer or sleep is due, on the VM's clock
+	/// ([`Vm::clock`]).
 	#[must_use]
 	pub fn next_deadline(&self) -> Option<Instant> {
-		let (now, paused) = (Instant::now(), self.state.paused.borrow());
 		self
 			.state
 			.timers
@@ -970,13 +977,28 @@ impl Vm {
 			.iter()
 			.map(|t| t.due)
 			.chain(self.state.sleeps.borrow().iter().map(|(_, due)| *due))
-			.chain(
-				paused
-					.values()
-					.filter(|p| !p.resumed && p.until > now)
-					.map(|p| p.until),
-			)
 			.min()
+	}
+
+	/// When the earliest pause of a hook ends, in real time ([`Vm::notices`]
+	/// has news then).
+	#[must_use]
+	pub fn pause_end(&self) -> Option<Instant> {
+		let now = Instant::now();
+		self
+			.state
+			.paused
+			.borrow()
+			.values()
+			.filter(|p| !p.resumed && p.until > now)
+			.map(|p| p.until)
+			.min()
+	}
+
+	/// What its timers, sleeps and `tern.now` read ([`Setup::clock`]).
+	#[must_use]
+	pub fn clock(&self) -> &Clock {
+		&self.state.clock
 	}
 }
 

@@ -11,12 +11,12 @@
 //! state file keeps it like any pane. iOS hosts no plugins: its daemon's
 //! panes run the built-in lenses and no block starts there.
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-use std::time::Instant;
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use serde_json::Value;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use stencil_plugins::clock::Clock;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use stencil_plugins::host::{
 	BlockLaunch, HostEvent, Origin, Out, PaneInfo, Runtime, SpawnSpec, Target,
@@ -76,7 +76,9 @@ impl Daemon {
 			let wake = stencil_thread::Wake::new(move || {
 				let _ = notes.send(Note::Plugins);
 			});
-			self.plugins = Some(Runtime::load(paths, plugins::switches(settings), wake));
+			let switches = plugins::switches(settings);
+			let clock = Clock::default();
+			self.plugins = Some(Runtime::load(paths, switches, wake, clock));
 		}
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		let _ = settings;

@@ -752,6 +752,8 @@ impl Doc for Tern {
 		if !self.plugins.settled() && self.session.local_settled() {
 			crate::plugins::window_start(self);
 		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		self.tick_plugin_clock(now_ms);
 		// Output past the last poll's parse budget: parse the next share now,
 		// draw it this frame, and ask for another.
 		let backlogged = self.session.backlogged();
@@ -783,6 +785,13 @@ impl Doc for Tern {
 		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 		let quick = false;
 		stage || pip || peek || park || git || quick || launching || backlogged
+	}
+
+	/// The host halves' timers a headless session's clock made due, until
+	/// they ran and what they sent is in the panes.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	fn clock_work(&mut self) -> bool {
+		self.session.plugin_clock_work()
 	}
 
 	/// The post-layout work of every frame. What only follows a node's size

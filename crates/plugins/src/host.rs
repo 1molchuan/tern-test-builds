@@ -11,7 +11,9 @@
 //! `tern.process.run` children stay the runtime's across its workers
 //! ([`Children`]): one that ends after its worker is gone reaches the new
 //! worker's `process_exit` handlers, and a daemon handing itself over passes
-//! them on (`Runtime::hand_over`, `Runtime::adopt`, Unix).
+//! them on (`Runtime::hand_over`, `Runtime::adopt`, Unix). The workers' timers
+//! run on the runtime's [`Clock`]: real time, or a headless session's
+//! virtual time, which wakes them as it reaches their timers.
 
 use std::{
 	collections::{BTreeMap, HashMap, VecDeque},
@@ -34,6 +36,7 @@ use crate::vm::{ProcessExit, Running};
 use crate::{
 	block::input::{ExitCell, Input, LuaLink},
 	catalog::{Catalog, Entry, Status},
+	clock::Clock,
 	effect::Effect,
 	lens::{HostLink, Lenses, Rules},
 	manifest::{self, Paths, Switches},
@@ -47,6 +50,8 @@ mod worker;
 const SPAWN_WAIT: Duration = Duration::from_millis(50);
 /// Longest a reload waits for a retiring worker to let go of its blocks.
 const RETIRE_WAIT: Duration = Duration::from_secs(3);
+/// Longest [`Runtime::quiet`] waits for one worker to answer.
+const QUIET_WAIT: Duration = Duration::from_millis(50);
 /// Most lens blocks whose plugin the router remembers for block events.
 const LENS_OWNERS: usize = 4096;
 
@@ -417,6 +422,9 @@ pub(crate) enum Msg {
 	In(In),
 	/// A timer, process or fetch callback may be due.
 	Poke,
+	/// Answer on the sender once everything sent before is handled and its
+	/// outputs are queued ([`Runtime::quiet`]).
+	Sync(Sender<()>),
 	/// A reload replaced the worker: run the `unload` handlers, drop blocks
 	/// and hooks, finish the lens captures in flight, then end; acknowledge
 	/// on the sender.
@@ -565,6 +573,8 @@ pub(crate) struct Shared {
 	outbox: Arc<Mutex<Vec<Out>>>,
 	/// Wakes the owner.
 	wake:   Wake,
+	/// What the workers' timers read.
+	clock:  Clock,
 	/// The routes.
 	router: Router,
 	/// What `tern.pane.list()` returns.
@@ -642,23 +652,26 @@ impl std::fmt::Debug for Runtime {
 
 impl Runtime {
 	/// Loads the plugins in `paths.plugins` that `switches` allow, starting a
-	/// worker per host half; `wake` is called (from any thread) when outputs
-	/// wait in [`Runtime::drain`] or the directory changed.
+	/// worker per host half whose timers read `clock`; `wake` is called (from
+	/// any thread) when outputs wait in [`Runtime::drain`], the directory
+	/// changed, or a worker's next timer on a manual clock came earlier or
+	/// ran ([`Clock::behind`], [`Clock::next_due_ms`]).
 	#[must_use]
-	pub fn load(paths: Paths, switches: Switches, wake: Wake) -> Self {
-		Self::create(Some(paths), switches, wake)
+	pub fn load(paths: Paths, switches: Switches, wake: Wake, clock: Clock) -> Self {
+		Self::create(Some(paths), switches, wake, clock)
 	}
 
 	/// Starts native blocks without loading or watching a plugin directory.
 	#[must_use]
-	pub fn native(wake: Wake) -> Self {
-		Self::create(None, Switches::default(), wake)
+	pub fn native(wake: Wake, clock: Clock) -> Self {
+		Self::create(None, Switches::default(), wake, clock)
 	}
 
-	fn create(paths: Option<Paths>, switches: Switches, wake: Wake) -> Self {
+	fn create(paths: Option<Paths>, switches: Switches, wake: Wake, clock: Clock) -> Self {
 		let shared = Shared {
 			outbox: Arc::default(),
 			wake,
+			clock,
 			router: Router::default(),
 			panes: Arc::default(),
 			paused: Arc::default(),
@@ -1072,6 +1085,30 @@ impl Runtime {
 	/// The outputs workers queued.
 	pub fn drain(&self) -> Vec<Out> {
 		std::mem::take(&mut *self.shared.outbox.lock())
+	}
+
+	/// Whether outputs wait for [`Runtime::drain`].
+	#[must_use]
+	pub fn has_outs(&self) -> bool {
+		!self.shared.outbox.lock().is_empty()
+	}
+
+	/// Whether every worker handled what it was sent so far and nothing
+	/// waits for [`Runtime::drain`]: what the plugins do next waits for
+	/// their timers or for the world (a process, a request, more input). A
+	/// worker that takes over [`QUIET_WAIT`] to answer is busy.
+	#[must_use]
+	pub fn quiet(&self) -> bool {
+		for worker in &self.workers {
+			let (ack, answer) = flume::bounded(1);
+			if worker.tx.send(Msg::Sync(ack)).is_err() {
+				continue;
+			}
+			if answer.recv_timeout(QUIET_WAIT).is_err() {
+				return false;
+			}
+		}
+		!self.has_outs()
 	}
 
 	/// Stops every worker (blocks end without output).

@@ -351,7 +351,10 @@ mod tests {
 	use std::{path::PathBuf, time::Duration};
 
 	use mlua::MultiValue;
-	use stencil_plugins::vm::{Context, Owner, Profile, Setup, Vm};
+	use stencil_plugins::{
+		clock::Clock,
+		vm::{Context, Owner, Profile, Setup, Vm},
+	};
 
 	use super::{Caller, scoped};
 	use crate::{session::Session, settings::Settings, view::Tern};
@@ -386,6 +389,7 @@ mod tests {
 			owner:   Owner { id: "test".into(), name: "Test".into(), dir: dir.0.clone() },
 			data:    dir.0.join("data"),
 			wake:    stencil_thread::Wake::Noop,
+			clock:   Clock::default(),
 			profile: Profile::Plugin,
 		})
 		.expect("VM");

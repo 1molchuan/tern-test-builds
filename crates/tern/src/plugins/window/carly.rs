@@ -531,7 +531,10 @@ mod tests {
 		sync::atomic::{AtomicU64, Ordering},
 	};
 
-	use stencil_plugins::vm::{Context, Owner, Profile, Setup};
+	use stencil_plugins::{
+		clock::Clock,
+		vm::{Context, Owner, Profile, Setup},
+	};
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
@@ -569,6 +572,7 @@ mod tests {
 				profile: Profile::Plugin,
 				data:    dir.0.join(id),
 				wake:    stencil_thread::Wake::Noop,
+				clock:   Clock::default(),
 			})
 			.unwrap()
 		};

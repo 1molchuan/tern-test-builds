@@ -439,6 +439,8 @@ fn wait_idle(
 mod tests {
 	use std::path::PathBuf;
 
+	use stencil_plugins::clock::Clock;
+
 	use super::*;
 	use crate::{
 		plugins::ops::agents::{inspect, poll, submit},
@@ -855,6 +857,7 @@ mod tests {
 			owner:   Owner { id: "test".into(), name: "Test".into(), dir: dir.0.clone() },
 			data:    dir.0.join("data"),
 			wake:    stencil_thread::Wake::Noop,
+			clock:   Clock::default(),
 			profile: Profile::Plugin,
 		})
 		.expect("VM");

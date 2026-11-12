@@ -27,6 +27,7 @@ impl Store {
 			profile: Profile::Plugin,
 			data:    data.clone(),
 			wake:    stencil_thread::Wake::Noop,
+			clock:   crate::clock::Clock::default(),
 		})
 		.unwrap();
 		let kv: Table = vm.api().get("kv").unwrap();

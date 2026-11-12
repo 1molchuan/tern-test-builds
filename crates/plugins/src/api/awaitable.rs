@@ -140,12 +140,10 @@ fn queue(lua: &Lua, state: &State, func: Function, scope: u64, result: &Result<V
 			},
 		},
 	};
-	state.await_ready.borrow_mut().push((Instant::now(), Ready {
-		hook: "await",
-		scope,
-		func,
-		args,
-	}));
+	state
+		.await_ready
+		.borrow_mut()
+		.push((state.clock.now(), Ready { hook: "await", scope, func, args }));
 }
 
 /// Completes a pending operation once and queues registered callbacks.
@@ -181,7 +179,7 @@ pub fn outcome(state: &State, id: u64) -> Option<Result<Value, String>> {
 	awaits.remove(&id)?.result
 }
 
-/// Installs sleep awaitables scheduled on the owner's timer clock.
+/// Installs sleep awaitables, due on the VM's clock.
 pub fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Result<()> {
 	let weak = Rc::downgrade(state);
 	tern.set(
@@ -192,12 +190,14 @@ pub fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Result<()> {
 			}
 			let duration = Duration::try_from_secs_f64(ms / 1000.0)
 				.map_err(|_| mlua::Error::runtime("tern.sleep: duration is too large"))?;
-			let due = Instant::now()
-				.checked_add(duration)
-				.ok_or_else(|| mlua::Error::runtime("tern.sleep: duration is too large"))?;
 			let state = weak
 				.upgrade()
 				.ok_or_else(|| mlua::Error::runtime("the VM is gone"))?;
+			let due = state
+				.clock
+				.now()
+				.checked_add(duration)
+				.ok_or_else(|| mlua::Error::runtime("tern.sleep: duration is too large"))?;
 			let value = hold(lua, &state, "sleep")?;
 			let id = value.borrow::<Awaitable>()?.id;
 			state.sleeps.borrow_mut().push((id, due));
@@ -206,7 +206,7 @@ pub fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Result<()> {
 	)
 }
 
-/// Settles sleeps whose deadlines have passed.
+/// Settles sleeps whose deadlines passed by `now` (on the VM's clock).
 pub fn wake_sleepers(lua: &Lua, state: &State, now: Instant) {
 	state.sleeps.borrow_mut().retain(|(id, due)| {
 		if *due > now {

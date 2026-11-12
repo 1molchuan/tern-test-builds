@@ -197,7 +197,10 @@ tern.now: () -> number
 ```
 
 Milliseconds on a monotonic clock, with a fractional part. The origin is the
-first call in the process, so only differences mean anything.
+first call in the process, so only differences mean anything. In the host
+context of a headless run (`tern shot`, `tern serve`), it reads the run's
+virtual time. That time only moves on `wait` and settles, so a busy loop on
+`tern.now` never ends there.
 
 ### `tern.getenv`
 
@@ -232,7 +235,8 @@ The callback runs on the thread that owns the VM, never concurrently with
 another handler of the same plugin and context, under the context's normal
 budget, as hook `timer`. In the window context it receives a fresh window
 `cx`; in the host context it receives nothing. A failing host timer is
-toasted to every window.
+toasted to every window. Host timers and `tern.sleep` in a headless run come
+due on its virtual time, so a scenario's `wait` fires them.
 
 Raises `tern.timer: ms must be finite` for `inf` or `nan`, `tern.timer: ms is
 too large` for a delay past what the system clock can schedule, and `the

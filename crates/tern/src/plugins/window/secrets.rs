@@ -115,7 +115,10 @@ mod tests {
 	use std::time::{Duration, Instant};
 
 	use mlua::{AnyUserData, Value};
-	use stencil_plugins::vm::{Awaitable, Context, Owner, Profile, Setup, Vm};
+	use stencil_plugins::{
+		clock::Clock,
+		vm::{Awaitable, Context, Owner, Profile, Setup, Vm},
+	};
 
 	/// The budget of the tests' calls into a VM: the window's 50 ms
 	/// ([`Context::budget`]) would trip on a loaded run.
@@ -129,6 +132,7 @@ mod tests {
 			profile: Profile::Plugin,
 			data:    dir.path().join(id),
 			wake:    stencil_thread::Wake::Noop,
+			clock:   Clock::default(),
 		})
 		.unwrap();
 		super::install(&vm).unwrap();

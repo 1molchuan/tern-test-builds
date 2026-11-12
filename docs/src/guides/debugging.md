@@ -219,7 +219,7 @@ endpoint and send it commands, including three for plugins:
 | Command | Does |
 | --- | --- |
 | `plugins run <action>` | Runs an action by name, as a key bound to it would: `plugins run plugin.scratch.scratch`, `plugins run new_tab`. |
-| `plugins expect "<text>"` | Waits until a surface of the focused pane (a plugin block's view, a lens block's native view) shows the text. |
+| `plugins expect "<text>"` | Waits until a surface of the focused pane (a plugin block's view, a lens block's native view) shows the text. Headless, while the plugins wait only on their timers, it lets virtual time run until the timers fire. |
 | `plugins fixtures` | Replaces the plugins folder with Tern's test plugins and loads them, host halves included, under the `plugins` and `plugins_disabled` that `settings.json` saves. |
 
 A window started with `--control` runs your plugins as usual, so `plugins
@@ -263,6 +263,25 @@ plugins expect "Count: 0"
 type "+"
 plugins expect "Count: 1"
 shot plugin-block
+```
+
+Headless runs time plugins on their virtual clock. The host halves they
+start read the run's virtual time for `tern.timer`, `tern.sleep`, `tern.now`
+and lens view updates, so `wait` fires a plugin's timers when virtual time
+reaches them. Each frame waits for the timers due by then to run and for what
+they render to reach the pane. `wait 2000` then `shot` shows a 1.8-second
+timer's result in every run, however long the frames take in real time.
+Handler budgets still count real time. Window halves still run their timers
+on real time. In a window, and on a daemon, host halves use real time as
+well. In the fixture's counter, `t` starts a one-second timer that adds a
+"Rang" badge:
+
+```text
+type "t"
+wait 900
+shot plugin-timer-waiting
+wait 200
+shot plugin-timer
 ```
 
 ## Common mistakes

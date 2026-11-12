@@ -20,6 +20,7 @@ fn runtime(plugins: &Path, data: &Path) -> Runtime {
 		Paths { plugins: plugins.to_path_buf(), data: data.to_path_buf() },
 		Switches::default(),
 		Wake::Noop,
+		Clock::default(),
 	)
 }
 
@@ -332,6 +333,7 @@ fn undefined_declarations_fail_the_plugin() {
 		Paths { plugins, data: tmp.path().join("data") },
 		Switches { enabled: true, disabled: vec!["off".into()] },
 		Wake::Noop,
+		Clock::default(),
 	);
 	let status = |id: &str| {
 		rt.catalog()
@@ -697,4 +699,49 @@ fn a_handed_over_child_is_reaped_killed_at_its_timeout_and_heard_after_the_hando
 	fs::write(plugins.join("sup/go"), "").unwrap();
 	let outs = collect(&new, Duration::from_secs(10), |o| writes(o).contains("exit"));
 	assert_eq!(writes(&outs), "exit true 3 early,late,| false;", "reaped with its status");
+}
+
+/// On a manual clock a worker runs its timer once the clock reaches it, not
+/// before: the owner hears of the deadline, the clock stays behind until the
+/// worker ran the timer (`tern.now` reading the clock's time), and the owner
+/// is woken once it did.
+#[test]
+fn a_manual_clock_runs_a_workers_timer_when_it_gets_there() {
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	plugin(
+		&plugins,
+		"clocked",
+		"",
+		r#"local tern = require("tern")
+		tern.timer(1000, function() tern.kv.set("rang", tern.now()) end)"#,
+	);
+	let data = tmp.path().join("data");
+	let clock = Clock::manual();
+	let (tx, woken) = flume::bounded(1);
+	let rt = Runtime::load(
+		Paths { plugins, data: data.clone() },
+		Switches::default(),
+		Wake::Channel(tx),
+		clock.clone(),
+	);
+	let wait = |what: &str, done: &dyn Fn() -> bool| {
+		while !done() {
+			woken
+				.recv_timeout(Duration::from_secs(10))
+				.unwrap_or_else(|_| panic!("never woken for {what}"));
+		}
+	};
+	wait("the deadline", &|| clock.next_due_ms().is_some());
+	assert_eq!(clock.next_due_ms(), Some(1000.0));
+	let kv = data.join("clocked/kv.json");
+	assert!(!clock.set(999.0), "not due yet");
+	assert!(!clock.behind());
+	assert!(!kv.exists(), "the timer ran early");
+	assert!(clock.set(1000.0), "due now");
+	wait("the timer to run", &|| !clock.behind());
+	let stored: Value = serde_json::from_str(&fs::read_to_string(&kv).unwrap()).unwrap();
+	assert_eq!(stored["rang"].as_f64(), Some(1000.0));
+	assert_eq!(clock.next_due_ms(), None);
+	drop(rt);
 }

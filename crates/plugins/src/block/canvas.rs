@@ -590,6 +590,7 @@ mod tests {
 			Paths { plugins: tmp.path().join("empty-plugins"), data: tmp.path().join("data") },
 			Switches::default(),
 			Wake::Noop,
+			crate::clock::Clock::default(),
 		)
 	}
 
@@ -745,7 +746,7 @@ mod tests {
 
 	#[test]
 	fn native_canvas_needs_no_plugin_directory() {
-		let mut rt = Runtime::native(Wake::Noop);
+		let mut rt = Runtime::native(Wake::Noop, crate::clock::Clock::default());
 		assert!(rt.catalog().canvas);
 		assert!(rt.catalog().plugins.is_empty());
 		let mut link = rt

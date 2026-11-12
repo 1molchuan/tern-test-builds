@@ -55,13 +55,14 @@ tern.lens.define("greet", {
 
 -- Block `counter`: `+`/`-` change the count; ←/→ pick a button and Enter
 -- presses it (clicks do too); a control `change` sets it to the form's `n`
--- plus its checked `tags` (when no radio `pick` is checked). The count
--- persists through `save`.
+-- plus its checked `tags` (when no radio `pick` is checked); `t` starts a
+-- one-second timer that adds a "Rang" badge. The count persists through
+-- `save`.
 
 tern.block.define("counter", {
 	init = function(_cx, args, saved)
 		local count = if saved and saved.count then saved.count else tonumber(args[1]) or 0
-		return { count = count, selected = "+", source = args[1] }
+		return { count = count, selected = "+", source = args[1], rang = false }
 	end,
 	title = function(state)
 		return string.format("Counter %d", state.count)
@@ -70,19 +71,29 @@ tern.block.define("counter", {
 		local function button(label: string)
 			return badge(label, if state.selected == label then "accent" else "muted", label)
 		end
+		local buttons = { button("-"), button("+") }
+		if state.rang then
+			table.insert(buttons, badge("Rang", "warning", "rang"))
+		end
 		local children = {
 			ui.text({ ui.span("Count: ", "muted"), ui.span(tostring(state.count), "strong num") }),
-			ui.row({ button("-"), button("+") }),
+			ui.row(buttons),
 		}
 		if state.source and tonumber(state.source) == nil then
 			table.insert(children, ui.text({ ui.path(state.source) }))
 		end
 		return { main = ui.col(children) }
 	end,
-	key = function(state, key, _cx)
+	key = function(state, key, cx)
 		local press = key.text or key.name
 		if press == "+" or press == "-" then
 			state.count += if press == "+" then 1 else -1
+			return true
+		elseif press == "t" then
+			tern.timer(1000, function()
+				state.rang = true
+				cx:render()
+			end)
 			return true
 		elseif key.name == "left" or key.name == "right" then
 			state.selected = if key.name == "left" then "-" else "+"

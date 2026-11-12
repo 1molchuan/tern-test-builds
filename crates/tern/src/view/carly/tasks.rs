@@ -26,6 +26,7 @@ use stencil_carly::schedule::{By, Outcome, Run, Schedule, Task, TaskId, When};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_plugins::{
 	api::json::{from_json, to_json_at},
+	clock::Clock,
 	vm::{Context, Owner, Profile, Setup, Vm},
 };
 use web_time::Instant;
@@ -504,6 +505,7 @@ fn compile(app: &Tern, id: TaskId, source: &str) -> Result<Check, String> {
 		data:    cache.join("carly/checks"),
 		wake:    app.carly.wake.clone(),
 		profile: Profile::Carly,
+		clock:   Clock::default(),
 	})
 	.map_err(|why| format!("check: {why}"))?;
 	let func = vm

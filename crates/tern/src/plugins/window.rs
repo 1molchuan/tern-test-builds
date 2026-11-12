@@ -28,6 +28,7 @@ use mlua::{Function, Lua, MultiValue, Table, Value};
 use stencil_kit::ToastLevel;
 use stencil_plugins::{
 	catalog::{Entry, Problem, Status},
+	clock::Clock,
 	manifest::{self, Package, Paths},
 	vm::{self, Children, Context, Failure, Setup, Vm},
 	watch::Watcher,
@@ -569,6 +570,9 @@ impl WindowPlugin {
 			profile: vm::Profile::Plugin,
 			data:    package.data_dir(paths),
 			wake:    wake.clone(),
+			// Window halves keep real time: `Tern::wake_for_plugins` wakes
+			// the window for their timers on it.
+			clock:   Clock::default(),
 		})?;
 		vm.join(children);
 		Vm::set_process_env(vm.lua(), crate::daemon::identity::WINDOW_KEY_ENV, key);
@@ -1936,7 +1940,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		.plugins
 		.plugins
 		.iter()
-		.filter_map(|p| p.vm.next_deadline())
+		.flat_map(|p| p.vm.next_deadline().into_iter().chain(p.vm.pause_end()))
 		.chain(app.plugins.agents_due)
 		.min();
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]

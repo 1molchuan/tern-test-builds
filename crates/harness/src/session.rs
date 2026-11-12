@@ -12,7 +12,11 @@
 //! takes in real time never shows in a shot and the same script shoots the
 //! same pixels; a recording films such a wait at its real pace instead. Only
 //! waits on the app's own clock ([`Awaiting::Clock`]) move it, a frame at a
-//! time.
+//! time. Work a frame's time coming due starts off the app's UI thread (a
+//! plugin's timer on its worker:
+//! [`Doc::clock_work`](stencil_window::Doc::clock_work)) holds virtual time
+//! at that frame the same way until it is done, so it shows at the time it
+//! came due.
 //! Before the app boots, the session pins the process's wall clock and random
 //! seed ([`stencil_ui::clock::pin`]: [`PINNED_NOW`], [`PINNED_SEED`]), so
 //! every run sees the same dates and randomness.
@@ -1371,11 +1375,38 @@ impl<A: Harness> Session<A> {
 				}
 				more
 			};
+			let more = self.finish_clock_work(more);
 			self.film();
 			if self.now >= target {
 				return more;
 			}
 		}
+	}
+
+	/// Holds virtual time still after a frame while work its coming due
+	/// started runs off the app's UI thread
+	/// ([`Doc::clock_work`](stencil_window::Doc::clock_work): a plugin's
+	/// timer on its worker): waits for wakes in real time, applying each and
+	/// drawing a frame, as a wait for background work does, so what the work
+	/// shows lands at the time it came due. Gives up with a warning after
+	/// [`Harness::TIMEOUT`]. Returns whether the last frame animated (`more`
+	/// when none was drawn).
+	fn finish_clock_work(&mut self, mut more: bool) -> bool {
+		let start = Instant::now();
+		while Pane::clock_work(&mut self.app) {
+			if start.elapsed() > A::TIMEOUT {
+				tracing::warn!(
+					timeout_s = A::TIMEOUT.as_secs(),
+					"work the clock started did not finish; time moves on"
+				);
+				break;
+			}
+			if self.wakes.recv_timeout(WORK_POLL).is_ok() {
+				self.refresh();
+			}
+			more = self.frame();
+		}
+		more
 	}
 
 	/// Captures the recording's frame when it is due. Past a stretch that

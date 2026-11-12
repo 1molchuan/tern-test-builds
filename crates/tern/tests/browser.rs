@@ -329,6 +329,7 @@ fn run(
 fn a_headless_snapshot_fails_without_driving_and_keeps_the_sync_page_read() {
 	use stencil_plugins::{
 		api::json,
+		clock::Clock,
 		vm::{Awaitable, Context, Owner, Profile, Setup, Vm},
 	};
 	use stencil_tern::view::{automation, read};
@@ -388,6 +389,7 @@ fn a_headless_snapshot_fails_without_driving_and_keeps_the_sync_page_read() {
 		data:    scratch.path().join("lua"),
 		profile: Profile::Plugin,
 		wake:    stencil_thread::Wake::Noop,
+		clock:   Clock::default(),
 	})
 	.expect("window VM");
 	let events = Awaitable::hold(vm.lua(), "browser").expect("events awaitable");

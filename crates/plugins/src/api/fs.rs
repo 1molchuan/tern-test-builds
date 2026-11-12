@@ -202,6 +202,7 @@ mod tests {
 			profile: Profile::Plugin,
 			data:    tmp.path().join("data"),
 			wake:    stencil_thread::Wake::Noop,
+			clock:   crate::clock::Clock::default(),
 		})
 		.unwrap();
 		let api: Table = vm.api().get("fs").unwrap();

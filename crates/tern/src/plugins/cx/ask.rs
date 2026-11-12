@@ -116,7 +116,10 @@ mod tests {
 	use std::{path::PathBuf, time::Duration};
 
 	use mlua::{AnyUserData, Value};
-	use stencil_plugins::vm::{Awaitable, Context, Owner, Profile, Setup, Vm};
+	use stencil_plugins::{
+		clock::Clock,
+		vm::{Awaitable, Context, Owner, Profile, Setup, Vm},
+	};
 
 	use super::super::{Caller, scoped};
 	use crate::{
@@ -147,6 +150,7 @@ mod tests {
 			owner:   Owner { id: "test".into(), name: "Test".into(), dir: dir.0.clone() },
 			data:    dir.0.join("data"),
 			wake:    stencil_thread::Wake::Noop,
+			clock:   Clock::default(),
 			profile: Profile::Plugin,
 		})
 		.expect("VM");

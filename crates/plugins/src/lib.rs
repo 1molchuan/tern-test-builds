@@ -28,7 +28,7 @@
 //! | modules | targets |
 //! |---|---|
 //! | [`catalog`], [`glob`], [`effect`], [`lens`], [`TYPES`] | all, including `wasm32` (the web tab has no Lua) |
-//! | [`manifest`], [`vm`], [`api`], [`watch`] | not `wasm32`: desktop and iOS (window halves, interpreted) |
+//! | [`manifest`], [`vm`], [`api`], [`clock`], [`watch`] | not `wasm32`: desktop and iOS (window halves, interpreted) |
 //! | [`host`], [`block`], `lens::HostLens` | not `wasm32`, not iOS (Luau native code on desktop) |
 //!
 //! # Example
@@ -64,6 +64,8 @@ pub mod api;
 	allow(dead_code, reason = "block output is written by hosts")
 )]
 pub mod block;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod clock;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod host;
 #[cfg(not(target_arch = "wasm32"))]

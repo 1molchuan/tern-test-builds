@@ -334,6 +334,16 @@ pub trait Doc: HasUi + 'static {
 		false
 	}
 
+	/// Whether work that app time coming due started ([`Doc::tick`]) still
+	/// runs off the UI thread: a plugin's timer on its worker, the output it
+	/// wrote not shown yet. Headless sessions hold their virtual time still
+	/// after a frame until it is done, applying wakes and drawing frames as
+	/// results land, so what it shows lands at the time it came due in
+	/// every run; windows, whose time is real, never ask. None by default.
+	fn clock_work(&mut self) -> bool {
+		false
+	}
+
 	/// Fits what depends on measured sizes (text cut to its box, virtualized
 	/// windows, terminal grids sized to their elements, observers of an
 	/// element's size or scroll offset) to the frame's layout at document

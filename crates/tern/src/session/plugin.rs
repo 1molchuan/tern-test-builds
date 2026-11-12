@@ -516,7 +516,8 @@ impl Session {
 			return;
 		};
 		let wake = self.wake.clone();
-		let runtime = Runtime::load(paths.clone(), crate::plugins::switches_for(self), wake);
+		let switches = crate::plugins::switches_for(self);
+		let runtime = Runtime::load(paths.clone(), switches, wake, self.plugin_clock.clone());
 		let catalog = runtime.catalog().clone();
 		self.plugins = Some(Local {
 			runtime,
@@ -591,7 +592,7 @@ impl Session {
 			&& self.local_plugins().is_none()
 			&& self.wake_ready
 		{
-			let runtime = Runtime::native(self.wake.clone());
+			let runtime = Runtime::native(self.wake.clone(), self.plugin_clock.clone());
 			let catalog = runtime.catalog().clone();
 			self.plugins =
 				Some(Local { runtime, paths: None, inboxes: HashMap::new(), states: HashMap::new() });
@@ -673,6 +674,51 @@ impl Session {
 				busy:    p.running.is_some() && p.exited.is_none(),
 			})
 			.collect()
+	}
+
+	/// Moves the clock this machine's plugins here read to app time `now_ms`
+	/// when it is a headless session's virtual time: the timers due by then
+	/// run on the plugins' workers ([`Self::plugin_clock_work`] holds until
+	/// they did). Returns when the next one comes due (ms of app time); `None`
+	/// without one, and in a window, whose plugins run on real time.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	pub fn tick_plugin_clock(&self, now_ms: f64) -> Option<f64> {
+		self.plugin_clock.set(now_ms);
+		self.plugin_clock.next_due_ms()
+	}
+
+	/// Whether host-half work a headless session's plugin clock made due is
+	/// unfinished: a worker did not run its due timers yet, or what the
+	/// plugins sent is not in their panes yet (not drained, or a plugin
+	/// block's output still parsed in the background). Never in a window.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	pub fn plugin_clock_work(&self) -> bool {
+		self.plugin_clock.is_manual() && (self.plugin_clock.behind() || self.plugin_output_pending())
+	}
+
+	/// Whether this machine's plugins here wait on a headless session's
+	/// clock alone: a timer of theirs is pending, every worker handled what
+	/// it was sent, and what they sent is in their panes. A scenario waiting
+	/// for something a plugin shows lets virtual time run then, rather than
+	/// waiting for work that is not coming. Never in a window.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	pub fn plugins_wait_for_clock(&self) -> bool {
+		self.plugin_clock.next_due_ms().is_some()
+			&& !self.plugin_clock.behind()
+			&& self.plugins.as_ref().is_some_and(|l| l.runtime.quiet())
+			&& !self.plugin_output_pending()
+	}
+
+	/// Whether what this machine's plugins here sent waits to be drained
+	/// ([`Session::poll`]), or a plugin block's output is still parsed in the
+	/// background.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	fn plugin_output_pending(&self) -> bool {
+		self.plugins.as_ref().is_some_and(|l| l.runtime.has_outs())
+			|| self
+				.panes
+				.iter()
+				.any(|p| p.plugin.is_some() && p.term.as_ref().is_some_and(Terminal::backlogged))
 	}
 
 	/// Applies what this machine's plugins here sent (reloading them first

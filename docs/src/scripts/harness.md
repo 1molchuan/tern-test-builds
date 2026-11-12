@@ -22,7 +22,11 @@ cannot receive from the operating system.
 Omitting `scale` preserves the current scale. It must be positive; live
 windows ignore it. `size` settles the resize; the control command `resize`
 does not. `wait` advances simulated time headlessly and waits real time in a
-live window. It is not a wait for a shell, file or network result: use the
+live window. Headlessly, it also fires the timers of plugin host halves when
+simulated time reaches them. Each frame waits for those timers to run and
+for their output to reach the pane
+([debugging plugins](../guides/debugging.md#driving-a-window-from-a-script)).
+It is not a wait for a shell, file or network result: use the
 relevant family's wait command for those. Real-work waits described in the
 [overview](index.md#timing) fail after 20 seconds.
 

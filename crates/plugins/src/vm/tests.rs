@@ -24,6 +24,11 @@ fn fixture(files: &[(&str, &str)]) -> Fixture {
 }
 
 fn fixture_profile(files: &[(&str, &str)], profile: Profile) -> Fixture {
+	fixture_on(files, profile, Clock::default())
+}
+
+/// A fixture whose timers read `clock`.
+fn fixture_on(files: &[(&str, &str)], profile: Profile, clock: Clock) -> Fixture {
 	let tmp = tempfile::tempdir().unwrap();
 	let dir = tmp.path().join("plugin");
 	fs::create_dir_all(&dir).unwrap();
@@ -54,6 +59,7 @@ fn fixture_profile(files: &[(&str, &str)], profile: Profile) -> Fixture {
 		wake: Wake::new(move || {
 			counter.fetch_add(1, Ordering::SeqCst);
 		}),
+		clock,
 	})
 	.unwrap();
 	Fixture {
@@ -353,6 +359,50 @@ fn timer_delays_past_the_clock_raise_and_negative_ones_fire_at_once() {
 	assert!(f.vm.next_deadline().is_none(), "nothing scheduled");
 	run(&f, "tern.timer(-5, function() end)").unwrap();
 	assert_eq!(f.vm.ready().len(), 1);
+}
+
+/// On a manual clock timers and sleeps come due only as the clock moves:
+/// none before its deadline, the due ones in due order whatever order they
+/// were set in, and `tern.now` reads the clock.
+#[test]
+fn a_manual_clock_fires_due_timers_in_order_and_none_early() {
+	let clock = Clock::manual();
+	let f = fixture_on(&[], Profile::Plugin, clock.clone());
+	run(
+		&f,
+		r#"
+		fired = {}
+		tern.timer(300, function() table.insert(fired, "c") end)
+		tern.timer(100, function() table.insert(fired, "a") end)
+		tern.timer(200, function() table.insert(fired, "b") end)
+		tern.timer(1000, function() table.insert(fired, "late") end)
+		tern.sleep(150):next(function() table.insert(fired, "slept@" .. tern.now()) end)
+		"#,
+	)
+	.unwrap();
+	let step = |ms: f64| {
+		clock.set(ms);
+		for r in f.vm.ready() {
+			let r = f.vm.unpaused(r).expect("nothing paused");
+			f.vm
+				.call(r.hook, BUDGET, |_| r.func.call::<()>(MultiValue::from_vec(r.args)))
+				.unwrap();
+		}
+		eval::<String>(&f.vm, "return table.concat(fired, ',')").unwrap()
+	};
+	assert_eq!(step(0.0), "", "nothing is due at the start");
+	assert_eq!(step(99.0), "", "not before the first deadline");
+	assert_eq!(step(250.0), "a,b,slept@250");
+	assert_eq!(eval::<i64>(&f.vm, "return tern.now()").unwrap(), 250);
+	assert!(
+		f.vm
+			.next_deadline()
+			.is_some_and(|due| due > clock.now() && due < clock.now() + Duration::from_millis(51)),
+		"`c` is next"
+	);
+	assert_eq!(step(999.0), "a,b,slept@250,c");
+	assert_eq!(step(1000.0), "a,b,slept@250,c,late");
+	assert!(f.vm.next_deadline().is_none());
 }
 
 #[test]

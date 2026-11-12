@@ -23,6 +23,8 @@ pub trait Pane {
 	fn waker(&mut self, wake: Wake);
 	/// [`Doc::tick`].
 	fn tick(&mut self, now_ms: f64) -> bool;
+	/// [`Doc::clock_work`].
+	fn clock_work(&mut self) -> bool;
 	/// The frame pipeline ([`crate::update`]).
 	fn update(&mut self, now_ms: f64) -> bool;
 	/// [`Doc::refresh`].
@@ -78,6 +80,10 @@ impl<D: Doc> Pane for D {
 
 	fn tick(&mut self, now_ms: f64) -> bool {
 		Doc::tick(self, now_ms)
+	}
+
+	fn clock_work(&mut self) -> bool {
+		Doc::clock_work(self)
 	}
 
 	fn update(&mut self, now_ms: f64) -> bool {

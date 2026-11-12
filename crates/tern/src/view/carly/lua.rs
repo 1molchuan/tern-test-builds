@@ -14,7 +14,10 @@ use mlua::{
 };
 use serde_json::json;
 use stencil_carly::{Answer, Call, Origin, Tool, ToolState};
-use stencil_plugins::vm::{Awaitable, Context, Owner, Profile, Setup, Slice, Step, Vm};
+use stencil_plugins::{
+	clock::Clock,
+	vm::{Awaitable, Context, Owner, Profile, Setup, Slice, Step, Vm},
+};
 
 use super::tools::{Outcome, Pending};
 use crate::{
@@ -241,6 +244,7 @@ fn create(app: &Tern) -> Result<State, String> {
 		data,
 		wake: app.carly.wake.clone(),
 		profile: Profile::Carly,
+		clock: Clock::default(),
 	})?);
 	install_cx(vm.lua()).map_err(|error| error.to_string())?;
 	let root: Rc<RefCell<Option<Thread>>> = Rc::new(RefCell::new(None));
@@ -1171,6 +1175,7 @@ mod tests {
 			profile: Profile::Carly,
 			data:    dir.path().join("data"),
 			wake:    stencil_thread::Wake::Noop,
+			clock:   Clock::default(),
 		})
 		.unwrap();
 		let lua = vm.lua();

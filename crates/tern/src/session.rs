@@ -50,6 +50,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use stencil_kit::{ToastLevel, browser::Page};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+use stencil_plugins::clock::Clock;
 use stencil_surface::Chat;
 use stencil_term::{
 	ClipboardTarget, Event, PermissionAnswer, ProgressState, SurfaceClock, Terminal,
@@ -1216,6 +1218,11 @@ pub struct Session {
 	/// here).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	plugins:               Option<plugin::Local>,
+	/// What the timers of those host halves read: real time, or in an
+	/// ephemeral (headless) session its virtual time, which its frames move
+	/// ([`Self::tick_plugin_clock`]).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	plugin_clock:          Clock,
 }
 
 impl Session {
@@ -1368,6 +1375,12 @@ impl Session {
 			user_home: home_dir(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			plugins: None,
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			plugin_clock: if ephemeral {
+				Clock::manual()
+			} else {
+				Clock::default()
+			},
 		};
 		session.new_tab();
 		session.fresh = session.focus_id();

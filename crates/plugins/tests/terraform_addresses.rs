@@ -11,6 +11,7 @@ use std::{
 use serde_json::{Value, json};
 use stencil_lens::{Invocation, OutputLine, Registry};
 use stencil_plugins::{
+	clock::Clock,
 	effect::Effect,
 	host::{Out, Runtime, Target},
 	manifest::{Paths, Switches},
@@ -53,6 +54,7 @@ fn terraform_resource_click_copies_complete_special_character_addresses() {
 		Paths { plugins, data: tmp.path().join("data") },
 		Switches::default(),
 		stencil_thread::Wake::Noop,
+		Clock::default(),
 	);
 	let addresses = [
 		r#"terraform_data.item["a=b"]"#,

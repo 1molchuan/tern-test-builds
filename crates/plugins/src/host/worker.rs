@@ -45,6 +45,7 @@ use crate::{
 		input::{Input, Key},
 	},
 	catalog::{Catalog, Status},
+	clock::Member,
 	effect::Effect,
 	manifest::Package,
 	vm::{Children, Context, Failure, Owner, ProcessExit, Profile, Setup, Vm},
@@ -505,7 +506,7 @@ struct LensState {
 	/// Whether the command finished (or the capture was rebuilt from a
 	/// seed: no more lines come).
 	finished: bool,
-	/// When a view was last sent (or the capture opened).
+	/// When a view was last sent (or the capture opened), on the VM's clock.
 	last:     Instant,
 	/// Whether lines arrived since.
 	pending:  bool,
@@ -535,6 +536,8 @@ struct Worker {
 	retired: bool,
 	/// The block titles `plugin.toml` declares.
 	titles:  HashMap<String, String>,
+	/// Its place on the VM's clock, which wakes it at its next deadline.
+	member:  Member,
 	/// The VM (dropped last).
 	vm:      Vm,
 }
@@ -559,12 +562,14 @@ impl Worker {
 		spawn: Arc<AtomicBool>,
 		children: &Children,
 	) -> Result<Self, String> {
+		let member = shared.clock.join(wake.clone());
 		let vm = Vm::new(Setup {
 			context: Context::Host,
 			owner: Owner::from(package),
 			profile: Profile::Plugin,
 			data,
 			wake,
+			clock: shared.clock.clone(),
 		})?;
 		vm.join(children);
 		let manifest = &package.manifest;
@@ -594,6 +599,7 @@ impl Worker {
 				.iter()
 				.map(|b| (b.id.clone(), b.title.clone()))
 				.collect(),
+			member,
 			vm,
 		};
 		install(worker.vm.lua(), &worker.vm.api(), &worker.host).map_err(|e| e.to_string())?;
@@ -617,20 +623,40 @@ impl Worker {
 	}
 
 	/// Serves until stopped, or retired with no capture left.
+	///
+	/// Its timers and lens ticks come due on the VM's clock: on real time it
+	/// waits for the earliest; on a manual clock it tells the clock, which
+	/// wakes it once it gets there, and tells the owner when that deadline
+	/// came earlier or it ran what the clock made due. Hook pauses end in
+	/// real time either way.
 	fn serve(&mut self, rx: &Receiver<Msg>) {
 		loop {
 			if self.retired && !self.lenses.values().any(|l| !l.finished) {
 				break;
 			}
 			self.publish_pauses();
-			let deadline = [self.vm.next_deadline(), self.lens_deadline()]
+			let due = [self.vm.next_deadline(), self.lens_deadline()]
 				.into_iter()
 				.flatten()
 				.min();
-			let msg = match deadline {
-				Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
+			if self.member.publish(due) {
+				self.shared.wake.wake();
+			}
+			let wait = [
+				due.and_then(|at| self.vm.clock().wait(at)),
+				self
+					.vm
+					.pause_end()
+					.map(|at| at.saturating_duration_since(Instant::now())),
+			]
+			.into_iter()
+			.flatten()
+			.min();
+			let msg = match wait {
+				Some(wait) => rx.recv_timeout(wait),
 				None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
 			};
+			let mut synced = None;
 			match msg {
 				Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => {
 					break;
@@ -644,6 +670,7 @@ impl Worker {
 					let _ = ack.send(());
 				},
 				Ok(Msg::In(input)) => self.handle(input),
+				Ok(Msg::Sync(ack)) => synced = Some(ack),
 				Ok(Msg::Poke) | Err(RecvTimeoutError::Timeout) => {},
 			}
 			for ready in self.vm.ready() {
@@ -658,6 +685,9 @@ impl Worker {
 			}
 			self.tick_lenses();
 			self.flush();
+			if let Some(ack) = synced {
+				let _ = ack.send(());
+			}
 		}
 	}
 
@@ -1108,7 +1138,7 @@ impl Worker {
 			state,
 			cx,
 			finished: false,
-			last: Instant::now(),
+			last: self.vm.clock().now(),
 			pending: false,
 			used,
 		});
@@ -1230,7 +1260,7 @@ impl Worker {
 		let Some(l) = self.lenses.get_mut(&(pane, block)) else {
 			return;
 		};
-		l.last = Instant::now();
+		l.last = self.vm.clock().now();
 		l.pending = false;
 		let (lens, def, state) = (l.lens.clone(), l.def.clone(), l.state.clone());
 		let Ok(f) = def.get::<Function>("view") else {
@@ -1253,7 +1283,7 @@ impl Worker {
 		self.out.push(Out::LensView { pane, block, view });
 	}
 
-	/// When the next coalesced lens view is due.
+	/// When the next coalesced lens view is due, on the VM's clock.
 	fn lens_deadline(&self) -> Option<Instant> {
 		self
 			.lenses
@@ -1265,7 +1295,7 @@ impl Worker {
 
 	/// Sends the views of running captures whose tick came.
 	fn tick_lenses(&mut self) {
-		let now = Instant::now();
+		let now = self.vm.clock().now();
 		let due: Vec<(u64, u32)> = self
 			.lenses
 			.iter()

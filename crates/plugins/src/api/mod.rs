@@ -13,7 +13,7 @@
 
 use std::{
 	rc::Rc,
-	sync::{Arc, LazyLock},
+	sync::Arc,
 	time::{Duration, Instant},
 };
 
@@ -45,7 +45,7 @@ const MAX_TIMEOUT: Duration = Duration::from_hours(100 * 365 * 24);
 pub(crate) struct Finished {
 	/// Its callback's id.
 	id:      u64,
-	/// When it ended.
+	/// When it ended, in real time.
 	at:      Instant,
 	/// What it ended with.
 	outcome: Outcome,
@@ -88,7 +88,8 @@ pub(crate) fn install(lua: &Lua, state: &Rc<State>) -> mlua::Result<Table> {
 	runtime.set("jit", state.jit)?;
 	tern.set("runtime", runtime)?;
 
-	tern.set("now", lua.create_function(|_, ()| Ok(now_ms()))?)?;
+	let clock = state.clock.clone();
+	tern.set("now", lua.create_function(move |_, ()| Ok(clock.ms()))?)?;
 	let gate = Rc::clone(state);
 	tern.set(
 		"getenv",
@@ -113,7 +114,8 @@ pub(crate) fn install(lua: &Lua, state: &Rc<State>) -> mlua::Result<Table> {
 }
 
 /// The processes and requests that ended since the last call and whose
-/// callbacks are still registered, each with when it ended.
+/// callbacks are still registered, each with when it ended on the VM's clock
+/// ([`crate::clock::Clock::stamp`]).
 pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
 	let done = std::mem::take(&mut *state.finished.lock());
 	let mut ready = Vec::with_capacity(done.len());
@@ -148,7 +150,8 @@ pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
 		match result {
 			Ok(t) => match callback {
 				Some((func, scope)) => {
-					ready.push((f.at, Ready { hook, scope, func, args: vec![Value::Table(t)] }));
+					let at = state.clock.stamp(f.at);
+					ready.push((at, Ready { hook, scope, func, args: vec![Value::Table(t)] }));
 				},
 				None => awaitable::settle(lua, state, f.id, Ok(Value::Table(t))),
 			},
@@ -245,10 +248,4 @@ fn timeout(opts: &Table) -> mlua::Result<Option<Duration>> {
 		.map(|ms| {
 			Duration::try_from_secs_f64(ms / 1000.0).map_or(MAX_TIMEOUT, |t| t.min(MAX_TIMEOUT))
 		}))
-}
-
-/// Milliseconds on a monotonic clock (since the first call in the process).
-fn now_ms() -> f64 {
-	static START: LazyLock<Instant> = LazyLock::new(Instant::now);
-	START.elapsed().as_secs_f64() * 1000.0
 }

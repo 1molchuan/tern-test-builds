@@ -285,6 +285,7 @@ fn wait_connected(lua: &mlua::Lua, app: &mut Tern, id: HostId) -> mlua::Result<m
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 mod tests {
 	use mlua::Lua;
+	use stencil_plugins::clock::Clock;
 
 	use super::*;
 	use crate::{
@@ -398,6 +399,7 @@ mod tests {
 			},
 			data:    dir.0.join("data"),
 			wake:    stencil_thread::Wake::Noop,
+			clock:   Clock::default(),
 			profile: Profile::Plugin,
 		})
 		.expect("VM");

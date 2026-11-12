@@ -273,7 +273,10 @@ mod tests {
 	use std::time::Duration;
 
 	use mlua::{AnyUserData, Value};
-	use stencil_plugins::vm::{Awaitable, Context, Owner, Profile, Setup, Vm};
+	use stencil_plugins::{
+		clock::Clock,
+		vm::{Awaitable, Context, Owner, Profile, Setup, Vm},
+	};
 
 	use crate::{
 		daemon::{client::Client, wire},
@@ -345,6 +348,7 @@ mod tests {
 			},
 			data:    dir.join("data"),
 			wake:    stencil_thread::Wake::Noop,
+			clock:   Clock::default(),
 			profile: Profile::Plugin,
 		})
 		.expect("VM")
