@@ -197,10 +197,11 @@ two or four components: `center`, `left 20%`, `30% 8px`, `right 8px bottom 4px`.
   `conic-gradient(from 360deg, …)` spins the colors once.
 - `url()` paints in `background-image` only: a `data:` image, or in a plugin's global sheets a file of the
   plugin ([Chrome and Styling](../guides/chrome.md#images-url)). A view's own stylesheets drop `url()`, and
-  `mask-image` takes gradients. The document decodes `data:` SVG itself; other images (files, `data:`
-  rasters) come from the URL loader the host installs (`Document::set_url_loader`; apps list
-  `stencil_ui_loaders::Files`), which reads and decodes them off the UI thread: such an image paints once it
-  has loaded.
+  `mask-image` takes gradients. The document decodes text-free `data:` SVG itself; other images (files,
+  `data:` rasters, `data:` SVG with `<text>`) come from the URL loader the host installs
+  (`Document::set_url_loader`; apps list `stencil_ui_loaders::Files`), which reads and decodes them off the UI
+  thread: such an image paints once it has loaded. An SVG image's `<text>` draws with the document's fonts
+  (the installed fonts and the faces the app registers); without a loader, `data:` SVG text is not drawn.
 
 ```css
 .linear  { background: linear-gradient(135deg, var(--a1), var(--a2)); }

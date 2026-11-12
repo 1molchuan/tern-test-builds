@@ -36,6 +36,20 @@ impl Svg {
 		Self::parse_with(bytes, &usvg::Options::default())
 	}
 
+	/// Parses `bytes` with `fontdb` when there is one (markup that draws
+	/// text: `stencil_text::SvgFonts::database_for`), else like [`Self::parse`].
+	pub fn parse_with_fonts(
+		bytes: &[u8],
+		fontdb: Option<Arc<usvg::fontdb::Database>>,
+	) -> Result<Self, Error> {
+		match fontdb {
+			Some(fontdb) => {
+				Self::parse_with(bytes, &usvg::Options { fontdb, ..usvg::Options::default() })
+			},
+			None => Self::parse(bytes),
+		}
+	}
+
 	/// Parses `bytes` with `options` (fonts, resource directory, DPI).
 	pub fn parse_with(bytes: &[u8], options: &usvg::Options<'_>) -> Result<Self, Error> {
 		let _span = tracing::debug_span!("svg_parse", bytes = bytes.len()).entered();

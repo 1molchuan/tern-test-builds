@@ -1,10 +1,11 @@
 //! Resource loaders hosts install into `stencil-ui` documents.
 //!
 //! [`FileLoader`] is the [`UrlLoader`] for CSS `url()` images that name local
-//! files (paths and `file://` URLs) or are `data:` rasters: it reads and
-//! decodes them with `stencil-image` on the user worker pool, so painting
-//! never waits on the disk or a codec, and the document repaints what used
-//! them once they land.
+//! files (paths and `file://` URLs) or are `data:` rasters and SVG with
+//! `<text>`: it reads and decodes them with `stencil-image` on the user
+//! worker pool, so painting never waits on the disk, a codec or indexing
+//! fonts, and the document repaints what used them once they land. SVG text
+//! draws with the document's fonts.
 //!
 //! Apps list [`Files`] in `#[app(plugins = [..])]`, which installs one on
 //! the app's document; other documents install their own:
@@ -25,9 +26,11 @@ use std::{
 };
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_image::svg::Svg;
 use stencil_ui::{
 	HasUi, ImageLimits, Plugin, Ui, UrlLoader, UrlResource, decode_image_url, gfx,
 	headless::{self, Phase},
+	text::SvgFonts,
 };
 
 /// A finished load: its URL and what it loaded as.
@@ -36,9 +39,9 @@ type Done = (String, UrlResource);
 /// Loads `url()` images from local files and `data:` rasters on a worker
 /// pool ([`stencil_thread::Qos::User`]).
 ///
-/// `data:` SVG never reaches it (the document decodes those itself). One
-/// per document: a finished load is
-/// handed to the first document that asks for it again.
+/// Text-free `data:` SVG never reaches it (the document decodes those
+/// itself). One per document: a finished load is handed to the first
+/// document that asks for it again.
 pub struct FileLoader {
 	/// Loads in flight and finished.
 	state:    RefCell<State>,
@@ -132,14 +135,14 @@ impl FileLoader {
 
 	/// Starts loading `url` on the worker pool.
 	#[cfg(not(target_arch = "wasm32"))]
-	fn spawn(&self, url: &str, limits: ImageLimits) -> UrlResource {
+	fn spawn(&self, url: &str, limits: ImageLimits, fonts: &SvgFonts) -> UrlResource {
 		use std::panic::{AssertUnwindSafe, catch_unwind};
 
 		self.state.borrow_mut().loading.insert(url.to_owned());
-		let (url, sender) = (url.to_owned(), self.sender.clone());
+		let (url, fonts, sender) = (url.to_owned(), fonts.clone(), self.sender.clone());
 		stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
-			let resource =
-				catch_unwind(AssertUnwindSafe(|| load(&url, limits))).unwrap_or_else(|_| {
+			let resource = catch_unwind(AssertUnwindSafe(|| load(&url, limits, &fonts)))
+				.unwrap_or_else(|_| {
 					tracing::warn!(bytes = url.len(), "decoding a CSS image panicked");
 					UrlResource::Failed
 				});
@@ -153,13 +156,13 @@ impl FileLoader {
 	/// Loads `url` now: the browser has no worker threads.
 	#[cfg(target_arch = "wasm32")]
 	#[expect(clippy::unused_self, reason = "the native loader's signature")]
-	fn spawn(&self, url: &str, limits: ImageLimits) -> UrlResource {
-		load(url, limits)
+	fn spawn(&self, url: &str, limits: ImageLimits, fonts: &SvgFonts) -> UrlResource {
+		load(url, limits, fonts)
 	}
 }
 
 impl UrlLoader for FileLoader {
-	fn load(&self, url: &str, limits: ImageLimits) -> UrlResource {
+	fn load(&self, url: &str, limits: ImageLimits, fonts: &SvgFonts) -> UrlResource {
 		{
 			let mut state = self.state.borrow_mut();
 			if let Some(resource) = state.done.remove(url) {
@@ -169,7 +172,7 @@ impl UrlLoader for FileLoader {
 				return UrlResource::Pending;
 			}
 		}
-		self.spawn(url, limits)
+		self.spawn(url, limits, fonts)
 	}
 
 	fn poll(&self, loaded: &mut dyn FnMut(&str)) {
@@ -194,12 +197,13 @@ fn settle_files() -> bool {
 }
 
 /// Reads `url` (a `data:` URL, a `file://` URL or a local path) and decodes
-/// it within `limits`: rasters to premultiplied pixels, anything else as SVG.
-fn load(url: &str, limits: ImageLimits) -> UrlResource {
+/// it within `limits`: rasters to premultiplied pixels, anything else as SVG
+/// (its text drawn with `fonts`).
+fn load(url: &str, limits: ImageLimits, fonts: &SvgFonts) -> UrlResource {
 	let Some(bytes) = read(url) else {
 		return UrlResource::Failed;
 	};
-	decode(&bytes, limits)
+	decode(&bytes, limits, fonts)
 }
 
 /// The bytes `url` names; `None` (logged) when it cannot be read.
@@ -218,8 +222,9 @@ fn read(url: &str) -> Option<Vec<u8>> {
 		.ok()
 }
 
-/// `bytes` as a raster when `stencil-image` knows the format, else as SVG.
-fn decode(bytes: &[u8], limits: ImageLimits) -> UrlResource {
+/// `bytes` as a raster when `stencil-image` knows the format, else as SVG,
+/// with `fonts`' database when it has text (text-free SVG skips building it).
+fn decode(bytes: &[u8], limits: ImageLimits, fonts: &SvgFonts) -> UrlResource {
 	let limits = stencil_image::Limits { side: limits.side, pixels: limits.pixels };
 	if let Some(format) = stencil_image::Format::sniff(bytes) {
 		return match stencil_image::decode(format, bytes, limits) {
@@ -238,7 +243,7 @@ fn decode(bytes: &[u8], limits: ImageLimits) -> UrlResource {
 			},
 		};
 	}
-	match stencil_image::svg::Svg::parse(bytes) {
+	match Svg::parse_with_fonts(bytes, fonts.database_for(bytes)) {
 		Ok(svg) => UrlResource::Svg(gfx::Svg::new(svg.shared_tree())),
 		Err(error) => {
 			tracing::debug!(bytes = bytes.len(), %error, "cannot parse SVG CSS image");
@@ -278,23 +283,59 @@ mod tests {
 		dir.join(name).to_string_lossy().into_owned()
 	}
 
+	/// A document's fonts with Excalifont registered.
+	fn fonts() -> SvgFonts {
+		let mut fonts = stencil_ui::text::FontSystem::new();
+		fonts
+			.add_face_data(
+				"Excalifont",
+				include_bytes!("../../theme-geist/fonts/Excalifont-Regular.ttf").as_slice(),
+				(400.0, 400.0),
+				false,
+			)
+			.unwrap();
+		fonts.svg_fonts()
+	}
+
 	#[test]
 	fn loads_local_svg_and_raster_files() {
 		let dir = files("sync");
-		let UrlResource::Svg(drawing) = load(&path(&dir, "a.svg"), LIMITS) else {
+		let fonts = stencil_ui::text::FontSystem::new().svg_fonts();
+		let UrlResource::Svg(drawing) = load(&path(&dir, "a.svg"), LIMITS, &fonts) else {
 			panic!("SVG geometry must stay vector");
 		};
 		assert_eq!(drawing.size(), [16.0, 8.0]);
 		let file_url = format!("file://{}", path(&dir, "a.svg"));
-		assert!(matches!(load(&file_url, LIMITS), UrlResource::Svg(_)), "file:// URLs read the path");
-		let UrlResource::Bitmap(data) = load(&path(&dir, "b.png"), LIMITS) else {
+		assert!(
+			matches!(load(&file_url, LIMITS, &fonts), UrlResource::Svg(_)),
+			"file:// URLs read the path"
+		);
+		let UrlResource::Bitmap(data) = load(&path(&dir, "b.png"), LIMITS, &fonts) else {
 			panic!("PNG must retain its raster pixels");
 		};
 		assert_eq!((data.width, data.height), (3, 2), "a raster's CSS size is its pixel size");
 		assert_eq!(data.bytes, [0, 0, 255, 255].repeat(6));
 		let tiny = ImageLimits { side: 2, pixels: 4 };
-		assert!(matches!(load(&path(&dir, "b.png"), tiny), UrlResource::Failed), "over the limits");
-		assert!(matches!(load(&path(&dir, "missing.svg"), LIMITS), UrlResource::Failed));
+		assert!(
+			matches!(load(&path(&dir, "b.png"), tiny, &fonts), UrlResource::Failed),
+			"over the limits"
+		);
+		assert!(matches!(load(&path(&dir, "missing.svg"), LIMITS, &fonts), UrlResource::Failed));
+		std::fs::remove_dir_all(dir).unwrap();
+	}
+
+	#[test]
+	fn svg_text_draws_with_the_documents_fonts() {
+		let dir = files("text");
+		let markup = "<svg xmlns='http://www.w3.org/2000/svg' width='64' height='16'><text y='12' \
+		              font-family='Excalifont' font-size='12'>vB</text></svg>";
+		std::fs::write(dir.join("t.svg"), markup).unwrap();
+		let UrlResource::Svg(drawing) = load(&path(&dir, "t.svg"), LIMITS, &fonts()) else {
+			panic!("an SVG with text must parse");
+		};
+		assert!(drawing.shapes() > 0, "the text is drawn: its glyphs are shapes");
+		let fontless = Svg::parse(markup.as_bytes()).unwrap();
+		assert_eq!(gfx::Svg::new(fontless.shared_tree()).shapes(), 0, "no fonts, no glyphs");
 		std::fs::remove_dir_all(dir).unwrap();
 	}
 
@@ -303,13 +344,14 @@ mod tests {
 		let dir = files("async");
 		let loader = FileLoader::new();
 		let url = path(&dir, "b.png");
-		assert!(matches!(loader.load(&url, LIMITS), UrlResource::Pending));
-		assert!(matches!(loader.load(&url, LIMITS), UrlResource::Pending), "one job per URL");
+		let fonts = stencil_ui::text::FontSystem::new().svg_fonts();
+		assert!(matches!(loader.load(&url, LIMITS, &fonts), UrlResource::Pending));
+		assert!(matches!(loader.load(&url, LIMITS, &fonts), UrlResource::Pending), "one job per URL");
 		assert!(settle_files(), "the settler waits for the load");
 		let mut reported = Vec::new();
 		loader.poll(&mut |url| reported.push(url.to_owned()));
 		assert_eq!(reported, std::slice::from_ref(&url));
-		assert!(matches!(loader.load(&url, LIMITS), UrlResource::Bitmap(_)));
+		assert!(matches!(loader.load(&url, LIMITS, &fonts), UrlResource::Bitmap(_)));
 		assert!(!settle_files(), "nothing left to wait for");
 		std::fs::remove_dir_all(dir).unwrap();
 	}

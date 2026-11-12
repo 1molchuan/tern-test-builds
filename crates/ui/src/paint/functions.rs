@@ -170,7 +170,7 @@ impl FilterCx<'_> {
 		super::background::gradient_paint(image, size[0], size[1], self.style)
 	}
 
-	/// Draws URL image `url` (`data:` SVG, or what the document's
+	/// Draws URL image `url` (text-free `data:` SVG, or what the document's
 	/// [`crate::UrlLoader`] loads) into `rect`
 	/// of `scene`; false when it cannot load.
 	pub fn draw_url(
@@ -180,9 +180,10 @@ impl FilterCx<'_> {
 		rect: gfx::Rect,
 		sampling: gfx::Sampling,
 	) -> bool {
-		let Some(image) = self
-			.urls
-			.get(url, self.node, self.gpu, self.renderer, self.frame)
+		let Some(image) =
+			self
+				.urls
+				.get(url, self.node, self.fonts, self.gpu, self.renderer, self.frame)
 		else {
 			return false;
 		};

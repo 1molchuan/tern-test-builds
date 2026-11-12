@@ -46,6 +46,24 @@ impl SvgFonts {
 			Arc::new(db)
 		}))
 	}
+
+	/// The database for `markup` when it may draw text ([`Self::draws_text`]),
+	/// else `None`: text-free markup needs no fonts and skips indexing them.
+	pub fn database_for(&self, markup: &[u8]) -> Option<Arc<fontdb::Database>> {
+		Self::draws_text(markup).then(|| self.database())
+	}
+
+	/// Whether SVG markup may draw text, so parsing it needs a font database.
+	///
+	/// A cheap byte scan for a `text` element, prefixed or not; gzip-compressed
+	/// SVGZ counts without being inflated. A false positive only costs the
+	/// database.
+	pub fn draws_text(markup: &[u8]) -> bool {
+		markup.starts_with(&[0x1f, 0x8b])
+			|| markup
+				.array_windows()
+				.any(|w| matches!(w, [b'<' | b':', b't', b'e', b'x', b't']))
+	}
 }
 
 impl FontSystem {
@@ -69,5 +87,18 @@ impl FontSystem {
 				SvgFonts(Arc::new(Inner { faces, db: OnceLock::new() }))
 			})
 			.clone()
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::SvgFonts;
+
+	#[test]
+	fn text_detection_needs_a_text_element() {
+		assert!(SvgFonts::draws_text(b"<svg><text>a</text></svg>"));
+		assert!(SvgFonts::draws_text(b"<svg:text>"), "prefixed elements count");
+		assert!(SvgFonts::draws_text(&[0x1f, 0x8b, 8]), "SVGZ is not inflated to look");
+		assert!(!SvgFonts::draws_text(b"<svg><rect class='text'/></svg>"));
 	}
 }

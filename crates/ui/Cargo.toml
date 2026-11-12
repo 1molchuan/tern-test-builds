@@ -36,7 +36,7 @@ stencil-gfx.workspace = true
 stencil-input.workspace = true
 stencil-layout.workspace = true
 stencil-macros.workspace = true
-stencil-text = { workspace = true, features = ["gfx"] }
+stencil-text = { workspace = true, features = ["gfx", "svg"] }
 stencil-textbuf.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true

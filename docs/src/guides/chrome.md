@@ -388,7 +388,9 @@ rows use it, off the UI thread: the rows paint it once it has loaded.
 - `background-image` paints SVG, PNG, JPEG, GIF, WebP, BMP, ICO and TIFF
   files (an animation's first frame), up to 4096 px a side. An SVG is
   rasterized at the display's scale; a raster's CSS size is its pixel size.
-  `background-size`, `-position` and `-repeat` apply as usual.
+  `background-size`, `-position` and `-repeat` apply as usual. An SVG's
+  `<text>` draws with the document's fonts: the installed fonts and the
+  faces the app registers (Tern's bundled fonts).
 - `data:` URLs (`data:image/svg+xml,…`, base64 or percent-encoded) work
   anywhere, also in a remote host's sheets; `url(#id)` filter references
   stay as written.

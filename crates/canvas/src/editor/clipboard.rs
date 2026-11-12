@@ -174,13 +174,7 @@ impl Picture {
 		if !svg {
 			return None;
 		}
-		// Text draws only with fonts, which take a moment to index.
-		let options = if t.contains("<text") {
-			usvg::Options { fontdb: fonts.database(), ..usvg::Options::default() }
-		} else {
-			usvg::Options::default()
-		};
-		let svg = Svg::parse_with(t.as_bytes(), &options)
+		let svg = Svg::parse_with_fonts(t.as_bytes(), fonts.database_for(t.as_bytes()))
 			.inspect_err(|error| tracing::debug!(%error, "pasted SVG did not parse"))
 			.ok()?;
 		let [w, h] = svg.size();
