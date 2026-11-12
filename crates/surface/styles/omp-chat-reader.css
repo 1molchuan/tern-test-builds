@@ -18,8 +18,9 @@
 /* ---------- the measure; the bottom padding is the gap the last block's hover footer hangs in */
 .sf-chat-reader.sf-main {
 	--rd-measure: 880px;
+	--rd-gap: 20px;
 	align-items: center;
-	gap: 20px;
+	gap: var(--rd-gap);
 	padding: 24px 16px 20px;
 }
 .sf-chat-reader.sf-main > * {
@@ -918,6 +919,60 @@
 		min-height: 66px;
 	}
 }
+/* the room omp leaves around the welcome card (main's padding, the spacers before the card and at
+   the end, the card's top padding) only pushes the composer off the pane's middle, and the lift
+   centers it as well without it: while the chat is empty it goes, so a short pane still fits the
+   lockup over the composer. It glides back on the lift's spring as the chat opens, so the lockup
+   moves as it did with it. A pane too short even so (the grid's .cramped: the block outgrows it,
+   its top cut) fades the lockup and tip out rather than show them cut. */
+.sf-chat-reader.sf-main {
+	transition:
+		padding-top var(--rd-glide),
+		padding-bottom var(--rd-glide);
+	> .sf-spacer {
+		transition:
+			height var(--rd-glide),
+			margin-top var(--rd-glide);
+	}
+	> .sf-card[data-role='omp.welcome'] {
+		transition: margin-top var(--rd-glide);
+		> .sf-card-body {
+			transition:
+				padding-top var(--rd-glide),
+				opacity 0.3s var(--ease);
+		}
+	}
+}
+.sf-chat-reader.sf-main.sf-fresh {
+	padding-top: 0;
+	transition: none;
+	/* notices under the composer keep the room under them */
+	&:not(:has(> [data-role^='omp.notice.'], > [data-role='omp.status-block'])) {
+		padding-bottom: 0;
+	}
+	/* the spacers before the card and at the end take no height, and the card and the last
+	   spacer a margin taking back main's gap before them */
+	> .sf-spacer:has(+ .sf-card[data-role='omp.welcome']),
+	> .sf-spacer:last-child {
+		height: 0;
+		transition: none;
+	}
+	> .sf-spacer + .sf-card[data-role='omp.welcome'],
+	> .sf-spacer:last-child {
+		margin-top: calc(-1 * var(--rd-gap));
+		transition: none;
+	}
+	> .sf-card[data-role='omp.welcome'] > .sf-card-body {
+		padding-top: 0;
+		transition: opacity 0.3s var(--ease);
+	}
+}
+.tv-block.cramped
+	.sf-chat-reader.sf-main.sf-fresh
+	> .sf-card[data-role='omp.welcome']
+	> .sf-card-body {
+	opacity: 0;
+}
 /* omp's notices (a warning at startup) line up under the composer, then widen to the measure */
 .sf-chat-reader.sf-main > :is([data-role^='omp.notice.'], [data-role='omp.status-block']) {
 	transition:
@@ -941,7 +996,8 @@
 	.sf-chat-reader.sf-dock.sf-fresh .sf-col[data-role^='omp.editor']::before,
 	.sf-chat-reader.sf-dock > .sf-col:not([data-role])::before,
 	.sf-chat-reader.sf-dock > .sf-col:not([data-role])::after,
-	.sf-chat-reader.sf-main > :is([data-role^='omp.notice.'], [data-role='omp.status-block']) {
+	.sf-chat-reader.sf-main > :is([data-role^='omp.notice.'], [data-role='omp.status-block']),
+	.sf-chat-reader.sf-main > .sf-card[data-role='omp.welcome'] > .sf-card-body {
 		animation: none;
 		transition: none;
 	}

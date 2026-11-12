@@ -1369,14 +1369,17 @@ impl Docked {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Seat {
 	/// The slot's `.tv-block` (`.lifted`).
-	block:  NodeId,
+	block:   NodeId,
 	/// The block's top padding, which puts the slot's middle at the pane's
 	/// (px).
-	lift:   f32,
+	lift:    f32,
 	/// The dock's height the block was told (`--tv-dock-h`, px).
-	dock:   f32,
+	dock:    f32,
 	/// The dock's `bottom` (px from the pane's bottom edge, `.seated`).
-	bottom: f32,
+	bottom:  f32,
+	/// Whether the block is taller than the pane, so its top is cut
+	/// (`.cramped`).
+	cramped: bool,
 }
 
 impl Seat {
@@ -1386,6 +1389,7 @@ impl Seat {
 			|| (self.lift - other.lift).abs() >= 0.5
 			|| (self.dock - other.dock).abs() >= 0.5
 			|| (self.bottom - other.bottom).abs() >= 0.5
+			|| self.cramped != other.cramped
 	}
 }
 
@@ -1893,8 +1897,10 @@ impl Grid {
 	/// end in the pane) and the dock's height as `--tv-dock-h`, which the
 	/// slot sizes itself by (`.tv-block.lifted`); the dock centers on the
 	/// slot (`.tv-dock.seated`), reserving no room at the pane's bottom, and
-	/// nothing runs on under it. Let go, the padding and the dock glide back
-	/// (`termview.css`). Applies from the next [`Grid::draw`].
+	/// nothing runs on under it. A block taller than the pane, its top cut,
+	/// is `.cramped`, so it can hide what would show cut. Let go, the
+	/// padding and the dock glide back (`termview.css`). Applies from the
+	/// next [`Grid::draw`].
 	pub const fn set_slot(&mut self, slot: Option<NodeId>) {
 		self.slot = slot;
 	}
@@ -1956,9 +1962,10 @@ impl Grid {
 
 	/// Where a dock `dock` px tall sits over the slot as last laid out: the
 	/// lift that puts the slot's middle at the pane's (no more than keeps
-	/// the block's end above the pane's bottom padding), and the dock's
+	/// the block's end above the pane's bottom padding), the dock's
 	/// `bottom` that centers it on the slot so lifted, kept inside the
-	/// pane. `None` while the slot isn't drawn ([`Grid::slotted`]).
+	/// pane, and whether the block outgrows the pane between its paddings.
+	/// `None` while the slot isn't drawn ([`Grid::slotted`]).
 	fn seat_for<A: 'static>(&self, ui: &Ui<A>, dock: f32) -> Option<Seat> {
 		let (slot, block) = self.slotted(ui)?;
 		let lifted = self
@@ -1973,7 +1980,8 @@ impl Grid {
 		let lift = (pane / 2.0 - mid).min(pane - py - end).max(0.0).round();
 		let top = mid + lift - dock / 2.0;
 		let bottom = (pane - top - dock).min(pane - py - dock).max(py).round();
-		Some(Seat { block: block.el, lift, dock, bottom })
+		let cramped = ui.box_size(block.el).h - lifted > pane - 2.0 * py + 0.5;
+		Some(Seat { block: block.el, lift, dock, bottom, cramped })
 	}
 
 	/// Seats the dock over the slot ([`Grid::seat_for`]) or lets it go: the
@@ -1998,12 +2006,14 @@ impl Grid {
 				.clear(P::PaddingTop)
 				.clear_var("--tv-dock-h");
 			ui.toggle_class(old.block, "lifted", false);
+			ui.toggle_class(old.block, "cramped", false);
 		}
 		if let Some(seat) = want {
 			ui.style(seat.block)
 				.set(P::PaddingTop, seat.lift)
 				.var("--tv-dock-h", Length::Px(seat.dock));
 			ui.toggle_class(seat.block, "lifted", true);
+			ui.toggle_class(seat.block, "cramped", seat.cramped);
 			ui.style(self.dock).set(P::Bottom, seat.bottom);
 		} else {
 			ui.style(self.dock).clear(P::Bottom);
