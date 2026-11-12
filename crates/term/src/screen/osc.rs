@@ -210,14 +210,15 @@ impl Screen {
 		self.change_status(Records::exited);
 	}
 
-	/// Runs `change` on the status records and reports the current record
-	/// when its state changed ([`Event::Status`]).
-	pub(super) fn change_status(&mut self, change: impl FnOnce(&mut Records)) {
-		let was = self.status.current().map(|r| r.state);
-		change(&mut self.status);
-		let now = self.status.current();
-		if now.map(|r| r.state) != was {
-			self.events.push(Event::Status(now.cloned()));
+	/// Reports a changed current record, distinguishing a new id or state
+	/// from a metadata update ([`Event::Status`]).
+	pub(super) fn change_status(&mut self, change: impl FnOnce(&mut Records) -> status::Change) {
+		let change = change(&mut self.status);
+		if change.changed {
+			self.events.push(Event::Status(status::Update {
+				record:  self.status.current().cloned(),
+				entered: change.entered,
+			}));
 		}
 	}
 
@@ -901,7 +902,7 @@ mod tests {
 		events::Event,
 		notify::ProgressState,
 		pointer::PointerShape,
-		status::State,
+		status::{State, Update},
 	};
 
 	/// Feeds `bytes` and returns the replies they produced.
@@ -1257,7 +1258,7 @@ mod tests {
 			.take_events()
 			.into_iter()
 			.filter_map(|e| match e {
-				Event::Status(record) => Some(record.map(|r| r.state)),
+				Event::Status(update) => Some(update.record.map(|r| r.state)),
 				_ => None,
 			})
 			.collect()
@@ -1292,6 +1293,53 @@ mod tests {
 		assert!(screen.status().is_empty());
 		osc(&mut screen, &long.replacen("x=a", "x=", 1));
 		assert_eq!(statuses(&mut screen), [Some(State::Done)]);
+	}
+
+	#[test]
+	fn program_status_updates_metadata_and_selects_other_records_in_the_same_state() {
+		let mut screen = Screen::new(10, 2);
+		let take = |screen: &mut Screen| {
+			screen
+				.take_events()
+				.into_iter()
+				.filter_map(|e| match e {
+					Event::Status(Update { record: Some(record), entered }) => {
+						Some((record.id, record.state, record.msg, entered))
+					},
+					_ => None,
+				})
+				.collect::<Vec<_>>()
+		};
+		osc(&mut screen, "\x1b]7501;state=blocked:id=build/a:msg=Rmlyc3Q/\x07");
+		assert_eq!(take(&mut screen), [(
+			String::from("build/a"),
+			State::Blocked,
+			Some(String::from("First?")),
+			true
+		)]);
+		osc(&mut screen, "\x1b]7501;state=blocked:id=build/a:msg=TmV4dD8=\x07");
+		assert_eq!(take(&mut screen), [(
+			String::from("build/a"),
+			State::Blocked,
+			Some(String::from("Next?")),
+			false
+		)]);
+		osc(&mut screen, "\x1b]7501;state=blocked:id=build/a:msg=TmV4dD8=\x07");
+		assert!(take(&mut screen).is_empty(), "an identical report is not a new event");
+		osc(&mut screen, "\x1b]7501;state=blocked:id=build/b\x07");
+		assert_eq!(take(&mut screen), [(String::from("build/b"), State::Blocked, None, true)]);
+		osc(&mut screen, "\x1b]7501;state=clear:id=build/b\x07");
+		assert_eq!(take(&mut screen), [(
+			String::from("build/a"),
+			State::Blocked,
+			Some(String::from("Next?")),
+			true
+		)]);
+		osc(&mut screen, "\x1b]7501;state=working:id=build/a:progress=25\x07");
+		take(&mut screen);
+		osc(&mut screen, "\x1b]7501;state=working:id=build/a:progress=75\x07");
+		assert_eq!(take(&mut screen), [(String::from("build/a"), State::Working, None, false)]);
+		assert_eq!(screen.status().current().and_then(|r| r.progress), Some(75));
 	}
 
 	#[test]

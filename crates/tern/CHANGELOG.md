@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - `tern restart` from a window running without its session daemon (opened "Ephemeral") restarts that window instead of saying Tern isn't running
+- Program status reports show progress in panes and command widgets; changed questions and newly blocked subtasks no longer go unnoticed
 
 ## 0.9.18
 

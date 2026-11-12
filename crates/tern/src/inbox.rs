@@ -206,6 +206,19 @@ impl Inbox {
 			.insert(0, Entry { seq, pane, alert, detail, count, at });
 	}
 
+	/// Refreshes a program status message without counting it as another
+	/// alert or notifying the user again.
+	pub fn refresh(&mut self, pane: u64, alert: Alert, detail: String) {
+		let kind = Kind::of(alert);
+		if let Some(entry) = self
+			.entries
+			.iter_mut()
+			.find(|e| e.pane == pane && Kind::of(e.alert) == kind)
+		{
+			entry.detail = detail;
+		}
+	}
+
 	/// Drops pane `pane`'s entries; true when there were any.
 	pub fn clear_pane(&mut self, pane: u64) -> bool {
 		let before = self.entries.len();

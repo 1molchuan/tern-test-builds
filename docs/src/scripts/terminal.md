@@ -169,6 +169,40 @@ with their stacks and states, the pile's place, its size (`size`, times its own,
 and leaves out (`more`), and the open hand, and `melt` gives the active effect
 and progress. `sessions` reflects the closed session.
 
+### Program status reports
+
+To exercise the receiver rather than synthesize an `alert`, use `feed`
+with OSC 7501 output or run a program that emits it. Tern accepts
+[Program Status Protocol revision 0.4](https://www.superlogical.com/rex/docs/build/program-status):
+`idle`, `working`, `blocked`, `done` and `error`, with hierarchical ids.
+Its feature query (`OSC 7501 ; ? ST`) replies with `OSC 7501 ; ? ST`,
+which advertises all five states and the permission, question and auth kinds.
+
+Working and blocked percentages appear in the pane's progress bar and the
+Last command widget; an active surface may draw its own progress instead.
+A report's `app` selects its program icon and is inherited from the nearest
+ancestor. A new shell prompt drops working and blocked records, while done
+and error records survive.
+
+Out of sight, blocked, done and error reports enter the inbox and follow the
+same notification settings as other attention events. Task titles (or child
+ids without titles) identify their messages. Changing a message refreshes its
+existing inbox entry without counting another alert or finishing another
+turn; selecting a different child in the same state is a new attention event.
+Clearing an id removes its entire subtree and surfaces the next most urgent
+remaining record.
+
+For example, a file passed to `feed` can contain:
+
+```text
+\e]7501;state=working:app=terraform:progress=40\a
+\e]7501;state=blocked:id=deploy:kind=permission:title=RGVwbG95:msg=QXBwcm92ZT8=:progress=40\a
+```
+
+The second report reads “Deploy: Approve?” and inherits Terraform's icon.
+Use `window-focus off` before feeding it to exercise the inbox and system
+notifications.
+
 ## Output and surface replay
 
 | Command | Does |

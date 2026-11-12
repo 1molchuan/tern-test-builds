@@ -479,7 +479,7 @@ fn row(s: &Session, p: &Pane, now: Timestamp, here: bool) -> Row {
 	let title = tile.beside(p.label());
 	let record = p.status();
 	let msg = record
-		.and_then(|r| r.msg.as_deref())
+		.and_then(|r| r.msg.as_deref().or(r.title.as_deref()))
 		.map(str::trim)
 		.filter(|m| !m.is_empty())
 		.map(str::to_owned);
@@ -503,7 +503,7 @@ fn row(s: &Session, p: &Pane, now: Timestamp, here: bool) -> Row {
 		},
 	};
 	let progress = record
-		.filter(|r| r.state == State::Working)
+		.filter(|r| r.state.under_way())
 		.and_then(|r| r.progress);
 	let elapsed = p.state_since.map(|since| span(group, since, now));
 	let at = [progress.map(|n| format!("{n}%")), elapsed]

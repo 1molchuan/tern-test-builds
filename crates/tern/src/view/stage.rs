@@ -1942,7 +1942,7 @@ pub fn sync(app: &mut Tern) {
 			.term
 			.as_ref()
 			.is_some_and(|t| view.surfaces.live(t).is_some());
-		sync_progress(ui, view, pane.progress.filter(|_| !own));
+		sync_progress(ui, view, pane.progress().filter(|_| !own));
 		// An agent's turn that ended where the user wasn't looking (not the
 		// focused pane of the focused window) closes its edge ring; in sight,
 		// the glow just fades. A new turn under the glow ends the ring.
@@ -2935,7 +2935,7 @@ fn sync_wait(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, wait: Option<Wa
 	view.waited = wait;
 }
 
-/// Syncs a pane's progress bar (OSC 9;4).
+/// Syncs a pane's program status or legacy progress bar.
 fn sync_progress(
 	ui: &mut stencil_ui::Ui<Tern>,
 	view: &mut PaneView,

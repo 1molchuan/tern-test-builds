@@ -5176,8 +5176,8 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 				*seen = (Some(state), seen.1 || new_prompt);
 			},
 			Term::Bell => heard.push(Event::Bell { pane: id }),
-			Term::Status(record) => {
-				pane.attention.reported(record);
+			Term::Status(update) => {
+				pane.attention.reported(update);
 				asked = true;
 			},
 			Term::Notification(notification) => {
@@ -8582,6 +8582,21 @@ done
 		let later = told_once(&mut daemon, &rx, &mut at);
 		assert_eq!(stands(&later, 7), (AttentionState::Waiting, "Allow edit?"));
 		assert!(later.panes[0].state_ms >= 60_000, "{}", later.panes[0].state_ms);
+
+		written(&mut daemon, 7, b"\x1b]7501;state=blocked:msg=QWxsb3cgcnVuPw==\x07");
+		let updated = told_once(&mut daemon, &rx, &mut at);
+		assert_eq!(stands(&updated, 7), (AttentionState::Waiting, "Allow run?"));
+		assert!(updated.panes[0].state_ms >= 60_000, "a message edit does not restart waiting");
+		written(
+			&mut daemon,
+			7,
+			b"\x1b]7501;state=blocked:id=build/test:title=VGVzdHM=:msg=UmV0cnk/\x07",
+		);
+		let child = told_once(&mut daemon, &rx, &mut at);
+		assert_eq!(stands(&child, 7), (AttentionState::Waiting, "Tests: Retry?"));
+		written(&mut daemon, 7, b"\x1b]7501;state=clear:id=build\x07");
+		let parent = told_once(&mut daemon, &rx, &mut at);
+		assert_eq!(stands(&parent, 7), (AttentionState::Waiting, "Allow run?"));
 
 		written(&mut daemon, 7, b"\x1b]7501;state=done:app=omp\x07");
 		let done = told_once(&mut daemon, &rx, &mut at);

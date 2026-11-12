@@ -290,7 +290,7 @@ pub fn pane_info(app: &Tern, pane: &Pane) -> Json {
 	value["session"] = json!(app.session.pane_space(pane.id));
 	value["alive"] = json!(pane.alive());
 	value["agent_command"] = json!(pane.command);
-	value["progress"] = pane.progress.as_ref().map_or(
+	value["progress"] = pane.progress().as_ref().map_or(
 		Json::Null,
 		|(state, percent)| json!({ "state": format!("{state:?}").to_lowercase(), "percent": percent }),
 	);

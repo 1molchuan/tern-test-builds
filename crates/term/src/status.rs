@@ -28,8 +28,10 @@
 //! program) may only speak OSC 9;4.
 //!
 //! [`Records::current`] is the record that says most: the one the embedder
-//! shows when it shows one. [`crate::Event::Status`] reports each change of
-//! its state.
+//! shows when it shows one. [`crate::Event::Status`] reports changes to its
+//! contents, distinguishing a new id or state from a metadata update.
+
+use std::iter::once;
 
 use stencil_encoding::base64::{Engine as _, STANDARD, decode_forgiving};
 
@@ -197,6 +199,35 @@ enum Report {
 	Clear(Option<String>),
 }
 
+/// A changed current record for an embedder's chrome and attention policy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Update {
+	/// The current record; `None` when none remain.
+	pub record:  Option<Record>,
+	/// Its id or state changed, rather than only its metadata. Count
+	/// completions and raise attention only when this is true.
+	pub entered: bool,
+}
+
+/// Whether the displayed record changed, and whether it entered another id
+/// or state rather than only changing its metadata.
+#[derive(Default)]
+pub(crate) struct Change {
+	/// The current record's contents changed.
+	pub changed: bool,
+	/// The current record's id or state changed.
+	pub entered: bool,
+}
+
+impl Change {
+	fn between(was: Option<&Record>, now: Option<&Record>) -> Self {
+		Self {
+			changed: was != now,
+			entered: was.map(|r| (&r.id, r.state)) != now.map(|r| (&r.id, r.state)),
+		}
+	}
+}
+
 /// A terminal's records (see the module docs).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Records {
@@ -260,40 +291,37 @@ impl Records {
 
 	/// Applies report `body` (what follows `7501;`); one that is malformed,
 	/// past a limit or of an unknown state changes nothing.
-	pub(crate) fn report(&mut self, body: &[u8]) {
+	pub(crate) fn report(&mut self, body: &[u8]) -> Change {
 		let Some(report) = parse(body) else {
 			tracing::debug!(bytes = body.len(), "ignored program status report");
-			return;
+			return Change::default();
 		};
 		self.reported = true;
-		// Progress stood in for the root record: the program speaks for
-		// itself now.
-		if std::mem::take(&mut self.mapped) {
-			self.list.retain(|r| !r.id.is_empty());
-		}
-		self.apply(report);
+		let change = self.apply(report);
+		self.mapped = false;
+		change
 	}
 
 	/// `OSC 9;4` reported progress: the root record stands in for it until
 	/// the program reports with OSC 7501.
-	pub(crate) fn progress(&mut self, state: ProgressState, percent: u8) {
+	pub(crate) fn progress(&mut self, state: ProgressState, percent: u8) -> Change {
 		if self.reported {
-			return;
+			return Change::default();
 		}
 		let (state, progress) = match state {
 			ProgressState::Unset => {
-				if std::mem::take(&mut self.mapped) {
-					self.list.retain(|r| !r.id.is_empty());
-				}
-				return;
+				return if std::mem::take(&mut self.mapped) {
+					self.retain(|r| !r.id.is_empty())
+				} else {
+					Change::default()
+				};
 			},
 			ProgressState::Set => (State::Working, Some(percent)),
 			ProgressState::Indeterminate => (State::Working, None),
 			ProgressState::Paused => (State::Blocked, None),
 			ProgressState::Error => (State::Error, None),
 		};
-		self.mapped = true;
-		self.apply(Report::Set(Record {
+		let change = self.apply(Report::Set(Record {
 			id: String::new(),
 			state,
 			blocker: None,
@@ -302,24 +330,28 @@ impl Records {
 			title: None,
 			msg: None,
 		}));
+		self.mapped = true;
+		change
 	}
 
 	/// A new shell prompt: the program is gone, so only its `done` and
 	/// `error` records stay, and `OSC 9;4` maps again.
-	pub(crate) fn prompt(&mut self) {
-		self.exited();
+	pub(crate) fn prompt(&mut self) -> Change {
+		let change = self.exited();
 		self.reported = false;
+		change
 	}
 
 	/// The program exited: only its `done` and `error` records stay.
-	pub(crate) fn exited(&mut self) {
-		self.list.retain(|r| r.state.lasts());
-		self.mapped &= self.get("").is_some();
+	pub(crate) fn exited(&mut self) -> Change {
+		self.retain(|r| r.state.lasts())
 	}
 
 	/// A full reset: no records, and `OSC 9;4` maps again.
-	pub(crate) fn reset(&mut self) {
+	pub(crate) fn reset(&mut self) -> Change {
+		let change = Change::between(self.current(), None);
 		*self = Self::default();
+		change
 	}
 
 	/// The records as reports [`Records::restore`] reads back, least
@@ -343,26 +375,59 @@ impl Records {
 		records
 	}
 
-	/// Applies a valid report.
-	fn apply(&mut self, report: Report) {
-		match report {
+	/// Applies a valid report, replacing any root record standing in for
+	/// progress. Compares the selected records before moving either, so
+	/// metadata updates need no copy until the embedder receives an event.
+	fn apply(&mut self, report: Report) -> Change {
+		let change = match report {
 			Report::Set(record) => {
-				let at = self.list.iter().position(|r| r.id == record.id);
-				match at {
-					Some(at) => {
-						self.list.remove(at);
-					},
-					None if self.list.len() >= MAX_RECORDS => {
-						self.list.remove(0);
-					},
-					None => {},
+				let evict =
+					self.list.len() >= MAX_RECORDS && !self.mapped && self.get(&record.id).is_none();
+				let next = self
+					.list
+					.iter()
+					.enumerate()
+					.filter(|(at, r)| {
+						!(r.id == record.id || self.mapped && r.id.is_empty() || evict && *at == 0)
+					})
+					.map(|(_, r)| r)
+					.chain(once(&record))
+					.max_by_key(|r| r.state.urgency());
+				let change = Change::between(self.current(), next);
+				if self.mapped {
+					self.list.retain(|r| !r.id.is_empty());
+				}
+				if let Some(at) = self.list.iter().position(|r| r.id == record.id) {
+					self.list.remove(at);
+				} else if self.list.len() >= MAX_RECORDS {
+					self.list.remove(0);
 				}
 				self.list.push(record);
+				change
 			},
-			Report::Clear(None) => self.list.clear(),
-			Report::Clear(Some(id)) => self.list.retain(|r| !r.within(&id)),
-		}
+			Report::Clear(id) => {
+				let mapped = self.mapped;
+				self.retain(|r| {
+					!(mapped && r.id.is_empty()) && id.as_ref().is_some_and(|id| !r.within(id))
+				})
+			},
+		};
 		self.mapped &= self.get("").is_some();
+		change
+	}
+
+	/// Keeps the accepted records, reporting a newly selected record even
+	/// when it has the same state as the one removed.
+	fn retain(&mut self, keep: impl Fn(&Record) -> bool) -> Change {
+		let next = self
+			.list
+			.iter()
+			.filter(|r| keep(r))
+			.max_by_key(|r| r.state.urgency());
+		let change = Change::between(self.current(), next);
+		self.list.retain(keep);
+		self.mapped &= self.get("").is_some();
+		change
 	}
 }
 
@@ -385,6 +450,22 @@ fn parse(body: &[u8]) -> Option<Report> {
 		if key.len() > MAX_KEY {
 			return None;
 		}
+		let limit = match key {
+			b"id" => MAX_ID.0,
+			b"app" => MAX_APP,
+			b"title" => MAX_TITLE.0,
+			b"msg" => MAX_MSG.0,
+			_ => usize::MAX,
+		};
+		if value.len() > limit {
+			return None;
+		}
+		if key == b"id"
+			&& (value.split(|&b| b == b'/').count() > MAX_ID.2
+				|| value.split(|&b| b == b'/').any(|s| s.len() > MAX_ID.1))
+		{
+			return None;
+		}
 		if key.is_empty()
 			|| !key.iter().all(u8::is_ascii_lowercase)
 			|| !value.iter().all(|&b| is_value(b))
@@ -397,8 +478,14 @@ fn parse(body: &[u8]) -> Option<Report> {
 			b"kind" => &mut kind,
 			b"progress" => &mut progress,
 			b"app" => &mut app,
-			b"title" => &mut title,
-			b"msg" => &mut msg,
+			b"title" => {
+				title = Some(text(value, MAX_TITLE)?).filter(|t| !t.is_empty());
+				continue;
+			},
+			b"msg" => {
+				msg = Some(text(value, MAX_MSG)?).filter(|m| !m.is_empty());
+				continue;
+			},
 			// Unknown keys extend the protocol.
 			_ => continue,
 		};
@@ -417,21 +504,11 @@ fn parse(body: &[u8]) -> Option<Report> {
 		b"clear" => return Some(Report::Clear(id)),
 		_ => return None,
 	};
-	let app = match app {
-		Some(app) if app.len() > MAX_APP => return None,
-		Some(app) if !app.is_empty() && app.iter().all(|&b| is_name(b)) => {
-			Some(String::from_utf8(app.to_vec()).ok()?)
-		},
-		_ => None,
-	};
-	let title = match title {
-		Some(title) => Some(text(title, MAX_TITLE)?).filter(|t| !t.is_empty()),
-		None => None,
-	};
-	let msg = match msg {
-		Some(msg) => Some(text(msg, MAX_MSG)?).filter(|m| !m.is_empty()),
-		None => None,
-	};
+	let app = app
+		.filter(|app| !app.is_empty() && app.iter().all(|&b| is_name(b)))
+		.map(|app| String::from_utf8(app.to_vec()))
+		.transpose()
+		.ok()?;
 	let blocker = match kind.filter(|_| state == State::Blocked) {
 		Some(b"permission") => Some(Blocker::Permission),
 		Some(b"question") => Some(Blocker::Question),
@@ -609,8 +686,14 @@ mod tests {
 			format!("state=done:msg={}", STANDARD.encode([0xff, 0xfe])),
 		];
 		for report in &bad {
-			let records = after(&["state=working", report]);
-			assert_eq!(states(&records), [("", State::Working)], "{report}");
+			for report in [
+				report.clone(),
+				report.replacen("state=done", "state=clear", 1),
+				format!("{report}:app=ok:id=ok:msg=b2s=:title=b2s="),
+			] {
+				let records = after(&["state=working", &report]);
+				assert_eq!(states(&records), [("", State::Working)], "{report}");
+			}
 		}
 		// Just inside every limit, unpadded base64 included.
 		let fine = after(&[&format!(

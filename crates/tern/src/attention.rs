@@ -9,7 +9,10 @@
 //! that answers it from outside its own buttons ([`Approval::event`]): a
 //! notification's, or a phone's Lock Screen through the daemon.
 
-use stencil_term::{Notification, Screen, status::State};
+use stencil_term::{
+	Notification, Screen,
+	status::{Record, State},
+};
 
 use crate::session::Alert;
 
@@ -59,6 +62,23 @@ impl AttentionState {
 			Self::Failed => Some(Alert::Failed),
 			Self::Idle | Self::Working => None,
 		}
+	}
+}
+
+/// A status report's task label and message for inboxes and notifications;
+/// an unlabeled child uses its id so its work can be distinguished.
+pub fn status_text(record: Record) -> String {
+	let label = record
+		.title
+		.or_else(|| (!record.id.is_empty()).then_some(record.id));
+	match (label, record.msg) {
+		(Some(mut label), Some(message)) => {
+			label.push_str(": ");
+			label.push_str(&message);
+			label
+		},
+		(Some(label), None) => label,
+		(None, message) => message.unwrap_or_default(),
 	}
 }
 

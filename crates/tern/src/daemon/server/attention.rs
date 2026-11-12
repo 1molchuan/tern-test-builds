@@ -16,7 +16,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use stencil_term::{Notification, Screen, status::Record};
+use stencil_term::{Notification, Screen, status::Update};
 
 #[cfg(doc)]
 use super::Request;
@@ -139,7 +139,7 @@ impl Attention {
 	#[cfg(unix)]
 	pub(super) fn of(screen: &Screen) -> Self {
 		let mut taken = Self::new();
-		taken.reported(screen.status().current().cloned());
+		taken.reported(Update { record: screen.status().current().cloned(), entered: true });
 		taken.settle(screen);
 		// How it stood before the takeover is no news to a phone.
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -147,10 +147,16 @@ impl Attention {
 		taken
 	}
 
-	/// Its program's status changed to `record` (`None`: it has none).
-	pub(super) fn reported(&mut self, record: Option<Record>) {
-		let state = AttentionState::of(record.as_ref().map(|r| r.state));
-		let message = record.and_then(|r| r.msg).unwrap_or_default();
+	/// Its current program status changed, including task and message edits.
+	pub(super) fn reported(&mut self, update: Update) {
+		let state = AttentionState::of(update.record.as_ref().map(|r| r.state));
+		let message = update
+			.record
+			.map(attention::status_text)
+			.unwrap_or_default();
+		if update.entered && self.state == state {
+			self.transition(state, &message);
+		}
 		self.enter(state, message, false);
 	}
 
@@ -196,22 +202,28 @@ impl Attention {
 	/// saying `message`.
 	fn enter(&mut self, state: AttentionState, message: String, noticed: bool) {
 		if self.state != state {
-			self.state = state;
-			self.since = Instant::now();
-			#[cfg(not(any(target_os = "ios", target_os = "android")))]
-			{
-				if self.entered.len() == MAX_ENTERED {
-					self.entered.remove(0);
-				}
-				self.entered.push((state, message.clone()));
-				// The same approval asked again after its program went on
-				// is another question.
-				self.question += 1;
-				self.began = SystemTime::now();
-			}
+			self.transition(state, &message);
 		}
 		self.message = message;
 		self.noticed = noticed;
+	}
+
+	/// A different record or state is new work, even when another record
+	/// was already waiting or finished.
+	fn transition(&mut self, state: AttentionState, message: &str) {
+		self.state = state;
+		self.since = Instant::now();
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		{
+			if self.entered.len() == MAX_ENTERED {
+				self.entered.remove(0);
+			}
+			self.entered.push((state, message.to_owned()));
+			self.question += 1;
+			self.began = SystemTime::now();
+		}
+		#[cfg(any(target_os = "ios", target_os = "android"))]
+		let _ = message;
 	}
 }
 

@@ -455,7 +455,7 @@ fn read(cx: &Cx<'_>) -> Model {
 				started:  clock_time(at),
 				elapsed:  elapsed(run.started.elapsed()),
 				busy:     pane.busy(),
-				progress: pane.progress,
+				progress: pane.progress(),
 				output:   reach(row).is_some(),
 			};
 			// While a command runs, the last one is history too.

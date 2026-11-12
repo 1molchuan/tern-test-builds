@@ -152,7 +152,7 @@ fn read(cx: &Cx<'_>) -> Option<State> {
 		});
 	}
 	let running = pane.running.as_ref().map(|r| {
-		let progress = match pane.progress {
+		let progress = match pane.progress() {
 			Some((ProgressState::Set | ProgressState::Error | ProgressState::Paused, pct)) => {
 				Some(pct.min(100))
 			},

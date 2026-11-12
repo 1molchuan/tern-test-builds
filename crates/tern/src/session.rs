@@ -51,7 +51,7 @@ use stencil_kit::{ToastLevel, browser::Page};
 use stencil_surface::Chat;
 use stencil_term::{
 	ClipboardTarget, Event, PermissionAnswer, ProgressState, SurfaceClock, Terminal,
-	status::{Record, State},
+	status::{Record, Records, State, Update},
 };
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_term::{ShellIntegration, SpawnOptions};
@@ -388,22 +388,53 @@ impl Pane {
 		Self { body: Body::File(Box::new(block)), ..Self::new(id, cwd, None) }
 	}
 
+	/// Every program status record, including completed work after exit.
+	pub fn statuses(&self) -> Option<&Records> {
+		Some(
+			self
+				.term
+				.as_ref()
+				.or(self.ended.as_ref())?
+				.screen()
+				.status(),
+		)
+	}
+
 	/// The record its program says most with (OSC 7501, or its `OSC 9;4`
 	/// progress standing in: [`stencil_term::status`]), also after it
 	/// exited.
 	pub fn status(&self) -> Option<&Record> {
-		self
-			.term
-			.as_ref()
-			.or(self.ended.as_ref())?
-			.screen()
-			.status()
-			.current()
+		self.statuses()?.current()
+	}
+
+	/// The current report's app for program icons, inherited from its
+	/// nearest ancestor; old completions no longer name the next command.
+	pub fn status_app(&self) -> Option<&str> {
+		let records = self.statuses().filter(|r| r.reported())?;
+		records.app(records.current()?)
 	}
 
 	/// What its program says it is doing ([`Pane::status`]).
 	pub fn state(&self) -> Option<State> {
 		self.status().map(|r| r.state)
+	}
+
+	/// Progress for pane chrome and inspection: OSC 7501 takes precedence
+	/// over legacy progress, including when it clears or omits a percentage.
+	pub fn progress(&self) -> Option<(ProgressState, u8)> {
+		let records = self.statuses();
+		if !records.is_some_and(Records::reported) {
+			return self.progress;
+		}
+		let record = records?.current()?;
+		let state = match record.state {
+			State::Working if record.progress.is_some() => ProgressState::Set,
+			State::Working => ProgressState::Indeterminate,
+			State::Blocked => ProgressState::Paused,
+			State::Error => ProgressState::Error,
+			State::Idle | State::Done => return None,
+		};
+		Some((state, record.progress.unwrap_or(0)))
 	}
 
 	/// Whether its program says it is mid-work: working, or blocked on the
@@ -4173,8 +4204,11 @@ impl Session {
 		let mut toasts = Vec::new();
 		let mut clipboard = None;
 		let mut primary = None;
-		// Inbox entries: pane, alert, detail (`None`: the pane's label).
-		let mut alerts: Vec<(u64, Alert, Option<String>)> = Vec::new();
+		enum AlertChange {
+			New(u64, Alert, Option<String>),
+			Refresh(u64, Alert, String),
+		}
+		let mut alerts = Vec::new();
 		let held = self.held_hosts();
 		let clipboard_policy = self.settings.clipboard_policy();
 		let hyperlinks = self.settings.hyperlinks != Permission::Deny;
@@ -4208,7 +4242,7 @@ impl Session {
 					Event::Bell => {
 						pane.bells += 1;
 						if !seen {
-							alerts.push((pane.id, Alert::Bell, None));
+							alerts.push(AlertChange::New(pane.id, Alert::Bell, None));
 						}
 					},
 					Event::TitleChanged { title, .. } => {
@@ -4313,7 +4347,7 @@ impl Session {
 							});
 						if took >= LONG_COMMAND && !seen {
 							let detail = crate::inbox::done_detail(&run.line, exit_status, Some(took));
-							alerts.push((pane.id, Alert::Done(exit_status), Some(detail)));
+							alerts.push(AlertChange::New(pane.id, Alert::Done(exit_status), Some(detail)));
 							toasts.push(finished_toast(pane.id, &run.line, exit_status, took));
 						}
 						pane.finished_generation = Some(pane.command_generation);
@@ -4343,7 +4377,7 @@ impl Session {
 							.filter(|_| !seen);
 						if let Some(alert) = alert {
 							let detail = attention::notice_line(&text, &sub);
-							alerts.push((pane.id, alert, Some(detail)));
+							alerts.push(AlertChange::New(pane.id, alert, Some(detail)));
 						}
 						toasts.push(Toast { level: ToastLevel::Info, text, sub, pane: Some(pane.id) });
 					},
@@ -4351,9 +4385,19 @@ impl Session {
 						pane.progress = (state != ProgressState::Unset).then_some((state, percent));
 						pane.reports = true;
 					},
-					Event::Status(record) => {
+					Event::Status(Update { record, entered }) => {
 						pane.reports |= record.is_some();
-						let (state, msg) = record.map_or_default(|r| (Some(r.state), r.msg));
+						let (state, msg) = record.map_or_default(|r| {
+							let state = r.state;
+							let text = attention::status_text(r);
+							(Some(state), (!text.is_empty()).then_some(text))
+						});
+						if !entered {
+							if let Some(alert) = AttentionState::of(state).alert().filter(|_| !seen) {
+								alerts.push(AlertChange::Refresh(pane.id, alert, msg.unwrap_or_default()));
+							}
+							continue;
+						}
 						pane.state_since = state.map(|_| stencil_ui::clock::now());
 						if state.is_some_and(State::under_way) {
 							// The agent took up the prompt handed to it.
@@ -4383,7 +4427,7 @@ impl Session {
 						}
 						let alert = AttentionState::of(state).alert();
 						if let Some(alert) = alert.filter(|_| !seen) {
-							alerts.push((pane.id, alert, msg));
+							alerts.push(AlertChange::New(pane.id, alert, msg));
 						}
 					},
 					// Only Linux has a primary selection.
@@ -4494,7 +4538,7 @@ impl Session {
 					continue;
 				}
 				if focus != Some(id) {
-					alerts.push((
+					alerts.push(AlertChange::New(
 						id,
 						Alert::Exited(status),
 						Some(crate::inbox::exited_detail(status, &place)),
@@ -4516,11 +4560,16 @@ impl Session {
 				});
 			}
 		}
-		for (id, alert, detail) in alerts {
-			let detail = detail
-				.or_else(|| self.pane(id).map(Pane::label))
-				.unwrap_or_default();
-			self.record(id, alert, detail);
+		for change in alerts {
+			match change {
+				AlertChange::New(id, alert, detail) => {
+					let detail = detail
+						.or_else(|| self.pane(id).map(Pane::label))
+						.unwrap_or_default();
+					self.record(id, alert, detail);
+				},
+				AlertChange::Refresh(id, alert, detail) => self.inbox.refresh(id, alert, detail),
+			}
 		}
 		if clipboard.is_some() {
 			self.clipboard = clipboard;
@@ -5123,6 +5172,58 @@ mod tests {
 		play(&mut s, 1, &format!("\x1b]9;4;0\x07{COMPLETE}"));
 		assert_eq!(s.pane(other).map(|p| p.turns), Some(0));
 		assert_eq!(entries(&s).first(), Some(&(other, Alert::Waiting, String::from("Complete"))));
+	}
+
+	#[test]
+	fn program_status_refreshes_attention_and_progress_without_repeating_completion() {
+		let mut s = session();
+		let id = s.focus_id().expect("a pane");
+		let feed = stencil_term::Inbox::new();
+		s.pane_mut(id).expect("the pane").term =
+			Some(Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Played), &feed));
+		s.set_window_focused(false);
+		let play = |s: &mut Session, report: &str| {
+			feed.push(format!("\x1b]7501;{report}\x07").as_bytes());
+			s.poll();
+		};
+		play(&mut s, "state=working:app=terraform:progress=25");
+		assert_eq!(s.pane(id).and_then(Pane::progress), Some((ProgressState::Set, 25)));
+		feed.push(b"\x1b]9;4;1;95\x07");
+		s.poll();
+		assert_eq!(s.pane(id).and_then(Pane::progress), Some((ProgressState::Set, 25)));
+		play(&mut s, "state=working:app=terraform");
+		assert_eq!(s.pane(id).and_then(Pane::progress), Some((ProgressState::Indeterminate, 0)));
+		play(&mut s, "state=blocked:kind=permission:app=terraform:progress=60:msg=QWxsb3cgZWRpdD8=");
+		let first = s.inbox.entries()[0].seq;
+		play(&mut s, "state=blocked:kind=question:app=terraform:progress=75:msg=QWxsb3cgcnVuPw==");
+		let entry = &s.inbox.entries()[0];
+		assert_eq!((entry.seq, entry.count, entry.detail.as_str()), (first, 1, "Allow run?"));
+		assert_eq!(s.pane(id).and_then(Pane::progress), Some((ProgressState::Paused, 75)));
+		play(&mut s, "state=blocked:id=build/test:title=VGVzdHM=:msg=UmV0cnk/");
+		assert_eq!(program::Program::of(s.pane(id).expect("the pane")), program::Program::Terraform);
+		assert_eq!(
+			(s.inbox.entries()[0].count, s.inbox.entries()[0].detail.as_str()),
+			(2, "Tests: Retry?")
+		);
+		play(&mut s, "state=clear:id=build");
+		assert_eq!(
+			(s.inbox.entries()[0].count, s.inbox.entries()[0].detail.as_str()),
+			(3, "Allow run?")
+		);
+		play(&mut s, "state=done:msg=UmVhZHk=");
+		let first = s.inbox.entries()[0].seq;
+		play(&mut s, "state=done:msg=UmVhZHkgdG8gcmV2aWV3");
+		let entry = &s.inbox.entries()[0];
+		assert_eq!((entry.seq, entry.count, entry.detail.as_str()), (first, 1, "Ready to review"));
+		assert_eq!(s.pane(id).map(|p| p.turns), Some(1));
+		assert_eq!(s.pane(id).and_then(Pane::progress), None);
+		play(&mut s, "state=clear");
+		assert_eq!(s.pane(id).and_then(Pane::progress), None, "legacy progress stays superseded");
+		feed
+			.push(b"\x1b]7501;state=blocked:msg=Rmlyc3Q/\x07\x1b]7501;state=blocked:msg=TmV4dD8=\x07");
+		s.poll();
+		let entry = &s.inbox.entries()[0];
+		assert_eq!(entry.detail, "Next?", "one output batch keeps the latest question");
 	}
 
 	#[test]

@@ -2,7 +2,8 @@
 //! for it.
 //!
 //! [`Program::of`] reads the name a surface-protocol program's `hello` gave
-//! (omp), else the running command line (OSC 133;C), else the title the
+//! (omp), else the current program status report's inherited `app` (OSC
+//! 7501), else the running command line (OSC 133;C), else the title the
 //! program set (OSC 0/2): `nvim`, `btop` and `lazygit` by their names,
 //! Claude Code by its `✳ Claude Code` title; [`Program::of_process`] names
 //! a task-manager block's rows the same way from their name and arguments.
@@ -145,7 +146,8 @@ impl Program {
 	/// The program pane `pane` runs: a file block's file, else the program
 	/// speaking the surface protocol by the name its `hello` gave (omp,
 	/// even when this window attached after it started and never saw its
-	/// command line), else its command line's, else its title's (an unknown
+	/// command line), else its program status report's inherited app, else
+	/// its command line's, else its title's (an unknown
 	/// command may still title itself), else the shell's.
 	pub fn of(pane: &Pane) -> Self {
 		if let Some(block) = pane.file() {
@@ -176,6 +178,7 @@ impl Program {
 			.term
 			.as_ref()
 			.and_then(|t| t.screen().surfaces().app())
+			.or_else(|| pane.status_app())
 			.map(|app| Self::named(&app.to_lowercase()));
 		if let Some(program) = app.filter(|&p| p != Self::Other) {
 			return program;
