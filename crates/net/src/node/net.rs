@@ -64,8 +64,7 @@ fn server_config(key: &NodeKey, opts: &TlsOpts) -> io::Result<noq::ServerConfig>
 /// The node's endpoint, serving `server`: on `direct`, else on
 /// [`DEFAULT_MESH_PORT`] of every address (IPv6 dual-stack, IPv4 when
 /// that fails), its socket buffers raised to [`SOCKET_BUFFER`] and its
-/// datagrams allowed up to [`tls::JUMBO_UDP_PAYLOAD`] (a bound that keeps
-/// noq's GSO batches within one UDP send); with its link to the relay
+/// datagrams allowed up to [`tls::DEFAULT_UDP_PAYLOAD`]; with its link to the relay
 /// `relaying` names ([`relay::bind`]), advertising `candidates` for direct
 /// paths.
 ///
@@ -85,7 +84,7 @@ fn bind_endpoint(
 	};
 	let mut config = noq::EndpointConfig::default();
 	config
-		.max_udp_payload_size(tls::JUMBO_UDP_PAYLOAD)
+		.max_udp_payload_size(tls::DEFAULT_UDP_PAYLOAD)
 		.map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
 	relay::bind(socket, config, Some(server), relaying, candidates)
 }
@@ -272,7 +271,7 @@ impl Net {
 			uni:             0,
 			early_data:      cfg.early_data,
 			client_auth:     ClientAuth::Optional,
-			max_udp_payload: tls::JUMBO_UDP_PAYLOAD,
+			max_udp_payload: tls::DEFAULT_UDP_PAYLOAD,
 			congestion:      Congestion::Cubic,
 		};
 		let server = server_config(&cfg.key, &tls)?;

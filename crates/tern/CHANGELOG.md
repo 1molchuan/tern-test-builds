@@ -13,7 +13,15 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- `tern restart` from a window running without its session daemon (opened "Ephemeral") restarts that window instead of saying Tern isn't running
+
 ## 0.9.18
+
+### Changed
+
+- Remote connections use smaller packets to fit 1280-byte networks; transfers may be slower on fast networks
 
 ### Fixed
 

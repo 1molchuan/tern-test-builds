@@ -71,10 +71,8 @@ const BURST: u64 = 262_159;
 
 /// A fresh loopback connection's first quarter megabyte loses no data
 /// packet, five times over: every GSO batch noq builds at the node
-/// runtime's MTU bound fits one UDP send (`tls::JUMBO_UDP_PAYLOAD`). With a
-/// bound above it, Linux refused the larger batches whole and noq swallowed
-/// the error, so about 30 packets of every burst were lost. Linux only:
-/// noq has no GSO on macOS.
+/// runtime's MTU bound fits one UDP send. An oversized batch can be refused
+/// whole by Linux. Linux only: noq has no GSO on macOS.
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_quarter_megabyte_on_fresh_loopback_connections_loses_no_packet() {
@@ -138,6 +136,11 @@ async fn a_download_is_acknowledged_once_per_several_packets() {
 		.expect("the download ends");
 	let after = conn.path_stats().expect("the handshake's path");
 	let came = after.udp_rx.datagrams - before.udp_rx.datagrams;
+	assert!(
+		after.current_mtu <= 1280 - 40 - 8,
+		"UDP payload {} exceeds the 1280-byte IP MTU",
+		after.current_mtu
+	);
 	let went = after.udp_tx.datagrams - before.udp_tx.datagrams;
 	measure("download.datagrams_per_reply", came as f64 / went.max(1) as f64);
 	assert!(after.frame_rx.ack_frequency >= 1, "the server asks for its ACK frequency");

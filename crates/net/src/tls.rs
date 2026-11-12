@@ -61,37 +61,8 @@ pub const INITIAL_WINDOW: u64 = 64 * 1024;
 /// noq's own default guess, for links that measured worse.
 pub const INITIAL_RTT: std::ops::RangeInclusive<Duration> =
 	Duration::from_millis(10)..=Duration::from_millis(333);
-/// The largest UDP payload path MTU discovery probes for by default:
-/// noq's own bound, an Ethernet frame's payload less the IPv6 and UDP
-/// headers. What the embedding daemon's remote sessions use.
-pub const DEFAULT_UDP_PAYLOAD: u16 = 1452;
-/// The bound the node runtime probes up to: the largest datagram whose
-/// GSO batches still fit one UDP send.
-///
-/// Paths that carry such datagrams (loopback, a jumbo LAN) send several
-/// times fewer packets per byte than at [`DEFAULT_UDP_PAYLOAD`]; on others
-/// the probes are lost and the path keeps what it found (probes do not
-/// count as congestion).
-///
-/// Why not a 9000-byte frame's 8952: on Linux noq sends up to
-/// [`GSO_SEGMENTS`] datagrams of the path MTU in one GSO send, and Linux
-/// refuses a send above [`MAX_UDP_SEND`] bytes whole (`EMSGSIZE`), which
-/// noq takes for a too-large MTU probe and swallows. At 8952 a batch of 8
-/// or more datagrams (once the congestion window allows it) was lost
-/// entire, every time, from a fresh connection's first quarter megabyte on.
-/// The bound keeps `GSO_SEGMENTS × payload ≤ MAX_UDP_SEND` (asserted below).
-pub const JUMBO_UDP_PAYLOAD: u16 = 6550;
-/// The most datagrams noq hands the kernel in one GSO send (noq's private
-/// `MAX_TRANSMIT_SEGMENTS`, `noq-1.4.0/src/connection.rs`): with
-/// [`MAX_UDP_SEND`], what bounds [`JUMBO_UDP_PAYLOAD`].
-pub const GSO_SEGMENTS: usize = 10;
-/// The largest payload Linux takes in one UDP send over IPv4: an IP packet's
-/// 65,535 bytes less the IPv4 and UDP headers (a GSO send's total counts).
-pub const MAX_UDP_SEND: usize = 65_507;
-const _: () = assert!(
-	GSO_SEGMENTS * JUMBO_UDP_PAYLOAD as usize <= MAX_UDP_SEND,
-	"a full GSO batch of jumbo datagrams must fit one UDP send"
-);
+/// Maximum UDP payload for a 1280-byte IP MTU, including IPv6 and UDP headers.
+pub const DEFAULT_UDP_PAYLOAD: u16 = 1232;
 /// How many ack-eliciting packets a node asks its peer to take per ACK it
 /// sends back; QUIC's default is two.
 ///
@@ -150,7 +121,7 @@ pub struct TlsOpts {
 	/// ([`ClientAuth`]); clients ignore it.
 	pub client_auth:     ClientAuth,
 	/// The largest UDP payload path MTU discovery probes for
-	/// ([`DEFAULT_UDP_PAYLOAD`], or [`JUMBO_UDP_PAYLOAD`] for nodes).
+	/// ([`DEFAULT_UDP_PAYLOAD`] for a 1280-byte IP MTU).
 	pub max_udp_payload: u16,
 	/// The congestion controller the connections run.
 	pub congestion:      Congestion,
@@ -703,7 +674,7 @@ mod tests {
 			uni:             4,
 			early_data:      true,
 			client_auth:     ClientAuth::Optional,
-			max_udp_payload: JUMBO_UDP_PAYLOAD,
+			max_udp_payload: DEFAULT_UDP_PAYLOAD,
 			congestion:      Congestion::Cubic,
 		}
 	}
