@@ -7,6 +7,8 @@
 use std::{
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
+	thread,
+	time::{Duration, Instant},
 };
 
 use objc2::rc::Retained;
@@ -14,6 +16,11 @@ use objc2_foundation::NSString;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use crate::{Agent, AgentError};
+
+/// How long [`kickstart`] waits for launchd to get a job it spawns past
+/// `xpcproxy`, which checks the program against the job's launch
+/// constraint before running it.
+const SPAWN: Duration = Duration::from_secs(1);
 
 /// `agent`'s launchd label and its `SMAppService` in the main bundle.
 ///
@@ -60,14 +67,54 @@ pub fn start(agent: &Agent) -> Result<(), AgentError> {
 	if agent.helper {
 		reload_moved(agent, &label)?;
 	}
-	kickstart(&label)
+	kickstart(&label).inspect_err(|error| {
+		tracing::warn!(label, error = %error, "launch agent did not start; renewing it");
+		renew(*agent);
+	})
+}
+
+/// Registers agent `agent` again on a thread of its own once its job
+/// failed to spawn, so that the next [`start`] runs it.
+///
+/// The system keeps the launch constraint it recorded for a job's program
+/// (its signing identifier) through app updates and new registrations. A
+/// program signed otherwise since (the agent moved into the app's helper)
+/// fails it: launchd then asks for a new one, the next spawn has the system
+/// replace the job's record, and only a job registered after that reads
+/// the new record. Left alone, the job fails every spawn. launchd holds
+/// that spawn back while it throttles the job that just failed (10 s), so
+/// it waits here while the app starts the agent's program itself. A job
+/// launchd lost, or whose record was replaced already, fails that spawn at
+/// once and needs only the registration.
+fn renew(agent: Agent) {
+	let renewal = stencil_thread::Builder::new("launch-agent-renew", stencil_thread::Qos::Utility)
+		.spawn(move || {
+			let Ok((label, _)) = service(&agent) else {
+				return;
+			};
+			// The spawn that has the system replace the job's record; it
+			// fails too, else the job is sound after all.
+			if kickstart(&label).is_ok() {
+				return;
+			}
+			match unregister(&agent).and_then(|()| enable(&agent)) {
+				Ok(_) => tracing::info!(label, "launch agent registered again"),
+				Err(error) => {
+					tracing::warn!(label, error = %error, "cannot register launch agent again");
+				},
+			}
+		});
+	if let Err(error) = renewal {
+		tracing::warn!(error = %error, "cannot start renewing a launch agent");
+	}
 }
 
 /// Has launchd load helper agent `agent` ([`Agent::helper`], job `label`)
 /// again when its job runs no process and runs a program outside the
 /// app's helper: launchd keeps a job as it was loaded, from a bundle
 /// before the agent moved into the helper, until the job is unloaded (at
-/// logout, or as it is unregistered).
+/// logout, or as it is unregistered). The job registered again keeps the
+/// old program's launch constraint, which [`renew`] then replaces.
 fn reload_moved(agent: &Agent, label: &str) -> Result<(), AgentError> {
 	let Some(description) = describe(label) else {
 		return Ok(());
@@ -78,7 +125,7 @@ fn reload_moved(agent: &Agent, label: &str) -> Result<(), AgentError> {
 			.parent()
 			.is_some_and(|dir| dir.ends_with(&helper))
 	});
-	if !moved || job_pid(&description).is_some() {
+	if !moved || job_field(&description, "pid").is_some() {
 		return Ok(());
 	}
 	tracing::info!(label, "launch agent predates the app's helper; registering it again");
@@ -160,7 +207,7 @@ fn enable(agent: &Agent) -> Result<String, AgentError> {
 /// The process launchd runs for job `label` of this user's login session;
 /// `None` when it runs none, or `launchctl` does not say.
 fn running_pid(label: &str) -> Option<u32> {
-	job_pid(&describe(label)?)
+	job_field(&describe(label)?, "pid")?.parse().ok()
 }
 
 /// `launchctl print`'s description of job `label` of this user's login
@@ -182,26 +229,71 @@ fn describe(label: &str) -> Option<String> {
 	Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// The `program = PATH` line of a `launchctl print` job description: the
-/// program launchd runs for it.
-fn job_program(description: &str) -> Option<&str> {
+/// The value of field `key` of a `launchctl print` job description: its
+/// `\tkey = value` line. Nested blocks' fields (a coalition's `state`)
+/// indent further and never match.
+fn job_field<'a>(description: &'a str, key: &str) -> Option<&'a str> {
 	description
 		.lines()
-		.find_map(|line| line.trim().strip_prefix("program = "))
+		.find_map(|line| {
+			line
+				.strip_prefix('\t')?
+				.strip_prefix(key)?
+				.strip_prefix(" = ")
+		})
 		.map(str::trim)
 }
 
-/// The `pid = N` line of a `launchctl print` job description: present while
-/// the job runs.
-fn job_pid(description: &str) -> Option<u32> {
-	description
-		.lines()
-		.find_map(|line| line.trim().strip_prefix("pid = "))
-		.and_then(|pid| pid.trim().parse().ok())
+/// The program of a `launchctl print` job description: its path in the
+/// app's bundle (`program identifier = PATH (mode: N)`, the `BundleProgram`
+/// launchd resolves at each spawn).
+fn job_program(description: &str) -> Option<&str> {
+	let program = job_field(description, "program identifier")?;
+	Some(
+		program
+			.rsplit_once(" (mode: ")
+			.map_or(program, |(path, _)| path),
+	)
+}
+
+/// What a `launchctl print` job description says of the spawn
+/// `launchctl kickstart` began.
+#[derive(Debug, PartialEq, Eq)]
+enum Spawn<'a> {
+	/// Still spawning: `xpcproxy` checks the program before running it.
+	Pending,
+	/// launchd ran the program (which may have exited since).
+	Ran,
+	/// The spawn failed, for the reason launchd gives
+	/// (`OS_REASON_CODESIGNING`: a launch constraint violation), else with
+	/// the exit code it gives (`78: EX_CONFIG`: a program it cannot find).
+	Failed(&'a str),
+}
+
+/// [`Spawn`] of job description `description`. A job still spawning shows
+/// the last spawn's `job state`, so only one past it tells this one's.
+fn spawn(description: &str) -> Spawn<'_> {
+	match job_field(description, "state") {
+		Some("xpcproxy" | "spawn scheduled") => Spawn::Pending,
+		_ if job_field(description, "job state") == Some("spawn failed") => Spawn::Failed(
+			job_field(description, "last exit reason")
+				.or_else(|| job_field(description, "last exit code"))
+				.unwrap_or("no reason given"),
+		),
+		_ => Spawn::Ran,
+	}
 }
 
 /// Has launchd start job `label` of this user's login session, unless it
-/// runs already.
+/// runs already, and waits until launchd ran its program or failed to.
+/// `launchctl kickstart` succeeds as the spawn begins, before launchd
+/// checks the program; one still spawning after [`SPAWN`] counts as
+/// started.
+///
+/// # Errors
+/// [`AgentError::Failed`] when `launchctl` cannot run, launchd has no such
+/// job, or the spawn failed (launchd's log says why: a launch constraint
+/// the program fails, a program it cannot find).
 fn kickstart(label: &str) -> Result<(), AgentError> {
 	let uid = stencil_sys::user::uid();
 	let output = Command::new("/bin/launchctl")
@@ -210,31 +302,74 @@ fn kickstart(label: &str) -> Result<(), AgentError> {
 		.stdin(Stdio::null())
 		.output()
 		.map_err(|error| AgentError::Failed(format!("cannot run launchctl: {error}")))?;
-	if output.status.success() {
-		tracing::debug!(label, "launch agent started");
-		return Ok(());
+	if !output.status.success() {
+		return Err(AgentError::Failed(format!(
+			"launchctl kickstart {label}: {}",
+			String::from_utf8_lossy(&output.stderr).trim()
+		)));
 	}
-	Err(AgentError::Failed(format!(
-		"launchctl kickstart {label}: {}",
-		String::from_utf8_lossy(&output.stderr).trim()
-	)))
+	let deadline = Instant::now() + SPAWN;
+	loop {
+		let description = describe(label)
+			.ok_or_else(|| AgentError::Failed(format!("launchd has no job {label}")))?;
+		match spawn(&description) {
+			Spawn::Pending if Instant::now() < deadline => thread::sleep(Duration::from_millis(5)),
+			Spawn::Pending | Spawn::Ran => break,
+			Spawn::Failed(why) => {
+				return Err(AgentError::Failed(format!("launchd could not start {label}: {why}")));
+			},
+		}
+	}
+	tracing::debug!(label, "launch agent started");
+	Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-	use super::{job_pid, job_program};
+	use super::{Spawn, job_field, job_program, spawn};
+
+	/// `launchctl print` of a job, `fields` at the top level after a
+	/// coalition block whose own `state` must not count.
+	fn job(fields: &str) -> String {
+		format!(
+			"gui/501/com.example.app.daemon = {{\n\tactive count = 0\n\tpath = (submitted by \
+			 smd.110)\n\ttype = Submitted\n\tresource coalition = {{\n\t\tID = 1290\n\t\tstate = \
+			 active\n\t}}\n\n\tprogram identifier = Contents/Helpers/Example \
+			 Daemon.app/Contents/MacOS/example (mode: 2)\n{fields}\tproperties = partial import | \
+			 resolve program | has LWCR\n}}\n"
+		)
+	}
 
 	#[test]
-	fn a_running_jobs_pid_is_read_and_a_stopped_one_has_none() {
-		let running = "gui/501/com.example.app.daemon = {\n\tactive count = 1\n\tpath = \
-		               /Applications/Example.app/Contents/Library/LaunchAgents/com.example.app.\
-		               daemon.plist\n\tstate = running\n\n\tprogram = \
-		               /Applications/Example.app/Contents/MacOS/example\n\tpid = 4242\n\timmediate \
-		               reason = speculative\n}\n";
-		assert_eq!(job_pid(running), Some(4242));
-		assert_eq!(job_program(running), Some("/Applications/Example.app/Contents/MacOS/example"));
-		let stopped = "gui/501/com.example.app.daemon = {\n\tactive count = 0\n\tstate = not \
-		               running\n\tlast exit code = 0\n}\n";
-		assert_eq!(job_pid(stopped), None);
+	fn a_spawn_counts_by_the_jobs_own_state_not_a_coalitions() {
+		let running = job("\tstate = running\n\tpid = 8951\n\tjob state = running\n");
+		assert_eq!(spawn(&running), Spawn::Ran);
+		assert_eq!(job_field(&running, "pid"), Some("8951"));
+		assert_eq!(
+			job_program(&running),
+			Some("Contents/Helpers/Example Daemon.app/Contents/MacOS/example")
+		);
+		let exited = job("\tstate = not running\n\tlast exit code = 0\n\tjob state = exited\n");
+		assert_eq!(spawn(&exited), Spawn::Ran);
+		assert_eq!(job_field(&exited, "pid"), None);
+	}
+
+	#[test]
+	fn a_failed_spawn_is_told_only_once_past_xpcproxy() {
+		// A launch constraint violation: `job state` keeps the last spawn's.
+		let checking = job(
+			"\tstate = xpcproxy\n\tpid = 8017\n\tlast exit code = 78: EX_CONFIG\n\tjob state = spawn \
+			 failed\n",
+		);
+		assert_eq!(spawn(&checking), Spawn::Pending);
+		let lost = job(
+			"\tstate = not running\n\tlast exit code = 78: EX_CONFIG\n\tjob state = spawn failed\n",
+		);
+		assert_eq!(spawn(&lost), Spawn::Failed("78: EX_CONFIG"));
+		let refused = job(
+			"\tstate = not running\n\tlast exit reason = OS_REASON_CODESIGNING\n\tjob state = spawn \
+			 failed\n",
+		);
+		assert_eq!(spawn(&refused), Spawn::Failed("OS_REASON_CODESIGNING"));
 	}
 }

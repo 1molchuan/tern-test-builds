@@ -142,15 +142,19 @@ pub enum AgentError {
 
 /// Has the system start the app's `agent`, registering it the first time.
 ///
-/// Returns once launchd started it or found it running (it may still be
-/// starting up). Blocks briefly: on macOS it asks `SMAppService`, then runs
-/// `launchctl kickstart`.
+/// Returns once launchd ran its program or found it running (the program
+/// may still be starting up). Blocks briefly: on macOS it asks
+/// `SMAppService`, then runs `launchctl kickstart` and watches
+/// `launchctl print` until the spawn settles (up to a second).
 ///
 /// # Errors
 /// [`AgentError::Unavailable`] off macOS and outside a bundle carrying the
 /// agent, [`AgentError::Disabled`] when the user turned it off,
 /// [`AgentError::Failed`] when registering or starting it fails. The app
-/// then starts the helper itself.
+/// then starts the helper itself. A job launchd failed to spawn (one whose
+/// recorded launch constraint the program no longer meets, as after the
+/// agent moved into the helper) is registered again in the background for
+/// the next start (macOS).
 #[cfg_attr(
 	not(target_os = "macos"),
 	expect(clippy::missing_const_for_fn, reason = "the macOS body asks the system")

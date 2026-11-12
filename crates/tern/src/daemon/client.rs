@@ -2755,7 +2755,8 @@ impl Client {
 	/// giving it `within` to answer, taking the key as `attach` says.
 	///
 	/// # Errors
-	/// When it never answers.
+	/// When it never answers: no socket (the daemon never started) or the
+	/// last attempt's error.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn await_daemon(
 		socket: &Path,
@@ -2767,7 +2768,12 @@ impl Client {
 		loop {
 			match Self::connect_window(socket, window, attach) {
 				Ok(attached) => return Ok(attached),
-				Err(error) if Instant::now() >= deadline => return Err(error.to_string()),
+				Err(error) if Instant::now() >= deadline => {
+					return Err(match error.kind() {
+						io::ErrorKind::NotFound => "the session daemon did not start".into(),
+						_ => format!("the session daemon did not answer: {error}"),
+					});
+				},
 				Err(_) => thread::sleep(Duration::from_millis(5)),
 			}
 		}

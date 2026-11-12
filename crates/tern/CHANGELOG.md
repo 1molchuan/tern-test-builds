@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- On macOS, Tern no longer opens with "Ephemeral: No such file or directory" and without your sessions after the Mac restarts
+
 ## 0.9.17
 
 ### Breaking Changes
