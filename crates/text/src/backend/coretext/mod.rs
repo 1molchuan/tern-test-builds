@@ -416,7 +416,7 @@ static FAMILIES: parking_lot::Mutex<Option<(u64, FxHashMap<String, String>)>> =
 /// Lists the installed families now (on the caller's thread), so the first
 /// text layout finds them listed.
 pub fn prefetch_families() {
-	families_now();
+	drop(families_now());
 }
 
 /// [`FAMILIES`], listed again when fonts were installed since.

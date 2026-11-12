@@ -583,7 +583,7 @@ struct DescendantEntry {
 }
 
 /// The list a descendant entry goes in ([`AncestorDeps::descendant_seen`]).
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum DescendantKey {
 	Class(Atom),
 	Attr(Atom),
