@@ -26,6 +26,10 @@
 	</array>
 	<key>MinimumOSVersion</key>
 	<string>16.0</string>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>arm64</string>
+	</array>
 	<key>UIDeviceFamily</key>
 	<array>
 		<integer>1</integer>
