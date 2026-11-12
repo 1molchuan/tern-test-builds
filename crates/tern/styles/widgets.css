@@ -283,9 +283,9 @@
 	border-radius: 2px;
 }
 
-/* ---------- the editor: the bar lifts over a scrim, its row wears a dashed
-   accent outline, each widget a remove button and a grab; an empty bar
-   says what to do. Blanks and spaces show (dashed) to be moved or
+/* ---------- the editor: the bar lifts over a scrim, its row wears a faint
+   dashed accent outline, each widget a remove button and a grab; an empty
+   bar says what to do. Blanks and flexible spaces show, to be moved or
    removed. */
 .wg-scrim {
 	position: fixed;
@@ -296,12 +296,13 @@
 html.tn-widgets #widgetbar.editing {
 	z-index: 41;
 	background: rgb(from var(--panel) r g b / 1);
+	pointer-events: auto;
 	.wg-row {
-		margin: 3px -8px;
+		margin: 0 -8px;
 		padding: 0 8px;
-		border: 1.5px dashed rgb(from var(--accent) r g b / 0.7);
-		border-radius: 9px;
-		background: rgb(from var(--accent) r g b / 0.05);
+		border: 1px dashed rgb(from var(--accent) r g b / 0.35);
+		border-radius: 4px;
+		background: rgb(from var(--accent) r g b / 0.03);
 	}
 	.wg {
 		cursor: grab;
@@ -309,12 +310,6 @@ html.tn-widgets #widgetbar.editing {
 		&.blank {
 			display: inline-flex;
 			opacity: 0.55;
-		}
-		&[data-widget='spacer'] {
-			min-width: 44px;
-			height: 12px;
-			border-radius: 4px;
-			background: var(--l1);
 		}
 		&:hover {
 			box-shadow: inset 0 0 0 20px var(--l1);
@@ -344,12 +339,47 @@ html.tn-widgets #widgetbar.editing {
 		display: none;
 	}
 }
-/* a tile's drop gap in the row */
+/* a flexible space in the editor, on its tile and lifted: a dimension line
+   across the room it takes, a tick at each end */
+:where(#widgetbar.editing, .wg-pv, .wg-ghost) .wg[data-widget='spacer'],
+.wg-gap.flex {
+	--wg-dim: var(--l4);
+	min-width: 44px;
+	height: 10px;
+	border-radius: 0;
+	&::before,
+	&::after {
+		content: '';
+		position: absolute;
+		left: var(--wg-dim-in, 0px);
+		right: var(--wg-dim-in, 0px);
+		top: 50%;
+	}
+	&::before {
+		height: 10px;
+		margin-top: -5px;
+		border-left: 1px solid var(--wg-dim);
+		border-right: 1px solid var(--wg-dim);
+	}
+	&::after {
+		height: 1px;
+		margin-top: -0.5px;
+		background: var(--wg-dim);
+	}
+}
+/* a tile's drop gap in the row; a flexible space's takes the room it will,
+   drawn as the space in the accent */
 .wg-gap {
+	position: relative;
 	flex: none;
 	height: 18px;
 	border-radius: 6px;
 	background: rgb(from var(--accent) r g b / 0.16);
+	&.flex {
+		--wg-dim: var(--accent);
+		flex: 1;
+		background: none;
+	}
 }
 /* the remove button: a small disc on the widget's top-left corner, kept
    inside the bar (its retained fragment clips at the bar's edge) */
@@ -514,9 +544,6 @@ html.tn-widgets #widgetbar.editing {
 		}
 		&[data-widget='spacer'] {
 			flex: 1;
-			height: 12px;
-			border-radius: 4px;
-			background: var(--l1);
 		}
 	}
 }
@@ -537,14 +564,17 @@ html.tn-widgets #widgetbar.editing {
 	white-space: nowrap;
 }
 
-/* ---------- the lifted copy: the widget on a glass chip, following the
-   pointer (placed by an inline transform, in window px), faded and struck
-   while it would be removed */
+/* ---------- the lifted copy: the widget as a card, the popover's color
+   whole (glass would let the widgets it passes show through), riding the
+   bar's row as a lifted tab does and following the pointer off it (placed
+   by an inline transform, in window px), faded and struck while it would
+   be removed. Pills and outlines lift as capsules */
 .wg-ghost {
 	position: fixed;
 	left: 0;
 	top: 0;
 	z-index: 50;
+	display: flex;
 	pointer-events: none;
 	> .wg {
 		zoom: var(--tn-zoom, 1);
@@ -553,10 +583,13 @@ html.tn-widgets #widgetbar.editing {
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
 		color: var(--t2);
-		background: var(--pop-glass, var(--pop-bg));
+		background: rgb(from var(--pop-bg) r g b / 1);
 		box-shadow: var(--pop-shadow);
 		&[data-widget='spacer'] {
+			--wg-dim-in: 6px;
 			width: 44px;
+			height: 20px;
+			border-radius: 6px;
 		}
 		&.blank {
 			display: inline-flex;
@@ -566,6 +599,11 @@ html.tn-widgets #widgetbar.editing {
 		opacity: 0.5;
 		text-decoration: line-through;
 	}
+}
+html:is(.tn-wl-pills, .tn-wl-outline) .wg-ghost > .wg:not([data-widget='spacer']) {
+	height: 22px;
+	padding: 0 9px;
+	border-radius: 999px;
 }
 
 /* ---------- the bar's looks (html.tn-wl-*: Settings › Appearance › Widget
@@ -588,7 +626,7 @@ html.tn-wl-outline #widgetbar {
 		border-radius: 999px;
 	}
 	/* a tile's drop gap: its preview's width plus the capsule's padding */
-	.wg-gap {
+	.wg-gap:not(.flex) {
 		height: 22px;
 		padding: 0 9px;
 		border-radius: 999px;

@@ -69,6 +69,9 @@ html.dense-islands {
 
 /* ---------- islands */
 html.dense-islands {
+	/* the cards' feet over the widget bar (layouts.css): the stage's gap
+	   below them and the pane's own (studio.css keeps both) */
+	--tn-wg-gutter: calc(2 * var(--tn-island-gap));
 	#panel {
 		background: transparent;
 	}
@@ -89,6 +92,10 @@ html.dense-islands {
 	}
 	.tn-pane {
 		padding: var(--tn-island-gap);
+	}
+	/* tiles' panel keeps its own inset above the window's foot too */
+	&.lay-tiles {
+		--tn-wg-gutter: calc(var(--tn-tile-gap) + 2 * var(--tn-island-gap));
 	}
 	.tn-body {
 		overflow: hidden;

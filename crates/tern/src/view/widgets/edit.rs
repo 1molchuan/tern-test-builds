@@ -7,10 +7,12 @@
 //!
 //! - Drag a tile into the bar, or click it (⏎ / Space) to add it at the bar's
 //!   end. A widget already in the bar dims in the gallery; spaces come in any
-//!   number.
-//! - Drag a widget along the bar to move it: the others make way (FLIP on
-//!   [`TAB_SPRING`]) and a lifted copy follows the pointer (`.wg-ghost`). Drag
-//!   it out of the bar to remove it, or press its `×`.
+//!   number, each drawn as the room it takes, and the gap a space's tile opens
+//!   takes that room already.
+//! - Drag a widget along the bar to move it: a lifted copy (`.wg-ghost`) rides
+//!   the row as a dragged tab does, and the others make way (FLIP on
+//!   [`TAB_SPRING`]) as it crosses their middle. Pull it up out of the bar to
+//!   remove it, or press its `×`.
 //! - Click a widget (⏎ / Space) for its menu: its styles, Remove. With keyboard
 //!   focus on it, ⌫ removes it and ⌥← / ⌥→ move it.
 //! - The header's picker sets the bar's look (plain, pills, outline, divided),
@@ -43,9 +45,12 @@ use crate::widgets::{Builtin, Group, Look, Placed, plugin_id, usage_id};
 
 /// Pointer travel (px) before a press on a tile or a widget lifts it.
 const THRESHOLD: f32 = 4.0;
-/// How far above or below the bar (px at the bar's zoom) a lifted widget
-/// still drops into it.
+/// How far above the bar's row (px at the bar's zoom) a lifted widget still
+/// drops into it.
 const REACH: f32 = 30.0;
+/// How far (px at the bar's zoom) a lifted widget riding the row may travel
+/// past either of its ends (a tab's `OVERDRAG`).
+const OVERDRAG: f32 = 8.0;
 /// How long the gallery takes to rise, and to go (ms).
 const RISE_MS: f64 = 260.0;
 /// See [`RISE_MS`].
@@ -108,24 +113,21 @@ enum Held {
 /// A press on a tile or a widget, and once it lifted, the drag.
 struct Press {
 	/// What it holds.
-	held:    Held,
+	held:  Held,
 	/// The pointer now (window px).
-	at:      [f32; 2],
+	at:    [f32; 2],
 	/// The armed press.
-	arm:     Arm,
+	arm:   Arm,
 	/// The lifted copy following the pointer (`.wg-ghost`) and its `.wg`.
-	ghost:   Option<(NodeId, NodeId)>,
+	ghost: Option<(NodeId, NodeId)>,
 	/// Where the pointer holds the copy, from its top left (window px).
-	grab:    [f32; 2],
+	grab:  [f32; 2],
 	/// The copy's size (window px).
-	size:    [f32; 2],
-	/// The other widgets' centers along the bar as they stood at the lift
-	/// (window px), in order.
-	centers: Vec<f32>,
+	size:  [f32; 2],
 	/// Where it would drop among the other widgets; `None`: out of the bar.
-	to:      Option<usize>,
+	to:    Option<usize>,
 	/// A tile's drag: the gap that opens where it would drop.
-	gap:     Option<NodeId>,
+	gap:   Option<NodeId>,
 }
 
 /// Whether the editor is open.
@@ -670,7 +672,6 @@ fn press(app: &mut Tern, held: Held, ev: &Event) {
 			ghost: None,
 			grab: [0.0, 0.0],
 			size: [0.0, 0.0],
-			centers: Vec::new(),
 			to: None,
 			gap: None,
 		});
@@ -707,9 +708,20 @@ fn source(app: &Tern, held: Held) -> Option<(NodeId, Option<&Face>)> {
 	}
 }
 
-/// Lifts the pressed widget: a copy rises under the pointer, a widget in
-/// the bar leaves its place as a gap, and the bar measures where the others
-/// stand.
+/// The bar's widgets but the held one, in order.
+fn others(app: &Tern, held: Held) -> Vec<NodeId> {
+	app.widgets
+		.slots
+		.iter()
+		.filter(|s| held != Held::Slot(s.key))
+		.map(|s| s.root)
+		.collect()
+}
+
+/// Lifts the pressed widget: a copy rises under the pointer and a widget in
+/// the bar leaves its place as a gap; a tile readies the gap its widget
+/// will open, as wide as its preview (a flexible space's takes the room it
+/// will).
 fn lift(app: &mut Tern) {
 	let Some(held) = app
 		.widgets
@@ -733,17 +745,8 @@ fn lift(app: &mut Tern) {
 			.unwrap_or_default()
 	};
 	let (widget, style) = (attr(app, "data-widget"), attr(app, "data-style"));
+	let flex = widget == Builtin::Spacer.id();
 	let rect = app.ui.rect(node);
-	let centers: Vec<f32> = app
-		.widgets
-		.slots
-		.iter()
-		.filter(|s| held != Held::Slot(s.key))
-		.map(|s| {
-			let r = app.ui.rect(s.root);
-			r.x + r.w / 2.0
-		})
-		.collect();
 	let to = match held {
 		Held::Slot(key) => index_of(app, key),
 		Held::Tile(_) => None,
@@ -764,59 +767,92 @@ fn lift(app: &mut Tern) {
 		Held::Tile(_) => {
 			let row = app.widgets.row;
 			let gap = ui!(ui, row => <span class="wg-gap" style="display:none"/>).root;
-			let zoom = ui.current_zoom(row).max(0.01);
-			ui.style(gap)
-				.set(Property::Width, Length::Px(rect.w / zoom));
+			if flex {
+				ui.add_class(gap, "flex");
+			} else {
+				let zoom = ui.current_zoom(row).max(0.01);
+				ui.style(gap)
+					.set(Property::Width, Length::Px(rect.w / zoom));
+			}
 			Some(gap)
 		},
 	};
+	let size = app.ui.rect(g.view);
 	let Some(p) = app.widgets.editor.as_mut().and_then(|e| e.press.as_mut()) else {
 		return;
 	};
 	p.grab = [p.at[0] - rect.x, p.at[1] - rect.y];
-	p.size = [rect.w, rect.h];
+	p.size = [size.w, size.h];
 	p.ghost = Some((g.root, g.view));
-	p.centers = centers;
 	p.to = to;
 	p.gap = gap;
 }
 
 /// Moves the copy with the pointer and, when where it would drop changed,
 /// makes way there in the bar (or closes its gap once it is out of it).
+///
+/// Over the bar's row, or within [`REACH`] above it, the copy rides the row
+/// as a lifted tab does: centered on it, its middle within [`OVERDRAG`] of
+/// the widgets' ends (the gap it opened included). It drops past the middle
+/// of every widget it crossed as the bar shows them now, so a gap moves on
+/// only once the copy crosses the widget beside it. Higher, it follows the
+/// pointer out of the bar.
 fn place(app: &mut Tern) {
-	let bar = app.widgets.bar;
-	let r = app.ui.rect(bar);
-	let zoom = app.ui.current_zoom(bar);
+	let row = app.widgets.row;
+	let r = app.ui.rect(row);
+	let zoom = app.ui.current_zoom(row);
 	let Some(p) = app.widgets.editor.as_ref().and_then(|e| e.press.as_ref()) else {
 		return;
 	};
 	let Some((ghost, _)) = p.ghost else {
 		return;
 	};
-	let [x, y] = [p.at[0] - p.grab[0], p.at[1] - p.grab[1]];
+	let (held, gap, prev, [w, h]) = (p.held, p.gap, p.to, p.size);
+	let over = p.at[1] >= r.y - REACH * zoom;
+	let free = [p.at[0] - p.grab[0], p.at[1] - p.grab[1]];
+	// Each other widget's start and width along the row as laid out (window
+	// px), and the room the copy leaves or opens.
+	let ui = &app.ui;
+	let span = |n: NodeId| (r.x + ui.offset_in(n, row)[0], ui.box_size(n).w);
+	let spans: Vec<(f32, f32)> = others(app, held).into_iter().map(span).collect();
+	let room = match held {
+		Held::Slot(key) => index_of(app, key).map(|i| app.widgets.slots[i].root),
+		Held::Tile(_) => gap,
+	}
+	.map(span);
+	let [x, y] = if over {
+		let (lo, hi) = spans
+			.iter()
+			.chain(&room)
+			.filter(|&&(_, len)| len > 0.0)
+			.fold(None, |ends, &(at, len)| match ends {
+				None => Some((at, at + len)),
+				Some((lo, hi)) => Some((f32::min(lo, at), f32::max(hi, at + len))),
+			})
+			.unwrap_or((r.x, r.x + r.w));
+		let reach = OVERDRAG * zoom;
+		let center = (free[0] + w / 2.0).clamp(lo - reach, hi + reach);
+		[center - w / 2.0, r.y + (r.h - h) / 2.0]
+	} else {
+		free
+	};
+	let center = x + w / 2.0;
+	let to = over.then(|| {
+		spans
+			.iter()
+			.filter(|&&(at, len)| at + len / 2.0 < center)
+			.count()
+	});
 	app.ui
 		.style(ghost)
 		.text(Property::Transform, &translate(f64::from(x), f64::from(y)));
-	// Only rising off the bar takes a widget out: past either end it drops
-	// at that end.
-	let over = p.at[1] >= r.y - REACH * zoom;
-	let center = x + p.size[0] / 2.0;
-	let to = over.then(|| p.centers.iter().filter(|&&c| c < center).count());
-	app.ui.toggle_class(ghost, "out", to.is_none());
-	if to == p.to {
+	app.ui.toggle_class(ghost, "out", !over);
+	if to == prev {
 		return;
 	}
-	let held = p.held;
-	let gap = p.gap;
 	flip(app, |app| {
 		let row = app.widgets.row;
-		let others: Vec<NodeId> = app
-			.widgets
-			.slots
-			.iter()
-			.filter(|s| held != Held::Slot(s.key))
-			.map(|s| s.root)
-			.collect();
+		let others = others(app, held);
 		let before = to.map(|t| others.get(t).copied().unwrap_or(app.widgets.empty));
 		let node = match held {
 			Held::Slot(key) => index_of(app, key).map(|i| app.widgets.slots[i].root),
