@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.17
+
 ### Breaking Changes
 
 - Plugin stylesheets: `#statusline .sl-plugin` is now `#widgetbar .wg-seg`
