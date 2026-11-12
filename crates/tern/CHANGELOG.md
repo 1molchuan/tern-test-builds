@@ -13,62 +13,61 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Breaking Changes
+
+- Plugin stylesheets: `#statusline .sl-plugin` is now `#widgetbar .wg-seg`
+
 ### Added
 
-- **Quick terminal**: a hotkey (Settings › Keyboard › Global hotkeys) brings up a terminal of its own over any app, even full-screen ones, on the screen under the pointer; Drop hangs it from the top of the screen at the size you drag it to, Summon opens one line that grows with the output, and ⌘⏎ (Ctrl+Alt+Enter) keeps it as a tab in your main window. Its programs keep running while it's hidden (macOS and Windows; anywhere, `tern quick` shows and hides it)
-- **Tern in the menu bar**: while sessions run, even with no window open, an icon shows what is working and what needs you; its menu jumps to a waiting pane, opens Tern and stops the sessions (macOS menu bar, Windows and KDE system trays; Settings › Sessions turns it off)
-- `tern daemon stop` ends every running program and the sessions' background process; the sessions come back the next time Tern starts
-- **ovnfs checkouts**: a repository's checkouts show in its git block and the Refs tab as working trees, with their branch, commits and uncommitted changes, instead of one remote each
-- **Widgets**: a bar along the window's foot holds the widgets you pick: the focused pane's directory, branch and last command, CPU, memory, GPU, disk, network and load, your AI providers' usage limits from omp, the agents at work, a clock and plugins' widgets, each in styles of its own (hover one in the widget's right-click menu to preview it). Rest the pointer on a widget, or click it, for its card: every AI account's limits side by side, the busiest processes, the branch's latest commits, a month calendar and more. The bar sits plain, in pills, outlined or divided (Settings › Appearance › Widget bar style). Edit widgets… (palette, a right-click on the bar, Settings › Appearance) opens it to drag widgets in, along and out
-- Plugins add widgets to the bar with `tern.chrome.widget`
-- Plugin stylesheets take `conic-gradient()` and `repeating-conic-gradient()`
+- **Quick terminal**: a global hotkey (Settings › Keyboard › Global hotkeys) brings a terminal over any app, even full-screen ones; ⌘⏎ (Ctrl+Alt+Enter) keeps it as a tab (macOS and Windows; `tern quick` anywhere)
+- **Widget bar**: widgets of your choice along the window's foot: directory, branch, system meters, AI usage limits, agents, clock and plugins; hover one for details (palette › Edit widgets…)
+- **Tern in the menu bar**: an icon shows running sessions and the ones that need you, even with no window open (macOS menu bar, Windows and KDE trays; Settings › Sessions)
+- `tern daemon stop` ends every session and its programs; sessions come back the next time Tern starts
+- ovnfs checkouts show as working trees in git blocks and the Refs tab
+- Plugins: bar widgets with `tern.chrome.widget`; `conic-gradient()` and `repeating-conic-gradient()` in stylesheets
 
 #### iOS & Android
 
-- **Notifications while Tern is closed**: an agent on a connected computer that starts waiting for you notifies your phone even when Tern isn't open; tap it to go to its pane (Settings › Agents › Notifications)
-- **Live Activity**: while agents on a connected computer work, the Lock Screen shows what they are doing and tells you when one needs you; Allow or Deny right there (iPhone: also in the Dynamic Island; Android: an ongoing notification, a Live Update on Android 16; Settings › Agents › Notifications › Live Activity)
-- Your phone stays quiet while you are using the computer the agents run on: notifications and the Live Activity wait until a minute after you leave it (macOS and Windows hosts)
-- Android: notifications for agents that need you and for finished turns, each kind with its own channel in the system's notification settings
+- **Notifications while Tern is closed**: an agent waiting for you notifies your iPhone; tap to open its pane (Settings › Agents › Notifications)
+- **Live Activity**: what your agents are doing, with Allow and Deny, on the iPhone's Lock Screen and Dynamic Island
+- Your phone stays quiet while you use the computer and hears about waiting agents a minute after you leave (macOS and Windows hosts)
+- Android: notifications for agents that need you and for finished turns, each with its own channel
 
 ### Changed
 
-- **Settings window**: Settings (⌘, or the new gear at the top right) opens over your terminals with every page named down its side, instead of a strip of icons at the right edge; hold a theme, or the eye at its top corner, to see through it to the terminals (computers and iPad)
-- The status line is now the widget bar: if you had it on, its widgets are already in place, and Show status line in the palette is Edit widgets…
+- **Settings window**: Settings (⌘, or the gear at the top right) opens over your terminals with its pages listed down the side; hold a theme to preview it (computers and iPad)
+- The status line is now the widget bar, with your segments carried over
 
 #### omp & agent chats
 
-- **A new chat opens on the horizon**: a taller composer starts in the middle of the pane under omp's logo, over a glow in omp's colors that shifts with each character you type, on a lit line across the pane, with startup warnings under it; when you send your first message it glides down to the bottom (Reader chat style)
-- **Bash previews follow along**: a long command's preview keeps the line being written, then the running line, in sight, with the loops and ifs around it pinned on top; Expand shows it all
-- A folded bash run shows one Expand button, sitting on the line between the command and its output, instead of one under the command and another over the output
+- New chats start with the composer mid-pane; it glides down once you send (Reader chat style)
+- Long bash previews follow the line being written or run, with the enclosing loops and ifs pinned on top
+- Folded bash runs show one Expand button instead of two
 
 #### macOS
 
-- Tern takes half the download and disk space it did in 0.9.16: its background app, Tern Daemon, now shares Tern's copy of the app instead of carrying its own
+- Half the download and disk size of 0.9.16
 
 ### Fixed
 
-- Tern no longer crashes when a file open in a pane changes on disk, in another pane or on the remote computer
-- Editing rendered Markdown no longer crashes when a key deletes text while an input method (Japanese, Chinese, Korean) is composing
+- No more crashes when a file open in a pane changes on disk, in another pane or on a remote computer
+- No more crashes editing rendered Markdown while composing Japanese, Chinese or Korean text
 
 #### Carly
 
-- A long question in Carly's field stays on one line and scrolls like a text box instead of wrapping out of sight
-- Carly's card no longer leaves an empty gap above a message shown on its own
-- Stopping Carly's voice while it is still connecting no longer shows an error, and a voice that fails to start says why
+- Long questions scroll on one line instead of wrapping out of sight
+- No empty gap above a message shown on its own
+- Stopping the voice while it connects no longer shows an error; a voice that fails to start says why
 
 #### omp & agent chats
 
-- The menu beside a bash command's Raw/Pseudo switch (layers, Split, Inspect) opens under it instead of doing nothing
-- A bash command no longer shows dimmed while it is still streaming in
-- The caret in a question form's text field spans the whole line of text instead of sitting high and stopping at the baseline
+- The menu beside a bash command's Raw/Pseudo switch now opens
+- Streaming bash commands no longer look dimmed
+- The caret in question forms spans the full line height
 
 #### Windows
 
-- Tern and its remote sessions no longer crash when Windows runs short of system resources
-
-### Breaking Changes
-
-- Plugin style sheets that styled status segments with `#statusline .sl-plugin` now target `#widgetbar .wg-seg`; the segments show in the bar's Plugin segments widget
+- No more crashes when Windows runs short of system resources
 
 ## 0.9.16
 
