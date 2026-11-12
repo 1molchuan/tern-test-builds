@@ -210,7 +210,7 @@ fn each_declaration<'a>(input: &CascadeInput<'a>, mut f: impl FnMut(Item<'a>)) {
 			hints.iter().for_each(&mut decl);
 		}
 		m.rule
-			.declarations
+			.declarations()
 			.iter()
 			.filter(|d| !d.important)
 			.for_each(&mut decl);
@@ -241,7 +241,7 @@ fn each_declaration<'a>(input: &CascadeInput<'a>, mut f: impl FnMut(Item<'a>)) {
 		}
 		for m in rank.iter().filter(|m| m.pseudo == input.pseudo) {
 			m.rule
-				.declarations
+				.declarations()
 				.iter()
 				.filter(|d| d.important)
 				.for_each(&mut decl);

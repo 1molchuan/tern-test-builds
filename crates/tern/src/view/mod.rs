@@ -1612,12 +1612,41 @@ mod tests {
 		assert!(!super::plugin_scheme("file:///tmp/tern-x"));
 	}
 
+	/// Every sheet Tern adds parses without errors, and parses the same with
+	/// its declarations deferred to their rule's first match, as
+	/// `Document::add_compiled` registers it.
 	#[test]
 	fn stylesheets_parse() {
+		use stencil_ui::css::{StyleRule, parse_stylesheet, parse_stylesheet_deferred};
+
 		<super::Tern as stencil_window::App>::register_plugins();
-		for sheet in super::SHEETS.iter().chain(stencil_editor::SHEETS) {
-			let (_, errors) = stencil_ui::css::parse_stylesheet(sheet.css, sheet.name);
-			assert!(errors.is_empty(), "{}: {errors:?}", sheet.name);
+		let packs = [&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT];
+		let sheets = packs
+			.iter()
+			.flat_map(|pack| pack.tokens)
+			.chain([&stencil_kit::sheets::BASE])
+			.chain(packs.iter().flat_map(|pack| pack.skins))
+			.chain(stencil_kit::SHEETS)
+			.chain(stencil_markdown_view::SHEETS)
+			.chain([&stencil_termview::SHEET])
+			.chain(stencil_surface::SHEETS)
+			.chain(super::SHEETS)
+			.chain(stencil_editor::SHEETS);
+		for sheet in sheets {
+			let name = sheet.name;
+			let (eager, errors) = parse_stylesheet(sheet.css, name);
+			assert!(errors.is_empty(), "{name}: {errors:?}");
+			let (deferred, errors) = parse_stylesheet_deferred(sheet.css, name);
+			assert!(errors.is_empty(), "{name}: {errors:?}");
+			assert_eq!(eager.rules.len(), deferred.rules.len(), "{name}");
+			for (eager, rule) in eager.rules.iter().zip(deferred.rules) {
+				let (declarations, errors) = rule.declarations.parse(sheet.css, name);
+				assert!(errors.is_empty(), "{name}: {errors:?}");
+				let StyleRule { selectors, media, layer, line, column, .. } = rule;
+				let rule = StyleRule { selectors, declarations, media, layer, line, column };
+				assert_eq!(eager, &rule, "{name}");
+			}
+			assert_eq!(eager.keyframes, deferred.keyframes, "{name}");
 		}
 	}
 }

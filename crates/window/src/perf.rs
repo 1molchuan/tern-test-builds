@@ -639,9 +639,10 @@ impl Perf {
 	/// marks (`startup`) and writes the log out, prints `startup {…}` with
 	/// `STENCIL_PERF` set and, after [`exit_when_interactive`], prints the
 	/// marks to stdout and exits.
-	pub fn turn(&mut self) {
+	/// Returns whether this call made the launch interactive.
+	pub fn turn(&mut self) -> bool {
 		if self.count == 0 || self.interactive {
-			return;
+			return false;
 		}
 		self.interactive = true;
 		launch_mark("interactive");
@@ -660,6 +661,7 @@ impl Perf {
 			println!("{marks}");
 			std::process::exit(0);
 		}
+		true
 	}
 
 	/// Starts counting the frames after now (`perf mark`).

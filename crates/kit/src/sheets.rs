@@ -69,8 +69,9 @@ pub const SHEETS: &[Sheet] = &[
 /// Adds `sheets` to `ui` in order, after every sheet so far.
 ///
 /// # Panics
-/// In debug builds, if a sheet has parse errors (the crates' parse tests
-/// catch them first).
+/// In debug builds, if a sheet's rules have parse errors; a declaration's
+/// panics when its rule first matches ([`stencil_ui::Document::add_compiled`]).
+/// The crates' parse tests catch both first.
 pub fn add_sheets<A: 'static>(ui: &mut stencil_ui::Ui<A>, sheets: &[Sheet]) {
 	let _span = tracing::debug_span!("add_sheets", count = sheets.len()).entered();
 	for sheet in sheets {

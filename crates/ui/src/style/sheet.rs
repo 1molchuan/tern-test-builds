@@ -1,7 +1,8 @@
 //! Stylesheet registry and the rule index.
 
 use std::{
-	cell::Cell,
+	borrow::Cow,
+	cell::{Cell, OnceCell},
 	path::{Component, Path, PathBuf},
 	rc::Rc,
 };
@@ -197,33 +198,122 @@ pub(super) const fn above_hints(rank: u32) -> bool {
 #[derive(Debug)]
 pub(super) struct Rule {
 	/// Compiled selector list.
-	pub selectors:    Box<[CompiledSelector]>,
+	pub selectors: Box<[CompiledSelector]>,
 	/// The selector list as parsed (nested rules' `&` resolved), parallel to
 	/// `selectors`: what [`Document::cascade`] shows.
-	pub source:       Vec<css::Selector>,
-	/// Declarations in source order.
-	pub declarations: Box<[Declaration]>,
+	pub source:    Vec<css::Selector>,
+	/// Its declarations: parsed at registration, or a compiled sheet's from
+	/// the sheet's text when first needed ([`Rule::declarations`]).
+	parsed:        OnceCell<Parsed>,
+	/// Where a compiled sheet's rule's declarations are, until parsed.
+	deferred:      Option<Lazy>,
+	/// What its declarations declare is in [`Styles`] ([`note`]): from
+	/// registration, or a compiled sheet's rule's first match.
+	noted:         Cell<bool>,
 	/// Enclosing `@media` condition.
-	pub media:        Option<MediaQuery>,
+	pub media:     Option<MediaQuery>,
 	/// Origin.
-	pub origin:       SheetOrigin,
+	pub origin:    SheetOrigin,
 	/// Its cascade layer: an index into its sheet's
 	/// [`SheetRecord::layers`] (`None`: unlayered).
-	pub layer:        Option<u32>,
+	pub layer:     Option<u32>,
 	/// Cascade rank: origin, then layer position ([`SheetOrigin::rank`]);
 	/// [`order_layers`] updates it when layers come or go.
-	pub rank:         Cell<u32>,
+	pub rank:      Cell<u32>,
 	/// The sheet's cascade slot ([`SheetRecord::slot`]).
-	pub sheet:        u32,
+	pub sheet:     u32,
 	/// Source line within the sheet.
-	pub line:         u32,
+	pub line:      u32,
 	/// Column tie-break.
-	pub column:       u32,
-	/// Whether the rule declares `content`.
-	pub has_content:  bool,
+	pub column:    u32,
+}
+
+/// A rule's parsed declarations.
+#[derive(Debug)]
+struct Parsed {
+	/// In source order.
+	declarations: Box<[Declaration]>,
+	/// One declares `content` (or `all`).
+	has_content:  bool,
+}
+
+impl Parsed {
+	/// `declarations` of a rule of `origin` (an override's all count as
+	/// `!important`).
+	fn new(mut declarations: Vec<Declaration>, origin: SheetOrigin) -> Self {
+		if origin == SheetOrigin::Override {
+			for d in &mut declarations {
+				d.important = true;
+			}
+		}
+		let has_content = declarations
+			.iter()
+			.any(|d| matches!(d.property, Property::Content | Property::All));
+		Self { declarations: declarations.into_boxed_slice(), has_content }
+	}
+}
+
+/// Where a compiled sheet's rule's declarations are: the sheet's own
+/// embedded text, so nothing is copied before they are parsed.
+struct Lazy {
+	/// The sheet's name, for errors.
+	name: &'static str,
+	/// The sheet's text.
+	css:  &'static str,
+	/// The declarations' place in it.
+	at:   css::Deferred,
+}
+
+impl std::fmt::Debug for Lazy {
+	/// The sheet and the place, not the sheet's whole text.
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Lazy")
+			.field("name", &self.name)
+			.field("at", &self.at)
+			.finish()
+	}
+}
+
+/// A rule's declarations as [`add_parsed`] files them.
+enum Body {
+	/// Parsed with the sheet.
+	Parsed(Vec<Declaration>),
+	/// Left in a compiled sheet's text.
+	Deferred(Lazy),
 }
 
 impl Rule {
+	/// Its declarations in source order, parsed now if they waited in a
+	/// compiled sheet's text (whose errors are logged then; the sheets'
+	/// tests catch them first).
+	///
+	/// # Panics
+	/// In debug builds, when a compiled sheet's declarations have errors.
+	pub(super) fn declarations(&self) -> &[Declaration] {
+		&self.parsed().declarations
+	}
+
+	/// Whether it declares `content` (or `all`).
+	pub(super) fn has_content(&self) -> bool {
+		self.parsed().has_content
+	}
+
+	/// [`Self::declarations`] and what follows from them.
+	fn parsed(&self) -> &Parsed {
+		self.parsed.get_or_init(|| {
+			let Lazy { name, css, at } = self
+				.deferred
+				.as_ref()
+				.expect("a rule's declarations were parsed or deferred");
+			let (declarations, errors) = at.parse(css, name);
+			if !errors.is_empty() {
+				tracing::warn!(sheet = name, count = errors.len(), "stylesheet has parse errors");
+			}
+			debug_assert!(errors.is_empty(), "stylesheet {name} has errors: {errors:?}");
+			Parsed::new(declarations, self.origin)
+		})
+	}
+
 	/// The cascade sort key below specificity: the sheet's slot, then the
 	/// rule's place in it (layers rank above specificity, [`Self::rank`]).
 	const fn position(&self) -> (u32, u32, u32) {
@@ -288,8 +378,9 @@ pub(super) struct SheetRecord {
 	pub origin:    SheetOrigin,
 	/// The cascade layers it declares, in order ([`css::Stylesheet::layers`]).
 	pub layers:    Vec<css::Layer>,
-	/// The text it was parsed from (before a scoped sheet's confinement).
-	pub source:    Rc<str>,
+	/// The text it was parsed from (before a scoped sheet's confinement); a
+	/// compiled sheet's is the binary's own.
+	pub source:    Cow<'static, str>,
 	/// The rules it registered.
 	pub rules:     Vec<Rc<Rule>>,
 	/// `@keyframes` it introduced (absent before it was added).
@@ -465,24 +556,52 @@ impl RuleIndex {
 	}
 }
 
-/// Parses the UA sheet into `styles`.
+/// Parses the UA sheet into `styles`, its declarations as rules first match
+/// ([`Rule::declarations`]).
 pub(super) fn load_user_agent(styles: &mut Styles) {
-	let (sheet, errors) = css::parse_stylesheet(UA.css, UA.name);
+	let (sheet, errors) = css::parse_stylesheet_deferred(UA.css, UA.name);
 	debug_assert!(errors.is_empty(), "UA stylesheet errors: {errors:?}");
-	add_parsed(styles, UA.name, UA.css, sheet, SheetOrigin::UserAgent, None, UA.file());
+	let deferred = |at| Body::Deferred(Lazy { name: UA.name, css: UA.css, at });
+	let (origin, file) = (SheetOrigin::UserAgent, UA.file());
+	add_parsed(styles, UA.name, UA.css.into(), sheet, origin, None, file, deferred);
 }
 
-/// Registers a sheet parsed from `source` (its rules and keyframes) as the
-/// record `name` in cascade slot `slot` (`None`: after every sheet so far),
-/// read from `file`.
-fn add_parsed(
+/// Records in `styles` what `rule`'s declarations declare (the extensions
+/// owning them, explicit `inherit`s), once: as it is registered, or as a
+/// compiled sheet's rule first matches. Only elements a rule matched can
+/// depend on what it declares, so its first match is soon enough.
+pub(super) fn note(styles: &Styles, rule: &Rule) {
+	if rule.noted.replace(true) {
+		return;
+	}
+	for declaration in rule.declarations() {
+		let owners = crate::extension::owning(declaration.property);
+		styles.declared.update(|declared| declared | owners);
+		if declaration.property.is_shorthand() || declaration.property == Property::Custom {
+			continue;
+		}
+		if matches!(declaration.value, DeclValue::Value(Value::Wide(css::CssWide::Inherit))) {
+			let i = declaration.property.index();
+			styles.explicit_inherit.update(|mut set| {
+				set[i / 64] |= 1 << (i % 64);
+				set
+			});
+		}
+	}
+}
+
+/// Registers a sheet parsed from `source` (its rules, their declarations
+/// as `body` files them, and keyframes) as the record `name` in cascade slot
+/// `slot` (`None`: after every sheet so far), read from `file`.
+fn add_parsed<D>(
 	styles: &mut Styles,
 	name: &str,
-	source: &str,
-	sheet: css::Stylesheet,
+	source: Cow<'static, str>,
+	sheet: css::Stylesheet<D>,
 	origin: SheetOrigin,
 	slot: Option<u32>,
 	file: Option<PathBuf>,
+	mut body: impl FnMut(D) -> Body,
 ) {
 	let slot = slot.unwrap_or_else(|| {
 		styles.sheet_count += 1;
@@ -495,7 +614,7 @@ fn add_parsed(
 		slot,
 		origin,
 		layers: sheet.layers,
-		source: source.into(),
+		source,
 		rules: Vec::new(),
 		keyframes: Vec::new(),
 	};
@@ -505,35 +624,22 @@ fn add_parsed(
 			.iter()
 			.map(|s| CompiledSelector::new(s, &mut styles.deps))
 			.collect();
-		for declaration in &rule.declarations {
-			styles.declared |= crate::extension::owning(declaration.property);
-			if declaration.property.is_shorthand() || declaration.property == Property::Custom {
-				continue;
-			}
-			if matches!(declaration.value, DeclValue::Value(Value::Wide(css::CssWide::Inherit))) {
-				styles.explicit_inherit[declaration.property.index()] = true;
-			}
-		}
 		styles.uses_position |= selectors.iter().any(CompiledSelector::uses_position);
 		styles.uses_siblings |= selectors.iter().any(CompiledSelector::uses_siblings);
 		styles.uses_empty |= selectors.iter().any(CompiledSelector::uses_empty);
-		let has_content = rule
-			.declarations
-			.iter()
-			.any(|d| matches!(d.property, Property::Content | Property::All));
-		let mut declarations = rule.declarations;
-		if origin == SheetOrigin::Override {
-			for d in &mut declarations {
-				d.important = true;
-			}
-		}
+		let (parsed, deferred) = match body(rule.declarations) {
+			Body::Parsed(declarations) => (OnceCell::from(Parsed::new(declarations, origin)), None),
+			Body::Deferred(lazy) => (OnceCell::new(), Some(lazy)),
+		};
 		let layer = rule
 			.layer
 			.map(|l| u32::try_from(l).expect("fewer than 2^32 layers in a sheet"));
 		let compiled = Rc::new(Rule {
 			selectors,
 			source: rule.selectors,
-			declarations: declarations.into_boxed_slice(),
+			parsed,
+			deferred,
+			noted: Cell::new(false),
 			media: rule.media,
 			origin,
 			layer,
@@ -542,8 +648,10 @@ fn add_parsed(
 			sheet: slot,
 			line: rule.line,
 			column: rule.column,
-			has_content,
 		});
+		if compiled.deferred.is_none() {
+			note(styles, &compiled);
+		}
 		for (i, selector) in compiled.selectors.iter().enumerate() {
 			if selector.never_matches() {
 				continue;
@@ -556,7 +664,8 @@ fn add_parsed(
 	for keyframes in sheet.keyframes {
 		for frame in &keyframes.frames {
 			for declaration in &frame.declarations {
-				styles.declared |= crate::extension::owning(declaration.property);
+				let owners = crate::extension::owning(declaration.property);
+				styles.declared.update(|declared| declared | owners);
 			}
 		}
 		if !styles.keyframes.contains_key(&keyframes.name) {
@@ -782,20 +891,27 @@ impl Document {
 	/// `@keyframes` become available to animations. Returns the parse errors
 	/// (invalid rules and declarations are dropped, the rest applies).
 	pub fn add_sheet(&mut self, name: &str, src: &str) -> Vec<css::ParseError> {
-		self.add(name, src, None)
+		let (sheet, errors) = css::parse_stylesheet(src, name);
+		let (source, origin) = (src.to_owned().into(), SheetOrigin::Author);
+		add_parsed(&mut self.styles, name, source, sheet, origin, None, None, Body::Parsed);
+		self.style_dirty();
+		errors
 	}
 
 	/// [`Document::add_sheet`] for a sheet compiled into the binary,
 	/// remembering its file for [`Document::reload_sheets`].
+	///
+	/// Its declarations stay in the binary's copy of its text until their
+	/// rule first matches ([`css::parse_stylesheet_deferred`]): most rules of
+	/// an app's sheets never match, and parsing values is most of parsing a
+	/// sheet. The errors returned are its rules' and at-rules'; a
+	/// declaration's are logged when its rule first matches.
 	pub fn add_compiled(&mut self, sheet: &Sheet) -> Vec<css::ParseError> {
-		self.add(sheet.name, sheet.css, sheet.file())
-	}
-
-	/// Registers `src` as the sheet `name` read from `file`, after every
-	/// sheet so far.
-	fn add(&mut self, name: &str, src: &str, file: Option<PathBuf>) -> Vec<css::ParseError> {
-		let (sheet, errors) = css::parse_stylesheet(src, name);
-		add_parsed(&mut self.styles, name, src, sheet, SheetOrigin::Author, None, file);
+		let &Sheet { name, css, .. } = sheet;
+		let (parsed, errors) = css::parse_stylesheet_deferred(css, name);
+		let deferred = |at| Body::Deferred(Lazy { name, css, at });
+		let (origin, file) = (SheetOrigin::Author, sheet.file());
+		add_parsed(&mut self.styles, name, css.into(), parsed, origin, None, file, deferred);
 		self.style_dirty();
 		errors
 	}
@@ -869,7 +985,17 @@ impl Document {
 			let old = self.styles.remove_sheet_at(at);
 			let (sheet, errors) = css::parse_stylesheet(&src, &name);
 			let slot = Some(old.slot);
-			add_parsed(&mut self.styles, &name, &src, sheet, old.origin, slot, old.file);
+			let (origin, old_file) = (old.origin, old.file);
+			add_parsed(
+				&mut self.styles,
+				&name,
+				src.into(),
+				sheet,
+				origin,
+				slot,
+				old_file,
+				Body::Parsed,
+			);
 			reloads.push(Reload { name, file, outcome: Ok(errors) });
 		}
 		if reloads.iter().any(|r| r.outcome.is_ok()) {
@@ -914,7 +1040,8 @@ impl Document {
 			.find(|s| &*s.name == name)
 			.map(|s| s.slot);
 		self.styles.remove_sheets(name);
-		add_parsed(&mut self.styles, name, source, sheet, origin, slot, file);
+		let source = source.to_owned().into();
+		add_parsed(&mut self.styles, name, source, sheet, origin, slot, file, Body::Parsed);
 		self.style_dirty();
 	}
 
@@ -977,6 +1104,7 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 			if !selector.matches(doc, node) {
 				continue;
 			}
+			note(&doc.styles, rule);
 			out.push(Matched {
 				rule:        Rc::clone(rule),
 				specificity: selector.specificity,

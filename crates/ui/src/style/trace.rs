@@ -283,7 +283,7 @@ impl Trace {
 			matched
 				.iter()
 				.filter(|m| m.pseudo == pseudo)
-				.map(|m| Run { decls: m.rule.declarations.to_vec(), rule: Some(m.clone()) }),
+				.map(|m| Run { decls: m.rule.declarations().to_vec(), rule: Some(m.clone()) }),
 		);
 		let mut trace = Self {
 			runs,

@@ -13,20 +13,17 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
-### Fixed
-
-- `tern restart` from a window running without its session daemon (opened "Ephemeral") restarts that window instead of saying Tern isn't running
-- Program status reports show progress in panes and command widgets; changed questions and newly blocked subtasks no longer go unnoticed
-
 ## 0.9.18
 
 ### Changed
 
-- Remote connections use smaller packets to fit 1280-byte networks; transfers may be slower on fast networks
+- Remote connections use smaller packets to fit 1280-byte networks
 
 ### Fixed
 
 - On macOS, Tern no longer opens with "Ephemeral: No such file or directory" and without your sessions after the Mac restarts
+- `tern restart` from a window running without its session daemon (opened "Ephemeral") restarts that window instead of saying Tern isn't running
+- Program status reports show progress in panes and command widgets; changed questions and newly blocked subtasks no longer go unnoticed
 
 ## 0.9.17
 

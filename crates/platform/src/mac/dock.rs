@@ -114,10 +114,10 @@ impl ProgressBar {
 }
 
 /// Installs the app's icon ([`install_app_icon`]) on the main queue once the
-/// process's first frame presented; later calls do nothing. Rendering it for
-/// the Dock takes tens of milliseconds, which would otherwise hold back the
-/// first frame or the input after it.
-pub fn after_first_frame() {
+/// launch turned interactive; later calls do nothing. Rendering it for the
+/// Dock takes tens of milliseconds, which would otherwise hold back the first
+/// frame or the input after it.
+pub fn after_launch() {
 	static FIRST: Once = Once::new();
 	FIRST.call_once(|| {
 		DispatchQueue::main().exec_async(|| {

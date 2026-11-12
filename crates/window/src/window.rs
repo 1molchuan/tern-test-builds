@@ -1317,7 +1317,7 @@ impl<D: Doc> DocWindow<D> {
 		if presented == Presented::Shown && matches!(self.setup, Setup::Pending) {
 			self.setup = Setup::Done;
 		}
-		#[cfg(any(target_os = "android", target_os = "macos"))]
+		#[cfg(target_os = "android")]
 		host.startup_frame(presented == Presented::Shown);
 		if presented == Presented::Late {
 			self.perf.deferred();
@@ -1379,6 +1379,17 @@ impl<D: Doc> DocWindow<D> {
 		if next {
 			host.request_frame();
 		}
+	}
+
+	/// [`perf::Perf::turn`]; the launch turning interactive tells the host
+	/// (macOS installs the app icon then, off the first frame's path).
+	fn turn(&mut self, host: &mut Host) {
+		if self.perf.turn() {
+			#[cfg(target_os = "macos")]
+			host.launched();
+		}
+		#[cfg(not(target_os = "macos"))]
+		let _ = host;
 	}
 
 	/// Records a presented frame's `sample` for the perf summary and the
@@ -1754,7 +1765,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.flush_move(host);
 		self.scrolls.frame(time.now, time.target);
 		self.send_scrolls(host);
-		self.perf.turn();
+		self.turn(host);
 		let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
 		let cpu = perf::thread_cpu_ms() - std::mem::take(&mut self.input_cpu);
 		let mut sample =
@@ -1993,7 +2004,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if matches!(self.setup, Setup::Refused) {
 			return false;
 		}
-		self.perf.turn();
+		self.turn(host);
 		self.perf.event();
 		if interactive(&event) {
 			self.input_at = (host.now() - self.start) * 1000.0;
@@ -2036,7 +2047,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			return;
 		}
 		let _wake = tracing::trace_span!("wake").entered();
-		self.perf.turn();
+		self.turn(host);
 		self.perf.woke();
 		self.catch_up(host);
 		self.tell_refused();

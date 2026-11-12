@@ -1,7 +1,7 @@
 //! Stylesheet, inline-style and value entry points on top of cssparser's rule
 //! and declaration iterators, plus `var()` substitution.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, ops::Range};
 
 use cssparser::{
 	AtRuleParser, BasicParseError, CowRcStr, DeclarationParser, ParseError as CssError, Parser,
@@ -10,7 +10,7 @@ use cssparser::{
 };
 
 use crate::{
-	DeclValue, Declaration, FontFace, Keyframe, Keyframes, MediaQuery, ParseError, Scheme,
+	DeclValue, Declaration, Deferred, FontFace, Keyframe, Keyframes, MediaQuery, ParseError, Scheme,
 	StyleRule, Stylesheet,
 	properties::{
 		IGNORED_PROPERTIES, Property, longhand_value, shorthand_value,
@@ -62,6 +62,28 @@ impl Ctx {
 /// arrive flattened ([`StyleRule`]).
 #[must_use]
 pub fn parse_stylesheet(src: &str, source: &str) -> (Stylesheet, Vec<ParseError>) {
+	parse_sheet(src, source)
+}
+
+/// [`parse_stylesheet`] without parsing the style rules' declarations.
+///
+/// Each rule keeps where they are in `src` ([`Deferred`]), for
+/// [`Deferred::parse`] to parse once needed. Declaration values are most of
+/// a sheet's parse, and most rules of a large sheet never match.
+///
+/// Errors in declarations surface only from [`Deferred::parse`]; a rule
+/// whose declarations all turn out invalid or ignored is one that declares
+/// nothing.
+#[must_use]
+pub fn parse_stylesheet_deferred(
+	src: &str,
+	source: &str,
+) -> (Stylesheet<Deferred>, Vec<ParseError>) {
+	parse_sheet(src, source)
+}
+
+/// [`parse_stylesheet`] and [`parse_stylesheet_deferred`].
+fn parse_sheet<D: Run>(src: &str, source: &str) -> (Stylesheet<D>, Vec<ParseError>) {
 	let _span = tracing::trace_span!("parse_sheet", bytes = src.len()).entered();
 	let mut ctx = Ctx { file: source.to_owned(), errors: Vec::new() };
 	let mut sheet = Stylesheet::default();
@@ -150,12 +172,111 @@ pub fn resolve_unresolved(
 // Rule parsers
 // ---------------------------------------------------------------------------
 
+impl Deferred {
+	/// Parses the declarations from `src`, the source the deferred parse
+	/// read (the sheet `file`, for error messages): what
+	/// [`parse_stylesheet`] gives the rule, and the errors it would have
+	/// reported for them.
+	///
+	/// # Panics
+	/// When `src` is shorter than the source the deferred parse read, or the
+	/// span does not fall on character boundaries of it.
+	#[must_use]
+	pub fn parse(self, src: &str, file: &str) -> (Vec<Declaration>, Vec<ParseError>) {
+		let mut ctx = Ctx { file: file.to_owned(), errors: Vec::new() };
+		let declarations = declaration_block(&mut Parser::new(&src[self.start..self.end]), &mut ctx);
+		for error in &mut ctx.errors {
+			error.line += self.line;
+		}
+		(declarations, ctx.errors)
+	}
+}
+
+/// What a style rule's body gathers its declarations into: parsed
+/// (`Vec<Declaration>`) or as where they are ([`Deferred`]).
+trait Run: Default {
+	/// Adds the declaration `name: raw` (`!important` when `important`),
+	/// spanning `span` of the source from 0-based line `line`.
+	fn add(
+		&mut self,
+		name: &str,
+		raw: &str,
+		important: bool,
+		span: Range<usize>,
+		line: u32,
+	) -> PResult<()>;
+
+	/// Whether it holds no declaration (its rule files nothing).
+	fn is_empty(&self) -> bool;
+}
+
+impl Run for Vec<Declaration> {
+	fn add(
+		&mut self,
+		name: &str,
+		raw: &str,
+		important: bool,
+		_: Range<usize>,
+		_: u32,
+	) -> PResult<()> {
+		self.extend(declarations(name, raw, important)?);
+		Ok(())
+	}
+
+	fn is_empty(&self) -> bool {
+		self.as_slice().is_empty()
+	}
+}
+
+impl Run for Deferred {
+	/// Takes every declaration [`declarations`] takes, without parsing its
+	/// value. Of those it refuses, refuses the ones whose value holds a `{}`
+	/// block (an unknown property, or a block no `var()` or `light-dark()`
+	/// keeps unparsed): a nested rule such as `a:hover { … }` is first tried
+	/// as a declaration, and becomes a rule only once refused. The rest are
+	/// dropped, and reported, by [`Deferred::parse`].
+	fn add(&mut self, name: &str, raw: &str, _: bool, span: Range<usize>, line: u32) -> PResult<()> {
+		if raw.contains('{') && has_block(raw) && !name.starts_with("--") {
+			let lower = name.to_ascii_lowercase();
+			if !IGNORED_PROPERTIES.contains(&lower.as_str()) {
+				if Property::from_name(&lower).is_none() {
+					return invalid(format!("unknown property `{name}`"));
+				}
+				if !(contains_var(raw) || contains_light_dark(raw)) {
+					return invalid(format!("a `{{}}` block in the value of `{name}`"));
+				}
+			}
+		}
+		if self.is_empty() {
+			*self = Self { start: span.start, end: span.end, line };
+		} else {
+			self.end = span.end;
+		}
+		Ok(())
+	}
+
+	fn is_empty(&self) -> bool {
+		self.start == self.end
+	}
+}
+
+/// Whether `raw` holds a `{}` block outside any function or other block.
+fn has_block(raw: &str) -> bool {
+	let mut input = Parser::new(raw);
+	while let Ok(token) = input.next_including_whitespace_and_comments() {
+		if matches!(token, Token::CurlyBracketBlock) {
+			return true;
+		}
+	}
+	false
+}
+
 /// Top-level (and `@media` body) rule parser.
-struct TopLevel<'a> {
+struct TopLevel<'a, D> {
 	/// Error sink.
 	ctx:   &'a mut Ctx,
 	/// Output.
-	sheet: &'a mut Stylesheet,
+	sheet: &'a mut Stylesheet<D>,
 	/// Enclosing media query.
 	media: Option<MediaQuery>,
 	/// Enclosing cascade layer ([`Stylesheet::layers`] index).
@@ -175,7 +296,7 @@ enum AtPrelude {
 	Keyframes(String),
 }
 
-impl<'i> QualifiedRuleParser<'i> for TopLevel<'_> {
+impl<'i, D: Run> QualifiedRuleParser<'i> for TopLevel<'_, D> {
 	type Error = String;
 	type Prelude = Vec<Selector>;
 	type QualifiedRule = ();
@@ -191,12 +312,13 @@ impl<'i> QualifiedRuleParser<'i> for TopLevel<'_> {
 		input: &mut Parser<'i>,
 	) -> Result<(), CssError<String>> {
 		let at = Some(start.source_location());
-		style_body(self.ctx, self.sheet, &prelude, self.media, self.layer, at, input);
+		let selectors = Cow::Owned(prelude);
+		style_body(self.ctx, self.sheet, selectors, self.media, self.layer, at, input);
 		Ok(())
 	}
 }
 
-impl TopLevel<'_> {
+impl<D: Run> TopLevel<'_, D> {
 	/// Parses `input` as the rules of a nested block (`@media`, `@layer`)
 	/// under `media` and `layer`, reporting what is invalid.
 	fn nested(&mut self, media: Option<MediaQuery>, layer: Option<usize>, input: &mut Parser<'_>) {
@@ -211,7 +333,7 @@ impl TopLevel<'_> {
 	}
 }
 
-impl<'i> AtRuleParser<'i> for TopLevel<'_> {
+impl<'i, D: Run> AtRuleParser<'i> for TopLevel<'_, D> {
 	type AtRule = ();
 	type Error = String;
 	type Prelude = AtPrelude;
@@ -336,19 +458,20 @@ fn layer_names(input: &mut Parser<'_>) -> PResult<Vec<Vec<String>>> {
 /// Declarations after a nested rule form a rule of their own at their place
 /// (CSS Nesting's nested declarations rules), so they still beat that nested
 /// rule at equal specificity.
-struct StyleBody<'a> {
+struct StyleBody<'a, D> {
 	/// Error sink.
 	ctx:       &'a mut Ctx,
 	/// Output.
-	sheet:     &'a mut Stylesheet,
-	/// The rule's selectors: what its declarations style and `&` stands for.
-	selectors: &'a [Selector],
+	sheet:     &'a mut Stylesheet<D>,
+	/// The rule's selectors: what its declarations style and `&` stands for
+	/// (its own, or a nested `@media`'s parent's).
+	selectors: Cow<'a, [Selector]>,
 	/// Enclosing `@media` conditions, combined.
 	media:     Option<MediaQuery>,
 	/// Enclosing cascade layer ([`Stylesheet::layers`] index).
 	layer:     Option<usize>,
 	/// Declarations since the body began or since the last nested rule.
-	run:       Vec<Declaration>,
+	run:       D,
 	/// Where `run` sits in the cascade: the rule's start for its leading
 	/// declarations, else the first declaration after a nested rule.
 	at:        Option<SourceLocation>,
@@ -356,48 +479,65 @@ struct StyleBody<'a> {
 
 /// Parses a block's contents as the body of a rule on `selectors`, reporting
 /// what is invalid.
-fn style_body(
+fn style_body<D: Run>(
 	ctx: &mut Ctx,
-	sheet: &mut Stylesheet,
-	selectors: &[Selector],
+	sheet: &mut Stylesheet<D>,
+	selectors: Cow<'_, [Selector]>,
 	media: Option<MediaQuery>,
 	layer: Option<usize>,
 	at: Option<SourceLocation>,
 	input: &mut Parser<'_>,
 ) {
-	let mut body = StyleBody { ctx, sheet, selectors, media, layer, run: Vec::new(), at };
+	let mut body = StyleBody { ctx, sheet, selectors, media, layer, run: D::default(), at };
 	let failures: Vec<_> = {
-		let iter: RuleBodyParser<'_, '_, StyleBody<'_>, (), String> =
+		let iter: RuleBodyParser<'_, '_, StyleBody<'_, D>, (), String> =
 			RuleBodyParser::new(input, &mut body);
 		iter.filter_map(Result::err).collect()
 	};
 	for (error, snippet, loc) in failures {
 		body.ctx.error(loc, &error, snippet);
 	}
-	body.flush();
+	body.finish();
 }
 
-impl StyleBody<'_> {
-	/// Emits the pending declarations as a rule; the next run starts at its
-	/// first declaration.
+impl<D: Run> StyleBody<'_, D> {
+	/// Emits the pending declarations as a rule on a copy of the selectors
+	/// (a nested rule follows); the next run starts at its first declaration.
 	fn flush(&mut self) {
-		let at = self.at.take();
 		if self.run.is_empty() {
-			return;
+			self.at = None;
+		} else {
+			let selectors = self.selectors.to_vec();
+			self.push(selectors);
 		}
-		let at = at.expect("a run of declarations has a position");
+	}
+
+	/// Emits the body's last run as a rule, taking the selectors.
+	fn finish(mut self) {
+		if !self.run.is_empty() {
+			let selectors = std::mem::take(&mut self.selectors).into_owned();
+			self.push(selectors);
+		}
+	}
+
+	/// Emits the pending declarations as a rule on `selectors`.
+	fn push(&mut self, selectors: Vec<Selector>) {
+		let at = self
+			.at
+			.take()
+			.expect("a run of declarations has a position");
 		self.sheet.rules.push(StyleRule {
-			selectors:    self.selectors.to_vec(),
+			selectors,
 			declarations: std::mem::take(&mut self.run),
-			media:        self.media,
-			layer:        self.layer,
-			line:         Ctx::line(at),
-			column:       at.column,
+			media: self.media,
+			layer: self.layer,
+			line: Ctx::line(at),
+			column: at.column,
 		});
 	}
 }
 
-impl<'i> DeclarationParser<'i> for StyleBody<'_> {
+impl<'i, D: Run> DeclarationParser<'i> for StyleBody<'_, D> {
 	type Declaration = ();
 	type Error = String;
 
@@ -408,20 +548,21 @@ impl<'i> DeclarationParser<'i> for StyleBody<'_> {
 		start: &ParserState,
 	) -> Result<(), CssError<String>> {
 		let (raw, important) = raw_value(input)?;
-		let declarations = declarations(&name, raw, important)?;
-		self.at.get_or_insert_with(|| start.source_location());
-		self.run.extend(declarations);
+		let span = start.position().byte_index()..input.position().byte_index();
+		let at = start.source_location();
+		self.run.add(&name, raw, important, span, at.line)?;
+		self.at.get_or_insert(at);
 		Ok(())
 	}
 }
 
-impl<'i> QualifiedRuleParser<'i> for StyleBody<'_> {
+impl<'i, D: Run> QualifiedRuleParser<'i> for StyleBody<'_, D> {
 	type Error = String;
 	type Prelude = Vec<Selector>;
 	type QualifiedRule = ();
 
 	fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Vec<Selector>, CssError<String>> {
-		selectors::nested_selector_list(input, self.selectors)
+		selectors::nested_selector_list(input, &self.selectors)
 	}
 
 	fn parse_block(
@@ -432,12 +573,13 @@ impl<'i> QualifiedRuleParser<'i> for StyleBody<'_> {
 	) -> Result<(), CssError<String>> {
 		self.flush();
 		let at = Some(start.source_location());
-		style_body(self.ctx, self.sheet, &prelude, self.media, self.layer, at, input);
+		let selectors = Cow::Owned(prelude);
+		style_body(self.ctx, self.sheet, selectors, self.media, self.layer, at, input);
 		Ok(())
 	}
 }
 
-impl<'i> AtRuleParser<'i> for StyleBody<'_> {
+impl<'i, D: Run> AtRuleParser<'i> for StyleBody<'_, D> {
 	type AtRule = ();
 	type Error = String;
 	type Prelude = MediaQuery;
@@ -461,12 +603,13 @@ impl<'i> AtRuleParser<'i> for StyleBody<'_> {
 	) -> Result<(), CssError<String>> {
 		self.flush();
 		let media = Some(self.media.map_or(query, |outer| outer.and(query)));
-		style_body(self.ctx, self.sheet, self.selectors, media, self.layer, None, input);
+		let selectors = Cow::Borrowed(&*self.selectors);
+		style_body(self.ctx, self.sheet, selectors, media, self.layer, None, input);
 		Ok(())
 	}
 }
 
-impl RuleBodyItemParser<'_, (), String> for StyleBody<'_> {
+impl<D: Run> RuleBodyItemParser<'_, (), String> for StyleBody<'_, D> {
 	fn parse_declarations(&self) -> bool {
 		true
 	}

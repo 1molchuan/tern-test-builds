@@ -636,8 +636,9 @@ pub struct Styles {
 	sheets: Vec<SheetRecord>,
 	/// What selectors test, for invalidation.
 	deps: AncestorDeps,
-	/// Longhands some rule sets to `inherit` explicitly.
-	explicit_inherit: Box<[bool]>,
+	/// Longhands some rule sets to `inherit` explicitly (a compiled sheet's
+	/// rule counts once it first matches, [`sheet::note`]).
+	explicit_inherit: Cell<Longhands>,
 	/// Some selector uses `:first-child` / `:last-child`.
 	uses_position: bool,
 	/// Some selector uses `:nth-*` / `:*-of-type`.
@@ -647,8 +648,9 @@ pub struct Styles {
 	/// The element extensions owning a longhand some rule, keyframe or
 	/// inline style declares ([`crate::extension::owning`]), by
 	/// [`crate::ExtensionId::bit`]. Like selector dependency flags,
-	/// conservatively retained after removal.
-	pub(crate) declared: u64,
+	/// conservatively retained after removal. A compiled sheet's rule counts
+	/// once it first matches ([`sheet::note`]).
+	pub(crate) declared: Cell<u64>,
 	/// Cascade slots handed out so far (UA included).
 	sheet_count: u32,
 	/// The next restyle re-matches and recomputes everything.
@@ -693,11 +695,11 @@ impl Default for Styles {
 			keyframes: FxHashMap::default(),
 			sheets: Vec::new(),
 			deps: AncestorDeps::default(),
-			explicit_inherit: vec![false; Property::LONGHAND_CAPACITY].into_boxed_slice(),
+			explicit_inherit: Cell::new([0; WORDS]),
 			uses_position: false,
 			uses_siblings: false,
 			uses_empty: false,
-			declared: 0,
+			declared: Cell::new(0),
 			sheet_count: 0,
 			full: true,
 			initial: initial_style(),
@@ -744,15 +746,16 @@ impl Styles {
 	/// The element extensions owning a longhand some rule, keyframe or
 	/// inline style declares, by [`crate::ExtensionId::bit`]: only they are
 	/// asked to replace text ([`crate::ElementExtension::replace_text`]).
-	pub(crate) const fn declared_extensions(&self) -> u64 {
-		self.declared
+	pub(crate) fn declared_extensions(&self) -> u64 {
+		self.declared.get()
 	}
 
 	/// Records the extensions an inline style declares longhands of at
 	/// authoring time, before the next restyle.
 	pub(crate) fn declare_inline(&mut self, inline: &InlineStyle) {
 		for declaration in inline.rest() {
-			self.declared |= crate::extension::owning(declaration.property);
+			let owners = crate::extension::owning(declaration.property);
+			self.declared.update(|declared| declared | owners);
 		}
 	}
 
@@ -968,9 +971,10 @@ impl Change {
 /// Whether a change of the longhands in `set` reaches the children: one is
 /// inherited, explicitly inherited somewhere, or `display` ([`diff`]).
 fn reaches_children(doc: &Document, set: &Longhands) -> bool {
+	let explicit = doc.styles.explicit_inherit.get();
 	let mut reaches = false;
 	for_each_longhand(set, |p| {
-		reaches |= p.inherited() || doc.styles.explicit_inherit[p.index()] || p == Property::Display;
+		reaches |= p.inherited() || has_longhand(&explicit, p) || p == Property::Display;
 	});
 	reaches
 }
@@ -2973,7 +2977,7 @@ fn finalize(
 		diff(
 			&old,
 			&computed,
-			&doc.styles.explicit_inherit,
+			&doc.styles.explicit_inherit.get(),
 			vars,
 			(!base_changed).then_some(&candidates),
 		)
@@ -3110,7 +3114,7 @@ pub(crate) fn paint_only_animation(doc: &Document, node: NodeId) -> bool {
 fn diff(
 	old: &ComputedStyle,
 	new: &ComputedStyle,
-	explicit_inherit: &[bool],
+	explicit_inherit: &Longhands,
 	vars: VarMask,
 	candidates: Option<&Longhands>,
 ) -> (Invalidation, bool, Option<Longhands>) {
@@ -3121,7 +3125,7 @@ fn diff(
 		if candidates.is_none_or(|set| has_longhand(set, p)) {
 			let i = p.index();
 			invalidation = invalidation.max(p.invalidation());
-			inherit |= p.inherited() || explicit_inherit[i] || p == Property::Display;
+			inherit |= p.inherited() || has_longhand(explicit_inherit, p) || p == Property::Display;
 			changed[i / 64] |= 1 << (i % 64);
 		}
 	});
@@ -3165,7 +3169,7 @@ fn adopts(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 		.matched
 		.iter()
 		.filter(|m| m.pseudo.is_none())
-		.flat_map(|m| m.rule.declarations.iter())
+		.flat_map(|m| m.rule.declarations().iter())
 		.chain(inline.map_or_default(InlineStyle::rest))
 		.chain(&hints);
 	for d in declarations {
@@ -3246,7 +3250,7 @@ fn keeps_style(doc: &Document, node: NodeId, changed: &Longhands) -> bool {
 		.matched
 		.iter()
 		.filter(|m| m.pseudo.is_none())
-		.flat_map(|m| m.rule.declarations.iter())
+		.flat_map(|m| m.rule.declarations().iter())
 		.chain(inline.map_or_default(InlineStyle::rest))
 		.chain(&hints);
 	for d in declarations {
@@ -3356,7 +3360,7 @@ fn revar(doc: &Document, node: NodeId, parent: VarMask) -> Revar {
 		.cache
 		.matched
 		.iter()
-		.flat_map(|m| m.rule.declarations.iter())
+		.flat_map(|m| m.rule.declarations().iter())
 		.chain(n.inline.as_deref().map_or_default(InlineStyle::rest))
 		.chain(&hints)
 		.any(|d| matches!(&d.value, DeclValue::Unresolved(raw) if changed.read_by(raw)));
@@ -3415,7 +3419,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 		.is_some_and(|t| t.is_text_field() || matches!(t, Tag::Img | Tag::Svg) || t.is_svg_content());
 	let host_flex = is_flex_or_grid(&host);
 	let content_box = |kind: PseudoElement| {
-		(rendered && !replaced && rules_for(matched, kind).any(|m| m.rule.has_content))
+		(rendered && !replaced && rules_for(matched, kind).any(|m| m.rule.has_content()))
 			.then(|| run(kind, &host, host_flex))
 			.filter(generates_box)
 	};
@@ -3436,7 +3440,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	// background unless its rules set one.
 	let declares = |kind: PseudoElement, properties: &[Property]| {
 		rules_for(matched, kind)
-			.flat_map(|m| m.rule.declarations.iter())
+			.flat_map(|m| m.rule.declarations().iter())
 			.any(|d| properties.contains(&d.property))
 	};
 	let spelling_error = (field
@@ -3467,7 +3471,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 		}
 	}
 	let hide_scrollbar = rules_for(matched, PseudoElement::WebkitScrollbar)
-		.flat_map(|m| m.rule.declarations.iter())
+		.flat_map(|m| m.rule.declarations().iter())
 		.filter(|d| d.property == Property::Display)
 		.last()
 		.is_some_and(|d| d.value == DeclValue::Value(Value::Keyword(Keyword::None)));
@@ -3494,7 +3498,7 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 			let mut style = run(PseudoElement::Selection, &parent, false);
 			let sets_color = selection_rules
 				.iter()
-				.flat_map(|m| m.rule.declarations.iter())
+				.flat_map(|m| m.rule.declarations().iter())
 				.any(|d| d.property == Property::Color);
 			if !sets_color {
 				style.set(Property::Color, Value::Keyword(Keyword::CurrentColor));

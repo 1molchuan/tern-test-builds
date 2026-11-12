@@ -147,13 +147,11 @@ impl Host {
 				.contains(NSWindowOcclusionState::Visible)
 	}
 
-	/// The window driver reports whether each frame presented: the process's
-	/// first presented frame lets the app icon install
-	/// ([`super::dock::after_first_frame`]).
-	pub fn startup_frame(&mut self, presented: bool) {
-		if presented {
-			super::dock::after_first_frame();
-		}
+	/// The window driver's launch turned interactive (its first frame
+	/// presented, input taken again): the app icon installs now
+	/// ([`super::dock::after_launch`]).
+	pub fn launched(&mut self) {
+		super::dock::after_launch();
 	}
 
 	/// Current view size in points.

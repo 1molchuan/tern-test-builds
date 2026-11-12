@@ -53,7 +53,8 @@ pub use crate::{
 	native_value::{Absolutize, Native, NativeValue},
 	parse::{
 		contains_light_dark, contains_var, for_each_var, parse_expanded, parse_inline,
-		parse_stylesheet, parse_value, pick_light_dark, resolve_unresolved, substitute_vars,
+		parse_stylesheet, parse_stylesheet_deferred, parse_value, pick_light_dark,
+		resolve_unresolved, substitute_vars,
 	},
 	properties::{IGNORED_PROPERTIES, Invalidation, Property, translate_webkit_mask_composite},
 	registry::{PropertyDesc, Syntax, register_property, registrations},
@@ -138,11 +139,13 @@ impl ParseError {
 	}
 }
 
-/// A parsed stylesheet.
+/// A parsed stylesheet: its rules' declarations parsed (`D` =
+/// `Vec<Declaration>`, [`parse_stylesheet`]) or left as source text
+/// ([`Deferred`], [`parse_stylesheet_deferred`]).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Stylesheet {
+pub struct Stylesheet<D = Vec<Declaration>> {
 	/// Style rules in source order (rules inside `@media` carry their query).
-	pub rules:      Vec<StyleRule>,
+	pub rules:      Vec<StyleRule<D>>,
 	/// `@keyframes` blocks in source order.
 	pub keyframes:  Vec<Keyframes>,
 	/// `@font-face` blocks in source order.
@@ -162,7 +165,7 @@ pub struct Layer {
 	pub name:   Option<String>,
 }
 
-impl Stylesheet {
+impl<D> Stylesheet<D> {
 	/// The index of layer `path` (`theme.dark` as `["theme", "dark"]`)
 	/// inside `parent`, declaring it and its missing ancestors.
 	///
@@ -205,11 +208,12 @@ impl Stylesheet {
 /// are another rule on the parent's selectors at their place. A rule with no
 /// declarations files nothing.
 #[derive(Clone, Debug, PartialEq)]
-pub struct StyleRule {
+pub struct StyleRule<D = Vec<Declaration>> {
 	/// The selector list.
 	pub selectors:    Vec<Selector>,
-	/// Declarations in source order, shorthands expanded where possible.
-	pub declarations: Vec<Declaration>,
+	/// Declarations in source order, shorthands expanded where possible; or
+	/// where their text is ([`Deferred`]).
+	pub declarations: D,
 	/// Enclosing `@media` conditions, combined.
 	pub media:        Option<MediaQuery>,
 	/// Enclosing cascade layer ([`Stylesheet::layers`] index; `None`:
@@ -220,6 +224,19 @@ pub struct StyleRule {
 	pub line:         u32,
 	/// Column of that start; breaks `line` ties between rules on one line.
 	pub column:       u32,
+}
+
+/// A style rule's declarations left unparsed by [`parse_stylesheet_deferred`]:
+/// where their text is in the sheet's source. [`Deferred::parse`] parses
+/// them into what [`parse_stylesheet`] would have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Deferred {
+	/// Byte offset of the first declaration.
+	start: usize,
+	/// Byte offset just past the last declaration.
+	end:   usize,
+	/// 0-based line of `start`, so errors report the sheet's lines.
+	line:  u32,
 }
 
 /// One declaration.
