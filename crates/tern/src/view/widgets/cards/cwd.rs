@@ -450,7 +450,7 @@ impl Worker {
 	/// `None` where no thread starts.
 	fn start(wake: stencil_thread::Wake) -> Option<Self> {
 		let (ask, asks) = flume::unbounded::<PathBuf>();
-		let (tell, done) = flume::unbounded();
+		let (tell, done) = flume::unbounded::<Listing>();
 		#[cfg(not(target_arch = "wasm32"))]
 		{
 			let run = move || {
