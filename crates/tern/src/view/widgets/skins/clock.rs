@@ -1,0 +1,165 @@
+//! The Clock widget in the bar: the time, turning at each minute (the
+//! feeds' timer), in the system's zone — or UTC in a headless run, whose
+//! clock the harness pinned, so its shots match everywhere.
+//!
+//! - **Date** (the default): the weekday and day before the time (`Sun 27
+//!   12:00`), as a Mac's menu bar tells it: the bar says nowhere else what day
+//!   it is, for seven more characters.
+//! - **Time**: the time alone (`12:00`), its colon a step dimmer.
+//! - **12-hour**: `12:00 PM`, the meridiem small in sans.
+//! - **Analog**: a 14px dial, its hands at the minute and the hour, its face
+//!   shaded at night (20:00–6:00).
+//! - **Day progress**: the time over a hairline track filled as far as the day
+//!   has gone.
+//!
+//! The tooltip tells the time, the full date and, for the track, the share
+//! of the day; the card (`cards::clock`) tells the rest. Every style keeps
+//! one shape, so a minute's turn updates the text and hands in place.
+
+use jiff::{Zoned, tz::TimeZone};
+use stencil_ui::Tag;
+
+use super::{Cx, Face, StyleDef};
+use crate::view::widgets::{draw::Tree, tree::El};
+
+/// Its styles, the default first.
+pub const STYLES: &[StyleDef] = &[
+	StyleDef { word: "date", label: "Date" },
+	StyleDef { word: "text", label: "Time" },
+	StyleDef { word: "twelve", label: "12-hour" },
+	StyleDef { word: "analog", label: "Analog" },
+	StyleDef { word: "day", label: "Day progress" },
+];
+
+/// What it shows in style `style` (a word of [`STYLES`]).
+pub fn face(cx: &Cx<'_>, style: &str) -> Face {
+	let at = cx.now.to_zoned(zone());
+	let (h, m) = (at.hour(), at.minute());
+	let date = at.strftime("%A %-d %B %Y").to_string();
+	let time = format!("{h:02}:{m:02}");
+	let (els, title) = match style {
+		"text" => (vec![clock(&format!("{h:02}"), m, None)], format!("{time} · {date}")),
+		"twelve" => {
+			let (h12, meridiem) = twelve(h);
+			let els = vec![clock(&h12.to_string(), m, Some(meridiem))];
+			(els, format!("{h12}:{m:02} {meridiem} · {date}"))
+		},
+		"analog" => (vec![dial(h, m)], format!("{time} · {date}")),
+		"day" => {
+			let share = (f64::from(h) * 60.0 + f64::from(m)) / 1440.0;
+			let el = El::span("wg-clock-day").kids([
+				clock(&format!("{h:02}"), m, None),
+				El::span("wg-clock-track")
+					.kid(El::span("wg-clock-gone").style(format!("width: {:.1}%", share * 100.0))),
+			]);
+			let title = format!("{time} · {date} · {:.0}% of the day gone", share * 100.0);
+			(vec![el], title)
+		},
+		_ => {
+			let day = El::span("wg-clock-date").text(weekday_day(&at));
+			(vec![day, clock(&format!("{h:02}"), m, None)], format!("{time} · {date}"))
+		},
+	};
+	Face::Tree(Tree { els, title, level: None, tone: None, click: None })
+}
+
+/// The zone the clock tells: UTC in a headless run (its clock pinned), else
+/// the system's.
+fn zone() -> TimeZone {
+	if stencil_ui::clock::pinned().is_some() {
+		TimeZone::UTC
+	} else {
+		TimeZone::system()
+	}
+}
+
+/// `Sun 27`.
+fn weekday_day(at: &Zoned) -> String {
+	at.strftime("%a %-d").to_string()
+}
+
+/// Hour `h` (0–23) on a 12-hour clock, and its meridiem: 0 is `12 AM`, 12
+/// is `12 PM`.
+const fn twelve(h: i8) -> (i8, &'static str) {
+	let h12 = if h % 12 == 0 { 12 } else { h % 12 };
+	(h12, if h < 12 { "AM" } else { "PM" })
+}
+
+/// The time as hours `hours`, a dimmer colon and minute `m`, then
+/// `meridiem` small when the clock tells twelve hours.
+fn clock(hours: &str, m: i8, meridiem: Option<&str>) -> El {
+	let digits = [
+		El::span("wg-clock-h").text(hours),
+		El::span("wg-clock-c").text(":"),
+		El::span("wg-clock-m").text(format!("{m:02}")),
+	];
+	let el = El::span("wg-clock-t").kids(digits);
+	match meridiem {
+		Some(meridiem) => el.kid(El::span("wg-clock-ap").text(meridiem)),
+		None => el,
+	}
+}
+
+/// The dial at `h`:`m`: its rim (shaded at night), the quarter ticks, the
+/// hour and minute hands and the pin they turn on, in 16 units square.
+fn dial(h: i8, m: i8) -> El {
+	let minutes = f64::from(m);
+	let night = !(6..20).contains(&h);
+	let ticks = [0.0, 90.0, 180.0, 270.0].map(|deg| {
+		let (x1, y1) = point(deg, 5.0);
+		let (x2, y2) = point(deg, 5.9);
+		El::new(Tag::Line, "wg-clock-tick")
+			.attr("x1", x1)
+			.attr("y1", y1)
+			.attr("x2", x2)
+			.attr("y2", y2)
+	});
+	El::svg("wg-clock-dial", 16.0, 16.0)
+		.class_if("night", night)
+		.kid(
+			El::new(Tag::Circle, "wg-clock-rim")
+				.attr("cx", "8")
+				.attr("cy", "8")
+				.attr("r", "7.1"),
+		)
+		.kids(ticks)
+		.kid(hand("wg-clock-hh", f64::from(h % 12) * 30.0 + minutes * 0.5, 3.7))
+		.kid(hand("wg-clock-mh", minutes * 6.0, 5.4))
+		.kid(
+			El::new(Tag::Circle, "wg-clock-pin")
+				.attr("cx", "8")
+				.attr("cy", "8")
+				.attr("r", "1.1"),
+		)
+}
+
+/// A hand of class `class` from the dial's center, `len` units long,
+/// turned `deg` degrees clockwise from twelve.
+fn hand(class: &str, deg: f64, len: f64) -> El {
+	let (x, y) = point(deg, len);
+	El::new(Tag::Line, class)
+		.attr("x1", "8")
+		.attr("y1", "8")
+		.attr("x2", x)
+		.attr("y2", y)
+}
+
+/// The point `r` units from the dial's center, `deg` degrees clockwise
+/// from twelve, as attribute values.
+fn point(deg: f64, r: f64) -> (String, String) {
+	let (sin, cos) = deg.to_radians().sin_cos();
+	(format!("{:.2}", 8.0 + r * sin), format!("{:.2}", 8.0 - r * cos))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn twelve_hours() {
+		assert_eq!(twelve(0), (12, "AM"));
+		assert_eq!(twelve(9), (9, "AM"));
+		assert_eq!(twelve(12), (12, "PM"));
+		assert_eq!(twelve(23), (11, "PM"));
+	}
+}

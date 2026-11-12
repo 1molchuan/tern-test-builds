@@ -209,13 +209,12 @@ impl Card for Branch {
 		let here = place
 			.as_ref()
 			.is_some_and(|p| crate::session::hosts::on_this_machine(p.host));
-		match (summary, place.as_ref().filter(|_| here)) {
-			(Some(summary), Some(place)) => self.ask(cx, &place.root, summary),
-			_ => {
-				self.asked = None;
-				self.details = None;
-				self.pending = None;
-			},
+		if let (Some(summary), Some(place)) = (summary, place.as_ref().filter(|_| here)) {
+			self.ask(cx, &place.root, summary);
+		} else {
+			self.asked = None;
+			self.details = None;
+			self.pending = None;
 		}
 		let view = view(cx, summary, place.as_ref().map(|p| &p.root), here, self);
 		let changed = self.painted.as_ref() != Some(&view);
@@ -258,6 +257,10 @@ impl Branch {
 /// Starts reading the details of the checkout at `root` on a pool thread;
 /// the receiver gets them, and the window wakes.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[expect(
+	clippy::unnecessary_wraps,
+	reason = "builds without git (the other `spawn`) start no read: `None`"
+)]
 fn spawn(cx: &Cx<'_>, root: PathBuf, summary: Summary) -> Option<flume::Receiver<Details>> {
 	let (tx, rx) = flume::bounded(1);
 	let wake = cx.app.widgets.feeds.wake().clone();
@@ -308,8 +311,7 @@ fn view(
 	};
 	let repo = root
 		.and_then(|r| r.file_name())
-		.map(|n| n.to_string_lossy().into_owned())
-		.unwrap_or_default();
+		.map_or_default(|n| n.to_string_lossy().into_owned());
 	let op = operation.map(|o| {
 		let mut title = match o.kind {
 			"rebase" => String::from("Rebasing"),
@@ -541,7 +543,7 @@ fn paint(ui: &mut Ui<Tern>, n: &Nodes, v: &View, was: Option<&View>) {
 	ui.set_text(n.repo, &v.repo);
 	ui.set_text(n.upstream, v.upstream.as_deref().unwrap_or_default());
 	ui.set_attr(n.upstream, "hidden", v.upstream.is_none());
-	let same = |w: &View| w.upstream == v.upstream && (w.ahead, w.behind) == (v.ahead, v.behind);
+	let same = |w: &View| w.upstream == v.upstream && w.ahead == v.ahead && w.behind == v.behind;
 	if !was.is_some_and(same) {
 		sync_line(ui, n.sync, v);
 	}
@@ -733,8 +735,7 @@ mod read {
 		let unpushed: HashSet<String> = if summary.upstream.is_some() && summary.ahead > 0 {
 			repo
 				.git(&["rev-list", "-n", "64", "@{upstream}..HEAD", "--"])
-				.map(|out| out.lines().map(str::to_owned).collect())
-				.unwrap_or_default()
+				.map_or_default(|out| out.lines().map(str::to_owned).collect())
 		} else {
 			HashSet::new()
 		};

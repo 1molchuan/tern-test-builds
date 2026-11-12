@@ -1,0 +1,144 @@
+/* The AI usage widget in the bar (view/widgets/skins/usage.rs), over
+   widgets.css: `.wg[data-widget^='usage:']`, classes `.wg-usage-*`.
+
+   stack  .wg-usage-stack > .wg-usage-win (label · share · reset, a
+          hairline meter .wg-usage-m > .wg-usage-f under them)
+   bar    .wg-usage-pool (.wg-usage-pf fill + a .wg-usage-tick per account),
+          then .wg-usage-v · .wg-usage-k · .wg-usage-r
+   ring   svg.wg-usage-rings (.wg-usage-rt tracks, .wg-usage-ra arcs), then
+          the same three
+   `data-level` (ok, warn, bad) on a window, tick or share sets `--u` (its
+   gauge) and `--uv` (its figure). */
+
+.wg[data-widget^='usage:'] {
+	--u: var(--t3);
+	--uv: var(--t2);
+	[data-level='ok'] {
+		--u: var(--t3);
+		--uv: var(--t2);
+	}
+	&[data-level='warn'],
+	[data-level='warn'] {
+		--u: var(--warn);
+		--uv: var(--warn);
+	}
+	&[data-level='bad'],
+	[data-level='bad'] {
+		--u: var(--bad);
+		--uv: var(--bad);
+	}
+
+	.wg-usage-v {
+		font-variant-numeric: tabular-nums;
+		color: var(--uv);
+	}
+	.wg-usage-k {
+		font-size: 10.5px;
+		color: var(--t4);
+	}
+	.wg-usage-r {
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+		color: var(--t4);
+		&.none {
+			display: none;
+		}
+	}
+
+	/* ---------- stack: every window over its own hairline meter */
+	.wg-usage-stack {
+		display: inline-flex;
+		align-items: center;
+		gap: 9px;
+		height: 18px;
+	}
+	.wg-usage-win {
+		position: relative;
+		display: inline-flex;
+		align-items: baseline;
+		gap: 4px;
+		height: 18px;
+		padding-bottom: 1px;
+		box-sizing: border-box;
+		line-height: 14px;
+		white-space: nowrap;
+		.wg-usage-k {
+			color: var(--t4);
+		}
+	}
+	.wg-usage-m {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		height: 2px;
+		overflow: hidden;
+		border-radius: 999px;
+		background: var(--l2);
+	}
+	.wg-usage-f {
+		display: block;
+		height: 100%;
+		border-radius: 999px;
+		background: var(--u);
+		transition: width 0.4s var(--out);
+	}
+
+	/* ---------- bar: the pooled window with a tick per account */
+	.wg-usage-pool {
+		position: relative;
+		flex: none;
+		width: 46px;
+		height: 4px;
+		border-radius: 999px;
+		background: var(--l2);
+	}
+	.wg-usage-pf {
+		position: absolute;
+		left: 0;
+		top: 0;
+		bottom: 0;
+		border-radius: 999px;
+		background: rgb(from var(--u) r g b / 45%);
+		transition: width 0.4s var(--out);
+	}
+	.wg-usage-tick {
+		position: absolute;
+		top: -3px;
+		width: 2px;
+		height: 10px;
+		margin-left: -1px;
+		border-radius: 1px;
+		background: var(--t2);
+		transition: left 0.4s var(--out);
+		&[data-level='warn'] {
+			background: var(--warn);
+		}
+		&[data-level='bad'] {
+			margin-left: -2px;
+			background: var(--bad);
+		}
+	}
+
+	/* ---------- ring: one ring per window, the shortest outside */
+	.wg-usage-rings {
+		flex: none;
+		width: 15px;
+		height: 15px;
+		fill: none;
+		stroke-width: 1.7;
+	}
+	.wg-usage-rt {
+		stroke: var(--l2);
+	}
+	.wg-usage-ra {
+		stroke: var(--u);
+		stroke-linecap: round;
+		&[data-level='ok'] {
+			stroke: var(--t2);
+		}
+		&.empty {
+			display: none;
+		}
+	}
+}

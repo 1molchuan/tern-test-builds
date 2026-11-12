@@ -18,6 +18,7 @@
 
 use std::{
 	cell::Cell,
+	fmt::Write as _,
 	rc::{Rc, Weak},
 };
 
@@ -157,10 +158,12 @@ struct Parts {
 /// The Scrollback card.
 #[derive(Default)]
 struct Lines {
+	/// A read took what the card shows ([`Lines::kept`]).
+	read:  bool,
 	/// What the last read took; `None` with no terminal focused.
-	kept:  Option<Option<Kept>>,
-	/// What the last paint drew.
-	drawn: Option<Option<Kept>>,
+	kept:  Option<Kept>,
+	/// What the last paint drew; `None` before it or with no terminal.
+	drawn: Option<Kept>,
 	/// The mounted parts.
 	parts: Option<Parts>,
 	/// A press on the map is held: moves scroll too.
@@ -174,27 +177,26 @@ impl Card for Lines {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
 		let kept = read(cx.app);
 		self.seen.set(seen(cx.app));
-		let changed = self.kept.as_ref() != Some(&kept);
-		self.kept = Some(kept);
+		let changed = !self.read || self.kept != kept;
+		self.read = true;
+		self.kept = kept;
 		changed
 	}
 
 	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let parts = match self.parts {
-			Some(parts) => parts,
-			None => {
-				let parts = mount(ui, body, &self.scrub);
-				self.parts = Some(parts);
-				watch(ui, Rc::downgrade(&self.seen));
-				parts
-			},
+		let parts = if let Some(parts) = self.parts {
+			parts
+		} else {
+			let parts = mount(ui, body, &self.scrub);
+			self.parts = Some(parts);
+			watch(ui, Rc::downgrade(&self.seen));
+			parts
 		};
-		let Some(kept) = self.kept.clone() else {
+		if !self.read {
 			return;
-		};
-		let was = self.drawn.take().flatten();
-		fill(ui, parts, was.as_ref(), kept.as_ref());
-		self.drawn = Some(kept);
+		}
+		fill(ui, parts, self.drawn.as_ref(), self.kept.as_ref());
+		self.drawn.clone_from(&self.kept);
 	}
 }
 
@@ -460,11 +462,11 @@ fn fill(ui: &mut Ui<Tern>, p: Parts, was: Option<&Kept>, kept: Option<&Kept>) {
 			} else {
 				(3, MAP_H - 3)
 			};
-			k.ticks
-				.iter()
-				.filter(|(_, t)| *t == want)
-				.map(|(x, _)| format!("M{x}.5 {top}V{bottom}"))
-				.collect()
+			let mut d = String::new();
+			for (x, _) in k.ticks.iter().filter(|(_, t)| *t == want) {
+				let _ = write!(d, "M{x}.5 {top}V{bottom}");
+			}
+			d
 		};
 		ui.set_attr(p.ok, "d", path(Tick::Ok));
 		ui.set_attr(p.failed, "d", path(Tick::Failed));
@@ -477,20 +479,17 @@ fn fill(ui: &mut Ui<Tern>, p: Parts, was: Option<&Kept>, kept: Option<&Kept>) {
 		.set(Property::Left, Length::Percent(top * 100.0))
 		.set(Property::Width, Length::Percent(height * 100.0));
 
-	match &k.commands {
-		Some(c) => {
-			ui.set_text(p.count, &grouped(c.run as u64));
-			ui.remove_class(p.count, "wgc-lines-dim");
-			ui.set_text(p.bad, &format!("{} failed", grouped(c.failed as u64)));
-			ui.toggle_class(p.bad, "wgc-lines-gone", c.failed == 0);
-			ui.toggle_class(p.live, "wgc-lines-gone", !c.running);
-		},
-		None => {
-			ui.set_text(p.count, "Not marked");
-			ui.add_class(p.count, "wgc-lines-dim");
-			ui.add_class(p.bad, "wgc-lines-gone");
-			ui.add_class(p.live, "wgc-lines-gone");
-		},
+	if let Some(c) = &k.commands {
+		ui.set_text(p.count, &grouped(c.run as u64));
+		ui.remove_class(p.count, "wgc-lines-dim");
+		ui.set_text(p.bad, &format!("{} failed", grouped(c.failed as u64)));
+		ui.toggle_class(p.bad, "wgc-lines-gone", c.failed == 0);
+		ui.toggle_class(p.live, "wgc-lines-gone", !c.running);
+	} else {
+		ui.set_text(p.count, "Not marked");
+		ui.add_class(p.count, "wgc-lines-dim");
+		ui.add_class(p.bad, "wgc-lines-gone");
+		ui.add_class(p.live, "wgc-lines-gone");
 	}
 	ui.set_text(p.memory, &k.memory);
 	ui.toggle_class(p.drop, "wgc-lines-gone", k.dropped == 0);

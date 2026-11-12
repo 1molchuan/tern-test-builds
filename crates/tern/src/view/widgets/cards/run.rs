@@ -436,7 +436,7 @@ fn read(cx: &Cx<'_>) -> Model {
 	};
 	// The pane's history, else (a last command set outside the shell's
 	// reports) that one, its time unknown: now.
-	let last = pane.ran.front().map(&past).or_else(|| {
+	let last = pane.ran.front().map(past).or_else(|| {
 		pane.last.as_ref().map(|l| {
 			past(&Ran {
 				line:   l.line.clone(),

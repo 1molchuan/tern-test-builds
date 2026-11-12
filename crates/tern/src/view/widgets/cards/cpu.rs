@@ -47,7 +47,7 @@ use super::{
 use crate::{
 	program::Program,
 	view::procs::units,
-	widgets::{Builtin, Placed},
+	widgets::{Builtin, Style},
 };
 
 /// How many of the busiest processes the card lists.
@@ -65,7 +65,6 @@ const LEVELS: (u8, u8) = (80, 95);
 /// The CPU widget's card.
 pub fn card() -> Box<dyn Card> {
 	Box::new(CpuCard {
-		placed: Placed::new(Builtin::Cpu.id()),
 		shown: Shown::default(),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		sampler: None,
@@ -76,8 +75,6 @@ pub fn card() -> Box<dyn Card> {
 /// The card: what it shows, the sampler behind its processes, and its
 /// elements.
 struct CpuCard {
-	/// The CPU widget (its face gives the use and history).
-	placed:  Placed,
 	/// What the card shows.
 	shown:   Shown,
 	/// The process sampler, while the card shows live data.
@@ -218,7 +215,7 @@ impl Card for CpuCard {
 		let feeds = &cx.app.widgets.feeds;
 		let fixed = feeds.fixed();
 		let latest = feeds.latest();
-		let (now, level, series) = match face::face(cx, &self.placed) {
+		let (now, level, series) = match face::builtin(cx, Builtin::Cpu, Style::Graph) {
 			Face::Meter(m, _) => (m.value, m.level, m.series),
 			_ => (None, None, Vec::new()),
 		};
@@ -349,8 +346,7 @@ fn what(cmd: &[String]) -> String {
 	cmd.iter()
 		.skip(1)
 		.find(|a| !a.starts_with('-') && a.chars().any(char::is_alphabetic))
-		.map(|a| a.trim_end_matches('/').rsplit('/').next().unwrap_or(a))
-		.unwrap_or_default()
+		.map_or_default(|a| a.trim_end_matches('/').rsplit('/').next().unwrap_or(a))
 		.to_owned()
 }
 
@@ -367,7 +363,7 @@ fn uptime(secs: u64) -> String {
 }
 
 /// A share in percent, rounded to a whole one (0–100).
-fn whole(percent: f32) -> u8 {
+const fn whole(percent: f32) -> u8 {
 	#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped to 0–100")]
 	let p = percent.clamp(0.0, 100.0).round() as u8;
 	p
@@ -599,15 +595,12 @@ fn draw(ui: &mut Ui<Tern>, p: &mut Parts, s: &Shown) {
 	ui.set_text(p.chip, &s.chip.brand);
 
 	// The use now, the load beside it.
-	match s.now {
-		Some(v) => {
-			ui.set_text(p.num, &format!("{:.0}", v * 100.0));
-			ui.set_text(p.unit, "%");
-		},
-		None => {
-			ui.set_text(p.num, "–");
-			ui.set_text(p.unit, "");
-		},
+	if let Some(v) = s.now {
+		ui.set_text(p.num, &format!("{:.0}", v * 100.0));
+		ui.set_text(p.unit, "%");
+	} else {
+		ui.set_text(p.num, "–");
+		ui.set_text(p.unit, "");
 	}
 	let load = match (s.now, s.load) {
 		(None, _) => String::from("Measuring…"),

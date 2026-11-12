@@ -1,0 +1,194 @@
+/* The Branch widget in the bar (view/widgets/skins/git.rs), over
+   widgets.css: `.wg[data-widget='git']`, classes `.wg-git-*`.
+
+   branch    icon · folders/ leaf · !1 ●3 +2 ?1 · ↑2 ↓1
+   pill      ( ● folders/ leaf | ↑2 ↓1 or ✓ )
+   changes   icon · a 32px bar split by kind · total · ↑2 ↓1
+   counts    !1 ●3 +2 ?1 · ↑2 ↓1, or ✓
+
+   A part at 0 is `.z` (hidden); counts are their number, their mark the
+   sheet's, and roll as they change. */
+
+.wg[data-widget='git'] {
+	gap: 5px;
+	font-variant-numeric: tabular-nums;
+
+	/* ---------- shared parts */
+	.wg-git-ico {
+		color: var(--t4);
+	}
+	.wg-git-br {
+		display: inline-flex;
+		min-width: 0;
+		max-width: 220px;
+		overflow: hidden;
+		white-space: nowrap;
+		.wg-git-pre {
+			flex: 0 1 auto;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			color: var(--t4);
+		}
+		.wg-git-leaf {
+			flex: 0 1 auto;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			color: var(--t2);
+		}
+		&.det .wg-git-leaf {
+			color: var(--t3);
+		}
+	}
+	.wg-git-n,
+	.wg-git-ab,
+	.wg-git-total {
+		flex: none;
+		-stencil-text-effect: numeric;
+		-stencil-text-offset: 0 7px;
+		-stencil-text-blur: 2px;
+		-stencil-text-duration: 240ms;
+	}
+	.wg-git-n {
+		&.bad {
+			color: var(--bad);
+			&::before {
+				content: '!';
+			}
+		}
+		&.mod {
+			color: var(--warn);
+			&::before {
+				content: '●';
+			}
+		}
+		&.stg {
+			color: var(--ok);
+			&::before {
+				content: '+';
+			}
+		}
+		&.new {
+			color: var(--t3);
+			&::before {
+				content: '?';
+			}
+		}
+	}
+	.wg-git-ab {
+		color: var(--t3);
+		&.up::before {
+			content: '↑';
+		}
+		&.dn::before {
+			content: '↓';
+		}
+	}
+	.wg-git-ok {
+		display: inline-flex;
+		flex: none;
+		color: var(--ok);
+		svg {
+			width: 11px;
+			height: 11px;
+		}
+	}
+	/* the counts sit a hair closer than the parts around them */
+	.wg-git-n + .wg-git-n,
+	.wg-git-ab + .wg-git-ab {
+		margin-left: -1px;
+	}
+
+	/* ---------- pill */
+	.wg-git-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		min-width: 0;
+		height: 16px;
+		padding: 0 7px 0 6px;
+		border-radius: 999px;
+		background: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l1);
+		/* the widget is the capsule in the pills and outline looks */
+		html.tn-wl-pills &,
+		html.tn-wl-outline & {
+			height: auto;
+			padding: 0;
+			background: transparent;
+			box-shadow: none;
+		}
+	}
+	.wg-git-dot {
+		flex: none;
+		box-sizing: border-box;
+		width: 6px;
+		height: 6px;
+		border-radius: 999px;
+		background: var(--wg-git-dot);
+		--wg-git-dot: var(--t4);
+		&.bad {
+			--wg-git-dot: var(--bad);
+		}
+		&.mod {
+			--wg-git-dot: var(--warn);
+		}
+		&.stg {
+			--wg-git-dot: var(--ok);
+		}
+		&.clean {
+			border: 1.5px solid var(--l4);
+			background: transparent;
+		}
+	}
+	.wg-git-sync {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		gap: 4px;
+		height: 10px;
+		padding-left: 5px;
+		border-left: 1px solid var(--l3);
+	}
+
+	/* ---------- changes */
+	.wg-git-split {
+		display: inline-flex;
+		flex: none;
+		gap: 1px;
+		width: 32px;
+		height: 5px;
+		overflow: hidden;
+		border-radius: 999px;
+		background: var(--l2);
+		&.clean {
+			background: rgb(from var(--ok) r g b / 38%);
+		}
+	}
+	.wg-git-seg {
+		flex: none;
+		height: 100%;
+		transition: width 0.4s var(--out);
+		&.bad {
+			background: var(--bad);
+		}
+		&.mod {
+			background: var(--warn);
+		}
+		&.stg {
+			background: var(--ok);
+		}
+		&.new {
+			background: var(--l4);
+		}
+	}
+	.wg-git-total {
+		color: var(--t2);
+	}
+
+	/* last, so it outranks the display each part gives itself */
+	.z {
+		display: none;
+	}
+}

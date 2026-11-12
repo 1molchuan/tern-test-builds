@@ -184,7 +184,7 @@ fn follow(app: &mut Tern) {
 
 /// Whether no card may show: the editor or a menu is open, or the window
 /// has no bar ([`super::has_bar`]) or an empty one.
-fn blocked(app: &Tern) -> bool {
+const fn blocked(app: &Tern) -> bool {
 	super::editing(app)
 		|| super::super::menus::is_open(app)
 		|| !super::has_bar(app)
@@ -476,6 +476,7 @@ impl Card for Plain {
 		let face = face::face(cx, &self.placed);
 		let (glyph, title) = match &face {
 			Face::Meter(m, _) => (m.icon.clone(), m.title.clone()),
+			Face::Tree(t) => (None, t.title.clone()),
 			Face::Cwd(line) => (None, line.title.clone()),
 			Face::Run(run) => (None, run.line.title.clone()),
 			Face::Segments(segments) => {

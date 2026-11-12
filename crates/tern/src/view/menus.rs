@@ -240,9 +240,13 @@ fn dismissible(app: &mut Tern, root: NodeId, invoker: Option<NodeId>) {
 	});
 }
 
-/// Applies the limit sliders' draft once its menu is closed (removed, or
-/// fading after a choice in it), when they moved ([`guard::limit`]).
+/// Ends a widget's style preview, and applies the limit sliders' draft once
+/// its menu is closed (removed, or fading after a choice in it), when they
+/// moved ([`guard::limit`]).
 fn settle(app: &mut Tern) {
+	if app.menus.open.is_none() {
+		super::widgets::menu_closed(app);
+	}
 	let Some(draft) = app.menus.draft.filter(|d| !d.menu.is_open(&app.ui)) else {
 		return;
 	};

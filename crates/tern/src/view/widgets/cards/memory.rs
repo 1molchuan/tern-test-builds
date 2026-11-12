@@ -40,7 +40,7 @@ use crate::{
 			face::{self, Cx},
 		},
 	},
-	widgets::{Builtin, Placed},
+	widgets::{Builtin, Style},
 };
 
 /// How many apps the card lists.
@@ -196,7 +196,7 @@ struct Parts {
 impl Card for MemoryCard {
 	fn read(&mut self, cx: &Cx<'_>) -> bool {
 		let feeds = &cx.app.widgets.feeds;
-		let level = match face::face(cx, &Placed::new(Builtin::Memory.id())) {
+		let level = match face::builtin(cx, Builtin::Memory, Style::Bar) {
 			Face::Meter(m, _) => m.level,
 			_ => None,
 		};

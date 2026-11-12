@@ -397,8 +397,7 @@ impl CwdCard {
 			at:       pane
 				.cwd
 				.strip_prefix(&repo.root)
-				.map(|p| p.display().to_string())
-				.unwrap_or_default(),
+				.map_or_default(|p| p.display().to_string()),
 		});
 		let contents = listing.map(|l| contents(&l.read, &l.dir, cx.now));
 		Model {
@@ -549,22 +548,19 @@ fn peek(dir: &Path, fixed: Option<Timestamp>) -> Read {
 	if peek.kinds.contains(&"Bun") {
 		peek.kinds.retain(|k| *k != "Node");
 	}
-	match fixed {
-		Some(now) => {
-			shown.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.cmp(&b.name)));
-			shown.truncate(RECENT);
-			for (entry, mins) in shown.iter_mut().zip(FIXED_AGO) {
-				entry.modified = now.checked_sub(SignedDuration::from_mins(mins)).ok();
-			}
-		},
-		None => {
-			shown.sort_by(|a, b| {
-				b.modified
-					.cmp(&a.modified)
-					.then_with(|| a.name.cmp(&b.name))
-			});
-			shown.truncate(RECENT);
-		},
+	if let Some(now) = fixed {
+		shown.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.cmp(&b.name)));
+		shown.truncate(RECENT);
+		for (entry, mins) in shown.iter_mut().zip(FIXED_AGO) {
+			entry.modified = now.checked_sub(SignedDuration::from_mins(mins)).ok();
+		}
+	} else {
+		shown.sort_by(|a, b| {
+			b.modified
+				.cmp(&a.modified)
+				.then_with(|| a.name.cmp(&b.name))
+		});
+		shown.truncate(RECENT);
 	}
 	peek.recent = shown;
 	Read::Peek(peek)
@@ -634,7 +630,7 @@ fn contents(read: &Read, dir: &Path, now: Timestamp) -> Contents {
 		.map(|e| Row {
 			name: e.name.clone(),
 			dir:  e.dir,
-			age:  e.modified.map(|t| age(now, t)).unwrap_or_default(),
+			age:  e.modified.map_or_default(|t| age(now, t)),
 			path: dir.join(&e.name),
 		})
 		.collect();
@@ -834,7 +830,7 @@ fn focused_dir(app: &Tern) -> Option<(HostId, PathBuf)> {
 
 /// Copy path: the focused pane's folder on the clipboard, the button
 /// showing a check for a moment.
-fn copy_path(app: &mut Tern, ev: &mut Event) {
+fn copy_path(app: &mut Tern, ev: &Event) {
 	let Some((_, dir)) = focused_dir(app) else {
 		return;
 	};

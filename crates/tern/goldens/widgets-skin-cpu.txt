@@ -1,0 +1,22 @@
+# Widget bar: the CPU widget in each style, from fixed data: Histogram (the default: the last 12 samples
+# as columns, older ones fainter, then the use now), Graph (the last 80 s as a sparkline over a soft
+# area with a dot on the newest sample), Heat (icon and use on a chip tinted by how busy the processor
+# is), then the generic Bar, Ring and Text; last, the histogram in the pills look's capsule.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd spacer cpu@bars memory clock
+shot widgets-skin-cpu-bars
+widgets set cwd spacer cpu@graph memory clock
+shot widgets-skin-cpu-graph
+widgets set cwd spacer cpu@heat memory clock
+shot widgets-skin-cpu-heat
+widgets set cwd spacer cpu@bar memory clock
+shot widgets-skin-cpu-bar
+widgets set cwd spacer cpu@ring memory clock
+shot widgets-skin-cpu-ring
+widgets set cwd spacer cpu@text memory clock
+shot widgets-skin-cpu-text
+widgets look pills
+widgets set cwd spacer cpu memory clock
+shot widgets-skin-cpu-pills

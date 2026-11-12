@@ -249,7 +249,7 @@ pub enum LinkKind {
 	Ethernet,
 	/// A cellular modem.
 	Cellular,
-	/// A tunnel: a VPN, WireGuard, Tailscale.
+	/// A tunnel: a VPN (`utun3`, `wg0`, `tailscale0`).
 	Vpn,
 	/// Something else (a bridge, an unknown driver).
 	Other,
@@ -270,11 +270,12 @@ pub struct Primary {
 	pub router:    Option<IpAddr>,
 }
 
-/// The interface the default route goes through, from the system's network
-/// state (macOS: the dynamic store's primary IPv4, else IPv6, service;
-/// Linux: `/proc/net/route` and `/sys/class/net`); `None` offline, or on a
-/// system this does not read (Windows). Cheap: no process, one IPC or two
-/// file reads.
+/// The interface the default route goes through; `None` offline.
+///
+/// It comes from the system's network state (macOS: the dynamic store's
+/// primary IPv4, else IPv6, service; Linux: `/proc/net/route` and
+/// `/sys/class/net`); a system this does not read (Windows) gives `None`.
+/// Cheap: no process, one IPC or two file reads.
 #[must_use]
 pub fn primary() -> Option<Primary> {
 	#[cfg(target_os = "macos")]

@@ -29,7 +29,7 @@ use super::{super::draw::SPAN, Card, Cx, Tern};
 use crate::{
 	session::procs::Column,
 	view::{prefs, procs::units},
-	widgets::{Builtin, Placed},
+	widgets::{Builtin, Style},
 };
 
 /// How often the card samples the process table while it shows.
@@ -332,7 +332,7 @@ fn busy(
 		.copied()
 		.flatten()
 		.map_or((w, h), |(x, y)| (x * w, (1.0 - y) * h));
-	let level = match super::super::face::face(cx, &Placed::new(Builtin::Gpu.id())) {
+	let level = match super::super::face::builtin(cx, Builtin::Gpu, Style::Graph) {
 		super::super::draw::Face::Meter(m, _) => m.level,
 		_ => None,
 	};

@@ -1,7 +1,10 @@
 //! The widget bar's model: the widgets a window shows along its foot
-//! ([`Settings::widgets`](crate::settings::Settings::widgets)), each drawn in
-//! a [`Style`], the bar's [`Look`] (how it sets them apart), and the catalog
-//! they come from. The view draws and edits them (`view::widgets`).
+//! ([`Settings::widgets`](crate::settings::Settings::widgets)) and the catalog
+//! they come from.
+//!
+//! Each widget draws in one of its styles ([`StyleDef`]); the bar's [`Look`]
+//! sets them apart. The view draws and edits them (`view::widgets`); each of
+//! Tern's widgets lists its styles and draws itself in `view::widgets::skins`.
 //!
 //! A widget is named by its id ([`Kind::of`]):
 //!
@@ -24,7 +27,21 @@ use serde_json::Value;
 use stencil_tern_icons::Icon;
 use stencil_window::grammar::Grammar;
 
-/// How a widget draws its value.
+/// A style a widget offers: its word and its name in the widget's menu.
+///
+/// Settings, `data-style` and scenario commands (`ID@STYLE`) name it by its
+/// word. Tern's widgets each list their own (`view::widgets::skins`); a
+/// plugin's offer the generic [`Style`]s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StyleDef {
+	/// Its word (`graph`, `cores`).
+	pub word:  &'static str,
+	/// Its menu name (`Graph`, `Cores`).
+	pub label: &'static str,
+}
+
+/// The generic ways a value draws: what plugins' widgets offer, and the
+/// styles Tern's own widgets share.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Grammar)]
 #[serde(rename_all = "lowercase")]
 pub enum Style {
@@ -43,6 +60,19 @@ pub enum Style {
 }
 
 impl Style {
+	/// Every generic style.
+	pub const ALL: [Self; 4] = [Self::Text, Self::Bar, Self::Ring, Self::Graph];
+
+	/// The style named `word`.
+	pub fn from_word(word: &str) -> Option<Self> {
+		Self::ALL.into_iter().find(|s| s.word() == word)
+	}
+
+	/// It as a widget's style.
+	pub const fn def(self) -> StyleDef {
+		StyleDef { word: self.word(), label: self.label() }
+	}
+
 	/// The style's name in the widget's menu.
 	pub const fn label(self) -> &'static str {
 		match self {
@@ -119,9 +149,6 @@ impl Look {
 		}
 	}
 }
-
-/// The styles a provider's usage widget offers, its default first.
-pub const USAGE_STYLES: &[Style] = &[Style::Bar, Style::Ring, Style::Text];
 
 /// A widget Tern draws itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -268,26 +295,6 @@ impl Builtin {
 		}
 	}
 
-	/// The styles it offers, its default first.
-	pub const fn styles(self) -> &'static [Style] {
-		match self {
-			Self::Cpu | Self::Gpu => &[Style::Graph, Style::Bar, Style::Ring, Style::Text],
-			Self::Memory => &[Style::Bar, Style::Ring, Style::Graph, Style::Text],
-			Self::Disk => &[Style::Bar, Style::Ring, Style::Text],
-			Self::Network => &[Style::Text, Style::Graph],
-			Self::Cwd
-			| Self::Git
-			| Self::Run
-			| Self::Lines
-			| Self::Size
-			| Self::Status
-			| Self::Load
-			| Self::Agents
-			| Self::Clock
-			| Self::Spacer => &[Style::Text],
-		}
-	}
-
 	/// The editor's section it is listed in.
 	pub const fn group(self) -> Group {
 		match self {
@@ -382,9 +389,10 @@ pub fn plugin_id(plugin: &str, widget: &str) -> String {
 pub struct Placed {
 	/// Which widget ([`Kind::of`]).
 	pub id:    String,
-	/// How it draws; `None`, or a style it does not offer, is its default.
+	/// The word of the style it draws in ([`StyleDef::word`]); `None`, or a
+	/// style it does not offer, is its default.
 	#[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "style_lenient")]
-	pub style: Option<Style>,
+	pub style: Option<String>,
 }
 
 impl Placed {
@@ -399,13 +407,15 @@ impl Placed {
 	}
 
 	/// The style it draws in among `offered` (the widget's, its default
-	/// first): its own when offered, else the default.
-	pub fn style_in(&self, offered: &[Style]) -> Style {
+	/// first): its own when offered, else the default (text without any).
+	pub fn style_in(&self, offered: &[StyleDef]) -> StyleDef {
 		self
 			.style
-			.filter(|s| offered.contains(s))
-			.or_else(|| offered.first().copied())
-			.unwrap_or(Style::Text)
+			.as_deref()
+			.and_then(|word| offered.iter().find(|s| s.word == word))
+			.or_else(|| offered.first())
+			.copied()
+			.unwrap_or(Style::Text.def())
 	}
 }
 
@@ -459,11 +469,11 @@ pub fn look_lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Look, D::Error> {
 	Ok(Look::deserialize(value).unwrap_or_default())
 }
 
-/// [`Placed::style`] read leniently: a word this build does not know is the
-/// widget's default.
-fn style_lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Style>, D::Error> {
+/// [`Placed::style`] read leniently: anything but a word is none (a word the
+/// widget does not offer draws its default: [`Placed::style_in`]).
+fn style_lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
 	let value = Value::deserialize(d)?;
-	Ok(Style::deserialize(value).ok())
+	Ok(value.as_str().filter(|w| !w.is_empty()).map(str::to_owned))
 }
 
 #[cfg(test)]
@@ -485,13 +495,14 @@ mod tests {
 
 	#[test]
 	fn a_style_the_widget_lacks_draws_its_default() {
-		let cpu = Builtin::Cpu.styles();
+		let offered = [Style::Graph.def(), Style::Ring.def()];
 		let mut w = Placed::new("cpu");
-		assert_eq!(w.style_in(cpu), Style::Graph);
-		w.style = Some(Style::Ring);
-		assert_eq!(w.style_in(cpu), Style::Ring);
-		assert_eq!(w.style_in(Builtin::Network.styles()), Style::Text);
-		assert_eq!(w.style_in(&[]), Style::Text);
+		assert_eq!(w.style_in(&offered), Style::Graph.def());
+		w.style = Some(String::from("ring"));
+		assert_eq!(w.style_in(&offered), Style::Ring.def());
+		w.style = Some(String::from("sideways"));
+		assert_eq!(w.style_in(&offered), Style::Graph.def());
+		assert_eq!(w.style_in(&[]), Style::Text.def());
 	}
 
 	#[test]
@@ -503,11 +514,11 @@ mod tests {
 		}
 		let read: S = serde_json::from_str(
 			r#"{"widgets": [{"id": "cpu", "style": "graph"}, "cwd", {"style": "bar"},
-			{"id": "memory", "style": "sideways"}, {"id": "hello/clock"}, {"id": ""}]}"#,
+			{"id": "memory", "style": 3}, {"id": "hello/clock"}, {"id": ""}]}"#,
 		)
 		.expect("parse");
 		assert_eq!(read.widgets, [
-			Placed { id: String::from("cpu"), style: Some(Style::Graph) },
+			Placed { id: String::from("cpu"), style: Some(String::from("graph")) },
 			Placed::new("memory"),
 			Placed::new("hello/clock"),
 		]);

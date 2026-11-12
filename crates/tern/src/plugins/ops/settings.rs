@@ -304,8 +304,10 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 			return Err(String::from("Each widget needs a non-empty string `id`."));
 		}
 		let style = &widget["style"];
-		if !style.is_null() && crate::widgets::Style::deserialize(style).is_err() {
-			return Err(format!("Unknown widget style {style}: text, bar, ring or graph."));
+		if !style.is_null() && style.as_str().is_none_or(str::is_empty) {
+			return Err(format!(
+				"A widget's `style` is the word of one it offers (\"graph\"), not {style}."
+			));
 		}
 	}
 	for key in ["adjust_cell_width", "adjust_cell_height"] {

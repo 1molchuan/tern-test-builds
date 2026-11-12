@@ -447,14 +447,11 @@ fn build(app: &mut Tern, catalog: Vec<Entry>) {
 			ed.note = Some(ui!(ui, s.tiles => <div class="wg-note" hidden/>).root);
 		}
 		for (index, entry) in entries {
-			let style = entry
-				.placed
-				.kind()
-				.map_or(crate::widgets::Style::Text, |_| super::style_of(&entry.placed));
+			let style = super::style_of(&entry.placed);
 			let label = format!("Add {}: {}", entry.name, entry.about);
 			let t = ui!(ui, s.tiles =>
 				<button class="wg-tile" aria-label={label} title="Drag it into the bar, or click to add it at its end">
-					<span class="wg-pv"><div ref=view class="wg" data-widget={entry.placed.id.clone()} data-style={style.word()}/></span>
+					<span class="wg-pv"><div ref=view class="wg" data-widget={entry.placed.id.clone()} data-style={style}/></span>
 					<span class="wg-tn">{entry.name.clone()}</span>
 					<span class="wg-ta">{entry.about.clone()}</span>
 				</button>

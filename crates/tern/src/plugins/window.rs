@@ -921,9 +921,7 @@ fn widget_def(id: String, spec: &Table) -> mlua::Result<WidgetDef> {
 		.get::<Option<Vec<String>>>("styles")?
 		.unwrap_or_else(|| vec![String::from("text")])
 	{
-		let style = [Style::Text, Style::Bar, Style::Ring, Style::Graph]
-			.into_iter()
-			.find(|s| s.word() == word)
+		let style = Style::from_word(&word)
 			.ok_or_else(|| fail(format!("unknown style `{word}` (text, bar, ring or graph)")))?;
 		if !styles.contains(&style) {
 			styles.push(style);

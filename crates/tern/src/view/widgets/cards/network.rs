@@ -120,12 +120,15 @@ struct Link {
 impl Link {
 	/// Its name: the settings' label, else its kind's.
 	fn name(&self) -> &str {
-		self.label.as_deref().unwrap_or(self.kind.word())
+		self.label.as_deref().unwrap_or_else(|| self.kind.word())
 	}
 
 	/// The address worth copying: IPv4, else IPv6.
 	fn address(&self) -> Option<IpAddr> {
-		self.ipv4.map(IpAddr::V4).or(self.ipv6.map(IpAddr::V6))
+		self
+			.ipv4
+			.map(IpAddr::V4)
+			.or_else(|| self.ipv6.map(IpAddr::V6))
 	}
 }
 
@@ -275,13 +278,12 @@ impl Card for Network {
 	}
 
 	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId) {
-		let parts = match self.parts.take() {
-			Some(parts) => parts,
-			None => {
-				self.new_rate = true;
-				self.new_link = true;
-				mount(ui, body)
-			},
+		let parts = if let Some(parts) = self.parts.take() {
+			parts
+		} else {
+			self.new_rate = true;
+			self.new_link = true;
+			mount(ui, body)
 		};
 		if self.new_rate {
 			self.paint_traffic(ui, &parts);

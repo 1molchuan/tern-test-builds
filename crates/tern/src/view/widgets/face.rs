@@ -1,6 +1,8 @@
 //! What each widget shows now ([`face`]), from the session, the feeds and
 //! the plugins: one [`Face`] per placed widget, compared with the last one
-//! drawn so only a changed widget redraws.
+//! drawn so only a changed widget redraws. Tern's own widgets draw through
+//! their skins (`super::skins`), which build on the generic faces here
+//! ([`builtin`], [`usage`]).
 
 use std::fmt::Write as _;
 
@@ -18,7 +20,7 @@ use crate::{
 	plugins::{PaneInput, WidgetDecl},
 	usage::Provider,
 	view::procs::units,
-	widgets::{Builtin, Kind, Placed, Style, USAGE_STYLES},
+	widgets::{Builtin, Placed, Style},
 };
 
 /// What computing faces reads, gathered once per sync.
@@ -37,11 +39,14 @@ pub struct Cx<'a> {
 
 /// What `placed` shows.
 pub fn face(cx: &Cx<'_>, placed: &Placed) -> Face {
+	if let Some(face) = super::skins::face(cx, placed) {
+		return face;
+	}
 	match placed.kind() {
-		Some(Kind::Builtin(b)) => builtin(cx, b, placed.style_in(b.styles())),
-		Some(Kind::Usage(provider)) => usage(cx, provider, placed.style_in(USAGE_STYLES)),
-		Some(Kind::Plugin { plugin, widget }) => plugin_widget(cx, placed, plugin, widget),
-		None => Face::Blank(placed.id.clone()),
+		Some(crate::widgets::Kind::Plugin { plugin, widget }) => {
+			plugin_widget(cx, placed, plugin, widget)
+		},
+		_ => Face::Blank(placed.id.clone()),
 	}
 }
 
@@ -55,8 +60,8 @@ pub fn named(app: &Tern, face: Face, placed: &Placed) -> Face {
 	}
 }
 
-/// A builtin's face in `style`.
-fn builtin(cx: &Cx<'_>, b: Builtin, style: Style) -> Face {
+/// A builtin's generic face in `style`: its meter, or its pane face.
+pub(super) fn builtin(cx: &Cx<'_>, b: Builtin, style: Style) -> Face {
 	let facts = cx.facts;
 	let meter = |m: Meter| Face::Meter(m, style);
 	match b {
@@ -311,7 +316,7 @@ fn clock(now: Timestamp) -> Meter {
 /// gauge, each headline window's share and time to reset (`7% 28m · 33%
 /// 4d3h · Fab 69%`), every window in the tooltip. Its card
 /// (`cards::usage`) tells each account's and refreshes.
-fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
+pub(super) fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
 	let feeds = &cx.app.widgets.feeds;
 	let icon = Some(Glyph::Named(format!("provider:{id}")));
 	let Some(report) = &feeds.usage else {
@@ -412,7 +417,9 @@ fn plugin_widget(cx: &Cx<'_>, placed: &Placed, plugin: &str, widget: &str) -> Fa
 		plugin: Some(plugin.to_owned()),
 		..Meter::default()
 	};
-	Face::Meter(meter, placed.style_in(&decl.styles))
+	let offered: Vec<_> = decl.styles.iter().map(|s| s.def()).collect();
+	let style = super::skins::generic_style(placed.style_in(&offered).word);
+	Face::Meter(meter, style)
 }
 
 #[cfg(test)]

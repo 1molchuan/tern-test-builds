@@ -1,0 +1,26 @@
+# Widget bar: the Directory widget in each style, the shell in the git fixture's `src/view`
+# (`files fixture git`, rebuilt fresh each run at `tern-files/<k>/tern-files-git` in the temp
+# directory). Place (default): the place's icon and the place as the window names it, folded in
+# the middle to its first folder, `…/`, `src/` and a strong `view`. Repository:
+# `tern-files-git › src/view`. Folder: the icon and `view` alone. Full path: the whole path
+# folded past three parents (`…/0/tern-files-git/src/view`), no icon. Then Repository and Place
+# in the pills look's capsules.
+size 1280 800
+ready
+files fixture git
+git-read
+files hide
+run "cd src/view"
+git-read
+widgets fixture
+widgets set cwd spacer cwd@place clock
+shot widgets-skin-cwd-place
+widgets set cwd spacer cwd@repo clock
+shot widgets-skin-cwd-repo
+widgets set cwd spacer cwd@leaf clock
+shot widgets-skin-cwd-leaf
+widgets set cwd spacer cwd@path clock
+shot widgets-skin-cwd-path
+widgets look pills
+widgets set cwd@repo spacer cwd@place clock
+shot widgets-skin-cwd-pills

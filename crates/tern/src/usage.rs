@@ -275,10 +275,11 @@ pub fn parse(json: &[u8]) -> Result<Report, UsageError> {
 	Ok(Report { providers, generated: now })
 }
 
-/// Time until `at` from `now`, as widgets and cards say it: "4d3h", "19d",
-/// "2h05m", "2h", "12m", "<1m" (past: "now"). Units are whole and rounded
-/// down; from a day on the minutes are dropped, and a second unit that is
-/// zero goes too.
+/// Time until `at` from `now`, as widgets and cards say it.
+///
+/// "4d3h", "19d", "2h05m", "2h", "12m", "<1m" (past: "now"). Units are
+/// whole and rounded down; from a day on the minutes are dropped, and a
+/// second unit that is zero goes too.
 pub fn left(at: Timestamp, now: Timestamp) -> String {
 	let secs = at.duration_since(now).as_secs();
 	if secs <= 0 {
@@ -504,12 +505,11 @@ fn quiet(doc: &Map<String, Value>, id: &str, accounts: &[Account]) -> Vec<Quiet>
 	for e in entries("disabledCredentials") {
 		let who = text(e, "email");
 		let why = text(e, "cause").unwrap_or_else(|| String::from("omp disabled its credentials"));
-		match out.iter_mut().find(|q| q.who.is_some() && q.who == who) {
-			Some(known) => known.disabled = Some(why),
-			None => {
-				let key = text(e, "type").as_deref() == Some("api_key");
-				out.push(Quiet { who, key, disabled: Some(why) });
-			},
+		if let Some(known) = out.iter_mut().find(|q| q.who.is_some() && q.who == who) {
+			known.disabled = Some(why);
+		} else {
+			let key = text(e, "type").as_deref() == Some("api_key");
+			out.push(Quiet { who, key, disabled: Some(why) });
 		}
 	}
 	out.retain(|q| q.who.is_none() || !accounts.iter().any(|a| a.who == q.who));
@@ -674,10 +674,11 @@ fn timestamp(value: &Value) -> Option<Timestamp> {
 	}
 }
 
-/// The usage `widgets fixture` lays out, as omp would report it at `now`
-/// (made up, read by [`parse`]): six Claude accounts pooled over 5h, 7d and
-/// the 7-day Fable meter (two of them spent on Fable, one on its week), a
-/// seventh with only extra usage and one signed out; three Codex accounts
+/// The usage `widgets fixture` lays out, as omp would report it at `now`.
+///
+/// Made up and read by [`parse`]: six Claude accounts pooled over 5h, 7d
+/// and the 7-day Fable meter (two of them spent on Fable, one on its week),
+/// a seventh with only extra usage and one signed out; three Codex accounts
 /// on its chat meter and one without usage; Copilot's and Grok's single
 /// accounts.
 pub fn fixture(now: Timestamp) -> Report {

@@ -312,18 +312,17 @@ pub fn fetch(app: &mut Tern, fresh: bool) {
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn poll(app: &mut Tern) -> bool {
 	let feeds = &mut app.widgets.feeds;
-	let mut news = false;
-	if let Some(sample) = feeds
+	let sample = feeds
 		.monitor
 		.as_ref()
 		.and_then(stencil_procs::VitalsMonitor::latest)
-		&& feeds.vitals.back().is_none_or(|last| sample.seq > last.seq)
-	{
+		.filter(|sample| feeds.vitals.back().is_none_or(|last| sample.seq > last.seq));
+	let mut news = sample.is_some();
+	if let Some(sample) = sample {
 		if feeds.vitals.len() == SPAN {
 			feeds.vitals.pop_front();
 		}
 		feeds.vitals.push_back(sample);
-		news = true;
 	}
 	if let Some(outcome) = feeds.fetcher.as_mut().and_then(crate::usage::Fetcher::take) {
 		feeds.fetched = Some(web_time::Instant::now());

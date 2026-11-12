@@ -1,0 +1,22 @@
+# Widget bar: the GPU widget in each style (history: the monitor, the last
+# 24 s as a dozen fading bars, the percent; chip: a GPU die whose core fills
+# with the load, the percent; memory: the percent and the GPU memory in use
+# after a hairline; graph: the generic line graph; text: the figure alone),
+# then the default in the pills look's capsule. Fixed meters from
+# `widgets fixture`.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd spacer gpu@history clock
+shot widgets-skin-gpu-history
+widgets set cwd spacer gpu@chip clock
+shot widgets-skin-gpu-chip
+widgets set cwd spacer gpu@memory clock
+shot widgets-skin-gpu-memory
+widgets set cwd spacer gpu@graph clock
+shot widgets-skin-gpu-graph
+widgets set cwd spacer gpu@text clock
+shot widgets-skin-gpu-text
+widgets look pills
+widgets set cwd spacer cpu memory gpu clock
+shot widgets-skin-gpu-pills

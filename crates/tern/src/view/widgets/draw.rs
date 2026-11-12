@@ -13,6 +13,8 @@
 //! - the last command: `span.wg-run > [.sdot, span.wg-say]`;
 //! - plugin segments: `span.wg-seg[data-plugin][data-tone]`, `.on` and
 //!   `role=button` where a click runs a command;
+//! - a skin's own drawing ([`Tree`], `super::skins`): its elements, updated in
+//!   place ([`super::tree`]);
 //! - a blank (nothing to show yet, or a widget this build doesn't know):
 //!   `span.wg-v` with what the editor calls it.
 
@@ -24,7 +26,7 @@ use stencil_ui::{
 	ui,
 };
 
-use super::{super::place::GitPart, pane::Run};
+use super::{super::place::GitPart, pane::Run, tree::El};
 use crate::{gitinfo::Summary, plugins::Segment, widgets::Style};
 
 /// Samples a graph spans: its newest on the right edge.
@@ -105,12 +107,39 @@ pub enum Face {
 	Segments(Vec<Segment>),
 	/// A value, drawn in a style.
 	Meter(Meter, Style),
+	/// A skin's own drawing.
+	Tree(Tree),
+}
+
+/// What a widget's skin draws (`super::skins`): its elements, and what the
+/// widget element itself carries.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tree {
+	/// Its elements ([`super::tree`]).
+	pub els:   Vec<El>,
+	/// Its tooltip.
+	pub title: String,
+	/// `data-level`: `warn` or `bad` as what it measures fills.
+	pub level: Option<&'static str>,
+	/// `data-tone` (`accent`, `muted`, `ok`, `warn`, `bad`).
+	pub tone:  Option<String>,
+	/// What a click on it does (else a click shows its card).
+	pub click: Option<Act>,
 }
 
 impl Face {
 	/// Whether it draws nothing outside the editor.
 	pub const fn blank(&self) -> bool {
 		matches!(self, Self::Blank(_))
+	}
+
+	/// What a click on it does, if anything of its own.
+	pub const fn click(&self) -> Option<&Act> {
+		match self {
+			Self::Meter(m, _) => m.click.as_ref(),
+			Self::Tree(t) => t.click.as_ref(),
+			_ => None,
+		}
 	}
 
 	/// Whether it has nothing to show now (no command run yet, no
@@ -124,6 +153,7 @@ impl Face {
 			Self::Meter(m, _) => {
 				m.text.is_empty() && m.value.is_none() && m.series.is_empty() && m.icon.is_none()
 			},
+			Self::Tree(t) => t.els.is_empty(),
 			Self::Blank(_) | Self::Spacer | Self::Segments(_) => false,
 		}
 	}
@@ -151,6 +181,8 @@ pub enum Parts {
 	Segments,
 	/// A meter.
 	Meter(MeterParts),
+	/// A skin's elements (the widget element's children).
+	Tree,
 }
 
 /// A mounted meter's parts.
@@ -199,9 +231,6 @@ pub fn draw(
 		(Some(parts), Some(was)) if fits(was, face) => parts,
 		_ => {
 			ui.clear_children(root);
-			if let Face::Meter(_, style) = face {
-				ui.set_attr(root, "data-style", style.word());
-			}
 			mount(ui, root, face)
 		},
 	};
@@ -229,6 +258,7 @@ fn mount(ui: &mut Ui<super::Tern>, root: NodeId, face: &Face) -> Parts {
 			Parts::Run { run: r.root, dot, say: r.say }
 		},
 		Face::Segments(_) => Parts::Segments,
+		Face::Tree(_) => Parts::Tree,
 		Face::Meter(_, style) => {
 			let ico = ui!(ui, root => <span class="wg-ico" aria-hidden="true"/>).root;
 			let gauge = match style {
@@ -289,6 +319,15 @@ fn fill(ui: &mut Ui<super::Tern>, root: NodeId, parts: Parts, was: Option<&Face>
 			ui.set_attr(root, "title", r.line.title.clone());
 		},
 		(Parts::Segments, Face::Segments(segments)) => segments_into(ui, root, segments),
+		(Parts::Tree, Face::Tree(t)) => {
+			let old = match was {
+				Some(Face::Tree(old)) => Some(old.els.as_slice()),
+				_ => None,
+			};
+			super::tree::sync(ui, root, old, &t.els);
+			let on = t.click.is_some();
+			root_into(ui, root, &t.title, t.level, t.tone.as_deref(), None, on);
+		},
 		(Parts::Meter(p), Face::Meter(m, _)) => {
 			let old = match was {
 				Some(Face::Meter(old, _)) => Some(old),
@@ -338,23 +377,32 @@ fn meter_into(
 	}
 	ui.set_text(p.text, &m.text);
 	ui.toggle_class(p.text, "none", m.text.is_empty());
-	ui.set_attr(root, "title", m.title.clone());
-	match &m.level {
-		Some(level) => ui.set_attr(root, "data-level", *level),
-		None => ui.remove_attr(root, "data-level"),
-	}
-	match &m.tone {
-		Some(tone) => ui.set_attr(root, "data-tone", tone.clone()),
-		None => ui.remove_attr(root, "data-tone"),
-	}
-	match &m.plugin {
-		Some(plugin) => ui.set_attr(root, "data-plugin", plugin.clone()),
-		None => ui.remove_attr(root, "data-plugin"),
+	let on = m.click.is_some();
+	root_into(ui, root, &m.title, m.level, m.tone.as_deref(), m.plugin.as_deref(), on);
+}
+
+/// Sets what widget element `root` itself carries: its tooltip `title`,
+/// `data-level`, `data-tone`, `data-plugin`, and whether a click acts on it
+/// (`on`).
+fn root_into(
+	ui: &mut Ui<super::Tern>,
+	root: NodeId,
+	title: &str,
+	level: Option<&'static str>,
+	tone: Option<&str>,
+	plugin: Option<&str>,
+	on: bool,
+) {
+	ui.set_attr(root, "title", title.to_owned());
+	for (name, value) in [("data-level", level), ("data-tone", tone), ("data-plugin", plugin)] {
+		match value {
+			Some(value) => ui.set_attr(root, name, value.to_owned()),
+			None => ui.remove_attr(root, name),
+		}
 	}
 	// A widget a click acts on is a button (outside the editor, which
 	// takes its clicks: `super::slot_click`), as is one a click shows the
 	// card of (`.carded`).
-	let on = m.click.is_some();
 	ui.toggle_class(root, "on", on);
 	if on {
 		ui.set_attr(root, "role", "button");

@@ -1,0 +1,181 @@
+/* The Last command widget in the bar (view/widgets/skins/run.rs), over
+   widgets.css: `.wg[data-widget='run']`, classes `.wg-run-*`.
+
+   svg.wg-run-mark.{live|rest|ok|warn|bad}   the status mark: a tinted disc,
+     > circle.wg-run-disc, path.wg-run-glyph,  its glyph (check, dash, cross)
+       circle.wg-run-dot                       and the live dot
+   .wg-run-say (.now running, .snap at once)  the command line; it morphs
+   .wg-run-code.{warn|bad}                    a failed command's exit code
+   .wg-run-took                               how long it took
+   .wg-run-prog > .wg-run-pfill               the progress a command reports
+   svg.wg-run-strip > rect.wg-run-bar.{ok|warn|bad|run|empty}
+                                              History: one bar per command
+   .none                                      a part with nothing to say */
+
+.wg[data-widget='run'] {
+	gap: 5px;
+	font-variant-numeric: tabular-nums;
+
+	.wg-run-mark {
+		flex: none;
+		width: 12px;
+		height: 12px;
+		.wg-run-disc {
+			fill: var(--l2);
+			transition: fill 0.24s var(--ease);
+		}
+		.wg-run-glyph {
+			fill: none;
+			stroke: currentColor;
+			stroke-width: 1.6;
+			stroke-linecap: round;
+			stroke-linejoin: round;
+		}
+		.wg-run-dot {
+			fill: var(--t4);
+			opacity: 0;
+			transition:
+				fill 0.24s var(--ease),
+				opacity 0.18s var(--ease);
+		}
+		&.rest .wg-run-dot {
+			opacity: 1;
+		}
+		&.live {
+			.wg-run-disc {
+				fill: rgb(from var(--live) r g b / 18%);
+			}
+			.wg-run-dot {
+				fill: var(--live);
+				opacity: 1;
+				animation: wg-run-pulse 1.6s var(--ease) infinite;
+			}
+		}
+		&.ok {
+			color: var(--ok);
+			.wg-run-disc {
+				fill: rgb(from var(--ok) r g b / 16%);
+			}
+		}
+		&.warn {
+			color: var(--warn);
+			.wg-run-disc {
+				fill: rgb(from var(--warn) r g b / 18%);
+			}
+		}
+		&.bad {
+			color: var(--bad);
+			.wg-run-disc {
+				fill: rgb(from var(--bad) r g b / 16%);
+			}
+		}
+	}
+
+	.wg-run-say {
+		min-width: 0;
+		max-width: 240px;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		color: var(--t3);
+		transition: color 0.24s var(--ease);
+		-stencil-text-effect: morph;
+		-stencil-text-offset: 0 3px;
+		-stencil-text-scale: 0.96 0.96;
+		-stencil-text-blur: 3px;
+		-stencil-text-duration: 240ms;
+		&.now {
+			color: var(--t2);
+		}
+		/* a command starting, another pane: at once */
+		&.snap {
+			-stencil-text-effect: none;
+		}
+	}
+
+	.wg-run-code {
+		flex: none;
+		height: 14px;
+		padding: 0 4px;
+		border-radius: 4px;
+		font-size: 10.5px;
+		line-height: 14px;
+		color: var(--bad);
+		background: rgb(from var(--bad) r g b / 12%);
+		&.warn {
+			color: var(--warn);
+			background: rgb(from var(--warn) r g b / 14%);
+		}
+	}
+
+	.wg-run-took {
+		flex: none;
+		color: var(--t4);
+	}
+
+	.wg-run-prog {
+		position: relative;
+		flex: none;
+		width: 24px;
+		height: 3px;
+		overflow: hidden;
+		border-radius: 999px;
+		background: var(--l2);
+	}
+	.wg-run-pfill {
+		position: absolute;
+		left: 0;
+		top: 0;
+		bottom: 0;
+		border-radius: 999px;
+		background: var(--live);
+		transition: width 0.4s var(--out);
+	}
+
+	/* History: a success is the quiet ink, what went wrong carries color */
+	.wg-run-strip {
+		flex: none;
+		width: 38px;
+		height: 12px;
+	}
+	.wg-run-bar {
+		fill: rgb(from var(--t3) r g b / 70%);
+		transition: fill 0.24s var(--ease);
+		&.empty {
+			fill: var(--l2);
+		}
+		&.warn {
+			fill: var(--warn);
+		}
+		&.bad {
+			fill: var(--bad);
+		}
+		&.run {
+			fill: var(--live);
+			animation: wg-run-pulse 1.6s var(--ease) infinite;
+		}
+	}
+
+	/* Status: the mark a touch larger, alone or with the exit code */
+	&[data-style='status'] {
+		gap: 4px;
+		.wg-run-mark {
+			width: 14px;
+			height: 14px;
+		}
+	}
+
+	.none {
+		display: none;
+	}
+}
+
+@keyframes wg-run-pulse {
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.35;
+	}
+}

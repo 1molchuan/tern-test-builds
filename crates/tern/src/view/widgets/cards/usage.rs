@@ -311,8 +311,7 @@ fn read(cx: &Cx<'_>, id: &str) -> Model {
 	} else {
 		report
 			.and_then(|r| r.generated)
-			.map(|at| ago(at, cx.now))
-			.unwrap_or_default()
+			.map_or_default(|at| ago(at, cx.now))
 	};
 	let (body, sub) = match (report, provider) {
 		(None, _) => match feeds.failed.as_deref() {
@@ -344,7 +343,7 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 			.iter()
 			.any(|&i| a.cells.get(i).is_some_and(Option::is_some))
 	};
-	let counted: Vec<&Account> = p.accounts.iter().filter(|a| has_column(*a)).collect();
+	let counted: Vec<&Account> = p.accounts.iter().filter(|a| has_column(a)).collect();
 	let many = counted.len() > 1;
 	let single = (!many).then(|| counted.first().copied()).flatten();
 	let mut order = columns.clone();
@@ -354,7 +353,7 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 		.map(|&i| {
 			let w = &p.windows[i];
 			let name = window_name(p, w, false);
-			let reset = w.resets.map(|at| left(at, now)).unwrap_or_default();
+			let reset = w.resets.map_or_default(|at| left(at, now));
 			let cells: Vec<&Cell> = p
 				.accounts
 				.iter()
@@ -370,8 +369,7 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 			};
 			let amount = single
 				.and_then(|a| a.cells.get(i)?.as_ref()?.amount.as_ref())
-				.map(amount)
-				.unwrap_or_default();
+				.map_or_default(amount);
 			let spent = cells.iter().filter(|c| c.exhausted).count();
 			let mut title = format!("{name} ({}): {} used", w.label, pct(w.used, w.used >= 1.0));
 			if w.accounts > 1 {
@@ -408,7 +406,7 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 		.accounts
 		.iter()
 		.enumerate()
-		.filter(|(_, a)| !has_column(*a))
+		.filter(|(_, a)| !has_column(a))
 		.map(|(n, a)| other(p, a, n))
 		.collect();
 	others.extend(p.quiet.iter().map(quiet));
@@ -722,8 +720,8 @@ fn build(ui: &mut Ui<Tern>, parts: &mut Parts, body: &Body) {
 					let cells = a
 						.cells
 						.iter()
-						.map(|c| match c {
-							Some(c) => {
+						.map(|c| {
+							if let Some(c) = c {
 								let k = ui!(ui, r.root =>
 									<div class="wgc-usage-cell">
 										<div class="wgc-usage-cl">
@@ -735,11 +733,10 @@ fn build(ui: &mut Ui<Tern>, parts: &mut Parts, body: &Body) {
 									</div>
 								);
 								Some(CellParts { root: k.root, pct: k.pct, fill: k.fill, reset: k.reset })
-							},
-							None => {
+							} else {
 								ui!(ui, r.root => <div class="wgc-usage-cell none" aria-hidden="true"><span>"—"</span></div>);
 								None
-							},
+							}
 						})
 						.collect();
 					parts.rows.push(RowParts { root: r.root, cells });

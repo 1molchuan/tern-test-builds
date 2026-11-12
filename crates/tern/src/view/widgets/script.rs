@@ -6,7 +6,7 @@ use stencil_harness::{CommandError, Settle};
 use stencil_window::grammar::{Grammar, OnOff};
 
 use super::{Tern, done, edit, editing};
-use crate::widgets::{Look, Placed, Style};
+use crate::widgets::{Kind, Look, Placed, Style, StyleDef};
 
 /// Settle after a command (ms): the gallery's rise and the bar's FLIP.
 const SETTLED_MS: f64 = 450.0;
@@ -75,24 +75,28 @@ impl Script {
 	}
 }
 
-/// The widgets `ids` names (`ID` or `ID@STYLE`, by spaces).
+/// The widgets `ids` names (`ID` or `ID@STYLE`, by spaces): a style of
+/// Tern's widget it offers, or of a plugin's a generic one.
 fn parse(ids: &str) -> Result<Vec<Placed>, String> {
 	ids.split_whitespace()
 		.map(|word| {
-			let (id, style) = match word.split_once('@') {
-				Some((id, style)) => {
-					let style: Style =
-						serde_json::from_value(serde_json::Value::from(style)).map_err(|_| {
-							format!("widgets: unknown style {style:?} (text, bar, ring, graph)")
-						})?;
-					(id, Some(style))
-				},
-				None => (word, None),
-			};
-			if crate::widgets::Kind::of(id).is_none() {
+			let (id, style) = word
+				.split_once('@')
+				.map_or((word, None), |(id, s)| (id, Some(s)));
+			let Some(kind) = Kind::of(id) else {
 				return Err(format!("widgets: unknown widget {id:?}"));
+			};
+			let offered: Vec<StyleDef> = match kind {
+				Kind::Plugin { .. } => Style::ALL.iter().map(|s| s.def()).collect(),
+				kind => super::skins::styles(kind).to_vec(),
+			};
+			if let Some(style) = style
+				&& !offered.iter().any(|s| s.word == style)
+			{
+				let words: Vec<&str> = offered.iter().map(|s| s.word).collect();
+				return Err(format!("widgets: {id} has no style {style:?} ({})", words.join(", ")));
 			}
-			Ok(Placed { id: id.to_owned(), style })
+			Ok(Placed { id: id.to_owned(), style: style.map(str::to_owned) })
 		})
 		.collect()
 }
@@ -105,8 +109,8 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		.settings
 		.widgets
 		.iter()
-		.map(|w| match w.style {
-			Some(style) => format!("{}@{}", w.id, style.word()),
+		.map(|w| match &w.style {
+			Some(style) => format!("{}@{style}", w.id),
 			None => w.id.clone(),
 		})
 		.collect();
@@ -126,7 +130,7 @@ mod tests {
 	#[test]
 	fn ids_carry_their_style_after_an_at() {
 		assert_eq!(parse("cpu@ring usage:anthropic").expect("parse"), [
-			Placed { id: String::from("cpu"), style: Some(Style::Ring) },
+			Placed { id: String::from("cpu"), style: Some(String::from("ring")) },
 			Placed::new("usage:anthropic"),
 		]);
 		assert!(parse("").expect("none").is_empty());

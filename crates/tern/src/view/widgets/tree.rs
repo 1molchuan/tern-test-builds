@@ -1,0 +1,310 @@
+//! Declarative widget faces: a widget's skin (`skins`) says what it draws as
+//! a tree of elements ([`El`]: HTML or SVG, with classes, attributes, inline
+//! style and text or an icon), and [`sync`] brings the widget's DOM to it.
+//!
+//! A tree of the same shape as the one drawn before (the same tags, child
+//! counts, kinds of content and icons, level by level) is updated in place:
+//! classes, attributes, inline styles and text change on the elements already
+//! there, so CSS transitions run and nothing flickers. Any other tree is
+//! mounted afresh.
+//!
+//! ```ignore
+//! El::span("wg-cpu-cores").kids(cores.iter().map(|&load| {
+//! 	El::span("wg-cpu-core").style(format!("height: {:.0}%", load * 100.0))
+//! }))
+//! ```
+
+use stencil_ui::{Event, EventKind, NodeId, Tag, Ui};
+
+use super::{
+	Tern,
+	draw::{Act, Glyph},
+};
+
+/// One element of a widget's face.
+#[derive(Clone, Debug, PartialEq)]
+pub struct El {
+	/// Its tag.
+	tag:   Tag,
+	/// Its classes, space-separated.
+	class: String,
+	/// Its attributes (an SVG's `viewBox`, a path's `d`, `title`).
+	attrs: Vec<(&'static str, String)>,
+	/// Its inline style (`width: 40%`).
+	style: String,
+	/// What a click on it does (outside the editor), in place of the
+	/// widget's own click.
+	act:   Option<Act>,
+	/// What it holds.
+	body:  Body,
+}
+
+/// What an [`El`] holds: nothing, text, an icon, or elements.
+#[derive(Clone, Debug, PartialEq)]
+enum Body {
+	/// Nothing.
+	None,
+	/// Text.
+	Text(String),
+	/// An icon, sized by the sheet.
+	Glyph(Glyph),
+	/// Elements.
+	Kids(Vec<El>),
+}
+
+impl El {
+	/// An empty `tag` element of classes `class`.
+	pub fn new(tag: Tag, class: impl Into<String>) -> Self {
+		Self {
+			tag,
+			class: class.into(),
+			attrs: Vec::new(),
+			style: String::new(),
+			act: None,
+			body: Body::None,
+		}
+	}
+
+	/// A `span` of classes `class`.
+	pub fn span(class: impl Into<String>) -> Self {
+		Self::new(Tag::Span, class)
+	}
+
+	/// An `svg` of classes `class` drawing `w` × `h` user units (its
+	/// `viewBox`), `aria-hidden`; the sheet sizes it.
+	pub fn svg(class: impl Into<String>, w: f64, h: f64) -> Self {
+		Self::new(Tag::Svg, class)
+			.attr("viewBox", format!("0 0 {w} {h}"))
+			.attr("aria-hidden", "true")
+	}
+
+	/// A `span` of classes `class` holding icon `glyph`.
+	pub fn icon(class: impl Into<String>, glyph: Glyph) -> Self {
+		Self::span(class).attr("aria-hidden", "true").glyph(glyph)
+	}
+
+	/// It with attribute `name` set to `value`.
+	#[must_use]
+	pub fn attr(mut self, name: &'static str, value: impl Into<String>) -> Self {
+		let value = value.into();
+		match self.attrs.iter_mut().find(|(n, _)| *n == name) {
+			Some((_, v)) => *v = value,
+			None => self.attrs.push((name, value)),
+		}
+		self
+	}
+
+	/// It with class `class` added when `on`.
+	#[must_use]
+	pub fn class_if(mut self, class: &str, on: bool) -> Self {
+		if on {
+			if !self.class.is_empty() {
+				self.class.push(' ');
+			}
+			self.class.push_str(class);
+		}
+		self
+	}
+
+	/// It with inline style `css` (`width: 40%; opacity: .5`).
+	#[must_use]
+	pub fn style(mut self, css: impl Into<String>) -> Self {
+		self.style = css.into();
+		self
+	}
+
+	/// It as a button doing `act` on a click (a plugin segment's command),
+	/// instead of the widget's own click (its card); the editor's clicks
+	/// stay the editor's.
+	#[must_use]
+	pub fn act(mut self, act: Act) -> Self {
+		self.act = Some(act);
+		self.attr("role", "button")
+	}
+
+	/// It holding `text`.
+	#[must_use]
+	pub fn text(mut self, text: impl Into<String>) -> Self {
+		self.body = Body::Text(text.into());
+		self
+	}
+
+	/// It holding icon `glyph`.
+	#[must_use]
+	pub fn glyph(mut self, glyph: Glyph) -> Self {
+		self.body = Body::Glyph(glyph);
+		self
+	}
+
+	/// It with `kid` appended.
+	#[must_use]
+	pub fn kid(mut self, kid: Self) -> Self {
+		match &mut self.body {
+			Body::Kids(kids) => kids.push(kid),
+			body => *body = Body::Kids(vec![kid]),
+		}
+		self
+	}
+
+	/// It with `kids` appended.
+	#[must_use]
+	pub fn kids(mut self, kids: impl IntoIterator<Item = Self>) -> Self {
+		match &mut self.body {
+			Body::Kids(have) => have.extend(kids),
+			body => *body = Body::Kids(kids.into_iter().collect()),
+		}
+		self
+	}
+}
+
+/// Brings `host`'s first children to `els`, which replace `was` (what they
+/// showed; `None`: nothing of them is mounted): in place when `was` has
+/// their shape, else mounted afresh (children after them, such as the
+/// editor's remove button, stay).
+pub fn sync(ui: &mut Ui<Tern>, host: NodeId, was: Option<&[El]>, els: &[El]) {
+	let mounted: Vec<NodeId> = ui.children(host).to_vec();
+	match was {
+		Some(was) if same_shape(was, els) && mounted.len() >= els.len() => {
+			for ((&node, was), el) in mounted.iter().zip(was).zip(els) {
+				patch(ui, node, was, el);
+			}
+		},
+		_ => {
+			let before = mounted.get(was.map_or(0, <[El]>::len)).copied();
+			for &node in mounted.iter().take(was.map_or(0, <[El]>::len)) {
+				ui.remove(node);
+			}
+			for el in els {
+				let node = mount(ui, el);
+				ui.insert_before(host, node, before);
+			}
+		},
+	}
+}
+
+/// Whether `a` and `b` have one shape: the same tags, child counts, kinds of
+/// content and icons, level by level.
+fn same_shape(a: &[El], b: &[El]) -> bool {
+	a.len() == b.len()
+		&& a.iter().zip(b).all(|(a, b)| {
+			a.tag == b.tag
+				&& a.act == b.act
+				&& match (&a.body, &b.body) {
+					(Body::None, Body::None) | (Body::Text(_), Body::Text(_)) => true,
+					(Body::Glyph(x), Body::Glyph(y)) => x == y,
+					(Body::Kids(x), Body::Kids(y)) => same_shape(x, y),
+					_ => false,
+				}
+		})
+}
+
+/// Creates `el`'s element and what it holds (not yet in the document).
+fn mount(ui: &mut Ui<Tern>, el: &El) -> NodeId {
+	let node = ui.create(el.tag);
+	for class in el.class.split_whitespace() {
+		ui.add_class(node, class);
+	}
+	for (name, value) in &el.attrs {
+		ui.set_attr(node, name, value.clone());
+	}
+	if !el.style.is_empty() {
+		ui.set_style(node, el.style.as_str());
+	}
+	if let Some(act) = el.act.clone() {
+		ui.on(node, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+			if super::editing(app) {
+				return;
+			}
+			ev.stop();
+			super::act(app, &act);
+		});
+	}
+	match &el.body {
+		Body::None => {},
+		Body::Text(text) => ui.set_text(node, text),
+		Body::Glyph(glyph) => super::draw::glyph_into(ui, node, glyph),
+		Body::Kids(kids) => {
+			for kid in kids {
+				let child = mount(ui, kid);
+				ui.append(node, child);
+			}
+		},
+	}
+	node
+}
+
+/// Updates element `node`, which shows `was`, to show `el` (of its shape).
+fn patch(ui: &mut Ui<Tern>, node: NodeId, was: &El, el: &El) {
+	if was.class != el.class {
+		for class in was.class.split_whitespace() {
+			if !el.class.split_whitespace().any(|c| c == class) {
+				ui.remove_class(node, class);
+			}
+		}
+		for class in el.class.split_whitespace() {
+			ui.add_class(node, class);
+		}
+	}
+	if was.attrs != el.attrs {
+		for (name, _) in &was.attrs {
+			if !el.attrs.iter().any(|(n, _)| n == name) {
+				ui.remove_attr(node, name);
+			}
+		}
+		for (name, value) in &el.attrs {
+			ui.set_attr(node, name, value.clone());
+		}
+	}
+	if was.style != el.style {
+		ui.set_style(node, el.style.as_str());
+	}
+	match (&was.body, &el.body) {
+		(Body::Text(a), Body::Text(b)) if a != b => ui.set_text(node, b),
+		(Body::Kids(a), Body::Kids(b)) => {
+			let kids: Vec<NodeId> = ui.children(node).to_vec();
+			for ((&kid, was), el) in kids.iter().zip(a).zip(b) {
+				patch(ui, kid, was, el);
+			}
+		},
+		_ => {},
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	/// A tree of the same shape updates the elements already drawn (so
+	/// transitions run); another shape replaces them, and what follows them
+	/// in the host stays.
+	#[test]
+	fn a_tree_of_one_shape_updates_in_place() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let ui = &mut app.ui;
+		let host = ui.create(Tag::Span);
+		let body = ui.body();
+		ui.append(body, host);
+		let tail = ui.create(Tag::Span);
+		ui.append(host, tail);
+		let bar = |pct: u32, text: &str| {
+			vec![
+				El::span("bar").kid(El::span("fill").style(format!("width: {pct}%"))),
+				El::span("v").text(text),
+			]
+		};
+		let a = bar(10, "10%");
+		sync(ui, host, None, &a);
+		let fill = ui.children(ui.children(host)[0])[0];
+		let b = bar(40, "40%");
+		sync(ui, host, Some(&a), &b);
+		assert_eq!(ui.children(ui.children(host)[0])[0], fill, "the fill is the one drawn before");
+		assert_eq!(ui.text_content(ui.children(host)[1]), "40%");
+		let c = vec![El::span("v").text("—")];
+		sync(ui, host, Some(&b), &c);
+		assert_eq!(ui.children(host).len(), 2, "the new tree, then the tail");
+		assert_eq!(ui.children(host)[1], tail);
+	}
+}

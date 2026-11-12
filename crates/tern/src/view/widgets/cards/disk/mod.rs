@@ -190,8 +190,7 @@ impl DiskCard {
 		let turns: Vec<Turn> = self
 			.sampler
 			.as_ref()
-			.map(|s| s.turns.try_iter().collect())
-			.unwrap_or_default();
+			.map_or_default(|s| s.turns.try_iter().collect());
 		if let Some(last) = turns.last() {
 			*LAST.lock() = Some(last.clone());
 		}
@@ -207,7 +206,7 @@ impl DiskCard {
 	}
 
 	/// Whether anything measures the disk's activity.
-	fn measured(&self) -> bool {
+	const fn measured(&self) -> bool {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if self.sampler.is_some() {
 			return true;
@@ -225,7 +224,7 @@ impl DiskCard {
 		let (spark, peak) = self.spark.clone();
 		Model {
 			name: home.map_or_else(|| String::from("Home volume"), |h| h.name.clone()),
-			sub: home.map(describe).unwrap_or_default(),
+			sub: home.map_or_default(describe),
 			mount: home.map(|h| h.mount.clone()),
 			used,
 			total,
@@ -236,13 +235,8 @@ impl DiskCard {
 			others: self
 				.turn
 				.as_ref()
-				.map(|t| t.others.iter().take(MOST).cloned().collect())
-				.unwrap_or_default(),
-			shared: self
-				.turn
-				.as_ref()
-				.map(|t| t.shared.clone())
-				.unwrap_or_default(),
+				.map_or_default(|t| t.others.iter().take(MOST).cloned().collect()),
+			shared: self.turn.as_ref().map_or_default(|t| t.shared.clone()),
 		}
 	}
 }

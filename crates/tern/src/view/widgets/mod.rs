@@ -32,6 +32,8 @@ mod feeds;
 mod pane;
 #[cfg(not(target_arch = "wasm32"))]
 mod script;
+mod skins;
+mod tree;
 
 use stencil_kit::MenuItem;
 use stencil_ui::{Event, EventKind, Key, NodeId, PointerButton, Retention, Ui, ui};
@@ -50,7 +52,7 @@ pub use self::{
 use super::{Tern, keymap, menus};
 use crate::{
 	plugins::PaneInput,
-	widgets::{Builtin, Kind, Look, Placed, Style, USAGE_STYLES},
+	widgets::{Builtin, Kind, Look, Placed, StyleDef},
 };
 
 /// The widget bar: its elements, the widgets it shows, and their feeds.
@@ -74,6 +76,9 @@ pub struct Widgets {
 	editor:    Option<edit::Editor>,
 	/// The widgets' cards.
 	cards:     cards::Cards,
+	/// The widget whose menu previews a style (its key, the style's word):
+	/// the pointer or the keys rest on that style's item.
+	preview:   Option<(u64, &'static str)>,
 }
 
 /// One widget in the bar.
@@ -211,15 +216,21 @@ fn draw_all(app: &mut Tern, editing: bool) {
 	let now = stencil_ui::clock::now();
 	let mut card = cards::take(app);
 	let cx = Cx { app, facts: facts.as_ref(), decls: &decls, pane: pane.clone(), now };
-	let faces: Vec<Face> = app
+	let preview = app.widgets.preview;
+	let (faces, words): (Vec<Face>, Vec<&'static str>) = app
 		.widgets
 		.slots
 		.iter()
-		.map(|s| face::named(app, face::face(&cx, &s.placed), &s.placed))
-		.collect();
+		.map(|s| {
+			let placed = shown(s, preview);
+			let face = face::named(app, face::face(&cx, &placed), &placed);
+			(face, style_of(&placed))
+		})
+		.unzip();
 	let read = card.as_mut().is_some_and(|c| c.read(&cx));
 	let Tern { ui, widgets, .. } = app;
-	for (slot, face) in widgets.slots.iter_mut().zip(faces) {
+	for ((slot, face), word) in widgets.slots.iter_mut().zip(faces).zip(words) {
+		ui.set_attr(slot.root, "data-style", word);
 		if slot.face.as_ref() == Some(&face) {
 			continue;
 		}
@@ -245,6 +256,37 @@ fn draw_all(app: &mut Tern, editing: bool) {
 		edit::sync(app, &Seen { facts: facts.as_ref(), decls: &decls, pane, now });
 	}
 	app.widgets.facts = facts;
+}
+
+/// What slot `slot` shows: its widget, in the style a menu previews on it
+/// (`preview`) if any.
+fn shown(slot: &Slot, preview: Option<(u64, &'static str)>) -> Placed {
+	let mut placed = slot.placed.clone();
+	if let Some((key, word)) = preview
+		&& key == slot.key
+	{
+		placed.style = Some(word.to_owned());
+	}
+	placed
+}
+
+/// Previews style `word` on widget `key` (its menu's item for it has the
+/// highlight), or ends the preview (`None`).
+fn preview(app: &mut Tern, key: u64, word: Option<&'static str>) {
+	// A highlight that came in as its menu closed previews nothing.
+	let next = word.map(|w| (key, w)).filter(|_| menus::is_open(app));
+	if app.widgets.preview != next {
+		app.widgets.preview = next;
+		sync(app);
+	}
+}
+
+/// A menu closed: whatever style it previewed goes back to the widget's
+/// own (`menus` calls it; a chosen style was saved before).
+pub fn menu_closed(app: &mut Tern) {
+	if app.widgets.preview.take().is_some() {
+		sync(app);
+	}
 }
 
 /// What [`draw_all`] gathered for the faces, handed to the editor's
@@ -321,8 +363,7 @@ fn reconcile(app: &mut Tern) {
 fn mount_slot(ui: &mut Ui<Tern>, row: NodeId, empty: NodeId, placed: Placed, key: u64) -> Slot {
 	let style = style_of(&placed);
 	let root =
-		ui!(ui, row => <div class="wg" data-widget={placed.id.clone()} data-style={style.word()}/>)
-			.root;
+		ui!(ui, row => <div class="wg" data-widget={placed.id.clone()} data-style={style}/>).root;
 	// Before the empty bar's words, which stay last: a drag drops at the
 	// bar's end by going before them.
 	ui.insert_before(row, root, Some(empty));
@@ -341,28 +382,28 @@ fn mount_slot(ui: &mut Ui<Tern>, row: NodeId, empty: NodeId, placed: Placed, key
 	Slot { placed, root, key, parts: None, face: None, remove: None }
 }
 
-/// The style `placed` draws in: its own where its widget offers it, else
-/// the widget's default (a plugin's offered styles are its declaration's,
-/// so unknown here: its own, else text).
-fn style_of(placed: &Placed) -> Style {
+/// The word of the style `placed` draws in: its own where its widget offers
+/// it, else the widget's default (a plugin's offered styles are its
+/// declaration's, so unknown here: its own generic style, else text).
+fn style_of(placed: &Placed) -> &'static str {
 	match placed.kind() {
-		Some(Kind::Builtin(b)) => placed.style_in(b.styles()),
-		Some(Kind::Usage(_)) => placed.style_in(USAGE_STYLES),
-		Some(Kind::Plugin { .. }) | None => placed.style.unwrap_or(Style::Text),
+		Some(kind @ (Kind::Builtin(_) | Kind::Usage(_))) => placed.style_in(skins::styles(kind)).word,
+		Some(Kind::Plugin { .. }) | None => {
+			skins::generic_style(placed.style.as_deref().unwrap_or_default()).word()
+		},
 	}
 }
 
 /// The styles widget `placed` offers, its default first.
-fn styles(app: &Tern, placed: &Placed) -> Vec<Style> {
+fn styles(app: &Tern, placed: &Placed) -> Vec<StyleDef> {
 	match placed.kind() {
-		Some(Kind::Builtin(b)) => b.styles().to_vec(),
-		Some(Kind::Usage(_)) => USAGE_STYLES.to_vec(),
+		Some(kind @ (Kind::Builtin(_) | Kind::Usage(_))) => skins::styles(kind).to_vec(),
 		Some(Kind::Plugin { plugin, widget }) => app
 			.plugins
 			.widgets()
 			.into_iter()
 			.find(|d| d.plugin == plugin && d.id == widget)
-			.map_or_default(|d| d.styles),
+			.map_or_default(|d| d.styles.iter().map(|s| s.def()).collect()),
 		None => Vec::new(),
 	}
 }
@@ -410,10 +451,7 @@ fn slot_click(app: &mut Tern, key: u64, ev: &mut Event) {
 	let Some(slot) = index_of(app, key).map(|at| &app.widgets.slots[at]) else {
 		return;
 	};
-	let act = match &slot.face {
-		Some(Face::Meter(m, _)) => m.click.clone(),
-		_ => None,
-	};
+	let act = slot.face.as_ref().and_then(Face::click).cloned();
 	let carded = cards::has_card(&slot.placed);
 	if let Some(act) = act {
 		ev.stop();
@@ -480,7 +518,8 @@ fn bar_press(app: &mut Tern, ev: &mut Event) {
 }
 
 /// Widget `key`'s menu items: its name, its styles (when it offers more
-/// than one), and Remove.
+/// than one, each previewed on the widget while it has the highlight), and
+/// Remove.
 fn widget_items(app: &Tern, key: u64) -> Vec<MenuItem<Tern>> {
 	let Some(at) = index_of(app, key) else {
 		return Vec::new();
@@ -492,8 +531,11 @@ fn widget_items(app: &Tern, key: u64) -> Vec<MenuItem<Tern>> {
 	if offered.len() > 1 {
 		for style in offered {
 			items.push(
-				MenuItem::new(style.label())
+				MenuItem::new(style.label)
 					.radio(style == current)
+					.on_highlight(move |app: &mut Tern, on| {
+						preview(app, key, on.then_some(style.word));
+					})
 					.on_click(move |app: &mut Tern| restyle(app, key, style)),
 			);
 		}
@@ -509,14 +551,15 @@ fn widget_items(app: &Tern, key: u64) -> Vec<MenuItem<Tern>> {
 }
 
 /// Draws widget `key` in `style` from now on.
-fn restyle(app: &mut Tern, key: u64, style: Style) {
+fn restyle(app: &mut Tern, key: u64, style: StyleDef) {
 	let Some(at) = index_of(app, key) else {
 		return;
 	};
 	let mut list = app.session.settings.widgets.clone();
 	let offered = styles(app, &list[at]);
 	// The default is stored as none, so a later default reaches it.
-	list[at].style = (offered.first() != Some(&style)).then_some(style);
+	list[at].style = (offered.first() != Some(&style)).then(|| style.word.to_owned());
+	app.widgets.preview = None;
 	set(app, list);
 }
 

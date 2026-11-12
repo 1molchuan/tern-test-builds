@@ -208,6 +208,9 @@ pub fn menu_row_text<A: 'static>(
 
 /// Menu callback.
 type Callback<A> = Rc<dyn Fn(&mut A)>;
+/// What runs as an item gains or loses the highlight
+/// ([`MenuItem::on_highlight`]).
+type Highlighted<A> = Rc<dyn Fn(&mut A, bool)>;
 
 /// How long the pointer rests on an item before its submenu opens (or an
 /// open sibling submenu closes), ms: long enough to cross other items on
@@ -247,6 +250,8 @@ pub struct MenuItem<A: 'static> {
 	pub detail:   Option<String>,
 	/// Click action (runs before the menu closes).
 	pub on_click: Option<Callback<A>>,
+	/// Runs as the row gains (`true`) or loses (`false`) the highlight.
+	on_highlight: Option<Highlighted<A>>,
 	/// What the row is.
 	kind:         Kind<A>,
 	/// Tooltip.
@@ -288,17 +293,18 @@ impl<A: 'static> MenuItem<A> {
 	/// A labeled item.
 	pub fn new(label: impl Into<String>) -> Self {
 		Self {
-			lead:      None,
-			label:     label.into(),
-			sub:       None,
-			detail:    None,
-			on_click:  None,
-			kind:      Kind::Item,
-			title:     None,
-			check:     None,
-			disabled:  false,
-			danger:    false,
-			keep_open: false,
+			lead:         None,
+			label:        label.into(),
+			sub:          None,
+			detail:       None,
+			on_click:     None,
+			on_highlight: None,
+			kind:         Kind::Item,
+			title:        None,
+			check:        None,
+			disabled:     false,
+			danger:       false,
+			keep_open:    false,
 		}
 	}
 
@@ -382,6 +388,17 @@ impl<A: 'static> MenuItem<A> {
 	#[must_use]
 	pub fn on_click(mut self, f: impl Fn(&mut A) + 'static) -> Self {
 		self.on_click = Some(Rc::new(f));
+		self
+	}
+
+	/// Runs `f` as the item gains the highlight (`true`: the pointer rests on
+	/// it, or the keys move to it) and as it loses it (`false`), right after
+	/// the change: a preview of what choosing it would do. Leaving the menu
+	/// open with the highlight elsewhere calls it with `false`; closing it
+	/// does not (the opener ends its preview then).
+	#[must_use]
+	pub fn on_highlight(mut self, f: impl Fn(&mut A, bool) + 'static) -> Self {
+		self.on_highlight = Some(Rc::new(f));
 		self
 	}
 
@@ -664,6 +681,8 @@ struct Entry<A: 'static> {
 	enabled:   bool,
 	/// The click action.
 	on_click:  Option<Callback<A>>,
+	/// What runs as it gains or loses the highlight.
+	lit:       Option<Highlighted<A>>,
 	/// The submenu it opens.
 	sub:       Option<Rc<Level<A>>>,
 	/// Choosing it leaves the menu open.
@@ -975,6 +994,7 @@ fn build<A: HasUi>(
 			sub,
 			detail,
 			on_click,
+			on_highlight,
 			kind,
 			title,
 			check,
@@ -1122,7 +1142,15 @@ fn build<A: HasUi>(
 			// The click stops short of the `.pop`'s closing handler.
 			ui.on(row, EventKind::Click, |_: &mut A, ev| ev.stop());
 		}
-		entries.push(Entry { node: row, label, enabled: !disabled, on_click, sub: child, keep_open });
+		entries.push(Entry {
+			node: row,
+			label,
+			enabled: !disabled,
+			on_click,
+			lit: on_highlight.filter(|_| !disabled),
+			sub: child,
+			keep_open,
+		});
 	}
 	let level = Rc::new(Level {
 		root,
@@ -1347,10 +1375,15 @@ fn hover<A: HasUi>(app: &mut A, level: &Rc<Level<A>>, i: usize) {
 /// Moves the highlight (`.sel`) of `level` to entry `to` and focuses it
 /// (the level's `.pop` itself for none).
 fn highlight<A: 'static>(ui: &mut Ui<A>, level: &Level<A>, to: Option<usize>) {
-	if let Some(old) = level.sel.get() {
+	let was = level.sel.get();
+	if let Some(old) = was {
 		ui.remove_class(level.entries[old].node, "sel");
 	}
 	level.sel.set(to);
+	if was != to {
+		lit(ui, level, was, false);
+		lit(ui, level, to, true);
+	}
 	match to {
 		Some(i) => {
 			let node = level.entries[i].node;
@@ -1368,6 +1401,15 @@ fn highlight<A: 'static>(ui: &mut Ui<A>, level: &Level<A>, to: Option<usize>) {
 fn unhighlight<A: 'static>(ui: &mut Ui<A>, level: &Level<A>) {
 	if let Some(old) = level.sel.take() {
 		ui.remove_class(level.entries[old].node, "sel");
+		lit(ui, level, Some(old), false);
+	}
+}
+
+/// Tells entry `i` of `level` (if any) that it gained (`on`) or lost the
+/// highlight ([`MenuItem::on_highlight`]), once the event at hand is done.
+fn lit<A: 'static>(ui: &mut Ui<A>, level: &Level<A>, i: Option<usize>, on: bool) {
+	if let Some(f) = i.and_then(|i| level.entries[i].lit.clone()) {
+		ui.after(0.0, move |app: &mut A| f(app, on));
 	}
 }
 

@@ -1,0 +1,50 @@
+# Widget bar: the Agents widget in each style, over six omp sessions that report their status (OSC
+# 7501: the tab-status fixtures and the Agents card's) across two tabs and a second session: one
+# waiting on an approval, one failed, two working (one at 45%), one done, one idle. Dots (the
+# default): a dot per agent in its state's color, working ones breathing, idle a hollow ring, then
+# `1 needs you`. Tiles: the agents' app icons with their state's pip (four, then `+2`). Chips: a
+# tinted count per state (needs you, failed, working, done). Text: the counts in words. First, before
+# any agent starts, the default with none (muted `No agents`); last, dots in a capsule (`widgets look
+# pills`).
+size 1280 800
+ready
+widgets fixture
+widgets set cwd spacer agents clock
+session rename main
+shot widgets-skin-agents-none
+split right
+running "omp"
+feed "goldens/fixtures/status-blocked.txt"
+tab new
+ready
+rename "Cards"
+running "omp"
+feed "goldens/fixtures/status-working.txt"
+split right
+running "omp"
+feed "goldens/fixtures/status-progress.txt"
+split down
+running "omp"
+feed "goldens/fixtures/status-done.txt"
+session new "cedar"
+ready
+running "omp"
+feed "goldens/fixtures/status-idle.txt"
+split right
+running "omp"
+feed "goldens/fixtures/status-error.txt"
+session switch main
+tab 1
+focus left
+wait 400
+widgets set cwd spacer agents@dots clock
+shot widgets-skin-agents-dots
+widgets set cwd spacer agents@tiles clock
+shot widgets-skin-agents-tiles
+widgets set cwd spacer agents@chips clock
+shot widgets-skin-agents-chips
+widgets set cwd spacer agents@text clock
+shot widgets-skin-agents-text
+widgets look pills
+widgets set cwd spacer agents@dots clock
+shot widgets-skin-agents-pills

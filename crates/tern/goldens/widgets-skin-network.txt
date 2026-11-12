@@ -1,0 +1,19 @@
+# Widget bar: the Network widget in each style, from fixed data: Mirror (the default; the meters'
+# window as a mirrored graph, received above the axis and sent below, then the total speed), Speeds
+# (download and upload behind arrows lit by their traffic), Activity (two stacked arrows lit by each
+# direction, then the total), Bars (the last 12 samples as mirrored columns), then Mirror in the
+# pills look.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd spacer network@graph clock
+shot widgets-skin-network-graph
+widgets set cwd spacer network@text clock
+shot widgets-skin-network-text
+widgets set cwd spacer network@activity clock
+shot widgets-skin-network-activity
+widgets set cwd spacer network@bars clock
+shot widgets-skin-network-bars
+widgets look pills
+widgets set cwd spacer cpu network memory clock
+shot widgets-skin-network-pills

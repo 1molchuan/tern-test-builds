@@ -1,0 +1,19 @@
+# Widget bar: the Load average widget in each style, from fixed data (12 cores, 3.21 · 2.87 · 2.40):
+# bars (the 15, 5 and 1-minute averages as a staircase of tracks full at the core count, then 3.21),
+# cores (a 6 × 2 grid of the cores, three lit and a fourth a fifth full, then 27%), graph (the last
+# minute's load over 80 s, then 3.21) and text (the gauge, 3.21 with its rising arrow, 2.87 2.40);
+# then the default (cores) in the pills look.
+size 1280 800
+ready
+widgets fixture
+widgets set cwd spacer load@bars clock
+shot widgets-skin-load-bars
+widgets set cwd spacer load@cores clock
+shot widgets-skin-load-cores
+widgets set cwd spacer load@graph clock
+shot widgets-skin-load-graph
+widgets set cwd spacer load@text clock
+shot widgets-skin-load-text
+widgets look pills
+widgets set cwd spacer cpu memory load clock
+shot widgets-skin-load-pills
