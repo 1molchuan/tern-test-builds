@@ -327,9 +327,10 @@ pub fn close(app: &mut Tern) {
 	}
 }
 
-/// The card of widget `key` was dismissed (Esc, a press outside it): it
-/// hides, and the widget shows none again until the pointer leaves it.
-fn dismissed(app: &mut Tern, key: u64) {
+/// The card of widget `key` was dismissed (Esc, a press outside it), or the
+/// widget did what its click does: the card hides, and the widget shows
+/// none again until the pointer leaves it.
+pub fn dismissed(app: &mut Tern, key: u64) {
 	if app
 		.widgets
 		.cards

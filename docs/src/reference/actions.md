@@ -81,6 +81,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `new_screen_block` | New screen block | | | |
 | `release_screen` | Stop controlling the screen | ⌃⌥Esc | Ctrl+Alt+Esc | The focused screen block switches to view only (⌃⌥⎋, PCs Ctrl+Alt+Esc). Pressed again within half a second, the chord turns control back on and goes to the screen's host |
 | `new_git_block` | New git block | ⌥⌘G | Ctrl+Alt+Shift+G | |
+| `review_changes` | Review changes | | | Opens a review of the focused pane's checkout over the tab, as a click on the Branch widget does: its diff beside the unstaged or staged files. Again, closes it |
 | `new_board_block` | New board block | ⌥⌘K | Ctrl+Alt+Shift+K | |
 | `open_board` | Open board… | | | |
 | `open_as_board` | Open as board | | | |
@@ -449,8 +450,10 @@ Where focus is in a git block or the Files pane's Changes or Refs tab; the diff 
 | git.commit_message | The commit composer's summary field |
 | git.refresh | Re-read the repository |
 | git.filter_refs | The Refs tab's filter |
-| git.next_hunk | The next hunk (whole-file view: next change) of the open diff |
-| git.previous_hunk | The previous hunk of the open diff |
+| git.next_hunk | The next hunk (whole-file view: next change) of the open diff (⌥↓, ⌃↓) |
+| git.previous_hunk | The previous hunk of the open diff (⌥↑, ⌃↑) |
+| git.next_line | A review's line cursor down a line, into the next file past the last (↓, J) |
+| git.previous_line | A review's line cursor up a line, into the previous file past the first (↑, K) |
 | git.next_file | The next changed file |
 | git.previous_file | The previous changed file |
 | git.toggle_wrap | Wrap long diff lines |

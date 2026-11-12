@@ -58,7 +58,7 @@ struct Staging {
 }
 
 /// A cheap fingerprint of `working` (paths, renames and both sides).
-fn fingerprint(working: &Working) -> u64 {
+pub(in crate::view::git) fn fingerprint(working: &Working) -> u64 {
 	let mut h = FxHasher::default();
 	for f in &working.files {
 		f.path.hash(&mut h);

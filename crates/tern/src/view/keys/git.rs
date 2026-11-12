@@ -7,7 +7,9 @@
 //! while the repository has a file open in the diff surface, the keys they
 //! share with the graph (W, ↓/↑) otherwise go to the graph. Text fields
 //! keep every key without ⌘ or ⌃ (`keys`), and undo, redo, back and
-//! forward stay theirs too.
+//! forward stay theirs too. A review (`git::review`) has no graph: ↓ / ↑
+//! (J K) move its diff's line cursor instead, and the change and file keys
+//! step through its side alone.
 
 use stencil_git::{
 	model::Scope,
@@ -18,7 +20,7 @@ use stencil_ui::Tag;
 
 use crate::view::{
 	Tern, files,
-	git::{self, Origin, changes, dialog, diff, editor, graph, peek, refs, toolbar, travel},
+	git::{self, Origin, changes, dialog, diff, editor, graph, peek, refs, review, toolbar, travel},
 	keymap::GitKey,
 	prefs,
 };
@@ -60,6 +62,8 @@ pub fn applies(app: &Tern, key: GitKey) -> bool {
 		return false;
 	};
 	let in_block = block(app).is_some();
+	let reviewing = block(app).is_some_and(|id| review::is(app, id));
+	let graph = in_block && !reviewing;
 	let repo = app.session.repos.get(&origin.root);
 	let open = repo.and_then(|r| r.open.as_ref());
 	match key {
@@ -68,17 +72,21 @@ pub fn applies(app: &Tern, key: GitKey) -> bool {
 		GitKey::Undo | GitKey::Redo | GitKey::Back | GitKey::Forward => {
 			repo.is_some() && !typing(app)
 		},
-		GitKey::NextCommit | GitKey::PrevCommit => in_block && repo.is_some() && open.is_none(),
+		GitKey::NextCommit | GitKey::PrevCommit => graph && repo.is_some() && open.is_none(),
+		GitKey::NextLine | GitKey::PrevLine => {
+			reviewing && open.is_some_and(|o| o.mode == OpenMode::Diff)
+		},
 		GitKey::Peek => {
 			let on_button = app
 				.ui
 				.focused()
 				.is_some_and(|n| app.ui.closest(n, "button,a").is_some());
 			let selected = repo.is_some_and(|r| r.sel.commit().is_some());
-			in_block && !on_button && (peek::root(app).is_some() || (open.is_none() && selected))
+			graph && !on_button && (peek::root(app).is_some() || (open.is_none() && selected))
 		},
-		GitKey::SelectWip => repo.is_some() && open.is_none(),
-		GitKey::Composer | GitKey::Refresh => repo.is_some(),
+		GitKey::SelectWip => !reviewing && repo.is_some() && open.is_none(),
+		GitKey::Composer => !reviewing && repo.is_some(),
+		GitKey::Refresh => repo.is_some(),
 		GitKey::FilterRefs => refs::has_focus(app),
 		GitKey::NextHunk
 		| GitKey::PrevHunk
@@ -131,6 +139,8 @@ pub fn run(app: &mut Tern, key: GitKey) {
 		GitKey::FilterRefs => refs::focus_filter(app),
 		GitKey::NextHunk => in_block(app, &origin, |app, id| diff::hunk(app, id, 1)),
 		GitKey::PrevHunk => in_block(app, &origin, |app, id| diff::hunk(app, id, -1)),
+		GitKey::NextLine => in_block(app, &origin, |app, id| review::step_line(app, id, 1)),
+		GitKey::PrevLine => in_block(app, &origin, |app, id| review::step_line(app, id, -1)),
 		GitKey::NextFile => in_block(app, &origin, |app, id| diff::step_file(app, id, 1)),
 		GitKey::PrevFile => in_block(app, &origin, |app, id| diff::step_file(app, id, -1)),
 		GitKey::Wrap => in_block(app, &origin, diff::toggle_wrap),
@@ -279,8 +289,9 @@ fn discard_key(app: &mut Tern, origin: &Origin) {
 /// Esc: closes the commit peek, else, with focus in a git block or tab,
 /// the topmost of the repository's transients: the diff's find, the diff,
 /// focus in the inspector (back to the graph), the graph's search, the
-/// selection. Focus left on a closed part goes to the block's graph.
-/// False when nothing closed.
+/// selection. Focus left on a closed part goes to the block's graph. A
+/// review's diff stays: only its find closes (the glimpse closes the
+/// review). False when nothing closed.
 pub fn escape(app: &mut Tern) -> bool {
 	if peek::close(app) {
 		return true;
@@ -288,6 +299,21 @@ pub fn escape(app: &mut Tern) -> bool {
 	let Some(origin) = origin(app) else {
 		return false;
 	};
+	if block(app).is_some_and(|id| review::is(app, id)) {
+		let finding = app
+			.session
+			.repos
+			.get(&origin.root)
+			.and_then(|r| r.open.as_ref())
+			.is_some_and(|o| o.search.is_some());
+		if finding {
+			app.session
+				.repos
+				.with(&origin.root, |repo, _| repo.set_diff_search(None));
+			app.render();
+		}
+		return finding;
+	}
 	let shown = block(app).and_then(|id| git::view(app, id).map(|v| (id, v.regions.inspector)));
 	let in_inspector = shown.is_some_and(|(_, region)| {
 		app.ui

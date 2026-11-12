@@ -21,6 +21,12 @@
 //! streamed sides (the worktree file, index or commit blobs, local or on a
 //! remote host) once they agree with the diff; the revealed lines stay
 //! while the same file and trees reload.
+//!
+//! A review (`git::review`) reads with a line cursor (`.kc`): one visual
+//! row of the open file's diff that ↓ / ↑ move ([`move_cursor`]) and a
+//! press puts under the pointer. A file it opens lands the cursor where the
+//! review asks ([`land`], [`Land`]) once its diff shows; the cursor stays on
+//! its row while the same file and side reload, and goes with them.
 
 use std::{rc::Rc, sync::Arc, time::Duration};
 
@@ -140,6 +146,46 @@ struct SlotKey {
 	hit:    u8,
 	/// The current hunk's header.
 	hunk:   bool,
+	/// The line cursor is on it.
+	cursor: bool,
+}
+
+/// The file and side a diff shows (`DiffRequest`'s path and scope): what a
+/// line cursor and a landing belong to.
+type Owner = (String, Scope);
+
+/// Where a line cursor lands once its file's diff shows ([`land`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Land {
+	/// The first row.
+	Top,
+	/// The last row.
+	Bottom,
+	/// The first changed line of hunk `.0` (clamped to the last).
+	Change(usize),
+	/// The first changed line of the last hunk.
+	LastChange,
+}
+
+/// What a step of the line cursor did ([`move_cursor`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+	/// It moved (or, there being none, started on the first row in view).
+	Moved,
+	/// It would leave the rows (or the change shows none: media, binary,
+	/// metadata only).
+	Off,
+	/// The diff is still loading.
+	Waiting,
+}
+
+/// The line cursor: a visual row of one file's diff.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Cursor {
+	/// The file and side it is in.
+	owner: Owner,
+	/// Its visual row.
+	vis:   usize,
 }
 
 /// One built row.
@@ -205,6 +251,10 @@ pub struct Body {
 	sides:   Option<[Lines; 2]>,
 	/// The diff's unchanged regions (none without `sides`).
 	regions: Vec<Region>,
+	/// The line cursor (a review's).
+	cursor:  Option<Cursor>,
+	/// Where the cursor lands once this file's diff shows.
+	land:    Option<(Owner, Land)>,
 }
 
 /// Expanded context: the lines revealed around one file's hunks.
@@ -511,8 +561,195 @@ pub fn sync(app: &mut Tern, id: u64) {
 		editor::hide(app, id);
 	}
 	seek(app, id);
+	land_now(app, id);
 	fill(app, id);
 	minimap::marks(app, id);
+}
+
+/// The file and side block `id` has open.
+fn owner(app: &Tern, id: u64) -> Option<Owner> {
+	super::open(app, id).map(|o| (o.request.path.clone(), o.request.scope.clone()))
+}
+
+/// Lands block `id`'s line cursor at `land` once the open file's diff
+/// shows (now, when it does): the review's way into a file, and to a
+/// change in it.
+pub fn land(app: &mut Tern, id: u64, land: Land) {
+	let Some(owner) = owner(app, id) else {
+		return;
+	};
+	if let Some(diff) = surface_mut(app, id) {
+		diff.body.land = Some((owner, land));
+	}
+}
+
+/// Whether a landing waits for block `id`'s open file.
+pub fn landing(app: &Tern, id: u64) -> bool {
+	let owner = owner(app, id);
+	surface(app, id)
+		.and_then(|d| d.body.land.as_ref())
+		.is_some_and(|(o, _)| Some(o) == owner.as_ref())
+}
+
+/// Applies block `id`'s pending landing once the diff it waits for shows
+/// (one for a file no longer open is dropped): the cursor goes to its row
+/// and the rows scroll to it; a change becomes the current hunk.
+fn land_now(app: &mut Tern, id: u64) {
+	let owner = owner(app, id);
+	let Some(b) = surface_mut(app, id).map(|d| &mut d.body) else {
+		return;
+	};
+	let Some((who, land)) = b.land.clone() else {
+		return;
+	};
+	if Some(&who) != owner.as_ref() {
+		b.land = None;
+		return;
+	}
+	let Some(doc) = b
+		.doc
+		.as_ref()
+		.filter(|d| d.request.path == who.0 && d.request.scope == who.1)
+	else {
+		return;
+	};
+	b.land = None;
+	let len = b.layout.len();
+	if len == 0 {
+		b.cursor = None;
+		return;
+	}
+	let hunks = doc.hunks.len();
+	let change = match land {
+		Land::Change(h) => Some(h.min(hunks.saturating_sub(1))),
+		Land::LastChange => Some(hunks.saturating_sub(1)),
+		Land::Top | Land::Bottom => None,
+	};
+	let header = change.and_then(|h| {
+		b.layout
+			.vis
+			.iter()
+			.position(|v| matches!(v, Vis::Hunk { hunk, .. } if *hunk == h))
+	});
+	let vis = match (land, header) {
+		(Land::Bottom, _) => len - 1,
+		(_, Some(header)) => first_change(b, header),
+		_ => 0,
+	};
+	b.cursor = Some(Cursor { owner: who, vis });
+	if let (Some(h), Some(_)) = (change, header)
+		&& let Some(open) = git::repo_mut(app, id).and_then(|r| r.open.as_mut())
+	{
+		open.hunk = h;
+	}
+	match (land, header) {
+		(Land::Top, _) => {
+			if let Some(scroll) = surface(app, id).map(|d| d.n.scroll) {
+				app.ui.scroll_to(scroll, 0.0, 0.0, ScrollBehavior::Instant);
+			}
+		},
+		(_, Some(header)) => scroll_to_vis(app, id, header),
+		_ => reveal(app, id, vis),
+	}
+}
+
+/// The first changed row of the hunk whose header is visual row `header`
+/// (the header itself when it shows none).
+fn first_change(b: &Body, header: usize) -> usize {
+	let Some(doc) = &b.doc else {
+		return header;
+	};
+	b.layout.vis[header + 1..]
+		.iter()
+		.take_while(|v| !matches!(v, Vis::Hunk { .. }))
+		.position(|v| v.row().is_some_and(|r| model::is_change(doc.rows[r].kind)))
+		.map_or(header, |at| header + 1 + at)
+}
+
+/// Moves block `id`'s line cursor `delta` rows, keeping it in view; one
+/// not on the open file starts on the first row in view instead. The hunk
+/// it enters becomes the current one.
+pub fn move_cursor(app: &mut Tern, id: u64, delta: isize) -> Step {
+	let Some(owner) = owner(app, id) else {
+		return Step::Waiting;
+	};
+	if !decided(app, id) {
+		return Step::Waiting;
+	}
+	let Some(diff) = surface(app, id) else {
+		return Step::Waiting;
+	};
+	let (scroll, b) = (diff.n.scroll, &diff.body);
+	let len = b.layout.len();
+	if b.doc.is_none() || len == 0 {
+		return Step::Off;
+	}
+	let at = b
+		.cursor
+		.as_ref()
+		.filter(|c| c.owner == owner)
+		.map(|c| c.vis.min(len - 1));
+	let vis = match at {
+		Some(at) => match at.checked_add_signed(delta).filter(|&to| to < len) {
+			Some(to) => to,
+			None => return Step::Off,
+		},
+		None if b.rh > 0.0 => {
+			let top = app.ui.node(scroll).scroll[1] / b.rh;
+			#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a row index")]
+			let row = top.max(0.0).ceil() as usize;
+			row.min(len - 1)
+		},
+		None => 0,
+	};
+	let hunk = b.layout.vis[..=vis].iter().rev().find_map(|v| match v {
+		Vis::Hunk { hunk, .. } => Some(*hunk),
+		_ => None,
+	});
+	if let Some(diff) = surface_mut(app, id) {
+		diff.body.cursor = Some(Cursor { owner, vis });
+	}
+	if let Some(h) = hunk
+		&& let Some(open) = git::repo_mut(app, id).and_then(|r| r.open.as_mut())
+	{
+		open.hunk = h;
+	}
+	reveal(app, id, vis);
+	Step::Moved
+}
+
+/// The hunk block `id`'s line cursor is in or past (`Some(None)`: above
+/// the first); `None` without a cursor on the open file.
+pub fn cursor_hunk(app: &Tern, id: u64) -> Option<Option<usize>> {
+	let owner = owner(app, id)?;
+	let b = &surface(app, id)?.body;
+	let at = b.cursor.as_ref().filter(|c| c.owner == owner)?.vis;
+	let vis = b.layout.vis.get(..=at)?;
+	Some(vis.iter().rev().find_map(|v| match v {
+		Vis::Hunk { hunk, .. } => Some(*hunk),
+		_ => None,
+	}))
+}
+
+/// Scrolls block `id`'s rows the least that shows visual row `vis` with a
+/// few rows around it.
+fn reveal(app: &mut Tern, id: u64, vis: usize) {
+	let Some(diff) = surface(app, id) else {
+		return;
+	};
+	let (scroll, rh) = (diff.n.scroll, diff.body.rh);
+	let h = app.ui.rect(scroll).h;
+	let top = app.ui.node(scroll).scroll[1];
+	let y = vis as f32 * rh;
+	let margin = (rh * 3.0).min(h / 3.0);
+	let to = if y < top + margin {
+		(y - margin).max(0.0)
+	} else if y + rh > top + h - margin {
+		y + rh - h + margin
+	} else {
+		return;
+	};
+	app.ui.scroll_to(scroll, 0.0, to, ScrollBehavior::Instant);
 }
 
 /// Pulls newly highlighted batches of block `id` and re-renders the rows
@@ -1124,17 +1361,24 @@ struct Marks {
 	cur:    Option<usize>,
 	/// The current hunk.
 	hunk:   usize,
+	/// The line cursor's visual row.
+	cursor: Option<usize>,
 }
 
 /// The per-row state inputs of block `id`'s open file.
 fn marks(app: &Tern, id: u64) -> Option<Marks> {
 	let open = super::open(app, id)?;
 	let search = open.search.as_ref();
+	let cursor = surface(app, id)
+		.and_then(|d| d.body.cursor.as_ref())
+		.filter(|c| c.owner.0 == open.request.path && c.owner.1 == open.request.scope)
+		.map(|c| c.vis);
 	Some(Marks {
 		picked: open.rows.iter().copied().collect(),
-		hits:   search.map_or_default(|s| s.hits.clone()),
-		cur:    search.and_then(|s| s.hits.get(s.cur).copied()),
-		hunk:   open.hunk,
+		hits: search.map_or_default(|s| s.hits.clone()),
+		cur: search.and_then(|s| s.hits.get(s.cur).copied()),
+		hunk: open.hunk,
+		cursor,
 	})
 }
 
@@ -1202,8 +1446,9 @@ pub fn fill(app: &mut Tern, id: u64) {
 fn slot_key(b: &Body, idx: usize, m: &Marks) -> SlotKey {
 	let vis = b.layout.vis[idx];
 	let lit = row_lit(b, vis);
+	let cursor = m.cursor == Some(idx);
 	let Some(row) = vis.row() else {
-		return SlotKey { lit, picked: false, hit: 0, hunk: false };
+		return SlotKey { lit, picked: false, hit: 0, hunk: false, cursor };
 	};
 	let change = b
 		.doc
@@ -1219,6 +1464,7 @@ fn slot_key(b: &Body, idx: usize, m: &Marks) -> SlotKey {
 		picked: change && m.picked.binary_search(&row).is_ok(),
 		hit,
 		hunk: matches!(vis, Vis::Hunk { hunk, .. } if hunk == m.hunk),
+		cursor,
 	}
 }
 
@@ -1260,6 +1506,7 @@ fn build(
 	ui.toggle_class(node, "pk", key.picked);
 	ui.toggle_class(node, "hit", key.hit > 0);
 	ui.toggle_class(node, "cur", key.hit == 2 || key.hunk);
+	ui.toggle_class(node, "kc", key.cursor);
 	ui.toggle_class(node, "wc", b.seg.get(idx).is_some_and(|&s| s > 0));
 	let mut slot =
 		Slot { idx, item: slot_el, epoch: b.epoch, node, key, texts: Vec::new(), cells: Vec::new() };
@@ -1663,6 +1910,9 @@ fn diff_row_at(app: &mut Tern, id: u64, y: f32) -> Option<(usize, bool)> {
 /// A press in block `id`'s rows: gutter presses pick (and start a drag
 /// pick), right-clicks open the rows menu.
 pub fn press(app: &mut Tern, id: u64, ev: &mut Event) {
+	if ev.button == PointerButton::Primary {
+		follow_press(app, id, ev.y);
+	}
 	let Some(diff) = surface(app, id) else {
 		return;
 	};
@@ -1707,6 +1957,27 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event) {
 			diff.body.drag = Some((row, row));
 		}
 		app.ui.set_pointer_capture(scroll);
+	}
+	app.render();
+}
+
+/// A primary press on block `id`'s rows takes a line cursor there with it
+/// (a review's; rows without one have none to move).
+fn follow_press(app: &mut Tern, id: u64, y: f32) {
+	let Some(owner) = owner(app, id) else {
+		return;
+	};
+	let reading = surface(app, id)
+		.and_then(|d| d.body.cursor.as_ref())
+		.is_some_and(|c| c.owner == owner);
+	if !reading {
+		return;
+	}
+	let Some(vis) = row_at(app, id, y) else {
+		return;
+	};
+	if let Some(diff) = surface_mut(app, id) {
+		diff.body.cursor = Some(Cursor { owner, vis });
 	}
 	app.render();
 }

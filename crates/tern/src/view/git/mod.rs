@@ -12,6 +12,10 @@
 //! through selections and diffs is [`travel`], the commit peek [`peek`],
 //! dragging refs onto each other [`refdrag`].
 //!
+//! A review ([`review`]) is a git block of its own kind: one side of the
+//! working tree's changes, its diff surface beside that side's files, over
+//! the tab as a glimpse (the Branch widget's click).
+//!
 //! The Files pane's Changes tab shows the working tree too ([`changes`]),
 //! and the ref digest is its Refs tab ([`refs`]); both follow the focused
 //! block's repository, else the focused pane's checkout
@@ -51,6 +55,7 @@ pub mod peek;
 mod ref_label;
 pub mod refdrag;
 pub mod refs;
+pub mod review;
 pub mod toolbar;
 pub mod travel;
 
@@ -69,7 +74,7 @@ use stencil_ui::{Component, Event, NodeId, Ui, css::Length, ui};
 use web_time::Instant;
 
 use super::Tern;
-use crate::session::Toast;
+use crate::session::{Pane, Toast};
 
 /// Narrowest inspector (px).
 const INSPECTOR_MIN: f32 = 280.0;
@@ -190,6 +195,8 @@ pub struct GitView {
 	pub editor:    editor::Editors,
 	/// The back / forward swipe.
 	pub travel:    travel::TravelView,
+	/// A review's side, its sheet and the file it reads.
+	pub review:    review::Review,
 	/// The inspector grip being dragged.
 	pub grip:      Option<Grip>,
 	/// The parts above have mounted ([`sync`] mounts them once the block
@@ -287,15 +294,17 @@ pub fn mount_block(ui: &mut Ui<Tern>, body: NodeId, id: u64, root: Place) -> Git
 		diff: diff::Diff::default(),
 		editor: editor::Editors::default(),
 		travel: travel::TravelView::default(),
+		review: review::Review::default(),
 		grip: None,
 		mounted: false,
 		failed: None,
 	}
 }
 
-/// Gives git block `id` the keys: its commit list takes focus unless
-/// something in the block (a field, a list, the diff) already holds it
-/// (the block's part of [`stage::focus_grid`](super::stage::focus_grid)).
+/// Gives git block `id` the keys: its commit list (a review: its diff)
+/// takes focus unless something in the block (a field, a list, the diff)
+/// already holds it (the block's part of
+/// [`stage::focus_grid`](super::stage::focus_grid)).
 pub fn focus(app: &mut Tern, id: u64) {
 	let Some(root) = view(app, id).map(|v| v.regions.root) else {
 		return;
@@ -304,7 +313,12 @@ pub fn focus(app: &mut Tern, id: u64) {
 		.ui
 		.focused()
 		.is_some_and(|f| app.ui.ancestors(f).any(|a| a == root));
-	if !inside {
+	if inside {
+		return;
+	}
+	if review::is(app, id) {
+		review::focus(app, id);
+	} else {
 		graph::focus(app, id);
 	}
 }
@@ -400,13 +414,20 @@ pub fn sync(app: &mut Tern) {
 		let Some(view) = view(app, id) else {
 			continue;
 		};
+		let reviews = review::is(app, id);
 		if !view.mounted && view.failed.is_none() {
 			if let Some(view) = view_mut(app, id) {
 				view.mounted = true;
 			}
+			// A review keeps the graph and toolbar out of sight (git.css):
+			// they hold the block's focus and history parts.
 			toolbar::mount(app, id);
 			graph::mount(app, id);
-			inspector::mount(app, id);
+			if reviews {
+				review::mount(app, id);
+			} else {
+				inspector::mount(app, id);
+			}
 			diff::mount(app, id);
 			travel::mount(app, id);
 		}
@@ -414,7 +435,12 @@ pub fn sync(app: &mut Tern) {
 		if view_mut(app, id).is_some_and(|v| v.mounted) {
 			toolbar::sync(app, id);
 			graph::sync(app, id);
-			inspector::sync(app, id);
+			// Before the diff: a review opens the file it shows next.
+			if reviews {
+				review::sync(app, id);
+			} else {
+				inspector::sync(app, id);
+			}
 			diff::sync(app, id);
 		}
 	}
@@ -558,9 +584,14 @@ fn sync_layout(app: &mut Tern, id: u64) {
 		return;
 	};
 	let repo = session.repos.get(&view.root);
-	let inspector = repo.is_some_and(|r| r.sel != Selection::None);
+	let reviews = session
+		.pane(id)
+		.and_then(Pane::git)
+		.is_some_and(|g| g.review);
+	let inspector = reviews || repo.is_some_and(|r| r.sel != Selection::None);
 	let surface = repo.is_some_and(|r| r.open.is_some());
 	let (root, state) = (view.regions.root, view.regions.state);
+	ui.toggle_class(root, "review", reviews);
 	ui.toggle_class(root, "insp-open", inspector);
 	ui.toggle_class(root, "surface-open", surface);
 	ui.style(root).var("--insp", Length::Px(width));
@@ -715,25 +746,42 @@ fn grip_end(app: &mut Tern, id: u64, ev: &Event) {
 /// Shows a git block on the focused pane's checkout (New git block): the
 /// tab's block on it, else a new one beside.
 ///
-/// Outside a checkout, or when it cannot open, a toast says why, naming the
-/// directory looked in. On a remote host (the pane's, or the attached host
-/// its shell reported its directory on) the checkout is found there: the
-/// block opens on the pane's directory and moves to its worktree's root
-/// once found. Asking again looks again where an earlier answer failed.
+/// Outside a checkout, or when it cannot open, a toast says why
+/// ([`checkout`], [`refuse`]).
 pub fn open(app: &mut Tern) {
-	let Some(pane) = app.session.focused() else {
-		return;
-	};
+	match checkout(app) {
+		Some(Ok(root)) => {
+			let id = block_for(app, &root).unwrap_or_else(|| app.session.open_git(root));
+			app.session.focus(id);
+		},
+		Some(Err(error)) => refuse(app, error),
+		None => return,
+	}
+	app.render();
+}
+
+/// The repository a block opened from the focused pane shows: a git
+/// block's own, else the checkout the pane's directory is in, looked up
+/// afresh (a checkout made outside Tern a moment ago is not reported
+/// missing). On a remote host (the pane's, or the attached host its shell
+/// reported its directory on) the checkout is found there: the pane's
+/// directory stands in until its worktree's root is known. Asking again
+/// looks again where an earlier answer failed. `None` without a focused
+/// pane.
+///
+/// # Errors
+/// The directory is not in a checkout, or its repository cannot open:
+/// why, naming the directory looked in.
+fn checkout(app: &mut Tern) -> Option<Result<Place, String>> {
+	let pane = app.session.focused()?;
 	let is_block = pane.git().is_some();
 	let dir = if is_block {
 		root(app, pane.id).ok_or_else(|| String::from("the git block shows no repository"))
 	} else {
 		pane_dir(app)
 	};
-	// A fresh lookup: a checkout made outside Tern a moment ago is not
-	// reported missing.
 	app.git.root.take();
-	let found = dir.and_then(|dir| {
+	Some(dir.and_then(|dir| {
 		let dir = if crate::session::hosts::on_this_machine(dir.host) && !is_block {
 			focused_root(app)
 				.ok_or_else(|| format!("{} is not inside a git repository", dir.root.display()))?
@@ -742,29 +790,25 @@ pub fn open(app: &mut Tern) {
 		};
 		app.session.repos.retry(&dir);
 		block_root(app, &dir)
-	});
-	match found {
-		Ok(root) => {
-			let id = block_for(app, &root).unwrap_or_else(|| app.session.open_git(root));
-			app.session.focus(id);
-		},
-		Err(error) => {
-			tracing::info!(error = %error, "no git block for the focused pane");
-			if let Ok(dir) = pane_dir(app)
-				&& pages::no_repo(app, &dir)
-			{
-				app.render();
-				return;
-			}
-			app.session.toasts.push(Toast {
-				level: ToastLevel::Info,
-				text:  String::from(CANNOT_OPEN),
-				sub:   error,
-				pane:  None,
-			});
-		},
+	}))
+}
+
+/// Says why no block opens on the focused pane's checkout ([`checkout`]'s
+/// `error`): the phone's no-repository page, else a toast.
+fn refuse(app: &mut Tern, error: String) {
+	tracing::info!(error = %error, "no git block for the focused pane");
+	if let Ok(dir) = pane_dir(app)
+		&& pages::no_repo(app, &dir)
+	{
+		app.render();
+		return;
 	}
-	app.render();
+	app.session.toasts.push(Toast {
+		level: ToastLevel::Info,
+		text:  String::from(CANNOT_OPEN),
+		sub:   error,
+		pane:  None,
+	});
 }
 
 /// The title of a git block, toast or tab that could not open its

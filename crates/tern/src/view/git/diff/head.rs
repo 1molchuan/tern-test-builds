@@ -57,6 +57,9 @@ struct HeadKey {
 	kind:     Option<&'static str>,
 	/// The worktree file can be edited (in a file block).
 	can_edit: bool,
+	/// The block is a review: its sheet switches sides, and closing the
+	/// file closes the review.
+	review:   bool,
 }
 
 /// What the find bar shows.
@@ -137,6 +140,7 @@ fn key(app: &Tern, id: u64) -> Option<HeadKey> {
 			&& open.mode != OpenMode::History
 			&& !open.file.as_ref().is_some_and(|f| f.binary)
 			&& editor::can_edit(app, &origin, &req.path),
+		review: git::review::is(app, id),
 	})
 }
 
@@ -241,7 +245,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 /// find (into the `g` group) of block `id`'s header.
 fn tools(app: &mut Tern, id: u64, tools: NodeId, g: NodeId, next: &HeadKey) {
 	let ui = &mut app.ui;
-	if let Some((staged, unstaged)) = next.sides {
+	if let Some((staged, unstaged)) = next.sides.filter(|_| !next.review) {
 		let on_staged = next.scope == Scope::Staged;
 		let other = if on_staged { unstaged } else { staged };
 		let sides = stencil_kit::Segmented::default()
@@ -394,10 +398,12 @@ fn actions(app: &mut Tern, id: u64, acts: NodeId, next: &HeadKey) {
 	}
 	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 	let _ = (origin, path);
-	ui!(ui, w =>
-		<button class="icon-btn kd-x" title="Close  Esc" aria-label="Close"
-			on:click={move |app: &mut Tern, _| { git::with_repo(app, id, |repo, _| repo.close_file()); app.render(); }}><i:x/></button>
-	);
+	if !next.review {
+		ui!(ui, w =>
+			<button class="icon-btn kd-x" title="Close  Esc" aria-label="Close"
+				on:click={move |app: &mut Tern, _| { git::with_repo(app, id, |repo, _| repo.close_file()); app.render(); }}><i:x/></button>
+		);
+	}
 }
 
 /// Runs `op` in `origin`'s repository.
@@ -445,25 +451,41 @@ pub(super) fn set_split(app: &mut Tern, split: bool) {
 }
 
 /// Steps block `id` to the next or previous hunk, rolling into the
-/// adjacent file at either end.
+/// adjacent file at either end (a review's: of its side,
+/// [`git::review::step_change`]).
 pub fn hunk(app: &mut Tern, id: u64, delta: isize) {
+	let review = git::review::is(app, id);
 	if open(app, id).is_some_and(|o| o.mode == OpenMode::File) && editor::shown(app, id) {
 		// The whole file: its code view's changes; past either end, the
 		// adjacent file.
-		if !editor::step_change(app, id, delta) {
-			git::with_repo(app, id, |repo, _| {
-				repo.step_file(delta.signum(), delta < 0);
-			});
-			app.render();
+		if editor::step_change(app, id, delta) {
+			return;
 		}
+		if review {
+			git::review::step_file(app, id, delta);
+			return;
+		}
+		git::with_repo(app, id, |repo, _| {
+			repo.step_file(delta.signum(), delta < 0);
+		});
+		app.render();
+		return;
+	}
+	if review {
+		git::review::step_change(app, id, delta);
 		return;
 	}
 	git::with_repo(app, id, |repo, _| repo.hunk_or_file(delta));
 	app.render();
 }
 
-/// `]` / `[`: block `id`'s next or previous changed file.
+/// `]` / `[`: block `id`'s next or previous changed file (a review's: of
+/// its side).
 pub fn step_file(app: &mut Tern, id: u64, delta: isize) {
+	if git::review::is(app, id) {
+		git::review::step_file(app, id, delta);
+		return;
+	}
 	git::with_repo(app, id, |repo, _| {
 		repo.step_file(delta, false);
 	});

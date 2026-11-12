@@ -39,7 +39,10 @@ use stencil_git::repo::{Open, OpenMode};
 use stencil_ui::{Event, EventKind, NodeId, ScrollBehavior, ScrollPhase, Ui, ui};
 
 pub use self::{
-	body::{expand_context, toggle_all_context},
+	body::{
+		Land, Step, cursor_hunk, decided, expand_context, land, landing, move_cursor,
+		toggle_all_context,
+	},
 	head::{cycle_whitespace, hunk, step_file, toggle_hunk_view, toggle_wrap},
 	sheets::{files_sheet, view_sheet},
 };
@@ -369,6 +372,13 @@ pub fn sync(app: &mut Tern, id: u64) {
 	head::sync_bar(app, id);
 	if crate::view::phone::on(app) {
 		phone::sync_pin(app, id);
+	}
+}
+
+/// Gives block `id`'s rows the keys (a review's focus home).
+pub fn focus(app: &mut Tern, id: u64) {
+	if let Some(n) = nodes(app, id) {
+		stencil_kit::focus::focus(&mut app.ui, n.scroll);
 	}
 }
 

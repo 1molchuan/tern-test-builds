@@ -895,6 +895,10 @@ fn mount_row(
 		phone_row(app, sheet, host, kind, entries, item, at, marks, tree);
 		return;
 	}
+	// A review stages as it reads: its rows check nothing for Stage
+	// selected.
+	let checks =
+		*kind == ListKind::Unstaged && !matches!(sheet, Sheet::Block(id) if git::review::is(app, id));
 	match item {
 		Item::Folder { key, path, label, depth, closed, count } => {
 			let r = ui!(&mut app.ui, host =>
@@ -930,7 +934,7 @@ fn mount_row(
 			let r = ui!(&mut app.ui, host =>
 				<div class="ki-row ki-file" class:on={active} class:focus={marks.cursor == Some(at)} class:dim={change.is_none()}
 					class:conflict={change == Some(Change::Conflicted)} title={title}>
-					if *kind == ListKind::Unstaged {
+					if checks {
 						<button ref=cb class="ki-cb" class:on={checked} tabindex="-1" role="checkbox" aria-checked={if checked { "true" } else { "false" }} aria-label="Select file" title="Select file  space"><i:check/></button>
 					}
 					<span ref=st class="ki-st"/>
@@ -1268,6 +1272,12 @@ fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 	app.session
 		.repos
 		.with(&root, |repo, _| repo.open_file(request, mode));
+	// A review's keys read the diff.
+	if let Sheet::Block(id) = sheet
+		&& git::review::is(app, id)
+	{
+		git::diff::focus(app, id);
+	}
 	app.render();
 }
 

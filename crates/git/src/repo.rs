@@ -1471,26 +1471,8 @@ impl RepoSession {
 		};
 		match &open.home {
 			Scope::Staged | Scope::Unstaged => {
-				let working = &self.snap.working;
-				let side = |scope: Scope| {
-					let staged = scope == Scope::Staged;
-					let mut files: Vec<DiffRequest> = working
-						.files
-						.iter()
-						.filter(|f| {
-							if staged {
-								f.staged.is_some()
-							} else {
-								f.unstaged.is_some()
-							}
-						})
-						.map(|f| request(&f.path, f.old_path.as_ref().filter(|_| staged), scope.clone()))
-						.collect();
-					files.sort_by(|a, b| a.path.cmp(&b.path));
-					files
-				};
-				let mut files = side(Scope::Unstaged);
-				files.extend(side(Scope::Staged));
+				let mut files = self.working_files(&Scope::Unstaged);
+				files.extend(self.working_files(&Scope::Staged));
 				files
 			},
 			scope @ Scope::Commit(id) => self
@@ -1504,6 +1486,38 @@ impl RepoSession {
 				.filter(|r| &r.oldest == oldest && &r.newest == newest)
 				.map_or_default(|r| committed(&r.files, scope)),
 		}
+	}
+
+	/// The working-tree files with a change on side `scope` (`Unstaged` or
+	/// `Staged`; any other scope has none), by path: what that side's list
+	/// shows.
+	pub fn working_files(&self, scope: &Scope) -> Vec<DiffRequest> {
+		let staged = match scope {
+			Scope::Staged => true,
+			Scope::Unstaged => false,
+			Scope::Commit(_) | Scope::Range { .. } => return Vec::new(),
+		};
+		let mut files: Vec<DiffRequest> = self
+			.snap
+			.working
+			.files
+			.iter()
+			.filter(|f| {
+				if staged {
+					f.staged.is_some()
+				} else {
+					f.unstaged.is_some()
+				}
+			})
+			.map(|f| DiffRequest {
+				path:       f.path.clone(),
+				old_path:   f.old_path.clone().filter(|_| staged),
+				scope:      scope.clone(),
+				whitespace: self.whitespace,
+			})
+			.collect();
+		files.sort_by(|a, b| a.path.cmp(&b.path));
+		files
 	}
 
 	/// Shows the next (`1`) or previous (`-1`) file of [`Self::file_list`]

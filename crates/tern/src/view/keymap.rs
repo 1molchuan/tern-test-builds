@@ -219,6 +219,12 @@ pub enum GitKey {
 	NextHunk,
 	/// The previous hunk of the open diff.
 	PrevHunk,
+	/// A review's line cursor down a line, into the next file past the
+	/// last (`view::git::review`).
+	NextLine,
+	/// A review's line cursor up a line, into the previous file past the
+	/// first.
+	PrevLine,
 	/// The next changed file.
 	NextFile,
 	/// The previous changed file.
@@ -246,7 +252,7 @@ pub enum GitKey {
 
 impl GitKey {
 	/// Every git key.
-	pub const ALL: [Self; 26] = [
+	pub const ALL: [Self; 28] = [
 		Self::Find,
 		Self::NewBranch,
 		Self::Undo,
@@ -262,6 +268,8 @@ impl GitKey {
 		Self::FilterRefs,
 		Self::NextHunk,
 		Self::PrevHunk,
+		Self::NextLine,
+		Self::PrevLine,
 		Self::NextFile,
 		Self::PrevFile,
 		Self::Wrap,
@@ -293,6 +301,8 @@ impl GitKey {
 			Self::FilterRefs => "filter_refs",
 			Self::NextHunk => "next_hunk",
 			Self::PrevHunk => "previous_hunk",
+			Self::NextLine => "next_line",
+			Self::PrevLine => "previous_line",
 			Self::NextFile => "next_file",
 			Self::PrevFile => "previous_file",
 			Self::Wrap => "toggle_wrap",
@@ -868,8 +878,14 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("c", "git.commit_message"),
 	("r", "git.refresh"),
 	("/", "git.filter_refs"),
+	("j", "git.next_line"),
+	("down", "git.next_line"),
+	("k", "git.previous_line"),
+	("up", "git.previous_line"),
 	("alt+down", "git.next_hunk"),
 	("alt+up", "git.previous_hunk"),
+	("ctrl+down", "git.next_hunk"),
+	("ctrl+up", "git.previous_hunk"),
 	("]", "git.next_file"),
 	("[", "git.previous_file"),
 	("b", "git.cycle_whitespace"),
@@ -1933,10 +1949,10 @@ mod tests {
 		// ⌥ stays Meta for programs on other keys.
 		assert_eq!(alt(Key::Char('b')), None);
 		assert_eq!(first(Key::Down, false, true, true, false), run(Command::Peek));
-		// ⇧↵ (but in a Markdown view), ⌃→, Home and ⌃↑ stay with the program
-		// (⌃↑ also with macOS's own Mission Control), ⌃L a form feed; plain
-		// typing is bound only for git blocks (j, k, w, …), where no program
-		// reads it.
+		// ⇧↵ (but in a Markdown view), ⌃→ and Home stay with the program, ⌃L
+		// a form feed; plain typing and ⌃↑ are bound only for git blocks (j,
+		// k, w, …; ⌃↑ the previous change, else macOS's own Mission
+		// Control), where no program reads them.
 		assert_eq!(
 			first(Key::Char('j'), false, false, false, false),
 			Some(Action::Git(GitKey::NextCommit))
@@ -1948,7 +1964,7 @@ mod tests {
 		assert_eq!(first(Key::Right, false, true, false, false), None);
 		assert_eq!(first(Key::Enter, false, true, false, false), None);
 		assert_eq!(first(Key::Home, false, false, false, false), None);
-		assert_eq!(first(Key::Up, false, true, false, false), None);
+		assert_eq!(first(Key::Up, false, true, false, false), Some(Action::Git(GitKey::PrevHunk)));
 		assert_eq!(first(Key::Char('l'), false, true, false, false), None);
 		assert_eq!(first(Key::Char('a'), false, false, false, false), None);
 		assert_eq!(first(Key::Enter, false, false, false, false), None);

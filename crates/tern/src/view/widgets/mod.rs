@@ -441,7 +441,10 @@ fn index_of(app: &Tern, key: u64) -> Option<usize> {
 }
 
 /// A click on widget `key`: in the editor, its menu; else what the widget
-/// does on a click (a plugin's command, the agent to see), or its card.
+/// does on a click (a plugin's command, the agent to see, the Branch
+/// widget's review), its card going, or its card. A glimpse the click opens
+/// (the review) stays open on presses on the widget, whose next click
+/// decides.
 fn slot_click(app: &mut Tern, key: u64, ev: &mut Event) {
 	if editing(app) {
 		ev.stop();
@@ -453,8 +456,11 @@ fn slot_click(app: &mut Tern, key: u64, ev: &mut Event) {
 	};
 	let act = slot.face.as_ref().and_then(Face::click).cloned();
 	let carded = cards::has_card(&slot.placed);
+	let root = slot.root;
 	if let Some(act) = act {
 		ev.stop();
+		cards::dismissed(app, key);
+		super::glimpse::set_invoker(app, root);
 		self::act(app, &act);
 	} else if carded {
 		ev.stop();

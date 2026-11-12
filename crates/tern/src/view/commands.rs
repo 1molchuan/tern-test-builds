@@ -98,6 +98,10 @@ pub enum Command {
 	/// Open a git block on the focused pane's checkout beside it
 	/// ([`super::git`]).
 	NewGitBlock,
+	/// Review the focused pane's checkout's changes over the tab, or close
+	/// the review showing (the Branch widget's click,
+	/// [`super::git::review`]).
+	ReviewChanges,
 	/// Create a SQLite database (a save dialog) and open it in a SQLite
 	/// block.
 	NewDatabase,
@@ -468,7 +472,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 223] = [
+	pub const ALL: [Self; 224] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::KeepQuick,
@@ -507,6 +511,7 @@ impl Command {
 		Self::NewScreenBlock,
 		Self::ReleaseScreen,
 		Self::NewGitBlock,
+		Self::ReviewChanges,
 		Self::NewDatabase,
 		Self::NewMemoryDatabase,
 		Self::OpenDatabase,
@@ -721,6 +726,7 @@ impl Command {
 			Self::NewScreenBlock => "New screen block",
 			Self::ReleaseScreen => "Stop controlling the screen",
 			Self::NewGitBlock => "New git block",
+			Self::ReviewChanges => "Review changes",
 			Self::NewDatabase => "New database…",
 			Self::NewMemoryDatabase => "New in-memory database",
 			Self::OpenDatabase => "Open database…",
@@ -983,6 +989,7 @@ impl Command {
 			Self::NewScreenBlock => "new_screen_block",
 			Self::ReleaseScreen => "release_screen",
 			Self::NewGitBlock => "new_git_block",
+			Self::ReviewChanges => "review_changes",
 			Self::NewDatabase => "new_database",
 			Self::NewMemoryDatabase => "new_memory_database",
 			Self::OpenDatabase => "open_database",
@@ -1263,6 +1270,7 @@ impl Command {
 			Self::NewScreenBlock => Icon::Monitor,
 			Self::ReleaseScreen => Icon::Eye,
 			Self::NewGitBlock => Icon::Branch,
+			Self::ReviewChanges => Icon::Diff,
 			Self::NewDatabase
 			| Self::NewMemoryDatabase
 			| Self::OpenDatabase
@@ -1533,6 +1541,8 @@ impl Command {
 				stencil_git::IN_PROCESS
 					|| !crate::session::hosts::on_this_machine(app.session.current_host())
 			},
+			// As a git block, over a desktop window (the phone has no glimpses).
+			Self::ReviewChanges => Self::NewGitBlock.available(app) && !super::phone::on(app),
 			// Databases open on any host: new and opened ones ask for a path
 			// on the current host; the recent list names this machine's.
 			Self::NewMemoryDatabase
@@ -1770,6 +1780,10 @@ impl Command {
 			},
 			Self::NewGitBlock => {
 				super::git::open(app);
+				return;
+			},
+			Self::ReviewChanges => {
+				super::git::review::toggle(app);
 				return;
 			},
 			Self::OpenUrlInSplit => {

@@ -1740,6 +1740,15 @@ pub fn sync(app: &mut Tern) {
 			});
 		}
 	}
+	// Reviews that end put back their repository's open file.
+	let ended: Vec<super::git::review::Ending> = app
+		.stage
+		.panes
+		.iter()
+		.filter(|v| !alive.contains(&v.id))
+		.filter_map(|v| v.body.git())
+		.filter_map(super::git::review::ending)
+		.collect();
 	let ui = &mut app.ui;
 	let mut ghosts = Vec::new();
 	app.stage.panes.retain(|v| {
@@ -1758,6 +1767,9 @@ pub fn sync(app: &mut Tern) {
 		}
 		keep
 	});
+	for review in ended {
+		super::git::review::end(app, review);
+	}
 	// A closed pane's surface views went without unmounting their slots.
 	super::surface_media::keep_panes(app, &alive);
 	for id in alive {

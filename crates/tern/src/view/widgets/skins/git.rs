@@ -20,6 +20,10 @@
 //! Every style keeps one shape whatever the counts (a count at 0 is
 //! `.z`, hidden), so counts roll in place and bars ease. Outside a
 //! checkout the widget is blank (hidden), in every style.
+//!
+//! A click reviews the checkout's changes over the tab, or closes that
+//! review (palette › Review changes, `git::review`); its card shows on
+//! hover.
 
 use std::fmt::Write as _;
 
@@ -27,12 +31,12 @@ use stencil_tern_icons::Icon;
 
 use super::{
 	super::{
-		draw::{Glyph, Tree},
+		draw::{Act, Glyph, Tree},
 		tree::El,
 	},
 	Cx, Face, StyleDef,
 };
-use crate::gitinfo::Summary;
+use crate::{gitinfo::Summary, view::commands::Command};
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
@@ -57,7 +61,12 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 		"counts" => counts_only(s),
 		_ => branch(s),
 	};
-	Face::Tree(Tree { els, title: describe(s), ..Tree::default() })
+	Face::Tree(Tree {
+		els,
+		title: describe(s),
+		click: Some(Act::Command(Command::ReviewChanges.id().to_owned())),
+		..Tree::default()
+	})
 }
 
 /// `branch`: icon, name, counts, ahead and behind.

@@ -125,7 +125,8 @@
 //!
 //! | keys | action |
 //! |---|---|
-//! | ⌥↓ / ⌥↑ | next / previous hunk (the whole file: change), rolling into the adjacent file |
+//! | ⌥↓ / ⌥↑, ⌃↓ / ⌃↑ | next / previous hunk (the whole file: change), rolling into the adjacent file |
+//! | J / K, ↓ / ↑ | in a review (`git::review`): the line cursor down / up, rolling into the adjacent file |
 //! | ] / [ | next / previous changed file |
 //! | W / B / V | wrap long lines / whitespace: exact → ignore whitespace → ignore formatting / one hunk at a time |
 //! | Z / ⇧Z | 20 more unchanged lines above and below the current hunk / every unchanged line, or fold them again |

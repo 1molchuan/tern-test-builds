@@ -29,10 +29,14 @@ use super::{Body, Pane};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitBlock {
 	/// The repository's worktree root.
-	pub root: PathBuf,
+	pub root:   PathBuf,
 	/// Roots shown before, newest last.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	pub back: Vec<PathBuf>,
+	pub back:   Vec<PathBuf>,
+	/// A review of the working tree's changes (`view::git::review`): one
+	/// side's diffs and files, no graph, toolbar or composer.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub review: bool,
 }
 
 impl GitBlock {
@@ -130,8 +134,28 @@ impl super::Session {
 		let focus = self.focus_id();
 		let id = self.id_on(root.host);
 		tracing::debug!(id, host = root.host, path = %root.root.display(), "git block opened");
-		self.push_pane(Pane::git_block(id, GitBlock { root: root.root, back: Vec::new() }));
+		let block = GitBlock { root: root.root, back: Vec::new(), review: false };
+		self.push_pane(Pane::git_block(id, block));
 		self.put(focus, id, how);
+		id
+	}
+
+	/// Opens a review of the working tree at `root` (the Branch widget's
+	/// click, palette › Review changes) as the active tab's glimpse, over
+	/// the focused pane, and focuses it. Returns its id.
+	pub fn review_git(&mut self, root: Place) -> u64 {
+		use super::file::Where;
+
+		if self.current_host() != root.host {
+			self.switch_host(root.host);
+		}
+		let focus = self.focus_id();
+		let id = self.id_on(root.host);
+		tracing::debug!(id, host = root.host, path = %root.root.display(), "git review opened");
+		let block = GitBlock { root: root.root, back: Vec::new(), review: true };
+		self.push_pane(Pane::git_block(id, block));
+		self.put(focus, id, Where::Glimpse);
+		self.focus(id);
 		id
 	}
 
@@ -192,7 +216,8 @@ impl super::Session {
 	}
 
 	/// The git blocks of the active tab (in its splits or floating, zoomed
-	/// away or not) showing the repository at `root`, the focused one first.
+	/// away or not) showing the repository at `root`, the focused one first;
+	/// reviews are not among them (they show no graph to open things in).
 	pub fn git_blocks(&self, root: &Place) -> Vec<u64> {
 		let Some(tab) = self.tab() else {
 			return Vec::new();
@@ -205,7 +230,7 @@ impl super::Session {
 					&& self
 						.pane(id)
 						.and_then(Pane::git)
-						.is_some_and(|g| g.root == root.root)
+						.is_some_and(|g| g.root == root.root && !g.review)
 			})
 			.collect();
 		ids.sort_by_key(|&id| id != tab.focus);

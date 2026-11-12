@@ -832,6 +832,28 @@
 	}
 }
 
+/* a review's line cursor (diff/body.rs .kc): a ring around the row, the line number lit */
+.gb-surface {
+	.kd-r.kc {
+		&::after {
+			content: '';
+			position: absolute;
+			inset: 0;
+			z-index: 1;
+			pointer-events: none;
+			background: rgb(from var(--accent) r g b/6%);
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/55%);
+		}
+		.kd-g {
+			color: var(--accent-ink);
+		}
+	}
+}
+/* there the cursor shows where the keys go: the rows' focus ring stays off */
+.gb.review .gb-surface .kd-scroll:focus-visible {
+	box-shadow: none;
+}
+
 /* find hits */
 .gb-surface {
 	.kd-t .fh {

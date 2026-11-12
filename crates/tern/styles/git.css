@@ -136,6 +136,31 @@
 	flex-direction: column;
 }
 
+/* a review (view/git/review.rs): the diff fills the center beside its sheet (git-inspector.css .gr), which
+   stays; the graph and toolbar stay out of sight, and an empty side shows its card over the center */
+.gb.review {
+	.gb-tools,
+	.gb-graph {
+		display: none;
+	}
+	.gb-surface {
+		display: flex;
+		flex-direction: column;
+	}
+}
+.gr-empty {
+	display: none;
+	.gb.review &.on {
+		position: absolute;
+		inset: 0;
+		z-index: 21;
+		display: grid;
+		place-items: center;
+		background: var(--tv-bg);
+		zoom: var(--tn-zoom, 1);
+	}
+}
+
 /* loading, not a repository */
 .gb-state {
 	display: none;
