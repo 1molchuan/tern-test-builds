@@ -97,6 +97,17 @@ impl Host {
 		crate::drawables::can_present(&self.view.metal_layer())
 	}
 
+	/// Whether the app is in the foreground, where its frames show. In the
+	/// background frames may still run (the display link, the layouts of the
+	/// system's snapshots, a background task), but the GPU refuses every
+	/// command buffer the app commits there.
+	pub fn visible(&self) -> bool {
+		// SAFETY: `applicationState` takes nothing and returns the app's
+		// `UIApplicationState` (an `NSInteger`).
+		let state: isize = unsafe { msg_send![&*uikit::application(), applicationState] };
+		state != uikit::APPLICATION_STATE_BACKGROUND
+	}
+
 	/// Current view size in points: the window without the safe-area
 	/// insets (status bar, notch, home indicator) and the software keyboard.
 	pub fn size(&self) -> Size {

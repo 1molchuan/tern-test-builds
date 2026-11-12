@@ -22,6 +22,10 @@ versions (`src/changelog.rs`).
 
 - Agent chats started from a shell come back after the computer restarts, instead of staying at "[Stopped by SIGTERM]"; only chats you quit stay closed
 
+#### iOS & Android
+
+- On iPhone and iPad, letters no longer go missing from text, and parts of the screen no longer stay out of date, after Tern was in the background
+
 ## 0.9.18
 
 ### Changed

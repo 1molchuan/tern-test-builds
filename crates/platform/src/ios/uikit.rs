@@ -140,7 +140,6 @@ pub const NOTIFICATION_WARNING: isize = 1;
 pub const NOTIFICATION_ERROR: isize = 2;
 /// `UIApplicationStateBackground`: the app runs off screen, where the system
 /// also launches it for work that shows nothing.
-#[cfg(feature = "notifications")]
 pub const APPLICATION_STATE_BACKGROUND: isize = 2;
 
 #[link(name = "UIKit", kind = "framework")]

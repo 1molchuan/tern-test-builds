@@ -1314,6 +1314,24 @@ impl Gpu {
 		0
 	}
 
+	/// Metal command buffers that failed in this process so far, for any
+	/// reason ([`Self::hangs`] among them; iOS refuses all of an app's work
+	/// in the background); 0 off Metal. Nothing a failed one carried ran:
+	/// glyph uploads and canvas pixels it was to write are missing, which
+	/// [`Renderer::reset_caches`] starts over from.
+	#[must_use]
+	#[cfg_attr(
+		not(any(target_os = "macos", target_os = "ios")),
+		expect(clippy::missing_const_for_fn, reason = "not const where Metal is counted")
+	)]
+	pub fn failures(&self) -> u64 {
+		#[cfg(any(target_os = "macos", target_os = "ios"))]
+		if self.info.backend == "Metal" {
+			return wgpu::hal::metal::command_buffer_failures();
+		}
+		0
+	}
+
 	/// Bytes of GPU memory the device holds for this process (Metal's
 	/// `currentAllocatedSize`: every buffer and texture, drawables and the
 	/// driver's padding included), the total [`Renderer::memory`] breaks

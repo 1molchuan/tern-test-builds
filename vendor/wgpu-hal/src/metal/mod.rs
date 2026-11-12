@@ -60,8 +60,8 @@ use objc2_metal::{
 use objc2_quartz_core::CAMetalLayer;
 use parking_lot::{Condvar, Mutex, RwLock};
 
-// stencil patch: how many command buffers hung the GPU (see `fault`).
-pub use fault::command_buffer_hangs;
+// stencil patch: how many command buffers failed or hung the GPU (see `fault`).
+pub use fault::{command_buffer_failures, command_buffer_hangs};
 // stencil patch: one command buffer for the consecutive passes of an encoder.
 pub use command::share_pass_command_buffers;
 

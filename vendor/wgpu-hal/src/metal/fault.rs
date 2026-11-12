@@ -4,7 +4,8 @@
 //! GPU hang, a driver reset or macOS refusing the process's work (after it
 //! caused too many GPU errors) left no trace. Every command buffer the queue
 //! commits gets [`HANDLER`] as a completion handler, which logs a failure at
-//! error level and counts the hangs among them for [`command_buffer_hangs`].
+//! error level and counts it for [`command_buffer_failures`], and the hangs
+//! among them for [`command_buffer_hangs`].
 
 use core::{
     fmt,
@@ -49,6 +50,16 @@ static BY_CODE: [AtomicU64; 16] = [const { AtomicU64::new(0) }; 16];
 /// to poll every frame.
 pub fn command_buffer_hangs() -> u64 {
     HANGS.load(Ordering::Relaxed)
+}
+
+/// How many command buffers of this process failed on the GPU, for any
+/// reason: the hangs [`command_buffer_hangs`] counts, iOS refusing the work
+/// of an app in the background, running out of memory, the device going
+/// away. None of a failed command buffer's work ran, so what it was to write
+/// (texture uploads, render targets) still holds what it held before. A
+/// relaxed atomic load, cheap enough to poll every frame.
+pub fn command_buffer_failures() -> u64 {
+    FAILURES.load(Ordering::Relaxed)
 }
 
 block2::global_block! {

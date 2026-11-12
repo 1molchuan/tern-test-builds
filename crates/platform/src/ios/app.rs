@@ -297,6 +297,9 @@ define_class!(
 			deliver(Event::WindowFocus(true));
 			if let Some(view) = view() {
 				view.activated();
+				// Frames in the background painted nothing ([`Host::visible`]):
+				// this one shows what changed meanwhile.
+				view.request_frame();
 			}
 			deliver(Event::AppPhase(AppPhase::Active));
 		}

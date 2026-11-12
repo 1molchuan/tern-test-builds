@@ -1853,7 +1853,9 @@ impl Renderer {
 	/// Glyph keys and layer cache keys are only meaningful to the producer
 	/// that minted them (a font system, a document's node ids). Call this when
 	/// that producer is replaced, e.g. a fresh document with its own
-	/// `FontSystem`, so reused keys cannot pick up the old glyphs or rasters.
+	/// `FontSystem`, so reused keys cannot pick up the old glyphs or rasters,
+	/// and after GPU work failed ([`crate::Gpu::failures`]): the atlas and
+	/// every canvas would go on showing the glyphs and pixels it never wrote.
 	pub fn reset_caches(&mut self) {
 		tracing::debug!(
 			layers = self.root.cache.len(),

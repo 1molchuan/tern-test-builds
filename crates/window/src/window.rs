@@ -111,6 +111,9 @@ pub struct DocWindow<D: Doc> {
 	/// frame rendered: more after a frame reach
 	/// [`GpuPolicy::hung`](crate::GpuPolicy::hung).
 	hangs:                  u64,
+	/// The device's failed command buffers ([`Gpu::failures`]) as of the last
+	/// frame in sight: more start the renderer's caches over.
+	failures:               u64,
 	/// The device was lost ([`Gpu::lost`]) and the app told
 	/// ([`GpuPolicy::lost`](crate::GpuPolicy::lost)): frames render no more,
 	/// as each would fail.
@@ -570,15 +573,16 @@ struct Held {
 
 /// Whether the window shows on screen: macOS may run frames for a window
 /// out of sight (covered by others, minimized, its app hidden), whose layer
-/// then refuses them.
-#[cfg(target_os = "macos")]
+/// then refuses them, and iOS for an app in the background, whose every
+/// command buffer the GPU then refuses.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 fn on_screen(host: &Host) -> bool {
 	host.visible()
 }
 
 /// Whether the window shows on screen: these hosts stop frames themselves
 /// while it is minimized or suspended.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 const fn on_screen(_: &Host) -> bool {
 	true
 }
@@ -711,6 +715,7 @@ impl<D: Doc> DocWindow<D> {
 		let mut renderer = Renderer::new(&gpu);
 		perf::launch_mark("renderer");
 		let hangs = gpu.hangs();
+		let failures = gpu.failures();
 		tracing::info!(gpu = %gpu.info, "rendering");
 		let perf = perf::Perf::from_env();
 		if perf.printing() {
@@ -727,6 +732,7 @@ impl<D: Doc> DocWindow<D> {
 			stale: true,
 			look: None,
 			hangs,
+			failures,
 			lost: false,
 			setup,
 			told: None,
@@ -1750,6 +1756,12 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let full = self.surface.is_some() && !host.can_present();
 		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 		let full = false;
+		let visible = on_screen(host);
+		// Out of sight a held frame would not show (and on iOS its copy would
+		// fail): it is dropped, and the first frame back in view draws afresh.
+		if !visible {
+			self.held = None;
+		}
 		if let Some(held) = self.held.take() {
 			if full {
 				self.held = Some(held);
@@ -1779,7 +1791,6 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// Out of sight, animations ask for no frames (the app's timers still
 		// do) and nothing paints: the surface would refuse the frame; the
 		// first one back in view paints afresh.
-		let visible = on_screen(host);
 		self.doc.ui().set_occluded(!visible);
 		// Endless animations sample on the document's pace: 60 Hz motion and
 		// 30 Hz repaints, half that while the machine saves power, every frame
@@ -1834,6 +1845,19 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if !visible {
 			self.stale = true;
 		} else if let Some(surface) = self.surface.as_mut().filter(|_| !lost) {
+			// Command buffers that failed since (iOS refuses a backgrounded
+			// app's, a frame's last ones included) left glyphs missing from
+			// the atlas and pixels from canvases that still count as drawn.
+			let failures = self.gpu.failures();
+			if failures != self.failures {
+				tracing::debug!(
+					failed = failures - self.failures,
+					"gpu work failed; redrawing with fresh caches"
+				);
+				self.failures = failures;
+				self.renderer.reset_caches();
+				self.stale = true;
+			}
 			surface.set_options(&self.gpu, &options);
 			self.renderer.set_options(&self.gpu, &options);
 			let look = Some((options, clear));

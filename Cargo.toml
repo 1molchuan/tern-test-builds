@@ -1091,7 +1091,8 @@ strip = "none"
 # Legacy Patcher Macs run older GPU drivers that reject it and failed device
 # creation; upstream (trunk) still picks it by OS version alone. Metal also logs
 # command buffers that fail on the GPU (hangs, resets, work macOS ignores),
-# which upstream never checks, and counts the hangs for
+# which upstream never checks, and counts them for
+# `wgpu::hal::metal::command_buffer_failures()` and the hangs for
 # `wgpu::hal::metal::command_buffer_hangs()`, and creates a command buffer only
 # once an encoding encodes into it, so wgpu-core's barrier-only encodings
 # (no-ops on Metal) stop creating, committing and completing empty ones,
