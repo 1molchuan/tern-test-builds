@@ -1793,14 +1793,6 @@ pub fn step_table(app: &mut Tern, id: u64, back: bool) {
 	show_table(app, id, &table);
 }
 
-/// The kit grid key of block view `view`'s current tab.
-pub fn grid_key(view: &SqliteView) -> Option<u64> {
-	view
-		.browse
-		.tab()
-		.map(|t| key(view.id, GridArea::Browse, t.uid))
-}
-
 /// Focuses block `id`'s current grid.
 pub fn focus_grid(app: &mut Tern, id: u64) {
 	with_current(app, id, &mut |ctx| ctx.grid.focus(ctx.ui));

@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 - SVG images that plugin and theme CSS draws with `url()` now show their text
 - A plugin block that swaps a short page for a long one and scrolls to something on it now gets there, instead of staying at the top
 - With the Divided widget bar look, widgets no longer lose their icon, show stale or misplaced figures, or pile up copies while you preview their styles
+- Database blocks no longer show a table's column headers with no rows under them (Browse Data, Execute SQL results and the Import CSV preview)
 
 #### iOS & Android
 

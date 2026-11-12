@@ -481,7 +481,7 @@ impl Grid {
 	/// Mounts an empty grid under `parent`; `key` is what the host's
 	/// [`GridHost::with_grid`] receives to find it. Call
 	/// [`Grid::refresh`] with the model next.
-	pub fn mount<A: GridHost>(ui: &mut Ui<A>, parent: NodeId, key: u64) -> Self {
+	pub fn mount<A: GridHost>(ui: &mut Ui<A>, parent: NodeId, key: u128) -> Self {
 		let root = el(ui, Tag::Div, "gr", parent);
 		ui.set_attr(root, "role", "grid");
 		ui.set_attr(root, "tabindex", 0);

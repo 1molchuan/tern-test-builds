@@ -20,7 +20,7 @@ const TICK_MAX: f32 = 80.0;
 /// Runs `f` on grid `key`'s parts, then delivers what it queued.
 fn run<A: GridHost>(
 	app: &mut A,
-	key: u64,
+	key: u128,
 	f: impl FnOnce(&mut Grid, &mut Ui<A>, &mut dyn GridModel),
 ) {
 	let mut f = Some(f);

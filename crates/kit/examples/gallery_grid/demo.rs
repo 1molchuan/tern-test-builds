@@ -171,14 +171,14 @@ impl HasUi for App {
 }
 
 impl GridHost for App {
-	fn with_grid(&mut self, _: u64, f: &mut dyn FnMut(GridCtx<'_, Self>)) {
+	fn with_grid(&mut self, _: u128, f: &mut dyn FnMut(GridCtx<'_, Self>)) {
 		let Self { ui, grid, model } = self;
 		if let Some(grid) = grid {
 			f(GridCtx { ui, grid, model });
 		}
 	}
 
-	fn grid_event(&mut self, _: u64, _: GridEvent) {}
+	fn grid_event(&mut self, _: u128, _: GridEvent) {}
 }
 
 /// What a gallery page shows beyond the grid at rest.

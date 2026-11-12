@@ -342,12 +342,15 @@ pub struct GridCtx<'a, A: 'static> {
 /// The app side of every mounted [`Grid`] (an app implements it once and
 /// routes by key). Its rows mount and release through it as the engine
 /// settles the grid's row container ([`stencil_ui::settle_items`]).
+///
+/// Keys are 128 bits so a host can pack a whole 64-bit id (a block, a
+/// document) beside its own routing.
 pub trait GridHost: HasUi + Sized + 'static {
 	/// Calls `f` with grid `key`'s parts; does nothing when it is gone.
 	/// The model is typically a stack adapter borrowing app state.
-	fn with_grid(&mut self, key: u64, f: &mut dyn FnMut(GridCtx<'_, Self>));
+	fn with_grid(&mut self, key: u128, f: &mut dyn FnMut(GridCtx<'_, Self>));
 	/// Grid `key` reports user input the app decides about.
-	fn grid_event(&mut self, key: u64, event: GridEvent);
+	fn grid_event(&mut self, key: u128, event: GridEvent);
 }
 
 /// What a secondary click hit.
@@ -507,7 +510,7 @@ enum Drag {
 /// docs.
 pub struct Grid {
 	/// The host's key for this grid.
-	key:         u64,
+	key:         u128,
 	/// `div.gr` (focusable, `role=grid`).
 	root:        NodeId,
 	/// The scroll container.
@@ -597,7 +600,7 @@ pub struct Grid {
 
 impl Grid {
 	/// The host's key.
-	pub const fn key(&self) -> u64 {
+	pub const fn key(&self) -> u128 {
 		self.key
 	}
 

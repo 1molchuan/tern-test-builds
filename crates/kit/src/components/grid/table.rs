@@ -213,7 +213,7 @@ pub struct QueryableTable {
 
 impl QueryableTable {
 	/// Mounts a grid under `parent` with the host's routing `key`.
-	pub fn mount<A: GridHost>(ui: &mut Ui<A>, parent: NodeId, key: u64) -> Self {
+	pub fn mount<A: GridHost>(ui: &mut Ui<A>, parent: NodeId, key: u128) -> Self {
 		Self { grid: Grid::mount(ui, parent, key) }
 	}
 
