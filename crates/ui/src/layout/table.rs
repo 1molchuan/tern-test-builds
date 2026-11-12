@@ -1,7 +1,8 @@
 //! Table layout: the automatic column algorithm over
-//! `table > (thead|tbody)? > tr > (th|td)`, with `border-collapse` (no spacing
-//! between cells) and the separated model (2px `border-spacing`, Chrome's
-//! default).
+//! `table > (thead|tbody)? > tr > (th|td)`, cells spanning `colspan` columns
+//! (`rowspan` is ignored: every cell takes one row), with `border-collapse`
+//! (no spacing between cells) and the separated model (2px `border-spacing`,
+//! Chrome's default).
 
 use stencil_layout::{
 	AvailableSpace, Baselines, Bfc, Layout, LayoutInput, LayoutOutput, LayoutTree, Point, Rect,
@@ -14,7 +15,7 @@ use super::{
 	tree::{Kind, Ref, Tree, decode, request, tid},
 };
 use crate::{
-	NodeId,
+	Atom, AttrValue, NodeId, Tag,
 	css::{Keyword as K, Property as P},
 };
 
@@ -45,7 +46,7 @@ fn rows(tree: &Tree<'_>, table: NodeId) -> Vec<(Option<NodeId>, NodeId)> {
 }
 
 /// Cells of a row.
-fn cells(tree: &Tree<'_>, row: NodeId) -> Vec<NodeId> {
+fn cells(tree: &Tree<'_>, row: NodeId) -> impl Iterator<Item = NodeId> {
 	tree.doc.nodes[row]
 		.layout
 		.data
@@ -55,7 +56,80 @@ fn cells(tree: &Tree<'_>, row: NodeId) -> Vec<NodeId> {
 			Ref::Node(c) => Some(c),
 			Ref::Anon(_) => None,
 		})
-		.collect()
+}
+
+/// The most columns a cell spans (HTML's `colspan` limit).
+const MAX_COLSPAN: u32 = 1000;
+
+/// A cell placed on the table's grid of slots.
+struct Slot {
+	/// The cell.
+	cell: NodeId,
+	/// Index of its row in the table's rows.
+	row:  usize,
+	/// Index of its first column.
+	col:  usize,
+	/// Columns it spans (`colspan`), at least 1.
+	cols: usize,
+}
+
+/// The table's cells on its grid, in row order, and the column count: each
+/// cell takes the `colspan` columns after the previous cell of its row.
+fn grid(tree: &Tree<'_>, rows: &[(Option<NodeId>, NodeId)]) -> (Vec<Slot>, usize) {
+	// Unset on every cell when the document has never named it.
+	let colspan = Atom::lookup("colspan");
+	let mut slots = Vec::new();
+	let mut columns = 0;
+	for (index, &(_, row)) in rows.iter().enumerate() {
+		let mut col = 0;
+		for cell in cells(tree, row) {
+			let cols = span(tree, cell, colspan)
+				.filter(|&n| n > 0)
+				.map_or(1, |n| n.min(MAX_COLSPAN)) as usize;
+			slots.push(Slot { cell, row: index, col, cols });
+			col += cols;
+		}
+		columns = columns.max(col);
+	}
+	(slots, columns)
+}
+
+/// Span attribute `name` of `cell` by HTML's rules for parsing non-negative
+/// integers (leading whitespace, an optional `+` and digits, trailing text
+/// ignored; a number counts its whole part); `None` when absent or not one,
+/// or when `cell` is not a `td` or `th` (only they span).
+fn span(tree: &Tree<'_>, cell: NodeId, name: Option<Atom>) -> Option<u32> {
+	let node = &tree.doc.nodes[cell];
+	if !matches!(node.tag(), Some(Tag::Td | Tag::Th)) {
+		return None;
+	}
+	match node.attr(name?)? {
+		// `as` saturates: a huge number reads as `u32::MAX`, clamped later.
+		AttrValue::Num(n) if *n >= 0.0 => Some(*n as u32),
+		AttrValue::Num(_) | AttrValue::Bool(_) => None,
+		AttrValue::Str(s) => {
+			let s = s.trim_start_matches(|c: char| c.is_ascii_whitespace());
+			let s = s.strip_prefix('+').unwrap_or(s);
+			let digits = s.bytes().take_while(u8::is_ascii_digit).count();
+			(digits > 0).then(|| {
+				s.bytes()
+					.take(digits)
+					.fold(0u32, |n, d| n.saturating_mul(10).saturating_add(u32::from(d - b'0')))
+			})
+		},
+	}
+}
+
+/// The part of a spanning cell's extra width that a spanned column with
+/// max-content width `weight` takes: its share of the `n` spanned columns'
+/// max-content widths summing to `total`, or an equal share when that is
+/// zero.
+const fn share(weight: f32, total: f32, n: usize) -> f32 {
+	if total > 0.0 {
+		weight / total
+	} else {
+		1.0 / n as f32
+	}
 }
 
 /// Which columns give up width when the table is narrower than their
@@ -73,7 +147,7 @@ enum Shrink {
 }
 
 /// Distributes `width` over columns with `min`/`max` content widths (CSS
-/// 2.1 automatic table layout as implemented by Blink, without colspans),
+/// 2.1 automatic table layout as implemented by Blink),
 /// taking width from columns as `shrink` says when it falls short of their
 /// max-content widths.
 fn distribute(min: &[f32], max: &[f32], width: f32, shrink: Shrink) -> Vec<f32> {
@@ -137,24 +211,50 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 	let inset_w = b[1] + b[3] + p[1] + p[3];
 	let inset_h = b[0] + b[2] + p[0] + p[2];
 	let rows = rows(tree, table);
-	let row_cells: Vec<Vec<NodeId>> = rows.iter().map(|&(_, r)| cells(tree, r)).collect();
-	let columns = row_cells.iter().map(Vec::len).max().unwrap_or(0);
+	let (slots, columns) = grid(tree, &rows);
 
+	// Column min/max-content widths: single-column cells first, then each
+	// spanning cell (fewest columns first) widens the columns it spans by
+	// what it needs beyond them and the spacing between them.
 	let mut min = vec![0.0f32; columns];
 	let mut max = vec![0.0f32; columns];
+	let mut spanning = Vec::new();
 	let parent = Size { width: None, height: None };
-	for cells in &row_cells {
-		for (i, &cell) in cells.iter().enumerate() {
-			let lo = tree
-				.size_of(cell, None, AvailableSpace::MinContent, parent)
-				.size
-				.width;
-			let hi = tree
-				.size_of(cell, None, AvailableSpace::MaxContent, parent)
-				.size
-				.width;
-			min[i] = min[i].max(lo);
-			max[i] = max[i].max(hi.max(lo));
+	for slot in &slots {
+		let lo = tree
+			.size_of(slot.cell, None, AvailableSpace::MinContent, parent)
+			.size
+			.width;
+		let hi = tree
+			.size_of(slot.cell, None, AvailableSpace::MaxContent, parent)
+			.size
+			.width
+			.max(lo);
+		if slot.cols == 1 {
+			min[slot.col] = min[slot.col].max(lo);
+			max[slot.col] = max[slot.col].max(hi);
+		} else {
+			spanning.push((slot, lo, hi));
+		}
+	}
+	spanning.sort_by_key(|(slot, ..)| slot.cols);
+	for (slot, lo, hi) in spanning {
+		let cols = slot.col..slot.col + slot.cols;
+		let inner = spacing * (slot.cols - 1) as f32;
+		let total: f32 = max[cols.clone()].iter().sum();
+		let extra = lo - inner - min[cols.clone()].iter().sum::<f32>();
+		if extra > 0.0 {
+			for (lo, hi) in min[cols.clone()].iter_mut().zip(&mut max[cols.clone()]) {
+				*lo += extra * share(*hi, total, slot.cols);
+				*hi = hi.max(*lo);
+			}
+		}
+		let total: f32 = max[cols.clone()].iter().sum();
+		let extra = hi - inner - total;
+		if extra > 0.0 {
+			for hi in &mut max[cols] {
+				*hi += extra * share(*hi, total, slot.cols);
+			}
 		}
 	}
 	let spacing_total = if columns > 0 {
@@ -202,10 +302,44 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 
 	let perform = inputs.run_mode == RunMode::PerformLayout;
 	let row_w = content_w + spacing * columns.saturating_sub(1) as f32;
+	// Column offsets within a row, and a cell's width: its columns and the
+	// spacing between them.
+	let mut col_x = Vec::with_capacity(columns);
+	let mut at = 0.0;
+	for w in &widths {
+		col_x.push(at);
+		at += w + spacing;
+	}
+	let span_w = |slot: &Slot| {
+		widths[slot.col..slot.col + slot.cols].iter().sum::<f32>() + spacing * (slot.cols - 1) as f32
+	};
+
+	// Row heights: a row's own `height` and its cells'.
+	let mut heights: Vec<f32> = rows
+		.iter()
+		.map(|&(_, row)| {
+			computed(tree.doc, row)
+				.px_opt(P::Height, 0.0)
+				.unwrap_or(0.0)
+		})
+		.collect();
+	for slot in &slots {
+		let w = span_w(slot);
+		let h = tree
+			.size_of(slot.cell, Some(w), AvailableSpace::Definite(w), Size {
+				width:  Some(row_w),
+				height: None,
+			})
+			.size
+			.height;
+		heights[slot.row] = heights[slot.row].max(h);
+	}
+
 	let x0 = b[3] + p[3] + spacing;
 	let mut y = b[0] + p[0] + spacing;
 	let mut group: Option<(NodeId, f32)> = None;
 	let mut first_baseline = None;
+	let mut slots = slots.iter().peekable();
 	for (index, &(row_group, row)) in rows.iter().enumerate() {
 		if group.map(|(g, _)| Some(g)) != Some(row_group) {
 			if let Some((g, top)) = group.take() {
@@ -213,61 +347,48 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 			}
 			group = row_group.map(|g| (g, y));
 		}
-		let row_cs = computed(tree.doc, row);
-		let mut height = row_cs.px_opt(P::Height, 0.0).unwrap_or(0.0);
-		let cells = &row_cells[index];
-		for (i, &cell) in cells.iter().enumerate() {
-			let w = widths[i];
-			let h = tree.size_of(cell, Some(w), AvailableSpace::Definite(w), Size {
-				width:  Some(row_w),
-				height: None,
-			});
-			height = height.max(h.size.height);
-		}
-		let mut x = 0.0;
-		for (i, &cell) in cells.iter().enumerate() {
-			let w = widths[i];
-			if perform {
-				let out = tree.layout_child(
-					tid(cell),
-					request(
-						RunMode::PerformLayout,
-						Size { width: Some(w), height: Some(height) },
-						Size { width: Some(row_w), height: None },
-						Size {
-							width:  AvailableSpace::Definite(w),
-							height: AvailableSpace::Definite(height),
-						},
-					),
-					Bfc::Own,
-				);
-				if first_baseline.is_none() {
-					first_baseline = out.baselines.first.map(|b| b + y);
-				}
-				let cell_cs = computed(tree.doc, cell);
-				let cb = edges(&cell_cs, BORDER, row_w);
-				let cp = edges(&cell_cs, PADDING, row_w);
-				tree.doc.nodes[cell].layout.data.unrounded = Layout {
-					location:            Point { x, y: 0.0 },
-					size:                Size { width: w, height },
-					scrollable_overflow: out.scrollable_overflow,
-					border:              Rect {
-						top:    cb[0],
-						right:  cb[1],
-						bottom: cb[2],
-						left:   cb[3],
+		let height = heights[index];
+		while perform && let Some(slot) = slots.next_if(|slot| slot.row == index) {
+			let cell = slot.cell;
+			let w = span_w(slot);
+			let out = tree.layout_child(
+				tid(cell),
+				request(
+					RunMode::PerformLayout,
+					Size { width: Some(w), height: Some(height) },
+					Size { width: Some(row_w), height: None },
+					Size {
+						width:  AvailableSpace::Definite(w),
+						height: AvailableSpace::Definite(height),
 					},
-					padding:             Rect {
-						top:    cp[0],
-						right:  cp[1],
-						bottom: cp[2],
-						left:   cp[3],
-					},
-					margin:              Rect::ZERO,
-				};
-				tree.wrote(tid(cell));
+				),
+				Bfc::Own,
+			);
+			if first_baseline.is_none() {
+				first_baseline = out.baselines.first.map(|b| b + y);
 			}
-			x += w + spacing;
+			let cell_cs = computed(tree.doc, cell);
+			let cb = edges(&cell_cs, BORDER, row_w);
+			let cp = edges(&cell_cs, PADDING, row_w);
+			tree.doc.nodes[cell].layout.data.unrounded = Layout {
+				location:            Point { x: col_x[slot.col], y: 0.0 },
+				size:                Size { width: w, height },
+				scrollable_overflow: out.scrollable_overflow,
+				border:              Rect {
+					top:    cb[0],
+					right:  cb[1],
+					bottom: cb[2],
+					left:   cb[3],
+				},
+				padding:             Rect {
+					top:    cp[0],
+					right:  cp[1],
+					bottom: cp[2],
+					left:   cp[3],
+				},
+				margin:              Rect::ZERO,
+			};
+			tree.wrote(tid(cell));
 		}
 		if perform {
 			let top = group.map_or_default(|(_, t)| t);

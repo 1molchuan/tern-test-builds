@@ -294,6 +294,140 @@ fn widest_table_shrink_keeps_short_columns_whole() {
 	assert!((widest.iter().sum::<f32>() - 400.0).abs() < 0.05, "{widest:?}");
 }
 
+/// A `table` in a `div.{class}`.
+fn table_in(d: &mut Document, class: &str) -> NodeId {
+	let body = d.body();
+	let wrap = el(d, body, Tag::Div, class);
+	el(d, wrap, Tag::Table, "")
+}
+
+/// Appends a `td` holding `text` to `tr`, with attributes `attrs`.
+fn td(d: &mut Document, tr: NodeId, text: &str, attrs: &[(&str, &'static str)]) -> NodeId {
+	let td = el(d, tr, Tag::Td, "");
+	d.append_text(td, text);
+	for &(name, value) in attrs {
+		d.set_attr(td, name, value);
+	}
+	td
+}
+
+/// Whether `a` and `b` are the same length, give or take layout quantizing.
+fn near(a: f32, b: f32) -> bool {
+	(a - b).abs() < 0.1
+}
+
+#[test]
+fn colspan_row_spans_every_column_and_keeps_the_others_in_place() {
+	let mut d = doc("table{width:300px;border-collapse:collapse}td{padding:0}");
+	let table = table_in(&mut d, "");
+	let tbody = el(&mut d, table, Tag::Tbody, "");
+	let tr = el(&mut d, tbody, Tag::Tr, "");
+	let category = td(&mut d, tr, "Category", &[]);
+	let mut rows = Vec::new();
+	for texts in [["Forum", "Threads", "Posts"], ["General", "12", "345"]] {
+		let tr = el(&mut d, tbody, Tag::Tr, "");
+		rows.push(texts.map(|t| td(&mut d, tr, t, &[])));
+	}
+	d.flush();
+	// Set after a first layout: the table takes the new span.
+	d.set_attr(category, "colspan", "3");
+	d.flush();
+	let c = rect(&d, category);
+	let first = rows[0].map(|n| rect(&d, n));
+	assert_eq!(c[0], first[0][0], "the spanning cell starts at the first column");
+	assert!(near(c[2], 300.0), "it covers all three columns: {c:?}");
+	assert!(near(first.iter().map(|r| r[2]).sum(), 300.0), "{first:?}");
+	assert!(first[0][0] < first[1][0] && first[1][0] < first[2][0]);
+	for (a, b) in rows[0].iter().zip(&rows[1]) {
+		assert_eq!(rect(&d, *a)[0], rect(&d, *b)[0]);
+		assert_eq!(rect(&d, *a)[2], rect(&d, *b)[2]);
+	}
+}
+
+#[test]
+fn colspan_cell_covers_the_spacing_between_its_columns() {
+	let mut d = doc("table{width:300px}td{padding:0}");
+	let table = table_in(&mut d, "");
+	let tr = el(&mut d, table, Tag::Tr, "");
+	let wide = td(&mut d, tr, "x", &[("colspan", "2")]);
+	let last = td(&mut d, tr, "y", &[]);
+	let tr = el(&mut d, table, Tag::Tr, "");
+	let cells = ["a", "b", "c"].map(|t| td(&mut d, tr, t, &[]));
+	d.flush();
+	let [a, b, c] = cells.map(|n| rect(&d, n));
+	let (wide, last) = (rect(&d, wide), rect(&d, last));
+	assert_eq!(wide[0], a[0]);
+	assert!(near(wide[2], a[2] + 2.0 + b[2]), "{wide:?} over {a:?} {b:?}");
+	assert_eq!(last[0], c[0], "the next cell lands in the third column");
+	assert_eq!(last[2], c[2]);
+}
+
+#[test]
+fn spanning_cell_with_wide_content_widens_its_columns() {
+	let mut d =
+		doc("table{border-collapse:collapse}td{padding:0}.wide{width:4000px}.narrow{width:20px}");
+	let heading = "A heading much wider than the cells below it";
+	let natural = table_row(&mut d, "wide", &[heading])[0];
+	let table = table_in(&mut d, "wide");
+	let tr = el(&mut d, table, Tag::Tr, "");
+	td(&mut d, tr, "x", &[]);
+	let spanning = td(&mut d, tr, heading, &[("colspan", "2")]);
+	let tr = el(&mut d, table, Tag::Tr, "");
+	td(&mut d, tr, "x", &[]);
+	let below = [td(&mut d, tr, "bb", &[]), td(&mut d, tr, "bb", &[])];
+	// Squeezed: the columns still hold the spanning cell's unbreakable word.
+	let word = "Supercalifragilisticexpialidocious";
+	let unbroken = table_row(&mut d, "wide", &[word])[0];
+	let table = table_in(&mut d, "narrow");
+	let tr = el(&mut d, table, Tag::Tr, "");
+	let squeezed = td(&mut d, tr, word, &[("colspan", "2")]);
+	let tr = el(&mut d, table, Tag::Tr, "");
+	let under = [td(&mut d, tr, "a", &[]), td(&mut d, tr, "b", &[])];
+	d.flush();
+
+	let natural = rect(&d, natural)[2];
+	let spanning = rect(&d, spanning);
+	let [b, c] = below.map(|n| rect(&d, n));
+	assert!(near(spanning[2], natural), "max-content width: {spanning:?} vs {natural}");
+	assert!(near(b[2] + c[2], natural), "{b:?} {c:?} vs {natural}");
+	assert!(near(b[2], c[2]), "shared by the columns' max-content widths: {b:?} {c:?}");
+	assert_eq!(spanning[0], b[0]);
+
+	let unbroken = rect(&d, unbroken)[2];
+	let squeezed = rect(&d, squeezed);
+	let [a, b] = under.map(|n| rect(&d, n));
+	assert!(near(squeezed[2], unbroken), "{squeezed:?} vs {unbroken}");
+	assert!(near(a[2] + b[2], unbroken), "{a:?} {b:?} vs {unbroken}");
+}
+
+#[test]
+fn rows_with_fewer_cells_and_odd_spans_keep_their_columns() {
+	let mut d = doc("table{width:300px;border-collapse:collapse}td{padding:0}");
+	let table = table_in(&mut d, "");
+	let tr = el(&mut d, table, Tag::Tr, "");
+	let full = ["a", "bbbb", "cc"].map(|t| td(&mut d, tr, t, &[]));
+	let tr = el(&mut d, table, Tag::Tr, "");
+	let lone = td(&mut d, tr, "d", &[]);
+	let tr = el(&mut d, table, Tag::Tr, "");
+	// `0` and junk read as 1; a number with trailing text as its digits.
+	let zero = td(&mut d, tr, "e", &[("colspan", "0")]);
+	let junk = td(&mut d, tr, "f", &[("colspan", "x2")]);
+	let tr = el(&mut d, table, Tag::Tr, "");
+	let first = td(&mut d, tr, "g", &[]);
+	let pair = td(&mut d, tr, "h", &[("colspan", " +2px")]);
+	d.flush();
+	let [a, b, c] = full.map(|n| rect(&d, n));
+	let lone = rect(&d, lone);
+	assert_eq!((lone[0], lone[2]), (a[0], a[2]), "a lone cell takes the first column");
+	let (zero, junk) = (rect(&d, zero), rect(&d, junk));
+	assert_eq!((zero[0], zero[2]), (a[0], a[2]));
+	assert_eq!((junk[0], junk[2]), (b[0], b[2]));
+	let (first, pair) = (rect(&d, first), rect(&d, pair));
+	assert_eq!(first[2], a[2]);
+	assert_eq!(pair[0], b[0]);
+	assert!(near(pair[2], b[2] + c[2]), "{pair:?} over {b:?} {c:?}");
+}
+
 #[test]
 fn input_placeholder_has_line_height() {
 	let mut d = doc("input{font-size:15px;line-height:20px;padding:0;border:0;width:200px}");

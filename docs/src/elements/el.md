@@ -132,7 +132,13 @@ Notes:
   [Default look](#default-look)). Outside a form, use the `button` kind
   itself: it adds an icon, keycaps, `busy` and `disabled` reasons.
 - **Table parts** (`table`, `thead`, `tbody`, `tr`, `th`, `td`) build a real
-  table layout. `colspan` and `rowspan` are settable through `attrs`. `scope`
+  table layout. `colspan` (set through `attrs`) spans columns as in HTML:
+  a cell takes the `colspan` columns after the previous cell of its row.
+  A missing, zero or non-numeric `colspan` counts as 1, and it stops at
+  1000. A spanning cell is as wide as its columns and the spacing between
+  them; when its content needs more, the columns widen, each by its share
+  of their content widths. `rowspan` is accepted but ignored: every cell
+  takes one row. `scope`
   is not on the allowlist, so every `th` reads as a column header. They
   draw with Tern's hairlines and header type by default. For data tables use
   the [`table` kind](data.md#table), which sizes, selects, scrolls and

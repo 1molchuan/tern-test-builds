@@ -1780,6 +1780,10 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 		// The placeholder is laid out as the field's text.
 		doc.mark_layout(node);
 	}
+	if matches!(tag, Tag::Td | Tag::Th) && name.is("colspan") {
+		// The table places and sizes its cells by it.
+		doc.mark_layout(node);
+	}
 	if doc.spell_checker().is_some() {
 		if name.is("spellcheck") {
 			spelling_changed(doc, node, SpellScope::Below);
