@@ -18,14 +18,15 @@ use std::{
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
-use stencil_kit::caret::{CaretShape, CursorStyle, Pulse, Trail};
+use stencil_kit::{
+	caret::{CaretShape, CursorStyle, Pulse, Trail},
+	cell::CellAdjust,
+};
 use stencil_macros::Sides;
 use stencil_surface::{Chat, view::TAB_WIDTH};
 use stencil_sys::user::Env;
 use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle, prompt_bar::design::Parts};
-use stencil_termview::{
-	CellAdjust, FONT_RANGE, Keyboard, OptionAsAlt, Pointer, Scrollbar as GridScrollbar,
-};
+use stencil_termview::{FONT_RANGE, Keyboard, OptionAsAlt, Pointer, Scrollbar as GridScrollbar};
 use stencil_window::{RenderOptions, grammar::Grammar};
 
 /// The settings file name inside [`config_dir`].
@@ -1192,7 +1193,10 @@ pub struct Settings {
 	pub font_weight:             u16,
 	/// Added to the grid's cell width (Settings › Appearance › Cell width):
 	/// whole px (`1`, `-1`) or a percentage (`"-7%"`) of the face's
-	/// advance. Letters keep their size, centered in their cells.
+	/// advance. Letters keep their size, centered in their cells. Wherever
+	/// rows take [`Settings::adjust_cell_height`] the columns take this: file
+	/// blocks' code views, and the machine text of command lenses and agent
+	/// chats (`--sf-ls`).
 	#[serde(deserialize_with = "cell_adjust_lenient")]
 	pub adjust_cell_width:       CellAdjust,
 	/// Added to the grid's row height (Settings › Appearance › Line height):
@@ -1204,7 +1208,9 @@ pub struct Settings {
 	/// macOS: the grid's text thickens by
 	/// [`Settings::font_thicken_strength`] (Settings › Appearance › Thicken
 	/// text): CoreText's font smoothing, without a heavier face
-	/// (`--tv-thicken`, set by `view::stage`).
+	/// (`--tv-thicken`, set by `view::stage`). So does every
+	/// view's code and program output (code views, diffs, command lenses,
+	/// agent tool output and fenced code), never prose or the interface.
 	pub font_thicken:            bool,
 	/// How much [`Settings::font_thicken`] thickens: 0, the lightest, to
 	/// 255.

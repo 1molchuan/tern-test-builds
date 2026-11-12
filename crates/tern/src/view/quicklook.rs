@@ -1071,6 +1071,7 @@ fn present_text(
 	let prefs = stencil_editor::Prefs {
 		font:         settings.font_size,
 		line_height:  row / f32::from(settings.font_size),
+		cell_width:   settings.adjust_cell_width,
 		wrap:         if prose {
 			settings.files.wrap_prose
 		} else {

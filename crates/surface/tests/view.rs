@@ -4973,6 +4973,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		font:              DESIGN_FONT,
 		ui_font:           DESIGN_FONT,
 		cell:              pane.cell,
+		advance:           pane.cell.0,
 		now:               pane.now,
 		visible:           true,
 		sized_headings:    false,
@@ -9204,8 +9205,12 @@ fn a_press_on_the_spotlight_sheets_backdrop_closes_it() {
 			(pane.el("original.col").expect("drawn"), pane.el("reduced.col").expect("drawn"));
 		let (a, b) = (pane.app.ui.rect(a), pane.app.ui.rect(b));
 		if closes {
-			// Its two sides split the sheet evenly, side by side.
-			assert!(a.w > 100.0 && (a.w - b.w).abs() < 1.0 && a.x + a.w <= b.x, "{a:?} | {b:?}");
+			// Its two sides split the sheet evenly, side by side (up to float
+			// rounding of the flex split).
+			assert!(
+				a.w > 100.0 && (a.w - b.w).abs() < 1.0 && a.x + a.w <= b.x + 0.01,
+				"{a:?} | {b:?}"
+			);
 		}
 		let dim = with_class(&pane, "sf-ov-dim")[0];
 		let r = pane.app.ui.rect(dim);

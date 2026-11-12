@@ -311,7 +311,7 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 		}
 	}
 	for key in ["adjust_cell_width", "adjust_cell_height"] {
-		if stencil_termview::CellAdjust::deserialize(&value[key]).is_err() {
+		if stencil_kit::cell::CellAdjust::deserialize(&value[key]).is_err() {
 			return Err(format!("{key} takes whole px (2, -1) or a percentage (\"20%\")."));
 		}
 	}

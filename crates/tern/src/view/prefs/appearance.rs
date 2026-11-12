@@ -37,6 +37,7 @@ use stencil_color::Rgba;
 use stencil_kit::{
 	Menu, MenuItem,
 	caret::{CaretShape, Pulse, Trail},
+	cell::CellAdjust,
 	focus,
 	prefs::{
 		Get, Set, Steps, actions, row, section, segmented, stack, stepper, stepper_input, switch,
@@ -44,7 +45,7 @@ use stencil_kit::{
 	},
 };
 use stencil_surface::{Chat, view::TAB_WIDTH};
-use stencil_termview::{CellAdjust, FONT_RANGE};
+use stencil_termview::FONT_RANGE;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollBlock, Ui, css::Property as P,
@@ -92,8 +93,9 @@ const SIZES: Steps =
 const PADDING: Steps = Steps { min: 0, max: MAX_PADDING as i64, step: 2, unit: "px", zero: None };
 
 /// The Cell width row's hint while its value reads.
-const CELL_WIDTH_HINT: &str = "Added to each terminal column: whole px (1, -1) or a percentage \
-                               (-7%). Letters keep their size.";
+const CELL_WIDTH_HINT: &str = "Added to each terminal and code column: whole px (1, -1) or a \
+                               percentage (-7%). Letters keep \
+                               their size.";
 
 /// The strengths Thicken text steps through.
 const THICKEN: Steps = Steps { min: 0, max: u8::MAX as i64, step: 15, unit: "", zero: None };
@@ -780,8 +782,9 @@ fn thicken(app: &mut Tern, sec: NodeId) {
 		app,
 		sec,
 		"Thicken text",
-		"Thickens the terminal's letters with macOS font smoothing rather than a heavier face, as \
-		 font-thicken: beside it, the strength, from 0, the lightest, to 255.",
+		"Thickens the letters of terminals, code and command output with macOS font smoothing \
+		 rather than a heavier face: beside it, the strength, from 0, \
+		 the lightest, to 255.",
 		|s| s.font_thicken,
 		|s, v| s.font_thicken = v,
 	);

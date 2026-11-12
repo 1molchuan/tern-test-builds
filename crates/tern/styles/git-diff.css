@@ -542,6 +542,12 @@
 		display: inline-block;
 		white-space: pre;
 	}
+	/* a line's number, sign and code thicken with the terminal's Thicken text;
+	   hunk heads and fold rows are chrome. Rows keep their own metrics
+	   (--kd-fs), so no cell width */
+	.kd-r :is(.kd-g, .kd-pm, .kd-c) {
+		-stencil-font-thicken: var(--tv-thicken, none);
+	}
 	.kd-r.u .kd-g.n,
 	.kd-r .kd-g.n {
 		margin-left: 0;

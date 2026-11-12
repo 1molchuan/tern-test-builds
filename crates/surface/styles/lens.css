@@ -70,6 +70,22 @@
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
+/* a lens's rows are the command's output: in a mono region their text takes
+   the terminal's thickening and cell width (--tv-thicken, --sf-ls), as the
+   raw output does; heads, badges, buttons and the bar stay UI. The table's
+   probe measures its zeros the same way (kinds/data.rs fit). In a sans region
+   they are prose and keep its face */
+.sf-region:not(.sf-sans) .sf-block-body {
+	.sf-tbl-c:not(.c-badge, .c-btn, .c-check, .c-spark, .meter),
+	.sf-tbl-probe > span,
+	.sf-tree-lbl,
+	.sf-item-label,
+	.sf-item-detail,
+	.sf-item-value {
+		letter-spacing: var(--sf-ls, 0);
+		-stencil-font-thicken: var(--tv-thicken, none);
+	}
+}
 /* a built-in lens's rows answer the pointer only where it can act: a row
    naming a file opens it on a double click (its path is the link), so it
    tints under the pointer at once, deeper on the press, and eases back;

@@ -113,6 +113,7 @@ fn main() {
 				font: FONT,
 				ui_font: FONT,
 				cell: CELL,
+				advance: CELL.0,
 				now,
 				visible: true,
 				sized_headings: false,

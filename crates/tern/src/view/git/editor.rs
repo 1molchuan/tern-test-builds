@@ -34,7 +34,7 @@ use stencil_git::{
 	notes::Level,
 	ops::Op,
 };
-use stencil_kit::MenuItem;
+use stencil_kit::{MenuItem, cell::CellAdjust};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::encoding;
 use stencil_ui::{Key, KeyPress, Ui};
@@ -309,13 +309,15 @@ fn tracked(app: &Tern, id: u64, path: &str) -> bool {
 }
 
 /// The text settings: the file blocks' font size, the diff's wrap, line
-/// numbers, the editors' caret and input method.
+/// numbers, the editors' caret and input method. The cells keep the diff
+/// rows' rhythm, as the rows do: no Cell width.
 fn prefs(app: &Tern) -> Prefs {
 	let settings = &app.session.settings;
 	let cursor = &settings.cursor;
 	Prefs {
 		font:         diff::font(app),
 		line_height:  LINE_HEIGHT,
+		cell_width:   CellAdjust::NONE,
 		wrap:         diff::wraps(app),
 		line_numbers: true,
 		cursor:       cursor.style(cursor.editors),

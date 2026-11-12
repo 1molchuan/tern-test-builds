@@ -206,6 +206,7 @@ impl Pane {
 			font:              DESIGN_FONT,
 			ui_font:           DESIGN_FONT,
 			cell:              self.cell,
+			advance:           self.cell.0,
 			now:               self.now,
 			visible:           true,
 			sized_headings:    false,

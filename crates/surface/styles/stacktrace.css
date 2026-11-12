@@ -66,6 +66,17 @@
 		flex-direction: column;
 		min-width: 0;
 	}
+	/* the trace is program output: its frames, locations and code take the
+	   terminal's Thicken text (--tv-thicken). Not its cell width: these
+	   draw at the card's own sizes, which --sf-ls (spacing --sf-fs) does not fit */
+	.sf-st-fn,
+	.sf-st-loc,
+	.sf-st-at,
+	.sf-st-lines,
+	.sf-st-frame.mono,
+	&[data-variant='mono'] .sf-st-title {
+		-stencil-font-thicken: var(--tv-thicken, none);
+	}
 
 	/* ---- frames (A) */
 	&[data-variant='frames'] {

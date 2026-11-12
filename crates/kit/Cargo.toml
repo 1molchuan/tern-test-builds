@@ -7,7 +7,8 @@ publish.workspace = true
 authors.workspace = true
 
 [features]
-# Serde derives on the caret's settings (`caret::{CaretShape, Trail, Pulse}`).
+# Serde on the caret's settings (`caret::{CaretShape, Trail, Pulse}`) and the
+# cell's (`cell::CellAdjust`).
 serde = ["dep:serde"]
 
 [dependencies]

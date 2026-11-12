@@ -704,12 +704,15 @@
 	text-overflow: ellipsis;
 }
 /* json: a folding row turns on a click anywhere on it; labels keep the
-   spaces that right-align array indices */
+   spaces that right-align array indices and, being data, take the terminal's
+   thickening and cell width */
 .sf-json .sf-tree-row:not(.leaf) {
 	cursor: pointer;
 }
 .sf-json .sf-tree-lbl {
 	white-space: pre;
+	letter-spacing: var(--sf-ls, 0);
+	-stencil-font-thicken: var(--tv-thicken, none);
 }
 /* A finite tree mounts visible preorder rows, with explicit ARIA levels and
    sibling positions; the nested groups remain the full-capture shape. */

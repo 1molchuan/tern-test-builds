@@ -183,6 +183,7 @@ use std::rc::Rc;
 use stencil_icons::Icon;
 use stencil_kit::{
 	caret::{self, CaretShape, CursorStyle},
+	cell::CellAdjust,
 	scroll::{self, AUTO_MS, Pull, SETTLE_MS},
 	scrollbar,
 };
@@ -204,7 +205,7 @@ use stencil_ui::{
 };
 
 pub use self::{
-	cell::{CellAdjust, row_height},
+	cell::row_height,
 	inline::Control,
 	keys::{Keyboard, OptionAsAlt},
 	prompt::{PromptGlyphs, PromptSample},
@@ -649,6 +650,14 @@ impl Cell {
 	#[must_use]
 	pub const fn size(self) -> (f32, f32) {
 		(self.0.w, self.0.h)
+	}
+
+	/// The face's own advance (px) that [`Options::cell_width`] adjusted
+	/// into the cell's width: text in the face keeps to the cells when
+	/// spaced by the difference.
+	#[must_use]
+	pub const fn advance(self) -> f32 {
+		self.0.advance
 	}
 }
 

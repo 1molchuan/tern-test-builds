@@ -253,6 +253,8 @@
 .sf-chat-reader .sf-md .md .code pre {
 	padding: 12px 14px;
 	font: 13px/1.65 var(--tv-font, var(--mono));
+	/* off the grid's size: --sf-ls (content.css) spaces --sf-fs only */
+	letter-spacing: 0;
 }
 /* mermaid figures: the fence card, its header row naming the diagram */
 .sf-chat-reader .sf-md .md .mfig {
@@ -271,10 +273,12 @@
 }
 .sf-chat-reader .sf-md .md .mfig-body .mmd-fallback {
 	font: 13px/1.65 var(--tv-font, var(--mono));
+	letter-spacing: 0;
 }
 .sf-chat-reader .sf-md .md .mfig-src {
 	padding: 14px;
 	font: 13px/1.65 var(--tv-font, var(--mono));
+	letter-spacing: 0;
 }
 
 /* ---------- thinking: a quiet italic "Thought for Ns ›" row; the thought italic */

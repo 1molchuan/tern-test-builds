@@ -112,7 +112,10 @@ use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 use smallvec::SmallVec;
 use stencil_highlight::{Exact, Grammar, Lines, Run, Tracker};
 use stencil_icons::Icon;
-use stencil_kit::caret::{self, CursorStyle};
+use stencil_kit::{
+	caret::{self, CursorStyle},
+	cell::CellAdjust,
+};
 use stencil_textbuf::{
 	ChangeSet, EditKind, Rope, Selection, Selections, Transaction,
 	encoding::{Eol, Indent},
@@ -457,6 +460,10 @@ pub struct CodeView {
 	zoom:            f32,
 	/// Row height as a multiple of the font size.
 	line_height:     f32,
+	/// Added to the face's advance for the cells' width (the host's Cell
+	/// width): glyphs keep their size,
+	/// centered in their cells.
+	cell_width:      CellAdjust,
 	/// The box size lines are laid out for.
 	size:            [f32; 2],
 	/// A new box size and when it was first seen (wrap waits for it to
@@ -674,6 +681,7 @@ impl CodeView {
 			font: 12,
 			zoom: 1.0,
 			line_height: 1.42,
+			cell_width: CellAdjust::NONE,
 			size: [0.0, 0.0],
 			pending: None,
 			wrap: WrapMode::Never,
@@ -1387,6 +1395,17 @@ impl CodeView {
 	pub fn set_line_height<A: 'static>(&mut self, ui: &mut Ui<A>, factor: f32) {
 		if (factor - self.line_height).abs() > f32::EPSILON {
 			self.line_height = factor;
+			self.metrics = None;
+			ui.mark_paint(self.text_el);
+		}
+	}
+
+	/// Sets how much wider or narrower than the face's advance the cells
+	/// are (the host terminal's Cell width, so code and terminals share a
+	/// grid); the cell is re-measured on the next tick.
+	pub fn set_cell_width<A: 'static>(&mut self, ui: &mut Ui<A>, adjust: CellAdjust) {
+		if adjust != self.cell_width {
+			self.cell_width = adjust;
 			self.metrics = None;
 			ui.mark_paint(self.text_el);
 		}
@@ -2143,13 +2162,19 @@ impl CodeView {
 			}
 			// The probe as the face and the size now lay it out.
 			ui.flush();
-			let w = ui.box_size(self.probe).w / PROBE as f32;
-			if w <= 0.0 {
+			let advance = ui.box_size(self.probe).w / PROBE as f32;
+			if advance <= 0.0 {
 				return false;
 			}
+			// Adjusted in CSS px, so a zoomed view is the same grid scaled,
+			// on whole device pixels.
+			let w = self
+				.cell_width
+				.apply(advance / self.zoom, ui.scale * self.zoom)
+				* self.zoom;
 			let face = ui.node(self.probe).style().computed.get(P::FontFamily);
 			self.face = Some(face.clone());
-			self.metrics = Some(Metrics { font: px, w, h });
+			self.metrics = Some(Metrics { font: px, w, h, advance });
 			{
 				let mut frame = self.frame.borrow_mut();
 				frame.metrics = self.metrics;

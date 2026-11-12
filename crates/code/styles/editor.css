@@ -9,7 +9,10 @@
    (--ed-fs, --ed-lh). Find marks take the terminal's --tv-m1 (all) and
    --tv-m2 (current); the selection's other occurrences are a quiet wash of
    the text's own ink, so they read under find marks and the accent
-   selection without competing with either. */
+   selection without competing with either. The text (and the hunk peek's
+   base lines) thickens with the terminal's Thicken text (--tv-thicken); the
+   find bar, hunk bar and notes over it do not. The cell width is the
+   view's own (Rust), so no letter-spacing here. */
 
 :root {
 	--ed-fg: var(--tv-fg, var(--t1));
@@ -87,6 +90,7 @@
 .ed-text {
 	position: absolute;
 	inset: 0;
+	-stencil-font-thicken: var(--tv-thicken, none);
 	/* The view pans itself under a finger (it scrolls without a scroll
 	   container); an inline view leaves vertical pans to the document. */
 	touch-action: pinch-zoom;
@@ -347,6 +351,7 @@
 	padding: 4px 0;
 	background: rgb(from var(--bad) r g b/8%);
 	font-family: var(--code-font, var(--tv-font, var(--mono)));
+	-stencil-font-thicken: var(--tv-thicken, none);
 	white-space: pre;
 	color: var(--t2);
 	user-select: text;
@@ -356,6 +361,7 @@
 	&.none {
 		color: var(--t4);
 		font-family: var(--sans);
+		-stencil-font-thicken: none;
 	}
 }
 .ed-peek-bar {

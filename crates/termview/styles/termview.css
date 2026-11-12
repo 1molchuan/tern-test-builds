@@ -8,7 +8,10 @@
    the font size, the family or the weight changes); --tv-font-bold,
    --tv-font-italic and --tv-font-bold-italic, when set, name the families
    those runs shape with ahead of --tv-font; --tv-thicken, when set, thickens
-   the cells' text by that -stencil-font-thicken strength. */
+   the cells' text by that -stencil-font-thicken strength. It is the host's
+   Thicken text: the code and program output views in the terminal's face
+   (surface code, diff, shell and json rows, the editor's text, notebook
+   output) take it as well, never prose or UI chrome. */
 
 :root {
 	--tv-font: var(--mono);

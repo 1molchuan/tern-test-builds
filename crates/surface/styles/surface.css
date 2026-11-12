@@ -103,7 +103,9 @@
    strings stay mono a step under it: the span tokens, md code; and the kinds that show machine
    text keep the terminal's face, size and line (--sf-grid-lh) whole, so their own px estimates
    (code, diff, editor, json rows, the mini terminals) hold. Zero specificity on the region, so a
-   program sheet restyling one of them wins. */
+   program sheet restyling one of them wins. Their machine lines (and the md fences') take the
+   terminal's Thicken text and Cell width (--tv-thicken, --sf-ls: content.css, data.css), set on
+   the lines themselves so headers and sans chrome never inherit them. */
 .sf-region.sf-sans {
 	font: 400 13px/18px var(--sans);
 	letter-spacing: -0.003em;
@@ -137,6 +139,7 @@
 	:is(.sf-code, .sf-diff, .sf-ansi, .sf-rows, .sf-editor, .sf-input, .sf-json, .sf-math)
 	:is(.sf-t-mono, .sf-t-code, .sf-t-num, .sf-t-path, .sf-t-key) {
 	font-size: inherit;
+	letter-spacing: inherit;
 }
 /* md fences and figure sources are code: mono on the terminal's grid */
 .sf-sans .sf-md .md .code pre,
@@ -145,7 +148,6 @@
 	font-family: var(--tv-font, var(--mono)), 'Ioskeley Mono Term', monospace;
 	font-size: var(--sf-fs, 12px);
 	line-height: var(--sf-lh);
-	letter-spacing: 0;
 }
 /* the fence's head (language, copy, run) names the code below it in the same face */
 .sf-md .md .code-head {
@@ -153,6 +155,7 @@
 }
 .sf-sans .sf-md .md pre code {
 	font-size: inherit;
+	letter-spacing: inherit;
 }
 /* kv keys draw at their own width: kinds/data.rs measures the widest for the key track */
 .sf-sans .sf-kv-k {

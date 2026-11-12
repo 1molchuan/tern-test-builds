@@ -8754,8 +8754,6 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "rustc-hash 2.1.3",
- "serde",
- "serde_json",
  "stencil-effects",
  "stencil-fonts-symbols",
  "stencil-icons",

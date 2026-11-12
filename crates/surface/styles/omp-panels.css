@@ -3642,6 +3642,10 @@
 		.sf-code-body {
 			padding: 8px 0;
 		}
+		/* off the grid's size: --sf-ls (content.css) spaces --sf-fs only */
+		.sf-ln {
+			letter-spacing: 0;
+		}
 	}
 	/* one key column for every row (each kv item is its own grid) */
 	.sf-kv[data-role='omp.jobs.facts'] {

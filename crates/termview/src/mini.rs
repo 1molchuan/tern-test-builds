@@ -21,7 +21,7 @@
 //!
 //! ```ignore
 //! let mut mini = Mini::mount(ui, parent);
-//! mini.set_cell(ui, 12, 7.2, 17.0);
+//! mini.set_cell(ui, 12, (7.2, 17.0), 7.2);
 //! mini.feed(b"\x1b[32mok\x1b[0m\r\n");
 //! mini.fit(ui, 640.0);            // columns from the element's width
 //! mini.show(ui, 0, mini.lines()); // paint every row
@@ -141,10 +141,18 @@ impl Mini {
 		inner.stale = true;
 	}
 
-	/// Uses the host terminal's cell: font size `font` px, cells `w`×`h` px.
-	/// Rows repaint at the new size.
-	pub fn set_cell<A: 'static>(&mut self, ui: &mut Ui<A>, font: u16, w: f32, h: f32) {
-		let m = Metrics { font, w, h, advance: w };
+	/// Uses the host terminal's cell: font size `font` px, cells `w`×`h` px
+	/// for a face advancing `advance` px (its glyphs centered in cells its
+	/// Cell width made narrower or wider, [`crate::Cell::advance`]). Rows
+	/// repaint at the new size.
+	pub fn set_cell<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		font: u16,
+		(w, h): (f32, f32),
+		advance: f32,
+	) {
+		let m = Metrics { font, w, h, advance };
 		let mut inner = self.inner.borrow_mut();
 		if inner.metrics == Some(m) {
 			return;
@@ -566,7 +574,7 @@ mod tests {
 		let mut app = App { ui: Ui::new() };
 		let body = app.ui.document().body();
 		let mut mini = Mini::mount(&mut app.ui, body);
-		mini.set_cell(&mut app.ui, 12, 10.0, 20.0);
+		mini.set_cell(&mut app.ui, 12, (10.0, 20.0), 10.0);
 		(app, mini)
 	}
 

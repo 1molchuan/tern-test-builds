@@ -210,6 +210,10 @@ pub struct Env<'a, A: 'static> {
 	pub ui_font:           f32,
 	/// The terminal's cell (w, h) in px.
 	pub cell:              (f32, f32),
+	/// The terminal face's own advance (px) at `font`, which the host's Cell
+	/// width adjusted into `cell.0` (`cell.0` when unadjusted): machine text
+	/// spaces its letters by the difference (`--sf-ls`) to keep to the cells.
+	pub advance:           f32,
 	/// Document time (ms, `ui.now`).
 	pub now:               f64,
 	/// Whether the pane is shown (motion pauses when not).
@@ -1205,8 +1209,9 @@ pub struct State {
 	native_output:      bool,
 	/// The host find's current match ([`View::set_hit`]).
 	pub(crate) hit:     Option<find::Found>,
-	/// Font, interface font and cell (1/100 px) the DOM was drawn with.
-	look:               (u32, u32, u32, u32),
+	/// Font, interface font, cell and advance (1/100 px) the DOM was drawn
+	/// with.
+	look:               (u32, u32, u32, u32, u32),
 	/// Whether the next pass re-renders every node (look changed).
 	force:              bool,
 	/// [`Env::split_diffs`] the DOM was drawn with.
@@ -1495,12 +1500,13 @@ impl State {
 		}
 	}
 
-	/// The terminal's font size and cell (px) the DOM was drawn with.
-	pub(crate) fn grid(&self) -> (f32, (f32, f32)) {
-		let (font, _, w, h) = self.look;
+	/// The terminal's font size, cell and face advance (px) the DOM was
+	/// drawn with ([`Env::advance`]).
+	pub(crate) fn grid(&self) -> (f32, (f32, f32), f32) {
+		let (font, _, w, h, advance) = self.look;
 		#[expect(clippy::cast_precision_loss, reason = "px in 1/100, far below 2^24")]
 		let px = |v: u32| v as f32 / 100.0;
-		(px(font), (px(w), px(h)))
+		(px(font), (px(w), px(h)), px(advance))
 	}
 
 	/// The index in `main`'s children of the top-level block holding node
@@ -1540,7 +1546,7 @@ impl State {
 		&self,
 		surface: &Surface,
 		env: &Env<'_, A>,
-		look: (u32, u32, u32, u32),
+		look: (u32, u32, u32, u32, u32),
 	) -> bool {
 		!self.dirty
 			&& !self.force
@@ -2045,7 +2051,7 @@ impl View {
 			run_code: false,
 			native_output: false,
 			hit: None,
-			look: (0, 0, 0, 0),
+			look: (0, 0, 0, 0, 0),
 			force: true,
 			split_diffs: false,
 			tab_width: 0,
@@ -2129,7 +2135,7 @@ impl View {
 		)]
 		let look = {
 			let px = |v: f32| (v * 100.0) as u32;
-			(px(env.font), px(env.ui_font), px(env.cell.0), px(env.cell.1))
+			(px(env.font), px(env.ui_font), px(env.cell.0), px(env.cell.1), px(env.advance))
 		};
 		if st.idle(surface, env, look) {
 			return false;
@@ -2184,7 +2190,8 @@ impl View {
 			// The grid metrics in the regions' own (zoomed) px, so they come
 			// out exact; `--sf-zoom` unzooms the host's px (`--tv-aside`).
 			// `--sf-lh` is the regions' text line, `--sf-grid-lh` the
-			// terminal's, which mono kinds keep in sans regions.
+			// terminal's, which mono kinds keep in sans regions; `--sf-ls`
+			// spaces the terminal's face out (or in) to its cell width.
 			let style = InlineStyle::new()
 				.with(Property::Zoom, st.zoom)
 				.with_var("--sf-zoom", st.zoom)
@@ -2192,6 +2199,7 @@ impl View {
 				.with_var("--sf-lh", Length::Px(st.line_css()))
 				.with_var("--sf-grid-lh", Length::Px(st.css(st.line)))
 				.with_var("--sf-cw", Length::Px(st.css(env.cell.0)))
+				.with_var("--sf-ls", Length::Px(st.css(env.cell.0 - env.advance)))
 				.with_var("--sf-tab", f32::from(env.tab_width));
 			for &el in &st.regions {
 				ui.set_style(el, style.clone());

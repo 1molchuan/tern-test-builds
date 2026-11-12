@@ -17,10 +17,19 @@ versions (`src/changelog.rs`).
 
 - Number side tabs across sessions (Settings › Appearance): tab numbers and ⌘1–⌘9 (Ctrl+Shift+1–9 on PCs) count every session's tabs down the side as one list, so a number always means the same tab
 - Disconnect a remote host from the host switcher (⌃⌘H, Ctrl+Shift+J on PCs): hover or select its row and press × or ⇧⌘⌫ (Ctrl+Shift+Backspace)
+- Plugin and theme CSS supports `float` and `clear`: floated elements sit at the left or right and text wraps around them
+
+### Changed
+
+- Thicken text and Cell width (Settings › Appearance) now also reach file blocks, command lenses such as `ll`, and code, commands and diffs in agent chats
 
 ### Fixed
 
 - Agent chats started from a shell come back after the computer restarts, instead of staying at "[Stopped by SIGTERM]"; only chats you quit stay closed
+- `colspan` on table cells in plugin views spans the columns instead of taking one
+- SVG images that plugin and theme CSS draws with `url()` now show their text
+- A plugin block that scrolls to or focuses something it just drew now gets there, instead of staying where it was
+- With the Divided widget bar look, widgets no longer lose their icon, show stale or misplaced figures, or pile up copies while you preview their styles
 
 #### iOS & Android
 

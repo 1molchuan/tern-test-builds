@@ -986,7 +986,7 @@ impl HexView {
 					.computed
 					.get(Property::FontFamily);
 				self.face = Some(face.clone());
-				self.metrics = Some(Metrics { font: f32::from(self.font), w, h });
+				self.metrics = Some(Metrics { font: f32::from(self.font), w, h, advance: w });
 				let mut frame = self.frame.borrow_mut();
 				frame.metrics = self.metrics;
 				frame.invalidate();

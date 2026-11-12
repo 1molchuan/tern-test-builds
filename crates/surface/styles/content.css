@@ -1,6 +1,9 @@
 /* Tern Surface Protocol (stencil-surface): content kinds — md, code, diff,
    math, image. Text is the terminal's mono face at --sf-fs/--sf-lh
-   (surface.css); gutters, markers and headers opt out of selection. */
+   (surface.css); gutters, markers and headers opt out of selection. Code
+   and output lines (code, diff and shell rows, md fences) take Tern's
+   Thicken text (--tv-thicken) and Cell width (--sf-ls: the face spaced to
+   --sf-cw); their heads, folds and chrome keep the plain face. */
 
 /* ---------- md: kit markdown, prose kept mono */
 .sf-md {
@@ -245,6 +248,13 @@
 .sf-md .md .code pre,
 .sf-md .md .mfig-src {
 	tab-size: var(--sf-tab);
+}
+/* and are code: the terminal's thickening and cell width (a sheet setting its own size resets the
+   spacing, which fits --sf-fs only) */
+.sf-md .md .code pre,
+.sf-md .md :is(.mfig-src, .mmd-fallback) {
+	letter-spacing: var(--sf-ls, 0);
+	-stencil-font-thicken: var(--tv-thicken, none);
 }
 .sf-md .md .code pre {
 	padding: 10px 12px;
@@ -532,6 +542,12 @@
 }
 .sf-code-lines {
 	min-width: 0;
+}
+/* the source lines, numbers included, in the terminal's thickening and cell width; a fold row's
+   label, note and action are chrome */
+.sf-code-lines > .sf-ln:not(.sf-fold) {
+	letter-spacing: var(--sf-ls, 0);
+	-stencil-font-thicken: var(--tv-thicken, none);
 }
 .sf-ln {
 	display: flex;
@@ -1069,8 +1085,12 @@
 	line-height: var(--sf-lh);
 	color: var(--t4);
 }
-/* one source line per row; a long line wraps under its own indent like the plain command */
+/* one source line per row; a long line wraps under its own indent like the plain command. Rows
+   are the command's text: the terminal's thickening and cell width (the pane titles and controls
+   beside them keep the UI face) */
 .sf-shell-row {
+	letter-spacing: var(--sf-ls, 0);
+	-stencil-font-thicken: var(--tv-thicken, none);
 	display: flex;
 	align-items: baseline;
 	min-height: var(--sf-lh);
@@ -1336,6 +1356,8 @@
 	display: none;
 }
 .sf-shell-output {
+	letter-spacing: var(--sf-ls, 0);
+	-stencil-font-thicken: var(--tv-thicken, none);
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 	box-shadow: inset 0 1px 0 var(--l1);
@@ -1365,8 +1387,11 @@
 	color: var(--t3);
 }
 /* a long line wraps inside its row (never a sideways scroll that leaves the
-   numbers and tints behind), continuing under its text */
+   numbers and tints behind), continuing under its text; rows are code: the
+   terminal's thickening and cell width (the fold rows between hunks are not) */
 .sf-dl {
+	letter-spacing: var(--sf-ls, 0);
+	-stencil-font-thicken: var(--tv-thicken, none);
 	display: flex;
 	min-height: var(--sf-lh);
 	white-space: pre-wrap;

@@ -279,7 +279,7 @@ mod tests {
 		assert_eq!(app.session.settings.frames_queued, 1);
 		assert_eq!(
 			app.session.settings.adjust_cell_height,
-			stencil_termview::CellAdjust::Percent(20.0)
+			stencil_kit::cell::CellAdjust::Percent(20.0)
 		);
 		assert_eq!(app.session.settings.carly.model, "@default");
 		assert!(app.session.settings.notebook.start_on_open);

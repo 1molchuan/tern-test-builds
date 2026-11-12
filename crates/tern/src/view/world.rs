@@ -30,7 +30,8 @@ use serde_json::{Value, json};
 use stencil_chrome::controls::Controls;
 use stencil_effects::screen::ScreenTransition;
 use stencil_harness::{Awaiting, CommandError, Settle, scenario};
-use stencil_termview::{CellAdjust, GridMenu};
+use stencil_kit::cell::CellAdjust;
+use stencil_termview::GridMenu;
 use stencil_window::{
 	Mode,
 	grammar::{Arg, Grammar, OnOff},

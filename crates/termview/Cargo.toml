@@ -9,7 +9,6 @@ authors.workspace = true
 [dependencies]
 bytemuck.workspace = true
 rustc-hash.workspace = true
-serde.workspace = true
 stencil-fonts-symbols.workspace = true
 stencil-icons.workspace = true
 stencil-kit.workspace = true
@@ -21,7 +20,6 @@ xutf.workspace = true
 
 [dev-dependencies]
 stencil-effects.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true

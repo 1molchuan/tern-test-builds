@@ -117,10 +117,16 @@ impl Panel {
 		}
 	}
 
-	/// Draws the output in the terminal's `font` and `cell` (px), undoing
-	/// the region's `zoom`: the grid is the terminal's, in window px.
-	pub fn look<A: 'static>(&mut self, ui: &mut Ui<A>, font: f32, cell: (f32, f32), zoom: f32) {
-		self.mini.set_cell(ui, font_px(font), cell.0, cell.1);
+	/// Draws the output in the terminal's `font`, `cell` and face `advance`
+	/// (px, [`crate::Env::advance`]), undoing the region's `zoom`: the grid
+	/// is the terminal's, in window px.
+	pub fn look<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		(font, cell, advance): (f32, (f32, f32), f32),
+		zoom: f32,
+	) {
+		self.mini.set_cell(ui, font_px(font), cell, advance);
 		ui.style(self.mini.root()).set(P::Zoom, zoom.recip());
 	}
 
@@ -262,7 +268,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let Some(panel) = t.panel.as_mut() else {
 		return;
 	};
-	panel.look(cx.ui, cx.env.font, cx.env.cell, cx.st.zoom);
+	panel.look(cx.ui, (cx.env.font, cx.env.cell, cx.env.advance), cx.st.zoom);
 	if rows {
 		let lines: Vec<&str> = p.arr("lines").iter().filter_map(|v| v.as_str()).collect();
 		let cols = p

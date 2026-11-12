@@ -46,7 +46,7 @@ use stencil_code::{
 use stencil_icons::Icon;
 use stencil_kit::{
 	Breadcrumb, Breadcrumbs, Chip, ChipTone, IconButton, Kbds, Segmented, SegmentedHandle, Toolbar,
-	caret::CursorStyle,
+	caret::CursorStyle, cell::CellAdjust,
 };
 use stencil_textbuf::Rope;
 use stencil_thread::Wake;
@@ -85,6 +85,9 @@ pub struct Prefs {
 	/// row, so terminals and files read alike); Markdown source keeps the
 	/// prose line height.
 	pub line_height:  f32,
+	/// The code view's cells' width over the face's advance (the
+	/// terminal's Cell width, so terminals and files share a grid).
+	pub cell_width:   CellAdjust,
 	/// Soft wrap for this block's kind (code or prose).
 	pub wrap:         bool,
 	/// Line numbers in the gutter.
@@ -2573,6 +2576,7 @@ fn apply_prefs<A: 'static>(
 	kind: Kind,
 ) {
 	code.set_font(ui, prefs.font);
+	code.set_cell_width(ui, prefs.cell_width);
 	code.set_line_numbers(ui, prefs.line_numbers);
 	code.set_cursor(ui, prefs.cursor);
 	ui.set_ime(code.root(), prefs.ime);

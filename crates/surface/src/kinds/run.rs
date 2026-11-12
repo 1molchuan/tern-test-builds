@@ -240,11 +240,12 @@ impl Run {
 	}
 
 	/// Draws it in code block `card`, its Run button `button`, in the
-	/// terminal's `font` and `cell` (px) under the region's `zoom`.
+	/// terminal's font, cell and face advance (px, `St::grid`) under the
+	/// region's `zoom`.
 	fn show<A: HasUi>(
 		&mut self,
 		ui: &mut Ui<A>,
-		(font, cell, zoom): (f32, (f32, f32), f32),
+		(grid, zoom): ((f32, (f32, f32), f32), f32),
 		card: NodeId,
 		button: Option<NodeId>,
 	) {
@@ -252,7 +253,7 @@ impl Run {
 		ui.add_class(el, "code-out");
 		ui.append(card, el);
 		let mut panel = Panel::mount(ui, el, true);
-		panel.look(ui, font, cell, zoom);
+		panel.look(ui, grid, zoom);
 		panel.preview = Some(PREVIEW);
 		panel.follow = true;
 		panel.expanded = self.expanded;
@@ -403,7 +404,7 @@ pub(crate) fn decorate<A: HasUi>(
 ) {
 	let offer = cx.env.run_code && !cx.st.copy && !streaming && in_main(cx.doc(), node);
 	let grid = cx.st.grid();
-	let look = (grid.0, grid.1, cx.st.zoom);
+	let look = (grid, cx.st.zoom);
 	let mut shown = false;
 	for fence in fences {
 		let Some(shell) = Shell::of(&fence.lang) else {
@@ -518,7 +519,7 @@ fn press<A: HasUi>(
 	st.out
 		.push(Output::Run { id: run.id, shell, code: code.to_owned() });
 	let grid = st.grid();
-	run.show(ui, (grid.0, grid.1, st.zoom), card, Some(button));
+	run.show(ui, (grid, st.zoom), card, Some(button));
 	st.runs.list.push(run);
 	refit(st, spot.node.clone());
 }

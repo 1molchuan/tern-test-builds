@@ -783,6 +783,8 @@ button.ed-chip.git {
 	min-width: 0;
 	overflow-x: auto;
 	font: 12px/1.55 var(--code-font, var(--tv-font, var(--mono)));
+	/* code: the terminal's Thicken text (desktop and phone) */
+	-stencil-font-thicken: var(--tv-thicken, none);
 	padding: 4px 0;
 	&.mine {
 		box-shadow: inset 1px 0 0 var(--l2);

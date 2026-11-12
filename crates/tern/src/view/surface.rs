@@ -506,15 +506,17 @@ fn activated_file(doc: &stencil_term::Document, event: &Value) -> Option<String>
 	found.into_iter().next()
 }
 
-/// The measured cell of `grid`, else the pty's whole-pixel one of `screen`:
-/// `--sf-cw` widths must hold as many glyphs as they count.
-fn cell(grid: &Grid, screen: &stencil_term::Screen) -> (f32, f32) {
+/// The measured cell of `grid` and its face's advance
+/// ([`stencil_surface::Env::advance`]), else the pty's whole-pixel cell of
+/// `screen` as wide as the advance: `--sf-cw` widths must hold as many
+/// glyphs as they count.
+fn cell(grid: &Grid, screen: &stencil_term::Screen) -> ((f32, f32), f32) {
 	grid.cell().map_or_else(
 		|| {
 			let c = screen.cell_size();
-			(px(c.width), px(c.height))
+			((px(c.width), px(c.height)), px(c.width))
 		},
-		stencil_termview::Cell::size,
+		|cell| (cell.size(), cell.advance()),
 	)
 }
 
@@ -523,7 +525,7 @@ fn env<'a>(
 	surfaces: &'a stencil_term::Surfaces,
 	cx: &Cx,
 	pane: &PaneCx<'a>,
-	cell: (f32, f32),
+	(cell, advance): ((f32, f32), f32),
 	now: f64,
 ) -> Env<'a, Tern> {
 	Env {
@@ -533,6 +535,7 @@ fn env<'a>(
 		font: cx.font,
 		ui_font: cx.ui_font,
 		cell,
+		advance,
 		now,
 		visible: cx.visible,
 		sized_headings: cx.sized_headings,

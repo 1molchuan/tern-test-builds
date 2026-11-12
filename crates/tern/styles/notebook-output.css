@@ -7,7 +7,9 @@
    literal colors: the image plates (needs_background), the mark highlight.
    Text follows the notebook's text
    size (zoom:var(--nb-zoom), notebook.css); images and web pages keep their
-   own px, so the rows' unzoomed lengths multiply by --nb-zoom. */
+   own px, so the rows' unzoomed lengths multiply by --nb-zoom. Program text
+   (text outputs, JSON values, HTML pre blocks) thickens with the terminal's
+   Thicken text (--tv-thicken); prompts, notices and rich HTML prose do not. */
 
 .nbo {
 	--nbo-lh: 18px;
@@ -63,6 +65,7 @@
 
 /* ---------- text: streams, tracebacks, text/plain */
 .nbo-text {
+	-stencil-font-thicken: var(--tv-thicken, none);
 	font-family: var(--mono);
 	font-size: 12.5px;
 	line-height: var(--nbo-lh);
@@ -312,6 +315,7 @@
 		margin: 0 0 8px;
 		padding: 8px 10px;
 		border-radius: 8px;
+		-stencil-font-thicken: var(--tv-thicken, none);
 		font-family: var(--mono);
 		font-size: 12px;
 		line-height: var(--nbo-lh);
@@ -458,6 +462,7 @@
 /* ---------- JSON tree */
 .nbo-json {
 	padding: 2px 0;
+	-stencil-font-thicken: var(--tv-thicken, none);
 	font-family: var(--mono);
 	font-size: 12.5px;
 	line-height: 20px;
@@ -504,6 +509,7 @@
 		font-family: var(--sans);
 		font-size: 11.5px;
 		color: var(--t4);
+		-stencil-font-thicken: none;
 	}
 	&.more .m {
 		color: var(--accent-ink);

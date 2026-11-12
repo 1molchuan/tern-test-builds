@@ -388,6 +388,8 @@
 	font:
 		12.5px/1.6 var(--tv-font, var(--mono)),
 		monospace;
+	/* off the grid's size: --sf-ls (content.css) spaces --sf-fs only */
+	letter-spacing: 0;
 	color: var(--t2);
 }
 .sf-chat-spine.sf-main .sf-md .md .mfig {
@@ -400,6 +402,7 @@
 	font:
 		12.5px/1.6 var(--tv-font, var(--mono)),
 		monospace;
+	letter-spacing: 0;
 }
 .sf-chat-spine.sf-main .sf-md .md .tbl {
 	margin: 4px 0;

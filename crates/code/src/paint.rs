@@ -39,22 +39,34 @@ use stencil_ui::{
 	gfx,
 	style::{font_smoothing, text_snap, text_style},
 	text::{
-		self, GlyphMask, GlyphRun, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextSnap,
-		TextStyle, WhiteSpace,
+		self, FontSmoothing, GlyphMask, GlyphRun, InlineItem, LineHeight, Paragraph, ParagraphStyle,
+		TextSnap, TextStyle, WhiteSpace,
 	},
 };
 
-use super::cells::{Clusters, advance, control_picture, is_blank};
+use super::cells::{Clusters, advance, control_picture, is_blank, width};
 
 /// The mono cell at the current font size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
 	/// Font size as painted (window px: the view's size times its zoom).
-	pub font: f32,
+	pub font:    f32,
 	/// Cell width (px).
-	pub w:    f32,
+	pub w:       f32,
 	/// Row height (px).
-	pub h:    f32,
+	pub h:       f32,
+	/// The face's own advance (px), which the view's Cell width adjusts
+	/// into `w`.
+	pub advance: f32,
+}
+
+impl Metrics {
+	/// How far right of its cell's left edge a one-cell glyph starts (px):
+	/// half what the Cell width added to the advance, so the face stays
+	/// centered in its cells.
+	fn pad(self) -> f32 {
+		(self.w - self.advance) * 0.5
+	}
 }
 
 /// Ink slots: plain text, the nineteen tokens, then the view's own.
@@ -576,17 +588,20 @@ impl ClusterCache {
 #[derive(Default)]
 struct Inks {
 	/// The properties, ink slots then fill slots.
-	vars:  Vec<VarColor>,
+	vars:      Vec<VarColor>,
 	/// Text colors by ink slot.
-	ink:   [Rgba; ink::COUNT],
+	ink:       [Rgba; ink::COUNT],
 	/// Glyph masks by ink slot.
-	masks: [GlyphMask; ink::COUNT],
+	masks:     [GlyphMask; ink::COUNT],
+	/// The smoothing the masks were made with (`-stencil-font-thicken`).
+	smoothing: Option<FontSmoothing>,
 	/// Fill colors by fill slot.
-	fill:  [Rgba; fill::COUNT],
+	fill:      [Rgba; fill::COUNT],
 }
 
 impl Inks {
-	/// Brings the colors up to date with `style`; true when any changed.
+	/// Brings the colors and the glyph masks' smoothing up to date with
+	/// `style`; true when any changed.
 	fn update(&mut self, style: &ComputedStyle) -> bool {
 		let names = INK_VARS.iter().chain(FILL_VARS.iter());
 		if self.vars.len() != INK_VARS.len() + FILL_VARS.len() {
@@ -605,12 +620,16 @@ impl Inks {
 			for i in 0..fill::COUNT {
 				self.fill[i] = self.vars[ink::COUNT + i].get(Rgba::new(0.0, 0.0, 0.0, 0.0));
 			}
-			let smoothing = font_smoothing(style);
+		}
+		let smoothing = font_smoothing(style);
+		if changed || self.smoothing != Some(smoothing) {
+			self.smoothing = Some(smoothing);
 			for i in 0..ink::COUNT {
 				self.masks[i] = GlyphMask::new(smoothing, self.ink[i].to_rgba8().rgb());
 			}
+			return true;
 		}
-		changed
+		false
 	}
 }
 
@@ -923,6 +942,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			scale,
 			origin: (origin_floor, origin_dev - origin_floor),
 			cell: m.w,
+			pad: m.pad(),
 			base,
 		};
 		// Selected trailing whitespace shows as `·` and `→`.
@@ -1172,7 +1192,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				let digit = [b'0' + d];
 				let digit = std::str::from_utf8(&digit).unwrap_or("0");
 				let idx = cache.clusters.get(cx.fonts, style, digit);
-				let cell_x = digits_end - k as f32 * m.w;
+				let cell_x = digits_end - k as f32 * m.w + m.pad();
 				for run in &cache.clusters.arena[idx] {
 					let run_glyphs = cache.para.run_glyphs(
 						cx.fonts,
@@ -1219,6 +1239,8 @@ struct Pen<'a> {
 	origin: (f32, f32),
 	/// Cell width (px).
 	cell:   f32,
+	/// A one-cell glyph's start right of its cell's edge ([`Metrics::pad`]).
+	pad:    f32,
 	/// The row's baseline (px, snapped).
 	base:   f32,
 }
@@ -1236,12 +1258,13 @@ fn stamp(
 	col: u32,
 ) {
 	let idx = clusters.get(fonts, pen.style, cluster);
+	let pad = width(cluster) as f32 * pen.pad;
 	for run in &clusters.arena[idx] {
 		let run_glyphs =
 			pen.para
 				.run_glyphs(fonts, run, pen.masks[ink as usize], pen.snap, pen.scale);
 		for g in &run.glyphs {
-			let dx = (col as f32).mul_add(pen.cell, g.x) * pen.scale;
+			let dx = (col as f32).mul_add(pen.cell, pad + g.x) * pen.scale;
 			let (key, x) = run_glyphs.key(g, pen.origin.1 + dx);
 			buckets[ink as usize].push(gfx::GlyphInstance {
 				key: gfx::GlyphKey(key.0),
@@ -1285,10 +1308,11 @@ fn place(
 			None => (cluster, ink_in(&row.spans, at as u32, &mut span)),
 		};
 		let idx = clusters.get(fonts, style, draw);
+		let pad = w as f32 * m.pad();
 		for run in &clusters.arena[idx] {
 			let run_glyphs = para.run_glyphs(fonts, run, masks[ink as usize], snap, scale);
 			for g in &run.glyphs {
-				let dev = frac + (dcol as f32).mul_add(m.w, g.x) * scale;
+				let dev = frac + (dcol as f32).mul_add(m.w, pad + g.x) * scale;
 				let (key, pen) = run_glyphs.key(g, dev);
 				glyphs.push(Placed { key: key.0, pen, y: g.y, ink });
 			}

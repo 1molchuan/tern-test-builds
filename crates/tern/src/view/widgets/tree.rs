@@ -162,7 +162,7 @@ impl El {
 /// their shape, else mounted afresh (children after them, such as the
 /// editor's remove button, stay).
 pub fn sync(ui: &mut Ui<Tern>, host: NodeId, was: Option<&[El]>, els: &[El]) {
-	let mounted: Vec<NodeId> = ui.children(host).to_vec();
+	let mounted = content(ui, host);
 	match was {
 		Some(was) if same_shape(was, els) && mounted.len() >= els.len() => {
 			for ((&node, was), el) in mounted.iter().zip(was).zip(els) {
@@ -261,13 +261,25 @@ fn patch(ui: &mut Ui<Tern>, node: NodeId, was: &El, el: &El) {
 	match (&was.body, &el.body) {
 		(Body::Text(a), Body::Text(b)) if a != b => ui.set_text(node, b),
 		(Body::Kids(a), Body::Kids(b)) => {
-			let kids: Vec<NodeId> = ui.children(node).to_vec();
-			for ((&kid, was), el) in kids.iter().zip(a).zip(b) {
+			for ((kid, was), el) in content(ui, node).into_iter().zip(a).zip(b) {
 				patch(ui, kid, was, el);
 			}
 		},
 		_ => {},
 	}
+}
+
+/// `node`'s children an [`El`] can stand for: not the `::before` / `::after`
+/// boxes its sheet generates, which the style stage adds whenever a rule
+/// starts matching (`::before` first: the divided look's hairline on
+/// `.wg.next`), so counting them would pair every element with the one
+/// before it.
+fn content(ui: &Ui<Tern>, node: NodeId) -> Vec<NodeId> {
+	ui.children(node)
+		.iter()
+		.copied()
+		.filter(|&c| ui.node(c).pseudo.is_none())
+		.collect()
 }
 
 #[cfg(test)]
@@ -279,11 +291,14 @@ mod tests {
 
 	/// A tree of the same shape updates the elements already drawn (so
 	/// transitions run); another shape replaces them, and what follows them
-	/// in the host stays.
+	/// in the host stays. A `::before` the host's sheet generates after the
+	/// first draw (the divided look's hairline) is none of them.
 	#[test]
 	fn a_tree_of_one_shape_updates_in_place() {
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
 		let ui = &mut app.ui;
+		ui.document_mut()
+			.add_sheet("probe", ".hair::before { content: ''; }");
 		let host = ui.create(Tag::Span);
 		let body = ui.body();
 		ui.append(body, host);
@@ -298,13 +313,19 @@ mod tests {
 		let a = bar(10, "10%");
 		sync(ui, host, None, &a);
 		let fill = ui.children(ui.children(host)[0])[0];
+		ui.add_class(host, "hair");
+		ui.update(0.0);
+		assert!(ui.node(ui.children(host)[0]).pseudo.is_some(), "the ::before comes first");
 		let b = bar(40, "40%");
 		sync(ui, host, Some(&a), &b);
-		assert_eq!(ui.children(ui.children(host)[0])[0], fill, "the fill is the one drawn before");
-		assert_eq!(ui.text_content(ui.children(host)[1]), "40%");
+		let drawn = content(ui, host);
+		assert_eq!(ui.children(drawn[0])[0], fill, "the fill is the one drawn before");
+		assert_eq!(ui.text_content(drawn[1]), "40%");
 		let c = vec![El::span("v").text("—")];
 		sync(ui, host, Some(&b), &c);
-		assert_eq!(ui.children(host).len(), 2, "the new tree, then the tail");
-		assert_eq!(ui.children(host)[1], tail);
+		let drawn = content(ui, host);
+		assert_eq!(drawn.len(), 2, "the new tree, then the tail");
+		assert_eq!(ui.text_content(drawn[0]), "—");
+		assert_eq!(drawn[1], tail);
 	}
 }
