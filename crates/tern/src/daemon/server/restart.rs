@@ -971,6 +971,7 @@ mod tests {
 			omp_restore: false,
 			acp_session: None,
 			command: None,
+			cut_off: false,
 			cwd: String::from("/"),
 			width: 0,
 			height: 0,

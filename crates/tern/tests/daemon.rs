@@ -606,37 +606,59 @@ exec sleep 30
 }
 
 #[test]
-fn a_restored_shell_resumes_the_omp_it_was_running_and_not_one_that_ended() {
+fn a_restored_shell_resumes_the_omp_it_ran_unless_its_user_quit_it() {
 	let mut d = daemon_with("ompshell", &[("SHELL", "/bin/sh")]);
 	let dir = std::env::temp_dir().join(format!("tern-ompshell-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&dir);
-	let running = fake_shell(&dir.join("running"), "omp; echo omp-running");
-	let ended =
-		fake_shell(&dir.join("ended"), "omp; printf '\\033]133;D;0\\007'; prompt; echo omp-ended");
+	// Each shell's omp: how it ended (its exit status) and whether a restore
+	// resumes it. Still running; SIGTERM (128 + 15), as a Mac shutting down
+	// sends it before it stops the daemon; a crash; quit; Ctrl+C.
+	let ends = [
+		("running", None, true),
+		("stopped", Some(143), true),
+		("crashed", Some(1), true),
+		("quit", Some(0), false),
+		("interrupted", Some(130), false),
+	];
 	let (client, welcome) = connect(&d.socket);
-	let (a, b) = (welcome.ids + 1, welcome.ids + 2);
-	let running_str = running.to_str().expect("UTF-8");
-	let ended_str = ended.to_str().expect("UTF-8");
-	let _a = client.spawn(pane(a, running_str, &["-l"]), Config::default());
-	let _b = client.spawn(pane(b, ended_str, &["-l"]), Config::default());
-	capture_until(&client, a, "omp running", |t| t.contains("omp-running"));
-	capture_until(&client, b, "omp ended", |t| t.contains("omp-ended"));
+	let panes: Vec<_> = (welcome.ids + 1..)
+		.zip(ends)
+		.map(|(id, (name, status, _))| {
+			let end = status.map_or_default(|s| format!(r"printf '\033]133;D;{s}\007'; prompt; "));
+			let shell = fake_shell(&dir.join(name), &format!("omp; {end}echo omp-{name}"));
+			let program = shell.to_str().expect("UTF-8");
+			let term = client.spawn(pane(id, program, &["-l"]), Config::default());
+			capture_until(&client, id, name, |t| t.contains(&format!("omp-{name}")));
+			(id, term)
+		})
+		.collect();
 	// The structure is saved at once, with what the panes showed.
-	client.publish(format!(r#"{{"panes":[{{"id":{a}}},{{"id":{b}}}]}}"#));
+	let leaves: Vec<_> = panes
+		.iter()
+		.map(|(id, _)| format!(r#"{{"id":{id}}}"#))
+		.collect();
+	client.publish(format!(r#"{{"panes":[{}]}}"#, leaves.join(",")));
 	let state = d.state();
 	eventually("the state file", || state.exists().then_some(()));
 	d.crash_and_restart();
 
 	let (client, _) = connect(&d.socket);
-	let typed = eventually("the resume typed into the shell omp ran in", || {
-		std::fs::read_to_string(dir.join("running/typed")).ok()
-	});
-	let file = dir.join("running/session.jsonl");
-	assert_eq!(typed.trim_end(), format!("omp --resume '{}'", file.display()));
-	// The other shell's prompt is up too, and nothing is typed there.
-	capture_until(&client, b, "the restored prompt", |t| t.contains("restored"));
+	for (&(id, _), (name, _, resumed)) in panes.iter().zip(ends) {
+		if resumed {
+			let typed = eventually("the resume typed into the shell omp ran in", || {
+				std::fs::read_to_string(dir.join(name).join("typed")).ok()
+			});
+			let file = dir.join(name).join("session.jsonl");
+			assert_eq!(typed.trim_end(), format!("omp --resume '{}'", file.display()), "{name}");
+		} else {
+			capture_until(&client, id, "the restored prompt", |t| t.contains("restored"));
+		}
+	}
+	// Nothing is typed where its user quit omp.
 	thread::sleep(Duration::from_millis(300));
-	assert!(!dir.join("ended/typed").exists(), "an omp that ended is not resumed");
+	for (name, _, resumed) in ends {
+		assert_eq!(dir.join(name).join("typed").exists(), resumed, "{name}");
+	}
 	let _ = std::fs::remove_dir_all(&dir);
 }
 

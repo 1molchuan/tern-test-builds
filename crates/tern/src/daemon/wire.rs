@@ -2320,7 +2320,8 @@ pub struct PaneState {
 	pub args:             Vec<String>,
 	/// The session file the omp it runs reported (`omp_session_file`), which
 	/// a restart resumes: its program's, or the command its shell was
-	/// running (older daemons kept a shell's after that omp ended).
+	/// running or that ended without its user quitting it (`cut_off`; older
+	/// daemons kept a shell's after any end).
 	pub omp_session_file: Option<String>,
 	/// The omp it ran understands `--restore` (it set `omp_restore`), which
 	/// a restart relaunches it with.
@@ -2332,6 +2333,11 @@ pub struct PaneState {
 	/// restart runs again at the new shell's first prompt when it is
 	/// restartable (`state::restartable`).
 	pub command:          Option<String>,
+	/// `command` ended without its user quitting it (`state::quit`: a
+	/// shutdown's SIGTERM, a crash) and its shell sat at its prompt since: a
+	/// restart brings it back, with the chat it reported, as though it still
+	/// ran.
+	pub cut_off:          bool,
 	/// Its working directory: the last one its shell reported, else where
 	/// it started.
 	pub cwd:              String,
@@ -4116,6 +4122,7 @@ impl From<&PaneState> for pb::PaneState {
 			omp_restore:      pane.omp_restore,
 			acp_session:      pane.acp_session.clone(),
 			command:          pane.command.clone(),
+			cut_off:          pane.cut_off,
 			cwd:              pane.cwd.clone(),
 			width:            u32::from(pane.width),
 			height:           u32::from(pane.height),
@@ -4145,6 +4152,7 @@ impl TryFrom<pb::PaneState> for PaneState {
 			omp_restore:      pb.omp_restore,
 			acp_session:      pb.acp_session,
 			command:          pb.command,
+			cut_off:          pb.cut_off,
 			cwd:              pb.cwd,
 			width:            u16_of(pb.width)?,
 			height:           u16_of(pb.height)?,
@@ -5550,6 +5558,7 @@ mod tests {
 			omp_restore: pane == 2,
 			acp_session: (pane == 3).then(|| String::from("claude:abc")),
 			command: (pane == 1).then(|| String::from("claude --model opus")),
+			cut_off: pane == 1,
 			cwd: String::from("/tmp"),
 			width: 640,
 			height: 480,
@@ -5808,12 +5817,13 @@ mod tests {
 	#[test]
 	fn a_state_file_of_the_previous_encoding_still_reads() {
 		// That encoding predates plugin panes, ACP chats, tab limits,
-		// `--restore` and the commands shells ran.
+		// `--restore` and the commands shells ran or that were cut off.
 		let mut state = state();
 		for pane in &mut state.panes {
 			pane.plugin = None;
 			pane.acp_session = None;
 			pane.command = None;
+			pane.cut_off = false;
 			pane.limits = None;
 			pane.omp_restore = false;
 		}

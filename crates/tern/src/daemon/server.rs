@@ -516,7 +516,8 @@ struct Pane {
 	/// session file ([`state::OMP_SESSION_VAR`]) or a `tern acp` chat's
 	/// `<agent>:<session>` ([`state::ACP_SESSION_VAR`]); its program, or the
 	/// command its shell runs. Forgotten as its shell starts or finishes a
-	/// command, so a restore resumes a chat only while it ran.
+	/// command, so a restore resumes a chat only while it ran (or after it
+	/// ended without its user quitting it: [`Pane::cut_off`]).
 	handle:    Option<Handle>,
 	/// The omp it runs said it understands `--restore`
 	/// ([`state::OMP_RESTORE_VAR`]), which its session reports hand their
@@ -537,6 +538,11 @@ struct Pane {
 	/// The shell command it runs and when that began (hooks hear how long
 	/// it took).
 	running:   Option<(String, Instant)>,
+	/// The shell command that ended without its user quitting it
+	/// ([`state::quit`]: a shutdown's SIGTERM, a crash), with the chat it
+	/// reported; `None` once another starts. Saves keep both as though it
+	/// still ran, so a restore brings it back.
+	cut_off:   Option<(String, Option<Handle>)>,
 	/// Where its program works, as the system last said
 	/// ([`Daemon::follow_dir`]; `None` until read): a pane running a
 	/// command, whose shell reports no directory, follows its program
@@ -2182,20 +2188,29 @@ impl Daemon {
 			.filter(|(_, p)| p.shadow.is_none())
 			.map(|(&pane, p)| {
 				let screen = p.term.screen();
+				// A chat its user did not quit is kept as though it still ran.
+				let cut_off = p.cut_off.as_ref().and_then(|(_, handle)| handle.as_ref());
+				let handle = p.handle.as_ref().or(cut_off);
 				PaneState {
 					pane,
 					program: p.program.clone(),
 					args: p.args.clone(),
-					omp_session_file: match &p.handle {
+					omp_session_file: match handle {
 						Some(Handle::Omp { file, .. }) => Some(file.clone()),
 						_ => None,
 					},
-					omp_restore: matches!(p.handle, Some(Handle::Omp { restore: true, .. })),
-					acp_session: match &p.handle {
+					omp_restore: matches!(handle, Some(Handle::Omp { restore: true, .. })),
+					acp_session: match handle {
 						Some(Handle::Acp(session)) => Some(session.clone()),
 						_ => None,
 					},
-					command: p.running.as_ref().map(|(line, _)| line.clone()),
+					command: p
+						.running
+						.as_ref()
+						.map(|(line, _)| line)
+						.or(p.cut_off.as_ref().map(|(line, _)| line))
+						.cloned(),
+					cut_off: p.cut_off.is_some(),
 					cwd: p.dir().to_string_lossy().into_owned(),
 					width: p.pixels.0,
 					height: p.pixels.1,
@@ -2312,9 +2327,7 @@ impl Daemon {
 		});
 		let relaunched = relaunch.is_some();
 		let args = relaunch.unwrap_or_else(|| profile::login_args(&pane.program));
-		let typed = seed
-			.as_ref()
-			.is_some_and(|s| s.running)
+		let typed = (pane.cut_off || seed.as_ref().is_some_and(|s| s.running))
 			.then(|| {
 				state::typed_reopen(&pane.program, &pane.args, handle, reopen)
 					.or_else(|| state::typed_rerun(&pane.args, pane.command.as_deref()))
@@ -4756,6 +4769,7 @@ impl Daemon {
 			plugin: None,
 			inbox: None,
 			running: None,
+			cut_off: None,
 			moved_to: None,
 			tmux: FollowedTmux::default(),
 			password: None,
@@ -5129,6 +5143,7 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 			Term::CommandStarted { cmdline } => {
 				pane.handle = None;
 				pane.restores = false;
+				pane.cut_off = None;
 				// The chat it typed runs: the keys typed meanwhile are its.
 				if let Some(typed) = pane.typed.take()
 					&& !typed.held.is_empty()
@@ -5143,12 +5158,13 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 				pane.running = Some((cmdline, Instant::now()));
 			},
 			Term::CommandFinished { exit_status } => {
-				pane.handle = None;
+				let handle = pane.handle.take();
 				pane.restores = false;
 				pane.attention.answered();
 				asked = true;
 				if let Some((line, began)) = pane.running.take() {
 					let took_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+					pane.cut_off = (!state::quit(exit_status)).then(|| (line.clone(), handle));
 					hooks.push(Hook::Finished { line, status: exit_status, took_ms });
 				}
 			},
@@ -7948,6 +7964,7 @@ done
 			plugin: None,
 			inbox: Some(inbox),
 			running: None,
+			cut_off: None,
 			moved_to: None,
 			tmux: FollowedTmux::default(),
 			password: None,

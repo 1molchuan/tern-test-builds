@@ -46,8 +46,11 @@
 //! ([`typed_reopen`]; an ACP chat `tern acp --resume AGENT:SESSION`), so
 //! that chat comes back in it as if typed again; a shell that was running
 //! another restartable program gets that command line typed again
-//! ([`typed_rerun`]: `claude`, `nvim notes.md`). The daemon's own saves
-//! replace the file from then on.
+//! ([`typed_rerun`]: `claude`, `nvim notes.md`). A command its user did not
+//! quit counts as still running ([`quit`]): a host shutting down stops every
+//! program, often before the daemon, whose last save then finds the shell
+//! back at its prompt, and a crash may end one at any time. The daemon's own
+//! saves replace the file from then on.
 //!
 //! The same relaunch starts the pane a chat forks into, with `--fork` in
 //! place of `--resume` ([`Reopen`]).
@@ -600,6 +603,15 @@ fn relaunch_in(
 		},
 	}
 	Some(relaunched)
+}
+
+/// Whether a shell command that ended with exit status `status` was quit by
+/// its user: 0, or 130 (128 + SIGINT: Ctrl+C), as omp and `tern acp` end on
+/// a quit. Any other end (a shutdown's SIGTERM, a crash) cuts it off: saves
+/// keep it, with the chat it reported, as though it still ran
+/// ([`PaneState::cut_off`]), so a restore brings it back.
+pub(super) const fn quit(status: i32) -> bool {
+	matches!(status, 0 | 130)
 }
 
 /// What a login shell `program` (its `args` run no command) is typed at its
@@ -1207,6 +1219,7 @@ mod tests {
 			omp_restore:      false,
 			acp_session:      None,
 			command:          None,
+			cut_off:          false,
 			cwd:              String::from("/"),
 			width:            0,
 			height:           0,

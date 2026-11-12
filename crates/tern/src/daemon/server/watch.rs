@@ -614,6 +614,7 @@ impl Daemon {
 			plugin: None,
 			inbox: Some(inbox),
 			running: None,
+			cut_off: None,
 			moved_to: None,
 			tmux: FollowedTmux::default(),
 			password: None,

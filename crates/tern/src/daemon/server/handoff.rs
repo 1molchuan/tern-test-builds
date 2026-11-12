@@ -265,6 +265,18 @@ impl Daemon {
 			};
 			// Its program still blocks, works or rests as its screen says.
 			let attention = Attention::of(term.screen());
+			let handle = saved.acp_session.map(Handle::Acp).or_else(|| {
+				let restore = saved.omp_restore;
+				saved
+					.omp_session_file
+					.map(|file| Handle::Omp { file, restore })
+			});
+			// Its shell still runs that command, or it ended without its user
+			// quitting it; a later restore brings either back.
+			let (handle, running, cut_off) = match saved.command {
+				Some(line) if saved.cut_off => (None, None, Some((line, handle))),
+				line => (handle, line.map(|line| (line, Instant::now())), None),
+			};
 			self.panes.insert(saved.pane, Pane {
 				term,
 				open: saved.exited.is_none(),
@@ -278,19 +290,13 @@ impl Daemon {
 				prompt: saved.prompt,
 				wrote_at: Instant::now(),
 				window: pane.window,
-				handle: saved.acp_session.map(Handle::Acp).or_else(|| {
-					let restore = saved.omp_restore;
-					saved
-						.omp_session_file
-						.map(|file| Handle::Omp { file, restore })
-				}),
-				restores: saved.omp_restore,
+				restores: saved.omp_restore && handle.is_some(),
+				handle,
 				typed: None,
 				plugin: None,
 				inbox: None,
-				// Its shell still runs that command; a later restore runs it
-				// again.
-				running: saved.command.map(|line| (line, Instant::now())),
+				running,
+				cut_off,
 				moved_to: None,
 				tmux: super::FollowedTmux::default(),
 				password: None,

@@ -203,6 +203,7 @@ impl Daemon {
 				limits: None,
 				inbox: Some(inbox),
 				running: None,
+				cut_off: None,
 				moved_to: None,
 				tmux: super::FollowedTmux::default(),
 				password: None,

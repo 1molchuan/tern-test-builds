@@ -1631,6 +1631,11 @@ message PaneState {
   // runs again at the new shell's first prompt when it is an interactive
   // program safe to start again (an agent CLI, an editor, a monitor).
   optional string command = 20;
+  // `command` ended without its user quitting it (an exit status other than
+  // 0 or 130: a shutdown's SIGTERM, a crash) and its shell sat at its prompt
+  // since: a restart brings it back, with the chat it reported, as though it
+  // still ran.
+  bool cut_off = 21;
 }
 
 // What the daemon keeps on disk so that a daemon started after it crashed
