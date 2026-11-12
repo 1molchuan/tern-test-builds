@@ -1317,7 +1317,7 @@ impl<D: Doc> DocWindow<D> {
 		if presented == Presented::Shown && matches!(self.setup, Setup::Pending) {
 			self.setup = Setup::Done;
 		}
-		#[cfg(target_os = "android")]
+		#[cfg(any(target_os = "android", target_os = "macos"))]
 		host.startup_frame(presented == Presented::Shown);
 		if presented == Presented::Late {
 			self.perf.deferred();

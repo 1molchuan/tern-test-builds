@@ -34,7 +34,7 @@ use objc2_foundation::{
 };
 
 use super::{
-	app_events, dock,
+	app_events,
 	host::{Host, Window},
 	menu, system,
 	view::{StencilView, ViewConfig},
@@ -213,13 +213,6 @@ define_class!(
 		fn did_finish_launching(&self, _notification: &NSNotification) {
 			crate::launch_mark("launched");
 			app_events::flush(self.mtm());
-			// Rendering the icon for the Dock takes tens of milliseconds:
-			// after the launch, off the first frame's path.
-			DispatchQueue::main().exec_async(|| {
-				if let Some(mtm) = MainThreadMarker::new() {
-					dock::install_app_icon(mtm);
-				}
-			});
 		}
 
 		#[unsafe(method(application:openURLs:))]
@@ -619,7 +612,7 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 		"window created"
 	);
 	crate::launch_mark("window");
-	view.attach(app, Host::new(window, view.clone(), layer, effect));
+	view.attach(app, Host::new(window, view.clone(), layer, effect), options.visible);
 	if options.visible {
 		handle.show(true);
 	}

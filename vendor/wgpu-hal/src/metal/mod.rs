@@ -655,6 +655,9 @@ pub struct Surface {
     render_layer: Mutex<Retained<CAMetalLayer>>,
     swapchain_format: RwLock<Option<wgt::TextureFormat>>,
     extent: RwLock<wgt::Extent3d>,
+    // stencil patch: a drawable of the layer was presented. Until then every
+    // drawable is free, so `acquire_texture` skips its occlusion check.
+    presented: atomic::AtomicBool,
 }
 
 unsafe impl Send for Surface {}
@@ -829,9 +832,10 @@ impl crate::Queue for Queue {
     }
     unsafe fn present(
         &self,
-        _surface: &Surface,
+        surface: &Surface,
         texture: SurfaceTexture,
     ) -> Result<(), crate::SurfaceError> {
+        surface.presented.store(true, atomic::Ordering::Relaxed); // stencil patch
         autoreleasepool(|_| {
             // We do not bother adjusting `command_buffer_created_not_submitted`
             // because we immediately commit this buffer.

@@ -7,8 +7,10 @@ use std::{
 	mem::ManuallyDrop,
 	path::Path,
 	ptr::NonNull,
+	sync::Once,
 };
 
+use dispatch2::DispatchQueue;
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, rc::Retained};
 use objc2_app_kit::{
 	NSApplication, NSBezierPath, NSColor, NSDockTile, NSDocumentController, NSGraphicsContext,
@@ -109,6 +111,21 @@ impl ProgressBar {
 		}
 		NSGraphicsContext::restoreGraphicsState_class();
 	}
+}
+
+/// Installs the app's icon ([`install_app_icon`]) on the main queue once the
+/// process's first frame presented; later calls do nothing. Rendering it for
+/// the Dock takes tens of milliseconds, which would otherwise hold back the
+/// first frame or the input after it.
+pub fn after_first_frame() {
+	static FIRST: Once = Once::new();
+	FIRST.call_once(|| {
+		DispatchQueue::main().exec_async(|| {
+			if let Some(mtm) = MainThreadMarker::new() {
+				install_app_icon(mtm);
+			}
+		});
+	});
 }
 
 /// Makes the app's icon ([`AppIdentity::icon`](crate::AppIdentity::icon),

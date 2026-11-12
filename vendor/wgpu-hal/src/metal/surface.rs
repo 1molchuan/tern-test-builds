@@ -40,6 +40,7 @@ impl super::Surface {
             render_layer: Mutex::new(layer),
             swapchain_format: RwLock::new(None),
             extent: RwLock::new(wgt::Extent3d::default()),
+            presented: core::sync::atomic::AtomicBool::new(false), // stencil patch
         }
     }
 
@@ -361,7 +362,16 @@ impl crate::Surface for super::Surface {
 
             // The CAMetalLayer is typically a sublayer; find the hosting window
             // and skip acquisition while it is occluded.
-            if let Some(window) = hosting_window(Retained::into_super(render_layer.clone())) {
+            //
+            // stencil patch: only once the layer presented a drawable. Until
+            // then every drawable is free and `nextDrawable` returns at once,
+            // so a window's first frame can present before the window shows
+            // (or the window server reports it visible) and the window comes
+            // up with it.
+            let presented = self.presented.load(core::sync::atomic::Ordering::Relaxed);
+            if let Some(window) = hosting_window(Retained::into_super(render_layer.clone()))
+                .filter(|_| presented)
+            {
                 const NS_WINDOW_OCCLUSION_STATE_VISIBLE: usize = 1 << 1;
                 let occlusion_state: usize = unsafe { objc2::msg_send![&*window, occlusionState] };
                 if occlusion_state & NS_WINDOW_OCCLUSION_STATE_VISIBLE == 0 {

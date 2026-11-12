@@ -242,6 +242,9 @@ pub struct ViewIvars {
 	client: RefCell<Option<Client>>,
 	/// `attach` ran; before that events and resizes are dropped.
 	attached: Cell<bool>,
+	/// Inside the `attach` of a window that shows once attached: its frames
+	/// draw and present as on screen ([`StencilView::opening`]).
+	opening: Cell<bool>,
 	/// Host actions to perform once the current callback returns.
 	deferred: RefCell<Vec<Deferred>>,
 	/// Events and resizes that arrived re-entrantly.
@@ -365,6 +368,7 @@ impl ViewIvars {
 			config,
 			client: RefCell::new(None),
 			attached: Cell::new(false),
+			opening: Cell::new(false),
 			deferred: RefCell::new(Vec::new()),
 			queued: RefCell::new(Vec::new()),
 			wake_queued: Arc::new(AtomicBool::new(false)),
@@ -1138,8 +1142,11 @@ impl StencilView {
 	}
 
 	/// Installs the app, starts the frame clock and observers, and runs
-	/// `attached` followed by the first resize + frame.
-	pub(crate) fn attach(&self, app: Box<dyn App>, host: Host) {
+	/// `attached` followed by the first resize + frame. A window that shows
+	/// once attached (`showing`) draws and presents that frame before it
+	/// does, so it comes up with it instead of empty until the window server
+	/// reports it visible and a frame follows.
+	pub(crate) fn attach(&self, app: Box<dyn App>, host: Host, showing: bool) {
 		let iv = self.ivars();
 		iv.dark.set(self.is_dark());
 		let workspace = NSWorkspace::sharedWorkspace();
@@ -1167,9 +1174,17 @@ impl StencilView {
 		}
 		iv.client.replace(Some(Client { app, host }));
 		iv.attached.set(true);
+		iv.opening.set(showing);
 		self.with_client(|app, host| app.attached(host));
 		self.notify_resize(false);
+		iv.opening.set(false);
 		iv.accessibility.announce(self);
+	}
+
+	/// Whether the view is inside the `attach` of a window that shows once
+	/// attached ([`Host::visible`]).
+	pub(crate) fn opening(&self) -> bool {
+		self.ivars().opening.get()
 	}
 
 	/// Stops the display link and timer, closes the context menu, removes

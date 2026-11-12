@@ -135,12 +135,25 @@ impl Host {
 	/// Whether any of the window shows on screen: false while other windows
 	/// cover it, it is minimized, on another Space, or the app is hidden.
 	/// Frames may still run then, but the layer hands out no drawable for
-	/// them (wgpu reads the same state), so nothing they paint shows.
+	/// them (wgpu reads the same state), so nothing they paint shows. True
+	/// too while a window that shows once attached attaches: its first frame
+	/// presents ahead of the window (a layer that never presented has a
+	/// drawable free), so the window comes up with it.
 	pub fn visible(&self) -> bool {
-		self
-			.window
-			.occlusionState()
-			.contains(NSWindowOcclusionState::Visible)
+		self.view.opening()
+			|| self
+				.window
+				.occlusionState()
+				.contains(NSWindowOcclusionState::Visible)
+	}
+
+	/// The window driver reports whether each frame presented: the process's
+	/// first presented frame lets the app icon install
+	/// ([`super::dock::after_first_frame`]).
+	pub fn startup_frame(&mut self, presented: bool) {
+		if presented {
+			super::dock::after_first_frame();
+		}
 	}
 
 	/// Current view size in points.
