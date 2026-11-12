@@ -67,6 +67,11 @@ pub fn open_gpu(choice: fn() -> GpuChoice) -> std::io::Result<GpuOpening> {
 			gpu.map_err(|err| err.to_string())
 		});
 		crate::perf::launch_mark("gpu");
+		// The renderer's pipelines compile here, beside the boot, instead of
+		// on the main thread as the window attaches.
+		if let Ok(gpu) = &gpu {
+			gpu.warm();
+		}
 		gpu
 	})
 }

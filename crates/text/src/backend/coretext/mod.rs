@@ -407,25 +407,34 @@ pub fn register_font_folder(dir: &Path) -> usize {
 	registered
 }
 
-thread_local! {
-	/// The installed families by [`family_key`], spelled as CoreText lists
-	/// them, as of an [`installed_generation`]: listing them is a round trip
-	/// to the font server.
-	static FAMILIES: RefCell<Option<(u64, FxHashMap<String, String>)>> = const { RefCell::new(None) };
+/// The installed families by [`family_key`], spelled as CoreText lists them,
+/// as of an [`installed_generation`]: listing them is a round trip to the
+/// font server, which [`prefetch_families`] takes off the main thread.
+static FAMILIES: parking_lot::Mutex<Option<(u64, FxHashMap<String, String>)>> =
+	parking_lot::Mutex::new(None);
+
+/// Lists the installed families now (on the caller's thread), so the first
+/// text layout finds them listed.
+pub fn prefetch_families() {
+	families_now();
+}
+
+/// [`FAMILIES`], listed again when fonts were installed since.
+fn families_now() -> parking_lot::MutexGuard<'static, Option<(u64, FxHashMap<String, String>)>> {
+	let generation = installed_generation();
+	let mut families = FAMILIES.lock();
+	if families.as_ref().is_none_or(|(at, _)| *at != generation) {
+		*families = Some((generation, list_families()));
+	}
+	families
 }
 
 /// The installed family whose [`family_key`] is `key`, spelled as CoreText
 /// lists it.
 fn installed_family(key: &str) -> Option<String> {
-	let generation = installed_generation();
-	FAMILIES.with_borrow_mut(|families| {
-		if families.as_ref().is_none_or(|(at, _)| *at != generation) {
-			*families = Some((generation, list_families()));
-		}
-		families
-			.as_ref()
-			.and_then(|(_, names)| names.get(key).cloned())
-	})
+	families_now()
+		.as_ref()
+		.and_then(|(_, names)| names.get(key).cloned())
 }
 
 /// The installed families by [`family_key`] (the first spelling CoreText

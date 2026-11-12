@@ -327,7 +327,7 @@ fn state_index(state: ElementState) -> Option<usize> {
 
 /// What a compound requires of an element apart from pseudo-classes and
 /// attribute values: a superset of the elements it matches.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 struct Relaxed {
 	/// Required tag.
 	tag:     Option<Tag>,
@@ -580,6 +580,15 @@ struct DescendantEntry {
 	/// ([`AncestorDeps::has_results`]). `None` for the other features, and
 	/// for a `:has()` in an `of S` filter, which siblings are tested with.
 	test:    Option<CompiledCompound>,
+}
+
+/// The list a descendant entry goes in ([`AncestorDeps::descendant_seen`]).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum DescendantKey {
+	Class(Atom),
+	Attr(Atom),
+	State(usize),
+	Has,
 }
 
 /// A feature of an element that changed.
@@ -876,6 +885,10 @@ pub(super) struct AncestorDeps {
 	has_contexts:        RelaxedSet,
 	/// Interned subjects of the entries.
 	subjects:            FxHashSet<Subject>,
+	/// Every descendant entry added, by feature, filter and subject address
+	/// ([`AncestorDeps::add_descendant`]): adding one stays O(1) instead of
+	/// scanning its list, which made compiling large sheets quadratic.
+	descendant_seen:     FxHashSet<(DescendantKey, Relaxed, usize)>,
 	/// Classes any selector tests, on any compound: toggling another one
 	/// cannot change what anything matches.
 	classes:             FxHashSet<Atom>,
@@ -991,6 +1004,19 @@ impl AncestorDeps {
 
 	/// Adds a descendant invalidation entry for `feature` (once).
 	fn add_descendant(&mut self, feature: Feature, filter: Relaxed, subject: Option<&Subject>) {
+		let key = match feature {
+			Feature::Class(class) => DescendantKey::Class(class),
+			Feature::Attr(name) => DescendantKey::Attr(name),
+			Feature::State(state) => match state_index(state) {
+				Some(i) => DescendantKey::State(i),
+				None => return,
+			},
+			Feature::Has => DescendantKey::Has,
+		};
+		let at = subject.map_or(0, |s| Rc::as_ptr(s).cast::<()>().addr());
+		if !self.descendant_seen.insert((key, filter.clone(), at)) {
+			return;
+		}
 		let list = match feature {
 			Feature::Class(class) => self.descendant_classes.entry(class).or_default(),
 			Feature::Attr(name) => self.descendant_attrs.entry(name).or_default(),
@@ -1007,9 +1033,8 @@ impl AncestorDeps {
 					(a, b) => a.is_none() && b.is_none(),
 				}
 		};
-		if !list.iter().any(same) {
-			list.push(DescendantEntry { filter, subject: subject.cloned(), test: None });
-		}
+		debug_assert!(!list.iter().any(same));
+		list.push(DescendantEntry { filter, subject: subject.cloned(), test: None });
 	}
 
 	/// Adds a descendant invalidation entry (once) for the `:has()` of

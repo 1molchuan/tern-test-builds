@@ -78,6 +78,14 @@ pub fn launch_mark(name: &'static str) {
 	}
 }
 
+/// Whether the launch reached `interactive`: the first window's first frame
+/// presented and its main thread took input again.
+pub fn interactive() -> bool {
+	LAUNCH
+		.lock()
+		.as_ref()
+		.is_some_and(|(_, _, _, marks)| marks.iter().any(|(n, _)| *n == "interactive"))
+}
 /// Whether the launch marks were logged (the first window's
 /// [`Perf::turn`]; later windows' first frames leave them as they are).
 static LOGGED: AtomicBool = AtomicBool::new(false);

@@ -298,6 +298,9 @@ pub struct Gpu {
 	uncaptured: std::sync::Arc<scope::Uncaptured>,
 	/// [`GpuOptions::split_frame_data`], for its renderers.
 	pub(crate) split_frame_data: Option<bool>,
+	/// The pipelines every renderer on the device starts from, the registered
+	/// filters and paints included ([`Self::warm`], [`Self::pipelines`]).
+	pipelines: parking_lot::Mutex<Option<renderer::Pipelines>>,
 }
 
 /// The adapter a [`Gpu`] renders on, as diagnostics and settings pages
@@ -964,6 +967,25 @@ fn direct_frame_data(info: &wgpu::AdapterInfo, forced: Option<bool>) -> bool {
 }
 
 impl Gpu {
+	/// Builds the built-in render pipelines ahead of the first renderer: the
+	/// thread that opened the device calls it, so a window's first renderer
+	/// does not compile them on the main thread.
+	pub fn warm(&self) {
+		let mut pipelines = self.pipelines.lock();
+		if pipelines.is_none() {
+			*pipelines = Some(renderer::Pipelines::new(&self.device));
+		}
+	}
+
+	/// A new renderer's pipelines: the shared ones ([`Self::warm`], built now
+	/// if not yet) with the filters and paints registered since.
+	pub(crate) fn pipelines(&self) -> renderer::Pipelines {
+		let mut pipelines = self.pipelines.lock();
+		let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
+		pipes.sync_custom(&self.device);
+		pipes.clone()
+	}
+
 	/// [`Self::open_with_options`] with the default options
 	/// ([`GpuChoice::Auto`], avoiding nothing). The only constructor on
 	/// wasm32, where the browser resolves adapter and device asynchronously.
@@ -1209,7 +1231,17 @@ impl Gpu {
 		device.on_uncaptured_error(std::sync::Arc::new(move |error: wgpu::Error| {
 			handler.log(error);
 		}));
-		Ok(Self { instance, adapter, device, queue, info, lost, uncaptured, split_frame_data })
+		Ok(Self {
+			instance,
+			adapter,
+			device,
+			queue,
+			info,
+			lost,
+			uncaptured,
+			split_frame_data,
+			pipelines: parking_lot::Mutex::new(None),
+		})
 	}
 
 	/// Whether the device was lost: its driver removed or reset it (a hang

@@ -1091,6 +1091,13 @@ pub const WEB_VIEWS: stencil_window::WebViewPolicy = stencil_window::WebViewPoli
 pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	stencil_secrets::boot(mode);
 	let headless = mode == Mode::Headless;
+	// Listing the installed font families is a round trip to the font
+	// server: beside the boot, before the first text layout needs it.
+	#[cfg(target_os = "macos")]
+	if !headless {
+		let _ = stencil_thread::Builder::new("font-families", stencil_thread::Qos::Interactive)
+			.spawn(stencil_ui::text::prefetch_families);
+	}
 	// Headless runs (shots, goldens) highlight with the built-in grammars
 	// only, whatever the machine has in its syntax folder.
 	#[cfg(not(target_arch = "wasm32"))]

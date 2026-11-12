@@ -161,7 +161,11 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 		p.out = p.out.take().filter(|out| out.window.is_open());
 		p.out.is_some()
 	});
-	if wanted && !open {
+	// The pet's window opens once this window's first frame showed, not
+	// ahead of it.
+	if wanted && !open && !stencil_window::perf::interactive() {
+		host.request_frame();
+	} else if wanted && !open {
 		bring_out(app, host);
 	} else if !wanted && open {
 		close();

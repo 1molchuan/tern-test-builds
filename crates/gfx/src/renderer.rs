@@ -363,7 +363,7 @@ impl FreeImages {
 
 /// The primitive, composite and filter pipelines drawing into targets of one
 /// sample count.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Raster {
 	pub(crate) samples: u32,
 	prim:               wgpu::RenderPipeline,
@@ -386,8 +386,9 @@ pub struct Raster {
 	paints:             Vec<wgpu::RenderPipeline>,
 }
 
-/// Pipelines, layouts and fixed resources.
-#[derive(Debug)]
+/// Pipelines, layouts and fixed resources. Cloning shares the handles: every
+/// renderer on a device starts from the one [`crate::Gpu::warm`] built.
+#[derive(Clone, Debug)]
 pub struct Pipelines {
 	pub(crate) main_g0:    wgpu::BindGroupLayout,
 	pub(crate) tex_layout: wgpu::BindGroupLayout,
@@ -811,7 +812,9 @@ fn tex_bind(
 }
 
 impl Pipelines {
-	fn new(device: &wgpu::Device) -> Self {
+	/// The built-in pipelines; the registered ones come with
+	/// [`Self::sync_custom`].
+	pub(crate) fn new(device: &wgpu::Device) -> Self {
 		let _span = tracing::debug_span!("pipelines").entered();
 		let main_g0 = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
 			label:   Some("stencil main g0"),
@@ -865,7 +868,7 @@ impl Pipelines {
 			..Default::default()
 		});
 		let base = Raster::new(device, &main_layout, &filter_layout, &filter_module, 1);
-		let mut pipes = Self {
+		Self {
 			main_g0,
 			tex_layout,
 			filter_g0,
@@ -878,9 +881,7 @@ impl Pipelines {
 			blit_over: FxHashMap::default(),
 			filters: Vec::new(),
 			sampler,
-		};
-		pipes.sync_custom(device);
-		pipes
+		}
 	}
 
 	/// Builds the pipelines of the filter passes and paint kinds registered
@@ -1619,7 +1620,7 @@ impl Renderer {
 	/// [`Self::new`] with a custom glyph atlas size (memory budget).
 	pub fn with_atlas_geometry(gpu: &Gpu, geometry: AtlasGeometry) -> Self {
 		let device = &gpu.device;
-		let pipes = Pipelines::new(device);
+		let pipes = gpu.pipelines();
 		let info = gpu.adapter.get_info();
 		let min_layers = if info.backend == wgpu::Backend::Gl {
 			2

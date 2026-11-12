@@ -67,7 +67,7 @@ mod shape;
 mod svg;
 
 #[cfg(coretext)]
-pub use backend::register_font_folder;
+pub use backend::{prefetch_families, register_font_folder};
 pub use bidi::Direction;
 #[cfg(portable)]
 pub use fonts::MissingHook;
