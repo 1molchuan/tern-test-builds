@@ -1908,3 +1908,177 @@ fn a_negative_margin_narrows_a_content_sized_flex_row() {
 	d.flush();
 	assert_eq!(rect(&d, row)[2], 34.0);
 }
+
+/// The lines of the inline formatting context holding text node `text`:
+/// `(x, y, width)` of each relative to the context's owner border box.
+fn lines_of(d: &Document, text: NodeId) -> Vec<(f32, f32, f32)> {
+	let (_, ifc) = super::inline_layout(d, text).expect("text is laid out");
+	let [ox, oy] = ifc.origin;
+	ifc.paragraph
+		.lines
+		.iter()
+		.map(|l| (ox + l.runs.first().map_or(0.0, |r| r.x), oy + l.y, l.width))
+		.collect()
+}
+
+#[test]
+fn left_and_right_floats_sit_side_by_side_out_of_the_flow() {
+	let mut d = doc(concat!(
+		".w{width:400px}.l{float:left;width:100px;height:50px}",
+		".r{float:right;width:120px;height:30px}.l2{float:left;width:80px;height:20px}",
+		".after{height:10px}",
+	));
+	let body = d.body();
+	let w = el(&mut d, body, Tag::Div, "w");
+	let l = el(&mut d, w, Tag::Div, "l");
+	let r = el(&mut d, w, Tag::Div, "r");
+	let l2 = el(&mut d, w, Tag::Div, "l2");
+	let after = el(&mut d, body, Tag::Div, "after");
+	d.flush();
+	assert_eq!(rect(&d, l), [0.0, 0.0, 100.0, 50.0]);
+	assert_eq!(rect(&d, r), [280.0, 0.0, 120.0, 30.0]);
+	assert_eq!(rect(&d, l2), [100.0, 0.0, 80.0, 20.0], "beside the first left float");
+	assert_eq!(rect(&d, w)[3], 0.0, "a block in the flow does not grow for its floats");
+	assert_eq!(rect(&d, after)[1], 0.0, "the next block ignores them");
+}
+
+#[test]
+fn a_floated_inline_box_is_blockified_and_shrinks_to_fit() {
+	let mut d =
+		doc(".w{width:300px}.f{float:left;padding:0 5px}.g{float:left;clear:left;width:auto}");
+	let body = d.body();
+	let w = el(&mut d, body, Tag::Div, "w");
+	let f = el(&mut d, w, Tag::Span, "f");
+	d.append_text(f, "hi");
+	let g = el(&mut d, w, Tag::Span, "g");
+	d.append_text(g, &"words that wrap ".repeat(20));
+	d.flush();
+	let [x, _, width, height] = rect(&d, f);
+	assert!(d.node(f).layout.has_box, "a floated span has a box of its own");
+	assert_eq!(x, 0.0);
+	assert!(width > 10.0 && width < 50.0, "as wide as its text: {width}");
+	assert!(height > 0.0);
+	let [_, y, width, _] = rect(&d, g);
+	assert_eq!(width, 300.0, "text wider than the container fills it");
+	assert_eq!(y, height, "clear: left puts it below the first float");
+}
+
+#[test]
+fn text_wraps_around_a_left_and_a_right_float() {
+	let mut d = doc(concat!(
+		".w{width:300px;font-size:16px;line-height:20px}",
+		".l{float:left;width:60px;height:30px}.r{float:right;width:50px;height:50px}",
+	));
+	let body = d.body();
+	let w = el(&mut d, body, Tag::Div, "w");
+	let l = el(&mut d, w, Tag::Div, "l");
+	let r = el(&mut d, w, Tag::Div, "r");
+	let text = d.append_text(w, &"word ".repeat(60));
+	d.flush();
+	assert_eq!(rect(&d, l), [0.0, 0.0, 60.0, 30.0]);
+	assert_eq!(rect(&d, r), [250.0, 0.0, 50.0, 50.0]);
+	let lines = lines_of(&d, text);
+	assert!(lines.len() > 4, "{lines:?}");
+	for &(x, y, width) in &lines {
+		// A line box `[y, y + 20)` beside a float is shortened on its side.
+		let left = if y < 30.0 { 60.0 } else { 0.0 };
+		let right = if y < 50.0 { 250.0 } else { 300.0 };
+		assert_eq!(x, left, "line at {y} starts after the left float: {lines:?}");
+		assert!(x + width <= right + 0.01, "line at {y} ends before the right float");
+	}
+	assert_eq!(lines[..4].iter().map(|l| l.1).collect::<Vec<_>>(), [0.0, 20.0, 40.0, 60.0]);
+	let height = rect(&d, w)[3];
+	assert_eq!(height, lines.len() as f32 * 20.0, "the lines alone give the block its height");
+}
+
+#[test]
+fn a_float_among_inline_text_goes_on_its_line() {
+	let mut d = doc(".w{width:300px;line-height:20px}.f{float:right;width:40px;height:16px}");
+	let body = d.body();
+	let w = el(&mut d, body, Tag::Div, "w");
+	let text = d.append_text(w, "text ");
+	let f = el(&mut d, w, Tag::Span, "f");
+	d.append_text(f, "x");
+	d.append_text(w, " more");
+	d.flush();
+	assert_eq!(rect(&d, f), [260.0, 0.0, 40.0, 16.0], "at the right of the first line");
+	let lines = lines_of(&d, text);
+	assert_eq!(lines.len(), 1, "the text around it stays on one line: {lines:?}");
+	assert!(lines[0].0 == 0.0 && lines[0].2 <= 260.0);
+	assert_eq!(rect(&d, w)[3], 20.0);
+}
+
+#[test]
+fn clear_moves_a_block_below_the_floats_it_clears() {
+	let mut d = doc(concat!(
+		".w{width:300px}.l{float:left;width:50px;height:40px}",
+		".r{float:right;width:50px;height:70px}.b{clear:both;height:10px}",
+		".c{clear:left;height:10px}",
+	));
+	let body = d.body();
+	let w = el(&mut d, body, Tag::Div, "w");
+	el(&mut d, w, Tag::Div, "l");
+	el(&mut d, w, Tag::Div, "r");
+	let c = el(&mut d, w, Tag::Div, "c");
+	let b = el(&mut d, w, Tag::Div, "b");
+	d.flush();
+	assert_eq!(rect(&d, c)[1], 40.0, "clear: left goes below the left float alone");
+	assert_eq!(rect(&d, b)[1], 70.0, "clear: both below both");
+	assert_eq!(rect(&d, w)[3], 80.0, "cleared boxes are in the flow");
+}
+
+#[test]
+fn a_formatting_context_root_contains_its_floats() {
+	let mut d = doc(concat!(
+		".root{display:flow-root}.hidden{overflow:hidden}.plain{}",
+		".f{float:left;width:20px;height:60px}",
+	));
+	let body = d.body();
+	let mut heights = Vec::new();
+	for class in ["root", "hidden", "plain"] {
+		let w = el(&mut d, body, Tag::Div, class);
+		el(&mut d, w, Tag::Div, "f");
+		heights.push((class, w));
+	}
+	d.flush();
+	let heights: Vec<(&str, f32)> = heights.iter().map(|&(c, w)| (c, rect(&d, w)[3])).collect();
+	assert_eq!(heights, [("root", 60.0), ("hidden", 60.0), ("plain", 0.0)]);
+}
+
+#[test]
+fn a_formatting_context_root_goes_beside_floats_or_below_them() {
+	let mut d = doc(concat!(
+		".w{width:300px}.f{float:left;width:100px;height:50px}",
+		".hidden{overflow:hidden;height:20px}.wide{display:flow-root;width:250px;height:10px}",
+	));
+	let body = d.body();
+	let w = el(&mut d, body, Tag::Div, "w");
+	el(&mut d, w, Tag::Div, "f");
+	let hidden = el(&mut d, w, Tag::Div, "hidden");
+	let wide = el(&mut d, w, Tag::Div, "wide");
+	d.flush();
+	assert_eq!(rect(&d, hidden), [100.0, 0.0, 200.0, 20.0], "narrowed beside the float");
+	assert_eq!(rect(&d, wide), [0.0, 50.0, 250.0, 10.0], "too wide beside it: below");
+}
+
+#[test]
+fn a_float_in_a_table_cell_sits_at_the_cells_right() {
+	let mut d = doc(concat!(
+		"table{width:300px;border-collapse:collapse}td{padding:0;line-height:20px}",
+		".f{float:right;width:16px;height:16px}",
+	));
+	let body = d.body();
+	let table = el(&mut d, body, Tag::Table, "");
+	let tbody = el(&mut d, table, Tag::Tbody, "");
+	let tr = el(&mut d, tbody, Tag::Tr, "");
+	let td = el(&mut d, tr, Tag::Td, "");
+	let f = el(&mut d, td, Tag::Span, "f");
+	let text = d.append_text(td, "Category");
+	d.flush();
+	let cell = rect(&d, td);
+	let float = rect(&d, f);
+	assert_eq!(float[0] + float[2], cell[0] + cell[2], "{float:?} in {cell:?}");
+	assert_eq!(float[1], cell[1]);
+	assert_eq!(lines_of(&d, text).len(), 1, "the title stays beside it");
+	assert_eq!(cell[3], 20.0);
+}

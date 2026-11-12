@@ -41,6 +41,8 @@ const GROUPS: &[&[Property]] = {
 		&[
 			P::Display,
 			P::Position,
+			P::Float,
+			P::Clear,
 			P::Top,
 			P::Right,
 			P::Bottom,

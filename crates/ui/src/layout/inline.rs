@@ -5,14 +5,14 @@
 use std::{ops::Range, rc::Rc};
 
 use stencil_layout::{
-	AvailableSpace, Baselines, Bfc, Cache, Layout, LayoutInput, LayoutOutput, LayoutTree, Point,
-	Rect, RunMode, Size,
+	AvailableSpace, Baselines, Bfc, Cache, Clear, Float, FloatContext, Floats, Layout, LayoutInput,
+	LayoutOutput, LayoutTree, Point, Rect, RunMode, Size,
 };
 
 use super::{
 	AnonKey, InlineLayout, computed,
 	convert::{BORDER, MARGIN, PADDING, edges},
-	tree::{Kind, Ref, Tree, decode, request, tid},
+	tree::{Kind, Ref, Tree, decode, is_float, request, tid},
 };
 use crate::{
 	ComputedStyle, NodeId, NodeKind, Nodes, Tag,
@@ -55,6 +55,49 @@ struct Atomic {
 	margin: [f32; 4],
 }
 
+/// A float among the content of an IFC, placed by its block formatting
+/// context's floats as line breaking reaches it.
+#[derive(Clone, Copy, Debug)]
+struct FloatBox {
+	/// Index of its `InlineItem::Float`.
+	item:   usize,
+	/// The box.
+	node:   NodeId,
+	/// Its span.
+	span:   u32,
+	/// The side it floats to.
+	side:   Float,
+	/// `clear`.
+	clear:  Clear,
+	/// Border-box size.
+	size:   [f32; 2],
+	/// Margins `[top, right, bottom, left]`.
+	margin: [f32; 4],
+}
+
+/// A box among an IFC's content (an atomic inline or a float) and where its
+/// margin box goes.
+struct Placed {
+	node:   NodeId,
+	/// Border-box size.
+	size:   [f32; 2],
+	/// Margins `[top, right, bottom, left]`.
+	margin: [f32; 4],
+	/// Where it goes.
+	at:     Point<f32>,
+}
+
+impl FloatBox {
+	/// Margin-box size.
+	fn outer(&self) -> Size<f32> {
+		let [top, right, bottom, left] = self.margin;
+		Size {
+			width:  (self.size[0] + left + right).max(0.0),
+			height: (self.size[1] + top + bottom).max(0.0),
+		}
+	}
+}
+
 /// An anonymous box: a run of inline-level children of `holder` laid out as
 /// one inline formatting context.
 #[derive(Debug, Default)]
@@ -77,6 +120,8 @@ pub(super) struct AnonBox {
 	pub elements:  Vec<InlineElement>,
 	/// Atomic inline boxes.
 	atomics:       Vec<Atomic>,
+	/// Floats among the content.
+	floats:        Vec<FloatBox>,
 	/// Whether `items` are current.
 	built:         bool,
 	/// Paragraph settings from the holder.
@@ -138,6 +183,7 @@ impl AnonBox {
 		self.spans.clear();
 		self.elements.clear();
 		self.atomics.clear();
+		self.floats.clear();
 		let holder = &nodes[self.holder].style.computed;
 		self.holder_style = Some(Rc::clone(holder));
 		// A zero-length run in the holder's style gives the root inline box's
@@ -226,6 +272,21 @@ impl AnonBox {
 			},
 			Kind::Hidden | Kind::Marker => {},
 			_ if data.absolute => {},
+			_ if is_float(data) => {
+				self.floats.push(FloatBox {
+					item: self.items.len(),
+					node: c,
+					span,
+					side: data.style.float,
+					clear: data.style.clear,
+					size: [0.0; 2],
+					margin: [0.0; 4],
+				});
+				self
+					.items
+					.push(text::InlineItem::Float { width: 0.0, span });
+				self.spans.push(c);
+			},
 			_ => {
 				self.atomics.push(Atomic {
 					item:   self.items.len(),
@@ -307,7 +368,7 @@ impl AnonBox {
 }
 
 /// Whether `a` and `b` shape to the same content but for the sizes of their
-/// atomic boxes, which shaped content takes without shaping again
+/// atomic boxes and floats, which shaped content takes without shaping again
 /// ([`text::Shaped::resize_boxes`]).
 fn same_but_boxes(a: &[text::InlineItem], b: &[text::InlineItem]) -> bool {
 	a.len() == b.len()
@@ -316,6 +377,10 @@ fn same_but_boxes(a: &[text::InlineItem], b: &[text::InlineItem]) -> bool {
 				text::InlineItem::Box { align, span, .. },
 				text::InlineItem::Box { align: other_align, span: other_span, .. },
 			) => align == other_align && span == other_span,
+			(
+				text::InlineItem::Float { span, .. },
+				text::InlineItem::Float { span: other_span, .. },
+			) => span == other_span,
 			(old, new) => old == new,
 		})
 }
@@ -339,20 +404,7 @@ impl Tree<'_> {
 		let cs = computed(self.doc, node);
 		let m = edges(&cs, MARGIN, limit.unwrap_or(0.0));
 		let parent = Size { width: limit, height: None };
-		let max = self
-			.size_of(node, None, AvailableSpace::MaxContent, parent)
-			.size
-			.width;
-		let width = match limit {
-			Some(limit) => {
-				let min = self
-					.size_of(node, None, AvailableSpace::MinContent, parent)
-					.size
-					.width;
-				max.min(min.max((limit - m[1] - m[3]).max(0.0)))
-			},
-			None => max,
-		};
+		let width = self.fit_width(node, limit, m);
 		let out = self.size_of(node, Some(width), AvailableSpace::Definite(width), parent);
 		let height = out.size.height;
 		let align = cs.keyword(P::VerticalAlign);
@@ -403,6 +455,77 @@ impl Tree<'_> {
 }
 
 impl Tree<'_> {
+	/// The border-box width of atomic inline or floated box `node` with
+	/// margins `m` (`[top, right, bottom, left]`) in a line `limit` wide:
+	/// shrink-to-fit (CSS 2.1 §10.3.9, §10.3.5), its max-content width when
+	/// the line is unbounded.
+	fn fit_width(&mut self, node: NodeId, limit: Option<f32>, m: [f32; 4]) -> f32 {
+		let parent = Size { width: limit, height: None };
+		let max = self
+			.size_of(node, None, AvailableSpace::MaxContent, parent)
+			.size
+			.width;
+		match limit {
+			Some(limit) => {
+				let min = self
+					.size_of(node, None, AvailableSpace::MinContent, parent)
+					.size
+					.width;
+				max.min(min.max((limit - m[1] - m[3]).max(0.0)))
+			},
+			None => max,
+		}
+	}
+
+	/// Sizes float `node` among the inline content of a line `limit` wide:
+	/// its border-box size and margins `[top, right, bottom, left]`.
+	fn float_box(&mut self, node: NodeId, limit: Option<f32>) -> ([f32; 2], [f32; 4]) {
+		let cs = computed(self.doc, node);
+		let m = edges(&cs, MARGIN, limit.unwrap_or(0.0));
+		let width = self.fit_width(node, limit, m);
+		let parent = Size { width: limit, height: None };
+		let out = self.size_of(node, Some(width), AvailableSpace::Definite(width), parent);
+		([width, out.size.height], m)
+	}
+
+	/// Lays out box `node` of an IFC (an atomic inline box or a float) at
+	/// border-box `size` with margins `m` in a line `limit` wide, its margin
+	/// box's top-left corner at `at` from the content origin.
+	fn place_in_ifc(
+		&mut self,
+		node: NodeId,
+		size: [f32; 2],
+		m: [f32; 4],
+		at: Point<f32>,
+		limit: Option<f32>,
+	) {
+		let [w, h] = size;
+		let out = self.layout_child(
+			tid(node),
+			request(
+				RunMode::PerformLayout,
+				Size { width: Some(w), height: Some(h) },
+				Size { width: limit, height: None },
+				Size { width: AvailableSpace::Definite(w), height: AvailableSpace::Definite(h) },
+			),
+			Bfc::Own,
+		);
+		let cs = computed(self.doc, node);
+		let b = edges(&cs, BORDER, limit.unwrap_or(0.0));
+		let pd = edges(&cs, PADDING, limit.unwrap_or(0.0));
+		let data = &mut self.doc.nodes[node].layout.data;
+		data.placed = true;
+		data.unrounded = Layout {
+			location:            Point { x: at.x + m[3], y: at.y + m[0] },
+			size:                Size { width: w, height: h },
+			scrollable_overflow: out.scrollable_overflow,
+			border:              Rect { top: b[0], right: b[1], bottom: b[2], left: b[3] },
+			padding:             Rect { top: pd[0], right: pd[1], bottom: pd[2], left: pd[3] },
+			margin:              Rect { top: m[0], right: m[1], bottom: m[2], left: m[3] },
+		};
+		self.wrote(tid(node));
+	}
+
 	/// Baseline of laid-out atomic inline box `node` from its border-box top
 	/// (`None` = bottom margin edge): inline-flex/grid use their first baseline
 	/// (Flexbox §8.5, Grid §9.3); inline-block the baseline of its last line box
@@ -453,7 +576,7 @@ impl Tree<'_> {
 				},
 				Ref::Node(c) => {
 					let d = &self.doc.nodes[c].layout.data;
-					if d.absolute || d.kind == Kind::Hidden {
+					if d.absolute || d.kind == Kind::Hidden || is_float(d) {
 						continue;
 					}
 					let own = match d.kind {
@@ -470,10 +593,60 @@ impl Tree<'_> {
 	}
 }
 
+/// The floats an inline formatting context is laid out around, as the text
+/// layout asks for them ([`text::Exclusions`]): its block formatting
+/// context's floats seen from the anonymous box, whose content origin the
+/// paragraph's is, and the floats among its content.
+struct Around<'f, 'a> {
+	/// The block formatting context's floats.
+	floats: &'f mut Floats<'a>,
+	/// The paragraph's width.
+	width:  f32,
+	/// The floats among the content.
+	boxes:  &'f [FloatBox],
+	/// Each float placed: its index in `boxes` and margin box's top-left.
+	placed: Vec<(usize, Point<f32>)>,
+}
+
+impl text::Exclusions for Around<'_, '_> {
+	fn band(&mut self, y: f32, height: f32) -> (f32, f32) {
+		let (left, right) = self.floats.band(y, height, 0.0, self.width);
+		(left, (right - left).max(0.0))
+	}
+
+	fn below(&mut self, y: f32, height: f32) -> Option<f32> {
+		self.floats.next_edge(y, height)
+	}
+
+	fn place(&mut self, span: u32, y: f32, room: Option<f32>) -> bool {
+		let Some(index) = self.boxes.iter().position(|f| f.span == span) else {
+			return true;
+		};
+		let float = &self.boxes[index];
+		let size = float.outer();
+		if room.is_some_and(|room| size.width > room + 1.0 / 128.0) {
+			return false;
+		}
+		let at = self
+			.floats
+			.place(float.side, size, y, 0.0, self.width, float.clear);
+		self.placed.push((index, at));
+		true
+	}
+}
+
 /// Measures (and on full layout, places) anonymous box `k` (out of line:
-/// see `Tree::leaf`).
+/// see `Tree::leaf`). In its parent's block formatting context (`bfc`) its
+/// lines go beside the context's floats and the floats among its content
+/// are placed in it; as a formatting context of its own (an anonymous flex
+/// or grid item) it contains them.
 #[inline(never)]
-pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> LayoutOutput {
+pub(super) fn measure(
+	tree: &mut Tree<'_>,
+	k: AnonKey,
+	inputs: LayoutInput,
+	bfc: Bfc<'_>,
+) -> LayoutOutput {
 	{
 		let doc = &mut *tree.doc;
 		let a = &mut doc.layout.anon[k];
@@ -503,6 +676,20 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 		a.atomics[i].size = size;
 		a.atomics[i].margin = margin;
 	}
+	for i in 0..tree.doc.layout.anon[k].floats.len() {
+		let float = tree.doc.layout.anon[k].floats[i];
+		let (size, margin) = tree.float_box(float.node, limit);
+		let a = &mut tree.doc.layout.anon[k];
+		a.floats[i].size = size;
+		a.floats[i].margin = margin;
+		let outer = a.floats[i].outer().width;
+		if let text::InlineItem::Float { width, .. } = &mut a.items[float.item]
+			&& *width != outer
+		{
+			*width = outer;
+			changed = true;
+		}
+	}
 	let doc = &mut *tree.doc;
 	let a = &mut doc.layout.anon[k];
 	if changed {
@@ -530,73 +717,95 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 	{
 		index = a.paragraph_at(&mut doc.fonts, Some(width));
 	}
-	let p = &a.results[index].1;
-	let height = known.height.unwrap_or(p.height);
+	// Content holding floats, or beside its formatting context's floats, is
+	// laid out around them, for this context alone (no cached paragraph).
+	let own = matches!(bfc, Bfc::Own);
+	let beside = matches!(&bfc, Bfc::Parent(floats) if floats.reaches_below(0.0));
+	let around = if a.floats.is_empty() && !beside {
+		None
+	} else {
+		let mut context = FloatContext::new();
+		let mut floats = match bfc {
+			Bfc::Parent(floats) => floats,
+			Bfc::Own => context.view(),
+		};
+		let shaped = a
+			.shaped
+			.get_or_insert_with(|| text::shape(&mut doc.fonts, &a.items, &a.para));
+		let mut exclusions =
+			Around { floats: &mut floats, width, boxes: &a.floats, placed: Vec::new() };
+		let paragraph =
+			text::layout_around(&mut doc.fonts, shaped, &a.items, width, &a.para, &mut exclusions);
+		let placed = exclusions.placed;
+		// A formatting context root contains its floats (CSS 2.1 §10.6.7).
+		let bottom = if own { floats.bottom() } else { None };
+		Some((paragraph, placed, bottom))
+	};
+	let p = around
+		.as_ref()
+		.map_or(&a.results[index].1, |(paragraph, ..)| paragraph);
+	let mut overflow = Rect { left: 0.0, right: p.width, top: 0.0, bottom: p.height };
+	let floats_bottom = if let Some((_, placed, bottom)) = &around {
+		for &(i, at) in placed {
+			let f = &a.floats[i];
+			overflow.right = overflow.right.max(at.x + f.margin[3] + f.size[0]);
+			overflow.bottom = overflow.bottom.max(at.y + f.margin[0] + f.size[1]);
+		}
+		bottom.unwrap_or(0.0)
+	} else {
+		0.0
+	};
+	let height = known.height.unwrap_or_else(|| p.height.max(floats_bottom));
 	let output = LayoutOutput {
 		margins_can_collapse_through: p.lines.is_empty() && height == 0.0,
-		..LayoutOutput::from_sizes_and_baselines(
-			Size { width, height },
-			Rect { left: 0.0, right: p.width, top: 0.0, bottom: p.height },
-			Baselines {
-				first: p.lines.first().map(|l| l.baseline),
-				last:  p.lines.last().map(|l| l.baseline),
-			},
-		)
+		..LayoutOutput::from_sizes_and_baselines(Size { width, height }, overflow, Baselines {
+			first: p.lines.first().map(|l| l.baseline),
+			last:  p.lines.last().map(|l| l.baseline),
+		})
 	};
 	if inputs.run_mode == RunMode::PerformLayout {
 		if a.paragraph != *p {
 			a.paragraph = p.clone();
 			a.fresh = true;
 		}
-		// The boxes on the lines, each where its line put it. They are laid
-		// out once the paragraph is let go of: their layout takes the tree.
-		let mut placements: Vec<(Atomic, f32, f32)> = Vec::new();
+		// The boxes on the lines, each where its line put it, and the floats
+		// where they went. They are laid out once the paragraph is let go of:
+		// their layout takes the tree.
+		let mut placements: Vec<Placed> = Vec::new();
 		for atomic in &a.atomics {
 			doc.nodes[atomic.node].layout.data.placed = false;
+		}
+		for float in &a.floats {
+			doc.nodes[float.node].layout.data.placed = false;
 		}
 		if !a.atomics.is_empty() {
 			for line in &a.paragraph.lines {
 				for placed in &line.boxes {
 					let node = a.spans[placed.span as usize];
 					if let Some(atomic) = a.atomics.iter().find(|at| at.node == node) {
-						placements.push((*atomic, placed.x, placed.y));
+						placements.push(Placed {
+							node,
+							size: atomic.size,
+							margin: atomic.margin,
+							at: Point { x: placed.x, y: placed.y },
+						});
 					}
 				}
 			}
 		}
-		for (atomic, x, y) in placements {
-			let node = atomic.node;
-			let [w, h] = atomic.size;
-			let m = atomic.margin;
-			let out = tree.layout_child(
-				tid(node),
-				request(
-					RunMode::PerformLayout,
-					Size { width: Some(w), height: Some(h) },
-					Size { width: limit, height: None },
-					Size { width: AvailableSpace::Definite(w), height: AvailableSpace::Definite(h) },
-				),
-				Bfc::Own,
-			);
-			let cs = computed(tree.doc, node);
-			let b = edges(&cs, BORDER, limit.unwrap_or(0.0));
-			let pd = edges(&cs, PADDING, limit.unwrap_or(0.0));
-			let data = &mut tree.doc.nodes[node].layout.data;
-			data.placed = true;
-			data.unrounded = Layout {
-				location:            Point { x: x + m[3], y: y + m[0] },
-				size:                Size { width: w, height: h },
-				scrollable_overflow: out.scrollable_overflow,
-				border:              Rect { top: b[0], right: b[1], bottom: b[2], left: b[3] },
-				padding:             Rect {
-					top:    pd[0],
-					right:  pd[1],
-					bottom: pd[2],
-					left:   pd[3],
-				},
-				margin:              Rect { top: m[0], right: m[1], bottom: m[2], left: m[3] },
-			};
-			tree.wrote(tid(node));
+		if let Some((_, placed, _)) = &around {
+			for &(i, at) in placed {
+				let float = &a.floats[i];
+				placements.push(Placed {
+					node: float.node,
+					size: float.size,
+					margin: float.margin,
+					at,
+				});
+			}
+		}
+		for p in placements {
+			tree.place_in_ifc(p.node, p.size, p.margin, p.at, limit);
 		}
 	}
 	output

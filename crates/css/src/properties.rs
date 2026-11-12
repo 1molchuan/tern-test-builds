@@ -315,6 +315,8 @@ properties! {
 	longhands {
 		Display => "display", "inline", false, false, Layout;
 		Position => "position", "static", false, false, Layout;
+		Float => "float", "none", false, false, Layout;
+		Clear => "clear", "none", false, false, Layout;
 		Top => "top", "auto", false, true, Layout;
 		Right => "right", "auto", false, true, Layout;
 		Bottom => "bottom", "auto", false, true, Layout;
@@ -1161,6 +1163,8 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 	match property {
 		P::Display => kw(input, DISPLAY),
 		P::Position => kw(input, &[K::Static, K::Relative, K::Absolute, K::Fixed, K::Sticky]),
+		P::Float => kw(input, &[K::None, K::Left, K::Right]),
+		P::Clear => kw(input, &[K::None, K::Left, K::Right, K::Both]),
 		P::Top | P::Right | P::Bottom | P::Left => length_or(input, &[K::Auto], false),
 		P::Width | P::Height | P::MinWidth | P::MinHeight | P::FlexBasis => {
 			length_or(input, &[K::Auto, K::MinContent, K::MaxContent, K::Content], false)

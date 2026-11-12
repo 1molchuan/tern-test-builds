@@ -365,6 +365,8 @@ comma-separated list.
 | --- | --- | --- | --- | --- |
 | `display` | `none` `block` `inline` `inline-block` `flex` `inline-flex` `grid` `inline-grid` `contents` `list-item` `flow-root` `table` `table-row` `table-cell` `table-row-group` `table-header-group` `-webkit-box` `-webkit-inline-box` | `inline` | no | no |
 | `position` | `static` `relative` `absolute` `fixed` `sticky` | `static` | no | no |
+| `float` | `none` `left` `right` | `none` | no | no |
+| `clear` | `none` `left` `right` `both` | `none` | no | no |
 | `top` | `auto` \| `<length-percentage>` | `auto` | no | yes |
 | `right` | same as `top` | `auto` | no | yes |
 | `bottom` | same as `top` | `auto` | no | yes |
@@ -712,8 +714,8 @@ edge kept in full ink, so a color emoji reads like line art.
 
 ### Layout
 
-Layout supports block (with margin collapsing), inline formatting (text, `inline`, `inline-block`), flex, grid,
-tables, list items and absolute, fixed and sticky positioning.
+Layout supports block (with margin collapsing and floats), inline formatting (text, `inline`, `inline-block`), flex,
+grid, tables, list items and absolute, fixed and sticky positioning.
 
 | `display` | Lays out as |
 | --- | --- |
@@ -726,8 +728,17 @@ tables, list items and absolute, fixed and sticky positioning.
 | `contents` | No box; children take its place |
 | `none` | Not rendered |
 
-The root, flex and grid items, and absolutely or fixed positioned boxes are blockified (`inline` → `block`,
+The root, flex and grid items, floats, and absolutely or fixed positioned boxes are blockified (`inline` → `block`,
 `inline-flex` → `flex`, …). `position: sticky` applies its insets at paint time.
+
+`float: left | right` takes a child of a block container, or a box among its inline content, out of the flow to that
+side, as CSS 2.1 places floats: as high as the floats before it and the line it sits on let it, beside earlier floats
+when it fits. A float with `width: auto` shrinks to fit its content. Line boxes beside floats are shortened (a line no
+word fits beside moves below them), and a box that starts a formatting context (`flow-root`, `overflow` other than
+`visible`, flex, grid and table boxes) goes beside the floats, narrowed, or below them; other blocks ignore them.
+`clear` moves a block below the earlier left, right or all floats. A box that starts a formatting context grows to
+contain its floats; other blocks do not. Absolutely positioned boxes and flex and grid items do not float. Floats paint
+in document order with their siblings.
 
 `content-visibility: auto` on a block, flex, grid or table box lays out, paints and exposes its contents only while
 they are near the part of the window its scroll containers show (within one such extent on each side), hold focus, or
@@ -898,7 +909,7 @@ scoped sheet:
 - No `revert`/`revert-layer`; `all` takes only `inherit`, `initial`, `unset`.
 - Missing properties include `text-shadow`, `text-indent`, `word-spacing`, `aspect-ratio`, `object-position`,
   `border-spacing`, `grid-template-areas`, `grid-auto-*`, `grid-area`, `grid-column-start` and
-  the other line longhands, `place-self`, `float`, `clear`, `background-attachment` (the `background` shorthand
+  the other line longhands, `place-self`, `background-attachment` (the `background` shorthand
   drops its keywords), `font-variant` (except `font-variant-numeric`), `font-feature-settings`,
   `text-underline-offset`, `resize`, `accent-color`, `appearance`, `counter-*`, `quotes`, `transition-behavior`,
   `animation-composition`, and every logical property (`margin-inline`, `padding-block`, `inset-inline-start`, …).

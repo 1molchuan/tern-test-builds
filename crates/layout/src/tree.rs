@@ -3,6 +3,7 @@
 //! the geometry written for each box ([`Layout`]).
 
 use crate::{
+	float::Floats,
 	geometry::{AbsoluteAxis, Line, Point, Rect, Size},
 	style::{AvailableSpace, Calc, Style},
 };
@@ -24,14 +25,27 @@ impl From<NodeId> for u64 {
 }
 
 /// Whether a block container lays out inside its parent's block formatting
-/// context (a block child of a block container, whose margins can collapse
-/// with its parent's) or establishes its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bfc {
+/// context or establishes its own.
+///
+/// A block child of a block container takes part in its parent's: its
+/// margins can collapse with the parent's and it shares the parent's floats.
+#[derive(Debug)]
+pub enum Bfc<'a> {
 	/// The box is the root of its formatting context.
 	Own,
-	/// The box takes part in its parent's block formatting context.
-	Parent,
+	/// The box takes part in its parent's block formatting context, whose
+	/// floats it sees from its border box.
+	Parent(Floats<'a>),
+}
+
+impl Bfc<'_> {
+	/// The same formatting context, borrowed for one more request.
+	pub const fn reborrow(&mut self) -> Bfc<'_> {
+		match self {
+			Bfc::Own => Bfc::Own,
+			Bfc::Parent(floats) => Bfc::Parent(floats.at(Point::ZERO)),
+		}
+	}
 }
 
 /// The host's tree of boxes, laid out by [`crate::root`] and the algorithm
@@ -53,8 +67,14 @@ pub trait LayoutTree {
 	fn set_layout(&mut self, node: NodeId, layout: &Layout);
 
 	/// Lays out or measures `node` for `input`: `bfc` is [`Bfc::Parent`] only
-	/// for in-flow block children of a block container.
-	fn layout_child(&mut self, node: NodeId, input: LayoutInput, bfc: Bfc) -> LayoutOutput;
+	/// for in-flow block children of a block container (anonymous boxes of
+	/// inline content included).
+	///
+	/// A layout behind a [`crate::Cache`] that took part in its parent's
+	/// floats ([`crate::Floats::used_since`]) answers that context alone:
+	/// it is not stored, and a request whose floats reach the box
+	/// ([`crate::Floats::reaches_below`]) is not answered from the cache.
+	fn layout_child(&mut self, node: NodeId, input: LayoutInput, bfc: Bfc<'_>) -> LayoutOutput;
 
 	/// Empties `node`'s layout cache ([`crate::hidden`] lays a subtree out as
 	/// nothing).

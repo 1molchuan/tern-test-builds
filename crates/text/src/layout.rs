@@ -210,6 +210,17 @@ pub enum InlineItem {
 		/// Caller's span id.
 		span:  u32,
 	},
+	/// A float among the content (CSS 2.1 §9.5): it takes no room on its
+	/// line; the [`Exclusions`] a paragraph is laid out around
+	/// ([`layout_around`]) place it when line breaking reaches it, and
+	/// shorten the lines beside it. Its margin-box `width` counts in the
+	/// paragraph's intrinsic widths, as an unbreakable piece of its own.
+	Float {
+		/// Margin-box width in CSS px.
+		width: f32,
+		/// Caller's span id, which [`Exclusions::place`] names.
+		span:  u32,
+	},
 }
 
 /// A laid-out inline formatting context.
@@ -217,7 +228,8 @@ pub enum InlineItem {
 pub struct Paragraph {
 	/// Line boxes, top to bottom.
 	pub lines:       Vec<Line>,
-	/// Widest line (excluding hanging spaces).
+	/// Widest line (excluding hanging spaces); laid out around floats
+	/// ([`layout_around`]), the furthest right a line's content reaches.
 	pub width:       f32,
 	/// Sum of line heights.
 	pub height:      f32,
@@ -405,6 +417,8 @@ enum Kind {
 	EdgeStart,
 	/// End edge of an inline element (glued to what precedes).
 	EdgeEnd,
+	/// A float: no room on its line, placed by the [`Exclusions`].
+	Float,
 }
 
 /// A grapheme cluster (or box) of the processed paragraph text.
@@ -537,17 +551,17 @@ impl std::fmt::Debug for Shaped {
 }
 
 impl Shaped {
-	/// Takes the sizes of the atomic boxes in `items`, the items this was
-	/// shaped from but for those sizes: what shaping `items` again gives,
-	/// without shaping their text (a box's size feeds only its own cluster
-	/// and line-box extents).
+	/// Takes the sizes of the atomic boxes and floats in `items`, the items
+	/// this was shaped from but for those sizes: what shaping `items` again
+	/// gives, without shaping their text (a box's size feeds only its own
+	/// cluster and line-box extents).
 	pub fn resize_boxes(&mut self, items: &[InlineItem]) {
 		let prepared = &mut self.0;
 		for cluster in &mut prepared.clusters {
-			if cluster.kind == Kind::Box
-				&& let InlineItem::Box { width, .. } = &items[cluster.item as usize]
-			{
-				cluster.width = *width;
+			match (cluster.kind, &items[cluster.item as usize]) {
+				(Kind::Box, InlineItem::Box { width, .. })
+				| (Kind::Float, InlineItem::Float { width, .. }) => cluster.width = *width,
+				_ => {},
 			}
 		}
 		for (info, item) in prepared.items.iter_mut().zip(items) {
@@ -605,8 +619,86 @@ pub fn layout_shaped(
 		.map_or(lines.len(), |n| lines.len().min(n as usize));
 	let clamped = kept < lines.len();
 	lines.truncate(kept);
-	prepared.build(fonts, items, &lines, max_width, para, clamped, min_content, max_content)
+	prepared.build(fonts, items, &lines, max_width, para, clamped, (min_content, max_content), None)
 }
+
+/// The floats beside a paragraph, as [`layout_around`] asks for them.
+///
+/// The room its lines get beside the floats of the block formatting context
+/// it is laid out in, and the placement of the floats among its content
+/// (CSS 2.1 §9.5). Every length is in CSS px from the paragraph's top-left
+/// corner.
+pub trait Exclusions {
+	/// The free inline extent `(left, width)` for a line box whose top is
+	/// at `y` and that is `height` tall: the paragraph's width but what the
+	/// floats beside the line take.
+	fn band(&mut self, y: f32, height: f32) -> (f32, f32);
+
+	/// The nearest bottom edge below `y` of the floats beside the band
+	/// `[y, y + height)`; `None` when no float is beside it. A line whose
+	/// content does not fit beside them moves down there.
+	fn below(&mut self, y: f32, height: f32) -> Option<f32>;
+
+	/// Places the float of [`InlineItem::Float`] `span`, which line breaking
+	/// met on the line whose top is at `y`. `room` is what the line has
+	/// left beside its content: the float goes on the line only when it
+	/// fits there. `None` places it at `y` whatever room the line has (the
+	/// line holds nothing yet, or the float waited for the line to end).
+	/// Returns whether it placed the float; one it did not place is placed
+	/// below the line once the line is broken.
+	fn place(&mut self, span: u32, y: f32, room: Option<f32>) -> bool;
+}
+
+/// [`layout_shaped`] of a paragraph `width` wide whose lines go beside the
+/// floats of `exclusions`.
+///
+/// Each line box is shortened to the band the floats leave it (a line no
+/// content fits beside them moves below them),
+/// and the [`InlineItem::Float`]s among the content are placed as line
+/// breaking reaches them. Lines align in their bands; empty lines (floats
+/// and collapsible spaces alone) give no line box. Lines are not balanced
+/// (`text-wrap: balance` breaks greedily) and `text-fit` scales them to
+/// `width`.
+pub fn layout_around(
+	fonts: &mut FontSystem,
+	shaped: &Shaped,
+	items: &[InlineItem],
+	width: f32,
+	para: &ParagraphStyle,
+	exclusions: &mut dyn Exclusions,
+) -> Paragraph {
+	let _span = tracing::trace_span!("text_layout_around", count = items.len()).entered();
+	let prepared = &shaped.0;
+	let wraps = matches!(para.white_space, WhiteSpace::Normal | WhiteSpace::PreWrap);
+	let mut lines = Vec::new();
+	let mut bands = Vec::new();
+	prepared.break_around(wraps, para.break_anywhere, exclusions, &mut lines, &mut bands);
+	let intrinsic = prepared.intrinsic(para.break_anywhere);
+	let kept = para
+		.line_clamp
+		.map_or(lines.len(), |n| lines.len().min(n as usize));
+	let clamped = kept < lines.len();
+	lines.truncate(kept);
+	bands.truncate(kept);
+	prepared.build(fonts, items, &lines, Some(width), para, clamped, intrinsic, Some(&bands))
+}
+
+/// Where a line laid out around floats goes ([`Prepared::break_around`]).
+#[derive(Clone, Copy, Debug)]
+struct Band {
+	/// Top edge from the paragraph top.
+	y:     f32,
+	/// Left edge of the room the floats leave.
+	left:  f32,
+	/// Width of that room.
+	width: f32,
+	/// The line holds only floats and collapsible spaces: no line box.
+	empty: bool,
+}
+
+/// Most times a line beside floats is broken again at one height because
+/// its line box came out taller than the band it was broken in.
+const MAX_BAND_TRIES: u32 = 4;
 
 /// Splits the half-leading of `line_height` above/below like `LayoutNG`
 /// (`CalculateLeadingSpace`: the ascent side gets the floored half).
@@ -659,9 +751,9 @@ impl Prepared {
 					map.extend([0; 3]);
 					prev_space = false;
 				},
-				// Edges are absent from the text so break opportunities are
-				// computed as if they were not there.
-				InlineItem::Edge { .. } => {},
+				// Edges and floats are absent from the text so break
+				// opportunities are computed as if they were not there.
+				InlineItem::Edge { .. } | InlineItem::Float { .. } => {},
 			}
 			ranges.push(start..text.len());
 		}
@@ -705,7 +797,9 @@ impl Prepared {
 					align,
 					..ItemInfo::default()
 				},
-				&InlineItem::Edge { span, .. } => ItemInfo { span, ..ItemInfo::default() },
+				&(InlineItem::Edge { span, .. } | InlineItem::Float { span, .. }) => {
+					ItemInfo { span, ..ItemInfo::default() }
+				},
 			});
 		}
 
@@ -727,6 +821,19 @@ impl Prepared {
 					brk:    Break::None,
 					level:  0,
 					white:  false,
+				}),
+				&InlineItem::Float { width, .. } => clusters.push(Cluster {
+					item: index as u32,
+					start: range.start as u32,
+					end: range.start as u32,
+					orig: (0, 1),
+					width,
+					glyphs: (0, 0),
+					run: u32::MAX,
+					kind: Kind::Float,
+					brk: Break::None,
+					level: 0,
+					white: false,
 				}),
 				&InlineItem::Edge { width, start, .. } => clusters.push(Cluster {
 					item: index as u32,
@@ -1017,13 +1124,16 @@ impl Prepared {
 		matches!(cluster.kind, Kind::Text | Kind::Space)
 	}
 
-	/// Advance of `cluster` at line position `x`.
+	/// Advance of `cluster` at line position `x` (a float takes none: its
+	/// width is for intrinsic sizes).
 	fn advance(&self, cluster: &Cluster, x: f32) -> f32 {
-		if cluster.kind == Kind::Tab {
-			let info = &self.items[cluster.item as usize];
-			tab_advance(info.tab, info.space, x)
-		} else {
-			cluster.width
+		match cluster.kind {
+			Kind::Tab => {
+				let info = &self.items[cluster.item as usize];
+				tab_advance(info.tab, info.space, x)
+			},
+			Kind::Float => 0.0,
+			_ => cluster.width,
 		}
 	}
 
@@ -1051,58 +1161,232 @@ impl Prepared {
 		let count = self.clusters.len();
 		let available = width.unwrap_or(f32::INFINITY);
 		let wraps = width.is_some();
-		let collapse = self.collapses();
 		let mut start = 0;
 		while start < count {
-			let mut x = 0.0;
-			// Advance of collapsible spaces since the last visible cluster: they
-			// vanish if the line ends after the end edges that follow them.
-			let mut pending = 0.0;
-			let mut last_break = None;
-			let mut index = start;
-			let end = loop {
-				if index >= count {
-					break count;
-				}
-				let cluster = &self.clusters[index];
-				if cluster.kind == Kind::Newline {
-					break index + 1;
-				}
-				let advance = self.advance(cluster, x);
-				let fit_x = if collapse && cluster.kind == Kind::EdgeEnd {
-					x - pending
-				} else {
-					x
-				};
-				if wraps
-					&& index > start
-					&& !self.hangs(cluster)
-					&& fit_x + advance > available + EPSILON
-				{
-					if let Some(at) = last_break {
-						break at;
-					}
-					if break_anywhere {
-						break self.glued_break(start, index);
-					}
-				}
-				x += advance;
-				if self.hangs(cluster) {
-					pending += advance;
-				} else if cluster.kind != Kind::EdgeEnd {
-					pending = 0.0;
-				}
-				if cluster.brk == Break::Mandatory && cluster.kind != Kind::Box {
-					break index + 1;
-				}
-				if wraps && cluster.brk == Break::Allowed {
-					last_break = Some(index + 1);
-				}
-				index += 1;
-			};
+			let end = self.break_line(start, available, wraps, break_anywhere, |_, _| None);
 			out.push(start..end);
 			start = end;
 		}
+	}
+
+	/// Greedy breaking of the line starting at cluster `start` in
+	/// `available` width (soft wraps only when `wraps`); returns where the
+	/// next line starts. A float met on the way goes to `float` with the
+	/// width the line's content takes so far: the line's width once the
+	/// float is beside it, when it changed.
+	fn break_line(
+		&self,
+		start: usize,
+		available: f32,
+		wraps: bool,
+		break_anywhere: bool,
+		mut float: impl FnMut(usize, f32) -> Option<f32>,
+	) -> usize {
+		let count = self.clusters.len();
+		let collapse = self.collapses();
+		let mut available = available;
+		let mut x = 0.0;
+		// Advance of collapsible spaces since the last visible cluster: they
+		// vanish if the line ends after the end edges that follow them.
+		let mut pending = 0.0;
+		let mut last_break = None;
+		let mut index = start;
+		loop {
+			if index >= count {
+				return count;
+			}
+			let cluster = &self.clusters[index];
+			if cluster.kind == Kind::Newline {
+				return index + 1;
+			}
+			if cluster.kind == Kind::Float {
+				if let Some(width) = float(index, x - pending) {
+					available = width;
+				}
+				index += 1;
+				continue;
+			}
+			let advance = self.advance(cluster, x);
+			let fit_x = if collapse && cluster.kind == Kind::EdgeEnd {
+				x - pending
+			} else {
+				x
+			};
+			if wraps && index > start && !self.hangs(cluster) && fit_x + advance > available + EPSILON
+			{
+				if let Some(at) = last_break {
+					return at;
+				}
+				if break_anywhere {
+					return self.glued_break(start, index);
+				}
+			}
+			x += advance;
+			if self.hangs(cluster) {
+				pending += advance;
+			} else if cluster.kind != Kind::EdgeEnd {
+				pending = 0.0;
+			}
+			if cluster.brk == Break::Mandatory && cluster.kind != Kind::Box {
+				return index + 1;
+			}
+			if wraps && cluster.brk == Break::Allowed {
+				last_break = Some(index + 1);
+			}
+			index += 1;
+		}
+	}
+
+	/// Greedy line breaking around the floats of `exclusions` into `out`,
+	/// each line's band into `bands` (soft wraps only when `wraps`). A line
+	/// is broken in the band at its top, again in the band over its line
+	/// box's height when that is narrower, and moves below the floats when
+	/// its content fits nowhere beside them. Floats are placed as line
+	/// breaking reaches them: beside the line when they fit there, else
+	/// below it.
+	fn break_around(
+		&self,
+		wraps: bool,
+		break_anywhere: bool,
+		exclusions: &mut dyn Exclusions,
+		out: &mut Vec<Range<usize>>,
+		bands: &mut Vec<Band>,
+	) {
+		let count = self.clusters.len();
+		let strut = self
+			.first_text
+			.map_or(0.0, |index| self.items[index].above + self.items[index].below);
+		let collapse = self.collapses();
+		let available = |width: f32| if wraps { width } else { f32::INFINITY };
+		let mut xs = Vec::new();
+		// The floats placed, and those met on the line being broken that wait
+		// for its end.
+		let mut placed: Vec<usize> = Vec::new();
+		let mut waiting: Vec<usize> = Vec::new();
+		let mut y = 0.0f32;
+		let mut start = 0;
+		while start < count {
+			let mut height = strut;
+			let mut tries = 0;
+			loop {
+				waiting.clear();
+				let (mut left, mut width) = exclusions.band(y, height);
+				let end =
+					self.break_line(start, available(width), wraps, break_anywhere, |index, used| {
+						if placed.contains(&index) {
+							return None;
+						}
+						let span = self.items[self.clusters[index].item as usize].span;
+						let room = (used > EPSILON).then_some(width - used);
+						if exclusions.place(span, y, room) {
+							placed.push(index);
+							(left, width) = exclusions.band(y, height);
+							Some(available(width))
+						} else {
+							waiting.push(index);
+							None
+						}
+					});
+				let range = start..end;
+				let (content_end, drawn_end, newline) = self.line_ends(&range);
+				let empty = !newline
+					&& self.clusters[range.clone()].iter().all(|cluster| {
+						cluster.kind == Kind::Float || (collapse && cluster.kind == Kind::Space)
+					});
+				let (above, below) = if empty {
+					(0.0, 0.0)
+				} else {
+					self.extent(range.start..drawn_end, newline.then_some(content_end), 1.0, None)
+				};
+				let line_height = above + below;
+				// Content too wide for the room beside the floats moves below them.
+				if !empty
+					&& wraps
+					&& self.place(range.start, drawn_end, 1.0, &mut xs) > width + EPSILON
+					&& let Some(next) = exclusions.below(y, height.max(line_height))
+				{
+					y = next;
+					height = strut;
+					tries = 0;
+					continue;
+				}
+				// A line box taller than the band it was broken in may meet floats
+				// lower down: break it again in the band over its height.
+				if !empty && tries < MAX_BAND_TRIES && line_height > height + EPSILON {
+					let (taller_left, taller_width) = exclusions.band(y, line_height);
+					if taller_left > left + EPSILON || taller_width < width - EPSILON {
+						height = line_height;
+						tries += 1;
+						continue;
+					}
+				}
+				out.push(range);
+				bands.push(Band { y, left, width, empty });
+				y += line_height;
+				for &index in &waiting {
+					if index < end {
+						let span = self.items[self.clusters[index].item as usize].span;
+						exclusions.place(span, y, None);
+						placed.push(index);
+					}
+				}
+				start = end;
+				break;
+			}
+		}
+	}
+
+	/// The line-box extent `(above, below)` the baseline of a line drawing
+	/// clusters `range`, its forced break at cluster `newline` and an
+	/// ellipsis in item `ellipsis`'s style: the paragraph's strut, glyph
+	/// runs and boxes, text scaled `scale` times by [`Fit`].
+	fn extent(
+		&self,
+		range: Range<usize>,
+		newline: Option<usize>,
+		scale: f32,
+		ellipsis: Option<usize>,
+	) -> (f32, f32) {
+		let (mut above, mut below) = self.first_text.map_or_default(|index| {
+			let info = &self.items[index];
+			info.scaled((info.above, info.below), scale)
+		});
+		let mut include = |info: (f32, f32)| {
+			above = above.max(info.0);
+			below = below.max(info.1);
+		};
+		for cluster in &self.clusters[range.clone()] {
+			let info = &self.items[cluster.item as usize];
+			if cluster.kind != Kind::Box && cluster.run != u32::MAX {
+				let run = &self.runs[cluster.run as usize];
+				include(info.scaled((run.above, run.below), scale));
+			} else if info.align == BoxAlign::Baseline {
+				include((info.above, info.below));
+			}
+		}
+		if let Some(at) = newline {
+			let info = &self.items[self.clusters[at].item as usize];
+			include(info.scaled((info.above, info.below), scale));
+		}
+		if let Some(item) = ellipsis {
+			let info = &self.items[item];
+			include((info.above, info.below));
+		}
+		// A `top`/`bottom` box taller than the line grows it away from the
+		// edge it hangs on (Blink's `NGLineBoxFragmentBuilder`).
+		for cluster in &self.clusters[range] {
+			let info = &self.items[cluster.item as usize];
+			let extra = info.above + info.below - (above + below);
+			if cluster.kind != Kind::Box || extra <= 0.0 {
+				continue;
+			}
+			match info.align {
+				BoxAlign::Baseline => {},
+				BoxAlign::Top => below += extra,
+				BoxAlign::Bottom => above += extra,
+			}
+		}
+		(above, below)
 	}
 
 	/// Pen positions of clusters `start..end` into `xs` (one entry more than
@@ -1113,7 +1397,9 @@ impl Prepared {
 	fn place(&self, start: usize, end: usize, scale: f32, xs: &mut Vec<f32>) -> f32 {
 		let mut tail = end;
 		if self.collapses() {
-			while tail > start && matches!(self.clusters[tail - 1].kind, Kind::Space | Kind::EdgeEnd) {
+			while tail > start
+				&& matches!(self.clusters[tail - 1].kind, Kind::Space | Kind::EdgeEnd | Kind::Float)
+			{
 				tail -= 1;
 			}
 		}
@@ -1138,6 +1424,15 @@ impl Prepared {
 		width
 	}
 
+	/// Margin-box width of the floats among clusters `range`.
+	fn floats_width(&self, range: Range<usize>) -> f32 {
+		self.clusters[range]
+			.iter()
+			.filter(|cluster| cluster.kind == Kind::Float)
+			.map(|cluster| cluster.width)
+			.sum()
+	}
+
 	/// Width of line `range` laid out from x = 0, excluding trailing hanging
 	/// spaces.
 	fn measure(&self, range: Range<usize>, xs: &mut Vec<f32>) -> f32 {
@@ -1160,7 +1455,10 @@ impl Prepared {
 		}
 		let mut drawn_end = content_end;
 		if self.collapses() {
-			while drawn_end > range.start && self.clusters[drawn_end - 1].kind == Kind::Space {
+			// Floats draw nothing: spaces before one at the end collapse too.
+			while drawn_end > range.start
+				&& matches!(self.clusters[drawn_end - 1].kind, Kind::Space | Kind::Float)
+			{
 				drawn_end -= 1;
 			}
 		}
@@ -1214,9 +1512,10 @@ impl Prepared {
 		let mut lines = Vec::new();
 		self.break_lines(None, false, &mut lines);
 		let mut xs = Vec::new();
+		// Floats on a line sit beside its content.
 		let max = lines
 			.iter()
-			.map(|line| self.measure(line.clone(), &mut xs))
+			.map(|line| self.measure(line.clone(), &mut xs) + self.floats_width(line.clone()))
 			.fold(0.0, f32::max);
 		if !matches!(self.white_space, WhiteSpace::Normal | WhiteSpace::PreWrap) {
 			let max = ceil_layout_unit(max);
@@ -1232,6 +1531,11 @@ impl Prepared {
 			if cluster.kind == Kind::Newline {
 				min = min.max(segment).max(unit).max(lead);
 				(segment, pending, unit, lead) = (0.0, 0.0, 0.0, 0.0);
+				continue;
+			}
+			// A float is a piece of its own, beside whatever it interrupts.
+			if cluster.kind == Kind::Float {
+				min = min.max(cluster.width);
 				continue;
 			}
 			let advance = if cluster.kind == Kind::Tab {
@@ -1349,7 +1653,7 @@ impl Prepared {
 		let (mut x, mut visible) = (0.0f32, 0.0f32);
 		for index in segment.start..content_end {
 			let cluster = &self.clusters[index];
-			x += cluster.width;
+			x += self.advance(cluster, x);
 			if collapse && cluster.kind == Kind::EdgeEnd {
 				visible += cluster.width;
 			} else if !self.hangs(cluster) {
@@ -1534,8 +1838,11 @@ impl Prepared {
 		Some((cut, Ellipsis { run, item }))
 	}
 
-	/// Positions lines into a [`Paragraph`]; `clamped`: `line-clamp` cut lines
-	/// after the last of `lines`, which then ends in an ellipsis.
+	/// Positions lines into a [`Paragraph`] of `intrinsic` (min-content,
+	/// max-content) widths; `clamped`: `line-clamp` cut lines after the last
+	/// of `lines`, which then ends in an ellipsis. Laid out around floats,
+	/// each line goes in its band of `bands` (and an empty one gives no
+	/// line box); else lines stack from the top, `max_width` wide.
 	fn build(
 		&self,
 		fonts: &mut FontSystem,
@@ -1544,9 +1851,10 @@ impl Prepared {
 		max_width: Option<f32>,
 		para: &ParagraphStyle,
 		clamped: bool,
-		min_content: f32,
-		max_content: f32,
+		intrinsic: (f32, f32),
+		bands: Option<&[Band]>,
 	) -> Paragraph {
+		let (min_content, max_content) = intrinsic;
 		let first_strut = self
 			.first_text
 			.map(|index| (index, (self.items[index].above, self.items[index].below)));
@@ -1560,12 +1868,23 @@ impl Prepared {
 		};
 		let mut xs: Vec<f32> = Vec::new();
 		let mut y = 0.0f32;
+		// Each line box's band `(left, width)` when laid out around floats.
+		let mut line_bands: Vec<(f32, f32)> = Vec::new();
 		for (number, range) in lines.iter().enumerate() {
+			let band = bands.map(|bands| bands[number]);
+			if band.is_some_and(|band| band.empty) {
+				continue;
+			}
+			if let Some(band) = band {
+				y = band.y;
+				line_bands.push((band.left, band.width));
+			}
+			let limit = band.map_or(max_width, |band| Some(band.width));
 			let (content_end, mut drawn_end, newline) = self.line_ends(range);
 			let scale = scales.get(number).copied().unwrap_or(1.0);
 			let mut width = self.place(range.start, drawn_end, scale, &mut xs);
 
-			let overflows = para.ellipsis && max_width.is_some_and(|limit| width > limit + EPSILON);
+			let overflows = para.ellipsis && limit.is_some_and(|limit| width > limit + EPSILON);
 			let clamp_end = clamped && number + 1 == lines.len();
 			if clamp_end {
 				// The clamp ellipsis follows the last visible cluster.
@@ -1574,14 +1893,9 @@ impl Prepared {
 				}
 			}
 			let ellipsis = if (overflows || clamp_end)
-				&& let Some((cut, found)) = self.truncate(
-					fonts,
-					items,
-					range,
-					drawn_end,
-					&xs,
-					max_width.unwrap_or(f32::INFINITY),
-				) {
+				&& let Some((cut, found)) =
+					self.truncate(fonts, items, range, drawn_end, &xs, limit.unwrap_or(f32::INFINITY))
+			{
 				drawn_end = cut;
 				width = found.run.x + found.run.width;
 				Some(found)
@@ -1589,43 +1903,12 @@ impl Prepared {
 				None
 			};
 
-			let (mut above, mut below) =
-				first_strut.map_or_default(|(index, strut)| self.items[index].scaled(strut, scale));
-			let mut include = |info: (f32, f32)| {
-				above = above.max(info.0);
-				below = below.max(info.1);
-			};
-			for cluster in &self.clusters[range.start..drawn_end] {
-				let info = &self.items[cluster.item as usize];
-				if cluster.kind != Kind::Box && cluster.run != u32::MAX {
-					let run = &self.runs[cluster.run as usize];
-					include(info.scaled((run.above, run.below), scale));
-				} else if info.align == BoxAlign::Baseline {
-					include((info.above, info.below));
-				}
-			}
-			if newline {
-				let info = &self.items[self.clusters[content_end].item as usize];
-				include(info.scaled((info.above, info.below), scale));
-			}
-			if let Some(found) = &ellipsis {
-				let info = &self.items[found.item];
-				include((info.above, info.below));
-			}
-			// A `top`/`bottom` box taller than the line grows it away from the
-			// edge it hangs on (Blink's `NGLineBoxFragmentBuilder`).
-			for cluster in &self.clusters[range.start..drawn_end] {
-				let info = &self.items[cluster.item as usize];
-				let extra = info.above + info.below - (above + below);
-				if cluster.kind != Kind::Box || extra <= 0.0 {
-					continue;
-				}
-				match info.align {
-					BoxAlign::Baseline => {},
-					BoxAlign::Top => below += extra,
-					BoxAlign::Bottom => above += extra,
-				}
-			}
+			let (above, below) = self.extent(
+				range.start..drawn_end,
+				newline.then_some(content_end),
+				scale,
+				ellipsis.as_ref().map(|found| found.item),
+			);
 			let baseline = y + above;
 			let height = above + below;
 			let mut line = Line { y, height, baseline, width, ..Line::default() };
@@ -1657,6 +1940,10 @@ impl Prepared {
 				continue;
 			}
 			for (index, cluster) in self.clusters[range.start..drawn_end].iter().enumerate() {
+				// A float is no inline content: no caret stops at it.
+				if cluster.kind == Kind::Float {
+					continue;
+				}
 				let info = &self.items[cluster.item as usize];
 				let (top, bottom) = if cluster.kind == Kind::Box {
 					let top = box_top(info);
@@ -1747,13 +2034,28 @@ impl Prepared {
 		let container = max_width
 			.filter(|w| w.is_finite())
 			.unwrap_or(paragraph.width);
-		let offset_for = |width: f32| match para.align {
+		// Where a line `width` wide starts in a line box `room` wide.
+		let offset_for = |room: f32, width: f32| match para.align {
 			Align::Left => 0.0,
-			Align::Center => ((container - width) * 0.5).max(0.0),
-			Align::Right => (container - width).max(0.0),
+			Align::Center => ((room - width) * 0.5).max(0.0),
+			Align::Right => (room - width).max(0.0),
 		};
-		for (line, stops) in paragraph.lines.iter_mut().zip(&paragraph.line_stops) {
-			let offset = offset_for(line.width);
+		for (number, (line, stops)) in paragraph
+			.lines
+			.iter_mut()
+			.zip(&paragraph.line_stops)
+			.enumerate()
+		{
+			// A line beside floats starts at its band's left edge and aligns in
+			// the band; its content's right edge is the paragraph's width.
+			let offset = match line_bands.get(number) {
+				Some(&(left, room)) => {
+					let offset = left + offset_for(room, line.width);
+					paragraph.width = paragraph.width.max(offset + line.width);
+					offset
+				},
+				None => offset_for(container, line.width),
+			};
 			if offset == 0.0 {
 				continue;
 			}
@@ -1771,7 +2073,10 @@ impl Prepared {
 				stop.x1 += offset;
 			}
 		}
-		paragraph.empty_caret = (offset_for(0.0), first_strut.map_or_default(|(_, (a, b))| a + b));
+		let caret_x = line_bands
+			.first()
+			.map_or_else(|| offset_for(container, 0.0), |&(left, room)| left + offset_for(room, 0.0));
+		paragraph.empty_caret = (caret_x, first_strut.map_or_default(|(_, (a, b))| a + b));
 		paragraph
 	}
 
@@ -1845,6 +2150,9 @@ impl Prepared {
 		for &index in &order {
 			let index = index as usize;
 			let cluster = &clusters[index];
+			if cluster.kind == Kind::Float {
+				continue;
+			}
 			let info = &self.items[cluster.item as usize];
 			let (top, bottom) = if cluster.kind == Kind::Box {
 				let top = box_top(info, line);

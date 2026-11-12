@@ -402,6 +402,46 @@ pub enum Position {
 	Absolute,
 }
 
+/// `float` (CSS 2.1 §9.5.1). An absolutely positioned box never floats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Float {
+	/// In flow.
+	#[default]
+	None,
+	/// Out of flow, as far left and up as the floats before it let it go.
+	Left,
+	/// Out of flow, as far right and up as the floats before it let it go.
+	Right,
+}
+
+/// `clear` (CSS 2.1 §9.5.2): the earlier floats a box's top border edge
+/// goes below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Clear {
+	/// None.
+	#[default]
+	None,
+	/// Left floats.
+	Left,
+	/// Right floats.
+	Right,
+	/// Both sides' floats.
+	Both,
+}
+
+impl Clear {
+	/// Whether this clears floats on the left (`left`) or right side.
+	#[must_use]
+	pub const fn clears(self, left: bool) -> bool {
+		match self {
+			Self::None => false,
+			Self::Left => left,
+			Self::Right => !left,
+			Self::Both => true,
+		}
+	}
+}
+
 /// Self-alignment of items (`align-items`, `align-self`, `justify-items`,
 /// `justify-self`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -579,6 +619,12 @@ pub struct Style {
 	pub overflow:              Point<Overflow>,
 	/// In flow or absolutely positioned.
 	pub position:              Position,
+	/// `float`: a child of a block container taken out of the flow to one
+	/// side ([`crate::float`]); other containers ignore it.
+	pub float:                 Float,
+	/// `clear`: which earlier floats of its block formatting context a
+	/// block-level box goes below.
+	pub clear:                 Clear,
 	/// `left`, `right`, `top`, `bottom`: relative offsets in flow, the
 	/// containing-block insets of an absolute box.
 	pub inset:                 Rect<LengthAuto>,
@@ -636,6 +682,8 @@ impl Style {
 		box_sizing:            BoxSizing::ContentBox,
 		overflow:              Point { x: Overflow::Visible, y: Overflow::Visible },
 		position:              Position::Relative,
+		float:                 Float::None,
+		clear:                 Clear::None,
 		inset:                 Rect {
 			left:   LengthAuto::Auto,
 			right:  LengthAuto::Auto,

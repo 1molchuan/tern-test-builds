@@ -1,6 +1,6 @@
 //! Box layout: block, flex, grid, inline, table and positioned boxes.
 //!
-//! Block (with margin collapsing), flex, grid and absolute
+//! Block (with margin collapsing and floats), flex, grid and absolute
 //! positioning through `stencil-layout` over the document arena, plus
 //! inline formatting contexts (text runs and atomic inline boxes via
 //! [`crate::text`]), tables, list markers, replaced content, leaves sized by
@@ -15,8 +15,8 @@
 //! - an inline element (`display: inline`) has no box of its own: its content
 //!   is part of the nearest block ancestor's [`InlineLayout`] (the IFC root)
 //!   and its fragments come from [`InlineLayout::span_rects`]; atomic inline
-//!   boxes (inline-block/flex, `svg`, …) inside an IFC get `x`/`y` relative to
-//!   the IFC holder's border box;
+//!   boxes (inline-block/flex, `svg`, …) and floats inside an IFC get `x`/`y`
+//!   relative to the IFC holder's border box;
 //! - [`NodeLayout::inline`] is the node's own IFC; [`NodeLayout::anonymous`]
 //!   holds the IFCs of anonymous boxes the node owns (text directly in a
 //!   flex/grid container, inline runs between block children). Both kinds have
@@ -62,7 +62,13 @@
 //! box. An item in the flow flagged for layout stays a boundary when
 //! nothing its parent reads of it changed (its children or content did).
 //! Flex and grid items cache their sizes without margin-collapsing
-//! metadata, which those containers never read.
+//! metadata, which those containers never read. A layout that took part in
+//! its parent's floats is not cached at all ([`stencil_layout::Floats`]).
+//!
+//! A float that is a block container's child among block boxes alone is a
+//! block-level child of its own; one among inline content (or inside an
+//! inline element) goes into that content's anonymous box, which places it
+//! as its lines reach it.
 
 mod convert;
 mod inline;

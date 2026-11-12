@@ -11,7 +11,7 @@ use std::{cell::Cell, rc::Rc};
 use slotmap::{Key, KeyData};
 use stencil_layout::{
 	self as engine, AlignItems, AvailableSpace, Bfc, BoxKind, BoxSizing, Cache,
-	CollapsibleMarginSet, Dimension, Display, Layout, LayoutInput, LayoutOutput, LayoutTree,
+	CollapsibleMarginSet, Dimension, Display, Float, Layout, LayoutInput, LayoutOutput, LayoutTree,
 	LengthAuto, Line, Overflow, Point, Rect, RequestedAxis, ResolveOrZero, RunMode, Size,
 	SizingMode, Style, block, flex, grid, leaf,
 };
@@ -364,8 +364,11 @@ impl Tree<'_> {
 	}
 
 	/// Algorithm dispatch, behind the box's cache; `bfc` is
-	/// [`Bfc::Parent`] for an in-flow block child of a block container.
-	fn dispatch(&mut self, id: engine::NodeId, inputs: LayoutInput, bfc: Bfc) -> LayoutOutput {
+	/// [`Bfc::Parent`] for an in-flow block child of a block container. A
+	/// layout that read or placed its parent's floats answers that context
+	/// alone: it is not cached, and a request the floats reach is not
+	/// answered from the cache ([`LayoutTree::layout_child`]).
+	fn dispatch(&mut self, id: engine::NodeId, inputs: LayoutInput, bfc: Bfc<'_>) -> LayoutOutput {
 		if inputs.run_mode == RunMode::PerformHiddenLayout {
 			return engine::hidden(self, id);
 		}
@@ -403,11 +406,32 @@ impl Tree<'_> {
 				height: inputs.known_dimensions.height.map(|h| h.max(pb.height)),
 			};
 		}
-		let output = if let Some(output) = self.cache_mut(id).get(&inputs) {
+		let mut bfc = bfc;
+		let floats_reach = matches!(&bfc, Bfc::Parent(floats) if floats.reaches_below(0.0));
+		let cached = if floats_reach {
+			None
+		} else {
+			self.cache_mut(id).get(&inputs)
+		};
+		let output = if let Some(output) = cached {
 			output
 		} else {
-			let output = self.uncached(id, inputs, bfc);
-			self.store(id, &inputs, output);
+			let mark = match &mut bfc {
+				Bfc::Parent(floats) => Some(floats.mark()),
+				Bfc::Own => None,
+			};
+			let output = self.uncached(id, inputs, bfc.reborrow());
+			let used = match (&mut bfc, mark) {
+				(Bfc::Parent(floats), Some(mark)) => {
+					let used = floats.used_since(mark);
+					floats.finish(mark);
+					used
+				},
+				_ => false,
+			};
+			if !used {
+				self.store(id, &inputs, output);
+			}
 			output
 		};
 		if let Ref::Node(n) = decode(id) {
@@ -490,10 +514,10 @@ impl Tree<'_> {
 	}
 
 	/// Runs the layout algorithm of `id`'s box kind.
-	fn uncached(&mut self, id: engine::NodeId, inputs: LayoutInput, bfc: Bfc) -> LayoutOutput {
+	fn uncached(&mut self, id: engine::NodeId, inputs: LayoutInput, bfc: Bfc<'_>) -> LayoutOutput {
 		self.doc.flush_times.laid_out += 1;
 		let n = match decode(id) {
-			Ref::Anon(k) => return inline::measure(self, k, inputs),
+			Ref::Anon(k) => return inline::measure(self, k, inputs, bfc),
 			Ref::Node(n) => n,
 		};
 		#[cfg(feature = "inspect")]
@@ -516,7 +540,7 @@ impl Tree<'_> {
 		n: NodeId,
 		kind: Kind,
 		inputs: LayoutInput,
-		bfc: Bfc,
+		bfc: Bfc<'_>,
 	) -> LayoutOutput {
 		let id = tid(n);
 		let data = &self.doc.nodes[n].layout.data;
@@ -1507,9 +1531,14 @@ impl Tree<'_> {
 			return None;
 		}
 		l.data.children.iter().find_map(|&c| match decode(c) {
-			Ref::Node(c) if !self.doc.nodes[c].layout.data.absolute => self
-				.first_baseline(c, depth + 1)
-				.map(|b| b + self.doc.nodes[c].layout.y),
+			Ref::Node(c)
+				if !self.doc.nodes[c].layout.data.absolute
+					&& !is_float(&self.doc.nodes[c].layout.data) =>
+			{
+				self
+					.first_baseline(c, depth + 1)
+					.map(|b| b + self.doc.nodes[c].layout.y)
+			},
 			_ => None,
 		})
 	}
@@ -1731,7 +1760,12 @@ impl LayoutTree for Tree<'_> {
 		}
 	}
 
-	fn layout_child(&mut self, id: engine::NodeId, input: LayoutInput, bfc: Bfc) -> LayoutOutput {
+	fn layout_child(
+		&mut self,
+		id: engine::NodeId,
+		input: LayoutInput,
+		bfc: Bfc<'_>,
+	) -> LayoutOutput {
 		self.dispatch(id, input, bfc)
 	}
 
@@ -1911,6 +1945,26 @@ fn whitespace_only(doc: &Document, run: &[NodeId]) -> bool {
 	})
 }
 
+/// Whether the box of `data` floats: a block container's child or one in
+/// its inline content (a flex or grid container's items ignore `float`).
+pub(super) fn is_float(data: &BoxData) -> bool {
+	data.style.float != Float::None && data.kind != Kind::Hidden
+}
+
+/// Whether a run of inline-level content holds floats and nothing else but
+/// collapsible white space.
+fn floats_only(doc: &Document, run: &[NodeId]) -> bool {
+	let mut any = false;
+	for &c in run {
+		if is_float(&doc.nodes[c].layout.data) {
+			any = true;
+		} else if !whitespace_only(doc, &[c]) {
+			return false;
+		}
+	}
+	any
+}
+
 /// One entry of a flow container's child list.
 enum Entry {
 	/// An element box.
@@ -1965,7 +2019,9 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 						}
 						run.push(c);
 					},
-					_ if d.atomic && !flex_like => run.push(c),
+					// A float goes with the inline content around it, placed among
+					// its lines; one beside block boxes alone is a box of its own.
+					_ if (d.atomic || is_float(d)) && !flex_like => run.push(c),
 					_ => {
 						if !run.is_empty() {
 							entries.push(Entry::Run(std::mem::take(&mut run)));
@@ -1985,11 +2041,30 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 				// containing block ([`Tree::containing_block`]).
 				out_of_flow.append(&mut absolute);
 			}
-			let has_boxes = flex_like || entries.iter().any(|e| matches!(e, Entry::Box(_)));
 			let preserve = matches!(
 				doc.nodes[n].style.computed.keyword(P::WhiteSpace),
 				Some(K::Pre | K::PreWrap | K::BreakSpaces)
 			);
+			// Floats with no inline content but collapsible white space around
+			// them are block-level boxes of their own.
+			if !preserve
+				&& entries
+					.iter()
+					.any(|entry| matches!(entry, Entry::Run(run) if floats_only(doc, run)))
+			{
+				entries = entries
+					.into_iter()
+					.flat_map(|entry| match entry {
+						Entry::Run(run) if floats_only(doc, &run) => run
+							.into_iter()
+							.filter(|&c| is_float(&doc.nodes[c].layout.data))
+							.map(Entry::Box)
+							.collect(),
+						entry => vec![entry],
+					})
+					.collect();
+			}
+			let has_boxes = flex_like || entries.iter().any(|e| matches!(e, Entry::Box(_)));
 			let mut ordered: Vec<(i32, engine::NodeId)> = Vec::new();
 			for entry in entries {
 				match entry {

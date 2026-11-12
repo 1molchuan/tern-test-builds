@@ -530,7 +530,13 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	}
 	let out_of_flow =
 		matches!(values.get(Property::Position), Value::Keyword(Keyword::Absolute | Keyword::Fixed));
-	if (input.blockify || out_of_flow)
+	// An absolutely positioned box does not float; a floated one is
+	// blockified (CSS 2.1 §9.7).
+	if out_of_flow && !matches!(values.get(Property::Float), Value::Keyword(Keyword::None)) {
+		values.set(Property::Float, Value::Keyword(Keyword::None));
+	}
+	let floated = !matches!(values.get(Property::Float), Value::Keyword(Keyword::None));
+	if (input.blockify || out_of_flow || floated)
 		&& let Value::Keyword(k) = *values.get(Property::Display)
 	{
 		values.set(Property::Display, Value::Keyword(blockified(k)));

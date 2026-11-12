@@ -1,9 +1,9 @@
 //! Computed style → [`stencil_layout::Style`].
 
 use stencil_layout::{
-	self as engine, AlignContent, AlignItems, BoxKind, BoxSizing, Dimension, Display, FlexDirection,
-	FlexWrap, GridPlacement, LengthAuto, Line, MaxTrack, MinTrack, Overflow, Point, Position, Rect,
-	Size, Style,
+	self as engine, AlignContent, AlignItems, BoxKind, BoxSizing, Clear, Dimension, Display,
+	FlexDirection, FlexWrap, Float, GridPlacement, LengthAuto, Line, MaxTrack, MinTrack, Overflow,
+	Point, Position, Rect, Size, Style,
 };
 
 use crate::{
@@ -329,6 +329,19 @@ pub(super) fn style(
 			Position::Absolute
 		} else {
 			Position::Relative
+		},
+		// The cascade computes an absolutely positioned box's `float` to
+		// `none`; only block layout reads it.
+		float: match cs.keyword(P::Float) {
+			Some(K::Left) if !flags.absolute => Float::Left,
+			Some(K::Right) if !flags.absolute => Float::Right,
+			_ => Float::None,
+		},
+		clear: match cs.keyword(P::Clear) {
+			Some(K::Left) => Clear::Left,
+			Some(K::Right) => Clear::Right,
+			Some(K::Both) => Clear::Both,
+			_ => Clear::None,
 		},
 		inset,
 		size: Size { width: c.dimension(cs.get(P::Width)), height: c.dimension(cs.get(P::Height)) },

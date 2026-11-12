@@ -1,5 +1,6 @@
-//! Stencil's CSS box layout engine: block (with margin collapsing), flex,
-//! grid and absolute positioning over a host's tree of boxes.
+//! Stencil's CSS box layout engine: block (with margin collapsing and
+//! floats), flex, grid and absolute positioning over a host's tree of
+//! boxes.
 //!
 //! The host implements [`LayoutTree`] over its own nodes and [`Style`]s and
 //! dispatches each box to its algorithm in [`LayoutTree::layout_child`]
@@ -11,8 +12,15 @@
 //! content, tables and replaced content are the host's, as leaves or custom
 //! algorithms answering [`LayoutInput`]s.
 //!
+//! Floats (CSS 2.1 §9.5) live in the [`FloatContext`] of their block
+//! formatting context's root. Block layout places floated children, clears,
+//! keeps boxes that establish formatting contexts beside the floats and
+//! makes a root's auto height contain them; it hands each child taking part
+//! in the context its [`Floats`] ([`Bfc::Parent`]), through which a host's
+//! inline content shortens its line boxes and places the floats among it.
+//!
 //! ```ignore
-//! fn layout_child(&mut self, node: NodeId, input: LayoutInput, bfc: Bfc) -> LayoutOutput {
+//! fn layout_child(&mut self, node: NodeId, input: LayoutInput, bfc: Bfc<'_>) -> LayoutOutput {
 //! 	if input.run_mode == RunMode::PerformHiddenLayout {
 //! 		return stencil_layout::hidden(self, node);
 //! 	}
@@ -31,7 +39,7 @@
 //! ```
 //!
 //! It supports what Stencil's CSS needs, in horizontal left-to-right
-//! writing: no floats, `direction: rtl`, `aspect-ratio`, scrollbar gutters,
+//! writing: no `direction: rtl`, `aspect-ratio`, scrollbar gutters,
 //! `contain`, `safe`/`unsafe` alignment, `fit-content`/`stretch` sizes, or
 //! grid `auto-fill`/`auto-fit` repeats, named lines and areas,
 //! `grid-auto-*` and dense packing (track lists arrive with integer
@@ -43,6 +51,7 @@ mod align;
 pub mod block;
 mod cache;
 pub mod flex;
+mod float;
 pub mod geometry;
 pub mod grid;
 pub mod leaf;
@@ -53,12 +62,13 @@ mod tree;
 
 pub use self::{
 	cache::Cache,
+	float::{FloatContext, FloatMark, Floats},
 	geometry::{AbsoluteAxis, Line, Point, Rect, Size},
 	resolve::{MaybeMath, MaybeResolve, ResolveOrZero},
 	style::{
-		AlignContent, AlignItems, AvailableSpace, BoxKind, BoxSizing, Calc, Dimension, Display,
-		FlexDirection, FlexWrap, GridPlacement, Length, LengthAuto, MaxTrack, MinTrack, Overflow,
-		Position, Style, TrackSize,
+		AlignContent, AlignItems, AvailableSpace, BoxKind, BoxSizing, Calc, Clear, Dimension,
+		Display, FlexDirection, FlexWrap, Float, GridPlacement, Length, LengthAuto, MaxTrack,
+		MinTrack, Overflow, Position, Style, TrackSize,
 	},
 	tree::{
 		Baselines, Bfc, CollapsibleMarginSet, Layout, LayoutInput, LayoutOutput, LayoutTree, NodeId,
