@@ -6456,6 +6456,63 @@ fn a_screen_reveal_near_the_end_reaches_a_block_its_neighbours_outgrew() {
 }
 
 #[test]
+fn a_screen_reveal_reaches_a_node_added_with_it_below_a_page_that_fit() {
+	// A block's render replacing a page shorter than the pane with a long
+	// one, then revealing a post far down it (a forum's redirect to a
+	// thread): the fit drawing the long page runs the reveal while `main`'s
+	// committed range is still the short page's.
+	let mut pane = Pane::new();
+	pane
+		.app
+		.ui
+		.add_sheet("screen.css", ".sf-main{height:500px;overflow-y:auto}");
+	pane
+		.screen
+		.feed(&apc("o", &json!({"id": "s2", "mode": "screen"})));
+	pane.screen.feed(&apc(
+		"f",
+		&json!({"sf": "s2", "s": 1, "ops": [
+			["add", "main", "s2", null, {"id": "main", "k": "col", "c": [
+				{"id": "page", "k": "col", "c": [
+					{"id": "thanks", "k": "text", "p": {"text": "Thank you for posting!"}},
+				]},
+			]}],
+		]}),
+	));
+	let main = {
+		let ui = &pane.app.ui;
+		ui.nodes
+			.iter()
+			.map(|(id, _)| id)
+			.find(|&id| ui.is_attached(id) && ui.has_class(id, "sf-main"))
+			.expect("main is drawn")
+	};
+	pane.app.ui.set_lazy(true);
+	pane.sync();
+	assert_eq!(pane.app.ui.max_scroll(main)[1], 0.0, "the short page fits");
+	let mut ops = vec![json!(["del", "thanks"])];
+	ops.extend((0..40).map(|i| {
+		let id = format!("p{i}");
+		let text = format!("post {i}\nquote\nreply");
+		json!(["add", id, "page", null, {"id": id, "k": "text", "p": {"text": text}}])
+	}));
+	pane
+		.screen
+		.feed(&apc("f", &json!({"sf": "s2", "s": 2, "ops": ops})));
+	pane
+		.screen
+		.feed(&apc("f", &json!({"sf": "s2", "s": 3, "ops": [["reveal", "p20", "start"]]})));
+	for _ in 0..4 {
+		pane.sync();
+	}
+	let el = pane.el("p20").expect("the revealed post is drawn");
+	let ui = &pane.app.ui;
+	let at = ui.offset_in(el, main)[1] - ui.node(main).scroll[1];
+	assert!(ui.node(main).scroll[1] > 0.0, "main scrolled down the long page");
+	assert!(at.abs() < 1.0, "the post sits at the top: {at}");
+}
+
+#[test]
 fn a_picker_update_does_not_regrow_its_bars() {
 	let mut pane = Pane::new();
 	let item = |ctx: f64| json!([{"id": "a", "label": "Agent", "facts": {"ctx": ctx}}]);

@@ -28,7 +28,7 @@ versions (`src/changelog.rs`).
 - Agent chats started from a shell come back after the computer restarts, instead of staying at "[Stopped by SIGTERM]"; only chats you quit stay closed
 - `colspan` on table cells in plugin views spans the columns instead of taking one
 - SVG images that plugin and theme CSS draws with `url()` now show their text
-- A plugin block that scrolls to or focuses something it just drew now gets there, instead of staying where it was
+- A plugin block that swaps a short page for a long one and scrolls to something on it now gets there, instead of staying at the top
 - With the Divided widget bar look, widgets no longer lose their icon, show stale or misplaced figures, or pile up copies while you preview their styles
 
 #### iOS & Android

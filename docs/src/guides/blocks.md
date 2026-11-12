@@ -99,6 +99,10 @@ the worker:
 A resize of a block without a `resize` handler runs steps 1 to 3: the view
 may read `cx.cols` and `cx.rows`, but nothing changed the state to save.
 
+The `cx` requests the handler and `view` made apply after these steps, so a
+`cx:frame` sent from `view` follows the frame of its changes: its ops (a
+`reveal`, a `focus`) can name the nodes this render adds.
+
 So the model is: mutate `state` in a handler, return, and the view follows.
 A handler that raises loses its call, is reported as a toast "Plugin
 *name*: list.key failed", and the render after it still runs. A `view` that

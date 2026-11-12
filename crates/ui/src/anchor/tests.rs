@@ -164,6 +164,47 @@ fn a_reveal_in_a_layout_batch_clamps_to_the_range_its_commit_publishes() {
 }
 
 #[test]
+fn a_reveal_in_a_layout_batch_reaches_a_row_the_committed_range_had_no_room_for() {
+	// A page shorter than the scrollport replaced by a long one inside a
+	// host's layout batch, which reveals a row far down the new page while
+	// the range is still the short page's: the reveal clamps to the top,
+	// yet the commit lands the row there.
+	let mut d = Document::new();
+	let errors =
+		d.add_sheet("t.css", "html,body{margin:0}.s{overflow:auto;height:300px}.r{height:40px}");
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = d.body();
+	let s = d.create(Tag::Div);
+	d.add_class(s, "s");
+	d.append(body, s);
+	let page = d.create(Tag::Div);
+	d.append(s, page);
+	let short = d.create(Tag::Div);
+	d.add_class(short, "r");
+	d.append(page, short);
+	d.sync_items(s, [(1, 0)], |_, _| 40.0);
+	d.set_mounted_items(s, 0, &[page]);
+	d.flush();
+	assert_eq!(d.max_scroll(s)[1], 0.0, "the short page fits");
+
+	d.begin_layout_batch();
+	d.remove(short);
+	let rows: Vec<NodeId> = (0..50)
+		.map(|_| {
+			let r = d.create(Tag::Div);
+			d.add_class(r, "r");
+			d.append(page, r);
+			r
+		})
+		.collect();
+	d.scroll_into_view(rows[40], ScrollBlock::Start);
+	assert_eq!(d.node(s).scroll[1], 0.0, "the provisional range leaves no room");
+	d.end_layout_batch();
+	assert_eq!(d.node(s).scroll[1], 1600.0, "the commit reaches the row");
+	assert_eq!(shown_at(&d, s, rows[40]), 0.0, "the row sits at the top");
+}
+
+#[test]
 fn a_container_at_its_top_does_not_anchor() {
 	let (mut d, s, rows) = list();
 	grow_above(&mut d, s, &rows);

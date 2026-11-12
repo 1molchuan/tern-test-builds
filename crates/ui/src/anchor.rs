@@ -32,10 +32,12 @@
 //! change.
 //!
 //! Anchoring is off at offset 0 (content grows below a container at its
-//! top), for containers or boxes with `overflow-anchor: none` (and the boxes
-//! inside the latter) and for boxes out of flow, and inside a virtual
-//! container mapping a very long list onto a shorter scroll range
-//! ([`crate::items`]), whose items move with each scroll by design.
+//! top; a reveal a host layout batch clamped there holds its line until the
+//! commit, [`target`]), for containers or boxes with `overflow-anchor:
+//! none` (and the boxes inside the latter) and for boxes out of flow, and
+//! inside a virtual container mapping a very long list onto a shorter
+//! scroll range ([`crate::items`]), whose items move with each scroll by
+//! design.
 
 #[cfg(test)]
 #[allow(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
@@ -175,8 +177,17 @@ pub fn scrolled(doc: &mut Document, node: NodeId) {
 /// moved at once to it: inside a host layout batch the line holds there
 /// rather than at the offset clamped to the provisional range, and the
 /// commit clamps it to the range its measurements publish ([`adjust`]).
+/// That holds for a container the provisional range left at its top too: a
+/// short page replaced by a long one in the same batch, revealing a box far
+/// down the new one.
 pub fn target(doc: &mut Document, c: NodeId, node: NodeId, block: ScrollBlock, aim: Option<f32>) {
-	if !anchoring(doc, c)
+	let line = match aim {
+		Some(aim) if doc.layout_batch > 0 => aim,
+		_ => doc.nodes.get(c).map_or_default(|n| n.scroll[1]),
+	};
+	// At its top, a container anchors nothing.
+	if line <= 0.0
+		|| !anchorable(doc, c)
 		|| !standing(doc, c, node)
 		|| doc.anchors.get(&c).is_some_and(|anchor| anchor.held)
 	{
@@ -216,10 +227,7 @@ pub fn target(doc: &mut Document, c: NodeId, node: NodeId, block: ScrollBlock, a
 		chain,
 		slots,
 		stale: false,
-		line: match aim {
-			Some(aim) if doc.layout_batch > 0 => aim.max(0.0),
-			_ => doc.nodes[c].scroll[1],
-		},
+		line,
 		held: false,
 	});
 }
@@ -227,12 +235,17 @@ pub fn target(doc: &mut Document, c: NodeId, node: NodeId, block: ScrollBlock, a
 /// Whether `c` anchors its content: a live vertical scroll container
 /// scrolled away from its top, without `overflow-anchor: none`.
 fn anchoring(doc: &Document, c: NodeId) -> bool {
+	doc.nodes.get(c).is_some_and(|node| node.scroll[1] > 0.0) && anchorable(doc, c)
+}
+
+/// Whether `c` may anchor its content wherever it is scrolled: a live
+/// vertical scroll container without `overflow-anchor: none`.
+fn anchorable(doc: &Document, c: NodeId) -> bool {
 	let Some(node) = doc.nodes.get(c) else {
 		return false;
 	};
 	let cs = &node.style.computed;
-	node.scroll[1] > 0.0
-		&& matches!(cs.keyword(P::OverflowY), Some(K::Auto | K::Scroll | K::Hidden))
+	matches!(cs.keyword(P::OverflowY), Some(K::Auto | K::Scroll | K::Hidden))
 		&& !cs.is(P::OverflowAnchor, K::None)
 }
 
@@ -599,6 +612,13 @@ pub fn adjust(doc: &mut Document) {
 			}
 			if settled {
 				doc.clamp_scroll_offset(c);
+				// Settled at its top (a reveal's held line the committed
+				// range left no room for), it anchors nothing, as the offset
+				// write landing there would have dropped it.
+				if doc.nodes[c].scroll[1] <= 0.0 {
+					doc.anchors.remove(&c);
+					continue;
+				}
 			}
 			// The offset write may have dropped it (at offset 0) or marked
 			// it stale: it is still the anchor.
