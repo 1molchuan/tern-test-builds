@@ -1339,7 +1339,8 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 		"Panes" => 0,
 		"Sessions" => 1,
 		"Create" => 2,
-		_ => 3,
+		"Recently closed" => 3,
+		_ => 4,
 	};
 	// The git groups lead the commands without a query.
 	let group_order = |g: &str| match g {
