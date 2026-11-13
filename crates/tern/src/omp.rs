@@ -1800,5 +1800,19 @@ pub fn carly_command() -> Result<std::process::Command, String> {
 	}
 }
 
+/// [`carly_command`] for the Carlys the daemon hosts for other devices'
+/// windows (a phone, a browser tab): a missing omp is named as this
+/// machine's, which the window asking runs nothing of, as git's AI help on a
+/// host says it.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub fn hosted_carly_command() -> Result<std::process::Command, String> {
+	carly_command().map_err(|_| {
+		format!(
+			"omp not found on {}: Carly runs on omp there, install it from omp.sh",
+			crate::daemon::identity::hostname()
+		)
+	})
+}
+
 #[cfg(all(test, unix))]
 mod tests;

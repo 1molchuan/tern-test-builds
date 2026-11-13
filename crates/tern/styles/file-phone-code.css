@@ -158,7 +158,8 @@ html.tn-phone {
 	.ed-keys {
 		display: none;
 	}
-	.ed-code.touch.typing .ed-keys {
+	.ed-code.touch.typing .ed-keys,
+	.ed.touch .ed-keys.mde-keys:not([hidden]) {
 		position: absolute;
 		z-index: 5;
 		left: 0;
@@ -191,6 +192,14 @@ html.tn-phone {
 		&.find {
 			color: var(--accent-ink);
 		}
+	}
+	/* rendered Markdown's strip: ⇥ ⇤ (nest and lift list items) at the
+	   start, the text scrolling clear above it */
+	.mde-keys .ed-key {
+		flex: 0 0 56px;
+	}
+	.ed.touch .ed-body:has(> .mde-keys:not([hidden])) > .mde {
+		margin-bottom: 52px;
 	}
 
 	/* ---------- the hunk bar: in flow under the hunk's first line */

@@ -455,9 +455,16 @@ impl Host {
 	/// No-op: the window takes no system drops.
 	pub const fn set_drop_operation(&mut self, _op: Option<DropOp>) {}
 
-	/// Answers [`DialogResult::Open`] with nothing at once: the system file
-	/// picker is not reached yet.
-	pub fn open_dialog(&mut self, _dialog: &OpenDialog) -> DialogId {
+	/// Asking for [`OpenDialog::photos`], opens the system's photo picker,
+	/// answering with the chosen pictures' contents as blobs (`photos`);
+	/// otherwise answers [`DialogResult::Open`] with nothing at once: the
+	/// system file picker is not reached yet.
+	pub fn open_dialog(&mut self, dialog: &OpenDialog) -> DialogId {
+		if dialog.photos {
+			let id = DialogId::next();
+			super::photos::pick(&self.state.activity, id, dialog.multiple);
+			return id;
+		}
 		self.answer(DialogResult::Open { files: Vec::new(), blobs: Vec::new() })
 	}
 

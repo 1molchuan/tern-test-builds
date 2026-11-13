@@ -48,6 +48,7 @@ pub mod account;
 pub mod addstrip;
 pub mod app;
 pub mod ask;
+mod attach;
 pub mod attention;
 pub mod automation;
 pub mod banners;

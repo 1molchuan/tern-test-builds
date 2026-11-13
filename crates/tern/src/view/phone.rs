@@ -536,7 +536,15 @@ pub fn mount(app: &mut Tern) {
 		<section class="tn-hello" aria-labelledby="tn-hello-t" hidden>
 			<nav class="hl-nav" aria-label="Connect">
 				<button class="hl-hosts tp-press tp-btn" aria-label="Hosts" title="Hosts"
-					on:click={|app: &mut Tern, _| super::phone_hosts::open(app)}>
+					on:click={|app: &mut Tern, _| {
+						// A tablet's wide window has no Hosts page: the
+						// palette's host switcher lists them instead.
+						if on(app) {
+							super::phone_hosts::open(app);
+						} else {
+							Command::SwitchHost.run(app);
+						}
+					}}>
 					<i:back/>"Hosts"
 				</button>
 				<button class="icon-btn hl-gear tp-press tp-btn" aria-label="Settings" title="Settings"

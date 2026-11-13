@@ -26,8 +26,10 @@ use crate::env;
 ///
 /// omp is the first on the login shell's `PATH`, else in its install
 /// directories: `~/.local/bin` from its installer and `~/.bun/bin` from `bun
-/// install -g` (`%LOCALAPPDATA%\omp` and `%USERPROFILE%\.bun\bin` on
-/// Windows), and on Linux the Nix profiles (`env::nix_dirs`). The first omp
+/// install -g` (`%LOCALAPPDATA%\omp`, `%USERPROFILE%\.bun\bin` and npm's
+/// `%APPDATA%\npm` on Windows, where it may also be the `omp.cmd` npm
+/// installs, [`NAMES`]), and on Linux the Nix profiles (`env::nix_dirs`). The
+/// first omp
 /// found is kept for the life of the process; until one is, every call looks
 /// again, and the first waits for the login shell to report `PATH`.
 pub fn command() -> Option<Command> {
@@ -74,8 +76,24 @@ fn launch(program: &Path, env: Option<&[(String, String)]>) -> Command {
 	command
 }
 
+/// The names omp's executable goes by, in the order a directory is searched:
+/// on Windows `PATHEXT`'s order, as a shell finds `omp`: the installer's and
+/// bun's `omp.exe`, or the batch file npm installs (`omp.cmd`), which
+/// [`Command`] runs through `cmd.exe`.
+const NAMES: &[&str] = if cfg!(windows) {
+	&["omp.com", "omp.exe", "omp.bat", "omp.cmd"]
+} else {
+	&["omp"]
+};
+
 /// The omp executable in `env` ([`command`] says where it is looked for).
 fn find(env: Option<&[(String, String)]>) -> Option<PathBuf> {
+	find_named(env, NAMES)
+}
+
+/// The first of `names` in [`find`]'s directories, each directory trying
+/// them in order.
+fn find_named(env: Option<&[(String, String)]>, names: &[&str]) -> Option<PathBuf> {
 	let under = |key: &str, dir: &[&str]| {
 		var(env, key).map(|root| {
 			dir.iter()
@@ -83,17 +101,24 @@ fn find(env: Option<&[(String, String)]>) -> Option<PathBuf> {
 		})
 	};
 	let installs = if cfg!(windows) {
-		[under("LOCALAPPDATA", &["omp"]), under("USERPROFILE", &[".bun", "bin"])]
+		[
+			under("LOCALAPPDATA", &["omp"]),
+			under("USERPROFILE", &[".bun", "bin"]),
+			under("APPDATA", &["npm"]),
+		]
 	} else {
-		[under("HOME", &[".local", "bin"]), under("HOME", &[".bun", "bin"])]
+		[under("HOME", &[".local", "bin"]), under("HOME", &[".bun", "bin"]), None]
 	};
-	let name = if cfg!(windows) { "omp.exe" } else { "omp" };
 	search_path(env)
 		.into_iter()
 		.chain(installs.into_iter().flatten())
 		.chain(nix_dirs(env))
-		.map(|dir| dir.join(name))
-		.find(|file| file.is_file())
+		.find_map(|dir| {
+			names
+				.iter()
+				.map(|name| dir.join(name))
+				.find(|file| file.is_file())
+		})
 }
 
 /// The Nix profiles of the user `env` names (`env::nix_dirs`), on Linux.
@@ -166,6 +191,27 @@ mod tests {
 			"{}",
 			String::from_utf8_lossy(&output.stderr)
 		);
+	}
+
+	/// npm's batch shim (Windows' `omp.cmd`) is found when no `omp.exe` is on
+	/// `PATH`, and an `omp.exe` beside it wins, in `PATHEXT`'s order.
+	#[test]
+	fn a_batch_shim_is_found_after_an_executable_in_the_same_folder() {
+		let home = std::env::temp_dir().join(format!("stencil-omp-cmd-{}", std::process::id()));
+		let npm = home.join("npm");
+		std::fs::create_dir_all(&npm).unwrap();
+		let env = [
+			(String::from("PATH"), npm.display().to_string()),
+			(String::from("HOME"), home.display().to_string()),
+		];
+		let names = ["omp.com", "omp.exe", "omp.bat", "omp.cmd"];
+		std::fs::write(npm.join("omp.cmd"), "").unwrap();
+		let shim = find_named(Some(&env), &names);
+		std::fs::write(npm.join("omp.exe"), "").unwrap();
+		let exe = find_named(Some(&env), &names);
+		std::fs::remove_dir_all(&home).unwrap();
+		assert_eq!(shim, Some(npm.join("omp.cmd")));
+		assert_eq!(exe, Some(npm.join("omp.exe")));
 	}
 
 	/// The user's Nix profile, off the fallback `PATH` a failed login shell

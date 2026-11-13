@@ -435,6 +435,19 @@ html.lay-rail.tabs-h #tabbar {
 .tb-row .kbds {
 	display: none;
 }
+/* .tb-set: Settings as rail's row (its column hides the tools and their
+   gear), after the bell, so a touch screen without ⌘, reaches it; the
+   other layouts keep the gear in the tools */
+.tb-set {
+	display: none;
+}
+html.lay-rail #tabbar .tb-set {
+	order: 1;
+}
+html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
+	color: var(--accent-ink);
+	background: rgb(from var(--accent) r g b/10%);
+}
 /* Narrow windows (the iOS client takes the phone shell instead, phone.css):
    the open tab keeps the room. The host and session names shorten, and the
    block tools stay in the palette. */

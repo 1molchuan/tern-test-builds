@@ -294,6 +294,22 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	report(app, id, out);
 }
 
+/// The key strip's ⇥ (`out`: ⇤) on block `id`: Tab (⇧Tab) as a hardware
+/// keyboard presses it, so it nests (lifts) the list item at the caret, or
+/// moves to the next (previous) table cell; a read-only document refuses it.
+pub fn indent<A: EditorHost>(app: &mut A, id: u64, out: bool) {
+	let press = KeyPress::new(Key::Tab, Modifiers { shift: out, ..Modifiers::default() });
+	let mut dids = Vec::new();
+	let _ = with(app, id, |ed, ui, doc| {
+		if ed.editor.editable() {
+			ed.key(ui, doc, &press, &mut dids);
+		} else {
+			dids.push(Did::Refused);
+		}
+	});
+	report(app, id, dids);
+}
+
 /// Runs a Markdown chord, returning whether the selection accepts it
 /// (⌘D duplicates only in block selection, else the key stays the
 /// host's).

@@ -283,6 +283,7 @@ pub(super) fn sync(
 			caption:  &caption,
 			place:    None,
 			run_code: false,
+			attach:   false,
 		};
 		surface::sync(ui, &mut overlay.grid, &mut overlay.surfaces, term, &me, cx);
 	}
@@ -414,6 +415,7 @@ pub(super) fn fit(
 			caption:  &caption,
 			place:    None,
 			run_code: false,
+			attach:   false,
 		};
 		surface::fit(ui, &mut overlay.grid, &mut overlay.surfaces, term, &me, cx, true, asks);
 	}
@@ -453,6 +455,7 @@ pub(super) fn tick(
 			caption:  &caption,
 			place:    None,
 			run_code: false,
+			attach:   false,
 		};
 		frames |= surface::tick(ui, &mut overlay.grid, &mut overlay.surfaces, term, &me, cx);
 	}

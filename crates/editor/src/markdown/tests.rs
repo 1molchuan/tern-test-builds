@@ -834,3 +834,36 @@ mod find {
 		assert_eq!(selected(&mut app), (words, words + 5), "the match stays selected");
 	}
 }
+
+#[test]
+fn the_touch_key_strip_nests_and_lifts_the_list_item_keeping_the_keyboard() {
+	let mut app = app("- one\n- two\n");
+	{
+		let App { ui, view, .. } = &mut app;
+		view.as_mut().expect("mounted").set_touch(ui, true);
+	}
+	frame(&mut app, 16.0);
+	let keys = app.md().keys().expect("a finger's view has the strip");
+	assert!(app.ui.attr(keys, "hidden").is_none(), "it shows while the text has the keyboard");
+	let two = app.text().find("two").expect("two");
+	goto(&mut app, two);
+	let [indent, outdent] = app.ui.children(keys)[..] else {
+		panic!("⇥ and ⇤");
+	};
+	let tap = |app: &mut App, node, now| {
+		let r = app.ui.rect(node);
+		app.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
+		frame(app, now);
+	};
+	tap(&mut app, indent, 32.0);
+	let nested = app.text();
+	assert!(nested.starts_with("- one\n") && nested.contains(" - two"), "nested: {nested:?}");
+	assert!(app.view.as_ref().expect("mounted").editing(&app.ui), "the keyboard stays in the text");
+	tap(&mut app, outdent, 2100.0);
+	assert_eq!(app.text(), "- one\n- two\n", "lifted back");
+	{
+		let App { ui, view, .. } = &mut app;
+		view.as_mut().expect("mounted").set_touch(ui, false);
+	}
+	assert!(app.md().keys().is_none(), "a pointer's view has none");
+}

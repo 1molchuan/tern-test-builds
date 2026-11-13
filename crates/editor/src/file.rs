@@ -1138,6 +1138,9 @@ impl FileView {
 		if let Some(hex) = self.hex.as_mut() {
 			hex.set_touch(ui, on);
 		}
+		if let Some(md) = self.markdown.as_mut() {
+			md.set_touch(ui, on);
+		}
 		self.media.set_touch(ui, on);
 		// SVG source shows full width, without the drawing beside it.
 		self.sync_views(ui);
@@ -1192,6 +1195,13 @@ impl FileView {
 			&& !self.editing(ui);
 		let editing = self.touch && self.editing(ui);
 		ui.toggle_class(self.root, "editing", editing);
+		// The Markdown key strip rides the keyboard while it is in the text.
+		if let Some(md) = self.markdown.as_ref()
+			&& let Some(keys) = md.keys()
+		{
+			let typing = editing && self.mode == Mode::Rendered && md.editable();
+			ui.set_attr(keys, "hidden", !typing);
+		}
 		let save = editable && status.is_some_and(|s| s.dirty && !s.auto_save);
 		ui.set_attr(p.find, "hidden", !(self.touch && ready && finds));
 		ui.set_attr(p.save, "hidden", !save);
@@ -1312,6 +1322,9 @@ impl FileView {
 				if fresh && let Some(prefs) = self.prefs {
 					md.set_cursor(ui, prefs.cursor);
 					md.set_ime(ui, prefs.ime);
+				}
+				if fresh {
+					md.set_touch(ui, self.touch);
 				}
 				md.set_editable(ui, !doc.read_only());
 				match parsed {

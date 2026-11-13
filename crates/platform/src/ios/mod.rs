@@ -57,6 +57,7 @@ mod menu;
 #[cfg(feature = "notifications")]
 #[path = "../mac/notify.rs"]
 mod notify;
+mod photos;
 #[cfg(feature = "notifications")]
 mod push;
 mod reasons;

@@ -73,6 +73,11 @@ pub struct OpenDialog {
 	pub filters:     Vec<FileFilter>,
 	/// Hidden files are listed.
 	pub show_hidden: bool,
+	/// Pick pictures from the photo library where the device has one: iOS's
+	/// Photos picker and Android's photo picker answer with the chosen
+	/// pictures as [`Blob`]s (JPEG or PNG; a HEIC photo comes as JPEG).
+	/// Elsewhere it is the file picker, `filters` naming the image types.
+	pub photos:      bool,
 }
 
 /// A save-file dialog.

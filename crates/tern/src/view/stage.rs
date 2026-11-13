@@ -1928,6 +1928,7 @@ pub fn sync(app: &mut Tern) {
 				caption: &caption,
 				place: (!places).then_some(&place),
 				run_code,
+				attach: super::surface::attaches(pane),
 			};
 			if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
 				super::surface::sync(ui, grid, &mut view.surfaces, term, &me, &shown);
@@ -3212,6 +3213,7 @@ pub fn fit(app: &mut Tern) {
 			caption: &caption,
 			place: place.as_ref(),
 			run_code,
+			attach: super::surface::attaches(pane),
 		};
 		let planned = plans.iter().find(|(id, _)| *id == view.id).map(|(_, p)| *p);
 		if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut())
@@ -3360,6 +3362,7 @@ pub fn tick(app: &mut Tern) -> bool {
 				caption: &caption,
 				place: place.as_ref(),
 				run_code,
+				attach: super::surface::attaches(pane),
 			};
 			if let Some(term) = pane.term.as_mut() {
 				frames |= super::surface::tick(ui, grid, &mut view.surfaces, term, &me, &shown);

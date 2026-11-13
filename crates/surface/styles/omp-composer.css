@@ -898,6 +898,29 @@
 .sf-brand {
 	display: none;
 }
+/* Attach image (the view's `.sf-attach` deco, on a touch client: view.rs `sync_attach`): a
+   round button leading the bar, the model chip's height; folded, the caption stands in for the
+   bar (omp-phone.css sizes it for a finger) */
+.sf-attach {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	background: var(--l1);
+	color: var(--t2);
+	.ico {
+		width: 15px;
+		height: 15px;
+	}
+}
+.sf-folded .sf-attach {
+	display: none;
+}
 /* it ends where the usage begins (bar.rs `end_caption`), short of it */
 .sf-caption {
 	position: absolute;

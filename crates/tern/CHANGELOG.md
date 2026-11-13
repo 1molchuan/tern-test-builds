@@ -30,6 +30,8 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
+- **Attach photos to omp**: Attach image in an omp chat's composer adds a photo or screenshot from your phone or tablet to your prompt, even when omp runs on your computer
+- Nest and un-nest list items in Markdown files with the ⇥ and ⇤ keys above the keyboard
 - The Hosts page lists your saved hosts that aren't connected, and the hosts your computers share, to connect with a tap
 
 ### Changed
@@ -63,6 +65,8 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - On iPhone and iPad, letters no longer go missing from text, and parts of the screen no longer stay out of date, after Tern was in the background
+- Settings opens on an Android tablet or a wide iPad window: Rail lists Settings under Inbox, and the Connect your computer screen keeps Hosts and Settings in its top corners
+- Carly on a phone or tablet no longer says omp isn't found when omp was installed with npm on a Windows computer; when omp is missing, the message names the computer
 
 ## 0.9.18
 

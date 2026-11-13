@@ -232,6 +232,7 @@ impl Pane {
 			native_output:     self.native,
 			images:            None,
 			images_version:    0,
+			attach:            false,
 		};
 		self.app.ui.begin_layout_batch();
 		let synced = self.view.sync(&mut self.app.ui, surface, &env);

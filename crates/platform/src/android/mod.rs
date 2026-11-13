@@ -63,6 +63,7 @@ mod input;
 mod live;
 #[cfg(feature = "notifications")]
 mod notify;
+mod photos;
 #[cfg(feature = "notifications")]
 mod push;
 #[cfg(feature = "secrets")]
@@ -92,7 +93,8 @@ use android_activity::{
 pub use host::{Host, Proxy};
 
 use crate::{
-	App, AppPhase, Event, Point64, Size64, WindowOptions, conventions::Press, menu::Entry,
+	App, AppPhase, DialogResult, Event, Point64, Size64, WindowOptions, conventions::Press,
+	menu::Entry,
 };
 
 /// The activity `android_main` received.
@@ -184,6 +186,8 @@ pub(crate) struct State {
 	edge_touch:    RefCell<Option<input::EdgeTouch>>,
 	/// The Java input connection and its ordered edits.
 	ime:           ime::Ime,
+	/// The photo picker's answers, as Java reports them.
+	photos:        photos::Photos,
 	/// The clicks on the app's notifications, as Java reports them.
 	#[cfg(feature = "notifications")]
 	clicks:        notify::Clicks,
@@ -219,6 +223,7 @@ impl State {
 	fn new(activity: AndroidApp) -> Self {
 		Self {
 			ime: ime::Ime::new(&activity).expect("initialize Android's input connection"),
+			photos: photos::Photos::new(&activity).expect("take Android's picked photos"),
 			#[cfg(feature = "notifications")]
 			clicks: notify::Clicks::new(&activity).expect("take Android's notification clicks"),
 			#[cfg(feature = "notifications")]
@@ -419,6 +424,7 @@ impl Looper {
 		self.release_edge();
 		self.text_input();
 		self.open_urls();
+		self.picked_photos();
 		#[cfg(feature = "notifications")]
 		self.notification_clicks();
 		#[cfg(feature = "notifications")]
@@ -731,6 +737,14 @@ impl Looper {
 		while let Some(url) = self.state.ime.next_url() {
 			tracing::debug!("opened url delivered");
 			self.dispatch(Event::OpenUrl(url));
+		}
+	}
+
+	/// Answers the photo picker's requests with the pictures chosen.
+	fn picked_photos(&mut self) {
+		while let Some((id, blobs)) = self.state.photos.next() {
+			let result = DialogResult::Open { files: Vec::new(), blobs };
+			self.dispatch(Event::Dialog { id, result });
 		}
 	}
 

@@ -202,6 +202,9 @@ pub struct Tabbar {
 	finding:        bool,
 	/// The tools' Settings button.
 	prefs:          NodeId,
+	/// The Settings row rail draws in its column, where the tools hide
+	/// (`.tb-set`).
+	prefs_row:      NodeId,
 	/// The Settings button is pressed: the settings window shows
 	/// ([`sync_prefs`]).
 	prefs_open:     bool,
@@ -696,6 +699,10 @@ pub fn mount(app: &mut Tern) {
 					on:click={|app: &mut Tern, _| Command::Files.run(app)}>
 					<i:files/><span class="lbl">"Files"</span><Kbds keys={&Command::Files.keys()}/>
 				</button>
+				<button ref=prefs_row class="icon-btn tb-row tb-set" title={Command::Preferences.title()}
+					aria-label="Settings" aria-pressed="false" on:click={toggle_prefs}>
+					<i:gear/><span class="lbl">"Settings"</span><Kbds keys={&Command::Preferences.keys()}/>
+				</button>
 				<span class="tb-sp"/>
 				<div class="tb-tools" role="group" aria-label="Blocks">
 					<button class="icon-btn tn-files-t" title={super::files::toggle_title(files)} aria-label="Files"
@@ -713,16 +720,7 @@ pub fn mount(app: &mut Tern) {
 						aria-label="Run a command"
 						on:click={|app: &mut Tern, _| palette::open(app)}><i:slash/></button>
 					<button ref=prefs class="icon-btn tb-prefs" title={Command::Preferences.title()}
-						aria-label="Settings" aria-pressed="false"
-						on:click={|app: &mut Tern, _| {
-							// The press took focus from the window: a click on a
-							// pressed gear closes it rather than focusing it again.
-							if super::prefs::is_open(app) {
-								super::prefs::close(app);
-							} else {
-								super::prefs::open(app, None);
-							}
-						}}><i:gear/></button>
+						aria-label="Settings" aria-pressed="false" on:click={toggle_prefs}><i:gear/></button>
 				</div>
 			</div>
 		</nav>
@@ -751,6 +749,7 @@ pub fn mount(app: &mut Tern) {
 		tabs: r.tabs,
 		find: r.find,
 		prefs: r.prefs,
+		prefs_row: r.prefs_row,
 		add,
 		..Tabbar::default()
 	};
@@ -852,17 +851,29 @@ fn sync_find(app: &mut Tern) {
 		.set_attr(tool, "aria-pressed", if open { "true" } else { "false" });
 }
 
-/// Keeps the tools' Settings button pressed while the settings window
-/// shows, as Find is while its bar is open.
+/// A press on a Settings button (the tools' gear, rail's row): opens the
+/// settings window, or closes it while it shows. The press took focus from
+/// the window, so a pressed button closes it rather than focusing it again.
+fn toggle_prefs(app: &mut Tern, _: &mut Event) {
+	if super::prefs::is_open(app) {
+		super::prefs::close(app);
+	} else {
+		super::prefs::open(app, None);
+	}
+}
+
+/// Keeps the Settings buttons (the tools' gear, rail's row) pressed while
+/// the settings window shows, as Find is while its bar is open.
 fn sync_prefs(app: &mut Tern) {
 	let open = super::prefs::is_open(app);
 	if app.tabbar.prefs_open == open {
 		return;
 	}
 	app.tabbar.prefs_open = open;
-	let tool = app.tabbar.prefs;
-	app.ui
-		.set_attr(tool, "aria-pressed", if open { "true" } else { "false" });
+	let pressed = if open { "true" } else { "false" };
+	for tool in [app.tabbar.prefs, app.tabbar.prefs_row] {
+		app.ui.set_attr(tool, "aria-pressed", pressed);
+	}
 }
 
 /// Syncs the tabs and the widget bar.

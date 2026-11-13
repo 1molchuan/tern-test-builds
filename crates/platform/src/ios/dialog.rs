@@ -159,6 +159,9 @@ pub fn open(
 	controller: &StencilViewController,
 	dialog: &OpenDialog,
 ) -> DialogId {
+	if dialog.photos {
+		return super::photos::open(view, controller, dialog);
+	}
 	let id = DialogId::next();
 	let mtm = view.mtm();
 	let folders = dialog.pick == Pick::Directories;

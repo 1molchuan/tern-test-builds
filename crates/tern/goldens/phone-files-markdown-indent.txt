@@ -1,0 +1,26 @@
+# Nesting a list item in a Markdown file on an iPhone, whose keyboard has no Tab key: while the
+# keyboard is in the rendered text, a strip over it offers ⇥ and ⇤ (phone-files-markdown-indent:
+# the caret in "with a second item"). ⇥ nests the item under the one above it, as Tab does
+# (phone-files-markdown-indent-nested); ⇤ lifts it back out. The keyboard stays up throughout.
+size 390 844 3
+phone
+home-indicator 34
+ready
+run "ls -G"
+ready
+file autosave off
+file scratch notes.md
+file wait
+wait 400
+click .ed-ph-edit
+home-indicator 0
+size 390 470 3
+file goto 18:3
+wait 300
+shot phone-files-markdown-indent
+click ".mde-keys .ed-key[aria-label=Indent]"
+wait 300
+shot phone-files-markdown-indent-nested
+click ".mde-keys .ed-key[aria-label=Outdent]"
+wait 300
+shot phone-files-markdown-indent-lifted

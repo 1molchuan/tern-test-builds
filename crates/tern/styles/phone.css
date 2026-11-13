@@ -1523,6 +1523,41 @@ html.tn-phone {
 			margin: 0;
 		}
 	}
+	/* Hosts and Settings at the top: a wide window's corners, the phone's
+	   bar (html.tn-phone) */
+	.hl-nav {
+		position: absolute;
+		top: 8px;
+		left: 8px;
+		right: 8px;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+	.hl-hosts {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		height: 44px;
+		padding: 0 12px 0 4px;
+		border-radius: 999px;
+		font: 500 16px/20px var(--sans);
+		color: var(--accent-ink);
+		.ico {
+			width: 22px;
+			height: 22px;
+		}
+	}
+	.hl-gear {
+		width: 44px;
+		height: 44px;
+		border-radius: 999px;
+		color: var(--t2);
+		.ico {
+			width: 20px;
+			height: 20px;
+		}
+	}
 	.hl-ring {
 		position: relative;
 		display: grid;
@@ -1777,35 +1812,9 @@ html.tn-phone {
 		}
 	}
 	.hl-nav {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
+		position: static;
 		height: var(--ph-top);
 		padding: 0 6px;
-	}
-	.hl-hosts {
-		display: inline-flex;
-		align-items: center;
-		gap: 2px;
-		height: 44px;
-		padding: 0 12px 0 4px;
-		border-radius: 999px;
-		font: 500 16px/20px var(--sans);
-		color: var(--accent-ink);
-		.ico {
-			width: 22px;
-			height: 22px;
-		}
-	}
-	.hl-gear {
-		width: 44px;
-		height: 44px;
-		border-radius: 999px;
-		color: var(--t2);
-		.ico {
-			width: 20px;
-			height: 20px;
-		}
 	}
 
 	/* ---------- Hosts, the root page: over the whole window */

@@ -168,7 +168,15 @@ pub struct MarkdownEditor {
 	find_host:   NodeId,
 	/// The text find searches, as last made ([`find`]).
 	haystack:    Option<find::Haystack>,
+	/// The key strip a finger's keyboard rides with (`div.ed-keys.mde-keys`,
+	/// beside the scroller), while a finger drives the view
+	/// ([`Self::set_touch`]).
+	keys:        Option<NodeId>,
 }
+
+/// The key strip's keys ([`MarkdownEditor::set_touch`]): Tab and ⇧Tab, which
+/// a phone's keyboard lacks: whether it outdents, its label and its name.
+const STRIP: [(bool, &str, &str); 2] = [(false, "⇥", "Indent"), (true, "⇤", "Outdent")];
 
 /// Kit's hooks for block `id`: figures' Open shows the diagram large on
 /// hosts that do.
@@ -263,7 +271,48 @@ impl MarkdownEditor {
 			find,
 			find_host,
 			haystack: None,
+			keys: None,
 		}
+	}
+
+	/// Whether a finger drives the view (a phone's shell): mounts the key
+	/// strip beside the scroller (hidden until the host shows it while the
+	/// keyboard is in the text, [`Self::keys`]), whose ⇥ and ⇤ nest and lift
+	/// list items (the next and previous table cell) as Tab and ⇧Tab do.
+	/// Its keys keep the keyboard up.
+	pub fn set_touch<A: EditorHost>(&mut self, ui: &mut Ui<A>, on: bool) {
+		if on == self.keys.is_some() {
+			return;
+		}
+		if let Some(keys) = self.keys.take() {
+			ui.remove(keys);
+			return;
+		}
+		let Some(parent) = ui.parent(self.root) else {
+			return;
+		};
+		let id = self.id;
+		let r = ui!(ui, parent =>
+			<div class="ed-keys mde-keys" role="toolbar" aria-label="Markdown keys" hidden
+				on:pointerdown={|_app: &mut A, ev| {
+					// The keyboard stays up.
+					ev.keep_focus();
+					ev.stop();
+				}}/>
+		);
+		for (out, label, name) in STRIP {
+			ui!(ui, r.root =>
+				<button class="ed-key tp-press tp-btn" aria-label={name}
+					on:click={move |app: &mut A, _| input::indent(app, id, out)}>{label}</button>
+			);
+		}
+		self.keys = Some(r.root);
+	}
+
+	/// The key strip ([`Self::set_touch`]): the host shows it while the
+	/// keyboard is in the text.
+	pub const fn keys(&self) -> Option<NodeId> {
+		self.keys
 	}
 
 	/// The root element (`div.mde`: visibility, measurement).
@@ -794,6 +843,9 @@ impl MarkdownEditor {
 	/// view).
 	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		self.kit.release(ui);
+		if let Some(keys) = self.keys.take() {
+			ui.remove(keys);
+		}
 	}
 
 	/// Sets the stored versions the margin's change marks compare against

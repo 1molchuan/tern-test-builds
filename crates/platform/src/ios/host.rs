@@ -413,7 +413,9 @@ impl Host {
 	/// the chosen items into the app's temporary directory; folders are
 	/// opened in place). Answers with
 	/// [`DialogResult::Open`](crate::DialogResult::Open) (empty when
-	/// canceled); filters and hidden files do not apply.
+	/// canceled); filters and hidden files do not apply. Asking for
+	/// [`OpenDialog::photos`] shows the Photos picker instead, answering
+	/// with the pictures' contents as blobs.
 	pub fn open_dialog(&mut self, dialog: &OpenDialog) -> DialogId {
 		dialog::open(&self.view, &self.controller, dialog)
 	}

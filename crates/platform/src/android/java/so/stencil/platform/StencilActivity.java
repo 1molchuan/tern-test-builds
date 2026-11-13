@@ -1,13 +1,20 @@
 package so.stencil.platform;
 
 import android.app.NativeActivity;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Insets;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
@@ -32,8 +39,10 @@ import android.view.inputmethod.SurroundingText;
 import android.view.inputmethod.TextAttribute;
 import android.view.inputmethod.TextSnapshot;
 import android.widget.Magnifier;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.text.BreakIterator;
 import java.util.ArrayList;
 
@@ -139,6 +148,20 @@ public final class StencilActivity extends NativeActivity {
 
     private static native void nativePushToken(String token, String error);
 
+    private static native void nativePhotosPicked(
+            long id, String[] names, String[] mimes, byte[][] data);
+
+    // The request code of the photo picker's result (photos.rs).
+    private static final int PICK_PHOTOS = 0x5701;
+    // Android 13's photo picker, and how many pictures it may return at most.
+    private static final String ACTION_PICK_IMAGES = "android.provider.action.PICK_IMAGES";
+    private static final String EXTRA_PICK_IMAGES_MAX = "android.provider.extra.PICK_IMAGES_MAX";
+    private static final int PICK_IMAGES_MAX = 20;
+    // The picture types native code takes as they are; others are re-encoded as JPEG.
+    private static final String[] PICTURE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"};
+    // The native request the photo picker shown answers (UI thread only); 0: none.
+    private long photosRequest;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -199,6 +222,138 @@ public final class StencilActivity extends NativeActivity {
         setIntent(intent);
         forwardUrl(intent);
         forwardClick(intent);
+    }
+
+    /**
+     * Called by native code on the UI thread: shows the system's photo picker for
+     * native request {@code id} (Android 13's, else the image chooser; neither needs
+     * a storage permission). The pictures chosen come back through nativePhotosPicked
+     * once read; a request still open is answered with none first.
+     */
+    public void pickPhotos(long id, boolean multiple) {
+        if (photosRequest != 0) {
+            nativePhotosPicked(photosRequest, new String[0], new String[0], new byte[0][]);
+        }
+        photosRequest = id;
+        Intent intent;
+        if (Build.VERSION.SDK_INT >= 33) {
+            intent = new Intent(ACTION_PICK_IMAGES);
+            intent.setType("image/*");
+            if (multiple) {
+                intent.putExtra(EXTRA_PICK_IMAGES_MAX, PICK_IMAGES_MAX);
+            }
+        } else {
+            intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.setType("image/*");
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+        }
+        try {
+            startActivityForResult(intent, PICK_PHOTOS);
+        } catch (ActivityNotFoundException e) {
+            Log.w(TAG, "no photo picker", e);
+            photosRequest = 0;
+            nativePhotosPicked(id, new String[0], new String[0], new byte[0][]);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_PHOTOS || photosRequest == 0) {
+            return;
+        }
+        final long id = photosRequest;
+        photosRequest = 0;
+        final ArrayList<Uri> uris = new ArrayList<>();
+        if (result == RESULT_OK && data != null) {
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    uris.add(clip.getItemAt(i).getUri());
+                }
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+        }
+        final ContentResolver resolver = getContentResolver();
+        new Thread(() -> readPhotos(resolver, id, uris), "stencil-photos").start();
+    }
+
+    /**
+     * Reads the pictures at {@code uris} and hands them to native code as request
+     * {@code id}'s answer (off the UI thread); one that can't be read is left out.
+     */
+    private static void readPhotos(ContentResolver resolver, long id, ArrayList<Uri> uris) {
+        ArrayList<String> names = new ArrayList<>();
+        ArrayList<String> mimes = new ArrayList<>();
+        ArrayList<byte[]> data = new ArrayList<>();
+        for (Uri uri : uris) {
+            try {
+                String mime = resolver.getType(uri);
+                byte[] bytes = readAll(resolver, uri);
+                String name = displayName(resolver, uri);
+                if (!isPictureType(mime)) {
+                    // A HEIC photo, or another type programs don't read: as JPEG.
+                    Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                    if (bitmap != null) {
+                        ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, jpeg);
+                        bitmap.recycle();
+                        bytes = jpeg.toByteArray();
+                        mime = "image/jpeg";
+                        int dot = name.lastIndexOf('.');
+                        name = (dot > 0 ? name.substring(0, dot) : name) + ".jpg";
+                    }
+                }
+                names.add(name);
+                mimes.add(mime == null ? "" : mime);
+                data.add(bytes);
+            } catch (IOException | SecurityException e) {
+                Log.w(TAG, "cannot read a picked photo", e);
+            }
+        }
+        nativePhotosPicked(id, names.toArray(new String[0]), mimes.toArray(new String[0]),
+                data.toArray(new byte[0][]));
+    }
+
+    private static boolean isPictureType(String mime) {
+        for (String type : PICTURE_TYPES) {
+            if (type.equals(mime)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static byte[] readAll(ContentResolver resolver, Uri uri) throws IOException {
+        try (InputStream in = resolver.openInputStream(uri)) {
+            if (in == null) {
+                throw new IOException("no stream for " + uri);
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[64 * 1024];
+            for (int n; (n = in.read(buffer)) > 0; ) {
+                out.write(buffer, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    /** The picture's name as the provider shows it, else "Photo". */
+    private static String displayName(ContentResolver resolver, Uri uri) {
+        try (Cursor cursor = resolver.query(
+                uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.isEmpty()) {
+                    return name;
+                }
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "cannot name a picked photo", e);
+        }
+        return "Photo";
     }
 
     /** Hands a VIEW intent's link to native code, once per delivery (UI thread). */

@@ -4995,6 +4995,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		native_output:     true,
 		images:            None,
 		images_version:    0,
+		attach:            false,
 	};
 	pane.view.sync(&mut pane.app.ui, surface, &env);
 	pane.app.ui.flush();

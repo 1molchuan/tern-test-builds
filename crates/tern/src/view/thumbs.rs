@@ -1007,6 +1007,7 @@ pub fn fit(app: &mut Tern) {
 			caption: &caption,
 			place: None,
 			run_code: false,
+			attach: false,
 		};
 		let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) else {
 			continue;

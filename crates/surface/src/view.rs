@@ -305,6 +305,11 @@ pub struct Env<'a, A: 'static> {
 	/// asks its `md` images for their pixels again
 	/// ([`kinds::md::arrived`]).
 	pub images_version:    u64,
+	/// The host can attach a picture to the program's prompt (a phone's or
+	/// tablet's photos, pasted as an image to a program that reads pastes,
+	/// as omp does): the dock's composer bar leads with an Attach image
+	/// button ([`sync_attach`], [`Output::Attach`]).
+	pub attach:            bool,
 }
 
 impl<A: 'static> Env<'_, A> {
@@ -497,6 +502,10 @@ pub enum Output {
 		/// The code block's code.
 		code:  String,
 	},
+	/// Attach a picture to the prompt: the composer bar's Attach image
+	/// ([`Env::attach`]). The host picks one (a phone's photos) and pastes
+	/// it to the program as an image.
+	Attach,
 	/// Interrupt run `id` (its Stop): what it started gets SIGINT, and is
 	/// killed if it does not end soon.
 	Stop(RunId),
@@ -1030,6 +1039,9 @@ pub struct State {
 	/// The program's mark leading the composer bar ([`sync_brand`]), while
 	/// drawn, and the app it was drawn for.
 	brand:              Option<(NodeId, String)>,
+	/// The composer bar's Attach image button ([`sync_attach`]), while
+	/// drawn.
+	attach:             Option<NodeId>,
 	/// The directory chip in the composer bar ([`sync_place`]), while
 	/// drawn, and the place it shows.
 	place:              Option<(NodeId, Placed)>,
@@ -1326,9 +1338,9 @@ struct Drawn {
 	/// Command output (no chat skin, [`is_output`]).
 	output:  bool,
 	/// [`Env::reduce_motion`], [`Env::visible`], [`Env::focused`],
-	/// [`Env::window_focused`], [`Env::sized_headings`] and
-	/// [`Env::fold_unfocused`].
-	flags:   [bool; 6],
+	/// [`Env::window_focused`], [`Env::sized_headings`],
+	/// [`Env::fold_unfocused`] and [`Env::attach`].
+	flags:   [bool; 7],
 	/// [`Env::caption`].
 	caption: String,
 	/// [`Env::place`].
@@ -1337,7 +1349,7 @@ struct Drawn {
 
 impl Drawn {
 	/// [`Drawn::flags`] of `env`.
-	const fn flags<A: 'static>(env: &Env<'_, A>) -> [bool; 6] {
+	const fn flags<A: 'static>(env: &Env<'_, A>) -> [bool; 7] {
 		[
 			env.reduce_motion,
 			env.visible,
@@ -1345,6 +1357,7 @@ impl Drawn {
 			env.window_focused,
 			env.sized_headings,
 			env.fold_unfocused,
+			env.attach,
 		]
 	}
 
@@ -1362,7 +1375,7 @@ impl Drawn {
 		let d = slot.get_or_insert_with(|| Self {
 			doc:     0,
 			output:  false,
-			flags:   [false; 6],
+			flags:   [false; 7],
 			caption: String::new(),
 			place:   Placed::default(),
 		});
@@ -1981,6 +1994,7 @@ impl View {
 			caption: None,
 			agents: crate::agents::Agents::default(),
 			brand: None,
+			attach: None,
 			place: None,
 			fresh: false,
 			slot: None,
@@ -2339,6 +2353,7 @@ impl View {
 		let mut decos = sync_caption(&mut cx);
 		decos |= crate::agents::sync(&mut cx);
 		decos |= sync_brand(&mut cx);
+		decos |= sync_attach(&mut cx);
 		changed |= sync_slot(&mut cx);
 		decos |= sync_place(&mut cx);
 		decos |= sync_ask_bar(&mut cx);
@@ -4198,6 +4213,54 @@ fn sync_brand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	}
 	cx.st.brand = Some((el, app.to_owned()));
 	moved
+}
+
+/// Keeps Attach image as a `button.sf-deco.sf-attach` leading the dock's
+/// composer bar (after the program's mark) while the host can attach
+/// pictures ([`Env::attach`]): a tap asks the host for one
+/// ([`Output::Attach`]). Nowhere without a bar. True when the DOM changed.
+fn sync_attach<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let host = bar_el(cx).filter(|_| cx.env.attach);
+	let old = cx.st.attach.take().filter(|&el| cx.ui.contains(el));
+	let Some(host) = host else {
+		let Some(el) = old else {
+			return false;
+		};
+		cx.ui.remove(el);
+		return true;
+	};
+	let el = old.unwrap_or_else(|| {
+		let el = cx.ui.create(Tag::Button);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-attach");
+		cx.ui.add_class(el, "tp-press");
+		cx.ui.set_attr(el, "aria-label", "Attach image");
+		cx.ui.set_attr(el, "title", "Attach image");
+		chips::append_icon(cx.ui, el, Icon::Image);
+		cx.on(el, EventKind::Click, |st, _, ev| {
+			ev.stop();
+			st.out.push(Output::Attach);
+		});
+		el
+	});
+	// After the mark when it leads the bar, else first.
+	let brand = cx
+		.st
+		.brand
+		.as_ref()
+		.map(|&(b, _)| b)
+		.filter(|&b| cx.ui.parent(b) == Some(host));
+	let kids = cx.ui.children(host);
+	let at = brand
+		.and_then(|b| kids.iter().position(|&k| k == b))
+		.map_or(0, |i| i + 1);
+	let next = kids.get(at).copied();
+	let placed = next == Some(el);
+	if !placed {
+		cx.ui.insert_before(host, el, next);
+	}
+	cx.st.attach = Some(el);
+	!placed
 }
 
 /// Keeps the composer's place in an empty chat ([`State::fresh`]) as a

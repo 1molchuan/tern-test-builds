@@ -550,6 +550,27 @@ html.tn-phone {
 			height: 16px;
 		}
 	}
+	/* Attach image (omp-composer.css): a 44px target drawn as a 32px disc like Send's, reaching
+	   over and under the bar */
+	.sf-attach {
+		position: relative;
+		width: var(--tp-ctl);
+		height: var(--tp-ctl);
+		margin: -6px;
+		background: none;
+		&::before {
+			content: '';
+			position: absolute;
+			inset: 6px;
+			border-radius: 50%;
+			background: var(--l1);
+		}
+		.ico {
+			position: relative;
+			width: 17px;
+			height: 17px;
+		}
+	}
 	/* the context meter keeps its look (the line on the composer's top edge, its share and window
 	   over it); folded, the pill under it is the target (a tap unfolds it), so a finger passes
 	   through the meter */

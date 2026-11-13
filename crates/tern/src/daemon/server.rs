@@ -1434,7 +1434,7 @@ impl Daemon {
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			parked_carlys: park::Parked::new(CARLY_PARK, CARLY_PARKED),
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
-			carly_launcher: Arc::new(crate::omp::carly_command),
+			carly_launcher: Arc::new(crate::omp::hosted_carly_command),
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			carly_dirs: crate::settings::config_dir()
 				.zip(stencil_sys::user::Env::current().cache_dir("Tern"))

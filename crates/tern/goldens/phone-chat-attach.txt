@@ -1,0 +1,34 @@
+# Attaching a picture to a chat (omp) on a phone: with the composer open, Attach image leads its
+# bar, a round button beside the model chip (phone-chat-attach); folded, it hides with the bar.
+# A tap opens the system's photo picker (the Photos picker on iOS, the photo picker on Android);
+# the picture chosen goes to omp as a pasted image, which omp attaches to the prompt as it does a
+# screenshot pasted on the computer (phone-chat-attach-picked: headless answers with a file, no
+# toast). omp reads pastes (`paste-events.txt` turns that on), else there is no button. On a
+# tablet's wider window the composer keeps it (phone-chat-attach-tablet). Run from the repository
+# root (the picked file's path).
+size 390 844 3
+phone
+home-indicator 34
+ready
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
+feed "goldens/fixtures/paste-events.txt"
+wait 300
+touch down 1 150 790
+touch up 1 150 790
+home-indicator 0
+size 390 470 3
+wait 500
+shot phone-chat-attach
+click .sf-attach
+wait 200
+dialog open crates/tern/goldens/fixtures/files/wide.png
+wait 300
+shot phone-chat-attach-picked
+phone off
+size 1180 820 2
+phone
+home-indicator 20
+wait 500
+click "[data-role='omp.editor']"
+wait 400
+shot phone-chat-attach-tablet

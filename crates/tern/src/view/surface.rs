@@ -192,6 +192,10 @@ pub struct Cx {
 	pub window_focused:    bool,
 	/// The phone shell ([`stencil_surface::Env::phone`]).
 	pub phone:             bool,
+	/// The window is the touch-first phone client at any width (a phone,
+	/// a tablet, [`super::phone::client`]): its chats' composers offer Attach
+	/// image ([`PaneCx::attach`]), its keyboard having no paste of a photo.
+	pub touch_client:      bool,
 	/// The window's image cache (the notebooks'): the `md` images of a
 	/// pane's chats resolve through it, against the pane's directory
 	/// ([`stencil_surface::Env::images`]).
@@ -223,6 +227,7 @@ impl Cx {
 			native_output: app.session.settings.command_lenses,
 			window_focused: app.session.window_focused,
 			phone: super::phone::on(app),
+			touch_client: super::phone::client(app),
 			images: app.notebooks.images.clone(),
 		}
 	}
@@ -250,6 +255,19 @@ pub struct PaneCx<'a> {
 	/// Shell code blocks offer Run ([`stencil_surface::Env::run_code`]):
 	/// the pane's program runs on this machine ([`runs::here`]).
 	pub run_code: bool,
+	/// A picture can be attached to its program's prompt
+	/// ([`stencil_surface::Env::attach`], [`attaches`]).
+	pub attach:   bool,
+}
+
+/// Whether a picture can be attached to `pane`'s program's prompt: it reads
+/// pastes itself (mode 5522, as omp does), so an image pasted to it reaches
+/// it wherever it runs ([`super::attach`]).
+pub fn attaches(pane: &crate::session::Pane) -> bool {
+	pane
+		.term
+		.as_ref()
+		.is_some_and(|t| t.screen().paste_events())
 }
 
 /// What a view asked the window to do (menus, the clipboard, URLs, images).
@@ -286,6 +304,11 @@ pub enum Ask {
 	/// A chat's full-screen page opened or closed: the phone's top bar
 	/// shows the way back (`‹ Chat`) again.
 	Paged,
+	/// Attach a picture to pane `pane`'s prompt ([`super::attach`]).
+	Attach {
+		/// The pane.
+		pane: u64,
+	},
 	/// Type into pane `pane`'s composer: on a phone it unfolds over the
 	/// keyboard ([`super::softkeys::resume`]); elsewhere it takes the keys.
 	Compose {
@@ -565,6 +588,7 @@ fn env<'a>(
 		// thread.
 		images: Some(cx.images.resolver(pane.id, pane.dir.clone(), None)),
 		images_version: cx.images.revision(),
+		attach: cx.touch_client && pane.attach,
 	}
 }
 
@@ -866,6 +890,7 @@ impl Views {
 					Output::ShowInFiles(path) => asks.push(Ask::ShowInFiles { pane, path }),
 					Output::Paged => asks.push(Ask::Paged),
 					Output::Compose => asks.push(Ask::Compose { pane }),
+					Output::Attach => asks.push(Ask::Attach { pane }),
 					Output::ReadFile { id, path } => {
 						asks.push(Ask::ReadFile { pane, key: m.key, id, path });
 					},
@@ -1649,6 +1674,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				menus::open_at(app, x, y, items);
 			},
 			Ask::FieldMenu { pane, x, y } => menus::field_menu(app, pane, x, y),
+			Ask::Attach { pane } => super::attach::attach(app, pane),
 			Ask::Haptic(h) => super::touch::haptic(app, haptic(h)),
 		}
 	}
