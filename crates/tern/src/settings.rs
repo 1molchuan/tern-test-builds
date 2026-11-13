@@ -1276,6 +1276,10 @@ pub struct Settings {
 	pub system_traffic_lights:   bool,
 	/// When panes wear their headers.
 	pub pane_headers:            PaneHeaders,
+	/// Panes without focus recede under a wash (`.tn-pane.dim`, `stage.css`)
+	/// while a split or a focused picture-in-picture shares the window: on
+	/// by default; off, every pane keeps its full contrast.
+	pub dim_unfocused:           bool,
 	/// The widget bar along the window's foot, in order ([`crate::widgets`]);
 	/// none by default, and the bar shows while it holds any. While it holds
 	/// the Directory widget, the pane headers drop the directory and branch.
@@ -1762,6 +1766,7 @@ impl Default for Settings {
 			system_title_bar: false,
 			system_traffic_lights: true,
 			pane_headers: PaneHeaders::default(),
+			dim_unfocused: true,
 			widgets: Vec::new(),
 			widget_look: crate::widgets::Look::default(),
 			tmux_status: true,

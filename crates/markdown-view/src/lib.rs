@@ -33,7 +33,8 @@
 //!   paths; a `span.chip` color chip before a hex color. Their text is a text
 //!   node unless [`MarkdownView::on_code_span`] draws it.
 //! - Swatches: `span.swatch > span.chip + text`.
-//! - Links carry their `title`.
+//! - Links are titled with their target, under their own `title` when they have
+//!   one: resting on a link shows where it leads.
 //! - Images: `span.md-img[role=img]` named by the alt text and titled with the
 //!   title or source. The host resolves and decodes them ([`Hooks::on_image`];
 //!   kit does no I/O): a ready image is painted into `img.md-img-frame` at its
@@ -2053,9 +2054,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					let link = self.el(parent, Tag::Span, &["ilink"]);
 					self.ui.set_attr(link, "data-go", href.clone().into_owned());
 					self.ui.set_attr(link, "role", "link");
-					if let Some(title) = title {
-						self.ui.set_attr(link, "title", title.clone().into_owned());
-					}
+					self
+						.ui
+						.set_attr(link, "title", link_title(title.as_deref(), href));
 					self.inlines(link, content);
 				},
 				Inline::Link { content, href, title, internal: false } => {
@@ -2063,9 +2064,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 					self.ui.set_attr(link, "href", href.clone().into_owned());
 					self.ui.set_attr(link, "target", "_blank");
 					self.ui.set_attr(link, "rel", "noreferrer");
-					if let Some(title) = title {
-						self.ui.set_attr(link, "title", title.clone().into_owned());
-					}
+					self
+						.ui
+						.set_attr(link, "title", link_title(title.as_deref(), href));
 					self.inlines(link, content);
 				},
 				Inline::Image { alt, src, title } => {
@@ -2090,6 +2091,15 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				},
 			}
 		}
+	}
+}
+
+/// A link's tooltip: its target, under its own `title` when it has one (the
+/// kit's tooltip shows the second line as detail).
+fn link_title(title: Option<&str>, href: &str) -> String {
+	match title.filter(|t| !t.trim().is_empty()) {
+		Some(title) => format!("{title}\n{href}"),
+		None => href.to_owned(),
 	}
 }
 

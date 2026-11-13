@@ -1822,6 +1822,7 @@ pub fn sync(app: &mut Tern) {
 	};
 	let studio = super::shell::layout(app) == Some(crate::settings::Layout::Studio);
 	let tmux_status = app.session.settings.tmux_status;
+	let dims = app.session.settings.dim_unfocused;
 	// Whether a tree pane wears its header (Preferences › Panes).
 	let headed = app.session.settings.pane_headers.shows(multi);
 	let shown = super::surface::Cx::of(app, true);
@@ -1899,7 +1900,7 @@ pub fn sync(app: &mut Tern) {
 					.with(Property::Height, Length::Percent(h)),
 			);
 			// The glimpse stands over the tab: undimmed, alone.
-			ui.toggle_class(view.root, "dim", (multi || pip_focused) && !on && !glimpsed);
+			ui.toggle_class(view.root, "dim", dims && (multi || pip_focused) && !on && !glimpsed);
 			ui.toggle_class(view.root, "multi", multi && !glimpsed);
 			ui.toggle_class(view.root, "lone", lone && !glimpsed);
 		}

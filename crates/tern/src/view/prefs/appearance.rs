@@ -246,6 +246,15 @@ pub fn build(app: &mut Tern) {
 		|s| s.pane_headers,
 		|s, v| s.pane_headers = v,
 	);
+	switch(
+		app,
+		sec,
+		"Dim unfocused panes",
+		"Panes and blocks without focus recede under a wash while a tab is split, so the focused \
+		 one stands out. Off, every pane keeps its full contrast.",
+		|s| s.dim_unfocused,
+		|s, v| s.dim_unfocused = v,
+	);
 	if crate::view::widgets::has_bar(app) {
 		let ctl = actions(
 			app,

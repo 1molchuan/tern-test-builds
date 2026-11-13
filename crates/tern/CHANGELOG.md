@@ -18,6 +18,8 @@ versions (`src/changelog.rs`).
 - **Review changes**: a click on the Branch widget opens your changes over the tab, unstaged or staged: ↓ ↑ read line by line and ⌃↓ ⌃↑ change by change, on through every file
 - **nushell integration**: Tern sets up `nu` the way it does zsh, bash and fish, with nothing to configure: blocks, command lenses, the native prompt (Settings › Terminal › Prompt), the folder and window title, `ssh` and completion of `tern` commands
 - **Tern-managed ovnfs**: Install ovnfs in the palette or Settings › General › ovnfs, and Tern keeps it up to date and first on PATH in its terminals, as it does for omp
+- Dim unfocused panes (Settings › Appearance › Panes): turn it off to keep panes and blocks without focus at full contrast
+- Resting the pointer on a link shows where it leads: URLs and ⌘-underlined paths in terminal output, and links in Markdown and agent chats
 - `TERN_ENV_CAPTURE=1` is set only in the shell Tern runs in the background to read your environment, so `.zshrc`, `.bashrc` or `config.fish` can skip what only a prompt needs, such as unlocking an SSH agent with a PIN
 - Number side tabs across sessions (Settings › Appearance): tab numbers and ⌘1–⌘9 (Ctrl+Shift+1–9 on PCs) count every session's tabs down the side as one list, so a number always means the same tab
 - Disconnect a remote host from the host switcher (⌃⌘H, Ctrl+Shift+J on PCs): hover or select its row and press × or ⇧⌘⌫ (Ctrl+Shift+Backspace)
@@ -36,6 +38,8 @@ versions (`src/changelog.rs`).
 - A plugin block that swaps a short page for a long one and scrolls to something on it now gets there, instead of staying at the top
 - With the Divided widget bar look, widgets no longer lose their icon, show stale or misplaced figures, or pile up copies while you preview their styles
 - Database blocks no longer show a table's column headers with no rows under them (Browse Data, Execute SQL results and the Import CSV preview)
+- Tab titles stay readable over a bright or busy desktop with a see-through window
+- With Reduce Transparency on (Windows: Transparency effects off), the background follows the theme again instead of staying near-black or near-white
 
 #### macOS
 

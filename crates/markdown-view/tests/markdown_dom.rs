@@ -254,10 +254,29 @@ fn from_dom(ui: &Ui<App>, id: NodeId, in_pre: bool) -> N {
 				.map(|&c| from_dom(ui, c, pre))
 				.collect();
 			let classes = node.classes.iter().map(|c| c.text().to_string()).collect();
+			// A link's tooltip names its target, which the page leaves to the
+			// browser's status bar: the page's `title` is the author's alone.
+			let target = node
+				.attrs
+				.iter()
+				.find(|(k, _)| matches!(&*k.text(), "href" | "data-go"))
+				.and_then(|(_, v)| v.text().map(std::borrow::Cow::into_owned));
 			let attrs = node
 				.attrs
 				.iter()
-				.filter_map(|(k, v)| v.text().map(|v| (k.text().to_string(), v.into_owned())))
+				.filter_map(|(k, v)| {
+					let (k, mut v) = (k.text().to_string(), v.text()?.into_owned());
+					if let Some(target) = target.as_deref().filter(|_| k == "title") {
+						if v == target {
+							return None;
+						}
+						v = v
+							.strip_suffix(&format!("\n{target}"))
+							.unwrap_or(&v)
+							.to_owned();
+					}
+					Some((k, v))
+				})
 				.collect();
 			let style = node.inline.as_deref().map_or_default(|i| {
 				let decls: Vec<_> = i
@@ -539,6 +558,21 @@ fn extensions_render_their_documented_markup() {
 		panic!("pre")
 	};
 	assert_eq!(ui.text_content(pre), "fn main() {}");
+}
+
+#[test]
+fn links_are_titled_with_their_target_under_their_own_title() {
+	let (app, root) = mount("[a](https://x.dev/a) [b](https://x.dev/b \"Bee\") [c](docs/c.md)");
+	let ui = &app.ui;
+	let titles: Vec<_> = elements(ui, elements(ui, root)[0].1)
+		.into_iter()
+		.map(|(_, n)| attr(ui, n, "title"))
+		.collect();
+	assert_eq!(titles, [
+		Some("https://x.dev/a".to_owned()),
+		Some("Bee\nhttps://x.dev/b".to_owned()),
+		Some("docs/c.md".to_owned())
+	]);
 }
 
 #[test]

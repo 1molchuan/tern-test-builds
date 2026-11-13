@@ -316,20 +316,24 @@ pub(super) fn tick(doc: &mut Document) {
 		doc.input.tooltip = None;
 		return;
 	};
+	let rect = doc.rect(anchor);
+	let pointer = doc
+		.input
+		.pointer
+		.unwrap_or([rect.x + rect.w / 2.0, rect.y + rect.h / 2.0]);
+	// The same text stays put; new text on the same element (a terminal's
+	// next link under the pointer) moves to where the pointer is now.
 	if let Some(tip) = doc
 		.input
 		.tooltip
 		.as_mut()
 		.filter(|tip| tip.anchor == anchor)
 	{
-		tip.text = text;
+		if tip.text != text {
+			*tip = Tooltip { text, anchor, rect, pointer };
+		}
 		return;
 	}
-	let rect = doc.rect(anchor);
-	let pointer = doc
-		.input
-		.pointer
-		.unwrap_or([rect.x + rect.w / 2.0, rect.y + rect.h / 2.0]);
 	doc.input.tooltip = Some(Tooltip { text, anchor, rect, pointer });
 }
 

@@ -7,8 +7,9 @@
 //!
 //! While the link modifier is held over a pane's cells, the path under the
 //! pointer is underlined in the accent color with the native arrow once
-//! the path is known to exist; the underline follows modifier
-//! presses and releases without the pointer moving (the document's key
+//! the path is known to exist, and resting on it shows the resolved path
+//! (with its line and column) as the body's tooltip; the underline follows
+//! modifier presses and releases without the pointer moving (the document's key
 //! listeners report them), follows the link when the pane's layout or
 //! output changes under the pointer (a file opening beside it, a reflow;
 //! [`fit`]), and goes when the pointer leaves the pane.
@@ -42,6 +43,7 @@
 //! the mouse get no marks, nor do rows a surface stands over (a chat).
 
 use std::{
+	fmt::Write as _,
 	ops::Range,
 	path::{Path, PathBuf},
 };
@@ -578,6 +580,7 @@ fn show(app: &mut Tern, shown: Option<Shown>) {
 	{
 		ui.remove_class(old.line, "on");
 		ui.remove_class(old.body, "link");
+		ui.remove_attr(old.body, "title");
 	}
 	if let Some(s) = shown
 		&& app.links.shown != shown
@@ -603,6 +606,16 @@ fn show(app: &mut Tern, shown: Option<Shown>) {
 		}
 		ui.add_class(s.line, "on");
 		ui.add_class(s.body, "link");
+		// Resting on it shows where it leads: the path as resolved.
+		let t = &app.links.target;
+		let mut title = t.path.display().to_string();
+		if let Some(line) = t.line {
+			let _ = write!(title, ":{line}");
+			if let Some(col) = t.col {
+				let _ = write!(title, ":{col}");
+			}
+		}
+		ui.set_attr(s.body, "title", title);
 	}
 	app.links.shown = shown;
 }

@@ -70,6 +70,13 @@ html.tn-themed {
 		--page: rgb(from var(--tn-page) r g b/var(--tn-page-a));
 		--topbar-bg: transparent;
 		--panel: rgb(from var(--tv-bg) r g b/var(--tn-panel-a));
+		/* the tab bar's titles sit on the page, which a low opacity lets a bright or busy desktop
+		   through: a band of the page's color behind the bar lifts the glass there to a readable floor
+		   (--tn-bar-a, 0 once the page is that opaque; view/picker.rs bar_alpha). Float's tabs float
+		   on their own popover pill */
+		&:not(.lay-float) #tabbar {
+			background: rgb(from var(--tn-page) r g b/var(--tn-bar-a, 0));
+		}
 	}
 	/* the kit's blue ambient glow is its own brand, not the theme's */
 	#ambient {
@@ -128,8 +135,13 @@ html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 }
 
 @media (prefers-reduced-transparency: reduce) {
+	/* Geist's opaque surfaces (theme-geist motion.css) are its own colors, set !important on :root:
+	   a theme's opaque page, terminal background and popovers outrank them (html.tn-themed is the more
+	   specific), so switching themes still recolors the window; only the translucency goes */
 	html.tn-themed {
-		--pop-bg: var(--tn-pop);
+		--page: var(--tn-page) !important;
+		--panel: var(--tv-bg) !important;
+		--pop-bg: var(--tn-pop) !important;
 		--pop-glass: var(--tn-pop);
 		--modal-bg: var(--tn-pop);
 		&,

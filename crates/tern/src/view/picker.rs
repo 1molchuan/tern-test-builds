@@ -413,7 +413,8 @@ pub fn mount(app: &mut Tern) {
 /// while the user chose a see-through window
 /// ([`crate::settings::Settings::translucency_chosen`]), which keeps it
 /// see-through under Reduce Transparency, and the glass's alpha for the
-/// opacity (`--tn-panel-a`/`--tn-page-a`, `styles/themes.css`).
+/// opacity (`--tn-panel-a`/`--tn-page-a`, and the tab bar's backing
+/// `--tn-bar-a`: [`bar_alpha`]; `styles/themes.css`).
 /// The window's backdrop follows in `Doc::sync` (`view::window`).
 pub fn sync_style(app: &mut Tern) {
 	let s = &app.session.settings;
@@ -437,7 +438,8 @@ pub fn sync_style(app: &mut Tern) {
 		let (panel, page) = glass_alpha(alpha.0, alpha.1);
 		ui.style(html)
 			.var("--tn-panel-a", panel)
-			.var("--tn-page-a", page);
+			.var("--tn-page-a", page)
+			.var("--tn-bar-a", bar_alpha(page));
 	}
 }
 
@@ -455,6 +457,22 @@ fn glass_alpha(opacity: u8, dark: bool) -> (f32, f32) {
 		(1.0 - (1.0 - o) / 2.0, 0.38 / 0.2)
 	};
 	(panel, (1.0 - (1.0 - panel) * stretch).max(0.0))
+}
+
+/// How opaque the glass stays behind the tab bar's titles, at the least:
+/// light or dark titles keep their contrast over any desktop.
+const BAR_FLOOR: f32 = 0.86;
+
+/// The alpha of the page-colored backing behind the tab bar that brings a
+/// page of alpha `page` up to [`BAR_FLOOR`] where the two overlap (none
+/// once the page is that opaque): see-through glass still shows the
+/// desktop around the panes, but never a bright or busy one through the
+/// tabs' text.
+fn bar_alpha(page: f32) -> f32 {
+	if page >= BAR_FLOOR {
+		return 0.0;
+	}
+	(BAR_FLOOR - page) / (1.0 - page)
 }
 
 /// Whether a picker shows.
@@ -1754,8 +1772,8 @@ mod tests {
 	use std::path::{Path, PathBuf};
 
 	use super::{
-		Browse, Entry, PathKind, PathPick, Pick, Picker, browse_rows, glass_alpha, path_line,
-		save_name,
+		BAR_FLOOR, Browse, Entry, PathKind, PathPick, Pick, Picker, bar_alpha, browse_rows,
+		glass_alpha, path_line, save_name,
 	};
 
 	/// A picker answering a host path ask of `kind`, browsing `children`
@@ -1847,5 +1865,22 @@ mod tests {
 		assert_eq!(at(0, true), s("0.000", "0.000"));
 		assert_eq!(at(0, false), s("0.500", "0.050"));
 		assert_eq!(at(250, true), at(100, true));
+	}
+
+	#[test]
+	fn the_tab_bar_backing_lifts_any_glass_to_the_floor_and_no_further() {
+		for opacity in [0, 30, 60, 85, 100] {
+			for dark in [false, true] {
+				let (_, page) = glass_alpha(opacity, dark);
+				let bar = bar_alpha(page);
+				assert!((0.0..=1.0).contains(&bar), "{opacity} {dark}: {bar}");
+				// Page and backing composited over the desktop.
+				let both = bar.mul_add(1.0 - page, page);
+				assert!(both >= BAR_FLOOR - 1e-4, "{opacity} {dark}: {both}");
+				if page >= BAR_FLOOR {
+					assert!(bar.abs() < f32::EPSILON, "{opacity} {dark}: {bar}");
+				}
+			}
+		}
 	}
 }

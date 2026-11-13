@@ -869,6 +869,13 @@ pub struct Grid {
 	/// The pointer rests on a URL a click would open, or on a marker
 	/// (`.tv.url`: the hand).
 	on_url:        bool,
+	/// The cell the pointer's link was last read at ([`url_hover`]); `None`
+	/// reads it again on the next move (output drawn since may have moved
+	/// it).
+	tip_at:        Option<(u16, u16)>,
+	/// The root's `title` while the pointer rests on a URL: the link's
+	/// target, shown as its tooltip.
+	tip:           Option<String>,
 	/// The program tracks the mouse and ⇧ does not bypass it (`.tv.grabbed`:
 	/// the arrow, kitty's `pointer_shape_when_grabbed`).
 	grabbed:       bool,
@@ -2444,6 +2451,8 @@ impl Grid {
 		let Some(m) = self.metrics else {
 			return;
 		};
+		// The cells under the pointer may hold another link now.
+		self.tip_at = None;
 		let docked = self.docked;
 		self.lay_out(ui, term, m);
 		self.place_seat(ui);
@@ -4840,6 +4849,11 @@ fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 /// Shows the hand over a URL a click would open (`.tv.url`): any URL under
 /// `plain` unless the program tracks the mouse, else one under ⌘. Not while
 /// a selection drag or a finger is down, nor over surface content.
+///
+/// The URL under the pointer, with or without ⌘, titles the root: resting
+/// on it shows where it leads as a tooltip (an OSC 8 link's text need not
+/// say). The link is read again only when the pointer reaches another cell
+/// or output was drawn since.
 fn url_hover<A: 'static>(
 	ui: &mut Ui<A>,
 	grid: &mut Grid,
@@ -4851,17 +4865,43 @@ fn url_hover<A: 'static>(
 	let opens = ev.mods.primary || (plain && !ev.mods.shift && !screen.mouse_reporting());
 	// A marker of long output clicks without ⌘.
 	let marks = !ev.mods.shift && !screen.mouse_reporting();
+	let at = (grid.press.is_none() && grid.touch.is_none() && !Grid::on_surface(ui, ev.target))
+		.then(|| grid.cell_at(ui, term, ev.x, ev.y).map(|(at, _)| at))
+		.flatten();
+	if at.is_none() || at != grid.tip_at {
+		grid.tip_at = at;
+		let url = at
+			.and_then(|at| screen.url_at(at.0, at.1))
+			.map(|link| link.url);
+		if url != grid.tip {
+			match &url {
+				Some(url) => {
+					ui.set_attr(grid.root, "title", link_title(url, plain && !screen.mouse_reporting()))
+				},
+				None => ui.remove_attr(grid.root, "title"),
+			}
+			grid.tip = url;
+		}
+	}
 	let on = (opens || marks)
-		&& grid.press.is_none()
-		&& grid.touch.is_none()
-		&& !Grid::on_surface(ui, ev.target)
-		&& grid.cell_at(ui, term, ev.x, ev.y).is_some_and(|(at, _)| {
-			(opens && screen.url_at(at.0, at.1).is_some()) || (marks && screen.marker_at(at.0))
-		});
+		&& at.is_some_and(|at| (opens && grid.tip.is_some()) || (marks && screen.marker_at(at.0)));
 	if on != grid.on_url {
 		grid.on_url = on;
 		ui.toggle_class(grid.root, "url", on);
 	}
+}
+
+/// A link's tooltip: its target and, unless a plain click opens it
+/// ([`TermHost::plain_links`]), the modifier that does (as chat links say).
+fn link_title(url: &str, plain: bool) -> String {
+	if plain {
+		return url.to_owned();
+	}
+	let key = match Keymap::HOST {
+		Keymap::Apple => "⌘",
+		Keymap::Pc => "Ctrl",
+	};
+	format!("{url}  {key}-click to open")
 }
 
 /// Shows the arrow while the program tracks the mouse (`.tv.grabbed`), as
