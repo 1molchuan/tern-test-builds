@@ -3,8 +3,9 @@
 The host context runs `host.luau` on one worker thread per plugin, where the
 machine's panes run: inside the session daemon, or inside a window when no
 daemon serves its panes. It owns plugin blocks, command lenses, host events
-with the spawn filter, and writing to panes. Every call into it has a 2 s
-budget. See [Architecture](../concepts/architecture.md) for where the worker
+with the spawn filter, writing to panes, and widgets that show the host's
+state in every attached window. Every call into it has a 2 s budget (a
+widget's `render`, 4 ms). See [Architecture](../concepts/architecture.md) for where the worker
 lives and [Lifecycle and Reload](../concepts/lifecycle.md) for what a reload
 does to running blocks and lenses.
 
@@ -647,6 +648,72 @@ reported them. A block's own pane is listed before its `init` runs.
 | `program` | Its program name, or the block kind for a plugin block |
 | `title` | Its title |
 | `busy` | Whether shell integration reports a command running; `false` after exit |
+
+## `tern.chrome.widget`
+
+```lua
+tern.chrome.widget: (id: string, spec: WidgetSpec?) -> ()
+```
+
+Offers widget `id` to the widget bar of every window attached to this host:
+windows on this machine and windows on other machines that show its panes
+(remote hosts), the phone's included. The spec, the view `render` returns,
+the `<plugin>/<id>` name, the styles and the errors are the window half's
+([`tern.chrome.widget`](api-window.md#ternchromewidget)); what differs is
+where `render` runs and when:
+
+- It runs here, on the plugin's worker, so it reads what the host half
+  keeps: a background worker's state, a process's result, `tern.kv` and
+  `tern.fs` on this host.
+- It gets no pane (`nil`): one view, the same in every window.
+- It runs when the widget is offered and again after each
+  [`tern.chrome.refresh`](#ternchromerefresh), once the call that asked
+  returns; windows hear only views that changed. It has a formatter's 4 ms
+  budget, and a failure toasts in every window as `Plugin <name>: widget
+  <id> failed`.
+
+A window whose host halves offer widgets hears them when it attaches, and
+again whenever one changes. A widget the plugin's window half offers under
+the same id wins in that window; when several hosts offer it, the focused
+pane's host's shows, else the first host's. Reloading the plugin keeps its
+widgets on screen until the new version renders its own; turning it off
+takes them away.
+
+```lua
+local held = 0
+
+tern.chrome.widget("held", {
+	name = "Held runs",
+	description = "Runs waiting for you",
+	icon = "pause",
+	render = function()
+		if held == 0 then
+			return nil
+		end
+		return { text = `{held} held`, tone = "accent", command = "plugin.kata.show" }
+	end,
+})
+```
+
+### `tern.chrome.refresh`
+
+```lua
+tern.chrome.refresh: () -> ()
+```
+
+Renders this plugin's host widgets again once the current call returns, and
+sends every attached window the views that changed. Call it wherever the
+state a widget shows changes: a `tern.timer` callback, a `tern.process.run`
+or `tern.fetch` callback, a host event, a block's or lens's handler. None of
+these needs a `cx`. Raises `tern.chrome.refresh: not from a formatter` from
+a `render`.
+
+```lua
+tern.process.run({ "kata", "status", "--json" }, {}, function(result)
+	held = #(tern.json.decode(result.stdout).held or {})
+	tern.chrome.refresh()
+end)
+```
 
 ## Related pages
 

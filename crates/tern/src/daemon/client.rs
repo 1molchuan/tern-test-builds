@@ -357,6 +357,10 @@ pub enum Update {
 	},
 	/// Effects a plugin asks of this window (JSON list).
 	Effects(String),
+	/// The widgets the daemon's plugins' host halves offer the widget bar,
+	/// with what each shows now (JSON list of
+	/// `stencil_plugins::widget::HostWidget`).
+	Widgets(String),
 	/// The daemon's prompt engine computed pane `pane`'s bar afresh, or its
 	/// prompt config changed: apply [`Client::take_prompt`] to its screen.
 	Prompt {
@@ -1870,6 +1874,7 @@ impl Shared {
 			| Update::HostSettings { .. }
 			| Update::LensView { .. }
 			| Update::Effects(_)
+			| Update::Widgets(_)
 			| Update::Prompt { .. }
 			| Update::Tmux { .. } => (Source::Session, None),
 			Update::OpenCall { .. } => (Source::Session, Some(Source::Open)),
@@ -1973,6 +1978,7 @@ impl Shared {
 			| Reply::Show(_)
 			| Reply::LensView { .. }
 			| Reply::Effects { .. }
+			| Reply::Widgets { .. }
 			| Reply::OpenCall { .. }
 			| Reply::Panes { .. }
 			| Reply::Synced { .. } => Source::Session,
@@ -2207,6 +2213,7 @@ impl Shared {
 			Reply::Show(what) => self.push(Update::Show(what)),
 			Reply::LensView { pane, block, view } => self.push(Update::LensView { pane, block, view }),
 			Reply::Effects { effects } => self.push(Update::Effects(effects)),
+			Reply::Widgets { widgets } => self.push(Update::Widgets(widgets)),
 			Reply::OpenCall { call, request } => self.push(Update::OpenCall { call, request }),
 			Reply::Welcome { .. } | Reply::Identity(_) => {},
 		}

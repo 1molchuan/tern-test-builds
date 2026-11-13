@@ -4,7 +4,9 @@
 //! pane's screen runs their lenses), block input, pane hooks and lens block
 //! events; their outputs come back through [`Note::Plugins`] and are applied
 //! here: lens views to the screens and their windows, block output to the
-//! block panes' inboxes, effects to windows, saved block state to the panes.
+//! block panes' inboxes, effects to windows, saved block state to the panes,
+//! and the host halves' widgets to every window (and to each window that
+//! joins, after its welcome), on this machine or another.
 //!
 //! A plugin block is a pane whose program is Lua: a remote terminal whose
 //! link reaches its plugin's worker, so windows mirror, scripts read and the
@@ -434,10 +436,44 @@ impl Daemon {
 				self.tell_windows(&Reply::Plugins { id: 0, catalog, plugin: String::new() });
 			}
 			let outs = self.plugins.as_ref().map_or_default(Runtime::drain);
+			let mut widgets = false;
 			for out in outs {
-				self.apply_out(out);
+				match out {
+					Out::Widgets => widgets = true,
+					out => self.apply_out(out),
+				}
+			}
+			if widgets {
+				self.tell_windows(&self.widgets_reply());
 			}
 		}
+	}
+
+	/// The widgets this machine's plugins' host halves offer the widget bar
+	/// now, each with its last render.
+	#[cfg_attr(
+		any(target_os = "ios", target_os = "android"),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			reason = "no plugins run in this process here"
+		)
+	)]
+	pub(super) fn host_widgets(&self) -> Vec<stencil_plugins::widget::HostWidget> {
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		if let Some(plugins) = &self.plugins {
+			return plugins.widgets();
+		}
+		Vec::new()
+	}
+
+	/// The host halves' widgets as windows hear them ([`Reply::Widgets`]).
+	pub(super) fn widgets_reply(&self) -> Reply {
+		let widgets = serde_json::to_string(&self.host_widgets()).unwrap_or_else(|error| {
+			tracing::warn!(error = %error, "cannot encode plugin widgets");
+			String::from("[]")
+		});
+		Reply::Widgets { widgets }
 	}
 
 	/// Applies one plugin output.
@@ -495,6 +531,7 @@ impl Daemon {
 					p.term.write(&bytes);
 				}
 			},
+			Out::Widgets => self.tell_windows(&self.widgets_reply()),
 		}
 	}
 }

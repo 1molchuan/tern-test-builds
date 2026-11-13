@@ -1,14 +1,16 @@
 //! One plugin's host worker: the thread owning its host-context VM.
 //!
 //! The thread loads the plugin's `host` entry with the host API
-//! (`tern.block`, `tern.lens`, `tern.on`, `tern.pane`), reports whether it
-//! loaded, then serves [`Msg`]s, due timers and ended processes and requests
-//! until it is stopped (or, retired by a reload, until its last lens capture
-//! ends). Retiring runs the plugin's `unload` handlers; the ends of children
-//! an earlier VM of the plugin started reach its `process_exit` handlers.
-//! What Lua asks for through a `cx` (renders, saves, exits, frames, blobs,
-//! effects) is queued and applied after each call returns, so no handler
-//! runs inside another.
+//! (`tern.block`, `tern.lens`, `tern.on`, `tern.pane`, `tern.chrome`), reports
+//! whether it loaded, then serves [`Msg`]s, due timers and ended processes and
+//! requests until it is stopped (or, retired by a reload, until its last lens
+//! capture ends). Retiring runs the plugin's `unload` handlers; the ends of
+//! children an earlier VM of the plugin started reach its `process_exit`
+//! handlers. What Lua asks for through a `cx` (renders, saves, exits, frames,
+//! blobs, effects) is queued and applied after each call returns, so no handler
+//! runs inside another. Widgets (`tern.chrome.widget`) render after the
+//! call that registered them or asked for it (`tern.chrome.refresh`), and
+//! reach the runtime's owner only when what they show changed.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -20,7 +22,7 @@ use std::{
 		atomic::{AtomicBool, Ordering},
 	},
 	thread::JoinHandle,
-	time::Instant,
+	time::{Duration, Instant},
 };
 
 use flume::{Receiver, RecvTimeoutError, Sender};
@@ -49,10 +51,13 @@ use crate::{
 	effect::Effect,
 	manifest::Package,
 	vm::{Children, Context, Failure, Owner, ProcessExit, Profile, Setup, Vm},
+	widget::{self, HostWidget},
 };
 
 /// Most lens captures a worker keeps state for.
 const LENS_STATES: usize = 256;
+/// The budget of a widget's `render`, a chrome formatter's in a window.
+const RENDER: Duration = Duration::from_millis(4);
 /// Most rounds of queued `cx` requests applied after one call (a view
 /// calling `cx:render` would loop forever).
 const QUEUE_ROUNDS: usize = 8;
@@ -167,6 +172,13 @@ struct HostState {
 	spawn:           Arc<AtomicBool>,
 	/// What `tern.pane.list()` returns.
 	panes:           Arc<RwLock<Vec<PaneInfo>>>,
+	/// `tern.chrome.widget` widgets, in registration order.
+	widgets:         RefCell<Vec<widget::Spec>>,
+	/// A widget was registered or `tern.chrome.refresh` called since they
+	/// last rendered.
+	widgets_due:     Cell<bool>,
+	/// A widget's `render` runs now (`tern.chrome.refresh` refuses).
+	rendering:       Cell<bool>,
 }
 
 impl HostState {
@@ -181,6 +193,7 @@ impl HostState {
 		self.lenses.borrow_mut().clear();
 		self.hooks.borrow_mut().clear();
 		self.queue.borrow_mut().clear();
+		self.widgets.borrow_mut().clear();
 	}
 
 	/// The `tern.on` handlers of `name`.
@@ -278,7 +291,39 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 			Ok(list)
 		})?,
 	)?;
-	tern.set("pane", pane)
+	tern.set("pane", pane)?;
+
+	let chrome = lua.create_table()?;
+	let h = Rc::clone(host);
+	chrome.set(
+		"widget",
+		lua.create_function(move |_, (id, spec): (String, Option<Table>)| {
+			widget::check_id(&id)?;
+			let spec = spec.map(|spec| widget::spec(&id, &spec)).transpose()?;
+			let mut widgets = h.widgets.borrow_mut();
+			match spec {
+				None => widgets.retain(|w| w.id != id),
+				Some(spec) => match widgets.iter_mut().find(|w| w.id == spec.id) {
+					Some(old) => *old = spec,
+					None => widgets.push(spec),
+				},
+			}
+			h.widgets_due.set(true);
+			Ok(())
+		})?,
+	)?;
+	let h = Rc::clone(host);
+	chrome.set(
+		"refresh",
+		lua.create_function(move |_, ()| {
+			if h.rendering.get() {
+				return Err(mlua::Error::runtime("tern.chrome.refresh: not from a formatter"));
+			}
+			h.widgets_due.set(true);
+			Ok(())
+		})?,
+	)?;
+	tern.set("chrome", chrome)
 }
 
 /// Errors unless `def` has a function under each of `names`.
@@ -538,6 +583,11 @@ struct Worker {
 	titles:  HashMap<String, String>,
 	/// Its place on the VM's clock, which wakes it at its next deadline.
 	member:  Member,
+	/// Its generation: a later worker of the plugin wins over its widgets.
+	serial:  u64,
+	/// Whether it told the runtime its widgets yet (once after loading,
+	/// even with none, so a reload's are what this version registered).
+	told:    bool,
 	/// The VM (dropped last).
 	vm:      Vm,
 }
@@ -583,7 +633,11 @@ impl Worker {
 			origin: RefCell::default(),
 			spawn,
 			panes: Arc::clone(&shared.panes),
+			widgets: RefCell::default(),
+			widgets_due: Cell::new(false),
+			rendering: Cell::new(false),
 		});
+		let serial = shared.generation();
 		let worker = Self {
 			plugin: package.id().to_owned(),
 			claims: Catalog { plugins: vec![package.entry(Status::Ready)], ..Catalog::default() },
@@ -600,6 +654,8 @@ impl Worker {
 				.map(|b| (b.id.clone(), b.title.clone()))
 				.collect(),
 			member,
+			serial,
+			told: false,
 			vm,
 		};
 		install(worker.vm.lua(), &worker.vm.api(), &worker.host).map_err(|e| e.to_string())?;
@@ -1351,9 +1407,11 @@ impl Worker {
 		let _ = reply.send(spec);
 	}
 
-	/// Applies queued `cx` requests and hands the step's outputs over.
+	/// Renders the widgets when due, then applies queued `cx` requests
+	/// (render failures among them), and hands the step's outputs over.
 	fn flush(&mut self) {
 		for _ in 0..QUEUE_ROUNDS {
+			self.publish_widgets();
 			let cmds = std::mem::take(&mut *self.host.queue.borrow_mut());
 			if cmds.is_empty() {
 				break;
@@ -1371,6 +1429,53 @@ impl Worker {
 			);
 		}
 		self.shared.push(std::mem::take(&mut self.out));
+	}
+
+	/// Renders every widget and tells the runtime what they show, when one
+	/// was registered or `tern.chrome.refresh` called since the last time
+	/// (and once after loading). A retired worker's widgets are its
+	/// successor's to tell.
+	fn publish_widgets(&mut self) {
+		if self.retired || (self.told && !self.host.widgets_due.get()) {
+			return;
+		}
+		self.host.widgets_due.set(false);
+		self.told = true;
+		let specs = self.host.widgets.borrow().clone();
+		let widgets = specs
+			.into_iter()
+			.map(|spec| {
+				let view = self.render_widget(&spec);
+				HostWidget {
+					plugin: self.plugin.clone(),
+					id: spec.id,
+					name: spec.name,
+					description: spec.description,
+					icon: spec.icon,
+					styles: spec.styles.into_iter().map(str::to_owned).collect(),
+					view,
+				}
+			})
+			.collect();
+		self.shared.set_widgets(&self.plugin, self.serial, widgets);
+	}
+
+	/// Widget `spec`'s `render` result, under a chrome formatter's budget;
+	/// `None` when nil or failing (a failure toasts every window).
+	fn render_widget(&self, spec: &widget::Spec) -> Option<widget::WidgetView> {
+		let hook = format!("widget {}", spec.id);
+		self.host.rendering.set(true);
+		let result = self
+			.vm
+			.call(&hook, RENDER, |_| widget::view(spec.render.call::<Value>(())?));
+		self.host.rendering.set(false);
+		match result {
+			Ok(view) => view,
+			Err(failure) => {
+				self.fail(&failure, Target::All);
+				None
+			},
+		}
 	}
 
 	/// Applies one `cx` request.

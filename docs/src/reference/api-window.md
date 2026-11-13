@@ -491,6 +491,14 @@ offering the same `id` again replaces the widget in place, and `nil` as
 `spec` takes it away. Widgets list by plugin id, then in the order they were
 offered.
 
+A window half's `render` runs in this window, on this machine: what it
+reads (`tern.kv`, `tern.fs`, `tern.process`) is this machine's, even when
+the focused pane runs on a remote host. A widget that shows state the host
+keeps belongs in the host half
+([Host API](api-host.md#ternchromewidget)): it renders there and reaches
+every window attached to that host. A window half's widget of the same id
+wins in its window.
+
 | Spec field | Meaning |
 | --- | --- |
 | `name` | The widget's name in the editor (required) |

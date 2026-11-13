@@ -403,7 +403,7 @@ fn plugin_widget(cx: &Cx<'_>, placed: &Placed, plugin: &str, widget: &str) -> Fa
 	else {
 		return Face::Blank(placed.id.clone());
 	};
-	let Some(view) = cx.app.plugins.widget(plugin, widget, cx.pane.as_ref()) else {
+	let Some(view) = crate::plugins::widget(cx.app, plugin, widget, cx.pane.as_ref()) else {
 		return Face::Blank(decl.name.clone());
 	};
 	let meter = Meter {

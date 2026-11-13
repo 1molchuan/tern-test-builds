@@ -1278,6 +1278,12 @@ message Reply {
   message Effects {
     string effects = 1;
   }
+  // The widgets the daemon's plugins' host halves offer the widget bar,
+  // each with what it shows now (JSON list): after the welcome when there
+  // are some, then to every window whenever they change.
+  message Widgets {
+    string widgets = 1;
+  }
   // An open for this window to run and answer with `Request.OpenAnswer`
   // carrying `call`.
   message OpenCall {
@@ -1578,6 +1584,8 @@ message Reply {
     Shown shown = 55;
     // Level 50.
     PushGrant push_grant = 56;
+    // Level 53.
+    Widgets widgets = 57;
   }
   reserved 17, 21;
 }

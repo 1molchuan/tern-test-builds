@@ -2265,3 +2265,72 @@ mod system {
 		drop(server);
 	}
 }
+
+/// The host half of the served account's `kata` plugin: a widget counting
+/// held runs, kept on the host alone, that the `kata-hold` command line
+/// makes the host's worker hold one more of a moment later, from a timer
+/// (no `cx` reaches a window there).
+const KATA: &str = r#"local tern = require("tern")
+local held = 0
+tern.chrome.widget("held", {
+	name = "Held runs",
+	description = "Runs waiting for you",
+	render = function()
+		return { text = held .. " held", tone = if held > 0 then "accent" else "muted" }
+	end,
+})
+tern.on("command_started", function(ev)
+	if ev.line == "kata-hold" then
+		tern.timer(50, function()
+			held += 1
+			tern.chrome.refresh()
+		end)
+	end
+end)
+"#;
+
+#[test]
+fn a_host_halfs_widget_shows_in_a_remote_windows_bar_and_follows_the_host() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let plugin = dir.join("server/plugins/kata");
+	std::fs::create_dir_all(&plugin).expect("the plugin's directory");
+	let manifest =
+		"schema = 1\nid = \"kata\"\nname = \"Kata\"\nversion = \"1\"\nhost = \"host.luau\"\n";
+	std::fs::write(plugin.join("plugin.toml"), manifest).expect("a manifest");
+	std::fs::write(plugin.join("host.luau"), KATA).expect("a host entry");
+	let (server, _home) = serve_home(&dir);
+
+	let settings = Settings {
+		widgets: vec![stencil_tern::widgets::Placed::new("kata/held")],
+		..Settings::default()
+	};
+	let mut app = Tern::new(Session::new(settings, dir.clone(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let host = attach(&mut app, &dir, &server);
+	assert_ne!(host, hosts::LOCAL, "a remote window");
+	let bar = |app: &Tern| {
+		let widget = app
+			.ui
+			.query_all("#widgetbar .wg[data-widget='kata/held']")
+			.expect("a selector");
+		widget.first().map(|&w| app.ui.text_content(w))
+	};
+	view_until(&mut app, "the host's widget in the bar", |app| {
+		bar(app).filter(|text| text.contains("0 held"))
+	});
+	let decl = stencil_tern::plugins::widgets(&app)
+		.into_iter()
+		.find(|d| d.plugin == "kata" && d.id == "held")
+		.expect("offered to the bar's editor");
+	assert_eq!((decl.plugin_name.as_str(), decl.name.as_str()), ("Kata", "Held runs"));
+
+	let pane = app.session.focus_id().expect("the host's shell");
+	type_into(&mut app.session, pane, "printf '\\033]133;C;cmdline=kata-hold\\007'\r");
+	view_until(&mut app, "the widget after the host held a run", |app| {
+		bar(app).filter(|text| text.contains("1 held"))
+	});
+	let view = stencil_tern::plugins::widget(&app, "kata", "held", None).expect("a view");
+	assert_eq!(view.tone.as_deref(), Some("accent"));
+}

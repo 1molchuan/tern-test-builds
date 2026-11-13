@@ -16,14 +16,14 @@ cross it.
 | Runs in | The session daemon, or a window that runs its panes without one | Every Tern window on the machine |
 | Thread | One worker thread per plugin | The window's UI thread |
 | VMs | One per plugin per host | One per plugin per window |
-| Owns | Block types, command lenses, pane hooks, the `spawn` filter, `tern.pane` | Commands, key binds, overrides, routes, chrome formatters, Files pane buttons, `tern.css`, window events, `cx.layout` |
-| Budget per call | 2 s | 4 ms for chrome formatters and `available`, 50 ms for everything else |
+| Owns | Block types, command lenses, pane hooks, the `spawn` filter, `tern.pane`, widgets showing the host's state in every attached window | Commands, key binds, overrides, routes, chrome formatters, Files pane buttons, `tern.css`, window events, `cx.layout` |
+| Budget per call | 2 s (a widget's `render`, 4 ms) | 4 ms for chrome formatters and `available`, 50 ms for everything else |
 
 A manifest names at least one entry; a plugin with only one half is
 common. Both halves of a plugin share its package directory and its data
 directory, but not their Lua state: they run in different VMs, usually in
 different processes, and talk to each other only through what Tern carries
-between them (panes, blocks, effects, files).
+between them (panes, blocks, effects, the host half's widgets, files).
 
 ## Why the split exists
 

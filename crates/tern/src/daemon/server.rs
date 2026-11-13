@@ -4226,6 +4226,9 @@ impl Daemon {
 		let window = self.kept_for_first(&window, fresh, kind).unwrap_or(window);
 		let layout = self.welcome_layout(&window, first, kind);
 		let catalog = self.catalog_json();
+		// What the plugins' host halves show in the widget bar, for a window.
+		let widgets =
+			(kind.is_window() && !self.host_widgets().is_empty()).then(|| self.widgets_reply());
 		// Mirrors of tmux panes and tmux views go only to windows that know
 		// them (and no script).
 		let tmux = watch::takes_tmux(version);
@@ -4359,6 +4362,9 @@ impl Daemon {
 			// After the mirrors' snapshots: what the key's tmux clients show.
 			frames.extend(tmux_views);
 		}
+		// After the handshake's snapshots: what the plugins' host halves show
+		// in the widget bar.
+		frames.extend(widgets);
 		for frame in frames.iter().filter_map(|frame| client.frame(frame)) {
 			let _ = client.tx.send(frame);
 		}

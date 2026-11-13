@@ -1,7 +1,8 @@
 # Chrome and Styling
 
 A plugin's window half can retitle tabs and the window, offer widgets to the
-widget bar along the window's foot, add segments to its "Plugin segments"
+widget bar along the window's foot (its host half can too:
+[Widgets from the host half](#widgets-from-the-host-half)), add segments to its "Plugin segments"
 widget, choose the icons programs show, and add global CSS. Titles, widgets
 and segments come from chrome formatters: pure functions of a small input
 table that Tern calls while it draws, so they run under a tight budget and
@@ -183,6 +184,43 @@ shows more than its input (a count a process fetched, a clock) calls
 callback or an event handler, as in [Refreshing](#refreshing). A `graph`
 widget keeps its own samples in an upvalue, appends one per tick and
 returns them as `series`.
+
+### Widgets from the host half
+
+A window half runs where the window runs. When the focused pane is on a
+remote host, its `tern.kv`, `tern.fs` and `tern.process` still act on the
+window's machine, so a widget there can't show what the host keeps: a
+supervisor's queue, a build server's state. Offer such a widget from
+`host.luau` instead. `tern.chrome.widget` takes the same spec there; its
+`render` runs on the host (the session daemon) with no pane, when the widget
+is offered and after each `tern.chrome.refresh()`, and its view reaches the
+widget bar of every window attached to that host, local or remote:
+
+```lua
+-- host.luau
+local held = 0
+
+tern.chrome.widget("held", {
+	name = "Held runs",
+	icon = "pause",
+	render = function()
+		return held > 0 and { text = `{held} held`, tone = "accent" } or nil
+	end,
+})
+
+local function poll()
+	tern.process.run({ "kata", "status", "--json" }, {}, function(result)
+		held = #(tern.json.decode(result.stdout).held or {})
+		tern.chrome.refresh()
+		tern.timer(5000, poll)
+	end)
+end
+poll()
+```
+
+No `cx` is needed: a timer, a process callback or a host event refreshes
+it. Windows hear only views that changed. See
+[Host API](../reference/api-host.md#ternchromewidget).
 
 Each placed widget renders as `.wg` inside `#widgetbar`:
 

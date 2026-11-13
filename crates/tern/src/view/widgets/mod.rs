@@ -202,7 +202,7 @@ fn draw_all(app: &mut Tern, editing: bool) {
 	drop(kinds);
 	let facts = paned.then(|| pane::facts(app, app.widgets.facts.as_ref()));
 	let decls = if plugged {
-		app.plugins.widgets()
+		crate::plugins::widgets(app)
 	} else {
 		Vec::new()
 	};
@@ -398,9 +398,7 @@ fn style_of(placed: &Placed) -> &'static str {
 fn styles(app: &Tern, placed: &Placed) -> Vec<StyleDef> {
 	match placed.kind() {
 		Some(kind @ (Kind::Builtin(_) | Kind::Usage(_))) => skins::styles(kind).to_vec(),
-		Some(Kind::Plugin { plugin, widget }) => app
-			.plugins
-			.widgets()
+		Some(Kind::Plugin { plugin, widget }) => crate::plugins::widgets(app)
 			.into_iter()
 			.find(|d| d.plugin == plugin && d.id == widget)
 			.map_or_default(|d| d.styles.iter().map(|s| s.def()).collect()),
@@ -419,9 +417,7 @@ fn name(app: &Tern, placed: &Placed) -> String {
 			.as_ref()
 			.and_then(|r| r.provider(id))
 			.map_or_else(|| format!("{id} usage"), |p| format!("{} usage", p.name)),
-		Some(Kind::Plugin { plugin, widget }) => app
-			.plugins
-			.widgets()
+		Some(Kind::Plugin { plugin, widget }) => crate::plugins::widgets(app)
 			.into_iter()
 			.find(|d| d.plugin == plugin && d.id == widget)
 			.map_or_else(|| placed.id.clone(), |d| d.name),

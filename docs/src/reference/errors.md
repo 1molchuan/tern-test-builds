@@ -165,7 +165,7 @@ Raised by `tern` members; the member pages give each in context.
 | ``unknown toast level `<level>` (success, info or error)`` | Window `cx:toast` | Host `cx:toast` accepts any level instead |
 | ``unknown how `<how>` `` | Window `cx:open`, `cx:new_block` | |
 | ``unknown direction `<dir>` (right, down, left or up)`` | `cx.layout` methods | |
-| `tern.chrome.refresh: not from a formatter` | `tern.chrome.refresh` | Called while a chrome formatter runs; call it from a timer, event or command |
+| `tern.chrome.refresh: not from a formatter` | `tern.chrome.refresh` | Called while a chrome formatter or a widget's `render` runs (either half); call it from a timer, event, callback or command |
 | ``tern.chrome.program_icon: unknown icon `<name>` `` | `tern.chrome.program_icon` | No Tern icon has that name; see [Icon names](../elements/data.md#icon-names) |
 | `tern.chrome.program_icon: empty program` | `tern.chrome.program_icon` | The program is blank |
 | ``tern.chrome.widget: bad id `<id>` (…)`` | `tern.chrome.widget` | The id is not a lowercase letter followed by up to 31 lowercase letters, digits and `-` |

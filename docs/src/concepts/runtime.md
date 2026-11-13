@@ -98,6 +98,7 @@ Every call into Lua runs under a time budget that depends on where it runs:
 | Call | Budget | Why |
 | --- | --- | --- |
 | Host: every call, including running `host.luau` | 2 s | A slow worker stalls only its own plugin |
+| Host: a widget's `render` | 4 ms | A pure formatter, as in a window |
 | Window: chrome formatters (`tab_title`, `window_title`, `status`, a widget's `render`) and `available` | 4 ms | They run while the window builds a frame |
 | Window: every other call, including running `window.luau` | 50 ms | It runs on the UI thread; the window does nothing else meanwhile |
 | Daemon waiting for a `spawn` filter | 50 ms per plugin | The shell is waiting to start |

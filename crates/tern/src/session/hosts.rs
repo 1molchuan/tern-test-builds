@@ -39,6 +39,7 @@ use stencil_lens::Registry;
 use stencil_plugins::{
 	catalog::Catalog,
 	lens::{Lenses, Rules},
+	widget::HostWidget,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Wake;
@@ -308,6 +309,10 @@ pub struct Host {
 	pub(super) lenses:    Arc<Lenses>,
 	/// Bumped whenever its catalog changes.
 	pub plugin_version:   u64,
+	/// The widgets its plugins' host halves offer the widget bar, with
+	/// what each shows now, as its daemon (or, for this machine without one,
+	/// the window's own host runtime) last told.
+	pub widgets:          Vec<HostWidget>,
 	/// How to reach it (remote hosts).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) spec:      Option<HostSpec>,
@@ -358,6 +363,7 @@ impl Host {
 			rules,
 			catalog: Catalog::default(),
 			plugin_version: 0,
+			widgets: Vec::new(),
 			id: LOCAL,
 			name: crate::daemon::identity::hostname(),
 			kind: HostKind::Local,
@@ -1225,6 +1231,7 @@ impl Session {
 			rules,
 			catalog: Catalog::default(),
 			plugin_version: 0,
+			widgets: Vec::new(),
 			named: name.is_some(),
 			name: name.unwrap_or_else(|| spec.name()),
 			kind: HostKind::Remote(spec.to_string()),

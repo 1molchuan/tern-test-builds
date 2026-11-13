@@ -13,6 +13,9 @@
 //!   commands, key binds, routing of opens and links, chrome formatters, CSS
 //!   and layout scripting.
 //!
+//! Either half may offer the widget bar widgets ([`widget`]): a host half's
+//! render where its state lives and reach every window attached there.
+//!
 //! Every replica of a host's panes (other windows, iOS, the web tab) shares
 //! the host's [`catalog::Catalog`]: lens claims are manifest globs, so each
 //! replica opens the same lens on the same bytes ([`lens::Lenses`]) without
@@ -27,7 +30,7 @@
 //!
 //! | modules | targets |
 //! |---|---|
-//! | [`catalog`], [`glob`], [`effect`], [`lens`], [`TYPES`] | all, including `wasm32` (the web tab has no Lua) |
+//! | [`catalog`], [`glob`], [`effect`], [`lens`], [`widget`]'s types, [`TYPES`] | all, including `wasm32` (the web tab has no Lua) |
 //! | [`manifest`], [`vm`], [`api`], [`clock`], [`watch`] | not `wasm32`: desktop and iOS (window halves, interpreted) |
 //! | [`host`], [`block`], `lens::HostLens` | not `wasm32`, not iOS (Luau native code on desktop) |
 //!
@@ -54,6 +57,7 @@ pub mod catalog;
 pub mod effect;
 pub mod glob;
 pub mod lens;
+pub mod widget;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod api;

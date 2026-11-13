@@ -26,6 +26,7 @@ use stencil_kit::ToastLevel;
 use stencil_plugins::{
 	catalog::{Catalog, Status},
 	effect::Effect,
+	widget::HostWidget,
 };
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use stencil_plugins::{
@@ -426,6 +427,23 @@ impl Session {
 		}
 	}
 
+	/// The widgets host `host`'s plugins' host halves offer the widget bar
+	/// (JSON list), as its daemon sent them; a list that does not parse is
+	/// ignored.
+	pub(super) fn hear_widgets(&mut self, host: HostId, json: &str) {
+		match serde_json::from_str::<Vec<HostWidget>>(json) {
+			Ok(widgets) => self.set_host_widgets(host, widgets),
+			Err(error) => tracing::warn!(host, error = %error, "cannot decode plugin widgets"),
+		}
+	}
+
+	/// Makes `widgets` the ones host `host`'s plugins' host halves offer.
+	pub(super) fn set_host_widgets(&mut self, host: HostId, widgets: Vec<HostWidget>) {
+		if let Some(h) = self.host_mut(host) {
+			h.widgets = widgets;
+		}
+	}
+
 	/// What host plugins asked of the window since the last call, with the
 	/// pane each came from when known, oldest first.
 	pub fn take_plugin_effects(&mut self) -> Vec<(Option<u64>, Effect)> {
@@ -483,6 +501,7 @@ impl Session {
 				.collect();
 			self.plugins = None;
 			if !self.attached() {
+				self.set_host_widgets(LOCAL, Vec::new());
 				self.start_local_plugins();
 				if self.plugins.is_none() {
 					self.hear_local_catalog(Catalog::default());
@@ -786,6 +805,13 @@ impl Session {
 			Out::PaneWrite { pane, bytes } => {
 				if let Some(term) = self.pane_mut(pane).and_then(|p| p.term.as_mut()) {
 					term.write(&bytes);
+				}
+			},
+			Out::Widgets => {
+				let widgets = self.plugins.as_ref().map(|l| l.runtime.widgets());
+				if let Some(widgets) = widgets.filter(|_| !self.attached()) {
+					self.set_host_widgets(LOCAL, widgets);
+					return true;
 				}
 			},
 		}

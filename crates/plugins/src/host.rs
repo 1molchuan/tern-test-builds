@@ -13,13 +13,16 @@
 //! worker's `process_exit` handlers, and a daemon handing itself over passes
 //! them on (`Runtime::hand_over`, `Runtime::adopt`, Unix). The workers' timers
 //! run on the runtime's [`Clock`]: real time, or a headless session's
-//! virtual time, which wakes them as it reaches their timers.
+//! virtual time, which wakes them as it reaches their timers. The widgets
+//! host halves offer the widget bar (`tern.chrome.widget`) render on their
+//! workers; the owner hears [`Out::Widgets`] when they change and hands
+//! [`Runtime::widgets`] to every window.
 
 use std::{
 	collections::{BTreeMap, HashMap, VecDeque},
 	sync::{
 		Arc,
-		atomic::{AtomicBool, Ordering},
+		atomic::{AtomicBool, AtomicU64, Ordering},
 	},
 	thread::JoinHandle,
 	time::Duration,
@@ -42,6 +45,7 @@ use crate::{
 	manifest::{self, Paths, Switches},
 	vm::Children,
 	watch::Watcher,
+	widget::HostWidget,
 };
 
 mod worker;
@@ -413,6 +417,9 @@ pub enum Out {
 		/// The bytes.
 		bytes: Vec<u8>,
 	},
+	/// The host halves' widgets changed: hand [`Runtime::widgets`] to every
+	/// window.
+	Widgets,
 }
 
 /// What a worker's channel carries.
@@ -570,18 +577,23 @@ impl Router {
 #[derive(Clone)]
 pub(crate) struct Shared {
 	/// Outputs not yet drained.
-	outbox: Arc<Mutex<Vec<Out>>>,
+	outbox:      Arc<Mutex<Vec<Out>>>,
 	/// Wakes the owner.
-	wake:   Wake,
+	wake:        Wake,
 	/// What the workers' timers read.
-	clock:  Clock,
+	clock:       Clock,
 	/// The routes.
-	router: Router,
+	router:      Router,
 	/// What `tern.pane.list()` returns.
-	panes:  Arc<RwLock<Vec<PaneInfo>>>,
+	panes:       Arc<RwLock<Vec<PaneInfo>>>,
 	/// Each plugin's hooks paused now for running over their budget, as
 	/// its worker last told ([`Runtime::catalog_json`] lists them).
-	paused: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
+	paused:      Arc<Mutex<BTreeMap<String, Vec<String>>>>,
+	/// Each plugin's widgets, as the worker that last told them
+	/// (its [`Shared::generation`]) rendered them.
+	widgets:     Arc<Mutex<BTreeMap<String, (u64, Vec<HostWidget>)>>>,
+	/// The last generation handed to a worker.
+	generations: Arc<AtomicU64>,
 }
 
 impl Shared {
@@ -592,6 +604,45 @@ impl Shared {
 		}
 		self.outbox.lock().extend(outs);
 		self.wake.wake();
+	}
+
+	/// A generation for a new worker, later than every earlier worker's.
+	pub(crate) fn generation(&self) -> u64 {
+		self.generations.fetch_add(1, Ordering::Relaxed) + 1
+	}
+
+	/// Makes `widgets` plugin `plugin`'s, as its worker of generation
+	/// `generation` rendered them (a worker a reload replaced loses to its
+	/// successor), and tells the owner when that changed them.
+	pub(crate) fn set_widgets(&self, plugin: &str, generation: u64, widgets: Vec<HostWidget>) {
+		let mut all = self.widgets.lock();
+		let changed = match all.get(plugin) {
+			Some((current, _)) if *current > generation => return,
+			Some((_, old)) => *old != widgets,
+			None => !widgets.is_empty(),
+		};
+		if widgets.is_empty() {
+			all.remove(plugin);
+		} else {
+			all.insert(plugin.to_owned(), (generation, widgets));
+		}
+		drop(all);
+		if changed {
+			self.push(vec![Out::Widgets]);
+		}
+	}
+
+	/// Forgets the widgets of every plugin `keep` refuses, telling the owner
+	/// when some went.
+	fn retain_widgets(&self, keep: impl Fn(&str) -> bool) {
+		let mut all = self.widgets.lock();
+		let before = all.len();
+		all.retain(|plugin, _| keep(plugin));
+		let changed = all.len() != before;
+		drop(all);
+		if changed {
+			self.push(vec![Out::Widgets]);
+		}
 	}
 }
 
@@ -675,6 +726,8 @@ impl Runtime {
 			router: Router::default(),
 			panes: Arc::default(),
 			paused: Arc::default(),
+			widgets: Arc::default(),
+			generations: Arc::default(),
 		};
 		let mut runtime = Self {
 			paths,
@@ -751,6 +804,7 @@ impl Runtime {
 			}
 		}
 		*self.shared.router.0.workers.write() = routes;
+		self.drop_stale_widgets();
 		self.catalog =
 			Catalog { plugins: entries, problems: installed.problems.clone(), jit, canvas: true };
 		self.json = self.catalog.to_json();
@@ -833,10 +887,20 @@ impl Runtime {
 			self.catalog.plugins.push(entry);
 			self.catalog.plugins.sort_by(|a, b| a.id.cmp(&b.id));
 		}
+		self.drop_stale_widgets();
 		self.json = self.catalog.to_json();
 		self.rules.set(self.catalog.clone());
 		self.restart_blocks(Some(id));
 		self.json != before
+	}
+
+	/// Forgets the widgets of plugins no worker runs now (turned off,
+	/// removed, or failing to load since).
+	fn drop_stale_widgets(&self) {
+		let running: Vec<&str> = self.workers.iter().map(|w| w.id.as_str()).collect();
+		self
+			.shared
+			.retain_widgets(|plugin| running.contains(&plugin));
 	}
 
 	/// Plugin `package`'s catalog entry and, when its host half loaded,
@@ -1080,6 +1144,19 @@ impl Runtime {
 	/// re-reads its settings and calls [`Runtime::reload`].
 	pub fn stale(&self) -> bool {
 		self.watcher.as_ref().is_some_and(Watcher::dirty)
+	}
+
+	/// The widgets the host halves offer the widget bar now, by plugin id
+	/// then registration order, each with its last render.
+	#[must_use]
+	pub fn widgets(&self) -> Vec<HostWidget> {
+		self
+			.shared
+			.widgets
+			.lock()
+			.values()
+			.flat_map(|(_, widgets)| widgets.iter().cloned())
+			.collect()
 	}
 
 	/// The outputs workers queued.

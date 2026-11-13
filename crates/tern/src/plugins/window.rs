@@ -32,14 +32,15 @@ use stencil_plugins::{
 	manifest::{self, Package, Paths},
 	vm::{self, Children, Context, Failure, Setup, Vm},
 	watch::Watcher,
+	widget::{self, WidgetView},
 };
 use stencil_ui::Ui;
 
 use super::{
 	Command, Decision, Event, FilesButton, FilesInput, Formatters, LinkRequest, OpenRequest,
-	PaneInput, Segment, StatusSource, TabInput, WidgetDecl, WidgetView, WinInput, cx, ops::lua_id,
+	PaneInput, Segment, StatusSource, TabInput, WidgetDecl, WinInput, cx, ops::lua_id,
 };
-use crate::{session::Toast, view::Tern, widgets::Style};
+use crate::{session::Toast, view::Tern};
 
 pub mod carly;
 mod secrets;
@@ -50,8 +51,6 @@ const FORMATTER: Duration = Duration::from_millis(4);
 const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
-/// Most samples a widget view's `series` keeps (the newest).
-const SERIES_MAX: usize = 120;
 /// The `tern.on` names the window context knows.
 const EVENTS: [&str; 18] = [
 	"window_start",
@@ -181,7 +180,7 @@ struct Handlers {
 	/// `tern.chrome.status`.
 	status:        Option<Function>,
 	/// `tern.chrome.widget` widgets, in registration order.
-	widgets:       Vec<WidgetDef>,
+	widgets:       Vec<widget::Spec>,
 	/// `tern.chrome.program_icon`: program key or command name
 	/// (lowercase), icon.
 	program_icons: Vec<(String, stencil_tern_icons::Icon)>,
@@ -221,22 +220,6 @@ struct Def {
 	available: Option<Function>,
 	/// What it does.
 	run:       Function,
-}
-
-/// A `tern.chrome.widget` widget.
-struct WidgetDef {
-	/// Its id within the plugin.
-	id:          String,
-	/// Its name.
-	name:        String,
-	/// What it shows (may be empty).
-	description: String,
-	/// Its icon's name.
-	icon:        Option<String>,
-	/// Its styles, the default first.
-	styles:      Vec<Style>,
-	/// What it shows for a pane (or none).
-	render:      Function,
 }
 
 /// Plugin widgets' renders, each widget named by its index in
@@ -400,6 +383,14 @@ impl Window {
 		self.widgets.clone()
 	}
 
+	/// Whether plugin `plugin`'s window half offers widget `widget`.
+	pub fn offers(&self, plugin: &str, widget: &str) -> bool {
+		self
+			.widgets
+			.iter()
+			.any(|w| w.plugin == plugin && w.id == widget)
+	}
+
 	/// Plugin `plugin`'s widget `widget` rendered for `pane` (None: no pane
 	/// focused); None when it is not registered or its render returns nil
 	/// or fails. Cached as [`Self::tab_title`] is.
@@ -454,7 +445,7 @@ impl Window {
 				.transpose()
 		};
 		self
-			.format(p, &format!("widget {widget}"), &func, input, |_, v| widget_view(v))
+			.format(p, &format!("widget {widget}"), &func, input, |_, v| widget::view(v))
 			.flatten()
 	}
 
@@ -518,7 +509,7 @@ impl Window {
 				name:        w.name.clone(),
 				description: w.description.clone(),
 				icon:        w.icon.clone(),
-				styles:      w.styles.clone(),
+				styles:      super::styles(&w.styles),
 			}));
 			for (key, icon) in &h.program_icons {
 				if !self.program_icons.iter().any(|(k, _)| k == key) {
@@ -717,13 +708,8 @@ fn install(
 	chrome.set(
 		"widget",
 		lua.create_function(move |_, (id, spec): (String, Option<Table>)| {
-			if !manifest::valid_id(&id) {
-				return Err(mlua::Error::runtime(format!(
-					"tern.chrome.widget: bad id `{id}` (a lowercase letter, then up to 31 lowercase \
-					 letters, digits and `-`)"
-				)));
-			}
-			let def = spec.map(|spec| widget_def(id.clone(), &spec)).transpose()?;
+			widget::check_id(&id)?;
+			let def = spec.map(|spec| widget::spec(&id, &spec)).transpose()?;
 			let mut h = h.borrow_mut();
 			match def {
 				None => h.widgets.retain(|w| w.id != id),
@@ -901,124 +887,6 @@ fn segments(plugin: &str, value: Value) -> mlua::Result<Vec<Segment>> {
 			})
 		})
 		.collect()
-}
-
-/// Widget `id` as `tern.chrome.widget`'s `spec` declares it.
-fn widget_def(id: String, spec: &Table) -> mlua::Result<WidgetDef> {
-	let fail = |why: String| mlua::Error::runtime(format!("tern.chrome.widget `{id}`: {why}"));
-	let name: String = spec
-		.get::<Option<String>>("name")?
-		.ok_or_else(|| fail(String::from("no name")))?;
-	let render: Function = spec
-		.get::<Option<Function>>("render")?
-		.ok_or_else(|| fail(String::from("no render function")))?;
-	let icon = spec
-		.get::<Option<String>>("icon")?
-		.map(|name| {
-			stencil_surface::icons::named(name.trim())
-				.map(|icon| icon.name().to_owned())
-				.ok_or_else(|| fail(format!("unknown icon `{name}`")))
-		})
-		.transpose()?;
-	let mut styles = Vec::new();
-	for word in spec
-		.get::<Option<Vec<String>>>("styles")?
-		.unwrap_or_else(|| vec![String::from("text")])
-	{
-		let style = Style::from_word(&word)
-			.ok_or_else(|| fail(format!("unknown style `{word}` (text, bar, ring or graph)")))?;
-		if !styles.contains(&style) {
-			styles.push(style);
-		}
-	}
-	if styles.is_empty() {
-		return Err(fail(String::from("no styles")));
-	}
-	Ok(WidgetDef {
-		name,
-		description: spec
-			.get::<Option<String>>("description")?
-			.unwrap_or_default(),
-		icon,
-		styles,
-		render,
-		id,
-	})
-}
-
-/// A widget's `render` result (nil: nothing to show).
-fn widget_view(value: Value) -> mlua::Result<Option<WidgetView>> {
-	let t = match value {
-		Value::Nil => return Ok(None),
-		Value::Table(t) => t,
-		_ => return Err(mlua::Error::runtime("a widget's render returns a view table or nil")),
-	};
-	let string = |key: &str| view_field(&t, key, "a string", lua_string);
-	let text =
-		string("text")?.ok_or_else(|| mlua::Error::runtime("a widget view's `text` is a string"))?;
-	let value = view_field(&t, "value", "a number", |v| lua_number(&v))?;
-	let series = view_field(&t, "series", "a list of numbers", |v| {
-		let Value::Table(list) = v else {
-			return None;
-		};
-		list
-			.sequence_values::<Value>()
-			.map(|n| n.ok().as_ref().and_then(lua_number).map(unit))
-			.collect::<Option<Vec<f32>>>()
-	})?;
-	let mut series = series.unwrap_or_default();
-	series.drain(..series.len().saturating_sub(SERIES_MAX));
-	Ok(Some(WidgetView {
-		text,
-		icon: string("icon")?,
-		tone: string("tone")?,
-		title: string("title")?,
-		command: string("command")?,
-		value: value.filter(|v| !v.is_nan()).map(unit),
-		series,
-	}))
-}
-
-/// Field `key` of widget view `t` (nil: `None`) as `read` takes it; a value
-/// `read` refuses fails, saying the field is `what`.
-fn view_field<T>(
-	t: &Table,
-	key: &str,
-	what: &str,
-	read: impl FnOnce(Value) -> Option<T>,
-) -> mlua::Result<Option<T>> {
-	match t.get::<Value>(key)? {
-		Value::Nil => Ok(None),
-		value => read(value)
-			.map(Some)
-			.ok_or_else(|| mlua::Error::runtime(format!("a widget view's `{key}` is {what}"))),
-	}
-}
-
-/// A Lua string's text (`None` for anything else).
-fn lua_string(value: Value) -> Option<String> {
-	match value {
-		Value::String(s) => s.to_str().ok().map(|s| s.to_owned()),
-		_ => None,
-	}
-}
-
-/// A Lua number's value (`None` for anything else).
-const fn lua_number(value: &Value) -> Option<f64> {
-	match *value {
-		Value::Integer(n) => Some(n as f64),
-		Value::Number(n) => Some(n),
-		_ => None,
-	}
-}
-
-/// `n` clamped to 0–1; NaN reads as 0.
-const fn unit(n: f64) -> f32 {
-	if n.is_nan() {
-		0.0
-	} else {
-		n.clamp(0.0, 1.0) as f32
-	}
 }
 
 /// Whether a Lua value counts as true.

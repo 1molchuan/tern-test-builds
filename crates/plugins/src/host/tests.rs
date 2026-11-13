@@ -745,3 +745,78 @@ fn a_manual_clock_runs_a_workers_timer_when_it_gets_there() {
 	assert_eq!(clock.next_due_ms(), None);
 	drop(rt);
 }
+
+/// A host half's widgets render on its worker: at registration and at each
+/// `tern.chrome.refresh` (from a timer here, where no `cx` reaches a
+/// window), each change telling the owner; a render refreshing fails and
+/// toasts, and a reload whose version registers none takes them back.
+#[test]
+fn host_widgets_render_on_the_worker_and_follow_refreshes() {
+	const KATA: &str = r#"local tern = require("tern")
+local held = 0
+local ok, err = pcall(tern.chrome.widget, "Bad", { name = "x", render = function() end })
+assert(not ok and string.find(tostring(err), "bad id", 1, true), tostring(err))
+tern.chrome.widget("held", {
+	name = "Held runs",
+	icon = "pause",
+	styles = { "ring", "text", "ring" },
+	render = function()
+		return { text = held .. " held", value = held / 4 }
+	end,
+})
+tern.chrome.widget("loop", {
+	name = "Loop",
+	render = function()
+		tern.chrome.refresh()
+		return { text = "never" }
+	end,
+})
+tern.timer(20, function()
+	held += 2
+	tern.chrome.refresh()
+end)
+"#;
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	plugin(&plugins, "kata", "", KATA);
+	let mut rt = runtime(&plugins, &tmp.path().join("data"));
+	ready(&rt, "kata");
+	let text = |rt: &Runtime| {
+		rt.widgets()
+			.iter()
+			.find(|w| w.id == "held")
+			.and_then(|w| w.view.as_ref())
+			.map(|v| v.text.clone())
+	};
+	let outs = collect(&rt, Duration::from_secs(10), |_| text(&rt).as_deref() == Some("2 held"));
+	assert!(outs.contains(&Out::Widgets), "the owner heard: {outs:?}");
+	let widgets = rt.widgets();
+	assert_eq!(widgets.len(), 2, "{widgets:?}");
+	assert_eq!(widgets[0], HostWidget {
+		plugin:      "kata".into(),
+		id:          "held".into(),
+		name:        "Held runs".into(),
+		description: String::new(),
+		icon:        Some("pause".into()),
+		styles:      vec!["ring".into(), "text".into()],
+		view:        Some(crate::widget::WidgetView {
+			text: "2 held".into(),
+			value: Some(0.5),
+			..crate::widget::WidgetView::default()
+		}),
+	});
+	assert_eq!(widgets[1].id, "loop");
+	assert_eq!(widgets[1].view, None, "a render may not refresh");
+	assert!(
+		toasts(&outs).iter().any(
+			|t| matches!(t, Effect::Toast { sub: Some(sub), .. } if sub.contains("not from a formatter"))
+		),
+		"{outs:?}"
+	);
+
+	plugin(&plugins, "kata", "", "");
+	rt.reload_one("kata", Switches::default());
+	let outs = collect(&rt, Duration::from_secs(10), |o| o.contains(&Out::Widgets));
+	assert!(outs.contains(&Out::Widgets), "{outs:?}");
+	assert_eq!(rt.widgets(), [], "the new version offers none");
+}

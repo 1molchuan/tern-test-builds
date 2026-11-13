@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 - Number side tabs across sessions (Settings › Appearance): tab numbers and ⌘1–⌘9 (Ctrl+Shift+1–9 on PCs) count every session's tabs down the side as one list, so a number always means the same tab
 - Disconnect a remote host from the host switcher (⌃⌘H, Ctrl+Shift+J on PCs): hover or select its row and press × or ⇧⌘⌫ (Ctrl+Shift+Backspace)
 - Plugin and theme CSS supports `float` and `clear`: floated elements sit at the left or right and text wraps around them
+- Plugins: a plugin's host half can offer widget bar widgets with `tern.chrome.widget`, shown in every window attached to that host, remote windows included
 
 ### Changed
 

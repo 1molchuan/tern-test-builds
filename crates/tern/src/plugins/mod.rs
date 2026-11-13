@@ -7,6 +7,10 @@
 //! ([`Window`], `Tern.plugins`): commands, key binds, overrides, routes,
 //! chrome formatters, CSS and window hooks. The web client runs no Lua: its
 //! [`Window`] has no plugins and every call says no plugin acted.
+//!
+//! The widget bar shows both halves' widgets ([`widgets`], [`widget`]): a
+//! window half's render here, a host half's on its host, whose last render
+//! each host's daemon hands every window attached to it.
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
@@ -611,23 +615,76 @@ pub struct WidgetDecl {
 	pub styles:      Vec<crate::widgets::Style>,
 }
 
-/// What a plugin widget shows: its `render`'s result.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct WidgetView {
-	/// Its text.
-	pub text:    String,
-	/// Its icon's name, in place of the declared one.
-	pub icon:    Option<String>,
-	/// Its tone (`data-tone`: `accent`, `muted`, `error`, …).
-	pub tone:    Option<String>,
-	/// Its tooltip.
-	pub title:   Option<String>,
-	/// The action name a click runs (`new_tab`, `plugin.<plugin>.<id>`).
-	pub command: Option<String>,
-	/// How full its bar or ring is, 0–1.
-	pub value:   Option<f32>,
-	/// Its graph's samples, 0–1 each, oldest first.
-	pub series:  Vec<f32>,
+/// The bar's styles of a widget's style words
+/// ([`stencil_plugins::widget::STYLES`]), in order.
+fn styles(words: &[impl AsRef<str>]) -> Vec<crate::widgets::Style> {
+	words
+		.iter()
+		.filter_map(|word| crate::widgets::Style::from_word(word.as_ref()))
+		.collect()
+}
+
+/// Every widget the plugins offer the widget bar: the window halves', then
+/// each host's host halves' (this machine first) that no window half or
+/// earlier host offers under the same name.
+pub fn widgets(app: &crate::view::Tern) -> Vec<WidgetDecl> {
+	let mut decls = app.plugins.widgets();
+	for host in app.session.hosts() {
+		for w in &host.widgets {
+			if decls.iter().any(|d| d.plugin == w.plugin && d.id == w.id) {
+				continue;
+			}
+			let plugin_name = host
+				.catalog
+				.plugins
+				.iter()
+				.find(|e| e.id == w.plugin)
+				.map_or_else(|| w.plugin.clone(), |e| e.name.clone());
+			let mut styles = styles(&w.styles);
+			if styles.is_empty() {
+				styles.push(crate::widgets::Style::Text);
+			}
+			decls.push(WidgetDecl {
+				plugin: w.plugin.clone(),
+				plugin_name,
+				id: w.id.clone(),
+				name: w.name.clone(),
+				description: w.description.clone(),
+				icon: w.icon.clone(),
+				styles,
+			});
+		}
+	}
+	decls
+}
+
+/// Plugin `plugin`'s widget `widget` as it shows with `pane` focused: the
+/// window half's render for it when the window half offers the widget, else
+/// the host half's last render on the focused pane's host, else on the
+/// first host offering it; `None` when none offers it or it shows nothing.
+pub fn widget(
+	app: &crate::view::Tern,
+	plugin: &str,
+	widget: &str,
+	pane: Option<&PaneInput>,
+) -> Option<stencil_plugins::widget::WidgetView> {
+	if app.plugins.offers(plugin, widget) {
+		return app.plugins.widget(plugin, widget, pane);
+	}
+	let hosts = app.session.hosts();
+	let focused = pane.map(|p| crate::session::hosts::host_of(p.pane));
+	let offered = |host: &crate::session::hosts::Host| {
+		host
+			.widgets
+			.iter()
+			.find(|w| w.plugin == plugin && w.id == widget)
+			.map(|w| w.view.clone())
+	};
+	hosts
+		.iter()
+		.filter(|h| Some(h.id) == focused)
+		.find_map(offered)
+		.or_else(|| hosts.iter().find_map(offered))?
 }
 
 /// A button a plugin added to the Files pane's header
@@ -947,8 +1004,18 @@ impl Window {
 		Vec::new()
 	}
 
+	/// No window half offers a widget here.
+	pub const fn offers(&self, _: &str, _: &str) -> bool {
+		false
+	}
+
 	/// No plugin widget renders here.
-	pub const fn widget(&self, _: &str, _: &str, _: Option<&PaneInput>) -> Option<WidgetView> {
+	pub const fn widget(
+		&self,
+		_: &str,
+		_: &str,
+		_: Option<&PaneInput>,
+	) -> Option<stencil_plugins::widget::WidgetView> {
 		None
 	}
 

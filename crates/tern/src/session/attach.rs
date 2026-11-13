@@ -858,6 +858,8 @@ impl Session {
 		self.ask_host_prefs(host);
 		// Before the screens restore: they open the lenses its plugins claim.
 		self.hear_catalog(host, welcome.plugins.as_deref());
+		// Its host halves' widgets follow the welcome when it has some.
+		self.set_host_widgets(host, Vec::new());
 		if reattach {
 			tracing::info!(host, "daemon reattached");
 		} else {
@@ -1855,6 +1857,7 @@ impl Session {
 					Update::HostSettings { .. } => "host_settings",
 					Update::LensView { .. } => "lens_view",
 					Update::Effects(_) => "effects",
+					Update::Widgets(_) => "widgets",
 					Update::Prompt { .. } => "prompt",
 					Update::OpenCall { .. } => "open_call",
 					Update::Tmux { .. } => "tmux",
@@ -1977,6 +1980,7 @@ impl Session {
 					self.hear_lens_view(tag(pane), block, view);
 				},
 				Update::Effects(json) => self.hear_effects(&json),
+				Update::Widgets(json) => self.hear_widgets(host, &json),
 				// A pane whose screen has not come yet takes it with its
 				// screen.
 				Update::Prompt { pane } => {

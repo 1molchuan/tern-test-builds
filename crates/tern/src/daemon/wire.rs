@@ -129,13 +129,16 @@ use crate::{
 /// keeps the quick terminal's window out of the windows it reopens and
 /// keeps ([`QUICK_LEVEL`]); a structure taking another window key's pane
 /// re-lists both keys' panes ([`HANDOFF_LEVEL`]).
+/// 53: windows hear the widgets the daemon's plugins' host halves offer the
+/// widget bar, after the welcome and whenever they change
+/// ([`Reply::Widgets`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 52;
+pub const VERSION: u32 = 53;
 
 /// The first level whose windows show the quick terminal for
 /// [`Show::Quick`], and whose daemons keep the quick terminal's window key
@@ -1993,6 +1996,14 @@ pub enum Reply {
 	Effects {
 		/// The effects.
 		effects: String,
+	},
+	/// The widgets the daemon's plugins' host halves offer the widget bar,
+	/// each with what it shows now (JSON list of
+	/// `stencil_plugins::widget::HostWidget`): after the welcome when there
+	/// are some, then to every window whenever they change.
+	Widgets {
+		/// The widgets.
+		widgets: String,
 	},
 	/// An open for this window to run and answer with
 	/// [`Request::OpenAnswer`] carrying `call`.
@@ -3875,6 +3886,7 @@ impl From<&Reply> for pb::Reply {
 				Kind::LensView(reply::LensView { pane: *pane, block: *block, view: view.clone() })
 			},
 			Reply::Effects { effects } => Kind::Effects(reply::Effects { effects: effects.clone() }),
+			Reply::Widgets { widgets } => Kind::Widgets(reply::Widgets { widgets: widgets.clone() }),
 			Reply::OpenCall { call, request } => {
 				Kind::OpenCall(reply::OpenCall { call: *call, request: request.clone() })
 			},
@@ -4021,6 +4033,7 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Plugins(m) => Self::Plugins { id: m.id, catalog: m.catalog, plugin: m.plugin },
 			Kind::LensView(m) => Self::LensView { pane: m.pane, block: m.block, view: m.view },
 			Kind::Effects(m) => Self::Effects { effects: m.effects },
+			Kind::Widgets(m) => Self::Widgets { widgets: m.widgets },
 			Kind::OpenCall(m) => Self::OpenCall { call: m.call, request: m.request },
 			Kind::Open(m) => Self::Open { id: m.id, reply: m.reply },
 			Kind::ControlCall(m) => Self::ControlCall { call: m.call, line: m.line },
@@ -5002,6 +5015,7 @@ mod tests {
 			Reply::LensView { pane: 2, block: 3, view: Some(String::from("{\"kind\":\"text\"}")) },
 			Reply::LensView { pane: 2, block: 0, view: None },
 			Reply::Effects { effects: String::from("[{\"copy\":\"ü\"}]") },
+			Reply::Widgets { widgets: String::from("[{\"plugin\":\"ü\"}]") },
 			Reply::OpenCall { call: 7, request: String::from("{\"target\":\"a\"}") },
 			Reply::Open { id: 6, reply: String::from("{\"unrouted\":true}") },
 			Reply::ControlCall { call: 8, line: String::from("click #ü") },

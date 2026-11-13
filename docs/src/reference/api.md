@@ -70,9 +70,9 @@ serves both entries.
 | `tern.command`, `tern.bind`, `tern.override` | no | yes | [Window](api-window.md) |
 | `tern.route.open`, `tern.route.link` | no | yes | [Window](api-window.md#ternrouteopen) |
 | `tern.chrome.tab_title`, `window_title`, `status` | no | yes | [Window](api-window.md#chrome-formatters) |
-| `tern.chrome.refresh` | no | yes | [Window](api-window.md#ternchromerefresh) |
+| `tern.chrome.refresh` | host widgets | yes | [Host](api-host.md#ternchromerefresh), [Window](api-window.md#ternchromerefresh) |
 | `tern.chrome.program_icon` | no | yes | [Window](api-window.md#ternchromeprogram_icon) |
-| `tern.chrome.widget` | no | yes | [Window](api-window.md#ternchromewidget) |
+| `tern.chrome.widget` | yes | yes | [Host](api-host.md#ternchromewidget), [Window](api-window.md#ternchromewidget) |
 | `tern.files.button` | no | yes | [Window](api-window.md#ternfilesbutton) |
 | `tern.css` | no | yes | [Window](api-window.md#terncss) |
 

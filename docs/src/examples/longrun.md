@@ -15,6 +15,7 @@ that uses both halves for one feature, with a module they share.
 | `tern.kv` | Host | The history and the threshold, as one writer |
 | `tern.block.define` with `title`, `view`, `key`, `event` | Host | The Slow Commands block, its dock and its keys |
 | `tern.timer`, `BlockCx:render` | Host | Live elapsed times, only while something runs |
+| `tern.chrome.widget`, `tern.chrome.refresh`, `tern.timer` | Host | A "2 slow" widget counting this host's commands past the threshold, in every window attached to it |
 | `tern.command`, `tern.bind` | Window | "Show slow commands" and its key |
 | `cx.session:panes()`, `cx.layout:focus`, `cx:new_block` | Window | Focusing the block, or opening it |
 | Window events, `cx.session:focused()`, `cx.session:panes()` | Window | Refreshing focus and command liveness from current snapshots |
@@ -183,6 +184,24 @@ The formatter returns nothing during a command's first second, so quick
 commands don't flash a segment, and writes whole seconds under a minute
 (`42s`), then `common.duration`'s `1m 12s` and `2h 5m`. See
 [Chrome and Styling](../guides/chrome.md#refreshing) for the rules.
+
+### A widget from the host half
+
+The **Slow commands** widget (place it from palette › **Edit widgets…**)
+counts the commands running past the threshold on every pane of the host,
+"2 slow", with their command lines in its tooltip; clicking it runs
+`plugin.longrun.show`. It is offered from `host.luau`, not the window half:
+
+- Its `render` runs on the host, reading the host half's `running` table,
+  so a window on another machine attached to this host shows this host's
+  commands. A window half's widget would read that window's machine.
+- `render` gets no pane and is not called per frame. It runs when the
+  widget is offered and after each `tern.chrome.refresh()`, and windows
+  hear the view only when it changed.
+- `command_started` arms one `tern.timer` for when that command reaches the
+  threshold (`watch`); its callback refreshes the widget if the command
+  still runs. `command_finished`, `pane_exited` and a threshold change
+  refresh it too. None of these needs a `cx`.
 
 ## Limits
 
