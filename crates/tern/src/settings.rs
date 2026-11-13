@@ -43,6 +43,12 @@ pub const LENSES_ENV: &str = "TERN_LENSES";
 /// shell's Tab widget sends its candidates to Tern.
 pub const COMPLETE_ENV: &str = "TERN_COMPLETE";
 
+/// Set to `1` only for the login shell Tern runs in the background to learn
+/// the environment a prompt has (`$SHELL -l -i -c 'env -0'`), never in a
+/// pane, so startup files can skip what only a prompt wants (an SSH agent
+/// asking for a PIN). Documented in docs/src/guides/shell.md.
+pub const ENV_CAPTURE_ENV: &str = "TERN_ENV_CAPTURE";
+
 /// Pane environment variable naming the `tern` executable ([`crate::exe`]).
 ///
 /// The shell integration completes `tern`'s command line through it
@@ -1378,7 +1384,7 @@ pub struct Settings {
 	/// scrollback and its pages in the daemon and every window.
 	pub scrollback_lines:        usize,
 	/// Shells draw their prompt as a native bar in [`Self::prompt_style`]
-	/// (zsh, bash, fish and PowerShell; `Imported` only where zsh runs
+	/// (zsh, bash, fish, nushell and PowerShell; `Imported` only where zsh runs
 	/// powerlevel10k); applies to shells started afterwards.
 	pub native_prompt:           bool,
 	/// The native prompt's preset (what [`Self::prompt_parts`] start from),

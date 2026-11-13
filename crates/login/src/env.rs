@@ -82,6 +82,11 @@ pub struct App {
 	/// Whether a macOS app bundle's `Contents/MacOS` ends its programs'
 	/// `PATH` ([`own_bin`]).
 	pub own_bin: bool,
+	/// The variable set to `1` for the login shell while it is asked for its
+	/// environment ([`login_vars`]) and for nothing else, so its startup
+	/// files can tell that run from a prompt (and skip what asks for a PIN
+	/// or starts an agent). The answer never carries it.
+	pub capture: Option<&'static str>,
 }
 
 /// The [`App`] this process [`configure`]d; the default once an environment
@@ -360,7 +365,7 @@ pub fn shell_path() -> Option<&'static str> {
 /// than [`RETRY_CAPTURE_TIMEOUT`].
 #[cfg(unix)]
 pub fn fresh_shell_path() -> Option<String> {
-	login_vars(shell(), &LOGIN, RETRY_CAPTURE_TIMEOUT)?
+	login_vars(shell(), &LOGIN, app().capture, RETRY_CAPTURE_TIMEOUT)?
 		.vars
 		.into_iter()
 		.find(|(key, _)| *key == "PATH")
@@ -403,7 +408,7 @@ fn direct() -> &'static [(String, String)] {
 
 	/// Asks the login shell for its environment, keeping its answer.
 	fn capture(timeout: Duration) {
-		if let Some(answer) = login_vars(shell(), &LOGIN, timeout) {
+		if let Some(answer) = login_vars(shell(), &LOGIN, app().capture, timeout) {
 			let _ = CAPTURED.set(captured(LOGIN.clone(), answer));
 		}
 	}
@@ -689,14 +694,20 @@ fn login_shell(
 /// with `env` ([`Answer`]): what `env -0` prints between [`MARK`] lines
 /// through `-l -i -c`, so what its startup files print is left out
 /// ([`marked`]). `None` when it fails, prints no `PATH` or takes longer than
-/// `timeout`.
+/// `timeout`. `marker` ([`App::capture`]), when given, is set to `1` for the
+/// shell and left out of the answer.
 ///
 /// The shell runs in a session of its own, without a terminal to take over
 /// when this process has one. Once it has answered or run out of time, it goes
 /// with everything left in its session: its logout files, and what its startup
 /// files left running, which could hold the output open.
 #[cfg(unix)]
-fn login_vars(shell: &str, env: &[(String, String)], timeout: Duration) -> Option<Answer> {
+fn login_vars(
+	shell: &str,
+	env: &[(String, String)],
+	marker: Option<&str>,
+	timeout: Duration,
+) -> Option<Answer> {
 	let _span = tracing::debug_span!("login_environment").entered();
 	let started = Instant::now();
 	let home = env
@@ -721,6 +732,9 @@ fn login_vars(shell: &str, env: &[(String, String)], timeout: Duration) -> Optio
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::null());
+	if let Some(marker) = marker {
+		command.env(marker, "1");
+	}
 	stencil_sys::process::in_new_session(&mut command);
 	let mut child = command
 		.spawn()
@@ -754,7 +768,12 @@ fn login_vars(shell: &str, env: &[(String, String)], timeout: Duration) -> Optio
 	});
 	let vars = match reader {
 		Some(Ok(_)) => match rx.recv_timeout(timeout) {
-			Ok(Some(vars)) => Ok(vars),
+			Ok(Some(mut vars)) => {
+				vars
+					.exported
+					.retain(|(key, _)| Some(key.as_str()) != marker);
+				Ok(vars)
+			},
 			Ok(None) => Err("the shell ended without printing a PATH"),
 			Err(_) => Err("the shell took too long"),
 		},
@@ -922,7 +941,7 @@ mod tests {
 		]) else {
 			return;
 		};
-		let answer = login_vars("/bin/zsh", &env, Duration::from_secs(10));
+		let answer = login_vars("/bin/zsh", &env, None, Duration::from_secs(10));
 		std::fs::remove_dir_all(&home).unwrap();
 		let answer = answer.expect("the shell answers");
 		// What `.zshrc` exports reaches an agent block (`zsh -l -c`), which
@@ -953,6 +972,37 @@ mod tests {
 	}
 
 	#[test]
+	fn the_capture_shell_alone_sees_the_marker_and_the_answer_leaves_it_out() {
+		let Some((home, env)) = zsh_home("marker", &[(
+			".zshrc",
+			concat!(
+				"export SAW=\"${TERN_ENV_CAPTURE:-prompt}\"\n",
+				"[ -n \"$TERN_ENV_CAPTURE\" ] && return\n",
+				"export AGENT=started\n",
+			),
+		)]) else {
+			return;
+		};
+		let marked = login_vars("/bin/zsh", &env, Some("TERN_ENV_CAPTURE"), Duration::from_secs(10));
+		let unmarked = login_vars("/bin/zsh", &env, None, Duration::from_secs(10));
+		std::fs::remove_dir_all(&home).unwrap();
+		let exported = |answer: &Answer, key: &str| {
+			answer
+				.exported
+				.iter()
+				.find(|(k, _)| k == key)
+				.map(|(_, v)| v.clone())
+		};
+		let marked = marked.expect("the shell answers");
+		assert_eq!(exported(&marked, "SAW").as_deref(), Some("1"));
+		assert_eq!(exported(&marked, "AGENT"), None, "the startup file skipped the rest");
+		assert_eq!(exported(&marked, "TERN_ENV_CAPTURE"), None, "never passed on");
+		let unmarked = unmarked.expect("the shell answers");
+		assert_eq!(exported(&unmarked, "SAW").as_deref(), Some("prompt"));
+		assert_eq!(exported(&unmarked, "AGENT").as_deref(), Some("started"));
+	}
+
+	#[test]
 	fn a_strict_profile_lacking_xdg_dirs_still_answers() {
 		let Some((home, env)) = zsh_home("strict", &[(
 			".zshrc",
@@ -960,7 +1010,7 @@ mod tests {
 		)]) else {
 			return;
 		};
-		let answer = login_vars("/bin/zsh", &env, Duration::from_secs(10));
+		let answer = login_vars("/bin/zsh", &env, None, Duration::from_secs(10));
 		std::fs::remove_dir_all(&home).unwrap();
 		let vars = answer.expect("the shell answers despite `set -e`").vars;
 		let path = var(&vars, "PATH").expect("a PATH");
@@ -986,7 +1036,7 @@ mod tests {
 		] {
 			env.push((key.to_owned(), value.to_owned()));
 		}
-		let vars = login_vars("/bin/zsh", &env, Duration::from_secs(10));
+		let vars = login_vars("/bin/zsh", &env, None, Duration::from_secs(10));
 		std::fs::remove_dir_all(&home).unwrap();
 		let env = captured(env, vars.expect("the shell answers"));
 		let get = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
@@ -1050,7 +1100,7 @@ mod tests {
 		};
 		// The job holds the output past the timeout: an answer at all means
 		// the capture didn't wait for it.
-		let path = login_vars("/bin/zsh", &env, Duration::from_secs(10));
+		let path = login_vars("/bin/zsh", &env, None, Duration::from_secs(10));
 		std::fs::remove_dir_all(&home).unwrap();
 		assert!(path.is_some());
 	}

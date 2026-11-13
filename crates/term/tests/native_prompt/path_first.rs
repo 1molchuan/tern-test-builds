@@ -78,6 +78,16 @@ fn shells() -> Vec<Shell> {
 			asks_first: false,
 		});
 	}
+	// reedline asks where the cursor is before it reads, as PSReadLine does.
+	if let Some(program) = which("nu") {
+		shells.push(Shell {
+			program,
+			args: &["-l"],
+			file: ".config/nushell/config.nu",
+			line: |first| format!("$env.PATH = ['/usr/bin' '/bin' r#'{first}'#]\n"),
+			asks_first: true,
+		});
+	}
 	if let Some(program) = which("pwsh") {
 		shells.push(Shell {
 			program,

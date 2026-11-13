@@ -123,8 +123,9 @@ pub enum ShellIntegration {
 	/// [`Self::Enabled`], and the shell hands its prompt to the terminal in
 	/// this style (flag `native-prompt=<style>`): it sends the prompt's
 	/// information line as [`crate::PromptBar`]s. A preset applies to every
-	/// zsh, bash, fish and PowerShell, which also get `TERN_PROMPT_COLUMNS`
-	/// (the preset's [`crate::PromptConfig::prompt_columns`]);
+	/// zsh, bash, fish, nushell and PowerShell, which also get
+	/// `TERN_PROMPT_COLUMNS` (the preset's
+	/// [`crate::PromptConfig::prompt_columns`]);
 	/// [`crate::PromptStyle::Imported`] applies only where zsh runs
 	/// powerlevel10k.
 	NativePrompt(crate::PromptStyle),
@@ -183,9 +184,9 @@ pub struct SpawnOptions<'a> {
 /// It is set in [`SpawnOptions::env`], with `PATH` already starting with
 /// them. An integrated shell puts them first again once its startup files,
 /// which may rebuild `PATH` (macOS's `path_helper`, a profile's exports),
-/// have run: zsh and fish at the first prompt, bash, PowerShell and xonsh
-/// after reading the user's files. The shell never passes it on, and it is
-/// never inherited from this process.
+/// have run: zsh and fish at the first prompt, bash, PowerShell, xonsh and
+/// nushell after reading the user's files. The shell never passes it on, and it
+/// is never inherited from this process.
 #[cfg(not(target_arch = "wasm32"))]
 pub const PATH_PREPEND_ENV: &str = "TERN_PATH_PREPEND";
 

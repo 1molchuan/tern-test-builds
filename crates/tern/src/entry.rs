@@ -143,10 +143,12 @@ pub fn main() -> ExitCode {
 	// daemon socket), so a `tern` run in one finds the same; a macOS Tern
 	// bundle's panes have its `Contents/MacOS` on `PATH`, so `tern` runs
 	// in them even when no folder on the login shell's `PATH` took the
-	// command-line link (`crate::firstrun`).
+	// command-line link (`crate::firstrun`). The login shell asked for its
+	// environment can tell it is not a prompt (`TERN_ENV_CAPTURE`).
 	stencil_login::env::configure(stencil_login::env::App {
 		kept:    &[crate::settings::CONFIG_DIR_ENV, crate::daemon::SOCKET_ENV],
 		own_bin: true,
+		capture: Some(crate::settings::ENV_CAPTURE_ENV),
 	});
 	// Git blocks and pane headers run the first `git` that works, the login
 	// shell's first: an app started from the Dock has only the system's

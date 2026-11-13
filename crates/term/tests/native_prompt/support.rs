@@ -16,8 +16,8 @@ use stencil_term::{PromptConfig, PromptStyle, RowBar, Terminal};
 pub const PATIENCE: Duration = Duration::from_secs(20);
 
 /// A home directory of its own, removed when dropped. `XDG_CONFIG_HOME`,
-/// `XDG_DATA_HOME` and `XDG_CACHE_HOME` point below it, so fish and PowerShell
-/// read their startup files from it too.
+/// `XDG_DATA_HOME` and `XDG_CACHE_HOME` point below it, so fish, nushell and
+/// PowerShell read their startup files from it too.
 pub struct Home {
 	/// The directory.
 	pub dir: PathBuf,

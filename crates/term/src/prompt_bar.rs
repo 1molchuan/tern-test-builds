@@ -151,10 +151,11 @@ pub(crate) const PREFIX: &[u8] = b"npp;";
 /// Every style but [`Self::Imported`] is a built-in preset, a bundle of
 /// design parts modeled on a widely used prompt theme ([`Self::parts`]),
 /// that replaces whatever prompt the shell has and needs nothing installed:
-/// zsh, bash, fish and PowerShell send their state (`s`, see the module
-/// docs), Tern computes the rest and draws the design. [`Self::Imported`] takes
-/// over only a zsh running powerlevel10k and draws the user's own configuration
-/// (a `styled` bar); other shells keep their own prompt.
+/// zsh, bash, fish, nushell and PowerShell send their state (`s`, see the
+/// module docs), Tern computes the rest and draws the design.
+/// [`Self::Imported`] takes over only a zsh running powerlevel10k and draws the
+/// user's own configuration (a `styled` bar); other shells keep their own
+/// prompt.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PromptStyle {
 	/// The user's powerlevel10k configuration, drawn as p10k would.

@@ -5,7 +5,7 @@ halves: a host-side lens that turns `seq` output into a summary and a
 sparkline, and a window-side palette command that shows a toast. Along the
 way it sets up type checking, reloading and the places errors show up.
 
-You need Tern with its shell integration active in your panes (the default)
+You need Tern with its [shell integration](shell.md) active in your panes (the default)
 and, for type checking, [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp).
 
 ## Create the package

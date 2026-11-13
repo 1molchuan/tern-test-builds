@@ -1,14 +1,16 @@
-//! Shell integration: what makes zsh, bash, fish, PowerShell and xonsh tell the
-//! terminal where their prompts and commands begin and end, which directory
-//! they are in, and what the window title should be, and what makes their
-//! `ssh` carry the terminal's terminfo entry to the host (`shell/ssh/ssh.sh`).
+//! Shell integration: what makes zsh, bash, fish, PowerShell, xonsh and nushell
+//! tell the terminal where their prompts and commands begin and end, which
+//! directory they are in, and what the window title should be, and what makes
+//! their `ssh` carry the terminal's terminfo entry to the host
+//! (`shell/ssh/ssh.sh`).
 //!
 //! The scripts live in `crates/term/shell` and are embedded here. [`install`]
 //! writes them out, and [`inject`] rewrites one shell's spawn so that it reads
 //! them: zsh through `ZDOTDIR`, bash through `ENV` plus `--posix`, fish through
 //! `XDG_DATA_DIRS`, PowerShell through `-NoExit -Command` after its profiles,
 //! xonsh through `--rc` (the integration reads the user's own run control
-//! files first). wsl.exe starts the user's login shell in WSL through
+//! files first), nushell through `-e` (which nu runs once it has read the
+//! user's files). wsl.exe starts the user's login shell in WSL through
 //! [`WSL_START`], which integrates a bash or a zsh as on Linux.
 //! Every script puts the user's own startup files back in charge and clears the
 //! variables it was started with, so integration applies to the shell the
@@ -39,6 +41,8 @@ const FISH: &str = include_str!("../shell/fish/vendor_conf.d/kitty-shell-integra
 const POWERSHELL: &str = include_str!("../shell/powershell/kitty-integration.ps1");
 /// The xonsh integration, xonsh's run control file (`--rc`).
 const XONSH: &str = include_str!("../shell/xonsh/tern-integration.xsh");
+/// The nushell integration, which nu sources through `-e` ([`nu_command`]).
+const NU: &str = include_str!("../shell/nu/tern-integration.nu");
 
 /// The variable naming the PowerShell integration's file for
 /// [`POWERSHELL_COMMAND`].
@@ -75,6 +79,38 @@ const XONSH_OPTIONS: &[&str] = &[
 /// The xonsh options that take a value, as the next argument or after `=`
 /// (`--shell-type=readline`; `-D` also as `-DNAME=VALUE`).
 const XONSH_VALUED: &[&str] = &["-D", "-st", "--shell-type"];
+
+/// The nushell options a spawn may carry and still be integrated: the ones
+/// that leave an interactive session behind, besides `-i` and `-l` together
+/// (`-il`), and [`NU_VALUED`]. Anything else may run a command or a script
+/// (`-c`, `-e`, a file) or start no prompt at all (`--lsp`, `--mcp`).
+const NU_OPTIONS: &[&str] = &[
+	"-i",
+	"--interactive",
+	"-l",
+	"--login",
+	"-n",
+	"--no-config-file",
+	"--no-history",
+	"--no-std-lib",
+];
+
+/// The nushell options that take a value, as the next argument or after `=`
+/// (`--config=my.nu`).
+const NU_VALUED: &[&str] = &[
+	"-m",
+	"--table-mode",
+	"--error-style",
+	"-I",
+	"--include-path",
+	"--config",
+	"--env-config",
+	"--config-home",
+	"--plugin-config",
+	"--log-level",
+	"--log-target",
+	"--log-file",
+];
 
 /// The wsl.exe options a spawn may carry and still be integrated, each with
 /// its value as the next argument: the distribution, the user and the start
@@ -181,6 +217,10 @@ const SCRIPTS: &[(&str, &str)] = &[
 	// Run by the integration when the pane asks for a native prompt preset.
 	("powershell/native-prompt.ps1", include_str!("../shell/powershell/native-prompt.ps1")),
 	("xonsh/tern-integration.xsh", XONSH),
+	("nu/tern-integration.nu", NU),
+	// Sourced after the integration when they apply ([`nu_command`]).
+	("nu/ssh.nu", include_str!("../shell/nu/ssh.nu")),
+	("nu/acp.nu", include_str!("../shell/nu/acp.nu")),
 	// Run by every shell's `ssh` function; it keeps what each host got next to
 	// itself, in `ssh/hosts`.
 	("ssh/ssh.sh", include_str!("../shell/ssh/ssh.sh")),
@@ -200,6 +240,8 @@ enum Shell {
 	Pwsh,
 	/// `xonsh`, through `--rc`.
 	Xonsh,
+	/// `nu`, through `-e`.
+	Nu,
 	/// `cmd`, through `PROMPT`: its directory only.
 	Cmd,
 	/// `wsl.exe`, through [`WSL_START`]: the bash or zsh it starts.
@@ -249,7 +291,8 @@ pub(crate) fn installed(dir: &Path) -> bool {
 /// when the shell would not source the integration (a shell reading a script or
 /// a command string, a PowerShell with options other than
 /// [`POWERSHELL_OPTIONS`], a xonsh with options other than [`XONSH_OPTIONS`]
-/// and [`XONSH_VALUED`], a cmd with any argument or `no-cwd`, a wsl.exe with
+/// and [`XONSH_VALUED`], a nu with options other than [`NU_OPTIONS`] and
+/// [`NU_VALUED`], a cmd with any argument or `no-cwd`, a wsl.exe with
 /// options other than [`WSL_VALUED`], or a zsh whose startup files do not
 /// exist, which would lose `zsh-newuser-install`).
 ///
@@ -259,7 +302,8 @@ pub(crate) fn installed(dir: &Path) -> bool {
 /// `no-cursor`, `no-ssh` and `native-prompt=<style>` ([`crate::PromptStyle`]):
 /// a preset (with `TERN_PROMPT_COLUMNS`) makes every shell's prompt native
 /// but xonsh's; `imported` does so only in a zsh running powerlevel10k. xonsh
-/// keeps its own title; cmd only reports its directory ([`CMD_PROMPT_CWD`]).
+/// keeps its own title; nu gets `ssh` and the ACP agent CLIs only when they
+/// apply ([`nu_command`]); cmd only reports its directory ([`CMD_PROMPT_CWD`]).
 /// A wsl.exe's shell gets [`WSL_FLAG`] too.
 pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
 	let Some(shell) = shell_name(program) else {
@@ -274,6 +318,7 @@ pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: 
 		Shell::Fish => inject_fish(env, dir),
 		Shell::Pwsh => inject_powershell(args, env, dir),
 		Shell::Xonsh => inject_xonsh(args, dir),
+		Shell::Nu => inject_nu(args, env, dir, &flags),
 		Shell::Cmd => inject_cmd(args, env, &flags),
 		Shell::Wsl => {
 			flags.push(' ');
@@ -302,6 +347,7 @@ fn shell_name(program: &str) -> Option<Shell> {
 		"fish" => Some(Shell::Fish),
 		"pwsh" | "powershell" => Some(Shell::Pwsh),
 		"xonsh" => Some(Shell::Xonsh),
+		"nu" => Some(Shell::Nu),
 		"cmd" => Some(Shell::Cmd),
 		"wsl" => Some(Shell::Wsl),
 		_ => None,
@@ -553,6 +599,61 @@ fn inject_xonsh(args: &mut Vec<String>, dir: &Path) -> bool {
 	let script = dir.join("xonsh").join("tern-integration.xsh");
 	args.extend(["--rc".to_owned(), script.to_string_lossy().into_owned()]);
 	true
+}
+
+/// Has nu source the integration once it has read the user's files, by
+/// adding `-e <command>` ([`nu_command`]) after the options it was given.
+/// Only a spawn whose options are all [`NU_OPTIONS`] and [`NU_VALUED`] is
+/// touched: any other may run a command or a script instead of a prompt.
+fn inject_nu(args: &mut Vec<String>, env: &Env, dir: &Path, flags: &str) -> bool {
+	let mut given = args.iter().map(String::as_str);
+	while let Some(arg) = given.next() {
+		let letters = arg.strip_prefix('-').filter(|rest| !rest.starts_with('-'));
+		let known = NU_OPTIONS.contains(&arg)
+			|| letters
+				.is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b == b'i' || b == b'l'))
+			|| arg
+				.split_once('=')
+				.is_some_and(|(option, _)| option.starts_with("--") && NU_VALUED.contains(&option))
+			|| (NU_VALUED.contains(&arg) && given.next().is_some());
+		if !known {
+			return false;
+		}
+	}
+	let acp = env_value(env, "TERN_ACP").is_some_and(|exe| !exe.is_empty());
+	args.extend(["-e".to_owned(), nu_command(dir, flags, acp)]);
+	true
+}
+
+/// What nu runs through `-e`: `source` the integration, then `ssh.nu` on
+/// Unix unless the flags have `no-ssh`, then `acp.nu` when `acp` (the pane
+/// has `TERN_ACP`). nu defines a command whatever the code around it says,
+/// so the ones that may not apply are files of their own, sourced or not.
+fn nu_command(dir: &Path, flags: &str, acp: bool) -> String {
+	let ssh = cfg!(unix) && !flags.split_whitespace().any(|flag| flag == "no-ssh");
+	let files = [("tern-integration.nu", true), ("ssh.nu", ssh), ("acp.nu", acp)];
+	let sources: Vec<String> = files
+		.iter()
+		.filter(|(_, wanted)| *wanted)
+		.map(|(file, _)| {
+			let path = dir.join("nu").join(file);
+			format!("source {}", nu_raw_string(&path.to_string_lossy()))
+		})
+		.collect();
+	sources.join("; ")
+}
+
+/// `text` as a nu raw string (`r#'…'#`), with a `#` more than any run of
+/// them after a `'` in it, so nothing in it can end the string.
+fn nu_raw_string(text: &str) -> String {
+	let longest = text
+		.split('\'')
+		.skip(1)
+		.map(|after| after.bytes().take_while(|&b| b == b'#').count())
+		.max()
+		.unwrap_or(0);
+	let hashes = "#".repeat(longest + 1);
+	format!("r{hashes}'{text}'{hashes}")
 }
 
 /// Has cmd report its directory before each prompt by putting
@@ -845,6 +946,21 @@ mod tests {
 		integration: &Path,
 		lines: &[&str],
 	) -> String {
+		run_prompted_at(shell, initial, home, cwd, integration, lines, "\x1b]133;B\x07")
+	}
+
+	/// [`run_prompted`], typing each line once the shell has written `ready`
+	/// once more: nu's line editor redraws its prompt, with its marks, at
+	/// every key, but turns bracketed paste on once a prompt.
+	fn run_prompted_at(
+		shell: &str,
+		initial: &[&str],
+		home: &Path,
+		cwd: &Path,
+		integration: &Path,
+		lines: &[&str],
+		ready: &str,
+	) -> String {
 		let (mut child, mut reader, mut writer) =
 			spawn_integrated(shell, initial, home, cwd, integration, "enabled");
 		let (send, receive) = flume::unbounded::<Vec<u8>>();
@@ -881,7 +997,7 @@ mod tests {
 				writer.write_all(b"\x1b[1;1R").expect("answer");
 			}
 			queries = asked;
-			let ended = text.matches("\x1b]133;B\x07").count();
+			let ended = text.matches(ready).count();
 			for _ in prompts..ended {
 				if let Some(line) = lines.next() {
 					writer
@@ -962,6 +1078,8 @@ mod tests {
 			"-pwsh",
 			"/usr/local/bin/xonsh",
 			"XONSH.EXE",
+			"/opt/homebrew/bin/nu",
+			"NU.EXE",
 			"wsl.exe",
 			"WSL",
 		] {
@@ -979,6 +1097,7 @@ mod tests {
 			"powershell_ise",
 			"wslhost.exe",
 			"xonsh-cat",
+			"nuxt",
 		] {
 			let mut env = base_env(&home);
 			assert!(!inject(program, &mut args, &mut env, &dir), "{program}");
@@ -1390,6 +1509,76 @@ mod tests {
 			assert_eq!(args, given, "{given:?}");
 			assert_eq!(env, env0, "{given:?}");
 		}
+	}
+
+	#[test]
+	fn inject_nu_sources_the_integration_after_the_users_files() {
+		let dir = scratch("nu");
+		let file = |name: &str| dir.join("nu").join(name).to_string_lossy().into_owned();
+		let integration = format!("source r#'{}'#", file("tern-integration.nu"));
+		let ssh = format!("; source r#'{}'#", file("ssh.nu"));
+		let acp = format!("; source r#'{}'#", file("acp.nu"));
+		for given in [
+			&[][..],
+			&["-l"],
+			&["-i", "--login"],
+			&["-li"],
+			&["-n", "--no-history", "--no-std-lib", "--interactive"],
+			&["--config", "my.nu", "--env-config=env.nu", "-I", "lib", "-m", "light"],
+		] {
+			let mut env = base_env(Path::new("/tmp"));
+			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
+			assert!(inject("/opt/homebrew/bin/nu", &mut args, &mut env, &dir), "{given:?}");
+			let command = if cfg!(unix) {
+				format!("{integration}{ssh}")
+			} else {
+				integration.clone()
+			};
+			let mut expected: Vec<&str> = given.to_vec();
+			expected.extend(["-e", command.as_str()]);
+			assert_eq!(args, expected, "the user's options come first, the integration last");
+			assert_eq!(env_value(&env, FLAGS), Some(DEFAULT_FLAGS));
+		}
+		// `ssh` only without `no-ssh`, the agent CLIs only with `TERN_ACP`.
+		let mut env = base_env(Path::new("/tmp"));
+		env.push((FLAGS.to_owned(), "enabled no-ssh".to_owned()));
+		env.push(("TERN_ACP".to_owned(), "/Applications/Tern.app/Contents/MacOS/tern".to_owned()));
+		let mut args = Vec::new();
+		assert!(inject("nu.exe", &mut args, &mut env, &dir));
+		assert_eq!(args, ["-e".to_owned(), format!("{integration}{acp}")]);
+		let mut env = base_env(Path::new("/tmp"));
+		env.push(("TERN_ACP".to_owned(), String::new()));
+		let mut args = Vec::new();
+		assert!(inject("nu", &mut args, &mut env, &dir));
+		assert!(!args[1].contains("acp.nu"), "{args:?}");
+		// A command, a script, its own `-e`, an option with its value missing
+		// or one this does not know runs as given.
+		for given in [
+			&["-c", "ls"][..],
+			&["script.nu"],
+			&["-l", "script.nu", "arg"],
+			&["-e", "print hi"],
+			&["--commands", "ls"],
+			&["--lsp"],
+			&["--mcp"],
+			&["--stdin"],
+			&["-l", "--config"],
+			&["-lc", "ls"],
+		] {
+			let env0 = base_env(Path::new("/tmp"));
+			let mut env = env0.clone();
+			let mut args: Vec<String> = given.iter().map(|arg| (*arg).to_owned()).collect();
+			assert!(!inject("nu", &mut args, &mut env, &dir), "{given:?}");
+			assert_eq!(args, given, "{given:?}");
+			assert_eq!(env, env0, "{given:?}");
+		}
+	}
+
+	#[test]
+	fn nu_raw_strings_hold_any_path() {
+		assert_eq!(nu_raw_string("/a/b.nu"), "r#'/a/b.nu'#");
+		assert_eq!(nu_raw_string("/it's/b.nu"), "r#'/it's/b.nu'#");
+		assert_eq!(nu_raw_string("/x'#y/'##z"), "r###'/x'#y/'##z'###");
 	}
 
 	#[test]
@@ -1844,6 +2033,58 @@ mod tests {
 		] {
 			assert!(output.contains(mark), "xonsh never {what}:\n{output:?}");
 		}
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
+	fn nu_reports_its_prompts_and_commands() {
+		let Some(nu) = which("nu") else {
+			return;
+		};
+		let integration = scratch("nu-run");
+		install(&integration).expect("install");
+		let home = scratch("nu-run-home");
+		// nu reads `$XDG_CONFIG_HOME/nushell`, else the platform's directory.
+		for config in [".config/nushell", "Library/Application Support/nushell"] {
+			let config = home.join(config);
+			fs::create_dir_all(&config).expect("create");
+			fs::write(config.join("env.nu"), "").expect("write env.nu");
+			fs::write(
+				config.join("config.nu"),
+				concat!(
+					"$env.config.show_banner = false\n",
+					"print MARKER_FROM_RC\n",
+					"$env.PROMPT_COMMAND = {|| ",
+					"if $env.LAST_EXIT_CODE == 0 { 'OK' } else { 'FAILED' } }\n",
+					"$env.PROMPT_INDICATOR = '> '\n",
+				),
+			)
+			.expect("write config.nu");
+		}
+		let cwd = scratch("nu-run-cwd with space");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let lines = ["echo hi; ^false", "", "exit"];
+		let output = run_prompted_at(&nu, &["-l"], &home, &cwd, &integration, &lines, "\x1b[?2004h");
+		let reported_cwd = osc7(&cwd);
+		for (mark, what) in [
+			("MARKER_FROM_RC", "read the user's config.nu"),
+			("\x1b]133;A\x1b\\OK", "reported the start of the user's prompt"),
+			("> \x1b]133;B\x1b\\", "reported the end of the prompt, after its indicator"),
+			("\x1b]133;C;cmdline_url=echo%20hi%3B%20%5Efalse\x07", "reported the command line"),
+			("\x1b]133;D;1\x07", "reported a command that failed"),
+			("\x1b]133;A\x1b\\FAILED", "let the user's prompt see how the command ended"),
+			("\x1b]2;", "set the title"),
+			("\x1b[5 q", "used the bar cursor"),
+			(reported_cwd.as_str(), "reported its directory"),
+		] {
+			assert!(output.contains(mark), "nu never {what}:\n{output:?}");
+		}
+		// nu's own marks are off: its command mark has no command line.
+		assert!(!output.contains("\x1b]133;C\x1b\\"), "{output:?}");
+		// An empty line ran nothing, so nothing ended (and `exit` never does).
+		assert_eq!(output.matches("\x1b]133;D").count(), 1, "{output:?}");
 		let _ = fs::remove_dir_all(&home);
 		let _ = fs::remove_dir_all(&cwd);
 		let _ = fs::remove_dir_all(&integration);

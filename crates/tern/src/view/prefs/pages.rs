@@ -659,8 +659,8 @@ pub fn terminal(app: &mut Tern) {
 		app,
 		sec,
 		"Native prompt",
-		"Tern draws the shell's prompt line itself (zsh, bash, fish and PowerShell), so it never \
-		 wraps or smears on resize. Applies to new blocks.",
+		"Tern draws the shell's prompt line itself (zsh, bash, fish, nushell and PowerShell), so it \
+		 never wraps or smears on resize. Applies to new blocks.",
 		|s| s.native_prompt,
 		|s, v| s.native_prompt = v,
 	);

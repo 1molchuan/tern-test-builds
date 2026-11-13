@@ -322,7 +322,8 @@ fn set_spaced(settings: &mut Settings, on: bool) {
 fn build_presets(app: &mut Tern, sec: NodeId) {
 	const HINT: &str = "Where the parts below start. Picking a preset puts every part back to its \
 	                    own. Your p10k config takes over only where zsh runs powerlevel10k; the \
-	                    others work in zsh, bash, fish and PowerShell, with nothing to install.";
+	                    others work in zsh, bash, fish, nushell and PowerShell, with nothing to \
+	                    install.";
 	let ctl = row(app, sec, "Start from", HINT);
 	stack(app, ctl);
 	let settings = &app.session.settings;
