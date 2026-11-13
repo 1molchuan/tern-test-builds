@@ -16,6 +16,12 @@
 		min-width: 0;
 	}
 
+	/* the questions are text to read and copy, wherever the questionnaire sits */
+	.q-prompt,
+	.q-desc {
+		user-select: text;
+		-webkit-user-select: text;
+	}
 	.q-prompt {
 		color: var(--t1);
 		font-weight: 560;

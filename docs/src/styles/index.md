@@ -206,6 +206,7 @@ Sheets can read them; don't set them.
 | `.sf-folded` | The pane isn't the one being typed in and Tern's Keep composer open setting (`keep_composer_open` in `settings.json`) is off, the default: omp's composer folds to one row. |
 | `.sf-h-annotated` | Markdown headings stay body size with a dim `#` marker (Tern's Markdown headings setting off, the default). |
 | `.sf-thoughts-open` | Tern's Expand thoughts setting is on: omp's thoughts never fold; a finished one drops its head and sits flush with the answer. |
+| `.sf-wrap-code` | Tern's Wrap code setting is on, the default: code blocks without their own `wrap` and Markdown fences wrap long lines instead of scrolling sideways. |
 | `.sf-covered` | On `main` and `dock` while a picker, modal or full overlay sits in `layer`: their animations pause under the dim. |
 | `data-scope="sf<N>"` | The view's scope token for program sheets. |
 | `data-surface` | The surface role. |

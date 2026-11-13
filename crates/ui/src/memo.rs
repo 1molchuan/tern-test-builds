@@ -214,8 +214,17 @@ pub fn leaving(doc: &mut Document, id: NodeId) {
 		let fresh = fresh(doc, spot);
 		doc.memos.sites.insert(id, Site { spot, print, fresh });
 	}
-	if let Some(spot) = locate(doc, id, &mut indices, true) {
-		snapshot(doc, spot);
+	// An item leaving its container's window shifts no path outside it
+	// (item boundaries start paths of their own): only its subtree goes.
+	// Walking from the outermost item instead would cost the whole of it
+	// on every window shift of a list nested in it (a code block's rows in
+	// a long transcript held by one item).
+	let item = doc.nodes[id]
+		.parent
+		.and_then(|parent| doc.virtuals.get(&parent))
+		.is_some_and(|v| v.key_of(id).is_some());
+	if let Some(spot) = locate(doc, id, &mut indices, !item) {
+		snapshot(doc, spot, !item);
 	} else if let Some(v) = doc.virtuals.get(&id) {
 		// clear_children on a top-level container keeps its logical model:
 		// capture each mounted item's metadata before taking the children.
@@ -229,12 +238,16 @@ pub fn leaving(doc: &mut Document, id: NodeId) {
 			})
 			.collect();
 		for spot in roots {
-			snapshot(doc, spot);
+			snapshot(doc, spot, true);
 		}
 	}
 }
 
-fn snapshot(doc: &mut Document, spot: Spot) {
+/// Records what the mounted item at `spot` and the items nested in it
+/// remembered, once per layout pass. `root`: the item's memo is kept even
+/// when it remembered nothing, marking the pass; otherwise only one that
+/// already exists is updated.
+fn snapshot(doc: &mut Document, spot: Spot, root: bool) {
 	let pass = doc.layout.pass();
 	if doc
 		.memos
@@ -286,7 +299,13 @@ fn snapshot(doc: &mut Document, spot: Spot) {
 		}
 	}
 	for (i, Snapshot { spot, sizes, .. }) in snapshots.into_iter().enumerate() {
-		if i != 0 && sizes.is_empty() {
+		let known = || {
+			doc.memos
+				.items
+				.get(&spot.container)
+				.is_some_and(|m| m.contains_key(&spot.key))
+		};
+		if sizes.is_empty() && (i != 0 || !(root || known())) {
 			continue;
 		}
 		let memo = doc
@@ -528,15 +547,27 @@ mod tests {
 
 	#[test]
 	fn leaving_one_of_a_hundred_thousand_rows_does_not_copy_the_model() {
-		let (mut doc, outer, _, _, list, row) = nested(100_000);
+		let (mut doc, outer, item, _, list, row) = nested(100_000);
 		let storage = model(&doc, list).key(0) as *const u64;
 		doc.remove(row);
 		assert_eq!(model(&doc, list).key(0) as *const u64, storage);
 		assert_eq!(model(&doc, list).len(), 100_000);
-		assert!(doc.memos.items[&outer][&7].lists.is_empty(), "the container is still mounted");
+		assert!(
+			doc.memos
+				.items
+				.get(&outer)
+				.is_none_or(|m| !m.contains_key(&7)),
+			"a row leaving its window walks itself, not the item holding its list"
+		);
 		assert_eq!(doc.memos.items[&list].len(), 1, "only the mounted CV row left metadata");
 		assert_eq!(doc.memos.items[&list][&0].sizes.len(), 1);
-		assert_eq!(doc.memos.sites.len(), 1, "sites track mounted containers, not logical rows");
+		assert!(
+			doc.memos.sites.is_empty(),
+			"sites are taken as containers go (still mounted here), never for logical rows"
+		);
+		// Its item going later still hands the list's model to the item's memo.
+		doc.remove(item);
+		assert_eq!(doc.memos.items[&outer][&7].lists.len(), 1, "the list's model is kept");
 	}
 
 	#[test]

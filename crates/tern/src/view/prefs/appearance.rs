@@ -516,6 +516,15 @@ fn programs(app: &mut Tern) {
 		|s| s.surface_headings,
 		|s, v| s.surface_headings = v,
 	);
+	switch(
+		app,
+		sec,
+		"Wrap code",
+		"Long lines in code blocks and code in replies wrap to the conversation's width. Off, they \
+		 stay on one line and the block scrolls sideways.",
+		|s| s.surface_wrap,
+		|s, v| s.surface_wrap = v,
+	);
 	segmented(
 		app,
 		sec,

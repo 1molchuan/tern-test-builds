@@ -666,6 +666,12 @@ impl Doc for Tern {
 		{
 			return true;
 		}
+		// Edit › Select All while a chat's transcript has the focus: all of it.
+		if matches!(event, Event::Command(EditCommand::SelectAll))
+			&& super::transcript::select_all(self)
+		{
+			return true;
+		}
 		// The edit menu (iOS) or floating toolbar (Android) over the composer
 		// the host's text system reads: its selection. Paste comes through
 		// the window's paste ([`Self::paste`]), over the selection too.

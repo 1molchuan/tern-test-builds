@@ -790,7 +790,8 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 				true
 			},
 			resolved => {
-				super::composer::key(app, &press)
+				super::transcript::key(app, &press)
+					|| super::composer::key(app, &press)
 					|| match resolved {
 						Some(Resolved::Run(action)) if is_tern(&action) => {
 							pressed(app, action);

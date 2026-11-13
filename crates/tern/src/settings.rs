@@ -1356,6 +1356,10 @@ pub struct Settings {
 	/// omp's thoughts on surfaces stay open, flush with the answer, without
 	/// the "Thought" head that folds them; the live one keeps its spinner.
 	pub expand_thoughts:         bool,
+	/// Long lines of code in chat transcripts on surfaces (code blocks,
+	/// Markdown fences) wrap at the block's width instead of scrolling
+	/// sideways; a program's own `wrap` on a block wins. On by default.
+	pub surface_wrap:            bool,
 	/// omp's context line along the composer's top edge shows (a click
 	/// opens the context panel); off, the composer draws none.
 	pub context_bar:             bool,
@@ -1804,6 +1808,7 @@ impl Default for Settings {
 			surface_tab_width: TAB_WIDTH,
 			surface_fold: false,
 			expand_thoughts: false,
+			surface_wrap: true,
 			context_bar: true,
 			keep_composer_open: false,
 			composer_text: ComposerText::default(),

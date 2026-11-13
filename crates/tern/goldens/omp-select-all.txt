@@ -1,0 +1,12 @@
+# Select All in an omp chat: a click on the reply gives the transcript the focus (the composer keeps the keys for typing), ⌘A (Ctrl+A on PCs) selects the whole conversation, every turn mounted for it however far it reaches, and copying confirms it with the "Copied" chip.
+size 1315 912
+ready
+surface-play "goldens/fixtures/omp-chat.jsonl" until 3
+wait 300
+click 240 150
+key Meta+a
+wait 200
+shot omp-select-all
+copy
+wait 120
+shot omp-select-all-copied

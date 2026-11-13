@@ -41,6 +41,10 @@ versions (`src/changelog.rs`).
 - Thicken text and Cell width (Settings › Appearance) now also reach file blocks, command lenses such as `ll`, and code, commands and diffs in agent chats
 - Splits and new panes show your powerlevel10k prompt right away, as its instant prompt would, instead of after your shell's startup files finish
 
+#### omp & agent chats
+
+- Code in omp chats wraps long lines instead of scrolling sideways; turn it off in Settings › Appearance › Programs › Wrap code
+
 ### Fixed
 
 - Agent chats started from a shell come back after the computer restarts, instead of staying at "[Stopped by SIGTERM]"; only chats you quit stay closed
@@ -54,6 +58,13 @@ versions (`src/changelog.rs`).
 - With Reduce Transparency on (Windows: Transparency effects off), the background follows the theme again instead of staying near-black or near-white
 - A new window takes the number of a window you closed again (`$TERN_WINDOW_KEY`) instead of counting up until Tern's session daemon restarts
 
+#### omp & agent chats
+
+- Selecting text in long omp chats no longer breaks partway; after clicking in the conversation, ⌘A (Ctrl+A) or Edit › Select All selects all of it
+- Scrolling a long advisor or subagent history in omp is smooth again
+- The question omp asks can be selected and copied
+- With Expand thoughts on, omp's thinking stays hidden while it streams when you hide it in omp (Ctrl+T)
+
 #### macOS
 
 - Programs in Tern can reach machines on your local network again, such as OrbStack and multipass VMs: macOS now asks once to allow Tern Daemon instead of quietly blocking them
@@ -61,6 +72,10 @@ versions (`src/changelog.rs`).
 - In the Float layout, typing no longer moves the terminal's first line under the window controls
 - Tern no longer flickers after you move its window from the built-in display to an external one
 - Terminal panes no longer come back from sleep with their bottom rows blank until you resize the window
+
+#### Windows
+
+- Ctrl+C copies text selected in an omp chat; with nothing selected it still stops omp (also on Linux)
 
 #### Linux
 

@@ -372,7 +372,7 @@ pub fn check(doc: &mut Document) -> bool {
 	let mut scratch = std::mem::take(&mut doc.visibility.scratch);
 	let mut geometry = std::mem::take(&mut doc.visibility.geometry);
 	geometry.clear();
-	let focus = focus_of(doc);
+	let focus = Focus::of(doc);
 	let changed = if !full && affected(doc, &moved, &mut scratch) {
 		for &c in &touched {
 			if !scratch.containers.contains(&c) {
@@ -616,16 +616,35 @@ pub fn freed(state: &mut VisibilityState, id: NodeId, v: &Visibility) {
 	}
 }
 
-/// The `auto` elements holding focus: relevant wherever they are.
-type Focus = SmallVec<[NodeId; 4]>;
+/// What is relevant to the user wherever it lies (CSS Containment 2): the
+/// `auto` elements holding focus, and the contents of the document
+/// selection, which copying reads as laid out.
+struct Focus {
+	/// The `auto` inclusive ancestors of the focused element.
+	focused:  SmallVec<[NodeId; 4]>,
+	/// The selection's bounds, while it selects text.
+	selected: Option<crate::input::Bounds>,
+}
 
-/// The `auto` inclusive ancestors of `doc`'s focused element.
-fn focus_of(doc: &Document) -> Focus {
-	doc.focused().map_or_default(|f| {
-		doc.inclusive_ancestors(f)
-			.filter(|&a| doc.nodes[a].visibility.auto)
-			.collect()
-	})
+impl Focus {
+	/// `doc`'s focus and selection.
+	fn of(doc: &Document) -> Self {
+		let focused = doc.focused().map_or_default(|f| {
+			doc.inclusive_ancestors(f)
+				.filter(|&a| doc.nodes[a].visibility.auto)
+				.collect()
+		});
+		Self { focused, selected: crate::input::Bounds::new(doc) }
+	}
+
+	/// Whether `auto` element `id` holds the focus or selected contents.
+	fn holds(&self, doc: &Document, id: NodeId) -> bool {
+		self.focused.contains(&id)
+			|| self
+				.selected
+				.as_ref()
+				.is_some_and(|bounds| !bounds.excludes_subtree(doc, id))
+	}
 }
 
 /// The relevance pass of a full [`check`]: every `auto` element, dropping
@@ -674,7 +693,7 @@ fn judge(doc: &mut Document, geometry: &mut Geometry, focus: &Focus, id: NodeId)
 		|| v.activated
 		|| near
 		|| (!v.skipped && touches(rect, place.clip.far))
-		|| focus.contains(&id);
+		|| focus.holds(doc, id);
 	if relevant == v.skipped {
 		set_skipped(doc, id, !relevant);
 		return true;

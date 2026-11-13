@@ -180,6 +180,7 @@ pub mod theme_picker;
 pub mod thumbs;
 pub mod tmux;
 pub mod touch;
+mod transcript;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod update;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1388,7 +1389,10 @@ impl TermHost for Tern {
 	}
 
 	fn grid_keeps(&self, press: &stencil_ui::KeyPress) -> bool {
-		composer::takes(self, press) || keys::kept(self, press) || keys::closes_popover(self, press)
+		transcript::takes(self, press)
+			|| composer::takes(self, press)
+			|| keys::kept(self, press)
+			|| keys::closes_popover(self, press)
 	}
 
 	fn grid_pages(&self, id: u64) -> bool {

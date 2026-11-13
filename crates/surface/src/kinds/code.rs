@@ -14,7 +14,8 @@
 //! the row in place of `heat`'s, and a mark with `heat` or `wash` but no
 //! `tone` draws no bar; `accent` marks, search matches, make the block
 //! `.matches`, which dims its unmarked lines and the text of its toneless
-//! washed ones), `wrap` (soft-wrap instead of scrolling sideways), `preview`
+//! washed ones), `wrap` (soft-wrap instead of scrolling sideways; absent, as
+//! [`crate::Env::wrap_code`] says), `preview`
 //! (`{lines:N}`: clamp to the first N drawn lines),
 //! `folds` (`[{from, to, label, note, tone, open, hovercard}]`: runs of lines
 //! drawn as one row until opened) and `overview` (a strip of the lines over
@@ -1709,7 +1710,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		}
 		s.grammar = grammar;
 	}
-	let wrap = p.flag("wrap");
+	// The program's `wrap`, else the user's Wrap code setting.
+	let wrap = p.bool("wrap").unwrap_or(cx.env.wrap_code);
 	let rewrapped = s.wrap != wrap;
 	s.wrap = wrap;
 	ui.toggle_class(el, "numbers", s.numbers);

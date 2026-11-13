@@ -405,6 +405,7 @@ fn draw(
 		tab_width: TAB_WIDTH,
 		fold_work: false,
 		expand_thoughts: false,
+		wrap_code: false,
 		chat,
 		focused: true,
 		fold_unfocused: true,

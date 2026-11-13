@@ -40,6 +40,8 @@ pub struct Pane {
 	pub still:    bool,
 	/// Thoughts stay open (Tern's "Expand thoughts").
 	pub thoughts: bool,
+	/// Code without its own `wrap` wraps (Tern's "Wrap code").
+	pub wrap:            bool,
 	/// The host pane is its tab's focus.
 	pub focused:  bool,
 	/// The composer folds while the pane is unfocused (Tern's "Keep composer
@@ -114,6 +116,7 @@ impl Pane {
 			now: 0.0,
 			still: false,
 			thoughts: false,
+			wrap: false,
 			focused: true,
 			fold: true,
 			window: true,
@@ -214,6 +217,7 @@ impl Pane {
 			tab_width:         TAB_WIDTH,
 			fold_work:         self.work,
 			expand_thoughts:   self.thoughts,
+			wrap_code:         self.wrap,
 			chat:              self.chat,
 			focused:           self.focused,
 			fold_unfocused:    self.fold,

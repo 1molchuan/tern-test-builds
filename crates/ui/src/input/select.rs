@@ -521,6 +521,12 @@ pub(super) fn set_selection(doc: &mut Document, selection: Option<Selection>) {
 			(s.anchor, s.focus)
 		}
 	});
+	// What a selection holds stays laid out and mounted
+	// (`crate::visibility`, `crate::items`): the next check judges again.
+	let ranged = |r: Option<(TextPos, TextPos)>| r.is_some_and(|(a, b)| a != b);
+	if ranged(old) || ranged(doc.input.ordered) {
+		doc.visibility.dirty = true;
+	}
 	if let Some(range) = old {
 		repaint(doc, range);
 	}
@@ -665,6 +671,11 @@ impl Bounds {
 			start_chain: chain_of(doc, start.node),
 			end_chain: chain_of(doc, end.node),
 		})
+	}
+
+	/// The selection's start and end, in tree order.
+	pub(crate) const fn ends(&self) -> (TextPos, TextPos) {
+		(self.start, self.end)
 	}
 
 	/// The selected byte range of text node `text` (see
@@ -944,6 +955,40 @@ impl Document {
 	/// `getSelection().removeAllRanges()`).
 	pub fn clear_selection(&mut self) {
 		set_selection(self, None);
+	}
+
+	/// Selects the text inside element `node` (DOM
+	/// `Selection.selectAllChildren`): from the start of its first
+	/// selectable text to the end of its last. False, the selection left as
+	/// it was, when it holds none.
+	pub fn select_contents(&mut self, node: NodeId) -> bool {
+		let (mut first, mut last) = (None, None);
+		let mut stack: SmallVec<[NodeId; 32]> = SmallVec::from_slice(&[node]);
+		while let Some(n) = stack.pop() {
+			// Generated boxes (`::before`, `::marker`) are no content.
+			if self.node(n).pseudo.is_some() {
+				continue;
+			}
+			if let Some(text) = text_of(self, n) {
+				if !text.is_empty() && self.parent(n).is_some_and(|p| selectable(self, p)) {
+					first.get_or_insert(n);
+					last = Some((n, text.len()));
+				}
+				continue;
+			}
+			stack.extend(self.children(n).iter().rev().copied());
+		}
+		let (Some(first), Some((last, len))) = (first, last) else {
+			return false;
+		};
+		set_selection(
+			self,
+			Some(Selection {
+				anchor: TextPos { node: first, offset: 0 },
+				focus:  TextPos { node: last, offset: len },
+			}),
+		);
+		true
 	}
 
 	/// Makes a selection covering element `node` whole copy `text` in place

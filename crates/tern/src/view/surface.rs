@@ -165,6 +165,8 @@ pub struct Cx {
 	pub fold_work:         bool,
 	/// omp's thoughts stay open without their heads.
 	pub expand_thoughts:   bool,
+	/// Code in chats wraps long lines.
+	pub wrap_code:         bool,
 	/// omp's composer draws its Markdown.
 	pub markdown_composer: bool,
 	/// omp's composer folds while its pane is unfocused (not "Keep composer
@@ -214,6 +216,7 @@ impl Cx {
 			tab_width: app.session.settings.surface_tab_width,
 			fold_work: app.session.settings.surface_fold,
 			expand_thoughts: app.session.settings.expand_thoughts,
+			wrap_code: app.session.settings.surface_wrap,
 			fold_unfocused: !app.session.settings.keep_composer_open,
 			markdown_composer: app.session.settings.composer_text
 				== crate::settings::ComposerText::Markdown,
@@ -566,6 +569,7 @@ fn env<'a>(
 		tab_width: cx.tab_width,
 		fold_work: cx.fold_work,
 		expand_thoughts: cx.expand_thoughts,
+		wrap_code: cx.wrap_code,
 		chat: cx.chat,
 		focused: pane.focused,
 		fold_unfocused: cx.fold_unfocused,
@@ -1137,6 +1141,22 @@ impl Views {
 	/// ([`View::crash_focused`]).
 	pub fn crash_focused(&self, ui: &Ui<Tern>) -> bool {
 		self.mounted.iter().any(|m| m.view.crash_focused(ui))
+	}
+
+	/// Whether one of the views' transcripts holds the document selection
+	/// or the caret a click left there ([`View::holds_selection`]).
+	pub fn transcript_focused(&self, ui: &Ui<Tern>) -> bool {
+		self.mounted.iter().any(|m| m.view.holds_selection(ui))
+	}
+
+	/// Selects all of the transcript holding the document selection
+	/// ([`View::select_all`]) at the next frame; false when none holds it.
+	pub fn select_transcript(&self, ui: &Ui<Tern>) -> bool {
+		self
+			.mounted
+			.iter()
+			.find(|m| m.view.holds_selection(ui))
+			.is_some_and(|m| m.view.select_all(ui))
 	}
 
 	/// Whether one of the views has a popover open ([`View::popover_open`]).

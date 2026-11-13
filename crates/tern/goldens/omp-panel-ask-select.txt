@@ -1,0 +1,10 @@
+# Ask's question is text to read and copy: a drag across it selects its words (the selection's highlight over the title), where the composer's place selects nothing else.
+ready
+surface-play "goldens/fixtures/omp-panel-ask.jsonl" until 1
+freeze-anims
+move 296 457
+down
+move 640 457
+up
+wait 100
+shot omp-panel-ask-select

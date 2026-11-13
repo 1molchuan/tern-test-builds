@@ -1818,6 +1818,12 @@
 		width: min(640px, 100%);
 	}
 }
+/* the question and its preview are text to read and copy, in the composer's place (whose pane
+   selects nothing by default) or a sheet */
+.sf-md:is([data-role='omp.ask.question'], [data-role='omp.ask.preview']) {
+	user-select: text;
+	-webkit-user-select: text;
+}
 .sf-dock .sf-col[data-role='omp.editor.ask'] {
 	--ask-t: 12px;
 	--ask-x: 8px;

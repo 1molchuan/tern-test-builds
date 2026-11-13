@@ -121,6 +121,7 @@ fn main() {
 				tab_width: TAB_WIDTH,
 				fold_work: false,
 				expand_thoughts: false,
+				wrap_code: false,
 				chat: Chat::Reader,
 				focused: true,
 				fold_unfocused: true,

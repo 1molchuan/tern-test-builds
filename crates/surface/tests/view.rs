@@ -371,6 +371,9 @@ fn expanded_thoughts_stay_open_flush_and_headless_until_turned_off() {
 		pane.still = true;
 		pane.thoughts = true;
 		pane.frame(two_thoughts("omp.thinking.live"));
+		// omp sends a thought open while it streams, unless its thinking is
+		// hidden (`expanded_thoughts_leave_a_thought_omp_hides_folded`).
+		pane.frame(json!([["set", "b.k0", {"collapsed": false}]]));
 		pane.sync();
 		let (done, live) =
 			(pane.el("a.k0").expect("finished thought"), pane.el("b.k0").expect("live thought"));
@@ -409,6 +412,156 @@ fn expanded_thoughts_stay_open_flush_and_headless_until_turned_off() {
 		assert_eq!(pane.shown_head(lead), "Thought for 3s", "{chat:?}: the lead heads the chain");
 		assert!(shown(&mut pane, "a.k0") < 0.1, "{chat:?}: the thought folds as omp says");
 	}
+}
+
+#[test]
+fn expanded_thoughts_leave_a_thought_omp_hides_folded() {
+	// omp folds a thought while it streams only when its thinking blocks
+	// are hidden (Ctrl+T): Expand thoughts must not show it.
+	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
+		let mut pane = Pane::new();
+		pane.chat = chat;
+		pane.still = true;
+		pane.thoughts = true;
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "a", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+				{"id": "t", "k": "section", "p": {"role": "omp.thinking.live", "head": "t/head",
+					"collapsible": true, "collapsed": true}, "c": [
+					{"id": "t/head", "k": "text", "p": {"text": "Thinking…"}},
+					{"id": "t/body", "k": "md", "p": {"text": "Private reasoning.", "stream": true}},
+				]},
+			]},
+		]}]]));
+		pane.sync();
+		let section = pane.el("t").expect("thought drawn");
+		assert!(
+			pane.app.ui.has_class(section, "collapsed"),
+			"{chat:?}: the hidden thought stays folded"
+		);
+		let body = pane.child(section, "sf-section-body");
+		assert!(pane.app.ui.rect(body).h < 0.1, "{chat:?}: its text does not show");
+		// A thought omp shows while it streams is held open as before.
+		pane.frame(json!([["set", "t", {"collapsed": false}]]));
+		pane.sync();
+		assert!(!pane.app.ui.has_class(section, "collapsed"), "{chat:?}: a shown thought opens");
+	}
+}
+
+/// `n` one-line text blocks for `main`, `t0` … `t{n-1}`, reading
+/// `block 0` … .
+fn text_blocks(n: usize) -> Value {
+	let blocks: Vec<Value> = (0..n)
+		.map(|i| json!({"id": format!("t{i}"), "k": "text", "p": {"text": format!("block {i}")}}))
+		.collect();
+	json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]])
+}
+
+#[test]
+fn a_selection_keeps_its_blocks_mounted_while_the_transcript_scrolls_away() {
+	let mut pane = Pane::new();
+	pane.frame(text_blocks(400));
+	pane.sync_range(0.0, 300.0);
+	pane.sync();
+	let (first, last) = (pane.el("t1").expect("t1 drawn"), pane.el("t4").expect("t4 drawn"));
+	let (a, b) = (pane.app.ui.rect(first), pane.app.ui.rect(last));
+	pane.press((a.x + 1.0, a.y + a.h / 2.0), 1);
+	pane.move_to((b.x + 40.0, b.y + b.h / 2.0));
+	pane.release((b.x + 40.0, b.y + b.h / 2.0));
+	let selected = stencil_ui::input::selection_text(&pane.app.ui);
+	assert!(selected.starts_with("block 1\n") && selected.contains("block 3\n"), "{selected:?}");
+	// Far down the transcript, the selected blocks stay mounted, so the
+	// selection keeps its text to copy.
+	let height = pane.view.height(&mut pane.app.ui);
+	pane.sync_range(height - 300.0, height);
+	pane.sync();
+	assert!(pane.el("t399").is_some(), "the end is drawn");
+	assert!(pane.el("t1").is_some(), "the selection's blocks stay mounted");
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), selected);
+	// Let go, they unmount again.
+	pane.app.ui.clear_selection();
+	pane.sync_range(height - 300.0, height);
+	pane.sync();
+	assert!(pane.el("t1").is_none(), "unselected blocks far away unmount");
+}
+
+#[test]
+fn select_all_selects_the_whole_transcript_however_long() {
+	let mut pane = Pane::new();
+	pane.frame(text_blocks(400));
+	pane.sync_range(0.0, 300.0);
+	pane.sync();
+	assert!(pane.el("t399").is_none(), "only the blocks near the viewport are drawn");
+	assert!(!pane.view.holds_selection(&pane.app.ui), "nothing in the transcript has the focus");
+	// A click in the transcript gives it the focus.
+	pane.click(pane.el("t2").expect("t2 drawn"));
+	assert!(pane.view.holds_selection(&pane.app.ui));
+	assert!(pane.view.select_all(&pane.app.ui));
+	pane.sync();
+	pane.sync();
+	let text = stencil_ui::input::selection_text(&pane.app.ui);
+	assert!(text.starts_with("block 0\n") && text.ends_with("block 399"), "{text:?}");
+	assert_eq!(text.lines().count(), 400, "every block is copied");
+}
+
+#[test]
+fn code_without_its_own_wrap_follows_the_wrap_code_setting() {
+	let long =
+		"let value = compute(alpha, beta, gamma, delta, epsilon, zeta, eta, theta); ".repeat(4);
+	let fence = format!("```rust\n{long}\n```");
+	let blocks = json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "plain", "k": "code", "p": {"lang": "rust", "text": long}},
+		{"id": "kept", "k": "code", "p": {"lang": "rust", "text": long, "wrap": false}},
+		{"id": "md", "k": "md", "p": {"text": fence}},
+	]}]]);
+	let white_space = |pane: &Pane, sel: &str| {
+		let pre = all(pane, sel)[0];
+		pane
+			.app
+			.ui
+			.node(pre)
+			.style()
+			.computed
+			.keyword(Property::WhiteSpace)
+	};
+	let mut pane = Pane::new();
+	pane.frame(blocks);
+	pane.sync();
+	let plain = pane.el("plain").expect("code drawn");
+	let kept = pane.el("kept").expect("code drawn");
+	assert!(!pane.app.ui.has_class(plain, "wrap"), "off, code scrolls sideways");
+	assert_eq!(white_space(&pane, ".md .code pre"), Some(Keyword::Pre));
+	pane.wrap = true;
+	pane.sync();
+	assert!(pane.app.ui.has_class(plain, "wrap"), "on, code without its own wrap wraps");
+	assert!(!pane.app.ui.has_class(kept, "wrap"), "the program's wrap:false wins");
+	assert_eq!(white_space(&pane, ".md .code pre"), Some(Keyword::PreWrap), "fences wrap too");
+	let body = pane.child(plain, "sf-code-body");
+	assert!(pane.app.ui.max_scroll(body)[0] < 0.5, "nothing scrolls sideways");
+}
+
+#[test]
+fn an_asked_question_is_text_to_select() {
+	let mut pane = Pane::new();
+	// As the grid's root: the pane selects nothing by default.
+	let body = pane.app.ui.body();
+	pane.app.ui.set_style(body, "user-select:none");
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ask", "k": "col", "p": {"role": "omp.editor.ask"}, "c": [
+				{"id": "q", "k": "md", "p": {"role": "omp.ask.question",
+					"text": "Which credits policy should frames follow?"}},
+			]},
+		]}],
+	]));
+	pane.sync();
+	let q = pane.el("q").expect("question drawn");
+	let r = pane.app.ui.rect(q);
+	pane.press((r.x + 1.0, r.y + r.h / 2.0), 1);
+	pane.move_to((r.x + r.w - 1.0, r.y + r.h / 2.0));
+	pane.release((r.x + r.w - 1.0, r.y + r.h / 2.0));
+	let selected = stencil_ui::input::selection_text(&pane.app.ui);
+	assert!(selected.contains("credits policy"), "{selected:?}");
 }
 
 #[test]
@@ -4981,6 +5134,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		tab_width:         TAB_WIDTH,
 		fold_work:         false,
 		expand_thoughts:   pane.thoughts,
+		wrap_code:         pane.wrap,
 		chat:              pane.chat,
 		focused:           true,
 		fold_unfocused:    true,

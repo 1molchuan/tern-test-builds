@@ -242,6 +242,11 @@ pub struct Env<'a, A: 'static> {
 	/// live one keeping its spinner and timer. Off (the default), they fold as
 	/// the program says.
 	pub expand_thoughts:   bool,
+	/// Tern's "Wrap code" setting: `code` blocks without a `wrap` of their
+	/// own and Markdown fences wrap long lines at the block's width
+	/// (`.sf-wrap-code` on the regions) instead of scrolling sideways. A
+	/// program's explicit `wrap` wins.
+	pub wrap_code:         bool,
 	/// Tern's "Chat style": how a transcript reads (the regions' `sf-chat-*`
 	/// class; `omp-chat-*.css` draw each). Command blocks take none.
 	pub chat:              Chat,
@@ -836,6 +841,14 @@ pub fn is_thought(node: &Node) -> bool {
 		.is_some_and(|r| r.starts_with("omp.thinking"))
 }
 
+/// Whether `node` is a thought omp hides: one streaming (`omp.thinking.live`)
+/// that omp sends `collapsed`, as it does only while its thinking blocks are
+/// hidden (a finished hidden thought is not sent at all).
+fn hidden_thought(node: &Node) -> bool {
+	let p = Props(node.props());
+	p.str("role") == Some("omp.thinking.live") && p.flag("collapsed")
+}
+
 /// Boolean view state, with keyed siblings separate from unkeyed node ids.
 #[derive(Default)]
 pub struct LocalState {
@@ -1132,6 +1145,9 @@ pub struct State {
 	pub out:            Vec<Output>,
 	/// DOM changed outside a sync (local toggles); the next sync reports it.
 	pub dirty:          bool,
+	/// A Select All waits ([`View::select_all`]): the next sync mounts every
+	/// block of `main` and selects its text.
+	select_all:         bool,
 	/// Local collapse state by sibling-scoped `key` (else id): survives
 	/// rebuilds with new ids under the same parent.
 	pub collapsed:      LocalState,
@@ -1234,6 +1250,8 @@ pub struct State {
 	fold_work:          bool,
 	/// [`Env::expand_thoughts`] the DOM was drawn with.
 	expand_thoughts:    bool,
+	/// [`Env::wrap_code`] the DOM was drawn with.
+	wrap_code:          bool,
 	/// [`Env::markdown_composer`] the DOM was drawn with.
 	markdown:           bool,
 	/// [`Env::chat`] the DOM was drawn with.
@@ -1570,6 +1588,7 @@ impl State {
 			&& self.tab_width == env.tab_width
 			&& self.fold_work == env.fold_work
 			&& self.expand_thoughts == env.expand_thoughts
+			&& self.wrap_code == env.wrap_code
 			&& self.markdown == env.markdown_composer
 			&& self.chat == env.chat
 			&& self.run_code == env.run_code
@@ -1965,8 +1984,14 @@ impl<'a, A: HasUi> Cx<'a, A> {
 
 	/// Whether `node` is one of omp's thoughts (an `omp.thinking…` section)
 	/// with [`Env::expand_thoughts`] on: it stays open and offers no toggle.
+	/// Not a thought omp sends folded while it streams: omp folds a live one
+	/// only when its thinking is hidden (Ctrl+T), which Tern's setting must
+	/// not undo.
 	pub fn held_open(&self, node: &Node) -> bool {
-		self.env.expand_thoughts && node.kind() == Kind::Section && is_thought(node)
+		self.env.expand_thoughts
+			&& node.kind() == Kind::Section
+			&& is_thought(node)
+			&& !hidden_thought(node)
 	}
 }
 
@@ -2029,6 +2054,7 @@ impl View {
 			copy: false,
 			out: Vec::new(),
 			dirty: false,
+			select_all: false,
 			collapsed: LocalState::default(),
 			raw: LocalState::default(),
 			checks: LocalState::default(),
@@ -2071,6 +2097,7 @@ impl View {
 			tab_width: 0,
 			fold_work: false,
 			expand_thoughts: false,
+			wrap_code: false,
 			markdown: false,
 			chat: Chat::default(),
 			line: 17.0,
@@ -2240,6 +2267,13 @@ impl View {
 			st.force = true;
 			changed = true;
 		}
+		// Code blocks take their wrapping while rendering: a new choice
+		// redraws and measures them again.
+		if st.wrap_code != env.wrap_code {
+			st.wrap_code = env.wrap_code;
+			st.force = true;
+			changed = true;
+		}
 		// The composer draws its text while rendering: a new choice redraws it.
 		if st.markdown != env.markdown_composer {
 			st.markdown = env.markdown_composer;
@@ -2285,6 +2319,7 @@ impl View {
 			ui.toggle_class(el, "sf-blurred", !env.window_focused);
 			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
 			ui.toggle_class(el, "sf-thoughts-open", env.expand_thoughts);
+			ui.toggle_class(el, "sf-wrap-code", env.wrap_code);
 			ui.toggle_class(el, "sf-fresh", st.fresh);
 			for chat in Chat::ALL {
 				ui.toggle_class(el, chat.class(), chat_skin && chat == env.chat);
@@ -2310,7 +2345,8 @@ impl View {
 				(Some(_), None) | (None, Some(_)) => true,
 				(None, None) => false,
 			};
-			if stale || (i == 0 && reflow && doc.get(region).is_some()) {
+			let rewindow = reflow || cx.st.select_all;
+			if stale || (i == 0 && rewindow && doc.get(region).is_some()) {
 				changed |= sync_region(&mut cx, region, el, reflow);
 				if i == 1 {
 					kinds::forms_phone::sync(&mut cx);
@@ -2345,6 +2381,12 @@ impl View {
 					cx.ui.toggle_class(dock, "sf-covered", covered);
 				}
 			}
+		}
+		// Every block of `main` is mounted now: the selection takes its text,
+		// and keeps the blocks between its ends mounted from here on.
+		if std::mem::take(&mut cx.st.select_all) {
+			let main = cx.st.regions[0];
+			changed |= cx.ui.select_contents(main);
 		}
 		// After the regions drew the hosts; before `force` ends, which redraws
 		// an open card too.
@@ -3187,6 +3229,30 @@ impl View {
 			ev.insert("sf".into(), Value::String(st.sf.clone()));
 		}
 		Some(event)
+	}
+
+	/// Whether the document selection, or the caret a click on its text
+	/// leaves, lies in `main` (a chat's transcript): the transcript, not the
+	/// composer, has the focus, and [`View::select_all`] takes it.
+	pub fn holds_selection<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		let main = self.st.borrow().regions[0];
+		ui.input().selection().is_some_and(|s| {
+			ui.contains(s.anchor.node) && ui.ancestors(s.anchor.node).any(|a| a == main)
+		})
+	}
+
+	/// Selects all of `main`'s text, every block mounted for it, at the next
+	/// sync (the host renders): the selection then keeps them mounted
+	/// ([`stencil_ui::Document::select_contents`]). False when `main` has
+	/// no blocks.
+	pub fn select_all<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		let mut st = self.st.borrow_mut();
+		if ui.items_len(st.regions[0]) == 0 {
+			return false;
+		}
+		st.select_all = true;
+		st.dirty = true;
+		true
 	}
 
 	/// The focused editor's drawn caret element, if any.
@@ -4593,7 +4659,9 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, reflow: bool)
 	// A new child list leaves the engine's window as of the old one: the
 	// blocks mounted, followed to where they are now, stay until the next
 	// layout says what it wants.
-	let wanted = if fresh {
+	let wanted = if cx.st.select_all {
+		0..node.children().len()
+	} else if fresh {
 		cx.ui.mounted_items(el)
 	} else {
 		cx.ui.wanted_items(el)

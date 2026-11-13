@@ -521,8 +521,8 @@ return { main = ui.col({ doc }) }
 Draws a code block with Tern's highlighter, optional line numbers and marked lines. Highlighting runs in the
 background over the whole text, so multi-line strings and comments color right; lines show plain until their
 colors land. Unwrapped lines scroll sideways inside the block. The code block always has its full source height,
-but only the rows near the viewport are mounted. Without `wrap` the rows are one line tall; with `wrap` they keep
-their wrapped heights. A line longer than 4,096 bytes draws only its first 4,096 (cut at a character boundary),
+but only the rows near the viewport are mounted. Unwrapped rows are one line tall; wrapped ones keep their
+wrapped heights. A line longer than 4,096 bytes draws only its first 4,096 (cut at a character boundary),
 then a dim "… N more characters" (`span.sf-elided`); only the drawn part is highlighted and marked.
 
 **Preview.** `preview = { lines = N }` clamps a block taller than N drawn lines (a wrapped line counts as many) to
@@ -574,7 +574,7 @@ so the excerpt stays one block that scrolls sideways as a whole. Marks and folds
 | `start` | integer | `1` | The first line's number |
 | `nums` | list of integers | none | Each line's number, strictly ascending, in place of `start`, with a `…` row where they jump (see Excerpts) |
 | `marks` | list of `{line, tone?, heat?, wash?, ranges?}` | none | Marked lines. `line` counts in the gutter's numbering (from `start`, or `nums`); lines before `start` or missing from `nums` are ignored. `tone` is one of the [tones](index.md) (default `accent`; unknown tones read as `accent`); the row gets a tone bar and its number in the tone, and any tone but `accent` also tints the row. `accent` marks (search matches) stay muted whatever the theme's accent, so a run of them never reads as a diff, and the block's unmarked lines fade to half opacity instead. `heat` is a score from 0 to 1 (clamped) that washes the row on a ramp from untinted to a strong amber-to-red, in ten steps, in place of the tone's tint (`wash`, see Wash, takes its place); a mark with `heat` or `wash` and no `tone` draws no bar, and in a block with `accent` marks only its text fades, not the wash. `ranges` is `{{start, end}, …}` byte ranges in that line (end exclusive) drawn with a stronger tint, e.g. search matches |
-| `wrap` | bool | `false` | Soft-wrap long lines instead of scrolling sideways |
+| `wrap` | bool | the user's | Soft-wrap long lines instead of scrolling sideways. Absent: Tern's "Wrap code" setting (on by default), which wraps Markdown fences too |
 | `preview` | `{lines = N}` | none | Clamp to the first N drawn lines under a fade, with a "K more lines" button (see Preview). A fractional `lines` is truncated; anything below 1 or of another shape means no preview |
 | `folds` | list of `{from, to, label?, note?, tone?, open?, hovercard?}` | none | Runs of lines drawn as one row until opened (see Folds). Sorted and not overlapping |
 | `overview` | bool | `false` | Show the overview strip above the lines (see Overview) |

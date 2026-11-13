@@ -406,6 +406,53 @@ impl Virtual {
 		self.elements.get(place * self.span).copied()
 	}
 
+	/// The index of the mounted item (the pinned one included) whose
+	/// element is or holds `node`, a descendant of container `c`; `None`
+	/// outside `c` or in a child of it that is no item.
+	fn item_of(&self, doc: &Document, c: NodeId, node: NodeId) -> Option<usize> {
+		let el = doc
+			.inclusive_ancestors(node)
+			.find(|&n| doc.nodes[n].parent == Some(c))?;
+		if let Some((index, pinned)) = self.pin_element
+			&& pinned == el
+		{
+			return Some(index);
+		}
+		let item = *self.places.get(&el)? / self.span;
+		match &self.model {
+			Model::Keyed(e) => self.keys.get(item).and_then(|key| e.index(key)),
+			Model::Uniform { len, .. } => Some(self.window.start + item).filter(|i| i < len),
+		}
+	}
+
+	/// The items of container `c` the document selection (`bounds`) keeps
+	/// mounted: from the one holding its start (the first when it starts
+	/// before `c`) to the one holding its end (the last when it ends after
+	/// `c`). So a selection keeps its text however far its ends scroll, or
+	/// it spans: an end whose text node left the document would select
+	/// nothing, and copying reads the selected text from the document.
+	fn selected(
+		&self,
+		doc: &Document,
+		c: NodeId,
+		bounds: &crate::input::Bounds,
+	) -> Option<Range<usize>> {
+		if bounds.excludes_subtree(doc, c) {
+			return None;
+		}
+		let (start, end) = bounds.ends();
+		let last = self.model.len().checked_sub(1)?;
+		let inside = |node: NodeId| doc.inclusive_ancestors(node).any(|n| n == c);
+		// An end outside `c` lies past it: the selection is ordered and
+		// holds part of `c`.
+		let at = |node: NodeId, outside: usize| match self.item_of(doc, c, node) {
+			Some(i) => Some(i),
+			None => (!inside(node)).then_some(outside),
+		};
+		let (first, last) = (at(start.node, 0)?, at(end.node, last)?);
+		(first <= last).then_some(first..last + 1)
+	}
+
 	/// Moves the keyed measurement model out when its container unmounts.
 	pub(crate) fn into_extents(self) -> Option<Extents<u64>> {
 		match self.model {
@@ -645,6 +692,7 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 	let lazy = doc.visibility.lazy;
 	let laid_out = !doc.needs_flush();
 	let mut changed = false;
+	let selection = crate::input::Bounds::new(doc);
 	for &c in containers {
 		if !doc.contains(c) {
 			doc.virtuals.remove(&c);
@@ -697,6 +745,9 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 				changed = true;
 			}
 		}
+		let selected = selection
+			.as_ref()
+			.and_then(|bounds| doc.virtuals.get(&c)?.selected(doc, c, bounds));
 		let Some(v) = doc.virtuals.get_mut(&c) else {
 			continue;
 		};
@@ -734,6 +785,13 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 		} else {
 			0..v.model.len()
 		};
+		if let Some(held) = selected {
+			v.wanted = if v.wanted.is_empty() {
+				held
+			} else {
+				v.wanted.start.min(held.start)..v.wanted.end.max(held.end)
+			};
+		}
 		if mapped_move {
 			doc.mark_layout(c);
 			changed = true;
