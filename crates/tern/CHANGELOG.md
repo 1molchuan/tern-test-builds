@@ -75,6 +75,7 @@ versions (`src/changelog.rs`).
 - A plugin block that swaps a short page for a long one and scrolls to something on it now gets there, instead of staying at the top
 - With the Divided widget bar look, widgets no longer lose their icon, show stale or misplaced figures, or pile up copies while you preview their styles
 - Database blocks no longer show a table's column headers with no rows under them (Browse Data, Execute SQL results and the Import CSV preview)
+- After an update or `tern restart`, Tern no longer sometimes opens without your sessions, saying the session daemon is an older Tern's
 - Select All (⌘A, Edit › Select All) in a terminal selects all of its text, ready to copy
 - Tern no longer keeps the GPU busy while idle
 - Tab titles stay readable over a bright or busy desktop with a see-through window

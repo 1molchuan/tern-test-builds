@@ -2526,6 +2526,14 @@ impl Client {
 	/// Connects a window of key `window` to the daemon on `socket`, taking
 	/// the key as `attach` says.
 	///
+	/// A daemon becoming another build in place (`tern restart` after an
+	/// install, an upgrade) drops the connections its old image took but
+	/// had not welcomed, as an older build's daemon hangs up on a hello
+	/// ([`Stale`]). The windows a restart relaunches attach just then, so a
+	/// hang-up is asked again until [`UPGRADE`] passed, each time waiting
+	/// for the new image to answer: only a daemon that keeps hanging up is
+	/// an older one.
+	///
 	/// # Errors
 	/// As [`Client::connect_as`].
 	#[cfg(not(target_arch = "wasm32"))]
@@ -2536,7 +2544,23 @@ impl Client {
 	) -> io::Result<(Self, Welcome)> {
 		let _span =
 			tracing::debug_span!("daemon_connect", path = %socket.display(), ?attach).entered();
-		Self::handshake(transport::connect(socket)?, ClientKind::Window, window, attach)
+		let deadline = Instant::now() + UPGRADE;
+		let mut wait = HANDSHAKE;
+		loop {
+			let stream = transport::connect(socket)?;
+			match Self::handshake(stream, ClientKind::Window, window, attach, wait) {
+				Err(error)
+					if error.get_ref().is_some_and(|e| e.is::<Stale>()) && Instant::now() < deadline =>
+				{
+					tracing::debug!(error = %error, "session daemon hung up on the hello; asking again");
+					thread::sleep(Duration::from_millis(50));
+					wait = deadline
+						.saturating_duration_since(Instant::now())
+						.max(HANDSHAKE);
+				},
+				attached => return attached,
+			}
+		}
 	}
 
 	/// Starts the user's daemon so that it outlives this window
@@ -2851,20 +2875,22 @@ impl Client {
 		kind: ClientKind,
 		window: &str,
 	) -> io::Result<(Self, Welcome)> {
-		Self::handshake(stream, kind, window, Attach::Restore)
+		Self::handshake(stream, kind, window, Attach::Restore, HANDSHAKE)
 	}
 
-	/// [`Client::over`], taking the key as `attach` says.
+	/// [`Client::over`], taking the key as `attach` says and giving the
+	/// daemon `wait` to welcome it.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn handshake(
 		mut stream: Stream,
 		kind: ClientKind,
 		window: &str,
 		attach: Attach,
+		wait: Duration,
 	) -> io::Result<(Self, Welcome)> {
 		// Asked now: macOS no longer says once a refusing daemon hangs up.
 		let peer = transport::peer_pid(&stream).ok();
-		stream.set_read_timeout(Some(HANDSHAKE))?;
+		stream.set_read_timeout(Some(wait))?;
 		wire::write_frame(
 			&mut stream,
 			&Request::Hello {
@@ -5915,6 +5941,46 @@ mod tests {
 		let mut keys: Vec<Option<&str>> = attached.iter().map(|(_, w)| w.window.as_deref()).collect();
 		keys.sort_unstable();
 		assert_eq!(keys, [Some(""), Some("2")]);
+	}
+
+	/// A window that `tern restart` relaunched says hello while the daemon
+	/// becomes the installed build in place: the old image drops it
+	/// unwelcomed, the new one answers past a handshake's wait. The window
+	/// attaches instead of taking the daemon for an older build's.
+	#[cfg(unix)]
+	#[test]
+	fn a_window_attaches_through_a_daemon_handing_itself_over() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = super::super::private_socket(dir.path());
+		let listener = std::os::unix::net::UnixListener::bind(&socket).expect("listens");
+		let daemon = stencil_thread::Builder::new("test-hand-over", stencil_thread::Qos::User)
+			.spawn(move || {
+				let (mut old, _) = listener.accept().expect("the old image accepts");
+				wire::read_frame(&mut old).expect("the hello");
+				drop(old);
+				thread::sleep(HANDSHAKE + Duration::from_millis(500));
+				let (mut new, _) = listener.accept().expect("the new image accepts");
+				wire::read_frame(&mut new).expect("the hello again");
+				let welcome = Reply::Welcome {
+					ids:      1 << 20,
+					layout:   None,
+					panes:    0,
+					identity: Identity::local(),
+					conn:     7,
+					build:    None,
+					version:  wire::VERSION,
+					plugins:  None,
+					window:   Some(String::new()),
+					room:     None,
+				};
+				wire::write_frame(&mut new, &welcome.frame().expect("encodes")).expect("welcomes");
+				new
+			})
+			.expect("spawn");
+		let (_client, welcome) =
+			Client::connect_window(&socket, "", Attach::Restore).expect("the window attaches");
+		assert_eq!(welcome.conn, 7);
+		drop(daemon.join());
 	}
 
 	/// An omp session's answers come by ticket; a cancelled post's and
