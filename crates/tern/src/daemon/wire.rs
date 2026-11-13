@@ -135,17 +135,25 @@ use crate::{
 /// 54: windows ask for the hosts the machine saved and shares
 /// ([`Request::SharedHosts`], [`Reply::SharedHosts`],
 /// [`SHARED_HOSTS_LEVEL`]).
+/// 55: [`Request::Put`]'s `mode`, the permission bits of a file a window
+/// transfers to the daemon's host ([`TRANSFER_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 54;
+pub const VERSION: u32 = 55;
 
 /// The first level whose daemons answer [`Request::SharedHosts`]; an older
 /// one ignores it, so a window asks only daemons from here on.
 pub const SHARED_HOSTS_LEVEL: u32 = 54;
+
+/// The first level whose daemons give a file [`Request::Put`] writes the
+/// permission bits its `mode` carries.
+///
+/// An older one ignores `mode` and keeps the file the user's alone (0600).
+pub const TRANSFER_LEVEL: u32 = 55;
 
 /// The first level whose windows show the quick terminal for
 /// [`Show::Quick`], and whose daemons keep the quick terminal's window key
@@ -526,7 +534,7 @@ pub enum Request {
 	/// Write `bytes` into a file on the daemon's host (level 15): offset 0
 	/// starts `<path>.part` afresh, later chunks continue it at `offset`,
 	/// `done` moves it to `path`; files are the daemon user's alone
-	/// (0600). Answered by [`Reply::Put`].
+	/// (0600) unless `mode` says otherwise. Answered by [`Reply::Put`].
 	Put {
 		/// The client's id for the answer.
 		id:     u64,
@@ -538,6 +546,9 @@ pub enum Request {
 		bytes:  Bytes,
 		/// The file is complete: move it into place.
 		done:   bool,
+		/// The file's Unix permission bits (narrowed by the daemon's umask)
+		/// from [`TRANSFER_LEVEL`], read with offset 0; `None`: 0600.
+		mode:   Option<u32>,
 	},
 	/// Pane `pane`'s screen as the daemon has it; answered by
 	/// [`Reply::Capture`].
@@ -3414,12 +3425,13 @@ impl From<&Request> for pb::Request {
 			&Request::SetKeepOpen { pane, on } => Kind::SetKeepOpen(request::SetKeepOpen { pane, on }),
 			&Request::Inspect { id } => Kind::Inspect(request::Inspect { id }),
 			&Request::Process { id, pane } => Kind::Process(request::Process { id, pane }),
-			Request::Put { id, path, offset, bytes, done } => Kind::Put(request::Put {
+			Request::Put { id, path, offset, bytes, done, mode } => Kind::Put(request::Put {
 				id:     *id,
 				path:   path.clone(),
 				offset: *offset,
 				bytes:  bytes.clone(),
 				done:   *done,
+				mode:   *mode,
 			}),
 			&Request::Capture { id, pane, format, scrollback, surfaces } => {
 				Kind::Capture(request::Capture {
@@ -3626,6 +3638,7 @@ impl TryFrom<pb::Request> for Request {
 				offset: m.offset,
 				bytes:  m.bytes,
 				done:   m.done,
+				mode:   m.mode,
 			},
 			Kind::Capture(m) => Self::Capture {
 				id:         m.id,
@@ -4575,6 +4588,7 @@ mod tests {
 				offset: 0,
 				bytes:  Bytes::from_static(b"PACK"),
 				done:   false,
+				mode:   None,
 			},
 			Request::Put {
 				id:     10,
@@ -4582,6 +4596,7 @@ mod tests {
 				offset: 4,
 				bytes:  Bytes::new(),
 				done:   true,
+				mode:   Some(0o755),
 			},
 			Request::Capture {
 				id:         3,

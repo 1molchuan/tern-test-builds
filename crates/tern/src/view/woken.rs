@@ -82,7 +82,7 @@ pub enum Source {
 	/// Mobile pairing requests.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Pair,
-	/// Upload completion.
+	/// Upload and transfer progress and completion.
 	#[cfg(not(target_arch = "wasm32"))]
 	Upload,
 	/// The push worker's grants, and a pushed notification's click to follow.

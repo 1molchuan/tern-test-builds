@@ -738,7 +738,7 @@ fn return_run(
 	};
 	let json = serde_json::to_vec(&request).map_err(|e| e.to_string())?;
 	client
-		.upload(&format!("{remote_dir}/request.json"), &mut json.as_slice(), &mut |_| {})
+		.upload(&format!("{remote_dir}/request.json"), None, &mut json.as_slice(), &mut |_| {})
 		.map_err(|e| e.to_string())?;
 	let feed = client.subscribe(Events::PANE_EXITED);
 	let pane = welcome.ids;

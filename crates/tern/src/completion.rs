@@ -422,6 +422,17 @@ const COMMANDS: &[Cmd] = &[
 	},
 	Cmd { flags: &[JSON], ..cmd("restart", "restart Tern as installed now") },
 	cmd("quick", "show the quick terminal, or hide it while it has focus"),
+	Cmd { rest: Some(Arg::Text), ..cmd("copy", "text to the clipboard of the machine you sit at") },
+	Cmd {
+		flags: &[JSON],
+		rest: Some(Arg::Path),
+		..cmd("download", "files of this host to the Downloads folder of the machine you sit at")
+	},
+	Cmd {
+		flags: &[JSON],
+		args: &[Arg::Dir],
+		..cmd("upload", "files of the machine you sit at into a folder of this host")
+	},
 	Cmd { flags: &[JSON], ..cmd("whoami", "the identity chain of this pane") },
 	#[cfg(unix)]
 	Cmd { program: true, ..cmd("ssh", "ssh, carrying Tern's terminfo entry to the host") },

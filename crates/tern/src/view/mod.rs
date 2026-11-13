@@ -182,6 +182,8 @@ pub mod tmux;
 pub mod touch;
 mod transcript;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub mod transfer;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod update;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod upload;
@@ -642,6 +644,9 @@ pub struct Tern {
 	/// ([`upload`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub uploads:        upload::Uploads,
+	/// Files moved between this machine and a remote host ([`transfer`]).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	pub transfers:      transfer::Transfers,
 	/// The searches Google predicts for what is typed into browser blocks'
 	/// address fields ([`browser::Predictions`]).
 	#[cfg(not(target_arch = "wasm32"))]
@@ -814,6 +819,8 @@ impl Tern {
 			pair: pair::Sheet::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			uploads: upload::Uploads::default(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			transfers: transfer::Transfers::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			predictions: browser::Predictions::default(),
 			#[cfg(not(target_arch = "wasm32"))]
@@ -1125,6 +1132,8 @@ impl Tern {
 		#[cfg(not(target_arch = "wasm32"))]
 		if sources.has(Source::Upload) {
 			upload::poll(self);
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			transfer::poll(self);
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		if sources.has(Source::Push) {

@@ -624,11 +624,15 @@
 //! the network ([`remote`], which says it in the hello). Each pane records
 //! the chain of the connection that started it and gets it in its
 //! environment with its id and the daemon's socket, so `tern whoami` in a
-//! pane can ask ([`Request::Whoami`](wire::Request::Whoami)).
+//! pane can ask ([`Request::Whoami`](wire::Request::Whoami)). A pane a
+//! remote chain starts has Tern's `pbcopy` first on its `PATH`, copying to
+//! the clipboard of the machine the user sits at ([`copy`]).
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
 pub mod client;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod copy;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ctl;
 pub mod git;

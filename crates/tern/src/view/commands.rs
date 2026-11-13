@@ -328,6 +328,10 @@ pub enum Command {
 	FilesPin,
 	/// Pick a folder and pin it as the Files root.
 	OpenFolder,
+	/// Upload files of this machine into the remote Files tree's folder.
+	FilesUpload,
+	/// Download the remote Files tree's selection to this machine.
+	FilesDownload,
 	/// Filter Files by path.
 	FilesFilter,
 	/// Collapse every folder in Files.
@@ -492,7 +496,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 232] = [
+	pub const ALL: [Self; 234] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::KeepQuick,
@@ -651,6 +655,8 @@ impl Command {
 		Self::RevealCwd,
 		Self::FilesPin,
 		Self::OpenFolder,
+		Self::FilesUpload,
+		Self::FilesDownload,
 		Self::FilesFilter,
 		Self::FilesCollapseAll,
 		Self::FilesToggleHidden,
@@ -887,6 +893,8 @@ impl Command {
 			Self::RevealCwd => "Files: Reveal directory",
 			Self::FilesPin => "Files: Pin folder / Follow block",
 			Self::OpenFolder => "Files: Open folder…",
+			Self::FilesUpload => "Files: Upload files to remote folder…",
+			Self::FilesDownload => "Files: Download to this machine",
 			Self::FilesFilter => "Files: Filter…",
 			Self::FilesCollapseAll => "Files: Collapse all",
 			Self::FilesToggleHidden => "Files: Show/hide hidden files",
@@ -1158,6 +1166,8 @@ impl Command {
 			Self::RevealCwd => "reveal_cwd",
 			Self::FilesPin => "files_pin",
 			Self::OpenFolder => "open_folder",
+			Self::FilesUpload => "files_upload",
+			Self::FilesDownload => "files_download",
 			Self::FilesFilter => "files_filter",
 			Self::FilesCollapseAll => "files_collapse_all",
 			Self::FilesToggleHidden => "files_toggle_hidden",
@@ -1432,6 +1442,8 @@ impl Command {
 			Self::RevealCwd => Icon::Terminal,
 			Self::FilesPin => Icon::Pin,
 			Self::OpenFolder => Icon::FolderGo,
+			Self::FilesUpload => Icon::ArrowUp,
+			Self::FilesDownload => Icon::Download,
 			Self::FilesFilter => Icon::Funnel,
 			Self::FilesCollapseAll => Icon::FolderMinus,
 			Self::FilesToggleHidden => Icon::EyeOff,
@@ -1683,6 +1695,14 @@ impl Command {
 			Self::EditWidgets | Self::WidgetLook(_) => super::widgets::has_bar(app),
 			// The devtools' meter.
 			Self::Fps => cfg!(feature = "devtools"),
+			// A desktop window's Files tree on a remote host (with a
+			// selection, to download).
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			Self::FilesUpload => super::files::ops::upload_dir(app, true).is_some(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			Self::FilesDownload => super::files::ops::download_selection(app).is_some(),
+			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+			Self::FilesUpload | Self::FilesDownload => false,
 			_ => true,
 		}
 	}
@@ -2223,6 +2243,18 @@ impl Command {
 			Self::OpenFolder => {
 				palette::close(app);
 				super::files::open_folder(app);
+				return;
+			},
+			Self::FilesUpload => {
+				palette::close(app);
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				super::files::ops::upload_files(app, true);
+				return;
+			},
+			Self::FilesDownload => {
+				palette::close(app);
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				super::files::ops::download(app);
 				return;
 			},
 			Self::FilesFilter => {

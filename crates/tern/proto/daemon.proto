@@ -611,14 +611,18 @@ message Request {
   message Relaunches {}
   // Write bytes into a file on the daemon's host (level 15): offset 0
   // starts `<path>.part` afresh, later chunks continue it at `offset`,
-  // `done` moves it to `path`; files are the daemon user's alone (0600).
-  // `path` is absolute, or `~`/`~/…`/relative to the daemon user's home.
+  // `done` moves it to `path`; files are the daemon user's alone (0600)
+  // unless `mode` (level 55) gives their Unix permission bits, which the
+  // daemon's umask narrows as for any new file (an older daemon ignores it
+  // and keeps 0600). `path` is absolute, or `~`/`~/…`/relative to the
+  // daemon user's home.
   message Put {
     uint64 id = 1;
     string path = 2;
     uint64 offset = 3;
     bytes bytes = 4;
     bool done = 5;
+    optional uint32 mode = 6;
   }
   // A message for git session `id` of this client (level 17): `request` is
   // `daemon::git::GitRequest` JSON (find a worktree, open a repository's

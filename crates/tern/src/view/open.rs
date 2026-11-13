@@ -7,10 +7,14 @@
 //! `--wait`, answers again once every block closed, telling the command about
 //! unsaved changes on the way (so a window closing mid-wait still says whether
 //! they were discarded).
+//!
+//! `tern download` and `tern upload` in a remote host's pane come the same
+//! way and go to [`super::transfer`], which answers once the files are in
+//! place; the files of this machine's own panes are here already.
 
 use super::{Tern, file};
 use crate::{
-	daemon::open::{Incoming, Place, Replier, Reply, Request, Watch},
+	daemon::open::{Incoming, Place, Replier, Reply, Request, Transfer, Watch},
 	plugins::Origin,
 	session::{
 		Pane,
@@ -48,6 +52,10 @@ pub fn poll(app: &mut Tern) {
 		.map(|i| (hosts::LOCAL, i));
 	let relayed = app.session.take_relayed_opens();
 	for (host, Incoming { request, mut reply }) in own.chain(relayed).collect::<Vec<_>>() {
+		if let Some(transfer) = request.transfer {
+			start_transfer(app, host, transfer, reply);
+			continue;
+		}
 		let blocks = match open(app, &request, host) {
 			Ok(blocks) => blocks,
 			Err(error) => {
@@ -67,6 +75,27 @@ pub fn poll(app: &mut Tern) {
 		app.opens
 			.waits
 			.push(Wait { reply, watches, dirty: false, discarded: false });
+	}
+}
+
+/// Starts `tern download` or `tern upload` from a pane of host `host`;
+/// `reply` hears where the files went, or why not.
+fn start_transfer(app: &mut Tern, host: HostId, transfer: Transfer, mut reply: Replier) {
+	if hosts::on_this_machine(host) {
+		let error = format!("the pane's files are on {} already", hosts::THIS_MACHINE);
+		reply.send(&Reply::Failed { error });
+		return;
+	}
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	match transfer {
+		Transfer::Download { files } => super::transfer::download(app, host, files, Some(reply)),
+		Transfer::Upload { dir } => super::transfer::pick_upload(app, host, dir, Some(reply)),
+	}
+	#[cfg(any(target_os = "ios", target_os = "android"))]
+	{
+		let _ = (app, transfer);
+		let error = String::from("Tern on a phone or tablet can't transfer files");
+		reply.send(&Reply::Failed { error });
 	}
 }
 

@@ -1335,7 +1335,7 @@ fn an_upload_lands_whole_as_the_users_own_and_chunks_out_of_order_are_refused() 
 	let payload: Vec<u8> = (0..(5 << 19)).map(|i| (i % 251) as u8).collect();
 	let mut reported = Vec::new();
 	let sent = script
-		.upload(target.to_str().expect("utf-8"), &mut payload.as_slice(), &mut |n| {
+		.upload(target.to_str().expect("utf-8"), None, &mut payload.as_slice(), &mut |n| {
 			reported.push(n);
 		})
 		.expect("the upload");
@@ -1350,12 +1350,23 @@ fn an_upload_lands_whole_as_the_users_own_and_chunks_out_of_order_are_refused() 
 	assert!(!target.with_added_extension("part").exists(), "no part is left behind");
 	let empty = dir.join("empty");
 	let sent = script
-		.upload(empty.to_str().expect("utf-8"), &mut std::io::empty(), &mut |_| {})
+		.upload(empty.to_str().expect("utf-8"), None, &mut std::io::empty(), &mut |_| {})
 		.expect("an empty upload");
 	assert_eq!((sent, std::fs::read(&empty).expect("the file").len()), (0, 0));
+	// A transfer keeps the file's permission bits.
+	let script_file = dir.join("run.sh");
+	let path = script_file.to_str().expect("utf-8");
+	script
+		.upload(path, Some(0o700), &mut &b"#!/bin/sh"[..], &mut |_| {})
+		.expect("an upload with a mode");
+	let mode = std::fs::metadata(&script_file)
+		.expect("meta")
+		.permissions()
+		.mode();
+	assert_eq!(mode & 0o777, 0o700, "its own bits");
 	let stray = dir.join("stray");
 	let error = script
-		.put(stray.to_str().expect("utf-8"), 5, Bytes::from_static(b"late"), true)
+		.put(stray.to_str().expect("utf-8"), 5, Bytes::from_static(b"late"), true, None)
 		.expect_err("a chunk with no beginning");
 	assert!(!stray.exists() && error.kind() == std::io::ErrorKind::Other, "{error}");
 	let _ = std::fs::remove_dir_all(&dir);

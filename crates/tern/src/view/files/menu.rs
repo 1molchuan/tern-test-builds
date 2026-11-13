@@ -50,6 +50,23 @@ fn copy_rows(many: bool) -> [MenuItem<Tern>; 2] {
 	]
 }
 
+/// Upload Files… and Download for a remote root's rows (`folder`: the
+/// menu is a folder's, which takes uploads); none on this machine's.
+fn transfer_rows(local: bool, folder: bool) -> Vec<MenuItem<Tern>> {
+	let mut items = Vec::new();
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	if !local {
+		items.push(MenuItem::separator());
+		if folder {
+			items.push(row("Upload Files…", Icon::ArrowUp, "", |app| ops::upload_files(app, true)));
+		}
+		items.push(row("Download", Icon::Download, "", ops::download));
+	}
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	let _ = (local, folder);
+	items
+}
+
 /// Reveal in Finder (local roots only).
 fn reveal_row() -> MenuItem<Tern> {
 	row("Reveal in Finder", Icon::FolderGo, "alt+cmd+r", ops::reveal_in_finder)
@@ -187,6 +204,7 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 			}
 		},
 	}
+	items.extend(transfer_rows(local, target == Target::Folder));
 	let one = !matches!(target, Target::Many(_));
 	items.extend([
 		MenuItem::separator(),
@@ -260,6 +278,12 @@ fn general(app: &Tern) -> Vec<MenuItem<Tern>> {
 		items.extend([
 			MenuItem::separator(),
 			row("Reveal Root in Finder", Icon::FolderGo, "", reveal_root).disabled(!has_root),
+		]);
+	} else if has_root {
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		items.extend([
+			MenuItem::separator(),
+			row("Upload Files…", Icon::ArrowUp, "", |app| ops::upload_files(app, false)),
 		]);
 	}
 	items

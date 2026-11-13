@@ -11,7 +11,10 @@
 //! **Into the tree.** A folder row (a file row: its folder; the empty area:
 //! the root) takes a Files drag of the same host (move, ⌥ copy) or files
 //! from outside (same volume move, other volume copy, ⌥ copy, ⌘ move) as
-//! one undoable operation ([`filetree::run_op`]). The target folder's row
+//! one undoable operation ([`filetree::run_op`]). Files from outside onto
+//! a remote host's tree are uploaded into that folder instead
+//! ([`crate::view::transfer::upload`]: a copy, never overwriting; a host
+//! whose Tern takes no files says why in a toast). The target folder's row
 //! gets `.drop` (`.ft-body.drop` for the root); rows are never dropped on
 //! themselves or into their own descendants. Resting 600 ms on a closed
 //! folder opens it; within 24 px of the body's top or bottom edge it
@@ -340,12 +343,19 @@ fn answer(
 		},
 		Source::Outside => {
 			if !hosts::on_this_machine(root.key.host) {
-				return None;
+				// An upload: a copy (the drop says why a host can't).
+				return uploads().then(|| pick(DropOp::Copy, allowed)).flatten();
 			}
 			// Paths show only on drop: the volume check comes then.
 			pick(forced(mods).unwrap_or(DropOp::Move), allowed)
 		},
 	}
+}
+
+/// Whether files from outside dropped on a remote host's tree upload there
+/// (desktop windows).
+const fn uploads() -> bool {
+	cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
 }
 
 /// The folder a drop on element `node` lands in.
@@ -503,6 +513,17 @@ fn tree_drop(app: &mut Tern, ev: &mut Event) {
 		},
 		Source::Outside => {
 			if !hosts::on_this_machine(root.key.host) {
+				let host = root.key.host;
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				crate::view::transfer::upload(
+					app,
+					host,
+					files,
+					target.dir.to_string_lossy().into_owned(),
+					None,
+				);
+				#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+				let _ = (host, files);
 				return;
 			}
 			let op = match forced(mods) {
@@ -617,7 +638,7 @@ fn pane_verdict(app: &Tern, pane: u64, ev: &Event) -> Option<Result<(), String>>
 	match reach(from, at, app.tree.drag.session.is_some(), p.term.is_some()) {
 		Some(Reach::There) => Some(Ok(())),
 		#[cfg(not(target_arch = "wasm32"))]
-		Some(Reach::Upload) => Some(crate::view::upload::client(app, at).map(drop)),
+		Some(Reach::Upload) => Some(crate::view::upload::client(app, at, "attach").map(drop)),
 		_ => {
 			Some(Err(format!("Files on {} aren't on {}", host_label(app, from), host_label(app, at))))
 		},

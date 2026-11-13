@@ -414,6 +414,10 @@ enum Fetching {
 	/// Profile block `block`'s file, parsed as its pieces come
 	/// ([`read_profile`]).
 	Profile(u64),
+	/// A file of download `job`, written where it goes as its pieces come
+	/// ([`fetch_download`]).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	Download(u64),
 }
 
 /// A file's copy on this machine for the platform's reader or player
@@ -1569,6 +1573,14 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					}
 					return super::profiler::piece(app, block, ticket, &bytes, size, last);
 				}
+				// A download writes each piece as it comes.
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				if let Fetching::Download(job) = fetch.what {
+					if last {
+						app.files.fetches.remove(at);
+					}
+					return super::transfer::piece(app, job, ticket, &bytes, size, last);
+				}
 				if let Fetching::Copy(doc, file, _) = &mut fetch.what {
 					let doc = *doc;
 					if let Err(error) = std::io::Write::write_all(file, &bytes) {
@@ -1909,6 +1921,8 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 						app.files.arrived.push((block, key, Err(error.to_string())));
 					},
 					Fetching::Profile(block) => super::profiler::unread(app, block, ticket, &error),
+					#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+					Fetching::Download(job) => super::transfer::unread(app, job, ticket, &error),
 				}
 				return true;
 			}
@@ -2238,6 +2252,21 @@ pub(crate) fn stream_copy(app: &mut Tern, key: u64, file: &FileRef) -> std::io::
 	Ok(())
 }
 
+/// Streams `file` for download `job` ([`super::transfer::piece`] writes
+/// each piece where it goes, [`super::transfer::unread`] hears why not);
+/// the hub's ticket.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub(crate) fn fetch_download(app: &mut Tern, job: u64, file: &FileRef) -> u64 {
+	let ticket = app.files.client.bytes(file, 0..u64::MAX);
+	app.files.fetches.push(Fetch {
+		ticket,
+		what: Fetching::Download(job),
+		bytes: Vec::new(),
+		size: 0,
+	});
+	ticket
+}
+
 /// Reads `file` whole for surface media viewer `id`
 /// ([`super::surface_media::fetched`] gets the bytes, `unread` why not).
 pub(crate) fn fetch_media(app: &mut Tern, id: u64, file: &FileRef) {
@@ -2342,6 +2371,9 @@ fn fetched(app: &mut Tern, fetch: Fetch) {
 		},
 		// Parsed as its pieces came (`profiler::piece`).
 		Fetching::Profile(_) => {},
+		// Written as its pieces came (`transfer::piece`).
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		Fetching::Download(_) => {},
 	}
 }
 
@@ -4581,7 +4613,10 @@ pub(crate) fn resolve_at(
 /// `path` on `host` made absolute (not folded): on this machine `~` is its
 /// home; another machine's path keeps its `~` (the host's hub expands it)
 /// and counts as absolute when rooted (`/home/me` is not absolute to a
-/// Windows client); any other relative path is under `base`.
+/// Windows client); any other relative path is under `base`. On a Windows
+/// client a pane on this machine may run a program in WSL: its Linux path,
+/// or a relative one under its Linux directory, names the WSL file system
+/// ([`crate::pathlink::wsl_at`]).
 fn anchored(
 	host: crate::session::hosts::HostId,
 	path: &Path,
@@ -4594,10 +4629,14 @@ fn anchored(
 		expand_home(path)
 	};
 	if path.is_absolute() || remote && (path.has_root() || path.starts_with("~")) {
-		path
-	} else {
-		base().join(path)
+		return path;
 	}
+	let base = base();
+	#[cfg(windows)]
+	if !remote && let Some(native) = crate::pathlink::wsl_at(&path, &base) {
+		return native;
+	}
+	base.join(path)
 }
 
 /// `~` and `~/…` expanded to this machine's home.

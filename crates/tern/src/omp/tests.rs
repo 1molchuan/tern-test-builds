@@ -521,6 +521,25 @@ fn a_pane_gets_each_bin_folder_first_on_path_once() {
 	path_first(&mut env, Some(&base), &bins[..1]);
 	assert_eq!(get(&env, "PATH").as_deref(), Some("/data/Tern/omp/bin:/opt/x/bin"));
 	assert_eq!(env.iter().filter(|(k, _)| k == "PATH").count(), 1);
+	// A folder an earlier call put first (a remote pane's `pbcopy`) stays
+	// first after it, for the shell to put back too.
+	let mut env = Vec::new();
+	path_first(&mut env, Some(&base), &[PathBuf::from("/state/remote-bin")]);
+	path_first(&mut env, Some(&base), &bins[..1]);
+	assert_eq!(
+		get(&env, "PATH").as_deref(),
+		Some("/data/Tern/omp/bin:/state/remote-bin:/usr/bin:/bin")
+	);
+	assert_eq!(
+		get(&env, stencil_term::PATH_PREPEND_ENV).as_deref(),
+		Some("/data/Tern/omp/bin:/state/remote-bin")
+	);
+	assert_eq!(
+		env.iter()
+			.filter(|(k, _)| k == stencil_term::PATH_PREPEND_ENV)
+			.count(),
+		1
+	);
 }
 
 #[test]

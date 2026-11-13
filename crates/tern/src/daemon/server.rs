@@ -3193,8 +3193,8 @@ impl Daemon {
 				};
 				self.send(from, &reply);
 			},
-			Request::Put { id, path, offset, bytes, done } => {
-				self.put(from, id, &path, offset, bytes, done);
+			Request::Put { id, path, offset, bytes, done, mode } => {
+				self.put(from, id, &path, put::Chunk { offset, bytes, done, mode });
 			},
 			Request::Capture { id, pane, format, scrollback, surfaces } => {
 				let reply = match self.panes.get(&pane) {
@@ -4726,6 +4726,10 @@ impl Daemon {
 			.map(String::as_str)
 			.collect();
 		let base_env = stencil_login::env::pane(&program, &argv);
+		// Opened from another machine, `pbcopy` copies to that machine's
+		// clipboard.
+		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+		super::copy::remote_pbcopy(&mut env, base_env.as_deref(), &identity);
 		// Tern's omp, once installed, is the `omp` every pane runs.
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		crate::omp::pane_path(&mut env, base_env.as_deref());
@@ -8161,6 +8165,41 @@ done
 		written(&mut daemon, 7, b"hi");
 		assert!(heard(&new).is_empty());
 		assert_eq!(outputs(&heard(&old)), [(1, Bytes::from_static(b"hi"))]);
+	}
+
+	#[test]
+	fn a_copy_in_a_pane_reaches_the_clipboard_of_the_window_showing_it() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		fed_pane(&mut daemon, 7, "");
+		let window = hello_at(&mut daemon, 1, wire::VERSION);
+		heard(&window);
+		let epoch = daemon.epoch;
+		synced(&mut daemon, &window, 1, 7, epoch, None);
+		// What `tern copy`, and `pbcopy` in a pane opened from another
+		// machine, writes; the window's mirror of the pane (wherever the
+		// window runs) takes it from the output it is sent.
+		let text = "naïve\ttext\nfrom the host";
+		written(&mut daemon, 7, &crate::daemon::copy::osc52(text.as_bytes()));
+		let inbox = Inbox::new();
+		for (_, bytes) in outputs(&heard(&window)) {
+			inbox.push(&bytes);
+		}
+		let mut mirror = Terminal::remote(stencil_term::Screen::new(20, 4), Box::new(Quiet), &inbox);
+		mirror.pump();
+		let copies: Vec<_> = mirror
+			.events()
+			.into_iter()
+			.filter_map(|event| match event {
+				stencil_term::Event::ClipboardWrite { target, data } => Some((target, data)),
+				_ => None,
+			})
+			.collect();
+		let [(stencil_term::ClipboardTarget::Clipboard, data)] = &copies[..] else {
+			panic!("one clipboard write: {copies:?}");
+		};
+		let plain = data.iter().find(|(mime, _)| mime.starts_with("text/plain"));
+		assert_eq!(plain.map(|(_, bytes)| &bytes[..]), Some(text.as_bytes()));
 	}
 
 	#[test]

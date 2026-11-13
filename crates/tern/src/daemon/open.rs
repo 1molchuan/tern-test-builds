@@ -38,6 +38,15 @@
 //! options — read-only, SQL files to run, a table to browse, CSV files to
 //! import — carried to the window in the block ([`Startup`]) and done
 //! there once the database opened.
+//!
+//! `tern download PATH…` and `tern upload [DIR]` ([`transfer`]) ride the
+//! same routes, as iTerm2's `it2dl` and `it2ul` do: run in a pane of a
+//! remote host, they have the window showing that pane download the files
+//! and folders to its own machine's Downloads folder, or ask its user for
+//! files of that machine and upload them into DIR (`crate::view::transfer`).
+//! The window answers where they went ([`Reply::Transferred`]); a window
+//! from before transfers answers as to an open of no files, which the
+//! command reports as a window too old for them.
 
 use std::{
 	io::{self, BufRead as _, BufReader, Write as _},
@@ -171,6 +180,38 @@ pub struct Request {
 	/// A developer crash of `pane`'s surface view (`files` is empty then).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub crash:    Option<String>,
+	/// A transfer between the window's machine and `pane`'s host (`files`
+	/// is empty then).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub transfer: Option<Transfer>,
+}
+
+/// What `tern download` or `tern upload` asks the window showing its pane.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Transfer {
+	/// Download these files and folders of the pane's host into the
+	/// Downloads folder of the window's machine.
+	Download {
+		/// What to download.
+		files: Vec<Remote>,
+	},
+	/// Ask the window's user for files and folders of its machine and
+	/// upload them into this folder of the pane's host.
+	Upload {
+		/// The folder, absolute.
+		dir: String,
+	},
+}
+
+/// A file or folder on a remote host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Remote {
+	/// Its absolute path there.
+	pub path: String,
+	/// A folder.
+	#[serde(default)]
+	pub dir:  bool,
 }
 
 /// A database `tern db` opens, with what to do once it opened.
@@ -209,6 +250,13 @@ pub enum Reply {
 	Closed {
 		/// One closed with its unsaved changes discarded.
 		discarded: bool,
+	},
+	/// A transfer put everything in place: the files and folders picked,
+	/// as their copies are called (on the window's machine for a download,
+	/// on the pane's host for an upload).
+	Transferred {
+		/// Their absolute paths.
+		paths: Vec<String>,
 	},
 }
 
@@ -513,13 +561,27 @@ pub fn open(
 	let set = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
 	if let Some(socket) = set(WINDOW_SOCKET_ENV) {
 		let pane = set(WINDOW_PANE_ENV).and_then(|p| p.to_str()?.parse().ok());
-		let request =
-			Request { files: files.to_vec(), place, pane, wait, database: None, crash: None };
+		let request = Request {
+			files: files.to_vec(),
+			place,
+			pane,
+			wait,
+			database: None,
+			crash: None,
+			transfer: None,
+		};
 		return in_window(Path::new(&socket), &request);
 	}
 	let (script, near) = daemon(window)?;
-	let request =
-		Request { files: files.to_vec(), place, pane: near, wait, database: None, crash: None };
+	let request = Request {
+		files: files.to_vec(),
+		place,
+		pane: near,
+		wait,
+		database: None,
+		crash: None,
+		transfer: None,
+	};
 	if let Some(opened) = relayed(&script, &request)? {
 		return Ok(opened);
 	}
@@ -557,6 +619,7 @@ pub fn crash_pane() -> io::Result<()> {
 		wait:     false,
 		database: None,
 		crash:    Some(String::from("Developer-triggered pane crash")),
+		transfer: None,
 	};
 	let opened = if let Some(socket) = window {
 		in_window(Path::new(&socket), &request)?
@@ -575,6 +638,19 @@ pub fn crash_pane() -> io::Result<()> {
 /// plugins' routes see them; `None` when no window takes them (or the
 /// daemon does not relay).
 fn relayed(script: &Script, request: &Request) -> io::Result<Option<Opened>> {
+	let Some(next) = relay(script, request)? else {
+		return Ok(None);
+	};
+	follow(request.wait, next).map(Some)
+}
+
+/// Has the daemon relay `request` to a window that takes opens: its
+/// answers, one per call (`None` once the window or the connection went);
+/// `None` when no window takes them.
+fn relay(
+	script: &Script,
+	request: &Request,
+) -> io::Result<Option<impl FnMut() -> io::Result<Option<Reply>> + use<>>> {
 	let json = serde_json::to_string(request).map_err(io::Error::other)?;
 	let call = script.relay_open(json);
 	let Some(first) = call.recv() else {
@@ -586,15 +662,69 @@ fn relayed(script: &Script, request: &Request) -> io::Result<Option<Opened>> {
 		return Ok(None);
 	}
 	let mut first = Some(first);
-	let next = || -> io::Result<Option<Reply>> {
+	Ok(Some(move || -> io::Result<Option<Reply>> {
 		match first.take().or_else(|| call.recv()) {
 			Some(line) => serde_json::from_str(&line)
 				.map(Some)
 				.map_err(io::Error::other),
 			None => Ok(None),
 		}
+	}))
+}
+
+/// Has the window showing the pane this process runs in do `transfer`
+/// (`tern download`, `tern upload`; see the [module docs](self)), through
+/// its own socket or the pane's daemon; where the files went.
+///
+/// # Errors
+/// Outside a Tern pane, with no window showing it, when the window is too
+/// old for transfers, or when the transfer fails (why, as the window says).
+pub fn transfer(transfer: Transfer) -> io::Result<Vec<String>> {
+	let _span = tracing::debug_span!("transfer").entered();
+	let set = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
+	let request = |pane| Request {
+		files: Vec::new(),
+		place: Place::Default,
+		pane,
+		wait: false,
+		database: None,
+		crash: None,
+		transfer: Some(transfer.clone()),
 	};
-	follow(request.wait, next).map(Some)
+	if let Some(socket) = set(WINDOW_SOCKET_ENV) {
+		let pane = set(WINDOW_PANE_ENV).and_then(|p| p.to_str()?.parse().ok());
+		return transferred(window_replies(Path::new(&socket), &request(pane))?);
+	}
+	let outside = || io::Error::other("this runs in a pane of Tern only");
+	let socket = script::socket().ok_or_else(outside)?;
+	let pane = script::pane_here(&socket).ok_or_else(outside)?;
+	let script = Script::connect_here_in(&socket)?;
+	let next = relay(&script, &request(Some(pane)))?
+		.ok_or_else(|| io::Error::other("no Tern window shows this pane"))?;
+	transferred(next)
+}
+
+/// Reads a window's answers to a transfer from `next` (`None`: the window
+/// went away): where the files went, else why not.
+fn transferred(mut next: impl FnMut() -> io::Result<Option<Reply>>) -> io::Result<Vec<String>> {
+	loop {
+		match next()? {
+			Some(Reply::Transferred { paths }) => return Ok(paths),
+			Some(Reply::Failed { error }) => return Err(io::Error::other(error)),
+			// A window from before transfers opened the request's no files.
+			Some(Reply::Opened { .. }) => {
+				return Err(io::Error::new(
+					io::ErrorKind::Unsupported,
+					"the Tern window showing this pane is too old to transfer files; update Tern on \
+					 its machine",
+				));
+			},
+			Some(Reply::Dirty { .. } | Reply::Closed { .. }) => {},
+			None => {
+				return Err(io::Error::other("the Tern window left before the transfer finished"));
+			},
+		}
+	}
 }
 
 /// Opens database `db` in a SQLite block as `place` says, in the Tern
@@ -616,6 +746,7 @@ pub fn open_database(db: &Database, place: Place, window: Option<&str>) -> io::R
 			wait: false,
 			database: Some(db.clone()),
 			crash: None,
+			transfer: None,
 		};
 		return in_window(Path::new(&socket), &request);
 	}
@@ -662,6 +793,15 @@ fn daemon(window: Option<&str>) -> io::Result<(Script, Option<u64>)> {
 
 /// Asks the window listening on `socket`.
 fn in_window(socket: &Path, request: &Request) -> io::Result<Opened> {
+	follow(request.wait, window_replies(socket, request)?)
+}
+
+/// Sends `request` to the window listening on `socket`: its answers, one
+/// per call (`None` once it hung up).
+fn window_replies(
+	socket: &Path,
+	request: &Request,
+) -> io::Result<impl FnMut() -> io::Result<Option<Reply>> + use<>> {
 	let mut stream = transport::connect(socket).map_err(|e| {
 		io::Error::new(e.kind(), format!("no window answers on {}: {e}", socket.display()))
 	})?;
@@ -670,15 +810,14 @@ fn in_window(socket: &Path, request: &Request) -> io::Result<Opened> {
 	stream.write_all(&line)?;
 	stream.flush()?;
 	let mut replies = BufReader::new(stream).lines();
-	let next = || -> io::Result<Option<Reply>> {
+	Ok(move || -> io::Result<Option<Reply>> {
 		match replies.next().transpose()? {
 			Some(line) => serde_json::from_str(&line)
 				.map(Some)
 				.map_err(io::Error::other),
 			None => Ok(None),
 		}
-	};
-	follow(request.wait, next)
+	})
 }
 
 /// Reads a window's answers from `next` (`None`: the window went away):
@@ -697,7 +836,7 @@ fn follow(wait: bool, mut next: impl FnMut() -> io::Result<Option<Reply>>) -> io
 		match next()? {
 			Some(Reply::Dirty { dirty: now }) => dirty = now,
 			Some(Reply::Closed { discarded }) => return Ok(Opened { blocks, discarded }),
-			Some(Reply::Opened { .. }) => {},
+			Some(Reply::Opened { .. } | Reply::Transferred { .. }) => {},
 			// The window closed (the relay says it left): changes still
 			// unsaved went unwritten.
 			Some(Reply::Failed { .. }) | None => return Ok(Opened { blocks, discarded: dirty }),
@@ -781,6 +920,53 @@ fn launch_window(dir: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// The answers `replies` (JSON lines), one per call, then none.
+	fn answers(replies: &[&str]) -> impl FnMut() -> io::Result<Option<Reply>> {
+		let mut replies: Vec<Reply> = replies
+			.iter()
+			.map(|r| serde_json::from_str(r).expect("a reply"))
+			.collect();
+		replies.reverse();
+		move || Ok(replies.pop())
+	}
+
+	#[test]
+	fn a_transfer_hears_where_files_went_and_an_old_window_is_told_apart() {
+		let paths = transferred(answers(&[r#"{"reply":"transferred","paths":["/d/a (1).txt"]}"#]));
+		assert_eq!(paths.expect("transferred"), ["/d/a (1).txt"]);
+		let failed = transferred(answers(&[r#"{"reply":"failed","error":"a.txt: denied"}"#]));
+		assert_eq!(failed.expect_err("failed").to_string(), "a.txt: denied");
+		// A window from before transfers opens no files and says so.
+		let old = transferred(answers(&[r#"{"reply":"opened","blocks":[]}"#]));
+		assert_eq!(old.expect_err("too old").kind(), io::ErrorKind::Unsupported);
+		assert!(transferred(answers(&[])).is_err(), "the window left");
+	}
+
+	#[test]
+	fn a_transfer_request_round_trips_as_json() {
+		let request = Request {
+			files:    Vec::new(),
+			place:    Place::Default,
+			pane:     Some(4),
+			wait:     false,
+			database: None,
+			crash:    None,
+			transfer: Some(Transfer::Download {
+				files: vec![Remote { path: String::from("/srv/logs"), dir: true }],
+			}),
+		};
+		let json = serde_json::to_value(&request).expect("encoded");
+		assert_eq!(
+			json["transfer"],
+			serde_json::json!({"kind": "download", "files": [{"path": "/srv/logs", "dir": true}]})
+		);
+		assert_eq!(serde_json::from_value::<Request>(json).expect("decoded"), request);
+		let upload = serde_json::json!({"files": [], "transfer": {"kind": "upload", "dir": "/srv"}});
+		let upload = serde_json::from_value::<Request>(upload).expect("decoded");
+		assert_eq!(upload.transfer, Some(Transfer::Upload { dir: String::from("/srv") }));
+		assert!(upload.files.is_empty());
+	}
 
 	#[tokio::test]
 	async fn a_full_reply_queue_closes_the_connection_without_waiting() {

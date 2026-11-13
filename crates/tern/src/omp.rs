@@ -1325,8 +1325,9 @@ pub fn pane_path(env: &mut Vec<(String, String)>, base: Option<&[(String, String
 }
 
 /// `env` (over `base`) with `dirs` first on `PATH` in their order, each
-/// entry once, and [`stencil_term::PATH_PREPEND_ENV`] naming them.
-fn path_first(
+/// entry once, and [`stencil_term::PATH_PREPEND_ENV`] naming them before
+/// the folders an earlier call put first.
+pub(crate) fn path_first(
 	env: &mut Vec<(String, String)>,
 	base: Option<&[(String, String)]>,
 	dirs: &[PathBuf],
@@ -1359,14 +1360,23 @@ fn path_first(
 			.ok()
 			.and_then(|path| path.into_string().ok())
 	};
-	let (Some(path), Some(first)) =
-		(joined(&mut dirs.iter().chain(rest.iter())), joined(&mut dirs.iter()))
+	let earlier = env
+		.iter()
+		.rev()
+		.find(|(key, _)| key == stencil_term::PATH_PREPEND_ENV)
+		.map_or_default(|(_, value)| {
+			std::env::split_paths(value)
+				.filter(|entry| !entry.as_os_str().is_empty() && !dirs.contains(entry))
+				.collect::<Vec<_>>()
+		});
+	let (Some(path), Some(prepend)) =
+		(joined(&mut dirs.iter().chain(rest.iter())), joined(&mut dirs.iter().chain(earlier.iter())))
 	else {
 		return;
 	};
 	env.retain(|(key, _)| !is_path(key) && key != stencil_term::PATH_PREPEND_ENV);
 	env.push((String::from("PATH"), path));
-	env.push((String::from(stencil_term::PATH_PREPEND_ENV), first));
+	env.push((String::from(stencil_term::PATH_PREPEND_ENV), prepend));
 }
 
 // ------------------------------------------------------------------ status

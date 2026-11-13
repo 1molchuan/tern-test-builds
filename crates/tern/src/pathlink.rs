@@ -160,9 +160,41 @@ pub fn resolve_in(into: &mut PathBuf, host: HostId, path: &str, cwd: &Path, home
 /// distribution to hold it.
 #[cfg(windows)]
 pub fn wsl(path: &Path) -> Option<PathBuf> {
+	linux_native(path.to_str()?, default_distro()).map(PathBuf::from)
+}
+
+/// Where Windows reaches the file a program in WSL names as `path` from
+/// directory `cwd`, both as that program writes them.
+///
+/// That is a Linux path ([`wsl`]), or a relative path under a Linux
+/// directory (a WSL shell's OSC 7); `None` for anything else, such as a
+/// Windows path or a relative path under a Windows directory.
+#[cfg(windows)]
+pub fn wsl_at(path: &Path, cwd: &Path) -> Option<PathBuf> {
+	wsl_in(path.to_str()?, cwd.to_str()?, default_distro()).map(PathBuf::from)
+}
+
+/// The default WSL distribution's name, read once.
+#[cfg(windows)]
+fn default_distro() -> Option<&'static str> {
 	static DISTRO: std::sync::LazyLock<Option<String>> =
 		std::sync::LazyLock::new(lxss::default_distro);
-	linux_native(path.to_str()?, DISTRO.as_deref()).map(PathBuf::from)
+	DISTRO.as_deref()
+}
+
+/// [`wsl_at`]'s Windows path for `path` under `cwd`, with `distro` the
+/// default WSL distribution: `.` and `..` fold, never above the root.
+#[cfg(any(windows, test))]
+fn wsl_in(path: &str, cwd: &str, distro: Option<&str>) -> Option<String> {
+	if let Some(native) = linux_native(path, distro) {
+		return Some(native);
+	}
+	let relative =
+		!path.is_empty() && !path.starts_with(['/', '\\', '~']) && windows_root(path).is_none();
+	if !relative {
+		return None;
+	}
+	resolve_windows(path, Path::new(&linux_native(cwd, distro)?))
 }
 
 /// [`wsl`]'s Windows path for `path` (`/` or `\` separated), with `distro`
@@ -541,6 +573,38 @@ mod tests {
 		// Without WSL only the drives are reached.
 		assert_eq!(linux_native("/home/me/x.rs", None), None);
 		assert_eq!(linux_native("/mnt/c/x", None).as_deref(), Some(r"C:\x"));
+	}
+
+	#[test]
+	fn a_wsl_programs_files_resolve_from_its_linux_directory() {
+		let at = |path: &str, cwd: &str| wsl_in(path, cwd, Some("Ubuntu"));
+		// omp in WSL names an image it wrote by its Linux path.
+		assert_eq!(
+			at("/home/me/.omp/img/a.png", r"C:\Users\me").as_deref(),
+			Some(r"\\wsl.localhost\Ubuntu\home\me\.omp\img\a.png")
+		);
+		assert_eq!(
+			at("/tmp/a.png", "/home/me").as_deref(),
+			Some(r"\\wsl.localhost\Ubuntu\tmp\a.png")
+		);
+		// Relative to a WSL shell's directory, folded.
+		assert_eq!(
+			at("out/../shot.png", "/home/me/proj").as_deref(),
+			Some(r"\\wsl.localhost\Ubuntu\home\me\proj\shot.png")
+		);
+		assert_eq!(at("a.png", "/mnt/c/work").as_deref(), Some(r"C:\work\a.png"));
+		assert_eq!(at("../../../x", "/home/me").as_deref(), Some(r"\\wsl.localhost\Ubuntu\x"));
+		// Windows paths, and relative paths under a Windows directory, are
+		// not WSL's.
+		assert_eq!(at(r"C:\Users\me\a.png", "/home/me"), None);
+		assert_eq!(at("/C:/Users/me/a.png", "/home/me"), None);
+		assert_eq!(at(r"\\server\share\a.png", "/home/me"), None);
+		assert_eq!(at("a.png", r"C:\Users\me"), None);
+		assert_eq!(at("~/a.png", "/home/me"), None);
+		assert_eq!(at("", "/home/me"), None);
+		// Without WSL only the drives are reached.
+		assert_eq!(wsl_in("a.png", "/home/me", None), None);
+		assert_eq!(wsl_in("a.png", "/mnt/c/w", None).as_deref(), Some(r"C:\w\a.png"));
 	}
 
 	#[test]

@@ -3229,31 +3229,41 @@ impl Client {
 	}
 
 	/// Writes `bytes` at `offset` of `path` on the daemon's host (offset 0
-	/// starts the file afresh; `done` puts it in place as the user's alone,
+	/// starts the file afresh; `done` puts it in place, of Unix permission
+	/// bits `mode` from [`wire::TRANSFER_LEVEL`], else as the user's alone,
 	/// mode 0600). `path` is absolute, or `~`/`~/…`/relative to the daemon
 	/// user's home. Daemons before [`wire::PUT`] do not answer.
 	///
 	/// # Errors
 	/// When the daemon cannot write it (a chunk out of order, no such
 	/// directory), does not answer in time or the connection drops.
-	pub fn put(&self, path: &str, offset: u64, bytes: Bytes, done: bool) -> io::Result<()> {
+	pub fn put(
+		&self,
+		path: &str,
+		offset: u64,
+		bytes: Bytes,
+		done: bool,
+		mode: Option<u32>,
+	) -> io::Result<()> {
 		let path = path.to_owned();
-		match self.ask(|id| Request::Put { id, path, offset, bytes, done }, Some(PUT_WAIT))? {
+		let put = |id| Request::Put { id, path, offset, bytes, done, mode };
+		match self.ask(put, Some(PUT_WAIT))? {
 			Reply::Put { .. } => Ok(()),
 			_ => Err(unexpected()),
 		}
 	}
 
 	/// Copies `source` to `path` on the daemon's host in [`wire::PUT_CHUNK`]
-	/// pieces ([`Client::put`]), telling `progress` the bytes sent so far
-	/// after each; an empty source still makes the file. Returns the bytes
-	/// sent.
+	/// pieces ([`Client::put`]; `mode`: the file's permission bits, `None`
+	/// the user's alone), telling `progress` the bytes sent so far after
+	/// each; an empty source still makes the file. Returns the bytes sent.
 	///
 	/// # Errors
 	/// When `source` cannot be read or a put fails.
 	pub fn upload(
 		&self,
 		path: &str,
+		mode: Option<u32>,
 		source: &mut impl io::Read,
 		progress: &mut dyn FnMut(u64),
 	) -> io::Result<u64> {
@@ -3270,7 +3280,7 @@ impl Client {
 				0
 			};
 			let done = next == 0;
-			self.put(path, sent, bytes, done)?;
+			self.put(path, sent, bytes, done, mode)?;
 			sent += filled as u64;
 			progress(sent);
 			if done {

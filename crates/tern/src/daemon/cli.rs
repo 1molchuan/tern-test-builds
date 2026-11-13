@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// The commands, as `tern <command>` (`crate::completion` completes each).
-pub(crate) const COMMANDS: [&str; 24] = [
+pub(crate) const COMMANDS: [&str; 27] = [
 	"ls",
 	"inspect",
 	"new",
@@ -55,12 +55,15 @@ pub(crate) const COMMANDS: [&str; 24] = [
 	"plugin",
 	"restart",
 	"quick",
+	"copy",
+	"download",
+	"upload",
 ];
 
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them (`crate::completion` completes every
 /// flag they name).
-pub(crate) const SYNTAX: [(&str, &str); 35] = [
+pub(crate) const SYNTAX: [(&str, &str); 38] = [
 	("ls", "tern ls [--json]                          sessions, tabs and blocks"),
 	("inspect", "tern inspect [--json]                     that, every pane and every client"),
 	("new", "tern new session NAME [LAUNCH]            a session with one tab"),
@@ -103,6 +106,12 @@ pub(crate) const SYNTAX: [(&str, &str); 35] = [
 	("plugin", "      every verb also takes [--json] [--window KEY]"),
 	("restart", "tern restart [--json]                     Tern again, as installed now"),
 	("quick", "tern quick                                shows the quick terminal, or hides it"),
+	(
+		"copy",
+		"tern copy [TEXT...]                       TEXT, else standard input, to the clipboard",
+	),
+	("download", "tern download PATH...                     into Downloads where you sit"),
+	("upload", "tern upload [DIR]                         files you pick there into DIR here"),
 ];
 
 /// Which window's sessions a command works on.
@@ -127,8 +136,7 @@ BLOCK is an id, @focused, a title or a program name, as SESSION/BLOCK to
 look in one session. --json prints what a command found or did as JSON.";
 
 /// Details of the commands that have more to say than their syntax.
-const DETAILS: [(&str, &str); 11] = [
-const DETAILS: [(&str, &str); 11] = [
+const DETAILS: [(&str, &str); 14] = [
 	(
 		"move",
 		"\
@@ -136,6 +144,31 @@ const DETAILS: [(&str, &str); 11] = [
 picture) into a new tab of the window with that key (\"\" is the first),
 in the session it shows, and shows it there; --whole-tab moves its whole
 tab. Its programs keep running.",
+	),
+	(
+		"download",
+		"\
+`tern download` copies the files and folders at PATH (relative to this
+directory) to the Downloads folder of the machine whose Tern window shows
+this terminal: in a block on a remote host, the machine you sit at. Taken
+names get a number, nothing is overwritten. It prints where each went.",
+	),
+	(
+		"upload",
+		"\
+`tern upload` asks, in the Tern window showing this terminal, for files
+and folders of that window's machine and copies them into DIR on this host
+(default: this directory), under free names. It prints where each went;
+exit 1 when nothing was picked or a file failed.",
+	),
+	(
+		"copy",
+		"\
+`tern copy` puts TEXT, else what it reads from standard input, on the
+clipboard of the machine whose Tern window shows this terminal: in a
+block on a remote host, or over ssh, that is the machine you sit at, not
+the host. In blocks a remote connection opens on a macOS or Linux host,
+pbcopy does the same.",
 	),
 	("capture", "--surfaces includes surface main-region text in text and HTML; ANSI stays raw."),
 	(
@@ -273,8 +306,9 @@ fn usage(name: &str) -> String {
 		text.push_str(details);
 	}
 	// The plugins directory, restarts and the quick terminal are the
-	// machine's, not a window's.
-	if name != "plugin" && name != "restart" && name != "quick" {
+	// machine's, not a window's; transfers go to the window showing the
+	// pane.
+	if !matches!(name, "plugin" | "restart" | "quick" | "download" | "upload") {
 		text.push_str("\n\n");
 		text.push_str(WINDOW_NOTE);
 	}
@@ -933,6 +967,40 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			args.allow(&[])?;
 			quick()
 		},
+		("download", _) => {
+			args.allow(&[])?;
+			let cwd = std::env::current_dir()?;
+			let files = args
+				.words
+				.iter()
+				.chain(&args.command)
+				.map(|word| remote(&cwd, word))
+				.collect::<Result<Vec<_>, _>>()?;
+			if files.is_empty() {
+				return Err(Fail::Usage(String::from("download takes a file or folder")));
+			}
+			let paths = open::transfer(open::Transfer::Download { files })?;
+			transferred(&paths, json)
+		},
+		("upload", words) if words.len() <= 1 && args.command.is_empty() => {
+			args.allow(&[])?;
+			let cwd = std::env::current_dir()?;
+			let dir = words.first().map_or_else(|| cwd.clone(), |w| cwd.join(w));
+			let dir = dunce::canonicalize(&dir)
+				.map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dir.display())))?;
+			if !dir.is_dir() {
+				return Err(Fail::Usage(format!("{} is not a folder", dir.display())));
+			}
+			let dir = dir.to_string_lossy().into_owned();
+			let paths = open::transfer(open::Transfer::Upload { dir })?;
+			transferred(&paths, json)
+		},
+		("copy", _) => {
+			args.allow(&[])?;
+			let text = (!args.words.is_empty() || !args.command.is_empty()).then(|| args.text(0));
+			super::copy::copy(text.as_deref())?;
+			Ok(ExitCode::SUCCESS)
+		},
 		("plugin", ["list"]) => {
 			args.allow(&[])?;
 			let catalog = plugin::catalog(&args.window());
@@ -1276,6 +1344,25 @@ fn out(text: &str) {
 		"\n"
 	};
 	let _ = write!(stdout, "{text}{newline}").and_then(|()| stdout.flush());
+}
+
+/// The file or folder `word` names (relative to `cwd`) for `tern
+/// download`: absolute, and whether a folder.
+fn remote(cwd: &Path, word: &str) -> Result<open::Remote, Fail> {
+	let path = cwd.join(word);
+	let path = dunce::canonicalize(&path)
+		.map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+	Ok(open::Remote { dir: path.is_dir(), path: path.to_string_lossy().into_owned() })
+}
+
+/// What a transfer put where: a path a line, or them as JSON.
+fn transferred(paths: &[String], json: bool) -> Result<ExitCode, Fail> {
+	if json {
+		print_json(&paths)?;
+	} else {
+		out(&paths.join("\n"));
+	}
+	Ok(ExitCode::SUCCESS)
 }
 
 /// Prints `value` as JSON.

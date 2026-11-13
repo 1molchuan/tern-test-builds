@@ -1475,7 +1475,7 @@ fn send(
 ) -> Result<(), Halt> {
 	let path = format!("{dir}/{file}");
 	let mut source = Watched { inner: source, watch: &mut *watch };
-	match client.upload(&path, &mut source, progress) {
+	match client.upload(&path, None, &mut source, progress) {
 		Ok(_) => Ok(()),
 		Err(_) if watch.canceled() => Err(Halt::Canceled),
 		Err(error) => Err(Halt::Failed(format!("Uploading {file} to the machine failed: {error}"))),

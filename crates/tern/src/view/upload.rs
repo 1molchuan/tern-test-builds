@@ -8,7 +8,8 @@
 //! go where the files were dropped or pasted: typed or attached in the
 //! pane ([`super::files::drag::paths_text`]), or as Carly's file
 //! attachments. A host whose Tern predates [`wire::PUT`] takes none
-//! ([`client`]).
+//! ([`client`]). Files moved into a folder the user picks on the host, or
+//! from it to this machine, are [`super::transfer`]'s.
 
 use std::{
 	fs,
@@ -24,6 +25,7 @@ use xxhash_rust::xxh3::Xxh3;
 
 use super::Tern;
 use crate::{
+	browse::Entry,
 	daemon::{
 		client::{Client, Depth},
 		wire,
@@ -113,13 +115,14 @@ impl Failure {
 }
 
 /// Remote host `host`'s daemon when it takes files from this window; else
-/// why not, as a drop's hint or a toast says it.
-pub fn client(app: &Tern, host: HostId) -> Result<Client, String> {
+/// why not, as a drop's hint or a toast says it (`verb`: what the user
+/// can't do, "attach" files from this machine).
+pub fn client(app: &Tern, host: HostId, verb: &str) -> Result<Client, String> {
 	let Some(client) = app.session.files_client(host) else {
 		return Err(format!("{} isn't connected", host_name(app, host)));
 	};
 	if !client.takes_put() {
-		let to = format!("attach files from {}", hosts::THIS_MACHINE);
+		let to = format!("{verb} files from {}", hosts::THIS_MACHINE);
 		let old = super::hosts::too_old(&host_name(app, host), &to);
 		return Err(format!("{}. {}", old.title, old.detail));
 	}
@@ -127,7 +130,7 @@ pub fn client(app: &Tern, host: HostId) -> Result<Client, String> {
 }
 
 /// How toasts name host `host`.
-fn host_name(app: &Tern, host: HostId) -> String {
+pub(super) fn host_name(app: &Tern, host: HostId) -> String {
 	app.session
 		.host(host)
 		.map_or_else(|| String::from("the other host"), |h| h.name.clone())
@@ -140,7 +143,7 @@ pub fn start(app: &mut Tern, host: HostId, files: Vec<PathBuf>, target: Target) 
 	if files.is_empty() {
 		return;
 	}
-	let client = match client(app, host) {
+	let client = match client(app, host, "attach") {
 		Ok(client) => client,
 		Err(why) => {
 			let what = format!("Couldn't attach files on {}", host_name(app, host));
@@ -258,10 +261,12 @@ fn send(
 	for (path, name, size) in sized {
 		let dir = cache_dir(hash_file(path).map_err(|e| Failure::new(&name, e))?);
 		let (root, there) = listed(client, &dir).map_err(|e| Failure::new(&name, e))?;
-		if !there.contains(&name) {
+		if !there.iter().any(|e| e.rel == name) {
 			let mut file = fs::File::open(path).map_err(|e| Failure::new(&name, e))?;
 			client
-				.upload(&format!("{dir}/{name}"), &mut file, &mut |sent| progress(done + sent, total))
+				.upload(&format!("{dir}/{name}"), None, &mut file, &mut |sent| {
+					progress(done + sent, total);
+				})
 				.map_err(|e| Failure::new(&name, e))?;
 		}
 		done += size;
@@ -272,14 +277,15 @@ fn send(
 }
 
 /// Lists `dir` on `client`'s host and waits for the answer: its absolute
-/// path there and its entries' names (none while it doesn't exist).
-fn listed(client: &Client, dir: &str) -> io::Result<(String, Vec<String>)> {
+/// path there and its entries, hidden ones too (none while it doesn't
+/// exist).
+pub(super) fn listed(client: &Client, dir: &str) -> io::Result<(String, Vec<Entry>)> {
 	let listing = client.list_dir(dir, Depth::Children { hidden: true }, false);
 	let deadline = Instant::now() + LIST_WAIT;
 	let mut names = Vec::new();
 	loop {
 		let (entries, done) = listing.drain();
-		names.extend(entries.into_iter().map(|e| e.rel));
+		names.extend(entries);
 		if done {
 			break;
 		}
@@ -299,7 +305,7 @@ fn listed(client: &Client, dir: &str) -> io::Result<(String, Vec<String>)> {
 }
 
 /// `path`'s file name, as its copy is called.
-fn name_of(path: &Path) -> String {
+pub(super) fn name_of(path: &Path) -> String {
 	path
 		.file_name()
 		.map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy())
@@ -327,15 +333,20 @@ fn hash_file(path: &Path) -> io::Result<u64> {
 	}
 }
 
-/// File `name` in folder `root` on the host, with the separator its path
-/// uses (a Windows host's may have only `\`).
-fn remote_path(root: &str, name: &str) -> PathBuf {
+/// `rel` (`/`-separated) in folder `root` on the host, with the separator
+/// its path uses (a Windows host's may have only `\`).
+pub(super) fn remote_path(root: &str, rel: &str) -> PathBuf {
 	let sep = if root.contains('/') || !root.contains('\\') {
 		'/'
 	} else {
 		'\\'
 	};
-	PathBuf::from(format!("{}{sep}{name}", root.trim_end_matches(sep)))
+	let rel = if sep == '/' {
+		rel.to_owned()
+	} else {
+		rel.replace('/', "\\")
+	};
+	PathBuf::from(format!("{}{sep}{rel}", root.trim_end_matches(sep)))
 }
 
 #[cfg(test)]
@@ -374,6 +385,11 @@ mod tests {
 			remote_path(r"C:\Users\me\00ab", "a b.pdf"),
 			PathBuf::from(r"C:\Users\me\00ab\a b.pdf")
 		);
+		assert_eq!(
+			remote_path(r"C:\Users\me", "proj/src/a.rs"),
+			PathBuf::from(r"C:\Users\me\proj\src\a.rs")
+		);
+		assert_eq!(remote_path("/srv/", "proj/a.rs"), PathBuf::from("/srv/proj/a.rs"));
 		assert_eq!(
 			remote_path(r"C:\Users\me/.cache/tern/attachments/00ab", "x"),
 			PathBuf::from(r"C:\Users\me/.cache/tern/attachments/00ab/x")

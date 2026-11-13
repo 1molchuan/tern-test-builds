@@ -845,6 +845,74 @@ pub fn reveal_in_finder(app: &mut Tern) {
 	}
 }
 
+/// The remote folder Upload Files… uploads into: with `at_cursor` the
+/// cursor folder or a cursor file's folder, else the root; `None` on this
+/// machine's tree.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub fn upload_dir(app: &Tern, at_cursor: bool) -> Option<(hosts::HostId, String)> {
+	let root = app.session.files.root()?;
+	if hosts::on_this_machine(root.key.host) {
+		return None;
+	}
+	let cursor = at_cursor
+		.then(|| input::cursor(app).and_then(|i| super::row_path(app, i)))
+		.flatten();
+	let dir = match cursor {
+		Some((_, path, true)) => path,
+		Some((_, path, false)) => path
+			.parent()
+			.map_or_else(|| root.key.path.clone(), Path::to_path_buf),
+		None => root.key.path.clone(),
+	};
+	Some((root.key.host, dir.to_string_lossy().into_owned()))
+}
+
+/// Upload Files…: asks for files and folders of this machine and uploads
+/// them into [`upload_dir`] (the root's unless `at_cursor`; a local tree
+/// beeps).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub fn upload_files(app: &mut Tern, at_cursor: bool) {
+	match upload_dir(app, at_cursor) {
+		Some((host, dir)) => crate::view::transfer::pick_upload(app, host, dir, None),
+		None => app.system.beep(),
+	}
+}
+
+/// The selected rows of a remote tree (else the cursor row), as Download
+/// takes them; `None` on this machine's tree or with nothing selected.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub fn download_selection(app: &Tern) -> Option<(hosts::HostId, Vec<crate::daemon::open::Remote>)> {
+	let root = app.session.files.root()?;
+	if hosts::on_this_machine(root.key.host) {
+		return None;
+	}
+	let rows = filetree::top_most(root);
+	let rows = if rows.is_empty() {
+		input::cursor(app).into_iter().collect()
+	} else {
+		rows
+	};
+	let files: Vec<_> = rows
+		.into_iter()
+		.filter_map(|i| super::row_path(app, i))
+		.map(|(_, path, dir)| crate::daemon::open::Remote {
+			path: path.to_string_lossy().into_owned(),
+			dir,
+		})
+		.collect();
+	(!files.is_empty()).then_some((root.key.host, files))
+}
+
+/// Download: copies the selection of a remote tree into this machine's
+/// Downloads folder (a local tree beeps).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub fn download(app: &mut Tern) {
+	match download_selection(app) {
+		Some((host, files)) => crate::view::transfer::download(app, host, files, None),
+		None => app.system.beep(),
+	}
+}
+
 /// Space: a file glimpses (focus stays) and Space again on it closes the
 /// glimpse (Quick Look); a folder toggles.
 pub fn toggle_glimpse(app: &mut Tern, row: usize) {
