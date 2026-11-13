@@ -24,6 +24,7 @@ mod run;
 mod size;
 mod status;
 mod usage;
+mod version;
 
 pub use super::{draw::Face, face::Cx};
 use crate::widgets::{Builtin, Kind, Placed, Style, StyleDef};
@@ -47,6 +48,7 @@ pub const fn styles(kind: Kind<'_>) -> &'static [StyleDef] {
 			Builtin::Load => load::STYLES,
 			Builtin::Agents => agents::STYLES,
 			Builtin::Clock => clock::STYLES,
+			Builtin::Version => version::STYLES,
 			Builtin::Spacer => &[],
 		},
 		Kind::Usage(_) => usage::STYLES,
@@ -75,6 +77,7 @@ pub fn face(cx: &Cx<'_>, placed: &Placed) -> Option<Face> {
 			Builtin::Load => load::face(cx, style),
 			Builtin::Agents => agents::face(cx, style),
 			Builtin::Clock => clock::face(cx, style),
+			Builtin::Version => version::face(cx, style),
 			Builtin::Spacer => Face::Spacer,
 		},
 		Kind::Usage(provider) => usage::face(cx, provider, style),

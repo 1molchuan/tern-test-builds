@@ -448,10 +448,13 @@ mod tests {
 		s.record(second, Alert::Waiting, String::from("Allow edit?"));
 		assert_eq!(s.inbox.len(), 2);
 		assert_eq!(s.pane_tab(second).map(|t| t.space), Some(space));
-		// The first tab still shows its mark; jumping there clears it.
+		// The first tab still shows its mark; jumping there keeps it until
+		// the pane is seen (the view's dwell), which clears it.
 		assert_eq!(s.tabs.first().and_then(|t| s.tab_alert(t)), Some(Alert::Bell));
 		s.focus(first);
 		assert_eq!(s.space, 1);
+		assert_eq!(s.inbox.len(), 2, "a jump alone reads nothing");
+		s.seen();
 		assert_eq!(s.pane(first).and_then(|p| p.alert), None);
 		assert_eq!(s.inbox.entries().iter().map(|e| e.pane).collect::<Vec<_>>(), [second]);
 		// Clear all drops the rest and every mark.

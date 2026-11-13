@@ -39,6 +39,7 @@ mod run;
 mod size;
 mod status;
 mod usage;
+mod version;
 
 use stencil_kit::{
 	Popover, PopoverAnchor, PopoverDismiss, PopoverHandle,
@@ -142,6 +143,7 @@ fn card(placed: &Placed) -> Option<Box<dyn Card>> {
 			Builtin::Load => load::card(),
 			Builtin::Agents => agents::card(),
 			Builtin::Clock => clock::card(),
+			Builtin::Version => version::card(),
 			Builtin::Spacer => return None,
 		},
 		Kind::Usage(provider) => usage::card(provider),

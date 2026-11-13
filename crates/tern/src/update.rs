@@ -264,13 +264,8 @@ pub struct Release {
 impl Release {
 	/// How to name it: `0.1.0 (abc1234)`.
 	pub fn label(&self) -> String {
-		format!("{} ({})", self.version, short(&self.commit))
+		format!("{} ({})", self.version, crate::short_commit(&self.commit))
 	}
-}
-
-/// A commit's first seven characters.
-pub fn short(commit: &str) -> &str {
-	commit.get(..7).unwrap_or(commit)
 }
 
 /// The build service's answer for a target: the release, its archive and

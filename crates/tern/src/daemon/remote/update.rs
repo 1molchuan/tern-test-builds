@@ -165,7 +165,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Err(error) => return fail(error.message()),
 	};
 	let current =
-		format!("{} ({})", crate::VERSION, update::short(crate::commit().unwrap_or_default()));
+		format!("{} ({})", crate::VERSION, crate::short_commit(crate::commit().unwrap_or_default()));
 	let installed =
 		update::install_newest(&update::build_url(), &install, &token, &mut |release, size| {
 			#[expect(clippy::cast_precision_loss, reason = "a size in MB for people")]

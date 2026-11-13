@@ -1205,7 +1205,7 @@ async fn update_service(
 		&format!(
 			"asked to update to Tern {} ({})",
 			sanitize(&build.version),
-			sanitize(crate::update::short(&build.commit))
+			sanitize(crate::short_commit(&build.commit))
 		),
 	);
 	let (tx, mut progress) = mpsc::unbounded_channel();

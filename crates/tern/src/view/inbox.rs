@@ -12,13 +12,18 @@
 //! session (the current one first), one line each: kind icon · tab (and
 //! pane) · mono detail, then a repeat count and, outside headless runs, how
 //! long ago. ↑↓ (j/k) select, ↵ jumps to the pane (switching tab and
-//! session, which clears its entries), ⌫ dismisses one, ⌘⌫ clears all, Esc
-//! or input outside it closes it. Nothing is modal: the terminal keeps
+//! session; staying there clears its entries), ⌫ dismisses one, ⌘⌫ clears all,
+//! Esc or input outside it closes it. Nothing is modal: the terminal keeps
 //! running underneath and the popover follows the log while open.
 //!
 //! What calls for you arrives as a banner first ([`super::banners`]); the
 //! badge counts an entry once its banner has landed in the bell ([`land`]),
 //! and opening the popover puts every banner away.
+//!
+//! A pane counts as read once it has stayed in sight (focused, its window in
+//! front) for [`READ_MS`] ([`sync_sight`]): tabs and sessions passed through
+//! on the way elsewhere (⇧⌘], a session switch) keep their alerts and
+//! entries.
 
 use std::time::Duration;
 
@@ -29,7 +34,7 @@ use stencil_kit::{
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock,
+	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBlock, TimerId,
 	anim::Fill,
 	css::{Property as P, TimingFunction},
 	gfx::Rect,
@@ -54,6 +59,8 @@ const EDGE: f32 = 8.0;
 const SWING_MS: f64 = 720.0;
 /// How long the count pip bumps when a banner lands (ms).
 const BUMP_MS: f64 = 360.0;
+/// How long a pane stays in sight before what it did counts as read (ms).
+const READ_MS: f64 = 1_000.0;
 
 /// A mounted count badge.
 #[derive(Clone, Copy, Debug, Default)]
@@ -159,6 +166,9 @@ pub struct Inbox {
 	shown:   Option<Vec<Group>>,
 	/// The count the badges last showed.
 	badged:  Option<usize>,
+	/// The pane in sight and, until it has stayed [`READ_MS`], the timer
+	/// that marks it read ([`sync_sight`]).
+	sight:   Option<(u64, Option<TimerId>)>,
 }
 
 /// Mounts the tab bar's count badge into `parent` (before `before`, else
@@ -334,6 +344,7 @@ fn closed(app: &mut Tern) {
 /// Syncs the badge's count and, while open, the list and placement.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("inbox_sync").entered();
+	sync_sight(app);
 	// An entry a banner still announces joins the count when it lands.
 	let count = needs(app);
 	if app.inbox.badged != Some(count) {
@@ -355,6 +366,62 @@ pub fn sync(app: &mut Tern) {
 		list(app, &groups);
 		app.inbox.shown = Some(groups);
 		place(app);
+	}
+}
+
+/// Follows the pane in sight (focused, its window in front): one that came
+/// into sight is read once it stays [`READ_MS`] on the document clock, so a
+/// hop through it on the way elsewhere leaves its alert and entries be.
+/// Each render and frame calls it, and the window as its focus changes.
+pub(super) fn sync_sight(app: &mut Tern) {
+	let now = in_sight(app);
+	if app.inbox.sight.map(|(pane, _)| pane) == now {
+		return;
+	}
+	if let Some((_, Some(timer))) = app.inbox.sight.take() {
+		app.ui.cancel_timer(timer);
+	}
+	app.inbox.sight = now.map(|pane| {
+		let timer = app.ui.after(READ_MS, move |app: &mut Tern| read(app, pane));
+		(pane, Some(timer))
+	});
+}
+
+/// The pane in sight: the focused one, while its window has focus (as the
+/// window heard it, and as its document did: a headless one hears it there
+/// alone).
+fn in_sight(app: &Tern) -> Option<u64> {
+	let s = &app.session;
+	(s.window_focused && app.ui.window_focused())
+		.then(|| s.focus_id())
+		.flatten()
+}
+
+/// Pane `pane` stayed in sight [`READ_MS`]: its alert and entries go.
+fn read(app: &mut Tern, pane: u64) {
+	if app.inbox.sight.map(|(p, _)| p) != Some(pane) {
+		return;
+	}
+	if in_sight(app) == Some(pane) {
+		if let Some(sight) = app.inbox.sight.as_mut() {
+			sight.1 = None;
+		}
+		app.session.seen();
+		app.render();
+	} else {
+		// Out of sight since, with no render to notice: the next one starts
+		// the wait for whatever is in sight then.
+		app.inbox.sight = None;
+	}
+}
+
+/// What the `alert` world command records on the focused pane happened out
+/// of sight: the wait for the pane in sight to be read ends unread.
+fn settle_sight(app: &mut Tern) {
+	if let Some((_, timer)) = app.inbox.sight.as_mut()
+		&& let Some(timer) = timer.take()
+	{
+		app.ui.cancel_timer(timer);
 	}
 }
 
@@ -798,8 +865,12 @@ pub enum Seed {
 }
 
 impl Seed {
-	/// Records the entry on the focused pane.
-	pub fn apply(&self, s: &mut Session) -> Result<(), String> {
+	/// Records the entry on the focused pane, out of sight: staying on the
+	/// pane does not read it ([`settle_sight`]).
+	pub fn apply(&self, app: &mut Tern) -> Result<(), String> {
+		sync_sight(app);
+		settle_sight(app);
+		let s = &mut app.session;
 		let pane = s
 			.focused()
 			.ok_or_else(|| String::from("no pane has focus"))?;

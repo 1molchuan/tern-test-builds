@@ -2828,9 +2828,9 @@ impl Session {
 
 	// ------------------------------------------------------------- focus
 
-	/// Focuses pane `id` (switching to its tab and space) and marks its
-	/// alert seen. A parked pane is dealt into the current tab first
-	/// ([`Self::deal`]).
+	/// Focuses pane `id` (switching to its tab and space). Its alert stays
+	/// until the view sees the pane stay in sight ([`Self::seen`]). A parked
+	/// pane is dealt into the current tab first ([`Self::deal`]).
 	pub fn focus(&mut self, id: u64) {
 		let Some(at) = self.tab_of(id) else {
 			self.deal(id);
@@ -2848,11 +2848,13 @@ impl Session {
 		if let Some(pip) = tab.pip_mut(id) {
 			pip.stashed = None;
 		}
-		self.seen();
 		self.touch();
 	}
 
-	/// Clears the focused pane's alert and inbox entries (it is in sight).
+	/// Clears the focused pane's alert and inbox entries: it has been in
+	/// sight long enough to count as read (the view's dwell,
+	/// [`crate::view::inbox`]), so hopping through tabs on the way elsewhere
+	/// leaves them be.
 	pub fn seen(&mut self) {
 		if let Some(id) = self.focus_id()
 			&& let Some(pane) = self.pane_mut(id)
@@ -2987,7 +2989,6 @@ impl Session {
 	pub fn select_tab(&mut self, index: usize) {
 		if index < self.tabs.len() {
 			self.activate(index);
-			self.seen();
 			self.touch();
 		}
 	}
@@ -3239,7 +3240,6 @@ impl Session {
 		if let Some(index) = recent.or_else(|| self.space_tabs(id).first().copied()) {
 			self.active = index;
 		}
-		self.seen();
 		self.touch();
 	}
 
@@ -5451,7 +5451,7 @@ mod tests {
 	}
 
 	#[test]
-	fn focusing_a_pane_switches_to_its_tab_and_clears_its_alert() {
+	fn focusing_a_pane_switches_to_its_tab_and_seeing_it_clears_its_alert() {
 		let mut s = session();
 		let first = s.focus_id().expect("a pane");
 		s.new_tab();
@@ -5461,6 +5461,8 @@ mod tests {
 		assert_eq!(s.tabs.first().and_then(|t| s.tab_alert(t)), Some(Alert::Bell));
 		s.focus(first);
 		assert_eq!(s.active, 0);
+		assert_eq!(s.pane(first).and_then(|p| p.alert), Some(Alert::Bell), "a hop keeps it");
+		s.seen();
 		assert_eq!(s.pane(first).and_then(|p| p.alert), None);
 	}
 

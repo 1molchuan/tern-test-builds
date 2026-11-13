@@ -12,7 +12,7 @@
 //! |---|---|
 //! | `cwd` `git` `run` `lines` `size` `status` | the focused pane's directory, branch, last command, scrollback, grid size, and the plugins' status segments |
 //! | `cpu` `memory` `gpu` `disk` `network` `load` | this machine's meters ([`stencil_procs::Vitals`]) |
-//! | `agents` `clock` `spacer` | the agents at work, the time, a flexible gap |
+//! | `agents` `clock` `version` `spacer` | the agents at work, the time, Tern's version (and an update ready), a flexible gap |
 //! | `usage:<provider>` | one provider's usage limits as omp reports them (`crate::usage`) |
 //! | `<plugin>/<widget>` | a plugin's widget (`tern.chrome.widget`) |
 //!
@@ -182,13 +182,15 @@ pub enum Builtin {
 	Agents,
 	/// The time of day.
 	Clock,
+	/// Tern's version, and the one a restart brings once an update is ready.
+	Version,
 	/// A flexible gap: the widgets after it go to the bar's far end.
 	Spacer,
 }
 
 impl Builtin {
 	/// Every builtin, in the editor's order.
-	pub const ALL: [Self; 15] = [
+	pub const ALL: [Self; 16] = [
 		Self::Cwd,
 		Self::Git,
 		Self::Run,
@@ -203,6 +205,7 @@ impl Builtin {
 		Self::Load,
 		Self::Agents,
 		Self::Clock,
+		Self::Version,
 		Self::Spacer,
 	];
 
@@ -223,6 +226,7 @@ impl Builtin {
 			Self::Load => "load",
 			Self::Agents => "agents",
 			Self::Clock => "clock",
+			Self::Version => "version",
 			Self::Spacer => "spacer",
 		}
 	}
@@ -249,6 +253,7 @@ impl Builtin {
 			Self::Load => "Load average",
 			Self::Agents => "Agents",
 			Self::Clock => "Clock",
+			Self::Version => "Version",
 			Self::Spacer => "Flexible space",
 		}
 	}
@@ -270,6 +275,7 @@ impl Builtin {
 			Self::Load => "Runnable processes, 1, 5 and 15 minutes",
 			Self::Agents => "Agents working, and those waiting on you",
 			Self::Clock => "The time",
+			Self::Version => "Tern's version, and an update ready to install",
 			Self::Spacer => "Pushes the widgets after it to the far end",
 		}
 	}
@@ -291,6 +297,7 @@ impl Builtin {
 			Self::Load => Icon::Gauge,
 			Self::Agents => Icon::Sparkle,
 			Self::Clock => Icon::Clock,
+			Self::Version => Icon::Tern,
 			Self::Spacer => Icon::Columns,
 		}
 	}
@@ -302,7 +309,7 @@ impl Builtin {
 			Self::Cpu | Self::Memory | Self::Gpu | Self::Disk | Self::Network | Self::Load => {
 				Group::System
 			},
-			Self::Agents | Self::Clock | Self::Spacer => Group::General,
+			Self::Agents | Self::Clock | Self::Version | Self::Spacer => Group::General,
 		}
 	}
 
@@ -321,7 +328,7 @@ pub enum Group {
 	System,
 	/// Providers' usage limits (omp).
 	Usage,
-	/// Agents, the clock and the spacer.
+	/// Agents, the clock, the version and the spacer.
 	General,
 	/// Plugins' widgets.
 	Plugins,

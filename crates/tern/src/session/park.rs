@@ -274,6 +274,8 @@ impl Session {
 			});
 		}
 		self.focus(pane);
+		// Dealt on purpose, unlike a tab passed through: read at once.
+		self.seen();
 		true
 	}
 

@@ -1115,7 +1115,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				s.settings.density.label()
 			),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			Command::CheckForUpdates => super::update::this_build(),
+			Command::CheckForUpdates => crate::this_build(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Command::InstallOmp | Command::CheckOmpUpdates | Command::StopManagingOmp => {
 				super::omp::summary(app, &crate::omp::OMP)

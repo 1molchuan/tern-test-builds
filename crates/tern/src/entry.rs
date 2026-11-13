@@ -35,7 +35,7 @@
 //! - `tern cloud apply DIR` rebuilds a checkout a window sent to this cloud
 //!   machine (`crate::cloud`).
 //! - `tern --version` (`-V`) prints this build's version and commit
-//!   (`crate::view::update::this_build`).
+//!   (`crate::this_build`).
 //! - `tern whoami [--json]` prints the identity chain of the pane it runs in.
 //! - `tern acp AGENT [--resume|--fork SESSION|--continue|--sessions] [--model
 //!   M] [--mode M] [--prompt TEXT]` opens an ACP agent's (Claude Code, Codex,
@@ -210,7 +210,7 @@ pub fn main() -> ExitCode {
 		},
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		Some("--version" | "-V") => {
-			println!("tern {}", crate::view::update::this_build());
+			println!("tern {}", crate::this_build());
 			ExitCode::SUCCESS
 		},
 		Some("whoami") => crate::daemon::whoami(),

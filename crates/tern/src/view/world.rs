@@ -642,7 +642,7 @@ impl scenario::World for World {
 			Self::Quick(_) => {
 				return Err(CommandError::Failed(String::from("quick: no quick terminal here")));
 			},
-			Self::Alert(seed) => seed.apply(s).map_err(CommandError::Failed)?,
+			Self::Alert(seed) => seed.apply(app).map_err(CommandError::Failed)?,
 			Self::Inbox(op) => {
 				app.render();
 				op.run(app).map_err(CommandError::Failed)?;

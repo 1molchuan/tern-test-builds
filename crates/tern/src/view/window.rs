@@ -704,12 +704,13 @@ impl Doc for Tern {
 		}
 		if let Event::WindowFocus(focused) = event {
 			self.session.set_window_focused(*focused);
+			// Time out of the window's focus doesn't count towards reading
+			// the pane in sight; coming back starts the wait over.
+			super::inbox::sync_sight(self);
 			super::windows::focus(self, *focused);
 			// The banners' clocks run while the window is in front.
 			super::banners::rearm(self);
 			if *focused {
-				// The focused pane is in sight again: its inbox entries go.
-				self.session.seen();
 				crate::filetree::refresh_status(&self.session);
 				super::git::window_focus(self, true);
 				self.render();
@@ -791,6 +792,9 @@ impl Doc for Tern {
 		// Focus moved by a click's default or a drawer, without a render:
 		// `.ph-typing` and the key row catch up.
 		super::softkeys::sync(self);
+		// The window's focus moved without a render: the wait to read the
+		// pane in sight starts over or stops.
+		super::inbox::sync_sight(self);
 		super::canvas::tick(self);
 		super::procs::tick(self);
 		super::widgets::tick(self);

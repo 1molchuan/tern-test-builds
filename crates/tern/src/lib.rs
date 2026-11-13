@@ -138,6 +138,20 @@ pub fn commit() -> Option<&'static str> {
 	option_env!("TERN_BUILD_COMMIT").filter(|c| !c.is_empty())
 }
 
+/// A commit's first seven characters.
+pub fn short_commit(commit: &str) -> &str {
+	commit.get(..7).unwrap_or(commit)
+}
+
+/// This build: `0.1.0 (abc1234)`, or `0.1.0 · Development build` without a
+/// baked commit ([`commit`]).
+pub fn this_build() -> String {
+	commit().map_or_else(
+		|| format!("{VERSION} · Development build"),
+		|commit| format!("{VERSION} ({})", short_commit(commit)),
+	)
+}
+
 /// The path a shell runs this build of `tern` by; `None` when the system
 /// can't say or it isn't UTF-8.
 ///

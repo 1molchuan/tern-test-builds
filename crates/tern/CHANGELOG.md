@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 - **nushell integration**: Tern sets up `nu` the way it does zsh, bash and fish, with nothing to configure: blocks, command lenses, the native prompt (Settings › Terminal › Prompt), the folder and window title, `ssh` and completion of `tern` commands
 - **Hosts from your computer**: after connecting to a computer from your phone, a browser or another computer, Settings › Hosts lists the hosts saved on it under From your hosts, to connect with one tap; each host's lock button in Settings › Hosts keeps it to that computer
 - **Switch host window…**: show any window of a remote host in this window, not only the first or the one with the same number; on iPhone and Android, long-press a host › Windows… (Tern remembers the choice)
+- **Version widget**: add it to the widget bar (Edit widgets…) to see Tern's version at a glance, and the version a restart brings once an update is ready
 - **Tern-managed ovnfs**: Install ovnfs in the palette or Settings › General › ovnfs, and Tern keeps it up to date and first on PATH in its terminals, as it does for omp
 - Move pane to window… and Move tab to window… (palette, pane and tab menus, `tern move BLOCK window KEY`) move a terminal, or a whole tab with its splits, to another window or a new one, its programs still running
 - Turn off notices about remote hosts that can't be reached or drop (Settings › Hosts › Connection notices), or quiet one host with the bell on its row; hosts stay saved with Reconnect to remote hosts off
@@ -49,6 +50,10 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Code in omp chats wraps long lines instead of scrolling sideways; turn it off in Settings › Appearance › Programs › Wrap code
+
+#### Tabs
+
+- Passing through tabs (⇧⌘] and ⇧⌘[, a session switch) no longer marks them read: a tab's alerts and inbox entries clear once you stay on it for a second with the window in front
 
 ### Fixed
 

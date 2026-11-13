@@ -104,6 +104,7 @@ pub(super) fn builtin(cx: &Cx<'_>, b: Builtin, style: Style) -> Face {
 		},
 		Builtin::Agents => meter(agents(cx.app)),
 		Builtin::Clock => meter(clock(cx.now)),
+		Builtin::Version => meter(version(cx.app, false)),
 	}
 }
 
@@ -308,6 +309,35 @@ fn clock(now: Timestamp) -> Meter {
 	Meter {
 		text: at.strftime("%H:%M").to_string(),
 		title: at.strftime("%A %-d %B %Y").to_string(),
+		..Meter::default()
+	}
+}
+
+/// The Version widget: Tern's version (`build`: with its commit, `0.9.18
+/// (abc1234)`), this build in its tooltip. Once an update is ready it says
+/// which version a restart brings, in the accent: `0.9.18 → 0.9.19`.
+pub(super) fn version(app: &Tern, build: bool) -> Meter {
+	let this = if build {
+		crate::this_build()
+	} else {
+		crate::VERSION.to_owned()
+	};
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	if let Some(release) = crate::view::update::pending(app) {
+		return Meter {
+			icon: Some(Glyph::Icon(Icon::Download)),
+			text: format!("{this} → {}", release.version),
+			title: format!("Tern {} is ready · Restart to update", release.label()),
+			tone: Some(String::from("accent")),
+			..Meter::default()
+		};
+	}
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	let _ = app;
+	Meter {
+		icon: Some(Glyph::Icon(Icon::Tern)),
+		text: this,
+		title: format!("Tern {}", crate::this_build()),
 		..Meter::default()
 	}
 }

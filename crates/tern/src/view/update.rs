@@ -194,7 +194,7 @@ fn answer(app: &mut Tern) {
 			"Tern can't check for updates",
 			String::from("Updates are off in this window"),
 		),
-		Some(Status::Idle { .. }) => (ToastLevel::Info, "Tern is up to date", this_build()),
+		Some(Status::Idle { .. }) => (ToastLevel::Info, "Tern is up to date", crate::this_build()),
 		Some(Status::Waiting) => (
 			ToastLevel::Info,
 			"An update is on its way",
@@ -322,16 +322,6 @@ pub fn pending(app: &Tern) -> Option<&Release> {
 	}
 }
 
-/// This build: `0.1.0 (abc1234)`, or `0.1.0 · Development build` without a
-/// baked commit.
-pub fn this_build() -> String {
-	let version = crate::VERSION;
-	crate::commit().map_or_else(
-		|| format!("{version} · Development build"),
-		|commit| format!("{version} ({})", update::short(commit)),
-	)
-}
-
 /// Brings the chrome in step: the pills and the menu bar with the pending
 /// release, the updater with the Update automatically setting, and the
 /// open Updates section with the status.
@@ -392,9 +382,9 @@ pub fn arrive(ui: &mut Ui<Tern>, pills: &[NodeId], shows: bool, timer: &mut Opti
 	}));
 }
 
-/// Where the update stands, for the status line: a tone class, an icon and
-/// the words.
-fn describe(app: &Tern) -> (&'static str, Icon, String) {
+/// Where the update stands, for the status line (and the Version widget's
+/// card): a tone class, an icon and the words.
+pub fn describe(app: &Tern) -> (&'static str, Icon, String) {
 	match &app.update.status {
 		None if app.update.updater.is_none() => {
 			("", Icon::Info, String::from("Off in headless runs"))
@@ -449,7 +439,7 @@ pub fn section(app: &mut Tern) {
 	let ctl = actions(
 		app,
 		sec,
-		&format!("Tern {}", this_build()),
+		&format!("Tern {}", crate::this_build()),
 		"New builds come from build.stencil.so. Restart to Update installs one at once.",
 	);
 	let ui = &mut app.ui;
