@@ -1907,6 +1907,7 @@ pub fn sync(app: &mut Tern) {
 		let git = session.git_of(view.id).cloned();
 		let place = session.pane(view.id).map_or_default(|p| session.place(p));
 		let run_code = super::runs::here(session, view.id);
+		let (profile, pull) = session.chat_tags(view.id);
 		let wait = wait_of(session, view.id);
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
@@ -1929,6 +1930,8 @@ pub fn sync(app: &mut Tern) {
 				place: (!places).then_some(&place),
 				run_code,
 				attach: super::surface::attaches(pane),
+				profile: &profile,
+				pull: pull.as_ref(),
 			};
 			if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
 				super::surface::sync(ui, grid, &mut view.surfaces, term, &me, &shown);
@@ -3202,6 +3205,7 @@ pub fn fit(app: &mut Tern) {
 		};
 		let place = composer_place(session, view.id, places);
 		let run_code = super::runs::here(session, view.id);
+		let (profile, pull) = session.chat_tags(view.id);
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
@@ -3214,6 +3218,8 @@ pub fn fit(app: &mut Tern) {
 			place: place.as_ref(),
 			run_code,
 			attach: super::surface::attaches(pane),
+			profile: &profile,
+			pull: pull.as_ref(),
 		};
 		let planned = plans.iter().find(|(id, _)| *id == view.id).map(|(_, p)| *p);
 		if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut())
@@ -3353,6 +3359,7 @@ pub fn tick(app: &mut Tern) -> bool {
 		}
 		let place = composer_place(session, view.id, places);
 		let run_code = super::runs::here(session, view.id);
+		let (profile, pull) = session.chat_tags(view.id);
 		if let Some(pane) = session.pane_mut(view.id) {
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
@@ -3363,6 +3370,8 @@ pub fn tick(app: &mut Tern) -> bool {
 				place: place.as_ref(),
 				run_code,
 				attach: super::surface::attaches(pane),
+				profile: &profile,
+				pull: pull.as_ref(),
 			};
 			if let Some(term) = pane.term.as_mut() {
 				frames |= super::surface::tick(ui, grid, &mut view.surfaces, term, &me, &shown);

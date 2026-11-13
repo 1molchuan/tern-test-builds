@@ -1215,7 +1215,8 @@
 .sf-chat-reader .sf-status[data-role='omp.composer.extras'] .sf-seg-t {
 	font: 11.5px/1 var(--tv-font, var(--mono));
 }
-.sf-chat-reader .sf-place {
+.sf-chat-reader .sf-place,
+.sf-chat-reader .sf-tags {
 	height: 28px;
 	font-size: 11.5px;
 }

@@ -44,7 +44,7 @@ use stencil_kit::{
 		text,
 	},
 };
-use stencil_surface::{Chat, view::TAB_WIDTH};
+use stencil_surface::{Chat, SpineWidth, view::TAB_WIDTH};
 use stencil_termview::FONT_RANGE;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -64,7 +64,8 @@ use crate::{
 	settings::{
 		ComposerText, Contrast, DEFAULT_BLUR, DEFAULT_PADDING, DEFAULT_WEIGHT, Density, DiffLayout,
 		FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_PADDING, Material, PaneHeaders,
-		PointerShape, ReduceMotion, TAB_WIDTH_RANGE, TabOrientation, ThemePref, WEIGHT_RANGE,
+		PointerShape, ProgramSettings, ReduceMotion, TAB_WIDTH_RANGE, TabOrientation, ThemePref,
+		WEIGHT_RANGE,
 	},
 	view::{commands::Command, keymap},
 	widgets,
@@ -451,6 +452,31 @@ fn programs(app: &mut Tern) {
 		&chats,
 		|s| s.surface_chat,
 		|s, v| s.surface_chat = v,
+	);
+	let widths: Vec<(SpineWidth, &str)> = SpineWidth::ALL.iter().map(|&w| (w, w.label())).collect();
+	segmented(
+		app,
+		sec,
+		"Spine width",
+		"How wide Spine's column runs: Standard keeps the conversation to a centered column, Wide \
+		 to a broader one, Full width spreads it across the pane as Console does.",
+		&widths,
+		|s| s.spine_width,
+		|s, v| s.spine_width = v,
+	);
+	let windows: Vec<(ProgramSettings, &str)> = ProgramSettings::ALL
+		.iter()
+		.map(|&w| (w, w.label()))
+		.collect();
+	segmented(
+		app,
+		sec,
+		"omp settings",
+		"How omp's /settings opens: a window over its pane, as Tern's own Settings, or a sheet \
+		 beside the chat.",
+		&windows,
+		|s| s.program_settings,
+		|s, v| s.program_settings = v,
 	);
 	switch(
 		app,

@@ -539,6 +539,68 @@ fn entry_key(e: &Entry, i: usize) -> u64 {
 	h.finish()
 }
 
+/// Draws the program's non-empty query `q` into search field `search`:
+/// the caret where omp's field has it (`cursor`, a UTF-16 offset; else at
+/// the end), or, selected whole (`all`), the query as one selection
+/// (`span.q.sel`) and no caret.
+fn draw_query<A: 'static>(
+	ui: &mut Ui<A>,
+	search: NodeId,
+	q: &str,
+	cursor: Option<usize>,
+	all: bool,
+) {
+	if all {
+		let sel = text_el(ui, search, "q", q);
+		ui.add_class(sel, "sel");
+		return;
+	}
+	let at = cursor.map_or(q.len(), |c| editor::utf16_to_byte(q, c));
+	let (before, after) = q.split_at(at);
+	if !before.is_empty() {
+		text_el(ui, search, "q", before);
+	}
+	el(ui, search, Tag::Span, "caret");
+	if !after.is_empty() {
+		text_el(ui, search, "q", after);
+	}
+}
+
+/// The program's query in picker `m`, when it has a non-empty one: what
+/// select all (⌘A, Ctrl+A) takes ([`select_all`]).
+pub fn query(m: &Mounted) -> Option<&str> {
+	m.get::<PickerState>()
+		.and_then(|ps| ps.query.as_ref())
+		.map(|(q, _)| q.as_str())
+		.filter(|q| !q.is_empty())
+}
+
+/// Whether picker `m`'s query is selected whole ([`select_all`]).
+pub fn selected(m: &Mounted) -> bool {
+	m.get::<PickerState>().is_some_and(|ps| ps.all)
+}
+
+/// Selects (`all`) or deselects picker `m`'s whole query and redraws its
+/// search field; false when it has no query to select or nothing changed.
+/// The program keeps the query: the host turns what replaces the
+/// selection into its `clear` action ([`crate::View::edit`]).
+pub fn select_all<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, all: bool) -> bool {
+	if m.get::<PickerState>().is_none() {
+		return false;
+	}
+	let ps = m.state::<PickerState>();
+	let (Some(dom), Some((q, cursor))) = (ps.dom, ps.query.as_ref()) else {
+		return false;
+	};
+	if ps.all == all || q.is_empty() {
+		return false;
+	}
+	ps.all = all;
+	ui.clear_children(dom.search);
+	draw_query(ui, dom.search, q, *cursor, all);
+	true
+}
+
 /// A drawn picker.
 #[derive(Default)]
 struct PickerState {
@@ -598,6 +660,12 @@ struct PickerState {
 	fit_h:      f32,
 	/// A query is narrowing the rows: the sheet keeps the height it had.
 	filtering:  bool,
+	/// The program's query and caret (UTF-16) as drawn, while the picker
+	/// has a search.
+	query:      Option<(String, Option<usize>)>,
+	/// The query is selected whole ([`select_all`]): typing replaces it,
+	/// ⌫ clears it. A new query or caret ends it.
+	all:        bool,
 	/// The phone sheet's parts and state; `None` off a phone.
 	phone:      Option<picker_phone::Phone>,
 }
@@ -1652,6 +1720,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.clear_children(dom.search);
 		let q = query.unwrap_or("");
 		ps.filtering = !q.is_empty();
+		ps.query = query.map(|q| (q.to_owned(), p.count("cursor")));
+		ps.all = false;
 		if q.is_empty() {
 			let noun = p.str("noun").unwrap_or("items");
 			let ph = p
@@ -1660,18 +1730,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			el(ui, dom.search, Tag::Span, "caret");
 			text_el(ui, dom.search, "ph", &ph);
 		} else {
-			// The caret sits where omp's field has it (a UTF-16 offset).
-			let at = p
-				.count("cursor")
-				.map_or(q.len(), |c| editor::utf16_to_byte(q, c));
-			let (before, after) = q.split_at(at);
-			if !before.is_empty() {
-				text_el(ui, dom.search, "q", before);
-			}
-			el(ui, dom.search, Tag::Span, "caret");
-			if !after.is_empty() {
-				text_el(ui, dom.search, "q", after);
-			}
+			draw_query(ui, dom.search, q, p.count("cursor"), false);
 		}
 	}
 

@@ -3,7 +3,7 @@
    on the regions, and restyles the DOM the omp-*.css role sheets draw.
    Design reference: research/explorations/omp-chat/3-spine.html.
 
-   One ~920px column; main's blocks sit 40px right of a rail (a 1px --l2
+   One column (920px; Tern's Spine width widens it); main's blocks sit 40px right of a rail (a 1px --l2
    line drawn as main's background, fading out after the last block) and
    each block puts a node on it: a tool's head icon becomes a 28px ringed
    circle, thinking/notices a small hollow dot, the user a gradient disc,
@@ -14,13 +14,26 @@
    at its right, the tok/s readout in the row above it. Prose is Geist, mono stays for
    machine strings (targets, hosts, paths, numbers, code). */
 
-/* ---------- column and rail */
+/* ---------- column and rail: --sp-col is the column's width, --sp-measure the prose's (Tern's Spine width:
+   Standard here, .sf-spine-wide and .sf-spine-full on the regions widen both) */
+.sf-chat-spine {
+	--sp-col: 920px;
+	--sp-measure: 760px;
+}
+.sf-chat-spine.sf-spine-wide {
+	--sp-col: 1240px;
+	--sp-measure: 1080px;
+}
+.sf-chat-spine.sf-spine-full {
+	--sp-col: 100%;
+	--sp-measure: none;
+}
 .sf-chat-spine.sf-main {
 	--sp-node: var(--tv-bg, var(--panel));
 	--sp-pad: max(16px, min(40px, 4%));
 	box-sizing: border-box;
 	width: 100%;
-	max-width: 920px;
+	max-width: var(--sp-col);
 	margin: 0 auto;
 	padding: 28px var(--sp-pad) 28px;
 	gap: 18px;
@@ -275,7 +288,7 @@
 	gap: 10px;
 }
 .sf-chat-spine.sf-main .sf-md .md {
-	max-width: 760px;
+	max-width: var(--sp-measure);
 	font: 14px/1.62 var(--sans);
 	letter-spacing: -0.003em;
 }
@@ -729,7 +742,7 @@
    there (Chat::underlap) */
 .sf-chat-spine.sf-dock {
 	--sp-pad: max(16px, min(40px, 4%));
-	--sp-side: max(calc(var(--sp-pad) + var(--tv-px, 0px)), calc(50% - 420px));
+	--sp-side: max(calc(var(--sp-pad) + var(--tv-px, 0px)), calc(50% - (var(--sp-col) - 80px) / 2));
 	gap: 0;
 	margin: 0 calc(0px - var(--tv-px, 0px)) calc(0px - var(--tv-py, 0px));
 	padding: 20px 0 0;
@@ -1039,6 +1052,10 @@
 .sf-chat-spine .sf-place {
 	height: 26px;
 	padding: 0 8px;
+	font-size: 11.5px;
+}
+.sf-chat-spine .sf-tags {
+	height: 26px;
 	font-size: 11.5px;
 }
 .sf-chat-spine .sf-place > .ico {
@@ -1567,7 +1584,7 @@
 }
 .sf-chat-spine .sf-overlay[data-role='omp.overlay.ask'] .sf-ov-body,
 .sf-chat-spine .sf-overlay[data-role='omp.overlay.ask'] .sf-ov-card.nohead .sf-ov-body {
-	padding: 16px max(var(--sp-pad), calc(50% - 420px)) 12px;
+	padding: 16px max(var(--sp-pad), calc(50% - (var(--sp-col) - 80px) / 2)) 12px;
 }
 /* ask in the composer's place: the paper strip's column, table-dense rows, accent dots on the
    rail's node fill (omp-panels.css has the anatomy) */

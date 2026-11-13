@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use serde_json::{Value, json};
 use stencil_surface::{
-	Chat, EditOp, EditSent, Env, Output, Place, Ran, RunId, Shell,
+	Chat, EditOp, EditSent, Edited, Env, Output, Place, Ran, RunId, Shell, SpineWidth, Tags,
 	kinds::editing::EXPECT_MS,
 	view::{DESIGN_FONT, TAB_WIDTH, View},
 };
@@ -4675,6 +4675,54 @@ fn the_composer_bar_names_the_place_before_omps_facts() {
 }
 
 #[test]
+fn the_composer_bar_tags_the_profile_and_opens_the_pull_request() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": ""}},
+			]},
+			{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": "model", "k": "text", "p": {"role": "omp.composer.model", "text": "opus"}},
+				{"id": "extras", "k": "status", "p": {"role": "omp.composer.extras"}},
+			]},
+		]},
+	]}]]));
+	pane.place = ("stencil".into(), "/work/stencil".into());
+	pane.sync();
+	let tags = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let kids = ui.children(pane.el("bar").expect("bar drawn"));
+		kids
+			.iter()
+			.position(|&c| ui.has_class(c, "sf-tags"))
+			.map(|i| (kids[i], kids[i - 1]))
+	};
+	assert!(tags(&pane).is_none(), "the default profile and no pull request: no chip");
+	pane.tags = ("work".into(), Some((4821, "https://github.com/o/r/pull/4821".into())));
+	pane.sync();
+	let (el, before) = tags(&pane).expect("the tags sit in the bar");
+	assert!(pane.app.ui.has_class(before, "sf-place"), "right after the place");
+	assert_eq!(pane.app.ui.text_content(el), "work#4821");
+	let pull = pane
+		.app
+		.ui
+		.children(el)
+		.iter()
+		.copied()
+		.find(|&c| pane.app.ui.has_class(c, "sf-pull"))
+		.expect("the pull request");
+	pane.click(pull);
+	assert_eq!(pane.view.take(), [Output::Open {
+		target: "https://github.com/o/r/pull/4821".into(),
+		mods:   Modifiers::default(),
+	}]);
+	pane.tags = (String::new(), None);
+	pane.sync();
+	assert!(tags(&pane).is_none(), "gone with the tags");
+}
+
+#[test]
 fn a_narrow_composer_bar_drops_whole_items_in_order() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
@@ -5142,6 +5190,9 @@ fn sync_data_cold(pane: &mut Pane) {
 		phone:             false,
 		caption:           "",
 		place:             Place::default(),
+		tags:              Tags::default(),
+		spine_width:       SpineWidth::Standard,
+		settings_window:   false,
 		native_editing:    true,
 		markdown_composer: false,
 		plain_links:       false,
@@ -9841,4 +9892,98 @@ fn a_sans_open_sets_every_region_sans_and_keeps_code_on_the_grid() {
 		// Code stays mono on the terminal's line either way.
 		assert!((ui.rect(line).h - 17.0).abs() < 0.5, "{font:?}: line {:?}", ui.rect(line));
 	}
+}
+
+#[test]
+fn select_all_in_a_picker_selects_its_query_and_typing_replaces_it() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {
+		"title": "Switch Model", "size": "lg", "layout": "rows", "query": "opus", "cursor": 4,
+		"items": [{"id": "opus", "label": "Opus"}], "selected": "opus",
+	}}]]));
+	pane.sync();
+	let all = EditOp::Command(EditCommand::SelectAll);
+	assert!(pane.view.accepts(&pane.app.ui, all), "select all takes the picker's query");
+	assert!(
+		!pane.view.accepts(&pane.app.ui, EditOp::Insert("x")),
+		"typing stays the program's until the query is selected"
+	);
+	assert_eq!(pane.view.edit(&mut pane.app.ui, all), Some(Edited::default()));
+	let selected = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		ui.nodes
+			.iter()
+			.map(|(id, _)| id)
+			.find(|&id| ui.is_attached(id) && ui.has_class(id, "q") && ui.has_class(id, "sel"))
+			.map(|id| ui.text_content(id))
+	};
+	assert_eq!(selected(&pane).as_deref(), Some("opus"), "the query shows selected");
+	// Typing over it clears the program's query, then goes on as typed.
+	let typed = pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Insert("s"))
+		.expect("taken");
+	assert!(typed.pass, "the text still reaches the program");
+	let event = typed.event.expect("an event");
+	assert_eq!((event["ev"].as_str(), event["act"].as_str()), (Some("action"), Some("clear")));
+	assert_eq!(selected(&pane), None, "the selection ends");
+	// ⌫ over a selected query clears it alone.
+	pane.view.edit(&mut pane.app.ui, all);
+	let erased = pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::DeleteBackward))
+		.expect("taken");
+	assert!(!erased.pass && erased.event.is_some());
+	// No query, nothing to select: Ctrl+A stays the program's.
+	pane.frame(json!([["set", "pk", {"query": "", "cursor": 0}]]));
+	pane.sync();
+	assert!(!pane.view.accepts(&pane.app.ui, all));
+}
+
+#[test]
+fn escape_leaves_a_subagent_only_from_an_empty_composer_with_nothing_over_it() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "focus", "k": "row", "p": {"role": "omp.composer.focus"}, "c": [
+				{"id": "c1", "k": "text", "p": {"role": "omp.composer.crumb", "text": "AckAudit", "actions": {"click": "focus:AckAudit"}}},
+				{"id": "a", "k": "text", "p": {"role": "omp.composer.agent", "text": "Scout"}},
+				{"id": "x", "k": "row", "p": {"role": "omp.composer.exit", "actions": {"click": "focus:Main"}}},
+			]},
+			{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": ""}},
+			]},
+		]},
+	]}], ["focus", "ed"]]));
+	pane.sync();
+	let leaves = |pane: &Pane| {
+		pane
+			.view
+			.leaves_agent(&pane.app.ui, pane.screen.surfaces().live().expect("live"))
+	};
+	assert!(leaves(&pane), "a subagent, an empty draft: Escape goes back");
+	assert!(
+		pane
+			.view
+			.pop(pane.screen.surfaces().live().expect("live"), usize::MAX)
+	);
+	pane.sync();
+	let acts: Vec<String> = pane
+		.events()
+		.into_iter()
+		.map(|ev| ev["act"].as_str().expect("act").to_owned())
+		.collect();
+	assert_eq!(acts, ["focus:Main"], "to the main session, past every crumb");
+	pane.frame(json!([["set", "ed", {"text": "half a thought"}]]));
+	pane.sync();
+	assert!(!leaves(&pane), "a draft keeps Escape the program's (it clears the draft)");
+	pane.frame(json!([["set", "ed", {"text": ""}],
+		["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {"title": "Agents", "items": []}}]]));
+	pane.sync();
+	assert!(!leaves(&pane), "a sheet over the chat takes Escape first");
+	pane.frame(json!([["del", "pk"], ["del", "x"], ["del", "c1"], ["del", "a"]]));
+	pane.sync();
+	assert!(!leaves(&pane), "the main session has nowhere to go back to");
 }

@@ -76,12 +76,12 @@ use serde_json::{Value, json};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_harness::{CommandError, Settle};
 use stencil_surface::{
-	Chat, Env, Hosts, Output, Ran, RunId, Shell, View,
+	Chat, Env, Hosts, Output, Ran, RunId, Shell, SpineWidth, View,
 	find::{Hit, Query},
 };
 use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal};
 use stencil_termview::{Align, Fit, Grid, Target, TermHost};
-use stencil_ui::{Modifiers, NodeId, Ui, ui};
+use stencil_ui::{Key, KeyPress, Modifiers, NodeId, Ui, ui};
 use stencil_window::grammar::{Arg, Grammar};
 
 use super::{Tern, fixture::Fixture, lightbox, menus, runs, surface_media};
@@ -174,6 +174,11 @@ pub struct Cx {
 	pub fold_unfocused:    bool,
 	/// How chat transcripts read.
 	pub chat:              Chat,
+	/// How wide Spine's column runs.
+	pub spine_width:       SpineWidth,
+	/// Programs' settings open as a window over the pane, not a sheet
+	/// beside the chat ([`crate::settings::ProgramSettings`]).
+	pub settings_window:   bool,
 	/// The grid's font size (px).
 	pub font:              f32,
 	/// The interface's font size (px), which the views zoom by.
@@ -221,6 +226,9 @@ impl Cx {
 			markdown_composer: app.session.settings.composer_text
 				== crate::settings::ComposerText::Markdown,
 			chat: app.session.settings.surface_chat,
+			spine_width: app.session.settings.spine_width,
+			settings_window: app.session.settings.program_settings
+				== crate::settings::ProgramSettings::Window,
 			font: f32::from(app.session.settings.font_size),
 			ui_font: f32::from(app.session.settings.ui_size()),
 			visible,
@@ -258,6 +266,12 @@ pub struct PaneCx<'a> {
 	/// Shell code blocks offer Run ([`stencil_surface::Env::run_code`]):
 	/// the pane's program runs on this machine ([`runs::here`]).
 	pub run_code: bool,
+	/// The omp profile the pane's program runs under
+	/// ([`crate::session::Session::omp_profile`]); empty for the default.
+	pub profile:  &'a str,
+	/// The pull request of the branch the pane works on
+	/// ([`crate::session::Session::pull_of`]).
+	pub pull:     Option<&'a crate::pulls::Pull>,
 	/// A picture can be attached to its program's prompt
 	/// ([`stencil_surface::Env::attach`], [`attaches`]).
 	pub attach:   bool,
@@ -571,6 +585,8 @@ fn env<'a>(
 		expand_thoughts: cx.expand_thoughts,
 		wrap_code: cx.wrap_code,
 		chat: cx.chat,
+		spine_width: cx.spine_width,
+		settings_window: cx.settings_window,
 		focused: pane.focused,
 		fold_unfocused: cx.fold_unfocused,
 		window_focused: cx.window_focused,
@@ -581,6 +597,14 @@ fn env<'a>(
 			path:  &p.path,
 			icon:  p.icon,
 		}),
+		tags: stencil_surface::Tags {
+			profile: pane.profile,
+			pull:    pane.pull.map(|p| stencil_surface::Pull {
+				number: p.number,
+				url:    &p.url,
+				title:  &p.title,
+			}),
+		},
 		native_editing: cx.native_editing,
 		markdown_composer: cx.markdown_composer,
 		plain_links: cx.plain_links,
@@ -1617,6 +1641,67 @@ pub fn popover_open(app: &Tern) -> bool {
 		.focus_id()
 		.and_then(|id| app.stage.surfaces(id))
 		.is_some_and(|views| views.popover_open(&app.ui))
+}
+
+/// How soon after a ← a second ← takes omp from a subagent back to its main
+/// session (ms), as omp's own ←← does.
+const LEFT_TAP_MS: f64 = 500.0;
+
+/// Whether `press` is one [`leave_agent`] takes from the focused pane's
+/// program: a plain Escape or ← while omp there shows a subagent with
+/// nothing typed and nothing open over its composer
+/// ([`View::leaves_agent`]).
+pub fn leaves_agent(app: &Tern, press: &KeyPress) -> bool {
+	if press.mods != Modifiers::default() || !matches!(press.key, Key::Escape | Key::Left) {
+		return false;
+	}
+	let Some(id) = app.session.focus_id() else {
+		return false;
+	};
+	let Some(term) = app.session.pane(id).and_then(|p| p.term.as_ref()) else {
+		return false;
+	};
+	let Some(surface) = term.screen().surfaces().live() else {
+		return false;
+	};
+	app.stage
+		.surfaces(id)
+		.and_then(|views| views.live(term))
+		.is_some_and(|view| view.leaves_agent(&app.ui, surface))
+}
+
+/// Takes `press`, pressed at `time` (ms), when [`leaves_agent`] says so:
+/// Escape, or a second ← within [`LEFT_TAP_MS`] of the first, takes omp
+/// back to its main session through its viewing row's way back
+/// ([`View::pop`]), as `esc main` does; a first ← waits for a second.
+/// The pane's program gets neither key. Whether it took `press`.
+pub fn leave_agent(app: &mut Tern, press: &KeyPress, time: f64) -> bool {
+	let first_left = app.agent_left.take();
+	if !leaves_agent(app, press) {
+		return false;
+	}
+	if press.key == Key::Left && first_left.is_none_or(|at| time - at >= LEFT_TAP_MS) {
+		app.agent_left = Some(time);
+		return true;
+	}
+	let Some(id) = app.session.focus_id() else {
+		return false;
+	};
+	let Tern { session, stage, .. } = app;
+	let Some(term) = session.pane(id).and_then(|p| p.term.as_ref()) else {
+		return false;
+	};
+	let Some(surface) = term.screen().surfaces().live() else {
+		return false;
+	};
+	let popped = stage
+		.surfaces_mut(id)
+		.and_then(|(_, views)| views.live_mut(term))
+		.is_some_and(|view| view.pop(surface, usize::MAX));
+	if popped {
+		app.render();
+	}
+	popped
 }
 
 /// Escape closes the focused pane's open surface popovers; whether any was

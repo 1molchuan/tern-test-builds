@@ -32,6 +32,64 @@
 	width: calc(var(--tv-aside, 440px) / var(--sf-zoom, 1));
 	pointer-events: auto;
 }
+/* in the layer as a window (Env::settings_window): the element is the dim backdrop over the whole pane (a click on it
+   closes), the page a card centered on it, sized as Tern's own Settings (tern prefs.css: 980 by 720, 24px clear of the
+   edges) */
+.sf-layer .sf-prefs.sf-window {
+	inset: 0;
+	width: auto;
+	display: block;
+	overflow: visible;
+	background: var(--modal-dim);
+	backdrop-filter: var(--modal-dim-filter);
+	animation: sfPfDim 0.18s var(--ease);
+	> .pf {
+		--sf-pf-w: min(980px, calc(100% - 48px));
+		--sf-pf-h: min(max(720px, 80%), calc(100% - 48px));
+		position: absolute;
+		left: calc(50% - var(--sf-pf-w) / 2);
+		top: calc(50% - var(--sf-pf-h) / 2);
+		width: var(--sf-pf-w);
+		height: var(--sf-pf-h);
+		border-radius: 16px;
+		overflow: hidden;
+		background: var(--panel);
+		/* the host's modal shadow, as the pickers' sheet */
+		box-shadow: var(
+			--modal-shadow,
+			0 0 0 1px var(--l2),
+			inset 0 1px 0 var(--glass-hi),
+			0 32px 90px -24px rgba(0, 0, 0, 0.36),
+			0 2px 8px -2px rgba(0, 0, 0, 0.06)
+		);
+		animation: sfPfIn 0.22s var(--out);
+	}
+}
+/* a window with room lists its pages as a labeled column (kit .pf.sheet.wide); this page's rows carry a bare .lbl, not
+   the kit's .pf-txt, which the sheet otherwise hides */
+.sf-prefs.sf-window .pf.sheet.wide .pf-nav .nav-row > .lbl {
+	display: block;
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.sf-still .sf-prefs.sf-window,
+.sf-still .sf-prefs.sf-window > .pf {
+	animation: none;
+}
+@keyframes sfPfDim {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes sfPfIn {
+	from {
+		opacity: 0;
+		transform: scale(0.97);
+	}
+}
 .sf-prefs .pf-close,
 .sf-prefs .pf.sheet > .pf-top {
 	display: none;
@@ -278,8 +336,9 @@
 
 /* ---------- the docked sheet's page strip, as Tern's own settings sheet has it (tern prefs.css):
    one row at every width. The icons give up width evenly down to their glyphs, and under that
-   the row scrolls sideways, its ends fading in the sheet's margin */
-.sf-prefs .pf.sheet {
+   the row scrolls sideways, its ends fading in the sheet's margin (a settings window with room lists
+   its pages as a column instead: kit .pf.sheet.wide) */
+.sf-prefs .pf.sheet:not(.wide) {
 	.pf-groups {
 		flex-wrap: nowrap;
 		height: 36px;

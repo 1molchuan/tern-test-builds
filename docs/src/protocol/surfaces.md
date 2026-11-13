@@ -271,7 +271,11 @@ A screen surface's regions share its cover: `main` takes the height and
 scrolls itself (a `reveal` scrolls it, not the pane), and `dock` sits under
 `main`.
 
-**Aside** (feature `aside`). A `prefs` node in an inline surface's `layer` is
+**Aside** (feature `aside`). A `prefs` node in an inline surface's `layer`
+opens as a window centered over the pane on a dim backdrop, as Tern's own
+Settings: a click on the backdrop sends its `close` action, and the rest of
+the surface stays whole under it. With Settings › Appearance › Programs ›
+omp settings set to Beside the chat, it is instead
 a sheet docked at the pane's right edge, not an overlay: the pane reserves
 440 px for it, or the `prefs_width` in `settings.json` (at most 60% of the
 pane), the grid rows, `main` and `dock` end beside it, and you get the narrower

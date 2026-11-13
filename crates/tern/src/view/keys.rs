@@ -779,6 +779,13 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		}
 		return;
 	}
+	// omp's way back from a subagent (Esc, ←← on an empty draft), taken
+	// here so it never depends on the keys reaching omp as it reads them.
+	if super::surface::leave_agent(app, &press, ev.time) {
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	let m = ev.mods;
 	app.taps.arm(&press, ev.time);
 	let (resolved, after) = advance(app, &press);

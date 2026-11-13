@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 use stencil_surface::{
-	Chat, Env, Hosts, Place, View,
+	Chat, Env, Hosts, Place, Pull, SpineWidth, Tags, View,
 	view::{DESIGN_FONT, TAB_WIDTH},
 };
 use stencil_term::{Config, Screen};
@@ -26,49 +26,55 @@ impl HasUi for App {
 
 /// A pane: the app, its screen and view.
 pub struct Pane {
-	pub app:      App,
-	pub screen:   Screen,
-	pub view:     View,
-	pub seq:      u64,
+	pub app:             App,
+	pub screen:          Screen,
+	pub view:            View,
+	pub seq:             u64,
 	/// The chat style synced with.
-	pub chat:     Chat,
+	pub chat:            Chat,
 	/// The grid cell synced with (px).
-	pub cell:     (f32, f32),
+	pub cell:            (f32, f32),
 	/// Animation clock in milliseconds.
-	pub now:      f64,
+	pub now:             f64,
 	/// The surface's reduced-motion preference.
-	pub still:    bool,
+	pub still:           bool,
 	/// Thoughts stay open (Tern's "Expand thoughts").
-	pub thoughts: bool,
+	pub thoughts:        bool,
 	/// Code without its own `wrap` wraps (Tern's "Wrap code").
 	pub wrap:            bool,
 	/// The host pane is its tab's focus.
-	pub focused:  bool,
+	pub focused:         bool,
 	/// The composer folds while the pane is unfocused (Tern's "Keep composer
 	/// open" off).
-	pub fold:     bool,
+	pub fold:            bool,
 	/// The host window has keyboard focus.
-	pub window:   bool,
+	pub window:          bool,
 	/// Runs of work fold under one head (Tern's work fold).
-	pub work:     bool,
+	pub work:            bool,
 	/// The host's caption for the composer.
-	pub caption:  String,
+	pub caption:         String,
 	/// The directory the host names for the composer bar: its label and
 	/// whole path.
-	pub place:    (String, String),
+	pub place:           (String, String),
+	/// The host's tags for the composer bar: the omp profile and the pull
+	/// request (number, URL).
+	pub tags:            (String, Option<(u64, String)>),
+	/// Programs' settings open as a window
+	/// ([`stencil_surface::Env::settings_window`]).
+	pub window_settings: bool,
 	/// The composer draws its Markdown.
-	pub markdown: bool,
+	pub markdown:        bool,
 	/// A plain click opens links.
-	pub plain:    bool,
+	pub plain:           bool,
 	/// The host runs shell code.
-	pub run:      bool,
+	pub run:             bool,
 	/// Command blocks show their native view.
-	pub native:   bool,
+	pub native:          bool,
 	/// The host is a phone ([`stencil_surface::Env::phone`]).
-	pub phone:    bool,
+	pub phone:           bool,
 	/// The host element `main` flows in: unclipped, or a scroller
 	/// ([`Pane::clip`]).
-	pub host:     NodeId,
+	pub host:            NodeId,
 }
 
 impl Pane {
@@ -123,6 +129,8 @@ impl Pane {
 			work: false,
 			caption: String::new(),
 			place: (String::new(), String::new()),
+			tags: (String::new(), None),
+			window_settings: false,
 			markdown: false,
 			plain: false,
 			run: false,
@@ -229,6 +237,16 @@ impl Pane {
 				path:  &self.place.1,
 				icon:  Icon::Folder,
 			},
+			tags:              Tags {
+				profile: &self.tags.0,
+				pull:    self.tags.1.as_ref().map(|(number, url)| Pull {
+					number: *number,
+					url,
+					title: "",
+				}),
+			},
+			spine_width:       SpineWidth::Standard,
+			settings_window:   self.window_settings,
 			native_editing:    true,
 			markdown_composer: self.markdown,
 			plain_links:       self.plain,

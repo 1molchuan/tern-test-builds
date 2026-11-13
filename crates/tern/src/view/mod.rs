@@ -439,6 +439,10 @@ pub struct Tern {
 	pub sequence:       keys::Sequence,
 	/// The modifier taps under way (⌘ twice asks Carly).
 	pub taps:           keys::Taps,
+	/// When a ← that may take omp from a subagent back to its main session
+	/// was pressed (event time, ms): a second soon after does
+	/// ([`surface::leave_agent`]).
+	pub agent_left:     Option<f64>,
 	/// ⌘Q or the window asked to quit.
 	pub quit:           bool,
 	/// The running world command's real-time state.
@@ -718,6 +722,7 @@ impl Tern {
 			menus: menus::Menus::default(),
 			sequence: keys::Sequence::default(),
 			taps: keys::Taps::default(),
+			agent_left: None,
 			quit: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			script: world::Script::default(),
@@ -1403,6 +1408,7 @@ impl TermHost for Tern {
 			|| composer::takes(self, press)
 			|| keys::kept(self, press)
 			|| keys::closes_popover(self, press)
+			|| surface::leaves_agent(self, press)
 	}
 
 	fn grid_pages(&self, id: u64) -> bool {

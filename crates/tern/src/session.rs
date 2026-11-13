@@ -638,6 +638,17 @@ impl Pane {
 		(!title.is_empty() && !echoes_dir(title, &self.cwd, names_cwd_host)).then_some(title)
 	}
 
+	/// Whether the pane shows an omp chat: its program's live surface is
+	/// omp's (a role `omp.…`).
+	pub fn shows_omp(&self) -> bool {
+		self
+			.term
+			.as_ref()
+			.and_then(|t| t.screen().surfaces().live())
+			.and_then(|s| s.role())
+			.is_some_and(|role| role.starts_with("omp."))
+	}
+
 	/// What to call the pane: the program's [`title`](Self::title), else the
 	/// running command, else an agent block's program, else the working
 	/// directory's name.
@@ -1144,6 +1155,9 @@ pub struct Session {
 	/// The branch and changes of the visible panes' directories
 	/// ([`crate::gitinfo`]).
 	pub git:               crate::gitinfo::GitInfo,
+	/// The pull requests of the branches the visible omp chats work on
+	/// ([`crate::pulls`]).
+	pub pulls:             crate::pulls::Pulls,
 	/// The Files pane's roots, engines and history ([`crate::filetree`]).
 	pub files:             crate::filetree::Files,
 	/// The repositories git blocks and the Files pane's git tabs show
@@ -1355,6 +1369,7 @@ impl Session {
 			},
 			clock_origin: (!ephemeral).then(Instant::now),
 			git: crate::gitinfo::GitInfo::default(),
+			pulls: crate::pulls::Pulls::default(),
 			files: crate::filetree::Files::new(ephemeral),
 			repos,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -1460,6 +1475,12 @@ impl Session {
 			.map_or_else(|| wake.clone(), |woken| woken.tagged(Source::Git));
 		#[cfg(not(target_arch = "wasm32"))]
 		self.git.start(git_wake.clone());
+		// Headless sessions ask GitHub nothing, so their output does not
+		// depend on this machine's `gh`.
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		if !self.ephemeral {
+			self.pulls.start(git_wake.clone());
+		}
 		self.repos.set_wake(git_wake);
 		self.themes.watch(wake.clone());
 		// Headless sessions list no agents, so their output does not depend
@@ -1662,6 +1683,23 @@ impl Session {
 			return place::Place::default();
 		}
 		place::Place::of(&pane.cwd, &self.user_home, self.checkout(pane))
+	}
+
+	/// Tells the pull request reader ([`crate::pulls`]) which branches the
+	/// omp chats on screen work on: those of the active tab's visible panes
+	/// on this machine showing an omp surface in a known checkout.
+	pub fn watch_pulls(&mut self) {
+		let keys = self
+			.tab()
+			.map_or_default(Tab::visible)
+			.into_iter()
+			.filter_map(|id| {
+				let pane = self.pane(id).filter(|p| p.shows_omp())?;
+				let branch = self.checkout(pane)?.summary.branch.clone()?;
+				Some((pane.cwd.clone(), branch))
+			})
+			.collect();
+		self.pulls.watch(keys);
 	}
 
 	/// Tells the git reader which directories are on screen: those of the
@@ -4007,6 +4045,15 @@ impl Session {
 	/// pane without one, or whose profile is the one Tern itself reads,
 	/// which wear the window's theme.
 	pub fn pane_theme(&mut self, id: u64, dark: bool) -> Option<crate::themes::Variant> {
+		let source = crate::themes::Source::named(&self.omp_profile(id)?)?;
+		self.themes.shown_by(source, dark).map(|t| t.variant)
+	}
+
+	/// The named omp profile pane `id` runs omp with: the profile its
+	/// running command, else its agent command, names
+	/// ([`crate::themes::profile_of`]); `None` for the default profile or a
+	/// pane running no omp.
+	pub fn omp_profile(&self, id: u64) -> Option<String> {
 		let pane = self.pane(id)?;
 		let line = pane
 			.running
@@ -4014,8 +4061,26 @@ impl Session {
 			.map(|r| r.line.as_str())
 			.filter(|l| !l.is_empty())
 			.or(pane.command.as_deref())?;
-		let source = crate::themes::Source::named(&crate::themes::profile_of(line)?)?;
-		self.themes.shown_by(source, dark).map(|t| t.variant)
+		crate::themes::profile_of(line)
+	}
+
+	/// The pull request of the branch pane `id` works on, while it shows an
+	/// omp chat on this machine ([`crate::pulls`]).
+	pub fn pull_of(&self, id: u64) -> Option<&crate::pulls::Pull> {
+		let pane = self.pane(id)?;
+		let branch = self.checkout(pane)?.summary.branch.as_deref()?;
+		self.pulls.get(&pane.cwd, branch)
+	}
+
+	/// What pane `id`'s omp chat shows in its composer bar beside its
+	/// directory ([`stencil_surface::Tags`]): its omp profile (empty for
+	/// the default one) and its branch's pull request; nothing for a pane
+	/// showing no omp chat.
+	pub fn chat_tags(&self, id: u64) -> (String, Option<crate::pulls::Pull>) {
+		if !self.pane(id).is_some_and(Pane::shows_omp) {
+			return (String::new(), None);
+		}
+		(self.omp_profile(id).unwrap_or_default(), self.pull_of(id).cloned())
 	}
 
 	/// Cycles the appearance (system, light, dark) and saves it.

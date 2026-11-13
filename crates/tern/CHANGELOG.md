@@ -33,6 +33,12 @@ versions (`src/changelog.rs`).
 - Plugin and theme CSS supports `float` and `clear`: floated elements sit at the left or right and text wraps around them
 - Plugins: a plugin's host half can offer widget bar widgets with `tern.chrome.widget`, shown in every window attached to that host, remote windows included
 
+#### omp & agent chats
+
+- **Pull request in the chat**: omp's composer bar shows the pull request of the branch the chat works on; a click opens it (needs `gh`)
+- omp's composer bar names the omp profile the chat runs under (`omp --profile work`)
+- Spine width (Settings › Appearance › Programs): widen Spine's column, or let it run the full width of the pane
+
 #### Tabs
 
 - **Reopen closed tab**: ⌥⇧⌘T (Ctrl+Alt+Shift+U) brings back the tab you closed last, in its place, with its splits, name and color; the palette lists recently closed tabs, and File › Reopen Closed Tab and the tab menu reopen one too
@@ -52,6 +58,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Code in omp chats wraps long lines instead of scrolling sideways; turn it off in Settings › Appearance › Programs › Wrap code
+- omp's /settings opens as a window over its pane, like Tern's Settings; Settings › Appearance › Programs › omp settings puts it back beside the chat
 
 #### Tabs
 
@@ -74,6 +81,8 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Selecting text in long omp chats no longer breaks partway; after clicking in the conversation, ⌘A (Ctrl+A) or Edit › Select All selects all of it
+- Esc, or ← twice, on an empty composer takes you from a subagent back to omp's main session again
+- ⌘A (Ctrl+A) in omp's pickers, such as Switch Model, selects the search text; typing replaces it and Backspace clears it
 - Scrolling a long advisor or subagent history in omp is smooth again
 - The question omp asks can be selected and copied
 - With Expand thoughts on, omp's thinking stays hidden while it streams when you hide it in omp (Ctrl+T)

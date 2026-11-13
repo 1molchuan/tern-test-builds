@@ -5,8 +5,11 @@
 //! (omp's `/settings` over a live session) it is the kit's sheet (`.pf.sheet`:
 //! title and close, search, the pages as an icon strip) docked at the pane's
 //! right edge, `--tv-aside` wide, the host narrowing the transcript beside it
-//! ([`crate::View::aside`]). On a phone it is a full-width sheet instead, its
-//! editors pushed pages ([`super::forms_phone`]).
+//! ([`crate::View::aside`]), or, with [`crate::Env::settings_window`], a
+//! window centered over the pane on a dim backdrop (`.sf-prefs.sf-window`,
+//! a click on the backdrop closes it) whose pages are a labeled column when
+//! it has room (`.pf.sheet.wide`), as Tern's own Settings. On a phone it is a
+//! full-width sheet instead, its editors pushed pages ([`super::forms_phone`]).
 //!
 //! The kit page ([`stencil_kit::prefs`]) is generic over an app that owns
 //! its settings; here the program owns them, so this module builds the same
@@ -66,6 +69,9 @@ use crate::{
 
 /// Page width (px) below which the nav collapses to an icon rail.
 const RAIL_BELOW: f32 = 760.0;
+/// Settings window width (px) below which its pages are an icon strip, not a
+/// labeled column (Tern's Settings: the column and a document of 500).
+const WIDE_BELOW: f32 = 712.0;
 /// Most options a choice shows as segments (`style: "auto"`).
 const SEG_MAX_OPTIONS: usize = 4;
 /// Most label characters, all options together, a segmented choice takes.
@@ -155,20 +161,40 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			Some(r)
 		}
 	});
-	let height = host.map_or_default(|h| cx.ui.client_size(h).h);
-	if height > 0.0 && (height - pf.height).abs() > 0.5 {
-		pf.height = height;
-		cx.ui.style(el).set(Property::Height, cx.st.css(height));
+	let in_layer = region.is_some_and(|r| cx.ui.has_class(r, "sf-layer"));
+	// A settings window covers the layer as its backdrop; the card in it
+	// takes its size from the sheet (`.sf-window`).
+	let window = in_layer && cx.env.settings_window && !cx.env.phone;
+	if cx.ui.has_class(el, "sf-window") != window {
+		cx.ui.toggle_class(el, "sf-window", window);
+	}
+	if window {
+		if pf.height > 0.0 {
+			pf.height = 0.0;
+			cx.ui.style(el).clear(Property::Height);
+		}
+	} else {
+		let height = host.map_or_default(|h| cx.ui.client_size(h).h);
+		if height > 0.0 && (height - pf.height).abs() > 0.5 {
+			pf.height = height;
+			cx.ui.style(el).set(Property::Height, cx.st.css(height));
+		}
 	}
 	// A phone shows the page as its full-width sheet wherever omp draws it
 	// (the layer or a screen surface's main region): one head, no rail.
-	let sheet = cx.env.phone || region.is_some_and(|r| cx.ui.has_class(r, "sf-layer"));
+	let sheet = cx.env.phone || in_layer;
 	if cx.ui.has_class(root, "sheet") != sheet {
 		cx.ui.toggle_class(root, "sheet", sheet);
 	}
 	let rail = !sheet && cx.st.css(cx.ui.client_size(el).w) < RAIL_BELOW;
 	if cx.ui.has_class(root, "rail") != rail {
 		cx.ui.toggle_class(root, "rail", rail);
+	}
+	// A window with room lists its pages as a labeled column beside the
+	// document, as Tern's Settings does; narrower, the sheet's icon strip.
+	let wide = window && cx.st.css(cx.ui.client_size(root).w) >= WIDE_BELOW;
+	if cx.ui.has_class(root, "wide") != wide {
+		cx.ui.toggle_class(root, "wide", wide);
 	}
 	fit_menu(cx, pf);
 	let focus = pf.focus.clone();
@@ -268,7 +294,16 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let move_id = id.clone();
 		cx.on(root, EventKind::PointerMove, move |st, ui, e| on_hover(st, ui, e, &move_id));
 		cx.on(root, EventKind::PointerDown, move |_st, ui, e| on_grip(ui, e, root));
+		let scrim_id = id.clone();
 		cx.on(root, EventKind::PointerUp, move |st, ui, e| on_drop(st, ui, e, &id, root));
+		// A settings window's backdrop: a click on it closes the window, as a
+		// click outside Tern's own Settings does.
+		cx.on(el, EventKind::Click, move |st, ui, e| {
+			if e.target == el && ui.has_class(el, "sf-window") {
+				e.stop();
+				st.event(json!({ "ev": "action", "id": scrim_id, "act": "close" }));
+			}
+		});
 	}
 }
 

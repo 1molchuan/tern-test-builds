@@ -216,6 +216,11 @@
 	text-overflow: ellipsis;
 	white-space: pre;
 }
+/* the query selected whole (⌘A, Ctrl+A): typing replaces it, ⌫ clears it */
+.pk-search .q.sel {
+	border-radius: 3px;
+	background: rgb(from var(--accent) r g b/28%);
+}
 .pk-search .ph {
 	color: var(--t3);
 	overflow: hidden;

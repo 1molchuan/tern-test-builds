@@ -170,6 +170,58 @@ pub struct Place<'a> {
 	pub icon:  Icon,
 }
 
+/// What the host knows of the program besides where it works ([`Env::tags`]):
+/// chips in the dock's composer bar after the place ([`sync_tags`],
+/// `.sf-tags`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tags<'a> {
+	/// The named omp profile the program runs under (`omp --profile work`),
+	/// as omp's terminal status line tags its brand (`π-work`). Empty: the
+	/// default profile, no chip.
+	pub profile: &'a str,
+	/// The pull request of the branch the program works on: a chip that
+	/// opens it.
+	pub pull:    Option<Pull<'a>>,
+}
+
+/// A pull request ([`Tags::pull`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pull<'a> {
+	/// Its number (`#123`).
+	pub number: u64,
+	/// Its page, which a click opens.
+	pub url:    &'a str,
+	/// Its title, for the tooltip; empty when unknown.
+	pub title:  &'a str,
+}
+
+/// [`Tags`] as drawn, for the next ones to compare with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Tagged {
+	profile: String,
+	pull:    Option<(u64, String, String)>,
+}
+
+impl Tagged {
+	/// Whether these are what `tags` would draw.
+	fn holds(&self, tags: Tags<'_>) -> bool {
+		self.profile == tags.profile
+			&& match (&self.pull, tags.pull) {
+				(Some((n, url, title)), Some(p)) => *n == p.number && url == p.url && title == p.title,
+				(None, None) => true,
+				_ => false,
+			}
+	}
+
+	/// Takes `tags`, reusing the strings' buffers.
+	fn set(&mut self, tags: Tags<'_>) {
+		tags.profile.clone_into(&mut self.profile);
+		self.pull = tags
+			.pull
+			.map(|p| (p.number, p.url.to_owned(), p.title.to_owned()));
+	}
+}
+
 /// A [`Place`] as drawn, for the next one to compare with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Placed {
@@ -273,6 +325,20 @@ pub struct Env<'a, A: 'static> {
 	/// Where the program works, as the host names it: a chip in the dock's
 	/// composer bar ([`sync_place`], `.sf-place`).
 	pub place:             Place<'a>,
+	/// What else the host knows of the program (its omp profile, its
+	/// branch's pull request): chips in the composer bar after the place
+	/// ([`sync_tags`], `.sf-tags`).
+	pub tags:              Tags<'a>,
+	/// Tern's "Spine width": how wide the Spine chat style's column runs
+	/// (`.sf-spine-wide`, `.sf-spine-full` on the regions); other styles keep
+	/// their own measure.
+	pub spine_width:       SpineWidth,
+	/// Tern's "omp settings" choice: a program's settings page in `layer`
+	/// (omp's `/settings`) opens as a window centered over the pane on a dim
+	/// backdrop (`.sf-prefs.sf-window`), the pane's content staying whole
+	/// under it; off, a sheet docked at the pane's right edge that the
+	/// content narrows beside ([`View::aside`]).
+	pub settings_window:   bool,
 	/// Tern's "Native composer editing" setting: editors keep a native
 	/// selection ([`crate::kinds::editing`], [`View::edit`]) and a click
 	/// places their caret, for a program that applies `edit` events
@@ -394,6 +460,44 @@ impl Chat {
 			Self::Reader => "sf-chat-reader",
 			Self::Spine => "sf-chat-spine",
 			Self::Console => "sf-chat-console",
+		}
+	}
+}
+
+/// How wide Spine's column runs ([`Env::spine_width`]): the transcript, its
+/// rail and the composer's text keep to it, centered in the pane.
+#[derive(
+	Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum SpineWidth {
+	/// A 920px column, its prose on a 760px measure.
+	#[default]
+	Standard,
+	/// A 1240px column, its prose on a 1080px measure.
+	Wide,
+	/// The pane's whole width, the prose with it.
+	Full,
+}
+
+impl SpineWidth {
+	/// Every width, in the picker's order.
+	pub const ALL: [Self; 3] = [Self::Standard, Self::Wide, Self::Full];
+
+	/// The name users see.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Standard => "Standard",
+			Self::Wide => "Wide",
+			Self::Full => "Full width",
+		}
+	}
+
+	/// The class Spine's regions carry for it; none for the standard column.
+	const fn class(self) -> Option<&'static str> {
+		match self {
+			Self::Standard => None,
+			Self::Wide => Some("sf-spine-wide"),
+			Self::Full => Some("sf-spine-full"),
 		}
 	}
 }
@@ -1058,6 +1162,9 @@ pub struct State {
 	/// The directory chip in the composer bar ([`sync_place`]), while
 	/// drawn, and the place it shows.
 	place:              Option<(NodeId, Placed)>,
+	/// The tag chips in the composer bar ([`sync_tags`]), while drawn, and
+	/// the tags they show.
+	tags:               Option<(NodeId, Tagged)>,
 	/// The transcript shows only its opening ([`opening`]) in a chat style
 	/// whose composer floats, the live inline surface's (`.sf-fresh` on the
 	/// regions): the composer waits in the pane's middle ([`View::slot`]).
@@ -1256,6 +1363,10 @@ pub struct State {
 	markdown:           bool,
 	/// [`Env::chat`] the DOM was drawn with.
 	chat:               Chat,
+	/// [`Env::spine_width`] the DOM was drawn with.
+	spine_width:        SpineWidth,
+	/// [`Env::settings_window`] the DOM was drawn with.
+	settings_window:    bool,
 	/// The terminal's line height (px): the grid the mono kinds draw on.
 	/// Region text lines are [`Self::line_css`].
 	pub line:           f32,
@@ -1357,17 +1468,19 @@ struct Drawn {
 	output:  bool,
 	/// [`Env::reduce_motion`], [`Env::visible`], [`Env::focused`],
 	/// [`Env::window_focused`], [`Env::sized_headings`],
-	/// [`Env::fold_unfocused`] and [`Env::attach`].
-	flags:   [bool; 7],
+	/// [`Env::fold_unfocused`], [`Env::attach`] and [`Env::settings_window`].
+	flags:   [bool; 8],
 	/// [`Env::caption`].
 	caption: String,
 	/// [`Env::place`].
 	place:   Placed,
+	/// [`Env::tags`].
+	tags:    Tagged,
 }
 
 impl Drawn {
 	/// [`Drawn::flags`] of `env`.
-	const fn flags<A: 'static>(env: &Env<'_, A>) -> [bool; 7] {
+	const fn flags<A: 'static>(env: &Env<'_, A>) -> [bool; 8] {
 		[
 			env.reduce_motion,
 			env.visible,
@@ -1376,6 +1489,7 @@ impl Drawn {
 			env.sized_headings,
 			env.fold_unfocused,
 			env.attach,
+			env.settings_window,
 		]
 	}
 
@@ -1386,6 +1500,7 @@ impl Drawn {
 			&& self.flags == Self::flags(env)
 			&& self.caption == env.caption
 			&& self.place.holds(env.place)
+			&& self.tags.holds(env.tags)
 	}
 
 	/// Records `surface` and `env` as drawn into `slot`.
@@ -1393,9 +1508,10 @@ impl Drawn {
 		let d = slot.get_or_insert_with(|| Self {
 			doc:     0,
 			output:  false,
-			flags:   [false; 7],
+			flags:   [false; 8],
 			caption: String::new(),
 			place:   Placed::default(),
+			tags:    Tagged::default(),
 		});
 		d.doc = surface.doc().version();
 		d.output = is_output(surface);
@@ -1405,6 +1521,9 @@ impl Drawn {
 		}
 		if !d.place.holds(env.place) {
 			d.place.set(env.place);
+		}
+		if !d.tags.holds(env.tags) {
+			d.tags.set(env.tags);
 		}
 	}
 }
@@ -1591,6 +1710,7 @@ impl State {
 			&& self.wrap_code == env.wrap_code
 			&& self.markdown == env.markdown_composer
 			&& self.chat == env.chat
+			&& self.spine_width == env.spine_width
 			&& self.run_code == env.run_code
 			&& self.native_output == env.native_output
 			&& self.sf == surface.id()
@@ -2021,6 +2141,7 @@ impl View {
 			brand: None,
 			attach: None,
 			place: None,
+			tags: None,
 			fresh: false,
 			slot: None,
 			bar_chips: (None, BarChips::default()),
@@ -2100,6 +2221,8 @@ impl View {
 			wrap_code: false,
 			markdown: false,
 			chat: Chat::default(),
+			spine_width: SpineWidth::default(),
+			settings_window: false,
 			line: 17.0,
 			sans: false,
 			zoom: 1.0,
@@ -2281,8 +2404,13 @@ impl View {
 			changed = true;
 		}
 		// A new chat style changes every block's size: measure and fit again.
-		if st.chat != env.chat {
+		if st.chat != env.chat
+			|| st.spine_width != env.spine_width
+			|| st.settings_window != env.settings_window
+		{
 			st.chat = env.chat;
+			st.spine_width = env.spine_width;
+			st.settings_window = env.settings_window;
 			st.force = true;
 			changed = true;
 		}
@@ -2324,6 +2452,12 @@ impl View {
 			for chat in Chat::ALL {
 				ui.toggle_class(el, chat.class(), chat_skin && chat == env.chat);
 			}
+			let spine = chat_skin && env.chat == Chat::Spine;
+			for width in SpineWidth::ALL {
+				if let Some(class) = width.class() {
+					ui.toggle_class(el, class, spine && width == env.spine_width);
+				}
+			}
 		}
 		if let Some(drawn) = &st.drawn
 			&& drawn.doc != surface.doc().version()
@@ -2356,8 +2490,10 @@ impl View {
 					let ui = &*cx.ui;
 					let in_layer =
 						|m: &Mounted| ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == layer);
-					// A phone's settings are a full-width sheet, docked nowhere.
+					// A phone's settings are a full-width sheet, and a settings
+					// window floats over the pane: docked nowhere.
 					cx.st.aside = !cx.env.phone
+						&& !cx.env.settings_window
 						&& cx
 							.st
 							.nodes
@@ -2371,6 +2507,7 @@ impl View {
 					let covered = cx.st.nodes.values().any(|m| {
 						let sheet = match m.kind {
 							Kind::Picker => true,
+							Kind::Prefs => cx.env.settings_window && !cx.env.phone,
 							Kind::Overlay => ui.has_class(m.el, "modal") || ui.has_class(m.el, "sz-full"),
 							_ => false,
 						};
@@ -2398,6 +2535,7 @@ impl View {
 		decos |= sync_attach(&mut cx);
 		changed |= sync_slot(&mut cx);
 		decos |= sync_place(&mut cx);
+		decos |= sync_tags(&mut cx);
 		decos |= sync_ask_bar(&mut cx);
 		decos |= crate::rewind::sync(&mut cx);
 		// The bar holds other decos, or its items measure anew: fit it again.
@@ -2867,6 +3005,34 @@ impl View {
 		self.pop(surface, 1)
 	}
 
+	/// Whether a plain Escape, or a second ← in a row, takes omp from the
+	/// subagent it shows back to its main session, as its viewing row offers
+	/// (`esc main`) and omp's own Esc and ←← do on an empty draft: omp shows
+	/// a subagent ([`View::crumbs`]), its focus is the dock's composer with
+	/// nothing typed in it, and nothing is open over it (a picker, panel or
+	/// sheet in `layer`, a list at the caret, a HUD popover). A host taking
+	/// the key goes there with [`View::pop`] (to the root).
+	pub fn leaves_agent<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
+		let doc = surface.doc();
+		let layered = doc
+			.get("layer")
+			.is_some_and(|layer| doc.children(layer).any(|n| n.kind() != Kind::Toast));
+		if layered || ancestors(doc).is_empty() {
+			return false;
+		}
+		let st = self.st.borrow();
+		if list_at_caret(ui, &st) || kinds::work::popover_open(&st, ui) {
+			return false;
+		}
+		let dock = st.regions[1];
+		focused_editor(&st).is_some_and(|m| {
+			m.kind == Kind::Editor
+				&& ui.contains(m.el)
+				&& ui.ancestors(m.el).any(|a| a == dock)
+				&& kinds::editor::is_blank(ui, m)
+		})
+	}
+
 	/// The levels above the subagent omp shows, root first: the main
 	/// session, then the ancestors its viewing row names (role
 	/// `omp.composer.focus`: the `omp.composer.crumb` links before the agent,
@@ -2978,6 +3144,9 @@ impl View {
 	/// the program.
 	pub fn accepts<A: 'static>(&self, ui: &Ui<A>, op: EditOp<'_>) -> bool {
 		let st = self.st.borrow();
+		if open_picker(ui, &st).is_some_and(|(_, m)| picker_takes(m, op)) {
+			return true;
+		}
 		if let Some(m) = focused_editor(&st) {
 			if kinds::editor::keeps(m, op) {
 				return true;
@@ -3025,6 +3194,16 @@ impl View {
 	pub fn edit<A: 'static>(&mut self, ui: &mut Ui<A>, op: EditOp<'_>) -> Option<Edited> {
 		let mut st = self.st.borrow_mut();
 		let st = &mut *st;
+		let picker = open_picker(ui, st)
+			.filter(|(_, m)| picker_takes(m, op))
+			.map(|(id, _)| id.to_owned());
+		if let Some(id) = picker {
+			let sf = st.sf.clone();
+			let m = st.nodes.get_mut(&id)?;
+			let edited = picker_edit(ui, m, &id, &sf, op);
+			st.dirty = true;
+			return Some(edited);
+		}
 		let id = st.focus.clone()?;
 		let m = st.nodes.get_mut(&id)?;
 		if !matches!(m.kind, Kind::Editor | Kind::Input) {
@@ -3989,6 +4168,75 @@ fn focused_editor(st: &State) -> Option<&Mounted> {
 	matches!(m.kind, Kind::Editor | Kind::Input).then_some(m)
 }
 
+/// The picker open in `layer` (its node id and mounted state), when there is
+/// one: its query is the field select all works on ([`picker_takes`]).
+fn open_picker<'s, A: 'static>(ui: &Ui<A>, st: &'s State) -> Option<(&'s String, &'s Mounted)> {
+	let layer = st.regions[2];
+	st.nodes.iter().find(|(_, m)| {
+		m.kind == Kind::Picker && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == layer)
+	})
+}
+
+/// Whether picker `m` takes `op` for its program's query, which the
+/// program keeps and edits from its keys: select all while it has a query
+/// ([`kinds::picker::select_all`]), and, while that is selected, what
+/// replaces or takes it (typing, a paste, ⌫ and the deletes, cut, copy).
+/// Every other key stays the program's.
+fn picker_takes(m: &Mounted, op: EditOp<'_>) -> bool {
+	if kinds::picker::query(m).is_none() {
+		return false;
+	}
+	match op {
+		EditOp::Command(EditCommand::SelectAll) => true,
+		EditOp::Insert(_) => kinds::picker::selected(m),
+		EditOp::Command(cmd) => {
+			kinds::picker::selected(m)
+				&& matches!(
+					cmd,
+					EditCommand::Copy
+						| EditCommand::Cut
+						| EditCommand::DeleteBackward
+						| EditCommand::DeleteForward
+						| EditCommand::DeleteWordBackward
+						| EditCommand::DeleteWordForward
+						| EditCommand::DeleteToLineStart
+				)
+		},
+	}
+}
+
+/// Applies `op` to picker `m`'s (node `id`, surface `sf`) query
+/// ([`picker_takes`]): select all selects it whole; copy copies it; with it
+/// selected, cut, a delete or typing asks the program to clear it (the
+/// picker's `clear` action) and ends the selection, typed text then going
+/// on to the program as typed ([`Edited::pass`]).
+fn picker_edit<A: 'static>(
+	ui: &mut Ui<A>,
+	m: &mut Mounted,
+	id: &str,
+	sf: &str,
+	op: EditOp<'_>,
+) -> Edited {
+	let query = kinds::picker::query(m).unwrap_or_default().to_owned();
+	let clear = || Some(json!({ "ev": "action", "id": id, "act": "clear", "sf": sf }));
+	let edited = match op {
+		EditOp::Command(EditCommand::SelectAll) => {
+			kinds::picker::select_all(ui, m, true);
+			return Edited::default();
+		},
+		EditOp::Command(EditCommand::Copy) => {
+			return Edited { copy: Some(query), ..Edited::default() };
+		},
+		EditOp::Command(EditCommand::Cut) => {
+			Edited { event: clear(), copy: Some(query), ..Edited::default() }
+		},
+		EditOp::Insert(_) => Edited { event: clear(), pass: true, ..Edited::default() },
+		EditOp::Command(_) => Edited { event: clear(), ..Edited::default() },
+	};
+	kinds::picker::select_all(ui, m, false);
+	edited
+}
+
 /// Whether native editing may take `op` from the program, whichever editor
 /// has the focus: it is on, the program applies what `op` would send it
 /// (undo needs the `undo` feature), and `op` is not a list's key.
@@ -4439,6 +4687,116 @@ fn draw_place<A: 'static>(ui: &mut Ui<A>, el: NodeId, place: Place<'_>) {
 		ui.append(el, s);
 	}
 	ui.set_attr(el, "title", place.path.to_owned());
+}
+
+/// Keeps what the host knows of the program besides its directory
+/// ([`Env::tags`]) as a `div.sf-deco.sf-tags` in the dock's composer bar,
+/// right after the place chip (else where that would go, [`sync_place`]):
+/// `span.sf-profile` naming the omp profile (omp's mark, then the name) and
+/// `span.sf-pull` (a link) with the branch's pull request (`#123`, its title in
+/// the tooltip), which opens it ([`Output::Open`]). Nowhere without a bar or a
+/// tag. True when the DOM changed.
+fn sync_tags<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let tags = cx.env.tags;
+	let shown = !tags.profile.is_empty() || tags.pull.is_some();
+	let col = composer_node(cx.st, cx.doc()).filter(|_| shown);
+	let host = col.and_then(|_| bar_el(cx));
+	let extras = col
+		.and_then(|col| find(cx.doc(), col, |n| composer_part(n) == Some("extras")))
+		.and_then(|n| cx.st.nodes.get(n.id()))
+		.map(|m| m.el);
+	let old = cx.st.tags.take().filter(|(el, _)| cx.ui.contains(*el));
+	let Some(host) = host else {
+		let Some((el, _)) = old else {
+			return false;
+		};
+		cx.ui.remove(el);
+		return true;
+	};
+	let mut changed = false;
+	let (el, mut drawn) = old.unwrap_or_else(|| {
+		let el = cx.ui.create(Tag::Div);
+		cx.ui.add_class(el, "sf-deco");
+		cx.ui.add_class(el, "sf-tags");
+		cx.on(el, EventKind::Click, |st: &mut State, ui, ev| {
+			let Some(pull) = ui.closest(ev.target, ".sf-pull") else {
+				return;
+			};
+			let Some(url) = ui.attr(pull, "data-href").and_then(|v| v.text()) else {
+				return;
+			};
+			ev.stop();
+			st.out
+				.push(Output::Open { target: url.into_owned(), mods: ev.mods });
+		});
+		(el, Tagged::default())
+	});
+	// After the place chip when it is drawn, else before omp's facts.
+	let place = cx
+		.st
+		.place
+		.as_ref()
+		.map(|&(p, _)| p)
+		.filter(|&p| cx.ui.parent(p) == Some(host));
+	let kids = cx.ui.children(host);
+	let before = match place {
+		Some(p) => kids
+			.iter()
+			.position(|&k| k == p)
+			.and_then(|i| kids.get(i + 1).copied())
+			.filter(|&k| k != el),
+		None => extras.filter(|&e| cx.ui.parent(e) == Some(host)),
+	};
+	let at = kids.iter().position(|&k| k == el);
+	let placed = at.is_some_and(|i| match (place, before) {
+		(Some(p), _) => i > 0 && kids[i - 1] == p,
+		(None, Some(b)) => kids.get(i + 1) == Some(&b),
+		(None, None) => i + 1 == kids.len(),
+	});
+	if !placed {
+		cx.ui.insert_before(host, el, before);
+		changed = true;
+	}
+	if !drawn.holds(tags) {
+		draw_tags(cx.ui, el, tags);
+		drawn.set(tags);
+		changed = true;
+	}
+	cx.st.tags = Some((el, drawn));
+	changed
+}
+
+/// Fills tags chip `el` with `tags` ([`sync_tags`]).
+fn draw_tags<A: 'static>(ui: &mut Ui<A>, el: NodeId, tags: Tags<'_>) {
+	ui.clear_children(el);
+	if !tags.profile.is_empty() {
+		let s = ui.create(Tag::Span);
+		ui.add_class(s, "sf-profile");
+		chips::append_icon(ui, s, Icon::PiMark);
+		let t = ui.create(Tag::Span);
+		ui.append_text(t, tags.profile);
+		ui.append(s, t);
+		ui.set_attr(s, "title", format!("omp profile {}", tags.profile));
+		ui.append(el, s);
+	}
+	if let Some(pull) = tags.pull {
+		let a = ui.create(Tag::Span);
+		ui.add_class(a, "sf-pull");
+		ui.set_attr(a, "role", "link");
+		ui.set_attr(a, "data-href", pull.url.to_owned());
+		chips::append_icon(ui, a, Icon::Merge);
+		let t = ui.create(Tag::Span);
+		ui.append_text(t, &format!("#{}", pull.number));
+		ui.append(a, t);
+		let title = if pull.title.is_empty() {
+			format!("Pull request #{}: open it", pull.number)
+		} else {
+			format!("#{} {}", pull.number, pull.title)
+		};
+		ui.set_attr(a, "aria-label", format!("Pull request #{}", pull.number));
+		ui.set_attr(a, "title", title);
+		ui.append(el, a);
+	}
 }
 
 /// Keeps the composer bar's model and effort chips, as last drawn, in an

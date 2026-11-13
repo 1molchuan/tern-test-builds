@@ -325,6 +325,8 @@ fn draw_hidden(app: &mut Tern, pane: u64) -> bool {
 		place:    None,
 		run_code: false,
 		attach:   false,
+		profile:  "",
+		pull:     None,
 	};
 	if let Some(term) = p.term.as_mut().or(p.ended.as_mut()) {
 		surface::refresh_hidden(ui, grid, views, term, &me, &cx)

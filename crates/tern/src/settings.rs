@@ -23,7 +23,7 @@ use stencil_kit::{
 	cell::CellAdjust,
 };
 use stencil_macros::Sides;
-use stencil_surface::{Chat, view::TAB_WIDTH};
+use stencil_surface::{Chat, SpineWidth, view::TAB_WIDTH};
 use stencil_sys::user::Env;
 use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{FONT_RANGE, Keyboard, OptionAsAlt, Pointer, Scrollbar as GridScrollbar};
@@ -521,6 +521,31 @@ impl ComposerText {
 		match self {
 			Self::Plain => Self::Markdown,
 			Self::Markdown => Self::Plain,
+		}
+	}
+}
+
+/// How a program's settings page (omp's `/settings`) opens over its chat.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProgramSettings {
+	/// A window centered over the pane on a dim backdrop, as Tern's own
+	/// Settings: the chat stays whole under it.
+	#[default]
+	Window,
+	/// A sheet docked at the pane's right edge, [`Settings::prefs_width`]
+	/// wide, the chat narrowed beside it.
+	Sheet,
+}
+
+impl ProgramSettings {
+	/// Every choice, in Settings' order.
+	pub const ALL: [Self; 2] = [Self::Window, Self::Sheet];
+
+	/// Label for Settings.
+	pub const fn label(self) -> &'static str {
+		match self {
+			Self::Window => "Window",
+			Self::Sheet => "Beside the chat",
 		}
 	}
 }
@@ -1371,6 +1396,12 @@ pub struct Settings {
 	/// How chat transcripts on surfaces (omp's) read: Reader, Spine or
 	/// Console.
 	pub surface_chat:            Chat,
+	/// How wide the Spine chat style's column runs: Standard, Wide or the
+	/// pane's full width.
+	pub spine_width:             SpineWidth,
+	/// How omp's settings (`/settings`) open over its chat: a window, or a
+	/// sheet beside it.
+	pub program_settings:        ProgramSettings,
 	/// The shell local blocks run as a login shell (`fish`,
 	/// `/opt/homebrew/bin/nu`, `~/.local/bin/nu`), with the flags it takes
 	/// ([`crate::profile::login_args`]); empty: the baked one
@@ -1813,6 +1844,8 @@ impl Default for Settings {
 			keep_composer_open: false,
 			composer_text: ComposerText::default(),
 			surface_chat: Chat::default(),
+			spine_width: SpineWidth::default(),
+			program_settings: ProgramSettings::default(),
 			shell: String::new(),
 			scrollback_lines: crate::profile::SCROLLBACK_LINES,
 			native_prompt: true,

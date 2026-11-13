@@ -91,6 +91,7 @@ pub mod plugins;
 pub mod profile;
 pub mod profiling;
 pub mod program;
+pub mod pulls;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod push;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]

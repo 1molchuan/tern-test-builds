@@ -240,10 +240,13 @@ impl super::Session {
 	/// Applies git summaries and repository results without polling terminals.
 	pub(crate) fn poll_git(&mut self) -> bool {
 		self.watch_git();
+		self.watch_pulls();
 		#[cfg(not(target_arch = "wasm32"))]
 		let changed = self.git.poll();
 		#[cfg(target_arch = "wasm32")]
 		let changed = false;
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		let changed = self.pulls.poll() || changed;
 		let changed = self.poll_repos() || changed;
 		if changed {
 			self.touch();

@@ -1525,10 +1525,14 @@
 }
 /* the folder: a full-height segment of the strip in its face, like the facts
    beside it (the dividers are its neighbours') */
-.sf-chat-console .sf-place {
+.sf-chat-console .sf-place,
+.sf-chat-console .sf-tags {
 	height: auto;
 	padding: 0 10px;
 	font: inherit;
+}
+.sf-chat-console .sf-tags > :is(.sf-profile, .sf-pull) {
+	border-radius: 0;
 }
 .sf-chat-console [data-role='omp.composer.usage'] {
 	display: flex;

@@ -5,14 +5,16 @@
 //! 1. The folder (the view's `.sf-place` deco). Its leading directories get
 //!    only the room nothing else needs, ellipsized; the folder goes once its
 //!    last directory no longer fits.
-//! 2. The generation rate (`omp.composer.rate`).
-//! 3. The thinking level: the effort chip (`omp.composer.effort`) goes and its
+//! 2. The host's tags: the omp profile and the pull request (the view's
+//!    `.sf-tags` deco).
+//! 3. The generation rate (`omp.composer.rate`).
+//! 4. The thinking level: the effort chip (`omp.composer.effort`) goes and its
 //!    glyph leads the model chip in place of the model icon, as omp draws the
 //!    two folded into one (`omp.composer.model.effort`), whichever way it was
 //!    asked to. A click on the glyph runs the effort chip's action; the rest of
 //!    the chip still opens the model picker.
-//! 4. The session's spending (`omp.composer.usage`).
-//! 5. The facts (`omp.composer.extras`), once not even one fits whole. Until
+//! 5. The session's spending (`omp.composer.usage`).
+//! 6. The facts (`omp.composer.extras`), once not even one fits whole. Until
 //!    then they take what room is left and drop by their own priorities
 //!    ([`kinds::chrome`]), the last one standing ellipsized.
 //!
@@ -46,16 +48,30 @@ use crate::{
 	view::{self, Cx},
 };
 
-/// The bar's items in the order they give way, by composer capability; `None`
-/// is the view's folder deco.
-const STEPS: [Option<&str>; 5] =
-	[None, Some("rate"), Some("effort"), Some("usage"), Some("extras")];
+/// A bar item that gives way.
+#[derive(Clone, Copy)]
+enum Item {
+	/// One of the view's decos, by class.
+	Deco(&'static str),
+	/// One of omp's parts, by composer capability.
+	Part(&'static str),
+}
+
+/// The bar's items in the order they give way.
+const STEPS: [Item; 6] = [
+	Item::Deco("sf-place"),
+	Item::Deco("sf-tags"),
+	Item::Part("rate"),
+	Item::Part("effort"),
+	Item::Part("usage"),
+	Item::Part("extras"),
+];
 /// The step that merges the effort chip into the model chip.
-const MERGE: usize = 2;
+const MERGE: usize = 3;
 /// The usage's step.
-const USAGE: usize = 3;
+const USAGE: usize = 4;
 /// The facts' step, taken only when not one fact fits whole.
-const FACTS: usize = 4;
+const FACTS: usize = 5;
 
 /// The bar's fit, kept in the view's state.
 #[derive(Default)]
@@ -109,14 +125,19 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			.and_then(|n| cx.st.nodes.get(n.id()))
 			.map(|m| m.el)
 	};
-	let place = cx
-		.ui
-		.children(el)
-		.iter()
-		.copied()
-		.find(|&c| cx.ui.has_class(c, "sf-place"));
+	let deco = |class: &str| {
+		cx.ui
+			.children(el)
+			.iter()
+			.copied()
+			.find(|&c| cx.ui.has_class(c, class))
+	};
+	let place = deco("sf-place");
 	let model = drawn("model");
-	let steps = STEPS.map(|role| role.map_or(place, drawn));
+	let steps = STEPS.map(|item| match item {
+		Item::Deco(class) => deco(class),
+		Item::Part(part) => drawn(part),
+	});
 	let effort = child(doc, bar, "effort");
 	let extras = child(doc, bar, "extras");
 

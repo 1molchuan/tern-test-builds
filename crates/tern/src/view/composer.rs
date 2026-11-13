@@ -39,6 +39,11 @@
 //! | Ctrl+Z | undo |
 //! | ←/→/↑/↓ …, Backspace, Delete (Ctrl: word), typing, pasting | collapse, delete or replace the selection |
 //!
+//! An open picker's search (omp's Switch Model, the session list) is the
+//! program's too: ⌘A or Ctrl+A selects its whole query, as a search field
+//! does; typing then replaces it, ⌫ or ⌘X/Ctrl+X clears it (the picker's
+//! `clear` action) and ⌘C/Ctrl+C copies it ([`stencil_surface::View::edit`]).
+//!
 //! Alt and the Windows/Super key chords stay the program's and the app's.
 //! Ctrl+V in another machine's pane whose program reads pastes itself
 //! (mode 5522: omp) pastes this machine's clipboard with or without a
@@ -469,7 +474,9 @@ fn quote(text: &str) -> String {
 }
 
 /// Applies `op` to the focused composer: sends its `edit` event, fills
-/// the clipboard, redraws.
+/// the clipboard, redraws. False when `op` still goes on to the program
+/// after the event ([`stencil_surface::Edited::pass`]: text typed over a
+/// picker's selected query, which the event cleared).
 fn apply(app: &mut Tern, op: EditOp<'_>) -> bool {
 	let Some(id) = focused_grid(app) else {
 		return false;
@@ -495,7 +502,7 @@ fn apply(app: &mut Tern, op: EditOp<'_>) -> bool {
 		recheck(app);
 	}
 	app.render();
-	true
+	!edited.pass
 }
 
 #[cfg(test)]

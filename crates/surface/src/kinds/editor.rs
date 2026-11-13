@@ -522,6 +522,9 @@ pub struct Edited {
 	pub event: Option<Value>,
 	/// Text for the clipboard.
 	pub copy:  Option<String>,
+	/// The input still goes on to the program, after the event: text typed
+	/// over a picker's selected query, which the event clears first.
+	pub pass:  bool,
 }
 
 impl Ed {
@@ -999,6 +1002,18 @@ pub fn compose<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, preedit: Option<&Pre
 	d.preedit.clone_from(&ed.preedit);
 	draw(ui, flow, caret, d);
 	true
+}
+
+/// Whether editor `m` shows blank text: the program's as last drawn or
+/// expected ([`Ed::state`]) is empty or whitespace, and the editor keeps
+/// no typing for it ([`holds`]). False before its first draw.
+pub fn is_blank<A: 'static>(ui: &Ui<A>, m: &Mounted) -> bool {
+	m.get::<Ed>().is_some_and(|ed| {
+		ed.ahead.kept.is_empty()
+			&& ed
+				.state(ui.now)
+				.is_some_and(|(text, _)| text.trim().is_empty())
+	})
 }
 
 /// Whether editor `m` keeps `op` from its program ([`Ahead`]): text typed
