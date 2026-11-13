@@ -1,5 +1,6 @@
 //! The ⌘K palette: one fuzzy finder over the current session's panes (every
-//! tab's, in tab order), the sessions and every command.
+//! tab's, in tab order), the sessions, the tabs closed lately (↵ reopens
+//! one where it was) and every command.
 //!
 //! A pane row shows its Deck tile, its title (without the session icon the
 //! tile wears) and a dot while it needs attention (↵ goes there); a command
@@ -209,6 +210,8 @@ enum Action {
 	CreateSpace,
 	/// Focus pane `id` (switching to its tab).
 	Pane(u64),
+	/// Reopen closed tab `id` ([`crate::session::Session::reopen_closed_tab`]).
+	Reopen(u64),
 	/// Run the Hosts scope's pick on host `id`.
 	Host(crate::session::hosts::HostId),
 	/// Run the Hosts scope's pick on saved host `n` of
@@ -932,6 +935,18 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 		}
 	}
 	out.extend(space_items(app, query, false));
+	// The tabs closed lately, newest first: ↵ brings one back where it was.
+	for closed in s.closed_tabs() {
+		out.push(Item {
+			action: Action::Reopen(closed.id),
+			group:  "Recently closed".into(),
+			icon:   Icon::Rewind,
+			label:  closed.title.clone(),
+			sub:    display_path(&closed.cwd),
+			keys:   Vec::new(),
+			danger: false,
+		});
+	}
 	out.extend(command_items(app, query));
 	out
 }
@@ -1076,6 +1091,11 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				format!("{}px", s.settings.font_size)
 			},
 			Command::ShowPreviousTab => s.previous_tab().map_or_default(|i| s.tab_title(&s.tabs[i])),
+			Command::ReopenClosedTab => s
+				.closed_tabs()
+				.next()
+				.map(|c| c.title.clone())
+				.unwrap_or_default(),
 			Command::SecureKeyboardEntry => {
 				String::from(match (s.settings.secure_keyboard_entry, s.settings.auto_secure_input) {
 					(true, _) => "Always on",
@@ -1652,6 +1672,10 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 		},
 		Action::Pane(id) => {
 			app.session.focus(id);
+			app.render();
+		},
+		Action::Reopen(id) => {
+			app.session.reopen_closed_tab(Some(id));
 			app.render();
 		},
 		Action::Host(id) => super::hosts::pick(app, id),

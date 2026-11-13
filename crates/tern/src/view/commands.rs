@@ -148,6 +148,9 @@ pub enum Command {
 	/// Close the active tab (with the tabs picked with it,
 	/// [`super::tabbar::picked`]), or the window when no tab is open.
 	CloseTab,
+	/// Reopen the tab closed last, where it was
+	/// ([`crate::session::Session::reopen_closed_tab`]).
+	ReopenClosedTab,
 	/// Zoom the focused pane or restore it.
 	Zoom,
 	/// Even out the active tab's splits.
@@ -173,6 +176,9 @@ pub enum Command {
 	Rename,
 	/// Copy the focused pane's selection.
 	Copy,
+	/// Select all of the focused terminal's text: its composer's, else its
+	/// scrollback and screen.
+	SelectAll,
 	/// Paste the clipboard into the focused pane.
 	Paste,
 	/// Paste the focused pane's selection into it.
@@ -486,7 +492,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 230] = [
+	pub const ALL: [Self; 232] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::KeepQuick,
@@ -559,6 +565,7 @@ impl Command {
 		Self::ParkedPanes,
 		Self::Find,
 		Self::Copy,
+		Self::SelectAll,
 		Self::Paste,
 		Self::PasteSelection,
 		Self::PromptUp,
@@ -628,6 +635,7 @@ impl Command {
 		Self::OpenAppData,
 		Self::ClosePane,
 		Self::CloseTab,
+		Self::ReopenClosedTab,
 		Self::Quit,
 		Self::RestartTern,
 		Self::Inbox,
@@ -766,6 +774,7 @@ impl Command {
 			Self::SplitDown => "Split down",
 			Self::ClosePane => "Close block",
 			Self::CloseTab => "Close tab",
+			Self::ReopenClosedTab => "Reopen closed tab",
 			Self::Zoom => "Zoom block",
 			Self::Equalize => "Even out splits",
 			Self::NextPane => "Next block",
@@ -778,6 +787,7 @@ impl Command {
 			Self::MoveTabLeft => "Move tab left",
 			Self::Rename => "Rename tab…",
 			Self::Copy => "Copy",
+			Self::SelectAll => "Select all",
 			Self::Paste => "Paste",
 			Self::PasteSelection => "Paste selection",
 			Self::Find => "Find in scrollback",
@@ -1038,6 +1048,7 @@ impl Command {
 			Self::SplitDown => "split_down",
 			Self::ClosePane => "close_pane",
 			Self::CloseTab => "close_tab",
+			Self::ReopenClosedTab => "reopen_closed_tab",
 			Self::Zoom => "zoom",
 			Self::Equalize => "equalize",
 			Self::NextPane => "next_pane",
@@ -1050,6 +1061,7 @@ impl Command {
 			Self::MoveTabLeft => "move_tab_left",
 			Self::Rename => "rename_tab",
 			Self::Copy => "copy",
+			Self::SelectAll => "select_all",
 			Self::Paste => "paste",
 			Self::PasteSelection => "paste_selection",
 			Self::Find => "find",
@@ -1367,6 +1379,7 @@ impl Command {
 			Self::ScrollBottom => Icon::Pull,
 			Self::Rename => Icon::Pen,
 			Self::Copy => Icon::Copy,
+			Self::SelectAll => Icon::Selection,
 			Self::Paste | Self::PasteSelection => Icon::Doc,
 			Self::Find => Icon::Search,
 			Self::OpenScrollback => Icon::File,
@@ -1446,7 +1459,7 @@ impl Command {
 			Self::OpenFile => Icon::File,
 			Self::SearchProject => Icon::Search,
 			Self::NewNote | Self::SessionNote | Self::PaneNote => Icon::Pen,
-			Self::ReopenNote => Icon::Rewind,
+			Self::ReopenNote | Self::ReopenClosedTab => Icon::Rewind,
 			Self::Save | Self::SaveAs => Icon::Save,
 			Self::Revert => Icon::Rewind,
 			Self::ToggleSource => Icon::Markdown,
@@ -1523,6 +1536,9 @@ impl Command {
 						!h.is_local() && h.state == crate::session::hosts::HostState::Connected
 					})
 			},
+			Self::ReopenClosedTab => app.session.closed_tabs().next().is_some(),
+			// A terminal grid holding the keys.
+			Self::SelectAll => super::composer::focused_grid(app).is_some(),
 			// Another session on the focused pane's host to take it.
 			Self::MovePaneToSession => app.session.focus_id().is_some_and(|id| {
 				app.session
@@ -1968,6 +1984,12 @@ impl Command {
 				menus::rename(app);
 				return;
 			},
+			// The composer's text, else the grid's.
+			Self::SelectAll => {
+				palette::close(app);
+				select_all(app);
+				return;
+			},
 			// The grid's or document's selection, else the composer's.
 			Self::Copy => {
 				let copied = s.focus_id().is_some_and(|id| super::keys::copy(app, id));
@@ -2365,6 +2387,10 @@ impl Command {
 				}
 				return;
 			},
+			Self::ReopenClosedTab => {
+				palette::close(app);
+				app.session.reopen_closed_tab(None);
+			},
 			Self::ReopenNote => {
 				palette::close(app);
 				if !super::canvas::reopen_last(app) {
@@ -2691,10 +2717,45 @@ fn open_app_data(app: &mut Tern) {
 	);
 }
 
-/// Moves focus to the pane in direction `dir`.
+/// Selects all of the focused terminal's text: a chat transcript's while it
+/// has the focus ([`super::transcript::select_all`]), its composer's while
+/// native editing applies there, else everything its scrollback and screen
+/// hold. False when neither a transcript nor a terminal grid holds the keys.
+pub fn select_all(app: &mut Tern) -> bool {
+	if super::transcript::select_all(app) {
+		return true;
+	}
+	let Some(id) = super::composer::focused_grid(app) else {
+		return false;
+	};
+	if super::composer::run(app, stencil_ui::EditCommand::SelectAll) {
+		return true;
+	}
+	if let Some(stencil_termview::GridMut { ui, grid, term: Some(term) }) =
+		stencil_termview::TermHost::grid(app, id)
+	{
+		grid.select_all(ui, term);
+	}
+	true
+}
+
+/// Moves focus to the pane in direction `dir`. The Files pane, left of the
+/// stage, is the left edge's neighbor: ← from a block along that edge goes
+/// into it while it shows, → from it goes back to the block along that
+/// edge focused last; up and down stay in it.
 pub fn focus_dir(app: &mut Tern, dir: Dir) {
+	if super::files::has_focus(app) {
+		if dir == Dir::Right && app.session.focus_edge(Dir::Left) {
+			app.ui.blur();
+			app.render();
+			super::stage::focus_grid(app);
+		}
+		return;
+	}
 	if app.session.focus_dir(dir) {
 		app.render();
+	} else if dir == Dir::Left && super::files::shows(app) {
+		super::files::enter(app);
 	}
 }
 

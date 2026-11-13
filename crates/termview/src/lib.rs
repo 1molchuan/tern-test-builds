@@ -4095,6 +4095,16 @@ impl Grid {
 		);
 	}
 
+	/// Selects everything `term` keeps (Edit › Select All,
+	/// [`stencil_term::Screen::select_all`]) and draws it; false when no
+	/// line holds text.
+	pub fn select_all<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) -> bool {
+		let selected = term.screen_mut().select_all();
+		self.mode = SelectionMode::Char;
+		self.draw(ui, term);
+		selected
+	}
+
 	/// Puts `term`'s selection on the clipboard (a surface anchor inside it
 	/// contributes the surface's text), flashing it and raising a "Copied"
 	/// chip; without one, the text selected inside a surface block. False

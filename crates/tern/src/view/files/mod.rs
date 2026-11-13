@@ -553,6 +553,14 @@ pub fn focus(app: &mut Tern) {
 	}
 }
 
+/// Gives the shown pane keyboard focus, keeping it shown (← from a block
+/// along the stage's left edge, `commands::focus_dir`).
+pub fn enter(app: &mut Tern) {
+	if shows(app) {
+		focus_tab(app);
+	}
+}
+
 /// Gives the cursor row (or the you-are-here folder, or the first row)
 /// keyboard focus.
 pub fn focus_rows(app: &mut Tern) {

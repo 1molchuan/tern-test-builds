@@ -1,0 +1,15 @@
+# Reopen closed tab (⌥⇧⌘T): a closed tab comes back in its place with its splits, name and
+# focus; the palette lists the tabs closed lately under Recently closed.
+ready
+split right
+rename "build"
+tab new
+tab 1
+tab close
+palette build
+shot reopen-tab-palette
+key Escape
+key Alt+Shift+Meta+t
+ready
+wait 500
+shot reopen-tab

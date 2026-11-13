@@ -242,6 +242,36 @@ impl Screen {
 		}));
 	}
 
+	/// Selects everything kept: the scrollback and the screen (on the
+	/// alternate screen only the screen, which has no scrollback), from the
+	/// first line holding text to the last. Drops the selection when no line
+	/// holds any; true when something is selected.
+	pub fn select_all(&mut self) -> bool {
+		let top = if self.alt_screen() {
+			self.pushed
+		} else {
+			self.pushed - self.history.len() as u64
+		};
+		let bottom = self.pushed + self.grid.len() as u64;
+		let holds_text = |abs: &u64| self.line_at_abs(*abs).is_some_and(|l| !line_is_empty(l));
+		let (Some(first), Some(last)) =
+			((top..bottom).find(holds_text), (top..bottom).rev().find(holds_text))
+		else {
+			self.set_selection(None);
+			return false;
+		};
+		let start = Point { line: first, col: 0 };
+		let end = Point { line: last, col: self.trimmed_range(last).1 };
+		self.set_selection(Some(Selection {
+			start,
+			end,
+			anchor: start,
+			mode: SelectionMode::Char,
+			rectangle: false,
+		}));
+		true
+	}
+
 	/// Drops the selection.
 	pub fn clear_selection(&mut self) {
 		self.set_selection(None);
@@ -659,6 +689,25 @@ mod tests {
 		assert!(s.runs(2).iter().all(|r| r.selected));
 		s.scroll_display(-1);
 		assert!(s.runs(2).is_empty(), "no extra row beyond the live buffer");
+	}
+
+	#[test]
+	fn select_all_takes_the_scrollback_and_the_screen_up_to_the_last_text() {
+		let mut s = screen(10, 3, "one\r\ntwo\r\nthree\r\nfour\r\n");
+		assert!(s.select_all());
+		assert_eq!(s.selection_text().as_deref(), Some("one\ntwo\nthree\nfour"));
+		// Scrolled back, the same text.
+		s.scroll_display(1);
+		assert!(s.select_all());
+		assert_eq!(s.selection_text().as_deref(), Some("one\ntwo\nthree\nfour"));
+		// The alternate screen has no scrollback: its rows alone.
+		s.scroll_display(-1);
+		s.feed(b"\x1b[?1049h\x1b[2J\x1b[Hfull\r\nscreen");
+		assert!(s.select_all());
+		assert_eq!(s.selection_text().as_deref(), Some("full\nscreen"));
+		let mut blank = screen(10, 3, "");
+		assert!(!blank.select_all());
+		assert_eq!(blank.selection_text(), None);
 	}
 
 	#[test]

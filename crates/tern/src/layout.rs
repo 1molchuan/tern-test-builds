@@ -581,6 +581,14 @@ impl Node {
 	/// touches `from`'s edge on that side, the one overlapping it most
 	/// (on ties the nearest center, then the first in reading order).
 	pub fn neighbor(&self, from: u64, dir: Dir) -> Option<u64> {
+		self.neighbor_by(from, dir, |_| 0)
+	}
+
+	/// [`Self::neighbor`] that first prefers the candidate focused most
+	/// recently, as tmux, Vim and kitty do: `recency` ranks a pane (higher
+	/// is more recent, 0 never focused). Going one way and back then returns
+	/// to the pane left, whatever the overlaps of a T-junction.
+	pub fn neighbor_by(&self, from: u64, dir: Dir, recency: impl Fn(u64) -> usize) -> Option<u64> {
 		let (panes, _) = self.layout(Rect::FULL);
 		let r = panes.iter().find(|(id, _)| *id == from)?.1;
 		let touches = |o: Rect| match dir {
@@ -603,10 +611,37 @@ impl Node {
 			.iter()
 			.rev()
 			.filter(|(id, o)| *id != from && touches(*o) && overlap(*o) > EPS)
-			.max_by(|(_, a), (_, b)| {
-				overlap(*a)
-					.total_cmp(&overlap(*b))
+			.max_by(|(a_id, a), (b_id, b)| {
+				recency(*a_id)
+					.cmp(&recency(*b_id))
+					.then_with(|| overlap(*a).total_cmp(&overlap(*b)))
 					.then_with(|| distance(*b).total_cmp(&distance(*a)))
+			})
+			.map(|(id, _)| *id)
+	}
+
+	/// The pane along this node's `side` edge that `recency` ranks highest
+	/// (as [`Self::neighbor_by`] does), else the first along it (the top or
+	/// left one): where focus lands coming in from that side.
+	pub fn edge(&self, side: Dir, recency: impl Fn(u64) -> usize) -> Option<u64> {
+		let (panes, _) = self.layout(Rect::FULL);
+		let on = |r: Rect| match side {
+			Dir::Left => r.x < EPS,
+			Dir::Right => (r.x + r.w - 1.0).abs() < EPS,
+			Dir::Up => r.y < EPS,
+			Dir::Down => (r.y + r.h - 1.0).abs() < EPS,
+		};
+		let along = |r: Rect| match side.axis() {
+			Axis::Row => r.y,
+			Axis::Column => r.x,
+		};
+		panes
+			.iter()
+			.filter(|(_, r)| on(*r))
+			.max_by(|(a, ra), (b, rb)| {
+				recency(*a)
+					.cmp(&recency(*b))
+					.then_with(|| along(*rb).total_cmp(&along(*ra)))
 			})
 			.map(|(id, _)| *id)
 	}
@@ -832,6 +867,32 @@ mod tests {
 		assert_eq!(root.neighbor(1, Dir::Right), Some(2));
 		root.set_ratio(11, 0.2, Floor::NONE);
 		assert_eq!(root.neighbor(1, Dir::Right), Some(3));
+	}
+
+	#[test]
+	fn a_t_junction_goes_back_to_the_pane_focus_came_from() {
+		// Pane 1 fills the left half; 2 over 3 on the right.
+		let root = tree();
+		// Never focused: geometry decides (equal overlaps, reading order).
+		assert_eq!(root.neighbor_by(1, Dir::Right, |_| 0), Some(2));
+		// Left from 3, then right: back to 3, not 2.
+		let recent = |id: u64| usize::from(id == 3);
+		assert_eq!(root.neighbor_by(3, Dir::Left, recent), Some(1));
+		assert_eq!(root.neighbor_by(1, Dir::Right, recent), Some(3));
+		// Recency only picks among the panes on that side.
+		assert_eq!(root.neighbor_by(2, Dir::Down, |id| usize::from(id == 1)), Some(3));
+	}
+
+	#[test]
+	fn coming_in_from_a_side_lands_on_the_pane_along_it_focused_last() {
+		// Pane 1 fills the left half; 2 over 3 on the right.
+		let root = tree();
+		assert_eq!(root.edge(Dir::Left, |_| 0), Some(1));
+		assert_eq!(root.edge(Dir::Right, |_| 0), Some(2));
+		assert_eq!(root.edge(Dir::Right, |id| usize::from(id == 3)), Some(3));
+		// A pane off that edge never wins, however recent.
+		assert_eq!(root.edge(Dir::Left, |id| usize::from(id != 1) * 9), Some(1));
+		assert_eq!(root.edge(Dir::Down, |_| 0), Some(1));
 	}
 
 	#[test]

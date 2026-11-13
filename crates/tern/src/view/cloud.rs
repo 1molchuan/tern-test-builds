@@ -904,7 +904,7 @@ fn poll_back(app: &mut Tern) -> bool {
 			BackEvent::Complete => {
 				if let Some((id, discard, machine)) = app.cloud.returning.take() {
 					if let Some(index) = app.session.tabs.iter().position(|t| t.id == id) {
-						app.session.close_tab(index);
+						app.session.drop_tab(index);
 					}
 					if discard {
 						if let Some(host) = host_of_machine(&app.session, &machine).map(|h| h.id) {
@@ -1080,7 +1080,7 @@ pub fn adopt(app: &mut Tern, ready: Ready, sent: Option<u64>) {
 			});
 			// The tab lives on the machine now.
 			if let Some(index) = sent.and_then(|t| app.session.tabs.iter().position(|x| x.id == t)) {
-				app.session.close_tab(index);
+				app.session.drop_tab(index);
 			}
 		},
 		Err(error) => stencil_kit::toast_level(

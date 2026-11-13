@@ -52,6 +52,8 @@ const REVEAL_ITEM: &str = "view.reveal-active-file";
 const NEW_NOTE_ITEM: &str = "file.new-note";
 /// The File menu's New Window item (⌘N).
 const NEW_WINDOW_ITEM: &str = "file.new-window";
+/// The File menu's Reopen Closed Tab item (⌥⇧⌘T).
+const REOPEN_TAB_ITEM: &str = "file.reopen-closed-tab";
 /// The View menu's Ask Carly… item (⌘ tapped twice).
 const CARLY_ITEM: &str = "view.carly";
 /// The Help menu's Tern Help item (the documentation site).
@@ -209,7 +211,8 @@ pub fn set_home_indicator(app: &mut Tern, points: f64) {
 ///
 /// The platform's standard one with Check for Updates… (Restart to Update
 /// while a build is pending), Settings… and the Secure Keyboard Entry
-/// checkbox (as Terminal's) in the app menu. Items show
+/// checkbox (as Terminal's) in the app menu, and Reopen Closed Tab in the
+/// File menu. Items show
 /// their command's chord in the keymap. The View menu's Sidebar item reads
 /// Show Sidebar while the vertical tab column hides, and is disabled with
 /// tabs along the top; its Files item reads Hide Files, checked, while the
@@ -238,6 +241,10 @@ pub fn menu_bar(app: &Tern) -> Option<Menu> {
 									.enabled(super::windows::can_open(app)),
 							)
 							.item(with_keys(Action::new(NEW_NOTE_ITEM, "New Note"), Command::NewNote))
+							.item(with_keys(
+								Action::new(REOPEN_TAB_ITEM, "Reopen Closed Tab"),
+								Command::ReopenClosedTab,
+							))
 							.separator(),
 					),
 				)
@@ -537,6 +544,8 @@ impl Doc for Tern {
 			Command::NewNote.run(self);
 		} else if id == NEW_WINDOW_ITEM {
 			Command::NewWindow.run(self);
+		} else if id == REOPEN_TAB_ITEM {
+			Command::ReopenClosedTab.run(self);
 		} else if id == CARLY_ITEM {
 			Command::Carly.run(self);
 		} else if id == HELP_ITEM {
@@ -666,10 +675,14 @@ impl Doc for Tern {
 		{
 			return true;
 		}
-		// Edit › Select All while a chat's transcript has the focus: all of it.
+		// Edit › Select All (⌘A) while a chat transcript or a terminal grid
+		// holds the keys: the transcript, the composer's text, else the
+		// scrollback and screen. Its hidden input field would otherwise take
+		// it, selecting nothing that shows.
 		if matches!(event, Event::Command(EditCommand::SelectAll))
-			&& super::transcript::select_all(self)
+			&& super::commands::select_all(self)
 		{
+			self.render();
 			return true;
 		}
 		// The edit menu (iOS) or floating toolbar (Android) over the composer

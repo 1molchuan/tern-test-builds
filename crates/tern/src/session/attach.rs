@@ -421,6 +421,79 @@ const fn is_zero(n: &u64) -> bool {
 }
 
 impl SavedPane {
+	/// What pane `p` keeps, saved under id `id`.
+	pub(crate) fn of(p: &Pane, id: u64) -> Self {
+		Self {
+			id,
+			cwd: p.cwd.clone(),
+			command: p.command.clone(),
+			browser: p.page().map(|w| w.url.clone()),
+			profile: p.page().and_then(|w| match &w.profile {
+				WebProfile::Named(name) => Some(name.clone()),
+				WebProfile::Default | WebProfile::Private => None,
+			}),
+			private: p.page().is_some_and(|w| w.profile == WebProfile::Private),
+			zoom: p.page().map(|w| w.zoom).filter(|&zoom| zoom != 1.0),
+			sent: p.page().map_or_default(|w| w.sent),
+			file: p.file().map(super::file::FileBlock::saved),
+			procs: p.procs().copied(),
+			git: p.git().cloned(),
+			sqlite: p.sqlite().cloned(),
+			notebook: p.notebook().cloned(),
+			board: p.board().cloned(),
+			canvas: p.canvas().cloned(),
+			screen: p.screen().cloned(),
+			profiler: p.profile().cloned(),
+			carly: p.is_carly(),
+			restored: false,
+			note: p.note.clone(),
+			plugin: p.plugin.clone(),
+			end_on_success: p.end_on_success,
+		}
+	}
+
+	/// A new pane `id` of host `host` showing what was saved, its program
+	/// (if it runs one) not started: a browser block on its address, a
+	/// file block on its file, …, else a shell or agent block in its
+	/// directory. Its note, plugin block and end on success come along.
+	pub(crate) fn pane(&self, host: HostId, id: u64) -> Pane {
+		let cwd = self.cwd.clone();
+		let mut pane = if let Some(url) = &self.browser {
+			let zoom = self.zoom.unwrap_or(1.0);
+			let page =
+				Page { profile: self.web_profile(), zoom, sent: self.sent, ..Page::new(url.clone()) };
+			Pane::browser(id, cwd, page)
+		} else if let Some(file) = &self.file {
+			Pane::file_block(id, super::file::FileBlock::restore(host, file))
+		} else if let Some(procs) = self.procs {
+			Pane::procs_block(id, cwd, procs)
+		} else if let Some(git) = &self.git {
+			Pane::git_block(id, git.clone())
+		} else if let Some(sqlite) = &self.sqlite {
+			Pane::sqlite_block(id, cwd, sqlite.clone())
+		} else if let Some(notebook) = &self.notebook {
+			Pane::notebook_block(id, cwd, notebook.clone())
+		} else if let Some(board) = &self.board {
+			Pane::board_block(id, cwd, board.clone())
+		} else if let Some(screen) = &self.screen {
+			Pane::screen_block(id, cwd, screen.clone())
+		} else if let Some(profiler) = &self.profiler {
+			Pane::profile_block(id, cwd, profiler.clone())
+		} else if let Some(canvas) = &self.canvas {
+			Pane::canvas_block(id, cwd, canvas.clone())
+		} else if self.carly {
+			Pane::carly_block(id, cwd)
+		} else {
+			Pane::new(id, cwd, self.command.clone())
+		};
+		pane.note.clone_from(&self.note);
+		pane.end_on_success = self.end_on_success;
+		if self.plugin.is_some() {
+			pane.plugin.clone_from(&self.plugin);
+		}
+		pane
+	}
+
 	/// The website data store a browser block keeps its page in.
 	pub(crate) fn web_profile(&self) -> WebProfile {
 		match &self.profile {
@@ -1222,33 +1295,7 @@ impl Session {
 				.panes
 				.iter()
 				.filter(|p| on(p.id) && !self.forgets(p.id))
-				.map(|p| SavedPane {
-					id:             native(p.id),
-					cwd:            p.cwd.clone(),
-					command:        p.command.clone(),
-					browser:        p.page().map(|w| w.url.clone()),
-					profile:        p.page().and_then(|w| match &w.profile {
-						WebProfile::Named(name) => Some(name.clone()),
-						WebProfile::Default | WebProfile::Private => None,
-					}),
-					private:        p.page().is_some_and(|w| w.profile == WebProfile::Private),
-					zoom:           p.page().map(|w| w.zoom).filter(|&zoom| zoom != 1.0),
-					sent:           p.page().map_or_default(|w| w.sent),
-					file:           p.file().map(super::file::FileBlock::saved),
-					procs:          p.procs().copied(),
-					git:            p.git().cloned(),
-					sqlite:         p.sqlite().cloned(),
-					notebook:       p.notebook().cloned(),
-					board:          p.board().cloned(),
-					canvas:         p.canvas().cloned(),
-					screen:         p.screen().cloned(),
-					profiler:       p.profile().cloned(),
-					carly:          p.is_carly(),
-					restored:       false,
-					note:           p.note.clone(),
-					plugin:         p.plugin.clone(),
-					end_on_success: p.end_on_success,
-				})
+				.map(|p| SavedPane::of(p, native(p.id)))
 				.collect(),
 			recent,
 			shown,
@@ -2591,20 +2638,9 @@ fn restore_pane(
 	let id = tagged(host, saved.id);
 	let found = old.iter().position(|p| p.id == id);
 	let profile = saved.web_profile();
-	let mut pane = match (
-		found,
-		saved.browser,
-		saved.file,
-		saved.procs,
-		saved.git,
-		saved.sqlite,
-		saved.notebook,
-		saved.board,
-		saved.screen,
-		saved.profiler,
-		saved.canvas,
-	) {
-		(Some(at), browser, file, procs, git, sqlite, notebook, board, screen, profiler, canvas) => {
+	let mut pane = match found {
+		None => saved.pane(host, id),
+		Some(at) => {
 			let mut pane = old.swap_remove(at);
 			// Another window sent its browser block elsewhere (an
 			// address, another website data store): this one follows.
@@ -2613,7 +2649,7 @@ fn restore_pane(
 			// window's web view keeps its own cookies, and loading the
 			// other's address here would fight it (a consent page one
 			// window keeps landing on, a POST endpoint fetched again).
-			if let (Some(web), Some(url)) = (pane.page_mut(), browser) {
+			if let (Some(web), Some(url)) = (pane.page_mut(), saved.browser) {
 				if saved.sent > web.sent {
 					*web = Page { profile, sent: saved.sent, ..Page::new(url) };
 				}
@@ -2621,81 +2657,49 @@ fn restore_pane(
 				web.zoom = saved.zoom.unwrap_or(1.0);
 			}
 			// Another window's file block now shows another file.
-			if let (Some(block), Some(file)) = (pane.file_mut(), file) {
+			if let (Some(block), Some(file)) = (pane.file_mut(), saved.file) {
 				block.follow(host, &file);
 			}
 			// Another window sorted it differently.
-			if let (Some(block), Some(procs)) = (pane.procs_mut(), procs) {
+			if let (Some(block), Some(procs)) = (pane.procs_mut(), saved.procs) {
 				*block = procs;
 			}
 			// Another window's git block went to another repository.
-			if let (Some(block), Some(git)) = (pane.git_mut(), git) {
+			if let (Some(block), Some(git)) = (pane.git_mut(), saved.git) {
 				*block = git;
 			}
 			// Another window switched areas or reopened it; how this
 			// window started it stays.
-			if let (Some(block), Some(sqlite)) = (pane.sqlite_mut(), sqlite) {
+			if let (Some(block), Some(sqlite)) = (pane.sqlite_mut(), saved.sqlite) {
 				let start = block.start;
 				*block = sqlite;
 				block.start = start;
 			}
 			// Another window saved it under another name or chose
 			// another interpreter or sheet.
-			if let (Some(block), Some(notebook)) = (pane.notebook_mut(), notebook) {
+			if let (Some(block), Some(notebook)) = (pane.notebook_mut(), saved.notebook) {
 				*block = notebook;
 			}
 			// Another window switched its view, hid done cards or
 			// pointed it at another file.
-			if let (Some(block), Some(board)) = (pane.board_mut(), board) {
+			if let (Some(block), Some(board)) = (pane.board_mut(), saved.board) {
 				*block = board;
 			}
 			// Another window chose another display or mode.
-			if let (Some(block), Some(screen)) = (pane.screen_mut(), screen) {
+			if let (Some(block), Some(screen)) = (pane.screen_mut(), saved.screen) {
 				*block = screen;
 			}
 			// Another window finished recording, recorded again or
 			// inverted it.
-			if let (Some(block), Some(profiler)) = (pane.profile_mut(), profiler) {
+			if let (Some(block), Some(profiler)) = (pane.profile_mut(), saved.profiler) {
 				*block = profiler;
 			}
 			// Another window looked elsewhere: where this one's view
 			// looks stays its own until it moves.
-			if let (Some(block), Some(canvas)) = (pane.canvas_mut(), canvas) {
+			if let (Some(block), Some(canvas)) = (pane.canvas_mut(), saved.canvas) {
 				block.canvas = canvas.canvas;
 			}
 			pane
-		},
-		(None, Some(url), ..) => {
-			let zoom = saved.zoom.unwrap_or(1.0);
-			let page = Page { profile, zoom, sent: saved.sent, ..Page::new(url) };
-			Pane::browser(id, saved.cwd, page)
-		},
-		(None, None, Some(file), ..) => {
-			Pane::file_block(id, super::file::FileBlock::restore(host, &file))
-		},
-		(None, None, None, Some(procs), ..) => Pane::procs_block(id, saved.cwd, procs),
-		(None, None, None, None, Some(git), ..) => Pane::git_block(id, git),
-		(None, None, None, None, None, Some(sqlite), ..) => Pane::sqlite_block(id, saved.cwd, sqlite),
-		(None, None, None, None, None, None, Some(notebook), ..) => {
-			Pane::notebook_block(id, saved.cwd, notebook)
-		},
-		(None, None, None, None, None, None, None, Some(board), ..) => {
-			Pane::board_block(id, saved.cwd, board)
-		},
-		(None, None, None, None, None, None, None, None, Some(screen), ..) => {
-			Pane::screen_block(id, saved.cwd, screen)
-		},
-		(None, None, None, None, None, None, None, None, None, Some(profiler), _) => {
-			Pane::profile_block(id, saved.cwd, profiler)
-		},
-		(None, None, None, None, None, None, None, None, None, None, Some(canvas)) => {
-			Pane::canvas_block(id, saved.cwd, canvas)
-		},
-		(None, None, None, None, None, None, None, None, None, None, None) if saved.carly => {
-			Pane::carly_block(id, saved.cwd)
-		},
-		(None, None, None, None, None, None, None, None, None, None, None) => {
-			Pane::new(id, saved.cwd, saved.command)
 		},
 	};
 	if saved.restored {

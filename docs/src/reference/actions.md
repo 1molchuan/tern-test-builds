@@ -52,6 +52,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `collapse_all_sessions` | Collapse all sessions | | | Folds every session in the vertical tab list; folds are saved with the window |
 | `expand_all_sessions` | Expand all sessions | | | Unfolds every session in the vertical tab list |
 | `close_tab` | Close tab | ⌥⌘W | Ctrl+Shift+Q, Ctrl+Alt+Shift+W | Destructive |
+| `reopen_closed_tab` | Reopen closed tab | ⌥⇧⌘T | Ctrl+Alt+Shift+U | The tab closed last, back in its place; the palette lists the others under Recently closed |
 | `next_tab` | Next tab | ⇧⌘] | Ctrl+Shift+→ | |
 | `previous_tab` | Previous tab | ⇧⌘[ | Ctrl+Shift+← | |
 | `next_tab_across_sessions` | Next tab across sessions | | | Past a session's last tab, the next session's first |
@@ -129,6 +130,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | Id | Palette label | Apple | PC | Notes |
 | --- | --- | --- | --- | --- |
 | `copy` | Copy | ⌘C | Ctrl+Shift+C, Ctrl+Insert | On Apple keyboards ⌘C is also taken natively by the grid and text fields |
+| `select_all` | Select all | ⌘A | Ctrl+Alt+Shift+A | In a terminal: its composer's text, else its whole scrollback and screen |
 | `paste` | Paste | ⌘V | Ctrl+Shift+V, Shift+Insert | On Apple keyboards ⌘V is also taken natively |
 | `paste_selection` | Paste selection | | Ctrl+Shift+S | |
 | `find` | Find in scrollback | ⌘F | Ctrl+Shift+F | |
@@ -329,7 +331,7 @@ While any plugin handler runs, the window's plugins are taken out of the window,
 | `palette` | Opens the command palette | ⌘K | Ctrl+Shift+P | Pressed again while the palette shows All with focus, closes it |
 | `goto_tab:N` | Activates tab `N`: the session's, or the side tab list's with Settings › Appearance › Number side tabs across sessions | ⌘1 … ⌘9, ⌥1 … ⌥9 | Ctrl+Shift+1 … Ctrl+Shift+9, Ctrl+Shift+0 (tab 10), Alt+1 … Alt+9 | 1-based; `goto_tab:0` and non-numbers don't parse |
 | `last_tab` | Activates the last numbered tab: the session's, or the side tab list's with that setting | | | |
-| `focus_pane:DIR` | Focuses the pane in direction `DIR` | ⌥⌘ and an arrow | Ctrl+Alt+Shift and an arrow | `left`, `right`, `up`, `down` |
+| `focus_pane:DIR` | Focuses the pane in direction `DIR`: of several there, the one focused last; the Files pane is the left edge's neighbor | ⌥⌘ and an arrow | Ctrl+Alt+Shift and an arrow | `left`, `right`, `up`, `down` |
 | `resize_split:DIR` | Moves the nearest divider | ⌃⌘ and an arrow | Alt+Shift and an arrow | `left`, `right`, `up`, `down` |
 | `find_older` | Steps to the older find match | ⌘G | F3, Ctrl+Shift+G | While the find bar is open |
 | `find_newer` | Steps to the newer find match | ⇧⌘G | Shift+F3 | While the find bar is open |

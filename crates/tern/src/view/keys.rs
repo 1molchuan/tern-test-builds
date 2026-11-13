@@ -466,6 +466,8 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		},
 		// Only in the quick terminal, on a terminal.
 		Action::Run(Command::KeepQuick) => Command::KeepQuick.available(app),
+		// A terminal's own text: a field or editor keeps its select all.
+		Action::Run(Command::SelectAll) => grid,
 		Action::Run(Command::FocusAddress) => browser || file.is_some(),
 		Action::Run(Command::InspectPage) => browser,
 		// Only while a screen block drives its host; elsewhere the program

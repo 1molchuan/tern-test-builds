@@ -30,6 +30,10 @@ versions (`src/changelog.rs`).
 - Plugin and theme CSS supports `float` and `clear`: floated elements sit at the left or right and text wraps around them
 - Plugins: a plugin's host half can offer widget bar widgets with `tern.chrome.widget`, shown in every window attached to that host, remote windows included
 
+#### Tabs
+
+- **Reopen closed tab**: ⌥⇧⌘T (Ctrl+Alt+Shift+U) brings back the tab you closed last, in its place, with its splits, name and color; the palette lists recently closed tabs, and File › Reopen Closed Tab and the tab menu reopen one too
+
 #### iOS & Android
 
 - **Attach photos to omp**: Attach image in an omp chat's composer adds a photo or screenshot from your phone or tablet to your prompt, even when omp runs on your computer
@@ -40,6 +44,7 @@ versions (`src/changelog.rs`).
 
 - Thicken text and Cell width (Settings › Appearance) now also reach file blocks, command lenses such as `ll`, and code, commands and diffs in agent chats
 - Splits and new panes show your powerlevel10k prompt right away, as its instant prompt would, instead of after your shell's startup files finish
+- Focus pane left/right/up/down (⌥⌘ arrows) goes back to the pane you came from when several sit on that side; ⌥⌘← from a block at the left edge moves into Files, ⌥⌘→ back to the block
 
 #### omp & agent chats
 
@@ -53,6 +58,7 @@ versions (`src/changelog.rs`).
 - A plugin block that swaps a short page for a long one and scrolls to something on it now gets there, instead of staying at the top
 - With the Divided widget bar look, widgets no longer lose their icon, show stale or misplaced figures, or pile up copies while you preview their styles
 - Database blocks no longer show a table's column headers with no rows under them (Browse Data, Execute SQL results and the Import CSV preview)
+- Select All (⌘A, Edit › Select All) in a terminal selects all of its text, ready to copy
 - Tern no longer keeps the GPU busy while idle
 - Tab titles stay readable over a bright or busy desktop with a see-through window
 - With Reduce Transparency on (Windows: Transparency effects off), the background follows the theme again instead of staying near-black or near-white

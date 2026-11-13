@@ -798,6 +798,7 @@ fn hint(action: &Action) -> String {
 		Action::Canvas(_) => "In canvas blocks.",
 		Action::Plugin(_) => "A plugin's action.",
 		Action::Run(Command::KeepQuick) => "In the quick terminal.",
+		Action::Run(Command::SelectAll) => "In terminals.",
 		_ => "",
 	};
 	if when.is_empty() {
@@ -851,6 +852,7 @@ const fn topic(command: Command) -> usize {
 		| Command::CollapseAllSessions
 		| Command::ExpandAllSessions
 		| Command::CloseTab
+		| Command::ReopenClosedTab
 		| Command::NextTab
 		| Command::PrevTab
 		| Command::NextTabAcross
@@ -908,6 +910,7 @@ const fn topic(command: Command) -> usize {
 		| Command::MovePaneToSession
 		| Command::Restart => 1,
 		Command::Copy
+		| Command::SelectAll
 		| Command::Paste
 		| Command::PasteSelection
 		| Command::Find

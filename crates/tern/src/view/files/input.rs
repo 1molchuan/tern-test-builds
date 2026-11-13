@@ -554,6 +554,15 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		}
 		return;
 	}
+	// The keymap's focus keys (⌥⌘ arrows) move focus out of the pane, not
+	// the tree's cursor (`commands::focus_dir`).
+	if let Some(press) = ev.key_press()
+		&& matches!(
+			crate::view::keys::resolve(app, &press),
+			Some(crate::view::keys::Resolved::Run(crate::view::keymap::Action::Focus(_)))
+		) {
+		return;
+	}
 	// Keys never animate: the rows a key folds just show (`sync_rows`).
 	app.tree.keyed = true;
 	let handled = tree_key(app, key, ev.mods, ev.time);

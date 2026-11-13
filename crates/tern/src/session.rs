@@ -1165,6 +1165,11 @@ pub struct Session {
 	pub plugin_events:     Vec<crate::plugins::Event>,
 	/// The focused pane the last [`crate::plugins::Event::Focus`] named.
 	plugin_focus:          Option<u64>,
+	/// The panes focused, least recently first (the focused one last):
+	/// [`Self::focus_dir`] goes back to the one focus came from.
+	focused:               Vec<u64>,
+	/// The tabs the user closed, oldest first, to reopen ([`closed`]).
+	closed:                Vec<ClosedTab>,
 	/// Bumped whenever a host's plugin catalog changes (the palette's block
 	/// rows and the plugins' style sheets follow).
 	pub plugin_version:    u64,
@@ -1359,6 +1364,8 @@ impl Session {
 			opens: None,
 			plugin_events: Vec::new(),
 			plugin_focus: None,
+			focused: Vec::new(),
+			closed: Vec::new(),
 			plugin_version: 0,
 			plugin_icons: Vec::new(),
 			pending_views: Vec::new(),
@@ -1549,6 +1556,13 @@ impl Session {
 			.retain_panes(|id| panes.iter().any(|p| p.id == id));
 		for space in &mut self.spaces {
 			space.park.retain(|id| panes.iter().any(|p| p.id == id));
+		}
+		self.focused.retain(|&id| panes.iter().any(|p| p.id == id));
+		if let Some(focus) = self.tab().map(|t| t.focus)
+			&& self.focused.last() != Some(&focus)
+		{
+			self.focused.retain(|&id| id != focus);
+			self.focused.push(focus);
 		}
 		let shown = self.tab().map(|t| t.id);
 		if shown != self.shown_tab {
@@ -2701,8 +2715,16 @@ impl Session {
 		}
 	}
 
-	/// Closes tab `index` and ends its programs.
+	/// Closes tab `index` and ends its programs; Reopen closed tab brings
+	/// it back ([`Self::reopen_closed_tab`]).
 	pub fn close_tab(&mut self, index: usize) {
+		self.keep_closed(index);
+		self.drop_tab(index);
+	}
+
+	/// Closes tab `index` and ends its programs, for good: it went to
+	/// another machine, or its session closed.
+	pub fn drop_tab(&mut self, index: usize) {
 		if index >= self.tabs.len() {
 			return;
 		}
@@ -2842,13 +2864,42 @@ impl Session {
 
 	/// Moves focus to the pane in direction `dir` (`PiPs` float, so they are
 	/// passed over; from a focused `PiP`: its owner's neighbor, else its
-	/// owner); false when there is none.
+	/// owner); false when there is none. Of several panes on that side the
+	/// one focused last wins ([`crate::layout::Node::neighbor_by`]), so going
+	/// one way and back returns to where focus came from.
 	pub fn focus_dir(&mut self, dir: Dir) -> bool {
+		let recency = |id: u64| self.focus_recency(id);
 		let next = self.tab().and_then(|t| match t.pip(t.focus) {
-			Some(p) => t.root.neighbor(p.owner, dir).or(Some(p.owner)),
-			None => t.root.neighbor(t.focus, dir),
+			Some(p) => t.root.neighbor_by(p.owner, dir, recency).or(Some(p.owner)),
+			None => t.root.neighbor_by(t.focus, dir, recency),
 		});
 		next.inspect(|&id| self.focus(id)).is_some()
+	}
+
+	/// Focuses the active tab's block along its `side` edge, coming into the
+	/// tab from there (the Files pane is left of every tab): the focused
+	/// block when it is along that edge or zoomed, else the one along it
+	/// focused last. False when no tab shows.
+	pub fn focus_edge(&mut self, side: Dir) -> bool {
+		let next = self.tab().and_then(|t| {
+			let leaf = t.focused_leaf();
+			let here = t.root.edge(side, |id| usize::from(id == leaf));
+			if t.zoomed || here == Some(leaf) {
+				return Some(t.focus);
+			}
+			t.root.edge(side, |id| self.focus_recency(id))
+		});
+		next.inspect(|&id| self.focus(id)).is_some()
+	}
+
+	/// How recently pane `id` had focus: higher is more recent, 0 when it
+	/// never had it.
+	pub fn focus_recency(&self, id: u64) -> usize {
+		self
+			.focused
+			.iter()
+			.rposition(|&f| f == id)
+			.map_or(0, |at| at + 1)
 	}
 
 	/// Moves focus `step` blocks along in reading order, each owner's `PiPs`
@@ -3298,7 +3349,7 @@ impl Session {
 		};
 		self.melt |= self.space == id;
 		while let Some(&index) = self.space_tabs(id).last() {
-			self.close_tab(index);
+			self.drop_tab(index);
 		}
 		let parked: Vec<u64> = self.spaces[at].park.cards().collect();
 		self.end(&parked);
@@ -4760,6 +4811,7 @@ pub(crate) mod attach;
 pub mod board;
 pub mod canvas;
 pub mod carly;
+mod closed;
 #[cfg(not(target_arch = "wasm32"))]
 mod control;
 pub mod file;
@@ -4787,6 +4839,7 @@ pub mod webdata;
 
 pub use board::BoardBlock;
 pub use canvas::CanvasBlock;
+pub use closed::ClosedTab;
 pub use file::FileBlock;
 pub use git::GitBlock;
 pub use glimpse::Glimpse;
@@ -5011,6 +5064,24 @@ mod tests {
 		s.close_focused();
 		assert_eq!(s.focus_id(), Some(second));
 		assert_eq!(s.panes.len(), 2);
+	}
+
+	#[test]
+	fn focus_left_then_right_returns_to_the_pane_it_left_at_a_t_junction() {
+		let mut s = session();
+		let left = s.focus_id().expect("a pane");
+		s.split(Axis::Row);
+		let top = s.focus_id().expect("a pane");
+		s.split(Axis::Column);
+		let bottom = s.focus_id().expect("a pane");
+		assert!(s.focus_dir(Dir::Left));
+		assert_eq!(s.focus_id(), Some(left));
+		assert!(s.focus_dir(Dir::Right));
+		assert_eq!(s.focus_id(), Some(bottom));
+		s.focus(top);
+		assert!(s.focus_dir(Dir::Left));
+		assert!(s.focus_dir(Dir::Right));
+		assert_eq!(s.focus_id(), Some(top));
 	}
 
 	#[test]

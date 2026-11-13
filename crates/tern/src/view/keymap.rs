@@ -78,12 +78,13 @@
 //!
 //! - every palette command by its [`Command::id`] (`new_tab`, `split_right`,
 //!   `layout:rail`, `move_pane:left`, …);
-//! - `palette`; `goto_tab:N` (1-based), `last_tab`; `focus_pane:DIR` and
-//!   `resize_split:DIR` (`left`, `right`, `up`, `down`); `find_older`,
-//!   `find_newer` (while the find bar is open); `scroll_top_at_shell`,
-//!   `scroll_bottom_at_shell` (in a terminal, outside full-screen programs);
-//!   `text:BYTES` writes bytes to the terminal's program (`\x1b`, `\e`, `\r`,
-//!   `\n`, `\t`, `\\` escapes);
+//! - `palette`; `goto_tab:N` (1-based), `last_tab`; `focus_pane:DIR` (of
+//!   several blocks that way, the one focused last; the Files pane is the left
+//!   edge's neighbor) and `resize_split:DIR` (`left`, `right`, `up`, `down`);
+//!   `find_older`, `find_newer` (while the find bar is open);
+//!   `scroll_top_at_shell`, `scroll_bottom_at_shell` (in a terminal, outside
+//!   full-screen programs); `text:BYTES` writes bytes to the terminal's program
+//!   (`\x1b`, `\e`, `\r`, `\n`, `\t`, `\\` escapes);
 //! - `edit.select_all`, `edit.copy`, `edit.cut`, `edit.paste`, `edit.undo`,
 //!   `edit.redo`: the text editing command for the focused editor or text field
 //!   (never a terminal, whose program keeps the key);
@@ -623,6 +624,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("cmd+w", "close_pane"),
 	("pc:ctrl+shift+q", "close_tab"),
 	("alt+cmd+w", "close_tab"),
+	// A browser's ⇧⌘T and Ctrl+Shift+T are New shell block's and New
+	// tab's here: ⌥ joins ⇧⌘T, and PCs (where that lands on Rename tab)
+	// take U, for undo.
+	("apple:alt+shift+cmd+t", "reopen_closed_tab"),
+	("pc:ctrl+alt+shift+u", "reopen_closed_tab"),
 	("pc:ctrl+shift+r", "zoom"),
 	("apple:shift+cmd+enter", "zoom"),
 	("apple:ctrl+cmd+=", "equalize"),
@@ -755,6 +761,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("pc:shift+insert", "paste"),
 	("pc:shift+insert", "edit.paste"),
 	("pc:ctrl+shift+s", "paste_selection"),
+	// A terminal's text (a field or editor keeps its own ⌘A); PCs' Ctrl+A
+	// is the program's and Ctrl+Shift+A New agent block.
+	("apple:cmd+a", "select_all"),
+	("pc:ctrl+alt+shift+a", "select_all"),
 	// In a git block ⌘F finds in the open diff or searches the graph.
 	("cmd+f", "git.find"),
 	("cmd+f", "find"),
@@ -1901,6 +1911,8 @@ mod tests {
 		assert_eq!(cs(Key::Left), run(Command::PrevTab));
 		assert_eq!(pc(&map, Key::Left, true, true, true, false), Some(Action::Focus(Dir::Left)));
 		assert_eq!(pc(&map, Key::Char('t'), true, true, true, false), run(Command::Rename));
+		assert_eq!(pc(&map, Key::Char('u'), true, true, true, false), run(Command::ReopenClosedTab));
+		assert_eq!(pc(&map, Key::Char('a'), true, true, true, false), run(Command::SelectAll));
 		assert_eq!(pc(&map, Key::Char('f'), true, true, true, false), run(Command::SearchProject));
 		assert_eq!(pc(&map, Key::Char('q'), true, true, true, false), None);
 	}
@@ -1919,6 +1931,9 @@ mod tests {
 		assert_eq!(cmd(Key::Char('p')), run(Command::OpenFile));
 		assert_eq!(shift_cmd(Key::Char('F')), run(Command::SearchProject));
 		assert_eq!(shift_cmd(Key::Char('P')), run(Command::ShowCommands));
+		assert_eq!(shift_cmd(Key::Char('T')), run(Command::NewShellBlock));
+		assert_eq!(first(Key::Char('T'), true, false, true, true), run(Command::ReopenClosedTab));
+		assert_eq!(cmd(Key::Char('a')), run(Command::SelectAll));
 		assert_eq!(first(Key::Char('p'), false, false, true, true), run(Command::InsertPath));
 		assert_eq!(first(Key::Left, false, true, false, true), Some(Action::Resize(Dir::Left)));
 		assert_eq!(first(Key::Left, true, false, true, true), run(Command::MovePane(Dir::Left)));
@@ -2320,6 +2335,7 @@ mod tests {
 			| Action::Edge(_)
 			| Action::Run(
 				Command::Copy
+				| Command::SelectAll
 				| Command::Paste
 				| Command::PasteSelection
 				| Command::Find

@@ -549,6 +549,7 @@ fn open_pane_menu(
 	}
 	if shell {
 		items.push(item(Command::Paste));
+		items.push(item(Command::SelectAll));
 		items.push(MenuItem::separator());
 	}
 	items.push(item(Command::SplitRight));
@@ -834,6 +835,9 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 		close.label = format!("Close {picked} tabs");
 	}
 	items.push(close);
+	if Command::ReopenClosedTab.available(app) {
+		items.push(item(Command::ReopenClosedTab));
+	}
 	let menu = open(app, x, y, invoker, items);
 	at_pointer(app, menu, invoker);
 	draft(app, menu, id);
