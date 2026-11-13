@@ -131,7 +131,8 @@ impl Host {
 	/// Starts the host process and its threads, and greets it.
 	fn start(caps: Caps, wake: Wake) -> Result<Self, String> {
 		let executable = wpe::host().ok_or(
-			"no ABHost is installed (~/.o2/lib/abkit; STENCIL_WEBKIT_DIR names the directory of a build)",
+			"no ABHost is installed (~/.o2/lib/abkit; STENCIL_WEBKIT_DIR names the directory of a \
+			 build)",
 		)?;
 		let service = format!("{}.webhost.{}", crate::app_identity().id, std::process::id());
 		let port = mach::check_in(&service)?;

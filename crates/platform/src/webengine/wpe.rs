@@ -393,7 +393,12 @@ const LIBRARY: &str = "WPEWebKit-2.0.dll";
 /// The ABKit engine installed for this user: `~/.o2/lib/abkit`, where omp
 /// runs it from too.
 fn installed_dir() -> Option<PathBuf> {
-	Some(stencil_sys::user::home()?.join(".o2").join("lib").join("abkit"))
+	Some(
+		stencil_sys::user::home()?
+			.join(".o2")
+			.join("lib")
+			.join("abkit"),
+	)
 }
 
 /// The directory of the user's ABKit engine (its library with its helper
@@ -443,7 +448,8 @@ fn open() -> Result<Library, String> {
 	}
 	#[cfg(not(target_os = "linux"))]
 	Err(String::from(
-		"no ABKit engine is installed (~/.o2/lib/abkit; STENCIL_WEBKIT_DIR names the directory of a build)",
+		"no ABKit engine is installed (~/.o2/lib/abkit; STENCIL_WEBKIT_DIR names the directory of a \
+		 build)",
 	))
 }
 

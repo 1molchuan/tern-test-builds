@@ -1,6 +1,6 @@
 //! [`WebCall`]s as the host's ops: the vocabulary is the same (ABKit's
-//! `docs/protocol.md`; `stencil-webview`'s `call` module is its JSON form), so a
-//! call is one op and its answer one [`WebAnswer`]. The calls that need
+//! `docs/protocol.md`; `stencil-webview`'s `call` module is its JSON form), so
+//! a call is one op and its answer one [`WebAnswer`]. The calls that need
 //! more than that (the system clipboard, a held dialog or chooser, the
 //! keyboard) are the page's ([`super::page`]).
 
