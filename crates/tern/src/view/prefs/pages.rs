@@ -871,7 +871,8 @@ pub fn sessions(app: &mut Tern) {
 		sec,
 		"Reconnect to remote hosts",
 		&format!(
-			"Hosts the last window used attach again in the background. Sessions on {} always come \
+			"Hosts the last window used attach again in the background. Off, they stay saved: \
+			 Settings › Hosts lists them to connect when you choose. Sessions on {} always come \
 			 back: the daemon keeps them.",
 			hosts::THIS_MACHINE
 		),

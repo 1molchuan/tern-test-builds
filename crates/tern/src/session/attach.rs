@@ -800,6 +800,12 @@ impl Session {
 		if self.open_routes {
 			client.take_opens();
 		}
+		// What its machine saved and shares, for this window to offer
+		// (automation's in-process daemons would share this machine's own).
+		#[cfg(not(target_arch = "wasm32"))]
+		if host != LOCAL && !self.ephemeral {
+			client.shared_hosts();
+		}
 		#[cfg(not(target_arch = "wasm32"))]
 		self.offer_controls(host, &client);
 		#[cfg(not(target_arch = "wasm32"))]
@@ -1855,6 +1861,7 @@ impl Session {
 					Update::Show(_) => "show",
 					Update::Plugins { .. } => "plugins",
 					Update::HostSettings { .. } => "host_settings",
+					Update::SharedHosts(_) => "shared_hosts",
 					Update::LensView { .. } => "lens_view",
 					Update::Effects(_) => "effects",
 					Update::Widgets(_) => "widgets",
@@ -1976,6 +1983,7 @@ impl Session {
 				Update::HostSettings { settings, error } => {
 					self.hear_host_prefs(host, &settings, error);
 				},
+				Update::SharedHosts(hosts) => self.hear_shared_hosts(host, hosts),
 				Update::LensView { pane, block, view } => {
 					self.hear_lens_view(tag(pane), block, view);
 				},
@@ -2022,6 +2030,7 @@ impl Session {
 		// Asked again from the next daemon (perhaps another build).
 		h.prefs = None;
 		let name = h.name.clone();
+		let address = h.address().to_owned();
 		let local = host == LOCAL;
 		if !local && !matches!(h.state, HostState::Failed(_)) {
 			h.state = HostState::Failed(String::from("the connection closed"));
@@ -2044,6 +2053,12 @@ impl Session {
 			format!("Lost the connection to {name}")
 		};
 		self.drop_terminals(host, &error);
+		// A remote host whose notices are off shows the loss only in its
+		// status.
+		if !local && !self.host_notices(&address) {
+			self.touch();
+			return;
+		}
 		let (text, sub) = if local {
 			(
 				String::from("Lost the session daemon"),
@@ -2839,6 +2854,26 @@ fn redial_with(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// A remote host whose connection drops says so unless its notices are
+	/// off (that host's, or every host's); its status says it either way.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn a_lost_host_says_so_only_with_its_notices_on() {
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let lost = |s: &mut Session, address: &str| {
+			let host = s.stage_host(address).expect("a host");
+			s.toasts.clear();
+			s.lose_host(host);
+			assert!(matches!(s.host(host).expect("the host").state, HostState::Failed(_)));
+			!s.toasts.is_empty()
+		};
+		assert!(lost(&mut s, "me@one"), "notices are on");
+		s.set_host_quiet("me@two", true);
+		assert!(!lost(&mut s, "me@two"), "this host's notices are quiet");
+		s.settings.host_notices = false;
+		assert!(!lost(&mut s, "me@three"), "every host's notices are off");
+	}
 
 	#[test]
 	fn browser_blocks_round_trip_and_older_structures_read_as_terminals() {

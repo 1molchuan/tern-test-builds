@@ -4,7 +4,9 @@
 //! phone reaches, each row with its status in it (connected, reconnecting,
 //! offline) and its sessions and tabs; a tap opens its Home (the drawer, on
 //! its sessions), a swipe left offers Update and Disconnect (Disconnect
-//! says its tabs keep running there), and a long press offers the same.
+//! says its tabs keep running there), and a long press offers the same
+//! and its notices switch. Then the saved hosts not connected now and the
+//! hosts your hosts' machines saved and share, a tap connecting each.
 //! Under them: Connect a computer (scan its code) and Add a host by
 //! address; then New session and Settings. The drawer's host card and the
 //! welcome's `‹ Hosts` open it; it covers the window until a host is
@@ -57,6 +59,19 @@ struct Item {
 	current: bool,
 	/// It is another machine (Update and Disconnect apply).
 	remote:  bool,
+	/// How many hosts its machine shares (the page lists those not saved
+	/// here).
+	shares:  usize,
+}
+
+/// A host the page offers to connect to: saved here, or saved and shared by
+/// a host's machine.
+#[cfg(not(target_arch = "wasm32"))]
+enum Offer {
+	/// Saved here, not in the window.
+	Saved(crate::daemon::remote::SavedHost),
+	/// Shared by a host's machine.
+	Shared(crate::session::hosts::Offered),
 }
 
 /// Mounts the hidden page into `<body>`.
@@ -178,6 +193,7 @@ fn items(app: &Tern) -> Vec<Item> {
 				status:  status(&h.state, h.is_local()),
 				current: s.current_host() == h.id,
 				remote:  !h.is_local(),
+				shares:  h.shared().len(),
 			}
 		})
 		.collect()
@@ -218,7 +234,93 @@ pub fn sync(app: &mut Tern) {
 			row(ui, group, item);
 		}
 	}
+	#[cfg(not(target_arch = "wasm32"))]
+	offers(app, list);
 	app.phone.hosts.shown = Some(next);
+}
+
+/// The saved hosts not in the window now, then the hosts your hosts'
+/// machines saved and share, under their headings in `list`; a tap
+/// connects one. No saved ones in a session that saves no hosts.
+#[cfg(not(target_arch = "wasm32"))]
+fn offers(app: &mut Tern, list: NodeId) {
+	let saved: Vec<Offer> = if app.session.is_ephemeral() {
+		Vec::new()
+	} else {
+		crate::daemon::remote::hosts()
+			.into_iter()
+			.filter(|h| {
+				let address = h.spec.to_string();
+				!app.session.hosts().iter().any(|w| w.address() == address)
+			})
+			.map(Offer::Saved)
+			.collect()
+	};
+	let shared: Vec<Offer> = app
+		.session
+		.shared_hosts()
+		.into_iter()
+		.map(Offer::Shared)
+		.collect();
+	for (head, offers) in [("Saved", saved), ("From your hosts", shared)] {
+		if offers.is_empty() {
+			continue;
+		}
+		let ui = &mut app.ui;
+		ui!(ui, list => <h3 class="ps-section">{head}</h3>);
+		let group =
+			ui!(ui, list => <div class="ps-group hp-group" role="list" aria-label={head}/>).root;
+		for offer in offers {
+			offer_row(app, group, offer);
+		}
+	}
+}
+
+/// Mounts `offer`'s row into `group`: its name, address and where it is
+/// saved; a tap connects to it.
+#[cfg(not(target_arch = "wasm32"))]
+fn offer_row(app: &mut Tern, group: NodeId, offer: Offer) {
+	let (name, address, status) = match &offer {
+		Offer::Saved(h) => (
+			h.name.clone().unwrap_or_else(|| h.spec.name()),
+			h.spec.to_string(),
+			String::from("Saved · tap to connect"),
+		),
+		Offer::Shared(o) => {
+			let from = app.session.host(o.from).map_or_default(|h| h.name.clone());
+			(o.name.clone(), o.address.clone(), format!("Saved on {from} · tap to connect"))
+		},
+	};
+	let ui = &mut app.ui;
+	let r = ui!(ui, group =>
+		<button class="hp-host tp-press" role="listitem"
+			aria-label={format!("{name}, {status}, {address}")}>
+			<span ref=av class="hp-av" aria-hidden="true">{hosts::initial(&name)}</span>
+			<span class="hp-tx">
+				<span class="hp-nm"><span class="hp-name">{name.clone()}</span></span>
+				<span class="hp-line">{address}</span>
+				<span class="hp-st">{status}</span>
+			</span>
+		</button>
+	);
+	ui.style(r.av)
+		.text(stencil_ui::css::Property::Background, &stencil_kit::avatar_background(&name));
+	ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+		touch::haptic(app, Haptic::Light);
+		let added = match &offer {
+			Offer::Saved(h) => app.session.add_host(&h.spec.to_string()),
+			Offer::Shared(o) => app.session.add_shared_host(o),
+		};
+		if let Err(error) = added {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				stencil_kit::ToastLevel::Error,
+				"Could not connect",
+				&error,
+			);
+		}
+		app.render();
+	});
 }
 
 /// Mounts host `item`'s row into `group`.
@@ -360,6 +462,21 @@ fn menu(app: &mut Tern, id: HostId) {
 					.disabled(!down)
 					.key("move-down")
 					.on_click(move |app| super::prefs::host::move_host(app, id, false))
+					.mount(ui, group);
+				let address = app
+					.session
+					.host(id)
+					.map_or_default(|h| h.address().to_owned());
+				let quiet = app.session.host_quiet(&address);
+				let ui = &mut app.ui;
+				Row::new("Notices")
+					.icon(Icon::Bell)
+					.title("Say when it can't be reached or its connection drops")
+					.key("notices")
+					.switch(!quiet, move |app, on| {
+						app.session.set_host_quiet(&address, !on);
+						app.render();
+					})
 					.mount(ui, group);
 				Row::new("Disconnect")
 					.icon(Icon::Plug)

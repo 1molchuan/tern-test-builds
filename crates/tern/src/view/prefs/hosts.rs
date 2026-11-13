@@ -3,7 +3,10 @@
 //! hosts whose sessions join the window (connection, who acts there, rename /
 //! trust / retry / disconnect, and Update for one running an older Tern:
 //! [`crate::view::hosts::update`]), saved hosts not connected now (rename /
-//! connect / forget), the host keys Tern pinned (trust on first use,
+//! connect / forget), each remote host's notices (quiet or not) and whether
+//! this machine shares it with the devices that connect here, the hosts
+//! other hosts' machines share (connect), the host keys Tern pinned (trust
+//! on first use,
 //! `stencil_net::pins::KnownHosts`), each forgettable, and Send to cloud's
 //! preferences ([`crate::settings::cloud`]; the self-hosted API key goes to
 //! the secret store, never `settings.json`).
@@ -13,7 +16,7 @@ use std::path::PathBuf;
 
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_kit::prefs::refresh;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(not(target_arch = "wasm32"))]
 use stencil_kit::prefs::switch;
 #[cfg(cloud)]
 use stencil_kit::prefs::{Steps, row, segmented, stepper, text};
@@ -130,6 +133,21 @@ pub fn build(app: &mut Tern) {
 	}
 	#[cfg(not(target_arch = "wasm32"))]
 	saved(app, list);
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		shared(app);
+		let sec = section(app, "Notices");
+		switch(
+			app,
+			sec,
+			"Connection notices",
+			"Say when a remote host can't be reached or its connection drops. Off, or for a host you \
+			 quiet with its bell, only its status shows it; a connection you start still says why it \
+			 failed.",
+			|s| s.host_notices,
+			|s, v| s.host_notices = v,
+		);
+	}
 	let ctl = actions(
 		app,
 		sec,
@@ -207,7 +225,118 @@ fn host(app: &mut Tern, list: NodeId, row: &Row) {
 	// A browser tab has no remote hosts: its one host is the page's.
 	#[cfg(not(target_arch = "wasm32"))]
 	if !local {
-		remote_actions(ui, r.acts, row.id, name, state);
+		toggles(app, r.acts, address, name);
+		remote_actions(&mut app.ui, r.acts, row.id, name, state);
+	}
+}
+
+/// Remote host `address`'s (shown as `name`) notice and sharing toggles:
+/// a bell that quiets its notices (a moon while quiet) and, where this
+/// machine serves its sessions, whether the devices that connect here are
+/// offered it (people while shared, a lock while private).
+#[cfg(not(target_arch = "wasm32"))]
+fn toggles(app: &mut Tern, acts: NodeId, address: &str, name: &str) {
+	let quiet = app.session.host_quiet(address);
+	let (label, title) = if quiet {
+		(
+			format!("Show notices for {name}"),
+			format!("{name}'s notices are quiet: its status alone says when it can't be reached"),
+		)
+	} else {
+		(
+			format!("Quiet notices for {name}"),
+			format!("Quiet {name}'s notices: no notice when it can't be reached or drops"),
+		)
+	};
+	let target = address.to_owned();
+	let flip = move |app: &mut Tern, _: &mut stencil_ui::Event| {
+		app.session.set_host_quiet(&target, !quiet);
+		refresh(app);
+		app.render();
+	};
+	let ui = &mut app.ui;
+	let r = if quiet {
+		ui!(ui, acts => <button class="icon-btn" aria-pressed="true" on:click={flip}><i:moon/></button>).root
+	} else {
+		ui!(ui, acts => <button class="icon-btn" aria-pressed="false" on:click={flip}><i:bell/></button>).root
+	};
+	ui.set_attr(r, "aria-label", label);
+	ui.set_attr(r, "title", title);
+	// Only a desktop serves its sessions: a phone is a client.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	{
+		let private = app.session.host_private(address);
+		let (label, title) = if private {
+			(
+				format!("Share {name} with devices that connect here"),
+				format!(
+					"{name} stays on {}: phones and computers that connect here aren't offered it",
+					crate::session::hosts::THIS_MACHINE
+				),
+			)
+		} else {
+			(
+				format!("Keep {name} to {}", crate::session::hosts::THIS_MACHINE),
+				format!(
+					"Phones and computers that connect here are offered {name} to connect to (its \
+					 address and name; no keys)"
+				),
+			)
+		};
+		let target = address.to_owned();
+		let flip = move |app: &mut Tern, _: &mut stencil_ui::Event| {
+			app.session.set_host_private(&target, !private);
+			refresh(app);
+			app.render();
+		};
+		let ui = &mut app.ui;
+		let r = if private {
+			ui!(ui, acts => <button class="icon-btn" aria-pressed="true" on:click={flip}><i:lock/></button>).root
+		} else {
+			ui!(ui, acts => <button class="icon-btn" aria-pressed="false" on:click={flip}><i:users/></button>).root
+		};
+		ui.set_attr(r, "aria-label", label);
+		ui.set_attr(r, "title", title);
+	}
+}
+
+/// The hosts the machines of the remote hosts in the window saved and
+/// share, not saved here ([`crate::session::Session::shared_hosts`]), each
+/// with Connect; nothing when there are none.
+#[cfg(not(target_arch = "wasm32"))]
+fn shared(app: &mut Tern) {
+	let offered = app.session.shared_hosts();
+	if offered.is_empty() {
+		return;
+	}
+	let sec = section(app, "From your hosts");
+	let ui = &mut app.ui;
+	let list = ui!(ui, sec => <div class="pf-list tn-ph-list"/>).root;
+	for offer in offered {
+		let from = app
+			.session
+			.host(offer.from)
+			.map_or_default(|h| h.name.clone());
+		let ui = &mut app.ui;
+		let r = ui!(ui, list =>
+			<div class="tn-ph off">
+				<span class="tn-hdot" aria-hidden="true"/>
+				<div class="tn-ph-who">
+					<div class="t"><span class="nm">{offer.name.clone()}</span><span class="mono dim">{offer.address.clone()}</span></div>
+					<div class="s">{format!("Saved on {from}")}</div>
+				</div>
+				<div ref=acts class="tn-ph-acts"/>
+			</div>
+		);
+		ui!(ui, r.acts =>
+			<button class="btn sm" on:click={move |app: &mut Tern, _| {
+				if let Err(error) = app.session.add_shared_host(&offer) {
+					stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, "Could not connect", &error);
+				}
+				refresh(app);
+				app.render();
+			}}><i:server/>"Connect"</button>
+		);
 	}
 }
 
@@ -280,8 +409,10 @@ fn saved(app: &mut Tern, list: NodeId) {
 		let forget = format!("Forget {name}");
 		let forget_title =
 			format!("{forget}: it leaves your saved hosts and its host key is un-pinned");
-		let (gone, gone_name) = (spec.clone(), name);
+		let (gone, gone_name) = (spec.clone(), name.clone());
 		let target = spec;
+		toggles(app, r.acts, &address, &name);
+		let ui = &mut app.ui;
 		ui!(ui, r.acts =>
 			<button class="icon-btn" aria-label={label} title={RENAME_TITLE}
 				on:click={move |app: &mut Tern, ev| crate::view::menus::rename_saved_host(app, ev.current, target.clone(), &current)}><i:pen/></button>

@@ -1258,8 +1258,10 @@ html .tn-stage > .pf.sheet {
 		}
 	}
 }
+/* A quiet or private host's toggle stays in view: it is the row's state. */
 .tn-ph:hover .tn-ph-acts .icon-btn,
-.tn-ph-acts .icon-btn:focus-visible {
+.tn-ph-acts .icon-btn:focus-visible,
+.tn-ph-acts .icon-btn[aria-pressed='true'] {
 	opacity: 1;
 }
 

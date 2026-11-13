@@ -4,17 +4,19 @@
 //!   it runs sessions), Remote hosts (a status dot, the identity in mono or why
 //!   it failed, Verify on a host whose key waits; a tap pushes its page, a long
 //!   press opens Disconnect / Forget…), saved hosts not connected with Connect,
-//!   the hosts in `~/.ssh/config` not set up with Set up, and a thumb-zone bar:
-//!   Scan code and the white Add host pill (the phone's Add host sheet,
-//!   [`crate::view::hosts`]).
+//!   the hosts your hosts' machines saved and share (From your hosts, with
+//!   Connect), the Connection notices switch, the hosts in `~/.ssh/config` not
+//!   set up with Set up, and a thumb-zone bar: Scan code and the white Add host
+//!   pill (the phone's Add host sheet, [`crate::view::hosts`]).
 //! - **A host's page** (`app.prefs.host`, the kit's subpage): its connection in
 //!   a status card (the whole error, mono and selectable, with Copy error), a
 //!   reconnecting link's countdown to its next try, Retry now (both at the
 //!   screen's foot), who you are there, who else is attached, New session on
-//!   it, Switch host…, Update Tern when offered, and set apart Disconnect… and
-//!   Forget… Both confirm in a small sheet saying exactly what they do; Forget
-//!   also drops the host's pinned key and leaves an Undo toast that pins it
-//!   again and re-adds the host under its name.
+//!   it, Switch host…, Update Tern when offered, its Notices switch (off: it
+//!   stays quiet, `quiet_hosts`), and set apart Disconnect… and Forget… Both
+//!   confirm in a small sheet saying exactly what they do; Forget also drops
+//!   the host's pinned key and leaves an Undo toast that pins it again and
+//!   re-adds the host under its name.
 //!
 //! Either rebuilds as the hosts change ([`sync`]): a link's state, its next
 //! try, who acts there.
@@ -52,6 +54,8 @@ struct Item {
 	identity: Option<String>,
 	/// This machine.
 	local:    bool,
+	/// The hosts its machine shares, as its daemon said them.
+	shared:   Vec<crate::daemon::wire::SharedHost>,
 }
 
 impl Item {
@@ -66,6 +70,7 @@ impl Item {
 			retry_at: h.retry_at,
 			identity: h.identity.as_ref().map(ToString::to_string),
 			local: h.is_local(),
+			shared: h.shared().to_vec(),
 		})
 	}
 
@@ -177,6 +182,26 @@ fn list(app: &mut Tern) {
 		ui!(ui, rows =>
 			<div class="pf-row tn-hr-none">"No remote hosts yet. Add one by address or scan a computer's code."</div>
 		);
+	}
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		shared(app);
+		let rows = section(app, "Notices");
+		let on = app.session.settings.host_notices;
+		let ui = &mut app.ui;
+		Row::new("Connection notices")
+			.icon(Icon::Bell)
+			.title(
+				"Say when a remote host can't be reached or its connection drops; off, only its \
+				 status shows it",
+			)
+			.key("host-notices")
+			.switch(on, |app, on| {
+				app.session.settings.host_notices = on;
+				app.session.save_settings();
+				app.render();
+			})
+			.mount(ui, rows);
 	}
 	let ssh = hostview::ssh_suggestions(app);
 	if !ssh.is_empty() {
@@ -313,6 +338,41 @@ fn saved(app: &mut Tern, rows: NodeId) -> bool {
 	any
 }
 
+/// The hosts your hosts' machines saved and share, not saved here, each
+/// with Connect ([`crate::session::Session::shared_hosts`]); nothing when
+/// there are none.
+#[cfg(not(target_arch = "wasm32"))]
+fn shared(app: &mut Tern) {
+	let offered = app.session.shared_hosts();
+	if offered.is_empty() {
+		return;
+	}
+	let rows = section(app, "From your hosts");
+	for offer in offered {
+		let from = app
+			.session
+			.host(offer.from)
+			.map_or_default(|h| h.name.clone());
+		let (name, line) = (offer.name.clone(), format!("Saved on {from} · {}", offer.address));
+		let ui = &mut app.ui;
+		ui!(ui, rows =>
+			<div class="pf-row tn-hr off">
+				<span class="tn-hdot" aria-hidden="true"/>
+				<div class="tn-hr-who">
+					<div class="tn-hr-t"><span class="tn-hr-nm">{name}</span></div>
+					<div class="tn-hr-s">{line}</div>
+				</div>
+				<button class="tn-hr-act tp-press tp-btn" on:click={move |app: &mut Tern, _| {
+					if let Err(error) = app.session.add_shared_host(&offer) {
+						stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, "Could not connect", &error);
+					}
+					app.render();
+				}}>"Connect"</button>
+			</div>
+		);
+	}
+}
+
 /// The thumb-zone bar after the page's sections (`first` is one's rows),
 /// at the screen's foot: Scan code (as Settings' Pair a computer, the
 /// scanner says so where there is no camera; none in a browser tab) and the
@@ -419,6 +479,19 @@ fn page(app: &mut Tern, item: &Item) {
 			.disabled(!down)
 			.key("move-down")
 			.on_click(move |app| move_host(app, id, false))
+			.mount(ui, rows);
+		let address = item.address.clone();
+		Row::new("Notices")
+			.icon(Icon::Bell)
+			.title(format!(
+				"Say when {} can't be reached or its connection drops; off, only its status shows it",
+				item.name
+			))
+			.key("notices")
+			.switch(!app.session.host_quiet(&item.address), move |app, on| {
+				app.session.set_host_quiet(&address, !on);
+				app.render();
+			})
 			.mount(ui, rows);
 		Row::new("Disconnect…")
 			.icon(Icon::Plug)

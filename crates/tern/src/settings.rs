@@ -1434,7 +1434,23 @@ pub struct Settings {
 	#[side(host)]
 	pub tray_icon:               bool,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
+	/// Hosts stay saved either way (`daemon::remote::hosts`): off, Settings ›
+	/// Hosts lists them to connect by hand.
 	pub reconnect_hosts:         bool,
+	/// A remote host that cannot be reached, or whose connection drops,
+	/// says so in a notice; off, only its status in the host lists does. A
+	/// connection the user just asked for still says why it failed.
+	pub host_notices:            bool,
+	/// Remote hosts (`user@host:port`, as `daemon::remote::HostSpec`
+	/// prints them) whose notices stay quiet while [`Self::host_notices`]
+	/// is on, as for that setting off.
+	pub quiet_hosts:             Vec<String>,
+	/// Saved hosts (`user@host:port`) this machine keeps to itself: the
+	/// rest of its saved hosts show to the devices that connect to its
+	/// sessions, for them to connect to as well
+	/// (`daemon::wire::Request::SharedHosts`).
+	#[side(host)]
+	pub private_hosts:           Vec<String>,
 	/// Tern checks for new builds on its own, downloads them in the
 	/// background and installs a downloaded one when it quits
 	/// (`crate::update`); off, only Check for Updates asks and only Restart
@@ -1805,6 +1821,9 @@ impl Default for Settings {
 			share_sessions: true,
 			tray_icon: true,
 			reconnect_hosts: true,
+			host_notices: true,
+			quiet_hosts: Vec::new(),
+			private_hosts: Vec::new(),
 			auto_update: true,
 			crash_reports: true,
 			ask_to_move: true,

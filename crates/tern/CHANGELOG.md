@@ -17,7 +17,9 @@ versions (`src/changelog.rs`).
 
 - **Review changes**: a click on the Branch widget opens your changes over the tab, unstaged or staged: ↓ ↑ read line by line and ⌃↓ ⌃↑ change by change, on through every file
 - **nushell integration**: Tern sets up `nu` the way it does zsh, bash and fish, with nothing to configure: blocks, command lenses, the native prompt (Settings › Terminal › Prompt), the folder and window title, `ssh` and completion of `tern` commands
+- **Hosts from your computer**: after connecting to a computer from your phone, a browser or another computer, Settings › Hosts lists the hosts saved on it under From your hosts, to connect with one tap; each host's lock button in Settings › Hosts keeps it to that computer
 - **Tern-managed ovnfs**: Install ovnfs in the palette or Settings › General › ovnfs, and Tern keeps it up to date and first on PATH in its terminals, as it does for omp
+- Turn off notices about remote hosts that can't be reached or drop (Settings › Hosts › Connection notices), or quiet one host with the bell on its row; hosts stay saved with Reconnect to remote hosts off
 - Dim unfocused panes (Settings › Appearance › Panes): turn it off to keep panes and blocks without focus at full contrast
 - Resting the pointer on a link shows where it leads: URLs and ⌘-underlined paths in terminal output, and links in Markdown and agent chats
 - `TERN_ENV_CAPTURE=1` is set only in the shell Tern runs in the background to read your environment, so `.zshrc`, `.bashrc` or `config.fish` can skip what only a prompt needs, such as unlocking an SSH agent with a PIN
@@ -25,6 +27,10 @@ versions (`src/changelog.rs`).
 - Disconnect a remote host from the host switcher (⌃⌘H, Ctrl+Shift+J on PCs): hover or select its row and press × or ⇧⌘⌫ (Ctrl+Shift+Backspace)
 - Plugin and theme CSS supports `float` and `clear`: floated elements sit at the left or right and text wraps around them
 - Plugins: a plugin's host half can offer widget bar widgets with `tern.chrome.widget`, shown in every window attached to that host, remote windows included
+
+#### iOS & Android
+
+- The Hosts page lists your saved hosts that aren't connected, and the hosts your computers share, to connect with a tap
 
 ### Changed
 

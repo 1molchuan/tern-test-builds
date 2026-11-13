@@ -134,6 +134,7 @@ mod put;
 mod recordings;
 mod replay;
 mod restart;
+mod shared_hosts;
 mod sqlite;
 mod tray;
 mod watch;
@@ -3039,6 +3040,7 @@ impl Daemon {
 			},
 			Request::NativePrompt(on) => self.native_prompt = on,
 			Request::HostSettings { patch } => self.host_settings(from, patch.as_deref()),
+			Request::SharedHosts => self.shared_hosts(from),
 			Request::Surfaces {
 				enabled,
 				dark,
@@ -4823,6 +4825,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Lenses { .. } => "lenses",
 		Request::NativePrompt(_) => "native_prompt",
 		Request::HostSettings { .. } => "host_settings",
+		Request::SharedHosts => "shared_hosts",
 		Request::SetKeepOpen { .. } => "set_keep_open",
 		Request::Inspect { .. } => "inspect",
 		Request::Process { .. } => "process",

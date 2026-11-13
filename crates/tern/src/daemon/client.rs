@@ -337,6 +337,9 @@ pub enum Update {
 		/// Why the patch did not apply.
 		error:    String,
 	},
+	/// The hosts the daemon's machine saved and shares, after a
+	/// [`Client::shared_hosts`].
+	SharedHosts(Vec<wire::SharedHost>),
 	/// The daemon's plugin catalog (JSON) after a reload of `plugin` (empty:
 	/// all of them).
 	Plugins {
@@ -1872,6 +1875,7 @@ impl Shared {
 			| Update::Show(_)
 			| Update::Plugins { .. }
 			| Update::HostSettings { .. }
+			| Update::SharedHosts(_)
 			| Update::LensView { .. }
 			| Update::Effects(_)
 			| Update::Widgets(_)
@@ -2073,6 +2077,7 @@ impl Shared {
 			Reply::HostSettings { settings, error } => {
 				self.push(Update::HostSettings { settings, error });
 			},
+			Reply::SharedHosts(hosts) => self.push(Update::SharedHosts(hosts)),
 			Reply::Inspect { id, .. }
 			| Reply::Process { id, .. }
 			| Reply::Put { id, .. }
@@ -3754,6 +3759,17 @@ impl Client {
 		let runs = self.shared.level.load(Ordering::Relaxed) >= wire::HOST_SETTINGS_LEVEL;
 		if runs {
 			self.shared.send(&Request::HostSettings { patch });
+		}
+		runs
+	}
+
+	/// Asks for the hosts the daemon's machine saved and shares; they
+	/// arrive as [`Update::SharedHosts`]. False (nothing sent) when the
+	/// daemon is older than [`wire::SHARED_HOSTS_LEVEL`].
+	pub fn shared_hosts(&self) -> bool {
+		let runs = self.shared.level.load(Ordering::Relaxed) >= wire::SHARED_HOSTS_LEVEL;
+		if runs {
+			self.shared.send(&Request::SharedHosts);
 		}
 		runs
 	}

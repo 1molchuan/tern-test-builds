@@ -59,6 +59,7 @@ use crate::daemon::{
 	client::{Client, GitLink, LinkState},
 	identity::Identity,
 	remote::{Service, Upgrade},
+	wire::SharedHost,
 };
 
 /// The longest wait between two tries to close a window on a remote host
@@ -338,6 +339,14 @@ pub struct Host {
 	/// Its own host preferences, once the Settings screen asked for them
 	/// (remote hosts; [`Session::ask_host_prefs`]).
 	pub prefs:            Option<super::host_prefs::HostPrefs>,
+	/// The hosts its machine saved and shares, as its daemon last said
+	/// them (remote hosts; [`Session::shared_hosts`]).
+	pub(super) shared:    Vec<SharedHost>,
+	/// The user asked for its current connection attempt (added it,
+	/// Retry, trusted its key): a failure says why even when its notices
+	/// are off ([`Session::host_notices`]). Taken as the attempt ends.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) asked:     bool,
 }
 
 /// What to show once a host attaches.
@@ -390,6 +399,9 @@ impl Host {
 			settable: false,
 			staged: None,
 			prefs: None,
+			shared: Vec::new(),
+			#[cfg(not(target_arch = "wasm32"))]
+			asked: false,
 		}
 	}
 
@@ -417,6 +429,12 @@ impl Host {
 		self.service()?.upgrade(crate::VERSION)
 	}
 
+	/// The hosts its machine saved and shares, as its daemon last said them
+	/// (none for this machine).
+	pub fn shared(&self) -> &[SharedHost] {
+		&self.shared
+	}
+
 	/// Its address (`user@host:port`), empty for this machine.
 	pub fn address(&self) -> &str {
 		match &self.kind {
@@ -436,6 +454,19 @@ pub(super) struct Shown {
 	pub space: u64,
 	/// The tab (daemon id).
 	pub tab:   Option<u64>,
+}
+
+/// A host another host's machine saved and shares, for this window to
+/// connect to as well ([`Session::shared_hosts`]).
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Offered {
+	/// The remote host whose machine shares it.
+	pub from:    HostId,
+	/// Its address (`user@host:port`).
+	pub address: String,
+	/// What that machine calls it, else its host name.
+	pub name:    String,
 }
 
 /// Remote hosts to reconnect to at the next wake (a relaunch).
@@ -618,6 +649,59 @@ impl Session {
 	/// Host `id`, mutably.
 	pub(super) fn host_mut(&mut self, id: HostId) -> Option<&mut Host> {
 		self.hosts.iter_mut().find(|h| h.id == id)
+	}
+
+	/// Whether remote host `address` says in a notice that it cannot be
+	/// reached or that its connection dropped: the `host_notices` setting
+	/// on, and the host not quieted ([`Self::host_quiet`]).
+	pub fn host_notices(&self, address: &str) -> bool {
+		self.settings.host_notices && !self.host_quiet(address)
+	}
+
+	/// Whether remote host `address`'s notices are quieted (the
+	/// `quiet_hosts` setting).
+	pub fn host_quiet(&self, address: &str) -> bool {
+		self.settings.quiet_hosts.iter().any(|q| q == address)
+	}
+
+	/// Quiets remote host `address`'s notices (`quiet`) or lets them show
+	/// again, and saves the settings.
+	pub fn set_host_quiet(&mut self, address: &str, quiet: bool) {
+		if set_listed(&mut self.settings.quiet_hosts, address, quiet) {
+			self.save_settings();
+		}
+	}
+
+	/// Whether saved host `address` stays private to this machine: the
+	/// devices that connect here are not offered it (the `private_hosts`
+	/// setting).
+	pub fn host_private(&self, address: &str) -> bool {
+		self.settings.private_hosts.iter().any(|p| p == address)
+	}
+
+	/// Keeps saved host `address` private to this machine (`private`) or
+	/// shares it again with the devices that connect here, and saves the
+	/// settings.
+	pub fn set_host_private(&mut self, address: &str, private: bool) {
+		if set_listed(&mut self.settings.private_hosts, address, private) {
+			self.save_settings();
+		}
+	}
+
+	/// Has host `id`'s machine share `hosts` as if its daemon said them
+	/// (automation: an in-process daemon shares nothing of its own).
+	pub fn set_host_shared(&mut self, id: HostId, hosts: Vec<SharedHost>) {
+		self.hear_shared_hosts(id, hosts);
+	}
+
+	/// Host `id`'s daemon said the hosts its machine saved and shares.
+	pub(super) fn hear_shared_hosts(&mut self, id: HostId, hosts: Vec<SharedHost>) {
+		if let Some(host) = self.host_mut(id).filter(|h| !h.is_local())
+			&& host.shared != hosts
+		{
+			host.shared = hosts;
+			self.touch();
+		}
 	}
 
 	/// Opens remote host `id`'s first session at `start` (a kicked-off
@@ -901,6 +985,19 @@ impl Session {
 	}
 }
 
+/// Puts `item` in `list` (`on`) or takes it out; whether `list` changed.
+fn set_listed(list: &mut Vec<String>, item: &str, on: bool) -> bool {
+	let at = list.iter().position(|i| i == item);
+	match (at, on) {
+		(None, true) => list.push(item.to_owned()),
+		(Some(at), false) => {
+			list.remove(at);
+		},
+		_ => return false,
+	}
+	true
+}
+
 /// Holds what is typed into `host`'s panes while its link is lost (stalled,
 /// reconnecting or failed: the views count it and offer to drop it), and
 /// sends it once the link is back.
@@ -1003,6 +1100,21 @@ impl Session {
 	/// # Errors
 	/// When the address does not parse, or every host slot is taken.
 	pub fn add_host(&mut self, address: &str) -> Result<HostId, String> {
+		self.add_named(address, None)
+	}
+
+	/// Connects to host `offered`, which another host's machine shares
+	/// ([`Self::shared_hosts`]), as [`Self::add_host`] does; it keeps the
+	/// name that machine gave it, saved with it once it attaches.
+	///
+	/// # Errors
+	/// When the address does not parse, or every host slot is taken.
+	pub fn add_shared_host(&mut self, offered: &Offered) -> Result<HostId, String> {
+		self.add_named(&offered.address, Some(offered.name.clone()))
+	}
+
+	/// [`Self::add_host`], called `name` unless the hosts file names it.
+	fn add_named(&mut self, address: &str, name: Option<String>) -> Result<HostId, String> {
 		let spec = parse(address)?;
 		let address = spec.to_string();
 		if let Some(host) = self.hosts.iter().find(|h| h.address() == address) {
@@ -1011,10 +1123,50 @@ impl Session {
 			self.switch_host(id);
 			return Ok(id);
 		}
-		let name = remote::saved_name(&spec);
+		let name = remote::saved_name(&spec).or(name);
 		let id = self.register_host(spec, name, Some(Show::Saved))?;
-		self.connect_host(id);
+		self.connect_asked(id);
 		Ok(id)
+	}
+
+	/// The hosts the machines of the remote hosts in the window saved and
+	/// share, but those saved here or in the window already: each once, by
+	/// the first host offering it, in their order.
+	pub fn shared_hosts(&self) -> Vec<Offered> {
+		let saved: Vec<String> = if self.ephemeral {
+			Vec::new()
+		} else {
+			remote::hosts().iter().map(|h| h.spec.to_string()).collect()
+		};
+		let mut offered: Vec<Offered> = Vec::new();
+		for host in self.hosts.iter().filter(|h| !h.is_local()) {
+			for shared in &host.shared {
+				let Ok(spec) = shared.address.parse::<HostSpec>() else {
+					continue;
+				};
+				let address = spec.to_string();
+				let known = saved.contains(&address)
+					|| self.hosts.iter().any(|h| h.address() == address)
+					|| offered.iter().any(|o| o.address == address);
+				if !known {
+					offered.push(Offered {
+						from: host.id,
+						name: shared.name.clone().unwrap_or_else(|| spec.name()),
+						address,
+					});
+				}
+			}
+		}
+		offered
+	}
+
+	/// [`Self::connect_host`] on the user's word: its failure says why
+	/// whatever the host's notices ([`Host::asked`]).
+	fn connect_asked(&mut self, id: HostId) {
+		if let Some(host) = self.host_mut(id) {
+			host.asked = true;
+		}
+		self.connect_host(id);
 	}
 
 	/// Pairs with the host a "Connect from mobile" code names (the phone's
@@ -1085,6 +1237,7 @@ impl Session {
 		};
 		host.state = HostState::Connecting;
 		host.settable = false;
+		host.asked = true;
 		let tx = self.attempts.tx.clone();
 		let wake = self.wake.clone();
 		let options = remote::Options {
@@ -1254,6 +1407,8 @@ impl Session {
 			settable: false,
 			staged: None,
 			prefs: None,
+			shared: Vec::new(),
+			asked: false,
 		});
 		self.touch();
 		Ok(id)
@@ -1364,7 +1519,7 @@ impl Session {
 			self.touch();
 			return;
 		}
-		self.connect_host(id);
+		self.connect_asked(id);
 	}
 
 	/// Connects to host `id` again: a failed one afresh, one whose link is
@@ -1375,7 +1530,7 @@ impl Session {
 			return;
 		};
 		if matches!(host.state, HostState::Failed(_)) {
-			self.connect_host(id);
+			self.connect_asked(id);
 		} else if host.state.retryable()
 			&& let Some(client) = &host.client
 		{
@@ -1825,6 +1980,10 @@ impl Session {
 			match result {
 				Ok((client, welcome)) => {
 					let first = self.host(host).is_some_and(|h| h.show == Some(Show::Saved));
+					// A name it came with (a shared host's) is saved with it.
+					let named = self
+						.host(host)
+						.and_then(|h| h.named.then(|| h.name.clone()));
 					self.attach_host(host, client, welcome);
 					self.name_by_identity(host);
 					// iOS runs nothing locally: its placeholder session (a pane
@@ -1837,8 +1996,9 @@ impl Session {
 					if first
 						&& !self.ephemeral
 						&& let Some(spec) = self.host(host).and_then(|h| h.spec.clone())
-						&& let Err(error) = remote::add_host(&spec)
-					{
+						&& let Err(error) = remote::add_host(&spec).and_then(|()| {
+							named.map_or(Ok(()), |name| remote::rename_host(&spec, Some(&name)))
+						}) {
 						tracing::warn!(host, error = %error, "cannot remember remote host");
 						self.toasts.push(Toast {
 							level: stencil_kit::ToastLevel::Error,
@@ -1897,6 +2057,10 @@ impl Session {
 							settable && h.spec.as_ref().is_some_and(|s| s.endpoint_id().is_none());
 					}
 				},
+			}
+			// The attempt the user asked for is over, whichever way.
+			if let Some(h) = self.host_mut(host) {
+				h.asked = false;
 			}
 		}
 		if changed {
@@ -2055,7 +2219,13 @@ fn host_failed(session: &mut Session, id: HostId, error: String) {
 		return;
 	};
 	host.state = HostState::Failed(error.clone());
+	let asked = std::mem::take(&mut host.asked);
 	let name = host.name.clone();
+	let address = host.address().to_owned();
+	if !asked && !session.host_notices(&address) {
+		session.touch();
+		return;
+	}
 	session.toasts.push(Toast {
 		level: stencil_kit::ToastLevel::Error,
 		text:  format!("Could not connect to {name}"),
@@ -2067,6 +2237,97 @@ fn host_failed(session: &mut Session, id: HostId, error: String) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// A host that cannot be reached says so unless its notices are off
+	/// (all hosts', or that one's); a connection the user asked for says
+	/// why it failed either way, once.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn unreachable_hosts_stay_quiet_unless_the_user_asked() {
+		let mut s =
+			Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
+		let unreachable = || {
+			ConnectError::Unreachable(remote::Unreachable {
+				ways:    Vec::new(),
+				timeout: Some(Duration::from_secs(10)),
+				why:     String::from("timed out"),
+			})
+		};
+		// Returns whether a failed attempt on `host` left a notice.
+		let fail = |s: &mut Session, host: HostId| {
+			s.toasts.clear();
+			s.attempts
+				.tx
+				.send(Attempt::Finished { host, result: Err(unreachable()) })
+				.expect("sent");
+			assert!(s.poll_attempts(), "the attempt landed");
+			assert!(matches!(s.host(host).expect("the host").state, HostState::Failed(_)));
+			!s.toasts.is_empty()
+		};
+		let loud = s.stage_host("me@loud").expect("a host");
+		let quiet = s.stage_host("me@quiet").expect("a host");
+		s.set_host_quiet("me@quiet", true);
+		assert!(fail(&mut s, loud), "notices are on");
+		assert!(!fail(&mut s, quiet), "this host's notices are quiet");
+
+		s.host_mut(quiet).expect("the host").asked = true;
+		assert!(fail(&mut s, quiet), "the user asked for this attempt");
+		assert!(!fail(&mut s, quiet), "the next one is the host's own again");
+
+		s.set_host_quiet("me@quiet", false);
+		s.settings.host_notices = false;
+		assert!(!fail(&mut s, loud), "every host's notices are off");
+		assert!(!fail(&mut s, quiet), "every host's notices are off");
+		s.host_mut(loud).expect("the host").asked = true;
+		assert!(fail(&mut s, loud), "the user asked for this attempt");
+	}
+
+	/// The hosts a host's machine shares are offered once each, by the
+	/// first host sharing them and under the name it gave, but not those
+	/// saved here or in the window already.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn shared_hosts_leave_out_those_saved_or_shown_here() {
+		let dir = tempfile::tempdir().expect("a config directory");
+		// SAFETY: nextest runs each test in a process of its own; nothing
+		// else reads the environment here.
+		unsafe { std::env::set_var(crate::settings::CONFIG_DIR_ENV, dir.path()) };
+		std::fs::write(dir.path().join("hosts"), "me@alpha\n").expect("a hosts file");
+		let mut s =
+			Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
+		s.ephemeral = false;
+		let desk = s.stage_host("me@desk").expect("a host");
+		let laptop = s.stage_host("me@laptop").expect("a host");
+		let host = |address: &str, name: Option<&str>| SharedHost {
+			address: address.to_owned(),
+			name:    name.map(str::to_owned),
+		};
+		s.hear_shared_hosts(desk, vec![
+			host("me@alpha", Some("Alpha")),
+			host("me@laptop", None),
+			host("root@gamma:9000", Some("Gamma")),
+			host("not a host", None),
+			host("me@delta:8376", None),
+		]);
+		s.hear_shared_hosts(laptop, vec![host("me@delta", Some("Delta")), host("me@desk", None)]);
+		s.hear_shared_hosts(LOCAL, vec![host("me@local-only", None)]);
+		assert_eq!(s.shared_hosts(), [
+			Offered {
+				from:    desk,
+				address: String::from("root@gamma:9000"),
+				name:    String::from("Gamma"),
+			},
+			Offered {
+				from:    desk,
+				address: String::from("me@delta"),
+				name:    String::from("delta"),
+			},
+		]);
+		// Saved here since: no longer offered.
+		remote::add_host(&"me@delta".parse().expect("a spec")).expect("saved");
+		let left: Vec<String> = s.shared_hosts().into_iter().map(|o| o.address).collect();
+		assert_eq!(left, ["root@gamma:9000"]);
+	}
 
 	/// Retry on a remote pane whose host this window has no connection to
 	/// is the host's to answer: the pane is not restarted (which would only

@@ -140,6 +140,10 @@ pub enum Remote {
 	/// 80 ms.
 	#[op("remote rtt {name} {ms}")]
 	Rtt(String, u64),
+	/// Has a host's machine share saved hosts at these addresses, as its
+	/// daemon would say them: Settings › Hosts offers those not saved here.
+	#[op("remote shares {name} {addresses...}")]
+	Shares(String, Names),
 	/// Gives a host back its link's own round trip.
 	#[op("remote rtt {name} off")]
 	RttOff(String),
@@ -474,6 +478,17 @@ impl Remote {
 			Self::RttOff(name) => {
 				let id = host(app, name)?;
 				app.session.set_host_rtt(id, None);
+			},
+			Self::Shares(name, Names(addresses)) => {
+				let id = host(app, name)?;
+				let shared = addresses
+					.iter()
+					.map(|address| crate::daemon::wire::SharedHost {
+						address: address.clone(),
+						name:    None,
+					})
+					.collect();
+				app.session.set_host_shared(id, shared);
 			},
 			Self::Hold(name) => {
 				let id = host(app, name)?;

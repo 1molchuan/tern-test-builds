@@ -739,6 +739,9 @@ message Request {
     uint64 pane = 1;
     repeated string ids = 2;
   }
+  // The hosts this machine saved and shares with the devices that connect
+  // to it (level 54), answered by `Reply.SharedHosts`. Windows only.
+  message SharedHosts {}
 
   oneof kind {
     Hello hello = 1;
@@ -833,6 +836,8 @@ message Request {
     PushGrant push_grant = 67;
     PushRevoke push_revoke = 68;
     Presence presence = 69;
+    // Level 54.
+    SharedHosts shared_hosts = 70;
   }
   reserved 23, 29;
 }
@@ -1503,6 +1508,19 @@ message Reply {
     bool opaque = 6;
     bytes pixels = 7;
   }
+  // The answer to `Request.SharedHosts` (level 54): the machine's saved
+  // hosts, in its order, but those it keeps to itself (its
+  // `private_hosts` setting). No keys or secrets: a device connecting to
+  // one pins its key and logs in on its own.
+  message SharedHosts {
+    // One saved host: its address (`user@host:port` or
+    // `user@<endpoint id>`) and the display name the machine gave it.
+    message Host {
+      string address = 1;
+      optional string name = 2;
+    }
+    repeated Host hosts = 1;
+  }
 
   oneof kind {
     Welcome welcome = 1;
@@ -1586,6 +1604,8 @@ message Reply {
     PushGrant push_grant = 56;
     // Level 53.
     Widgets widgets = 57;
+    // Level 54.
+    SharedHosts shared_hosts = 58;
   }
   reserved 17, 21;
 }

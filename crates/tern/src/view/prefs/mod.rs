@@ -565,11 +565,12 @@ impl PrefsApp for Tern {
 				(
 					h.id,
 					format!(
-						"{} {:?} {:?} {:?} {update:?}",
+						"{} {:?} {:?} {:?} {update:?} {:?}",
 						h.address(),
 						h.state,
 						h.identity.as_ref().map(ToString::to_string),
 						h.service(),
+						h.shared(),
 					),
 				)
 			})

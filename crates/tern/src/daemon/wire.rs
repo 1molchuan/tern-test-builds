@@ -132,13 +132,20 @@ use crate::{
 /// 53: windows hear the widgets the daemon's plugins' host halves offer the
 /// widget bar, after the welcome and whenever they change
 /// ([`Reply::Widgets`]).
+/// 54: windows ask for the hosts the machine saved and shares
+/// ([`Request::SharedHosts`], [`Reply::SharedHosts`],
+/// [`SHARED_HOSTS_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 53;
+pub const VERSION: u32 = 54;
+
+/// The first level whose daemons answer [`Request::SharedHosts`]; an older
+/// one ignores it, so a window asks only daemons from here on.
+pub const SHARED_HOSTS_LEVEL: u32 = 54;
 
 /// The first level whose windows show the quick terminal for
 /// [`Show::Quick`], and whose daemons keep the quick terminal's window key
@@ -923,6 +930,21 @@ pub enum Request {
 		/// Its app is in front.
 		active: bool,
 	},
+	/// The hosts the machine saved and shares with the devices that connect
+	/// to it ([`SHARED_HOSTS_LEVEL`]), answered by [`Reply::SharedHosts`].
+	/// Windows only.
+	SharedHosts,
+}
+
+/// A host a machine saved and shares ([`Reply::SharedHosts`]): where it is
+/// and what the machine calls it. No key or secret goes with it: a device
+/// connecting to it pins its key and logs in on its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharedHost {
+	/// Its address (`user@host:port` or `user@<endpoint id>`).
+	pub address: String,
+	/// The display name the machine gave it, if any.
+	pub name:    Option<String>,
 }
 
 /// What became of a request to stop the daemon ([`Request::Shutdown`],
@@ -2097,6 +2119,10 @@ pub enum Reply {
 		/// Why the daemon does not keep the grant; `None`: it does.
 		error: Option<String>,
 	},
+	/// The answer to [`Request::SharedHosts`]: the machine's saved hosts in
+	/// its order, but those it keeps to itself
+	/// ([`crate::settings::Settings::private_hosts`]).
+	SharedHosts(Vec<SharedHost>),
 	/// The answer to [`Request::HostSettings`]: the machine's host
 	/// preferences after the patch, if any.
 	HostSettings {
@@ -3537,6 +3563,7 @@ impl From<&Request> for pb::Request {
 				Kind::PushRevoke(request::PushRevoke { grant: grant.clone() })
 			},
 			&Request::Presence { active } => Kind::Presence(request::Presence { active }),
+			Request::SharedHosts => Kind::SharedHosts(request::SharedHosts {}),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -3701,6 +3728,7 @@ impl TryFrom<pb::Request> for Request {
 			},
 			Kind::PushRevoke(m) => Self::PushRevoke { grant: m.grant },
 			Kind::Presence(m) => Self::Presence { active: m.active },
+			Kind::SharedHosts(_) => Self::SharedHosts,
 		})
 	}
 }
@@ -3921,6 +3949,15 @@ impl From<&Reply> for pb::Reply {
 			Reply::PushGrant { id, error } => {
 				Kind::PushGrant(reply::PushGrant { id: *id, error: error.clone() })
 			},
+			Reply::SharedHosts(hosts) => Kind::SharedHosts(reply::SharedHosts {
+				hosts: hosts
+					.iter()
+					.map(|h| reply::shared_hosts::Host {
+						address: h.address.clone(),
+						name:    h.name.clone(),
+					})
+					.collect(),
+			}),
 			&Reply::Synced { pane, seq, lines, replayed, gone, generation } => {
 				Kind::Synced(reply::Synced { pane, seq, lines, replayed, gone, generation })
 			},
@@ -4052,6 +4089,12 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Show(m) => Self::Show(show_of(m.what)?),
 			Kind::Shown(m) => Self::Shown { id: m.id, window: m.window },
 			Kind::PushGrant(m) => Self::PushGrant { id: m.id, error: m.error },
+			Kind::SharedHosts(m) => Self::SharedHosts(
+				m.hosts
+					.into_iter()
+					.map(|h| SharedHost { address: h.address, name: h.name })
+					.collect(),
+			),
 			Kind::Synced(m) => Self::Synced {
 				pane:       m.pane,
 				seq:        m.seq,
@@ -4651,6 +4694,7 @@ mod tests {
 			Request::PushRevoke { grant: String::from("EBESExQVFhcYGRobHB0eHw") },
 			Request::Presence { active: true },
 			Request::Presence { active: false },
+			Request::SharedHosts,
 		];
 		for message in requests {
 			let mut stream = Vec::new();
@@ -4720,6 +4764,14 @@ mod tests {
 			},
 			Reply::PushGrant { id: 9, error: None },
 			Reply::PushGrant { id: 9, error: Some(String::from("only a paired phone may")) },
+			Reply::SharedHosts(Vec::new()),
+			Reply::SharedHosts(vec![
+				SharedHost { address: String::from("me@devbox:8376"), name: None },
+				SharedHost {
+					address: String::from("root@ci.lan:9000"),
+					name:    Some(String::from("Build box")),
+				},
+			]),
 			Reply::Attention(Summary::default()),
 			Reply::Attention(Summary {
 				panes:    vec![
