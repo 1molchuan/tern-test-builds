@@ -152,8 +152,8 @@ const NOWHERE: Outside = Outside {
 	unlink:  |_, _| {},
 	survey:  |_| None,
 	running: || Box::new(|_| false),
-	on_path: || Some(false),
-	version: |_| None,
+	on_path: |_| Some(false),
+	version: |_, _| None,
 };
 
 /// An executable's bytes, `size` of them seeded by `seed`.
@@ -166,7 +166,7 @@ fn build(seed: u8, size: usize) -> Vec<u8> {
 /// A temporary root Tern manages.
 fn managed() -> (tempfile::TempDir, Root) {
 	let tmp = tempfile::tempdir().expect("tmp");
-	let root = Root::at(tmp.path().join("omp"));
+	let root = Root::at(&OMP, tmp.path().join("omp"));
 	root.update(|state| state.managed = true).expect("state");
 	(tmp, root)
 }
@@ -240,7 +240,7 @@ fn a_version_with_build_metadata_is_named_intact() {
 	// build to patch from.
 	let stub = Stub::start();
 	stub.publish("18.9.1", &build(1, 64), None);
-	latest(&stub.base, update::target(), Some("18.9.0+b5")).expect("latest");
+	latest(&OMP, &stub.base, update::target(), Some("18.9.0+b5")).expect("latest");
 	assert_eq!(
 		stub.asked.lock().last().cloned(),
 		Some(format!("{}?channel=stable&from_version=18.9.0%2Bb5", latest_path()))
@@ -367,7 +367,7 @@ fn a_pinned_version_installs_beside_the_managed_one_without_moving_bin() {
 fn a_pinned_version_becomes_bin_omp_where_nothing_is_managed() {
 	let stub = Stub::start();
 	let tmp = tempfile::tempdir().expect("tmp");
-	let root = Root::at(tmp.path().join("omp"));
+	let root = Root::at(&OMP, tmp.path().join("omp"));
 	let pinned = build(3, 1536);
 	stub.publish_version("18.9.4", &pinned);
 	let file = pin(&root, &stub.base, update::target(), "18.9.4").expect("pin");
@@ -392,7 +392,7 @@ fn a_pinned_version_becomes_bin_omp_where_nothing_is_managed() {
 fn a_pinned_version_without_a_build_fails_and_changes_nothing() {
 	let stub = Stub::start();
 	let tmp = tempfile::tempdir().expect("tmp");
-	let root = Root::at(tmp.path().join("omp"));
+	let root = Root::at(&OMP, tmp.path().join("omp"));
 	let error = pin(&root, &stub.base, update::target(), "18.9.4").expect_err("no build");
 	assert!(error.contains("18.9.4"), "{error}");
 	assert!(!root.command().exists());
@@ -421,7 +421,7 @@ fn nothing_published_is_a_state_not_a_failure() {
 	let stub = Stub::start();
 	let (_tmp, root) = managed();
 	stub.route(&latest_path(), 404, br#"{"error":"no_build"}"#.to_vec());
-	assert_eq!(latest(&stub.base, update::target(), None), Ok(None));
+	assert_eq!(latest(&OMP, &stub.base, update::target(), None), Ok(None));
 	check_once(&root, &stub).expect("no build is no failure");
 	let state = root.load();
 	assert!(state.no_build && state.managed && state.installed.is_none());
@@ -438,7 +438,7 @@ fn nothing_published_is_a_state_not_a_failure() {
 fn a_check_does_nothing_unless_tern_manages_omp() {
 	let stub = Stub::start();
 	let tmp = tempfile::tempdir().expect("tmp");
-	let root = Root::at(tmp.path().join("omp"));
+	let root = Root::at(&OMP, tmp.path().join("omp"));
 	stub.publish("18.9.0", &build(1, 100), None);
 	check_once(&root, &stub).expect("check");
 	assert!(stub.asked.lock().is_empty());
@@ -448,7 +448,7 @@ fn a_check_does_nothing_unless_tern_manages_omp() {
 #[test]
 fn pruning_keeps_the_newest_the_current_and_the_running() {
 	let tmp = tempfile::tempdir().expect("tmp");
-	let root = Root::at(tmp.path().join("omp"));
+	let root = Root::at(&OMP, tmp.path().join("omp"));
 	let versions = root.dir().join("versions");
 	fs::create_dir_all(&versions).expect("versions");
 	for name in ["17.0.0", "17.5.0", "18.1.0", "18.2.0", "18.10.0", "18.9.0", ".18.11.0.part-1"] {
@@ -493,26 +493,32 @@ fn stopping_removes_what_tern_made_and_nothing_else() {
 }
 
 #[test]
-fn a_pane_gets_the_bin_folder_first_on_path_once() {
-	let bin = Path::new("/data/Tern/omp/bin");
+fn a_pane_gets_each_bin_folder_first_on_path_once() {
+	let bins = [PathBuf::from("/data/Tern/omp/bin"), PathBuf::from("/data/Tern/ovnfs/bin")];
 	let base = vec![
 		(String::from("HOME"), String::from("/home/me")),
 		(String::from("PATH"), String::from("/usr/bin:/data/Tern/omp/bin:/bin")),
 	];
 	let mut env = vec![(String::from("TERN_PANE"), String::from("7"))];
-	path_first(&mut env, Some(&base), bin);
+	path_first(&mut env, Some(&base), &bins);
 	let get = |env: &[(String, String)], key: &str| {
 		env.iter()
 			.rev()
 			.find(|(k, _)| k == key)
 			.map(|(_, v)| v.clone())
 	};
-	assert_eq!(get(&env, "PATH").as_deref(), Some("/data/Tern/omp/bin:/usr/bin:/bin"));
-	assert_eq!(get(&env, stencil_term::PATH_PREPEND_ENV).as_deref(), Some("/data/Tern/omp/bin"));
+	assert_eq!(
+		get(&env, "PATH").as_deref(),
+		Some("/data/Tern/omp/bin:/data/Tern/ovnfs/bin:/usr/bin:/bin")
+	);
+	assert_eq!(
+		get(&env, stencil_term::PATH_PREPEND_ENV).as_deref(),
+		Some("/data/Tern/omp/bin:/data/Tern/ovnfs/bin")
+	);
 	assert_eq!(get(&env, "TERN_PANE").as_deref(), Some("7"));
-	// A spawn's own PATH (a plugin's filter) is the one kept, with it first.
+	// A spawn's own PATH (a plugin's filter) is the one kept, with them first.
 	let mut env = vec![(String::from("PATH"), String::from("/opt/x/bin"))];
-	path_first(&mut env, Some(&base), bin);
+	path_first(&mut env, Some(&base), &bins[..1]);
 	assert_eq!(get(&env, "PATH").as_deref(), Some("/data/Tern/omp/bin:/opt/x/bin"));
 	assert_eq!(env.iter().filter(|(k, _)| k == "PATH").count(), 1);
 }
@@ -521,7 +527,7 @@ fn a_pane_gets_the_bin_folder_first_on_path_once() {
 fn the_link_goes_first_where_it_can_and_never_over_anything_else() {
 	let tmp = tempfile::tempdir().expect("tmp");
 	let home = tmp.path().join("home");
-	let root = Root::at(home.join("Library/Application Support/Tern/omp"));
+	let root = Root::at(&OMP, home.join("Library/Application Support/Tern/omp"));
 	fs::create_dir_all(root.bin()).expect("bin");
 	symlink("../versions/18.9.0", root.command()).expect("bin/omp");
 	fs::create_dir_all(root.dir().join("versions")).expect("versions");
@@ -581,7 +587,7 @@ fn the_link_goes_first_where_it_can_and_never_over_anything_else() {
 fn a_store_install_is_reported_and_left_alone() {
 	let tmp = tempfile::tempdir().expect("tmp");
 	let home = tmp.path().join("home");
-	let root = Root::at(home.join("tern/omp"));
+	let root = Root::at(&OMP, home.join("tern/omp"));
 	fs::create_dir_all(root.bin()).expect("bin");
 	fs::write(root.command(), "omp").expect("omp");
 	let profile = home.join(".nix-profile/bin");
@@ -630,7 +636,7 @@ fn a_source_checkout_is_told_from_installs() {
 	assert_eq!(global::checkout(&file(&home.join(".local/bin/omp")), &home), None);
 
 	// What the window sees: bun's link to the checkout's script comes first.
-	let root = Root::at(home.join("tern/omp"));
+	let root = Root::at(&OMP, home.join("tern/omp"));
 	let bun = home.join(".bun/bin");
 	fs::create_dir_all(&bun).expect("bun");
 	symlink(&script, bun.join("omp")).expect("bun link");
@@ -763,11 +769,11 @@ fn omp_is_offered_once_by_what_the_login_path_runs() {
 			.into_string()
 			.expect("utf-8")
 	};
-	assert!(!global::any_on(&path(&[&empty])));
-	assert!(global::any_on(&path(&[&empty, &bun])), "the checkout's omp counts");
+	assert!(!global::any_on(&path(&[&empty]), OMP.exe));
+	assert!(global::any_on(&path(&[&empty, &bun]), OMP.exe), "the checkout's omp counts");
 
 	// Claimed: recorded before the window shows it, and never again.
-	let root = Root::at(base.join("tern/omp"));
+	let root = Root::at(&OMP, base.join("tern/omp"));
 	let mise = found(Origin::Mise);
 	assert_eq!(claim_offer(&root, Some(true), Some(&mise)), Some(OfferKind::Takeover(Source::Mise)));
 	assert!(root.load().offered);
@@ -786,7 +792,7 @@ fn omp_is_offered_once_by_what_the_login_path_runs() {
 #[test]
 fn a_window_reports_the_offer_once_when_it_claims_it() {
 	let tmp = tempfile::tempdir().expect("tmp");
-	let root = Root::at(tmp.path().join("omp"));
+	let root = Root::at(&OMP, tmp.path().join("omp"));
 	let start = |root: &Root| {
 		let (jobs, rx) = flume::unbounded::<Job>();
 		let (tx, events) = flume::unbounded();
@@ -838,9 +844,9 @@ fn beside(path: &Path, ext: &str) -> PathBuf {
 /// As [`NOWHERE`], but another omp's `--version` prints what
 /// `<file>.version` holds, and leaves `<file>.asked` to show it ran.
 const TAKEOVER: Outside = Outside {
-	version: |file| {
+	version: |tool, file| {
 		fs::write(beside(file, "asked"), "").ok()?;
-		version_in(&fs::read(beside(file, "version")).ok()?)
+		(tool.version_in)(&fs::read(beside(file, "version")).ok()?)
 	},
 	..NOWHERE
 };
@@ -1080,7 +1086,7 @@ fn a_missing_local_bin_is_made_and_linked_once_the_login_path_has_it() {
 	let tmp = tempfile::tempdir().expect("tmp");
 	let at = |name: &str| {
 		let home = tmp.path().join(name);
-		let root = Root::at(home.join("tern/omp"));
+		let root = Root::at(&OMP, home.join("tern/omp"));
 		fs::create_dir_all(root.bin()).expect("bin");
 		fs::write(root.command(), "omp").expect("omp");
 		(home.join(".local/bin"), home, root)
@@ -1127,7 +1133,7 @@ fn a_folder_twice_on_path_hides_no_other_omp() {
 	let home = fs::canonicalize(tmp.path())
 		.expect("canonical")
 		.join("home");
-	let root = Root::at(home.join("tern/omp"));
+	let root = Root::at(&OMP, home.join("tern/omp"));
 	fs::create_dir_all(root.bin()).expect("bin");
 	fs::write(root.command(), "omp").expect("omp");
 	let local = home.join(".local/bin");
@@ -1151,4 +1157,98 @@ fn a_folder_twice_on_path_hides_no_other_omp() {
 		assert_eq!(linked.link, Some(local.join("omp")));
 		assert_eq!(linked.other.map(|o| o.path), Some(mise.join("omp")));
 	}
+}
+
+#[test]
+fn ovnfs_names_its_version_as_the_build_service_does() {
+	assert_eq!(ovnfs_version_in(b"ovnfs v0.2.3 go1.26.3 darwin/arm64\n").as_deref(), Some("0.2.3"));
+	assert_eq!(ovnfs_version_in(b"ovnfs (devel) go1.26.3 linux/amd64\n"), None, "a clone's build");
+	assert_eq!(ovnfs_version_in(b"omp/18.8.6\n"), None);
+	assert_eq!(ovnfs_version_in(b"ovnfs v../../etc go1.26.3\n"), None);
+}
+
+/// A root Tern manages ovnfs in, and its `latest` route.
+fn managed_ovnfs() -> (tempfile::TempDir, Root, String) {
+	let tmp = tempfile::tempdir().expect("tmp");
+	let root = Root::at(&OVNFS, tmp.path().join("ovnfs"));
+	root.update(|state| state.managed = true).expect("state");
+	(tmp, root, format!("/api/products/ovnfs/latest/{}", update::target()))
+}
+
+/// `latest` (ovnfs's) answering `version`, `bytes` at `/files/<version>`.
+fn publish_ovnfs(stub: &Stub, latest: &str, version: &str, bytes: &[u8]) {
+	let file = format!("/files/{version}");
+	stub.route(latest, 200, answer(version, bytes, &format!("{}{file}", stub.base), ""));
+	stub.route(&file, 200, bytes.to_vec());
+}
+
+#[test]
+fn ovnfs_installs_and_updates_from_its_own_product() {
+	let stub = Stub::start();
+	let (_tmp, root, latest) = managed_ovnfs();
+	let first = build(3, 2048);
+	publish_ovnfs(&stub, &latest, "0.2.3", &first);
+	check_once(&root, &stub).expect("install");
+	assert_eq!(
+		fs::read_link(root.dir().join("bin/ovnfs")).expect("link"),
+		Path::new("../versions/0.2.3")
+	);
+	assert_eq!(fs::read(root.command()).expect("bin/ovnfs"), first);
+	assert!(!root.dir().join("manager.json").exists(), "ovnfs reads no manager.json");
+	assert_eq!(stub.count(&latest_path()), 0, "omp's product is never asked");
+	assert_eq!(stub.asked.lock()[0], format!("{latest}?channel=stable"));
+
+	let newer = build(4, 2048);
+	publish_ovnfs(&stub, &latest, "0.10.0", &newer);
+	check_once(&root, &stub).expect("update");
+	assert_eq!(fs::read(root.command()).expect("bin/ovnfs"), newer);
+	assert_eq!(root.load().installed.map(|i| i.version).as_deref(), Some("0.10.0"));
+	assert!(
+		stub
+			.asked
+			.lock()
+			.contains(&format!("{latest}?channel=stable&from_version=0.2.3"))
+	);
+
+	stop(&root, NOWHERE).expect("stop");
+	assert!(!root.command().exists() && !root.load().managed);
+}
+
+#[test]
+fn a_first_ovnfs_install_copies_the_users_release_binary() {
+	let stub = Stub::start();
+	let (tmp, root, latest) = managed_ovnfs();
+	let bytes = release(5, 32 * 1024);
+	// What ovnfs's installer leaves: the release file in ~/.local/bin.
+	let bin = tmp.path().join("home/.local/bin");
+	fs::create_dir_all(&bin).expect("bin");
+	let file = bin.join("ovnfs");
+	fs::write(&file, &bytes).expect("ovnfs");
+	fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).expect("mode");
+	fs::write(beside(&file, "version"), "ovnfs v0.2.3 go1.26.3 darwin/arm64\n").expect("version");
+	let other =
+		Other { path: file.clone(), origin: Origin::Other, ahead: true, checkout: None };
+	let before = fingerprint(&file);
+	stub.route(
+		&format!("/api/products/ovnfs/versions/0.2.3/{}", update::target()),
+		200,
+		answer("0.2.3", &bytes, &format!("{}/files/0.2.3", stub.base), ""),
+	);
+	publish_ovnfs(&stub, &latest, "0.2.3", &bytes);
+	take_once(&root, &stub, &other).expect("install");
+	assert_eq!(stub.count("/files/0.2.3"), 0, "nothing downloaded");
+	assert_eq!(fs::read(root.command()).expect("bin/ovnfs"), bytes);
+	assert_eq!(
+		root.load().installed.and_then(|i| i.via),
+		Some(Via::Copy { from: Theirs { path: file.clone(), origin: Origin::Other } })
+	);
+	assert_eq!(fingerprint(&file), before, "the user's ovnfs untouched");
+}
+
+#[test]
+fn ovnfs_is_never_offered_unasked() {
+	let (_tmp, root, _) = managed_ovnfs();
+	root.update(|state| state.managed = false).expect("state");
+	assert_eq!(claim_offer(&root, Some(false), None), None);
+	assert!(!root.load().offered);
 }

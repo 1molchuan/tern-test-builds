@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Review changes**: a click on the Branch widget opens your changes over the tab, unstaged or staged: ↓ ↑ read line by line and ⌃↓ ⌃↑ change by change, on through every file
+- **Tern-managed ovnfs**: Install ovnfs in the palette or Settings › General › ovnfs, and Tern keeps it up to date and first on PATH in its terminals, as it does for omp
 - Number side tabs across sessions (Settings › Appearance): tab numbers and ⌘1–⌘9 (Ctrl+Shift+1–9 on PCs) count every session's tabs down the side as one list, so a number always means the same tab
 - Disconnect a remote host from the host switcher (⌃⌘H, Ctrl+Shift+J on PCs): hover or select its row and press × or ⇧⌘⌫ (Ctrl+Shift+Backspace)
 - Plugin and theme CSS supports `float` and `clear`: floated elements sit at the left or right and text wraps around them

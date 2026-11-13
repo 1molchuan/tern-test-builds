@@ -623,6 +623,9 @@ pub struct Tern {
 	/// The omp manager: where Tern's omp stands.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub omp:            omp::View,
+	/// The ovnfs manager: where Tern's ovnfs stands.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	pub ovnfs:          omp::View,
 	/// Send to cloud: the running job, the machines, the progress pills.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub cloud:          cloud::View,
@@ -798,6 +801,8 @@ impl Tern {
 			update: update::View::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			omp: omp::View::default(),
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			ovnfs: omp::View::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			cloud: cloud::View::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]

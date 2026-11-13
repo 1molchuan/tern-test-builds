@@ -31,7 +31,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Root, State};
+use super::{Root, State, Tool};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::firstrun;
 
@@ -58,10 +58,10 @@ pub enum Origin {
 }
 
 impl Origin {
-	/// How `path` (as found on a `PATH`) was installed, by itself and by
-	/// where it leads (`real`, the path with links resolved); `home` is the
-	/// user's.
-	pub fn classify(path: &Path, real: &Path, home: &Path) -> Self {
+	/// How `path` (as found on a `PATH`), an install of `tool`, was
+	/// installed, by itself and by where it leads (`real`, the path with
+	/// links resolved); `home` is the user's.
+	pub fn classify(tool: &Tool, path: &Path, real: &Path, home: &Path) -> Self {
 		let text = |p: &Path| p.to_string_lossy().replace('\\', "/");
 		let (path_text, real_text) = (text(path), text(real));
 		let either = |part: &str| path_text.contains(part) || real_text.contains(part);
@@ -85,7 +85,10 @@ impl Origin {
 			|| either("/pnpm/")
 		{
 			Self::Npm
-		} else if under(&home.join(".omp")) || either("/AppData/Local/omp/") {
+		} else if tool.installer
+			&& (under(&home.join(format!(".{}", tool.name)))
+				|| either(&format!("/AppData/Local/{}/", tool.name)))
+		{
 			Self::Installer
 		} else {
 			Self::Other
@@ -159,7 +162,7 @@ impl Other {
 		let origin = if checkout.is_some() {
 			Origin::Checkout
 		} else {
-			Origin::classify(&path, &real, home)
+			Origin::classify(root.tool, &path, &real, home)
 		};
 		Some(Self { path, origin, ahead, checkout })
 	}
@@ -227,23 +230,23 @@ pub(super) fn survey(root: &Root) -> Option<Other> {
 /// Whether the login shell's `PATH` has any `omp` (Tern's, a development
 /// checkout's, any other); `None` while the login shell doesn't answer.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub(super) fn on_path() -> Option<bool> {
-	login_path().map(any_on)
+pub(super) fn on_path(root: &Root) -> Option<bool> {
+	login_path().map(|path| any_on(path, root.tool.exe))
 }
 
-/// Whether `path` (a `PATH`) has an `omp` file or live link.
+/// Whether `path` (a `PATH`) has an `exe` file or live link.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub(super) fn any_on(path: &str) -> bool {
+pub(super) fn any_on(path: &str, exe: &str) -> bool {
 	std::env::split_paths(path)
 		.filter(|dir| dir.is_absolute())
-		.any(|dir| dir.join(super::EXE).is_file())
+		.any(|dir| dir.join(exe).is_file())
 }
 
 /// [`survey`] of `path`, `home` the user's.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn survey_in(root: &Root, home: &Path, path: &str) -> Option<Other> {
 	let dirs = firstrun::bin_dirs(home);
-	let placement = firstrun::link_dirs(path, &dirs, super::EXE, &root.command(), false);
+	let placement = firstrun::link_dirs(path, &dirs, root.tool.exe, &root.command(), false);
 	let ahead = placement.linked.as_ref().is_none_or(|(_, first)| !first);
 	placement
 		.other
@@ -285,15 +288,24 @@ pub(super) fn link_in(
 	let missing = local.symlink_metadata().is_err();
 	if linked.link.is_some()
 		|| on(path)
-		|| !(missing || made == Some(local.join(super::EXE).as_path()))
+		|| !(missing || made == Some(local.join(root.tool.exe).as_path()))
 	{
 		return linked;
 	}
 	if missing {
 		match std::fs::create_dir_all(&local) {
-			Ok(()) => tracing::info!(path = %local.display(), "folder for the omp link created"),
+			Ok(()) => tracing::info!(
+				path = %local.display(),
+				tool = root.tool.name,
+				"folder for the link created"
+			),
 			Err(error) => {
-				tracing::debug!(path = %local.display(), error = %error, "cannot create a folder for omp");
+				tracing::debug!(
+					path = %local.display(),
+					error = %error,
+					tool = root.tool.name,
+					"cannot create a folder for the link"
+				);
 				return linked;
 			},
 		}
@@ -313,9 +325,9 @@ pub(super) fn link_in(
 fn place(root: &Root, home: &Path, path: &str, made: Option<&Path>) -> Linked {
 	let exe = root.command();
 	let dirs = firstrun::bin_dirs(home);
-	let placement = firstrun::link_dirs(path, &dirs, super::EXE, &exe, false);
+	let placement = firstrun::link_dirs(path, &dirs, root.tool.exe, &exe, false);
 	let mut link = match &placement.linked {
-		Some((dir, true)) => Some(dir.join(super::EXE)),
+		Some((dir, true)) => Some(dir.join(root.tool.exe)),
 		_ => None,
 	};
 	if link.is_none() {
@@ -324,33 +336,38 @@ fn place(root: &Root, home: &Path, path: &str, made: Option<&Path>) -> Linked {
 			if n >= placement.before && placement.linked.is_some() {
 				break;
 			}
-			let at = dir.join(super::EXE);
+			let at = dir.join(root.tool.exe);
 			match firstrun::link(&exe, &at, false) {
 				Ok(true) => {
-					tracing::info!(path = %at.display(), "omp linked");
+					tracing::info!(path = %at.display(), tool = root.tool.name, "tool linked");
 					link = Some(at);
 					break;
 				},
 				Ok(false) => {},
 				Err(error) => {
-					tracing::debug!(path = %at.display(), error = %error, "cannot link omp");
+					tracing::debug!(
+						path = %at.display(),
+						error = %error,
+						tool = root.tool.name,
+						"cannot link tool"
+					);
 				},
 			}
 		}
 	}
 	if let (Some(new), Some((dir, _))) = (&link, &placement.linked) {
-		let old = dir.join(super::EXE);
+		let old = dir.join(root.tool.exe);
 		if old != *new
 			&& made == Some(old.as_path())
 			&& firstrun::unlink(&exe, &old).is_ok_and(|gone| gone)
 		{
-			tracing::info!(path = %old.display(), "earlier omp link removed");
+			tracing::info!(path = %old.display(), tool = root.tool.name, "earlier link removed");
 		}
 	}
-	let after = firstrun::link_dirs(path, &dirs, super::EXE, &exe, false);
+	let after = firstrun::link_dirs(path, &dirs, root.tool.exe, &exe, false);
 	let ahead = after.linked.as_ref().is_none_or(|(_, first)| !first);
 	Linked {
-		link:       link.or_else(|| after.linked.map(|(dir, _)| dir.join(super::EXE))),
+		link:       link.or_else(|| after.linked.map(|(dir, _)| dir.join(root.tool.exe))),
 		path_entry: false,
 		other:      after
 			.other
@@ -366,16 +383,21 @@ pub(super) fn unlink(root: &Root, state: &State) {
 	let mut spots: Vec<PathBuf> = stencil_sys::user::home().map_or_default(|home| {
 		firstrun::bin_dirs(&home)
 			.into_iter()
-			.map(|dir| dir.join(super::EXE))
+			.map(|dir| dir.join(root.tool.exe))
 			.collect()
 	});
 	spots.extend(state.link.clone());
 	for at in spots {
 		match firstrun::unlink(&exe, &at) {
-			Ok(true) => tracing::info!(path = %at.display(), "omp link removed"),
+			Ok(true) => tracing::info!(path = %at.display(), tool = root.tool.name, "link removed"),
 			Ok(false) => {},
 			Err(error) => {
-				tracing::warn!(path = %at.display(), error = %error, "cannot remove omp link");
+				tracing::warn!(
+					path = %at.display(),
+					error = %error,
+					tool = root.tool.name,
+					"cannot remove link"
+				);
 			},
 		}
 	}
@@ -478,6 +500,13 @@ impl UserPath for MemoryPath {
 	}
 }
 
+/// The file names a search of the Windows `Path` runs as `tool`, in
+/// `PATHEXT`'s usual order.
+#[cfg(windows)]
+fn launchers(tool: &Tool) -> [String; 4] {
+	["com", "exe", "bat", "cmd"].map(|ext| format!("{}.{ext}", tool.name))
+}
+
 /// The first other omp a new program on Windows finds: on the machine's
 /// `Path`, then the user's, each folder's `omp` by `PATHEXT`'s order.
 #[cfg(windows)]
@@ -488,7 +517,7 @@ pub(super) fn survey(root: &Root) -> Option<Other> {
 	let mut ours = false;
 	for entry in search.split(';').filter(|entry| !entry.trim().is_empty()) {
 		let dir = PathBuf::from(entry.trim().trim_matches('"'));
-		let Some(file) = ["omp.com", "omp.exe", "omp.bat", "omp.cmd"]
+		let Some(file) = launchers(root.tool)
 			.iter()
 			.map(|name| dir.join(name))
 			.find(|file| file.is_file())
@@ -507,18 +536,15 @@ pub(super) fn survey(root: &Root) -> Option<Other> {
 /// Whether a new program on Windows finds any `omp` (machine `Path`, then
 /// the user's); `None` when neither can be read.
 #[cfg(windows)]
-pub(super) fn on_path() -> Option<bool> {
+pub(super) fn on_path(root: &Root) -> Option<bool> {
+	let names = launchers(root.tool);
 	let search = registry::search_path()?;
 	Some(
 		search
 			.split(';')
 			.map(|entry| PathBuf::from(entry.trim().trim_matches('"')))
 			.filter(|dir| !dir.is_empty())
-			.any(|dir| {
-				["omp.com", "omp.exe", "omp.bat", "omp.cmd"]
-					.iter()
-					.any(|name| dir.join(name).is_file())
-			}),
+			.any(|dir| names.iter().any(|name| dir.join(name).is_file())),
 	)
 }
 
@@ -529,12 +555,16 @@ pub(super) fn link(root: &Root, state: &State) -> Linked {
 	let (link, path_entry) = match add_entry(&registry::Registry, &bin.to_string_lossy()) {
 		Ok(added) => {
 			if added {
-				tracing::info!("omp put on the user's Path");
+				tracing::info!(tool = root.tool.name, "bin folder put on the user's Path");
 			}
 			(Some(bin), added || state.path_entry)
 		},
 		Err(error) => {
-			tracing::warn!(error = %error, "cannot put omp on the user's Path");
+			tracing::warn!(
+				error = %error,
+				tool = root.tool.name,
+				"cannot put the bin folder on the user's Path"
+			);
 			(None, state.path_entry)
 		},
 	};
@@ -548,9 +578,13 @@ pub(super) fn unlink(root: &Root, state: &State) {
 		return;
 	}
 	match remove_entry(&registry::Registry, &root.bin().to_string_lossy()) {
-		Ok(true) => tracing::info!("omp taken off the user's Path"),
+		Ok(true) => tracing::info!(tool = root.tool.name, "bin folder taken off the user's Path"),
 		Ok(false) => {},
-		Err(error) => tracing::warn!(error = %error, "cannot take omp off the user's Path"),
+		Err(error) => tracing::warn!(
+			error = %error,
+			tool = root.tool.name,
+			"cannot take the bin folder off the user's Path"
+		),
 	}
 }
 
@@ -711,7 +745,9 @@ mod tests {
 	#[test]
 	fn an_omp_is_known_by_where_it_was_installed() {
 		let home = Path::new("/Users/me");
-		let at = |path: &str, real: &str| Origin::classify(Path::new(path), Path::new(real), home);
+		let at = |path: &str, real: &str| {
+			Origin::classify(&super::super::OMP, Path::new(path), Path::new(real), home)
+		};
 		assert_eq!(
 			at("/opt/homebrew/bin/omp", "/opt/homebrew/Cellar/omp/18.8.6/bin/omp"),
 			Origin::Homebrew

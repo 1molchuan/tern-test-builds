@@ -601,7 +601,7 @@ impl Doc for Tern {
 			if let Some(access) = super::account::access(self) {
 				crate::crash::start(access);
 			}
-			super::omp::start(self, woken.tagged(Source::Omp));
+			super::omp::start(self, &woken.tagged(Source::Omp));
 			super::cloud::attach(self, woken.tagged(Source::Cloud));
 		}
 		super::carly::set_wake(self, woken.tagged(Source::Carly));

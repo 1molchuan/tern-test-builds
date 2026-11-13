@@ -518,7 +518,7 @@ impl Omp {
 	/// The executable of omp `version`, installed if need be.
 	fn install(&self, version: &str) -> Result<PathBuf, String> {
 		match self {
-			Self::Managed => crate::omp::Root::locate()
+			Self::Managed => crate::omp::Root::locate(&crate::omp::OMP)
 				.ok_or_else(|| String::from("no folder to install omp in"))?
 				.install_pinned(version)
 				.map_err(|why| format!("cannot install omp {version}: {why}")),

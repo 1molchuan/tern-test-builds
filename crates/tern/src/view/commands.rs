@@ -468,11 +468,18 @@ pub enum Command {
 	CheckOmpUpdates,
 	/// Stop managing omp: remove Tern's omp, its link or `Path` entry.
 	StopManagingOmp,
+	/// Have Tern install ovnfs, keep it up to date and put it on `PATH`
+	/// (`super::omp`; offered until Tern manages it).
+	InstallOvnfs,
+	/// Ask build.stencil.so for a newer ovnfs now (while Tern manages it).
+	CheckOvnfsUpdates,
+	/// Stop managing ovnfs: remove Tern's ovnfs, its link or `Path` entry.
+	StopManagingOvnfs,
 }
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 224] = [
+	pub const ALL: [Self; 227] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::KeepQuick,
@@ -697,6 +704,9 @@ impl Command {
 		Self::InstallOmp,
 		Self::CheckOmpUpdates,
 		Self::StopManagingOmp,
+		Self::InstallOvnfs,
+		Self::CheckOvnfsUpdates,
+		Self::StopManagingOvnfs,
 	];
 
 	/// Palette label.
@@ -926,6 +936,9 @@ impl Command {
 			Self::InstallOmp => "Install omp",
 			Self::CheckOmpUpdates => "Check for omp updates",
 			Self::StopManagingOmp => "Stop managing omp",
+			Self::InstallOvnfs => "Install ovnfs",
+			Self::CheckOvnfsUpdates => "Check for ovnfs updates",
+			Self::StopManagingOvnfs => "Stop managing ovnfs",
 		}
 	}
 
@@ -957,6 +970,9 @@ impl Command {
 			Self::ForgetHost => &["remove", "delete", "remote"],
 			Self::InstallOmp | Self::CheckOmpUpdates | Self::StopManagingOmp => {
 				&["oh-my-pi", "agent", "coding agent", "path"]
+			},
+			Self::InstallOvnfs | Self::CheckOvnfsUpdates | Self::StopManagingOvnfs => {
+				&["checkout", "copy-on-write", "worktree", "path"]
 			},
 			_ => &[],
 		}
@@ -1189,6 +1205,21 @@ impl Command {
 			Self::InstallOmp => "install_omp",
 			Self::CheckOmpUpdates => "check_omp_updates",
 			Self::StopManagingOmp => "stop_managing_omp",
+			Self::InstallOvnfs => "install_ovnfs",
+			Self::CheckOvnfsUpdates => "check_ovnfs_updates",
+			Self::StopManagingOvnfs => "stop_managing_ovnfs",
+		}
+	}
+
+	/// The tool an Install, Check for updates or Stop managing command acts
+	/// on: ovnfs for its own, omp for the rest.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	fn tool(self) -> &'static crate::omp::Tool {
+		match self {
+			Self::InstallOvnfs | Self::CheckOvnfsUpdates | Self::StopManagingOvnfs => {
+				&crate::omp::OVNFS
+			},
+			_ => &crate::omp::OMP,
 		}
 	}
 
@@ -1422,6 +1453,9 @@ impl Command {
 			Self::InstallOmp => Icon::Download,
 			Self::CheckOmpUpdates => Icon::Fetch,
 			Self::StopManagingOmp => Icon::X,
+			Self::InstallOvnfs => Icon::Download,
+			Self::CheckOvnfsUpdates => Icon::Fetch,
+			Self::StopManagingOvnfs => Icon::X,
 		}
 	}
 
@@ -1486,13 +1520,25 @@ impl Command {
 			Self::RestartSessionDaemon => false,
 			// A desktop window: Install until Tern manages omp, then the rest.
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			Self::InstallOmp => super::omp::applies(app) && !super::omp::managed(app),
+			Self::InstallOmp | Self::InstallOvnfs => {
+				let tool = self.tool();
+				super::omp::applies(app, tool) && !super::omp::managed(app, tool)
+			},
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			Self::CheckOmpUpdates | Self::StopManagingOmp => {
-				super::omp::applies(app) && super::omp::managed(app)
+			Self::CheckOmpUpdates
+			| Self::StopManagingOmp
+			| Self::CheckOvnfsUpdates
+			| Self::StopManagingOvnfs => {
+				let tool = self.tool();
+				super::omp::applies(app, tool) && super::omp::managed(app, tool)
 			},
 			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
-			Self::InstallOmp | Self::CheckOmpUpdates | Self::StopManagingOmp => false,
+			Self::InstallOmp
+			| Self::CheckOmpUpdates
+			| Self::StopManagingOmp
+			| Self::InstallOvnfs
+			| Self::CheckOvnfsUpdates
+			| Self::StopManagingOvnfs => false,
 			// A connected host running an older Tern.
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::UpdateRemoteHost => hosts::update::any(app),
@@ -2306,13 +2352,20 @@ impl Command {
 				super::daemon::restart(app);
 				return;
 			},
-			Self::InstallOmp | Self::CheckOmpUpdates | Self::StopManagingOmp => {
+			Self::InstallOmp
+			| Self::CheckOmpUpdates
+			| Self::StopManagingOmp
+			| Self::InstallOvnfs
+			| Self::CheckOvnfsUpdates
+			| Self::StopManagingOvnfs => {
 				palette::close(app);
 				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 				match self {
-					Self::InstallOmp => super::omp::install(app),
-					Self::CheckOmpUpdates => super::omp::check(app),
-					_ => super::omp::stop(app),
+					Self::InstallOmp | Self::InstallOvnfs => super::omp::install(app, self.tool()),
+					Self::CheckOmpUpdates | Self::CheckOvnfsUpdates => {
+						super::omp::check(app, self.tool());
+					},
+					_ => super::omp::stop(app, self.tool()),
 				}
 			},
 			Self::CheckForUpdates | Self::RestartToUpdate | Self::RestartTern => {

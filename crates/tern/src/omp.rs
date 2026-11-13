@@ -1,4 +1,11 @@
-//! The omp manager: Tern installs omp when the user asks.
+//! The omp manager: Tern installs omp when the user asks, and ovnfs the same
+//! way.
+//!
+//! Each command-line [`Tool`] Tern manages ([`OMP`], [`OVNFS`]) is one
+//! executable published on build.stencil.so, with its own folder, manager
+//! thread and preferences section; everything below holds for both, with
+//! `omp` read as the tool's name. Only omp has the first-time offer, pinned
+//! installs, `manager.json` and its installer's folder ([`Tool`]).
 //!
 //! Once asked (the palette's Install omp, `view::omp`), Tern installs omp,
 //! the oh-my-pi coding agent's command line
@@ -84,17 +91,70 @@ use stencil_thread::Wake;
 
 use crate::{account, update};
 
-/// The product omp's builds are published under.
-const PRODUCT: &str = "omp";
+/// A command-line program Tern installs and keeps up to date from the
+/// build service: [`OMP`] or [`OVNFS`].
+#[derive(Debug)]
+pub struct Tool {
+	/// Its name: the command, its product on the build service and its
+	/// folder in Tern's.
+	pub name:     &'static str,
+	/// The command's file name (with `.exe` on Windows).
+	pub exe:      &'static str,
+	/// The arguments that make it print its version ([`run_version`]).
+	version_args: &'static [&'static str],
+	/// The version in that output.
+	version_in:   fn(&[u8]) -> Option<String>,
+	/// It leaves its own updates to Tern when `manager.json` is two folders
+	/// up from its real path ([`Root::write_manager`]).
+	manager_json: bool,
+	/// Its installer's folders (`~/.<name>`, `%LOCALAPPDATA%\<name>`) tell
+	/// [`Origin::Installer`].
+	installer:    bool,
+	/// A window offers it once per machine ([`claim_offer`]).
+	offered:      bool,
+}
+
+impl PartialEq for Tool {
+	fn eq(&self, other: &Self) -> bool {
+		self.name == other.name
+	}
+}
+
+impl Eq for Tool {}
+
+/// omp, the oh-my-pi coding agent's command line.
+pub static OMP: Tool = Tool {
+	name: "omp",
+	exe: if cfg!(windows) { "omp.exe" } else { "omp" },
+	version_args: &["--version"],
+	version_in,
+	manager_json: true,
+	installer: true,
+	offered: true,
+};
+
+/// ovnfs, the copy-on-write checkouts agents work in (`crate::git`'s ovnfs
+/// worktrees). Its builds are whole binaries, never patched; a running
+/// ovnfs daemon stays on its version until `ovnfs restart`.
+pub static OVNFS: Tool = Tool {
+	name:         "ovnfs",
+	exe:          if cfg!(windows) { "ovnfs.exe" } else { "ovnfs" },
+	version_args: &["version"],
+	version_in:   ovnfs_version_in,
+	manager_json: false,
+	installer:    false,
+	offered:      false,
+};
+
+/// Every tool Tern manages, in the order panes put their folders on `PATH`
+/// ([`pane_path`]).
+pub static TOOLS: [&Tool; 2] = [&OMP, &OVNFS];
 
 /// The release channel Tern follows.
 const CHANNEL: &str = "stable";
 
 /// `manager.json`: who manages the executables beside it.
 const MANAGER_JSON: &str = r#"{"manager":"tern","name":"Tern"}"#;
-
-/// The command's file name.
-pub const EXE: &str = if cfg!(windows) { "omp.exe" } else { "omp" };
 
 /// How many versions [`prune`] keeps besides those running.
 const KEEP: usize = 3;
@@ -113,24 +173,26 @@ const RETRY: Duration = Duration::from_mins(10);
 
 // ------------------------------------------------------------------ layout
 
-/// The folder Tern installs omp in.
+/// The folder Tern installs a tool in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Root {
 	/// The folder.
-	dir: PathBuf,
+	dir:  PathBuf,
+	/// The tool installed there.
+	tool: &'static Tool,
 }
 
 impl Root {
-	/// This user's: `omp` in the settings folder when `TERN_CONFIG_DIR`
-	/// relocates it, else in Tern's state folder (`~/Library/Application
-	/// Support/Tern`, `%LOCALAPPDATA%\Tern`), on Linux in its data folder
-	/// (`$XDG_DATA_HOME/tern`).
-	pub fn locate() -> Option<Self> {
-		Self::locate_in(Env::current())
+	/// This user's for `tool`: the tool's name (`omp`) in the settings
+	/// folder when `TERN_CONFIG_DIR` relocates it, else in Tern's state
+	/// folder (`~/Library/Application Support/Tern`, `%LOCALAPPDATA%\Tern`),
+	/// on Linux in its data folder (`$XDG_DATA_HOME/tern`).
+	pub fn locate(tool: &'static Tool) -> Option<Self> {
+		Self::locate_in(tool, Env::current())
 	}
 
 	/// [`Self::locate`] in `env`.
-	fn locate_in(env: Env<'_>) -> Option<Self> {
+	fn locate_in(tool: &'static Tool, env: Env<'_>) -> Option<Self> {
 		let tern = if env.path(crate::settings::CONFIG_DIR_ENV).is_some() {
 			crate::settings::config_dir_in(env)
 		} else if cfg!(target_os = "linux") {
@@ -138,7 +200,7 @@ impl Root {
 		} else {
 			env.state_dir("Tern")
 		};
-		tern.map(|dir| Self::at(dir.join("omp")))
+		tern.map(|dir| Self::at(tool, dir.join(tool.name)))
 	}
 
 	/// `$XDG_DATA_HOME` ([`Env::data_home`]).
@@ -153,9 +215,14 @@ impl Root {
 		None
 	}
 
-	/// The root at `dir`.
-	pub const fn at(dir: PathBuf) -> Self {
-		Self { dir }
+	/// `tool`'s root at `dir`.
+	pub const fn at(tool: &'static Tool, dir: PathBuf) -> Self {
+		Self { dir, tool }
+	}
+
+	/// The tool installed here.
+	pub const fn tool(&self) -> &'static Tool {
+		self.tool
 	}
 
 	/// The folder.
@@ -170,7 +237,7 @@ impl Root {
 
 	/// `bin/omp`: the command.
 	pub fn command(&self) -> PathBuf {
-		self.bin().join(EXE)
+		self.bin().join(self.tool.exe)
 	}
 
 	/// Installs omp `version` exactly from the build service
@@ -210,8 +277,12 @@ impl Root {
 		plain(version).then_some(version)
 	}
 
-	/// Writes `manager.json` unless it is there.
+	/// Writes `manager.json` unless it is there, for a tool that reads it
+	/// ([`Tool::manager_json`]).
 	fn write_manager(&self) -> io::Result<()> {
+		if !self.tool.manager_json {
+			return Ok(());
+		}
 		let path = self.dir.join("manager.json");
 		if fs::read(&path).is_ok_and(|bytes| bytes == MANAGER_JSON.as_bytes()) {
 			return Ok(());
@@ -231,14 +302,19 @@ impl Root {
 			Ok(bytes) => bytes,
 			Err(error) => {
 				if error.kind() != io::ErrorKind::NotFound {
-					tracing::warn!(error = %error, "cannot read omp state");
+					tracing::warn!(tool = self.tool.name, error = %error, "cannot read tool state");
 				}
 				return State::default();
 			},
 		};
 		serde_json::from_slice(&bytes)
 			.inspect_err(|error| {
-				tracing::warn!(line = error.line(), column = error.column(), "cannot decode omp state");
+				tracing::warn!(
+					tool = self.tool.name,
+					line = error.line(),
+					column = error.column(),
+					"cannot decode tool state"
+				);
 			})
 			.unwrap_or_default()
 	}
@@ -401,6 +477,9 @@ fn offer_for(state: &State, on_path: Option<bool>, other: Option<&Other>) -> Opt
 /// shows it, one offer per machine whatever its kind), as it is handed to
 /// the window, which shows it at once.
 fn claim_offer(root: &Root, on_path: Option<bool>, other: Option<&Other>) -> Option<OfferKind> {
+	if !root.tool.offered {
+		return None;
+	}
 	offer_for(&root.load(), on_path, other)?;
 	let mut claimed = None;
 	let saved = root.update(|state| {
@@ -408,7 +487,7 @@ fn claim_offer(root: &Root, on_path: Option<bool>, other: Option<&Other>) -> Opt
 		state.offered |= claimed.is_some();
 	});
 	if let Err(error) = saved {
-		tracing::warn!(error = %error, "cannot record the omp offer");
+		tracing::warn!(tool = root.tool.name, error = %error, "cannot record the offer");
 		return None;
 	}
 	claimed
@@ -419,7 +498,7 @@ fn claim_offer(root: &Root, on_path: Option<bool>, other: Option<&Other>) -> Opt
 /// offers it again.
 fn unoffer(root: &Root) {
 	if let Err(error) = root.update(|state| state.offered = false) {
-		tracing::warn!(error = %error, "cannot forget the omp offer");
+		tracing::warn!(tool = root.tool.name, error = %error, "cannot forget the offer");
 	}
 }
 
@@ -536,13 +615,13 @@ pub fn compare_versions(a: &str, b: &str) -> Ordering {
 /// executable and a short-lived link to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Offer {
-	/// omp's version.
+	/// The tool's version.
 	pub(crate) version:       String,
 	/// The executable's size in bytes.
 	pub(crate) size:          u64,
 	/// Its SHA-256, lowercase hex.
 	pub(crate) sha256:        String,
-	/// A presigned GET for it.
+	/// A short-lived link to it.
 	pub(crate) download:      String,
 	/// A patch from the version named as installed, when the build service
 	/// has one ready.
@@ -562,11 +641,11 @@ pub(crate) struct FilePatch {
 	pub(crate) size:        u64,
 	/// Its SHA-256, lowercase hex.
 	pub(crate) sha256:      String,
-	/// A presigned GET for it.
+	/// A short-lived link to it.
 	pub(crate) url:         String,
 }
 
-/// `GET /api/products/omp/latest/{target}`'s body.
+/// `GET /api/products/{tool}/latest/{target}`'s body.
 #[derive(Deserialize)]
 struct Latest {
 	build:         LatestBuild,
@@ -608,7 +687,7 @@ struct LatestPatch {
 /// The `file` patch in `patch`, when it is one Tern can use.
 fn parse_patch(patch: serde_json::Value) -> Option<FilePatch> {
 	let patch: LatestPatch = serde_json::from_value(patch)
-		.inspect_err(|error| tracing::warn!(error = %error, "ignoring the omp update's patch"))
+		.inspect_err(|error| tracing::warn!(error = %error, "ignoring the update's patch"))
 		.ok()?;
 	let (from_sha256, sha256) =
 		(patch.from_sha256.to_ascii_lowercase(), patch.sha256.to_ascii_lowercase());
@@ -616,17 +695,18 @@ fn parse_patch(patch: serde_json::Value) -> Option<FilePatch> {
 		.then_some(FilePatch { from_sha256, size: patch.size, sha256, url: patch.url })
 }
 
-/// Reads the build service's answer, refusing a version that couldn't name
-/// a file in `versions`.
-fn parse_offer(body: &[u8]) -> Result<Offer, String> {
+/// Reads the build service's answer for `tool`, refusing a version that
+/// couldn't name a file in `versions`.
+fn parse_offer(tool: &Tool, body: &[u8]) -> Result<Offer, String> {
+	let name = tool.name;
 	let latest: Latest = serde_json::from_slice(body)
-		.map_err(|e| format!("The build service's answer is not an omp build: {e}"))?;
+		.map_err(|e| format!("The build service's answer is not an {name} build: {e}"))?;
 	if !plain(&latest.build.version) {
-		return Err(String::from("The build service named an omp version Tern won't write."));
+		return Err(format!("The build service named an {name} version Tern won't write."));
 	}
 	let sha256 = latest.file.sha256.to_ascii_lowercase();
 	if !update::is_sha256(&sha256) {
-		return Err(String::from("The build service sent no SHA-256 for omp."));
+		return Err(format!("The build service sent no SHA-256 for {name}."));
 	}
 	Ok(Offer {
 		version: latest.build.version,
@@ -638,36 +718,47 @@ fn parse_offer(body: &[u8]) -> Result<Offer, String> {
 	})
 }
 
-/// Asks `base` for the newest stable omp for `target`; `None` when it has
+/// Asks `base` for the newest stable `tool` for `target`; `None` when it has
 /// none (`404 no_build`). With `from_version`, the version installed (or
 /// another install's, [`Donor`]), the answer carries a patch from it when
 /// the build service has one ready.
 pub(crate) fn latest(
+	tool: &Tool,
 	base: &str,
 	target: &str,
 	from_version: Option<&str>,
 ) -> Result<Option<Offer>, String> {
-	let url = format!("{base}/api/products/{PRODUCT}/latest/{target}");
+	let url = format!("{base}/api/products/{}/latest/{target}", tool.name);
 	let channel = ("channel", CHANNEL);
 	match from_version.filter(|v| plain(v)) {
-		Some(version) => ask(base, &url, &[channel, ("from_version", version)]),
-		None => ask(base, &url, &[channel]),
+		Some(version) => ask(tool, base, &url, &[channel, ("from_version", version)]),
+		None => ask(tool, base, &url, &[channel]),
 	}
 }
 
-/// Asks `base` for omp `version`'s build for `target`; `None` when it has
+/// Asks `base` for `tool` `version`'s build for `target`; `None` when it has
 /// none (`404 no_build`).
-fn published(base: &str, target: &str, version: &str) -> Result<Option<Offer>, String> {
+fn published(
+	tool: &Tool,
+	base: &str,
+	target: &str,
+	version: &str,
+) -> Result<Option<Offer>, String> {
 	if !plain(version) {
 		return Ok(None);
 	}
-	ask(base, &format!("{base}/api/products/{PRODUCT}/versions/{version}/{target}"), &[])
+	ask(tool, base, &format!("{base}/api/products/{}/versions/{version}/{target}", tool.name), &[])
 }
 
 /// `GET url` with `query` (each value percent-encoded: a version's `+`
-/// would read as a space) of the build service at `base`: its build, or
-/// `None` for `404 no_build`.
-fn ask(base: &str, url: &str, query: &[(&str, &str)]) -> Result<Option<Offer>, String> {
+/// would read as a space) of the build service at `base`: its build of
+/// `tool`, or `None` for `404 no_build`.
+fn ask(
+	tool: &Tool,
+	base: &str,
+	url: &str,
+	query: &[(&str, &str)],
+) -> Result<Option<Offer>, String> {
 	let mut response = account::http_agent(Some(API_TIMEOUT))
 		.get(url)
 		.query_pairs(query.iter().copied())
@@ -680,7 +771,7 @@ fn ask(base: &str, url: &str, query: &[(&str, &str)]) -> Result<Option<Offer>, S
 		.read_to_vec()
 		.map_err(|e| format!("Could not read the answer from {base}: {e}"))?;
 	match status {
-		200 => parse_offer(&body).map(Some),
+		200 => parse_offer(tool, &body).map(Some),
 		404 => Ok(None),
 		_ => Err(format!("The build service answered {status}.")),
 	}
@@ -730,7 +821,7 @@ fn written(out: Hashing<BufWriter<File>>, size: u64, offer: &Offer) -> Result<()
 	let file = inner.into_inner().map_err(|e| e.into_error().to_string())?;
 	file.sync_all().map_err(io)?;
 	if size != offer.size || hex::encode(&hasher.finalize()) != offer.sha256 {
-		return Err(String::from("the omp made doesn't match its checksum"));
+		return Err(String::from("the executable made doesn't match its checksum"));
 	}
 	Ok(())
 }
@@ -794,26 +885,43 @@ pub fn version_in(out: &[u8]) -> Option<String> {
 		.map(str::to_owned)
 }
 
-/// What `<file> --version` says its version is, within
-/// [`VERSION_TIMEOUT`].
-fn run_version(file: &Path) -> Option<String> {
-	let mut command = std::process::Command::new(file);
-	command.arg("--version");
-	let out = stencil_io::bounded::output(command, None, Instant::now() + VERSION_TIMEOUT, 4096)
-		.inspect_err(|e| tracing::debug!(error = ?e, "other omp's version unknown"))
-		.ok()?;
-	version_in(&out)
+/// The version in `ovnfs version`'s output (`ovnfs v0.2.3 go1.26.3
+/// darwin/arm64`) as the build service names it (`0.2.3`); `None` for a
+/// build of a clone (`(devel)`).
+pub fn ovnfs_version_in(out: &[u8]) -> Option<String> {
+	let text = String::from_utf8_lossy(out);
+	let mut words = text.split_whitespace();
+	(words.next() == Some("ovnfs"))
+		.then(|| words.next())
+		.flatten()
+		.and_then(|tag| tag.strip_prefix('v'))
+		.filter(|version| plain(version))
+		.map(str::to_owned)
 }
 
-/// The other omp (`other`, the first on the login shell's `PATH`) when it
-/// is a published build's executable for `target`: a native executable
-/// whose `--version` (asked through `version`) names a version whose
-/// build at `base` is that very file (size and SHA-256).
+/// What `<file>` says its version is when asked as `tool`'s are
+/// ([`Tool::version_args`]), within [`VERSION_TIMEOUT`].
+fn run_version(tool: &Tool, file: &Path) -> Option<String> {
+	let mut command = std::process::Command::new(file);
+	command.args(tool.version_args);
+	let out = stencil_io::bounded::output(command, None, Instant::now() + VERSION_TIMEOUT, 4096)
+		.inspect_err(|e| {
+			tracing::debug!(tool = tool.name, error = ?e, "other install's version unknown");
+		})
+		.ok()?;
+	(tool.version_in)(&out)
+}
+
+/// The other install of `tool` (`other`, the first on the login shell's
+/// `PATH`) when it is a published build's executable for `target`: a native
+/// executable whose version (asked through `version`) names a version
+/// whose build at `base` is that very file (size and SHA-256).
 fn donor(
+	tool: &Tool,
 	base: &str,
 	target: &str,
 	other: &Other,
-	version: fn(&Path) -> Option<String>,
+	version: fn(&Tool, &Path) -> Option<String>,
 ) -> Option<Donor> {
 	if other.checkout.is_some() {
 		return None;
@@ -822,15 +930,22 @@ fn donor(
 	if !fs::metadata(&file).is_ok_and(|meta| meta.is_file()) || !native(&file) {
 		return None;
 	}
-	let found = version(&file)?;
-	let build = published(base, target, &found)
-		.inspect_err(|why| tracing::debug!(reason = %why, "cannot look up the other omp"))
+	let found = version(tool, &file)?;
+	let build = published(tool, base, target, &found)
+		.inspect_err(|why| {
+			tracing::debug!(tool = tool.name, reason = %why, "cannot look up the other install");
+		})
 		.ok()??;
 	if !fs::metadata(&file).is_ok_and(|meta| meta.len() == build.size) {
 		return None;
 	}
 	let sha256 = sha256_file(&file).ok().filter(|sha| *sha == build.sha256)?;
-	tracing::info!(path = %file.display(), version = %found, "other omp is a published build");
+	tracing::info!(
+		tool = tool.name,
+		path = %file.display(),
+		version = %found,
+		"other install is a published build"
+	);
 	Some(Donor {
 		file,
 		version: found,
@@ -877,10 +992,11 @@ fn install(
 	base: Option<&Base<'_>>,
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Installed, String> {
-	let _span = tracing::debug_span!("omp_install", version = %offer.version).entered();
+	let tool = root.tool.name;
+	let _span = tracing::debug_span!("tool_install", tool, version = %offer.version).entered();
 	let via = fetch(root, offer, base, progress)?;
 	switch(root, &offer.version).map_err(|e| format!("{}: {e}", root.command().display()))?;
-	tracing::info!(version = %offer.version, "omp installed");
+	tracing::info!(tool, version = %offer.version, "tool installed");
 	Ok(Installed { version: offer.version.clone(), sha256: offer.sha256.clone(), via })
 }
 
@@ -919,7 +1035,9 @@ fn fetch(
 				},
 			};
 			made
-				.inspect_err(|why| tracing::warn!(reason = %why, "omp base unusable; downloading"))
+				.inspect_err(|why| {
+					tracing::warn!(tool = root.tool.name, reason = %why, "base unusable; downloading");
+				})
 				.ok()
 		});
 		via = Some(if let Some(via) = reused {
@@ -960,14 +1078,15 @@ fn fetch(
 /// The version can't name a file, the build service has no build of it for
 /// `target`, or the install failed ([`install`]).
 fn pin(root: &Root, base: &str, target: &str, version: &str) -> Result<PathBuf, String> {
-	let _span = tracing::debug_span!("omp_pin", version).entered();
+	let tool = root.tool.name;
+	let _span = tracing::debug_span!("tool_pin", tool, version).entered();
 	if !plain(version) {
-		return Err(format!("omp version {version:?} can't be installed"));
+		return Err(format!("{tool} version {version:?} can't be installed"));
 	}
 	let lock_error = |e: io::Error| format!("{}: {e}", root.dir().display());
 	let _lock = root.lock(CHECK_LOCK).map_err(lock_error)?;
-	let offer = published(base, target, version)?
-		.ok_or_else(|| format!("omp {version} has no build for {target}"))?;
+	let offer = published(root.tool, base, target, version)?
+		.ok_or_else(|| format!("{tool} {version} has no build for {target}"))?;
 	let state = root.load();
 	let current = state
 		.installed
@@ -989,7 +1108,7 @@ fn pin(root: &Root, base: &str, target: &str, version: &str) -> Result<PathBuf, 
 			})
 			.map_err(lock_error)?;
 	}
-	tracing::info!(version, managed = current.is_none(), "pinned omp installed");
+	tracing::info!(tool, version, managed = current.is_none(), "pinned version installed");
 	Ok(root.version_file(&offer.version))
 }
 
@@ -1008,7 +1127,7 @@ fn apply_patch(
 	// it is.
 	let base = sha256_file(old).map_err(|e| format!("{}: {e}", old.display()))?;
 	if base != patch.from_sha256 {
-		return Err(String::from("the omp at hand isn't the patch's base"));
+		return Err(format!("the {} at hand isn't the patch's base", root.tool.name));
 	}
 	let file = root
 		.versions()
@@ -1036,7 +1155,7 @@ fn apply_patch(
 fn switch(root: &Root, version: &str) -> io::Result<()> {
 	let bin = root.bin();
 	fs::create_dir_all(&bin)?;
-	let staged = bin.join(format!(".{EXE}.link-{}", std::process::id()));
+	let staged = bin.join(format!(".{}.link-{}", root.tool.exe, std::process::id()));
 	let _ = fs::remove_file(&staged);
 	stencil_sys::fs::symlink(
 		Path::new("..").join("versions").join(version),
@@ -1060,13 +1179,14 @@ fn switch(root: &Root, version: &str) -> io::Result<()> {
 	let bin = root.bin();
 	fs::create_dir_all(&bin)?;
 	let exe = root.command();
-	let staged = bin.join(format!(".{EXE}.new-{}", std::process::id()));
+	let exe_name = root.tool.exe;
+	let staged = bin.join(format!(".{exe_name}.new-{}", std::process::id()));
 	let _ = fs::remove_file(&staged);
 	fs::copy(root.version_file(version), &staged)?;
 	let stamp = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
 		.map_or_default(|d| d.as_nanos());
-	let aside = bin.join(format!(".{EXE}.old-{stamp}"));
+	let aside = bin.join(format!(".{exe_name}.old-{stamp}"));
 	let had = match fs::rename(&exe, &aside) {
 		Ok(()) => true,
 		Err(error) if error.kind() == io::ErrorKind::NotFound => false,
@@ -1108,8 +1228,15 @@ fn prune(root: &Root, keep: usize, current: Option<&str>, running: &dyn Fn(&Path
 			continue;
 		}
 		match fs::remove_file(path) {
-			Ok(()) => tracing::info!(version = %version, "old omp removed"),
-			Err(error) => tracing::debug!(version = %version, error = %error, "cannot remove old omp"),
+			Ok(()) => tracing::info!(tool = root.tool.name, version = %version, "old version removed"),
+			Err(error) => {
+				tracing::debug!(
+					tool = root.tool.name,
+					version = %version,
+					error = %error,
+					"cannot remove old version"
+				);
+			},
 		}
 	}
 	if cfg!(windows)
@@ -1119,7 +1246,7 @@ fn prune(root: &Root, keep: usize, current: Option<&str>, running: &dyn Fn(&Path
 			if entry
 				.file_name()
 				.to_string_lossy()
-				.starts_with(&format!(".{EXE}."))
+				.starts_with(&format!(".{}.", root.tool.exe))
 			{
 				let _ = fs::remove_file(entry.path());
 			}
@@ -1160,9 +1287,9 @@ struct Outside {
 	/// Which files processes run ([`running_executables`]).
 	running: fn() -> Running,
 	/// Whether the user's shells find any `omp` ([`global::on_path`]).
-	on_path: fn() -> Option<bool>,
+	on_path: fn(&Root) -> Option<bool>,
 	/// Another install's version, by running it ([`run_version`]).
-	version: fn(&Path) -> Option<String>,
+	version: fn(&Tool, &Path) -> Option<String>,
 }
 
 /// This machine.
@@ -1177,25 +1304,33 @@ const SYSTEM: Outside = Outside {
 
 // -------------------------------------------------------------- panes' PATH
 
-/// Puts Tern's omp first on a pane's `PATH` once it is installed.
+/// Puts each tool Tern installed (omp, ovnfs: [`TOOLS`]) first on a pane's
+/// `PATH`.
 ///
 /// `env`, the spawn's variables over `base` (its starting environment;
-/// `None`: this process's), gets `PATH` with `bin` first (once) and
-/// [`stencil_term::PATH_PREPEND_ENV`] naming it, which an integrated shell
-/// puts first again after its startup files.
+/// `None`: this process's), gets `PATH` with their `bin` folders first
+/// (once each, in [`TOOLS`]' order) and [`stencil_term::PATH_PREPEND_ENV`]
+/// naming them, which an integrated shell puts first again after its
+/// startup files.
 pub fn pane_path(env: &mut Vec<(String, String)>, base: Option<&[(String, String)]>) {
-	let Some(bin) = Root::locate()
+	let bins: Vec<PathBuf> = TOOLS
+		.iter()
+		.filter_map(|tool| Root::locate(tool))
+		.filter(|root| root.command().is_file())
 		.map(|root| root.bin())
-		.filter(|bin| bin.join(EXE).is_file())
-	else {
-		return;
-	};
-	path_first(env, base, &bin);
+		.collect();
+	if !bins.is_empty() {
+		path_first(env, base, &bins);
+	}
 }
 
-/// `env` (over `base`) with `dir` first on `PATH`, each entry once, and
-/// [`stencil_term::PATH_PREPEND_ENV`] naming it.
-fn path_first(env: &mut Vec<(String, String)>, base: Option<&[(String, String)]>, dir: &Path) {
+/// `env` (over `base`) with `dirs` first on `PATH` in their order, each
+/// entry once, and [`stencil_term::PATH_PREPEND_ENV`] naming them.
+fn path_first(
+	env: &mut Vec<(String, String)>,
+	base: Option<&[(String, String)]>,
+	dirs: &[PathBuf],
+) {
 	let is_path = |key: &str| {
 		if cfg!(windows) {
 			key.eq_ignore_ascii_case("PATH")
@@ -1216,18 +1351,22 @@ fn path_first(env: &mut Vec<(String, String)>, base: Option<&[(String, String)]>
 	});
 	let rest = current.map_or_default(|path| {
 		std::env::split_paths(&path)
-			.filter(|entry| !entry.is_empty() && entry != dir)
+			.filter(|entry| !entry.is_empty() && !dirs.contains(entry))
 			.collect::<Vec<_>>()
 	});
-	let Some(path) = std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(rest))
-		.ok()
-		.and_then(|path| path.into_string().ok())
+	let joined = |entries: &mut dyn Iterator<Item = &PathBuf>| {
+		std::env::join_paths(entries)
+			.ok()
+			.and_then(|path| path.into_string().ok())
+	};
+	let (Some(path), Some(first)) =
+		(joined(&mut dirs.iter().chain(rest.iter())), joined(&mut dirs.iter()))
 	else {
 		return;
 	};
 	env.retain(|(key, _)| !is_path(key) && key != stencil_term::PATH_PREPEND_ENV);
 	env.push((String::from("PATH"), path));
-	env.push((String::from(stencil_term::PATH_PREPEND_ENV), dir.to_string_lossy().into_owned()));
+	env.push((String::from(stencil_term::PATH_PREPEND_ENV), first));
 }
 
 // ------------------------------------------------------------------ status
@@ -1308,15 +1447,16 @@ pub struct Manager {
 }
 
 impl Manager {
-	/// Starts the manager; `wake` wakes the window when the report changes.
+	/// Starts `tool`'s manager; `wake` wakes the window when the report
+	/// changes.
 	///
 	/// # Errors
 	/// The thread could not start.
-	pub fn start(wake: Wake) -> io::Result<Self> {
+	pub fn start(tool: &'static Tool, wake: Wake) -> io::Result<Self> {
 		let (jobs, rx) = flume::unbounded();
 		let (tx, events) = flume::unbounded();
-		stencil_thread::Builder::new("tern-omp", stencil_thread::Qos::User)
-			.spawn(move || run(Root::locate(), &update::build_url(), SYSTEM, &rx, &tx, &wake))?;
+		stencil_thread::Builder::new(format!("tern-{}", tool.name), stencil_thread::Qos::User)
+			.spawn(move || run(Root::locate(tool), &update::build_url(), SYSTEM, &rx, &tx, &wake))?;
 		Ok(Self { jobs, events })
 	}
 
@@ -1382,8 +1522,8 @@ fn run(
 	// Which omp the user's shells run (the login shell answers within
 	// seconds, off the window's thread).
 	let mut other = (outside.survey)(&root);
-	if let Some(kind) = claim_offer(&root, (outside.on_path)(), other.as_ref()) {
-		tracing::info!(?kind, "offering omp");
+	if let Some(kind) = claim_offer(&root, (outside.on_path)(&root), other.as_ref()) {
+		tracing::info!(tool = root.tool.name, ?kind, "offering tool");
 		let offer = report(&root, &root.load(), None, None, other.clone());
 		emit(Report { offer: Some(kind), ..offer });
 	}
@@ -1417,7 +1557,7 @@ fn run(
 			next_try = Instant::now() + root.load().retry();
 			failed = outcome.err();
 			if let Some(why) = &failed {
-				tracing::warn!(reason = %why, "omp manager failed");
+				tracing::warn!(tool = root.tool.name, reason = %why, "tool manager failed");
 			}
 		}
 		emit(report(&root, &root.load(), None, failed.clone(), other.clone()));
@@ -1464,7 +1604,7 @@ fn manage(
 	emit: &mut dyn FnMut(Report),
 	other: &mut Option<Other>,
 ) -> Result<(), String> {
-	tracing::info!("omp management requested");
+	tracing::info!(tool = root.tool.name, "tool management requested");
 	root
 		.update(|state| state.managed = true)
 		.map_err(|e| format!("{}: {e}", root.dir().display()))?;
@@ -1483,7 +1623,7 @@ fn check(
 	emit: &mut dyn FnMut(Report),
 	other: &mut Option<Other>,
 ) -> Result<(), String> {
-	let _span = tracing::debug_span!("omp_check").entered();
+	let _span = tracing::debug_span!("tool_check", tool = root.tool.name).entered();
 	let state = root.load();
 	if !state.managed {
 		return Ok(());
@@ -1513,7 +1653,7 @@ fn check(
 	let donor = if installed.is_none() {
 		other
 			.as_ref()
-			.and_then(|other| donor(base, update::target(), other, outside.version))
+			.and_then(|other| donor(root.tool, base, update::target(), other, outside.version))
 	} else {
 		None
 	};
@@ -1521,7 +1661,7 @@ fn check(
 		.as_ref()
 		.map(|i| i.version.as_str())
 		.or_else(|| donor.as_ref().map(|d| d.version.as_str()));
-	let offer = latest(base, update::target(), from)?;
+	let offer = latest(root.tool, base, update::target(), from)?;
 	let newer = offer.as_ref().filter(|offer| {
 		installed
 			.as_ref()
@@ -1538,7 +1678,12 @@ fn check(
 		)
 	});
 	if let Some(wait) = &waiting {
-		tracing::info!(version = %wait.build, since = wait.since, "omp update waits for its patch");
+		tracing::info!(
+			tool = root.tool.name,
+			version = %wait.build,
+			since = wait.since,
+			"update waits for its patch"
+		);
 	}
 	let start = match (&installed, &donor) {
 		(Some(current), _) => Some(Base {
@@ -1599,7 +1744,7 @@ fn check(
 /// Stops managing omp: removes the link or `Path` entry Tern made, `bin`,
 /// `manager.json` and every version nothing runs.
 fn stop(root: &Root, outside: Outside) -> Result<(), String> {
-	let _span = tracing::debug_span!("omp_stop").entered();
+	let _span = tracing::debug_span!("tool_stop", tool = root.tool.name).entered();
 	let fail = |what: &Path, e: io::Error| format!("{}: {e}", what.display());
 	let _lock = root.lock(CHECK_LOCK).map_err(|e| fail(root.dir(), e))?;
 	let state = root.load();
@@ -1607,7 +1752,7 @@ fn stop(root: &Root, outside: Outside) -> Result<(), String> {
 	let bin = root.bin();
 	match fs::remove_dir_all(&bin) {
 		Err(error) if error.kind() != io::ErrorKind::NotFound => {
-			tracing::warn!(error = %error, "cannot remove omp's bin folder");
+			tracing::warn!(tool = root.tool.name, error = %error, "cannot remove the bin folder");
 		},
 		_ => {},
 	}
@@ -1622,7 +1767,7 @@ fn stop(root: &Root, outside: Outside) -> Result<(), String> {
 	root
 		.update(|state| *state = State { offered: state.offered, ..State::default() })
 		.map_err(|e| fail(root.dir(), e))?;
-	tracing::info!("omp no longer managed");
+	tracing::info!(tool = root.tool.name, "tool no longer managed");
 	Ok(())
 }
 
@@ -1635,7 +1780,7 @@ fn stop(root: &Root, outside: Outside) -> Result<(), String> {
 /// Tern's needs no `PATH` entry, which a running Tern on Windows only sees
 /// after a restart, nor a link in the user's shells.
 pub fn command() -> Option<std::process::Command> {
-	match Root::locate()
+	match Root::locate(&OMP)
 		.map(|root| root.command())
 		.filter(|omp| omp.is_file())
 	{

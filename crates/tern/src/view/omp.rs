@@ -1,22 +1,21 @@
-//! omp in the window: the [`Manager`] ([`crate::omp`]) installs, updates and
-//! stops managing omp in the background; the window asks it to and says
-//! where omp stands.
+//! omp and ovnfs in the window: each [`Tool`]'s [`Manager`]
+//! ([`crate::omp`]) installs, updates and stops managing it in the
+//! background; the window asks it to and says where the tool stands.
 //!
-//! A desktop window ([`launch`]) starts the manager once it can be woken
+//! A desktop window ([`launch`]) starts both managers once it can be woken
 //! ([`start`]); headless runs, the web client and iOS never do. The palette
-//! offers Install omp until Tern manages it, then Check for omp updates and
-//! Stop managing omp, each answered with a toast once the manager settles;
-//! its rows' subtitles and Preferences › General › omp ([`section`]) show
-//! the version installed and how it got there (copied or patched from the
-//! user's other omp, or downloaded), a check or download under way, and the
-//! other omp the user's shells find first. Nothing else is said unasked,
-//! except the
-//! first-time offer ([`offer`]: once per machine, when the user's shells
-//! find no omp at all) and that a background update installed a new version
-//! ([`apply`]); and when the
-//! `omp` the login shell runs is a development install (a source checkout,
-//! [`Other::dev`]), not even that: only the palette's actions, when the
-//! user runs them, and the status lines speak of omp.
+//! offers Install omp (Install ovnfs) until Tern manages it, then Check for
+//! omp updates and Stop managing omp, each answered with a toast once the
+//! manager settles; its rows' subtitles and Preferences › General › omp
+//! (› ovnfs, [`section`]) show the version installed and how it got there
+//! (copied or patched from the user's other install, or downloaded), a
+//! check or download under way, and the other install the user's shells
+//! find first. Nothing else is said unasked, except omp's first-time offer
+//! ([`offer`]: once per machine, when the user's shells find no omp at all)
+//! and that a background update installed a new version ([`apply`]); and
+//! when the command the login shell runs is a development install (a source
+//! checkout, [`Other::dev`]), not even that: only the palette's actions,
+//! when the user runs them, and the status lines speak of it.
 
 use std::path::Path;
 
@@ -29,9 +28,11 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, ui};
 
 use super::{Tern, git::pathpick::tilde};
-use crate::omp::{Busy, Manager, OfferKind, Origin, Other, Report, Source, Theirs, Via};
+use crate::omp::{
+	Busy, Manager, OMP, OVNFS, OfferKind, Origin, Other, Report, Source, TOOLS, Theirs, Tool, Via,
+};
 
-/// The window's side of the omp manager.
+/// The window's side of one tool's manager.
 #[derive(Debug, Default)]
 pub struct View {
 	/// A desktop window: the manager may run.
@@ -42,7 +43,7 @@ pub struct View {
 	report:  Option<Report>,
 	/// What the user asked for that the next settled report answers.
 	asked:   Option<Asked>,
-	/// The omp section of the open preferences page.
+	/// The tool's section of the open preferences page.
 	rows:    Option<Rows>,
 	/// The first-time offer's dialog is open.
 	asking:  bool,
@@ -51,60 +52,81 @@ pub struct View {
 /// An action the user ran, answered once the manager settles.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Asked {
-	/// Install omp.
+	/// Install the tool.
 	Install,
-	/// Check for omp updates, with the version installed then.
+	/// Check for updates, with the version installed then.
 	Check(Option<String>),
-	/// Stop managing omp.
+	/// Stop managing the tool.
 	Stop,
 }
 
-/// The omp section's live nodes.
+/// A tool section's live nodes.
 #[derive(Clone, Debug)]
 struct Rows {
 	/// The status line.
 	line:    NodeId,
 	/// The buttons' slot.
 	buttons: NodeId,
-	/// What they last showed: the line's words and whether Tern managed omp.
+	/// What they last showed: the line's words and whether Tern managed the
+	/// tool.
 	shown:   Option<(String, bool)>,
 }
 
-/// A desktop window's launch: the manager may run once it can be woken.
+/// The window's side of `tool`'s manager.
+fn side<'a>(app: &'a mut Tern, tool: &Tool) -> &'a mut View {
+	if *tool == OVNFS {
+		&mut app.ovnfs
+	} else {
+		&mut app.omp
+	}
+}
+
+/// [`side`], read only.
+fn seen<'a>(app: &'a Tern, tool: &Tool) -> &'a View {
+	if *tool == OVNFS { &app.ovnfs } else { &app.omp }
+}
+
+/// A desktop window's launch: the managers may run once it can be woken.
 pub const fn launch(app: &mut Tern) {
 	app.omp.applies = true;
+	app.ovnfs.applies = true;
 }
 
-/// Starts the manager in a desktop window; elsewhere nothing.
-pub fn start(app: &mut Tern, wake: stencil_thread::Wake) {
-	if !app.omp.applies || app.omp.manager.is_some() {
-		return;
-	}
-	match Manager::start(wake) {
-		Ok(manager) => app.omp.manager = Some(manager),
-		Err(e) => tracing::warn!(error = %e, "cannot start omp manager"),
+/// Starts the managers in a desktop window; elsewhere nothing.
+pub fn start(app: &mut Tern, wake: &stencil_thread::Wake) {
+	for tool in TOOLS {
+		let view = side(app, tool);
+		if !view.applies || view.manager.is_some() {
+			continue;
+		}
+		match Manager::start(tool, wake.clone()) {
+			Ok(manager) => view.manager = Some(manager),
+			Err(e) => tracing::warn!(tool = tool.name, error = %e, "cannot start tool manager"),
+		}
 	}
 }
 
-/// Applies what the manager reported since the last poll.
+/// Applies what the managers reported since the last poll.
 pub fn poll(app: &mut Tern) {
-	if let Some(report) = app.omp.manager.as_ref().and_then(Manager::poll) {
-		apply(app, report);
+	for tool in TOOLS {
+		if let Some(report) = seen(app, tool).manager.as_ref().and_then(Manager::poll) {
+			apply(app, tool, report);
+		}
 	}
 }
 
 /// Takes `report` in: answers what the user asked once it settles, says
-/// that a background update installed a new version (unless omp runs from a
-/// source checkout), and shows it.
-fn apply(app: &mut Tern, report: Report) {
-	let before = app.omp.report.replace(report);
-	let report = app.omp.report.clone().unwrap_or_default();
+/// that a background update installed a new version (unless the tool runs
+/// from a source checkout), and shows it.
+fn apply(app: &mut Tern, tool: &'static Tool, report: Report) {
+	let before = side(app, tool).report.replace(report);
+	let report = seen(app, tool).report.clone().unwrap_or_default();
 	if let Some(kind) = &report.offer {
 		offer(app, kind);
 	}
 	if report.busy.is_none() {
-		if let Some(asked) = app.omp.asked.take() {
-			answer(app, &asked, &report);
+		if let Some(asked) = side(app, tool).asked.take() {
+			answer(app, tool, &asked, &report);
 		} else if let (Some(was), Some(now)) =
 			(before.as_ref().and_then(|r| r.installed.as_ref()), report.installed.as_ref())
 			&& was != now
@@ -113,13 +135,24 @@ fn apply(app: &mut Tern, report: Report) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Info,
-				&format!("omp {now} installed"),
-				"Tern keeps omp up to date",
+				&format!("{} {now} installed", tool.name),
+				&kept(tool),
 			);
 		}
 	}
-	sync_rows(app);
+	sync_rows(app, tool);
 	app.render();
+}
+
+/// What a background update's toast adds: that Tern keeps the tool up to
+/// date, and for ovnfs, that a running daemon stays on its version until
+/// it restarts.
+fn kept(tool: &Tool) -> String {
+	if *tool == OVNFS {
+		String::from("A running ovnfs daemon moves to it on ovnfs restart")
+	} else {
+		format!("Tern keeps {} up to date", tool.name)
+	}
 }
 
 /// Offers omp once per machine ([`crate::omp`] claimed it): to install it,
@@ -188,7 +221,7 @@ pub fn offer_message(kind: &OfferKind) -> MessageBox {
 fn offered(app: &mut Tern, result: &DialogResult) {
 	app.omp.asking = false;
 	if matches!(result, DialogResult::Message { button: 0, .. }) {
-		install(app);
+		install(app, &OMP);
 	} else if matches!(result, DialogResult::Unshown) {
 		tracing::info!("omp offer not shown; offering it again next launch");
 		if let Some(manager) = &app.omp.manager {
@@ -200,7 +233,7 @@ fn offered(app: &mut Tern, result: &DialogResult) {
 	app.render();
 }
 
-/// The source checkout the user's shells run omp from, when they do.
+/// The source checkout the user's shells run the tool from, when they do.
 fn dev(report: &Report) -> Option<&Path> {
 	report.other.as_ref().and_then(Other::dev)
 }
@@ -210,8 +243,8 @@ fn shown(path: &Path) -> String {
 	tilde(path, stencil_sys::user::home().as_deref())
 }
 
-/// How the other omp reads: `~/.bun/bin/omp (npm/bun global)`, or for a
-/// development install the checkout it runs from.
+/// How the other install reads: `~/.bun/bin/omp (npm/bun global)`, or for
+/// a development install the checkout it runs from.
 fn other_words(other: &Other) -> String {
 	match &other.checkout {
 		Some(repo) => format!("{} (a source checkout, {})", shown(&other.path), shown(repo)),
@@ -220,11 +253,12 @@ fn other_words(other: &Other) -> String {
 }
 
 /// How the build installed got there: `Copied from your Homebrew omp`.
-fn via_words(via: &Via) -> String {
+fn via_words(tool: &Tool, via: &Via) -> String {
+	let name = tool.name;
 	let theirs = |theirs: &Theirs| match theirs.origin {
-		Origin::Homebrew => String::from("your Homebrew omp"),
-		Origin::Mise => String::from("your mise omp"),
-		_ => format!("your omp at {}", shown(&theirs.path)),
+		Origin::Homebrew => format!("your Homebrew {name}"),
+		Origin::Mise => format!("your mise {name}"),
+		_ => format!("your {name} at {}", shown(&theirs.path)),
 	};
 	match via {
 		Via::Download => String::from("Downloaded"),
@@ -234,7 +268,7 @@ fn via_words(via: &Via) -> String {
 	}
 }
 
-/// Where the user's own shells find omp now that Tern installed it.
+/// Where the user's own shells find the tool now that Tern installed it.
 fn reach(report: &Report) -> String {
 	match (&report.other, &report.link) {
 		(Some(other), _) if other.ahead => {
@@ -246,112 +280,118 @@ fn reach(report: &Report) -> String {
 	}
 }
 
-/// Answers `asked` with where omp stands.
-fn answer(app: &mut Tern, asked: &Asked, report: &Report) {
+/// Answers `asked` with where `tool` stands.
+fn answer(app: &mut Tern, tool: &Tool, asked: &Asked, report: &Report) {
+	let name = tool.name;
 	let (level, text, sub) = match (asked, report) {
 		(Asked::Stop, Report { failed: Some(why), .. }) => {
-			(ToastLevel::Error, String::from("Couldn't stop managing omp"), why.clone())
+			(ToastLevel::Error, format!("Couldn't stop managing {name}"), why.clone())
 		},
 		(Asked::Stop, _) => (
 			ToastLevel::Info,
-			String::from("Tern no longer manages omp"),
+			format!("Tern no longer manages {name}"),
 			report
 				.other
 				.as_ref()
 				.map_or_default(|other| format!("{} stays as it was", other_words(other))),
 		),
 		(Asked::Install, Report { failed: Some(why), .. }) => {
-			(ToastLevel::Error, String::from("Couldn't install omp"), why.clone())
+			(ToastLevel::Error, format!("Couldn't install {name}"), why.clone())
 		},
 		(Asked::Check(_), Report { failed: Some(why), .. }) => {
-			(ToastLevel::Error, String::from("Couldn't check for omp updates"), why.clone())
+			(ToastLevel::Error, format!("Couldn't check for {name} updates"), why.clone())
 		},
 		(_, Report { waiting: Some(version), .. }) => (
 			ToastLevel::Info,
-			format!("omp {version} is on its way"),
+			format!("{name} {version} is on its way"),
 			String::from("build.stencil.so is making its update patch; Tern installs it soon"),
 		),
 		(_, Report { installed: None, no_build: true, .. }) => (
 			ToastLevel::Info,
-			String::from("No omp build to install yet"),
+			format!("No {name} build to install yet"),
 			String::from("build.stencil.so has none for this machine yet; Tern checks every hour"),
 		),
 		(_, Report { installed: None, .. }) => (
 			ToastLevel::Info,
-			String::from("omp isn't installed"),
-			String::from("Tern doesn't manage omp"),
+			format!("{name} isn't installed"),
+			format!("Tern doesn't manage {name}"),
 		),
 		(Asked::Check(was), Report { installed: Some(now), .. }) if was.as_ref() == Some(now) => {
-			(ToastLevel::Info, String::from("omp is up to date"), format!("omp {now}"))
+			(ToastLevel::Info, format!("{name} is up to date"), format!("{name} {now}"))
 		},
 		(_, Report { installed: Some(now), via, .. }) => {
 			let reach = reach(report);
 			let sub = match via {
-				Some(via) => format!("{} · {reach}", via_words(via)),
+				Some(via) => format!("{} · {reach}", via_words(tool, via)),
 				None => reach,
 			};
-			(ToastLevel::Info, format!("omp {now} installed"), sub)
+			(ToastLevel::Info, format!("{name} {now} installed"), sub)
 		},
 	};
 	stencil_kit::toast_level(&mut app.ui, level, &text, &sub);
 }
 
-/// Install omp: Tern manages it from now on and installs it now.
-pub fn install(app: &mut Tern) {
-	ask(app, Asked::Install, Manager::install);
+/// Install `tool`: Tern manages it from now on and installs it now.
+pub fn install(app: &mut Tern, tool: &Tool) {
+	ask(app, tool, Asked::Install, Manager::install);
 }
 
-/// Check for omp updates now.
-pub fn check(app: &mut Tern) {
-	let installed = app.omp.report.as_ref().and_then(|r| r.installed.clone());
-	ask(app, Asked::Check(installed), Manager::check);
+/// Check for `tool` updates now.
+pub fn check(app: &mut Tern, tool: &Tool) {
+	let installed = seen(app, tool)
+		.report
+		.as_ref()
+		.and_then(|r| r.installed.clone());
+	ask(app, tool, Asked::Check(installed), Manager::check);
 }
 
-/// Stop managing omp: removes what Tern made.
-pub fn stop(app: &mut Tern) {
-	ask(app, Asked::Stop, Manager::stop);
+/// Stop managing `tool`: removes what Tern made.
+pub fn stop(app: &mut Tern, tool: &Tool) {
+	ask(app, tool, Asked::Stop, Manager::stop);
 }
 
-/// Sends `job` to the manager and answers once it settles; without one
+/// Sends `job` to `tool`'s manager and answers once it settles; without one
 /// (headless), says so.
-fn ask(app: &mut Tern, asked: Asked, job: fn(&Manager)) {
-	tracing::info!(?asked, "omp action requested");
-	let Some(manager) = &app.omp.manager else {
+fn ask(app: &mut Tern, tool: &Tool, asked: Asked, job: fn(&Manager)) {
+	tracing::info!(tool = tool.name, ?asked, "tool action requested");
+	let Some(manager) = &seen(app, tool).manager else {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"Tern can't manage omp here",
+			&format!("Tern can't manage {} here", tool.name),
 			"Only desktop windows do",
 		);
 		return;
 	};
 	job(manager);
-	app.omp.asked = Some(asked);
+	side(app, tool).asked = Some(asked);
 }
 
-/// Whether Tern manages omp (as last reported).
-pub fn managed(app: &Tern) -> bool {
-	app.omp.report.as_ref().is_some_and(|r| r.managed)
+/// Whether Tern manages `tool` (as last reported).
+pub fn managed(app: &Tern, tool: &Tool) -> bool {
+	seen(app, tool).report.as_ref().is_some_and(|r| r.managed)
 }
 
-/// Whether the window can manage omp: a running manager with a folder.
-pub fn applies(app: &Tern) -> bool {
-	app.omp.manager.is_some() && app.omp.report.as_ref().is_none_or(|r| !r.no_root)
+/// Whether the window can manage `tool`: a running manager with a folder.
+pub fn applies(app: &Tern, tool: &Tool) -> bool {
+	let view = seen(app, tool);
+	view.manager.is_some() && view.report.as_ref().is_none_or(|r| !r.no_root)
 }
 
-/// The palette rows' subtitle: where omp stands, in a few words.
-pub fn summary(app: &Tern) -> String {
-	let Some(report) = &app.omp.report else {
+/// The palette rows' subtitle: where `tool` stands, in a few words.
+pub fn summary(app: &Tern, tool: &Tool) -> String {
+	let Some(report) = &seen(app, tool).report else {
 		return String::new();
 	};
+	let name = tool.name;
 	match (&report.busy, &report.installed) {
-		(Some(Busy::Downloading { version, .. }), _) => format!("Downloading omp {version}…"),
+		(Some(Busy::Downloading { version, .. }), _) => format!("Downloading {name} {version}…"),
 		(Some(Busy::Checking), _) => String::from("Checking…"),
-		(Some(Busy::Stopping), _) => String::from("Removing Tern's omp…"),
+		(Some(Busy::Stopping), _) => format!("Removing Tern's {name}…"),
 		(None, _) if let Some(repo) = dev(report) => {
-			format!("omp runs from a source checkout ({})", shown(repo))
+			format!("{name} runs from a source checkout ({})", shown(repo))
 		},
-		(None, Some(version)) if report.managed => format!("omp {version}"),
+		(None, Some(version)) if report.managed => format!("{name} {version}"),
 		(None, None) if report.managed && report.no_build => String::from("No build yet"),
 		(None, _) => report
 			.other
@@ -360,29 +400,31 @@ pub fn summary(app: &Tern) -> String {
 	}
 }
 
-/// Where omp stands, for the status line: a tone class, an icon and the
+/// Where `tool` stands, for the status line: a tone class, an icon and the
 /// words.
-fn describe(app: &Tern) -> (&'static str, Icon, String) {
-	let Some(report) = &app.omp.report else {
-		return if app.omp.manager.is_none() {
+fn describe(app: &Tern, tool: &Tool) -> (&'static str, Icon, String) {
+	let name = tool.name;
+	let view = seen(app, tool);
+	let Some(report) = &view.report else {
+		return if view.manager.is_none() {
 			("", Icon::Info, String::from("Off in headless runs"))
 		} else {
-			("", Icon::Clock, String::from("Looking for omp…"))
+			("", Icon::Clock, format!("Looking for {name}…"))
 		};
 	};
 	if report.no_root {
-		return ("warn", Icon::Warn, String::from("Tern has no folder to install omp in"));
+		return ("warn", Icon::Warn, format!("Tern has no folder to install {name} in"));
 	}
 	match &report.busy {
-		Some(Busy::Checking) => return ("", Icon::Fetch, String::from("Checking for omp updates…")),
+		Some(Busy::Checking) => return ("", Icon::Fetch, format!("Checking for {name} updates…")),
 		Some(Busy::Downloading { version, received, total }) => {
 			let words = match received.saturating_mul(100).checked_div(*total) {
-				Some(percent) => format!("Downloading omp {version} · {}%", percent.min(100)),
-				None => format!("Downloading omp {version}…"),
+				Some(percent) => format!("Downloading {name} {version} · {}%", percent.min(100)),
+				None => format!("Downloading {name} {version}…"),
 			};
 			return ("", Icon::Download, words);
 		},
-		Some(Busy::Stopping) => return ("", Icon::Fetch, String::from("Removing Tern's omp…")),
+		Some(Busy::Stopping) => return ("", Icon::Fetch, format!("Removing Tern's {name}…")),
 		None => {},
 	}
 	if let Some(why) = &report.failed {
@@ -395,16 +437,16 @@ fn describe(app: &Tern) -> (&'static str, Icon, String) {
 	);
 	match (&report.installed, &report.other) {
 		(_, Some(other)) if other.dev().is_some() => {
-			("", Icon::Info, format!("omp runs from {}", other_words(other)))
+			("", Icon::Info, format!("{name} runs from {}", other_words(other)))
 		},
 		(Some(version), Some(other)) if report.managed && other.ahead => {
-			("warn", Icon::Warn, format!("omp {version} installed · {}", reach(report)))
+			("warn", Icon::Warn, format!("{name} {version} installed · {}", reach(report)))
 		},
 		(Some(version), _) if report.managed && report.waiting.is_some() => (
 			"",
 			Icon::Clock,
 			format!(
-				"omp {version} · {} waits for its update patch · checked {checked}",
+				"{name} {version} · {} waits for its update patch · checked {checked}",
 				report.waiting.as_deref().unwrap_or_default()
 			),
 		),
@@ -412,56 +454,66 @@ fn describe(app: &Tern) -> (&'static str, Icon, String) {
 			let via = report
 				.via
 				.as_ref()
-				.map_or_default(|via| format!(" · {}", via_words(via)));
-			("ok", Icon::Check, format!("omp {version}{via} · {} · checked {checked}", reach(report)))
+				.map_or_default(|via| format!(" · {}", via_words(tool, via)));
+			let words = format!("{name} {version}{via} · {} · checked {checked}", reach(report));
+			("ok", Icon::Check, words)
 		},
 		(None, _)
 			if report.managed
 				&& let Some(waiting) = &report.waiting =>
 		{
-			("", Icon::Clock, format!("omp {waiting} waits for its patch · checked {checked}"))
+			("", Icon::Clock, format!("{name} {waiting} waits for its patch · checked {checked}"))
 		},
 		(None, _) if report.managed && report.no_build => (
 			"",
 			Icon::Clock,
-			format!("No omp build published for this machine yet · checked {checked}"),
+			format!("No {name} build published for this machine yet · checked {checked}"),
 		),
 		(None, _) if report.managed => ("", Icon::Clock, String::from("Not installed yet")),
 		(_, Some(other)) => {
-			("", Icon::Info, format!("Tern doesn't manage omp · {}", other_words(other)))
+			("", Icon::Info, format!("Tern doesn't manage {name} · {}", other_words(other)))
 		},
-		(_, None) => ("", Icon::Info, String::from("omp isn't installed")),
+		(_, None) => ("", Icon::Info, format!("{name} isn't installed")),
 	}
 }
 
-/// Preferences › General › omp: the status line and the buttons.
-pub fn section(app: &mut Tern) {
-	let sec = prefs_section(app, "omp");
+/// Preferences › General › omp (› ovnfs): `tool`'s status line and
+/// buttons.
+pub fn section(app: &mut Tern, tool: &'static Tool) {
+	let name = tool.name;
+	let sec = prefs_section(app, name);
 	let ui = &mut app.ui;
 	let line = ui!(ui, sec => <div class="pf-status tn-up-line"/>).root;
+	let daemon = if *tool == OVNFS {
+		" A running ovnfs daemon moves to a new version on ovnfs restart."
+	} else {
+		""
+	};
 	let buttons = actions(
 		app,
 		sec,
 		"Managed by Tern",
-		"Tern installs omp from build.stencil.so, keeps it up to date, puts it first on PATH in its \
-		 terminals and links it where your shell finds it.",
+		&format!(
+			"Tern installs {name} from build.stencil.so, keeps it up to date, puts it first on PATH \
+			 in its terminals and links it where your shell finds it.{daemon}"
+		),
 	);
-	app.omp.rows = Some(Rows { line, buttons, shown: None });
-	sync_rows(app);
+	side(app, tool).rows = Some(Rows { line, buttons, shown: None });
+	sync_rows(app, tool);
 }
 
-/// Shows where omp stands in the open omp section.
-fn sync_rows(app: &mut Tern) {
-	let Some((line, buttons)) = app.omp.rows.as_ref().map(|r| (r.line, r.buttons)) else {
+/// Shows where `tool` stands in its open section.
+fn sync_rows(app: &mut Tern, tool: &'static Tool) {
+	let Some((line, buttons)) = seen(app, tool).rows.as_ref().map(|r| (r.line, r.buttons)) else {
 		return;
 	};
 	if !app.ui.contains(line) || !app.ui.contains(buttons) {
-		app.omp.rows = None;
+		side(app, tool).rows = None;
 		return;
 	}
-	let (tone, icon, words) = describe(app);
-	let key = (words.clone(), managed(app));
-	if app.omp.rows.as_ref().and_then(|r| r.shown.as_ref()) == Some(&key) {
+	let (tone, icon, words) = describe(app, tool);
+	let key = (words.clone(), managed(app, tool));
+	if seen(app, tool).rows.as_ref().and_then(|r| r.shown.as_ref()) == Some(&key) {
 		return;
 	}
 	let ui = &mut app.ui;
@@ -473,21 +525,23 @@ fn sync_rows(app: &mut Tern) {
 	ui.clear_children(buttons);
 	if key.1 {
 		let check = ui!(ui, buttons =>
-			<button class="btn sm" on:click={|app: &mut Tern, _| check(app)}/>
+			<button class="btn sm" on:click={move |app: &mut Tern, _| check(app, tool)}/>
 		)
 		.root;
 		Component::<Tern>::mount(Icon::Fetch, ui, check);
 		ui.append_text(check, "Check for Updates");
 		ui!(ui, buttons =>
-			<button class="btn sm" on:click={|app: &mut Tern, _| stop(app)}>"Stop Managing"</button>
+			<button class="btn sm" on:click={move |app: &mut Tern, _| stop(app, tool)}>
+				"Stop Managing"
+			</button>
 		);
 	} else {
 		let install = ui!(ui, buttons =>
-			<button class="btn sm" on:click={|app: &mut Tern, _| install(app)}/>
+			<button class="btn sm" on:click={move |app: &mut Tern, _| install(app, tool)}/>
 		)
 		.root;
 		Component::<Tern>::mount(Icon::Download, ui, install);
-		ui.append_text(install, "Install omp");
+		ui.append_text(install, &format!("Install {}", tool.name));
 	}
-	app.omp.rows = Some(Rows { line, buttons, shown: Some(key) });
+	side(app, tool).rows = Some(Rows { line, buttons, shown: Some(key) });
 }

@@ -303,6 +303,9 @@ Every command can be overridden. The override is consulted at the top of the com
 | `install_omp` | Install omp | | | Desktop; until Tern manages omp |
 | `check_omp_updates` | Check for omp updates | | | While Tern manages omp |
 | `stop_managing_omp` | Stop managing omp | | | While Tern manages omp |
+| `install_ovnfs` | Install ovnfs | | | Desktop; until Tern manages ovnfs |
+| `check_ovnfs_updates` | Check for ovnfs updates | | | While Tern manages ovnfs |
+| `stop_managing_ovnfs` | Stop managing ovnfs | | | While Tern manages ovnfs |
 
 
 ### How overrides run

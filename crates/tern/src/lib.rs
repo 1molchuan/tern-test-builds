@@ -21,8 +21,8 @@
 //! Tern on the newest build.stencil.so build (`view::update` shows it),
 //! and `cloud` sends a checkout to a cloud.stencil.so machine and
 //! connects to it (`view::cloud` shows it);
-//! `omp` installs omp, keeps it updated and puts it on `PATH` once the user
-//! asks (`view::omp` shows it);
+//! `omp` installs omp and ovnfs, keeps them updated and puts them on `PATH`
+//! once the user asks (`view::omp` shows them);
 //! `acp` is `tern acp`, the native chat with an ACP agent in a pane;
 //! `firstrun` moves a downloaded macOS bundle to Applications
 //! (`view::relocate` asks) and integrates a Linux tarball with the desktop;

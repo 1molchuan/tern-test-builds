@@ -270,7 +270,9 @@ pub fn general(app: &mut Tern) {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	crate::view::update::section(app);
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	crate::view::omp::section(app);
+	crate::view::omp::section(app, &crate::omp::OMP);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	crate::view::omp::section(app, &crate::omp::OVNFS);
 }
 
 /// General › Tabs and splits › Start folder: this machine's folder for

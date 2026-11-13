@@ -1098,7 +1098,11 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			Command::CheckForUpdates => super::update::this_build(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Command::InstallOmp | Command::CheckOmpUpdates | Command::StopManagingOmp => {
-				super::omp::summary(app)
+				super::omp::summary(app, &crate::omp::OMP)
+			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			Command::InstallOvnfs | Command::CheckOvnfsUpdates | Command::StopManagingOvnfs => {
+				super::omp::summary(app, &crate::omp::OVNFS)
 			},
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Command::RestartToUpdate => {

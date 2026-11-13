@@ -285,7 +285,7 @@ pub(crate) struct Offer {
 	pub(crate) size:          u64,
 	/// Its SHA-256, lowercase hex.
 	pub(crate) sha256:        String,
-	/// A presigned GET for it.
+	/// A short-lived link to it on the build service's own host.
 	pub(crate) download:      String,
 	/// A tree patch from the build installed, when the build service has
 	/// one ready.
@@ -313,7 +313,7 @@ pub(crate) struct Patch {
 	pub(crate) size:   u64,
 	/// Its SHA-256, lowercase hex.
 	pub(crate) sha256: String,
-	/// A presigned GET for it.
+	/// A short-lived link to it on the build service's own host.
 	pub(crate) url:    String,
 }
 
