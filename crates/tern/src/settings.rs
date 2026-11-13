@@ -1239,6 +1239,12 @@ pub struct Settings {
 	/// previous tab instead of scrolling them (Settings › Appearance ›
 	/// Scroll over side tabs to switch tabs): `view::vtabs`.
 	pub wheel_tabs:              bool,
+	/// The side tabs count as one list: tab numbers and their shortcuts
+	/// (⌘1–9) run through every session's tabs in the list's order instead
+	/// of the current session's (Settings › Appearance › Number side tabs
+	/// across sessions). Tabs along the top keep the current session's
+	/// numbers: [`Session::numbered_tabs`](crate::session::Session).
+	pub global_tab_numbers:      bool,
 	/// Icons worn in place of programs' own on tabs, the palette's pane rows
 	/// and parked cards (Settings › Appearance › Program icons), by the
 	/// program's key (`codex`, `vim`: its icons' `data-program`) or its
@@ -1739,6 +1745,7 @@ impl Default for Settings {
 			tabs: TabOrientation::default(),
 			tabs_autohide: false,
 			wheel_tabs: false,
+			global_tab_numbers: false,
 			program_icons: BTreeMap::new(),
 			system_title_bar: false,
 			system_traffic_lights: true,

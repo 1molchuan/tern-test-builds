@@ -889,8 +889,10 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 	}
 	// Each tab's panes in reading order, a PiP right after its owner; the
 	// tab's chord shows on its focused pane, the one it lands on.
-	for (nth, i) in s.space_tabs(s.space).into_iter().enumerate() {
+	let numbered = s.numbered_tabs();
+	for i in s.space_tabs(s.space) {
 		let tab = &s.tabs[i];
+		let nth = numbered.iter().position(|&n| n == i);
 		for id in tab.blocks() {
 			let Some(pane) = s.pane(id) else {
 				continue;
@@ -916,10 +918,11 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 				icon: Icon::Terminal,
 				label,
 				sub,
-				keys: if id == tab.focus {
-					super::keymap::shown_caps(&super::keymap::Action::Tab(nth))
-				} else {
-					Vec::new()
+				keys: match nth {
+					Some(nth) if id == tab.focus => {
+						super::keymap::shown_caps(&super::keymap::Action::Tab(nth))
+					},
+					_ => Vec::new(),
 				},
 				danger: false,
 			});

@@ -122,8 +122,9 @@ struct Row {
 	/// The labels of the blocks its title leaves out
 	/// ([`Session::tab_rest`]): its tooltip's lines.
 	rest:   Vec<String>,
-	/// Its place among the current session's tabs (what its shortcut and
-	/// number pick); `None` in other sessions.
+	/// Its place among the numbered tabs ([`Session::numbered_tabs`]: what
+	/// its shortcut and number pick); `None` for a tab they leave out
+	/// (another session's, unless the numbers run through every session).
 	nth:    Option<usize>,
 }
 
@@ -366,10 +367,10 @@ fn heads(s: &Session) -> Vec<Head> {
 		.collect()
 }
 
-/// The groups for the session and `query`, by host (in host order), then in
-/// switcher order: the order stays put as sessions are switched. `picked`:
-/// the tabs picked together ([`tabbar::picked`]). A plugin's
-/// `tern.chrome.tab_title` titles the rows where it gives one.
+/// The groups for the session and `query`, in the list's order
+/// ([`Session::listed_spaces`]): the order stays put as sessions are
+/// switched. `picked`: the tabs picked together ([`tabbar::picked`]). A
+/// plugin's `tern.chrome.tab_title` titles the rows where it gives one.
 fn groups(
 	s: &Session,
 	plugins: &crate::plugins::Window,
@@ -377,20 +378,18 @@ fn groups(
 	picked: &[u64],
 ) -> Vec<Group> {
 	let retitle = plugins.formatters().tab;
-	let mut spaces: Vec<_> = s.spaces.iter().collect();
-	let rank = |host: HostId| {
-		s.hosts()
-			.iter()
-			.position(|h| h.id == host)
-			.unwrap_or(usize::MAX)
-	};
-	spaces.sort_by_key(|sp| rank(host_of(sp.id)));
-	spaces
+	let global = s.numbers_globally();
+	// The tabs of the sessions listed so far: where the next session's
+	// numbers start while they run through every session.
+	let mut listed = 0;
+	s.listed_spaces()
 		.into_iter()
 		.filter_map(|sp| {
 			let current = sp.id == s.space;
 			let indices = s.space_tabs(sp.id);
 			let total = indices.len();
+			let first = if global { listed } else { 0 };
+			listed += total;
 			let rows: Vec<Row> = indices
 				.into_iter()
 				.enumerate()
@@ -421,7 +420,7 @@ fn groups(
 						picked: picked.contains(&tab.id),
 						deck,
 						rest: s.tab_rest(tab),
-						nth: current.then_some(nth),
+						nth: (global || current).then_some(first + nth),
 					})
 				})
 				.collect();
@@ -1302,5 +1301,62 @@ mod tests {
 		swipe(&mut app);
 		assert_eq!(app.session.active, first, "off, the swipe selected nothing");
 		assert!(app.ui.node(list).scroll[1] > rest, "off, the swipe scrolled the list");
+	}
+
+	/// With the side tabs numbered across sessions, the rows count from the
+	/// top through every session and each number's shortcut shows that row's
+	/// tab, in whichever session it is; switching sessions renumbers nothing.
+	/// Off, or with the tabs along the top, the numbers are the current
+	/// session's own.
+	#[test]
+	fn tab_numbers_run_through_every_session_when_set() {
+		use super::super::{keymap::Action, keys};
+
+		/// Each listed row's tab index and number, in list order.
+		fn numbers(app: &Tern) -> Vec<(usize, Option<usize>)> {
+			let shown = app.vtabs.shown.as_ref().expect("shown");
+			let rows = shown.groups.iter().flat_map(|g| &g.rows);
+			rows.map(|r| (r.index, r.nth)).collect()
+		}
+
+		let mut app = long_list();
+		let last = app.session.space;
+		app.session.settings.global_tab_numbers = true;
+		app.render();
+		let rows = numbers(&app);
+		let counted: Vec<Option<usize>> = (0..rows.len()).map(Some).collect();
+		assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), counted);
+
+		// The fifth row is another session's tab: its number reaches it.
+		let (fifth, _) = rows[4];
+		assert_ne!(app.session.tabs[fifth].space, last, "the fifth row is not the current session's");
+		keys::run(&mut app, Action::Tab(4));
+		assert_eq!(app.session.active, fifth);
+		assert_eq!(app.session.space, app.session.tabs[fifth].space, "the session followed");
+		assert_eq!(numbers(&app), rows, "switching sessions renumbered nothing");
+		keys::run(&mut app, Action::LastTab);
+		assert_eq!(Some(app.session.active), rows.last().map(|r| r.0));
+		assert_eq!(app.session.space, last);
+
+		// Off: only the current session's rows are numbered, from one.
+		app.session.settings.global_tab_numbers = false;
+		app.render();
+		let own = app.session.space_tabs(last);
+		let numbered: Vec<(usize, Option<usize>)> = numbers(&app)
+			.into_iter()
+			.filter(|r| r.1.is_some())
+			.collect();
+		let expected: Vec<(usize, Option<usize>)> =
+			own.iter().enumerate().map(|(n, &i)| (i, Some(n))).collect();
+		assert_eq!(numbered, expected);
+		keys::run(&mut app, Action::Tab(0));
+		assert_eq!(app.session.active, own[0]);
+
+		// Along the top only the current session's tabs show: the setting
+		// waits for the side tabs.
+		app.session.settings.global_tab_numbers = true;
+		app.session.settings.tabs = TabOrientation::Horizontal;
+		keys::run(&mut app, Action::Tab(1));
+		assert_eq!(app.session.active, own[1]);
 	}
 }

@@ -320,8 +320,8 @@ While any plugin handler runs, the window's plugins are taken out of the window,
 | Action | What it does | Apple | PC | Notes |
 | --- | --- | --- | --- | --- |
 | `palette` | Opens the command palette | ⌘K | Ctrl+Shift+P | Pressed again while the palette shows All with focus, closes it |
-| `goto_tab:N` | Activates the session's tab `N` | ⌘1 … ⌘9, ⌥1 … ⌥9 | Ctrl+Shift+1 … Ctrl+Shift+9, Ctrl+Shift+0 (tab 10), Alt+1 … Alt+9 | 1-based; `goto_tab:0` and non-numbers don't parse |
-| `last_tab` | Activates the session's last tab | | | |
+| `goto_tab:N` | Activates tab `N`: the session's, or the side tab list's with Settings › Appearance › Number side tabs across sessions | ⌘1 … ⌘9, ⌥1 … ⌥9 | Ctrl+Shift+1 … Ctrl+Shift+9, Ctrl+Shift+0 (tab 10), Alt+1 … Alt+9 | 1-based; `goto_tab:0` and non-numbers don't parse |
+| `last_tab` | Activates the last numbered tab: the session's, or the side tab list's with that setting | | | |
 | `focus_pane:DIR` | Focuses the pane in direction `DIR` | ⌥⌘ and an arrow | Ctrl+Alt+Shift and an arrow | `left`, `right`, `up`, `down` |
 | `resize_split:DIR` | Moves the nearest divider | ⌃⌘ and an arrow | Alt+Shift and an arrow | `left`, `right`, `up`, `down` |
 | `find_older` | Steps to the older find match | ⌘G | F3, Ctrl+Shift+G | While the find bar is open |

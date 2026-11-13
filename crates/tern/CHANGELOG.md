@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Number side tabs across sessions (Settings › Appearance): tab numbers and ⌘1–⌘9 (Ctrl+Shift+1–9 on PCs) count every session's tabs down the side as one list, so a number always means the same tab
+
 ## 0.9.18
 
 ### Changed

@@ -147,9 +147,9 @@ pub enum Action {
 	Run(Command),
 	/// Open the palette.
 	Palette,
-	/// Activate the current session's tab `n` (0-based).
+	/// Activate numbered tab `n` (0-based; `Session::numbered_tabs`).
 	Tab(usize),
-	/// Activate the current session's last tab.
+	/// Activate the last numbered tab.
 	LastTab,
 	/// Focus the pane in a direction.
 	Focus(Dir),

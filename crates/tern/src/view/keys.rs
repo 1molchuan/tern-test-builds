@@ -60,7 +60,7 @@
 //! | ⌥⌘←↑→↓ | focus the pane in that direction |
 //! | ⌃⌘←↑→↓ / ⌃⌘= | move the nearest divider / even out splits |
 //! | ⇧⌘] ⇧⌘[ | next / previous tab (also three fingers swiping left / right) |
-//! | ⌘1…9, ⌥1…9 | the current session's tab by number |
+//! | ⌘1…9, ⌥1…9 | the tab by number: the current session's, or any session's while the side tabs number them all |
 //! | ⇧⌘R | rename tab |
 //! | ⌘C / ⌘V | copy / paste (the grid's and text fields' own keys) |
 //! | ⌘⇞ ⌘⇟, ⇧⇞ ⇧⇟; ⇞ ⇟ at a shell prompt and in a chat's composer | scroll a page |
@@ -893,11 +893,11 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 		Action::Run(command) => command.run(app),
 		Action::Palette => palette::toggle_scope(app, palette::Scope::All),
 		Action::Tab(n) => {
-			app.session.select_space_tab(n);
+			app.session.select_numbered_tab(n);
 			app.render();
 		},
 		Action::LastTab => {
-			app.session.select_last_space_tab();
+			app.session.select_last_numbered_tab();
 			app.render();
 		},
 		Action::Focus(dir) => commands::focus_dir(app, dir),

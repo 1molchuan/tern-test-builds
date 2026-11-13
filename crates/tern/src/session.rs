@@ -25,7 +25,9 @@
 //! start once [`Session::set_wake`] provides it.
 //!
 //! Tabs belong to named sessions ([`Space`], "session" in the UI); the tab
-//! bar, ⌘1–9 and next/previous tab only see the current one; panes parked
+//! bar and next/previous tab only see the current one, and so does ⌘1–9
+//! unless the side tabs number every session's
+//! ([`Session::numbered_tabs`]); panes parked
 //! out of every tab, their programs still running, wait in their session's
 //! deck ([`park`]); a program pane moves to another window of this process
 //! as a [`Handoff`] (`handoff`). Each pane is
@@ -758,8 +760,9 @@ impl Pane {
 	}
 }
 
-/// A named session ("session" in the UI): a group of tabs. The tab bar,
-/// ⌘1–9 and next/previous tab only see the current one's tabs.
+/// A named session ("session" in the UI): a group of tabs. The tab bar
+/// and next/previous tab only see the current one's tabs; ⌘1–9 too, unless
+/// [`Session::numbers_globally`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Space {
 	/// Stable id.
@@ -2900,16 +2903,43 @@ impl Session {
 			&& self.tabs.get(index).is_some_and(|t| t.space != self.space)
 	}
 
-	/// Activates the current space's `nth` tab (⌘1–9).
-	pub fn select_space_tab(&mut self, nth: usize) {
-		if let Some(&index) = self.space_tabs(self.space).get(nth) {
+	/// Whether tab numbers run through every session's tabs:
+	/// [`Settings::global_tab_numbers`], while the tabs are down the side
+	/// (the only place every session's tabs show).
+	pub fn numbers_globally(&self) -> bool {
+		self.settings.global_tab_numbers && self.settings.tabs == TabOrientation::Vertical
+	}
+
+	/// Indices into [`Self::tabs`] of the tabs the tab numbers count, in
+	/// number order (tab 1 first): the current space's, or every space's in
+	/// the vertical tab list's order ([`Self::listed_spaces`]) while
+	/// [`Self::numbers_globally`]. Folding a session or filtering the list
+	/// renumbers nothing.
+	pub fn numbered_tabs(&self) -> Vec<usize> {
+		if !self.numbers_globally() {
+			return self.space_tabs(self.space);
+		}
+		self
+			.listed_spaces()
+			.into_iter()
+			.flat_map(|sp| {
+				let tabs = self.tabs.iter().enumerate();
+				tabs.filter(move |(_, t)| t.space == sp.id).map(|(i, _)| i)
+			})
+			.collect()
+	}
+
+	/// Activates the `nth` numbered tab ([`Self::numbered_tabs`]; ⌘1–9).
+	pub fn select_numbered_tab(&mut self, nth: usize) {
+		if let Some(&index) = self.numbered_tabs().get(nth) {
 			self.select_tab(index);
 		}
 	}
 
-	/// Activates the current space's last tab (cmux's ⌘9).
-	pub fn select_last_space_tab(&mut self) {
-		if let Some(&index) = self.space_tabs(self.space).last() {
+	/// Activates the last numbered tab ([`Self::numbered_tabs`]; cmux's
+	/// ⌘9).
+	pub fn select_last_numbered_tab(&mut self) {
+		if let Some(&index) = self.numbered_tabs().last() {
 			self.select_tab(index);
 		}
 	}
@@ -3060,6 +3090,21 @@ impl Session {
 	/// Space `id`.
 	pub fn space_of(&self, id: u64) -> Option<&Space> {
 		self.spaces.iter().find(|s| s.id == id)
+	}
+
+	/// The spaces in the vertical tab list's order: by host (in host
+	/// order), then in switcher order.
+	pub fn listed_spaces(&self) -> Vec<&Space> {
+		let rank = |host: hosts::HostId| {
+			self
+				.hosts()
+				.iter()
+				.position(|h| h.id == host)
+				.unwrap_or(usize::MAX)
+		};
+		let mut spaces: Vec<&Space> = self.spaces.iter().collect();
+		spaces.sort_by_key(|sp| rank(hosts::host_of(sp.id)));
+		spaces
 	}
 
 	/// Indices into [`Self::tabs`] of space `space`'s tabs, in tab order.
@@ -5430,7 +5475,7 @@ mod tests {
 		};
 		let (a, b) = (ids(&s, first), ids(&s, second));
 		let others: Vec<usize> = s.space_tabs(second);
-		s.select_space_tab(1);
+		s.select_numbered_tab(1);
 		s.move_tab_to(a[0], 2);
 		assert_eq!(ids(&s, first), [a[1], a[2], a[0]]);
 		assert_eq!(ids(&s, second), b);
@@ -5484,7 +5529,7 @@ mod tests {
 		let third = s.tab().unwrap().id;
 		let destination = s.new_space(None);
 		s.switch_space(source);
-		s.select_space_tab(1);
+		s.select_numbered_tab(1);
 
 		assert!(s.move_tab_to_space(second, destination));
 		assert_eq!(s.space, source);
@@ -5668,9 +5713,9 @@ mod tests {
 			s.cycle_tab(1);
 			assert!(second_tabs.contains(&active_id(&s).expect("a tab")));
 		}
-		s.select_space_tab(0);
+		s.select_numbered_tab(0);
 		assert_eq!(active_id(&s), Some(second_tabs[0]));
-		s.select_space_tab(5);
+		s.select_numbered_tab(5);
 		assert_eq!(active_id(&s), Some(second_tabs[0]));
 		// Moving a tab reorders only its space's tabs.
 		s.move_tab(-1);
@@ -5680,7 +5725,7 @@ mod tests {
 		// Switching back lands on the tab the space showed last.
 		s.switch_space(first_space);
 		assert_eq!(active_id(&s), Some(first_tabs[1]));
-		s.select_space_tab(0);
+		s.select_numbered_tab(0);
 		s.switch_space(second);
 		assert_eq!(active_id(&s), Some(second_tabs[0]));
 		// Selecting another space's tab by index switches to its space.

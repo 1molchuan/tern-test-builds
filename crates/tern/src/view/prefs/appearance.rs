@@ -395,6 +395,15 @@ fn window_tabs(app: &mut Tern, sec: NodeId) {
 		|s| s.wheel_tabs,
 		|s, v| s.wheel_tabs = v,
 	);
+	switch(
+		app,
+		sec,
+		"Number side tabs across sessions",
+		"Tab numbers and their shortcuts count every session's tabs down the side as one list, so a \
+		 number always means the same tab; off, they count the current session's tabs.",
+		|s| s.global_tab_numbers,
+		|s, v| s.global_tab_numbers = v,
+	);
 	#[cfg(any(target_os = "linux", windows))]
 	switch(
 		app,

@@ -39,6 +39,10 @@ pub enum Nav {
 	/// Hides the vertical tab column at the window's edge, or shows it.
 	#[op("tabs autohide {on}")]
 	TabsAutohide(OnOff),
+	/// Numbers the side tabs through every session, or the current one's
+	/// only.
+	#[op("tabs global-numbers {on}")]
+	TabsGlobalNumbers(OnOff),
 	/// Types into the vertical tab list's filter (none: clears it).
 	#[op("filter {query...}")]
 	Filter(String),
@@ -169,6 +173,10 @@ impl Nav {
 			},
 			Self::TabsAutohide(on) => {
 				app.session.settings.tabs_autohide = on.on();
+				app.session.save_settings();
+			},
+			Self::TabsGlobalNumbers(on) => {
+				app.session.settings.global_tab_numbers = on.on();
 				app.session.save_settings();
 			},
 			Self::Filter(query) => vtabs::set_filter(app, query),
