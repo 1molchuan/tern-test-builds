@@ -18,7 +18,7 @@
 //! | `new_tab` | `session`?, launch | `{session, tab, block}` |
 //! | `split` | `block`, `dir` (`right`/`down`), launch | `{session, tab, block}` |
 //! | `run` | `block`, `command` | `{block}` |
-//! | `move` | `block`, `to` (`below`/`above`/`left-of`/`right-of` with `target`, `tab` with `tab`, `new-tab`) | `{block}` |
+//! | `move` | `block`, `to` (`below`/`above`/`left-of`/`right-of` with `target`, `tab` with `tab`, `new-tab`, `window` with `window` and optional `whole_tab`) | `{block}` |
 //! | `rename` | `session` or `block` (its tab), `name` (a tab: `null` for its block's label) | `{session}` or `{block}` |
 //! | `pip` | `block`, `over`? (its owner), `corner`? (`tl`/`tr`/`bl`/`br`) | `{block}` |
 //! | `dock` | `block`, `side`? (`left`/`right`/`up`/`down`) | `{block}` |
@@ -278,13 +278,19 @@ struct RunParams {
 #[serde(deny_unknown_fields)]
 struct MoveParams {
 	/// The block moved.
-	block:  Name,
-	/// `below`, `above`, `left-of`, `right-of`, `tab` or `new-tab`.
-	to:     String,
+	block:     Name,
+	/// `below`, `above`, `left-of`, `right-of`, `tab`, `new-tab` or
+	/// `window`.
+	to:        String,
 	/// The block it goes beside.
-	target: Option<Name>,
+	target:    Option<Name>,
 	/// The tab it goes into (from 1).
-	tab:    Option<usize>,
+	tab:       Option<usize>,
+	/// The key of the window it goes to (`""`: the first).
+	window:    Option<String>,
+	/// Its whole tab goes to `window`.
+	#[serde(default)]
+	whole_tab: bool,
 }
 
 /// `pip`.
@@ -496,10 +502,11 @@ fn run(script: &mut Script, method: &str, raw: Value, writer: &Arc<Writer>) -> R
 		"move" => {
 			let p: MoveParams = params(raw)?;
 			let block = script.resolve(&p.block.spec())?;
-			let to = match (p.to.as_str(), p.target, p.tab) {
-				("tab", None, Some(tab)) => Move::Tab(tab),
-				("new-tab", None, None) => Move::NewTab,
-				(side, Some(target), None) => {
+			let to = match (p.to.as_str(), p.target, p.tab, p.window) {
+				("tab", None, Some(tab), None) if !p.whole_tab => Move::Tab(tab),
+				("new-tab", None, None, None) if !p.whole_tab => Move::NewTab,
+				("window", None, None, Some(key)) => Move::Window { key, tab: p.whole_tab },
+				(side, Some(target), None, None) if !p.whole_tab => {
 					let dir = match side {
 						"below" => Dir::Down,
 						"above" => Dir::Up,
@@ -515,7 +522,8 @@ fn run(script: &mut Script, method: &str, raw: Value, writer: &Arc<Writer>) -> R
 				},
 				_ => {
 					return Err(Fail::Params(String::from(
-						"move takes `to` beside a `target`, `tab` with a `tab` number, or `new-tab`",
+						"move takes `to` beside a `target`, `tab` with a `tab` number, `new-tab`, or \
+						 `window` with a `window` key",
 					)));
 				},
 			};

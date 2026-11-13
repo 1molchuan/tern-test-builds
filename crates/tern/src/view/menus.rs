@@ -568,8 +568,10 @@ fn open_pane_menu(
 		items.push(zoom);
 	}
 	items.push(item(Command::MovePaneToTab));
-	if Command::MovePaneToSession.available(app) {
-		items.push(item(Command::MovePaneToSession));
+	for command in [Command::MovePaneToSession, Command::MovePaneToWindow] {
+		if command.available(app) {
+			items.push(item(command));
+		}
 	}
 	// Notebooks and SQL editors keep its chord: no hint there.
 	let park = item(Command::ParkPane);
@@ -807,6 +809,9 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 					.on_click(move |app: &mut Tern| command.run(app)),
 			);
 		}
+	}
+	if Command::MoveTabToWindow.available(app) {
+		items.push(item(Command::MoveTabToWindow));
 	}
 	items.push(MenuItem::separator());
 	let lock = if locked {

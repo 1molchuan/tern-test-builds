@@ -18,7 +18,9 @@ versions (`src/changelog.rs`).
 - **Review changes**: a click on the Branch widget opens your changes over the tab, unstaged or staged: ↓ ↑ read line by line and ⌃↓ ⌃↑ change by change, on through every file
 - **nushell integration**: Tern sets up `nu` the way it does zsh, bash and fish, with nothing to configure: blocks, command lenses, the native prompt (Settings › Terminal › Prompt), the folder and window title, `ssh` and completion of `tern` commands
 - **Hosts from your computer**: after connecting to a computer from your phone, a browser or another computer, Settings › Hosts lists the hosts saved on it under From your hosts, to connect with one tap; each host's lock button in Settings › Hosts keeps it to that computer
+- **Switch host window…**: show any window of a remote host in this window, not only the first or the one with the same number; on iPhone and Android, long-press a host › Windows… (Tern remembers the choice)
 - **Tern-managed ovnfs**: Install ovnfs in the palette or Settings › General › ovnfs, and Tern keeps it up to date and first on PATH in its terminals, as it does for omp
+- Move pane to window… and Move tab to window… (palette, pane and tab menus, `tern move BLOCK window KEY`) move a terminal, or a whole tab with its splits, to another window or a new one, its programs still running
 - Turn off notices about remote hosts that can't be reached or drop (Settings › Hosts › Connection notices), or quiet one host with the bell on its row; hosts stay saved with Reconnect to remote hosts off
 - Dim unfocused panes (Settings › Appearance › Panes): turn it off to keep panes and blocks without focus at full contrast
 - Resting the pointer on a link shows where it leads: URLs and ⌘-underlined paths in terminal output, and links in Markdown and agent chats
@@ -48,6 +50,7 @@ versions (`src/changelog.rs`).
 - Database blocks no longer show a table's column headers with no rows under them (Browse Data, Execute SQL results and the Import CSV preview)
 - Tab titles stay readable over a bright or busy desktop with a see-through window
 - With Reduce Transparency on (Windows: Transparency effects off), the background follows the theme again instead of staying near-black or near-white
+- A new window takes the number of a window you closed again (`$TERN_WINDOW_KEY`) instead of counting up until Tern's session daemon restarts
 
 #### macOS
 

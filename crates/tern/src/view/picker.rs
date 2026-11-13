@@ -23,6 +23,14 @@
 //! - **Move pane to session…**: the other sessions on the focused pane's host;
 //!   ↵ moves the pane into a new tab there (the keyboard twin of dropping a
 //!   pane on a session).
+//! - **Move pane to window…** and **Move tab to window…**: the process's other
+//!   windows, then a new window; ↵ moves the focused pane (or the active tab,
+//!   whole) there, its programs running on ([`super::windows::move_to`]).
+//! - **Switch host window…**: the windows of the current remote host, as its
+//!   daemon lists them live (the ones open, then those whose sessions run with
+//!   no window open), each with its panes; ↵ shows that window here in place of
+//!   the one shown
+//!   ([`Session::show_host_window`](crate::session::Session::show_host_window)).
 //! - **Picture in picture over…**: every split block of every tab on the
 //!   focused block's host; ↵ floats the focused block over it (bottom right).
 //! - **Plugin questions** ([`ask`], a plugin's `cx:pick` and `cx:prompt`): the
@@ -64,6 +72,7 @@ use stencil_window::grammar::Grammar;
 use super::{
 	Tern, deck,
 	pathask::{PathAsk, PathKind, PathReply},
+	windows::{self, Moving, Target},
 };
 use crate::{
 	browse::{self, Entry, Listing, Source},
@@ -216,6 +225,11 @@ enum Mode {
 	MoveTo(u64),
 	/// Move pane `0` to a session.
 	MoveToSession(u64),
+	/// Move a pane or a tab to another window.
+	MoveToWindow(Moving),
+	/// Show one of host `0`'s windows.
+	#[cfg(not(target_arch = "wasm32"))]
+	HostWindows(HostId),
 	/// Float pane `0` over a block.
 	PipOver(u64),
 	/// A plugin's items ([`Question::Items`]).
@@ -247,6 +261,22 @@ enum Pick {
 	Block(u64),
 	/// A plugin's item `0` (an index into [`Mode::Items`]).
 	Item(usize),
+	/// The process's open window of slot `0`.
+	OpenWindow(u64),
+	/// A new window.
+	NewWindow,
+	/// The host's window of key `0`.
+	#[cfg(not(target_arch = "wasm32"))]
+	HostWindow(String),
+}
+
+/// A remote host's windows as Switch host window… follows them.
+#[cfg(not(target_arch = "wasm32"))]
+struct HostWindows {
+	/// Its daemon's summaries.
+	feed:    crate::daemon::client::AttentionFeed,
+	/// The newest one (`None` until the first arrives).
+	summary: Option<crate::daemon::wire::Summary>,
 }
 
 /// One listed row.
@@ -323,6 +353,9 @@ pub struct Picker {
 	reply:    Option<Reply>,
 	/// The open host path ask.
 	asked:    Option<PathPick>,
+	/// The host windows Switch host window… lists.
+	#[cfg(not(target_arch = "wasm32"))]
+	windows:  Option<HostWindows>,
 }
 
 /// Per-render content for the listbox slots.
@@ -552,6 +585,40 @@ pub fn open_move_to_session(app: &mut Tern) {
 	legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], "move"), (&["esc"], "cancel")]);
 }
 
+/// Opens Move pane to window… (or Move tab to window…) for `moving`.
+pub fn open_move_to_window(app: &mut Tern, moving: Moving) {
+	let (label, placeholder) = match moving {
+		Moving::Pane(_) => ("Move pane to window", "Move the pane to…"),
+		Moving::Tab(_) => ("Move tab to window", "Move the tab to…"),
+	};
+	open(app, Mode::MoveToWindow(moving), Icon::Monitor, label, placeholder);
+	legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], "move"), (&["esc"], "cancel")]);
+}
+
+/// Opens Switch host window… for remote host `host`.
+///
+/// Its windows arrive from its daemon and stay current while the picker
+/// shows them. A toast says why when the host can't list them (not
+/// connected, or too old).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn open_host_windows(app: &mut Tern, host: HostId) {
+	let name = app.session.host(host).map_or_default(|h| h.name.clone());
+	let feed = match app.session.follow_host_windows(host) {
+		Ok(feed) => feed,
+		Err(why) => {
+			let title = format!("Couldn't list the windows of {name}");
+			stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &title, why);
+			return;
+		},
+	};
+	let label = format!("Windows of {name}");
+	open(app, Mode::HostWindows(host), Icon::Monitor, &label, "Show the host's window…");
+	app.picker.windows = Some(HostWindows { feed, summary: None });
+	app.picker.walking = true;
+	legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], "show"), (&["esc"], "cancel")]);
+	render(app);
+}
+
 /// Opens Picture in picture over… for the focused block.
 pub fn open_pip_over(app: &mut Tern) {
 	let Some(pane) = app.session.focus_id() else {
@@ -753,6 +820,11 @@ fn dismiss(app: &mut Tern) {
 	app.picker.walk = None;
 	app.picker.listing = None;
 	app.picker.walked.clear();
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		app.picker.windows = None;
+		app.picker.walking = false;
+	}
 	app.ui.set_attr(root, "hidden", true);
 	app.ui.blur();
 	if let Some(reply) = app.picker.reply.take() {
@@ -858,6 +930,9 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 		Mode::Browse { kind: Browse::Pick, dir, .. } => ("path", Some(display_path(dir))),
 		Mode::MoveTo(_) => ("move", None),
 		Mode::MoveToSession(_) => ("move-session", None),
+		Mode::MoveToWindow(_) => ("move-window", None),
+		#[cfg(not(target_arch = "wasm32"))]
+		Mode::HostWindows(_) => ("host-windows", None),
 		Mode::PipOver(_) => ("pip-over", None),
 		Mode::Items(_) => ("pick", None),
 		Mode::Text => ("prompt", None),
@@ -882,9 +957,31 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 /// Takes the children and what the background walk found so far and
 /// re-lists (called on wakes).
 pub fn poll(app: &mut Tern) {
-	if take_listed(app) {
+	#[cfg(not(target_arch = "wasm32"))]
+	let windows = take_windows(app);
+	#[cfg(target_arch = "wasm32")]
+	let windows = false;
+	if take_listed(app) | windows {
 		render(app);
 	}
+}
+
+/// Takes the host's newest summary of its windows; true when it changed
+/// and the list should be rebuilt.
+#[cfg(not(target_arch = "wasm32"))]
+fn take_windows(app: &mut Tern) -> bool {
+	let Some(windows) = &mut app.picker.windows else {
+		return false;
+	};
+	let Some(summary) = windows.feed.latest() else {
+		return false;
+	};
+	if windows.summary.as_ref() == Some(&summary) {
+		return false;
+	}
+	windows.summary = Some(summary);
+	app.picker.walking = false;
+	true
 }
 
 /// Takes the children and walk entries that arrived; true when the list
@@ -1334,6 +1431,9 @@ fn rows(app: &Tern, query: &str) -> Vec<Row> {
 		Some(Mode::Browse { kind, dir, .. }) => browse_rows(p, *kind, dir, query),
 		Some(Mode::MoveTo(pane)) => move_rows(app, *pane, query),
 		Some(Mode::MoveToSession(pane)) => session_rows(app, *pane, query),
+		Some(Mode::MoveToWindow(_)) => window_rows(app, query),
+		#[cfg(not(target_arch = "wasm32"))]
+		Some(Mode::HostWindows(host)) => host_window_rows(app, *host, query),
 		Some(Mode::PipOver(pane)) => owner_rows(app, *pane, query),
 		Some(Mode::Items(items)) => item_rows(items, query),
 		Some(Mode::Text) => Vec::new(),
@@ -1485,6 +1585,113 @@ fn session_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 		.collect()
 }
 
+/// A row choosing a window: its name (`Window 2`), matched by `query`
+/// against the name and then `sub` (unmarked).
+fn window_row(
+	pick: Pick,
+	group: Cow<'static, str>,
+	label: String,
+	sub: String,
+	query: &str,
+) -> Option<Row> {
+	let hits = fuzzy(query, &label).map(|m| m.hits);
+	if hits.is_none() {
+		fuzzy(query, &sub)?;
+	}
+	Some(Row {
+		pick,
+		group,
+		icon: Icon::Monitor,
+		dim: String::new(),
+		label,
+		hits: hits.unwrap_or_default(),
+		sub,
+		check: false,
+		deck: None,
+	})
+}
+
+/// The rows of Move pane to window…: the process's other windows, each
+/// with its title, then a new window when this one can open one.
+fn window_rows(app: &Tern, query: &str) -> Vec<Row> {
+	let mut out: Vec<Row> = windows::others(app)
+		.into_iter()
+		.filter_map(|other| {
+			let pick = Pick::OpenWindow(other.slot);
+			let name = windows::name(&other.key);
+			window_row(pick, Cow::Borrowed("Windows"), name, other.title, query)
+		})
+		.collect();
+	if windows::can_open(app)
+		&& let Some(m) = fuzzy(query, "New window")
+	{
+		out.push(Row {
+			pick:  Pick::NewWindow,
+			group: Cow::Borrowed("Windows"),
+			icon:  Icon::Plus,
+			dim:   String::new(),
+			label: String::from("New window"),
+			hits:  m.hits,
+			sub:   String::from("a window of its own"),
+			check: false,
+			deck:  None,
+		});
+	}
+	out
+}
+
+/// The rows of Switch host window…: host `host`'s windows as its daemon
+/// last listed them, the first window first (the ones a window shows, then
+/// those whose sessions run with no window open), each with its panes; the
+/// one this window shows is checked. Nothing until the first list arrives.
+#[cfg(not(target_arch = "wasm32"))]
+fn host_window_rows(app: &Tern, host: HostId, query: &str) -> Vec<Row> {
+	let Some(summary) = app.picker.windows.as_ref().and_then(|w| w.summary.as_ref()) else {
+		return Vec::new();
+	};
+	let shown = app.session.host_window(host);
+	let mut keys: Vec<(&str, bool)> = summary
+		.attached
+		.iter()
+		.map(|key| (key.as_str(), true))
+		.chain(summary.kept.iter().map(|key| (key.as_str(), false)))
+		.filter(|(key, _)| *key != crate::daemon::QUICK_WINDOW)
+		.collect();
+	// Keys count from 2 after the empty one: shorter is lower.
+	keys.sort_by_key(|&(key, _)| (key.len(), key));
+	keys.dedup_by_key(|(key, _)| *key);
+	keys
+		.into_iter()
+		.filter_map(|(key, open)| {
+			let panes: Vec<&str> = summary
+				.panes
+				.iter()
+				.filter(|p| p.window == key)
+				.map(|p| p.label.as_str())
+				.collect();
+			let mut sub = vec![match panes.len() {
+				1 => String::from("1 pane"),
+				n => format!("{n} panes"),
+			}];
+			let mut named: Vec<&str> = Vec::new();
+			for label in panes.into_iter().filter(|l| !l.is_empty()) {
+				if !named.contains(&label) && named.len() < 3 {
+					named.push(label);
+				}
+			}
+			if !named.is_empty() {
+				sub.push(named.join(", "));
+			}
+			sub.push(String::from(if open { "open" } else { "no window open" }));
+			let pick = Pick::HostWindow(key.to_owned());
+			let mut row =
+				window_row(pick, Cow::Borrowed("Windows"), windows::name(key), sub.join(" · "), query)?;
+			row.check = key == shown;
+			Some(row)
+		})
+		.collect()
+}
+
 /// The sessions besides the current one on pane `pane`'s host, in
 /// switcher order.
 fn other_spaces(app: &Tern, pane: u64) -> Vec<&crate::session::Space> {
@@ -1628,6 +1835,25 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 				app.session.focus(pane);
 			}
 			app.render();
+		},
+		(Mode::MoveToWindow(moving), Pick::OpenWindow(slot)) => {
+			dismiss(app);
+			windows::move_to(app, moving, Target::Open(slot));
+			app.render();
+			super::stage::focus_grid(app);
+		},
+		(Mode::MoveToWindow(moving), Pick::NewWindow) => {
+			dismiss(app);
+			windows::move_to(app, moving, Target::New);
+			app.render();
+			super::stage::focus_grid(app);
+		},
+		#[cfg(not(target_arch = "wasm32"))]
+		(Mode::HostWindows(host), Pick::HostWindow(key)) => {
+			dismiss(app);
+			app.session.show_host_window(host, key);
+			app.render();
+			super::stage::focus_grid(app);
 		},
 		(Mode::Items(_), Pick::Item(i)) => answer(app, Answer::Item(i)),
 		(Mode::PipOver(pane), Pick::Block(owner)) => {
@@ -1882,5 +2108,102 @@ mod tests {
 				}
 			}
 		}
+	}
+
+	/// Switch host window… on a phone attached to a host's window 2 lists
+	/// every window of the host as its daemon says them, the ones open and
+	/// the one with no window open, each with its panes, and checks the one
+	/// shown; it follows the host's later lists.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn switch_host_window_lists_every_window_of_the_host() {
+		use crate::{
+			attention::AttentionState,
+			daemon::{
+				client::{self, Welcome},
+				identity::Identity,
+				wire::{self, PaneSummary, Reply, Summary},
+			},
+			session::Session,
+			settings::Settings,
+			view::Tern,
+		};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let (client, _sent) = client::recording(wire::VERSION, None);
+		let welcome = Welcome {
+			ids:      1 << 20,
+			layout:   None,
+			identity: Identity::local(),
+			conn:     1,
+			build:    None,
+			version:  wire::VERSION,
+			plugins:  None,
+			window:   Some(String::from("2")),
+		};
+		let host = app
+			.session
+			.attach_client("box", client.clone(), welcome)
+			.expect("a host");
+		super::open_host_windows(&mut app, host);
+		assert!(super::is_open(&app));
+		assert!(app.picker.content.borrow().rows.is_empty(), "looking until the host answers");
+		let pane = |pane: u64, window: &str, label: &str| PaneSummary {
+			pane,
+			window: window.to_owned(),
+			label: label.to_owned(),
+			program: String::from("zsh"),
+			cwd: String::from("~"),
+			state: AttentionState::Idle,
+			message: String::new(),
+			state_ms: 0,
+			approval: None,
+			shown: false,
+		};
+		let summary = |kept: &[&str]| Summary {
+			panes: vec![
+				pane(1, "", "zsh"),
+				pane(2, "2", "nvim"),
+				pane(3, "2", "omp"),
+				pane(4, "3", "cargo"),
+			],
+			attached: vec![
+				String::new(),
+				String::from("2"),
+				String::from(crate::daemon::QUICK_WINDOW),
+			],
+			kept: kept.iter().map(|&k| k.to_owned()).collect(),
+			..Summary::default()
+		};
+		client.hear(Reply::Attention(summary(&["3"])));
+		super::poll(&mut app);
+		let listed = |app: &Tern| {
+			app.picker
+				.content
+				.borrow()
+				.rows
+				.iter()
+				.map(|r| (r.label.clone(), r.sub.clone(), r.check))
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(listed(&app), [
+			(String::from("Window 1"), String::from("1 pane · zsh · open"), false),
+			(String::from("Window 2"), String::from("2 panes · nvim, omp · open"), true),
+			(String::from("Window 3"), String::from("1 pane · cargo · no window open"), false),
+		]);
+		assert!(
+			app.picker
+				.content
+				.borrow()
+				.rows
+				.iter()
+				.all(|r| r.pick != Pick::HostWindow(String::from(crate::daemon::QUICK_WINDOW)))
+		);
+		// A window the host closes for good leaves the list.
+		client.hear(Reply::Attention(summary(&[])));
+		super::poll(&mut app);
+		assert_eq!(listed(&app).len(), 2);
+		super::cancel(&mut app);
+		assert!(app.picker.windows.is_none(), "it stops following the host");
 	}
 }

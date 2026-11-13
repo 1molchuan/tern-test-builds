@@ -175,7 +175,7 @@ pub struct Launch {
 }
 
 /// Where [`Script::move_block`] puts a block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Move {
 	/// Beside this block, on this side of it.
 	Beside(Dir, u64),
@@ -184,6 +184,14 @@ pub enum Move {
 	Tab(usize),
 	/// Out into a tab of its own.
 	NewTab,
+	/// Into a new tab of the window with this key (empty: the first), in
+	/// the session it shows, shown there.
+	Window {
+		/// The window's key, as `--window` takes it.
+		key: String,
+		/// The block's whole tab goes, not only the block.
+		tab: bool,
+	},
 }
 
 /// What a new session, tab or split made.
@@ -397,6 +405,10 @@ pub struct Inspection {
 pub struct Script {
 	/// The connection.
 	client:    Client,
+	/// The daemon's socket.
+	socket:    PathBuf,
+	/// The window key this script connected for.
+	key:       String,
 	/// The next id of this connection's block.
 	next:      u64,
 	/// The structure as loaded, then as edited.
@@ -503,6 +515,8 @@ impl Script {
 		})?;
 		let mut script = Self {
 			client,
+			socket: socket.to_path_buf(),
+			key: window.to_owned(),
 			next: welcome.ids,
 			structure: Structure::default(),
 			panes: Vec::new(),
@@ -1056,8 +1070,43 @@ impl Script {
 			Move::Beside(dir, target) => self.structure.move_beside(pane, target, dir, id),
 			Move::Tab(number) => self.structure.move_to_tab(pane, number, id),
 			Move::NewTab => self.structure.move_to_new_tab(pane, id),
+			Move::Window { key, tab } => return self.move_to_window(pane, &key, tab),
 		};
 		moved.map_err(invalid)?;
+		self.commit(false, &[])
+	}
+
+	/// Moves block `pane` (with `tab`, its whole tab) into a new tab of
+	/// window key `key`'s session shown, shown there; its programs keep
+	/// running. The destination's structure goes first: its naming the
+	/// panes has the daemon hand them to that key.
+	///
+	/// # Errors
+	/// When `key` is this script's own or names no window, the daemon
+	/// predates handing panes between windows, the block is in no tab, or
+	/// the daemon does not answer.
+	fn move_to_window(&mut self, pane: u64, key: &str, tab: bool) -> io::Result<()> {
+		if key == self.key {
+			return Err(invalid(format!("the block is already in window {}", spell_window(key))));
+		}
+		if !self.client.hands_off() {
+			return Err(io::Error::other(
+				"the session daemon predates moving blocks between windows: restart it (Restart \
+				 session daemon) first",
+			));
+		}
+		let mut to = Self::connect_in(&self.socket, key)?;
+		to.check_window(key)?;
+		let new_tab = to.id();
+		let new_space = to.id();
+		let (moved, panes) = if tab {
+			self.structure.take_tab(pane)
+		} else {
+			self.structure.take_block(pane, new_tab)
+		}
+		.map_err(invalid)?;
+		to.structure.land_tab(moved, panes, new_space);
+		to.commit(false, &[])?;
 		self.commit(false, &[])
 	}
 
@@ -2054,6 +2103,76 @@ impl Structure {
 		ended
 	}
 
+	/// Takes pane `pane` out (with the `PiPs` it owns) as tab `tab` of its
+	/// own, with its panes' saved entries, for another structure
+	/// ([`Self::land_tab`]); a tab it leaves empty closes.
+	fn take_block(&mut self, pane: u64, tab: u64) -> Result<(SavedTab, Vec<SavedPane>), String> {
+		let at = self
+			.tab_of(pane)
+			.ok_or_else(|| format!("block {pane} is in no tab"))?;
+		let space = self.tabs[at].space;
+		let pips = self.detach(pane);
+		let taken = SavedTab {
+			id: tab,
+			space,
+			name: None,
+			color: None,
+			limits: Limits::NONE,
+			root: Node::Leaf(pane),
+			focus: pane,
+			zoomed: false,
+			pips,
+			files: None,
+		};
+		let panes = self.take_panes(&taken.blocks());
+		Ok((taken, panes))
+	}
+
+	/// Takes pane `pane`'s whole tab out (as [`Self::drop_tab`]), with its
+	/// panes' saved entries, for another structure ([`Self::land_tab`]).
+	fn take_tab(&mut self, pane: u64) -> Result<(SavedTab, Vec<SavedPane>), String> {
+		let at = self
+			.tab_of(pane)
+			.ok_or_else(|| format!("block {pane} is in no tab"))?;
+		let taken = self.drop_tab(at);
+		let panes = self.take_panes(&taken.blocks());
+		Ok((taken, panes))
+	}
+
+	/// Removes and returns the saved entries of `ids`.
+	fn take_panes(&mut self, ids: &[u64]) -> Vec<SavedPane> {
+		self.panes.extract_if(.., |p| ids.contains(&p.id)).collect()
+	}
+
+	/// Lands `tab` (with its `panes`) as the last tab of the session shown
+	/// (else the first; with none, a new [`DEFAULT_SPACE`] session
+	/// `new_space`) and shows it.
+	fn land_tab(&mut self, mut tab: SavedTab, panes: Vec<SavedPane>, new_space: u64) {
+		let space = self
+			.spaces
+			.iter()
+			.find(|s| s.id == self.space)
+			.or_else(|| self.spaces.first())
+			.map(|s| s.id);
+		let space = space.unwrap_or_else(|| {
+			self.spaces.push(SavedSpace {
+				id:     new_space,
+				name:   String::from(DEFAULT_SPACE),
+				key:    crate::session::webdata::space_key(),
+				locked: false,
+				folded: false,
+				note:   None,
+				park:   Park::default(),
+			});
+			new_space
+		});
+		tab.space = space;
+		self.space = space;
+		self.active = Some(tab.id);
+		self.tabs.push(tab);
+		self.panes.extend(panes);
+	}
+
 	/// Takes pane `pane` out of its tab without ending it: its split
 	/// collapses, or its tab goes when it was the only pane (a `PiP` just
 	/// leaves its owner). Returns the `PiPs` it owned, which travel with it.
@@ -2649,6 +2768,63 @@ mod tests {
 		s.move_beside(3, 4, Dir::Down, 31).expect("docks");
 		assert_eq!(s.tabs[0].root.leaves(), [4, 3, 2]);
 		assert!(s.tabs[0].pips.is_empty());
+	}
+
+	#[test]
+	fn a_block_leaves_for_another_window_with_its_pips_into_a_new_shown_session() {
+		let mut s = structure();
+		s.float(3, None, None, 40).expect("floats");
+		let (tab, panes) = s.take_block(2, 30).expect("takes");
+		// Tab 10 had only block 2 (and its PiP 3): it closed.
+		assert_eq!(s.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [11, 12]);
+		assert_eq!(s.active, Some(11));
+		assert!(s.panes.iter().all(|p| p.id != 2 && p.id != 3));
+		assert_eq!((tab.id, tab.root.clone(), tab.focus), (30, Node::Leaf(2), 2));
+		assert_eq!(
+			tab.pips
+				.iter()
+				.map(|p| (p.pane, p.owner))
+				.collect::<Vec<_>>(),
+			[(3, 2)]
+		);
+
+		let mut to = Structure::default();
+		to.land_tab(tab, panes, 50);
+		assert_eq!(to.spaces.len(), 1);
+		assert_eq!((to.spaces[0].id, to.spaces[0].name.as_str()), (50, DEFAULT_SPACE));
+		assert_eq!((to.space, to.active), (50, Some(30)));
+		assert_eq!(to.tabs[0].space, 50);
+		assert_eq!(to.panes.iter().map(|p| p.id).collect::<Vec<_>>(), [2, 3]);
+	}
+
+	#[test]
+	fn a_whole_tab_leaves_for_another_window_and_shows_in_its_shown_session() {
+		let mut s = structure();
+		s.tabs[0].name = Some(String::from("api"));
+		let (tab, panes) = s.take_tab(3).expect("takes");
+		assert_eq!(s.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [11, 12]);
+		assert_eq!((s.space, s.active), (1, Some(11)), "the next tab shows");
+		assert_eq!(s.panes.iter().map(|p| p.id).collect::<Vec<_>>(), [4, 6]);
+
+		let mut to = Structure::default();
+		to.spaces.push(SavedSpace {
+			id:     60,
+			name:   String::from("other"),
+			key:    String::new(),
+			locked: false,
+			folded: false,
+			note:   None,
+			park:   Park::default(),
+		});
+		to.open_tab(60, 61, pane(62));
+		to.land_tab(tab, panes, 70);
+		assert_eq!(to.spaces.len(), 1, "no session made");
+		assert_eq!((to.space, to.active), (60, Some(10)));
+		let landed = &to.tabs[1];
+		assert_eq!((landed.id, landed.space, landed.focus), (10, 60, 3));
+		assert_eq!(landed.name.as_deref(), Some("api"));
+		assert_eq!(landed.root.leaves(), [2, 3]);
+		assert_eq!(to.panes.iter().map(|p| p.id).collect::<Vec<_>>(), [62, 2, 3]);
 	}
 
 	#[test]

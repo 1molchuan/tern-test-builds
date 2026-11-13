@@ -6348,6 +6348,78 @@ done
 		assert!(!daemon.layouts.contains_key("4"));
 	}
 
+	/// A phone follows every window of the host, the ones shown and the
+	/// ones whose sessions run with no window open, and shows any of them by
+	/// asking for its key, not only the first; a window closed for good
+	/// leaves its key to the next new window.
+	#[test]
+	fn a_remote_window_lists_and_shows_any_window_and_a_closed_key_comes_back() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let chain = || {
+			Some(Identity::chain(
+				Vec::new(),
+				Hop::new("SHA256:k", Method::SshKey, "100.64.0.2", "server", "me"),
+			))
+		};
+		let hello = |identity, window: &str, fresh| Request::Hello {
+			version: wire::VERSION,
+			identity,
+			kind: ClientKind::Window,
+			window: window.to_owned(),
+			fresh,
+		};
+		let welcome = |replies: &[Reply]| match replies {
+			[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
+			other => panic!("no welcome: {other:?}"),
+		};
+		let structure = |pane: u64| format!(r#"{{"panes":[{{"id":{pane}}}],"spaces":[1]}}"#);
+		// This machine shows windows 1 and 2; window 3 left its programs
+		// running.
+		let first = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello(None, "", false)));
+		daemon.note(Note::Request(1, Request::Layout(structure(7))));
+		let second = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello(None, "2", true)));
+		assert_eq!(welcome(&heard(&second)).0.as_deref(), Some("2"));
+		daemon.note(Note::Request(2, Request::Layout(structure(8))));
+		let third = join(&mut daemon, 3);
+		daemon.note(Note::Request(3, hello(None, "3", false)));
+		heard(&third);
+		daemon.note(Note::Request(3, Request::Layout(structure(9))));
+		daemon.note(Note::Gone(3));
+		heard(&first);
+		// The phone, showing the first window, hears of all three.
+		let phone = join(&mut daemon, 4);
+		daemon.note(Note::Request(4, hello(chain(), "", false)));
+		assert_eq!(welcome(&heard(&phone)), (Some(String::new()), Some(structure(7))));
+		daemon.note(Note::Request(4, Request::Attention { on: true }));
+		let summary = heard(&phone)
+			.into_iter()
+			.find_map(|reply| match reply {
+				Reply::Attention(summary) => Some(summary),
+				_ => None,
+			})
+			.expect("a summary");
+		assert_eq!(summary.attached, ["", "2"]);
+		assert_eq!(summary.kept, ["3"]);
+		daemon.note(Note::Gone(4));
+		// Asking for a window's key shows that window: one shown here (a
+		// mirror of it), or one no window shows.
+		for (id, key, pane) in [(5, "2", 8), (6, "3", 9)] {
+			let shows = join(&mut daemon, id);
+			daemon.note(Note::Request(id, hello(chain(), key, false)));
+			assert_eq!(welcome(&heard(&shows)), (Some(key.to_owned()), Some(structure(pane))));
+			daemon.note(Note::Gone(id));
+		}
+		// Window 2 closes for good: the next new window takes its key again.
+		daemon.note(Note::Request(2, Request::CloseWindow));
+		daemon.note(Note::Gone(2));
+		let new = join(&mut daemon, 7);
+		daemon.note(Note::Request(7, hello(None, "2", true)));
+		assert_eq!(welcome(&heard(&new)), (Some(String::from("2")), None));
+	}
+
 	#[test]
 	fn a_browser_op_of_a_closed_first_window_goes_to_another_browsing_window() {
 		let (_wakeup, notes) = channel().expect("channel");

@@ -70,29 +70,44 @@ const TARGET: &str = "window";
 /// The process's windows.
 #[derive(Default)]
 struct Registry {
-	/// Every window key this process opened or the daemon reported, so a
-	/// new window never takes one.
-	keys:      BTreeSet<String>,
+	/// The window keys of this process's open windows, of those opening and
+	/// of those the daemon reported for reopening, so a new window never
+	/// takes one: a window's key leaves with it ([`Registry::closed`]), for
+	/// the next new window to take again (the daemon still gives that one
+	/// another key while it keeps sessions under it).
+	keys:       BTreeSet<String>,
 	/// The open windows' slots and wakes.
-	open:      Vec<(u64, stencil_thread::Wake)>,
+	open:       Vec<(u64, stencil_thread::Wake)>,
 	/// The persistent session key of each live slot.
-	open_keys: BTreeMap<u64, String>,
+	open_keys:  BTreeMap<u64, String>,
 	/// The last slot given.
-	next:      u64,
+	next:       u64,
 	/// A quit under way.
-	quitting:  Option<Quitting>,
+	quitting:   Option<Quitting>,
 	/// The settings every window follows, as the window that last changed
 	/// one has them ([`sync_global`]).
-	global:    Common,
+	global:     Common,
 	/// The global hotkeys the process registers (from [`Registry::global`]).
-	hotkeys:   Hotkeys,
+	hotkeys:    Hotkeys,
 	/// The window with focus.
-	focused:   Option<u64>,
+	focused:    Option<u64>,
 	/// The window other than the quick terminal that had the focus last:
 	/// panes the quick terminal hands over open there.
-	main:      Option<u64>,
+	main:       Option<u64>,
 	/// The quick terminal.
-	quick:     Quick,
+	quick:      Quick,
+	/// Panes on their way to another window ([`hand_over`], [`move_to`]),
+	/// each with the slot of the window to open them.
+	handoffs:   Vec<(u64, Handoff)>,
+	/// Panes on their way to a new window still opening, by its key: they
+	/// go to its slot once it registers ([`attach`]).
+	arriving:   Vec<(String, Handoff)>,
+	/// Each open window's title, as it last set it ([`sync`]): what Move
+	/// pane to window… lists.
+	titles:     BTreeMap<u64, String>,
+	/// New windows opened to take panes moved to them ([`move_to`]): the
+	/// tab each opened with gives way to those panes.
+	opened_for: BTreeSet<u64>,
 }
 
 /// The process-wide settings ([`sync_global`]), each `None` until a window
@@ -122,14 +137,11 @@ struct Hotkeys {
 #[derive(Default)]
 struct Quick {
 	/// Its window.
-	window:   QuickWindow,
+	window:  QuickWindow,
 	/// A press of its hotkey (or `tern quick`) it has yet to act on.
-	asked:    bool,
+	asked:   bool,
 	/// The last other window closed: it closes too, keeping its sessions.
-	closing:  bool,
-	/// Panes it handed over ([`hand_over`]), each with the slot of the
-	/// window to open it.
-	handoffs: Vec<(u64, Handoff)>,
+	closing: bool,
 }
 
 /// The quick terminal's window.
@@ -166,6 +178,9 @@ thread_local! {
 pub struct Window {
 	/// ⌘N asked for a new window; [`sync`] opens it.
 	new:      bool,
+	/// Panes moved to the new window [`sync`] opens next ([`move_to`]).
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	carried:  Vec<Handoff>,
 	/// Launches handed over to this Tern that open windows of their own
 	/// ([`launch`]); [`sync`] opens them.
 	#[cfg(target_os = "linux")]
@@ -213,8 +228,7 @@ impl Drop for Slot {
 			.try_with(|registry| {
 				let mut r = registry.borrow_mut();
 				let held = r.holder() == Some(id);
-				r.open.retain(|(slot, _)| *slot != id);
-				r.open_keys.remove(&id);
+				r.closed(id);
 				if r.focused == Some(id) {
 					r.focused = None;
 				}
@@ -232,9 +246,9 @@ impl Drop for Slot {
 				}
 				// Panes on their way to it open in another window.
 				if let Some(to) = r.main_window()
-					&& r.quick.handoffs.iter().any(|(slot, _)| *slot == id)
+					&& r.handoffs.iter().any(|(slot, _)| *slot == id)
 				{
-					for (slot, _) in &mut r.quick.handoffs {
+					for (slot, _) in &mut r.handoffs {
 						if *slot == id {
 							*slot = to;
 						}
@@ -275,6 +289,19 @@ pub enum Quit {
 }
 
 impl Registry {
+	/// Window `slot` is gone: it leaves the open windows, and its key is
+	/// free again unless another open window shows it.
+	fn closed(&mut self, slot: u64) {
+		self.open.retain(|(open, _)| *open != slot);
+		self.titles.remove(&slot);
+		self.opened_for.remove(&slot);
+		if let Some(key) = self.open_keys.remove(&slot)
+			&& !self.open_keys.values().any(|open| *open == key)
+		{
+			self.keys.remove(&key);
+		}
+	}
+
 	/// The quick terminal's slot, while its window is open.
 	const fn quick_slot(&self) -> Option<u64> {
 		match self.quick.window {
@@ -322,12 +349,24 @@ pub fn attach(app: &mut Tern, wake: stencil_thread::Wake) {
 	let id = REGISTRY.with_borrow_mut(|r| {
 		r.keys.insert(key.clone());
 		r.next += 1;
-		r.open_keys.insert(r.next, key);
-		r.open.push((r.next, wake));
-		if quick {
-			r.quick.window = QuickWindow::Open(r.next);
+		let id = r.next;
+		// Panes moved to this window as it opened open here.
+		let arrived: Vec<Handoff> = r
+			.arriving
+			.extract_if(.., |(to, _)| *to == key)
+			.map(|(_, handoff)| handoff)
+			.collect();
+		if !arrived.is_empty() {
+			r.opened_for.insert(id);
 		}
-		r.next
+		r.handoffs
+			.extend(arrived.into_iter().map(|handoff| (id, handoff)));
+		r.open_keys.insert(id, key);
+		r.open.push((id, wake));
+		if quick {
+			r.quick.window = QuickWindow::Open(id);
+		}
+		id
 	});
 	app.windows.slot = Some(Slot(id));
 }
@@ -551,11 +590,131 @@ pub fn hand_over(handoff: Handoff) -> Option<Handoff> {
 	else {
 		return Some(handoff);
 	};
-	REGISTRY.with_borrow_mut(|r| r.quick.handoffs.push((to, handoff)));
+	REGISTRY.with_borrow_mut(|r| r.handoffs.push((to, handoff)));
 	if let Some(wake) = wake {
 		wake.wake();
 	}
 	None
+}
+
+/// What to call the window of window key `key`: `Window 1` for the first
+/// (the empty key), `Window N` for key `N`, the quick terminal by its
+/// name, another key as it is.
+pub fn name(key: &str) -> String {
+	if key.is_empty() {
+		String::from("Window 1")
+	} else if key == crate::daemon::QUICK_WINDOW {
+		String::from("Quick terminal")
+	} else if key.bytes().all(|b| b.is_ascii_digit()) {
+		format!("Window {key}")
+	} else {
+		key.to_owned()
+	}
+}
+
+/// Another of the process's open windows, as Move pane to window… lists
+/// it ([`others`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Other {
+	/// Its slot ([`Target::Open`]).
+	pub slot:  u64,
+	/// Its window key (empty: the first window).
+	pub key:   String,
+	/// Its title.
+	pub title: String,
+}
+
+/// The process's open windows other than window `app` and the quick
+/// terminal, in the order they opened.
+pub fn others(app: &Tern) -> Vec<Other> {
+	let id = slot_of(app);
+	REGISTRY.with_borrow(|r| {
+		let quick = r.quick_slot();
+		r.open_keys
+			.iter()
+			.filter(|&(&slot, _)| Some(slot) != id && Some(slot) != quick)
+			.map(|(&slot, key)| Other {
+				slot,
+				key: key.clone(),
+				title: r.titles.get(&slot).cloned().unwrap_or_default(),
+			})
+			.collect()
+	})
+}
+
+/// Where [`move_to`] moves panes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+	/// The open window of this slot ([`others`]).
+	Open(u64),
+	/// A new window.
+	New,
+}
+
+/// Whether window `app` can move panes to another window: one is open
+/// besides it, or it can open one ([`can_open`]).
+pub fn can_move(app: &Tern) -> bool {
+	!others(app).is_empty() || can_open(app)
+}
+
+/// What moves to another window ([`move_to`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Moving {
+	/// This pane (tagged id).
+	Pane(u64),
+	/// This tab (id), whole.
+	Tab(u64),
+}
+
+/// Moves `moving` out of window `app` into window `to`, its programs
+/// running on.
+///
+/// The panes leave this window
+/// ([`Session::release_pane`](crate::session::Session::release_pane),
+/// [`Session::release_tab`](crate::session::Session::release_tab)) and the
+/// other window shows them in a tab of their own, focused, coming to the
+/// front as it syncs ([`sync`]). A new window opens first, as New Window
+/// does, and takes them as it opens; one that can't open gives them back
+/// here. A toast says why when nothing can move.
+pub fn move_to(app: &mut Tern, moving: Moving, to: Target) {
+	let open = match to {
+		Target::Open(slot) => REGISTRY.with_borrow(|r| r.wake_of(slot)).map(Some),
+		Target::New => can_open(app).then_some(None),
+	};
+	let Some(wake) = open else {
+		if to == Target::New {
+			refuse(app);
+		}
+		return;
+	};
+	let released = match moving {
+		Moving::Pane(pane) => app.session.release_pane(pane),
+		Moving::Tab(tab) => app.session.release_tab(tab),
+	};
+	let Some(handoff) = released else {
+		let what = match moving {
+			Moving::Pane(_) => "Only a terminal running on this machine can move to another window",
+			Moving::Tab(_) => {
+				"Only a tab of terminals running on this machine can move to another window"
+			},
+		};
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Couldn't move it", what);
+		return;
+	};
+	match (to, wake) {
+		(Target::Open(slot), Some(wake)) => {
+			REGISTRY.with_borrow_mut(|r| r.handoffs.push((slot, handoff)));
+			wake.wake();
+		},
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		_ => {
+			app.windows.carried.push(handoff);
+			app.windows.new = true;
+		},
+		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+		_ => app.session.adopt_pane(handoff),
+	}
+	app.render();
 }
 
 /// Whether one of the process's windows other than the quick terminal has
@@ -817,23 +976,38 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 				failed(app, "Couldn't open the quick terminal", &error);
 			}
 		}
-		// Panes the quick terminal handed over open here, in front.
+		// Panes another window handed over open here, in front.
 		let id = slot_of(app);
-		let handed: Vec<Handoff> = REGISTRY.with_borrow_mut(|r| {
-			r.quick
+		let (handed, opened) = REGISTRY.with_borrow_mut(|r| {
+			let handed: Vec<Handoff> = r
 				.handoffs
 				.extract_if(.., |(to, _)| Some(*to) == id)
 				.map(|(_, handoff)| handoff)
-				.collect()
+				.collect();
+			let opened = !handed.is_empty() && id.is_some_and(|id| r.opened_for.remove(&id));
+			(handed, opened)
 		});
 		if !handed.is_empty() {
+			// A window opened to take them has nothing else to show: the
+			// tab it opened with gives way.
+			let surplus: Vec<u64> = if opened {
+				app.session.tabs.iter().map(|t| t.id).collect()
+			} else {
+				Vec::new()
+			};
 			for handoff in handed {
 				app.session.adopt_pane(handoff);
+			}
+			for tab in surplus {
+				if let Some(at) = app.session.tabs.iter().position(|t| t.id == tab) {
+					app.session.close_tab(at);
+				}
 			}
 			host.window().show(true);
 			app.render();
 		}
 		if std::mem::take(&mut app.windows.new) {
+			let carried = std::mem::take(&mut app.windows.carried);
 			// Taken once the window opens: a refused one leaves it free.
 			let key = REGISTRY.with_borrow(|r| lowest_free(&r.keys));
 			// Where the focused block is (on this machine), as a new tab
@@ -846,10 +1020,39 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 				.filter(|dir| dir.is_dir())
 				.unwrap_or_else(|| app.session.settings.start_folder_dir());
 			match open(host, key, dir, Attach::Fresh) {
-				Ok(key) => REGISTRY.with_borrow_mut(|r| {
-					r.keys.insert(key);
-				}),
-				Err(error) => failed(app, "Couldn't open a new window", &error),
+				Ok(key) => {
+					let wake = REGISTRY.with_borrow_mut(|r| {
+						r.keys.insert(key.clone());
+						if carried.is_empty() {
+							return None;
+						}
+						// Panes moved to it go to it once it registers, or
+						// now when it did as it opened.
+						let Some(slot) = r
+							.open_keys
+							.iter()
+							.find(|&(_, open)| *open == key)
+							.map(|(&slot, _)| slot)
+						else {
+							r.arriving
+								.extend(carried.into_iter().map(|h| (key.clone(), h)));
+							return None;
+						};
+						r.handoffs.extend(carried.into_iter().map(|h| (slot, h)));
+						r.opened_for.insert(slot);
+						r.wake_of(slot)
+					});
+					if let Some(wake) = wake {
+						wake.wake();
+					}
+				},
+				Err(error) => {
+					// Panes that were to move stay here.
+					for handoff in carried {
+						app.session.adopt_pane(handoff);
+					}
+					failed(app, "Couldn't open a new window", &error);
+				},
 			}
 		}
 	}
@@ -866,16 +1069,21 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 				.window_title(&crate::plugins::WinInput::of(session))
 		})
 		.flatten();
-	if let Some(title) = titled {
-		app.system.set_title(&title);
-		return;
+	let title = titled.as_deref().unwrap_or_else(|| {
+		session
+			.spaces
+			.iter()
+			.find(|s| s.id == session.space)
+			.map_or("Tern", |s| s.name.as_str())
+	});
+	app.system.set_title(title);
+	if let Some(id) = app.windows.slot.as_ref().map(|slot| slot.0) {
+		REGISTRY.with_borrow_mut(|r| {
+			if r.titles.get(&id).is_none_or(|known| known != title) {
+				r.titles.insert(id, title.to_owned());
+			}
+		});
 	}
-	let name = session
-		.spaces
-		.iter()
-		.find(|s| s.id == session.space)
-		.map_or("Tern", |s| s.name.as_str());
-	app.system.set_title(name);
 }
 
 /// Says in window `app` that a window couldn't open (`title`) and why.
@@ -1083,7 +1291,34 @@ mod tests {
 		let taken = |keys: &[&str]| keys.iter().map(|&k| k.to_owned()).collect::<BTreeSet<_>>();
 		assert_eq!(lowest_free(&taken(&[""])), "2", "the first window's key is empty");
 		assert_eq!(lowest_free(&taken(&["", "2", "3"])), "4");
-		// A closed or reported window keeps its key: the gap below it fills.
+		// A reported window keeps its key: the gap below it fills.
 		assert_eq!(lowest_free(&taken(&["", "3"])), "2");
+	}
+
+	/// Opening, closing and opening a window again gives the new one the
+	/// closed window's key, not the next number, while a key another open
+	/// window still shows stays taken.
+	#[test]
+	fn a_closed_windows_key_is_taken_again() {
+		let mut r = Registry::default();
+		let open = |r: &mut Registry, key: Option<&str>| {
+			let key = key.map_or_else(|| lowest_free(&r.keys), str::to_owned);
+			r.keys.insert(key.clone());
+			r.next += 1;
+			r.open_keys.insert(r.next, key);
+			r.next
+		};
+		open(&mut r, Some(""));
+		let second = open(&mut r, None);
+		assert_eq!(r.open_keys[&second], "2");
+		r.closed(second);
+		assert_eq!(lowest_free(&r.keys), "2", "the closed window's key is free again");
+		let again = open(&mut r, None);
+		assert_eq!(r.open_keys[&again], "2");
+		let mirror = open(&mut r, Some("2"));
+		r.closed(again);
+		assert_eq!(lowest_free(&r.keys), "3", "another window still shows 2");
+		r.closed(mirror);
+		assert_eq!(lowest_free(&r.keys), "2");
 	}
 }

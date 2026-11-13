@@ -334,6 +334,11 @@ pub enum Command {
 	MovePaneToTab,
 	/// Move the focused pane into a new tab of another session.
 	MovePaneToSession,
+	/// Move the focused pane into a new tab of another window (or a new
+	/// one).
+	MovePaneToWindow,
+	/// Move the active tab, whole, to another window (or a new one).
+	MoveTabToWindow,
 	/// Pop the focused split pane out as a picture in picture, or return
 	/// the focused picture in picture to a split.
 	Pip,
@@ -352,6 +357,8 @@ pub enum Command {
 	OpenUrlInPip,
 	/// Open the palette's host switcher (the Hosts scope).
 	SwitchHost,
+	/// Pick which of the current remote host's windows this window shows.
+	SwitchHostWindow,
 	/// Connect to a remote host (address or a tailnet peer).
 	AddRemoteHost,
 	/// Show a QR code the phone's camera scans to connect to this machine.
@@ -479,7 +486,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 227] = [
+	pub const ALL: [Self; 230] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::KeepQuick,
@@ -497,6 +504,7 @@ impl Command {
 		Self::CollapseAllSessions,
 		Self::ExpandAllSessions,
 		Self::SwitchHost,
+		Self::SwitchHostWindow,
 		Self::AddRemoteHost,
 		Self::ConnectMobile,
 		Self::NewSessionOnHost,
@@ -644,6 +652,8 @@ impl Command {
 		Self::MovePane(Dir::Down),
 		Self::MovePaneToTab,
 		Self::MovePaneToSession,
+		Self::MovePaneToWindow,
+		Self::MoveTabToWindow,
 		Self::Pip,
 		Self::PipOver,
 		Self::PipStashAll,
@@ -876,6 +886,8 @@ impl Command {
 			Self::MovePane(Dir::Down) => "Move pane down",
 			Self::MovePaneToTab => "Move pane to tab…",
 			Self::MovePaneToSession => "Move pane to session…",
+			Self::MovePaneToWindow => "Move pane to window…",
+			Self::MoveTabToWindow => "Move tab to window…",
 			Self::Pip => "Picture in picture",
 			Self::PipDock(Dir::Left) => "Dock picture in picture left",
 			Self::PipDock(Dir::Right) => "Dock picture in picture right",
@@ -890,6 +902,7 @@ impl Command {
 			Self::NewBrowserPip => "New browser picture in picture",
 			Self::OpenUrlInPip => "Open URL in picture in picture",
 			Self::SwitchHost => "Switch host…",
+			Self::SwitchHostWindow => "Switch host window…",
 			Self::AddRemoteHost => "Add remote host…",
 			Self::ConnectMobile => "Connect from mobile…",
 			Self::NewSessionOnHost => "New session on host…",
@@ -1142,6 +1155,8 @@ impl Command {
 			Self::MovePane(Dir::Down) => "move_pane:down",
 			Self::MovePaneToTab => "move_pane_to_tab",
 			Self::MovePaneToSession => "move_pane_to_session",
+			Self::MovePaneToWindow => "move_pane_to_window",
+			Self::MoveTabToWindow => "move_tab_to_window",
 			Self::Pip => "pip",
 			Self::PipDock(Dir::Left) => "pip_dock:left",
 			Self::PipDock(Dir::Right) => "pip_dock:right",
@@ -1156,6 +1171,7 @@ impl Command {
 			Self::NewBrowserPip => "new_browser_pip",
 			Self::OpenUrlInPip => "open_url_in_pip",
 			Self::SwitchHost => "switch_host",
+			Self::SwitchHostWindow => "switch_host_window",
 			Self::AddRemoteHost => "add_remote_host",
 			Self::ConnectMobile => "connect_mobile",
 			Self::NewSessionOnHost => "new_session_on_host",
@@ -1412,6 +1428,7 @@ impl Command {
 			Self::MovePane(Dir::Down) => Icon::Chev,
 			Self::MovePaneToTab => Icon::Split,
 			Self::MovePaneToSession => Icon::Layers,
+			Self::MovePaneToWindow | Self::MoveTabToWindow | Self::SwitchHostWindow => Icon::Monitor,
 			Self::SwitchHost => Icon::Server,
 			Self::AddRemoteHost | Self::NewSessionOnHost => Icon::Plus,
 			Self::ConnectMobile => Icon::Smartphone,
@@ -1484,6 +1501,28 @@ impl Command {
 			// A pane to park; cards to draw.
 			Self::ParkPane => app.session.focus_id().is_some(),
 			Self::ParkedPanes => !app.session.park().is_empty(),
+			// A terminal of this machine, and another window to take it
+			// (or one this window can open).
+			Self::MovePaneToWindow => {
+				app.session
+					.focus_id()
+					.is_some_and(|id| app.session.can_hand_off(id))
+					&& super::windows::can_move(app)
+			},
+			Self::MoveTabToWindow => {
+				app.session
+					.tab()
+					.is_some_and(|t| app.session.can_hand_off_tab(t.id))
+					&& super::windows::can_move(app)
+			},
+			// A connected remote host shown.
+			Self::SwitchHostWindow => {
+				let s = &app.session;
+				cfg!(not(target_arch = "wasm32"))
+					&& s.host(s.current_host()).is_some_and(|h| {
+						!h.is_local() && h.state == crate::session::hosts::HostState::Connected
+					})
+			},
 			// Another session on the focused pane's host to take it.
 			Self::MovePaneToSession => app.session.focus_id().is_some_and(|id| {
 				app.session
@@ -2189,6 +2228,23 @@ impl Command {
 			},
 			Self::MovePaneToSession => {
 				picker::open_move_to_session(app);
+				return;
+			},
+			Self::MovePaneToWindow => {
+				if let Some(pane) = app.session.focus_id() {
+					picker::open_move_to_window(app, super::windows::Moving::Pane(pane));
+				}
+				return;
+			},
+			Self::MoveTabToWindow => {
+				if let Some(tab) = app.session.tab().map(|t| t.id) {
+					picker::open_move_to_window(app, super::windows::Moving::Tab(tab));
+				}
+				return;
+			},
+			Self::SwitchHostWindow => {
+				#[cfg(not(target_arch = "wasm32"))]
+				picker::open_host_windows(app, app.session.current_host());
 				return;
 			},
 			Self::SwitchHost => {

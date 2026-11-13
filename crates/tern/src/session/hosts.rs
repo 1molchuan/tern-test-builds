@@ -326,6 +326,12 @@ pub struct Host {
 	/// another key ([`Session::connect_host`], [`Session::close_remote`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) key:       Option<String>,
+	/// The window of its own the user chose for this window to show there
+	/// ([`Session::show_host_window`]): asked for over [`Self::key`] and
+	/// this window's own key, and never closed with this window (another
+	/// window, there or elsewhere, owns it).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) picked:    Option<String>,
 	/// A reconnecting cloud host's lifecycle worker and displayed link.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	cloud_resume:         CloudResume,
@@ -394,6 +400,8 @@ impl Host {
 			named: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			key: None,
+			#[cfg(not(target_arch = "wasm32"))]
+			picked: None,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			cloud_resume: CloudResume::default(),
 			settable: false,
@@ -1402,6 +1410,7 @@ impl Session {
 			git: None,
 			spec: Some(spec),
 			key: None,
+			picked: None,
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			cloud_resume: CloudResume::default(),
 			settable: false,
@@ -1612,6 +1621,8 @@ impl Session {
 	/// Starts connecting to remote host `id` on a worker thread.
 	fn connect_host(&mut self, id: HostId) {
 		tracing::debug!(host = id, "remote daemon connection requested");
+		let own = self.window_key.clone();
+		let ephemeral = self.ephemeral;
 		let Some(host) = self.host_mut(id) else {
 			return;
 		};
@@ -1620,14 +1631,15 @@ impl Session {
 		};
 		host.state = HostState::Connecting;
 		host.settable = false;
-		// The sessions the host gave this window last time, else its own.
-		let window = host.key.clone();
+		if host.picked.is_none() && !ephemeral {
+			host.picked = remote::picked_window(&spec, &own);
+		}
+		// The window of the host the user picked, else the sessions the
+		// host gave this window last time, else its own.
+		let window = host.picked.clone().or_else(|| host.key.clone());
 		let tx = self.attempts.tx.clone();
 		let wake = self.wake.clone();
-		let options = remote::Options {
-			window: window.unwrap_or_else(|| self.window_key.clone()),
-			..remote::Options::default()
-		};
+		let options = remote::Options { window: window.unwrap_or(own), ..remote::Options::default() };
 		// A host through the relay: the link to it comes up while the
 		// connection gets ready (at launch, for every restored host).
 		remote::warm_relay(&spec, &options);
@@ -1665,6 +1677,103 @@ impl Session {
 			host_failed(self, id, error.to_string());
 		}
 		self.touch();
+	}
+
+	/// The window key of remote host `id` this window shows: the one the
+	/// user picked ([`Self::show_host_window`]), else the one its daemon
+	/// took this window as, else this window's own key.
+	pub fn host_window(&self, id: HostId) -> String {
+		self
+			.host(id)
+			.and_then(|h| h.picked.clone().or_else(|| h.key.clone()))
+			.unwrap_or_else(|| self.window_key.clone())
+	}
+
+	/// Follows what remote host `id`'s windows show ([`Client::attend`]):
+	/// each summary names the window keys a window shows and those whose
+	/// sessions its daemon keeps, and every pane with its key. Fails, with
+	/// why for the user, when the host isn't connected or its daemon is too
+	/// old to say.
+	///
+	/// # Errors
+	/// When there is nothing to follow.
+	pub fn follow_host_windows(
+		&self,
+		id: HostId,
+	) -> Result<crate::daemon::client::AttentionFeed, &'static str> {
+		let client = self
+			.host(id)
+			.filter(|h| !h.is_local() && h.state == HostState::Connected)
+			.and_then(|h| h.client.as_ref())
+			.ok_or("It isn't connected.")?;
+		client
+			.attend()
+			.ok_or("It runs an older Tern: update Tern there to list its windows.")
+	}
+
+	/// Shows remote host `id`'s window of key `key` in this window in place
+	/// of the one shown there now: the host's sessions leave the window
+	/// (their programs keep running there) and the link attaches again as
+	/// that window, mirroring it beside whichever window shows it there,
+	/// and shows the session it showed. Remembered for this window
+	/// (`remote::set_picked_window`), so it shows that window there after
+	/// a relaunch too; this window's own key there is no pick. Closing this
+	/// window never closes a picked window of the host.
+	pub fn show_host_window(&mut self, id: HostId, key: String) {
+		let own = self.window_key.clone();
+		let ephemeral = self.ephemeral;
+		let Some(host) = self.host_mut(id).filter(|h| !h.is_local()) else {
+			return;
+		};
+		let shown = host
+			.picked
+			.clone()
+			.or_else(|| host.key.clone())
+			.unwrap_or_else(|| own.clone());
+		if shown == key && host.client.is_some() {
+			self.switch_host(id);
+			self.touch();
+			return;
+		}
+		tracing::info!(host = id, from = %shown, to = %key, "showing another window of the host");
+		host.picked = (key != own).then_some(key);
+		host.key = None;
+		host.show = Some(Show::Saved);
+		host.published.clear();
+		let (spec, picked) = (host.spec.clone(), host.picked.clone());
+		if let Some(client) = host.client.take() {
+			client.detach();
+		}
+		self.drop_host_state(id);
+		if !ephemeral
+			&& let Some(spec) = &spec
+			&& let Err(error) = remote::set_picked_window(spec, &own, picked.as_deref())
+		{
+			tracing::warn!(host = id, error = %error, "cannot remember the host's window");
+		}
+		self.connect_host(id);
+	}
+
+	/// The window remote host `id` was picked to show is gone there (its
+	/// daemon took this window as `given` instead): this window shows the
+	/// host's window it was given from now on, and forgets the pick.
+	pub(super) fn picked_gone(&mut self, id: HostId, given: &str) {
+		let own = self.window_key.clone();
+		let ephemeral = self.ephemeral;
+		let Some(host) = self.host_mut(id) else {
+			return;
+		};
+		if host.picked.as_deref().is_none_or(|picked| picked == given) {
+			return;
+		}
+		tracing::info!(host = id, given, "the host's picked window is gone");
+		host.picked = None;
+		if !ephemeral
+			&& let Some(spec) = &host.spec
+			&& let Err(error) = remote::set_picked_window(spec, &own, None)
+		{
+			tracing::warn!(host = id, error = %error, "cannot forget the host's window");
+		}
 	}
 
 	/// Checks a dropped link's cloud lifecycle without replacing its client.

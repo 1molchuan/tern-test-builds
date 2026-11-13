@@ -58,6 +58,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `previous_tab_across_sessions` | Previous tab across sessions | | | |
 | `move_tab_right` | Move tab right | | Ctrl+Shift+. | |
 | `move_tab_left` | Move tab left | | Ctrl+Shift+, | |
+| `move_tab_to_window` | Move tab to window… | | | The whole tab, splits and all (`tern move BLOCK window KEY --whole-tab`) |
 | `rename_tab` | Rename tab… | ⇧⌘R | Ctrl+Alt+Shift+T | |
 | `show_previous_tab` | Show previous tab | ⌃⇧Tab | Ctrl+Shift+Tab | |
 | `tidy_tab_title` | Tidy tab title | | | |
@@ -103,6 +104,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `move_pane:down` | Move pane down | ⌥⇧⌘↓ | Ctrl+Alt+Shift+PgDn | |
 | `move_pane_to_tab` | Move pane to tab… | | | |
 | `move_pane_to_session` | Move pane to session… | | | |
+| `move_pane_to_window` | Move pane to window… | | | Another open window or a new one; the program keeps running (`tern move BLOCK window KEY` from a shell) |
 
 ### Picture in picture
 
@@ -270,6 +272,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | Id | Palette label | Apple | PC | Notes |
 | --- | --- | --- | --- | --- |
 | `switch_host` | Switch host… | ⌃⌘H | Ctrl+Shift+J | |
+| `switch_host_window` | Switch host window… | | | Which of the current remote host's windows this window shows |
 | `add_remote_host` | Add remote host… | ⌃⌘N | Ctrl+Shift+Y | |
 | `new_session_on_host` | New session on host… | | | |
 | `disconnect_host` | Disconnect from host… | | | |

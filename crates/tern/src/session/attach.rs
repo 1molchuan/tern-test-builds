@@ -844,12 +844,16 @@ impl Session {
 		h.identity = Some(welcome.identity);
 		h.state = HostState::Connected;
 		#[cfg(not(target_arch = "wasm32"))]
-		if given.is_some() {
-			h.key = given;
+		if let Some(given) = &given {
+			h.key = Some(given.clone());
 		}
 		let show = h.show.take();
 		if let Some(old) = h.client.replace(client) {
 			old.detach();
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		if let Some(given) = &given {
+			self.picked_gone(host, given);
 		}
 		// Its repositories run there, through this connection, when its
 		// daemon runs git sessions (sessions kept from a connection before
@@ -1104,6 +1108,15 @@ impl Session {
 			self.attached.redial = None;
 		}
 		for host in &mut self.hosts {
+			// A window of the host the user picked to show here is another
+			// window's: it stays.
+			#[cfg(not(target_arch = "wasm32"))]
+			if host.picked.is_some() {
+				if let Some(client) = host.client.take() {
+					client.detach();
+				}
+				continue;
+			}
 			#[cfg(not(target_arch = "wasm32"))]
 			if let Some(spec) = host.spec.clone() {
 				let key = host.key.clone().unwrap_or_else(|| key.clone());

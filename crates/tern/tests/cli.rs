@@ -24,7 +24,7 @@ use stencil_tern::{
 	daemon::{
 		client::{Client, Update, Welcome},
 		script::Script,
-		wire::Spawn,
+		wire::{ClientKind, Spawn},
 	},
 	session::{Session, Tab},
 	settings::Settings,
@@ -344,6 +344,27 @@ fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
 			.contains("ran-42")
 			.then_some(())
 	});
+
+	// A block moves to window 2, which shows it in a new tab of a session
+	// made for it; the first window's sessions hold it no more.
+	let (_second, _) =
+		Client::connect_as(&d.socket, ClientKind::Window, "2").expect("a second window connects");
+	let moved = json_of(&d.socket, &["move", &new.to_string(), "window", "2", "--json"]);
+	assert_eq!(moved["block"], new, "{moved:#}");
+	let blocks_of = |ls: &Value| -> Vec<Value> {
+		ls["sessions"]
+			.as_array()
+			.expect("sessions")
+			.iter()
+			.flat_map(|s| s["tabs"].as_array().expect("tabs").clone())
+			.flat_map(|t| t["blocks"].as_array().expect("blocks").clone())
+			.map(|b| b["id"].clone())
+			.collect()
+	};
+	let there = json_of(&d.socket, &["ls", "--window", "2", "--json"]);
+	assert_eq!(blocks_of(&there), [json!(new)], "{there:#}");
+	let here = json_of(&d.socket, &["ls", "--json"]);
+	assert_eq!(blocks_of(&here), [json!(shell)], "{here:#}");
 }
 
 /// Waits until `window` hears that Tern restarts.

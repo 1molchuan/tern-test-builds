@@ -416,13 +416,15 @@ fn forget(app: &mut Tern, id: HostId) {
 	super::prefs::host::confirm_forget(app, id);
 }
 
-/// Host `id`'s long-press menu: Open, Update, Move up / down, Disconnect,
-/// Forget.
+/// Host `id`'s long-press menu: Open, Windows… (which of its windows the
+/// phone shows), Update, Move up / down, Disconnect, Forget.
 fn menu(app: &mut Tern, id: HostId) {
 	let Some(host) = app.session.host(id) else {
 		return;
 	};
 	let (name, remote) = (host.name.clone(), !host.is_local());
+	#[cfg(not(target_arch = "wasm32"))]
+	let connected = host.state == HostState::Connected;
 	phone_sheet::open(
 		app,
 		Spec::new(name)
@@ -438,6 +440,18 @@ fn menu(app: &mut Tern, id: HostId) {
 					choose(app, id);
 				})
 				.mount(ui, group);
+			#[cfg(not(target_arch = "wasm32"))]
+			if remote && connected {
+				Row::new("Windows…")
+					.icon(Icon::Monitor)
+					.title("Show another of its windows")
+					.key("windows")
+					.on_click(move |app| {
+						phone_sheet::close(app);
+						super::picker::open_host_windows(app, id);
+					})
+					.mount(ui, group);
+			}
 			if remote && UPDATES {
 				Row::new("Update Tern there")
 					.icon(Icon::Download)

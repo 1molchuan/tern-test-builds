@@ -242,7 +242,7 @@ const COMMANDS: &[Cmd] = &[
 		..cmd("run", "type a command and Enter in a block")
 	},
 	Cmd {
-		flags: SCRIPT,
+		flags: &[JSON, WINDOW, flag("--whole-tab", "move the block's whole tab (window KEY)")],
 		args: &[Arg::Block],
 		verbs: &[
 			Cmd { args: &[Arg::Block], ..cmd("below", "below a block") },
@@ -251,6 +251,7 @@ const COMMANDS: &[Cmd] = &[
 			Cmd { args: &[Arg::Block], ..cmd("right-of", "right of a block") },
 			Cmd { args: &[Arg::Text], ..cmd("tab", "into its session's tab N") },
 			cmd("new-tab", "out into a tab of its own"),
+			Cmd { args: &[Arg::Window], ..cmd("window", "into a new tab of another window") },
 		],
 		verbs_at: 1,
 		..cmd("move", "move a block")

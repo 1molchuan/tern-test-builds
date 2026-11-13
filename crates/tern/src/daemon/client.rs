@@ -2131,6 +2131,9 @@ impl Shared {
 					*feed = None;
 					drop(feed);
 					self.send(&Request::Attention { on: false });
+				} else {
+					// A window's picker lists the host's windows from it.
+					self.mark(Source::Picker);
 				}
 			},
 			Reply::Event(event) => {

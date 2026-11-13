@@ -60,7 +60,7 @@ pub(crate) const COMMANDS: [&str; 24] = [
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them (`crate::completion` completes every
 /// flag they name).
-pub(crate) const SYNTAX: [(&str, &str); 34] = [
+pub(crate) const SYNTAX: [(&str, &str); 35] = [
 	("ls", "tern ls [--json]                          sessions, tabs and blocks"),
 	("inspect", "tern inspect [--json]                     that, every pane and every client"),
 	("new", "tern new session NAME [LAUNCH]            a session with one tab"),
@@ -69,6 +69,7 @@ pub(crate) const SYNTAX: [(&str, &str); 34] = [
 	("run", "tern run BLOCK COMMAND...                 types COMMAND and Enter"),
 	("move", "tern move BLOCK below|above|left-of|right-of BLOCK"),
 	("move", "tern move BLOCK tab N|new-tab"),
+	("move", "tern move BLOCK window KEY [--whole-tab]"),
 	("pip", "tern pip BLOCK [--over BLOCK] [--corner tl|tr|bl|br]"),
 	("dock", "tern dock BLOCK [left|right|up|down]      a picture in picture back into the split"),
 	("rename", "tern rename SESSION|BLOCK NAME            a session, or a block's tab"),
@@ -126,7 +127,16 @@ BLOCK is an id, @focused, a title or a program name, as SESSION/BLOCK to
 look in one session. --json prints what a command found or did as JSON.";
 
 /// Details of the commands that have more to say than their syntax.
-const DETAILS: [(&str, &str); 10] = [
+const DETAILS: [(&str, &str); 11] = [
+const DETAILS: [(&str, &str); 11] = [
+	(
+		"move",
+		"\
+`tern move BLOCK window KEY` moves the block (with its pictures in
+picture) into a new tab of the window with that key (\"\" is the first),
+in the session it shows, and shows it there; --whole-tab moves its whole
+tab. Its programs keep running.",
+	),
 	("capture", "--surfaces includes surface main-region text in text and HTML; ANSI stays raw."),
 	(
 		"quick",
@@ -573,7 +583,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			Ok(ExitCode::SUCCESS)
 		},
 		("move", [block, to @ ..]) => {
-			args.allow(&[])?;
+			args.allow(&["--whole-tab"])?;
 			let mut script = args.script()?;
 			let pane = script.resolve(block)?;
 			let to = match to {
@@ -582,6 +592,9 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 						.map_err(|_| Fail::Usage(format!("no tab number {n}")))?,
 				),
 				["new-tab"] => Move::NewTab,
+				["window", key] => {
+					Move::Window { key: (*key).to_owned(), tab: args.has("--whole-tab") }
+				},
 				[side, target] => {
 					let dir = match *side {
 						"below" => Dir::Down,
