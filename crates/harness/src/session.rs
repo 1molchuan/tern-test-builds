@@ -243,6 +243,11 @@ pub struct Session<A: Harness> {
 	doc_now:    f64,
 	/// `freeze-anims` is in effect.
 	frozen:     bool,
+	/// [`Session::now`] of the last input: for
+	/// [`stencil_window::INPUT_HOLD_MS`] after it the documents run their
+	/// motion every frame, as a window's do
+	/// ([`stencil_ui::anim::FramePolicy::interacting`]).
+	input_at:   f64,
 	/// The main document's timeline over [`Session::doc_now`]: the
 	/// extensions' playback rate and pause ([`Driver::timeline`]).
 	main_clock: DocClock,
@@ -414,6 +419,7 @@ impl<A: Harness> Session<A> {
 			now: 0.0,
 			doc_now: 0.0,
 			frozen: false,
+			input_at: f64::NEG_INFINITY,
 			main_clock: DocClock::default(),
 			clipboard: ClipboardData::default(),
 			primary: None,
@@ -483,15 +489,21 @@ impl<A: Harness> Session<A> {
 		stencil_ui::anim::Pace::of(self.battery, self.frozen)
 	}
 
-	/// Has every document (the parked ones too) sample its endless animations
-	/// at the session's pace ([`Session::pace`]).
+	/// Whether input came moments ago ([`Session::input_at`]).
+	fn interacting(&self) -> bool {
+		self.now - self.input_at < stencil_window::INPUT_HOLD_MS
+	}
+
+	/// Has every document (the parked ones too) sample its animations at the
+	/// session's pace ([`Session::pace`]), every frame for a moment after
+	/// input ([`Session::input_at`]).
 	fn apply_pace(&mut self) {
-		let pace = self.pace();
+		let (pace, interacting) = (self.pace(), self.interacting());
 		let docs = std::iter::once(Pane::doc(&mut self.app))
 			.chain(self.companions.iter_mut().map(|c| c.doc()))
 			.chain(self.parked.iter_mut().map(|(_, _, c)| c.doc()));
 		for doc in docs {
-			set_pace(doc, pace);
+			set_pace(doc, pace, interacting);
 		}
 	}
 
@@ -596,6 +608,7 @@ impl<A: Harness> Session<A> {
 		self.now = 0.0;
 		self.doc_now = 0.0;
 		self.frozen = false;
+		self.input_at = f64::NEG_INFINITY;
 		self.main_clock = DocClock::default();
 		self.clipboard = ClipboardData::default();
 		self.primary = None;
@@ -1000,7 +1013,7 @@ impl<A: Harness> Session<A> {
 		doc.gpu_opened(&self.gpu.info);
 		doc.waker(Wake::Channel(self.wake.clone()));
 		doc.preferences(self.media.preferences(), None);
-		set_pace(doc.doc(), self.pace());
+		set_pace(doc.doc(), self.pace(), self.interacting());
 		self.slots.push(Slot {
 			name,
 			title: options.title,
@@ -1349,6 +1362,7 @@ impl<A: Harness> Session<A> {
 				self.doc_now += next - self.now;
 			}
 			self.now = next;
+			self.apply_pace();
 			self.poll_wakes();
 			let more = if self.perf.is_some() {
 				self.timed_frame();
@@ -1613,6 +1627,8 @@ impl<A: Harness> Session<A> {
 	/// Feeds one input event to the target; returns whether it was handled.
 	fn input(&mut self, event: InputEvent) -> bool {
 		self.poll_wakes();
+		self.input_at = self.now;
+		self.apply_pace();
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
 		let _input = tracing::trace_span!("input").entered();
 		if self.target == 0 && self.intercept_extensions(&event) {
@@ -2085,11 +2101,12 @@ impl<A: Harness> Driver for SessionDriver<'_, A> {
 	}
 }
 
-/// Has `doc` sample its endless animations at `pace`.
-fn set_pace(doc: &mut Document, pace: stencil_ui::anim::Pace) {
+/// Has `doc` sample its animations at `pace`, every frame while
+/// `interacting`.
+fn set_pace(doc: &mut Document, pace: stencil_ui::anim::Pace, interacting: bool) {
 	let policy = doc.frame_policy();
-	if policy.pace != pace {
-		doc.set_frame_policy(stencil_ui::anim::FramePolicy { pace, ..policy });
+	if policy.pace != pace || policy.interacting != interacting {
+		doc.set_frame_policy(stencil_ui::anim::FramePolicy { pace, interacting, ..policy });
 	}
 }
 

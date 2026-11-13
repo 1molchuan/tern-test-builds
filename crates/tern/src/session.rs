@@ -37,14 +37,12 @@
 //! headless sessions and a window without a daemon run them here.
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::{
-	Arc,
-	atomic::{AtomicBool, Ordering},
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
 	collections::{HashMap, VecDeque},
 	num::NonZeroU32,
 	path::{Path, PathBuf},
+	sync::Arc,
 	time::Duration,
 };
 
@@ -54,7 +52,8 @@ use stencil_kit::{ToastLevel, browser::Page};
 use stencil_plugins::clock::Clock;
 use stencil_surface::Chat;
 use stencil_term::{
-	ClipboardTarget, Event, PermissionAnswer, ProgressState, SurfaceClock, Terminal,
+	ClipboardTarget, Event, PermissionAnswer, ProgressState, PromptBar, PromptStyle, SurfaceClock,
+	Terminal,
 	status::{Record, Records, State, Update},
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -1920,6 +1919,9 @@ impl Session {
 		let name = self.host(host).map_or_default(|h| h.name.clone());
 		// The shell setting names a program on this machine.
 		let program = self.settings.shell_program();
+		let expected = self
+			.pane(id)
+			.and_then(|p| self.expected_shell_bar(prompt, host, &p.cwd));
 		let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) else {
 			return;
 		};
@@ -1995,6 +1997,9 @@ impl Session {
 			daemon.surfaces(surfaces);
 			let mut term = daemon.spawn(spawn, profile::config(colors, scrollback, lenses));
 			if shell {
+				if let Some(bar) = expected {
+					term.screen_mut().expect_shell_bar(bar);
+				}
 				term.expect_prompt();
 			}
 			pane.term = Some(term);
@@ -2006,6 +2011,31 @@ impl Session {
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		self.spawn_here(id, &program, &args, &cwd, limits);
+	}
+
+	/// The bar a shell starting in `cwd` on host `host` is expected to bring
+	/// with its first prompt, when its prompt is native in `prompt`: in
+	/// [`PromptStyle::Imported`] (the shell's own powerlevel10k bar), the
+	/// one a prompt of another of the host's panes showed there in a fresh
+	/// shell's state ([`stencil_term::Screen::fresh_prompt_bar`]), which the
+	/// new pane shows at once instead of waiting for the shell's startup
+	/// files.
+	fn expected_shell_bar(
+		&self,
+		prompt: Option<PromptStyle>,
+		host: hosts::HostId,
+		cwd: &Path,
+	) -> Option<Arc<PromptBar>> {
+		if prompt != Some(PromptStyle::Imported) {
+			return None;
+		}
+		self
+			.panes
+			.iter()
+			.filter(|p| hosts::host_of(p.id) == host)
+			.filter_map(|p| p.term.as_ref()?.screen().fresh_prompt_bar())
+			.find(|(dir, _)| Path::new(dir) == cwd)
+			.map(|(_, bar)| Arc::clone(bar))
 	}
 
 	/// Starts pane `id`'s `program` with `args` in `cwd` on a pseudoterminal
@@ -2036,6 +2066,7 @@ impl Session {
 		));
 		env.push(crate::settings::acp_var(&self.settings.agents));
 		let native = self.settings.prompt();
+		let expected = self.expected_shell_bar(native, hosts::host_of(id), cwd);
 		// A native prompt's bar is computed here, in the style shown now:
 		// its shell reports what the engine's segments read and follows
 		// its control file.
@@ -2099,6 +2130,9 @@ impl Session {
 				// A shell block's first prompt shows at once and takes what is
 				// typed before the shell is up.
 				if pane.command.is_none() {
+					if let Some(bar) = expected {
+						term.screen_mut().expect_shell_bar(bar);
+					}
 					term.expect_prompt();
 				}
 				pane.term = Some(term);

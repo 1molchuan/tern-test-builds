@@ -78,6 +78,25 @@ pub(crate) struct Bars {
 	/// cursor is shown there until that prompt's input starts (`OSC 133;B`)
 	/// rather than at the row's start ([`Screen::cursor_cell`]).
 	pub cursor:      Option<(usize, usize)>,
+	/// The shell's own bar (`p`) of the latest prompt in a fresh shell's
+	/// state, and where ([`Screen::fresh_prompt_bar`]).
+	pub fresh:       Option<FreshBar>,
+	/// That prompt is up: its bar's updates (`u`) reach [`Self::fresh`].
+	pub fresh_up:    bool,
+	/// The shell's own bar the first prompt is expected to bring, which the
+	/// predicted one shows in [`crate::PromptStyle::Imported`]
+	/// ([`Screen::expect_shell_bar`]).
+	pub expected:    Option<Arc<PromptBar>>,
+}
+
+/// The shell's own bar of a prompt in a fresh shell's state ([`Bars::fresh`],
+/// [`looks_fresh`]): what a shell starting in its directory shows first.
+#[derive(Clone, Debug)]
+pub(crate) struct FreshBar {
+	/// The screen's directory when it showed (`OSC 7`).
+	pub cwd: String,
+	/// The bar, with the updates it took while up.
+	pub bar: Arc<PromptBar>,
 }
 
 /// The scrollback's indexed bars: (absolute line, bar), oldest first. Every
@@ -239,6 +258,11 @@ impl Screen {
 				}
 			},
 			Some(Message::Update(bar)) if self.prompt_bar_up() => {
+				if self.bars.fresh_up
+					&& let Some(fresh) = &mut self.bars.fresh
+				{
+					fresh.bar = Arc::clone(&bar);
+				}
 				// The shell's half of a bar Tern draws from both.
 				let bar = match self.bars.current.as_ref().and_then(|b| b.inputs()) {
 					Some(inputs) => {
@@ -277,6 +301,17 @@ impl Screen {
 		// bar, if it sent one, for the imported style); a bar alone is the
 		// shell's.
 		let shell = self.bars.next.take();
+		// A prompt in a fresh shell's state shows what a shell starting in
+		// its directory would.
+		let cwd = self.cwd_text();
+		self.bars.fresh_up = false;
+		if let Some((bar, state)) = shell.as_ref().zip(self.bars.next_state.as_ref())
+			&& looks_fresh(state)
+			&& !cwd.is_empty()
+		{
+			self.bars.fresh = Some(FreshBar { cwd, bar: Arc::clone(bar) });
+			self.bars.fresh_up = true;
+		}
 		let next = match self.bars.next_state.take() {
 			Some(state) => Some(Arc::new(PromptBar::tern(Arc::new(Inputs {
 				config: self.bars.config.clone(),
@@ -638,8 +673,35 @@ impl Screen {
 		// stays over the command as without a prediction.
 		self.cancel_prompt_bar_prediction();
 		self.bars.up = false;
+		self.bars.fresh_up = false;
 		self.bars.typed = false;
 		self.bars.typed_ahead = false;
+	}
+
+	/// The shell's own bar (`npp;p`, the imported style's) of this screen's
+	/// latest prompt in a fresh shell's state (the last command, if any,
+	/// succeeded quickly; no jobs), with the directory it showed in: what the
+	/// first prompt of a shell starting there shows. The latest version while
+	/// that prompt is up (an async git status arrived); `None` before such a
+	/// prompt, or when its shell sent no bar of its own.
+	#[must_use]
+	pub fn fresh_prompt_bar(&self) -> Option<(&str, &Arc<PromptBar>)> {
+		self
+			.bars
+			.fresh
+			.as_ref()
+			.map(|fresh| (fresh.cwd.as_str(), &fresh.bar))
+	}
+
+	/// The first prompt is expected to bring the shell's own bar `bar`
+	/// (another screen's [`Screen::fresh_prompt_bar`] in the directory the
+	/// shell starts in): in [`crate::PromptStyle::Imported`], whose bars the
+	/// shell draws, the predicted prompt
+	/// ([`crate::Terminal::expect_prompt`]) shows it, as powerlevel10k's
+	/// instant prompt would.
+	pub fn expect_shell_bar(&mut self, bar: Arc<PromptBar>) {
+		self.bars.expected = Some(bar);
+		self.ahead_redraw();
 	}
 
 	/// Runs `edit` on the bar slot of the row carrying the live bar, in the
@@ -736,6 +798,19 @@ impl Screen {
 		older.append(&mut self.bar_index);
 		*self.bar_index = older;
 	}
+}
+
+/// Whether a prompt in `state` draws as a fresh shell's first one would: the
+/// last command line, if any, succeeded within a second, and no job runs in
+/// the background (status, timing and job segments show nothing of theirs).
+fn looks_fresh(state: &ShellState) -> bool {
+	/// The longest command a prompt in a fresh shell's state may follow (ms),
+	/// below the time segments' usual threshold (powerlevel10k's: 3 s).
+	const QUICK_MS: u64 = 1000;
+	state.status == 0
+		&& state.pipestatus.iter().all(|&status| status == 0)
+		&& state.duration_ms.is_none_or(|ms| ms < QUICK_MS)
+		&& state.jobs == 0
 }
 
 #[cfg(test)]

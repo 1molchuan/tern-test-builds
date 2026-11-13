@@ -311,9 +311,9 @@ impl Surface {
 
 	/// Applies `options`' presentation settings: vsync picks the present mode
 	/// (FIFO, or Mailbox on Linux and Windows; without vsync Immediate, else
-	/// Mailbox, where offered) and `frame_latency` (clamped to 1–3) the
-	/// swapchain depth. Reconfigures right away when configured and changed,
-	/// else applies with the next [`Self::configure`].
+	/// Mailbox, where offered: [`present_mode`]) and `frame_latency`
+	/// (clamped to 1–3) the swapchain depth. Reconfigures right away when
+	/// configured and changed, else applies with the next [`Self::configure`].
 	pub fn set_options(&mut self, gpu: &Gpu, options: &RenderOptions) {
 		let mode = present_mode(&self.present_modes, options.vsync);
 		let latency = options.frame_latency.clamp(1, 3);
@@ -464,17 +464,21 @@ impl wgpu::rwh::HasDisplayHandle for LinuxDisplay {
 
 /// The present mode for `vsync` among the surface's `modes`.
 ///
-/// With vsync: FIFO, or Mailbox on display-paced hosts where offered.
-/// Their hosts already pace frames on the display (Wayland's frame callbacks,
-/// the X11 host's refresh-rate timer, `DwmFlush`, Android's Choreographer).
-/// FIFO can block the presenting UI thread for a refresh once frames queue
-/// (or indefinitely while a Mesa window is hidden), holding back input and
-/// the next display callback. Mailbox still never tears: the compositor
-/// shows the newest whole frame at each refresh.
+/// With vsync: FIFO, or Mailbox on display-paced desktop hosts where
+/// offered. Their hosts already pace frames on the display (Wayland's frame
+/// callbacks, the X11 host's refresh-rate timer, `DwmFlush`). FIFO can block
+/// the presenting UI thread for a refresh once frames queue (or indefinitely
+/// while a Mesa window is hidden), holding back input and the next display
+/// callback. Mailbox still never tears: the compositor shows the newest whole
+/// frame at each refresh. Android keeps FIFO: its frames start on the
+/// Choreographer's callback, and Mailbox (swap interval 0) queues none
+/// ahead there, so one that misses SurfaceFlinger's deadline repeats the
+/// last and the next one replaces it: motion stutters, where FIFO shows each
+/// a refresh later.
 /// Without: Immediate (may tear), else Mailbox, else FIFO (always offered).
 fn present_mode(modes: &[wgpu::PresentMode], vsync: bool) -> wgpu::PresentMode {
 	use wgpu::PresentMode::{Fifo, Immediate, Mailbox};
-	let paced = cfg!(any(target_os = "linux", target_os = "windows", target_os = "android"));
+	let paced = cfg!(any(target_os = "linux", target_os = "windows"));
 	let wanted: &[wgpu::PresentMode] = match (vsync, paced) {
 		(true, true) => &[Mailbox],
 		(true, false) => &[],

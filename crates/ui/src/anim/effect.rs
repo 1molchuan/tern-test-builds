@@ -200,10 +200,14 @@ impl Effect {
 		}
 	}
 
-	/// The rate (Hz) `policy` samples the effect at: an endless effect at its
-	/// class's [`FramePolicy::pace`]. `None`: every frame.
+	/// The rate (Hz) `policy` samples the effect at: its class's
+	/// [`FramePolicy::pace`] for an endless effect, and for a finite one while
+	/// the user gives no input ([`FramePolicy::interacting`]): a value easing
+	/// to what the app's data set (a meter's color as a sample comes in) is
+	/// ambient, and sampled every frame a few of them keep a fast display at
+	/// its full rate. `None`: every frame.
 	fn pace_hz(&self, policy: FramePolicy) -> Option<f64> {
-		if !self.timing.iterations.is_infinite() {
+		if !self.timing.iterations.is_infinite() && policy.interacting {
 			return None;
 		}
 		policy.pace.hz(self.class())

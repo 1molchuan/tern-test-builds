@@ -246,6 +246,11 @@ message Screen {
   // `main_stash`'s prompt bars, which the packed lines leave out.
   repeated BarStatus grid_statuses = 41;
   repeated BarStatus main_stash_statuses = 42;
+  // The shell's own bar (`npp;p`, its JSON) of the screen's latest prompt
+  // in a fresh shell's state, and the directory it showed in
+  // (`Screen::fresh_prompt_bar`); absent without one.
+  optional string fresh_prompt_bar = 43;
+  optional string fresh_prompt_cwd = 44;
 }
 
 // The exit status a finished command's prompt bar keeps (`RowBar::status`),

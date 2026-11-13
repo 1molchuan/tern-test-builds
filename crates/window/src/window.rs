@@ -37,8 +37,9 @@ use crate::{
 /// (ms of app time): the program output answering it (a shell's echo)
 /// draws at the next refresh rather than on a capped one, and element
 /// extensions' motion runs every frame
-/// ([`stencil_ui::anim::FramePolicy::interacting`]).
-const INPUT_HOLD_MS: f64 = 1000.0;
+/// ([`stencil_ui::anim::FramePolicy::interacting`]). Headless sessions hold
+/// it as long.
+pub const INPUT_HOLD_MS: f64 = 1000.0;
 
 /// A platform window showing a [`Doc`].
 ///

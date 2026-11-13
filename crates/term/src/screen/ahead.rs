@@ -10,7 +10,12 @@
 //! reports (status 0, no command timed) with the values Tern's segments
 //! computed and the screen's directory, and its prompt over the columns the
 //! shell will leave blank for it ([`crate::PromptConfig::prompt_columns`];
-//! none for a prompt the shell draws itself, whose text starts the row).
+//! none for a prompt the shell draws itself, whose text starts the row). In
+//! [`crate::PromptStyle::Imported`], whose bar the shell draws, it is the bar
+//! the shell is expected to bring ([`Screen::expect_shell_bar`]: what a
+//! prompt in a fresh shell's state showed in the same directory), its prompt
+//! over the columns that bar's prefix takes; without one, nothing but the
+//! text.
 //!
 //! The shell's prompt takes the predicted one's place where it starts (`OSC
 //! 133;A`); once its input starts (`OSC 133;B`) the terminal sends what was
@@ -108,7 +113,7 @@ impl Screen {
 			cwd:     self.cwd_text(),
 			dark:    self.is_dark(),
 			term:    Some(self.term_colors()),
-			shell:   None,
+			shell:   self.bars.expected.clone(),
 			columns: None,
 		};
 		let bar = Arc::new(PromptBar::tern(Arc::new(inputs)));
@@ -297,9 +302,26 @@ impl Screen {
 		let ahead = self.ahead.as_ref()?;
 		let col = match ahead.phase {
 			Phase::Sent { col, .. } => col,
-			Phase::Drawn { .. } | Phase::Started => usize::from(self.bars.config.prompt_columns()),
+			Phase::Drawn { .. } | Phase::Started => self.ahead_columns(),
 		};
 		Some((ahead, col))
+	}
+
+	/// The columns the predicted prompt takes before its input: a preset's
+	/// ([`crate::PromptConfig::prompt_columns`]), or in
+	/// [`crate::PromptStyle::Imported`] the expected bar's prefix.
+	fn ahead_columns(&self) -> usize {
+		if self.bars.config.style != crate::PromptStyle::Imported {
+			return usize::from(self.bars.config.prompt_columns());
+		}
+		self.bars.expected.as_ref().map_or(0, |bar| {
+			bar.prefix
+				.0
+				.iter()
+				.flat_map(|run| run.text.chars())
+				.map(|ch| usize::from(char_width(ch)))
+				.sum()
+		})
 	}
 
 	/// The characters of the predicted prompt's text that fit on its row from
@@ -581,6 +603,83 @@ mod tests {
 			Got::Keys(b"x".to_vec()),
 			Got::Paste(String::from("echo hi\necho there"))
 		]);
+	}
+
+	/// What an imported-style (powerlevel10k) zsh writes for a prompt in
+	/// `dir` after a command line that ended with `status`: its directory,
+	/// its state, its own bar (a styled line reading `line`, the prompt `❯ `
+	/// before its input), the prompt's start, the blank columns the bar's
+	/// prompt goes over, its input's start.
+	fn imported_prompt(dir: &str, status: i32, line: &str) -> String {
+		format!(
+			"\x1b]7;file://h{dir}\x07\x1b_npp;s;{{\"status\":{status}}}\x1b\\\x1b_npp;p;{{\"styled\":\
+			 {{\"left\":[\"{line}\"],\"input\":\"❯ \"}}}}\x1b\\\x1b]133;A\x07  \x1b]133;B\x07"
+		)
+	}
+
+	/// The left side of the styled bar above visible row `row`.
+	fn styled_left(term: &Terminal, row: u16) -> Option<String> {
+		let bar = term.screen().prompt_bar(row)?.bar;
+		let crate::prompt_bar::BarLook::Styled(look) = &bar.look else {
+			panic!("a styled bar");
+		};
+		Some(
+			look
+				.left
+				.iter()
+				.map(crate::prompt_bar::StyledText::plain)
+				.collect(),
+		)
+	}
+
+	/// A terminal on a `cols`×6 screen whose bars are imported, its inbox and
+	/// what reaches its program.
+	fn imported(cols: u16) -> (Terminal, Inbox, Arc<Mutex<Vec<Got>>>) {
+		let mut screen = Screen::new(cols, 6);
+		screen.set_prompt_config(PromptConfig::default());
+		let inbox = Inbox::new();
+		let got = Arc::new(Mutex::new(Vec::new()));
+		let term = Terminal::remote(screen, Box::new(Recorded(Arc::clone(&got))), &inbox);
+		(term, inbox, got)
+	}
+
+	#[test]
+	fn an_imported_first_prompt_shows_the_bar_of_a_fresh_prompt_in_its_directory() {
+		let (mut shown, inbox, _) = imported(40);
+		inbox.push(imported_prompt("/w", 0, "w main").as_bytes());
+		inbox.push(b"\x1b]133;C\x07\r\nerr\r\n");
+		inbox.push(imported_prompt("/w", 1, "w main x").as_bytes());
+		shown.pump();
+		let (dir, bar) = shown
+			.screen()
+			.fresh_prompt_bar()
+			.expect("a fresh prompt's bar");
+		assert_eq!(dir, "/w");
+		let bar = Arc::clone(bar);
+		let restored =
+			Screen::restore(&shown.screen().save(), crate::Config::default()).expect("restores");
+		assert_eq!(
+			restored
+				.fresh_prompt_bar()
+				.map(|(dir, bar)| (dir.to_owned(), bar.json().to_owned())),
+			Some((String::from("/w"), bar.json().to_owned())),
+			"a failed command's prompt isn't a fresh one; a reattached window knows it too"
+		);
+
+		let (mut term, inbox, got) = imported(40);
+		term.expect_prompt();
+		assert_eq!(bars(&term), [], "unknown, the shell's own bar isn't predicted");
+		term.screen_mut().expect_shell_bar(bar);
+		assert_eq!(styled_left(&term, 0).as_deref(), Some("w main"), "the fresh prompt's bar");
+		term.write(b"ls");
+		assert_eq!(drawn(&term, 0, 2), "ls", "typed after its prompt's columns");
+		assert_eq!(term.screen().cursor(), Some((0, 4)));
+		assert!(got.lock().is_empty());
+
+		inbox.push(imported_prompt("/w", 0, "w main").as_bytes());
+		term.pump();
+		assert_eq!(*got.lock(), [Got::Keys(b"ls".to_vec())]);
+		assert_eq!(bars(&term), [(0, true)], "the shell's bar where the predicted one was");
 	}
 
 	#[test]

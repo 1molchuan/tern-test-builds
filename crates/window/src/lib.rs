@@ -273,7 +273,7 @@ pub use stencil_trace::Config as TraceConfig;
 pub use stencil_ui::Plugin;
 pub use stencil_ui::gfx::{GpuChoice, RenderOptions};
 use stencil_ui::{Document, HasUi, HostRequest, Preferences, Ui, color::Rgba};
-pub use window::{DocClock, DocWindow, Refusal, SystemMedia};
+pub use window::{DocClock, DocWindow, INPUT_HOLD_MS, Refusal, SystemMedia};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use window::{open, open_app};
 

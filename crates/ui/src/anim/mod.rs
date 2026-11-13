@@ -16,9 +16,11 @@
 //! The engine paces frames, so stylesheets author smooth easings: an effect
 //! whose values hold still (a delay, a flat keyframe stretch, a `steps()`
 //! plateau) wakes the document at its next change instead of every frame,
-//! and the [`FramePolicy`] samples endless repaint-only effects (opacity,
-//! colors, shadows, filters) on its beat while the machine saves power,
-//! while motion always runs at the display's rate.
+//! and the [`FramePolicy`] samples endless effects, and finite ones while the
+//! user gives no input, on its pace's grid: repaint-only ones (opacity,
+//! colors, shadows, filters) at a slower rate than motion, both slower while
+//! the machine saves power. Finite effects answering input run at the
+//! display's rate.
 //!
 //! Every effect, whatever started it, has an [`AnimId`]:
 //! [`Document::animations`] lists them and the `anim_*` controls
@@ -78,16 +80,18 @@ pub struct FramePolicy {
 	/// How often endless animations (CSS and [`Document::animate`]) sample:
 	/// each at the rate its [`Pace`] gives its [`AnimClass`], on that rate's
 	/// grid of document time, holding still (no frame) in between. Finite
-	/// animations and transitions sample every frame. Painters that wake on
+	/// animations and transitions do too while the user gives no input
+	/// ([`Self::interacting`]), else sample every frame. Painters that wake on
 	/// their own clock ([`crate::PaintCx::request_frame_at`]) wake on the
 	/// motion grid. Changing it re-paces running animations at their next
 	/// sample without restarting them. Drivers set it every frame
 	/// ([`Pace::of`]); the default is [`Pace::Full`].
 	pub pace:        Pace,
-	/// The user gave input moments ago (drivers hold it for a second): the
-	/// motion of element extensions (glyph morphs, follow, screen
-	/// transitions), which often answers that input, runs every frame instead
-	/// of on the pace's grid ([`Document::animating`]).
+	/// The user gave input moments ago (drivers hold it for a second): finite
+	/// animations and transitions, and the motion of element extensions
+	/// (glyph morphs, follow, screen transitions), which often answer that
+	/// input, run every frame instead of on the pace's grid
+	/// ([`Document::animating`]).
 	pub interacting: bool,
 }
 

@@ -849,17 +849,48 @@ fn what_an_endless_animation_changes_sets_its_pace() {
 }
 
 #[test]
-fn paced_documents_leave_finite_transitions_smooth() {
+fn paced_documents_leave_finite_transitions_answering_input_smooth() {
 	let (mut doc, nodes) =
 		doc_with(".t{opacity:0;transition:opacity 1s ease-in-out}.t.on{opacity:1}", &["t"]);
-	doc.set_frame_policy(paced(Pace::Saving));
+	doc.set_frame_policy(FramePolicy { interacting: true, ..paced(Pace::Saving) });
 	doc.update(0.0);
 	doc.add_class(nodes[0], "on");
 	doc.update(10.0);
 	doc.update(110.0);
 	let before = computed_opacity(&doc, nodes[0]);
-	assert!(doc.update(118.0), "a transition ends: it keeps the display's rate");
+	assert!(doc.update(118.0), "answering input, a transition keeps the display's rate");
 	assert_ne!(computed_opacity(&doc, nodes[0]), before);
+}
+
+#[test]
+fn finite_transitions_away_from_input_follow_the_pace() {
+	let sheet = ".t{opacity:0;width:0;transition:opacity 1s ease-in-out,width 1s ease-in-out}
+		 .t.fade{opacity:1}.t.grow{width:100px}";
+	let (mut doc, nodes) = doc_with(sheet, &["t"]);
+	let width = |doc: &Document| doc.node(nodes[0]).style.computed.get(P::Width).clone();
+	doc.set_frame_policy(paced(Pace::Ambient));
+	doc.update(0.0);
+	doc.add_class(nodes[0], "fade");
+	doc.update(10.0);
+	assert!(!doc.update(110.0), "a fade between ticks holds: no frame per refresh");
+	assert_eq!(doc.wake, Some(4000.0 / 30.0), "woken on the next 30 Hz tick");
+	let held = computed_opacity(&doc, nodes[0]);
+	assert!(!doc.update(118.0));
+	assert_eq!(computed_opacity(&doc, nodes[0]), held, "8 ms later it shows the same tick");
+	doc.update(4000.0 / 30.0);
+	assert_ne!(computed_opacity(&doc, nodes[0]), held, "the next tick moves it on");
+	doc.update(1100.0);
+	doc.update(1200.0);
+	assert_eq!(computed_opacity(&doc, nodes[0]), Some(1.0), "it ends on its value");
+	assert!(!doc.animating(), "and asks for nothing more");
+
+	doc.add_class(nodes[0], "grow");
+	doc.update(1210.0);
+	assert!(!doc.update(1310.0), "motion between ticks holds");
+	assert_eq!(doc.wake, Some(79_000.0 / 60.0), "woken on the next 60 Hz tick");
+	let before = width(&doc);
+	doc.update(79_000.0 / 60.0);
+	assert_ne!(width(&doc), before, "the next tick moves it on");
 }
 
 #[test]

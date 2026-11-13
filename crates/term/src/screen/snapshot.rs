@@ -54,7 +54,7 @@ use stencil_color::Rgb8;
 
 use super::{
 	Charset, Cursor, CursorShape, Modes, Saved, Screen,
-	bar::Bars,
+	bar::{Bars, FreshBar},
 	links::HyperlinkPool,
 	pack::{self, Corrupt, Writer},
 	scrollback::{Landmark, Scrollback},
@@ -302,7 +302,11 @@ impl Screen {
 				.map(|json| serde_json::from_str(&json).map_err(|_| Corrupt))
 				.transpose()
 		}
+		let fresh = bar(m.fresh_prompt_bar)?
+			.zip(m.fresh_prompt_cwd)
+			.map(|(bar, cwd)| FreshBar { cwd, bar });
 		s.bars = Bars {
+			fresh,
 			current: bar(m.prompt_bar)?,
 			next: bar(m.prompt_bar_next)?,
 			next_state: json(m.prompt_state_next)?,
@@ -388,6 +392,12 @@ fn message(s: &Screen, surfaces: bool) -> pb::Screen {
 		status_mapped,
 		grid_statuses: pack::bar_statuses(&s.grid),
 		main_stash_statuses: s.main_stash.as_ref().map_or_default(pack::bar_statuses),
+		fresh_prompt_bar: s
+			.bars
+			.fresh
+			.as_ref()
+			.map(|fresh| fresh.bar.json().to_owned()),
+		fresh_prompt_cwd: s.bars.fresh.as_ref().map(|fresh| fresh.cwd.clone()),
 	}
 }
 

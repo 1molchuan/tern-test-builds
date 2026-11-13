@@ -39,6 +39,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Thicken text and Cell width (Settings › Appearance) now also reach file blocks, command lenses such as `ll`, and code, commands and diffs in agent chats
+- Splits and new panes show your powerlevel10k prompt right away, as its instant prompt would, instead of after your shell's startup files finish
 
 ### Fixed
 
@@ -48,6 +49,7 @@ versions (`src/changelog.rs`).
 - A plugin block that swaps a short page for a long one and scrolls to something on it now gets there, instead of staying at the top
 - With the Divided widget bar look, widgets no longer lose their icon, show stale or misplaced figures, or pile up copies while you preview their styles
 - Database blocks no longer show a table's column headers with no rows under them (Browse Data, Execute SQL results and the Import CSV preview)
+- Tern no longer keeps the GPU busy while idle
 - Tab titles stay readable over a bright or busy desktop with a see-through window
 - With Reduce Transparency on (Windows: Transparency effects off), the background follows the theme again instead of staying near-black or near-white
 - A new window takes the number of a window you closed again (`$TERN_WINDOW_KEY`) instead of counting up until Tern's session daemon restarts
@@ -70,6 +72,7 @@ versions (`src/changelog.rs`).
 - On iPhone and iPad, letters no longer go missing from text, and parts of the screen no longer stay out of date, after Tern was in the background
 - Settings opens on an Android tablet or a wide iPad window: Rail lists Settings under Inbox, and the Connect your computer screen keeps Hosts and Settings in its top corners
 - Carly on a phone or tablet no longer says omp isn't found when omp was installed with npm on a Windows computer; when omp is missing, the message names the computer
+- Android: animations and transitions run smoothly instead of stuttering
 
 ## 0.9.18
 
