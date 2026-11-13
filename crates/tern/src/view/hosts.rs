@@ -29,10 +29,11 @@
 //!   `~/.ssh/config` not added yet are listed too: one of them, or a host a
 //!   plain connect could not reach or log in to, is set up over SSH in place
 //!   (`setup`: Tern installed, its service started, the key pinned).
-//! - **The palette's Hosts scope** ([`Pick`]): Switch host (⌃⌘H), New session
-//!   on host, Disconnect from host, Forget saved host (those saved but not
-//!   connected; it asks first, `forget_saved`), Update remote host (those
-//!   running an older Tern: `update`).
+//! - **The palette's Hosts scope** ([`Pick`]): Switch host (⌃⌘H; a remote
+//!   host's row there also has a Disconnect button, `palette::host_buttons`),
+//!   New session on host, Disconnect from host, Forget saved host (those saved
+//!   but not connected; it asks first, `forget_saved`), Update remote host
+//!   (those running an older Tern: `update`).
 //!
 //! Connection states read calmly: a steady `--accent` dot while connected,
 //! a slow shimmer while reconnecting (a still tint and the attempt count

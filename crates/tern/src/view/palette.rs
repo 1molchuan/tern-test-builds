@@ -14,7 +14,9 @@
 //! session row, here and in All, shows rename and close buttons while
 //! selected or hovered; on the selected one F2 renames ([`RENAME`]) and
 //! ⇧⌘⌫ closes it ([`CLOSE`]), through [`super::guard`] as Close session
-//! does. The rename field opens over the list, which stays open.
+//! does. The rename field opens over the list, which stays open. A remote
+//! host's row in the host switcher (⌃⌘H) has a Disconnect button the same
+//! way, and ⇧⌘⌫ on the selected one disconnects ([`host_buttons`]).
 //!
 //! The Commands scope (⇧⌘P, VS Code's Show All Commands) lists only what
 //! runs something: commands, the focused SQLite, notebook or board block's
@@ -87,8 +89,9 @@ const SEARCH_ROWS: usize = 200;
 /// The selected session row's rename key.
 const RENAME: &str = "f2";
 
-/// The selected session row's close key (PCs: Ctrl+Shift+Backspace); no text
-/// field edits with it, where ⌘⌫ deletes the query to its start.
+/// The selected session row's close key and a remote host row's disconnect
+/// key (PCs: Ctrl+Shift+Backspace); no text field edits with it, where ⌘⌫
+/// deletes the query to its start.
 const CLOSE: &str = "cmd+shift+backspace";
 
 /// What the palette lists; Tab and ⇧Tab (→/← on an empty query) cycle
@@ -1482,6 +1485,7 @@ fn decorate(app: &mut Tern, list: stencil_kit::ListboxHandle<Tern>) {
 			},
 			Action::Git(n) => super::git::palette::decorate(app, root, n),
 			Action::Space(id) => space_buttons(app, root, id, label),
+			Action::Host(id) => host_buttons(app, root, id, label),
 			_ => {},
 		}
 	}
@@ -1504,6 +1508,31 @@ fn space_buttons(app: &mut Tern, root: NodeId, id: u64, name: &str) {
 	);
 }
 
+/// Whether host `id`'s row offers Disconnect beside what choosing it does:
+/// a remote host's in the host switcher (the other picks' rows act on the
+/// host themselves).
+fn disconnects(app: &Tern, id: crate::session::hosts::HostId) -> bool {
+	app.hosts.pick == super::hosts::Pick::Switch
+		&& app.session.host(id).is_some_and(|h| !h.is_local())
+}
+
+/// Remote host `id`'s Disconnect button at the end of its row `root` in
+/// the host switcher, shown and pressed as a session row's buttons are
+/// ([`space_buttons`]): the palette stays open on the hosts left.
+fn host_buttons(app: &mut Tern, root: NodeId, id: crate::session::hosts::HostId, name: &str) {
+	if !disconnects(app, id) {
+		return;
+	}
+	let title = format!("Disconnect  {}", super::keymap::chord_label(CLOSE));
+	let ui = &mut app.ui;
+	ui!(ui, root =>
+		<span class="tn-pl-acts" on:pointerdown={|_app: &mut Tern, ev| ev.keep_focus()}>
+			<button class="icon-btn danger" title={title} aria-label={format!("Disconnect “{name}”")}
+				on:click={move |app: &mut Tern, ev| { ev.stop(); super::hosts::disconnect(app, id); }}><i:x/></button>
+		</span>
+	);
+}
+
 /// Opens the rename field for session `id` under its row `row`, the palette
 /// staying open under it; ↵ or Esc there gives the keyboard back to the query
 /// field, focused first for that.
@@ -1519,9 +1548,10 @@ fn close_space(app: &mut Tern, id: u64) {
 	super::guard::close(app, super::guard::Target::Space(id));
 }
 
-/// Runs the selected session row's keys: [`RENAME`] and [`CLOSE`]. Whether
-/// `ev` was one of them.
-fn space_key(app: &mut Tern, ev: &Event) -> bool {
+/// Runs the selected row's keys: a session's [`RENAME`] and [`CLOSE`], and
+/// [`CLOSE`] on a remote host's row in the host switcher, which disconnects
+/// it. Whether `ev` was one of them.
+fn row_key(app: &mut Tern, ev: &Event) -> bool {
 	let rename = presses(ev, RENAME);
 	let close = presses(ev, CLOSE);
 	if !rename && !close {
@@ -1533,23 +1563,29 @@ fn space_key(app: &mut Tern, ev: &Event) -> bool {
 	let Some(index) = list.selected_source(&app.ui) else {
 		return false;
 	};
-	let Some(Action::Space(id)) = app.palette.source_rows.borrow().get(index).map(|row| row.0)
-	else {
-		return false;
-	};
-	let Some((_, row)) = list
-		.shown_nodes(&app.ui)
-		.into_iter()
-		.find(|(i, _)| *i == index)
-	else {
-		return false;
-	};
-	if rename {
-		rename_space(app, id, row);
-	} else {
-		close_space(app, id);
+	let action = app.palette.source_rows.borrow().get(index).map(|row| row.0);
+	match action {
+		Some(Action::Space(id)) => {
+			let Some((_, row)) = list
+				.shown_nodes(&app.ui)
+				.into_iter()
+				.find(|(i, _)| *i == index)
+			else {
+				return false;
+			};
+			if rename {
+				rename_space(app, id, row);
+			} else {
+				close_space(app, id);
+			}
+			true
+		},
+		Some(Action::Host(id)) if close && disconnects(app, id) => {
+			super::hosts::disconnect(app, id);
+			true
+		},
+		_ => false,
 	}
-	true
 }
 
 /// Whether `ev` presses `spelled`, a chord as keybinds spell it ([`RENAME`],
@@ -2055,7 +2091,7 @@ fn palette_key(app: &mut Tern, ev: &mut Event) -> bool {
 		set_scope(app, back);
 		return true;
 	}
-	if space_key(app, ev) {
+	if row_key(app, ev) {
 		return true;
 	}
 	let turn = match ev.key {
@@ -2185,5 +2221,64 @@ mod tests {
 		assert_eq!(Scope::Hosts.cycle(1, false), Scope::All);
 		assert_eq!(Scope::Search.cycle(1, true), Scope::Branches);
 		assert_eq!(Scope::Sessions.cycle(-1, true), Scope::Commits);
+	}
+
+	/// In the host switcher each remote host's row carries a Disconnect
+	/// button: a click on it, or ⇧⌘⌫ on the selected row, disconnects that
+	/// host and the switcher stays open on the rest. This machine's row has
+	/// neither, and the Disconnect pick's rows (chosen to disconnect) get no
+	/// button.
+	#[test]
+	fn the_host_switcher_disconnects_a_remote_host_in_place() {
+		use stencil_ui::{InputEvent, Key, Modifiers, Ui};
+
+		use crate::view::hosts::{self, Pick};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let buttons = |app: &Tern| {
+			app.ui
+				.query_all(".tn-pl-item .tn-pl-acts button")
+				.expect("a selector")
+		};
+		let remotes = |app: &Tern| {
+			let hosts = app.session.hosts().iter();
+			hosts
+				.filter(|h| !h.is_local())
+				.map(|h| h.id)
+				.collect::<Vec<_>>()
+		};
+		let press = |app: &mut Tern, key: Key, mods: Modifiers| {
+			let input = app.palette.input;
+			app.ui.focus(input);
+			let physical = Default::default();
+			Ui::handle_input(app, InputEvent::KeyDown { key, mods, repeat: false, physical });
+		};
+		let disconnect = Modifiers { primary: true, shift: true, ..Modifiers::default() };
+
+		let devbox = app.session.stage_host("me@devbox").expect("a host");
+		let buildbox = app.session.stage_host("me@buildbox").expect("a host");
+		hosts::open_pick(&mut app, Pick::Switch);
+		assert_eq!(buttons(&app).len(), 2, "one per remote host, none on this machine's row");
+
+		// This machine's row is selected first: the key disconnects nothing.
+		press(&mut app, Key::Backspace, disconnect);
+		assert_eq!(remotes(&app), [devbox, buildbox]);
+
+		let first = buttons(&app)[0];
+		Ui::click(&mut app, first);
+		assert_eq!(remotes(&app), [buildbox], "the click disconnected its row's host only");
+		assert!(app.palette.open, "the switcher stays open");
+		assert_eq!(app.palette.scope, Scope::Hosts);
+		assert_eq!(buttons(&app).len(), 1, "the list follows");
+
+		press(&mut app, Key::Down, Modifiers::default());
+		press(&mut app, Key::Backspace, disconnect);
+		assert!(remotes(&app).is_empty(), "the key disconnected the selected remote host");
+		assert!(app.palette.open);
+
+		app.session.stage_host("me@devbox").expect("a host");
+		hosts::open_pick(&mut app, Pick::Disconnect);
+		assert_eq!(buttons(&app).len(), 0, "rows chosen to disconnect need no button");
 	}
 }

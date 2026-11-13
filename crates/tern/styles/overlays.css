@@ -121,8 +121,8 @@
 		}
 	}
 }
-/* a session row's rename and close buttons (palette.rs space_buttons): out of sight until the row
-   is selected, by the pointer or the keys */
+/* a session row's rename and close buttons and a remote host row's Disconnect (palette.rs
+   space_buttons, host_buttons): out of sight until the row is selected, by the pointer or the keys */
 .tn-pl-acts {
 	flex: none;
 	display: flex;
