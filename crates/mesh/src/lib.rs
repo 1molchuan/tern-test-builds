@@ -39,7 +39,7 @@ mod tds;
 mod usd;
 mod usdz;
 pub mod vrml;
-mod zip;
+pub mod zip;
 
 pub use gzip::{MAX_INFLATED, inflate};
 pub use mesh::{

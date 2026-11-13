@@ -33,6 +33,9 @@
 //!   ([`Session::show_host_window`](crate::session::Session::show_host_window)).
 //! - **Picture in picture over…**: every split block of every tab on the
 //!   focused block's host; ↵ floats the focused block over it (bottom right).
+//! - **Send selection to agent**: the session's agent blocks, the one focused
+//!   most recently first; ↵ pastes the file block's selection into that agent's
+//!   prompt ([`super::file::send`]).
 //! - **Plugin questions** ([`ask`], a plugin's `cx:pick` and `cx:prompt`): the
 //!   plugin's items to choose from, or a line to type, over the focused pane
 //!   without dimming the window. The answer goes back to the plugin; closing
@@ -232,6 +235,8 @@ enum Mode {
 	HostWindows(HostId),
 	/// Float pane `0` over a block.
 	PipOver(u64),
+	/// Send a selection to an agent block.
+	SendTo(Rc<super::file::send::Snippet>),
 	/// A plugin's items ([`Question::Items`]).
 	Items(Rc<[Item]>),
 	/// A plugin's line of text ([`Question::Text`]): the field, no list.
@@ -628,6 +633,14 @@ pub fn open_pip_over(app: &mut Tern) {
 	legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], "float"), (&["esc"], "cancel")]);
 }
 
+/// Opens Send selection to agent for `snippet`: the session's agent blocks
+/// ([`super::file::send::targets`]), the most recent highlighted.
+pub fn open_send(app: &mut Tern, snippet: super::file::send::Snippet) {
+	let mode = Mode::SendTo(Rc::new(snippet));
+	open(app, mode, Icon::Send, "Send selection to agent", "Send the selection to…");
+	legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], "send"), (&["esc"], "cancel")]);
+}
+
 /// Asks a plugin's question over the focused pane; `reply` takes the answer
 /// once the picker closes.
 ///
@@ -934,6 +947,7 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 		#[cfg(not(target_arch = "wasm32"))]
 		Mode::HostWindows(_) => ("host-windows", None),
 		Mode::PipOver(_) => ("pip-over", None),
+		Mode::SendTo(_) => ("send", None),
 		Mode::Items(_) => ("pick", None),
 		Mode::Text => ("prompt", None),
 	};
@@ -1435,6 +1449,7 @@ fn rows(app: &Tern, query: &str) -> Vec<Row> {
 		#[cfg(not(target_arch = "wasm32"))]
 		Some(Mode::HostWindows(host)) => host_window_rows(app, *host, query),
 		Some(Mode::PipOver(pane)) => owner_rows(app, *pane, query),
+		Some(Mode::SendTo(_)) => agent_rows(app, query),
 		Some(Mode::Items(items)) => item_rows(items, query),
 		Some(Mode::Text) => Vec::new(),
 	}
@@ -1505,6 +1520,34 @@ fn owner_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 		}
 	}
 	out
+}
+
+/// The rows of Send selection to agent: the session's agent blocks, the
+/// one focused most recently first (under Used last), each with where it
+/// runs.
+fn agent_rows(app: &Tern, query: &str) -> Vec<Row> {
+	let s = &app.session;
+	super::file::send::targets(app)
+		.into_iter()
+		.enumerate()
+		.filter_map(|(i, id)| {
+			let pane = s.pane(id)?;
+			let label = pane.label();
+			let hits = fuzzy(query, &label)?.hits;
+			let sub = s.place(pane).label;
+			Some(Row {
+				pick: Pick::Block(id),
+				group: Cow::Borrowed(if i == 0 { "Used last" } else { "Other agents" }),
+				icon: pane.icon(),
+				dim: String::new(),
+				label,
+				hits,
+				sub,
+				check: false,
+				deck: None,
+			})
+		})
+		.collect()
 }
 
 /// The rows of Move pane to tab: the current session's other tabs, a new
@@ -1856,6 +1899,10 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 			super::stage::focus_grid(app);
 		},
 		(Mode::Items(_), Pick::Item(i)) => answer(app, Answer::Item(i)),
+		(Mode::SendTo(snippet), Pick::Block(agent)) => {
+			dismiss(app);
+			super::file::send::deliver(app, agent, &snippet);
+		},
 		(Mode::PipOver(pane), Pick::Block(owner)) => {
 			close(app);
 			let corner = app

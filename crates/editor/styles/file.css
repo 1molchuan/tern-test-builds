@@ -690,6 +690,33 @@ button.ed-chip.git {
 		}
 	}
 }
+/* ---------- Word documents (Document mode): kit's Markdown typography, read-only, in the
+   reading column of the rendered Markdown editor */
+.ed-docx {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-x: hidden;
+	scrollbar-width: thin;
+	outline: none;
+	user-select: text;
+	&.failed {
+		display: flex;
+		> .ed-docx-col {
+			margin: auto;
+			padding: 16px;
+		}
+	}
+}
+.ed-docx-col {
+	max-width: 832px;
+	margin: 0 auto;
+	padding: 28px 56px 120px;
+	font: 14px/1.6 var(--sans);
+	letter-spacing: -0.003em;
+	color: var(--t1);
+}
 /* ---------- save failed */
 .ed-conflict.failed {
 	background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/8%));

@@ -1,6 +1,6 @@
 [package]
 name = "stencil-editor"
-description = "File views on stencil-ui around stencil-code's code view: the hex view, image and 3D model views, editorial Markdown editor, compare view and the file view that hosts them."
+description = "File views on stencil-ui around stencil-code's code view: the hex view, image and 3D model views, editorial Markdown editor, Word document view, compare view and the file view that hosts them."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -9,6 +9,9 @@ authors.workspace = true
 [dependencies]
 bytemuck.workspace = true
 memchr.workspace = true
+# The document view reads `.docx` parts (XML in a ZIP package, whose reader
+# `stencil-mesh` shares).
+quick-xml.workspace = true
 rustc-hash.workspace = true
 smallvec.workspace = true
 stencil-code.workspace = true
@@ -35,6 +38,7 @@ stencil-textbuf.workspace = true
 stencil-thread.workspace = true
 stencil-ui.workspace = true
 stencil-webview.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 web-time.workspace = true
 xutf.workspace = true

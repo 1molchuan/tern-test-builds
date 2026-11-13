@@ -1145,7 +1145,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	/// in by its estimated height until laid out, and groups long code
 	/// blocks' lines in lazy `span.md-lines` boxes ([`FENCE_GROUP`]).
 	#[must_use]
-	const fn lazy(mut self, lazy: bool) -> Self {
+	pub const fn lazy(mut self, lazy: bool) -> Self {
 		self.lazy = lazy;
 		self
 	}

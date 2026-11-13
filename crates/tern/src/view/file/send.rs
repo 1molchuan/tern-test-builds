@@ -1,0 +1,235 @@
+//! Send Selection to Agent (⌥⌘L, Ctrl+Alt+Shift+L on PCs, and the text's
+//! context menu): a file block's selected text, unsaved edits included,
+//! goes into an agent block's prompt under its file's path and line range,
+//! in a fenced block. It is pasted the way Insert path types a path
+//! ([`Session::paste_into`](crate::session::Session::paste_into)): omp and
+//! the other agents read the paste into their composer's draft at the
+//! caret, and nothing is submitted.
+//!
+//! The target is the session's only agent block; with several the picker
+//! lists them, the one focused most recently first and highlighted, so ↵
+//! sends there ([`super::super::picker::open_send`]). The agent block then
+//! takes focus to finish the prompt. The window keeps the agent blocks in
+//! the order they last had focus ([`note_focus`], each render).
+
+use std::path::Path;
+
+use super::FileRef;
+use crate::{
+	plugins::ops::agents::{AgentScope, agents},
+	session::{Pane, hosts},
+	view::{Tern, picker, stage},
+};
+
+/// A selection on its way to an agent: what [`Snippet::prompt`] writes into
+/// the agent's draft.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snippet {
+	/// The file it is from.
+	pub file:  FileRef,
+	/// Its first line, 1-based.
+	pub first: usize,
+	/// Its last line, 1-based.
+	pub last:  usize,
+	/// The selected text as the editor holds it (unsaved edits included).
+	pub text:  String,
+}
+
+impl Snippet {
+	/// The text pasted into an agent running in `cwd` on `host`: the file's
+	/// path (relative to `cwd` when the file is under it on the same
+	/// machine) with the line range, then the text in a fence the text
+	/// cannot close, its language the file's extension, and a line break to
+	/// go on writing after.
+	pub fn prompt(&self, host: hosts::HostId, cwd: &Path) -> String {
+		let path = (host == self.file.host)
+			.then(|| self.file.path.strip_prefix(cwd).ok())
+			.flatten()
+			.filter(|rel| !rel.as_os_str().is_empty())
+			.unwrap_or(&self.file.path);
+		let lines = if self.first == self.last {
+			self.first.to_string()
+		} else {
+			format!("{}-{}", self.first, self.last)
+		};
+		let fence = "`".repeat(longest_run(&self.text, '`').max(2) + 1);
+		let lang = self
+			.file
+			.path
+			.extension()
+			.and_then(|e| e.to_str())
+			.map(str::to_ascii_lowercase)
+			.unwrap_or_default();
+		let close = if self.text.ends_with('\n') { "" } else { "\n" };
+		format!("{}:{lines}\n{fence}{lang}\n{}{close}{fence}\n", path.display(), self.text)
+	}
+}
+
+/// The longest run of `ch` in `text`.
+fn longest_run(text: &str, ch: char) -> usize {
+	let (mut best, mut run) = (0, 0);
+	for c in text.chars() {
+		run = if c == ch { run + 1 } else { 0 };
+		best = best.max(run);
+	}
+	best
+}
+
+/// File block `id`'s selection as a [`Snippet`]: its primary selection in
+/// the text it shows (code, source or rendered Markdown); `None` without
+/// one, or for a file shown as anything but text.
+pub fn snippet(app: &Tern, id: u64) -> Option<Snippet> {
+	let block = app.session.pane(id).and_then(Pane::file)?;
+	// A note is no file an agent could open.
+	if !block.mode.is_text() || block.is_note() {
+		return None;
+	}
+	let (selection, _) = app
+		.stage
+		.file(id)
+		.and_then(stencil_editor::FileView::text_selection)?;
+	let doc = app.files.doc_of_block(id)?.text.clone()?;
+	let doc = doc.borrow();
+	let rope = &doc.text;
+	let start = rope.floor_char(selection.start().min(rope.len()));
+	let end = rope.floor_char(selection.end().min(rope.len()));
+	if start >= end {
+		return None;
+	}
+	let first = rope.byte_to_line(start);
+	// A selection ending at a line's start ends on the line before it.
+	let last = rope.byte_to_line(end);
+	let last = if last > first && rope.line_to_byte(last) == end {
+		last - 1
+	} else {
+		last
+	};
+	Some(Snippet {
+		file:  block.file.clone(),
+		first: first + 1,
+		last:  last + 1,
+		text:  rope.text(start..end).into_owned(),
+	})
+}
+
+/// Whether the focused file block has a selection to send.
+pub fn available(app: &Tern) -> bool {
+	super::focused(app).is_some_and(|id| snippet(app, id).is_some())
+}
+
+/// The agent blocks of the current session that run, the one focused most
+/// recently first.
+pub fn targets(app: &Tern) -> Vec<u64> {
+	let mut ids: Vec<u64> = agents(&app.session, AgentScope { all_sessions: false })
+		.filter(|pane| pane.alive())
+		.map(|pane| pane.id)
+		.collect();
+	ids.sort_by_key(|id| {
+		app.agents_seen
+			.iter()
+			.position(|seen| seen == id)
+			.unwrap_or(usize::MAX)
+	});
+	ids
+}
+
+/// Keeps the agent blocks in the order they last had focus: the focused
+/// pane, when it is one, goes first (each render).
+pub fn note_focus(app: &mut Tern) {
+	let Some(id) = app
+		.session
+		.focus_id()
+		.filter(|&id| app.session.pane(id).is_some_and(Pane::is_agent))
+	else {
+		return;
+	};
+	if app.agents_seen.first() == Some(&id) {
+		return;
+	}
+	app.agents_seen.retain(|&seen| seen != id);
+	app.agents_seen.insert(0, id);
+	let session = &app.session;
+	app.agents_seen.retain(|&seen| session.pane(seen).is_some());
+}
+
+/// Sends file block `id`'s selection to an agent: the only one at once,
+/// else the picker's choice. Without an agent block a toast says so.
+pub fn send(app: &mut Tern, id: u64) {
+	let Some(snippet) = snippet(app, id) else {
+		return;
+	};
+	let targets = targets(app);
+	match targets.as_slice() {
+		[] => {
+			stencil_kit::toast(
+				&mut app.ui,
+				"No agent block to send to",
+				"Start one with New agent block, then send the selection again",
+			);
+		},
+		[only] => deliver(app, *only, &snippet),
+		_ => picker::open_send(app, snippet),
+	}
+}
+
+/// Pastes `snippet` into agent block `pane`'s prompt and focuses it there.
+pub fn deliver(app: &mut Tern, pane: u64, snippet: &Snippet) {
+	let Some(cwd) = app.session.pane(pane).map(|p| p.cwd.clone()) else {
+		return;
+	};
+	let text = snippet.prompt(hosts::host_of(pane), &cwd);
+	tracing::debug!(
+		pane,
+		path = %snippet.file.path.display(),
+		first = snippet.first,
+		last = snippet.last,
+		"selection sent to an agent"
+	);
+	app.session.paste_into(pane, &text, Vec::new());
+	app.session.focus(pane);
+	app.render();
+	stage::focus_grid(app);
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use super::*;
+
+	fn snippet(path: &str, first: usize, last: usize, text: &str) -> Snippet {
+		Snippet {
+			file: FileRef { host: hosts::LOCAL, path: PathBuf::from(path) },
+			first,
+			last,
+			text: text.to_owned(),
+		}
+	}
+
+	#[test]
+	fn prompts_name_the_file_and_lines_and_fence_the_text() {
+		let s = snippet("/src/app/main.rs", 12, 14, "fn main() {\n\trun();\n}");
+		assert_eq!(
+			s.prompt(hosts::LOCAL, Path::new("/src/app")),
+			"main.rs:12-14\n```rs\nfn main() {\n\trun();\n}\n```\n"
+		);
+		// Outside the agent's folder, or on another machine: the whole path.
+		assert_eq!(
+			s.prompt(hosts::LOCAL, Path::new("/elsewhere")),
+			"/src/app/main.rs:12-14\n```rs\nfn main() {\n\trun();\n}\n```\n"
+		);
+		assert_eq!(
+			s.prompt(hosts::LOCAL + 1, Path::new("/src/app")),
+			"/src/app/main.rs:12-14\n```rs\nfn main() {\n\trun();\n}\n```\n"
+		);
+	}
+
+	#[test]
+	fn one_line_and_fences_inside_the_text() {
+		let s = snippet("/notes/README.MD", 3, 3, "Use ```sh blocks```\n");
+		assert_eq!(
+			s.prompt(hosts::LOCAL, Path::new("/notes")),
+			"README.MD:3\n````md\nUse ```sh blocks```\n````\n"
+		);
+	}
+}

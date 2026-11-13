@@ -457,8 +457,11 @@ pub struct Tern {
 	/// Shell calls to the system (open files and links).
 	pub system:         stencil_system::System,
 	/// Quick pickers (interface style, go to directory, insert path, move
-	/// pane).
+	/// pane, send a selection to an agent).
 	pub picker:         picker::Picker,
+	/// The agent blocks, the one focused most recently first: where Send
+	/// Selection to Agent goes ([`file::send::note_focus`]).
+	pub agents_seen:    Vec<u64>,
 	/// The native shell completion popover.
 	pub complete:       complete::Complete,
 	/// A file block's breadcrumb picker.
@@ -730,6 +733,7 @@ impl Tern {
 			host_text: None,
 			system: stencil_system::System::default(),
 			picker: picker::Picker::default(),
+			agents_seen: Vec::new(),
 			complete: complete::Complete::default(),
 			crumbs: crumbs::Crumbs::default(),
 			vtabs: vtabs::Vtabs::default(),
@@ -952,6 +956,7 @@ impl Tern {
 		link::sync(self);
 		complete::sync(self);
 		crumbs::sync(self);
+		file::send::note_focus(self);
 		account::sync(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		update::sync(self);

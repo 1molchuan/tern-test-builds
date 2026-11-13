@@ -459,6 +459,10 @@ pub enum Command {
 	OpenFileOutside,
 	/// Copy the focused file's path.
 	CopyFilePath,
+	/// Paste the focused file block's selection, with its path and lines,
+	/// into an agent block's prompt without sending it
+	/// ([`super::file::send`]).
+	SendSelectionToAgent,
 	/// Sign in to a Stencil account: the browser opens and the sign-in card
 	/// waits for it.
 	SignIn,
@@ -496,7 +500,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 234] = [
+	pub const ALL: [Self; 235] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::KeepQuick,
@@ -718,6 +722,7 @@ impl Command {
 		Self::RevealFile,
 		Self::OpenFileOutside,
 		Self::CopyFilePath,
+		Self::SendSelectionToAgent,
 		Self::SignIn,
 		Self::SignOut,
 		Self::CheckForUpdates,
@@ -957,6 +962,7 @@ impl Command {
 			Self::RevealFile => "Reveal file in Finder",
 			Self::OpenFileOutside => "Open file in default app",
 			Self::CopyFilePath => "Copy file path",
+			Self::SendSelectionToAgent => "Send selection to agent",
 			Self::SignIn => "Sign in to Stencil",
 			Self::SignOut => "Sign out of Stencil",
 			Self::CheckForUpdates => "Check for updates",
@@ -1233,6 +1239,7 @@ impl Command {
 			Self::RevealFile => "reveal_file",
 			Self::OpenFileOutside => "open_file_outside",
 			Self::CopyFilePath => "copy_file_path",
+			Self::SendSelectionToAgent => "send_selection_to_agent",
 			Self::SignIn => "sign_in",
 			Self::SignOut => "sign_out",
 			Self::CheckForUpdates => "check_for_updates",
@@ -1485,6 +1492,7 @@ impl Command {
 			Self::RevealFile => Icon::FolderGo,
 			Self::OpenFileOutside => Icon::Open,
 			Self::CopyFilePath => Icon::Copy,
+			Self::SendSelectionToAgent => Icon::Send,
 			Self::SignIn => Icon::LogIn,
 			Self::SignOut => Icon::LogOut,
 			Self::CheckForUpdates => Icon::Fetch,
@@ -1519,6 +1527,7 @@ impl Command {
 				super::file::focused(app).is_some_and(|id| super::file::has_changes(app, id))
 			},
 			Self::RevealFile | Self::OpenFileOutside | Self::CopyFilePath => file.is_some(),
+			Self::SendSelectionToAgent => super::file::send::available(app),
 			Self::BrowseFolder => file.is_some_and(|b| !b.is_note()),
 			// These act on a focused picture in picture.
 			Self::PipDock(_) | Self::PipCorner(_) => super::pip::focused(app),
@@ -2445,7 +2454,8 @@ impl Command {
 			| Self::BrowseFolder
 			| Self::RevealFile
 			| Self::OpenFileOutside
-			| Self::CopyFilePath => {
+			| Self::CopyFilePath
+			| Self::SendSelectionToAgent => {
 				palette::close(app);
 				super::file::command(app, self);
 				return;

@@ -60,6 +60,7 @@ use stencil_webview::WebDocument as _;
 use crate::{
 	FileAction,
 	compare::CompareView,
+	docx::DocxView,
 	hex::HexView,
 	host::{Crumb, EditorHost, EditorMut, MenuEntry, encoding_entries, line_ending_entries},
 	media::{self, ExternalView, ImageView, Media, MediaView, ModelView, Shown},
@@ -348,6 +349,8 @@ pub struct FileView {
 	markdown:       Option<crate::markdown::MarkdownEditor>,
 	/// The hex view (binaries, "View as hex"), mounted on first need.
 	hex:            Option<HexView>,
+	/// The Word document view (Document mode), mounted on first need.
+	docx:           Option<DocxView>,
 	/// The phone's table (CSV in Table mode under a finger), mounted on
 	/// first need.
 	csv:            Option<crate::table::TableView>,
@@ -548,6 +551,7 @@ impl FileView {
 			code: None,
 			markdown: None,
 			hex: None,
+			docx: None,
 			csv: None,
 			compare: None,
 			waker,
@@ -827,7 +831,8 @@ impl FileView {
 			!image || (self.svg_since.is_none() && self.media.image().is_none_or(ImageView::settled));
 		let hex = self.mode != Mode::Hex || self.hex.as_ref().is_none_or(HexView::settled);
 		let model = self.mode != Mode::Model || self.media.model().is_some_and(ModelView::settled);
-		image && hex && model
+		let docx = self.mode != Mode::Document || self.docx.as_ref().is_some_and(DocxView::settled);
+		image && hex && model && docx
 	}
 
 	/// Whether the shown view waits on the document clock: an edit's re-diff
@@ -914,6 +919,14 @@ impl FileView {
 	/// The phone's table view, when mounted.
 	pub const fn table_mut(&mut self) -> Option<&mut crate::table::TableView> {
 		self.csv.as_mut()
+	}
+
+	/// Mounts the Word document view into the body unless it is there.
+	fn ensure_docx<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut DocxView {
+		let (body, id, waker) = (self.body, self.id, &self.waker);
+		self
+			.docx
+			.get_or_insert_with(|| DocxView::mount(ui, body, id, waker))
 	}
 
 	/// Mounts the hex view into the body unless it is there.
@@ -1060,7 +1073,7 @@ impl FileView {
 			Mode::Image => self.media.image().map(ImageView::summary),
 			Mode::Model => self.media.model().map(ModelView::summary),
 			Mode::Hex => self.hex.as_ref().map(HexView::summary),
-			Mode::External | Mode::Card | Mode::Table => None,
+			Mode::External | Mode::Card | Mode::Table | Mode::Document => None,
 		}
 		.unwrap_or_default()
 	}
@@ -1446,6 +1459,10 @@ impl FileView {
 					.media
 					.show(ui, Media::Picture(bytes), &name, &self.waker);
 			},
+			Mode::Document => {
+				let waker = self.waker.clone();
+				self.ensure_docx(ui).show(ui, bytes, &waker);
+			},
 			Mode::Hex if !same(&self.hex_bytes) => {
 				self.hex_bytes = Some(Arc::clone(bytes));
 				self.hex_source = None;
@@ -1516,6 +1533,9 @@ impl FileView {
 		if let Some(hex) = &self.hex {
 			ui.toggle_class(hex.root(), "ed-off", self.mode != Mode::Hex);
 		}
+		if let Some(docx) = &self.docx {
+			ui.toggle_class(docx.root(), "ed-off", self.mode != Mode::Document);
+		}
 		if let Some(table) = &self.csv {
 			table.reveal(ui, self.mode == Mode::Table && self.touch);
 		}
@@ -1530,9 +1550,13 @@ impl FileView {
 			Mode::Source if self.kind == Kind::Vector && !self.touch => Shown::Picture,
 			Mode::Model => Shown::Model,
 			Mode::External => Shown::External,
-			Mode::Text | Mode::Source | Mode::Rendered | Mode::Hex | Mode::Card | Mode::Table => {
-				Shown::None
-			},
+			Mode::Text
+			| Mode::Source
+			| Mode::Rendered
+			| Mode::Hex
+			| Mode::Card
+			| Mode::Table
+			| Mode::Document => Shown::None,
 		}
 	}
 
@@ -1637,6 +1661,10 @@ impl FileView {
 		self.pending_anchor = None;
 		if let Some(hex) = self.hex.take() {
 			ui.remove(hex.root());
+		}
+		if let Some(mut docx) = self.docx.take() {
+			docx.release(ui);
+			ui.remove(docx.root());
 		}
 		if let Some(table) = self.csv.take() {
 			table.unmount(ui);
@@ -1754,6 +1782,7 @@ impl FileView {
 			Mode::Image => self.media.image().map(ImageView::root),
 			Mode::Model => self.media.model().map(ModelView::root),
 			Mode::Hex => self.hex.as_ref().map(HexView::root),
+			Mode::Document => self.docx.as_ref().map(DocxView::root),
 			Mode::External | Mode::Card | Mode::Table => Some(self.root),
 		};
 		shown.is_some_and(within) || self.compare.as_ref().is_some_and(|c| within(c.root()))
@@ -1785,6 +1814,11 @@ impl FileView {
 			Mode::Hex => {
 				if let Some(hex) = self.hex.as_mut() {
 					hex.focus(ui);
+				}
+			},
+			Mode::Document => {
+				if let Some(docx) = self.docx.as_ref() {
+					ui.focus(docx.root());
 				}
 			},
 			Mode::External | Mode::Card | Mode::Table => ui.focus(self.root),
@@ -2137,6 +2171,9 @@ impl FileView {
 		more |= media::tick(ui, &mut [&mut self.media], now);
 		if let Some(hex) = self.hex.as_mut().filter(|_| self.mode == Mode::Hex) {
 			more |= hex.tick(ui, now, window);
+		}
+		if let Some(docx) = self.docx.as_mut().filter(|_| self.mode == Mode::Document) {
+			more |= docx.tick(ui);
 		}
 		self.sync_external(ui);
 		if let Some(compare) = self.compare.as_mut() {
@@ -2717,6 +2754,7 @@ const fn kind_name(kind: Kind) -> &'static str {
 		Kind::Hex => "hex",
 		Kind::External => "external",
 		Kind::Unsupported => "unsupported",
+		Kind::Document => "document",
 	}
 }
 
@@ -2727,6 +2765,7 @@ const fn mode_icon(mode: Mode) -> stencil_icons::Icon {
 		Mode::Image => stencil_icons::Icon::Image,
 		Mode::Model => stencil_icons::Icon::Cube,
 		Mode::Table => stencil_icons::Icon::Table,
+		Mode::Document => stencil_icons::Icon::Doc,
 		_ => stencil_icons::Icon::Code,
 	}
 }
@@ -2843,6 +2882,7 @@ const fn mode_label(mode: Mode) -> &'static str {
 		Mode::External => "Preview",
 		Mode::Card => "Info",
 		Mode::Table => "Table",
+		Mode::Document => "Document",
 	}
 }
 
@@ -3206,6 +3246,9 @@ impl FileView {
 			rows.push(MenuEntry::submenu("Line Endings", line_ending_entries(stored.map(|m| m.eol))));
 			let wraps = self.code.as_ref().is_some_and(CodeView::wraps);
 			rows.push(MenuEntry::new("Wrap Lines", FileAction::ToggleWrap).checked(wraps));
+		}
+		if self.kind == Kind::Document && self.mode == Mode::Hex {
+			rows.push(MenuEntry::new("Show Document", FileAction::Show(Mode::Document)));
 		}
 		rows.push(if self.mode == Mode::Hex {
 			MenuEntry::new("Open as Text Anyway", FileAction::ViewAsText)

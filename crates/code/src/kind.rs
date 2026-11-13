@@ -27,6 +27,8 @@ pub enum Kind {
 	External,
 	/// A format no view here reads (HEIC, AVIF, TIFF, …): a metadata card.
 	Unsupported,
+	/// A Word document (`.docx`): its text, tables and pictures, read-only.
+	Document,
 }
 
 /// How a file block shows its file.
@@ -53,6 +55,8 @@ pub enum Mode {
 	/// (by a file editor's table view) but never shows itself (the host
 	/// puts a database view in its place).
 	Table,
+	/// A Word document laid out as formatted text (read-only).
+	Document,
 }
 
 impl Mode {
@@ -68,6 +72,7 @@ impl Mode {
 			Self::External => "external",
 			Self::Card => "card",
 			Self::Table => "table",
+			Self::Document => "document",
 		}
 	}
 
@@ -83,6 +88,7 @@ impl Mode {
 			"external" => Self::External,
 			"card" => Self::Card,
 			"table" => Self::Table,
+			"document" => Self::Document,
 			_ => return None,
 		})
 	}
@@ -123,6 +129,9 @@ const UNSUPPORTED: &[&str] = &[
 	"mkv", "avi", "wmv",
 ];
 
+/// Word-processing documents the document view reads (Office Open XML).
+const DOCUMENT: &[&str] = &["docx"];
+
 /// A path's extension, lowercased (`None`: none, or not UTF-8).
 fn extension(path: &Path) -> Option<String> {
 	path.extension()?.to_str().map(str::to_ascii_lowercase)
@@ -162,6 +171,8 @@ impl Kind {
 			Self::External
 		} else if UNSUPPORTED.contains(&ext) {
 			Self::Unsupported
+		} else if DOCUMENT.contains(&ext) {
+			Self::Document
 		} else {
 			Self::Code
 		}
@@ -180,6 +191,7 @@ impl Kind {
 			Self::Hex => &[Mode::Hex, Mode::Text],
 			Self::External => &[Mode::External, Mode::Hex],
 			Self::Unsupported => &[Mode::Card, Mode::Hex],
+			Self::Document => &[Mode::Document, Mode::Hex],
 		}
 	}
 
@@ -205,6 +217,7 @@ impl Kind {
 			Self::Hex => "Binary",
 			Self::External => "Media",
 			Self::Unsupported => "File",
+			Self::Document => "Document",
 		}
 	}
 
@@ -216,6 +229,7 @@ impl Kind {
 			Self::Markdown => Icon::Markdown,
 			Self::Image | Self::Vector => Icon::FileImage,
 			Self::Model => Icon::Cube,
+			Self::Document => Icon::Doc,
 			Self::Hex | Self::External | Self::Unsupported => Icon::File,
 		}
 	}

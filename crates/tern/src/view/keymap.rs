@@ -863,6 +863,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("pc:ctrl+e", "toggle_source"),
 	("ctrl+g", "go_to_line"),
 	("alt+z", "toggle_wrap"),
+	// Cursor's ⌘L adds the selection to its chat; ⌘L selects the line here.
+	("alt+cmd+l", "send_selection_to_agent"),
 	("alt+f5", "next_change"),
 	("alt+shift+f5", "previous_change"),
 	// Git keys, in a git block or the Files pane's Changes and Refs tabs.

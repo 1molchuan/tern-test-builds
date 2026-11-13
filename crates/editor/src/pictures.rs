@@ -1,0 +1,221 @@
+//! The pictures a rendered document shows (the rich Markdown editor's
+//! images, a Word document's pictures), decoded off the UI thread.
+//!
+//! A source seen for the first time is a request ([`Pictures::picture`],
+//! [`Pictures::take_requests`]) the host answers with its bytes
+//! ([`Pictures::answer`]); a worker decodes them (rasters premultiplied at
+//! their natural CSS size, `@2x`/`@3x` names and PNG densities counting as
+//! dense, and halved until at most [`IMAGE_MAX_PX`] wide; SVGs parsed once
+//! into retained vector commands), [`Pictures::land`] uploads the rasters
+//! and [`Pictures::take_landed`] names the sources whose picture changed
+//! ([`Picture::Loading`] → [`Picture::Ready`], [`Picture::Vector`] or
+//! [`Picture::Missing`]). [`Pictures::release`] frees the uploads.
+
+use std::sync::Arc;
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_code::work;
+use stencil_markdown_view::Picture;
+use stencil_thread::Wake;
+use stencil_ui::{HasUi, ImageKey, Ui, gfx};
+
+/// Raster images wider than this (device px) are scaled down on decode:
+/// the column never shows more. SVGs remain vector images.
+const IMAGE_MAX_PX: u32 = 2048;
+
+/// What the view shows of an image source.
+enum Asset {
+	/// Asked from the host.
+	Requested,
+	/// Being decoded.
+	Decoding(work::Handle<Result<Decoded, String>>),
+	/// Uploaded raster.
+	Ready(ImageKey, [f32; 2]),
+	/// Retained SVG commands.
+	Vector(Arc<gfx::Svg>),
+	/// Missing or undecodable.
+	Missing,
+}
+
+/// A worker's decoded image, ready for upload or retained painting.
+enum Decoded {
+	/// Premultiplied pixels with their natural size in CSS px.
+	Raster(stencil_image::PremulBitmap, [f32; 2]),
+	/// Parsed SVG commands, independent of the device scale.
+	Vector(Arc<gfx::Svg>),
+}
+
+/// The pictures of one view (see the module docs).
+pub(crate) struct Pictures {
+	/// Images by source as written.
+	by_src:   FxHashMap<String, Asset>,
+	/// Sources to ask the host for.
+	requests: Vec<String>,
+	/// Sources whose state changed since the last [`Self::take_landed`].
+	landed:   FxHashSet<String>,
+	/// Wakes the window when a decode lands.
+	waker:    Wake,
+}
+
+impl Pictures {
+	/// No pictures yet; `waker` wakes the window when a decode lands (then
+	/// call [`Self::land`]).
+	pub(crate) fn new(waker: Wake) -> Self {
+		Self {
+			by_src: FxHashMap::default(),
+			requests: Vec::new(),
+			landed: FxHashSet::default(),
+			waker,
+		}
+	}
+
+	/// What image `src` shows now; a first sight asks the host for it.
+	pub(crate) fn picture(&mut self, src: &str) -> Picture {
+		match self.by_src.get(src) {
+			Some(Asset::Ready(key, size)) => Picture::Ready { key: *key, size: *size },
+			Some(Asset::Vector(svg)) => Picture::Vector { svg: Arc::clone(svg) },
+			Some(Asset::Missing) => Picture::Missing,
+			Some(Asset::Requested | Asset::Decoding(_)) => Picture::Loading { size: None },
+			None => {
+				self.by_src.insert(src.to_owned(), Asset::Requested);
+				self.requests.push(src.to_owned());
+				Picture::Loading { size: None }
+			},
+		}
+	}
+
+	/// The sources seen for the first time since the last call: the host
+	/// answers each with [`Self::answer`].
+	pub(crate) fn take_requests(&mut self) -> Vec<String> {
+		std::mem::take(&mut self.requests)
+	}
+
+	/// The host's answer for image `src`: its bytes, decoded on a worker
+	/// (landed by [`Self::land`]), or why there are none (it shows its chip
+	/// from the next [`Self::take_landed`]).
+	pub(crate) fn answer(&mut self, src: &str, bytes: Result<Arc<[u8]>, String>) {
+		let state = match bytes {
+			Ok(bytes) => Asset::Decoding(work::spawn(
+				DecodeTask { bytes, name: src.to_owned(), done: false },
+				self.waker.clone(),
+			)),
+			Err(error) => {
+				tracing::debug!(src, %error, "an image is unavailable");
+				Asset::Missing
+			},
+		};
+		let missing = matches!(state, Asset::Missing);
+		self.by_src.insert(src.to_owned(), state);
+		if missing {
+			self.landed.insert(src.to_owned());
+			self.waker.wake();
+		}
+	}
+
+	/// Lands finished decodes, uploading rasters; true while some are still
+	/// decoding.
+	pub(crate) fn land<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
+		let mut busy = false;
+		for (src, asset) in &mut self.by_src {
+			let Asset::Decoding(handle) = asset else {
+				continue;
+			};
+			let mut out = None;
+			let done = handle.drain(|d| out = Some(d));
+			*asset = match out {
+				Some(Ok(Decoded::Raster(bitmap, size))) => {
+					let key = ui.add_image(gfx::ImageData {
+						width:  bitmap.width,
+						height: bitmap.height,
+						format: gfx::ImageFormat::Rgba8Premul,
+						bytes:  bytemuck::allocation::cast_vec(bitmap.pixels),
+					});
+					Asset::Ready(key, size)
+				},
+				Some(Ok(Decoded::Vector(svg))) => Asset::Vector(svg),
+				Some(Err(error)) => {
+					tracing::warn!(%error, "cannot decode an image");
+					Asset::Missing
+				},
+				None if done => Asset::Missing,
+				None => {
+					busy = true;
+					continue;
+				},
+			};
+			self.landed.insert(src.clone());
+		}
+		#[cfg(target_arch = "wasm32")]
+		if busy {
+			work::drive(ui);
+		}
+		busy
+	}
+
+	/// The sources whose picture changed since the last call.
+	pub(crate) fn take_landed(&mut self) -> FxHashSet<String> {
+		std::mem::take(&mut self.landed)
+	}
+
+	/// Frees the uploaded images (call before dropping the view).
+	pub(crate) fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		for (_, asset) in self.by_src.drain() {
+			if let Asset::Ready(key, _) = asset {
+				ui.remove_image(key);
+			}
+		}
+		self.requests.clear();
+		self.landed.clear();
+	}
+}
+
+/// Decodes an image on a worker; only rasters are scaled down.
+struct DecodeTask {
+	/// The file's bytes.
+	bytes: Arc<[u8]>,
+	/// Its name as written (`@2x` names are dense).
+	name:  String,
+	/// Published.
+	done:  bool,
+}
+
+impl work::Task for DecodeTask {
+	type Out = Result<Decoded, String>;
+
+	fn run(&mut self, _budget: &work::Budget, out: &mut Vec<Self::Out>) -> bool {
+		if !self.done {
+			self.done = true;
+			out.push(decode(&self.bytes, &self.name));
+		}
+		true
+	}
+}
+
+/// Decodes raster `bytes` premultiplied, at most [`IMAGE_MAX_PX`] wide,
+/// preserving their natural CSS size (`@2x` names and PNG densities count
+/// as dense). SVGs are parsed once into scale-independent retained commands.
+fn decode(bytes: &[u8], name: &str) -> Result<Decoded, String> {
+	let _span = tracing::debug_span!("decode_picture", bytes = bytes.len()).entered();
+	let limits = stencil_image::Limits { side: 32_768, pixels: 100_000_000 };
+	if let Some(format) = stencil_image::Format::sniff(bytes) {
+		let bitmap = stencil_image::decode(format, bytes, limits).map_err(|e| e.to_string())?;
+		let density = if name.contains("@2x.") {
+			2.0
+		} else if name.contains("@3x.") {
+			3.0
+		} else {
+			stencil_image::info(bytes)
+				.ok()
+				.and_then(|i| i.density)
+				.unwrap_or(1.0)
+		};
+		let size = [bitmap.width as f32 / density, bitmap.height as f32 / density];
+		let mut bitmap = bitmap.premultiply();
+		while bitmap.width > IMAGE_MAX_PX {
+			bitmap = stencil_image::halve(&bitmap);
+		}
+		return Ok(Decoded::Raster(bitmap, size));
+	}
+	let svg = stencil_image::svg::Svg::parse(bytes).map_err(|e| e.to_string())?;
+	Ok(Decoded::Vector(Arc::new(gfx::Svg::new(svg.shared_tree()))))
+}

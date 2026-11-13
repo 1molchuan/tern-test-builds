@@ -29,13 +29,9 @@
 //!
 //! **Images** come from the host. A source seen for the first time is a
 //! request ([`KitViews::take_requests`], answered with
-//! [`KitViews::asset`]); a worker decodes the bytes (rasters premultiplied
-//! at their natural CSS size, `@2x`/`@3x` names and PNG densities counting
-//! as dense, and halved until at most [`IMAGE_MAX_PX`] wide; SVGs parsed
-//! once into retained vector commands) and [`KitViews::tick`] uploads them
-//! and draws their images again ([`Picture::Loading`] → [`Picture::Ready`],
-//! [`Picture::Vector`] or [`Picture::Missing`]). [`KitViews::release`]
-//! frees the uploads.
+//! [`KitViews::asset`]); [`Pictures`] decodes the bytes on a worker and
+//! [`KitViews::tick`] uploads them and draws their images again.
+//! [`KitViews::release`] frees the uploads.
 
 #[cfg(test)]
 mod tests;
@@ -50,74 +46,21 @@ use std::{
 };
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
-use stencil_code::work;
 use stencil_highlight::{Fill, Grammar, Job, Token};
 use stencil_icons::Icon;
 use stencil_markdown::edit::{
 	Attrs, Image, Node, NodeType,
 	view::{DocView, Highlight, NodeView, NodeViews},
 };
-use stencil_markdown_view::{Builder, Hooks, Picture, is_embed};
+use stencil_markdown_view::{Builder, Hooks, is_embed};
 use stencil_thread::Wake;
-use stencil_ui::{HasUi, ImageKey, NodeId, Tag, Ui, gfx};
+use stencil_ui::{HasUi, NodeId, Tag, Ui};
 
-/// Raster images wider than this (device px) are scaled down on decode:
-/// the column never shows more. SVGs remain vector images.
-const IMAGE_MAX_PX: u32 = 2048;
+use crate::pictures::Pictures;
 
 /// Highlighted lines kept as stand-ins for texts still being highlighted;
 /// the current generation rotates into the previous one at half of it.
 const LINES_KEEP: usize = 4096;
-
-/// What the view shows of an image source.
-enum Asset {
-	/// Asked from the host.
-	Requested,
-	/// Being decoded.
-	Decoding(work::Handle<Result<Decoded, String>>),
-	/// Uploaded raster.
-	Ready(ImageKey, [f32; 2]),
-	/// Retained SVG commands.
-	Vector(Arc<gfx::Svg>),
-	/// Missing or undecodable.
-	Missing,
-}
-
-/// A worker's decoded image, ready for upload or retained painting.
-enum Decoded {
-	/// Premultiplied pixels with their natural size in CSS px.
-	Raster(stencil_image::PremulBitmap, [f32; 2]),
-	/// Parsed SVG commands, independent of the device scale.
-	Vector(Arc<gfx::Svg>),
-}
-
-/// The images, shared with kit's image hook.
-#[derive(Default)]
-struct Assets {
-	/// Images by source as written.
-	by_src:   FxHashMap<String, Asset>,
-	/// Sources to ask the host for.
-	requests: Vec<String>,
-	/// Sources whose state changed since the last [`KitViews::tick`].
-	landed:   FxHashSet<String>,
-}
-
-impl Assets {
-	/// What an image shows now; a first sight asks the host for it.
-	fn picture(&mut self, src: &str) -> Picture {
-		match self.by_src.get(src) {
-			Some(Asset::Ready(key, size)) => Picture::Ready { key: *key, size: *size },
-			Some(Asset::Vector(svg)) => Picture::Vector { svg: Arc::clone(svg) },
-			Some(Asset::Missing) => Picture::Missing,
-			Some(Asset::Requested | Asset::Decoding(_)) => Picture::Loading { size: None },
-			None => {
-				self.by_src.insert(src.to_owned(), Asset::Requested);
-				self.requests.push(src.to_owned());
-				Picture::Loading { size: None }
-			},
-		}
-	}
-}
 
 /// What a node view drew, by its element.
 enum Drawn {
@@ -392,9 +335,7 @@ impl Highlighter {
 /// made for each call with the host's hooks.
 pub struct KitViews {
 	/// The images, shared with kit's image hook.
-	assets: Rc<RefCell<Assets>>,
-	/// Wakes the window when an image decode or a highlight lands.
-	waker:  Wake,
+	assets: Rc<RefCell<Pictures>>,
 	/// What the views drew, by element (code blocks: those the view drew
 	/// itself, decorated).
 	drawn:  FxHashMap<NodeId, Drawn>,
@@ -409,8 +350,8 @@ impl KitViews {
 	/// code highlight lands (then call [`Self::tick`]).
 	pub fn new(waker: Wake) -> Self {
 		Self {
-			assets: Rc::new(RefCell::new(Assets::default())),
-			code: Highlighter {
+			assets: Rc::new(RefCell::new(Pictures::new(waker.clone()))),
+			code:   Highlighter {
 				waker:     waker.clone(),
 				blocks:    FxHashMap::default(),
 				lines:     FxHashMap::default(),
@@ -418,9 +359,8 @@ impl KitViews {
 				classes:   FxHashMap::default(),
 				started:   false,
 			},
-			waker,
-			drawn: FxHashMap::default(),
-			fills: Vec::new(),
+			drawn:  FxHashMap::default(),
+			fills:  Vec::new(),
 		}
 	}
 
@@ -428,31 +368,14 @@ impl KitViews {
 	/// the host for each (`EditorHost::asset`), whose answer goes to
 	/// [`Self::asset`].
 	pub fn take_requests(&mut self) -> Vec<String> {
-		std::mem::take(&mut self.assets.borrow_mut().requests)
+		self.assets.borrow_mut().take_requests()
 	}
 
 	/// The host's answer for image `path` (as written in the document): its
 	/// bytes, decoded on a worker (shown by [`Self::tick`] once ready), or
 	/// why there are none (the image shows its chip from the next tick).
 	pub fn asset(&mut self, path: &str, bytes: Result<Arc<[u8]>, String>) {
-		let state = match bytes {
-			Ok(bytes) => Asset::Decoding(work::spawn(
-				DecodeTask { bytes, name: path.to_owned(), done: false },
-				self.waker.clone(),
-			)),
-			Err(error) => {
-				tracing::debug!(path, %error, "a Markdown image is unavailable");
-				Asset::Missing
-			},
-		};
-		let missing = matches!(state, Asset::Missing);
-		let mut assets = self.assets.borrow_mut();
-		assets.by_src.insert(path.to_owned(), state);
-		if missing {
-			assets.landed.insert(path.to_owned());
-			drop(assets);
-			self.waker.wake();
-		}
+		self.assets.borrow_mut().answer(path, bytes);
 	}
 
 	/// The node views drawing with this state and the host's `hooks` (for
@@ -479,9 +402,9 @@ impl KitViews {
 	/// Returns whether some are still on their way.
 	pub fn tick<A: HasUi>(&mut self, ui: &mut Ui<A>, view: &mut DocView, hooks: &Hooks<A>) -> bool {
 		let _span = tracing::trace_span!("md_views_tick").entered();
-		let images_busy = self.land_images(ui);
+		let images_busy = self.assets.borrow_mut().land(ui);
 		let (code_busy, landed) = self.code.land();
-		let srcs = std::mem::take(&mut self.assets.borrow_mut().landed);
+		let srcs = self.assets.borrow_mut().take_landed();
 		let started = std::mem::take(&mut self.code.started);
 		if srcs.is_empty() && landed.is_empty() && !started {
 			return images_busy || code_busy;
@@ -532,53 +455,7 @@ impl KitViews {
 	/// Frees the uploaded images (the host calls it before dropping the
 	/// views).
 	pub fn release<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		for (_, asset) in self.assets.borrow_mut().by_src.drain() {
-			if let Asset::Ready(key, _) = asset {
-				ui.remove_image(key);
-			}
-		}
-	}
-
-	/// Lands finished image decodes; true while some are still decoding.
-	fn land_images<A: HasUi>(&self, ui: &mut Ui<A>) -> bool {
-		let mut busy = false;
-		let mut assets = self.assets.borrow_mut();
-		let Assets { by_src, landed, .. } = &mut *assets;
-		for (src, asset) in by_src.iter_mut() {
-			let Asset::Decoding(handle) = asset else {
-				continue;
-			};
-			let mut out = None;
-			let done = handle.drain(|d| out = Some(d));
-			*asset = match out {
-				Some(Ok(Decoded::Raster(bitmap, size))) => {
-					let key = ui.add_image(gfx::ImageData {
-						width:  bitmap.width,
-						height: bitmap.height,
-						format: gfx::ImageFormat::Rgba8Premul,
-						bytes:  bytemuck::allocation::cast_vec(bitmap.pixels),
-					});
-					Asset::Ready(key, size)
-				},
-				Some(Ok(Decoded::Vector(svg))) => Asset::Vector(svg),
-				Some(Err(error)) => {
-					tracing::warn!(%error, "cannot decode a Markdown image");
-					Asset::Missing
-				},
-				None if done => Asset::Missing,
-				None => {
-					busy = true;
-					continue;
-				},
-			};
-			landed.insert(src.clone());
-		}
-		drop(assets);
-		#[cfg(target_arch = "wasm32")]
-		if busy {
-			work::drive(ui);
-		}
-		busy
+		self.assets.borrow_mut().release(ui);
 	}
 }
 
@@ -761,55 +638,4 @@ impl<A: HasUi> NodeViews<A> for KitNodeViews<'_, A> {
 	fn destroy(&mut self, _ui: &mut Ui<A>, dom: NodeId) {
 		self.kit.drawn.remove(&dom);
 	}
-}
-
-/// Decodes an image on a worker; only rasters are scaled down.
-struct DecodeTask {
-	/// The file's bytes.
-	bytes: Arc<[u8]>,
-	/// Its name as written (`@2x` names are dense).
-	name:  String,
-	/// Published.
-	done:  bool,
-}
-
-impl work::Task for DecodeTask {
-	type Out = Result<Decoded, String>;
-
-	fn run(&mut self, _budget: &work::Budget, out: &mut Vec<Self::Out>) -> bool {
-		if !self.done {
-			self.done = true;
-			out.push(decode(&self.bytes, &self.name));
-		}
-		true
-	}
-}
-
-/// Decodes raster `bytes` premultiplied, at most [`IMAGE_MAX_PX`] wide,
-/// preserving their natural CSS size (`@2x` names and PNG densities count
-/// as dense). SVGs are parsed once into scale-independent retained commands.
-fn decode(bytes: &[u8], name: &str) -> Result<Decoded, String> {
-	let _span = tracing::debug_span!("md_decode_image", bytes = bytes.len()).entered();
-	let limits = stencil_image::Limits { side: 32_768, pixels: 100_000_000 };
-	if let Some(format) = stencil_image::Format::sniff(bytes) {
-		let bitmap = stencil_image::decode(format, bytes, limits).map_err(|e| e.to_string())?;
-		let density = if name.contains("@2x.") {
-			2.0
-		} else if name.contains("@3x.") {
-			3.0
-		} else {
-			stencil_image::info(bytes)
-				.ok()
-				.and_then(|i| i.density)
-				.unwrap_or(1.0)
-		};
-		let size = [bitmap.width as f32 / density, bitmap.height as f32 / density];
-		let mut bitmap = bitmap.premultiply();
-		while bitmap.width > IMAGE_MAX_PX {
-			bitmap = stencil_image::halve(&bitmap);
-		}
-		return Ok(Decoded::Raster(bitmap, size));
-	}
-	let svg = stencil_image::svg::Svg::parse(bytes).map_err(|e| e.to_string())?;
-	Ok(Decoded::Vector(Arc::new(gfx::Svg::new(svg.shared_tree()))))
 }

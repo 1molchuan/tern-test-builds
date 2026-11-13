@@ -82,6 +82,9 @@ impl<'a> Media<'a> {
 				title:  "No preview",
 				detail: "No viewer here reads this format",
 			},
+			Kind::Document => {
+				Self::Card { icon: kind.icon().any(), title: "No preview", detail: "Word document" }
+			},
 		}
 	}
 }

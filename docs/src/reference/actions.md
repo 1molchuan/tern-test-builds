@@ -197,6 +197,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `reveal_file` | Reveal file in Finder | | | |
 | `open_file_outside` | Open file in default app | | | |
 | `copy_file_path` | Copy file path | | | |
+| `send_selection_to_agent` | Send selection to agent | ⌥⌘L | Ctrl+Alt+Shift+L | The focused file block's selection (unsaved edits included) goes into an agent block's prompt under its path and line range, unsent; with several agent blocks a picker lists them, the one used last first. Also in the text's context menu |
 
 ### Files pane
 

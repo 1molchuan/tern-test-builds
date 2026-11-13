@@ -552,6 +552,7 @@ impl FileBlock {
 			Kind::Vector => FileGlyph::Vector,
 			Kind::Model => FileGlyph::Model,
 			Kind::Hex => FileGlyph::Binary,
+			Kind::Document => FileGlyph::Document,
 			Kind::External => match ext {
 				"pdf" => FileGlyph::Pdf,
 				"mp3" | "m4a" | "wav" | "aac" | "flac" | "ogg" | "oga" | "opus" => FileGlyph::Audio,
@@ -627,6 +628,8 @@ pub enum FileGlyph {
 	Archive,
 	/// A PDF.
 	Pdf,
+	/// A Word document.
+	Document,
 	/// A video.
 	Video,
 	/// Audio.
@@ -659,6 +662,7 @@ impl FileGlyph {
 			Self::Text => Icon::Doc,
 			Self::Archive => Icon::Box,
 			Self::Pdf => Icon::FilePdf,
+			Self::Document => Icon::Doc,
 			Self::Video => Icon::Play,
 			Self::Audio => Icon::Wave,
 			Self::Binary => Icon::Binary,
@@ -689,6 +693,7 @@ impl FileGlyph {
 			Self::Text => Icon::TileText,
 			Self::Archive => Icon::TileArchive,
 			Self::Pdf => Icon::TilePdf,
+			Self::Document => Icon::TileDocument,
 			Self::Video => Icon::TileVideo,
 			Self::Audio => Icon::TileAudio,
 			Self::Binary => Icon::TileBinary,
@@ -717,6 +722,7 @@ impl FileGlyph {
 			Self::Text => "Text",
 			Self::Archive => "Archive",
 			Self::Pdf => "PDF",
+			Self::Document => "Document",
 			Self::Video => "Video",
 			Self::Audio => "Audio",
 			Self::Binary => "Binary",

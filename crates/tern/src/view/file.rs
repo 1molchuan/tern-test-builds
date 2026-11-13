@@ -68,6 +68,7 @@ mod outline;
 pub mod phone;
 mod quick;
 mod record;
+pub mod send;
 pub mod sheets;
 mod undo;
 
@@ -1963,14 +1964,14 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				},
 				wire::Error::Binary(size) if crate::session::hosts::on_this_machine(d.file.host) => {
 					// A binary on this machine pages from disk into the hex
-					// view; only images and models are read whole (to
-					// decode).
+					// view; only images, models and Word documents are read
+					// whole (to decode).
 					d.size = size;
 					let (id, file) = (d.id, d.file.clone());
 					match open_pages(&file) {
 						Ok((pages, head)) => {
 							let kind = stencil_editor::sniff(&file.path, &head);
-							if matches!(kind, Kind::Image | Kind::Vector | Kind::Model) {
+							if matches!(kind, Kind::Image | Kind::Vector | Kind::Model | Kind::Document) {
 								fetch_whole(app, &file, size);
 							} else if let Some(d) = app.files.doc_mut(id) {
 								d.kind = if kind.is_text() { Kind::Hex } else { kind };
@@ -4011,6 +4012,9 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 			items.push(MenuItem::separator());
 			if *selection {
 				items.push(edit("Use Selection for Find", Icon::Search, "cmd+e", C::FindSelection));
+				if send::snippet(app, id).is_some() {
+					items.push(item(Command::SendSelectionToAgent));
+				}
 			}
 			items.push(item(Command::GoToLine));
 			if let Some(target) = target.clone() {
@@ -4341,6 +4345,7 @@ pub fn command(app: &mut Tern, command: super::commands::Command) {
 		Command::RevealFile => action(app, id, FileAction::Reveal),
 		Command::OpenFileOutside => action(app, id, FileAction::OpenOutside),
 		Command::CopyFilePath => action(app, id, FileAction::CopyPath),
+		Command::SendSelectionToAgent => send::send(app, id),
 		Command::ToggleWrap => toggle_wrap(app, id),
 		Command::NextChange | Command::PrevChange => {
 			stencil_editor::file::step_change(app, id, command == Command::PrevChange);

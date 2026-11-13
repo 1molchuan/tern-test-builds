@@ -1,6 +1,7 @@
 //! ZIP archives (PKWARE APPNOTE 6.3), read-only: the central directory with
 //! its ZIP64 extensions, stored and deflated entries checked against their
-//! CRC-32. USDZ packages are ZIP archives.
+//! CRC-32. USDZ packages are ZIP archives, and so are the Word documents
+//! the file viewer reads (`stencil-editor`'s `.docx` reader).
 //!
 //! The central directory is the authority: entries written with a data
 //! descriptor (sizes after the data) read the same as any other, archive
@@ -383,4 +384,4 @@ fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
 }
 
 #[cfg(test)]
-pub mod tests;
+pub(crate) mod tests;

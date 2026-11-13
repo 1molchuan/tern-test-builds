@@ -13,7 +13,7 @@ pub const SNIFF_LEN: usize = 8_000;
 
 /// The gzip signature.
 const GZIP: &[u8] = b"\x1f\x8b";
-/// The ZIP local file header signature (USDZ packages).
+/// The ZIP local file header signature (USDZ packages, Word documents).
 const ZIP: &[u8] = b"PK\x03\x04";
 
 /// A path's extension, lowercased (`None`: none, or not UTF-8).
@@ -60,6 +60,11 @@ pub fn sniff(path: &Path, head: &[u8]) -> Kind {
 		Kind::Model if binary => Kind::Hex,
 		Kind::Model if extension(path).as_deref() != Some("obj") => Kind::Code,
 		Kind::Model => guess,
+		// A Word document is a ZIP package; a `.docx` that is not one is
+		// text or bytes.
+		Kind::Document if head.starts_with(ZIP) => guess,
+		Kind::Document if binary => Kind::Hex,
+		Kind::Document => Kind::Code,
 		Kind::External | Kind::Unsupported | Kind::Hex => guess,
 	}
 }
@@ -248,6 +253,8 @@ mod tests {
 		zip.extend(b"image.png");
 		assert_eq!(sniff("toy.usdz", &zip), Kind::Model, "a USDZ named so");
 		assert_eq!(sniff("photos.zip", &zip), Kind::Hex);
+		assert_eq!(sniff("Report.DOCX", &zip), Kind::Document, "a Word package");
+		assert_eq!(sniff("notes.docx", b"plain words"), Kind::Code, "a .docx that is text");
 		let tds = b"MM\x20\0\0\0\x02\0\x0a\0\0\0\x03\0\0\0";
 		assert_eq!(sniff("ship.3ds", tds), Kind::Model);
 		assert_eq!(sniff("ship.bin", tds), Kind::Hex, "a 3DS chunk is too weak alone");

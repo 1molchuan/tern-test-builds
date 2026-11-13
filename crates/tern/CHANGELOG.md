@@ -20,10 +20,12 @@ versions (`src/changelog.rs`).
 - **Transfer files with remote hosts**: drop files and folders from Finder or Explorer onto a remote host's folder in Files to upload them, or use Upload Files… and Download in its menu; in its terminals, `tern download PATH…` and `tern upload [DIR]` do the same. Downloads go to your Downloads folder and nothing is ever overwritten
 - **Hosts from your computer**: after connecting to a computer from your phone, a browser or another computer, Settings › Hosts lists the hosts saved on it under From your hosts, to connect with one tap; each host's lock button in Settings › Hosts keeps it to that computer
 - **Switch host window…**: show any window of a remote host in this window, not only the first or the one with the same number; on iPhone and Android, long-press a host › Windows… (Tern remembers the choice)
+- **Send selection to agent**: right-click selected text in a file block, or press ⌥⌘L (Ctrl+Alt+Shift+L), to put it into an agent's prompt with its file path and line range, unsaved edits included, without sending it
 - **Version widget**: add it to the widget bar (Edit widgets…) to see Tern's version at a glance, and the version a restart brings once an update is ready
 - **Tern-managed ovnfs**: Install ovnfs in the palette or Settings › General › ovnfs, and Tern keeps it up to date and first on PATH in its terminals, as it does for omp
 - Move pane to window… and Move tab to window… (palette, pane and tab menus, `tern move BLOCK window KEY`) move a terminal, or a whole tab with its splits, to another window or a new one, its programs still running
 - `tern copy` puts text on the clipboard of the machine you sit at, also from a remote host's terminal or over ssh; in terminals opened from another machine on a macOS or Linux host, `pbcopy` does the same
+- Word documents (`.docx`) open as a read-only document with their headings, formatting, lists, tables and pictures instead of as hex
 - Turn off notices about remote hosts that can't be reached or drop (Settings › Hosts › Connection notices), or quiet one host with the bell on its row; hosts stay saved with Reconnect to remote hosts off
 - Dim unfocused panes (Settings › Appearance › Panes): turn it off to keep panes and blocks without focus at full contrast
 - Resting the pointer on a link shows where it leads: URLs and ⌘-underlined paths in terminal output, and links in Markdown and agent chats

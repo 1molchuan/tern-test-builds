@@ -1,17 +1,21 @@
 //! File views on `stencil-ui`, built on `stencil-code`'s code view: the file
 //! view that hosts them, the hex view, the image and 3D model views, the
-//! editorial Markdown editor, the compare view and the phone's CSV table.
+//! editorial Markdown editor, the Word document view, the compare view and
+//! the phone's CSV table.
 
 pub mod compare;
+pub mod docx;
 pub mod file;
 pub mod hex;
 mod host;
 pub mod markdown;
 pub mod media;
+mod pictures;
 mod sniff;
 pub mod table;
 mod touch_git;
 
+pub use docx::DocxView;
 pub use file::{
 	Bar, Failure, FailureKind, FileView, Load, Position, Prefs, SaveFailed, Status, human_size,
 };
