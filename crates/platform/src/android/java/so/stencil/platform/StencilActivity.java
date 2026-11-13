@@ -84,6 +84,9 @@ public final class StencilActivity extends NativeActivity {
     private long generation;
     private boolean inputEnabled;
     private boolean keyboardRequested;
+    // The keyboard types each key at once where native code reports no field (a
+    // terminal whose input takes no input method): see editorInputType.
+    private boolean rawKeys;
     // The insets last pushed to native code (UI thread only).
     private boolean insetsPushed;
     private boolean keyboardVisible;
@@ -577,8 +580,14 @@ public final class StencilActivity extends NativeActivity {
         getWindow().getDecorView().invalidate();
     }
 
-    /** Called on the UI thread; an unchanged session never restarts composition. */
-    public void setTextInput(long nextGeneration, boolean enabled, boolean showKeyboard) {
+    /**
+     * Called on the UI thread; an unchanged session never restarts composition. Native
+     * code starts a new generation when {@code raw} (raw keys) changes, so the input
+     * method reads the new input type.
+     */
+    public void setTextInput(long nextGeneration, boolean enabled, boolean showKeyboard,
+            boolean raw) {
+        rawKeys = raw;
         boolean restart = generation != nextGeneration || inputEnabled != enabled;
         if (!restart && keyboardRequested == showKeyboard && !showKeyboard) {
             return;
@@ -895,10 +904,7 @@ public final class StencilActivity extends NativeActivity {
             info.initialCapsMode = 0;
             FieldMirror mirror = field != null && field.session == generation ? field : null;
             if (mirror == null) {
-                // Only the text being typed is mirrored: the keyboard suggests nothing
-                // it could not replace.
-                info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+                info.inputType = editorInputType(rawKeys);
                 info.initialSelStart = ORIGIN;
                 info.initialSelEnd = ORIGIN;
                 connection = new EditorConnection(this, generation);
@@ -1038,6 +1044,21 @@ public final class StencilActivity extends NativeActivity {
             // BaseInputConnection supplies Enter down/up through our sendKeyEvent.
             return super.performEditorAction(actionCode);
         }
+    }
+
+    /**
+     * The input type of the connection where native code reports no field (a
+     * terminal's cells). Raw keys ({@code raw}: the input takes no input method) ask
+     * for a visible password: keyboards then commit each key as it is typed, with no
+     * word held back as a composition until it is finished, no suggestions and no
+     * autocorrection, as terminals read keys. Otherwise the keyboard may compose (an
+     * input method's languages, gesture typing) but suggests nothing it could not
+     * replace: only the text being typed is mirrored.
+     */
+    static int editorInputType(boolean raw) {
+        int variation = raw ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD : 0;
+        return InputType.TYPE_CLASS_TEXT | variation | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
     }
 
     /** The edit kind of key event {@code event}, or -1 for none. */

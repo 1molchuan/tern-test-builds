@@ -111,6 +111,10 @@ const WIDE_W: f32 = 712.0;
 /// How long a mouse press rests on a theme's tile before it peeks (ms).
 const HOLD_MS: f64 = 350.0;
 
+/// Whether this build is the iOS or Android app, whose Keyboard page leads
+/// with the key row over the software keyboard ([`keyboard`]).
+const MOBILE: bool = cfg!(any(target_os = "ios", target_os = "android"));
+
 /// What holds the window see-through ([`peek`]).
 #[derive(Default)]
 struct Peek {
@@ -152,7 +156,7 @@ pub enum Page {
 	/// Carly: her model, memory, voice and heartbeat.
 	#[op("carly")]
 	Carly,
-	/// Every shortcut.
+	/// Every shortcut; on touch clients, the key row's keys first.
 	#[op("keyboard")]
 	Keyboard,
 	/// Git blocks and the focused repository.
@@ -243,6 +247,7 @@ impl kit::Page for Page {
 			Self::Databases => "SQLite databases",
 			Self::Notebooks => "Jupyter notebooks",
 			Self::Carly => "Your assistant",
+			Self::Keyboard if MOBILE => "The key row and shortcuts",
 			Self::Keyboard => "Keyboard shortcuts",
 			Self::Git => "Git blocks and repositories",
 			Self::Plugins => "Luau plugins",
@@ -280,6 +285,10 @@ impl kit::Page for Page {
 				"Carly (⌘ twice) runs on your omp: she reads and types into your blocks, switches \
 				 tabs, opens things and remembers what you tell her. The microphone talks to her out \
 				 loud."
+			},
+			Self::Keyboard if MOBILE => {
+				"Keys of your own on the row over the software keyboard, and whether it composes words \
+				 in terminals; with a hardware keyboard, every command and its shortcuts."
 			},
 			Self::Keyboard => {
 				"Every command and its shortcuts: Tern's, or another terminal's over them. Hover a \

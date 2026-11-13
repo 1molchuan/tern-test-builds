@@ -35,6 +35,12 @@ const FILE: &str = "settings.json";
 /// Environment variable that relocates the config directory.
 pub const CONFIG_DIR_ENV: &str = "TERN_CONFIG_DIR";
 
+/// [`Settings::terminal_ime`]'s default: on, except on Android, whose
+/// keyboards (Samsung's, Gboard's predictions) hold a word back as a
+/// composition until it is finished, which a terminal reading keys never
+/// sees; off, they type each key at once.
+pub const TERMINAL_IME: bool = !cfg!(target_os = "android");
+
 /// Set to `1` in a pane's environment while command lenses are on, so the
 /// shell integration exports pager hints for recognized commands.
 pub const LENSES_ENV: &str = "TERN_LENSES";
@@ -1595,10 +1601,17 @@ pub struct Settings {
 	/// Input methods (IME: Japanese, Chinese, Korean…) compose in terminal
 	/// panes, programs' composers included; off, keys there type what the
 	/// keyboard layout has on them (on macOS the last Roman layout, such as
-	/// ABC, takes over while a pane has focus). On by default.
+	/// ABC, takes over while a pane has focus). On Android, off makes the
+	/// software keyboard type each key at once, as terminals read keys,
+	/// instead of holding a word back until it is finished. On by default,
+	/// except on Android ([`TERMINAL_IME`]).
 	pub terminal_ime:            bool,
 	/// The same for file blocks' editors (code, text and Markdown).
 	pub editor_ime:              bool,
+	/// Keys of your own on the phone's key row, a cap each, spelled like a
+	/// `keybinds` key: a chord (`ctrl+alt+delete`) or a sequence pressed in
+	/// turn (`ctrl+b>%`). Empty (the default): the row's own keys alone.
+	pub extra_keys:              Vec<String>,
 	/// A system-wide key that brings Tern to the front from any app, or
 	/// hides it when it is in front (`alt+space`), spelled like a
 	/// `keybinds` key; empty (the default) for none. macOS and Windows
@@ -1890,8 +1903,9 @@ impl Default for Settings {
 			keymap_prefix: String::from(DEFAULT_PREFIX),
 			swap_ctrl_cmd: false,
 			option_as_alt: OptionKey::default(),
-			terminal_ime: true,
+			terminal_ime: TERMINAL_IME,
 			editor_ime: true,
+			extra_keys: Vec::new(),
 			auto_secure_input: true,
 			secure_keyboard_entry: false,
 			secure_input_indication: true,

@@ -4,8 +4,8 @@
 //! - **The root list** ([`groups`]): Connections first — Computers and hosts
 //!   (who is connected, a warn chip counting hosts that need you: a key to
 //!   verify, a failed connection; [`nav_row`]) and Pair a computer, which opens
-//!   the scanner ([`nav_group`]) — then the app's pages. Keyboard is left out:
-//!   a phone has no keys to bind.
+//!   the scanner ([`nav_group`]) — then the app's pages. Keyboard holds only
+//!   the key row and the input method there: a phone has no keys to bind.
 //! - **Feel** ([`feel`]): a switch flipped, a choice or a step taken tick
 //!   (selection); a stepper stopping at its bound is a rigid impact.
 //! - **Suggestions** for the text editors ([`suggest`]): the login shells the
@@ -120,13 +120,14 @@ fn home(app: &mut Tern) {
 	}
 }
 
-/// The phone's list: Connections (hosts), then the app's pages but
-/// Keyboard.
+/// The phone's list: Connections (hosts), then the app's pages; in a
+/// phone's browser, which draws no key row and keeps its input method,
+/// Keyboard has nothing to set.
 pub(super) fn groups() -> Vec<stencil_kit::prefs::Group<Page>> {
 	use stencil_kit::prefs::Group;
 	let app = Page::ALL
 		.into_iter()
-		.filter(|p| !matches!(p, Page::Hosts | Page::Keyboard))
+		.filter(|&p| p != Page::Hosts && !(cfg!(target_arch = "wasm32") && p == Page::Keyboard))
 		.collect();
 	vec![Group::new("Connections", vec![Page::Hosts]), Group::new("App", app)]
 }

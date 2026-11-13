@@ -1,6 +1,7 @@
-/* The key row (html.tn-phone, view/extrakeys.rs): eight caps just over the
+/* The key row (html.tn-touch, view/extrakeys.rs): eight caps just over the
    software keyboard while a terminal has the keys, the pane stopping above
-   them. Each cap is 47pt wide in a 48pt bar and 44pt tall, labelled in
+   them, in the phone shell's card or, with the shell off (a phone on its
+   side, a tablet), at the window's foot. Each cap is 47pt wide in a 48pt bar and 44pt tall, labelled in
    lowercase mono like the grid; a dim corner glyph marks one with
    alternates. A cap tints the frame a finger lands (.tp-press) and fades in
    .2s, with no dip, like the keyboard's own keys.
@@ -12,9 +13,10 @@
    150ms, staggered 15ms outward from ctrl; ctrl fills with the accent
    (snappy) and draws a lock glyph once locked. Holding | or ~ buds .ek-pop,
    the alternates, from the cap; its highlight (.ek-hl) follows the
-   finger. */
+   finger. The user's own keys (.ek-mine, html.ek-two) ride a second row
+   over the eight, scrolling sideways when they outgrow it. */
 
-html.tn-phone {
+html.tn-touch {
 	/* the bar */
 	--ek-bar: 48px;
 
@@ -34,10 +36,46 @@ html.tn-phone {
 		padding: 2px 3px;
 		background: var(--page);
 		box-shadow: 0 -1px 0 var(--l2);
-		touch-action: none;
 		&[hidden] {
 			display: none;
 		}
+		> .ek-k {
+			touch-action: none;
+		}
+	}
+	/* two rows: the user's keys over the eight */
+	&.ek-two {
+		--ek-bar: 96px;
+		#tn-ph-keys {
+			grid-template-rows: 44px 44px;
+			row-gap: 4px;
+			> .ek-k {
+				grid-row: 2;
+			}
+		}
+	}
+	.ek-mine {
+		grid-row: 1;
+		grid-column: 1 / -1;
+		display: flex;
+		gap: 1px;
+		min-width: 0;
+		overflow-x: auto;
+		scrollbar-width: none;
+		touch-action: pan-x;
+		&[hidden] {
+			display: none;
+		}
+	}
+	.ek-k.ek-u {
+		flex: 1 0 auto;
+		min-width: 47px;
+		padding: 0 10px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		white-space: nowrap;
+		font-size: 13px;
 	}
 
 	/* ---------- a cap */
@@ -279,7 +317,7 @@ html.tn-phone {
 /* reduced motion: the chords cross-fade at once, the popover appears and
    its highlight jumps; ctrl fills without growing */
 @media (prefers-reduced-motion: reduce) {
-	html.tn-phone {
+	html.tn-touch {
 		#tn-ph-keys .ek-k .ek-l,
 		#tn-ph-keys .ek-k .ek-c {
 			transition-delay: 0s;

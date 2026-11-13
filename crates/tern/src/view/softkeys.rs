@@ -16,10 +16,10 @@
 //!
 //! The key row (`esc tab ctrl alt ↑ ↓ | ~`, the arrows in a full-screen
 //! program) rides the keyboard only while a pane's input has the keys
-//! ([`key_row`]); a chat's composer gets the plain keyboard. The phone shell
-//! draws it at the window's foot on the iOS app and Android alike, whose
-//! windows shrink above the keyboard ([`super::extrakeys`]); the web client,
-//! whose browser lays the keyboard over the page, has none. While the
+//! ([`key_row`]); a chat's composer gets the plain keyboard. It's drawn at
+//! the window's foot on the iOS app and Android alike, whose windows shrink
+//! above the keyboard, phone shell or not ([`super::extrakeys`]); the web
+//! client, whose browser lays the keyboard over the page, has none. While the
 //! focused pane is a chat, `#panel`
 //! carries `.ph-chat`, and while the user types into a pane `.ph-typing`
 //! ([`sync`]): the phone shell floats a chat's folded composer as a pill over

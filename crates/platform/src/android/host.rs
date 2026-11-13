@@ -287,8 +287,17 @@ impl Host {
 	/// ([`Event::FindTextFields`](crate::Event::FindTextFields)).
 	pub const fn set_text_fields(&mut self, _fields: &[TextFieldFrame]) {}
 
-	/// No-op: input methods compose into key presses' characters.
-	pub const fn set_ime(&mut self, _on: bool) {}
+	/// Whether the keyboard composes in the focused input (`on`), or types
+	/// each key at once (raw keys: no word held back until it is finished,
+	/// no suggestions), as terminals that read keys want. Only an input
+	/// whose app owns its text (no [`TextInput::field`]: a terminal's cells)
+	/// takes raw keys; a field the keyboard reads keeps its connection.
+	/// A change starts a new connection, so the keyboard reads it.
+	pub fn set_ime(&mut self, on: bool) {
+		if self.state.ime.set_raw(!on) {
+			self.state.sync_keyboard(false);
+		}
+	}
 
 	/// Keeps system-bar icons legible over the document's background.
 	pub fn set_background(&mut self, color: stencil_color::Rgba) {

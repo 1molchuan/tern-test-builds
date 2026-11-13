@@ -1213,6 +1213,19 @@ pub fn hotkey_chord(settings: &Settings, spelled: &str) -> Option<Result<Shortcu
 	})
 }
 
+/// A key of [`Settings::extra_keys`] spelled `spelled` (a chord or a
+/// `>`-joined sequence, as `keybinds` spell keys) as its host reports the
+/// chords, which the key row presses in turn, or why it names none: it
+/// does not parse, or it taps a modifier alone, which no key press is.
+pub fn extra_key(settings: &Settings, spelled: &str) -> Result<Vec<Shortcut>, String> {
+	let keys = keybind_keys(settings.keyboard(), spelled.trim())
+		.map_err(|err| format!("`{spelled}`: {err}"))?;
+	if keys.iter().any(|chord| chord.tapped().is_some()) {
+		return Err(format!("`{spelled}` is a modifier alone"));
+	}
+	Ok(keys)
+}
+
 /// The keyboard the keymap in effect is read on.
 pub fn keyboard() -> Keyboard {
 	current().keyboard

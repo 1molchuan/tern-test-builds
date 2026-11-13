@@ -1,11 +1,13 @@
 //! The key row: one row of eight keys a phone keyboard lacks, riding it.
 //!
-//! It's drawn at the phone shell's foot, just over the software keyboard,
-//! while a pane's input has the keys ([`super::softkeys::key_row`]) on
-//! every phone platform that shrinks the window above its keyboard
-//! ([`DRAWN`]: the iOS app, Android, or a window a scenario's `phone` made
-//! the phone client). Eight caps, each 47pt wide in a 48pt bar, labelled in
-//! lowercase mono like the grid:
+//! It's drawn at the window's foot, just over the software keyboard, while
+//! a pane's input has the keys ([`super::softkeys::key_row`]) on every
+//! touch client that shrinks the window above its keyboard ([`DRAWN`]: the
+//! iOS app, Android, or a window a scenario's `phone` made the phone
+//! client): in the phone shell's card, and in the window's own body where
+//! the shell is off (a phone on its side, a tablet), as the keyboard covers
+//! the foot there too ([`place_row`]). Eight caps, each 47pt wide in a 48pt
+//! bar, labelled in lowercase mono like the grid:
 //!
 //! - At a prompt: `esc tab ctrl alt ↑ ↓ | ~`. In a full-screen program (the
 //!   alternate screen) the last four become the arrows, `← ↓ ↑ →`; the caps
@@ -24,6 +26,12 @@
 //!   lock glyph) until it's tapped again. alt latches for the next key the same
 //!   way, without a layer of its own.
 //!
+//! - Keys of your own (Settings › Keyboard › Your keys, `extra_keys`), each a
+//!   chord or a sequence spelled as `keybinds` spell keys, ride a second row
+//!   over the eight, a cap each, named by their keycaps (`⌃B %`, on PCs `Ctrl+B
+//!   %`): a tap presses the chords in turn ([`press_mine`]). The strip scrolls
+//!   sideways when they outgrow it.
+//!
 //! Caps tint the frame a finger lands and fade over .2s, with no dip, like
 //! the keyboard's own keys, and play no haptic: they type. ctrl ticks as it
 //! latches and lets go, and thuds lightly as it locks.
@@ -38,11 +46,11 @@ use serde_json::{Value, json};
 use stencil_platform::Key;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, InputEvent, Modifiers, NodeId, Physical, TimerId, Ui, ui,
+	Component, Event, EventKind, InputEvent, Modifiers, NodeId, Physical, Shortcut, TimerId, Ui, ui,
 };
 
 use super::{
-	Tern, phone,
+	Tern, keymap, phone,
 	touch::{self, Haptic},
 };
 
@@ -229,14 +237,31 @@ enum Hold {
 	},
 }
 
+/// A key of the user's own on the row's strip ([`press_mine`]).
+#[derive(Debug)]
+struct Mine {
+	/// Its cap.
+	cap:    NodeId,
+	/// The chords it presses in turn, as the host reports them.
+	chords: Vec<Shortcut>,
+}
+
 /// The row, what it shows and what it holds (a field of
 /// [`super::softkeys::SoftKeys`]).
 #[derive(Debug, Default)]
 pub struct ExtraKeys {
 	/// `#tn-ph-keys`.
 	row:     NodeId,
+	/// The phone shell's card, where the row rides while the shell shows.
+	card:    NodeId,
 	/// Its caps, left to right.
 	caps:    [NodeId; 8],
+	/// The strip of the user's own keys (`.ek-mine`).
+	strip:   NodeId,
+	/// The user's own keys, left to right.
+	mine:    Vec<Mine>,
+	/// The setting they were made from (`extra_keys`).
+	spelled: Vec<String>,
 	/// The alternates' popover (`.ek-pop`).
 	pop:     NodeId,
 	/// Its highlight (`.ek-hl`).
@@ -278,9 +303,13 @@ pub fn mount(app: &mut Tern) {
 	for (i, cap) in caps.iter_mut().enumerate() {
 		*cap = mount_cap(ui, r.row, i);
 	}
+	let strip = ui!(ui, r.row =>
+		<div class="ek-mine" role="group" aria-label="Your keys" hidden/>
+	)
+	.root;
 	ui.on_capture(body, EventKind::KeyDown, held_key);
 	app.softkeys.extra =
-		ExtraKeys { row: r.row, caps, pop: r.pop, hl: r.hl, ..ExtraKeys::default() };
+		ExtraKeys { row: r.row, card, caps, strip, pop: r.pop, hl: r.hl, ..ExtraKeys::default() };
 	paint(app);
 }
 
@@ -352,16 +381,19 @@ fn chord_label(chord: Chord) -> String {
 	format!("^{}", chord.letter.to_ascii_uppercase())
 }
 
-/// Shows the row while the phone shell shows and the user types.
+/// Shows the row while a touch client types into a pane's input.
 ///
-/// Typing is into a pane's input (`typing`: `#panel.ph-typing`), in the
-/// layer the focused pane's program asks for; hidden, it lets go of what it
-/// held. Runs after each press and render.
+/// Typing is into a pane's input (`typing`: `#panel.ph-typing`, which only
+/// a touch client sets), in the layer the focused pane's program asks for;
+/// hidden, it lets go of what it held. The user's own keys follow their
+/// setting. Runs after each press and render.
 pub fn sync(app: &mut Tern, typing: bool) {
 	if !DRAWN {
 		return;
 	}
-	let shown = typing && phone::on(app) && super::softkeys::key_row(app);
+	sync_mine(app);
+	place_row(app);
+	let shown = typing && super::softkeys::key_row(app);
 	if shown != app.softkeys.extra.shown {
 		app.softkeys.extra.shown = shown;
 		let row = app.softkeys.extra.row;
@@ -379,6 +411,80 @@ pub fn sync(app: &mut Tern, typing: bool) {
 		app.softkeys.extra.look.full = full_screen(app);
 	}
 	paint(app);
+}
+
+/// Puts the row where the window's foot is: in the phone shell's card
+/// while the shell shows (it slides with the card), else in `<body>`.
+fn place_row(app: &mut Tern) {
+	let extra = &app.softkeys.extra;
+	let parent = if phone::on(app) {
+		extra.card
+	} else {
+		app.ui.body()
+	};
+	let row = extra.row;
+	if app.ui.parent(row) != Some(parent) {
+		app.ui.append(parent, row);
+	}
+}
+
+/// Makes the strip's caps again when the user's keys changed
+/// ([`crate::settings::Settings::extra_keys`]): a cap per key that names
+/// keys, labelled by their keycaps; one that names none is left off, with
+/// a warning (Settings says why). The strip shows while it has a cap, and
+/// `html.ek-two` makes the row a row taller.
+fn sync_mine(app: &mut Tern) {
+	let settings = &app.session.settings;
+	if app.softkeys.extra.spelled == settings.extra_keys {
+		return;
+	}
+	let spelled = settings.extra_keys.clone();
+	let keys: Vec<(String, Vec<Shortcut>)> = spelled
+		.iter()
+		.filter_map(|key| match keymap::extra_key(settings, key) {
+			Ok(chords) => Some((key.clone(), chords)),
+			Err(err) => {
+				tracing::warn!(%err, "extra key left off the key row");
+				None
+			},
+		})
+		.collect();
+	let extra = &mut app.softkeys.extra;
+	let strip = extra.strip;
+	let old = std::mem::take(&mut extra.mine);
+	extra.spelled = spelled;
+	for mine in old {
+		app.ui.remove(mine.cap);
+	}
+	let ui = &mut app.ui;
+	let mut mine = Vec::with_capacity(keys.len());
+	for (i, (spelled, chords)) in keys.into_iter().enumerate() {
+		let label = keymap::label(&keymap::caps(&chords));
+		let cap = ui!(ui, strip =>
+			<button class="ek-k ek-u tp-press" aria-label={spelled}
+				on:click={move |app: &mut Tern, _: &mut Event| press_mine(app, i)}>
+				{label}
+			</button>
+		)
+		.root;
+		mine.push(Mine { cap, chords });
+	}
+	ui.set_attr(strip, "hidden", mine.is_empty());
+	let html = ui.root();
+	ui.toggle_class(html, "ek-two", !mine.is_empty());
+	app.softkeys.extra.mine = mine;
+}
+
+/// The user's key `i` was tapped: its chords go to the focused pane's
+/// input in turn, as a hardware keyboard would press them; what ctrl and
+/// alt hold stays for the next key.
+fn press_mine(app: &mut Tern, i: usize) {
+	let Some(chords) = app.softkeys.extra.mine.get(i).map(|m| m.chords.clone()) else {
+		return;
+	};
+	for chord in chords {
+		stroke(app, chord.key, chord.mods);
+	}
 }
 
 /// Whether the focused pane's program shows the alternate screen.
@@ -426,9 +532,15 @@ pub fn state(app: &Tern) -> Value {
 		}),
 		Hold::Idle | Hold::Pending { .. } | Hold::Spent => Value::Null,
 	};
+	let mine: Vec<String> = extra
+		.mine
+		.iter()
+		.map(|m| app.ui.text_content(m.cap))
+		.collect();
 	json!({
 		"shown": extra.shown,
 		"layer": if look.full { "full" } else { "prompt" },
+		"mine": mine,
 		"ctrl": look.held.ctrl,
 		"locked": look.locked,
 		"alt": look.held.alt,
@@ -733,28 +845,41 @@ fn held_key(app: &mut Tern, ev: &mut Event) {
 }
 
 /// Presses and releases `key` in the focused pane's input with `held`, as
-/// a hardware keyboard would: a character key nothing took without Control
-/// (Alt where Option types, as on a Mac standing in for a phone) types its
-/// character.
+/// a hardware keyboard would ([`stroke`]).
 fn press(app: &mut Tern, key: Key, held: Held) {
 	let mods = modifiers(app, held);
+	stroke(app, key, mods);
+}
+
+/// Presses and releases `key` with `mods` (as this host reports them) in
+/// the focused pane's input, as a hardware keyboard would: a character key
+/// nothing took without Control or ⌘ (Alt where Option types, as on a Mac
+/// standing in for a phone) types its character ([`typed`]).
+fn stroke(app: &mut Tern, key: Key, mods: Modifiers) {
 	let (code, unshifted) = key.us_physical();
 	let physical = Physical { code, unshifted };
-	let typed = match key {
-		Key::Char(c) => Some(c),
-		Key::Space => Some(' '),
-		_ => None,
-	};
+	let typed = typed(&key, mods);
 	let key = key.lowercase();
 	let down = InputEvent::KeyDown { key, mods, repeat: false, physical };
 	let taken = Ui::handle_input(app, down);
-	if !taken
-		&& !held.ctrl
-		&& let Some(c) = typed
-	{
+	if !taken && let Some(c) = typed {
 		Ui::handle_input(app, InputEvent::Text(c.to_string()));
 	}
 	Ui::handle_input(app, InputEvent::KeyUp { key, mods, physical });
+}
+
+/// The character `key` types with `mods` when no shortcut takes it: none
+/// under Control or ⌘, a letter in capitals under Shift.
+fn typed(key: &Key, mods: Modifiers) -> Option<char> {
+	if mods.primary || mods.secondary {
+		return None;
+	}
+	match *key {
+		Key::Char(c) if mods.shift => Some(c.to_uppercase().next().unwrap_or(c)),
+		Key::Char(c) => Some(c),
+		Key::Space => Some(' '),
+		_ => None,
+	}
 }
 
 /// The key that types `c` (Space for a space).
@@ -808,6 +933,72 @@ mod tests {
 		assert_eq!(labels(&PROMPT), "esc tab ctrl alt ↑ ↓ | ~");
 		assert_eq!(labels(&FULL), "esc tab ctrl alt ← ↓ ↑ →");
 		assert!(FULL.iter().all(|f| f.alts == Alts::None), "arrows have no alternates");
+	}
+
+	/// The character a key types where no shortcut takes it: none under
+	/// Control or ⌘, a capital under Shift (a user's `shift+a`).
+	#[test]
+	fn a_chord_types_only_without_control() {
+		let shift = Modifiers { shift: true, ..Modifiers::default() };
+		let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
+		let pc_ctrl = Modifiers { primary: true, ..Modifiers::default() };
+		assert_eq!(typed(&Key::Char('%'), Modifiers::default()), Some('%'));
+		assert_eq!(typed(&Key::Char('a'), shift), Some('A'));
+		assert_eq!(typed(&Key::Space, Modifiers::default()), Some(' '));
+		assert_eq!(typed(&Key::Char('b'), ctrl), None);
+		assert_eq!(typed(&Key::Char('b'), pc_ctrl), None);
+		assert_eq!(typed(&Key::Delete, Modifiers::default()), None);
+	}
+
+	/// With the phone shell off (a phone on its side), a touch client still
+	/// gets the row at the window's foot while it types into a pane, and
+	/// the user's keys ride over it: a cap per key that names keys, which
+	/// presses its chords in turn.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn the_row_rides_the_keyboard_without_the_shell_with_the_users_keys() {
+		use std::{cell::RefCell, path::PathBuf, rc::Rc};
+
+		use crate::{session::Session, settings::Settings};
+
+		let settings = Settings {
+			extra_keys: vec![
+				String::from("ctrl+b>%"),
+				String::from("hyper+x"),
+				String::from("ctrl+alt+delete"),
+			],
+			..Settings::default()
+		};
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(844.0, 390.0, 1.0);
+		phone::Script::Phone(None)
+			.run(&mut app)
+			.expect("the phone client");
+		app.render();
+		assert!(!phone::on(&app), "too wide for the phone shell");
+		let id = app.session.focus_id().expect("a pane");
+		let input = app.stage.grid(id).expect("its grid").input();
+		app.ui.focus(input);
+		super::super::softkeys::resume(&mut app, true);
+
+		let extra = &app.softkeys.extra;
+		assert!(extra.shown, "the row rides the keyboard");
+		assert_eq!(app.ui.attr(extra.row, "hidden"), None);
+		assert_eq!(app.ui.parent(extra.row), Some(app.ui.body()), "at the window's foot");
+		let mine = &state(&app)["mine"];
+		assert_eq!(mine.as_array().map(Vec::len), Some(2), "the key naming none is left off");
+		assert!(app.ui.has_class(app.ui.root(), "ek-two"));
+
+		let seen = Rc::new(RefCell::new(Vec::new()));
+		let log = Rc::clone(&seen);
+		let body = app.ui.body();
+		app.ui
+			.on_capture(body, EventKind::KeyDown, move |_: &mut Tern, ev: &mut Event| {
+				log.borrow_mut()
+					.push((ev.key.clone(), ev.mods.secondary || ev.mods.primary));
+			});
+		press_mine(&mut app, 0);
+		assert_eq!(*seen.borrow(), [(Some(Key::Char('b')), true), (Some(Key::Char('%')), false)]);
 	}
 
 	/// The popover centres over its cap and stays inside the row at its

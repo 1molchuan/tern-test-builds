@@ -1,4 +1,5 @@
-//! Keyboard: on macOS the Option and Ctrl/⌘ keys and Secure Keyboard
+//! Keyboard: on a touch client the key row's keys of your own
+//! ([`key_row`]), on macOS the Option and Ctrl/⌘ keys and Secure Keyboard
 //! Entry, the global hotkeys, the quick terminal, whether input methods
 //! compose in terminals and editors, then the preset the defaults come from
 //! (another terminal's keys
@@ -14,12 +15,15 @@
 //! Undo), Reset gives a changed row its defaults back. Every edit is a
 //! `keybinds` entry (`keymap::bind`, `unbind`, `reset`) in effect at once;
 //! "Restore all defaults" drops them all, back to the preset's.
+//!
+//! Under the phone shell the page is the key row and the input method
+//! alone: a phone has no keys to bind.
 
 use std::{collections::BTreeMap, rc::Rc};
 
 use stencil_kit::{
 	ToastLevel,
-	prefs::{self as kit, KeyEdit, actions, keys, section, segmented, switch},
+	prefs::{self as kit, KeyEdit, actions, keys, section, segmented, switch, text},
 	toast_action,
 };
 use stencil_tern_icons::Icon;
@@ -32,6 +36,7 @@ use crate::{
 	view::{
 		commands::Command,
 		keymap::{self, Action, Keymap},
+		phone,
 	},
 };
 
@@ -88,6 +93,17 @@ struct Row {
 
 /// Builds the page.
 pub fn build(app: &mut Tern) {
+	// The web client draws no key row: a phone's browser lays its keyboard
+	// over the page's foot.
+	if phone::client(app) && cfg!(not(target_arch = "wasm32")) {
+		key_row(app);
+	}
+	if phone::on(app) {
+		if cfg!(not(target_arch = "wasm32")) {
+			input_method(app);
+		}
+		return;
+	}
 	if cfg!(target_os = "macos") {
 		modifiers(app);
 		secure_input(app);
@@ -343,6 +359,38 @@ fn quick_terminal(app: &mut Tern) {
 	);
 }
 
+/// Key row (touch clients): keys of your own on the row over the software
+/// keyboard, spelled as `keybinds` spells keys, a space between two; a
+/// key that names none is left off the row, and the hint says why.
+fn key_row(app: &mut Tern) {
+	let sec = section(app, "Key row");
+	let settings = &app.session.settings;
+	let wrong: Vec<String> = settings
+		.extra_keys
+		.iter()
+		.filter_map(|spelled| keymap::extra_key(settings, spelled).err())
+		.collect();
+	let mut hint = String::from(
+		"Keys of your own on a row over esc, tab, ctrl and alt, a space between two: a chord \
+		 (ctrl+alt+delete) or keys pressed in turn (ctrl+b>% splits tmux).",
+	);
+	if !wrong.is_empty() {
+		hint.push_str(" Left off: ");
+		hint.push_str(&wrong.join("; "));
+		hint.push('.');
+	}
+	hint.push_str(" · extra_keys");
+	text(
+		app,
+		sec,
+		"Your keys",
+		&hint,
+		"ctrl+b>% ctrl+alt+delete",
+		|s| s.extra_keys.join(" "),
+		|s, v| s.extra_keys = v.split_whitespace().map(str::to_owned).collect(),
+	);
+}
+
 /// Input method: whether input methods (IME) compose in terminals and in
 /// file blocks' editors.
 fn input_method(app: &mut Tern) {
@@ -352,7 +400,9 @@ fn input_method(app: &mut Tern) {
 		sec,
 		"In terminals",
 		"Japanese, Chinese, Korean and other input methods compose what you type in terminals and \
-		 programs' composers. Off, keys type the keyboard layout's characters there. · terminal_ime",
+		 programs' composers. Off, keys type the keyboard layout's characters there, and Android's \
+		 keyboard types each key at once instead of holding a word back until it's finished. · \
+		 terminal_ime",
 		|s| s.terminal_ime,
 		|s, v| s.terminal_ime = v,
 	);

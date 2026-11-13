@@ -48,6 +48,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - **Attach photos to omp**: Attach image in an omp chat's composer adds a photo or screenshot from your phone or tablet to your prompt, even when omp runs on your computer
+- **Your own keys above the keyboard**: add chords and key sequences such as ctrl+alt+delete or ctrl+b>% to the key row (Settings › Keyboard › Key row)
 - Nest and un-nest list items in Markdown files with the ⇥ and ⇤ keys above the keyboard
 - The Hosts page lists your saved hosts that aren't connected, and the hosts your computers share, to connect with a tap
 
@@ -110,6 +111,8 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - On iPhone and iPad, letters no longer go missing from text, and parts of the screen no longer stay out of date, after Tern was in the background
+- Typing in a terminal on Android sends each key as you tap it, instead of waiting until you finish the word (Settings › Keyboard › Input method › In terminals turns word-by-word typing back on)
+- The key row (esc, tab, ctrl, alt, arrows) shows above the keyboard with the phone on its side, at large display sizes and on tablets
 - Settings opens on an Android tablet or a wide iPad window: Rail lists Settings under Inbox, and the Connect your computer screen keeps Hosts and Settings in its top corners
 - Carly on a phone or tablet no longer says omp isn't found when omp was installed with npm on a Windows computer; when omp is missing, the message names the computer
 - Android: animations and transitions run smoothly instead of stuttering

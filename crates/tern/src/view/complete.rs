@@ -268,9 +268,9 @@ fn open(app: &mut Tern, pane: u64, request: Request) {
 	ui.set_style(root, "");
 	ui.remove_attr(root, "hidden");
 	ui.remove_class(root, "out");
-	// On the phone the key row under the sheet types into it: input there is
-	// no input outside.
-	let keys = phone::on(app)
+	// On a touch client the key row under the sheet types into it: input
+	// there is no input outside.
+	let keys = phone::client(app)
 		.then(|| app.ui.query_all("#tn-ph-keys").ok())
 		.flatten()
 		.and_then(|n| n.first().copied());
