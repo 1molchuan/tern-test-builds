@@ -430,6 +430,9 @@ pub enum PowerEvent {
 	Suspend,
 	/// The system woke up.
 	Resume,
+	/// The displays woke from sleep, the system with them or alone (macOS
+	/// display sleep).
+	DisplayWake,
 	/// The session was locked (screen lock, fast user switch away).
 	Lock,
 	/// The session was unlocked.

@@ -16,7 +16,8 @@ use objc2_app_kit::{
 	NSApplication, NSApplicationDidBecomeActiveNotification,
 	NSApplicationDidChangeScreenParametersNotification, NSApplicationDidResignActiveNotification,
 	NSColor, NSColorSpace, NSEvent, NSScreen, NSSystemColorsDidChangeNotification, NSWorkspace,
-	NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
+	NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
+	NSWorkspaceWillSleepNotification,
 };
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
 use objc2_foundation::{
@@ -100,6 +101,12 @@ define_class!(
 			broadcast(&Event::Power(PowerEvent::Resume));
 		}
 
+		#[unsafe(method(stencilScreensDidWake:))]
+		fn screens_did_wake(&self, _notification: &NSNotification) {
+			tracing::debug!("displays did wake");
+			broadcast(&Event::Power(PowerEvent::DisplayWake));
+		}
+
 		#[unsafe(method(stencilScreenLocked:))]
 		fn screen_locked(&self, _notification: &NSNotification) {
 			tracing::debug!("screen locked");
@@ -175,6 +182,12 @@ pub fn install(mtm: MainThreadMarker) {
 					target,
 					sel!(stencilDidWake:),
 					Some(NSWorkspaceDidWakeNotification),
+					None,
+				);
+				workspace.addObserver_selector_name_object(
+					target,
+					sel!(stencilScreensDidWake:),
+					Some(NSWorkspaceScreensDidWakeNotification),
 					None,
 				);
 				distributed.addObserver_selector_name_object_suspensionBehavior(

@@ -191,7 +191,9 @@ impl Host {
 	/// need no more (paced ambient animation), letting a variable-refresh
 	/// display (`ProMotion`) refresh slower; `None` (the default) is the
 	/// display's full rate. Requested frames come at the link's next tick at
-	/// that rate. No effect on macOS 13, whose clock is a timer.
+	/// that rate. Only on the built-in display: on another the link keeps
+	/// that display's own rate, and takes the cap again back on the built-in
+	/// one. No effect on macOS 13, whose clock is a timer.
 	pub fn set_frame_rate(&mut self, hz: Option<f64>) {
 		self.view.set_frame_rate(hz);
 	}

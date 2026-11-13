@@ -28,9 +28,10 @@ use objc2_app_kit::{
 	NSWindowDelegate, NSWindowOcclusionState, NSWindowStyleMask, NSWindowTabbingMode,
 	NSWindowTitleVisibility,
 };
+use objc2_core_graphics::CGDisplayIsBuiltin;
 use objc2_foundation::{
-	MainThreadMarker, NSArray, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
-	NSString, NSURL, NSUserDefaults, ns_string,
+	MainThreadMarker, NSArray, NSNotification, NSNumber, NSObject, NSObjectProtocol, NSPoint,
+	NSRect, NSSize, NSString, NSURL, NSUserDefaults, ns_string,
 };
 
 use super::{
@@ -270,6 +271,11 @@ define_class!(
 		#[unsafe(method(windowDidMove:))]
 		fn window_did_move(&self, _notification: &NSNotification) {
 			self.ivars().dispatch(Event::WindowMoved);
+		}
+
+		#[unsafe(method(windowDidChangeScreen:))]
+		fn window_did_change_screen(&self, _notification: &NSNotification) {
+			self.ivars().screen_changed();
 		}
 
 		#[unsafe(method(windowDidChangeOcclusionState:))]
@@ -655,6 +661,16 @@ fn primary_screen_height(mtm: MainThreadMarker) -> f64 {
 	NSScreen::screens(mtm)
 		.firstObject()
 		.map_or_default(|screen| screen.frame().size.height)
+}
+
+/// Whether `screen` is the Mac's built-in display (its `NSScreenNumber`,
+/// the `CGDirectDisplayID`, names one).
+pub fn is_builtin(screen: &NSScreen) -> bool {
+	screen
+		.deviceDescription()
+		.objectForKey(ns_string!("NSScreenNumber"))
+		.and_then(|number| number.downcast::<NSNumber>().ok())
+		.is_some_and(|number| CGDisplayIsBuiltin(number.unsignedIntValue()))
 }
 
 /// An AppKit screen rect (bottom-left origin, y up) in top-left screen

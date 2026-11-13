@@ -1576,4 +1576,25 @@ mod tests {
 		to(&mut app, 302.0, 300.0);
 		assert!(!app.tabbar.typing, "moving the pointer brings it back");
 	}
+
+	/// Float's compact terminal takes the bar's strip back while the pill
+	/// hides for typing, but never from under window controls sitting in
+	/// it: its first row stayed under the traffic lights.
+	#[test]
+	fn typing_keeps_the_float_terminal_under_window_controls() {
+		let settings = Settings { layout: Layout::Float, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1024.0, 600.0, 1.0);
+		app.render();
+		app.ui.update(1000.0);
+		let stage = app.stage.root();
+		let bar = app.ui.rect(app.tabbar.bar).h;
+		typed(&mut app);
+		app.ui.update(2000.0);
+		assert_eq!(app.ui.rect(stage).y, 0.0, "without controls the terminal takes the strip");
+		super::super::csd::force(&mut app, stencil_chrome::controls::Controls::Lights);
+		app.ui.update(3000.0);
+		assert!(app.tabbar.typing, "the pill stays hidden");
+		assert!(bar > 0.0 && app.ui.rect(stage).y >= bar, "the terminal starts under the lights");
+	}
 }

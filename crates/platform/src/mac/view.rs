@@ -254,6 +254,8 @@ pub struct ViewIvars {
 	wake_queued: Arc<AtomicBool>,
 	/// The vsync clock; paused while no frame is requested.
 	clock: RefCell<Option<Clock>>,
+	/// The cap the app asked the clock for ([`StencilView::set_frame_rate`]).
+	frame_rate: Cell<Option<f64>>,
 	/// The app asked for another frame.
 	frame_requested: Cell<bool>,
 	/// A frame skipped for want of a drawable draws when one comes back
@@ -373,6 +375,7 @@ impl ViewIvars {
 			queued: RefCell::new(Vec::new()),
 			wake_queued: Arc::new(AtomicBool::new(false)),
 			clock: RefCell::new(None),
+			frame_rate: Cell::new(None),
 			frame_requested: Cell::new(false),
 			awaiting_drawable: Cell::new(false),
 			refresh: Cell::new(0),
@@ -1411,10 +1414,62 @@ impl StencilView {
 		&self.ivars().accessibility
 	}
 
-	/// Caps the vsync clock at `hz` frames a second (`None`: uncapped).
+	/// Caps the vsync clock at `hz` frames a second (`None`: uncapped) while
+	/// the window is on the built-in display ([`Self::screen_changed`]).
 	pub(crate) fn set_frame_rate(&self, hz: Option<f64>) {
-		if let Some(clock) = self.ivars().clock.borrow().as_ref() {
-			clock.set_rate(hz);
+		self.ivars().frame_rate.set(hz);
+		self.apply_frame_rate();
+	}
+
+	/// The window moved to another screen: its clock takes the cap the app
+	/// asked for there, or runs at that display's own rate. The display link
+	/// follows the window's screen by itself; the timer standing in for one
+	/// (macOS 13) starts again at the new screen's rate.
+	pub(crate) fn screen_changed(&self) {
+		let iv = self.ivars();
+		let stale = matches!(
+			iv.clock.borrow().as_ref(),
+			Some(Clock::Timer { interval, .. }) if (*interval - 1.0 / self.screen_hz()).abs() > 1e-6
+		);
+		if stale {
+			if let Some(clock) = iv.clock.replace(None) {
+				clock.invalidate();
+			}
+			self.start_clock();
+			if iv.frame_requested.get() {
+				self.pause_clock(false);
+			}
+		}
+		self.apply_frame_rate();
+	}
+
+	/// The refresh rate of the window's screen (the main screen's before it
+	/// has one), [`FALLBACK_HZ`] when it reports none.
+	fn screen_hz(&self) -> f64 {
+		let hz = self
+			.window()
+			.and_then(|window| window.screen())
+			.or_else(|| NSScreen::mainScreen(self.mtm()))
+			.map_or(FALLBACK_HZ, |screen| screen.maximumFramesPerSecond() as f64);
+		if hz >= 1.0 { hz } else { FALLBACK_HZ }
+	}
+
+	/// Gives the clock the app's cap ([`Self::set_frame_rate`]) on the
+	/// built-in display only. The cap lets its variable refresh (`ProMotion`)
+	/// slow down with the app's frames, and its 120 Hz divides every paced
+	/// rate. Another display saves nothing by it: a fixed refresh keeps its
+	/// rate, one of 144 or 165 Hz cannot divide into it (frames alternate
+	/// two and three refreshes apart), and an Adaptive-Sync monitor follows
+	/// every switch between the cap and full rate with its refresh rate,
+	/// which many panels show as flicker.
+	fn apply_frame_rate(&self) {
+		let iv = self.ivars();
+		let builtin = self
+			.window()
+			.and_then(|window| window.screen())
+			.is_some_and(|screen| window::is_builtin(&screen));
+		if let Some(clock) = iv.clock.borrow().as_ref() {
+			clock.set_rate(iv.frame_rate.get().filter(|_| builtin));
 		}
 	}
 
@@ -1912,12 +1967,7 @@ impl StencilView {
 			unsafe { link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes) };
 			Clock::Link(link)
 		} else {
-			let hz = self
-				.window()
-				.and_then(|window| window.screen())
-				.or_else(|| NSScreen::mainScreen(self.mtm()))
-				.map_or(FALLBACK_HZ, |screen| screen.maximumFramesPerSecond() as f64);
-			let hz = if hz >= 1.0 { hz } else { FALLBACK_HZ };
+			let hz = self.screen_hz();
 			let interval = 1.0 / hz;
 			tracing::debug!(hz, "no display link (before macOS 14): frames follow a timer");
 			// SAFETY: the target implements `stencilClockTimerTick:` taking

@@ -5383,6 +5383,26 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1, "a new version replans");
 	}
 
+	/// After GPU work failed (a Mac waking from sleep, an iPhone app sent to
+	/// the background), [`Renderer::reset_caches`] has every canvas draw again
+	/// in full, an unchanged fragment's too: its pixels may never have been
+	/// drawn, and nothing else would replan it until its size changed.
+	#[test]
+	fn reset_caches_replans_unchanged_fragments_in_full() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let id = FragmentId::next();
+		let mut scene = Scene::new();
+		scene.fragment(Rect::new(8.0, 8.0, 40.0, 30.0), &fragment(1, id));
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1);
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 0, "unchanged, it replans nothing");
+		renderer.reset_caches();
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 1, "reset, it draws again");
+		let canvas = &renderer.fragments.get(id).unwrap().canvas;
+		assert!(!canvas.full_redraw, "in full: the redraw it owed is done");
+		assert_eq!(frame(&mut renderer, &gpu, &scene).canvases, 0, "and then rests again");
+	}
+
 	/// A hidden canvas ages by wall time, between frames too, and a removed
 	/// fragment's canvas goes at once; drawn again, it starts over.
 	#[test]

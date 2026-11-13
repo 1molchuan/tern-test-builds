@@ -41,6 +41,9 @@ versions (`src/changelog.rs`).
 
 - Programs in Tern can reach machines on your local network again, such as OrbStack and multipass VMs: macOS now asks once to allow Tern Daemon instead of quietly blocking them
 - The "Restart the session daemon" dialog closes as soon as you click Restart, and Tern no longer freezes when macOS holds back starting its session daemon
+- In the Float layout, typing no longer moves the terminal's first line under the window controls
+- Tern no longer flickers after you move its window from the built-in display to an external one
+- Terminal panes no longer come back from sleep with their bottom rows blank until you resize the window
 
 #### Linux
 

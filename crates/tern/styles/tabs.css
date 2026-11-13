@@ -579,17 +579,20 @@ html.csd {
 	&.lay-float.tabs-v {
 		--tn-rail-top: max(52px, calc(52px * var(--tn-zoom, 1)));
 	}
-	/* float's islands run the panes up under the bar: here they start under
-	   it, so the top pane's header and the settings sheet's close button
-	   stay clear of the controls, and the bar beside the pill drags the
-	   window again */
-	&.lay-float.dense-islands {
-		#tabbar {
-			pointer-events: auto;
-		}
-		.tn-stage {
-			top: calc(var(--tn-bar) - var(--tn-island-gap));
-		}
+}
+
+/* float's islands run the panes up under the bar: under window controls
+   in it (Tern's own; macOS's traffic lights, html.tl-sys, view/csd.rs, while
+   the tabs run along it) they start under it, so the top pane's header and
+   terminal and the settings sheet's close button stay clear of the
+   controls, and the bar beside the pill drags the window again */
+html.csd.lay-float.dense-islands,
+html:is(.csd-tl, .tl-sys).lay-float.tabs-h.dense-islands {
+	#tabbar {
+		pointer-events: auto;
+	}
+	.tn-stage {
+		top: calc(var(--tn-bar) - var(--tn-island-gap));
 	}
 }
 

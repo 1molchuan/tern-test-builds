@@ -15,6 +15,11 @@
 //! (`app-region: drag`: drag, double-click maximizes, right-click opens the
 //! window menu on Linux), and the host resizes from the window's edges.
 //!
+//! macOS's own traffic lights sit in the top bar too, unless the window is
+//! in full screen (`html.tl-sys`, [`apply`]): with either the bar's strip is
+//! the controls', and float's terminal never takes it back from under them
+//! (`layouts.css`).
+//!
 //! The host says which decorations the window got ([`apply`]); headless
 //! shots have no window, so the `decorations system|lights|buttons` world
 //! command forces them ([`force`]).
@@ -67,12 +72,16 @@ pub fn request(app: &Tern, host: &mut stencil_platform::Host) {
 /// Applies the window decorations; returns whether the window closed.
 ///
 /// Asks for the decorations the settings pick ([`request`]), shows the
-/// controls for the ones `host` reports, and carries out a clicked control
-/// ([`WindowControls::apply`]); Close closes the window unless its guard
-/// asks first.
+/// controls for the ones `host` reports, marks the root `tl-sys` while
+/// macOS's own traffic lights sit in the top bar (the host reports their
+/// inset), and carries out a clicked control ([`WindowControls::apply`]);
+/// Close closes the window unless its guard asks first.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn apply(app: &mut Tern, host: &mut stencil_platform::Host) -> bool {
 	sync(app);
+	let html = app.ui.root();
+	app.ui
+		.toggle_class(html, "tl-sys", host.traffic_lights_inset() > 0.0);
 	let system = system(app);
 	if !app.csd.apply(&mut app.ui, host, system) || super::guard::window_requested(app) {
 		return false;

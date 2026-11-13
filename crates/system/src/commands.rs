@@ -30,7 +30,8 @@
 //!   system asks the app to open files or a URL, or a second launch hands over
 //!   its arguments (from this process's working directory; its `--open-url` /
 //!   `--open-file` requests arrive as their own events).
-//! - `power suspend|resume|lock|unlock`: a power or session change.
+//! - `power suspend|resume|display-wake|lock|unlock`: a power or session
+//!   change.
 //! - `app-phase active|inactive|background`: a phone app becomes active, is
 //!   interrupted or leaves the screen.
 //! - `push-token TOKEN`, `push-token fail "REASON"`: the push service answers
@@ -90,7 +91,7 @@ pub const COMMANDS: CommandSet = CommandSet::new("system", &[
 	Form::text("open-files", "PATH...", "the system asks the app to open files"),
 	Form::text("open-url", "URL", "the system asks the app to open a URL"),
 	Form::text("second-instance", "[ARG...]", "a second launch hands over its arguments"),
-	Form::text("power", "suspend|resume|lock|unlock", "a power or session change"),
+	Form::text("power", "suspend|resume|display-wake|lock|unlock", "a power or session change"),
 	Form::text(
 		"app-phase",
 		"active|inactive|background",
@@ -187,7 +188,8 @@ pub enum Word {
 	OpenUrl(String),
 	/// `second-instance [ARG...]`: a second launch hands over its arguments.
 	SecondInstance(Vec<String>),
-	/// `power suspend|resume|lock|unlock`: a power or session change.
+	/// `power suspend|resume|display-wake|lock|unlock`: a power or session
+	/// change.
 	Power(PowerEvent),
 	/// `app-phase active|inactive|background`: where a phone app is for its
 	/// user.
@@ -219,9 +221,10 @@ pub enum Word {
 }
 
 /// The `power` command's events by name.
-const POWER_EVENTS: [(&str, PowerEvent); 4] = [
+const POWER_EVENTS: [(&str, PowerEvent); 5] = [
 	("suspend", PowerEvent::Suspend),
 	("resume", PowerEvent::Resume),
+	("display-wake", PowerEvent::DisplayWake),
 	("lock", PowerEvent::Lock),
 	("unlock", PowerEvent::Unlock),
 ];
@@ -304,7 +307,9 @@ impl Word {
 						.find(|(name, _)| *name == word)
 						.map(|(_, event)| *event)
 						.ok_or_else(|| {
-							format!("power: expected suspend|resume|lock|unlock, got {word:?}")
+							format!(
+								"power: expected suspend|resume|display-wake|lock|unlock, got {word:?}"
+							)
 						})?,
 				)
 			},
@@ -558,7 +563,10 @@ mod tests {
 			line("global-shortcut Hyper+K"),
 			"global-shortcut: unknown accelerator modifier `Hyper` in \"Hyper+K\""
 		);
-		assert_eq!(line("power nap"), "power: expected suspend|resume|lock|unlock, got \"nap\"");
+		assert_eq!(
+			line("power nap"),
+			"power: expected suspend|resume|display-wake|lock|unlock, got \"nap\""
+		);
 		assert_eq!(
 			line("app-phase asleep"),
 			"app-phase: expected active|inactive|background, got \"asleep\""

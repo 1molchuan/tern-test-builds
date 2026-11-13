@@ -7,7 +7,7 @@ use std::rc::Rc;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use stencil_platform::menu::{self, Target};
 use stencil_platform::{
-	App as PlatformApp, EditCommand, Event, FrameTime, Host, Size, WindowOptions,
+	App as PlatformApp, EditCommand, Event, FrameTime, Host, PowerEvent, Size, WindowOptions,
 };
 use stencil_thread::Wake;
 use stencil_ui::{
@@ -114,6 +114,11 @@ pub struct DocWindow<D: Doc> {
 	/// The device's failed command buffers ([`Gpu::failures`]) as of the last
 	/// frame in sight: more start the renderer's caches over.
 	failures:               u64,
+	/// The system or its displays woke from sleep: the next frame in sight
+	/// starts the renderer's caches over, as after failed GPU work, which
+	/// waking can leave unreported until a later frame (an idle window has
+	/// none).
+	woke:                   bool,
 	/// The device was lost ([`Gpu::lost`]) and the app told
 	/// ([`GpuPolicy::lost`](crate::GpuPolicy::lost)): frames render no more,
 	/// as each would fail.
@@ -733,6 +738,7 @@ impl<D: Doc> DocWindow<D> {
 			look: None,
 			hangs,
 			failures,
+			woke: false,
 			lost: false,
 			setup,
 			told: None,
@@ -1519,6 +1525,11 @@ impl<D: Doc> DocWindow<D> {
 				self.sync_inset(host);
 				self.doc.host_event(host, &event)
 			},
+			// The event path requests the frame that redraws.
+			Event::Power(PowerEvent::Resume | PowerEvent::DisplayWake) => {
+				self.woke = true;
+				self.doc.host_event(host, &event)
+			},
 			Event::Menu(id) => {
 				tracing::debug!(%id, "menu action");
 				self.doc.menu_action(&id);
@@ -1848,11 +1859,15 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			// Command buffers that failed since (iOS refuses a backgrounded
 			// app's, a frame's last ones included) left glyphs missing from
 			// the atlas and pixels from canvases that still count as drawn.
+			// Waking from sleep can lose the same work before any failure
+			// shows.
 			let failures = self.gpu.failures();
-			if failures != self.failures {
+			let woke = std::mem::take(&mut self.woke);
+			if failures != self.failures || woke {
 				tracing::debug!(
 					failed = failures - self.failures,
-					"gpu work failed; redrawing with fresh caches"
+					woke,
+					"gpu work failed or the system woke; redrawing with fresh caches"
 				);
 				self.failures = failures;
 				self.renderer.reset_caches();
