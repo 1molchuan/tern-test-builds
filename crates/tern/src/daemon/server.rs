@@ -1099,6 +1099,17 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	if process {
 		stencil_login::env::warm();
 	}
+	// Its panes' programs reach the local network as this process (from its
+	// launch agent, Tern's helper app), but end before macOS could ask about
+	// it, so it never would: the daemon has it ask once for itself.
+	#[cfg(target_os = "macos")]
+	if process
+		&& let Err(error) =
+			stencil_thread::Builder::new("tern-local-network", stencil_thread::Qos::Utility)
+				.spawn(stencil_platform::request_local_network)
+	{
+		tracing::warn!(error = %error, "cannot ask for local network access");
+	}
 	#[cfg(unix)]
 	let held = process.then(|| transport::descriptors(&claim, &listener));
 	let (wakeup, notes) = channel()?;

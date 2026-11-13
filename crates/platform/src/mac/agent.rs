@@ -22,6 +22,10 @@ use crate::{Agent, AgentError};
 /// constraint before running it.
 const SPAWN: Duration = Duration::from_secs(1);
 
+/// How long [`renew`] waits for the spawn launchd holds back while it
+/// throttles a job that just failed (10 s).
+const THROTTLED: Duration = Duration::from_secs(30);
+
 /// `agent`'s launchd label and its `SMAppService` in the main bundle.
 ///
 /// # Errors
@@ -67,7 +71,7 @@ pub fn start(agent: &Agent) -> Result<(), AgentError> {
 	if agent.helper {
 		reload_moved(agent, &label)?;
 	}
-	kickstart(&label).inspect_err(|error| {
+	kickstart(&label, SPAWN).inspect_err(|error| {
 		tracing::warn!(label, error = %error, "launch agent did not start; renewing it");
 		renew(*agent);
 	})
@@ -94,7 +98,7 @@ fn renew(agent: Agent) {
 			};
 			// The spawn that has the system replace the job's record; it
 			// fails too, else the job is sound after all.
-			if kickstart(&label).is_ok() {
+			if kickstart(&label, THROTTLED).is_ok() {
 				return;
 			}
 			match unregister(&agent).and_then(|()| enable(&agent)) {
@@ -288,25 +292,50 @@ fn spawn(description: &str) -> Spawn<'_> {
 /// runs already, and waits until launchd ran its program or failed to.
 /// `launchctl kickstart` succeeds as the spawn begins, before launchd
 /// checks the program; one still spawning after [`SPAWN`] counts as
-/// started.
+/// started. It returns only once launchd begins the spawn, which it holds
+/// back while it throttles the job (one that failed, or ran, moments ago):
+/// it gets `within` for that.
 ///
 /// # Errors
 /// [`AgentError::Failed`] when `launchctl` cannot run, launchd has no such
-/// job, or the spawn failed (launchd's log says why: a launch constraint
-/// the program fails, a program it cannot find).
-fn kickstart(label: &str) -> Result<(), AgentError> {
+/// job, holds the spawn back past `within`, or the spawn failed (launchd's
+/// log says why: a launch constraint the program fails, a program it
+/// cannot find).
+fn kickstart(label: &str, within: Duration) -> Result<(), AgentError> {
 	let uid = stencil_sys::user::uid();
-	let output = Command::new("/bin/launchctl")
+	let mut child = Command::new("/bin/launchctl")
 		.arg("kickstart")
 		.arg(format!("gui/{uid}/{label}"))
 		.stdin(Stdio::null())
-		.output()
+		.stdout(Stdio::null())
+		.stderr(Stdio::piped())
+		.spawn()
 		.map_err(|error| AgentError::Failed(format!("cannot run launchctl: {error}")))?;
-	if !output.status.success() {
-		return Err(AgentError::Failed(format!(
-			"launchctl kickstart {label}: {}",
-			String::from_utf8_lossy(&output.stderr).trim()
-		)));
+	let held = Instant::now() + within;
+	let status = loop {
+		match child.try_wait() {
+			Ok(Some(status)) => break status,
+			Ok(None) if Instant::now() < held => thread::sleep(Duration::from_millis(5)),
+			Ok(None) => {
+				// Killed, the client stops waiting; launchd keeps the spawn.
+				let _ = child.kill();
+				let _ = child.wait();
+				return Err(AgentError::Failed(format!(
+					"launchd held back starting {label} for {} s",
+					within.as_secs()
+				)));
+			},
+			Err(error) => {
+				return Err(AgentError::Failed(format!("cannot wait for launchctl: {error}")));
+			},
+		}
+	};
+	if !status.success() {
+		let mut stderr = String::new();
+		if let Some(mut pipe) = child.stderr.take() {
+			let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
+		}
+		return Err(AgentError::Failed(format!("launchctl kickstart {label}: {}", stderr.trim())));
 	}
 	let deadline = Instant::now() + SPAWN;
 	loop {

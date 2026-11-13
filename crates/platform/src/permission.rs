@@ -88,3 +88,22 @@ pub fn request_permission(permission: Permission) {
 	#[cfg(not(target_os = "macos"))]
 	let _ = permission;
 }
+
+/// Has macOS ask the user whether the responsible process may reach the
+/// local network, unless they answered already (Privacy & Security ›
+/// Local Network).
+///
+/// macOS has no call for it, nor for the answer: it asks when a process
+/// first reaches a local address, and only one that lives on to see the
+/// answer, so a background process whose short-lived children reach the
+/// network (a terminal's session daemon) is never asked unless it does so
+/// itself. This connects UDP sockets to random link-local addresses, which
+/// sends nothing (Apple's TN3179). No-op elsewhere.
+#[cfg_attr(
+	not(target_os = "macos"),
+	expect(clippy::missing_const_for_fn, reason = "the macOS body asks the system")
+)]
+pub fn request_local_network() {
+	#[cfg(target_os = "macos")]
+	crate::mac::permission::request_local_network();
+}

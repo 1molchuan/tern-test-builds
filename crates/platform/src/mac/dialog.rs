@@ -370,6 +370,10 @@ pub fn message_box(view: &StencilView, message: &MessageBox) -> DialogId {
 		let handler = RcBlock::new(move |response: NSModalResponse| {
 			let Some(alert) = held.take() else { return };
 			forget(id);
+			// AppKit runs this before it takes the sheet down: an answer that
+			// keeps the main thread busy (restarting the session daemon) would
+			// leave the alert on screen until it is done.
+			alert.window().orderOut(None);
 			let checked = alert.showsSuppressionButton()
 				&& alert
 					.suppressionButton()

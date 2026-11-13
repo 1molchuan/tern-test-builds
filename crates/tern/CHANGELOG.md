@@ -33,6 +33,11 @@ versions (`src/changelog.rs`).
 - With the Divided widget bar look, widgets no longer lose their icon, show stale or misplaced figures, or pile up copies while you preview their styles
 - Database blocks no longer show a table's column headers with no rows under them (Browse Data, Execute SQL results and the Import CSV preview)
 
+#### macOS
+
+- Programs in Tern can reach machines on your local network again, such as OrbStack and multipass VMs: macOS now asks once to allow Tern Daemon instead of quietly blocking them
+- The "Restart the session daemon" dialog closes as soon as you click Restart, and Tern no longer freezes when macOS holds back starting its session daemon
+
 #### iOS & Android
 
 - On iPhone and iPad, letters no longer go missing from text, and parts of the screen no longer stay out of date, after Tern was in the background
