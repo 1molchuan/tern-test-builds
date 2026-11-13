@@ -1056,19 +1056,19 @@ pub struct Window {
 }
 
 impl Window {
-	/// Shows the window (X11 maps a hidden one; on Wayland a window opened
-	/// hidden or a hidden layer-shell window makes the commit that maps it,
-	/// others are always shown): `activate` also asks the server to raise
-	/// and focus it (`xdg_activation`, `_NET_ACTIVE_WINDOW`).
+	/// Shows the window (X11 maps a hidden one; on Wayland a hidden window
+	/// gets its toplevel, or a layer-shell window its state, and makes the
+	/// commit that maps it): `activate` also asks the server to raise and
+	/// focus it (`xdg_activation`, `_NET_ACTIVE_WINDOW`).
 	pub fn show(&self, activate: bool) {
 		if self.is_open() {
 			self.win.show(activate);
 		}
 	}
 
-	/// Hides the window: X11 unmaps it, a Wayland layer-shell window
-	/// unmaps (its frames stop until it shows); Wayland clients cannot hide
-	/// their toplevels, so those minimize.
+	/// Hides the window: X11 withdraws it, Wayland unmaps it (a toplevel
+	/// goes with its role objects, so no window switcher lists it); its
+	/// frames stop until it shows.
 	pub fn hide(&self) {
 		if self.is_open() {
 			self.win.hide();

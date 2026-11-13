@@ -500,6 +500,14 @@ impl Toplevel {
 		let _ = hints.set_normal_hints(self.x.xcb, self.window);
 	}
 
+	/// Always: the X server resized the window before it says so, so the
+	/// size it reports is the content's, even below the minimum size (a
+	/// tiling window manager may ignore `WM_NORMAL_HINTS`); a swapchain of
+	/// another size would not fit the window.
+	pub const fn sizes_window(&self) -> bool {
+		true
+	}
+
 	/// No-op: the window manager's frame needs nothing from the client.
 	pub const fn sync(&self, _win: &Win) -> bool {
 		false

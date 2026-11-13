@@ -129,8 +129,7 @@ struct Foot {
 /// app's, which draws none here). On Linux it is a layer surface where the
 /// compositor offers them (KDE,
 /// wlroots compositors, Hyprland, COSMIC): above every window, full-screen
-/// ones included, and hidden when it hides, where a Wayland toplevel could
-/// only minimize ([`Level::Status`]).
+/// ones included ([`Level::Status`]); elsewhere an ordinary toplevel.
 pub fn options() -> WindowOptions {
 	WindowOptions {
 		title: String::from("Quick Terminal"),

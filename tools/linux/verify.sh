@@ -32,10 +32,12 @@
 #      Openbox (an EWMH window manager), with WAYLAND_DISPLAY unset so the
 #      host picks X11 through DISPLAY: the same two-tab scenario (shot
 #      OUT_DIR/x11/live/x11-main-window.png, root window OUT_DIR/x11-desktop.png),
-#      the window's X properties (x11-xprop.txt, x11-xwininfo.txt), then real
+#      the window's X properties (x11-xprop.txt, x11-xwininfo.txt) and the
+#      window manager's one Tern client (x11-clients.txt), then real
 #      X input through XTEST (xdotool): a click and typing into the terminal,
 #      a drag of the top bar (_NET_WM_MOVERESIZE move), a drag of the
-#      bottom-right edge (resize), the maximize control (_NET_WM_STATE),
+#      bottom-right edge (resize), a size below Tern's minimum as tiling
+#      window managers give, the maximize control (_NET_WM_STATE),
 #      CLIPBOARD paste and copy against xclip, the minimize control. Every
 #      check writes a PASS or FAIL line to OUT_DIR/x11-checks.txt; the script
 #      exits non-zero when one failed, after writing every log.
@@ -299,6 +301,20 @@ resized() {
 	near "$((w1 - w0))" -150 24 && near "$((h1 - h0))" -100 24 &&
 		near "$((x1 - x0))" 150 24 && near "$((y1 - y0))" 100 24
 }
+# Whether the window manager manages exactly one so.stencil.tern window
+# (_NET_CLIENT_LIST, what window switchers and taskbars list): the open
+# window, not the tray helper's hidden one.
+one_client() {
+	local n=0 id
+	for id in $(xprop -root _NET_CLIENT_LIST | grep -o '0x[0-9a-f]*'); do
+		if xprop -id "$id" WM_CLASS 2>/dev/null | grep -q '"so\.stencil\.tern"'; then
+			n=$((n + 1))
+		fi
+	done
+	echo "so.stencil.tern windows in _NET_CLIENT_LIST: $n" | tee -a "$out/x11-clients.txt"
+	((n == 1))
+}
+below_minimum() { ((w1 == 500 && h1 == 300)); }
 maximized() { wm_state_has _NET_WM_STATE_MAXIMIZED_VERT _NET_WM_STATE_MAXIMIZED_HORZ; }
 not_maximized() { ! maximized; }
 fills_screen() { ((x1 == 0 && y1 == 0 && w1 == 1920 && h1 == 1200)); }
@@ -400,6 +416,11 @@ EOF
 	check "xprop: _MOTIF_WM_HINTS is set" grep -q '^_MOTIF_WM_HINTS(' "$out/x11-xprop.txt"
 	check "xprop: no window manager frame (_NET_FRAME_EXTENTS 0, 0, 0, 0)" \
 		grep -q '^_NET_FRAME_EXTENTS(CARDINAL) = 0, 0, 0, 0$' "$out/x11-xprop.txt"
+	{
+		xprop -root _NET_CLIENT_LIST
+		xwininfo -root -tree | grep -i 'so\.stencil\.tern' || true
+	} >"$out/x11-clients.txt"
+	check "switcher: the window manager lists one Tern window (x11-clients.txt)" one_client
 	scale=$(ctl stats | jq -r '.viewport[2]') || scale=1
 	read -r wx wy ww wh < <(geometry "$win")
 	echo "start: $wx,$wy ${ww}x$wh (scale $scale)" | tee "$out/x11-geometry.txt"
@@ -453,6 +474,23 @@ EOF
 	check "resize: dragging the top-left corner shrinks the window by (150, 100)" resized
 	check "resize: Tern's viewport follows the window's size" viewport_fits "$w1" "$h1"
 	ctl_log shot x11-resized || true
+
+	# Tiling window managers size windows past WM_NORMAL_HINTS: without the
+	# hints Openbox gives the window less than Tern's minimum size, and Tern
+	# draws at the size the window has.
+	echo "== x11 below the minimum size"
+	read -r x0 y0 w0 h0 < <(geometry "$win")
+	xprop -id "$win" -remove WM_NORMAL_HINTS
+	xdotool windowsize "$win" 500 300
+	sleep 1.5
+	read -r x1 y1 w1 h1 < <(geometry "$win")
+	echo "below the minimum: $x0,$y0 ${w0}x$h0 -> $x1,$y1 ${w1}x$h1" | tee -a "$out/x11-geometry.txt"
+	check "tiled: the window manager makes the window 500x300, below Tern's minimum" below_minimum
+	check "tiled: Tern's viewport is the window's size below its minimum" viewport_fits "$w1" "$h1"
+	ctl_log shot x11-below-minimum || true
+	import -window root "$out/x11-desktop-below-minimum.png"
+	xdotool windowsize "$win" "$w0" "$h0"
+	sleep 1
 
 	echo "== x11 maximize"
 	{

@@ -571,7 +571,8 @@ pub struct WindowOptions {
 	pub click_through:    bool,
 	/// Whether the window is shown when opened; hidden windows are shown
 	/// later through `Window::show` (macOS, Windows, Linux: an X11 window
-	/// maps then, a Wayland window makes its first commit).
+	/// maps then, a Wayland window gets its toplevel and makes its first
+	/// commit, so no window switcher lists it before).
 	pub visible:          bool,
 	/// The app is an accessory: it lives in the menu bar's status items or
 	/// the notification area (`Host::set_tray`), not in the Dock or the

@@ -450,12 +450,15 @@ impl Win {
 	// --------------------------------------------------------- configure
 
 	/// The server configured the window: `size` in points (`None`: the
-	/// window's own choice) and `states`. Delivers resizes and full-screen
-	/// changes; the first configure starts frames.
+	/// window's own choice) and `states`. A size the server dictates (the
+	/// states constrain it, or the server sized the window itself) is taken
+	/// whole, else kept to the minimum size. Delivers resizes and
+	/// full-screen changes; the first configure starts frames.
 	pub fn configure(&self, size: Option<Size64>, states: States) {
 		let was = self.states.replace(states);
+		let dictated = native!(&self.native, part => part.sizes_window());
 		let size = match size {
-			Some(size) if states.constrained() => size,
+			Some(size) if dictated || states.constrained() => size,
 			Some(size) => Size64 {
 				width:  size.width.max(self.min_size.width),
 				height: size.height.max(self.min_size.height),

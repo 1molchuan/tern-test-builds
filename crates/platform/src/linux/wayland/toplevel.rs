@@ -4,6 +4,12 @@
 //! moves and resizes, activation, idle inhibition, the input region and the
 //! input method's cursor rectangle.
 //!
+//! An ordinary window has its `xdg_surface` and `xdg_toplevel` only while it
+//! shows ([`Xdg`]): they are made as it shows and destroyed as it hides, as
+//! GTK does, since a compositor may list every toplevel it was given as a
+//! window (GNOME's window switchers do, before any buffer arrives), and
+//! minimizing would leave a hidden window there too.
+//!
 //! [`Level::Status`] windows are `zwlr_layer_surface_v1`s on the overlay
 //! layer where the compositor has `zwlr_layer_shell_v1` (KDE, wlroots
 //! compositors, Hyprland, COSMIC): above every window (full-screen ones
@@ -103,15 +109,125 @@ const fn resize_edge(edge: Edge) -> ResizeEdge {
 
 /// What a window's surface is to the compositor.
 enum Role {
-	/// An ordinary window.
-	Xdg {
-		/// The `xdg_surface` role.
-		surface:  XdgSurface,
-		/// Its toplevel.
-		toplevel: XdgToplevel,
-	},
+	/// An ordinary window: a toplevel while it shows.
+	Xdg(Xdg),
 	/// A desktop accessory on the overlay layer.
 	Layer(Layer),
+}
+
+/// An ordinary window's toplevel ([`Shell`], while it shows) and what each
+/// new one is made with.
+struct Xdg {
+	/// The role objects while the window shows.
+	shell:      RefCell<Option<Shell>>,
+	/// The title.
+	title:      RefCell<String>,
+	/// The minimum size in points.
+	min_size:   (i32, i32),
+	/// The one size of a window the user cannot resize, in points.
+	fixed:      Cell<Option<(i32, i32)>>,
+	/// The next toplevel opens maximized (it was as the window hid, or
+	/// was asked to be while hidden).
+	maximized:  Cell<bool>,
+	/// The next toplevel opens in full screen (as `maximized`).
+	fullscreen: Cell<bool>,
+	/// It negotiates decorations (its chrome is not frameless).
+	decorates:  bool,
+}
+
+/// A shown window's `xdg_surface`, its `xdg_toplevel` and their decoration
+/// negotiation.
+struct Shell {
+	/// The `xdg_surface` role.
+	surface:    XdgSurface,
+	/// Its toplevel.
+	toplevel:   XdgToplevel,
+	/// Decoration negotiation (`None` for frameless chrome and compositors
+	/// without `xdg-decoration`).
+	decoration: Option<ZxdgToplevelDecorationV1>,
+}
+
+impl Xdg {
+	/// What an ordinary window with `options` makes its toplevels with.
+	fn new(options: &WindowOptions) -> Self {
+		let points = |v: f32| f64::from(v).round().max(0.0) as i32;
+		Self {
+			shell:      RefCell::new(None),
+			title:      RefCell::new(options.title.clone()),
+			min_size:   (points(options.min_size.w), points(options.min_size.h)),
+			fixed:      Cell::new(
+				(!options.resizable).then(|| (points(options.size.w), points(options.size.h))),
+			),
+			maximized:  Cell::new(false),
+			fullscreen: Cell::new(false),
+			decorates:  !options.chrome.is_frameless(),
+		}
+	}
+
+	/// Gives `surface` (of window `id`) a toplevel unless it has one, with
+	/// the title, app id, icon, size limits, states and decorations
+	/// `asked`, sent with the commit that maps it.
+	fn make(&self, wl: &Conn, surface: &WlSurface, id: u64, asked: Decorations) {
+		let mut shell = self.shell.borrow_mut();
+		if shell.is_some() {
+			return;
+		}
+		let globals = &wl.globals;
+		let xdg = globals.wm_base.get_xdg_surface(surface, &wl.qh, id);
+		let toplevel = xdg.get_toplevel(&wl.qh, id);
+		toplevel.set_title(self.title.borrow().clone());
+		toplevel.set_app_id(app_identity().id.clone());
+		if let (Some(manager), Some(icon)) = (&globals.icons, wl.toplevel_icon()) {
+			manager.set_icon(&toplevel, Some(icon));
+		}
+		match self.fixed.get() {
+			Some((width, height)) => {
+				toplevel.set_min_size(width, height);
+				toplevel.set_max_size(width, height);
+			},
+			None => toplevel.set_min_size(self.min_size.0, self.min_size.1),
+		}
+		if self.maximized.get() {
+			toplevel.set_maximized();
+		}
+		if self.fullscreen.get() {
+			toplevel.set_fullscreen(None);
+		}
+		// System and integrated chrome ask for server-side decorations,
+		// client chrome for client-side ones; the compositor decides (sway
+		// keeps tiled windows server-side).
+		let decoration = globals
+			.decorations
+			.as_ref()
+			.filter(|_| self.decorates)
+			.map(|manager| {
+				let decoration = manager.get_toplevel_decoration(&toplevel, &wl.qh, id);
+				decoration.set_mode(mode_of(asked));
+				decoration
+			});
+		*shell = Some(Shell { surface: xdg, toplevel, decoration });
+	}
+
+	/// Destroys the toplevel, if any (its decoration negotiation first, as
+	/// `xdg-decoration` asks).
+	fn destroy(&self) {
+		if let Some(shell) = self.shell.borrow_mut().take() {
+			if let Some(decoration) = shell.decoration {
+				decoration.destroy();
+			}
+			shell.toplevel.destroy();
+			shell.surface.destroy();
+		}
+	}
+
+	/// The toplevel while the window shows.
+	fn toplevel(&self) -> Option<XdgToplevel> {
+		self
+			.shell
+			.borrow()
+			.as_ref()
+			.map(|shell| shell.toplevel.clone())
+	}
 }
 
 /// A layer-shell surface on the overlay layer, anchored at the top-left
@@ -237,9 +353,6 @@ pub struct Toplevel {
 	/// Its input region's rectangles (surface points; `None`: the whole
 	/// surface).
 	input:       RefCell<Option<Vec<[i32; 4]>>>,
-	/// Decoration negotiation (`None` for [`Chrome::None`] windows and
-	/// compositors without `xdg-decoration`).
-	decoration:  Option<ZxdgToplevelDecorationV1>,
 	/// The decorations last asked of the compositor.
 	asked:       Cell<Decorations>,
 	/// `Host::request_decorations` changes what is asked
@@ -292,7 +405,8 @@ impl Toplevel {
 	/// The toplevel (or, for a [`Level::Status`] window on a compositor
 	/// with the layer shell, the overlay layer surface) of window `id` with
 	/// `options`; the compositor's first configure follows once it is
-	/// shown (at once unless `options.visible` is off).
+	/// shown (at once unless `options.visible` is off; a hidden ordinary
+	/// window gets its toplevel only then).
 	pub fn new(wl: &Rc<Conn>, id: u64, options: &WindowOptions) -> Self {
 		let qh = &wl.qh;
 		let globals = &wl.globals;
@@ -304,44 +418,20 @@ impl Toplevel {
 		let role = if let Some(shell) = shell {
 			Role::Layer(Layer::new(wl, shell, &surface, id, options))
 		} else {
-			let xdg = globals.wm_base.get_xdg_surface(&surface, qh, id);
-			let toplevel = xdg.get_toplevel(qh, id);
-			toplevel.set_title(options.title.clone());
-			toplevel.set_app_id(app_identity().id.clone());
-			if let (Some(manager), Some(icon)) = (&globals.icons, wl.toplevel_icon()) {
-				manager.set_icon(&toplevel, Some(icon));
-			}
-			let points = |v: f32| f64::from(v).round().max(0.0) as i32;
-			toplevel.set_min_size(points(options.min_size.w), points(options.min_size.h));
-			if !options.resizable {
-				toplevel.set_min_size(points(options.size.w), points(options.size.h));
-				toplevel.set_max_size(points(options.size.w), points(options.size.h));
-			}
-			Role::Xdg { surface: xdg, toplevel }
+			Role::Xdg(Xdg::new(options))
 		};
 		// System and integrated chrome ask for server-side decorations, client
 		// chrome for client-side ones (`Host::request_decorations` changes it
-		// later); the compositor decides (sway keeps tiled windows
-		// server-side).
+		// later).
 		let asked = if matches!(options.chrome, Chrome::System | Chrome::Integrated) {
 			Decorations::Server
 		} else {
 			Decorations::Client
 		};
-		let toplevel = match &role {
-			Role::Xdg { toplevel, .. } if !options.chrome.is_frameless() => Some(toplevel),
+		let frame = match &role {
+			Role::Xdg(xdg) if xdg.decorates => Frame::new(wl, &surface, id),
 			_ => None,
 		};
-		let decoration = globals
-			.decorations
-			.as_ref()
-			.zip(toplevel)
-			.map(|(manager, toplevel)| {
-				let decoration = manager.get_toplevel_decoration(toplevel, qh, id);
-				decoration.set_mode(mode_of(asked));
-				decoration
-			});
-		let frame = toplevel.and_then(|_| Frame::new(wl, &surface, id));
 		let effect = options
 			.material
 			.and(globals.background_effect.as_ref())
@@ -360,8 +450,9 @@ impl Toplevel {
 			empty.destroy();
 		}
 		if options.visible {
-			if let Role::Layer(layer) = &role {
-				layer.arm();
+			match &role {
+				Role::Xdg(xdg) => xdg.make(wl, &surface, id, asked),
+				Role::Layer(layer) => layer.arm(),
 			}
 			surface.commit();
 		}
@@ -371,7 +462,6 @@ impl Toplevel {
 			role,
 			mapped: Cell::new(options.visible),
 			input: RefCell::new(input),
-			decoration,
 			asked: Cell::new(asked),
 			switchable: options.chrome.is_switchable(),
 			decorated: Cell::new(false),
@@ -423,23 +513,18 @@ impl Toplevel {
 		if let Some(frame) = &self.frame {
 			frame.destroy();
 		}
-		if let Some(decoration) = &self.decoration {
-			decoration.destroy();
-		}
 		match &self.role {
-			Role::Xdg { surface, toplevel } => {
-				toplevel.destroy();
-				surface.destroy();
-			},
+			Role::Xdg(xdg) => xdg.destroy(),
 			Role::Layer(layer) => layer.role.destroy(),
 		}
 		self.surface.destroy();
 	}
 
-	/// The `xdg_toplevel` of an ordinary window (`None`: a layer surface).
-	const fn xdg(&self) -> Option<&XdgToplevel> {
+	/// The `xdg_toplevel` of an ordinary window while it shows (`None`: a
+	/// hidden window or a layer surface).
+	fn xdg(&self) -> Option<XdgToplevel> {
 		match &self.role {
-			Role::Xdg { toplevel, .. } => Some(toplevel),
+			Role::Xdg(xdg) => xdg.toplevel(),
 			Role::Layer(_) => None,
 		}
 	}
@@ -483,7 +568,11 @@ impl Toplevel {
 	pub fn apply_configure(&self, win: &Win) {
 		if let Some(serial) = self.unacked.take() {
 			match &self.role {
-				Role::Xdg { surface, .. } => surface.ack_configure(serial),
+				Role::Xdg(xdg) => {
+					if let Some(shell) = &*xdg.shell.borrow() {
+						shell.surface.ack_configure(serial);
+					}
+				},
 				Role::Layer(layer) => layer.role.ack_configure(serial),
 			}
 			let (width, height, states) = self.pending.get();
@@ -491,6 +580,12 @@ impl Toplevel {
 				.then(|| Size64 { width: f64::from(width), height: f64::from(height) });
 			win.configure(size, states);
 		}
+	}
+
+	/// Never: a configure's size is a suggestion (unless its states
+	/// constrain it) and the buffers the window presents set its size.
+	pub const fn sizes_window(&self) -> bool {
+		false
 	}
 
 	/// Whether the window shows its client-side frame: decorations are the
@@ -522,8 +617,11 @@ impl Toplevel {
 			return false;
 		}
 		let resized = self.geometry.replace(Some((width, height))) != Some((width, height));
-		if resized && let Role::Xdg { surface, .. } = &self.role {
-			surface.set_window_geometry(0, 0, width, height);
+		if resized
+			&& let Role::Xdg(xdg) = &self.role
+			&& let Some(shell) = &*xdg.shell.borrow()
+		{
+			shell.surface.set_window_geometry(0, 0, width, height);
 		}
 		let mut changed = resized;
 		if let Some(frame) = &self.frame {
@@ -593,13 +691,19 @@ impl Toplevel {
 	}
 
 	/// Asks the compositor for `decorations` unless they were the last
-	/// asked for; its choice arrives as a decoration configure
-	/// ([`Self::set_decorated`]). [`Chrome::System`] windows keep asking for
-	/// server-side ones.
+	/// asked for (a hidden window asks as it next shows); its choice
+	/// arrives as a decoration configure ([`Self::set_decorated`]).
+	/// [`Chrome::System`] windows keep asking for server-side ones.
 	pub fn request_decorations(&self, win: &Win, decorations: Decorations) {
-		if self.switchable
-			&& let Some(decoration) = &self.decoration
-			&& self.asked.replace(decorations) != decorations
+		if !self.switchable || self.asked.replace(decorations) == decorations {
+			return;
+		}
+		if let Role::Xdg(xdg) = &self.role
+			&& let Some(decoration) = xdg
+				.shell
+				.borrow()
+				.as_ref()
+				.and_then(|shell| shell.decoration.as_ref())
 		{
 			tracing::debug!(id = win.id, ?decorations, "decorations requested");
 			decoration.set_mode(mode_of(decorations));
@@ -709,14 +813,17 @@ impl Toplevel {
 					self.commit_shown();
 				}
 			},
-			Role::Xdg { toplevel, .. } if !win.resizable => {
+			Role::Xdg(xdg) if !win.resizable => {
 				if let Some(size) = size {
 					let (width, height) = (size.width.round() as i32, size.height.round() as i32);
-					toplevel.set_min_size(width, height);
-					toplevel.set_max_size(width, height);
+					xdg.fixed.set(Some((width, height)));
+					if let Some(toplevel) = xdg.toplevel() {
+						toplevel.set_min_size(width, height);
+						toplevel.set_max_size(width, height);
+					}
 				}
 			},
-			Role::Xdg { .. } => {},
+			Role::Xdg(_) => {},
 		}
 	}
 
@@ -765,8 +872,11 @@ impl Toplevel {
 
 	/// Sets the title (layer surfaces have none).
 	pub fn set_title(&self, title: &str) {
-		if let Some(toplevel) = self.xdg() {
-			toplevel.set_title(title.to_owned());
+		if let Role::Xdg(xdg) = &self.role {
+			title.clone_into(&mut xdg.title.borrow_mut());
+			if let Some(toplevel) = xdg.toplevel() {
+				toplevel.set_title(title.to_owned());
+			}
 		}
 	}
 
@@ -777,57 +887,72 @@ impl Toplevel {
 		}
 	}
 
-	/// Enters (`true`) or leaves full screen (not layer surfaces).
+	/// Enters (`true`) or leaves full screen (not layer surfaces; a hidden
+	/// window shows so).
 	pub fn set_fullscreen(&self, on: bool) {
-		match self.xdg() {
+		let Role::Xdg(xdg) = &self.role else {
+			return;
+		};
+		match xdg.toplevel() {
 			Some(toplevel) if on => toplevel.set_fullscreen(None),
 			Some(toplevel) => toplevel.unset_fullscreen(),
-			None => {},
+			None => xdg.fullscreen.set(on),
 		}
 	}
 
-	/// Maximizes (`true`) or restores the window (not layer surfaces).
+	/// Maximizes (`true`) or restores the window (not layer surfaces; a
+	/// hidden window shows so).
 	pub fn set_maximized(&self, on: bool) {
-		match self.xdg() {
+		let Role::Xdg(xdg) = &self.role else {
+			return;
+		};
+		match xdg.toplevel() {
 			Some(toplevel) if on => toplevel.set_maximized(),
 			Some(toplevel) => toplevel.unset_maximized(),
-			None => {},
+			None => xdg.maximized.set(on),
 		}
 	}
 
-	/// Shows the window: a window hidden at open (or a hidden layer
-	/// surface) makes its first commit, which the compositor answers with
-	/// a configure that starts its frames; others are always shown.
-	/// `activate` also asks to raise and focus a toplevel.
+	/// Shows a hidden window: an ordinary one gets its toplevel (maximized
+	/// or in full screen again if it was as it hid), a layer surface its
+	/// state, then the commit that maps it, which the compositor answers
+	/// with a configure that starts its frames. `activate` also asks to
+	/// raise and focus a toplevel.
 	pub fn show(&self, win: &Win, activate: bool) {
 		if !self.mapped.replace(true) {
-			if let Role::Layer(layer) = &self.role {
-				layer.arm();
+			match &self.role {
+				Role::Xdg(xdg) => xdg.make(&self.wl, &self.surface, win.id, self.asked.get()),
+				Role::Layer(layer) => layer.arm(),
 			}
 			self.surface.commit();
 		}
-		if activate && self.xdg().is_some() {
+		if activate && matches!(self.role, Role::Xdg(_)) {
 			self.activate(win);
 		}
 	}
 
-	/// Hides the window: a layer surface unmaps (a null buffer) and its
-	/// frames stop until [`show`](Self::show); a toplevel minimizes, as
-	/// Wayland clients cannot hide their windows.
+	/// Hides the window until [`show`](Self::show): the surface unmaps (a
+	/// null buffer, which a new toplevel must not find on it), a toplevel
+	/// goes with its role objects (so no window list keeps it), and frames
+	/// stop.
 	pub fn hide(&self, win: &Win) {
-		match &self.role {
-			Role::Xdg { toplevel, .. } => toplevel.set_minimized(),
-			Role::Layer(_) => {
-				if self.mapped.replace(false) {
-					self.surface.attach(None, 0, 0);
-					self.surface.commit();
-					self.unacked.set(None);
-					// No frame callback comes for an unmapped surface.
-					self.callbacks.set(0);
-					win.configure(None, States { suspended: true, ..win.states.get() });
-				}
-			},
+		if !self.mapped.replace(false) {
+			return;
 		}
+		self.surface.attach(None, 0, 0);
+		self.surface.commit();
+		if let Role::Xdg(xdg) = &self.role {
+			let states = win.states.get();
+			xdg.maximized.set(states.maximized);
+			xdg.fullscreen.set(states.fullscreen);
+			xdg.destroy();
+			// The next toplevel's first configure sets it again.
+			self.geometry.set(None);
+		}
+		self.unacked.set(None);
+		// No frame callback comes for an unmapped surface.
+		self.callbacks.set(0);
+		win.configure(None, States { suspended: true, ..win.states.get() });
 	}
 
 	/// The content area in the compositor's space: where a layer surface is
@@ -844,7 +969,7 @@ impl Toplevel {
 	pub const fn screen_origin(&self) -> Option<Point64> {
 		match &self.role {
 			Role::Layer(layer) => Some(layer.position.get()),
-			Role::Xdg { .. } => None,
+			Role::Xdg(_) => None,
 		}
 	}
 
@@ -859,7 +984,7 @@ impl Toplevel {
 					self.commit_shown();
 				}
 			},
-			Role::Xdg { .. } => self.show(win, true),
+			Role::Xdg(_) => self.show(win, true),
 		}
 	}
 

@@ -40,6 +40,11 @@ versions (`src/changelog.rs`).
 - Programs in Tern can reach machines on your local network again, such as OrbStack and multipass VMs: macOS now asks once to allow Tern Daemon instead of quietly blocking them
 - The "Restart the session daemon" dialog closes as soon as you click Restart, and Tern no longer freezes when macOS holds back starting its session daemon
 
+#### Linux
+
+- Tern redraws when a tiling window manager such as Qtile makes its window smaller than usual, instead of turning black (X11)
+- No more empty extra Tern window in GNOME's window switchers, and a hidden quick terminal no longer shows up there (Wayland)
+
 #### iOS & Android
 
 - On iPhone and iPad, letters no longer go missing from text, and parts of the screen no longer stay out of date, after Tern was in the background
