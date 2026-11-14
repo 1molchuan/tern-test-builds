@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.19
+
 ### Added
 
 - **Review changes**: click the Branch widget to step through your unstaged or staged changes over the tab (↓ ↑ by line, ⌃↓ ⌃↑ by change)
