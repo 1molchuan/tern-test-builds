@@ -50,7 +50,8 @@ fn picked(app: &mut Tern, pane: u64, result: &DialogResult) {
 	let DialogResult::Open { files, blobs } = result else {
 		return;
 	};
-	let chosen = match (blobs.first(), files.first()) {
+	// The picture's name and bytes, or its name and why it couldn't be read.
+	let chosen: Result<(String, Vec<u8>), (String, String)> = match (blobs.first(), files.first()) {
 		(Some(blob), _) => Ok((blob.name.clone(), blob.bytes.to_vec())),
 		#[cfg(not(target_arch = "wasm32"))]
 		(None, Some(path)) => {
