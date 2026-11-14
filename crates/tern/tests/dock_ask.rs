@@ -117,8 +117,7 @@ fn a_tall_ask_stays_inside_a_split_pane() {
 	assert_inside(&mut session, "Review");
 
 	// The composer, its bar, then an ask with a long question in its place,
-	// in a fresh window: a replay leaves the replaced program's empty dock
-	// in the pane.
+	// in a fresh window.
 	const TALL: &str = "omp-panel-ask-tall.jsonl";
 	const ASK: &str = ".sf-col[data-role='omp.editor.ask']";
 	drop(session);

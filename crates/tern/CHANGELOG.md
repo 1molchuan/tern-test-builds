@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Task lists in the Spine chat style no longer show a dot before each checkbox
+- A blank band no longer grows between the conversation and the composer each time omp restarts in the same pane
 
 ## 0.9.20
 

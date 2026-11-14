@@ -179,6 +179,11 @@
 	> .sf-col:not([data-role]) {
 		min-height: 0;
 	}
+	/* nothing docked, no box: a closed session's dock region (its dock dropped) stays in the
+	   host's .tv-dock above the live one's, where a chat style's padding would stack a blank band */
+	&:empty {
+		display: none;
+	}
 }
 .sf-layer {
 	position: absolute;
