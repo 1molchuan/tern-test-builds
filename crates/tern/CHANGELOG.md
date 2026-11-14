@@ -15,110 +15,106 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Review changes**: a click on the Branch widget opens your changes over the tab, unstaged or staged: ↓ ↑ read line by line and ⌃↓ ⌃↑ change by change, on through every file
-- **nushell integration**: Tern sets up `nu` the way it does zsh, bash and fish, with nothing to configure: blocks, command lenses, the native prompt (Settings › Terminal › Prompt), the folder and window title, `ssh` and completion of `tern` commands
-- **Transfer files with remote hosts**: drop files and folders from Finder or Explorer onto a remote host's folder in Files to upload them, or use Upload Files… and Download in its menu; in its terminals, `tern download PATH…` and `tern upload [DIR]` do the same. Downloads go to your Downloads folder and nothing is ever overwritten
-- **Hosts from your computer**: after connecting to a computer from your phone, a browser or another computer, Settings › Hosts lists the hosts saved on it under From your hosts, to connect with one tap; each host's lock button in Settings › Hosts keeps it to that computer
-- **Switch host window…**: show any window of a remote host in this window, not only the first or the one with the same number; on iPhone and Android, long-press a host › Windows… (Tern remembers the choice)
-- **Send selection to agent**: right-click selected text in a file block, or press ⌥⌘L (Ctrl+Alt+Shift+L), to put it into an agent's prompt with its file path and line range, unsaved edits included, without sending it
-- **Version widget**: add it to the widget bar (Edit widgets…) to see Tern's version at a glance, and the version a restart brings once an update is ready
-- **Tern-managed ovnfs**: Install ovnfs in the palette or Settings › General › ovnfs, and Tern keeps it up to date and first on PATH in its terminals, as it does for omp
-- **Tern-managed ABKit**: Install ABKit in the palette or Settings › General › ABKit, and Tern keeps the web engine of omp's browser and Tern's web views up to date, taking over the one omp installed
-- Move pane to window… and Move tab to window… (palette, pane and tab menus, `tern move BLOCK window KEY`) move a terminal, or a whole tab with its splits, to another window or a new one, its programs still running
-- `tern copy` puts text on the clipboard of the machine you sit at, also from a remote host's terminal or over ssh; in terminals opened from another machine on a macOS or Linux host, `pbcopy` does the same
-- Word documents (`.docx`) open as a read-only document with their headings, formatting, lists, tables and pictures instead of as hex
-- Turn off notices about remote hosts that can't be reached or drop (Settings › Hosts › Connection notices), or quiet one host with the bell on its row; hosts stay saved with Reconnect to remote hosts off
-- Dim unfocused panes (Settings › Appearance › Panes): turn it off to keep panes and blocks without focus at full contrast
-- Resting the pointer on a link shows where it leads: URLs and ⌘-underlined paths in terminal output, and links in Markdown and agent chats
-- `TERN_ENV_CAPTURE=1` is set only in the shell Tern runs in the background to read your environment, so `.zshrc`, `.bashrc` or `config.fish` can skip what only a prompt needs, such as unlocking an SSH agent with a PIN
-- Number side tabs across sessions (Settings › Appearance): tab numbers and ⌘1–⌘9 (Ctrl+Shift+1–9 on PCs) count every session's tabs down the side as one list, so a number always means the same tab
-- Disconnect a remote host from the host switcher (⌃⌘H, Ctrl+Shift+J on PCs): hover or select its row and press × or ⇧⌘⌫ (Ctrl+Shift+Backspace)
-- Plugin and theme CSS supports `float` and `clear`: floated elements sit at the left or right and text wraps around them
-- Plugins: a plugin's host half can offer widget bar widgets with `tern.chrome.widget`, shown in every window attached to that host, remote windows included
+- **Review changes**: click the Branch widget to step through your unstaged or staged changes over the tab (↓ ↑ by line, ⌃↓ ⌃↑ by change)
+- **nushell integration**: blocks, command lenses, the native prompt and `ssh` in `nu`, with nothing to set up
+- **Remote file transfer**: drop files onto a remote host's folder in Files, or use Upload Files… and Download; `tern upload` and `tern download` in its terminals
+- **Hosts from your computer**: after connecting to a computer, Settings › Hosts lists the hosts saved on it to connect with one tap; lock a host to keep it to that computer
+- **Switch host window…**: show any window of a remote host in this window
+- **Send selection to agent** (⌥⌘L, Ctrl+Alt+Shift+L): put selected file text into an agent's prompt with its path and lines
+- **Tern-managed ovnfs and ABKit**: install them from the palette or Settings › General and Tern keeps them up to date
+- **Version widget**: shows Tern's version, and the next one once an update is ready
+- Move pane to window… and Move tab to window… move running terminals, or a whole tab, to another window
+- `tern copy` copies to the clipboard of the machine you sit at, even from a remote host or over ssh; `pbcopy` too on remote macOS and Linux hosts
+- Word documents (`.docx`) open as documents instead of hex
+- Turn off notices about unreachable remote hosts (Settings › Hosts › Connection notices), or mute one host with its bell
+- Dim unfocused panes setting (Settings › Appearance › Panes)
+- Hover a link to see where it leads
+- `TERN_ENV_CAPTURE=1` marks the background shell Tern reads your environment from, so startup files can skip prompt-only steps
+- Number side tabs across sessions (Settings › Appearance), so ⌘1–⌘9 always mean the same tab
+- Disconnect a remote host from the host switcher with × or ⇧⌘⌫ (Ctrl+Shift+Backspace)
+- Plugins: CSS `float` and `clear`, and widget bar widgets from a plugin's host half (`tern.chrome.widget`)
 
 #### omp & agent chats
 
-- **Pull request in the chat**: omp's composer bar shows the pull request of the branch the chat works on; a click opens it (needs `gh`)
-- omp's composer bar names the omp profile the chat runs under (`omp --profile work`)
-- Spine width (Settings › Appearance › Programs): widen Spine's column, or let it run the full width of the pane
+- **Pull request in the chat**: omp's composer bar links the branch's pull request (needs `gh`)
+- omp's composer bar shows the chat's omp profile
+- Spine width setting (Settings › Appearance › Programs), up to the full pane
 
 #### Tabs
 
-- **Reopen closed tab**: ⌥⇧⌘T (Ctrl+Alt+Shift+U) brings back the tab you closed last, in its place, with its splits, name and color; the palette lists recently closed tabs, and File › Reopen Closed Tab and the tab menu reopen one too
+- **Reopen closed tab** (⌥⇧⌘T, Ctrl+Alt+Shift+U): brings back your last closed tab with its splits, name and color; the palette lists recently closed ones
 
 #### iOS & Android
 
-- **Attach photos to omp**: Attach image in an omp chat's composer adds a photo or screenshot from your phone or tablet to your prompt, even when omp runs on your computer
-- **Your own keys above the keyboard**: add chords and key sequences such as ctrl+alt+delete or ctrl+b>% to the key row (Settings › Keyboard › Key row)
-- Nest and un-nest list items in Markdown files with the ⇥ and ⇤ keys above the keyboard
-- The Hosts page lists your saved hosts that aren't connected, and the hosts your computers share, to connect with a tap
+- **Attach photos to omp**: add a photo or screenshot to an omp prompt, even when omp runs on your computer
+- **Custom keys above the keyboard**: add chords and sequences such as ctrl+b>% (Settings › Keyboard › Key row)
+- ⇥ and ⇤ above the keyboard nest and un-nest Markdown list items
+- The Hosts page lists saved hosts that aren't connected
 
 ### Changed
 
-- Thicken text and Cell width (Settings › Appearance) now also reach file blocks, command lenses such as `ll`, and code, commands and diffs in agent chats
-- Splits and new panes show your powerlevel10k prompt right away, as its instant prompt would, instead of after your shell's startup files finish
-- Focus pane left/right/up/down (⌥⌘ arrows) goes back to the pane you came from when several sit on that side; ⌥⌘← from a block at the left edge moves into Files, ⌥⌘→ back to the block
+- Thicken text and Cell width now also apply to file blocks, command lenses and code in agent chats
+- Splits and new panes show your powerlevel10k prompt instantly
+- ⌥⌘ arrows return to the pane you came from; ⌥⌘← at the left edge moves into Files
 
 #### omp & agent chats
 
-- Code in omp chats wraps long lines instead of scrolling sideways; turn it off in Settings › Appearance › Programs › Wrap code
-- omp's /settings opens as a window over its pane, like Tern's Settings; Settings › Appearance › Programs › omp settings puts it back beside the chat
+- Code in omp chats wraps instead of scrolling sideways (Settings › Appearance › Programs › Wrap code)
+- omp's /settings opens over its pane (Settings › Appearance › Programs › omp settings puts it back beside the chat)
 
 #### Tabs
 
-- Passing through tabs (⇧⌘] and ⇧⌘[, a session switch) no longer marks them read: a tab's alerts and inbox entries clear once you stay on it for a second with the window in front
+- Tabs you pass through stay unread; alerts clear after a second on the tab
 
 ### Fixed
 
-- Agent chats started from a shell come back after the computer restarts, instead of staying at "[Stopped by SIGTERM]"; only chats you quit stay closed
-- `colspan` on table cells in plugin views spans the columns instead of taking one
-- SVG images that plugin and theme CSS draws with `url()` now show their text
-- A plugin block that swaps a short page for a long one and scrolls to something on it now gets there, instead of staying at the top
-- With the Divided widget bar look, widgets no longer lose their icon, show stale or misplaced figures, or pile up copies while you preview their styles
-- Database blocks no longer show a table's column headers with no rows under them (Browse Data, Execute SQL results and the Import CSV preview)
-- After an update or `tern restart`, Tern no longer sometimes opens without your sessions, saying the session daemon is an older Tern's
-- Select All (⌘A, Edit › Select All) in a terminal selects all of its text, ready to copy
+- Agent chats started from a shell come back after a restart instead of "[Stopped by SIGTERM]"
+- Tern no longer sometimes opens without your sessions after an update or `tern restart`
 - Tern no longer keeps the GPU busy while idle
-- Tab titles stay readable over a bright or busy desktop with a see-through window
-- With Reduce Transparency on (Windows: Transparency effects off), the background follows the theme again instead of staying near-black or near-white
-- A new window takes the number of a window you closed again (`$TERN_WINDOW_KEY`) instead of counting up until Tern's session daemon restarts
+- Select All (⌘A) in a terminal selects all of its text
+- Tab titles stay readable on see-through windows over bright desktops
+- The background follows the theme again with Reduce Transparency (Windows: Transparency effects off)
+- New windows reuse the numbers of closed ones (`$TERN_WINDOW_KEY`)
+- The Divided widget bar look no longer garbles widgets while you preview styles
+- Database blocks no longer show column headers without their rows
+- Plugin views: `colspan` spans columns, `url()` SVGs show their text, and scrolling into a newly loaded page lands
 
 #### omp & agent chats
 
-- Selecting text in long omp chats no longer breaks partway; after clicking in the conversation, ⌘A (Ctrl+A) or Edit › Select All selects all of it
-- Esc, or ← twice, on an empty composer takes you from a subagent back to omp's main session again
-- ⌘A (Ctrl+A) in omp's pickers, such as Switch Model, selects the search text; typing replaces it and Backspace clears it
-- Scrolling a long advisor or subagent history in omp is smooth again
-- The question omp asks can be selected and copied
-- With Expand thoughts on, omp's thinking stays hidden while it streams when you hide it in omp (Ctrl+T)
+- Selecting text in long omp chats no longer breaks; ⌘A (Ctrl+A) selects the whole chat
+- Esc, or ← twice, on an empty composer returns from a subagent to omp's main session
+- ⌘A (Ctrl+A) in omp's pickers selects the search text
+- Long advisor and subagent histories scroll smoothly again
+- omp's questions can be selected and copied
+- Thinking you hid in omp (Ctrl+T) stays hidden while it streams with Expand thoughts on
 
 #### macOS
 
-- Programs in Tern can reach machines on your local network again, such as OrbStack and multipass VMs: macOS now asks once to allow Tern Daemon instead of quietly blocking them
-- The "Restart the session daemon" dialog closes as soon as you click Restart, and Tern no longer freezes when macOS holds back starting its session daemon
-- In the Float layout, typing no longer moves the terminal's first line under the window controls
-- Tern no longer flickers after you move its window from the built-in display to an external one
-- Terminal panes no longer come back from sleep with their bottom rows blank until you resize the window
-- Starting another Tern while Tern runs, such as typing `tern` in a shell, no longer says "Could not set the global hotkey": the Tern running first keeps the global hotkeys, and the other takes them over once it quits
+- Programs in Tern reach your local network again (OrbStack, multipass): macOS asks once to allow Tern Daemon
+- Tern no longer freezes when macOS delays its session daemon, and the restart dialog closes right away
+- Typing in the Float layout no longer slides the first line under the window controls
+- No more flicker after moving the window to an external display
+- Panes no longer wake from sleep with blank bottom rows
+- A second Tern, such as `tern` typed in a shell, no longer says "Could not set the global hotkey"
 
 #### Windows
 
-- Ctrl+C copies text selected in an omp chat; with nothing selected it still stops omp (also on Linux)
-- omp running in WSL shows its images instead of "Can't read the file"
+- Ctrl+C copies text selected in omp chats and still stops omp with nothing selected (also on Linux)
+- omp in WSL shows images instead of "Can't read the file"
 
 #### Linux
 
-- Tern redraws when a tiling window manager such as Qtile makes its window smaller than usual, instead of turning black (X11)
-- No more empty extra Tern window in GNOME's window switchers, and a hidden quick terminal no longer shows up there (Wayland)
+- No more black window when a tiling window manager such as Qtile shrinks Tern (X11)
+- No more empty extra window or hidden quick terminal in GNOME's window switchers (Wayland)
 
 #### iOS & Android
 
-- On iPhone and iPad, letters no longer go missing from text, and parts of the screen no longer stay out of date, after Tern was in the background
-- Typing in a terminal on Android sends each key as you tap it, instead of waiting until you finish the word (Settings › Keyboard › Input method › In terminals turns word-by-word typing back on)
-- The key row (esc, tab, ctrl, alt, arrows) shows above the keyboard with the phone on its side, at large display sizes and on tablets
-- Settings opens on an Android tablet or a wide iPad window: Rail lists Settings under Inbox, and the Connect your computer screen keeps Hosts and Settings in its top corners
-- Carly on a phone or tablet no longer says omp isn't found when omp was installed with npm on a Windows computer; when omp is missing, the message names the computer
-- Android: animations and transitions run smoothly instead of stuttering
+- iPhone and iPad: no more missing letters or stale screen areas after Tern was in the background
+- Android: terminal typing sends each key as you tap (Settings › Keyboard › Input method brings back word-by-word)
+- Android: smooth animations and transitions
+- The key row shows in landscape, at large display sizes and on tablets
+- Settings opens on Android tablets and wide iPad windows
+- Carly finds omp installed with npm on Windows computers, and names the computer when omp is missing
 
 ## 0.9.18
 
