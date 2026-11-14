@@ -110,7 +110,7 @@ pub use self::{
 	haptic::Haptic,
 	kinds::{
 		editing::{Op as EditOp, Sent as EditSent},
-		editor::{Edited, Misspelling},
+		editor::{Copied, Edited, Misspelling},
 		run::{Ran, RunId, Shell},
 	},
 	view::{

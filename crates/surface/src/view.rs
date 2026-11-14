@@ -114,7 +114,7 @@ use crate::{
 	kinds::{
 		self, Children, chips,
 		editing::{Motion, Op as EditOp, Sent as EditSent},
-		editor::{Edited, Misspelling},
+		editor::{Copied, Edited, Misspelling},
 		run::{Ran, RunId, Shell},
 	},
 	props::{Extent, Props},
@@ -4225,10 +4225,10 @@ fn picker_edit<A: 'static>(
 			return Edited::default();
 		},
 		EditOp::Command(EditCommand::Copy) => {
-			return Edited { copy: Some(query), ..Edited::default() };
+			return Edited { copy: Some(Copied::text(query)), ..Edited::default() };
 		},
 		EditOp::Command(EditCommand::Cut) => {
-			Edited { event: clear(), copy: Some(query), ..Edited::default() }
+			Edited { event: clear(), copy: Some(Copied::text(query)), ..Edited::default() }
 		},
 		EditOp::Insert(_) => Edited { event: clear(), pass: true, ..Edited::default() },
 		EditOp::Command(_) => Edited { event: clear(), ..Edited::default() },

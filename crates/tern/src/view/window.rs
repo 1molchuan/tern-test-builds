@@ -440,7 +440,10 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 /// hands them over ([`super::files::drag::paths_text`]: attachments to
 /// omp), else its text, over the composer's selection when there is one. A
 /// program that reads pastes itself (mode 5522) is also offered the
-/// clipboard's image and files ([`flavors`]). Without text or files, a
+/// clipboard's image, HTML and files ([`flavors`]); with HTML (styled text,
+/// images inside) the paste is its to read even over the composer's
+/// selection, which goes first (omp turns HTML into Markdown and
+/// attachments). Without text or files, a
 /// program here gets an empty paste it can answer by reading the clipboard
 /// (omp attaches the image); another machine's can't read this clipboard,
 /// so its host gets the image to save there and pastes its path instead
@@ -459,17 +462,21 @@ fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::ClipboardData) {
 	} else {
 		super::files::drag::paths_text(app, pane, &data.files)
 	};
-	if data.files.is_empty()
-		&& let Some(text) = &text
-		&& super::composer::insert(app, text)
-	{
-		return;
-	}
 	let reads = app
 		.session
 		.pane(pane)
 		.and_then(|p| p.term.as_ref())
 		.is_some_and(|t| t.screen().paste_events());
+	if reads && data.files.is_empty() && data.html.is_some() {
+		// The program reads the HTML itself: the selection it replaces goes
+		// first.
+		super::composer::insert(app, "");
+	} else if data.files.is_empty()
+		&& let Some(text) = &text
+		&& super::composer::insert(app, text)
+	{
+		return;
+	}
 	let elsewhere = !hosts::on_this_machine(hosts::host_of(pane));
 	let flavors = if reads || (elsewhere && text.is_none()) {
 		flavors(data)
@@ -480,8 +487,8 @@ fn paste_pane(app: &mut Tern, pane: u64, data: stencil_window::ClipboardData) {
 }
 
 /// The flavors of clipboard `data` beside its text a paste event offers
-/// (MIME type, bytes): its image as `image/png`, its files as
-/// `text/uri-list`.
+/// (MIME type, bytes): its image as `image/png`, its HTML as `text/html`,
+/// its files as `text/uri-list`.
 fn flavors(data: stencil_window::ClipboardData) -> Vec<(String, Vec<u8>)> {
 	let mut out = Vec::new();
 	// A copied file's icon is not a pasted image.
@@ -491,6 +498,9 @@ fn flavors(data: stencil_window::ClipboardData) -> Vec<(String, Vec<u8>)> {
 			Ok(()) => out.push((String::from("image/png"), png)),
 			Err(error) => tracing::warn!(%error, "the pasted image did not encode"),
 		}
+	}
+	if let Some(html) = data.html.filter(|_| data.files.is_empty()) {
+		out.push((String::from("text/html"), html.into_bytes()));
 	}
 	if !data.files.is_empty() {
 		let mut list = String::new();
@@ -1299,6 +1309,17 @@ mod tests {
 		let list = b"file:///tmp/a%20b.txt\r\nfile:///x\r\n".to_vec();
 		assert_eq!(flavors(data), [(String::from("text/uri-list"), list)]);
 		assert!(flavors(ClipboardData::default()).is_empty(), "text alone needs no flavor");
+	}
+
+	/// omp turns pasted HTML into Markdown and attachments, so it is offered.
+	#[test]
+	fn styled_text_is_offered_as_html() {
+		let data = ClipboardData {
+			text: Some(String::from("a b")),
+			html: Some(String::from("<b>a</b> b")),
+			..ClipboardData::default()
+		};
+		assert_eq!(flavors(data), [(String::from("text/html"), b"<b>a</b> b".to_vec())]);
 	}
 
 	/// A copied file's icon is not offered as a pasted image.

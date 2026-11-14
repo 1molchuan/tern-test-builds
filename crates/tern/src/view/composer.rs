@@ -483,7 +483,7 @@ fn apply(app: &mut Tern, op: EditOp<'_>) -> bool {
 	let Some(id) = focused_grid(app) else {
 		return false;
 	};
-	let Tern { ui, session, stage, .. } = app;
+	let Tern { ui, session, stage, system, .. } = app;
 	let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
 		return false;
 	};
@@ -496,8 +496,8 @@ fn apply(app: &mut Tern, op: EditOp<'_>) -> bool {
 	if let Some(event) = &edited.event {
 		term.respond(|s| s.surface_event(event));
 	}
-	if let Some(text) = edited.copy {
-		ui.copy(text);
+	if let Some(copied) = edited.copy {
+		system.set_clipboard(copied.clipboard(term.screen().surfaces()));
 	}
 	super::transcript::leave(app, id);
 	publish(app);

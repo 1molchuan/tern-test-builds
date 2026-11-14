@@ -110,6 +110,7 @@
 //! every offset holds) until its eye reveals it: local state remembered by
 //! the node's key ([`State::checks`]), a changed `reveal` prop winning.
 
+mod clip;
 mod markdown;
 
 use std::{borrow::Cow, ops::Range, rc::Rc};
@@ -129,6 +130,7 @@ use stencil_ui::{
 };
 use xutf::Text as _;
 
+pub use self::clip::Copied;
 use self::markdown::{Look, Preview};
 use super::editing::{self, Echo, Motion, Op, Plan, Predict, Sel, Sent, byte_to_utf16, len16};
 use crate::{
@@ -153,6 +155,9 @@ pub struct Decor {
 	pub s:    String,
 	/// Span effect (`shimmer`, `pulse`) or empty.
 	pub fx:   String,
+	/// The image blob the range stands for: a native copy copies it
+	/// ([`Copied`]).
+	pub blob: Option<String>,
 }
 
 impl Decor {
@@ -164,6 +169,7 @@ impl Decor {
 			to:   p.count("to")?,
 			s:    p.str("s").unwrap_or_default().to_owned(),
 			fx:   p.str("fx").unwrap_or_default().to_owned(),
+			blob: p.str("blob").map(str::to_owned),
 		})
 	}
 }
@@ -520,14 +526,33 @@ pub struct Misspelling {
 pub struct Edited {
 	/// The `edit` event for the program (its `sf` unset).
 	pub event: Option<Value>,
-	/// Text for the clipboard.
-	pub copy:  Option<String>,
+	/// What goes on the clipboard.
+	pub copy:  Option<Copied>,
 	/// The input still goes on to the program, after the event: text typed
 	/// over a picker's selected query, which the event clears first.
 	pub pass:  bool,
 }
 
 impl Ed {
+	/// What copying `text`, the text's UTF-16 range from `from`, puts on the
+	/// clipboard: with the `decor` ranges holding a `blob` that it covers
+	/// whole, while the decorations fit the text (`drawn`: it is the
+	/// program's, not one expected after input it has yet to read).
+	fn copied(&self, text: String, from: usize, drawn: bool) -> Copied {
+		let to = from + len16(&text);
+		let mut images: Vec<(Range<usize>, String)> = self
+			.decor
+			.iter()
+			.filter(|d| drawn && from <= d.from && d.from < d.to && d.to <= to)
+			.filter_map(|d| {
+				let range = utf16_to_byte(&text, d.from - from)..utf16_to_byte(&text, d.to - from);
+				Some((range, d.blob.clone()?))
+			})
+			.collect();
+		images.sort_by_key(|(range, _)| range.start);
+		Copied { text, images }
+	}
+
 	/// The selection `op` works on at `cursor` (UTF-16) in the text drawn:
 	/// with [`Ed::atomic`], nothing selected and ⌫ at the end of a token,
 	/// the token, so ⌫ deletes it whole (a decoration styled `strong`:
@@ -1192,7 +1217,10 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 			ed.sel = (!s.is_empty()).then_some(s);
 			ui.clear_selection();
 		},
-		Plan::Copy(copied) => out.copy = Some(copied),
+		Plan::Copy(copied) => {
+			let from = ed.sel.map_or(0, |s| s.range().0);
+			out.copy = Some(ed.copied(copied, from, drawn_text));
+		},
 		// The caret moves at once; the program's next frame confirms it.
 		Plan::Caret(at) => {
 			ed.sel = None;
@@ -1204,7 +1232,7 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 		// after the replacement.
 		Plan::Replace { from, to, text: with, copy } => {
 			ed.sel = None;
-			out.copy = copy;
+			out.copy = copy.map(|copy| ed.copied(copy, from, drawn_text));
 			out.event = Some(edit_event(id, &text, (from, to), &with, from + len16(&with)));
 			ed.expect(Echo { text, cursor }.replaced(from, to, &with), now);
 		},
@@ -2782,7 +2810,7 @@ mod tests {
 	}
 
 	fn decor(from: usize, to: usize, s: &str) -> Decor {
-		Decor { from, to, s: s.to_owned(), fx: String::new() }
+		Decor { from, to, s: s.to_owned(), ..Decor::default() }
 	}
 
 	#[test]

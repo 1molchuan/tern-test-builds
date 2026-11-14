@@ -3941,7 +3941,7 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 		.view
 		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Cut))
 		.expect("cut applies over a selection");
-	assert_eq!(cut.copy.as_deref(), Some("alpha beta\ngamma delta"));
+	assert_eq!(cut.copy.as_ref().map(|c| c.text.as_str()), Some("alpha beta\ngamma delta"));
 	assert_eq!(
 		cut.event,
 		Some(
@@ -4364,7 +4364,7 @@ fn the_markdown_composer_hides_syntax_away_from_the_caret_and_keeps_every_byte()
 		.view
 		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Copy))
 		.expect("copy applies over a selection");
-	assert_eq!(copied.copy.as_deref(), Some(text));
+	assert_eq!(copied.copy.as_ref().map(|c| c.text.as_str()), Some(text));
 	// A field outside the composer keeps its text as typed.
 	let field = pane.el("field").expect("field drawn");
 	assert!(!pane.app.ui.has_class(field, "markdown"));
@@ -8342,11 +8342,78 @@ fn editor_line_decorations_never_enter_native_copy_or_cursor_offsets() {
 		.view
 		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Copy))
 		.expect("copy applies");
-	assert_eq!(copied.copy.as_deref(), Some(text));
+	assert_eq!(copied.copy.as_ref().map(|c| c.text.as_str()), Some(text));
 	let hints = with_class(&pane, "sf-ed-virt");
 	let last = *hints.last().expect("trailing empty line has virtual text");
 	assert_eq!(pane.app.ui.text_content(last), "empty line hint");
 	assert!(pane.app.ui.rect_now(last).y > pane.app.ui.rect_now(hints[1]).y);
+}
+
+/// omp draws a pasted image as a token whose `decor` range names the
+/// image's blob: copying the token copies the picture, in HTML among the
+/// text, or alone when it is all that is selected.
+#[test]
+fn copying_an_image_token_copies_the_image() {
+	use stencil_encoding::base64::{Engine as _, STANDARD};
+
+	let mut png = Vec::new();
+	stencil_image::encode_png(3, 2, &[stencil_ui::color::Rgba8::new(9, 9, 9, 255); 6], &mut png)
+		.expect("PNG");
+	let (blob, wire) = image_blob(&png, "image/png");
+	let token = "🖼 #1";
+	let token16 = token.encode_utf16().count();
+	let mut pane = Pane::new();
+	pane.screen.feed(&wire);
+	let field = |text: &str, from: usize, blob: &str| {
+		json!({"text": text, "cursor": 0, "decor": [
+			{"from": from, "to": from + token16, "s": "accent strong", "blob": blob},
+		]})
+	};
+	let copy_all = |pane: &mut Pane| {
+		pane
+			.view
+			.edit(&mut pane.app.ui, EditOp::Command(EditCommand::SelectAll))
+			.expect("select all applies");
+		pane
+			.view
+			.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Copy))
+			.and_then(|edited| edited.copy)
+			.expect("copy applies")
+			.clipboard(pane.screen.surfaces())
+	};
+
+	let text = format!("a<b>\n{token} c");
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": field(&text, 5, &blob)},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let mixed = copy_all(&mut pane);
+	assert_eq!(mixed.text.as_deref(), Some(text.as_str()), "the text as drawn");
+	assert!(mixed.image.is_none(), "text around the image: no picture flavor");
+	let html = mixed.html.expect("HTML with the image");
+	let img = format!(r#"<img src="data:image/png;base64,{}""#, STANDARD.encode(&png));
+	assert!(html.contains(&format!("a&lt;b&gt;<br>{img}")), "{html}");
+
+	pane.frame(json!([["set", "ed", field(&format!(" {token}\n"), 1, &blob)]]));
+	pane.sync();
+	let alone = copy_all(&mut pane);
+	assert_eq!(alone.text, None, "the picture alone, so apps paste it");
+	assert_eq!(alone.image.map(|i| (i.width, i.height)), Some((3, 2)));
+	assert!(alone.html.is_some_and(|html| html.contains(&img)));
+
+	let missing = "0".repeat(64);
+	pane.frame(json!([["set", "ed", field(&format!(" {token}\n"), 1, &missing)]]));
+	pane.sync();
+	let gone = copy_all(&mut pane);
+	assert_eq!(
+		gone.text.as_deref(),
+		Some(format!(" {token}\n").as_str()),
+		"a missing blob stays text"
+	);
+	assert!(gone.html.is_none() && gone.image.is_none());
 }
 
 #[test]

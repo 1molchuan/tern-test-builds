@@ -39,7 +39,7 @@ use crate::{
 	surface::{
 		Buffer, Document, Kind, MAX_BLOB, MAX_SHEETS, NamedMedia, ProgramFeatures, ProgramSheet,
 		RelayedBlob, Surface, SurfaceEnv, SurfaceFont, SurfaceId, SurfaceMode, SurfaceState,
-		Surfaces, blob_cache,
+		Surfaces, blob_cache, decor_blobs,
 		wire::{self, APC_LIMIT, Joined, Message},
 	},
 };
@@ -1465,26 +1465,30 @@ pub(super) struct Anchored {
 /// elsewhere (`set`) name ([`named`]).
 #[derive(Default)]
 struct Named<'a> {
-	/// The blob ids of `image` nodes.
+	/// The blob ids of `image` nodes and of editors' `decor` ranges.
 	blobs: Vec<&'a str>,
 	/// The ids of `media` nodes (each names a file).
 	media: Vec<&'a str>,
 }
 
-/// What the `image` and `media` nodes a frame's `ops` add (with their
-/// subtrees) or point elsewhere (`set` of an image's `blob`, a media node's
-/// `path` or `rev`) name; `doc` is the document after the frame.
+/// What the `image`, `media`, `editor` and `input` nodes a frame's `ops` add
+/// (with their subtrees) or point elsewhere (`set` of an image's `blob`, a
+/// field's `decor`, a media node's `path` or `rev`) name; `doc` is the
+/// document after the frame.
 fn named<'a>(ops: &'a [Value], doc: &Document) -> Named<'a> {
 	/// What the nodes of wire subtree `node` name.
 	fn subtree<'a>(node: &'a Value, out: &mut Named<'a>) {
 		let kind = node.get("k").and_then(Value::as_str);
+		let props = node.get("p");
 		if kind == Some(Kind::Image.as_str())
-			&& let Some(blob) = node
-				.get("p")
-				.and_then(|p| p.get("blob"))
-				.and_then(Value::as_str)
+			&& let Some(blob) = props.and_then(|p| p.get("blob")).and_then(Value::as_str)
 		{
 			out.blobs.push(blob);
+		}
+		if (kind == Some(Kind::Editor.as_str()) || kind == Some(Kind::Input.as_str()))
+			&& let Some(props) = props
+		{
+			out.blobs.extend(decor_blobs(props.get("decor")));
 		}
 		if kind == Some(Kind::Media.as_str())
 			&& let Some(id) = node.get("id").and_then(Value::as_str)
@@ -1517,6 +1521,9 @@ fn named<'a>(ops: &'a [Value], doc: &Document) -> Named<'a> {
 				};
 				match doc.get(id).map(|node| node.kind()) {
 					Some(Kind::Image) => out.blobs.extend(props.get("blob").and_then(Value::as_str)),
+					Some(Kind::Editor | Kind::Input) => {
+						out.blobs.extend(decor_blobs(props.get("decor")));
+					},
 					Some(Kind::Media) if props.get("path").is_some() || props.get("rev").is_some() => {
 						out.media.push(id);
 					},

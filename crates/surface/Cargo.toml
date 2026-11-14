@@ -18,7 +18,9 @@ stencil-cache.workspace = true
 stencil-diff.workspace = true
 stencil-image.workspace = true
 stencil-diagram-view.workspace = true
+stencil-encoding.workspace = true
 stencil-highlight.workspace = true
+stencil-input.workspace = true
 stencil-kit.workspace = true
 stencil-markdown-view.workspace = true
 stencil-markdown.workspace = true
@@ -36,7 +38,6 @@ xutf.workspace = true
 [dev-dependencies]
 sha2.workspace = true
 stencil-effects.workspace = true
-stencil-encoding.workspace = true
 # surface-render: the model fences chat fixtures hold.
 stencil-model.workspace = true
 # The product overlay its sheets' --ink-pen comes from in Tern.

@@ -405,6 +405,15 @@ pub struct NamedMedia {
 	pub rev:     Option<String>,
 }
 
+/// The image blobs an editor's or input's `decor` prop's ranges stand for.
+pub(crate) fn decor_blobs(decor: Option<&serde_json::Value>) -> impl Iterator<Item = &str> {
+	decor
+		.and_then(serde_json::Value::as_array)
+		.into_iter()
+		.flatten()
+		.filter_map(|d| d.get("blob")?.as_str())
+}
+
 /// The lowercase hex sha256 of `bytes`: a blob's id.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 	use sha2::Digest as _;
@@ -775,6 +784,7 @@ impl Surfaces {
 				if let Some(blob) = node.prop("blob").and_then(serde_json::Value::as_str) {
 					referenced.insert(blob.to_owned());
 				}
+				referenced.extend(decor_blobs(node.prop("decor")).map(str::to_owned));
 			}
 		}
 		let mut victims: Vec<(u64, String)> = self

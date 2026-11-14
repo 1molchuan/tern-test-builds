@@ -140,6 +140,12 @@ shows, typing, deleting and cut replace it with one `edit`. Everything else
 still reaches `key`: typing and deleting with no selection, ↑ on the first
 line and ↓ on the last, Enter, Tab and Escape.
 
+Copy and cut put the selected text on the clipboard as drawn. A `decor`
+range with a `blob` inside the selection also goes on it as that image: the
+clipboard's HTML holds the text with the image in place of the range (a
+`data:` URL), and a selection of that range alone (spaces aside) copies the
+image itself too, for apps that paste pictures.
+
 On a touch screen (the iPhone app), a finger held in the focused field (not
 `readonly`) is the field's, not the pane's context menu. With `edit` on, the
 hold moves the caret under the finger (unless Tern's selection shows) and
@@ -205,7 +211,7 @@ existing scroll without pinning a particular line. Colors in `decor`,
 | `text` | string | `""` | The text. Primary text: a diff that only appends sends an append op |
 | `cursor` | number (UTF-16) | end of text | Caret position. Clamped to the text |
 | `anchor` | number (UTF-16) or nil | nil | Selection anchor; the selection is `anchor`..`cursor` in either order; none when equal or nil |
-| `decor` | `{ {from, to, s, fx?} }` | `{}` | Decorations: UTF-16 range `from`..`to` styled with span tokens `s` (space-separated, see [Text](text.md)); `fx` a span effect (`shimmer`, `pulse`). Empty ranges are ignored; overlapping entries combine tokens in order. `typo` marks a misspelling |
+| `decor` | `{ {from, to, s, fx?, blob?} }` | `{}` | Decorations: UTF-16 range `from`..`to` styled with span tokens `s` (space-separated, see [Text](text.md)); `fx` a span effect (`shimmer`, `pulse`); `blob` the id of an image blob you sent (as for [`image`](data.md#image)) that the range stands for, such as an attachment drawn as a token: copying the range copies the image ([Native editing](#native-editing-edit-and-undo)). Empty ranges are ignored; overlapping entries combine tokens in order. `typo` marks a misspelling |
 | `ghost` | string | `""` | Inline completion suffix drawn dim right after the caret |
 | `placeholder` | string or spans | `""` | Dim text shown while `text` is empty (and no `ghost`); span tokens style it (`em` for italics). Its plain text is also `aria-placeholder` |
 | `prompt` | spans | none | Spans before the first line (`> `, a shell prompt) |

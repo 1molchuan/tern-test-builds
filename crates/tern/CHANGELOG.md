@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Plugins: keep the wrapper you run omp in, such as `sandbox -k omp`, when a chat comes back after Tern restarts or opens in a fork (`tern.on("reopen")`)
 
+#### omp & agent chats
+
+- **Rich copy and paste in omp's composer**: copying a draft copies its pasted images, not their colored tokens (the image itself when it's all you selected), and pasting from a web page or document keeps its links, lists, formatting and images, over a selection too
+
 ### Fixed
 
 - Empty list items in Markdown (agent replies, documents, notebooks) no longer draw their number or bullet over the next line
