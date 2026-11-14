@@ -635,6 +635,83 @@ fn disc_marker_is_a_blink_symbol() {
 }
 
 #[test]
+fn marker_takes_a_line_in_an_item_without_line_boxes() {
+	// Chrome's numbers for the same page: an item no line box carries the
+	// marker on holds the marker's line, so `1.` never lies over what follows.
+	let mut d = doc(
+		"ol{margin:0 0 11px;padding-left:22px;font-size:15px;line-height:22px}li{margin:0 0 \
+		 4px}.t{display:block}.d{height:10px}.o{overflow:hidden}.pad{padding:5px 0 3px}.q{margin:0 \
+		 0 10px;height:30px}",
+	);
+	let body = d.body();
+	let ol = el(&mut d, body, Tag::Ol, "");
+	let bare = el(&mut d, ol, Tag::Li, "");
+	let wrapped = el(&mut d, ol, Tag::Li, "");
+	el(&mut d, wrapped, Tag::Span, "t");
+	let short = el(&mut d, ol, Tag::Li, "");
+	el(&mut d, short, Tag::Div, "d");
+	let scroll = el(&mut d, ol, Tag::Li, "");
+	el(&mut d, scroll, Tag::Div, "o");
+	let pad = el(&mut d, ol, Tag::Li, "pad");
+	let q = el(&mut d, body, Tag::Div, "q");
+	d.flush();
+	let span = |n| {
+		let [_, y, _, h] = rect(&d, n);
+		[y, h]
+	};
+	assert_eq!(span(bare), [0.0, 22.0], "an empty item");
+	assert_eq!(span(wrapped), [26.0, 22.0], "an empty block inside");
+	assert_eq!(span(short), [52.0, 22.0], "a block shorter than the line");
+	assert_eq!(span(scroll), [78.0, 22.0], "an empty scroll container has no line either");
+	assert_eq!(span(pad), [104.0, 30.0], "between its padding");
+	assert_eq!(span(q), [145.0, 30.0]);
+	let marker = d.children(bare)[0];
+	assert_eq!(d.node(marker).layout.y, 0.0, "on the content box's top");
+}
+
+#[test]
+fn an_oversized_marker_pushes_its_items_text_down() {
+	// Chrome moves the content down rather than let the marker stick out
+	// above the item, into the one before.
+	let mut d = doc(
+		"ol{padding-left:40px;font-size:15px;line-height:22px}li::marker{font-size:40px;line-height:\
+		 normal}",
+	);
+	let body = d.body();
+	let ol = el(&mut d, body, Tag::Ol, "");
+	let li = el(&mut d, ol, Tag::Li, "");
+	d.append_text(li, "x");
+	d.flush();
+	let marker = &d.node(d.children(li)[0]).layout;
+	assert_eq!(marker.y, 0.0, "the marker starts at the content box's top");
+	let own = marker.inline.as_ref().unwrap().paragraph.lines[0].baseline;
+	let ifc = d.node(li).layout.inline.as_ref().unwrap();
+	let text = ifc.origin[1] + ifc.paragraph.lines[0].baseline;
+	assert!((marker.y + own - text).abs() < 0.5, "on the text's baseline: {own} vs {text}");
+	assert!(rect(&d, li)[3] > 22.0, "the item holds the pushed line");
+}
+
+#[test]
+fn an_empty_scroll_container_lends_its_block_no_baseline() {
+	// Chrome: `a`'s baseline is its `x` line under the empty box, not the box's
+	// bottom edge, so `b` lines up with `x`.
+	let mut d = doc(
+		".f{display:flex;align-items:baseline;font-size:15px;line-height:22px}.o{overflow:hidden;\
+		 height:30px}",
+	);
+	let body = d.body();
+	let f = el(&mut d, body, Tag::Div, "f");
+	let a = el(&mut d, f, Tag::Div, "");
+	el(&mut d, a, Tag::Div, "o");
+	let x = el(&mut d, a, Tag::Div, "");
+	d.append_text(x, "x");
+	let b = el(&mut d, f, Tag::Div, "");
+	d.append_text(b, "y");
+	d.flush();
+	assert_eq!(rect(&d, b)[1], 30.0);
+}
+
+#[test]
 fn atomic_inline_boxes_align_on_their_baselines() {
 	let mut d = doc(
 		".p{font-size:14px;line-height:20px}.k{display:inline-flex;align-items:center;height:20px;\

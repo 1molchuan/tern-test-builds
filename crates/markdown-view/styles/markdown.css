@@ -20,6 +20,13 @@
 	li > .li-t {
 		display: block;
 	}
+	/* an empty item keeps a line, whatever its line-height: skins drawing their
+	   bullets as an absolute ::before would otherwise lay them over what follows
+	   (an empty inline-block makes the line box and adds nothing to a copy) */
+	li > .li-t:empty::before {
+		content: '';
+		display: inline-block;
+	}
 	.li-t {
 		> p {
 			margin: 0 0 8px;

@@ -12,8 +12,8 @@ use slotmap::{Key, KeyData};
 use stencil_layout::{
 	self as engine, AlignItems, AvailableSpace, Bfc, BoxKind, BoxSizing, Cache,
 	CollapsibleMarginSet, Dimension, Display, Float, Layout, LayoutInput, LayoutOutput, LayoutTree,
-	LengthAuto, Line, Overflow, Point, Rect, RequestedAxis, ResolveOrZero, RunMode, Size,
-	SizingMode, Style, block, flex, grid, leaf,
+	LengthAuto, Line, MarkerLine, Overflow, Point, Rect, RequestedAxis, ResolveOrZero, RunMode,
+	Size, SizingMode, Style, block, flex, grid, leaf,
 };
 
 use super::{
@@ -117,6 +117,7 @@ impl BoxData {
 		out_of_flow: Vec::new(),
 		cache:       Cache::new(),
 		unrounded:   Layout::ZERO,
+		baseline:    None,
 		stamp:       0,
 		performed:   0,
 		last:        None,
@@ -163,6 +164,9 @@ pub(super) struct BoxData {
 	pub cache:       Cache,
 	/// Unrounded layout written by the algorithms.
 	pub unrounded:   Layout,
+	/// First baseline of the last full layout, from the border box's top:
+	/// where an outside marker sits ([`Tree::place_marker`]).
+	pub baseline:    Option<f32>,
 	/// Pass that last invalidated this node's caches.
 	pub stamp:       u64,
 	/// Pass of the last `PerformLayout` request recorded in `last`, or that
@@ -435,6 +439,9 @@ impl Tree<'_> {
 			output
 		};
 		if let Ref::Node(n) = decode(id) {
+			if inputs.run_mode == RunMode::PerformLayout {
+				self.doc.nodes[n].layout.data.baseline = output.baselines.first;
+			}
 			self.asked(n, &asked, output);
 		}
 		output
@@ -548,7 +555,8 @@ impl Tree<'_> {
 		let flow_root = data.style.display == Display::FlowRoot;
 		match kind {
 			Kind::Hidden => engine::hidden(self, id),
-			Kind::Block | Kind::Group | Kind::Row if has_children => {
+			// An empty list item still holds its marker's line.
+			Kind::Block | Kind::Group | Kind::Row if has_children || self.marker(n).is_some() => {
 				block::layout(self, id, inputs, if flow_root { Bfc::Own } else { bfc })
 			},
 			Kind::Flex if has_children => flex::layout(self, id, inputs),
@@ -1519,33 +1527,20 @@ impl Tree<'_> {
 		}
 	}
 
-	/// First line baseline inside `n`'s border box, if any.
-	fn first_baseline(&self, n: NodeId, depth: u32) -> Option<f32> {
-		let l = &self.doc.nodes[n].layout;
-		if let Some(ifc) = l.inline.iter().chain(&l.anonymous).next()
-			&& let Some(line) = ifc.paragraph.lines.first()
-		{
-			return Some(ifc.origin[1] + line.baseline);
-		}
-		if depth > 8 {
-			return None;
-		}
-		l.data.children.iter().find_map(|&c| match decode(c) {
-			Ref::Node(c)
-				if !self.doc.nodes[c].layout.data.absolute
-					&& !is_float(&self.doc.nodes[c].layout.data) =>
-			{
-				self
-					.first_baseline(c, depth + 1)
-					.map(|b| b + self.doc.nodes[c].layout.y)
-			},
-			_ => None,
-		})
+	/// `item`'s outside `::marker`, placed after its flow.
+	fn marker(&self, item: NodeId) -> Option<NodeId> {
+		let nodes = &self.doc.nodes;
+		let out_of_flow = &nodes[item].layout.data.out_of_flow;
+		out_of_flow
+			.iter()
+			.copied()
+			.find(|&c| nodes[c].layout.data.kind == Kind::Marker)
 	}
 
-	/// Positions an outside `::marker` to the left of the list item's content
-	/// box, on the item's first baseline.
-	fn place_marker(&mut self, item: NodeId, marker: NodeId) {
+	/// `marker`'s text on one line in its style, and the text node holding
+	/// it: what [`Self::place_marker`] draws and block layout makes room for
+	/// ([`LayoutTree::marker_line`]).
+	fn marker_text(&mut self, marker: NodeId) -> (text::Paragraph, NodeId) {
 		let mut content = String::new();
 		let mut span = marker;
 		for &c in &self.doc.nodes[marker].children {
@@ -1557,30 +1552,44 @@ impl Tree<'_> {
 			}
 		}
 		let cs = computed(self.doc, marker);
-		let shape = match cs.keyword(P::ListStyleType) {
-			Some(K::Disc) => Some(SymbolShape::Disc),
-			Some(K::Circle) => Some(SymbolShape::Circle),
-			Some(K::Square) => Some(SymbolShape::Square),
-			_ => None,
-		};
-		if let Some(shape) = shape {
-			self.place_symbol_marker(item, marker, &cs, shape);
-			return;
-		}
 		let mut para = style::paragraph_style(&cs);
 		para.white_space = text::WhiteSpace::Pre;
 		para.ellipsis = false;
 		para.align = text::Align::Left;
 		let items =
 			[text::InlineItem::Text { text: content, style: style::text_style(&cs), span: 0 }];
-		let paragraph = text::layout(&mut self.doc.fonts, &items, None, &para);
+		(text::layout(&mut self.doc.fonts, &items, None, &para), span)
+	}
+
+	/// Where `item`'s outside marker sits: its first baseline, else the
+	/// marker line's baseline at the top of its content box (block layout
+	/// made room for either), given that line's baseline `own`.
+	fn marker_baseline(&self, item: NodeId, own: f32) -> f32 {
+		let il = &self.doc.nodes[item].layout;
+		il.data
+			.baseline
+			.unwrap_or(il.border[0] + il.padding[0] + own)
+	}
+
+	/// Positions an outside `::marker` to the left of the list item's content
+	/// box, on the item's first baseline.
+	fn place_marker(&mut self, item: NodeId, marker: NodeId) {
+		let cs = computed(self.doc, marker);
+		let shape = match cs.keyword(P::ListStyleType) {
+			Some(K::Disc) => Some(SymbolShape::Disc),
+			Some(K::Circle) => Some(SymbolShape::Circle),
+			Some(K::Square) => Some(SymbolShape::Square),
+			_ => None,
+		};
+		let (paragraph, span) = self.marker_text(marker);
+		let own_baseline = paragraph.lines.first().map_or_default(|l| l.baseline);
+		if let Some(shape) = shape {
+			self.place_symbol_marker(item, marker, &cs, shape, own_baseline);
+			return;
+		}
 		let il = &self.doc.nodes[item].layout;
 		let content_left = il.border[3] + il.padding[3];
-		let content_top = il.border[0] + il.padding[0];
-		let own_baseline = paragraph.lines.first().map_or_default(|l| l.baseline);
-		let baseline = self
-			.first_baseline(item, 0)
-			.unwrap_or(content_top + own_baseline);
+		let baseline = self.marker_baseline(item, own_baseline);
 		let (width, height) = (paragraph.width, paragraph.height);
 		let rect = [
 			quantize(content_left - width),
@@ -1615,13 +1624,15 @@ impl Tree<'_> {
 	/// Places a `disc`/`circle`/`square` outside marker like Blink's symbol
 	/// markers (`list_marker.cc`): sized from the integer ascent of the marker's
 	/// primary font, its box `offset + 7 + 1` px left of the padding box
-	/// (`kCMarkerPaddingPx`), its top at the first line's text top.
+	/// (`kCMarkerPaddingPx`), its top at the first line's text top; `own` is
+	/// the baseline of the marker's line ([`Self::marker_baseline`]).
 	fn place_symbol_marker(
 		&mut self,
 		item: NodeId,
 		marker: NodeId,
 		cs: &ComputedStyle,
 		shape: SymbolShape,
+		own: f32,
 	) {
 		let metrics = self.doc.fonts.metrics(&style::text_style(cs));
 		let ascent = metrics.ascent as i32;
@@ -1632,10 +1643,7 @@ impl Tree<'_> {
 		// Measured against Chrome: the marker hangs off the padding box, not the
 		// content box.
 		let padding_left = il.border[3];
-		let content_top = il.border[0] + il.padding[0];
-		let baseline = self
-			.first_baseline(item, 0)
-			.unwrap_or(content_top + metrics.ascent);
+		let baseline = self.marker_baseline(item, own);
 		let rect = [
 			quantize(padding_left - (offset + MARKER_PADDING + 1) as f32),
 			quantize(baseline - ascent as f32),
@@ -1771,6 +1779,16 @@ impl LayoutTree for Tree<'_> {
 
 	fn clear_cache(&mut self, id: engine::NodeId) {
 		self.cache_mut(id).clear();
+	}
+
+	fn marker_line(&mut self, id: engine::NodeId) -> Option<MarkerLine> {
+		let Ref::Node(n) = decode(id) else {
+			return None;
+		};
+		let marker = self.marker(n)?;
+		let (paragraph, _) = self.marker_text(marker);
+		let baseline = paragraph.lines.first().map_or_default(|l| l.baseline);
+		Some(MarkerLine { height: paragraph.height, baseline })
 	}
 }
 

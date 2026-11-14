@@ -3,10 +3,10 @@
 
 use crate::style::{AlignContent, Overflow};
 
-/// The first baseline of a child box as used for baseline alignment and
-/// its container's baseline, given the baseline it reported, its border-box
-/// height and its `overflow-y`. A scroll container's baseline is clamped to
-/// its border box, and synthesized from its bottom edge when it has none
+/// The first baseline of a box as used to align it, given the baseline it
+/// reported, its border-box height and its `overflow-y`. A scroll
+/// container's baseline is clamped to its border box, and synthesized from
+/// its bottom edge when it has none
 /// (<https://github.com/w3c/csswg-drafts/issues/7660>).
 #[inline]
 pub fn child_first_baseline(
@@ -19,6 +19,20 @@ pub fn child_first_baseline(
 	} else {
 		baseline
 	}
+}
+
+/// The first baseline a block container takes from an in-flow child: the
+/// child's own, clamped to its border box when it is a scroll container.
+/// Nothing is synthesized: a child without one contributes none and the
+/// search goes on to the next child (css-align-3 §9.1, as Blink does).
+#[inline]
+pub fn contributed_baseline(
+	baseline: Option<f32>,
+	height: f32,
+	overflow_y: Overflow,
+) -> Option<f32> {
+	let clamp = overflow_y.is_scroll_container();
+	baseline.map(|b| if clamp { b.min(height).max(0.0) } else { b })
 }
 
 /// The positional keyword `alignment` falls back to: distributed keywords

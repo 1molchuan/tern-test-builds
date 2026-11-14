@@ -80,6 +80,11 @@ pub trait LayoutTree {
 	/// nothing).
 	fn clear_cache(&mut self, node: NodeId);
 
+	/// The line `node`'s outside list marker (`::marker`) takes; `None`
+	/// without one. [`crate::block::layout`] keeps the marker inside the
+	/// box's content box ([`MarkerLine`]).
+	fn marker_line(&mut self, node: NodeId) -> Option<MarkerLine>;
+
 	/// The size of `node` in `axis` for the given constraints.
 	#[expect(clippy::too_many_arguments, reason = "a layout request's fields")]
 	fn measure_child_size(
@@ -234,6 +239,20 @@ impl LayoutInput {
 		available_space: Size::MAX_CONTENT,
 		vertical_margins_are_collapsible: Line::FALSE,
 	};
+}
+
+/// The line of a list item's outside marker, as the host lays it out.
+///
+/// Block layout keeps the marker inside the item's content box as Blink
+/// does (`UnpositionedListMarker`): content whose first baseline sits higher
+/// than the marker's moves down to it, and an item without a line box holds
+/// the marker's line at its top (csswg-drafts#2418).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MarkerLine {
+	/// Block size of the line.
+	pub height:   f32,
+	/// The marker's baseline, from the line's top.
+	pub baseline: f32,
 }
 
 /// A box's first and last baselines, from the top of its border box.

@@ -71,8 +71,8 @@ pub use self::{
 		MinTrack, Overflow, Position, Style, TrackSize,
 	},
 	tree::{
-		Baselines, Bfc, CollapsibleMarginSet, Layout, LayoutInput, LayoutOutput, LayoutTree, NodeId,
-		RequestedAxis, RunMode, SizingMode,
+		Baselines, Bfc, CollapsibleMarginSet, Layout, LayoutInput, LayoutOutput, LayoutTree,
+		MarkerLine, NodeId, RequestedAxis, RunMode, SizingMode,
 	},
 };
 

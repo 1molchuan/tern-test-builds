@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Empty list items in Markdown (agent replies, documents, notebooks) no longer draw their number or bullet over the next line
+
 ## 0.9.20
 
 ### Fixed

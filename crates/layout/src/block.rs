@@ -3,7 +3,7 @@
 
 use crate::{
 	absolute::{self, Area, Candidate, StaticPosition},
-	align::{apply_alignment_fallback, child_first_baseline, compute_alignment_offset},
+	align::{apply_alignment_fallback, compute_alignment_offset, contributed_baseline},
 	float::{FloatContext, Floats},
 	geometry::{AbsoluteAxis, Line, Point, Rect, Size},
 	overflow,
@@ -13,8 +13,8 @@ use crate::{
 		LengthAuto, Overflow, Position,
 	},
 	tree::{
-		Baselines, Bfc, CollapsibleMarginSet, Layout, LayoutInput, LayoutOutput, LayoutTree, NodeId,
-		RequestedAxis, RunMode, SizingMode,
+		Baselines, Bfc, CollapsibleMarginSet, Layout, LayoutInput, LayoutOutput, LayoutTree,
+		MarkerLine, NodeId, RequestedAxis, RunMode, SizingMode,
 	},
 };
 
@@ -325,6 +325,7 @@ fn inner(
 	let resolved_padding = raw_padding.resolve_or_zero(Some(percentage_resolution_width), calc);
 	let resolved_border = raw_border.resolve_or_zero(Some(percentage_resolution_width), calc);
 	let resolved_content_box_inset = resolved_padding + resolved_border;
+	let marker = tree.marker_line(node);
 	let (
 		mut inflow_overflow_rect,
 		intrinsic_outer_height,
@@ -342,12 +343,21 @@ fn inner(
 		justify_items,
 		own_margins_collapse_with_children,
 		is_scroll_container,
+		marker,
 		&mut floats,
 	);
 	// The root of a block formatting context contains its floats (CSS 2.1
 	// §10.6.7); another block's height leaves them out.
 	let intrinsic_outer_height = match floats.bottom().filter(|_| is_bfc_root) {
 		Some(bottom) => intrinsic_outer_height.max(bottom + resolved_content_box_inset.bottom),
+		None => intrinsic_outer_height,
+	};
+	// An outside list marker with no line box to sit on takes a line of its
+	// own at the content box's top (Blink's `AddToBoxWithoutLineBoxes`).
+	let intrinsic_outer_height = match marker.filter(|_| first_baseline.is_none()) {
+		Some(line) => {
+			intrinsic_outer_height.max(resolved_content_box_inset.vertical_axis_sum() + line.height)
+		},
 		None => intrinsic_outer_height,
 	};
 
@@ -703,7 +713,9 @@ fn determine_content_based_container_width(
 /// `final_layout`); returns the in-flow scrollable overflow, the content
 /// height, the margins collapsing through the top and bottom edges, and the
 /// first baseline. Floated children are placed among `floats`, the floats of
-/// the block formatting context seen from this box.
+/// the block formatting context seen from this box; the child carrying the
+/// first baseline moves down until an outside `marker` on it stays inside
+/// the content box.
 #[expect(clippy::too_many_arguments, reason = "the container's resolved geometry")]
 #[expect(clippy::too_many_lines, reason = "one pass over the children, as in CSS 2 §10")]
 fn perform_final_layout_on_in_flow_children(
@@ -717,6 +729,7 @@ fn perform_final_layout_on_in_flow_children(
 	justify_items: AlignItems,
 	own_margins_collapse_with_children: Line<bool>,
 	is_scroll_container: bool,
+	marker: Option<MarkerLine>,
 	floats: &mut Floats<'_>,
 ) -> (Rect<f32>, f32, CollapsibleMarginSet, CollapsibleMarginSet, Option<f32>) {
 	// Resolve container_inner_width for sizing child nodes using initial
@@ -951,14 +964,22 @@ fn perform_final_layout_on_in_flow_children(
 
 		// A block container's first baseline is the first baseline of its first
 		// in-flow child that has one. The child's relative offset does not
-		// affect it.
-		if first_baseline.is_none() {
-			let child_baseline = child_first_baseline(
+		// affect it. A list item's marker sits on it: content whose baseline is
+		// higher than the marker's moves down rather than the marker sticking
+		// out above the item (Blink's `UnpositionedListMarker::AddToBox`).
+		if first_baseline.is_none()
+			&& let Some(baseline) = contributed_baseline(
 				item_layout.baselines.first,
 				item_layout.size.height,
 				item.overflow.y,
-			);
-			first_baseline = child_baseline.map(|baseline| location.y - inset_offset.y + baseline);
+			) {
+			let mut at = location.y - inset_offset.y + baseline;
+			if let Some(marker) = marker {
+				let push = (resolved_content_box_inset.top + marker.baseline - at).max(0.0);
+				location.y += push;
+				at += push;
+			}
+			first_baseline = Some(at);
 		}
 
 		// Held back so that `align-content` can shift `location.y` before the

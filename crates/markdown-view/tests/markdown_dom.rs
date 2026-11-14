@@ -507,6 +507,27 @@ fn deep_inline_math_pushes_the_next_line_down() {
 }
 
 #[test]
+fn an_empty_item_keeps_a_line_under_before_bullets() {
+	// A skin drawing bullets as an absolute `::before` (omp's Console and
+	// Spine) has no marker to make room for: the item's own line must.
+	let (mut app, md) = mount("- first\n-\n- third");
+	let errors = app.ui.add_sheet(
+		"bullets.css",
+		".md ul{list-style:none}.md li{position:relative}.md \
+		 li::before{content:'-';position:absolute;left:0;top:0}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	app.ui.update(0.0);
+	let ui = &mut app.ui;
+	let [first, empty, third] = with_class(ui, md, "li-t")[..] else {
+		panic!("three items")
+	};
+	let (f, e, t) = (ui.rect(first), ui.rect(empty), ui.rect(third));
+	assert_eq!(e.h, f.h, "the empty item is a line tall");
+	assert!(t.y >= e.y + e.h, "third at {} under the empty item's line ending {}", t.y, e.y + e.h);
+}
+
+#[test]
 fn extensions_render_their_documented_markup() {
 	let src = "\
 3. three\n4. four\n\n- loose one\n\n- loose two\n\nColor #1e90ff and `#ff000080`.\n\n![a \
