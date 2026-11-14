@@ -15,13 +15,13 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- A hidden sidebar now slides out under the top bar in the Tiles layout, instead of leaving a dark square over the bar's left end
-- Pasting or dropping files into omp on a remote Windows host, and clicking file links in its panes, no longer fails on a path with the pane's folder put in front of it
+- Tiles: a hidden sidebar no longer leaves a dark square over the top bar
+- Pasting, dropping and file links in omp on a remote Windows host no longer fail
 
 #### omp & agent chats
 
-- The chat no longer shows through omp's /settings window; it sits on frosted glass like Tern's own Settings
-- omp's /settings window lists its pages by name in the Console and Spine chat styles, instead of a cramped column of icons and counts
+- omp's /settings window sits on frosted glass
+- omp's /settings lists pages by name in Console and Spine styles
 
 ## 0.9.19
 
