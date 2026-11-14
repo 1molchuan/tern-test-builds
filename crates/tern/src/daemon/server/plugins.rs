@@ -21,12 +21,12 @@ use serde_json::Value;
 use stencil_plugins::clock::Clock;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use stencil_plugins::host::{
-	BlockLaunch, HostEvent, Origin, Out, PaneInfo, Runtime, SpawnSpec, Target,
+	BlockLaunch, HostEvent, Origin, Out, PaneInfo, Reopening, Runtime, SpawnSpec, Target,
 };
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use stencil_term::{Inbox, Screen, Terminal, surface::SurfaceId};
 
-use super::{Daemon, Identity, Note, PluginLaunch, Reply, Spawn};
+use super::{Daemon, Identity, Note, PluginLaunch, Reply, Spawn, state::Opening};
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use super::{Pane, attention::Attention, expand_home, replay::Replay};
 use crate::settings::Settings;
@@ -256,6 +256,44 @@ impl Daemon {
 		}
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		let _ = (program, args, cwd, env);
+	}
+
+	/// What the plugins' `reopen` filters open `opening` with in place of
+	/// its command: the chat pane `pane` ran in `shell` (empty: this
+	/// machine's), opening in `cwd`, its shell running command line `line`.
+	/// `None` keeps Tern's command (and without plugins).
+	pub(super) fn filter_reopen(
+		&self,
+		pane: u64,
+		cwd: &str,
+		shell: &str,
+		line: Option<&str>,
+		opening: Opening<'_>,
+	) -> Option<String> {
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		if let Some(plugins) = &self.plugins {
+			let shell = if shell.is_empty() {
+				profile::shell()
+			} else {
+				shell
+			};
+			let mut reopening = Reopening {
+				pane,
+				cwd: cwd.to_owned(),
+				shell: shell.to_owned(),
+				agent: opening.handle.agent(),
+				session: opening.handle.text().to_owned(),
+				how: opening.reopen.name(),
+				command: opening.command.to_owned(),
+				line: line.map(str::to_owned),
+			};
+			plugins.filter_reopen(&mut reopening);
+			return (reopening.command != opening.command).then_some(reopening.command);
+		}
+		#[cfg(any(target_os = "ios", target_os = "android"))]
+		let _ =
+			(pane, cwd, shell, line, opening.handle.agent(), opening.reopen.name(), opening.command);
+		None
 	}
 
 	/// Tells the plugins' hooks pane `pane`'s `hook`.

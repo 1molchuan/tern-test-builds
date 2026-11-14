@@ -101,7 +101,7 @@ plugin) or from a handler.
 | `tern.block.define: <id>: unknown font "<x>" (mono, sans)` | `font` is neither `"sans"` nor `"mono"` |
 | `tern.lens.define: lens "<id>" is not declared in plugin.toml` | Declare the lens in a `[[lenses]]` table first |
 | ``tern.lens.define: <id>: `<open\|line\|finish\|view>` must be a function`` | A required handler is missing or not a function |
-| `tern.on: unknown host event "<name>" (spawn, command_started, command_finished, cwd, title, pane_exited, process_exit, unload)` | A name the host context doesn't deliver ([Events](events.md#host-events)) |
+| `tern.on: unknown host event "<name>" (spawn, reopen, command_started, command_finished, cwd, title, pane_exited, process_exit, unload)` | A name the host context doesn't deliver ([Events](events.md#host-events)) |
 | ``tern.on: unknown window event `<name>` `` | A name the window context doesn't deliver ([Events](events.md#window-events)) |
 | ``tern.command: bad id `<id>` (letters, digits, `_` and `-`; not `bind`)`` | |
 | `tern.bind: the action is a name or a function` | The second argument is neither |
@@ -125,6 +125,8 @@ hook name.
 | --- | --- | --- |
 | `view: expected {main?, dock?, layer?}, got <value>` and the node errors listed under [View model](api-host.md#view-model) | `<block>.view` | The block view is malformed; the last good view stays |
 | `spawn must return a spec table or nil, got <type>` | `spawn` | The filter returned a string, number or boolean; its result is ignored |
+| `reopen must return a command line or nil, got <type>` | `reopen` | The filter returned a table, number or boolean; Tern's command stays |
+| `reopen must return a non-blank command line without control characters` | `reopen` | The filter returned a blank string or one with a newline; Tern's command stays |
 | `a route returns a decision table or nil` | `route.open`, `route.link` | |
 | `a route decision sets block, url, path or handled = true` | `route.open`, `route.link` | A table with none of the decision keys |
 | ``a route decision has an unknown how `<how>` `` | `route.open`, `route.link` | `how` is not `default`, `beside`, `below`, `split`, `tab`, `replace`, `over`, `preview` or `glimpse` |
@@ -192,6 +194,7 @@ These go to the log at warn level and never toast:
 | Message | Meaning |
 | --- | --- |
 | `plugin spawn filter took over 50 ms; skipped` | A plugin's `spawn` answer came too late and was discarded |
+| `plugin reopen filter took over 50 ms; skipped` | A plugin's `reopen` answer came too late and was discarded |
 | `plugin keeps re-rendering; requests dropped` | `cx` requests were still queued after 8 rounds (a `view` that calls `cx:render`) |
 | `plugin hook exceeded its budget; paused` | A budget trip (also toasted, once), with `paused_ms` |
 | `plugin hook resumed after its pause` | The pause of a hook that tripped ended |

@@ -22,7 +22,7 @@ use std::{
 	collections::{BTreeMap, HashMap, VecDeque},
 	sync::{
 		Arc,
-		atomic::{AtomicBool, AtomicU64, Ordering},
+		atomic::{AtomicU8, AtomicU64, Ordering},
 	},
 	thread::JoinHandle,
 	time::Duration,
@@ -50,8 +50,8 @@ use crate::{
 
 mod worker;
 
-/// Longest the daemon waits for one plugin's `spawn` filter.
-const SPAWN_WAIT: Duration = Duration::from_millis(50);
+/// Longest the daemon waits for one plugin's `spawn` or `reopen` filter.
+const FILTER_WAIT: Duration = Duration::from_millis(50);
 /// Longest a reload waits for a retiring worker to let go of its blocks.
 const RETIRE_WAIT: Duration = Duration::from_secs(3);
 /// Longest [`Runtime::quiet`] waits for one worker to answer.
@@ -176,6 +176,35 @@ pub struct SpawnSpec {
 	pub cwd:     Option<String>,
 	/// Variables set on top of the pane's environment, in order.
 	pub env:     Vec<(String, String)>,
+}
+
+/// A chat session a pane is about to open again, as the `reopen` hook
+/// filters it.
+///
+/// The daemon relaunches or types `command`, then the flag (`--resume`,
+/// `--restore`, `--fork`) and the session, so a plugin can keep a wrapper
+/// (`sandbox -k omp`) Tern cannot know of.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reopening {
+	/// The pane that ran the chat: the pane a restart starts again, or the
+	/// pane a fork copies.
+	pub pane:    u64,
+	/// Where it opens.
+	pub cwd:     String,
+	/// The pane's shell, whose command line `command` goes into.
+	pub shell:   String,
+	/// The chat: `omp`, or `acp` for a `tern acp` chat.
+	pub agent:   &'static str,
+	/// An omp's session file, or a `tern acp` chat's `<agent>:<session>`.
+	pub session: String,
+	/// How it opens: `resume`, `restore` or `fork`.
+	pub how:     &'static str,
+	/// What runs before the flag and the session (`omp`); the filters'
+	/// result.
+	pub command: String,
+	/// The command line the pane's shell was running (`sandbox -k omp`),
+	/// when known.
+	pub line:    Option<String>,
 }
 
 /// What a lens block keeps, for re-running its lens on a worker that never
@@ -368,6 +397,65 @@ pub enum In {
 		/// Where the result goes.
 		reply: Sender<SpawnSpec>,
 	},
+	/// Run the `reopen` filters on `reopening`; the filtered one comes back
+	/// on `reply`.
+	Reopen {
+		/// The session about to open again.
+		reopening: Reopening,
+		/// Where the result goes.
+		reply:     Sender<Reopening>,
+	},
+}
+
+/// A `tern.on` hook the owner waits for, whose handlers return what it
+/// goes on with ([`Runtime::filter_spawn`], [`Runtime::filter_reopen`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Filter {
+	/// `spawn`: a shell pane about to start.
+	Spawn,
+	/// `reopen`: a chat session about to open again.
+	Reopen,
+}
+
+impl Filter {
+	/// The filter hook `name` names, if it is one.
+	fn named(name: &str) -> Option<Self> {
+		match name {
+			"spawn" => Some(Self::Spawn),
+			"reopen" => Some(Self::Reopen),
+			_ => None,
+		}
+	}
+
+	/// Its hook name.
+	const fn name(self) -> &'static str {
+		match self {
+			Self::Spawn => "spawn",
+			Self::Reopen => "reopen",
+		}
+	}
+
+	/// Its bit in [`Filters`].
+	const fn bit(self) -> u8 {
+		1 << self as u8
+	}
+}
+
+/// The filters a plugin registered handlers for, set from its worker as it
+/// does, so the owner asks only plugins that filter.
+#[derive(Debug, Default)]
+struct Filters(AtomicU8);
+
+impl Filters {
+	/// Notes a handler for `filter`.
+	fn add(&self, filter: Filter) {
+		self.0.fetch_or(filter.bit(), Ordering::Release);
+	}
+
+	/// Whether a handler for `filter` exists.
+	fn has(&self, filter: Filter) -> bool {
+		self.0.load(Ordering::Acquire) & filter.bit() != 0
+	}
 }
 
 /// What workers ask of the runtime's owner.
@@ -649,13 +737,13 @@ impl Shared {
 /// A worker thread and how to reach it.
 struct Worker {
 	/// Its plugin.
-	id:     String,
+	id:      String,
 	/// Its channel.
-	tx:     Sender<Msg>,
-	/// Whether it registered a `spawn` hook.
-	spawn:  Arc<AtomicBool>,
+	tx:      Sender<Msg>,
+	/// The filters it registered.
+	filters: Arc<Filters>,
 	/// The thread.
-	thread: Option<JoinHandle<()>>,
+	thread:  Option<JoinHandle<()>>,
 }
 
 impl Worker {
@@ -781,10 +869,10 @@ impl Runtime {
 		let mut routes = HashMap::new();
 		for (at, spawned) in starting {
 			let mut worker = Worker {
-				id:     entries[at].id.clone(),
-				tx:     spawned.tx,
-				spawn:  spawned.spawn,
-				thread: Some(spawned.thread),
+				id:      entries[at].id.clone(),
+				tx:      spawned.tx,
+				filters: spawned.filters,
+				thread:  Some(spawned.thread),
 			};
 			match spawned.loaded.recv() {
 				Ok(Ok(vm_jit)) => {
@@ -928,10 +1016,10 @@ impl Runtime {
 			},
 		};
 		let mut worker = Worker {
-			id:     entry.id.clone(),
-			tx:     spawned.tx,
-			spawn:  spawned.spawn,
-			thread: Some(spawned.thread),
+			id:      entry.id.clone(),
+			tx:      spawned.tx,
+			filters: spawned.filters,
+			thread:  Some(spawned.thread),
 		};
 		match spawned.loaded.recv() {
 			Ok(Ok(jit)) => (entry, Some((worker, jit))),
@@ -1115,20 +1203,37 @@ impl Runtime {
 	/// Runs each plugin's `spawn` filter on `spec`, in id order, waiting at
 	/// most 50 ms for each; a filter that takes longer is left out.
 	pub fn filter_spawn(&self, spec: &mut SpawnSpec) {
-		for worker in self
-			.workers
-			.iter()
-			.filter(|w| w.spawn.load(Ordering::Acquire))
-		{
+		self.filter(Filter::Spawn, spec, |spec, reply| In::Spawn { spec, reply });
+	}
+
+	/// Runs each plugin's `reopen` filter on `reopening`, in id order,
+	/// waiting at most 50 ms for each; a filter that takes longer is left
+	/// out.
+	pub fn filter_reopen(&self, reopening: &mut Reopening) {
+		self.filter(Filter::Reopen, reopening, |reopening, reply| In::Reopen { reopening, reply });
+	}
+
+	/// Hands `value` to each plugin's `filter`, in id order, through the
+	/// `request` it makes, each seeing the result before it; an answer
+	/// later than [`FILTER_WAIT`] is left out.
+	fn filter<T: Clone>(&self, filter: Filter, value: &mut T, request: fn(T, Sender<T>) -> In) {
+		for worker in self.workers.iter().filter(|w| w.filters.has(filter)) {
 			let (reply, answer) = flume::bounded(1);
-			let request = Msg::In(In::Spawn { spec: spec.clone(), reply });
-			if worker.tx.send(request).is_err() {
+			if worker
+				.tx
+				.send(Msg::In(request(value.clone(), reply)))
+				.is_err()
+			{
 				continue;
 			}
-			match answer.recv_timeout(SPAWN_WAIT) {
-				Ok(filtered) => *spec = filtered,
+			match answer.recv_timeout(FILTER_WAIT) {
+				Ok(filtered) => *value = filtered,
 				Err(RecvTimeoutError::Timeout) => {
-					tracing::warn!(plugin = worker.id, "plugin spawn filter took over 50 ms; skipped");
+					tracing::warn!(
+						plugin = worker.id,
+						"plugin {} filter took over 50 ms; skipped",
+						filter.name()
+					);
 				},
 				Err(RecvTimeoutError::Disconnected) => {},
 			}

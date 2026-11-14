@@ -17,10 +17,7 @@ use std::{
 	collections::HashMap,
 	path::PathBuf,
 	rc::Rc,
-	sync::{
-		Arc,
-		atomic::{AtomicBool, Ordering},
-	},
+	sync::Arc,
 	thread::JoinHandle,
 	time::{Duration, Instant},
 };
@@ -38,7 +35,8 @@ use stencil_thread::{Builder, Qos, Wake};
 use tern_sdk::reconcile::Doc;
 
 use super::{
-	HostEvent, In, LensRun, LensSeed, Msg, Origin, Out, PaneInfo, Shared, SpawnSpec, Target,
+	Filter, Filters, HostEvent, In, LensRun, LensSeed, Msg, Origin, Out, PaneInfo, Reopening,
+	Shared, SpawnSpec, Target,
 };
 use crate::{
 	api::json::{from_json, to_json},
@@ -62,8 +60,9 @@ const RENDER: Duration = Duration::from_millis(4);
 /// calling `cx:render` would loop forever).
 const QUEUE_ROUNDS: usize = 8;
 /// Hooks `tern.on` accepts in the host context.
-const HOOKS: [&str; 8] = [
+const HOOKS: [&str; 9] = [
 	"spawn",
+	"reopen",
 	"command_started",
 	"command_finished",
 	"cwd",
@@ -80,13 +79,13 @@ const USER_EVENTS: [&str; 8] =
 /// A started worker thread.
 pub(super) struct Spawned {
 	/// Its channel.
-	pub(super) tx:     Sender<Msg>,
-	/// Whether it registered a `spawn` hook.
-	pub(super) spawn:  Arc<AtomicBool>,
+	pub(super) tx:      Sender<Msg>,
+	/// The filters it registered.
+	pub(super) filters: Arc<Filters>,
 	/// The thread.
-	pub(super) thread: JoinHandle<()>,
+	pub(super) thread:  JoinHandle<()>,
 	/// Whether it loaded (with native codegen), or why not.
-	pub(super) loaded: Receiver<Result<bool, String>>,
+	pub(super) loaded:  Receiver<Result<bool, String>>,
 }
 
 /// Starts the worker of `package`, its data in `data`, its processes
@@ -102,9 +101,9 @@ pub(super) fn spawn(
 ) -> Result<Spawned, String> {
 	let (tx, rx) = flume::unbounded();
 	let (report, loaded) = flume::bounded(1);
-	let spawn = Arc::new(AtomicBool::new(false));
+	let filters = Arc::<Filters>::default();
 	let poke = tx.clone();
-	let flag = Arc::clone(&spawn);
+	let flag = Arc::clone(&filters);
 	let thread = Builder::new(format!("plugin {}", package.id()), Qos::User)
 		.spawn(move || {
 			let wake = Wake::new(move || {
@@ -122,7 +121,7 @@ pub(super) fn spawn(
 			}
 		})
 		.map_err(|e| format!("cannot start the plugin's worker: {e}"))?;
-	Ok(Spawned { tx, spawn, thread, loaded })
+	Ok(Spawned { tx, filters, thread, loaded })
 }
 
 /// A request from Lua, applied after the call that made it.
@@ -168,8 +167,8 @@ struct HostState {
 	queue:           RefCell<Vec<Cmd>>,
 	/// The window whose input the worker is handling now.
 	origin:          RefCell<Option<Origin>>,
-	/// Set once a `spawn` hook exists.
-	spawn:           Arc<AtomicBool>,
+	/// The filters handlers exist for.
+	filters:         Arc<Filters>,
 	/// What `tern.pane.list()` returns.
 	panes:           Arc<RwLock<Vec<PaneInfo>>>,
 	/// `tern.chrome.widget` widgets, in registration order.
@@ -256,8 +255,8 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 					HOOKS.join(", ")
 				)));
 			}
-			if name == "spawn" {
-				h.spawn.store(true, Ordering::Release);
+			if let Some(filter) = Filter::named(&name) {
+				h.filters.add(filter);
 			}
 			h.hooks.borrow_mut().push((name, f));
 			Ok(())
@@ -609,7 +608,7 @@ impl Worker {
 		data: PathBuf,
 		shared: Shared,
 		wake: Wake,
-		spawn: Arc<AtomicBool>,
+		filters: Arc<Filters>,
 		children: &Children,
 	) -> Result<Self, String> {
 		let member = shared.clock.join(wake.clone());
@@ -631,7 +630,7 @@ impl Worker {
 			hooks: RefCell::default(),
 			queue: RefCell::default(),
 			origin: RefCell::default(),
-			spawn,
+			filters,
 			panes: Arc::clone(&shared.panes),
 			widgets: RefCell::default(),
 			widgets_due: Cell::new(false),
@@ -918,6 +917,7 @@ impl Worker {
 			},
 			In::Hook(event) => self.hook(&event),
 			In::Spawn { spec, reply } => self.spawn(spec, &reply),
+			In::Reopen { reopening, reply } => self.reopen(reopening, &reply),
 		}
 	}
 
@@ -1407,6 +1407,38 @@ impl Worker {
 		let _ = reply.send(spec);
 	}
 
+	/// Runs the `reopen` filters on `reopening` and replies with the result:
+	/// a non-blank one-line string replaces its `command`.
+	fn reopen(&self, mut reopening: Reopening, reply: &Sender<Reopening>) {
+		let target = Target::Pane(reopening.pane);
+		for f in self.host.handlers("reopen") {
+			let Ok(table) = reopening_table(self.vm.lua(), &reopening) else {
+				break;
+			};
+			match self.call::<Value>("reopen", target.clone(), &f, table) {
+				Some(Value::String(s)) => match s.to_str() {
+					Ok(command)
+						if !command.trim().is_empty() && !command.chars().any(char::is_control) =>
+					{
+						command.clone_into(&mut reopening.command);
+					},
+					_ => self.bad_value(
+						"reopen",
+						"reopen must return a non-blank command line without control characters",
+						target.clone(),
+					),
+				},
+				Some(Value::Nil) | None => {},
+				Some(other) => self.bad_value(
+					"reopen",
+					&format!("reopen must return a command line or nil, got {}", other.type_name()),
+					target.clone(),
+				),
+			}
+		}
+		let _ = reply.send(reopening);
+	}
+
 	/// Renders the widgets when due, then applies queued `cx` requests
 	/// (render failures among them), and hands the step's outputs over.
 	fn flush(&mut self) {
@@ -1574,6 +1606,20 @@ fn spec_table(lua: &Lua, spec: &SpawnSpec) -> mlua::Result<Table> {
 		env.set(k.as_str(), v.as_str())?;
 	}
 	t.set("env", env)?;
+	Ok(t)
+}
+
+/// `reopening` as `{pane, cwd, shell, agent, session, how, command, line?}`.
+fn reopening_table(lua: &Lua, reopening: &Reopening) -> mlua::Result<Table> {
+	let t = lua.create_table()?;
+	t.set("pane", reopening.pane)?;
+	t.set("cwd", reopening.cwd.as_str())?;
+	t.set("shell", reopening.shell.as_str())?;
+	t.set("agent", reopening.agent)?;
+	t.set("session", reopening.session.as_str())?;
+	t.set("how", reopening.how)?;
+	t.set("command", reopening.command.as_str())?;
+	t.set("line", reopening.line.as_deref())?;
 	Ok(t)
 }
 

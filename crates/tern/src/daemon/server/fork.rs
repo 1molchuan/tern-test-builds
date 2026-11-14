@@ -12,7 +12,7 @@
 use super::{
 	Daemon, Note, Spawn,
 	json::{self, ForkError},
-	state::{self, Handle, Reopen},
+	state::{self, Handle, Opening, Reopen},
 };
 use crate::{
 	layout::Axis,
@@ -71,8 +71,13 @@ impl Daemon {
 			.transpose()?
 			// Only a `tern acp` chat takes one.
 			.filter(|_| matches!(handle, Handle::Acp(_)));
+		let filter = |opening: Opening<'_>| {
+			let line = source.running.as_ref().map(|(line, _)| line.as_str());
+			let cwd = source.dir().to_string_lossy();
+			self.filter_reopen(block, &cwd, &source.program, line, opening)
+		};
 		let (args, typed) = if let Some(mut args) =
-			state::relaunch(&source.program, &source.args, Some(handle), Reopen::Fork)
+			state::relaunch(&source.program, &source.args, Some(handle), Reopen::Fork, filter)
 		{
 			if let Some(token) = handoff
 				&& let Some(at) = args.iter().position(|arg| arg == "-c")
@@ -83,8 +88,9 @@ impl Daemon {
 			(args, None)
 		} else {
 			let args = profile::login_args(&source.program);
-			let mut typed = state::typed_reopen(&source.program, &args, Some(handle), Reopen::Fork)
-				.ok_or(ForkError::Unsupported("Tern cannot hand a session to this shell"))?;
+			let mut typed =
+				state::typed_reopen(&source.program, &args, Some(handle), Reopen::Fork, filter)
+					.ok_or(ForkError::Unsupported("Tern cannot hand a session to this shell"))?;
 			if let Some(token) = handoff {
 				state::hand_over(&mut typed, token);
 			}

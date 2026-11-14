@@ -79,7 +79,7 @@ use super::{
 	identity::{IDENTITY_ENV, Identity, PANE_ENV, PANE_SOCKET_ENV, WINDOW_KEY_ENV},
 	json, process,
 	relay::Relay,
-	state::{self, Handle, Reopen, Store},
+	state::{self, Handle, Opening, Reopen, Store},
 	tmux,
 	transport::{self, Claim, Listener},
 	wire::{
@@ -2330,18 +2330,23 @@ impl Daemon {
 		});
 		let handle = handle.as_ref();
 		let reopen = handle.map_or(Reopen::Resume, Handle::reopen);
-		let relaunch = state::relaunch(&pane.program, &pane.args, handle, reopen).or_else(|| {
-			pane
-				.exited
-				.is_none()
-				.then(|| state::rerun(&pane.program, &pane.args))
-				.flatten()
-		});
+		let filter = |opening: Opening<'_>| {
+			let line = pane.command.as_deref();
+			self.filter_reopen(pane.pane, &pane.cwd, &pane.program, line, opening)
+		};
+		let relaunch =
+			state::relaunch(&pane.program, &pane.args, handle, reopen, filter).or_else(|| {
+				pane
+					.exited
+					.is_none()
+					.then(|| state::rerun(&pane.program, &pane.args))
+					.flatten()
+			});
 		let relaunched = relaunch.is_some();
 		let args = relaunch.unwrap_or_else(|| profile::login_args(&pane.program));
 		let typed = (pane.cut_off || seed.as_ref().is_some_and(|s| s.running))
 			.then(|| {
-				state::typed_reopen(&pane.program, &pane.args, handle, reopen)
+				state::typed_reopen(&pane.program, &pane.args, handle, reopen, filter)
 					.or_else(|| state::typed_rerun(&pane.args, pane.command.as_deref()))
 			})
 			.flatten();

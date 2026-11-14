@@ -308,6 +308,72 @@ fn spawn_filters_and_hooks() {
 	assert_eq!(stored["last"], json!({"line": "false", "status": 1}));
 }
 
+/// `reopening`'s command once a `reopen` filter changes it (see
+/// [`filtered`] for why it asks again).
+fn reopened(rt: &Runtime, reopening: &Reopening) -> String {
+	let until = Instant::now() + Duration::from_secs(10);
+	loop {
+		let mut out = reopening.clone();
+		rt.filter_reopen(&mut out);
+		if out.command != reopening.command {
+			return out.command;
+		}
+		assert!(Instant::now() < until, "no reopen filter answered: {reopening:?}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+#[test]
+fn a_reopen_filter_wraps_the_command_and_multiline_results_are_refused() {
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	plugin(
+		&plugins,
+		"sandbox",
+		"",
+		r#"
+		tern.on("reopen", function(ev)
+			if ev.how == "fork" then
+				return "sandbox\n" .. ev.command
+			end
+			local wrapper = ev.line and string.match(ev.line, "^(sandbox %-[kp]) ")
+			if wrapper and ev.agent == "omp" then
+				return wrapper .. " " .. ev.command
+			end
+			return nil
+		end)
+		"#,
+	);
+	let rt = runtime(&plugins, &tmp.path().join("data"));
+	ready(&rt, "sandbox");
+	let crashed = Reopening {
+		pane:    3,
+		cwd:     "/work".into(),
+		shell:   "/bin/zsh".into(),
+		agent:   "omp",
+		session: "/home/u/.omp/s.jsonl".into(),
+		how:     "restore",
+		command: "omp".into(),
+		line:    Some("sandbox -k omp --model x".into()),
+	};
+	assert_eq!(reopened(&rt, &crashed), "sandbox -k omp");
+
+	let mut forked = Reopening { how: "fork", ..crashed };
+	rt.filter_reopen(&mut forked);
+	assert_eq!(forked.command, "omp");
+	let outs = collect(&rt, Duration::from_secs(5), |o| !toasts(o).is_empty());
+	let [Effect::Toast { text, sub, .. }] = toasts(&outs)[..] else {
+		panic!("{outs:?}");
+	};
+	assert_eq!(text, "Plugin sandbox: reopen failed");
+	assert!(
+		sub.as_deref()
+			.is_some_and(|s| s.contains("control characters")),
+		"{sub:?}"
+	);
+	assert!(matches!(outs[0], Out::Effects { to: Target::Pane(3), .. }));
+}
+
 fn plugin(root: &Path, id: &str, extra: &str, host: &str) {
 	let dir = root.join(id);
 	fs::create_dir_all(&dir).unwrap();

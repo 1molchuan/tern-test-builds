@@ -539,6 +539,7 @@ different plugins run concurrently and in no defined order.
 | Event | Handler | Payload |
 | --- | --- | --- |
 | `spawn` | `(spec: SpawnSpec) -> SpawnSpec?` | See below |
+| `reopen` | `(ev: ReopenEvent) -> string?` | See below |
 | `command_started` | `(ev, cx: EffectCx)` | `{pane, line, cwd?}` |
 | `command_finished` | `(ev, cx: EffectCx)` | `{pane, line, status, took_ms}` |
 | `cwd` | `(ev, cx: EffectCx)` | `{pane, path}` |
@@ -547,8 +548,9 @@ different plugins run concurrently and in no defined order.
 | `process_exit` | `(ev, cx: EffectCx)` | `{pid, status, stdout, stderr, timed_out}` |
 | `unload` | `(cx: EffectCx)` | None |
 
-Raises `tern.on: unknown host event "<name>" (spawn, command_started,
-command_finished, cwd, title, pane_exited, process_exit, unload)`.
+Raises `tern.on: unknown host event "<name>" (spawn, reopen,
+command_started, command_finished, cwd, title, pane_exited, process_exit,
+unload)`.
 
 The hook name of each handler is the event name. [Events](events.md#host-events)
 gives each event's fields and when it fires.
@@ -601,6 +603,61 @@ are toasted to every window.
 tern.on("spawn", function(spec)
 	spec.env.EDITOR = "nvim"
 	return spec
+end)
+```
+
+### The reopen filter
+
+```lua
+type ReopenEvent = {
+	pane: number,
+	cwd: string,
+	shell: string,
+	agent: "omp" | "acp",
+	session: string,
+	how: "resume" | "restore" | "fork",
+	command: string,
+	line: string?,
+}
+```
+
+A `reopen` handler runs synchronously before the session daemon opens an
+agent chat's session again: a pane that was running omp or a `tern acp` chat
+when the daemon ended (it crashed, updated, or the machine restarted), or
+the pane a chat's `/fork` opens. Tern runs or types `command`, then the flag
+`how` names and the session. The handler returns the command to run in its
+place (Tern still appends the flag and the session, quoted for `shell`), or
+`nil` to keep it.
+
+| Field | Meaning |
+| --- | --- |
+| `pane` | The pane that ran the chat: the pane a restart starts again, or the pane a fork copies |
+| `cwd` | The directory it opens in |
+| `shell` | The pane's shell, whose syntax the result is written in |
+| `agent` | `omp`, or `acp` for a `tern acp` chat |
+| `session` | omp's session file, or the chat's `<agent>:<session>` |
+| `how` | `restore` (`--restore`, an omp that understands it), `resume` (`--resume`) or `fork` (`--fork`) |
+| `command` | What runs before the flag: `omp` where it was typed in a shell, an agent pane's own command, or `tern acp`; an earlier plugin's result |
+| `line` | The command line the pane's shell was running, when known |
+
+An agent pane keeps the command a restart ran it with, your result
+included, and hands it back as `command` the next time: check for your
+wrapper before adding it. Plugins run in id order, each seeing the previous
+one's result, with 50 ms each as for `spawn` (`plugin reopen filter took
+over 50 ms; skipped`). A result other than a string or `nil` is reported as
+`reopen must return a command line or nil, got <type>`; a blank string or
+one with control characters as `reopen must return a non-blank command line
+without control characters`. Both keep the command as it was, and are
+toasted in the windows showing the pane.
+
+```lua
+-- Chats run as `sandbox -k omp` or `sandbox -p omp` come back sandboxed.
+tern.on("reopen", function(ev: ReopenEvent): string?
+	local sandbox = ev.line and string.match(ev.line, "^sandbox %-[kp] ")
+	if sandbox and ev.command == "omp" then
+		return sandbox .. ev.command
+	end
+	return nil
 end)
 ```
 

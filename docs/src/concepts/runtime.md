@@ -101,12 +101,13 @@ Every call into Lua runs under a time budget that depends on where it runs:
 | Host: a widget's `render` | 4 ms | A pure formatter, as in a window |
 | Window: chrome formatters (`tab_title`, `window_title`, `status`, a widget's `render`) and `available` | 4 ms | They run while the window builds a frame |
 | Window: every other call, including running `window.luau` | 50 ms | It runs on the UI thread; the window does nothing else meanwhile |
-| Daemon waiting for a `spawn` filter | 50 ms per plugin | The shell is waiting to start |
+| Daemon waiting for a `spawn` or `reopen` filter | 50 ms per plugin | The shell is waiting to start |
 
-The `spawn` wait is not a VM budget: the filter itself runs on the worker
-under the 2 s host budget, but the daemon stops waiting for that plugin's
-answer after 50 ms and starts the shell with the spec as it stood before
-that plugin (logged as `plugin spawn filter took over 50 ms; skipped`). See
+The `spawn` and `reopen` waits are not VM budgets: the filter itself runs on
+the worker under the 2 s host budget, but the daemon stops waiting for that
+plugin's answer after 50 ms and goes on with the spec or command as it stood
+before that plugin (logged as `plugin spawn filter took over 50 ms; skipped`,
+`plugin reopen filter took over 50 ms; skipped`). See
 [Host Hooks and the Spawn Filter](../guides/hooks.md).
 
 When a call is made from inside another call in the same VM, the inner call

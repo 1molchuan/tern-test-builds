@@ -42,6 +42,7 @@ window's.
 | `process_exit` | A `tern.process.run` child ends after the VM that started it is gone (a reload, a daemon upgrade) | `{pid, status, stdout, stderr, timed_out}`; see [Events](../reference/events.md#unload-and-process_exit) |
 | `unload` | A reload is about to replace the plugin, or it is being turned off | none (`fn(cx)`) |
 | `spawn` | A shell pane is about to start | the spawn spec; see [below](#the-spawn-filter) |
+| `reopen` | An agent chat's session is about to open again (a daemon restart, a fork) | see [below](#the-reopen-filter) |
 
 - `pane` is the pane's id on this host, the id `tern.pane.write` takes.
 - `line` is the command line as the shell reported it, as typed (aliases
@@ -162,6 +163,36 @@ The filter also runs when a window runs its panes without a daemon. There
 `env` holds that window's variables instead (`TERN_WINDOW_SOCKET`,
 `TERN_WINDOW_PANE`, `TERN_EXE`, `TERN_LENSES`, `TERN_COMPLETE`,
 `TERN_BLOB_DIR`).
+
+## The reopen filter
+
+When the session daemon starts again after it ended (a crash, an update, a
+reboot), a pane that was running omp or a `tern acp` chat comes back running
+it again on the same session: `omp --restore FILE` typed at the shell's
+first prompt, or the agent pane's own command relaunched with the flag. A
+chat's `/fork` opens its pane the same way with `--fork`. Tern only knows
+`omp` and the agent command, not a wrapper you started the chat in, so
+`sandbox -k omp` would come back as plain `omp`.
+
+A `reopen` handler names the command to run in place of Tern's. Tern still
+adds the flag and the session after it:
+
+```lua
+-- Chats run as `sandbox -k omp` or `sandbox -p omp` come back sandboxed.
+tern.on("reopen", function(ev: ReopenEvent): string?
+	local sandbox = ev.line and string.match(ev.line, "^sandbox %-[kp] ")
+	if sandbox and ev.command == "omp" then
+		return sandbox .. ev.command
+	end
+	return nil
+end)
+```
+
+`ev.line` is the command line the pane's shell was running, `ev.command`
+what Tern would run, `ev.how` whether it resumes, restores or forks, and
+`ev.session` the session it opens. The filter waits like `spawn` (50 ms per
+plugin, plugin id order). See [Events](../reference/events.md#the-reopen-filter)
+for every field and the rules.
 
 ## Worked example: projects
 

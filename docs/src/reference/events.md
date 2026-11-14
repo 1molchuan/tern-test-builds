@@ -40,8 +40,9 @@ window half with two windows open hears each window event once per window.
 | `process_exit` | `(ev, cx)` | See [`unload` and `process_exit`](#unload-and-process_exit) |
 | `unload` | `(cx)` | None |
 | `spawn` | `(spec) -> spec?` | See [The spawn filter](#the-spawn-filter) |
+| `reopen` | `(ev) -> string?` | See [The reopen filter](#the-reopen-filter) |
 
-Any other name raises `tern.on: unknown host event "<name>" (spawn,
+Any other name raises `tern.on: unknown host event "<name>" (spawn, reopen,
 command_started, command_finished, cwd, title, pane_exited, process_exit,
 unload)`.
 
@@ -177,6 +178,60 @@ Semantics:
   window of the host.
 
 See [Host Hooks and the Spawn Filter](../guides/hooks.md).
+
+## The reopen filter
+
+```lua
+tern.on("reopen", function(ev)
+	local sandbox = ev.line and string.match(ev.line, "^sandbox %-[kp] ")
+	if sandbox and ev.command == "omp" then
+		return sandbox .. ev.command
+	end
+	return nil
+end)
+```
+
+`reopen` is a synchronous filter over the command Tern opens an agent chat's
+session with again: when a restart of the session daemon (a crash, an
+update, a reboot) brings back a pane that was running omp or a `tern acp`
+chat, and when a chat's `/fork` opens a pane of its own. Tern runs (or types
+at the shell's first prompt) the command, then the flag and the session:
+`omp --restore '/…/session.jsonl'`. Tern can't tell a wrapper you ran the
+chat in (`sandbox -k omp`) from the chat's own command, so a filter puts it
+back.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `pane` | `number` | The pane that ran the chat: the pane a restart starts again, or the pane a fork copies |
+| `cwd` | `string` | The directory it opens in |
+| `shell` | `string` | The pane's shell (`/bin/zsh`), whose syntax the command is written in |
+| `agent` | `"omp" \| "acp"` | omp, or a `tern acp` chat |
+| `session` | `string` | omp's session file, or the `tern acp` chat's `<agent>:<session>` |
+| `how` | `"resume" \| "restore" \| "fork"` | The flag that follows the command: `--restore` for an omp that understands it, `--resume` otherwise, `--fork` in a fork |
+| `command` | `string` | What Tern runs before the flag: `omp` in a shell where it was typed, an agent pane's own command, or `tern acp` |
+| `line` | `string?` | The command line the pane's shell was running (`sandbox -k omp --model x`); `nil` when unknown, as in an agent pane |
+
+Return the command to run in place of `command`, or `nil` to keep it. Tern
+appends the flag and the session, quoted for the shell, so the result is
+only what comes before them, written for `shell`: quote any word that needs
+it.
+
+- An agent pane keeps the command it ran: after a restart that ran your
+  result, the next one hands you that result as `command`. Check whether
+  your wrapper is already there before adding it. A `tern acp` chat always
+  comes as `tern acp`.
+- Only plugins that registered a `reopen` handler are asked, in id order,
+  each seeing the command the previous one returned; one plugin's handlers
+  run in registration order.
+- Each plugin has 50 ms to answer, as for `spawn`; a late answer is
+  discarded and the host logs `plugin reopen filter took over 50 ms;
+  skipped`.
+- A result that is not a string or `nil` is reported as `reopen must return
+  a command line or nil, got <type>`; a blank string, or one with a newline
+  or another control character, as `reopen must return a non-blank command
+  line without control characters`. Either way Tern's command stays.
+- Only the session daemon reopens chats, so the filter never runs in a
+  window that runs its panes itself, nor on iOS.
 
 ## `unload` and `process_exit`
 

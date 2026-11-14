@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Plugins: keep the wrapper you run omp in, such as `sandbox -k omp`, when a chat comes back after Tern restarts or opens in a fork (`tern.on("reopen")`)
+
 ### Fixed
 
 - Empty list items in Markdown (agent replies, documents, notebooks) no longer draw their number or bullet over the next line
