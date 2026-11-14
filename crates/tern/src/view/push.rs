@@ -749,6 +749,7 @@ mod tests {
 	use stencil_system::PushService;
 
 	use super::*;
+	use crate::session::tests::Played;
 
 	/// A window on a session whose shells never start.
 	fn desktop() -> Tern {
@@ -1168,24 +1169,6 @@ mod tests {
 		assert_eq!(tokens(&app), [("g2", None)]);
 		assert!(app.push.fresh);
 		assert!(!live_asked(&app), "and no host is asked for one");
-	}
-
-	/// The far end of a pane whose program's reports the test sets: input
-	/// goes nowhere.
-	struct Played;
-
-	impl stencil_term::Link for Played {
-		fn write(&mut self, _: &[u8]) {}
-
-		fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
-
-		fn paste(&mut self, _: &str, _: Vec<(String, Vec<u8>)>) {}
-
-		fn exit_status(&mut self) -> Option<i32> {
-			None
-		}
-
-		fn clear(&mut self) {}
 	}
 
 	/// Has pane `pane`'s program report `status` (the fields of an OSC 7501

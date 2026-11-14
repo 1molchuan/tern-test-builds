@@ -115,10 +115,11 @@
 
 /* ---------- state (deck.rs Mark): --st is the color of an icon's pane's
    state, the most pressing one: its program working --accent, as any
-   running command does, pulsing (below); waiting on you --bad; out of
-   sight, a failure --bad, a finish --ok, the bell --accent. A text-only
-   tab's monochrome face takes it as its ink (layouts.css); a full-color
-   tile wears it as a pip on its lower right corner. */
+   running command does, pulsing (below); waiting on you --bad; a failure
+   --bad and a finish --ok, its program's while it says so (the focused
+   pane's too), a command's until seen; the bell, out of sight, --accent.
+   A text-only tab's monochrome face takes it as its ink (layouts.css); a
+   full-color tile wears it as a pip on its lower right corner. */
 :is(.tn-dk-c, .tn-face) {
 	&[data-st='working'],
 	&[data-st='bell'] {

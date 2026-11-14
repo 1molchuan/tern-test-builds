@@ -26,7 +26,7 @@ use std::fmt::Write as _;
 
 use jiff::Timestamp;
 use stencil_kit::Kbds;
-use stencil_term::status::{Blocker, State};
+use stencil_term::status::Blocker;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, NodeId, Ui,
@@ -68,26 +68,17 @@ impl Group {
 	/// Every group, in the card's order.
 	const ALL: [Self; 5] = [Self::Waiting, Self::Failed, Self::Working, Self::Done, Self::Idle];
 
-	/// Pane `p`'s group, the more pressing of what its program says now
-	/// ([`Pane::state`], as the widget counts it) and what its icon says
-	/// about it ([`Mark::of`]: also what happened there unseen, as its tab
-	/// shows it).
+	/// Pane `p`'s group: what its icon says about it ([`Mark::of`]: what its
+	/// program says now, and what happened there unseen, as its tab shows
+	/// it), a bell aside.
 	fn of(p: &Pane) -> Self {
-		let said = match p.state() {
-			Some(State::Blocked) => Some(Self::Waiting),
-			Some(State::Error) => Some(Self::Failed),
-			Some(State::Working) => Some(Self::Working),
-			Some(State::Done) => Some(Self::Done),
-			Some(State::Idle) | None => None,
-		};
-		let marked = match Mark::of(p) {
-			Some(Mark::Waiting) => Some(Self::Waiting),
-			Some(Mark::Failed) => Some(Self::Failed),
-			Some(Mark::Working) => Some(Self::Working),
-			Some(Mark::Done) => Some(Self::Done),
-			Some(Mark::Bell) | None => None,
-		};
-		said.into_iter().chain(marked).min().unwrap_or(Self::Idle)
+		match Mark::of(p) {
+			Some(Mark::Waiting) => Self::Waiting,
+			Some(Mark::Failed) => Self::Failed,
+			Some(Mark::Working) => Self::Working,
+			Some(Mark::Done) => Self::Done,
+			Some(Mark::Bell) | None => Self::Idle,
+		}
 	}
 
 	/// Its `data-group` value (`cards/agents.css`).

@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- An agent's tab icon no longer turns plain when you're in its pane once it finishes or fails: it stays green or red until its next turn
 - The Models sheet's providers column and category tabs now scroll along as ↑/↓ and ⌥←/→ (Alt+←/→) move past their edge
 
 ## 0.9.21

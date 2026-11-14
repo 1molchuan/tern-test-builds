@@ -41,7 +41,7 @@
 //! motion shows every state without the movement
 //! (`kit/styles/base.css`).
 
-use stencil_term::status::State;
+use stencil_term::status::{Records, State};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	AttrValue, NodeId, Ui,
@@ -71,13 +71,15 @@ pub enum Mark {
 	/// It waits on you: its program says it is blocked, or asked for input
 	/// out of sight.
 	Waiting,
-	/// Something failed out of sight: its program, a command, an exit.
+	/// Its program says it failed, or something failed out of sight: a
+	/// command, an exit.
 	Failed,
 	/// It works: its program says so (OSC 7501, or `OSC 9;4` progress
 	/// standing in), or runs a command that reports neither
 	/// ([`Pane::busy`]).
 	Working,
-	/// Something finished out of sight: its program, a long command.
+	/// Its program says it finished a piece of work, or something finished
+	/// out of sight: a long command.
 	Done,
 	/// It rang the bell out of sight.
 	Bell,
@@ -86,12 +88,17 @@ pub enum Mark {
 impl Mark {
 	/// Pane `p`'s mark: what it is doing now (what its program says, else
 	/// whether a command runs), and what happened there that nobody has seen
-	/// yet ([`Pane::alert`]), the more pressing of the two.
+	/// yet ([`Pane::alert`]), the more pressing of the two. A finish or a
+	/// failure its program reports holds while it says so, in sight or not;
+	/// one left from before the last shell prompt is old news, which the
+	/// alert carries until seen.
 	pub fn of(p: &Pane) -> Option<Self> {
-		let said = if p.state() == Some(State::Blocked) {
-			Some(Self::Waiting)
-		} else {
-			p.busy().then_some(Self::Working)
+		let current = p.statuses().is_some_and(Records::reported);
+		let said = match p.state() {
+			Some(State::Blocked) => Some(Self::Waiting),
+			Some(State::Error) if current => Some(Self::Failed),
+			Some(State::Done) if current => Some(Self::Done),
+			_ => p.busy().then_some(Self::Working),
 		};
 		let seen = p.alert.map(|alert| match alert {
 			Alert::Waiting => Self::Waiting,
@@ -559,7 +566,28 @@ mod tests {
 	use std::path::PathBuf;
 
 	use super::*;
-	use crate::settings::Settings;
+	use crate::{session::tests::Played, settings::Settings};
+
+	/// A finish or a failure its program reports marks the focused pane,
+	/// which no alert does, while the program says so; one left from before
+	/// the next shell prompt marks nothing.
+	#[test]
+	fn a_reported_finish_marks_the_focused_pane_until_the_next_prompt() {
+		let mark = |output: &[u8]| {
+			let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+			let id = s.focus_id().expect("a pane");
+			let mut screen = stencil_term::Screen::new(80, 24);
+			screen.feed(output);
+			let inbox = stencil_term::Inbox::new();
+			let pane = s.pane_mut(id).expect("the pane");
+			pane.term = Some(stencil_term::Terminal::remote(screen, Box::new(Played), &inbox));
+			Mark::of(pane)
+		};
+		let done = b"\x1b]7501;state=done:app=omp\x07";
+		assert_eq!(mark(done), Some(Mark::Done));
+		assert_eq!(mark(b"\x1b]7501;state=error:app=omp\x07"), Some(Mark::Failed));
+		assert_eq!(mark(&[&done[..], b"\x1b]133;A\x07$ "].concat()), None);
+	}
 
 	/// The `data-icon` of every icon of the shell's pane on screen, after
 	/// checking that some carry `data-program`.

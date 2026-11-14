@@ -5061,7 +5061,7 @@ pub fn dir_name(path: &Path) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 	use std::sync::Arc;
 
 	use super::*;
@@ -5812,8 +5812,9 @@ mod tests {
 		}
 	}
 
-	/// The far end of a pane whose output the test plays: input goes nowhere.
-	struct Played;
+	/// The far end of a pane whose output the test plays (here, and in the
+	/// view's tests): input goes nowhere.
+	pub struct Played;
 
 	impl stencil_term::Link for Played {
 		fn write(&mut self, _: &[u8]) {}
