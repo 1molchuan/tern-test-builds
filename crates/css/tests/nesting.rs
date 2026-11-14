@@ -154,6 +154,24 @@ fn nested_media_combines_with_the_enclosing_conditions() {
 }
 
 #[test]
+#[cfg(not(feature = "reduce-transparency"))]
+fn transparency_media_without_feature_follows_no_preference() {
+	let sheet = parse(
+		"@media (prefers-reduced-transparency:reduce){.a{color:red}}
+		 @media (prefers-reduced-transparency:no-preference){.b{color:red}}
+		 @media (prefers-reduced-transparency:reduce){
+		   @media (prefers-reduced-transparency:no-preference){.c{color:red}}
+		 }",
+	);
+	let env = MediaEnv::default();
+	assert!(!sheet.rules[0].media.unwrap().matches(&env));
+	assert!(sheet.rules[1].media.unwrap().matches(&env));
+	assert!(!sheet.rules[2].media.unwrap().matches(&env));
+	assert!(!errors("@media (prefers-reduced-transparency:invalid){.a{color:red}}").is_empty());
+}
+
+#[test]
+#[cfg(feature = "reduce-transparency")]
 fn accessibility_media_preferences_match_both_states_and_contradictions() {
 	let sheet = parse(
 		"@media (prefers-reduced-transparency:reduce){.a{color:red}}

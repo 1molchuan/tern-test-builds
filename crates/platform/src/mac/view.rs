@@ -232,6 +232,9 @@ enum Queued {
 	Resize { coalesce: bool },
 	/// A [`Proxy::wake`](crate::Proxy::wake) to deliver.
 	Wake,
+	/// Reapply the backdrop when the private system preference changes.
+	#[cfg(not(feature = "reduce-transparency"))]
+	Backdrop,
 }
 
 /// Instance variables of [`StencilView`].
@@ -875,10 +878,23 @@ define_class!(
 			let motion: fn(bool) -> Event = Event::ReduceMotion;
 			let settings = [
 				(&iv.reduce_motion, workspace.accessibilityDisplayShouldReduceMotion(), motion),
+				#[cfg(feature = "reduce-transparency")]
 				(&iv.reduce_transparency, workspace.accessibilityDisplayShouldReduceTransparency(), Event::ReduceTransparency),
 				(&iv.increase_contrast, workspace.accessibilityDisplayShouldIncreaseContrast(), Event::IncreaseContrast),
 				(&iv.differentiate_without_color, workspace.accessibilityDisplayShouldDifferentiateWithoutColor(), Event::DifferentiateWithoutColor),
 			];
+			// Not the app's to see: the host keeps the material see-through
+			// under it (`Host::set_backdrop`), queued while the app is busy.
+			#[cfg(not(feature = "reduce-transparency"))]
+			{
+				let reduce = workspace.accessibilityDisplayShouldReduceTransparency();
+				if iv.reduce_transparency.replace(reduce) != reduce
+					&& self.with_client(|_, host| host.refresh_backdrop()).is_none()
+					&& iv.attached.get()
+				{
+					iv.queued.borrow_mut().push(Queued::Backdrop);
+				}
+			}
 			for (previous, on, event) in settings {
 				if previous.replace(on) != on {
 					self.dispatch(event(on));
@@ -1178,6 +1194,11 @@ impl StencilView {
 		iv.client.replace(Some(Client { app, host }));
 		iv.attached.set(true);
 		iv.opening.set(showing);
+		// Under Reduce Transparency the material starts as its stand-in blur.
+		#[cfg(not(feature = "reduce-transparency"))]
+		if iv.reduce_transparency.get() {
+			self.with_client(|_, host| host.refresh_backdrop());
+		}
 		self.with_client(|app, host| app.attached(host));
 		self.notify_resize(false);
 		iv.opening.set(false);
@@ -2171,6 +2192,10 @@ impl StencilView {
 					},
 					Queued::Resize { coalesce } => self.notify_resize(coalesce),
 					Queued::Wake => self.wake(),
+					#[cfg(not(feature = "reduce-transparency"))]
+					Queued::Backdrop => {
+						self.with_client(|_, host| host.refresh_backdrop());
+					},
 				}
 			}
 		}

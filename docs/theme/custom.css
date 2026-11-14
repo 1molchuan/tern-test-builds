@@ -1315,16 +1315,6 @@ code {
 	}
 }
 
-@media (prefers-reduced-transparency: reduce) {
-	#mdbook-menu-bar,
-	.sidebar,
-	.theme-popup,
-	#mdbook-help-popup {
-		-webkit-backdrop-filter: none;
-		backdrop-filter: none;
-		background: var(--bg);
-	}
-}
 
 @media (prefers-reduced-motion: reduce) {
 	*,

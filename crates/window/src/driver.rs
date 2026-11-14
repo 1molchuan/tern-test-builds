@@ -136,7 +136,9 @@ pub struct Emulation {
 	pub dark: Option<bool>,
 	/// `prefers-reduced-motion: reduce`.
 	pub reduce_motion: Option<bool>,
-	/// `prefers-reduced-transparency: reduce`.
+	/// `prefers-reduced-transparency: reduce`; available with
+	/// `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	pub reduce_transparency: Option<bool>,
 	/// `prefers-contrast: more`.
 	pub increase_contrast: Option<bool>,

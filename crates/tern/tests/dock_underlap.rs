@@ -3,8 +3,7 @@
 //! above the first HUD pill: under a flush dock (Spine) it fades out at the
 //! composer, under the Reader's floating composer card it runs on under the
 //! card too, to the dock's bottom. A chat style without an underlap
-//! (Console) still ends it at the dock. Reduce Transparency changes none of
-//! it, where it used to cut the transcript off at the dock's top.
+//! (Console) still ends it at the dock.
 //!
 //! Headless ([`hermetic::session`]): omp's composer under HUD pills and a
 //! working row (`omp-composer-hud.jsonl`).
@@ -63,20 +62,6 @@ fn the_transcript_runs_under_the_floating_rows_by_chat_style() {
 		"the Reader's transcript ends at {end}, not under its floating card at the dock's bottom at \
 		 {dock}"
 	);
-
-	for line in ["reduce-transparency on", "wait 500"] {
-		run(&mut session, line);
-	}
-	let dock = edges(&mut session, ".sf-dock").1;
-	let end = edges(&mut session, ".tv-blocks").1;
-	assert!(
-		(end - dock).abs() < 0.5,
-		"under Reduce Transparency the Reader's transcript ends at {end}, not at the dock's bottom \
-		 at {dock}"
-	);
-	for line in ["reduce-transparency off", "wait 500"] {
-		run(&mut session, line);
-	}
 
 	style(&mut session, "Spine");
 	let hud = edges(&mut session, "[data-role='omp.hud']").0;

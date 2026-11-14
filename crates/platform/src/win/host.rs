@@ -305,7 +305,9 @@ impl Host {
 		self.shared.reduce_motion.get()
 	}
 
-	/// The Windows Transparency Effects switch is off.
+	/// The Windows Transparency Effects switch is off. Requires
+	/// `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	pub fn reduce_transparency(&self) -> bool {
 		self.shared.reduce_transparency.get()
 	}

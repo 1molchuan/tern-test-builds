@@ -658,13 +658,22 @@ fn media_feature(input: &mut Parser<'_>, query: &mut MediaQuery) -> PResult<()> 
 			other => return invalid(format!("unsupported prefers-reduced-motion value `{other}`")),
 		},
 		"prefers-reduced-transparency" => {
-			query.reduced_transparency = Some(match values::ident_lower(input)?.as_str() {
+			let reduce = match values::ident_lower(input)?.as_str() {
 				"reduce" => true,
 				"no-preference" => false,
 				other => {
 					return invalid(format!("unsupported prefers-reduced-transparency value `{other}`"));
 				},
-			});
+			};
+			#[cfg(feature = "reduce-transparency")]
+			{
+				query.reduced_transparency = Some(reduce);
+			}
+			// Without the feature nothing prefers reduced transparency.
+			#[cfg(not(feature = "reduce-transparency"))]
+			{
+				query.never_matches |= reduce;
+			}
 		},
 		"prefers-contrast" => {
 			query.increased_contrast = Some(match values::ident_lower(input)?.as_str() {

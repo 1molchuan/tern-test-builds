@@ -5,7 +5,6 @@ feed "goldens/fixtures/prompt-native.txt"
 font 18
 layout float
 reduce-motion on
-reduce-transparency on
 increase-contrast on
 freeze-anims
 palette "Split"

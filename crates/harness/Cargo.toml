@@ -8,6 +8,7 @@ authors.workspace = true
 
 [features]
 default = ["dev-fixtures"]
+reduce-transparency = ["stencil-window/reduce-transparency", "stencil-ui/reduce-transparency", "stencil-platform/reduce-transparency"]
 # `fixture_root!` falls back to the calling crate's directory, found at run
 # time, when `STENCIL_FIXTURE_ROOT` is unset (never under
 # `cfg(stencil_shipping)`). Without it the variable is required.

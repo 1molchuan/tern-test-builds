@@ -6,6 +6,9 @@ edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 
+[features]
+reduce-transparency = ["stencil-ui/reduce-transparency"]
+
 [dependencies]
 rustc-hash.workspace = true
 smallvec.workspace = true

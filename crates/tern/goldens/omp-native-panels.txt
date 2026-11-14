@@ -8,7 +8,6 @@ shot omp-native-hub-initial
 # Playback has no live omp process to answer Tab; focus the actual action.
 a11y focus .pk-btn.primary
 shot omp-native-hub-focus
-reduce-transparency on
 increase-contrast on
 shot omp-native-hub-accessible
 window-focus off

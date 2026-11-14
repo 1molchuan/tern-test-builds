@@ -8,6 +8,7 @@ authors.workspace = true
 
 [features]
 default = ["capture"]
+reduce-transparency = ["stencil-css/reduce-transparency"]
 # Screenshots (`stencil_ui::screenshot`, `Ui::screenshot`): the document as
 # it shows, rendered offscreen at the next paint and read back from the GPU.
 # On by default; apps taking screenshots enable it explicitly.

@@ -198,11 +198,12 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		Event::DragLeave => InputEvent::DragLeave,
 		Event::Drop { pos, data, op } => InputEvent::Drop { x: pos.x, y: pos.y, data, op },
 		Event::DragEnded(op) => InputEvent::DragEnd(op),
+		#[cfg(feature = "reduce-transparency")]
+		Event::ReduceTransparency(_) => return None,
 		Event::Fullscreen(_)
 		| Event::Back
 		| Event::Appearance { .. }
 		| Event::ReduceMotion(_)
-		| Event::ReduceTransparency(_)
 		| Event::IncreaseContrast(_)
 		| Event::DifferentiateWithoutColor(_)
 		| Event::WindowMoved

@@ -404,7 +404,9 @@ pub struct Shared {
 	pub dark:                Cell<bool>,
 	/// Last reported Reduce Motion setting.
 	pub reduce_motion:       Cell<bool>,
-	/// Last reported transparency-effects preference.
+	/// The user's Transparency Effects switch is off: reported to the app
+	/// with the `reduce-transparency` feature, else the backdrop keeps its
+	/// blur through it ([`Self::effects`]).
 	pub reduce_transparency: Cell<bool>,
 	/// Last reported high-contrast setting.
 	pub increase_contrast:   Cell<bool>,
@@ -792,7 +794,7 @@ impl Shared {
 			backdrop: Cell::new(Backdrop::Material),
 			dark: Cell::new(false),
 			reduce_motion: Cell::new(false),
-			reduce_transparency: Cell::new(false),
+			reduce_transparency: Cell::new(reduce_transparency()),
 			increase_contrast: Cell::new(false),
 			title: options.title.clone(),
 			#[cfg(feature = "tray")]
@@ -853,9 +855,7 @@ impl Shared {
 	/// [`Chrome::Bare`] window no corners, border, shadow or animations.
 	fn init_frame(&self) {
 		let hwnd = self.hwnd();
-		if let Some(material) = self.material {
-			frame::set_backdrop(hwnd, material, Backdrop::Material, false);
-		}
+		self.apply_backdrop();
 		if self.chrome.get() == Chrome::Client {
 			frame::round_corners(hwnd);
 			self.frame_changed();
@@ -938,7 +938,27 @@ impl Shared {
 	/// Applies [`Self::backdrop`] for the current full-screen state.
 	fn apply_backdrop(&self) {
 		if let Some(material) = self.material {
-			frame::set_backdrop(self.hwnd(), material, self.backdrop.get(), self.is_fullscreen());
+			let fullscreen = self.is_fullscreen();
+			frame::set_backdrop(
+				self.hwnd(),
+				material,
+				self.backdrop.get(),
+				fullscreen,
+				self.effects(),
+			);
+		}
+	}
+
+	/// Transparency Effects as the backdrop follows them: switched off, DWM
+	/// fills its system backdrops solid, so without the `reduce-transparency`
+	/// feature the accent policy blurs in their place and the window looks
+	/// the same either way; with it the app hears of the switch and the
+	/// backdrop shows what DWM draws.
+	const fn effects(&self) -> frame::Effects {
+		if cfg!(not(feature = "reduce-transparency")) && self.reduce_transparency.get() {
+			frame::Effects::Off
+		} else {
+			frame::Effects::On
 		}
 	}
 
@@ -1330,7 +1350,6 @@ impl Shared {
 		let hwnd = self.hwnd();
 		self.dark.set(dark_theme());
 		self.reduce_motion.set(reduce_motion());
-		self.reduce_transparency.set(reduce_transparency());
 		self.increase_contrast.set(increase_contrast());
 		set_dark_title_bar(hwnd, self.dark.get());
 		self.icons.update(hwnd);
@@ -2824,7 +2843,17 @@ impl Shared {
 		}
 		let reduce = reduce_transparency();
 		if self.reduce_transparency.replace(reduce) != reduce {
+			#[cfg(feature = "reduce-transparency")]
 			self.dispatch(Event::ReduceTransparency(reduce));
+			// The app never hears of it: the backdrop moves between DWM's
+			// system backdrop and the accent policy instead.
+			#[cfg(not(feature = "reduce-transparency"))]
+			if self.material.is_some() {
+				if !reduce {
+					frame::drop_accent(self.hwnd());
+				}
+				self.apply_backdrop();
+			}
 		}
 		let contrast = increase_contrast();
 		if self.increase_contrast.replace(contrast) != contrast {
@@ -2898,7 +2927,8 @@ fn reduce_motion() -> bool {
 	animate == 0
 }
 
-/// The user's Transparency Effects switch; absent values are not a preference.
+/// The user's Transparency Effects switch is off; absent values are not a
+/// preference.
 fn reduce_transparency() -> bool {
 	personalize(w!("EnableTransparency")) == Some(0)
 }

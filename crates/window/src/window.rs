@@ -467,7 +467,8 @@ pub struct SystemMedia {
 	pub dark: bool,
 	/// Reduce Motion.
 	pub reduce_motion: bool,
-	/// Reduce Transparency.
+	/// Reduce Transparency; available with `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	pub reduce_transparency: bool,
 	/// Increase Contrast.
 	pub increase_contrast: bool,
@@ -482,6 +483,7 @@ impl Default for SystemMedia {
 		Self {
 			dark: false,
 			reduce_motion: false,
+			#[cfg(feature = "reduce-transparency")]
 			reduce_transparency: false,
 			increase_contrast: false,
 			differentiate_without_color: false,
@@ -496,6 +498,7 @@ impl SystemMedia {
 		Preferences {
 			dark: self.dark,
 			reduce_motion: self.reduce_motion,
+			#[cfg(feature = "reduce-transparency")]
 			reduce_transparency: self.reduce_transparency,
 			increase_contrast: self.increase_contrast,
 			differentiate_without_color: self.differentiate_without_color,
@@ -516,6 +519,7 @@ impl SystemMedia {
 		Self {
 			dark: media.dark.unwrap_or(self.dark),
 			reduce_motion: media.reduce_motion.unwrap_or(self.reduce_motion),
+			#[cfg(feature = "reduce-transparency")]
 			reduce_transparency: media
 				.reduce_transparency
 				.unwrap_or(self.reduce_transparency),
@@ -546,6 +550,7 @@ pub fn follow_preferences<D: Doc>(doc: &mut D, system: Preferences, before: Opti
 	if changed(|p| p.reduce_motion) {
 		now.reduce_motion = wanted.reduce_motion;
 	}
+	#[cfg(feature = "reduce-transparency")]
 	if changed(|p| p.reduce_transparency) {
 		now.reduce_transparency = wanted.reduce_transparency;
 	}
@@ -1499,6 +1504,7 @@ impl<D: Doc> DocWindow<D> {
 				self.sync_media();
 				true
 			},
+			#[cfg(feature = "reduce-transparency")]
 			Event::ReduceTransparency(on) => {
 				self.settings.reduce_transparency = on;
 				self.sync_media();
@@ -1636,6 +1642,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.settings = SystemMedia {
 			dark: host.dark_appearance(),
 			reduce_motion: host.reduce_motion(),
+			#[cfg(feature = "reduce-transparency")]
 			reduce_transparency: host.reduce_transparency(),
 			increase_contrast: host.increase_contrast(),
 			differentiate_without_color: host.differentiate_without_color(),

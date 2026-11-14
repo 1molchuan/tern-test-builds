@@ -1,4 +1,4 @@
-/* Geist's tokens under reduced transparency (opaque surfaces) and more contrast; kit's base.css stops motion and backdrop blur */
+/* Geist's tokens under reduced transparency (opaque surfaces) and more contrast; kit's base.css stops motion and backdrop blur. The transparency block applies only with the reduce-transparency feature. */
 @media (prefers-reduced-transparency: reduce) {
 	:root {
 		--page: light-dark(#efefec, #08080a) !important;

@@ -116,6 +116,7 @@ pub const SCENARIO: CommandSet = CommandSet::new("scenario", &[
 		"the machine runs on battery: endless animations sample at half rate (motion 30 Hz, \
 		 repaints 15 Hz)",
 	),
+	#[cfg(feature = "reduce-transparency")]
 	Form::text("reduce-transparency", "on|off", "the system Reduce Transparency setting"),
 	Form::text("increase-contrast", "on|off", "the system Increase Contrast setting"),
 	Form::text(

@@ -18,11 +18,6 @@ remote popover devbox
 motion-at 1
 shot host-material-reduced-motion
 key Escape
-reduce-transparency on
-remote popover devbox
-motion-at 1
-shot host-material-opaque
-key Escape
 increase-contrast on
 remote popover devbox
 motion-at 1

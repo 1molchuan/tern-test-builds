@@ -832,7 +832,6 @@ A pseudo-element must end the selector, and cannot appear inside `:is()`/`:not()
 | --- | --- |
 | `max-width`, `max-height` | `px` only; compares to the window's size (inclusive) |
 | `prefers-reduced-motion` | `reduce` |
-| `prefers-reduced-transparency` | `reduce`, `no-preference` |
 | `prefers-contrast` | `more`, `no-preference` |
 | `prefers-color-scheme` | `light`, `dark`; the window's appearance (or the app's own pick, `Doc::preferences`) |
 

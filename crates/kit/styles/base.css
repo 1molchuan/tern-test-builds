@@ -611,7 +611,8 @@ body > .pop.closing {
 }
 
 /* accessibility, whatever the theme: reduced motion stops every animation and transition,
-   reduced transparency every backdrop blur (themes swap their translucent tokens) */
+   reduced transparency every backdrop blur (themes swap their translucent tokens);
+   the transparency block applies only with the reduce-transparency feature */
 @media (prefers-reduced-motion: reduce) {
 	*,
 	*::before,

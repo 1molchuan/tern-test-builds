@@ -381,7 +381,8 @@ impl Host {
 		false
 	}
 
-	/// Always `false`.
+	/// Always `false`. Requires `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	pub const fn reduce_transparency(&self) -> bool {
 		false
 	}

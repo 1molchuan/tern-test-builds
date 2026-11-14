@@ -840,6 +840,7 @@ impl<A: Harness> Session<A> {
 				self.wants = true;
 				self.frame();
 			},
+			#[cfg(feature = "reduce-transparency")]
 			Op::ReduceTransparency(on) => self.set_media(|m| m.reduce_transparency = *on),
 			Op::IncreaseContrast(on) => self.set_media(|m| m.increase_contrast = *on),
 			Op::DifferentiateWithoutColor(on) => {

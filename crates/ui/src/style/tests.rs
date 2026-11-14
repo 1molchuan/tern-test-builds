@@ -573,6 +573,7 @@ fn media_query_follows_viewport() {
 }
 
 #[test]
+#[cfg(feature = "reduce-transparency")]
 fn accessibility_media_preferences_recascade_in_both_directions() {
 	let mut doc = doc_with(
 		".a{width:10px;height:10px}

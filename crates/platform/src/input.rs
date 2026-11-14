@@ -274,7 +274,9 @@ pub enum Event {
 	},
 	/// The Reduce Motion accessibility setting changed.
 	ReduceMotion(bool),
-	/// The Reduce Transparency accessibility setting changed.
+	/// The Reduce Transparency accessibility setting changed (requires
+	/// `reduce-transparency`).
+	#[cfg(feature = "reduce-transparency")]
 	ReduceTransparency(bool),
 	/// The Increase Contrast accessibility setting changed.
 	IncreaseContrast(bool),

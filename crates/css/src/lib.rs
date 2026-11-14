@@ -275,7 +275,9 @@ pub struct MediaQuery {
 	pub max_height:           Option<f32>,
 	/// `(prefers-reduced-motion: reduce)`.
 	pub reduced_motion:       bool,
-	/// `prefers-reduced-transparency`: `reduce` is true, `no-preference` false.
+	/// `prefers-reduced-transparency`: `reduce` is true, `no-preference` false;
+	/// requires `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	pub reduced_transparency: Option<bool>,
 	/// `prefers-contrast`: `more` is true, `no-preference` false.
 	pub increased_contrast:   Option<bool>,
@@ -295,7 +297,8 @@ pub struct MediaEnv {
 	pub height:               f32,
 	/// `prefers-reduced-motion: reduce`.
 	pub reduced_motion:       bool,
-	/// `prefers-reduced-transparency: reduce`.
+	/// `prefers-reduced-transparency: reduce`; requires `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	pub reduced_transparency: bool,
 	/// `prefers-contrast: more`.
 	pub increased_contrast:   bool,
@@ -307,13 +310,17 @@ impl MediaQuery {
 	/// Whether the query matches `env`.
 	#[must_use]
 	pub fn matches(&self, env: &MediaEnv) -> bool {
+		#[cfg(feature = "reduce-transparency")]
+		let transparency_matches = self
+			.reduced_transparency
+			.is_none_or(|v| v == env.reduced_transparency);
+		#[cfg(not(feature = "reduce-transparency"))]
+		let transparency_matches = true;
 		!self.never_matches
 			&& self.max_width.is_none_or(|w| env.width <= w)
 			&& self.max_height.is_none_or(|h| env.height <= h)
 			&& (!self.reduced_motion || env.reduced_motion)
-			&& self
-				.reduced_transparency
-				.is_none_or(|v| v == env.reduced_transparency)
+			&& transparency_matches
 			&& self
 				.increased_contrast
 				.is_none_or(|v| v == env.increased_contrast)
@@ -327,16 +334,21 @@ impl MediaQuery {
 			(Some(a), Some(b)) => Some(a.min(b)),
 			(a, b) => a.or(b),
 		};
+		#[cfg(feature = "reduce-transparency")]
+		let transparency_conflicts = matches!((self.reduced_transparency, other.reduced_transparency), (Some(a), Some(b)) if a != b);
+		#[cfg(not(feature = "reduce-transparency"))]
+		let transparency_conflicts = false;
 		Self {
-			max_width:            min(self.max_width, other.max_width),
-			max_height:           min(self.max_height, other.max_height),
-			reduced_motion:       self.reduced_motion || other.reduced_motion,
+			max_width: min(self.max_width, other.max_width),
+			max_height: min(self.max_height, other.max_height),
+			reduced_motion: self.reduced_motion || other.reduced_motion,
+			#[cfg(feature = "reduce-transparency")]
 			reduced_transparency: self.reduced_transparency.or(other.reduced_transparency),
-			increased_contrast:   self.increased_contrast.or(other.increased_contrast),
-			color_scheme:         self.color_scheme.or(other.color_scheme),
-			never_matches:        self.never_matches
+			increased_contrast: self.increased_contrast.or(other.increased_contrast),
+			color_scheme: self.color_scheme.or(other.color_scheme),
+			never_matches: self.never_matches
 				|| other.never_matches
-				|| matches!((self.reduced_transparency, other.reduced_transparency), (Some(a), Some(b)) if a != b)
+				|| transparency_conflicts
 				|| matches!((self.increased_contrast, other.increased_contrast), (Some(a), Some(b)) if a != b)
 				|| matches!((self.color_scheme, other.color_scheme), (Some(a), Some(b)) if a != b),
 		}

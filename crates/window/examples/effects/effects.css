@@ -130,7 +130,6 @@ body { margin: 0; background: var(--page); color: var(--t1); font-family: var(--
 @keyframes fx-materialize { from { opacity: 0; backdrop-filter: analytic-lens(12px, 0px 0px 0px); } to { opacity: 1; backdrop-filter: analytic-lens(12px, 6px 7px 8px); } }
 .fx-caret { width: 170px; min-width: 120px; height: 26px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--l3); color: var(--t1); background: var(--well); font: 12px var(--sans); }
 button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-@media (prefers-reduced-transparency: reduce) { .fx-lens, .fx-bud.bud, .fx-bud.absorb, .fx-bud.materialize { backdrop-filter: none; background: var(--raise); } }
 @media (prefers-contrast: more) { .fx-tile, .fx-footer { border: 1px solid var(--t2); } .fx-union, .fx-lens, .fx-bud { filter: drop-shadow(0px 0px 1px var(--t1)); } }
 @media (prefers-reduced-motion: reduce) {
   .fx-union, .fx-lens, .fx-spring, .fx-bud { transition: none; }

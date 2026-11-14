@@ -117,10 +117,6 @@
 		-webkit-mask-composite: xor;
 		mask-composite: exclude;
 	}
-	/* no glass to see through: the opaque popover surface, the rim kept */
-	@media (prefers-reduced-transparency: reduce) {
-		background-color: var(--pop-bg);
-	}
 	@media (prefers-contrast: more) {
 		box-shadow:
 			0 0 0 1px var(--t2),

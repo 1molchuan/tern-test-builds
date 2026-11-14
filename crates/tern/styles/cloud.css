@@ -144,11 +144,6 @@
 		animation: none;
 	}
 }
-@media (prefers-reduced-transparency: reduce) {
-	.tn-kick .tn-kick-fx {
-		display: none;
-	}
-}
 @media (prefers-contrast: more) {
 	.tn-kick .tn-kick-fx {
 		display: none;

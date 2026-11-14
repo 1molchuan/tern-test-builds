@@ -63,6 +63,12 @@ unsafe extern "C" {
 	fn CGSSetWindowBackgroundBlurRadius(connection: CgsConnection, window: u32, radius: i32) -> i32;
 }
 
+/// The window-server blur (points) a `Backdrop::Material` shows under the
+/// system's Reduce Transparency, where AppKit paints the vibrancy as an
+/// opaque fill ([`Host::set_backdrop`]).
+#[cfg(not(feature = "reduce-transparency"))]
+const MATERIAL_BLUR: u32 = 56;
+
 /// Handle passed to every [`App`](crate::App) callback: the window, its
 /// `CAMetalLayer`, and host services (frame scheduling, cursor, text input,
 /// clipboard, menus, drag and drop, window actions, system
@@ -79,6 +85,9 @@ pub struct Host {
 	/// The vibrancy view behind the app's view, with a
 	/// [`material`](WindowOptions::material).
 	effect:   Option<Retained<NSVisualEffectView>>,
+	/// Last backdrop requested by the app.
+	#[cfg(not(feature = "reduce-transparency"))]
+	backdrop: Backdrop,
 	/// Mask of `effect`'s layer, created on the first
 	/// [`set_material_clip`](Self::set_material_clip).
 	clip:     Option<Retained<CAShapeLayer>>,
@@ -108,6 +117,8 @@ impl Host {
 			view,
 			layer,
 			effect,
+			#[cfg(not(feature = "reduce-transparency"))]
+			backdrop: Backdrop::Material,
 			clip: None,
 			shadow: None,
 			#[cfg(feature = "webview")]
@@ -282,7 +293,22 @@ impl Host {
 	/// of clear: AppKit then fills the window's rounded frame, and the window
 	/// server shapes the blur to it (over a clear background it blurs the
 	/// full rectangle, square corners included).
+	///
+	/// Under the system's Reduce Transparency AppKit paints the vibrancy as
+	/// an opaque fill, so without the `reduce-transparency` feature the
+	/// material shows as the window server's blur ([`MATERIAL_BLUR`]) while
+	/// the setting is on, and follows it as it changes: the window looks the
+	/// same either way.
 	pub fn set_backdrop(&mut self, backdrop: Backdrop) {
+		#[cfg(not(feature = "reduce-transparency"))]
+		let backdrop = {
+			self.backdrop = backdrop;
+			if backdrop == Backdrop::Material && self.view.reduce_transparency() {
+				Backdrop::Blur(MATERIAL_BLUR)
+			} else {
+				backdrop
+			}
+		};
 		let Some(effect) = &self.effect else {
 			return;
 		};
@@ -307,6 +333,13 @@ impl Host {
 				);
 			}
 		}
+	}
+
+	/// Applies the last requested backdrop again: Reduce Transparency
+	/// changed what it shows as ([`Self::set_backdrop`]).
+	#[cfg(not(feature = "reduce-transparency"))]
+	pub(crate) fn refresh_backdrop(&mut self) {
+		self.set_backdrop(self.backdrop);
 	}
 
 	/// Lets mouse events pass through the window to whatever is below it
@@ -721,7 +754,9 @@ impl Host {
 		self.view.reduce_motion()
 	}
 
-	/// The Reduce Transparency accessibility setting.
+	/// The Reduce Transparency accessibility setting. Requires
+	/// `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	pub fn reduce_transparency(&self) -> bool {
 		self.view.reduce_transparency()
 	}

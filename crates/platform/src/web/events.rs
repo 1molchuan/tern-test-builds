@@ -12,13 +12,12 @@ use web_sys::{
 	MouseEvent, PointerEvent, WheelEvent,
 };
 
+#[cfg(feature = "reduce-transparency")]
+use super::shared::REDUCE_TRANSPARENCY_QUERY;
 use super::{
 	a11y, clipboard, drag,
 	input::{self, GestureEvent},
-	shared::{
-		DARK_QUERY, Handler, INCREASE_CONTRAST_QUERY, REDUCE_MOTION_QUERY, REDUCE_TRANSPARENCY_QUERY,
-		Shared,
-	},
+	shared::{DARK_QUERY, Handler, INCREASE_CONTRAST_QUERY, REDUCE_MOTION_QUERY, Shared},
 	system,
 };
 use crate::{
@@ -91,13 +90,14 @@ pub fn install(shared: &Rc<Shared>) {
 	shared.listen(document, "cut", cut);
 	shared.listen(document, "paste", paste);
 	shared.listen(document, "fullscreenchange", fullscreen_change);
-	let queries: [(&str, Handler); 4] = [
+	let queries: &[(&str, Handler)] = &[
 		(DARK_QUERY, appearance_change),
 		(REDUCE_MOTION_QUERY, reduce_motion_change),
+		#[cfg(feature = "reduce-transparency")]
 		(REDUCE_TRANSPARENCY_QUERY, reduce_transparency_change),
 		(INCREASE_CONTRAST_QUERY, increase_contrast_change),
 	];
-	for (query, handler) in queries {
+	for &(query, handler) in queries {
 		if let Some(list) = shared.window.match_media(query).ok().flatten() {
 			shared.listen(&list, "change", handler);
 		}
@@ -711,6 +711,7 @@ fn appearance_change(shared: &Shared, event: &web_sys::Event) {
 }
 
 /// The reduced-transparency preference changed.
+#[cfg(feature = "reduce-transparency")]
 fn reduce_transparency_change(shared: &Shared, event: &web_sys::Event) {
 	let Some(list) = event.current_target() else {
 		return;

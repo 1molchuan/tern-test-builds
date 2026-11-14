@@ -21,8 +21,6 @@ versions (`src/changelog.rs`).
 
 - **Rich copy and paste in omp's composer**: copying a draft copies its pasted images, not their colored tokens (the image itself when it's all you selected), and pasting from a web page or document keeps its links, lists, formatting and images, over a selection too
 
-### Changed
-
 #### omp & agent chats
 
 - ⌘A (Ctrl+A) in an omp chat always selects your draft in the composer; it no longer selects the whole conversation after a click in it
@@ -36,7 +34,6 @@ versions (`src/changelog.rs`).
 
 - Task lists in the Spine chat style no longer show a dot before each checkbox
 - A blank band no longer grows between the conversation and the composer each time omp restarts in the same pane
-- With Reduce Transparency on, a scrolled-back conversation slides under the composer and fades out instead of being cut off above it
 
 ## 0.9.20
 

@@ -8,6 +8,8 @@ authors.workspace = true
 
 [features]
 default = []
+# Observe and expose the system Reduce Transparency preference.
+reduce-transparency = []
 # Native web views (`Host::create_webview`, `Event::WebView`). `serde_json` is
 # what macOS speaks to a `WPEAgentHost` process in (`webengine::agent`).
 webview = [

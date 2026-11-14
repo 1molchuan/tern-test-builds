@@ -358,7 +358,7 @@ impl State {
 		let mut layer = gfx::Layer::new(bounds.outset(1.0));
 		layer.opacity = opacity;
 		layer.shape = Some(shape.clone());
-		if !cx.doc.reduced_transparency {
+		if !opaque(cx.doc) {
 			gpu::analytic_lens(
 				gpu::AnalyticLens {
 					shape:    shape.clone(),
@@ -378,7 +378,7 @@ impl State {
 		}
 		cx.scene.push_layer(layer);
 		let mut tint = self.config.tint;
-		if cx.doc.reduced_transparency {
+		if opaque(cx.doc) {
 			tint.0[3] = 1.0;
 		}
 		cx.scene.fill_shape(shape, &gfx::Paint::Solid(tint));
@@ -455,13 +455,13 @@ impl State {
 				decay: 6.0,
 				speed: rect.w.max(rect.h) * 3.0 / positive(self.config.duration).max(0.001),
 			});
-			if !cx.doc.reduced_transparency {
+			if !opaque(cx.doc) {
 				layer.backdrop.push(ripple.clone());
 			}
 			layer.filters.push(ripple);
 		}
 		cx.scene.push_layer(layer);
-		if cx.doc.reduced_transparency {
+		if opaque(cx.doc) {
 			let mut tint = self.config.tint;
 			tint.0[3] = 1.0;
 			cx.scene.fill(rect, radii, &gfx::Paint::Solid(tint));
@@ -471,6 +471,21 @@ impl State {
 		self.rim(cx, rect, radii, 0.0, false);
 		cx.scene.pop_layer();
 	}
+}
+
+/// Whether `doc` asks for opaque materials (Reduce Transparency): no
+/// backdrop sampling, an opaque tint. Never without the
+/// `reduce-transparency` feature.
+#[cfg_attr(
+	not(feature = "reduce-transparency"),
+	expect(unused_variables, reason = "the preference exists only with the feature")
+)]
+const fn opaque(doc: &Document) -> bool {
+	#[cfg(feature = "reduce-transparency")]
+	let opaque = doc.reduced_transparency;
+	#[cfg(not(feature = "reduce-transparency"))]
+	let opaque = false;
+	opaque
 }
 
 fn rounded(rect: gfx::Rect, radius: f32) -> gfx::Shape {

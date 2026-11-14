@@ -15,7 +15,9 @@ pub struct Preferences {
 	pub dark: bool,
 	/// Reduce Motion (`prefers-reduced-motion: reduce`).
 	pub reduce_motion: bool,
-	/// Reduce Transparency (`prefers-reduced-transparency: reduce`).
+	/// Reduce Transparency (`prefers-reduced-transparency: reduce`); requires
+	/// `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	pub reduce_transparency: bool,
 	/// Increase Contrast (`prefers-contrast: more`).
 	pub increase_contrast: bool,
@@ -271,6 +273,7 @@ impl Document {
 		Preferences {
 			dark: matches!(self.color_scheme, css::Scheme::Dark),
 			reduce_motion: self.reduced_motion,
+			#[cfg(feature = "reduce-transparency")]
 			reduce_transparency: self.reduced_transparency,
 			increase_contrast: self.increased_contrast,
 			differentiate_without_color: self.differentiate_without_color,
@@ -289,7 +292,10 @@ impl Document {
 			css::Scheme::Light
 		};
 		self.reduced_motion = preferences.reduce_motion;
-		self.reduced_transparency = preferences.reduce_transparency;
+		#[cfg(feature = "reduce-transparency")]
+		{
+			self.reduced_transparency = preferences.reduce_transparency;
+		}
 		self.increased_contrast = preferences.increase_contrast;
 		self.differentiate_without_color = preferences.differentiate_without_color;
 		style::environment_changed(self);
@@ -299,12 +305,13 @@ impl Document {
 	/// preferences.
 	pub const fn media_env(&self) -> css::MediaEnv {
 		css::MediaEnv {
-			width:                self.viewport.w,
-			height:               self.viewport.h,
-			reduced_motion:       self.reduced_motion,
+			width: self.viewport.w,
+			height: self.viewport.h,
+			reduced_motion: self.reduced_motion,
+			#[cfg(feature = "reduce-transparency")]
 			reduced_transparency: self.reduced_transparency,
-			increased_contrast:   self.increased_contrast,
-			color_scheme:         self.color_scheme,
+			increased_contrast: self.increased_contrast,
+			color_scheme: self.color_scheme,
 		}
 	}
 
@@ -317,7 +324,8 @@ impl Document {
 	}
 
 	/// Selects opaque material fallbacks and re-evaluates transparency media
-	/// queries.
+	/// queries; requires `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	pub fn set_reduced_transparency(&mut self, on: bool) {
 		if self.reduced_transparency != on {
 			self.reduced_transparency = on;

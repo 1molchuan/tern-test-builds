@@ -24,7 +24,10 @@
 //! (`ACCENT_ENABLE_ACRYLICBLURBEHIND`, Windows 10 1803 and 1809; a plain
 //! blur before, and from 1903, where Acrylic makes dragging the window lag)
 //! for a material, a plain blur (`ACCENT_ENABLE_BLURBEHIND`)
-//! for a blur, and none (the desktop sharp) for `Backdrop::Blur(0)`.
+//! for a blur, and none (the desktop sharp) for `Backdrop::Blur(0)`. The
+//! accent also stands in for the system backdrop while the user's
+//! Transparency Effects switch is off ([`Effects::Off`]), under which DWM
+//! fills system backdrops solid.
 
 use std::{ffi::c_void, mem, sync::LazyLock};
 
@@ -288,23 +291,59 @@ static SET_COMPOSITION_ATTRIBUTE: LazyLock<Option<SetWindowCompositionAttribute>
 		})
 	});
 
+/// The user's Transparency Effects switch, as a window's backdrop follows
+/// it ([`set_backdrop`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effects {
+	/// DWM draws its system backdrops.
+	On,
+	/// DWM would fill its system backdrops solid: the accent policy's blur
+	/// draws in their place (dragging or resizing the window may stutter
+	/// with it from 22H2 on, a price only this setting pays).
+	Off,
+}
+
 /// Has the system draw `backdrop` behind `hwnd`, a window of `material`
 /// without a redirection surface: the DWM system backdrop on Windows 11
-/// 22H2 and later ([`backdrop_type`]), the accent policy before
-/// ([`accent_state`]).
+/// 22H2 and later ([`backdrop_type`]), the accent policy before and while
+/// `effects` are [`Effects::Off`] ([`accent_state`]).
 ///
 /// A `fullscreen` window gets no accent: DWM draws the accent's blur over
 /// the window's rect grown by the blur's reach, which for a window covering
 /// its monitor spills onto the neighbouring monitor (Windows 10). The
 /// system backdrop stays inside the window, so it is kept.
-pub fn set_backdrop(hwnd: HWND, material: Material, backdrop: Backdrop, fullscreen: bool) {
+pub fn set_backdrop(
+	hwnd: HWND,
+	material: Material,
+	backdrop: Backdrop,
+	fullscreen: bool,
+	effects: Effects,
+) {
 	let build = *BUILD;
 	if build >= SYSTEM_BACKDROP_BUILD {
-		set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop_type(material, backdrop));
-	} else if fullscreen {
+		let system = match effects {
+			Effects::On => backdrop_type(material, backdrop),
+			Effects::Off => DWMSBT_NONE,
+		};
+		set_attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &system);
+		if effects == Effects::On {
+			return;
+		}
+	}
+	if fullscreen {
 		set_accent(hwnd, ACCENT_DISABLED);
 	} else {
 		set_accent(hwnd, accent_state(build, backdrop));
+	}
+}
+
+/// Clears the accent [`set_backdrop`] drew with [`Effects::Off`] on Windows
+/// 11 22H2 and later, as the switch comes back on and the system backdrop
+/// takes over again. Earlier versions keep theirs: it is their backdrop.
+#[cfg(not(feature = "reduce-transparency"))]
+pub fn drop_accent(hwnd: HWND) {
+	if *BUILD >= SYSTEM_BACKDROP_BUILD {
+		set_accent(hwnd, ACCENT_DISABLED);
 	}
 }
 

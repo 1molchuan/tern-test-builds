@@ -186,16 +186,19 @@ fn css_lens_ripple_matrix_and_warp_have_identity_and_visible_nonidentity_pixels(
 	doc.add_class(node, "lens");
 	let lens = frame(&mut doc, &gpu, &mut renderer, 272, 120);
 	assert!(changed(&plain, &lens) > 100, "analytic border-radius lens needs no map registration");
-	doc.set_reduced_transparency(true);
-	doc.set_increased_contrast(true);
-	let opaque = frame(&mut doc, &gpu, &mut renderer, 272, 120);
-	assert_eq!(
-		opaque.pixel(60, 50),
-		Rgba8([32, 32, 32, 255]),
-		"preference CSS provides opaque material"
-	);
-	doc.set_reduced_transparency(false);
-	doc.set_increased_contrast(false);
+	#[cfg(feature = "reduce-transparency")]
+	{
+		doc.set_reduced_transparency(true);
+		doc.set_increased_contrast(true);
+		let opaque = frame(&mut doc, &gpu, &mut renderer, 272, 120);
+		assert_eq!(
+			opaque.pixel(60, 50),
+			Rgba8([32, 32, 32, 255]),
+			"preference CSS provides opaque material"
+		);
+		doc.set_reduced_transparency(false);
+		doc.set_increased_contrast(false);
+	}
 	doc.remove_class(node, "lens");
 	doc.add_class(node, "ripple");
 	let ripple = frame(&mut doc, &gpu, &mut renderer, 272, 120);

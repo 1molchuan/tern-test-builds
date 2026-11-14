@@ -283,8 +283,7 @@ html.lay-rail.tabs-h .tn-peers {
 	border-radius: 14px;
 	overflow: hidden;
 	/* the house floating material (themes.css), as the menus have it: its
-	   glass, blur, rim and shadow ladder, which go opaque with the tokens
-	   under reduced transparency and more contrast */
+	   glass, blur, rim and shadow ladder, which go opaque with more contrast */
 	background: var(--pop-glass, var(--pop-bg));
 	-webkit-backdrop-filter: var(--pop-filter);
 	backdrop-filter: var(--pop-filter);

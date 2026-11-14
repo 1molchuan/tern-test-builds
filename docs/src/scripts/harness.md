@@ -204,7 +204,6 @@ shot file-drop-split
 | `appearance light\|dark` | Changes the simulated system appearance. |
 | `reduce-motion on\|off` | Makes animations and transitions jump to their end. |
 | `battery on\|off` | The machine runs on battery (off by default): endless animations sample at half rate (motion 30 Hz, repaint-only 15 Hz; otherwise 60 / 30 Hz, as in a window). Live, it overrides the system's power state for the target window until it closes. |
-| `reduce-transparency on\|off` | Changes the session's Reduce Transparency preference. |
 | `increase-contrast on\|off` | Changes the session's Increase Contrast preference. |
 | `differentiate-without-color on\|off` | Changes the session's Differentiate Without Color preference. |
 

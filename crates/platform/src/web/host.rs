@@ -168,7 +168,8 @@ impl Host {
 	}
 
 	/// `prefers-reduced-transparency: reduce`; false if unsupported by the
-	/// browser.
+	/// browser. Requires `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	pub fn reduce_transparency(&self) -> bool {
 		self.shared.reduce_transparency.get()
 	}

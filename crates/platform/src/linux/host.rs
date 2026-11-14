@@ -512,6 +512,8 @@ impl Host {
 	}
 
 	/// No reduced-transparency signal is exposed by the desktop settings portal.
+	/// Requires `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	pub const fn reduce_transparency(&self) -> bool {
 		false
 	}

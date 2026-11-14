@@ -6,6 +6,5 @@ freeze-anims
 surface-play "goldens/fixtures/omp-composer-working.jsonl" until 1
 shot omp-native-composer-initial
 reduce-motion on
-reduce-transparency on
 increase-contrast on
 shot omp-native-composer-accessible

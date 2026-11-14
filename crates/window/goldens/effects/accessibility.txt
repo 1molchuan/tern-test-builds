@@ -1,12 +1,11 @@
 fx-reset
 reduce-motion on
-reduce-transparency on
 increase-contrast on
 wait 32
 fx-start all
 wait 220
 fx-assert idle
-shot reduced-motion-opaque-contrast
+shot reduced-motion-contrast
 fx-snapshot genie
 wait 250
 fx-assert captured
@@ -15,7 +14,6 @@ fx-assert released
 shot reduced-snapshot-fade
 fx-reset
 reduce-motion off
-reduce-transparency off
 increase-contrast off
 # Standard semantic buttons are reachable and activate through the keyboard.
 key Tab

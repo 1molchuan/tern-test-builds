@@ -694,7 +694,7 @@ impl Gallery {
 	fn state(&mut self) -> Value {
 		json!({
 			 "authoring":"css","alive":self.running(),"settled":!self.running(),"theme":self.theme.name(),"separated":self.separated,
-			 "reduced_motion":self.ui.reduced_motion,"reduced_transparency":self.ui.reduced_transparency,"increased_contrast":self.ui.increased_contrast,
+			 "reduced_motion":self.ui.reduced_motion,"increased_contrast":self.ui.increased_contrast,
 			 "glyphs_active":[self.ui.glyph_effects_active(self.glyph),self.ui.glyph_effects_active(self.number)],"glyph_text":self.ui.text_content(self.glyph),"number":self.ui.text_content(self.number),
 			 "particle_configuration":{"seed":42,"counts":[32,64,32],"clock":"CSS -stencil-time"},
 			 "live_particles":self.particles.map(|n|self.ui.css_particle_count(n)),

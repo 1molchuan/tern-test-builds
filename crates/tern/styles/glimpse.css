@@ -75,10 +75,6 @@
 			background: transparent;
 			transition: opacity 0.15s var(--ease);
 		}
-		@media (prefers-reduced-transparency: reduce) {
-			background: var(--tv-bg);
-			backdrop-filter: none;
-		}
 	}
 	/* the header is the handle: a grip at its start, a tint under the pointer */
 	.tn-head {

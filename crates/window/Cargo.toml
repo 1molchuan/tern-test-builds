@@ -9,6 +9,8 @@ authors.workspace = true
 # Host services an app opts into; each turns on the same `stencil-platform`
 # feature and the window items built on it.
 [features]
+# Opt in to the system's Reduce Transparency preference.
+reduce-transparency = ["stencil-ui/reduce-transparency", "stencil-platform/reduce-transparency", "stencil-effects/reduce-transparency"]
 # `register` / `unregister` of the app's URL schemes and file types.
 associations = ["stencil-platform/associations"]
 # Share rows in menus (`MenuItem::Share`) and their `ShareFinished` outcome.

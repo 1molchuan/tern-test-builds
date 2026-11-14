@@ -1,6 +1,6 @@
 # Restart to update arrives: the pill's accent/live color field drifts and settles while its words
 # resolve from blur (frozen ~250, ~600 and ~1100 ms in), then rests as a static field; reduced motion
-# shows it at rest at once; reduced transparency and more contrast drop the field.
+# shows it at rest at once; more contrast drops the field.
 ready
 freeze-anims
 update ready
@@ -20,7 +20,6 @@ freeze-anims
 update ready
 motion-at 250
 shot fx-update-arrive-reduced
-reduce-transparency on
 increase-contrast on
 motion-at 1
 shot fx-update-arrive-a11y

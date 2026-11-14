@@ -36,6 +36,7 @@ pub const DARK_QUERY: &str = "(prefers-color-scheme: dark)";
 /// Media query for the Reduce Motion setting.
 pub const REDUCE_MOTION_QUERY: &str = "(prefers-reduced-motion: reduce)";
 /// Media query for reduced transparency (false in browsers lacking it).
+#[cfg(feature = "reduce-transparency")]
 pub const REDUCE_TRANSPARENCY_QUERY: &str = "(prefers-reduced-transparency: reduce)";
 /// Media query for the preference for higher contrast.
 pub const INCREASE_CONTRAST_QUERY: &str = "(prefers-contrast: more)";
@@ -178,6 +179,7 @@ pub struct Shared {
 	/// Last reported Reduce Motion setting.
 	pub reduce_motion:       Cell<bool>,
 	/// Last reported Reduce Transparency setting.
+	#[cfg(feature = "reduce-transparency")]
 	pub reduce_transparency: Cell<bool>,
 	/// Last reported preference for higher contrast.
 	pub increase_contrast:   Cell<bool>,
@@ -242,6 +244,7 @@ impl Shared {
 		};
 		let dark = matches(DARK_QUERY);
 		let reduce_motion = matches(REDUCE_MOTION_QUERY);
+		#[cfg(feature = "reduce-transparency")]
 		let reduce_transparency = matches(REDUCE_TRANSPARENCY_QUERY);
 		let increase_contrast = matches(INCREASE_CONTRAST_QUERY);
 		let fullscreen = document
@@ -290,6 +293,7 @@ impl Shared {
 			fullscreen: Cell::new(fullscreen),
 			dark: Cell::new(dark),
 			reduce_motion: Cell::new(reduce_motion),
+			#[cfg(feature = "reduce-transparency")]
 			reduce_transparency: Cell::new(reduce_transparency),
 			increase_contrast: Cell::new(increase_contrast),
 			last_press: Cell::new(None),

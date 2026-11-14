@@ -773,11 +773,6 @@
 	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 }
-@media (prefers-reduced-transparency: reduce) {
-	.pk-sticky {
-		background: rgb(from var(--pop-bg) r g b / 100%);
-	}
-}
 
 /* lead: icon, mark, dot */
 .pk-lead {

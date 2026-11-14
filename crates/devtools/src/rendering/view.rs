@@ -20,7 +20,8 @@ enum Feature {
 	ColorScheme,
 	/// `prefers-reduced-motion`.
 	ReducedMotion,
-	/// `prefers-reduced-transparency`.
+	/// `prefers-reduced-transparency`; available with `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	ReducedTransparency,
 	/// `prefers-contrast`.
 	Contrast,
@@ -32,9 +33,10 @@ enum Feature {
 
 impl Feature {
 	/// Every feature, in the tab's order.
-	const ALL: [Self; 6] = [
+	const ALL: &'static [Self] = &[
 		Self::ColorScheme,
 		Self::ReducedMotion,
+		#[cfg(feature = "reduce-transparency")]
 		Self::ReducedTransparency,
 		Self::Contrast,
 		Self::Differentiate,
@@ -46,6 +48,7 @@ impl Feature {
 		match self {
 			Self::ColorScheme => "prefers-color-scheme",
 			Self::ReducedMotion => "prefers-reduced-motion",
+			#[cfg(feature = "reduce-transparency")]
 			Self::ReducedTransparency => "prefers-reduced-transparency",
 			Self::Contrast => "prefers-contrast",
 			Self::Differentiate => "Differentiate without color",
@@ -57,7 +60,9 @@ impl Feature {
 	const fn choices(self) -> [&'static str; 2] {
 		match self {
 			Self::ColorScheme => ["dark", "light"],
-			Self::ReducedMotion | Self::ReducedTransparency => ["reduce", "no-preference"],
+			Self::ReducedMotion => ["reduce", "no-preference"],
+			#[cfg(feature = "reduce-transparency")]
+			Self::ReducedTransparency => ["reduce", "no-preference"],
 			Self::Contrast => ["more", "no-preference"],
 			Self::Differentiate => ["on", "off"],
 			Self::Focused => ["focused", "unfocused"],
@@ -69,6 +74,7 @@ impl Feature {
 		match self {
 			Self::ColorScheme => &mut media.dark,
 			Self::ReducedMotion => &mut media.reduce_motion,
+			#[cfg(feature = "reduce-transparency")]
 			Self::ReducedTransparency => &mut media.reduce_transparency,
 			Self::Contrast => &mut media.increase_contrast,
 			Self::Differentiate => &mut media.differentiate_without_color,

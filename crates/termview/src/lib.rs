@@ -2976,9 +2976,7 @@ impl Grid {
 	/// How the blocks lie under a dock `dock` px tall: under all of a
 	/// floating one, else down to its floor's top ([`Grid::set_floor`]), else
 	/// the underlap's own band under its top edge, fading out across that
-	/// band above their end; none without an underlap or a dock. Reduce
-	/// Transparency keeps it too: ending them at the dock's top cut them off
-	/// mid-line.
+	/// band above their end; none without an underlap or a dock.
 	fn docked_for<A: 'static>(&self, ui: &Ui<A>, dock: f32) -> Docked {
 		let docking = self.docking;
 		if self.slotted(ui).is_some() {

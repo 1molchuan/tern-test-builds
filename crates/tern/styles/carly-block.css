@@ -1109,32 +1109,6 @@
 	}
 }
 
-@media (prefers-reduced-transparency: reduce) {
-	.tn-cy-block {
-		.cb-tag,
-		.cb-field {
-			background: var(--pop-bg);
-		}
-
-		/* no blur to dissolve what scrolls under: the scroll edges go hard,
-		   the page's color whole down to the tag's foot and up to the
-		   field's top */
-		.cb-who::before {
-			-webkit-backdrop-filter: none;
-			backdrop-filter: none;
-		}
-
-		.cb-who::after {
-			background: linear-gradient(to bottom, var(--tv-bg) 88%, rgb(from var(--tv-bg) r g b/0%));
-		}
-
-		.cb-bar::before {
-			background: linear-gradient(to top, var(--tv-bg) 69%, rgb(from var(--tv-bg) r g b/0%));
-			-webkit-backdrop-filter: none;
-			backdrop-filter: none;
-		}
-	}
-}
 
 @keyframes cbDot {
 	0%,

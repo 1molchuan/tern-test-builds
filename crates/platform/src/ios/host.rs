@@ -337,7 +337,8 @@ impl Host {
 		self.view.reduce_motion()
 	}
 
-	/// The UIKit Reduce Transparency preference.
+	/// The UIKit Reduce Transparency preference. Requires `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	pub fn reduce_transparency(&self) -> bool {
 		self.view.reduce_transparency()
 	}

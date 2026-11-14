@@ -613,11 +613,6 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 		animation: none;
 	}
 }
-@media (prefers-reduced-transparency: reduce) {
-	.tn-glow .tn-glow-bloom {
-		display: none;
-	}
-}
 @media (prefers-contrast: more) {
 	.tn-glow {
 		.tn-glow-bloom {

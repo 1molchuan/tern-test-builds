@@ -53,13 +53,9 @@ layer 2 are plain colors, not `light-dark()` pairs.
 Dark mode in the kit is flat. `[data-theme='dark']` replaces `--sheet-rim`, `--sheet-in` and `--sheet-drop`
 with hairline and shadow values and sets `--cv-glow: none`.
 
-Two system settings override tokens with `!important` (`motion.css`):
-
-- `prefers-contrast: more` sets `--t1`…`--t4` to near-black/white steps and darkens `--l1`…`--l3`.
-- `prefers-reduced-transparency: reduce` makes `--page`, `--panel`, `--pop-bg`, `--xp-bg`, `--topbar-bg`,
-  `--tile-a`, `--tile-b`, `--sheet-a` and `--sheet-b` opaque.
-
-Because these overrides go through the variables, your sheet follows them when it reads the tokens.
+`prefers-contrast: more` overrides `--t1`…`--t4` with near-black/white steps and darkens `--l1`…`--l3`
+using `!important` (`motion.css`). Because these overrides go through the variables, your sheet follows them
+when it reads the tokens.
 
 ## Reading a variable with a fallback
 

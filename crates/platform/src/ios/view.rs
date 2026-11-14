@@ -182,6 +182,7 @@ pub struct ViewIvars {
 	/// Last reported Reduce Motion setting.
 	reduce_motion: Cell<bool>,
 	/// Last reported reduced-transparency setting.
+	#[cfg(feature = "reduce-transparency")]
 	reduce_transparency: Cell<bool>,
 	/// Last reported higher-contrast setting.
 	increase_contrast: Cell<bool>,
@@ -448,13 +449,14 @@ define_class!(
 		#[unsafe(method(stencilReduceMotionChanged:))]
 		fn reduce_motion_changed(&self, _notification: &NSNotification) {
 			let iv = self.ivars();
-			let settings: [(&Cell<bool>, bool, fn(bool) -> Event); 4] = [
+			let settings: &[(&Cell<bool>, bool, fn(bool) -> Event)] = &[
 				(&iv.reduce_motion, UIAccessibilityIsReduceMotionEnabled().as_bool(), Event::ReduceMotion),
+				#[cfg(feature = "reduce-transparency")]
 				(&iv.reduce_transparency, uikit::UIAccessibilityIsReduceTransparencyEnabled().as_bool(), Event::ReduceTransparency),
 				(&iv.increase_contrast, uikit::UIAccessibilityDarkerSystemColorsEnabled().as_bool(), Event::IncreaseContrast),
 				(&iv.differentiate_without_color, uikit::UIAccessibilityShouldDifferentiateWithoutColor().as_bool(), Event::DifferentiateWithoutColor),
 			];
-			for (previous, on, event) in settings {
+			for &(previous, on, event) in settings {
 				if previous.replace(on) != on {
 					self.dispatch(event(on));
 				}
@@ -1293,6 +1295,7 @@ impl StencilView {
 			shortcuts: OnceCell::new(),
 			dark: Cell::new(false),
 			reduce_motion: Cell::new(false),
+			#[cfg(feature = "reduce-transparency")]
 			reduce_transparency: Cell::new(false),
 			increase_contrast: Cell::new(false),
 			differentiate_without_color: Cell::new(false),
@@ -1520,6 +1523,7 @@ impl StencilView {
 		iv.dark.set(self.is_dark());
 		iv.reduce_motion
 			.set(UIAccessibilityIsReduceMotionEnabled().as_bool());
+		#[cfg(feature = "reduce-transparency")]
 		iv.reduce_transparency
 			.set(uikit::UIAccessibilityIsReduceTransparencyEnabled().as_bool());
 		iv.increase_contrast
@@ -1535,6 +1539,7 @@ impl StencilView {
 			let center = NSNotificationCenter::defaultCenter();
 			for name in [
 				UIAccessibilityReduceMotionStatusDidChangeNotification,
+				#[cfg(feature = "reduce-transparency")]
 				uikit::UIAccessibilityReduceTransparencyStatusDidChangeNotification,
 				uikit::UIAccessibilityDarkerSystemColorsStatusDidChangeNotification,
 				uikit::UIAccessibilityShouldDifferentiateWithoutColorDidChangeNotification,
@@ -1588,6 +1593,7 @@ impl StencilView {
 	}
 
 	/// Last reported reduced-transparency preference.
+	#[cfg(feature = "reduce-transparency")]
 	pub(crate) fn reduce_transparency(&self) -> bool {
 		self.ivars().reduce_transparency.get()
 	}

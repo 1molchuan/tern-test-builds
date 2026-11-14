@@ -790,7 +790,8 @@ pub struct Document {
 	/// `prefers-reduced-motion: reduce`.
 	pub reduced_motion: bool,
 	/// `prefers-reduced-transparency: reduce`; custom painters use opaque
-	/// materials.
+	/// materials; requires `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	pub reduced_transparency: bool,
 	/// `prefers-contrast: more`; controls should retain clear boundaries.
 	pub increased_contrast: bool,
@@ -898,6 +899,7 @@ impl Document {
 			viewport: gfx::Size::new(800.0, 600.0),
 			scale: 1.0,
 			reduced_motion: false,
+			#[cfg(feature = "reduce-transparency")]
 			reduced_transparency: false,
 			increased_contrast: false,
 			differentiate_without_color: false,

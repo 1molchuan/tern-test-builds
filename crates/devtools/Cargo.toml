@@ -8,6 +8,7 @@ authors.workspace = true
 
 [features]
 default = ["sources", "console-luau", "webview"]
+reduce-transparency = ["stencil-window/reduce-transparency", "stencil-ui/reduce-transparency"]
 # The Sources panel: stylesheets and snippets in code views, and the Changes
 # drawer's diffs.
 sources = ["dep:stencil-code", "dep:stencil-diff", "dep:stencil-textbuf"]

@@ -89,9 +89,9 @@
 //!   (motion 30 Hz, repaint-only 15 Hz instead of 60 / 30 Hz;
 //!   [`Pace`](stencil_ui::anim::Pace)). Off by default; live, it overrides the
 //!   system's power state for the target window until it closes.
-//! - `reduce-transparency on|off`, `increase-contrast on|off`,
-//!   `differentiate-without-color on|off`: document accessibility preferences.
-//!   These affect only the session, never global OS settings.
+//! - `increase-contrast on|off`, `differentiate-without-color on|off`: document
+//!   accessibility preferences. These affect only the session, never global OS
+//!   settings.
 //! - `target <name>`: later input and inspection commands go to another of the
 //!   app's documents (e.g. `popup`); `main` is the first.
 //! - `menu <id>`: choose the enabled menu action `id` of the target document
@@ -414,7 +414,9 @@ pub enum Op {
 	/// `battery on|off`: the machine runs on battery (endless animations
 	/// sample at half rate).
 	Battery(bool),
-	/// `reduce-transparency on|off`: prefer opaque material fallbacks.
+	/// `reduce-transparency on|off`: prefer opaque material fallbacks; available
+	/// with `reduce-transparency`.
+	#[cfg(feature = "reduce-transparency")]
 	ReduceTransparency(bool),
 	/// `increase-contrast on|off`: prefer higher contrast.
 	IncreaseContrast(bool),
@@ -560,6 +562,7 @@ impl Op {
 			Self::Appearance(_) => "appearance",
 			Self::ReduceMotion(_) => "reduce-motion",
 			Self::Battery(_) => "battery",
+			#[cfg(feature = "reduce-transparency")]
 			Self::ReduceTransparency(_) => "reduce-transparency",
 			Self::IncreaseContrast(_) => "increase-contrast",
 			Self::DifferentiateWithoutColor(_) => "differentiate-without-color",
@@ -728,6 +731,7 @@ impl Op {
 			},
 			"reduce-motion" => Self::ReduceMotion(a.on_off()?),
 			"battery" => Self::Battery(a.on_off()?),
+			#[cfg(feature = "reduce-transparency")]
 			"reduce-transparency" => Self::ReduceTransparency(a.on_off()?),
 			"increase-contrast" => Self::IncreaseContrast(a.on_off()?),
 			"differentiate-without-color" => Self::DifferentiateWithoutColor(a.on_off()?),
@@ -803,10 +807,11 @@ impl fmt::Display for Op {
 			},
 			Self::Record(Record::Speed(speed)) => write!(f, " speed {speed}"),
 			Self::Record(Record::Stop) => f.write_str(" stop"),
+			#[cfg(feature = "reduce-transparency")]
+			Self::ReduceTransparency(on) => write!(f, " {}", if *on { "on" } else { "off" }),
 			Self::WindowFocus(on)
 			| Self::ReduceMotion(on)
 			| Self::Battery(on)
-			| Self::ReduceTransparency(on)
 			| Self::IncreaseContrast(on)
 			| Self::DifferentiateWithoutColor(on) => {
 				write!(f, " {}", if *on { "on" } else { "off" })

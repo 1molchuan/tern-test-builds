@@ -125,11 +125,6 @@
 		}
 	}
 }
-@media (prefers-reduced-transparency: reduce) {
-	.tn-up .tn-up-fx {
-		display: none;
-	}
-}
 @media (prefers-contrast: more) {
 	.tn-up .tn-up-fx {
 		display: none;

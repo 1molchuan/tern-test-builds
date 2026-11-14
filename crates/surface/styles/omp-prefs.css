@@ -315,12 +315,6 @@
 	}
 }
 
-@media (prefers-reduced-transparency: reduce) {
-	/* nothing frosts what scrolls under the pinned footer: it paints the sheet's face */
-	.sf-prefs .pf-editor > .sf-col {
-		--ov-face: rgb(from var(--pop-bg) r g b / 100%);
-	}
-}
 /* a picker sheet is its own frame */
 .sf-prefs .pf-editor > .sf-picker {
 	width: min(720px, 100%);

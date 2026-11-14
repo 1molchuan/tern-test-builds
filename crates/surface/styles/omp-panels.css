@@ -4722,22 +4722,6 @@
 	}
 }
 
-@media (prefers-reduced-transparency: reduce) {
-	.sf-overlay[data-role^='omp.overlay.'] .sf-ov-card,
-	.sf-col[data-role^='omp.overlay.'],
-	.sf-col[data-role^='omp.editor'],
-	.pk-sheet {
-		background: rgb(from var(--pop-bg) r g b / 100%) !important;
-		backdrop-filter: none !important;
-	}
-	.pk-dim {
-		backdrop-filter: none !important;
-	}
-	/* nothing frosts what scrolls under a pinned footer: it paints the card's face */
-	.sf-overlay[data-role^='omp.overlay.'] {
-		--ov-face: rgb(from var(--pop-bg) r g b / 100%);
-	}
-}
 @media (prefers-contrast: more) {
 	.sf-overlay[data-role^='omp.overlay.'] .sf-ov-card,
 	.sf-col[data-role^='omp.overlay.'],

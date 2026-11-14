@@ -22,9 +22,9 @@
 //! mid-animation state with no CSS syntax; it prints as the pseudo-function
 //! `-stencil-interpolate(<from>, <to>, <progress>)`), a never-matching
 //! [`MediaQuery`] without a `prefers-contrast`,
-//! `prefers-reduced-transparency` or `prefers-color-scheme` feature (the
-//! parser only produces contradictions through one of those, so the reparsed
-//! query also carries it), and floats outside what decimal text reaches (`NaN`,
+//! `prefers-reduced-transparency` or `prefers-color-scheme` feature when the
+//! `reduce-transparency` feature is enabled (the reparsed query carries a
+//! contrast feature), and floats outside what decimal text reaches (`NaN`,
 //! infinities other than `animation-iteration-count: infinite`).
 
 use std::fmt::{self, Display, Formatter};
@@ -1088,9 +1088,10 @@ impl Display for Selector {
 
 /// The `@media` prelude: features joined by `and`, `all` when there are
 /// none. A never-matching query adds the opposite of its `prefers-contrast`
-/// (else `prefers-reduced-transparency`) feature; without either it prints
-/// `(prefers-contrast: more) and (prefers-contrast: no-preference)`, which
-/// never matches but parses back with `prefers-contrast: more` set.
+/// (else `prefers-reduced-transparency` or `prefers-color-scheme`) feature.
+/// Without any, it prints contradictory contrast conditions with the
+/// `reduce-transparency` feature, or a reduced-transparency condition without
+/// it.
 impl Display for MediaQuery {
 	fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
 		let mut first = true;
@@ -1101,6 +1102,7 @@ impl Display for MediaQuery {
 			first = false;
 			f.write_fmt(args)
 		};
+		#[cfg(feature = "reduce-transparency")]
 		let transparency = |reduce: bool| if reduce { "reduce" } else { "no-preference" };
 		let contrast = |more: bool| if more { "more" } else { "no-preference" };
 		if let Some(w) = self.max_width {
@@ -1112,6 +1114,7 @@ impl Display for MediaQuery {
 		if self.reduced_motion {
 			feature(f, format_args!("(prefers-reduced-motion: reduce)"))?;
 		}
+		#[cfg(feature = "reduce-transparency")]
 		if let Some(t) = self.reduced_transparency {
 			feature(f, format_args!("(prefers-reduced-transparency: {})", transparency(t)))?;
 		}
@@ -1123,18 +1126,28 @@ impl Display for MediaQuery {
 			feature(f, format_args!("(prefers-color-scheme: {})", scheme(s == Scheme::Dark)))?;
 		}
 		if self.never_matches {
-			match (self.increased_contrast, self.reduced_transparency, self.color_scheme) {
+			#[cfg(feature = "reduce-transparency")]
+			let reduced_transparency = self.reduced_transparency;
+			#[cfg(not(feature = "reduce-transparency"))]
+			let reduced_transparency: Option<bool> = None;
+			match (self.increased_contrast, reduced_transparency, self.color_scheme) {
 				(Some(c), ..) => feature(f, format_args!("(prefers-contrast: {})", contrast(!c))),
+				#[cfg(feature = "reduce-transparency")]
 				(None, Some(t), _) => {
 					feature(f, format_args!("(prefers-reduced-transparency: {})", transparency(!t)))
 				},
+				#[cfg(not(feature = "reduce-transparency"))]
+				(None, Some(_), _) => unreachable!(),
 				(None, None, Some(s)) => {
 					feature(f, format_args!("(prefers-color-scheme: {})", scheme(s != Scheme::Dark)))
 				},
+				#[cfg(feature = "reduce-transparency")]
 				(None, None, None) => feature(
 					f,
 					format_args!("(prefers-contrast: more) and (prefers-contrast: no-preference)"),
 				),
+				#[cfg(not(feature = "reduce-transparency"))]
+				(None, None, None) => feature(f, format_args!("(prefers-reduced-transparency: reduce)")),
 			}?;
 		}
 		if first {
