@@ -13,7 +13,7 @@ use mlua::{
 	UserDataMethods, Value,
 };
 use serde_json::json;
-use stencil_carly::{Answer, Call, Origin, Tool, ToolState};
+use stencil_carly::{Answer, Call, Image, Origin, Tool, ToolState};
 use stencil_plugins::{
 	clock::Clock,
 	vm::{Awaitable, Context, Owner, Profile, Setup, Slice, Step, Vm},
@@ -59,6 +59,19 @@ const CPU: Duration = Duration::from_secs(1);
 const SOFT: Duration = Duration::from_millis(8);
 const HARD: Duration = Duration::from_millis(50);
 const PART: usize = 8 * 1024;
+/// The most images one `lua` call may [`see`](install_see).
+const SEE_COUNT: usize = 8;
+/// The largest file `see` reads.
+const SEE_BYTES: u64 = 5 * 1024 * 1024;
+
+/// Images `see` read since the running call last collected them.
+#[derive(Default)]
+struct Seen {
+	/// Each image with its path as the code gave it, in `see` order.
+	images: Vec<(String, Image)>,
+	/// How many images the running call already holds.
+	base:   usize,
+}
 
 /// A stable facade that resolves methods against the current call's scoped
 /// context.
@@ -141,6 +154,7 @@ pub struct State {
 	steps:        Vec<(u64, String)>,
 	ready:        VecDeque<stencil_plugins::vm::Ready>,
 	canvas:       Rc<RefCell<Vec<Function>>>,
+	seen:         Rc<RefCell<Seen>>,
 }
 
 /// One tool coroutine, including its accumulated output and wait group.
@@ -158,6 +172,8 @@ pub struct LuaCall {
 	blocked:      Vec<Waiting>,
 	group:        bool,
 	root:         Rc<RefCell<Option<Thread>>>,
+	seen:         Rc<RefCell<Seen>>,
+	images:       Vec<(String, Image)>,
 }
 
 struct Waiting {
@@ -174,6 +190,14 @@ impl State {
 }
 
 impl LuaCall {
+	/// Takes the prints and `see` images produced while this call stepped.
+	fn collect(&mut self) {
+		self.prints.push_str(&self.vm.take_prints());
+		let mut seen = self.seen.borrow_mut();
+		self.images.append(&mut seen.images);
+		seen.base = self.images.len();
+	}
+
 	/// Cancels plugin exports owned by this tool without touching other tools.
 	pub(crate) fn cancel(&self, app: &Tern) {
 		crate::plugins::cancel_exports(app, self.vm.lua(), self.n);
@@ -208,8 +232,8 @@ pub fn definition() -> Tool {
 			 The ordinary plugin APIs expose environment, files, processes, network and window \
 			 actions; loadstring and file-module require are available. await(x) waits for process, \
 			 fetch, sleep or terminal settle awaitables; synchronous values pass through unchanged. \
-			 Prints and return values are your answer. help() lists topics; help('cx.layout') shows \
-			 declarations.",
+			 Prints and return values are your answer; see(path) shows you an image file with it. \
+			 help() lists topics; help('cx.layout') shows declarations.",
 		),
 		parameters:  json!({ "type": "object", "properties": {
 			"code": { "type": "string", "description": "A Luau chunk; return a value to see it." },
@@ -279,6 +303,8 @@ fn create(app: &Tern) -> Result<State, String> {
 		.map_err(|e| e.to_string())?;
 	let canvas = Rc::new(RefCell::new(Vec::new()));
 	install_canvas(&vm, &canvas).map_err(|error| error.to_string())?;
+	let seen = Rc::new(RefCell::new(Seen::default()));
+	install_see(vm.lua(), &seen).map_err(|error| error.to_string())?;
 	Ok(State {
 		vm,
 		conversation: conversation(app),
@@ -288,6 +314,7 @@ fn create(app: &Tern) -> Result<State, String> {
 		steps: Vec::new(),
 		ready: VecDeque::new(),
 		canvas,
+		seen,
 	})
 }
 
@@ -309,6 +336,36 @@ fn install_prelude(lua: &Lua, root: &Rc<RefCell<Option<Thread>>>) -> mlua::Resul
 		})?,
 	)?;
 	lua.load(PRELUDE).set_name("=carly-prelude").exec()
+}
+
+/// Installs `see(path)`, which reads a PNG, JPEG, GIF or WebP up to
+/// [`SEE_BYTES`] for the running call's answer to show the model.
+fn install_see(lua: &Lua, seen: &Rc<RefCell<Seen>>) -> mlua::Result<()> {
+	let seen = Rc::clone(seen);
+	lua.globals().set(
+		"see",
+		lua.create_function(move |_, path: String| {
+			let fail = |why: &str| mlua::Error::runtime(format!("see: {path}: {why}"));
+			let full = if let Some(rest) = path.strip_prefix("~/") {
+				stencil_sys::user::home()
+					.ok_or_else(|| fail("no home directory"))?
+					.join(rest)
+			} else if std::path::Path::new(&path).is_absolute() {
+				std::path::PathBuf::from(&path)
+			} else {
+				return Err(fail("needs an absolute or ~/ path"));
+			};
+			{
+				let seen = seen.borrow();
+				if seen.base + seen.images.len() >= SEE_COUNT {
+					return Err(fail(&format!("at most {SEE_COUNT} images per lua call")));
+				}
+			}
+			let image = super::attach::read_image(&full, Some(SEE_BYTES)).map_err(|why| fail(&why))?;
+			seen.borrow_mut().images.push((path.clone(), image));
+			Ok(())
+		})?,
+	)
 }
 
 fn install_canvas(vm: &Vm, handlers: &Rc<RefCell<Vec<Function>>>) -> mlua::Result<()> {
@@ -440,6 +497,8 @@ pub fn run(app: &mut Tern, call: &Call) -> Outcome {
 		blocked: Vec::new(),
 		group: false,
 		root: state.root.clone(),
+		seen: state.seen.clone(),
+		images: Vec::new(),
 	};
 	state.callers.insert(pending.n, pending.caller.clone());
 	match step(app, &mut pending, Instant::now()) {
@@ -465,14 +524,15 @@ pub fn step(app: &mut Tern, call: &mut LuaCall, now: Instant) -> Option<Answer> 
 	if call.cpu >= CPU {
 		return Some(failed(call, format!("lua#{} ran 1000 ms of CPU", call.n)));
 	}
+	*call.seen.borrow_mut() = Seen { images: Vec::new(), base: call.images.len() };
 	match callbacks(app, &call.vm) {
 		Ok(cpu) => call.cpu += cpu,
 		Err(error) => {
-			call.prints.push_str(&call.vm.take_prints());
+			call.collect();
 			return Some(failed(call, error));
 		},
 	}
-	call.prints.push_str(&call.vm.take_prints());
+	call.collect();
 	call.vm.set_callback_scope(call.n);
 	process_steps(app, &call.vm, call.n);
 	let mut args = MultiValue::new();
@@ -545,7 +605,7 @@ pub fn step(app: &mut Tern, call: &mut LuaCall, now: Instant) -> Option<Answer> 
 	});
 	call.cpu += start.elapsed();
 	*call.root.borrow_mut() = None;
-	call.prints.push_str(&call.vm.take_prints());
+	call.collect();
 	if call.cpu >= CPU {
 		return Some(failed(call, format!("lua#{} ran 1000 ms of CPU", call.n)));
 	}
@@ -567,7 +627,20 @@ pub fn step(app: &mut Tern, call: &mut LuaCall, now: Instant) -> Option<Answer> 
 				.globals()
 				.set("_", values.front().cloned().unwrap_or(Value::Nil));
 			let _ = call.vm.lua().globals().set("_out", call.prints.as_str());
-			Some(Answer::ok(prefix(call.n, &formatted.expect("completed values formatted"))))
+			let mut text = formatted.expect("completed values formatted");
+			for (index, (path, _)) in call.images.iter().enumerate() {
+				if !text.is_empty() && !text.ends_with('\n') {
+					text.push('\n');
+				}
+				let _ = write!(text, "[image {}: {path}]", index + 1);
+			}
+			let answer = Answer::ok(prefix(call.n, &text));
+			Some(
+				call
+					.images
+					.drain(..)
+					.fold(answer, |answer, (_, image)| answer.with_image(image)),
+			)
 		},
 		Ok((Step::Yielded(values), _)) => {
 			let value = values.front()?;
@@ -1013,7 +1086,8 @@ fn help(topic: Option<&str>) -> String {
 			}
 		}
 		return format!(
-			"Topics: {}. Async: await(a), await_all({{a,b}}); saved snippets: require('name').",
+			"Topics: {}. Async: await(a), await_all({{a,b}}); see(path) shows you an image; saved \
+			 snippets: require('name').",
 			topics.join(", ")
 		);
 	};
@@ -1337,6 +1411,74 @@ mod tests {
 			},
 			Outcome::Wait(_) => panic!("the stored context read is synchronous"),
 		}
+	}
+
+	/// Runs `code` as a `lua` call to its answer.
+	fn settle(app: &mut Tern, code: &str) -> Answer {
+		let call = Call {
+			id:     String::from("see"),
+			name:   String::from("lua"),
+			origin: Origin::User,
+			args:   json!({ "code": code }),
+		};
+		let started = Instant::now();
+		let mut outcome = run(app, &call);
+		loop {
+			assert!(started.elapsed() < Duration::from_secs(20), "lua call did not settle");
+			match outcome {
+				Outcome::Now(answer) => return answer,
+				Outcome::Wait(mut wait) => {
+					if let Some(answer) = wait.step(app, Instant::now()) {
+						return answer;
+					}
+					app.poll();
+					std::thread::sleep(Duration::from_millis(1));
+					outcome = Outcome::Wait(wait);
+				},
+			}
+		}
+	}
+
+	#[test]
+	fn see_shows_an_image_file_and_refuses_anything_else() {
+		use stencil_encoding::base64::{Engine as _, STANDARD};
+
+		use crate::{session::Session, settings::Settings};
+
+		let dir = std::env::temp_dir().join(format!("tern-see-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).unwrap();
+		let png = dir.join("x.png");
+		let bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0";
+		std::fs::write(&png, bytes).unwrap();
+		let text = dir.join("notes.txt");
+		std::fs::write(&text, "just some text").unwrap();
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+
+		let shown = settle(&mut app, &format!("see({:?})", png.display().to_string()));
+		let refused = settle(&mut app, &format!("see({:?})", text.display().to_string()));
+		std::fs::remove_dir_all(&dir).unwrap();
+
+		assert!(!shown.error, "{}", shown.text);
+		assert!(
+			shown
+				.text
+				.ends_with(&format!("[image 1: {}]", png.display())),
+			"{}",
+			shown.text
+		);
+		assert_eq!(shown.images, [Image {
+			mime: String::from("image/png"),
+			data: STANDARD.encode(bytes),
+		}]);
+		assert!(refused.error);
+		assert!(refused.images.is_empty());
+		assert!(
+			refused
+				.text
+				.contains(&format!("see: {}: not a PNG", text.display())),
+			"{}",
+			refused.text
+		);
 	}
 
 	#[test]

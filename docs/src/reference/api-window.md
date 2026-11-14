@@ -37,7 +37,10 @@ stored references resolve against the current live call. Using them outside a
 live call raises an error. Plugin contexts still expire when their handler returns.
 
 Prints and returned values become Carly's tool answer; `_` and `_out` retain
-the full first return and print text. Saved workspace `snippets/*.luau`
+the full first return and print text. `see(path)` adds the image at `path`
+(absolute or `~/`; a PNG, JPEG, GIF or WebP by its bytes, at most 5 MiB) to that
+answer for the model to look at, with an `[image N: path]` line; at most 8 per
+call, and anything else raises `see: <path>: <why>`. Saved workspace `snippets/*.luau`
 modules are loaded explicitly with `require("name")`, never automatically.
 Headless `carly lua "<code>"` stores the raw answer in `state.carly.last_tool`;
 its card displays it as a fenced code block to preserve prints and traceback

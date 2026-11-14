@@ -177,15 +177,42 @@ fn file(path: PathBuf) -> Attachment {
 /// The image at `path` when its bytes start like one the model reads (a
 /// video is never read whole).
 fn image_file(path: &Path) -> Option<Image> {
-	let mut head = [0; 12];
-	std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
-	let format = Format::sniff(&head)?;
-	if !matches!(format, Format::Png | Format::Jpeg | Format::Gif | Format::Webp) {
-		return None;
+	read_image(path, None).ok()
+}
+
+/// Reads the regular file at `path` as a PNG, JPEG, GIF or WebP the model
+/// sees, sniffed by content; `limit` caps its size in bytes. The error says
+/// why it isn't one.
+pub(super) fn read_image(path: &Path, limit: Option<u64>) -> Result<Image, String> {
+	let mut file = std::fs::File::open(path).map_err(|e| match e.kind() {
+		std::io::ErrorKind::NotFound => String::from("not found"),
+		_ => e.to_string(),
+	})?;
+	let meta = file.metadata().map_err(|e| e.to_string())?;
+	if !meta.is_file() {
+		return Err(String::from("not a regular file"));
 	}
-	let mime = format.mime();
-	let bytes = std::fs::read(path).ok()?;
-	Some(Image { mime: mime.to_owned(), data: STANDARD.encode(bytes) })
+	let too_big = || format!("over {} MiB", limit.unwrap_or(0) / (1024 * 1024));
+	if limit.is_some_and(|limit| meta.len() > limit) {
+		return Err(too_big());
+	}
+	let mut head = [0; 12];
+	let not_image = || String::from("not a PNG/JPEG/GIF/WebP image");
+	file.read_exact(&mut head).map_err(|_| not_image())?;
+	let format = Format::sniff(&head).ok_or_else(not_image)?;
+	if !matches!(format, Format::Png | Format::Jpeg | Format::Gif | Format::Webp) {
+		return Err(not_image());
+	}
+	let mut bytes = head.to_vec();
+	let rest = limit.map_or(u64::MAX, |limit| (limit + 1).saturating_sub(head.len() as u64));
+	(&mut file)
+		.take(rest)
+		.read_to_end(&mut bytes)
+		.map_err(|e| e.to_string())?;
+	if limit.is_some_and(|limit| bytes.len() as u64 > limit) {
+		return Err(too_big());
+	}
+	Ok(Image { mime: format.mime().to_owned(), data: STANDARD.encode(bytes) })
 }
 
 /// What `body` is called and the Nerd glyph its token shows, with the space

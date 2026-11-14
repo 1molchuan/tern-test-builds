@@ -116,7 +116,7 @@ return r.stdout
 
 `await(x)` waits for an awaitable and returns a synchronous value unchanged.
 `await(tern.fetch(url))`, `await(tern.sleep(ms))`, `await_all({a,b})` compose async
-work; await only in the root call, never in your own coroutine. Saved snippets:
+work; await only in the root call, never in your own coroutine. `see(path)` shows you a PNG/JPEG/GIF/WebP file (≤5 MiB, ≤8 per call) with this call's answer, such as a plugin export's attachment file. Saved snippets:
 `require('name')` loads saved snippets; use `tern.fs.read` and `loadstring` for
 source from any path. You have ordinary window-plugin API capabilities: read
 environment variables with `tern.getenv`, read and write files, run programs, fetch URLs, type

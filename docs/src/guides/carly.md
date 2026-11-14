@@ -85,6 +85,10 @@ fit and ends with `[… N bytes cut]`, any other value over the cap fails. A
 missing return and missing answer is an error; return `nil` explicitly for a null
 result.
 
+An export that has an image for Carly returns its file's path; she looks at it
+with `see(path)` in her Lua call, so pictures enter her context only when she
+asks for them.
+
 Keep the credentials an export needs in [`tern.secrets`](../reference/api-window.md#ternsecrets),
 not `tern.kv`: Carly's own VM cannot read them, only call the exports that use them.
 
