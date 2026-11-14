@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.20
+
 ### Fixed
 
 - Tiles: a hidden sidebar no longer leaves a dark square over the top bar
