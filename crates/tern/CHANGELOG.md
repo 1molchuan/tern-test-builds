@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.21
+
 ### Added
 
 - Plugins: `tern.on("reopen")` keeps the wrapper omp runs in (such as `sandbox -k omp`) when a chat reopens after a restart or in a fork
