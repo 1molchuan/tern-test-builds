@@ -18,6 +18,10 @@ versions (`src/changelog.rs`).
 - Empty list items in Markdown (agent replies, documents, notebooks) no longer draw their number or bullet over the next line
 - Copying a list with an empty item keeps that item on a line of its own
 
+#### omp & agent chats
+
+- Task lists in the Spine chat style no longer show a dot before each checkbox
+
 ## 0.9.20
 
 ### Fixed
