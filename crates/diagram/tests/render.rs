@@ -218,14 +218,8 @@ fn cjk_labels_draw_and_measure_in_the_fallback_face() {
 #[test]
 fn sequence_participants_named_like_keywords_draw_as_if_renamed() {
 	let fonts = Fonts::load(&fonts_dir());
-	let pixels = |source: &str| {
-		let diagram = render(source, Theme::Light, &fonts).expect("renders");
-		let raster = Parsed::new(&diagram, &fonts)
-			.and_then(|parsed| parsed.rasterize(1.0))
-			.expect("rasterizes");
-		(raster.width, raster.height, raster.pixels)
-	};
 	let keywords = pixels(
+		&fonts,
 		"sequenceDiagram
   User->>End User: sign in
   participant Box as cloud box
@@ -234,6 +228,7 @@ fn sequence_participants_named_like_keywords_draw_as_if_renamed() {
   Box-->>User: done",
 	);
 	let renamed = pixels(
+		&fonts,
 		"sequenceDiagram
   participant User
   participant EU as End User
@@ -244,6 +239,69 @@ fn sequence_participants_named_like_keywords_draw_as_if_renamed() {
   B-->>User: done",
 	);
 	assert!(keywords == renamed, "keyword-named participants draw differently");
+}
+
+/// Rasterizes `source` at 1x in the light theme.
+fn pixels(fonts: &Fonts, source: &str) -> (u32, u32, Vec<stencil_color::PremulRgba8>) {
+	let diagram = render(source, Theme::Light, fonts).expect("renders");
+	let raster = Parsed::new(&diagram, fonts)
+		.and_then(|parsed| parsed.rasterize(1.0))
+		.expect("rasterizes");
+	(raster.width, raster.height, raster.pixels)
+}
+
+/// Mermaid ends a sequence statement at `;` and at a line break, so it
+/// rejects message text holding one; the text draws whole, while a `;`
+/// before another message still separates the two.
+#[test]
+fn sequence_text_with_semicolons_and_wrapped_lines_draws_whole() {
+	let fonts = Fonts::load(&fonts_dir());
+	let lenient = pixels(
+		&fonts,
+		"sequenceDiagram
+  A->>B: BEGIN; write row; COMMIT
+  Note over B: parse; validate
+  B-->>A: wrapped
+      <input>…</input>
+  A->>B: hi; B->>A: yo",
+	);
+	let escaped = pixels(
+		&fonts,
+		"sequenceDiagram
+  A->>B: BEGIN#59; write row#59; COMMIT
+  Note over B: parse#59; validate
+  B-->>A: wrapped<br/><input>…</input>
+  A->>B: hi
+  B->>A: yo",
+	);
+	assert!(lenient == escaped, "sequence text draws differently from its escaped form");
+}
+
+/// Mermaid rejects flowchart labels holding reserved characters unquoted,
+/// inline edge labels holding their link's stroke, and links to subgraph ids
+/// with spaces; they draw as their quoted and joined forms.
+#[test]
+fn flowchart_labels_with_reserved_characters_draw_quoted() {
+	let fonts = Fonts::load(&fonts_dir());
+	let lenient = pixels(
+		&fonts,
+		"flowchart LR
+  subgraph Remote Host [Host (Linux)]
+    A[locals() & \"quotes\"] -->|_client()| B[(name@rev)]
+  end
+  B -. via agent.py .-> C{e^{iπ}}
+  C --> Remote Host",
+	);
+	let quoted = pixels(
+		&fonts,
+		"flowchart LR
+  subgraph Remote_Host [\"Host (Linux)\"]
+    A[\"locals() & #quot;quotes#quot;\"] -->|\"_client()\"| B[(\"name@rev\")]
+  end
+  B -.->|\"via agent.py\"| C{\"e^{iπ}\"}
+  C --> Remote_Host",
+	);
+	assert!(lenient == quoted, "flowchart labels draw differently from their quoted form");
 }
 
 /// Node boxes of the auth architecture figure as Chrome lays them out:

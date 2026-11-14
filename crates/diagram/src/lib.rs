@@ -13,8 +13,9 @@
 //! Characters those fonts lack (Chinese labels) are measured and
 //! drawn in the faces the text stack falls back to for them, as everywhere
 //! else in the UI, unless resvg cannot draw that face ([`Fonts`]).
-//! Sequence diagrams mermaid rejects only because a participant id reads as
-//! a keyword (`App->>Box`) render with that id renamed (`lenient`).
+//! Diagrams mermaid rejects although their intent is plain (a `;` in a
+//! sequence message, `(` in an unquoted flowchart label) render as their
+//! author meant them (`lenient`).
 
 mod config;
 mod labels;
@@ -429,11 +430,12 @@ pub struct Raster {
 /// `theme`, measuring characters the page fonts lack in `fonts`' fallback
 /// faces.
 ///
-/// More lenient than mermaid in one way: a sequence diagram whose
-/// participant ids start with a keyword (`Box`, `End User`, `Note`), which
-/// mermaid fails to parse, renders with those ids renamed and their names
-/// kept as labels. The error stays the original source's when that does not
-/// help either.
+/// More lenient than mermaid: sources it fails to parse although their intent
+/// is plain render repaired. Sequence diagrams keep `;` and line breaks in
+/// message and note text as text and rename participant ids that start with a
+/// keyword (`Box`, `End User`, `Note`); flowcharts quote labels holding
+/// reserved characters (`A[f(x)]`, `-->|a@b|`). The error stays the original
+/// source's when the repair does not help either.
 pub fn render(source: &str, theme: Theme, fonts: &Fonts) -> Result<Diagram, Error> {
 	let _render =
 		tracing::debug_span!("diagram", kind = source.split_whitespace().next().unwrap_or("diagram"))

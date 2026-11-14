@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 
 - Empty list items in Markdown (agent replies, documents, notebooks) no longer draw their number or bullet over the next line
 - Copying a list with an empty item keeps that item on a line of its own
+- Mermaid diagrams no longer show only their source when a sequence message holds a `;` or wraps onto the next line, or a flowchart label holds parentheses, brackets, quotes or `@`
 
 #### omp & agent chats
 

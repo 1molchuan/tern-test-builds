@@ -1,11 +1,26 @@
 //! Repairs for sequence diagrams mermaid rejects although their intent is
 //! plain.
 //!
-//! Mermaid's sequence lexer matches keywords, ignoring case, before
+//! Mermaid ends a statement at a `;` as at a line break, so message and note
+//! text can hold neither: `DB-->>P: commit; returns it` and a message
+//! wrapped onto the next line are parse errors. [`repair`] keeps such text
+//! whole, as `#59;` (the entity mermaid draws as `;`) and `<br/>`:
+//!
+//! ```text
+//! DB-->>P: commit; returns it           DB-->>P: commit#59; returns it
+//! S->>A: wrapped as              →      S->>A: wrapped as<br/><input>
+//!     <input>
+//! ```
+//!
+//! A `;` still separates statements when another message or note follows it
+//! (`A->>B: hi; B->>A: yo`), and a line still starts a statement when it
+//! leads with a keyword or is a message.
+//!
+//! Mermaid's sequence lexer also matches keywords, ignoring case, before
 //! participant ids. A participant called `Box`, `End User` or `Note` can be
 //! declared but not addressed: `App->>Box: …` and `Note over API,Box: …` are
-//! parse errors in mermaid 11.16 and merman alike. [`repair`] renames such ids
-//! to keyword-free ones and keeps the names as labels:
+//! parse errors in mermaid 11.16 and merman alike. [`repair`] then renames
+//! such ids to keyword-free ones and keeps the names as labels:
 //!
 //! ```text
 //! participant Box as cloud box          participant _Box as cloud box
@@ -18,6 +33,7 @@ use std::{fmt::Write, iter, ops::Range};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::{header, keyword, starts_with_word};
 use crate::{Edit, apply_edits};
 
 /// Words mermaid's sequence lexer takes for keywords where a participant id
@@ -102,15 +118,135 @@ struct Statement<'a> {
 	keyword_sender: bool,
 }
 
-/// `source` with every sequence diagram participant id mermaid reads as a
-/// keyword renamed and its name kept as the label; `None` when `source` is no
-/// sequence diagram or has no such id.
+/// `source` with its message and note text kept whole ([`text_edits`]), then
+/// every participant id mermaid reads as a keyword renamed ([`rename`]);
+/// `None` when `source` is no sequence diagram or needs neither.
+pub fn repair(source: &str) -> Option<String> {
+	let body = body_start(source)?;
+	let edits = text_edits(source, body);
+	if edits.is_empty() {
+		return rename(source, body);
+	}
+	let mut whole = source.to_owned();
+	apply_edits(&mut whole, edits);
+	Some(rename(&whole, body).unwrap_or(whole))
+}
+
+/// Edits that keep each message and note's text whole: a `;` in it becomes
+/// `#59;` unless another message or note follows, and a line that starts no
+/// statement goes on after the text before it, past a `<br/>`.
+fn text_edits(source: &str, body: usize) -> Vec<Edit> {
+	let mut edits = Vec::new();
+	// End of the text that closes the previous line, while the next line may
+	// continue it (no comment follows it).
+	let mut open: Option<usize> = None;
+	let mut acc_descr = false;
+	let mut line_start = body;
+	for line in source[body..].split_inclusive('\n') {
+		let start = line_start;
+		line_start += line.len();
+		if acc_descr {
+			acc_descr = !line.contains('}');
+			continue;
+		}
+		let code = &line[..code_len(line)];
+		let text = code.trim();
+		if text.is_empty() || text.starts_with("%%") || opens_acc_descr(text) {
+			acc_descr = opens_acc_descr(text) && !text.contains('}');
+			open = None;
+			continue;
+		}
+		let lead = start + code.len() - code.trim_start().len();
+		let end = lead + text.len();
+
+		let mut texted = if let Some(at) = open
+			&& !keyword_led(text)
+			&& message(source, lead..end).is_none()
+		{
+			edits.push(Edit { at: at..lead, text: "<br/>".to_owned() });
+			true
+		} else {
+			false
+		};
+		let separators: Vec<usize> = separators(code).map(|at| start + at).collect();
+		let mut statement = lead;
+		for (index, &separator) in separators.iter().enumerate() {
+			texted = texted || has_text(source, statement..separator);
+			let next = separator + 1..separators.get(index + 1).copied().unwrap_or(end);
+			if texted && !source[next.clone()].trim().is_empty() && !has_text(source, next) {
+				edits.push(Edit { at: separator..separator + 1, text: "#59;".to_owned() });
+			} else {
+				statement = separator + 1;
+				texted = false;
+			}
+		}
+		texted = texted || has_text(source, statement..end);
+		open = (texted && line[code.len()..].trim().is_empty()).then_some(end);
+	}
+	edits
+}
+
+/// Whether the statement `source[range]` is a message or a note, whose text
+/// runs to the statement's end.
+fn has_text(source: &str, range: Range<usize>) -> bool {
+	let text = &source[range.clone()];
+	let start = range.end - text.trim_start().len();
+	match keyword(&source[start..range.end], "note") {
+		Some(n) => note(source, start + n..range.end).is_some(),
+		None => message(source, start..range.end).is_some(),
+	}
+}
+
+/// Length of `line`'s statements: up to its line break or the `#` that starts
+/// a comment. A `#`, word and `;` is an entity instead (`#59;`), which mermaid
+/// decodes after parsing.
+fn code_len(line: &str) -> usize {
+	let mut at = 0;
+	while let Some(found) = line[at..].find(['#', '\n']) {
+		let hash = at + found;
+		match entity_len(&line[hash..]) {
+			Some(n) => at = hash + n,
+			None => return hash,
+		}
+	}
+	line.len()
+}
+
+/// Offsets of the `;`s in `code` that end a statement, skipping those that
+/// close an entity.
+fn separators(code: &str) -> impl Iterator<Item = usize> {
+	let mut at = 0;
+	iter::from_fn(move || {
+		while let Some(found) = code[at..].find(['#', ';']) {
+			let index = at + found;
+			if let Some(n) = entity_len(&code[index..]) {
+				at = index + n;
+				continue;
+			}
+			at = index + 1;
+			if code.as_bytes()[index] == b';' {
+				return Some(index);
+			}
+		}
+		None
+	})
+}
+
+/// Length of the entity (`#59;`, `#quot;`) `text` starts with.
+fn entity_len(text: &str) -> Option<usize> {
+	let name = text.strip_prefix('#')?;
+	let len = name.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))?;
+	(len > 0 && name[len..].starts_with(';')).then_some(len + 2)
+}
+
+/// `source` with every participant id mermaid reads as a keyword renamed and
+/// its name kept as the label; `None` when it has no such id.
 ///
 /// Participants keep their order: one first added by a message or note gets
 /// its declaration right before that statement, as do the participants that
 /// statement adds before it.
-pub fn repair(source: &str) -> Option<String> {
-	let mut statements = statements(source, body_start(source)?);
+fn rename(source: &str, body: usize) -> Option<String> {
+	let mut statements = statements(source, body);
 	// A keyword-led message is taken for one only when the diagram names its
 	// sender elsewhere, so `box`, `loop` or `alt` labels that hold an arrow
 	// stay as written.
@@ -230,23 +366,9 @@ fn keyword_led(id: &str) -> bool {
 /// Byte offset where the statements of the sequence diagram in `source`
 /// begin: past front matter, comments and the `sequenceDiagram` header.
 fn body_start(source: &str) -> Option<usize> {
-	let mut offset = 0;
-	let mut front_matter = false;
-	for (index, line) in source.split_inclusive('\n').enumerate() {
-		let start = offset;
-		offset += line.len();
-		let text = line.trim();
-		if front_matter {
-			front_matter = text != "---";
-		} else if index == 0 && text == "---" {
-			front_matter = true;
-		} else if !text.is_empty() && !text.starts_with("%%") {
-			let lead = line.len() - line.trim_start().len();
-			return starts_with_word(&line[lead..], "sequenceDiagram")
-				.then_some(start + lead + "sequenceDiagram".len());
-		}
-	}
-	None
+	let header = header(source)?;
+	starts_with_word(&source[header.clone()], "sequenceDiagram")
+		.then_some(header.start + "sequenceDiagram".len())
 }
 
 /// The statements from `body` on that mention participants: one per line or
@@ -262,15 +384,15 @@ fn statements(source: &str, body: usize) -> Vec<Statement<'_>> {
 			acc_descr = !line.contains('}');
 			continue;
 		}
-		// `#` starts a comment wherever message and block text may hold it.
-		let code = line.find(['#', '\n']).map_or(line, |end| &line[..end]);
+		let code = &line[..code_len(line)];
 		if code.trim_start().starts_with("%%") {
 			continue;
 		}
-		let mut part_start = start;
-		for part in code.split(';') {
-			let at = part_start + (part.len() - part.trim_start().len());
-			part_start += part.len() + 1;
+		let mut part_start = 0;
+		for part_end in separators(code).chain(iter::once(code.len())) {
+			let part = &code[part_start..part_end];
+			let at = start + part_end - part.trim_start().len();
+			part_start = part_end + 1;
 			let text = part.trim();
 			if text.is_empty() {
 				continue;
@@ -450,22 +572,4 @@ fn id_until(
 	let id = text[..end].trim_end();
 	let start = range.start + lead;
 	(!id.is_empty()).then(|| start..start + id.len())
-}
-
-/// Length of `word` (ignoring ASCII case) and the whitespace after it when
-/// `text` starts with both.
-fn keyword(text: &str, word: &str) -> Option<usize> {
-	let head = text.get(..word.len())?;
-	let rest = &text[word.len()..];
-	let gap = rest.len() - rest.trim_start().len();
-	(head.eq_ignore_ascii_case(word) && gap > 0).then_some(word.len() + gap)
-}
-
-/// Whether `text` starts with `word`, ignoring ASCII case, and no letter,
-/// digit or `_` follows: how mermaid's lexer matches keywords.
-fn starts_with_word(text: &str, word: &str) -> bool {
-	text
-		.get(..word.len())
-		.is_some_and(|head| head.eq_ignore_ascii_case(word))
-		&& !text[word.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
 }
