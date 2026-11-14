@@ -415,6 +415,18 @@ html.tabs-v.tabs-auto {
 		}
 	}
 }
+/* tiles keeps its bar across the top while the column hides: the column runs under the bar, which spans the window,
+   so the drawer slides out beneath it rather than through its start (its glass showed there as a patch of the bar);
+   the list keeps the 12px under the bar it has in the fixed column */
+html.lay-tiles.tabs-v.tabs-auto {
+	#tabbar {
+		left: 0;
+	}
+	#sidebar {
+		top: calc(var(--tn-bar) / var(--tn-zoom, 1));
+		padding-top: 12px;
+	}
+}
 html.lay-rail.tabs-v.tabs-auto #tabbar,
 html.lay-studio.tabs-v.tabs-auto #tabbar {
 	transform: translateX(calc(0px - var(--vt-w)));

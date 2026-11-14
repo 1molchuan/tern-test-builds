@@ -33,8 +33,9 @@
 	pointer-events: auto;
 }
 /* in the layer as a window (Env::settings_window): the element is the dim backdrop over the whole pane (a click on it
-   closes), the page a card centered on it, sized as Tern's own Settings (tern prefs.css: 980 by 720, 24px clear of the
-   edges) */
+   closes), the page a card centered on it, sized and made as Tern's own Settings (tern prefs.css: 980 by 720, 24px clear
+   of the edges, the modal glass). Not --panel: a glass window makes that see-through, and the pane would read through
+   the card unblurred */
 .sf-layer .sf-prefs.sf-window {
 	inset: 0;
 	width: auto;
@@ -53,7 +54,9 @@
 		height: var(--sf-pf-h);
 		border-radius: 16px;
 		overflow: hidden;
-		background: var(--panel);
+		background: var(--modal-bg);
+		-webkit-backdrop-filter: var(--modal-filter);
+		backdrop-filter: var(--modal-filter);
 		/* the host's modal shadow, as the pickers' sheet */
 		box-shadow: var(
 			--modal-shadow,

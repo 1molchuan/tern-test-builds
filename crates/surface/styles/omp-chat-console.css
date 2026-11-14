@@ -3980,33 +3980,34 @@
 .sf-chat-console .sf-prefs .pf.rail .pf-ctl {
 	margin-left: auto;
 }
-/* docked sheet: an icon strip under the head; the chosen page underlined */
-.sf-chat-console .sf-prefs .pf.sheet .pf-nav {
+/* docked sheet (and a settings window without room): an icon strip under the head; the chosen page underlined. A
+   window with room (.wide) keeps the full page's labeled column */
+.sf-chat-console .sf-prefs .pf.sheet:not(.wide) .pf-nav {
 	gap: 8px;
 	padding: 8px 12px 0;
 }
-.sf-chat-console .sf-prefs .pf.sheet .pf-brand {
+.sf-chat-console .sf-prefs .pf.sheet:not(.wide) .pf-brand {
 	padding: 0;
 }
-.sf-chat-console .sf-prefs .pf.sheet .pf-search {
+.sf-chat-console .sf-prefs .pf.sheet:not(.wide) .pf-search {
 	margin: 0;
 }
-.sf-chat-console .sf-prefs .pf.sheet .pf-nav .nav-row {
+.sf-chat-console .sf-prefs .pf.sheet:not(.wide) .pf-nav .nav-row {
 	width: 30px;
 	height: 26px;
 	padding: 0;
 	justify-content: center;
 	border-radius: 3px;
 }
-[data-theme] .sf-chat-console .sf-prefs .pf.sheet .pf-nav .nav-row.on {
+[data-theme] .sf-chat-console .sf-prefs .pf.sheet:not(.wide) .pf-nav .nav-row.on {
 	background: none;
 	box-shadow: none;
 	color: var(--accent);
 }
-.sf-chat-console .sf-prefs .pf.sheet .pf-nav .nav-row.on .ico {
+.sf-chat-console .sf-prefs .pf.sheet:not(.wide) .pf-nav .nav-row.on .ico {
 	color: var(--accent);
 }
-.sf-chat-console .sf-prefs .pf.sheet .pf-nav .nav-row.on::after {
+.sf-chat-console .sf-prefs .pf.sheet:not(.wide) .pf-nav .nav-row.on::after {
 	content: '';
 	left: 6px;
 	right: 6px;
@@ -4017,7 +4018,7 @@
 	border-radius: 0;
 	background: var(--accent);
 }
-.sf-chat-console .sf-prefs .pf.sheet .pf-nav .nav-row .meta {
+.sf-chat-console .sf-prefs .pf.sheet:not(.wide) .pf-nav .nav-row .meta {
 	--cn-fs: 10px;
 	min-width: 0;
 	height: auto;
@@ -4032,7 +4033,7 @@
 .sf-chat-console .sf-prefs .pf-doc {
 	padding-top: 32px;
 }
-.sf-chat-console .sf-prefs .pf.sheet .pf-doc {
+.sf-chat-console .sf-prefs .pf.sheet:not(.wide) .pf-doc {
 	padding-top: 14px;
 }
 .sf-chat-console .sf-prefs .pf-head {
