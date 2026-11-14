@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 
 - Task lists in the Spine chat style no longer show a dot before each checkbox
 - A blank band no longer grows between the conversation and the composer each time omp restarts in the same pane
+- With Reduce Transparency on, a scrolled-back conversation slides under the composer and fades out instead of being cut off above it
 
 ## 0.9.20
 

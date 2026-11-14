@@ -135,10 +135,9 @@
 //! over the background), following rows coming or going over
 //! [`RISE_MS`]. At the end nothing runs on under
 //! the dock and the edge is dropped, so the blocks draw without a layer
-//! ([`Grid::sync_edge`]); under Reduce Transparency the blocks end at the
-//! dock's top. A chat with nothing said yet seats the dock over a slot in
-//! its block instead, in the pane's middle, and lets it glide back down
-//! once something is ([`Grid::set_slot`]).
+//! ([`Grid::sync_edge`]). A chat with nothing said yet seats the dock
+//! over a slot in its block instead, in the pane's middle, and lets it
+//! glide back down once something is ([`Grid::set_slot`]).
 //!
 //! A shell prompt's bar ([`stencil_term::PromptBar`]) is a gap of one row's
 //! height the layout inserts above the prompt's first row (no grid row, no
@@ -1871,9 +1870,8 @@ impl Grid {
 	/// or under all of a floating one ([`Docking::Floating`]), fading out
 	/// across the `fade` px above their end (a chat: messages slide behind
 	/// the rows floating over the composer), or ends them at the dock's top
-	/// edge with `None`, as Reduce Transparency does too. The viewport (tail
-	/// lock, reveals) still ends above the dock. Applies from the next
-	/// [`Grid::draw`].
+	/// edge with `None`. The viewport (tail lock, reveals) still ends above
+	/// the dock. Applies from the next [`Grid::draw`].
 	pub const fn set_underlap(&mut self, fade: Option<f32>) {
 		self.underlap = fade;
 	}
@@ -2978,8 +2976,9 @@ impl Grid {
 	/// How the blocks lie under a dock `dock` px tall: under all of a
 	/// floating one, else down to its floor's top ([`Grid::set_floor`]), else
 	/// the underlap's own band under its top edge, fading out across that
-	/// band above their end; none without an underlap or a dock, or under
-	/// Reduce Transparency, which ends them at the dock's top.
+	/// band above their end; none without an underlap or a dock. Reduce
+	/// Transparency keeps it too: ending them at the dock's top cut them off
+	/// mid-line.
 	fn docked_for<A: 'static>(&self, ui: &Ui<A>, dock: f32) -> Docked {
 		let docking = self.docking;
 		if self.slotted(ui).is_some() {
@@ -2987,10 +2986,7 @@ impl Grid {
 			// pane's bottom, nothing running on under the dock.
 			return Docked { h: dock, under: dock, fade: 0.0, floor: dock, bare: dock, docking };
 		}
-		let Some(fade) = self
-			.underlap
-			.filter(|_| dock > 0.0 && !ui.reduced_transparency)
-		else {
+		let Some(fade) = self.underlap.filter(|_| dock > 0.0) else {
 			return Docked { h: dock, under: 0.0, fade: 0.0, floor: 0.0, bare: 0.0, docking };
 		};
 		let drawn = |&e: &NodeId| ui.contains(e) && ui.node(e).layout().has_box;

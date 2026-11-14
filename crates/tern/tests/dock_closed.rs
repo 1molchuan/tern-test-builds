@@ -28,7 +28,11 @@ fn tops(session: &mut Session<Tern>, selector: &str) -> Vec<f64> {
 		.as_array()
 		.into_iter()
 		.flatten()
-		.map(|e| e["rect"][1].as_f64().unwrap_or_else(|| panic!("a {selector} rect: {dump}")))
+		.map(|e| {
+			e["rect"][1]
+				.as_f64()
+				.unwrap_or_else(|| panic!("a {selector} rect: {dump}"))
+		})
 		.collect()
 }
 
@@ -57,8 +61,8 @@ fn closed_sessions_leave_no_room_over_the_composer() {
 		let live = regions[1];
 		assert!(
 			(live - dock).abs() < 0.5,
-			"{style}: the live session's dock region starts at {live}, under the closed one's \
-			 room from the dock's top at {dock}"
+			"{style}: the live session's dock region starts at {live}, under the closed one's room \
+			 from the dock's top at {dock}"
 		);
 	}
 }
