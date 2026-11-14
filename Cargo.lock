@@ -8381,6 +8381,7 @@ dependencies = [
  "block2 0.6.2",
  "bytemuck",
  "dispatch2",
+ "dunce",
  "encoding_rs",
  "flume",
  "futures-core",

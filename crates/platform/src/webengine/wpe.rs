@@ -404,13 +404,17 @@ fn installed_dir() -> Option<PathBuf> {
 /// The directory of the user's ABKit engine (its library with its helper
 /// processes, injected bundle and host beside it, where the library looks
 /// for them): the one `STENCIL_WEBKIT_DIR` names (a build's), else the
-/// installed one ([`installed_dir`]). `None` when there is none: the
-/// directory must hold `file`.
+/// installed one ([`installed_dir`]), resolved to its real path once, as it
+/// is loaded or launched. The engine finds its helpers beside the path it
+/// was loaded from, so a link a manager swaps later (Tern's, to a newer
+/// version) never mixes two versions in one running engine. `None` when
+/// there is none: the directory must hold `file`.
 fn installed(file: &str) -> Option<PathBuf> {
 	let dir = match std::env::var_os("STENCIL_WEBKIT_DIR") {
 		Some(dir) => PathBuf::from(dir),
 		None => installed_dir()?,
 	};
+	let dir = dunce::canonicalize(dir).ok()?;
 	dir.join(file).is_file().then_some(dir)
 }
 

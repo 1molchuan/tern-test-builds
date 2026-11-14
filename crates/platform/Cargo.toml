@@ -71,6 +71,9 @@ stencil-trace.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The ABKit engine's folder, resolved once (`webengine::wpe`), without
+# Windows' `\\?\` prefix where the path fits.
+dunce.workspace = true
 flume.workspace = true
 parking_lot.workspace = true
 stencil-sys.workspace = true
