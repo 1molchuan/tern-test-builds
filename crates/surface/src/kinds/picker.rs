@@ -605,69 +605,75 @@ pub fn select_all<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, all: bool) -> boo
 #[derive(Default)]
 struct PickerState {
 	/// The node's id, which keys its rows' timers.
-	id:         String,
-	dom:        Option<Dom>,
+	id:           String,
+	dom:          Option<Dom>,
 	/// Last drawn value of each prop group (skip rebuilds when equal).
-	drawn:      FxHashMap<&'static str, Value>,
-	items:      FxHashMap<String, Item>,
-	entries:    Vec<Entry>,
-	hits:       FxHashMap<String, Vec<(usize, usize)>>,
-	columns:    Vec<Column>,
+	drawn:        FxHashMap<&'static str, Value>,
+	items:        FxHashMap<String, Item>,
+	entries:      Vec<Entry>,
+	hits:         FxHashMap<String, Vec<(usize, usize)>>,
+	columns:      Vec<Column>,
 	/// Some column has a head label.
-	heads:      bool,
-	layout:     Layout,
-	selected:   Option<String>,
+	heads:        bool,
+	layout:       Layout,
+	selected:     Option<String>,
 	/// The row clicked last (a second click activates before the program
 	/// answers with `selected`).
-	clicked:    Option<String>,
-	current:    FxHashSet<String>,
-	confirm:    bool,
-	generation: u64,
+	clicked:      Option<String>,
+	current:      FxHashSet<String>,
+	confirm:      bool,
+	generation:   u64,
 	/// The row set changed: rows drawn this generation stagger in.
-	arrive:     bool,
+	arrive:       bool,
 	/// The mounted rows, entries `first..first + rows.len()`.
-	rows:       Vec<DrawnRow>,
+	rows:         Vec<DrawnRow>,
 	/// The first mounted entry.
-	first:      usize,
+	first:        usize,
 	/// The generation the rows were last reported mounted at. The engine
 	/// follows mounted rows by key while rows are kept by index, so rows
 	/// kept through new entries are reported again.
-	mounted:    u64,
+	mounted:      u64,
 	/// Rows have shown since the list was last empty (later rows do not
 	/// replay their meters growing in).
-	shown:      bool,
+	shown:        bool,
 	/// Scroll the selection into view on the next fit.
-	reveal:     bool,
+	reveal:       bool,
+	/// Scroll the active scope into view in its column on the next fit
+	/// that shows the column.
+	reveal_scope: bool,
+	/// Scroll the active tab into view in its (redrawn) chip row on the
+	/// next fit that shows the row.
+	reveal_tab:   bool,
 	/// The preview section last scrolled into view as the keys' focus.
-	pv_focus:   Option<NodeId>,
+	pv_focus:     Option<NodeId>,
 	/// Scopes for the narrow head menu: `(id, label)`.
-	scopes:     Vec<(String, String)>,
+	scopes:       Vec<(String, String)>,
 	/// Hidden fact columns (bit per column index).
-	hidden:     u32,
+	hidden:       u32,
 	/// Fact column widths drawn (`--pk-w<i>` on the sheet).
-	fact_w:     Vec<f32>,
+	fact_w:       Vec<f32>,
 	/// Width classes drawn: (narrow, preview below, preview hidden).
-	widths:     (bool, bool, bool),
+	widths:       (bool, bool, bool),
 	/// The side preview was asked for.
-	pv_side:    bool,
+	pv_side:      bool,
 	/// How far the action bar is folded to fit.
-	fold:       Fold,
+	fold:         Fold,
 	/// Width (px) the bar's buttons took at each fold level they overflowed
 	/// ([`Fold::None`], [`Fold::Esc`]): it unfolds once that much is back.
-	fold_need:  [f32; 2],
+	fold_need:    [f32; 2],
 	/// An md sheet's height for its rows (`--pk-fit`, the region's CSS px);
 	/// 0 until the first fit.
-	fit_h:      f32,
+	fit_h:        f32,
 	/// A query is narrowing the rows: the sheet keeps the height it had.
-	filtering:  bool,
+	filtering:    bool,
 	/// The program's query and caret (UTF-16) as drawn, while the picker
 	/// has a search.
-	query:      Option<(String, Option<usize>)>,
+	query:        Option<(String, Option<usize>)>,
 	/// The query is selected whole ([`select_all`]): typing replaces it,
 	/// ⌫ clears it. A new query or caret ends it.
-	all:        bool,
+	all:          bool,
 	/// The phone sheet's parts and state; `None` off a phone.
-	phone:      Option<picker_phone::Phone>,
+	phone:        Option<picker_phone::Phone>,
 }
 
 /// How far a bar too narrow for its buttons is folded, in order: the
@@ -1742,14 +1748,18 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ps.fold.apply(ui, root);
 	}
 
-	// Scopes.
+	// Scopes. The active one follows the keys into sight; counts updating
+	// leave a column scrolled by hand where it is.
+	ps.reveal_scope |= changed(&mut ps.drawn, "scope", get("scope"));
 	if changed(&mut ps.drawn, "scopes", &json!([get("scopes"), get("scope")])) {
 		ps.scopes = draw_scopes(ui, dom, p.arr("scopes"), p.str("scope"));
 	}
 
-	// Tabs.
+	// Tabs. A redrawn chip row starts scrolled to its start: the active
+	// chip comes into sight.
 	if changed(&mut ps.drawn, "tabs", &json!([get("tabs"), get("tab")])) {
 		draw_tabs(ui, dom, p.arr("tabs"), p.str("tab"));
+		ps.reveal_tab = true;
 	}
 
 	// Columns.
@@ -2394,6 +2404,26 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			}
 		}
 	}
+	// The tab chips scroll inside the row's wrap (`div.pk-tabs-in`). A
+	// column or row not shown (a narrow sheet folds the scopes into the
+	// head) reveals its active one once it shows.
+	let tabs = ui.children(dom.tabs).first().copied();
+	for (due, scroller) in [(&mut ps.reveal_scope, Some(dom.scopes)), (&mut ps.reveal_tab, tabs)] {
+		if let Some(scroller) = scroller
+			&& *due
+			&& ui.node(scroller).layout().has_box
+		{
+			*due = false;
+			let on = ui
+				.children(scroller)
+				.iter()
+				.copied()
+				.find(|&c| ui.has_class(c, "on"));
+			if let Some(on) = on {
+				reveal_in(ui, scroller, on);
+			}
+		}
+	}
 	reveal_preview_focus(ui, dom, ps);
 	if let Some(ph) = &mut ps.phone
 		&& picker_phone::fit(ui, cx.st, doc, ph, &ps.drawn)
@@ -2428,14 +2458,33 @@ fn reveal_preview_focus<A: 'static>(ui: &mut Ui<A>, dom: Dom, ps: &mut PickerSta
 		return;
 	}
 	ps.pv_focus = focused;
-	let Some(section) = focused else { return };
-	let top = ui.offset_in(section, dom.pv)[1] - ui.node(dom.pv).layout().border[0];
-	let h = ui.box_size(section).h;
-	let [left, current] = ui.node(dom.pv).scroll;
-	let view_h = ui.client_size(dom.pv).h;
-	let at = list::reveal_offset(top, h, current, view_h, RevealAt::Nearest);
-	if (at - current).abs() > 0.5 {
-		ui.scroll_to(dom.pv, left, at.max(0.0), ScrollBehavior::Instant);
+	if let Some(section) = focused {
+		reveal_in(ui, dom.pv, section);
+	}
+}
+
+/// Scrolls `scroller` as little as needed to show its descendant `el` with
+/// the scroller's padding around it. Unlike
+/// [`stencil_ui::Document::scroll_into_view`], no scroller around it moves:
+/// the pane under the sheet stays where it is.
+fn reveal_in<A: 'static>(ui: &mut Ui<A>, scroller: NodeId, el: NodeId) {
+	let l = ui.node(scroller).layout();
+	let (border, pad) = (l.border, l.padding);
+	let [x, y] = ui.offset_in(el, scroller);
+	let size = ui.box_size(el);
+	let view = ui.client_size(scroller);
+	let current = ui.node(scroller).scroll;
+	let max = ui.max_scroll(scroller);
+	// Padding-box coordinates, which scroll offsets are in.
+	let at = |start: f32, len: f32, axis: usize, view: f32| {
+		list::reveal_offset(start, len, current[axis], view, RevealAt::Nearest).clamp(0.0, max[axis])
+	};
+	let next = [
+		at(x - border[3] - pad[3], size.w + pad[3] + pad[1], 0, view.w),
+		at(y - border[0] - pad[0], size.h + pad[0] + pad[2], 1, view.h),
+	];
+	if next.iter().zip(current).any(|(n, c)| (n - c).abs() > 0.5) {
+		ui.scroll_to(scroller, next[0], next[1], ScrollBehavior::Instant);
 	}
 }
 

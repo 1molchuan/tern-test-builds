@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- The Models sheet's providers column and category tabs now scroll along as ↑/↓ and ⌥←/→ (Alt+←/→) move past their edge
+
 ## 0.9.21
 
 ### Added

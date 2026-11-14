@@ -6771,6 +6771,65 @@ fn a_picker_preview_follows_the_focused_section() {
 }
 
 #[test]
+fn a_picker_keeps_the_scope_and_tab_the_keys_move_to_in_sight() {
+	// omp's /model: ↓ walks the providers column past its bottom, alt+→
+	// the kind chips past the row's end.
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(1100.0, 600.0, 1.0);
+	let scopes = |count: u64| -> Vec<Value> {
+		(0..40)
+			.map(|i| json!({"id": format!("p{i}"), "label": format!("provider {i}"), "group": "Providers", "count": count}))
+			.collect()
+	};
+	let tabs: Vec<Value> = (0..12)
+		.map(|i| json!({"id": format!("t{i}"), "label": format!("Category {i}"), "count": 10}))
+		.collect();
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {
+		"title": "Models", "size": "lg", "layout": "rows", "focus": "scopes",
+		"scopes": scopes(1), "scope": "p0", "tabs": tabs, "tab": "t0",
+		"items": [{"id": "m", "label": "Model"}], "selected": "m",
+	}}]]));
+	pane.sync();
+	let attached = |pane: &Pane, class: &str| {
+		let ui = &pane.app.ui;
+		ui.nodes
+			.iter()
+			.map(|(id, _)| id)
+			.find(|&id| ui.is_attached(id) && ui.has_class(id, class))
+			.expect("drawn")
+	};
+	let column = attached(&pane, "pk-scopes");
+	// Whether the active child of `scroller` shows whole in it.
+	let shown = |pane: &Pane, scroller: NodeId| {
+		let ui = &pane.app.ui;
+		let on = ui
+			.children(scroller)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "on"))
+			.expect("an active child");
+		let ([x, y], [left, top]) = (ui.offset_in(on, scroller), ui.node(scroller).scroll);
+		let (size, view) = (ui.box_size(on), ui.client_size(scroller));
+		x >= left && x + size.w <= left + view.w + 0.5 && y >= top && y + size.h <= top + view.h + 0.5
+	};
+	assert!(pane.app.ui.max_scroll(column)[1] > 0.0, "the providers overflow the column");
+	let row = attached(&pane, "pk-tabs-in");
+	assert!(pane.app.ui.max_scroll(row)[0] > 0.0, "the chips overflow the row");
+	pane.frame(json!([["set", "pk", {"scope": "p30", "tab": "t11"}]]));
+	pane.sync();
+	assert!(shown(&pane, column), "the column follows the scope down");
+	assert!(shown(&pane, attached(&pane, "pk-tabs-in")), "the row follows the tab along");
+	pane
+		.app
+		.ui
+		.scroll_to(column, 0.0, 0.0, ScrollBehavior::Instant);
+	pane.frame(json!([["set", "pk", {"scopes": scopes(2)}]]));
+	pane.sync();
+	assert_eq!(pane.app.ui.node(column).scroll[1], 0.0, "new counts keep a column scrolled by hand");
+}
+
+#[test]
 fn a_section_focused_while_the_preview_is_hidden_shows_once_it_widens() {
 	let mut pane = Pane::new();
 	// Too narrow a sheet hides the preview (`pv-hide`).
