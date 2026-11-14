@@ -13,6 +13,14 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Plugins: `tern.sha256(data)` hashes binary data, such as a file `tern.fs.read` returns
+
+#### Carly
+
+- Carly can look at images on disk, such as the attachments a plugin exports
+
 ### Changed
 
 - The widget bar's CPU, memory, GPU, disk, network and load widgets and their cards show the remote host of the pane you're in, named in their tooltips (the host needs this version of Tern)

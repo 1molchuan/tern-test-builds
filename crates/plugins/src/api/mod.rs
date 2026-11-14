@@ -34,6 +34,7 @@ pub(crate) mod kv;
 mod log;
 mod parse;
 mod process;
+mod sha256;
 pub(crate) mod timer;
 mod ui;
 
@@ -102,6 +103,7 @@ pub(crate) fn install(lua: &Lua, state: &Rc<State>) -> mlua::Result<Table> {
 	log::install(lua, &tern, state)?;
 	json::install(lua, &tern)?;
 	base64::install(lua, &tern)?;
+	sha256::install(lua, &tern)?;
 	timer::install(lua, &tern, state)?;
 	awaitable::install(lua, &tern, state)?;
 	kv::install(lua, &tern, state)?;

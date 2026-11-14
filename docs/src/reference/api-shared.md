@@ -161,7 +161,7 @@ tern.json.null: JsonNull
 A value that stands for JSON `null` where Lua `nil` cannot (array items,
 explicit nulls in objects).
 
-## Base64
+## Binary data
 
 ### `tern.base64`
 
@@ -186,6 +186,21 @@ files. Both halves and Carly's VM have it.
 ```lua
 local auth = "Basic " .. tern.base64.encode(user .. ":" .. password)
 local body = tern.base64.decode(part.body.data) -- URL-safe, unpadded
+```
+
+### `tern.sha256`
+
+```lua
+tern.sha256: (data: string) -> string
+```
+
+The SHA-256 of `data`'s bytes as 64 lowercase hex digits, to check a download
+or find a file by the content hash another program recorded. Both halves and
+Carly's VM have it. A digest given in base64 compares after
+`tern.base64.decode` and hex encoding, or hash the other way round:
+
+```lua
+local ok = tern.sha256(tern.fs.read(path, 64 * 1024 * 1024)) == expected_hex
 ```
 
 ## Time and environment
