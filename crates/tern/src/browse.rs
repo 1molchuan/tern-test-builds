@@ -437,14 +437,15 @@ pub fn insert_text(cwd: &Path, targets: &[PathBuf]) -> String {
 }
 
 /// `targets` as a macOS terminal types dropped files: absolute (relative ones
-/// joined onto `cwd`), backslash-escaped, space-separated.
+/// joined onto `cwd`, see [`crate::pathlink::join`]), backslash-escaped,
+/// space-separated.
 pub fn attach_text(cwd: &Path, targets: &[PathBuf]) -> String {
 	let mut out = String::new();
 	for target in targets {
 		if !out.is_empty() {
 			out.push(' ');
 		}
-		for c in cwd.join(target).to_string_lossy().chars() {
+		for c in crate::pathlink::join(cwd, target).to_string_lossy().chars() {
 			if matches!(
 				c,
 				' ' | '\t'
@@ -493,6 +494,13 @@ mod tests {
 			r#"/Users/me/My\ Photos/shot\ 1.png /w/My\ Stuff/it\'s\ \"\$HOME\".jpg /a/\(b\)\&c.png"#
 		);
 		assert_eq!(attach_text(cwd, &[]), "");
+		// A remote Windows host's copy (an upload's) is absolute on a Mac too.
+		let cwd = Path::new(r"C:\Users\me\proj");
+		let copy = PathBuf::from(r"C:\Users\me/.cache/tern/attachments/00ab/a b.png");
+		assert_eq!(
+			attach_text(cwd, &[copy]),
+			r"C:\\Users\\me/.cache/tern/attachments/00ab/a\ b.png"
+		);
 	}
 
 	#[test]

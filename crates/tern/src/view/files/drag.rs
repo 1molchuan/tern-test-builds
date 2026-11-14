@@ -851,7 +851,10 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 	if let Some(first) = opens {
 		// Relative paths read from the pane's directory, as its shell would
 		// read them typed.
-		let files: Vec<PathBuf> = paths.iter().map(|path| p.cwd.join(path)).collect();
+		let files: Vec<PathBuf> = paths
+			.iter()
+			.map(|path| crate::pathlink::join(&p.cwd, path))
+			.collect();
 		let dir = edge.unwrap_or(Dir::Right);
 		if open_files(app, host, &files, |last| last.map_or(first, |l| Where::Split(l, dir))) {
 			keys_to_pane(app);

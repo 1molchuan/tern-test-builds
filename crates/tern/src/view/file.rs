@@ -4498,13 +4498,15 @@ fn note_file_name(title: &str) -> String {
 /// except in a Windows client's own panes, where another machine's name is
 /// a UNC server: `file://server/share/a.txt` is `\\server\share\a.txt`, and
 /// a Linux path (`file:///home/me/a.txt`, from a program in WSL) is the WSL
-/// file system's ([`crate::pathlink::wsl`]).
+/// file system's ([`crate::pathlink::wsl`]). A drive path keeps its drive
+/// on a Windows client and in any other host's pane, which may run Windows.
 pub fn file_url(
 	url: &str,
 	host: crate::session::hosts::HostId,
 ) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
-	let shares = cfg!(windows) && crate::session::hosts::on_this_machine(host);
-	let (path, line, col) = file_url_text(url, cfg!(windows), |server| {
+	let here = crate::session::hosts::on_this_machine(host);
+	let shares = cfg!(windows) && here;
+	let (path, line, col) = file_url_text(url, cfg!(windows) || !here, |server| {
 		shares && !crate::session::hosts::names_this_machine(server)
 	})?;
 	#[cfg(windows)]
@@ -4514,7 +4516,7 @@ pub fn file_url(
 	Some((PathBuf::from(path), line, col))
 }
 
-/// [`file_url`]'s path as text, as a Windows client reads it when `windows`:
+/// [`file_url`]'s path as text, by Windows' rules when `windows`:
 /// a drive path is RFC 8089's `file:///C:/x` or, as tools also write it, a
 /// drive where the host goes (`file://C:/x`; eza's `file://C:\x`), with `\`
 /// and `/` alike. Taken for a host, that drive would be dropped and the rest
@@ -4618,9 +4620,11 @@ pub(crate) fn resolve_at(
 /// `path` on `host` made absolute (not folded): on this machine `~` is its
 /// home; another machine's path keeps its `~` (the host's hub expands it)
 /// and counts as absolute when rooted (`/home/me` is not absolute to a
-/// Windows client); any other relative path is under `base`. On a Windows
-/// client a pane on this machine may run a program in WSL: its Linux path,
-/// or a relative one under its Linux directory, names the WSL file system
+/// Windows client), as a Windows drive or server path does on any machine
+/// ([`crate::pathlink::windows_absolute`]: `C:\x` is not absolute to a Mac);
+/// any other relative path is under `base`. On a Windows client a pane on
+/// this machine may run a program in WSL: its Linux path, or a relative one
+/// under its Linux directory, names the WSL file system
 /// ([`crate::pathlink::wsl_at`]).
 fn anchored(
 	host: crate::session::hosts::HostId,
@@ -4633,6 +4637,9 @@ fn anchored(
 	} else {
 		expand_home(path)
 	};
+	if let Some(windows) = path.to_str().and_then(crate::pathlink::windows_absolute) {
+		return PathBuf::from(windows);
+	}
 	if path.is_absolute() || remote && (path.has_root() || path.starts_with("~")) {
 		return path;
 	}
@@ -5435,6 +5442,23 @@ mod tests {
 		// On this machine `~` is its home.
 		let home = crate::session::home_dir();
 		assert_eq!(linked_path(LOCAL, dir, "~/notes.md"), home.join("notes.md"));
+	}
+
+	/// A remote Windows host's path stays whole on a Mac, whose rules call
+	/// it relative, rather than going under the pane's directory.
+	#[test]
+	fn remote_windows_paths_are_absolute_on_any_client() {
+		let (host, dir) = (3, Path::new(r"C:\Users\me\proj"));
+		let shot = r"C:\Users\me\.cache\tern\attachments\00ab\shot.png";
+		assert_eq!(linked_path(host, dir, shot), Path::new(shot));
+		// omp's and `file:` URLs' form of a drive path.
+		assert_eq!(linked_path(host, dir, "/C:/Users/me/a.png"), Path::new("C:/Users/me/a.png"));
+		let unc = r"\\server\share\a.md";
+		assert_eq!(linked_path(host, Path::new("/home/me"), unc), Path::new(unc));
+		let link = file_url("file:///C:/Users/me/a.rs#L3", host);
+		assert_eq!(link, Some((PathBuf::from("C:/Users/me/a.rs"), Some(3), None)));
+		let eza = file_url(r"file://C:\Users\me\a.rs", host).map(|(path, ..)| path);
+		assert_eq!(eza, Some(PathBuf::from(r"C:\Users\me\a.rs")));
 	}
 
 	/// A window whose daemon attaches after its first frames (one boot

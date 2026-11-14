@@ -130,6 +130,27 @@ fn windows_root(path: &str) -> Option<(&str, &str)> {
 	path.strip_prefix('\\').map(|rest| ("", rest))
 }
 
+/// `path` when it is a Windows path rooted at a drive or a server (`C:\x`,
+/// `C:/x`, `\\server\share\x`), which is absolute on any machine; `/C:/x`,
+/// as a `file:` URL and omp write it, is `C:/x`. `None` for any other path.
+pub fn windows_absolute(path: &str) -> Option<&str> {
+	windows_root(path)
+		.is_some_and(|(root, _)| !root.is_empty())
+		.then(|| stencil_editor::file::drive_path(path))
+}
+
+/// `path` under directory `dir` when relative.
+///
+/// A Windows path rooted at a drive or a server ([`windows_absolute`])
+/// stays whole on any machine: a remote Windows host's path, which
+/// [`Path::join`] on a Mac would put under `dir`.
+pub fn join(dir: &Path, path: &Path) -> PathBuf {
+	match path.to_str().and_then(windows_absolute) {
+		Some(windows) => PathBuf::from(windows),
+		None => dir.join(path),
+	}
+}
+
 /// [`resolve`] for a pane on `host`.
 ///
 /// On Windows, in a pane on this machine, a path rooted with no drive
