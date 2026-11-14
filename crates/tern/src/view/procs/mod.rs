@@ -879,7 +879,7 @@ pub fn sync(app: &mut Tern) {
 			match news {
 				ProcsReply::Signaled { signal, results } => signaled.push((signal, results)),
 				ProcsReply::Failed(why) => feed.note = Some(why),
-				ProcsReply::Sample(_) => {},
+				ProcsReply::Sample(_) | ProcsReply::Vitals(_) => {},
 			}
 		}
 	}

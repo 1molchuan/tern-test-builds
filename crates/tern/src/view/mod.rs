@@ -1064,7 +1064,9 @@ impl Tern {
 		if sources.has(Source::Procs) {
 			procs::poll(self);
 		}
-		if sources.has(Source::Widgets) {
+		// A remote host's meters and widget cards' processes arrive as
+		// process replies.
+		if sources.has(Source::Widgets) || sources.has(Source::Procs) {
 			widgets::poll(self);
 		}
 		if sources.has(Source::Screen) {

@@ -539,18 +539,22 @@ struct Shown {
 	open:   Mutex<Option<screen::Open>>,
 }
 
-/// What a [`ProcsSession`] shares with the reader.
+/// What a [`ProcsSession`] or a [`VitalsSession`] shares with the reader.
 #[derive(Debug, Default)]
 struct Sampled {
-	/// The newest sample, renumbered by the session ([`Self::received`]).
+	/// The newest process sample, renumbered by the session
+	/// ([`Self::received`]).
 	latest:   Mutex<Option<Arc<stencil_procs::Snapshot>>>,
+	/// The newest vital signs, renumbered likewise.
+	vitals:   Mutex<Option<stencil_procs::Vitals>>,
 	/// Samples received so far: the host's numbering starts over with
 	/// every connection, the session's does not.
 	received: AtomicU64,
 	/// Signal outcomes and failures, not taken yet.
 	news:     Mutex<VecDeque<super::procs::ProcsReply>>,
-	/// The last [`super::procs::ProcsRequest::Run`] sent: sent again after
-	/// a reconnect.
+	/// The last [`super::procs::ProcsRequest::Run`] or
+	/// [`super::procs::ProcsRequest::Vitals`] sent: sent again after a
+	/// reconnect.
 	run:      Mutex<Option<super::procs::ProcsRequest>>,
 }
 
@@ -562,6 +566,10 @@ impl Sampled {
 			Ok(ProcsReply::Sample(mut snapshot)) => {
 				snapshot.seq = self.received.fetch_add(1, Ordering::Relaxed) + 1;
 				*self.latest.lock() = Some(Arc::new(snapshot));
+			},
+			Ok(ProcsReply::Vitals(mut vitals)) => {
+				vitals.seq = self.received.fetch_add(1, Ordering::Relaxed) + 1;
+				*self.vitals.lock() = Some(vitals);
 			},
 			Ok(news) => self.news.lock().push_back(news),
 			Err(error) => tracing::warn!(id, %error, "malformed process reply"),
@@ -2371,7 +2379,8 @@ impl Shared {
 
 	/// Starts every process session's sampler again (a reconnected link
 	/// reaches a daemon connection without them): each re-sends its last
-	/// [`super::procs::ProcsRequest::Run`].
+	/// [`super::procs::ProcsRequest::Run`] or
+	/// [`super::procs::ProcsRequest::Vitals`].
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn reopen_procs(&self) {
 		let runs: Vec<(u64, super::procs::ProcsRequest)> = self
@@ -3977,16 +3986,26 @@ impl Client {
 	/// The daemon's machine's processes, sampled there: nothing is sampled
 	/// until [`ProcsSession::run`] says so; dropping it ends the session.
 	pub fn procs_session(&self) -> ProcsSession {
-		let id = self.shared.next_procs.fetch_add(1, Ordering::Relaxed);
-		let sampled = Arc::new(Sampled::default());
-		self.shared.procs.lock().insert(id, Arc::clone(&sampled));
-		ProcsSession { id, sampled, shared: Arc::clone(&self.shared) }
+		ProcsSession { link: ProcsLink::open(&self.shared) }
 	}
 
 	/// Whether the daemon (as its last welcome said) samples its machine's
 	/// processes for a window ([`Client::procs_session`]).
 	pub fn runs_procs(&self) -> bool {
 		self.shared.level.load(Ordering::Relaxed) >= wire::PROCS_LEVEL
+	}
+
+	/// The daemon's machine's vital signs, sampled there for the widget
+	/// bar's meters: nothing is sampled until [`VitalsSession::run`] says
+	/// so; dropping it ends the session.
+	pub fn vitals_session(&self) -> VitalsSession {
+		VitalsSession { link: ProcsLink::open(&self.shared) }
+	}
+
+	/// Whether the daemon (as its last welcome said) samples its machine's
+	/// vital signs for a window ([`Client::vitals_session`]).
+	pub fn runs_vitals(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::VITALS_LEVEL
 	}
 
 	/// Whether the daemon (as its last welcome said) writes files a window
@@ -4752,6 +4771,99 @@ fn send_procs(shared: &Shared, id: u64, request: &super::procs::ProcsRequest) {
 /// connection. Dropping it stops the host's sampler.
 #[derive(Debug)]
 pub struct ProcsSession {
+	/// The session on the connection.
+	link: ProcsLink,
+}
+
+impl ProcsSession {
+	/// Samples every `every` while `on`, else pauses (the newest sample
+	/// stays); the first that is `on` samples at once.
+	pub fn run(&self, on: bool, every: Duration) {
+		let every_ms = u64::try_from(every.as_millis()).unwrap_or(u64::MAX);
+		self
+			.link
+			.run(super::procs::ProcsRequest::Run { on, every_ms });
+	}
+
+	/// Samples at once (also while paused).
+	pub fn refresh(&self) {
+		self.link.send(&super::procs::ProcsRequest::Refresh);
+	}
+
+	/// Sends `signal` to each of `targets` (id, name) on the host; how it
+	/// went comes as a [`super::procs::ProcsReply::Signaled`].
+	pub fn signal(&self, signal: stencil_sys::process::Signal, targets: Vec<(u32, String)>) {
+		self
+			.link
+			.send(&super::procs::ProcsRequest::Signal { signal, targets });
+	}
+
+	/// The newest sample.
+	pub fn latest(&self) -> Option<Arc<stencil_procs::Snapshot>> {
+		self.link.sampled.latest.lock().clone()
+	}
+
+	/// Signal outcomes and failures that arrived since the last call.
+	pub fn take_news(&self) -> Vec<super::procs::ProcsReply> {
+		self.link.sampled.news.lock().drain(..).collect()
+	}
+
+	/// Whether [`Self::take_news`] has anything.
+	pub fn has_news(&self) -> bool {
+		!self.link.sampled.news.lock().is_empty()
+	}
+
+	/// Moves the session to `client`, a new connection to the same daemon
+	/// (after [`Update::Lost`], a redial reached it again): the last run
+	/// goes out again.
+	pub fn reattach(&mut self, client: &Client) {
+		self.link.reattach(client);
+	}
+}
+
+/// The daemon's machine's vital signs: what the widget bar's meters show
+/// for a remote host ([`Client::vitals_session`]).
+///
+/// The host samples them while [`VitalsSession::run`] says so and every
+/// sample arrives in the background ([`VitalsSession::latest`], numbered by
+/// the session so a reconnect never goes back), waking the window as a
+/// process session's do. A network link that reconnects re-sends the last
+/// run; [`VitalsSession::reattach`] moves the session to the next
+/// connection. Dropping it stops the host's sampler.
+#[derive(Debug)]
+pub struct VitalsSession {
+	/// The session on the connection.
+	link: ProcsLink,
+}
+
+impl VitalsSession {
+	/// Samples every `every` while `on`, else pauses (the newest sample
+	/// stays); the first that is `on` samples at once.
+	pub fn run(&self, on: bool, every: Duration) {
+		let every_ms = u64::try_from(every.as_millis()).unwrap_or(u64::MAX);
+		self
+			.link
+			.run(super::procs::ProcsRequest::Vitals { on, every_ms });
+	}
+
+	/// The newest sample.
+	pub fn latest(&self) -> Option<stencil_procs::Vitals> {
+		self.link.sampled.vitals.lock().clone()
+	}
+
+	/// Moves the session to `client`, a new connection to the same daemon
+	/// (after [`Update::Lost`], a redial reached it again): the last run
+	/// goes out again.
+	pub fn reattach(&mut self, client: &Client) {
+		self.link.reattach(client);
+	}
+}
+
+/// A process session's place on its connection, shared by
+/// [`ProcsSession`] and [`VitalsSession`]: its id there, what arrived for
+/// it, and the connection. Dropping it ends the session.
+#[derive(Debug)]
+struct ProcsLink {
 	/// Its id on the connection.
 	id:      u64,
 	/// What arrived for it.
@@ -4760,50 +4872,34 @@ pub struct ProcsSession {
 	shared:  Arc<Shared>,
 }
 
-impl ProcsSession {
-	/// Samples every `every` while `on`, else pauses (the newest sample
-	/// stays); the first that is `on` samples at once.
-	pub fn run(&self, on: bool, every: Duration) {
-		let every_ms = u64::try_from(every.as_millis()).unwrap_or(u64::MAX);
-		let run = super::procs::ProcsRequest::Run { on, every_ms };
+impl ProcsLink {
+	/// A new session on connection `shared`.
+	fn open(shared: &Arc<Shared>) -> Self {
+		let id = shared.next_procs.fetch_add(1, Ordering::Relaxed);
+		let sampled = Arc::new(Sampled::default());
+		shared.procs.lock().insert(id, Arc::clone(&sampled));
+		Self { id, sampled, shared: Arc::clone(shared) }
+	}
+
+	/// Sends `request`.
+	fn send(&self, request: &super::procs::ProcsRequest) {
+		send_procs(&self.shared, self.id, request);
+	}
+
+	/// Sends `run` (a `Run` or `Vitals`) unless it was the last one sent,
+	/// keeping it to send again after a reconnect.
+	fn run(&self, run: super::procs::ProcsRequest) {
 		let mut last = self.sampled.run.lock();
 		if last.as_ref() == Some(&run) {
 			return;
 		}
-		send_procs(&self.shared, self.id, &run);
+		self.send(&run);
 		*last = Some(run);
 	}
 
-	/// Samples at once (also while paused).
-	pub fn refresh(&self) {
-		send_procs(&self.shared, self.id, &super::procs::ProcsRequest::Refresh);
-	}
-
-	/// Sends `signal` to each of `targets` (id, name) on the host; how it
-	/// went comes as a [`super::procs::ProcsReply::Signaled`].
-	pub fn signal(&self, signal: stencil_sys::process::Signal, targets: Vec<(u32, String)>) {
-		send_procs(&self.shared, self.id, &super::procs::ProcsRequest::Signal { signal, targets });
-	}
-
-	/// The newest sample.
-	pub fn latest(&self) -> Option<Arc<stencil_procs::Snapshot>> {
-		self.sampled.latest.lock().clone()
-	}
-
-	/// Signal outcomes and failures that arrived since the last call.
-	pub fn take_news(&self) -> Vec<super::procs::ProcsReply> {
-		self.sampled.news.lock().drain(..).collect()
-	}
-
-	/// Whether [`Self::take_news`] has anything.
-	pub fn has_news(&self) -> bool {
-		!self.sampled.news.lock().is_empty()
-	}
-
-	/// Moves the session to `client`, a new connection to the same daemon
-	/// (after [`Update::Lost`], a redial reached it again): the last run
-	/// goes out again.
-	pub fn reattach(&mut self, client: &Client) {
+	/// Moves the session to `client`'s connection, sending the last run
+	/// there.
+	fn reattach(&mut self, client: &Client) {
 		if Arc::ptr_eq(&self.shared, &client.shared) {
 			return;
 		}
@@ -4817,15 +4913,15 @@ impl ProcsSession {
 			.insert(self.id, Arc::clone(&self.sampled));
 		let run = self.sampled.run.lock().clone();
 		if let Some(run) = run {
-			send_procs(&self.shared, self.id, &run);
+			self.send(&run);
 		}
 	}
 }
 
-impl Drop for ProcsSession {
+impl Drop for ProcsLink {
 	fn drop(&mut self) {
 		self.shared.procs.lock().remove(&self.id);
-		send_procs(&self.shared, self.id, &super::procs::ProcsRequest::Close);
+		self.send(&super::procs::ProcsRequest::Close);
 	}
 }
 

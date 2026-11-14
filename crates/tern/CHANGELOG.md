@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- The widget bar's CPU, memory, GPU, disk, network and load widgets and their cards show the remote host of the pane you're in, named in their tooltips (the host needs this version of Tern)
+
 ### Fixed
 
 #### omp & agent chats

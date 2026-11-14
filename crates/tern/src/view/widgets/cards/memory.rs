@@ -1,5 +1,6 @@
-//! The Memory widget's card: how much of this machine's memory is in use,
-//! what holds it and who.
+//! The Memory widget's card: how much of the meters' host's memory is in use,
+//! what holds it and who. For a remote host every figure and app is that
+//! host's (its daemon samples the processes).
 //!
 //! - The headline is the used memory against the installed (`25.9 GB of 36 GB`)
 //!   and what is left; the head says the memory pressure where the OS tells it
@@ -11,9 +12,9 @@
 //!   in use.
 //! - The apps holding the most memory: processes summed per app bundle
 //!   (Chrome's helpers count as Chrome) or per name, from a
-//!   [`stencil_procs::Monitor`] the card runs while it shows, waking the window
-//!   ([`super::super::feeds::Feeds::wake`]) after each sample. Fixed data
-//!   stands in for scenarios.
+//!   [`super::super::feeds::ProcFeed`] the card runs while it shows, waking the
+//!   window ([`super::super::feeds::Feeds::wake`]) after each sample. Fixed
+//!   data stands in for scenarios.
 //! - Task manager opens a task-manager block sorted by memory.
 //!
 //! Every figure comes from the bar's own samples ([`Vitals`]) except the
@@ -71,7 +72,7 @@ struct MemoryCard {
 	parts:   Option<Parts>,
 	/// The process sampler, started at the first read (not under fixed data).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	monitor: Option<stencil_procs::Monitor>,
+	monitor: Option<super::super::feeds::ProcFeed>,
 	/// The sample the apps were last summed from.
 	seq:     u64,
 }
@@ -129,8 +130,7 @@ enum Apps {
 	/// The first process sample hasn't landed.
 	#[default]
 	Waiting,
-	/// This platform samples no processes.
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	/// No processes to read (this platform, or the host's out of reach).
 	Off,
 	/// The biggest [`TOP`], and how many processes there are.
 	Top(Vec<App>, usize),
@@ -255,12 +255,14 @@ impl MemoryCard {
 	/// summed again only when a new sample landed.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn apps(&mut self, cx: &Cx<'_>) -> Apps {
-		let monitor = self.monitor.get_or_insert_with(|| {
-			stencil_procs::Monitor::start(
-				std::time::Duration::from_secs(EVERY_S as u64),
-				cx.app.widgets.feeds.wake().clone(),
-			)
-		});
+		use super::super::feeds::ProcFeed;
+		if self.monitor.as_ref().is_none_or(|m| !m.follows(cx.app)) {
+			self.seq = 0;
+			self.monitor = ProcFeed::start(cx.app, std::time::Duration::from_secs(EVERY_S as u64));
+		}
+		let Some(monitor) = &self.monitor else {
+			return Apps::Off;
+		};
 		match monitor.latest() {
 			Some(snap) if snap.seq != self.seq => {
 				self.seq = snap.seq;
@@ -384,7 +386,6 @@ fn paint_now(ui: &mut Ui<Tern>, p: &Parts, old: Option<&Now>, now: &Now) {
 /// Paints the app rows.
 fn paint_apps(ui: &mut Ui<Tern>, p: &Parts, apps: &Apps) {
 	match apps {
-		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 		Apps::Off => ui.set_attr(p.apps, "hidden", ""),
 		Apps::Waiting => {
 			ui.remove_attr(p.apps, "hidden");

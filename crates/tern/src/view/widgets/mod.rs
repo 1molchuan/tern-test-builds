@@ -4,10 +4,10 @@
 //! order, while it holds any (`html.tn-widgets`; never in the phone shell
 //! or the quick terminal: [`has_bar`]):
 //! the focused pane's directory, branch, last command, scrollback and grid
-//! size ([`pane`]), plugins' status segments and widgets, this machine's
-//! meters, providers' usage from omp, the agents at work, the clock, and
-//! flexible spaces that push what follows to the far end ([`face`]). Each
-//! widget is a `.wg` element kept across renders and redrawn in place when
+//! size ([`pane`]), plugins' status segments and widgets, the meters of the
+//! focused pane's host, providers' usage from omp, the agents at work, the
+//! clock, and flexible spaces that push what follows to the far end ([`face`]).
+//! Each widget is a `.wg` element kept across renders and redrawn in place when
 //! what it shows changes ([`draw`]); the feeds behind the meters, usage and
 //! clock run only while a widget shows them ([`feeds`]). A widget naming
 //! the directory or the branch takes them from the pane headers
@@ -176,10 +176,11 @@ pub fn sync(app: &mut Tern) {
 	for each in Look::ALL {
 		app.ui.toggle_class(html, each.class(), each == look);
 	}
+	// First: the meters drop another host's history before they draw.
+	feeds::sync(app);
 	if shows {
 		draw_all(app, editing);
 	}
-	feeds::sync(app);
 }
 
 /// Computes every widget's face (and the editor's previews) and redraws

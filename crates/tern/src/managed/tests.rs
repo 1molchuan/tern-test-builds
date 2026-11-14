@@ -1320,7 +1320,8 @@ fn engine_build(version: &str) -> Vec<u8> {
 	link.set_entry_type(tar::EntryType::Symlink);
 	link.set_size(0);
 	link.set_mode(0o777);
-	tar.append_link(&mut link, "abkit/lib/current.so", "libWPEWebKit.so").expect("link");
+	tar.append_link(&mut link, "abkit/lib/current.so", "libWPEWebKit.so")
+		.expect("link");
 	tar.into_inner().expect("tar").finish().expect("gzip")
 }
 
@@ -1371,7 +1372,10 @@ fn abkit_installs_a_newer_build_unpacked_and_linked() {
 	let first = root.dir().join("versions/0.1.0");
 	assert_eq!(fs::read_to_string(first.join("ABHost")).expect("host"), "ABHost 0.1.0");
 	assert_eq!(fs::read_to_string(first.join("VERSION")).expect("VERSION"), "0.1.0\n");
-	let mode = fs::metadata(first.join("ABHost")).expect("meta").permissions().mode();
+	let mode = fs::metadata(first.join("ABHost"))
+		.expect("meta")
+		.permissions()
+		.mode();
 	assert_eq!(mode & 0o777, 0o755);
 	let link = fs::read_link(first.join("lib/current.so")).expect("link");
 	assert_eq!(link, Path::new("libWPEWebKit.so"));
@@ -1389,13 +1393,24 @@ fn abkit_installs_a_newer_build_unpacked_and_linked() {
 	// What omp reads to know Tern manages it: manager.json two folders above
 	// the link's real path.
 	let real = fs::canonicalize(root.current()).expect("real");
-	assert!(real.parent().and_then(Path::parent).expect("root").join("manager.json").is_file());
+	assert!(
+		real
+			.parent()
+			.and_then(Path::parent)
+			.expect("root")
+			.join("manager.json")
+			.is_file()
+	);
 	let report = report(&root, &root.load(), None, None, None);
 	assert_eq!(report.installed.as_deref(), Some("0.1.1"));
 	assert_eq!(report.link.as_deref(), Some(root.current()));
 	assert_eq!(report.occupant, None);
 	assert!(
-		!stub.asked.lock().iter().any(|asked| asked.contains("from_version")),
+		!stub
+			.asked
+			.lock()
+			.iter()
+			.any(|asked| asked.contains("from_version")),
 		"whole archives: no patch asked for"
 	);
 	let versions: Vec<String> = fs::read_dir(root.dir().join("versions"))
@@ -1490,7 +1505,12 @@ fn a_local_abkit_build_is_left_alone_and_nothing_downloaded() {
 	publish_abkit(&stub, "0.1.1", &engine_build("0.1.1"));
 	check_once(&root, &stub).expect("check");
 	assert_eq!(stub.count("/files/abkit-0.1.1"), 0);
-	assert!(!fs::symlink_metadata(root.current()).expect("dev").file_type().is_symlink());
+	assert!(
+		!fs::symlink_metadata(root.current())
+			.expect("dev")
+			.file_type()
+			.is_symlink()
+	);
 	assert_eq!(fs::read_to_string(root.current().join("VERSION")).expect("VERSION"), "dev\n");
 	let seen = report(&root, &root.load(), None, None, None);
 	assert_eq!(seen.occupant, Some(Occupant::Dev));
@@ -1508,7 +1528,12 @@ fn stopping_abkit_removes_only_what_tern_made() {
 	stop(&root, NOWHERE).expect("stop");
 	assert!(fs::symlink_metadata(root.current()).is_err(), "link removed");
 	assert!(!root.dir().join("manager.json").exists());
-	assert_eq!(fs::read_dir(root.dir().join("versions")).expect("versions").count(), 0);
+	assert_eq!(
+		fs::read_dir(root.dir().join("versions"))
+			.expect("versions")
+			.count(),
+		0
+	);
 	assert!(lib.join("other").is_file());
 
 	// A link Tern didn't make: no install, and stopping leaves it.
@@ -1570,7 +1595,8 @@ fn abkit_archives_that_leave_the_engine_are_refused() {
 		header.set_size(4);
 		header.set_mode(0o644);
 		header.set_entry_type(tar::EntryType::Regular);
-		tar.append_data(&mut header, "abkit/ABHost", &b"host"[..]).expect("host");
+		tar.append_data(&mut header, "abkit/ABHost", &b"host"[..])
+			.expect("host");
 		let mut header = tar::Header::new_old();
 		header.as_old_mut().name[..name.len()].copy_from_slice(name);
 		header.set_size(0);

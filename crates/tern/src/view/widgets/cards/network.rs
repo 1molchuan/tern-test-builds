@@ -1,4 +1,4 @@
-//! The Network widget's card: this machine's traffic and the link it runs
+//! The Network widget's card: the meters' host's traffic and the link it runs
 //! over, where the bar only fits the two speeds.
 //!
 //! - Download and upload now, as two figures, over a mirrored graph of the
@@ -16,6 +16,9 @@
 //! link is looked up off the UI thread ([`look`]: the system's primary
 //! interface, its addresses and counters) when the card opens and every
 //! [`LOOK`] while it shows. Under `widgets fixture` a fixed link stands in.
+//!
+//! For a remote host the speeds are the host's; the header names the host,
+//! and the link (this machine's) and the settings button hide.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -220,6 +223,8 @@ struct Network {
 	/// Its link lookups.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	looks:    Option<Looks>,
+	/// The remote host the meters show, by name (`None`: this machine).
+	remote:   Option<String>,
 	/// The parts it drew (after the first paint).
 	parts:    Option<Parts>,
 }
@@ -250,6 +255,8 @@ struct Parts {
 	conn:   NodeId,
 	/// The foot's note.
 	note:   NodeId,
+	/// The foot's network settings button, where there is one.
+	manage: Option<NodeId>,
 }
 
 impl Card for Network {
@@ -263,8 +270,20 @@ impl Card for Network {
 				self.new_rate = true;
 			}
 		}
+		let remote = super::super::feeds::remote(cx.app);
+		if remote != self.remote.as_deref() {
+			self.remote = remote.map(str::to_owned);
+			self.linked = Linked::Unknown;
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			{
+				self.looks = None;
+			}
+			self.new_link = true;
+		}
 		let linked = if feeds.fixed() {
 			Some(Linked::Up(fixture()))
+		} else if self.remote.is_some() {
+			None
 		} else {
 			self.poll(cx)
 		};
@@ -409,7 +428,13 @@ impl Network {
 	/// Shows the link: the header's name, the since-boot row and the
 	/// link's section (rebuilt: a few rows).
 	fn paint_link(&self, ui: &mut Ui<Tern>, p: &Parts) {
+		if let Some(manage) = p.manage {
+			ui.set_attr(manage, "hidden", self.remote.is_some());
+		}
 		let (kind, word, iface) = match &self.linked {
+			_ if self.remote.is_some() => {
+				(Kind::Other, self.remote.clone().unwrap_or_default(), String::new())
+			},
 			Linked::Unknown => (Kind::Other, String::new(), String::new()),
 			Linked::Offline => (Kind::Other, String::from("Offline"), String::new()),
 			Linked::Up(link) => (link.kind, link.name().to_owned(), link.interface.clone()),
@@ -569,7 +594,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 			<span ref=note class="wgc-hint"/>
 		</div>
 	);
-	settings(ui, foot.root);
+	let manage = settings(ui, foot.root);
 	Parts {
 		ico: head.ico,
 		kind: head.kind,
@@ -588,12 +613,14 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 		window: table.window,
 		conn,
 		note: foot.note,
+		manage,
 	}
 }
 
 /// The foot's button opening System Settings › Network.
 #[cfg(target_os = "macos")]
-fn settings(ui: &mut Ui<Tern>, foot: NodeId) {
+#[expect(clippy::unnecessary_wraps, reason = "other platforms have no settings pane")]
+fn settings(ui: &mut Ui<Tern>, foot: NodeId) -> Option<NodeId> {
 	let b = ui!(ui, foot =>
 		<button class="wgc-btn" title="Open System Settings › Network"><i:gear/>"Network settings"</button>
 	)
@@ -603,11 +630,14 @@ fn settings(ui: &mut Ui<Tern>, foot: NodeId) {
 		app.system
 			.open_url("x-apple.systempreferences:com.apple.Network-Settings.extension");
 	});
+	Some(b)
 }
 
 /// No settings pane to open here.
 #[cfg(not(target_os = "macos"))]
-fn settings(_: &mut Ui<Tern>, _: NodeId) {}
+fn settings(_: &mut Ui<Tern>, _: NodeId) -> Option<NodeId> {
+	None
+}
 
 /// A speed as a figure and its unit: `1.2` `MB/s` (idle: `0` `B/s`).
 fn figure(speed: u64) -> (String, &'static str) {

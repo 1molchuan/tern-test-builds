@@ -1,5 +1,5 @@
 //! The Load average widget's card: what the three numbers in the bar mean on
-//! this machine.
+//! the meters' host (the focused pane's: this machine or a remote one).
 //!
 //! A load average counts the work that wants a core (running, or ready and
 //! waiting), so it only reads against the core count: the card scales

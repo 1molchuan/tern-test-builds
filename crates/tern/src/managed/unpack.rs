@@ -38,7 +38,11 @@ const MAX_ENTRIES: usize = 20_000;
 const TOP: &str = "abkit";
 
 /// How this target's builds are packed.
-const FORMAT: Format = if cfg!(windows) { Format::Zip } else { Format::TarGz };
+const FORMAT: Format = if cfg!(windows) {
+	Format::Zip
+} else {
+	Format::TarGz
+};
 
 /// How a build is packed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,8 +88,7 @@ pub(super) fn fetch(
 ) -> Result<Option<Via>, String> {
 	let title = root.tool.title;
 	let entry = root.entry(&offer.version);
-	if root.has(&offer.version) && super::engine::version(&entry).as_ref() == Some(&offer.version)
-	{
+	if root.has(&offer.version) && super::engine::version(&entry).as_ref() == Some(&offer.version) {
 		return Ok(None);
 	}
 	if offer.size > MAX_ARCHIVE {
@@ -191,8 +194,8 @@ fn zip(archive: &Path, out: &mut Out<'_>) -> Result<(), UnpackError> {
 		return Err(UnpackError::TooBig);
 	}
 	let bytes = fs::read(archive)?;
-	let zip = stencil_mesh::zip::Archive::open(&bytes)
-		.map_err(|e| UnpackError::Corrupt(e.to_string()))?;
+	let zip =
+		stencil_mesh::zip::Archive::open(&bytes).map_err(|e| UnpackError::Corrupt(e.to_string()))?;
 	for entry in zip.entries() {
 		out.count()?;
 		let Some(at) = relative(Path::new(&entry.name))? else {
@@ -224,14 +227,15 @@ fn relative(name: &Path) -> Result<Option<PathBuf>, UnpackError> {
 			_ => return Err(UnpackError::Unsafe(name.display().to_string())),
 		}
 	}
-	if parts.iter().any(|part| part.as_encoded_bytes().starts_with(b"._")) {
+	if parts
+		.iter()
+		.any(|part| part.as_encoded_bytes().starts_with(b"._"))
+	{
 		return Ok(None);
 	}
 	match parts.split_first() {
 		None => Ok(None),
-		Some((top, rest)) if *top == TOP => {
-			Ok((!rest.is_empty()).then(|| rest.iter().collect()))
-		},
+		Some((top, rest)) if *top == TOP => Ok((!rest.is_empty()).then(|| rest.iter().collect())),
 		Some(_) => Err(UnpackError::Unsafe(name.display().to_string())),
 	}
 }

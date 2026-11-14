@@ -1,9 +1,17 @@
 //! Where the widgets' data comes from, and only while a widget shows it:
-//! this machine's meters ([`stencil_procs::VitalsMonitor`], every
-//! [`EVERY`], paused while the window is out of sight), the providers' usage
-//! (`omp usage --json` through [`crate::usage`], every [`STALE`] and on its
-//! card's refresh button) and the clock (a timer at each minute's turn). The
-//! editor wants all of them for its previews.
+//! the meters of the focused pane's host (every [`EVERY`], paused while the
+//! window is out of sight), the providers' usage (`omp usage --json`
+//! through [`crate::usage`], every [`STALE`] and on its card's refresh
+//! button) and the clock (a timer at each minute's turn). The editor wants
+//! all of them for its previews.
+//!
+//! The meters follow focus across hosts ([`Feeds::host`]): this machine's
+//! come from a [`stencil_procs::VitalsMonitor`], a remote host's from a
+//! session with its daemon ([`VitalsSession`]), and their history starts
+//! over at each change of host. A host too old to report them, or out of
+//! reach before its first sample, leaves them empty. Cards that list the
+//! host's processes sample them the same way ([`ProcFeed`]). Usage and the
+//! clock stay this machine's.
 //!
 //! `widgets fixture` ([`Feeds::fixture`]) stops them and lays out fixed
 //! data instead, so scenarios shoot the same pixels every run.
@@ -16,6 +24,8 @@ use stencil_ui::TimerId;
 
 use super::{Tern, draw::SPAN};
 use crate::{
+	daemon::client::VitalsSession,
+	session::hosts::{self, HostId},
 	usage::Report,
 	widgets::{Builtin, Kind},
 };
@@ -30,11 +40,18 @@ const STALE: Duration = Duration::from_mins(5);
 pub struct Feeds {
 	/// The window's wake, tagged for the widgets.
 	wake:       stencil_thread::Wake,
-	/// This machine's meters' sampler, once a meter showed.
+	/// The host whose meters show: the focused pane's ([`follow`]).
+	host:       HostId,
+	/// This machine's meters' sampler, once one of its meters showed.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	monitor:    Option<stencil_procs::VitalsMonitor>,
-	/// Whether the sampler was last told to run.
+	/// Whether this machine's sampler was last told to run.
 	sampling:   bool,
+	/// A remote host's meters' session, while they show that host.
+	remote:     Option<VitalsSession>,
+	/// The sample [`Self::vitals`] starts after: the one this machine's
+	/// sampler already held when the meters came back to it.
+	after:      u64,
 	/// The meters' last [`SPAN`] samples, oldest first.
 	pub vitals: VecDeque<Vitals>,
 	/// The usage runner, once a usage widget showed.
@@ -61,7 +78,7 @@ pub struct Feeds {
 /// What the widgets shown need fed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Needs {
-	/// This machine's meters.
+	/// The meters.
 	vitals: bool,
 	/// The providers' usage.
 	usage:  bool,
@@ -86,6 +103,11 @@ impl Feeds {
 	/// data too, sampling nothing.
 	pub const fn fixed(&self) -> bool {
 		self.fixture
+	}
+
+	/// The host whose meters show: the focused pane's.
+	pub const fn host(&self) -> HostId {
+		self.host
 	}
 
 	/// The newest meters' sample.
@@ -127,6 +149,7 @@ impl Feeds {
 		};
 		self.fixture = true;
 		self.sampling = false;
+		self.remote = None;
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
 			self.monitor = None;
@@ -196,12 +219,25 @@ fn needs(app: &Tern) -> Needs {
 	needs
 }
 
+/// The remote host whose meters show, by name: `None` for this machine and
+/// under fixed data. Cards name it in place of this machine's facts.
+pub fn remote(app: &Tern) -> Option<&str> {
+	let feeds = &app.widgets.feeds;
+	if feeds.fixture || hosts::on_this_machine(feeds.host) {
+		return None;
+	}
+	app.session.host(feeds.host).map(|h| h.name.as_str())
+}
+
 /// Runs the samplers the widgets shown need, and only those: the meters
-/// while the window is in sight, usage once its report is [`STALE`], the
-/// clock's timer.
+/// (of the focused pane's host) while the window is in sight, usage once
+/// its report is [`STALE`], the clock's timer.
 pub fn sync(app: &mut Tern) {
 	let needs = needs(app);
 	let fixture = app.widgets.feeds.fixture;
+	if !fixture {
+		follow(app);
+	}
 	sample(app, needs.vitals && !fixture && !app.ui.occluded());
 	if needs.usage && !fixture {
 		fetch(app, false);
@@ -231,10 +267,51 @@ pub fn tick(app: &mut Tern) {
 	}
 }
 
+/// Points the meters at the focused pane's host (the current space's
+/// without one), starting their history over when that is another host.
+fn follow(app: &mut Tern) {
+	let session = &app.session;
+	let host = session
+		.focus_id()
+		.map_or_else(|| session.current_host(), hosts::host_of);
+	let feeds = &mut app.widgets.feeds;
+	if host == feeds.host {
+		return;
+	}
+	tracing::debug!(from = feeds.host, to = host, "meters follow the focused host");
+	feeds.host = host;
+	feeds.remote = None;
+	feeds.vitals.clear();
+	// This machine's sampler still holds the sample from before it paused.
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	let held = feeds
+		.monitor
+		.as_ref()
+		.and_then(stencil_procs::VitalsMonitor::latest)
+		.map_or(0, |v| v.seq);
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	let held = 0;
+	feeds.after = if hosts::on_this_machine(host) {
+		held
+	} else {
+		0
+	};
+}
+
+/// Runs (`on`) or pauses the sampler of the host the meters show; this
+/// machine's pauses while they show another.
+fn sample(app: &mut Tern, on: bool) {
+	let host = app.widgets.feeds.host;
+	let here = hosts::on_this_machine(host);
+	sample_here(&mut app.widgets.feeds, on && here);
+	if !here {
+		sample_remote(app, host, on);
+	}
+}
+
 /// Starts or pauses this machine's meters' sampler.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-fn sample(app: &mut Tern, on: bool) {
-	let feeds = &mut app.widgets.feeds;
+fn sample_here(feeds: &mut Feeds, on: bool) {
 	if feeds.sampling == on {
 		return;
 	}
@@ -253,10 +330,34 @@ fn sample(app: &mut Tern, on: bool) {
 	}
 }
 
-/// This platform samples no meters.
+/// This platform samples no meters of its own.
 #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
-fn sample(app: &mut Tern, on: bool) {
-	let _ = (app, on, EVERY);
+const fn sample_here(_: &mut Feeds, _: bool) {}
+
+/// Runs (`on`) or pauses remote host `host`'s meters' session, opening it
+/// (or carrying it over to a new connection) while the host's daemon
+/// reports them.
+fn sample_remote(app: &mut Tern, host: HostId, on: bool) {
+	let Tern { session, widgets, .. } = app;
+	let feeds = &mut widgets.feeds;
+	match session.screen_client(host) {
+		Some(client) if client.runs_vitals() => match &mut feeds.remote {
+			Some(remote) => remote.reattach(client),
+			None if on => {
+				tracing::debug!(host, "meters session opening");
+				feeds.remote = Some(client.vitals_session());
+			},
+			None => {},
+		},
+		// A daemon too old to report its meters.
+		Some(_) => feeds.remote = None,
+		// Out of reach: the session keeps its last sample until the link is
+		// back.
+		None => {},
+	}
+	if let Some(remote) = &feeds.remote {
+		remote.run(on, EVERY);
+	}
 }
 
 /// Fetches the providers' usage when its report is missing or [`STALE`]
@@ -307,39 +408,145 @@ pub fn fetch(app: &mut Tern, fresh: bool) {
 	let _ = (app, fresh, STALE);
 }
 
+/// A card's process sampler on the host the meters show ([`Feeds::host`]):
+/// this machine's [`stencil_procs::Monitor`], else a session with the
+/// host's daemon. Cards run one only while they show, and start another
+/// once the meters move to another host ([`ProcFeed::follows`]).
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub struct ProcFeed {
+	/// The host it samples.
+	host:   HostId,
+	/// Where its samples come from.
+	source: ProcSource,
+	/// Its interval.
+	every:  Duration,
+	/// Paused.
+	paused: bool,
+}
+
+/// Where a [`ProcFeed`]'s samples come from.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+enum ProcSource {
+	/// This machine's sampler thread.
+	Here(stencil_procs::Monitor),
+	/// A remote host's daemon.
+	Daemon(crate::daemon::client::ProcsSession),
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+impl ProcFeed {
+	/// Samples the processes of the host `app`'s meters show every `every`,
+	/// at once first; `None` where they can't be read: this machine can't
+	/// list its processes, or the host is out of reach or too old to.
+	pub fn start(app: &Tern, every: Duration) -> Option<Self> {
+		let feeds = &app.widgets.feeds;
+		let host = feeds.host;
+		let source = if hosts::on_this_machine(host) {
+			if !stencil_procs::SUPPORTED {
+				return None;
+			}
+			ProcSource::Here(stencil_procs::Monitor::start(every, feeds.wake.clone()))
+		} else {
+			let client = app.session.screen_client(host).filter(|c| c.runs_procs())?;
+			let session = client.procs_session();
+			session.run(true, every);
+			ProcSource::Daemon(session)
+		};
+		Some(Self { host, source, every, paused: false })
+	}
+
+	/// Whether it samples the host `app`'s meters show.
+	pub const fn follows(&self, app: &Tern) -> bool {
+		self.host == app.widgets.feeds.host
+	}
+
+	/// Whether it samples this machine, whose processes include Tern's own.
+	pub const fn here(&self) -> bool {
+		matches!(self.source, ProcSource::Here(_))
+	}
+
+	/// The newest sample (numbered from 1: the first measures no process's
+	/// share yet).
+	pub fn latest(&self) -> Option<std::sync::Arc<stencil_procs::Snapshot>> {
+		match &self.source {
+			ProcSource::Here(monitor) => monitor.latest(),
+			ProcSource::Daemon(session) => session.latest(),
+		}
+	}
+
+	/// Samples every `every` from now on.
+	pub fn set_interval(&mut self, every: Duration) {
+		self.every = every;
+		self.apply();
+	}
+
+	/// Pauses or resumes sampling; while paused the newest sample stays.
+	pub fn set_paused(&mut self, paused: bool) {
+		self.paused = paused;
+		self.apply();
+	}
+
+	/// Tells the sampler its interval and whether it runs.
+	fn apply(&self) {
+		match &self.source {
+			ProcSource::Here(monitor) => {
+				monitor.set_interval(self.every);
+				monitor.set_paused(self.paused);
+			},
+			ProcSource::Daemon(session) => session.run(!self.paused, self.every),
+		}
+	}
+}
+
 /// Takes what the samplers brought since the last poll; whether anything
 /// did.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn poll(app: &mut Tern) -> bool {
 	let feeds = &mut app.widgets.feeds;
-	let sample = feeds
-		.monitor
-		.as_ref()
-		.and_then(stencil_procs::VitalsMonitor::latest)
-		.filter(|sample| feeds.vitals.back().is_none_or(|last| sample.seq > last.seq));
-	let mut news = sample.is_some();
+	let after = feeds.vitals.back().map_or(feeds.after, |last| last.seq);
+	let sample = latest(feeds).filter(|sample| sample.seq > after);
+	let news = sample.is_some();
 	if let Some(sample) = sample {
 		if feeds.vitals.len() == SPAN {
 			feeds.vitals.pop_front();
 		}
 		feeds.vitals.push_back(sample);
 	}
-	if let Some(outcome) = feeds.fetcher.as_mut().and_then(crate::usage::Fetcher::take) {
-		feeds.fetched = Some(web_time::Instant::now());
-		match outcome {
-			Ok(report) => {
-				feeds.usage = Some(report);
-				feeds.failed = None;
-			},
-			Err(why) => feeds.failed = Some(why),
-		}
-		news = true;
-	}
-	news
+	news | poll_usage(feeds)
 }
 
-/// Nothing samples here.
+/// The newest sample of the host the meters show.
+fn latest(feeds: &Feeds) -> Option<Vitals> {
+	if !hosts::on_this_machine(feeds.host) {
+		return feeds.remote.as_ref().and_then(VitalsSession::latest);
+	}
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	return feeds
+		.monitor
+		.as_ref()
+		.and_then(stencil_procs::VitalsMonitor::latest);
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	None
+}
+
+/// Takes the usage run's outcome, if it ended; whether one did.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+fn poll_usage(feeds: &mut Feeds) -> bool {
+	let Some(outcome) = feeds.fetcher.as_mut().and_then(crate::usage::Fetcher::take) else {
+		return false;
+	};
+	feeds.fetched = Some(web_time::Instant::now());
+	match outcome {
+		Ok(report) => {
+			feeds.usage = Some(report);
+			feeds.failed = None;
+		},
+		Err(why) => feeds.failed = Some(why),
+	}
+	true
+}
+
+/// This platform runs no omp.
 #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
-pub const fn poll(_: &mut Tern) -> bool {
+const fn poll_usage(_: &mut Feeds) -> bool {
 	false
 }

@@ -8,6 +8,7 @@
 //! scoped to `.wg[data-widget='<id>']` (and `[data-style='<word>']`), its
 //! classes prefixed `wg-<widget>-`. The bar, the editor's previews, the copy a
 //! drag lifts and the widget menu's style previews all draw what `face` says.
+//! A meter showing a remote host names it in its tooltip ([`on_host`]).
 
 mod agents;
 mod clock;
@@ -61,7 +62,7 @@ pub const fn styles(kind: Kind<'_>) -> &'static [StyleDef] {
 pub fn face(cx: &Cx<'_>, placed: &Placed) -> Option<Face> {
 	let kind = placed.kind()?;
 	let style = placed.style_in(styles(kind)).word;
-	Some(match kind {
+	let face = match kind {
 		Kind::Builtin(b) => match b {
 			Builtin::Cwd => cwd::face(cx, style),
 			Builtin::Git => git::face(cx, style),
@@ -82,7 +83,31 @@ pub fn face(cx: &Cx<'_>, placed: &Placed) -> Option<Face> {
 		},
 		Kind::Usage(provider) => usage::face(cx, provider, style),
 		Kind::Plugin { .. } => return None,
+	};
+	Some(match (kind, super::feeds::remote(cx.app)) {
+		(Kind::Builtin(b), Some(host)) if b.metered() => on_host(face, host),
+		_ => face,
 	})
+}
+
+/// Meter face `face` with its tooltip's headline (its first line) naming
+/// remote host `host`, whose machine it measures.
+fn on_host(face: Face, host: &str) -> Face {
+	let name = |title: &mut String| {
+		let end = title.find('\n').unwrap_or(title.len());
+		title.insert_str(end, &format!(" on {host}"));
+	};
+	match face {
+		Face::Meter(mut meter, style) => {
+			name(&mut meter.title);
+			Face::Meter(meter, style)
+		},
+		Face::Tree(mut tree) => {
+			name(&mut tree.title);
+			Face::Tree(tree)
+		},
+		face => face,
+	}
 }
 
 /// Builtin `b`'s generic face in style `style` (a generic [`Style`]'s

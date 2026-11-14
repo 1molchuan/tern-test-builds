@@ -9,12 +9,16 @@
 //!
 //! The device figures are the meters' samples (`feeds.vitals`). Which apps
 //! use the GPU takes the process table, so the card runs its own
-//! [`stencil_procs::Monitor`] only while it shows (every [`EVERY`], waking
-//! the window with the widgets' wake); `widgets fixture` shows fixed apps
-//! and adapter instead ([`FIXTURE`], [`FIXTURE_ADAPTER`]), so its shots are
-//! the same on every machine. Platforms without per-process GPU accounting drop
-//! that section; without a device reading the card says so and keeps the
+//! [`super::super::feeds::ProcFeed`] only while it shows (every [`EVERY`],
+//! waking the window with the widgets' wake); `widgets fixture` shows fixed
+//! apps and adapter instead ([`FIXTURE`], [`FIXTURE_ADAPTER`]), so its shots
+//! are the same on every machine. Platforms without per-process GPU accounting
+//! drop that section; without a device reading the card says so and keeps the
 //! facts it has.
+//!
+//! For a remote host the device figures and apps are that host's; the head
+//! names the host instead of an adapter, and the renderer, driver and
+//! rendering-settings gear (this window's) are hidden.
 
 use std::{collections::HashMap, fmt::Write as _};
 
@@ -58,7 +62,7 @@ struct Gpu {
 	model:   Model,
 	/// The process sampler, while it shows (not under the fixture).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	monitor: Option<stencil_procs::Monitor>,
+	monitor: Option<super::super::feeds::ProcFeed>,
 	/// Its parts, once painted.
 	parts:   Option<Parts>,
 	/// What it last painted.
@@ -68,7 +72,10 @@ struct Gpu {
 /// What the card shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Model {
-	/// The adapter the window renders with, once the driver said.
+	/// The remote host the meters show, `None` for this machine.
+	host:    Option<String>,
+	/// The adapter the window renders with, once the driver said (never for
+	/// a remote host).
 	adapter: Option<Adapter>,
 	/// The GPU's cores, where the system says.
 	cores:   Option<u32>,
@@ -151,8 +158,10 @@ struct App {
 
 /// The card's parts, mounted once.
 struct Parts {
-	/// `.wgc-sub`: the adapter's name, cores and API.
+	/// `.wgc-sub`: the adapter's name (or the remote host's), cores and API.
 	sub:    NodeId,
+	/// The rendering settings' gear.
+	gear:   NodeId,
 	/// `.wgc-hero`.
 	hero:   NodeId,
 	/// `.wgc-num`.
@@ -190,11 +199,14 @@ impl Card for Gpu {
 		let feeds = &cx.app.widgets.feeds;
 		let vitals = &feeds.vitals;
 		let latest = vitals.back();
+		let host = super::super::feeds::remote(cx.app).map(str::to_owned);
 		let (apps, adapter) = if feeds.fixed() {
 			let (name, backend) = FIXTURE_ADAPTER;
 			let adapter =
 				Adapter { name: name.to_owned(), backend, driver: String::new(), software: false };
 			(fixture(), Some(adapter))
+		} else if host.is_some() {
+			(self.apps(cx), None)
 		} else {
 			let adapter = prefs::gpu(cx.app).map(|info| Adapter {
 				name:     info.name.clone(),
@@ -205,6 +217,7 @@ impl Card for Gpu {
 			(self.apps(cx), adapter)
 		};
 		let model = Model {
+			host,
 			adapter,
 			cores: latest.and_then(|v| v.gpu_cores),
 			load: match latest {
@@ -240,9 +253,13 @@ impl Gpu {
 	/// first read).
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn apps(&mut self, cx: &Cx<'_>) -> Apps {
-		let monitor = self.monitor.get_or_insert_with(|| {
-			stencil_procs::Monitor::start(EVERY, cx.app.widgets.feeds.wake().clone())
-		});
+		use super::super::feeds::ProcFeed;
+		if self.monitor.as_ref().is_none_or(|m| !m.follows(cx.app)) {
+			self.monitor = ProcFeed::start(cx.app, EVERY);
+		}
+		let Some(monitor) = &self.monitor else {
+			return Apps::Unknown;
+		};
 		let Some(snapshot) = monitor.latest() else {
 			return Apps::Measuring;
 		};
@@ -253,12 +270,12 @@ impl Gpu {
 		if snapshot.seq < 2 {
 			return Apps::Measuring;
 		}
-		let me = std::process::id();
+		let me = monitor.here().then(std::process::id);
 		top(
 			snapshot
 				.procs
 				.iter()
-				.filter_map(|p| Some((p.name.as_str(), p.gpu?, p.pid == me))),
+				.filter_map(|p| Some((p.name.as_str(), p.gpu?, Some(p.pid) == me))),
 		)
 	}
 
@@ -428,6 +445,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 	});
 	Parts {
 		sub: head.sub,
+		gear: head.gear,
 		hero: hero.root,
 		num: hero.num,
 		avg: hero.avg,
@@ -448,12 +466,20 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 
 /// The head's sub line: the GPU's name, its cores and API
 /// (`Apple M3 Pro · 18-core GPU · Metal`); a CPU renderer is no GPU, so it
-/// names none (the renderer's row warns).
+/// names none (the renderer's row warns). A remote host is named in the
+/// adapter's place, and the gear (this window's settings) hides.
 fn paint_head(ui: &mut Ui<Tern>, p: &Parts, m: &Model) {
 	let gpu = m.adapter.as_ref().filter(|a| !a.software);
 	let mut sub = String::new();
-	if let Some(a) = gpu.filter(|a| !a.name.is_empty()) {
+	if let Some(host) = &m.host {
+		sub.push_str(host);
+	} else if let Some(a) = gpu.filter(|a| !a.name.is_empty()) {
 		sub.push_str(&a.name);
+	}
+	if m.host.is_some() {
+		ui.set_attr(p.gear, "hidden", "");
+	} else {
+		ui.remove_attr(p.gear, "hidden");
 	}
 	if let Some(cores) = m.cores {
 		if !sub.is_empty() {

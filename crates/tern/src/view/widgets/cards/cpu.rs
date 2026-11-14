@@ -15,9 +15,11 @@
 //!
 //! The use and its history are the bar's meters' ([`super::super::feeds`]);
 //! cores, processes and uptime come from a process sampler
-//! ([`stencil_procs::Monitor`]) the card runs only while it shows, first a
-//! second apart (a process's share needs two samples), then every two
-//! seconds. Under `widgets fixture` it samples nothing and shows fixed data.
+//! on the meters' host ([`super::super::feeds::ProcFeed`]) the card runs only
+//! while it shows, first a second apart (a process's share needs two
+//! samples), then every two seconds. For a remote host everything comes from
+//! it and the head names the host instead of this machine's chip. Under
+//! `widgets fixture` it samples nothing and shows fixed data.
 //!
 //! DOM (`.wgc[data-widget=cpu]`): `.wgc-head` (`.wgc-cpu-chip`), `.wgc-hero`,
 //! `.wgc-cpu-chart` (`svg.wgc-spark`, `.wgc-cpu-axis`),
@@ -37,6 +39,8 @@ use stencil_ui::{
 	ui,
 };
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+use super::super::feeds::ProcFeed;
 use super::{
 	super::{
 		draw::{Face, Glyph, SPAN},
@@ -87,14 +91,14 @@ struct CpuCard {
 /// The process sampler the card runs.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 struct Sampler {
-	/// The sampler thread.
-	monitor: stencil_procs::Monitor,
+	/// The sampler, on the meters' host.
+	feed:   ProcFeed,
 	/// It was told its steady interval (after the first useful sample).
-	steady:  bool,
+	steady: bool,
 	/// It was told to pause (the window out of sight).
-	paused:  bool,
+	paused: bool,
 	/// The snapshot last read.
-	seen:    u64,
+	seen:   u64,
 }
 
 /// What the card shows, compared with what it painted.
@@ -224,7 +228,7 @@ impl Card for CpuCard {
 			retire(self.sampler.take());
 			Procs::Sampled(fixture(latest.map_or(0, |v| v.cores), now.unwrap_or(0.0)))
 		} else {
-			self.sample(feeds.wake(), cx.app.ui.occluded())
+			self.sample(cx.app)
 		};
 		let shown = Shown {
 			now,
@@ -237,6 +241,8 @@ impl Card for CpuCard {
 					brand: String::from("Apple M3 Pro"),
 					kinds: String::from("6 performance · 6 efficiency"),
 				}
+			} else if let Some(host) = super::super::feeds::remote(cx.app) {
+				Chip { brand: host.to_owned(), kinds: String::new() }
 			} else {
 				CHIP.clone()
 			},
@@ -254,24 +260,30 @@ impl Card for CpuCard {
 }
 
 impl CpuCard {
-	/// Takes the process sampler's newest sample, starting it first; it
-	/// pauses while the window is out of sight (`hidden`).
+	/// Takes the process sampler's newest sample on the meters' host,
+	/// starting it first (again when the host changed); it pauses while the
+	/// window is out of sight.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	fn sample(&mut self, wake: &stencil_thread::Wake, hidden: bool) -> Procs {
-		if !stencil_procs::SUPPORTED {
-			return Procs::Unsupported;
+	fn sample(&mut self, app: &Tern) -> Procs {
+		let hidden = app.ui.occluded();
+		if self.sampler.as_ref().is_some_and(|s| !s.feed.follows(app)) {
+			retire(self.sampler.take());
+			self.shown.procs = Procs::Reading;
 		}
-		let sampler = self.sampler.get_or_insert_with(|| Sampler {
-			monitor: stencil_procs::Monitor::start(Duration::from_secs(1), wake.clone()),
-			steady:  false,
-			paused:  false,
-			seen:    0,
-		});
+		if self.sampler.is_none() {
+			let Some(feed) = ProcFeed::start(app, Duration::from_secs(1)) else {
+				return Procs::Unsupported;
+			};
+			self.sampler = Some(Sampler { feed, steady: false, paused: false, seen: 0 });
+		}
+		let Some(sampler) = self.sampler.as_mut() else {
+			return Procs::Unsupported;
+		};
 		if sampler.paused != hidden {
 			sampler.paused = hidden;
-			sampler.monitor.set_paused(hidden);
+			sampler.feed.set_paused(hidden);
 		}
-		let Some(snap) = sampler.monitor.latest() else {
+		let Some(snap) = sampler.feed.latest() else {
 			return self.shown.procs.clone();
 		};
 		// The first sample measures no process yet.
@@ -280,7 +292,7 @@ impl CpuCard {
 		}
 		if !sampler.steady {
 			sampler
-				.monitor
+				.feed
 				.set_interval(Duration::from_secs(STEP_SECS as u64));
 			sampler.steady = true;
 		}
@@ -293,7 +305,7 @@ impl CpuCard {
 
 	/// This platform samples no processes.
 	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
-	fn sample(&mut self, _wake: &stencil_thread::Wake, _hidden: bool) -> Procs {
+	fn sample(&mut self, _app: &Tern) -> Procs {
 		Procs::Unsupported
 	}
 }

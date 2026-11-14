@@ -137,13 +137,20 @@ use crate::{
 /// [`SHARED_HOSTS_LEVEL`]).
 /// 55: [`Request::Put`]'s `mode`, the permission bits of a file a window
 /// transfers to the daemon's host ([`TRANSFER_LEVEL`]).
+/// 56: process sessions sample the machine's meters for a window's widget
+/// bar ([`super::procs::ProcsRequest::Vitals`], [`VITALS_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 55;
+pub const VERSION: u32 = 56;
+
+/// The first level whose process sessions sample the machine's meters
+/// ([`super::procs::ProcsRequest::Vitals`]); an older daemon drops the
+/// request as malformed, so a window asks only daemons from here on.
+pub const VITALS_LEVEL: u32 = 56;
 
 /// The first level whose daemons answer [`Request::SharedHosts`]; an older
 /// one ignores it, so a window asks only daemons from here on.

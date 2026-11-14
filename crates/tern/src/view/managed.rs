@@ -152,10 +152,9 @@ fn apply(app: &mut Tern, tool: &'static Tool, report: Report) {
 /// ([`Tool::after_update`]: ovnfs's daemon, ABKit's web views), else that
 /// Tern keeps the tool up to date.
 fn kept(tool: &Tool) -> String {
-	tool.after_update.map_or_else(
-		|| format!("Tern keeps {} up to date", tool.title),
-		String::from,
-	)
+	tool
+		.after_update
+		.map_or_else(|| format!("Tern keeps {} up to date", tool.title), String::from)
 }
 
 /// Offers omp once per machine (`tool`'s manager claimed it,
@@ -166,9 +165,10 @@ fn offer(app: &mut Tern, tool: &'static Tool, kind: &OfferKind) {
 		return;
 	}
 	side(app, tool).asking = true;
-	app.system.message_box_then(offer_message(kind), move |app: &mut Tern, result| {
-		offered(app, tool, &result);
-	});
+	app.system
+		.message_box_then(offer_message(kind), move |app: &mut Tern, result| {
+			offered(app, tool, &result);
+		});
 }
 
 /// The first-time offer's question for `kind`: Install omp or Manage omp
@@ -448,11 +448,10 @@ pub fn summary(app: &Tern, tool: &'static Tool) -> String {
 		},
 		(None, Some(version)) if report.managed => format!("{name} {version}"),
 		(None, None) if report.managed && report.no_build => String::from("No build yet"),
-		(None, None) if let Some(Occupant::Unmanaged { version }) = &report.occupant => {
-			match version {
-				Some(version) => format!("{name} {version} at {}", place(tool)),
-				None => format!("Another install at {}", place(tool)),
-			}
+		(None, None) if let Some(Occupant::Unmanaged { version }) = &report.occupant => match version
+		{
+			Some(version) => format!("{name} {version} at {}", place(tool)),
+			None => format!("Another install at {}", place(tool)),
 		},
 		(None, _) => report
 			.other
@@ -501,7 +500,11 @@ fn describe(app: &Tern, tool: &'static Tool) -> (&'static str, Icon, String) {
 			("", Icon::Info, format!("{name} runs from {}", other_words(other)))
 		},
 		(_, None) if let Some(occupant) = report.occupant.as_ref().filter(|o| o.held()) => {
-			let tone = if report.managed && *occupant != Occupant::Dev { "warn" } else { "" };
+			let tone = if report.managed && *occupant != Occupant::Dev {
+				"warn"
+			} else {
+				""
+			};
 			(tone, Icon::Info, occupant_words(tool, occupant, report.managed))
 		},
 		(Some(version), Some(other)) if report.managed && other.ahead => {
@@ -523,8 +526,7 @@ fn describe(app: &Tern, tool: &'static Tool) -> (&'static str, Icon, String) {
 				.via
 				.as_ref()
 				.map_or_default(|via| format!(" · {}", via_words(tool, via)));
-			let words =
-				format!("{name} {version}{via} · {} · checked {checked}", reach(tool, report));
+			let words = format!("{name} {version}{via} · {} · checked {checked}", reach(tool, report));
 			("ok", Icon::Check, words)
 		},
 		(None, _)

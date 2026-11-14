@@ -239,9 +239,45 @@ struct CarlyDirs {
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 struct ProcsFeed {
 	/// The sampler thread.
-	monitor: stencil_procs::Monitor,
+	sampler: Sampler,
 	/// The number of the last sample the client got.
 	sent:    u64,
+}
+
+/// What a process session samples: the machine's processes
+/// ([`super::procs::ProcsRequest::Run`]) or its vital signs
+/// ([`super::procs::ProcsRequest::Vitals`]).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+enum Sampler {
+	/// The process table.
+	Procs(stencil_procs::Monitor),
+	/// The meters.
+	Vitals(stencil_procs::VitalsMonitor),
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+impl Sampler {
+	/// Samples every `every` while `on`, else pauses.
+	fn run(&self, on: bool, every: Duration) {
+		match self {
+			Self::Procs(monitor) => {
+				monitor.set_interval(every);
+				monitor.set_paused(!on);
+			},
+			Self::Vitals(monitor) => {
+				monitor.set_interval(every);
+				monitor.set_paused(!on);
+			},
+		}
+	}
+
+	/// Samples at once, also while paused.
+	fn refresh(&self) {
+		match self {
+			Self::Procs(monitor) => monitor.refresh(),
+			Self::Vitals(monitor) => monitor.refresh(),
+		}
+	}
 }
 
 /// A client's process session: never one where processes cannot be read.
@@ -3607,11 +3643,11 @@ impl Daemon {
 	const fn git_events(&self, _: u64, _: u64) {}
 
 	/// Hands client `from`'s process session `id` a request
-	/// ([`super::procs::ProcsRequest`] JSON): the first `Run` that samples
-	/// starts the session's sampler (at most [`MAX_PROCS`] per client: more
-	/// fail), later ones set its interval or pause it, `Refresh` samples at
-	/// once, `Signal` signals processes on this machine and answers how it
-	/// went, and `Close` ends the session.
+	/// ([`super::procs::ProcsRequest`] JSON): the first `Run` (processes) or
+	/// `Vitals` (meters) that samples starts the session's sampler (at most
+	/// [`MAX_PROCS`] per client: more fail), later ones set its interval or
+	/// pause it, `Refresh` samples at once, `Signal` signals processes on
+	/// this machine and answers how it went, and `Close` ends the session.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn procs_request(&mut self, from: u64, id: u64, json: &str) {
 		use super::procs::{ProcsReply, ProcsRequest, Refusal};
@@ -3627,11 +3663,10 @@ impl Daemon {
 			return;
 		};
 		match request {
-			ProcsRequest::Run { on, every_ms } => {
+			ProcsRequest::Run { on, every_ms } | ProcsRequest::Vitals { on, every_ms } => {
 				let every = Duration::from_millis(every_ms.max(100));
 				if let Some(feed) = client.procs.get(&id) {
-					feed.monitor.set_interval(every);
-					feed.monitor.set_paused(!on);
+					feed.sampler.run(on, every);
 					return;
 				}
 				if !on {
@@ -3648,13 +3683,17 @@ impl Daemon {
 				let wake = stencil_thread::Wake::new(move || {
 					notes.send(Note::Procs { client: from, id });
 				});
+				let sampler = if matches!(request, ProcsRequest::Vitals { .. }) {
+					Sampler::Vitals(stencil_procs::VitalsMonitor::start(every, wake))
+				} else {
+					Sampler::Procs(stencil_procs::Monitor::start(every, wake))
+				};
 				tracing::debug!(client = from, id, every_ms, "daemon process session opened");
-				let monitor = stencil_procs::Monitor::start(every, wake);
-				client.procs.insert(id, ProcsFeed { monitor, sent: 0 });
+				client.procs.insert(id, ProcsFeed { sampler, sent: 0 });
 			},
 			ProcsRequest::Refresh => {
 				if let Some(feed) = client.procs.get(&id) {
-					feed.monitor.refresh();
+					feed.sampler.refresh();
 				}
 			},
 			ProcsRequest::Signal { signal, targets } => {
@@ -3670,7 +3709,7 @@ impl Daemon {
 				let reply = ProcsReply::Signaled { signal, results };
 				send_procs(&client.tx, id, serde_json::to_string(&reply));
 				if let Some(feed) = client.procs.get(&id) {
-					feed.monitor.refresh();
+					feed.sampler.refresh();
 				}
 			},
 			ProcsRequest::Close => retire(client.procs.remove(&id).into_iter().collect()),
@@ -3697,11 +3736,23 @@ impl Daemon {
 		let Some(feed) = c.procs.get_mut(&id) else {
 			return;
 		};
-		let Some(snapshot) = feed.monitor.latest().filter(|s| s.seq > feed.sent) else {
-			return;
+		let json = match &feed.sampler {
+			Sampler::Procs(monitor) => {
+				let Some(snapshot) = monitor.latest().filter(|s| s.seq > feed.sent) else {
+					return;
+				};
+				feed.sent = snapshot.seq;
+				super::procs::sample_json(&snapshot)
+			},
+			Sampler::Vitals(monitor) => {
+				let Some(vitals) = monitor.latest().filter(|v| v.seq > feed.sent) else {
+					return;
+				};
+				feed.sent = vitals.seq;
+				serde_json::to_string(&super::procs::ProcsReply::Vitals(vitals))
+			},
 		};
-		feed.sent = snapshot.seq;
-		send_procs(&c.tx, id, super::procs::sample_json(&snapshot));
+		send_procs(&c.tx, id, json);
 	}
 
 	/// Never called: there is no process session.
@@ -6870,6 +6921,39 @@ done
 		assert!(snapshot, "the open ticket gets a snapshot");
 		send(&mut daemon, 2, &GitRequest::Close);
 		assert!(daemon.clients[&1].gits.is_empty(), "closing ends the engine");
+		daemon.note(Note::Gone(1));
+	}
+
+	#[test]
+	fn a_vitals_session_sends_the_machines_meters_not_its_processes() {
+		use super::super::procs::{ProcsReply, ProcsRequest};
+
+		let (mut daemon, wakeup, rx) = git_daemon();
+		let send = |daemon: &mut Daemon, request: &ProcsRequest| {
+			let json = serde_json::to_string(request).expect("encode");
+			daemon.note(Note::Request(1, Request::Procs { id: 3, json }));
+		};
+		send(&mut daemon, &ProcsRequest::Vitals { on: true, every_ms: 100 });
+		let mut vitals = None;
+		let deadline = Instant::now() + Duration::from_secs(20);
+		while vitals.is_none() && Instant::now() < deadline {
+			if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(50)) {
+				daemon.note(note);
+			}
+			for reply in heard(&rx) {
+				let Reply::Procs { id: 3, json } = reply else {
+					continue;
+				};
+				match serde_json::from_str::<ProcsReply>(&json).expect("decode") {
+					ProcsReply::Vitals(sample) => vitals = Some(sample),
+					other => panic!("a vitals session sent {other:?}"),
+				}
+			}
+		}
+		let vitals = vitals.expect("a vitals sample arrives");
+		assert!(vitals.cores > 0 && vitals.memory_total > 0, "{vitals:?}");
+		send(&mut daemon, &ProcsRequest::Close);
+		assert!(daemon.clients[&1].procs.is_empty(), "closing ends the sampler");
 		daemon.note(Note::Gone(1));
 	}
 

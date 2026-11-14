@@ -497,10 +497,7 @@ mod tests {
 		// A remote Windows host's copy (an upload's) is absolute on a Mac too.
 		let cwd = Path::new(r"C:\Users\me\proj");
 		let copy = PathBuf::from(r"C:\Users\me/.cache/tern/attachments/00ab/a b.png");
-		assert_eq!(
-			attach_text(cwd, &[copy]),
-			r"C:\\Users\\me/.cache/tern/attachments/00ab/a\ b.png"
-		);
+		assert_eq!(attach_text(cwd, &[copy]), r"C:\\Users\\me/.cache/tern/attachments/00ab/a\ b.png");
 	}
 
 	#[test]

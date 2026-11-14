@@ -12,8 +12,8 @@
 //!   tool's name. Only omp has the first-time offer, `manager.json` and its
 //!   installer's folder.
 //! - a [`Kind::Engine`] ([`ABKIT`]) is a folder per version, unpacked from an
-//!   archive ([`unpack`]), whose one placement is the link its readers look
-//!   at (`~/.o2/lib/abkit`, [`engine`]); its builds are whole archives (no
+//!   archive ([`unpack`]), whose one placement is the link its readers look at
+//!   (`~/.o2/lib/abkit`, [`engine`]); its builds are whole archives (no
 //!   patches, no other install to start from).
 //!
 //! Once asked (the palette's Install omp, `view::managed`), Tern installs omp,
@@ -174,7 +174,10 @@ impl Tool {
 
 	/// Its place in [`TOOLS`].
 	pub fn slot(&self) -> usize {
-		TOOLS.iter().position(|tool| *tool == self).unwrap_or_default()
+		TOOLS
+			.iter()
+			.position(|tool| *tool == self)
+			.unwrap_or_default()
 	}
 }
 
@@ -223,7 +226,11 @@ pub static OVNFS: Tool = Tool {
 pub static ABKIT: Tool = Tool {
 	name:         "abkit",
 	title:        "ABKit",
-	exe:          if cfg!(windows) { "ABHost.exe" } else { "ABHost" },
+	exe:          if cfg!(windows) {
+		"ABHost.exe"
+	} else {
+		"ABHost"
+	},
 	manager_json: true,
 	after_update: Some("Web views and omp's browser move to a new version when they start again"),
 	kind:         Kind::Engine(Engine { link: &[".o2", "lib", "abkit"] }),
@@ -235,7 +242,6 @@ pub const COUNT: usize = 3;
 /// Every tool Tern manages, commands in the order panes put their folders
 /// on `PATH` ([`pane_path`]).
 pub static TOOLS: [&Tool; COUNT] = [&OMP, &OVNFS, &ABKIT];
-
 
 /// The release channel Tern follows.
 const CHANNEL: &str = "stable";
@@ -310,9 +316,10 @@ impl Root {
 	pub fn at(tool: &'static Tool, dir: PathBuf, home: &Path) -> Self {
 		let current = match &tool.kind {
 			Kind::Command(_) => dir.join("bin").join(tool.exe),
-			Kind::Engine(engine) => {
-				engine.link.iter().fold(home.to_path_buf(), |at, part| at.join(part))
-			},
+			Kind::Engine(engine) => engine
+				.link
+				.iter()
+				.fold(home.to_path_buf(), |at, part| at.join(part)),
 		};
 		Self { dir, tool, current }
 	}
@@ -1955,11 +1962,9 @@ fn check(
 		);
 	}
 	let start = match (&installed, &donor) {
-		(Some(current), _) => Some(Base {
-			file:   root.entry(&current.version),
-			sha256: &current.sha256,
-			theirs: None,
-		}),
+		(Some(current), _) => {
+			Some(Base { file: root.entry(&current.version), sha256: &current.sha256, theirs: None })
+		},
 		(None, Some(donor)) => Some(Base {
 			file:   donor.file.clone(),
 			sha256: &donor.sha256,

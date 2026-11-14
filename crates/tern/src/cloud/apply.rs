@@ -14,14 +14,14 @@
 //! guidance and start services detached. Script/submodule warnings travel
 //! back in `Landed`. Then the conversations: each omp version that packed one
 //! is installed exactly (Tern's omp manager,
-//! [`crate::managed::Root::install_pinned`]), the sign-ins are imported (`omp auth
-//! import`, the file deleted whatever happens) and each archive is unpacked in
-//! its pane's directory (`omp session unpack --cwd`). A discovery installs the
-//! omp version it names, imports the sign-ins, writes its prompt to
-//! [`discover::PROMPT_FILE`] and has the first pane typed [`discover::TYPED`].
-//! [`SENT`] ([`Landed`]) tells the window where each pane starts and which
-//! session file each omp pane resumes (or what it is typed). Every step prints
-//! `tern cloud: …`, which the window shows as
+//! [`crate::managed::Root::install_pinned`]), the sign-ins are imported (`omp
+//! auth import`, the file deleted whatever happens) and each archive is
+//! unpacked in its pane's directory (`omp session unpack --cwd`). A discovery
+//! installs the omp version it names, imports the sign-ins, writes its prompt
+//! to [`discover::PROMPT_FILE`] and has the first pane typed
+//! [`discover::TYPED`]. [`SENT`] ([`Landed`]) tells the window where each pane
+//! starts and which session file each omp pane resumes (or what it is typed).
+//! Every step prints `tern cloud: …`, which the window shows as
 //! progress; git, gh and omp print through the same pane. A thin bundle that
 //! can't be applied here (the clone failed, or its prerequisites are missing)
 //! ends with [`NEEDS_HISTORY`] and no checkout left behind, and the window

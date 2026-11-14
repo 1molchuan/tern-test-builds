@@ -20,6 +20,10 @@
 //! lands the card shows the bar's figures, or the volumes the last card
 //! listed. `widgets fixture` shows [`fixture`] and starts nothing.
 //!
+//! For a remote host it runs no sampler: it shows the host's home figures
+//! from the bar's sample, names the host under them, and hides the activity,
+//! this machine's volumes and the buttons opening them or its settings.
+//!
 //! Styles: `styles/cards/disk.css` (`.wgc-disk-*`).
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -135,6 +139,8 @@ struct Model {
 	others:   Vec<Volume>,
 	/// The volumes sharing home's space.
 	shared:   Vec<String>,
+	/// The remote host it shows, by name (`None`: this machine).
+	host:     Option<String>,
 }
 
 /// The Disk card: its data, its sampler and its drawn parts.
@@ -152,6 +158,8 @@ struct DiskCard {
 	bar:     Option<(u64, u64)>,
 	/// Fixed data stands in.
 	fixed:   bool,
+	/// The remote host the meters show, by name (`None`: this machine).
+	remote:  Option<String>,
 	/// The sampler, while the card shows live data.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	sampler: Option<sampler::Sampler>,
@@ -216,6 +224,17 @@ impl DiskCard {
 
 	/// What the card shows now.
 	fn model(&self) -> Model {
+		if let Some(host) = &self.remote {
+			let (used, total) = self.bar.unwrap_or_default();
+			return Model {
+				name: String::from("Home volume"),
+				sub: host.clone(),
+				used,
+				total,
+				host: Some(host.clone()),
+				..Model::default()
+			};
+		}
 		let home = self.turn.as_ref().and_then(|t| t.home.as_ref());
 		let (used, total) = match home {
 			Some(h) => (h.total.saturating_sub(h.free), h.total),
@@ -237,6 +256,7 @@ impl DiskCard {
 				.as_ref()
 				.map_or_default(|t| t.others.iter().take(MOST).cloned().collect()),
 			shared: self.turn.as_ref().map_or_default(|t| t.shared.clone()),
+			host: None,
 		}
 	}
 }
@@ -259,14 +279,22 @@ impl Card for DiskCard {
 				self.take(Turn { rates: None, ..turn });
 			}
 		} else {
-			if self.fixed {
+			let remote = super::super::feeds::remote(cx.app);
+			if self.fixed || remote != self.remote.as_deref() {
 				self.fixed = false;
+				self.remote = remote.map(str::to_owned);
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				{
+					self.sampler = None;
+				}
 				self.turn = None;
 				self.history.clear();
 				self.spark = Default::default();
 				self.dirty = true;
 			}
-			self.sample(feeds.wake());
+			if self.remote.is_none() {
+				self.sample(feeds.wake());
+			}
 		}
 		let bar = feeds.latest().map(|v| (v.disk_used, v.disk_total));
 		if !self.dirty && bar == self.bar && self.drawn.is_some() {
@@ -294,53 +322,55 @@ impl Card for DiskCard {
 #[derive(Clone, Copy)]
 struct Parts {
 	/// `.wgc-title`: the volume's name.
-	title: NodeId,
+	title:  NodeId,
 	/// `.wgc-sub`: its file system and medium.
-	sub:   NodeId,
+	sub:    NodeId,
 	/// The head's open button (`data-mount`).
-	open:  NodeId,
+	open:   NodeId,
 	/// `.wgc-hero`.
-	hero:  NodeId,
+	hero:   NodeId,
 	/// The free space's figure.
-	num:   NodeId,
+	num:    NodeId,
 	/// Its unit.
-	unit:  NodeId,
+	unit:   NodeId,
 	/// The share used.
-	cap:   NodeId,
+	cap:    NodeId,
 	/// The gauge and its legend.
-	gauge: NodeId,
+	gauge:  NodeId,
 	/// `.wgc-meter` (`data-level`).
-	meter: NodeId,
+	meter:  NodeId,
 	/// `.wgc-fill`.
-	fill:  NodeId,
+	fill:   NodeId,
 	/// The used size.
-	used:  NodeId,
+	used:   NodeId,
 	/// The total size.
-	total: NodeId,
+	total:  NodeId,
 	/// What the card says before it knows anything.
-	empty: NodeId,
+	empty:  NodeId,
 	/// The activity section.
-	io:    NodeId,
+	io:     NodeId,
 	/// The graph's scale.
-	peak:  NodeId,
+	peak:   NodeId,
 	/// The read rate.
-	read:  NodeId,
+	read:   NodeId,
 	/// The write rate.
-	write: NodeId,
+	write:  NodeId,
 	/// The graph's read area.
-	area:  NodeId,
+	area:   NodeId,
 	/// Its read line.
-	rline: NodeId,
+	rline:  NodeId,
 	/// Its write line.
-	wline: NodeId,
+	wline:  NodeId,
 	/// The other volumes' section.
-	vols:  NodeId,
+	vols:   NodeId,
 	/// Their list.
-	list:  NodeId,
+	list:   NodeId,
 	/// `.wgc-foot`.
-	foot:  NodeId,
+	foot:   NodeId,
 	/// What the foot says.
-	note:  NodeId,
+	note:   NodeId,
+	/// The foot's storage settings button.
+	manage: NodeId,
 }
 
 impl Parts {
@@ -419,7 +449,6 @@ impl Parts {
 				app.system.open_path(mount);
 			}
 		});
-		ui.set_attr(foot.manage, "hidden", !cfg!(target_os = "macos"));
 		ui.on(foot.manage, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
 			ev.stop();
 			app.system.open_url(STORAGE_SETTINGS);
@@ -449,6 +478,7 @@ impl Parts {
 			list: vols.list,
 			foot: foot.root,
 			note: foot.note,
+			manage: foot.manage,
 		}
 	}
 
@@ -481,7 +511,7 @@ impl Parts {
 				ui.set_text(self.used, &units::size(m.used));
 				ui.set_text(self.total, &units::size(m.total));
 			} else {
-				let say = if m.activity {
+				let say = if m.activity || m.host.is_some() {
 					"Reading volumes…"
 				} else {
 					"This device reports no volumes"
@@ -513,8 +543,9 @@ impl Parts {
 				row(ui, self.list, v);
 			}
 		}
-		if new(&|w| w.shared != m.shared || w.mount != m.mount) {
+		if new(&|w| w.shared != m.shared || w.mount != m.mount || w.host != m.host) {
 			ui.clear_children(self.note);
+			ui.remove_attr(self.note, "title");
 			if !m.shared.is_empty() {
 				ui.append_text(self.note, "Shares space with ");
 				let names = ui!(ui, self.note => <span class="wgc-disk-names"/>).root;
@@ -526,7 +557,9 @@ impl Parts {
 				ui.append_text(path, &mount.display().to_string());
 				ui.set_attr(self.note, "title", format!("Mounted at {}", mount.display()));
 			}
-			let empty = m.shared.is_empty() && m.mount.is_none() && !cfg!(target_os = "macos");
+			let settings = cfg!(target_os = "macos") && m.host.is_none();
+			ui.set_attr(self.manage, "hidden", !settings);
+			let empty = m.shared.is_empty() && m.mount.is_none() && !settings;
 			ui.set_attr(self.foot, "hidden", empty);
 		}
 	}

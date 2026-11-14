@@ -7,11 +7,16 @@
 //! the host), hears every sample ([`ProcsReply::Sample`]), and has the host
 //! signal processes there ([`ProcsRequest::Signal`], answered by
 //! [`ProcsReply::Signaled`]).
+//!
+//! The widget bar's meters showing a remote host hold a session that samples
+//! the host's vital signs instead ([`ProcsRequest::Vitals`]; the first starts
+//! a `stencil_procs::VitalsMonitor` there), and hear each sample
+//! ([`ProcsReply::Vitals`]).
 
 use std::io;
 
 use serde::{Deserialize, Serialize};
-use stencil_procs::Snapshot;
+use stencil_procs::{Snapshot, Vitals};
 use stencil_sys::process::Signal;
 
 /// What a window asks a process session.
@@ -21,6 +26,15 @@ pub enum ProcsRequest {
 	/// last sample stays). The first one that is `on` starts sampling, at
 	/// once.
 	Run {
+		/// Sampling, or paused.
+		on:       bool,
+		/// The interval.
+		every_ms: u64,
+	},
+	/// Sample the machine's vital signs (not its processes) every
+	/// `every_ms` milliseconds while `on`, else pause, as [`Self::Run`] does
+	/// ([`super::wire::VITALS_LEVEL`]).
+	Vitals {
 		/// Sampling, or paused.
 		on:       bool,
 		/// The interval.
@@ -45,6 +59,8 @@ pub enum ProcsRequest {
 pub enum ProcsReply {
 	/// The host's newest sample.
 	Sample(Snapshot),
+	/// The host's newest vital signs ([`ProcsRequest::Vitals`]).
+	Vitals(Vitals),
 	/// How [`ProcsRequest::Signal`] went, per target (`None`: sent).
 	Signaled {
 		/// The signal.

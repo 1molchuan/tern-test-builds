@@ -11,7 +11,7 @@
 //! | id | widget |
 //! |---|---|
 //! | `cwd` `git` `run` `lines` `size` `status` | the focused pane's directory, branch, last command, scrollback, grid size, and the plugins' status segments |
-//! | `cpu` `memory` `gpu` `disk` `network` `load` | this machine's meters ([`stencil_procs::Vitals`]) |
+//! | `cpu` `memory` `gpu` `disk` `network` `load` | the meters of the focused pane's host ([`stencil_procs::Vitals`]) |
 //! | `agents` `clock` `version` `spacer` | the agents at work, the time, Tern's version (and an update ready), a flexible gap |
 //! | `usage:<provider>` | one provider's usage limits as omp reports them (`crate::usage`) |
 //! | `<plugin>/<widget>` | a plugin's widget (`tern.chrome.widget`) |
@@ -313,7 +313,8 @@ impl Builtin {
 		}
 	}
 
-	/// Whether it reads this machine's meters ([`stencil_procs::Vitals`]).
+	/// Whether it reads the meters ([`stencil_procs::Vitals`]) of the
+	/// focused pane's host.
 	pub const fn metered(self) -> bool {
 		matches!(self.group(), Group::System)
 	}

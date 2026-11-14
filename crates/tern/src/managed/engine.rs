@@ -11,15 +11,15 @@
 //! Tern knows its link by where it points (into the root's `versions`), not
 //! by its state. Something else at the path ([`Occupant`]):
 //!
-//! - a local build (its `VERSION` says `dev`), a link Tern didn't make (dead
-//!   or alive: a build folder, another manager's root) or a file: left alone
-//!   and reported; nothing is installed while it is there.
-//! - another engine folder (omp's own, a release unpacked by hand): taken
-//!   over once nothing runs from it (a running host finds its helpers through
-//!   that very path), moved aside to `.abkit-<nonce>-retired` and the link
-//!   put in its place; [`sweep`] deletes it once nothing runs from it. On
-//!   Windows a folder something runs from can't be moved either: a later
-//!   check tries again.
+//! - a local build (its `VERSION` says `dev`), a link Tern didn't make (dead or
+//!   alive: a build folder, another manager's root) or a file: left alone and
+//!   reported; nothing is installed while it is there.
+//! - another engine folder (omp's own, a release unpacked by hand): taken over
+//!   once nothing runs from it (a running host finds its helpers through that
+//!   very path), moved aside to `.abkit-<nonce>-retired` and the link put in
+//!   its place; [`sweep`] deletes it once nothing runs from it. On Windows a
+//!   folder something runs from can't be moved either: a later check tries
+//!   again.
 
 use std::{
 	fs, io,
@@ -124,7 +124,8 @@ fn nonce() -> String {
 
 /// The link's file name (`abkit`).
 fn name(link: &Path) -> String {
-	link.file_name()
+	link
+		.file_name()
 		.map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
