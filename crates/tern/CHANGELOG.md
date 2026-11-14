@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Empty list items in Markdown (agent replies, documents, notebooks) no longer draw their number or bullet over the next line
+- Copying a list with an empty item keeps that item on a line of its own
 
 ## 0.9.20
 

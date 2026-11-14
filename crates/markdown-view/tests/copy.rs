@@ -124,6 +124,18 @@ fn a_copied_nested_list_indents_its_items_under_their_parent() {
 	);
 }
 
+/// An empty item copies as its marker alone on its line; one whose nested
+/// list starts on its line keeps both markers there.
+#[test]
+fn a_copied_empty_item_keeps_its_own_line() {
+	let mut app = app(CONSOLE_LISTS);
+	let body = app.ui.body();
+	let items =
+		console_list(&mut app, body, &[("first", &[]), ("", &[]), ("", &["nested"]), ("last", &[])]);
+	drag(&mut app, items[0], items[3]);
+	assert_eq!(selection_text(app.ui.document()), "first\n-\n- \u{b7} nested\n- last");
+}
+
 /// A table between paragraphs copies as tab-separated rows set apart by
 /// blank lines.
 #[test]

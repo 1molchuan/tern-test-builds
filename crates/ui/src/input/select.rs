@@ -786,6 +786,14 @@ fn in_marker(doc: &Document, node: NodeId) -> bool {
 	doc.parent(node).is_some_and(|p| is_marker(doc, p))
 }
 
+/// Whether marker text `node` heads a new line after marker text `last`:
+/// `last`'s item had no text of its own, and `node`'s item is not nested in
+/// it (whose marker shares `last`'s line).
+fn ends_empty_item(doc: &Document, last: NodeId, node: NodeId) -> bool {
+	let item = doc.parent(last).and_then(|marker| doc.parent(marker));
+	in_marker(doc, node) && item.is_some_and(|item| !doc.ancestors(node).any(|a| a == item))
+}
+
 /// The columns list item `li`'s shown marker takes on its line: its text
 /// and one space after it (none without a marker).
 fn marker_width(doc: &Document, li: NodeId) -> usize {
@@ -876,11 +884,15 @@ pub(super) fn text(doc: &Document) -> String {
 			.map_or((node, None), |(holder, inline)| (holder, Some(inline.origin)));
 		let cell = cell_of(doc, node);
 		let breaks = |from: Option<NodeId>| from.map_or("\n", |from| line_break(doc, from, node));
-		if !out.is_empty() && Some(holder) != last_holder && after_marker {
+		let empty_item = after_marker && last.is_some_and(|last| ends_empty_item(doc, last, node));
+		if !out.is_empty() && Some(holder) != last_holder && after_marker && !empty_item {
 			if !out.ends_with(char::is_whitespace) && !piece.starts_with(char::is_whitespace) {
 				out.push(' ');
 			}
 		} else if !out.is_empty() && Some(holder) != last_holder {
+			if empty_item {
+				out.truncate(out.trim_end_matches(' ').len());
+			}
 			// Cells end with a tab each (as many as the row's empty cells
 			// skipped), rows with a line break; blocks within one cell join
 			// with a space, keeping each table row on one line.
