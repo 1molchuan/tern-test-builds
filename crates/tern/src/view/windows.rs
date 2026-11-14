@@ -34,8 +34,11 @@
 //! registers both once, from its first open window other than the quick
 //! terminal ([`sync_global`]); the window whose settings last named them
 //! decides which keys they are, and the next window takes them over when
-//! the first closes. Where the system refuses one (another app holds the
-//! key; Linux, which has no global shortcuts) a toast says so. The quick
+//! the first closes. Of several Tern processes (a `tern` typed on macOS
+//! while Tern runs, a restart's Tern) only the one holding the lease
+//! registers them ([`lease`]): the others take them over as it quits. Where
+//! the system refuses one (another app holds the key; Linux, which has no
+//! global shortcuts) a toast says so. The quick
 //! terminal's style and whether it hides on losing the focus are the
 //! process's alike, so the quick window follows a change made in another
 //! window's Settings.
@@ -61,6 +64,9 @@ use super::Tern;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use crate::daemon::client::{Attach, ConnectError};
 use crate::{session::Handoff, settings::QuickStyle};
+
+#[cfg(any(target_os = "macos", windows))]
+mod lease;
 
 /// The control protocol's `target` name of the windows after the first
 /// (`main`): it reaches the earliest of them still open.
@@ -409,13 +415,16 @@ fn sync_global(app: &mut Tern) {
 	if decided {
 		wake_all();
 	}
-	let wanted = REGISTRY.with_borrow(|r| {
-		if slot_of(app).is_none_or(|id| r.holder() == Some(id)) {
-			r.hotkeys
-		} else {
-			Hotkeys::default()
-		}
+	let slot = slot_of(app);
+	let holder = REGISTRY.with_borrow(|r| {
+		slot
+			.is_none_or(|id| r.holder() == Some(id))
+			.then(|| (r.hotkeys, slot.and_then(|id| r.wake_of(id)).unwrap_or_default()))
 	});
+	let wanted = match holder {
+		Some((hotkeys, ref wake)) if may_register(app, hotkeys, wake) => hotkeys,
+		_ => Hotkeys::default(),
+	};
 	let held = app.windows.held;
 	for (old, new) in [(held.show, wanted.show), (held.quick, wanted.quick)] {
 		if old == new {
@@ -429,6 +438,21 @@ fn sync_global(app: &mut Tern) {
 		}
 	}
 	app.windows.held = wanted;
+}
+
+/// Whether window `app`, which registers the global hotkeys for the process,
+/// may register `hotkeys` now: only while this Tern holds the [`lease`],
+/// asked for or given up here (`wake` wakes `app` once a Tern that held it
+/// quit). Headless runs register with no system, so they need none.
+#[cfg(any(target_os = "macos", windows))]
+fn may_register(app: &Tern, hotkeys: Hotkeys, wake: &stencil_thread::Wake) -> bool {
+	app.session.ephemeral() || lease::leased(hotkeys != Hotkeys::default(), wake)
+}
+
+/// Always elsewhere: no other Tern process competes for hotkeys there.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn may_register(_: &Tern, _: Hotkeys, _: &stencil_thread::Wake) -> bool {
+	true
 }
 
 /// One process-wide setting in step ([`sync_global`]): this window's value
