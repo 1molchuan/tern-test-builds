@@ -15,26 +15,27 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Plugins: keep the wrapper you run omp in, such as `sandbox -k omp`, when a chat comes back after Tern restarts or opens in a fork (`tern.on("reopen")`)
+- Plugins: `tern.on("reopen")` keeps the wrapper omp runs in (such as `sandbox -k omp`) when a chat reopens after a restart or in a fork
 
 #### omp & agent chats
 
-- **Rich copy and paste in omp's composer**: copying a draft copies its pasted images, not their colored tokens (the image itself when it's all you selected), and pasting from a web page or document keeps its links, lists, formatting and images, over a selection too
+- **Rich copy and paste in the composer**: copied drafts keep their images; pastes from web pages and documents keep links, lists and formatting
+
+### Changed
 
 #### omp & agent chats
 
-- ⌘A (Ctrl+A) in an omp chat always selects your draft in the composer; it no longer selects the whole conversation after a click in it
+- ⌘A (Ctrl+A) selects your draft, not the whole conversation
 
 ### Fixed
 
-- Empty list items in Markdown (agent replies, documents, notebooks) no longer draw their number or bullet over the next line
-- Copying a list with an empty item keeps that item on a line of its own
-- Mermaid diagrams no longer show only their source when a sequence message holds a `;` or wraps onto the next line, or a flowchart label holds parentheses, brackets, quotes or `@`
+- Empty Markdown list items no longer overlap the next line, and copy onto a line of their own
+- Mermaid diagrams with a `;` in a message or brackets in a label now draw instead of showing their source
 
 #### omp & agent chats
 
-- Task lists in the Spine chat style no longer show a dot before each checkbox
-- A blank band no longer grows between the conversation and the composer each time omp restarts in the same pane
+- Spine style: task lists no longer show a dot before each checkbox
+- A blank band no longer grows above the composer each time omp restarts in a pane
 
 ## 0.9.20
 
