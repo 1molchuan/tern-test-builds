@@ -685,10 +685,9 @@ impl Doc for Tern {
 		{
 			return true;
 		}
-		// Edit › Select All (⌘A) while a chat transcript or a terminal grid
-		// holds the keys: the transcript, the composer's text, else the
-		// scrollback and screen. Its hidden input field would otherwise take
-		// it, selecting nothing that shows.
+		// Edit › Select All (⌘A) while a terminal grid holds the keys: the
+		// composer's text, else the scrollback and screen. Its hidden input
+		// field would otherwise take it, selecting nothing that shows.
 		if matches!(event, Event::Command(EditCommand::SelectAll))
 			&& super::commands::select_all(self)
 		{

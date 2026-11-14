@@ -1167,22 +1167,6 @@ impl Views {
 		self.mounted.iter().any(|m| m.view.crash_focused(ui))
 	}
 
-	/// Whether one of the views' transcripts holds the document selection
-	/// or the caret a click left there ([`View::holds_selection`]).
-	pub fn transcript_focused(&self, ui: &Ui<Tern>) -> bool {
-		self.mounted.iter().any(|m| m.view.holds_selection(ui))
-	}
-
-	/// Selects all of the transcript holding the document selection
-	/// ([`View::select_all`]) at the next frame; false when none holds it.
-	pub fn select_transcript(&self, ui: &Ui<Tern>) -> bool {
-		self
-			.mounted
-			.iter()
-			.find(|m| m.view.holds_selection(ui))
-			.is_some_and(|m| m.view.select_all(ui))
-	}
-
 	/// Whether one of the views has a popover open ([`View::popover_open`]).
 	pub fn popover_open(&self, ui: &Ui<Tern>) -> bool {
 		self.mounted.iter().any(|m| m.view.popover_open(ui))

@@ -969,40 +969,6 @@ impl Document {
 		set_selection(self, None);
 	}
 
-	/// Selects the text inside element `node` (DOM
-	/// `Selection.selectAllChildren`): from the start of its first
-	/// selectable text to the end of its last. False, the selection left as
-	/// it was, when it holds none.
-	pub fn select_contents(&mut self, node: NodeId) -> bool {
-		let (mut first, mut last) = (None, None);
-		let mut stack: SmallVec<[NodeId; 32]> = SmallVec::from_slice(&[node]);
-		while let Some(n) = stack.pop() {
-			// Generated boxes (`::before`, `::marker`) are no content.
-			if self.node(n).pseudo.is_some() {
-				continue;
-			}
-			if let Some(text) = text_of(self, n) {
-				if !text.is_empty() && self.parent(n).is_some_and(|p| selectable(self, p)) {
-					first.get_or_insert(n);
-					last = Some((n, text.len()));
-				}
-				continue;
-			}
-			stack.extend(self.children(n).iter().rev().copied());
-		}
-		let (Some(first), Some((last, len))) = (first, last) else {
-			return false;
-		};
-		set_selection(
-			self,
-			Some(Selection {
-				anchor: TextPos { node: first, offset: 0 },
-				focus:  TextPos { node: last, offset: len },
-			}),
-		);
-		true
-	}
-
 	/// Makes a selection covering element `node` whole copy `text` in place
 	/// of its content (a typeset formula's TeX source, an image's alt text),
 	/// or its content again (`None`).

@@ -485,25 +485,6 @@ fn a_selection_keeps_its_blocks_mounted_while_the_transcript_scrolls_away() {
 }
 
 #[test]
-fn select_all_selects_the_whole_transcript_however_long() {
-	let mut pane = Pane::new();
-	pane.frame(text_blocks(400));
-	pane.sync_range(0.0, 300.0);
-	pane.sync();
-	assert!(pane.el("t399").is_none(), "only the blocks near the viewport are drawn");
-	assert!(!pane.view.holds_selection(&pane.app.ui), "nothing in the transcript has the focus");
-	// A click in the transcript gives it the focus.
-	pane.click(pane.el("t2").expect("t2 drawn"));
-	assert!(pane.view.holds_selection(&pane.app.ui));
-	assert!(pane.view.select_all(&pane.app.ui));
-	pane.sync();
-	pane.sync();
-	let text = stencil_ui::input::selection_text(&pane.app.ui);
-	assert!(text.starts_with("block 0\n") && text.ends_with("block 399"), "{text:?}");
-	assert_eq!(text.lines().count(), 400, "every block is copied");
-}
-
-#[test]
 fn code_without_its_own_wrap_follows_the_wrap_code_setting() {
 	let long =
 		"let value = compute(alpha, beta, gamma, delta, epsilon, zeta, eta, theta); ".repeat(4);

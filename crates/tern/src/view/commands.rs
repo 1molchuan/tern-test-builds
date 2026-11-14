@@ -2794,14 +2794,10 @@ fn open_app_data(app: &mut Tern) {
 	);
 }
 
-/// Selects all of the focused terminal's text: a chat transcript's while it
-/// has the focus ([`super::transcript::select_all`]), its composer's while
-/// native editing applies there, else everything its scrollback and screen
-/// hold. False when neither a transcript nor a terminal grid holds the keys.
+/// Selects all of the focused terminal's text: its composer's while native
+/// editing applies there, else everything its scrollback and screen hold.
+/// False when no terminal grid holds the keys.
 pub fn select_all(app: &mut Tern) -> bool {
-	if super::transcript::select_all(app) {
-		return true;
-	}
 	let Some(id) = super::composer::focused_grid(app) else {
 		return false;
 	};

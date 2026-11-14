@@ -1252,9 +1252,6 @@ pub struct State {
 	pub out:            Vec<Output>,
 	/// DOM changed outside a sync (local toggles); the next sync reports it.
 	pub dirty:          bool,
-	/// A Select All waits ([`View::select_all`]): the next sync mounts every
-	/// block of `main` and selects its text.
-	select_all:         bool,
 	/// Local collapse state by sibling-scoped `key` (else id): survives
 	/// rebuilds with new ids under the same parent.
 	pub collapsed:      LocalState,
@@ -2175,7 +2172,6 @@ impl View {
 			copy: false,
 			out: Vec::new(),
 			dirty: false,
-			select_all: false,
 			collapsed: LocalState::default(),
 			raw: LocalState::default(),
 			checks: LocalState::default(),
@@ -2479,8 +2475,7 @@ impl View {
 				(Some(_), None) | (None, Some(_)) => true,
 				(None, None) => false,
 			};
-			let rewindow = reflow || cx.st.select_all;
-			if stale || (i == 0 && rewindow && doc.get(region).is_some()) {
+			if stale || (i == 0 && reflow && doc.get(region).is_some()) {
 				changed |= sync_region(&mut cx, region, el, reflow);
 				if i == 1 {
 					kinds::forms_phone::sync(&mut cx);
@@ -2518,12 +2513,6 @@ impl View {
 					cx.ui.toggle_class(dock, "sf-covered", covered);
 				}
 			}
-		}
-		// Every block of `main` is mounted now: the selection takes its text,
-		// and keeps the blocks between its ends mounted from here on.
-		if std::mem::take(&mut cx.st.select_all) {
-			let main = cx.st.regions[0];
-			changed |= cx.ui.select_contents(main);
 		}
 		// After the regions drew the hosts; before `force` ends, which redraws
 		// an open card too.
@@ -3408,30 +3397,6 @@ impl View {
 			ev.insert("sf".into(), Value::String(st.sf.clone()));
 		}
 		Some(event)
-	}
-
-	/// Whether the document selection, or the caret a click on its text
-	/// leaves, lies in `main` (a chat's transcript): the transcript, not the
-	/// composer, has the focus, and [`View::select_all`] takes it.
-	pub fn holds_selection<A: 'static>(&self, ui: &Ui<A>) -> bool {
-		let main = self.st.borrow().regions[0];
-		ui.input().selection().is_some_and(|s| {
-			ui.contains(s.anchor.node) && ui.ancestors(s.anchor.node).any(|a| a == main)
-		})
-	}
-
-	/// Selects all of `main`'s text, every block mounted for it, at the next
-	/// sync (the host renders): the selection then keeps them mounted
-	/// ([`stencil_ui::Document::select_contents`]). False when `main` has
-	/// no blocks.
-	pub fn select_all<A: 'static>(&self, ui: &Ui<A>) -> bool {
-		let mut st = self.st.borrow_mut();
-		if ui.items_len(st.regions[0]) == 0 {
-			return false;
-		}
-		st.select_all = true;
-		st.dirty = true;
-		true
 	}
 
 	/// The focused editor's drawn caret element, if any.
@@ -5017,9 +4982,7 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, reflow: bool)
 	// A new child list leaves the engine's window as of the old one: the
 	// blocks mounted, followed to where they are now, stay until the next
 	// layout says what it wants.
-	let wanted = if cx.st.select_all {
-		0..node.children().len()
-	} else if fresh {
+	let wanted = if fresh {
 		cx.ui.mounted_items(el)
 	} else {
 		cx.ui.wanted_items(el)
