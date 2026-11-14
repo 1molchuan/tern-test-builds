@@ -312,6 +312,9 @@ Every command can be overridden. The override is consulted at the top of the com
 | `install_ovnfs` | Install ovnfs | | | Desktop; until Tern manages ovnfs |
 | `check_ovnfs_updates` | Check for ovnfs updates | | | While Tern manages ovnfs |
 | `stop_managing_ovnfs` | Stop managing ovnfs | | | While Tern manages ovnfs |
+| `install_abkit` | Install ABKit | | | Desktop; until Tern manages ABKit |
+| `check_abkit_updates` | Check for ABKit updates | | | While Tern manages ABKit |
+| `stop_managing_abkit` | Stop managing ABKit | | | While Tern manages ABKit |
 
 
 ### How overrides run

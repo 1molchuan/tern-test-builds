@@ -483,24 +483,31 @@ pub enum Command {
 	/// window is attached to one it can restart: `super::daemon`).
 	RestartSessionDaemon,
 	/// Have Tern install omp, keep it up to date and put it on `PATH`
-	/// (`super::omp`; offered until Tern manages it).
+	/// (`super::managed`; offered until Tern manages it).
 	InstallOmp,
 	/// Ask build.stencil.so for a newer omp now (while Tern manages it).
 	CheckOmpUpdates,
 	/// Stop managing omp: remove Tern's omp, its link or `Path` entry.
 	StopManagingOmp,
 	/// Have Tern install ovnfs, keep it up to date and put it on `PATH`
-	/// (`super::omp`; offered until Tern manages it).
+	/// (`super::managed`; offered until Tern manages it).
 	InstallOvnfs,
 	/// Ask build.stencil.so for a newer ovnfs now (while Tern manages it).
 	CheckOvnfsUpdates,
 	/// Stop managing ovnfs: remove Tern's ovnfs, its link or `Path` entry.
 	StopManagingOvnfs,
+	/// Have Tern install ABKit, keep it up to date and link it at
+	/// `~/.o2/lib/abkit` (`super::managed`; offered until Tern manages it).
+	InstallAbkit,
+	/// Ask build.stencil.so for a newer ABKit now (while Tern manages it).
+	CheckAbkitUpdates,
+	/// Stop managing ABKit: remove Tern's link and its versions nothing runs.
+	StopManagingAbkit,
 }
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 235] = [
+	pub const ALL: [Self; 238] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::KeepQuick,
@@ -736,6 +743,9 @@ impl Command {
 		Self::InstallOvnfs,
 		Self::CheckOvnfsUpdates,
 		Self::StopManagingOvnfs,
+		Self::InstallAbkit,
+		Self::CheckAbkitUpdates,
+		Self::StopManagingAbkit,
 	];
 
 	/// Palette label.
@@ -976,6 +986,9 @@ impl Command {
 			Self::InstallOvnfs => "Install ovnfs",
 			Self::CheckOvnfsUpdates => "Check for ovnfs updates",
 			Self::StopManagingOvnfs => "Stop managing ovnfs",
+			Self::InstallAbkit => "Install ABKit",
+			Self::CheckAbkitUpdates => "Check for ABKit updates",
+			Self::StopManagingAbkit => "Stop managing ABKit",
 		}
 	}
 
@@ -1010,6 +1023,9 @@ impl Command {
 			},
 			Self::InstallOvnfs | Self::CheckOvnfsUpdates | Self::StopManagingOvnfs => {
 				&["checkout", "copy-on-write", "worktree", "path"]
+			},
+			Self::InstallAbkit | Self::CheckAbkitUpdates | Self::StopManagingAbkit => {
+				&["webkit", "web engine", "browser", "web view"]
 			},
 			_ => &[],
 		}
@@ -1253,18 +1269,24 @@ impl Command {
 			Self::InstallOvnfs => "install_ovnfs",
 			Self::CheckOvnfsUpdates => "check_ovnfs_updates",
 			Self::StopManagingOvnfs => "stop_managing_ovnfs",
+			Self::InstallAbkit => "install_abkit",
+			Self::CheckAbkitUpdates => "check_abkit_updates",
+			Self::StopManagingAbkit => "stop_managing_abkit",
 		}
 	}
 
 	/// The tool an Install, Check for updates or Stop managing command acts
-	/// on: ovnfs for its own, omp for the rest.
+	/// on: ovnfs and ABKit for their own, omp for the rest.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	fn tool(self) -> &'static crate::omp::Tool {
+	fn tool(self) -> &'static crate::managed::Tool {
 		match self {
 			Self::InstallOvnfs | Self::CheckOvnfsUpdates | Self::StopManagingOvnfs => {
-				&crate::omp::OVNFS
+				&crate::managed::OVNFS
 			},
-			_ => &crate::omp::OMP,
+			Self::InstallAbkit | Self::CheckAbkitUpdates | Self::StopManagingAbkit => {
+				&crate::managed::ABKIT
+			},
+			_ => &crate::managed::OMP,
 		}
 	}
 
@@ -1506,6 +1528,9 @@ impl Command {
 			Self::InstallOvnfs => Icon::Download,
 			Self::CheckOvnfsUpdates => Icon::Fetch,
 			Self::StopManagingOvnfs => Icon::X,
+			Self::InstallAbkit => Icon::Download,
+			Self::CheckAbkitUpdates => Icon::Fetch,
+			Self::StopManagingAbkit => Icon::X,
 		}
 	}
 
@@ -1596,17 +1621,19 @@ impl Command {
 			Self::RestartSessionDaemon => false,
 			// A desktop window: Install until Tern manages omp, then the rest.
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			Self::InstallOmp | Self::InstallOvnfs => {
+			Self::InstallOmp | Self::InstallOvnfs | Self::InstallAbkit => {
 				let tool = self.tool();
-				super::omp::applies(app, tool) && !super::omp::managed(app, tool)
+				super::managed::applies(app, tool) && !super::managed::managed(app, tool)
 			},
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::CheckOmpUpdates
 			| Self::StopManagingOmp
 			| Self::CheckOvnfsUpdates
-			| Self::StopManagingOvnfs => {
+			| Self::StopManagingOvnfs
+			| Self::CheckAbkitUpdates
+			| Self::StopManagingAbkit => {
 				let tool = self.tool();
-				super::omp::applies(app, tool) && super::omp::managed(app, tool)
+				super::managed::applies(app, tool) && super::managed::managed(app, tool)
 			},
 			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 			Self::InstallOmp
@@ -1614,7 +1641,10 @@ impl Command {
 			| Self::StopManagingOmp
 			| Self::InstallOvnfs
 			| Self::CheckOvnfsUpdates
-			| Self::StopManagingOvnfs => false,
+			| Self::StopManagingOvnfs
+			| Self::InstallAbkit
+			| Self::CheckAbkitUpdates
+			| Self::StopManagingAbkit => false,
 			// A connected host running an older Tern.
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::UpdateRemoteHost => hosts::update::any(app),
@@ -2481,15 +2511,20 @@ impl Command {
 			| Self::StopManagingOmp
 			| Self::InstallOvnfs
 			| Self::CheckOvnfsUpdates
-			| Self::StopManagingOvnfs => {
+			| Self::StopManagingOvnfs
+			| Self::InstallAbkit
+			| Self::CheckAbkitUpdates
+			| Self::StopManagingAbkit => {
 				palette::close(app);
 				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 				match self {
-					Self::InstallOmp | Self::InstallOvnfs => super::omp::install(app, self.tool()),
-					Self::CheckOmpUpdates | Self::CheckOvnfsUpdates => {
-						super::omp::check(app, self.tool());
+					Self::InstallOmp | Self::InstallOvnfs | Self::InstallAbkit => {
+						super::managed::install(app, self.tool());
 					},
-					_ => super::omp::stop(app, self.tool()),
+					Self::CheckOmpUpdates | Self::CheckOvnfsUpdates | Self::CheckAbkitUpdates => {
+						super::managed::check(app, self.tool());
+					},
+					_ => super::managed::stop(app, self.tool()),
 				}
 			},
 			Self::CheckForUpdates | Self::RestartToUpdate | Self::RestartTern => {

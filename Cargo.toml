@@ -556,6 +556,9 @@ smallvec = { version = "1.16", features = ["union", "const_generics"] }
 socket2 = "0.6.5"
 strum = { version = "0.28.0", features = ["derive"] }
 syn = { version = "3", features = ["full"] }
+# stencil-tern: ABKit's builds (`managed::unpack`), read entry by entry (Tern
+# writes every file itself). No xattr: nothing reads extended attributes.
+tar = { version = "0.4.46", default-features = false }
 # Test-only scratch directories (stencil-vcs tests). Defaults, one build:
 # runtime enables them; prost-build leaves them off.
 tempfile = "3"

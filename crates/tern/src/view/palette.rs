@@ -1118,11 +1118,15 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			Command::CheckForUpdates => crate::this_build(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Command::InstallOmp | Command::CheckOmpUpdates | Command::StopManagingOmp => {
-				super::omp::summary(app, &crate::omp::OMP)
+				super::managed::summary(app, &crate::managed::OMP)
 			},
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Command::InstallOvnfs | Command::CheckOvnfsUpdates | Command::StopManagingOvnfs => {
-				super::omp::summary(app, &crate::omp::OVNFS)
+				super::managed::summary(app, &crate::managed::OVNFS)
+			},
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			Command::InstallAbkit | Command::CheckAbkitUpdates | Command::StopManagingAbkit => {
+				super::managed::summary(app, &crate::managed::ABKIT)
 			},
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Command::RestartToUpdate => {

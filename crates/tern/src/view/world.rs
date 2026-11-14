@@ -1229,7 +1229,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if !headless {
 		super::account::launch(&mut app);
 		// A desktop window manages omp once the user asks.
-		super::omp::launch(&mut app);
+		super::managed::launch(&mut app);
 	}
 	Ok(app)
 }

@@ -21,8 +21,9 @@
 //! Tern on the newest build.stencil.so build (`view::update` shows it),
 //! and `cloud` sends a checkout to a cloud.stencil.so machine and
 //! connects to it (`view::cloud` shows it);
-//! `omp` installs omp and ovnfs, keeps them updated and puts them on `PATH`
-//! once the user asks (`view::omp` shows them);
+//! `managed` installs omp, ovnfs and ABKit, keeps them updated and puts
+//! them on `PATH` (ABKit where omp and Tern look for it) once the user asks
+//! (`view::managed` shows them), and `omp` runs omp for Tern's programs;
 //! `acp` is `tern acp`, the native chat with an ACP agent in a pane;
 //! `firstrun` moves a downloaded macOS bundle to Applications
 //! (`view::relocate` asks) and integrates a Linux tarball with the desktop;
@@ -81,6 +82,8 @@ pub mod gpu;
 pub mod inbox;
 pub mod layout;
 pub mod limits;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub mod managed;
 pub mod notebook;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod omp;

@@ -64,7 +64,7 @@ fn terminal() -> io::Result<fs::File> {
 
 /// Puts the folder of Tern's `pbcopy` ([`shims`]) first on the `PATH` of a
 /// pane `identity` starts, over its environment `env` (on `base`, see
-/// [`crate::omp::pane_path`]), when that identity came through a remote
+/// [`crate::managed::pane_path`]), when that identity came through a remote
 /// connection. Nothing for a window on this machine, or when the folder
 /// can't be written.
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
@@ -77,7 +77,7 @@ pub(super) fn remote_pbcopy(
 		return;
 	}
 	if let Some(dir) = shims() {
-		crate::omp::path_first(env, base, std::slice::from_ref(dir));
+		crate::managed::path_first(env, base, std::slice::from_ref(dir));
 	}
 }
 

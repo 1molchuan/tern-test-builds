@@ -1,4 +1,4 @@
-//! The omp manager against a build service on the loopback.
+//! The managers (omp, ovnfs, ABKit) against a build service on the loopback.
 
 use std::{
 	collections::HashMap,
@@ -11,6 +11,7 @@ use std::{
 use parking_lot::Mutex;
 
 use super::{global::Linked, *};
+use crate::omp::version_in;
 
 /// What each path of a [`Stub`] answers: a status and a body.
 type Routes = Arc<Mutex<HashMap<String, (u16, Vec<u8>)>>>;
@@ -166,7 +167,7 @@ fn build(seed: u8, size: usize) -> Vec<u8> {
 /// A temporary root Tern manages.
 fn managed() -> (tempfile::TempDir, Root) {
 	let tmp = tempfile::tempdir().expect("tmp");
-	let root = Root::at(&OMP, tmp.path().join("omp"));
+	let root = Root::at(&OMP, tmp.path().join("omp"), tmp.path());
 	root.update(|state| state.managed = true).expect("state");
 	(tmp, root)
 }
@@ -194,10 +195,10 @@ fn a_first_install_lays_out_the_root_as_omp_expects() {
 		fs::read_link(root.dir().join("bin/omp")).expect("link"),
 		Path::new("../versions/18.9.0")
 	);
-	assert_eq!(fs::read(root.command()).expect("bin/omp"), bytes);
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), bytes);
 	// What omp reads to know Tern manages it: manager.json two folders above
 	// the real path.
-	let real = fs::canonicalize(root.command()).expect("real");
+	let real = fs::canonicalize(root.current()).expect("real");
 	assert!(
 		real
 			.parent()
@@ -260,7 +261,7 @@ fn an_update_comes_from_its_patch_when_the_installed_build_is_its_base() {
 	check_once(&root, &stub).expect("update");
 	assert_eq!(stub.count("/patches/p"), 1);
 	assert_eq!(stub.count("/files/omp"), 1, "only the first install downloaded the file");
-	assert_eq!(fs::read(root.command()).expect("bin/omp"), new);
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), new);
 	assert_eq!(fs::read(root.dir().join("versions/18.9.0")).expect("old"), old, "kept as it was");
 	let installed = root.load().installed.expect("installed");
 	assert_eq!(
@@ -288,13 +289,13 @@ fn a_patch_that_fails_falls_back_to_the_whole_file() {
 	stub.publish("18.10.0", &new, Some((&patch, &"0".repeat(64), &sha(&old))));
 	check_once(&root, &stub).expect("update");
 	assert_eq!((stub.count("/patches/p"), stub.count("/files/omp")), (1, 2));
-	assert_eq!(fs::read(root.command()).expect("bin/omp"), new);
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), new);
 	// A patch made for another base is never downloaded.
 	let newer = build(3, 32 * 1024);
 	stub.publish("18.11.0", &newer, Some((&patch, &sha(&patch), &"1".repeat(64))));
 	check_once(&root, &stub).expect("update");
 	assert_eq!((stub.count("/patches/p"), stub.count("/files/omp")), (1, 3));
-	assert_eq!(fs::read(root.command()).expect("bin/omp"), newer);
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), newer);
 	// A damaged patch that matches its checksum: the result doesn't match
 	// the file's, so the whole file comes.
 	let newest = build(4, 32 * 1024);
@@ -302,7 +303,7 @@ fn a_patch_that_fails_falls_back_to_the_whole_file() {
 	stub.publish("18.12.0", &newest, Some((&junk, &sha(&junk), &sha(&newer))));
 	check_once(&root, &stub).expect("update");
 	assert_eq!((stub.count("/patches/p"), stub.count("/files/omp")), (2, 4));
-	assert_eq!(fs::read(root.command()).expect("bin/omp"), newest);
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), newest);
 }
 
 #[test]
@@ -318,13 +319,13 @@ fn a_corrupt_download_is_refused_and_the_installed_build_stays() {
 	damaged[100] ^= 0xff;
 	stub.route("/files/omp", 200, damaged);
 	assert!(check_once(&root, &stub).is_err());
-	assert_eq!(fs::read(root.command()).expect("bin/omp"), old);
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), old);
 	assert!(!root.dir().join("versions/18.10.0").exists());
 	assert_eq!(root.load().installed.map(|i| i.version).as_deref(), Some("18.9.0"));
 	// Short, too.
 	stub.route("/files/omp", 200, new[..4000].to_vec());
 	assert!(check_once(&root, &stub).is_err());
-	assert_eq!(fs::read(root.command()).expect("bin/omp"), old);
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), old);
 }
 
 #[test]
@@ -337,7 +338,7 @@ fn an_older_build_is_never_installed() {
 	for older in ["18.9.9", "18.10.0-rc.1", "18.10.0"] {
 		stub.publish(older, &build(2, 2048), None);
 		check_once(&root, &stub).expect("check");
-		assert_eq!(fs::read(root.command()).expect("bin/omp"), bytes, "{older}");
+		assert_eq!(fs::read(root.current()).expect("bin/omp"), bytes, "{older}");
 	}
 	assert_eq!(stub.count("/files/omp"), 1);
 	assert_eq!(root.load().installed.map(|i| i.version).as_deref(), Some("18.10.0"));
@@ -352,14 +353,14 @@ fn a_pinned_version_installs_beside_the_managed_one_without_moving_bin() {
 	check_once(&root, &stub).expect("install");
 	let pinned = build(2, 1024);
 	stub.publish_version("18.9.4", &pinned);
-	let file = pin(&root, &stub.base, update::target(), "18.9.4").expect("pin");
+	let file = pin(&root, &stub.base, update::target(), "18.9.4", &|_| false).expect("pin");
 	assert_eq!(file, root.dir().join("versions/18.9.4"));
 	assert_eq!(fs::read(&file).expect("pinned"), pinned);
 	assert_eq!(fs::metadata(&file).expect("meta").permissions().mode() & 0o777, 0o755);
-	assert_eq!(fs::read_link(root.command()).expect("link"), Path::new("../versions/18.10.0"));
+	assert_eq!(fs::read_link(root.current()).expect("link"), Path::new("../versions/18.10.0"));
 	assert_eq!(root.load().installed.map(|i| i.version).as_deref(), Some("18.10.0"));
 	// Pinned again: the checked copy is there, nothing is downloaded.
-	pin(&root, &stub.base, update::target(), "18.9.4").expect("again");
+	pin(&root, &stub.base, update::target(), "18.9.4", &|_| false).expect("again");
 	assert_eq!(stub.count("/files/18.9.4"), 1);
 }
 
@@ -367,12 +368,12 @@ fn a_pinned_version_installs_beside_the_managed_one_without_moving_bin() {
 fn a_pinned_version_becomes_bin_omp_where_nothing_is_managed() {
 	let stub = Stub::start();
 	let tmp = tempfile::tempdir().expect("tmp");
-	let root = Root::at(&OMP, tmp.path().join("omp"));
+	let root = Root::at(&OMP, tmp.path().join("omp"), tmp.path());
 	let pinned = build(3, 1536);
 	stub.publish_version("18.9.4", &pinned);
-	let file = pin(&root, &stub.base, update::target(), "18.9.4").expect("pin");
-	assert_eq!(fs::read(root.command()).expect("bin/omp"), pinned);
-	assert_eq!(fs::canonicalize(root.command()).ok(), fs::canonicalize(&file).ok());
+	let file = pin(&root, &stub.base, update::target(), "18.9.4", &|_| false).expect("pin");
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), pinned);
+	assert_eq!(fs::canonicalize(root.current()).ok(), fs::canonicalize(&file).ok());
 	assert!(root.dir().join("manager.json").is_file());
 	let state = root.load();
 	assert!(state.managed);
@@ -392,12 +393,13 @@ fn a_pinned_version_becomes_bin_omp_where_nothing_is_managed() {
 fn a_pinned_version_without_a_build_fails_and_changes_nothing() {
 	let stub = Stub::start();
 	let tmp = tempfile::tempdir().expect("tmp");
-	let root = Root::at(&OMP, tmp.path().join("omp"));
-	let error = pin(&root, &stub.base, update::target(), "18.9.4").expect_err("no build");
+	let root = Root::at(&OMP, tmp.path().join("omp"), tmp.path());
+	let error =
+		pin(&root, &stub.base, update::target(), "18.9.4", &|_| false).expect_err("no build");
 	assert!(error.contains("18.9.4"), "{error}");
-	assert!(!root.command().exists());
+	assert!(!root.current().exists());
 	assert_eq!(root.load(), State::default());
-	assert!(pin(&root, &stub.base, update::target(), "../18").is_err());
+	assert!(pin(&root, &stub.base, update::target(), "../18", &|_| false).is_err());
 }
 
 #[test]
@@ -426,7 +428,7 @@ fn nothing_published_is_a_state_not_a_failure() {
 	let state = root.load();
 	assert!(state.no_build && state.managed && state.installed.is_none());
 	assert!(!root.dir().join("manager.json").exists(), "nothing placed, nothing claimed");
-	assert!(!root.command().exists());
+	assert!(!root.current().exists());
 	let shown = report(&root, &state, None, None, None);
 	assert!(shown.no_build && shown.installed.is_none() && shown.failed.is_none());
 	// Another status is a failure.
@@ -438,7 +440,7 @@ fn nothing_published_is_a_state_not_a_failure() {
 fn a_check_does_nothing_unless_tern_manages_omp() {
 	let stub = Stub::start();
 	let tmp = tempfile::tempdir().expect("tmp");
-	let root = Root::at(&OMP, tmp.path().join("omp"));
+	let root = Root::at(&OMP, tmp.path().join("omp"), tmp.path());
 	stub.publish("18.9.0", &build(1, 100), None);
 	check_once(&root, &stub).expect("check");
 	assert!(stub.asked.lock().is_empty());
@@ -448,7 +450,7 @@ fn a_check_does_nothing_unless_tern_manages_omp() {
 #[test]
 fn pruning_keeps_the_newest_the_current_and_the_running() {
 	let tmp = tempfile::tempdir().expect("tmp");
-	let root = Root::at(&OMP, tmp.path().join("omp"));
+	let root = Root::at(&OMP, tmp.path().join("omp"), tmp.path());
 	let versions = root.dir().join("versions");
 	fs::create_dir_all(&versions).expect("versions");
 	for name in ["17.0.0", "17.5.0", "18.1.0", "18.2.0", "18.10.0", "18.9.0", ".18.11.0.part-1"] {
@@ -482,7 +484,7 @@ fn stopping_removes_what_tern_made_and_nothing_else() {
 	fs::create_dir_all(elsewhere.parent().expect("dir")).expect("dir");
 	fs::write(&elsewhere, "someone else's omp").expect("other");
 	stop(&root, NOWHERE).expect("stop");
-	assert!(!root.command().exists() && !root.dir().join("manager.json").exists());
+	assert!(!root.current().exists() && !root.dir().join("manager.json").exists());
 	assert!(!root.dir().join("versions/18.9.0").exists());
 	assert_eq!(root.load(), State::default());
 	assert_eq!(fs::read_to_string(&elsewhere).expect("other"), "someone else's omp");
@@ -546,9 +548,9 @@ fn a_pane_gets_each_bin_folder_first_on_path_once() {
 fn the_link_goes_first_where_it_can_and_never_over_anything_else() {
 	let tmp = tempfile::tempdir().expect("tmp");
 	let home = tmp.path().join("home");
-	let root = Root::at(&OMP, home.join("Library/Application Support/Tern/omp"));
+	let root = Root::at(&OMP, home.join("Library/Application Support/Tern/omp"), &home);
 	fs::create_dir_all(root.bin()).expect("bin");
-	symlink("../versions/18.9.0", root.command()).expect("bin/omp");
+	symlink("../versions/18.9.0", root.current()).expect("bin/omp");
 	fs::create_dir_all(root.dir().join("versions")).expect("versions");
 	fs::write(root.dir().join("versions/18.9.0"), "omp").expect("omp");
 	let (local, user_bin) = (home.join(".local/bin"), home.join("bin"));
@@ -564,7 +566,7 @@ fn the_link_goes_first_where_it_can_and_never_over_anything_else() {
 	let path = format!("{}:{}:{}:/usr/bin", user_bin.display(), npm_bin.display(), local.display());
 	let linked = global::link_in(&root, &home, &path, None, &|| None);
 	assert_eq!(linked.link, Some(user_bin.join("omp")), "~/bin comes before npm's");
-	assert_eq!(fs::read_link(user_bin.join("omp")).expect("link"), root.command());
+	assert_eq!(fs::read_link(user_bin.join("omp")).expect("link"), root.current());
 	assert!(!local.join("omp").exists(), "one link");
 	let other = linked.other.expect("npm's omp");
 	assert_eq!((other.origin, other.ahead), (Origin::Npm, false));
@@ -594,7 +596,7 @@ fn the_link_goes_first_where_it_can_and_never_over_anything_else() {
 	// Once the folder before frees up, the link moves there and Tern's
 	// earlier one goes.
 	fs::remove_file(local.join("omp")).expect("rm");
-	symlink(root.command(), local.join("omp")).expect("ours");
+	symlink(root.current(), local.join("omp")).expect("ours");
 	fs::remove_file(user_bin.join("omp")).expect("rm");
 	let linked = global::link_in(&root, &home, &path, Some(&local.join("omp")), &|| None);
 	assert_eq!(linked.link, Some(user_bin.join("omp")));
@@ -606,9 +608,9 @@ fn the_link_goes_first_where_it_can_and_never_over_anything_else() {
 fn a_store_install_is_reported_and_left_alone() {
 	let tmp = tempfile::tempdir().expect("tmp");
 	let home = tmp.path().join("home");
-	let root = Root::at(&OMP, home.join("tern/omp"));
+	let root = Root::at(&OMP, home.join("tern/omp"), &home);
 	fs::create_dir_all(root.bin()).expect("bin");
-	fs::write(root.command(), "omp").expect("omp");
+	fs::write(root.current(), "omp").expect("omp");
 	let profile = home.join(".nix-profile/bin");
 	fs::create_dir_all(&profile).expect("profile");
 	fs::write(profile.join("omp"), "nix omp").expect("nix omp");
@@ -655,7 +657,7 @@ fn a_source_checkout_is_told_from_installs() {
 	assert_eq!(global::checkout(&file(&home.join(".local/bin/omp")), &home), None);
 
 	// What the window sees: bun's link to the checkout's script comes first.
-	let root = Root::at(&OMP, home.join("tern/omp"));
+	let root = Root::at(&OMP, home.join("tern/omp"), &home);
 	let bun = home.join(".bun/bin");
 	fs::create_dir_all(&bun).expect("bun");
 	symlink(&script, bun.join("omp")).expect("bun link");
@@ -681,7 +683,7 @@ fn a_pending_patch_is_waited_for_then_downloaded_alone() {
 	stub.publish_pending("18.10.0", &new);
 	check_once(&root, &stub).expect("pending");
 	assert_eq!((stub.count("/files/omp"), stub.count("/patches/p")), (1, 0));
-	assert_eq!(fs::read(root.command()).expect("bin/omp"), old);
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), old);
 	let state = root.load();
 	let since = state.waiting.as_ref().expect("waiting").since;
 	assert!(state.due(state.checked), "a pending patch is checked for again");
@@ -697,7 +699,7 @@ fn a_pending_patch_is_waited_for_then_downloaded_alone() {
 	stub.publish("18.10.0", &new, Some((&patch, &sha(&patch), &sha(&old))));
 	check_once(&root, &stub).expect("update");
 	assert_eq!((stub.count("/files/omp"), stub.count("/patches/p")), (1, 1));
-	assert_eq!(fs::read(root.command()).expect("bin/omp"), new);
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), new);
 	let state = root.load();
 	assert_eq!(state.waiting, None);
 	assert!(!state.due(state.checked));
@@ -722,13 +724,13 @@ fn a_patch_pending_too_long_gives_way_to_the_whole_file() {
 		.expect("state");
 	check_once(&root, &stub).expect("update");
 	assert_eq!(stub.count("/files/omp"), 2);
-	assert_eq!(fs::read(root.command()).expect("bin/omp"), new);
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), new);
 	assert_eq!(root.load().waiting, None);
 	// A first install has no base to patch: pending changes nothing.
 	let (_tmp, fresh) = managed();
 	stub.publish_pending("18.10.0", &new);
 	check_once(&fresh, &stub).expect("install");
-	assert_eq!(fs::read(fresh.command()).expect("bin/omp"), new);
+	assert_eq!(fs::read(fresh.current()).expect("bin/omp"), new);
 }
 
 #[test]
@@ -792,7 +794,7 @@ fn omp_is_offered_once_by_what_the_login_path_runs() {
 	assert!(global::any_on(&path(&[&empty, &bun]), OMP.exe), "the checkout's omp counts");
 
 	// Claimed: recorded before the window shows it, and never again.
-	let root = Root::at(&OMP, base.join("tern/omp"));
+	let root = Root::at(&OMP, base.join("tern/omp"), &base);
 	let mise = found(Origin::Mise);
 	assert_eq!(claim_offer(&root, Some(true), Some(&mise)), Some(OfferKind::Takeover(Source::Mise)));
 	assert!(root.load().offered);
@@ -811,7 +813,7 @@ fn omp_is_offered_once_by_what_the_login_path_runs() {
 #[test]
 fn a_window_reports_the_offer_once_when_it_claims_it() {
 	let tmp = tempfile::tempdir().expect("tmp");
-	let root = Root::at(&OMP, tmp.path().join("omp"));
+	let root = Root::at(&OMP, tmp.path().join("omp"), tmp.path());
 	let start = |root: &Root| {
 		let (jobs, rx) = flume::unbounded::<Job>();
 		let (tx, events) = flume::unbounded();
@@ -865,7 +867,7 @@ fn beside(path: &Path, ext: &str) -> PathBuf {
 const TAKEOVER: Outside = Outside {
 	version: |tool, file| {
 		fs::write(beside(file, "asked"), "").ok()?;
-		(tool.version_in)(&fs::read(beside(file, "version")).ok()?)
+		(tool.command()?.version_in)(&fs::read(beside(file, "version")).ok()?)
 	},
 	..NOWHERE
 };
@@ -955,7 +957,7 @@ fn a_first_install_copies_the_other_omp_when_it_is_the_newest() {
 	let copy = root.dir().join("versions/18.9.0");
 	assert_eq!(fs::read(&copy).expect("copy"), bytes);
 	assert_eq!(fs::metadata(&copy).expect("meta").permissions().mode() & 0o777, 0o755);
-	assert_eq!(fs::read(root.command()).expect("bin/omp"), bytes);
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), bytes);
 	let via =
 		Some(Via::Copy { from: Theirs { path: other.path.clone(), origin: Origin::Homebrew } });
 	assert_eq!(root.load().installed.and_then(|i| i.via), via);
@@ -985,7 +987,7 @@ fn a_first_install_patches_the_other_omp_when_it_is_older() {
 		"{}?channel=stable&from_version=18.9.0",
 		latest_path()
 	)]);
-	assert_eq!(sha256_file(&root.command()).expect("bin/omp"), sha(&new));
+	assert_eq!(sha256_file(root.current()).expect("bin/omp"), sha(&new));
 	assert!(!root.dir().join("versions/18.9.0").exists(), "theirs isn't copied");
 	let installed = root.load().installed.expect("installed");
 	assert_eq!(installed.version, "18.10.0");
@@ -1024,7 +1026,7 @@ fn a_takeover_waits_for_a_pending_patch_then_downloads_only_it() {
 	stub.publish("18.10.0", &new, Some((&patch, &sha(&patch), &sha(&old))));
 	take_once(&root, &stub, &other).expect("update");
 	assert_eq!((stub.count("/files/omp"), stub.count("/patches/p")), (0, 1));
-	assert_eq!(fs::read(root.command()).expect("bin/omp"), new);
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), new);
 	assert_eq!(root.load().waiting, None);
 	assert_eq!(fingerprint(&file), before);
 
@@ -1040,7 +1042,7 @@ fn a_takeover_waits_for_a_pending_patch_then_downloads_only_it() {
 		.expect("state");
 	take_once(&late, &stub, &other).expect("install");
 	assert_eq!(stub.count("/files/omp"), 1);
-	assert_eq!(fs::read(late.command()).expect("bin/omp"), new);
+	assert_eq!(fs::read(late.current()).expect("bin/omp"), new);
 	assert_eq!(late.load().installed.and_then(|i| i.via), Some(Via::Download));
 	assert_eq!(fingerprint(&file), before);
 }
@@ -1057,7 +1059,7 @@ fn another_build_of_the_version_is_no_base() {
 	take_once(&root, &stub, &other).expect("install");
 	assert_eq!(stub.count("/files/omp"), 1);
 	assert_eq!(latest_asked(&stub), [format!("{}?channel=stable", latest_path())]);
-	assert_eq!(fs::read(root.command()).expect("bin/omp"), published);
+	assert_eq!(fs::read(root.current()).expect("bin/omp"), published);
 	assert_eq!(root.load().installed.and_then(|i| i.via), Some(Via::Download));
 	assert_eq!(fingerprint(&file), before);
 	// A version the build service doesn't know: the same.
@@ -1105,9 +1107,9 @@ fn a_missing_local_bin_is_made_and_linked_once_the_login_path_has_it() {
 	let tmp = tempfile::tempdir().expect("tmp");
 	let at = |name: &str| {
 		let home = tmp.path().join(name);
-		let root = Root::at(&OMP, home.join("tern/omp"));
+		let root = Root::at(&OMP, home.join("tern/omp"), &home);
 		fs::create_dir_all(root.bin()).expect("bin");
-		fs::write(root.command(), "omp").expect("omp");
+		fs::write(root.current(), "omp").expect("omp");
 		(home.join(".local/bin"), home, root)
 	};
 	let usr = tmp.path().join("usr/bin");
@@ -1123,7 +1125,7 @@ fn a_missing_local_bin_is_made_and_linked_once_the_login_path_has_it() {
 	};
 	let linked = global::link_in(&root, &home, &before, None, &again);
 	assert_eq!(linked.link, Some(local.join("omp")));
-	assert_eq!(fs::read_link(local.join("omp")).expect("link"), root.command());
+	assert_eq!(fs::read_link(local.join("omp")).expect("link"), root.current());
 	assert_eq!(asked.get(), 1);
 	// Then: linked, nothing asked.
 	let linked = global::link_in(&root, &home, &after, linked.link.as_deref(), &again);
@@ -1152,12 +1154,12 @@ fn a_folder_twice_on_path_hides_no_other_omp() {
 	let home = fs::canonicalize(tmp.path())
 		.expect("canonical")
 		.join("home");
-	let root = Root::at(&OMP, home.join("tern/omp"));
+	let root = Root::at(&OMP, home.join("tern/omp"), &home);
 	fs::create_dir_all(root.bin()).expect("bin");
-	fs::write(root.command(), "omp").expect("omp");
+	fs::write(root.current(), "omp").expect("omp");
 	let local = home.join(".local/bin");
 	fs::create_dir_all(&local).expect("local");
-	symlink(root.command(), local.join("omp")).expect("ours");
+	symlink(root.current(), local.join("omp")).expect("ours");
 	let mise = home.join(".local/share/mise/installs/omp/18.8.5/bin");
 	fs::create_dir_all(&mise).expect("mise");
 	fs::write(mise.join("omp"), "mise omp").expect("mise omp");
@@ -1189,7 +1191,7 @@ fn ovnfs_names_its_version_as_the_build_service_does() {
 /// A root Tern manages ovnfs in, and its `latest` route.
 fn managed_ovnfs() -> (tempfile::TempDir, Root, String) {
 	let tmp = tempfile::tempdir().expect("tmp");
-	let root = Root::at(&OVNFS, tmp.path().join("ovnfs"));
+	let root = Root::at(&OVNFS, tmp.path().join("ovnfs"), tmp.path());
 	root.update(|state| state.managed = true).expect("state");
 	(tmp, root, format!("/api/products/ovnfs/latest/{}", update::target()))
 }
@@ -1212,7 +1214,7 @@ fn ovnfs_installs_and_updates_from_its_own_product() {
 		fs::read_link(root.dir().join("bin/ovnfs")).expect("link"),
 		Path::new("../versions/0.2.3")
 	);
-	assert_eq!(fs::read(root.command()).expect("bin/ovnfs"), first);
+	assert_eq!(fs::read(root.current()).expect("bin/ovnfs"), first);
 	assert!(!root.dir().join("manager.json").exists(), "ovnfs reads no manager.json");
 	assert_eq!(stub.count(&latest_path()), 0, "omp's product is never asked");
 	assert_eq!(stub.asked.lock()[0], format!("{latest}?channel=stable"));
@@ -1220,7 +1222,7 @@ fn ovnfs_installs_and_updates_from_its_own_product() {
 	let newer = build(4, 2048);
 	publish_ovnfs(&stub, &latest, "0.10.0", &newer);
 	check_once(&root, &stub).expect("update");
-	assert_eq!(fs::read(root.command()).expect("bin/ovnfs"), newer);
+	assert_eq!(fs::read(root.current()).expect("bin/ovnfs"), newer);
 	assert_eq!(root.load().installed.map(|i| i.version).as_deref(), Some("0.10.0"));
 	assert!(
 		stub
@@ -1230,7 +1232,7 @@ fn ovnfs_installs_and_updates_from_its_own_product() {
 	);
 
 	stop(&root, NOWHERE).expect("stop");
-	assert!(!root.command().exists() && !root.load().managed);
+	assert!(!root.current().exists() && !root.load().managed);
 }
 
 #[test]
@@ -1256,7 +1258,7 @@ fn a_first_ovnfs_install_copies_the_users_release_binary() {
 	publish_ovnfs(&stub, &latest, "0.2.3", &bytes);
 	take_once(&root, &stub, &other).expect("install");
 	assert_eq!(stub.count("/files/0.2.3"), 0, "nothing downloaded");
-	assert_eq!(fs::read(root.command()).expect("bin/ovnfs"), bytes);
+	assert_eq!(fs::read(root.current()).expect("bin/ovnfs"), bytes);
 	assert_eq!(
 		root.load().installed.and_then(|i| i.via),
 		Some(Via::Copy { from: Theirs { path: file.clone(), origin: Origin::Other } })
@@ -1270,4 +1272,397 @@ fn ovnfs_is_never_offered_unasked() {
 	root.update(|state| state.managed = false).expect("state");
 	assert_eq!(claim_offer(&root, Some(false), None), None);
 	assert!(!root.load().offered);
+}
+
+// ------------------------------------------------------------------ ABKit
+
+/// A `.tar.gz` build of `entries` (name, bytes, mode), each a file unless
+/// its name ends in `/`.
+fn tar_gz(entries: &[(&str, &[u8], u32)]) -> Vec<u8> {
+	let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+	let mut tar = tar::Builder::new(gz);
+	for (name, bytes, mode) in entries {
+		let mut header = tar::Header::new_gnu();
+		header.set_size(bytes.len() as u64);
+		header.set_mode(*mode);
+		header.set_entry_type(if name.ends_with('/') {
+			tar::EntryType::Directory
+		} else {
+			tar::EntryType::Regular
+		});
+		tar.append_data(&mut header, name, *bytes).expect("entry");
+	}
+	tar.into_inner().expect("tar").finish().expect("gzip")
+}
+
+/// An engine build of `version`: its host, a library and (`abkit/lib/
+/// current.so`) a link to that library.
+fn engine_build(version: &str) -> Vec<u8> {
+	let host = format!("ABHost {version}");
+	let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+	let mut tar = tar::Builder::new(gz);
+	for (name, bytes, mode) in [
+		("abkit/", &b""[..], 0o755),
+		("abkit/ABHost", host.as_bytes(), 0o755),
+		("abkit/lib/libWPEWebKit.so", &b"library"[..], 0o644),
+	] {
+		let mut header = tar::Header::new_gnu();
+		header.set_size(bytes.len() as u64);
+		header.set_mode(mode);
+		header.set_entry_type(if name.ends_with('/') {
+			tar::EntryType::Directory
+		} else {
+			tar::EntryType::Regular
+		});
+		tar.append_data(&mut header, name, bytes).expect("entry");
+	}
+	let mut link = tar::Header::new_gnu();
+	link.set_entry_type(tar::EntryType::Symlink);
+	link.set_size(0);
+	link.set_mode(0o777);
+	tar.append_link(&mut link, "abkit/lib/current.so", "libWPEWebKit.so").expect("link");
+	tar.into_inner().expect("tar").finish().expect("gzip")
+}
+
+/// `latest` answering ABKit `version` with `bytes` at `/files/abkit-<version>`.
+fn publish_abkit(stub: &Stub, version: &str, bytes: &[u8]) {
+	let file = format!("/files/abkit-{version}");
+	let latest = format!("/api/products/abkit/latest/{}", update::target());
+	stub.route(&latest, 200, answer(version, bytes, &format!("{}{file}", stub.base), ""));
+	stub.route(&file, 200, bytes.to_vec());
+}
+
+/// A temporary ABKit root Tern manages, its home folder (with `.o2/lib`)
+/// beside it.
+fn managed_abkit() -> (tempfile::TempDir, Root) {
+	let tmp = tempfile::tempdir().expect("tmp");
+	let root = Root::at(&ABKIT, tmp.path().join("tern/abkit"), &tmp.path().join("home"));
+	root.update(|state| state.managed = true).expect("state");
+	(tmp, root)
+}
+
+/// An engine folder Tern didn't install at `root`'s link path, its
+/// `VERSION` saying `version`.
+fn foreign_engine(root: &Root, version: &str) {
+	let dir = root.current();
+	fs::create_dir_all(dir).expect("engine");
+	fs::write(dir.join("ABHost"), "theirs").expect("host");
+	fs::write(dir.join("VERSION"), format!("{version}\n")).expect("VERSION");
+}
+
+/// What `.o2/lib` holds besides the link: names starting `.abkit-`.
+fn beside_link(root: &Root) -> Vec<String> {
+	let lib = root.current().parent().expect("lib");
+	fs::read_dir(lib).map_or_default(|entries| {
+		entries
+			.flatten()
+			.map(|e| e.file_name().to_string_lossy().into_owned())
+			.filter(|name| name.starts_with(".abkit-"))
+			.collect()
+	})
+}
+
+#[test]
+fn abkit_installs_a_newer_build_unpacked_and_linked() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed_abkit();
+	publish_abkit(&stub, "0.1.0", &engine_build("0.1.0"));
+	check_once(&root, &stub).expect("install");
+	let first = root.dir().join("versions/0.1.0");
+	assert_eq!(fs::read_to_string(first.join("ABHost")).expect("host"), "ABHost 0.1.0");
+	assert_eq!(fs::read_to_string(first.join("VERSION")).expect("VERSION"), "0.1.0\n");
+	let mode = fs::metadata(first.join("ABHost")).expect("meta").permissions().mode();
+	assert_eq!(mode & 0o777, 0o755);
+	let link = fs::read_link(first.join("lib/current.so")).expect("link");
+	assert_eq!(link, Path::new("libWPEWebKit.so"));
+	assert_eq!(
+		fs::read_to_string(root.dir().join("manager.json")).expect("manager.json"),
+		r#"{"manager":"tern","name":"Tern"}"#
+	);
+	assert_eq!(fs::read_link(root.current()).expect("link"), first);
+
+	publish_abkit(&stub, "0.1.1", &engine_build("0.1.1"));
+	check_once(&root, &stub).expect("update");
+	let second = root.dir().join("versions/0.1.1");
+	assert_eq!(fs::read_link(root.current()).expect("link"), second, "absolute, swapped");
+	assert!(first.join("ABHost").is_file(), "the version before stays");
+	// What omp reads to know Tern manages it: manager.json two folders above
+	// the link's real path.
+	let real = fs::canonicalize(root.current()).expect("real");
+	assert!(real.parent().and_then(Path::parent).expect("root").join("manager.json").is_file());
+	let report = report(&root, &root.load(), None, None, None);
+	assert_eq!(report.installed.as_deref(), Some("0.1.1"));
+	assert_eq!(report.link.as_deref(), Some(root.current()));
+	assert_eq!(report.occupant, None);
+	assert!(
+		!stub.asked.lock().iter().any(|asked| asked.contains("from_version")),
+		"whole archives: no patch asked for"
+	);
+	let versions: Vec<String> = fs::read_dir(root.dir().join("versions"))
+		.expect("versions")
+		.flatten()
+		.map(|e| e.file_name().to_string_lossy().into_owned())
+		.filter(|name| name.starts_with('.'))
+		.collect();
+	assert!(versions.is_empty(), "no staged archive or unpacking left: {versions:?}");
+}
+
+#[test]
+fn abkit_is_never_downgraded() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed_abkit();
+	publish_abkit(&stub, "0.2.0", &engine_build("0.2.0"));
+	check_once(&root, &stub).expect("install");
+	publish_abkit(&stub, "0.1.9", &engine_build("0.1.9"));
+	check_once(&root, &stub).expect("check");
+	assert_eq!(stub.count("/files/abkit-0.1.9"), 0);
+	assert!(!root.dir().join("versions/0.1.9").exists());
+	assert_eq!(fs::read_link(root.current()).expect("link"), root.dir().join("versions/0.2.0"));
+}
+
+#[test]
+fn a_bad_abkit_build_is_refused_and_the_link_stays() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed_abkit();
+	publish_abkit(&stub, "0.1.0", &engine_build("0.1.0"));
+	check_once(&root, &stub).expect("install");
+	let current = root.dir().join("versions/0.1.0");
+
+	// Its SHA-256 isn't what the build service says.
+	let latest = format!("/api/products/abkit/latest/{}", update::target());
+	let served = engine_build("0.1.1");
+	let mut claimed = served.clone();
+	claimed[0] ^= 1;
+	stub.route(
+		&latest,
+		200,
+		answer("0.1.1", &claimed, &format!("{}/files/abkit-0.1.1", stub.base), ""),
+	);
+	stub.route("/files/abkit-0.1.1", 200, served);
+	check_once(&root, &stub).expect_err("bad checksum");
+	assert_eq!(fs::read_link(root.current()).expect("link"), current);
+	assert!(!root.dir().join("versions/0.1.1").exists());
+
+	// No host in it.
+	publish_abkit(&stub, "0.1.2", &tar_gz(&[("abkit/lib/libWPEWebKit.so", b"library", 0o644)]));
+	let error = check_once(&root, &stub).expect_err("no host");
+	assert!(error.contains("ABHost"), "{error}");
+	assert_eq!(fs::read_link(root.current()).expect("link"), current);
+	assert!(!root.dir().join("versions/0.1.2").exists());
+	assert_eq!(root.load().installed.map(|i| i.version).as_deref(), Some("0.1.0"));
+	let staged: Vec<_> = fs::read_dir(root.dir().join("versions"))
+		.expect("versions")
+		.flatten()
+		.filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+		.collect();
+	assert!(staged.is_empty(), "nothing staged left");
+}
+
+#[test]
+fn abkit_takes_over_a_real_folder_once_nothing_runs_from_it() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed_abkit();
+	foreign_engine(&root, "0.1.0");
+	publish_abkit(&stub, "0.1.1", &engine_build("0.1.1"));
+	// A host runs from it: it stays, and the build waits beside it.
+	let busy =
+		Outside { running: || Box::new(|path: &Path| path.ends_with(".o2/lib/abkit")), ..NOWHERE };
+	check(&root, &stub.base, busy, true, &mut |_| {}, &mut None).expect("in use");
+	assert_eq!(fs::read_to_string(root.current().join("ABHost")).expect("theirs"), "theirs");
+	assert!(root.dir().join("versions/0.1.1/ABHost").is_file());
+	let seen = report(&root, &root.load(), None, None, None);
+	assert_eq!(seen.occupant, Some(Occupant::Unmanaged { version: Some(String::from("0.1.0")) }));
+	assert_eq!(seen.link, None);
+
+	// Nothing runs from it any more: moved aside, deleted, linked.
+	check_once(&root, &stub).expect("takeover");
+	assert_eq!(fs::read_link(root.current()).expect("link"), root.dir().join("versions/0.1.1"));
+	assert_eq!(beside_link(&root), Vec::<String>::new(), "retired folder deleted");
+	assert_eq!(stub.count("/files/abkit-0.1.1"), 1, "downloaded once");
+	assert_eq!(report(&root, &root.load(), None, None, None).occupant, None);
+}
+
+#[test]
+fn a_local_abkit_build_is_left_alone_and_nothing_downloaded() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed_abkit();
+	foreign_engine(&root, "dev");
+	publish_abkit(&stub, "0.1.1", &engine_build("0.1.1"));
+	check_once(&root, &stub).expect("check");
+	assert_eq!(stub.count("/files/abkit-0.1.1"), 0);
+	assert!(!fs::symlink_metadata(root.current()).expect("dev").file_type().is_symlink());
+	assert_eq!(fs::read_to_string(root.current().join("VERSION")).expect("VERSION"), "dev\n");
+	let seen = report(&root, &root.load(), None, None, None);
+	assert_eq!(seen.occupant, Some(Occupant::Dev));
+	assert_eq!(seen.installed, None);
+}
+
+#[test]
+fn stopping_abkit_removes_only_what_tern_made() {
+	let stub = Stub::start();
+	let (tmp, root) = managed_abkit();
+	publish_abkit(&stub, "0.1.0", &engine_build("0.1.0"));
+	check_once(&root, &stub).expect("install");
+	let lib = root.current().parent().expect("lib").to_path_buf();
+	fs::write(lib.join("other"), "theirs").expect("other");
+	stop(&root, NOWHERE).expect("stop");
+	assert!(fs::symlink_metadata(root.current()).is_err(), "link removed");
+	assert!(!root.dir().join("manager.json").exists());
+	assert_eq!(fs::read_dir(root.dir().join("versions")).expect("versions").count(), 0);
+	assert!(lib.join("other").is_file());
+
+	// A link Tern didn't make: no install, and stopping leaves it.
+	let elsewhere = tmp.path().join("WebKitBuild/engine");
+	fs::create_dir_all(&elsewhere).expect("build");
+	symlink(&elsewhere, root.current()).expect("their link");
+	root.update(|state| state.managed = true).expect("state");
+	check_once(&root, &stub).expect("check");
+	assert_eq!(stub.count("/files/abkit-0.1.0"), 1, "nothing downloaded again");
+	assert_eq!(
+		report(&root, &root.load(), None, None, None).occupant,
+		Some(Occupant::Foreign(elsewhere.clone()))
+	);
+	stop(&root, NOWHERE).expect("stop");
+	assert_eq!(fs::read_link(root.current()).expect("their link"), elsewhere);
+}
+
+#[test]
+fn pruning_abkit_keeps_versions_something_runs_from() {
+	let (_tmp, root) = managed_abkit();
+	let versions = root.dir().join("versions");
+	for version in ["0.1.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4"] {
+		fs::create_dir_all(versions.join(version)).expect("version");
+		fs::write(versions.join(version).join("ABHost"), version).expect("host");
+	}
+	fs::create_dir_all(versions.join(".0.1.5.unpack-1/lib")).expect("staged");
+	fs::write(versions.join(".0.1.5.part-1"), "archive").expect("staged");
+	// A web process of 0.1.0 still runs.
+	let process = versions.join("0.1.0/ABWebProcess");
+	prune(&root, KEEP, Some("0.1.4"), &|path| process.starts_with(path));
+	let mut left: Vec<String> = fs::read_dir(&versions)
+		.expect("read")
+		.flatten()
+		.map(|e| e.file_name().to_string_lossy().into_owned())
+		.collect();
+	left.sort();
+	assert_eq!(left, ["0.1.0", "0.1.2", "0.1.3", "0.1.4"]);
+}
+
+#[test]
+fn abkit_archives_that_leave_the_engine_are_refused() {
+	let tmp = tempfile::tempdir().expect("tmp");
+	let unpacks = |name: &str, archive: &[u8]| {
+		let file = tmp.path().join(format!("{name}.tar.gz"));
+		fs::write(&file, archive).expect("archive");
+		unpack::unpack(&file, unpack::Format::TarGz, &tmp.path().join(name), "ABHost")
+	};
+	let host = ("abkit/ABHost", &b"host"[..], 0o755);
+	assert!(unpacks("good", &engine_build("0.1.0")).is_ok());
+	assert!(matches!(
+		unpacks("outside", &tar_gz(&[host, ("etc/passwd", b"x", 0o644)])),
+		Err(unpack::UnpackError::Unsafe(_))
+	));
+	// Names the tar crate won't write itself: put in the header by hand.
+	let raw = |name: &[u8], kind: tar::EntryType, link: Option<&str>| {
+		let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+		let mut tar = tar::Builder::new(gz);
+		let mut header = tar::Header::new_old();
+		header.set_size(4);
+		header.set_mode(0o644);
+		header.set_entry_type(tar::EntryType::Regular);
+		tar.append_data(&mut header, "abkit/ABHost", &b"host"[..]).expect("host");
+		let mut header = tar::Header::new_old();
+		header.as_old_mut().name[..name.len()].copy_from_slice(name);
+		header.set_size(0);
+		header.set_mode(0o644);
+		header.set_entry_type(kind);
+		if let Some(link) = link {
+			header.set_link_name(link).expect("link name");
+		}
+		header.set_cksum();
+		tar.append(&header, io::empty()).expect("entry");
+		tar.into_inner().expect("tar").finish().expect("gzip")
+	};
+	for (name, archive) in [
+		("dotdot", raw(b"abkit/../evil", tar::EntryType::Regular, None)),
+		("absolute", raw(b"/tmp/evil", tar::EntryType::Regular, None)),
+		("escape", raw(b"abkit/lib/out", tar::EntryType::Symlink, Some("../../../evil"))),
+		("rooted", raw(b"abkit/lib/root", tar::EntryType::Symlink, Some("/etc"))),
+		("hard", raw(b"abkit/hard", tar::EntryType::Link, Some("abkit/ABHost"))),
+		("device", raw(b"abkit/dev", tar::EntryType::Char, None)),
+	] {
+		assert!(
+			matches!(unpacks(name, &archive), Err(unpack::UnpackError::Unsafe(_))),
+			"{name} refused"
+		);
+		assert!(!tmp.path().join("evil").exists(), "{name}: nothing outside");
+	}
+	assert!(matches!(
+		unpacks("hostless", &tar_gz(&[("abkit/lib/x", b"x", 0o644)])),
+		Err(unpack::UnpackError::NoHost(_))
+	));
+}
+
+/// A ZIP archive of `entries` (name, bytes), stored.
+fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+	let (mut out, mut central) = (Vec::new(), Vec::new());
+	for (name, data) in entries {
+		let mut crc = flate2::Crc::new();
+		crc.update(data);
+		let (crc, size, offset) = (crc.sum(), data.len() as u32, out.len() as u32);
+		let name_len = name.len() as u16;
+		out.extend(0x0403_4b50u32.to_le_bytes());
+		for half in [20u16, 0, 0, 0, 0] {
+			out.extend(half.to_le_bytes());
+		}
+		for word in [crc, size, size] {
+			out.extend(word.to_le_bytes());
+		}
+		out.extend(name_len.to_le_bytes());
+		out.extend(0u16.to_le_bytes());
+		out.extend(name.as_bytes());
+		out.extend(*data);
+		central.extend(0x0201_4b50u32.to_le_bytes());
+		for half in [20u16, 20, 0, 0, 0, 0] {
+			central.extend(half.to_le_bytes());
+		}
+		for word in [crc, size, size] {
+			central.extend(word.to_le_bytes());
+		}
+		for half in [name_len, 0, 0, 0, 0] {
+			central.extend(half.to_le_bytes());
+		}
+		central.extend(0u32.to_le_bytes());
+		central.extend(offset.to_le_bytes());
+		central.extend(name.as_bytes());
+	}
+	let (start, len, count) = (out.len() as u32, central.len() as u32, entries.len() as u16);
+	out.extend(central);
+	out.extend(0x0605_4b50u32.to_le_bytes());
+	for half in [0u16, 0, count, count] {
+		out.extend(half.to_le_bytes());
+	}
+	out.extend(len.to_le_bytes());
+	out.extend(start.to_le_bytes());
+	out.extend(0u16.to_le_bytes());
+	out
+}
+
+#[test]
+fn a_zip_abkit_build_unpacks_as_on_windows() {
+	let tmp = tempfile::tempdir().expect("tmp");
+	let unpacks = |name: &str, archive: &[u8]| {
+		let file = tmp.path().join(format!("{name}.zip"));
+		fs::write(&file, archive).expect("archive");
+		let into = tmp.path().join(name);
+		unpack::unpack(&file, unpack::Format::Zip, &into, "ABHost").map(|()| into)
+	};
+	let engine = unpacks("good", &zip(&[("abkit/ABHost", b"host"), ("abkit/lib/x.dll", b"lib")]))
+		.expect("unpacked");
+	assert_eq!(fs::read(engine.join("lib/x.dll")).expect("lib"), b"lib");
+	assert!(matches!(
+		unpacks("escape", &zip(&[("abkit/ABHost", b"host"), ("abkit/../../evil", b"x")])),
+		Err(unpack::UnpackError::Unsafe(_))
+	));
+	assert!(!tmp.path().join("evil").exists());
 }

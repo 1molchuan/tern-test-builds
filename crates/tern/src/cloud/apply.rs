@@ -14,7 +14,7 @@
 //! guidance and start services detached. Script/submodule warnings travel
 //! back in `Landed`. Then the conversations: each omp version that packed one
 //! is installed exactly (Tern's omp manager,
-//! [`crate::omp::Root::install_pinned`]), the sign-ins are imported (`omp auth
+//! [`crate::managed::Root::install_pinned`]), the sign-ins are imported (`omp auth
 //! import`, the file deleted whatever happens) and each archive is unpacked in
 //! its pane's directory (`omp session unpack --cwd`). A discovery installs the
 //! omp version it names, imports the sign-ins, writes its prompt to
@@ -507,7 +507,7 @@ fn environment_destination(home: &Path, dir: &str, prepared: bool) -> Result<Pat
 /// Which omp unpacks and imports: the exact version through Tern's omp
 /// manager, or (tests) one executable for every version.
 enum Omp {
-	/// [`crate::omp::Root::install_pinned`] in this user's omp folder.
+	/// [`crate::managed::Root::install_pinned`] in this user's omp folder.
 	Managed,
 	/// This executable, whatever the version.
 	#[cfg(test)]
@@ -518,7 +518,7 @@ impl Omp {
 	/// The executable of omp `version`, installed if need be.
 	fn install(&self, version: &str) -> Result<PathBuf, String> {
 		match self {
-			Self::Managed => crate::omp::Root::locate(&crate::omp::OMP)
+			Self::Managed => crate::managed::Root::locate(&crate::managed::OMP)
 				.ok_or_else(|| String::from("no folder to install omp in"))?
 				.install_pinned(version)
 				.map_err(|why| format!("cannot install omp {version}: {why}")),
@@ -595,7 +595,7 @@ fn arrive(
 		// The newest omp reads what every older one wrote.
 		let newest = installed
 			.iter()
-			.max_by(|a, b| crate::omp::compare_versions(a.0, b.0))
+			.max_by(|a, b| crate::managed::compare_versions(a.0, b.0))
 			.map(|(_, file)| file)
 			.expect("omp is installed");
 		let file = job.join(SIGN_INS);

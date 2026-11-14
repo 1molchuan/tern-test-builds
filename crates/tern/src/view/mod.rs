@@ -97,6 +97,8 @@ pub(crate) mod keymap;
 pub(crate) mod keys;
 pub mod lightbox;
 pub mod link;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub mod managed;
 pub mod melt;
 pub mod menus;
 pub mod monochrome;
@@ -104,8 +106,6 @@ pub mod monochrome;
 pub mod navworld;
 pub mod notebook;
 pub mod notices;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-pub mod omp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open;
 #[cfg(not(target_arch = "wasm32"))]
@@ -632,12 +632,9 @@ pub struct Tern {
 	/// Auto update: the updater, where it stands, the Restart pills.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub update:         update::View,
-	/// The omp manager: where Tern's omp stands.
+	/// The managers of omp, ovnfs and ABKit: where each stands.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	pub omp:            omp::View,
-	/// The ovnfs manager: where Tern's ovnfs stands.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	pub ovnfs:          omp::View,
+	pub managed:        managed::Views,
 	/// Send to cloud: the running job, the machines, the progress pills.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub cloud:          cloud::View,
@@ -817,9 +814,7 @@ impl Tern {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			update: update::View::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			omp: omp::View::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			ovnfs: omp::View::default(),
+			managed: managed::Views::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			cloud: cloud::View::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -1123,8 +1118,8 @@ impl Tern {
 			update::poll(self);
 		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if sources.has(Source::Omp) {
-			omp::poll(self);
+		if sources.has(Source::Managed) {
+			managed::poll(self);
 		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if sources.has(Source::Cloud) || sources.has(Source::Account) {

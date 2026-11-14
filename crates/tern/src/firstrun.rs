@@ -25,7 +25,7 @@
 //! path that is gone.
 //!
 //! The same linking ([`bin_dirs`], [`link_dirs`], [`link`]) makes the `omp`
-//! link of the omp Tern manages (`crate::omp`) on both, where a dead link
+//! link of the omp Tern manages (`crate::managed`) on both, where a dead link
 //! is someone else's and stays.
 //!
 //! Neither macOS nor Linux integrates a Tern run from a package manager's
@@ -375,7 +375,7 @@ fn worker(how: Integration, work: impl FnOnce() + Send + 'static) {
 }
 
 /// The folders a command-line link (Tern's own on macOS, omp's
-/// [`crate::omp`]) may go in, in order of preference: the user's own, then
+/// [`crate::managed`]) may go in, in order of preference: the user's own, then
 /// the shared ones (on macOS Homebrew's on Intel, then on Apple silicon).
 /// The shared ones take a link only where this user may write: nothing is
 /// ever linked as root.

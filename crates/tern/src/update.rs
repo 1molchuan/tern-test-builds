@@ -158,7 +158,7 @@ const TOKEN_WAIT: Duration = Duration::from_secs(60);
 /// How soon a check asks again while the build service makes the patch
 /// from the build installed to the one it offers (`patch_pending`):
 /// patches take a minute or two, so a few re-checks find it stored. For
-/// Tern's updates and omp's ([`crate::omp`]).
+/// Tern's updates and omp's ([`crate::managed`]).
 pub(crate) const PATCH_RETRY: Duration = Duration::from_mins(2);
 
 /// How long an update waits for its pending patch (counted from the first
@@ -1503,8 +1503,8 @@ fn stage_patch(
 }
 
 /// Downloads `url` to `to`, reporting bytes received and `size`, and checks
-/// it is `size` bytes with SHA-256 `sha256` (omp's builds too:
-/// [`crate::omp`]).
+/// it is `size` bytes with SHA-256 `sha256` (the builds [`crate::managed`]
+/// installs too).
 pub(crate) fn download(
 	url: &str,
 	size: u64,

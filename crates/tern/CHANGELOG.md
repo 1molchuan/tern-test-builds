@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 - **Send selection to agent**: right-click selected text in a file block, or press ⌥⌘L (Ctrl+Alt+Shift+L), to put it into an agent's prompt with its file path and line range, unsaved edits included, without sending it
 - **Version widget**: add it to the widget bar (Edit widgets…) to see Tern's version at a glance, and the version a restart brings once an update is ready
 - **Tern-managed ovnfs**: Install ovnfs in the palette or Settings › General › ovnfs, and Tern keeps it up to date and first on PATH in its terminals, as it does for omp
+- **Tern-managed ABKit**: Install ABKit in the palette or Settings › General › ABKit, and Tern keeps the web engine of omp's browser and Tern's web views up to date, taking over the one omp installed
 - Move pane to window… and Move tab to window… (palette, pane and tab menus, `tern move BLOCK window KEY`) move a terminal, or a whole tab with its splits, to another window or a new one, its programs still running
 - `tern copy` puts text on the clipboard of the machine you sit at, also from a remote host's terminal or over ssh; in terminals opened from another machine on a macOS or Linux host, `pbcopy` does the same
 - Word documents (`.docx`) open as a read-only document with their headings, formatting, lists, tables and pictures instead of as hex

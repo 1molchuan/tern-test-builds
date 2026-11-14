@@ -93,6 +93,14 @@ pub struct Entry {
 	offset:     u64,
 }
 
+impl Entry {
+	/// Its size once uncompressed, as the central directory says ([`Archive::read`]
+	/// checks it).
+	pub const fn size(&self) -> u64 {
+		self.size
+	}
+}
+
 impl<'a> Archive<'a> {
 	/// Reads the central directory of the ZIP archive `bytes`.
 	///
@@ -137,7 +145,6 @@ impl<'a> Archive<'a> {
 	}
 
 	/// Its files in central directory order.
-	#[cfg(test)]
 	pub fn entries(&self) -> &[Entry] {
 		&self.entries
 	}

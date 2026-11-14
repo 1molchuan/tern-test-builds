@@ -6,8 +6,9 @@
 //! which a profile directory's keeps other users out of. [`open_no_follow`]
 //! refuses a symlink (on Windows any reparse point) where the file should
 //! be, and on Unix does not wait on a FIFO. [`symlink`] and [`copy_link`]
-//! make links as Windows needs them, file or directory links; the browser
-//! has no file system to link in. On Windows [`changed`] says when a file
+//! make links as Windows needs them, file or directory links, and on
+//! Windows `junction` a folder link any user may make; the browser has no
+//! file system to link in. On Windows [`changed`] says when a file
 //! last changed, renames included, and [`owned_by_me`] whether a file is the
 //! user's to trust.
 
@@ -211,6 +212,89 @@ pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>, to: LinkTo) -> 
 		let _ = (target, link, to);
 		Err(io::ErrorKind::Unsupported.into())
 	}
+}
+
+/// Makes `link`, which must not exist, a directory junction to `target`, an
+/// absolute folder path: a link to a folder Windows makes for any user,
+/// without the privilege or Developer Mode [`symlink`] needs. `fs::read_link`
+/// reads it and `fs::remove_dir` removes it, never what it points at.
+///
+/// # Errors
+/// When `target` is relative or too long for a junction, or `link` cannot be
+/// made (a failed junction leaves no folder behind).
+#[cfg(windows)]
+pub fn junction(target: &Path, link: &Path) -> io::Result<()> {
+	use std::os::windows::{
+		ffi::OsStrExt as _,
+		fs::OpenOptionsExt as _,
+		io::AsRawHandle as _,
+	};
+
+	use windows_sys::Win32::{
+		Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT},
+		System::IO::DeviceIoControl,
+	};
+
+	/// A mount point's (junction's) reparse tag.
+	const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xa000_0003;
+	/// `FSCTL_SET_REPARSE_POINT`.
+	const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00a4;
+
+	if !target.is_absolute() {
+		return Err(io::Error::new(io::ErrorKind::InvalidInput, "a junction's target is absolute"));
+	}
+	// The print name is the plain path; the substitute name the NT one.
+	let text = target.as_os_str().encode_wide().collect::<Vec<u16>>();
+	let verbatim: Vec<u16> = r"\\?\".encode_utf16().collect();
+	let print = text.strip_prefix(verbatim.as_slice()).unwrap_or(&text);
+	let substitute: Vec<u16> = r"\??\".encode_utf16().chain(print.iter().copied()).collect();
+	let too_long = || io::Error::new(io::ErrorKind::InvalidInput, "a junction's target is too long");
+	let substitute_len = u16::try_from(substitute.len() * 2).map_err(|_| too_long())?;
+	let print_len = u16::try_from(print.len() * 2).map_err(|_| too_long())?;
+	// Offsets and lengths (4 × u16), then both names, each NUL-terminated.
+	let data_len = u16::try_from(8 + (substitute.len() + 1 + print.len() + 1) * 2)
+		.map_err(|_| too_long())?;
+	let mut buffer = Vec::with_capacity(8 + usize::from(data_len));
+	buffer.extend_from_slice(&IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
+	buffer.extend_from_slice(&data_len.to_le_bytes());
+	buffer.extend_from_slice(&0u16.to_le_bytes());
+	buffer.extend_from_slice(&0u16.to_le_bytes());
+	buffer.extend_from_slice(&substitute_len.to_le_bytes());
+	buffer.extend_from_slice(&(substitute_len + 2).to_le_bytes());
+	buffer.extend_from_slice(&print_len.to_le_bytes());
+	for unit in substitute.iter().chain(&[0]).chain(print).chain(&[0]) {
+		buffer.extend_from_slice(&unit.to_le_bytes());
+	}
+	let len = u32::try_from(buffer.len()).map_err(|_| too_long())?;
+
+	std::fs::create_dir(link)?;
+	let made = OpenOptions::new()
+		.write(true)
+		.custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+		.open(link)
+		.and_then(|folder| {
+			let mut returned = 0u32;
+			// SAFETY: `folder` is an open handle for the call's length; the
+			// input buffer is `len` initialized bytes; there is no output
+			// buffer and no overlapped I/O.
+			let ok = unsafe {
+				DeviceIoControl(
+					folder.as_raw_handle(),
+					FSCTL_SET_REPARSE_POINT,
+					buffer.as_ptr().cast(),
+					len,
+					std::ptr::null_mut(),
+					0,
+					&raw mut returned,
+					std::ptr::null_mut(),
+				)
+			};
+			if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+		});
+	if made.is_err() {
+		let _ = std::fs::remove_dir(link);
+	}
+	made
 }
 
 /// Makes `to` a symbolic link like `from`: the same target, and on Windows

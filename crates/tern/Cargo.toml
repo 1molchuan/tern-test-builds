@@ -160,8 +160,13 @@ stencil-acp.workspace = true
 stencil-acpchat.workspace = true
 # Send to cloud's machines: the E2B API client (`cloud::provider`).
 stencil-e2b.workspace = true
-# Crash reports (`crash`): sent gzipped, with the OS version and kernel.
+# Crash reports (`crash`): sent gzipped, with the OS version and kernel;
+# ABKit's `.tar.gz` builds (`managed::unpack`) too.
 flate2.workspace = true
+# ABKit's builds: `.tar.gz` entries, and `.zip` (Windows) through
+# stencil-mesh's reader (already built through stencil-editor).
+tar.workspace = true
+stencil-mesh.workspace = true
 sysinfo.workspace = true
 
 # The desktop pet (Clawdi) the palette turns on (`view::clawdi`): its window,

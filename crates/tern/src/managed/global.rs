@@ -85,7 +85,7 @@ impl Origin {
 			|| either("/pnpm/")
 		{
 			Self::Npm
-		} else if tool.installer
+		} else if tool.command().is_some_and(|command| command.installer)
 			&& (under(&home.join(format!(".{}", tool.name)))
 				|| either(&format!("/AppData/Local/{}/", tool.name)))
 		{
@@ -246,7 +246,7 @@ pub(super) fn any_on(path: &str, exe: &str) -> bool {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn survey_in(root: &Root, home: &Path, path: &str) -> Option<Other> {
 	let dirs = firstrun::bin_dirs(home);
-	let placement = firstrun::link_dirs(path, &dirs, root.tool.exe, &root.command(), false);
+	let placement = firstrun::link_dirs(path, &dirs, root.tool.exe, root.current(), false);
 	let ahead = placement.linked.as_ref().is_none_or(|(_, first)| !first);
 	placement
 		.other
@@ -258,11 +258,11 @@ pub(super) fn survey_in(root: &Root, home: &Path, path: &str) -> Option<Other> {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn link(root: &Root, state: &State) -> Linked {
 	let (Some(home), Some(path)) = (stencil_sys::user::home(), login_path()) else {
-		let exe = root.command();
+		let exe = root.current();
 		let link = state
 			.link
 			.clone()
-			.filter(|at| firstrun::link_action(at, &exe, false) == firstrun::Link::Linked);
+			.filter(|at| firstrun::link_action(at, exe, false) == firstrun::Link::Linked);
 		return Linked { link, ..Linked::default() };
 	};
 	link_in(root, &home, path, state.link.as_deref(), &ask_again)
@@ -323,9 +323,9 @@ pub(super) fn link_in(
 /// new one goes.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn place(root: &Root, home: &Path, path: &str, made: Option<&Path>) -> Linked {
-	let exe = root.command();
+	let exe = root.current();
 	let dirs = firstrun::bin_dirs(home);
-	let placement = firstrun::link_dirs(path, &dirs, root.tool.exe, &exe, false);
+	let placement = firstrun::link_dirs(path, &dirs, root.tool.exe, exe, false);
 	let mut link = match &placement.linked {
 		Some((dir, true)) => Some(dir.join(root.tool.exe)),
 		_ => None,
@@ -337,7 +337,7 @@ fn place(root: &Root, home: &Path, path: &str, made: Option<&Path>) -> Linked {
 				break;
 			}
 			let at = dir.join(root.tool.exe);
-			match firstrun::link(&exe, &at, false) {
+			match firstrun::link(exe, &at, false) {
 				Ok(true) => {
 					tracing::info!(path = %at.display(), tool = root.tool.name, "tool linked");
 					link = Some(at);
@@ -359,12 +359,12 @@ fn place(root: &Root, home: &Path, path: &str, made: Option<&Path>) -> Linked {
 		let old = dir.join(root.tool.exe);
 		if old != *new
 			&& made == Some(old.as_path())
-			&& firstrun::unlink(&exe, &old).is_ok_and(|gone| gone)
+			&& firstrun::unlink(exe, &old).is_ok_and(|gone| gone)
 		{
 			tracing::info!(path = %old.display(), tool = root.tool.name, "earlier link removed");
 		}
 	}
-	let after = firstrun::link_dirs(path, &dirs, root.tool.exe, &exe, false);
+	let after = firstrun::link_dirs(path, &dirs, root.tool.exe, exe, false);
 	let ahead = after.linked.as_ref().is_none_or(|(_, first)| !first);
 	Linked {
 		link:       link.or_else(|| after.linked.map(|(dir, _)| dir.join(root.tool.exe))),
@@ -379,7 +379,7 @@ fn place(root: &Root, home: &Path, path: &str, made: Option<&Path>) -> Linked {
 /// [`firstrun::bin_dirs`] and the one `state` names. Anything else stays.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn unlink(root: &Root, state: &State) {
-	let exe = root.command();
+	let exe = root.current();
 	let mut spots: Vec<PathBuf> = stencil_sys::user::home().map_or_default(|home| {
 		firstrun::bin_dirs(&home)
 			.into_iter()
@@ -388,7 +388,7 @@ pub(super) fn unlink(root: &Root, state: &State) {
 	});
 	spots.extend(state.link.clone());
 	for at in spots {
-		match firstrun::unlink(&exe, &at) {
+		match firstrun::unlink(exe, &at) {
 			Ok(true) => tracing::info!(path = %at.display(), tool = root.tool.name, "link removed"),
 			Ok(false) => {},
 			Err(error) => {

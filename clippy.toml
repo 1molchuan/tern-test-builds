@@ -1,6 +1,6 @@
 # Platform and text-stack names that doc comments use as prose; `..` keeps
 # clippy's built-in list (macOS, WebGPU, OpenType, TrueType, sRGB, …).
-doc-valid-idents = ["..", "AppKit", "ClassicVRML", "CommonMark", "CoreAnimation", "CoreGraphics", "CoreText", "FreeType", "GLib", "GObject", "GTK", "HarfBuzz", "MeshLab", "QoS", "QuartzCore", "WebKit", "WebKitGTK", "ZBrush"]
+doc-valid-idents = ["..", "ABKit", "AppKit", "AppleDouble", "ClassicVRML", "CommonMark", "CoreAnimation", "CoreGraphics", "CoreText", "FreeType", "GLib", "GObject", "GTK", "HarfBuzz", "MeshLab", "QoS", "QuartzCore", "WebKit", "WebKitGTK", "ZBrush"]
 
 disallowed-methods = [
 	{ path = "std::sync::Mutex::new", reason = "use `parking_lot::Mutex::new` instead" },

@@ -52,9 +52,9 @@ pub enum Source {
 	/// Release checks and downloads.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Update,
-	/// The omp and ovnfs managers' state.
+	/// The omp, ovnfs and ABKit managers' state.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	Omp,
+	Managed,
 	/// Cloud jobs and keepers.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Cloud,
