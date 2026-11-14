@@ -5,10 +5,12 @@
 //! The transcript has the focus while the document selection, or the caret
 //! a click on its text leaves, lies in it
 //! ([`stencil_surface::View::holds_selection`]); a click in the composer or
-//! on the cells takes it away. Then Select All (⌘A, Ctrl+A on PCs, Edit ›
-//! Select All: [`select_all`]) selects the whole transcript, however long
-//! the chat: every block is mounted for the selection, which keeps them
-//! while it lasts, so copying takes all of it.
+//! on the cells takes it away, and so does input reaching the composer or
+//! the program ([`leave`]), as typing into a field takes a page's selection.
+//! Then Select All (⌘A, Ctrl+A on PCs, Edit › Select All: [`select_all`])
+//! selects the whole transcript, however long the chat: every block is
+//! mounted for the selection, which keeps them while it lasts, so copying
+//! takes all of it.
 //!
 //! On PCs (Windows, Linux) Ctrl+C copies text selected in the pane's
 //! surfaces (the transcript, a question, a panel) and lets go of the
@@ -52,6 +54,16 @@ fn focused(app: &Tern, id: u64) -> bool {
 	app.stage
 		.surfaces(id)
 		.is_some_and(|views| views.transcript_focused(&app.ui))
+}
+
+/// Input reached pane `id`'s composer or its program (typing, a key, a
+/// paste, a native edit, [`super::composer`]): the composer has the focus
+/// again, so the transcript lets go of the document selection or caret it
+/// holds.
+pub fn leave(app: &mut Tern, id: u64) {
+	if focused(app, id) {
+		app.ui.clear_selection();
+	}
 }
 
 /// Whether text is selected in pane `id`'s surfaces (the document

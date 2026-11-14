@@ -326,10 +326,12 @@ pub fn sending(app: &mut Tern, id: u64, input: Sending<'_>) {
 	self::sent(app, id, sent);
 }
 
-/// Pane `id`'s program is about to get `sent` at its composer's caret:
+/// Pane `id`'s program is about to get `sent` at its composer's caret: the
+/// transcript gives the composer the focus back ([`super::transcript::leave`]);
 /// while the composer is published, the prediction of its text follows
 /// ([`stencil_surface::View::sent`]) and the host reads the result.
 pub fn sent(app: &mut Tern, id: u64, sent: EditSent<'_>) {
+	super::transcript::leave(app, id);
 	if !published(app, id) {
 		return;
 	}
@@ -497,6 +499,7 @@ fn apply(app: &mut Tern, op: EditOp<'_>) -> bool {
 	if let Some(text) = edited.copy {
 		ui.copy(text);
 	}
+	super::transcript::leave(app, id);
 	publish(app);
 	if edited.event.is_some() && published(app, id) {
 		recheck(app);

@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- ⌘A (Ctrl+A) in omp's composer selects your draft again, instead of the whole chat, after you clicked in the conversation
 - Task lists in the Spine chat style no longer show a dot before each checkbox
 - A blank band no longer grows between the conversation and the composer each time omp restarts in the same pane
 - With Reduce Transparency on, a scrolled-back conversation slides under the composer and fades out instead of being cut off above it
