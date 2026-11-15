@@ -1733,6 +1733,36 @@ mod tests {
 	}
 
 	#[test]
+	fn a_report_arriving_before_a_sent_page_loads_does_not_take_its_address() {
+		let mut app = app("about:blank");
+		let page = app.view.as_ref().expect("the view").page_el;
+		// The web view made at about:blank took its address.
+		app.ui.take_web_requests(page);
+		let report = |app: &mut App, event| {
+			stencil_webview::deliver(app, page, event);
+			app.ui.update(0.0);
+		};
+		report(&mut app, WebEvent::Url(String::from("about:blank")));
+		report(&mut app, WebEvent::Progress(1.0));
+		BrowserHost::navigate(&mut app, 7, "https://example.com/");
+		// The blank page's load reports again before the web view is pointed
+		// at the new address.
+		report(&mut app, WebEvent::Url(String::from("about:blank")));
+		report(&mut app, WebEvent::Progress(1.0));
+		let shown = &app.view.as_ref().expect("the view").page.url;
+		assert_eq!(shown, "https://example.com/", "the page keeps the address it was sent to");
+		let slot = app.ui.web_slot(page).expect("its web view");
+		assert_eq!(slot.url, "https://example.com/");
+		assert!(app.ui.take_web_requests(page).load, "the sent address is what loads");
+		// Once it loads, the page's own reports count again: one that went to
+		// about:blank shows it.
+		report(&mut app, WebEvent::Url(String::from("https://example.com/")));
+		report(&mut app, WebEvent::Url(String::from("about:blank")));
+		assert_eq!(app.view.as_ref().expect("the view").page.url, "about:blank");
+		assert!(!app.ui.take_web_requests(page).load, "the page went there itself");
+	}
+
+	#[test]
 	fn a_refused_security_key_offers_the_default_browser_until_the_next_load() {
 		let mut app = app("https://login.example.com");
 		let (key, page) = {

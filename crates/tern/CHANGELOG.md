@@ -30,6 +30,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- A browser an agent opened and sent to a page no longer stays blank on `about:blank` instead of loading it
 - An agent's tab icon no longer turns plain when you're in its pane once it finishes or fails: it stays green or red until its next turn
 - The Models sheet's providers column and category tabs now scroll along as ↑/↓ and ⌥←/→ (Alt+←/→) move past their edge
 

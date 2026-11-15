@@ -301,8 +301,11 @@ pub struct WebSlot {
 	/// live at out of sight ([`WebDocument::set_web_offstage`]); `None`: it
 	/// hides.
 	pub offstage:  Option<[f32; 2]>,
-	/// `url` changed since the driver last took the slot's requests.
-	load:          bool,
+	/// Set while `url` changed since the driver last took the slot's
+	/// requests (a load owed): the address the page showed before it. A
+	/// report of that address meanwhile is the replaced page's, late
+	/// ([`take_in`]).
+	load:          Option<String>,
 	/// History and loading commands for the driver.
 	navs:          Vec<WebNav>,
 	/// A keyboard focus change for the driver.
@@ -331,7 +334,7 @@ impl WebSlot {
 			page_zoom: 1.0,
 			isolated: false,
 			offstage: None,
-			load: false,
+			load: None,
 			navs: Vec::new(),
 			focus: None,
 			snapshot: false,
@@ -507,8 +510,8 @@ impl WebDocument for Document {
 			return;
 		};
 		if !url.is_empty() && slot.url != url {
-			url.clone_into(&mut slot.url);
-			slot.load = true;
+			let before = std::mem::replace(&mut slot.url, url.to_owned());
+			slot.load.get_or_insert(before);
 			tracing::debug!(id = ?node, "web view navigation requested");
 		}
 	}
@@ -682,7 +685,7 @@ impl WebDocument for Document {
 
 	fn take_web_requests(&mut self, node: NodeId) -> WebRequests {
 		slot_mut(self, node).map_or_default(|slot| WebRequests {
-			load:     std::mem::take(&mut slot.load),
+			load:     slot.load.take().is_some(),
 			navs:     std::mem::take(&mut slot.navs),
 			focus:    slot.focus.take(),
 			snapshot: std::mem::take(&mut slot.snapshot),
@@ -757,7 +760,11 @@ pub fn take_clears(doc: &mut Document) -> Vec<WebProfile> {
 
 /// Element `node`'s slot takes in `event`: the title, the address it shows
 /// now (nothing to load), its focus and its still (the one it replaces
-/// removed). Returns whether `node` has a web view.
+/// removed). Returns whether `node` has a web view and `event` is news: the
+/// address the slot was pointed away from, reported before the driver took
+/// that load, is the replaced page's late report (its load finishing as the
+/// new address was asked for); it is dropped, so neither the slot nor the
+/// app takes it over the address owed.
 pub fn take_in(doc: &mut Document, node: NodeId, event: &WebEvent) -> bool {
 	let Some(slot) = slot_mut(doc, node) else {
 		tracing::debug!(id = ?node, "web view event has no slot");
@@ -765,6 +772,10 @@ pub fn take_in(doc: &mut Document, node: NodeId, event: &WebEvent) -> bool {
 	};
 	let mut replaced = None;
 	match event {
+		WebEvent::Url(url) if !url.is_empty() && slot.load.as_deref() == Some(url.as_str()) => {
+			tracing::debug!(id = ?node, "late address report of the replaced page dropped");
+			return false;
+		},
 		WebEvent::Title(title) => title.clone_into(&mut slot.title),
 		WebEvent::Url(url) if !url.is_empty() => url.clone_into(&mut slot.url),
 		WebEvent::Focus(focused) => slot.focused = *focused,
@@ -787,7 +798,8 @@ pub fn take_in(doc: &mut Document, node: NodeId, event: &WebEvent) -> bool {
 /// [`EventKind::Native`](stencil_ui::EventKind::Native) carrying `event`
 /// ([`WebEvent::of`]) runs at `node` and bubbles.
 ///
-/// Returns whether a handler ran; `false` when `node` has no web view.
+/// Returns whether a handler ran; `false` when `node` has no web view or
+/// the report is a replaced page's late one ([`take_in`]).
 pub fn deliver<A: HasUi>(app: &mut A, node: NodeId, event: WebEvent) -> bool {
 	if !take_in(app.ui(), node, &event) {
 		return false;
