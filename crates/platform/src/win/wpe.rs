@@ -29,10 +29,11 @@
 //! Keys: a key goes to the page as a WPE key event (the US position of the
 //! key and the keysym of what it types). Chords with Ctrl or Alt and the
 //! function keys go through the window's own key handling first, as for
-//! `WebView2`. The engine's clipboard is not the system's, so its clipboard
-//! chords ([`keys::clipboard_chord`]) carry the system clipboard to and
-//! from it. Pages get no input method composition (committed text only, as
-//! typed keys).
+//! `WebView2`, and so does a plain Escape for a page that leaves it to the
+//! app ([`WebViewLook::escapes`]). The engine's clipboard is not the system's,
+//! so its clipboard chords ([`keys::clipboard_chord`]) carry the system
+//! clipboard to and from it. Pages get no input method composition (committed
+//! text only, as typed keys).
 //!
 //! The engine's GLib main context runs on the windows' thread without a
 //! loop of its own ([`Pump`]): a helper thread waits on its handles and
@@ -65,7 +66,7 @@ use windows_sys::Win32::{
 		HiDpi::GetDpiForSystem,
 		Input::KeyboardAndMouse::{
 			EnableWindow, GetDoubleClickTime, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE,
-			TRACKMOUSEEVENT, TrackMouseEvent, VK_F1, VK_F24,
+			TRACKMOUSEEVENT, TrackMouseEvent, VK_ESCAPE, VK_F1, VK_F24,
 		},
 		WindowsAndMessaging::{
 			CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDPREV, GWLP_USERDATA, GetClientRect,
@@ -492,6 +493,8 @@ struct PageState {
 	frame:   RefCell<Option<Bitmap>>,
 	/// The cursor over the page (a host process's page reports it).
 	cursor:  Cell<Cursor>,
+	/// The page leaves a plain Escape to the app ([`WebViewLook::escapes`]).
+	escapes: Cell<bool>,
 }
 
 /// A hidden-until-placed page window in container `frame`, painting and
@@ -812,17 +815,19 @@ impl PageState {
 		web.with_page(|page| page.input(&Input::Scroll { x, y, dx: dx * sx, dy: dy * sy, held }));
 	}
 
-	/// A key went down or up: the app's shortcuts first for chords and
-	/// function keys, then the page, as the key at its US position with
-	/// the keysym of what it types (a named key's own). System keys go on
+	/// A key went down or up: the app's shortcuts first for chords,
+	/// function keys and the Escape a page leaves to the app
+	/// ([`PageState::escapes`]), then the page, as the key at its US position
+	/// with the keysym of what it types (a named key's own). System keys go on
 	/// to the default procedure too (Alt+F4, the window menu).
 	fn key(&self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
 		let pressed = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
 		let used = (!matches!(msg, WM_SYSKEYDOWN | WM_SYSKEYUP)).then_some(0);
 		let message = KeyMessage::new(wparam, lparam);
 		let held = input::held();
+		let escape = message.vk == VK_ESCAPE && !held.shift && self.escapes.get();
 		if pressed
-			&& (held.ctrl || held.alt || (VK_F1..=VK_F24).contains(&message.vk))
+			&& (held.ctrl || held.alt || (VK_F1..=VK_F24).contains(&message.vk) || escape)
 			&& let Some(shared) = self.shared.upgrade()
 		{
 			let msg = MSG {
@@ -1124,6 +1129,7 @@ impl Views {
 			press: Cell::default(),
 			frame: RefCell::new(None),
 			cursor: Cell::new(Cursor::Default),
+			escapes: Cell::new(false),
 		});
 		let page = page_window(frame, &state);
 		let web = Rc::new(Web {
@@ -1250,6 +1256,7 @@ impl Views {
 			entry.web.present.borrow_mut().page = rect;
 			if let Some(look) = look {
 				entry.look.clone_from(look);
+				entry.web.present.borrow().state.escapes.set(look.escapes);
 			}
 			entry.arrange(scale);
 			let running = look.is_some().then(|| {

@@ -17,9 +17,13 @@
 //! the registration completed: its first page runs the script too.
 //!
 //! Keys: while a web view has focus, its accelerator keys (⌃ and ⌥ chords,
-//! function keys) go through the window's own key handling first — the app's
-//! shortcuts, then its menu accelerators — and only the ones left reach the
-//! page.
+//! function keys, Escape and the keys that type nothing) go through the
+//! window's own key handling first — the app's shortcuts, then its menu
+//! accelerators — and only the ones left reach the page. A page that leaves
+//! Escape to the app ([`WebViewLook::escapes`]) gives it only chords,
+//! function keys and a plain Escape first ([`app_first`]): the app uses up
+//! what reaches it while such a page has the keyboard, and the arrows,
+//! Delete, Home and End are the page's.
 //!
 //! Callbacks: `WebView2` supports no nested message loop or modal UI inside
 //! its event handlers (they would stay on the stack indefinitely), and
@@ -86,7 +90,7 @@ use windows_sys::Win32::{
 		Memory::{GlobalLock, GlobalSize, GlobalUnlock},
 	},
 	UI::{
-		Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus},
+		Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus, VK_ESCAPE, VK_F1, VK_F24},
 		WindowsAndMessaging::{
 			CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOP, IsChild, MSG, PostMessageW,
 			RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
@@ -99,6 +103,7 @@ use windows_sys::Win32::{
 #[cfg(feature = "webview-drive")]
 use super::webcall::Driver;
 use super::{
+	input,
 	webfile::Scope,
 	window::{Shared, WM_WEBVIEW, web_callback},
 };
@@ -162,6 +167,9 @@ struct Entry {
 	/// (shared with its accelerator key handler, which leaves them to the
 	/// page).
 	playing:    Rc<Cell<u32>>,
+	/// Its page leaves a plain Escape to the app ([`WebViewLook::escapes`];
+	/// shared with its accelerator key handler).
+	escapes:    Rc<Cell<bool>>,
 	/// What drives its page, from its first call on.
 	#[cfg(feature = "webview-drive")]
 	driver:     Option<Driver>,
@@ -220,6 +228,7 @@ impl WebViews {
 			web: None,
 			file: Rc::default(),
 			playing: Rc::default(),
+			escapes: Rc::default(),
 			#[cfg(feature = "webview-drive")]
 			driver: None,
 		});
@@ -288,6 +297,7 @@ impl WebViews {
 			entry.rect = rect;
 			if let Some(look) = look {
 				entry.look.clone_from(look);
+				entry.escapes.set(look.escapes);
 			}
 			place(entry, shared.scale.get());
 			if look.is_some() {
@@ -1054,7 +1064,7 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 			return;
 		},
 	};
-	let (file, playing) = {
+	let (file, keys) = {
 		let views = shared.webviews.views.borrow();
 		let Some(entry) = views.iter().find(|e| e.id == id) else {
 			drop(views);
@@ -1062,9 +1072,12 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 			orphan(controller);
 			return;
 		};
-		(Rc::clone(&entry.file), Rc::clone(&entry.playing))
+		(Rc::clone(&entry.file), PageKeys {
+			playing: Rc::clone(&entry.playing),
+			escapes: Rc::clone(&entry.escapes),
+		})
 	};
-	let subscribed = subscribe(weak, id, &controller, &web, file, playing);
+	let subscribed = subscribe(weak, id, &controller, &web, file, keys);
 	if let Err(e) = &subscribed {
 		tracing::warn!(id = id.0, code = e.code().0, error = %e, "WebView2 refused its handlers");
 		report(weak, id, WebViewEvent::Failed(String::from("WebView2 refused its handlers")));
@@ -1111,6 +1124,25 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 	shared.webviews.settle_focus(id);
 }
 
+/// What a web view's accelerator key handler reads of its [`Entry`].
+struct PageKeys {
+	/// [`Entry::playing`].
+	playing: Rc<Cell<u32>>,
+	/// [`Entry::escapes`].
+	escapes: Rc<Cell<bool>>,
+}
+
+/// Whether accelerator key `vk` of a page that leaves Escape to the app
+/// ([`WebViewLook::escapes`]) is the app's before it is the page's: a ⌃ or ⌥
+/// chord, a function key or a plain Escape, as on Linux.
+fn app_first(vk: u32) -> bool {
+	let held = input::held();
+	held.ctrl
+		|| held.alt
+		|| (u32::from(VK_F1)..=u32::from(VK_F24)).contains(&vk)
+		|| (vk == u32::from(VK_ESCAPE) && !held.shift)
+}
+
 /// Reports `web`'s title, address, loading, failures, history, focus and
 /// new-window requests as web view `id`'s events, routes its accelerator
 /// keys through the window first, and serves its private origin from
@@ -1121,7 +1153,7 @@ fn subscribe(
 	controller: &ICoreWebView2Controller,
 	web: &ICoreWebView2,
 	file: Rc<RefCell<Option<Scope>>>,
-	playing: Rc<Cell<u32>>,
+	keys: PageKeys,
 ) -> windows::core::Result<()> {
 	let mut token = 0_i64;
 	let w = weak.clone();
@@ -1278,6 +1310,7 @@ fn subscribe(
 		Ok(())
 	}));
 	let w = weak.clone();
+	let PageKeys { playing, escapes } = keys;
 	let keys = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
 		let (Some(args), Some(shared)) = (args, w.upgrade()) else {
 			return Ok(());
@@ -1301,6 +1334,11 @@ fn subscribe(
 			COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN => WM_SYSKEYDOWN,
 			_ => return Ok(()),
 		};
+		if escapes.get() && !app_first(vk) {
+			// The page's own key (an arrow, Delete, Home): the app would
+			// use it up.
+			return Ok(());
+		}
 		let msg = MSG {
 			hwnd: shared.hwnd(),
 			message,

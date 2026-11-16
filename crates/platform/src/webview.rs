@@ -391,10 +391,11 @@ pub struct WebViewLook {
 	/// A plain Escape pressed while the page has the keyboard is the app's
 	/// first: it gets the key press as any other, and the page only when the
 	/// app leaves it, so the app can take the keyboard back from a page with
-	/// it. macOS and Linux honor it (their pages otherwise get plain keys
-	/// before the app). Windows changes nothing for it: the app gets the
-	/// keys `WebView2` raises as accelerator keys first, as for any page;
-	/// the web's frames keep their keys.
+	/// it. macOS, Linux and Windows honor it. Their pages otherwise get
+	/// plain keys before the app, but for `WebView2`'s, which hands the app
+	/// every key that types nothing first: such a page gives it only its
+	/// chords, its function keys and this Escape, and keeps its arrows,
+	/// Delete, Home and End. The web's frames keep their keys.
 	pub escapes:     bool,
 	/// Areas the view does not cover: what the app draws above it there
 	/// shows through.
