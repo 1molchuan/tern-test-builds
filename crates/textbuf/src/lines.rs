@@ -93,7 +93,21 @@ pub fn nth_end(bytes: &[u8], n: usize) -> Option<usize> {
 	if n == 0 {
 		return Some(0);
 	}
-	breaks(bytes).nth(n - 1).map(|r| r.end)
+	// Whole `\r`-free blocks are skipped by their `\n` count (one vector pass
+	// each) instead of visiting every break.
+	let mut left = n;
+	let mut base = 0;
+	for block in bytes.as_chunks::<64>().0 {
+		#[expect(clippy::naive_bytecount, reason = "a fixed 64-byte block vectorizes as is")]
+		let count = block.iter().filter(|&&b| b == b'\n').count();
+		if count >= left || block.contains(&b'\r') {
+			break;
+		}
+		left -= count;
+		base += block.len();
+	}
+	// Skipped blocks contain no CR, so a CRLF pair cannot straddle `base`.
+	breaks(&bytes[base..]).nth(left - 1).map(|r| base + r.end)
 }
 
 /// The first break starting at or after `from`.
@@ -171,6 +185,47 @@ mod tests {
 		assert_eq!(terminator_before(s, 3), 2);
 		assert_eq!(terminator_before(s, 5), 1);
 		assert_eq!(terminator_before(s, 4), 0);
+	}
+
+	#[test]
+	fn nth_end_matches_breaks_across_block_boundaries() {
+		let check = |bytes: &[u8], label: &dyn std::fmt::Display| {
+			let count = breaks(bytes).count();
+			for n in 0..=count + 1 {
+				let expected = if n == 0 {
+					Some(0)
+				} else {
+					breaks(bytes).nth(n - 1).map(|r| r.end)
+				};
+				assert_eq!(nth_end(bytes, n), expected, "{label}, n={n}");
+			}
+		};
+		let patterns: &[&[u8]] = &[b"", b"\n", b"\r\n", b"\r", b"\n\r\n\r"];
+		for len in [0, 63, 64, 65, 2040] {
+			for &pattern in patterns {
+				for offset in 0..64 {
+					let bytes: Vec<_> = (0..len)
+						.map(|i| pattern.get((i + offset) % 64).copied().unwrap_or(b'x'))
+						.collect();
+					check(&bytes, &format_args!("len={len}, pattern={pattern:?}, offset={offset}"));
+				}
+			}
+			// Many LF-only lines per block, then the same with one `\r` (lone
+			// and paired) somewhere past the first blocks.
+			for line in [1, 2, 7, 60] {
+				let lf: Vec<_> = (0..len)
+					.map(|i| if i % line == line - 1 { b'\n' } else { b'x' })
+					.collect();
+				check(&lf, &format_args!("len={len}, line={line}"));
+				for cr in [100, 127, 128, 1000] {
+					if cr < len {
+						let mut bytes = lf.clone();
+						bytes[cr] = b'\r';
+						check(&bytes, &format_args!("len={len}, line={line}, cr={cr}"));
+					}
+				}
+			}
+		}
 	}
 
 	#[test]
