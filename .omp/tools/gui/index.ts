@@ -29,8 +29,23 @@ const factory: CustomToolFactory = pi =>
          });
          if (!reply.ok) throw new Error(`${plan.line}: ${reply.error ?? 'failed'}`);
 
-         const text = Object.keys(reply.fields).length === 0 ? 'ok' : JSON.stringify(reply.fields);
-         const png = cmd.image ? reply.fields.png : undefined;
+         // A base64 image goes out as the image alone, not again in the text.
+         const { data: base64, ...rest } = reply.fields;
+         const mime = rest.mime;
+         const inline =
+            cmd.image === 'data' && typeof base64 === 'string' && typeof mime === 'string' && mime.startsWith('image/');
+         const fields = inline ? rest : reply.fields;
+         const text = Object.keys(fields).length === 0 ? 'ok' : JSON.stringify(fields);
+         if (inline) {
+            return {
+               content: [
+                  { type: 'text', text },
+                  { type: 'image', data: base64, mimeType: mime },
+               ],
+               details: fields,
+            };
+         }
+         const png = cmd.image === 'file' ? reply.fields.png : undefined;
          if (typeof png !== 'string') return { content: [{ type: 'text', text }], details: reply.fields };
 
          // The app writes shots relative to its own cwd, which is the repo root for `just` recipes.

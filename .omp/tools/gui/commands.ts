@@ -15,6 +15,9 @@ type Zod = CustomToolAPI['zod'];
 /** Approval tier: `read` observes, `write` drives the app, `exec` reaches app-defined commands. */
 export type Tier = 'read' | 'write' | 'exec';
 
+/** Where a reply carries an image: `file`, a `png` path the app wrote; `data`, base64 `data` of an `image/*` `mime`. */
+export type ImageReply = 'file' | 'data';
+
 /** Fields every command accepts on top of its own. */
 interface Common {
    endpoint?: string | undefined;
@@ -34,8 +37,8 @@ export interface Command {
    name: string;
    description: string;
    tier: Tier;
-   /** Reply carries `png`: the tool returns that image too. */
-   image: boolean;
+   /** The image the reply carries, which the tool returns beside the text. */
+   image: ImageReply | undefined;
    params: ZodLikeSchema<unknown>;
    /** Validates raw tool arguments and renders the command line. */
    plan(raw: unknown): Plan;
@@ -119,14 +122,14 @@ export function commands(z: Zod): Command[] {
       name: string;
       description: string;
       tier: Tier;
-      image?: boolean;
+      image?: ImageReply;
       params: ZodLikeSchema<T>;
       line: (p: T) => string;
    }): Command => ({
       name: `gui_${spec.name.replaceAll('-', '_')}`,
       description: spec.description,
       tier: spec.tier,
-      image: spec.image ?? false,
+      image: spec.image,
       params: spec.params,
       plan(raw) {
          const p = spec.params.parse(raw);
@@ -476,7 +479,7 @@ export function commands(z: Zod): Command[] {
       def({
          name: 'shot',
          tier: 'write',
-         image: true,
+         image: 'file',
          description:
             'Capture the current frame to <out>/<name>.png plus <name>.layout.json (out is the app\'s --out; live: target/shots/<app>/live). Returns the paths and the image itself.',
          params: params({ name: z.string().describe('Shot name (file stem)') }),
@@ -608,6 +611,44 @@ export function commands(z: Zod): Command[] {
                   return words(head, quote(p.text ?? ''));
             }
          },
+      }),
+      def({
+         name: 'webcall',
+         tier: 'exec',
+         image: 'data',
+         description:
+            "Run a web call on the native page of the first element matching `selector` that shows one (gui_tree marks those `web`). Live windows (`<app> --control EP`) only: headless sessions show no pages. gui_shot never contains a native page; `capture` returns its pixels as an image (`args`: `rect` {x, y, width, height}, `full`, `scale`, `format` png|jpeg, `quality`). `eval` runs `args.function` (a function expression's source; `args`, `world` page|isolated, `frame`) and answers `value`. `pdf` answers base64 `data`; `input` sends trusted `args.events`. Every op's fields: crates/webview/src/call.rs.",
+         params: params({
+            selector: z.string().describe('CSS selector of an element showing a page (PDF/video/audio file blocks, browser blocks)'),
+            op: z.enum([
+               'eval',
+               'capture',
+               'pdf',
+               'input',
+               'edit',
+               'cookies',
+               'setCookie',
+               'deleteCookie',
+               'scripts',
+               'agent',
+               'media',
+               'appearance',
+               'dialogs',
+               'dialog',
+               'files',
+               'downloads',
+               'allow',
+               'credentials',
+               'insecure',
+            ]),
+            args: z
+               .record(z.string(), z.unknown())
+               .optional()
+               .describe('The op\'s other fields, e.g. eval {"function": "() => document.title"}, capture {"full": true}'),
+         }),
+         // The app reads the selector verbatim up to the JSON's `{`. Spaces escaped inside JSON strings keep
+         // the line tokenizer, which runs first, from opening a quoted token at a string's closing quote.
+         line: p => `webcall ${p.selector} ${JSON.stringify({ ...p.args, op: p.op }).replaceAll(' ', '\\u0020')}`,
       }),
 
       // System integration.
