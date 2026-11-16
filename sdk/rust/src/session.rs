@@ -216,7 +216,8 @@ pub struct SurfaceOptions {
 	/// Closing the pane loses nothing, so Tern closes it without asking
 	/// (default `false`).
 	pub closable: bool,
-	/// A chat session: `main` a transcript, `dock` its composer (default `false`).
+	/// A chat session: `main` a transcript, `dock` its composer (default
+	/// `false`).
 	pub chat:     bool,
 	/// The base face (default mono; `Font::Sans` for apps).
 	pub font:     Option<Font>,

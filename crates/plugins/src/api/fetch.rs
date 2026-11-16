@@ -187,7 +187,9 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 			};
 			match stream {
 				None => {
-					super::off_thread(&state, start, id, cb, move |_| Outcome::Fetch(send(&agent, out)))?;
+					super::off_thread(&state, start, id, cb, move |_| {
+						Outcome::Fetch(send(&agent, out))
+					})?;
 				},
 				Some(stream) => {
 					let flow = Arc::new(Flow::default());

@@ -94,8 +94,8 @@ pub struct Entry {
 }
 
 impl Entry {
-	/// Its size once uncompressed, as the central directory says ([`Archive::read`]
-	/// checks it).
+	/// Its size once uncompressed, as the central directory says
+	/// ([`Archive::read`] checks it).
 	pub const fn size(&self) -> u64 {
 		self.size
 	}

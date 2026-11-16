@@ -224,11 +224,7 @@ pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>, to: LinkTo) -> 
 /// made (a failed junction leaves no folder behind).
 #[cfg(windows)]
 pub fn junction(target: &Path, link: &Path) -> io::Result<()> {
-	use std::os::windows::{
-		ffi::OsStrExt as _,
-		fs::OpenOptionsExt as _,
-		io::AsRawHandle as _,
-	};
+	use std::os::windows::{ffi::OsStrExt as _, fs::OpenOptionsExt as _, io::AsRawHandle as _};
 
 	use windows_sys::Win32::{
 		Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT},
@@ -247,13 +243,16 @@ pub fn junction(target: &Path, link: &Path) -> io::Result<()> {
 	let text = target.as_os_str().encode_wide().collect::<Vec<u16>>();
 	let verbatim: Vec<u16> = r"\\?\".encode_utf16().collect();
 	let print = text.strip_prefix(verbatim.as_slice()).unwrap_or(&text);
-	let substitute: Vec<u16> = r"\??\".encode_utf16().chain(print.iter().copied()).collect();
+	let substitute: Vec<u16> = r"\??\"
+		.encode_utf16()
+		.chain(print.iter().copied())
+		.collect();
 	let too_long = || io::Error::new(io::ErrorKind::InvalidInput, "a junction's target is too long");
 	let substitute_len = u16::try_from(substitute.len() * 2).map_err(|_| too_long())?;
 	let print_len = u16::try_from(print.len() * 2).map_err(|_| too_long())?;
 	// Offsets and lengths (4 × u16), then both names, each NUL-terminated.
-	let data_len = u16::try_from(8 + (substitute.len() + 1 + print.len() + 1) * 2)
-		.map_err(|_| too_long())?;
+	let data_len =
+		u16::try_from(8 + (substitute.len() + 1 + print.len() + 1) * 2).map_err(|_| too_long())?;
 	let mut buffer = Vec::with_capacity(8 + usize::from(data_len));
 	buffer.extend_from_slice(&IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes());
 	buffer.extend_from_slice(&data_len.to_le_bytes());
@@ -289,7 +288,11 @@ pub fn junction(target: &Path, link: &Path) -> io::Result<()> {
 					std::ptr::null_mut(),
 				)
 			};
-			if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+			if ok == 0 {
+				Err(io::Error::last_os_error())
+			} else {
+				Ok(())
+			}
 		});
 	if made.is_err() {
 		let _ = std::fs::remove_dir(link);
