@@ -6,7 +6,9 @@
 //! by the host's identity and the root's path; and the tab it showed
 //! ([`super::FilesTab`]). Writes are debounced
 //! ([`FLUSH_AFTER`]) and atomic (temp file, then rename), off the UI
-//! thread; headless sessions never read or write it.
+//! thread. One shared writer serializes every window's saves, coalescing
+//! queued documents for the same directory; quitting drains it before a
+//! synchronous save. Headless sessions never read or write it.
 
 use std::path::{Path, PathBuf};
 
@@ -24,6 +26,82 @@ const MAX_ROOTS: usize = 64;
 pub const MAX_OPEN: usize = 4096;
 /// How long after a change the file is written.
 const FLUSH_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The shared writer keeps windows from racing on the same temporary file.
+#[cfg(not(target_arch = "wasm32"))]
+static WRITER: parking_lot::Mutex<Option<Writer>> = parking_lot::Mutex::new(None);
+
+/// A document waiting to be written.
+#[cfg(not(target_arch = "wasm32"))]
+struct Write {
+	dir:  PathBuf,
+	text: Vec<u8>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Write {
+	/// Replaces the saved state atomically.
+	fn save(self) {
+		let Self { dir, text } = self;
+		let _span = tracing::debug_span!("filetree_state_save", path = %dir.display(),
+			bytes = text.len())
+		.entered();
+		if let Err(error) = std::fs::create_dir_all(&dir) {
+			tracing::warn!(path = %dir.display(), error = %error,
+				"cannot create filetree state directory");
+		}
+		let path = dir.join(FILE);
+		let tmp = path.with_added_extension("tmp");
+		match std::fs::write(&tmp, &text) {
+			Ok(()) => {
+				if let Err(error) = std::fs::rename(&tmp, &path) {
+					tracing::warn!(path = %dir.display(), error = %error,
+						"cannot replace filetree state");
+				}
+			},
+			Err(error) => {
+				tracing::warn!(path = %tmp.display(), error = %error,
+					"cannot write filetree state");
+			},
+		}
+	}
+}
+
+/// A single background thread drains saves in order until its sender closes.
+#[cfg(not(target_arch = "wasm32"))]
+struct Writer {
+	tx:     flume::Sender<Write>,
+	thread: std::thread::JoinHandle<()>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Writer {
+	/// Starts the writer on the first asynchronous save.
+	fn start() -> std::io::Result<Self> {
+		let (tx, rx) = flume::unbounded::<Write>();
+		let thread = stencil_thread::Builder::new("files-save", stencil_thread::Qos::Background)
+			.spawn(move || {
+				while let Ok(mut write) = rx.recv() {
+					while let Ok(next) = rx.try_recv() {
+						if next.dir != write.dir {
+							write.save();
+						}
+						write = next;
+					}
+					write.save();
+				}
+			})?;
+		Ok(Self { tx, thread })
+	}
+
+	/// Finishes every queued save before a synchronous quitting save can begin.
+	fn finish(self) {
+		drop(self.tx);
+		if self.thread.join().is_err() {
+			tracing::warn!("filetree state writer panicked");
+		}
+	}
+}
 
 /// One root's saved state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -171,9 +249,17 @@ impl Store {
 		self.dirty.get_or_insert_with(Instant::now);
 	}
 
-	/// Writes the file when a change is [`FLUSH_AFTER`] old (`now`: at once,
-	/// quitting), on a thread unless quitting.
+	/// Queues changes [`FLUSH_AFTER`] old, or drains and writes synchronously
+	/// when quitting.
 	pub fn flush_due(&mut self, now: bool) {
+		#[cfg(not(target_arch = "wasm32"))]
+		let mut writer = (now && self.dir.is_some()).then(|| WRITER.lock());
+		#[cfg(not(target_arch = "wasm32"))]
+		if let Some(writer) = writer.as_deref_mut()
+			&& let Some(writer) = writer.take()
+		{
+			writer.finish();
+		}
 		let Some(since) = self.dirty else { return };
 		if !now && since.elapsed() < FLUSH_AFTER {
 			return;
@@ -190,34 +276,25 @@ impl Store {
 		};
 		#[cfg(not(target_arch = "wasm32"))]
 		{
-			let write = move || {
-				let _span = tracing::debug_span!("filetree_state_save", path = %dir.display(),
-					bytes = text.len())
-				.entered();
-				if let Err(error) = std::fs::create_dir_all(&dir) {
-					tracing::warn!(path = %dir.display(), error = %error,
-						"cannot create filetree state directory");
-				}
-				let tmp = dir.join(format!("{FILE}.tmp"));
-				match std::fs::write(&tmp, &text) {
-					Ok(()) => {
-						if let Err(error) = std::fs::rename(&tmp, dir.join(FILE)) {
-							tracing::warn!(path = %dir.display(), error = %error,
-								"cannot replace filetree state");
-						}
-					},
-					Err(error) => {
-						tracing::warn!(path = %tmp.display(), error = %error,
-							"cannot write filetree state");
-					},
-				}
-			};
+			let write = Write { dir, text };
+			let mut writer = writer.unwrap_or_else(|| WRITER.lock());
 			if now {
-				write();
-			} else if let Err(error) =
-				stencil_thread::Builder::new("files-save", stencil_thread::Qos::Background).spawn(write)
-			{
-				tracing::warn!(error = %error, "cannot start filetree state writer");
+				write.save();
+			} else {
+				if writer.is_none() {
+					match Writer::start() {
+						Ok(started) => *writer = Some(started),
+						Err(error) => {
+							tracing::warn!(error = %error, "cannot start filetree state writer");
+							return;
+						},
+					}
+				}
+				if let Some(writer) = writer.as_ref()
+					&& writer.tx.send(write).is_err()
+				{
+					tracing::warn!("filetree state writer stopped");
+				}
 			}
 		}
 		#[cfg(target_arch = "wasm32")]
@@ -243,6 +320,37 @@ impl Store {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn queued_saves_finish_before_quitting() {
+		for changed_at_quit in [false, true] {
+			let dir = tempfile::tempdir().unwrap();
+			let mut store = Store::new(Some(dir.path().to_path_buf()));
+			let root = Path::new("/root");
+			for i in 0..16 {
+				store.put("local", root, Saved { sel: vec![i.to_string()], ..Saved::default() });
+				store.dirty = Instant::now().checked_sub(FLUSH_AFTER);
+				store.flush_due(false);
+			}
+			let expected = if changed_at_quit {
+				// Another window's synchronous save must follow this window's
+				// queue.
+				let mut other = Store::new(Some(dir.path().to_path_buf()));
+				other.put("local", root, Saved { sel: vec!["last".into()], ..Saved::default() });
+				other.flush_due(true);
+				"last"
+			} else {
+				// A clean store still has to wait for its queued saves when
+				// quitting.
+				store.flush_due(true);
+				"15"
+			};
+			let mut again = Store::new(Some(dir.path().to_path_buf()));
+			assert_eq!(again.get("local", root).unwrap().sel, [expected]);
+			assert!(!dir.path().join("files.json.tmp").exists());
+		}
+	}
 
 	#[test]
 	fn roots_round_trip_most_recent_first_and_capped() {
