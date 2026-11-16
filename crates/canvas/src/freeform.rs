@@ -12,9 +12,9 @@
 //!   and marker strokes as [`Pen::Highlighter`]), from the native tree's ink
 //!   items otherwise; an erased or masked stroke keeps only its visible pieces;
 //! - connectors become [`Arrow`]s: curved ones bow through the knob Freeform
-//!   curves them through, orthogonal ones become elbows whose middle leg runs
-//!   through it (Freeform routes those around the shapes they join; the elbow
-//!   keeps only the knob);
+//!   curves them through, orthogonal ones are elbows along the route Freeform's
+//!   own router finds through it and around the shapes they join (the private
+//!   `orthogonal` module ports it);
 //! - shapes become [`Geo`] rectangles and ellipses when their outline is one,
 //!   [`Polygon`]s (curves flattened) or open [`Line`]s otherwise, with their
 //!   labels and line ends; outlines Freeform generates from parameters map by
@@ -40,14 +40,17 @@
 //! group. Shapes come out in page units relative to the import's own
 //! top-left at `(0, 0)`; the editor offsets them to the paste point.
 
+mod orthogonal;
+
 use std::{collections::HashMap, f64::consts::TAU, sync::Arc};
 
 use glam::{BVec2, DVec2};
 use libfreeform::{
 	FreeformBlobs, FreeformBoardItem, FreeformColor, FreeformColorComponents, FreeformCompatibility,
-	FreeformFlavor, FreeformFrame, FreeformGeometry, FreeformInkRange, FreeformInkStroke,
-	FreeformItemKind, FreeformPaint, FreeformPasteboard, FreeformPath, FreeformPathCommand,
-	FreeformPathSource, FreeformPoint, FreeformText, FreeformTier, decode_pasteboard,
+	FreeformConnectorEndpoint, FreeformFlavor, FreeformFrame, FreeformGeometry, FreeformInkRange,
+	FreeformInkStroke, FreeformItemKind, FreeformPaint, FreeformPasteboard, FreeformPath,
+	FreeformPathCommand, FreeformPathSource, FreeformPoint, FreeformText, FreeformTier,
+	decode_pasteboard,
 };
 use stencil_color::{ColorSpace as _, DisplayP3, Rgba8, Srgb};
 use stencil_image::Format;
@@ -232,6 +235,11 @@ impl Place {
 	fn apply(self, p: DVec2) -> DVec2 {
 		self.origin + DVec2::from_angle(self.rotation).rotate(p)
 	}
+
+	/// Parent point `p` in the local space.
+	fn unapply(self, p: DVec2) -> DVec2 {
+		DVec2::from_angle(-self.rotation).rotate(p - self.origin)
+	}
 }
 
 /// The flips an item's geometry archives.
@@ -275,6 +283,23 @@ fn flatten(nodes: Vec<Node>, parent: Option<Id>, out: &mut Vec<Shape>) {
 	}
 }
 
+/// `items` by UUID.
+fn by_uuid(items: &[FreeformBoardItem]) -> HashMap<&str, &FreeformBoardItem> {
+	items
+		.iter()
+		.map(|item| (item.uuid.as_str(), item))
+		.collect()
+}
+
+/// The bounds of `item` in its parent's space, as a shape a connector
+/// attaches to; `None` without a finite frame.
+fn target(item: &FreeformBoardItem) -> Option<orthogonal::Target> {
+	let frame = item.geometry.frame?;
+	let place = Place::of(frame)?;
+	let (lo, hi) = bounds(corners(DVec2::new(frame.w, frame.h)).map(|p| place.apply(p)))?;
+	Some(orthogonal::Target { lo, hi, turned: frame.rotation != 0.0 })
+}
+
 /// Whether `item` is native ink or holds some.
 fn holds_ink(item: &FreeformBoardItem) -> bool {
 	matches!(item.kind, FreeformItemKind::Ink { .. }) || item.children.iter().any(holds_ink)
@@ -306,21 +331,29 @@ impl Cx<'_> {
 			return drawing;
 		};
 		let mut nodes = Vec::new();
+		let siblings = by_uuid(&native.items);
 		for item in &native.items {
 			if !native_ink && holds_ink(item) {
 				// The drawing is the canonical ink; it takes the place of the
 				// first native ink in paint order.
 				nodes.append(&mut drawing);
 			}
-			self.item(item, native_ink, &mut nodes);
+			self.item(item, &siblings, native_ink, &mut nodes);
 		}
 		drawing.append(&mut nodes);
 		drawing
 	}
 
 	/// Appends the nodes one native board item maps to, in its parent's
-	/// space; its ink only when `native_ink` (no `PencilKit` drawing).
-	fn item(&mut self, item: &FreeformBoardItem, native_ink: bool, out: &mut Vec<Node>) {
+	/// space, among `siblings` by UUID; its ink only when `native_ink` (no
+	/// `PencilKit` drawing).
+	fn item(
+		&mut self,
+		item: &FreeformBoardItem,
+		siblings: &HashMap<&str, &FreeformBoardItem>,
+		native_ink: bool,
+		out: &mut Vec<Node>,
+	) {
 		let frame = item.geometry.frame;
 		let Some(place) = frame.map_or(Some(Place::at(DVec2::ZERO)), Place::of) else {
 			self.unsupported = true;
@@ -333,14 +366,10 @@ impl Cx<'_> {
 			// A mirrored group mirrors its children, which shapes cannot.
 			FreeformItemKind::Group { .. } if flip.any() => self.unsupported = true,
 			FreeformItemKind::Group { child_ids, .. } => {
-				let by_uuid: HashMap<&str, &FreeformBoardItem> = item
-					.children
-					.iter()
-					.map(|child| (child.uuid.as_str(), child))
-					.collect();
+				let members = by_uuid(&item.children);
 				let mut children = Vec::new();
-				for child in child_ids.iter().filter_map(|id| by_uuid.get(id.as_str())) {
-					self.item(child, native_ink, &mut children);
+				for child in child_ids.iter().filter_map(|id| members.get(id.as_str())) {
+					self.item(child, &members, native_ink, &mut children);
 				}
 				out.extend(self.group(place, children));
 			},
@@ -360,7 +389,7 @@ impl Cx<'_> {
 			// place to go.
 			kind => match frame
 				.filter(|_| item.children.is_empty())
-				.and_then(|frame| self.native(item, kind, frame, place))
+				.and_then(|frame| self.native(item, siblings, kind, frame, place))
 			{
 				Some(node) => out.push(node),
 				None => self.unsupported = true,
@@ -460,11 +489,12 @@ impl Cx<'_> {
 		Some(Node::leaf(self.ids.mint(), Place::at(lo), Kind::Ink(ink), &[DVec2::ZERO, hi - lo]))
 	}
 
-	/// A non-ink, non-group item with a frame at `place`; `None` when it has
-	/// no faithful mapping.
+	/// A non-ink, non-group item with a frame at `place` among `siblings`;
+	/// `None` when it has no faithful mapping.
 	fn native(
 		&mut self,
 		item: &FreeformBoardItem,
+		siblings: &HashMap<&str, &FreeformBoardItem>,
 		kind: &FreeformItemKind,
 		frame: FreeformFrame,
 		place: Place,
@@ -500,10 +530,37 @@ impl Cx<'_> {
 				let [start, middle @ .., end] = points.as_slice() else {
 					return None;
 				};
-				let (route, bend, waypoints) = route(routing.as_deref(), path, *start, middle, *end);
+				let (start, end, route, bend, waypoints) = if let (Some("orthogonal"), &[knob]) =
+					(routing.as_deref(), middle)
+				{
+					let end_at = |point: DVec2, end: &FreeformConnectorEndpoint| orthogonal::End {
+						point:  place.apply(point),
+						magnet: orthogonal::Magnet::named(end.magnet.as_deref()),
+						target: end
+							.item_id
+							.as_deref()
+							.and_then(|id| siblings.get(id))
+							.and_then(|item| target(item)),
+					};
+					let (tail, head) = (end_at(*start, tail), end_at(*end, head));
+					if let Some([first, corners @ .., last]) =
+						orthogonal::route(&tail, place.apply(knob), &head).as_deref()
+					{
+						let local = |p: DVec2| place.unapply(p);
+						let waypoints = corners.iter().map(|&p| local(p)).collect();
+						(local(*first), local(*last), Route::Elbow, None, waypoints)
+					} else {
+						// Freeform's search found no route: an elbow through the
+						// knob.
+						(*start, *end, Route::Elbow, Some(knob), Vec::new())
+					}
+				} else {
+					let (route, bend, waypoints) = route(routing.as_deref(), path, *start, middle, *end);
+					(*start, *end, route, bend, waypoints)
+				};
 				let arrow = Arrow {
-					start: Terminal { point: *start, bind: None },
-					end: Terminal { point: *end, bind: None },
+					start: Terminal { point: start, bind: None },
+					end: Terminal { point: end, bind: None },
 					route,
 					bend,
 					waypoints,
@@ -516,7 +573,10 @@ impl Cx<'_> {
 					label: String::new(),
 					label_at: 0.5,
 				};
-				leaf(Kind::Arrow(arrow), &points)
+				let mut extent = vec![start, end];
+				extent.extend(&arrow.waypoints);
+				extent.extend(bend);
+				leaf(Kind::Arrow(arrow), &extent)
 			},
 			FreeformItemKind::StickyNote { text } => {
 				// A note's color is its paper.
@@ -1032,14 +1092,14 @@ fn rect(points: &[DVec2], size: DVec2, tolerance: f64) -> bool {
 			.all(|c| points.iter().any(|p| p.distance(*c) <= tolerance))
 }
 
-/// A connector's route through its path's on-curve points `start`,
-/// `middle` and `end`: `(route, bend, waypoints)`.
+/// A non-orthogonal connector's route through its path's on-curve points
+/// `start`, `middle` and `end`: `(route, bend, waypoints)`.
 ///
 /// A connector stores its ends and one knob between. A quadratic one is the
 /// quadratic through the knob halfway (control `2·knob − (start + end)/2`),
-/// or the straight segment when the knob lies on it, as
-/// becomes an elbow whose middle leg runs through the knob. Other paths run
-/// through their middle points, smoothly when they curve.
+/// or the straight segment when the knob is nearly on it and within its
+/// span, as `-[CRLConnectionLineLayout quadraticCurve:]` draws it. Other
+/// paths run through their middle points, smoothly when they curve.
 fn route(
 	routing: Option<&str>,
 	path: &FreeformPath,
@@ -1048,14 +1108,16 @@ fn route(
 	end: DVec2,
 ) -> (Route, Option<DVec2>, Vec<DVec2>) {
 	match (routing, middle) {
-		(Some("orthogonal"), &[knob]) => (Route::Elbow, Some(knob), Vec::new()),
 		(Some("orthogonal"), _) => (Route::Elbow, None, middle.to_vec()),
 		(Some("quadratic"), &[knob]) => {
-			let off = (end - start)
-				.try_normalize()
-				.map_or_else(|| knob.distance(start), |u| u.perp_dot(knob - start).abs());
-			let (lo, hi) = (start.min(end) - 0.5, start.max(end) + 0.5);
-			if off < 0.5 && knob.cmpge(lo).all() && knob.cmple(hi).all() {
+			// TSUNearlyCollinearPoints, and CGRectContainsPoint on the ends'
+			// rect (its right and bottom edges excluded).
+			let (a, b) = (knob - start, end - start);
+			let cross = a.perp_dot(b);
+			let collinear =
+				cross == 0.0 || cross * cross < a.length_squared() * 0.0001 * b.length_squared();
+			let (lo, hi) = (start.min(end), start.max(end));
+			if collinear && knob.cmpge(lo).all() && knob.cmplt(hi).all() {
 				(Route::Straight, None, Vec::new())
 			} else {
 				(Route::Curve, Some(knob * 2.0 - (start + end) * 0.5), Vec::new())
