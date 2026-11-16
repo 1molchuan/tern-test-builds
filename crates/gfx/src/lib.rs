@@ -68,6 +68,7 @@ mod raster;
 mod renderer;
 mod scene;
 mod scope;
+mod shader_patch;
 mod slots;
 mod surface;
 mod svg;
@@ -100,6 +101,9 @@ pub use scene::{
 	Stop, Tile,
 };
 pub use scope::ErrorScope;
+#[cfg(feature = "shader-patch")]
+pub use shader_patch::{ShaderPatch, set_shader_patch};
+pub use shader_patch::patch_wgsl;
 pub use slots::{SlotId, SlotValue};
 pub use stencil_geom::{Point, Rect, Size};
 pub use surface::{Presented, Surface};

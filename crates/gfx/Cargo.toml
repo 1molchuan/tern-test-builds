@@ -58,6 +58,9 @@ stencil-image.workspace = true
 # External render nodes (`RenderNode`, `Scene::node`), whose trait exposes
 # wgpu types.
 custom-gpu = []
+# `set_shader_patch`: rewrite WGSL sources at module creation (shader-bench
+# runs edited shader files without rebuilding).
+shader-patch = []
 
 [[test]]
 name = "node"

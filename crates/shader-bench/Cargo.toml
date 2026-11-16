@@ -1,0 +1,22 @@
+[package]
+name = "shader-bench"
+description = "GPU timing and pixel-parity harness for the repo's WGSL shaders: cases drawn by the real renderer (or raw wgpu passes), timed with timestamp queries; `sb` compares a work checkout against a pristine one."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+glam.workspace = true
+serde_json.workspace = true
+stencil-color.workspace = true
+stencil-effects.workspace = true
+stencil-gfx = { workspace = true, features = ["custom-gpu", "shader-patch"] }
+stencil-model.workspace = true
+stencil-ui.workspace = true
+tracing-subscriber.workspace = true
+wgpu.workspace = true
+
+[lints]
+workspace = true

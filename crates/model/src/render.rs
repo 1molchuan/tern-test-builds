@@ -418,7 +418,7 @@ impl ModelPipes {
 		});
 		let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 			label:  Some("stencil model"),
-			source: wgpu::ShaderSource::Wgsl(include_str!("shaders/model.wgsl").into()),
+			source: wgpu::ShaderSource::Wgsl(stencil_gfx::patch_wgsl(include_str!("shaders/model.wgsl"))),
 		});
 		let pipeline = |&(topology, pass, cull): &(Topology, Pass, Cull)| {
 			let coverage = pass == Pass::Coverage && samples > 1;
@@ -590,7 +590,7 @@ fn backdrop_pipeline(
 	});
 	let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 		label:  Some("stencil model backdrop"),
-		source: wgpu::ShaderSource::Wgsl(include_str!("shaders/background.wgsl").into()),
+		source: wgpu::ShaderSource::Wgsl(stencil_gfx::patch_wgsl(include_str!("shaders/background.wgsl"))),
 	});
 	device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 		label:          Some("stencil model backdrop"),
