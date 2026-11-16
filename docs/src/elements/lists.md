@@ -1364,6 +1364,7 @@ builder.
 | `placeholder` | `string` | `"Search <noun>…"` | Search placeholder |
 | `noun` | `string` | `"items"` | What the rows are, used in the placeholder and the empty texts |
 | `anchor` | `"composer"` | none | `"composer"` raises an `md` sheet out of your composer (above) |
+| `density` | `"regular"` \| `"snug"` | `"regular"` | `"snug"` (`.snug`): `rows` 30px and `cards` 48px, group headers 26px, and the head, search row, rail and `level` row tightened to match. Ignored on a phone |
 | `search` | `"head"` \| `"list"` | `"head"` | `"list"` (`.sq-list`) drops the head row: a search glyph and the query lead the column heads' row at the list's top, the count and `esc` go (the backdrop still sends the escape action), and `head` actions sit atop a `rail`. Ignored on a phone |
 | `focus` | `"list"` \| `"scopes"` \| `"tabs"` \| `"strip"` \| `"preview"` | `"list"` | Which part your keys drive; sets `.f-<focus>` on `.pk-sheet`. The caret shows only for `list`; the others ring the active scope, the active tab, the `selected` strip chip or the preview pane |
 | `state` | `"ready"` \| `"loading"` \| `"error"` | `"ready"` | `loading` shows 8 skeleton rows and `…` as the count; `error` shows `message` in an alert card. Sets `.st-loading` / `.st-error` |

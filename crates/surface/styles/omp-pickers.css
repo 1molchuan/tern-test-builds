@@ -819,6 +819,63 @@
 		}
 	}
 }
+/* snug (`density: "snug"`, the model switcher): rows 30px and group headers 26px (picker.rs), the search row, rail and
+   level row tightened to match */
+.sf-picker.snug {
+	.pk-head {
+		height: 46px;
+	}
+	&.sq-list .pk-colhead {
+		height: 40px;
+	}
+	&.sc-rail .pk-scopes {
+		gap: 0;
+		padding-bottom: 6px;
+	}
+	&.sc-rail .pk-scope.nav-row {
+		width: 30px;
+		height: 30px;
+		border-radius: 8px;
+		&.on::before {
+			left: -11px;
+			top: 8px;
+			bottom: 8px;
+		}
+		.pk-mark {
+			width: 18px;
+			height: 18px;
+		}
+		.pk-mark.logo svg {
+			width: 16px !important;
+			height: 16px !important;
+		}
+	}
+	&.sq-list.sc-rail .pk-scopes {
+		padding-top: 46px;
+	}
+	&.sq-list.sc-rail .pk-hacts {
+		height: 40px;
+		.pk-hact {
+			width: 30px;
+			height: 30px;
+			border-radius: 8px;
+		}
+	}
+	.pk-level {
+		height: 38px;
+	}
+	.pk-lv-track {
+		height: 22px;
+		--pk-lv-r: 11px;
+	}
+	.pk-lv-fill,
+	.pk-lv-glow {
+		min-width: 22px;
+	}
+	.pk-lv-chip {
+		height: 16px;
+	}
+}
 .pk-ch-fill {
 	flex: 1;
 }

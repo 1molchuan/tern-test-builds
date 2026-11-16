@@ -250,18 +250,15 @@ pub fn draw<A: 'static>(ui: &mut Ui<A>, lv: &mut Level, p: Option<Props<'_>>) {
 	ui.remove_class(lv.el, "sf-hidden");
 	let label = p.str("label").unwrap_or_default();
 	// An icon stands in for the label, which becomes its tooltip.
-	match p.str("icon").and_then(icons::named) {
-		Some(icon) => {
-			chips::set_icon(ui, lv.label, Some(icon));
-			ui.set_attr(lv.label, "title", label.to_owned());
-		},
-		None => {
-			ui.remove_attr(lv.label, "title");
-			if ui.has_class(lv.label, "ic") || ui.text_content(lv.label) != label {
-				ui.clear_children(lv.label);
-				ui.set_text(lv.label, label);
-			}
-		},
+	if let Some(icon) = p.str("icon").and_then(icons::named) {
+		chips::set_icon(ui, lv.label, Some(icon));
+		ui.set_attr(lv.label, "title", label.to_owned());
+	} else {
+		ui.remove_attr(lv.label, "title");
+		if ui.has_class(lv.label, "ic") || ui.text_content(lv.label) != label {
+			ui.clear_children(lv.label);
+			ui.set_text(lv.label, label);
+		}
 	}
 	ui.toggle_class(lv.label, "ic", p.str("icon").is_some());
 	ui.set_attr(lv.track, "aria-label", label.to_owned());
@@ -273,7 +270,8 @@ pub fn draw<A: 'static>(ui: &mut Ui<A>, lv: &mut Level, p: Option<Props<'_>>) {
 		for i in 1..steps.len() {
 			let t = add(ui, lv.ticks, Tag::I, "pk-lv-tick");
 			let pct = i as f32 / last * 100.0;
-			ui.style(t).text(P::Left, &format!("calc({pct}% - 13px)"));
+			ui.style(t)
+				.text(P::Left, &format!("calc({pct}% - var(--pk-lv-r, 13px))"));
 			// The value's name sits over the middle.
 			ui.toggle_class(t, "mid", (pct - 50.0).abs() < 12.0);
 		}

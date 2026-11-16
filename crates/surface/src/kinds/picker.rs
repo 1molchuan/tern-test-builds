@@ -80,6 +80,8 @@ use crate::{
 const GROUP_H: f32 = 32.0;
 /// Group header height on a phone (px).
 const GROUP_H_PHONE: f32 = 40.0;
+/// Group header height in a snug picker (px).
+const GROUP_H_SNUG: f32 = 26.0;
 /// Skeleton rows while loading.
 const SKELETON_ROWS: usize = 8;
 /// Rows that stagger in when the row set changes.
@@ -142,8 +144,8 @@ impl Layout {
 
 	/// The height of an item row (px); on a `phone` 52 for one line, 64 for
 	/// two (tags, facts or a detail under the label).
-	fn row_h(self, item: Option<&Item>, phone: bool) -> f32 {
-		if phone {
+	fn row_h(self, item: Option<&Item>, density: Density) -> f32 {
+		if density == Density::Touch {
 			let two = self == Self::Cards
 				|| item.is_some_and(|i| {
 					!i.detail.is_empty()
@@ -153,8 +155,11 @@ impl Layout {
 				});
 			return if two { 64.0 } else { 52.0 };
 		}
+		let snug = density == Density::Snug;
 		match self {
+			Self::Rows if snug => 30.0,
 			Self::Rows => 36.0,
+			Self::Cards if snug => 48.0,
 			Self::Cards => 54.0,
 			Self::Timeline => {
 				if item.is_some_and(|i| i.node.as_deref() == Some("user")) {
@@ -533,13 +538,32 @@ fn stop_timers(timers: &mut Timers, id: &str, entry: usize, timed: u8) {
 	}
 }
 
+/// How tall entries run: the desktop's, snug (`density: "snug"`), or a
+/// phone's touch heights.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Density {
+	Regular,
+	Snug,
+	Touch,
+}
+
+impl Density {
+	/// A group header's height (px).
+	const fn group_h(self) -> f32 {
+		match self {
+			Self::Regular => GROUP_H,
+			Self::Snug => GROUP_H_SNUG,
+			Self::Touch => GROUP_H_PHONE,
+		}
+	}
+}
+
 /// The height of entry `e` (the region's CSS px, which its zoom
-/// multiplies), at touch heights on a `phone`.
-fn entry_h(layout: Layout, items: &FxHashMap<String, Item>, e: &Entry, phone: bool) -> f32 {
+/// multiplies) at `density`.
+fn entry_h(layout: Layout, items: &FxHashMap<String, Item>, e: &Entry, density: Density) -> f32 {
 	match e {
-		Entry::Group { .. } if phone => GROUP_H_PHONE,
-		Entry::Group { .. } => GROUP_H,
-		Entry::Item(id) => layout.row_h(items.get(id), phone),
+		Entry::Group { .. } => density.group_h(),
+		Entry::Item(id) => layout.row_h(items.get(id), density),
 	}
 }
 
@@ -633,6 +657,8 @@ struct PickerState {
 	/// The search sits in the list's top row with the column heads
 	/// (`search: "list"`): no head row.
 	inline:       bool,
+	/// Rows run snug (`density: "snug"`).
+	snug:         bool,
 	/// The search and head actions sit where `inline` puts them.
 	homed:        bool,
 	layout:       Layout,
@@ -784,18 +810,29 @@ impl PickerState {
 		self
 			.entries
 			.get(i)
-			.map_or_default(|e| entry_h(self.layout, &self.items, e, self.phone.is_some()))
+			.map_or_default(|e| entry_h(self.layout, &self.items, e, self.density()))
+	}
+
+	/// How tall the entries run: touch on a phone, else as `density` asks.
+	const fn density(&self) -> Density {
+		if self.phone.is_some() {
+			Density::Touch
+		} else if self.snug {
+			Density::Snug
+		} else {
+			Density::Regular
+		}
 	}
 
 	/// Gives the rows container the entries as keyed items at their heights.
 	/// `zoom` is the region's ([`State::zoom`]).
 	fn sync_entries<A: 'static>(&self, ui: &mut Ui<A>, zoom: f32) {
 		let Some(dom) = self.dom else { return };
-		let phone = self.phone.is_some();
+		let density = self.density();
 		let heights: Vec<f32> = self
 			.entries
 			.iter()
-			.map(|e| entry_h(self.layout, &self.items, e, phone) * zoom)
+			.map(|e| entry_h(self.layout, &self.items, e, density) * zoom)
 			.collect();
 		ui.sync_items(
 			dom.rows,
@@ -848,6 +885,7 @@ impl PickerState {
 		// Rows mounting once the list already showed (a scroll, an update)
 		// must not replay the fill growing from zero.
 		let fresh = !self.shown;
+		let density = self.density();
 		let columns = &self.columns;
 		for (k, row) in self.rows.iter_mut().enumerate() {
 			let i = self.first + k;
@@ -856,7 +894,7 @@ impl PickerState {
 			};
 			if row.drawn != Some(self.generation) {
 				ui.style(row.el)
-					.set(P::Height, entry_h(self.layout, &self.items, entry, self.phone.is_some()));
+					.set(P::Height, entry_h(self.layout, &self.items, entry, density));
 				let stagger = self
 					.arrive
 					.then(|| i.saturating_sub(self.first))
@@ -1710,6 +1748,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ui.toggle_class(dom.dim, "sf-hidden", size == "screen");
 	// Search in the list (`search: "list"`): the head row goes, the search
 	// leads the column heads' row and the head actions top the scopes.
+	// Snug rows (`density: "snug"`): shorter rows and group headers, tighter
+	// rail and level (`.snug`).
+	let snug = p.str("density") == Some("snug");
+	if snug != ps.snug {
+		ps.snug = snug;
+		ui.toggle_class(root, "snug", snug);
+		ps.drawn.remove("order");
+	}
 	let inline = p.str("search") == Some("list") && ps.phone.is_none();
 	if inline != ps.inline {
 		ps.inline = inline;
@@ -2598,7 +2644,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			let [left, current] = ui.node(dom.scroll).scroll;
 			let view_h = ui.client_size(dom.scroll).h;
 			// Keep the sticky header's height clear above the row.
-			let group = GROUP_H * zoom;
+			let group = ps.density().group_h() * zoom;
 			let at = list::reveal_offset(y - group, h + group, current, view_h, RevealAt::Nearest);
 			if (at - current).abs() > 0.5 {
 				ui.scroll_to(dom.scroll, left, at.max(0.0), ScrollBehavior::Instant);
