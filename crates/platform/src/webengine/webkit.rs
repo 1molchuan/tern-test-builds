@@ -209,6 +209,10 @@ const LOAD_FINISHED: c_uint = 3;
 const NEW_WINDOW_ACTION: c_uint = 1;
 /// `WEBKIT_NETWORK_ERROR_CANCELLED`.
 const CANCELED: c_int = 302;
+/// `WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE`: the response
+/// is nothing the view shows (a download, a file it cannot display), so the
+/// navigation was dropped and the page stays.
+const INTERRUPTED: c_int = 102;
 /// `WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT`.
 const EXCEEDED_MEMORY_LIMIT: c_uint = 1;
 /// `WEBKIT_WEB_PROCESS_TERMINATED_BY_API`.
@@ -774,7 +778,9 @@ unsafe extern "C" fn on_load_failed(
 		}
 		let canceled =
 			(*error).domain == (hooks.api.webkit_network_error_quark)() && (*error).code == CANCELED;
-		if !canceled && !hooks.glib.media_handover(error) {
+		let dropped =
+			(*error).domain == (hooks.api.webkit_policy_error_quark)() && (*error).code == INTERRUPTED;
+		if !canceled && !dropped && !hooks.glib.media_handover(error) {
 			tracing::debug!(code = (*error).code, "web page load failed");
 			let message = glib::text((*error).message).unwrap_or_default();
 			(hooks.report)(WebViewEvent::Failed(message));

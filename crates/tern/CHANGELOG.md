@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 
 - The "Changed on disk" bar no longer appears without a real conflict, such as when the file on disk already matches your text or after a reconnect
 - Video and audio files play again in file views and chat previews instead of loading forever
+- Clicking a download link in a web page no longer replaces the page with an error, and on Windows a site's own 404 or error page shows instead of Tern's error card
 
 #### omp & agent chats
 

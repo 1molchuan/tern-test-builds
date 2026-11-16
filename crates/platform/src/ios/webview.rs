@@ -58,6 +58,11 @@ const CANCELED: isize = -999;
 /// handed to WebKit's player, which plays it; not a failure.
 const PLUGIN_HANDLES: isize = 204;
 
+/// `WebKitErrorFrameLoadInterruptedByPolicyChange`: the response is nothing
+/// the view shows (a download, a file it cannot display), so the navigation
+/// was dropped and the page stays; not a failure.
+const INTERRUPTED: isize = 102;
+
 /// `NSKeyValueObservingOptionNew`.
 const OBSERVE_NEW: usize = 1;
 
@@ -336,7 +341,9 @@ impl Watcher {
 				}
 			}
 		}
-		if error.code() != CANCELED && !plugin {
+		let dropped =
+			error.code() == INTERRUPTED && error.domain().to_string() == "WebKitErrorDomain";
+		if error.code() != CANCELED && !plugin && !dropped {
 			tracing::debug!(code = error.code(), "web view navigation failed");
 			let message = error.localizedDescription().to_string();
 			self.ivars().target.report(WebViewEvent::Failed(message));

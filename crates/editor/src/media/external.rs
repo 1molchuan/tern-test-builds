@@ -51,6 +51,12 @@ pub struct ExternalView {
 	loaded:      bool,
 	/// Availability changed since the host last looked.
 	changed:     bool,
+	/// The `file:` URL the engine failed to open: shown again only on a
+	/// [`reload`](Self::reload), so a failing engine is not handed it anew
+	/// on every sync.
+	failed:      Option<String>,
+	/// The `file:` URL last handed to the engine.
+	url:         Option<String>,
 }
 
 impl ExternalView {
@@ -76,6 +82,8 @@ impl ExternalView {
 			unavailable: None,
 			loaded:      false,
 			changed:     false,
+			failed:      None,
+			url:         None,
 		}
 	}
 
@@ -104,6 +112,7 @@ impl ExternalView {
 		ui.set_attr(self.page, "aria-label", name.to_owned());
 		tracing::trace!(name, local = local.is_some(), "external view shown");
 		if let Some(url) = local.and_then(stencil_os::path::file_url) {
+			self.failed = None;
 			let same = ui.web_slot(self.page).is_some_and(|s| s.url == url);
 			if !same {
 				self.loaded = false;
@@ -111,6 +120,7 @@ impl ExternalView {
 			}
 			self.set_unavailable(None);
 			ui.embed_web(self.page, &url);
+			self.url = Some(url);
 		} else {
 			ui.unembed_web(self.page);
 			self.set_unavailable(Some(reason.to_owned()));
@@ -119,10 +129,22 @@ impl ExternalView {
 
 	/// Loads the file again (it changed on disk): the engine keeps the
 	/// reader's place where it can. Nothing without a page showing.
-	pub fn reload<A: 'static>(&self, ui: &mut Ui<A>) {
-		if ui.web_slot(self.page).is_some() {
+	/// A file the engine failed to open is tried again.
+	pub fn reload<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if let Some(url) = self.failed.take() {
+			self.loaded = false;
+			ui.add_class(self.root, "loading");
+			self.set_unavailable(None);
+			ui.embed_web(self.page, &url);
+		} else if ui.web_slot(self.page).is_some() {
 			ui.web_nav(self.page, WebNav::Reload);
 		}
+	}
+
+	/// Whether the engine failed to open `url` (and it was not tried again
+	/// since).
+	pub fn failed_on(&self, url: &str) -> bool {
+		self.failed.as_deref() == Some(url)
 	}
 
 	/// What the web view reported.
@@ -130,6 +152,7 @@ impl ExternalView {
 		match event {
 			WebEvent::Failed(message) => {
 				tracing::warn!(error = %message, "the web view failed to load a file");
+				self.failed.clone_from(&self.url);
 				ui.unembed_web(self.page);
 				ui.remove_class(self.root, "loading");
 				self.set_unavailable(Some(message.clone()));

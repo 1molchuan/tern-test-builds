@@ -64,10 +64,15 @@ use webview2_com::{
 		COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, COREWEBVIEW2_KEY_EVENT_KIND,
 		COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
 		COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC, COREWEBVIEW2_PROCESS_FAILED_KIND,
-		COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
+		COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+		COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+		COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE, COREWEBVIEW2_WEB_ERROR_STATUS,
+		COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED,
+		COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
 		COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, CreateCoreWebView2EnvironmentWithOptions,
 		ICoreWebView2, ICoreWebView2_2, ICoreWebView2Controller, ICoreWebView2Environment,
-		ICoreWebView2EnvironmentOptions, ICoreWebView2ProcessFailedEventArgs2,
+		ICoreWebView2EnvironmentOptions, ICoreWebView2NavigationCompletedEventArgs2,
+		ICoreWebView2ProcessFailedEventArgs2,
 	},
 	NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
 	ProcessFailedEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler,
@@ -1224,6 +1229,7 @@ fn subscribe(
 		}
 		Ok(())
 	}));
+	let w = weak.clone();
 	let failed = ProcessFailedEventHandler::create(Box::new(move |_, args| {
 		if let Some(args) = args {
 			let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
@@ -1237,6 +1243,23 @@ fn subscribe(
 				}
 			}
 			tracing::warn!(id = id.0, kind = kind.0, exit_code, "web view process failed");
+			// The page's renderer or the whole browser is gone (or hung):
+			// the view shows nothing more until a reload, as when WebKit's
+			// web process ends. A GPU or utility process WebView2 restarts
+			// itself, and a subframe's renderer, leave the page standing.
+			let message = match kind {
+				COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+				| COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => {
+					Some("The page's web process crashed")
+				},
+				COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE => {
+					Some("The page stopped responding")
+				},
+				_ => None,
+			};
+			if let Some(message) = message {
+				report(&w, id, WebViewEvent::Failed(String::from(message)));
+			}
 		}
 		Ok(())
 	}));
@@ -1260,7 +1283,23 @@ fn subscribe(
 				args.IsSuccess(&mut success)?;
 				args.WebErrorStatus(&mut status)?;
 			}
-			if !success.as_bool() && status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+			// A server's error page (HTTP 4xx, 5xx) still loads and shows,
+			// though WebView2 calls it unsuccessful; WebKit fails no load on
+			// its status either.
+			let mut http = 0_i32;
+			if status == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN
+				&& let Ok(args) = args.cast::<ICoreWebView2NavigationCompletedEventArgs2>()
+			{
+				// SAFETY: a plain read on a newer runtime's interface.
+				let _ = unsafe { args.HttpStatusCode(&mut http) };
+			}
+			// Cancelled: another navigation replaced it. Aborted: the
+			// response became a download, and the page it would have
+			// replaced stays.
+			let quiet = status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
+				|| status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED
+				|| http >= 400;
+			if !success.as_bool() && !quiet {
 				tracing::debug!(id = id.0, status = status.0, "web view navigation failed to load");
 				report(
 					&w,

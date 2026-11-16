@@ -145,6 +145,11 @@ const CANCELED: isize = -999;
 /// handed to `WebKit`'s player, which plays it; not a failure.
 const PLUGIN_HANDLES: isize = 204;
 
+/// `WebKitErrorFrameLoadInterruptedByPolicyChange`: the response is nothing
+/// the view shows (a download, a file it cannot display), so the navigation
+/// was dropped and the page stays; not a failure.
+const INTERRUPTED: isize = 102;
+
 /// Where a web view reports to.
 #[derive(Clone)]
 pub struct Target {
@@ -211,7 +216,9 @@ impl Target {
 
 	/// Reports a failed navigation (not one another replaced).
 	fn failed(&self, error: &NSError) {
-		if error.code() != CANCELED {
+		let dropped =
+			error.code() == INTERRUPTED && error.domain().to_string() == "WebKitErrorDomain";
+		if error.code() != CANCELED && !dropped {
 			tracing::debug!(
 				id = self.id.0,
 				code = error.code(),

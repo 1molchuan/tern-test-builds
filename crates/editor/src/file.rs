@@ -683,7 +683,8 @@ impl FileView {
 			&& url
 				.as_deref()
 				.is_some_and(|u| ui.web_slot(external.page()).is_some_and(|s| s.url == u))
-			|| url.is_none() && external.unavailable() == Some(reason);
+			|| url.is_none() && external.unavailable() == Some(reason)
+			|| url.as_deref().is_some_and(|u| external.failed_on(u));
 		if !same {
 			external.show(ui, local, &name, reason);
 		}
