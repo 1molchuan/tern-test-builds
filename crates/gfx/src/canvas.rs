@@ -75,7 +75,8 @@
 //! Hoisting. A window frame need not composite its top-level fragments at
 //! all: where its scene, from its first reference on, only clips and
 //! references, the pass copying the frame into its drawable draws their
-//! canvases over the frame's own ([`Hoisting`], [`Piece`]), and fragments
+//! canvases over the frame's own ([`Hoisting`], [`Piece`]), or over its
+//! clear when that canvas drew nothing ([`Canvas::blank`]), and fragments
 //! that only place other fragments need no canvas.
 //!
 //! Windows. A fragment canvas rasters only the part of its recording that
@@ -90,7 +91,9 @@
 //! at the same raster scale keeps what it still holds (scroll reuse,
 //! [`Canvas::ensure_frame`]): a target of the same size class is cleared,
 //! the shared texels are copied over and the tile hashes carried along
-//! ([`moved_tiles`]), so only the newly shown tiles redraw. The texture is
+//! ([`moved_tiles`]), so only the newly shown tiles redraw; when those are
+//! most of the window it redraws whole instead and copies nothing
+//! ([`crate::damage::whole_if_most`]). The texture is
 //! sized for the window the references' clips allow ([`Window::cap`]), so a
 //! moving window allocates nothing. Parents composite the window where it
 //! lies ([`Published::at`]). Side renders (captures, thumbnails) share the
@@ -206,6 +209,9 @@ pub struct Published {
 	pub(crate) tiles:      Vec<u64>,
 	/// The target's sampling bind group.
 	pub(crate) bind:       wgpu::BindGroup,
+	/// The canvas's plan drew nothing ([`Canvas::blank`]): the target is
+	/// transparent throughout, so compositing it changes no pixel.
+	pub(crate) blank:      bool,
 }
 
 /// The fragment canvases a plan may composite, as published so far this
@@ -589,6 +595,13 @@ pub struct Canvas {
 	pub(crate) runs: FxHashMap<u64, crate::plan::GlyphRun>,
 	/// The previous plan's glyph runs, reusable by identical runs.
 	pub(crate) prev_runs: FxHashMap<u64, crate::plan::GlyphRun>,
+	/// The layers this plan looked up in the raster cache, by the index of
+	/// their command: their content and whether no raster of it was there
+	/// (`Canvas::plan_layer`).
+	pub(crate) layers: FxHashMap<usize, (u64, bool)>,
+	/// The previous plan's `layers`: one that found no raster then and holds
+	/// other content now draws without a raster.
+	pub(crate) prev_layers: FxHashMap<usize, (u64, bool)>,
 	pub(crate) comps: Vec<Comp>,
 	pub(crate) data: Vec<[f32; 4]>,
 	pub(crate) globals: Vec<Globals>,
@@ -892,6 +905,8 @@ impl Canvas {
 			prev_prims: Vec::new(),
 			runs: FxHashMap::default(),
 			prev_runs: FxHashMap::default(),
+			layers: FxHashMap::default(),
+			prev_layers: FxHashMap::default(),
 			comps: Vec::new(),
 			data: Vec::new(),
 			globals: Vec::new(),
@@ -1270,6 +1285,18 @@ impl Canvas {
 			.flatten()
 	}
 
+	/// Whether this plan redraws all `extent` of `target`: any target but
+	/// the persistent frame, and that one when its damage is all of it
+	/// (most of it counts as all: [`crate::damage::whole_if_most`]). None of
+	/// its old pixels survive then, so its first pass clears it instead of
+	/// loading it: a load plus a clear draw over all of it would have a
+	/// tile-based GPU read and shade an entire dead frame.
+	fn whole(&self, target: Tex, extent: [u32; 2]) -> bool {
+		self
+			.partial(target)
+			.is_none_or(|rects| rects == [[0, 0, extent[0], extent[1]]])
+	}
+
 	/// Assigns every drawing pass a multisampled shadow of its target
 	/// (`msaa_ops`, parallel to `ops`) while MSAA is on. A pass loading its
 	/// target copies the target into the shadow first unless the shadow
@@ -1407,6 +1434,18 @@ impl Canvas {
 				matches!(op, Op::Pass { target, clear, draws, .. }
 					if self.idle_pass(*target, clear.is_some(), draws))
 			})
+	}
+
+	/// Whether this plan draws nothing: none of its passes has a draw, and
+	/// no other operation feeds one. Its frame then shows its clear color
+	/// and nothing else (whatever an earlier plan drew there is damage,
+	/// which this one clears), so compositing a transparent one, or copying
+	/// one over that color, changes no pixel.
+	pub(crate) fn blank(&self) -> bool {
+		self
+			.ops
+			.iter()
+			.all(|op| matches!(op, Op::Pass { draws, .. } if draws.is_empty()))
 	}
 
 	/// Whether [`Self::encode`] skips a planned pass into `target`: the
@@ -1600,10 +1639,7 @@ impl Canvas {
 						continue;
 					}
 					let partial = self.partial(*target);
-					// Full-viewport scrolling is damage too, but none of the old
-					// pixels survive. A load plus a fullscreen clear draw forces
-					// tiled mobile GPUs to read and shade an entire dead frame.
-					let whole = partial.is_none_or(|rects| rects == [[0, 0, extent[0], extent[1]]]);
+					let whole = self.whole(*target, *extent);
 					let load = match (whole, clear) {
 						(true, Some(c)) => {
 							wgpu::LoadOp::Clear(wgpu::Color { r: c[0], g: c[1], b: c[2], a: c[3] })
@@ -1747,7 +1783,8 @@ impl Canvas {
 		Recorded { passes, draws: draws_issued }
 	}
 
-	/// Records this plan's [`Shift`], if any: clears the new frame target to
+	/// Records this plan's [`Shift`], if any, unless the plan redraws the
+	/// frame whole ([`Self::whole`]): clears the new frame target to
 	/// transparent (texels past the window's extent stay so, for bilinear
 	/// taps at its edge) and copies over what the old window still holds.
 	/// The clear takes the frame timer's `stamp`. Returns the render passes
@@ -1767,9 +1804,14 @@ impl Canvas {
 		let Some(shift) = self.shift else {
 			return 0;
 		};
-		let (Some(old), Some((new, _))) = (self.retired.get(shift.from), &self.frame_target) else {
+		let (Some(old), Some((new, key))) = (self.retired.get(shift.from), &self.frame_target) else {
 			return 0;
 		};
+		// Redrawn whole, the frame starts from its first pass's clear:
+		// nothing the old window held is kept.
+		if self.whole(Tex::Frame, [key[0], key[1]]) {
+			return 0;
+		}
 		drop(self.begin_cleared(env, encoder, Tex::Frame, [new.w, new.h], stamp));
 		encoder.copy_texture_to_texture(
 			at(&old.texture, shift.src),
@@ -2966,6 +3008,7 @@ impl FragCanvas {
 				generation: self.generation,
 				tiles:      canvas.tiles.clone(),
 				bind:       t.bind.clone(),
+				blank:      canvas.blank(),
 			})
 		});
 		if !canvas.encodes_nothing() {
@@ -4752,6 +4795,39 @@ mod tests {
 		assert_eq!((t.passes, t.draws), (2, 2), "the damaged tile issues its own two shapes");
 	}
 
+	/// Sixteen 128 px tiles with a square each: half of them changing is
+	/// redrawn alone, three quarters redraw the frame whole, the squares
+	/// that did not change included.
+	#[test]
+	fn damage_of_most_of_a_frame_redraws_all_of_it() {
+		let gpu = Gpu::new().unwrap();
+		let mut renderer = Renderer::new(&gpu);
+		let tiles = |hot: usize| {
+			let mut scene = Scene::new();
+			for i in 0..16 {
+				let (x, y) = ((i % 4) as f32 * 128.0 + 32.0, (i / 4) as f32 * 128.0 + 32.0);
+				let color = if i < hot {
+					Rgba::new(1.0, 0.0, 0.0, 1.0)
+				} else {
+					Rgba::WHITE
+				};
+				fill(&mut scene, Rect::new(x, y, 24.0, 24.0), color);
+			}
+			scene
+		};
+		let shown = |renderer: &mut Renderer, scene: &Scene| {
+			renderer.render_offscreen(&gpu, scene, &mut NoGlyphs, 512, 512, 1.0, Rgba::BLACK);
+			renderer.offscreen_texels(&gpu)
+		};
+		shown(&mut renderer, &tiles(0));
+		shown(&mut renderer, &tiles(8));
+		assert_eq!(renderer.root.redraw, Some(vec![[0, 0, 512, 256]]), "half the frame");
+		shown(&mut renderer, &tiles(0));
+		let whole = shown(&mut renderer, &tiles(12));
+		assert_eq!(renderer.root.redraw, Some(vec![[0, 0, 512, 512]]), "three quarters of it");
+		assert_eq!(whole, shown(&mut Renderer::new(&gpu), &tiles(12)), "as a first frame draws it");
+	}
+
 	#[test]
 	fn draws_reach_only_rects_their_bounds_touch() {
 		let g = Globals {
@@ -5203,6 +5279,82 @@ mod tests {
 				.max();
 			assert!(off <= Some(1), "scale {scale}: texels differ by {off:?}");
 		}
+	}
+
+	/// A window whose scene only places fragments leaves its own canvas
+	/// blank: the copy clears the drawable to the window's color instead of
+	/// copying that canvas, and shows what the root canvas compositing the
+	/// fragments shows.
+	#[test]
+	fn a_blank_root_canvas_shows_as_the_windows_color_under_its_pieces() {
+		let gpu = Gpu::new().unwrap();
+		let leaf = recording([40.0, 30.0], content);
+		let scene_of = |sealed: bool| {
+			let mut scene = Scene::new();
+			scene.fragment(Rect::new(8.0, 6.0, 40.0, 30.0), &leaf);
+			// Painted after the reference, which the root canvas then
+			// composites, and painting nothing.
+			if sealed {
+				fill(&mut scene, Rect::new(0.0, 0.0, 1.0, 1.0), Rgba::TRANSPARENT);
+			}
+			scene
+		};
+		// Translucent: premultiplied in the drawable.
+		let clear = Rgba::new(1.0, 0.0, 0.2, 0.2);
+		let shown = |scene: &Scene| {
+			let mut renderer = Renderer::new(&gpu);
+			renderer.render_offscreen(&gpu, scene, &mut NoGlyphs, 64, 48, 1.0, clear);
+			(renderer.offscreen_texels(&gpu), renderer.root.blank())
+		};
+		let (direct, blank) = shown(&scene_of(false));
+		let (composited, drawn) = shown(&scene_of(true));
+		assert!(blank && !drawn, "only the scene that places alone leaves its canvas blank");
+		assert_eq!(direct[..4], [10, 0, 51, 51], "the window's color, BGRA");
+		let off = direct
+			.iter()
+			.zip(&composited)
+			.map(|(a, b)| a.abs_diff(*b))
+			.max();
+		assert!(direct.len() == 64 * 48 * 4 && off <= Some(1), "texels differ by {off:?}");
+	}
+
+	/// A reference to a fragment whose canvas drew nothing costs the canvas
+	/// around it no draw and no pixel; the fragment is composited once it
+	/// draws, and no longer when it is emptied again.
+	#[test]
+	fn fragments_that_drew_nothing_are_not_composited() {
+		let gpu = Gpu::new().unwrap();
+		let id = FragmentId::next();
+		// Empty but for version 2, which holds a square.
+		let hollow = |version: u64| {
+			let mut scene = Scene::new();
+			if version == 2 {
+				fill(&mut scene, Rect::new(4.0, 4.0, 16.0, 16.0), Rgba::WHITE);
+			}
+			Arc::new(Fragment { id, version, size: [40.0, 30.0], scene })
+		};
+		let scene_of = |version: Option<u64>| {
+			let mut scene = Scene::new();
+			fill(&mut scene, Rect::new(0.0, 0.0, 64.0, 64.0), Rgba::new(0.1, 0.1, 0.3, 1.0));
+			if let Some(version) = version {
+				scene.fragment(Rect::new(8.0, 6.0, 40.0, 30.0), &hollow(version));
+			}
+			// Painted after the reference: the root canvas composites it.
+			scene.ring(Rect::new(2.0, 2.0, 60.0, 60.0), Radii::ZERO, 1.0, &Paint::Solid(Rgba::WHITE));
+			scene
+		};
+		let shown = |renderer: &mut Renderer, version: Option<u64>| {
+			let scene = scene_of(version);
+			renderer.render_offscreen(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+			(renderer.offscreen_texels(&gpu), renderer.frame_timings().draws)
+		};
+		let (bare, draws) = shown(&mut Renderer::new(&gpu), None);
+		let (square, with_square) = shown(&mut Renderer::new(&gpu), Some(2));
+		assert!(with_square > draws && square != bare, "a fragment that draws is composited");
+		let mut renderer = Renderer::new(&gpu);
+		assert_eq!(shown(&mut renderer, Some(1)), (bare.clone(), draws), "an empty one is not");
+		assert_eq!(shown(&mut renderer, Some(2)).0, square, "it drew");
+		assert_eq!(shown(&mut renderer, Some(3)).0, bare, "and was emptied");
 	}
 
 	/// The window's frame version follows what the copy draws besides the
@@ -5889,7 +6041,8 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 	/// A fragment far taller than the frame rasters only a window around
 	/// what shows: scrolled within the margin it plans nothing; scrolled
 	/// past it, its window moves keeping the tiles it still holds (no full
-	/// redraw, and the second move allocates nothing); and it draws like
+	/// redraw, and the second move allocates nothing), unless those are
+	/// few: then it redraws whole and copies none over; and it draws like
 	/// its content inlined throughout.
 	#[test]
 	fn tall_fragments_raster_only_a_window_around_what_shows() {
@@ -5940,7 +6093,10 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		assert_eq!(t.canvases, 0, "scrolled within the margin it plans nothing");
 		assert_eq!(renderer.fragments.get(id).unwrap().window, window);
 		check(&mut renderer, 1100.0);
-		for (y, created) in [(1600.0, None), (2200.0, Some(0))] {
+		// Half a window on, twice, then far enough to keep a tile of five.
+		for (y, created, kept) in
+			[(1400.0, None, true), (1700.0, Some(0), true), (2200.0, Some(0), false)]
+		{
 			let t = frame(&mut renderer, &gpu, &referenced(y));
 			assert_eq!(t.canvases, 1, "scrolled to {y}, past the margin, the window moves");
 			if let Some(created) = created {
@@ -5955,7 +6111,12 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 				.as_ref()
 				.map(|r| r.iter().map(area).sum::<u64>());
 			let whole = u64::from(f.px[0]) * u64::from(f.px[1]);
-			assert!(redrawn.is_some_and(|a| a < whole), "only what it did not hold: {redrawn:?}");
+			if kept {
+				assert!(redrawn.is_some_and(|a| a < whole), "only what it did not hold: {redrawn:?}");
+			} else {
+				assert_eq!(redrawn, Some(whole), "most of it: all of it");
+				assert_eq!(t.passes, 2, "its own pass and the copy: nothing is copied over first");
+			}
 			check(&mut renderer, y);
 		}
 	}

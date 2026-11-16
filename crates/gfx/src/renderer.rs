@@ -526,8 +526,13 @@ struct Drawn {
 	origin:     Option<[u32; 2]>,
 	/// Dynamic offset of the copy's filter parameters in the root canvas's.
 	params:     u32,
-	/// What the copy clears the drawable to around the canvas.
+	/// What the copy clears the drawable to: the canvas's surroundings,
+	/// and with `blank` the canvas itself.
 	background: wgpu::Color,
+	/// The root canvas drew nothing ([`Canvas::blank`]) under pieces the
+	/// copy draws: all it shows is its clear color, which the copy's clear
+	/// paints (`background`), so the copy does not draw it.
+	blank:      bool,
 	/// No earlier pass took the frame's GPU start timestamp: the copy does.
 	unstamped:  bool,
 	/// The fragment canvases the copy draws over the root canvas, in paint
@@ -2477,9 +2482,18 @@ impl Renderer {
 		let own = self.root.encode(env, &mut encoder, &mut writes);
 		let passes = rendered.passes + own.passes;
 		let draws = rendered.draws + own.draws;
-		let background = if origin.is_some() {
-			let [r, g, b, a] = clear.premultiply().0.map(f64::from);
+		let color = |c: Rgba| {
+			let [r, g, b, a] = c.premultiply().0.map(f64::from);
 			wgpu::Color { r, g, b, a }
+		};
+		// Only under pieces: a pass that draws nothing takes no timestamp on
+		// Apple GPUs.
+		let blank = self.root.blank() && pieces.as_ref().is_some_and(|p| !p.is_empty());
+		let background = if blank {
+			// As the canvas clears its frame.
+			color(clear.clamp())
+		} else if origin.is_some() {
+			color(clear)
 		} else {
 			wgpu::Color::BLACK
 		};
@@ -2492,6 +2506,7 @@ impl Renderer {
 			origin,
 			params: blit_params,
 			background,
+			blank,
 			unstamped,
 			pieces,
 			epoch: self.fragments.epoch(),
@@ -2505,7 +2520,8 @@ impl Renderer {
 
 	/// The last pass of the window frame `drawn`: copies the root canvas 1:1
 	/// into `view` (at its origin when the surface also holds system
-	/// decorations), draws over it the fragment canvases the root canvas
+	/// decorations; one that drew nothing is left to the pass's clear,
+	/// [`Drawn::blank`]), draws over it the fragment canvases the root canvas
 	/// left to it (its pieces, texel for texel where that canvas would have
 	/// composited them), ends the frame's GPU timing and submits, in the frame's
 	/// command buffer while its passes still wait, else in one of its own.
@@ -2621,16 +2637,18 @@ impl Renderer {
 				pass.set_viewport(left as f32, top as f32, w as f32, h as f32, 0.0, 1.0);
 				pass.set_scissor_rect(left, top, w, h);
 			}
-			let root = self
-				.root
-				.frame_target
-				.as_ref()
-				.map_or(&self.sh.dummy, |f| &f.0);
-			pass.set_pipeline(&self.sh.pipes.blit[&drawn.format]);
-			pass.set_bind_group(0, self.root.filter_bind(), &[drawn.params]);
-			pass.set_bind_group(1, &root.bind, &[]);
 			pass.set_bind_group(2, &self.sh.dummy.bind, &[]);
-			pass.draw(0..3, 0..1);
+			if !drawn.blank {
+				let root = self
+					.root
+					.frame_target
+					.as_ref()
+					.map_or(&self.sh.dummy, |f| &f.0);
+				pass.set_pipeline(&self.sh.pipes.blit[&drawn.format]);
+				pass.set_bind_group(0, self.root.filter_bind(), &[drawn.params]);
+				pass.set_bind_group(1, &root.bind, &[]);
+				pass.draw(0..3, 0..1);
+			}
 			// The fragment canvases the root canvas left out, over it in paint
 			// order: texel for texel where the root canvas would have
 			// composited them.

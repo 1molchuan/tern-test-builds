@@ -1144,6 +1144,79 @@ fn scrolled_layers_drawn_into_their_parent_match_fresh_renders() {
 	}
 }
 
+/// A list scrolled by `scroll` px that holds only the rows that show (a
+/// layer whose bounds follow the scroll while its transform moves them back
+/// in place): more draws than a layer makes without a raster of its own,
+/// and other content at every scroll. `offset` is the layer's raster
+/// translation ([`Layer::raster_offset`]).
+fn list_scene(scroll: f32, offset: Option<[f32; 2]>) -> Scene {
+	let mut scene = Scene::new();
+	scene.fill(Rect::new(0.0, 0.0, 220.0, 160.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+	let mut list = Layer::new(Rect::new(10.0, 10.0 + scroll, 200.0, 140.0));
+	list.transform = Mat4::from_translation(Vec3::new(0.0, -scroll, 0.0));
+	list.raster_offset = offset;
+	scene.push_layer(list);
+	let first = (scroll / 20.0).floor() as i32;
+	for row in first..first + 8 {
+		let y = 10.0 + row as f32 * 20.0;
+		let shade = 0.2 + 0.15 * row.rem_euclid(5) as f32;
+		let card = Rect::new(10.0, y, 200.0, 18.0);
+		scene.fill(card, Radii::all(4.0), &Paint::Solid(Rgba::new(shade, 0.3, 0.6, 1.0)));
+		let glyphs: Vec<GlyphInstance> = (0..5)
+			.map(|i| GlyphInstance { key: GlyphKey(i), x: 20.0 + i as f32 * 6.0, y: y + 13.0 })
+			.collect();
+		scene.glyphs(&glyphs, &Paint::Solid(Rgba::WHITE));
+	}
+	scene.pop_layer();
+	scene
+}
+
+#[test]
+fn layers_drawn_anew_plan_after_plan_draw_into_their_parent_until_they_rest() {
+	let gpu = Gpu::new().expect("Metal device");
+	// (scroll, passes): the list gets a raster when first drawn; scrolled
+	// again and again it is drawn straight into the frame, a pass fewer;
+	// at rest it gets a raster again, which a frame that changes nothing
+	// keeps; and a single scroll is drawn into a new raster, as a layer
+	// that changes now and then always was, the next one into the frame.
+	let steps = [(0.0, 2), (7.0, 1), (19.5, 1), (19.5, 2), (19.5, 0), (31.25, 2), (40.0, 1)];
+	// At a whole and at a fractional device scale: the list's edges and
+	// rows lie where its raster puts them either way.
+	for scale in [1.0, 2.625] {
+		let (w, h) = ((220.0 * scale) as u32, (160.0 * scale) as u32);
+		let mut renderer = Renderer::new(&gpu);
+		for (scroll, passes) in steps {
+			let scene = list_scene(scroll, None);
+			let draw = |r: &mut Renderer| {
+				r.render_to_image(&gpu, &scene, &mut Blocks, w, h, scale, Rgba::WHITE)
+			};
+			let (img, fresh) = (draw(&mut renderer), draw(&mut Renderer::new(&gpu)));
+			let off = max_diff_in(&img, &fresh, Rect::new(0.0, 0.0, w as f32, h as f32));
+			assert!(off <= 1, "scale {scale}, scroll {scroll}: {off} levels off a fresh render");
+			assert_eq!(renderer.frame_timings().passes, passes, "scale {scale}, scroll {scroll}");
+		}
+	}
+}
+
+#[test]
+fn layers_off_their_parents_texels_keep_their_rasters() {
+	let gpu = Gpu::new().expect("Metal device");
+	let mut renderer = Renderer::new(&gpu);
+	// (scroll, passes): rastered half a texel off the frame's grid, the list
+	// is resampled as it composites, which its content drawn in place would
+	// not be: it keeps a raster however often it changes. Scrolled half a
+	// px, the same raster translation puts its texels on the frame's.
+	let steps = [(0.0, 2), (7.0, 2), (19.0, 2), (30.5, 1)];
+	for (scroll, passes) in steps {
+		let scene = list_scene(scroll, Some([0.0, 0.5]));
+		let img = renderer.render_to_image(&gpu, &scene, &mut Blocks, 220, 160, 1.0, Rgba::WHITE);
+		let fresh = render(&scene, 220, 160, Rgba::WHITE);
+		let off = max_diff_in(&img, &fresh, Rect::new(0.0, 0.0, 220.0, 160.0));
+		assert!(off <= 1, "scroll {scroll}: {off} levels off a fresh render");
+		assert_eq!(renderer.frame_timings().passes, passes, "scroll {scroll}");
+	}
+}
+
 /// A tall layer whose content lies `far` px down its own space (a long
 /// thread recorded as one fragment, shown at its end), moved into view by its
 /// transform: an icon with holes, a rounded border, a stroke and patterned

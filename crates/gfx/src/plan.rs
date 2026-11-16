@@ -51,9 +51,10 @@ const STROKE_MIN_TILE: f32 = 4.0;
 /// deepest downsampling level: a region's blur taps reach at most two such
 /// texels past its margin, so neighbors never bleed in.
 const SLOT_GUARD: u32 = 3;
-/// Most draws (commands and nested layers) of a layer planned without a
-/// raster of its own (`Canvas::folded`): a larger group keeps its cached
-/// raster, which moves and fades without planning its content again.
+/// Most draws (commands and nested layers) of a layer always planned without
+/// a raster of its own (`Canvas::folded`): a larger group keeps its cached
+/// raster, which moves and fades without planning its content again, unless
+/// its content changes plan after plan (`Canvas::plan_layer`).
 const FOLD_UNITS: usize = 8;
 /// Steps per texel a cached layer raster's phases are told apart by: a
 /// raster drawn for one is reused within a step of it, a sixteenth of a
@@ -831,6 +832,20 @@ fn snap_transform(m: &Mat4, origin: [f32; 2], scale: f32, parent: &Surf) -> Mat4
 	Mat4::from_translation(d) * *m
 }
 
+/// Whether a layer's texel grid (`scale` texels per px, a texel starting at
+/// local `origin`) lies on `parent`'s once the translation `shift` places it
+/// there, within a step of [`PHASES`], as a cached raster is reused: its
+/// raster then composites texel for texel, so its content drawn straight
+/// into `parent` shows the same pixels.
+fn on_texels(origin: [f32; 2], shift: [f32; 2], scale: f32, parent: &Surf) -> bool {
+	(0..2).all(|axis| {
+		// Summed first: a far origin and the shift that brings it near
+		// cancel without rounding.
+		let texel = (origin[axis] + shift[axis] - parent.origin[axis]) * scale;
+		(texel - texel.round()).abs() * PHASES <= 1.0
+	})
+}
+
 /// How much a raster seen at `density` texels per parent pixel is halved
 /// before compositing: a power of two bringing it to at most [`MAX_DENSITY`].
 fn minify_factor(density: f32) -> f32 {
@@ -1473,6 +1488,8 @@ impl Canvas {
 		self.prims.clear();
 		std::mem::swap(&mut self.runs, &mut self.prev_runs);
 		self.runs.clear();
+		std::mem::swap(&mut self.layers, &mut self.prev_layers);
+		self.layers.clear();
 		self.comps.clear();
 		self.data.clear();
 		self.globals.clear();
@@ -1532,8 +1549,9 @@ impl Canvas {
 
 	/// Decides this frame's redraw of the persistent frame: tiles whose drawn
 	/// items changed, plus every root region a recomputed backdrop filter
-	/// reads (it must see this frame's pixels there). `origin` is the
-	/// logical px at the frame's top-left.
+	/// reads (it must see this frame's pixels there), or all of the frame
+	/// when that is most of it ([`crate::damage::whole_if_most`]). `origin`
+	/// is the logical px at the frame's top-left.
 	fn damage(&mut self, [w, h]: [u32; 2], origin: [f32; 2], scale: f32) {
 		let mut tiles = std::mem::take(&mut self.tiles);
 		let prev = std::mem::take(&mut tiles);
@@ -1554,6 +1572,7 @@ impl Canvas {
 				}
 			}
 			crate::damage::normalize(&mut rects);
+			crate::damage::whole_if_most(&mut rects, [w, h]);
 			self.redraw = Some(rects);
 		}
 		self.timings.full_redraw = self.redraw.is_none();
@@ -2890,12 +2909,12 @@ impl Canvas {
 	/// at `scale` texels per px with `opacity`) draws the same straight into
 	/// `parent`, without a raster and a pass of its own; then where its local
 	/// px land in `parent`'s. That holds for a layer that only moves by a
-	/// translation, clips and fades at most [`FOLD_UNITS`] draws at the
-	/// parent's density: nothing blends or filters the group as a whole, no
-	/// backdrop inside reads it, and when it fades, every draw can take the
-	/// opacity itself (solid paints, images, composites) and no two can
-	/// overlap (one draw, or bounds known apart), so fading each is fading
-	/// the group.
+	/// translation, clips and fades at most `most` draws at the parent's
+	/// density: nothing blends or filters the group as a whole, no backdrop
+	/// inside reads it, and when it fades, every draw can take the opacity
+	/// itself (solid paints, images, composites) and no two can overlap (one
+	/// draw, or bounds known apart, which at most [`FOLD_UNITS`] are), so
+	/// fading each is fading the group.
 	fn folded(
 		&self,
 		cx: &Cx<'_>,
@@ -2905,6 +2924,7 @@ impl Canvas {
 		m: &Mat4,
 		(scale, opacity): (f32, f32),
 		at: usize,
+		most: usize,
 	) -> Option<[f32; 2]> {
 		let plain = layer.filters.is_empty()
 			&& layer.backdrop.is_empty()
@@ -2923,6 +2943,7 @@ impl Canvas {
 		}
 		// Inside a folded layer that fades, its draws fade with that one's.
 		let fades = opacity * parent.alpha < 1.0;
+		let most = if fades { most.min(FOLD_UNITS) } else { most };
 		let solid = |paint: &Paint| matches!(paint, Paint::Solid(_));
 		// Bounds of each draw, in the layer's px, where the command tells.
 		let mut units = [None; FOLD_UNITS];
@@ -2976,10 +2997,12 @@ impl Canvas {
 				| Cmd::Stroke { paint, .. } => (None, solid(paint)),
 				_ => (None, false),
 			};
-			if count == FOLD_UNITS || (fades && !fadable) {
+			if count == most || (fades && !fadable) {
 				return None;
 			}
-			units[count] = bounds;
+			if let Some(unit) = units.get_mut(count) {
+				*unit = bounds;
+			}
 			count += 1;
 		}
 		if fades && count > 1 {
@@ -2999,7 +3022,8 @@ impl Canvas {
 
 	/// Plans `layer`, which [`Self::folded`] found to need no raster, as
 	/// part of `parent`: its commands (up to its pop) draw there with their
-	/// px moved to `shift`, under its bounds and clips and with its
+	/// px moved to `shift`, within `bounds` (local px: the layer's, or the
+	/// texels a raster of it would have held) and under its clips, with its
 	/// `opacity`, at its glyph density. Their items are told apart by where
 	/// the layer lands and how it fades, which their own hashes (relative to
 	/// its anchor) leave out.
@@ -3010,6 +3034,7 @@ impl Canvas {
 		cursor: &mut usize,
 		parent: &mut Surf,
 		layer: &Layer,
+		bounds: &Rect,
 		shift: [f32; 2],
 		opacity: f32,
 		glyph_scale: f32,
@@ -3028,7 +3053,7 @@ impl Canvas {
 		// What the raster would leave out: content past the layer's bounds,
 		// clip and shape.
 		let moved = |r: &Rect| r.translate(shift[0], shift[1]);
-		self.push_clip(parent, moved(&layer.bounds), Radii::ZERO);
+		self.push_clip(parent, moved(bounds), Radii::ZERO);
 		if let Some((r, radii)) = &layer.clip {
 			self.push_clip(parent, moved(r), *radii);
 		}
@@ -3084,8 +3109,10 @@ impl Canvas {
 		} else {
 			snap_transform(&to_parent, origin_of(need), scale, parent)
 		};
-		if let Some(shift) = self.folded(cx, sh, parent, layer, &m, (scale, opacity), at) {
-			self.plan_folded(cx, sh, cursor, parent, layer, shift, opacity, glyph_scale);
+		let fold = (scale, opacity);
+		if let Some(shift) = self.folded(cx, sh, parent, layer, &m, fold, at, FOLD_UNITS) {
+			let bounds = &layer.bounds;
+			self.plan_folded(cx, sh, cursor, parent, layer, bounds, shift, opacity, glyph_scale);
 			return;
 		}
 		// Minified far below 1 texel per pixel (a raster scale lagging a zoom,
@@ -3131,6 +3158,26 @@ impl Canvas {
 					&& e.complete
 					&& contains(shift(e.rect, grid), need)
 			});
+		// A group whose content changed in the plan before too (a list
+		// scrolled by what it holds, text streaming in) would get a new
+		// raster plan after plan and reuse none: it draws straight into the
+		// parent, as a small one does, until a plan finds it as it was.
+		// Only one whose raster would have been copied texel for texel
+		// ([`on_texels`]), and within the texels it would have shown: with
+		// and without a raster it then shows the same pixels.
+		let restless = !hit
+			&& self
+				.prev_layers
+				.get(&at)
+				.is_some_and(|&(was, missed)| missed && was != content);
+		self.layers.insert(at, (content, !hit));
+		if restless
+			&& let Some(shift) = self.folded(cx, sh, parent, layer, &m, fold, at, usize::MAX)
+			&& on_texels([need_src.x, need_src.y], shift, scale, parent)
+		{
+			self.plan_folded(cx, sh, cursor, parent, layer, &need_src, shift, opacity, glyph_scale);
+			return;
+		}
 		// Where the layer's drawn items are read from: its cache entry, or
 		// the planning scratch of its depth.
 		let (out, rect, [uw, uh], items_at) = if hit {
@@ -3430,8 +3477,8 @@ impl Canvas {
 	/// layer cache while the canvas is unchanged) when drawn smaller. The
 	/// surface records one item per damage tile of the canvas, so while the
 	/// reference stays put only the tiles the canvas redrew damage it. A
-	/// reference that cannot show, or to the canvas being planned, draws
-	/// nothing.
+	/// reference that cannot show, to the canvas being planned or to one
+	/// that drew nothing ([`Published::blank`]) draws nothing.
 	fn plan_fragment(
 		&mut self,
 		cx: &Cx<'_>,
@@ -3443,7 +3490,7 @@ impl Canvas {
 		if cx.me == Some(fragment.id) || !fragment_shows(&rect, &surf.visible()) {
 			return;
 		}
-		let Some(f) = cx.frags.get(fragment.id) else {
+		let Some(f) = cx.frags.get(fragment.id).filter(|f| !f.blank) else {
 			return;
 		};
 		let [w, h] = f.size;

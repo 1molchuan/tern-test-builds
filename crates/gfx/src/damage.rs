@@ -27,6 +27,9 @@ use crate::{
 pub const TILE: u32 = 128;
 /// More damage rects than this are merged into their bounding boxes.
 const MAX_RECTS: usize = 24;
+/// Share of a frame's texels, as `(numerator, denominator)`, from which its
+/// damage counts as the whole frame ([`whole_if_most`]).
+const MOST: (u64, u64) = (3, 4);
 
 /// Combines two hashes (order matters).
 pub fn mix(a: u64, b: u64) -> u64 {
@@ -951,6 +954,25 @@ pub fn normalize(rects: &mut Vec<[u32; 4]>) {
 	}
 }
 
+/// Makes the damage of a `[w, h]` frame all of it when `rects` (pairwise
+/// disjoint: [`normalize`]) cover at least [`MOST`] of it.
+///
+/// A frame redrawn in part starts from its old pixels, which a tile-based
+/// GPU reads back in full before it draws, and its damage is cleared by a
+/// draw; redrawn whole it starts from a clear that costs nothing there. From
+/// that share on, drawing the little that would have been kept is the
+/// cheaper of the two on any GPU.
+pub fn whole_if_most(rects: &mut Vec<[u32; 4]>, [w, h]: [u32; 2]) {
+	let damaged: u64 = rects
+		.iter()
+		.map(|r| u64::from(r[2]) * u64::from(r[3]))
+		.sum();
+	if damaged > 0 && damaged * MOST.1 >= u64::from(w) * u64::from(h) * MOST.0 {
+		rects.clear();
+		rects.push([0, 0, w, h]);
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -968,6 +990,29 @@ mod tests {
 		normalize(&mut rects);
 		rects.sort_unstable();
 		assert_eq!(rects, vec![[TILE, 0, 2 * TILE, 2 * TILE], [3 * TILE, 2 * TILE, TILE, TILE - 10]]);
+	}
+
+	#[test]
+	fn damage_of_most_of_a_frame_is_the_whole_frame() {
+		let frame = [4 * TILE, 4 * TILE];
+		let whole = vec![[0, 0, 4 * TILE, 4 * TILE]];
+		// Three of four rows: exactly the share.
+		let mut rects = vec![[0, TILE, 4 * TILE, 3 * TILE]];
+		whole_if_most(&mut rects, frame);
+		assert_eq!(rects, whole, "three quarters");
+		// Disjoint rects add up: a row short of it, then a tile more.
+		let mut rects = vec![[0, 0, 4 * TILE, 2 * TILE], [0, 3 * TILE, 3 * TILE, TILE]];
+		let kept = rects.clone();
+		whole_if_most(&mut rects, frame);
+		assert_eq!(rects, kept, "eleven tiles of sixteen stay a partial redraw");
+		rects.push([3 * TILE, 3 * TILE, TILE, TILE]);
+		whole_if_most(&mut rects, frame);
+		assert_eq!(rects, whole, "twelve tiles of sixteen");
+		// No damage is no redraw, whatever the frame.
+		let mut none = Vec::new();
+		whole_if_most(&mut none, frame);
+		whole_if_most(&mut none, [0, 0]);
+		assert!(none.is_empty());
 	}
 
 	#[test]
