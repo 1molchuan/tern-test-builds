@@ -10,6 +10,14 @@ fail-fast = false
 # Nothing in the unit/integration tier should take a minute.
 slow-timeout = { period = "60s", terminate-after = 4 }
 
+# The idle-frame budgets count every frame the window draws: on a loaded
+# machine the shells' prompts and the Files pane's watch events arrive late,
+# inside the measured idle window. Nothing else runs beside them. Applies to
+# every profile.
+[[profile.default.overrides]]
+filter = 'binary_id(stencil-tern::idle)'
+threads-required = "num-test-threads"
+
 [profile.ci]
 failure-output = "immediate-final"
 fail-fast = false
