@@ -293,13 +293,94 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.planReview'] {
 			/* the Contents rail becomes the chips; tools, prompt and exits move to the head and footer */
 			> .sf-row:not([data-role]) > .sf-col:not([data-role]),
 			> :is(
-					[data-role='omp.plan.tools'],
-					[data-role='omp.plan.prompt'],
-					[data-role='omp.plan.options']
-				) {
+				[data-role='omp.plan.tools'],
+				[data-role='omp.plan.prompt'],
+				[data-role='omp.plan.options']
+			) {
 				display: none;
 			}
+			/* the newer omp's dock is the footer itself (.pp-bar stays away: it reads the older
+			   exits): stuck to the sheet's foot over the scrolling plan, Approve ▾ the white pill,
+			   the model and Save on a line under it (their menus open upward, clear of the sheet's
+			   foot); Cancel is the head's Later */
+			> [data-role='omp.plan.dock'] {
+				position: sticky;
+				bottom: 0;
+				z-index: 1;
+				flex-wrap: wrap;
+				gap: 10px;
+				margin: 0 -20px -20px;
+				padding: 12px 16px 14px;
+				/* the sheet's glass twice over: near opaque, the plan passes under it unseen */
+				background:
+					linear-gradient(var(--pop-bg), var(--pop-bg)),
+					linear-gradient(var(--pop-bg), var(--pop-bg));
+				box-shadow: inset 0 1px 0 var(--l1);
+				> :is(.sf-row, .sf-button)[data-role='omp.btn'] {
+					height: 40px;
+					padding: 0 16px;
+					border-radius: 999px;
+					font: 500 15px/1 var(--sans);
+				}
+				> :is(.sf-row, .sf-button)[data-role='omp.btn'][data-id$='cancel'] {
+					display: none;
+				}
+			}
 		}
+	}
+	.sf-buttons[data-variant='split'][data-role='omp.plan.approve'] {
+		--a1: light-dark(#0b0d12, #f2f4f8);
+		--a2: light-dark(#0b0d12, #f2f4f8);
+		--grad-ink: light-dark(#fff, #0b0d12);
+		--sf-grad-face: linear-gradient(transparent, transparent);
+		order: -1;
+		flex: 1 1 100%;
+		> .sf-button {
+			flex: 1 1 auto;
+			justify-content: center;
+			height: 52px;
+			padding: 0 20px;
+			font: 600 17px/1 var(--sans);
+			letter-spacing: -0.01em;
+		}
+		> .sf-menu:last-child:not(:first-child) > .sf-menu-trigger {
+			width: 56px;
+			min-height: 52px;
+			padding-right: 4px;
+		}
+		.sf-kbd {
+			display: none;
+		}
+	}
+	.sf-menu[data-role='omp.plan.model'] > .sf-menu-trigger {
+		height: 40px;
+		padding: 0 14px 0 16px;
+		font: 500 15px/1 var(--sans);
+	}
+	/* their menus as the sheet's own menu (.pp-menu): opaque, round, rows a finger tall */
+	:is(.sf-buttons[data-role='omp.plan.approve'], .sf-menu[data-role='omp.plan.model'])
+		.sf-menu-pop {
+		padding: 6px;
+		border-radius: 22px;
+		background: light-dark(#fff, #2a2d35);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 24px 60px -12px rgba(0, 0, 0, 0.6);
+		.sf-menu-item.rich {
+			min-height: 56px;
+			padding-right: 14px;
+			border-radius: 16px;
+			font-size: 16px;
+		}
+		.sf-menu-detail {
+			font-size: 13.5px;
+		}
+	}
+	/* the plan as a `doc` grows with the column: the body scrolls it */
+	.sf-col[data-role='omp.plan.body'] > .sf-doc[data-role='omp.plan.doc'] {
+		flex: none;
+		-webkit-mask-image: none;
+		mask-image: none;
 	}
 	.pp-h1 {
 		font: 700 26px/1.2 var(--sans);

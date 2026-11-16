@@ -68,6 +68,7 @@ these pages describe is in [Styling Views](../styles/index.md).
 | `empty` | [Layout](layout.md#empty) | `node` | its actions, in order | An empty state: icon, title, one muted line and the actions that fill it |
 | `text` | [Text and Code](text.md#text) | `text`, `overflow` | none | Styled spans, wrapped or truncated, optionally citing their sources |
 | `md` | [Text and Code](text.md#md) | `md` | none | Markdown |
+| `doc` | [Text and Code](text.md#doc) | `node` | none | A Markdown document the user reads, edits in place and comments on in a margin |
 | `code` | [Text and Code](text.md#code) | `code` | none | Highlighted code, optionally with line numbers |
 | `shell` | [Text and Code](text.md#shell) | `node` | none | A shell command with its live execution trace: statements reflowed, each with its state, exit and duration |
 

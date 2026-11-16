@@ -3263,7 +3263,7 @@
 		padding: 6px var(--hi-x);
 	}
 }
-.sf-chat-console .sf-row:is([data-role='omp.plan.tools'], [data-role='omp.ask.head']) {
+.sf-chat-console .sf-row[data-role='omp.ask.head'] {
 	margin-top: 0;
 }
 /* buttons: text, key first (esc skip), the accent one a filled segment */
@@ -3583,7 +3583,94 @@
 	row-gap: 2px;
 }
 
-/* plan review: a toc of plain rows, mono prose, options as text buttons */
+/* plan review: a toc of plain rows, mono prose, options as text buttons; the decision dock a
+   hairline box like the prompt's */
+.sf-chat-console
+	.sf-overlay[data-role='omp.overlay.planReview']:not(.ph)
+	.sf-ov-body
+	> .sf-col
+	> .sf-list[data-role='omp.plan.options'] {
+	border-radius: 3px;
+	background: none;
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+/* the newer dock: the same hairline box on the cell grid; Approve ▾ the accent-tinted action of
+   the style's buttons, the model a bare `name ▾` like the composer bar's */
+.sf-chat-console .sf-overlay[data-role='omp.overlay.planReview']:not(.ph) .sf-ov-body > .sf-col {
+	> .sf-row[data-role='omp.plan.dock'] {
+		--dock-pad: 6px;
+		gap: var(--sf-cw);
+		border-radius: 3px;
+		background: none;
+		box-shadow: inset 0 0 0 1px var(--l2);
+	}
+	> .sf-row[data-role='omp.overlay.hints'] {
+		padding: 0 var(--sf-cw);
+	}
+}
+.sf-chat-console .sf-buttons[data-variant='split'][data-role='omp.plan.approve'] {
+	--r-ctl: 3px;
+	--a1: rgb(from var(--accent) r g b / 16%);
+	--a2: rgb(from var(--accent) r g b / 16%);
+	--grad-ink: var(--accent-ink);
+	--sf-grad-face: linear-gradient(transparent, transparent);
+	background: none;
+	box-shadow: none;
+	> .sf-button {
+		height: 24px;
+		gap: var(--sf-cw);
+		padding: 0 var(--sf-cw);
+		font: inherit;
+		font-weight: 500;
+	}
+	> .sf-menu:last-child:not(:first-child) > .sf-menu-trigger {
+		width: calc(3 * var(--sf-cw));
+		min-height: 24px;
+		padding: 0;
+	}
+	/* the tint deepens a step under the pointer and while the options show */
+	> .sf-button[data-variant='primary']:hover,
+	> .sf-menu:last-child:not(:first-child) > .sf-menu-trigger[data-variant='primary']:hover,
+	> .sf-menu.open:last-child:not(:first-child) > .sf-menu-trigger[data-variant='primary'] {
+		background: rgb(from var(--accent) r g b / 22%);
+	}
+	.sf-kbd {
+		order: -1;
+	}
+	.sf-kbd .kbd {
+		height: auto;
+		min-width: 0;
+		padding: 0;
+		color: inherit;
+		background: none;
+		box-shadow: none;
+	}
+}
+.sf-chat-console .sf-menu[data-role='omp.plan.model'] {
+	> .sf-menu-trigger {
+		height: 24px;
+		gap: var(--sf-cw);
+		padding: 0 var(--sf-cw);
+		border-radius: 3px;
+		font: inherit;
+		color: var(--t3);
+		background: none;
+		&:hover {
+			color: var(--t1);
+			background: var(--l1);
+		}
+		&:active {
+			scale: none;
+		}
+	}
+	&.open > .sf-menu-trigger {
+		color: var(--t1);
+		background: var(--l1);
+	}
+	.sf-menu-caret {
+		color: var(--t4);
+	}
+}
 .sf-chat-console .sf-list[data-role='omp.plan.toc'] .sf-item {
 	min-height: 22px;
 	padding-left: calc(3 * var(--sf-cw));

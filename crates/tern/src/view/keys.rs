@@ -495,7 +495,10 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		},
 		// A task-manager block copies its selected rows and finds with its
 		// filter; a screen block copies on its host.
-		Action::Run(Command::Copy) => !browser && file.is_none() && !git,
+		// A surface `doc` being edited copies its own selection (`edit.copy`).
+		Action::Run(Command::Copy) => {
+			!browser && file.is_none() && !git && !super::surface::doc_editing(app)
+		},
 		Action::Run(Command::Find) => !browser && file.is_none() && !git && !screen,
 		// A screen block pastes on its host; a focused text field takes the
 		// editor's paste.
@@ -792,6 +795,21 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 			ev.stop();
 		}
 		return;
+	}
+	// A surface `doc` being edited (an omp plan) has the keyboard: its own
+	// handlers took what it reads, Escape ends the editing, and no other key
+	// without ⌘ or ⌃ is the window's. Chords go on to the keymap (the
+	// palette, tabs, the editing commands it sends the doc).
+	if super::surface::doc_editing(app) {
+		if matches!(key, Key::Escape) && press.mods == Modifiers::default() {
+			super::surface::leave_doc(app);
+			ev.prevent();
+			ev.stop();
+			return;
+		}
+		if !ev.mods.primary && !ev.mods.secondary {
+			return;
+		}
 	}
 	// omp's way back from a subagent (Esc, ←← on an empty draft), taken
 	// here so it never depends on the keys reaching omp as it reads them.

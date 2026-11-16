@@ -2126,28 +2126,78 @@
 	background: none;
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
-/* plan review: the first option the ink pill, the rest ringed pills */
+/* plan review: the first option the ink pill, the rest ringed pills (`.sf-ov-card` outranks the
+   sheets' palette rows, omp-panels.css); the dock as round as the composer */
 .sf-chat-reader .sf-list[data-role='omp.plan.toc'] .sf-item {
 	min-height: 28px;
 	border-radius: 8px;
 }
-.sf-chat-reader .sf-list[data-role='omp.plan.options'] .sf-item {
+.sf-chat-reader .sf-overlay[data-role='omp.overlay.planReview']:not(.ph) .sf-ov-body > .sf-col {
+	--dock-pad: 12px;
+	/* the dock's foot stays quieter than its decisions: the picker without its ring, the tools
+	   ghost pills until hovered */
+	> .sf-row[data-role='omp.plan.slider'] > .sf-tabs {
+		box-shadow: none;
+	}
+	> .sf-row[data-role='omp.plan.tools']
+		> :is(.sf-row, .sf-button)[data-role='omp.btn']:not(:hover),
+	> .sf-row[data-role='omp.plan.dock']
+		> :is(.sf-row, .sf-button)[data-role='omp.btn']:not(:hover) {
+		box-shadow: none;
+	}
+}
+/* the newer dock: Approve ▾ the ink pill (its options part a step apart by a hairline of the page),
+   the model a ringed pill like the composer's */
+.sf-chat-reader .sf-buttons[data-role='omp.plan.approve'] {
+	--a1: var(--t1);
+	--a2: var(--t1);
+	--grad-ink: light-dark(#fff, #0b0b0c);
+	--sf-grad-face: linear-gradient(transparent, transparent);
+	background: none;
+	box-shadow: none;
+	.sf-kbd .kbd {
+		color: inherit;
+		background: rgba(127, 127, 127, 0.22);
+		box-shadow: none;
+	}
+}
+.sf-chat-reader .sf-menu[data-role='omp.plan.model'] {
+	> .sf-menu-trigger {
+		gap: 6px;
+		padding: 0 10px 0 12px;
+		border-radius: 999px;
+		font: 500 12.5px/1 var(--sans);
+		background: none;
+		box-shadow: inset 0 0 0 1px var(--l2);
+		&:hover {
+			background: var(--l1);
+			box-shadow: inset 0 0 0 1px var(--l3);
+		}
+	}
+	&.open > .sf-menu-trigger {
+		background: var(--l1);
+		box-shadow: inset 0 0 0 1px var(--l3);
+	}
+}
+.sf-chat-reader .sf-ov-card .sf-list[data-role='omp.plan.options'] .sf-item {
+	height: 32px;
+	min-height: 32px;
 	padding: 0 14px;
 	border-radius: 999px;
 	background: none;
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
-.sf-chat-reader .sf-list[data-role='omp.plan.options'] .sf-item.sel {
+.sf-chat-reader .sf-ov-card .sf-list[data-role='omp.plan.options'] .sf-item.sel {
 	color: var(--t1);
 	background: var(--l1);
 	box-shadow: inset 0 0 0 1.5px var(--t3);
 }
-.sf-chat-reader .sf-list[data-role='omp.plan.options'] .sf-item:first-child {
+.sf-chat-reader .sf-ov-card .sf-list[data-role='omp.plan.options'] .sf-item:first-child {
 	color: light-dark(#fff, #0b0b0c);
 	background: var(--t1);
 	box-shadow: none;
 }
-.sf-chat-reader .sf-list[data-role='omp.plan.options'] .sf-item:first-child.sel {
+.sf-chat-reader .sf-ov-card .sf-list[data-role='omp.plan.options'] .sf-item:first-child.sel {
 	box-shadow: 0 0 0 3px var(--l3);
 }
 .sf-chat-reader [data-role='omp.plan.feedback'] {
@@ -2486,16 +2536,17 @@
 	color: var(--ok);
 }
 
-/* ---------- apps (git, ps, cleanse): pill controls, soft selection, source-card wells */
-.sf-chat-reader .sf-tabs[data-role='omp.app.seg'] {
+/* ---------- apps (git, ps, cleanse): pill controls, soft selection, source-card wells; the
+   segmented control is plan review's model picker too */
+.sf-chat-reader .sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy']) {
 	border-radius: 999px;
 	background: none;
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
-.sf-chat-reader .sf-tabs[data-role='omp.app.seg'] .sf-tab {
+.sf-chat-reader .sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy']) .sf-tab {
 	border-radius: 999px;
 }
-.sf-chat-reader .sf-tabs[data-role='omp.app.seg'] .sf-tab.on {
+.sf-chat-reader .sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy']) .sf-tab.on {
 	color: var(--t1);
 	background: var(--l2);
 	box-shadow: none;

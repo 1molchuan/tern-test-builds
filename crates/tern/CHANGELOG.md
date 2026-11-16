@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **Model switcher** (⌥P): opens upward from the composer with search on top, a rail of provider logos to narrow the list (⇥), a thinking slider (⌥←→) that runs hotter and livelier up to fire on the top level, applied with the model you pick, and the Task / Main switch as an icon in its corner
+- **Plan review**: double-click the plan to edit it in place, select text to comment on it in the margin (Refine sends your comments), and decide from one rounded bar like the composer's: an Approve button whose ▾ holds the other ways to approve, the model that runs the plan as a chip, and Save, which now keeps the review open. The sheet is wider and shows tables in full
 
 ### Fixed
 
@@ -29,6 +30,10 @@ versions (`src/changelog.rs`).
 - Video and audio files play again in file views and chat previews instead of loading forever
 - Clicking a download link in a web page no longer replaces the page with an error, and on Windows a site's own 404 or error page shows instead of Tern's error card
 - Video, audio and PDF previews come back on their own after the page crashes, and a link a page can't open no longer closes the page
+
+#### Canvas blocks
+
+- Content copied from Freeform pastes into a canvas block as editable strokes and shapes, not as one flat picture
 
 #### omp & agent chats
 

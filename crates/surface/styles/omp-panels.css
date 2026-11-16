@@ -110,14 +110,10 @@
 	+ .sf-kbd {
 	display: none;
 }
-/* rows that belong on the head line (plan review tools, ask tabs + countdown) sit flush under it */
-.sf-row[data-role='omp.plan.tools'],
+/* the ask's tabs and countdown belong on the head line: they sit flush under it */
 .sf-row[data-role='omp.ask.head'] {
 	gap: 6px;
 	margin-top: -6px;
-	justify-content: flex-end;
-}
-.sf-row[data-role='omp.ask.head'] {
 	justify-content: space-between;
 }
 .sf-overlay.sz-lg[data-role^='omp.overlay.'] .sf-ov-card {
@@ -1662,18 +1658,36 @@
 }
 
 /* ---------- plan review */
-.sf-overlay[data-role='omp.overlay.planReview'] .sf-ov-body {
+/* a sheet wider than the other lg sheets: prose keeps its measure, tables and code take the rest */
+.sf-overlay.sz-lg[data-role='omp.overlay.planReview'] .sf-ov-card {
+	width: min(1120px, 100%);
+}
+/* the sheet is a grid: the plan (the Contents rail and the body, each scrolling on its own and
+   fading out at its foot) takes the height the rest leaves; under it the decision dock, the
+   composer's glass bar in small: the decision bar's pills, and along the dock's foot the model
+   picker with the picked model, and the plan's tools (Copy, Edit, Cancel) at the end. The dock is
+   the decision bar itself (one element): its bottom padding keeps the foot clear, and the picker
+   and tools share its grid row, laid over that padding (z-index: omp sends the tools first). The
+   key hints sit quiet under the dock, as the mono footer under the composer. The prompt line goes:
+   the dock says what it is. A phone sheet lays the plan out as one column (omp-phone-panels.css).
+   That is the older omp's tree; a newer one sends the plan as a `doc` (it scrolls itself, the body
+   holds it still) and the dock as its own row (`omp.plan.dock`): the Approve split, the model
+   chip, then Save and Cancel as ghost pills at the end */
+.sf-overlay[data-role='omp.overlay.planReview']:not(.ph) .sf-ov-body {
 	gap: 12px;
-	/* the sheet is a column: head tools, prompt, decision bar and hints keep their height and stay
-     on screen; the plan between them (the Contents rail and the body, each on its own) scrolls */
 	> .sf-col {
+		--dock-pad: 10px;
+		--dock-foot: 30px;
 		flex: 1 1 auto;
 		min-height: 0;
+		display: grid;
+		grid-template-columns: auto auto minmax(0, 1fr) auto;
+		grid-template-rows: minmax(0, 1fr);
+		gap: 10px 8px;
 		> * {
-			flex-shrink: 0;
+			grid-column: 1 / -1;
 		}
 		> :is(.sf-row:not([data-role]), [data-role='omp.plan.body']) {
-			flex: 1 1 auto;
 			min-height: 0;
 		}
 		> .sf-row:not([data-role]) {
@@ -1684,6 +1698,185 @@
 			min-height: 0;
 			overflow-y: auto;
 			scrollbar-width: thin;
+			-webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 24px), transparent);
+			mask-image: linear-gradient(180deg, #000 calc(100% - 24px), transparent);
+		}
+		> [data-role='omp.plan.prompt'] {
+			display: none;
+		}
+		> .sf-row:not([data-role]) > [data-role='omp.plan.body']:has(> .sf-doc),
+		> [data-role='omp.plan.body']:has(> .sf-doc) {
+			overflow: hidden;
+			-webkit-mask-image: none;
+			mask-image: none;
+		}
+		> [data-role='omp.plan.dock'] {
+			flex-wrap: nowrap;
+			gap: 8px;
+			min-width: 0;
+			padding: var(--dock-pad);
+			/* concentric with the 30px pills inside it: a capsule while it holds one row */
+			border-radius: calc(var(--dock-pad) + 15px);
+			background: light-dark(var(--pop-bg), var(--raise));
+			box-shadow:
+				0 0 0 1px var(--l2),
+				var(--composer-shadow),
+				inset 0 1px 0 var(--glass-hi);
+			> :is(.sf-row, .sf-button)[data-role='omp.btn'] {
+				flex: none;
+			}
+		}
+		> [data-role='omp.plan.options'] {
+			grid-row: 2;
+			padding: var(--dock-pad) var(--dock-pad) calc(2 * var(--dock-pad) + var(--dock-foot));
+			border-radius: calc(var(--dock-pad) + 12px);
+			background: light-dark(var(--pop-bg), var(--raise));
+			box-shadow:
+				0 0 0 1px var(--l2),
+				var(--composer-shadow),
+				inset 0 1px 0 var(--glass-hi);
+		}
+		> :is(
+			[data-role='omp.plan.slider'],
+			[data-role='omp.plan.slider'] + .sf-text,
+			[data-role='omp.plan.tools']
+		) {
+			position: relative;
+			z-index: 1;
+			grid-row: 2;
+			align-self: end;
+			height: var(--dock-foot);
+			margin-bottom: var(--dock-pad);
+		}
+		> [data-role='omp.plan.slider'] {
+			grid-column: 1;
+			margin-left: calc(var(--dock-pad) + 4px);
+		}
+		/* the picked model beside the picker, a mono fact like the composer bar's: no `↳`, it no
+		   longer hangs under it */
+		> [data-role='omp.plan.slider'] + .sf-text {
+			grid-column: 2;
+			display: flex;
+			align-items: center;
+			margin-left: 4px;
+			font: 11.5px/16px var(--tv-font, var(--mono));
+			color: var(--t3);
+			> .sf-t-dim:first-child {
+				display: none;
+			}
+		}
+		> [data-role='omp.plan.tools'] {
+			grid-column: 4;
+			gap: 6px;
+			justify-content: flex-end;
+			margin-right: var(--dock-pad);
+		}
+		/* the keys as bare glyphs, a quiet line like the composer's footer */
+		> [data-role='omp.overlay.hints'] {
+			gap: 16px;
+			padding: 0 calc(var(--dock-pad) + 4px);
+			color: var(--t4);
+			.sf-kbd {
+				gap: 1px;
+			}
+			.kbd {
+				min-width: 0;
+				padding: 0;
+				background: none;
+				box-shadow: none;
+				color: var(--t3);
+			}
+			.sf-t-muted {
+				margin-left: 4px;
+			}
+		}
+	}
+}
+.sf-row[data-role='omp.plan.slider'] > .sf-text {
+	font: 12px/16px var(--sans);
+	color: var(--t3);
+}
+/* the plan as a `doc` fills the body and scrolls on its own, fading out at its foot */
+.sf-col[data-role='omp.plan.body'] > .sf-doc[data-role='omp.plan.doc'] {
+	flex: 1 1 auto;
+	min-height: 0;
+	-webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 24px), transparent);
+	mask-image: linear-gradient(180deg, #000 calc(100% - 24px), transparent);
+}
+/* Approve ▾: a pill, the action and its options one gradient (buttons.css), at the panels' 30px */
+.sf-buttons[data-variant='split'][data-role='omp.plan.approve'] {
+	--r-ctl: 999px;
+	flex: none;
+	align-self: center;
+	> .sf-button {
+		height: 30px;
+		padding: 0 10px 0 14px;
+		font: 500 12.5px/1 var(--sans);
+	}
+	> .sf-menu:last-child:not(:first-child) > .sf-menu-trigger {
+		width: 32px;
+		min-height: 30px;
+		padding-right: 2px;
+	}
+	/* its options are words over a line, no icon: no empty tile before them */
+	.sf-menu-item.rich {
+		padding-left: 10px;
+		> .sf-menu-lead:empty {
+			display: none;
+		}
+	}
+}
+/* the model that executes the plan: the composer's model chip (omp-composer.css), its caret turning
+   over while the menu shows, the name truncating before anything else in the dock gives */
+.sf-menu[data-role='omp.plan.model'] {
+	flex: 0 1 auto;
+	min-width: 0;
+	align-self: center;
+	> .sf-menu-trigger {
+		min-width: 0;
+		max-width: 100%;
+		gap: 5px;
+		height: 28px;
+		padding: 0 8px 0 10px;
+		border-radius: 8px;
+		font: 500 12px/1 var(--sans);
+		letter-spacing: -0.003em;
+		color: var(--t1);
+		background: var(--l1);
+		box-shadow: none;
+		&:hover {
+			color: var(--t1);
+			background: var(--l2);
+		}
+		&:active {
+			transform: none;
+			scale: 0.97;
+		}
+		> .sf-btn-label {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: pre;
+		}
+	}
+	&.open > .sf-menu-trigger {
+		background: var(--l2);
+		box-shadow: none;
+	}
+	.sf-menu-caret {
+		margin-right: 0;
+		color: var(--t3);
+	}
+	/* a tier over its model: the radio dot in a bare column, no tile */
+	.sf-menu-item.rich {
+		gap: 10px;
+		padding-left: 10px;
+		> .sf-menu-lead,
+		&:is(:hover, .active) > .sf-menu-lead {
+			width: 16px;
+			height: 16px;
+			background: none;
+			box-shadow: none;
 		}
 	}
 }
@@ -1722,7 +1915,9 @@
 	flex: 1 1 auto;
 	min-width: 0;
 	gap: 10px;
-	> * {
+	/* prose and notes keep a reading measure; a table or code block takes the body's width */
+	> * > [data-role='omp.plan.note'],
+	.sf-md .md > :not(.tbl, pre) {
 		max-width: 640px;
 	}
 	.sf-md {
@@ -4663,23 +4858,6 @@
 		gap: 8px;
 		padding-left: var(--ov-start, var(--ov-x));
 	}
-	.sf-row[data-role='omp.overlay.hints'] {
-		flex: 1 1 0;
-		min-width: 0;
-		flex-wrap: nowrap;
-		gap: 14px;
-		overflow: hidden;
-		font: 12px/16px var(--sans);
-		color: var(--t3);
-		> .sf-row {
-			flex: none;
-			gap: 3px;
-		}
-		.sf-t-muted {
-			margin-left: 3px;
-			color: var(--t3);
-		}
-	}
 	/* the buttons stay at the end when the hints give way (narrow) */
 	.sf-row[data-role='omp.overlay.hints'] + :is(.sf-row, .sf-button)[data-role='omp.btn'] {
 		margin-left: auto;
@@ -4698,6 +4876,30 @@
 		&[data-mark='drop'] {
 			opacity: 0.45;
 		}
+	}
+}
+/* key hints in a review sheet's footer: one quiet line of keycaps and labels that gives way
+   before the buttons beside it */
+.sf-overlay:is(
+		[data-role='omp.overlay.codeReview'],
+		[data-role='omp.overlay.annotateText'],
+		[data-role='omp.overlay.planReview']
+	)
+	.sf-row[data-role='omp.overlay.hints'] {
+	flex: 1 1 0;
+	min-width: 0;
+	flex-wrap: nowrap;
+	gap: 14px;
+	overflow: hidden;
+	font: 12px/16px var(--sans);
+	color: var(--t3);
+	> .sf-row {
+		flex: none;
+		gap: 3px;
+	}
+	.sf-t-muted {
+		margin-left: 3px;
+		color: var(--t3);
 	}
 }
 @media (max-width: 760px) {

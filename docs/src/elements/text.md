@@ -10,6 +10,7 @@ formula.
 | --- | --- | --- |
 | [`text`](#text) | `tern.ui.text(spans)` | Styled spans that wrap, clamp or truncate |
 | [`md`](#md) | `tern.ui.md(text)` | Markdown in omp's dialect: callouts, tables, tasks, math, mermaid |
+| [`doc`](#doc) | `tern.ui.node("doc", …)` | A Markdown document the user reads, edits in place and comments on |
 | [`code`](#code) | `tern.ui.code(text, lang?, start?)` | A highlighted code block with optional line numbers and marks |
 | [`shell`](#shell) | `tern.ui.node("shell", …)` | A shell command with its live execution trace: statements reflowed, each with its state, exit and duration |
 | [`diff`](#diff) | `tern.ui.diff(text, path?)` | A unified or side-by-side diff with word-level emphasis |
@@ -31,7 +32,7 @@ is inner and may change between versions. See [Styling views](../styles/index.md
 
 ## Text kinds and text ops
 
-`text`, `md`, `code`, `ansi` and `math` are *text kinds*: their primary text is the `text` prop, and the
+`text`, `md`, `doc`, `code`, `ansi` and `math` are *text kinds*: their primary text is the `text` prop, and the
 `text` and `splice` ops of the protocol address it (so do `editor`, `input`, `shimmer` and `el`; see
 [Inputs](input.md), [Motion](motion.md) and [`el`](el.md)). `shell`, `diff` and `rows` are not text kinds.
 
@@ -523,6 +524,124 @@ return { main = ui.col({ doc }) }
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-text-md.dark.png" srcset="../figures/elements-text-md.dark.png 2x" alt="An annotated ## Release heading, a warning callout, a task list with one checked item struck through, a table with high and low severity pills, inline math with a color swatch chip, and a highlighted Rust fence">
 <figcaption>With <code>stream</code> off. The fence's language label and Copy button appear on hover.</figcaption>
 </figure>
+
+## `doc`
+
+A Markdown document the user reads, selects, edits in place and comments on: a plan to review, a draft to
+approve. It draws in the same prose look as an `md` node where it sits (its text element is also `.sf-md`), and
+it is its own scroller once its box is height-bound (comment cards scroll with the text). Send it only when the
+`hello` reply's `kinds` lists `doc`.
+
+**Reading.** Without editing, the text is selectable like any surface text and the copy shortcut copies the
+selection; keys go to the program as usual.
+
+**Editing** (`edit: true`). A double click makes the text editable in place with Tern's rich Markdown editor,
+the caret at the double-clicked point (`.editing`, an `editing` event). While editing, the doc has the keyboard as
+a focused web page in a chat does: typing, arrows, ⌫, Enter, undo and redo, select all, copy, cut and paste (Tern's
+Paste pastes into it), IME composition and the editor's formatting chords. Escape ends the editing and never
+reaches the program; so does a press outside the doc. Tern's own chords (the palette, tabs) still work. The edits
+reach the program as `change` events carrying the whole new source, 300 ms after typing pauses and at once when
+editing ends.
+
+**Comments** (`comment: true`). A non-empty selection held still for 300 ms shows a small glass bubble above it
+with a Comment button. Comment opens a draft card in the margin at the selection's line with a focused field
+(Enter saves, ⇧Enter is a new line, Esc cancels) and tints the range while drafting. Saving sends a `comment`
+event; the draft stays, faded, until `comments` holds a comment with the same `quote` and `at`, which it then
+becomes. Each comment of `comments` tints its quote (`--ink-pen`, else `--warn`) and has a card in a 240 px margin
+on the doc's right, at the top of its quote's first line, pushed down 8 px past the card above it. Clicking a tint
+activates its card, clicking a card activates its tint (`.active` on both, the tint stronger); the active card
+keeps its line and the others make room. Clicking a card's note opens it in a field (Enter sends `comment` with
+the comment's id); its × (shown on hover) sends `uncomment`. A comment whose quote the text no longer holds is
+orphaned: its card comes first in the margin, dimmed (`.orphan`), and nothing is tinted.
+
+**Build it:** `tern.ui.node("doc", { text = src, edit = true, comment = true, comments = notes })`.
+
+| Prop | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `text` | string | `""` | The Markdown source (omp's dialect). A new `text` equal to what the doc shows is no change (the echo of its own `change`, so the caret and scroll hold); a different one replaces the text where it differs, keeping the caret and scroll as well as it can |
+| `edit` | bool | `false` | The user may edit: a double click starts editing at the point. Off, the doc is read-only (still selectable) and an editing under way ends |
+| `comment` | bool | `false` | A still, non-empty selection shows the Comment bubble |
+| `comments` | `[{id, quote, at?, note}]` | `[]` | The comments to draw: `id` a string, `quote` the commented text, `at` the UTF-16 offset of its first character in `text`, `note` the comment. The quote is found at `at` when `text` holds it there, else at its first occurrence, else the comment is orphaned |
+| `jump` | `{heading, n}` | none | Scrolls heading number `heading` (0-based, in document order, every level) to the top of the doc. `n` counts requests: each new `n` scrolls again |
+| `label` | string | `"Document"` | The text's accessible name |
+
+Offsets are UTF-16 code units, as everywhere on the wire.
+
+**Children:** none (ignored).
+
+**Events** (each with `sf` and `id`, the node's id):
+
+| Event | When |
+| --- | --- |
+| `{"ev":"change","id","text"}` | The user's edits: 300 ms after typing pauses, and at once when editing ends. `text` is the whole new source |
+| `{"ev":"editing","id","on"}` | Editing started (`on: true`) or ended |
+| `{"ev":"comment","id","quote","at","note"}` | A new comment on a selection: `quote` is its source text, `at` its UTF-16 offset in the source the user saw (edits before it are sent first) |
+| `{"ev":"comment","id","comment","note"}` | The note of comment `comment` (an id from `comments`) edited |
+| `{"ev":"uncomment","id","comment"}` | Comment `comment` deleted |
+
+**Keyboard** (while editing):
+
+| Key | Does |
+| --- | --- |
+| Typing, ⌫, ⌦, Enter, Tab, arrows | Edit and move as in Tern's Markdown editor (Enter continues a list, Tab nests an item) |
+| Undo, Redo (⌘Z, ⇧⌘Z) | Undo and redo the doc's edits |
+| ⌘C, ⌘X, ⌘V, ⌘A | Copy, cut, paste, select all |
+| ⌘B, ⌘I, … | The editor's formatting chords |
+| Esc | Ends editing (the program does not see it) |
+
+In a card's field: Enter saves, ⇧Enter is a new line, Esc cancels.
+
+**Styling:**
+
+```html
+<div class="sf sf-doc editing margin" data-id="…" data-role="…">
+	<div class="sf-doc-scroll">
+		<div class="sf-doc-text sf-md" role="document" aria-label="Document">
+			<div class="md">…the editor's Markdown DOM…</div>
+		</div>
+		<div class="sf-doc-hls"><div class="sf-doc-hl active"></div><div class="sf-doc-hl"></div></div>
+		<div class="sf-doc-over"><div class="sf-doc-sel"></div><div class="sf-doc-caret on"></div></div>
+		<div class="sf-doc-margin" role="complementary" aria-label="Comments">
+			<div class="sf-doc-card active" data-id="c1">
+				<div class="sf-doc-note">Why not reuse the cache?</div>
+				<button class="sf-doc-del" aria-label="Delete comment">×</button>
+			</div>
+			<div class="sf-doc-card draft"><textarea class="sf-doc-field" aria-label="Comment"></textarea>…</div>
+		</div>
+	</div>
+	<div class="sf-doc-bubble on"><button class="sf-doc-bubble-comment">Comment</button></div>
+</div>
+```
+
+| Target | Selector |
+| --- | --- |
+| The node, editing, with a margin | `.sf-doc`, `.sf-doc.editing`, `.sf-doc.margin` |
+| The scroller | `.sf-doc-scroll` |
+| The text (prose rules of `.sf-md` apply) | `.sf-doc-text`, `.sf-doc-text .md` |
+| Tints | `.sf-doc-hl`, `.sf-doc-hl.active` |
+| Caret, selection, IME composition | `.sf-doc-caret`, `.sf-doc-sel`, `.sf-doc-preedit` |
+| The margin and its cards | `.sf-doc-margin`, `.sf-doc-card`, `.active`, `.orphan`, `.draft`, `.saved` (a sent draft) |
+| A card's note, field and × | `.sf-doc-note`, `.sf-doc-field`, `.sf-doc-del` |
+| The Comment bubble | `.sf-doc-bubble`, `.sf-doc-bubble.on`, `.sf-doc-bubble-comment` |
+
+Variables: `--sf-doc-ink` (the tint, `--ink-pen` else `--warn`), `--sf-doc-margin` (the margin's width, 240 px).
+Everything inside the node is inner and may change. Under Reduce Motion the caret does not blink and cards move
+without easing.
+
+```lua
+local ui = tern.ui
+
+return {
+	main = ui.col({
+		ui.node("doc", {
+			text = state.plan,
+			edit = true,
+			comment = true,
+			comments = { { id = "c1", quote = "reuse the cache", at = 112, note = "Measure first" } },
+		}),
+	}),
+}
+```
 
 ## `code`
 

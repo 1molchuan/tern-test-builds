@@ -1,7 +1,8 @@
 /* Button groups (kinds/buttons.rs): `button` children restyled into one control. joined: one
-   ring, hairline dividers, outer corners only; split: an action and its menu part, a primary
-   pair sharing one gradient; toolbar: a soft well of bare 26px icon buttons. Each segment keeps
-   its own hover/press tint; nothing takes focus. */
+   ring, hairline dividers, outer corners only; split: an action and its menu part (a `button`, or
+   a `menu` node whose trigger draws as the part and whose popover hangs from it), a primary pair
+   sharing one gradient; toolbar: a soft well of bare 26px icon buttons. Each segment keeps its
+   own hover/press tint; nothing takes focus. */
 .sf-buttons {
 	flex: none;
 	display: inline-flex;
@@ -172,6 +173,67 @@
 		& > .sf-button[data-variant='primary']:hover:last-child:not(:first-child) {
 			background: var(--sf-seg-face), rgb(from var(--a2, var(--accent-fill)) r g b / 88%);
 		}
+
+		/* a `menu` as the menu part: the node stays the popover's box, its trigger is the chevron
+		   cell, drawn as a last `button` would be (open, it stays pressed) */
+		& > .sf-menu:last-child:not(:first-child) {
+			align-self: stretch;
+			border-radius: 0 var(--r-ctl) var(--r-ctl) 0;
+		}
+		& > .sf-menu:last-child:not(:first-child) > .sf-menu-trigger {
+			--sf-seg-face: var(--sf-grad-face, linear-gradient(transparent, transparent)) left center /
+				calc(100% - 1px) calc(100% - 2px) no-repeat;
+			width: 28px;
+			height: 100%;
+			min-height: 28px;
+			padding: 0;
+			border-radius: inherit;
+			color: var(--t3);
+			background: transparent;
+			box-shadow: inset 1px 0 0 var(--l2);
+			&:hover {
+				color: var(--t1);
+				background: var(--l2);
+			}
+			&:active {
+				transform: none;
+				background: var(--l3);
+			}
+			&.disabled,
+			&.disabled:hover {
+				opacity: 0.45;
+				background: transparent;
+			}
+		}
+		&[data-size='sm'] > .sf-menu:last-child:not(:first-child) > .sf-menu-trigger {
+			width: 22px;
+			min-height: 22px;
+		}
+		& > .sf-menu.open:last-child:not(:first-child) > .sf-menu-trigger {
+			color: var(--t1);
+			background: var(--l2);
+		}
+		/* a primary pair: the trigger holds the gradient's end, as a primary last `button` */
+		& > .sf-menu:last-child:not(:first-child) > .sf-menu-trigger[data-variant='primary'] {
+			color: var(--grad-ink);
+			background: var(--sf-seg-face), var(--a2, var(--accent-fill));
+			box-shadow: inset 1px 0 0 rgb(from var(--grad-ink, #fff) r g b / 28%);
+			&:hover {
+				background: var(--sf-seg-face), rgb(from var(--a2, var(--accent-fill)) r g b / 88%);
+			}
+			&.disabled,
+			&.disabled:hover {
+				opacity: 1;
+				color: rgb(from var(--grad-ink, #fff) r g b / 45%);
+				background: var(--sf-seg-face), var(--a2, var(--accent-fill));
+			}
+		}
+		& > .sf-menu.open:last-child:not(:first-child) > .sf-menu-trigger[data-variant='primary'] {
+			color: var(--grad-ink);
+			background:
+				linear-gradient(rgb(0 0 0 / 14%), rgb(0 0 0 / 14%)), var(--sf-seg-face),
+				var(--a2, var(--accent-fill));
+		}
 	}
 
 	/* ---------- toolbar: a soft well of bare icon buttons, `on` tinted accent */
@@ -233,11 +295,11 @@
 		}
 	}
 }
-.sf-still .sf-buttons > .sf-button {
+.sf-still .sf-buttons > :is(.sf-button, .sf-menu > .sf-menu-trigger) {
 	transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-	.sf-buttons > .sf-button {
+	.sf-buttons > :is(.sf-button, .sf-menu > .sf-menu-trigger) {
 		transition: none;
 	}
 }

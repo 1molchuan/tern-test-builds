@@ -2387,9 +2387,88 @@
 .sf-chat-spine .sf-row[data-role='omp.hub.activity.row'] > :first-child {
 	font-size: 11.5px;
 }
-/* plan review: the outline is a rail with a dot per heading */
+/* plan review: the outline is a rail with a dot per heading; the decision dock is paper like the
+   input, in a hairline box */
 .sf-chat-spine .sf-list[data-role='omp.plan.toc'] {
 	font: 12.5px/1.3 var(--sans);
+}
+.sf-chat-spine
+	.sf-overlay[data-role='omp.overlay.planReview']:not(.ph)
+	.sf-ov-body
+	> .sf-col
+	> .sf-list[data-role='omp.plan.options'] {
+	border-radius: 12px;
+	background: none;
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+/* the newer dock: the same paper box round its 28px parts; Approve ▾ the raised button of the
+   style's actions, the model a bare chip like the composer's */
+.sf-chat-spine .sf-overlay[data-role='omp.overlay.planReview']:not(.ph) .sf-ov-body > .sf-col {
+	> .sf-row[data-role='omp.plan.dock'] {
+		--dock-pad: 8px;
+		gap: 6px;
+		border-radius: calc(var(--dock-pad) + 8px);
+		background: none;
+		box-shadow: inset 0 0 0 1px var(--l2);
+	}
+	> .sf-row[data-role='omp.overlay.hints'] {
+		padding: 0 12px;
+	}
+}
+.sf-chat-spine .sf-buttons[data-variant='split'][data-role='omp.plan.approve'] {
+	--r-ctl: 8px;
+	--a1: var(--l1);
+	--a2: var(--l1);
+	--grad-ink: var(--t1);
+	--sf-grad-face: linear-gradient(transparent, transparent);
+	background: none;
+	box-shadow: inset 0 0 0 1px var(--l3);
+	> .sf-button {
+		height: 28px;
+		padding: 0 8px 0 10px;
+		font: 500 12px/1 var(--sans);
+	}
+	> .sf-menu:last-child:not(:first-child) > .sf-menu-trigger {
+		width: 28px;
+		min-height: 28px;
+		padding: 0;
+	}
+	> .sf-menu:last-child:not(:first-child) > .sf-menu-trigger[data-variant='primary'] {
+		box-shadow: inset 1px 0 0 var(--l3);
+	}
+	/* the tint deepens a step under the pointer and while the options show */
+	> .sf-button[data-variant='primary']:hover,
+	> .sf-menu:last-child:not(:first-child) > .sf-menu-trigger[data-variant='primary']:hover,
+	> .sf-menu.open:last-child:not(:first-child) > .sf-menu-trigger[data-variant='primary'] {
+		background: var(--l2);
+	}
+	.sf-kbd .kbd {
+		color: var(--t3);
+		background: none;
+		box-shadow: inset 0 0 0 1px var(--l3);
+	}
+}
+.sf-chat-spine .sf-menu[data-role='omp.plan.model'] {
+	> .sf-menu-trigger {
+		height: 26px;
+		gap: 6px;
+		padding: 0 6px 0 8px;
+		border-radius: 7px;
+		font: 12px/1 var(--sans);
+		color: var(--t2);
+		background: none;
+		&:hover {
+			color: var(--t1);
+			background: var(--l1);
+		}
+	}
+	&.open > .sf-menu-trigger {
+		color: var(--t1);
+		background: var(--l1);
+	}
+	.sf-menu-caret {
+		color: var(--t4);
+	}
 }
 .sf-chat-spine .sf-list[data-role='omp.plan.toc'] .sf-item {
 	position: relative;
@@ -2568,8 +2647,8 @@
 }
 
 /* ---------- apps: git, ps, cleanse */
-/* segmented modes become quiet tabs with the accent underline */
-.sf-chat-spine .sf-tabs[data-role='omp.app.seg'] {
+/* segmented modes (and plan review's model picker) become quiet tabs with the accent underline */
+.sf-chat-spine .sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy']) {
 	height: 26px;
 	padding: 0;
 	gap: 2px;
@@ -2577,17 +2656,22 @@
 	background: none;
 	box-shadow: none;
 }
-.sf-chat-spine .sf-tabs[data-role='omp.app.seg'] .sf-tab {
+.sf-chat-spine .sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy']) .sf-tab {
 	height: 26px;
 	padding: 0 8px;
 	border-radius: 7px 7px 0 0;
 	font: 500 12px/1 var(--sans);
 }
-.sf-chat-spine .sf-tabs[data-role='omp.app.seg'] .sf-tab:hover {
+.sf-chat-spine
+	.sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy'])
+	.sf-tab:hover {
 	background: var(--l1);
 }
-.sf-chat-spine .sf-tabs[data-role='omp.app.seg'] .sf-tab.on,
-[data-theme='dark'] .sf-chat-spine .sf-tabs[data-role='omp.app.seg'] .sf-tab.on {
+.sf-chat-spine .sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy']) .sf-tab.on,
+[data-theme='dark']
+	.sf-chat-spine
+	.sf-tabs:is([data-role='omp.app.seg'], [data-role='omp.plan.strategy'])
+	.sf-tab.on {
 	color: var(--t1);
 	background: none;
 	box-shadow: inset 0 -1px 0 var(--accent);

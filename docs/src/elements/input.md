@@ -1940,19 +1940,21 @@ The common props work too: `title`, `aria`, `tone`, and the flex props.
 | `variant` | Look | Use |
 | --- | --- | --- |
 | `joined` | One `--l2` hairline ring and 8px outer corners around all children, `--l2` hairline dividers between them; children lose their own ring and inner corners. `on` children tint `--accent` 12%, `danger` ones `--bad` 7%, `primary` ones keep the gradient | Related actions (Undo/Redo), steppers (← Today →), a view switch of `on` toggles |
-| `split` | `joined` for two children: the action, then a 28px (22px at `sm`) menu part, drawn `--t3`, usually an icon-only `chev` button. Two `primary` children read as one pill: the gradient runs across the action and the menu part holds its end color, split by a 28% `--grad-ink` hairline | An action with options: Deploy ▾, Run ▾ |
+| `split` | `joined` for two children: the action, then a 28px (22px at `sm`) menu part, drawn `--t3`: an icon-only `chev` button, or a [`menu`](lists.md#menu) node (its trigger draws as the part and its menu opens from it, so the options need no program round trip). Two `primary` children (a `menu` with `trigger = "primary"` counts) read as one pill: the gradient runs across the action and the menu part holds its end color, split by a 28% `--grad-ink` hairline | An action with options: Deploy ▾, Run ▾ |
 | `toolbar` | A soft well (`--t1` at 5%, 10px corners, 3px padding) holding bare buttons 4px apart: 26px square icon buttons (22px at `sm`), `--t3` icons, hover `--l2`; `on` buttons draw `--accent` on a 14% accent tint | A pane's tool strip: outline, find, preview, more |
 
 Each segment has its own hover and press tint (presses tint instead of
 scaling, so neighbours stay put); disabled segments draw at 45% opacity (40%
 in a toolbar), busy ones show the button's spinner.
 
-**Children:** `button` nodes, in order. Other kinds are drawn in the row but
-not restyled.
+**Children:** `button` nodes, in order; a `split` group's last child may be a
+[`menu`](lists.md#menu) instead. Other kinds are drawn in the row but not
+restyled.
 
 **Events:** none of its own. Each child sends its `action` as a lone
 [`button`](#button) does (`{ ev = "action", id = "<the button's id>", act = … }`);
-disabled and busy children send nothing.
+disabled and busy children send nothing. A `menu` part sends the `menu`
+kind's `toggle` and `action` events.
 
 **Keyboard:** the group and its buttons never take focus. Your program owns
 the keys: show them with a child's `keys` (the tooltip lists them) and drive
@@ -1979,7 +1981,7 @@ the state with props (`on` for the active toggle, `busy` while working,
 | Variant / size | `.sf-buttons[data-variant='split']`, `[data-size='sm']` |
 | A segment | `.sf-buttons > .sf-button` |
 | A pressed segment | `.sf-buttons > .sf-button.on` |
-| The split menu part | `.sf-buttons[data-variant='split'] > .sf-button:last-child` |
+| The split menu part | `.sf-buttons[data-variant='split'] > .sf-button:last-child`, or `> .sf-menu:last-child > .sf-menu-trigger` for a `menu` |
 
 ## `field`
 

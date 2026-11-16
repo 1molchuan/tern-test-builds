@@ -3148,6 +3148,21 @@ impl View {
 		kinds::web::blur(&mut st, ui, &rc)
 	}
 
+	/// Whether one of the view's `doc` nodes is being edited with focus in
+	/// it ([`kinds::doc`]): the keys that reach the host are its own, never
+	/// the program's, until Escape ([`View::leave_doc`]) or a press outside
+	/// ends the editing.
+	pub fn doc_editing<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		kinds::doc::editing(&self.st.borrow(), ui)
+	}
+
+	/// Ends editing in the view's `doc` nodes (Escape): their edits go to
+	/// the program, focus goes back where it was before; whether one was
+	/// editing.
+	pub fn leave_doc<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+		kinds::doc::leave_all(&mut self.st.borrow_mut(), ui)
+	}
+
 	/// Whether a popover the view draws over the pane is open (a HUD todo
 	/// list's), which Escape ([`View::dismiss`]) or input outside it closes.
 	pub fn popover_open<A: 'static>(&self, ui: &Ui<A>) -> bool {

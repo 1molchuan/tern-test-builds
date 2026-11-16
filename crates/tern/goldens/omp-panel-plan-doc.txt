@@ -1,0 +1,5 @@
+# Plan review with the editable plan (`doc`): the plan's prose, two comments tinted in it with their cards in the right margin beside their lines, and the dock's Refine ▾ split button with Save and Cancel.
+ready
+surface-play "goldens/fixtures/omp-panel-plan-doc.jsonl" until 1
+freeze-anims
+shot omp-panel-plan-doc

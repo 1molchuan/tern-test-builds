@@ -1198,6 +1198,22 @@ impl Views {
 		left
 	}
 
+	/// Whether a `doc` one of the views shows is being edited with the
+	/// keyboard ([`View::doc_editing`]).
+	pub fn doc_editing(&self, ui: &Ui<Tern>) -> bool {
+		self.mounted.iter().any(|m| m.view.doc_editing(ui))
+	}
+
+	/// Ends editing in the views' `doc`s ([`View::leave_doc`]); whether one
+	/// was editing.
+	pub fn leave_doc(&mut self, ui: &mut Ui<Tern>) -> bool {
+		let mut left = false;
+		for m in &mut self.mounted {
+			left |= m.view.leave_doc(ui);
+		}
+		left
+	}
+
 	/// Shows surface `key`'s view what became of its run `id`
 	/// ([`View::ran`]); false when the surface has no view.
 	pub fn ran(&mut self, ui: &mut Ui<Tern>, key: SurfaceId, id: RunId, ran: Ran<'_>) -> bool {
@@ -1741,6 +1757,33 @@ pub fn leave_web(app: &mut Tern) -> bool {
 	let left = stage
 		.surfaces_mut(id)
 		.is_some_and(|(_, views)| views.blur_web(ui));
+	if left {
+		app.render();
+	}
+	left
+}
+
+/// Whether a `doc` in the focused pane's surfaces is being edited (a
+/// double click into an omp plan): the keys that reach the window are its
+/// own, not the program's, until Escape ([`leave_doc`]) or a press outside
+/// ends the editing.
+pub fn doc_editing(app: &Tern) -> bool {
+	app.session
+		.focus_id()
+		.and_then(|id| app.stage.surfaces(id))
+		.is_some_and(|views| views.doc_editing(&app.ui))
+}
+
+/// Escape ends editing in the focused pane's `doc`, focus going back to the
+/// pane; whether one was editing.
+pub fn leave_doc(app: &mut Tern) -> bool {
+	let Some(id) = app.session.focus_id() else {
+		return false;
+	};
+	let Tern { ui, stage, .. } = app;
+	let left = stage
+		.surfaces_mut(id)
+		.is_some_and(|(_, views)| views.leave_doc(ui));
 	if left {
 		app.render();
 	}

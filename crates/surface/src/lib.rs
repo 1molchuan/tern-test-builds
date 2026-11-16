@@ -130,6 +130,7 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("surface.css", "../styles/surface.css"),
 	sheet!("surface-crash.css", "../styles/crash.css"),
 	sheet!("surface-content.css", "../styles/content.css"),
+	sheet!("surface-doc.css", "../styles/doc.css"),
 	sheet!("surface-data.css", "../styles/data.css"),
 	sheet!("surface-list.css", "../styles/list.css"),
 	sheet!("surface-input.css", "../styles/input.css"),

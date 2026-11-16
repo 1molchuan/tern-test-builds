@@ -2055,9 +2055,17 @@ impl Command {
 				select_all(app);
 				return;
 			},
-			// The grid's or document's selection, else the composer's.
+			// A surface `doc` being edited copies its own selection, else
+			// the grid's or document's selection, else the composer's.
 			Self::Copy => {
-				let copied = s.focus_id().is_some_and(|id| super::keys::copy(app, id));
+				if super::surface::doc_editing(app) {
+					stencil_ui::Ui::handle_input(
+						app,
+						stencil_ui::InputEvent::Command(stencil_ui::EditCommand::Copy),
+					);
+					return;
+				}
+				let copied = app.session.focus_id().is_some_and(|id| super::keys::copy(app, id));
 				if !copied {
 					super::composer::run(app, stencil_ui::EditCommand::Copy);
 				}

@@ -1,0 +1,1618 @@
+//! `doc` (`docs/src/elements/text.md`): a rich Markdown document the user
+//! reads, selects, edits in place and comments on.
+//!
+//! The text is drawn by the rich Markdown editor
+//! ([`stencil_markdown::edit::Editor`], plain node views: formulas and
+//! diagrams as their source, code unhighlighted) in the `md` kind's prose
+//! look (`div.sf-doc-text` is also `.sf-md`, so the rules styling an `md`
+//! where the node sits style it alike).
+//!
+//! **Reading.** Not editing, the editor's root is a plain element: its text
+//! takes the document selection as any surface text does (the host's Copy
+//! copies it) and keys stay the program's.
+//!
+//! **Editing** (`edit`). A double click makes the root an edit context
+//! with the caret at the point (`.editing`, an `editing` event) and gives
+//! it the keyboard: typing, IME composition, the editor's keymap, undo and
+//! redo ([`history`]), paste and copy all reach it. The caret and the
+//! selection are drawn in `div.sf-doc-over` from the editor's geometry, the
+//! composition as `span.sf-doc-preedit` at the caret. Esc (which never
+//! reaches the program) or focus leaving the node ends it, focus going back
+//! where it was before the double click. Edits go to the program as
+//! `change` events with the whole source, [`PAUSE_MS`] after typing pauses
+//! and at once when editing ends; a `text` equal to what the doc shows (or
+//! last sent: the echo of an older change) is no change, another one
+//! replaces the text where it differs, the selection mapped through.
+//!
+//! **Comments** (`comment`, `comments`). A non-empty selection held still
+//! [`STILL_MS`] shows `div.sf-doc-bubble` above it; its Comment button opens
+//! a draft card with a field (Enter saves as a `comment` event, ⇧Enter is a
+//! newline, Esc cancels) that stays, faded, until `comments` holds its quote
+//! at its offset. Each comment's quote is found in the text
+//! ([`margin::anchor`]) and tinted (`div.sf-doc-hl`), its card
+//! (`div.sf-doc-card`) in the margin at the quote's first line, pushed down
+//! past the card before it ([`margin::stack`]; the active card keeps its line).
+//! A comment whose quote is gone is orphaned: its card first, `.orphan`, no
+//! tint. Clicking a tint or a card makes that comment active (`.active` on
+//! both); a card's note opens in a field to edit (Enter sends `comment` with
+//! its id), its × sends `uncomment`.
+//!
+//! **Jump.** `jump: {heading, n}` scrolls heading `heading` (document order,
+//! every level) to the top of the doc's scroller, once per new `n`.
+//!
+//! Offsets on the wire are UTF-16 code units; the editor's are UTF-8 bytes
+//! of the source ([`Editor::offset_of`], [`Editor::pos_of`] map them to tree
+//! positions).
+//!
+//! DOM: `div.sf.sf-doc[.editing][.margin] > [div.sf-doc-scroll >
+//! [div.sf-doc-text.sf-md(role=document) > div.md (the editor),
+//! div.sf-doc-hls > div.sf-doc-hl[.active]…, div.sf-doc-over >
+//! [div.sf-doc-sel…, div.sf-doc-caret, span.sf-doc-preedit?],
+//! div.sf-doc-margin >
+//! div.sf-doc-card[data-id][.active][.orphan][.draft][.saved]
+//! > [div.sf-doc-note | textarea.sf-doc-field, button.sf-doc-del]],
+//! div.sf-doc-bubble[.on] > button.sf-doc-bubble-comment]`.
+
+mod history;
+mod margin;
+
+use std::{cell::RefCell, ops::Range, rc::Rc};
+
+use serde_json::{Value, json};
+use stencil_markdown::edit::{Editor, EditorEvent, NodeType, view::PlainViews};
+use stencil_term::Node;
+use stencil_ui::{
+	BeforeInput, EditCommand, Event, EventKind, HasUi, Key, NodeId, PointerButton, ScrollBehavior,
+	ScrollBlock, Tag, TimerId, Ui,
+	css::{Length, Property as P},
+	gfx,
+};
+
+use self::history::{History, Snap};
+use crate::{
+	kinds::editing::byte_to_utf16,
+	props::Props,
+	view::{Cx, FitWhen, Mounted, Pass, State},
+};
+
+/// How long typing pauses before its `change` goes (ms of document time).
+pub const PAUSE_MS: f64 = 300.0;
+/// How long a selection holds still before the Comment bubble shows (ms).
+pub const STILL_MS: f64 = 300.0;
+/// The gap between margin cards (px).
+const GAP: f32 = 8.0;
+/// The gap between the bubble and the line it is over (px).
+const BUBBLE_GAP: f32 = 6.0;
+/// The card key of the draft (comment ids come from the program).
+const DRAFT: &str = "\u{0}draft";
+
+/// A drawn `doc` node's state.
+#[derive(Default)]
+pub struct Doc {
+	/// Everything, once built.
+	live: Option<Live>,
+}
+
+/// A comment of the `comments` prop.
+#[derive(Clone, Debug, PartialEq)]
+struct Comment {
+	/// Its id.
+	id:    String,
+	/// The text it is on.
+	quote: String,
+	/// The UTF-16 offset of `quote` in the text, if known.
+	at:    Option<usize>,
+	/// Its note.
+	note:  String,
+}
+
+/// A comment being written on a selection.
+struct Draft {
+	/// The selected text.
+	quote: String,
+	/// Its UTF-16 offset in the source the user saw.
+	at:    usize,
+	/// The note sent (`comment` event), waiting for `comments` to hold it.
+	sent:  Option<String>,
+}
+
+/// What a card shows.
+#[derive(Clone, Debug, PartialEq)]
+enum Face {
+	/// A note, with its ×.
+	Note(String),
+	/// A field (a draft's, or a note being edited) holding this text, with
+	/// its ×.
+	Field(String),
+	/// A sent draft's note, faded, nothing to act on.
+	Sent(String),
+}
+
+/// One drawn card.
+struct Card {
+	/// The comment id, or [`DRAFT`].
+	key:  String,
+	/// Its element.
+	el:   NodeId,
+	/// What it shows (`None`: nothing yet).
+	face: Option<Face>,
+	/// The top drawn (px, the margin's).
+	top:  f32,
+}
+
+/// Absolutely placed boxes of one class (tints, selection rects), reused.
+#[derive(Default)]
+struct Boxes {
+	/// The elements, each with the rect (content px) and `.active` drawn.
+	els: Vec<(NodeId, [f32; 4], bool)>,
+}
+
+impl Boxes {
+	/// Draws `rects` (content px, each with `.active`) as `class` boxes in
+	/// `parent`, touching only what changed.
+	fn set<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		parent: NodeId,
+		class: &str,
+		rects: &[([f32; 4], bool)],
+	) {
+		while self.els.len() < rects.len() {
+			let el = ui.create(Tag::Div);
+			ui.add_class(el, class);
+			ui.append(parent, el);
+			self.els.push((el, [f32::NAN; 4], false));
+		}
+		for (el, ..) in self.els.drain(rects.len()..) {
+			ui.remove(el);
+		}
+		for ((el, drawn, on), (r, active)) in self.els.iter_mut().zip(rects) {
+			if drawn != r {
+				ui.style(*el)
+					.set(P::Left, r[0])
+					.set(P::Top, r[1])
+					.set(P::Width, r[2])
+					.set(P::Height, r[3]);
+				*drawn = *r;
+			}
+			if on != active {
+				ui.toggle_class(*el, "active", *active);
+				*on = *active;
+			}
+		}
+	}
+}
+
+/// Everything a built doc holds.
+struct Live {
+	/// The node id (events carry it).
+	id:       String,
+	/// The editor drawing the text.
+	editor:   Editor,
+	/// `div.sf-doc-scroll`.
+	scroll:   NodeId,
+	/// `div.sf-doc-text`.
+	text:     NodeId,
+	/// `div.sf-doc-hls`, also the origin of content px.
+	hls:      NodeId,
+	/// `div.sf-doc-over`.
+	over:     NodeId,
+	/// `div.sf-doc-caret`.
+	caret:    NodeId,
+	/// The composition's `span.sf-doc-preedit`, while one shows.
+	preedit:  Option<NodeId>,
+	/// `div.sf-doc-margin`.
+	margin:   NodeId,
+	/// `div.sf-doc-bubble`.
+	bubble:   NodeId,
+	/// `edit`.
+	edit:     bool,
+	/// `comment`.
+	comment:  bool,
+	/// The text is being edited.
+	editing:  bool,
+	/// The `text` prop last seen.
+	prop:     String,
+	/// The text the program has: the prop, or the last `change` sent.
+	sent:     String,
+	/// The editor's text when its changes were last taken (history's
+	/// "before").
+	before:   String,
+	/// Undo and redo.
+	history:  History,
+	/// `comments`.
+	comments: Vec<Comment>,
+	/// The comment being written.
+	draft:    Option<Draft>,
+	/// The active comment's id ([`DRAFT`] for the draft).
+	active:   Option<String>,
+	/// The comment whose note is open in a field.
+	noting:   Option<String>,
+	/// The drawn cards.
+	cards:    Vec<Card>,
+	/// The tints.
+	tints:    Boxes,
+	/// Each tint's comment key and rect (content px), for clicks.
+	hits:     Vec<(String, [f32; 4])>,
+	/// The selection rects.
+	sels:     Boxes,
+	/// The source range the bubble offers to comment on.
+	offer:    Option<Range<usize>>,
+	/// The last `jump.n` acted on.
+	jump:     Option<f64>,
+	/// The heading to bring to the top at the next fit.
+	jump_due: Option<usize>,
+	/// The pending `change`'s timer.
+	pause:    Option<TimerId>,
+	/// The bubble's timer.
+	still:    Option<TimerId>,
+	/// A drag is selecting in the editor.
+	drag:     bool,
+	/// Where focus was before editing (or a card's field) took it.
+	restore:  Option<NodeId>,
+	/// The text area's min-height drawn (px: the cards' extent).
+	reach:    f32,
+}
+
+/// Builds or patches a `doc` node.
+pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
+	if pass.first {
+		build(cx, node, m);
+	}
+	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
+	if !pass.props {
+		return;
+	}
+	let el = m.el;
+	let p = Props(node.props());
+	let Some(live) = m.state::<Doc>().live.as_mut() else {
+		return;
+	};
+	let ui = &mut *cx.ui;
+	let mut out = Vec::new();
+	live.edit = p.flag("edit");
+	live.comment = p.flag("comment");
+	if !live.edit {
+		out.extend(leave(ui, live, el, true));
+	}
+	if !live.comment {
+		hide_bubble(ui, live);
+	}
+	let label = p.str("label").unwrap_or("Document");
+	ui.set_attr(live.text, "aria-label", label.to_owned());
+	read_prop(ui, live, node.text());
+	live.comments = comments(p.arr("comments"));
+	settle_comments(live);
+	if let Some(jump) = p.obj("jump")
+		&& let Some(n) = jump.num("n")
+		&& live.jump != Some(n)
+	{
+		live.jump = Some(n);
+		live.jump_due = jump.count("heading");
+	}
+	draw_cards(ui, live, el);
+	for ev in out {
+		cx.event(ev);
+	}
+}
+
+/// Lays out the tints, the margin, the caret and the bubble, and runs a
+/// pending `jump` (layout is up to date).
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+	let el = m.el;
+	let Some(live) = m.state::<Doc>().live.as_mut() else {
+		return;
+	};
+	if let Some(heading) = live.jump_due.take() {
+		jump(cx.ui, live, heading);
+	}
+	relayout(cx.ui, live, el);
+}
+
+/// The node is going: its pending `change` (and the end of editing) goes
+/// to the program, its timers stop.
+pub fn unmount<A: 'static>(ui: &mut Ui<A>, st: &mut State, m: &mut Mounted) {
+	let el = m.el;
+	let Some(live) = m.state::<Doc>().live.as_mut() else {
+		return;
+	};
+	let mut out = leave(ui, live, el, false);
+	out.extend(flush(ui, live));
+	for timer in [live.still.take(), live.pause.take()].into_iter().flatten() {
+		ui.cancel_timer(timer);
+	}
+	for ev in out {
+		st.event(ev);
+	}
+}
+
+/// Whether a `doc` of `st` is being edited with focus inside it: its keys
+/// are its own, never the program's.
+pub fn editing<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
+	let focus = ui.focused();
+	st.nodes.values().any(|m| {
+		m.get::<Doc>()
+			.and_then(|d| d.live.as_ref())
+			.is_some_and(|live| live.editing && focus.is_some_and(|f| within(ui, f, m.el)))
+	})
+}
+
+/// Ends editing in every `doc` of `st` (Escape), focus going back where it
+/// was; whether one was editing.
+pub fn leave_all<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
+	let mut out = Vec::new();
+	for m in st.nodes.values_mut() {
+		let el = m.el;
+		if let Some(live) = m
+			.state
+			.as_mut()
+			.and_then(|s| s.downcast_mut::<Doc>())
+			.and_then(|d| d.live.as_mut())
+			&& live.editing
+		{
+			out.extend(leave(ui, live, el, true));
+		}
+	}
+	let left = !out.is_empty();
+	emit(st, ui, out);
+	left
+}
+
+// ---------------------------------------------------------------------------
+// Building
+
+/// Creates the DOM, the editor and the handlers.
+fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let ui = &mut *cx.ui;
+	let el = m.el;
+	let div = |ui: &mut Ui<A>, parent: NodeId, class: &str| {
+		let d = ui.create(Tag::Div);
+		ui.add_class(d, class);
+		ui.append(parent, d);
+		d
+	};
+	// It scrolls its own bound (a `max.h` cuts nothing, surface.css).
+	ui.add_class(el, "scroll");
+	let scroll = div(ui, el, "sf-doc-scroll");
+	let text = div(ui, scroll, "sf-doc-text");
+	ui.add_class(text, "sf-md");
+	ui.set_attr(text, "role", "document");
+	let hls = div(ui, scroll, "sf-doc-hls");
+	ui.set_attr(hls, "aria-hidden", "true");
+	let over = div(ui, scroll, "sf-doc-over");
+	ui.set_attr(over, "aria-hidden", "true");
+	let caret = div(ui, over, "sf-doc-caret");
+	let margin = div(ui, scroll, "sf-doc-margin");
+	ui.set_attr(margin, "role", "complementary");
+	ui.set_attr(margin, "aria-label", "Comments");
+	let bubble = div(ui, el, "sf-doc-bubble");
+	let button = ui.create(Tag::Button);
+	ui.add_class(button, "sf-doc-bubble-comment");
+	ui.set_attr(button, "type", "button");
+	ui.set_text(button, "Comment");
+	ui.append(bubble, button);
+	let src = node.text();
+	let mut editor = Editor::mount(ui, text, src, &mut PlainViews);
+	// Read-only until a double click: a plain element the document
+	// selection runs through, never the keyboard's.
+	editor.set_editable(ui, false);
+	ui.set_edit_context(editor.root(), None);
+	let root = editor.root();
+	m.state::<Doc>().live = Some(Live {
+		id: node.id().to_owned(),
+		editor,
+		scroll,
+		text,
+		hls,
+		over,
+		caret,
+		preedit: None,
+		margin,
+		bubble,
+		edit: false,
+		comment: false,
+		editing: false,
+		prop: src.to_owned(),
+		sent: src.to_owned(),
+		before: src.to_owned(),
+		history: History::default(),
+		comments: Vec::new(),
+		draft: None,
+		active: None,
+		noting: None,
+		cards: Vec::new(),
+		tints: Boxes::default(),
+		hits: Vec::new(),
+		sels: Boxes::default(),
+		offer: None,
+		jump: None,
+		jump_due: None,
+		pause: None,
+		still: None,
+		drag: false,
+		restore: None,
+		reach: 0.0,
+	});
+	let id = node.id().to_owned();
+	let rc = Rc::clone(cx.rc);
+	macro_rules! on {
+		($el:expr, $kind:expr, $f:path) => {{
+			let (id, rc) = (id.clone(), Rc::clone(&rc));
+			cx.on($el, $kind, move |st, ui, ev| $f(st, ui, ev, &id, &rc));
+		}};
+	}
+	on!(el, EventKind::PointerDown, press);
+	on!(el, EventKind::PointerMove, pointer_move);
+	on!(el, EventKind::PointerUp, release);
+	on!(el, EventKind::DblClick, dblclick);
+	on!(el, EventKind::Click, click);
+	on!(el, EventKind::KeyDown, keydown);
+	on!(root, EventKind::BeforeInput, before_input);
+	on!(root, EventKind::Blur, blur);
+	on!(scroll, EventKind::Scroll, scrolled);
+}
+
+/// The comments of a `comments` prop.
+fn comments(values: &[Value]) -> Vec<Comment> {
+	values
+		.iter()
+		.filter_map(|v| {
+			let p = Props(v.as_object()?);
+			Some(Comment {
+				id:    p.str("id")?.to_owned(),
+				quote: p.str("quote").unwrap_or_default().to_owned(),
+				at:    p.count("at"),
+				note:  p.str("note").unwrap_or_default().to_owned(),
+			})
+		})
+		.collect()
+}
+
+/// After `comments` changed: a sent draft the program now holds becomes
+/// that comment (active), and an active or open comment that is gone lets
+/// go.
+fn settle_comments(live: &mut Live) {
+	if let Some(d) = &live.draft
+		&& d.sent.is_some()
+		&& let Some(c) = live
+			.comments
+			.iter()
+			.find(|c| c.quote == d.quote && c.at == Some(d.at))
+	{
+		if live.active.as_deref() == Some(DRAFT) {
+			live.active = Some(c.id.clone());
+		}
+		live.draft = None;
+	}
+	let has = |id: &Option<String>| {
+		id.as_deref()
+			.is_some_and(|id| id == DRAFT || live.comments.iter().any(|c| c.id == id))
+	};
+	if !has(&live.active) {
+		live.active = None;
+	}
+	if !has(&live.noting) {
+		live.noting = None;
+	}
+}
+
+/// Takes a new `text` prop: unless it is what the doc shows or what it last
+/// sent (the echo of an older change), it replaces the text where it
+/// differs.
+fn read_prop<A: 'static>(ui: &mut Ui<A>, live: &mut Live, text: &str) {
+	if text == live.prop {
+		return;
+	}
+	live.prop = text.to_owned();
+	if text == live.editor.text() {
+		live.sent = text.to_owned();
+		return;
+	}
+	if text == live.sent {
+		return;
+	}
+	live.sent = text.to_owned();
+	replace(ui, live, text, None);
+	live.history.clear();
+}
+
+/// Replaces the editor's text with `text` where they differ, the selection
+/// mapped through (or `sel`, source offsets in `text`).
+fn replace<A: 'static>(ui: &mut Ui<A>, live: &mut Live, text: &str, sel: Option<(usize, usize)>) {
+	let (range, len) = splice(live.editor.text(), text);
+	live
+		.editor
+		.read_text(ui, &[(range, len)], text, sel, &mut PlainViews);
+	// An outside change reports no text change; the selection is redrawn.
+	live.editor.take_events();
+	live.before = text.to_owned();
+}
+
+/// The one edit turning `old` into `new`: the bytes between their common
+/// prefix and suffix, and the length replacing them.
+fn splice(old: &str, new: &str) -> (Range<usize>, usize) {
+	let (a, b) = (old.as_bytes(), new.as_bytes());
+	let mut pre = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+	while !old.is_char_boundary(pre) || !new.is_char_boundary(pre) {
+		pre -= 1;
+	}
+	let room = a.len().min(b.len()) - pre;
+	let mut suf = a
+		.iter()
+		.rev()
+		.zip(b.iter().rev())
+		.take(room)
+		.take_while(|(x, y)| x == y)
+		.count();
+	while !old.is_char_boundary(a.len() - suf) || !new.is_char_boundary(b.len() - suf) {
+		suf -= 1;
+	}
+	(pre..a.len() - suf, b.len() - suf - pre)
+}
+
+// ---------------------------------------------------------------------------
+// Editing
+
+/// Runs `f` on doc `id`'s state and its element, then queues the events it
+/// returns.
+fn with<A: 'static>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	id: &str,
+	f: impl FnOnce(&mut Ui<A>, &mut Live, NodeId) -> Vec<Value>,
+) {
+	let Some(m) = st.nodes.get_mut(id) else {
+		return;
+	};
+	let el = m.el;
+	let Some(live) = m
+		.state
+		.as_mut()
+		.and_then(|s| s.downcast_mut::<Doc>())
+		.and_then(|d| d.live.as_mut())
+	else {
+		return;
+	};
+	let out = f(ui, live, el);
+	emit(st, ui, out);
+}
+
+/// Queues events `out` for the program.
+fn emit<A: 'static>(st: &mut State, ui: &mut Ui<A>, out: Vec<Value>) {
+	if out.is_empty() {
+		return;
+	}
+	for ev in out {
+		st.event(ev);
+	}
+	st.dirty = true;
+	let now = ui.now;
+	ui.wake_at(now);
+}
+
+/// Runs `f` on doc `id` `ms` from now (document time).
+fn after<A: HasUi>(
+	ui: &mut Ui<A>,
+	rc: &Rc<RefCell<State>>,
+	id: &str,
+	ms: f64,
+	f: fn(&mut Ui<A>, &mut Live, NodeId) -> Vec<Value>,
+) -> TimerId {
+	let (rc, id) = (Rc::clone(rc), id.to_owned());
+	ui.after(ms, move |app: &mut A| {
+		if let Ok(mut st) = rc.try_borrow_mut() {
+			with(&mut st, app.ui(), &id, f);
+		}
+	})
+}
+
+/// Whether `node` is `root` or inside it.
+fn within<A: 'static>(ui: &Ui<A>, node: NodeId, root: NodeId) -> bool {
+	node == root || ui.ancestors(node).any(|a| a == root)
+}
+
+/// The `change` of the edits not sent yet, if any.
+fn flush<A: 'static>(ui: &mut Ui<A>, live: &mut Live) -> Option<Value> {
+	if let Some(timer) = live.pause.take() {
+		ui.cancel_timer(timer);
+	}
+	let text = live.editor.text();
+	if text == live.sent {
+		return None;
+	}
+	live.sent = text.to_owned();
+	Some(json!({ "ev": "change", "id": live.id, "text": text }))
+}
+
+/// Starts editing at viewport point (`x`, `y`).
+fn enter<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, x: f32, y: f32) -> Vec<Value> {
+	if live.editing || !live.edit {
+		return Vec::new();
+	}
+	let root = live.editor.root();
+	live.restore = ui.focused().filter(|&f| !within(ui, f, el));
+	ui.clear_selection();
+	hide_bubble(ui, live);
+	live.editing = true;
+	live.editor.set_editable(ui, true);
+	ui.toggle_class(el, "editing", true);
+	let (x, y) = clamp(ui, root, x, y);
+	live.editor.pointer_down(
+		ui,
+		x,
+		y,
+		PointerButton::Primary,
+		1,
+		stencil_ui::Modifiers::default(),
+		&mut PlainViews,
+	);
+	live.editor.pointer_up();
+	drain(ui, live);
+	ui.focus(root);
+	vec![json!({ "ev": "editing", "id": live.id, "on": true })]
+}
+
+/// Ends editing: the edits go, the root is a plain element again, and
+/// (`restore`) focus goes back where it was before editing.
+fn leave<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, restore: bool) -> Vec<Value> {
+	if !live.editing {
+		return Vec::new();
+	}
+	let mut out: Vec<Value> = flush(ui, live).into_iter().collect();
+	let root = live.editor.root();
+	let focused = ui.focused().is_some_and(|f| within(ui, f, el));
+	live.editing = false;
+	if live.drag {
+		live.drag = false;
+		live.editor.pointer_up();
+		ui.release_pointer_capture();
+	}
+	live.editor.set_editable(ui, false);
+	ui.set_edit_context(root, None);
+	ui.toggle_class(el, "editing", false);
+	hide_bubble(ui, live);
+	if let Some(p) = live.preedit.take()
+		&& ui.contains(p)
+	{
+		ui.remove(p);
+	}
+	live.sels.set(ui, live.over, "sf-doc-sel", &[]);
+	ui.toggle_class(live.caret, "on", false);
+	let back = live.restore.take();
+	if restore && focused {
+		match back.filter(|&b| ui.contains(b) && ui.is_attached(b)) {
+			Some(b) => ui.focus(b),
+			None => ui.blur(),
+		}
+	}
+	out.push(json!({ "ev": "editing", "id": live.id, "on": false }));
+	out
+}
+
+/// Point (`x`, `y`) moved inside the editor's column, as a press beside
+/// the text lands on the line there.
+fn clamp<A: 'static>(ui: &Ui<A>, root: NodeId, x: f32, y: f32) -> (f32, f32) {
+	let r = ui.rect_now(root);
+	let x = x.clamp(r.x + 1.0, (r.x + r.w - 1.0).max(r.x + 1.0));
+	let y = y.clamp(r.y + 1.0, (r.y + r.h - 1.0).max(r.y + 1.0));
+	(x, y)
+}
+
+/// What [`drain`] found.
+#[derive(Clone, Copy, Default)]
+struct Drained {
+	/// The text changed.
+	changed: bool,
+	/// The selection moved.
+	moved:   bool,
+}
+
+/// Takes the editor's events: a text change becomes a history step.
+fn drain<A: 'static>(ui: &Ui<A>, live: &mut Live) -> Drained {
+	let mut d = Drained::default();
+	let mut first = None;
+	for ev in live.editor.take_events() {
+		match ev {
+			EditorEvent::Changed(out) => {
+				first.get_or_insert((out.before, out.kind, out.break_group));
+				d.changed = true;
+			},
+			EditorEvent::SelectionChanged => d.moved = true,
+			_ => {},
+		}
+	}
+	if let Some((sel, kind, brk)) = first {
+		let before = std::mem::replace(&mut live.before, live.editor.text().to_owned());
+		live
+			.history
+			.record(Snap { text: before, sel }, kind, brk, ui.now);
+	} else if d.moved {
+		live.history.break_run();
+	}
+	d
+}
+
+/// After an edit or a selection move: the `change` waits for typing to
+/// pause, the bubble for the selection to hold still.
+fn follow<A: HasUi>(ui: &mut Ui<A>, rc: &Rc<RefCell<State>>, live: &mut Live, d: Drained) {
+	if d.changed {
+		if let Some(timer) = live.pause.take() {
+			ui.cancel_timer(timer);
+		}
+		live.pause = Some(after(ui, rc, &live.id, PAUSE_MS, |ui, live, _| {
+			live.pause = None;
+			flush(ui, live).into_iter().collect()
+		}));
+	}
+	if d.changed || d.moved {
+		hide_bubble(ui, live);
+		hold(ui, rc, live);
+	}
+}
+
+/// (Re)starts the bubble's wait for the selection to hold still.
+fn hold<A: HasUi>(ui: &mut Ui<A>, rc: &Rc<RefCell<State>>, live: &mut Live) {
+	if let Some(timer) = live.still.take() {
+		ui.cancel_timer(timer);
+	}
+	if !live.comment {
+		return;
+	}
+	live.still = Some(after(ui, rc, &live.id, STILL_MS, |ui, live, el| {
+		live.still = None;
+		if !live.drag {
+			live.offer = selected(ui, live);
+			place_bubble(ui, live, el);
+		}
+		Vec::new()
+	}));
+}
+
+/// Undo (`redo`: redo): the text goes back to the step's, with its
+/// selection.
+fn history<A: 'static>(ui: &mut Ui<A>, live: &mut Live, redo: bool) -> bool {
+	let current =
+		Snap { text: live.editor.text().to_owned(), sel: live.editor.selection_offsets() };
+	let Some(snap) = live.history.step(redo, current) else {
+		return false;
+	};
+	replace(ui, live, &snap.text, Some(snap.sel));
+	true
+}
+
+/// The source range of the selection, trimmed of whitespace; `None` when
+/// nothing (or only whitespace) is selected in the text.
+fn selected<A: 'static>(ui: &Ui<A>, live: &Live) -> Option<Range<usize>> {
+	let ed = &live.editor;
+	let (a, b) = if live.editing {
+		let sel = ed.state().selection;
+		(sel.from(), sel.to())
+	} else {
+		let sel = ui.input().selection()?;
+		let view = ed.view();
+		let a = view.pos_from_text(ui, sel.anchor)?;
+		let b = view.pos_from_text(ui, sel.focus)?;
+		(a.min(b), a.max(b))
+	};
+	if a >= b {
+		return None;
+	}
+	let text = ed.text();
+	let (mut from, mut to) = (ed.offset_of(a), ed.offset_of(b).min(text.len()));
+	while from < to && text[from..].starts_with(char::is_whitespace) {
+		from += text[from..].chars().next().map_or(1, char::len_utf8);
+	}
+	while to > from && text[..to].ends_with(char::is_whitespace) {
+		to -= text[..to].chars().next_back().map_or(1, char::len_utf8);
+	}
+	(from < to).then_some(from..to)
+}
+
+// ---------------------------------------------------------------------------
+// Handlers
+
+/// Classifies a press's target.
+enum Hit {
+	/// The bubble.
+	Bubble,
+	/// A card's field.
+	Field,
+	/// A card (or the margin).
+	Margin,
+	/// The text.
+	Text,
+}
+
+/// What `target` is in doc `live`.
+fn hit<A: 'static>(ui: &Ui<A>, live: &Live, target: NodeId) -> Hit {
+	if within(ui, target, live.bubble) {
+		Hit::Bubble
+	} else if within(ui, target, live.margin) {
+		if ui.closest(target, "textarea").is_some() {
+			Hit::Field
+		} else {
+			Hit::Margin
+		}
+	} else {
+		Hit::Text
+	}
+}
+
+/// A press: while editing, the editor's (caret, words, drags) and kept
+/// from the pane, which would take the keyboard back; a card's field takes
+/// focus; the bubble and the cards keep focus where it is.
+fn press<A: HasUi>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	ev: &mut Event,
+	id: &str,
+	rc: &Rc<RefCell<State>>,
+) {
+	with(st, ui, id, |ui, live, el| {
+		match hit(ui, live, ev.target) {
+			Hit::Bubble => {
+				ev.keep_focus();
+				ev.stop();
+				return Vec::new();
+			},
+			Hit::Field => {
+				ev.stop();
+				return Vec::new();
+			},
+			Hit::Margin => {
+				if live.editing {
+					ev.keep_focus();
+					ev.stop();
+				}
+				return Vec::new();
+			},
+			Hit::Text => {},
+		}
+		hide_bubble(ui, live);
+		if !live.editing {
+			return Vec::new();
+		}
+		ev.prevent();
+		ev.stop();
+		if !matches!(ev.button, PointerButton::Primary | PointerButton::Secondary) {
+			return Vec::new();
+		}
+		let (x, y) = clamp(ui, live.editor.root(), ev.x, ev.y);
+		live
+			.editor
+			.pointer_down(ui, x, y, ev.button, ev.clicks.max(1), ev.mods, &mut PlainViews);
+		let d = drain(ui, live);
+		if live.editor.dragging() {
+			live.drag = true;
+			ui.set_pointer_capture(el);
+		}
+		follow(ui, rc, live, d);
+		relayout(ui, live, el);
+		Vec::new()
+	});
+}
+
+/// A drag extends the editor's selection.
+fn pointer_move<A: HasUi>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	ev: &mut Event,
+	id: &str,
+	rc: &Rc<RefCell<State>>,
+) {
+	with(st, ui, id, |ui, live, el| {
+		if !live.drag {
+			return Vec::new();
+		}
+		ev.stop();
+		live.editor.pointer_move(ui, ev.x, ev.y, &mut PlainViews);
+		let d = drain(ui, live);
+		follow(ui, rc, live, d);
+		relayout(ui, live, el);
+		Vec::new()
+	});
+}
+
+/// The release: a drag ends; a selection held still from here offers the
+/// bubble.
+fn release<A: HasUi>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	ev: &mut Event,
+	id: &str,
+	rc: &Rc<RefCell<State>>,
+) {
+	with(st, ui, id, |ui, live, _| {
+		if live.drag {
+			live.drag = false;
+			live.editor.pointer_up();
+			ui.release_pointer_capture();
+			ev.stop();
+		}
+		if matches!(hit(ui, live, ev.target), Hit::Text) {
+			hold(ui, rc, live);
+		}
+		Vec::new()
+	});
+}
+
+/// A double click on the text starts editing there.
+fn dblclick<A: HasUi>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	ev: &mut Event,
+	id: &str,
+	_rc: &Rc<RefCell<State>>,
+) {
+	with(st, ui, id, |ui, live, el| {
+		if live.editing || !live.edit || !matches!(hit(ui, live, ev.target), Hit::Text) {
+			return Vec::new();
+		}
+		ev.prevent();
+		ev.stop();
+		let out = enter(ui, live, el, ev.x, ev.y);
+		relayout(ui, live, el);
+		out
+	});
+}
+
+/// Clicks on the bubble, the cards and the tints.
+fn click<A: HasUi>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	ev: &mut Event,
+	id: &str,
+	_rc: &Rc<RefCell<State>>,
+) {
+	with(st, ui, id, |ui, live, el| {
+		let target = ev.target;
+		let mut out = Vec::new();
+		match hit(ui, live, target) {
+			Hit::Bubble => {
+				if ui.closest(target, ".sf-doc-bubble-comment").is_some() {
+					out.extend(start_draft(ui, live, el));
+				}
+			},
+			Hit::Field => return out,
+			Hit::Margin => {
+				let Some(card) = ui.closest(target, ".sf-doc-card") else {
+					return out;
+				};
+				let Some(key) = live
+					.cards
+					.iter()
+					.find(|c| c.el == card)
+					.map(|c| c.key.clone())
+				else {
+					return out;
+				};
+				if ui.closest(target, ".sf-doc-del").is_some() {
+					if key == DRAFT {
+						close_field(ui, live, el, false);
+					} else {
+						out.push(json!({ "ev": "uncomment", "id": live.id, "comment": key }));
+					}
+				} else if key != DRAFT && ui.closest(target, ".sf-doc-note").is_some() {
+					live.active = Some(key.clone());
+					open_note(ui, live, el, &key);
+				} else {
+					live.active = Some(key);
+				}
+			},
+			Hit::Text => {
+				let (x, y) = to_content(ui, live, ev.x, ev.y);
+				let tint = live
+					.hits
+					.iter()
+					.find(|(_, r)| x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3])
+					.map(|(key, _)| key.clone());
+				if tint.is_none() && live.active.is_none() {
+					return out;
+				}
+				live.active = tint;
+				relayout(ui, live, el);
+				return out;
+			},
+		}
+		ev.stop();
+		relayout(ui, live, el);
+		out
+	});
+}
+
+/// Keys: a card field's Enter saves and Esc cancels; while editing, Esc
+/// ends it and the rest are the editor's.
+fn keydown<A: HasUi>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	ev: &mut Event,
+	id: &str,
+	rc: &Rc<RefCell<State>>,
+) {
+	let Some(press) = ev.key_press() else {
+		return;
+	};
+	with(st, ui, id, |ui, live, el| {
+		let plain = !press.mods.primary && !press.mods.secondary && !press.mods.alt;
+		if let Some(field) = ui.closest(ev.target, "textarea")
+			&& within(ui, field, live.margin)
+		{
+			let out = match press.key {
+				Key::Enter if plain && !press.mods.shift => {
+					let note = ui.node(field).input().value().trim().to_owned();
+					save_field(ui, live, el, note)
+				},
+				Key::Escape if plain && !press.mods.shift => {
+					close_field(ui, live, el, false);
+					Vec::new()
+				},
+				_ => return Vec::new(),
+			};
+			ev.prevent();
+			ev.stop();
+			relayout(ui, live, el);
+			return out;
+		}
+		if !live.editing || ev.target != live.editor.root() {
+			return Vec::new();
+		}
+		if press.key == Key::Escape && plain && !press.mods.shift {
+			ev.prevent();
+			ev.stop();
+			let out = leave(ui, live, el, true);
+			relayout(ui, live, el);
+			return out;
+		}
+		if live.editor.key_down(ui, &press, &mut PlainViews) {
+			ev.prevent();
+			ev.stop();
+		}
+		let d = drain(ui, live);
+		follow(ui, rc, live, d);
+		relayout(ui, live, el);
+		Vec::new()
+	});
+}
+
+/// Text input while editing: typing, composition, commands, paste; undo and
+/// redo are the doc's history.
+fn before_input<A: HasUi>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	ev: &mut Event,
+	id: &str,
+	rc: &Rc<RefCell<State>>,
+) {
+	let Some(input) = ev.before_input.take() else {
+		return;
+	};
+	with(st, ui, id, |ui, live, el| {
+		if !live.editing {
+			ev.before_input = Some(input);
+			return Vec::new();
+		}
+		let handled = match &input {
+			BeforeInput::Command(cmd @ (EditCommand::Undo | EditCommand::Redo)) => {
+				let changed = history(ui, live, *cmd == EditCommand::Redo);
+				let d = Drained { changed, moved: true };
+				follow(ui, rc, live, d);
+				true
+			},
+			BeforeInput::Paste(text) if text.is_empty() => true,
+			BeforeInput::Select { .. } => false,
+			_ => {
+				let handled = live.editor.before_input(ui, &input, &mut PlainViews);
+				let d = drain(ui, live);
+				follow(ui, rc, live, d);
+				handled
+			},
+		};
+		if handled {
+			ev.prevent();
+		} else {
+			ev.before_input = Some(input);
+		}
+		relayout(ui, live, el);
+		Vec::new()
+	});
+}
+
+/// The editor lost focus: unless it went to a part of the doc (a card's
+/// field), editing ends once focus has settled.
+fn blur<A: HasUi>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	_ev: &mut Event,
+	id: &str,
+	rc: &Rc<RefCell<State>>,
+) {
+	with(st, ui, id, |ui, live, _| {
+		if live.editing {
+			let _ = after(ui, rc, id, 0.0, |ui, live, el| {
+				let inside = ui.focused().is_some_and(|f| within(ui, f, el));
+				if live.editing && !inside {
+					let out = leave(ui, live, el, false);
+					relayout(ui, live, el);
+					return out;
+				}
+				Vec::new()
+			});
+		}
+		Vec::new()
+	});
+}
+
+/// The doc scrolled: the bubble follows its line.
+fn scrolled<A: HasUi>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	_ev: &mut Event,
+	id: &str,
+	_rc: &Rc<RefCell<State>>,
+) {
+	with(st, ui, id, |ui, live, el| {
+		place_bubble(ui, live, el);
+		Vec::new()
+	});
+}
+
+// ---------------------------------------------------------------------------
+// Comments
+
+/// The bubble's Comment: a draft on the offered range, its field focused.
+fn start_draft<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) -> Vec<Value> {
+	let Some(range) = live.offer.take() else {
+		return Vec::new();
+	};
+	// The offset is the program's once the edits before it are.
+	let out: Vec<Value> = flush(ui, live).into_iter().collect();
+	let text = live.editor.text();
+	let Some(quote) = text.get(range.clone()).map(str::to_owned) else {
+		return out;
+	};
+	let at = byte_to_utf16(text, range.start);
+	hide_bubble(ui, live);
+	live.noting = None;
+	live.draft = Some(Draft { quote, at, sent: None });
+	live.active = Some(DRAFT.to_owned());
+	draw_cards(ui, live, el);
+	focus_field(ui, live, el, DRAFT);
+	out
+}
+
+/// Opens comment `key`'s note in a field.
+fn open_note<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, key: &str) {
+	if live.draft.as_ref().is_some_and(|d| d.sent.is_none()) {
+		live.draft = None;
+	}
+	live.noting = Some(key.to_owned());
+	draw_cards(ui, live, el);
+	focus_field(ui, live, el, key);
+}
+
+/// Focuses card `key`'s field, remembering where focus was.
+fn focus_field<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, key: &str) {
+	let Some(card) = live.cards.iter().find(|c| c.key == key) else {
+		return;
+	};
+	let Some(&field) = ui
+		.children(card.el)
+		.iter()
+		.find(|&&c| ui.node(c).tag() == Some(Tag::Textarea))
+	else {
+		return;
+	};
+	if !live.editing && live.restore.is_none() {
+		live.restore = ui.focused().filter(|&f| !within(ui, f, el));
+	}
+	ui.focus(field);
+}
+
+/// Enter in a card's field: a draft's note goes as a new comment, an edited
+/// note as that comment's; an empty one cancels.
+fn save_field<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, note: String) -> Vec<Value> {
+	let mut out = Vec::new();
+	if note.is_empty() {
+		close_field(ui, live, el, false);
+		return out;
+	}
+	if let Some(key) = live.noting.take() {
+		out.push(json!({ "ev": "comment", "id": live.id, "comment": key, "note": note }));
+		if let Some(c) = live.comments.iter_mut().find(|c| c.id == key) {
+			c.note.clone_from(&note);
+		}
+	} else if let Some(d) = live.draft.as_mut().filter(|d| d.sent.is_none()) {
+		out.push(json!({
+			"ev": "comment",
+			"id": live.id,
+			"quote": d.quote,
+			"at": d.at,
+			"note": note,
+		}));
+		d.sent = Some(note);
+	}
+	close_field(ui, live, el, true);
+	out
+}
+
+/// Closes the open field (Esc, ×, or after a save: `saved`): an unsent
+/// draft goes, a note shows again; focus goes back to the editor while
+/// editing, else where it was.
+fn close_field<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId, saved: bool) {
+	if !saved && live.draft.as_ref().is_some_and(|d| d.sent.is_none()) {
+		live.draft = None;
+		if live.active.as_deref() == Some(DRAFT) {
+			live.active = None;
+		}
+	}
+	live.noting = None;
+	draw_cards(ui, live, el);
+	if live.editing {
+		ui.focus(live.editor.root());
+	} else if let Some(back) = live.restore.take() {
+		if ui.contains(back) && ui.is_attached(back) {
+			ui.focus(back);
+		}
+	} else if ui.focused().is_some_and(|f| within(ui, f, el)) {
+		ui.blur();
+	}
+}
+
+/// The cards to show, in margin order: orphans first, then by where their
+/// quotes start; each with its key, quote range and face.
+fn wanted(live: &Live) -> Vec<(String, Option<Range<usize>>, Face)> {
+	let text = live.editor.text();
+	let mut cards: Vec<_> = live
+		.comments
+		.iter()
+		.map(|c| {
+			let face = if live.noting.as_deref() == Some(c.id.as_str()) {
+				Face::Field(c.note.clone())
+			} else {
+				Face::Note(c.note.clone())
+			};
+			(c.id.clone(), margin::anchor(text, &c.quote, c.at), face)
+		})
+		.collect();
+	if let Some(d) = &live.draft {
+		let face = match &d.sent {
+			Some(note) => Face::Sent(note.clone()),
+			None => Face::Field(String::new()),
+		};
+		cards.push((DRAFT.to_owned(), margin::anchor(text, &d.quote, Some(d.at)), face));
+	}
+	cards.sort_by_key(|(_, range, _)| range.as_ref().map_or(0, |r| r.start + 1));
+	cards
+}
+
+/// Brings the margin's cards in line with the comments, the draft and the
+/// open field (their places come at [`relayout`]); the source range of each
+/// card's quote, in the cards' order.
+fn draw_cards<A: 'static>(
+	ui: &mut Ui<A>,
+	live: &mut Live,
+	el: NodeId,
+) -> Vec<Option<Range<usize>>> {
+	let wanted = wanted(live);
+	ui.toggle_class(el, "margin", !wanted.is_empty());
+	let mut kept = Vec::with_capacity(wanted.len());
+	let mut ranges = Vec::with_capacity(wanted.len());
+	for (key, range, face) in wanted {
+		let at = live.cards.iter().position(|c| c.key == key);
+		let mut card = match at {
+			Some(i) => live.cards.swap_remove(i),
+			None => {
+				let card = ui.create(Tag::Div);
+				ui.add_class(card, "sf-doc-card");
+				if key != DRAFT {
+					ui.set_attr(card, "data-id", key.clone());
+				}
+				ui.append(live.margin, card);
+				Card { key, el: card, face: None, top: f32::NAN }
+			},
+		};
+		ui.toggle_class(card.el, "draft", card.key == DRAFT);
+		ui.toggle_class(card.el, "saved", matches!(face, Face::Sent(_)));
+		ui.toggle_class(card.el, "orphan", range.is_none());
+		ranges.push(range);
+		ui.toggle_class(card.el, "active", live.active.as_deref() == Some(card.key.as_str()));
+		if card.face.as_ref() != Some(&face) {
+			fill(ui, card.el, &card.key, &face);
+			card.face = Some(face);
+		}
+		kept.push(card);
+	}
+	for card in live.cards.drain(..) {
+		ui.remove(card.el);
+	}
+	live.cards = kept;
+	ranges
+}
+
+/// Draws a card's content for `face`.
+fn fill<A: 'static>(ui: &mut Ui<A>, card: NodeId, key: &str, face: &Face) {
+	for kid in ui.children(card).to_vec() {
+		ui.remove(kid);
+	}
+	let (text, field) = match face {
+		Face::Note(t) | Face::Sent(t) => (t.as_str(), false),
+		Face::Field(t) => (t.as_str(), true),
+	};
+	if field {
+		let input = ui.create(Tag::Textarea);
+		ui.add_class(input, "sf-doc-field");
+		let label = if key == DRAFT {
+			"Comment"
+		} else {
+			"Edit comment"
+		};
+		ui.set_attr(input, "aria-label", label);
+		ui.set_attr(input, "placeholder", "Comment");
+		ui.set_attr(input, "rows", "2");
+		ui.append(card, input);
+		ui.set_input_value(input, text);
+	} else {
+		let note = ui.create(Tag::Div);
+		ui.add_class(note, "sf-doc-note");
+		ui.set_text(note, text);
+		ui.append(card, note);
+	}
+	if !matches!(face, Face::Sent(_)) {
+		let del = ui.create(Tag::Button);
+		ui.add_class(del, "sf-doc-del");
+		ui.set_attr(del, "type", "button");
+		let label = if key == DRAFT {
+			"Discard comment"
+		} else {
+			"Delete comment"
+		};
+		ui.set_attr(del, "aria-label", label);
+		ui.set_attr(del, "title", label);
+		ui.set_text(del, "×");
+		ui.append(card, del);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Geometry
+
+/// Viewport point (`x`, `y`) in content px (the scroller's content box,
+/// scrolled with it).
+fn to_content<A: 'static>(ui: &mut Ui<A>, live: &Live, x: f32, y: f32) -> (f32, f32) {
+	let z = ui.current_zoom(live.hls);
+	let o = ui.rect_now(live.hls);
+	((x - o.x) / z, (y - o.y) / z)
+}
+
+/// The rects (viewport px) covering source range `range`.
+fn range_rects<A: 'static>(
+	ui: &mut Ui<A>,
+	live: &Live,
+	range: &Range<usize>,
+	out: &mut Vec<gfx::Rect>,
+) {
+	let ed = &live.editor;
+	let (a, b) = (ed.pos_of(range.start), ed.pos_of(range.end));
+	if a < b {
+		ed.view().selection_rects(ui, a, b, out);
+	}
+}
+
+/// Lays out what is drawn from the editor's geometry: the tints, the
+/// cards, the caret and selection while editing, and the bubble.
+fn relayout<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
+	// The cards first: whether a margin shows moves the text's lines.
+	let ranges = draw_cards(ui, live, el);
+	ui.flush();
+	let z = ui.current_zoom(live.hls);
+	let o = ui.rect_now(live.hls);
+	let local = |r: gfx::Rect| [(r.x - o.x) / z, (r.y - o.y) / z, r.w / z, r.h / z];
+	// Tints, and where each card's quote starts.
+	let mut tints = Vec::new();
+	let mut hits = Vec::new();
+	let mut anchors = Vec::with_capacity(ranges.len());
+	let mut rects = Vec::new();
+	for (i, range) in ranges.iter().enumerate() {
+		let key = live.cards[i].key.clone();
+		let active = live.active.as_deref() == Some(key.as_str());
+		rects.clear();
+		if let Some(range) = range {
+			range_rects(ui, live, range, &mut rects);
+		}
+		anchors.push(rects.first().map_or(0.0, |r| local(*r)[1]));
+		for r in &rects {
+			let r = local(*r);
+			tints.push((r, active));
+			hits.push((key.clone(), r));
+		}
+	}
+	live.tints.set(ui, live.hls, "sf-doc-hl", &tints);
+	live.hits = hits;
+	// Cards: measured, then stacked from their quotes' lines.
+	ui.flush();
+	let mut heights = Vec::with_capacity(live.cards.len());
+	for card in &live.cards {
+		heights.push(ui.rect_now(card.el).h / z);
+	}
+	// Orphans first, in their order; anchors only grow after them.
+	let mut floor = 0.0_f32;
+	for a in &mut anchors {
+		*a = a.max(floor);
+		floor = *a;
+	}
+	let active = live
+		.active
+		.as_deref()
+		.and_then(|a| live.cards.iter().position(|c| c.key == a));
+	let tops = margin::stack(&anchors, &heights, active, GAP);
+	let mut reach = 0.0_f32;
+	for ((card, top), h) in live.cards.iter_mut().zip(&tops).zip(&heights) {
+		if card.top != *top {
+			ui.style(card.el).set(P::Top, *top);
+			card.top = *top;
+		}
+		reach = reach.max(top + h);
+	}
+	if reach != live.reach {
+		live.reach = reach;
+		ui.style(live.text).set(P::MinHeight, reach);
+	}
+	draw_editing(ui, live, &local);
+	place_bubble(ui, live, el);
+}
+
+/// The caret, the selection and the composition while editing.
+fn draw_editing<A: 'static>(
+	ui: &mut Ui<A>,
+	live: &mut Live,
+	local: &impl Fn(gfx::Rect) -> [f32; 4],
+) {
+	if !live.editing {
+		return;
+	}
+	let mut rects = Vec::new();
+	live.editor.selection_rects(ui, &mut rects);
+	let sels: Vec<_> = rects.iter().map(|r| (local(*r), false)).collect();
+	live.sels.set(ui, live.over, "sf-doc-sel", &sels);
+	let caret = preedit(ui, live, local).or_else(|| live.editor.caret_rect(ui));
+	match caret {
+		Some(c) => {
+			let root = live.editor.root();
+			ui.set_edit_caret(root, gfx::Rect::new(c.x, c.y, 1.0, c.h));
+			let r = local(c);
+			ui.style(live.caret)
+				.set(P::Left, r[0])
+				.set(P::Top, r[1])
+				.set(P::Height, r[3]);
+			ui.toggle_class(live.caret, "on", true);
+		},
+		None => ui.toggle_class(live.caret, "on", false),
+	}
+}
+
+/// Shows the IME composition at its caret (`span.sf-doc-preedit`) or
+/// removes it; the caret after it (viewport px) while composing.
+fn preedit<A: 'static>(
+	ui: &mut Ui<A>,
+	live: &mut Live,
+	local: &impl Fn(gfx::Rect) -> [f32; 4],
+) -> Option<gfx::Rect> {
+	let Some((text, pos)) = live.editor.preedit().map(|p| (p.text.clone(), p.pos)) else {
+		if let Some(el) = live.preedit.take()
+			&& ui.contains(el)
+		{
+			ui.remove(el);
+		}
+		return None;
+	};
+	let at = live.editor.coords_at_pos(ui, pos, 1)?;
+	let el = match live.preedit.filter(|&el| ui.contains(el)) {
+		Some(el) => el,
+		None => {
+			let el = ui.create(Tag::Span);
+			ui.add_class(el, "sf-doc-preedit");
+			ui.append(live.over, el);
+			live.preedit = Some(el);
+			el
+		},
+	};
+	ui.set_text(el, &text);
+	let r = local(at);
+	ui.style(el)
+		.set(P::Left, r[0])
+		.set(P::Top, r[1])
+		.set(P::Height, r[3])
+		.set(P::LineHeight, Length::Px(r[3]));
+	ui.flush();
+	let b = ui.rect_now(el);
+	Some(gfx::Rect::new(b.x + b.w, at.y, 0.0, at.h))
+}
+
+/// Shows the bubble over the first line of the offered range, or hides it
+/// when there is none or that line is scrolled away.
+fn place_bubble<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
+	let Some(range) = live.offer.clone().filter(|_| live.comment) else {
+		ui.toggle_class(live.bubble, "on", false);
+		return;
+	};
+	let mut rects = Vec::new();
+	range_rects(ui, live, &range, &mut rects);
+	let view = ui.rect_now(live.scroll);
+	let line = rects
+		.iter()
+		.copied()
+		.find(|r| r.y + r.h > view.y && r.y < view.y + view.h);
+	let Some(line) = line else {
+		ui.toggle_class(live.bubble, "on", false);
+		return;
+	};
+	ui.toggle_class(live.bubble, "on", true);
+	let z = ui.current_zoom(el);
+	ui.flush();
+	let b = ui.rect_now(live.bubble);
+	let host = ui.rect_now(el);
+	let max_x = (host.w - b.w).max(0.0);
+	let x = (line.x + line.w / 2.0 - b.w / 2.0 - host.x).clamp(0.0, max_x);
+	let above = line.y - b.h - BUBBLE_GAP;
+	let y = if above >= view.y {
+		above
+	} else {
+		line.y + line.h + BUBBLE_GAP
+	};
+	ui.style(live.bubble)
+		.set(P::Left, x / z)
+		.set(P::Top, (y - host.y) / z);
+}
+
+/// Hides the bubble and forgets what it offered.
+fn hide_bubble<A: 'static>(ui: &mut Ui<A>, live: &mut Live) {
+	live.offer = None;
+	ui.toggle_class(live.bubble, "on", false);
+}
+
+/// Scrolls heading `n` (document order, every level) to the top of the
+/// doc's scroller, or of the scrollers around it when the doc does not
+/// scroll itself.
+fn jump<A: 'static>(ui: &mut Ui<A>, live: &Live, n: usize) {
+	let mut found = None;
+	let mut seen = 0;
+	live.editor.state().doc.descendants(&mut |node, pos, _, _| {
+		if found.is_some() {
+			return false;
+		}
+		if node.kind() == NodeType::Heading {
+			if seen == n {
+				found = Some(pos);
+			}
+			seen += 1;
+			return false;
+		}
+		true
+	});
+	let Some(dom) = found.and_then(|pos| live.editor.view().node_dom(pos)) else {
+		return;
+	};
+	ui.flush();
+	if ui.max_scroll(live.scroll)[1] <= 0.0 {
+		ui.scroll_into_view(dom, ScrollBlock::Start);
+		return;
+	}
+	let z = ui.current_zoom(live.scroll);
+	let (h, s) = (ui.rect_now(dom), ui.rect_now(live.scroll));
+	let top = ui.node(live.scroll).scroll[1] + (h.y - s.y) / z;
+	ui.scroll_to(live.scroll, 0.0, top.max(0.0), ScrollBehavior::Instant);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::splice;
+
+	#[test]
+	fn splice_spans_the_difference() {
+		assert_eq!(splice("hello world", "hello brave world"), (6..6, 6));
+		assert_eq!(splice("abc", "abc"), (3..3, 0));
+		assert_eq!(splice("aXc", "aYc"), (1..2, 1));
+		// Never splits a character: `é` and `è` share their first byte.
+		assert_eq!(splice("é", "è"), (0..2, 2));
+	}
+}

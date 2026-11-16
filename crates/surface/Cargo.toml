@@ -23,7 +23,7 @@ stencil-highlight.workspace = true
 stencil-input.workspace = true
 stencil-kit.workspace = true
 stencil-markdown-view.workspace = true
-stencil-markdown.workspace = true
+stencil-markdown = { workspace = true, features = ["editor"] }
 stencil-term.workspace = true
 stencil-termview.workspace = true
 stencil-tern-icons.workspace = true

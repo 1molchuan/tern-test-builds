@@ -40,6 +40,7 @@ pub mod chrome;
 pub mod code;
 pub mod data;
 pub mod diff;
+pub mod doc;
 pub mod editing;
 pub mod editor;
 pub mod effort;
@@ -173,6 +174,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		},
 		Kind::Text => text::render(cx, node, m, pass),
 		Kind::Md => md::render(cx, node, m, pass),
+		Kind::Doc => doc::render(cx, node, m, pass),
 		Kind::Code => code::render(cx, node, m, pass),
 		Kind::Diff => diff::render(cx, node, m, pass),
 		Kind::Ansi | Kind::Rows => term::render(cx, node, m, pass),
@@ -262,6 +264,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Ansi | Kind::Rows => term::fit(cx, node, m),
 		Kind::Kv | Kind::Table | Kind::Tree | Kind::Json => data::fit(cx, node, m),
 		Kind::Md => md::fit(cx, node, m),
+		Kind::Doc => doc::fit(cx, node, m),
 		Kind::Editor | Kind::Input => editor::fit(cx, node, m),
 		Kind::Status | Kind::Seg => chrome::fit(cx, node, m),
 		Kind::Overlay => overlay::fit(cx, node, m),
@@ -343,6 +346,7 @@ pub fn unmount<A: 'static>(
 		Kind::Diff => keep_highlight(m),
 		Kind::Text => text::unhost(&mut st.hover, m),
 		Kind::Md => md::unmount(ui, st, id, m),
+		Kind::Doc => doc::unmount(ui, st, m),
 		Kind::Image => media::unmount(ui, st, m),
 		Kind::Media => viewer::unmount(&mut st.out, m),
 		Kind::Web => web::unmount(ui, st, id, m),

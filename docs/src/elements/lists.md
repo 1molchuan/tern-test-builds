@@ -283,6 +283,23 @@ It is pointer-only like the [`el`](el.md) controls: it never takes focus, so
 keys stay yours. A click opens it at once; drive it from the keyboard with
 `open` and `active`.
 
+As the last child of a [`buttons`](input.md#buttons) group with
+`variant = "split"`, the menu is the split's menu part: give it
+`icon = "chev"` and no `text`, and its trigger draws as the group's narrow
+last segment (with `trigger = "primary"` beside a `primary` action, the two
+share one gradient). The menu opens from that segment, and the events are the
+ones below.
+
+```lua
+ui.node("buttons", { variant = "split" }, {
+	ui.button("Approve", { variant = "primary", actions = { click = "approve" } }),
+	ui.node("menu", { trigger = "primary", icon = "chev", title = "Approve options", items = {
+		{ id = "execute", label = "Approve and execute", detail = "Start fresh with just the plan" },
+		{ id = "compact", label = "Approve and compact context" },
+	} }),
+})
+```
+
 **Build it:** `tern.ui.node("menu", { text = …, items = { … } })`. No
 dedicated builder.
 
@@ -496,6 +513,7 @@ file.p.actions = { menu = {
 | --- | --- |
 | The node / open | `.sf-menu`, `.sf-menu.open` |
 | Trigger | `.sf-menu-trigger` (a `.sf-button`), caret `.sf-menu-caret` |
+| As a split's menu part | `.sf-buttons[data-variant='split'] > .sf-menu:last-child > .sf-menu-trigger` |
 | The menu / variant | `.sf-menu-pop`, `.sf-menu-pop[data-variant='dense']`, `[data-align='end']` |
 | Submenu | `.sf-menu-subpop`; its row `.sf-menu-item.sub`, open `.sf-menu-item.open` |
 | Rows | `.sf-menu-item`; `.active`, `.on` (checked), `.dis`, `.danger`, `.rich` |
