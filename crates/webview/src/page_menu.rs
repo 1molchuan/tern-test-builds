@@ -1,14 +1,17 @@
-//! [`PageMenu`]: the context menu a web page asks for on Linux
-//! ([`WebViewEvent::ContextMenu`](stencil_platform::WebViewEvent::ContextMenu)),
-//! where neither engine shows one: the window draws it like its document's
-//! own ([`Extension::menu`](stencil_window::Extension::menu)), with the rows
+//! [`PageMenu`]: the context menu a web page asks for
+//! ([`WebViewEvent::ContextMenu`](stencil_platform::WebViewEvent::ContextMenu))
+//! where its engine shows none (Linux's engines, ABKit's on macOS and
+//! Windows): the window shows it like its document's own
+//! ([`Extension::menu`](stencil_window::Extension::menu)), with the rows
 //! WebKit's would have for
 //! what is under the pointer (a link, an image, a text field, a selection,
 //! else the page's history), and carries the chosen row out on the page
-//! ([`PageAction`]).
+//! ([`PageAction`]). Every row is an action, not a role, so the chosen one
+//! comes back to the page on every host rather than going to whatever has
+//! the keyboard.
 
 use stencil_platform::{
-	Action, EditCommand, Menu, Role, WebContextMenu, WebNav, WebViewId, menu::Command,
+	Action, EditCommand, Menu, WebContextMenu, WebNav, WebViewId, menu::Command,
 };
 
 /// Open Link.
@@ -29,6 +32,24 @@ const FORWARD: &str = "page.forward";
 const RELOAD: &str = "page.reload";
 /// Inspect Element.
 const INSPECT: &str = "page.inspect";
+/// The Edit rows: their ids, labels and commands.
+const EDITS: [(&str, &str, EditCommand); 6] = [
+	("page.undo", "Undo", EditCommand::Undo),
+	("page.redo", "Redo", EditCommand::Redo),
+	("page.cut", "Cut", EditCommand::Cut),
+	("page.copy", "Copy", EditCommand::Copy),
+	("page.paste", "Paste", EditCommand::Paste),
+	("page.select-all", "Select All", EditCommand::SelectAll),
+];
+
+/// The Edit row of `command`.
+fn edit(command: EditCommand) -> Action {
+	let (id, label, _) = EDITS
+		.into_iter()
+		.find(|&(.., of)| of == command)
+		.expect("every Edit row is listed");
+	Action::new(id, label)
+}
 
 /// A page's context menu: the view that asked and what is under the
 /// pointer.
@@ -77,17 +98,22 @@ impl PageMenu {
 				.separator();
 		}
 		if what.editable {
-			menu = menu.role(Role::Undo).role(Role::Redo).separator();
+			menu = menu
+				.item(edit(EditCommand::Undo))
+				.item(edit(EditCommand::Redo))
+				.separator();
 			if what.selection {
-				menu = menu.role(Role::Cut).role(Role::Copy);
+				menu = menu
+					.item(edit(EditCommand::Cut))
+					.item(edit(EditCommand::Copy));
 			}
 			menu = menu
-				.role(Role::Paste)
+				.item(edit(EditCommand::Paste))
 				.separator()
-				.role(Role::SelectAll)
+				.item(edit(EditCommand::SelectAll))
 				.separator();
 		} else if what.selection {
-			menu = menu.role(Role::Copy).separator();
+			menu = menu.item(edit(EditCommand::Copy)).separator();
 		} else if what.link.is_none() && what.image.is_none() {
 			menu = menu
 				.item(Action::new(BACK, "Back").enabled(what.back))
@@ -101,21 +127,13 @@ impl PageMenu {
 	/// What row `chosen` of [`Self::menu`] does.
 	pub fn action(&self, chosen: &Command) -> Option<PageAction> {
 		let what = &self.what;
-		let id = match chosen {
-			Command::Role(role) => {
-				let edit = match role {
-					Role::Undo => EditCommand::Undo,
-					Role::Redo => EditCommand::Redo,
-					Role::Cut => EditCommand::Cut,
-					Role::Copy => EditCommand::Copy,
-					Role::Paste => EditCommand::Paste,
-					Role::SelectAll => EditCommand::SelectAll,
-					_ => return None,
-				};
-				return Some(PageAction::Edit(edit));
-			},
-			Command::Id(id) => id.as_str(),
+		let Command::Id(id) = chosen else {
+			return None;
 		};
+		let id = id.as_str();
+		if let Some((.., command)) = EDITS.into_iter().find(|&(of, ..)| of == id) {
+			return Some(PageAction::Edit(command));
+		}
 		let link = || what.link.clone();
 		let image = || what.image.clone();
 		match id {
@@ -139,7 +157,7 @@ mod tests {
 
 	use super::*;
 
-	/// The menu's rows as labels (roles by name), separators as `-`.
+	/// The menu's rows as labels, separators as `-`.
 	fn rows(what: WebContextMenu) -> Vec<String> {
 		let menu = PageMenu { view: WebViewId(1), what }.menu();
 		menu
@@ -147,7 +165,6 @@ mod tests {
 			.iter()
 			.map(|item| match item {
 				MenuItem::Action(action) => action.label.clone(),
-				MenuItem::Role(role) => format!("{:?}", role.role),
 				MenuItem::Separator => String::from("-"),
 				other => format!("{other:?}"),
 			})
@@ -174,7 +191,7 @@ mod tests {
 			"-",
 			"Paste",
 			"-",
-			"SelectAll",
+			"Select All",
 			"-",
 			"Inspect Element"
 		]);
@@ -194,9 +211,6 @@ mod tests {
 		assert_eq!(menu.action(&id(OPEN_LINK_WINDOW)), Some(PageAction::NewWindow(url.clone())));
 		assert_eq!(menu.action(&id(COPY_LINK)), Some(PageAction::Copy(url)));
 		assert_eq!(menu.action(&id(COPY_IMAGE)), None, "no image there");
-		assert_eq!(
-			menu.action(&Command::Role(Role::Paste)),
-			Some(PageAction::Edit(EditCommand::Paste))
-		);
+		assert_eq!(menu.action(&id("page.paste")), Some(PageAction::Edit(EditCommand::Paste)));
 	}
 }

@@ -983,10 +983,10 @@ impl WebViews {
 		if let Some(over) = self.over.get().filter(|over| over.view == id) {
 			return over.pos;
 		}
-		let page = self
+		self
 			.find(id)
-			.map_or_default(|web| web.present.borrow().page());
-		Point64 { x: page.x + page.width / 2.0, y: page.y + page.height / 2.0 }
+			.map_or_default(|web| web.present.borrow().page())
+			.center()
 	}
 }
 

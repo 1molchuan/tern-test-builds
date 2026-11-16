@@ -9,9 +9,9 @@ use std::io::{self, Read};
 
 use serde_json::{Value as Json, json};
 
-use crate::WebViewEvent;
 #[cfg(feature = "webview-drive")]
 use crate::{DialogKind, DownloadState, WebPageEvent, WebWorld};
+use crate::{WebContextMenu, WebViewEvent};
 
 /// The longest payload either side sends (256 MiB).
 pub const MAX_PAYLOAD: usize = 256 << 20;
@@ -81,9 +81,11 @@ pub fn read(stream: &mut impl Read) -> Result<Option<Vec<u8>>, WireError> {
 	Ok(Some(payload))
 }
 
-/// The greeting, which the host answers with its welcome.
+/// The greeting, which the host answers with its welcome: the app shows
+/// the host's pages to its user, so their clipboard is the system's where
+/// the host can make it so (its welcome then lists `systemClipboard`).
 pub fn hello() -> Json {
-	json!({ "hello": {} })
+	json!({ "hello": { "clipboard": "system" } })
 }
 
 /// Op `name` with `fields` (an object), on `block` when it takes one.
@@ -233,6 +235,16 @@ pub fn event(event: &Json) -> Option<Event> {
 		}),
 		"failed" => Event::View(WebViewEvent::Failed(text(event, "message"))),
 		"newWindow" => Event::View(WebViewEvent::NewWindow(url())),
+		// Placed by the view that shows the page.
+		"contextMenu" => Event::View(WebViewEvent::ContextMenu(WebContextMenu {
+			at:        crate::Point::ZERO,
+			link:      address(event, "link"),
+			image:     address(event, "image"),
+			editable:  flag(event, "editable"),
+			selection: flag(event, "selection"),
+			back:      flag(event, "back"),
+			forward:   flag(event, "forward"),
+		})),
 		"cursor" => Event::Cursor(text(event, "name")),
 		#[cfg(feature = "webview-drive")]
 		kind => driven(kind, event)?,
@@ -332,6 +344,15 @@ fn text(value: &Json, key: &str) -> String {
 		.to_owned()
 }
 
+/// `value`'s address member `key`, `None` without one (or an empty one).
+fn address(value: &Json, key: &str) -> Option<String> {
+	value
+		.get(key)
+		.and_then(Json::as_str)
+		.filter(|address| !address.is_empty())
+		.map(str::to_owned)
+}
+
 /// `value`'s boolean member `key`, `false` without one.
 fn flag(value: &Json, key: &str) -> bool {
 	value.get(key).and_then(Json::as_bool).unwrap_or(false)
@@ -343,7 +364,7 @@ mod tests {
 
 	#[test]
 	fn frames_are_a_little_endian_length_and_json() {
-		let hello = frame(&hello()).expect("a frame");
+		let hello = frame(&json!({ "hello": {} })).expect("a frame");
 		assert_eq!(hello, b"\x0c\0\0\0{\"hello\":{}}");
 		let open = request(7, op("goto", Some(3), json!({ "url": "https://example.com/" })));
 		let mut stream = frame(&open).expect("a frame");
@@ -421,6 +442,18 @@ mod tests {
 		assert_eq!(
 			view(json!({ "type": "newWindow", "url": "https://b.example/" })),
 			WebViewEvent::NewWindow("https://b.example/".into())
+		);
+		assert_eq!(
+			view(json!({
+				"type": "contextMenu", "x": 10, "y": 20, "link": "https://c.example/",
+				"image": "", "editable": true, "back": true,
+			})),
+			WebViewEvent::ContextMenu(WebContextMenu {
+				link: Some("https://c.example/".into()),
+				editable: true,
+				back: true,
+				..WebContextMenu::default()
+			})
 		);
 		assert_eq!(
 			event(&json!({ "type": "cursor", "name": "pointer" })),

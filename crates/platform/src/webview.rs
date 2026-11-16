@@ -283,9 +283,10 @@ pub enum WebViewEvent {
 	#[cfg(feature = "webview-drive")]
 	Page(WebPageEvent),
 	/// The page asked for its context menu (a right-click, the Menu key),
-	/// for the app to show: on Linux, whose engines show none there (the
-	/// other hosts show the engine's own). Its rows act on the page through
-	/// the Linux host's `webview_edit`,
+	/// for the app to show: a page whose engine shows none, Linux's engines
+	/// and ABKit's on macOS and Windows (`WKWebView` and `WebView2` show
+	/// their own). Its rows act on the page through
+	/// [`Host::webview_edit`](crate::Host::webview_edit),
 	/// [`Host::webview_go`](crate::Host::webview_go) and the clipboard.
 	ContextMenu(WebContextMenu),
 }

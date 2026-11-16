@@ -36,7 +36,7 @@ pub mod call;
 mod commands;
 mod convert;
 mod extension;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod page_menu;
 mod slot;
 mod views;

@@ -268,17 +268,18 @@ pub trait Extension<A: 'static>: 'static {
 	/// `shown` when it presented on screen (windows only).
 	fn presented(&mut self, _host: &Host, _shown: bool) {}
 
-	/// A context menu of its own it asks the window to draw (a page's on
-	/// Linux, whose engines show none), with its top-left corner at viewport
-	/// `[x, y]`; taken once.
-	#[cfg(target_os = "linux")]
+	/// A context menu of its own it asks the window to show (a page's whose
+	/// engine shows none: Linux's engines, ABKit's), with its top-left
+	/// corner at viewport `[x, y]`; taken once. Linux draws it, macOS and
+	/// Windows show it as the host's own.
+	#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 	fn menu(&mut self) -> Option<(stencil_platform::Menu, [f32; 2])> {
 		None
 	}
 
 	/// Its context menu ([`Extension::menu`]) ended with row `chosen`, or
-	/// none when dismissed (Linux).
-	#[cfg(target_os = "linux")]
+	/// none when dismissed.
+	#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 	fn menu_ended(&mut self, _host: &mut Host, _doc: Lent<'_>, _chosen: Option<&Command>) {}
 
 	/// The command words it runs ([`Extension::command`]; the devtools'
@@ -513,9 +514,9 @@ impl<A: 'static> Extensions<A> {
 		}
 	}
 
-	/// The first context menu an extension asks to draw
+	/// The first context menu an extension asks to show
 	/// ([`Extension::menu`]): the extension's index, the menu and where.
-	#[cfg(target_os = "linux")]
+	#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 	pub(crate) fn menu(&mut self) -> Option<(usize, stencil_platform::Menu, [f32; 2])> {
 		self
 			.list
@@ -525,7 +526,7 @@ impl<A: 'static> Extensions<A> {
 	}
 
 	/// [`Extension::menu_ended`] of extension `i`.
-	#[cfg(target_os = "linux")]
+	#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 	pub(crate) fn menu_ended(
 		&mut self,
 		i: usize,

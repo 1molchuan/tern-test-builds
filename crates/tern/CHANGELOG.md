@@ -30,6 +30,16 @@ versions (`src/changelog.rs`).
 
 - **`/btw` in the chat**: a side question answers in a note where you asked it instead of a popup. Click the note to ask follow-ups from the composer (it glows while it does), press Esc to go back to the chat, or fold the note to one line with its ×
 
+### Fixed
+
+- Right-clicking a web page opens its context menu again (Open Link, Copy, Paste, Back, Inspect Element and the like) on macOS and Windows
+- Scrolling, dragging and hovering in web pages keep up with the pointer instead of trailing behind it
+
+#### macOS
+
+- Copy, paste, cut, undo and Select All work in web pages with their keys and the Edit menu, through the Mac's clipboard, and text fields take the Mac's editing keys (⌥← and ⌘← to move, ⌥⌫ to delete a word, ⌥ for characters like ™, ⌃-click for the context menu)
+- Inspect Element opens the page's Web Inspector in a window of its own instead of saying it can't
+
 ## 0.9.23
 
 ### Changed

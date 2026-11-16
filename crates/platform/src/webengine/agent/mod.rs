@@ -52,6 +52,8 @@ use std::{
 	rc::{Rc, Weak},
 };
 
+#[cfg(target_os = "macos")]
+pub use page::Inspected;
 pub use page::Page;
 use serde_json::{Value as Json, json};
 use stencil_thread::{Builder, Qos, Wake};
@@ -199,33 +201,39 @@ impl Channel {
 pub struct Host {
 	/// Frames for the host's standard input, which the writer thread
 	/// writes; `None` once the host is gone (dropping it closes the input).
-	requests: RefCell<Option<flume::Sender<Vec<u8>>>>,
+	requests:         RefCell<Option<flume::Sender<Vec<u8>>>>,
 	/// What the host's threads heard.
-	incoming: flume::Receiver<Incoming>,
+	incoming:         flume::Receiver<Incoming>,
 	/// Where they say it, for the answers the app gives itself
 	/// ([`refuse`](Self::refuse)).
-	heard:    flume::Sender<Incoming>,
+	heard:            flume::Sender<Incoming>,
 	/// Has the app run [`drain`].
-	wake:     Wake,
+	wake:             Wake,
 	/// The last request's id.
-	last:     Cell<u64>,
+	last:             Cell<u64>,
 	/// What the unanswered requests' answers go to.
-	waiting:  RefCell<HashMap<u64, Answered>>,
+	waiting:          RefCell<HashMap<u64, Answered>>,
 	/// The pages, while they live.
-	pages:    RefCell<Vec<Weak<page::Inner>>>,
+	pages:            RefCell<Vec<Weak<page::Inner>>>,
 	/// Where its pages present.
-	channel:  Channel,
+	channel:          Channel,
 	/// The host's process id.
-	pid:      u32,
+	pid:              u32,
 	/// The display's clock, which ticks the host while it presents a
 	/// visible page.
-	clock:    Option<Clock>,
+	clock:            Option<Clock>,
 	/// The pages presented and visible.
-	shown:    Cell<usize>,
+	shown:            Cell<usize>,
 	/// Why the host is gone, once it is.
-	gone:     RefCell<Option<String>>,
+	gone:             RefCell<Option<String>>,
 	/// It came up: it welcomed the app, and presents.
-	welcomed: Cell<bool>,
+	welcomed:         Cell<bool>,
+	/// Its pages' clipboard is the system's ([`wire::hello`]): their Edit
+	/// commands and keys need no carrying to and from it.
+	system_clipboard: Cell<bool>,
+	/// It opens a page's Web Inspector in a block of its own
+	/// ([`Page::inspect`]).
+	inspects:         Cell<bool>,
 }
 
 impl Host {
@@ -249,6 +257,19 @@ impl Host {
 	/// The host [`get`](Self::get) started last, while it runs.
 	pub fn running() -> Option<Rc<Self>> {
 		HOSTS.with_borrow(|hosts| hosts.all.last().filter(|host| !host.ended()).cloned())
+	}
+
+	/// Whether its pages' clipboard is the system's, as its welcome said
+	/// ([`wire::hello`]).
+	const fn system_clipboard(&self) -> bool {
+		self.system_clipboard.get()
+	}
+
+	/// Whether it opens a page's Web Inspector in a block of its own, as
+	/// its welcome said.
+	#[cfg(target_os = "macos")]
+	const fn inspects(&self) -> bool {
+		self.inspects.get()
 	}
 
 	/// Whether the host is gone: it exited, or cannot serve this app.
@@ -286,6 +307,8 @@ impl Host {
 			shown: Cell::new(0),
 			gone: RefCell::new(None),
 			welcomed: Cell::new(false),
+			system_clipboard: Cell::new(false),
+			inspects: Cell::new(false),
 		};
 		host
 			.write(&wire::hello())
@@ -440,6 +463,10 @@ impl Host {
 			match incoming {
 				Incoming::Message(Message::Welcome(ops)) => {
 					tracing::debug!(?ops, "web host welcomed the app");
+					self
+						.system_clipboard
+						.set(ops.iter().any(|op| op == "systemClipboard"));
+					self.inspects.set(ops.iter().any(|op| op == "inspect"));
 					if ops.iter().any(|op| op == "present") {
 						self.welcomed.set(true);
 					} else {
@@ -631,10 +658,8 @@ pub enum Edit {
 	/// Selects everything in the focused field or document.
 	SelectAll,
 	/// Undoes the last edit.
-	#[cfg(feature = "webview-drive")]
 	Undo,
 	/// Redoes the last undone edit.
-	#[cfg(feature = "webview-drive")]
 	Redo,
 }
 
@@ -646,9 +671,7 @@ impl Edit {
 			Self::Cut => "cut",
 			Self::Paste => "paste",
 			Self::SelectAll => "selectAll",
-			#[cfg(feature = "webview-drive")]
 			Self::Undo => "undo",
-			#[cfg(feature = "webview-drive")]
 			Self::Redo => "redo",
 		}
 	}

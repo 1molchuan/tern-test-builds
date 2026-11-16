@@ -70,14 +70,14 @@ use windows_sys::Win32::{
 		},
 		WindowsAndMessaging::{
 			CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDPREV, GWLP_USERDATA, GetClientRect,
-			GetMessageTime, GetSystemMetrics, GetWindow, GetWindowLongPtrW, HTCLIENT, HWND_MESSAGE,
-			HWND_TOP, IDC_ARROW, LoadCursorW, MSG, PostMessageW, RegisterClassW, SM_CXSCREEN,
-			SM_CYSCREEN, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-			SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_APP, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
-			WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
-			WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-			WM_SETCURSOR, WM_SETFOCUS, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
-			WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE,
+			GetCursorPos, GetMessageTime, GetSystemMetrics, GetWindow, GetWindowLongPtrW, HTCLIENT,
+			HWND_MESSAGE, HWND_TOP, IDC_ARROW, LoadCursorW, MSG, PostMessageW, RegisterClassW,
+			SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+			SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_APP, WM_ERASEBKGND,
+			WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+			WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
+			WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SYSKEYDOWN, WM_SYSKEYUP,
+			WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE,
 		},
 	},
 };
@@ -91,8 +91,8 @@ use super::{
 #[cfg(feature = "webview-drive")]
 use crate::webengine::drive;
 use crate::{
-	ClipboardData, Cursor, EditCommand, PointerButton, Rect64, WebInspector, WebNav, WebProxy,
-	WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
+	ClipboardData, Cursor, EditCommand, Point64, PointerButton, Rect64, WebInspector, WebNav,
+	WebProxy, WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
 	webengine::{
 		self, Clipboard, Effects, Eraser, KeptProxy, KeptStore, Web,
 		agent::{self, Verdict},
@@ -100,7 +100,7 @@ use crate::{
 		glib::Glib,
 		keys,
 		pump::Pump,
-		webkit::Report,
+		webkit::{Report, View},
 	},
 };
 #[cfg(feature = "webview-drive")]
@@ -902,26 +902,39 @@ impl PageState {
 			return false;
 		};
 		let mut used = false;
-		web.with_page(|page| match (command, page.view()) {
-			(EditCommand::Paste, view) => {
-				let clip = clipboard::read(owner);
-				let html = if plain { None } else { clip.html.as_deref() };
-				engine.stage_paste(&clip.text.unwrap_or_default(), html);
-				if plain && let Some(view) = view {
-					view.edit(c"PasteAsPlainText");
-					used = true;
-				}
-			},
-			(EditCommand::Copy | EditCommand::Cut, Some(view)) => view.watch_copy(move |text| {
-				// `None`: nothing was selected, so the clipboard stays.
-				if let Some(text) = text.filter(|text| !text.is_empty()) {
-					let data = ClipboardData { text: Some(text), ..ClipboardData::default() };
-					clipboard::write(owner, &data);
-				}
-			}),
-			_ => {},
+		web.with_page(|page| {
+			let Some(view) = page.view() else {
+				return;
+			};
+			carry(engine, view, owner, command, plain);
+			if plain && command == EditCommand::Paste {
+				view.edit(c"PasteAsPlainText");
+				used = true;
+			}
 		});
 		used
+	}
+}
+
+/// Carries the system clipboard (`owner`'s) to or from the engine's own
+/// for clipboard command `command` about to run in `view`'s page: a paste
+/// stages its text and HTML (only its text when `plain`); what a copy or
+/// a cut puts on the engine's clipboard goes on the system's too.
+fn carry(engine: &Engine, view: &View, owner: HWND, command: EditCommand, plain: bool) {
+	match command {
+		EditCommand::Paste => {
+			let clip = clipboard::read(owner);
+			let html = if plain { None } else { clip.html.as_deref() };
+			engine.stage_paste(&clip.text.unwrap_or_default(), html);
+		},
+		EditCommand::Copy | EditCommand::Cut => view.watch_copy(move |text| {
+			// `None`: nothing was selected, so the clipboard stays.
+			if let Some(text) = text.filter(|text| !text.is_empty()) {
+				let data = ClipboardData { text: Some(text), ..ClipboardData::default() };
+				clipboard::write(owner, &data);
+			}
+		}),
+		_ => {},
 	}
 }
 
@@ -1335,6 +1348,36 @@ impl Views {
 		}
 	}
 
+	/// Carries Edit command `command` (Undo, Redo, Cut, Copy, Paste, Select
+	/// All) out in web view `id`'s page as its key would, through the
+	/// system clipboard (`shared`'s window's): a row of the context menu
+	/// the page asked for. Other commands do nothing.
+	pub fn edit(&self, shared: &Shared, id: WebViewId, command: EditCommand) {
+		let Some(web) = self.web(id) else {
+			return;
+		};
+		let owner = shared.hwnd();
+		let (edit, name) = match command {
+			EditCommand::Copy => (agent::Edit::Copy, c"Copy"),
+			EditCommand::Cut => (agent::Edit::Cut, c"Cut"),
+			EditCommand::Paste => (agent::Edit::Paste, c"Paste"),
+			EditCommand::SelectAll => (agent::Edit::SelectAll, c"SelectAll"),
+			EditCommand::Undo => (agent::Edit::Undo, c"Undo"),
+			EditCommand::Redo => (agent::Edit::Redo, c"Redo"),
+			_ => return,
+		};
+		web.with_page(|page| {
+			if let engine::Page::Agent(page) = page {
+				page.edit(edit, Rc::new(Pasteboard(owner)));
+				return;
+			}
+			if let (Some(engine), Some(view)) = (Engine::loaded(), page.view()) {
+				carry(engine, view, owner, command, false);
+				view.edit(name);
+			}
+		});
+	}
+
 	/// Gives web view `id` keyboard focus, or hands it back to the window.
 	/// A request the page cannot take yet (not shown) waits
 	/// ([`Self::settle_focus`]).
@@ -1615,17 +1658,41 @@ fn present_directly(web: &Rc<Web>) {
 }
 
 /// Where page `id` reports: `window`, the address it shows kept in
-/// `address` on the way.
+/// `address` on the way, and the context menu it asks for placed at the
+/// pointer.
 fn reporter(window: &Weak<Shared>, id: WebViewId, address: &Rc<RefCell<String>>) -> Report {
 	let (window, address) = (window.clone(), Rc::clone(address));
-	Box::new(move |event| {
-		if let WebViewEvent::Url(url) = &event
-			&& !url.is_empty()
-		{
-			url.clone_into(&mut address.borrow_mut());
+	Box::new(move |mut event| {
+		match &mut event {
+			WebViewEvent::Url(url) if !url.is_empty() => url.clone_into(&mut address.borrow_mut()),
+			WebViewEvent::ContextMenu(menu) => {
+				if let Some(shared) = window.upgrade() {
+					menu.at = menu_at(&shared, id).into();
+				}
+			},
+			_ => {},
 		}
 		report(&window, id, event);
 	})
+}
+
+/// Where the context menu page `id` asked for opens (the window's
+/// points): at the pointer over the page, else in its middle (the Menu
+/// key).
+fn menu_at(shared: &Shared, id: WebViewId) -> Point64 {
+	let page = shared
+		.wpe
+		.web(id)
+		.map_or_default(|web| web.present.borrow().page());
+	let mut at = POINT { x: 0, y: 0 };
+	// SAFETY: a plain cursor query, converted for this thread's window.
+	unsafe {
+		GetCursorPos(&mut at);
+		ScreenToClient(shared.hwnd(), &mut at);
+	}
+	let scale = shared.scale.get();
+	let at = Point64 { x: f64::from(at.x) / scale, y: f64::from(at.y) / scale };
+	if page.contains(at) { at } else { page.center() }
 }
 
 /// Stops `entry`'s page and destroys its windows.

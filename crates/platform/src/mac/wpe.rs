@@ -25,11 +25,23 @@
 //! start there.
 //!
 //! Keys: plain keys go to the page as WPE key events (the US position of
-//! the key and the keysym of what it types). ⌘ chords pass the app's view
-//! first, as for a `WKWebView`; the Edit menu's Cut, Copy, Paste and Select
-//! All reach the view as actions and run the page's editing commands, with
-//! the system clipboard carried to and from the engine's own. Pages get no
-//! input method composition (committed text only, as typed keys).
+//! the key and the keysym of what it types); the engine runs the Mac's key
+//! bindings (⌥← moves by word, ⌘⌫ deletes to the line's start). ⌘ chords
+//! pass the app's view first, as for a `WKWebView`; the Edit menu's Undo,
+//! Redo, Cut, Copy, Paste and Select All reach the view as actions. Chosen
+//! with their keys, the keys themselves go to the page, which sees them
+//! as Safari's would and leaves them to the engine's bindings; chosen with
+//! the mouse, they run the page's editing commands. A host process's
+//! clipboard is the system's; the engine in this process keeps its own,
+//! and the system clipboard is carried to and from it. Pages get no input
+//! method composition (committed text only, as typed keys).
+//!
+//! A right-click (or ⌃-click) the page leaves to the engine asks for its
+//! context menu, which the app shows
+//! ([`WebViewEvent::ContextMenu`], placed at the pointer here). A host
+//! process's page's Web Inspector opens in a window of its own
+//! ([`Inspector`]): its page is a block of the host's, shown there as any
+//! page is.
 //!
 //! The engine's GLib main context runs on the main thread without a loop of
 //! its own ([`Pump`]): a helper thread waits on its descriptors and timer,
@@ -43,23 +55,27 @@ use std::{
 	sync::LazyLock,
 };
 
-use dispatch2::DispatchQueue;
+use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{
 	AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
 	rc::Retained,
-	runtime::{AnyObject, NSObject, NSObjectProtocol},
+	runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject},
 	sel,
 };
 use objc2_app_kit::{
-	NSEvent, NSEventModifierFlags, NSResponder, NSScreen, NSTrackingArea, NSTrackingAreaOptions,
-	NSView,
+	NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSResponder,
+	NSScreen, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowDelegate,
+	NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFData, CFRetained};
 use objc2_core_graphics::{
 	CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
 	CGImageByteOrderInfo, kCGColorSpaceSRGB,
 };
-use objc2_foundation::{NSProcessInfo, NSRect, NSRunLoop, NSRunLoopCommonModes};
+use objc2_foundation::{
+	NSNotification, NSPoint, NSProcessInfo, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize,
+	NSString,
+};
 use objc2_io_surface::{IOSurfaceLockOptions, IOSurfaceRef};
 use objc2_quartz_core::{CADisplayLink, CAShapeLayer, CATransaction, kCAGravityResize};
 use stencil_input::Held;
@@ -75,8 +91,8 @@ use super::{
 #[cfg(feature = "webview-drive")]
 use crate::webengine::drive;
 use crate::{
-	ClipboardData, Cursor, PointerButton, Rect64, WebInspector, WebNav, WebProxy, WebStore,
-	WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot, keycodes,
+	ClipboardData, Cursor, EditCommand, Point64, PointerButton, Rect64, WebInspector, WebNav,
+	WebProxy, WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot, keycodes,
 	layers::pixels,
 	webengine::{
 		self, Clipboard, Effects, Eraser, KeptProxy, KeptStore, Web, agent,
@@ -426,14 +442,17 @@ fn image(shm: &Shm<'_>) -> Option<CFRetained<CGImage>> {
 /// Instance variables of [`PageView`].
 pub struct PageIvars {
 	/// Where the page reports to.
-	target:  Target,
+	target:        Target,
 	/// The web view it shows (set once it exists).
-	web:     RefCell<Weak<Web>>,
+	web:           RefCell<Weak<Web>>,
 	/// Mouse buttons held over the page.
-	buttons: Cell<Buttons>,
+	buttons:       Cell<Buttons>,
 	/// The cursor the page asks for (a host process's page says; the
 	/// engine in this process does not, so its pages keep the arrow).
-	cursor:  Cell<Cursor>,
+	cursor:        Cell<Cursor>,
+	/// The primary button is down for a ⌃-click, which the page gets as
+	/// the secondary button's (its context click).
+	context_click: Cell<bool>,
 }
 
 define_class!(
@@ -476,12 +495,21 @@ define_class!(
 
 		#[unsafe(method(mouseDown:))]
 		fn mouse_down(&self, event: &NSEvent) {
-			self.button(event, PointerButton::Primary, true);
+			// A ⌃-click is the Mac's context click.
+			let context = event.modifierFlags().contains(NSEventModifierFlags::Control);
+			self.ivars().context_click.set(context);
+			let button = if context { PointerButton::Secondary } else { PointerButton::Primary };
+			self.button(event, button, true);
 		}
 
 		#[unsafe(method(mouseUp:))]
 		fn mouse_up(&self, event: &NSEvent) {
-			self.button(event, PointerButton::Primary, false);
+			let button = if self.ivars().context_click.take() {
+				PointerButton::Secondary
+			} else {
+				PointerButton::Primary
+			};
+			self.button(event, button, false);
 		}
 
 		#[unsafe(method(rightMouseDown:))]
@@ -560,12 +588,29 @@ define_class!(
 			if self.ivars().target.escaped(event) {
 				return;
 			}
-			self.key(event, true);
+			self.press(event);
 		}
 
 		#[unsafe(method(keyUp:))]
 		fn key_up(&self, event: &NSEvent) {
 			self.key(event, false);
+		}
+
+		#[unsafe(method(performKeyEquivalent:))]
+		fn perform_key_equivalent(&self, event: &NSEvent) -> Bool {
+			// ⌘W closes a Web Inspector's window, whose page is in no app
+			// view to take it (the app's menu would close what it shows).
+			let closes = self.ivars().target.view().is_none()
+				&& event.modifierFlags().contains(NSEventModifierFlags::Command)
+				&& event
+					.charactersIgnoringModifiers()
+					.is_some_and(|chars| chars.to_string() == "w");
+			if let Some(window) = self.window().filter(|_| closes) {
+				window.performClose(None);
+				return Bool::YES;
+			}
+			// SAFETY: forwarding the same selector and argument to NSView.
+			unsafe { msg_send![super(self), performKeyEquivalent: event] }
 		}
 
 		#[unsafe(method(flagsChanged:))]
@@ -594,6 +639,16 @@ define_class!(
 		fn select_all(&self, _sender: Option<&AnyObject>) {
 			self.edit(Edit::SelectAll);
 		}
+
+		#[unsafe(method(undo:))]
+		fn undo(&self, _sender: Option<&AnyObject>) {
+			self.edit(Edit::Undo);
+		}
+
+		#[unsafe(method(redo:))]
+		fn redo(&self, _sender: Option<&AnyObject>) {
+			self.edit(Edit::Redo);
+		}
 	}
 );
 
@@ -608,6 +663,26 @@ enum Edit {
 	Paste,
 	/// Selects everything.
 	SelectAll,
+	/// Undoes the page's last edit.
+	Undo,
+	/// Redoes the page's last undone edit.
+	Redo,
+}
+
+impl Edit {
+	/// The Edit action that carries out `command`; `None` for commands
+	/// that are not the Edit menu's.
+	const fn of(command: EditCommand) -> Option<Self> {
+		Some(match command {
+			EditCommand::Copy => Self::Copy,
+			EditCommand::Cut => Self::Cut,
+			EditCommand::Paste => Self::Paste,
+			EditCommand::SelectAll => Self::SelectAll,
+			EditCommand::Undo => Self::Undo,
+			EditCommand::Redo => Self::Redo,
+			_ => return None,
+		})
+	}
 }
 
 impl PageView {
@@ -618,6 +693,7 @@ impl PageView {
 			web: RefCell::new(Weak::new()),
 			buttons: Cell::new(0),
 			cursor: Cell::new(Cursor::Default),
+			context_click: Cell::new(false),
 		});
 		// SAFETY: `initWithFrame:` is NSView's designated initializer.
 		let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
@@ -762,8 +838,24 @@ impl PageView {
 		});
 	}
 
-	/// Carries out an Edit menu action in the page, the system clipboard
-	/// standing in for the engine's own.
+	/// A key went down. With ⌘ held it goes up with it: `AppKit` sends no
+	/// `keyUp:` for a ⌘ chord.
+	fn press(&self, event: &NSEvent) {
+		self.key(event, true);
+		if event
+			.modifierFlags()
+			.contains(NSEventModifierFlags::Command)
+		{
+			self.key(event, false);
+		}
+	}
+
+	/// Carries out an Edit menu action in the page. Chosen with its key
+	/// in a host process's page, the key goes to the page as any other:
+	/// the page sees it first, then the engine's bindings run the command,
+	/// on the system clipboard. Otherwise the page runs the command, and
+	/// the engine in this process has the system clipboard stand in for its
+	/// own.
 	fn edit(&self, edit: Edit) {
 		let Some(web) = self.web() else {
 			return;
@@ -773,14 +865,30 @@ impl PageView {
 			Edit::Cut => c"Cut",
 			Edit::Paste => c"Paste",
 			Edit::SelectAll => c"SelectAll",
+			Edit::Undo => c"Undo",
+			Edit::Redo => c"Redo",
 		};
+		let key = NSApplication::sharedApplication(self.mtm())
+			.currentEvent()
+			.filter(|event| {
+				event.r#type() == NSEventType::KeyDown
+					&& event
+						.modifierFlags()
+						.contains(NSEventModifierFlags::Command)
+			});
 		web.with_page(|page| {
 			if let Page::Agent(page) = page {
+				if let Some(key) = key.as_deref().filter(|_| page.system_clipboard()) {
+					self.press(key);
+					return;
+				}
 				let edit = match edit {
 					Edit::Copy => agent::Edit::Copy,
 					Edit::Cut => agent::Edit::Cut,
 					Edit::Paste => agent::Edit::Paste,
 					Edit::SelectAll => agent::Edit::SelectAll,
+					Edit::Undo => agent::Edit::Undo,
+					Edit::Redo => agent::Edit::Redo,
 				};
 				page.edit(edit, Rc::new(Pasteboard));
 				return;
@@ -803,9 +911,24 @@ impl PageView {
 					});
 					view.edit(command);
 				},
-				Edit::SelectAll => view.edit(command),
+				Edit::SelectAll | Edit::Undo | Edit::Redo => view.edit(command),
 			}
 		});
+	}
+
+	/// Where the context menu the page asked for opens (the app's view
+	/// points): at the pointer over the page, else in the page's middle
+	/// (the Menu key).
+	fn menu_at(&self, page: Rect64) -> Point64 {
+		self
+			.window()
+			.zip(self.ivars().target.view())
+			.map(|(window, app)| {
+				let at = app.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
+				Point64 { x: at.x, y: at.y }
+			})
+			.filter(|&at| page.contains(at))
+			.unwrap_or_else(|| page.center())
 	}
 }
 
@@ -831,31 +954,244 @@ impl Clipboard for Pasteboard {
 	}
 }
 
+// ---------------------------------------------------------- inspector
+
+/// Where a page's [`Inspector`] is kept while it is open: in the page's
+/// entry, which closes it with the page.
+type InspectorSlot = Rc<RefCell<Option<Inspector>>>;
+
+/// A host process's page's Web Inspector, in a window of its own. Its page
+/// is the block the host made for the inspector, shown in the window as a
+/// page is in the app's view. Closing the window closes the inspector;
+/// dropping it closes both.
+struct Inspector {
+	/// The window.
+	window:   Retained<NSWindow>,
+	/// The inspector's page and its view, the window's content.
+	web:      Rc<Web>,
+	/// The window's delegate, kept here: the window does not retain it.
+	#[expect(dead_code, reason = "held for the window, which only points at it")]
+	delegate: Retained<InspectorDelegate>,
+}
+
+/// The window's first size (points).
+const INSPECTOR_SIZE: NSSize = NSSize::new(1100.0, 720.0);
+
+impl Inspector {
+	/// A window titled `title` showing `inspected`, the Web Inspector of web
+	/// view `id`, kept in `slot` while it is open.
+	fn open(
+		id: WebViewId,
+		inspected: agent::Inspected,
+		title: &str,
+		slot: &InspectorSlot,
+		mtm: MainThreadMarker,
+	) -> Self {
+		let style = NSWindowStyleMask::Titled
+			| NSWindowStyleMask::Closable
+			| NSWindowStyleMask::Miniaturizable
+			| NSWindowStyleMask::Resizable;
+		let content = NSRect::new(NSPoint::ZERO, INSPECTOR_SIZE);
+		// SAFETY: created on the main thread; `releasedWhenClosed` is turned
+		// off before anything else.
+		let window = unsafe {
+			NSWindow::initWithContentRect_styleMask_backing_defer(
+				NSWindow::alloc(mtm),
+				content,
+				style,
+				NSBackingStoreType::Buffered,
+				false,
+			)
+		};
+		// SAFETY: the window is kept (`Inspector::window`) and closed once.
+		unsafe { window.setReleasedWhenClosed(false) };
+		window.setTitle(&NSString::from_str(title));
+		window.setMinSize(NSSize::new(480.0, 320.0));
+		let view = PageView::open(Target::detached(id), mtm);
+		window.setContentView(Some(&view));
+		let rect = Rect64 {
+			x:      0.0,
+			y:      0.0,
+			width:  content.size.width,
+			height: content.size.height,
+		};
+		let web = web(id, view.clone(), rect, None, None);
+		let cursor = {
+			let view = view.clone();
+			Box::new(move |cursor| view.set_cursor(cursor))
+		};
+		let page = inspected.page(closer(slot), sink(&web), cursor);
+		web.page.replace(Some(Page::Agent(page)));
+		let delegate = InspectorDelegate::new(slot, mtm);
+		window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+		window.center();
+		window.makeKeyAndOrderFront(None);
+		let responder: &NSResponder = &view;
+		window.makeFirstResponder(Some(responder));
+		let inspector = Self { window, web, delegate };
+		inspector.relayout();
+		inspector
+	}
+
+	/// Lays the inspector's page out for the window's content at its scale.
+	fn relayout(&self) {
+		let bounds = self.web.present.borrow().view.bounds();
+		self.web.present.borrow_mut().page =
+			Rect64 { x: 0.0, y: 0.0, width: bounds.size.width, height: bounds.size.height };
+		self
+			.web
+			.relayout(&WebViewLook::default(), self.window.backingScaleFactor());
+	}
+}
+
+impl Drop for Inspector {
+	fn drop(&mut self) {
+		let held = self.web.present.borrow().held();
+		self.web.close(held);
+		self.window.setDelegate(None);
+		self.window.close();
+	}
+}
+
+/// What takes inspector `slot`'s window down once its page is lost (its
+/// host ended): the window closes.
+fn closer(slot: &InspectorSlot) -> Report {
+	let slot = Rc::downgrade(slot);
+	Box::new(move |event| {
+		if matches!(event, WebViewEvent::Failed(_)) {
+			close_later(&slot);
+		}
+	})
+}
+
+/// Takes the inspector out of `slot` and closes it after the current
+/// callback: what asks may be its own window or page.
+fn close_later(slot: &Weak<RefCell<Option<Inspector>>>) {
+	let (Some(slot), Some(mtm)) = (slot.upgrade(), MainThreadMarker::new()) else {
+		return;
+	};
+	let Some(inspector) = slot.borrow_mut().take() else {
+		return;
+	};
+	let inspector = MainThreadBound::new(inspector, mtm);
+	DispatchQueue::main().exec_async(move || {
+		if let Some(mtm) = MainThreadMarker::new() {
+			drop(inspector.into_inner(mtm));
+		}
+	});
+}
+
+define_class!(
+	/// The delegate of an [`Inspector`]'s window: lays the page out when
+	/// the window changes size or scale, and closes the inspector with it.
+	// SAFETY:
+	// - NSObject has no subclassing requirements.
+	// - `InspectorDelegate` does not implement `Drop`.
+	#[unsafe(super(NSObject))]
+	#[thread_kind = MainThreadOnly]
+	#[ivars = Weak<RefCell<Option<Inspector>>>]
+	struct InspectorDelegate;
+
+	// SAFETY: `NSObjectProtocol` has no safety requirements.
+	unsafe impl NSObjectProtocol for InspectorDelegate {}
+
+	// SAFETY: the method signatures match `NSWindowDelegate`.
+	unsafe impl NSWindowDelegate for InspectorDelegate {
+		#[unsafe(method(windowDidResize:))]
+		fn window_did_resize(&self, _notification: &NSNotification) {
+			self.relayout();
+		}
+
+		#[unsafe(method(windowDidChangeBackingProperties:))]
+		fn window_did_change_backing_properties(&self, _notification: &NSNotification) {
+			self.relayout();
+		}
+
+		#[unsafe(method(windowWillClose:))]
+		fn window_will_close(&self, _notification: &NSNotification) {
+			close_later(self.ivars());
+		}
+	}
+);
+
+impl InspectorDelegate {
+	/// The delegate of the inspector kept in `slot`.
+	fn new(slot: &InspectorSlot, mtm: MainThreadMarker) -> Retained<Self> {
+		let this = mtm.alloc::<Self>().set_ivars(Rc::downgrade(slot));
+		// SAFETY: `init` is NSObject's designated initializer.
+		unsafe { msg_send![super(this), init] }
+	}
+
+	/// Lays the inspector's page out again, while it is open.
+	fn relayout(&self) {
+		if let Some(slot) = self.ivars().upgrade()
+			&& let Ok(inspector) = slot.try_borrow()
+			&& let Some(inspector) = inspector.as_ref()
+		{
+			inspector.relayout();
+		}
+	}
+}
+
+/// The state of web view `id`, whose page `view` shows at `rect` (view
+/// points), its data kept in store directory `store` (`None`: a private
+/// one) beside `family` (a proxied store's).
+fn web(
+	id: WebViewId,
+	view: Retained<PageView>,
+	rect: Rect64,
+	store: Option<String>,
+	family: Option<String>,
+) -> Rc<Web> {
+	let web = Rc::new(Web {
+		id,
+		store,
+		family,
+		page: RefCell::new(None),
+		present: RefCell::new(Presenter {
+			view:  view.clone(),
+			page:  rect,
+			shown: None,
+			grab:  None,
+		}),
+		visible: Cell::new(true),
+		layout: Cell::new((0, 0, 0.0)),
+		focused: Cell::new(false),
+		#[cfg(feature = "webview-drive")]
+		driver: RefCell::new(None),
+		grabbing: RefCell::new(None),
+	});
+	view.ivars().web.replace(Rc::downgrade(&web));
+	web
+}
+
 /// One embedded web view.
 struct Entry {
 	/// Its page and where it shows.
-	web:     Rc<Web>,
+	web:       Rc<Web>,
 	/// Where it reports to.
-	target:  Target,
+	target:    Target,
 	/// The container: shows the part of the page its clip leaves.
-	frame:   Retained<WebFrame>,
+	frame:     Retained<WebFrame>,
 	/// The page's box in `frame`.
-	tilt:    Retained<NSView>,
+	tilt:      Retained<NSView>,
 	/// The view showing the frames, filling `tilt`.
-	view:    Retained<PageView>,
+	view:      Retained<PageView>,
 	/// How it shows.
-	look:    RefCell<WebViewLook>,
+	look:      RefCell<WebViewLook>,
 	/// `tilt`'s layer mask while its corners are uneven.
-	corners: RefCell<Option<Retained<CAShapeLayer>>>,
+	corners:   RefCell<Option<Retained<CAShapeLayer>>>,
 	/// `tilt`'s layer carries a transform of the page's own.
-	tilted:  Cell<bool>,
+	tilted:    Cell<bool>,
 	/// The address the page shows, else the one it was last asked to
 	/// load: where a page opened again loads ([`Entry::reopen`]).
-	address: Rc<RefCell<String>>,
+	address:   Rc<RefCell<String>>,
 	/// The store it was made with.
-	store:   KeptStore,
+	store:     KeptStore,
 	/// The proxy it was made with.
-	proxy:   Option<KeptProxy>,
+	proxy:     Option<KeptProxy>,
+	/// Its page's Web Inspector, while open in a window of its own.
+	inspector: InspectorSlot,
 }
 
 /// What became of a web view whose engine failed its page
@@ -960,9 +1296,36 @@ impl Entry {
 		self.web.relayout(&self.look.borrow(), scale);
 	}
 
+	/// Opens its host process's page's Web Inspector in a window of its
+	/// own, or brings the one open to the front.
+	fn inspect(&self, page: &agent::Page) {
+		if let Some(inspector) = self.inspector.borrow().as_ref() {
+			inspector.window.makeKeyAndOrderFront(None);
+			return;
+		}
+		let (id, mtm) = (self.web.id, self.view.mtm());
+		let title = format!("Web Inspector — {}", self.address.borrow());
+		let slot = Rc::downgrade(&self.inspector);
+		page.inspect(move |inspected| {
+			// The page closed meanwhile, and its inspector with it; or an
+			// earlier answer opened the window.
+			let Some(slot) = slot.upgrade().filter(|slot| slot.borrow().is_none()) else {
+				return;
+			};
+			match inspected {
+				Ok(inspected) => {
+					let inspector = Inspector::open(id, inspected, &title, &slot, mtm);
+					drop(slot.borrow_mut().replace(inspector));
+				},
+				Err(why) => tracing::warn!(id = id.0, error = %why, "the Web Inspector did not open"),
+			}
+		});
+	}
+
 	/// Stops the page and takes its views out of the window, handing the
-	/// keyboard back to the app's view.
+	/// keyboard back to the app's view; its Web Inspector closes.
 	fn close(&self) {
+		drop(self.inspector.take());
 		focus(&self.view, &self.target, false);
 		let held = self.web.present.borrow().held();
 		self.web.close(held);
@@ -1043,25 +1406,7 @@ impl Views {
 			.max()
 			.unwrap_or(0);
 		frame.ivars().rank.set(rank);
-		let web = Rc::new(Web {
-			id,
-			store: engine::store_dir(store),
-			family,
-			page: RefCell::new(None),
-			present: RefCell::new(Presenter {
-				view:  page_view.clone(),
-				page:  rect,
-				shown: None,
-				grab:  None,
-			}),
-			visible: Cell::new(true),
-			layout: Cell::new((0, 0, 0.0)),
-			focused: Cell::new(false),
-			#[cfg(feature = "webview-drive")]
-			driver: RefCell::new(None),
-			grabbing: RefCell::new(None),
-		});
-		page_view.ivars().web.replace(Rc::downgrade(&web));
+		let web = web(id, page_view.clone(), rect, engine::store_dir(store), family);
 		let entry = Entry {
 			web: Rc::clone(&web),
 			target: target.clone(),
@@ -1074,6 +1419,7 @@ impl Views {
 			address: Rc::new(RefCell::new(url.to_owned())),
 			store: kept_store,
 			proxy: kept_proxy,
+			inspector: InspectorSlot::default(),
 		};
 		entry.placement().arrange(|_| {});
 		entry.placement().restyle();
@@ -1176,6 +1522,15 @@ impl Views {
 		}
 	}
 
+	/// Carries Edit command `command` (Undo, Redo, Cut, Copy, Paste, Select
+	/// All) out in web view `id`'s page, as its Edit menu item does: a row
+	/// of the context menu the page asked for. Other commands do nothing.
+	pub fn edit(&self, id: WebViewId, command: EditCommand) {
+		if let (Some(entry), Some(edit)) = (self.entry(id), Edit::of(command)) {
+			entry.view.edit(edit);
+		}
+	}
+
 	/// Recovers web view `id` after its page reported a failure, when the
 	/// failure was its engine's ([`Entry::engine_failed`]): while ABKit is
 	/// usable the page opens again in a new host, else the view leaves for
@@ -1229,11 +1584,20 @@ impl Views {
 		}
 	}
 
-	/// Says where web view `id`'s Web Inspector is (`None` without such a
-	/// view or a page): WPE WebKit inspects pages through its server.
+	/// Opens web view `id`'s Web Inspector: a host process's page's in a
+	/// window of its own (`None`), else says where it is (WPE WebKit in this
+	/// process inspects pages through its server). `None` without such a
+	/// view or a page.
 	pub fn inspect(&self, id: WebViewId) -> Option<WebInspector> {
-		let page = self.entry(id)?.web.page.try_borrow().ok()?;
-		page.as_ref()?.inspect()
+		let entry = self.entry(id)?;
+		let page = entry.web.page.try_borrow().ok()?;
+		match page.as_ref()? {
+			Page::Agent(page) if page.inspectable() => {
+				entry.inspect(page);
+				None
+			},
+			page => page.inspect(),
+		}
 	}
 
 	/// Erases every cookie, storage and cache entry of `store` and of the
@@ -1353,7 +1717,7 @@ fn open(
 	let caps = Caps { clock: MainThreadMarker::new().and_then(clock) };
 	let engine = Engine::get(caps)?;
 	Pump::start(engine.glib(), || DispatchQueue::main().exec_async(Pump::ready));
-	engine.page(store, proxy, report(target, address), sink(web))
+	engine.page(store, proxy, report(web, target, address), sink(web))
 }
 
 /// A block of the host process for `web`, keeping its data in `web`'s
@@ -1373,19 +1737,25 @@ fn open_hosted(
 		Box::new(move |cursor| view.set_cursor(cursor))
 	};
 	host
-		.page(web.store.as_deref(), report(target, address), sink(web), cursor)
+		.page(web.store.as_deref(), report(web, target, address), sink(web), cursor)
 		.map(Page::Agent)
 }
 
-/// Where a page reports: `target`, the address it shows kept in `address`
-/// on the way.
-fn report(target: &Target, address: &Rc<RefCell<String>>) -> Report {
-	let (target, address) = (target.clone(), Rc::clone(address));
-	Box::new(move |event| {
-		if let WebViewEvent::Url(url) = &event
-			&& !url.is_empty()
-		{
-			url.clone_into(&mut address.borrow_mut());
+/// Where `web`'s page reports: `target`, the address it shows kept in
+/// `address` on the way, and the context menu it asks for placed at the
+/// pointer.
+fn report(web: &Rc<Web>, target: &Target, address: &Rc<RefCell<String>>) -> Report {
+	let (web, target, address) = (Rc::downgrade(web), target.clone(), Rc::clone(address));
+	Box::new(move |mut event| {
+		match &mut event {
+			WebViewEvent::Url(url) if !url.is_empty() => url.clone_into(&mut address.borrow_mut()),
+			WebViewEvent::ContextMenu(menu) => {
+				if let Some(web) = web.upgrade() {
+					let present = web.present.borrow();
+					menu.at = present.view.menu_at(present.page()).into();
+				}
+			},
+			_ => {},
 		}
 		target.report(event);
 	})

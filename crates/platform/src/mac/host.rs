@@ -46,7 +46,7 @@ use crate::{
 	Progress, Rect, Rect64, SaveDialog, Size, Size64, TextFieldFrame, TextInput, WindowOptions,
 };
 #[cfg(feature = "webview")]
-use crate::{WebNav, WebViewId, WebViewLook};
+use crate::{EditCommand, WebNav, WebViewId, WebViewLook};
 
 /// `CGSConnectionID`: a connection to the window server.
 type CgsConnection = i32;
@@ -1223,6 +1223,17 @@ impl Host {
 		} else {
 			self.webviews.go(id, nav);
 		}
+	}
+
+	/// Carries Edit command `command` (Undo, Redo, Cut, Copy, Paste, Select
+	/// All) out in web view `id`'s page as its Edit menu item does: a row
+	/// of the context menu an ABKit page asked for
+	/// ([`WebViewEvent::ContextMenu`](crate::WebViewEvent::ContextMenu)),
+	/// which the app shows. `WKWebView`'s pages show their own menu and
+	/// take nothing here.
+	#[cfg(feature = "webview")]
+	pub fn webview_edit(&mut self, id: WebViewId, command: EditCommand) {
+		self.wpe.edit(id, command);
 	}
 
 	/// Gives web view `id` keyboard focus (`true`: it becomes first

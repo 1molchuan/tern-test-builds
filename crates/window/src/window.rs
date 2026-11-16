@@ -6,8 +6,12 @@ use std::rc::Rc;
 
 #[cfg(target_os = "linux")]
 use stencil_platform::ClipboardData;
+#[cfg(any(target_os = "macos", windows))]
+use stencil_platform::Point;
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos", windows))]
+use stencil_platform::menu;
 #[cfg(any(target_os = "linux", target_os = "android"))]
-use stencil_platform::menu::{self, Target};
+use stencil_platform::menu::Target;
 use stencil_platform::{
 	App as PlatformApp, EditCommand, Event, FrameTime, Host, PowerEvent, Size, WindowOptions,
 };
@@ -229,10 +233,11 @@ pub struct DocWindow<D: Doc> {
 	pub(crate) state:       Option<fn(&mut D) -> serde_json::Value>,
 	/// The launch's open requests, delivered once the window attached.
 	opens:                  Vec<Event>,
-	/// The extension whose own context menu the extensions draw, when they
-	/// draw one rather than the document's
-	/// ([`Extension::menu`](crate::Extension::menu)): its row goes to it.
-	#[cfg(target_os = "linux")]
+	/// The extension whose own context menu shows rather than the
+	/// document's ([`Extension::menu`](crate::Extension::menu)): drawn by
+	/// the extensions on Linux, the host's on macOS and Windows. Its row
+	/// goes to it.
+	#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 	extension_menu:         Option<usize>,
 }
 
@@ -797,7 +802,7 @@ impl<D: Doc> DocWindow<D> {
 			#[cfg(not(target_arch = "wasm32"))]
 			state: None,
 			opens: Vec::new(),
-			#[cfg(target_os = "linux")]
+			#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 			extension_menu: None,
 		}
 	}
@@ -1039,6 +1044,8 @@ impl<D: Doc> DocWindow<D> {
 		if let Some(menus) = self.doc.menus() {
 			menus.push(host);
 		}
+		#[cfg(any(target_os = "macos", windows))]
+		self.show_extension_menu(host);
 		let mut cx = Synced {
 			host:      Some(&mut *host),
 			doc:       Lent::new(&mut *self.doc),
@@ -1188,6 +1195,33 @@ impl<D: Doc> DocWindow<D> {
 	fn extension_event(&mut self, host: &mut Host, event: Event) -> Result<bool, Event> {
 		let doc = Lent::new(&mut *self.doc);
 		self.extensions.host_event(Some(host), doc, event)
+	}
+
+	/// Shows the context menu an extension asked for (a page's whose engine
+	/// shows none, [`Extension::menu`](crate::Extension::menu)) as the
+	/// host's own, over the document's should both ask at once; its row
+	/// comes back as [`Event::Menu`] ([`Self::extension_menu_ended`]).
+	#[cfg(any(target_os = "macos", windows))]
+	fn show_extension_menu(&mut self, host: &mut Host) {
+		if let Some((owner, asked, [x, y])) = self.extensions.menu() {
+			host.popup_menu(&asked, Point::new(x, y));
+			self.extension_menu = Some(owner);
+		}
+	}
+
+	/// Ends the host's context menu an extension asked for with row
+	/// `chosen` (none when dismissed); `false` when the menu that ended is
+	/// the document's.
+	#[cfg(any(target_os = "macos", windows))]
+	fn extension_menu_ended(&mut self, host: &mut Host, chosen: Option<menu::Command>) -> bool {
+		let Some(owner) = self.extension_menu.take() else {
+			return false;
+		};
+		let doc = Lent::new(&mut *self.doc);
+		self
+			.extensions
+			.menu_ended(owner, host, doc, chosen.as_ref());
+		true
 	}
 
 	/// The context menu closed: forgets it, releases the pointer button the
@@ -1558,10 +1592,18 @@ impl<D: Doc> DocWindow<D> {
 			},
 			Event::Menu(id) => {
 				tracing::debug!(%id, "menu action");
+				#[cfg(any(target_os = "macos", windows))]
+				if self.extension_menu.is_some() {
+					return self.extension_menu_ended(host, Some(menu::Command::Id(id)));
+				}
 				self.doc.menu_action(&id);
 				true
 			},
 			Event::MenuClosed => {
+				#[cfg(any(target_os = "macos", windows))]
+				if self.extension_menu_ended(host, None) {
+					return true;
+				}
 				self.menu_closed();
 				true
 			},

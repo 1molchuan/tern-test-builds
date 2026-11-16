@@ -8,15 +8,15 @@
 //! on Windows into its window ([`Page::present_into`]), drawn there by its
 //! web process.
 //!
-//! The user's input goes in as the host's trusted `input` steps, a step a
-//! request so each goes at once. The host answers a request once the page
-//! drew its result, so pointer moves with no button held, which come faster
-//! than that, go one at a time: the latest waits for the one before.
+//! The user's input goes in as the host's trusted `input` steps, live: a
+//! step a request, which the host sends the page as it comes, with no round
+//! trips through the page in between.
 //!
 //! A page nobody drives answers JavaScript dialogs as the engines do on
 //! their own (dismissed) and holds the keyboard only while its view does;
-//! a driven one ([`Page::call`]) is the host's to drive, with the system
-//! clipboard carried to and from the host's own around its Edit commands.
+//! a driven one ([`Page::call`]) is the host's to drive. Where the host's
+//! clipboard is not the system's (Windows), the system clipboard is carried
+//! to and from the host's own around the Edit commands.
 
 #[cfg(target_os = "macos")]
 use std::collections::HashMap;
@@ -79,15 +79,6 @@ struct Buffer {
 	height:  u32,
 }
 
-/// The pointer's moves with no button held, one request at a time.
-#[derive(Default)]
-struct Hover {
-	/// A move is with the host, not yet answered.
-	flying: bool,
-	/// The latest move since, which goes when that one is answered.
-	next:   Option<Json>,
-}
-
 /// The JavaScript dialog a driven page reported.
 #[cfg(feature = "webview-drive")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -144,8 +135,6 @@ pub(super) struct Inner {
 	/// The buffers of its presentation, by their ids.
 	#[cfg(target_os = "macos")]
 	buffers: RefCell<HashMap<u32, Buffer>>,
-	/// The pointer's moves.
-	hover:   RefCell<Hover>,
 	/// What driving it keeps.
 	#[cfg(feature = "webview-drive")]
 	drive:   Drive,
@@ -182,26 +171,10 @@ impl Page {
 		#[cfg(target_os = "macos")] sink: Sink,
 		cursor: Box<dyn Fn(Cursor)>,
 	) -> Self {
-		let inner = Rc::new(Inner {
-			host: Rc::clone(host),
-			block: Cell::new(Block::Opening),
-			queued: RefCell::default(),
-			report,
-			#[cfg(target_os = "macos")]
-			sink,
-			cursor,
-			scale: Cell::new(scale),
-			shown: Cell::new(false),
-			#[cfg(windows)]
-			window: Cell::new(None),
-			focused: Cell::new(false),
-			#[cfg(target_os = "macos")]
-			buffers: RefCell::default(),
-			hover: RefCell::default(),
-			#[cfg(feature = "webview-drive")]
-			drive: Drive::default(),
-		});
-		host.adopt(&inner);
+		#[cfg(target_os = "macos")]
+		let inner = Inner::new(host, scale, report, sink, cursor);
+		#[cfg(windows)]
+		let inner = Inner::new(host, scale, report, cursor);
 		let (this, back) = (Rc::downgrade(&inner), Rc::downgrade(host));
 		let scale = scale.clamp(SCALES.0, SCALES.1);
 		let open = wire::op("open", None, json!({ "profile": profile, "scale": scale }));
@@ -230,6 +203,47 @@ impl Page {
 		inner.tell("focus", json!({ "value": false }));
 		inner.show(true);
 		Self { inner }
+	}
+
+	/// The page of `host`'s block `block`, which is open already: a page's
+	/// Web Inspector ([`Page::inspect`]), shown, sized and given input as
+	/// any page is. Dropping it closes the inspector.
+	#[cfg(target_os = "macos")]
+	pub(super) fn adopt(
+		host: &Rc<Host>,
+		block: u64,
+		scale: f64,
+		report: Report,
+		sink: Sink,
+		cursor: Box<dyn Fn(Cursor)>,
+	) -> Self {
+		let inner = Inner::new(host, scale, report, sink, cursor);
+		inner.opened(Ok(block));
+		inner.tell("focus", json!({ "value": false }));
+		inner.show(true);
+		Self { inner }
+	}
+
+	/// Whether its host opens its Web Inspector ([`Page::inspect`]).
+	#[cfg(target_os = "macos")]
+	pub fn inspectable(&self) -> bool {
+		self.inner.host.inspects()
+	}
+
+	/// Opens the page's Web Inspector, whose page is a block of the host's
+	/// own; `then` hears it (the one open already, when it is), or why it
+	/// did not open.
+	#[cfg(target_os = "macos")]
+	pub fn inspect(&self, then: impl FnOnce(Result<Inspected, String>) + 'static) {
+		let host = Rc::clone(&self.inner.host);
+		let opened: Answered = Box::new(move |answer: Answer| {
+			then(answer.map_err(|fault| fault.message).and_then(|opened| {
+				let block = opened.get("block").and_then(Json::as_u64);
+				let block = block.ok_or_else(|| String::from("inspect: the host named no block"))?;
+				Ok(Inspected { host, block })
+			}));
+		});
+		self.inner.send("inspect", json!({}), Some(opened));
 	}
 
 	/// Whether its host is gone: the page does nothing more, and a page
@@ -280,6 +294,14 @@ impl Page {
 	/// Feeds `input` to the page.
 	pub fn input(&self, input: &Input) {
 		self.inner.input(input);
+	}
+
+	/// Whether the page's clipboard is the system's: a key that copies or
+	/// pastes may go to it as any key does (macOS: its engine runs the
+	/// Mac's key bindings, ⌘C included).
+	#[cfg(target_os = "macos")]
+	pub fn system_clipboard(&self) -> bool {
+		self.inner.host.system_clipboard()
 	}
 
 	/// The presenter is done with GPU buffer `key` (a buffer of this
@@ -333,6 +355,27 @@ impl Page {
 	}
 }
 
+/// A page's Web Inspector its host opened ([`Page::inspect`]): a block of
+/// the host's, to show as a page ([`Inspected::page`]).
+#[cfg(target_os = "macos")]
+pub struct Inspected {
+	/// The host.
+	host:  Rc<Host>,
+	/// The inspector's block.
+	block: u64,
+}
+
+#[cfg(target_os = "macos")]
+impl Inspected {
+	/// The inspector's page, reporting through `report` and handing its
+	/// cursor to `cursor`; its frames go to `sink`. Dropping it closes the
+	/// inspector.
+	pub fn page(self, report: Report, sink: Sink, cursor: Box<dyn Fn(Cursor)>) -> Page {
+		let scale = self.host.clock.map_or(1.0, |clock| clock.scale);
+		Page::adopt(&self.host, self.block, scale, report, sink, cursor)
+	}
+}
+
 impl Drop for Page {
 	fn drop(&mut self) {
 		self.inner.close();
@@ -340,6 +383,37 @@ impl Drop for Page {
 }
 
 impl Inner {
+	/// The state of a page of `host` whose block is not open yet, drawn at
+	/// `scale` until its host lays it out, kept among the host's pages.
+	fn new(
+		host: &Rc<Host>,
+		scale: f64,
+		report: Report,
+		#[cfg(target_os = "macos")] sink: Sink,
+		cursor: Box<dyn Fn(Cursor)>,
+	) -> Rc<Self> {
+		let inner = Rc::new(Self {
+			host: Rc::clone(host),
+			block: Cell::new(Block::Opening),
+			queued: RefCell::default(),
+			report,
+			#[cfg(target_os = "macos")]
+			sink,
+			cursor,
+			scale: Cell::new(scale),
+			shown: Cell::new(false),
+			#[cfg(windows)]
+			window: Cell::new(None),
+			focused: Cell::new(false),
+			#[cfg(target_os = "macos")]
+			buffers: RefCell::default(),
+			#[cfg(feature = "webview-drive")]
+			drive: Drive::default(),
+		});
+		host.adopt(&inner);
+		inner
+	}
+
 	/// The block's id, while it is open.
 	pub(super) const fn block(&self) -> Option<u64> {
 		match self.block.get() {
@@ -605,20 +679,13 @@ impl Inner {
 
 	/// Feeds `input` to the page: positions and distances in CSS px, keys
 	/// as their DOM key values and codes.
-	fn input(self: &Rc<Self>, input: &Input) {
+	fn input(&self, input: &Input) {
 		let scale = self.scale.get();
 		match input {
-			Input::Motion { x, y, buttons, held } => {
-				let step = json!({
-					"type": "mouse", "action": "move", "x": x / scale, "y": y / scale,
-					"mods": mods(*held),
-				});
-				if *buttons == 0 {
-					self.hover(step);
-				} else {
-					self.play(step);
-				}
-			},
+			Input::Motion { x, y, held, .. } => self.play(json!({
+				"type": "mouse", "action": "move", "x": x / scale, "y": y / scale,
+				"mods": mods(*held),
+			})),
 			Input::Button { x, y, button, pressed, clicks, held, .. } => {
 				let button = match button {
 					PointerButton::Primary => "left",
@@ -637,9 +704,7 @@ impl Inner {
 			},
 			// The host's pointer cannot leave its view: it goes where no
 			// element is.
-			Input::Leave => {
-				self.hover(json!({ "type": "mouse", "action": "move", "x": -1, "y": -1 }));
-			},
+			Input::Leave => self.play(json!({ "type": "mouse", "action": "move", "x": -1, "y": -1 })),
 			Input::Scroll { x, y, dx, dy, held } => self.play(json!({
 				"type": "wheel", "x": x / scale, "y": y / scale, "dx": dx / scale, "dy": dy / scale,
 				"mods": mods(*held),
@@ -672,41 +737,10 @@ impl Inner {
 		}
 	}
 
-	/// Plays `step`, a move of the pointer with no button held: at once
-	/// when the last such move was answered, else when it is (only the
-	/// latest waits).
-	fn hover(self: &Rc<Self>, step: Json) {
-		{
-			let mut hover = self.hover.borrow_mut();
-			if hover.flying {
-				hover.next = Some(step);
-				return;
-			}
-			hover.flying = true;
-		}
-		let this = Rc::downgrade(self);
-		let landed: Answered = Box::new(move |_: Answer| {
-			let Some(inner) = this.upgrade() else {
-				return;
-			};
-			let next = {
-				let mut hover = inner.hover.borrow_mut();
-				hover.flying = false;
-				hover.next.take()
-			};
-			if let Some(next) = next {
-				inner.hover(next);
-			}
-		});
-		self.send("input", json!({ "events": [step] }), Some(landed));
-	}
-
-	/// Plays `step` at once, behind the pointer's move that waits, if one
-	/// does.
+	/// Plays the user's `step`: the host sends it to the page as it comes
+	/// (`live`), behind the steps before it.
 	fn play(&self, step: Json) {
-		let waited = self.hover.borrow_mut().next.take();
-		let steps: Vec<Json> = waited.into_iter().chain([step]).collect();
-		self.tell("input", json!({ "events": steps }));
+		self.tell("input", json!({ "events": [step], "live": true }));
 	}
 
 	/// Reads the host's own clipboard (`None`) or puts `text` on it.
@@ -717,13 +751,17 @@ impl Inner {
 			.request(wire::op("clipboard", None, fields), Some(then));
 	}
 
-	/// Carries out `edit`, the system clipboard (`clipboard`) standing in
-	/// for the host's own: a paste puts its text there first; a copy or a
-	/// cut empties the host's, then carries what the page put there to the
-	/// system's (nothing, with nothing selected). `then` hears how the
-	/// last step went.
+	/// Carries out `edit`. A host whose clipboard is not the system's has
+	/// the system's (`clipboard`) stand in for its own: a paste puts its
+	/// text there first; a copy or a cut empties the host's, then carries
+	/// what the page put there to the system's (nothing, with nothing
+	/// selected). `then` hears how the last step went.
 	fn edit(self: &Rc<Self>, edit: Edit, clipboard: Rc<dyn Clipboard>, then: Answered) {
 		let action = json!({ "action": edit.action() });
+		if self.host.system_clipboard() {
+			self.send("edit", action, Some(then));
+			return;
+		}
 		let this = Rc::downgrade(self);
 		match edit {
 			Edit::Paste => {

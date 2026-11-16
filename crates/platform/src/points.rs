@@ -35,6 +35,18 @@ pub struct Rect64 {
 	pub height: f64,
 }
 
+impl Rect64 {
+	/// Whether `p` lies within (left and top edges in, right and bottom out).
+	pub fn contains(self, p: Point64) -> bool {
+		(self.x..self.x + self.width).contains(&p.x) && (self.y..self.y + self.height).contains(&p.y)
+	}
+
+	/// The middle.
+	pub fn center(self) -> Point64 {
+		Point64 { x: self.x + self.width / 2.0, y: self.y + self.height / 2.0 }
+	}
+}
+
 impl From<Size64> for Size {
 	fn from(s: Size64) -> Self {
 		Self { w: s.width as f32, h: s.height as f32 }

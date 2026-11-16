@@ -164,6 +164,12 @@ impl Target {
 		Self { id, view: Weak::from(view), escapes: Rc::default() }
 	}
 
+	/// A target in no app view, which hears nothing: web view `id`'s Web
+	/// Inspector, in a window of its own.
+	pub(super) fn detached(id: WebViewId) -> Self {
+		Self { id, view: Weak::default(), escapes: Rc::default() }
+	}
+
 	/// Sets whether the app gets a plain Escape before the page
 	/// ([`WebViewLook::escapes`]).
 	pub(super) fn set_escapes(&self, escapes: bool) {

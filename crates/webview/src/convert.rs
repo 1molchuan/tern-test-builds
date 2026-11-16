@@ -13,11 +13,12 @@ pub enum WebIn {
 	Still(platform::WebViewSnapshot),
 	/// To the app ([`HasWebViews::web_report`](crate::HasWebViews::web_report)).
 	Report(WebReport),
-	/// The page's context menu, for the window to draw (Linux).
+	/// The page's context menu, for the window to show (Linux, and ABKit's
+	/// pages on macOS and Windows).
 	Menu(
 		#[cfg_attr(
-			not(target_os = "linux"),
-			expect(dead_code, reason = "only Linux pages ask the app for their menu")
+			not(any(target_os = "linux", target_os = "macos", windows)),
+			expect(dead_code, reason = "no page asks the app for its menu there")
 		)]
 		platform::WebContextMenu,
 	),

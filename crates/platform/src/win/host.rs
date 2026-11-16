@@ -42,7 +42,7 @@ use crate::{
 	WindowOptions,
 };
 #[cfg(feature = "webview")]
-use crate::{WebNav, WebViewId};
+use crate::{EditCommand, WebNav, WebViewId};
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
 /// services (frame scheduling, cursor, text input, clipboard, window
@@ -967,6 +967,19 @@ impl Host {
 			return self.shared.wpe.go(id, nav);
 		}
 		self.shared.webviews.go(id, nav);
+	}
+
+	/// Carries Edit command `command` (Undo, Redo, Cut, Copy, Paste, Select
+	/// All) out in web view `id`'s page as its key would, through the
+	/// system clipboard: a row of the context menu an ABKit page asked for
+	/// ([`WebViewEvent::ContextMenu`](crate::WebViewEvent::ContextMenu)),
+	/// which the app shows. `WebView2`'s pages show their own menu and take
+	/// nothing here.
+	#[cfg(feature = "webview")]
+	pub fn webview_edit(&mut self, id: WebViewId, command: EditCommand) {
+		if self.shared.wpe.has(id) {
+			self.shared.wpe.edit(&self.shared, id, command);
+		}
 	}
 
 	/// Gives web view `id` keyboard focus (`true`), or hands it back to the
