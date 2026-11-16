@@ -8,8 +8,10 @@
 //! "hidden" is a class (`md-hide`, `display:none`) on the syntax's bytes.
 //! A construct's syntax shows (`md-syn`, dim) while the caret or the
 //! selection touches the construct, so the caret never sits in hidden text;
-//! an unfocused editor hides all of it. A bullet and a quote's `>` keep
-//! their width and draw as a dot and a bar (`md-bullet`, `md-bar`).
+//! an unfocused editor hides all of it. A quote's `>` keeps its width and
+//! draws as a bar (`md-bar`); a bullet draws as a dot (`md-bullet`) in a
+//! widened column (`md-indent`), as wide shown or not, so its list reads
+//! indented as the transcript draws it.
 //!
 //! [`Preview::parse`] reads the structure once per text (`stencil-markdown`'s
 //! [`SourceMap`]); [`Preview::looks`] places it around the caret on every
@@ -29,7 +31,7 @@ impl Look {
 	/// A list bullet drawn as a dot.
 	pub const BULLET: Self = Self(1 << 13);
 	/// Every flag with its class, in class order.
-	const CLASSES: [(Self, &'static str); 20] = [
+	const CLASSES: [(Self, &'static str); 21] = [
 		(Self::HIDE, "md-hide"),
 		(Self::SYNTAX, "md-syn"),
 		(Self::STRONG, "md-b"),
@@ -43,6 +45,7 @@ impl Look {
 		(Self::HEADING[3], "md-h4"),
 		(Self::QUOTE, "md-quote"),
 		(Self::BAR, "md-bar"),
+		(Self::INDENT, "md-indent"),
 		(Self::BULLET, "md-bullet"),
 		(Self::NUMBER, "md-num"),
 		(Self::TASK, "md-task"),
@@ -65,6 +68,9 @@ impl Look {
 	const HEADING: [Self; 4] = [Self(1 << 7), Self(1 << 8), Self(1 << 9), Self(1 << 10)];
 	/// Syntax not drawn.
 	pub const HIDE: Self = Self(1);
+	/// A bullet's column, widened so its list reads indented: the bullet and
+	/// the blank under it on its item's later lines.
+	pub const INDENT: Self = Self(1 << 20);
 	/// A link's text.
 	pub const LINK: Self = Self(1 << 6);
 	/// Plain text.
@@ -190,7 +196,7 @@ impl Preview {
 			match &block.kind {
 				BlockKind::Heading { level, marker } => out.heading(text, at, *level, span(marker)),
 				BlockKind::ListItem { marker, task } => {
-					out.item(text, at, span(marker), task.as_ref().map(span));
+					out.item(text, &map, at, span(marker), task.as_ref().map(span));
 				},
 				BlockKind::Quote | BlockKind::Callout => {
 					out.looks.push((at.clone(), Look::QUOTE));
@@ -253,14 +259,31 @@ impl Preview {
 
 	/// A list item spanning `at`: a bullet drawn as a dot until the caret
 	/// touches it, a number dim; a task box dim, a checked one's text struck.
+	/// A bullet's column widens, and so does the blank under it in the
+	/// container prefix of the item's later lines, so its continuations and
+	/// nested items stay under its text.
 	fn item(
 		&mut self,
 		text: &str,
+		map: &SourceMap,
 		at: Range<usize>,
 		marker: Range<usize>,
 		task: Option<Range<usize>>,
 	) {
 		if text[marker.clone()].starts_with(['-', '*', '+']) {
+			self.looks.push((marker.clone(), Look::INDENT));
+			let col = marker.start - text[..marker.start].rfind('\n').map_or_default(|i| i + 1);
+			if let Some(nl) = text[marker.end..at.end].find('\n') {
+				let mut start = marker.end + nl + 1;
+				for line in text[start..at.end].split('\n') {
+					let end = start + line.len();
+					let under = start + col;
+					if under < prefix_end(map, start, end) && text.as_bytes()[under] == b' ' {
+						self.looks.push((under..under + 1, Look::INDENT));
+					}
+					start = end + 1;
+				}
+			}
 			self
 				.syntax
 				.push(Syntax { bytes: marker.clone(), scope: marker, drawn: Look::BULLET });
@@ -440,16 +463,39 @@ mod tests {
 	fn bullets_draw_as_dots_until_the_caret_reaches_the_marker() {
 		let text = "- one\n- [x] done\n1. first";
 		assert_eq!(drawn(text, Some(5)), vec![
-			run("-", "md-bullet"),
-			run("-", "md-bullet"),
+			run("-", "md-indent md-bullet"),
+			run("-", "md-indent md-bullet"),
 			run("[x]", "md-task"),
 			run(" done", "md-done"),
 			run("1.", "md-num"),
 		]);
-		// At the bullet (typing at the line's start) it shows as written.
-		assert_eq!(drawn("- one", Some(0))[0], run("-", "md-syn"));
+		// At the bullet (typing at the line's start) it shows as written, in
+		// the same column: the line's text holds still.
+		assert_eq!(drawn("- one", Some(0))[0], run("-", "md-syn md-indent"));
 		// Just after "- " it is already a dot: the list formed as typed.
-		assert_eq!(drawn("- ", Some(2))[0], run("-", "md-bullet"));
+		assert_eq!(drawn("- ", Some(2))[0], run("-", "md-indent md-bullet"));
+	}
+
+	#[test]
+	fn the_blank_under_a_bullet_widens_with_it() {
+		// A nested item and a continuation sit under the item's text; a lazy
+		// line has no blank there, and a number's column keeps its width.
+		let text = "- one\n  - two\n\n  more\nlazy\n1. x\n   - y";
+		assert_eq!(drawn(text, None), vec![
+			run("-", "md-indent md-bullet"),
+			run(" ", "md-indent"),
+			run("-", "md-indent md-bullet"),
+			run(" ", "md-indent"),
+			run("1.", "md-num"),
+			run("-", "md-indent md-bullet"),
+		]);
+		let under: Vec<usize> = Preview::parse(text)
+			.looks(text.len(), None)
+			.into_iter()
+			.filter(|(_, look)| *look == Look::INDENT)
+			.map(|(r, _)| r.start)
+			.collect();
+		assert_eq!(under, [6, 15]);
 	}
 
 	#[test]

@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Lists in omp's composer (Composer: Markdown) look as the Markdown editor draws them: indented, with room between each bullet and its text, bullets and numbers in quiet gray instead of the theme's accent color
+
 ## 0.9.23
 
 ### Changed

@@ -500,8 +500,8 @@
 }
 
 /* ---------- the composer drawing its Markdown (.markdown, not kit's prose .md; kinds/editor/markdown.rs): every source byte stays
-   in the text; syntax away from the caret hides, near it shows dim; a bullet and a quote's `>` keep their
-   width and draw as a dot and a bar */
+   in the text; syntax away from the caret hides, near it shows dim; a quote's `>` keeps its width and draws
+   as a bar, a bullet draws as a dot in a widened column */
 .sf-editor.markdown .md-hide {
 	display: none;
 }
@@ -562,16 +562,19 @@
 	color: transparent;
 	box-shadow: inset 2px 0 0 var(--omp-mdQuoteBorder, var(--l3));
 }
+/* a bullet's column, and the blank under it on its item's later lines: its text starts where the
+   transcript's list text does, the dot (or the `-` shown at the caret) centered before it */
+.sf-editor.markdown .md-indent {
+	padding: 0 0.45em;
+}
+/* list markers in the Markdown editor's quiet grays (theme-geist doc.css `li::marker`), not the
+   theme's list color: the dot `--t4`, numbers and task boxes `--t3` */
 .sf-editor.markdown .md-bullet {
 	color: transparent;
-	background: radial-gradient(
-		circle at 50% 55%,
-		var(--omp-mdListBullet, var(--t3)) 0 2.5px,
-		transparent 3px
-	);
+	background: radial-gradient(circle at 50% 55%, var(--t4) 0 2.5px, transparent 3px);
 }
 .sf-editor.markdown :is(.md-num, .md-task) {
-	color: var(--omp-mdListBullet, var(--t3));
+	color: var(--t3);
 }
 .sf-editor.markdown .md-done {
 	text-decoration: line-through;
