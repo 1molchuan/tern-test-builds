@@ -1043,7 +1043,8 @@ diff with no changes shows "No changes".
 | `hunks` | list of `{oldStart?, newStart?, lines}` | none | Hunks given directly; wins over `text` when it is a list. `oldStart`/`newStart` default to `1`; `lines` are strings starting with `+`, `-` or a space (any other line, and an empty one, reads as context, whole). Lines starting with `\` (`\ No newline at end of file`) are skipped |
 | `path` | string | the file the headers name | Picks the grammar when `lang` is absent. Not drawn |
 | `lang` | string | none | The grammar by language name; wins over `path` |
-| `mode` | `"unified"` \| `"split"` \| `"auto"` | `"auto"` | `unified`: one column, numbered once per line (a removed line by its old number, the rest by their new one). `split`: old \| new side by side, the missing side of an unpaired line left blank. Absent, `auto` or any other value: the user's setting. Either way a long line wraps inside its row (or its half) under its text; the diff never scrolls sideways |
+| `mode` | `"unified"` \| `"split"` \| `"auto"` | `"auto"` | `unified`: one column, numbered once per line (a removed line by its old number, the rest by their new one). `split`: old \| new side by side, the missing side of an unpaired line left blank. Absent, `auto` or any other value: the user's setting |
+| `wrap` | bool | `true` | `true`: a long line wraps inside its row (or its half) under its text. `false`: every row stays one line tall and the lines scroll sideways together (a sideways wheel or Shift+wheel over the diff): one offset moves the text of every row, both halves of a split included, while the numbers and markers stay. The scroll stops at the widest line's end |
 
 **The Edits setting.** For any `mode` but `unified` and `split`, Tern's "Edits" setting decides: Inline (the default) draws
 unified; Split draws side by side when the block is wider than 112 cells and unified otherwise, re-deciding as
@@ -1069,6 +1070,7 @@ Tern's "Tab width" setting (Settings › Appearance › Programs, 3 by default; 
 **Styling:**
 
 ```html
+<!-- `wrap = false` adds .nowrap and --sf-dx (the sideways offset); each .sf-dt then holds its text in a span.sf-dx -->
 <div class="sf sf-diff split" data-id="…" style="--sf-gw:…">
 	<div class="sf-diff-body">
 		<div class="sf-dsep">⋯ 12 unchanged lines<span class="fn">fn main()</span></div>
@@ -1087,7 +1089,7 @@ Tern's "Tab width" setting (Settings › Appearance › Programs, 3 by default; 
 
 | Target | Selector |
 | --- | --- |
-| The node | `.sf-diff`, `.sf-diff.split` |
+| The node | `.sf-diff`, `.sf-diff.split`, `.sf-diff.nowrap` (unwrapped) |
 | Body | `.sf-diff-body` (inner, may change) |
 | Empty | `.sf-diff-empty` (inner) |
 | Row group of a long diff | `.sf-dgrp` (inner, laid out only near view) |
@@ -1095,11 +1097,12 @@ Tern's "Tab width" setting (Settings › Appearance › Programs, 3 by default; 
 | A line | `.sf-dl.ctx`, `.sf-dl.add`, `.sf-dl.del` (inner) |
 | Split row and halves | `.sf-dr`, `.sf-dl.half`, `.nil` on the blank side (inner) |
 | Number, marker, text | `.sf-dg`, `.sf-dm`, `.sf-dt` (inner) |
+| Unwrapped text, shifted sideways | `.sf-dx` (inner; `.sf-dt` is its clip) |
 | Changed words | `.sf-dl.add .sf-em`, `.sf-dl.del .sf-em` |
-| Indent guides | `.sf-dt.ind` (inner) |
+| Indent guides | `.sf-dt.ind`, unwrapped `.sf-dx.ind` (inner) |
 | Tokens | `.tk-*` |
 
-Variables: `--sf-gw`, `--ok` (added), `--bad` (removed), `--code-bg`, `--l1`, `--l2` (indent guides), `--t4`,
+Variables: `--sf-gw`, `--sf-dx` (unwrapped: the sideways offset), `--ok` (added), `--bad` (removed), `--code-bg`, `--l1`, `--l2` (indent guides), `--t4`,
 `--sf-cw`, `--sf-tab`, `--sf-shade` (the blank side), `--ind`/`--ind-unit` (set inline on `.sf-dt.ind`),
 `--tk-*`.
 

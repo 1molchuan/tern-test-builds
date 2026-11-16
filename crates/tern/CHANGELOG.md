@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- `diff` elements take `wrap = false`: long lines stay on one line and scroll sideways together (Shift+scroll)
+
 ### Changed
 
 #### omp & agent chats
@@ -22,6 +28,12 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Scrolling and animations drop fewer frames on Android
+
+### Fixed
+
+#### omp & agent chats
+
+- Wrap lines in omp's git app now turns wrapping off and on (with an omp update)
 
 ## 0.9.25
 

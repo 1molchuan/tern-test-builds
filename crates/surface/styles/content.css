@@ -1395,8 +1395,8 @@
 	font: 12px/1.4 var(--sans);
 	color: var(--t3);
 }
-/* a long line wraps inside its row (never a sideways scroll that leaves the
-   numbers and tints behind), continuing under its text; rows are code: the
+/* a long line wraps inside its row (unwrapped, see .nowrap below: its text alone scrolls sideways, the
+   numbers and tints stay), continuing under its text; rows are code: the
    terminal's thickening and cell width (the fold rows between hunks are not) */
 .sf-dl {
 	letter-spacing: var(--sf-ls, 0);
@@ -1489,8 +1489,23 @@
 .sf-dl.nil {
 	background: var(--sf-shade);
 }
-/* changed lines: faint indent guides through the leading whitespace */
-.sf-dt.ind {
+/* unwrapped (`wrap: false`): a line per row; each text box clips its line, and every row's text (both
+   halves) shifts by the block's one sideways offset while the numbers and markers stay */
+.sf-diff.nowrap .sf-dl {
+	height: var(--sf-lh);
+	min-height: 0;
+	white-space: pre;
+}
+.sf-diff.nowrap .sf-dt {
+	overflow: hidden;
+	overflow-wrap: normal;
+}
+.sf-dx {
+	display: inline-block;
+	transform: translateX(calc(0px - var(--sf-dx, 0px)));
+}
+/* changed lines: faint indent guides through the leading whitespace (unwrapped, on the shifted text) */
+:is(.sf-dt, .sf-dx).ind {
 	background-image: repeating-linear-gradient(
 		90deg,
 		var(--l2) 0 1px,

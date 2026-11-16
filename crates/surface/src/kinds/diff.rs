@@ -10,8 +10,11 @@
 //! `split` (old | new columns, the missing side of an unpaired line left
 //! blank) or absent/`auto`: the user's Edits setting ([`Env::split_diffs`]:
 //! off, unified; on, split when the block is wider than [`SPLIT_CELLS`]
-//! cells, decided in [`fit`]). Either way a long line wraps inside its row
-//! (never a sideways scroll), so its tint spans the row it fills.
+//! cells, decided in [`fit`]). `wrap` (absent: `true`): a long line wraps
+//! inside its row, so its tint spans the row it fills; `false` keeps every
+//! row one line tall and the lines scroll sideways together (sideways wheel
+//! or Shift+wheel, [`pan`]): one offset (`--sf-dx` on the block) shifts the
+//! text of every row and both halves while the numbers and markers stay.
 //!
 //! [`Env::split_diffs`]: crate::Env::split_diffs
 //!
@@ -27,12 +30,13 @@
 //! place, and the rows drawing only such lines stay ([`DiffState::renew`]),
 //! so a streamed line restyles and lays out its own row, not the whole diff.
 //!
-//! DOM: `div.sf-diff[.split] > div.sf-diff-body > rows`. Rows: `div.sf-dsep`
-//! (between hunks: `⋯ N unchanged lines`, then `span.fn` with the enclosing
-//! function the `@@` header names) and, unified,
+//! DOM: `div.sf-diff[.split][.nowrap] > div.sf-diff-body > rows`. Rows:
+//! `div.sf-dsep` (between hunks: `⋯ N unchanged lines`, then `span.fn` with the
+//! enclosing function the `@@` header names) and, unified,
 //! `div.sf-dl.{ctx|add|del} > span.sf-dg (number: the old one on a removed
 //! line, the new one otherwise) + span.sf-dm (marker) + span.sf-dt (text,
-//! `span.sf-em` for emphasis)`; split, `div.sf-dr > div.sf-dl.half` ×2, the
+//! `span.sf-em` for emphasis; unwrapped, the text in `span.sf-dx` inside
+//! it, `span.sf-dt` its clip)`; split, `div.sf-dr > div.sf-dl.half` ×2, the
 //! same cells per side (`.nil` for the blank side). A layout of more than
 //! [`GROUP`] rows puts them in `div.sf-dgrp` groups of [`GROUP`], each a
 //! `content-visibility: auto` box standing in at its rows' estimated
@@ -45,7 +49,7 @@ use serde_json::Value;
 use stencil_highlight::{Grammar, Spans};
 use stencil_term::Node;
 use stencil_ui::{
-	HasUi, NodeId, ScrollBlock, Tag, Ui,
+	Event, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui,
 	css::{Keyword, Length, Property},
 };
 
@@ -53,7 +57,7 @@ use crate::{
 	find::{self, Query},
 	kinds::code::{self, Hl, Lit},
 	props::Props,
-	view::{Cx, FitWhen, Mounted, Pass},
+	view::{Cx, FitWhen, Mounted, Pass, State},
 };
 
 /// Cells past which `auto` shows old and new side by side: a 120-column
@@ -67,6 +71,9 @@ const GROUP: usize = 64;
 /// The vertical margins (CSS px) of a fold row (`.sf-dsep`), for group
 /// height estimates.
 const SEP_MARGINS: f32 = 6.0;
+/// The right padding (CSS px) of a line's text box (`.sf-dt`), kept past
+/// the widest line's end when the lines scroll sideways.
+const PAN_PAD: f32 = 12.0;
 
 /// What a diff line does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -267,7 +274,8 @@ struct SideLine {
 struct Cells {
 	/// `span.sf-dg`.
 	num:  NodeId,
-	/// `span.sf-dt`.
+	/// The element holding the text: `span.sf-dt`, or unwrapped its
+	/// `span.sf-dx`.
 	text: NodeId,
 }
 
@@ -458,6 +466,17 @@ struct DiffState {
 	auto:    bool,
 	/// The layout drawn (`None`: none yet).
 	split:   Option<bool>,
+	/// Whether the rows drawn wrap long lines (`None`: none drawn yet).
+	wrap:    Option<bool>,
+	/// Unwrapped: the lines' sideways offset (CSS px, `--sf-dx`).
+	dx:      f32,
+	/// Unwrapped: the widest line, in cells.
+	widest:  usize,
+	/// Unwrapped: a cell's width (CSS px).
+	cell:    f32,
+	/// Unwrapped: a line's text box (`span.sf-dt`) width, as last measured
+	/// under the pointer (CSS px).
+	view:    f32,
 	/// Columns per tab stop the rows were drawn with ([`Env::tab_width`]).
 	///
 	/// [`Env::tab_width`]: crate::Env::tab_width
@@ -586,22 +605,36 @@ fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Dom {
 	Dom { body }
 }
 
-/// Draws a line's number, marker and text into `row`, tab stops every `tab`
-/// columns; returns the number and text elements.
+/// How rows draw: tab stops every `tab` columns, long lines wrapping or
+/// not.
+#[derive(Clone, Copy)]
+struct Look {
+	/// Columns per tab stop.
+	tab:  usize,
+	/// Long lines wrap.
+	wrap: bool,
+}
+
+/// Draws a line's number, marker and text into `row` as `look` says;
+/// returns the number and text elements.
 fn cells<A: 'static>(
 	ui: &mut Ui<A>,
 	row: NodeId,
 	marker: &str,
 	line: &SideLine,
-	tab: usize,
+	look: Look,
 ) -> Cells {
+	let Look { tab, wrap } = look;
 	let g = el(ui, row, Tag::Span, "sf-dg");
 	ui.set_attr(g, "aria-hidden", "true");
 	ui.append_text(g, line.num.format_into(&mut NumBuffer::new()));
 	let m = el(ui, row, Tag::Span, "sf-dm");
 	ui.set_attr(m, "aria-hidden", "true");
 	ui.append_text(m, marker);
-	let t = el(ui, row, Tag::Span, "sf-dt");
+	let mut t = el(ui, row, Tag::Span, "sf-dt");
+	if !wrap {
+		t = el(ui, t, Tag::Span, "sf-dx");
+	}
 	code::paint_line(ui, t, &line.text, line.spans.as_ref(), &line.emph);
 	// Changed lines: faint guides every indent unit through the leading
 	// whitespace (omp's `····` dots).
@@ -667,7 +700,7 @@ fn half<A: 'static>(
 	model: &mut Model,
 	at: Option<(usize, usize)>,
 	class: &str,
-	tab: usize,
+	look: Look,
 ) {
 	let h = el(ui, row, Tag::Div, "sf-dl");
 	ui.add_class(h, "half");
@@ -677,7 +710,7 @@ fn half<A: 'static>(
 		return;
 	};
 	ui.add_class(h, class);
-	let c = cells(ui, h, marker(class), &model.sides[side][i], tab);
+	let c = cells(ui, h, marker(class), &model.sides[side][i], look);
 	model.sides[side][i].cells = Some(c);
 }
 
@@ -760,7 +793,7 @@ fn lines(rows: &[Row], split: bool) -> Vec<Line> {
 
 /// Builds the row drawing `line` (detached: [`draw`] places it), recording
 /// its cells on the lines it draws.
-fn build_row<A: 'static>(ui: &mut Ui<A>, m: &mut Model, line: Line, tab: usize) -> NodeId {
+fn build_row<A: 'static>(ui: &mut Ui<A>, m: &mut Model, line: Line, look: Look) -> NodeId {
 	let row = |ui: &mut Ui<A>, class: &str| {
 		let r = ui.create(Tag::Div);
 		ui.add_class(r, class);
@@ -776,7 +809,7 @@ fn build_row<A: 'static>(ui: &mut Ui<A>, m: &mut Model, line: Line, tab: usize) 
 		Line::One(class, side, i) => {
 			let r = row(ui, "sf-dl");
 			ui.add_class(r, class);
-			let c = cells(ui, r, marker(class), &m.sides[side][i], tab);
+			let c = cells(ui, r, marker(class), &m.sides[side][i], look);
 			m.sides[side][i].cells = Some(c);
 			r
 		},
@@ -787,8 +820,8 @@ fn build_row<A: 'static>(ui: &mut Ui<A>, m: &mut Model, line: Line, tab: usize) 
 				("ctx", "ctx")
 			};
 			let r = row(ui, "sf-dr");
-			half(ui, r, m, o.map(|o| (0, o)), old, tab);
-			half(ui, r, m, n.map(|n| (1, n)), new, tab);
+			half(ui, r, m, o.map(|o| (0, o)), old, look);
+			half(ui, r, m, n.map(|n| (1, n)), new, look);
 			r
 		},
 	}
@@ -800,7 +833,7 @@ fn build_row<A: 'static>(ui: &mut Ui<A>, m: &mut Model, line: Line, tab: usize) 
 /// module docs), moving only the rows a change shifted across a group's
 /// edge.
 fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
-	let (tab, line) = (s.tab, s.line);
+	let (line, look) = (s.line, Look { tab: s.tab, wrap: s.wrap.unwrap_or(true) });
 	let m = &mut s.model;
 	let mut wanted = lines(&m.rows, split);
 	if wanted.is_empty() {
@@ -819,7 +852,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
 	let els: Vec<NodeId> = wanted
 		.iter()
 		.zip(reused)
-		.map(|(&l, el)| el.unwrap_or_else(|| build_row(ui, m, l, tab)))
+		.map(|(&l, el)| el.unwrap_or_else(|| build_row(ui, m, l, look)))
 		.collect();
 	if wanted.len() > GROUP {
 		let mut groups = Vec::with_capacity(wanted.len().div_ceil(GROUP));
@@ -938,6 +971,25 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		s.tab = tab;
 		s.discard(ui);
 	}
+	let wrap = p.bool("wrap").unwrap_or(true);
+	if s.wrap != Some(wrap) {
+		s.wrap = Some(wrap);
+		ui.toggle_class(root, "nowrap", !wrap);
+		s.dx = 0.0;
+		ui.style(root).var("--sf-dx", Length::Px(0.0));
+		s.discard(ui);
+	}
+	if !wrap && (s.stale || changed) {
+		s.widest = s
+			.model
+			.sides
+			.iter()
+			.flatten()
+			.map(|l| width(code::drawn(&l.text), tab))
+			.max()
+			.unwrap_or(0);
+	}
+	s.cell = cx.st.css(cx.env.cell.0);
 	s.line = cx.st.css(cx.st.line);
 	// The path only picks the grammar: the enclosing card's head names it.
 	s.path = p
@@ -1008,9 +1060,71 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	m.fit = mode
 		.is_none()
 		.then_some(FitWhen { resize: true, ..FitWhen::default() });
+	if fresh {
+		let key = node.id().to_owned();
+		cx.on(root, EventKind::Wheel, move |st: &mut State, ui, ev| {
+			if let Some(m) = st.nodes.get_mut(&key) {
+				pan(ui, m.el, m.state::<DiffState>(), ev);
+			}
+		});
+	}
 	if let Some(epoch) = started {
 		code::poll::<A, DiffState>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
 	}
+}
+
+/// The cells `text` takes, a tab advancing to the next stop of every `tab`.
+fn width(text: &str, tab: usize) -> usize {
+	text.chars().fold(0, |w, c| {
+		if c == '\t' {
+			(w / tab + 1) * tab
+		} else {
+			w + 1
+		}
+	})
+}
+
+/// Unwrapped: a sideways wheel (or Shift+wheel) over the block at `root`
+/// shifts every row's text by the same offset, up to the widest line's end.
+/// A sideways scroll the lines cannot take (at either end) is left alone, so
+/// it can become a back / forward swipe; a vertical one scrolls as ever.
+fn pan<A: 'static>(ui: &mut Ui<A>, root: NodeId, s: &mut DiffState, ev: &mut Event) {
+	if s.wrap != Some(false) {
+		return;
+	}
+	let [dx, dy] = ev.delta;
+	let sideways = dx != 0.0;
+	let dx = if ev.mods.shift && dx == 0.0 { dy } else { dx };
+	if dx == 0.0 || (dx.abs() < dy.abs() && !ev.mods.shift) {
+		return;
+	}
+	// The text box under the pointer (each row's is as wide in a layout).
+	let mut at = Some(ev.target);
+	while let Some(n) = at.filter(|&n| n != root) {
+		if ui.has_class(n, "sf-dl") && !ui.has_class(n, "nil") {
+			if let Some(&t) = ui.children(n).last() {
+				s.view = ui.client_size(t).w;
+			}
+			break;
+		}
+		at = ui.parent(n);
+	}
+	if s.view <= 0.0 {
+		return;
+	}
+	// The text box's right padding stays past the widest line's end.
+	#[expect(clippy::cast_precision_loss, reason = "a line's cells")]
+	let max = (s.widest as f32).mul_add(s.cell, PAN_PAD - s.view).max(0.0);
+	let x = (s.dx + dx).clamp(0.0, max);
+	if (x - s.dx).abs() < 0.5 {
+		if !sideways {
+			ev.prevent();
+		}
+		return;
+	}
+	ev.prevent();
+	s.dx = x;
+	ui.style(root).var("--sf-dx", Length::Px(x));
 }
 
 /// `mode:auto`: split when the block is wider than [`SPLIT_CELLS`] cells.

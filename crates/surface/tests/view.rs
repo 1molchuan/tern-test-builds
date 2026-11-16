@@ -11,7 +11,7 @@ use stencil_surface::{
 };
 use stencil_ui::{
 	EditCommand, HostText, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior,
-	Tag, TextPos, Ui,
+	ScrollPhase, Tag, TextPos, Ui,
 	css::{self, FontFamily, GenericFamily, Keyword, Property},
 	gfx,
 };
@@ -2142,6 +2142,69 @@ fn a_long_diff_lays_out_only_its_row_groups_near_view() {
 	};
 	assert_eq!(laid_out(groups[0]), [true; 64], "the first group's rows are laid out");
 	assert!(laid_out(groups[4]).iter().all(|&b| !b), "a group far below the viewport is skipped");
+}
+
+#[test]
+fn an_unwrapped_diff_scrolls_its_lines_sideways_together() {
+	let long = format!("let x = \"{}\";", "y".repeat(400));
+	let text = format!("@@ -1,2 +1,2 @@\n-{long}\n+{long}2\n short\n");
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "d", "k": "diff", "p": {"text": text, "mode": "split"}})]);
+	pane.sync();
+	let height = |pane: &mut Pane| {
+		let row = all(pane, "[data-id='d'] .sf-dl.del")[0];
+		pane.app.ui.rect(row).h
+	};
+	let wrapped = height(&mut pane);
+	pane.frame(json!([["set", "d", {"wrap": false}]]));
+	pane.sync();
+	assert!(height(&mut pane) < wrapped / 2.0, "a row per line once unwrapped");
+
+	let rects = |pane: &mut Pane| {
+		let dl = all(pane, "[data-id='d'] .sf-dl:not(.nil)");
+		let ui = &mut pane.app.ui;
+		dl.iter()
+			.map(|&l| {
+				let kids = ui.children(l).to_vec();
+				let text = ui.children(kids[2])[0];
+				(ui.rect(kids[0]).x, ui.rect(text).x)
+			})
+			.collect::<Vec<_>>()
+	};
+	let before = rects(&mut pane);
+	let row = all(&pane, "[data-id='d'] .sf-dl.add")[0];
+	let r = pane.app.ui.rect(row);
+	let shift = Modifiers { shift: true, ..Modifiers::default() };
+	let wheel = |pane: &mut Pane, dy: f32, mods: Modifiers| {
+		Ui::handle_input(&mut pane.app, InputEvent::Wheel {
+			x: r.x + r.w / 2.0,
+			y: r.y + r.h / 2.0,
+			dx: 0.0,
+			dy,
+			precise: true,
+			phase: ScrollPhase::Changed,
+			momentum: ScrollPhase::None,
+			mods,
+		});
+		pane.app.ui.update(pane.now);
+	};
+	wheel(&mut pane, 80.0, shift);
+	let after = rects(&mut pane);
+	for ((num0, text0), (num1, text1)) in before.iter().zip(&after) {
+		assert_eq!(num0, num1, "the numbers stay");
+		assert!((text0 - text1 - 80.0).abs() < 0.5, "every line's text moved: {text0} → {text1}");
+	}
+	// Past the start: nothing to take.
+	wheel(&mut pane, -1000.0, shift);
+	assert_eq!(rects(&mut pane), before, "back at the start, no further");
+	// Far past the end: the widest line's end shows, not beyond.
+	wheel(&mut pane, 1.0e6, shift);
+	let end = rects(&mut pane)[1].1 - before[1].1;
+	assert!(end < 0.0 && end > -1.0e5, "stops at the widest line's end: {end}");
+
+	pane.frame(json!([["set", "d", {"wrap": true}]]));
+	pane.sync();
+	assert_eq!(height(&mut pane), wrapped, "wrapping again restores the rows");
 }
 
 #[test]
