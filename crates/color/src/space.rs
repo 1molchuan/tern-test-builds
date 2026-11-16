@@ -42,6 +42,9 @@ spaces! {
 	Srgb;
 	/// Linear-light sRGB `[r, g, b]`, `0..=1` in gamut.
 	LinearSrgb;
+	/// Gamma-encoded Display P3 `[r, g, b]` (sRGB's curve and white, wider
+	/// primaries), `0..=1` in gamut.
+	DisplayP3;
 	/// CIE XYZ `[x, y, z]` relative to the D65 white (`Y` of white is 1).
 	XyzD65;
 	/// CIE XYZ `[x, y, z]` relative to the D50 white.
@@ -80,6 +83,20 @@ const XYZ_TO_LINEAR_SRGB: Matrix3 = [
 	[3.240_969_941_904_522_6, -1.537_383_177_570_094, -0.498_610_760_293_003_4],
 	[-0.969_243_636_280_879_6, 1.875_967_501_507_720_2, 0.041_555_057_407_175_59],
 	[0.055_630_079_696_993_66, -0.203_976_958_888_976_52, 1.056_971_514_242_878_6],
+];
+
+/// Linear Display P3 → XYZ (D65).
+const LINEAR_P3_TO_XYZ: Matrix3 = [
+	[0.486_570_948_648_216_26, 0.265_667_693_169_092_94, 0.198_217_285_234_362_5],
+	[0.228_974_564_069_748_84, 0.691_738_521_836_506_2, 0.079_286_914_093_745],
+	[0.0, 0.045_113_381_858_902_575, 1.043_944_368_900_975_7],
+];
+
+/// XYZ (D65) → linear Display P3.
+const XYZ_TO_LINEAR_P3: Matrix3 = [
+	[2.493_496_911_941_424_5, -0.931_383_617_919_123_6, -0.402_710_784_450_716_84],
+	[-0.829_488_969_561_575, 1.762_664_060_318_346_8, 0.023_624_685_841_943_59],
+	[0.035_845_830_243_784_335, -0.076_172_389_268_041_71, 0.956_884_524_007_687_3],
 ];
 
 /// XYZ (D65) → Oklab LMS.
@@ -201,6 +218,16 @@ impl ColorSpace for Srgb {
 
 	fn from_xyz(xyz: XyzD65) -> Self {
 		LinearSrgb::from_xyz(xyz).into()
+	}
+}
+
+impl ColorSpace for DisplayP3 {
+	fn to_xyz(self) -> XyzD65 {
+		XyzD65(mul(&LINEAR_P3_TO_XYZ, self.0.map(srgb_to_linear)))
+	}
+
+	fn from_xyz(xyz: XyzD65) -> Self {
+		Self(mul(&XYZ_TO_LINEAR_P3, xyz.0).map(linear_to_srgb))
 	}
 }
 
@@ -428,6 +455,7 @@ mod tests {
 		for back in [
 			xyz.to::<Srgb>().to_xyz(),
 			xyz.to::<LinearSrgb>().to_xyz(),
+			xyz.to::<DisplayP3>().to_xyz(),
 			xyz.to::<XyzD50>().to_xyz(),
 			xyz.to::<Lab>().to_xyz(),
 			xyz.to::<Lch>().to_xyz(),
@@ -449,6 +477,13 @@ mod tests {
 		round_trips(Hwb([40.0, 0.2, 0.3]), |c| c.0, 1e-9);
 		round_trips(Hsv([300.0, 0.6, 0.7]), |c| c.0, 1e-9);
 		round_trips(Lab([50.0, 20.0, -30.0]), |c| c.0, 1e-7);
+	}
+
+	#[test]
+	fn display_p3_red_lies_outside_srgb() {
+		let red = DisplayP3([1.0, 0.0, 0.0]).to::<Srgb>();
+		assert!(close(red.0, [1.093_066_362, -0.226_741_974, -0.150_134_581], 1e-6), "{red:?}");
+		assert!(close(DisplayP3([1.0; 3]).to::<Srgb>().0, [1.0; 3], 1e-9));
 	}
 
 	#[test]
