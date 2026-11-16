@@ -50,7 +50,8 @@ use std::{
 		Arc, LazyLock,
 		atomic::{AtomicBool, Ordering},
 	},
-	time::{Duration, SystemTime},
+	thread::JoinHandle,
+	time::{Duration, Instant, SystemTime},
 };
 
 use serde::Deserialize;
@@ -75,8 +76,15 @@ const BUNDLE: &str = include_str!("../themes/omp.json");
 /// (`MAIN_CONFIG_FILENAMES`).
 const CONFIGS: [&str; 2] = ["config.yml", "config.yaml"];
 
-/// How often the worker looks at the theme files.
+/// How long theme files must stay still before the catalog reads them.
 const WATCH: Duration = Duration::from_millis(400);
+
+/// Rechecks volumes without events, keeping mobile's polling-only cadence.
+const SAFETY_POLL: Duration = if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
+	Duration::from_secs(5)
+} else {
+	WATCH
+};
 
 /// One theme, every color resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -373,8 +381,8 @@ pub struct Themes {
 	/// The theme and settings files as last read, where the worker starts
 	/// comparing.
 	stamp:      Stamp,
-	/// Raised by the worker when the files changed; `None` until it runs.
-	changed:    Option<Arc<AtomicBool>>,
+	/// Watches for settled changes; dropping it stops the worker.
+	watcher:    Option<Watcher>,
 	/// Counts changes to the catalog or omp's choice while Tern runs.
 	generation: u64,
 	/// The catalogs of the omp profiles panes run ([`Self::shown_by`]), by
@@ -393,7 +401,7 @@ impl Themes {
 			omp:        Choice::default(),
 			dirs:       Dirs::default(),
 			stamp:      Stamp::new(),
-			changed:    None,
+			watcher:    None,
 			generation: 0,
 			profiles:   BTreeMap::new(),
 			wake:       None,
@@ -416,7 +424,7 @@ impl Themes {
 			omp: config.unwrap_or_default(),
 			dirs,
 			stamp,
-			changed: None,
+			watcher: None,
 			generation: 0,
 			profiles: BTreeMap::new(),
 			wake: None,
@@ -474,44 +482,33 @@ impl Themes {
 		self.list = list;
 		self.omp = config.unwrap_or_default();
 		self.generation += 1;
-		// The old worker ends once it sees its flag dropped.
-		self.changed = None;
+		self.watcher = None;
 		if let Some(wake) = wake {
 			self.watch(wake);
 		}
 	}
 
-	/// Starts the worker watching Tern's `themes/*.json`, and omp's
-	/// `config.yml` and `themes/*.json` (once, and only with a folder to
-	/// watch); `wake` wakes the window after a change, which [`Self::poll`]
-	/// then reads. A change counts once the files have been still for one
-	/// look, so a half-written file is not read.
+	/// Watches Tern's CSS themes and omp's themes and config for settled
+	/// changes.
+	///
+	/// File-system events start a 400 ms settle, with a slow safety poll for
+	/// volumes without events. `wake` wakes the window so [`Self::poll`] can
+	/// read the files once they have been still for one look.
 	pub fn watch(&mut self, wake: Wake) {
 		self.wake = Some(wake.clone());
-		if self.dirs == Dirs::default() || self.changed.is_some() {
+		if self.dirs == Dirs::default() || self.watcher.is_some() {
 			return;
 		}
-		let (dirs, mut last) = (self.dirs.clone(), self.stamp.clone());
+		let (dirs, last) = (self.dirs.clone(), self.stamp.clone());
 		let changed = Arc::new(AtomicBool::new(false));
 		let flag = Arc::clone(&changed);
+		let (stop, stopped) = flume::bounded(1);
 		let spawned = stencil_thread::Builder::new("tern-themes", stencil_thread::Qos::Background)
-			.spawn(move || {
-				let mut moving = false;
-				// Until the catalog goes.
-				while Arc::strong_count(&flag) > 1 {
-					std::thread::sleep(WATCH);
-					let now = stamp(&dirs);
-					if now != last {
-						last = now;
-						moving = true;
-					} else if std::mem::take(&mut moving) {
-						flag.store(true, Ordering::Relaxed);
-						wake.wake();
-					}
-				}
-			});
+			.spawn(move || Watcher::run(&dirs, last, &flag, &wake, &stopped));
 		match spawned {
-			Ok(_) => self.changed = Some(changed),
+			Ok(thread) => {
+				self.watcher = Some(Watcher { changed, stop, thread: Some(thread) });
+			},
 			Err(error) => tracing::error!(error = %error, "cannot start theme watcher"),
 		}
 	}
@@ -525,9 +522,9 @@ impl Themes {
 			.values_mut()
 			.fold(false, |changed, themes| themes.poll() | changed);
 		let own = self
-			.changed
+			.watcher
 			.as_ref()
-			.is_some_and(|c| c.swap(false, Ordering::Relaxed))
+			.is_some_and(|watcher| watcher.changed.swap(false, Ordering::Relaxed))
 			&& self.reload();
 		own | profiles
 	}
@@ -722,6 +719,109 @@ fn layer(list: &mut Vec<Theme>, mut pending: Vec<(String, PathBuf, css::Sheet)>)
 /// The index of the theme of `list` called `name` (case-insensitively).
 fn named(list: &[Theme], name: &str) -> Option<usize> {
 	list.iter().position(|t| t.name.eq_ignore_ascii_case(name))
+}
+
+/// One catalog's event-driven worker, stopped and joined when the catalog goes.
+struct Watcher {
+	/// Files have settled and the UI can read them.
+	changed: Arc<AtomicBool>,
+	/// Wakes the worker immediately on drop.
+	stop:    flume::Sender<()>,
+	/// Joined before the catalog finishes dropping or switches its source.
+	thread:  Option<JoinHandle<()>>,
+}
+
+impl Watcher {
+	/// Watches folders and their theme files, settling events before waking the
+	/// UI.
+	fn run(
+		dirs: &Dirs,
+		mut last: Stamp,
+		changed: &AtomicBool,
+		wake: &Wake,
+		stop: &flume::Receiver<()>,
+	) {
+		let (signal, events) = flume::bounded::<()>(1);
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		let watch = {
+			let notify = signal.clone();
+			stencil_os::watch::files(
+				Duration::from_millis(50),
+				Box::new(move |_| {
+					let _ = notify.try_send(());
+				}),
+			)
+			.map_err(|error| tracing::warn!(%error, "theme watch unavailable; polling"))
+			.ok()
+		};
+		// Keep the event receiver connected even when only polling is available.
+		let _signal = signal;
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		if let Some(watch) = &watch {
+			for folder in dirs
+				.tern
+				.iter()
+				.cloned()
+				.chain(dirs.omp.iter().map(|source| source.dir.join("themes")))
+			{
+				watch.add(&folder);
+			}
+			for (path, ..) in &last {
+				watch.add(path);
+			}
+		}
+		// Check once after arming, closing the gap between loading and watching.
+		let mut safety = Instant::now();
+		let mut settle = None;
+		loop {
+			let due = settle.map_or(safety, |due: Instant| due.min(safety));
+			let event = match flume::Selector::new()
+				.recv(stop, |_| false)
+				.recv(&events, |_| true)
+				.wait_timeout(due.saturating_duration_since(Instant::now()))
+			{
+				Ok(false) => break,
+				Ok(true) => true,
+				Err(_) => false,
+			};
+			let now = stamp(dirs);
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			if let Some(watch) = &watch {
+				for (path, ..) in &now {
+					if last.binary_search_by(|entry| entry.0.cmp(path)).is_err() {
+						watch.add(path);
+					}
+				}
+				for (path, ..) in &last {
+					if now.binary_search_by(|entry| entry.0.cmp(path)).is_err() {
+						watch.remove(path);
+					}
+				}
+			}
+			let at = Instant::now();
+			if event || now != last {
+				changed.store(false, Ordering::Relaxed);
+				settle = Some(at + WATCH);
+			} else if settle.is_some_and(|due| at >= due) {
+				settle = None;
+				changed.store(true, Ordering::Relaxed);
+				wake.wake();
+			}
+			last = now;
+			if at >= safety {
+				safety = at + SAFETY_POLL;
+			}
+		}
+	}
+}
+
+impl Drop for Watcher {
+	fn drop(&mut self) {
+		let _ = self.stop.try_send(());
+		if let Some(thread) = self.thread.take() {
+			let _ = thread.join();
+		}
+	}
 }
 
 /// The files under `dirs` as they are now: omp's settings files and the
@@ -1483,9 +1583,22 @@ mod tests {
 			.expect("theme");
 		assert!(!paper.dark);
 		assert_eq!(paper.variant.background, Rgb8::from_u32(0xfd_f6_e3));
-		std::fs::remove_file(folder.join("paper.css")).expect("remove");
-		settle(&mut themes, "the removal");
+		// New entries must get their own watches, including after a rename.
+		std::fs::rename(folder.join("paper.css"), folder.join("renamed.css")).expect("rename");
+		settle(&mut themes, "the rename");
 		assert_eq!(themes.position("paper"), None);
+		assert!(themes.position("renamed").is_some());
+		std::fs::write(folder.join("renamed.css"), ":root { color-scheme: dark; --tv-bg: #101010; }")
+			.expect("write");
+		settle(&mut themes, "the renamed theme's edit");
+		let renamed = themes
+			.get(themes.position("renamed").expect("renamed"))
+			.expect("theme");
+		assert!(renamed.dark);
+		assert_eq!(renamed.variant.background, Rgb8::from_u32(0x10_10_10));
+		std::fs::remove_file(folder.join("renamed.css")).expect("remove");
+		settle(&mut themes, "the removal");
+		assert_eq!(themes.position("renamed"), None);
 	}
 
 	#[test]
