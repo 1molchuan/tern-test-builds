@@ -9,10 +9,26 @@
 //! `error` set; malformed URLs, methods and headers raise at the call. One
 //! agent per VM keeps connections alive, checks certificates against the
 //! platform's trust store and takes proxies from the environment.
+//!
+//! With `opts.stream` the thread hands the body over as it reads it
+//! (`stream(chunk, head)` calls, the result's body empty and uncapped),
+//! through a backlog ([`super::backlog`]) it stops reading at until the VM
+//! catches up. A `stream` call returning `false`, or the VM's end, stops
+//! the request.
 
-use std::{cell::OnceCell, collections::VecDeque, io, rc::Rc, time::Duration};
+use std::{
+	cell::OnceCell,
+	collections::VecDeque,
+	io::{self, Read as _},
+	rc::Rc,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
+	time::Duration,
+};
 
-use mlua::{Function, Lua, Table, Value};
+use mlua::{Function, Lua, MultiValue, Table, Value};
 use parking_lot::Mutex;
 use stencil_thread::{Builder, Qos};
 use ureq::{
@@ -21,8 +37,14 @@ use ureq::{
 	tls::{RootCerts, TlsConfig, TlsProvider},
 };
 
-use super::{Job, Outcome};
-use crate::vm::{Awaitable, Cap, State};
+use super::{
+	Job, Outcome, Results,
+	backlog::{Backlog, Held, PIECE},
+};
+use crate::vm::{Awaitable, Cap, Profile, Ready, State};
+
+/// The hook every fetch callback runs as.
+const HOOK: &str = "fetch";
 
 /// Most response body bytes; a longer body fails the request.
 const CAP: u64 = 16 << 20;
@@ -33,6 +55,9 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// `User-Agent` of requests whose `headers` don't set one.
 const USER_AGENT: &str = "Tern";
 
+/// Most bytes one read of a streamed body takes (a `stream` call's chunk).
+const READ: usize = 64 << 10;
+
 /// Most requests in flight at once, process-wide; later ones wait their
 /// turn. Each holds a thread for up to its timeout (and the resolver starts
 /// one more per lookup): a plugin firing requests without bound took every
@@ -42,7 +67,7 @@ const THREADS: usize = 16;
 /// Requests waiting for a thread, and how many threads run requests.
 static QUEUE: Mutex<(VecDeque<Job>, usize)> = Mutex::new((VecDeque::new(), 0));
 
-/// A response that arrived whole.
+/// A response that arrived whole (its body empty when streamed).
 pub(super) struct Answer {
 	/// Its status code.
 	status:  u16,
@@ -50,6 +75,76 @@ pub(super) struct Answer {
 	headers: HeaderMap,
 	/// Its body.
 	body:    Vec<u8>,
+}
+
+/// Why a request got no whole response.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum Error {
+	/// It failed: no host, refused, TLS, the timeout, a body over [`CAP`].
+	#[error(transparent)]
+	Http(#[from] ureq::Error),
+	/// Its `stream` callback returned `false`, or its VM went.
+	#[error("stopped")]
+	Stopped,
+}
+
+/// What a streamed response said before its body.
+pub(super) struct Head {
+	/// Its status code.
+	status:  u16,
+	/// Its headers.
+	headers: HeaderMap,
+}
+
+/// A piece of a streamed body on its way to the VM.
+pub(super) struct Chunk {
+	/// Its bytes.
+	data:  Vec<u8>,
+	/// Its share of the request's backlog, until it is dropped.
+	_held: Held,
+}
+
+/// How a streamed request's thread and its VM steer each other.
+#[derive(Default)]
+struct Flow {
+	/// The chunks waiting for the VM.
+	backlog: Arc<Backlog>,
+	/// Set when a `stream` call returned `false`, or the VM went.
+	stopped: AtomicBool,
+}
+
+impl Flow {
+	/// Whether the request was stopped.
+	fn stopped(&self) -> bool {
+		self.stopped.load(Ordering::Acquire)
+	}
+
+	/// Stops the request: its thread stops at its next read, or now when
+	/// it waits for the VM.
+	fn stop(&self) {
+		self.stopped.store(true, Ordering::Release);
+		self.backlog.wake();
+	}
+}
+
+/// A streamed request as its VM keeps it until its result arrives.
+pub struct Streaming {
+	/// The `stream` callback, wrapped to see it return `false`
+	/// ([`wrap`]).
+	func:  Function,
+	/// The owner's policy scope when it was registered.
+	scope: u64,
+	/// The `head` argument, once the status and headers arrived.
+	head:  Option<Table>,
+	/// Shared with the request's thread.
+	flow:  Arc<Flow>,
+}
+
+impl Streaming {
+	/// Stops the request: its VM is gone.
+	pub(crate) fn stop(&self) {
+		self.flow.stop();
+	}
 }
 
 /// A request ready to send.
@@ -69,13 +164,20 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 	tern.set(
 		"fetch",
 		lua.create_function(move |lua, (url, opts, cb): (String, Value, Option<Function>)| {
-			state.check(Cap::Fetch)?;
 			let (opts, cb) = super::opts_and_callback(opts, cb)
 				.ok_or_else(|| mlua::Error::runtime("tern.fetch(url, opts?, cb): bad arguments"))?;
+			let stream = match &opts {
+				Some(opts) => opts.get::<Option<Function>>("stream")?,
+				None => None,
+			};
+			if stream.is_some() && state.profile == Profile::Carly {
+				return Err(mlua::Error::runtime("tern.fetch: stream is not available to Carly"));
+			}
+			state.check(Cap::Fetch)?;
 			let out = outgoing(&url, opts.as_ref())?;
 			let agent = agent.get_or_init(http_agent).clone();
 			let value = if cb.is_none() {
-				Some(super::awaitable::hold(lua, &state, "fetch")?)
+				Some(super::awaitable::hold(lua, &state, HOOK)?)
 			} else {
 				None
 			};
@@ -83,7 +185,24 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 				Some(value) => value.borrow::<Awaitable>()?.id,
 				None => state.id(),
 			};
-			super::off_thread(&state, start, id, cb, move || Outcome::Fetch(send(&agent, out)))?;
+			match stream {
+				None => {
+					super::off_thread(&state, start, id, cb, move |_| Outcome::Fetch(send(&agent, out)))?;
+				},
+				Some(stream) => {
+					let flow = Arc::new(Flow::default());
+					let func = wrap(lua, stream, Arc::clone(&flow))?;
+					let steer = Arc::clone(&flow);
+					super::off_thread(&state, start, id, cb, move |results| {
+						Outcome::Fetch(receive(&agent, out, results, &steer))
+					})?;
+					let scope = state.callback_scope.get();
+					state
+						.streams
+						.borrow_mut()
+						.insert(id, Streaming { func, scope, head: None, flow });
+				},
+			}
 			Ok(value.map_or(Value::Nil, Value::UserData))
 		})?,
 	)
@@ -135,35 +254,116 @@ impl Drop for Slot {
 }
 
 /// The callback's argument for `response`.
-pub(super) fn table(lua: &Lua, response: &Result<Answer, ureq::Error>) -> mlua::Result<Table> {
+pub(super) fn table(lua: &Lua, response: &Result<Answer, Error>) -> mlua::Result<Table> {
 	let t = lua.create_table()?;
-	let headers = lua.create_table()?;
 	match response {
 		Ok(answer) => {
-			let mut value = Vec::new();
-			for name in answer.headers.keys() {
-				value.clear();
-				for (i, v) in answer.headers.get_all(name).iter().enumerate() {
-					if i > 0 {
-						value.extend_from_slice(b", ");
-					}
-					value.extend_from_slice(v.as_bytes());
-				}
-				headers.set(name.as_str(), lua.create_string(&value)?)?;
-			}
 			t.set("status", answer.status)?;
+			t.set("headers", headers(lua, &answer.headers)?)?;
 			t.set("body", lua.create_string(&answer.body)?)?;
 			t.set("timed_out", false)?;
 		},
 		Err(error) => {
 			t.set("status", 0)?;
+			t.set("headers", lua.create_table()?)?;
 			t.set("body", "")?;
 			t.set("error", error.to_string())?;
-			t.set("timed_out", matches!(error, ureq::Error::Timeout(_)))?;
+			t.set("timed_out", matches!(error, Error::Http(ureq::Error::Timeout(_))))?;
 		},
 	}
-	t.set("headers", headers)?;
 	Ok(t)
+}
+
+/// `headers` by lowercase name, a repeated header's values joined with
+/// `", "`.
+fn headers(lua: &Lua, headers: &HeaderMap) -> mlua::Result<Table> {
+	let t = lua.create_table()?;
+	let mut value = Vec::new();
+	for name in headers.keys() {
+		value.clear();
+		for (i, v) in headers.get_all(name).iter().enumerate() {
+			if i > 0 {
+				value.extend_from_slice(b", ");
+			}
+			value.extend_from_slice(v.as_bytes());
+		}
+		t.set(name.as_str(), lua.create_string(&value)?)?;
+	}
+	Ok(t)
+}
+
+/// `stream` wrapped for the owner, which drops what a callback returns:
+/// it stops the request when `stream` returns exactly `false`, and is not
+/// called again after.
+fn wrap(lua: &Lua, stream: Function, flow: Arc<Flow>) -> mlua::Result<Function> {
+	lua.create_function(move |_, args: MultiValue| {
+		if flow.stopped() {
+			return Ok(());
+		}
+		if matches!(stream.call::<Value>(args)?, Value::Boolean(false)) {
+			flow.stop();
+		}
+		Ok(())
+	})
+}
+
+/// Keeps the `head` argument of streamed request `id`, its status and
+/// headers.
+pub(super) fn head(lua: &Lua, state: &State, id: u64, head: &Head) {
+	let made = lua.create_table().and_then(|t| {
+		t.set("status", head.status)?;
+		t.set("headers", headers(lua, &head.headers)?)?;
+		Ok(t)
+	});
+	match made {
+		Ok(t) => {
+			state
+				.streams
+				.borrow_mut()
+				.entry(id)
+				.and_modify(|stream| stream.head = Some(t));
+		},
+		Err(error) => {
+			tracing::warn!(plugin = state.id, %error, "cannot hand a response's head to Lua");
+		},
+	}
+}
+
+/// The `stream` call for `chunk` of request `id`; none once the request
+/// stopped.
+pub(super) fn chunk(lua: &Lua, state: &State, id: u64, chunk: &Chunk) -> Option<Ready> {
+	let streams = state.streams.borrow();
+	let stream = streams.get(&id)?;
+	if stream.flow.stopped() {
+		return None;
+	}
+	let head = stream.head.clone()?;
+	match lua.create_string(&chunk.data) {
+		Ok(data) => Some(Ready {
+			hook:  HOOK,
+			scope: stream.scope,
+			func:  stream.func.clone(),
+			args:  vec![Value::String(data), Value::Table(head)],
+		}),
+		Err(error) => {
+			tracing::warn!(plugin = state.id, %error, "cannot hand a response's body to Lua");
+			None
+		},
+	}
+}
+
+/// Request `id`'s result, `response` unless its `stream` callback stopped
+/// it; its stream, if any, is forgotten.
+pub(super) fn end(
+	state: &State,
+	id: u64,
+	response: Result<Answer, Error>,
+) -> Result<Answer, Error> {
+	let stream = state.streams.borrow_mut().remove(&id);
+	match stream {
+		Some(stream) if stream.flow.stopped() => Err(Error::Stopped),
+		_ => response,
+	}
 }
 
 /// The request `url` and `opts` describe.
@@ -200,15 +400,49 @@ fn outgoing(url: &str, opts: Option<&Table>) -> mlua::Result<Outgoing> {
 }
 
 /// Sends `out` and reads its whole response (at most [`CAP`] body bytes).
-fn send(agent: &Agent, out: Outgoing) -> Result<Answer, ureq::Error> {
-	let Outgoing { head, body, timeout } = out;
-	let mut response = match body {
-		Some(body) => run(agent, head.map(|()| body), timeout),
-		None => run(agent, head, timeout),
-	}?;
+fn send(agent: &Agent, out: Outgoing) -> Result<Answer, Error> {
+	let mut response = request(agent, out)?;
 	let body = response.body_mut().with_config().limit(CAP).read_to_vec()?;
 	let (parts, _) = response.into_parts();
 	Ok(Answer { status: parts.status.as_u16(), headers: parts.headers, body })
+}
+
+/// Sends `out` and hands its status and headers, then its body as it reads
+/// it, to the VM through `results`, waiting whenever the backlog is full;
+/// the answer's body is empty. Stops when `flow` says so.
+fn receive(agent: &Agent, out: Outgoing, results: &Results, flow: &Flow) -> Result<Answer, Error> {
+	let mut response = request(agent, out)?;
+	let status = response.status().as_u16();
+	let headers = response.headers().clone();
+	results.push(Outcome::Head(Head { status, headers: headers.clone() }));
+	let mut reader = response.body_mut().as_reader();
+	let mut buf = vec![0; READ];
+	loop {
+		if flow.stopped() {
+			return Err(Error::Stopped);
+		}
+		let n = match reader.read(&mut buf) {
+			Ok(0) => break,
+			Ok(n) => n,
+			Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+			Err(error) => return Err(Error::Http(error.into())),
+		};
+		let held = flow
+			.backlog
+			.reserve_blocking(n + PIECE, || flow.stopped())
+			.ok_or(Error::Stopped)?;
+		results.push(Outcome::Chunk(Chunk { data: buf[..n].to_vec(), _held: held }));
+	}
+	Ok(Answer { status, headers, body: Vec::new() })
+}
+
+/// Sends `out`: the response, its body unread.
+fn request(agent: &Agent, out: Outgoing) -> Result<Response<Body>, ureq::Error> {
+	let Outgoing { head, body, timeout } = out;
+	match body {
+		Some(body) => run(agent, head.map(|()| body), timeout),
+		None => run(agent, head, timeout),
+	}
 }
 
 /// Runs `request` on `agent`, within `timeout` instead of the agent's when

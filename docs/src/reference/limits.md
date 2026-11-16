@@ -89,7 +89,16 @@ truncate, so cap long views yourself.
 | --- | --- | --- |
 | `tern.process.run` output | 16 MiB per stream | The rest is read and discarded |
 | `tern.process.run` timeout | None unless `timeout_ms` is given | The process is killed, `timed_out = true`, `status = -1` |
-| `tern.fetch` response body | 16 MiB | The request fails with `error` (nothing is truncated) |
+| `tern.process.spawn` output waiting for its callbacks | 16 MiB per child, each line or chunk counting 64 bytes more | Tern stops reading: the child blocks on its next write until the callbacks catch up |
+| `tern.process.spawn` line (`split = "lines"`) | 16 MiB | The line comes in pieces of 16 MiB |
+| `tern.process.spawn` `exit` result's `stderr` | The last 64 KiB, only without a `stderr` callback | Earlier bytes are dropped |
+| `process_exit` `stdout` and `stderr` (a `run` or `spawn` child that outlived its VM) | The last 64 KiB of each | Earlier bytes are dropped |
+| `process_exit` ends kept while no VM takes them | 64 per plugin | The oldest are dropped, with a warning in the log |
+| `tern.process.spawn` in Carly's VM | Not available | Raises `tern.process.spawn is not available to Carly` |
+| `tern.fetch` response body | 16 MiB, none with `stream` | The request fails with `error` (nothing is truncated) |
+| `tern.fetch` body waiting for `stream` | 16 MiB per request, each chunk counting 64 bytes more | The request stops reading until the `stream` calls catch up |
+| `tern.fetch` `stream` chunk | 64 KiB (one read) | The next read is the next chunk |
+| `tern.fetch` `stream` in Carly's VM | Not available | Raises `tern.fetch: stream is not available to Carly` |
 | `tern.fetch` timeout | 30 s unless `timeout_ms` is given | The request fails with `timed_out = true` |
 | `tern.fetch` redirects | 10 | The request fails with `error` |
 | `tern.json.encode` nesting | 128 levels | Raises `cannot encode tables nested this deep (or cyclic) as JSON` |

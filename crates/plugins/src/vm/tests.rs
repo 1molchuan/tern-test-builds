@@ -475,6 +475,140 @@ fn process_results_surface_through_ready() {
 	assert_eq!(summary, "3|in|err\n|false|-1|true");
 }
 
+/// Runs the VM's ready callbacks, each as hook `hook`, until Lua
+/// expression `done` is true; fails after 10 s.
+fn pump(f: &Fixture, hook: &str, done: &str) {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while !eval::<bool>(&f.vm, &format!("return {done}")).unwrap() {
+		assert!(Instant::now() < deadline, "never: {done}");
+		for r in f.vm.ready() {
+			assert_eq!(r.hook, hook);
+			f.vm
+				.call(r.hook, BUDGET, |_| r.func.call::<()>(MultiValue::from_vec(r.args)))
+				.unwrap();
+		}
+		thread::sleep(Duration::from_millis(5));
+	}
+}
+
+/// What a spawned `cat` is written comes back as lines, in order: `\r\n`
+/// and `\n` cut, an empty line kept, the unterminated rest last once stdin
+/// closed. Its end comes after the last of it, with the stderr tail no
+/// callback took; stdin takes no write after the end.
+#[cfg(unix)]
+#[test]
+fn a_spawned_child_echoes_its_writes_as_lines_before_its_end() {
+	let f = fixture(&[]);
+	run(
+		&f,
+		r#"
+		seen = {}
+		child = tern.process.spawn({"sh", "-c", "cat; printf oops >&2; exit 4"}, {
+			stdout = function(line) table.insert(seen, line) end,
+			exit = function(r)
+				table.insert(seen, string.format("%s:%d:%s", tostring(r.pid == child.pid), r.status,
+					r.stderr))
+				done = true
+			end,
+		})
+		child:write("a\r\n")
+		child:write("b\n\n")
+		child:write("tail")
+		child:close_stdin()
+		"#,
+	)
+	.unwrap();
+	pump(&f, "process", "done == true");
+	let seen: String = eval(&f.vm, "return table.concat(seen, ',')").unwrap();
+	assert_eq!(seen, "a,b,,tail,true:4:oops");
+	assert!(eval::<()>(&f.vm, "child:write('late')").is_err());
+	eval::<()>(&f.vm, "child:kill('kill')").unwrap();
+}
+
+/// `"chunks"` hands over the reads as they are, line ends included; a
+/// `stderr` callback leaves `exit` no tail; an unknown `split` raises.
+#[cfg(unix)]
+#[test]
+fn spawned_chunks_are_the_output_as_read() {
+	let f = fixture(&[]);
+	run(
+		&f,
+		r#"
+		out, err = "", ""
+		tern.process.spawn({"sh", "-c", "printf 'a\\r\\nb\\n\\nc'; printf 'e1\\ne2' >&2"}, {
+			split = "chunks",
+			stdout = function(chunk) out = out .. chunk end,
+			stderr = function(chunk) err = err .. chunk end,
+			exit = function(r) tail = r.stderr; done = true end,
+		})
+		"#,
+	)
+	.unwrap();
+	pump(&f, "process", "done == true");
+	let (out, err, tail): (String, String, String) = eval(&f.vm, "return out, err, tail").unwrap();
+	assert_eq!((out.as_str(), err.as_str(), tail.as_str()), ("a\r\nb\n\nc", "e1\ne2", ""));
+	assert!(eval::<()>(&f.vm, "tern.process.spawn({'true'}, {split = 'words'})").is_err());
+}
+
+/// `kill` ends a child that never reads its stdin, by default asking it to
+/// (SIGTERM); its `exit` says -1. A later `kill` does nothing; an unknown
+/// signal raises.
+#[cfg(unix)]
+#[test]
+fn kill_ends_a_spawned_child_and_its_exit_says_a_signal_did() {
+	let f = fixture(&[]);
+	run(
+		&f,
+		r#"
+		child = tern.process.spawn({"sh", "-c", "exec sleep 30"}, {exit = function(r) ended = r end})
+		assert(child.pid > 0)
+		child:kill()
+		"#,
+	)
+	.unwrap();
+	pump(&f, "process", "ended ~= nil");
+	assert_eq!(eval::<i32>(&f.vm, "return ended.status").unwrap(), -1);
+	eval::<()>(&f.vm, "child:kill('kill')").unwrap();
+	assert!(eval::<()>(&f.vm, "child:kill('hup')").is_err());
+}
+
+/// A spawned child outlives its VM: the VM's end closes its stdin and drops
+/// its callbacks, and its end reaches the plugin's next VM as a
+/// `process_exit`, with the tail of what it wrote.
+#[cfg(unix)]
+#[test]
+fn a_spawned_child_outliving_its_vm_ends_in_the_next_one() {
+	let children = Children::default();
+	let old = fixture(&[]);
+	old.vm.join(&children);
+	run(
+		&old,
+		r#"tern.process.spawn({"sh", "-c", "echo before; cat; echo after; exit 5"}, {
+			stdout = function() end,
+			exit = function() error("the old VM is gone") end,
+		})"#,
+	)
+	.unwrap();
+	// `cat` ends once the VM's end closes its stdin.
+	drop(old.vm);
+	let new = fixture(&[]);
+	new.vm.join(&children);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let exit = loop {
+		if let Some(exit) = new.vm.exits().pop() {
+			break exit;
+		}
+		assert!(Instant::now() < deadline, "the child's end never arrived");
+		thread::sleep(Duration::from_millis(5));
+	};
+	assert!(exit.pid > 0);
+	assert_eq!(
+		(exit.status, exit.stdout.as_slice(), exit.timed_out),
+		(5, &b"before\nafter\n"[..], false)
+	);
+	assert!(new.vm.ready().is_empty(), "its callbacks went with the old VM");
+}
+
 #[cfg(unix)]
 #[test]
 fn owner_env_reaches_every_process_and_a_calls_own_env_wins() {
@@ -747,6 +881,7 @@ fn gates_refuse_each_capability_before_side_effects() {
 	})));
 	for (code, cap) in [
 		("tern.process.run({'sh', '-c', 'exit 0'})", Cap::Process),
+		("tern.process.spawn({'sh', '-c', 'exit 0'})", Cap::Process),
 		("tern.fetch('http://127.0.0.1/')", Cap::Fetch),
 		("tern.getenv('PATH')", Cap::Env),
 		("tern.fs.write('blocked', 'text')", Cap::FsWrite),
@@ -968,6 +1103,102 @@ fn fetch_without_callback_settles_an_awaitable() {
 	};
 	assert_eq!(result.get::<String>("body").unwrap(), "ok");
 	assert_eq!(result.get::<u16>("status").unwrap(), 200);
+	worker.join().unwrap();
+}
+
+/// A server for one request on a test thread: it reads the request's head,
+/// then writes `parts`, 200 ms apart; its URL and thread.
+fn serve(parts: &'static [&'static [u8]]) -> (String, thread::JoinHandle<()>) {
+	use std::{
+		io::{BufRead, BufReader, Write},
+		net::TcpListener,
+	};
+	let server = TcpListener::bind("127.0.0.1:0").unwrap();
+	let url = format!("http://{}/", server.local_addr().unwrap());
+	let worker = Builder::new("test-fetch-server", Qos::User)
+		.spawn(move || {
+			let (mut stream, _) = server.accept().unwrap();
+			let mut reader = BufReader::new(stream.try_clone().unwrap());
+			let mut line = String::new();
+			while line != "\r\n" {
+				line.clear();
+				reader.read_line(&mut line).unwrap();
+			}
+			for (i, part) in parts.iter().enumerate() {
+				if i > 0 {
+					thread::sleep(Duration::from_millis(200));
+				}
+				stream.write_all(part).unwrap();
+				stream.flush().unwrap();
+			}
+		})
+		.unwrap();
+	(url, worker)
+}
+
+/// A body that arrives in two pieces reaches `stream` as (at least) two
+/// calls, in order, each with the same `head`; the result then has the
+/// status and headers, no error and an empty body.
+#[test]
+fn stream_hands_over_the_body_as_it_arrives() {
+	let (url, worker) =
+		serve(&[b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nX-Test: yes\r\n\r\nabc", b"def"]);
+	let f = fixture(&[]);
+	f.vm.lua().globals().set("url", url).unwrap();
+	eval::<()>(
+		&f.vm,
+		r"
+		parts, heads = {}, {}
+		tern.fetch(url, {
+			stream = function(chunk, head)
+				table.insert(parts, chunk)
+				table.insert(heads, head)
+			end,
+		}, function(r) result = r end)
+		",
+	)
+	.unwrap();
+	pump(&f, "fetch", "result ~= nil");
+	let summary: String = eval(
+		&f.vm,
+		"local head = heads[1]
+		return string.format('%s|%s|%s|%d|%s|%d|%s|%s|%q', tostring(#parts >= 2), table.concat(parts), \
+		 tostring(head == heads[#heads]), head.status, head.headers['x-test'], result.status, \
+		 result.headers['x-test'], tostring(result.error), result.body)",
+	)
+	.unwrap();
+	assert_eq!(summary, r#"true|abcdef|true|200|yes|200|yes|nil|"""#);
+	worker.join().unwrap();
+}
+
+/// A `stream` call returning `false` stops the request even when the whole
+/// body had arrived: no call follows it, and the result says "stopped".
+#[test]
+fn a_stream_returning_false_stops_its_request() {
+	let (url, worker) = serve(&[b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabcdef"]);
+	let f = fixture(&[]);
+	f.vm.lua().globals().set("url", url).unwrap();
+	eval::<()>(
+		&f.vm,
+		r#"
+		seen = {}
+		tern.fetch(url, {
+			stream = function(chunk, head)
+				table.insert(seen, head.status .. ":" .. chunk)
+				return false
+			end,
+		}, function(r) result = r end)
+		"#,
+	)
+	.unwrap();
+	pump(&f, "fetch", "result ~= nil");
+	let summary: String = eval(
+		&f.vm,
+		"return string.format('%d|%s|%d|%s|%s', #seen, seen[1]:sub(1, 5), result.status, \
+		 tostring(result.error), result.body)",
+	)
+	.unwrap();
+	assert_eq!(summary, "1|200:a|0|stopped|");
 	worker.join().unwrap();
 }
 

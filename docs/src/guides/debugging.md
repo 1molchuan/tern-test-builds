@@ -41,7 +41,7 @@ scratch`, `bind 0`, `override new_tab`, `route.open`, `status`, `timer`,
 it runs in, one line each, then one line per problem:
 
 ```text
-hello 0.1.0 Hello — 1 blocks, 1 lenses, window  ready
+hello 0.1.0 Hello — 2 blocks, 1 lenses, window  ready
 problem /Users/me/Library/Application Support/Tern/plugins/broken: invalid id "Broken" (lowercase letters, digits and -, 1-32 long)
 ```
 

@@ -489,11 +489,11 @@ fn a_block_opts_into_native_editing_and_hears_its_edits() {
 	);
 	plugin(
 		&plugins,
-		"sends",
+		"later",
 		blocks,
 		r#"
 		tern.block.define("pad", {
-			features = { "send" },
+			features = { "later" },
 			init = function() return {} end,
 			view = function() return {} end,
 		})
@@ -505,10 +505,10 @@ fn a_block_opts_into_native_editing_and_hears_its_edits() {
 		.catalog()
 		.plugins
 		.iter()
-		.find(|e| e.id == "sends")
+		.find(|e| e.id == "later")
 		.map(|e| e.status.clone());
 	assert!(
-		matches!(&failed, Some(Status::Failed(e)) if e.contains("unknown feature \"send\"")),
+		matches!(&failed, Some(Status::Failed(e)) if e.contains("unknown feature \"later\"")),
 		"{failed:?}"
 	);
 
@@ -528,6 +528,189 @@ fn a_block_opts_into_native_editing_and_hears_its_edits() {
 	);
 	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
 	assert_eq!(state(&outs), Some("\"bye\""));
+}
+
+#[test]
+fn a_chat_block_opens_inline_and_hears_sends_only_when_it_takes_them() {
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	let chat = "[[blocks]]\nid = \"chat\"\ntitle = \"Chat\"\n";
+	let blocks = format!("{chat}[[blocks]]\nid = \"quiet\"\ntitle = \"Quiet\"\n");
+	let define = |id: &str, options: &str| {
+		format!(
+			r#"tern.block.define("{id}", {{
+				{options}
+				init = function() return {{ seen = "" }} end,
+				view = function(s)
+					return {{ main = tern.ui.col({{ tern.ui.node("text", {{ text = s.seen }}) }}) }}
+				end,
+				event = function(s, ev)
+					s.seen = s.seen .. ev.ev .. (ev.text and (":" .. ev.text) or "") .. ","
+				end,
+				save = function(s) return s end,
+			}})"#
+		)
+	};
+	let host = format!(
+		"{}\n{}",
+		define("chat", r#"features = { "send" }, mode = "inline", chat = true,"#),
+		define("quiet", ""),
+	);
+	plugin(&plugins, "talk", &blocks, &host);
+	plugin(&plugins, "flow", chat, &define("chat", r#"mode = "flow","#));
+	plugin(&plugins, "maybe", chat, &define("chat", r#"chat = "yes","#));
+	let rt = runtime(&plugins, &tmp.path().join("data"));
+	ready(&rt, "talk");
+	let failure = |id: &str| {
+		rt.catalog()
+			.plugins
+			.iter()
+			.find(|e| e.id == id)
+			.and_then(|e| match &e.status {
+				Status::Failed(error) => Some(error.clone()),
+				_ => None,
+			})
+			.unwrap_or_default()
+	};
+	assert!(failure("flow").contains("unknown mode \"flow\""), "{}", failure("flow"));
+	assert!(failure("maybe").contains("`chat` must be a boolean"), "{}", failure("maybe"));
+
+	let send = b"\x1b_tsp;e;{\"ev\":\"send\",\"id\":\"main.0\",\"text\":\"hi\"}\x1b\\";
+	let action = b"\x1b_tsp;e;{\"ev\":\"action\",\"id\":\"main.0\",\"act\":\"go\"}\x1b\\";
+
+	let launch = BlockLaunch { kind: "talk.chat".into(), ..BlockLaunch::default() };
+	let mut link = rt.start_block(5, &launch, 80, 24).expect("starts");
+	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 5).contains("tsp;f;"));
+	let started = bytes(&outs, 5);
+	assert!(started.contains("\"features\":[\"send\"]"), "{started:?}");
+	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+	screen.feed(started.as_bytes());
+	assert!(screen.surfaces().features().send);
+	let surface = screen
+		.surfaces()
+		.iter()
+		.find(|s| s.is_open())
+		.expect("the block's surface");
+	assert!(surface.chat() && started.contains("\"mode\":\"inline\""), "{started:?}");
+	link.write(send);
+	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
+	assert_eq!(state(&outs), Some(r#"{"seen":"send:hi,"}"#));
+	screen.feed(bytes(&outs, 5).as_bytes());
+	// Clearing erases the inline surface's anchor: it opens again, at the
+	// top, with the whole view, and the old one goes.
+	link.clear();
+	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 5).contains("tsp;f;"));
+	let cleared = bytes(&outs, 5);
+	assert!(cleared.starts_with("\x1b[H\x1b[2J\x1b[3J\x1b_tsp;o;"), "{cleared:?}");
+	screen.feed(cleared.as_bytes());
+	assert_eq!(screen.surfaces().iter().count(), 1);
+	let surface = screen
+		.surfaces()
+		.iter()
+		.find(|s| s.is_open())
+		.expect("the block's surface");
+	assert!(surface.chat() && surface.doc().text().contains("send:hi,"));
+
+	let launch = BlockLaunch { kind: "talk.quiet".into(), ..BlockLaunch::default() };
+	let mut link = rt.start_block(6, &launch, 80, 24).expect("starts");
+	collect(&rt, Duration::from_secs(5), |o| bytes(o, 6).contains("tsp;f;"));
+	link.write(send);
+	link.write(action);
+	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
+	assert_eq!(state(&outs), Some(r#"{"seen":"action,"}"#));
+}
+
+#[test]
+fn a_block_status_ends_with_it_unless_it_finished_or_failed() {
+	use stencil_term::status::State;
+
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	plugin(
+		&plugins,
+		"st",
+		"[[blocks]]\nid = \"job\"\ntitle = \"Job\"\n",
+		r#"
+		tern.block.define("job", {
+			init = function() return { errors = {} } end,
+			view = function(s)
+				local count = tern.ui.node("text", { text = tostring(#s.errors) })
+				return { main = tern.ui.col({ count }) }
+			end,
+			event = function(s, ev, cx)
+				if ev.act == "work" then
+					cx:status("working", { progress = 40, msg = "Building" })
+				elseif ev.act == "done" then
+					cx:status("done", { msg = "Built" })
+				elseif ev.act == "bad" then
+					for _, args in {
+						{ "clear" },
+						{ "blocked", { kind = "money" } },
+						{ "working", { progress = 120 } },
+						{ "idle", { msg = string.rep("x", 2049) } },
+					} do
+						local _, err = pcall(cx.status, cx, args[1], args[2])
+						table.insert(s.errors, tostring(err))
+					end
+				elseif ev.act == "end" then
+					cx:exit(0)
+				end
+			end,
+			save = function(s) return s.errors end,
+		})
+		"#,
+	);
+	let rt = runtime(&plugins, &tmp.path().join("data"));
+	ready(&rt, "st");
+	let act = |act: &str| format!("\x1b_tsp;e;{{\"ev\":\"action\",\"act\":\"{act}\"}}\x1b\\");
+	let exited = |outs: &[Out], pane: u64| {
+		outs
+			.iter()
+			.any(|o| matches!(o, Out::PaneExit { pane: p, .. } if *p == pane))
+	};
+
+	let launch = BlockLaunch { kind: "st.job".into(), ..BlockLaunch::default() };
+	let mut link = rt.start_block(7, &launch, 80, 24).expect("starts");
+	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 7).contains("tsp;f;"));
+	screen.feed(bytes(&outs, 7).as_bytes());
+
+	link.write(act("bad").as_bytes());
+	let outs = collect(&rt, Duration::from_secs(5), |o| state(o).is_some());
+	let errors: Vec<String> = serde_json::from_str(state(&outs).unwrap()).unwrap();
+	for (error, says) in errors.iter().zip([
+		"cx:status: unknown state \"clear\"",
+		"cx:status: unknown kind \"money\"",
+		"cx:status: progress 120 is outside 0-100",
+		"cx:status: msg is 2049 bytes, over 2048",
+	]) {
+		assert!(error.contains(says), "{error}");
+	}
+	assert_eq!(errors.len(), 4);
+
+	link.write(act("work").as_bytes());
+	let outs = collect(&rt, Duration::from_secs(5), |o| bytes(o, 7).contains("\x1b]7501;"));
+	screen.feed(bytes(&outs, 7).as_bytes());
+	let record = screen.status().current().cloned().expect("a record");
+	assert_eq!(
+		(record.state, record.progress, record.msg.as_deref(), record.app.as_deref()),
+		(State::Working, Some(40), Some("Building"), Some("st"))
+	);
+	link.write(act("end").as_bytes());
+	let outs = collect(&rt, Duration::from_secs(5), |o| exited(o, 7));
+	screen.feed(bytes(&outs, 7).as_bytes());
+	assert!(screen.status().is_empty(), "{:?}", screen.status().current());
+
+	let mut link = rt.start_block(8, &launch, 80, 24).expect("starts");
+	let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+	collect(&rt, Duration::from_secs(5), |o| bytes(o, 8).contains("tsp;f;"));
+	link.write(act("work").as_bytes());
+	link.write(act("done").as_bytes());
+	link.write(act("end").as_bytes());
+	let outs = collect(&rt, Duration::from_secs(5), |o| exited(o, 8));
+	screen.feed(bytes(&outs, 8).as_bytes());
+	let record = screen.status().current().cloned().expect("the done record");
+	assert_eq!((record.state, record.msg.as_deref()), (State::Done, Some("Built")));
 }
 
 #[test]

@@ -1,5 +1,5 @@
-//! The children `tern.process.run` starts, kept for a plugin across its VMs
-//! ([`Children`]).
+//! The children `tern.process.run` and `tern.process.spawn` start, kept for
+//! a plugin across its VMs ([`Children`]).
 //!
 //! A child can outlive the VM that started it: a reload replaces the VM,
 //! and a session daemon hands itself over to a new build. Its callback went
@@ -174,16 +174,22 @@ impl Children {
 		brood.exits.drain(..).collect()
 	}
 
-	/// Child `exit.pid`, started by VM `origin` for the callback or
-	/// awaitable `id`, ended: its result goes to that VM while it is there,
-	/// its end to the newest VM otherwise.
+	/// Child `exit.pid`, started by VM `origin` for the callback, awaitable
+	/// or spawned child `id`, ended: its result (`result(id, exit)`) goes to
+	/// that VM while it is there, its end to the newest VM otherwise.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	pub(crate) fn finish(&self, origin: u64, id: u64, exit: Exit) {
+	pub(crate) fn finish(
+		&self,
+		origin: u64,
+		id: u64,
+		exit: Exit,
+		result: fn(u64, Exit) -> Finished,
+	) {
 		let mut brood = self.0.lock();
 		#[cfg(unix)]
 		brood.live.remove(&exit.pid);
 		let wake = if let Some(sink) = brood.vms.get(&origin) {
-			sink.finished.lock().push(Finished::process(id, exit));
+			sink.finished.lock().push(result(id, exit));
 			sink.wake.clone()
 		} else {
 			brood.keep(exit.orphaned())
@@ -191,9 +197,24 @@ impl Children {
 		drop(brood);
 		wake.wake();
 	}
+
+	/// Queues `output` of a running child for VM `origin` and wakes its
+	/// owner; drops it when that VM is gone.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	pub(crate) fn deliver(&self, origin: u64, output: Finished) {
+		let brood = self.0.lock();
+		let Some(sink) = brood.vms.get(&origin) else {
+			return;
+		};
+		sink.finished.lock().push(output);
+		let wake = sink.wake.clone();
+		drop(brood);
+		wake.wake();
+	}
 }
 
-/// How a child of `tern.process.run` ended, with what it wrote.
+/// How a child of `tern.process.run` or `tern.process.spawn` ended, with
+/// what it wrote.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub struct Exit {
 	/// Its process id.

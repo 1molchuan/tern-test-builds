@@ -76,7 +76,7 @@ doesn't know about it.
 Text output, one line per plugin, then one per problem:
 
 ```text
-hello 0.1.0 Hello — 1 blocks, 1 lenses, window  ready
+hello 0.1.0 Hello — 2 blocks, 1 lenses, window  ready
 k8s 0.3.0 Kubernetes — 2 blocks, 1 lenses  disabled
 jsonx 1.0.0 JSON Explorer — 0 blocks, 1 lenses  failed: lens tree is declared in plugin.toml but not defined with tern.lens.define
 problem /Users/me/Library/Application Support/Tern/plugins/broken: no plugin.toml

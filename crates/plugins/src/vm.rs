@@ -346,8 +346,8 @@ pub(crate) struct State {
 	pub(crate) dir: PathBuf,
 	/// The data directory.
 	pub(crate) data: PathBuf,
-	/// Environment variables the owner sets for every `tern.process.run`
-	/// ([`Vm::set_process_env`]), before the call's own `env`.
+	/// Environment variables the owner sets for every child `tern.process`
+	/// starts ([`Vm::set_process_env`]), before the call's own `env`.
 	pub(crate) process_env: RefCell<Vec<(String, String)>>,
 	/// Wakes the owner.
 	pub(crate) wake: Wake,
@@ -377,6 +377,13 @@ pub(crate) struct State {
 	pub(crate) timers: RefCell<Vec<Timer>>,
 	/// Callbacks of running processes and requests, by id.
 	pub(crate) callbacks: RefCell<HashMap<u64, (Function, u64)>>,
+	/// Children of `tern.process.spawn` whose end has not reached the VM, by
+	/// id: their callbacks and stdin.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	pub(crate) spawned: RefCell<HashMap<u64, api::process::Spawned>>,
+	/// Streamed requests whose result has not reached the VM, by id: their
+	/// callbacks and how to stop them.
+	pub(crate) streams: RefCell<HashMap<u64, api::fetch::Streaming>>,
 	/// Processes and requests that ended on their threads.
 	pub(crate) finished: Arc<Mutex<Vec<Finished>>>,
 	/// The plugin's children this VM's processes join, and the VM's serial
@@ -392,6 +399,15 @@ impl State {
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	pub(crate) fn children(&self) -> (Children, u64) {
 		self.children.borrow().clone()
+	}
+
+	/// Whether hook `hook` is paused now ([`Vm::call`]).
+	pub(crate) fn pausing(&self, hook: &str) -> bool {
+		self
+			.paused
+			.borrow()
+			.get(hook)
+			.is_some_and(|p| Instant::now() < p.until)
 	}
 
 	/// A fresh timer or callback id.
@@ -541,6 +557,9 @@ impl Vm {
 			next_id: Cell::new(0),
 			timers: RefCell::default(),
 			callbacks: RefCell::default(),
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			spawned: RefCell::default(),
+			streams: RefCell::default(),
 			finished,
 			children: RefCell::new((children, serial)),
 			kv: RefCell::default(),
@@ -738,8 +757,8 @@ impl Vm {
 		self.state.context
 	}
 
-	/// Sets environment variable `name` to `value` for every process
-	/// `tern.process.run` in the VM of `lua` starts from now on (a window's
+	/// Sets environment variable `name` to `value` for every child
+	/// `tern.process` in the VM of `lua` starts from now on (a window's
 	/// `TERN_WINDOW_KEY`); a call's own `env` still wins. A Lua no [`Vm`]
 	/// made is left alone.
 	pub fn set_process_env(lua: &Lua, name: &str, value: &str) {
@@ -756,7 +775,7 @@ impl Vm {
 		}
 	}
 
-	/// Makes `children` the plugin's children this VM's `tern.process.run`
+	/// Makes `children` the plugin's children this VM's `tern.process`
 	/// starts, and this VM the newest of the plugin's VMs sharing them: a
 	/// child whose VM is gone when it ends reaches this one through
 	/// [`Vm::exits`]. The owner passes the same set to every VM it makes for
@@ -918,15 +937,19 @@ impl Vm {
 	/// The owner passes each through [`Vm::unpaused`] right before calling
 	/// it under [`Vm::call`]. Those of a paused hook wait for its pause to
 	/// end (a timer that came due again meanwhile runs once), so a timer
-	/// that schedules the next one keeps going.
+	/// that schedules the next one keeps going; spawned children's output
+	/// and streamed bodies wait unread while hook `process` or `fetch` is
+	/// paused.
 	#[must_use]
 	pub fn ready(&self) -> Vec<Ready> {
 		let (now, real) = (self.state.clock.now(), Instant::now());
-		let mut ready: Vec<(Instant, Ready)> = api::timer::due(&self.state, now);
+		// Held ones first: on a manual clock they may share a stamp with
+		// newer ones, and the sort keeps that order.
+		let mut ready: Vec<(Instant, Ready)> = std::mem::take(&mut *self.state.held.borrow_mut());
+		ready.extend(api::timer::due(&self.state, now));
 		ready.extend(api::finished(&self.lua, &self.state));
 		api::awaitable::wake_sleepers(&self.lua, &self.state, now);
 		ready.extend(std::mem::take(&mut *self.state.await_ready.borrow_mut()));
-		ready.extend(std::mem::take(&mut *self.state.held.borrow_mut()));
 		let mut run: Vec<(Instant, Ready)> = ready
 			.into_iter()
 			.filter_map(|(at, r)| self.hold_paused(at, r, real).map(|r| (at, r)))
@@ -945,7 +968,8 @@ impl Vm {
 	}
 
 	/// Holds `ready` (due at `at` on the VM's clock) when its hook is paused
-	/// at real instant `now`, once per hook and function.
+	/// at real instant `now`; a timer once per function, every other
+	/// callback (a spawned child's lines each) in order.
 	fn hold_paused(&self, at: Instant, ready: Ready, now: Instant) -> Option<Ready> {
 		if self
 			.state
@@ -957,9 +981,10 @@ impl Vm {
 			return Some(ready);
 		}
 		let mut held = self.state.held.borrow_mut();
-		if !held
-			.iter()
-			.any(|(_, h)| h.hook == ready.hook && h.func == ready.func)
+		if ready.hook != "timer"
+			|| !held
+				.iter()
+				.any(|(_, h)| h.hook == ready.hook && h.func == ready.func)
 		{
 			held.push((at, ready));
 		}
@@ -1009,6 +1034,13 @@ impl Drop for Vm {
 		// Release callbacks while the VM is still open.
 		self.state.timers.borrow_mut().clear();
 		self.state.callbacks.borrow_mut().clear();
+		// Their stdin closes after what was queued.
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		self.state.spawned.borrow_mut().clear();
+		// Their threads stop at their next read.
+		for stream in self.state.streams.take().into_values() {
+			stream.stop();
+		}
 		self.state.awaits.borrow_mut().clear();
 		self.state.await_ready.borrow_mut().clear();
 		self.state.held.borrow_mut().clear();

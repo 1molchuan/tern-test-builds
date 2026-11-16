@@ -118,7 +118,7 @@ settings.
 | Running lens captures | Finish on the old worker, under the old code; the old worker exits when its last capture finishes. New commands go to the new worker. |
 | Finished lens captures | Their Lua state goes with the old VM; the next event from such a block rebuilds it on the new worker ([below](#lens-rehydration)). |
 | Hooks, the `spawn` filter, timers, pending process and fetch callbacks | End with the old VM; the new entry registers its own. |
-| Running `tern.process.run` children | Run on, `timeout_ms` included. One that ends after the old VM is gone reaches the new VM as a [`process_exit` event](../reference/events.md#unload-and-process_exit) instead of its callback. |
+| Running `tern.process.run` and `tern.process.spawn` children | Run on, `timeout_ms` included. One that ends after the old VM is gone reaches the new VM as a [`process_exit` event](../reference/events.md#unload-and-process_exit) instead of its callback. |
 | Hooks paused by a tripped budget | Run again at once: the VM is new. |
 | `tern.kv`, files in the data folder | Unchanged. |
 
@@ -131,7 +131,7 @@ handlers, then drops every plugin VM and builds them again.
 | Plugin style sheets | `plugin:local:*` sheets removed and installed again. |
 | Keymap, palette rows, formatters | Rebuilt from the new registrations. |
 | `window_start` | Runs only for plugins that have not run it in this window: a newly added or newly enabled plugin runs it, one that already ran it does not. |
-| Running `tern.process.run` children | As on the host: they run on, and the new VM in that window hears each end as `process_exit`. |
+| Running `tern.process.run` and `tern.process.spawn` children | As on the host: they run on, and the new VM in that window hears each end as `process_exit`. |
 | Hooks paused by a tripped budget | Run again at once. |
 
 Anything a window half needs across reloads belongs in `tern.kv` or a file;

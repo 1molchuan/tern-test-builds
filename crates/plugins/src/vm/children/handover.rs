@@ -16,6 +16,7 @@ use stencil_thread::Qos;
 use tokio::{net::unix::pipe, sync::oneshot, time::Instant};
 
 use super::{Capture, Children, Exit, ProcessExit, read};
+use crate::api::Finished;
 
 /// How long [`Children::hand_over`] waits for one child's watcher to let
 /// go of it.
@@ -121,7 +122,8 @@ impl Children {
 		};
 		match ended {
 			Ok((status, timed_out)) => {
-				self.finish(0, 0, Exit { pid, status, stdout: out_seen, stderr: err_seen, timed_out });
+				let exit = Exit { pid, status, stdout: out_seen, stderr: err_seen, timed_out };
+				self.finish(0, 0, exit, Finished::process);
 			},
 			Err(reply) => {
 				let _ = reply.send(Running {

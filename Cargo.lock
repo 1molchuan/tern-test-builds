@@ -8467,6 +8467,7 @@ dependencies = [
  "stencil-thread",
  "tempfile",
  "tern-sdk",
+ "thiserror 2.0.21",
  "tokio",
  "toml",
  "toml_datetime",

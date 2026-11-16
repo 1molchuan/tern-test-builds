@@ -37,7 +37,8 @@ type PluginInfo = {
 | `data` | Absolute path of the plugin's data directory, `<state>/plugin-data/<id>`, created before the entry runs |
 
 The data directory belongs to the plugin; `tern.kv` keeps `kv.json` there and
-processes started with `tern.process.run` see it as `TERN_PLUGIN_DATA`.
+processes started with `tern.process.run` or `tern.process.spawn` see it as
+`TERN_PLUGIN_DATA`.
 
 ### `tern.runtime`
 
@@ -476,6 +477,101 @@ end)
 
 (This sample is a window entry; in a host entry `cx` is `nil`.)
 
+### `tern.process.spawn`
+
+```lua
+tern.process.spawn: (argv: { string }, opts: SpawnOptions?) -> Child
+
+type SpawnOptions = {
+	cwd: string?,
+	env: { [string]: string }?,
+	split: ("lines" | "chunks")?,
+	stdout: ((data: string, cx: WindowCx?) -> ())?,
+	stderr: ((data: string, cx: WindowCx?) -> ())?,
+	exit: ((result: SpawnExit, cx: WindowCx?) -> ())?,
+}
+
+type SpawnExit = {
+	pid: number,
+	status: number,
+	stderr: string,
+}
+
+declare extern type Child with
+	pid: number
+	function write(self, data: string): ()
+	function close_stdin(self): ()
+	function kill(self, signal: ("terminate" | "interrupt" | "kill")?): ()
+end
+```
+
+Starts `argv[1]` with arguments `argv[2..]` directly (no shell), on this
+context's machine and on the calling thread, like `run`, and returns its
+handle at once. Its output streams to `stdout` and `stderr` and its end to
+`exit`, each on the VM's thread as hook `process`, in the order they
+happened; `exit` comes after the last of the output.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `cwd` | the plugin directory | Working directory; a relative path resolves against the plugin directory |
+| `env` | none | Variables added to the inherited environment |
+| `split` | `"lines"` | `"lines"`: each complete line without its `\n` or `\r\n`, then what is left unterminated at the stream's end; `"chunks"`: the bytes of each read. A line past 16 MiB comes in pieces of 16 MiB |
+| `stdout` | none | Called with standard output as it arrives; without it the output is read and dropped |
+| `stderr` | none | Called with standard error as it arrives; without it `exit` gets its last 64 KiB |
+| `exit` | none | Called once when the process ended |
+
+| `SpawnExit` field | Meaning |
+| --- | --- |
+| `pid` | Its process id |
+| `status` | Exit code; `-1` when a signal ended it (`child:kill` included) |
+| `stderr` | The last 64 KiB of its standard error when no `stderr` callback took it, else empty |
+
+| `Child` member | Meaning |
+| --- | --- |
+| `pid` | Its process id |
+| `write(data)` | Queues `data` for its stdin in order, without blocking; raises `tern.process.spawn: the child's stdin is closed` once `close_stdin` ran or the child ended |
+| `close_stdin()` | Closes its stdin after what was queued |
+| `kill(signal?)` | `"terminate"` (SIGTERM, default), `"interrupt"` (SIGINT) or `"kill"` (SIGKILL); on Windows each ends the process. No effect once it ended |
+
+A child gets the same environment as `run`'s (`TERN_PLUGIN_DATA`, and
+`TERN_WINDOW_KEY` in the window context). Its stdin stays open until
+`close_stdin` or the VM's end.
+
+At most 16 MiB of output waits for the callbacks (each line or chunk counts
+64 bytes more); past that Tern stops reading, and the child blocks on its
+next write until the VM's owner has taken what waits. While hook `process`
+is paused, its output waits the same way.
+
+Raises at the call:
+
+- `tern.process.spawn: argv is empty`;
+- `tern.process.spawn <program>: <error>` when the program cannot be started;
+- `tern.process.spawn: split must be "lines" or "chunks", not <value>`;
+- `tern.process.spawn is not available to Carly` in Carly's VM;
+- `tern.process is not available on iOS` on iOS, in every case.
+
+`child:kill` raises on any other signal name.
+
+When the VM that spawned it goes (a reload, a daemon upgrade in place), the
+child's stdin closes after what was queued and its callbacks are dropped;
+the child runs on, its output is read and dropped, and the plugin's new VM
+hears its end as a [`process_exit` event](events.md#unload-and-process_exit)
+(pid, status, the last 64 KiB of each stream). A daemon upgrade in place
+hands it over like `run`'s children.
+
+```lua
+local tail = tern.process.spawn({ "tail", "-F", "/var/log/app.log" }, {
+	stdout = function(line)
+		if line:find("ERROR", 1, true) then
+			tern.log.warn(line)
+		end
+	end,
+})
+tern.on("unload", function()
+	tail:kill()
+end)
+```
+
 ## Network
 
 ### `tern.fetch`
@@ -490,6 +586,12 @@ type FetchOptions = {
 	headers: { [string]: string }?,
 	body: string?,
 	timeout_ms: number?,
+	stream: ((chunk: string, head: FetchHead, cx: WindowCx?) -> boolean?)?,
+}
+
+type FetchHead = {
+	status: number,
+	headers: { [string]: string },
 }
 
 type FetchResult = {
@@ -527,13 +629,14 @@ at the call. The callback forms retain their existing signatures and hooks.
 | `headers` | none | Request headers, name → value; `User-Agent` is `Tern` unless set here |
 | `body` | none | Request body bytes, sent with `Content-Length`. Without `body` no body is sent; `""` sends an empty one |
 | `timeout_ms` | `30000` | The whole exchange (connecting, TLS, sending, response headers and body, every redirect) must finish within it, or the request fails with `timed_out = true`. Values ≤ 0 mean the default; `math.huge` means no practical limit |
+| `stream` | none | Called with the response body as it arrives instead of collecting it; see [Streaming a response](#streaming-a-response) |
 
 | Result field | Meaning |
 | --- | --- |
 | `status` | The HTTP status. Every status is a response: 404 or 500 is not an error. `0` when `error` is set |
 | `headers` | Response headers by lowercase name; a repeated header's values joined with `", "`. Empty when `error` is set |
-| `body` | Response body bytes (not checked for UTF-8), at most 16 MiB. `""` when `error` is set |
-| `error` | `nil` when a whole response arrived; otherwise why not (no such host, connection refused, TLS failure, timeout, too many redirects, a body over 16 MiB, …) |
+| `body` | Response body bytes (not checked for UTF-8), at most 16 MiB. `""` when `error` is set or `stream` took the body |
+| `error` | `nil` when a whole response arrived; otherwise why not (no such host, connection refused, TLS failure, timeout, too many redirects, a body over 16 MiB, `stopped` by `stream`, …) |
 | `timed_out` | `true` when `timeout_ms` (or the 30 s default) ended the request |
 
 The `error` text comes from the HTTP client (for example `timeout: global`,
@@ -565,7 +668,60 @@ alive and reused across one VM's requests. There is no cap on the number of
 requests in flight.
 
 Pending callbacks are dropped when the VM is (a reload); the request itself
-runs to its end. A failing host callback is toasted to every window.
+runs to its end, unless it streams. A failing host callback is toasted to
+every window.
+
+#### Streaming a response
+
+With `opts.stream`, the request hands the body over as it reads it instead
+of collecting it: `stream(chunk, head, cx?)` runs on the VM's thread as
+hook `fetch` for each read, in order, and `cb` (or the awaitable) gets the
+result after the last of them.
+
+- `chunk` is the bytes of one read (at most 64 KiB), not cut at lines or
+  characters.
+- `head` is `{status, headers}`, the response's status and headers as the
+  result has them; the same table every call of one request.
+- The result's `body` is `""` and the 16 MiB cap does not apply.
+  `timeout_ms` still bounds the whole exchange, body included: raise it for
+  a long stream.
+- At most 16 MiB waits for `stream` (each chunk counting 64 bytes more);
+  past that the request stops reading until the calls catch up, and while
+  hook `fetch` is paused.
+- Return exactly `false` from `stream` to stop the request: `stream` is not
+  called again, and the result has `status` 0 and `error = "stopped"`. Any
+  other return value goes on.
+- When the VM goes (a reload), the request stops at its next read.
+
+A streaming request holds one of the 16 request threads until it ends.
+`stream` raises `tern.fetch: stream is not available to Carly` in Carly's
+VM.
+
+```lua
+-- Server-sent events: one `data:` line per event.
+local pending = ""
+tern.fetch("https://api.example.com/events", {
+	headers = { Accept = "text/event-stream" },
+	timeout_ms = 10 * 60 * 1000,
+	stream = function(chunk, head)
+		if head.status ~= 200 then
+			return false
+		end
+		pending = pending .. chunk
+		for line in pending:gmatch("([^\n]*)\n") do
+			local data = line:match("^data: (.*)")
+			if data then
+				tern.log.info("event", data)
+			end
+		end
+		pending = pending:match("[^\n]*$")
+	end,
+}, function(r)
+	if r.error then
+		tern.log.warn("stream ended", r.error)
+	end
+end)
+```
 
 ```lua
 tern.fetch("https://api.github.com/repos/neovim/neovim/releases/latest", {

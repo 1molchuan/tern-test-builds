@@ -72,7 +72,8 @@ const HOOKS: [&str; 9] = [
 	"unload",
 ];
 /// Block events a block's `event` handler hears (the rest are protocol
-/// traffic: acks, resizes, theme and visibility changes, errors).
+/// traffic: acks, resizes, theme and visibility changes, errors), and `send`
+/// when its type lists that feature.
 const USER_EVENTS: [&str; 8] =
 	["action", "select", "activate", "change", "toggle", "focus", "edit", "undo"];
 
@@ -145,6 +146,8 @@ enum Cmd {
 		/// Its bytes.
 		data: Vec<u8>,
 	},
+	/// What block `pane` says it is doing, `None` clearing it (`cx:status`).
+	Status(u64, Option<block::Status>),
 	/// An effect for windows.
 	Effect(Target, Effect),
 	/// Input for a pane's pty (`tern.pane.write`).
@@ -220,8 +223,7 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 				)));
 			}
 			require_functions("tern.block.define", &id, &def, &["init", "view"])?;
-			block_features(&id, &def)?;
-			block_font(&id, &def)?;
+			block_options(&id, &def)?;
 			h.blocks.borrow_mut().insert(id, def);
 			Ok(())
 		})?,
@@ -335,6 +337,17 @@ fn require_functions(api: &str, id: &str, def: &Table, names: &[&str]) -> mlua::
 	Ok(())
 }
 
+/// How block `id`'s surface opens, from `def.features`, `mode`, `chat` and
+/// `font`; errors on the first bad one.
+fn block_options(id: &str, def: &Table) -> mlua::Result<block::Options> {
+	Ok(block::Options {
+		features: block_features(id, def)?,
+		mode:     block_mode(id, def)?,
+		chat:     block_chat(id, def)?,
+		font:     block_font(id, def)?,
+	})
+}
+
 /// The hello features block `id` opts into with `def.features` (of
 /// [`block::FEATURES`]); errors on another name or a non-list.
 fn block_features(id: &str, def: &Table) -> mlua::Result<Vec<&'static str>> {
@@ -355,6 +368,38 @@ fn block_features(id: &str, def: &Table) -> mlua::Result<Vec<&'static str>> {
 		}
 	}
 	Ok(out)
+}
+
+/// The mode block `id`'s surface opens in with `def.mode` (of
+/// [`block::MODES`]); `None` without one, an error on another value.
+fn block_mode(id: &str, def: &Table) -> mlua::Result<Option<&'static str>> {
+	let Some(name) = def.get::<Option<String>>("mode")? else {
+		return Ok(None);
+	};
+	block::MODES
+		.iter()
+		.find(|m| **m == name)
+		.copied()
+		.map(Some)
+		.ok_or_else(|| {
+			mlua::Error::runtime(format!(
+				"tern.block.define: {id}: unknown mode {name:?} ({})",
+				block::MODES.join(", ")
+			))
+		})
+}
+
+/// Whether block `id`'s surface is a chat (`def.chat`); false without one,
+/// an error on a value that is not a boolean.
+fn block_chat(id: &str, def: &Table) -> mlua::Result<bool> {
+	match def.get::<Value>("chat")? {
+		Value::Nil => Ok(false),
+		Value::Boolean(chat) => Ok(chat),
+		other => Err(mlua::Error::runtime(format!(
+			"tern.block.define: {id}: `chat` must be a boolean, not {}",
+			other.type_name()
+		))),
+	}
 }
 
 /// The face block `id`'s surface opens in with `def.font` (of
@@ -512,29 +557,86 @@ impl UserData for BlockCx {
 				.push(Cmd::Blob { pane: this.pane, id: id.clone(), mime, data });
 			Ok(id)
 		});
+		methods.add_method("status", |_, this, (state, opts): (Option<String>, Option<Table>)| {
+			let status = match state {
+				Some(state) => Some(block_status(&state, opts.as_ref())?),
+				None => None,
+			};
+			this.host.push(Cmd::Status(this.pane, status));
+			Ok(())
+		});
 	}
+}
+
+/// The status `cx:status(state, opts)` reports; errors on an unknown state
+/// or kind, a progress outside 0–100, or a `msg` OSC 7501 would discard.
+fn block_status(state: &str, opts: Option<&Table>) -> mlua::Result<block::Status> {
+	let fail = |what: String| mlua::Error::runtime(format!("cx:status: {what}"));
+	let state = block::STATES
+		.iter()
+		.find(|s| **s == state)
+		.copied()
+		.ok_or_else(|| fail(format!("unknown state {state:?} ({})", block::STATES.join(", "))))?;
+	let Some(opts) = opts else {
+		return Ok(block::Status { state, kind: None, progress: None, msg: None });
+	};
+	let kind = match opts.get::<Option<String>>("kind")? {
+		Some(kind) => Some(
+			block::BLOCKERS
+				.iter()
+				.find(|k| **k == kind)
+				.copied()
+				.ok_or_else(|| {
+					fail(format!("unknown kind {kind:?} ({})", block::BLOCKERS.join(", ")))
+				})?,
+		),
+		None => None,
+	};
+	let progress = match opts.get::<Option<f64>>("progress")? {
+		Some(progress) if (0.0..=100.0).contains(&progress) => Some(progress.round() as u8),
+		Some(progress) => return Err(fail(format!("progress {progress} is outside 0-100"))),
+		None => None,
+	};
+	let msg = opts
+		.get::<Option<String>>("msg")?
+		.filter(|msg| !msg.is_empty());
+	if let Some(msg) = &msg {
+		if msg.len() > block::STATUS_MSG {
+			return Err(fail(format!("msg is {} bytes, over {}", msg.len(), block::STATUS_MSG)));
+		}
+		if msg.chars().any(char::is_control) {
+			return Err(fail("msg must be one line without control characters".into()));
+		}
+	}
+	Ok(block::Status { state, kind, progress, msg })
 }
 
 /// A running block.
 struct Block {
 	/// Its id within the plugin.
-	id:    String,
+	id:      String,
 	/// Its `tern.block.define` table.
-	def:   Table,
+	def:     Table,
 	/// Its Lua state.
-	state: Value,
+	state:   Value,
 	/// Its `cx`.
-	cx:    AnyUserData,
+	cx:      AnyUserData,
 	/// Its size in cells, shared with `cx`.
-	dims:  Rc<Cell<(u16, u16)>>,
+	dims:    Rc<Cell<(u16, u16)>>,
 	/// The view last sent.
-	view:  Doc,
+	view:    Doc,
 	/// The last frame's sequence number.
-	seq:   u64,
+	seq:     u64,
 	/// The title last sent.
-	title: Option<String>,
+	title:   Option<String>,
 	/// The state last saved, JSON.
-	saved: Option<String>,
+	saved:   Option<String>,
+	/// How its surface opens; `send` events reach it when the features list
+	/// `send`.
+	options: block::Options,
+	/// Whether the record its last `cx:status` set goes when it ends (not
+	/// `done` or `error`).
+	passing: bool,
 }
 
 /// A lens capture's state.
@@ -894,13 +996,7 @@ impl Worker {
 				let key = Key { name: "paste".into(), text: Some(text), ..Key::default() };
 				self.block_key(pane, &key);
 			},
-			In::BlockClear { pane } => {
-				if self.blocks.contains_key(&pane) {
-					self
-						.out
-						.push(Out::PaneBytes { pane, bytes: block::CLEAR.to_vec() });
-				}
-			},
+			In::BlockClear { pane } => self.clear_block(pane),
 			In::BlockStop { pane } => {
 				self.blocks.remove(&pane);
 			},
@@ -937,14 +1033,16 @@ impl Worker {
 		let def = self.host.blocks.borrow().get(&id).cloned();
 		// Checked by `tern.block.define`; a later change to the table may break
 		// it.
-		let features = def
+		let options = def
 			.as_ref()
-			.and_then(|def| block_features(&id, def).ok())
+			.and_then(|def| block_options(&id, def).ok())
 			.unwrap_or_default();
-		let font = def
-			.as_ref()
-			.and_then(|def| block_font(&id, def).ok().flatten());
-		let bytes = block::start(&self.plugin, &id, &title, &features, font);
+		let bytes = block::start(&block::Start {
+			plugin:  &self.plugin,
+			block:   &id,
+			title:   &title,
+			options: &options,
+		});
 		self.out.push(Out::PaneBytes { pane, bytes });
 		let Some(def) = def else {
 			self.end_block(pane, 1, Some(&format!("no block type {kind} on this host")));
@@ -998,15 +1096,50 @@ impl Worker {
 			seq: 0,
 			title: None,
 			saved: saved_json.map(|j| j.to_string()),
+			options,
+			passing: false,
 		});
 		self.after(pane);
 	}
 
+	/// Clears block `pane`'s screen and scrollback. An inline surface is
+	/// anchored in them, so it opens again and gets the whole view.
+	fn clear_block(&mut self, pane: u64) {
+		let Some(b) = self.blocks.get_mut(&pane) else {
+			return;
+		};
+		if !b.options.inline() {
+			self
+				.out
+				.push(Out::PaneBytes { pane, bytes: block::CLEAR.to_vec() });
+			return;
+		}
+		let title = self.titles.get(&b.id).unwrap_or(&b.id);
+		let mut bytes = Vec::new();
+		block::open(&mut bytes, &block::Start {
+			plugin: &self.plugin,
+			block: &b.id,
+			title,
+			options: &b.options,
+		});
+		b.view = Doc::default();
+		self.out.push(Out::PaneBytes { pane, bytes });
+		self.render(pane);
+	}
+
 	/// Ends block `pane` with `status`, printing `error` first.
 	fn end_block(&mut self, pane: u64, status: i32, error: Option<&str>) {
-		self.blocks.remove(&pane);
 		let mut bytes = Vec::new();
-		block::close(&mut bytes, error);
+		let ended = self.blocks.remove(&pane);
+		// Its record goes as a program's does when it exits; `done` and
+		// `error` stay to be seen. The pane's own exit drops it too, but
+		// these bytes may reach the pane after the exit does.
+		if ended.as_ref().is_some_and(|b| b.passing) {
+			block::status(&mut bytes, &self.plugin, None);
+		}
+		// An inline surface stays as the dead pane's transcript, as a
+		// program's does when it exits.
+		block::close(&mut bytes, error, ended.is_some_and(|b| b.options.inline()));
 		self.out.push(Out::PaneBytes { pane, bytes });
 		self.out.push(Out::PaneExit { pane, status });
 		self.shared.router.block_exited(pane, status);
@@ -1035,12 +1168,13 @@ impl Worker {
 	/// A TSP event for block `pane`.
 	fn block_event(&mut self, pane: u64, event: &Json) {
 		let name = event.get("ev").and_then(Json::as_str).unwrap_or_default();
-		if !USER_EVENTS.contains(&name) {
-			return;
-		}
 		let Some(b) = self.blocks.get(&pane) else {
 			return;
 		};
+		let sends = || name == "send" && b.options.features.contains(&"send");
+		if !(USER_EVENTS.contains(&name) || sends()) {
+			return;
+		}
 		let Ok(f) = b.def.get::<Function>("event") else {
 			return;
 		};
@@ -1532,6 +1666,14 @@ impl Worker {
 				if self.blocks.contains_key(&pane) {
 					let mut bytes = Vec::new();
 					block::blob(&mut bytes, &id, &mime, &data);
+					self.out.push(Out::PaneBytes { pane, bytes });
+				}
+			},
+			Cmd::Status(pane, status) => {
+				if let Some(b) = self.blocks.get_mut(&pane) {
+					b.passing = status.as_ref().is_some_and(|s| !s.lasts());
+					let mut bytes = Vec::new();
+					block::status(&mut bytes, &self.plugin, status.as_ref());
 					self.out.push(Out::PaneBytes { pane, bytes });
 				}
 			},

@@ -33,7 +33,9 @@ Raises:
 - `tern.block.define: block "<id>" is not declared in plugin.toml`;
 - ``tern.block.define: <id>: `init` must be a function`` (and the same for
   `view`);
-- `tern.block.define: <id>: unknown feature "<name>" (edit, undo)`.
+- `tern.block.define: <id>: unknown feature "<name>" (edit, undo, send)`;
+- `tern.block.define: <id>: unknown mode "<x>" (screen, inline)`;
+- ``tern.block.define: <id>: `chat` must be a boolean, not <type>``;
 - `tern.block.define: <id>: unknown font "<x>" (mono, sans)`.
 
 Calling it again with the same `id` replaces the definition for blocks that
@@ -50,7 +52,9 @@ type BlockDef<S> = {
 	title: ((state: S) -> string?)?,
 	key: ((state: S, key: Key, cx: BlockCx) -> boolean?)?,
 	event: ((state: S, ev: UiEvent, cx: BlockCx) -> ())?,
-	features: { "edit" | "undo" }?,
+	features: { "edit" | "undo" | "send" }?,
+	mode: ("screen" | "inline")?,
+	chat: boolean?,
 	font: ("sans" | "mono")?,
 	resize: ((state: S, cols: number, rows: number, cx: BlockCx) -> ())?,
 	save: ((state: S) -> any)?,
@@ -79,8 +83,28 @@ applies, which its hello advertises. `"edit"` turns on
 block's `editor` and `input` fields (while Settings › Terminal › Native
 composer editing is on): a click places the caret, a drag or ⇧ with the arrows
 selects, and the changes come to `event` as `edit` events. `"undo"` sends ⌃Z
-(⌘Z on macOS) as an `undo` event instead of a key. Without `features`, every
-key reaches `key` and a click in the focused field does nothing.
+(⌘Z on macOS) as an `undo` event instead of a key. `"send"` takes the prompts
+Tern submits for the user, Carly or a plugin (`cx.agents:ask`): each comes to
+`event` as a `send` event, and only for an editor whose `sendable` prop is true
+([Sending](../protocol/input.md#native-editing)). Without `features`, every
+key reaches `key`, a click in the focused field does nothing and no prompt
+reaches the block.
+
+`mode` is not a handler: it is the surface's
+[`mode`](../protocol/surfaces.md#open-and-close). `"screen"`, the default,
+fills the pane; `"inline"` grows down the pane like a terminal transcript,
+`main` scrolling with the pane's scrollback while `dock` stays at its bottom.
+An inline block starts on a cleared pane. Clearing the pane (Clear screen and
+scrollback) opens its surface again with the whole view, and when the block
+ends its surface stays in the pane as a transcript (without `dock`), as a
+program's does when it exits.
+
+`chat = true` says the surface is a chat (the `o` message's `chat`): `main`
+holds a transcript and `dock` its composer, their nodes marked with `chatPart`
+and `composerPart` ([Documents](../protocol/documents.md)). Tern draws it in
+the user's chat style and treats the pane as an agent: it wears the Agent
+chip, and the Agents widget, `cx.agents` and Carly reach it. List `"send"` too,
+or they cannot prompt it.
 
 `font` is not a handler either: `"sans"` draws the block's regions in the UI
 face (`"mono"`, the default, in the terminal's), as a TSP surface's
@@ -223,6 +247,7 @@ changes) does not:
 | `focus` | A click asks for the keys in an `editor` or `input` | `id` |
 | `edit` | Native editing in an editor | `id`, `from`, `to`, `text`, `cursor`, `len` |
 | `undo` | ⌃Z (⌘Z on macOS) under native editing | `id` |
+| `send` | Tern submits a prompt into a `sendable` editor | `id`, `text` |
 
 Every event also carries `window`: the window key of the window that sent it,
 when the daemon knows it. Pass it to [`cx:open`](#effect-cx) as
@@ -233,8 +258,8 @@ fetch callback.
 child keyed `rows`; see [View model](#view-model)). The payloads are the
 surface protocol's ([Input and Events](../protocol/input.md#events)). Tern sends
 `edit` only to programs whose hello lists the `edit` feature and `undo` only
-to those listing `undo`: a block gets them only with `features = { "edit",
-"undo" }` in its `BlockDef`.
+to those listing `undo`, and `send` only to those listing `send`: a block gets
+them only with `features = { "edit", "undo", "send" }` in its `BlockDef`.
 
 ### Example
 
@@ -325,6 +350,7 @@ returns.
 | `cx:exit(code?)` | Ends the block with exit status `code` (default `0`): its surface closes and the pane's program has exited |
 | `cx:frame(ops)` | Sends `ops`, a list of raw surface protocol frame ops, as one frame. Raises `cx:frame: ops must be a list` |
 | `cx:blob(bytes, mime)` | Sends `bytes` as a blob of type `mime` and returns its id (the SHA-256 of the bytes, lowercase hex) for an `image` node's `blob` prop. The id keeps working in your other blocks and after a restart (a saved state holding it) while Tern's blob cache keeps the bytes, so a block need not send them again |
+| `cx:status(state?, opts?)` | Says what the block is doing, as a program does with [OSC 7501](https://mitchellh.com/writing/program-status-osc7501): its tab, the inbox and the Agents widget show it, and a `working` or `blocked` block asks before its pane closes. `state` is `"idle"`, `"working"`, `"blocked"`, `"done"` or `"error"`; `nil` clears it. `opts` takes `msg` (one line, at most 2048 bytes), `kind` (what a `blocked` block waits on: `"permission"`, `"question"` or `"auth"`) and `progress` (0–100, rounded; a `working` or `blocked` block without it shows indeterminate progress). Each call replaces the last; the report's `app` is the plugin id. Raises `cx:status: unknown state "<x>" (…)`, `cx:status: unknown kind "<x>" (…)`, `cx:status: progress <n> is outside 0-100`, `cx:status: msg is <n> bytes, over 2048` and `cx:status: msg must be one line without control characters` |
 | `cx:toast`, `cx:open`, `cx:copy` | As on [Effect cx](#effect-cx), aimed at the windows showing this pane |
 
 Requests apply after the current handler returns, in order. A render that
@@ -334,6 +360,10 @@ dropped`.
 
 `cx:frame` bypasses the view diff: the next render still diffs against the
 last `view` result, not against what raw ops changed.
+
+When the block ends, its status goes as a program's does when it exits: an
+`idle`, `working` or `blocked` one is cleared, while a `done` or `error` one
+stays until the user has seen it.
 
 ```lua
 init = function(cx, _args, _saved)

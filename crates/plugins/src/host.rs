@@ -1067,7 +1067,8 @@ impl Runtime {
 		let mut outs = Vec::new();
 		for (pane, kind) in gone {
 			let mut bytes = Vec::new();
-			crate::block::close(&mut bytes, Some(&format!("no block type {kind} on this host")));
+			let error = format!("no block type {kind} on this host");
+			crate::block::close(&mut bytes, Some(&error), false);
 			outs.push(Out::PaneBytes { pane, bytes });
 			outs.push(Out::PaneExit { pane, status: 1 });
 			router.block_exited(pane, 1);

@@ -233,7 +233,7 @@ error with its traceback), `plugin hook exceeded its budget; paused`,
 
 ## Timers, process and fetch callbacks
 
-`tern.timer`, `tern.process.run` and `tern.fetch` callbacks never run on
+`tern.timer`, `tern.process` and `tern.fetch` callbacks never run on
 another thread. When a timer comes due, a process ends or a request
 finishes, the VM's owner is woken and runs the callback itself, on the same
 thread as every other handler of that VM:

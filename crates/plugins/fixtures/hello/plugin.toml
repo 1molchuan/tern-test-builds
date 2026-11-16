@@ -2,7 +2,7 @@ schema = 1
 id = "hello"
 name = "Hello"
 version = "0.1.0"
-description = "The plugin fixture: a greeting lens, a counter block and a few hooks."
+description = "The plugin fixture: a greeting lens, a counter block, an echo chat block and a few hooks."
 icon = "sparkle"
 host = "host.luau"
 window = "window.luau"
@@ -12,6 +12,10 @@ styles = ["hello.css"]
 id = "counter"
 title = "Counter"
 files = ["*.json"]
+
+[[blocks]]
+id = "echo"
+title = "Echo"
 
 [[lenses]]
 id = "greet"

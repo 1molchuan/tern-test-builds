@@ -236,7 +236,8 @@ it.
 ## `unload` and `process_exit`
 
 Both contexts have these two. They keep a plugin that supervises a
-long-running program (`tern.process.run`) in charge of it across reloads.
+long-running program (`tern.process.run`, `tern.process.spawn`) in charge
+of it across reloads.
 
 ```lua
 -- The server writes its pid to server.pid (in the plugin folder).
@@ -262,13 +263,14 @@ a linked plugin's folder, Preferences, or a switch that disables it. It
 does not run when the daemon quits or upgrades in place, nor when a window
 closes.
 
-A child of `tern.process.run` doesn't end with the VM that started it: it
-runs on, and so does its `timeout_ms`. If that VM is still there when the
-child ends, its callback runs as usual. If it is gone (a reload replaced
-it, or the daemon upgraded in place), the callback went with it, and the
-plugin's new VM hears the end as `process_exit`, in the same context and
-window. A plugin that is turned off and back on hears the ends that
-happened meanwhile (at most 64 per plugin). The payload:
+A child of `tern.process.run` or `tern.process.spawn` doesn't end with the
+VM that started it: it runs on, and so does its `timeout_ms`; a spawned
+child's stdin closes, and its output is read and dropped. If that VM is
+still there when the child ends, its callback runs as usual. If it is gone
+(a reload replaced it, or the daemon upgraded in place), the callbacks went
+with it, and the plugin's new VM hears the end as `process_exit`, in the
+same context and window. A plugin that is turned off and back on hears the
+ends that happened meanwhile (at most 64 per plugin). The payload:
 
 | Field | Meaning |
 | --- | --- |

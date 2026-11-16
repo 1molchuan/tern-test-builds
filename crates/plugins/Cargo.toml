@@ -12,6 +12,7 @@ serde_json.workspace = true
 stencil-lens.workspace = true
 stencil-term.workspace = true
 tern-sdk.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 # The VM and the shared `tern` API: desktop and iOS (mlua has no

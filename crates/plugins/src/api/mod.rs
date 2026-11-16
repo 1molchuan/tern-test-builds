@@ -7,18 +7,21 @@
 //!
 //! Processes run on the shared I/O runtime; owners' blocking work
 //! ([`awaitable::Awaitable::off_thread`]) runs on threads of its own and
-//! requests on a few shared ones ([`off_thread`]). Results wait in
+//! requests on a few shared ones ([`off_thread`]). Results, and what a
+//! spawned child or a streamed request hands over as it goes, wait in
 //! `State::finished` until [`finished`] hands them to the callback or
 //! awaitable on the VM's thread.
 
 use std::{
+	collections::HashSet,
 	rc::Rc,
 	sync::Arc,
 	time::{Duration, Instant},
 };
 
 use mlua::{Function, Lua, Table, Value};
-use stencil_thread::{Builder, Qos};
+use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos, Wake};
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use crate::vm::children::Exit;
@@ -26,14 +29,15 @@ use crate::vm::{Cap, ProcessExit, Profile, Ready, State};
 
 pub(crate) mod awaitable;
 
+mod backlog;
 mod base64;
-mod fetch;
+pub(crate) mod fetch;
 mod fs;
 pub mod json;
 pub(crate) mod kv;
 mod log;
 mod parse;
-mod process;
+pub(crate) mod process;
 mod sha256;
 pub(crate) mod timer;
 mod ui;
@@ -42,7 +46,8 @@ mod ui;
 /// included, are this, which no clock overflows adding.
 const MAX_TIMEOUT: Duration = Duration::from_hours(100 * 365 * 24);
 
-/// A completed process or request waiting for [`finished`].
+/// A completed process or request, or what a spawned child or a streamed
+/// request handed over, waiting for [`finished`].
 pub(crate) struct Finished {
 	/// Its callback's id.
 	id:      u64,
@@ -58,15 +63,39 @@ impl Finished {
 	pub(crate) fn process(id: u64, exit: Exit) -> Self {
 		Self { id, at: Instant::now(), outcome: Outcome::Process(exit) }
 	}
+
+	/// The end of spawned child `id`, ending now.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	pub(crate) fn spawned(id: u64, exit: Exit) -> Self {
+		Self { id, at: Instant::now(), outcome: Outcome::Spawned(exit) }
+	}
+
+	/// `output` of spawned child `id`, read now.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	pub(crate) fn output(id: u64, output: process::Output) -> Self {
+		Self { id, at: Instant::now(), outcome: Outcome::Output(output) }
+	}
 }
 
-/// What a process or request ended with.
+/// What a process or request ended with, or what a spawned child or a
+/// streamed request handed over.
 enum Outcome {
 	/// `tern.process.run`'s exit.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	Process(Exit),
-	/// `tern.fetch`'s whole response, or why none arrived.
-	Fetch(Result<fetch::Answer, ureq::Error>),
+	/// What a `tern.process.spawn` child wrote.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	Output(process::Output),
+	/// `tern.process.spawn`'s exit, after the last of its output.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	Spawned(Exit),
+	/// A streamed `tern.fetch`'s status and headers, before its body.
+	Head(fetch::Head),
+	/// A piece of a streamed `tern.fetch`'s body.
+	Chunk(fetch::Chunk),
+	/// `tern.fetch`'s whole response (its body empty when streamed), or why
+	/// none arrived.
+	Fetch(Result<fetch::Answer, fetch::Error>),
 	/// An owner's blocking work: bytes (a Lua string), nothing (`nil`) or
 	/// why it failed.
 	Bytes(Result<Option<Vec<u8>>, String>),
@@ -115,27 +144,48 @@ pub(crate) fn install(lua: &Lua, state: &Rc<State>) -> mlua::Result<Table> {
 	Ok(tern)
 }
 
-/// The processes and requests that ended since the last call and whose
-/// callbacks are still registered, each with when it ended on the VM's clock
+/// The processes and requests that ended since the last call and what
+/// spawned children and streamed requests handed over, whose callbacks are
+/// still registered, each with when it ended or was read on the VM's clock
 /// ([`crate::clock::Clock::stamp`]).
 pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
-	let done = std::mem::take(&mut *state.finished.lock());
+	let done = take(state);
 	let mut ready = Vec::with_capacity(done.len());
-	for f in done {
-		let callback = state.callbacks.borrow_mut().remove(&f.id);
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if state.profile == Profile::Carly
-			&& let Outcome::Process(exit) = &f.outcome
-		{
-			state
-				.process_outcomes
-				.borrow_mut()
-				.push((f.id, exit.status == 0 && !exit.timed_out));
-		}
-		let (hook, result) = match &f.outcome {
+	// Streamed requests whose callback gets a call this round: their ends
+	// wait for the next round, after those calls, which may stop them.
+	let mut streamed = HashSet::new();
+	let mut later = Vec::new();
+	for Finished { id, at: ended, outcome } in done {
+		let at = state.clock.stamp(ended);
+		match outcome {
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
-			Outcome::Process(exit) => ("process", process::table(lua, exit)),
-			Outcome::Fetch(response) => ("fetch", fetch::table(lua, response)),
+			Outcome::Process(exit) => {
+				if state.profile == Profile::Carly {
+					let ok = exit.status == 0 && !exit.timed_out;
+					state.process_outcomes.borrow_mut().push((id, ok));
+				}
+				answer(lua, state, id, at, "process", process::table(lua, &exit), &mut ready);
+			},
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			Outcome::Output(output) => process::output(lua, state, id, at, &output, &mut ready),
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			Outcome::Spawned(exit) => {
+				ready.extend(process::ended(lua, state, id, &exit).map(|r| (at, r)));
+			},
+			Outcome::Head(head) => fetch::head(lua, state, id, &head),
+			Outcome::Chunk(chunk) => {
+				if let Some(call) = fetch::chunk(lua, state, id, &chunk) {
+					ready.push((at, call));
+					streamed.insert(id);
+				}
+			},
+			Outcome::Fetch(response) if streamed.contains(&id) => {
+				later.push(Finished { id, at: ended, outcome: Outcome::Fetch(response) });
+			},
+			Outcome::Fetch(response) => {
+				let response = fetch::end(state, id, response);
+				answer(lua, state, id, at, "fetch", fetch::table(lua, &response), &mut ready);
+			},
 			Outcome::Bytes(result) => {
 				let value = match result {
 					Ok(Some(bytes)) => lua
@@ -143,39 +193,88 @@ pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
 						.map(Value::String)
 						.map_err(|error| error.to_string()),
 					Ok(None) => Ok(Value::Nil),
-					Err(error) => Err(error.clone()),
+					Err(error) => Err(error),
 				};
-				awaitable::settle(lua, state, f.id, value);
-				continue;
-			},
-		};
-		match result {
-			Ok(t) => match callback {
-				Some((func, scope)) => {
-					let at = state.clock.stamp(f.at);
-					ready.push((at, Ready { hook, scope, func, args: vec![Value::Table(t)] }));
-				},
-				None => awaitable::settle(lua, state, f.id, Ok(Value::Table(t))),
-			},
-			Err(error) => {
-				tracing::warn!(plugin = state.id, hook, %error, "cannot hand a result to Lua");
-				if callback.is_none() {
-					awaitable::settle(lua, state, f.id, Err(error.to_string()));
-				}
+				awaitable::settle(lua, state, id, value);
 			},
 		}
+	}
+	if !later.is_empty() {
+		let mut queue = state.finished.lock();
+		later.append(&mut queue);
+		*queue = later;
+		drop(queue);
+		state.wake.wake();
 	}
 	ready
 }
 
+/// Hands `result` to callback or awaitable `id`: the callback's call (as
+/// hook `hook`, due at `at`) joins `ready`, an awaitable settles.
+fn answer(
+	lua: &Lua,
+	state: &State,
+	id: u64,
+	at: Instant,
+	hook: &'static str,
+	result: mlua::Result<Table>,
+	ready: &mut Vec<(Instant, Ready)>,
+) {
+	let callback = state.callbacks.borrow_mut().remove(&id);
+	match result {
+		Ok(t) => match callback {
+			Some((func, scope)) => {
+				ready.push((at, Ready { hook, scope, func, args: vec![Value::Table(t)] }));
+			},
+			None => awaitable::settle(lua, state, id, Ok(Value::Table(t))),
+		},
+		Err(error) => {
+			tracing::warn!(plugin = state.id, hook, %error, "cannot hand a result to Lua");
+			if callback.is_none() {
+				awaitable::settle(lua, state, id, Err(error.to_string()));
+			}
+		},
+	}
+}
+
+/// What waits in `state.finished`, oldest first. What spawned children and
+/// streamed requests hand over, and their ends, stay queued while their
+/// hook (`process`, `fetch`) is paused: their backlogs stay full, so the
+/// children wait on their pipes and the requests stop reading until the
+/// pause ends.
+fn take(state: &State) -> Vec<Finished> {
+	let mut queue = state.finished.lock();
+	let process = state.pausing("process");
+	let fetch = state.pausing("fetch");
+	if !process && !fetch {
+		return std::mem::take(&mut *queue);
+	}
+	let streams = state.streams.borrow();
+	let (wait, done) = std::mem::take(&mut *queue)
+		.into_iter()
+		.partition(|f| match &f.outcome {
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			Outcome::Output(_) | Outcome::Spawned(_) => process,
+			Outcome::Head(_) | Outcome::Chunk(_) => fetch,
+			Outcome::Fetch(_) => fetch && streams.contains_key(&f.id),
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			Outcome::Process(_) | Outcome::Bytes(_) => false,
+			#[cfg(any(target_os = "ios", target_os = "android"))]
+			Outcome::Bytes(_) => false,
+		});
+	*queue = wait;
+	done
+}
+
 /// The ends of the processes among `done`, results a VM never took, as
-/// `process_exit` events tell them; requests' results are dropped.
+/// `process_exit` events tell them; requests' results and spawned
+/// children's output are dropped.
 pub(crate) fn orphaned(done: Vec<Finished>) -> Vec<ProcessExit> {
 	done
 		.into_iter()
 		.filter_map(|f| match f.outcome {
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
-			Outcome::Process(exit) => Some(exit.orphaned()),
+			Outcome::Process(exit) | Outcome::Spawned(exit) => Some(exit.orphaned()),
 			_ => None,
 		})
 		.collect()
@@ -185,9 +284,32 @@ pub(crate) fn orphaned(done: Vec<Finished>) -> Vec<ProcessExit> {
 /// wakes the VM's owner.
 type Job = Box<dyn FnOnce() + Send>;
 
+/// Where a thread's outcomes for callback or awaitable `id` go: the VM's
+/// `State::finished`, its owner woken after each.
+struct Results {
+	/// The callback or awaitable.
+	id:       u64,
+	/// The VM's `State::finished`.
+	finished: Arc<Mutex<Vec<Finished>>>,
+	/// Wakes the VM's owner.
+	wake:     Wake,
+}
+
+impl Results {
+	/// Queues `outcome`, happening now, and wakes the VM's owner.
+	fn push(&self, outcome: Outcome) {
+		self
+			.finished
+			.lock()
+			.push(Finished { id: self.id, at: Instant::now(), outcome });
+		self.wake.wake();
+	}
+}
+
 /// Runs `work` on a thread `start` provides and registers `cb` for its
 /// outcome: the thread queues it in `State::finished` and wakes the VM's
-/// owner, which hands it over through [`finished`].
+/// owner, which hands it over through [`finished`]. `work` may queue
+/// outcomes of its own before (a streamed request's body).
 ///
 /// # Errors
 /// When `start` cannot start a thread (`cb` is dropped).
@@ -196,16 +318,12 @@ fn off_thread(
 	start: impl FnOnce(Job) -> std::io::Result<()>,
 	id: u64,
 	cb: Option<Function>,
-	work: impl FnOnce() -> Outcome + Send + 'static,
+	work: impl FnOnce(&Results) -> Outcome + Send + 'static,
 ) -> mlua::Result<()> {
-	let finished = Arc::clone(&state.finished);
-	let wake = state.wake.clone();
+	let results = Results { id, finished: Arc::clone(&state.finished), wake: state.wake.clone() };
 	start(Box::new(move || {
-		let outcome = work();
-		finished
-			.lock()
-			.push(Finished { id, at: Instant::now(), outcome });
-		wake.wake();
+		let outcome = work(&results);
+		results.push(outcome);
 	}))
 	.map_err(mlua::Error::external)?;
 	// Only the VM's thread drains `finished`, so registering after the

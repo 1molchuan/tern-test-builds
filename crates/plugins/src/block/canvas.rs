@@ -466,6 +466,14 @@ pub struct CanvasLink {
 	shared:  Shared,
 }
 
+/// What a canvas titled `title` sends when it starts ([`super::start`]): it
+/// declares no features, mode, chat or font.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn start(title: &str) -> Vec<u8> {
+	let options = super::Options::default();
+	super::start(&super::Start { plugin: "tern", block: "canvas", title, options: &options })
+}
+
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl CanvasLink {
 	pub(crate) fn new(pane: u64, saved: Option<&str>, shared: Shared) -> Result<Self, String> {
@@ -476,7 +484,7 @@ impl CanvasLink {
 			let view = Doc::from_json(&canvas.tree()).map_err(|e| e.to_string())?;
 			(canvas, view)
 		};
-		let mut bytes = super::start("tern", "canvas", &canvas.title, &[], None);
+		let mut bytes = start(&canvas.title);
 		super::title(&mut bytes, &canvas.title);
 		super::frame(&mut bytes, 1, Doc::default().ops(&view, SURFACE));
 		shared.push(vec![Out::PaneBytes { pane, bytes }]);
@@ -557,7 +565,7 @@ impl stencil_term::Link for CanvasLink {
 impl Drop for CanvasLink {
 	fn drop(&mut self) {
 		let mut bytes = Vec::new();
-		super::close(&mut bytes, None);
+		super::close(&mut bytes, None, false);
 		self
 			.shared
 			.push(vec![Out::PaneBytes { pane: self.pane, bytes }]);
@@ -776,7 +784,7 @@ mod tests {
 		let mut link = rt.start_block(19, &launch, 80, 24).unwrap();
 		let start = bytes(&rt.drain());
 		let initial = Canvas::default();
-		let mut expected = super::super::start("tern", "canvas", "Canvas", &[], None);
+		let mut expected = super::start("Canvas");
 		super::super::title(&mut expected, "Canvas");
 		super::super::frame(
 			&mut expected,
@@ -823,7 +831,7 @@ mod tests {
 		let rt = runtime(&tmp);
 		let restored = BlockLaunch { state: Some(state), ..launch };
 		let _link = rt.start_block(19, &restored, 120, 30).unwrap();
-		let mut expected = super::super::start("tern", "canvas", &updated.title, &[], None);
+		let mut expected = super::start(&updated.title);
 		super::super::title(&mut expected, &updated.title);
 		super::super::frame(
 			&mut expected,

@@ -1,5 +1,5 @@
--- The host half of the hello fixture: the `greet` lens, the `counter`
--- block and two pane hooks.
+-- The host half of the hello fixture: the `greet` lens, the `counter` and
+-- `echo` blocks and two pane hooks.
 
 local tern = require("tern")
 local ui = tern.ui
@@ -114,6 +114,165 @@ tern.block.define("counter", {
 	end,
 	save = function(state)
 		return { count = state.count }
+	end,
+})
+
+-- Block `echo`: a deterministic chat that answers each prompt with itself.
+-- A prompt comes as a `send` event (Tern's, Carly's, a plugin's) or from
+-- the composer's editor (Enter). 300 ms later the turn gets its reply: two
+-- finished thoughts, two tools, then the answer. The block reports
+-- `working` while a turn runs and `done` after; its turns persist.
+
+local ECHO_DELAY = 300
+
+-- `node` with `props` added.
+local function with(node, props: { [string]: any })
+	node.p = node.p or {}
+	for key, value in props do
+		node.p[key] = value
+	end
+	return node
+end
+
+-- The nodes of turn `i` for `main`.
+local function turn_nodes(i: number, turn, out: { any })
+	local id = "t" .. i
+	table.insert(out, with(ui.col({ ui.text({ ui.span(turn.prompt) }) }), {
+		key = id .. "-prompt",
+		chatPart = "prompt",
+	}))
+	if not turn.replied then
+		return
+	end
+	local function thought(key: string, head: string, text: string, took: number)
+		return with(ui.section({ ui.span(head) }, { ui.md(text) }), {
+			key = key,
+			chatPart = "thought",
+			took = took,
+		})
+	end
+	table.insert(out, with(ui.col({
+		thought("a", "Reading the prompt", string.format("It is %d bytes long.", #turn.prompt), 120),
+		thought("b", "Planning the answer", "Say it back as it came.", 80),
+	}), { key = id .. "-work", chatPart = "reply" }))
+	table.insert(out, ui.node("tool", {
+		key = id .. "-read",
+		name = "read",
+		title = "Read",
+		status = "done",
+		took = 40,
+		target = "prompt",
+	}))
+	table.insert(out, ui.node("tool", {
+		key = id .. "-write",
+		name = "write",
+		title = "Echo",
+		status = "done",
+		took = 60,
+		target = "answer",
+	}))
+	table.insert(out, with(ui.col({ ui.md("You said: " .. turn.prompt) }), {
+		key = id .. "-answer",
+		chatPart = "reply",
+	}))
+end
+
+-- Starts a turn for `prompt`; the reply follows after `ECHO_DELAY`.
+local function submit(state, prompt: string, cx)
+	if prompt == "" or state.busy then
+		return
+	end
+	local turn = { prompt = prompt, replied = false }
+	table.insert(state.turns, turn)
+	state.busy = true
+	cx:status("working", { msg = "Echoing" })
+	tern.timer(ECHO_DELAY, function()
+		turn.replied = true
+		state.busy = false
+		cx:status("done", { msg = "Echoed" })
+		cx:render()
+	end)
+end
+
+-- Sets the draft to `text`, remembering the old one for `undo`.
+local function set_draft(state, text: string)
+	table.insert(state.undo, state.draft)
+	state.draft = text
+end
+
+tern.block.define("echo", {
+	chat = true,
+	mode = "inline",
+	features = { "edit", "undo", "send" },
+	init = function(_cx, _args, saved)
+		local turns = {}
+		local saved_turns = if saved and saved.turns then saved.turns else {}
+		for _, turn in saved_turns do
+			-- A reply its timer never brought (the block restarted) comes now.
+			table.insert(turns, { prompt = turn.prompt, replied = true })
+		end
+		return { turns = turns, draft = "", undo = {}, busy = false }
+	end,
+	title = function(_state)
+		return "Echo"
+	end,
+	view = function(state, _cx)
+		local main = {}
+		if #state.turns == 0 then
+			table.insert(main, with(ui.card({ ui.span("Echo") }, {
+				ui.text({ ui.span("Send a prompt: Echo answers with it.", "muted") }),
+			}), { key = "welcome", chatPart = "welcome" }))
+		end
+		for i, turn in state.turns do
+			turn_nodes(i, turn, main)
+		end
+		local composer = ui.node("col", { key = "composer", composerPart = "composer" }, {
+			ui.node("editor", {
+				key = "draft",
+				text = state.draft,
+				placeholder = "Ask Echo",
+				sendable = not state.busy,
+			}),
+			ui.node("row", { key = "bar", composerPart = "bar" }, {
+				ui.node("text", { key = "model", composerPart = "model", text = "echo-1" }),
+			}),
+		})
+		return { main = ui.col(main), dock = ui.col({ composer }) }
+	end,
+	key = function(state, key, cx)
+		if key.name == "enter" and not key.shift then
+			local prompt = state.draft
+			if prompt == "" or state.busy then
+				return false
+			end
+			set_draft(state, "")
+			submit(state, prompt, cx)
+			return true
+		elseif key.name == "backspace" and state.draft ~= "" then
+			set_draft(state, string.sub(state.draft, 1, -2))
+			return true
+		elseif key.text and not key.ctrl and not key.meta then
+			set_draft(state, state.draft .. key.text)
+			return true
+		end
+		return false
+	end,
+	event = function(state, ev, cx)
+		if ev.ev == "send" then
+			submit(state, ev.text, cx)
+		elseif ev.ev == "edit" then
+			local before, after = string.sub(state.draft, 1, ev.from), string.sub(state.draft, ev.to + 1)
+			set_draft(state, before .. ev.text .. after)
+		elseif ev.ev == "undo" and #state.undo > 0 then
+			state.draft = table.remove(state.undo)
+		end
+	end,
+	save = function(state)
+		local turns = {}
+		for _, turn in state.turns do
+			table.insert(turns, { prompt = turn.prompt })
+		end
+		return { turns = turns }
 	end,
 })
 
