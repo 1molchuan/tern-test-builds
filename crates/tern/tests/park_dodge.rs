@@ -13,8 +13,9 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	result.unwrap_or_else(|e| panic!("{line}: {e}"))
 }
 
-/// A fresh window `name` at 1280×800 px (device scale 1) showing omp's
-/// composer with `/mo` typed, its other pane parked.
+/// A fresh window `name` at 1280×800 px (device scale 1) showing an omp chat
+/// with turns, so its composer docks at the pane's foot, its other pane
+/// parked.
 fn omp(name: &str) -> Session<Tern> {
 	let args = vec![String::from("--dir"), std::env::temp_dir().to_string_lossy().into_owned()];
 	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
@@ -26,7 +27,7 @@ fn omp(name: &str) -> Session<Tern> {
 		"ready",
 		"split right",
 		"park",
-		"surface-play \"goldens/fixtures/omp-autocomplete.jsonl\" until 5",
+		"surface-play \"goldens/fixtures/omp-chat.jsonl\" until 3",
 		"wait 600",
 	] {
 		run(&mut session, line);
@@ -38,7 +39,7 @@ fn omp(name: &str) -> Session<Tern> {
 fn the_pile_fades_over_omps_caret() {
 	let mut session = omp("park-dodge-omp");
 	let dodging = |session: &mut Session<Tern>| park::state(session.app())["pile"]["dodge"].clone();
-	// Grown and slid left until its card covers the composer's `/mo`.
+	// Grown and slid left until its card covers the composer's caret.
 	run(&mut session, "park size 200");
 	run(&mut session, "park at 22");
 	assert_eq!(dodging(&mut session), json!(true));

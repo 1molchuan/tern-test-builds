@@ -57,6 +57,8 @@ pub use page::Inspected;
 pub use page::Page;
 use serde_json::{Value as Json, json};
 use stencil_thread::{Builder, Qos, Wake};
+#[cfg(target_os = "macos")]
+pub use wire::MenuEntry;
 use wire::{Answer, Fault, Message};
 
 #[cfg(target_os = "macos")]
