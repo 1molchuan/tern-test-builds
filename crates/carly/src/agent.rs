@@ -1565,12 +1565,18 @@ done
 			carly
 		}
 
-		/// Makes omp unstartable (its state directory cannot be made under a
-		/// file) and returns the reason a start then gives.
-		fn unstartable(&mut self) -> String {
-			let state = self.dir.path().join("omp.sh").join("state");
-			let error = fs::create_dir_all(state.join("sessions")).unwrap_err();
-			self.carly.config.state = state;
+		/// Makes omp unstartable (a file stands where its sessions directory
+		/// goes) and returns the reason a start then gives. The rest of the
+		/// state, such as the conversation's day, stays readable.
+		fn unstartable(&self) -> String {
+			let state = &self.carly.config.state;
+			let sessions = state.join("sessions");
+			fs::create_dir_all(state).expect("create the state directory");
+			if sessions.is_dir() {
+				fs::remove_dir_all(&sessions).expect("remove the sessions directory");
+			}
+			fs::write(&sessions, "").expect("block the sessions directory");
+			let error = fs::create_dir_all(&sessions).unwrap_err();
 			format!("cannot prepare Carly's state: {error}")
 		}
 
