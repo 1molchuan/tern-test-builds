@@ -65,6 +65,7 @@ pub mod pager;
 pub mod panels_phone;
 pub mod phone_sheet;
 pub mod picker;
+pub mod picker_level;
 pub mod picker_phone;
 pub mod prefs;
 pub mod questions;

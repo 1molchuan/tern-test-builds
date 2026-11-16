@@ -1287,9 +1287,16 @@ selectable list in your own layout use [`list`](#list).
   680px wide and 540px tall, 72px from the top, only as tall as its rows
   need (it keeps its height while a `query` narrows them). `"screen"` fills the
   surface with no backdrop, radius or shadow.
+- **Rising from the composer.** An `md` sheet with `anchor = "composer"`
+  (`.at-composer`) is a drop-up: up to 820px wide, its left edge on your
+  composer's (the node with `composerPart = "composer"`), its bottom edge 8px
+  over the composer's top, and no taller than the room above it. When its
+  rows need more than that room and there is more below (a composer high in a
+  fresh session), it drops from the composer's bottom instead (`.drop`).
+  Without a drawn composer, and on a phone, it sits as without `anchor`.
 - **Narrow sheets.** Under 760px wide the scope column folds into a head
-  button (`.narrow`) whose menu sends the same `scope` action, and the
-  subtitle hides. A side preview moves below the list under 980px
+  button (`.narrow`) whose menu sends the same `scope` action (a `rail`
+  stays), and the subtitle hides. A side preview moves below the list under 980px
   (`.pv-below-auto`); under 640px the preview hides and so does the count
   (`.pv-hide`). An `md` sheet shows its subtitle only without a `query`:
   the head is then the title with the subtitle on a line under it.
@@ -1338,6 +1345,7 @@ builder.
 | `cursor` | `number` | end of `query` | Caret position in `query`, in UTF-16 units |
 | `placeholder` | `string` | `"Search <noun>…"` | Search placeholder |
 | `noun` | `string` | `"items"` | What the rows are, used in the placeholder and the empty texts |
+| `anchor` | `"composer"` | none | `"composer"` raises an `md` sheet out of your composer (above) |
 | `focus` | `"list"` \| `"scopes"` \| `"tabs"` \| `"strip"` \| `"preview"` | `"list"` | Which part your keys drive; sets `.f-<focus>` on `.pk-sheet`. The caret shows only for `list`; the others ring the active scope, the active tab, the `selected` strip chip or the preview pane |
 | `state` | `"ready"` \| `"loading"` \| `"error"` | `"ready"` | `loading` shows 8 skeleton rows and `…` as the count; `error` shows `message` in an alert card. Sets `.st-loading` / `.st-error` |
 | `message` | Spans | none | Error card text for `state = "error"` |
@@ -1396,11 +1404,13 @@ builder.
 | Prop | Type | Meaning |
 | --- | --- | --- |
 | `scopes` | `{ {id, label, group?, mark?, icon?, dot?, count?, disabled?} }` | A vertical scope column at the left; `mark` is an item's `mark` and wins over `icon`. Consecutive scopes with the same `group` share a header; a change to no group draws a separator. `disabled` (true or a reason) adds a lock and tooltip but still sends the action |
+| `scopeStyle` | `"column"` \| `"rail"` | `"column"` (default) is the labeled column; `"rail"` (`.sc-rail`) is a 52px strip of icons and marks, each scope's label and count its tooltip, the active one tinted with the accent and a bar at the sheet's edge; a `group` change draws a short hairline instead of a header |
 | `scope` | `string` | Active scope id |
 | `tabs` | `{ {id, label, count?} }` | A tab row over the list: a segmented control up to 4 tabs, chips beyond |
 | `tab` | `string` | Active tab id |
 | `strip` | `{label?, items = { {id, label, on?, dot?} }, selected?}` | A row of switch chips above the action bar; `on` checks a chip, `selected` outlines one |
-| `actions` | `{ {id, label?, keys?, primary?, end?, danger?, on?, disabled?} }` | The action bar; `label` defaults to `id`. Secondary actions sit left, `end` ones right, the `primary` one last in the corner. `keys` names its keys in the button's tooltip (`Label  keys`); an action with `"escape"`/`"esc"` in `keys` is what the backdrop and head `esc` send. `on` makes a pressed toggle. `disabled` (true or a reason) dims it (`.off`, reason as tooltip) and its clicks send nothing |
+| `level` | `{label, steps = { {id, label} }, value, keys?, disabled?}` | A stepped slider on one 44px row above the action bar (the model switcher's thinking effort): `label`, then a pill track whose fill runs to the `value` step (low to high, a dot per step), the step named in a glass chip in the middle: the `effort` glyph's ring (a step named on its ladder, `off` … `max` or a dashed `auto`, draws itself; any other the rung of its heat) and the label in mono lowercase, morphing from the last one. The fill is a `flux()` shader heating up the ladder (`data-heat` 0–5 by the value's place): gray and still, then sky, blue, violet and magenta with energy streaming faster, filaments and a breathing glow from the middle up, and fire with sparks on the top step. Reduced motion keeps the colors and glow. A press shows the step under the pointer while dragging. `keys` names the keys you bind to step it, in the track's tooltip. `disabled` (true or a reason) freezes it, the reason as tooltip |
+| `actions` | `{ {id, label?, keys?, primary?, end?, danger?, on?, disabled?, head?, icon?} }` | The action bar; `label` defaults to `id`. With no bar actions the bar hides. A `head` action is instead a 26px icon-only button in the head before its `esc` (`icon`, else the label's initial), label and keys as its tooltip; it is never the escape action. Secondary actions sit left, `end` ones right, the `primary` one last in the corner. `keys` names its keys in the button's tooltip (`Label  keys`); an action with `"escape"`/`"esc"` in `keys` is what the backdrop and head `esc` send. `on` makes a pressed toggle. `disabled` (true or a reason) dims it (`.off`, reason as tooltip) and its clicks send nothing |
 
 In the empty state with no query, the first action whose `keys` include
 `"tab"` is offered as a button; in the error state, the action with
@@ -1423,7 +1433,8 @@ pane scrolls it into view once per move (wheel scrolling stays free). Without
 | Click a scope, or pick one in the narrow scope menu | `{ev = "action", id, act = "scope", value = <scope id>}` |
 | Click a tab | `{ev = "action", id, act = "tab", value = <tab id>}` |
 | Click a strip chip | `{ev = "action", id, act = "strip", value = <chip id>}` |
-| Click an action bar button | `{ev = "action", id, act = <action id>}` |
+| Release the `level` slider on another step | `{ev = "action", id, act = "level", value = <step id>}` |
+| Click an action bar or head action button | `{ev = "action", id, act = <action id>}` |
 | Click the backdrop or the head `esc` | `{ev = "action", id, act = <escape action id or "close">}` |
 | Confirm strip buttons | `act = <confirm.act or "confirm">`, or `act = "cancel"` |
 | Empty state `Clear search` | `{ev = "action", id, act = "clear"}` |
@@ -1443,9 +1454,10 @@ Group headers send nothing. Keys are yours: handle them in `key`.
 			<button class="pk-scopebtn" data-pk="menu"></button>
 			<div class="pk-search"><span class="q">son</span><span class="caret"></span></div>
 			<span class="pk-count">12 of 140</span>
+			<span class="pk-hacts"><button class="pk-hact on" data-pk="act" data-v="task" aria-pressed="true"></button></span>
 			<button class="pk-esc" data-pk="act" data-v="close"><span class="kbd">esc</span></button>
 		</div>
-		<div class="pk-body">
+		<div class="pk-body"><!-- .sf-picker.sc-rail: the scopes as a rail; .at-composer: rising from the composer -->
 			<div class="pk-scopes" role="tablist">
 				<div class="pk-sgh">Providers</div>
 				<div class="pk-scope nav-row on" data-pk="scope" data-v="all">…</div>

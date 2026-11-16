@@ -4154,7 +4154,7 @@ fn composer_parts<'d>(st: &State, doc: &'d Document) -> [Option<&'d Node>; 2] {
 }
 
 /// The dock's composer ([`composer_node`]) as drawn.
-fn composer<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
+pub(crate) fn composer<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
 	Some(cx.st.nodes.get(composer_node(cx.st, cx.doc())?.id())?.el)
 }
 

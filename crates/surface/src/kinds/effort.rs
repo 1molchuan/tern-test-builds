@@ -135,6 +135,11 @@ struct Pull {
 	hover: Option<usize>,
 }
 
+/// Whether `level` is a rung of the ring's ladder (`off` … `max`).
+pub(crate) fn on_ladder(level: &str) -> bool {
+	rung(level).is_some()
+}
+
 /// The rung (0–6) and color token of `level`, `None` off the ladder.
 fn rung(level: &str) -> Option<(usize, &'static str)> {
 	LADDER

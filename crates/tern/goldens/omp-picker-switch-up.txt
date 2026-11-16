@@ -1,0 +1,4 @@
+# The alt+p model switcher mid-conversation: the composer docked at the bottom, the sheet rising from it over the transcript with the provider rail, the rows and the thinking slider, no action bar.
+ready
+surface-play "goldens/fixtures/omp-picker-switch-up.jsonl" until s:1#110
+shot omp-picker-switch-up

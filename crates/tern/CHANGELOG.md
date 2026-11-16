@@ -19,6 +19,10 @@ versions (`src/changelog.rs`).
 - Scrolling a file or a glimpse is smoother, and opening or closing a glimpse from Files responds faster
 - Tern does less work while idle: theme files are watched instead of rechecked several times a second, and the system stats widgets read network traffic far faster
 
+#### omp & agent chats
+
+- **Model switcher** (⌥P): opens upward from the composer with search on top, a rail of provider logos to narrow the list (⇥), a thinking slider (⌥←→) that runs hotter and livelier up to fire on the top level, applied with the model you pick, and the Task / Main switch as an icon in its corner
+
 ### Fixed
 
 - The "Changed on disk" bar no longer appears without a real conflict, such as when the file on disk already matches your text or after a reconnect

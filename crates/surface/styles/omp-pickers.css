@@ -111,6 +111,25 @@
 	flex: 1;
 	min-height: 0;
 }
+/* rising from the composer (`anchor: "composer"`: the model switcher), a drop-up wider than a palette for its fact
+   columns: picker.rs's fit puts the left edge on the composer's (`--pk-left`), the bottom edge over the composer's top
+   (`--pk-edge`, from the layer's bottom) and caps the height at the room above it (`--pk-room`); with too little room
+   above it drops from the composer's bottom instead (`.drop`, `--pk-edge` from the layer's top) */
+.sf-picker.sz-md.at-composer .pk-sheet {
+	position: absolute;
+	left: var(--pk-left, 8px);
+	bottom: var(--pk-edge, 8px);
+	width: min(820px, calc(100% - 16px));
+	max-width: none;
+	height: min(540px, var(--pk-room, 540px), var(--pk-fit, 540px));
+	margin: 0;
+	transform-origin: 0 100%;
+}
+.sf-picker.sz-md.at-composer.drop .pk-sheet {
+	top: var(--pk-edge, 8px);
+	bottom: auto;
+	transform-origin: 0 0;
+}
 .sf-picker.sz-screen {
 	position: relative;
 	flex: 1;
@@ -274,6 +293,55 @@
 	min-width: 28px;
 	font-size: 10.5px;
 	color: var(--t3);
+}
+/* head actions (`head: true`): bare 26px icon buttons before the esc keycap, the label and keys as tooltip; a pressed
+   toggle (`on`, the switcher's Task / Main) takes the accent's tint */
+.pk-hacts {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+}
+.pk-hact {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border: 0;
+	border-radius: 7px;
+	background: none;
+	color: var(--t3);
+	font: 600 11px var(--sans);
+	transition:
+		background-color 0.15s var(--ease),
+		color 0.15s var(--ease),
+		transform 0.3s var(--out);
+	.ico {
+		width: 15px;
+		height: 15px;
+	}
+	&:hover {
+		background: var(--l1);
+		color: var(--t1);
+		transition:
+			background-color 0s,
+			color 0s,
+			transform 0.3s var(--out);
+	}
+	&:active {
+		transform: scale(0.94);
+		transition: transform 0.1s var(--out);
+	}
+	&.on {
+		background: rgb(from var(--accent) r g b/13%);
+		color: var(--accent-ink);
+	}
+	&.off {
+		opacity: 0.45;
+		pointer-events: none;
+	}
 }
 /* a bar action bound to escape stands in for it, until a tight bar folds it here */
 .pk-esc.dup {
@@ -462,6 +530,77 @@
 	box-shadow:
 		0 0 0 1px var(--accent),
 		0 0 0 4px rgb(from var(--accent) r g b/18%);
+}
+/* the rail (`scopeStyle: "rail"`): icons only, label and count as tooltip, kept on narrow sheets; the active scope is
+   the accent's tint with a bar on the sheet's edge, groups part by short hairlines */
+.sf-picker.sc-rail {
+	.pk-scopes {
+		width: 52px;
+		align-items: center;
+		gap: 2px;
+		padding: 8px 0;
+	}
+	&.narrow .pk-scopes {
+		display: flex;
+	}
+	.pk-scopes.sf-hidden {
+		display: none;
+	}
+	.pk-scope.nav-row {
+		width: 34px;
+		height: 34px;
+		padding: 0;
+		justify-content: center;
+		border-radius: 9px;
+		.lbl,
+		.meta {
+			display: none;
+		}
+		.ico {
+			width: 16px;
+			height: 16px;
+		}
+		.pk-mark {
+			width: 20px;
+			height: 20px;
+		}
+		.pk-mark.logo svg {
+			width: 18px !important;
+			height: 18px !important;
+		}
+		&.on {
+			background: rgb(from var(--accent) r g b/13%);
+			box-shadow: none;
+			.ico {
+				color: var(--accent-ink);
+			}
+			&::before {
+				content: '';
+				position: absolute;
+				left: -9px;
+				top: 9px;
+				bottom: 9px;
+				width: 3px;
+				border-radius: 0 2px 2px 0;
+				background: var(--accent);
+			}
+		}
+	}
+	/* a signed-out scope keeps its lock in the corner */
+	.pk-scope.dis .pk-lock {
+		display: inline-flex;
+		position: absolute;
+		right: 1px;
+		bottom: 1px;
+		.ico {
+			width: 11px;
+			height: 11px;
+		}
+	}
+	.pk-ssep {
+		width: 18px;
+		margin: 6px 0;
+	}
 }
 .pk-sgh {
 	flex: none;
@@ -1497,6 +1636,201 @@
 	box-shadow:
 		inset 1px 0 0 var(--l1),
 		inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+}
+
+/* ---------- level (`level`, picker_level.rs): one row at the sheet's foot, the label then a pill track whose fill runs to
+   the value named in a glass chip in the middle behind the composer's thinking ring. The fill is a `flux()`
+   shader heating up the ladder (`data-heat` 0–5): still gray, then sky, blue, violet and magenta with energy drifting
+   faster and brighter, filaments and a breathing glow from 3, and fire with sparks on the top step. Its clock
+   (`-stencil-time`) runs only where something moves */
+.sf-picker .pk-level {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	height: 44px;
+	padding: 0 14px 0 20px;
+	box-shadow: inset 0 1px 0 var(--l1);
+	user-select: none;
+	&.dis {
+		opacity: 0.5;
+		.pk-lv-track {
+			cursor: default;
+		}
+	}
+}
+.pk-lv-l {
+	flex: none;
+	font: 12.5px var(--sans);
+	color: var(--t2);
+}
+.pk-lv-track {
+	position: relative;
+	flex: 1;
+	height: 26px;
+	border-radius: 999px;
+	background: var(--l1);
+	box-shadow: inset 0 0 0 1px var(--l1);
+	cursor: ew-resize;
+}
+.pk-lv-fill,
+.pk-lv-glow {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: 0;
+	min-width: 26px;
+	border-radius: 999px;
+	transition: width 0.26s var(--out);
+}
+/* the fill's colors per heat: one hue, fire-tinted at the top; a bright rim on top */
+.pk-lv-fill {
+	overflow: hidden;
+	background: flux(0, rgb(128 128 140 / 45%), rgb(128 128 140 / 60%));
+	box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%);
+	-stencil-time: 0s;
+	.pk-level[data-heat='1'] & {
+		background: flux(0.2, #0a6fae, #168bd0);
+	}
+	.pk-level[data-heat='2'] & {
+		background: flux(0.4, #2f5fe6, #4a8cff);
+	}
+	.pk-level[data-heat='3'] & {
+		background: flux(0.6, #5546e8, #9268f7);
+	}
+	.pk-level[data-heat='4'] & {
+		background: flux(0.8, #8d34d4, #e8418f);
+	}
+	.pk-level[data-heat='5'] & {
+		background: flux(1, #f0441a, #ffc24a);
+	}
+	.pk-level:not([data-heat='0']) & {
+		animation: pk-lv-clock 60s linear infinite;
+	}
+}
+/* the glow under the fill, breathing from heat 3, flickering at 5 */
+.pk-lv-glow {
+	opacity: 0;
+	.pk-level[data-heat='3'] & {
+		opacity: 1;
+		box-shadow: 0 0 10px rgb(146 104 247 / 45%);
+		animation: pk-lv-breathe 2.4s var(--ease) infinite alternate;
+	}
+	.pk-level[data-heat='4'] & {
+		opacity: 1;
+		box-shadow: 0 0 14px 1px rgb(232 65 143 / 55%);
+		animation: pk-lv-breathe 1.4s var(--ease) infinite alternate;
+	}
+	.pk-level[data-heat='5'] & {
+		opacity: 1;
+		box-shadow:
+			0 0 18px 2px rgb(255 160 60 / 65%),
+			0 0 6px rgb(240 68 26 / 80%);
+		animation: pk-lv-flicker 0.32s steps(2) infinite alternate;
+	}
+}
+/* the steps: dots along the foot where the fill's end lands on each */
+.pk-lv-ticks {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+.pk-lv-tick {
+	position: absolute;
+	bottom: 4px;
+	width: 3px;
+	height: 3px;
+	margin-left: -1.5px;
+	border-radius: 50%;
+	background: var(--t4);
+	&.lit {
+		background: rgb(255 255 255 / 55%);
+	}
+	/* under the chip */
+	&.mid {
+		display: none;
+	}
+}
+/* the value in a glass chip in the middle: the composer's thinking ring (kinds/effort.rs, drawn white here, gold
+   flames at the top) and the name in mono lowercase, morphing from the last one */
+.pk-lv-chip {
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 18px;
+	padding: 0 9px 0 5px;
+	border-radius: 999px;
+	background: light-dark(rgb(22 22 28 / 64%), rgb(11 11 15 / 42%));
+	box-shadow:
+		inset 0 0 0 1px rgb(255 255 255 / 18%),
+		inset 0 1px 0 rgb(255 255 255 / 10%);
+	-webkit-backdrop-filter: blur(6px);
+	backdrop-filter: blur(6px);
+	transform: translate(-50%, -50%);
+	pointer-events: none;
+	white-space: nowrap;
+	.sf-effort {
+		width: 12px;
+		height: 12px;
+	}
+	.sf-eff .track {
+		stroke: rgb(255 255 255 / 28%);
+	}
+	.sf-eff .arc {
+		stroke: #fff !important;
+	}
+}
+.pk-lv-name {
+	font: 500 11.5px/1 var(--tv-font, var(--mono));
+	letter-spacing: 0;
+	text-transform: lowercase;
+	color: #fff;
+	-stencil-text-effect: morph;
+	-stencil-text-duration: 280ms;
+	-stencil-text-offset: 0 6px;
+	-stencil-text-blur: 3px;
+}
+@keyframes pk-lv-clock {
+	from {
+		-stencil-time: 0s;
+	}
+	to {
+		-stencil-time: 60s;
+	}
+}
+@keyframes pk-lv-breathe {
+	from {
+		opacity: 0.45;
+	}
+	to {
+		opacity: 1;
+	}
+}
+@keyframes pk-lv-flicker {
+	from {
+		opacity: 0.7;
+	}
+	to {
+		opacity: 1;
+	}
+}
+/* still: the heat shows in color and glow alone */
+.sf-still .pk-level {
+	.pk-lv-fill,
+	.pk-lv-glow {
+		animation: none;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.pk-level {
+		.pk-lv-fill,
+		.pk-lv-glow {
+			animation: none;
+		}
+	}
 }
 
 /* ---------- strip (role assignment) */

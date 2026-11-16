@@ -10,7 +10,9 @@
 //! Keys stay the program's. The pointer sends:
 //! - row click `select {item}`, a click on the selected (or just clicked) row
 //!   `activate {item}`;
-//! - scope/tab/strip chip `action {act:"scope"|"tab"|"strip", value}`;
+//! - scope/tab/strip chip `action {act:"scope"|"tab"|"strip", value}`, and the
+//!   `level` slider's step `action {act:"level", value}`
+//!   ([`super::picker_level`]);
 //! - action bar button, head `esc` and confirm buttons `action {act:id}` (the
 //!   backdrop and the head's esc send the action bound to `escape`, else
 //!   `close`; `Keep` in a confirm strip sends `cancel`; the empty state's
@@ -20,7 +22,10 @@
 //! - in a bar too narrow for its buttons the escape action folds into the
 //!   head's esc, then secondary keycaps drop ([`Fold`]).
 //!
-//! Without a `title` the head is the icon and the search alone.
+//! Without a `title` the head is the icon and the search alone. An `md`
+//! sheet with `anchor: "composer"` rises from the program's composer (the
+//! fit places it, [`Rise`]); `scopeStyle: "rail"` draws the scopes as an icon
+//! rail.
 //!
 //! Rows are virtualized: entries (items and group headers) have fixed
 //! heights per layout and are the keyed items of an engine virtual container
@@ -32,15 +37,17 @@
 //! row (`.has-cur`) so facts stay aligned.
 //!
 //! DOM: `div.sf-picker.sz-<size>.lay-<layout>[.pv-side|.pv-below|.pv-none]
-//! [.narrow][.pv-hide][.has-cur][.no-title][.fold-esc][.fold-keys] >
+//! [.narrow][.pv-hide][.has-cur][.no-title][.fold-esc][.fold-keys]
+//! [.at-composer][.drop][.sc-rail] >
 //! [div.pk-dim, div.pk-sheet(role=dialog) > [
 //! div.pk-head > [span.pk-ic, div.pk-title, button.pk-scopebtn,
-//! div.pk-search, span.pk-count, button.pk-esc], div.pk-body >
+//! div.pk-search, span.pk-count, span.pk-hacts, button.pk-esc], div.pk-body >
 //! [div.pk-scopes(role=tablist), div.pk-center >
 //! [div.pk-main > [div.pk-tabs, div.pk-colhead, div.pk-list > [div.pk-sticky,
 //! div.pk-scroll > div.pk-rows(role=listbox) > [div.pk-selbar,
 //! div.pk-confirm, div.pk-row…]], div.pk-state], div.pk-pv >
-//! [div.pk-pv-empty, div.pk-pv-slot]]], div.pk-strip, div.pk-bar]]`.
+//! [div.pk-pv-empty, div.pk-pv-slot]]], div.pk-strip, div.pk-level,
+//! div.pk-bar]]`.
 //!
 //! On a phone the sheet is a phone sheet ([`super::picker_phone`]: `.ph`,
 //! a grabber first in `pk-sheet`, rows at touch heights, a tap applies).
@@ -63,10 +70,10 @@ use stencil_ui::{
 use crate::{
 	clock::{Format, Timer},
 	icons,
-	kinds::{chips, editor, list, picker_phone},
+	kinds::{chips, editor, list, picker_level, picker_phone},
 	props::Props,
 	text::{self, Span},
-	view::{Cx, FitWhen, MenuItem, Mounted, Output, Pass, State},
+	view::{self, Cx, FitWhen, MenuItem, Mounted, Output, Pass, State},
 };
 
 /// Group header height (px).
@@ -81,6 +88,11 @@ const STAGGER_MAX: usize = 8;
 /// the preview hides, and the scopes fold into a head menu.
 const PREVIEW_SIDE_MIN: f32 = 980.0;
 const PREVIEW_MIN: f32 = 640.0;
+/// Gap between a sheet rising from the composer and the composer, and the
+/// least room it keeps from the layer's edges (px).
+const RISE_GAP: f32 = 8.0;
+/// The tallest an `md` sheet gets (px), as `omp-pickers.css` caps it.
+const MD_MAX_H: f32 = 540.0;
 const SCOPES_MIN: f32 = 760.0;
 /// Room (px) the label keeps before fact columns start to hide.
 const LABEL_MIN: f32 = 260.0;
@@ -330,7 +342,7 @@ fn tone(v: Option<&Value>) -> Option<String> {
 }
 
 /// `disabled`: `true` or a reason; `Some("")` for a bare `true`.
-fn disabled(v: Option<&Value>) -> Option<String> {
+pub(crate) fn disabled(v: Option<&Value>) -> Option<String> {
 	match v? {
 		Value::Bool(true) => Some(String::new()),
 		Value::String(s) => Some(s.clone()),
@@ -473,6 +485,8 @@ struct Dom {
 	scopebtn: NodeId,
 	search:   NodeId,
 	count:    NodeId,
+	/// The head's icon actions (`head: true`), before `esc`.
+	hacts:    NodeId,
 	esc:      NodeId,
 	scopes:   NodeId,
 	tabs:     NodeId,
@@ -675,6 +689,13 @@ struct PickerState {
 	all:          bool,
 	/// The phone sheet's parts and state; `None` off a phone.
 	phone:        Option<picker_phone::Phone>,
+	/// The level slider docked above the action bar, once mounted.
+	level:        Option<picker_level::Level>,
+	/// The sheet rises from the composer (`anchor: "composer"`, off a
+	/// phone).
+	at_composer:  bool,
+	/// Where the fit last put a sheet anchored to the composer.
+	placed:       Option<Rise>,
 }
 
 /// How far a bar too narrow for its buttons is folded, in order: the
@@ -965,7 +986,7 @@ fn keycaps<A: 'static>(ui: &mut Ui<A>, parent: NodeId, keys: &[String]) {
 }
 
 /// Keycaps as tooltip text (`⌥⏎`).
-fn keys_title(keys: &[String]) -> String {
+pub(crate) fn keys_title(keys: &[String]) -> String {
 	keys.iter().map(|k| stencil_kit::keycap(k)).collect()
 }
 
@@ -1392,6 +1413,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 	ui.set_attr(scopebtn, "data-pk", "menu");
 	let search = el(ui, head, Tag::Div, "pk-search");
 	let count = el(ui, head, Tag::Span, "pk-count");
+	let hacts = el(ui, head, Tag::Span, "pk-hacts sf-hidden");
 	let esc = el(ui, head, Tag::Button, "pk-esc");
 	ui.set_attr(esc, "data-pk", "act");
 	ui.set_attr(esc, "aria-label", "Close");
@@ -1464,6 +1486,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 		scopebtn,
 		search,
 		count,
+		hacts,
 		esc,
 		scopes,
 		tabs,
@@ -1489,6 +1512,11 @@ fn picker_state<'a>(st: &'a mut State, id: &str) -> Option<&'a mut PickerState> 
 		.state
 		.as_mut()?
 		.downcast_mut::<PickerState>()
+}
+
+/// The level slider of picker `id`, once mounted.
+pub(crate) fn level_of<'a>(st: &'a mut State, id: &str) -> Option<&'a mut picker_level::Level> {
+	picker_state(st, id)?.level.as_mut()
 }
 
 /// The phone parts of picker `id` and the props it drew; `None` off a
@@ -1622,9 +1650,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				bar: dom.bar,
 			})
 		});
+		let level = picker_level::mount(cx, dom.sheet, dom.bar, node.id());
 		let ps = m.state::<PickerState>();
 		ps.dom = Some(dom);
 		ps.phone = phone;
+		ps.level = Some(level);
 		node.id().clone_into(&mut ps.id);
 		dom
 	};
@@ -1670,6 +1700,13 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ps.pv_side = preview == "side";
 	ui.toggle_class(dom.pv, "sf-hidden", preview == "none");
 	ui.toggle_class(dom.dim, "sf-hidden", size == "screen");
+	// The fit places a sheet rising from the composer (`.at-composer` once
+	// it found one).
+	ps.at_composer = p.str("anchor") == Some("composer") && ps.phone.is_none();
+	if !ps.at_composer && ps.placed.take().is_some() {
+		ui.remove_class(root, "at-composer");
+		ui.remove_class(root, "drop");
+	}
 	let focus = p.str("focus").unwrap_or("list");
 	for f in ["list", "scopes", "tabs", "strip", "preview"] {
 		ui.toggle_class(dom.sheet, &format!("f-{f}"), f == focus);
@@ -1752,8 +1789,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	// Scopes. The active one follows the keys into sight; counts updating
 	// leave a column scrolled by hand where it is.
 	ps.reveal_scope |= changed(&mut ps.drawn, "scope", get("scope"));
-	if changed(&mut ps.drawn, "scopes", &json!([get("scopes"), get("scope")])) {
-		ps.scopes = draw_scopes(ui, dom, p.arr("scopes"), p.str("scope"));
+	let rail = p.str("scopeStyle") == Some("rail");
+	ui.toggle_class(root, "sc-rail", rail);
+	if changed(&mut ps.drawn, "scopes", &json!([get("scopes"), get("scope"), rail])) {
+		ps.scopes = draw_scopes(ui, dom, p.arr("scopes"), p.str("scope"), rail);
 	}
 
 	// Tabs. A redrawn chip row starts scrolled to its start: the active
@@ -1951,12 +1990,17 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		}
 	}
 
-	// Strip.
+	// Strip, level.
 	if changed(&mut ps.drawn, "strip", get("strip")) {
 		draw_strip(ui, dom, p.obj("strip"));
 	}
+	if changed(&mut ps.drawn, "level", get("level"))
+		&& let Some(lv) = &mut ps.level
+	{
+		picker_level::draw(ui, lv, p.obj("level"));
+	}
 	if let Some(ph) = &mut ps.phone {
-		picker_phone::render(ui, ph, &ps.drawn);
+		picker_phone::render(ui, ph, &ps.drawn, p.get("level").is_some());
 	}
 
 	// Count, states.
@@ -2003,9 +2047,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 /// action away ([`Fold`]).
 fn draw_actions<A: 'static>(ui: &mut Ui<A>, dom: Dom, actions: &[Value]) {
 	ui.clear_children(dom.bar);
+	ui.clear_children(dom.hacts);
 	let mut close = None;
 	let mut folds = false;
 	let mut spacer = false;
+	let mut in_bar = false;
 	let (primary, rest): (Vec<Props<'_>>, Vec<Props<'_>>) = actions
 		.iter()
 		.filter_map(|a| a.as_object().map(Props))
@@ -2019,6 +2065,11 @@ fn draw_actions<A: 'static>(ui: &mut Ui<A>, dom: Dom, actions: &[Value]) {
 			.filter_map(Value::as_str)
 			.map(str::to_owned)
 			.collect();
+		if a.flag("head") {
+			draw_head_action(ui, dom.hacts, a, id, label, &keys);
+			continue;
+		}
+		in_bar = true;
 		let escape = keys.iter().any(|k| matches!(k.as_str(), "escape" | "esc"));
 		let primary = a.flag("primary");
 		if escape {
@@ -2054,7 +2105,9 @@ fn draw_actions<A: 'static>(ui: &mut Ui<A>, dom: Dom, actions: &[Value]) {
 			ui.set_attr(b, "aria-disabled", "true");
 		}
 	}
-	ui.toggle_class(dom.bar, "sf-hidden", actions.is_empty());
+	ui.toggle_class(dom.bar, "sf-hidden", !in_bar);
+	let no_hacts = ui.children(dom.hacts).is_empty();
+	ui.toggle_class(dom.hacts, "sf-hidden", no_hacts);
 	ui.toggle_class(dom.esc, "dup", close.is_some());
 	ui.toggle_class(dom.esc, "folds", folds);
 	let close = close.unwrap_or_else(|| "close".to_owned());
@@ -2063,12 +2116,52 @@ fn draw_actions<A: 'static>(ui: &mut Ui<A>, dom: Dom, actions: &[Value]) {
 	ui.set_attr(dom.dim, "data-v", close);
 }
 
-/// The scope column; returns `(id, label)` pairs for the narrow menu.
+/// Head action `a` (`head: true`): an icon-only button in the head (its
+/// `icon`, else its label's initial), the label and keys as tooltip, `on`
+/// pressed, `disabled` dimmed and silent.
+fn draw_head_action<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	a: Props<'_>,
+	id: &str,
+	label: &str,
+	keys: &[String],
+) {
+	let b = el(ui, parent, Tag::Button, "pk-hact");
+	ui.set_attr(b, "data-pk", "act");
+	ui.set_attr(b, "data-v", id.to_owned());
+	ui.set_attr(b, "aria-label", label.to_owned());
+	if let Some(icon) = a.str("icon").and_then(icons::named) {
+		chips::append_icon(ui, b, icon);
+	} else {
+		text_el(ui, b, "pk-hact-l", &label.chars().take(1).collect::<String>());
+	}
+	if let Some(on) = a.bool("on") {
+		ui.toggle_class(b, "on", on);
+		ui.set_attr(b, "aria-pressed", if on { "true" } else { "false" });
+	}
+	let reason = disabled(a.get("disabled"));
+	let title = match &reason {
+		Some(r) if !r.is_empty() => r.clone(),
+		_ if keys.is_empty() => label.to_owned(),
+		_ => format!("{label}  {}", keys_title(keys)),
+	};
+	ui.set_attr(b, "title", title);
+	if reason.is_some() {
+		ui.add_class(b, "off");
+		ui.set_attr(b, "aria-disabled", "true");
+	}
+}
+
+/// The scope column, or the icon `rail` (group heads become separators,
+/// labels tooltips, and it never folds into the head); returns `(id,
+/// label)` pairs for the narrow menu.
 fn draw_scopes<A: 'static>(
 	ui: &mut Ui<A>,
 	dom: Dom,
 	scopes: &[Value],
 	active: Option<&str>,
+	rail: bool,
 ) -> Vec<(String, String)> {
 	ui.clear_children(dom.scopes);
 	let mut out = Vec::new();
@@ -2081,11 +2174,11 @@ fn draw_scopes<A: 'static>(
 		let Some(id) = s.str("id") else { continue };
 		let g = s.str("group");
 		if g != group {
-			if let Some(g) = g {
+			if let Some(g) = g.filter(|_| !rail) {
 				let h = el(ui, dom.scopes, Tag::Div, "pk-sgh");
 				ui.set_attr(h, "role", "presentation");
 				ui.append_text(h, g);
-			} else {
+			} else if !out.is_empty() {
 				el(ui, dom.scopes, Tag::Div, "pk-ssep");
 			}
 			group = g;
@@ -2136,10 +2229,17 @@ fn draw_scopes<A: 'static>(
 		let count = s
 			.count("count")
 			.map_or_default(|n| format!("  {}", thousands(n as u64)));
+		if rail {
+			ui.set_attr(row, "aria-label", plain.clone());
+			// A disabled scope's reason already titles it.
+			if ui.attr(row, "title").is_none() {
+				ui.set_attr(row, "title", format!("{plain}{count}"));
+			}
+		}
 		out.push((id.to_owned(), format!("{plain}{count}")));
 	}
 	ui.toggle_class(dom.scopes, "sf-hidden", out.is_empty());
-	ui.toggle_class(dom.scopebtn, "has", !out.is_empty());
+	ui.toggle_class(dom.scopebtn, "has", !out.is_empty() && !rail);
 	ui.clear_children(dom.scopebtn);
 	text_el(ui, dom.scopebtn, "lbl", active_label.as_deref().unwrap_or("Scope"));
 	chips::append_icon(ui, dom.scopebtn, Icon::Chev);
@@ -2314,12 +2414,42 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let Some(dom) = ps.dom else { return };
 	let root = m.el;
 	let doc = cx.doc();
+	let composer = if ps.at_composer {
+		view::composer(cx)
+	} else {
+		None
+	};
 	let ui = &mut *cx.ui;
 	let zoom = cx.st.zoom;
 	ui.flush();
+	let ps = m.state::<PickerState>();
+	if ps.at_composer {
+		let composer = composer.filter(|&c| ui.contains(c) && ui.is_attached(c));
+		ui.toggle_class(root, "at-composer", composer.is_some());
+		let want = if ps.fit_h > 0.0 {
+			ps.fit_h.min(MD_MAX_H)
+		} else {
+			MD_MAX_H
+		};
+		let placed = composer.map(|c| {
+			// The sheet's own width, as `.at-composer` sizes it.
+			ui.flush();
+			Rise::of(ui, cx.st, dom.sheet, c, want)
+		});
+		if placed != ps.placed {
+			if let Some(r) = placed {
+				ui.toggle_class(root, "drop", r.drop);
+				ui.style(dom.sheet)
+					.var("--pk-left", Length::Px(r.left))
+					.var("--pk-edge", Length::Px(r.edge))
+					.var("--pk-room", Length::Px(r.room));
+			}
+			ps.placed = placed;
+			ui.flush();
+		}
+	}
 	// Widths in the region's CSS px, like the constants.
 	let w = ui.box_size(dom.sheet).w / zoom;
-	let ps = m.state::<PickerState>();
 	let widths = (w < SCOPES_MIN, ps.pv_side && w < PREVIEW_SIDE_MIN, w < PREVIEW_MIN);
 	if widths != ps.widths {
 		ps.widths = widths;
@@ -2438,6 +2568,43 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 	if ps.fill(ui, &mut cx.st.timers, cx.env.now) {
 		cx.st.dirty = true;
+	}
+}
+
+/// Where a sheet anchored to the composer sits, in the layer's CSS px
+/// ([`PickerState::placed`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Rise {
+	/// Its left edge: the composer's, inside the layer's margins.
+	left: f32,
+	/// Its bottom edge's distance from the layer's bottom ([`RISE_GAP`] over
+	/// the composer's top), or, dropping, its top edge's from the layer's top
+	/// (under the composer's bottom).
+	edge: f32,
+	/// The height it may take on that side.
+	room: f32,
+	/// Too little room above (a composer high in a fresh session): it drops
+	/// from the composer's bottom instead (`.drop`).
+	drop: bool,
+}
+
+impl Rise {
+	/// Where `sheet` goes beside `composer` when `want` px tall: above, unless
+	/// that is short of `want` and below has more room.
+	fn of<A: 'static>(ui: &Ui<A>, st: &State, sheet: NodeId, composer: NodeId, want: f32) -> Self {
+		let layer = st.regions[2];
+		let (lr, cr) = (ui.rect_now(layer), ui.rect_now(composer));
+		let (lw, lh) = (st.css(lr.w), st.css(lr.h));
+		let (top, bottom) = (st.css(cr.y - lr.y), st.css(cr.y + cr.h - lr.y));
+		let w = st.css(ui.box_size(sheet).w);
+		let left = st.css(cr.x - lr.x).min(lw - RISE_GAP - w).max(RISE_GAP);
+		let above = (top - 2.0 * RISE_GAP).max(0.0);
+		let below = (lh - bottom - 2.0 * RISE_GAP).max(0.0);
+		if above < want && below > above {
+			Self { left, edge: bottom + RISE_GAP, room: below, drop: true }
+		} else {
+			Self { left, edge: lh - top + RISE_GAP, room: above, drop: false }
+		}
 	}
 }
 

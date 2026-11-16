@@ -25,7 +25,8 @@
 //!   action, else a ⋯ circle whose menu holds the rest; the escape action is
 //!   the head's Done. The model sheet's footer is the session's thinking level
 //!   instead (`div.pk-think`): seven stops that set it through the composer's
-//!   effort chip (`thinking.set`, [`effort::LEVELS`]).
+//!   effort chip (`thinking.set`, [`effort::LEVELS`]), unless the program sends
+//!   the picker's own `level` ([`super::picker_level`]).
 //! - **Roles.** In omp's roles scope a row is a role (its fallbacks fold into
 //!   it) with its model's leaf on the right; a tap pushes the role's page
 //!   (`div.pk-page`): its model, the fallbacks with drag handles (a drag sends
@@ -141,6 +142,9 @@ pub(crate) struct Phone {
 	roles:    bool,
 	/// The model sheet: its footer is the thinking level.
 	models:   bool,
+	/// The program sends the picker's own `level` (its thinking slider, or
+	/// `null` where none applies): the stops stay hidden.
+	leveled:  bool,
 	/// The roles of the roles scope by id.
 	role_map: FxHashMap<String, Role>,
 	/// Per fact column: the unit a phone fact shows after its value.
@@ -469,6 +473,7 @@ pub(super) fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, f: Frame) -> Phone {
 		hub: false,
 		roles: false,
 		models: false,
+		leveled: false,
 		role_map: FxHashMap::default(),
 		units: Vec::new(),
 		seen: FxHashMap::default(),
@@ -498,8 +503,10 @@ pub(super) fn render<A: 'static>(
 	ui: &mut Ui<A>,
 	ph: &mut Phone,
 	drawn: &FxHashMap<&'static str, Value>,
+	leveled: bool,
 ) {
 	let f = ph.f;
+	ph.leveled = leveled;
 	let noun = head(drawn, "noun")
 		.and_then(Value::as_str)
 		.unwrap_or("items");
@@ -661,7 +668,7 @@ fn draw_footer<A: 'static>(
 /// chip is found ([`fit`]), the session's level (or the stop just tapped)
 /// lit.
 fn draw_think<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone, drawn: &FxHashMap<&'static str, Value>) {
-	let on = ph.models && ph.effort.is_some();
+	let on = ph.models && !ph.leveled && ph.effort.is_some();
 	ui.toggle_class(ph.think, "sf-hidden", !on);
 	ui.toggle_class(ph.f.root, "ph-think", on);
 	if !on {
@@ -1175,7 +1182,7 @@ pub(super) fn fit<A: 'static>(
 	ph: &mut Phone,
 	drawn: &FxHashMap<&'static str, Value>,
 ) -> bool {
-	let effort = if ph.models {
+	let effort = if ph.models && !ph.leveled {
 		effort::session(st, doc)
 	} else {
 		None

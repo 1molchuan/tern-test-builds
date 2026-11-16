@@ -127,6 +127,21 @@ html.tn-phone {
 		.pk-done {
 			display: inline;
 		}
+		/* head actions (the switcher's Task / Main) at the left, Done's mirror */
+		.pk-hacts {
+			position: absolute;
+			left: 12px;
+			top: 5px;
+		}
+		.pk-hact {
+			width: var(--tp-ctl, 44px);
+			height: var(--tp-ctl, 44px);
+			border-radius: 999px;
+			.ico {
+				width: 20px;
+				height: 20px;
+			}
+		}
 
 		/* the search: a 40px pill under the head */
 		.pk-search {
