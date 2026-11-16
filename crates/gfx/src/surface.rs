@@ -19,6 +19,8 @@ use std::{ffi::c_void, ptr::NonNull};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use objc2_quartz_core::CAMetalLayer;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::canvas::Showing;
 use crate::{Error, Gpu, RenderOptions};
 
 /// What became of a frame [`Renderer::present`](crate::Renderer::present)
@@ -61,6 +63,13 @@ pub struct Surface {
 	present_modes:         Vec<wgpu::PresentMode>,
 	/// The alpha mode that ignores alpha ([`opaque_mode`]).
 	opaque:                wgpu::CompositeAlphaMode,
+	/// The frame the renderer's courier thread is presenting into the
+	/// surface ([`Renderer::present`](crate::Renderer::present), where it
+	/// shows frames ahead): the swapchain texture it holds is out until
+	/// then, so whatever reconfigures or drops the surface waits for it
+	/// first ([`Self::settle`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	showing:               parking_lot::Mutex<Option<Showing>>,
 	/// The `CAMetalLayer` backing the surface.
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
 	layer:                 NonNull<c_void>,
@@ -252,6 +261,8 @@ impl Surface {
 			translucent,
 			opaque,
 			present_modes: caps.present_modes,
+			#[cfg(not(target_arch = "wasm32"))]
+			showing: parking_lot::Mutex::new(None),
 			#[cfg(any(target_os = "macos", target_os = "ios"))]
 			layer,
 		}
@@ -348,6 +359,8 @@ impl Surface {
 	/// instead of until the display takes a frame (the hosts skip such
 	/// refreshes beforehand: `Host::can_present`).
 	fn reconfigure(&self, gpu: &Gpu) {
+		#[cfg(not(target_arch = "wasm32"))]
+		self.settle();
 		tracing::debug!(
 			width = self.config.width,
 			height = self.config.height,
@@ -383,6 +396,9 @@ impl Surface {
 	/// and when no texture came in time or the surface stayed outdated
 	/// ([`Presented::Late`]).
 	pub(crate) fn acquire(&self, gpu: &Gpu) -> Result<Acquired, Error> {
+		// One swapchain texture is out at a time.
+		#[cfg(not(target_arch = "wasm32"))]
+		self.settle();
 		if !self.configured {
 			return Ok(Acquired::Skip(Presented::Hidden));
 		}
@@ -414,6 +430,31 @@ impl Surface {
 			}
 		}
 		Ok(Acquired::Skip(Presented::Late))
+	}
+
+	/// `frame` is on its way to the surface from another thread
+	/// ([`Self::settle`] waits for it).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn showing(&self, frame: Showing) {
+		*self.showing.lock() = Some(frame);
+	}
+
+	/// Returns once no frame is on its way to the surface from another
+	/// thread: the swapchain is the caller's to acquire from, reconfigure
+	/// or drop. Free when none is.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn settle(&self) {
+		let frame = self.showing.lock().take();
+		if let Some(frame) = frame {
+			frame.wait();
+		}
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Surface {
+	fn drop(&mut self) {
+		self.settle();
 	}
 }
 

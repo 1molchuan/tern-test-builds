@@ -19,6 +19,10 @@ versions (`src/changelog.rs`).
 
 - Long chats respond faster to a touch or click, to the keyboard coming up on a phone and to switching to another tab: each froze the chat for several frames
 
+#### iOS & Android
+
+- Scrolling and animations drop fewer frames on Android
+
 ## 0.9.25
 
 ### Added

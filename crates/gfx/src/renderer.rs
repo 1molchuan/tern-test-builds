@@ -65,6 +65,17 @@ pub const SLOT: u64 = 256;
 const SCRATCH: usize = 4;
 /// Window frames a scratch canvas outlives its last side render.
 const SCRATCH_FRAMES: u64 = 600;
+/// Whether window frames are shown ahead ([`Renderer::present`]): handed
+/// whole to the courier thread, which submits and presents them.
+///
+/// Android: its buffer queue holds whoever presents a frame until the GPU
+/// finished the one before, and finishing and submitting a frame's passes
+/// takes as long again, on a display that asks for a frame every 8 ms. The
+/// Apple hosts keep the frame's thread free their own way (they draw at
+/// the refresh and present once a drawable is back: `Host::can_present`),
+/// and the others present without waiting.
+#[cfg(not(target_arch = "wasm32"))]
+const SHOW_AHEAD: bool = cfg!(target_os = "android");
 /// The primitive shader's source up to its `paint_main`, which follows: the
 /// built-in paints' (`prim_paint.wgsl`) or a registered paint kind's.
 const PRIM_SOURCE: &str = concat!(
@@ -580,6 +591,12 @@ pub struct Renderer {
 	side_created:             u32,
 	/// Phases and counters of the last render (window frame or side render).
 	timings:                  crate::FrameTimings,
+	/// The window frame presented last is the courier's to submit and
+	/// present ([`Self::show_frame`]) and has not ended: it does, and its
+	/// canvases with it, once that is done ([`Self::finish_shown`]).
+	pub(crate) ending:        bool,
+	/// Time (ms) this thread waited for such frames since the last present.
+	waited_ms:                f64,
 }
 
 /// The shared state, for writing: no planning thread holds it between the
@@ -1675,6 +1692,8 @@ impl Renderer {
 			side_renders: 0,
 			side_created: 0,
 			timings: crate::FrameTimings::default(),
+			ending: false,
+			waited_ms: 0.0,
 		}
 	}
 
@@ -1689,6 +1708,8 @@ impl Renderer {
 	/// Turns GPU frame timing of window frames on or off; returns whether
 	/// it is on (the device needs timestamp queries).
 	pub fn set_gpu_timing(&mut self, gpu: &Gpu, on: bool) -> bool {
+		// The frame shown ahead maps its slot of the timer it was drawn with.
+		self.finish_shown();
 		self.gpu_timer = if on {
 			crate::timing::GpuTimer::new(gpu)
 		} else {
@@ -1725,6 +1746,8 @@ impl Renderer {
 		if samples == self.samples() && edge == self.sh.edge && pixel_edge == self.sh.pixel_edge {
 			return;
 		}
+		// Every canvas changes: the frame shown ahead ends first.
+		self.finish_shown();
 		tracing::debug!(
 			samples,
 			previous_samples = self.samples(),
@@ -1857,6 +1880,7 @@ impl Renderer {
 	/// and after GPU work failed ([`crate::Gpu::failures`]): the atlas and
 	/// every canvas would go on showing the glyphs and pixels it never wrote.
 	pub fn reset_caches(&mut self) {
+		self.finish_shown();
 		tracing::debug!(
 			layers = self.root.cache.len(),
 			images = self.sh.images.len(),
@@ -1916,6 +1940,7 @@ impl Renderer {
 	/// until the next one would go, to run this again then (`None`: none is
 	/// left). Window frames do it themselves. Between frames.
 	pub fn trim_fragments(&mut self) -> Option<std::time::Duration> {
+		self.finish_shown();
 		self.fragments.trim(&self.sh, web_time::Instant::now())
 	}
 
@@ -1996,9 +2021,24 @@ impl Renderer {
 	/// and as [`Presented::Late`] when no drawable came in time, nothing was
 	/// drawn since the last present, or the surface changed size or format
 	/// since the draw.
+	///
+	/// On Android the frame is shown ahead ([`SHOW_AHEAD`]): its passes
+	/// and the copy go to the renderer's courier thread in one command
+	/// buffer, which finishes and submits it and presents the drawable,
+	/// while this returns [`Presented::Shown`] at once. The frame ends
+	/// (its canvases' targets go back to their pools, their frame buffers
+	/// map again) when whatever this renderer does next that plans,
+	/// submits or writes waits for that: the next [`Self::draw`] or
+	/// present, an upload, a side render. So does the surface before it
+	/// hands out another drawable, reconfigures or drops. Until then the
+	/// caller's thread is free: the next frame's style, layout and paint
+	/// run beside the present, and only a GPU more than a frame behind
+	/// holds them up. A window's first frames, drawn under its setup's
+	/// error scopes, are presented here.
 	pub fn present(&mut self, gpu: &Gpu, surface: &mut Surface) -> Result<Presented, Error> {
-		// The copy and the end of the frame follow the passes submitted ahead.
-		self.fragments.land();
+		// The copy and the end of the frame follow the passes submitted ahead,
+		// and the frame shown ahead before it.
+		self.finish_shown();
 		let [left, top, width, height] = surface.content_rect();
 		let Some(mut drawn) = self.drawn.take() else {
 			return Ok(if !surface.configured || width == 0 || height == 0 {
@@ -2065,6 +2105,12 @@ impl Renderer {
 		let view = frame
 			.texture
 			.create_view(&wgpu::TextureViewDescriptor::default());
+		#[cfg(not(target_arch = "wasm32"))]
+		if self.shows_ahead() {
+			self.show_frame(gpu, surface, frame, &view, drawn);
+			self.screen = Some(screen);
+			return Ok(Presented::Shown);
+		}
 		self.copy_frame(gpu, &view, drawn);
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("present").entered();
@@ -2111,8 +2157,14 @@ impl Renderer {
 	/// a command buffer of its own at [`Self::present`]. The renderer's
 	/// courier thread finishes and submits them beside the caller, so this
 	/// returns at once; whatever this renderer submits or writes next
-	/// waits for them first and so still follows them.
+	/// waits for them first and so still follows them. Nothing where frames
+	/// are shown ahead ([`SHOW_AHEAD`]): the present hands the courier the
+	/// frame whole, its passes and the copy in one command buffer.
 	pub fn submit_drawn(&mut self, gpu: &Gpu) {
+		#[cfg(not(target_arch = "wasm32"))]
+		if self.shows_ahead() {
+			return;
+		}
 		if let Some(drawn) = &mut self.drawn
 			&& let Some(Work { rendered, encoder, passes }) = drawn.work.take()
 		{
@@ -2122,12 +2174,44 @@ impl Renderer {
 		}
 	}
 
+	/// Whether the next window frame is shown ahead ([`SHOW_AHEAD`]): not a
+	/// window's first frames, which are submitted and presented on the
+	/// caller's thread, inside its setup's error scopes
+	/// ([`Fragments::end_setup`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	const fn shows_ahead(&self) -> bool {
+		SHOW_AHEAD && self.fragments.past_setup()
+	}
+
+	/// Returns once the window frame the courier is showing
+	/// ([`Self::show_frame`]) is presented (as [`Fragments::land`], which
+	/// it calls, for the passes submitted ahead) and ends that frame: its
+	/// GPU timer slot maps and its canvases end theirs, as after a present
+	/// on this thread. Every entry that plans, submits or writes calls it
+	/// first, so a frame still ends before the next one is planned; what
+	/// only keeps the renderer's books between frames (slots, published and
+	/// removed fragments, removed images) need not wait for it.
+	fn finish_shown(&mut self) {
+		if !self.ending {
+			self.fragments.land();
+			return;
+		}
+		self.ending = false;
+		let start = web_time::Instant::now();
+		self.fragments.land();
+		self.waited_ms += ms_since(start);
+		if let Some(timer) = &mut self.gpu_timer {
+			timer.map();
+		}
+		self.end_canvases();
+	}
+
 	/// Has the drawn frame's passes submitted before returning: those still
 	/// held are submitted here and those the courier has
 	/// ([`Self::submit_drawn`]) awaited. Queue writes and side renders that
 	/// must follow them in submission call it first.
 	fn settle(&mut self, gpu: &Gpu) {
-		self.fragments.land();
+		self.finish_shown();
 		if let Some(drawn) = &mut self.drawn
 			&& let Some(Work { rendered, encoder, passes }) = drawn.work.take()
 		{
@@ -2139,8 +2223,9 @@ impl Renderer {
 	/// it: its passes are submitted without the copy and its canvases go back
 	/// as after a present.
 	fn drop_drawn(&mut self, gpu: &Gpu) {
-		// The end of the frame follows the passes submitted ahead.
-		self.fragments.land();
+		// The end of the frame follows the passes submitted ahead, and a new
+		// frame the one shown ahead.
+		self.finish_shown();
 		if let Some(mut drawn) = self.drawn.take() {
 			self.submit_work(gpu, &mut drawn);
 			self.end_window_frame();
@@ -2426,6 +2511,86 @@ impl Renderer {
 	fn copy_frame(&mut self, gpu: &Gpu, view: &wgpu::TextureView, drawn: Drawn) {
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("copy").entered();
+		let (encoder, work) = self.record_copy(gpu, view, drawn);
+		match work {
+			// The frame's passes and its copy: one command buffer.
+			Some((rendered, passes)) => {
+				self
+					.fragments
+					.submit(&gpu.queue, rendered, encoder, passes + 1);
+			},
+			None => {
+				gpu.queue.submit([encoder.finish()]);
+			},
+		}
+		// A frame went out whole from this thread: no setup's error scopes
+		// cover the ones that follow.
+		self.fragments.end_setup();
+		self.root.timings.passes += 1;
+		if let Some(timer) = &mut self.gpu_timer {
+			timer.submitted(gpu);
+		}
+		drop(span);
+		self.root.timings.encode_ms += ms_since(start);
+	}
+
+	/// [`Self::copy_frame`] and the present of `frame`, the drawable `view`
+	/// is of, on the courier thread ([`Fragments::show_ahead`]): the copy is
+	/// recorded here, into the frame's command buffer while its passes still
+	/// wait, and the courier finishes and submits it, then presents. The
+	/// frame ends once it has ([`Self::finish_shown`]); `surface` waits for
+	/// it too. [`FrameTimings::present_ms`](crate::FrameTimings) is the
+	/// handing over and what this thread waited for the frame before.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn show_frame(
+		&mut self,
+		gpu: &Gpu,
+		surface: &Surface,
+		frame: wgpu::SurfaceTexture,
+		view: &wgpu::TextureView,
+		drawn: Drawn,
+	) {
+		let start = web_time::Instant::now();
+		let span = tracing::trace_span!("copy").entered();
+		// The frames that finished since the last one, read off this thread's
+		// device poll while the courier is between frames.
+		if let Some(timer) = &mut self.gpu_timer {
+			timer.collect(gpu);
+		}
+		let (encoder, work) = self.record_copy(gpu, view, drawn);
+		let (rendered, passes) = work.unwrap_or_default();
+		self.root.timings.passes += 1;
+		drop(span);
+		self.root.timings.encode_ms += ms_since(start);
+		let start = web_time::Instant::now();
+		let shown = self
+			.fragments
+			.show_ahead(&gpu.queue, rendered, encoder, passes + 1, frame);
+		self.root.timings.present_ms = ms_since(start) + std::mem::take(&mut self.waited_ms);
+		if let Some(shown) = shown {
+			surface.showing(shown);
+			// What [`Self::frame_timings`] reports of it; it ends later.
+			self.timings = self.root.timings;
+			self.ending = true;
+		} else {
+			// The courier could not start: it went out here.
+			if let Some(timer) = &mut self.gpu_timer {
+				timer.submitted(gpu);
+			}
+			self.end_window_frame();
+		}
+	}
+
+	/// Records the last pass of the window frame `drawn` ([`Self::copy_frame`])
+	/// with the end of the frame's GPU timing, into the frame's encoder,
+	/// returned with its passes still to submit, while they wait, else into
+	/// one of its own.
+	fn record_copy(
+		&self,
+		gpu: &Gpu,
+		view: &wgpu::TextureView,
+		drawn: Drawn,
+	) -> (wgpu::CommandEncoder, Option<(Rendered, u32)>) {
 		let (mut encoder, work) = if let Some(Work { rendered, encoder, passes }) = drawn.work {
 			(encoder, Some((rendered, passes)))
 		} else {
@@ -2482,26 +2647,7 @@ impl Renderer {
 		if let Some(timer) = &self.gpu_timer {
 			timer.resolve(&mut encoder);
 		}
-		match work {
-			// The frame's passes and its copy: one command buffer.
-			Some((rendered, passes)) => {
-				self
-					.fragments
-					.submit(&gpu.queue, rendered, encoder, passes + 1);
-			},
-			None => {
-				gpu.queue.submit([encoder.finish()]);
-			},
-		}
-		// A frame went out whole from this thread: no setup's error scopes
-		// cover the ones that follow.
-		self.fragments.end_setup();
-		self.root.timings.passes += 1;
-		if let Some(timer) = &mut self.gpu_timer {
-			timer.submitted(gpu);
-		}
-		drop(span);
-		self.root.timings.encode_ms += ms_since(start);
+		(encoder, work)
 	}
 
 	/// Ends a window frame: returns the targets of every canvas it planned
@@ -2511,6 +2657,12 @@ impl Renderer {
 	/// recycler.
 	fn end_window_frame(&mut self) {
 		self.timings = self.root.timings;
+		self.end_canvases();
+	}
+
+	/// [`Self::end_window_frame`] but for the timings it reports: for a
+	/// frame that ended being shown after they were ([`Self::finish_shown`]).
+	fn end_canvases(&mut self) {
 		let frame = self.sh.frame;
 		let recycler = &self.sh.recycler;
 		recycler.age(frame);

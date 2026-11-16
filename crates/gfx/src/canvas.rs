@@ -41,7 +41,9 @@
 //! caller plans and records the root canvas into an encoder of its own
 //! ([`Fragments::finish_early`]). The courier also submits the passes of a
 //! window frame whose copy waits for a drawable
-//! ([`Fragments::submit_ahead`]); nothing that must follow them in
+//! ([`Fragments::submit_ahead`]) and, where frames are shown ahead
+//! (Android), a window frame whole, its copy included, and presents its
+//! drawable ([`Fragments::show_ahead`]); nothing that must follow them in
 //! submission happens before [`Fragments::land`]. Their frame-data copies
 //! (the root's too) go to one
 //! more encoder submitted first ([`Rendered::uploads`]), so they run in one
@@ -3764,20 +3766,65 @@ impl Fragments {
 				self.submit(queue, rendered, encoder, passes);
 				return;
 			}
-			let flight = Flight::new(Outgoing { queue: queue.clone(), rendered, encoder });
-			let fly = Arc::clone(&flight);
-			let sent = self.courier.send(fly);
-			self.ahead = Some((flight, passes));
-			if !sent {
-				self.land();
-			}
+			let cargo = Outgoing { queue: queue.clone(), rendered, encoder, show: None };
+			self.send_ahead(cargo, passes);
 		}
 		#[cfg(target_arch = "wasm32")]
 		self.submit(queue, rendered, encoder, passes);
 	}
 
+	/// [`Self::submit_ahead`] for a window frame whose last pass, the copy
+	/// into the drawable `frame`, `encoder` holds too: the courier presents
+	/// `frame` once its passes are submitted, so neither their submission
+	/// nor a present that waits on the GPU (Android's does, for the frame
+	/// before) holds the caller. [`Self::land`] returns once it is
+	/// presented, and so does [`Showing::wait`], for the surface. `None`
+	/// when it was submitted and presented here instead: the courier cannot
+	/// start, or a window is setting up ([`Self::end_setup`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) fn show_ahead(
+		&mut self,
+		queue: &wgpu::Queue,
+		rendered: Rendered,
+		encoder: wgpu::CommandEncoder,
+		passes: u32,
+		frame: wgpu::SurfaceTexture,
+	) -> Option<Showing> {
+		self.land();
+		if !self.past_setup {
+			self.submit(queue, rendered, encoder, passes);
+			queue.present(frame);
+			return None;
+		}
+		let cargo = Outgoing { queue: queue.clone(), rendered, encoder, show: Some(frame) };
+		self.send_ahead(cargo, passes)
+	}
+
+	/// Hands `cargo`, a frame with `passes` render passes of its own canvas,
+	/// to the courier; `None` when the courier cannot start and it ran here.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn send_ahead(&mut self, cargo: Outgoing, passes: u32) -> Option<Showing> {
+		let flight = Flight::new(cargo);
+		let fly = Arc::clone(&flight);
+		let sent = self.courier.send(fly);
+		self.ahead = Some((Arc::clone(&flight), passes));
+		if !sent {
+			self.land();
+			return None;
+		}
+		Some(Showing(flight))
+	}
+
+	/// Whether a window frame was finished and submitted on the caller's
+	/// thread ([`Self::end_setup`]): the courier takes the next ones.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) const fn past_setup(&self) -> bool {
+		self.past_setup
+	}
+
 	/// Returns once the passes [`Self::submit_ahead`] handed to the courier
-	/// are submitted (running them here when it has not started them) and
+	/// are submitted, and the frame [`Self::show_ahead`] handed it
+	/// presented (running them here when it has not started them), and
 	/// charges the fragment canvases as [`Self::submit`] does. Nothing to
 	/// wait for is free.
 	pub(crate) fn land(&mut self) {
@@ -3786,6 +3833,7 @@ impl Fragments {
 			let Some((flight, passes)) = self.ahead.take() else {
 				return;
 			};
+			let _span = tracing::trace_span!("land").entered();
 			match flight.land() {
 				Some(finished) => self.charge_finished(&finished, passes),
 				None => tracing::error!("submitting a frame's passes panicked; they are dropped"),
@@ -4361,12 +4409,15 @@ impl Cargo for Passes {
 	}
 }
 
-/// A frame's passes to finish and submit ([`Fragments::submit_ahead`]).
+/// A frame's passes to finish and submit ([`Fragments::submit_ahead`]) and,
+/// for a frame whose last pass copied into a drawable, that drawable to
+/// present once they are ([`Fragments::show_ahead`]).
 #[cfg(not(target_arch = "wasm32"))]
 struct Outgoing {
 	queue:    wgpu::Queue,
 	rendered: Rendered,
 	encoder:  wgpu::CommandEncoder,
+	show:     Option<wgpu::SurfaceTexture>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -4374,9 +4425,33 @@ impl Cargo for Outgoing {
 	type Out = Finished;
 
 	fn run(self) -> Finished {
-		let _span = tracing::trace_span!("submit_passes").entered();
-		let Self { queue, rendered, encoder } = self;
-		rendered.submit(&queue, encoder)
+		let Self { queue, rendered, encoder, show } = self;
+		let span = tracing::trace_span!("submit_passes").entered();
+		let finished = rendered.submit(&queue, encoder);
+		drop(span);
+		if let Some(frame) = show {
+			// The system may hold this thread until the GPU finished the
+			// frame before (Android's buffer queue does).
+			let _span = tracing::trace_span!("present").entered();
+			queue.present(frame);
+		}
+		finished
+	}
+}
+
+/// A window frame the courier is submitting and presenting
+/// ([`Fragments::show_ahead`]), for the surface it presents into: nothing
+/// may reconfigure or drop the surface before [`Self::wait`].
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub struct Showing(Arc<Flight<Outgoing>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Showing {
+	/// Returns once the frame was presented (or dropped by a panic),
+	/// presenting it here when the courier has not started on it.
+	pub(crate) fn wait(&self) {
+		self.0.wait();
 	}
 }
 
@@ -4434,6 +4509,17 @@ impl<C: Cargo> Flight<C> {
 				FlightState::Landed(out) => return out,
 				FlightState::Taken => return None,
 			}
+		}
+	}
+
+	/// Returns once the cargo ran, leaving what it yielded for
+	/// [`Self::land`]: runs it here when no thread started it, else waits
+	/// (parked) for the courier to finish it.
+	fn wait(&self) {
+		self.fly();
+		let mut state = self.state.lock();
+		while matches!(*state, FlightState::Flying) {
+			self.landed.wait(&mut state);
 		}
 	}
 }
@@ -5174,9 +5260,44 @@ mod tests {
 		}
 	}
 
+	/// A window frame the courier is still showing ends before the next
+	/// render plans: the books kept between frames do not wait for it, a
+	/// side render does, lets its canvases end their frame and draws what a
+	/// renderer that submitted on its own thread draws.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn a_frame_shown_ahead_ends_before_the_next_render() {
+		let gpu = Gpu::new().unwrap();
+		let mut scene = Scene::new();
+		scene.fragment(Rect::new(0.0, 0.0, 40.0, 30.0), &fragment(1, FragmentId::next()));
+		scene.fragment(Rect::new(20.0, 30.0, 40.0, 30.0), &fragment(2, FragmentId::next()));
+		let mut renderer = Renderer::new(&gpu);
+		renderer.render_offscreen(&gpu, &Scene::new(), &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+		let (mut rendered, _) =
+			renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
+		let encoder = rendered.take_encoder(&gpu.device, "stencil frame");
+		renderer
+			.fragments
+			.submit_ahead(&gpu.queue, rendered, encoder, 0);
+		// As `Renderer::present` leaves a frame it handed the courier whole.
+		renderer.ending = true;
+		renderer.publish_fragment(&fragment(3, FragmentId::next()));
+		assert!(renderer.ending, "publishing a fragment plans nothing");
+		let ahead = renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+		assert!(!renderer.ending, "the side render had the frame end");
+		assert!(renderer.fragments.ahead.is_none(), "once the courier was done with it");
+		let here =
+			Renderer::new(&gpu).render_to_image(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
+		for (i, (p, q)) in ahead.pixels.iter().zip(&here.pixels).enumerate() {
+			assert_eq!(p.0, q.0, "pixel {} {}", i % 64, i / 64);
+		}
+	}
+
 	/// A flight's cargo runs once, whoever gets to it: taken back by the
 	/// caller, the courier leaves it; flown by the courier, the caller
 	/// collects what it yielded once, and nothing when it panicked there.
+	/// Waiting for one (a surface for the frame on its way to it) runs it
+	/// when nobody has and leaves what it yielded to collect.
 	#[cfg(not(target_arch = "wasm32"))]
 	#[test]
 	fn a_flight_runs_its_cargo_once() {
@@ -5207,6 +5328,10 @@ mod tests {
 		assert_eq!(flown.land(), Some(2));
 		drop(courier);
 		assert_eq!(runs.load(Ordering::Relaxed), 2);
+		let waited = Flight::new(Count(Arc::clone(&runs)));
+		waited.wait();
+		waited.wait();
+		assert_eq!(waited.land(), Some(3), "run once, by the first wait, and still to collect");
 		let failed = Flight::new(Boom);
 		failed.fly();
 		assert_eq!(failed.land(), None, "a panic on the courier is not the caller's");

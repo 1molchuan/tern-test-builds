@@ -29,9 +29,14 @@ pub struct FrameTimings {
 	pub fragments_ms: f64,
 	/// Encoding the root canvas's passes and the blit, finishing the frame's
 	/// command buffer (the fragment canvases encoded on the caller's thread
-	/// included) and submitting every command buffer (wall time).
+	/// included) and submitting every command buffer (wall time). A frame
+	/// shown ahead (Android) is finished and submitted on the renderer's
+	/// courier thread, which this leaves out.
 	pub encode_ms:    f64,
 	/// `present` (includes the Core Animation commit during live resize).
+	/// For a frame shown ahead, which the courier thread presents: handing
+	/// it over, and what this thread waited since the last present for the
+	/// frame before to be shown (a GPU more than a frame behind).
 	pub present_ms:   f64,
 	/// Render passes encoded (the present copy included once encoded).
 	pub passes:       u32,
@@ -176,6 +181,12 @@ impl GpuTimer {
 
 	/// Maps this frame's slot after submission and collects finished ones.
 	pub fn submitted(&mut self, gpu: &Gpu) {
+		self.map();
+		self.collect(gpu);
+	}
+
+	/// Maps this frame's slot, once its frame was submitted.
+	pub fn map(&mut self) {
 		if let Some(i) = self.cur.take() {
 			let slot = &mut self.slots[i];
 			slot.busy = true;
@@ -184,7 +195,6 @@ impl GpuTimer {
 				mapped.store(r.is_ok(), Ordering::Release);
 			});
 		}
-		self.collect(gpu);
 	}
 
 	/// Reads back every slot whose frame has finished.
