@@ -2204,3 +2204,110 @@ fn a_code_folds_hovercards_become_part_cards_diffed_on_replace() {
 	doc.check();
 	assert!(doc.get("src::folds.0::hovercard").is_none());
 }
+
+#[test]
+fn a_surface_is_a_chat_by_its_open_or_by_omps_role_and_stays_one_across_a_snapshot() {
+	let open = |body: Value| {
+		let mut s = screen(80, 24, 100, 1 << 20);
+		s.feed(&msg("o", &body));
+		s
+	};
+	let flags = |s: &Screen| {
+		let surface = s.surfaces().live().expect("live");
+		(surface.chat(), surface.chat_styled())
+	};
+	assert_eq!(flags(&open(json!({"id": "s1"}))), (false, false));
+	assert_eq!(flags(&open(json!({"id": "s1", "role": "mine.session"}))), (false, false));
+	assert_eq!(flags(&open(json!({"id": "s1", "chat": "yes"}))), (false, false), "not a boolean");
+	assert_eq!(flags(&open(json!({"id": "s1", "role": "omp.session"}))), (true, true));
+	// omp's other pages wear the chat style without being the session.
+	assert_eq!(flags(&open(json!({"id": "s1", "role": "omp.rewind"}))), (false, true));
+	let s = open(json!({"id": "s1", "mode": "screen", "role": "mine.session", "chat": true}));
+	assert_eq!(flags(&s), (true, true));
+	let copy = Screen::restore(&s.save(), Config::default()).expect("restores");
+	assert_eq!(flags(&copy), (true, true), "a window attaching later sees a chat too");
+}
+
+#[test]
+fn an_adopted_surface_is_a_chat_as_its_new_open_says() {
+	let mut s = screen(80, 24, 100, 1 << 20);
+	s.feed(&msg("o", &json!({"id": "s1", "chat": true})));
+	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
+	s.feed(&msg("o", &json!({"id": "s1", "adopt": true})));
+	assert!(!s.surfaces().live().expect("adopted").chat());
+	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
+	s.feed(&msg("o", &json!({"id": "s1", "adopt": true, "chat": true})));
+	assert!(s.surfaces().live().expect("adopted").chat());
+}
+
+#[test]
+fn a_part_prop_decides_alone_and_omps_roles_stand_in_without_one() {
+	use crate::surface::part::{self, Chat};
+
+	let mut s = screen(80, 24, 100, 1 << 20);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	let node =
+		|id: &str, k: &str, p: Value| json!(["add", id, "s1", null, {"id": id, "k": k, "p": p}]);
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			node("plain", "col", json!({})),
+			node("mine", "card", json!({"role": "mine.turn", "chatPart": "prompt"})),
+			node("user", "card", json!({"role": "omp.user"})),
+			node("synthetic", "card", json!({"role": "omp.user.synthetic"})),
+			node("unknown", "card", json!({"role": "omp.user", "chatPart": "elsewhere"})),
+			node("reply", "col", json!({"role": "omp.assistant"})),
+			node("rewound", "col", json!({"role": "omp.assistant.rewound"})),
+			node("not-reply", "col", json!({"role": "omp.assistant", "chatPart": "notice"})),
+			node("thought", "section", json!({"role": "omp.thinking"})),
+			node("streaming", "section", json!({"role": "omp.thinking.live"})),
+			node("done", "section", json!({"role": "omp.thinking.live", "live": false})),
+			node("thinking", "section", json!({"chatPart": "thought", "live": true})),
+			node("warning", "text", json!({"role": "omp.notice.warning"})),
+			node("bare-notice", "text", json!({"role": "omp.notice"})),
+			node("editor", "col", json!({"role": "omp.editor"})),
+			node("ask", "col", json!({"role": "omp.editor.ask"})),
+			node("crumb", "text", json!({"role": "omp.composer.crumb"})),
+			node("own-bar", "row", json!({"role": "omp.composer.model", "composerPart": "bar"})),
+			node("own-ask", "col", json!({"composerPart": "composer", "ask": true})),
+			node("chip", "text", json!({"role": "omp.status.model"})),
+		]}),
+	));
+	let doc = doc_of(&s);
+	let get = |id: &str| doc.get(id).expect("added");
+	let chat = |id: &str| part::chat(get(id));
+
+	assert_eq!(chat("plain"), None);
+	assert_eq!(chat("mine"), Some(Chat::Prompt));
+	assert_eq!(chat("user"), Some(Chat::Prompt));
+	assert_eq!(chat("synthetic"), None, "only omp's own prompt role");
+	assert_eq!(chat("unknown"), None, "a prop naming no part beats the role");
+	assert_eq!(chat("reply"), Some(Chat::Reply));
+	assert_eq!(chat("rewound"), None, "a rewound reply is no turn");
+	assert!(part::reply_shaped(get("rewound")) && part::reply_shaped(get("reply")));
+	assert!(!part::reply_shaped(get("not-reply")) && chat("not-reply") == Some(Chat::Notice));
+	assert_eq!(chat("warning"), Some(Chat::Notice));
+	assert_eq!(chat("bare-notice"), None);
+
+	for id in ["thought", "streaming", "done", "thinking"] {
+		assert_eq!(chat(id), Some(Chat::Thought), "{id}");
+	}
+	let live: Vec<bool> = ["thought", "streaming", "done", "thinking"]
+		.into_iter()
+		.map(|id| part::live(get(id)))
+		.collect();
+	assert_eq!(live, [false, true, false, true]);
+
+	assert_eq!(part::composer(get("editor")), Some("composer"));
+	assert_eq!(part::composer(get("ask")), Some("composer"));
+	assert_eq!(part::composer(get("crumb")), Some("crumb"));
+	assert_eq!(part::composer(get("own-bar")), Some("bar"));
+	assert_eq!(part::composer(get("plain")), None);
+	assert!(part::asks(get("ask")) && part::asks(get("own-ask")) && !part::asks(get("editor")));
+	let prompts: Vec<bool> = ["editor", "ask", "crumb", "own-bar", "own-ask", "plain"]
+		.into_iter()
+		.map(|id| part::takes_prompts(get(id)))
+		.collect();
+	assert_eq!(prompts, [true, false, true, true, false, false]);
+	assert!(part::model(get("chip")) && !part::model(get("own-bar")));
+}

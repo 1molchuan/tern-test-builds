@@ -65,6 +65,39 @@ const FEATURES: [&str; 11] = [
 /// Chunk size of snapshot replay messages.
 const SNAPSHOT_CHUNK: usize = 60_000;
 
+/// What an `o` says of its surface besides its id and mode.
+struct Opening {
+	/// `title`.
+	title:    Option<String>,
+	/// `role`.
+	role:     Option<String>,
+	/// `listen:false`: the program doesn't read its input.
+	quiet:    bool,
+	/// `closable:true`: closing the pane loses nothing.
+	closable: bool,
+	/// `chat:true`: the surface is a chat session.
+	chat:     bool,
+	/// `font`.
+	font:     SurfaceFont,
+}
+
+impl Opening {
+	/// The options of `o` body `body`; anything absent or of the wrong type
+	/// is its default.
+	fn of(body: &Value) -> Self {
+		let text = |key: &str| body.get(key).and_then(Value::as_str);
+		let flag = |key: &str| body.get(key).and_then(Value::as_bool);
+		Self {
+			title:    text("title").map(str::to_owned),
+			role:     text("role").map(str::to_owned),
+			quiet:    flag("listen") == Some(false),
+			closable: flag("closable") == Some(true),
+			chat:     flag("chat") == Some(true),
+			font:     SurfaceFont::parse(text("font")),
+		}
+	}
+}
+
 impl Screen {
 	/// The surfaces of this screen (see [`crate::surface`]).
 	#[must_use]
@@ -588,13 +621,9 @@ impl Screen {
 				return;
 			},
 		};
-		let title = body.get("title").and_then(Value::as_str).map(str::to_owned);
-		let role = body.get("role").and_then(Value::as_str).map(str::to_owned);
-		let quiet = body.get("listen").and_then(Value::as_bool) == Some(false);
-		let closable = body.get("closable").and_then(Value::as_bool) == Some(true);
-		let font = SurfaceFont::parse(body.get("font").and_then(Value::as_str));
+		let opening = Opening::of(body);
 		if body.get("adopt").and_then(Value::as_bool) == Some(true) {
-			self.surface_adopt(id, title, role, quiet, closable, font);
+			self.surface_adopt(id, opening);
 			return;
 		}
 		let restored = message
@@ -643,28 +672,23 @@ impl Screen {
 		}
 		let mut surface = Surface::new(key, id, mode, buffer);
 		surface.closed = mode == SurfaceMode::Block;
-		surface.title = title;
-		surface.role = role;
-		surface.font = font;
-		surface.quiet = quiet;
-		surface.closable = closable;
+		surface.title = opening.title;
+		surface.role = opening.role;
+		surface.font = opening.font;
+		surface.quiet = opening.quiet;
+		surface.closable = opening.closable;
+		surface.chat = opening.chat;
 		surface.seeded = self.surfaces_restoring && message.param("seeded").is_some();
 		self.surfaces.insert(surface);
 		self.surface_changed(key);
 	}
 
 	/// `o` with `adopt`: reopen the newest closed inline surface with this
-	/// id (`quiet` with `listen:false`, `closable` and `font` as the open
-	/// says), or tell the program it is gone unless it doesn't listen.
-	fn surface_adopt(
-		&mut self,
-		id: &str,
-		title: Option<String>,
-		role: Option<String>,
-		quiet: bool,
-		closable: bool,
-		font: SurfaceFont,
-	) {
+	/// id (`quiet` with `listen:false`, `closable`, `chat` and `font` as
+	/// the open says), or tell the program it is gone unless it doesn't
+	/// listen.
+	fn surface_adopt(&mut self, id: &str, opening: Opening) {
+		let Opening { title, role, quiet, closable, chat, font } = opening;
 		let open = self.surfaces.open_in(Buffer::Main, SurfaceMode::Inline);
 		if let Some(key) = open
 			&& self.surfaces.get(key).is_some_and(|s| s.id == id)
@@ -689,6 +713,7 @@ impl Screen {
 		surface.closed = false;
 		surface.quiet = quiet;
 		surface.closable = closable;
+		surface.chat = chat;
 		surface.font = font;
 		if title.is_some() {
 			surface.title = title;
@@ -1340,6 +1365,9 @@ impl Screen {
 			}
 			if surface.closable {
 				open.insert("closable".into(), true.into());
+			}
+			if surface.chat {
+				open.insert("chat".into(), true.into());
 			}
 			if let Some(title) = &surface.title {
 				open.insert("title".into(), title.clone().into());

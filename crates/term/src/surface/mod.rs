@@ -17,6 +17,7 @@
 
 pub(crate) mod blob_cache;
 pub(crate) mod doc;
+pub mod part;
 #[cfg(test)]
 mod tests;
 pub(crate) mod wire;
@@ -144,6 +145,9 @@ pub struct Surface {
 	pub(crate) role:           Option<String>,
 	/// `o`'s `font`.
 	pub(crate) font:           SurfaceFont,
+	/// `o` said `chat:true`: the surface is a chat session
+	/// ([`Surface::chat`]).
+	pub(crate) chat:           bool,
 	/// The document.
 	pub(crate) doc:            Document,
 	/// The last applied frame's `s`.
@@ -197,6 +201,7 @@ impl Surface {
 			title: None,
 			role: None,
 			font: SurfaceFont::Mono,
+			chat: false,
 			doc: Document::new(id),
 			seq: 0,
 			acked: 0,
@@ -282,6 +287,30 @@ impl Surface {
 	#[must_use]
 	pub const fn font(&self) -> SurfaceFont {
 		self.font
+	}
+
+	/// Whether it is a chat session: `main` holds a transcript and `dock`
+	/// its composer. `o` said `chat:true`, or its role is omp's
+	/// `omp.session`. Hosts treat the pane of a live one as an agent.
+	#[must_use]
+	pub fn chat(&self) -> bool {
+		self.chat || self.role() == Some("omp.session")
+	}
+
+	/// Whether its program speaks omp's dialect: the surface's role is one
+	/// of omp's (`omp.session`, `omp.rewind`). Hosts keep omp's stricter
+	/// rules for it (a prompt goes only to the focused editor).
+	#[must_use]
+	pub fn speaks_omp(&self) -> bool {
+		self.role().is_some_and(|role| role.starts_with("omp."))
+	}
+
+	/// Whether the user's chat style draws it: a chat session
+	/// ([`Surface::chat`]), or another of omp's pages (`omp.rewind`,
+	/// `omp.debug`), which wear the style too.
+	#[must_use]
+	pub fn chat_styled(&self) -> bool {
+		self.chat || self.speaks_omp()
 	}
 
 	/// The document.
