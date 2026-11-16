@@ -466,10 +466,14 @@ impl Pane {
 	/// the running command line, never by a title that may outlive it. Agents
 	/// wear the Agent chip, and Carly prompts them through `cx.agents` (both
 	/// speak omp's chat vocabulary and the TSP `send` feature), as is any
-	/// program speaking omp's chat vocabulary.
+	/// program whose live surface is a chat. A plugin block is one exactly
+	/// while its live surface is a chat.
 	pub fn is_agent(&self) -> bool {
-		if !self.body.is_program() || self.plugin.is_some() {
+		if !self.body.is_program() {
 			return false;
+		}
+		if self.plugin.is_some() {
+			return self.chat_surface();
 		}
 		if self.command.is_some() {
 			return true;
@@ -487,14 +491,14 @@ impl Pane {
 				.is_some_and(|r| program::Program::of_line(&r.line).is_chat_agent())
 	}
 
-	/// Whether its live surface is an omp-vocabulary chat (role
-	/// `omp.session`).
+	/// Whether its live surface is a chat session
+	/// ([`stencil_term::Surface::chat`]).
 	fn chat_surface(&self) -> bool {
 		self.term.as_ref().is_some_and(|t| {
 			t.screen()
 				.surfaces()
 				.live()
-				.is_some_and(|s| s.role() == Some("omp.session"))
+				.is_some_and(stencil_term::Surface::chat)
 		})
 	}
 
@@ -510,15 +514,14 @@ impl Pane {
 
 	/// Whether closing it ends more than an idle shell: its program is alive
 	/// and runs a command or names itself something other than a shell (an
-	/// editor that set its title). A program that reports its status, and
-	/// omp (which rests between turns, also before this window saw a
-	/// report), counts only while it says it is mid-work: an agent that
-	/// finished its turn is idle. A program whose open surface says
+	/// editor that set its title). A program that reports its status, omp
+	/// (which rests between turns, also before this window saw a report) and
+	/// a plugin block count only while they say they are mid-work: an agent
+	/// that finished its turn is idle. A program whose open surface says
 	/// `closable:true` never counts.
 	pub fn runs_program(&self) -> bool {
 		use program::Program;
 		if !self.body.is_program()
-			|| self.plugin.is_some()
 			|| self.exited.is_some()
 			|| self.error.is_some()
 			|| self
@@ -527,6 +530,9 @@ impl Pane {
 				.is_some_and(|t| t.screen().surfaces().closable())
 		{
 			return false;
+		}
+		if self.plugin.is_some() {
+			return self.working();
 		}
 		let program = Program::of(self);
 		if self.reports || program == Program::Omp || self.chat_surface() {
@@ -638,15 +644,14 @@ impl Pane {
 		(!title.is_empty() && !echoes_dir(title, &self.cwd, names_cwd_host)).then_some(title)
 	}
 
-	/// Whether the pane shows an omp chat: its program's live surface is
-	/// omp's (a role `omp.…`).
+	/// Whether the pane shows an omp chat: its program's live surface speaks
+	/// omp's dialect ([`stencil_term::Surface::speaks_omp`]).
 	pub fn shows_omp(&self) -> bool {
 		self
 			.term
 			.as_ref()
 			.and_then(|t| t.screen().surfaces().live())
-			.and_then(|s| s.role())
-			.is_some_and(|role| role.starts_with("omp."))
+			.is_some_and(stencil_term::Surface::speaks_omp)
 	}
 
 	/// What to call the pane: the program's [`title`](Self::title), else the
@@ -5092,6 +5097,40 @@ pub(crate) mod tests {
 		assert!(build.runs_program(), "a command that never reports");
 		build.reports = true;
 		assert!(!build.runs_program(), "a reporting command with its progress cleared");
+	}
+
+	#[test]
+	fn a_plugin_block_is_an_agent_only_as_a_chat_and_guards_closing_only_mid_work() {
+		let shown = |frames: &[&str]| {
+			let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+			let mut screen = stencil_term::Screen::with_config(80, 24, config);
+			for frame in frames {
+				screen.feed(frame.as_bytes());
+			}
+			Some(Terminal::remote(screen, Box::new(Played), &stencil_term::Inbox::new()))
+		};
+		let mut block = Pane::new(1, PathBuf::from("/tmp"), None);
+		block.plugin = Some(PluginPane {
+			kind:  String::from("demo.chat"),
+			args:  Vec::new(),
+			title: String::from("Chat"),
+			icon:  String::from("puzzle"),
+		});
+		block.term = shown(&["\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\"}\x1b\\"]);
+		assert!(!block.is_agent(), "a block whose surface is no chat");
+		block.term = shown(&["\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\",\"chat\":true}\x1b\\"]);
+		assert!(block.is_agent(), "a chat block");
+		assert!(!block.runs_program(), "a block that reported nothing");
+		block.term = shown(&[
+			"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\",\"chat\":true}\x1b\\",
+			"\x1b]7501;state=working\x07",
+		]);
+		assert!(block.runs_program(), "a block mid-work");
+		block.term = shown(&[
+			"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\",\"chat\":true}\x1b\\",
+			"\x1b]7501;state=done\x07",
+		]);
+		assert!(!block.runs_program(), "a block done with its work");
 	}
 
 	#[test]

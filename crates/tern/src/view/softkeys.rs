@@ -35,13 +35,14 @@ use stencil_ui::{Event, EventKind, NodeId, PointerButton, PointerType, Ui};
 use super::Tern;
 
 /// What takes typing: text fields (a surface's one-line inputs too), a
-/// chat's composer (omp's editor and its bar, a surface's editor), code
-/// editors and block key rows, the completion sheet (`super::complete`),
+/// chat's composer (its parts, `[data-composer-part]`, omp's editor and its
+/// bar among them), code editors and block key rows, the completion sheet
+/// (`super::complete`),
 /// which the terminal's typing goes on in, and what types into the focused
 /// field (`.sf-types`: a sheet's insert chips, a field's clear button). A
 /// terminal's cells take it too ([`types`]).
 const TYPING: &str = "input,textarea,[contenteditable],.sf-editor,.sf-input,.sf-types,.ed-code,\
-                      [data-keyrow],[data-role^='omp.editor'],[data-role^='omp.composer'],#cmp";
+                      [data-keyrow],[data-composer-part],#cmp";
 /// A pane's surface content over or under its cells: a covering view, a
 /// chat's dock, overlays.
 const SURFACE: &str = ".tv-cover,.tv-dock,.tv-layer";
@@ -422,7 +423,7 @@ mod tests {
 		let r = ui!(ui, body =>
 			<div>
 				<input ref=field style="position:fixed;left:20px;top:200px;width:200px;height:30px;z-index:999"/>
-				<div data-role="omp.editor.ask" style="position:fixed;left:20px;top:300px;width:200px;height:80px;z-index:999">
+				<div data-composer-part="composer" style="position:fixed;left:20px;top:300px;width:200px;height:80px;z-index:999">
 					<div ref=choice role="option" style="height:40px">"Delete them"</div>
 					<div ref=rest style="height:40px">"Which files?"</div>
 				</div>
@@ -473,7 +474,7 @@ mod tests {
 		);
 		assert!(!super::chat(&app.ui, r.tv), "a lens's empty dock region");
 		let ui = &mut app.ui;
-		ui!(ui, r.region => <div data-role="omp.editor"/>);
+		ui!(ui, r.region => <div data-composer-part="composer"/>);
 		assert!(super::chat(&app.ui, r.tv), "a docked composer");
 	}
 

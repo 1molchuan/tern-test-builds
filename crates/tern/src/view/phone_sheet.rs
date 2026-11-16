@@ -1394,7 +1394,7 @@ fn clear_of(app: &mut Tern) -> Option<f32> {
 	let mut top: Option<f32> = None;
 	for selector in [
 		"#tn-ph-keys:not([hidden])",
-		".sf-chat-reader .sf-col[data-role^='omp.editor']",
+		".sf-chat-reader .sf-col[data-composer-part=composer]",
 		".ps-sheet .ps-foot:not([hidden])",
 	] {
 		for node in app.ui.query_all(selector).unwrap_or_default() {

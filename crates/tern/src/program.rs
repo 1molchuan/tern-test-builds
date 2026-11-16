@@ -146,9 +146,10 @@ impl Program {
 	/// The program pane `pane` runs: a file block's file, else the program
 	/// speaking the surface protocol by the name its `hello` gave (omp,
 	/// even when this window attached after it started and never saw its
-	/// command line), else its program status report's inherited app, else
-	/// its command line's, else its title's (an unknown
-	/// command may still title itself), else the shell's.
+	/// command line), an unknown name whose live surface is a chat
+	/// ([`stencil_term::Surface::chat`]) being an agent, else its program
+	/// status report's inherited app, else its command line's, else its
+	/// title's (an unknown command may still title itself), else the shell's.
 	pub fn of(pane: &Pane) -> Self {
 		if let Some(block) = pane.file() {
 			return Self::File(block.glyph());
@@ -188,7 +189,7 @@ impl Program {
 				t.screen()
 					.surfaces()
 					.live()
-					.is_some_and(|s| s.role() == Some("omp.session"))
+					.is_some_and(stencil_term::Surface::chat)
 			}) {
 			return Self::Agent;
 		}

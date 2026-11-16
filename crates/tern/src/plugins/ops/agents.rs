@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use serde_json::{Value as Json, json};
-use stencil_term::surface::{Document, Kind, Node, Surface};
+use stencil_term::surface::{Document, Kind, Node, Surface, part};
 
 use crate::{
 	session::{Pane, Session, hosts},
@@ -40,7 +40,7 @@ pub fn find<'a>(
 	doc.children(node).find_map(|child| find(doc, child, test))
 }
 
-/// The `omp.session` chat surface of agent `pane`, live or ended.
+/// The chat surface ([`Surface::chat`]) of agent `pane`, live or ended.
 pub fn chat(pane: &Pane) -> Option<&Surface> {
 	pane
 		.term
@@ -50,7 +50,7 @@ pub fn chat(pane: &Pane) -> Option<&Surface> {
 		.surfaces()
 		.iter()
 		.rev()
-		.find(|surface| surface.role() == Some("omp.session"))
+		.find(|surface| surface.chat())
 }
 
 /// Whether the agent's program is gone: its state's `exited`, without the
@@ -112,6 +112,14 @@ enum Delivery {
 }
 
 /// Whether the program can accept this prompt, not merely edit its composer.
+///
+/// A chat ([`Surface::chat`]) and omp take it only through the TSP `send`
+/// event, into a `sendable` editor of a composer that takes prompts: omp's,
+/// or one of a surface that speaks omp's dialect ([`Surface::speaks_omp`]),
+/// must hold the focus; another chat's first shown one takes it. Another
+/// program's surface takes it in its first editable field (by `send` when it
+/// has the feature, else typed); one without a surface is typed at its
+/// prompt. A plugin block is never typed into.
 fn ready(pane: &Pane, prompt: &str) -> Result<Option<Delivery>, String> {
 	let Some(term) = pane.term.as_ref().filter(|_| pane.alive()) else {
 		return Ok(None);
@@ -125,12 +133,16 @@ fn ready(pane: &Pane, prompt: &str) -> Result<Option<Delivery>, String> {
 		if surface.state() != stencil_term::SurfaceState::Live {
 			return Ok(None);
 		}
-		let omp = omp || surface.role() == Some("omp.session");
-		if omp && !surfaces.features().send {
-			return Err(String::from(
+		let chat = omp || surface.chat();
+		let dialect = omp || surface.speaks_omp();
+		if chat && !surfaces.features().send {
+			return Err(String::from(if dialect {
 				"native omp does not support prompt send; update omp to a version advertising the TSP \
-				 send feature",
-			));
+				 send feature"
+			} else {
+				"this chat does not support prompt send: its program does not advertise the TSP send \
+				 feature"
+			}));
 		}
 		let doc = surface.doc();
 		let target_ready = |node: &Node| {
@@ -140,14 +152,14 @@ fn ready(pane: &Pane, prompt: &str) -> Result<Option<Delivery>, String> {
 				&& (!surfaces.features().send
 					|| node.props().get("sendable").and_then(Json::as_bool) == Some(true))
 		};
-		let target = if omp {
+		let target = if chat {
 			find(doc, doc.root(), &|node| {
-				if !target_ready(node) || doc.focus() != Some(node.id()) {
+				if !target_ready(node) || (dialect && doc.focus() != Some(node.id())) {
 					return false;
 				}
 				let mut ancestor = Some(node);
 				while let Some(node) = ancestor {
-					if role(node) == "omp.editor" || role(node).starts_with("omp.composer") {
+					if part::takes_prompts(node) {
 						return true;
 					}
 					ancestor = node.parent().and_then(|id| doc.get(id));
@@ -157,16 +169,16 @@ fn ready(pane: &Pane, prompt: &str) -> Result<Option<Delivery>, String> {
 		} else {
 			find(doc, doc.root(), &target_ready)
 		};
-		return Ok(target.map(|node| {
+		return Ok(target.and_then(|node| {
 			if surfaces.features().send {
-				Delivery::Native(json!({ "ev": "send", "sf": surface.id(),
-					"id": node.id(), "text": prompt }))
+				Some(Delivery::Native(json!({ "ev": "send", "sf": surface.id(),
+					"id": node.id(), "text": prompt })))
 			} else {
-				Delivery::Pty
+				pane.plugin.is_none().then_some(Delivery::Pty)
 			}
 		}));
 	}
-	Ok((!omp && pane.at_prompt()).then_some(Delivery::Pty))
+	Ok((!omp && pane.plugin.is_none() && pane.at_prompt()).then_some(Delivery::Pty))
 }
 
 /// Delivers window-owned prompts once, independently of their launching VM.
@@ -273,10 +285,11 @@ pub struct AgentScope {
 	pub all_sessions: bool,
 }
 
-/// Agent panes in the selected session scope, never ordinary terminals.
+/// Agent panes ([`Pane::is_agent`]) in the selected session scope, never
+/// ordinary terminals.
 pub fn agents(session: &Session, scope: AgentScope) -> impl Iterator<Item = &Pane> {
 	session.panes.iter().filter(move |pane| {
-		crate::view::read::kind(pane) == "agent"
+		pane.is_agent()
 			&& session
 				.pane_space(pane.id)
 				.is_some_and(|space| scope.all_sessions || space == session.space)

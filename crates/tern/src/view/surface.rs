@@ -79,7 +79,7 @@ use stencil_surface::{
 	Chat, Env, Hosts, Output, Ran, RunId, Shell, SpineWidth, View,
 	find::{Hit, Query},
 };
-use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal};
+use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal, surface::part};
 use stencil_termview::{Align, Fit, Grid, Target, TermHost};
 use stencil_ui::{Key, KeyPress, Modifiers, NodeId, Ui, ui};
 use stencil_window::grammar::{Arg, Grammar};
@@ -1994,14 +1994,14 @@ pub struct NodeHit {
 	pub nth: Option<usize>,
 }
 
-/// Whether omp works on a turn: its dock holds the working row
-/// (`omp.working`), which the phone's back pill names the turn of
+/// Whether the chat works on a turn: its dock holds the working row
+/// ([`part::Chat::Working`]), which the phone's back pill names the turn of
 /// ([`Grid::set_live`]).
 fn working(surface: &stencil_term::Surface) -> bool {
 	let doc = surface.doc();
 	let mut stack: Vec<_> = doc.get("dock").into_iter().collect();
 	while let Some(node) = stack.pop() {
-		if node.props().get("role").and_then(Value::as_str) == Some("omp.working") {
+		if part::chat(node) == Some(part::Chat::Working) {
 			return true;
 		}
 		stack.extend(doc.children(node));

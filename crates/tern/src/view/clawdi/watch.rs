@@ -5,14 +5,15 @@
 //! compares every agent pane ([`Pane::is_agent`]) with what it saw last:
 //!
 //! - working: its program says it works (OSC 7501, or OSC 9;4 standing in),
-//!   with the model its chat's status bar shows (`omp.status.model` in the
-//!   `dock` region);
+//!   with the model its chat's dock shows (its composer's model part, or omp's
+//!   status bar segment: [`part::model`]);
 //! - finished: it said it finished more often ([`Pane::turns`]), with the
 //!   session's title;
 //! - waiting: an ask, plan review or permission overlay opened in its chat's
-//!   `layer` region;
-//! - edits: a tool card in its chat (`omp.tool.*`) turned `done` with a `+a −r`
-//!   stat and a file path, while the session works (a resumed session's
+//!   `layer` region, else its status report says it is blocked on a question, a
+//!   permission or a login ([`Blocker`]);
+//! - edits: a tool card in its chat ([`part::omp_tool`]) turned `done` with a
+//!   `+a −r` stat and a file path, while the session works (a resumed session's
 //!   replayed history never counts).
 //!
 //! A pane seen for the first time, or a chat replaced by a new one, only
@@ -24,8 +25,8 @@ use std::collections::{HashSet, hash_map::Entry};
 use rustc_hash::FxHashMap;
 use stencil_clawdi::agents::{AgentNews, Ask, FileEdit};
 use stencil_term::{
-	status::State,
-	surface::{Document, Node, SurfaceId},
+	status::{Blocker, State},
+	surface::{Document, Node, SurfaceId, part},
 };
 
 use crate::{
@@ -52,8 +53,11 @@ struct Watched {
 	working: bool,
 	/// Its finished turns.
 	turns:   u32,
-	/// What its chat asked of the user.
+	/// What it asks of the user: its chat's overlays', else its blocked
+	/// status report's.
 	waiting: Option<Ask>,
+	/// What its chat's overlays asked of the user.
+	overlay: Option<Ask>,
 	/// The chat looked at, and its document version then.
 	doc:     Option<(SurfaceId, u64)>,
 	/// The model its chat showed then.
@@ -100,6 +104,7 @@ impl Watched {
 			working: busy,
 			turns:   pane.turns,
 			waiting: None,
+			overlay: None,
 			doc:     None,
 			model:   String::new(),
 			tools:   HashSet::new(),
@@ -124,13 +129,20 @@ impl Watched {
 		self.working = busy;
 	}
 
-	/// Reads `pane`'s chat where it changed: its model, what it asks, and
-	/// (into `news`, while `busy`) the files its tool calls edited. Without
-	/// `news`, or in a chat it did not see before, it takes in the history
-	/// without telling.
+	/// Reads what `pane` asks of the user, and its chat
+	/// ([`Watched::read_chat`]).
 	fn read(&mut self, pane: &Pane, busy: bool, news: Option<&mut Vec<AgentNews>>) {
+		self.read_chat(pane, busy, news);
+		self.waiting = self.overlay.or_else(|| blocked(pane));
+	}
+
+	/// Reads `pane`'s chat where it changed: its model, what its overlays
+	/// ask, and (into `news`, while `busy`) the files its tool calls edited.
+	/// Without `news`, or in a chat it did not see before, it takes in the
+	/// history without telling.
+	fn read_chat(&mut self, pane: &Pane, busy: bool, news: Option<&mut Vec<AgentNews>>) {
 		let Some(surface) = chat(pane) else {
-			self.waiting = None;
+			self.overlay = None;
 			return;
 		};
 		let doc = surface.doc();
@@ -147,11 +159,9 @@ impl Watched {
 		self.doc = Some((key, doc.version()));
 		self.model = doc
 			.get("dock")
-			.and_then(|dock| {
-				find(doc, dock, &|node| matches!(role(node), "omp.status.model" | "omp.composer.model"))
-			})
+			.and_then(|dock| find(doc, dock, &part::model))
 			.map_or_default(|node| content(doc, node));
-		self.waiting = doc.get("layer").and_then(|layer| asks(doc, layer));
+		self.overlay = doc.get("layer").and_then(|layer| asks(doc, layer));
 		let Some(main) = doc.get("main") else {
 			return;
 		};
@@ -174,6 +184,15 @@ fn asks(doc: &Document, node: &Node) -> Option<Ask> {
 	ask.or_else(|| doc.children(node).find_map(|child| asks(doc, child)))
 }
 
+/// What `pane`'s status report is blocked on, as the pet tells it: a login
+/// is a permission it needs.
+fn blocked(pane: &Pane) -> Option<Ask> {
+	Some(match pane.status()?.blocker? {
+		Blocker::Question => Ask::Question,
+		Blocker::Permission | Blocker::Auth => Ask::Permission,
+	})
+}
+
 /// Collects into `edits` the file edits of the tool cards at or below
 /// `node` changed after stamp `since` that turned `done` and are not in
 /// `seen` (which takes them in).
@@ -187,7 +206,7 @@ fn tools(
 	if node.subtree() <= since {
 		return;
 	}
-	if role(node).starts_with("omp.tool.")
+	if part::omp_tool(node).is_some()
 		&& node.version() > since
 		&& node.props().get("status").and_then(|s| s.as_str()) == Some("done")
 		&& let Some(key) = node.props().get("key").and_then(|k| k.as_str())

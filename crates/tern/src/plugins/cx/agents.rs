@@ -11,7 +11,10 @@ use serde_json::{Value as Json, json};
 use stencil_plugins::api::json as wire;
 use stencil_term::{
 	status::State,
-	surface::{Document, Kind, Node},
+	surface::{
+		Document, Kind, Node,
+		part::{self, Chat},
+	},
 };
 
 use super::{Caller, Shared, app_id, borrow, lua_id, resolve_spec};
@@ -51,10 +54,11 @@ impl UserData for Agent {
 	}
 }
 
-/// Plain message content, excluding UI chrome, thinking and tool output.
+/// Plain message content, excluding UI chrome, finished thoughts, omp's turn
+/// extras (`omp.user.tool…`, `omp.user.time`) and tool output.
 fn text(doc: &Document, node: &Node, out: &mut String) {
 	let r = role(node);
-	if r == "omp.thinking"
+	if (part::chat(node) == Some(Chat::Thought) && !part::live(node))
 		|| r.starts_with("omp.user.tool")
 		|| r == "omp.user.time"
 		|| node.kind() == Kind::Tool
@@ -77,21 +81,30 @@ fn text(doc: &Document, node: &Node, out: &mut String) {
 	}
 }
 
-/// The plain text of `node`'s subtree, without UI chrome, thinking and tool
-/// output.
+/// The plain text of `node`'s subtree, without UI chrome, finished thoughts
+/// and tool output.
 pub fn content(doc: &Document, node: &Node) -> String {
 	let mut value = String::new();
 	text(doc, node, &mut value);
 	value.trim_end().to_owned()
 }
 
+/// The message role a chat part takes in a transcript: a prompt is the
+/// user's, a reply the assistant's.
+const fn speaker(part: Option<Chat>) -> Option<&'static str> {
+	match part {
+		Some(Chat::Prompt) => Some("user"),
+		Some(Chat::Reply) => Some("assistant"),
+		_ => None,
+	}
+}
+
 fn messages(doc: &Document, node: &Node, out: &mut Vec<Json>, skip: &mut usize) {
-	let r = role(node);
-	if r == "omp.user" || r == "omp.assistant" {
+	if let Some(role) = speaker(part::chat(node)) {
 		if *skip > 0 {
 			*skip -= 1;
 		} else {
-			out.push(json!({ "role": r.trim_start_matches("omp."),
+			out.push(json!({ "role": role,
 				"text": content(doc, node), "tools": [] }));
 		}
 		fn tools(doc: &Document, node: &Node, out: &mut Vec<Json>, skip: &mut usize) {
@@ -138,7 +151,7 @@ fn transcript(pane: &Pane, last: usize) -> Vec<Json> {
 	let doc = surface.doc();
 	let mut out = Vec::new();
 	fn count(doc: &Document, node: &Node) -> usize {
-		if matches!(role(node), "omp.user" | "omp.assistant") {
+		if speaker(part::chat(node)).is_some() {
 			1
 		} else if node.kind() == Kind::Tool {
 			0
@@ -163,7 +176,7 @@ fn last_reply(pane: &Pane) -> Option<&Node> {
 				return Some(reply);
 			}
 		}
-		(role(node) == "omp.assistant").then_some(node)
+		(part::chat(node) == Some(Chat::Reply)).then_some(node)
 	}
 	last(doc, doc.get("main")?)
 }
@@ -212,10 +225,7 @@ pub fn state(pane: &Pane) -> &'static str {
 /// model chip), as it reads there.
 pub fn model(pane: &Pane) -> Option<String> {
 	let doc = chat(pane)?.doc();
-	find(doc, doc.root(), &|node| {
-		role(node) == "omp.composer.model" || role(node) == "omp.status.model"
-	})
-	.map(|node| content(doc, node))
+	find(doc, doc.root(), &part::model).map(|node| content(doc, node))
 }
 
 fn resolve(app: &Tern, spec: Value) -> mlua::Result<u64> {
@@ -235,11 +245,7 @@ fn resolve(app: &Tern, spec: Value) -> mlua::Result<u64> {
 		},
 	}
 	.ok_or_else(|| mlua::Error::runtime("agent not found"))?;
-	if app
-		.session
-		.pane(id)
-		.is_none_or(|pane| crate::view::read::kind(pane) != "agent")
-	{
+	if app.session.pane(id).is_none_or(|pane| !pane.is_agent()) {
 		return Err(mlua::Error::runtime("pane runs no agent"));
 	}
 	Ok(id)
@@ -505,7 +511,6 @@ mod tests {
 		features: &[&str],
 		sendable: bool,
 	) -> std::sync::Arc<parking_lot::Mutex<Vec<u8>>> {
-		let input = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
 		let mut screen = stencil_term::Screen::with_config(160, 48, stencil_term::Config {
 			surfaces: true,
 			..stencil_term::Config::default()
@@ -530,6 +535,17 @@ mod tests {
 				screen.feed(format!("\x1b_tsp;{verb};{}\x1b\\", value["body"]).as_bytes());
 			}
 		}
+		attach(session, id, screen)
+	}
+
+	/// Gives agent `id` a terminal showing `screen`; what Tern sends it lands
+	/// in the returned buffer.
+	fn attach(
+		session: &mut Session,
+		id: u64,
+		screen: stencil_term::Screen,
+	) -> std::sync::Arc<parking_lot::Mutex<Vec<u8>>> {
+		let input = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
 		let inbox = stencil_term::Inbox::new();
 		session.pane_mut(id).expect("agent").term = Some(stencil_term::Terminal::remote(
 			screen,
@@ -568,6 +584,197 @@ mod tests {
 		assert_eq!(transcript(pane, 1).len(), 1);
 		assert!(transcript(pane, 0).is_empty());
 		assert!(!messages[0]["text"].as_str().expect("user").contains("Copy"));
+	}
+
+	/// `props` with omp's roles said by the public props, every role gone.
+	fn neutral_props(props: &mut serde_json::Map<String, Json>) {
+		let Some(Json::String(role)) = props.remove("role") else {
+			return;
+		};
+		let (key, part) = match role.as_str() {
+			"omp.user" => ("chatPart", "prompt"),
+			"omp.assistant" => ("chatPart", "reply"),
+			"omp.thinking" => ("chatPart", "thought"),
+			"omp.editor" => ("composerPart", "composer"),
+			"omp.composer.model" => ("composerPart", "model"),
+			_ => return,
+		};
+		props.insert(key.to_owned(), json!(part));
+	}
+
+	/// `node` and its subtree with [`neutral_props`].
+	fn neutral_node(node: &mut Json) {
+		if let Some(props) = node.get_mut("p").and_then(Json::as_object_mut) {
+			neutral_props(props);
+		}
+		for child in node
+			.get_mut("c")
+			.and_then(Json::as_array_mut)
+			.into_iter()
+			.flatten()
+		{
+			neutral_node(child);
+		}
+	}
+
+	/// omp's recorded chat as a program that is not omp would say it: a
+	/// `chat:true` surface whose nodes carry public parts and no role.
+	fn neutral_fixture(
+		session: &mut Session,
+		id: u64,
+	) -> std::sync::Arc<parking_lot::Mutex<Vec<u8>>> {
+		let mut screen = stencil_term::Screen::with_config(160, 48, stencil_term::Config {
+			surfaces: true,
+			..stencil_term::Config::default()
+		});
+		let hello = json!({"q": "hello", "v": [1], "app": "neutral", "features": ["send"]});
+		screen.feed(format!("\x1b_tsp;q;{hello}\x1b\\").as_bytes());
+		for line in include_str!("../../../goldens/fixtures/omp-chat.jsonl").lines() {
+			let mut value: Json = serde_json::from_str(line).expect("fixture JSON");
+			let verb = value["verb"].as_str().expect("verb").to_owned();
+			if value["dir"] != "out" {
+				continue;
+			}
+			let body = &mut value["body"];
+			match verb.as_str() {
+				"o" => {
+					let open = body.as_object_mut().expect("open body");
+					open.remove("role");
+					open.insert(String::from("chat"), json!(true));
+				},
+				"f" => {
+					for op in body["ops"].as_array_mut().expect("ops") {
+						match op[0].as_str() {
+							Some("add") => neutral_node(&mut op[4]),
+							Some("set") => {
+								if let Some(props) = op[2].as_object_mut() {
+									neutral_props(props);
+								}
+							},
+							_ => {},
+						}
+					}
+				},
+				_ => continue,
+			}
+			screen.feed(format!("\x1b_tsp;{verb};{body}\x1b\\").as_bytes());
+		}
+		attach(session, id, screen)
+	}
+
+	#[test]
+	fn a_neutral_chat_reads_as_omps_does() {
+		let mut session = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		let omp = session.new_agent(PathBuf::from("/tmp"), String::from("omp"), None);
+		fixture(&mut session, omp);
+		let neutral = session.new_agent(PathBuf::from("/tmp"), String::from("neutral-agent"), None);
+		neutral_fixture(&mut session, neutral);
+		let read = |id: u64| {
+			let pane = session.pane(id).expect("agent");
+			(transcript(pane, 100), last_message(pane), model(pane))
+		};
+		let (want, want_last, want_model) = read(omp);
+		let (got, got_last, got_model) = read(neutral);
+		let tools = |message: &Json| -> Vec<(Json, Json)> {
+			message["tools"]
+				.as_array()
+				.expect("tools")
+				.iter()
+				.map(|tool| (tool["name"].clone(), tool["text"].clone()))
+				.collect()
+		};
+		assert_eq!(got.len(), want.len());
+		for (got, want) in got.iter().zip(&want) {
+			assert_eq!(got["role"], want["role"]);
+			assert_eq!(tools(got), tools(want));
+			// omp's turn extras (its prompt's time) have no public part.
+			if want["role"] == "assistant" {
+				assert_eq!(got["text"], want["text"]);
+			}
+		}
+		assert!(want_last.is_some());
+		assert_eq!((got_last, got_model), (want_last, want_model));
+	}
+
+	/// Agent `id` as a neutral chat whose dock holds a composer with props
+	/// `composer` around a sendable editor, after a sendable editor in `main`
+	/// outside any composer. Nothing holds the focus.
+	fn neutral_composer(
+		session: &mut Session,
+		id: u64,
+		composer: Json,
+	) -> std::sync::Arc<parking_lot::Mutex<Vec<u8>>> {
+		let mut screen = stencil_term::Screen::with_config(160, 48, stencil_term::Config {
+			surfaces: true,
+			..stencil_term::Config::default()
+		});
+		let hello = json!({"q": "hello", "v": [1], "app": "neutral", "features": ["send"]});
+		let open = json!({"id": "s:1", "mode": "inline", "chat": true});
+		let frame = json!({"sf": "s:1", "s": 1, "ops": [
+			["add", "main", "s:1", null, {"id": "main", "k": "col", "c": [
+				{"id": "note", "k": "editor", "p": {"sendable": true}},
+			]}],
+			["add", "dock", "s:1", null, {"id": "dock", "k": "col", "c": [
+				{"id": "k", "k": "col", "p": composer, "c": [
+					{"id": "k/input", "k": "editor", "p": {"sendable": true}},
+				]},
+			]}],
+		]});
+		screen.feed(format!("\x1b_tsp;q;{hello}\x1b\\").as_bytes());
+		screen.feed(format!("\x1b_tsp;o;{open}\x1b\\").as_bytes());
+		screen.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		attach(session, id, screen)
+	}
+
+	#[test]
+	fn a_neutral_chat_is_prompted_in_its_composer_unfocused_but_not_while_it_asks() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		let id = app
+			.session
+			.new_agent(PathBuf::from("/tmp"), String::from("neutral-agent"), None);
+		let input = neutral_composer(&mut app.session, id, json!({"composerPart": "composer"}));
+		submit(&mut app, id, "hello").expect("sent");
+		let sent = json!({"ev": "send", "sf": "s:1", "id": "k/input", "text": "hello"});
+		assert_eq!(*input.lock(), format!("\x1b_tsp;e;{sent}\x1b\\").into_bytes());
+
+		let asking =
+			app.session
+				.new_agent(PathBuf::from("/tmp"), String::from("neutral-agent"), None);
+		let input = neutral_composer(
+			&mut app.session,
+			asking,
+			json!({"composerPart": "composer", "ask": true}),
+		);
+		submit(&mut app, asking, "hello").expect("queued");
+		assert!(input.lock().is_empty(), "an asking composer takes no prompt");
+		let pane = app.session.pane(asking).expect("agent");
+		assert_eq!(pane.agent_prompt.as_deref(), Some("hello"));
+	}
+
+	#[test]
+	fn content_leaves_out_finished_thoughts_but_not_a_live_one() {
+		use stencil_term::{Config, Screen};
+		let thought = |id: &str, live: bool| {
+			json!({"id": id, "k": "section", "p": {"chatPart": "thought", "live": live},
+				"c": [{"id": format!("{id}/t"), "k": "text", "p": {"text": id}}]})
+		};
+		let reply = json!({"id": "r", "k": "col", "p": {"chatPart": "reply"}, "c": [
+			thought("done", false),
+			thought("streaming", true),
+			{"id": "a", "k": "text", "p": {"text": "answer"}},
+		]});
+		let frame = json!({"sf": "s:1", "s": 1, "ops": [["add", "r", "s:1", null, reply]]});
+		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+		let open = json!({"id": "s:1", "mode": "screen", "chat": true});
+		screen.feed(format!("\x1b_tsp;o;{open}\x1b\\").as_bytes());
+		screen.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		let surface = screen
+			.surfaces()
+			.iter()
+			.find(|s| s.is_open())
+			.expect("open surface");
+		let doc = surface.doc();
+		assert_eq!(content(doc, doc.get("r").expect("reply")), "streaming\nanswer");
 	}
 
 	fn event(prompt: &str) -> Vec<u8> {

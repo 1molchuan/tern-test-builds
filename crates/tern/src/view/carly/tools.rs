@@ -584,11 +584,7 @@ fn prompt_agent(app: &mut Tern, args: &Value) -> Result<Value, String> {
 		.session
 		.resolve(&spec)
 		.ok_or_else(|| format!("No block is called `{spec}`."))?;
-	if app
-		.session
-		.pane(id)
-		.is_none_or(|pane| super::super::read::kind(pane) != "agent")
-	{
+	if app.session.pane(id).is_none_or(|pane| !pane.is_agent()) {
 		return Err(format!("Block {id} runs no agent."));
 	}
 	let prompt = text_arg(args, "prompt").unwrap_or_default();
