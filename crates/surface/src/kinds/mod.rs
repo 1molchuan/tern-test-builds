@@ -84,6 +84,7 @@ pub mod text;
 pub mod tool;
 pub mod trace;
 pub mod viewer;
+pub mod web;
 pub mod work;
 
 /// How a kind's children are drawn.
@@ -176,6 +177,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Ansi | Kind::Rows => term::render(cx, node, m, pass),
 		Kind::Math | Kind::Image => media::render(cx, node, m, pass),
 		Kind::Media => viewer::render(cx, node, m, pass),
+		Kind::Web => web::render(cx, node, m, pass),
 		Kind::Kv | Kind::Table | Kind::Tree | Kind::Json => data::render(cx, node, m, pass),
 		Kind::Badge | Kind::Kbd | Kind::Icon => chips::render(cx, node, m, pass),
 		Kind::Button => button::render(cx, node, m, pass),
@@ -272,6 +274,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Nav => nav::fit(cx, node, m),
 		Kind::Skeleton => skeleton::fit(cx, node, m),
 		Kind::Select => select::fit(cx, node, m),
+		Kind::Web => web::fit(cx, node, m),
 		Kind::Col => {
 			forms_phone::fit(cx, node, m);
 			ask_phone::fit(cx, node, m);
@@ -320,7 +323,8 @@ pub fn card_host(m: &Mounted) -> NodeId {
 }
 
 /// Releases what dropping `m`'s element does not (images, the host's media
-/// viewers, a code block's fold heads hosting hover cards).
+/// viewers, a `web` node's page, a code block's fold heads hosting hover
+/// cards).
 ///
 /// Node `id` is still in the document when a window let go of it. Toasts
 /// outlive their element in `State::toasts` ([`chrome::prune`]).
@@ -340,6 +344,7 @@ pub fn unmount<A: 'static>(
 		Kind::Md => md::unmount(ui, st, id, m),
 		Kind::Image => media::unmount(ui, st, m),
 		Kind::Media => viewer::unmount(&mut st.out, m),
+		Kind::Web => web::unmount(ui, st, id, m),
 		Kind::Picker => picker::unmount(st, m),
 		Kind::Attachment => attachment::unmount(ui, st, m),
 		Kind::Carousel => carousel::unmount(ui, st, m),

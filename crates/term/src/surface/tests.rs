@@ -668,7 +668,9 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 			"pace"
 		])
 	);
-	assert_eq!(reply["kinds"].as_array().map(Vec::len), Some(75));
+	let kinds = reply["kinds"].as_array().expect("the kinds");
+	assert_eq!(kinds.len(), 76);
+	assert!(kinds.contains(&json!("web")), "programs gate inline web pages on it");
 }
 
 #[test]

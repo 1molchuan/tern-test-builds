@@ -8673,6 +8673,7 @@ dependencies = [
  "stencil-thread",
  "stencil-ui",
  "stencil-ui-loaders",
+ "stencil-webview",
  "tiny-skia",
  "tracing",
  "usvg",

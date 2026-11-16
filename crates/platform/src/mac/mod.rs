@@ -88,6 +88,13 @@ mod webinput {
 	pub const fn stray(_event: &NSEvent) -> bool {
 		false
 	}
+
+	/// Whether a played key event is being handed to its page right now:
+	/// never, without the driver.
+	#[inline]
+	pub const fn playing() -> bool {
+		false
+	}
 }
 #[cfg(feature = "webview")]
 mod webstore;

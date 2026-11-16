@@ -30,6 +30,7 @@ export const KINDS = [
    'math',
    'image',
    'media',
+   'web',
    'kv',
    'stats',
    'table',

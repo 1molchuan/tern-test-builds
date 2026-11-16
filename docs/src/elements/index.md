@@ -87,6 +87,7 @@ these pages describe is in [Styling Views](../styles/index.md).
 | `avatars` | [Data](data.md#avatars) | `node` | none | An overlapping stack of avatars with a `+N` overflow chip and a muted label |
 | `image` | [Data](data.md#image) | `node` | over the picture | An image from a blob (animations play) |
 | `media` | [Data](data.md#media) | `node` | none | A file by path (or git revision) in Tern's media viewer |
+| `web` | [Data](data.md#web) | `node` | none | A live web page by address in the transcript |
 | `carousel` | [Data](data.md#carousel) | `node` | the slides, one shown at a time | Slides on a track that slides sideways: a peek and counter, arrows and dots, or a filmstrip |
 | `attachment` | [Data](data.md#attachment) | `node` | none | A file chip, thumbnail tile or composer pill with upload progress, error and actions |
 | `list` | [Lists, Menus and Navigation](lists.md#list) | `list` | its `item`s | A selectable list |

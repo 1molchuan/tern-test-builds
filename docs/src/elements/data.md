@@ -6,8 +6,8 @@ media viewer or as attachments. Reach for `kv` for a handful of labeled values, 
 about, `table` for rows that share columns (pickable with `selectable`, sortable, several rows at once with `multi`),
 `tree` for nested items the user opens and closes, `json` to show a raw JSON value as a foldable tree, `badge`, `kbd`,
 `icon` inside rows, cards and headers, `avatar` and `avatars` for who did something, `carousel` for a handful of
-pictures the user flips through, `media` to show a file on disk (or a git revision of it) by path, and `attachment`
-for a file a message carries or a composer is about to send.
+pictures the user flips through, `media` to show a file on disk (or a git revision of it) by path, `web` to show a
+live web page by address, and `attachment` for a file a message carries or a composer is about to send.
 
 | Kind | Builder | Draws |
 | --- | --- | --- |
@@ -24,6 +24,7 @@ for a file a message carries or a composer is about to send.
 | [`image`](#image) | `tern.ui.node("image", { blob = … })` | A PNG, JPEG, GIF, WebP or SVG image (animations play), with children drawn over it; click to zoom |
 | [`carousel`](#carousel) | `tern.ui.node("carousel", props, slides)` | Slides on a track that slides sideways: a peek and counter, arrows and dots, or a filmstrip |
 | [`media`](#media) | `tern.ui.node("media", { path = … })` | A file by path (or a git revision of it) in Tern's media viewer: images and SVG, 3D models, PDF, video, audio |
+| [`web`](#web) | `tern.ui.node("web", { url = … })` | A live web page by address in the transcript: passive until clicked, idle after half a minute |
 | [`attachment`](#attachment) | `tern.ui.node("attachment", { name = … })` | A file chip, thumbnail tile or composer pill with upload progress, error and actions |
 
 Every kind also takes the common props (`id`, `role`, `tone`, `actions`, `min`/`max`, …): see
@@ -34,7 +35,7 @@ inner and may change between versions. See [Styling views](../styles/index.md) f
 
 Apart from `image`, which draws its children over the picture, and `carousel`, whose children are its slides, none of
 these kinds draws children: children of a `kv`, `stats`, `table`, `tree`, `json`, `badge`, `kbd`, `icon`, `avatar`,
-`avatars`, `media` or `attachment` are ignored.
+`avatars`, `media`, `web` or `attachment` are ignored.
 
 ## `kv`
 
@@ -1657,6 +1658,105 @@ local ui = tern.ui
 ui.row({
 	ui.node("media", { path = "assets/logo.png", rev = "HEAD", link = "logo" }),
 	ui.node("media", { path = "assets/logo.png", link = "logo" }),
+})
+```
+
+## `web`
+
+A web page by its address, live in the transcript: a real page drawn by the system's browser engine, not a picture
+of one. Under it a caption row shows the page's title (the one the page reports, else `title`, else its host), its
+host and **Visit**, which opens the address the page shows now the way a link opens. The caption follows the page
+as the user moves through it.
+
+**Passive until clicked.** A page in a transcript does not trap it: the wheel over the page scrolls the transcript
+and the page takes no keys. A click on the page gives it the keyboard, marked by a ring: now it scrolls, takes
+typing and follows clicks like a page in a browser. Esc hands the keyboard back to the chat (the page does not get
+that Esc), and so does a click anywhere else in it. In a browser tab (Tern on the web) a page keeps its keys, and a
+click outside it is the way back.
+
+**Idle.** Thirty seconds after it loaded, or after it last had the keyboard, an unfocused page goes idle: Tern
+keeps a still of it in its place and shuts the page's browser engine down. A click brings the page back at the
+address it last showed, with the keyboard. Where no still can be taken the page's place shows a card instead: a
+page icon, the title, the host and "Click to load". A focused page never goes idle.
+
+**Lazily.** No page loads until its node first shows in the pane: a transcript resumed with ten pages far up its
+scrollback starts none of them. A page that went idle, or failed, stays as it is when it scrolls away and back.
+
+**Private.** Each page keeps its cookies and storage in a store of its own that is never written to disk and goes
+with the page, and runs apart from Tern and from every other page: its address is one your program chose, not one
+the user did.
+
+**Which address.** `url` is an absolute `http://`, `https://` or `file://` address. Anything else shows the
+caption row alone, with no page. A page that fails to load shows the card with the browser engine's message, which
+the caption repeats; a click tries again.
+
+**Sizing.** The page is as wide as its container and takes its height from a 16:10 box, never taller than 60% of
+the window. `w` and `h` are CSS lengths as an `<img>` tag's `width` and `height` are written: a number (px), or
+`px`, `%` (of the container for `w`, of the window's height for `h`), `vw`, `vh`, `ch` or `em`; anything else is
+ignored. One alone keeps the other on 16:10; both give that box. The page is never wider than its container.
+
+**Fallback.** Tern lists `web` in the `kinds` of its `hello` answer. A program speaking the
+[Surface Protocol](../protocol/index.md) checks it before sending one and otherwise falls back, for example to a
+link to the address.
+
+**Canvas.** `tern.canvas` rejects `web` nodes (`canvas kind "web" is not supported`).
+
+**Build it:** `tern.ui.node("web", { url = "http://localhost:3000/", title = "Preview" })`. There is no dedicated
+builder.
+
+| Prop | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `url` | string | required | The page: an absolute `http(s)://` or `file://` address |
+| `title` | string | none (the page's host) | What the page is, for the caption until the page reports its own title |
+| `w` | string or number | the container's width | The page's width, a CSS length (see Sizing) |
+| `h` | string or number | 16:10 of the width, at most 60% of the window | The page's height, a CSS length |
+
+**Children:** none (ignored).
+
+**Events:** none in this version. What the user does in the page stays in the page.
+
+**Styling:**
+
+```html
+<div class="sf sf-web live" data-id="…">
+	<div class="sf-web-box">
+		<img class="sf-web-sizer" />
+		<div class="sf-web-page">
+			<div class="sf-web-card">…icon, .sf-web-card-t, .sf-web-card-h, .sf-web-card-n…</div>
+			<div class="sf-web-still"></div>
+		</div>
+	</div>
+	<div class="sf-web-cap">
+		<span class="sf-web-title">Example Domain</span>
+		<span class="sf-web-host">example.com</span>
+		<span class="sf-web-err"></span>
+		<button class="sf-web-visit">Visit</button>
+	</div>
+</div>
+```
+
+| Target | Selector |
+| --- | --- |
+| The node | `.sf-web` |
+| Its page is loaded in a browser engine | `.sf-web.live` |
+| Its page has the keyboard | `.sf-web.focused` |
+| Idle, showing its still | `.sf-web.still` |
+| Its page failed to load | `.sf-web.failed` |
+| No address a page loads from | `.sf-web.none` |
+| The page's frame (radius, ring) | `.sf-web-box` |
+| The card shown where no page draws | `.sf-web-card` |
+| The caption row | `.sf-web-cap` |
+
+The frame has an 8px radius and a faint `--l1` ring, an accent ring while its page has the keyboard. The page
+itself is the browser engine's and takes no styles from your sheet.
+
+```lua
+local ui = tern.ui
+
+-- a dev server's page beside the notes about it
+ui.col({
+	ui.text("The preview, live:"),
+	ui.node("web", { url = "http://localhost:5173/", title = "Preview", h = "320px" }),
 })
 ```
 

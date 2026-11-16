@@ -388,6 +388,14 @@ pub struct WebViewLook {
 	/// frame (`allow-scripts` only, so an opaque origin) and sends no
 	/// referrer; native hosts ignore it.
 	pub isolated:    bool,
+	/// A plain Escape pressed while the page has the keyboard is the app's
+	/// first: it gets the key press as any other, and the page only when the
+	/// app leaves it, so the app can take the keyboard back from a page with
+	/// it. macOS and Linux honor it (their pages otherwise get plain keys
+	/// before the app). Windows changes nothing for it: the app gets the
+	/// keys `WebView2` raises as accelerator keys first, as for any page;
+	/// the web's frames keep their keys.
+	pub escapes:     bool,
 	/// Areas the view does not cover: what the app draws above it there
 	/// shows through.
 	pub holes:       Vec<WebViewHole>,
@@ -408,6 +416,7 @@ impl Default for WebViewLook {
 			wheel:       true,
 			scrollbars:  true,
 			isolated:    false,
+			escapes:     false,
 			holes:       Vec::new(),
 		}
 	}

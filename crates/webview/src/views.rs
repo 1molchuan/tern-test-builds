@@ -90,6 +90,8 @@ pub struct WebLook {
 	pub scrollbars:  bool,
 	/// The page is isolated (a sandboxed frame on the web platform).
 	pub isolated:    bool,
+	/// A plain Escape is the app's before the page's.
+	pub escapes:     bool,
 	/// What floats above it.
 	pub holes:       Vec<NativeHole>,
 }
@@ -109,6 +111,7 @@ impl WebLook {
 			&& self.wheel == layer.wheel
 			&& self.scrollbars == layer.scrollbars
 			&& self.isolated == layer.isolated
+			&& self.escapes == layer.escapes
 			&& self.holes == holes
 	}
 
@@ -126,6 +129,7 @@ impl WebLook {
 		self.wheel = layer.wheel;
 		self.scrollbars = layer.scrollbars;
 		self.isolated = layer.isolated;
+		self.escapes = layer.escapes;
 		self.holes.clear();
 		self.holes.extend_from_slice(holes);
 	}
@@ -143,6 +147,7 @@ impl WebLook {
 			|| self.wheel != other.wheel
 			|| self.scrollbars != other.scrollbars
 			|| self.isolated != other.isolated
+			|| self.escapes != other.escapes
 			|| self.holes != other.holes
 	}
 }
@@ -353,6 +358,7 @@ impl Views {
 						wheel: true,
 						scrollbars: true,
 						isolated: slot.isolated,
+						escapes: slot.escapes,
 						holes: Vec::new(),
 					};
 					self.live.push(Live {
@@ -562,6 +568,7 @@ fn host_look(look: &WebLook, out: &mut WebViewLook) {
 	out.wheel = look.wheel;
 	out.scrollbars = look.scrollbars;
 	out.isolated = look.isolated;
+	out.escapes = look.escapes;
 	out.holes.clear();
 	out.holes.extend(
 		look

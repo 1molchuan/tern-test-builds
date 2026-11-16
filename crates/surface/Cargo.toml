@@ -30,6 +30,7 @@ stencil-tern-icons.workspace = true
 stencil-textbuf.workspace = true
 stencil-thread.workspace = true
 stencil-ui.workspace = true
+stencil-webview.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true
 usvg.workspace = true

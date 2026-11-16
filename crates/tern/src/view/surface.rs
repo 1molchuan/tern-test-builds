@@ -1182,6 +1182,22 @@ impl Views {
 		closed
 	}
 
+	/// Whether a web page one of the views shows has the keyboard
+	/// ([`View::web_focused`]).
+	pub fn web_focused(&self, ui: &Ui<Tern>) -> bool {
+		self.mounted.iter().any(|m| m.view.web_focused(ui))
+	}
+
+	/// Takes the keyboard back from the views' focused web page
+	/// ([`View::blur_web`]); whether one had it.
+	pub fn blur_web(&mut self, ui: &mut Ui<Tern>) -> bool {
+		let mut left = false;
+		for m in &mut self.mounted {
+			left |= m.view.blur_web(ui);
+		}
+		left
+	}
+
 	/// Shows surface `key`'s view what became of its run `id`
 	/// ([`View::ran`]); false when the surface has no view.
 	pub fn ran(&mut self, ui: &mut Ui<Tern>, key: SurfaceId, id: RunId, ran: Ran<'_>) -> bool {
@@ -1702,6 +1718,33 @@ pub fn escape(app: &mut Tern) -> bool {
 		app.render();
 	}
 	closed
+}
+
+/// Whether a web page in the focused pane's chat has the keyboard (a click
+/// into a page omp showed): the keys that reach the window are the page's,
+/// not the program's, until Escape hands the keyboard back
+/// ([`leave_web`]).
+pub fn web_focused(app: &Tern) -> bool {
+	app.session
+		.focus_id()
+		.and_then(|id| app.stage.surfaces(id))
+		.is_some_and(|views| views.web_focused(&app.ui))
+}
+
+/// Escape hands the keyboard back from the focused pane's web page to its
+/// chat, the page passive again; whether a page had it.
+pub fn leave_web(app: &mut Tern) -> bool {
+	let Some(id) = app.session.focus_id() else {
+		return false;
+	};
+	let Tern { ui, stage, .. } = app;
+	let left = stage
+		.surfaces_mut(id)
+		.is_some_and(|(_, views)| views.blur_web(ui));
+	if left {
+		app.render();
+	}
+	left
 }
 
 /// Does what the views asked of the window.

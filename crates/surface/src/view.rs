@@ -1281,6 +1281,9 @@ pub struct State {
 	pub rates:          FxHashMap<String, (NodeId, Rate, String)>,
 	/// Streaming `md` nodes typing out, by id ([`kinds::md::pace`]).
 	pub(crate) typing:  FxHashMap<String, kinds::md::Typing>,
+	/// The `web` nodes' pages: which are live, which has the keyboard
+	/// ([`kinds::web`]).
+	pub(crate) webs:    kinds::web::Webs,
 	/// Nodes whose fit must run next sync (local changes).
 	pub refit:          Vec<String>,
 	/// Pointer actions waiting for the document.
@@ -1425,6 +1428,35 @@ thread_local! {
 /// tell the user the app stopped.
 pub fn isolating() -> bool {
 	ISOLATING.get() > 0
+}
+
+/// Runs `f` with the view state and the DOM once document time has
+/// advanced `ms` past now (a kind's deadline, [`Ui::after`]), unless the
+/// view failed meanwhile; a panic in it fails the view, as one in a
+/// handler does ([`Cx::on`]). The kind cancels the timer it gets back when
+/// the node goes ([`Ui::cancel_timer`]).
+pub(crate) fn after<A: HasUi>(
+	ui: &mut Ui<A>,
+	rc: &Rc<RefCell<State>>,
+	ms: f64,
+	f: impl FnOnce(&mut State, &mut Ui<A>) + 'static,
+) -> stencil_ui::TimerId {
+	let rc = Rc::clone(rc);
+	ui.after(ms, move |app: &mut A| {
+		let Ok(mut st) = rc.try_borrow_mut() else {
+			return;
+		};
+		if !matches!(st.fault, Fault::None) {
+			return;
+		}
+		// The view fails at its next entry point, which a frame runs.
+		if let Err(why) = catch(|| f(&mut st, app.ui())) {
+			st.fault = Fault::Pending(why);
+			let ui = app.ui();
+			let now = ui.now;
+			ui.wake_at(now);
+		}
+	})
 }
 
 /// Runs `f`, counted by [`isolating`]; `Err` with the panic's message.
@@ -2183,6 +2215,7 @@ impl View {
 			timers: FxHashMap::default(),
 			rates: FxHashMap::default(),
 			typing: FxHashMap::default(),
+			webs: kinds::web::Webs::default(),
 			refit: Vec::new(),
 			acts: Vec::new(),
 			actions: FxHashMap::default(),
@@ -2235,6 +2268,14 @@ impl View {
 		}));
 		crate::hold::listen(ui, &st, main);
 		for el in [main, dock, layer] {
+			let rc = Rc::clone(&st);
+			// A press outside a `web` node's focused page takes the keyboard
+			// back from it ([`kinds::web::pressed`]).
+			ui.on_capture(el, EventKind::PointerDown, move |app: &mut A, ev| {
+				if let Ok(mut st) = rc.try_borrow_mut() {
+					kinds::web::pressed(&mut st, app.ui(), &rc, ev.target);
+				}
+			});
 			let rc = Rc::clone(&st);
 			// A click on a link opens it ([`State::link_click`]).
 			ui.on(el, EventKind::Click, move |app: &mut A, ev| {
@@ -2543,6 +2584,7 @@ impl View {
 			changed |= kinds::md::arrived(&mut cx);
 		}
 		changed |= kinds::md::pace(&mut cx);
+		kinds::web::sync(&mut cx);
 		sweep_orphans(&mut cx);
 		kinds::chrome::prune(cx.ui, cx.st, doc);
 		kinds::run::prune(cx.st, doc);
@@ -3094,6 +3136,23 @@ impl View {
 		true
 	}
 
+	/// Whether one of the view's `web` pages has the keyboard (a click gave
+	/// it, [`kinds::web`]) and shows: key presses that reach the host are
+	/// the page's, not the program's, until the host takes the keyboard back
+	/// ([`View::blur_web`], Escape).
+	pub fn web_focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		kinds::web::focused(&self.st.borrow(), ui)
+	}
+
+	/// Takes the keyboard back from the view's focused `web` page (Escape):
+	/// the page goes passive again, live for a while yet; whether one had
+	/// it.
+	pub fn blur_web<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
+		let rc = Rc::clone(&self.st);
+		let mut st = rc.borrow_mut();
+		kinds::web::blur(&mut st, ui, &rc)
+	}
+
 	/// Whether a popover the view draws over the pane is open (a HUD todo
 	/// list's), which Escape ([`View::dismiss`]) or input outside it closes.
 	pub fn popover_open<A: 'static>(&self, ui: &Ui<A>) -> bool {
@@ -3610,6 +3669,10 @@ impl View {
 		for m in st.nodes.values().chain(st.orphans.values()) {
 			kinds::viewer::unmount(&mut out, m);
 		}
+		for m in st.nodes.values_mut().chain(st.orphans.values_mut()) {
+			kinds::web::discard(ui, &mut st.webs, m);
+		}
+		kinds::web::clear(ui, &mut st.webs, st.regions);
 		st.images.clear(ui);
 		for (name, _) in &st.sheets {
 			ui.remove_sheet(&sheet_name(&st.scope, name));

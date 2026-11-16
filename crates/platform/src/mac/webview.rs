@@ -37,7 +37,10 @@
 //! re-send the key to the menu bar: ⌘C, ⌘V), the Edit actions it lacks
 //! (`undo:` reaches the window's undo manager, where `WebKit` keeps the
 //! page's edits) and the keys it left unhandled, which reach the app but
-//! never its text input.
+//! never its text input. A view whose look says so
+//! ([`WebViewLook::escapes`]) hands a plain Escape to the app before its
+//! page, which gets the ones the app leaves: how an app takes the keyboard
+//! back from a page it gave it to.
 //!
 //! A page becomes driven with its first [`WebCall`](crate::WebCall): a
 //! [`Driver`] takes over as its navigation and UI delegate
@@ -58,6 +61,7 @@ use std::{
 	cell::{Cell, RefCell},
 	ffi::c_void,
 	ptr::NonNull,
+	rc::Rc,
 	sync::LazyLock,
 };
 
@@ -70,8 +74,8 @@ use objc2::{
 	sel,
 };
 use objc2_app_kit::{
-	NSApplication, NSEvent, NSEventType, NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel,
-	NSResponder, NSView,
+	NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSModalResponse,
+	NSModalResponseOK, NSOpenPanel, NSResponder, NSView,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::{
@@ -93,6 +97,7 @@ use super::{view::StencilView, webinput, webstore};
 use crate::{
 	Event, Rect64, Size64, WebInspector, WebNav, WebProxy, WebStore, WebViewEvent, WebViewId,
 	WebViewLook,
+	keycodes::vk,
 	layers::{
 		even_corners, holes_mask, in_hole, intersect, layer_transform, pixels, raster_scale, rounded,
 		set_mask, set_raster,
@@ -144,15 +149,40 @@ const PLUGIN_HANDLES: isize = 204;
 #[derive(Clone)]
 pub struct Target {
 	/// The id the app knows it by.
-	id:   WebViewId,
+	id:      WebViewId,
 	/// The app's view (its superview).
-	view: Weak<StencilView>,
+	view:    Weak<StencilView>,
+	/// The app gets a plain Escape before the page
+	/// ([`WebViewLook::escapes`]), shared by the target's clones: the web
+	/// view's entry sets it, the view taking its keys reads it.
+	escapes: Rc<Cell<bool>>,
 }
 
 impl Target {
 	/// The target of web view `id` in `view`.
 	pub(super) fn new(id: WebViewId, view: &StencilView) -> Self {
-		Self { id, view: Weak::from(view) }
+		Self { id, view: Weak::from(view), escapes: Rc::default() }
+	}
+
+	/// Sets whether the app gets a plain Escape before the page
+	/// ([`WebViewLook::escapes`]).
+	pub(super) fn set_escapes(&self, escapes: bool) {
+		self.escapes.set(escapes);
+	}
+
+	/// Hands key press `event` to the app when it is a plain Escape the app
+	/// asked to get before the page ([`WebViewLook::escapes`]); whether the
+	/// app consumed it. `false` for every other key, and for an Escape the
+	/// app left: those are the page's.
+	pub(super) fn escaped(&self, event: &NSEvent) -> bool {
+		let held = NSEventModifierFlags::Command
+			| NSEventModifierFlags::Control
+			| NSEventModifierFlags::Option
+			| NSEventModifierFlags::Shift;
+		self.escapes.get()
+			&& event.keyCode() == vk::ESCAPE
+			&& !event.modifierFlags().intersects(held)
+			&& self.view.load().is_some_and(|view| view.page_escape(event))
 	}
 
 	/// The app's view, while it is open.
@@ -261,10 +291,17 @@ define_class!(
 		// app has focused.
 		#[unsafe(method(keyDown:))]
 		fn key_down(&self, event: &NSEvent) {
-			if !webinput::stray(event) {
-				// SAFETY: forwarding the same selector to WKWebView.
-				let () = unsafe { msg_send![super(self), keyDown: event] };
+			if webinput::stray(event) {
+				return;
 			}
+			// The app's first where it asked ([`WebViewLook::escapes`]),
+			// unless a driver plays the key into the page or it ends an
+			// input method's composition there.
+			if !webinput::playing() && !self.composing() && self.ivars().escaped(event) {
+				return;
+			}
+			// SAFETY: forwarding the same selector to WKWebView.
+			let () = unsafe { msg_send![super(self), keyDown: event] };
 		}
 
 		#[unsafe(method(keyUp:))]
@@ -682,6 +719,14 @@ impl WebView {
 		}
 	}
 
+	/// Whether an input method composes text in the page (marked text
+	/// shows), whose Escape cancels the composition.
+	fn composing(&self) -> bool {
+		// SAFETY: selector presence checked first; `NSTextInputClient`'s
+		// `hasMarkedText` takes nothing and returns a BOOL.
+		self.respondsToSelector(sel!(hasMarkedText)) && unsafe { msg_send![self, hasMarkedText] }
+	}
+
 	/// Whether it is its window's first responder.
 	fn is_first_responder(&self) -> bool {
 		self
@@ -905,6 +950,7 @@ impl Entry {
 	fn restyle(&self) {
 		self.placement().restyle();
 		let look = self.look.borrow();
+		self.web.ivars().set_escapes(look.escapes);
 		if look.scrollbars != self.bars.get() {
 			self.bars.set(look.scrollbars);
 			self.install_scripts();

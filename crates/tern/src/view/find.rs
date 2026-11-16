@@ -129,6 +129,9 @@ pub fn mount(app: &mut Tern) {
 	let nodes = bar.nodes();
 	ui.add_class(nodes.root, "tn-find");
 	ui.add_class(nodes.root, "on");
+	// It floats over its pane's content: a web page showing there (a
+	// chat's) leaves it uncovered.
+	ui.set_native_hole(nodes.root, true);
 	ui.set_attr(nodes.root, "hidden", true);
 	ui.set_attr(nodes.query, "placeholder", "Find in scrollback");
 	ui.set_attr(nodes.query, "aria-label", "Find in scrollback");

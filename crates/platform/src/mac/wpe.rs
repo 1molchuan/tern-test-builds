@@ -556,6 +556,10 @@ define_class!(
 
 		#[unsafe(method(keyDown:))]
 		fn key_down(&self, event: &NSEvent) {
+			// The app's first where it asked ([`WebViewLook::escapes`]).
+			if self.ivars().target.escaped(event) {
+				return;
+			}
 			self.key(event, true);
 		}
 
@@ -1110,6 +1114,7 @@ impl Views {
 				|| old.transform != look.transform
 				|| old.zoom != look.zoom;
 			old.clone_from(look);
+			entry.target.set_escapes(look.escapes);
 		} else if !placed {
 			return;
 		}

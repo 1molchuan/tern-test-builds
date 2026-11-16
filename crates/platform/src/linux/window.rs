@@ -1024,7 +1024,8 @@ impl Win {
 	/// Hands a key to the focused page; `false` when the app takes it
 	/// first: chords with Ctrl, Alt or Super and function keys go through
 	/// the app's key handling and menu accelerators, reaching the page only
-	/// when neither uses them.
+	/// when neither uses them. So does a plain Escape where the page's look
+	/// says so ([`crate::WebViewLook::escapes`]).
 	fn key_to_page(&self, code: u32, down: bool, key: Key, held: Held) -> bool {
 		let seat = &self.shared.seat;
 		let (sym, text) = {
@@ -1036,7 +1037,8 @@ impl Win {
 			(xkb.sym(code), (!text.is_empty() && !text.chars().any(char::is_control)).then_some(text))
 		};
 		let function = (xkbcommon_dl::keysyms::F1..=xkbcommon_dl::keysyms::F35).contains(&sym);
-		if down && (held.ctrl || held.alt || held.meta || function) {
+		let escape = sym == xkbcommon_dl::keysyms::Escape && !held.shift && self.webviews.escapes();
+		if down && (held.ctrl || held.alt || held.meta || function || escape) {
 			return false;
 		}
 		self.webviews.key(self, code, sym, down, text, held)

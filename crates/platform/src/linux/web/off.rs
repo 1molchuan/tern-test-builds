@@ -58,6 +58,12 @@ impl WebViews {
 		false
 	}
 
+	/// No page has the keyboard, so none hands a key over first.
+	#[inline]
+	pub const fn escapes(&self) -> bool {
+		false
+	}
+
 	/// No page takes the key.
 	#[inline]
 	pub fn key(

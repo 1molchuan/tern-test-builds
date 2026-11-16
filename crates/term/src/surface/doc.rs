@@ -99,6 +99,7 @@ kinds! {
 	Math = "math": "TeX math.",
 	Image = "image": "An image from a blob.",
 	Media = "media": "A file by path (`rev`: a git object), shown by the host's media viewer.",
+	Web = "web": "A live web page by address, in an inline web view.",
 	Kv = "kv": "An aligned key/value list.",
 	Stats = "stats": "A well of stat tiles: label, value, sub line.",
 	Table = "table": "A table.",

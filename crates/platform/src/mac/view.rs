@@ -1882,6 +1882,20 @@ impl StencilView {
 		}
 	}
 
+	/// A web view whose app asked for a plain Escape before its page
+	/// ([`crate::WebViewLook::escapes`]) got Escape press `event`: the app
+	/// gets it as any key press; whether it consumed it. Left unconsumed it
+	/// is the page's, and should the page leave it too, the `keyDown:` it
+	/// comes back up to does not deliver it again.
+	#[cfg(feature = "webview")]
+	pub(super) fn page_escape(&self, event: &NSEvent) -> bool {
+		if self.dispatch_ns(event, key_event(event, true)) {
+			return true;
+		}
+		self.ivars().passed_equivalent.replace(Some(event.retain()));
+		false
+	}
+
 	/// Whether `event` is the key-down `performKeyEquivalent:` already
 	/// delivered unconsumed. AppKit hands the same key-down to
 	/// `performKeyEquivalent:` and `keyDown:` as different `NSEvent` objects,

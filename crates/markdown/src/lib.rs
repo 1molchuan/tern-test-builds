@@ -440,6 +440,17 @@ pub struct Length {
 // `value` is never NaN, so equality is reflexive.
 impl Eq for Length {}
 
+impl Length {
+	/// The length `value` writes, as an `<img>` tag's `width` / `height`
+	/// reads it, surrounding whitespace aside: a number of digits with at
+	/// most one `.`, then no unit (px), `px`, `%`, `vw`, `vh`, `ch` or `em`
+	/// in any case. `None` for anything else (signs, exponents, `auto`,
+	/// other units).
+	pub fn parse(value: &str) -> Option<Self> {
+		tag::length(value)
+	}
+}
+
 /// The unit of a [`Length`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LengthUnit {

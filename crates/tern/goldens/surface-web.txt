@@ -1,0 +1,23 @@
+# A web page in a transcript (the `web` kind, what omp sends for an <iframe>): the page's box with
+# its caption (title, host, Visit) following what the page reports; a click gives it the keyboard
+# (the focus ring); Escape hands it back, and 30 s later it has gone idle: headless there is no
+# still, so the card says Click to load; a click loads it again, and a failed load shows the card
+# with the message.
+size 1000 800
+ready
+surface-play "goldens/fixtures/surface-web.jsonl"
+wait 200
+webview ".sf-web-page" title "Example Domain"
+webview ".sf-web-page" url "https://example.com/docs/intro"
+webview ".sf-web-page" loading 1
+shot surface-web
+click .sf-web-box
+wait 200
+shot surface-web-focused
+key Escape
+wait 31000
+shot surface-web-idle
+click .sf-web-box
+webview ".sf-web-page" failed "The server could not be found"
+wait 200
+shot surface-web-failed

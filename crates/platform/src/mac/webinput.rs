@@ -100,6 +100,12 @@ pub fn stray(event: &NSEvent) -> bool {
 	!DELIVERING.get() && PLAYED.with_borrow(|played| played.contains(&event.timestamp().to_bits()))
 }
 
+/// Whether a played key event is being handed to its page right now: it is
+/// the page's, whatever keys the app asks for first.
+pub fn playing() -> bool {
+	DELIVERING.get()
+}
+
 /// `WebKit` finished handling the played key events of `stamps`.
 fn handled_keys(stamps: &[u64]) {
 	PLAYED.with_borrow_mut(|played| played.retain(|stamp| !stamps.contains(stamp)));

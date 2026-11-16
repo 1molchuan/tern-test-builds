@@ -31,7 +31,7 @@ TERMINAL_FEATURES: Final = (
 
 Kind: TypeAlias = Literal[
     "col", "row", "card", "section", "rule", "spacer", "text", "md", "code", "diff", "ansi",
-    "math", "image", "media", "kv", "stats", "table", "tree", "json", "badge", "kbd", "icon", "spinner",
+    "math", "image", "media", "web", "kv", "stats", "table", "tree", "json", "badge", "kbd", "icon", "spinner",
     "shimmer", "elapsed", "progress", "rate", "list", "item", "tabs", "editor", "input", "button",
     "status", "seg", "overlay", "toast", "rows", "picker", "prefs", "tool", "checklist", "agent",
     "chart", "meter", "block", "effort", "select", "switch", "slider", "field", "otp", "buttons",

@@ -1420,6 +1420,8 @@ impl TermHost for Tern {
 			|| keys::kept(self, press)
 			|| keys::closes_popover(self, press)
 			|| surface::leaves_agent(self, press)
+			// A chat's web page has the keyboard: no key is the program's.
+			|| surface::web_focused(self)
 	}
 
 	fn grid_pages(&self, id: u64) -> bool {
@@ -1430,7 +1432,8 @@ impl TermHost for Tern {
 	}
 
 	fn grid_text(&mut self, _id: u64, text: &str) -> bool {
-		extrakeys::text(self, text) || composer::insert(self, text)
+		// Nor is text, while a chat's web page has the keyboard.
+		surface::web_focused(self) || extrakeys::text(self, text) || composer::insert(self, text)
 	}
 
 	fn grid_sending(&mut self, id: u64, input: stencil_termview::Sending<'_>) {

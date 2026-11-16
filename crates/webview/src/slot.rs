@@ -10,7 +10,9 @@
 //! ([`WebDocument::set_web_hidden`]: its overlays cover the area, since the
 //! page draws above everything the document draws), loading the slot's
 //! address when it changes, passing on history commands
-//! ([`WebDocument::web_nav`]) and keyboard focus ([`WebDocument::web_focus`]),
+//! ([`WebDocument::web_nav`]) and keyboard focus ([`WebDocument::web_focus`];
+//! a page may leave a plain Escape to the app,
+//! [`WebDocument::set_web_escapes`]),
 //! zooming the page as the app asks ([`WebDocument::set_web_page_zoom`]), and
 //! gone with the slot ([`WebDocument::unembed_web`], or removing the
 //! element). A page the app keeps working with while its element does not
@@ -197,6 +199,9 @@ pub struct WebLayer {
 	/// The page is isolated ([`WebDocument::set_web_isolated`]): the web
 	/// platform gives its frame an opaque origin; native hosts ignore it.
 	pub isolated:    bool,
+	/// A plain Escape pressed while the page has the keyboard is the
+	/// app's first ([`WebDocument::set_web_escapes`]).
+	pub escapes:     bool,
 	/// The document draws a still in its place
 	/// ([`WebDocument::set_web_frozen`]): drivers keep the native view where
 	/// it was, invisible and taking no input (so it stays live and can still
@@ -297,6 +302,9 @@ pub struct WebSlot {
 	pub page_zoom: f32,
 	/// The page is isolated ([`WebDocument::set_web_isolated`]).
 	pub isolated:  bool,
+	/// A plain Escape is the app's before the page's
+	/// ([`WebDocument::set_web_escapes`]).
+	pub escapes:   bool,
 	/// While the element does not show, the size (CSS px) its page stays
 	/// live at out of sight ([`WebDocument::set_web_offstage`]); `None`: it
 	/// hides.
@@ -333,6 +341,7 @@ impl WebSlot {
 			proxy: None,
 			page_zoom: 1.0,
 			isolated: false,
+			escapes: false,
 			offstage: None,
 			load: None,
 			navs: Vec::new(),
@@ -433,6 +442,15 @@ pub trait WebDocument {
 	/// ([`WebLayer::isolated`]).
 	fn set_web_isolated(&mut self, node: NodeId, isolated: bool);
 
+	/// Hands a plain Escape pressed while element `node`'s page has the
+	/// keyboard to the app before the page (`escapes`): the document's key
+	/// handlers get it, and the page only when they leave it unprevented, so
+	/// the app can take the keyboard back from a page with it
+	/// ([`WebLayer::escapes`]). Hosts that cannot ask first (the web, where
+	/// a frame's keys never reach the app) give the page every key. Gives
+	/// the element a slot with no address yet when it has none.
+	fn set_web_escapes(&mut self, node: NodeId, escapes: bool);
+
 	/// Keeps element `node`'s page live while the element does not show:
 	/// laid out at `size` (CSS px), painting and running its timers as a
 	/// shown page does, but invisible and taking no input
@@ -447,6 +465,14 @@ pub trait WebDocument {
 
 	/// Drops element `node`'s still ([`WebSlot::still`]) and its image.
 	fn release_web_still(&mut self, node: NodeId);
+
+	/// Hands element `node`'s still ([`WebSlot::still`]) over: its image
+	/// and device pixel size. The slot forgets it, so it outlives the web
+	/// view ([`WebDocument::unembed_web`]), and whoever took it removes the
+	/// image ([`Document::remove_image`]). Not from inside the handler of
+	/// the [`WebEvent::Snapshot`] that brought it: the driver takes a still
+	/// its slot let go of there for one nobody kept.
+	fn take_web_still(&mut self, node: NodeId) -> Option<(ImageKey, [u32; 2])>;
 
 	/// Moves element `node`'s web view through its history, reloads or stops
 	/// it (ignored without one).
@@ -558,6 +584,15 @@ impl WebDocument for Document {
 		}
 	}
 
+	fn set_web_escapes(&mut self, node: NodeId, escapes: bool) {
+		if let Some(slot) = slot_or_new(self, node)
+			&& slot.escapes != escapes
+		{
+			slot.escapes = escapes;
+			self.mark_paint(node);
+		}
+	}
+
 	fn set_web_offstage(&mut self, node: NodeId, size: Option<[f32; 2]>) {
 		if let Some(slot) = slot_mut(self, node)
 			&& slot.offstage != size
@@ -580,6 +615,10 @@ impl WebDocument for Document {
 		if let Some((key, _)) = slot_mut(self, node).and_then(|s| s.still.take()) {
 			self.remove_image(key);
 		}
+	}
+
+	fn take_web_still(&mut self, node: NodeId) -> Option<(ImageKey, [u32; 2])> {
+		slot_mut(self, node).and_then(|s| s.still.take())
 	}
 
 	fn web_nav(&mut self, node: NodeId, nav: WebNav) {
@@ -663,6 +702,7 @@ impl WebDocument for Document {
 					wheel:       layer.wheel,
 					scrollbars:  layer.scrollbars,
 					isolated:    slot.isolated,
+					escapes:     slot.escapes,
 					frozen:      slot.frozen,
 					holes:       layer.holes,
 				},
@@ -715,6 +755,7 @@ const fn hidden(slot: &WebSlot) -> WebLayer {
 		wheel: !offstage,
 		scrollbars: true,
 		isolated: slot.isolated,
+		escapes: slot.escapes,
 		frozen: false,
 		offstage,
 		holes: 0..0,
@@ -911,6 +952,37 @@ mod tests {
 		assert!(derive(&mut doc).0[0].isolated);
 		doc.set_web_isolated(page, false);
 		assert!(!derive(&mut doc).0[0].isolated);
+	}
+
+	#[test]
+	fn a_page_that_leaves_escape_to_the_app_says_so_on_its_layer() {
+		let (mut doc, _, page) = scene("width:100px;height:100px");
+		assert!(!derive(&mut doc).0[0].escapes, "a page gets every plain key by default");
+		doc.set_web_escapes(page, true);
+		assert!(derive(&mut doc).0[0].escapes);
+	}
+
+	#[test]
+	fn a_still_handed_over_outlives_its_web_view() {
+		let (mut doc, _, page) = scene("width:100px;height:100px");
+		let image = |doc: &mut Document| {
+			doc.add_image(stencil_ui::gfx::ImageData {
+				width:  1,
+				height: 1,
+				format: stencil_ui::gfx::ImageFormat::Rgba8Premul,
+				bytes:  vec![0; 4],
+			})
+		};
+		let kept = image(&mut doc);
+		assert!(take_in(&mut doc, page, &WebEvent::Snapshot { key: kept, size: [1, 1] }));
+		assert_eq!(doc.take_web_still(page), Some((kept, [1, 1])));
+		assert_eq!(doc.take_web_still(page), None, "the slot forgot it");
+		let dropped = image(&mut doc);
+		assert!(take_in(&mut doc, page, &WebEvent::Snapshot { key: dropped, size: [1, 1] }));
+		doc.unembed_web(page);
+		let live = |doc: &Document, key| doc.images.get(&key).is_some_and(|e| e.size != [0, 0]);
+		assert!(live(&doc, kept), "the taker's to remove");
+		assert!(!live(&doc, dropped), "a still left with the slot goes with it");
 	}
 
 	#[test]

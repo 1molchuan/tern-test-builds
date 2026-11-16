@@ -161,6 +161,7 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("surface-suggestions.css", "../styles/suggestions.css"),
 	sheet!("surface-switch.css", "../styles/switch.css"),
 	sheet!("surface-trace.css", "../styles/trace.css"),
+	sheet!("surface-web.css", "../styles/web.css"),
 	sheet!("omp.css", "../styles/omp.css"),
 	sheet!("omp-pickers.css", "../styles/omp-pickers.css"),
 	sheet!("omp-prefs.css", "../styles/omp-prefs.css"),

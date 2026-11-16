@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - Markdown draws HTML `<img>` tags as pictures, sized by their `width` and `height`, such as a README's `<img width="200">` or an image an agent shows in its reply
+- **Live web pages in chats**: a page omp shows with an `<iframe>` is a real page in the transcript. Click it to scroll, type and follow links, Esc goes back to the chat; left alone for half a minute it rests as a picture until clicked
 
 #### Linux
 

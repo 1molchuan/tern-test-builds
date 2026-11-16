@@ -779,6 +779,20 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 		}
 		return;
 	}
+	// A web page in the focused chat has the keyboard (a click into it):
+	// Escape hands it back to the chat, and no other key that reaches the
+	// window is the program's or the composer's. Chords go on unprevented,
+	// to the menu bar and the page (⌘C copies in the page).
+	if super::surface::web_focused(app) {
+		if matches!(key, Key::Escape) && press.mods == Modifiers::default() {
+			super::surface::leave_web(app);
+		}
+		if !ev.mods.primary && !ev.mods.secondary {
+			ev.prevent();
+			ev.stop();
+		}
+		return;
+	}
 	// omp's way back from a subagent (Esc, ←← on an empty draft), taken
 	// here so it never depends on the keys reaching omp as it reads them.
 	if super::surface::leave_agent(app, &press, ev.time) {

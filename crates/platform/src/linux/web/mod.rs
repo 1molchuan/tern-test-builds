@@ -905,6 +905,16 @@ impl WebViews {
 		self.focused.get().is_some() && !self.menu.get()
 	}
 
+	/// Whether the app gets a plain Escape before the focused page
+	/// ([`WebViewLook::escapes`]); `false` without one.
+	pub fn escapes(&self) -> bool {
+		self
+			.focused
+			.get()
+			.and_then(|id| self.find(id))
+			.is_some_and(|web| web.present.borrow().look().escapes)
+	}
+
 	/// A context menu the app draws in the window shows (`true`) or no
 	/// longer does. While it shows, the keyboard, presses, motion and the
 	/// wheel over the pages go to the app as a native menu's grab would
