@@ -15,33 +15,34 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Plugins: `tern.sha256(data)` hashes binary data, such as a file `tern.fs.read` returns
+- Plugins: `tern.sha256(data)` hashes binary data
 
 #### Carly
 
-- Carly can look at images on disk, such as the attachments a plugin exports
+- Carly can look at images on disk
 
 #### macOS
 
-- **macOS permissions guide**: Local Network, Full Disk Access and Developer Tools for Tern and Tern Daemon, which runs your programs; drag both into System Settings and see which hold Full Disk Access. It opens once by itself, then from Set up macOS permissions in the palette or Settings › General
+- **macOS permissions guide**: grant Tern and Tern Daemon Local Network, Full Disk Access and Developer Tools in one place (Set up macOS permissions in the palette, or Settings › General)
 
 ### Changed
 
-- The widget bar's CPU, memory, GPU, disk, network and load widgets and their cards show the remote host of the pane you're in, named in their tooltips (the host needs this version of Tern)
-- Plugins: a `code` block's `nums` draw no `…` row between two `accent` marks, so search hits without context read as one list
-- Tern-managed ABKit takes over the engine a newer omp installed, and deletes omp's copies once nothing runs from them
+- Widget bar meters show the remote host of the pane you're in (the host needs this version of Tern)
+- The tab bar of see-through windows is see-through again, as before 0.9.19
+- Tern-managed ABKit takes over the copy a newer omp installs
+- Plugins: a `code` block draws no `…` row between two `accent` lines
 
 #### omp & agent chats
 
-- Grep results without context list their matching lines together, without a `…` row between each
+- Grep results without context no longer show a `…` row between matches
 
 ### Fixed
 
 #### omp & agent chats
 
-- A browser an agent opened and sent to a page no longer stays blank on `about:blank` instead of loading it
-- An agent's tab icon no longer turns plain when you're in its pane once it finishes or fails: it stays green or red until its next turn
-- The Models sheet's providers column and category tabs now scroll along as ↑/↓ and ⌥←/→ (Alt+←/→) move past their edge
+- A browser an agent opens no longer stays blank instead of loading its page
+- An agent's tab icon no longer loses its green or red while you're in its pane
+- The Models sheet keeps the selected provider and category tab in view
 
 ## 0.9.21
 
