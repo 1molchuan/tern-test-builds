@@ -17,11 +17,13 @@ versions (`src/changelog.rs`).
 
 - Clicking the file a git block's diff already shows closes the diff, back to the commit list
 
+### Fixed
+
 - The "Changed on disk" bar no longer appears without a real conflict, such as when the file on disk already matches your text or after a reconnect
 
-### Removed
+#### omp & agent chats
 
-- The git diff's "One change at a time" view (its toolbar button and `V`): a diff always shows all its changes one after another
+- The `/` and `@` suggestions list no longer stays on screen after you click into another pane or switch to another app
 
 ### Removed
 

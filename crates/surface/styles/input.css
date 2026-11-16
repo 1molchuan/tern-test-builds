@@ -849,7 +849,11 @@
 .sf-ov-card.above {
 	transform-origin: 0 100%;
 }
-.sf-ov-card.lost {
+/* lost anchors hide their card; so does a pane's or the window's unfocus a completion's (it serves
+   the editor being typed in; the phone's strip stays docked above the folded composer) */
+.sf-ov-card.lost,
+.sf-unfocused .sf-overlay.at-caret:not(.ph-strip) .sf-ov-card,
+.sf-blurred .sf-overlay.at-caret:not(.ph-strip) .sf-ov-card {
 	visibility: hidden;
 }
 .sf-ov-head {

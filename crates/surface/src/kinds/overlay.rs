@@ -12,8 +12,10 @@
 //! `{node, side}` beside that node's element and `{caret}` at an editor's
 //! caret are placed by [`fit`] after every sync (the anchor may move),
 //! flipping to the other side when that has more room and clamped inside
-//! the layer ([`place`]). `size` is `sm`/`md`/`lg` widths or `full`, a
-//! sheet covering the layer.
+//! the layer ([`place`]). A caret-anchored card hides while its pane or
+//! window is unfocused (`.sf-unfocused`, `.sf-blurred`; the phone's strip
+//! stays): it serves the editor being typed in. `size` is `sm`/`md`/`lg`
+//! widths or `full`, a sheet covering the layer.
 //!
 //! `side` docks the card to an edge of the layer instead (it wins over
 //! `anchor`): `right` and `left` are full-height edge sheets, `bottom` a

@@ -4602,6 +4602,56 @@ fn an_unfocused_composer_folds_unless_the_host_keeps_it_open() {
 }
 
 #[test]
+fn a_completion_waits_out_its_pane_or_window_unfocus() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "ed", "k": "editor", "p": {"text": "@lib", "cursor": 4}},
+			]},
+		]}],
+		["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "ac", "layer", null, {"id": "ac", "k": "overlay",
+			"p": {"anchor": {"caret": "ed"}, "role": "omp.autocomplete"},
+			"c": [{"id": "ac.t", "k": "text", "p": {"text": "libfreeform/"}}]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let shown = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let ac = pane.el("ac").expect("overlay drawn");
+		let card = ui
+			.children(ac)
+			.iter()
+			.copied()
+			.find(|&c| ui.has_class(c, "sf-ov-card"))
+			.expect("the card");
+		ui.node(card)
+			.style()
+			.computed
+			.is(Property::Visibility, Keyword::Visible)
+	};
+	assert!(shown(&pane), "typed in, the list shows at the caret");
+	// Whether or not the composer folds, an unfocused pane's list hides.
+	for fold in [true, false] {
+		pane.fold = fold;
+		pane.focused = false;
+		pane.sync();
+		assert!(!shown(&pane), "unfocused (fold {fold}), the list hides");
+		pane.focused = true;
+		pane.sync();
+		assert!(shown(&pane), "focused again (fold {fold}), the list is back");
+	}
+	// Another app in front: the composer stays open, the list hides.
+	pane.window = false;
+	pane.sync();
+	assert!(!shown(&pane), "the window blurred, the list hides");
+	pane.window = true;
+	pane.sync();
+	assert!(shown(&pane), "the window back in front, the list is back");
+}
+
+#[test]
 fn the_composer_bar_names_the_place_before_omps_facts() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
