@@ -1219,8 +1219,9 @@ fn stage_button(
 }
 
 /// Opens `request` of the sheet's repository. In a block on it, in its
-/// diff surface. From the Changes tab or a linked worktree's sheet in
-/// another repository's block: in the diff surface of the tab's git block
+/// diff surface (closed instead when it already shows it). From the
+/// Changes tab or a linked worktree's sheet in another repository's block:
+/// in the diff surface of the tab's git block
 /// on that repository (the working tree selected, so no commit's inspector
 /// stays beside it), else the worktree file glimpsed, its gutter showing
 /// the change; a file no longer on disk has no file block to show it, so
@@ -1268,6 +1269,21 @@ fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 			return;
 		}
 		app.session.repos.with(&root, |repo, _| repo.select_wip());
+	}
+	// The file already open in this block: a second click closes it, back
+	// to the commit list (a review keeps its diff).
+	let shown = own
+		&& !matches!(sheet, Sheet::Block(id) if git::review::is(app, id))
+		&& app
+			.session
+			.repos
+			.get(&root)
+			.and_then(|r| r.open.as_ref())
+			.is_some_and(|o| o.request.path == request.path && o.request.scope == request.scope);
+	if shown {
+		app.session.repos.with(&root, |repo, _| repo.close_file());
+		app.render();
+		return;
 	}
 	app.session
 		.repos
