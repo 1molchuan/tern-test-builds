@@ -150,6 +150,10 @@ impl Daemon {
 				);
 				// The new image starts its own build's.
 				self.tray.stop();
+				// `exec` ends the log's writer thread with the lines it has
+				// not written yet (up to a second's): this image's last ones
+				// go out first.
+				stencil_trace::flush();
 				let error = Command::new(exe)
 					.arg("daemon")
 					.arg("--socket")
