@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.22
+
 ### Added
 
 - Plugins: `tern.sha256(data)` hashes binary data
