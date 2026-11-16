@@ -203,9 +203,8 @@ impl WebViews {
 		!self.retired.borrow().is_empty()
 	}
 
-	/// Adds a web view loading `url` at `rect` to `shared`'s window.
-	pub fn create(&self, shared: &Rc<Shared>, url: &str, rect: Rect64) -> WebViewId {
-		let id = WebViewId::next();
+	/// Adds web view `id` loading `url` at `rect` to `shared`'s window.
+	pub fn create(&self, id: WebViewId, shared: &Rc<Shared>, url: &str, rect: Rect64) {
 		let frame = frame_window(shared.hwnd());
 		self.views.borrow_mut().push(Entry {
 			id,
@@ -238,7 +237,6 @@ impl WebViews {
 				report(&Rc::downgrade(shared), id, WebViewEvent::Failed(error));
 			},
 		}
-		id
 	}
 
 	/// Places every web view again for a new DPI.
@@ -325,6 +323,21 @@ impl WebViews {
 					);
 				}
 			}
+		}
+	}
+
+	/// Stacks web view `id`'s container right below `above` (null: on top):
+	/// where a view the WPE engine drew stood
+	/// ([`wpe::Views::recover`](super::wpe::Views::recover)).
+	pub fn restack(&self, id: WebViewId, above: windows_sys::Win32::Foundation::HWND) {
+		let views = self.views.borrow();
+		let Some(entry) = views.iter().find(|e| e.id == id) else {
+			return;
+		};
+		let after = if above.is_null() { HWND_TOP } else { above };
+		// SAFETY: this thread's own child window; only its z-order changes.
+		unsafe {
+			SetWindowPos(entry.frame, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 		}
 	}
 

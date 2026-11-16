@@ -69,9 +69,10 @@ const SEND_TIMED_OUT: Kern = 0x1000_0004;
 /// `MACH_RCV_TOO_LARGE`: a message longer than the buffer, which the kernel
 /// destroyed.
 const RECEIVE_TOO_LARGE: Kern = 0x1000_4004;
-/// `MACH_RCV_INVALID_NAME` and `MACH_RCV_PORT_DIED`: the port was closed
-/// ([`close`]) before the receive, or while it waited.
-const RECEIVE_CLOSED: [Kern; 2] = [0x1000_4002, 0x1000_4005];
+/// `MACH_RCV_INVALID_NAME`, `MACH_RCV_PORT_DIED` and
+/// `MACH_RCV_PORT_CHANGED`: the port was closed ([`close`]) before the
+/// receive, or while it waited.
+const RECEIVE_CLOSED: [Kern; 3] = [0x1000_4002, 0x1000_4005, 0x1000_4006];
 /// `MACH_PORT_RIGHT_RECEIVE`.
 const RIGHT_RECEIVE: u32 = 1;
 /// How long (ms) [`released`] waits for room in the host's queue: the host

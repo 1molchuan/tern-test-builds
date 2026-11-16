@@ -2276,6 +2276,15 @@ impl StencilView {
 			iv.queued.borrow_mut().push(Queued::Event(event));
 			return false;
 		};
+		// A page its WPE engine failed opens again, or moves to WKWebView:
+		// the app never hears of it.
+		#[cfg(feature = "webview")]
+		if let Event::WebView { id, event: crate::WebViewEvent::Failed(_) } = &event
+			&& client.host.recover_webview(*id)
+		{
+			self.restore_client(client);
+			return true;
+		}
 		// A drag query's answer (`Host::set_drop_operation`) is only taken
 		// while the app handles it; queued queries answer when delivered, and
 		// AppKit meanwhile gets the drag's previous answer.

@@ -13,11 +13,17 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### Windows
+
+- Web pages run in ABKit's own process, as on macOS: an older ABKit keeps running them inside Tern, and when ABKit can't run at all they use the built-in WebView2
+
 ### Fixed
 
 #### macOS
 
-- Web pages no longer stay on “The web engine's host process ended” until Tern restarts, after ABKit updates or crashes: reload the page
+- Web pages no longer stop at “The web engine's host process ended” after ABKit updates or crashes, and use macOS's own engine when ABKit can't run at all
 
 ## 0.9.22
 

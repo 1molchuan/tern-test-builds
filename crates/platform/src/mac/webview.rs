@@ -1178,18 +1178,18 @@ impl WebViews {
 		self.entry(id).map(|e| &*e.web)
 	}
 
-	/// Embeds a web view loading `url` at `rect` in `view`, in front of the
-	/// others, its data kept in `store`, loading through `proxy` when given
-	/// ([`webstore::for_view`]).
+	/// Embeds web view `id` loading `url` at `rect` in `view`, in front of
+	/// the others, its data kept in `store`, loading through `proxy` when
+	/// given ([`webstore::for_view`]).
 	pub fn create(
 		&mut self,
+		id: WebViewId,
 		view: &StencilView,
 		url: &str,
 		rect: Rect64,
 		store: WebStore<'_>,
 		proxy: Option<WebProxy<'_>>,
-	) -> WebViewId {
-		let id = WebViewId::next();
+	) {
 		let frame = WebFrame::open(view);
 		let tilt = NSView::initWithFrame(view.mtm().alloc(), NSRect::ZERO);
 		tilt.setWantsLayer(true);
@@ -1234,7 +1234,6 @@ impl WebViews {
 			loading = !url.is_empty(),
 			"web view created"
 		);
-		id
 	}
 
 	/// Moves web view `id` to `rect` and, with `look`, restyles it. Both go
@@ -1274,6 +1273,19 @@ impl WebViews {
 		for entry in &self.0 {
 			let at = order.iter().position(|id| *id == entry.web.ivars().id);
 			entry.frame.ivars().rank.set(at.map_or_default(|at| at + 1));
+		}
+		// SAFETY: the comparator only reads ranks of the view's own subviews.
+		unsafe { view.sortSubviewsUsingFunction_context(by_rank, std::ptr::null_mut()) };
+	}
+
+	/// Stacks web view `id` at `rank` among `view`'s web views ([`order`]'s
+	/// ranks): where a view the WPE engine drew stood
+	/// ([`wpe::Views::recover`](super::wpe::Views::recover)).
+	///
+	/// [`order`]: Self::order
+	pub fn restack(&self, view: &StencilView, id: WebViewId, rank: usize) {
+		if let Some(entry) = self.entry(id) {
+			entry.frame.ivars().rank.set(rank);
 		}
 		// SAFETY: the comparator only reads ranks of the view's own subviews.
 		unsafe { view.sortSubviewsUsingFunction_context(by_rank, std::ptr::null_mut()) };

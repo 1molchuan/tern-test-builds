@@ -97,8 +97,9 @@ pub struct Host {
 	/// The app's web views.
 	#[cfg(feature = "webview")]
 	webviews: WebViews,
-	/// The app's web views while the process draws them with WPE WebKit
-	/// ([`wpe::enabled`]) instead: `webviews` then stays empty.
+	/// The app's web views WPE WebKit draws ([`wpe::enabled`] when they were
+	/// made, until ABKit fails them: [`Host::recover_webview`]); the others
+	/// are in `webviews`.
 	#[cfg(feature = "webview")]
 	wpe:      wpe::Views,
 }
@@ -1119,7 +1120,9 @@ impl Host {
 	/// and a store one of its profiles; it loads every page directly. With
 	/// `STENCIL_WEBKIT=wpe` the engine runs in this process, its stores
 	/// directories of the app's own as on Linux; any other value keeps
-	/// `WKWebView`.
+	/// `WKWebView`. A web view whose page WPE WebKit cannot serve (no engine
+	/// loads, ABKit was given up) becomes a `WKWebView` after all
+	/// ([`recover_webview`](Self::recover_webview)).
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
@@ -1128,24 +1131,51 @@ impl Host {
 		store: crate::WebStore<'_>,
 		proxy: Option<crate::WebProxy<'_>>,
 	) -> WebViewId {
+		let id = WebViewId::next();
 		if wpe::enabled() {
-			return self.wpe.create(&self.view, url, rect.into(), store, proxy);
+			self
+				.wpe
+				.create(id, &self.view, url, rect.into(), store, proxy);
+		} else {
+			self
+				.webviews
+				.create(id, &self.view, url, rect.into(), store, proxy);
 		}
-		self
-			.webviews
-			.create(&self.view, url, rect.into(), store, proxy)
+		id
+	}
+
+	/// Recovers web view `id` from a failure of its page that was WPE
+	/// WebKit's, not the page's ([`wpe::Views::recover`]): the page opens
+	/// again in a new `ABHost`, or the view becomes a `WKWebView` loading
+	/// its address, placed, styled, shown and stacked as it was. Whether it
+	/// did: the failure is then not the app's to hear (the view's
+	/// [`dispatch`](StencilView::dispatch) drops it).
+	#[cfg(feature = "webview")]
+	pub(crate) fn recover_webview(&mut self, id: WebViewId) -> bool {
+		let Some(recovery) = self.wpe.recover(id) else {
+			return false;
+		};
+		if let wpe::Recovery::Moved(moved) = recovery {
+			let webviews = &mut self.webviews;
+			webviews.create(id, &self.view, &moved.url, moved.rect, moved.store(), moved.proxy());
+			webviews.update(id, moved.rect, Some(&moved.look));
+			webviews.restack(&self.view, id, moved.rank);
+			webviews.set_visible(id, moved.visible);
+			if moved.focused {
+				webviews.focus(id, true);
+			}
+		}
+		true
 	}
 
 	/// Erases every cookie, storage and cache entry of `store` (a private
-	/// one: nothing, its data goes with its view); once erased, this
-	/// window's web views keeping their data there reload.
+	/// one: nothing, its data goes with its view), in either engine's
+	/// keeping; once erased, this window's web views keeping their data
+	/// there reload.
 	#[cfg(feature = "webview")]
 	pub fn clear_web_data(&mut self, store: crate::WebStore<'_>) {
-		if wpe::enabled() {
-			self.wpe.clear(store);
-		} else {
-			self.webviews.clear(store, self.view.mtm());
-		}
+		self.wpe.clear(store);
+		self.webviews.clear(store, self.view.mtm());
 	}
 
 	/// Runs `op` on web view `id`'s page ([`WebCall`](crate::WebCall)); the
@@ -1158,7 +1188,7 @@ impl Host {
 		call: u64,
 		op: crate::WebCall,
 	) -> Option<Result<crate::WebAnswer, String>> {
-		if wpe::enabled() {
+		if self.wpe.has(id) {
 			return self.wpe.call(id, call, op);
 		}
 		self.webviews.call(id, call, op)
@@ -1168,7 +1198,7 @@ impl Host {
 	/// app's view.
 	#[cfg(feature = "webview")]
 	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
-		if wpe::enabled() {
+		if self.wpe.has(id) {
 			self.wpe.set_visible(id, visible);
 		} else {
 			self.webviews.set_visible(id, visible);
@@ -1178,7 +1208,7 @@ impl Host {
 	/// Loads `url` in web view `id`.
 	#[cfg(feature = "webview")]
 	pub fn webview_navigate(&mut self, id: WebViewId, url: &str) {
-		if wpe::enabled() {
+		if self.wpe.has(id) {
 			self.wpe.navigate(id, url);
 		} else {
 			self.webviews.navigate(id, url);
@@ -1188,7 +1218,7 @@ impl Host {
 	/// Moves web view `id` through its history, reloads or stops it.
 	#[cfg(feature = "webview")]
 	pub fn webview_go(&mut self, id: WebViewId, nav: WebNav) {
-		if wpe::enabled() {
+		if self.wpe.has(id) {
 			self.wpe.go(id, nav);
 		} else {
 			self.webviews.go(id, nav);
@@ -1199,7 +1229,7 @@ impl Host {
 	/// responder), or hands it back to the app's view.
 	#[cfg(feature = "webview")]
 	pub fn focus_webview(&mut self, id: WebViewId, focus: bool) {
-		if wpe::enabled() {
+		if self.wpe.has(id) {
 			self.wpe.focus(id, focus);
 		} else {
 			self.webviews.focus(id, focus);
@@ -1209,7 +1239,7 @@ impl Host {
 	/// Removes web view `id`.
 	#[cfg(feature = "webview")]
 	pub fn destroy_webview(&mut self, id: WebViewId) {
-		if wpe::enabled() {
+		if self.wpe.has(id) {
 			self.wpe.destroy(id);
 		} else {
 			self.webviews.destroy(id);
@@ -1228,7 +1258,7 @@ impl Host {
 	/// `CAShapeLayer` mask.
 	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
-		if wpe::enabled() {
+		if self.wpe.has(id) {
 			self.wpe.update(id, rect.into(), look);
 		} else {
 			self.webviews.update(id, rect.into(), look);
@@ -1239,11 +1269,8 @@ impl Host {
 	/// go behind), without taking any out of the window.
 	#[cfg(feature = "webview")]
 	pub fn order_webviews(&mut self, order: &[WebViewId]) {
-		if wpe::enabled() {
-			self.wpe.order(&self.view, order);
-		} else {
-			self.webviews.order(&self.view, order);
-		}
+		self.wpe.order(&self.view, order);
+		self.webviews.order(&self.view, order);
 	}
 
 	/// Takes a still of web view `id`'s page, delivered as
@@ -1252,7 +1279,7 @@ impl Host {
 	/// thread).
 	#[cfg(feature = "webview")]
 	pub fn webview_snapshot(&mut self, id: WebViewId) {
-		if wpe::enabled() {
+		if self.wpe.has(id) {
 			self.wpe.snapshot(id);
 		} else {
 			self.webviews.snapshot(id);
@@ -1265,7 +1292,7 @@ impl Host {
 	/// macOS: `WebKit`'s inspector window, as Safari's Develop menu opens it.
 	#[cfg(feature = "webview")]
 	pub fn inspect_webview(&mut self, id: WebViewId) -> Option<crate::WebInspector> {
-		if wpe::enabled() {
+		if self.wpe.has(id) {
 			return self.wpe.inspect(id);
 		}
 		self.webviews.inspect(id)

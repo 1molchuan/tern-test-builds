@@ -1,14 +1,26 @@
 //! Web views drawn by WPE WebKit ([`crate::webengine`]) instead of
 //! `WebView2`: the engine installed for the user (`~/.o2/lib/abkit`), the
-//! same on every desktop host. An app uses it for all its web views when it
-//! is installed, or when started with `STENCIL_WEBKIT=wpe` ([`enabled`]; any
-//! other value keeps `WebView2`); the calls are
+//! same on every desktop host. An app uses it for its web views when it is
+//! installed, or when started with `STENCIL_WEBKIT=agent` or `=wpe`
+//! ([`enabled`]; any other value keeps `WebView2`); the calls are
 //! [`super::webview::WebViews`]' own.
 //!
-//! A page renders offscreen in its web process and hands each frame over as
-//! shared memory. Its page window (`StencilWebPage`) paints the frames and
-//! takes the page's input: the mouse and the wheel while the pointer is
-//! over it, the keyboard while it has the focus. It is the child of a
+//! By default, and with `STENCIL_WEBKIT=agent`, the engine runs in an
+//! `ABHost.exe` child process ([`agent`]) and each web view is one of its
+//! blocks, whose web process draws straight into the page window. A page
+//! whose host ended opens again in a new host. Once ABKit is given up
+//! ([`agent::verdict`]) the app's pages are another engine's: this
+//! process's when ABKit is merely outdated (its host predates drawing into
+//! windows) and its library loads, else `WebView2`'s. A failed page opens
+//! again there, or its view moves to `WebView2` ([`Views::recover`]); new
+//! ones start there ([`current`]). With `STENCIL_WEBKIT=wpe` the engine
+//! runs in this process.
+//!
+//! A page renders in its web process, which draws into its page window
+//! where it can and else hands each frame over as shared memory. The page
+//! window (`StencilWebPage`) paints those frames and takes the page's
+//! input: the mouse and the wheel while the pointer is over it, the
+//! keyboard while it has the focus. It is the child of a
 //! container of the kind a `WebView2` controller gets ([`frame_window`]),
 //! which carries the look the same way ([`arrange`]): stacking, the clip,
 //! rounded corners and holes as a region; a transformed or translucent page
@@ -25,17 +37,18 @@
 //! The engine's GLib main context runs on the windows' thread without a
 //! loop of its own ([`Pump`]): a helper thread waits on its handles and
 //! timer and posts to a message-only window, whose procedure dispatches
-//! what became ready.
+//! what became ready. The host process's threads post there too
+//! ([`agent::drain`]).
 
 use std::{
-	cell::{Cell, RefCell},
+	cell::{Cell, OnceCell, RefCell},
 	rc::{Rc, Weak},
 	sync::{LazyLock, OnceLock},
 	thread::{self, Thread},
 	time::Duration,
 };
 
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, Wake};
 use windows::core::{PCWSTR, w};
 use windows_sys::Win32::{
 	Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
@@ -55,36 +68,38 @@ use windows_sys::Win32::{
 			TRACKMOUSEEVENT, TrackMouseEvent, VK_F1, VK_F24,
 		},
 		WindowsAndMessaging::{
-			CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
-			GetMessageTime, GetSystemMetrics, GetWindowLongPtrW, HWND_MESSAGE, HWND_TOP, IDC_ARROW,
-			LoadCursorW, MSG, PostMessageW, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE,
-			SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW,
-			SetWindowPos, ShowWindow, WM_APP, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
-			WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-			WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS,
-			WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSW, WS_CHILD,
-			WS_CLIPCHILDREN, WS_VISIBLE,
+			CreateWindowExW, DefWindowProcW, DestroyWindow, GW_HWNDPREV, GWLP_USERDATA, GetClientRect,
+			GetMessageTime, GetSystemMetrics, GetWindow, GetWindowLongPtrW, HTCLIENT, HWND_MESSAGE,
+			HWND_TOP, IDC_ARROW, LoadCursorW, MSG, PostMessageW, RegisterClassW, SM_CXSCREEN,
+			SM_CYSCREEN, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+			SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_APP, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
+			WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
+			WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+			WM_SETCURSOR, WM_SETFOCUS, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
+			WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE,
 		},
 	},
 };
 
 use super::{
-	clipboard, clock,
+	clipboard, clock, cursor,
 	input::{self, KeyMessage},
 	webview::{arrange, frame_window, holds_focus, report},
 	window::Shared,
 };
 #[cfg(feature = "webview-drive")]
-use crate::webengine::{Clipboard, drive};
+use crate::webengine::drive;
 use crate::{
-	ClipboardData, EditCommand, PointerButton, Rect64, WebInspector, WebNav, WebProxy, WebStore,
-	WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
+	ClipboardData, Cursor, EditCommand, PointerButton, Rect64, WebInspector, WebNav, WebProxy,
+	WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
 	webengine::{
-		Effects, Web,
+		self, Clipboard, Effects, Eraser, KeptProxy, KeptStore, Web,
+		agent::{self, Verdict},
 		engine::{self, Buttons, Caps, Clock, Engine, Format, Frame, Input, Shm, Sink, Tick},
 		glib::Glib,
 		keys,
 		pump::Pump,
+		webkit::Report,
 	},
 };
 #[cfg(feature = "webview-drive")]
@@ -96,22 +111,68 @@ const STILL_PATIENCE: u32 = 1000;
 
 /// The page windows' class.
 const PAGE_CLASS: PCWSTR = w!("StencilWebPage");
-/// The pump window's class.
+/// The message window's class.
 const PUMP_CLASS: PCWSTR = w!("StencilWebPump");
-/// Posted to the pump window when the engine's main context may have work.
+/// Posted to the message window when the engine's main context may have
+/// work.
 const WM_PUMP: u32 = WM_APP;
+/// Posted to the message window when the host process's threads heard
+/// something ([`agent::drain`]).
+const WM_DRAIN: u32 = WM_APP + 1;
 /// How far apart (pixels) two presses still count as one multi-click.
 const CLICK_SLOP: i32 = 4;
 
-/// Whether this process draws its web views with WPE WebKit rather than
-/// `WebView2`: as `STENCIL_WEBKIT` said when it started (`wpe`; any other
-/// value `WebView2`), else when WPE WebKit is installed.
-pub fn enabled() -> bool {
-	static ENABLED: LazyLock<bool> = LazyLock::new(|| match std::env::var_os("STENCIL_WEBKIT") {
-		Some(engine) => engine == "wpe",
-		None => crate::webengine::wpe::is_installed(),
+/// What draws this process's web views.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drawn {
+	/// `WebView2`.
+	System,
+	/// WPE WebKit, loaded into this process (`STENCIL_WEBKIT=wpe`, and the
+	/// default where the installed engine has no `ABHost.exe`).
+	Wpe,
+	/// WPE WebKit in an `ABHost.exe` child process (`STENCIL_WEBKIT=agent`,
+	/// and the default where the installed engine has one).
+	Agent,
+}
+
+/// What draws this process's web views: what `STENCIL_WEBKIT` said when it
+/// started (`agent`, `wpe`; any other value `WebView2`), else the installed
+/// engine's host process ([`webengine::wpe::host`]), else the installed
+/// engine, else `WebView2`.
+fn drawn() -> Drawn {
+	static DRAWN: LazyLock<Drawn> = LazyLock::new(|| match std::env::var_os("STENCIL_WEBKIT") {
+		Some(engine) if engine == "wpe" => Drawn::Wpe,
+		Some(engine) if engine == "agent" => Drawn::Agent,
+		Some(_) => Drawn::System,
+		None if webengine::wpe::host().is_some() => Drawn::Agent,
+		None if webengine::wpe::is_installed() => Drawn::Wpe,
+		None => Drawn::System,
 	});
-	*ENABLED
+	*DRAWN
+}
+
+/// What draws new pages now: [`drawn`], except that a host process ABKit
+/// was given up on gives way, to the engine in this process when ABKit is
+/// merely outdated ([`Verdict::Outdated`]) and its library is installed,
+/// else to `WebView2`.
+fn current() -> Drawn {
+	match (drawn(), agent::verdict()) {
+		(Drawn::Agent, Some(Verdict::Outdated)) if webengine::wpe::is_installed() => Drawn::Wpe,
+		(Drawn::Agent, Some(_)) => Drawn::System,
+		(drawn, _) => drawn,
+	}
+}
+
+/// Whether this process draws its new web views with WPE WebKit rather
+/// than `WebView2` ([`current`]).
+pub fn enabled() -> bool {
+	current() != Drawn::System
+}
+
+/// Whether the engine [`enabled`] loads pages through a [`WebProxy`]: the
+/// one in this process does, a host process has no proxy to set.
+pub fn proxies() -> bool {
+	current() == Drawn::Wpe
 }
 
 /// Seconds on the clock of window messages' times (since the system
@@ -123,58 +184,90 @@ pub fn now() -> f64 {
 
 // ---------------------------------------------------------------- GLib
 
+/// This thread's message-only window (an `HWND` as an address), made on
+/// first use: where the engine's helper threads and the host process's post
+/// ([`WM_PUMP`], [`WM_DRAIN`]). `None` when it cannot be made (then their
+/// pages stall).
+fn messages() -> Option<usize> {
+	thread_local! {
+		/// The window, once made (or not).
+		static WINDOW: OnceCell<Option<usize>> = const { OnceCell::new() };
+	}
+	WINDOW.with(|made| {
+		*made.get_or_init(|| {
+			// SAFETY: registering a plain class once, then creating a
+			// message-only window of this thread.
+			let window = unsafe {
+				let instance = GetModuleHandleW(std::ptr::null());
+				let class = WNDCLASSW {
+					lpfnWndProc: Some(pump_proc),
+					hInstance: instance,
+					lpszClassName: PUMP_CLASS.0,
+					..std::mem::zeroed()
+				};
+				RegisterClassW(&raw const class);
+				CreateWindowExW(
+					0,
+					PUMP_CLASS.0,
+					std::ptr::null(),
+					0,
+					0,
+					0,
+					0,
+					0,
+					HWND_MESSAGE,
+					std::ptr::null_mut(),
+					instance,
+					std::ptr::null(),
+				)
+			};
+			if window.is_null() {
+				tracing::error!(
+					error = %std::io::Error::last_os_error(),
+					"cannot create the web engine's message window: its pages stall"
+				);
+				return None;
+			}
+			Some(window.expose_provenance())
+		})
+	})
+}
+
+/// Posts `msg` to message window `window` ([`messages`]), from any thread;
+/// once it is gone the call fails harmlessly.
+fn post(window: usize, msg: u32) {
+	// SAFETY: posting to a window of the main thread, or to none.
+	unsafe { PostMessageW(std::ptr::with_exposed_provenance_mut(window), msg, 0, 0) };
+}
+
 /// Runs `glib`'s main context from this thread's message loop, from the
 /// first call on.
 fn pump(glib: &'static Glib) {
 	thread_local! {
-		/// The pump window exists.
+		/// The pump runs.
 		static STARTED: Cell<bool> = const { Cell::new(false) };
 	}
 	if STARTED.replace(true) {
 		return;
 	}
-	// SAFETY: registering a plain class once, then creating a message-only
-	// window of this thread.
-	let window = unsafe {
-		let instance = GetModuleHandleW(std::ptr::null());
-		let class = WNDCLASSW {
-			lpfnWndProc: Some(pump_proc),
-			hInstance: instance,
-			lpszClassName: PUMP_CLASS.0,
-			..std::mem::zeroed()
-		};
-		RegisterClassW(&raw const class);
-		CreateWindowExW(
-			0,
-			PUMP_CLASS.0,
-			std::ptr::null(),
-			0,
-			0,
-			0,
-			0,
-			0,
-			HWND_MESSAGE,
-			std::ptr::null_mut(),
-			instance,
-			std::ptr::null(),
-		)
-	};
-	if window.is_null() {
-		tracing::error!(
-			error = %std::io::Error::last_os_error(),
-			"cannot create the web engine's pump window: its pages stall"
-		);
-		return;
+	if let Some(window) = messages() {
+		Pump::start(glib, move || post(window, WM_PUMP));
 	}
-	let window = window.expose_provenance();
-	Pump::start(glib, move || {
-		// SAFETY: posting to a window of the main thread; once it is gone the
-		// call fails harmlessly.
-		unsafe { PostMessageW(std::ptr::with_exposed_provenance_mut(window), WM_PUMP, 0, 0) };
-	});
 }
 
-/// The pump window's procedure: [`WM_PUMP`] dispatches the main context.
+/// What the host process's threads call when they heard something: this
+/// thread runs [`agent::drain`] next.
+fn drain_wake() -> Wake {
+	let window = messages();
+	Wake::new(move || {
+		if let Some(window) = window {
+			post(window, WM_DRAIN);
+		}
+	})
+}
+
+/// The message window's procedure: [`WM_PUMP`] dispatches the main
+/// context, [`WM_DRAIN`] what the host process's threads heard.
 unsafe extern "system" fn pump_proc(
 	hwnd: HWND,
 	msg: u32,
@@ -183,6 +276,10 @@ unsafe extern "system" fn pump_proc(
 ) -> LRESULT {
 	if msg == WM_PUMP {
 		Pump::ready();
+		return 0;
+	}
+	if msg == WM_DRAIN {
+		agent::drain();
 		return 0;
 	}
 	// SAFETY: the default handling of this window's own message.
@@ -393,6 +490,8 @@ struct PageState {
 	press:   Cell<Press>,
 	/// The frame shown.
 	frame:   RefCell<Option<Bitmap>>,
+	/// The cursor over the page (a host process's page reports it).
+	cursor:  Cell<Cursor>,
 }
 
 /// A hidden-until-placed page window in container `frame`, painting and
@@ -496,6 +595,10 @@ impl PageState {
 		match msg {
 			// Every pixel is a frame's.
 			WM_ERASEBKGND => Some(1),
+			WM_SETCURSOR if (lparam & 0xffff) as u32 == HTCLIENT => {
+				cursor::set_system(self.cursor.get());
+				Some(1)
+			},
 			WM_PAINT => {
 				self.paint(hwnd);
 				Some(0)
@@ -767,10 +870,32 @@ impl PageState {
 	/// WebKit's `PasteAsPlainText` instead of the key). What a copy or cut
 	/// puts on the engine's clipboard goes on the system's too.
 	fn clipboard(&self, web: &Web, command: EditCommand, plain: bool) -> bool {
-		let (Some(engine), Some(shared)) = (Engine::loaded(), self.shared.upgrade()) else {
+		let Some(shared) = self.shared.upgrade() else {
 			return false;
 		};
 		let owner = shared.hwnd();
+		// A host process's page runs the command itself, with the system
+		// clipboard: the key is used up.
+		let hosted = Cell::new(false);
+		web.with_page(|page| {
+			let engine::Page::Agent(page) = page else {
+				return;
+			};
+			let edit = match command {
+				EditCommand::Copy => agent::Edit::Copy,
+				EditCommand::Cut => agent::Edit::Cut,
+				EditCommand::Paste => agent::Edit::Paste,
+				_ => return,
+			};
+			page.edit(edit, Rc::new(Pasteboard(owner)));
+			hosted.set(true);
+		});
+		if hosted.get() {
+			return true;
+		}
+		let Some(engine) = Engine::loaded() else {
+			return false;
+		};
 		let mut used = false;
 		web.with_page(|page| match (command, page.view()) {
 			(EditCommand::Paste, view) => {
@@ -797,11 +922,10 @@ impl PageState {
 
 // --------------------------------------------------------------- views
 
-/// The system clipboard, for a driven page's Edit commands.
-#[cfg(feature = "webview-drive")]
+/// The system clipboard, for a driven page's Edit commands and a host
+/// process's.
 struct Pasteboard(HWND);
 
-#[cfg(feature = "webview-drive")]
 impl Clipboard for Pasteboard {
 	fn read(&self) -> ClipboardData {
 		clipboard::read(self.0)
@@ -815,19 +939,54 @@ impl Clipboard for Pasteboard {
 /// One embedded web view.
 struct Entry {
 	/// Its page and where it shows.
-	web:    Rc<Web>,
+	web:     Rc<Web>,
 	/// The container: shows the part of the page its clip leaves, shaped to
 	/// its corners minus its holes.
-	frame:  HWND,
+	frame:   HWND,
 	/// The page window, at the page's box in `frame`.
-	page:   HWND,
+	page:    HWND,
 	/// How it shows.
-	look:   WebViewLook,
+	look:    WebViewLook,
 	/// `frame` has a region.
-	shaped: bool,
+	shaped:  bool,
 	/// Focus was asked for and has not landed: the page is not shown (a
 	/// hidden window takes no focus).
-	focus:  bool,
+	focus:   bool,
+	/// The address the page shows, else the one it was last asked to
+	/// load: where a page opened again loads ([`Entry::reopen`]).
+	address: Rc<RefCell<String>>,
+	/// The store its page keeps its data in (a proxied one's own).
+	store:   KeptStore,
+	/// The proxy its page loads through.
+	proxy:   Option<KeptProxy>,
+}
+
+/// What became of a web view whose engine failed its page
+/// ([`Views::recover`]).
+pub enum Recovery {
+	/// Its page opened again, in a new host or in this process, loading
+	/// its address.
+	Reopened,
+	/// It left for `WebView2`, to be made again there.
+	Moved(Box<Moved>),
+}
+
+/// A web view leaving for `WebView2` ([`Views::recover`]): what it is made
+/// again with, and how it showed.
+pub struct Moved {
+	/// The address it loads.
+	pub url:     String,
+	/// Its rectangle (points).
+	pub rect:    Rect64,
+	/// How it showed.
+	pub look:    WebViewLook,
+	/// Shown by the app.
+	pub visible: bool,
+	/// It had the keyboard.
+	pub focused: bool,
+	/// The sibling window right above its container (null: it was on top),
+	/// to stack the new one where it stood.
+	pub above:   HWND,
 }
 
 impl Entry {
@@ -835,6 +994,47 @@ impl Entry {
 	/// take (untransformed, opaque).
 	fn shown(&self) -> bool {
 		self.web.visible.get() && self.look.transform.is_none() && self.look.alpha >= 1.0
+	}
+
+	/// Whether its page failed for its engine's sake, not the page's: none
+	/// opened (no engine loaded, no host started), or its host ended. Not
+	/// while something holds the page.
+	fn engine_failed(&self) -> bool {
+		self
+			.web
+			.page
+			.try_borrow_mut()
+			.is_ok_and(|page| match page.as_ref() {
+				None => true,
+				Some(engine::Page::Agent(page)) => page.ended(),
+				Some(_) => false,
+			})
+	}
+
+	/// Opens a page in place of the one that failed, with the engine that
+	/// draws new pages now ([`current`]): a new host, or the engine in this
+	/// process. Laid out, shown and focused as the view is, it loads its
+	/// address.
+	///
+	/// # Errors
+	/// No host starts, or the engine does not load.
+	fn reopen(&self) -> Result<(), String> {
+		let proxy = self.proxy.as_ref().map(KeptProxy::get);
+		let page = open(&self.web, &self.address, self.store.get(), proxy)?;
+		tracing::debug!(id = self.web.id.0, hosted = !page.is_wpe(), "web page reopened");
+		let (width, height, scale) = self.web.layout.get();
+		if width > 0 {
+			page.resize(width, height, scale);
+		}
+		page.set_visible(self.shown());
+		page.set_focused(self.web.focused.get());
+		drop(self.web.page.replace(Some(page)));
+		present_directly(&self.web);
+		let url = self.address.borrow().clone();
+		if !url.is_empty() {
+			self.web.with_page(|page| page.load(&url));
+		}
+		Ok(())
 	}
 
 	/// Places the container and the page window in it for the page's
@@ -890,24 +1090,29 @@ impl Views {
 			.map(|entry| Rc::clone(&entry.web))
 	}
 
-	/// Embeds a web view loading `url` at `rect` in `shared`'s window, in
-	/// front of the others, its data kept in `store` (through `proxy`: in
-	/// the store of the proxy's realm beside it); a page that cannot exist
-	/// reports why ([`WebViewEvent::Failed`]).
+	/// Whether web view `id` is one of these.
+	pub fn has(&self, id: WebViewId) -> bool {
+		self.0.borrow().iter().any(|entry| entry.web.id == id)
+	}
+
+	/// Embeds web view `id` loading `url` at `rect` in `shared`'s window,
+	/// in front of the others, its data kept in `store` (through `proxy`:
+	/// in the store of the proxy's realm beside it); a page that cannot
+	/// exist reports why ([`WebViewEvent::Failed`]).
 	pub fn create(
 		&self,
+		id: WebViewId,
 		shared: &Rc<Shared>,
 		url: &str,
 		rect: Rect64,
 		store: WebStore<'_>,
 		proxy: Option<WebProxy<'_>>,
-	) -> WebViewId {
+	) {
 		let proxied = proxy.and_then(|proxy| engine::proxied_name(store, proxy));
 		let (store, family) = match &proxied {
 			Some(name) => (WebStore::Named(name), engine::store_dir(store)),
 			None => (store, None),
 		};
-		let id = WebViewId::next();
 		let window = Rc::downgrade(shared);
 		let frame = frame_window(shared.hwnd());
 		let state = Rc::new(PageState {
@@ -918,6 +1123,7 @@ impl Views {
 			hovered: Cell::new(false),
 			press: Cell::default(),
 			frame: RefCell::new(None),
+			cursor: Cell::new(Cursor::Default),
 		});
 		let page = page_window(frame, &state);
 		let web = Rc::new(Web {
@@ -941,6 +1147,7 @@ impl Views {
 		});
 		state.web.replace(Rc::downgrade(&web));
 		let scale = shared.scale.get();
+		let address = Rc::new(RefCell::new(url.to_owned()));
 		let mut entry = Entry {
 			web: Rc::clone(&web),
 			frame,
@@ -948,53 +1155,68 @@ impl Views {
 			look: WebViewLook::default(),
 			shaped: false,
 			focus: false,
+			address: Rc::clone(&address),
+			store: KeptStore::of(store),
+			proxy: proxy.map(KeptProxy::of),
 		};
 		entry.arrange(scale);
 		entry.show();
 		self.0.borrow_mut().push(entry);
-		let engine = match Engine::get(Caps { clock: Some(display_clock()) }) {
-			Ok(engine) => engine,
-			Err(why) => {
-				tracing::debug!("web view created without an engine");
-				report(&window, id, WebViewEvent::Failed(why));
-				return id;
-			},
-		};
-		pump(engine.glib());
-		let events = {
-			let window = window.clone();
-			Box::new(move |event| report(&window, id, event))
-		};
-		let page = match engine.page(store, proxy, events, sink(&web)) {
+		let page = match open(&web, &address, store, proxy) {
 			Ok(page) => page,
 			Err(why) => {
 				tracing::warn!(error = %why, "cannot create a web page");
 				report(&window, id, WebViewEvent::Failed(why));
-				return id;
+				return;
 			},
 		};
 		tracing::debug!(id = id.0, store = store.kind(), "web view created");
 		web.page.replace(Some(page));
-		// The engine presents into the page window itself where it can, and
-		// hands frames over only while they are grabbed.
-		let window = web.present.borrow().window.addr();
-		let presents = Cell::new(false);
-		web.with_page(|page| presents.set(page.present_into(Some(window))));
-		if presents.get() {
-			let page = Rc::downgrade(&web);
-			web.present.borrow_mut().direct = Some(Box::new(move |on| {
-				if let Some(web) = page.upgrade() {
-					web.with_page(|page| {
-						page.present_into(on.then_some(window));
-					});
-				}
-			}));
-		}
+		present_directly(&web);
 		web.relayout(&WebViewLook::default(), scale);
 		if !url.is_empty() {
 			web.with_page(|page| page.load(url));
 		}
-		id
+	}
+
+	/// Recovers web view `id` after its page reported a failure, when the
+	/// failure was its engine's ([`Entry::engine_failed`]): the page opens
+	/// again with the engine that draws new pages now ([`current`]: a new
+	/// host, or, ABKit being outdated, the engine in this process), else
+	/// the view leaves for `WebView2` (its window giving `shared` back the
+	/// focus it held). `None` for any other failure (a page that did not
+	/// load), which is the app's to hear.
+	pub fn recover(&self, shared: &Shared, id: WebViewId) -> Option<Recovery> {
+		let mut views = self.0.try_borrow_mut().ok()?;
+		let at = views.iter().position(|entry| entry.web.id == id)?;
+		if !views[at].engine_failed() {
+			return None;
+		}
+		if current() != Drawn::System {
+			match views[at].reopen() {
+				Ok(()) => return Some(Recovery::Reopened),
+				Err(why) => tracing::warn!(error = %why, "cannot reopen a web page"),
+			}
+		}
+		let entry = views.remove(at);
+		drop(views);
+		let focused = entry.web.focused.get();
+		if holds_focus(entry.frame) {
+			shared.take_focus_back();
+		}
+		// SAFETY: a plain query of this thread's own child window.
+		let above = unsafe { GetWindow(entry.frame, GW_HWNDPREV) };
+		close(&entry);
+		tracing::info!(id = id.0, "a web view moves to WebView2");
+		let rect = entry.web.present.borrow().page();
+		Some(Recovery::Moved(Box::new(Moved {
+			url: entry.address.take(),
+			rect,
+			look: entry.look,
+			visible: entry.web.visible.get(),
+			focused,
+			above,
+		})))
 	}
 
 	/// Places every web view again for a new DPI.
@@ -1203,11 +1425,15 @@ impl Views {
 	/// data there. Before any page loaded the engine, the store's
 	/// directories are removed.
 	pub fn clear(&self, store: WebStore<'_>) {
+		if drawn() == Drawn::System {
+			return;
+		}
 		let Some(dir) = engine::store_dir(store) else {
 			return;
 		};
-		let Some(engine) = Engine::loaded() else {
-			engine::remove_store(&dir);
+		let hosted = current() == Drawn::Agent;
+		let Some(eraser) = Eraser::running(hosted) else {
+			Eraser::remove(hosted, &dir);
 			return;
 		};
 		let webs: Vec<Rc<Web>> = self
@@ -1233,7 +1459,7 @@ impl Views {
 				.map(Rc::downgrade)
 				.collect();
 			tracing::debug!(pages = pages.len(), "erasing website data");
-			engine.clear(&dir, move || {
+			eraser.clear(&dir, move || {
 				for web in pages.iter().filter_map(Weak::upgrade) {
 					web.with_page(|page| page.go(WebNav::Reload));
 				}
@@ -1254,6 +1480,12 @@ impl Views {
 		let Some(web) = self.web(id) else {
 			return Some(Err(format!("no web view {}", id.0)));
 		};
+		// A host process's page is the host's to drive.
+		if let Ok(page) = web.page.try_borrow()
+			&& let Some(engine::Page::Agent(page)) = page.as_ref()
+		{
+			return page.call(call, op, Rc::new(Pasteboard(shared.hwnd())));
+		}
 		let Some(engine) = Engine::loaded() else {
 			return Some(Err(String::from("the page did not load: no web engine")));
 		};
@@ -1297,6 +1529,96 @@ impl Views {
 			close(entry);
 		}
 	}
+}
+
+/// A page for `web` keeping its data in `store` and loading through
+/// `proxy` when given, reporting to its window and the address it shows to
+/// `address`: the engine's in this process (loaded, and its main context
+/// pumped, with the first), or a block of the host process
+/// ([`open_hosted`]).
+fn open(
+	web: &Rc<Web>,
+	address: &Rc<RefCell<String>>,
+	store: WebStore<'_>,
+	proxy: Option<WebProxy<'_>>,
+) -> Result<engine::Page, String> {
+	if current() == Drawn::Agent {
+		if proxy.is_some() {
+			tracing::warn!("ABHost cannot proxy a page; it loads directly");
+		}
+		return open_hosted(web, address);
+	}
+	let engine = Engine::get(Caps { clock: Some(display_clock()) })?;
+	pump(engine.glib());
+	let window = web.present.borrow().state.shared.clone();
+	engine.page(store, proxy, reporter(&window, web.id, address), sink(web))
+}
+
+/// A block of the host process for `web`, keeping its data in `web`'s
+/// store, reporting to its window and the address it shows to `address`,
+/// its web process drawing into the page window, its cursor shown over it:
+/// the host starts with the first page, and again with the first after it
+/// ended.
+fn open_hosted(web: &Rc<Web>, address: &Rc<RefCell<String>>) -> Result<engine::Page, String> {
+	let host = agent::Host::get(Caps { clock: Some(display_clock()) }, drain_wake())?;
+	let (state, window) = {
+		let present = web.present.borrow();
+		(Rc::downgrade(&present.state), present.window.addr())
+	};
+	let cursor = Box::new(move |shown: Cursor| {
+		let Some(state) = state.upgrade() else {
+			return;
+		};
+		state.cursor.set(shown);
+		// Windows asks again only when the pointer moves.
+		if state.hovered.get() {
+			cursor::set_system(shown);
+		}
+	});
+	let reports = web.present.borrow().state.shared.clone();
+	let page = host.page(web.store.as_deref(), reporter(&reports, web.id, address), cursor)?;
+	page.present_into(Some(window));
+	Ok(engine::Page::Agent(page))
+}
+
+/// Has the engine in this process present `web`'s page into its page
+/// window itself where it can, handing frames over only while they are
+/// grabbed. A host's pages present into it from the start
+/// ([`open_hosted`]).
+fn present_directly(web: &Rc<Web>) {
+	let window = web.present.borrow().window.addr();
+	let presents = Cell::new(false);
+	web.with_page(|page| {
+		if page.is_wpe() {
+			presents.set(page.present_into(Some(window)));
+		}
+	});
+	if !presents.get() {
+		web.present.borrow_mut().direct = None;
+		return;
+	}
+	let page = Rc::downgrade(web);
+	web.present.borrow_mut().direct = Some(Box::new(move |on| {
+		if let Some(web) = page.upgrade() {
+			web.with_page(|page| {
+				page.present_into(on.then_some(window));
+			});
+		}
+	}));
+}
+
+/// Where page `id` reports: `window`, the address it shows kept in
+/// `address` on the way.
+fn reporter(window: &Weak<Shared>, id: WebViewId, address: &Rc<RefCell<String>>) -> Report {
+	let (window, address) = (window.clone(), Rc::clone(address));
+	Box::new(move |event| {
+		if let WebViewEvent::Url(url) = &event
+			&& !url.is_empty()
+		{
+			url.clone_into(&mut address.borrow_mut());
+		}
+		report(&window, id, event);
+	})
 }
 
 /// Stops `entry`'s page and destroys its windows.

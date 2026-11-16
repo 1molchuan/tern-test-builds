@@ -23,7 +23,7 @@ use std::{
 
 use stencil_input::Held;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use super::agent;
 use super::{
 	glib::Glib,
@@ -605,7 +605,7 @@ pub enum Page {
 	#[cfg(target_os = "linux")]
 	Gtk(gtk::Page),
 	/// A block of the app's `ABHost` process.
-	#[cfg(target_os = "macos")]
+	#[cfg(any(target_os = "macos", windows))]
 	Agent(agent::Page),
 }
 
@@ -616,7 +616,7 @@ macro_rules! each {
 			Self::Wpe($page) => $call,
 			#[cfg(target_os = "linux")]
 			Self::Gtk($page) => $call,
-			#[cfg(target_os = "macos")]
+			#[cfg(any(target_os = "macos", windows))]
 			Self::Agent($page) => $call,
 		}
 	};
@@ -626,7 +626,7 @@ impl Page {
 	/// The shared view; `None` for a page of a host process, which has
 	/// none in this one.
 	#[cfg_attr(
-		not(target_os = "macos"),
+		target_os = "linux",
 		expect(clippy::unnecessary_wraps, reason = "only a host process's page has none")
 	)]
 	pub const fn view(&self) -> Option<&View> {
@@ -634,7 +634,7 @@ impl Page {
 			Self::Wpe(page) => Some(page.view()),
 			#[cfg(target_os = "linux")]
 			Self::Gtk(page) => Some(page.view()),
-			#[cfg(target_os = "macos")]
+			#[cfg(any(target_os = "macos", windows))]
 			Self::Agent(_) => None,
 		}
 	}
@@ -660,7 +660,7 @@ impl Page {
 			Self::Wpe(_) => {
 				then(Err(String::from("capture: WPE pages snapshot through their frames")));
 			},
-			#[cfg(target_os = "macos")]
+			#[cfg(any(target_os = "macos", windows))]
 			Self::Agent(_) => {
 				then(Err(String::from("capture: a host process captures its own pages")));
 			},
@@ -679,7 +679,7 @@ impl Page {
 	) {
 		match self {
 			Self::Wpe(_) => then(Err(String::from("pdf: WPE WebKit cannot print"))),
-			#[cfg(target_os = "macos")]
+			#[cfg(any(target_os = "macos", windows))]
 			Self::Agent(_) => then(Err(String::from("pdf: ABHost cannot print"))),
 			#[cfg(target_os = "linux")]
 			Self::Gtk(page) => page.print_pdf(path, then),
@@ -695,7 +695,7 @@ impl Page {
 	pub fn inspect(&self) -> Option<WebInspector> {
 		match self {
 			Self::Wpe(_) => Some(wpe::inspector()),
-			#[cfg(target_os = "macos")]
+			#[cfg(any(target_os = "macos", windows))]
 			Self::Agent(_) => Some(agent::inspector()),
 			#[cfg(target_os = "linux")]
 			Self::Gtk(page) => {
@@ -707,7 +707,7 @@ impl Page {
 
 	/// Loads `url`.
 	pub fn load(&self, url: &str) {
-		#[cfg(target_os = "macos")]
+		#[cfg(any(target_os = "macos", windows))]
 		if let Self::Agent(page) = self {
 			page.load(url);
 			return;
@@ -719,7 +719,7 @@ impl Page {
 
 	/// Moves through history, reloads or stops.
 	pub fn go(&self, nav: WebNav) {
-		#[cfg(target_os = "macos")]
+		#[cfg(any(target_os = "macos", windows))]
 		if let Self::Agent(page) = self {
 			page.go(nav);
 			return;
@@ -757,14 +757,23 @@ impl Page {
 			#[cfg(target_os = "linux")]
 			Self::Gtk(page) => page.frame_done(),
 			// A host process paces its pages by the display's refreshes.
-			#[cfg(target_os = "macos")]
+			#[cfg(any(target_os = "macos", windows))]
 			Self::Agent(_) => {},
 		}
 	}
 
 	/// The presenter is done with GPU buffer `key`.
 	pub fn release(&self, key: usize) {
-		each!(self, page => page.release(key));
+		match self {
+			Self::Wpe(page) => page.release(key),
+			#[cfg(target_os = "linux")]
+			Self::Gtk(page) => page.release(key),
+			#[cfg(target_os = "macos")]
+			Self::Agent(page) => page.release(key),
+			// Its frames never reach the presenter: they go into its window.
+			#[cfg(windows)]
+			Self::Agent(_) => {},
+		}
 	}
 
 	/// Has the engine's web process present the page's frames straight into

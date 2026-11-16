@@ -3,8 +3,10 @@
 //! The block opens with the page and its id arrives later, so what is
 //! asked of the page before that waits its turn. From then on the page
 //! long-polls the block's `events` and reports them as the in-process
-//! engines report theirs; a visible page is presented to the app's Mach
-//! service and its frames go to its sink as the buffers arrive.
+//! engines report theirs. A visible page is presented: on macOS to the
+//! host's Mach service, its frames going to its sink as the buffers arrive;
+//! on Windows into its window ([`Page::present_into`]), drawn there by its
+//! web process.
 //!
 //! The user's input goes in as the host's trusted `input` steps, a step a
 //! request so each goes at once. The host answers a request once the page
@@ -16,27 +18,30 @@
 //! a driven one ([`Page::call`]) is the host's to drive, with the system
 //! clipboard carried to and from the host's own around its Edit commands.
 
+#[cfg(target_os = "macos")]
+use std::collections::HashMap;
 use std::{
 	cell::{Cell, RefCell},
-	collections::HashMap,
 	rc::Rc,
 };
 
+#[cfg(target_os = "macos")]
 use objc2_core_foundation::CFRetained;
+#[cfg(target_os = "macos")]
 use objc2_io_surface::IOSurfaceRef;
 use serde_json::{Value as Json, json};
 use stencil_input::Held;
 
 #[cfg(feature = "webview-drive")]
 use super::calls::{self, Answers};
+#[cfg(target_os = "macos")]
 use super::{
-	super::{
-		Clipboard,
-		engine::{Frame, Input, IoSurface, Sink},
-		keys,
-		webkit::Report,
-	},
-	Answered, Edit, Host, mach,
+	super::engine::{Frame, IoSurface, Sink},
+	mach,
+};
+use super::{
+	super::{Clipboard, engine::Input, keys, webkit::Report},
+	Answered, Edit, Host,
 	wire::{self, Answer, Event, Fault, FaultKind},
 };
 use crate::{ClipboardData, Code, Cursor, PointerButton, WebNav, WebViewEvent, keycodes};
@@ -64,6 +69,7 @@ enum Block {
 }
 
 /// A buffer the host draws the page's frames into.
+#[cfg(target_os = "macos")]
 struct Buffer {
 	/// The surface (a reference of the page's own).
 	surface: CFRetained<IOSurfaceRef>,
@@ -122,16 +128,21 @@ pub(super) struct Inner {
 	/// Where the page reports.
 	report:  Report,
 	/// Where its frames go.
+	#[cfg(target_os = "macos")]
 	sink:    Sink,
 	/// Where its cursor goes.
 	cursor:  Box<dyn Fn(Cursor)>,
 	/// Device px of its frames per CSS px, as its host laid it out.
 	scale:   Cell<f64>,
-	/// Shown: presented to the app's Mach service.
+	/// Shown: presented to the app.
 	shown:   Cell<bool>,
+	/// The window it presents into (an `HWND` as an address), once given.
+	#[cfg(windows)]
+	window:  Cell<Option<usize>>,
 	/// Its view holds the keyboard.
 	focused: Cell<bool>,
 	/// The buffers of its presentation, by their ids.
+	#[cfg(target_os = "macos")]
 	buffers: RefCell<HashMap<u32, Buffer>>,
 	/// The pointer's moves.
 	hover:   RefCell<Hover>,
@@ -141,6 +152,7 @@ pub(super) struct Inner {
 }
 
 /// The presenter's key of buffer `buffer` of block `block`.
+#[cfg(target_os = "macos")]
 const fn key(block: u64, buffer: u32) -> usize {
 	((block as usize) << 32) | buffer as usize
 }
@@ -160,13 +172,14 @@ fn gone() -> Fault {
 
 impl Page {
 	/// Opens a block of `host` keeping its data in `profile` (`None`: a
-	/// store of its own), drawn at `scale` until its host lays it out.
+	/// store of its own), drawn at `scale` until its host lays it out;
+	/// macOS: its frames go to `sink`.
 	pub(super) fn open(
 		host: &Rc<Host>,
 		profile: Option<&str>,
 		scale: f64,
 		report: Report,
-		sink: Sink,
+		#[cfg(target_os = "macos")] sink: Sink,
 		cursor: Box<dyn Fn(Cursor)>,
 	) -> Self {
 		let inner = Rc::new(Inner {
@@ -174,11 +187,15 @@ impl Page {
 			block: Cell::new(Block::Opening),
 			queued: RefCell::default(),
 			report,
+			#[cfg(target_os = "macos")]
 			sink,
 			cursor,
 			scale: Cell::new(scale),
 			shown: Cell::new(false),
+			#[cfg(windows)]
+			window: Cell::new(None),
 			focused: Cell::new(false),
+			#[cfg(target_os = "macos")]
 			buffers: RefCell::default(),
 			hover: RefCell::default(),
 			#[cfg(feature = "webview-drive")]
@@ -267,11 +284,27 @@ impl Page {
 
 	/// The presenter is done with GPU buffer `key` (a buffer of this
 	/// page's block): the host may draw into it again.
+	#[cfg(target_os = "macos")]
 	pub fn release(&self, key: usize) {
 		let (block, buffer) = ((key >> 32) as u32, key as u32);
 		if self.inner.block() == Some(u64::from(block)) && !mach::released(block, buffer) {
 			tracing::debug!("a web page's buffer was not handed back: the host is not listening");
 		}
+	}
+
+	/// Has the page's web process draw it straight into `window` (an
+	/// `HWND` as an address) while it is shown, or (`None`) stops. Always
+	/// `true`: a host that cannot is outdated and goes ([`Host::outdated`]).
+	#[cfg(windows)]
+	pub fn present_into(&self, window: Option<usize>) -> bool {
+		let inner = &self.inner;
+		if inner.window.replace(window) != window && inner.shown.get() {
+			match window {
+				Some(_) => inner.present(),
+				None => inner.tell("present", json!({ "to": null })),
+			}
+		}
+		true
 	}
 
 	/// Carries out `edit` on the page's selection, `clipboard` (the
@@ -439,24 +472,45 @@ impl Inner {
 		self.host.showing(shown);
 		if !shown {
 			self.tell("present", json!({ "to": null }));
+			#[cfg(target_os = "macos")]
 			self.forget();
 			return;
 		}
+		self.present();
+	}
+
+	/// Asks the host to present the page: to its Mach service (macOS), or
+	/// into the page's window once it has one (Windows). A host that cannot
+	/// present that way (it answers `unsupported`: an `ABHost` that
+	/// predates this system's presentation) is outdated; any other refusal
+	/// fails the page.
+	fn present(self: &Rc<Self>) {
+		#[cfg(target_os = "macos")]
+		let to = self.host.target();
+		#[cfg(windows)]
+		let Some(to) = self.window.get().map(|window| json!({ "hwnd": window })) else {
+			return;
+		};
 		let this = Rc::downgrade(self);
 		let presented: Answered = Box::new(move |answer: Answer| {
-			if let (Err(fault), Some(inner)) = (answer, this.upgrade())
-				&& inner.shown.get()
-				&& inner.block.get() != Block::Closed
-			{
-				tracing::error!(error = %fault.message, "a web page cannot be presented");
-				(inner.report)(WebViewEvent::Failed(fault.message));
+			let (Err(fault), Some(inner)) = (answer, this.upgrade()) else {
+				return;
+			};
+			if !inner.shown.get() || inner.block.get() == Block::Closed {
+				return;
 			}
+			if fault.kind == FaultKind::Unsupported {
+				inner.host.outdated(&fault.message);
+				return;
+			}
+			tracing::error!(error = %fault.message, "a web page cannot be presented");
+			(inner.report)(WebViewEvent::Failed(fault.message));
 		});
-		let to = json!({ "mach": self.host.service() });
 		self.send("present", json!({ "to": to }), Some(presented));
 	}
 
 	/// The host has a new buffer for the page's frames.
+	#[cfg(target_os = "macos")]
 	pub(super) fn buffer(
 		&self,
 		buffer: u32,
@@ -474,6 +528,7 @@ impl Inner {
 	/// which hands the buffer back once it shows another. A frame of a
 	/// page no longer shown, or in a buffer unknown here, goes back at
 	/// once.
+	#[cfg(target_os = "macos")]
 	pub(super) fn frame(&self, buffer: u32) {
 		let Some(block) = self.block() else {
 			return;
@@ -497,6 +552,7 @@ impl Inner {
 	}
 
 	/// The host destroyed buffer `buffer`.
+	#[cfg(target_os = "macos")]
 	pub(super) fn gone(&self, buffer: u32) {
 		let known = self.buffers.borrow_mut().remove(&buffer);
 		if let (Some(_), Some(block)) = (known, self.block()) {
@@ -505,6 +561,7 @@ impl Inner {
 	}
 
 	/// The page's presentation ended: its buffers are gone.
+	#[cfg(target_os = "macos")]
 	pub(super) fn forget(&self) {
 		let buffers = self.buffers.take();
 		if let Some(block) = self.block() {
@@ -516,6 +573,7 @@ impl Inner {
 
 	/// The host is gone: the page reports `why` and does nothing more.
 	pub(super) fn lost(&self, why: &str) {
+		#[cfg(target_os = "macos")]
 		self.forget();
 		if self.block.replace(Block::Closed) == Block::Closed {
 			return;
@@ -533,6 +591,7 @@ impl Inner {
 		if self.shown.replace(false) {
 			self.host.showing(false);
 		}
+		#[cfg(target_os = "macos")]
 		self.buffers.take();
 		// Nobody is left to hear what was asked of it.
 		self.queued.take();

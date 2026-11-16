@@ -418,12 +418,16 @@ fn installed(file: &str) -> Option<PathBuf> {
 	dir.join(file).is_file().then_some(dir)
 }
 
-/// The engine's host process's executable: `ABHost` in the user's engine
-/// directory ([`installed`]). `None` when there is none: an app that was
-/// not told which engine to use then keeps the system's.
-#[cfg(target_os = "macos")]
+/// The engine's host process's executable: `ABHost` (`ABHost.exe`) in the
+/// user's engine directory ([`installed`]). `None` when there is none: an
+/// app that was not told which engine to use then keeps the system's.
+#[cfg(any(target_os = "macos", windows))]
 pub fn host() -> Option<PathBuf> {
-	const HOST: &str = "ABHost";
+	const HOST: &str = if cfg!(windows) {
+		"ABHost.exe"
+	} else {
+		"ABHost"
+	};
 	installed(HOST).map(|dir| dir.join(HOST))
 }
 

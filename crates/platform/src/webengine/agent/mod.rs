@@ -1,8 +1,9 @@
-//! `ABHost` as the app's web engine (macOS, `STENCIL_WEBKIT=agent`):
-//! the headless browser host of the installed WPE WebKit (`~/.o2/lib/abkit`,
-//! [`wpe::host`]) runs as a child process, started with the first web view,
-//! and each web view is one of its blocks. The engine, its helper processes
-//! and its GLib loop are the host's; this process holds no part of them.
+//! `ABHost` as the app's web engine (macOS and Windows,
+//! `STENCIL_WEBKIT=agent`): the headless browser host of the installed WPE
+//! WebKit (`~/.o2/lib/abkit`, [`wpe::host`]) runs as a child process, started
+//! with the first web view, and each web view is one of its blocks. The engine,
+//! its helper processes and its GLib loop are the host's; this process holds no
+//! part of them.
 //!
 //! The host is driven over its standard streams ([`wire`]): requests go to
 //! its input through a writer thread, a reader thread hands its answers to
@@ -11,15 +12,20 @@
 //! the app ends. A host that exits (it crashed, or something ended it to
 //! update ABKit) fails every page
 //! ([`WebViewEvent::Failed`](crate::WebViewEvent::Failed)); the next page
-//! opened starts another ([`Host::get`]).
+//! opened starts another ([`Host::get`]). ABKit that proves unable to serve
+//! (no host starts, one ends before it comes up, one cannot present the
+//! app's pages, or [`ENDS`] hosts ended) starts no more hosts ([`verdict`]):
+//! the app's pages are another engine's from then on.
 //!
-//! A shown page is presented: the host's web processes draw its frames into
-//! `IOSurface`s, which arrive over a Mach channel ([`mach`], one service
-//! per app process, read by a thread of its own) and go to the page's
-//! presenter as [`Frame::IoSurface`](super::engine::Frame::IoSurface),
-//! without copies. The presenter's releases go back the same way, and so do
+//! A shown page is presented ([`Channel`]). macOS: the host's web processes
+//! draw its frames into `IOSurface`s, which arrive over a Mach channel
+//! (`mach`, a service per host, read by a thread of its own) and go to the
+//! page's presenter as [`Frame::IoSurface`](super::engine::Frame::IoSurface),
+//! without copies; the presenter's releases go back the same way, and so do
 //! the display's refreshes while a presented page is visible, which pace
-//! the host's pages ([`Clock`]).
+//! the host's pages ([`Clock`]). Windows: the page's web process draws
+//! straight into the page's window ([`Page::present_into`]), pacing itself;
+//! nothing comes back. A host that cannot present that way gives ABKit up.
 //!
 //! A [`Page`] is to its host what the in-process engines' pages are: it
 //! reports through the same events, takes the same input (as the host's
@@ -28,10 +34,15 @@
 
 #[cfg(feature = "webview-drive")]
 mod calls;
+#[cfg(target_os = "macos")]
 mod mach;
 mod page;
 mod wire;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt as _;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::{
 	cell::{Cell, RefCell},
 	collections::HashMap,
@@ -39,7 +50,6 @@ use std::{
 	path::{Path, PathBuf},
 	process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
 	rc::{Rc, Weak},
-	sync::atomic::{AtomicU32, Ordering},
 };
 
 pub use page::Page;
@@ -47,8 +57,10 @@ use serde_json::{Value as Json, json};
 use stencil_thread::{Builder, Qos, Wake};
 use wire::{Answer, Fault, Message};
 
+#[cfg(target_os = "macos")]
+use super::engine::{Sink, Tick};
 use super::{
-	engine::{Caps, Clock, Sink, Tick},
+	engine::{Caps, Clock},
 	webkit::Report,
 	wpe,
 };
@@ -66,19 +78,122 @@ enum Incoming {
 	/// The host exited (or its output broke): why.
 	Exited(String),
 	/// A message of the presentation channel.
+	#[cfg(target_os = "macos")]
 	Present(mach::Event),
 }
 
-thread_local! {
-	/// The main thread's hosts, oldest first: the last serves new pages
-	/// while it runs; the ones before it ended and stay while their pages
-	/// hold them, for the answers still on their way to those pages.
-	static HOSTS: RefCell<Vec<Rc<Host>>> = const { RefCell::new(Vec::new()) };
+/// The main thread's hosts, and how ABKit fared with them.
+struct Hosts {
+	/// Oldest first: the last serves new pages while it runs; the ones
+	/// before it ended and stay while their pages hold them, for the
+	/// answers still on their way to those pages.
+	all:    Vec<Rc<Host>>,
+	/// How many ended.
+	ended:  usize,
+	/// Why ABKit serves no more pages, once it proved unable to.
+	broken: Option<(Verdict, String)>,
 }
+
+thread_local! {
+	/// The main thread's hosts.
+	static HOSTS: RefCell<Hosts> =
+		const { RefCell::new(Hosts { all: Vec::new(), ended: 0, broken: None }) };
+}
+
+/// Why ABKit was given up ([`verdict`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+	/// Its host does not start, ends before it comes up, or keeps ending.
+	Broken,
+	/// Its host predates this system's presentation (an older ABKit): the
+	/// engine itself may well work in the app's process.
+	Outdated,
+}
+
+/// How many hosts may end before ABKit is given up: one ending now and
+/// then (killed to update ABKit) starts again, one that keeps ending does
+/// not.
+const ENDS: usize = 3;
 
 /// How many hosts this process started: each presents to a Mach service of
 /// its own.
+#[cfg(target_os = "macos")]
 static STARTS: AtomicU32 = AtomicU32::new(0);
+
+/// Where a host's pages present ([`Page::present_into`] on Windows).
+#[cfg(target_os = "macos")]
+struct Channel {
+	/// The Mach service the host presents every page to.
+	service: String,
+	/// The service's receive right, closed once the host is gone.
+	port:    mach::Port,
+}
+
+/// Where a host's pages present: their own windows, which their web
+/// processes draw into ([`Page::present_into`]), so nothing comes back.
+#[cfg(windows)]
+struct Channel;
+
+impl Channel {
+	/// A channel for a new host.
+	///
+	/// # Errors
+	/// macOS: the service cannot be checked in.
+	#[cfg(target_os = "macos")]
+	fn open() -> Result<Self, String> {
+		let service = format!(
+			"{}.webhost.{}.{}",
+			crate::app_identity().id,
+			std::process::id(),
+			STARTS.fetch_add(1, Ordering::Relaxed)
+		);
+		let port = mach::check_in(&service)?;
+		Ok(Self { service, port })
+	}
+
+	/// A channel for a new host.
+	#[cfg(windows)]
+	#[expect(clippy::unnecessary_wraps, reason = "macOS's can fail")]
+	const fn open() -> Result<Self, String> {
+		Ok(Self)
+	}
+
+	/// Starts the thread that hands what arrives to `heard`, calling `wake`
+	/// (macOS; nothing arrives on Windows).
+	#[cfg(target_os = "macos")]
+	fn listen(&self, heard: flume::Sender<Incoming>, wake: Wake) -> std::io::Result<()> {
+		let port = self.port;
+		Builder::new("web-host-frames", Qos::Interactive)
+			.spawn(move || {
+				mach::receive(port, |event| {
+					if heard.send(Incoming::Present(event)).is_ok() {
+						wake.wake();
+					}
+				});
+			})
+			.map(drop)
+	}
+
+	/// Nothing arrives on Windows.
+	#[cfg(windows)]
+	#[expect(clippy::unnecessary_wraps, clippy::unused_self, reason = "macOS's listens")]
+	fn listen(&self, _: flume::Sender<Incoming>, _: Wake) -> std::io::Result<()> {
+		Ok(())
+	}
+
+	/// Stops the channel: nothing more goes or comes (the thread of
+	/// [`listen`](Self::listen) returns).
+	#[cfg(target_os = "macos")]
+	fn close(&self) {
+		mach::disconnect();
+		mach::close(self.port);
+	}
+
+	/// Nothing to stop on Windows.
+	#[cfg(windows)]
+	#[expect(clippy::unused_self, reason = "macOS's closes its service")]
+	const fn close(&self) {}
+}
 
 /// The app's host process, as the main thread drives it.
 pub struct Host {
@@ -98,10 +213,8 @@ pub struct Host {
 	waiting:  RefCell<HashMap<u64, Answered>>,
 	/// The pages, while they live.
 	pages:    RefCell<Vec<Weak<page::Inner>>>,
-	/// The Mach service the host presents to.
-	service:  String,
-	/// The service's receive right, closed once the host is gone.
-	port:     mach::Port,
+	/// Where its pages present.
+	channel:  Channel,
 	/// The host's process id.
 	pid:      u32,
 	/// The display's clock, which ticks the host while it presents a
@@ -111,28 +224,31 @@ pub struct Host {
 	shown:    Cell<usize>,
 	/// Why the host is gone, once it is.
 	gone:     RefCell<Option<String>>,
+	/// It came up: it welcomed the app, and presents.
+	welcomed: Cell<bool>,
 }
 
 impl Host {
 	/// The app's running host (main thread), started on first use and
-	/// again once the last one ended, or why none starts. Its threads call
-	/// `wake` when they heard something: the app answers by running
-	/// [`drain`] on the main thread.
+	/// again once the last one ended, or why none starts (ABKit was given
+	/// up, [`verdict`]). Its threads call `wake` when they heard something:
+	/// the app answers by running [`drain`] on the main thread.
 	pub fn get(caps: Caps, wake: Wake) -> Result<Rc<Self>, String> {
 		if let Some(host) = Self::running() {
 			return Ok(host);
 		}
-		let host = Self::start(caps, wake)
-			.map(Rc::new)
-			.inspect_err(|error| tracing::error!(%error, "no web host is available"))?;
+		if let Some((_, why)) = HOSTS.with_borrow(|hosts| hosts.broken.clone()) {
+			return Err(why);
+		}
+		let host = Rc::new(Self::start(caps, wake).inspect_err(|why| give_up(Verdict::Broken, why))?);
 		tracing::debug!(pid = host.pid, "web host started");
-		HOSTS.with_borrow_mut(|hosts| hosts.push(Rc::clone(&host)));
+		HOSTS.with_borrow_mut(|hosts| hosts.all.push(Rc::clone(&host)));
 		Ok(host)
 	}
 
 	/// The host [`get`](Self::get) started last, while it runs.
 	pub fn running() -> Option<Rc<Self>> {
-		HOSTS.with_borrow(|hosts| hosts.last().filter(|host| !host.ended()).cloned())
+		HOSTS.with_borrow(|hosts| hosts.all.last().filter(|host| !host.ended()).cloned())
 	}
 
 	/// Whether the host is gone: it exited, or cannot serve this app.
@@ -148,88 +264,46 @@ impl Host {
 			"no ABHost is installed (~/.o2/lib/abkit; STENCIL_WEBKIT_DIR names the directory of a \
 			 build)",
 		)?;
-		let service = format!(
-			"{}.webhost.{}.{}",
-			crate::app_identity().id,
-			std::process::id(),
-			STARTS.fetch_add(1, Ordering::Relaxed)
-		);
-		let port = mach::check_in(&service)?;
-		Self::spawn(&executable, caps, wake, service, port).inspect_err(|_| mach::close(port))
-	}
-
-	/// Starts `executable` presenting to `service` (whose receive right
-	/// `port` is) and its threads, and greets it.
-	fn spawn(
-		executable: &Path,
-		caps: Caps,
-		wake: Wake,
-		service: String,
-		port: mach::Port,
-	) -> Result<Self, String> {
-		let mut command = Command::new(executable);
-		if let Some(data) = data_dir() {
-			command.arg("--data-dir").arg(data);
-		}
-		let mut child = command
-			.stdin(Stdio::piped())
-			.stdout(Stdio::piped())
-			.stderr(Stdio::piped())
-			.spawn()
-			.map_err(|e| format!("ABHost does not start: {e}"))?;
-		let (Some(input), Some(output), Some(errors)) =
-			(child.stdin.take(), child.stdout.take(), child.stderr.take())
-		else {
-			return Err(String::from("ABHost started without its streams"));
+		let channel = Channel::open()?;
+		let launched = match launch(&executable, &wake, &channel) {
+			Ok(launched) => launched,
+			Err(why) => {
+				channel.close();
+				return Err(why);
+			},
 		};
-		let pid = child.id();
-		let (requests, frames) = flume::unbounded();
-		let (heard, incoming) = flume::unbounded();
-		let threads = [
-			Builder::new("web-host-write", Qos::User).spawn(move || write(input, &frames)),
-			Builder::new("web-host-log", Qos::Utility).spawn(move || log(errors)),
-			Builder::new("web-host-read", Qos::User).spawn({
-				let (heard, wake) = (heard.clone(), wake.clone());
-				move || read(child, output, &heard, &wake)
-			}),
-			Builder::new("web-host-frames", Qos::Interactive).spawn({
-				let (heard, wake) = (heard.clone(), wake.clone());
-				move || {
-					mach::receive(port, |event| {
-						if heard.send(Incoming::Present(event)).is_ok() {
-							wake.wake();
-						}
-					});
-				}
-			}),
-		];
-		// A thread that did not start leaves the host's input closed, so it
-		// exits.
-		for thread in threads {
-			thread.map_err(|e| format!("ABHost's threads do not start: {e}"))?;
-		}
 		let host = Self {
-			requests: RefCell::new(Some(requests)),
-			incoming,
-			heard,
+			requests: RefCell::new(Some(launched.requests)),
+			incoming: launched.incoming,
+			heard: launched.heard,
 			wake,
 			last: Cell::new(0),
 			waiting: RefCell::default(),
 			pages: RefCell::default(),
-			service,
-			port,
-			pid,
+			channel,
+			pid: launched.pid,
 			clock: caps.clock,
 			shown: Cell::new(0),
 			gone: RefCell::new(None),
+			welcomed: Cell::new(false),
 		};
-		host.write(&wire::hello())?;
+		host
+			.write(&wire::hello())
+			.inspect_err(|_| host.channel.close())?;
 		Ok(host)
 	}
 
-	/// The Mach service the host presents its blocks to.
-	fn service(&self) -> &str {
-		&self.service
+	/// The `present` target of the host's pages: the app's Mach service.
+	#[cfg(target_os = "macos")]
+	fn target(&self) -> Json {
+		json!({ "mach": self.channel.service })
+	}
+
+	/// The host cannot present the app's pages (`why`): ABKit is given up
+	/// as [`Verdict::Outdated`], and the host goes as if it had exited.
+	fn outdated(&self, why: &str) {
+		give_up(Verdict::Outdated, why);
+		self.lost(why);
 	}
 
 	/// Queues `message` for the host's standard input.
@@ -286,8 +360,9 @@ impl Host {
 	}
 
 	/// A page keeping its data in profile `profile` (`None`: a store of its
-	/// own), reporting through `report`, handing its frames to `sink` and
-	/// its cursor to `cursor`.
+	/// own), reporting through `report` and handing its cursor to `cursor`;
+	/// its frames go to `sink` (macOS) or into its window (Windows,
+	/// [`Page::present_into`]).
 	///
 	/// # Errors
 	/// The host is gone.
@@ -295,14 +370,18 @@ impl Host {
 		self: &Rc<Self>,
 		profile: Option<&str>,
 		report: Report,
-		sink: Sink,
+		#[cfg(target_os = "macos")] sink: Sink,
 		cursor: Box<dyn Fn(Cursor)>,
 	) -> Result<Page, String> {
 		if let Some(why) = self.gone.borrow().clone() {
 			return Err(why);
 		}
 		let scale = self.clock.map_or(1.0, |clock| clock.scale);
-		Ok(Page::open(self, profile, scale, report, sink, cursor))
+		#[cfg(target_os = "macos")]
+		let page = Page::open(self, profile, scale, report, sink, cursor);
+		#[cfg(windows)]
+		let page = Page::open(self, profile, scale, report, cursor);
+		Ok(page)
 	}
 
 	/// Erases every cookie, storage and cache entry of profile `profile`,
@@ -325,6 +404,7 @@ impl Host {
 	}
 
 	/// The page of block `block`, while it is open.
+	#[cfg(target_os = "macos")]
 	fn page_of(&self, block: u32) -> Option<Rc<page::Inner>> {
 		self
 			.pages
@@ -344,6 +424,8 @@ impl Host {
 			before.saturating_sub(1)
 		};
 		self.shown.set(now);
+		// Windows: the pages' web processes pace themselves.
+		#[cfg(target_os = "macos")]
 		if (before == 0) != (now == 0)
 			&& let Some(clock) = self.clock
 		{
@@ -358,8 +440,10 @@ impl Host {
 			match incoming {
 				Incoming::Message(Message::Welcome(ops)) => {
 					tracing::debug!(?ops, "web host welcomed the app");
-					if !ops.iter().any(|op| op == "present") {
-						self.lost("This ABHost cannot present its pages (an older build)");
+					if ops.iter().any(|op| op == "present") {
+						self.welcomed.set(true);
+					} else {
+						self.outdated("This ABHost cannot present its pages (an older build)");
 					}
 				},
 				Incoming::Message(Message::Answer { id, answer }) => {
@@ -369,12 +453,14 @@ impl Host {
 					}
 				},
 				Incoming::Exited(why) => self.lost(&why),
+				#[cfg(target_os = "macos")]
 				Incoming::Present(event) => self.presented(event),
 			}
 		}
 	}
 
 	/// A message of the presentation channel.
+	#[cfg(target_os = "macos")]
 	fn presented(&self, event: mach::Event) {
 		match event {
 			mach::Event::Hello { version, pid, port } => {
@@ -426,9 +512,16 @@ impl Host {
 		}
 		tracing::error!(reason = why, "the web host is gone");
 		self.gone.replace(Some(why.to_owned()));
+		let ends = HOSTS.with_borrow_mut(|hosts| {
+			hosts.ended += 1;
+			hosts.ended
+		});
+		// Before the pages hear it: what they do next depends on it.
+		if !self.welcomed.get() || ends >= ENDS {
+			give_up(Verdict::Broken, why);
+		}
 		self.requests.take();
-		mach::disconnect();
-		mach::close(self.port);
+		self.channel.close();
 		if self.shown.replace(0) > 0
 			&& let Some(clock) = self.clock
 		{
@@ -455,13 +548,32 @@ impl Host {
 /// thread called the `wake` of [`Host::get`]. A host that ended is let go
 /// once no page holds it.
 pub fn drain() {
-	let hosts = HOSTS.with_borrow(Vec::clone);
+	let hosts = HOSTS.with_borrow(|hosts| hosts.all.clone());
 	for host in &hosts {
 		host.drain();
 	}
 	drop(hosts);
 	HOSTS.with_borrow_mut(|hosts| {
-		hosts.retain(|host| !host.ended() || Rc::strong_count(host) > 1);
+		hosts
+			.all
+			.retain(|host| !host.ended() || Rc::strong_count(host) > 1);
+	});
+}
+
+/// Why ABKit was given up, once it was (main thread): what serves the
+/// app's pages instead is the app's to choose.
+pub fn verdict() -> Option<Verdict> {
+	HOSTS.with_borrow(|hosts| hosts.broken.as_ref().map(|(verdict, _)| *verdict))
+}
+
+/// Gives ABKit up as `verdict` for `why`: no more hosts start; the first
+/// verdict stands.
+fn give_up(verdict: Verdict, why: &str) {
+	HOSTS.with_borrow_mut(|hosts| {
+		if hosts.broken.is_none() {
+			tracing::warn!(?verdict, reason = why, "ABKit was given up");
+			hosts.broken = Some((verdict, why.to_owned()));
+		}
 	});
 }
 
@@ -554,6 +666,64 @@ impl From<WebEdit> for Edit {
 			WebEdit::Redo => Self::Redo,
 		}
 	}
+}
+
+/// A host process just launched ([`launch`]): its streams' ends and its id.
+struct Launched {
+	/// Frames for its standard input.
+	requests: flume::Sender<Vec<u8>>,
+	/// What its threads hear.
+	incoming: flume::Receiver<Incoming>,
+	/// Where they say it.
+	heard:    flume::Sender<Incoming>,
+	/// Its process id.
+	pid:      u32,
+}
+
+/// Runs `executable` as a host presenting through `channel`, with its
+/// threads and the channel's; they call `wake` when they heard something.
+///
+/// # Errors
+/// The process or a thread does not start.
+fn launch(executable: &Path, wake: &Wake, channel: &Channel) -> Result<Launched, String> {
+	let mut command = Command::new(executable);
+	if let Some(data) = data_dir() {
+		command.arg("--data-dir").arg(data);
+	}
+	// No console window of its own.
+	#[cfg(windows)]
+	command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+	let mut child = command
+		.stdin(Stdio::piped())
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped())
+		.spawn()
+		.map_err(|e| format!("ABHost does not start: {e}"))?;
+	let (Some(input), Some(output), Some(errors)) =
+		(child.stdin.take(), child.stdout.take(), child.stderr.take())
+	else {
+		return Err(String::from("ABHost started without its streams"));
+	};
+	let pid = child.id();
+	let (requests, frames) = flume::unbounded();
+	let (heard, incoming) = flume::unbounded();
+	let threads = [
+		Builder::new("web-host-write", Qos::User).spawn(move || write(input, &frames)),
+		Builder::new("web-host-log", Qos::Utility).spawn(move || log(errors)),
+		Builder::new("web-host-read", Qos::User).spawn({
+			let (heard, wake) = (heard.clone(), wake.clone());
+			move || read(child, output, &heard, &wake)
+		}),
+	];
+	// A thread that did not start leaves the host's input closed, so it
+	// exits.
+	for thread in threads {
+		thread.map_err(|e| format!("ABHost's threads do not start: {e}"))?;
+	}
+	channel
+		.listen(heard.clone(), wake.clone())
+		.map_err(|e| format!("ABHost's threads do not start: {e}"))?;
+	Ok(Launched { requests, incoming, heard, pid })
 }
 
 /// The writer thread: writes the frames queued for the host's standard

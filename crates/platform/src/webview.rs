@@ -198,7 +198,7 @@ pub fn webview_proxies() -> bool {
 	}
 	#[cfg(windows)]
 	{
-		crate::win::wpe::enabled()
+		crate::win::wpe::enabled() && crate::win::wpe::proxies()
 	}
 	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 	{

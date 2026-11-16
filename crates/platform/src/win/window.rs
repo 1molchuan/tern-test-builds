@@ -70,32 +70,30 @@ use windows_sys::{
 				CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
 				DispatchMessageW, DrawMenuBar, EndMenu, GWL_EXSTYLE, GWL_STYLE, GWLP_USERDATA,
 				GetClientRect, GetCursorPos, GetMenu, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
-				GetWindowPlacement, HMENU, HTCAPTION, HTCLIENT, HTMAXBUTTON, HWND_TOP, IDC_APPSTARTING,
-				IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_HELP, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
-				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsIconic, IsWindowVisible, IsZoomed,
-				KillTimer, LoadCursorW, MA_NOACTIVATE, MB_ICONINFORMATION, MB_OK, MINMAXINFO, MSG,
-				MessageBoxW, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_INPUT, PM_QS_POSTMESSAGE, PM_REMOVE,
-				PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW, SIZE_MINIMIZED,
-				SM_CXDOUBLECLK, SM_CYDOUBLECLK, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
-				SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMAXIMIZED, SW_SHOWNOACTIVATE,
-				SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-				SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetMenu,
-				SetTimer, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
-				SystemParametersInfoW, TPM_LEFTALIGN, TPM_TOPALIGN, TranslateMessage, WINDOWPLACEMENT,
-				WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE,
-				WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE,
-				WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_GETOBJECT,
-				WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_KEYLAST,
-				WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYFIRST, WM_KEYUP,
-				WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-				WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE,
-				WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
-				WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT,
-				WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP,
-				WM_POINTERUPDATE, WM_POWERBROADCAST, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-				WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
-				WM_SYSKEYUP, WM_TIMER, WM_WTSSESSION_CHANGE, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW,
-				WS_OVERLAPPEDWINDOW, WS_POPUP, WindowFromPoint,
+				GetWindowPlacement, HMENU, HTCAPTION, HTCLIENT, HTMAXBUTTON, HWND_TOP, IDC_ARROW,
+				IsIconic, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE,
+				MB_ICONINFORMATION, MB_OK, MINMAXINFO, MSG, MessageBoxW, PEEK_MESSAGE_REMOVE_TYPE,
+				PM_QS_INPUT, PM_QS_POSTMESSAGE, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
+				RegisterClassExW, SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
+				SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+				SW_SHOWMAXIMIZED, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+				SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor,
+				SetForegroundWindow, SetMenu, SetTimer, SetWindowLongPtrW, SetWindowPlacement,
+				SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_LEFTALIGN, TPM_TOPALIGN,
+				TranslateMessage, WINDOWPLACEMENT, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE,
+				WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+				WM_DWMCOLORIZATIONCOLORCHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND,
+				WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_GETOBJECT, WM_HOTKEY,
+				WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_KEYLAST, WM_IME_SETCONTEXT,
+				WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYFIRST, WM_KEYUP, WM_KILLFOCUS,
+				WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE,
+				WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCCREATE,
+				WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+				WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
+				WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_POWERBROADCAST, WM_QUIT,
+				WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE, WM_SIZE,
+				WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_WTSSESSION_CHANGE, WM_XBUTTONDOWN,
+				WM_XBUTTONUP, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_POPUP, WindowFromPoint,
 			},
 		},
 	},
@@ -1833,6 +1831,15 @@ impl Shared {
 			self.queued.borrow_mut().push(Queued::Event(event));
 			return false;
 		};
+		// A page its WPE engine failed opens again, or moves to WebView2:
+		// the app never hears of it.
+		#[cfg(feature = "webview")]
+		if let Event::WebView { id, event: crate::WebViewEvent::Failed(_) } = &event
+			&& client.host.recover_webview(*id)
+		{
+			self.restore_client(client);
+			return true;
+		}
 		self.drag.enter_callback(&event);
 		let consumed = client.app.event(&mut client.host, event);
 		self.drag.exit_callback();
@@ -2238,12 +2245,9 @@ impl Shared {
 		}
 	}
 
-	/// Shows the requested cursor (`Hidden`: none). Windows has no zoom,
-	/// hand-grab, context-menu, alias, copy or cell system cursors: zoom,
-	/// context-menu, alias and copy fall back to the arrow, grab, grabbing,
-	/// move and all-scroll to the move cursor, cell to the crosshair; one-way
-	/// edge resizes use the two-way ones. A custom cursor is drawn at the
-	/// window's scale (its fallback if it cannot be).
+	/// Shows the requested cursor (`Hidden`: none): the nearest system one
+	/// ([`set_system`](super::cursor::set_system)), a custom cursor drawn at
+	/// the window's scale (its fallback if it cannot be).
 	fn apply_cursor(&self) {
 		let cursor = if self.typing_hidden.get() {
 			Cursor::None
@@ -2261,35 +2265,7 @@ impl Shared {
 			},
 			cursor => cursor,
 		};
-		let name = match cursor {
-			Cursor::None => {
-				// SAFETY: a null cursor hides it over the client area.
-				unsafe { SetCursor(ptr::null_mut()) };
-				return;
-			},
-			// Drawn above, else its fallback.
-			Cursor::Default
-			| Cursor::Custom { .. }
-			| Cursor::ContextMenu
-			| Cursor::Alias
-			| Cursor::Copy
-			| Cursor::ZoomIn
-			| Cursor::ZoomOut => IDC_ARROW,
-			Cursor::Help => IDC_HELP,
-			Cursor::Pointer => IDC_HAND,
-			Cursor::Progress => IDC_APPSTARTING,
-			Cursor::Wait => IDC_WAIT,
-			Cursor::Cell | Cursor::Crosshair => IDC_CROSS,
-			Cursor::Text | Cursor::VerticalText => IDC_IBEAM,
-			Cursor::Move | Cursor::Grab | Cursor::Grabbing | Cursor::AllScroll => IDC_SIZEALL,
-			Cursor::NoDrop | Cursor::NotAllowed => IDC_NO,
-			Cursor::ColResize | Cursor::EResize | Cursor::WResize | Cursor::EwResize => IDC_SIZEWE,
-			Cursor::RowResize | Cursor::NResize | Cursor::SResize | Cursor::NsResize => IDC_SIZENS,
-			Cursor::NeResize | Cursor::SwResize | Cursor::NeswResize => IDC_SIZENESW,
-			Cursor::NwResize | Cursor::SeResize | Cursor::NwseResize => IDC_SIZENWSE,
-		};
-		// SAFETY: shared system cursor resources.
-		unsafe { SetCursor(LoadCursorW(ptr::null_mut(), name)) };
+		super::cursor::set_system(cursor);
 	}
 
 	/// Enables (`Some`, with the caret rect in view points) or disables text

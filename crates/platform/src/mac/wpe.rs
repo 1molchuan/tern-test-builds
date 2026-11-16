@@ -19,8 +19,10 @@
 //! differs is that there is no GLib main context here to pump, that the
 //! display link ticks the host process, that the page's cursor comes as a
 //! report, and that Edit commands and driven calls are the host's ops. A
-//! page whose host ended (or that no host opened) opens again in a new host
-//! when it is reloaded or sent elsewhere ([`Views::go`], [`Views::navigate`]).
+//! page whose host ended opens again in a new host; once ABKit is given up
+//! ([`agent::verdict`]), the app's web views are the system's: a view whose
+//! page ABKit cannot serve moves there ([`Views::recover`]), and new ones
+//! start there.
 //!
 //! Keys: plain keys go to the page as WPE key events (the US position of
 //! the key and the keysym of what it types). ⌘ chords pass the app's view
@@ -77,7 +79,7 @@ use crate::{
 	WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot, keycodes,
 	layers::pixels,
 	webengine::{
-		self, Clipboard, Effects, Web, agent,
+		self, Clipboard, Effects, Eraser, KeptProxy, KeptStore, Web, agent,
 		engine::{self, Buttons, Caps, Clock, Engine, Format, Frame, Input, Page, Shm, Sink, Tick},
 		keys,
 		pump::Pump,
@@ -114,12 +116,17 @@ fn drawn() -> Drawn {
 	*DRAWN
 }
 
-/// Whether this process draws its web views with WPE WebKit rather than
-/// `WKWebView`: the engine is installed and `STENCIL_WEBKIT` did not say
-/// otherwise (in a host process), or the app was started with
-/// `STENCIL_WEBKIT=wpe` (the engine in this process) or `=agent`.
+/// Whether this process draws its new web views with WPE WebKit rather
+/// than `WKWebView`: the engine is installed and `STENCIL_WEBKIT` did not
+/// say otherwise (in a host process, until ABKit is given up:
+/// [`agent::verdict`]), or the app was started with `STENCIL_WEBKIT=wpe`
+/// (the engine in this process) or `=agent`.
 pub fn enabled() -> bool {
-	drawn() != Drawn::System
+	match drawn() {
+		Drawn::System => false,
+		Drawn::Wpe => true,
+		Drawn::Agent => agent::verdict().is_none(),
+	}
 }
 
 /// Whether the engine [`enabled`] loads pages through a
@@ -841,6 +848,52 @@ struct Entry {
 	/// The address the page shows, else the one it was last asked to
 	/// load: where a page opened again loads ([`Entry::reopen`]).
 	address: Rc<RefCell<String>>,
+	/// The store it was made with.
+	store:   KeptStore,
+	/// The proxy it was made with.
+	proxy:   Option<KeptProxy>,
+}
+
+/// What became of a web view whose engine failed its page
+/// ([`Views::recover`]).
+pub enum Recovery {
+	/// Its page opened again in a new host, loading its address.
+	Reopened,
+	/// It left for the system's engine, to be made again there.
+	Moved(Box<Moved>),
+}
+
+/// A web view leaving for the system's engine ([`Views::recover`]): what it
+/// is made again with, and how it showed.
+pub struct Moved {
+	/// The address it loads.
+	pub url:     String,
+	/// Its rectangle (view points).
+	pub rect:    Rect64,
+	/// How it showed.
+	pub look:    WebViewLook,
+	/// Shown by the app.
+	pub visible: bool,
+	/// It had the keyboard.
+	pub focused: bool,
+	/// Its place in the stacking (the ranks of [`Views::order`]).
+	pub rank:    usize,
+	/// The store it was made with.
+	store:       KeptStore,
+	/// The proxy it was made with.
+	proxy:       Option<KeptProxy>,
+}
+
+impl Moved {
+	/// The store it keeps its data in.
+	pub fn store(&self) -> WebStore<'_> {
+		self.store.get()
+	}
+
+	/// The proxy it loads through.
+	pub fn proxy(&self) -> Option<WebProxy<'_>> {
+		self.proxy.as_ref().map(KeptProxy::get)
+	}
 }
 
 impl Entry {
@@ -857,30 +910,28 @@ impl Entry {
 		}
 	}
 
-	/// Opens a page of a new host in place of one whose host ended, or that
-	/// no host opened, laid out, shown and focused as the view is; it loads
-	/// nothing yet. Whether one opened: never for the engine in this
-	/// process, whose pages do not end. One that cannot open reports why.
-	fn reopen(&self) -> bool {
-		if drawn() != Drawn::Agent {
-			return false;
-		}
-		let ended = self.web.page.try_borrow().is_ok_and(|page| match page.as_ref() {
-			None => true,
-			Some(Page::Agent(page)) => page.ended(),
-			Some(_) => false,
-		});
-		if !ended {
-			return false;
-		}
-		let page = match open_hosted(&self.web, &self.target, &self.address) {
-			Ok(page) => page,
-			Err(why) => {
-				tracing::warn!(error = %why, "cannot reopen a web page");
-				self.target.report(WebViewEvent::Failed(why));
-				return false;
-			},
-		};
+	/// Whether its page failed for its engine's sake, not the page's: none
+	/// opened (no engine loaded, no host started), or its host ended. Not
+	/// while something holds the page.
+	fn engine_failed(&self) -> bool {
+		self
+			.web
+			.page
+			.try_borrow_mut()
+			.is_ok_and(|page| match page.as_ref() {
+				None => true,
+				Some(Page::Agent(page)) => page.ended(),
+				Some(_) => false,
+			})
+	}
+
+	/// Opens a page of a new host in place of the one that failed, laid
+	/// out, shown and focused as the view is, loading its address.
+	///
+	/// # Errors
+	/// No host starts (ABKit was given up).
+	fn reopen(&self) -> Result<(), String> {
+		let page = open_hosted(&self.web, &self.target, &self.address)?;
 		tracing::debug!(id = self.web.id.0, "web page reopened");
 		let (width, height, scale) = self.web.layout.get();
 		if width > 0 {
@@ -888,8 +939,12 @@ impl Entry {
 		}
 		page.set_visible(self.web.visible.get());
 		page.set_focused(self.web.focused.get());
+		let url = self.address.borrow().clone();
+		if !url.is_empty() {
+			page.load(&url);
+		}
 		drop(self.web.page.replace(Some(page)));
-		true
+		Ok(())
 	}
 
 	/// Lays the page out for its rectangle and look at the window's scale.
@@ -946,24 +1001,30 @@ impl Views {
 		self.0.iter().find(|entry| entry.web.id == id)
 	}
 
-	/// Embeds a web view loading `url` at `rect` in `view`, in front of the
-	/// others, its data kept in `store` (through `proxy`: in the store of
-	/// the proxy's realm beside it); a page that cannot exist reports why
-	/// ([`WebViewEvent::Failed`]).
+	/// Whether web view `id` is one of these.
+	pub fn has(&self, id: WebViewId) -> bool {
+		self.entry(id).is_some()
+	}
+
+	/// Embeds web view `id` loading `url` at `rect` in `view`, in front of
+	/// the others, its data kept in `store` (through `proxy`: in the store
+	/// of the proxy's realm beside it); a page that cannot exist reports
+	/// why ([`WebViewEvent::Failed`]).
 	pub fn create(
 		&mut self,
+		id: WebViewId,
 		view: &StencilView,
 		url: &str,
 		rect: Rect64,
 		store: WebStore<'_>,
 		proxy: Option<WebProxy<'_>>,
-	) -> WebViewId {
+	) {
+		let (kept_store, kept_proxy) = (KeptStore::of(store), proxy.map(KeptProxy::of));
 		let proxied = proxy.and_then(|proxy| engine::proxied_name(store, proxy));
 		let (store, family) = match &proxied {
 			Some(name) => (WebStore::Named(name), engine::store_dir(store)),
 			None => (store, None),
 		};
-		let id = WebViewId::next();
 		let target = Target::new(id, view);
 		let frame = WebFrame::open(view);
 		let tilt = NSView::initWithFrame(view.mtm().alloc(), NSRect::ZERO);
@@ -1007,6 +1068,8 @@ impl Views {
 			corners: RefCell::new(None),
 			tilted: Cell::new(false),
 			address: Rc::new(RefCell::new(url.to_owned())),
+			store: kept_store,
+			proxy: kept_proxy,
 		};
 		entry.placement().arrange(|_| {});
 		entry.placement().restyle();
@@ -1017,7 +1080,7 @@ impl Views {
 			Err(why) => {
 				tracing::warn!(error = %why, "cannot create a web page");
 				target.report(WebViewEvent::Failed(why));
-				return id;
+				return;
 			},
 		};
 		tracing::debug!(id = id.0, count = self.0.len(), store = store.kind(), "web view created");
@@ -1028,7 +1091,6 @@ impl Views {
 		if !url.is_empty() {
 			web.with_page(|page| page.load(url));
 		}
-		id
 	}
 
 	/// Moves web view `id` to `rect` and, with `look`, restyles it, in one
@@ -1094,31 +1156,53 @@ impl Views {
 		entry.web.with_page(|page| page.set_visible(running));
 	}
 
-	/// Loads `url` in web view `id`, in a page opened again when its host
-	/// ended ([`Entry::reopen`]).
+	/// Loads `url` in web view `id`.
 	pub fn navigate(&self, id: WebViewId, url: &str) {
 		if let Some(entry) = self.entry(id) {
 			url.clone_into(&mut entry.address.borrow_mut());
-			entry.reopen();
 			entry.web.with_page(|page| page.load(url));
 		}
 	}
 
-	/// Moves web view `id` through its history, reloads or stops it. A
-	/// reload of a page whose host ended opens one again at its address
-	/// ([`Entry::reopen`]).
+	/// Moves web view `id` through its history, reloads or stops it.
 	pub fn go(&self, id: WebViewId, nav: WebNav) {
-		let Some(entry) = self.entry(id) else {
-			return;
-		};
-		if nav == WebNav::Reload && entry.reopen() {
-			let url = entry.address.borrow().clone();
-			if !url.is_empty() {
-				entry.web.with_page(|page| page.load(&url));
-			}
-		} else {
+		if let Some(entry) = self.entry(id) {
 			entry.web.with_page(|page| page.go(nav));
 		}
+	}
+
+	/// Recovers web view `id` after its page reported a failure, when the
+	/// failure was its engine's ([`Entry::engine_failed`]): while ABKit is
+	/// usable the page opens again in a new host, else the view leaves for
+	/// the system's engine. `None` for any other failure (a page that did
+	/// not load), which is the app's to hear.
+	pub fn recover(&mut self, id: WebViewId) -> Option<Recovery> {
+		let at = self.0.iter().position(|entry| entry.web.id == id)?;
+		let entry = &self.0[at];
+		if !entry.engine_failed() {
+			return None;
+		}
+		if drawn() == Drawn::Agent && agent::verdict().is_none() {
+			match entry.reopen() {
+				Ok(()) => return Some(Recovery::Reopened),
+				Err(why) => tracing::warn!(error = %why, "cannot reopen a web page"),
+			}
+		}
+		let entry = self.0.remove(at);
+		// Closing hands the keyboard back.
+		let focused = entry.web.focused.get();
+		entry.close();
+		tracing::info!(id = id.0, "a web view moves to the system's engine");
+		Some(Recovery::Moved(Box::new(Moved {
+			url: entry.address.take(),
+			rect: entry.web.present.borrow().page(),
+			look: entry.look.take(),
+			visible: entry.web.visible.get(),
+			focused,
+			rank: entry.frame.ivars().rank.get(),
+			store: entry.store,
+			proxy: entry.proxy,
+		})))
 	}
 
 	/// Gives web view `id` the keyboard, or hands it back to the app's view.
@@ -1151,22 +1235,18 @@ impl Views {
 	/// proxied stores beside it this window's pages keep theirs in (nothing
 	/// for a private one), then reloads this window's pages keeping their
 	/// data there. Before any page loaded the engine, the store's
-	/// directories are removed.
+	/// directories are removed; nothing in a process WPE WebKit never draws
+	/// for ([`enabled`]).
 	pub fn clear(&self, store: WebStore<'_>) {
+		if drawn() == Drawn::System {
+			return;
+		}
 		let Some(dir) = engine::store_dir(store) else {
 			return;
 		};
-		let eraser = if drawn() == Drawn::Agent {
-			agent::Host::running().map(Eraser::Host)
-		} else {
-			Engine::loaded().map(Eraser::Engine)
-		};
-		let Some(eraser) = eraser else {
-			if drawn() == Drawn::Agent {
-				agent::remove_profile(&dir);
-			} else {
-				engine::remove_store(&dir);
-			}
+		let hosted = drawn() == Drawn::Agent;
+		let Some(eraser) = Eraser::running(hosted) else {
+			Eraser::remove(hosted, &dir);
 			return;
 		};
 		let mut dirs = vec![dir.clone()];
@@ -1193,10 +1273,7 @@ impl Views {
 					web.with_page(|page| page.go(WebNav::Reload));
 				}
 			};
-			match &eraser {
-				Eraser::Engine(engine) => engine.clear(&dir, reload),
-				Eraser::Host(host) => host.clear(&dir, reload),
-			}
+			eraser.clear(&dir, reload);
 		}
 	}
 
@@ -1248,15 +1325,6 @@ impl Drop for Views {
 			entry.close();
 		}
 	}
-}
-
-/// What erases a store's website data: the engine in this process, or the
-/// host process.
-enum Eraser {
-	/// WPE WebKit in this process.
-	Engine(&'static Engine),
-	/// The app's `ABHost`.
-	Host(Rc<agent::Host>),
 }
 
 /// A page for `web` keeping its data in `store` and loading through

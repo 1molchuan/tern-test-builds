@@ -15,17 +15,20 @@
 //! macOS's is `crate::mac::wpe` (a layer-backed view) and Windows' is
 //! `crate::win::wpe` (a child window). There WPE WebKit draws an app's pages
 //! when it is installed; `STENCIL_WEBKIT` overrides that either way (`wpe`,
-//! on macOS also `agent`; any other value keeps the system's web view).
+//! on macOS and Windows also `agent`; any other value keeps the system's web
+//! view).
 //!
-//! On macOS the engine runs outside the app unless `STENCIL_WEBKIT=wpe`
-//! loads it into it: the app's pages are blocks of an `ABHost` child
-//! process ([`agent`]), shown by the same host (`crate::mac::wpe`) from the
-//! buffers the host's web processes draw into.
+//! On macOS and Windows the engine runs outside the app unless
+//! `STENCIL_WEBKIT=wpe` loads it into it: the app's pages are blocks of an
+//! `ABHost` child process ([`agent`]), shown by the same hosts
+//! (`crate::mac::wpe`, `crate::win::wpe`) from the buffers the host's web
+//! processes draw into (macOS) or drawn by them into the page windows
+//! (Windows).
 //!
 //! [`Web`] is one web view's state as both sides see it: the host places
 //! and feeds it, the driver reads its layout and grabs its frames.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub mod agent;
 #[cfg(feature = "webview-drive")]
 pub mod capture;
@@ -92,6 +95,122 @@ pub use crate::mac::wpe::Presenter;
 #[cfg(windows)]
 pub use crate::win::wpe::Presenter;
 use crate::{ClipboardData, WebViewId, WebViewLook, WebViewSnapshot};
+#[cfg(any(target_os = "macos", windows))]
+use crate::{WebProxy, WebStore};
+
+/// What erases a store's website data ([`Eraser::running`]): the engine
+/// loaded into this process, or the app's running `ABHost`.
+#[cfg(any(target_os = "macos", windows))]
+pub enum Eraser {
+	/// WPE WebKit in this process.
+	Engine(&'static engine::Engine),
+	/// The app's `ABHost`.
+	Host(std::rc::Rc<agent::Host>),
+}
+
+#[cfg(any(target_os = "macos", windows))]
+impl Eraser {
+	/// What serves this process's pages now: the running host (`hosted`:
+	/// they are an `ABHost`'s) or the loaded engine. `None` while neither
+	/// runs ([`remove`](Self::remove) then).
+	pub fn running(hosted: bool) -> Option<Self> {
+		if hosted {
+			agent::Host::running().map(Self::Host)
+		} else {
+			engine::Engine::loaded().map(Self::Engine)
+		}
+	}
+
+	/// Erases every cookie, storage and cache entry of the store kept in
+	/// `dir`, then runs `then` (also when it failed, which is logged).
+	pub fn clear(&self, dir: &str, then: impl FnOnce() + 'static) {
+		match self {
+			Self::Engine(engine) => engine.clear(dir, then),
+			Self::Host(host) => host.clear(dir, then),
+		}
+	}
+
+	/// Removes the store kept in `dir` while nothing runs to hold it: the
+	/// host's profile (`hosted`) or the engine's directories, on a
+	/// background thread.
+	pub fn remove(hosted: bool, dir: &str) {
+		if hosted {
+			agent::remove_profile(dir);
+		} else {
+			engine::remove_store(dir);
+		}
+	}
+}
+
+/// A [`WebStore`] a web view keeps, to make its page
+/// again elsewhere.
+#[cfg(any(target_os = "macos", windows))]
+pub enum KeptStore {
+	/// [`WebStore::Default`].
+	Default,
+	/// [`WebStore::Named`].
+	Named(String),
+	/// [`WebStore::Private`].
+	Private,
+}
+
+#[cfg(any(target_os = "macos", windows))]
+impl KeptStore {
+	/// Keeps `store`.
+	pub fn of(store: WebStore<'_>) -> Self {
+		match store {
+			WebStore::Default => Self::Default,
+			WebStore::Named(name) => Self::Named(name.to_owned()),
+			WebStore::Private => Self::Private,
+		}
+	}
+
+	/// The store kept.
+	pub fn get(&self) -> WebStore<'_> {
+		match self {
+			Self::Default => WebStore::Default,
+			Self::Named(name) => WebStore::Named(name),
+			Self::Private => WebStore::Private,
+		}
+	}
+}
+
+/// A [`WebProxy`] a web view keeps, to make its page
+/// again elsewhere.
+#[cfg(any(target_os = "macos", windows))]
+pub struct KeptProxy {
+	/// [`WebProxy::realm`].
+	realm:    String,
+	/// [`WebProxy::port`].
+	port:     u16,
+	/// [`WebProxy::user`].
+	user:     String,
+	/// [`WebProxy::password`].
+	password: String,
+}
+
+#[cfg(any(target_os = "macos", windows))]
+impl KeptProxy {
+	/// Keeps `proxy`.
+	pub fn of(proxy: WebProxy<'_>) -> Self {
+		Self {
+			realm:    proxy.realm.to_owned(),
+			port:     proxy.port,
+			user:     proxy.user.to_owned(),
+			password: proxy.password.to_owned(),
+		}
+	}
+
+	/// The proxy kept.
+	pub fn get(&self) -> WebProxy<'_> {
+		WebProxy {
+			realm:    &self.realm,
+			port:     self.port,
+			user:     &self.user,
+			password: &self.password,
+		}
+	}
+}
 
 /// What a frame the presenter grabbed goes to.
 pub type Grabbed = Box<dyn FnOnce(WebViewSnapshot)>;

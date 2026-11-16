@@ -857,8 +857,12 @@ impl Host {
 	/// data folder (`store` is not honored) and loads directly: `WebView2`
 	/// sets a proxy for a whole browser process, not a view (`proxy` is not
 	/// honored either). Where WPE WebKit is installed (`~/.o2/lib/abkit`),
-	/// and with `STENCIL_WEBKIT=wpe`, the app's pages are drawn by it instead
-	/// ([`wpe`]), which honors both; any other value keeps `WebView2`.
+	/// and with `STENCIL_WEBKIT=agent` or `=wpe`, the app's pages are drawn
+	/// by it instead ([`wpe`]): in an `ABHost.exe` child process (which
+	/// honors `store`, not `proxy`), or with `wpe` in this one (which honors
+	/// both); any other value keeps `WebView2`. A web view whose page WPE
+	/// WebKit cannot serve (no engine loads, ABKit was given up) becomes a
+	/// `WebView2` one after all ([`recover_webview`](Self::recover_webview)).
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
@@ -867,24 +871,52 @@ impl Host {
 		store: crate::WebStore<'_>,
 		proxy: Option<crate::WebProxy<'_>>,
 	) -> WebViewId {
+		let id = WebViewId::next();
 		if wpe::enabled() {
-			return self
+			self
 				.shared
 				.wpe
-				.create(&self.shared, url, rect.into(), store, proxy);
+				.create(id, &self.shared, url, rect.into(), store, proxy);
+		} else {
+			self
+				.shared
+				.webviews
+				.create(id, &self.shared, url, rect.into());
 		}
-		self.shared.webviews.create(&self.shared, url, rect.into())
+		id
 	}
 
-	/// Erases `store`'s website data when WPE WebKit draws the pages
-	/// ([`wpe`]). Else a no-op: Windows keeps every page in the app's one
-	/// `WebView2` user data folder ([`Self::create_webview`]), and apps
-	/// offer no erasing of it there.
+	/// Recovers web view `id` from a failure of its page that was WPE
+	/// WebKit's, not the page's ([`wpe::Views::recover`]): the page opens
+	/// again in a new `ABHost`, or the view becomes a `WebView2` one loading
+	/// its address, placed, styled, shown and stacked as it was. Whether it
+	/// did: the failure is then not the app's to hear (the window's
+	/// [`dispatch`](Shared::dispatch) drops it).
+	#[cfg(feature = "webview")]
+	pub(crate) fn recover_webview(&self, id: WebViewId) -> bool {
+		let shared = &self.shared;
+		let Some(recovery) = shared.wpe.recover(shared, id) else {
+			return false;
+		};
+		if let wpe::Recovery::Moved(moved) = recovery {
+			let webviews = &shared.webviews;
+			webviews.create(id, shared, &moved.url, moved.rect);
+			webviews.update(shared, id, moved.rect, Some(&moved.look));
+			webviews.restack(id, moved.above);
+			webviews.set_visible(shared, id, moved.visible);
+			if moved.focused {
+				webviews.focus(shared, id, true);
+			}
+		}
+		true
+	}
+
+	/// Erases `store`'s website data where WPE WebKit keeps it ([`wpe`]).
+	/// `WebView2` keeps every page in the app's one user data folder
+	/// ([`Self::create_webview`]), and apps offer no erasing of it there.
 	#[cfg(feature = "webview")]
 	pub fn clear_web_data(&mut self, store: crate::WebStore<'_>) {
-		if wpe::enabled() {
-			self.shared.wpe.clear(store);
-		}
+		self.shared.wpe.clear(store);
 	}
 
 	/// Runs `op` on web view `id`'s page ([`WebCall`](crate::WebCall)),
@@ -903,7 +935,7 @@ impl Host {
 		call: u64,
 		op: crate::WebCall,
 	) -> Option<Result<crate::WebAnswer, String>> {
-		if wpe::enabled() {
+		if self.shared.wpe.has(id) {
 			return self.shared.wpe.call(&self.shared, id, call, op);
 		}
 		self.shared.webviews.call(&self.shared, id, call, op)
@@ -913,7 +945,7 @@ impl Host {
 	/// window.
 	#[cfg(feature = "webview")]
 	pub fn set_webview_visible(&mut self, id: WebViewId, visible: bool) {
-		if wpe::enabled() {
+		if self.shared.wpe.has(id) {
 			return self.shared.wpe.set_visible(&self.shared, id, visible);
 		}
 		self.shared.webviews.set_visible(&self.shared, id, visible);
@@ -922,7 +954,7 @@ impl Host {
 	/// Loads `url` in web view `id`.
 	#[cfg(feature = "webview")]
 	pub fn webview_navigate(&mut self, id: WebViewId, url: &str) {
-		if wpe::enabled() {
+		if self.shared.wpe.has(id) {
 			return self.shared.wpe.navigate(id, url);
 		}
 		self.shared.webviews.navigate(id, url);
@@ -931,7 +963,7 @@ impl Host {
 	/// Moves web view `id` through its history, reloads or stops it.
 	#[cfg(feature = "webview")]
 	pub fn webview_go(&mut self, id: WebViewId, nav: WebNav) {
-		if wpe::enabled() {
+		if self.shared.wpe.has(id) {
 			return self.shared.wpe.go(id, nav);
 		}
 		self.shared.webviews.go(id, nav);
@@ -941,7 +973,7 @@ impl Host {
 	/// app's surface.
 	#[cfg(feature = "webview")]
 	pub fn focus_webview(&mut self, id: WebViewId, focus: bool) {
-		if wpe::enabled() {
+		if self.shared.wpe.has(id) {
 			return self.shared.wpe.focus(&self.shared, id, focus);
 		}
 		self.shared.webviews.focus(&self.shared, id, focus);
@@ -950,7 +982,7 @@ impl Host {
 	/// Removes web view `id`.
 	#[cfg(feature = "webview")]
 	pub fn destroy_webview(&mut self, id: WebViewId) {
-		if wpe::enabled() {
+		if self.shared.wpe.has(id) {
 			return self.shared.wpe.destroy(&self.shared, id);
 		}
 		self.shared.webviews.destroy(&self.shared, id);
@@ -965,7 +997,7 @@ impl Host {
 	/// [`webview_alpha`](Self::webview_alpha)).
 	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
-		if wpe::enabled() {
+		if self.shared.wpe.has(id) {
 			return self.shared.wpe.update(&self.shared, id, rect.into(), look);
 		}
 		self
@@ -978,9 +1010,7 @@ impl Host {
 	/// views it leaves out go behind.
 	#[cfg(feature = "webview")]
 	pub fn order_webviews(&mut self, order: &[WebViewId]) {
-		if wpe::enabled() {
-			return self.shared.wpe.order(order);
-		}
+		self.shared.wpe.order(order);
 		self.shared.webviews.order(order);
 	}
 
@@ -988,7 +1018,7 @@ impl Host {
 	/// as [`WebViewEvent::Snapshot`](crate::WebViewEvent::Snapshot).
 	#[cfg(feature = "webview")]
 	pub fn webview_snapshot(&mut self, id: WebViewId) {
-		if wpe::enabled() {
+		if self.shared.wpe.has(id) {
 			return self.shared.wpe.snapshot(&self.shared, id);
 		}
 		self.shared.webviews.snapshot(&self.shared, id);
@@ -1000,7 +1030,7 @@ impl Host {
 	/// Windows: `WebView2`'s `DevTools` window (Microsoft Edge's).
 	#[cfg(feature = "webview")]
 	pub fn inspect_webview(&mut self, id: WebViewId) -> Option<crate::WebInspector> {
-		if wpe::enabled() {
+		if self.shared.wpe.has(id) {
 			return self.shared.wpe.inspect(id);
 		}
 		self.shared.webviews.inspect(id)
