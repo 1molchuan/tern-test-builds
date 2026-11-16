@@ -1386,6 +1386,7 @@ impl CodeView {
 		if px != self.font {
 			self.font = px;
 			self.metrics = None;
+			self.stale = true;
 			ui.mark_paint(self.text_el);
 		}
 	}
@@ -1396,6 +1397,7 @@ impl CodeView {
 		if (factor - self.line_height).abs() > f32::EPSILON {
 			self.line_height = factor;
 			self.metrics = None;
+			self.stale = true;
 			ui.mark_paint(self.text_el);
 		}
 	}
@@ -1407,6 +1409,7 @@ impl CodeView {
 		if adjust != self.cell_width {
 			self.cell_width = adjust;
 			self.metrics = None;
+			self.stale = true;
 			ui.mark_paint(self.text_el);
 		}
 	}
@@ -1560,6 +1563,7 @@ impl CodeView {
 		}
 		self.grammar = Some(grammar);
 		self.restart_tracker(doc);
+		self.stale = true;
 	}
 
 	/// Starts an inline view's own highlighter over its range.
@@ -1676,12 +1680,18 @@ impl CodeView {
 		paint::gutter_cols((last as isize + self.number_offset()).max(0) as usize)
 	}
 
-	/// Follows the document: replays its changes since the version shown
-	/// (carets and anchor map through them, touched rows re-mark), then
-	/// lays out.
+	/// Follows document changes and lays out only when the view's inputs
+	/// changed.
 	pub fn show<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
-		self.follow(doc);
-		self.layout(ui, doc);
+		// Indentation can be detected after loading without changing the text
+		// version.
+		let unit = match doc.meta.indent {
+			Indent::Tabs => self.map.tab(),
+			Indent::Spaces(n) => u32::from(n.max(1)),
+		};
+		if self.seen != Some(doc.version) || self.stale || self.frame.borrow().unit != unit {
+			self.layout(ui, doc);
+		}
 	}
 
 	/// [`Self::follow`]s `doc` when it changed since the version shown. A
@@ -1700,6 +1710,9 @@ impl CodeView {
 	fn follow(&mut self, doc: &Document) {
 		if self.seen != Some(doc.version) {
 			self.clear_wheel();
+			// Read-side catch-up may consume the version before show or tick
+			// rebuilds the rows.
+			self.stale = true;
 		}
 		let Some(seen) = self.seen else {
 			self.reset(doc);
@@ -2649,13 +2662,9 @@ impl CodeView {
 			}
 			return;
 		}
-		let unit = self.frame.borrow().unit.max(1);
-		let tab = self.map.tab();
-		let text = &doc.text;
-		let level = |line: usize| -> Option<u16> {
-			let range = text.line_range(line);
+		fn indent(chars: impl Iterator<Item = char>, tab: u32, unit: u32) -> Option<u16> {
 			let mut col = 0u32;
-			for c in text.chars_at(range.start) {
+			for c in chars {
 				match c {
 					' ' => col += 1,
 					'\t' => col += tab - col % tab,
@@ -2667,6 +2676,31 @@ impl CodeView {
 				}
 			}
 			None
+		}
+
+		let unit = self.frame.borrow().unit.max(1);
+		let tab = self.map.tab();
+		let text = &doc.text;
+		// Rows advance in document order; all probes fit in [line - 64, line +
+		// 63]. Keep that entire window, including blank results, without
+		// allocating.
+		let mut levels = [None; 128];
+		let mut level = |line: usize, row: Option<&Row>| -> Option<u16> {
+			let slot = &mut levels[line % 128];
+			if let Some((cached_line, value)) = *slot
+				&& cached_line == line
+			{
+				return value;
+			}
+			let value = row
+				.filter(|row| row.byte0 == 0 && !row.window && row.preedit.is_none())
+				.and_then(|row| indent(row.text.chars(), tab, unit))
+				.or_else(|| {
+					let range = text.line_range(line);
+					indent(text.chars_at(range.start), tab, unit)
+				});
+			*slot = Some((line, value));
+			value
 		};
 		let last = text.len_lines();
 		let mut frame = self.frame.borrow_mut();
@@ -2678,13 +2712,13 @@ impl CodeView {
 			let lv = match cache {
 				Some((l, v)) if l == row.line => v,
 				_ => {
-					let v = level(row.line).unwrap_or_else(|| {
+					let v = level(row.line, Some(row)).unwrap_or_else(|| {
 						let above = (row.line.saturating_sub(64)..row.line)
 							.rev()
-							.find_map(&level)
+							.find_map(|line| level(line, None))
 							.unwrap_or(0);
 						let below = (row.line + 1..(row.line + 64).min(last))
-							.find_map(&level)
+							.find_map(|line| level(line, None))
 							.unwrap_or(0);
 						above.min(below)
 					});
@@ -2802,7 +2836,9 @@ impl CodeView {
 				Some(git::Kind::Modified) if inline => paint::TINT_MOD,
 				_ => 0,
 			};
-			let line_start = text.line_to_byte(row.line);
+			let range = text.line_range(row.line);
+			let line_start = range.start;
+			let line_end = range.end;
 			let marks = match (at, h) {
 				(Some(i), Some(h)) if inline && h.kind == git::Kind::Modified => self
 					.git
@@ -2814,7 +2850,6 @@ impl CodeView {
 			let row_start = line_start + row.byte0;
 			let text_len = row.text.len() - row.preedit.map_or_default(|(a, b)| (b - a) as usize);
 			let row_end = row_start + text_len;
-			let line_end = text.line_range(row.line).end;
 			let at_end = row_end == line_end;
 			let vis_row = first + i as u64;
 			for (k, sel) in self.sels.iter().enumerate() {
@@ -2920,10 +2955,11 @@ impl CodeView {
 		{
 			for at in [a, b] {
 				let line = text.byte_to_line(at);
+				let line_start = text.line_to_byte(line);
 				for (i, row) in rows.iter().enumerate() {
 					if row.line == line
-						&& let Some(col) = Self::col_in_row(row, text.line_to_byte(line), at, tab)
-						&& at < text.line_to_byte(line) + row.byte0 + row.text.len()
+						&& let Some(col) = Self::col_in_row(row, line_start, at, tab)
+						&& at < line_start + row.byte0 + row.text.len()
 					{
 						brackets.push((first + i as u64, col, 1));
 						break;

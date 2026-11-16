@@ -1035,3 +1035,154 @@ fn a_hunk_bar_makes_blank_room_in_flow_under_its_hunks_first_line() {
 	frame(&mut app, 48.0);
 	assert_eq!(rows_of(&app), before, "the room is gone with the bar");
 }
+
+#[test]
+fn guide_levels_match_rope_scans_across_row_and_blank_boundaries() {
+	use crate::paint::Row;
+
+	for edge in ["", " \t edge"] {
+		let mut source = format!("{edge}\r\n\t  first\r\n");
+		for blanks in [63, 64, 129] {
+			source.push_str(&" \t\r\n".repeat(blanks));
+			source.push_str(" \t  next\r\n");
+		}
+		for indent in [4096, 4097] {
+			source.push_str(&" ".repeat(indent));
+			source.push_str("x\r\n");
+		}
+		source.push_str(" \t\u{a0}\r\n");
+		source.push_str(edge);
+		let (mut app, _) = app(&source, Layout::Block, 320.0, 200.0);
+		let view = app.view.as_mut().expect("mounted");
+		let text = &app.doc.text;
+		for (tab, unit) in [(1, 0), (4, 3), (8, 4)] {
+			view.map.set_tab(tab);
+			view.frame.borrow_mut().unit = unit;
+			// The previous implementation, independent of each displayed row's
+			// text.
+			let level = |line: usize| {
+				let mut col = 0u32;
+				for c in text.chars_at(text.line_range(line).start) {
+					match c {
+						' ' => col += 1,
+						'\t' => col += tab - col % tab,
+						'\n' | '\r' => return None,
+						_ => return Some((col / unit.max(1)) as u16),
+					}
+					if col > 4096 {
+						break;
+					}
+				}
+				None
+			};
+			let expected: Vec<_> = (0..text.len_lines())
+				.map(|line| {
+					level(line).unwrap_or_else(|| {
+						let above = (line.saturating_sub(64)..line)
+							.rev()
+							.find_map(&level)
+							.unwrap_or(0);
+						let below = (line + 1..(line + 64).min(text.len_lines()))
+							.find_map(&level)
+							.unwrap_or(0);
+						above.min(below)
+					})
+				})
+				.collect();
+			for variant in 0..5 {
+				let mut rows = Vec::new();
+				for line in 0..text.len_lines() {
+					let mut ghost = Row::default();
+					ghost.line = line;
+					ghost.ghost = Some(0);
+					ghost.text = "phantom".into();
+					ghost.guides = u16::MAX;
+					rows.push(ghost);
+					let mut row = Row::default();
+					row.line = line;
+					row.text = text.text(text.line_range(line)).into_owned();
+					let indent = row.text.len() - row.text.trim_start_matches([' ', '\t']).len();
+					match variant {
+						1 | 2 if indent > 0 => {
+							if variant == 1 {
+								let mut first = Row::default();
+								first.line = line;
+								first.text = row.text[..indent].into();
+								rows.push(first);
+							}
+							// Also test a viewport starting at a continuation row.
+							row.text.drain(..indent);
+							row.byte0 = indent;
+							row.sub = 1;
+						},
+						3 => {
+							row.text.drain(..indent);
+							row.byte0 = indent;
+							row.window = true;
+						},
+						4 => {
+							row.text.insert(0, 'x');
+							row.preedit = Some((0, 1));
+						},
+						_ => {},
+					}
+					rows.push(row);
+				}
+				let mut invalid = Row::default();
+				invalid.line = usize::MAX;
+				invalid.guides = u16::MAX;
+				rows.push(invalid);
+				view.frame.borrow_mut().rows = rows;
+				view.guides(&app.doc);
+				for row in &view.frame.borrow().rows {
+					let want = if row.ghost.is_some() || row.line == usize::MAX {
+						u16::MAX
+					} else {
+						expected[row.line]
+					};
+					assert_eq!(
+						row.guides, want,
+						"line {}, sub {}, variant {variant}, tab {tab}, unit {unit}",
+						row.line, row.sub
+					);
+				}
+			}
+		}
+	}
+}
+
+#[test]
+fn show_keeps_unchanged_rows_but_rebuilds_after_read_side_catch_up() {
+	let (mut app, _) = app("日本語\n", Layout::Block, 320.0, 200.0);
+	frame(&mut app, 0.0);
+	let App { ui, view: Some(view), doc } = &mut app else {
+		panic!("mounted");
+	};
+	// An unchanged show must leave the shared painted frame untouched: layout
+	// needs its exclusive borrow to refill rows and replace the marks.
+	let painted = Rc::clone(&view.frame);
+	{
+		let held = painted.borrow();
+		view.show(ui, doc);
+		assert_eq!(held.rows[0].text, "日本語");
+	}
+	for prefix in ["a", "b"] {
+		doc.apply_remote(&ChangeSet::insert(doc.text.len(), 0, prefix));
+		if prefix == "a" {
+			view.facts(doc);
+		} else {
+			view.source_anchor(doc);
+		}
+		assert_eq!(view.seen, Some(doc.version), "the getter already followed the edit");
+		view.show(ui, doc);
+		assert_eq!(painted.borrow().rows[0].text, doc.text.line(0).trim_end());
+		assert!(!view.stale);
+	}
+	// Detected indentation arrives after loading, without a new text version.
+	doc.meta.indent = encoding::Indent::Spaces(2);
+	view.show(ui, doc);
+	assert_eq!(painted.borrow().unit, 2);
+	view.set_line_numbers(ui, false);
+	view.show(ui, doc);
+	assert_eq!(painted.borrow().gutter, 0);
+}
