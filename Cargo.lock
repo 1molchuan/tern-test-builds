@@ -4046,9 +4046,12 @@ checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
 
 [[package]]
 name = "libfreeform"
-version = "1.0.0"
+version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d978dfbf63b1ac3ffd05411fb8334c49f2a719c19d9b11b43e247898cd168c13"
+checksum = "69f410c3098edaa2bb3ee7ed5122448733cfcd66eddc766c82beaa639d010f2f"
+dependencies = [
+ "url",
+]
 
 [[package]]
 name = "libloading"
