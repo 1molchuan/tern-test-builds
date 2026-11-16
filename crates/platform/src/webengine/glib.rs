@@ -113,6 +113,7 @@ api! {
 		fn g_date_time_new_from_unix_utc(i64) -> *mut c_void;
 		fn g_date_time_to_unix(*mut c_void) -> i64;
 		fn g_date_time_unref(*mut c_void);
+		fn g_quark_to_string(u32) -> *const c_char;
 	}
 }
 
@@ -159,6 +160,28 @@ impl Glib {
 			tracing::debug!("glib main context acquired");
 		}
 		Ok(Self { api, context, polled: RefCell::new((Vec::new(), 0)) })
+	}
+
+	/// Whether `error` (a `load-failed` signal's) only hands a video or
+	/// audio file opened as the page over to the media document that plays
+	/// it (`WILL_HANDLE_LOAD` of the media error domain, named the plug-in
+	/// domain before WebKit 2.40): nothing failed.
+	///
+	/// # Safety
+	/// `error` is null or a live `GError`.
+	pub unsafe fn media_handover(&self, error: *const GError) -> bool {
+		/// `WEBKIT_MEDIA_ERROR_WILL_HANDLE_LOAD`.
+		const WILL_HANDLE_LOAD: c_int = 204;
+		if error.is_null() {
+			return false;
+		}
+		// SAFETY: the caller hands a live error; GLib owns quark names.
+		let (domain, code) =
+			unsafe { ((self.api.g_quark_to_string)((*error).domain), (*error).code) };
+		code == WILL_HANDLE_LOAD
+			&& !domain.is_null()
+			// SAFETY: a quark's name is a static NUL-terminated string.
+			&& matches!(unsafe { CStr::from_ptr(domain) }.to_bytes(), b"WebKitMediaError" | b"WebKitPluginError")
 	}
 
 	/// Prepares the context for a poll: appends its descriptors to `fds`

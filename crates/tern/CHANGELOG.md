@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - The "Changed on disk" bar no longer appears without a real conflict, such as when the file on disk already matches your text or after a reconnect
+- Video and audio files play again in file views and chat previews instead of loading forever
 
 #### omp & agent chats
 

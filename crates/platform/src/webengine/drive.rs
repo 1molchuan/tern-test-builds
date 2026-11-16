@@ -1849,15 +1849,20 @@ unsafe extern "C" fn on_load_failed(
 ) -> c_int {
 	// SAFETY: GObject passes the driver connected, the failing address and
 	// the (borrowed) error.
-	let (inner, uri, quiet) = unsafe {
+	let (inner, uri, quiet, media) = unsafe {
 		let inner = inner(data);
 		let api = inner.api;
 		let quiet = !error.is_null()
 			&& (((*error).domain == (api.webkit_network_error_quark)() && (*error).code == CANCELLED)
 				|| ((*error).domain == (api.webkit_policy_error_quark)()
 					&& (*error).code == INTERRUPTED_BY_POLICY));
-		(inner, glib::text(uri), quiet)
+		let media = inner.glib.media_handover(error);
+		(inner, glib::text(uri), quiet, media)
 	};
+	// A media file's document load hands over to the media document.
+	if media {
+		return 0;
+	}
 	let mut drive = inner.drive.borrow_mut();
 	drive.load_failed = true;
 	drive.error_page = if quiet { None } else { uri };

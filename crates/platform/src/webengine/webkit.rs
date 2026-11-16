@@ -340,6 +340,8 @@ pub type Report = Box<dyn Fn(WebViewEvent)>;
 struct Hooks {
 	/// The engine's functions.
 	api:    &'static Api,
+	/// GLib.
+	glib:   &'static Glib,
 	/// The view (for its back-forward list's handler).
 	view:   *mut c_void,
 	/// Where events go.
@@ -378,7 +380,7 @@ impl View {
 		report: Report,
 		gdk_event: bool,
 	) -> Self {
-		let hooks = Box::into_raw(Box::new(Hooks { api, view: raw, report }));
+		let hooks = Box::into_raw(Box::new(Hooks { api, glib, view: raw, report }));
 		let data = hooks.cast::<c_void>();
 		// SAFETY: a live view; each handler matches its signal's signature
 		// and `data` lives until `Drop` disconnects them.
@@ -772,7 +774,7 @@ unsafe extern "C" fn on_load_failed(
 		}
 		let canceled =
 			(*error).domain == (hooks.api.webkit_network_error_quark)() && (*error).code == CANCELED;
-		if !canceled {
+		if !canceled && !hooks.glib.media_handover(error) {
 			tracing::debug!(code = (*error).code, "web page load failed");
 			let message = glib::text((*error).message).unwrap_or_default();
 			(hooks.report)(WebViewEvent::Failed(message));
