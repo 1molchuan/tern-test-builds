@@ -4,7 +4,10 @@
 //! GPU time of each presented frame from timestamp
 //! queries. Apple GPUs sample only at pass boundaries (and not in empty
 //! passes), so the frame's first render pass writes the start and the present
-//! pass the end.
+//! pass the end. Metal writes a pass's samples only once its command buffer
+//! completes (a resolve recorded after the pass in the same command buffer
+//! reads the slot's previous values), so a frame's timestamps are resolved
+//! in a command buffer of their own once the frame finished.
 
 use std::sync::{
 	Arc,
@@ -67,14 +70,25 @@ const SLOTS: usize = 4;
 /// Bytes per slot in the resolve buffer (query resolves are 256-aligned).
 const STRIDE: u64 = wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT;
 
-/// One readback buffer and whether its map has completed.
+/// Where a slot's frame is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+	/// No frame: the next one may take the slot.
+	Free,
+	/// The frame was submitted; `ready` is set once the GPU finished it.
+	Running,
+	/// Its timestamps were resolved and are being mapped; `ready` is set
+	/// once the map completed.
+	Mapping,
+}
+
+/// One readback buffer and its frame's progress.
 struct Slot {
 	/// `MAP_READ` copy of the two resolved timestamps.
-	buf:    wgpu::Buffer,
-	/// A map is pending or done.
-	busy:   bool,
-	/// Set by the map callback.
-	mapped: Arc<AtomicBool>,
+	buf:   wgpu::Buffer,
+	phase: Phase,
+	/// Set by the work-done or map callback of the current phase.
+	ready: Arc<AtomicBool>,
 }
 
 /// GPU frame timer over a timestamp query set.
@@ -85,6 +99,8 @@ pub struct GpuTimer {
 	resolve: wgpu::Buffer,
 	/// Readback ring.
 	slots:   Vec<Slot>,
+	/// The device's queue: work-done callbacks and the resolves.
+	queue:   wgpu::Queue,
 	/// The slot this frame writes, if one was free.
 	cur:     Option<usize>,
 	/// Nanoseconds per timestamp tick.
@@ -133,14 +149,15 @@ impl GpuTimer {
 					usage:              wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
 					mapped_at_creation: false,
 				}),
-				busy:   false,
-				mapped: Arc::new(AtomicBool::new(false)),
+				phase: Phase::Free,
+				ready: Arc::new(AtomicBool::new(false)),
 			})
 			.collect();
 		Some(Self {
 			set,
 			resolve,
 			slots,
+			queue: gpu.queue.clone(),
 			cur: None,
 			period: f64::from(gpu.queue.get_timestamp_period()),
 			done: Vec::new(),
@@ -150,7 +167,7 @@ impl GpuTimer {
 	/// Picks this frame's readback slot (none when all are in flight: the
 	/// frame goes untimed).
 	pub fn select(&mut self) {
-		self.cur = self.slots.iter().position(|s| !s.busy);
+		self.cur = self.slots.iter().position(|s| s.phase == Phase::Free);
 	}
 
 	/// The frame's start timestamp, for its first render pass: owned, so
@@ -171,37 +188,58 @@ impl GpuTimer {
 		})
 	}
 
-	/// Copies this frame's timestamps out; call after the last pass.
-	pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {
-		let Some(i) = self.cur else { return };
-		let at = STRIDE * i as u64;
-		encoder.resolve_query_set(&self.set, query(i)..query(i) + 2, &self.resolve, at);
-		encoder.copy_buffer_to_buffer(&self.resolve, at, &self.slots[i].buf, 0, Some(16));
-	}
-
-	/// Maps this frame's slot after submission and collects finished ones.
+	/// Ends this frame's slot after submission and collects finished ones.
 	pub fn submitted(&mut self, gpu: &Gpu) {
 		self.map();
 		self.collect(gpu);
 	}
 
-	/// Maps this frame's slot, once its frame was submitted.
+	/// Ends this frame's slot, once its frame was submitted: its timestamps
+	/// are resolved ([`Self::collect`]) when the GPU has finished it.
 	pub fn map(&mut self) {
 		if let Some(i) = self.cur.take() {
 			let slot = &mut self.slots[i];
-			slot.busy = true;
-			let mapped = Arc::clone(&slot.mapped);
-			slot.buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-				mapped.store(r.is_ok(), Ordering::Release);
-			});
+			slot.phase = Phase::Running;
+			slot.ready.store(false, Ordering::Relaxed);
+			let ready = Arc::clone(&slot.ready);
+			self.queue.on_submitted_work_done(move || ready.store(true, Ordering::Release));
 		}
 	}
 
-	/// Reads back every slot whose frame has finished.
+	/// Resolves the timestamps of finished frames into their readback
+	/// buffers and maps them; reads back those whose map completed (a
+	/// frame takes two calls: its resolve has to finish too).
 	pub fn collect(&mut self, gpu: &Gpu) {
 		let _ = gpu.device.poll(wgpu::PollType::Poll);
+		let mut encoder = None;
+		let mut resolved = [false; SLOTS];
+		for (i, slot) in self.slots.iter_mut().enumerate() {
+			if slot.phase != Phase::Running || !slot.ready.swap(false, Ordering::Acquire) {
+				continue;
+			}
+			let encoder = encoder.get_or_insert_with(|| {
+				gpu.device
+					.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+						label: Some("stencil frame timer resolve"),
+					})
+			});
+			let at = STRIDE * i as u64;
+			encoder.resolve_query_set(&self.set, query(i)..query(i) + 2, &self.resolve, at);
+			encoder.copy_buffer_to_buffer(&self.resolve, at, &slot.buf, 0, Some(16));
+			slot.phase = Phase::Mapping;
+			resolved[i] = true;
+		}
+		if let Some(encoder) = encoder {
+			self.queue.submit([encoder.finish()]);
+			for (slot, _) in self.slots.iter().zip(resolved).filter(|(_, r)| *r) {
+				let ready = Arc::clone(&slot.ready);
+				slot.buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+					ready.store(r.is_ok(), Ordering::Release);
+				});
+			}
+		}
 		for slot in &mut self.slots {
-			if !slot.busy || !slot.mapped.swap(false, Ordering::Acquire) {
+			if slot.phase != Phase::Mapping || !slot.ready.swap(false, Ordering::Acquire) {
 				continue;
 			}
 			if let Ok(bytes) = slot.buf.slice(..).get_mapped_range() {
@@ -218,7 +256,7 @@ impl GpuTimer {
 				}
 			}
 			slot.buf.unmap();
-			slot.busy = false;
+			slot.phase = Phase::Free;
 		}
 	}
 

@@ -2644,9 +2644,6 @@ impl Renderer {
 				}
 			}
 		}
-		if let Some(timer) = &self.gpu_timer {
-			timer.resolve(&mut encoder);
-		}
 		(encoder, work)
 	}
 
