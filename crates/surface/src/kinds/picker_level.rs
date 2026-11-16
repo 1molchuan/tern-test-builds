@@ -3,7 +3,8 @@
 //!
 //! One row: the label, then a pill track whose fill runs to the value, the
 //! value named in a glass chip in the middle behind the composer's thinking
-//! ring ([`effort`]: it fills a rung per level and catches fire at the top).
+//! ring ([`effort`]: it fills a rung per level and catches fire at the top),
+//! a dim `detail` after it (the switcher: the highlighted model's provider).
 //! The higher the step the hotter the fill:
 //! its heat (`data-heat`, 0–5 by the value's place on the ladder) picks the
 //! colors and how much moves in the fill's `flux()` shader
@@ -17,7 +18,7 @@
 //! DOM: `div.pk-level[.dis][data-heat] > [span.pk-lv-l,
 //! div.pk-lv-track(role=slider) > [i.pk-lv-glow, div.pk-lv-fill,
 //! div.pk-lv-ticks > i.pk-lv-tick[.lit][.mid]…, span.pk-lv-chip >
-//! [span.sf-effort, span.pk-lv-name]]]`.
+//! [span.sf-effort, span.pk-lv-name, span.pk-lv-note]]]`.
 
 use serde_json::{Value, json};
 use stencil_ui::{
@@ -55,8 +56,9 @@ pub struct Level {
 	/// The thinking ring in the chip, and what it drew.
 	ring:   NodeId,
 	glyph:  Glyph,
-	/// The value's name in the chip.
+	/// The value's name in the chip, and the dim note after it (`detail`).
 	name:   NodeId,
+	note:   NodeId,
 	/// The steps' ids and labels, low to high.
 	steps:  Vec<(String, String)>,
 	/// The step the program set.
@@ -98,6 +100,7 @@ pub fn mount<A: HasUi>(cx: &mut Cx<'_, A>, sheet: NodeId, before: NodeId, picker
 	let chip = add(ui, track, Tag::Span, "pk-lv-chip");
 	let ring = add(ui, chip, Tag::Span, "sf-effort");
 	let name = add(ui, chip, Tag::Span, "pk-lv-name");
+	let note = add(ui, chip, Tag::Span, "pk-lv-note");
 	for n in [glow, fill, ticks, chip] {
 		ui.set_attr(n, "aria-hidden", "true");
 	}
@@ -158,6 +161,7 @@ pub fn mount<A: HasUi>(cx: &mut Cx<'_, A>, sheet: NodeId, before: NodeId, picker
 		ring,
 		glyph: Glyph::default(),
 		name,
+		note,
 		steps: Vec::new(),
 		value: 0,
 		shown: 0,
@@ -263,6 +267,16 @@ pub fn draw<A: 'static>(ui: &mut Ui<A>, lv: &mut Level, p: Option<Props<'_>>) {
 	ui.toggle_class(lv.label, "ic", p.str("icon").is_some());
 	ui.set_attr(lv.track, "aria-label", label.to_owned());
 	ui.set_attr(lv.track, "aria-valuemax", (steps.len() - 1).to_string());
+	let note = p.str("detail").unwrap_or_default();
+	let text = if note.is_empty() {
+		String::new()
+	} else {
+		format!("· {note}")
+	};
+	if ui.text_content(lv.note) != text {
+		ui.set_text(lv.note, &text);
+	}
+	ui.toggle_class(lv.note, "sf-hidden", note.is_empty());
 	// A tick where the fill's rounded end sits on each step past the first.
 	if steps.len() != lv.steps.len() {
 		ui.clear_children(lv.ticks);

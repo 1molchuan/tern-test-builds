@@ -82,6 +82,9 @@ const GROUP_H: f32 = 32.0;
 const GROUP_H_PHONE: f32 = 40.0;
 /// Group header height in a snug picker (px).
 const GROUP_H_SNUG: f32 = 26.0;
+/// How much a snug picker scales its sheet's contents (CSS `zoom` on the
+/// sheet's parts): text and rows shrink together; the sheet keeps its box.
+const SNUG_SCALE: f32 = 0.88;
 /// Skeleton rows while loading.
 const SKELETON_ROWS: usize = 8;
 /// Rows that stagger in when the row set changes.
@@ -93,8 +96,13 @@ const PREVIEW_MIN: f32 = 640.0;
 /// Gap between a sheet rising from the composer and the composer, and the
 /// least room it keeps from the layer's edges (px).
 const RISE_GAP: f32 = 8.0;
-/// The tallest an `md` sheet gets (px), as `omp-pickers.css` caps it.
-const MD_MAX_H: f32 = 540.0;
+/// How wide a sheet rising from the composer is, as a share of the
+/// composer's width, and the least it takes (px).
+const RISE_WIDTH: f32 = 2.0 / 3.0;
+const RISE_MIN_W: f32 = 520.0;
+/// The tallest a sheet rising from the composer gets (px), as
+/// `omp-pickers.css` caps it.
+const RISE_MAX_H: f32 = 380.0;
 const SCOPES_MIN: f32 = 760.0;
 /// Room (px) the label keeps before fact columns start to hide.
 const LABEL_MIN: f32 = 260.0;
@@ -811,6 +819,11 @@ impl PickerState {
 			.entries
 			.get(i)
 			.map_or_default(|e| entry_h(self.layout, &self.items, e, self.density()))
+	}
+
+	/// The rows' zoom: the region's `zoom`, times [`SNUG_SCALE`] when snug.
+	fn kz(&self, zoom: f32) -> f32 {
+		if self.snug { zoom * SNUG_SCALE } else { zoom }
 	}
 
 	/// How tall the entries run: touch on a phone, else as `density` asks.
@@ -1750,11 +1763,19 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	// leads the column heads' row and the head actions top the scopes.
 	// Snug rows (`density: "snug"`): shorter rows and group headers, tighter
 	// rail and level (`.snug`).
-	let snug = p.str("density") == Some("snug");
+	let snug = p.str("density") == Some("snug") && ps.phone.is_none();
 	if snug != ps.snug {
 		ps.snug = snug;
 		ui.toggle_class(root, "snug", snug);
 		ps.drawn.remove("order");
+		let parts = ui.children(dom.sheet).to_vec();
+		for part in parts {
+			if snug {
+				ui.style(part).set(P::Zoom, SNUG_SCALE);
+			} else {
+				ui.style(part).clear(P::Zoom);
+			}
+		}
 	}
 	let inline = p.str("search") == Some("list") && ps.phone.is_none();
 	if inline != ps.inline {
@@ -1969,7 +1990,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let order = p.arr("order");
 		// A phone's roles fold their fallbacks into the role's page.
 		let folded = ps.phone.is_some() && p.str("noun") == Some("roles");
-		let tracked = ps.selection_in_view(ui, cx.st.zoom);
+		let tracked = ps.selection_in_view(ui, ps.kz(cx.st.zoom));
 		let old = std::mem::take(&mut ps.entries);
 		ps.entries = if p.get("order").is_some() {
 			order
@@ -2005,7 +2026,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		// updates (costs ticking, new activity) reshuffle it.
 		ps.reveal |= old.is_empty() || layout != ps.layout || (tracked && old != ps.entries);
 		ps.layout = layout;
-		ps.sync_entries(ui, cx.st.zoom);
+		ps.sync_entries(ui, ps.kz(cx.st.zoom));
 		ps.generation += 1;
 		// The heads ride on the first group header when the list opens
 		// with one; otherwise they get their own row.
@@ -2025,7 +2046,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ps.reveal = true;
 	}
 	if let Some(i) = ps.selected_index() {
-		let (y, h) = (ui.item_top(dom.rows, i) / cx.st.zoom, ps.entry_h(i));
+		let (y, h) = (ui.item_top(dom.rows, i) / ps.kz(cx.st.zoom), ps.entry_h(i));
 		ui.remove_class(dom.selbar, "sf-hidden");
 		ui.style(dom.selbar)
 			.set(P::Transform, TransformFn::translate_y(y))
@@ -2050,7 +2071,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.toggle_class(dom.confirm, "sf-hidden", !ps.confirm);
 		ui.clear_children(dom.confirm);
 		if let (Some(c), Some(i)) = (confirm, at) {
-			let top = ui.item_top(dom.rows, i) / cx.st.zoom;
+			let top = ui.item_top(dom.rows, i) / ps.kz(cx.st.zoom);
 			ui.style(dom.confirm)
 				.set(P::Top, top)
 				.set(P::Height, ps.entry_h(i));
@@ -2530,20 +2551,17 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let composer = composer.filter(|&c| ui.contains(c) && ui.is_attached(c));
 		ui.toggle_class(root, "at-composer", composer.is_some());
 		let want = if ps.fit_h > 0.0 {
-			ps.fit_h.min(MD_MAX_H)
+			ps.fit_h.min(RISE_MAX_H)
 		} else {
-			MD_MAX_H
+			RISE_MAX_H
 		};
-		let placed = composer.map(|c| {
-			// The sheet's own width, as `.at-composer` sizes it.
-			ui.flush();
-			Rise::of(ui, cx.st, dom.sheet, c, want)
-		});
+		let placed = composer.map(|c| Rise::of(ui, cx.st, c, want));
 		if placed != ps.placed {
 			if let Some(r) = placed {
 				ui.toggle_class(root, "drop", r.drop);
 				ui.style(dom.sheet)
 					.var("--pk-left", Length::Px(r.left))
+					.var("--pk-w", Length::Px(r.width))
 					.var("--pk-edge", Length::Px(r.edge))
 					.var("--pk-room", Length::Px(r.room));
 			}
@@ -2584,7 +2602,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 	// Text columns take the room the label leaves; the lowest-priority
 	// columns hide while it keeps too little.
-	let list_w = ui.box_size(dom.list).w / zoom;
+	let list_w = ui.box_size(dom.list).w / ps.kz(zoom);
 	// A phone's facts sit on the rows' second line, none hidden.
 	let (widths, hidden) = if ps.phone.is_some() {
 		(ps.columns.iter().map(|c| c.width).collect(), 0)
@@ -2640,11 +2658,12 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		ps.reveal = false;
 		if let Some(i) = ps.selected_index() {
 			let y = ui.offset_in(dom.rows, dom.scroll)[1] + ui.item_top(dom.rows, i);
-			let h = ps.entry_h(i) * zoom;
+			let kz = ps.kz(zoom);
+			let h = ps.entry_h(i) * kz;
 			let [left, current] = ui.node(dom.scroll).scroll;
 			let view_h = ui.client_size(dom.scroll).h;
 			// Keep the sticky header's height clear above the row.
-			let group = ps.density().group_h() * zoom;
+			let group = ps.density().group_h() * kz;
 			let at = list::reveal_offset(y - group, h + group, current, view_h, RevealAt::Nearest);
 			if (at - current).abs() > 0.5 {
 				ui.scroll_to(dom.scroll, left, at.max(0.0), ScrollBehavior::Instant);
@@ -2692,34 +2711,39 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rise {
 	/// Its left edge: the composer's, inside the layer's margins.
-	left: f32,
+	left:  f32,
+	/// Its width: [`RISE_WIDTH`] of the composer's, at least [`RISE_MIN_W`],
+	/// within the layer.
+	width: f32,
 	/// Its bottom edge's distance from the layer's bottom ([`RISE_GAP`] over
 	/// the composer's top), or, dropping, its top edge's from the layer's top
 	/// (under the composer's bottom).
-	edge: f32,
+	edge:  f32,
 	/// The height it may take on that side.
-	room: f32,
+	room:  f32,
 	/// Too little room above (a composer high in a fresh session): it drops
 	/// from the composer's bottom instead (`.drop`).
-	drop: bool,
+	drop:  bool,
 }
 
 impl Rise {
-	/// Where `sheet` goes beside `composer` when `want` px tall: above, unless
-	/// that is short of `want` and below has more room.
-	fn of<A: 'static>(ui: &Ui<A>, st: &State, sheet: NodeId, composer: NodeId, want: f32) -> Self {
+	/// Where the sheet goes beside `composer` when `want` px tall: above,
+	/// unless that is short of `want` and below has more room.
+	fn of<A: 'static>(ui: &Ui<A>, st: &State, composer: NodeId, want: f32) -> Self {
 		let layer = st.regions[2];
 		let (lr, cr) = (ui.rect_now(layer), ui.rect_now(composer));
 		let (lw, lh) = (st.css(lr.w), st.css(lr.h));
 		let (top, bottom) = (st.css(cr.y - lr.y), st.css(cr.y + cr.h - lr.y));
-		let w = st.css(ui.box_size(sheet).w);
-		let left = st.css(cr.x - lr.x).min(lw - RISE_GAP - w).max(RISE_GAP);
+		let width = (st.css(cr.w) * RISE_WIDTH)
+			.max(RISE_MIN_W)
+			.min(lw - 2.0 * RISE_GAP);
+		let left = st.css(cr.x - lr.x).min(lw - RISE_GAP - width).max(RISE_GAP);
 		let above = (top - 2.0 * RISE_GAP).max(0.0);
 		let below = (lh - bottom - 2.0 * RISE_GAP).max(0.0);
 		if above < want && below > above {
-			Self { left, edge: bottom + RISE_GAP, room: below, drop: true }
+			Self { left, width, edge: bottom + RISE_GAP, room: below, drop: true }
 		} else {
-			Self { left, edge: lh - top + RISE_GAP, room: above, drop: false }
+			Self { left, width, edge: lh - top + RISE_GAP, room: above, drop: false }
 		}
 	}
 }

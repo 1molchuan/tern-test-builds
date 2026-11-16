@@ -1306,9 +1306,9 @@ selectable list in your own layout use [`list`](#list).
   need (it keeps its height while a `query` narrows them). `"screen"` fills the
   surface with no backdrop, radius or shadow.
 - **Rising from the composer.** An `md` sheet with `anchor = "composer"`
-  (`.at-composer`) is a drop-up: up to 820px wide, its left edge on your
+  (`.at-composer`) is a drop-up: two thirds of your composer's width (at least 520px), its left edge on your
   composer's (the node with `composerPart = "composer"`), its bottom edge 8px
-  over the composer's top, and no taller than the room above it. When its
+  over the composer's top, and at most 380px tall (no taller than the room above it). When its
   rows need more than that room and there is more below (a composer high in a
   fresh session), it drops from the composer's bottom instead (`.drop`).
   Without a drawn composer, and on a phone, it sits as without `anchor`.
@@ -1364,7 +1364,7 @@ builder.
 | `placeholder` | `string` | `"Search <noun>…"` | Search placeholder |
 | `noun` | `string` | `"items"` | What the rows are, used in the placeholder and the empty texts |
 | `anchor` | `"composer"` | none | `"composer"` raises an `md` sheet out of your composer (above) |
-| `density` | `"regular"` \| `"snug"` | `"regular"` | `"snug"` (`.snug`): `rows` 30px and `cards` 48px, group headers 26px, and the head, search row, rail and `level` row tightened to match. Ignored on a phone |
+| `density` | `"regular"` \| `"snug"` | `"regular"` | `"snug"` (`.snug`): `rows` 30px and `cards` 48px, group headers 26px, and the head, search row, rail and `level` row tightened to match, the sheet's contents then scaled to 0.88 (CSS `zoom`, text included). Ignored on a phone |
 | `search` | `"head"` \| `"list"` | `"head"` | `"list"` (`.sq-list`) drops the head row: a search glyph and the query lead the column heads' row at the list's top, the count and `esc` go (the backdrop still sends the escape action), and `head` actions sit atop a `rail`. Ignored on a phone |
 | `focus` | `"list"` \| `"scopes"` \| `"tabs"` \| `"strip"` \| `"preview"` | `"list"` | Which part your keys drive; sets `.f-<focus>` on `.pk-sheet`. The caret shows only for `list`; the others ring the active scope, the active tab, the `selected` strip chip or the preview pane |
 | `state` | `"ready"` \| `"loading"` \| `"error"` | `"ready"` | `loading` shows 8 skeleton rows and `…` as the count; `error` shows `message` in an alert card. Sets `.st-loading` / `.st-error` |
@@ -1429,7 +1429,7 @@ builder.
 | `tabs` | `{ {id, label, count?} }` | A tab row over the list: a segmented control up to 4 tabs, chips beyond |
 | `tab` | `string` | Active tab id |
 | `strip` | `{label?, items = { {id, label, on?, dot?} }, selected?}` | A row of switch chips above the action bar; `on` checks a chip, `selected` outlines one |
-| `level` | `{label, steps = { {id, label} }, value, icon?, keys?, disabled?}` | A stepped slider on one 44px row above the action bar (the model switcher's thinking effort): `label` (or `icon` in its place, the label then its tooltip), then a pill track whose fill runs to the `value` step (low to high, a dot per step), the step named in a glass chip in the middle: the `effort` glyph's ring (a step named on its ladder, `off` … `max` or a dashed `auto`, draws itself; any other the rung of its heat) and the label in mono lowercase, morphing from the last one. The fill is a `flux()` shader heating up the ladder (`data-heat` 0–5 by the value's place): gray and still, then sky, blue, violet and magenta with energy streaming faster, filaments and a breathing glow from the middle up, and fire with sparks on the top step. Reduced motion keeps the colors and glow. A press shows the step under the pointer while dragging. `keys` names the keys you bind to step it, in the track's tooltip. `disabled` (true or a reason) freezes it, the reason as tooltip |
+| `level` | `{label, steps = { {id, label} }, value, detail?, icon?, keys?, disabled?}` | A stepped slider on one 44px row above the action bar (the model switcher's thinking effort): `label` (or `icon` in its place, the label then its tooltip), then a pill track whose fill runs to the `value` step (low to high, a dot per step), the step named in a glass chip in the middle (with `detail` as a dim note after it): the `effort` glyph's ring (a step named on its ladder, `off` … `max` or a dashed `auto`, draws itself; any other the rung of its heat) and the label in mono lowercase, morphing from the last one. The fill is a `flux()` shader heating up the ladder (`data-heat` 0–5 by the value's place): gray and still, then sky, blue, violet and magenta with energy streaming faster, filaments and a breathing glow from the middle up, and fire with sparks on the top step. Reduced motion keeps the colors and glow. A press shows the step under the pointer while dragging. `keys` names the keys you bind to step it, in the track's tooltip. `disabled` (true or a reason) freezes it, the reason as tooltip |
 | `actions` | `{ {id, label?, keys?, primary?, end?, danger?, on?, disabled?, head?, icon?} }` | The action bar; `label` defaults to `id`. With no bar actions the bar hides. A `head` action is instead a 26px icon-only button in the head before its `esc` (`icon`, else the label's initial), label and keys as its tooltip; it is never the escape action. Secondary actions sit left, `end` ones right, the `primary` one last in the corner. `keys` names its keys in the button's tooltip (`Label  keys`); an action with `"escape"`/`"esc"` in `keys` is what the backdrop and head `esc` send. `on` makes a pressed toggle. `disabled` (true or a reason) dims it (`.off`, reason as tooltip) and its clicks send nothing |
 
 In the empty state with no query, the first action whose `keys` include

@@ -111,17 +111,17 @@
 	flex: 1;
 	min-height: 0;
 }
-/* rising from the composer (`anchor: "composer"`: the model switcher), a drop-up wider than a palette for its fact
-   columns: picker.rs's fit puts the left edge on the composer's (`--pk-left`), the bottom edge over the composer's top
+/* rising from the composer (`anchor: "composer"`: the model switcher), a drop-up: picker.rs's fit sizes it to two thirds
+   of the composer's width (`--pk-w`) and at most 380px tall, puts the left edge on the composer's (`--pk-left`), the bottom edge over its top
    (`--pk-edge`, from the layer's bottom) and caps the height at the room above it (`--pk-room`); with too little room
    above it drops from the composer's bottom instead (`.drop`, `--pk-edge` from the layer's top) */
 .sf-picker.sz-md.at-composer .pk-sheet {
 	position: absolute;
 	left: var(--pk-left, 8px);
 	bottom: var(--pk-edge, 8px);
-	width: min(820px, calc(100% - 16px));
+	width: var(--pk-w, min(820px, calc(100% - 16px)));
 	max-width: none;
-	height: min(540px, var(--pk-room, 540px), var(--pk-fit, 540px));
+	height: min(380px, var(--pk-room, 380px), var(--pk-fit, 380px));
 	margin: 0;
 	transform-origin: 0 100%;
 }
@@ -1900,6 +1900,23 @@
 	.sf-eff .arc {
 		stroke: #fff !important;
 	}
+}
+/* the note after the value (`detail`): the switcher's highlighted provider */
+.pk-lv-note {
+	position: relative;
+	top: 1px;
+	margin-left: -2px;
+	font: 11.5px/1 var(--sans);
+	color: rgb(255 255 255 / 60%);
+}
+/* the chip's text runs on one line box the chip's height, centered on the ring; lowercase sits low in its box (room
+   for descenders, none for capitals), so both lift 2px to center their x-height in the chip */
+.pk-lv-name,
+.pk-lv-note {
+	display: inline-flex;
+	align-items: center;
+	align-self: stretch;
+	margin-top: -2px;
 }
 .pk-lv-name {
 	font: 500 11.5px/1 var(--tv-font, var(--mono));
