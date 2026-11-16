@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Tern for Android and packages target/android/Tern.apk.
 #
-#   tools/android/build.sh [--release | --profile NAME] [-- CARGO_ARGS...]
+#   tools/android/build.sh [--release | --profile NAME] [--debuggable] [-- CARGO_ARGS...]
 #
 # aarch64-linux-android (phones and the Apple Silicon emulator): cargo builds
 # stencil-tern's library as a cdylib (its `android_main` is the activity's
@@ -28,6 +28,15 @@
 # otherwise with the debug keystore (made on first use, as Android Studio
 # does).
 #
+# --debuggable marks the APK debuggable, for a developer's own phone: `adb
+# shell run-as so.stencil.tern` reads the app's files (its logs and
+# profiles), simpleperf profiles it, and the app takes its command line and
+# environment from system properties (stencil-platform's android::init):
+#   adb shell setprop debug.tern.args '--control 7878'
+#   adb shell setprop debug.tern.env 'STENCIL_PERF=1'
+#   adb forward tcp:7878 tcp:7878    # then: tern ctl --control 7878 perf
+# Never with the release key.
+#
 # With $TERN_ANDROID_GOOGLE_SERVICES (the google-services.json of a Firebase
 # project with an Android app for Tern's package; read with jq) the APK takes
 # pushed notifications: Firebase Cloud Messaging's pinned libraries go into
@@ -43,6 +52,7 @@ source tools/android/env.sh
 profile=debug
 flags=()
 cargo_args=()
+debuggable=()
 while (($#)); do
 	case $1 in
 	--release) profile=release flags=(--release) ;;
@@ -55,6 +65,7 @@ while (($#)); do
 		[[ $profile == dev ]] && profile=debug
 		shift
 		;;
+	--debuggable) debuggable=(--debug-mode) ;;
 	--)
 		shift
 		cargo_args=("$@")
@@ -69,6 +80,10 @@ strip=--strip-all
 if [[ -n ${TERN_ANDROID_KEYSTORE:-} ]]; then
 	: "${TERN_ANDROID_KEYSTORE_PASSWORD:?is unset: TERN_ANDROID_KEYSTORE needs its password}"
 	export TERN_ANDROID_KEYSTORE_PASSWORD
+fi
+if [[ -n ${TERN_ANDROID_KEYSTORE:-} && ${#debuggable[@]} -gt 0 ]]; then
+	echo "build.sh: --debuggable is for debug-signed builds, not TERN_ANDROID_KEYSTORE's" >&2
+	exit 2
 fi
 # The Firebase project's ids, as the string resources firebase-common 21 reads
 # (FirebaseOptions.fromResource): the app id (without one Firebase stays off),
@@ -279,7 +294,8 @@ if [[ -n $push_strings ]]; then
 	classpath=(-classpath "$(IFS=:; echo "${push_jars[*]}")")
 fi
 "$tools/aapt2" link -o "$work/unsigned.apk" -I "$platform/android.jar" \
-	--manifest "$work/AndroidManifest.xml" ${link[@]+"${link[@]}"} \
+	--manifest "$work/AndroidManifest.xml" ${debuggable[@]+"${debuggable[@]}"} \
+	${link[@]+"${link[@]}"} \
 	"$work/res.zip" ${push_res[@]+"${push_res[@]}"}
 
 # Keep NativeActivity's native surface/input queue; this Java subclass supplies

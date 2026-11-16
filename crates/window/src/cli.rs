@@ -104,7 +104,11 @@ pub fn start<A: App>() -> Vec<String> {
 	#[cfg(feature = "webview")]
 	stencil_platform::set_webview_policy(A::WEB_VIEWS);
 	launch::set_associations((A::BUNDLE.associations)());
-	A::argv(std::env::args().skip(1).collect())
+	#[cfg(target_os = "android")]
+	let args = stencil_platform::android::args();
+	#[cfg(not(target_os = "android"))]
+	let args = std::env::args().skip(1).collect();
+	A::argv(args)
 }
 
 /// Starts `A`'s diagnostics ([`stencil_trace`]) as [`App::trace`] adjusts

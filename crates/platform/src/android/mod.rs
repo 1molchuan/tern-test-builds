@@ -100,6 +100,9 @@ use crate::{
 /// The activity `android_main` received.
 static ACTIVITY: OnceLock<AndroidApp> = OnceLock::new();
 
+/// The command line [`init`] found.
+static ARGS: OnceLock<Vec<String>> = OnceLock::new();
+
 /// Readies the process for the app and hands the host the activity
 /// `android_main` received; call it first thing there, before
 /// [`run`](crate::run).
@@ -108,6 +111,12 @@ static ACTIVITY: OnceLock<AndroidApp> = OnceLock::new();
 /// (where `~/.config` and the like go) and `TMPDIR` its cache. Standard
 /// output and error, which Android discards, go to logcat under `log_tag`.
 /// HTTPS clients get Android's trust manager (`rustls-platform-verifier`).
+///
+/// A debuggable APK (`tools/android/build.sh --debuggable`) also takes a
+/// developer's launch options from the system properties
+/// `debug.<log_tag>.env` and `debug.<log_tag>.args`: environment variables
+/// and the command line ([`args`]), as `adb shell setprop debug.tern.args
+/// '--control 7878'` sets them.
 ///
 /// The APK's activity must be `StencilActivity` (packaged by
 /// `tools/android/build.sh`): besides the input method's editor, its
@@ -126,11 +135,15 @@ static ACTIVITY: OnceLock<AndroidApp> = OnceLock::new();
 /// }
 /// ```
 pub fn init(activity: AndroidApp, log_tag: &'static CStr) {
-	if let Some(files) = activity.internal_data_path() {
-		// SAFETY: `android_main` runs before the app starts any thread, and
-		// the activity's Java threads leave the environment alone.
-		unsafe { boot::set_home(&files) };
-	}
+	// SAFETY: `android_main` runs before the app starts any thread, and the
+	// activity's Java threads leave the environment alone.
+	let args = unsafe {
+		if let Some(files) = activity.internal_data_path() {
+			boot::set_home(&files);
+		}
+		boot::dev_options(&activity, log_tag)
+	};
+	let _ = ARGS.set(args);
 	boot::log_to_logcat(log_tag);
 	boot::init_certificate_verifier(&activity).expect("initialize Android's certificate verifier");
 	if ACTIVITY.set(activity).is_err() {
@@ -141,6 +154,13 @@ pub fn init(activity: AndroidApp, log_tag: &'static CStr) {
 /// The activity [`init`] handed over.
 pub fn activity() -> Option<&'static AndroidApp> {
 	ACTIVITY.get()
+}
+
+/// The app's command line, without the program name: Android gives an app
+/// none, so it is empty but in a debuggable build a developer handed one
+/// ([`init`]).
+pub fn args() -> Vec<String> {
+	ARGS.get().cloned().unwrap_or_default()
 }
 
 /// Seconds on `CLOCK_MONOTONIC`, the clock of input events' times.
