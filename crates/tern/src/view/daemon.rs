@@ -289,8 +289,8 @@ pub struct Renew {
 ///
 /// A packaged window of the build installed shows it while
 /// [`Session::daemon_other_identity`] holds and Later was not chosen; a
-/// restart that stops the daemon takes it down. It stays under Carly with
-/// the banners ([`super::banners::place`]).
+/// restart that stops the daemon takes it down. Post-layout placement keeps
+/// it under Carly with the banners ([`super::banners::place`]).
 ///
 /// [`Session::daemon_other_identity`]: crate::session::Session::daemon_other_identity
 #[cfg(target_os = "macos")]
@@ -302,7 +302,6 @@ pub fn renew(app: &mut Tern) {
 	match app.renew.slot {
 		None if shows => {
 			app.renew.slot = Some(mount_renew(app));
-			super::banners::place(app);
 		},
 		Some(slot) if !shows => {
 			app.renew.slot = None;
@@ -310,8 +309,7 @@ pub fn renew(app: &mut Tern) {
 				app.ui.remove(slot);
 			}
 		},
-		Some(_) => super::banners::place(app),
-		None => {},
+		Some(_) | None => {},
 	}
 }
 

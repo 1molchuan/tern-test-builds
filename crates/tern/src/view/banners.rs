@@ -170,7 +170,7 @@ pub fn mount(app: &mut Tern) {
 ///
 /// Announces its new calling entries (none while the popover lists them),
 /// fades the cards whose entries went, sends the oldest past [`MAX`] into
-/// the bell and keeps the stack under Carly. Runs before [`inbox::sync`],
+/// the bell. Runs before [`inbox::sync`],
 /// which leaves what the cards hold out of its count ([`held`]).
 pub fn sync(app: &mut Tern) {
 	let next = app.session.inbox.next();
@@ -213,7 +213,6 @@ pub fn sync(app: &mut Tern) {
 	for slot in up(app) {
 		fill(app, slot);
 	}
-	place(app);
 }
 
 /// The stack (`#banners`), for a card no inbox entry makes (the session
@@ -678,15 +677,18 @@ fn land(app: &mut Tern, slot: NodeId) {
 	inbox::land(app);
 }
 
-/// Keeps the stack under Carly while she shows (she takes the same
-/// corner); under the layout's bar otherwise (banners.css).
+/// Places the stack below Carly from this frame's layout, or below the bar when
+/// hidden.
+///
+/// Runs in the post-layout fit so changing `top` settles before paint without
+/// forcing a layout in the middle of render.
 pub fn place(app: &mut Tern) {
 	let below = super::carly::bottom(app);
 	let stack = app.banners.stack.root();
 	match below {
 		Some(y) => {
 			// The stack's px are at its zoom.
-			let top = app.ui.zoom_of(stack).local(y + GAP);
+			let top = (y + GAP) / app.ui.node(stack).style().computed.zoom();
 			app.ui.style(stack).set(P::Top, top);
 		},
 		None => {

@@ -3182,6 +3182,7 @@ pub fn focus_grid(app: &mut Tern) {
 /// window drag) waits for the slowest of them, not for all in turn.
 pub fn fit(app: &mut Tern) {
 	let _span = tracing::trace_span!("stage_fit").entered();
+	super::banners::place(app);
 	let visible = shown(app).map_or_default(Tab::visible);
 	let typed = typed_in(app, shown(app).map(|t| t.focus));
 	let places = places_shown(app);
