@@ -10,7 +10,9 @@ use std::{
 use rustc_hash::FxHashMap;
 
 use super::{
-	Styles,
+	Longhands, Styles,
+	cascade::WORDS,
+	has_longhand,
 	matching::{AncestorFilter, Bloom, BucketKey, CompiledSelector, Filing},
 };
 use crate::{
@@ -235,6 +237,8 @@ struct Parsed {
 	declarations: Box<[Declaration]>,
 	/// One declares `content` (or `all`).
 	has_content:  bool,
+	/// Longhands these declarations could set, including shorthands and `all`.
+	properties:   Longhands,
 }
 
 impl Parsed {
@@ -249,7 +253,25 @@ impl Parsed {
 		let has_content = declarations
 			.iter()
 			.any(|d| matches!(d.property, Property::Content | Property::All));
-		Self { declarations: declarations.into_boxed_slice(), has_content }
+		let mut properties = [0; WORDS];
+		for declaration in &declarations {
+			note_property(&mut properties, declaration.property);
+		}
+		Self { declarations: declarations.into_boxed_slice(), has_content, properties }
+	}
+}
+
+/// Adds every longhand `property` could declare without resolving its value.
+fn note_property(properties: &mut Longhands, property: Property) {
+	if property == Property::All {
+		properties.fill(u64::MAX);
+	} else if property.is_shorthand() {
+		for &p in property.longhands() {
+			note_property(properties, p);
+		}
+	} else if property != Property::Custom {
+		let i = property.index();
+		properties[i / 64] |= 1 << (i % 64);
 	}
 }
 
@@ -664,6 +686,7 @@ fn add_parsed<D>(
 	for keyframes in sheet.keyframes {
 		for frame in &keyframes.frames {
 			for declaration in &frame.declarations {
+				note_property(&mut styles.keyframe_properties, declaration.property);
 				let owners = crate::extension::owning(declaration.property);
 				styles.declared.update(|declared| declared | owners);
 			}
@@ -1069,6 +1092,51 @@ impl Document {
 				user_agent: s.origin == SheetOrigin::UserAgent,
 			})
 			.collect()
+	}
+
+	/// Whether current inline style, candidate rules or keyframes could declare
+	/// `property`.
+	///
+	/// Reads the live selector-index keys, not the last matched rules, so
+	/// pending class, attribute and tree changes are already reflected.
+	/// False rules, media conditions and overridden declarations may return
+	/// true; a false result rules out a declaration without running the cascade.
+	/// `property` must be a longhand; inherited values require checking
+	/// ancestors.
+	pub fn may_declare_style(&self, node: NodeId, property: Property) -> bool {
+		if has_longhand(&self.styles.keyframe_properties, property) {
+			return true;
+		}
+		let n = &self.nodes[node];
+		if n.tag().is_none() {
+			return false;
+		}
+		if n.inline.as_ref().is_some_and(|inline| {
+			inline.slotted().any(|p| p == property)
+				|| inline.rest().iter().any(|d| {
+					d.property == property
+						|| d.property == Property::All
+						|| d.property.longhands().contains(&property)
+				})
+		}) {
+			return true;
+		}
+		let mut found = false;
+		let mut consider = |entries: &[Entry]| {
+			found |= entries.iter().any(|entry| {
+				entry.rule.selectors[usize::from(entry.selector)]
+					.pseudo_element
+					.is_none()
+					&& has_longhand(&entry.rule.parsed().properties, property)
+			});
+		};
+		let index = &self.styles.index;
+		index.own.each(self, node, &mut consider);
+		if let Some(parent) = n.parent {
+			index.parent.each(self, parent, &mut consider);
+		}
+		consider(&index.universal);
+		found
 	}
 
 	/// Schedules a full re-match and recompute after the sheets changed.

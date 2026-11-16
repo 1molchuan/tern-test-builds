@@ -275,33 +275,36 @@ impl Default for GlyphTransition {
 /// holds state for, so removal releases it.
 struct Glyphs {
 	/// Its extension id.
-	id:           ExtensionId,
+	id:                 ExtensionId,
 	/// Effect owners and what they apply.
-	entries:      FxHashMap<NodeId, Entry>,
+	entries:            FxHashMap<NodeId, Entry>,
 	/// Bumped whenever a node without an entry gains one or a live subtree
 	/// lands under another parent than it left ([`Self::attached`]): a
 	/// [`SpanMemo`] resolved under another value may name the wrong owner.
 	/// Dropped entries need no bump: a memo whose owner lost its entry
 	/// resolves again, and no other memo's owner changes.
-	owners:       u64,
+	owners:             u64,
 	/// Live detached subtrees and the parent each left.
-	left:         FxHashMap<NodeId, NodeId>,
+	left:               FxHashMap<NodeId, NodeId>,
 	/// How many entries are timed ([`Entry::timed`]).
-	active:       usize,
+	active:             usize,
 	/// Tick scratch is retained rather than allocating every frame.
-	dirty:        Vec<NodeId>,
+	dirty:              Vec<NodeId>,
 	/// Sparse CSS owners registered by style finalization.
-	css_nodes:    FxHashSet<NodeId>,
+	css_nodes:          FxHashSet<NodeId>,
 	/// CSS owners whose style changed since the last publication.
-	css_dirty:    FxHashSet<NodeId>,
+	css_dirty:          FxHashSet<NodeId>,
 	/// Layout passes so far.
-	layout_epoch: u64,
+	layout_epoch:       u64,
 	/// [`Self::layout_epoch`] at the last CSS publication.
-	css_layout:   u64,
+	css_layout:         u64,
 	/// Reduced motion at the last CSS publication.
-	css_reduced:  bool,
+	css_reduced:        bool,
 	/// Where owners sit for paint's queries, rebuilt lazily (see [`Reach`]).
-	reach:        RefCell<Reach>,
+	reach:              RefCell<Reach>,
+	/// Text replacements that requested pending style resolution.
+	#[cfg(test)]
+	forced_resolutions: std::cell::Cell<usize>,
 }
 
 impl Glyphs {
@@ -320,6 +323,8 @@ impl Glyphs {
 			css_layout: 0,
 			css_reduced: false,
 			reach: RefCell::default(),
+			#[cfg(test)]
+			forced_resolutions: std::cell::Cell::new(0),
 		}
 	}
 
@@ -1697,8 +1702,9 @@ fn apply_css(entry: &mut Entry, css: CssMotion) {
 }
 
 /// Intercepts ordinary DOM text updates only for CSS-selected morph/numeric
-/// owners ([`ElementExtension::replace_text`]). Class changes resolve before
-/// capture, without flushing plain documents.
+/// owners ([`ElementExtension::replace_text`]). Only existing or candidate
+/// owners resolve pending styles, leaving plain-text row fills batched even
+/// when another part of the document uses CSS text effects.
 fn css_set_text(doc: &mut Document, id: ExtensionId, node: NodeId, value: &str) -> bool {
 	if !doc.contains(node) {
 		return false;
@@ -1716,7 +1722,23 @@ fn css_set_text(doc: &mut Document, id: ExtensionId, node: NodeId, value: &str) 
 	if !has_layout {
 		return false;
 	}
-	doc.resolve_pending_styles(node);
+	// Current styles need no resolution. Pending ones are resolved only on a
+	// path that may hold an owner: the index reads live DOM features
+	// (pending class changes included), and an existing owner resolves too,
+	// its declaration may have gone.
+	if doc.styles_pending(node) {
+		let effect = properties().effect;
+		if !doc.inclusive_ancestors(node).any(|ancestor| {
+			glyphs.css_nodes.contains(&ancestor) || doc.may_declare_style(ancestor, effect)
+		}) {
+			return false;
+		}
+		#[cfg(test)]
+		glyphs
+			.forced_resolutions
+			.set(glyphs.forced_resolutions.get() + 1);
+		doc.resolve_pending_styles(node);
+	}
 	let Some(owner) = css_owner(doc, node) else {
 		return false;
 	};
@@ -2112,6 +2134,79 @@ mod tests {
 			!glyphs(&doc).entries[&node].enabled(),
 			"finished reveal returns to static glyph emission"
 		);
+	}
+
+	#[test]
+	fn plain_text_fill_leaves_styles_batched_with_unrelated_css_owner() {
+		let (mut doc, parent) = label("");
+		assert!(
+			doc.add_sheet(
+				"fill.css",
+				r"
+			.numeric { -stencil-text-effect: numeric }
+			.changed { opacity: .5 }
+		"
+			)
+			.is_empty()
+		);
+		let numeric = doc.create(Tag::Div);
+		doc.append(parent, numeric);
+		doc.add_class(numeric, "numeric");
+		doc.set_text(numeric, "1");
+		let rows: Vec<_> = (0..32)
+			.map(|_| {
+				let row = doc.create(Tag::Div);
+				doc.append(parent, row);
+				doc.set_text(row, "before");
+				row
+			})
+			.collect();
+		doc.flush();
+		assert!(glyphs(&doc).css_nodes.contains(&numeric));
+		glyphs(&doc).forced_resolutions.set(0);
+		for &row in &rows {
+			doc.add_class(row, "changed");
+			doc.set_text(row, "after");
+			assert_eq!(doc.node(row).style().computed.number(Property::Opacity), Some(1.0));
+		}
+		assert_eq!(glyphs(&doc).forced_resolutions.get(), 0, "32 plain rows stay batched");
+		doc.flush();
+		for row in rows {
+			assert_eq!(doc.node(row).style().computed.number(Property::Opacity), Some(0.5));
+			assert_eq!(doc.text_content(row), "after");
+		}
+	}
+
+	#[test]
+	fn pending_parent_class_creates_css_morph_owner() {
+		let (mut doc, parent) = label("");
+		assert!(
+			doc.add_sheet(
+				"parent-morph.css",
+				r"
+			.enabled > * { -stencil-text-effect: morph; -stencil-text-duration: 100ms }
+		"
+			)
+			.is_empty()
+		);
+		let node = doc.create(Tag::Div);
+		doc.append(parent, node);
+		doc.set_text(node, "cab!");
+		doc.flush();
+		assert!(!glyphs(&doc).css_nodes.contains(&node));
+		glyphs(&doc).forced_resolutions.set(0);
+		doc.add_class(parent, "enabled");
+		doc.set_text(node, "abc");
+		assert_eq!(glyphs(&doc).forced_resolutions.get(), 1);
+		assert!(doc.glyph_effects_active(node));
+		let entry = &glyphs(&doc).entries[&node];
+		let MotionKind::Morph { old, used, matched, .. } = &entry.motion.as_ref().unwrap().kind
+		else {
+			panic!("CSS morph expected after pending parent class change");
+		};
+		assert_eq!(matched, &[Some(1), Some(2), Some(0)]);
+		assert_eq!(used, &[true, true, true, false]);
+		assert_eq!(old.clusters[3].text, "!");
 	}
 
 	#[test]

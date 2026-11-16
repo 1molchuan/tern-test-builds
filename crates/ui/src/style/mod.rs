@@ -631,6 +631,9 @@ pub struct Styles {
 	index: RuleIndex,
 	/// `@keyframes` by name (later definitions win).
 	keyframes: FxHashMap<String, css::Keyframes>,
+	/// Longhands declared by any keyframe, conservatively retained after
+	/// removal.
+	keyframe_properties: Longhands,
 	/// Sheets in cascade order (the user-agent sheet first), each with the
 	/// rules and keyframes it filed so it can be dropped.
 	sheets: Vec<SheetRecord>,
@@ -693,6 +696,7 @@ impl Default for Styles {
 			dirty: true,
 			index: RuleIndex::default(),
 			keyframes: FxHashMap::default(),
+			keyframe_properties: [0; WORDS],
 			sheets: Vec::new(),
 			deps: AncestorDeps::default(),
 			explicit_inherit: Cell::new([0; WORDS]),
@@ -1278,9 +1282,18 @@ impl Document {
 	/// from them is current afterwards, and a pending change elsewhere stays
 	/// batched.
 	pub fn resolve_pending_styles(&mut self, node: NodeId) {
-		if self.styles.dirty && may_restyle(self, node) {
+		if self.styles_pending(node) {
 			self.resolve_styles(node);
 		}
+	}
+
+	/// Whether a pending style change may reach `node` or one of its
+	/// ancestors ([`may_restyle`]): what [`Self::resolve_pending_styles`]
+	/// would resolve. Lets a caller skip costlier checks of its own when
+	/// the computed styles are already current.
+	#[must_use]
+	pub fn styles_pending(&self, node: NodeId) -> bool {
+		self.styles.dirty && may_restyle(self, node)
 	}
 }
 
