@@ -93,8 +93,7 @@ pub fn applies(app: &Tern, key: GitKey) -> bool {
 		| GitKey::NextFile
 		| GitKey::PrevFile
 		| GitKey::Wrap
-		| GitKey::Whitespace
-		| GitKey::HunkView => open.is_some(),
+		| GitKey::Whitespace => open.is_some(),
 		GitKey::ExpandContext | GitKey::AllContext => open.is_some_and(|o| o.mode != OpenMode::File),
 		GitKey::Edit => open.is_some_and(|o| {
 			o.home == Scope::Unstaged && editor::can_edit(app, &origin, &o.request.path)
@@ -145,7 +144,6 @@ pub fn run(app: &mut Tern, key: GitKey) {
 		GitKey::PrevFile => in_block(app, &origin, |app, id| diff::step_file(app, id, -1)),
 		GitKey::Wrap => in_block(app, &origin, diff::toggle_wrap),
 		GitKey::Whitespace => in_block(app, &origin, diff::cycle_whitespace),
-		GitKey::HunkView => in_block(app, &origin, diff::toggle_hunk_view),
 		GitKey::ExpandContext => in_block(app, &origin, diff::expand_context),
 		GitKey::AllContext => in_block(app, &origin, diff::toggle_all_context),
 		GitKey::Edit => {
@@ -228,8 +226,8 @@ fn peek_selected(app: &mut Tern, origin: &Origin) {
 	peek::open(app, id, &commit, row, x);
 }
 
-/// `s` / `u`: the open working-tree side's picked lines, else its current
-/// hunk in hunk view, else the whole file go to the other side.
+/// `s` / `u`: the open working-tree side's picked lines, else the whole
+/// file go to the other side.
 fn stage_key(app: &mut Tern, origin: &Origin) {
 	let Some(open) = app
 		.session
@@ -245,14 +243,13 @@ fn stage_key(app: &mut Tern, origin: &Origin) {
 		_ => return,
 	};
 	let (picked, path) = (!open.rows.is_empty(), open.request.path.clone());
-	let one = app.session.settings.git.diff_hunk_view;
 	let action = if staged {
 		RowAction::Unstage
 	} else {
 		RowAction::Stage
 	};
 	app.session.repos.with(&origin.root, |repo, notes| {
-		if picked || (one && repo.pick_hunk()) {
+		if picked {
 			repo.apply_rows(action, notes);
 		} else if staged {
 			repo.run(Op::Unstage(vec![path]), notes);
@@ -262,26 +259,15 @@ fn stage_key(app: &mut Tern, origin: &Origin) {
 	});
 }
 
-/// `x`: asks to discard the picked lines, else the current hunk in hunk
-/// view (unstaged side only).
+/// `x`: asks to discard the picked lines (unstaged side only).
 fn discard_key(app: &mut Tern, origin: &Origin) {
-	let Some(open) = app
+	let picked = app
 		.session
 		.repos
 		.get(&origin.root)
 		.and_then(|r| r.open.as_ref())
-	else {
-		return;
-	};
-	let picked = !open.rows.is_empty();
-	let one = app.session.settings.git.diff_hunk_view;
-	let mut ready = picked;
-	if !picked && one {
-		app.session
-			.repos
-			.with(&origin.root, |repo, _| ready = repo.pick_hunk());
-	}
-	if ready {
+		.is_some_and(|o| !o.rows.is_empty());
+	if picked {
 		dialog::open(app, origin, dialog::Form::DiscardRows);
 	}
 }

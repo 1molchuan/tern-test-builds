@@ -111,7 +111,6 @@ shot git-context
 | Command | Does |
 | --- | --- |
 | `git set split on\|off` | Switches side-by-side diffs. |
-| `git set hunk on\|off` | Switches hunk view. |
 | `git set wrap on\|off` | Switches line wrapping. |
 | `git set tree on\|off` | Switches file lists between a tree and a list. |
 | `git whitespace exact\|ignore-space\|ignore-formatting` | Sets whitespace comparison. |

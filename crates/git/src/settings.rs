@@ -116,8 +116,6 @@ pub struct GitSettings {
 	pub diff_split:           bool,
 	/// Show the whole file instead of the diff hunks.
 	pub diff_file_view:       bool,
-	/// Show one hunk at a time (hunk view).
-	pub diff_hunk_view:       bool,
 	/// Wrap long diff lines instead of scrolling them sideways.
 	pub diff_wrap:            bool,
 	/// On a phone: wrap long diff lines (on by default: a phone's column
@@ -173,7 +171,6 @@ impl Default for GitSettings {
 			inspector_width:          360.0,
 			diff_split:               false,
 			diff_file_view:           false,
-			diff_hunk_view:           false,
 			diff_wrap:                false,
 			phone_diff_wrap:          true,
 			phone_diff_split:         false,

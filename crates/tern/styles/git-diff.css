@@ -162,7 +162,7 @@
 
 /* The header's controls are one family at the compact tier (24px, radius 7): segmented tracks for
    the exclusive choices (view and side: git.css; layout: here), quiet toggles whose on-state is
-   the accent tint (whitespace, wrap, one change at a time), the kit's small buttons and bare
+   the accent tint (whitespace, wrap), the kit's small buttons and bare
    icons. */
 .gb-surface {
 	.kd-tools {
@@ -253,17 +253,6 @@
 			box-shadow:
 				0 0 0 1px var(--accent),
 				0 0 0 4px rgb(from var(--accent) r g b/18%);
-		}
-		/* one change at a time: a quiet toggle beside the track */
-		.icon-btn[aria-pressed]:nth-child(3) {
-			margin-left: 2px;
-			&.on {
-				color: var(--accent-ink);
-				background: rgb(from var(--accent) r g b/10%);
-				&:hover {
-					background: rgb(from var(--accent) r g b/16%);
-				}
-			}
 		}
 		/* its groups (layout, changes, find) part by air, as the block's toolbar does */
 		.kd-sep {

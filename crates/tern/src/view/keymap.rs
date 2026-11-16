@@ -234,18 +234,15 @@ pub enum GitKey {
 	Wrap,
 	/// Whitespace: exact → ignore whitespace → ignore formatting.
 	Whitespace,
-	/// One hunk at a time.
-	HunkView,
 	/// Reveal 20 more unchanged lines above and below the current hunk.
 	ExpandContext,
 	/// Reveal every unchanged line of the open diff, or fold them again.
 	AllContext,
 	/// Edit the open working-tree file in a file block.
 	Edit,
-	/// Stage / unstage the picked lines, else the hunk in hunk view, else
-	/// the file.
+	/// Stage / unstage the picked lines, else the file.
 	Stage,
-	/// Discard the picked lines, else the hunk in hunk view (asks first).
+	/// Discard the picked lines (asks first).
 	DiscardLines,
 	/// Discard the open file's unstaged changes (asks first).
 	DiscardFile,
@@ -253,7 +250,7 @@ pub enum GitKey {
 
 impl GitKey {
 	/// Every git key.
-	pub const ALL: [Self; 28] = [
+	pub const ALL: [Self; 27] = [
 		Self::Find,
 		Self::NewBranch,
 		Self::Undo,
@@ -275,7 +272,6 @@ impl GitKey {
 		Self::PrevFile,
 		Self::Wrap,
 		Self::Whitespace,
-		Self::HunkView,
 		Self::ExpandContext,
 		Self::AllContext,
 		Self::Edit,
@@ -308,7 +304,6 @@ impl GitKey {
 			Self::PrevFile => "previous_file",
 			Self::Wrap => "toggle_wrap",
 			Self::Whitespace => "cycle_whitespace",
-			Self::HunkView => "toggle_hunk_view",
 			Self::ExpandContext => "expand_context",
 			Self::AllContext => "toggle_all_context",
 			Self::Edit => "edit_file",
@@ -901,7 +896,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("]", "git.next_file"),
 	("[", "git.previous_file"),
 	("b", "git.cycle_whitespace"),
-	("v", "git.toggle_hunk_view"),
 	("z", "git.expand_context"),
 	("shift+z", "git.toggle_all_context"),
 	("e", "git.edit_file"),

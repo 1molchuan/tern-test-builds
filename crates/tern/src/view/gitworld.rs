@@ -198,9 +198,6 @@ pub enum Toggle {
 	/// Side-by-side diffs.
 	#[op("split")]
 	Split,
-	/// One hunk at a time.
-	#[op("hunk")]
-	Hunk,
 	/// Wrapped lines.
 	#[op("wrap")]
 	Wrap,
@@ -405,7 +402,6 @@ impl Git {
 				let prefs = &mut app.session.settings.git;
 				let setting = match toggle {
 					Toggle::Split => &mut prefs.diff_split,
-					Toggle::Hunk => &mut prefs.diff_hunk_view,
 					Toggle::Wrap => &mut prefs.diff_wrap,
 					Toggle::Tree => &mut prefs.path_tree,
 				};

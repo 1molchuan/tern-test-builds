@@ -51,8 +51,6 @@ struct HeadKey {
 	ws:       Whitespace,
 	/// Long lines wrap.
 	wrap:     bool,
-	/// One hunk at a time.
-	one:      bool,
 	/// The change is media or binary (`Media`, `Binary`, `LFS`).
 	kind:     Option<&'static str>,
 	/// The worktree file can be edited (in a file block).
@@ -118,7 +116,6 @@ fn key(app: &Tern, id: u64) -> Option<HeadKey> {
 	} else {
 		(open.hunk, doc.map_or_default(|d| d.hunks.len()))
 	};
-	let settings = &app.session.settings.git;
 	let origin = Origin::repo(repo.location());
 	Some(HeadKey {
 		path: req.path.clone(),
@@ -132,7 +129,6 @@ fn key(app: &Tern, id: u64) -> Option<HeadKey> {
 		busy,
 		ws: repo.whitespace,
 		wrap: super::wraps(app),
-		one: settings.diff_hunk_view,
 		kind: doc
 			.and_then(|d| d.assets.as_deref())
 			.map(|a| super::media::change_kind(a, &req.path)),
@@ -288,7 +284,7 @@ fn tools(app: &mut Tern, id: u64, tools: NodeId, g: NodeId, next: &HeadKey) {
 				on:click={move |app: &mut Tern, _| toggle_wrap(app, id)}>"Wrap"</button>
 		);
 	} else {
-		let (split, one) = (next.split, next.one);
+		let split = next.split;
 		let formatting = next.ws == Whitespace::IgnoreFormatting;
 		let ws_title = format!("Whitespace: {}  B", next.ws.label());
 		ui!(ui, tools =>
@@ -310,8 +306,6 @@ fn tools(app: &mut Tern, id: u64, tools: NodeId, g: NodeId, next: &HeadKey) {
 					on:click={move |app: &mut Tern, _| set_split(app, false)}><i:unified/></button>
 				<button class="icon-btn" class:on={split} aria-pressed={if split { "true" } else { "false" }} title="Side by side" aria-label="Split view"
 					on:click={move |app: &mut Tern, _| set_split(app, true)}><i:split/></button>
-				<button class="icon-btn" class:on={one} aria-pressed={if one { "true" } else { "false" }} title="One change at a time" aria-label="Hunk view"
-					on:click={move |app: &mut Tern, _| toggle_hunk_view(app, id)}><i:layers/></button>
 				<span class="kd-sep"/>
 			</span>
 		);
@@ -511,14 +505,6 @@ pub fn toggle_wrap(app: &mut Tern, _id: u64) {
 		&mut settings.diff_wrap
 	};
 	*on = !*on;
-	app.session.save_settings();
-	app.render();
-}
-
-/// Toggles and persists the one-hunk-at-a-time view.
-pub fn toggle_hunk_view(app: &mut Tern, _id: u64) {
-	let settings = &mut app.session.settings.git;
-	settings.diff_hunk_view = !settings.diff_hunk_view;
 	app.session.save_settings();
 	app.render();
 }

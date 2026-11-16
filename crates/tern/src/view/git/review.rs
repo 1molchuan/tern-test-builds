@@ -408,20 +408,15 @@ pub fn focus(app: &mut Tern, id: u64) {
 }
 
 /// ↓ / ↑: moves review `id`'s line cursor a line; past either end of the
-/// rows, on to the next file's first row or the previous one's last (in
-/// hunk view: the adjacent change's).
+/// rows, on to the next file's first row or the previous one's last.
 pub fn step_line(app: &mut Tern, id: u64, delta: isize) {
 	match diff::move_cursor(app, id, delta) {
 		Step::Moved => app.render(),
 		Step::Waiting => {},
 		Step::Off => {
 			let edge = if delta > 0 { Land::Top } else { Land::Bottom };
-			if app.session.settings.git.diff_hunk_view {
-				change(app, id, delta, Some(edge));
-			} else {
-				go_file(app, id, delta.signum(), edge);
-				app.render();
-			}
+			go_file(app, id, delta.signum(), edge);
+			app.render();
 		},
 	}
 }

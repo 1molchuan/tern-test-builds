@@ -68,7 +68,7 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 			.as_ref()
 			.is_some_and(|o| editor::can_edit(app, o, &path));
 	let settings = &app.session.settings.git;
-	let (ws, one) = (settings.diff_whitespace, settings.diff_hunk_view);
+	let ws = settings.diff_whitespace;
 	let (wrap, split) = (super::wraps(app), super::splits(app));
 	let spec = Spec::new("View")
 		.sub(fmt::split_path(&path).1.to_owned())
@@ -120,9 +120,6 @@ pub fn view_sheet(app: &mut Tern, id: u64) {
 		let group = phone_sheet::group(ui, parts.page, "Layout");
 		Row::new("Wrap long lines")
 			.switch(wrap, move |app: &mut Tern, _| head::toggle_wrap(app, id))
-			.mount(ui, group);
-		Row::new("One change at a time")
-			.switch(one, move |app: &mut Tern, _| head::toggle_hunk_view(app, id))
 			.mount(ui, group);
 		Row::new("Side by side")
 			.switch(split, move |app: &mut Tern, on| head::set_split(app, on))

@@ -15,6 +15,10 @@ versions (`src/changelog.rs`).
 
 - The "Changed on disk" bar no longer appears without a real conflict, such as when the file on disk already matches your text or after a reconnect
 
+### Removed
+
+- The git diff's "One change at a time" view (its toolbar button and `V`): a diff always shows all its changes one after another
+
 ## 0.9.24
 
 ### Added

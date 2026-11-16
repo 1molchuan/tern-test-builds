@@ -243,35 +243,6 @@ pub fn file(lines: usize) -> Layout {
 	Layout { vis: (0..lines).map(|line| Vis::File { line }).collect(), first: Vec::new() }
 }
 
-/// Narrows `layout` to the hunk with header row `header`.
-///
-/// Includes unchanged lines (gaps and revealed context) above it, its header
-/// and rows, and unchanged lines below it up to the next header. Diff rows
-/// outside it map to its first visual row.
-pub fn only_hunk(layout: &Layout, header: usize) -> Layout {
-	let Some(head) = layout.vis.iter().position(|v| v.row() == Some(header)) else {
-		return layout.clone();
-	};
-	let start = layout.vis[..head]
-		.iter()
-		.rposition(|v| v.row().is_some())
-		.map_or_default(|at| at + 1);
-	let end = layout.vis[head + 1..]
-		.iter()
-		.position(|v| matches!(v, Vis::Hunk { .. }))
-		.map_or(layout.vis.len(), |n| head + 1 + n);
-	let vis = layout.vis[start..end].to_vec();
-	let mut first: Vec<Option<usize>> = vec![None; layout.first.len()];
-	for (at, v) in vis.iter().enumerate() {
-		if let Some(slot) = v.row().and_then(|r| first.get_mut(r))
-			&& slot.is_none()
-		{
-			*slot = Some(at);
-		}
-	}
-	Layout { vis, first: first.into_iter().map(|at| at.unwrap_or(0)).collect() }
-}
-
 /// Unchanged lines outside the hunks: before the first hunk, between two,
 /// or after the last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -514,7 +485,6 @@ mod tests {
 		let split = split(&rows);
 		assert_eq!(split.vis[2], Vis::Pair { row: 2 });
 		assert_eq!(split.first, [0, 1, 2, 3, 4, 5]);
-		assert_eq!(only_hunk(&unified, 5).vis, [Vis::Hunk { row: 5, hunk: 1 }]);
 
 		let spans = std::iter::once(1..2).collect::<Vec<_>>();
 		let data = [RowData {

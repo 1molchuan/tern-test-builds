@@ -10,9 +10,8 @@
 //! ([`crate::view::git::editor`]), shown in place of the rows. Long lines
 //! scroll sideways together (a shared offset applied to every row's text)
 //! while the gutters stay put — or, with wrap on, split into fixed-width
-//! segments that each take a visual row. The hunk view narrows the rows to
-//! the current hunk; media changes show their sides ([`super::media`])
-//! instead of rows. Presses on a gutter pick rows for line
+//! segments that each take a visual row. Media changes show their sides
+//! ([`super::media`]) instead of rows. Presses on a gutter pick rows for line
 //! staging (Shift extends, ⌘ toggles, dragging picks a range); a
 //! right-click on picked rows opens the rows menu.
 //!
@@ -129,8 +128,6 @@ struct BodyKey {
 	query:  String,
 	/// Word wrap: the scroller width (px) the rows wrap to.
 	wrap:   Option<u32>,
-	/// Hunk view: the one hunk shown.
-	one:    Option<usize>,
 	/// The unchanged lines revealed around the hunks.
 	reveal: Reveal,
 }
@@ -516,7 +513,6 @@ pub fn sync(app: &mut Tern, id: u64) {
 		return;
 	};
 	let reveal = surface(app, id).map_or_default(|d| d.body.fold.reveal.clone());
-	let settings = &app.session.settings.git;
 	let key = BodyKey {
 		show: show.key(),
 		split: super::splits(app) && matches!(show, Show::Diff(_)),
@@ -530,7 +526,6 @@ pub fn sync(app: &mut Tern, id: u64) {
 			let s = app.ui.client_size(n.scroll);
 			wrap_width([s.w, s.h])
 		}),
-		one: (settings.diff_hunk_view && matches!(show, Show::Diff(_))).then_some(open.hunk),
 		reveal,
 	};
 	let Some(diff) = surface(app, id) else {
@@ -958,10 +953,9 @@ const fn wrap_width(size: [f32; 2]) -> u32 {
 	size[0].max(0.0).round() as u32
 }
 
-/// Applies the unchanged lines around the hunks (folded or revealed), the
-/// hunk view and word wrap to the layout of a diff or file (recomputed
-/// from the full layout, so turning either off restores it), and measures
-/// its longest line.
+/// Applies the unchanged lines around the hunks (folded or revealed) and
+/// word wrap to the layout of a diff or file (recomputed from the full
+/// layout, so turning wrap off restores it), and measures its longest line.
 fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
 	b.seg.clear();
 	b.cols = 0;
@@ -987,10 +981,7 @@ fn shape(b: &mut Body, show: &Show, key: &BodyKey) {
 				)
 				.max()
 				.unwrap_or(0);
-			match key.one {
-				Some(hunk) => model::only_hunk(doc, &full, hunk),
-				None => full,
-			}
+			full
 		},
 		_ => return,
 	};

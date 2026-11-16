@@ -1567,36 +1567,6 @@ impl RepoSession {
 		}
 	}
 
-	/// Picks the change rows of the current hunk (for staging, unstaging or
-	/// discarding it); false when there is no patchable hunk.
-	pub fn pick_hunk(&mut self) -> bool {
-		let Some(open) = &mut self.open else {
-			return false;
-		};
-		let Some(doc) = open
-			.doc
-			.as_ref()
-			.filter(|d| d.patchable && d.request == open.request)
-		else {
-			return false;
-		};
-		let Some(hunk) = doc.hunks.get(open.hunk) else {
-			return false;
-		};
-		let rows: BTreeSet<usize> = hunk_rows(doc, hunk.row)
-			.filter(|&r| {
-				matches!(doc.rows[r].kind, RowKind::Added | RowKind::Deleted | RowKind::Changed)
-			})
-			.collect();
-		if rows.is_empty() {
-			return false;
-		}
-		open.anchor = rows.first().copied();
-		open.rows = rows;
-		self.touch();
-		true
-	}
-
 	/// Loads what `mode` shows for `request`; `keep` preserves the scroll
 	/// position, picks and search of a reload of the same file.
 	fn load_open(&mut self, request: DiffRequest, mode: OpenMode, keep: bool) {

@@ -49,16 +49,6 @@ pub fn hunk_rows(doc: &DiffDoc, header: usize) -> std::ops::Range<usize> {
 	start..end
 }
 
-/// `layout` narrowed to hunk `hunk` of `doc`: the unchanged lines (gaps and
-/// revealed context) above it, its header and rows, and the unchanged lines
-/// below it up to the next header: the hunk view. Diff rows outside it map
-/// to its first visual row.
-pub fn only_hunk(doc: &DiffDoc, layout: &Layout, hunk: usize) -> Layout {
-	doc.hunks
-		.get(hunk)
-		.map_or_else(|| layout.clone(), |h| layout::only_hunk(layout, h.row))
-}
-
 /// Characters of `text` (the wrap unit: tab-expanded monospace cells).
 fn chars(text: &str) -> usize {
 	text.chars().count()
@@ -302,25 +292,6 @@ mod tests {
 		assert_eq!(segment("short", 8, 1), 5..5);
 	}
 
-	#[test]
-	fn hunk_view_keeps_one_hunk() {
-		let mut d = doc();
-		// A second hunk after the first.
-		d.rows
-			.push(DiffRow { kind: RowKind::Hunk, old: None, new: None });
-		d.rows
-			.push(DiffRow { kind: RowKind::Added, old: None, new: Some(line(9, "z")) });
-		let mut second = d.hunks[0].clone();
-		second.row = 6;
-		d.hunks.push(second);
-		let base = split(&d);
-		let one = only_hunk(&d, &base, 1);
-		assert_eq!(one.vis, vec![Vis::Hunk { row: 6, hunk: 1 }, Vis::Pair { row: 7 }]);
-		assert_eq!(one.first[7], 1);
-		assert_eq!(one.first[2], 0, "rows of other hunks seek to the top");
-		assert_eq!(only_hunk(&d, &base, 0).len(), 6);
-	}
-
 	/// A doc of `hunks` hunks, each `(old_start, old_lines, new_start,
 	/// new_lines)`: a header row and one row per line, its context and
 	/// changes not modeled.
@@ -431,20 +402,6 @@ mod tests {
 		let mut reveal = Reveal::default();
 		assert!(reveal.around(&r, 1));
 		assert_eq!(reveal.hidden(1..101), vec![1..60, 80..81]);
-	}
-
-	#[test]
-	fn the_hunk_view_keeps_the_gaps_around_its_hunk() {
-		let d = hunked(&[(10, 1, 10, 1), (40, 1, 40, 1)]);
-		let r = regions(&d, 45, 45);
-		let full = unfold(&d, &split(&d), &r, &Reveal::default());
-		let one = only_hunk(&d, &full, 1);
-		assert_eq!(one.vis, vec![
-			Vis::Gap { old: 11, new: 11, len: 29, above: true, below: true },
-			Vis::Hunk { row: 2, hunk: 1 },
-			Vis::Pair { row: 3 },
-			Vis::Gap { old: 41, new: 41, len: 5, above: true, below: false },
-		]);
 	}
 
 	#[test]

@@ -128,7 +128,7 @@
 //! | ⌥↓ / ⌥↑, ⌃↓ / ⌃↑ | next / previous hunk (the whole file: change), rolling into the adjacent file |
 //! | J / K, ↓ / ↑ | in a review (`git::review`): the line cursor down / up, rolling into the adjacent file |
 //! | ] / [ | next / previous changed file |
-//! | W / B / V | wrap long lines / whitespace: exact → ignore whitespace → ignore formatting / one hunk at a time |
+//! | W / B | wrap long lines / whitespace: exact → ignore whitespace → ignore formatting |
 //! | Z / ⇧Z | 20 more unchanged lines above and below the current hunk / every unchanged line, or fold them again |
 //! | E | edit the working-tree file in a file block |
 //! | S / U | stage / unstage the picked lines, else the current hunk in hunk view, else the file |

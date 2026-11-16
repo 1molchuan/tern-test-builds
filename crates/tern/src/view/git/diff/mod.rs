@@ -43,7 +43,7 @@ pub use self::{
 		Land, Step, cursor_hunk, decided, expand_context, land, landing, move_cursor,
 		toggle_all_context,
 	},
-	head::{cycle_whitespace, hunk, step_file, toggle_hunk_view, toggle_wrap},
+	head::{cycle_whitespace, hunk, step_file, toggle_wrap},
 	sheets::{files_sheet, view_sheet},
 };
 use super::editor;
