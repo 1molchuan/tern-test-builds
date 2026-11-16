@@ -2,10 +2,11 @@
 //! large over the dimmed window.
 //!
 //! Images come from omp's attachments and tools' screenshots
-//! (`stencil_surface::Output::Zoom`), from figures' drawings in its
-//! replies (`Output::Figure`, `Output::Diagram`), and from the Expand button
-//! of (or a double-click on) a surface `media` node's picture
-//! (`super::surface_media`).
+//! (`stencil_surface::Output::Zoom`), from figures' drawings and Markdown
+//! images in its replies (`Output::Figure`, `Output::Diagram`,
+//! `Output::Image`) and in notebooks (`super::notebook::output::Images::wire`),
+//! and from the Expand button of (or a double-click on) a surface `media`
+//! node's picture (`super::surface_media`).
 //!
 //! The image is the editor's [`ImageView`], hosted under [`BLOCK`]: it
 //! opens fitted, pinches or takes the mouse wheel to zoom about the pointer,

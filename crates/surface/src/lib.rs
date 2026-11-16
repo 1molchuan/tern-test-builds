@@ -50,6 +50,7 @@
 //!         | Output::FieldMenu { .. }
 //!         | Output::Reveal { .. }
 //!         | Output::Zoom { .. }
+//!         | Output::Image { .. }
 //!         | Output::Diagram(_)
 //!         | Output::Figure { .. }
 //!         | Output::Model { .. } => { /* host UI */ },

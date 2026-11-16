@@ -587,10 +587,8 @@ fn rich(
 			} else {
 				text.to_owned()
 			};
-			let on_image = cx.images.resolver(cx.block, cx.dir.to_owned(), None);
-			let view = MarkdownView::<Tern>::default()
-				.source(source)
-				.on_image(move |ui, src| on_image(ui, src));
+			let view = MarkdownView::<Tern>::default().source(source);
+			let view = cx.images.wire(view, cx.block, cx.dir.to_owned(), None);
 			let handle = lightbox::hooked(view).mount(ui, body);
 			ui.add_class(handle.root, "nbo-md");
 			(Body::Markdown(Box::new(handle)), fixed(Some(text.to_owned())))

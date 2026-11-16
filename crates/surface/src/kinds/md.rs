@@ -30,7 +30,8 @@
 //! show in place as they land ([`arrived`], called when the host bumps
 //! [`crate::Env::images_version`]); a source the host has nothing for, or a
 //! host that resolves none, keeps kit's chip (an image icon and the alt
-//! text).
+//! text). A click on a drawn image outside a link asks the host to show it
+//! large ([`Output::Image`]).
 //!
 //! Prose draws through [`crate::text::append`], so Nerd codepoints are icon
 //! spans, and each literal run of a `marks` span (`[{t, s}]`, omp's chip,
@@ -179,8 +180,9 @@ pub(crate) struct Content<'a, A: 'static> {
 /// `src` is a chunk of a document with `defs`, its prose drawn with `marks`,
 /// `streaming` while `src` is still arriving; its Copy buttons queue
 /// [`Output::Copy`], its mermaid figures' Open buttons and drawings
-/// [`Output::Diagram`], its SVG figures' drawings [`Output::Figure`] and
-/// its 3D model figures' drawings [`Output::Model`] on the view state.
+/// [`Output::Diagram`], its SVG figures' drawings [`Output::Figure`], its
+/// 3D model figures' drawings [`Output::Model`] and its drawn images
+/// [`Output::Image`] on the view state.
 pub(crate) fn mount_view<A: HasUi>(
 	ui: &mut Ui<A>,
 	parent: NodeId,
@@ -233,7 +235,14 @@ pub(crate) fn mount_view<A: HasUi>(
 			}
 		});
 	if let Some(images) = images {
-		view = view.on_image(move |ui, src| images(ui, src));
+		let st = st.clone();
+		view =
+			view
+				.on_image(move |ui, src| images(ui, src))
+				.on_image_zoom(move |_app: &mut A, image| {
+					let (src, name) = (image.src.to_owned(), image.name.to_owned());
+					push(&st, Output::Image { src, name });
+				});
 	}
 	let handle = Component::<A>::mount(view, ui, parent);
 	// Model figures come from an embed with no hooks of its own: a click on

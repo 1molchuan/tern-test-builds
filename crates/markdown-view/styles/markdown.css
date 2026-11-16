@@ -292,8 +292,10 @@
 	.mfig.source > .mfig-src {
 		display: block;
 	}
-	/* a drawing the host shows large on a click (Hooks::on_open, Hooks::on_zoom) */
-	.mfig-zoom {
+	/* a drawing or picture the host shows large on a click (Hooks::on_open,
+	   Hooks::on_zoom, Hooks::on_image_zoom) */
+	.mfig-zoom,
+	.md-img-zoom.framed {
 		cursor: zoom-in;
 	}
 }

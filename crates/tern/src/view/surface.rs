@@ -834,10 +834,11 @@ impl Views {
 		ui: &mut Ui<Tern>,
 		grid: &mut Grid,
 		term: &mut Terminal,
-		pane: u64,
+		pane: &PaneCx<'_>,
 		cx: &Cx,
 		asks: &mut Vec<Ask>,
 	) {
+		let (pane, dir) = (pane.id, pane.dir.as_path());
 		let mut reveals = Vec::new();
 		let mut events = Vec::new();
 		let mut typed = String::new();
@@ -939,6 +940,12 @@ impl Views {
 							})
 							.collect();
 						asks.push(Ask::Zoom { shots, at });
+					},
+					// A chat's Markdown image, as its `md` resolved it (`env`).
+					Output::Image { src, name } => {
+						if let Some(shot) = cx.images.shot(pane, dir, None, &src, &name) {
+							asks.push(Ask::Zoom { shots: vec![shot], at: 0 });
+						}
 					},
 					Output::Run { id, shell, code } => {
 						asks.push(Ask::Run { pane, key: m.key, id, shell, code });
@@ -1458,7 +1465,7 @@ pub fn finish(
 		draw = views.fit(ui, grid, term, cx, pane, true);
 	}
 	views.place_caret(ui, grid, term);
-	views.after_draw(ui, grid, term, pane.id, cx, asks);
+	views.after_draw(ui, grid, term, pane, cx, asks);
 	resized
 }
 

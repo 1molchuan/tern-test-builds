@@ -4,7 +4,8 @@
 //! decodes it off the UI thread and uploads it — while a source the host
 //! cannot read keeps kit's chip (an image icon and the alt text). Before,
 //! every local image showed that chip: the surface had no way to resolve
-//! one.
+//! one. A click on a drawn picture shows it large in the lightbox; one on a
+//! chip does nothing.
 //!
 //! Headless ([`hermetic::session`]). One test: a hermetic Tern sets `HOME`.
 
@@ -44,6 +45,23 @@ fn rects(session: &mut Session<Tern>, role: &str, selector: &str) -> Vec<[f64; 4
 			])
 		})
 		.collect()
+}
+
+/// Clicks the middle of `rect` and lets the click's work land.
+fn click(session: &mut Session<Tern>, [x, y, w, h]: [f64; 4]) {
+	run(session, &format!("click {} {}", x + w / 2.0, y + h / 2.0));
+	run(session, "wait 100");
+}
+
+/// The texts of the lightbox's name (none while it is closed).
+fn lightbox_names(session: &mut Session<Tern>) -> Vec<String> {
+	let tree = run(session, "tree .tn-lb-name").expect("tree");
+	tree["nodes"].as_array().map_or_default(|nodes| {
+		nodes
+			.iter()
+			.filter_map(|n| n["text"].as_str().map(str::to_owned))
+			.collect()
+	})
 }
 
 /// A recording of surface `role` (mode `inline`) showing one `md` node of
@@ -98,4 +116,11 @@ fn a_chats_markdown_images_render() {
 	}
 	let chips = rects(&mut session, name, ".md-img-alt");
 	assert_eq!(chips.len(), 1, "the unreadable source keeps its chip: {chips:?}");
+
+	click(&mut session, chips[0]);
+	assert!(lightbox_names(&mut session).is_empty(), "a chip has nothing to show large");
+	// The first picture is scrolled partly out of the pane; the second shows
+	// whole.
+	click(&mut session, frames[1]);
+	assert_eq!(lightbox_names(&mut session), ["near"], "the clicked picture shows large");
 }

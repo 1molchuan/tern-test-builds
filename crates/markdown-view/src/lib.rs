@@ -47,7 +47,9 @@
 //!   following the picture's ratio, both a box the picture fits inside keeping
 //!   it, still never wider than the column. [`Images::refresh`] fills in what
 //!   arrived later, in place. Raster images use the host's uploads; SVGs retain
-//!   vector commands at every scale.
+//!   vector commands at every scale. With [`Hooks::on_image_zoom`], a click on
+//!   a drawn image outside a link (`.md-img-zoom.framed`) reports it, for the
+//!   host to show it large.
 //! - Other raw HTML stays literal source text, its markup colored by the
 //!   `.tk-*` classes ([`stencil_markdown::html_tokens`]): blocks are
 //!   `div.md-html`, inline tags and comments `span.md-ihtml`.
@@ -203,6 +205,19 @@ pub type OnCodeSpan<A> = Rc<dyn Fn(&mut Ui<A>, NodeId, &str)>;
 /// SVG's retained commands are ready.
 pub type OnImage<A> = Rc<dyn Fn(&mut Ui<A>, &str) -> Picture>;
 
+/// Image zoom callback: a drawn image was clicked, for the host to show it
+/// large.
+pub type OnImageZoom<A> = Rc<dyn Fn(&mut A, ImageZoom<'_>)>;
+
+/// The image a click asked to show large ([`OnImageZoom`]).
+#[derive(Clone, Copy, Debug)]
+pub struct ImageZoom<'a> {
+	/// Its source as written, which [`Hooks::on_image`] resolved.
+	pub src:  &'a str,
+	/// What it is called: its alt text, else its file name.
+	pub name: &'a str,
+}
+
 /// Task callback: a task box asked to change state.
 pub type OnTask<A> = Rc<dyn Fn(&mut A, TaskToggle)>;
 
@@ -318,46 +333,50 @@ impl Fence {
 /// The host's callbacks for a render.
 pub struct Hooks<A: 'static> {
 	/// Copy button clicked (receives the code).
-	pub on_copy:      Option<OnCopy<A>>,
+	pub on_copy:       Option<OnCopy<A>>,
 	/// Mermaid figure's Open button or drawing clicked (no button without
 	/// it).
-	pub on_open:      Option<OnOpen<A>>,
+	pub on_open:       Option<OnOpen<A>>,
 	/// A complete SVG figure's drawing clicked, to show it large (without it
 	/// the drawing takes no click).
-	pub on_zoom:      Option<OnZoom<A>>,
+	pub on_zoom:       Option<OnZoom<A>>,
 	/// Draws prose text in place of a plain text node (ignored with a
 	/// [`Sink`], whose runs map to plain text nodes).
-	pub on_prose:     Option<OnProse<A>>,
+	pub on_prose:      Option<OnProse<A>>,
 	/// Draws a code span's text in place of a plain text node (ignored
 	/// with a [`Sink`], as [`Hooks::on_prose`]).
-	pub on_code_span: Option<OnCodeSpan<A>>,
+	pub on_code_span:  Option<OnCodeSpan<A>>,
 	/// Resolves images (without it every image shows its chip).
-	pub on_image:     Option<OnImage<A>>,
+	pub on_image:      Option<OnImage<A>>,
+	/// A drawn image outside a link clicked, to show it large (without it
+	/// images take no click).
+	pub on_image_zoom: Option<OnImageZoom<A>>,
 	/// Task box toggled (with it the boxes are toggles).
-	pub on_task:      Option<OnTask<A>>,
+	pub on_task:       Option<OnTask<A>>,
 	/// Mounts a code block's view instead of the static one.
-	pub on_code:      Option<OnCode<A>>,
+	pub on_code:       Option<OnCode<A>>,
 	/// Records the code blocks kit draws itself, for a host adding its own
 	/// controls to them ([`MarkdownHandle::take_fences`]).
-	pub fences:       bool,
+	pub fences:        bool,
 	/// Complete figures get a Source toggle showing their fence's code in
 	/// place of the drawing and a Copy button ([`Builder::figure_tools`]).
-	pub sources:      bool,
+	pub sources:       bool,
 }
 
 impl<A: 'static> Default for Hooks<A> {
 	fn default() -> Self {
 		Self {
-			on_copy:      None,
-			on_open:      None,
-			on_zoom:      None,
-			on_prose:     None,
-			on_code_span: None,
-			on_image:     None,
-			on_task:      None,
-			on_code:      None,
-			fences:       false,
-			sources:      false,
+			on_copy:       None,
+			on_open:       None,
+			on_zoom:       None,
+			on_prose:      None,
+			on_code_span:  None,
+			on_image:      None,
+			on_image_zoom: None,
+			on_task:       None,
+			on_code:       None,
+			fences:        false,
+			sources:       false,
 		}
 	}
 }
@@ -365,16 +384,17 @@ impl<A: 'static> Default for Hooks<A> {
 impl<A: 'static> Clone for Hooks<A> {
 	fn clone(&self) -> Self {
 		Self {
-			on_copy:      self.on_copy.clone(),
-			on_open:      self.on_open.clone(),
-			on_zoom:      self.on_zoom.clone(),
-			on_prose:     self.on_prose.clone(),
-			on_code_span: self.on_code_span.clone(),
-			on_image:     self.on_image.clone(),
-			on_task:      self.on_task.clone(),
-			on_code:      self.on_code.clone(),
-			fences:       self.fences,
-			sources:      self.sources,
+			on_copy:       self.on_copy.clone(),
+			on_open:       self.on_open.clone(),
+			on_zoom:       self.on_zoom.clone(),
+			on_prose:      self.on_prose.clone(),
+			on_code_span:  self.on_code_span.clone(),
+			on_image:      self.on_image.clone(),
+			on_image_zoom: self.on_image_zoom.clone(),
+			on_task:       self.on_task.clone(),
+			on_code:       self.on_code.clone(),
+			fences:        self.fences,
+			sources:       self.sources,
 		}
 	}
 }
@@ -748,6 +768,14 @@ impl<A: 'static> MarkdownView<A> {
 	#[must_use]
 	pub fn on_image(mut self, f: impl Fn(&mut Ui<A>, &str) -> Picture + 'static) -> Self {
 		self.hooks.on_image = Some(Rc::new(f));
+		self
+	}
+
+	/// Sets the callback a click on a drawn image outside a link calls
+	/// ([`OnImageZoom`]), for the host to show it large.
+	#[must_use]
+	pub fn on_image_zoom(mut self, f: impl Fn(&mut A, ImageZoom<'_>) + 'static) -> Self {
+		self.hooks.on_image_zoom = Some(Rc::new(f));
 		self
 	}
 
@@ -1963,7 +1991,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 	}
 
 	/// `span.md-img[role=img]` for an image, filled as the host has it and
-	/// sized as `size` asks (see the module docs).
+	/// sized as `size` asks; outside a link, with [`Hooks::on_image_zoom`], a
+	/// click on it once drawn reports it (see the module docs).
 	pub fn image(
 		&mut self,
 		parent: NodeId,
@@ -1979,9 +2008,22 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		self
 			.ui
 			.set_attr(el, "title", title.unwrap_or(src).to_owned());
+		let source: Rc<str> = Rc::from(src);
+		if let Some(f) = self.hooks.on_image_zoom.clone()
+			&& self.ui.closest(parent, "a,.ilink").is_none()
+		{
+			self.ui.add_class(el, "md-img-zoom");
+			let (src, name) = (Rc::clone(&source), Rc::<str>::from(name));
+			self.ui.on(el, EventKind::Click, move |app: &mut A, _| {
+				// A chip (loading, missing) has nothing to show large.
+				if app.ui().has_class(el, "framed") {
+					f(app, ImageZoom { src: &src, name: &name });
+				}
+			});
+		}
 		let mut slot = Slot {
 			el,
-			src: Rc::from(src),
+			src: source,
 			alt: Rc::from(if alt.is_empty() { src } else { alt }),
 			size,
 			frame: None,

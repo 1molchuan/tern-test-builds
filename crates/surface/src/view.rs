@@ -580,6 +580,14 @@ pub enum Output {
 		/// The one clicked.
 		at:     usize,
 	},
+	/// Show an `md` node's image large (a click on its drawn picture): the
+	/// host resolves `src` as it did through [`Env::images`].
+	Image {
+		/// Its source as written.
+		src:  String,
+		/// What it is called: its alt text, else its file name.
+		name: String,
+	},
 	/// Show this mermaid diagram large, to pan and zoom (its figure's
 	/// Open, or a click on its drawing).
 	Diagram(String),

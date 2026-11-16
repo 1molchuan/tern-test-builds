@@ -10,7 +10,9 @@
 //! parsed vector commands, independent of device scale.
 //!
 //! Entries are keyed by content: a base64 payload's hash and length, a
-//! file's path and modification time, an address. Output images hold their
+//! file's path and modification time, an address. Each keeps the bytes it
+//! decoded from, which the lightbox shows when a drawn markdown image is
+//! clicked ([`Images::wire`], [`Images::shot`]). Output images hold their
 //! entry while shown; markdown entries stay pinned for their mounted
 //! painters. Past [`SPARE`] unheld entries the least recently used are
 //! released, dropping retained SVGs or releasing raster uploads.
@@ -29,7 +31,7 @@ use std::{
 use rustc_hash::{FxHashMap, FxHasher};
 use stencil_encoding::base64::{decode_forgiving, decode_head};
 use stencil_image::{Format, Limits, PremulBitmap};
-use stencil_markdown_view::{OnImage, Picture};
+use stencil_markdown_view::{MarkdownView, OnImage, Picture};
 use stencil_notebook::MimeBundle;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Builder, Qos};
@@ -41,7 +43,10 @@ use stencil_ui::{
 
 use crate::{
 	session::hosts::{self, HostId},
-	view::Tern,
+	view::{
+		Tern,
+		lightbox::{self, Shot},
+	},
 };
 
 /// Unheld output entries kept for a quick re-show.
@@ -118,8 +123,9 @@ struct Job {
 struct Done {
 	/// The entry.
 	key:    Key,
-	/// The decoded image, or why there is none.
-	result: Result<Decoded, String>,
+	/// The decoded image and the bytes it decoded from, or why there is
+	/// none.
+	result: Result<(Decoded, Arc<[u8]>), String>,
 }
 
 /// A worker's decoded image, ready for upload or retained painting.
@@ -159,13 +165,15 @@ enum Slot {
 /// One cache entry.
 struct Entry {
 	/// Where it stands.
-	slot:   Slot,
+	slot:    Slot,
+	/// The bytes it decoded from, once it did (the lightbox's).
+	encoded: Option<Arc<[u8]>>,
 	/// Held by every output showing it.
-	anchor: Rc<()>,
+	anchor:  Rc<()>,
 	/// A markdown view was given it (never released).
-	pinned: bool,
+	pinned:  bool,
 	/// When it was last asked for (a counter).
-	used:   u64,
+	used:    u64,
 }
 
 /// A shown output's claim on its image: the entry stays while one lives.
@@ -264,12 +272,12 @@ impl Images {
 			let Some(entry) = state.entries.get_mut(&key) else {
 				continue;
 			};
-			entry.slot = match result {
-				Ok(Decoded::Raster(raster)) => Slot::Landed(raster),
-				Ok(Decoded::Vector(svg)) => Slot::Vector(svg),
+			(entry.slot, entry.encoded) = match result {
+				Ok((Decoded::Raster(raster), bytes)) => (Slot::Landed(raster), Some(bytes)),
+				Ok((Decoded::Vector(svg), bytes)) => (Slot::Vector(svg), Some(bytes)),
 				Err(e) => {
 					tracing::debug!(error = %e, "notebook image unreadable");
-					Slot::Missing
+					(Slot::Missing, None)
 				},
 			};
 		}
@@ -364,6 +372,7 @@ impl Images {
 		state.fonts = Some(fonts.clone());
 		state.entries.insert(key.clone(), Entry {
 			slot: Slot::Loading(hint),
+			encoded: None,
 			anchor: Rc::new(()),
 			pinned,
 			used: 0,
@@ -406,6 +415,36 @@ impl Images {
 		})
 	}
 
+	/// `view` drawing its images from this cache as block `block` names
+	/// them (see [`Self::resolver`]), a click on a drawn one showing it in
+	/// the [`lightbox`].
+	pub fn wire(
+		&self,
+		view: MarkdownView<Tern>,
+		block: u64,
+		dir: PathBuf,
+		attachments: Option<std::collections::BTreeMap<String, MimeBundle>>,
+	) -> MarkdownView<Tern> {
+		let place = Rc::new((dir, attachments));
+		let (images, at) = (self.clone(), Rc::clone(&place));
+		let resolve = move |ui: &mut Ui<Tern>, src: &str| {
+			images.lookup(ui, block, &at.0, at.1.as_ref(), src, true).1
+		};
+		let images = self.clone();
+		view
+			.on_image(resolve)
+			.on_image_zoom(move |app: &mut Tern, image| {
+				let (dir, attachments) = &*place;
+				if let Some(shot) = images.shot(block, dir, attachments.as_ref(), image.src, image.name)
+				{
+					// After the click finishes bubbling, as `lightbox::hooked`'s
+					// diagrams open.
+					app.ui
+						.after(0.0, move |app: &mut Tern| lightbox::open(app, vec![shot], 0));
+				}
+			})
+	}
+
 	/// What image source `src` (as an `img` or markdown image in block
 	/// `block` names it) shows, its key and the hold an output keeps while
 	/// showing it; `pinned`: a markdown view asks (its entry is never
@@ -419,58 +458,91 @@ impl Images {
 		src: &str,
 		pinned: bool,
 	) -> (Option<Key>, Picture, Option<Hold>) {
-		const MISSING: (Option<Key>, Picture, Option<Hold>) = (None, Picture::Missing, None);
-		let src = src.trim();
-		let decoded;
-		let path;
-		let from = if let Some(name) = src.strip_prefix("attachment:") {
-			let Some(data) = attachments
-				.and_then(|a| a.get(name).or_else(|| a.get(&percent_decode(name))))
-				.and_then(|bundle| {
-					bundle
-						.0
-						.iter()
-						.find(|(mime, _)| mime.starts_with("image/"))
-						.and_then(|(mime, v)| Some((mime.as_str(), v.as_str()?)))
-				})
-			else {
-				return MISSING;
-			};
-			if data.0 == "image/svg+xml" {
-				Src::Bytes(data.1.as_bytes())
-			} else {
-				Src::Base64(data.1)
-			}
-		} else if let Some(uri) = src.strip_prefix("data:") {
-			let Some(data) = data_uri(uri) else {
-				return MISSING;
-			};
-			decoded = data;
-			match &decoded {
-				DataUri::Base64(b) => Src::Base64(b),
-				DataUri::Bytes(b) => Src::Bytes(b),
-			}
-		} else if src.starts_with("http://") || src.starts_with("https://") {
-			Src::Url(src)
-		} else {
-			let here = hosts::on_this_machine(hosts::host_of(block));
-			let Some(p) = local_path(dir, src, here) else {
-				return MISSING;
-			};
-			path = p;
-			if here {
-				Src::Path(&path)
-			} else {
-				Src::Host(block, &path)
-			}
-		};
-		let Some(key) = Self::key(from) else {
-			return MISSING;
-		};
-		self.start(ui, &key, from, header_size(from), pinned);
-		let (picture, hold) = self.show(ui, &key);
-		(Some(key), picture, hold)
+		read_from(block, dir, attachments, src, |from| {
+			let key = Self::key(from)?;
+			self.start(ui, &key, from, header_size(from), pinned);
+			let (picture, hold) = self.show(ui, &key);
+			Some((Some(key), picture, hold))
+		})
+		.flatten()
+		.unwrap_or((None, Picture::Missing, None))
 	}
+
+	/// Image source `src` (as block `block` names it, see [`Self::lookup`])
+	/// for the lightbox, named `name`: the bytes it was drawn from and, for
+	/// a file on this machine or an address, what Open hands the system.
+	/// `None` until it has drawn, or when it could not.
+	pub fn shot(
+		&self,
+		block: u64,
+		dir: &Path,
+		attachments: Option<&std::collections::BTreeMap<String, MimeBundle>>,
+		src: &str,
+		name: &str,
+	) -> Option<Shot> {
+		read_from(block, dir, attachments, src, |from| {
+			let key = Self::key(from)?;
+			let bytes = self.0.borrow().entries.get(&key)?.encoded.clone()?;
+			let href = match from {
+				Src::Path(path) => stencil_os::path::file_url(path),
+				Src::Url(url) => Some(url.to_owned()),
+				Src::Base64(_) | Src::Bytes(_) | Src::Host(..) => None,
+			};
+			Some(Shot { bytes, name: name.to_owned(), href, source: None })
+		})
+		.flatten()
+	}
+}
+
+/// Calls `f` with where image source `src` (as an `img` or markdown image
+/// in block `block` names it) reads from: `attachment:NAME` (from
+/// `attachments`), a `data:` URI, an `http(s)` address, or a file on the
+/// block's host (absolute, `file://`, or relative to `dir`). `None` when it
+/// names none of them: an attachment the cell lacks, a `data:` URI without
+/// a payload, a scheme of another kind.
+fn read_from<R>(
+	block: u64,
+	dir: &Path,
+	attachments: Option<&std::collections::BTreeMap<String, MimeBundle>>,
+	src: &str,
+	f: impl FnOnce(Src<'_>) -> R,
+) -> Option<R> {
+	let src = src.trim();
+	let decoded;
+	let path;
+	let from = if let Some(name) = src.strip_prefix("attachment:") {
+		let (mime, data) = attachments
+			.and_then(|a| a.get(name).or_else(|| a.get(&percent_decode(name))))
+			.and_then(|bundle| {
+				bundle
+					.0
+					.iter()
+					.find(|(mime, _)| mime.starts_with("image/"))
+					.and_then(|(mime, v)| Some((mime.as_str(), v.as_str()?)))
+			})?;
+		if mime == "image/svg+xml" {
+			Src::Bytes(data.as_bytes())
+		} else {
+			Src::Base64(data)
+		}
+	} else if let Some(uri) = src.strip_prefix("data:") {
+		decoded = data_uri(uri)?;
+		match &decoded {
+			DataUri::Base64(b) => Src::Base64(b),
+			DataUri::Bytes(b) => Src::Bytes(b),
+		}
+	} else if src.starts_with("http://") || src.starts_with("https://") {
+		Src::Url(src)
+	} else {
+		let here = hosts::on_this_machine(hosts::host_of(block));
+		path = local_path(dir, src, here)?;
+		if here {
+			Src::Path(&path)
+		} else {
+			Src::Host(block, &path)
+		}
+	};
+	Some(f(from))
 }
 
 impl State {
@@ -572,8 +644,8 @@ fn upload(ui: &mut Ui<Tern>, entry: &mut Entry) {
 }
 
 /// Reads and decodes one raster or retains one SVG (on a worker), its
-/// `<text>` drawn with `fonts`.
-fn run(source: &Source, fonts: Option<&SvgFonts>) -> Result<Decoded, String> {
+/// `<text>` drawn with `fonts`; with the bytes it read.
+fn run(source: &Source, fonts: Option<&SvgFonts>) -> Result<(Decoded, Arc<[u8]>), String> {
 	let bytes: Arc<[u8]> = match source {
 		Source::Base64(data) => decode_forgiving(data.as_bytes())
 			.map_err(|e| e.to_string())?
@@ -586,11 +658,11 @@ fn run(source: &Source, fonts: Option<&SvgFonts>) -> Result<Decoded, String> {
 	if let Some(format) = Format::sniff(&bytes) {
 		let bitmap = stencil_image::decode(format, &bytes, LIMITS).map_err(|e| e.to_string())?;
 		let size = [bitmap.width as f32, bitmap.height as f32];
-		return Ok(Decoded::Raster(raster(bitmap.premultiply(), size)));
+		return Ok((Decoded::Raster(raster(bitmap.premultiply(), size)), bytes));
 	}
 	let db = fonts.and_then(|fonts| fonts.database_for(&bytes));
 	let svg = stencil_image::svg::Svg::parse_with_fonts(&bytes, db).map_err(|e| e.to_string())?;
-	Ok(Decoded::Vector(Arc::new(gfx::Svg::new(svg.shared_tree()))))
+	Ok((Decoded::Vector(Arc::new(gfx::Svg::new(svg.shared_tree()))), bytes))
 }
 
 /// A raster from `bitmap`, halved until it fits [`MAX_SIDE`].
@@ -821,7 +893,7 @@ mod tests {
 		let source = Source::Bytes(Arc::from(
 			&br#"<svg xmlns="http://www.w3.org/2000/svg" width="40000" height="100"><path d="M0 0H40000V100Z"/></svg>"#[..],
 		));
-		let Decoded::Vector(svg) = run(&source, None).unwrap() else {
+		let (Decoded::Vector(svg), _) = run(&source, None).unwrap() else {
 			panic!("SVG jobs must retain vector commands");
 		};
 		assert_eq!(svg.size(), [40000.0, 100.0]);
@@ -840,11 +912,11 @@ mod tests {
 			)
 			.unwrap();
 		let source = Source::Bytes(Arc::from(&markup[..]));
-		let Decoded::Vector(svg) = run(&source, Some(&fonts.svg_fonts())).unwrap() else {
+		let (Decoded::Vector(svg), _) = run(&source, Some(&fonts.svg_fonts())).unwrap() else {
 			panic!("SVG jobs must retain vector commands");
 		};
 		assert!(svg.shapes() > 0, "the text is drawn: its glyphs are shapes");
-		let Decoded::Vector(fontless) = run(&source, None).unwrap() else {
+		let (Decoded::Vector(fontless), _) = run(&source, None).unwrap() else {
 			panic!("SVG jobs must retain vector commands");
 		};
 		assert_eq!(fontless.shapes(), 0, "no fonts, no glyphs");
@@ -855,7 +927,7 @@ mod tests {
 		let mut bytes = Vec::new();
 		let pixel = stencil_color::Rgba8::new(255, 0, 0, 128);
 		stencil_image::encode_png(2, 1, &[pixel; 2], &mut bytes).unwrap();
-		let Decoded::Raster(raster) = run(&Source::Bytes(bytes.into()), None).unwrap() else {
+		let (Decoded::Raster(raster), _) = run(&Source::Bytes(bytes.into()), None).unwrap() else {
 			panic!("PNG jobs must upload raster pixels");
 		};
 		assert_eq!(raster.size, [2.0, 1.0]);

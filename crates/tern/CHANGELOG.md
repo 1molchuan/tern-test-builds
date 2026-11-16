@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Pictures in a chat reply's or notebook's Markdown open large on a click, as screenshots and SVG figures do, and HTML `<img>` tags show as pictures at the `width` and `height` they ask for
+
 ### Changed
 
 - Picker UI now keeps its height stable when switching scopes or tabs
