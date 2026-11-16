@@ -1351,6 +1351,19 @@ fn foreign_engine(root: &Root, version: &str) {
 	fs::write(dir.join("VERSION"), format!("{version}\n")).expect("VERSION");
 }
 
+/// omp's engine `version` in `.o2/lib/abkit-versions`, where omp's link
+/// points at the one in use.
+fn omp_engine(root: &Root, version: &str) -> PathBuf {
+	let dir = root
+		.current()
+		.with_file_name("abkit-versions")
+		.join(version);
+	fs::create_dir_all(&dir).expect("engine");
+	fs::write(dir.join("ABHost"), "omp's").expect("host");
+	fs::write(dir.join("VERSION"), format!("{version}\n")).expect("VERSION");
+	dir
+}
+
 /// What `.o2/lib` holds besides the link: names starting `.abkit-`.
 fn beside_link(root: &Root) -> Vec<String> {
 	let lib = root.current().parent().expect("lib");
@@ -1495,6 +1508,77 @@ fn abkit_takes_over_a_real_folder_once_nothing_runs_from_it() {
 	assert_eq!(beside_link(&root), Vec::<String>::new(), "retired folder deleted");
 	assert_eq!(stub.count("/files/abkit-0.1.1"), 1, "downloaded once");
 	assert_eq!(report(&root, &root.load(), None, None, None).occupant, None);
+}
+
+#[test]
+fn abkit_takes_over_omps_link_and_deletes_its_versions_once_idle() {
+	let stub = Stub::start();
+	let (_tmp, root) = managed_abkit();
+	let running = omp_engine(&root, "0.1.0");
+	let idle = omp_engine(&root, "0.0.9");
+	symlink(&running, root.current()).expect("omp's link");
+	publish_abkit(&stub, "0.1.1", &engine_build("0.1.1"));
+	// A host runs from the version omp's link points at (omp starts hosts
+	// from the link resolved): the link is replaced all the same, that
+	// version stays and the idle one goes.
+	let busy = Outside {
+		running: || Box::new(|path: &Path| path.ends_with("abkit-versions/0.1.0")),
+		..NOWHERE
+	};
+	check(&root, &stub.base, busy, true, &mut |_| {}, &mut None).expect("takeover");
+	assert_eq!(fs::read_link(root.current()).expect("link"), root.dir().join("versions/0.1.1"));
+	assert_eq!(fs::read_to_string(running.join("ABHost")).expect("running"), "omp's");
+	assert!(!idle.exists(), "the version nothing runs from deleted");
+	assert_eq!(beside_link(&root), Vec::<String>::new());
+	assert_eq!(report(&root, &root.load(), None, None, None).occupant, None);
+
+	// It stopped: deleted, and `abkit-versions` with it.
+	check_once(&root, &stub).expect("check");
+	assert!(!root.current().with_file_name("abkit-versions").exists());
+	assert_eq!(beside_link(&root), Vec::<String>::new());
+	assert_eq!(stub.count("/files/abkit-0.1.1"), 1, "downloaded once");
+}
+
+#[test]
+fn links_but_omps_are_left_alone() {
+	let stub = Stub::start();
+	let (tmp, root) = managed_abkit();
+	publish_abkit(&stub, "0.1.1", &engine_build("0.1.1"));
+	// Into an `abkit-versions` that isn't beside the link.
+	let elsewhere = tmp.path().join("elsewhere/abkit-versions/0.1.0");
+	fs::create_dir_all(&elsewhere).expect("engine");
+	fs::write(elsewhere.join("VERSION"), "0.1.0\n").expect("VERSION");
+	fs::create_dir_all(root.current().parent().expect("lib")).expect("lib");
+	symlink(&elsewhere, root.current()).expect("their link");
+	// omp's versions beside it stay while the link isn't Tern's.
+	let omps = omp_engine(&root, "0.1.0");
+	check_once(&root, &stub).expect("check");
+	assert_eq!(stub.count("/files/abkit-0.1.1"), 0);
+	assert_eq!(fs::read_link(root.current()).expect("their link"), elsewhere);
+	assert_eq!(
+		report(&root, &root.load(), None, None, None).occupant,
+		Some(Occupant::Foreign(elsewhere))
+	);
+	assert!(omps.join("ABHost").is_file());
+
+	// To `abkit-versions` itself, not a version in it.
+	let versions = root.current().with_file_name("abkit-versions");
+	fs::remove_file(root.current()).expect("unlink");
+	symlink(&versions, root.current()).expect("their link");
+	check_once(&root, &stub).expect("check");
+	assert_eq!(stub.count("/files/abkit-0.1.1"), 0);
+	assert_eq!(
+		report(&root, &root.load(), None, None, None).occupant,
+		Some(Occupant::Foreign(versions))
+	);
+
+	// omp's link to a local build.
+	fs::remove_file(root.current()).expect("unlink");
+	symlink(omp_engine(&root, "dev"), root.current()).expect("omp's link");
+	check_once(&root, &stub).expect("check");
+	assert_eq!(stub.count("/files/abkit-0.1.1"), 0);
+	assert_eq!(report(&root, &root.load(), None, None, None).occupant, Some(Occupant::Dev));
+	assert!(omps.join("ABHost").is_file());
 }
 
 #[test]

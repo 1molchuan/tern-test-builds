@@ -14,10 +14,17 @@
 //! - a local build (its `VERSION` says `dev`), a link Tern didn't make (dead or
 //!   alive: a build folder, another manager's root) or a file: left alone and
 //!   reported; nothing is installed while it is there.
-//! - another engine folder (omp's own, a release unpacked by hand): taken over
-//!   once nothing runs from it (a running host finds its helpers through that
-//!   very path), moved aside to `.abkit-<nonce>-retired` and the link put in
-//!   its place; [`sweep`] deletes it once nothing runs from it. On Windows a
+//! - omp's link: omp keeps its versions beside the link, in
+//!   `abkit-versions/<version>`, and links the one in use the way Tern does.
+//!   Its hosts run from the version folder (the link resolved) and keep running
+//!   when the link moves on, so it is taken over at once: only the link is
+//!   replaced, by Tern's. While the link is Tern's, [`sweep`] deletes the
+//!   folders in `abkit-versions` nothing runs from, and the folder itself once
+//!   empty.
+//! - another engine folder (an older omp's, a release unpacked by hand): taken
+//!   over once nothing runs from it (a running host finds its helpers through
+//!   that very path), moved aside to `.abkit-<nonce>-retired` and the link put
+//!   in its place; [`sweep`] deletes it once nothing runs from it. On Windows a
 //!   folder something runs from can't be moved either: a later check tries
 //!   again.
 
@@ -36,14 +43,16 @@ const DEV: &str = "dev";
 pub enum Occupant {
 	/// A local build (its `VERSION` says `dev`): Tern leaves it.
 	Dev,
-	/// An engine folder Tern doesn't manage (omp's own, or a release
-	/// unpacked by hand) of `version` (its `VERSION`, when it has one): Tern
-	/// takes it over once nothing runs from it.
+	/// An engine Tern doesn't manage of `version` (its `VERSION`, when it
+	/// has one): omp's link into `abkit-versions` beside it, or an engine
+	/// folder (an older omp's, a release unpacked by hand). Tern takes over
+	/// omp's link at once, a folder once nothing runs from it.
 	Unmanaged {
 		/// Its version.
 		version: Option<String>,
 	},
-	/// A link Tern didn't make, to this path, or a file: Tern leaves it.
+	/// A link Tern didn't make, to this path (but omp's), or a file: Tern
+	/// leaves it.
 	Foreign(PathBuf),
 }
 
@@ -92,6 +101,18 @@ fn ours(root: &Root) -> bool {
 	is_link(root.current()) && target(root.current()).is_some_and(|to| inside(&to, &root.versions()))
 }
 
+/// Where omp keeps its versions: `abkit-versions` beside the link.
+fn omp_versions(link: &Path) -> Option<PathBuf> {
+	Some(link.parent()?.join(format!("{}-versions", name(link))))
+}
+
+/// The version folder omp's link at `link` points at: a folder in
+/// [`omp_versions`].
+fn omp_target(link: &Path) -> Option<PathBuf> {
+	let (to, versions) = (target(link)?, omp_versions(link)?);
+	(inside(&to, &versions) && !inside(&versions, &to)).then_some(to)
+}
+
 /// Whether `root`'s link points at `entry`, a version's folder.
 pub(super) fn points_at(root: &Root, entry: &Path) -> bool {
 	is_link(root.current())
@@ -102,13 +123,20 @@ pub(super) fn points_at(root: &Root, entry: &Path) -> bool {
 pub(super) fn occupant(root: &Root) -> Option<Occupant> {
 	let link = root.current();
 	let meta = fs::symlink_metadata(link).ok()?;
-	if meta.file_type().is_symlink() {
-		return (!ours(root)).then(|| Occupant::Foreign(target(link).unwrap_or_default()));
-	}
-	if !meta.is_dir() {
+	let engine = if meta.file_type().is_symlink() {
+		if ours(root) {
+			return None;
+		}
+		match omp_target(link) {
+			Some(to) => to,
+			None => return Some(Occupant::Foreign(target(link).unwrap_or_default())),
+		}
+	} else if meta.is_dir() {
+		link.to_path_buf()
+	} else {
 		return Some(Occupant::Foreign(link.to_path_buf()));
-	}
-	match version(link) {
+	};
+	match version(&engine) {
 		Some(version) if version == DEV => Some(Occupant::Dev),
 		version => Some(Occupant::Unmanaged { version }),
 	}
@@ -129,9 +157,10 @@ fn name(link: &Path) -> String {
 		.map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
-/// Points `root`'s link at `versions/<version>`: taking over an engine
-/// folder there that nothing `running` says runs from, leaving whatever
-/// else holds the path ([`Occupant::held`]) or a folder still in use.
+/// Points `root`'s link at `versions/<version>`: taking over omp's link
+/// (replaced, its folder left for [`sweep`]) or an engine folder there that
+/// nothing `running` says runs from, leaving whatever else holds the path
+/// ([`Occupant::held`]) or a folder still in use.
 ///
 /// # Errors
 /// The link can't be made or put in place, or (macOS, Linux) the folder
@@ -147,6 +176,11 @@ pub(super) fn switch(
 		Some(occupant) if occupant.held() => {
 			tracing::info!(tool, ?occupant, "engine link path held; left alone");
 			return Ok(());
+		},
+		Some(Occupant::Unmanaged { version: theirs }) if is_link(link) => {
+			// omp's hosts run from the folder its link points at, never through
+			// the link.
+			tracing::info!(tool, ?theirs, "omp's engine link taken over");
 		},
 		Some(Occupant::Unmanaged { version: theirs }) => {
 			if running(link) {
@@ -232,8 +266,11 @@ pub(super) fn unlink(root: &Root) -> io::Result<()> {
 
 /// Deletes beside `root`'s link the engine folders a takeover retired once
 /// nothing `running` says runs from them (each renamed first, so it goes
-/// whole or not at all), and links a failed switch left.
+/// whole or not at all), and links a failed switch left; while the link is
+/// Tern's, omp's versions too ([`sweep_omp`]).
 pub(super) fn sweep(root: &Root, running: &dyn Fn(&Path) -> bool) {
+	// First, so the loop below finishes a folder it renamed but couldn't delete.
+	sweep_omp(root, running);
 	let link = root.current();
 	let (Some(dir), prefix) = (link.parent(), format!(".{}-", name(link))) else {
 		return;
@@ -273,5 +310,52 @@ pub(super) fn sweep(root: &Root, running: &dyn Fn(&Path) -> bool) {
 				);
 			},
 		}
+	}
+}
+
+/// Deletes the folders in omp's `abkit-versions` that nothing `running` says
+/// runs from, each renamed beside the link to `.abkit-<nonce>-<name>-gone`
+/// first (so it goes whole or not at all, and a later [`sweep`] finishes
+/// it), then `abkit-versions` once empty. Only while `root`'s link is Tern's:
+/// omp's link points into them otherwise.
+fn sweep_omp(root: &Root, running: &dyn Fn(&Path) -> bool) {
+	let link = root.current();
+	if !ours(root) {
+		return;
+	}
+	let Some(versions) = omp_versions(link) else {
+		return;
+	};
+	let Ok(entries) = fs::read_dir(&versions) else {
+		return;
+	};
+	for entry in entries.flatten() {
+		let path = entry.path();
+		if running(&path) {
+			continue;
+		}
+		let removed = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+			let file = entry.file_name().to_string_lossy().into_owned();
+			let gone = link.with_file_name(format!(".{}-{}-{file}-gone", name(link), nonce()));
+			fs::rename(&path, &gone).and_then(|()| fs::remove_dir_all(&gone))
+		} else {
+			fs::remove_file(&path)
+		};
+		match removed {
+			Ok(()) => {
+				tracing::info!(tool = root.tool.name, path = %path.display(), "omp's engine removed");
+			},
+			Err(error) => {
+				tracing::debug!(
+					tool = root.tool.name,
+					path = %path.display(),
+					error = %error,
+					"cannot remove omp's engine"
+				);
+			},
+		}
+	}
+	if fs::remove_dir(&versions).is_ok() {
+		tracing::info!(tool = root.tool.name, path = %versions.display(), "omp's engine versions removed");
 	}
 }

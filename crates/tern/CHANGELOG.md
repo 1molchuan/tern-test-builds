@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 
 - The widget bar's CPU, memory, GPU, disk, network and load widgets and their cards show the remote host of the pane you're in, named in their tooltips (the host needs this version of Tern)
 - See-through windows no longer paint a darker band behind the tab bar: it blends into the window again, as before 0.9.19
+- Tern-managed ABKit takes over the engine a newer omp installed, and deletes omp's copies once nothing runs from them
 
 ### Fixed
 
