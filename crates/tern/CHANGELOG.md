@@ -36,6 +36,7 @@ versions (`src/changelog.rs`).
 - Video and audio files play again in file views and chat previews instead of loading forever
 - Clicking a download link in a web page no longer replaces the page with an error, and on Windows a site's own 404 or error page shows instead of Tern's error card
 - Video, audio and PDF previews come back on their own after the page crashes, and a link a page can't open no longer closes the page
+- `sudo`'s password prompt draws the lock cursor and, on macOS, turns on Secure Keyboard Entry, as `ssh` and `read -s` already did
 
 #### Canvas blocks
 

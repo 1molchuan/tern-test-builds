@@ -1350,11 +1350,10 @@ impl Terminal {
 		self.screen().title()
 	}
 
-	/// Whether the program waits for a password: its pseudoterminal reads
-	/// whole lines without echoing them (`ICANON` on, `ECHO` off, as `sudo`,
-	/// `ssh` and `read -s` leave it), or a `kitten ssh` askpass asks for a
-	/// hidden answer on the screen. A remote terminal asks its far end
-	/// ([`Link::password_input`]).
+	/// Whether the program waits for a password: its pseudoterminal is in a
+	/// mode only password reads use ([`reads_password`]), or a `kitten ssh`
+	/// askpass asks for a hidden answer on the screen. A remote terminal asks
+	/// its far end ([`Link::password_input`]).
 	///
 	/// A heuristic, polled (nothing signals a termios change): a program
 	/// reading a password in raw mode looks like any full-screen program and
@@ -1368,9 +1367,7 @@ impl Terminal {
 					.asking
 					.as_ref()
 					.is_some_and(|ask| ask.hidden() && ask.waiting())
-					|| local.termios().is_some_and(|attrs| {
-						attrs.c_lflag & libc::ICANON != 0 && attrs.c_lflag & libc::ECHO == 0
-					})
+					|| local.termios().is_some_and(|attrs| reads_password(&attrs))
 			},
 			#[cfg(windows)]
 			Backend::Pty(_) => false,
@@ -1899,4 +1896,20 @@ fn one_time_password() -> String {
 			.map_or_default(|since| since.as_nanos()),
 	);
 	format!("{:016x}", hasher.finish())
+}
+
+/// Whether termios `attrs` are a password read's: echo off, and either
+/// whole lines (`ICANON`: `read -s`, `ssh`, `getpass`) or sudo's
+/// half-cooked mode, which reads its password a key at a time (`ICANON` and
+/// `IEXTEN` off, `ISIG` and the untouched `ICRNL` on).
+///
+/// Line editors (zsh, bash, fish), pagers and full-screen programs read
+/// without echo or lines too, but keep `IEXTEN` or turn off `ICRNL` or
+/// `ISIG`, as does sudo relaying a command's own pseudoterminal.
+#[cfg(unix)]
+fn reads_password(attrs: &libc::termios) -> bool {
+	let (local, input) = (attrs.c_lflag, attrs.c_iflag);
+	local & libc::ECHO == 0
+		&& (local & libc::ICANON != 0
+			|| local & (libc::ISIG | libc::IEXTEN) == libc::ISIG && input & libc::ICRNL != 0)
 }
