@@ -22,7 +22,10 @@
 //! daemon goes away the window
 //! redials it (starting it again once: it restores its saved state) with a
 //! backoff from [`REDIAL_FIRST`] to [`REDIAL_MOST`], and re-attaches to the
-//! one that answers without a restart of the app.
+//! one that answers without a restart of the app. One that holds its socket
+//! but leaves the window's hello unanswered (busy, or becoming another build
+//! in place) is waited for the same way, up to [`AWAIT`], this machine's
+//! panes waiting with it; only then does the window run them itself.
 //!
 //! Presence: the window subscribes to each host's client events and keeps
 //! who else is attached there ([`Session::peers`]); tabs another client
@@ -83,6 +86,12 @@ const REDIAL_FIRST: Duration = Duration::from_millis(250);
 /// The longest wait between two redials.
 #[cfg(not(target_arch = "wasm32"))]
 const REDIAL_MOST: Duration = Duration::from_secs(2);
+/// How long a window waits for this machine's daemon that holds its socket
+/// but leaves the hello unanswered ([`Session::wait_for_daemon`]) before it
+/// runs its programs itself: one becoming another build in place on a
+/// machine busy building has taken two minutes.
+#[cfg(not(target_arch = "wasm32"))]
+const AWAIT: Duration = Duration::from_secs(180);
 
 /// Screens of panes out of sight a poll restores at most
 /// ([`Session::restore_screens`]): a large one takes milliseconds, and the
@@ -96,7 +105,8 @@ const RESTORE_BUDGET: std::time::Duration = std::time::Duration::from_millis(4);
 /// machine's, the window's size and place, who else is attached.
 #[derive(Default)]
 pub(super) struct Attached {
-	/// A worker redialling this machine's daemon, which went away.
+	/// A worker redialling this machine's daemon, which went away or has
+	/// not answered yet ([`Redial::awaited`]).
 	redial:                Option<Redial>,
 	/// The window's content size in points, as the structure keeps it.
 	size:                  Option<(u32, u32)>,
@@ -181,8 +191,8 @@ impl Restored {
 	}
 }
 
-/// A worker redialling this machine's daemon, which went away, and the
-/// window's side of it.
+/// A worker redialling this machine's daemon, which went away or has not
+/// answered yet ([`Redial::awaited`]), and the window's side of it.
 pub(super) struct Redial {
 	/// The connection it reached and the welcome, once it did.
 	rx:     Receiver<(Client, Welcome)>,
@@ -192,7 +202,12 @@ pub(super) struct Redial {
 	/// it while it hands one over, so a connection it reached is either on
 	/// `rx` before the window looks or closed by the worker.
 	#[cfg(not(target_arch = "wasm32"))]
-	closed: Arc<Mutex<bool>>,
+	closed:  Arc<Mutex<bool>>,
+	/// The window waits for this daemon to open its sessions: it held its
+	/// socket but left the hello unanswered ([`Session::wait_for_daemon`]).
+	/// Else it went away after the window attached.
+	#[cfg(not(target_arch = "wasm32"))]
+	awaited: bool,
 }
 
 /// Who else is attached to one host's daemon.
@@ -544,6 +559,9 @@ impl Session {
 			Err(error @ ConnectError::Stale(_)) => {
 				self.no_daemon(&error.to_string());
 			},
+			// One that holds the socket answers later: the window waits for
+			// it, as one started now would.
+			Err(ConnectError::Silent) => self.wait_for_daemon(),
 			Err(ConnectError::Failed(_)) => match Client::launch() {
 				Ok(()) => self.daemon_starting = true,
 				Err(error) => self.no_daemon(&error),
@@ -573,11 +591,55 @@ impl Session {
 	}
 
 	/// Whether this machine's side of the window has settled: past the first
-	/// frame ([`Session::set_wake`]), with no move to Applications or stale
-	/// daemon question pending, so the structure blocks open into stays.
+	/// frame ([`Session::set_wake`]), with no move to Applications, stale
+	/// daemon question or silent daemon pending, so the structure blocks
+	/// open into stays.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub const fn local_settled(&self) -> bool {
-		self.wake_ready && !self.daemon_deferred && self.stale_daemon.is_none()
+		self.wake_ready
+			&& !self.daemon_deferred
+			&& self.stale_daemon.is_none()
+			&& !self.awaiting_daemon()
+	}
+
+	/// Whether the window waits for this machine's daemon to open its
+	/// sessions ([`Session::wait_for_daemon`]); this machine's panes wait
+	/// with it.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) const fn awaiting_daemon(&self) -> bool {
+		matches!(self.attached.redial, Some(Redial { awaited: true, .. }))
+	}
+
+	/// Waits on a worker, up to [`AWAIT`], for this machine's daemon, which
+	/// holds its socket but left this window's hello unanswered (busy, or
+	/// becoming another build in place), rather than running this window's
+	/// programs here: this machine's panes wait with it
+	/// ([`Session::awaiting_daemon`]) and its sessions open once it answers
+	/// ([`Session::poll_awaited`]). Before the window has its wake,
+	/// [`Session::set_wake`] starts the wait.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn wait_for_daemon(&mut self) {
+		if !self.wake_ready {
+			self.daemon_silent = true;
+			return;
+		}
+		tracing::info!(within = ?AWAIT, "session daemon silent; waiting for it");
+		let (window, attach) = (self.window_key.clone(), self.boot_attach());
+		self.attached.redial = Some(Redial {
+			awaited: true,
+			..redial_with(
+				self.wake.clone(),
+				move || Client::connect_running(&window, attach),
+				|| relaunch(crate::daemon::held(), Client::launch),
+				Some(Instant::now() + AWAIT),
+			)
+		});
+		self.toasts.push(Toast {
+			level: ToastLevel::Info,
+			text:  String::from("Waiting for the session daemon"),
+			sub:   String::from("It is busy · this window's sessions open once it answers"),
+			pane:  None,
+		});
 	}
 
 	/// Whether this machine's files belong to the window's in-process hub:
@@ -636,7 +698,8 @@ impl Session {
 		}
 		match Client::connect_launched(&self.window_key, self.boot_attach()) {
 			Ok((client, welcome)) => self.attach(client, welcome),
-			Err(error) => self.no_daemon(&error),
+			Err(ConnectError::Silent) => self.wait_for_daemon(),
+			Err(error) => self.no_daemon(&error.to_string()),
 		}
 	}
 
@@ -653,14 +716,18 @@ impl Session {
 		let (window, attach) = (self.window_key.as_str(), self.boot_attach());
 		let attached = match Client::connect_running(window, attach) {
 			Ok(attached) => Ok(attached),
-			Err(ConnectError::Stale(stale)) => Client::replace_local(&stale, window, attach),
-			Err(ConnectError::Failed(_)) => {
-				Client::launch().and_then(|()| Client::connect_launched(window, attach))
+			Err(ConnectError::Stale(stale)) => {
+				Client::replace_local(&stale, window, attach).map_err(ConnectError::Failed)
 			},
+			Err(ConnectError::Failed(_)) => Client::launch()
+				.map_err(ConnectError::Failed)
+				.and_then(|()| Client::connect_launched(window, attach)),
+			Err(silent @ ConnectError::Silent) => Err(silent),
 		};
 		match attached {
 			Ok((client, welcome)) => self.attach(client, welcome),
-			Err(error) => self.no_daemon(&error),
+			Err(ConnectError::Silent) => self.wait_for_daemon(),
+			Err(error) => self.no_daemon(&error.to_string()),
 		}
 		self.start_waiting();
 	}
@@ -1169,10 +1236,16 @@ impl Session {
 		let key = self.window_key.clone();
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Some(redial) = self.attached.redial.take() {
-			*redial.closed.lock() = true;
+			// A window still waiting for its daemon showed none of the
+			// sessions there: they stay.
+			if !redial.awaited {
+				*redial.closed.lock() = true;
+			}
 			// Reached before the close: the window says it itself.
 			if let Ok((client, _)) = redial.rx.try_recv() {
-				client.close_window();
+				if !redial.awaited {
+					client.close_window();
+				}
 				client.detach();
 			}
 		}
@@ -2173,6 +2246,10 @@ impl Session {
 		let Some(redial) = &self.attached.redial else {
 			return false;
 		};
+		#[cfg(not(target_arch = "wasm32"))]
+		if redial.awaited {
+			return self.poll_awaited();
+		}
 		let Ok((client, welcome)) = redial.rx.try_recv() else {
 			return false;
 		};
@@ -2184,6 +2261,41 @@ impl Session {
 			sub:   String::from("The session daemon is back"),
 			pane:  None,
 		});
+		self.touch();
+		true
+	}
+
+	/// Opens this machine's daemon's sessions once the wait for it reached
+	/// it ([`Session::wait_for_daemon`]), or runs this machine's panes in
+	/// the window once the wait ran out; true when either happened.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn poll_awaited(&mut self) -> bool {
+		let Some(redial) = &self.attached.redial else {
+			return false;
+		};
+		let reached = match redial.rx.try_recv() {
+			Ok(reached) => Some(reached),
+			Err(flume::TryRecvError::Disconnected) => None,
+			Err(flume::TryRecvError::Empty) => return false,
+		};
+		self.attached.redial = None;
+		match reached {
+			Some((client, welcome)) => {
+				tracing::info!("session daemon answered");
+				self.attach(client, welcome);
+				self.toasts.push(Toast {
+					level: ToastLevel::Success,
+					text:  String::from("The session daemon answered"),
+					sub:   String::from("This window's sessions are open"),
+					pane:  None,
+				});
+			},
+			None => self.no_daemon(&format!(
+				"the session daemon did not answer within {} s",
+				AWAIT.as_secs()
+			)),
+		}
+		self.start_waiting();
 		self.touch();
 		true
 	}
@@ -2794,6 +2906,7 @@ fn redial(wake: Wake, window: String) -> Redial {
 		wake,
 		move || Client::connect_running(&window, Attach::Restore),
 		|| relaunch(crate::daemon::held(), Client::launch),
+		None,
 	)
 }
 
@@ -2812,13 +2925,17 @@ fn relaunch(held: bool, launch: impl FnOnce() -> Result<(), String>) {
 }
 
 /// [`redial`] through `dial`, starting the daemon with `launch` after the
-/// first miss. A window closed for good meanwhile ([`Redial::closed`])
-/// says so at the daemon reached and leaves it, and the worker ends.
+/// first miss that no daemon held the socket for (one that left the hello
+/// unanswered will answer: another would only wait for it), giving up once
+/// `until` passed: the receiver then closes. A window closed for good
+/// meanwhile ([`Redial::closed`]) says so at the daemon reached and leaves
+/// it, and the worker ends.
 #[cfg(not(target_arch = "wasm32"))]
 fn redial_with(
 	wake: Wake,
 	mut dial: impl FnMut() -> Result<(Client, Welcome), ConnectError> + Send + 'static,
 	launch: impl FnOnce() + Send + 'static,
+	until: Option<Instant>,
 ) -> Redial {
 	let (tx, rx) = flume::unbounded();
 	let closed = Arc::new(Mutex::new(false));
@@ -2852,11 +2969,18 @@ fn redial_with(
 						}
 						return;
 					},
+					Err(ConnectError::Silent) => {},
 					Err(_) => {
 						if let Some(launch) = launch.take() {
 							launch();
 						}
 					},
+				}
+				if until.is_some_and(|until| Instant::now() >= until) {
+					tracing::warn!("session daemon did not answer; no longer waiting for it");
+					drop(tx);
+					wake.wake();
+					return;
 				}
 				tracing::debug!(elapsed = ?delay, "daemon reconnect retry scheduled");
 				delay = (delay * 2).min(REDIAL_MOST);
@@ -2865,7 +2989,7 @@ fn redial_with(
 	if let Err(error) = spawned {
 		tracing::warn!(error = %error, "cannot start daemon reconnect worker");
 	}
-	Redial { rx, closed }
+	Redial { rx, closed, awaited: false }
 }
 
 #[cfg(test)]
@@ -3747,10 +3871,82 @@ mod tests {
 			Wake::Noop,
 			move || Client::connect_window(&dial, "2", Attach::Restore).map_err(ConnectError::from),
 			|| {},
+			None,
 		));
 		s.close_window();
 		eventually("window 2 closed for good", &|| !kept());
 		assert!(attached(other.conn_id()), "the other window stays");
+	}
+
+	/// A window waiting for a silent daemon runs nothing of its own
+	/// meanwhile and opens the daemon's sessions once it answers; a wait
+	/// that runs out runs the window's programs here.
+	#[test]
+	fn a_window_waits_for_a_silent_daemon_before_running_programs_itself() {
+		use std::{
+			sync::atomic::{AtomicBool, Ordering},
+			time::{Duration, Instant},
+		};
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = crate::daemon::private_socket(dir.path());
+		let served = socket.clone();
+		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
+			.spawn(move || crate::daemon::serve(&served))
+			.expect("daemon thread");
+		let new = || {
+			let settings = crate::settings::Settings {
+				shell: String::from("/bin/sh"),
+				..crate::settings::Settings::default()
+			};
+			Session::new(settings, dir.path().to_path_buf(), true)
+		};
+		type Dial = Box<dyn FnMut() -> Result<(Client, Welcome), ConnectError> + Send>;
+		let waiting = |s: &mut Session, dial: Dial, until: Option<Instant>| {
+			s.attached.redial =
+				Some(Redial { awaited: true, ..redial_with(Wake::Noop, dial, || {}, until) });
+			s.set_wake(Wake::Noop);
+		};
+		let settle = |s: &mut Session| {
+			let deadline = Instant::now() + Duration::from_secs(10);
+			while !s.poll_redial() {
+				assert!(Instant::now() < deadline, "the wait never ended");
+				thread::sleep(Duration::from_millis(10));
+			}
+		};
+		let started = |s: &Session| {
+			s.panes
+				.iter()
+				.filter(|p| p.body.is_program())
+				.all(|p| p.term.is_some())
+		};
+
+		let silent = Arc::new(AtomicBool::new(true));
+		let mut s = new();
+		let (quiet, dial) = (Arc::clone(&silent), socket.clone());
+		waiting(
+			&mut s,
+			Box::new(move || {
+				if quiet.load(Ordering::Relaxed) {
+					return Err(ConnectError::Silent);
+				}
+				Client::connect_window(&dial, "", Attach::Fresh).map_err(ConnectError::from)
+			}),
+			None,
+		);
+		assert!(!s.panes.iter().any(|p| p.term.is_some()), "nothing runs in the window");
+		assert!(!s.local_settled());
+		silent.store(false, Ordering::Relaxed);
+		settle(&mut s);
+		assert!(s.host(LOCAL).is_some_and(|h| h.client.is_some()), "the daemon attached");
+		assert!(s.local_settled());
+		assert!(started(&s), "its panes run at the daemon");
+
+		let mut s = new();
+		waiting(&mut s, Box::new(|| Err(ConnectError::Silent)), Some(Instant::now()));
+		settle(&mut s);
+		assert!(s.host(LOCAL).is_none_or(|h| h.client.is_none()));
+		assert!(started(&s), "the window runs them itself");
 	}
 
 	/// A restart's replacement shows the windows that quit, the first

@@ -1114,6 +1114,11 @@ pub struct Session {
 	/// A daemon was started at boot; [`Self::set_wake`] connects to it.
 	#[cfg(not(target_arch = "wasm32"))]
 	daemon_starting:       bool,
+	/// This machine's daemon left the window's hello unanswered before the
+	/// window had its wake; [`Self::set_wake`] waits for it
+	/// ([`Self::wait_for_daemon`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	daemon_silent:         bool,
 	/// This machine's daemon is an older build the user has not yet chosen
 	/// to replace or keep ([`Self::replace_daemon`],
 	/// [`Self::keep_stale_daemon`]); this machine's panes wait for the answer.
@@ -1347,6 +1352,8 @@ impl Session {
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_starting: false,
 			#[cfg(not(target_arch = "wasm32"))]
+			daemon_silent: false,
+			#[cfg(not(target_arch = "wasm32"))]
 			stale_daemon: None,
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_build: None,
@@ -1496,6 +1503,10 @@ impl Session {
 		}
 		self.wake = wake;
 		self.wake_ready = true;
+		#[cfg(not(target_arch = "wasm32"))]
+		if std::mem::take(&mut self.daemon_silent) {
+			self.wait_for_daemon();
+		}
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Some(restore) = self.restore.take()
 			&& self.settings.reconnect_hosts
@@ -1960,10 +1971,10 @@ impl Session {
 		let prompt = self.settings.prompt();
 		let host = hosts::host_of(id);
 		let here = hosts::on_this_machine(host);
-		// Where this machine's panes run waits on the stale daemon's answer
-		// and on a deferred daemon.
+		// Where this machine's panes run waits on the stale daemon's answer,
+		// on a deferred daemon and on a silent one.
 		#[cfg(not(target_arch = "wasm32"))]
-		if here && (self.stale_daemon.is_some() || self.daemon_deferred) {
+		if here && (self.stale_daemon.is_some() || self.daemon_deferred || self.awaiting_daemon()) {
 			return;
 		}
 		let daemon = self

@@ -215,7 +215,11 @@ pub enum ConnectError {
 	/// An older build's daemon holds the socket and hung up on the hello
 	/// ([`Client::replace`]).
 	Stale(Stale),
-	/// Nothing answered, or the handshake broke.
+	/// A daemon holds the socket but did not answer the hello in time
+	/// ([`HANDSHAKE`]): it is busy, or becoming another build in place. It
+	/// answers later; another daemon started now would only wait for it.
+	Silent,
+	/// Nothing listens there, or the handshake broke.
 	Failed(String),
 }
 
@@ -224,6 +228,7 @@ impl std::fmt::Display for ConnectError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
 			Self::Stale(stale) => f.write_str(&stale.reason),
+			Self::Silent => f.write_str("the session daemon did not answer in time"),
 			Self::Failed(reason) => f.write_str(reason),
 		}
 	}
@@ -231,15 +236,26 @@ impl std::fmt::Display for ConnectError {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl From<io::Error> for ConnectError {
-	/// Recovers the [`Stale`] [`Client::connect_as`] wraps in its error.
+	/// Recovers the [`Stale`] [`Client::connect_as`] wraps in its error,
+	/// and tells a hello nobody answered ([`ConnectError::Silent`]).
 	fn from(error: io::Error) -> Self {
 		let inner = error.get_ref();
 		if let Some(stale) = inner.and_then(|inner| inner.downcast_ref::<Stale>()) {
 			Self::Stale(stale.clone())
+		} else if unanswered(&error) {
+			Self::Silent
 		} else {
 			Self::Failed(error.to_string())
 		}
 	}
+}
+
+/// Whether `error` is the hello's wait running out ([`Client::handshake`]'s
+/// read timeout): `WouldBlock` (`EAGAIN`) on Unix sockets, `TimedOut` on
+/// Windows pipes.
+#[cfg(not(target_arch = "wasm32"))]
+fn unanswered(error: &io::Error) -> bool {
+	matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
 }
 
 /// What the daemon's prompt engine sent for a pane ([`Update::Prompt`]):
@@ -2592,10 +2608,12 @@ impl Client {
 	/// other shows `window` already.
 	///
 	/// # Errors
-	/// When it never answers.
+	/// As [`Client::await_daemon`], and when the socket's directory is
+	/// unknown.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn connect_launched(window: &str, attach: Attach) -> Result<(Self, Welcome), String> {
-		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
+	pub fn connect_launched(window: &str, attach: Attach) -> Result<(Self, Welcome), ConnectError> {
+		let path = super::socket_path()
+			.ok_or_else(|| ConnectError::Failed("no directory for the daemon's socket".into()))?;
 		Self::await_daemon(&path, window, STARTUP, attach)
 	}
 
@@ -2659,7 +2677,8 @@ impl Client {
 			Restart::HandedOver => UPGRADE,
 			Restart::Restored => STARTUP,
 		};
-		let (client, welcome) = Self::await_daemon(&path, window, within, Attach::Restore)?;
+		let (client, welcome) =
+			Self::await_daemon(&path, window, within, Attach::Restore).map_err(|e| e.to_string())?;
 		Ok((client, welcome, how))
 	}
 
@@ -2779,7 +2798,7 @@ impl Client {
 		attach: Attach,
 	) -> Result<(Self, Welcome), String> {
 		start_daemon(exe, socket).map_err(|e| format!("could not start the daemon: {e}"))?;
-		Self::await_daemon(socket, window, STARTUP, attach)
+		Self::await_daemon(socket, window, STARTUP, attach).map_err(|e| e.to_string())
 	}
 
 	/// [`Client::replace`] with this executable and this machine's socket
@@ -2803,23 +2822,27 @@ impl Client {
 	/// giving it `within` to answer, taking the key as `attach` says.
 	///
 	/// # Errors
-	/// When it never answers: no socket (the daemon never started) or the
-	/// last attempt's error.
+	/// When it never answers: no socket (the daemon never started), a
+	/// hello it left unanswered ([`ConnectError::Silent`]) or the last
+	/// attempt's error.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn await_daemon(
 		socket: &Path,
 		window: &str,
 		within: Duration,
 		attach: Attach,
-	) -> Result<(Self, Welcome), String> {
+	) -> Result<(Self, Welcome), ConnectError> {
 		let deadline = Instant::now() + within;
 		loop {
 			match Self::connect_window(socket, window, attach) {
 				Ok(attached) => return Ok(attached),
 				Err(error) if Instant::now() >= deadline => {
 					return Err(match error.kind() {
-						io::ErrorKind::NotFound => "the session daemon did not start".into(),
-						_ => format!("the session daemon did not answer: {error}"),
+						io::ErrorKind::NotFound => {
+							ConnectError::Failed("the session daemon did not start".into())
+						},
+						_ if unanswered(&error) => ConnectError::Silent,
+						_ => ConnectError::Failed(format!("the session daemon did not answer: {error}")),
 					});
 				},
 				Err(_) => thread::sleep(Duration::from_millis(5)),
@@ -6077,6 +6100,22 @@ mod tests {
 			Client::connect_window(&socket, "", Attach::Restore).expect("the window attaches");
 		assert_eq!(welcome.conn, 7);
 		drop(daemon.join());
+	}
+
+	/// A daemon that holds the socket but takes no connection (it is
+	/// becoming another build in place) is silent, not missing: the window
+	/// waits for it instead of starting another or running its programs
+	/// itself.
+	#[cfg(unix)]
+	#[test]
+	fn a_hello_nobody_takes_is_silent() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let socket = super::super::private_socket(dir.path());
+		let _listener = std::os::unix::net::UnixListener::bind(&socket).expect("listens");
+		let error = Client::connect_window(&socket, "", Attach::Fresh)
+			.map(drop)
+			.expect_err("nobody answers");
+		assert!(matches!(ConnectError::from(error), ConnectError::Silent));
 	}
 
 	/// An omp session's answers come by ticket; a cancelled post's and
