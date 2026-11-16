@@ -14,10 +14,15 @@ use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use stencil_thread::{Builder, Qos, Wake};
+#[cfg(not(any(
+	target_os = "macos",
+	target_arch = "wasm32",
+	target_os = "ios",
+	target_os = "android"
+)))]
+use sysinfo::Networks;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-use sysinfo::{
-	CpuRefreshKind, DiskRefreshKind, Disks, MemoryRefreshKind, Networks, RefreshKind, System,
-};
+use sysinfo::{CpuRefreshKind, DiskRefreshKind, Disks, MemoryRefreshKind, RefreshKind, System};
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use crate::gpu::Gpu;
@@ -204,6 +209,7 @@ struct Probe {
 	/// The virtual memory statistics, for [`MemoryParts`].
 	#[cfg(target_os = "macos")]
 	vm:       crate::vm::Vm,
+	#[cfg(not(target_os = "macos"))]
 	networks: Networks,
 	/// Received and sent byte totals of the previous sample, and when.
 	prev:     Option<(u64, u64, Instant)>,
@@ -228,6 +234,7 @@ impl Probe {
 			home,
 			#[cfg(target_os = "macos")]
 			vm: crate::vm::Vm::new(),
+			#[cfg(not(target_os = "macos"))]
 			networks: Networks::new().expect("sysinfo has a backend on every `SUPPORTED` platform"),
 			prev: None,
 			seq: 0,
@@ -255,16 +262,21 @@ impl Probe {
 					(total.saturating_sub(disk.available_space()), total)
 				});
 
-		self.networks.refresh(true);
-		let (rx, tx) = self
-			.networks
-			.iter()
-			.filter(|&(name, data)| {
-				!loopback(&name.to_string_lossy(), data.ip_networks().iter().map(|n| n.addr))
-			})
-			.fold((0u64, 0u64), |(rx, tx), (_, d)| {
-				(rx.wrapping_add(d.total_received()), tx.wrapping_add(d.total_transmitted()))
-			});
+		#[cfg(target_os = "macos")]
+		let (rx, tx) = network_totals();
+		#[cfg(not(target_os = "macos"))]
+		let (rx, tx) = {
+			self.networks.refresh(true);
+			self
+				.networks
+				.iter()
+				.filter(|&(name, data)| {
+					!loopback(&name.to_string_lossy(), data.ip_networks().iter().map(|n| n.addr))
+				})
+				.fold((0u64, 0u64), |(rx, tx), (_, d)| {
+					(rx.wrapping_add(d.total_received()), tx.wrapping_add(d.total_transmitted()))
+				})
+		};
 		let now = Instant::now();
 		let (net_rx, net_tx) = self.prev.map_or((0, 0), |(prx, ptx, at)| {
 			let secs = now.duration_since(at).as_secs_f64();
@@ -314,8 +326,76 @@ fn home_volume<'a>(home: &Path, mounts: impl Iterator<Item = &'a Path>) -> Optio
 		.map(|(i, _)| i)
 }
 
+/// Cumulative non-loopback bytes, without enumerating names or addresses per
+/// interface.
+#[cfg(target_os = "macos")]
+fn network_totals() -> (u64, u64) {
+	let mut mib = [
+		libc::CTL_NET,
+		libc::PF_LINK,
+		libc::NETLINK_GENERIC,
+		libc::IFMIB_SYSTEM,
+		libc::IFMIB_IFCOUNT,
+		0,
+	];
+	let mut count: libc::c_int = 0;
+	let mut len = size_of_val(&count);
+	// SAFETY: the five-element MIB reads an integer into a correctly sized
+	// writable buffer.
+	if unsafe {
+		libc::sysctl(
+			mib.as_mut_ptr(),
+			5,
+			(&raw mut count).cast(),
+			&raw mut len,
+			std::ptr::null_mut(),
+			0,
+		)
+	} != 0
+		|| len != size_of_val(&count)
+	{
+		return (0, 0);
+	}
+	mib[3] = libc::IFMIB_IFDATA;
+	mib[5] = libc::IFDATA_GENERAL;
+	let mut totals = (0u64, 0u64);
+	for index in 1..=count {
+		mib[4] = index;
+		let mut data = std::mem::MaybeUninit::<libc::ifmibdata>::uninit();
+		len = size_of::<libc::ifmibdata>();
+		// SAFETY: the six-element MIB writes at most `len` bytes into the
+		// ifmibdata buffer.
+		if unsafe {
+			libc::sysctl(
+				mib.as_mut_ptr(),
+				6,
+				data.as_mut_ptr().cast(),
+				&raw mut len,
+				std::ptr::null_mut(),
+				0,
+			)
+		} != 0
+			|| len != size_of::<libc::ifmibdata>()
+		{
+			continue;
+		}
+		// SAFETY: the successful sysctl initialized the full ifmibdata structure.
+		let data = unsafe { data.assume_init() };
+		if data.ifmd_flags & libc::IFF_LOOPBACK as u32 == 0 {
+			totals.0 = totals.0.wrapping_add(data.ifmd_data.ifi_ibytes);
+			totals.1 = totals.1.wrapping_add(data.ifmd_data.ifi_obytes);
+		}
+	}
+	totals
+}
+
 /// Whether an interface only loops back: named so, or all its addresses are.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+#[cfg(not(any(
+	target_os = "macos",
+	target_arch = "wasm32",
+	target_os = "ios",
+	target_os = "android"
+)))]
 fn loopback(name: &str, mut addrs: impl Iterator<Item = std::net::IpAddr>) -> bool {
 	if name == "lo" || name == "lo0" || name.contains("Loopback") {
 		return true;
@@ -471,6 +551,7 @@ fn run(shared: &Shared, wake: &Wake) {
 
 #[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
 mod tests {
+	#[cfg(not(target_os = "macos"))]
 	use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 	use super::*;
@@ -493,6 +574,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg(not(target_os = "macos"))]
 	fn loopback_by_name_or_addresses() {
 		let lo4 = IpAddr::V4(Ipv4Addr::LOCALHOST);
 		let lo6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
