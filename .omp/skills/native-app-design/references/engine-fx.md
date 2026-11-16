@@ -12,7 +12,7 @@ Contents: 1 Capability map · 2 Copy-ready CSS · 3 Snapshot lifecycle · 4 Runt
 |---|---|
 | P1 Smooth unions, buds, merges | `-stencil-shape: shape-union(...)`; rounded rectangles with optional superellipse exponent, shared fill/content clipping/lens geometry; no small fixed shape cap |
 | P2 Morphing refraction | `filter` / `backdrop-filter: analytic-lens(...)`; analytic normals, per-channel strengths, optional pre-blur; no resized displacement-map raster required |
-| P3 Living color, mesh, perimeter glow | `background-image: color-field(...)`, `mesh-gradient(...)`, `perimeter-gradient(...)`; field clock via `-stencil-time` |
+| P3 Living color, mesh, perimeter glow | `background-image: color-field(...)`, `mesh-gradient(...)`, `perimeter-gradient(...)`, `flux(<heat>, <color>, <color>)` (streaming energy that heats to fire; loop `-stencil-time` 0s→60s); field clock via `-stencil-time` |
 | P4 Text reveal, replacement, numeric roll | `-stencil-text-effect: reveal | morph | numeric`; retained shaped-cluster effects, no span per character |
 | P5 Subtree exit/replacement and mirror | CSS snapshot transition/duration/target plus `stencil_effects::snapshot::UiTransitions::transition_subtree_then`; `snapshot-warp(...)`, `dissolve(...)`, `-stencil-background-extension: mirror` |
 | P6 Ripple | `filter` / `backdrop-filter: ripple(...)` with explicit `-stencil-time` |

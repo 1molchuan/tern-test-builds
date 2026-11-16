@@ -222,12 +222,13 @@ two or four components: `center`, `left 20%`, `30% 8px`, `right 8px bottom 4px`.
 </figure>
 
 `image-set()` and `cross-fade()` are rejected with `unsupported image function`. Stencil adds
-three native image functions. Coordinates are relative to the box's top-left corner; percentages are of its width
+four native image functions. Coordinates are relative to the box's top-left corner; percentages are of its width
 or height, and radius percentages of its shorter side:
 
 | Function | Paints |
 | --- | --- |
 | `color-field(anchor(<color>, <x> <y>, <radius> [, <ax> <ay>, <fx> <fy>, <px> <py>])#)` | Soft color blobs, each fading out at its radius. The optional triple makes an anchor drift: amplitude (lengths), frequency (radians per second) and phase per axis, sampled at `-stencil-time`. |
+| `flux(<heat>, <color>, <color>)` | A gradient from the first color to the second with energy streaming through it toward the second, sampled at `-stencil-time`. `<heat>` (0–1) sets how much moves: still at 0, then drifting noise that brightens and speeds up, bright filaments from about 0.3, and flames with twinkling sparks near 1. Every motion repeats over 60 s, so `-stencil-time` looping linearly from `0s` to `60s` never jumps. |
 | `mesh-gradient(vertices(vertex(<color>, <x> <y>)#), triangles(triangle(<i> <j> <k>)#))` | Triangles with colors interpolated between their vertices. Needs at least three vertices; indices are 0-based and distinct. |
 | `perimeter-gradient(<radius>, <phase>, <color-stops>)` | Color stops laid clockwise around a rounded rectangle of corner radius `<radius>`; `<phase>` (turns) rotates the start. |
 

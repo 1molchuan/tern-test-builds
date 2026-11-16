@@ -1,6 +1,6 @@
 //! GPU paint and filter passes behind the native effects.
 //!
-//! Paint kinds include color fields and perimeter gradients; spatial filters
+//! Paint kinds include color fields, flux and perimeter gradients; spatial filters
 //! include analytic lens, ripple, variable blur, snapshot warp, and dissolve.
 //! They use gfx's registries ([`gfx::register_paint`],
 //! [`gfx::register_filter`]).
@@ -12,9 +12,11 @@
 
 mod field;
 mod filters;
+mod flux;
 mod perimeter;
 
 pub use field::{ColorAnchor, ColorField, MAX_FIELD_ANCHORS, color_field};
+pub use flux::{FluxPaint, flux};
 pub use filters::{
 	AnalyticLens, Ripple, analytic_lens, dissolve, ripple, snapshot_warp, variable_blur,
 };
@@ -25,6 +27,7 @@ use stencil_ui::gfx;
 /// their pipelines at their next frame.
 pub fn register() {
 	field::register();
+	flux::register();
 	perimeter::register();
 	filters::register();
 }

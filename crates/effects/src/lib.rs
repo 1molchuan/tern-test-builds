@@ -1,7 +1,7 @@
 //! Optional native effects for `stencil-ui`, registered through the
 //! framework's registries instead of patched into it: vendor `-stencil-*`
 //! longhands (registered properties), procedural paints (`color-field()`,
-//! `perimeter-gradient()`, `mesh-gradient()`), analytic geometry
+//! `flux()`, `perimeter-gradient()`, `mesh-gradient()`), analytic geometry
 //! (`-stencil-shape: shape-union(…)`), analytic filters (`analytic-lens()`,
 //! `ripple()`, `variable-blur()`, `snapshot-warp()`, `dissolve()`,
 //! `color-matrix()`), CSS-described snapshot transitions and background
@@ -17,6 +17,7 @@
 pub mod blur;
 pub mod compose;
 pub mod field;
+pub mod flux;
 pub mod follow;
 pub mod glyph;
 pub mod gpu;
@@ -57,6 +58,7 @@ impl Plugin for Effects {
 			props::register();
 			shape::register();
 			field::register();
+			flux::register();
 			perimeter::register();
 			mesh::register();
 			lens::register();
