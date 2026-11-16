@@ -1322,11 +1322,16 @@ fn mount_pane(app: &mut Tern, id: u64) {
 				<div class="tn-glow-ring"/>
 			</div>
 		);
-		// The lock badge while Secure Keyboard Entry is on
-		// (`.tn-pane.secure`, [`super::secure`]).
+		// The lock chip while Secure Keyboard Entry is on
+		// (`.tn-pane.secure`, [`super::secure`]); a click opens its settings.
+		// Not focusable, so the keys stay with the password prompt.
 		ui!(ui, r.body =>
-			<span class="tn-secure" role="img" title={super::secure::BADGE}
-				aria-label={super::secure::BADGE}><i:lock/></span>
+			<span class="tn-secure" role="button" title={super::secure::BADGE}
+				aria-label={super::secure::BADGE} on:click={super::secure::open_settings}>
+				<span class="tn-secure-bloom" aria-hidden="true"><span class="tn-secure-band"/></span>
+				<span class="tn-secure-ring" aria-hidden="true"/>
+				<i:lock/>
+			</span>
 		);
 		BodyView::Grid(Box::new(grid))
 	};

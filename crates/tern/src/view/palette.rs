@@ -1096,13 +1096,6 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				.next()
 				.map(|c| c.title.clone())
 				.unwrap_or_default(),
-			Command::SecureKeyboardEntry => {
-				String::from(match (s.settings.secure_keyboard_entry, s.settings.auto_secure_input) {
-					(true, _) => "Always on",
-					(false, true) => "At password prompts",
-					(false, false) => "Off",
-				})
-			},
 			Command::SwitchHost => s
 				.host(s.current_host())
 				.filter(|h| s.named(h))

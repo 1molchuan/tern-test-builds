@@ -394,9 +394,6 @@ pub enum Command {
 	SetUpCloudEnvironment,
 	/// Open the preferences page (Settings…).
 	Preferences,
-	/// Keep Secure Keyboard Entry on whenever the window is focused, or
-	/// only at password prompts again (macOS).
-	SecureKeyboardEntry,
 	/// Put Clawdi, the desktop pet, on the desktop or take it away
 	/// (`view::clawdi`).
 	Clawdi,
@@ -510,7 +507,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 239] = [
+	pub const ALL: [Self; 238] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::KeepQuick,
@@ -644,7 +641,6 @@ impl Command {
 		Self::Layout(Layout::Tiles),
 		Self::Layout(Layout::Studio),
 		Self::Preferences,
-		Self::SecureKeyboardEntry,
 		Self::Clawdi,
 		Self::OpenConfig,
 		Self::ReloadConfig,
@@ -873,7 +869,6 @@ impl Command {
 			Self::Layout(Layout::Tiles) => "Layout: Tiles",
 			Self::Layout(Layout::Studio) => "Layout: Studio",
 			Self::Preferences => "Settings…",
-			Self::SecureKeyboardEntry => "Toggle Secure Keyboard Entry",
 			Self::Clawdi => "Desktop pet (Clawdi)",
 			Self::OpenConfig => "Open settings.json",
 			Self::ReloadConfig => "Reload settings",
@@ -1240,7 +1235,6 @@ impl Command {
 			Self::CloudEnvironment => "cloud_environment",
 			Self::SetUpCloudEnvironment => "set_up_cloud_environment",
 			Self::Preferences => "preferences",
-			Self::SecureKeyboardEntry => "secure_keyboard_entry",
 			Self::Clawdi => "clawdi",
 			Self::Fps => "fps",
 			Self::Devtools => "devtools",
@@ -1462,7 +1456,6 @@ impl Command {
 			Self::PromptSegments => Icon::ListOrdered,
 			Self::NextLayout | Self::Layout(_) => Icon::Layers,
 			Self::Preferences | Self::OpenConfig | Self::ReloadConfig => Icon::Sliders,
-			Self::SecureKeyboardEntry => Icon::Lock,
 			Self::Clawdi => Icon::AppClaude,
 			Self::ReloadPlugins => Icon::Puzzle,
 			Self::OpenLogs => Icon::Bug,
@@ -1737,8 +1730,6 @@ impl Command {
 				.focus_id()
 				.and_then(|id| app.stage.grid(id))
 				.is_some_and(stencil_termview::Grid::has_marks),
-			// Only macOS keeps other apps from reading the keys.
-			Self::SecureKeyboardEntry => cfg!(target_os = "macos"),
 			// A browser block to inspect.
 			Self::InspectPage => super::browser::focused(app),
 			// Only hosts that open the pet's window.
@@ -1770,7 +1761,6 @@ impl Command {
 			Self::Tabs(tabs) => s.settings.tabs == tabs,
 			Self::PaneHeaders(heads) => s.settings.pane_headers == heads,
 			Self::WidgetLook(look) => s.settings.widget_look == look,
-			Self::SecureKeyboardEntry => s.settings.secure_keyboard_entry,
 			Self::Clawdi => s.settings.clawdi,
 			#[cfg(feature = "devtools")]
 			Self::Fps => stencil_devtools::fps::is_open(&app.ui),
@@ -2413,7 +2403,6 @@ impl Command {
 				prefs::toggle(app);
 				return;
 			},
-			Self::SecureKeyboardEntry => s.toggle_secure_keyboard_entry(),
 			Self::Clawdi => s.set_clawdi(!s.settings.clawdi),
 			Self::Fps => {
 				#[cfg(feature = "devtools")]

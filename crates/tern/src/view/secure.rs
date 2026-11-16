@@ -3,23 +3,31 @@
 //!
 //! It is on while the focused pane waits for a password
 //! ([`Settings::auto_secure_input`]) or always
-//! ([`Settings::secure_keyboard_entry`]: the app menu's checkbox, the
-//! palette's Toggle Secure Keyboard Entry). The window asks for it
+//! ([`Settings::secure_keyboard_entry`], also the app menu's checkbox):
+//! settings, never a command. The window asks for it
 //! ([`stencil_system::System::set_secure_input`]), which holds only while
-//! the window is focused; a lock badge in the focused pane's corner says
-//! it is on ([`Settings::secure_input_indication`]). On every platform the
-//! cursor of a pane waiting for a password draws as a lock.
+//! the window is focused; a lock chip with light running round its edge
+//! sits in the focused pane's corner while it is on
+//! ([`Settings::secure_input_indication`]), and a click on it opens
+//! Settings › Keyboard. On every platform the cursor of a pane waiting for
+//! a password draws as a lock.
 //!
 //! [`Settings::auto_secure_input`]: crate::settings::Settings::auto_secure_input
 //! [`Settings::secure_keyboard_entry`]: crate::settings::Settings::secure_keyboard_entry
 //! [`Settings::secure_input_indication`]: crate::settings::Settings::secure_input_indication
 
 use stencil_term::Terminal;
+use stencil_ui::Event;
 
-use super::Tern;
+use super::{Tern, prefs};
 
 /// The badge's tooltip and accessible name.
 pub const BADGE: &str = "Secure Keyboard Entry is on: other apps can't read what you type";
+
+/// The lock chip's click: Settings › Keyboard, where its switches are.
+pub fn open_settings(app: &mut Tern, _: &mut Event) {
+	prefs::open(app, Some(prefs::Page::Keyboard));
+}
 
 /// What the window last showed of Secure Keyboard Entry.
 #[derive(Default)]

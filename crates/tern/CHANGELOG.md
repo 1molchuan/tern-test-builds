@@ -37,6 +37,14 @@ versions (`src/changelog.rs`).
 
 - **`/btw` in the chat**: a side question answers in a note where you asked it instead of a popup. Click the note to ask follow-ups from the composer (it glows while it does), press Esc to go back to the chat, or fold the note to one line with its ×
 
+#### macOS
+
+- **Secure Keyboard Entry shows**: while it is on (by itself at a password prompt), a larger lock sits in the pane's corner with light running round its edge; click it for Settings › Keyboard
+
+### Removed
+
+- Toggle Secure Keyboard Entry in the palette and its `secure_keyboard_entry` keybind: it turns on by itself at password prompts, and Settings › Keyboard › Secure Keyboard Entry (or Tern ▸ Secure Keyboard Entry) keeps it always on (macOS)
+
 ### Fixed
 
 - Right-clicking a web page opens its context menu again (Open Link, Copy, Paste, Back, Inspect Element and the like) on macOS and Windows

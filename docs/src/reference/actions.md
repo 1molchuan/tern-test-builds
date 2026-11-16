@@ -287,7 +287,6 @@ Every command can be overridden. The override is consulted at the top of the com
 | Id | Palette label | Apple | PC | Notes |
 | --- | --- | --- | --- | --- |
 | `preferences` | Settings… | ⌘, | Ctrl+, | Pressed again while Settings has focus, closes it; while Settings is open without focus, focuses it |
-| `secure_keyboard_entry` | Toggle Secure Keyboard Entry | | | macOS only |
 | `open_config` | Open settings.json | | Ctrl+Shift+F2 | |
 | `reload_config` | Reload settings | | Ctrl+Shift+F5 | |
 | `reload_plugins` | Reload plugins | | | |

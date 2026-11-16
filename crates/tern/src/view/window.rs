@@ -533,7 +533,8 @@ impl Doc for Tern {
 				Command::CheckForUpdates.run(self);
 			}
 		} else if id == SECURE_ITEM {
-			Command::SecureKeyboardEntry.run(self);
+			self.session.toggle_secure_keyboard_entry();
+			self.render();
 		} else if id == SIDEBAR_ITEM {
 			Command::Sidebar.run(self);
 		} else if id == FILES_ITEM {
