@@ -32,6 +32,7 @@ pub fn web_event(event: platform::WebViewEvent) -> WebIn {
 		E::Url(url) => WebEvent::Url(url),
 		E::Progress(p) => WebEvent::Progress(p),
 		E::Failed(error) => WebEvent::Failed(error),
+		E::Gone(why) => WebEvent::Gone(why),
 		E::History { back, forward } => WebEvent::History { back, forward },
 		E::Focus(focused) => WebEvent::Focus(focused),
 		E::NewWindow(url) => WebEvent::NewWindow(url),

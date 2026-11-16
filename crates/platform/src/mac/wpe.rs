@@ -1140,7 +1140,7 @@ impl Drop for Inspector {
 fn closer(slot: &InspectorSlot) -> Report {
 	let slot = Rc::downgrade(slot);
 	Box::new(move |event| {
-		if matches!(event, WebViewEvent::Failed(_)) {
+		if matches!(event, WebViewEvent::Failed(_) | WebViewEvent::Gone(_)) {
 			close_later(&slot);
 		}
 	})

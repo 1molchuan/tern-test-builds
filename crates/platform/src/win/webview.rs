@@ -1258,7 +1258,7 @@ fn subscribe(
 				_ => None,
 			};
 			if let Some(message) = message {
-				report(&w, id, WebViewEvent::Failed(String::from(message)));
+				report(&w, id, WebViewEvent::Gone(String::from(message)));
 			}
 		}
 		Ok(())

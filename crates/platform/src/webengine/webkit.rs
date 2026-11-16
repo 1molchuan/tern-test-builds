@@ -793,7 +793,7 @@ unsafe extern "C" fn on_load_failed(
 /// failing to start on the GPU, say) or went over its memory limit. Only
 /// that process is gone: the view shows nothing more until a reload or
 /// another load starts a new one, which WebKit leaves to the app (it does
-/// not reload on its own), so the death is reported as a failure.
+/// not reload on its own), so the death is reported ([`WebViewEvent::Gone`]).
 unsafe extern "C" fn on_terminated(_view: *mut c_void, reason: c_uint, data: *mut c_void) {
 	let message = match reason {
 		TERMINATED_BY_API => return,
@@ -803,7 +803,7 @@ unsafe extern "C" fn on_terminated(_view: *mut c_void, reason: c_uint, data: *mu
 	tracing::warn!(reason, "the web process of a page terminated");
 	// SAFETY: GObject passes the data connected with the handler.
 	let hooks = unsafe { &*data.cast::<Hooks>() };
-	(hooks.report)(WebViewEvent::Failed(String::from(message)));
+	(hooks.report)(WebViewEvent::Gone(String::from(message)));
 }
 
 /// `script-message-received::stencilMedia` ([`MEDIA_WATCH`]): a document's

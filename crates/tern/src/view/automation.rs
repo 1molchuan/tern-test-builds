@@ -417,6 +417,7 @@ pub fn page_event(app: &mut Tern, block: u64, event: &WebEvent) {
 		WebEvent::Title(title) => json!({ "type": "title", "title": title }),
 		WebEvent::Progress(value) => json!({ "type": "progress", "value": value }),
 		WebEvent::Failed(message) => json!({ "type": "failed", "message": message }),
+		WebEvent::Gone(message) => json!({ "type": "gone", "message": message }),
 		WebEvent::History { back, forward } => {
 			json!({ "type": "history", "back": back, "forward": forward })
 		},

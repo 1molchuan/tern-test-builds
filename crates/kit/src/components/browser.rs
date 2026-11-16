@@ -271,7 +271,7 @@ impl Page {
 				}
 				self.loading = Some(*p as f32);
 			},
-			WebEvent::Failed(error) => {
+			WebEvent::Failed(error) | WebEvent::Gone(error) => {
 				self.error = Some(error.clone());
 				self.loading = None;
 			},

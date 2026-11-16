@@ -236,6 +236,10 @@ pub fn event(event: &Json) -> Option<Event> {
 			back:    flag(event, "back"),
 			forward: flag(event, "forward"),
 		}),
+		// ABKit 0.2.2 marks the page's web process ending (`gone`).
+		"failed" if event.get("gone").and_then(Json::as_bool) == Some(true) => {
+			Event::View(WebViewEvent::Gone(text(event, "message")))
+		},
 		"failed" => Event::View(WebViewEvent::Failed(text(event, "message"))),
 		"newWindow" => Event::View(WebViewEvent::NewWindow(url())),
 		"contextMenu" if event.get("items").is_some() => Event::Menu(entries(event.get("items")?)?),

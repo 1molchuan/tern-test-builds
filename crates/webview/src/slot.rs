@@ -80,6 +80,11 @@ pub enum WebEvent {
 	/// Loading failed, or the host cannot show web pages: the engine's
 	/// message.
 	Failed(String),
+	/// The page's web process ended (it crashed, stopped responding or went
+	/// over its memory limit): the view shows nothing more until a reload or
+	/// another load. Unlike [`Self::Failed`], the page that was showing is
+	/// gone too.
+	Gone(String),
 	/// Whether history can go back and forward now.
 	History {
 		/// [`WebNav::Back`] has somewhere to go.

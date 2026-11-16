@@ -154,6 +154,9 @@ struct Web {
 	resting: bool,
 	/// The page has the keyboard.
 	focused: bool,
+	/// A page finished loading since it started: a navigation failing
+	/// later leaves it showing.
+	shown:   bool,
 	/// The pending deadline.
 	timer:   Option<TimerId>,
 	/// The page's last still, the node's to remove: its image and device
@@ -750,7 +753,13 @@ fn reported<A: HasUi>(
 			out.push(Output::Open { target: url.clone(), mods: Modifiers::default() });
 			return;
 		},
-		WebEvent::Failed(_) => {
+		// A navigation away failed: the page it left stays, with the error.
+		WebEvent::Failed(_) if w.shown => {
+			if !w.page.apply(event) {
+				return;
+			}
+		},
+		WebEvent::Failed(_) | WebEvent::Gone(_) => {
 			w.page.apply(event);
 			close(w, &mut c);
 			keep(w, c.ui, None);
@@ -758,6 +767,7 @@ fn reported<A: HasUi>(
 		},
 		other => {
 			let loaded = matches!(other, WebEvent::Progress(p) if *p >= 1.0);
+			w.shown |= loaded;
 			// The page drew over the still it came back from.
 			let stale = loaded && w.still.is_some();
 			if stale {
@@ -817,6 +827,7 @@ fn start<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>) {
 	c.ui.set_web_isolated(els.page, true);
 	c.ui.set_web_escapes(els.page, true);
 	c.ui.embed_web(els.page, &w.page.url);
+	w.shown = false;
 	tracing::debug!(id = %w.id, "web node's page started");
 	w.phase = Phase::Live;
 	w.resting = false;

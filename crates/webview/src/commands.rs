@@ -82,6 +82,7 @@ fn parse_webview(args: &[Token]) -> Result<(String, WebEvent), String> {
 		"title" => WebEvent::Title(text()?),
 		"url" => WebEvent::Url(text()?),
 		"failed" => WebEvent::Failed(text()?),
+		"gone" => WebEvent::Gone(text()?),
 		"new-window" => WebEvent::NewWindow(text()?),
 		"inspector-page" => WebEvent::Inspector(WebInspector::Page(text()?)),
 		"inspector-unavailable" => WebEvent::Inspector(WebInspector::Unavailable(text()?)),

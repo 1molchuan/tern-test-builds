@@ -23,7 +23,7 @@
 
 use std::path::Path;
 
-use stencil_ui::{NodeId, Ui, ui};
+use stencil_ui::{NodeId, TimerId, Ui, ui};
 use stencil_webview::{WebDocument as _, WebEvent, WebNav};
 
 use crate::{EditorHost, MediaMut};
@@ -39,8 +39,15 @@ fn with<A: EditorHost, R>(
 	Some(f(ui, external))
 }
 
+/// When the file is tried again after the page's web process ended
+/// ([`WebEvent::Gone`]), ms after each end in a row: a process that keeps
+/// ending is left on the card after the last.
+const RETRIES: [f64; 3] = [2_000.0, 8_000.0, 30_000.0];
+
 /// Shows a file in the platform's reader or player (see the module docs).
 pub struct ExternalView {
+	/// The block's id.
+	id:          u64,
 	/// `.ed-ext`.
 	root:        NodeId,
 	/// `.ed-ext-page`: the element the web view fills.
@@ -57,6 +64,10 @@ pub struct ExternalView {
 	failed:      Option<String>,
 	/// The `file:` URL last handed to the engine.
 	url:         Option<String>,
+	/// Tries since the page's web process last ended ([`RETRIES`]).
+	retries:     usize,
+	/// The next try's timer.
+	retry:       Option<TimerId>,
 }
 
 impl ExternalView {
@@ -77,13 +88,16 @@ impl ExternalView {
 			</div>
 		);
 		Self {
-			root:        r.root,
-			page:        r.page,
+			id,
+			root: r.root,
+			page: r.page,
 			unavailable: None,
-			loaded:      false,
-			changed:     false,
-			failed:      None,
-			url:         None,
+			loaded: false,
+			changed: false,
+			failed: None,
+			url: None,
+			retries: 0,
+			retry: None,
 		}
 	}
 
@@ -114,6 +128,12 @@ impl ExternalView {
 		if let Some(url) = local.and_then(stencil_os::path::file_url) {
 			self.failed = None;
 			let same = ui.web_slot(self.page).is_some_and(|s| s.url == url);
+			if self.url.as_deref() != Some(url.as_str()) {
+				self.retries = 0;
+				if let Some(timer) = self.retry.take() {
+					ui.cancel_timer(timer);
+				}
+			}
 			if !same {
 				self.loaded = false;
 				ui.add_class(self.root, "loading");
@@ -136,6 +156,9 @@ impl ExternalView {
 			ui.add_class(self.root, "loading");
 			self.set_unavailable(None);
 			ui.embed_web(self.page, &url);
+			// The file view swaps its card out on the next frame.
+			let now = ui.now;
+			ui.wake_at(now);
 		} else if ui.web_slot(self.page).is_some() {
 			ui.web_nav(self.page, WebNav::Reload);
 		}
@@ -148,24 +171,51 @@ impl ExternalView {
 	}
 
 	/// What the web view reported.
-	fn report<A: 'static>(&mut self, ui: &mut Ui<A>, event: &WebEvent) {
+	fn report<A: EditorHost>(&mut self, ui: &mut Ui<A>, event: &WebEvent) {
 		match event {
-			WebEvent::Failed(message) => {
+			// A navigation away from the file failed: the reader stays.
+			WebEvent::Failed(message) if self.loaded => {
+				tracing::debug!(error = %message, "a navigation of a file's page failed");
+			},
+			WebEvent::Failed(message) | WebEvent::Gone(message) => {
 				tracing::warn!(error = %message, "the web view failed to load a file");
 				self.failed.clone_from(&self.url);
 				ui.unembed_web(self.page);
 				ui.remove_class(self.root, "loading");
 				self.set_unavailable(Some(message.clone()));
+				if matches!(event, WebEvent::Gone(_)) {
+					self.schedule_retry(ui);
+				}
 				// The file view swaps in its card on the next frame.
 				let now = ui.now;
 				ui.wake_at(now);
 			},
 			WebEvent::Progress(p) if *p >= 1.0 => {
 				self.loaded = true;
+				self.retries = 0;
 				ui.remove_class(self.root, "loading");
 			},
 			_ => {},
 		}
+	}
+
+	/// Tries the file again after its page's web process ended (a crash, the
+	/// engine's host restarting), unless it ended [`RETRIES`] times in a row.
+	fn schedule_retry<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
+		let Some(&ms) = RETRIES.get(self.retries) else {
+			return;
+		};
+		self.retries += 1;
+		if let Some(timer) = self.retry.take() {
+			ui.cancel_timer(timer);
+		}
+		let id = self.id;
+		self.retry = Some(ui.after(ms, move |app: &mut A| {
+			with(app, id, |ui, v| {
+				v.retry = None;
+				v.reload(ui);
+			});
+		}));
 	}
 
 	/// Records availability.
@@ -195,6 +245,9 @@ impl ExternalView {
 
 	/// Removes the view and its web view.
 	pub fn unmount<A: 'static>(self, ui: &mut Ui<A>) {
+		if let Some(timer) = self.retry {
+			ui.cancel_timer(timer);
+		}
 		ui.unembed_web(self.page);
 		if ui.contains(self.root) {
 			ui.remove(self.root);

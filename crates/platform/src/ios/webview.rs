@@ -60,8 +60,12 @@ const PLUGIN_HANDLES: isize = 204;
 
 /// `WebKitErrorFrameLoadInterruptedByPolicyChange`: the response is nothing
 /// the view shows (a download, a file it cannot display), so the navigation
-/// was dropped and the page stays; not a failure.
+/// was dropped and the page stays: reported as [`UNSHOWN`], which the app
+/// shows without losing the page it shows.
 const INTERRUPTED: isize = 102;
+
+/// Why a dropped navigation ([`INTERRUPTED`]) went nowhere.
+const UNSHOWN: &str = "This address leads to a file the page cannot show";
 
 /// `NSKeyValueObservingOptionNew`.
 const OBSERVE_NEW: usize = 1;
@@ -343,7 +347,12 @@ impl Watcher {
 		}
 		let dropped =
 			error.code() == INTERRUPTED && error.domain().to_string() == "WebKitErrorDomain";
-		if error.code() != CANCELED && !plugin && !dropped {
+		if dropped {
+			self
+				.ivars()
+				.target
+				.report(WebViewEvent::Failed(String::from(UNSHOWN)));
+		} else if error.code() != CANCELED && !plugin {
 			tracing::debug!(code = error.code(), "web view navigation failed");
 			let message = error.localizedDescription().to_string();
 			self.ivars().target.report(WebViewEvent::Failed(message));
