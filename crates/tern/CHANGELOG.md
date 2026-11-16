@@ -25,6 +25,10 @@ versions (`src/changelog.rs`).
 
 - Lists in omp's composer (Composer: Markdown) look as the Markdown editor draws them: indented, with room between each bullet and its text, bullets and numbers in quiet gray instead of the theme's accent color
 
+#### omp & agent chats
+
+- **`/btw` in the chat**: a side question answers in a note where you asked it instead of a popup. Click the note to ask follow-ups from the composer (it glows while it does), press Esc to go back to the chat, or fold the note to one line with its ×
+
 ## 0.9.23
 
 ### Changed

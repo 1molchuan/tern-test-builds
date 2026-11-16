@@ -112,6 +112,17 @@
 		var(--composer-shadow-dark),
 		inset 0 1px 0 var(--glass-hi);
 }
+/* talking to a /btw note: the bar rings in the accent and glows, so where Enter sends is plain;
+   the transition below eases it in and out */
+.sf-col[data-role='omp.editor.btw'],
+[data-theme='dark'] .sf-col[data-role='omp.editor.btw'] {
+	--composer-ring: rgb(from var(--accent) r g b/65%);
+	box-shadow:
+		0 0 0 1px var(--composer-ring),
+		0 0 0 4px rgb(from var(--accent) r g b/12%),
+		0 8px 28px -8px rgb(from var(--accent) r g b/40%),
+		inset 0 1px 0 var(--glass-hi);
+}
 /* a running turn (the bar's `tone:"pending"`): the bar keeps its idle ring;
    a comet in the theme's accent runs along the context line on its top edge
    (below), so motion says "working" in every theme, light or dark */
@@ -300,6 +311,17 @@
 	color: var(--sf-info);
 	background: rgb(from var(--sf-info) r g b/10%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--sf-info) r g b/22%);
+}
+/* the `btw` chip: in the accent, and a click on it goes back to the chat */
+.sf-col[data-role='omp.editor.btw'] [data-role='omp.composer.mode'] {
+	color: var(--accent);
+	background: rgb(from var(--accent) r g b/10%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/26%);
+	transition: background-color 0.15s var(--ease);
+}
+.sf-col[data-role='omp.editor.btw'] [data-role='omp.composer.mode']:hover {
+	background: rgb(from var(--accent) r g b/18%);
+	transition-duration: 0s;
 }
 [data-role='omp.composer.mode'] .sf-icon {
 	width: 12px;

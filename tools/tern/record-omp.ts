@@ -3,8 +3,8 @@
 //
 //   bun tools/tern/record-omp.ts [--bin PATH] [--omp CMD] [--session FILE] [--keep] [NAME...]
 //
-// NAMEs (default: all): omp-tools, omp-picker-tree, omp-app-git, omp-setup, omp-chat (see
-// `recipes`).
+// NAMEs (default: all): omp-tools, omp-picker-tree, omp-app-git, omp-setup, omp-btw, omp-chat
+// (see `recipes`).
 //
 // Every recipe runs omp in a headless Tern (--bin, default target/debug/tern) with a fresh HOME
 // and a scripted fake model (tools/tern/omp-rig.ts). Workspaces are rebuilt at fixed paths under
@@ -322,6 +322,56 @@ const recipes: Record<string, Recipe> = {
          await rig.settle(800);
       },
    },
+   // A /btw side question after a turn: its note answers under the turn; a click on it points the
+   // composer at it, a follow-up answers in the note, Esc points the composer back, × folds it.
+   'omp-btw': {
+      cwd: '/tmp/omp-btw-demo',
+      workspace: '/tmp/omp-btw-demo',
+      title: 'Frame queue',
+      script: () => ({
+         'Why does the frame queue stall on a slow pane?': [
+            {
+               text: 'Each pane holds **two credits**. The renderer spends one per frame it sends and gets it back when the terminal acks that frame, so a pane that applies frames slowly runs out of credits and its sender waits.\n\nNothing is dropped: new state keeps folding into the next frame while both credits are out, so a burst still lands as one frame once an ack frees a credit.',
+            },
+         ],
+         'Is `Arc<Mutex<Vec<Frame>>>` cheaper than a bounded channel?': [
+            {
+               text: 'For two producers and one consumer, barely, and it gives up what the channel buys you:\n\n- **Backpressure.** A bounded `flume` channel blocks the sender at the bound; the `Vec` grows until you add your own limit.\n- **Wakeups.** The channel parks the consumer; with the mutex you poll or add a `Condvar`.\n\nKeep the channel: its cost is one atomic and a node per frame.',
+            },
+         ],
+         'Would a pre-push hook catch a std Mutex sneaking in?': [
+            {
+               text: 'Yes: `clippy.toml` already bans `std::sync::Mutex`, so `just clippy` in a pre-push hook fails on it before CI does.',
+            },
+         ],
+      }),
+      setup(cwd) {
+         fresh(cwd);
+      },
+      command: () => '--model demo/demo',
+      async drive({ rig, prompt, slash, finish, send, mark }) {
+         await prompt('Why does the frame queue stall on a slow pane?');
+         const question = 'Is `Arc<Mutex<Vec<Frame>>>` cheaper than a bounded channel?';
+         await slash(`/btw ${question}`);
+         await finish(question);
+         mark('asked');
+         await rig.ctl('click', "[data-role='omp.btw.note']");
+         await rig.settle(800);
+         mark('focused');
+         const followUp = 'Would a pre-push hook catch a std Mutex sneaking in?';
+         await send(followUp);
+         await finish(followUp);
+         mark('followup');
+         await rig.key('Escape', 300);
+         await rig.settle(800);
+         mark('back');
+         await rig.ctl('hover', "[data-role='omp.btw.note']");
+         await rig.ctl('click', "[data-role='omp.btw.note.tool'][title^='Fold']");
+         await rig.settle(800);
+         mark('folded');
+      },
+   },
+
    // A real research turn resumed (--session / OMP_CHAT_SESSION): searches, reads, thoughts and
    // a long answer, idle, at the size the omp-chat goldens use.
    'omp-chat': {
