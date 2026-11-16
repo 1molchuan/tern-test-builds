@@ -36,6 +36,7 @@ use stencil_thread::{Builder, Qos};
 use stencil_ui::{
 	ImageKey, Ui,
 	gfx::{self, ImageData, ImageFormat},
+	text::SvgFonts,
 };
 
 use crate::{
@@ -109,6 +110,8 @@ struct Job {
 	key:    Key,
 	/// Its bytes.
 	source: Source,
+	/// The fonts an SVG's `<text>` draws with (none: its text is not drawn).
+	fonts:  Option<SvgFonts>,
 }
 
 /// What a worker made of a [`Job`].
@@ -201,6 +204,9 @@ struct State {
 	/// What [`Images::revision`] counts up on: bumped whenever an entry
 	/// changes, so a view showing these images knows to ask for them again.
 	revision: u64,
+	/// The document's SVG fonts, as of the last [`Images::start`] (for bytes
+	/// that arrive later from another host).
+	fonts:    Option<SvgFonts>,
 }
 
 /// The notebook blocks' image cache (clones share it).
@@ -312,7 +318,7 @@ impl Images {
 		let Some(key) = Self::key(src) else {
 			return (None, Picture::Missing, None);
 		};
-		self.start(&key, src, hint, false);
+		self.start(ui, &key, src, hint, false);
 		let (picture, hold) = self.show(ui, &key);
 		(Some(key), picture, hold)
 	}
@@ -341,12 +347,21 @@ impl Images {
 
 	/// Starts the work for `key` unless it is cached; `pinned`: a markdown
 	/// view asks (the entry is never released).
-	fn start(&self, key: &Key, src: Src<'_>, hint: Option<[f32; 2]>, pinned: bool) {
+	fn start(
+		&self,
+		ui: &mut Ui<Tern>,
+		key: &Key,
+		src: Src<'_>,
+		hint: Option<[f32; 2]>,
+		pinned: bool,
+	) {
 		let mut state = self.0.borrow_mut();
 		if let Some(entry) = state.entries.get_mut(key) {
 			entry.pinned |= pinned;
 			return;
 		}
+		let fonts = ui.fonts.svg_fonts();
+		state.fonts = Some(fonts.clone());
 		state.entries.insert(key.clone(), Entry {
 			slot: Slot::Loading(hint),
 			anchor: Rc::new(()),
@@ -370,7 +385,7 @@ impl Images {
 			#[cfg(not(target_arch = "wasm32"))]
 			Src::Url(url) => Source::Url(url.to_owned()),
 		};
-		state.send(Job { key: key.clone(), source });
+		state.send(Job { key: key.clone(), source, fonts: Some(fonts) });
 	}
 
 	/// A markdown view's image resolver for notebook block `block`:
@@ -452,7 +467,7 @@ impl Images {
 		let Some(key) = Self::key(from) else {
 			return MISSING;
 		};
-		self.start(&key, from, header_size(from), pinned);
+		self.start(ui, &key, from, header_size(from), pinned);
 		let (picture, hold) = self.show(ui, &key);
 		(Some(key), picture, hold)
 	}
@@ -471,7 +486,7 @@ impl State {
 		let fetch = matches!(job.source, Source::Url(_));
 		let work = move || {
 			let _span = tracing::debug_span!("notebook_image").entered();
-			let result = run(&job.source);
+			let result = run(&job.source, job.fonts.as_ref());
 			if outbox.send(Done { key: job.key, result }).is_ok() {
 				wake.wake();
 			}
@@ -498,7 +513,10 @@ impl State {
 	/// The bytes for `key` came (decoded next), or why they didn't.
 	fn landed(&mut self, key: Key, bytes: Result<Arc<[u8]>, String>) {
 		match bytes {
-			Ok(bytes) => self.send(Job { key, source: Source::Bytes(bytes) }),
+			Ok(bytes) => {
+				let fonts = self.fonts.clone();
+				self.send(Job { key, source: Source::Bytes(bytes), fonts });
+			},
 			Err(e) => {
 				tracing::debug!(error = %e, "notebook image unreadable");
 				if let Some(entry) = self.entries.get_mut(&key) {
@@ -553,8 +571,9 @@ fn upload(ui: &mut Ui<Tern>, entry: &mut Entry) {
 	entry.slot = Slot::Ready(image, raster.size);
 }
 
-/// Reads and decodes one raster or retains one SVG (on a worker).
-fn run(source: &Source) -> Result<Decoded, String> {
+/// Reads and decodes one raster or retains one SVG (on a worker), its
+/// `<text>` drawn with `fonts`.
+fn run(source: &Source, fonts: Option<&SvgFonts>) -> Result<Decoded, String> {
 	let bytes: Arc<[u8]> = match source {
 		Source::Base64(data) => decode_forgiving(data.as_bytes())
 			.map_err(|e| e.to_string())?
@@ -569,7 +588,8 @@ fn run(source: &Source) -> Result<Decoded, String> {
 		let size = [bitmap.width as f32, bitmap.height as f32];
 		return Ok(Decoded::Raster(raster(bitmap.premultiply(), size)));
 	}
-	let svg = stencil_image::svg::Svg::parse(&bytes).map_err(|e| e.to_string())?;
+	let db = fonts.and_then(|fonts| fonts.database_for(&bytes));
+	let svg = stencil_image::svg::Svg::parse_with_fonts(&bytes, db).map_err(|e| e.to_string())?;
 	Ok(Decoded::Vector(Arc::new(gfx::Svg::new(svg.shared_tree()))))
 }
 
@@ -612,7 +632,7 @@ impl stencil_code::work::Task for Decode {
 	fn run(&mut self, _budget: &stencil_code::work::Budget, out: &mut Vec<Done>) -> bool {
 		if let Some(job) = self.0.take() {
 			let _span = tracing::debug_span!("notebook_image").entered();
-			let result = run(&job.source);
+			let result = run(&job.source, job.fonts.as_ref());
 			out.push(Done { key: job.key, result });
 		}
 		true
@@ -801,10 +821,33 @@ mod tests {
 		let source = Source::Bytes(Arc::from(
 			&br#"<svg xmlns="http://www.w3.org/2000/svg" width="40000" height="100"><path d="M0 0H40000V100Z"/></svg>"#[..],
 		));
-		let Decoded::Vector(svg) = run(&source).unwrap() else {
+		let Decoded::Vector(svg) = run(&source, None).unwrap() else {
 			panic!("SVG jobs must retain vector commands");
 		};
 		assert_eq!(svg.size(), [40000.0, 100.0]);
+	}
+
+	#[test]
+	fn svg_text_draws_with_the_documents_fonts() {
+		let markup = br#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="16"><text y="12" font-family="Excalifont" font-size="12">vB</text></svg>"#;
+		let mut fonts = stencil_ui::text::FontSystem::new();
+		fonts
+			.add_face_data(
+				"Excalifont",
+				include_bytes!("../../../../../theme-geist/fonts/Excalifont-Regular.ttf").as_slice(),
+				(400.0, 400.0),
+				false,
+			)
+			.unwrap();
+		let source = Source::Bytes(Arc::from(&markup[..]));
+		let Decoded::Vector(svg) = run(&source, Some(&fonts.svg_fonts())).unwrap() else {
+			panic!("SVG jobs must retain vector commands");
+		};
+		assert!(svg.shapes() > 0, "the text is drawn: its glyphs are shapes");
+		let Decoded::Vector(fontless) = run(&source, None).unwrap() else {
+			panic!("SVG jobs must retain vector commands");
+		};
+		assert_eq!(fontless.shapes(), 0, "no fonts, no glyphs");
 	}
 
 	#[test]
@@ -812,7 +855,7 @@ mod tests {
 		let mut bytes = Vec::new();
 		let pixel = stencil_color::Rgba8::new(255, 0, 0, 128);
 		stencil_image::encode_png(2, 1, &[pixel; 2], &mut bytes).unwrap();
-		let Decoded::Raster(raster) = run(&Source::Bytes(bytes.into())).unwrap() else {
+		let Decoded::Raster(raster) = run(&Source::Bytes(bytes.into()), None).unwrap() else {
 			panic!("PNG jobs must upload raster pixels");
 		};
 		assert_eq!(raster.size, [2.0, 1.0]);
