@@ -529,6 +529,9 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 	// SAFETY: ownership stays with `Retained`, so AppKit must not release the
 	// window on close.
 	unsafe { window.setReleasedWhenClosed(false) };
+	// Apps restore their own sessions; avoid AppKit encoding state on every
+	// frame change.
+	window.setRestorable(false);
 	window.setTitle(&NSString::from_str(&options.title));
 	if !system {
 		window.setTitleVisibility(NSWindowTitleVisibility::Hidden);

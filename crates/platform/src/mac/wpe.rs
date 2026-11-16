@@ -1080,6 +1080,9 @@ impl Inspector {
 		};
 		// SAFETY: the window is kept (`Inspector::window`) and closed once.
 		unsafe { window.setReleasedWhenClosed(false) };
+		// Inspectors are recreated by their host; avoid AppKit encoding unused
+		// restoration state.
+		window.setRestorable(false);
 		window.setTitle(&NSString::from_str(title));
 		window.setMinSize(NSSize::new(480.0, 320.0));
 		let view = PageView::open(Target::detached(id), mtm);
