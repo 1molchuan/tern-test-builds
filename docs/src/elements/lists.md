@@ -1407,7 +1407,10 @@ In the empty state with no query, the first action whose `keys` include
 `id = "retry"`.
 
 **Children:** the preview. Children are drawn in `.pk-pv-slot`; with none,
-the pane says "Nothing to preview". `preview = "none"` hides the pane.
+the pane says "Nothing to preview". `preview = "none"` hides the pane. While
+`focus` is `"preview"`, give the child your keys walk to `focused = true`: the
+pane scrolls it into view once per move (wheel scrolling stays free). Without
+`focused`, omp's role `omp.picker.block.focused` marks it.
 
 ### Events
 

@@ -94,7 +94,7 @@ use stencil_kit::motion::{Frame, frames, timing};
 use stencil_markdown_view::OnImage;
 use stencil_term::{
 	Document, Kind, Node, ProgramFeatures, RevealAt, ScrollBy, Surface, SurfaceFont, SurfaceMode,
-	Surfaces,
+	Surfaces, surface::part,
 };
 use stencil_termview::{Docking, Mark};
 use stencil_tern_icons::Icon;
@@ -287,9 +287,9 @@ pub struct Env<'a, A: 'static> {
 	/// `main` fold under one "Worked · …" head ([`crate::fold`]), in every
 	/// chat style; off (the default), every block shows.
 	pub fold_work:         bool,
-	/// Tern's "Expand thoughts" setting: omp's thoughts (`omp.thinking…`
-	/// sections) never fold, whatever their `collapsed` prop says
-	/// ([`Cx::held_open`]); `.sf-thoughts-open` on the regions drops a
+	/// Tern's "Expand thoughts" setting: thoughts (sections whose chat part
+	/// is `thought`, [`is_thought`]) never fold, whatever their `collapsed` prop
+	/// says ([`Cx::held_open`]); `.sf-thoughts-open` on the regions drops a
 	/// finished thought's head and sets its text flush with the answer, the
 	/// live one keeping its spinner and timer. Off (the default), they fold as
 	/// the program says.
@@ -937,20 +937,16 @@ pub fn local_key(node: &Node) -> LocalKey<'_> {
 	}
 }
 
-/// Whether `node` is one of omp's thoughts: its role is `omp.thinking…`
-/// (`omp.thinking.live` while it streams).
+/// Whether `node` is a thought: its chat part is `thought` ([`part::chat`]).
 pub fn is_thought(node: &Node) -> bool {
-	Props(node.props())
-		.str("role")
-		.is_some_and(|r| r.starts_with("omp.thinking"))
+	part::chat(node) == Some(part::Chat::Thought)
 }
 
-/// Whether `node` is a thought omp hides: one streaming (`omp.thinking.live`)
-/// that omp sends `collapsed`, as it does only while its thinking blocks are
-/// hidden (a finished hidden thought is not sent at all).
+/// Whether `node` is a thought the program hides: one streaming
+/// ([`part::live`]) that it sends `collapsed`, as omp does only while its
+/// thinking blocks are hidden (a finished hidden thought is not sent at all).
 fn hidden_thought(node: &Node) -> bool {
-	let p = Props(node.props());
-	p.str("role") == Some("omp.thinking.live") && p.flag("collapsed")
+	is_thought(node) && part::live(node) && Props(node.props()).flag("collapsed")
 }
 
 /// Boolean view state, with keyed siblings separate from unkeyed node ids.
@@ -2131,11 +2127,11 @@ impl<'a, A: HasUi> Cx<'a, A> {
 			.unwrap_or_else(|| p.flag("collapsed"))
 	}
 
-	/// Whether `node` is one of omp's thoughts (an `omp.thinking…` section)
-	/// with [`Env::expand_thoughts`] on: it stays open and offers no toggle.
-	/// Not a thought omp sends folded while it streams: omp folds a live one
-	/// only when its thinking is hidden (Ctrl+T), which Tern's setting must
-	/// not undo.
+	/// Whether `node` is a thought section ([`is_thought`]) with
+	/// [`Env::expand_thoughts`] on: it stays open and offers no toggle. Not a
+	/// thought the program sends folded while it streams: omp folds a live
+	/// one only when its thinking is hidden (Ctrl+T), which Tern's setting
+	/// must not undo.
 	pub fn held_open(&self, node: &Node) -> bool {
 		self.env.expand_thoughts
 			&& node.kind() == Kind::Section
@@ -2464,10 +2460,10 @@ impl View {
 			st.force = true;
 			changed = true;
 		}
-		// The chat style restyles omp's transcripts (`omp.*` roles); another
-		// program's view looks as its kinds draw, whatever the user's chat style.
-		let chat_skin =
-			!is_output(surface) && surface.role().is_some_and(|role| role.starts_with("omp."));
+		// The chat style restyles a chat's transcript ([`Surface::chat_styled`]);
+		// another program's view looks as its kinds draw, whatever the user's
+		// chat style.
+		let chat_skin = !is_output(surface) && surface.chat_styled();
 		let fold_composer = composer_node(st, surface.doc())
 			.is_some_and(|n| Props(n.props()).bool("foldUnfocused").unwrap_or(true));
 		st.fresh = chat_skin
@@ -2971,11 +2967,12 @@ impl View {
 
 	/// The first of the dock's children over its `floor` ([`View::floor`])
 	/// drawn bare, without a fill of its own (the activity line, not the
-	/// HUD's or the queue's pills): the transcript running on under the
-	/// dock blurs from just above it ([`stencil_termview::Grid::set_bare`]).
-	/// `None` while none shows.
+	/// pills of the chat parts `hud` and `queue`): the transcript running on
+	/// under the dock blurs from just above it
+	/// ([`stencil_termview::Grid::set_bare`]). `None` while none shows.
 	pub fn bare<A: 'static>(&self, ui: &Ui<A>, floor: NodeId) -> Option<NodeId> {
 		let dock = self.st.borrow().regions[1];
+		let filled = [part::Chat::Hud, part::Chat::Queue].map(part::Chat::name);
 		ui.children(dock)
 			.iter()
 			.copied()
@@ -2983,9 +2980,9 @@ impl View {
 			.find(|&c| {
 				ui.node(c).layout().has_box
 					&& !ui
-						.attr(c, "data-role")
+						.attr(c, "data-chat-part")
 						.and_then(|v| v.text())
-						.is_some_and(|r| matches!(&*r, "omp.hud" | "omp.queue"))
+						.is_some_and(|name| filled.contains(&&*name))
 			})
 	}
 
@@ -3064,11 +3061,9 @@ impl View {
 		})
 	}
 
-	/// The levels above the subagent omp shows, root first: the main
-	/// session, then the ancestors its viewing row names (role
-	/// `omp.composer.focus`: the `omp.composer.crumb` links before the agent,
-	/// and the `omp.composer.exit` way back to the main session). Empty while
-	/// omp shows its main session.
+	/// The levels above the subagent the dock shows, root first: the main
+	/// session (the composer's `exit` part, the way back to it), then the
+	/// ancestors its `crumb` parts name. Empty while the main session shows.
 	pub fn crumbs(surface: &Surface) -> Vec<String> {
 		ancestors(surface.doc())
 			.into_iter()
@@ -3526,10 +3521,11 @@ impl View {
 		self.offset(ui, surface, &node)
 	}
 
-	/// omp's prompts (the `omp.user` blocks of `main`) as the scrollbar
-	/// marks of the surface's block ([`stencil_termview::Grid::set_marks`]):
-	/// each one's top in the block, where the reply after it starts and its
-	/// text. `None` while they are as last reported.
+	/// The chat's prompts (`main`'s blocks whose chat part is `prompt`) as the
+	/// scrollbar marks of the surface's block
+	/// ([`stencil_termview::Grid::set_marks`]): each one's top in the block,
+	/// where the reply after it starts and its text. `None` while they are as
+	/// last reported.
 	///
 	/// In step with `main`, every top is where the engine places its block
 	/// ([`Ui::item_top`]: as laid out while mounted, else by the extents
@@ -4032,35 +4028,6 @@ pub(crate) fn copy_text(doc: &Document, node: &Node) -> String {
 	out
 }
 
-/// Composer capability table. A string `composerPart` takes precedence over
-/// the role, including when it names an unknown capability. Otherwise the omp
-/// editor role family maps to `composer`; the composer bar, focus/line, chips,
-/// exit, model, rate, effort, usage and extras roles map respectively to `bar`,
-/// `fold-row`, `attachments`, `exit`, `model`, `rate`, `effort`, `usage` and
-/// `extras`. Other programs can request the same capabilities without omp
-/// roles.
-pub(crate) fn composer_part(node: &Node) -> Option<&str> {
-	let p = Props(node.props());
-	p.str("composerPart").or_else(|| {
-		let role = p.str("role")?;
-		if role.starts_with("omp.editor") {
-			return Some("composer");
-		}
-		match role {
-			"omp.composer.bar" => Some("bar"),
-			"omp.composer.focus" | "omp.composer.line" => Some("fold-row"),
-			"omp.composer.chips" => Some("attachments"),
-			"omp.composer.exit" => Some("exit"),
-			"omp.composer.model" => Some("model"),
-			"omp.composer.rate" => Some("rate"),
-			"omp.composer.effort" => Some("effort"),
-			"omp.composer.usage" => Some("usage"),
-			"omp.composer.extras" => Some("extras"),
-			_ => None,
-		}
-	})
-}
-
 /// What omp's viewing row calls its main session among the levels above a
 /// subagent ([`View::crumbs`]): its way back names no agent.
 const MAIN_LEVEL: &str = "Main";
@@ -4075,9 +4042,9 @@ pub(crate) struct Level {
 	pub(crate) act:   String,
 }
 
-/// The levels above the subagent omp shows in its viewing row, root first:
-/// the main session (the `omp.composer.exit` row), then each
-/// `omp.composer.crumb` link in order. Empty without a way back.
+/// The levels above the subagent the dock shows, root first: the main
+/// session (the composer's `exit` part), then each `crumb` part in order,
+/// each with a click action. Empty without a way back.
 pub(crate) fn ancestors(doc: &Document) -> Vec<Level> {
 	let Some(dock) = doc.get("dock") else {
 		return Vec::new();
@@ -4087,11 +4054,11 @@ pub(crate) fn ancestors(doc: &Document) -> Vec<Level> {
 	let mut stack = vec![dock];
 	while let Some(node) = stack.pop() {
 		let p = Props(node.props());
-		let role = p.str("role");
-		if matches!(role, Some("omp.composer.exit" | "omp.composer.crumb"))
+		let level = part::composer(node);
+		if matches!(level, Some("exit" | "crumb"))
 			&& let Some(act) = p.obj("actions").and_then(|a| a.str("click"))
 		{
-			let exit = role == Some("omp.composer.exit");
+			let exit = level == Some("exit");
 			let level = Level {
 				label: if exit {
 					MAIN_LEVEL.to_owned()
@@ -4135,18 +4102,19 @@ fn find<'d>(doc: &'d Document, root: &'d Node, want: impl Fn(&Node) -> bool) -> 
 	None
 }
 
-/// omp's welcome card while `doc`'s transcript has nothing said yet:
-/// `main` holds the card (`omp.welcome`) and otherwise only what omp shows
-/// before the first prompt (spacers, toasts, role-less text, notices:
-/// `omp.notice.*`, `omp.status-block`). Stops at the first child that is
-/// none of these, so a long transcript costs its first few children.
+/// The chat's welcome card while `doc`'s transcript has nothing said yet:
+/// `main` holds the card (a `card` whose chat part is `welcome`) and
+/// otherwise only what a chat shows before the first prompt (spacers,
+/// toasts, role-less text, notices). Stops at the first child that is none
+/// of these, so a long transcript costs its first few children.
 fn opening(doc: &Document) -> Option<&Node> {
 	let mut welcome = None;
 	for node in doc.children(doc.get("main")?) {
-		match (node.kind(), Props(node.props()).str("role")) {
-			(Kind::Card, Some("omp.welcome")) => welcome = Some(node),
-			(Kind::Spacer | Kind::Toast, _) | (Kind::Text, None) => {},
-			(_, Some(role)) if role.starts_with("omp.notice.") || role == "omp.status-block" => {},
+		match (node.kind(), part::chat(node)) {
+			(Kind::Card, Some(part::Chat::Welcome)) => welcome = Some(node),
+			(_, Some(part::Chat::Notice)) => {},
+			(Kind::Spacer | Kind::Toast, _) => {},
+			(Kind::Text, None) if Props(node.props()).str("role").is_none() => {},
 			_ => return None,
 		}
 	}
@@ -4174,8 +4142,8 @@ fn composer_parts<'d>(st: &State, doc: &'d Document) -> [Option<&'d Node>; 2] {
 	};
 	let mut ids = st.composer.borrow_mut();
 	if ids.at != Some(dock.subtree()) {
-		let col = find(doc, dock, |n| composer_part(n) == Some("composer"));
-		let bar = col.and_then(|col| find(doc, col, |n| composer_part(n) == Some("bar")));
+		let col = find(doc, dock, |n| part::composer(n) == Some("composer"));
+		let bar = col.and_then(|col| find(doc, col, |n| part::composer(n) == Some("bar")));
 		*ids = ComposerIds {
 			at:  Some(dock.subtree()),
 			col: col.map(|n| n.id().into()),
@@ -4456,7 +4424,7 @@ fn draft(doc: &Document, col: &Node) -> String {
 		}
 	}
 	if out.is_empty()
-		&& let Some(chips) = find(doc, col, |n| composer_part(n) == Some("attachments"))
+		&& let Some(chips) = find(doc, col, |n| part::composer(n) == Some("attachments"))
 		&& !Props(chips.props()).flag("hidden")
 	{
 		match doc.children(chips).count() {
@@ -4655,7 +4623,7 @@ fn sync_place<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let col = composer_node(cx.st, cx.doc()).filter(|_| !place.label.is_empty());
 	let host = col.and_then(|_| bar_el(cx));
 	let extras = col
-		.and_then(|col| find(cx.doc(), col, |n| composer_part(n) == Some("extras")))
+		.and_then(|col| find(cx.doc(), col, |n| part::composer(n) == Some("extras")))
 		.and_then(|n| cx.st.nodes.get(n.id()))
 		.map(|m| m.el);
 	let old = cx.st.place.take().filter(|(el, _)| cx.ui.contains(*el));
@@ -4730,7 +4698,7 @@ fn sync_tags<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let col = composer_node(cx.st, cx.doc()).filter(|_| shown);
 	let host = col.and_then(|_| bar_el(cx));
 	let extras = col
-		.and_then(|col| find(cx.doc(), col, |n| composer_part(n) == Some("extras")))
+		.and_then(|col| find(cx.doc(), col, |n| part::composer(n) == Some("extras")))
 		.and_then(|n| cx.st.nodes.get(n.id()))
 		.map(|m| m.el);
 	let old = cx.st.tags.take().filter(|(el, _)| cx.ui.contains(*el));
@@ -4828,10 +4796,10 @@ fn draw_tags<A: 'static>(ui: &mut Ui<A>, el: NodeId, tags: Tags<'_>) {
 }
 
 /// Keeps the composer bar's model and effort chips, as last drawn, in an
-/// open ask (omp's `omp.editor.ask`, which takes the composer's place and
+/// open ask (a composer that [`part::asks`], which takes the draft's place and
 /// its bar with it) as a read-only `div.sf-deco.sf-ask-bar` in the ask's
-/// footer (its `omp.actions` row, before the spacer that pushes the answer
-/// actions to the end, else first), so it takes no height from the
+/// footer (its [`part::ask_actions`] row, before the spacer that pushes the
+/// answer actions to the end, else first), so it takes no height from the
 /// question: `span.sf-ask-model` (the model's icon and name) and
 /// `span.sf-ask-effort` (the level's glyph and label). Gone once the
 /// composer returns. True when the DOM changed.
@@ -4846,12 +4814,8 @@ fn sync_ask_bar<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let chips = &cx.st.bar_chips.1;
 	let shows = !chips.model.is_empty() || !chips.level.is_empty() || !chips.effort.is_empty();
 	let actions = composer_node(cx.st, doc)
-		.filter(|col| shows && Props(col.props()).str("role") == Some("omp.editor.ask"))
-		.and_then(|col| {
-			doc.children(col)
-				.filter(|n| Props(n.props()).str("role") == Some("omp.actions"))
-				.last()
-		});
+		.filter(|col| shows && part::asks(col))
+		.and_then(|col| doc.children(col).filter(|n| part::ask_actions(n)).last());
 	let host = actions.and_then(|n| cx.st.nodes.get(n.id())).map(|m| m.el);
 	let spacer = actions
 		.and_then(|n| doc.children(n).find(|k| k.kind() == Kind::Spacer))
@@ -4898,7 +4862,7 @@ fn sync_ask_bar<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 fn bar_chips(st: &State, doc: &Document, bar: &Node) -> BarChips {
 	let mut out = BarChips::default();
 	for n in doc.children(bar) {
-		match composer_part(n) {
+		match part::composer(n) {
 			Some("model") => {
 				out.icon.clear();
 				if let Some(name) = doc
@@ -5063,22 +5027,23 @@ fn sync_region<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, reflow: bool)
 	stale || mounted
 }
 
-/// Whether `main`'s block `block` is one of omp's prompts (`omp.user`), which
+/// Whether `main`'s block `block` is a prompt (chat part `prompt`), which
 /// [`View::marks`] reports.
 fn is_prompt(block: &Node) -> bool {
-	Props(block.props()).str("role") == Some("omp.user")
+	part::chat(block) == Some(part::Chat::Prompt)
 }
 
 /// What the work fold ([`fold`]) and the thought chains ([`thoughts`]) read
-/// of `main`'s block `block`, hashed: its kind and role; a tool's or card's
-/// `title`, `name` and `took`; a message's children's kinds and whether they
-/// think, and the thinking ones' props. Text streaming into a message, or
+/// of `main`'s block `block`, hashed: its kind, role and chat part; a tool's or
+/// card's `title`, `name` and `took`; a message's children's kinds and whether
+/// they think, and the thinking ones' props. Text streaming into a message, or
 /// arguments into a tool, leaves it be.
 fn decor_sig(doc: &Document, block: &Node) -> u64 {
 	let role = Props(block.props()).str("role").unwrap_or_default();
 	let mut h = FxHasher::default();
 	block.kind().as_str().hash(&mut h);
 	role.hash(&mut h);
+	Props(block.props()).str("chatPart").hash(&mut h);
 	match block.kind() {
 		Kind::Tool | Kind::Card => {
 			let p = Props(block.props());
@@ -5086,7 +5051,7 @@ fn decor_sig(doc: &Document, block: &Node) -> u64 {
 			p.str("name").hash(&mut h);
 			p.num("took").map(f64::to_bits).hash(&mut h);
 		},
-		Kind::Col if role.starts_with("omp.assistant") => {
+		Kind::Col | Kind::Message if part::reply_shaped(block) => {
 			for kid in doc.children(block) {
 				let thinking = is_thought(kid);
 				kid.kind().as_str().hash(&mut h);
@@ -6011,7 +5976,11 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let el = m.el;
 	let ui = &mut *cx.ui;
 	set_attr_opt(ui, el, "data-role", p.str("role"));
-	set_attr_opt(ui, el, "data-composer-part", composer_part(node));
+	set_attr_opt(ui, el, "data-composer-part", part::composer(node));
+	set_attr_opt(ui, el, "data-chat-part", part::chat(node).map(part::Chat::name));
+	// A thought still streaming: Expand thoughts leaves its head
+	// (omp-transcript.css).
+	set_attr_opt(ui, el, "data-live", (is_thought(node) && part::live(node)).then_some("true"));
 	set_attr_opt(ui, el, "data-tone", p.tone());
 	set_attr_opt(ui, el, "data-mark", p.str("mark"));
 	// Like an `href` span: ⌘-click opens it, and sheets can tell URLs from

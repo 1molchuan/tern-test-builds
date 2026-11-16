@@ -80,9 +80,10 @@ const LIGHT_DISMISS: [&str; 8] = [
 	"omp.overlay.spotlight",
 ];
 
-/// The composer a caret-anchored strip docks above on a phone: omp's editor
-/// column.
-const COMPOSER: &str = ".sf-col[data-role^='omp.editor'], .sf-col[data-role='omp.field']";
+/// The composer a caret-anchored strip docks above on a phone: the dock's
+/// composer column (`composerPart: "composer"`, omp's editor column), or
+/// omp's field.
+const COMPOSER: &str = ".sf-col[data-composer-part='composer'], .sf-col[data-role='omp.field']";
 
 /// Gap between an anchored card and its anchor, in px.
 pub(crate) const GAP: f32 = 4.0;

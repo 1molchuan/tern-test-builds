@@ -40,10 +40,13 @@
 //! sections' rows); otherwise rows patch in place so switches slide. Below
 //! [`RAIL_BELOW`] px the page's nav collapses to an icon rail (`.pf.rail`).
 //!
-//! Children are previews placed by `role`: `omp.prefs.preview.status` after
-//! the `status-line` section, `omp.prefs.editor` in a glass card over the
-//! page (sub-editors without a native control) and a `picker` (a large
-//! choice's submenu) in that same card, anything else after the sections.
+//! Children are previews placed by their `slot` ([`slot`]): `section:<id>`
+//! after section `<id>` (drawn for them even without rows), `editor` in a
+//! glass card over the page (sub-editors without a native control), anything
+//! else after the sections. Without `slot`, a `picker` (a large choice's
+//! submenu) goes in that same card, and omp's roles place its previews:
+//! `omp.prefs.preview.status` after the `status-line` section,
+//! `omp.prefs.editor` over the page.
 //!
 //! DOM: `div.sf-prefs > div.pf.on[.rail|.sheet] > [nav.pf-nav >
 //! (div.pf-brand > (…, button.pf-close), div.pf-search, div.pf-groups),
@@ -53,7 +56,7 @@
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value, json};
 use stencil_kit::{Kbd, keycap, prefs};
-use stencil_term::{Kind, Node};
+use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, NodeId, ScrollBlock, Ui,
@@ -76,11 +79,11 @@ const WIDE_BELOW: f32 = 712.0;
 const SEG_MAX_OPTIONS: usize = 4;
 /// Most label characters, all options together, a segmented choice takes.
 const SEG_MAX_CHARS: usize = 28;
-/// The preview role placed after the status-line section.
+/// omp's role of the preview placed after its status-line section.
 const ROLE_STATUS: &str = "omp.prefs.preview.status";
-/// The section the status preview follows.
+/// The section omp's status preview follows.
 const STATUS_SECTION: &str = "status-line";
-/// The role of a sub-editor shown over the page.
+/// omp's role of a sub-editor shown over the page.
 const ROLE_EDITOR: &str = "omp.prefs.editor";
 
 /// A drawn prefs page.
@@ -100,8 +103,11 @@ struct Pf {
 	doc:      Option<NodeId>,
 	/// `.pf-editor` (sub-editor children).
 	editor:   Option<NodeId>,
-	/// `.pf-preview` of the status-line section, when drawn.
-	preview:  Option<NodeId>,
+	/// `.pf-preview` of each section drawn that children are placed after,
+	/// by section id.
+	previews: FxHashMap<String, NodeId>,
+	/// The sections children are placed after, as the document was drawn.
+	slotted:  Vec<String>,
 	/// `.pf-extra` (other children), when drawn.
 	extra:    Option<NodeId>,
 	/// The nav drawn: pages JSON and current page.
@@ -135,8 +141,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if pass.first || m.get::<Pf>().is_none_or(|pf| pf.root.is_none()) {
 		build(cx, node, m);
 	}
-	if pass.props {
-		patch(cx, node, m);
+	let slotted = slotted(cx.doc(), node);
+	if pass.props || m.get::<Pf>().is_some_and(|pf| pf.slotted != slotted) {
+		patch(cx, node, m, &slotted);
 	}
 	place_children(cx, node, m);
 	m.fit = Some(FitWhen { resize: true, always: true, ..FitWhen::default() });
@@ -308,7 +315,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 }
 
 /// Patches the page to the node's props.
-fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slotted: &[String]) {
 	let p = Props(node.props());
 	let page = p.str("page").unwrap_or_default().to_owned();
 	let typed = p.str("query").unwrap_or_default();
@@ -360,11 +367,12 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.filter(|v| v.is_object())
 		.cloned()
 		.unwrap_or(Value::Null);
-	let shape = structure(&page, &query, sections);
+	let shape = structure(&page, &query, sections, slotted);
 	if pf.shape.as_deref() != Some(shape.as_str()) {
 		let place = (page, query.clone());
 		let arrive = pf.place.as_ref() != Some(&place);
 		pf.editing = editing;
+		slotted.clone_into(&mut pf.slotted);
 		ui.toggle_class(doc, "arrive", false);
 		draw_doc(ui, pf, p, &query);
 		if arrive {
@@ -437,10 +445,15 @@ fn obj(v: &Value) -> Props<'_> {
 	Props(v.as_object().unwrap_or(&*EMPTY))
 }
 
-/// What makes the document rebuild: the page, the query and each section's
-/// id, title, page and row ids and control kinds and options.
-fn structure(page: &str, query: &str, sections: &[Value]) -> String {
+/// What makes the document rebuild: the page, the query, the sections
+/// children are placed after and each section's id, title, page and row ids
+/// and control kinds and options.
+fn structure(page: &str, query: &str, sections: &[Value], slotted: &[String]) -> String {
 	let mut s = format!("{page}\u{1}{query}");
+	for id in slotted {
+		s.push('\u{6}');
+		s.push_str(id);
+	}
 	for sec in sections {
 		let p = obj(sec);
 		s.push('\u{2}');
@@ -512,7 +525,7 @@ fn draw_nav<A: 'static>(ui: &mut Ui<A>, pf: &Pf, p: Props<'_>, page: Option<&str
 fn draw_doc<A: 'static>(ui: &mut Ui<A>, pf: &mut Pf, p: Props<'_>, query: &str) {
 	let Some(doc) = pf.doc else { return };
 	// Placed children survive the rebuild; `place_children` puts them back.
-	for slot in [pf.preview, pf.extra].into_iter().flatten() {
+	for slot in pf.previews.values().copied().chain(pf.extra) {
 		for child in ui.children(slot).to_vec() {
 			ui.detach(child);
 		}
@@ -520,7 +533,7 @@ fn draw_doc<A: 'static>(ui: &mut Ui<A>, pf: &mut Pf, p: Props<'_>, query: &str) 
 	ui.clear_children(doc);
 	pf.rows.clear();
 	pf.sections.clear();
-	pf.preview = None;
+	pf.previews.clear();
 	pf.extra = None;
 	let sections = p.arr("sections");
 	let terms = terms(query);
@@ -638,8 +651,8 @@ fn none<A: 'static>(ui: &mut Ui<A>, doc: NodeId, title: &str, hint: &str) {
 	});
 }
 
-/// A titled card of rows (plus the status preview slot after the status-line
-/// section).
+/// A titled card of rows, plus the preview slot after it when children are
+/// placed there ([`Pf::slotted`]).
 fn draw_section<A: 'static>(
 	ui: &mut Ui<A>,
 	pf: &mut Pf,
@@ -650,7 +663,8 @@ fn draw_section<A: 'static>(
 	let p = obj(sec);
 	let rows = p.arr("rows");
 	let id = p.str("id").unwrap_or_default();
-	if rows.is_empty() && id != STATUS_SECTION {
+	let slotted = pf.slotted.iter().any(|s| s == id);
+	if rows.is_empty() && !slotted {
 		return;
 	}
 	let el = prefs::section_frame(ui, into, p.str("title").unwrap_or_default());
@@ -670,8 +684,9 @@ fn draw_section<A: 'static>(
 			pf.rows.insert(rid.to_owned(), (r, row.clone()));
 		}
 	}
-	if id == STATUS_SECTION {
-		pf.preview = Some(prefs::content_slot(ui, el, prefs::ContentSlot::Preview));
+	if slotted {
+		let slot = prefs::content_slot(ui, el, prefs::ContentSlot::Preview);
+		pf.previews.insert(id.to_owned(), slot);
 	}
 }
 
@@ -1047,26 +1062,72 @@ fn multi<A: 'static>(ui: &mut Ui<A>, slot: NodeId, c: Props<'_>, editing: Option
 
 // ---------------------------------------------------------------- children
 
-/// Places the preview children by role (see the module docs).
+/// Where a child of the page goes.
+enum Slot<'a> {
+	/// In the card over the page (`editor`).
+	Editor,
+	/// After the section with this id (`section:<id>`).
+	Section(&'a str),
+	/// After the sections.
+	Extra,
+}
+
+/// Where `child` goes: its `slot` prop, else what its omp role or kind
+/// means (see the module docs).
+fn slot(child: &Node) -> Slot<'_> {
+	if let Some(slot) = child.prop("slot").and_then(Value::as_str) {
+		return match slot {
+			"editor" => Slot::Editor,
+			_ => slot
+				.strip_prefix("section:")
+				.map_or(Slot::Extra, Slot::Section),
+		};
+	}
+	match child.prop("role").and_then(Value::as_str) {
+		Some(ROLE_STATUS) => Slot::Section(STATUS_SECTION),
+		Some(ROLE_EDITOR) => Slot::Editor,
+		// A large choice's submenu arrives as a picker sheet.
+		_ if child.kind() == Kind::Picker => Slot::Editor,
+		_ => Slot::Extra,
+	}
+}
+
+/// The sections `node`'s children are placed after, each once, in order.
+fn slotted(doc: &Document, node: &Node) -> Vec<String> {
+	let mut out: Vec<String> = Vec::new();
+	for child in doc.children(node) {
+		if let Slot::Section(id) = slot(child)
+			&& !out.iter().any(|s| s == id)
+		{
+			out.push(id.to_owned());
+		}
+	}
+	out
+}
+
+/// Places the preview children by their [`slot`] (see the module docs).
 fn place_children<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
-	let (mut status, mut editor, mut extra) = (Vec::new(), Vec::new(), Vec::new());
+	let mut sections: Vec<(String, Vec<String>)> = Vec::new();
+	let (mut editor, mut extra) = (Vec::new(), Vec::new());
 	for id in node.children() {
 		let Some(child) = cx.doc().get(id.as_ref()) else {
 			continue;
 		};
-		let role = child
-			.prop("role")
-			.and_then(Value::as_str)
-			.unwrap_or_default();
-		match role {
-			ROLE_STATUS => status.push(id.to_string()),
-			// A large choice's submenu arrives as a picker sheet.
-			_ if role == ROLE_EDITOR || child.kind() == Kind::Picker => editor.push(id.to_string()),
-			_ => extra.push(id.to_string()),
+		match slot(child) {
+			Slot::Section(sec) => match sections.iter_mut().find(|(s, _)| s == sec) {
+				Some((_, ids)) => ids.push(id.to_string()),
+				None => sections.push((sec.to_owned(), vec![id.to_string()])),
+			},
+			Slot::Editor => editor.push(id.to_string()),
+			Slot::Extra => extra.push(id.to_string()),
 		}
 	}
 	let pf = m.state::<Pf>();
-	let (preview, editor_el, doc) = (pf.preview, pf.editor, pf.doc);
+	let previews: Vec<(NodeId, Vec<String>)> = sections
+		.into_iter()
+		.filter_map(|(sec, ids)| pf.previews.get(&sec).map(|&slot| (slot, ids)))
+		.collect();
+	let (editor_el, doc) = (pf.editor, pf.doc);
 	if !extra.is_empty()
 		&& pf.extra.is_none()
 		&& let Some(doc) = doc
@@ -1075,10 +1136,10 @@ fn place_children<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 	let extra_el = m.state::<Pf>().extra;
 	let mut kids = Vec::new();
-	// Status previews without their section (search, other pages) wait out
-	// of the document.
-	if let Some(slot) = preview {
-		kids.extend(cx.place_children(slot, &status));
+	// Previews without their section (search, other pages) wait out of the
+	// document.
+	for (slot, ids) in previews {
+		kids.extend(cx.place_children(slot, &ids));
 	}
 	if let Some(slot) = editor_el {
 		cx.ui.toggle_class(slot, "on", !editor.is_empty());
@@ -1092,8 +1153,8 @@ fn place_children<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if let Some(slot) = extra_el {
 		kids.extend(cx.place_children(slot, &extra));
 	}
-	// The view drops the children not placed (a status preview while its
-	// section is not shown).
+	// The view drops the children not placed (a preview while its section
+	// is not shown).
 	m.kids = kids;
 }
 

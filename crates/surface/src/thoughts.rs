@@ -1,14 +1,14 @@
 //! Thought chains ([`sync`]): finished thoughts that follow one another read as
 //! one.
 //!
-//! In `main`, omp sends every thinking block as its own
-//! `omp.thinking` section, so a model that thinks, calls a quiet tool (a
+//! In `main`, a chat sends every thinking block as its own thought section
+//! (chat part `thought`), so a model that thinks, calls a quiet tool (a
 //! `todo` whose card a later one displaces) and thinks again leaves two
 //! "Thought for 1s" disclosures in a row. Sections chain when they are
-//! siblings in one assistant message (a `col` with an `omp.assistant…`
-//! role), or one ends a message and the next opens the message right after
-//! it. Anything else between them ends the chain, and a live thought
-//! (`omp.thinking.live`) joins once it finishes.
+//! siblings in one reply (a `col` or `message` shaped as one,
+//! [`part::reply_shaped`]), or one ends a message and the next opens the
+//! message right after it. Anything else between them ends the chain, and a
+//! live thought ([`part::live`]) joins once it finishes.
 //!
 //! The program keeps one section per thought; the view draws the chain:
 //! - the lead (`sf-thought-lead`) keeps its disclosure, its head reading the
@@ -25,7 +25,10 @@
 //! another and its heads hide.
 
 use rustc_hash::FxHashSet;
-use stencil_term::{Document, Kind, Node};
+use stencil_term::{
+	Document, Kind, Node,
+	surface::part::{self, Chat},
+};
 use stencil_ui::{HasUi, NodeId, Tag, Ui};
 
 use crate::{
@@ -225,7 +228,10 @@ fn chains(doc: &Document, main: &Node) -> Vec<(String, Chain)> {
 		for kid in doc.children(block) {
 			empty = false;
 			let p = Props(kid.props());
-			if kid.kind() == Kind::Section && p.str("role") == Some("omp.thinking") {
+			if kid.kind() == Kind::Section
+				&& part::chat(kid) == Some(Chat::Thought)
+				&& !part::live(kid)
+			{
 				cur.push((kid.id(), block.id(), p.num("took")));
 			} else {
 				close(doc, &mut out, &mut cur);
@@ -239,12 +245,9 @@ fn chains(doc: &Document, main: &Node) -> Vec<(String, Chain)> {
 	out
 }
 
-/// Whether `block` is an assistant message.
+/// Whether `block` is a reply-shaped message ([`part::reply_shaped`]).
 fn message(block: &Node) -> bool {
-	block.kind() == Kind::Col
-		&& Props(block.props())
-			.str("role")
-			.is_some_and(|r| r.starts_with("omp.assistant"))
+	matches!(block.kind(), Kind::Col | Kind::Message) && part::reply_shaped(block)
 }
 
 /// Ends the chain in `cur`, keeping it when it has two sections or more.

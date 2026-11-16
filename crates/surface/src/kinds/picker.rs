@@ -92,8 +92,9 @@ const TEXT_MAX: f32 = 320.0;
 const FACT_GAP: f32 = 12.0;
 /// Fact columns with their own CSS width slot (`.c0`–`.c7`).
 const MAX_COLUMNS: usize = 8;
-/// Role of the preview section the program's keys walk while `focus` is
-/// `preview` (omp's /copy block view, ↑/↓ after →).
+/// omp's role of the preview section the program's keys walk while `focus`
+/// is `preview` (its /copy block view, ↑/↓ after →), when the child says
+/// nothing with `focused` ([`focused_section`]).
 const FOCUSED_SECTION: &str = "omp.picker.block.focused";
 
 // ---------------------------------------------------------------- data
@@ -2306,7 +2307,7 @@ fn draw_state<A: 'static>(ui: &mut Ui<A>, dom: Dom, p: Props<'_>, state: &str, e
 
 /// After layout: width classes, column hiding, the virtual window and the
 /// selection kept in view.
-pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let Some(ps) = m.get::<PickerState>() else {
 		return;
 	};
@@ -2424,7 +2425,12 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			}
 		}
 	}
-	reveal_preview_focus(ui, dom, ps);
+	let focused = doc
+		.children(node)
+		.find(|kid| focused_section(kid))
+		.and_then(|kid| cx.st.nodes.get(kid.id()))
+		.map(|kid| kid.el);
+	reveal_preview_focus(ui, dom, ps, focused);
 	if let Some(ph) = &mut ps.phone
 		&& picker_phone::fit(ui, cx.st, doc, ph, &ps.drawn)
 	{
@@ -2435,21 +2441,30 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	}
 }
 
+/// Whether preview child `node` is the section the program's keys walk now:
+/// `focused: true`, else omp's [`FOCUSED_SECTION`] role.
+fn focused_section(node: &Node) -> bool {
+	node
+		.prop("focused")
+		.and_then(Value::as_bool)
+		.unwrap_or_else(|| Props(node.props()).str("role") == Some(FOCUSED_SECTION))
+}
+
 /// While the keys drive the preview, scrolls the pane to the section they
-/// moved to, once per move: a section below the fold (a long whole message
-/// first) is otherwise focused out of sight. Wheel scrolling stays free.
-/// A preview hidden (`pv-hide`, too narrow a sheet) has nothing to scroll:
-/// its section is revealed once the preview shows again.
-fn reveal_preview_focus<A: 'static>(ui: &mut Ui<A>, dom: Dom, ps: &mut PickerState) {
-	let focused = if ui.has_class(dom.sheet, "f-preview") {
-		ui.children(dom.pv_slot).iter().copied().find(|&kid| {
-			ui.attr(kid, "data-role")
-				.and_then(|v| v.text())
-				.is_some_and(|role| role == FOCUSED_SECTION)
-		})
-	} else {
-		None
-	};
+/// moved to (`focused`, the element of the child [`focused_section`] names),
+/// once per move: a section below the fold (a long whole message first) is
+/// otherwise focused out of sight. Wheel scrolling stays free. A preview
+/// hidden (`pv-hide`, too narrow a sheet) has nothing to scroll: its section
+/// is revealed once the preview shows again.
+fn reveal_preview_focus<A: 'static>(
+	ui: &mut Ui<A>,
+	dom: Dom,
+	ps: &mut PickerState,
+	focused: Option<NodeId>,
+) {
+	let focused = focused.filter(|&section| {
+		ui.has_class(dom.sheet, "f-preview") && ui.parent(section) == Some(dom.pv_slot)
+	});
 	if focused == ps.pv_focus {
 		return;
 	}

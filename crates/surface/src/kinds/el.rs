@@ -80,6 +80,8 @@ const TAGS: &[&str] = &[
 const OWNED: &[&str] = &[
 	"data-id",
 	"data-role",
+	"data-chat-part",
+	"data-live",
 	"data-tone",
 	"data-mark",
 	"data-href",

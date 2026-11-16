@@ -11,8 +11,8 @@
 //! - `span.sf-spinner[data-tone](role=img) > indicator + span.lbl`, the
 //!   indicator by `style`: `dots` (three pulsing dots), `braille` and
 //!   `starburst` (a frame strip stepped through a one-line window), `orbit` (a
-//!   dot circling a ring). The starburst of omp's working row (`omp.working`)
-//!   is the Stencil mark's Spindle loop instead
+//!   dot circling a ring). The starburst of a chat's working row (chat part
+//!   `working`) is the Stencil mark's Spindle loop instead
 //!   (`company/brand/thinking.html`): `span.sf-spindle`, painted from frames
 //!   rasterized once each and replayed every loop, also while it moves. It
 //!   repaints at 30 Hz on a grid every spinner shares, so it paints into a
@@ -38,7 +38,10 @@ use std::{
 };
 
 use rustc_hash::FxHasher;
-use stencil_term::{Document, Kind, Node};
+use stencil_term::{
+	Document, Kind, Node,
+	surface::part::{self, Chat},
+};
 use stencil_ui::{
 	HasUi, NodeId, PaintCx, Painted, Retention, Tag, Ui,
 	css::{Length, Property},
@@ -203,7 +206,7 @@ fn spinner<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Moun
 }
 
 /// The indicator `node` draws: its `style` (`braille` by default), except
-/// that the starburst of omp's working row is the Spindle `mark`.
+/// that the starburst of a chat's working row is the Spindle `mark`.
 fn indicator_style<'a>(doc: &Document, node: &Node, p: Props<'a>) -> &'a str {
 	let style = p.str("style").unwrap_or("braille");
 	if style == "starburst" && in_working_row(doc, node) {
@@ -213,12 +216,12 @@ fn indicator_style<'a>(doc: &Document, node: &Node, p: Props<'a>) -> &'a str {
 	}
 }
 
-/// Whether `node` sits in omp's working row (`omp.working`).
+/// Whether `node` sits in a chat's working row (chat part `working`).
 fn in_working_row(doc: &Document, node: &Node) -> bool {
 	node
 		.parent()
 		.and_then(|id| doc.get(id))
-		.is_some_and(|row| Props(row.props()).str("role") == Some("omp.working"))
+		.is_some_and(|row| part::chat(row) == Some(Chat::Working))
 }
 
 /// Appends the indicator for spinner `style` to `el`.

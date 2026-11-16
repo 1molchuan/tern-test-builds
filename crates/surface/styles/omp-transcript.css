@@ -339,17 +339,22 @@
 	margin-top: calc(0px - var(--sf-block-gap));
 }
 /* Tern's "Expand thoughts" (.sf-thoughts-open): no thought folds and each sits flush with the
-   answer; a finished one drops its head, the live one keeps its spinner and timer. `.sf-region`
-   outranks the chat sheets' body insets. */
-.sf-region.sf-thoughts-open .sf-section[data-role='omp.thinking'] > .sf-section-head {
+   answer; a finished one drops its head, the live one ([data-live]) keeps its spinner and timer.
+   Any program's thoughts (chat part `thought`). `.sf-region` outranks the chat sheets' body
+   insets. */
+.sf-region.sf-thoughts-open
+	.sf-section[data-chat-part='thought']:where(:not([data-live]))
+	> .sf-section-head {
 	display: none;
 }
-.sf-region.sf-thoughts-open .sf-section[data-role^='omp.thinking'] > .sf-section-body {
+.sf-region.sf-thoughts-open .sf-section[data-chat-part='thought'] > .sf-section-body {
 	margin-left: 0;
 	padding-left: 0;
 	box-shadow: none;
 }
-.sf-region.sf-thoughts-open .sf-section[data-role='omp.thinking'] > .sf-section-body {
+.sf-region.sf-thoughts-open
+	.sf-section[data-chat-part='thought']:where(:not([data-live]))
+	> .sf-section-body {
 	margin-top: 0;
 }
 

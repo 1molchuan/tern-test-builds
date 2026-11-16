@@ -303,10 +303,13 @@ not the accent; selection is the accent at 20 % (light) / 34 % (dark); prompt
 [Variables](../styles/variables.md)). A `.code` field looks like any other
 field: the colors change, the box doesn't.
 
-omp's composer (an editor inside an `omp.editor*` role) draws its Markdown
-inline (`.markdown` with `md-*` spans) and has its own vim look: the `insert`
-chip hidden, `normal` tinted accent, `visual` warning, and a block caret in
-`normal` and `visual`. Those looks apply only there, never in a plugin view.
+A composer's editor (inside a node with `composerPart = "composer"`, see
+[Composer capabilities](../protocol/documents.md#composer-capabilities), or
+omp's `omp.editor*` role) draws its Markdown inline (`.markdown` with `md-*`
+spans), as `markdown` on the editor or an ancestor also asks. omp's composer
+has its own vim look besides: the `insert` chip hidden, `normal` tinted accent,
+`visual` warning, and a block caret in `normal` and `visual`. That look applies
+only there, never in a plugin view.
 
 ```lua
 local ui = tern.ui

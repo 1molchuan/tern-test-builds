@@ -236,7 +236,7 @@ fn end_caption<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, usage: Option<NodeId>) 
 /// The child of `bar` with composer capability `part`.
 fn child<'d>(doc: &'d Document, bar: &'d Node, part: &str) -> Option<&'d Node> {
 	doc.children(bar)
-		.find(|n| view::composer_part(n) == Some(part))
+		.find(|n| stencil_term::surface::part::composer(n) == Some(part))
 }
 
 /// Whether facts strip `extras` (drawn as `el`, measured whole) keeps room

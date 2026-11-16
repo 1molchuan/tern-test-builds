@@ -177,12 +177,17 @@ ui.node("tool", {
 </figure>
 
 **Fold.** With Tern's *Fold tool calls* setting on (off by default), two or more
-consecutive work blocks among `main`'s children (`tool` nodes, and omp's tool cards
-and thinking-only messages) go under one `div.sf-work-head` disclosure reading
-"Worked for 12.3s · Deploy ×2 · Test": the summed `took`, then each `title` (else
-`name`) with its count. A run that another block follows starts folded; a run
-still growing at the end of `main` starts open. The blocks of a run get `.sf-work`,
-folded ones `.sf-folded`. Nested tools never fold.
+consecutive work blocks among `main`'s children go under one `div.sf-work-head`
+disclosure reading "Worked for 12.3s · Deploy ×2 · Test · 2 thoughts": the summed
+`took`, then each `title` (else `name`) with its count, then the thoughts. A work
+block is a `tool` node, or a reply (a `col` or `message` with `chatPart = "reply"`)
+holding only thoughts (`chatPart = "thought"`, each with its own `took`). A note
+(`chatPart = "note"`) right after a work block joins its run without counting. omp's
+roles say the same: its tool cards (`omp.tool.<name>` on a `card`), replies, thoughts
+and Spotlight notes. See [Chat capabilities](../protocol/documents.md#chat-capabilities).
+A run that another block follows starts folded; a run still growing at the end of
+`main` starts open. The blocks of a run get `.sf-work`, folded ones `.sf-folded`.
+Nested tools never fold.
 
 **Actions.** `tools` lists buttons shown in the head on hover or keyboard focus:
 `{ id, label, keys? }`, where `keys` is a list of key names drawn as keycaps inside
@@ -1699,7 +1704,7 @@ of rows. Each row has a `control` whose `k` is one of seven kinds.
 | `editing` | `{ row, option?, draft?, cursor? }` | none | The row you are editing with the keyboard (see Editing). |
 
 A section is `{ id?, title?, page?, rows }`. A section without rows is skipped
-(except id `status-line`, see Children). A page with no rows at all shows "Nothing to
+unless a child is placed after it (see Children). A page with no rows at all shows "Nothing to
 set here"; a search with no hits shows "No settings match …".
 
 A row:
@@ -1734,15 +1739,19 @@ multi row's highlight on `option`, or shows a text row's `draft` with a caret at
 `cursor`. Clear `editing` to close.
 
 **Updates.** The document rebuilds only when its structure changes (page, query,
-sections, row ids, control kinds and options; a page or query change also scrolls to
+sections, row ids, control kinds and options, the sections children are placed after;
+a page or query change also scrolls to
 the top and replays the arrive motion). Otherwise rows patch in place, so a switch
 slides instead of redrawing.
 
-**Children:** placed by `role`. A child with role `omp.prefs.preview.status` goes
-after the `status-line` section (and is not drawn while that section isn't shown).
-A child with role `omp.prefs.editor`, or any `picker`, goes into `.pf-editor`, a
-glass card over the page (for an editor with no native control, or a large choice's
-submenu). Anything else goes after the sections in `.pf-extra`.
+**Children:** placed by their `slot` prop. `slot = "section:<id>"` puts the child in a
+`.pf-preview` after section `<id>` (a preview of what the section sets; it is not
+drawn while that section isn't shown). `slot = "editor"` puts it in `.pf-editor`, a
+glass card over the page (for an editor with no native control). Any other child,
+or another `slot` value, goes after the sections in `.pf-extra`. Without `slot`, a
+`picker` (a large choice's submenu) goes into `.pf-editor` too, and omp's roles
+`omp.prefs.preview.status` and `omp.prefs.editor` mean `section:status-line` and
+`editor`.
 
 **Events:** all of them carry `id` = the prefs node's id.
 

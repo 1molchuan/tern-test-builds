@@ -40,15 +40,64 @@ for a composer.
 Mark direct composer children `composerPart: "fold-row"` or `"attachments"`
 to fold them on blur; the attachments row also supplies the empty-draft
 caption count. Bar children may use `"model"`, `"rate"`, `"effort"`,
-`"usage"`, or `"extras"` to participate in responsive folding. An `"exit"`
-part provides the mouse Back action. A caret completion overlay uses the
-existing `anchor: {"caret": editorId}` property.
+`"usage"`, or `"extras"` to participate in responsive folding. An `"effort"`
+node placed directly inside the `"model"` part is the model chip's own effort
+glyph. A caret completion overlay uses the existing
+`anchor: {"caret": editorId}` property.
+
+When the composer writes to a subagent, its dock names the way back. An
+`"exit"` part with a click action is the way back to the main session and
+provides the mouse Back action; each `"crumb"` part with a click action is a
+level between the main session and the agent shown, in order. Tern reads them
+as the agent's ancestors.
+
+A composer that asks a question in place of its draft sets boolean `ask` on
+its container. It then takes answers, not prompts: Tern never sends a prompt
+into it. Mark the row of its answer actions `composerPart: "actions"`; Tern
+keeps the bar's model and effort chips there while the question shows.
 
 The external omp role vocabulary supplies these same parts when
-`composerPart` is absent. An explicit part overrides that role mapping.
+`composerPart` (or `ask`) is absent. An explicit part overrides that role
+mapping, even one Tern does not know.
 
 A modal overlay can set boolean `lightDismiss` to request (or disable)
 outside-input dismissal, which sends Escape to the program.
+
+## Chat capabilities
+
+A transcript in `main` may opt into Tern's chat behaviours the same way. Set
+`chatPart` on its blocks:
+
+| `chatPart` | On | Unlocks |
+| --- | --- | --- |
+| `"prompt"` | a block of `main` | A prompt the user sent. Each one is a mark on the block's scrollbar, and on a phone a long press offers the turn's menu. `cx.agents` reads it as the user's message. |
+| `"reply"` | a `col` (or `message`) of `main` | A reply; its children are what the program answered. On a phone a long press offers the turn's menu. `cx.agents` reads its text, without finished thoughts, as the assistant's message, with the `tool` nodes inside it as its tools. |
+| `"thought"` | a `section` inside a reply | Reasoning. Consecutive finished thoughts chain into one disclosure: siblings in one reply, or one ending a reply and the next opening the reply after it. The user's *Expand thoughts* setting keeps them open and flush with the answer. A reply holding only thoughts is work for the work fold. An `md` inside reads no math. |
+| `"note"` | a block of `main` | A note on the work block before it: it folds into that block's run without counting. |
+| `"working"` | a dock row | The row saying a turn runs. A `starburst` spinner directly in it draws the Spindle mark. |
+| `"hud"`, `"queue"` | dock children | Status pills and queued prompts, drawn on their own fill: the transcript's blur under the dock starts above the first dock child without one. |
+| `"welcome"` | a `card` of `main` | What an empty transcript opens with. While `main` holds only it, spacers, toasts, role-less `text` and notices, the composer of a floating chat style takes its seat over the card. |
+| `"notice"` | a block of `main` | A notice, not a turn: it keeps the empty transcript's composer seat. |
+
+Boolean `live` on a thought says it still streams. A live thought joins no
+chain until `live` goes, and *Expand thoughts* leaves its head (a spinner and
+a timer, say) in place. A live thought sent `collapsed` stays folded under
+*Expand thoughts*: hiding thoughts while they stream is the program's choice.
+
+With Tern's *Fold tool calls* setting on, the work fold groups `tool` nodes
+and thought-only replies (see [`tool`](../elements/work.md#tool)). Tern adds
+`data-chat-part` (and `data-live` on a live thought) to the element, so your
+sheets can style the parts.
+
+The chat style the user picks draws a surface that opens with `chat: true`
+([Surfaces](surfaces.md)). The parts work without it; they just keep the look
+your kinds and sheets give them.
+
+omp's role vocabulary (`omp.user`, `omp.assistant`, `omp.thinking…`,
+`omp.thinking.live`, `omp.tool.spotlight`, `omp.working`, `omp.hud`,
+`omp.queue`, `omp.welcome`, `omp.notice.*`, `omp.status-block`) supplies the
+same parts when `chatPart` (or `live`) is absent. A `chatPart` you set decides
+alone: one Tern does not know makes the node no part, whatever its role.
 
 ## Frames
 

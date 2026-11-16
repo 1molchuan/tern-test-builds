@@ -34,7 +34,10 @@
 //!
 //! [`Env::phone`]: crate::Env::phone
 
-use stencil_term::{Document, Key, Kind, Node};
+use stencil_term::{
+	Document, Key, Kind, Node,
+	surface::part::{self, Chat},
+};
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
 
@@ -418,7 +421,7 @@ fn branch(doc: &Document, col: &Node) -> Branch {
 	let named = head
 		.last()
 		.map_or_default(|s| s.t.trim_start_matches([' ', '·']).trim().to_owned());
-	let prompt = find(doc, col, &|n: &Node| role(n) == Some("omp.user"))
+	let prompt = find(doc, col, &|n: &Node| part::chat(n) == Some(Chat::Prompt))
 		.and_then(|user| find(doc, user, &|n: &Node| n.kind() == Kind::Md))
 		.and_then(|md| md.text().lines().map(str::trim).find(|l| !l.is_empty()))
 		.map(str::to_owned);

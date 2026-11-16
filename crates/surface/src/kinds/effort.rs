@@ -14,8 +14,8 @@
 //! [defs > linearGradient#fire, path.crown, circle.track, circle.arc,
 //! circle.blaze, path.ember]`.
 //!
-//! On a phone the composer's effort chip (`omp.composer.effort`, or the glyph
-//! omp folds into the model chip) no longer cycles the level: a tap, or a
+//! On a phone the composer's effort chip (its `effort` part, or the glyph
+//! folded into its `model` part) no longer cycles the level: a tap, or a
 //! press dragged across, opens a pull-down of the [`LEVELS`] growing from
 //! the chip (`div.sf-eff-pull > [div.sf-eff-scrim, div.sf-eff-menu >
 //! div.sf-eff-opt[data-v]…]` in the glyph), the selection haptic on each
@@ -23,7 +23,7 @@
 //! `thinking.set` action (the level as `value`). Styles:
 //! `omp-phone-pickers.css`.
 
-use stencil_term::{Document, Kind, Node};
+use stencil_term::{Document, Kind, Node, surface::part};
 use stencil_ui::{
 	Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui,
 	anim::{KeyframeSpec, Timing},
@@ -57,13 +57,13 @@ pub(crate) fn set_act(level: &str) -> String {
 }
 
 /// The composer's effort chip and the session's thinking level: the node
-/// whose actions run it (the `omp.composer.effort` row, or the glyph omp
-/// folds into the model chip) and its `level`; `None` without one.
+/// whose actions run it (the composer's `effort` part, or the `effort` glyph
+/// folded into its `model` part) and its `level`; `None` without one.
 pub(crate) fn session(st: &State, doc: &Document) -> Option<(String, String)> {
 	let bar = view::composer_bar(st, doc)?;
 	let glyph_level = |n: &Node| Props(n.props()).str("level").map(str::to_owned);
 	for n in doc.children(bar) {
-		match view::composer_part(n) {
+		match part::composer(n) {
 			Some("effort") => {
 				let level = doc
 					.children(n)
@@ -72,10 +72,7 @@ pub(crate) fn session(st: &State, doc: &Document) -> Option<(String, String)> {
 				return Some((n.id().to_owned(), level));
 			},
 			Some("model") => {
-				if let Some(g) = doc.children(n).find(|k| {
-					k.kind() == Kind::Effort
-						&& Props(k.props()).str("role") == Some("omp.composer.model.effort")
-				}) {
+				if let Some(g) = doc.children(n).find(|k| k.kind() == Kind::Effort) {
 					return Some((g.id().to_owned(), glyph_level(g)?));
 				}
 			},
@@ -174,17 +171,17 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		return;
 	}
 	let doc = cx.doc();
-	let parent = node.parent().and_then(|p| doc.get(p));
-	let (chip_node, chip) = match parent {
-		Some(p) if view::composer_part(p) == Some("effort") => {
-			let Some(el) = cx.st.nodes.get(p.id()).map(|pm| pm.el) else {
+	let Some(parent) = node.parent().and_then(|p| doc.get(p)) else {
+		return;
+	};
+	let (chip_node, chip) = match part::composer(parent) {
+		Some("effort") => {
+			let Some(el) = cx.st.nodes.get(parent.id()).map(|pm| pm.el) else {
 				return;
 			};
-			(p.id().to_owned(), el)
+			(parent.id().to_owned(), el)
 		},
-		_ if Props(node.props()).str("role") == Some("omp.composer.model.effort") => {
-			(node.id().to_owned(), m.el)
-		},
+		Some("model") => (node.id().to_owned(), m.el),
 		_ => return,
 	};
 	let ui = &mut *cx.ui;

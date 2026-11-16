@@ -20,7 +20,10 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
-use stencil_term::{Document, Kind, Node};
+use stencil_term::{
+	Document, Kind, Node,
+	surface::part::{self, Chat},
+};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
 
@@ -155,7 +158,7 @@ pub fn viewing(doc: &Document) -> Option<Viewing> {
 		});
 	let assignment = doc
 		.get("main")
-		.and_then(|m| first(doc, m, |n| role(n) == Some("omp.user")))
+		.and_then(|m| first(doc, m, |n| part::chat(n) == Some(Chat::Prompt)))
 		.map(|u| leaf_text(doc, u))
 		.filter(|a| !a.is_empty());
 	let above = view::ancestors(doc);

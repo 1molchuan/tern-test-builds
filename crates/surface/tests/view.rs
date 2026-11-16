@@ -10101,3 +10101,162 @@ fn escape_leaves_a_subagent_only_from_an_empty_composer_with_nothing_over_it() {
 	pane.sync();
 	assert!(!leaves(&pane), "the main session has nowhere to go back to");
 }
+
+/// A pane whose program opens a chat (`chat: true`) and names its parts
+/// without omp's roles.
+fn chat_pane() -> Pane {
+	let mut pane = Pane::new();
+	pane
+		.screen
+		.feed(&apc("o", &json!({"id": "s1", "mode": "inline", "chat": true})));
+	pane
+}
+
+#[test]
+fn a_chat_without_omp_roles_folds_its_work_chains_its_thoughts_and_marks_its_prompts() {
+	let mut pane = chat_pane();
+	pane.work = true;
+	let prompt = |id: &str, text: &str| {
+		json!({"id": id, "k": "card", "p": {"chatPart": "prompt"}, "c": [
+			{"id": format!("{id}.md"), "k": "md", "p": {"text": text}},
+		]})
+	};
+	let thought = |id: &str, took: u32| {
+		json!({"id": id, "k": "section", "p": {"chatPart": "thought", "head": format!("{id}/head"),
+			"collapsible": true, "collapsed": true, "took": took}, "c": [
+			{"id": format!("{id}/head"), "k": "text", "p": {"text": "Thought"}},
+			{"id": format!("{id}/body"), "k": "md", "p": {"text": "Reasoning."}},
+		]})
+	};
+	let reply =
+		|id: &str, kids: Value| json!({"id": id, "k": "col", "p": {"chatPart": "reply"}, "c": kids});
+	pane.main(&[
+		prompt("p1", "Why?"),
+		reply("a", json!([thought("a.k0", 1200)])),
+		reply("b", json!([thought("b.k0", 1800)])),
+		json!({"id": "t", "k": "tool", "p": {"title": "Bash", "status": "done"}}),
+		reply("c", json!([{"id": "c.md", "k": "md", "p": {"text": "Because."}}])),
+		prompt("p2", "Thanks"),
+	]);
+	let heads = with_class(&pane, "sf-work-head");
+	assert_eq!(heads.len(), 1, "the thought-only replies and the tool are one run");
+	let label = pane.child_text(heads[0], "sf-work-label");
+	assert!(label.starts_with("Worked for ") && label.ends_with(" · Bash · 2 thoughts"), "{label}");
+	{
+		let ui = &pane.app.ui;
+		let has = |id: &str, class: &str| ui.has_class(pane.el(id).expect("drawn"), class);
+		for id in ["a", "b", "t"] {
+			assert!(has(id, "sf-work"), "{id} is work");
+		}
+		for id in ["p1", "c", "p2"] {
+			assert!(!has(id, "sf-work"), "{id} is no work");
+		}
+		assert!(has("a.k0", "sf-thought-lead"), "the first thought leads the chain");
+		assert!(has("b.k0", "sf-thought-more"), "the next reply's thought follows it");
+	}
+	let surface = pane.screen.surfaces().live().expect("live surface");
+	let marks = pane
+		.view
+		.marks(&mut pane.app.ui, surface)
+		.expect("first report");
+	let labels: Vec<&str> = marks.iter().map(|m| &*m.label).collect();
+	assert_eq!(labels, ["Why?", "Thanks"], "each prompt is a mark");
+}
+
+#[test]
+fn a_chat_part_decides_over_the_omp_role_even_one_tern_does_not_know() {
+	let mut pane = Pane::new();
+	let card = |id: &str, p: Value| {
+		json!({"id": id, "k": "card", "p": p, "c": [
+			{"id": format!("{id}.md"), "k": "md", "p": {"text": id}},
+		]})
+	};
+	pane.main(&[
+		card("omp", json!({"role": "omp.user"})),
+		card("notice", json!({"role": "omp.user", "chatPart": "notice"})),
+		card("unknown", json!({"role": "omp.user", "chatPart": "banner"})),
+		card("neutral", json!({"chatPart": "prompt"})),
+	]);
+	assert_eq!(pane.attr("omp", "data-chat-part").as_deref(), Some("prompt"));
+	assert_eq!(pane.attr("notice", "data-chat-part").as_deref(), Some("notice"));
+	assert_eq!(pane.attr("unknown", "data-chat-part"), None);
+	let surface = pane.screen.surfaces().live().expect("live surface");
+	let marks = pane
+		.view
+		.marks(&mut pane.app.ui, surface)
+		.expect("first report");
+	let labels: Vec<&str> = marks.iter().map(|m| &*m.label).collect();
+	assert_eq!(labels, ["omp", "neutral"], "only the prompts are marks");
+}
+
+#[test]
+fn a_picker_preview_follows_the_child_marked_focused_over_the_omp_role() {
+	let mut pane = Pane::new();
+	let prose = "A line of the answer, long enough to wrap in the preview.\n\n".repeat(30);
+	let section = |id: String, text: String| json!({"id": id, "k": "md", "p": {"text": text}});
+	let mut sections = vec![section("whole".to_owned(), prose)];
+	sections.extend((0..4).map(|i| section(format!("b{i}"), format!("block {i}"))));
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {
+		"title": "Copy", "size": "lg", "layout": "timeline", "preview": "side",
+		"items": [{"id": "t", "label": "Turn"}], "selected": "t", "focus": "list",
+	}, "c": sections}]]));
+	pane.sync();
+	let pv = {
+		let ui = &pane.app.ui;
+		ui.nodes
+			.iter()
+			.map(|(id, _)| id)
+			.find(|id| ui.is_attached(*id) && ui.has_class(*id, "pk-pv"))
+			.expect("the preview is drawn")
+	};
+	let shown = |pane: &Pane, id: &str| {
+		let ui = &pane.app.ui;
+		let el = pane.el(id).expect("the block is drawn");
+		let top = ui.offset_in(el, pv)[1] - ui.node(pv).scroll[1];
+		top >= 0.0 && top + ui.box_size(el).h <= ui.client_size(pv).h + 0.5
+	};
+	assert!(!shown(&pane, "b3"), "the blocks start below the fold");
+	pane.frame(json!([["set", "pk", {"focus": "preview"}],
+		["set", "b0", {"role": "omp.picker.block.focused", "focused": false}],
+		["set", "b3", {"focused": true}]]));
+	pane.sync();
+	assert!(shown(&pane, "b3"), "the child marked focused comes into view, not the role's");
+}
+
+#[test]
+fn prefs_children_go_where_their_slot_says_over_their_omp_role() {
+	let mut pane = Pane::new();
+	let row = |id: &str| json!({"id": id, "label": id, "control": {"k": "switch", "value": false}});
+	let text = |id: &str, p: Value| {
+		let mut p = p;
+		p["text"] = json!(id);
+		json!({"id": id, "k": "text", "p": p})
+	};
+	pane.main(&[json!({"id": "pf", "k": "prefs", "p": {
+		"title": "Settings", "page": "a",
+		"pages": [{"id": "a", "label": "A"}],
+		"sections": [
+			{"id": "sx", "page": "a", "rows": [row("rx")]},
+			{"id": "sy", "page": "a", "rows": []},
+			{"id": "sz", "page": "a", "rows": []},
+		],
+	}, "c": [
+		text("pv", json!({"slot": "section:sy"})),
+		text("st", json!({"slot": "section:sx", "role": "omp.prefs.preview.status"})),
+		text("ed", json!({"slot": "editor"})),
+		text("ex", json!({"slot": "aside", "role": "omp.prefs.editor"})),
+	]})]);
+	let ui = &pane.app.ui;
+	let under =
+		|id: &str, selector: &str| ui.closest(pane.el(id).expect("drawn"), selector).is_some();
+	assert!(under("pv", "[data-sec=sy] .pf-preview"), "a preview draws its section without rows");
+	assert!(under("st", "[data-sec=sx] .pf-preview"), "the slot beats omp's status role");
+	assert!(under("ed", ".pf-editor"));
+	assert!(under("ex", ".pf-extra"), "an unknown slot beats omp's editor role");
+	let untargeted = ui.nodes.iter().any(|(nid, _)| {
+		ui.is_attached(nid)
+			&& ui.attr(nid, "data-sec").and_then(|v| v.text()).as_deref() == Some("sz")
+	});
+	assert!(!untargeted, "a section without rows or previews is skipped");
+}

@@ -96,9 +96,10 @@ The styles:
 | `dots` | Three dots pulsing one after another | `sf-dot`, 1.25 s, delays 0 / 0.15 / 0.3 s |
 | `orbit` | A dot circling a faint ring | `sf-turn`, 0.9 s, 18 steps |
 
-A `starburst` spinner whose parent has `role = "omp.working"` (omp's working row) draws the Stencil Spindle mark
-instead (`span.sf-spindle`). Tern paints that one natively, not with CSS keyframes. This is meant for omp. A plugin
-can reach it by using that role on the parent, but you should use the documented styles.
+A `starburst` spinner whose parent is a chat's working row (`chatPart = "working"`, see
+[Chat capabilities](../protocol/documents.md#chat-capabilities)) draws the Stencil Spindle mark instead
+(`span.sf-spindle`). Tern paints that one natively, not with CSS keyframes. omp's working row
+(`role = "omp.working"`) gets it the same way.
 
 **Children:** none (ignored).
 

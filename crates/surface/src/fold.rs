@@ -1,8 +1,8 @@
 //! The work fold ([`Env::fold_work`]).
 //!
 //! Consecutive `main` blocks that are the
-//! agent's work — tool calls and thinking-only assistant messages, with the
-//! Spotlight notes that follow a tool (`omp.tool.spotlight`) — under one
+//! agent's work — tool calls and thinking-only replies, with the notes that
+//! follow a tool (chat part `note`, omp's Spotlight notices) — under one
 //! "Worked for 12.3s · Web search ×2 · Read · 2 thoughts" disclosure, so the
 //! answer reads as a conversation. The duration sums the blocks' `took` (a
 //! tool's, or a thought's on its thinking section), none when no block has
@@ -25,7 +25,10 @@
 use std::fmt::Write as _;
 
 use rustc_hash::FxHashSet;
-use stencil_term::{Document, Kind, Node};
+use stencil_term::{
+	Document, Kind, Node,
+	surface::part::{self, Chat},
+};
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui};
 
@@ -85,9 +88,6 @@ enum What {
 	/// run, adding nothing to the label or the count.
 	Note,
 }
-
-/// A block's role that notes the work block before it.
-const NOTE: &str = "omp.tool.spotlight";
 
 /// Heads, folds and places the runs of `main`'s blocks in `region`.
 ///
@@ -269,7 +269,7 @@ fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 	let mut cur: Vec<(String, Work)> = Vec::new();
 	for (i, id) in kids.iter().enumerate() {
 		let node = doc.get(id);
-		let note = || node.is_some_and(|n| Props(n.props()).str("role") == Some(NOTE));
+		let note = || node.is_some_and(|n| part::chat(n) == Some(Chat::Note));
 		match node.and_then(|n| work(doc, n)) {
 			Some(w) => cur.push(((**id).to_owned(), w)),
 			None if !cur.is_empty() && note() => {
@@ -343,16 +343,15 @@ fn label<'a>(works: impl Iterator<Item = &'a Work>) -> String {
 }
 
 /// What `node` is as work: a tool call (the `tool` kind, or an omp tool
-/// card) or an assistant message holding only thinking; `None` for
+/// card, [`part::omp_tool`]) or a reply holding only thoughts; `None` for
 /// everything else (messages, answers, notices).
 fn work(doc: &Document, node: &Node) -> Option<Work> {
 	let p = Props(node.props());
-	let role = p.str("role").unwrap_or_default();
 	let tool = |title: &str| Work { what: What::Tool(title.to_owned()), took: p.num("took") };
 	match node.kind() {
 		Kind::Tool => Some(tool(p.str("title").or_else(|| p.str("name")).unwrap_or("Tool"))),
-		Kind::Card => role.strip_prefix("omp.tool.").map(tool),
-		Kind::Col if role == "omp.assistant" => {
+		Kind::Card => part::omp_tool(node).map(tool),
+		Kind::Col | Kind::Message if part::chat(node) == Some(Chat::Reply) => {
 			let kids: Vec<&Node> = doc.children(node).collect();
 			if kids.is_empty() || !kids.iter().all(|n| view::is_thought(n)) {
 				return None;

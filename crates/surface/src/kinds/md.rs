@@ -37,8 +37,8 @@
 //! skill and mention tokens in a sent prompt) is drawn as that span wherever
 //! it occurs in prose ([`marked`]).
 //!
-//! The body of one of omp's thoughts (an `md` right under an
-//! `omp.thinking…` section, [`view::is_thought`]) reads no math: a model
+//! The body of a thought (an `md` right under a thought section,
+//! [`view::is_thought`]) reads no math: a model
 //! thinking aloud writes shell (`$HOME/…=$HOME`), not TeX, so its `$`s stay
 //! text ([`MarkdownView::math`]).
 //!

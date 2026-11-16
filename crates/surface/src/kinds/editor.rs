@@ -1140,7 +1140,7 @@ fn in_composer(doc: &Document, node: &Node) -> bool {
 		if let Some(markdown) = Props(n.props()).bool("markdown") {
 			return markdown;
 		}
-		if crate::view::composer_part(n) == Some("composer") {
+		if stencil_term::surface::part::composer(n) == Some("composer") {
 			return true;
 		}
 		at = n.parent().and_then(|id| doc.get(id));

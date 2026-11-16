@@ -154,6 +154,8 @@ These work on every kind, in addition to the kind's own props.
 | --- | --- | --- |
 | `key` | string | Identity among siblings in a block view. It keeps the node's id across reorders. Tern remembers local state by this key among the node's siblings, not across the whole surface: deleting and adding a node with a new id and the same key under the same parent preserves that state. The same key under another parent has independent state. Without a key, local state uses the node's id. Two siblings with the same key are an error (`duplicate child key`) |
 | `role` | string | A name of yours, exposed to CSS as `data-role`. Use names under your plugin id (`myplugin.row`) |
+| `composerPart` | string | The node's part in a dock composer (`composer`, `bar`, `fold-row`, `attachments`, `exit`, `crumb`, `actions`, `model`, `rate`, `effort`, `usage`, `extras`): it folds, fits and answers as Tern's composer does. Exposed as `data-composer-part`. See [Composer capabilities](../protocol/documents.md#composer-capabilities) |
+| `chatPart` | string | The node's part in a chat transcript (`prompt`, `reply`, `thought`, `note`, `working`, `hud`, `queue`, `welcome`, `notice`): the work fold, thought chains, prompt marks and the other chat behaviours see it. A thought that still streams also sets `live = true`. Exposed as `data-chat-part` (and `data-live`). See [Chat capabilities](../protocol/documents.md#chat-capabilities) |
 | `tone` | `neutral`, `accent`, `info`, `success`, `warning`, `error`, `pending`, `muted`, `user` | The semantic color of the node's chrome (a card's ring, a badge's pill, a spinner, a progress fill, a list row's icon). Exposed as `data-tone`, which sets the tone color `--tc` on the element; other values are ignored |
 | `hidden` | boolean | Keeps the node mounted but not laid out (class `sf-hidden`, `display: none`). Cheaper than removing and adding it again |
 | `mark` | `pick`, `drop` | Transient selection drawn over the node without restyling it, exposed as `data-mark`: `pick` draws an accent bar at the node's left, `drop` dims it. Other strings only set the attribute |
@@ -217,7 +219,8 @@ document:
   id. Some kinds add classes and attributes of their own to the element
   (`kbds` and `role="img"` on a `kbd`, `role="progressbar"` on a
   `progress`).
-- The common props add `data-role`, `data-tone`, `data-mark`,
+- The common props add `data-role`, `data-composer-part`, `data-chat-part`
+  (`data-live` on a live thought), `data-tone`, `data-mark`,
   `data-href`, `title` and `aria-label`, and the classes `sf-hidden`,
   `sf-act` and `sf-clip`. The flex and size props become the element's
   inline style.
@@ -237,7 +240,7 @@ own. Their children go into three region elements, one per region:
 
 - Classes `sf-region` and `sf-main`, `sf-dock` or `sf-layer`, plus
   state classes of Tern's own (`sf-unfocused` while the pane isn't the
-  one being typed in, `sf-folded` while it also folds omp's composer,
+  one being typed in, `sf-folded` while it also folds the dock's composer,
   `sf-h-annotated` while markdown headings stay body size).
 - `data-scope` is the view's scope token (`sf<N>`). Tern confines a
   program's style sheets to the regions carrying it.

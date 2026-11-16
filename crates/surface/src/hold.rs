@@ -1,8 +1,8 @@
 //! The hold menu: what a long press on the omp transcript opens on a phone
 //! ([`crate::Env::phone`]).
 //!
-//! A finger held on a turn (an `omp.user` prompt or an `omp.assistant`
-//! reply), a tool card or a code block lifts a preview of it over the
+//! A finger held on a turn (a block whose chat part is `prompt` or `reply`),
+//! a tool card or a code block lifts a preview of it over the
 //! blurred chat with its actions under it, so the transcript itself shows no
 //! buttons at rest. The press arrives as the engine's secondary press
 //! ([`press`]); the menu is built from the document on the next sync
@@ -32,7 +32,10 @@
 //! `(button.sf-hold-row > i.ico + span.sf-hold-label + span.sf-hold-value)…`
 //! `+ div.sf-hold-foot | div.sf-hold-text)`.
 
-use stencil_term::{Document, Kind, Node};
+use stencil_term::{
+	Document, Kind, Node,
+	surface::part::{self, Chat},
+};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, Ui,
@@ -185,7 +188,6 @@ fn menu<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, press: &Press) -> Option<Menu>
 		let Some(node) = doc.get(id) else {
 			continue;
 		};
-		let role = Props(node.props()).str("role").unwrap_or_default();
 		if node.kind() == Kind::Md
 			&& let Some(m) = cx.st.nodes.get(id)
 			&& let Some(CodeAt { lang, code, run }) = code_at(cx.ui, press.el, m.el)
@@ -212,8 +214,8 @@ fn menu<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, press: &Press) -> Option<Menu>
 		if node.kind() == Kind::Tool {
 			return Some(tool(cx, doc, node));
 		}
-		if role == "omp.user" || role == "omp.assistant" {
-			return Some(turn(doc, node, role == "omp.user"));
+		if let Some(chat @ (Chat::Prompt | Chat::Reply)) = part::chat(node) {
+			return Some(turn(doc, node, chat == Chat::Prompt));
 		}
 		let rows = hold_rows(node);
 		if !rows.is_empty() {
@@ -380,7 +382,7 @@ fn turn_number(doc: &Document, node: &Node) -> (usize, usize) {
 	let (mut n, mut of) = (0, 0);
 	let mut seen = false;
 	for block in doc.children(main) {
-		if Props(block.props()).str("role") == Some("omp.user") {
+		if part::chat(block) == Some(Chat::Prompt) {
 			of += 1;
 			if !seen {
 				n = of;
