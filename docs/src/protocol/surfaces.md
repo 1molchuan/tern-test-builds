@@ -30,6 +30,7 @@ live surface of each mode per screen buffer.
 | `adopt` | `true` reopens a closed inline surface (below). |
 | `listen` | `false` says the program never reads its input (below). Default `true`. |
 | `closable` | `true` says closing the pane loses nothing, so Tern closes it without asking (below). Default `false`. |
+| `chat` | `true` says the surface is a chat session (below). Default `false`; the role `omp.session` implies it. |
 | `font` | `"sans"` draws the surface in the UI face, `"mono"` in the terminal's (below). Default `"mono"`; any other value is `"mono"`. |
 
 - **Inline.** Anchored at the cursor row of the main screen; it flows with
@@ -48,6 +49,11 @@ live surface of each mode per screen buffer.
   the next shell prompt, which closes it first if the program left it open. It
   stays until its anchor row leaves the scrollback. While open it is a live
   surface like an inline one, with frames, events, a `dock` and a `layer`.
+- **Chat.** An `o` with `chat:true` opens a chat session: `main` is its
+  transcript, `dock` its composer. Tern draws it in the user's chat style,
+  treats its pane as an agent (tabs, the inbox, the Agents widget) and
+  prompts it through the composer's `send` event. omp's role `omp.session`
+  implies it. An `adopt` applies what the new `o` says.
 - **Safe to close.** With **Confirm before closing** on **Running programs**
   (`confirm_close`, the default), Tern
   asks before closing a pane whose program is still running. A program that

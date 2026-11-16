@@ -396,6 +396,9 @@ pub struct Open {
 	/// asking.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub closable: Option<bool>,
+	/// `true`: the surface is a chat session and its pane an agent.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub chat:     Option<bool>,
 	/// The surface's base face (`mono` when absent).
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub font:     Option<Font>,

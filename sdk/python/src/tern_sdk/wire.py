@@ -256,10 +256,11 @@ def open_surface(
     listen: bool | None = None,
     adopt: bool | None = None,
     closable: bool | None = None,
+    chat: bool | None = None,
     font: Font | None = None,
 ) -> Outgoing:
     """Opens a surface (`o`). `closable=True` lets Tern close the pane without
-    asking; `font="sans"` sets its regions in the UI face (machine strings stay mono)."""
+    asking; `chat=True` makes it a chat session; `font="sans"` sets its regions in the UI face (machine strings stay mono)."""
     body = _drop_none(
         {
             "id": id,
@@ -269,6 +270,7 @@ def open_surface(
             "listen": listen,
             "adopt": adopt,
             "closable": closable,
+            "chat": chat,
             "font": font,
         }
     )

@@ -199,6 +199,7 @@ type OpenMsg struct {
 	Adopt    bool   `json:"adopt,omitempty"`
 	Listen   *bool  `json:"listen,omitempty"`
 	Closable bool   `json:"closable,omitempty"`
+	Chat     bool   `json:"chat,omitempty"`
 	Font     Font   `json:"font,omitempty"`
 }
 
