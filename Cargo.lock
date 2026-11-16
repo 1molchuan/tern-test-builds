@@ -9083,7 +9083,6 @@ dependencies = [
  "parking_lot",
  "png",
  "serde_json",
- "sha2 0.11.1",
  "stencil-chrome",
  "stencil-color",
  "stencil-devtools",
