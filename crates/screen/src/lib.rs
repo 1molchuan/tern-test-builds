@@ -35,6 +35,7 @@
 //! use std::sync::Arc;
 //!
 //! use stencil_screen::{Mirror, Server, proto};
+//! use stencil_thread::Wake;
 //!
 //! // Host: one engine per viewer; `wake` says events wait.
 //! let server = Server::start(Wake::Noop).expect("thread");
