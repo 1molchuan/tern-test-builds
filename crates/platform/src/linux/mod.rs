@@ -23,9 +23,10 @@
 //! line tools: `xdg-open` and the file manager's D-Bus interface (`gdbus`),
 //! `gio trash`, `notify-send`, `zenity` or `kdialog` (file dialogs try the
 //! portal's file chooser over the session bus first), `xdg-mime`; the
-//! appearance, reduced motion and the accent color come from the settings
-//! portal (`gdbus`). Secrets are the Secret Service's, spoken to over the
-//! D-Bus session bus directly (`secrets`), and so is the tray icon, a status
+//! appearance, reduced motion, the accent color and whether a middle click
+//! pastes come from the settings portal (`gdbus`). Secrets are the Secret
+//! Service's, spoken to over the D-Bus session bus directly (`secrets`),
+//! and so is the tray icon, a status
 //! notifier item with its menu that KDE Plasma's system tray (or another
 //! status notifier host) shows (`tray`). Sounds play through `PulseAudio`'s
 //! simple API (`libpulse-simple`, loaded at run time; `PipeWire` provides it).

@@ -905,6 +905,7 @@ impl Tern {
 				finger_swipes: settings.three_finger_swipes,
 				smooth_scroll: settings.smooth_scroll,
 				wheel_scale:   settings.wheel_scale(),
+				middle_paste:  settings.middle_paste.pref(),
 			},
 			..*self.ui.host_config()
 		};

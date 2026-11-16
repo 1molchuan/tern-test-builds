@@ -13,6 +13,14 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Markdown draws HTML `<img>` tags as pictures, sized by their `width` and `height`, such as a README's `<img width="200">` or an image an agent shows in its reply
+
+#### Linux
+
+- **Middle-click paste**: text selected in a terminal or chat becomes the primary selection, and a middle click pastes it into the terminal or composer (Shift+middle-click where a program uses the mouse). It follows GNOME's and KDE's middle-click paste setting, or turn it on or off in Settings › General › Selection
+
 ### Changed
 
 - Lists in omp's composer (Composer: Markdown) look as the Markdown editor draws them: indented, with room between each bullet and its text, bullets and numbers in quiet gray instead of the theme's accent color

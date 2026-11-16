@@ -849,7 +849,7 @@ impl Win {
 		if shown.as_ref().is_some_and(|item| item.update(tray)) {
 			return;
 		}
-		let dark = self.shared.appearance.get().dark;
+		let dark = self.shared.settings.get().dark;
 		*shown = tray::Item::show(&self.shared.waker, self.id, &self.app_name, tray, dark);
 	}
 

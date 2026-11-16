@@ -515,7 +515,7 @@ pub fn run(options: &WindowOptions, app: Box<dyn App>) -> ! {
 	if let Err(err) = queue.roundtrip(&mut state) {
 		fail(&format!("Wayland roundtrip failed: {err}"));
 	}
-	desktop::watch_appearance(&shared);
+	desktop::watch_settings(&shared);
 	let waker = std::sync::Arc::clone(&shared.waker);
 	crate::instance::set_waker(Box::new(move || waker.send(Message::SecondInstance)));
 	shared.server.open(&shared, options, app);

@@ -392,7 +392,9 @@ pub trait Doc: HasUi + 'static {
 	/// reading what the paste needs from `clipboard` (an image, files, raw
 	/// flavors such as an app's own format or another app's). Every driver;
 	/// in a window it runs after [`Doc::host_event`] passed the command on,
-	/// headless sessions read the headless clipboard.
+	/// headless sessions read the headless clipboard. A middle click's paste
+	/// ([`HostRequest::PastePrimary`]) comes here too, `clipboard` holding
+	/// the primary selection's text alone (Linux, and headless sessions).
 	fn paste(&mut self, _clipboard: &dyn Clipboard) -> bool {
 		false
 	}

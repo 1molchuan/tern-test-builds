@@ -172,8 +172,10 @@
 //!   `CLIPBOARD` selection and XDND on X11 (text, HTML, PNG images, files as
 //!   URI lists); the primary selection (`Host::set_primary`,
 //!   `Host::primary_text`, Linux only) is `primary-selection-unstable-v1`'s on
-//!   Wayland and `PRIMARY` on X11; dialogs, notifications, opening and
-//!   revealing files and the desktop's appearance go through the freedesktop
+//!   Wayland and `PRIMARY` on X11, pasted on a middle click unless the
+//!   desktop turned that off (`Host::middle_paste`); dialogs, notifications,
+//!   opening and revealing files and the desktop's settings go through the
+//!   freedesktop
 //!   tools (`zenity` or `kdialog`, `notify-send`, `xdg-open`, `gdbus`); secrets
 //!   are the Secret Service's, spoken to over D-Bus directly; the trash is the
 //!   freedesktop.org trash specification's, implemented directly.

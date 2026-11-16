@@ -739,7 +739,8 @@ impl Doc for Tern {
 	/// Edit › Paste while a canvas holds the keys: its own shapes, Apple
 	/// Freeform's, an image or text land on it. While a grid has them, the
 	/// pane's paste ([`paste_pane`]): files, text over the composer's
-	/// selection, an image to a program that reads pastes.
+	/// selection, an image to a program that reads pastes; a middle click on
+	/// the grid pastes the primary selection the same way.
 	fn paste(&mut self, clipboard: &dyn stencil_window::Clipboard) -> bool {
 		if super::canvas::takes_paste(self) && super::canvas::paste(self, clipboard) {
 			return true;

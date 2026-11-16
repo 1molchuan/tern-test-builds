@@ -21,7 +21,7 @@ use stencil_thread::{Builder, Qos};
 
 #[cfg(feature = "notifications")]
 use super::shared::Waker;
-use super::shared::{Appearance, Message, Shared};
+use super::shared::{DesktopSettings, Message, Shared};
 #[cfg(feature = "notifications")]
 use crate::{Event, Notification};
 use crate::{HostError, app_identity};
@@ -249,31 +249,32 @@ pub fn remove_notification(id: &str) {
 	}
 }
 
-/// Reads the settings portal's appearance (color scheme, accent color,
-/// contrast, and GNOME's animation switch as reduced motion) on a thread, then
-/// follows its changes; each change reaches the windows as
-/// [`Message::Appearance`].
-pub fn watch_appearance(shared: &Rc<Shared>) {
+/// Reads the desktop's settings from the settings portal (color scheme,
+/// accent color, contrast, GNOME's animation switch as reduced motion and
+/// its middle-click paste switch) on a thread, then follows their changes;
+/// each change reaches the windows as [`Message::Settings`].
+pub fn watch_settings(shared: &Rc<Shared>) {
 	let waker = Arc::clone(&shared.waker);
-	let spawned = Builder::new("stencil-appearance", Qos::User).spawn(move || {
-		let mut appearance = Appearance::default();
+	let spawned = Builder::new("stencil-settings", Qos::User).spawn(move || {
+		let mut settings = DesktopSettings::default();
 		for (namespace, key) in [
 			("org.freedesktop.appearance", "color-scheme"),
 			("org.freedesktop.appearance", "accent-color"),
 			("org.freedesktop.appearance", "contrast"),
 			("org.gnome.desktop.interface", "enable-animations"),
+			("org.gnome.desktop.interface", "gtk-enable-primary-paste"),
 		] {
 			let mut args = vec!["call", "--session"];
 			args.extend(PORTAL);
 			args.extend(["--method", "org.freedesktop.portal.Settings.Read", namespace, key]);
 			match run("gdbus", &args) {
-				Ok(value) => apply_setting(&mut appearance, namespace, key, &value),
+				Ok(value) => apply_setting(&mut settings, namespace, key, &value),
 				Err(err) => tracing::debug!(key, error = %err, "cannot read a portal setting"),
 			}
 		}
-		if appearance != Appearance::default() {
-			tracing::debug!("appearance read from the settings portal");
-			waker.send(Message::Appearance(appearance));
+		if settings != DesktopSettings::default() {
+			tracing::debug!("desktop settings read from the settings portal");
+			waker.send(Message::Settings(settings));
 		}
 		let mut args = vec!["monitor", "--session"];
 		args.extend(PORTAL);
@@ -302,28 +303,23 @@ pub fn watch_appearance(shared: &Rc<Shared>) {
 			else {
 				continue;
 			};
-			let before = appearance;
-			apply_setting(
-				&mut appearance,
-				namespace.trim_matches('\''),
-				key.trim_matches('\''),
-				value,
-			);
-			if appearance != before {
-				tracing::debug!(key, "appearance changed");
-				waker.send(Message::Appearance(appearance));
+			let before = settings;
+			apply_setting(&mut settings, namespace.trim_matches('\''), key.trim_matches('\''), value);
+			if settings != before {
+				tracing::debug!(key, "desktop setting changed");
+				waker.send(Message::Settings(settings));
 			}
 		}
 		tracing::debug!("the settings portal monitor ended");
 	});
 	if let Err(err) = spawned {
-		tracing::warn!(error = %err, "cannot start the appearance thread");
+		tracing::warn!(error = %err, "cannot start the desktop settings thread");
 	}
 }
 
 /// Applies one portal setting's printed `value` (`GVariant` text) to
-/// `appearance`.
-fn apply_setting(appearance: &mut Appearance, namespace: &str, key: &str, value: &str) {
+/// `settings`.
+fn apply_setting(settings: &mut DesktopSettings, namespace: &str, key: &str, value: &str) {
 	match (namespace, key) {
 		("org.freedesktop.appearance", "color-scheme" | "contrast") => {
 			if let Some(scheme) = value
@@ -338,9 +334,9 @@ fn apply_setting(appearance: &mut Appearance, namespace: &str, key: &str, value:
 				.and_then(|digits| digits.parse::<u32>().ok())
 			{
 				if key == "contrast" {
-					appearance.increase_contrast = scheme == 1;
+					settings.increase_contrast = scheme == 1;
 				} else {
-					appearance.dark = scheme == 1;
+					settings.dark = scheme == 1;
 				}
 			}
 		},
@@ -352,17 +348,31 @@ fn apply_setting(appearance: &mut Appearance, namespace: &str, key: &str, value:
 			if let [r, g, b] = numbers[..]
 				&& [r, g, b].iter().all(|c| (0.0..=1.0).contains(c))
 			{
-				appearance.accent = Some(stencil_color::Rgba::new(r, g, b, 1.0));
+				settings.accent = Some(stencil_color::Rgba::new(r, g, b, 1.0));
 			}
 		},
 		("org.gnome.desktop.interface", "enable-animations") => {
-			if value.contains("false") {
-				appearance.reduce_motion = true;
-			} else if value.contains("true") {
-				appearance.reduce_motion = false;
+			if let Some(on) = boolean(value) {
+				settings.reduce_motion = !on;
+			}
+		},
+		("org.gnome.desktop.interface", "gtk-enable-primary-paste") => {
+			if let Some(on) = boolean(value) {
+				settings.middle_paste_off = !on;
 			}
 		},
 		_ => {},
+	}
+}
+
+/// A printed boolean setting's value: `None` when it is neither.
+fn boolean(value: &str) -> Option<bool> {
+	if value.contains("false") {
+		Some(false)
+	} else if value.contains("true") {
+		Some(true)
+	} else {
+		None
 	}
 }
 
@@ -371,44 +381,53 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn portal_values_set_the_appearance() {
-		let mut appearance = Appearance::default();
+	fn portal_values_set_the_settings() {
+		let mut settings = DesktopSettings::default();
 		apply_setting(
-			&mut appearance,
+			&mut settings,
 			"org.freedesktop.appearance",
 			"color-scheme",
 			"(<<uint32 1>>,)\n",
 		);
-		assert!(appearance.dark);
-		apply_setting(&mut appearance, "org.freedesktop.appearance", "color-scheme", "<uint32 2>)");
-		assert!(!appearance.dark, "2 prefers light");
+		assert!(settings.dark);
+		apply_setting(&mut settings, "org.freedesktop.appearance", "color-scheme", "<uint32 2>)");
+		assert!(!settings.dark, "2 prefers light");
 		apply_setting(
-			&mut appearance,
+			&mut settings,
 			"org.freedesktop.appearance",
 			"accent-color",
 			"(<<(0.25, 0.5, 1.0)>>,)",
 		);
-		assert_eq!(appearance.accent, Some(stencil_color::Rgba::new(0.25, 0.5, 1.0, 1.0)));
+		assert_eq!(settings.accent, Some(stencil_color::Rgba::new(0.25, 0.5, 1.0, 1.0)));
+		apply_setting(&mut settings, "org.gnome.desktop.interface", "enable-animations", "<false>)");
+		assert!(settings.reduce_motion);
 		apply_setting(
-			&mut appearance,
+			&mut settings,
 			"org.gnome.desktop.interface",
-			"enable-animations",
-			"<false>)",
+			"gtk-enable-primary-paste",
+			"(<<false>>,)",
 		);
-		assert!(appearance.reduce_motion);
+		assert!(settings.middle_paste_off);
+		apply_setting(
+			&mut settings,
+			"org.gnome.desktop.interface",
+			"gtk-enable-primary-paste",
+			"<true>)",
+		);
+		assert!(!settings.middle_paste_off);
 	}
 
 	#[test]
 	fn portal_contrast_changes_do_not_change_color_scheme() {
-		let mut appearance = Appearance { dark: true, ..Appearance::default() };
-		apply_setting(&mut appearance, "org.freedesktop.appearance", "contrast", "<uint32 1>)");
-		assert!(appearance.increase_contrast);
-		assert!(appearance.dark);
-		apply_setting(&mut appearance, "org.freedesktop.appearance", "contrast", "<uint32 0>)");
-		assert!(!appearance.increase_contrast);
-		assert!(appearance.dark);
-		apply_setting(&mut appearance, "org.freedesktop.appearance", "contrast", "<invalid>)");
-		assert!(!appearance.increase_contrast);
+		let mut settings = DesktopSettings { dark: true, ..DesktopSettings::default() };
+		apply_setting(&mut settings, "org.freedesktop.appearance", "contrast", "<uint32 1>)");
+		assert!(settings.increase_contrast);
+		assert!(settings.dark);
+		apply_setting(&mut settings, "org.freedesktop.appearance", "contrast", "<uint32 0>)");
+		assert!(!settings.increase_contrast);
+		assert!(settings.dark);
+		apply_setting(&mut settings, "org.freedesktop.appearance", "contrast", "<invalid>)");
+		assert!(!settings.increase_contrast);
 	}
 
 	#[test]

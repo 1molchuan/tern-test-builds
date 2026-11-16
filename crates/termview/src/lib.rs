@@ -35,7 +35,10 @@
 //! key's chords stay with the app. The mouse selects (drag, double-click
 //! word, triple-click line, shift-click extends) unless the program tracks
 //! the mouse (then presses, drags and the wheel are reported to it; shift
-//! forces a local selection); ⌘-click (Ctrl-click on PCs) opens a URL, a
+//! forces a local selection). A finished selection becomes the primary
+//! selection, which a middle click pastes, on surface content too
+//! ([`Document::paste_primary`](stencil_ui::Document::paste_primary);
+//! Linux, the host reads it). ⌘-click (Ctrl-click on PCs) opens a URL, a
 //! plain click too when the host asks for it ([`TermHost::plain_links`]),
 //! and the context menu learns the URL under the press ([`GridMenu::link`]);
 //! the wheel scrolls the scrollback or sends arrows to full-screen programs. A
@@ -4505,10 +4508,11 @@ enum Pressed {
 /// Press on the grid: focuses it; reports the press to a program tracking
 /// the mouse (unless shift is held), opens a URL on ⌘-click, else the
 /// primary button selects (double-click: word, triple: line, shift:
-/// extend), the secondary opens the context menu and the Back side button
-/// goes back ([`TermHost::grid_back`]). On surface content the secondary
-/// opens the context menu and Back goes back too (a node with its own
-/// `menu` actions stopped the press before it got here).
+/// extend), the secondary opens the context menu, the middle button pastes
+/// the primary selection and the Back side button goes back
+/// ([`TermHost::grid_back`]). On surface content the secondary opens the
+/// context menu, the middle button pastes and Back goes back too (a node
+/// with its own `menu` actions stopped the press before it got here).
 fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let plain = app.plain_links();
 	let touch_select = app.touch_select();
@@ -4531,6 +4535,13 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		if Grid::on_surface(ui, ev.target) {
 			grid.focus(ui);
 			ev.keep_focus();
+			// The middle button pastes into the program (a chat's composer),
+			// the selections staying.
+			if ev.button == PointerButton::Auxiliary {
+				ev.prevent();
+				ui.paste_primary();
+				return;
+			}
 			if let Some(term) = term.as_deref_mut() {
 				term.screen_mut().clear_selection();
 				grid.draw(ui, term);
@@ -4703,6 +4714,12 @@ fn grid_press<A: 'static>(
 	match ev.button {
 		PointerButton::Primary => {},
 		PointerButton::Back => return Pressed::Back,
+		// The middle button: the host pastes the primary selection at the
+		// program's cursor, as Edit › Paste pastes the clipboard.
+		PointerButton::Auxiliary => {
+			ui.paste_primary();
+			return Pressed::Done;
+		},
 		_ => return Pressed::Done,
 	}
 	let screen = term.screen_mut();
@@ -4920,7 +4937,8 @@ fn grab_hover<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid, term: &Terminal, ev: 
 }
 
 /// Release: ends a selection drag (telling the host when it selected
-/// text), opens the URL a plain click pressed
+/// text, which becomes the primary selection), opens the URL a plain click
+/// pressed
 /// ([`TermHost::plain_links`]) or clicks the marker it pressed (long
 /// output folds or unfolds, or the host gets the whole output,
 /// [`TermHost::grid_output`]), or reports the release of a button the
@@ -4939,7 +4957,10 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 		let surface = std::mem::take(&mut grid.surface_press);
 		// Surface text the press selected (a drag, or a finger's long press:
 		// no tap).
-		let surface_selected = surface && !stencil_ui::input::selection_text(ui).is_empty();
+		let surface_text = surface
+			.then(|| stencil_ui::input::selection_text(ui))
+			.filter(|t| !t.is_empty());
+		let surface_selected = surface_text.is_some();
 		let touch = grid.touch.take();
 		let tap = touch.is_some_and(|t| !t.panned) && !surface_selected;
 		grid.pointer = None;
@@ -4974,12 +4995,17 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 				});
 			}
 		}
-		let drag_selected = dragged
-			&& term
-				.as_deref()
-				.and_then(|t| t.screen().selection_text())
-				.is_some_and(|t| !t.is_empty());
+		let drag_text = term
+			.as_deref()
+			.filter(|_| dragged)
+			.and_then(|t| t.screen().selection_text())
+			.filter(|t| !t.is_empty());
+		let drag_selected = drag_text.is_some();
 		let selected = drag_selected || surface_selected;
+		// What a middle click pastes (Linux; other hosts drop it).
+		if let Some(text) = drag_text.or(surface_text) {
+			ui.set_primary_selection(text);
+		}
 		let link = link.filter(|_| !drag_selected && ev.button == PointerButton::Primary);
 		// Released on the row it pressed, as a click.
 		let marker = marker.filter(|&row| {

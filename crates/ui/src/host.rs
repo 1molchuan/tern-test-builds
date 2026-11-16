@@ -92,11 +92,21 @@ pub struct HostPrefs {
 	/// motion overrides this preference. Disabling it resolves pending wheel
 	/// travel on the next [`Document::update`] instead of discarding distance.
 	pub smooth_scroll: bool,
+	/// Whether a middle click pastes the primary selection
+	/// ([`HostRequest::PastePrimary`]): `None` (the default) follows the
+	/// desktop's own setting where it has one (Linux).
+	pub middle_paste:  Option<bool>,
 }
 
 impl Default for HostPrefs {
 	fn default() -> Self {
-		Self { rubber_band: true, finger_swipes: true, wheel_scale: 1.0, smooth_scroll: true }
+		Self {
+			rubber_band:   true,
+			finger_swipes: true,
+			wheel_scale:   1.0,
+			smooth_scroll: true,
+			middle_paste:  None,
+		}
 	}
 }
 
@@ -261,9 +271,11 @@ pub enum SelectionHandles {
 /// (or drop, where the platform has no such thing).
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostRequest {
-	/// Read the system primary selection and deliver it to the focused edit
-	/// context exactly like a paste, at its caret (a middle click; platforms
-	/// without a primary selection ignore it).
+	/// Read the system primary selection and paste it as Edit ▸ Paste
+	/// pastes the clipboard: the app's own paste first (`stencil-window`'s
+	/// `Doc::paste`: a terminal's), else into the focused edit context at
+	/// its caret (a middle click; platforms without a primary selection
+	/// ignore it).
 	PastePrimary,
 	/// A finger or pen tapped (its press clicked): hosts with a software
 	/// keyboard bring it up for the focused field now, not when a touch pans
@@ -356,8 +368,8 @@ impl Document {
 		self.input.primary = Some(text);
 	}
 
-	/// Asks the host to paste the primary selection at the focused edit
-	/// context's caret ([`HostRequest::PastePrimary`]).
+	/// Asks the host to paste the primary selection where it pastes the
+	/// clipboard ([`HostRequest::PastePrimary`]).
 	pub const fn paste_primary(&mut self) {
 		self.input.paste_primary = true;
 	}

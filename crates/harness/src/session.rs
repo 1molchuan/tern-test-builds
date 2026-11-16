@@ -34,8 +34,10 @@
 //! menu; `menu <id>` reaches the menu bar, Dock and tray menus too. `a11y`
 //! actions go to the document as a window's assistive-technology requests do.
 //! The session keeps its own primary selection, as Linux hosts do: a
-//! document's selected text replaces it, and a paste request (a code view's
-//! middle click, `click X Y middle`) pastes it at the focused caret.
+//! document's selected text replaces it, and a paste request (a middle
+//! click in a code view or terminal, `click X Y middle`) pastes it as Edit ▸
+//! Paste pastes the clipboard: the document's own paste first, else at the
+//! focused caret.
 //!
 //! After every frame's settle the session lends each document to the app's
 //! extensions with the headless clipboard
@@ -1663,20 +1665,24 @@ impl<A: Harness> Session<A> {
 		self.wants = true;
 		self.input_ms += ms_since(start);
 		self.input_cpu += perf::thread_cpu_ms() - cpu;
-		// A middle click pastes the headless primary selection at the caret
-		// it placed, as Linux hosts do.
-		if paste_primary && let Some(text) = self.primary.clone() {
-			self.input(InputEvent::Paste(text));
+		// A middle click pastes the headless primary selection as Linux hosts
+		// do: as Edit ▸ Paste pastes the clipboard, unless the document turned
+		// middle-click paste off (the headless desktop leaves it on).
+		if paste_primary
+			&& self.target().doc().host_config().prefs.middle_paste != Some(false)
+			&& let Some(text) = self.primary.clone()
+		{
+			self.paste(ClipboardData { text: Some(text), ..ClipboardData::default() }, true);
 		}
 		handled
 	}
 
-	/// Edit ▸ Paste from the headless clipboard: the target's
+	/// Pastes `clipboard` (the headless clipboard for Edit ▸ Paste, the
+	/// primary selection for a middle click): the target's
 	/// [`Doc::paste`](stencil_window::Doc::paste) first, else its text into the
 	/// focused field (`caret`). Returns whether anything took it.
-	fn paste(&mut self, caret: bool) -> bool {
+	fn paste(&mut self, clipboard: ClipboardData, caret: bool) -> bool {
 		self.poll_wakes();
-		let clipboard = self.clipboard.clone();
 		if self.target().paste(&clipboard) {
 			self.wants = true;
 			return true;
@@ -1764,7 +1770,7 @@ impl<A: Harness> Session<A> {
 			}
 			match synth::edit_command(key, mods) {
 				Some(platform::EditCommand::Paste) => {
-					self.paste(caret);
+					self.paste(self.clipboard.clone(), caret);
 				},
 				Some(command) if caret => {
 					self.input(InputEvent::Command(command));

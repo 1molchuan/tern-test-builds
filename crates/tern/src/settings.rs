@@ -624,6 +624,33 @@ impl ReduceMotion {
 	}
 }
 
+/// Whether a middle click pastes the primary selection (Linux; Settings ›
+/// General › Selection).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MiddlePaste {
+	/// As the desktop's middle-click paste setting says (GNOME's; KDE's
+	/// takes the primary selection away, so nothing pastes either way).
+	#[default]
+	Desktop,
+	/// Always, whatever the desktop says.
+	On,
+	/// Never.
+	Off,
+}
+
+impl MiddlePaste {
+	/// The document's preference ([`stencil_ui::HostPrefs::middle_paste`]):
+	/// `None` follows the desktop.
+	pub const fn pref(self) -> Option<bool> {
+		match self {
+			Self::Desktop => None,
+			Self::On => Some(true),
+			Self::Off => Some(false),
+		}
+	}
+}
+
 /// Every element a [`Settings::prompt_parts`] layout may list: the
 /// names of Tern's prompt segments, in the designer's order.
 pub fn prompt_segment_names() -> Vec<&'static str> {
@@ -1136,6 +1163,8 @@ pub struct Settings {
 	pub theme_light:             Option<String>,
 	/// Finishing a selection copies it.
 	pub copy_on_select:          bool,
+	/// Whether a middle click pastes the primary selection (Linux).
+	pub middle_paste:            MiddlePaste,
 	/// Eased mouse-wheel steps in terminals, editors and lists; off or under
 	/// reduced motion, scrolling is immediate and terminals use whole rows.
 	pub smooth_scroll:           bool,
@@ -1785,6 +1814,7 @@ impl Default for Settings {
 			theme_dark: None,
 			theme_light: None,
 			copy_on_select: false,
+			middle_paste: MiddlePaste::Desktop,
 			smooth_scroll: true,
 			overscroll: true,
 			three_finger_swipes: true,

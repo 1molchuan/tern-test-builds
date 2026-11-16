@@ -362,6 +362,15 @@ impl Host {
 		self.win.shared.server.primary_text()
 	}
 
+	/// Whether a middle click pastes the primary selection: false once the
+	/// desktop turned middle-click paste off (GNOME's
+	/// `gtk-enable-primary-paste`, through the settings portal). KDE's
+	/// switch takes the primary selection away on Wayland instead, so
+	/// [`Self::primary_text`] finds none.
+	pub fn middle_paste(&self) -> bool {
+		!self.win.shared.settings.get().middle_paste_off
+	}
+
 	/// Makes `text` the primary selection, which other apps paste on a
 	/// middle click (Wayland compositors accept it only while a window has
 	/// focus).
@@ -508,7 +517,7 @@ impl Host {
 	/// Whether the desktop turned animations off (GNOME's
 	/// `enable-animations`, through the settings portal).
 	pub fn reduce_motion(&self) -> bool {
-		self.win.shared.appearance.get().reduce_motion
+		self.win.shared.settings.get().reduce_motion
 	}
 
 	/// No reduced-transparency signal is exposed by the desktop settings portal.
@@ -521,7 +530,7 @@ impl Host {
 	/// The settings portal's `org.freedesktop.appearance` contrast preference.
 	/// False until the initial asynchronous read, or if the portal lacks it.
 	pub fn increase_contrast(&self) -> bool {
-		self.win.shared.appearance.get().increase_contrast
+		self.win.shared.settings.get().increase_contrast
 	}
 
 	/// The settings portal exposes no Differentiate Without Color preference.
@@ -532,7 +541,7 @@ impl Host {
 	/// Whether the desktop prefers the dark color scheme (the settings
 	/// portal's `color-scheme`).
 	pub fn dark_appearance(&self) -> bool {
-		self.win.shared.appearance.get().dark
+		self.win.shared.settings.get().dark
 	}
 
 	/// Always `false`: the host does not export its accessibility tree
@@ -751,7 +760,7 @@ impl Host {
 	/// The desktop's accent color (the settings portal's `accent-color`);
 	/// changes arrive as [`Event::AccentColor`](crate::Event::AccentColor).
 	pub fn accent_color(&self) -> Option<stencil_color::Rgba> {
-		self.win.shared.appearance.get().accent
+		self.win.shared.settings.get().accent
 	}
 
 	/// The connected monitors in points. On Wayland the outputs in the

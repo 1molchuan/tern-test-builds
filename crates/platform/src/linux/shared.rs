@@ -1,6 +1,6 @@
 //! What every window of the process shares, whichever display server it
 //! is on: the server's connection ([`Server`]), the seat's input state, the
-//! waker other threads use, the desktop's appearance, and the loop's
+//! waker other threads use, the desktop's settings, and the loop's
 //! services both servers' event loops run each turn.
 
 use std::{
@@ -138,9 +138,9 @@ pub struct Seat {
 	pub swipe_fingers:  Cell<u32>,
 }
 
-/// Appearance settings from the desktop.
+/// The desktop's settings, read from the settings portal.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Appearance {
+pub struct DesktopSettings {
 	/// Dark color scheme preferred.
 	pub dark:              bool,
 	/// Animations disabled.
@@ -149,6 +149,8 @@ pub struct Appearance {
 	pub increase_contrast: bool,
 	/// Accent color.
 	pub accent:            Option<stencil_color::Rgba>,
+	/// Middle-click paste turned off (GNOME's `gtk-enable-primary-paste`).
+	pub middle_paste_off:  bool,
 }
 
 /// Work other threads hand to the event loop.
@@ -158,8 +160,8 @@ pub enum Message {
 	Wake(u64),
 	/// An event for window `id` (dialog answers, notification clicks).
 	Event(u64, Event),
-	/// The desktop's appearance settings changed.
-	Appearance(Appearance),
+	/// The desktop's settings changed.
+	Settings(DesktopSettings),
 	/// A second launch forwarded its command line.
 	SecondInstance,
 	/// The user chose a row of window `id`'s tray menu.
@@ -429,31 +431,31 @@ pub struct Polled {
 /// Everything the windows share.
 pub struct Shared {
 	/// The display server.
-	pub server:     Server,
+	pub server:   Server,
 	/// Open windows, oldest first.
-	pub windows:    RefCell<Vec<Rc<Win>>>,
+	pub windows:  RefCell<Vec<Rc<Win>>>,
 	/// Input state.
-	pub seat:       Seat,
+	pub seat:     Seat,
 	/// Cross-thread wakes and messages.
-	pub waker:      Arc<Waker>,
-	/// The desktop's appearance.
-	pub appearance: Cell<Appearance>,
+	pub waker:    Arc<Waker>,
+	/// The desktop's settings.
+	pub settings: Cell<DesktopSettings>,
 	/// The app's answer to the drag event being handled.
-	pub drop:       DropAnswer,
+	pub drop:     DropAnswer,
 	/// Id of the next window.
-	next_window:    Cell<u64>,
+	next_window:  Cell<u64>,
 	/// The app asked to quit.
-	pub quitting:   Cell<bool>,
+	pub quitting: Cell<bool>,
 	/// The web engine's GLib main context, driven by the loop once a web
 	/// view loaded an engine.
 	#[cfg(feature = "webview")]
-	pub glib:       Cell<Option<&'static Glib>>,
+	pub glib:     Cell<Option<&'static Glib>>,
 	/// The descriptors the loop polls: the server's connection, the waker,
 	/// then the web engine's (kept between turns).
-	fds:            RefCell<Vec<libc::pollfd>>,
+	fds:          RefCell<Vec<libc::pollfd>>,
 	/// Windows that turned the global input monitor on, in that order.
 	#[cfg(feature = "global-input")]
-	monitoring:     RefCell<Vec<u64>>,
+	monitoring:   RefCell<Vec<u64>>,
 }
 
 impl Shared {
@@ -469,7 +471,7 @@ impl Shared {
 			windows: RefCell::new(Vec::new()),
 			seat: Seat::default(),
 			waker: Arc::new(waker),
-			appearance: Cell::new(Appearance::default()),
+			settings: Cell::new(DesktopSettings::default()),
 			drop: DropAnswer::default(),
 			next_window: Cell::new(1),
 			quitting: Cell::new(false),
@@ -562,7 +564,7 @@ impl Shared {
 						win.dispatch(event);
 					}
 				},
-				Message::Appearance(appearance) => self.set_appearance(appearance),
+				Message::Settings(settings) => self.set_settings(settings),
 				#[cfg(feature = "tray")]
 				Message::Menu(id, command) => {
 					if let Some(win) = self.window(id) {
@@ -580,28 +582,29 @@ impl Shared {
 		}
 	}
 
-	/// Records the desktop's new appearance and tells every window what
-	/// changed.
-	fn set_appearance(&self, appearance: Appearance) {
-		let old = self.appearance.replace(appearance);
+	/// Records the desktop's new settings and tells every window what
+	/// changed in its appearance (middle-click paste is read when a middle
+	/// click asks for it).
+	fn set_settings(&self, settings: DesktopSettings) {
+		let old = self.settings.replace(settings);
 		let mut events = Vec::new();
-		if old.dark != appearance.dark {
-			events.push(Event::Appearance { dark: appearance.dark });
+		if old.dark != settings.dark {
+			events.push(Event::Appearance { dark: settings.dark });
 		}
-		if old.reduce_motion != appearance.reduce_motion {
-			events.push(Event::ReduceMotion(appearance.reduce_motion));
+		if old.reduce_motion != settings.reduce_motion {
+			events.push(Event::ReduceMotion(settings.reduce_motion));
 		}
-		if old.increase_contrast != appearance.increase_contrast {
-			events.push(Event::IncreaseContrast(appearance.increase_contrast));
+		if old.increase_contrast != settings.increase_contrast {
+			events.push(Event::IncreaseContrast(settings.increase_contrast));
 		}
-		if old.accent != appearance.accent
-			&& let Some(accent) = appearance.accent
+		if old.accent != settings.accent
+			&& let Some(accent) = settings.accent
 		{
 			events.push(Event::AccentColor(accent));
 		}
 		for win in self.all_windows() {
 			#[cfg(feature = "tray")]
-			win.tray_scheme(appearance.dark);
+			win.tray_scheme(settings.dark);
 			for event in &events {
 				win.dispatch(event.clone());
 			}

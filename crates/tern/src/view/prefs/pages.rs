@@ -140,6 +140,21 @@ pub fn general(app: &mut Tern) {
 		|s| s.copy_on_select,
 		|s, v| s.copy_on_select = v,
 	);
+	#[cfg(target_os = "linux")]
+	segmented(
+		app,
+		sec,
+		"Middle-click paste",
+		"A middle click pastes the text last selected in any app. Desktop follows its middle-click \
+		 paste setting.",
+		&[
+			(settings::MiddlePaste::Desktop, "Desktop"),
+			(settings::MiddlePaste::On, "On"),
+			(settings::MiddlePaste::Off, "Off"),
+		],
+		|s| s.middle_paste,
+		|s, v| s.middle_paste = v,
+	);
 
 	let command_click = format!("{}-click", modifier(|m| &mut m.primary));
 	let sec = section(app, "Links");

@@ -4,6 +4,8 @@
 
 use std::rc::Rc;
 
+#[cfg(target_os = "linux")]
+use stencil_platform::ClipboardData;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use stencil_platform::menu::{self, Target};
 use stencil_platform::{
@@ -1050,12 +1052,29 @@ impl<D: Doc> DocWindow<D> {
 
 	/// Pastes the primary selection where the document asked for it
 	/// ([`HostRequest::PastePrimary`](stencil_ui::HostRequest::PastePrimary),
-	/// a middle click): its text goes to the focused element like a paste.
+	/// a middle click) as Edit ▸ Paste pastes the clipboard: the document's
+	/// own paste first ([`Doc::paste`], a terminal's), else its text into the
+	/// focused element. Nothing, when the document's preference turned
+	/// middle-click paste off
+	/// ([`HostPrefs::middle_paste`](stencil_ui::HostPrefs::middle_paste)) or,
+	/// without one, the desktop did ([`Host::middle_paste`]).
 	#[cfg(target_os = "linux")]
 	fn paste_primary(&mut self, host: &mut Host) {
-		if self.synced.take_paste_primary(self.doc.ui())
-			&& let Some(text) = host.primary_text()
-			&& self.dispatch(InputEvent::Paste(text))
+		if !self.synced.take_paste_primary(self.doc.ui()) {
+			return;
+		}
+		let pref = self.doc.ui().host_config().prefs.middle_paste;
+		if !pref.unwrap_or_else(|| host.middle_paste()) {
+			return;
+		}
+		let Some(text) = host.primary_text() else {
+			return;
+		};
+		let primary = ClipboardData { text: Some(text), ..ClipboardData::default() };
+		if self.doc.paste(&primary)
+			|| primary
+				.text
+				.is_some_and(|text| self.dispatch(InputEvent::Paste(text)))
 		{
 			host.request_frame();
 		}
