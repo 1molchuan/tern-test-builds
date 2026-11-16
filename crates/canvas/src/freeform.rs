@@ -1205,7 +1205,7 @@ fn cut(points: &[(DVec2, f32)], range: &FreeformInkRange) -> Vec<(DVec2, f32)> {
 	};
 	let start = range.start.clamp(0.0, last as f64);
 	let end = range.end.clamp(0.0, last as f64);
-	if !(start <= end) {
+	if start > end {
 		return Vec::new();
 	}
 	let at = |t: f64| {
