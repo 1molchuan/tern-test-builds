@@ -91,6 +91,13 @@ fn documents() -> Vec<(String, String)> {
 	docs.push(("leading gap".to_owned(), "\n\n\n# a\n\nb\n\n\n".to_owned()));
 	docs.push(("crlf".to_owned(), section(1).replace('\n', "\r\n")));
 	docs.push(("defs".to_owned(), "See [x][ref] here.\n\n[ref]: https://a.dev\n\n# T\n".to_owned()));
+	docs.push((
+		"img tags".to_owned(),
+		"Look <img src=\"a.png\" width=\"50%\"> here\nand <img src='b.png' height=40px>.\n\n<img \
+		 src=\"c.png\">\n  <img src=d.png alt=\"D &amp; E\">\n\n- see <img src=e.png>\n\n  <img \
+		 src=f.png>\n"
+			.to_owned(),
+	));
 	docs
 }
 

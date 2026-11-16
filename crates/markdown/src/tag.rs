@@ -1,6 +1,10 @@
 //! HTML recognition: the raw-tag and comment scanner shared by inline HTML and
-//! HTML block condition 7, and the CommonMark HTML-block start and end
-//! conditions.
+//! HTML block condition 7, the CommonMark HTML-block start and end
+//! conditions, and the `<img>` tags that are images ([`img`]).
+
+use std::borrow::Cow;
+
+use crate::{ImageSize, Length, LengthUnit, entity};
 
 /// Block-level tag names of HTML block condition 6.
 const BLOCK_TAGS: &[&str] = &[
@@ -132,6 +136,197 @@ pub fn tag_len(s: &str) -> Option<usize> {
 		}
 	}
 	None
+}
+
+/// What an `<img>` tag shows ([`img`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Img<'a> {
+	/// `src`, entities decoded (never empty).
+	pub src:   Cow<'a, str>,
+	/// `alt`, entities decoded (empty when missing).
+	pub alt:   Cow<'a, str>,
+	/// `title`, entities decoded.
+	pub title: Option<Cow<'a, str>>,
+	/// `width` / `height`, when valid CSS lengths ([`length`]).
+	pub size:  ImageSize,
+}
+
+impl Img<'_> {
+	/// The image owning its strings.
+	pub fn into_owned(self) -> Img<'static> {
+		Img {
+			src:   Cow::Owned(self.src.into_owned()),
+			alt:   Cow::Owned(self.alt.into_owned()),
+			title: self.title.map(|t| Cow::Owned(t.into_owned())),
+			size:  self.size,
+		}
+	}
+}
+
+/// The image of `tag` (one whole tag [`tag_len`] accepted) when it is an
+/// `<img>` open tag with a non-empty `src`.
+///
+/// Attribute names are ASCII-case-insensitive and the first of a name wins
+/// (as in HTML); values are double-quoted, single-quoted or unquoted, with
+/// their character references decoded. Attributes other than `src`, `alt`,
+/// `title`, `width` and `height` are ignored, as are sizes [`length`]
+/// rejects.
+pub fn img(tag: &str) -> Option<Img<'_>> {
+	/// The attributes read, in the order of `values`.
+	const NAMES: [&str; 5] = ["src", "alt", "title", "width", "height"];
+	if is_closing(tag) || !tag_name(tag).eq_ignore_ascii_case("img") {
+		return None;
+	}
+	let body = &tag[1 + "img".len()..tag.len() - 1];
+	let body = body.strip_suffix('/').unwrap_or(body);
+	let mut values = [None; NAMES.len()];
+	for (name, value) in attributes(body) {
+		if let Some(i) = NAMES.iter().position(|n| n.eq_ignore_ascii_case(name)) {
+			values[i].get_or_insert(value);
+		}
+	}
+	let [src, alt, title, width, height] = values;
+	let src = decode(src?.trim_ascii());
+	if src.is_empty() {
+		return None;
+	}
+	Some(Img {
+		src,
+		alt: alt.map(decode).unwrap_or_default(),
+		title: title.map(decode),
+		size: ImageSize {
+			width:  width.and_then(|w| length(&decode(w))),
+			height: height.and_then(|h| length(&decode(h))),
+		},
+	})
+}
+
+/// The attributes of a tag's `body` (after its name, before its `>` and any
+/// self-closing `/`): each name and raw value (empty when it has none).
+fn attributes(body: &str) -> impl Iterator<Item = (&str, &str)> {
+	/// The first offset from `i` on that is not whitespace.
+	fn skip_space(b: &[u8], mut i: usize) -> usize {
+		while b.get(i).is_some_and(u8::is_ascii_whitespace) {
+			i += 1;
+		}
+		i
+	}
+	let b = body.as_bytes();
+	let mut at = 0;
+	std::iter::from_fn(move || {
+		at = skip_space(b, at);
+		while b.get(at) == Some(&b'/') {
+			at = skip_space(b, at + 1);
+		}
+		if at >= b.len() {
+			return None;
+		}
+		let start = at;
+		at += 1;
+		while b
+			.get(at)
+			.is_some_and(|&c| !c.is_ascii_whitespace() && !matches!(c, b'=' | b'/'))
+		{
+			at += 1;
+		}
+		let name = &body[start..at];
+		let eq = skip_space(b, at);
+		if b.get(eq) != Some(&b'=') {
+			return Some((name, ""));
+		}
+		at = skip_space(b, eq + 1);
+		let value = match b.get(at) {
+			Some(&q @ (b'"' | b'\'')) => {
+				let end = memchr::memchr(q, &b[at + 1..]).map_or(b.len(), |n| at + 1 + n);
+				let value = &body[at + 1..end];
+				at = (end + 1).min(b.len());
+				value
+			},
+			_ => {
+				let start = at;
+				while b.get(at).is_some_and(|c| !c.is_ascii_whitespace()) {
+					at += 1;
+				}
+				&body[start..at]
+			},
+		};
+		Some((name, value))
+	})
+}
+
+/// `s` with its character references decoded (borrowed when it has none).
+fn decode(s: &str) -> Cow<'_, str> {
+	if !s.contains('&') {
+		return Cow::Borrowed(s);
+	}
+	let mut out = String::with_capacity(s.len());
+	let mut rest = s;
+	while let Some(i) = rest.find('&') {
+		out.push_str(&rest[..i]);
+		match entity::decode(&rest[i..]) {
+			Some((text, len)) => {
+				out.push_str(&text);
+				rest = &rest[i + len..];
+			},
+			None => {
+				out.push('&');
+				rest = &rest[i + 1..];
+			},
+		}
+	}
+	out.push_str(rest);
+	Cow::Owned(out)
+}
+
+/// The CSS length `value` writes, surrounding whitespace aside: a number of
+/// digits with at most one `.`, then no unit (px), `px`, `%`, `vw`, `vh`,
+/// `ch` or `em` in any case. `None` for anything else (signs, exponents,
+/// `auto`, other units).
+pub fn length(value: &str) -> Option<Length> {
+	let v = value.trim_ascii();
+	let digits = v
+		.bytes()
+		.take_while(|&c| c.is_ascii_digit() || c == b'.')
+		.count();
+	let (number, suffix) = v.split_at(digits);
+	if !number.bytes().any(|c| c.is_ascii_digit()) {
+		return None;
+	}
+	let value: f32 = number.parse().ok()?;
+	if !value.is_finite() {
+		return None;
+	}
+	let unit = [
+		("", LengthUnit::Px),
+		("px", LengthUnit::Px),
+		("%", LengthUnit::Percent),
+		("vw", LengthUnit::Vw),
+		("vh", LengthUnit::Vh),
+		("ch", LengthUnit::Ch),
+		("em", LengthUnit::Em),
+	]
+	.into_iter()
+	.find_map(|(name, unit)| suffix.eq_ignore_ascii_case(name).then_some(unit))?;
+	Some(Length { value, unit })
+}
+
+/// Whether `text` (an HTML block's) is one or more `<img>` tags with a
+/// `src` ([`img`]) and nothing but whitespace around them.
+pub fn only_images(text: &str) -> bool {
+	let mut rest = text.trim_ascii_start();
+	if rest.is_empty() {
+		return false;
+	}
+	while !rest.is_empty() {
+		let Some(len) = tag_len(rest) else {
+			return false;
+		};
+		if img(&rest[..len]).is_none() {
+			return false;
+		}
+		rest = rest[len..].trim_ascii_start();
+	}
+	true
 }
 
 /// Whether the inline parser reads tag `name` as something other than raw

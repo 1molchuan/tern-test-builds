@@ -6,7 +6,7 @@ use std::{borrow::Cow, fmt::Write as _};
 
 use stencil_color::Rgba8;
 use stencil_markdown::{
-	Block, CalloutKind, Cell, HtmlToken, Inline, ListItem, Options, html_tokens, parse,
+	Block, CalloutKind, Cell, HtmlToken, Inline, Length, ListItem, Options, html_tokens, parse,
 };
 
 /// The blocks of `src`.
@@ -523,6 +523,86 @@ fn a_lone_tag_line_wraps_markdown_instead_of_swallowing_it() {
 	let html = "<picture>\n  <source srcset=\"a\">\n<img\n  src=\"b\">\n    text\n</picture>";
 	assert!(matches!(&blocks(html)[..], [Block::Html(raw)] if raw == html));
 	assert_eq!(render("a <file_path> b"), "a <html><file_path></html> b");
+}
+
+/// A tag image's `(src, alt, title, width, height)`, sizes as CSS text.
+fn tag_image<'a>(node: &'a Inline<'_>) -> (&'a str, &'a str, Option<&'a str>, String, String) {
+	let Inline::Image { src, alt, title, size, tag: Some(_) } = node else {
+		panic!("expected an <img> tag image, got {node:?}");
+	};
+	let css = |len: Option<Length>| {
+		len.map_or_else(String::new, |l| format!("{}{}", l.value, l.unit.suffix()))
+	};
+	(&**src, &**alt, title.as_deref(), css(size.width), css(size.height))
+}
+
+#[test]
+fn img_tags_are_images_sized_by_css_lengths() {
+	let doc = blocks(
+		"Look:\n\n<img src=\"shot.png\" alt=\"Shot\" width=\"50%\">\n\nand <img src='a.png' \
+		 height=40px> inline",
+	);
+	let [Block::Paragraph(look), Block::Paragraph(shot), Block::Paragraph(prose)] = &doc[..] else {
+		panic!("{doc:?}");
+	};
+	assert_eq!(flat(look), "Look:");
+	let [img] = &shot[..] else { panic!("{shot:?}") };
+	assert_eq!(tag_image(img), ("shot.png", "Shot", None, "50%".into(), String::new()));
+	let [and, img, rest] = &prose[..] else {
+		panic!("{prose:?}")
+	};
+	assert_eq!((and, rest), (&text("and "), &text(" inline")));
+	assert_eq!(tag_image(img), ("a.png", "", None, String::new(), "40px".into()));
+
+	// A block of several tags is a paragraph of them, in order.
+	let doc = blocks("<img src=a.png>\n  <IMG SRC=\"b.png\" />");
+	let [Block::Paragraph(imgs)] = &doc[..] else {
+		panic!("{doc:?}")
+	};
+	let srcs: Vec<&str> = imgs
+		.iter()
+		.filter(|n| !matches!(n, Inline::SoftBreak))
+		.map(|n| tag_image(n).0)
+		.collect();
+	assert_eq!(srcs, ["a.png", "b.png"]);
+
+	// Any case and order, every quoting, entities decoded, the first of a
+	// name winning, other attributes ignored.
+	let nodes = inlines(
+		"x <img Title='T &quot;q&quot;' class=pic WIDTH=12.5em height=\"3Ch\" alt=\"A &amp; B\" \
+		 src=x.png?a=1&amp;b=2 src=other.png>",
+	);
+	assert_eq!(
+		tag_image(&nodes[1]),
+		("x.png?a=1&b=2", "A & B", Some("T \"q\""), "12.5em".into(), "3ch".into())
+	);
+	let nodes = inlines("x <img src=a.png width=20 height=10vh>");
+	let (.., width, height) = tag_image(&nodes[1]);
+	assert_eq!((width.as_str(), height.as_str()), ("20px", "10vh"));
+
+	// Sizes CSS does not take leave the natural size.
+	for bad in ["auto", "-5", "+5", "1e3", "NaN", "5pt", "", "1.2.3", "px"] {
+		let src = format!("x <img src=a.png width=\"{bad}\" height=\"{bad}\">");
+		let nodes = inlines(&src);
+		let (.., width, height) = tag_image(&nodes[1]);
+		assert_eq!((width.as_str(), height.as_str()), ("", ""), "{bad:?}");
+	}
+
+	// Without a src, or mixed with other markup, it stays raw HTML.
+	assert_eq!(
+		render("a <img alt=x> <img src=\"\"> b"),
+		"a <html><img alt=x></html> <html><img src=\"\"></html> b"
+	);
+	let wrapped = "<p align=\"center\"><img src=a.png></p>";
+	assert!(matches!(&blocks(wrapped)[..], [Block::Html(raw)] if raw == wrapped));
+	assert!(matches!(&blocks("<div>x</div>")[..], [Block::Html(raw)] if raw == "<div>x</div>"));
+	assert!(matches!(&blocks("<img>")[..], [Block::Html(raw)] if raw == "<img>"));
+	assert!(matches!(&blocks("<img src=a.png>\ntext")[..], [
+		Block::Paragraph(_),
+		Block::Paragraph(_)
+	]));
+	// A closing tag is no image.
+	assert_eq!(render("a </img> b"), "a <html></img></html> b");
 }
 
 #[test]

@@ -1509,6 +1509,20 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 				Block::Code { lang: "", text, closed: true }
 			},
 			Kind::Html { lines, .. } => {
+				let img = |line: &Line<'_>| {
+					let text = line.text.trim_ascii_start().as_bytes();
+					text.len() > 4 && text[..4].eq_ignore_ascii_case(b"<img")
+				};
+				if lines.first().is_some_and(img)
+					&& tag::only_images(content::join(self.src, lines).as_str())
+				{
+					// A paragraph of the images, each tag one image atom.
+					let lines: Vec<Line<'a>> = lines
+						.iter()
+						.map(|line| Line { pad: "", text: line.text.trim_ascii_start(), nl: line.nl })
+						.collect();
+					return self.paragraph(&lines, m);
+				}
 				if let Some(body) = self.body(lines) {
 					m.atom(BlockKind::Html, body, AtomKind::Html);
 				}

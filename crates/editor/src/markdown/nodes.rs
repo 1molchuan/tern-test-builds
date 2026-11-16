@@ -48,9 +48,12 @@ use std::{
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_highlight::{Fill, Grammar, Job, Token};
 use stencil_icons::Icon;
-use stencil_markdown::edit::{
-	Attrs, Image, Node, NodeType,
-	view::{DocView, Highlight, NodeView, NodeViews},
+use stencil_markdown::{
+	ImageSize,
+	edit::{
+		Attrs, Image, Node, NodeType,
+		view::{DocView, Highlight, NodeView, NodeViews},
+	},
 };
 use stencil_markdown_view::{Builder, Hooks, is_embed};
 use stencil_thread::Wake;
@@ -548,7 +551,9 @@ impl<A: HasUi> NodeViews<A> for KitNodeViews<'_, A> {
 				Drawn::Math(Arc::clone(tex)),
 			),
 			(NodeType::Image, Attrs::Image(img)) => (
-				self.build(ui, |b, holder| b.image(holder, &img.alt, &img.src, img.title.as_deref())),
+				self.build(ui, |b, holder| {
+					b.image(holder, &img.alt, &img.src, img.title.as_deref(), ImageSize::default())
+				}),
 				Drawn::Image(Arc::clone(img)),
 			),
 			(NodeType::CodeBlock, _) => {

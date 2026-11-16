@@ -12,6 +12,7 @@ use crate::{
 	Block, BlockKind, BlockSpan, Cell, Definitions, Inline, Options, SourceMap,
 	edit::model::{Attrs, Fence, Fragment, Image, Mark, MarkSet, MarkType, Node, NodeType},
 	parse_mapped,
+	tag::HtmlBlock,
 };
 
 /// How the editor parses: as CommonMark, but keeping the spaces that end a
@@ -465,6 +466,9 @@ impl<'s> Builder<'s> {
 						Fragment::empty(),
 						MarkSet::none(),
 					)
+				} else if image_block(content, &source) {
+					self.anchor(Anchor::Leaf(leaf));
+					html_block(&source)
 				} else {
 					self.anchor(Anchor::Leaf(leaf));
 					textblock(NodeType::Paragraph, Attrs::None, content).with_source(source)
@@ -479,15 +483,7 @@ impl<'s> Builder<'s> {
 				Fragment::empty(),
 				MarkSet::none(),
 			),
-			Block::Html(html) => {
-				let html = html.trim_end_matches(['\n', '\r']);
-				let content = if html.is_empty() {
-					Fragment::empty()
-				} else {
-					Fragment::from_node(Node::text_node(html, MarkSet::none()))
-				};
-				NodeType::HtmlBlock.create(None, content, MarkSet::none())
-			},
+			Block::Html(html) => html_block(html),
 			Block::Rule => {
 				let ch = self.src[span.clone()]
 					.trim_start()
@@ -920,6 +916,30 @@ fn row_cells(row: &str) -> Vec<&str> {
 	cells
 }
 
+/// An HTML block of `html` (its trailing line endings dropped).
+fn html_block(html: &str) -> Node {
+	let html = html.trim_end_matches(['\n', '\r']);
+	let content = if html.is_empty() {
+		Fragment::empty()
+	} else {
+		Fragment::from_node(Node::text_node(html, MarkSet::none()))
+	};
+	NodeType::HtmlBlock.create(None, content, MarkSet::none())
+}
+
+/// Whether a paragraph of `content` written as `source` is an HTML block of
+/// `<img>` tags (which the parser reads as a paragraph of their images): the
+/// editor keeps it the HTML block it is written as.
+fn image_block(content: &[Inline<'_>], source: &str) -> bool {
+	let first = source.lines().next().unwrap_or_default();
+	HtmlBlock::start(first.trim_start_matches([' ', '\t'])).is_some()
+		&& content.iter().all(|node| match node {
+			Inline::Image { tag: Some(_), .. } | Inline::SoftBreak | Inline::Break => true,
+			Inline::Text(text) => text.trim_ascii().is_empty(),
+			_ => false,
+		})
+}
+
 /// A textblock of `kind` holding `content`.
 fn textblock(kind: NodeType, attrs: Attrs, content: &[Inline<'_>]) -> Node {
 	let mut nodes = Vec::new();
@@ -950,7 +970,12 @@ fn inlines(content: &[Inline<'_>], marks: &MarkSet, out: &mut Vec<Node>) {
 				let marks = Mark::link(href, title.as_deref()).add_to_set(marks);
 				inlines(content, &marks, out);
 			},
-			Inline::Image { alt, src, title } => out.push(leaf(
+			// An `<img>` tag stays raw HTML, so editing never rewrites it.
+			Inline::Image { tag: Some(html), .. } | Inline::Html(html) => {
+				let marks = Mark::new(MarkType::Html).add_to_set(marks);
+				out.push(Node::text_node(&**html, marks));
+			},
+			Inline::Image { alt, src, title, tag: None, .. } => out.push(leaf(
 				NodeType::Image,
 				Attrs::Image(Arc::new(Image {
 					src:   src.to_string(),
@@ -967,10 +992,6 @@ fn inlines(content: &[Inline<'_>], marks: &MarkSet, out: &mut Vec<Node>) {
 			},
 			Inline::Math { tex, .. } => {
 				out.push(leaf(NodeType::InlineMath, Attrs::Tex(Arc::from(&**tex))));
-			},
-			Inline::Html(html) => {
-				let marks = Mark::new(MarkType::Html).add_to_set(marks);
-				out.push(Node::text_node(&**html, marks));
 			},
 		}
 	}

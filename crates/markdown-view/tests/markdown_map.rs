@@ -70,7 +70,8 @@ fn sources() -> Vec<(String, String)> {
 	out.push((
 		"corpus".into(),
 		"# T\n\n- [ ] a *b* `c\nd`\n- [x] ![i](x.png) &amp; \\*\n\n| a | b \\| c |\n|-|-|\n| high | \
-		 $x$ |\n\n```\n\tcode\r\nmore\n```\n\n> quote  \n> break <br> #fff <b>x</b>\n"
+		 $x$ |\n\n```\n\tcode\r\nmore\n```\n\n> quote  \n> break <br> #fff <b>x</b>\n\n<img \
+		 src=\"a.png\">\n  <img src=b.png width=\"50%\">\n\nsee <img src='c.png' height=2em> here\n"
 			.into(),
 	));
 	out
@@ -235,6 +236,54 @@ fn images_without_a_host_or_pixels_show_their_alt_text() {
 	assert!(ui.has_class(imgs[0], "loading") && !ui.has_class(imgs[0], "framed"));
 	assert_eq!(ui.text_content(imgs[1]), "Logo");
 	assert!(ui.has_class(imgs[1], "missing"));
+}
+
+/// `<img>` tags size their frames as CSS lengths: a percent width of the
+/// column, a percent height of the window, the other axis by the picture's
+/// ratio, both a box; without a size, the natural size.
+#[test]
+fn img_tags_size_their_frames_as_css_lengths() {
+	let (mut app, root) = app();
+	let hooks = Hooks::<App> {
+		on_image: Some(Rc::new(|_, _| Picture::Loading { size: Some([400.0, 200.0]) })),
+		..Hooks::default()
+	};
+	let src = "<img src=\"a.png\" width=\"50%\">\n\n<img src=b.png height=40px> <img src=c.png \
+	           width=100 height=100> <img src=d.png height=\"10%\"> <img src=e.png width=10vw> \
+	           <img src=f.png width=auto height=-3>\n";
+	let doc = stencil_markdown::parse(src, &Options::default());
+	let mut highlights = Vec::new();
+	Builder::new(&mut app.ui, &hooks, &mut highlights).build(root, &doc);
+	app.ui.update(0.0);
+	let ui = &mut app.ui;
+	let imgs = q(ui, ".md-img");
+	assert_eq!(imgs.len(), 6);
+	let frames: Vec<[f32; 2]> = imgs
+		.iter()
+		.map(|&img| {
+			let frame = ui.children(img)[0];
+			let r = ui.rect(frame);
+			[r.w, r.h]
+		})
+		.collect();
+	let frame = |i: usize| frames[i];
+	let close = |got: [f32; 2], want: [f32; 2]| {
+		assert!(
+			(got[0] - want[0]).abs() < 0.5 && (got[1] - want[1]).abs() < 0.5,
+			"{got:?} vs {want:?}"
+		);
+	};
+	let paragraph = ui.children(root)[0];
+	let column = ui.rect(paragraph).w;
+	close(frame(0), [column / 2.0, column / 4.0]);
+	close(frame(1), [80.0, 40.0]);
+	close(frame(2), [100.0, 100.0]);
+	// 10% of the 600px window's height.
+	close(frame(3), [120.0, 60.0]);
+	close(frame(4), [80.0, 40.0]);
+	// Invalid sizes leave the natural size, never wider than the column.
+	let natural = column.min(400.0);
+	close(frame(5), [natural, natural / 2.0]);
 }
 
 /// Presses `key` on the focused node.

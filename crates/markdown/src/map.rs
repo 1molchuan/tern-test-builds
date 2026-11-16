@@ -189,9 +189,9 @@ pub enum RunKind {
 pub enum AtomKind {
 	/// Inline or display math.
 	Math,
-	/// An image.
+	/// An image: `![…](…)`, or an `<img>` tag (its source starts with `<`).
 	Image,
-	/// Raw HTML (inline or a block).
+	/// Raw HTML (inline or a block), but for `<img>` tags.
 	Html,
 	/// A hex color swatch.
 	Swatch,

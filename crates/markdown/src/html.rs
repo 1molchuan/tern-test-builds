@@ -4,11 +4,12 @@
 //! semantic HTML, so pasting into mail or a document keeps headings,
 //! emphasis, lists, links, tables and code. Math keeps its TeX (in a `code`
 //! element with the delimiters), diagrams their source; raw HTML stays
-//! escaped text, as the views show it.
+//! escaped text, as the views show it, but for `<img>` tags, which are images
+//! (their `width` / `height` kept).
 
 use std::fmt::Write as _;
 
-use crate::{Align, Block, Cell, Inline, Options, parse};
+use crate::{Align, Block, Cell, Inline, LengthUnit, Options, parse};
 
 /// The HTML rendering of Markdown `src`.
 pub fn render(src: &str) -> String {
@@ -194,7 +195,7 @@ fn inlines(out: &mut String, nodes: &[Inline]) {
 				inlines(out, content);
 				out.push_str("</a>");
 			},
-			Inline::Image { alt, src, title } => {
+			Inline::Image { alt, src, title, size, .. } => {
 				out.push_str("<img src=\"");
 				esc(out, src);
 				out.push_str("\" alt=\"");
@@ -204,6 +205,17 @@ fn inlines(out: &mut String, nodes: &[Inline]) {
 					out.push_str(" title=\"");
 					esc(out, t);
 					out.push('"');
+				}
+				// A px length as a bare number (HTML's own form), any other
+				// with its CSS unit.
+				for (name, len) in [("width", size.width), ("height", size.height)] {
+					if let Some(len) = len {
+						let _ = write!(out, " {name}=\"{}", len.value);
+						if len.unit != LengthUnit::Px {
+							out.push_str(len.unit.suffix());
+						}
+						out.push('"');
+					}
 				}
 				out.push('>');
 			},
@@ -247,5 +259,14 @@ mod tests {
 			"<table><thead><tr><th style=\"text-align:right\">a</th></tr></thead><tbody><tr><td \
 			 style=\"text-align:right\">1</td></tr></tbody></table>"
 		);
+	}
+
+	#[test]
+	fn img_tags_copy_as_images_with_their_size() {
+		assert_eq!(
+			render("<img src=\"a.png\" alt=\"A\" width=\"50%\" HEIGHT=40px>"),
+			"<p><img src=\"a.png\" alt=\"A\" width=\"50%\" height=\"40\"></p>"
+		);
+		assert_eq!(render("a <img src=b.png width=x> c"), "<p>a <img src=\"b.png\" alt=\"\"> c</p>");
 	}
 }

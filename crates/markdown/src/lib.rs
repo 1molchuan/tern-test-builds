@@ -40,8 +40,13 @@
 //! Copying: [`html::render`] turns Markdown into the semantic HTML a rich
 //! clipboard carries; [`tsv::table`] a table into tab-separated values.
 //!
-//! Raw HTML is never interpreted: views show its source, colored by the
-//! pieces [`html_tokens`] splits it into.
+//! Raw HTML is never interpreted, with one exception: an `<img>` tag with a
+//! `src` is an [`Inline::Image`] (attributes in any case and order, values
+//! quoted or not, entities decoded; `width` / `height` CSS lengths become its
+//! [`ImageSize`]), and an HTML block of nothing but such tags is a paragraph
+//! of those images. The tag's bytes map to the image atom, as `![…](…)` does.
+//! Any other HTML stays its source in the views, colored by the pieces
+//! [`html_tokens`] splits it into.
 //!
 //! Editing (feature `editor`): `edit` is the rich Markdown editor — an
 //! immutable document tree of blocks and marked inline content over this
@@ -207,7 +212,9 @@ pub enum Block<'a> {
 		/// `\begin` / `\end`).
 		tex: Cow<'a, str>,
 	},
-	/// Raw HTML block, shown as literal text (never interpreted).
+	/// Raw HTML block, shown as literal text (never interpreted). A block of
+	/// nothing but `<img>` tags is a [`Block::Paragraph`] of their images
+	/// instead.
 	Html(Cow<'a, str>),
 	/// Thematic break (`---`, `***`, `___`, or three or more of `─ ━ ═ = – —`
 	/// alone on a line).
@@ -367,14 +374,22 @@ pub enum Inline<'a> {
 		/// a browser).
 		internal: bool,
 	},
-	/// Image `![alt](src "title")` (or a reference image).
+	/// Image `![alt](src "title")` (or a reference image), or an HTML
+	/// `<img src="…">` tag: inline, or an HTML block of nothing but such tags,
+	/// which is a paragraph of them.
 	Image {
-		/// Alt text (the plain text of the description).
+		/// Alt text (the plain text of the description, a tag's `alt`).
 		alt:   Cow<'a, str>,
-		/// Source.
+		/// Source (a tag's `src`, entities decoded).
 		src:   Cow<'a, str>,
 		/// Title, when given.
 		title: Option<Cow<'a, str>>,
+		/// The display size a tag's `width` / `height` ask for (natural for
+		/// `![…](…)`).
+		size:  ImageSize,
+		/// The `<img>` tag as written, when the image is one: editors keep
+		/// it as raw HTML, so its bytes are never rewritten.
+		tag:   Option<Cow<'a, str>>,
 	},
 	/// `**strong**` / `__strong__`.
 	Strong(Vec<Self>),
@@ -389,8 +404,71 @@ pub enum Inline<'a> {
 		/// Display style (`$$` / `\[`).
 		display: bool,
 	},
-	/// Raw inline HTML tag or comment, shown as literal text.
+	/// Raw inline HTML tag or comment, shown as literal text (an `<img>` tag
+	/// with a `src` is an [`Self::Image`] instead).
 	Html(Cow<'a, str>),
+}
+
+/// The display size an `<img>` tag asks for. An axis without a length
+/// follows the picture's aspect ratio; both given, the picture fits inside
+/// that box keeping its ratio; neither, it shows at its natural size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImageSize {
+	/// The `width` attribute, when a valid length.
+	pub width:  Option<Length>,
+	/// The `height` attribute, when a valid length.
+	pub height: Option<Length>,
+}
+
+impl ImageSize {
+	/// Whether neither axis is given (the picture's natural size).
+	pub const fn is_natural(self) -> bool {
+		self.width.is_none() && self.height.is_none()
+	}
+}
+
+/// A CSS length an `<img>` tag's `width` / `height` gives: a unitless
+/// number or `px`, `%`, `vw`, `vh`, `ch` or `em` (units in any case).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Length {
+	/// The magnitude: finite, never negative.
+	pub value: f32,
+	/// Its unit.
+	pub unit:  LengthUnit,
+}
+
+// `value` is never NaN, so equality is reflexive.
+impl Eq for Length {}
+
+/// The unit of a [`Length`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LengthUnit {
+	/// CSS px (a unitless number too).
+	Px,
+	/// Percent of the column (as a width; views read a height's as `vh`).
+	Percent,
+	/// Percent of the window's width.
+	Vw,
+	/// Percent of the window's height.
+	Vh,
+	/// Character cells.
+	Ch,
+	/// The font size.
+	Em,
+}
+
+impl LengthUnit {
+	/// The unit as CSS writes it.
+	pub const fn suffix(self) -> &'static str {
+		match self {
+			Self::Px => "px",
+			Self::Percent => "%",
+			Self::Vw => "vw",
+			Self::Vh => "vh",
+			Self::Ch => "ch",
+			Self::Em => "em",
+		}
+	}
 }
 
 /// Parses markdown source into a typed [`Document`].

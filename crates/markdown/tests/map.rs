@@ -46,6 +46,9 @@ const CORPUS: &[&str] = &[
 	"1. item\n\n   ```diff\n   - a\n\n   + b\n      ```\n\nafter\n\n- x\n",
 	"- a\n  - b\n\n    ```diff\n         ```\n    - c\n\n    + d\n    ```\n\npara\n\n- e\n",
 	"1. x\n\n   ```\n   code\n\n   more\n```\n\n- a\n\n  b\n",
+	// `<img>` tags: inline, and a block of them that is a paragraph.
+	"see <img src='a.png' height=2em> and <img alt=x>\n\n<img src=\"b.png\" width=\"50%\">\n  <IMG \
+	 SRC=c.png />\n\n> <img src=d.png\n> alt=\"multi line\">\n",
 ];
 
 /// Every fixture's source and options.

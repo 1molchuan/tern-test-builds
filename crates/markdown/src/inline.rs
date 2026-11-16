@@ -16,7 +16,7 @@ use std::{borrow::Cow, cell::OnceCell, ops::Range};
 use stencil_color::Rgba8;
 
 use crate::{
-	Inline, MAX_DEPTH, Options,
+	ImageSize, Inline, MAX_DEPTH, Options,
 	content::{Content, TextRuns},
 	entity, is_artifact_path,
 	link::{self, Refs, Target},
@@ -724,7 +724,7 @@ impl<'s, 'a> Scanner<'s, 'a> {
 	}
 
 	/// `<`: autolink, raw HTML (with omp's `<br>` / `<code>` / `<span>`
-	/// normalizations), or a literal `<`.
+	/// normalizations, and `<img>` tags as images), or a literal `<`.
 	fn angle(&mut self, pos: usize) -> usize {
 		if let Some(end) = self.autolink(pos) {
 			return end;
@@ -774,6 +774,13 @@ impl<'s, 'a> Scanner<'s, 'a> {
 			return self.emit(pos, after, Entry::Node(code(text)), hint);
 		}
 		let raw = self.content.cow(pos..end);
+		if name.eq_ignore_ascii_case("img")
+			&& let Some(img) = tag_img(&raw)
+		{
+			let tag::Img { src, alt, title, size } = img;
+			let node = Inline::Image { alt, src, title, size, tag: Some(raw) };
+			return self.emit(pos, end, Entry::Node(node), Hint::Atom(AtomKind::Image));
+		}
 		self.emit(pos, end, Entry::Node(Inline::Html(raw)), Hint::Atom(AtomKind::Html))
 	}
 
@@ -1370,6 +1377,14 @@ impl Emit<'_> {
 	}
 }
 
+/// What the `<img>` tag `raw` shows ([`tag::img`]).
+fn tag_img<'a>(raw: &Cow<'a, str>) -> Option<tag::Img<'a>> {
+	match raw {
+		Cow::Borrowed(s) => tag::img(*s),
+		Cow::Owned(s) => tag::img(s).map(tag::Img::into_owned),
+	}
+}
+
 /// A code span node for `text`.
 fn code(text: Cow<'_, str>) -> Inline<'_> {
 	let path = is_artifact_path(&text);
@@ -1435,8 +1450,12 @@ impl<'a> Tree<'a> {
 			Frame::Emph(Emph::Em) => Inline::Em(children),
 			Frame::Emph(Emph::Strong) => Inline::Strong(children),
 			Frame::Emph(Emph::Del) => Inline::Del(children),
-			Frame::Image(Target { href, title }) => {
-				Inline::Image { alt: plain(&children), src: href, title }
+			Frame::Image(Target { href, title }) => Inline::Image {
+				alt: plain(&children),
+				src: href,
+				title,
+				size: ImageSize::default(),
+				tag: None,
 			},
 			Frame::Link(Target { href, title }) => {
 				self.links -= 1;

@@ -385,6 +385,14 @@ absolute path, `file://`, `~/`), a `data:` URI or an `http(s)` address is read a
 and shows in place at its natural size, never wider than the column (a file on another host is read through
 that host). A source Tern cannot read keeps the chip — an image icon and the alt text, titled with the source.
 
+An HTML `<img src="…" alt="…" title="…" width="…" height="…">` tag is an image too, inline in prose or as a
+block of nothing but such tags (a paragraph of them); attributes go in any case and order, quoted or not,
+with entities decoded. `width` and `height` are CSS lengths: a number or `px`, `%` (of the column for a
+width, of the window for a height), `vw`, `vh`, `ch` or `em`; anything else is ignored. One gives that size,
+the other axis following the picture's ratio; both, a box the picture fits inside keeping its ratio; never
+wider than the column. A tag without a `src`, or mixed with other markup (`<p align="center"><img …></p>`),
+stays literal text. Find and copy see the tag as written; copied as HTML it is an `img` keeping its size.
+
 **Build it:** `tern.ui.md(text)` (see [UI Builders](../reference/ui.md#text-and-code)), or
 `tern.ui.node("md", { text = src, stream = true })`.
 
@@ -398,7 +406,7 @@ that host). A source Tern cannot read keeps the chip — an image icon and the a
 
 | Feature | Syntax | Draws |
 | --- | --- | --- |
-| CommonMark | headings, paragraphs, emphasis, links, images, lists, quotes, rules, code | The usual elements. Raw HTML stays literal text (blocks as `div.md-html`) |
+| CommonMark | headings, paragraphs, emphasis, links, images, lists, quotes, rules, code | The usual elements. Raw HTML stays literal text (blocks as `div.md-html`), but for `<img>` tags, which are images (see Images above) |
 | Headings 5 and 6 | `#####`, `######` | `h4.h5`, `h4.h6` (there is no `h5`/`h6`) |
 | Line breaks | every line ending inside a paragraph, as omp draws Markdown in a terminal (CommonMark would join the lines); two spaces or `\` at line end too | `span.br` |
 | GFM tables | pipes, `:---:` alignment | `div.tbl > table > thead + tbody`; alignment as inline `text-align` |

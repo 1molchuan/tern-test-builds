@@ -180,7 +180,11 @@ fn anchors_match(name: &str, src: &str) {
 					NodeType::CodeBlock => {
 						matches!(kind, crate::BlockKind::Code { .. } | crate::BlockKind::Mermaid)
 					},
-					NodeType::HtmlBlock => matches!(kind, crate::BlockKind::Html),
+					// A block of `<img>` tags maps as the paragraph of images it
+					// reads as.
+					NodeType::HtmlBlock => {
+						matches!(kind, crate::BlockKind::Html | crate::BlockKind::Paragraph)
+					},
 					_ => false,
 				};
 				assert!(ok, "{name}: {node:?} anchored at {kind:?}");
@@ -226,6 +230,7 @@ fn anchors_follow_the_textblocks() {
 		"- a\n\n  \n\n- b",
 		"- a\n\n  \n\n  \n\n- b\n  > \n- c",
 		"| a | b |\n| - | - |\n| 1 |",
+		"<img src=\"a.png\">\n<img src=b.png>\n\nand <img src=c.png> inline",
 	] {
 		anchors_match(src, src);
 	}
@@ -751,6 +756,14 @@ fn math_and_html() {
 	same("<div>\nhi\n</div>", &doc_![html_block("<div>\nhi\n</div>")]);
 	// Inline HTML is html-marked text, written back as is.
 	same("a <b x=\"*\">**c**", &doc_![p!["a ", html("<b x=\"*\">"), strong!["c"]]]);
+	// `<img>` tags (images in the views) stay the HTML they are written as.
+	let tags = "<img src=\"a.png\" width=\"50%\">\n<IMG SRC=b.png />";
+	same(tags, &doc_![html_block(tags)]);
+	same("a <img src='c.png' height=40px> b", &doc_![p![
+		"a ",
+		html("<img src='c.png' height=40px>"),
+		" b"
+	]]);
 }
 
 #[test]

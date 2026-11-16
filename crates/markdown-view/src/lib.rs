@@ -40,12 +40,17 @@
 //!   kit does no I/O): a ready image is painted into `img.md-img-frame` at its
 //!   natural size (never wider than the column), one still loading holds its
 //!   size (when known) in a calm placeholder frame, and one without a host,
-//!   unknown size or failing shows a chip: an image icon and the alt text.
-//!   [`Images::refresh`] fills in what arrived later, in place. Raster images
-//!   use the host's uploads; SVGs retain vector commands at every scale.
-//! - Raw HTML stays literal source text, its markup colored by the `.tk-*`
-//!   classes ([`stencil_markdown::html_tokens`]): blocks are `div.md-html`,
-//!   inline tags and comments `span.md-ihtml`.
+//!   unknown size or failing shows a chip: an image icon and the alt text. An
+//!   HTML `<img>` tag is an image too; its `width` / `height`
+//!   ([`stencil_markdown::ImageSize`]) size the frame as CSS lengths (a percent
+//!   width of the column, a percent height of the window), the other axis
+//!   following the picture's ratio, both a box the picture fits inside keeping
+//!   it, still never wider than the column. [`Images::refresh`] fills in what
+//!   arrived later, in place. Raster images use the host's uploads; SVGs retain
+//!   vector commands at every scale.
+//! - Other raw HTML stays literal source text, its markup colored by the
+//!   `.tk-*` classes ([`stencil_markdown::html_tokens`]): blocks are
+//!   `div.md-html`, inline tags and comments `span.md-ihtml`.
 //! - Prose text is a text node unless [`MarkdownView::on_prose`] draws it.
 //! - Math: `span.math` (`.display` for display spans) or `div.math-display`
 //!   around an `svg` typeset by [`stencil_math::render`], painted in
@@ -93,8 +98,8 @@ use stencil_highlight::{self as highlight, Grammar};
 use stencil_icons::{Icon, IconSet};
 use stencil_kit::{Button, ButtonHandle, decorative_icon, lazy_box};
 use stencil_markdown::{
-	Align, Block, CalloutKind, Cell, Definitions, Document, Inline, ListItem, Options, RunKind,
-	SourceMap, mermaid_kind,
+	Align, Block, CalloutKind, Cell, Definitions, Document, ImageSize, Inline, LengthUnit, ListItem,
+	Options, RunKind, SourceMap, mermaid_kind,
 };
 use stencil_math::{Paint, Style};
 use stencil_ui::{
@@ -470,6 +475,8 @@ struct Slot {
 	src:   Rc<str>,
 	/// Its alt text (the chip's label).
 	alt:   Rc<str>,
+	/// The size its `<img>` tag asks for.
+	size:  ImageSize,
 	/// The painted frame, once one is mounted.
 	frame: Option<NodeId>,
 }
@@ -522,6 +529,7 @@ fn show<A: 'static>(ui: &mut Ui<A>, slot: &mut Slot, picture: Picture) {
 		if slot.frame.take().is_some() || ui.children(slot.el).is_empty() {
 			ui.clear_children(slot.el);
 			ui.toggle_class(slot.el, "framed", false);
+			ui.set_style(slot.el, InlineStyle::new());
 			let svg = decorative_icon(ui, Icon::Image, slot.el);
 			ui.add_class(svg, "ico");
 			let label = ui.create(Tag::Span);
@@ -542,20 +550,73 @@ fn show<A: 'static>(ui: &mut Ui<A>, slot: &mut Slot, picture: Picture) {
 		ui.add_class(frame, "md-img-frame");
 		ui.set_attr(frame, "aria-hidden", "true");
 		ui.append(slot.el, frame);
+		if !slot.size.is_natural() {
+			let (el_style, frame_style) = size_styles(slot.size);
+			ui.set_style(slot.el, el_style);
+			ui.set_style(frame, frame_style);
+		}
 		slot.frame = Some(frame);
 		frame
 	};
 	ui.set_intrinsic(frame, Some(size));
+	// A requested size may give the frame another ratio: the picture fits
+	// inside it.
+	let fit = (!slot.size.is_natural()).then_some(size);
 	match picture {
-		Picture::Ready { key, .. } => ui.set_painted(frame, FramePaint::Raster(key)),
-		Picture::Vector { svg } => ui.set_painted(frame, FramePaint::Vector(svg)),
+		Picture::Ready { key, .. } => {
+			ui.set_painted(frame, FramePaint { art: Art::Raster(key), fit })
+		},
+		Picture::Vector { svg } => ui.set_painted(frame, FramePaint { art: Art::Vector(svg), fit }),
 		Picture::Loading { .. } | Picture::Missing => ui.clear_painted(frame),
+	}
+}
+
+/// The inline styles of an image slot (`span.md-img`) and its frame for
+/// the size an `<img>` tag asks for: the width on the slot (a percent is of
+/// the column), the frame filling it; the height on the frame; the other
+/// axis follows the picture's ratio, and the picture is fitted inside the
+/// frame (`object-fit: contain`) as `max-width` or both lengths may give it
+/// another ratio.
+fn size_styles(size: ImageSize) -> (InlineStyle, InlineStyle) {
+	let mut el = InlineStyle::new();
+	let mut frame = InlineStyle::new().with_text(P::ObjectFit, "contain");
+	if let Some(width) = size.width {
+		el = el.with(P::Width, Value::Length(css_length(width, false)));
+		frame = frame.with(P::Width, Value::Length(Length::Percent(100.0)));
+	}
+	if let Some(height) = size.height {
+		frame = frame.with(P::Height, Value::Length(css_length(height, true)));
+	}
+	(el, frame)
+}
+
+/// The CSS length of an `<img>` tag's `len`: a percent `height` is of the
+/// window's height (`vh`), as a column has no height to take one of.
+const fn css_length(len: stencil_markdown::Length, height: bool) -> Length {
+	let v = len.value;
+	match len.unit {
+		LengthUnit::Px => Length::Px(v),
+		LengthUnit::Percent if height => Length::Vh(v),
+		LengthUnit::Percent => Length::Percent(v),
+		LengthUnit::Vw => Length::Vw(v),
+		LengthUnit::Vh => Length::Vh(v),
+		LengthUnit::Ch => Length::Ch(v),
+		LengthUnit::Em => Length::Em(v),
 	}
 }
 
 /// An image slot frame's content, drawn over its content box with rounded
 /// corners (inside the border box, so the default ink holds).
-enum FramePaint {
+struct FramePaint {
+	/// What it draws.
+	art: Art,
+	/// The picture's natural size when it is fitted inside the frame
+	/// (`object-fit: contain`) instead of filling it.
+	fit: Option<[f32; 2]>,
+}
+
+/// What an image slot frame draws.
+enum Art {
 	/// An upload the host owns.
 	Raster(ImageKey),
 	/// A parsed vector image.
@@ -565,16 +626,18 @@ enum FramePaint {
 impl Painted for FramePaint {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
 		let radii = gfx::Radii::all(IMAGE_RADIUS * cx.style.zoom());
-		match self {
-			Self::Raster(key) => {
+		let rect = self
+			.fit
+			.map_or(cx.content, |natural| cx.object_rect(natural));
+		match &self.art {
+			Art::Raster(key) => {
 				if let Some(image) = cx.image(*key) {
-					cx.scene
-						.image(cx.content, radii, image, 1.0, cx.image_sampling());
+					cx.scene.image(rect, radii, image, 1.0, cx.image_sampling());
 				}
 			},
-			Self::Vector(svg) => {
-				cx.scene.push_clip(cx.content, radii);
-				svg.draw(cx.scene, cx.content, None);
+			Art::Vector(svg) => {
+				cx.scene.push_clip(rect, radii);
+				svg.draw(cx.scene, rect, None);
 				cx.scene.pop_clip();
 			},
 		}
@@ -1899,9 +1962,16 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			});
 	}
 
-	/// `span.md-img[role=img]` for an image, filled as the host has it (see
-	/// the module docs).
-	pub fn image(&mut self, parent: NodeId, alt: &str, src: &str, title: Option<&str>) -> NodeId {
+	/// `span.md-img[role=img]` for an image, filled as the host has it and
+	/// sized as `size` asks (see the module docs).
+	pub fn image(
+		&mut self,
+		parent: NodeId,
+		alt: &str,
+		src: &str,
+		title: Option<&str>,
+		size: ImageSize,
+	) -> NodeId {
 		let el = self.el(parent, Tag::Span, &["md-img"]);
 		self.ui.set_attr(el, "role", "img");
 		let name = if alt.is_empty() { file_name(src) } else { alt };
@@ -1913,6 +1983,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			el,
 			src: Rc::from(src),
 			alt: Rc::from(if alt.is_empty() { src } else { alt }),
+			size,
 			frame: None,
 		};
 		let picture = match &self.hooks.on_image {
@@ -2069,8 +2140,8 @@ impl<'b, A: HasUi> Builder<'b, A> {
 						.set_attr(link, "title", link_title(title.as_deref(), href));
 					self.inlines(link, content);
 				},
-				Inline::Image { alt, src, title } => {
-					let img = self.image(parent, alt, src, title.as_deref());
+				Inline::Image { alt, src, title, size, .. } => {
+					let img = self.image(parent, alt, src, title.as_deref(), *size);
 					self.unit(img);
 				},
 				Inline::Strong(c) => {
