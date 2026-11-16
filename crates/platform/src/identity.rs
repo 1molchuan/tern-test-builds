@@ -90,14 +90,14 @@ pub struct MacBundle {
 	/// [`helper_bundle`](crate::helper_bundle)); `None`: the bundle carries
 	/// none. ASCII letters and digits.
 	///
-	/// The helper is a background app of its own inside the app's bundle
-	/// that runs the app's executable
-	/// ([`helper_program`](crate::helper_program)) for a long-lived process
-	/// Launch Services must not take for the app: one that uses `AppKit` (a menu
-	/// bar extra) checks in as the app, and opening the app then activates it
-	/// instead of starting the app. A process without `AppKit`, such as an
-	/// [`Agent`](crate::Agent), runs as the app and keeps its privacy
-	/// permissions.
+	/// The helper is a background app of its own inside the app's bundle,
+	/// with an executable of its own named as the app's
+	/// ([`helper_program`](crate::helper_program)), for a long-lived process
+	/// Launch Services must not take for the app: one that uses `AppKit` (a
+	/// menu bar extra) checks in as the app, and opening the app then
+	/// activates it instead of starting the app. A process without `AppKit`,
+	/// such as an [`Agent`](crate::Agent), runs as the app and keeps its
+	/// privacy permissions.
 	pub helper: Option<&'static str>,
 }
 

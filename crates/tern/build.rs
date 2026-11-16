@@ -20,19 +20,16 @@
 //! Integrity (`sha384-<base64>`) the page pins it with, and sets
 //! `cfg(tern_web_cdn)`. Without it `serve` serves a directory.
 //!
-//! On Apple targets with `TERN_NO_EXPORTS` set (iOS release builds,
-//! `tools/ios/build.sh`) Tern's executables link with
-//! `-no_exported_symbols`: no dyld export trie, which stripping the symbol
-//! table leaves in place. It goes to this package's binaries alone; as a
-//! global link argument it reached dependencies' cdylibs too, where ld64.lld
-//! refuses it beside rustc's export list.
+//! On Apple targets with `TERN_NO_EXPORTS` set (macOS release packaging,
+//! `tools/build/package-tern.sh`; iOS release builds, `tools/ios/build.sh`)
+//! Tern's executables (`tern`, `tern-tray`) link with `-no_exported_symbols`:
+//! no dyld export trie, which stripping the symbol table leaves in place. It
+//! goes to this package's binaries alone; as a global link argument it
+//! reached dependencies' cdylibs too, where ld64.lld refuses it beside
+//! rustc's export list.
 //!
 //! `cfg(cloud)` marks builds that offer Send to cloud: the `cloud` feature on
 //! a desktop target (neither wasm nor iOS).
-//!
-//! `cfg(tern_dylib)` marks the library a macOS bundle carries
-//! (`libtern.dylib`, `tools/build/package-tern.sh`), which its build passes
-//! to rustc itself.
 
 use std::{
 	env,
@@ -56,7 +53,6 @@ fn main() {
 	exports();
 	web_shell();
 	cloud();
-	println!("cargo::rustc-check-cfg=cfg(tern_dylib)");
 }
 
 /// Sets `cfg(cloud)` when the `cloud` feature is on and the target is a

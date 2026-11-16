@@ -11,11 +11,9 @@
 # targets, which are cross-compiled, of the target's arch for glibc ones, and
 # x86_64 Linux or macOS for Android:
 #   macOS    clang and LLVM's ld64.lld link against the macOS SDK (pinned
-#            below); Tern's code is a library (libtern.dylib) that the
-#            bundle's executables, the loader (crates/tern-loader), run, so
-#            Tern.app and its helper app Tern Tray.app share one copy; a
-#            host build of Tern packages them (`tern bundle --exe --lib`),
-#            rcodesign signs and notarizes, and
+#            below); a host build of Tern packages the executable, and the
+#            menu bar icon's (tern-tray) as its helper app Tern Tray.app
+#            (`tern bundle --exe --helper`), rcodesign signs and notarizes, and
 #            libdmg-hfsplus's hfsplus and dmg (built from the pinned commit)
 #            with hfsprogs' mkfs.hfsplus write the disk image
 #   Windows  cargo-xwin, which fetches the MSVC CRT and Windows SDK and
@@ -48,7 +46,7 @@
 #            installed Terns update from; Tern-VERSION-TARGET.dmg: the disk
 #            image people install from (Tern.app beside an Applications link
 #            to drag it onto); Tern-VERSION-TARGET-symbols.zip: tern.dSYM
-#            (libtern.dylib's; the loaders hold no code worth symbols)
+#            and tern-tray.dSYM
 #   Linux    Tern-VERSION-TARGET.tar.gz: tern/tern, tarred. Browser blocks
 #            need a web engine the binary loads at run time when installed
 #            (optional; it starts without): WPE WebKit 2.0, 2.54 or later
@@ -73,10 +71,9 @@
 #
 # Application symbol tables and debug info stay out of the packages;
 # runtime imports/exports and diagnostic strings may still name code.
-# macOS also cuts dyld exports at link time (the loader has none, the
-# library only the entry point the loader runs: tools/build/link-tern-dylib.sh)
-# and checks the export tries before signing: stripping the ordinary symbol
-# table does not erase them.
+# macOS also suppresses all dyld exports at link time and checks the export
+# tries before signing: stripping the ordinary symbol table does not erase
+# them.
 # The line tables the ci profile builds (Cargo.toml) go to the -symbols
 # archive, which CI keeps on build.stencil.so for admins
 # (apps/build/README.md): on macOS rustc runs dsymutil (LLVM's) before it
@@ -90,9 +87,9 @@
 # symbolizer, which demangles Rust names and expands inlined frames:
 #   llvm-symbolizer --obj=FILE --adjust-vma=$((BASE - LINKED)) ADDR-1…
 # FILE and LINKED, the address the image was linked at, are on macOS
-# tern.dSYM/Contents/Resources/DWARF/tern and 0 (libtern.dylib, whose
-# image base a report names; 0x100000000 up to 0.9.16, whose executable
-# held the code), on Linux
+# tern.dSYM/Contents/Resources/DWARF/tern (tern-tray.dSYM's tern-tray for
+# Tern Tray) and 0x100000000 (0 from 0.9.17 to 0.9.23, whose tern.dSYM is
+# libtern.dylib's, the image a report names), on Linux
 # tern/tern.debug and 0, on Windows tern/tern.exe (its .pdb beside it;
 # tern.com likewise) and 0x140000000.
 #
@@ -314,9 +311,11 @@ android-*)
 esac
 
 rustup target add "$triple" >&2
-packages=(-p stencil-tern)
+# What cargo builds: the `tern` executable, and the target's others below.
+products=(-p stencil-tern --bin tern)
 case $target in
 macos-*)
+	products+=(--bin tern-tray)
 	# Xcode 16.4's SDK, what the macOS runners linked against before.
 	# A runner image may carry it unpacked as $TERN_MACOS_SDK (the vmon
 	# `stencil-ci` template, tools/ci/vmon/stencil_ci_template.py), taken
@@ -335,21 +334,21 @@ macos-*)
 	# linker version makes clang pass the `-platform_version` ld64.lld
 	# requires. The C compiler (ring) and the linker find the SDK through
 	# SDKROOT. RUSTFLAGS replaces .cargo/config.toml's macOS linker flags.
-	# rustc writes the line tables to libstencil_tern.dylib.dSYM with
-	# dsymutil (LLVM's), then strips the library. Stripping the symbol table
-	# leaves the export trie intact, so exports are cut at link time: the
-	# loader links without any (crates/tern-loader/build.rs), the library
-	# through tools/build/link-tern-dylib.sh, which then runs clang
-	# (TERN_DYLIB_LINKER). Not in RUSTFLAGS: there they reached every link,
-	# and ld64.lld refuses -no_exported_symbols beside a cdylib's export list.
+	# rustc writes each executable's line tables to its dSYM with dsymutil
+	# (LLVM's), then strips it. Suppress dyld exports at link time too:
+	# stripping the symbol table leaves the export trie intact. Only for
+	# Tern's executables (TERN_NO_EXPORTS, crates/tern/build.rs): in
+	# RUSTFLAGS it reached every link, and ld64.lld refuses it beside the
+	# export list rustc gives a dependency's cdylib (iroh-relay builds one).
 	env=${triple//-/_}
 	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar"
 	linker=(--target="$triple" -mlinker-version=907 --ld-path="$(command -v ld64.lld)")
-	cross=(env SDKROOT="$sdk" RUSTFLAGS="${linker[*]/#/-Clink-arg=}" TERN_DYLIB_LINKER=clang
-		CARGO_PROFILE_CI_SPLIT_DEBUGINFO=packed CARGO_PROFILE_CI_STRIP=symbols)
+	cross=(env SDKROOT="$sdk" RUSTFLAGS="${linker[*]/#/-Clink-arg=}"
+		TERN_NO_EXPORTS=1 CARGO_PROFILE_CI_SPLIT_DEBUGINFO=packed CARGO_PROFILE_CI_STRIP=symbols)
+	build=(cargo build)
 	;;
 windows-*)
-	packages+=(-p stencil-tern-console)
+	products+=(-p stencil-tern-console --bin tern-console)
 	xwin=$(tool cargo-xwin-0.23.1 \
 		https://github.com/rust-cross/cargo-xwin/releases/download/v0.23.1/cargo-xwin-v0.23.1.ARCH-unknown-linux-musl.tar.gz \
 		c492c6dfb7e5ac0eee586b796e0fc950ba13077e7f0bbb046f445d71790d5360 \
@@ -424,7 +423,7 @@ esac
 # after it.
 if [[ $target == macos-* ]]; then
 	bundler_dir=$target_dir/bundler
-	CARGO_TARGET_DIR=$bundler_dir nice -n 19 cargo build -p stencil-tern --no-default-features \
+	CARGO_TARGET_DIR=$bundler_dir nice -n 19 cargo build -p stencil-tern --bin tern --no-default-features \
 		--locked --config profile.dev.opt-level=0 --config 'profile.dev.package."*".opt-level=0' \
 		>"$stage/bundler.log" 2>&1 &
 	bundler=$!
@@ -434,23 +433,10 @@ fi
 # leave it out (`luau-jit`, crates/tern/Cargo.toml). Every `ci` profile build
 # leaves out Tern's default features but the devtools (`devtools`): Send to
 # cloud (`cloud`) ships in none.
-features=(--no-default-features --features 'stencil-tern/luau-jit,stencil-tern/devtools')
-if [[ $target == macos-* ]]; then
-	# Tern.app and its helper app run one copy of Tern: the library
-	# (`cfg(tern_dylib)`, crates/tern/src/lib.rs) that each app's
-	# executable, the loader, runs.
-	${cross[@]+"${cross[@]}"} cargo rustc -p stencil-tern --lib --crate-type cdylib "${features[@]}" \
-		--profile ci --locked --target "$triple" \
-		-- --cfg tern_dylib -C linker="$root/tools/build/link-tern-dylib.sh" >&2
-	${cross[@]+"${cross[@]}"} cargo build -p stencil-tern-loader \
-		--profile ci --locked --target "$triple" >&2
-	bin=$target_dir/$triple/ci/tern-loader
-	lib=$target_dir/$triple/ci/libstencil_tern.dylib
-else
-	${cross[@]+"${cross[@]}"} "${build[@]}" "${packages[@]}" "${features[@]}" \
-		--profile ci --locked --target "$triple" >&2
-	bin=$target_dir/$triple/ci/tern
-fi
+${cross[@]+"${cross[@]}"} "${build[@]}" "${products[@]}" --no-default-features \
+	--features stencil-tern/luau-jit,stencil-tern/devtools \
+	--profile ci --locked --target "$triple" >&2
+bin=$target_dir/$triple/ci/tern
 
 # Signs with rcodesign, as the Developer ID identity when one is set (else
 # ad hoc); arguments go to `rcodesign sign`.
@@ -509,18 +495,23 @@ disk_image() {
 
 case $target in
 macos-*)
-	exports=$(llvm-objdump --macho --exports-trie "$bin")
-	if [[ $exports =~ (^|$'\n')[[:blank:]]*0x[[:xdigit:]]+[[:blank:]] ]]; then
-		printf '%s\n' "$exports" >&2
-		echo "$0: $bin still exports symbols" >&2
-		exit 1
-	fi
-	exports=$(llvm-objdump --macho --exports-trie "$lib" | awk '$1 ~ /^0x/ { print $2 }')
-	if [[ $exports != _tern_main ]]; then
-		printf '%s\n' "$exports" >&2
-		echo "$0: $lib exports other symbols than _tern_main" >&2
-		exit 1
-	fi
+	# Both executables ship stripped (CARGO_PROFILE_CI_STRIP; their line
+	# tables are in the dSYMs): no symbol defined but the Mach-O header's.
+	tray=$(dirname "$bin")/tern-tray
+	for exe in "$bin" "$tray"; do
+		named=$(llvm-nm --defined-only "$exe" | awk '$3 != "__mh_execute_header"')
+		if [[ -n $named ]]; then
+			printf '%s\n' "$named" | sed -n 1,20p >&2
+			echo "$0: $exe still has symbols" >&2
+			exit 1
+		fi
+		exports=$(llvm-objdump --macho --exports-trie "$exe")
+		if [[ $exports =~ (^|$'\n')[[:blank:]]*0x[[:xdigit:]]+[[:blank:]] ]]; then
+			printf '%s\n' "$exports" >&2
+			echo "$0: $exe still exports symbols" >&2
+			exit 1
+		fi
+	done
 	libdmg_commit=ec239599c1f234a4e01ae3fe51214d0c77e5baa3
 	rcodesign=$(tool rcodesign-0.29.0 \
 		https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-ARCH-unknown-linux-musl.tar.gz \
@@ -532,10 +523,7 @@ macos-*)
 		exit 1
 	fi
 	tail -n 1 "$stage/bundler.log" >&2
-	# The loader runs as each app's `tern`.
-	mkdir "$stage/loader"
-	cp "$bin" "$stage/loader/tern"
-	"$bundler_dir/debug/tern" bundle --exe "$stage/loader/tern" --lib "$lib" \
+	"$bundler_dir/debug/tern" bundle --exe "$bin" --helper "$tray" \
 		--icns crates/tern/assets/icon/tern.icns --out "$stage/bundle" --version "$version" >&2
 	app=$stage/bundle/Tern.app
 	archive=$out/$name.zip
@@ -571,14 +559,8 @@ macos-*)
 		sign_macos "$image"
 		notarize "$image"
 	fi
-	# The library's dSYM, filed as tern.dSYM/Contents/Resources/DWARF/tern
-	# as the executable's was. Cargo links it to rustc's; cp copies what the
-	# link points at.
-	dwarf=$stage/symbols/tern.dSYM/Contents/Resources/DWARF
-	mkdir "$stage/symbols"
-	cp -RL "$lib.dSYM" "$stage/symbols/tern.dSYM"
-	mv "$dwarf/$(basename "$lib")" "$dwarf/tern"
-	(cd "$stage/symbols" && zip -qr -X "$symbols" tern.dSYM)
+	# Cargo links each dSYM to rustc's; zip stores what the link points at.
+	(cd "$(dirname "$bin")" && zip -qr -X "$symbols" tern.dSYM tern-tray.dSYM)
 	echo "$archive"
 	echo "$image"
 	echo "$symbols"

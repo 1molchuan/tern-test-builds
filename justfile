@@ -231,13 +231,13 @@ tern_release := "--release --locked --features luau-jit"
 tern dir=invocation_directory() *flags:
     cargo run -p stencil-tern {{ tern_release }} -- {{ dir }} {{ flags }}
 
-# Build Tern (release: the library Tern.app and its helper app load, and their loader) as a dev
-# bundle, written by the dev `tern`, and install it as /Applications/Tern.app, replacing the one
-# there, then restart a running Tern into it (`tern restart`: every window opens again, and the
-# session daemon becomes the new build in place, every program running on). Signed as
-# `MACOS_SIGN_IDENTITY`, default your `Apple Development` certificate (`security find-identity -v
-# -p codesigning`): macOS keys privacy grants (Accessibility, Screen Recording, …) and keychain
-# access to a signer, which outlives a rebuild, but to an ad-hoc signature's hash, which does not.
+# Build Tern (release, the menu bar icon's `tern-tray` as its helper app) as a dev bundle and install
+# it as /Applications/Tern.app, replacing the one there, then restart a running Tern into it (`tern
+# restart`: every window opens again, and the session daemon becomes the new build in place, every
+# program running on). Signed as `MACOS_SIGN_IDENTITY`, default your `Apple Development`
+# certificate (`security find-identity -v -p codesigning`): macOS keys privacy grants
+# (Accessibility, Screen Recording, …) and keychain access to a signer, which outlives a rebuild,
+# but to an ad-hoc signature's hash, which does not.
 # `MACOS_SIGN_IDENTITY=-` signs ad hoc (secrets then live in files, not the keychain). It carries no
 # build commit, so it never updates itself from build.stencil.so.
 [group('tern')]
@@ -245,17 +245,11 @@ tern dir=invocation_directory() *flags:
 tern-install:
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo rustc -p stencil-tern --lib --crate-type cdylib {{ tern_release }} \
-        -- --cfg tern_dylib -C linker="$PWD/tools/build/link-tern-dylib.sh"
-    cargo build -p stencil-tern-loader --release --locked
-    cargo build -p stencil-tern --locked
-    target=${CARGO_TARGET_DIR:-target}
+    cargo build -p stencil-tern {{ tern_release }}
+    release=${CARGO_TARGET_DIR:-target}/release
     stage=$(mktemp -d)
     trap 'rm -rf "$stage"' EXIT
-    mkdir "$stage/loader"
-    cp "$target/release/tern-loader" "$stage/loader/tern"
-    "$target/debug/tern" bundle --exe "$stage/loader/tern" \
-        --lib "$target/release/libstencil_tern.dylib" --out "$stage"
+    "$release/tern" bundle --helper "$release/tern-tray" --out "$stage"
     codesign --force --deep --sign "${MACOS_SIGN_IDENTITY:-Apple Development}" \
         --entitlements crates/tern/assets/macos-entitlements.plist "$stage/Tern.app"
     rm -rf /Applications/Tern.app

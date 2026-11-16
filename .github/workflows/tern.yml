@@ -311,8 +311,8 @@ jobs:
          # Windows legs also build the tern.com console launcher
          # (stencil-tern-console) for their arch and fetch the pinned NuGet
          # ConPTY (conpty.dll, OpenConsole.exe) into the package. macOS legs
-         # build Tern as the library Tern.app and its helper app load, and
-         # their loader (stencil-tern-loader).
+         # also build tern-tray, the executable of Tern.app's helper app
+         # Tern Tray (the menu bar icon).
          - name: Build and package
            env:
               MACOS_SIGN_P12_PASSWORD: ${{ startsWith(matrix.target, 'macos-') && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}

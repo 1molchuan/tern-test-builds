@@ -904,7 +904,7 @@ fn printed(text: &str) -> Vec<u8> {
 		.into_bytes()
 }
 
-/// What `tern help` says: the window, the daemon's commands `crate::entry` runs
+/// What `tern help` says: the window, the daemon's commands `main.rs` runs
 /// before the runtime, and the environment (`tern help dev` adds the
 /// [`World`] forms).
 pub(super) const HELP: stencil_harness::Help = stencil_harness::Help {

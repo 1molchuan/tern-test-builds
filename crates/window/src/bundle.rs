@@ -11,8 +11,6 @@ use std::{
 
 use stencil_platform::{AppIdentity, Associations};
 
-mod macho;
-
 /// Why a bundle could not be written.
 #[derive(Debug, thiserror::Error)]
 pub enum BundleError {
@@ -22,6 +20,10 @@ pub enum BundleError {
 	/// The destination exists and is not an app bundle (it is left alone).
 	#[error("{} exists and is not an app bundle", .0.display())]
 	NotABundle(PathBuf),
+	/// The app has a helper ([`stencil_platform::MacBundle::helper`], at
+	/// this path in the bundle) and no executable was given for it.
+	#[error("{0} needs its executable: --helper PATH")]
+	Helper(String),
 	/// A file type's document icon is missing or unreadable.
 	#[error("document icon {}: {source}", path.display())]
 	Icon {
@@ -51,23 +53,21 @@ fn at(path: &Path) -> impl FnOnce(io::Error) -> BundleError + '_ {
 /// launch agents in `Contents/Library/LaunchAgents`
 /// ([`stencil_platform::agent_plist`]), and the app icon (`<exe>.icns`
 /// holding `icns`, when given) and the file types' document icons in
-/// `Contents/Resources`. An app whose `exe` is a loader of its code (Tern's
-/// `tern-loader`) gives that code as `library`, copied to
-/// `Contents/Frameworks/lib<exe>.dylib`, where the loader looks. An app with
-/// a helper ([`stencil_platform::MacBundle::helper`]) gets it as well
-/// ([`stencil_platform::helper_bundle`]): its own copy of `exe` (code
-/// signing takes no link for a bundle's executable; a loader loads the
-/// app's library) with UUIDs of its own ([`macho::reidentify`]),
-/// `Info.plist` ([`stencil_platform::helper_plist`]), `PkgInfo` and app
-/// icon. Returns the bundle's path.
+/// `Contents/Resources`. An app with a helper
+/// ([`stencil_platform::MacBundle::helper`]) gets it as well
+/// ([`stencil_platform::helper_bundle`]): `helper`, the helper's own
+/// executable (Tern's `tern-tray`), named as the app's, its `Info.plist`
+/// ([`stencil_platform::helper_plist`]), `PkgInfo` and app icon. Returns the
+/// bundle's path.
 ///
 /// # Errors
-/// See [`BundleError`].
+/// See [`BundleError`]; [`BundleError::Helper`] when the app has a helper
+/// and `helper` is `None`.
 pub fn write(
 	app: &AppIdentity,
 	associations: &Associations,
 	exe: &Path,
-	library: Option<&Path>,
+	helper: Option<&Path>,
 	icns: Option<&[u8]>,
 	out: &Path,
 	version: &str,
@@ -77,6 +77,11 @@ pub fn write(
 		.ok_or_else(|| BundleError::Executable(exe.to_owned()))?
 		.to_string_lossy()
 		.into_owned();
+	let helper = match (stencil_platform::helper_bundle(app), helper) {
+		(Some(path), Some(helper)) => Some((path, helper)),
+		(Some(path), None) => return Err(BundleError::Helper(path)),
+		(None, _) => None,
+	};
 	let bundle = out.join(format!("{}.app", app.name));
 	if bundle.exists() {
 		if !bundle.join("Contents/Info.plist").is_file() {
@@ -88,19 +93,11 @@ pub fn write(
 	let icon = icns.map(|_| exe_name.as_str());
 	let text = stencil_platform::info_plist(app, associations, &exe_name, version, icon);
 	write_app(&contents, exe, &exe_name, &text)?;
-	if let Some(library) = library {
-		let frameworks = contents.join("Frameworks");
-		fs::create_dir_all(&frameworks).map_err(at(&frameworks))?;
-		let path = frameworks.join(format!("lib{exe_name}.dylib"));
-		fs::copy(library, &path).map_err(at(&path))?;
-	}
-	if let (Some(path), Some(text)) = (
-		stencil_platform::helper_bundle(app),
-		stencil_platform::helper_plist(app, &exe_name, version, icon),
-	) {
+	if let Some((path, exe)) = helper
+		&& let Some(text) = stencil_platform::helper_plist(app, &exe_name, version, icon)
+	{
 		let helper = bundle.join(&path).join("Contents");
 		write_app(&helper, exe, &exe_name, &text)?;
-		reidentify(&helper.join("MacOS").join(&exe_name), &format!("{}/{path}", app.id))?;
 		if let Some(icns) = icns {
 			let resources = helper.join("Resources");
 			fs::create_dir_all(&resources).map_err(at(&resources))?;
@@ -141,16 +138,6 @@ pub fn write(
 	Ok(bundle)
 }
 
-/// Gives the executable at `binary` UUIDs of its own, derived from its own
-/// and `salt` ([`macho::reidentify`]); a file that is no Mach-O stays.
-fn reidentify(binary: &Path, salt: &str) -> Result<(), BundleError> {
-	let mut bytes = fs::read(binary).map_err(at(binary))?;
-	if macho::reidentify(&mut bytes, salt) > 0 {
-		fs::write(binary, &bytes).map_err(at(binary))?;
-	}
-	Ok(())
-}
-
 /// Writes an app bundle's `contents` (its `Contents` folder):
 /// `MacOS/<exe_name>` copied from `exe`, `Info.plist` holding `info` and
 /// `PkgInfo`.
@@ -173,7 +160,7 @@ mod tests {
 	use stencil_platform::{Agent, AppIdentity, Associations, BundleConfig, MacBundle};
 
 	#[test]
-	fn the_helper_app_runs_a_copy_of_the_loader_beside_the_library_and_agents_run_the_app() {
+	fn the_helper_app_runs_its_own_executable_and_agents_run_the_app() {
 		const AGENTS: &[Agent] =
 			&[Agent::new("daemon", &["daemon"]), Agent::login("login", &["daemon", "--login"])];
 		let app = AppIdentity {
@@ -188,19 +175,18 @@ mod tests {
 		};
 		let root = tempfile::tempdir().expect("a temporary folder");
 		let exe = root.path().join("example");
-		fs::write(&exe, "the loader").expect("the executable");
-		let library = root.path().join("libexample_code.dylib");
-		fs::write(&library, "the code").expect("the library");
+		fs::write(&exe, "the app").expect("the executable");
+		let tray = root.path().join("example-tray");
+		fs::write(&tray, "the tray").expect("the helper's executable");
 		let out = root.path().join("out");
 		let associations = Associations::default();
-		let bundle =
-			super::write(&app, &associations, &exe, Some(&library), Some(b"icon"), &out, "1.2")
-				.expect("the bundle is written");
+		let missing = super::write(&app, &associations, &exe, None, Some(b"icon"), &out, "1.2");
+		assert!(matches!(missing, Err(super::BundleError::Helper(_))), "{missing:?}");
+		let bundle = super::write(&app, &associations, &exe, Some(&tray), Some(b"icon"), &out, "1.2")
+			.expect("the bundle is written");
 		let read = |path: &str| fs::read_to_string(bundle.join(path)).expect(path);
 		let helper = "Contents/Helpers/Example Tray.app/Contents";
-		assert_eq!(read(&format!("{helper}/MacOS/example")), "the loader");
-		assert_eq!(read("Contents/Frameworks/libexample.dylib"), "the code");
-		assert!(!bundle.join(helper).join("Frameworks").exists(), "one copy of the code");
+		assert_eq!(read(&format!("{helper}/MacOS/example")), "the tray");
 		assert_eq!(read(&format!("{helper}/Resources/example.icns")), "icon");
 		assert_eq!(read(&format!("{helper}/PkgInfo")), "APPL????");
 		let info = read(&format!("{helper}/Info.plist"));
@@ -210,7 +196,7 @@ mod tests {
 		assert!(daemon.contains("<string>Contents/MacOS/example</string>"), "{daemon}");
 		let login = read("Contents/Library/LaunchAgents/so.stencil.example.login.plist");
 		assert!(login.contains("<string>Contents/MacOS/example</string>"), "{login}");
-		assert_eq!(read("Contents/MacOS/example"), "the loader");
+		assert_eq!(read("Contents/MacOS/example"), "the app");
 		assert!(read("Contents/Info.plist").contains("<string>so.stencil.example</string>"));
 	}
 }

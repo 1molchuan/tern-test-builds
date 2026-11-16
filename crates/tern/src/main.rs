@@ -1,6 +1,87 @@
-//! `tern`: Tern's command line and window ([`stencil_tern::entry`] says what
-//! each `tern …` runs). A macOS bundle carries Tern as a library its loader
-//! runs instead (`crates/tern-loader`).
+//! `tern`: Tern's command line and window, and what each `tern …` runs.
+//!
+//! `tern [DIR]`: the terminal, with a tab in `DIR` beside the sessions the
+//! daemon keeps. Without `DIR` a `tern` typed in a shell (on Windows also in
+//! Explorer's address bar or Run) takes the current directory as `DIR`, and
+//! on Linux so does the folder a file manager starts it in; started any
+//! other way the window shows the kept sessions, a fresh one at home.
+//! `tern -e COMMAND [ARGS…]` runs `COMMAND` in that tab. On Windows and
+//! Linux a window launch while Tern runs (or starts) goes to that Tern,
+//! which comes to the front and opens what the launch asked for
+//! (`stencil_tern::view::world::hand_over`). On the generic runtime and its
+//! harness (`stencil_harness::cli`):
+//!
+//! - `tern --control EP [DIR]` also serves the automation endpoint (a socket
+//!   path or a TCP port; 0 = any, printed as
+//!   `{"control":{"host":…,"port":N}}`).
+//! - `tern shot [SCENARIO…] [--dir DIR] [--size WxH] [--theme light|dark|both]
+//!   [--out DIR]` renders scenarios (`goldens/<name>.txt`) offscreen to PNGs
+//!   instead.
+//! - `tern serve` runs a headless session behind the control endpoint (a dev
+//!   tool, not the network server: on a terminal it points at `tern remote
+//!   serve`); `tern ctl` talks to one.
+//! - `tern daemon [--socket PATH]` runs the session daemon that keeps panes'
+//!   programs alive between windows (windows start it themselves); `tern daemon
+//!   --login` (what Start at login runs) starts it unless it runs.
+//! - `tern tray` (the daemon starts it) shows the daemon's icon in the menu bar
+//!   or system tray until that daemon lets it go (`stencil_tern::tray`).
+//! - `tern remote serve|install|update|login|trust|hosts|discover` is remoting:
+//!   the network service in front of session daemons and its tools
+//!   (`stencil_tern::daemon::remote`).
+//! - `tern web serve [--listen ADDR:PORT] [--token FILE] [--assets DIR]
+//!   [--allow-origin ORIGIN]… [--access FILE]` serves the web client and the
+//!   daemon to browsers: its wire protocol and the scripting commands as JSON,
+//!   over `WebSockets` (`stencil_tern::daemon::web`).
+//! - `tern cloud apply DIR` rebuilds a checkout a window sent to this cloud
+//!   machine (`stencil_tern::cloud`).
+//! - `tern --version` (`-V`) prints this build's version and commit
+//!   (`stencil_tern::this_build`).
+//! - `tern whoami [--json]` prints the identity chain of the pane it runs in.
+//! - `tern acp AGENT [--resume|--fork SESSION|--continue|--sessions] [--model
+//!   M] [--mode M] [--prompt TEXT]` opens an ACP agent's (Claude Code, Codex,
+//!   Gemini, …) native chat in the pane it runs in; integrated shells run a
+//!   typed agent CLI as `tern acp --typed=CLI ARGS…` (`stencil_tern::acp`).
+//! - `tern ssh [SSH ARGUMENTS…]` is ssh as integrated shells' `ssh` runs it,
+//!   carrying Tern's terminfo entry to the host (`stencil_tern::ssh`), for
+//!   scripts and other places without that function (Unix).
+//! - `tern plugin list|reload|dir|install|remove|link|unlink|types …` manages
+//!   the plugins in the plugins directory (`stencil_tern::plugins::cli`).
+//! - `tern ls|inspect|new|split|run|move|rename|focus|close|kill|wait|
+//!   keep-open|send|capture|process|events …` script the sessions through the
+//!   daemon; every window follows live (`tern ls --help`,
+//!   `stencil_tern::daemon::cli`).
+//! - `tern restart` restarts Tern as installed now: every window opens again
+//!   and the daemon becomes a build installed over its own in place, every
+//!   program running on (`stencil_tern::daemon::cli`).
+//! - `tern quick` shows the quick terminal, or hides it while it has focus,
+//!   starting Tern when none runs: a key bound to it where Tern's own global
+//!   shortcut can't reach (Linux) (`stencil_tern::daemon::cli`).
+//! - `tern __complete WORD…` answers the integrated shells' completion of
+//!   `tern`'s own command line (`stencil_tern::completion`).
+//! - `tern debug crash-pane` (hidden) crashes the invoking pane's surface view
+//!   through its normal panic boundary (`stencil_tern::daemon::open`).
+//! - `tern crash-report send` (hidden: a crash starts it, detached) sends the
+//!   pending crash reports and exits (`stencil_tern::crash`).
+//! - `tern open [--split right|down|--tab|--preview] [--wait]
+//!   PATH[:LINE[:COL]]…` shows files in file blocks beside the block it runs
+//!   in, starting Tern when none runs; `--wait` returns once they close, so
+//!   `EDITOR='tern open --wait'` works for `git commit`
+//!   (`stencil_tern::daemon::open`).
+//!
+//! On Windows `tern.exe` is a GUI-subsystem program, so launching Tern opens
+//! no console window. Its command-line modes print through the handles they
+//! were given (pipes, or the console `tern.com` hands down: the launcher in
+//! `crates/tern-console` that a typed `tern` runs, which waits for them);
+//! run as `tern.exe` from a console without any, they borrow that console
+//! (`stencil_sys::console::attach_parent`). A window opened through
+//! `tern.com` in a console is handed to a fresh `tern.exe` (`hand_off`), so
+//! the console gets its prompt back and closing it leaves the window open;
+//! typed anywhere else, `tern.com` waits for nothing and the `tern.exe` it
+//! starts opens the window itself. With
+//! no console to print to, a panic goes to `crash.log` in
+//! `%LOCALAPPDATA%\Tern` (`stencil_tern::crashlog`), and a window launch
+//! that cannot start says why in a message box.
+
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::process::ExitCode;
@@ -9,18 +90,407 @@ use std::process::ExitCode;
 use mimalloc::MiMalloc;
 
 /// Every allocation Tern's Rust code makes (window, daemon and every
-/// command-line mode); `lib.rs` declares the same for the libraries.
+/// command-line mode); `lib.rs` declares the same for Android's library.
 #[cfg(not(target_arch = "wasm32"))]
 #[global_allocator]
 static ALLOC: MiMalloc = MiMalloc;
 
-/// [`stencil_tern::tag_mimalloc_memory`] as a Mach-O static initializer of
-/// the executable.
+/// Tags mimalloc's OS memory `VM_MEMORY_APPLICATION_SPECIFIC_1` (240):
+/// its default tag, 100, is `VM_MEMORY_IOACCELERATOR`, so `vmmap`,
+/// `footprint` and Instruments would count the Rust heap as GPU memory.
+/// mimalloc reads the tag on every mmap, so it must be set before the
+/// first arena is reserved, i.e. before the first Rust allocation. That
+/// can precede `main` (std runtime setup, other crates' static
+/// initializers), so this runs as a Mach-O static initializer of the
+/// executable; mimalloc's own constructor reserves nothing by default.
 #[cfg(target_vendor = "apple")]
 #[used]
 #[unsafe(link_section = "__DATA,__mod_init_func")]
-static TAG_MIMALLOC_MEMORY: extern "C" fn() = stencil_tern::tag_mimalloc_memory;
+static TAG_MIMALLOC_MEMORY: extern "C" fn() = {
+	extern "C" fn tag_mimalloc_memory() {
+		// SAFETY: `mi_option_set` only stores an option value; it is
+		// safe to call at any time, including before mimalloc's init.
+		unsafe { libmimalloc_sys::mi_option_set(libmimalloc_sys::mi_option_os_tag, 240) };
+	}
+	tag_mimalloc_memory
+};
 
+/// Runs `tern` with this process's arguments.
+///
+/// `tern daemon`, `tern remote …`, `tern whoami` and the scripting
+/// commands serve, inspect and drive sessions ([`stencil_tern::daemon`]),
+/// `tern cloud` applies a transferred checkout ([`stencil_tern::cloud`]),
+/// `tern sandbox` holds a pane to its tab's limits
+/// ([`stencil_tern::sandbox`]); everything else is the app's command line.
 fn main() -> ExitCode {
-	stencil_tern::entry::main()
+	// The launch timing starts here, not in the runtime's `main`: the
+	// window's startup timeline counts the waits below too
+	// (`stencil_window::perf`).
+	stencil_window::perf::launch_mark("main");
+	// Every mode is Tern: the daemon, the remote tools and the scripting
+	// commands name launch agents, secrets and data folders after its
+	// identity, as the window does.
+	{
+		use stencil_window::App as _;
+		stencil_platform::set_app_identity(stencil_tern::view::Tern::identity());
+	}
+	// A `tern` typed in a shell leaves it: its window runs as a process of
+	// its own, as `tern.com` has it on Windows.
+	#[cfg(any(target_os = "linux", target_os = "macos"))]
+	{
+		let detached = std::env::var_os(DETACHED_ENV).is_some();
+		// SAFETY: no other thread runs yet. The marker is for this process
+		// alone, not the daemon, windows and shells it starts.
+		unsafe { std::env::remove_var(DETACHED_ENV) };
+		if detached {
+			stencil_tern::view::world::mark_typed();
+		} else {
+			let args: Vec<String> = std::env::args().skip(1).collect();
+			if detaches(&args, std::io::IsTerminal::is_terminal(&std::io::stdin())) && detach() {
+				return ExitCode::SUCCESS;
+			}
+		}
+	}
+	let command = std::env::args().nth(1);
+	#[cfg(windows)]
+	stencil_tern::crashlog::install(!command.as_deref().is_some_and(is_command_line));
+	// Mesa reads its software switch from the environment, which only a
+	// process without other threads may change: before diagnostics start
+	// their writer thread.
+	#[cfg(target_os = "linux")]
+	{
+		let window = !command.as_deref().is_some_and(is_command_line);
+		let headless = matches!(command.as_deref(), Some("shot" | "serve"));
+		// SAFETY: no other thread runs yet.
+		unsafe { stencil_tern::gpu::prepare_environment(window, headless) };
+	}
+	trace(command.as_deref());
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	stencil_tern::update::take_restart_marker();
+	// Panes keep the relocations Tern honors (its settings directory and
+	// daemon socket), so a `tern` run in one finds the same; a macOS Tern
+	// bundle's panes have its `Contents/MacOS` on `PATH`, so `tern` runs
+	// in them even when no folder on the login shell's `PATH` took the
+	// command-line link (`stencil_tern::firstrun`). The login shell asked for
+	// its environment can tell it is not a prompt (`TERN_ENV_CAPTURE`).
+	stencil_login::env::configure(stencil_login::env::App {
+		kept:    &[stencil_tern::settings::CONFIG_DIR_ENV, stencil_tern::daemon::SOCKET_ENV],
+		own_bin: true,
+		capture: Some(stencil_tern::settings::ENV_CAPTURE_ENV),
+	});
+	// Git blocks and pane headers run the first `git` that works, the login
+	// shell's first: an app started from the Dock has only the system's
+	// `PATH`, where `/usr/bin/git` is the Xcode shim. The login's fallback
+	// (the Nix profiles on Linux) comes last, for a login shell that never
+	// answers.
+	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+	stencil_vcs::git::program::set_login_path(
+		stencil_login::env::shell_path,
+		stencil_login::env::fallback_path,
+	);
+	#[cfg(windows)]
+	{
+		let launcher = std::env::var_os(LAUNCHER_ENV);
+		// SAFETY: no other thread runs yet. The marker is for this process
+		// alone, not the daemon, windows and shells it starts.
+		unsafe { std::env::remove_var(LAUNCHER_ENV) };
+		if command.as_deref().is_some_and(is_command_line) {
+			stencil_sys::console::attach_parent();
+		} else if let Some(launcher) = launcher {
+			if launcher != DETACHED && hand_off() {
+				return ExitCode::SUCCESS;
+			}
+			stencil_tern::view::world::mark_typed();
+		}
+	}
+	// The runtime's `serve` is a headless dev session on a local control
+	// endpoint, easily taken for the network server; say so to a person
+	// (stderr, and only on a terminal: tools driving it ignore or pipe it).
+	if command.as_deref() == Some("serve") && std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+		eprintln!(
+			"tern serve is the headless dev session; to accept remote connections run: tern remote \
+			 serve"
+		);
+	}
+	// The window, the session daemon and the servers hold descriptors for
+	// every pane and connection, past the 256 a launchd service may open:
+	// they raise their open-file limit (and give shells the one they found,
+	// `stencil_os::open_files`). Commands that run and exit keep it.
+	let outcome = match command.as_deref() {
+		Some("daemon") => {
+			#[cfg(unix)]
+			stencil_os::open_files::raise();
+			stencil_tern::daemon::main()
+		},
+		// An accessory app of its own, without Tern's window, GPU or runtime.
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		Some(stencil_tern::tray::COMMAND) => stencil_tern::tray::main(),
+		Some("remote") => {
+			#[cfg(unix)]
+			stencil_os::open_files::raise();
+			stencil_tern::daemon::remote::main()
+		},
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		Some("web") => {
+			#[cfg(unix)]
+			stencil_os::open_files::raise();
+			stencil_tern::daemon::web::main()
+		},
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		Some("--version" | "-V") => {
+			println!("tern {}", stencil_tern::this_build());
+			ExitCode::SUCCESS
+		},
+		Some("whoami") => stencil_tern::daemon::whoami(),
+		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+		Some("ssh") => stencil_tern::ssh::main(),
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		Some("cloud") => stencil_tern::cloud::main(),
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		Some("acp") => stencil_tern::acp::main(),
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		Some("sandbox") => stencil_tern::sandbox::main(),
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		Some("__complete") => stencil_tern::completion::main(),
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		Some(stencil_tern::crash::COMMAND) => stencil_tern::crash::main(),
+		Some(command) if stencil_tern::daemon::cli::handles(command) => {
+			stencil_tern::daemon::cli::main()
+		},
+		_ => {
+			// A restart's duplicate (the window that quit started Tern more
+			// than once) leaves the window to the first, which opens once
+			// the Tern that quit is gone.
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			{
+				if stencil_tern::update::superseded() {
+					return ExitCode::SUCCESS;
+				}
+				let alone = stencil_tern::update::await_predecessor();
+				// A window launch while Tern runs goes to that Tern. A restart
+				// whose predecessor is still quitting takes the launches that
+				// follow once that one exited: it would take this launch and
+				// vanish.
+				#[cfg(any(windows, target_os = "linux"))]
+				if !command.as_deref().is_some_and(is_command_line) {
+					if alone {
+						if stencil_tern::view::world::hand_over() {
+							return ExitCode::SUCCESS;
+						}
+					} else {
+						stencil_tern::update::after_predecessor(stencil_tern::view::world::take_over);
+					}
+				}
+				#[cfg(not(any(windows, target_os = "linux")))]
+				let _ = alone;
+			}
+			// A restart's wait for its predecessor and the claim of the launches
+			// in the launch timing.
+			stencil_window::perf::launch_mark("instance");
+			#[cfg(unix)]
+			stencil_os::open_files::raise();
+			stencil_tern::view::app::main()
+		},
+	};
+	stencil_trace::flush();
+	outcome
+}
+
+/// Starts diagnostics ([`stencil_trace`]) for the commands this `main`
+/// serves itself.
+///
+/// The daemon logs to `tern-daemon.log`, `tern remote serve` and
+/// `tern web serve` to `tern-remote.log` and `tern-web.log` (their
+/// operator's lines, which they print themselves, included), the PAM helper
+/// `tern remote login` to `tern-login.log`, `tern acp` (whose chat owns the
+/// terminal) to `tern-acp.log` alone, the tray helper `tern tray` to
+/// `tern-tray.log`, `tern sandbox` (a pane's launcher)
+/// nowhere; the other remote tools and the
+/// scripting commands to standard error only. The window and the runtime's
+/// commands start theirs in `stencil_harness::cli::run`.
+fn trace(command: Option<&str>) {
+	use stencil_trace::init;
+	let config = |role: &'static str| stencil_tern::trace(stencil_trace::Config::new("Tern", role));
+	match command {
+		Some("daemon") => init(config("tern-daemon")),
+		// The servers print their operator's lines themselves.
+		Some("remote") => match std::env::args().nth(2).as_deref() {
+			Some("serve") => init(config("tern-remote")),
+			Some("login") => init(config("tern-login")),
+			_ => init(config("tern-remote").without_file()),
+		},
+		Some("web") => init(config("tern-web")),
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		Some(stencil_tern::tray::COMMAND) => init(config(stencil_tern::tray::LOG)),
+		Some("cloud" | "ssh") => init(config("tern").without_file()),
+		// The chat owns the terminal: its diagnostics go to the file only.
+		Some("acp") => init(config("tern-acp").without_stderr()),
+		// A pane's sandbox launcher prints only its own messages on the pane;
+		// its siblings of every pane would share one log file.
+		Some("sandbox") => {},
+		// The crash report sender logs to a file of its own and writes no
+		// crash report: one that crashed would start another sender.
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		Some(stencil_tern::crash::COMMAND) => {
+			init(stencil_trace::Config::new("Tern", "tern-crash-report"));
+		},
+		Some(command) if command == "whoami" || stencil_tern::daemon::cli::handles(command) => {
+			init(config("tern").without_file());
+		},
+		_ => {},
+	}
+}
+
+/// Set by `tern.com` (`crates/tern-console`, which names it and its values
+/// too) on the `tern.exe` it starts for a typed `tern`: `waited` when it
+/// waits for it in a console, [`DETACHED`] when nobody does. A window
+/// launch it starts is a typed `tern`
+/// ([`stencil_tern::view::world::mark_typed`]); a waited one restarts first
+/// ([`hand_off`]).
+#[cfg(windows)]
+const LAUNCHER_ENV: &str = "TERN_CONSOLE_LAUNCHER";
+/// [`LAUNCHER_ENV`] on a `tern.exe` nobody waits for: `tern.com` typed
+/// outside a console, or the window [`hand_off`] starts.
+#[cfg(windows)]
+const DETACHED: &str = "detached";
+
+/// Restarts a window launch `tern.com` waits for as a `tern.exe` of its own
+/// and says whether it did: the launcher waits for its child and ends it
+/// with the console, which suits commands but not windows. The new process
+/// leaves the launcher's job (`SILENT_BREAKAWAY_OK`), starts in this one's
+/// directory and gets [`LAUNCHER_ENV`] as [`DETACHED`], so it opens the
+/// window of a typed `tern`. When it can't start, this process opens the
+/// window itself.
+#[cfg(windows)]
+fn hand_off() -> bool {
+	let Ok(exe) = std::env::current_exe() else {
+		return false;
+	};
+	let mut command = std::process::Command::new(exe);
+	command
+		.args(std::env::args_os().skip(1))
+		.env(LAUNCHER_ENV, DETACHED)
+		.stdin(std::process::Stdio::null())
+		.stdout(std::process::Stdio::null())
+		.stderr(std::process::Stdio::null());
+	command.spawn().is_ok()
+}
+
+/// Set on the window [`detach`] starts, which then opens the window of a
+/// typed `tern` ([`stencil_tern::view::world::mark_typed`]) and never
+/// detaches again.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const DETACHED_ENV: &str = "TERN_DETACHED";
+
+/// Whether launch `args` (without the program) restarts detached from the
+/// shell it was typed in ([`detach`]): a window launch from a terminal
+/// (`typed`, which a Launch Services or desktop launch is not), unless it is
+/// a command-line command ([`is_command_line`], `ssh`), runs a command (`-e`)
+/// or is for automation and measurement (`--control`, `--out`,
+/// `--exit-after-first-frame`), whose output and exit the caller follows.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn detaches(args: &[String], typed: bool) -> bool {
+	typed
+		&& !args
+			.first()
+			.is_some_and(|command| command == "ssh" || is_command_line(command))
+		&& !args.iter().any(|arg| {
+			arg == "-e"
+				|| ["--control", "--out", "--exit-after-first-frame"]
+					.iter()
+					.any(|flag| {
+						arg.strip_prefix(flag)
+							.is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+					})
+		})
+}
+
+/// Restarts this window launch as a process of its own and says whether it
+/// did: in a process group of its own, so the shell neither waits for it
+/// nor ends it with its job, standard streams on `/dev/null`, in this one's
+/// directory, with [`DETACHED_ENV`] set. When it can't start, this process
+/// opens the window itself.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn detach() -> bool {
+	use std::os::unix::process::CommandExt as _;
+	let Ok(exe) = std::env::current_exe() else {
+		return false;
+	};
+	let mut command = std::process::Command::new(exe);
+	command
+		.args(std::env::args_os().skip(1))
+		.env(DETACHED_ENV, "1")
+		.process_group(0)
+		.stdin(std::process::Stdio::null())
+		.stdout(std::process::Stdio::null())
+		.stderr(std::process::Stdio::null());
+	command.spawn().is_ok()
+}
+
+/// Whether `tern COMMAND …` runs on the command line rather than opening a
+/// window: `--version`, [`stencil_tern::daemon`]'s commands and the runtime's
+/// own (`stencil_harness::cli::run`: `shot`, `serve`, `ctl`, `register`,
+/// `unregister`, `bundle`, `help`). On Windows these borrow the console;
+/// they never go to a running Tern.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn is_command_line(command: &str) -> bool {
+	matches!(
+		command,
+		"--version"
+			| "-V"
+			| "__complete"
+			| "daemon"
+			| "remote"
+			| "web"
+			| "whoami"
+			| "cloud"
+			| "acp"
+			| "sandbox"
+			| "tray"
+			| "shot"
+			| "serve"
+			| "ctl"
+			| "register"
+			| "unregister"
+			| "bundle"
+			| "help"
+			| "-h"
+			| "--help"
+	) || command == stencil_tern::crash::COMMAND
+		|| stencil_tern::daemon::cli::handles(command)
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod tests {
+	use super::detaches;
+
+	fn args(words: &[&str]) -> Vec<String> {
+		words.iter().map(|word| (*word).to_owned()).collect()
+	}
+
+	#[test]
+	fn typed_window_launches_detach() {
+		for launch in [&[][..], &["~/src"], &["notes.md"], &["--new-window"]] {
+			assert!(detaches(&args(launch), true), "{launch:?}");
+			assert!(
+				!detaches(&args(launch), false),
+				"{launch:?} from Launch Services or a desktop launcher"
+			);
+		}
+		for stays in [
+			&["daemon"][..],
+			&["--version"],
+			&["help"],
+			&["shot"],
+			&["ssh", "host"],
+			&["-e", "htop"],
+			&["~/src", "-e", "ls"],
+			&["--control", "/tmp/s"],
+			&["--control=/tmp/s"],
+			&["--out=/tmp/o"],
+			&["--exit-after-first-frame"],
+		] {
+			assert!(!detaches(&args(stays), true), "{stays:?}");
+		}
+	}
 }

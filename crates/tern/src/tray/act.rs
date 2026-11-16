@@ -353,9 +353,8 @@ fn restart_daemon(client: &Client, version: u32, shared: &Shared) {
 /// that a window attaches to the daemon: an installed macOS app through
 /// its bundle ([`crate::firstrun::open`]), as the Dock would; else Tern's
 /// executable, which on Windows and Linux hands the launch to a Tern that
-/// already runs. The macOS helper runs a copy of it in Tern's helper app
-/// `Tern Tray`: Tern.app's own starts instead
-/// ([`stencil_platform::app_program`]).
+/// already runs. From Tern's macOS helper app `Tern Tray`, whose executable
+/// is the tray's own, Tern.app's starts ([`stencil_platform::app_program`]).
 ///
 /// # Errors
 /// Tern could not start; the message to log.

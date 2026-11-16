@@ -10,8 +10,10 @@
 //!
 //! # What starts it
 //!
-//! The daemon does, never a window or a person: it runs this executable as
-//! `tern tray` with [`daemon::SOCKET_ENV`] naming its own socket, while
+//! The daemon does, never a window or a person: it runs its own executable
+//! as `tern tray`, or in a macOS bundle the helper app Tern Tray's,
+//! `tern-tray` (`src/bin/tern-tray.rs`, this module alone), with
+//! [`daemon::SOCKET_ENV`] naming its own socket, while
 //! [`settings::Settings::tray_icon`] is on and it has a desktop to show an
 //! icon on, and again when the helper dies. The helper connects to that
 //! socket as the daemon's tray ([`Client::connect_tray`]) and follows its
@@ -81,8 +83,11 @@ mod stop;
 
 pub(crate) use act::{LAUNCH_WAIT, launch};
 
-/// `tern tray`'s command word: what the daemon runs this executable with.
+/// `tern tray`'s command word: what the daemon runs the tray with.
 pub const COMMAND: &str = "tray";
+
+/// The tray's diagnostics role: it logs to `tern-tray.log`.
+pub const LOG: &str = "tern-tray";
 
 /// How long the daemon gets to send its first summary before the icon
 /// shows without one (it answers a subscription at once).

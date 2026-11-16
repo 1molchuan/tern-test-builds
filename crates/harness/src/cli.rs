@@ -11,7 +11,7 @@
 //! <app> ctl [--control EP] COMMAND…             one command to `serve` or a window
 //! <app> ctl [--control EP] --file SCENARIO      a scenario's commands, paced by the replies
 //! <app> register | unregister                   URL schemes and file types for this user
-//! <app> bundle [--out DIR] [--version V] [--exe PATH] [--lib PATH] [--icns FILE]
+//! <app> bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]
 //!                                               a macOS `<Name>.app` of this executable
 //! <app> help [dev]                              the app's help, or the developer tooling's
 //! ```

@@ -133,7 +133,7 @@ pub fn dev<A: Harness>(color: bool) -> String {
 		format!("{name} serve [--control EP] [--out DIR] [ARGS]"),
 		format!("{name} ctl [--control EP] COMMAND..."),
 		format!("{name} ctl [--control EP] --file SCENARIO"),
-		format!("{name} bundle [--out DIR] [--version V] [--exe PATH] [--lib PATH] [--icns FILE]"),
+		format!("{name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]"),
 	];
 	let shot = format!(
 		"render scenarios offscreen: a PNG and its layout JSON per `shot` command, into \
@@ -142,8 +142,8 @@ pub fn dev<A: Harness>(color: bool) -> String {
 	);
 	let bundle = format!(
 		"write DIR/{}.app around this executable, versioned V (defaults: target/bundle, the \
-		 workspace version); off macOS around the macOS build PATH, with the app icon FILE; --lib \
-		 PATH: the app's code as the library the executable loads",
+		 workspace version); off macOS around the macOS build PATH, with the app icon FILE; \
+		 --helper PATH: the executable of the app's helper app",
 		A::DISPLAY_NAME
 	);
 	let descriptions = [

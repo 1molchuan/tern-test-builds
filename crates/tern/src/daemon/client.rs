@@ -5696,8 +5696,8 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 }
 
 /// The program `exe`'s `tern daemon` runs: Tern.app's own executable, as
-/// Tern's launch agent does ([`super::AGENT`]), when `exe` is the copy in
-/// its helper app `Tern Tray` (the menu bar icon restarting the daemon,
+/// Tern's launch agent does ([`super::AGENT`]), when `exe` is the executable
+/// of its helper app `Tern Tray` (the menu bar icon restarting the daemon,
 /// [`stencil_platform::app_program`]), else `exe`. A daemon run from the
 /// helper would give its programs the helper's privacy permissions.
 #[cfg(not(target_arch = "wasm32"))]

@@ -70,8 +70,9 @@ pub fn agent_plist(app: &AppIdentity, agent: &Agent, executable: &str) -> String
 /// Where `app`'s helper is in its bundle; `None` when it has none.
 ///
 /// `Contents/Helpers/<App> <helper>.app`
-/// ([`MacBundle::helper`](crate::MacBundle::helper)), holding a copy of the
-/// app's executable and an `Info.plist` of its own ([`helper_plist`]).
+/// ([`MacBundle::helper`](crate::MacBundle::helper)), holding its own
+/// executable, named as the app's, and an `Info.plist` of its own
+/// ([`helper_plist`]).
 pub fn helper_bundle(app: &AppIdentity) -> Option<String> {
 	let helper = app.bundle.mac.helper?;
 	Some(format!("Contents/Helpers/{} {helper}.app", app.name))
