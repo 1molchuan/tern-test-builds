@@ -50,6 +50,38 @@
 .sf-doc.margin .sf-doc-text {
 	margin-right: calc(var(--sf-doc-margin) + 16px);
 }
+/* Narrow (a phone): no margin column. The text keeps the width; a tapped tint's card (and any
+   orphan, and a draft) shows in a strip after the text that sticks to the bottom of what is in
+   view, so no line is covered; the cards drop the margin's computed tops. */
+.sf-doc.narrow .sf-doc-margin {
+	position: sticky;
+	top: auto;
+	/* clear of a footer docked over the scroller's foot (a phone sheet's) */
+	bottom: calc(var(--doc-foot, 0px) + 8px);
+	right: auto;
+	z-index: 3;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	width: auto;
+	margin-top: 8px;
+}
+.sf-doc.narrow .sf-doc-card {
+	position: static;
+	background: light-dark(var(--card, #fff), var(--raise, var(--bg)));
+	box-shadow:
+		inset 0 0 0 1px var(--l2),
+		0 12px 32px -12px rgb(0 0 0 / 35%);
+	&:not(.active, .orphan) {
+		display: none;
+	}
+	&.active {
+		box-shadow:
+			inset 2px 0 0 var(--sf-doc-ink),
+			inset 0 0 0 1px var(--l3),
+			0 12px 32px -12px rgb(0 0 0 / 35%);
+	}
+}
 /* The tints behind the quoted text; the caret and selection over it. */
 .sf-doc-hls,
 .sf-doc-over {
@@ -222,7 +254,8 @@
 		display: flex;
 	}
 }
-.sf-doc-bubble-comment {
+.sf-doc-bubble-comment,
+.sf-doc-bubble-copy {
 	height: 26px;
 	padding: 0 12px;
 	border: none;

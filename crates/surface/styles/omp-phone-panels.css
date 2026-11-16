@@ -376,11 +376,22 @@ html.tn-phone .sf-overlay.ph[data-role='omp.overlay.planReview'] {
 			font-size: 13.5px;
 		}
 	}
-	/* the plan as a `doc` grows with the column: the body scrolls it */
+	/* the plan as a `doc` grows with the column: the body scrolls it, so the doc's comment strip
+	   (doc.css .narrow) sticks above the dock: --doc-foot is the dock's height (12 + 52 + 10 +
+	   40 + 14 px, above) */
 	.sf-col[data-role='omp.plan.body'] > .sf-doc[data-role='omp.plan.doc'] {
+		--doc-foot: 128px;
 		flex: none;
 		-webkit-mask-image: none;
 		mask-image: none;
+		> .sf-doc-scroll {
+			overflow: visible;
+		}
+		.sf-doc-card {
+			padding: 12px 14px;
+			border-radius: 16px;
+			font: 15px/1.45 var(--sans);
+		}
 	}
 	.pp-h1 {
 		font: 700 26px/1.2 var(--sans);

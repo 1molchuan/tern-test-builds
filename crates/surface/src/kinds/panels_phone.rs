@@ -759,6 +759,7 @@ fn plan<A: HasUi>(
 		.iter()
 		.map(|(id, l, n)| format!("{id}\u{0}{l}\u{0}{n}"))
 		.collect();
+	let toc_id = toc.map(|t| t.id().to_owned());
 	if labels != inner.chips {
 		cx.ui.clear_children(p.chips);
 		let mut els = Vec::with_capacity(items.len());
@@ -779,8 +780,9 @@ fn plan<A: HasUi>(
 			cx.ui.append(p.chips, chip);
 			els.push(chip);
 		}
-		for &chip in &els {
+		for (&chip, (item, ..)) in els.iter().zip(&items) {
 			let r = Rc::clone(rc);
+			let (toc, item) = (toc_id.clone(), item.clone());
 			cx.on(chip, EventKind::Click, move |st, ui, ev| {
 				ev.stop();
 				let target = r
@@ -791,6 +793,10 @@ fn plan<A: HasUi>(
 					.map(|s| s.el);
 				if let Some(el) = target {
 					jump(ui, st.zoom, p, el);
+				} else if let Some(toc) = &toc {
+					// A `doc` body has no section elements: omp jumps the doc
+					// to the heading its Contents selects.
+					st.event(json!({ "ev": "select", "id": toc, "item": item }));
 				}
 			});
 		}
@@ -799,12 +805,15 @@ fn plan<A: HasUi>(
 	show(cx.ui, p.chips, !items.is_empty());
 	// The sections: chips by their Contents item (`h<N>` lists `s<N>`).
 	let chip_els = cx.ui.children(p.chips).to_vec();
-	let toc_id = toc.map(|t| t.id().to_owned());
 	let body = find(doc, node, "omp.plan.body");
 	let mut sections = Vec::new();
 	let mut notes = Vec::new();
 	if let Some(body) = body {
 		for s in doc.children(body) {
+			// A `doc` selects and offers Comment and Copy itself.
+			if s.kind() == Kind::Doc {
+				continue;
+			}
 			let Some(el) = el_of(cx.st, s.id()) else {
 				continue;
 			};

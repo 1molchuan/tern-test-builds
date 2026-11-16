@@ -75,7 +75,7 @@ use self::history::{History, Snap};
 use crate::{
 	kinds::editing::byte_to_utf16,
 	props::Props,
-	view::{Cx, FitWhen, Mounted, Pass, State},
+	view::{Cx, FitWhen, Mounted, Output, Pass, State},
 };
 
 /// How long typing pauses before its `change` goes (ms of document time).
@@ -84,6 +84,9 @@ pub const PAUSE_MS: f64 = 300.0;
 pub const STILL_MS: f64 = 300.0;
 /// The gap between margin cards (px).
 const GAP: f32 = 8.0;
+/// Below this width (CSS px) the doc is narrow (a phone): no margin column,
+/// the active comment's card opens full width under its quote instead.
+const NARROW: f32 = 560.0;
 /// The gap between the bubble and the line it is over (px).
 const BUBBLE_GAP: f32 = 6.0;
 /// The card key of the draft (comment ids come from the program).
@@ -394,6 +397,11 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	ui.set_attr(button, "type", "button");
 	ui.set_text(button, "Comment");
 	ui.append(bubble, button);
+	let copy = ui.create(Tag::Button);
+	ui.add_class(copy, "sf-doc-bubble-copy");
+	ui.set_attr(copy, "type", "button");
+	ui.set_text(copy, "Copy");
+	ui.append(bubble, copy);
 	let src = node.text();
 	let mut editor = Editor::mount(ui, text, src, &mut PlainViews);
 	// Read-only until a double click: a plain element the document
@@ -578,6 +586,25 @@ fn with<A: 'static>(
 	};
 	let out = f(ui, live, el);
 	emit(st, ui, out);
+}
+
+/// Copies the source of the range the bubble offers (the bubble's Copy: a
+/// phone has no copy shortcut) and hides the bubble.
+fn copy_offer<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
+	let Some(live) = st
+		.nodes
+		.get_mut(id)
+		.and_then(|m| m.state.as_mut())
+		.and_then(|s| s.downcast_mut::<Doc>())
+		.and_then(|d| d.live.as_mut())
+	else {
+		return;
+	};
+	let text = live.offer.clone().and_then(|r| live.editor.text().get(r)).map(str::to_owned);
+	hide_bubble(ui, live);
+	if let Some(text) = text.filter(|t| !t.is_empty()) {
+		st.out.push(Output::Copy { text, node: Some(id.to_owned()) });
+	}
 }
 
 /// Queues events `out` for the program.
@@ -851,6 +878,7 @@ fn press<A: HasUi>(
 	id: &str,
 	rc: &Rc<RefCell<State>>,
 ) {
+	let phone = st.phone;
 	with(st, ui, id, |ui, live, el| {
 		match hit(ui, live, ev.target) {
 			Hit::Bubble => {
@@ -873,6 +901,12 @@ fn press<A: HasUi>(
 		}
 		hide_bubble(ui, live);
 		if !live.editing {
+			// A phone's long press selects the word under it and offers
+			// the bubble; the pane's own long-press sheet stays shut.
+			if phone && ev.button == PointerButton::Secondary {
+				ev.stop();
+				ev.prevent();
+			}
 			return Vec::new();
 		}
 		ev.prevent();
@@ -967,6 +1001,11 @@ fn click<A: HasUi>(
 	id: &str,
 	_rc: &Rc<RefCell<State>>,
 ) {
+	if ui.closest(ev.target, ".sf-doc-bubble-copy").is_some() {
+		ev.stop();
+		copy_offer(st, ui, id);
+		return;
+	}
 	with(st, ui, id, |ui, live, el| {
 		let target = ev.target;
 		let mut out = Vec::new();
@@ -1297,7 +1336,9 @@ fn draw_cards<A: 'static>(
 	el: NodeId,
 ) -> Vec<Option<Range<usize>>> {
 	let wanted = wanted(live);
-	ui.toggle_class(el, "margin", !wanted.is_empty());
+	let narrow = ui.box_size(el).w / px_scale(ui, el) < NARROW;
+	ui.toggle_class(el, "narrow", narrow);
+	ui.toggle_class(el, "margin", !narrow && !wanted.is_empty());
 	let mut kept = Vec::with_capacity(wanted.len());
 	let mut ranges = Vec::with_capacity(wanted.len());
 	for (key, range, face) in wanted {
@@ -1422,7 +1463,10 @@ fn relayout<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
 	let z = px_scale(ui, live.scroll);
 	let o = ui.rect_now(live.hls);
 	let local = |r: gfx::Rect| [(r.x - o.x) / z, (r.y - o.y) / z, r.w / z, r.h / z];
-	// Tints, and where each card's quote starts.
+	// Tints, and where each card goes: beside its quote's first line, or
+	// under its last one in a narrow doc (`.narrow` shows only the active
+	// card and orphans; hidden ones measure 0 and push nothing down).
+	let narrow = ui.has_class(el, "narrow");
 	let mut tints = Vec::new();
 	let mut hits = Vec::new();
 	let mut anchors = Vec::with_capacity(ranges.len());
@@ -1434,7 +1478,15 @@ fn relayout<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
 		if let Some(range) = range {
 			range_rects(ui, live, range, &mut rects);
 		}
-		anchors.push(rects.first().map_or(0.0, |r| local(*r)[1]));
+		let anchor = if narrow {
+			rects.last().map_or(0.0, |r| {
+				let r = local(*r);
+				r[1] + r[3] + GAP
+			})
+		} else {
+			rects.first().map_or(0.0, |r| local(*r)[1])
+		};
+		anchors.push(anchor);
 		for r in &rects {
 			let r = local(*r);
 			tints.push((r, active));
@@ -1468,6 +1520,8 @@ fn relayout<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
 		}
 		reach = reach.max(top + h);
 	}
+	// Narrow cards sit in the flow after the text (doc.css): nothing to reach.
+	let reach = if narrow { 0.0 } else { reach };
 	if reach != live.reach {
 		live.reach = reach;
 		ui.style(live.text).set(P::MinHeight, reach);
