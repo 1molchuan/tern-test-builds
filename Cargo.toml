@@ -260,7 +260,7 @@ js-sys = "0.3"
 # (build scripts) leave it off.
 libc = { version = "0.2.189", features = ["extra_traits"] }
 # stencil-canvas: Apple Freeform pasteboard flavors decoded for paste.
-libfreeform = "1.0.0"
+libfreeform = "2.1.0"
 # stencil-screen (Linux): libpipewire for Wayland screen capture, loaded at
 # run time so hosts without PipeWire still start. 0.8, the version wgpu-hal,
 # ash and khronos-egl build on, so it compiles once (0.9 is out).

@@ -504,7 +504,7 @@ pub fn paste(core: &mut Core, paste: Paste, spot: Spot, measure: &mut dyn Measur
 	};
 	match paste {
 		Paste::Clip(bytes) => paste_clip(core, &bytes, spot),
-		Paste::Shapes(import) => paste_shapes(core, import.shapes, &import.assets, point),
+		Paste::Shapes(import) => paste_shapes(core, import.shapes, &import.assets, point, measure),
 		Paste::Text(text) => paste_text(core, &text, point, measure),
 		Paste::Pictures(pictures) => paste_pictures(core, pictures, point),
 	}
@@ -545,10 +545,22 @@ fn paste_clip(core: &mut Core, bytes: &[u8], spot: Spot) -> bool {
 }
 
 /// Pastes shapes decoded elsewhere (their top-left at the origin)
-/// centered at page point `at`.
-fn paste_shapes(core: &mut Core, shapes: Vec<Shape>, assets: &[Asset], at: DVec2) -> bool {
+/// centered at page point `at`, autosized text boxes fitted to their text.
+fn paste_shapes(
+	core: &mut Core,
+	mut shapes: Vec<Shape>,
+	assets: &[Asset],
+	at: DVec2,
+	measure: &mut dyn Measure,
+) -> bool {
 	if shapes.is_empty() {
 		return false;
+	}
+	let look = core.doc.meta().look;
+	for shape in &mut shapes {
+		if matches!(&shape.kind, Kind::Text(t) if t.autosize) {
+			super::edit::fit(shape, look, measure);
+		}
 	}
 	let probe = Doc::new(Snapshot { shapes: shapes.clone(), ..Snapshot::default() });
 	let bounds = probe
@@ -740,6 +752,21 @@ mod tests {
 		ed.core
 			.commit(Change { ops: vec![Op::Put(Shape { x, y, ..shape })] });
 		ed.core.mark();
+	}
+
+	#[test]
+	fn imported_autosized_text_fits_its_text() {
+		let mut ed = editor(Vec::new());
+		let style = TextStyle::default();
+		let text = Text { text: "hello".into(), w: 0.0, h: 0.0, style, autosize: true };
+		let shapes = vec![Shape::new(Id(1), ZIndex::first(), Kind::Text(text))];
+		let import = crate::freeform::Import { shapes, assets: Vec::new() };
+		assert!(ed.paste(Paste::Shapes(import), None, &mut Mono));
+		let Kind::Text(t) = &only(&ed).kind else {
+			panic!("expected text")
+		};
+		let em = f64::from(style.size);
+		assert_eq!((t.w, t.h), (5.0 * em * 0.6, em * 1.2));
 	}
 
 	#[test]
