@@ -15,45 +15,47 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Markdown draws HTML `<img>` tags as pictures, sized by their `width` and `height`, such as a README's `<img width="200">` or an image an agent shows in its reply
-- **Live web pages in chats**: a page omp shows with an `<iframe>` is a real page in the transcript. Click it to scroll, type and follow links, Esc goes back to the chat; left alone for half a minute it rests as a picture until clicked
+- **Live web pages in chats**: pages omp embeds are interactive; click to use one, Esc to go back
+- Markdown shows HTML `<img>` tags as images at their `width` and `height`
 
 #### Linux
 
-- **Middle-click paste**: text selected in a terminal or chat becomes the primary selection, and a middle click pastes it into the terminal or composer (Shift+middle-click where a program uses the mouse). It follows GNOME's and KDE's middle-click paste setting, or turn it on or off in Settings › General › Selection
+- **Middle-click paste** of the primary selection, following your desktop's setting (Settings › General › Selection)
 
 #### Plugins
 
-- **Chat blocks**: a block that sets `chat = true` is a chat like omp's: Tern draws it in your chat style, folds its tool calls and thoughts, shows it as an agent, and Carly and `cx.agents` read and prompt it. Mark its turns with `chatPart` and its composer with `composerPart`
-- Blocks can sit inline in the pane's scrollback (`mode = "inline"`), take submitted prompts (the `send` feature) and say what they are doing with `cx:status`, which the tab, the inbox and the Agents widget show
-- `tern.process.spawn` starts a long-running program you write to and read line by line; `tern.fetch` streams a response as it arrives with `stream`
-- Any program's surface can be a chat: `chat` when it opens, in all four SDKs
+- **Chat blocks**: `chat = true` makes a block a chat Tern styles, folds and lists as an agent
+- Blocks can sit inline (`mode = "inline"`), take prompts (`send`) and report progress (`cx:status`)
+- `tern.process.spawn` runs long-lived programs; `tern.fetch` can stream responses
+- All four SDKs can open any program's surface as a chat (`chat`)
 
 ### Changed
 
-- Lists in omp's composer (Composer: Markdown) look as the Markdown editor draws them: indented, with room between each bullet and its text, bullets and numbers in quiet gray instead of the theme's accent color
+- Lists in omp's composer are indented with gray bullets, as in the Markdown editor
 
 #### omp & agent chats
 
-- **`/btw` in the chat**: a side question answers in a note where you asked it instead of a popup. Click the note to ask follow-ups from the composer (it glows while it does), press Esc to go back to the chat, or fold the note to one line with its ×
+- **`/btw` answers inline**: side questions answer in the chat instead of a popup; click to follow up
 
 #### macOS
 
-- **Secure Keyboard Entry shows**: while it is on (by itself at a password prompt), a larger lock sits in the pane's corner with light running round its edge; click it for Settings › Keyboard
-
-### Removed
-
-- Toggle Secure Keyboard Entry in the palette and its `secure_keyboard_entry` keybind: it turns on by itself at password prompts, and Settings › Keyboard › Secure Keyboard Entry (or Tern ▸ Secure Keyboard Entry) keeps it always on (macOS)
+- A lock in the pane's corner shows while Secure Keyboard Entry is on; click it for settings
 
 ### Fixed
 
-- Right-clicking a web page opens its context menu again (Open Link, Copy, Paste, Back, Inspect Element and the like) on macOS and Windows
-- Scrolling, dragging and hovering in web pages keep up with the pointer instead of trailing behind it
+- Right-click menus work in web pages again (macOS and Windows)
+- Web pages keep up with scrolling, dragging and hovering
 
 #### macOS
 
-- Copy, paste, cut, undo and Select All work in web pages with their keys and the Edit menu, through the Mac's clipboard, and text fields take the Mac's editing keys (⌥← and ⌘← to move, ⌥⌫ to delete a word, ⌥ for characters like ™, ⌃-click for the context menu)
-- Inspect Element opens the page's Web Inspector in a window of its own instead of saying it can't
+- Clipboard, undo and Mac editing keys work in web pages
+- Inspect Element opens the Web Inspector
+
+### Removed
+
+#### macOS
+
+- Toggle Secure Keyboard Entry command and keybind: it turns on by itself at password prompts, and Settings › Keyboard keeps it always on
 
 ## 0.9.23
 
