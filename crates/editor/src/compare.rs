@@ -477,7 +477,11 @@ impl CompareView {
 					</div>
 				);
 				let text = if x.took { &x.theirs } else { &x.mine };
-				for (k, line) in text.lines().take(DONE_LINES).enumerate() {
+				for (k, line) in xutf::lines_str(text, xutf::LineEnds::Lf)
+					.take(DONE_LINES)
+					.enumerate()
+				{
+					let line = line.text();
 					ui!(ui, r.rows =>
 						<div class="ed-cmp-row">
 							<span class="ed-cmp-ln">{(x.line + k + 1).to_string()}</span>
@@ -685,14 +689,20 @@ fn undo<A: EditorHost>(app: &mut A, id: u64, d: usize) {
 		app.feel(Feel::Light);
 		return;
 	}
-	let lines = x.theirs.lines().count();
+	let lines = xutf::lines_str(&x.theirs, xutf::LineEnds::Lf).count();
 	let range = byte_range(&text, x.line..x.line + lines);
 	// Changed since: nothing to give back, the line just goes.
 	if text.text(range.clone()) != x.theirs {
 		view.render(e.ui);
 		return;
 	}
-	view.shift(x.line, x.mine.lines().count().cast_signed() - lines.cast_signed());
+	view.shift(
+		x.line,
+		xutf::lines_str(&x.mine, xutf::LineEnds::Lf)
+			.count()
+			.cast_signed()
+			- lines.cast_signed(),
+	);
 	let changes = ChangeSet::replace(text.len(), range, x.mine.as_str());
 	drop(e);
 	crate::apply_edit(app, id, changes, EditKind::Other);

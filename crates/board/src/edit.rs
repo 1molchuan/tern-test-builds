@@ -63,7 +63,9 @@ impl Board {
 		let Some(card) = self.card_mut(id) else {
 			return false;
 		};
-		let lines: Vec<&str> = notes.lines().collect();
+		let lines: Vec<&str> = xutf::lines_str(notes, xutf::LineEnds::Lf)
+			.map(|line| line.text())
+			.collect();
 		let lines = &lines[..lines.len() - line::trailing_blanks(&lines)];
 		let indent = match line::common_indent(&card.body) {
 			Some(tab) if tab.starts_with('\t') => tab.to_string(),
@@ -362,7 +364,10 @@ fn heading(title: &str) -> String {
 
 /// `text` on one line: line breaks become spaces.
 fn one_line(text: &str) -> String {
-	text.lines().collect::<Vec<_>>().join(" ")
+	xutf::lines_str(text, xutf::LineEnds::Lf)
+		.map(|line| line.text())
+		.collect::<Vec<_>>()
+		.join(" ")
 }
 
 /// Ends `lines` with exactly `n` blank lines.

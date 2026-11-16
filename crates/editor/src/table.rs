@@ -266,8 +266,8 @@ fn width(records: &[Record], col: usize) -> f32 {
 	let longest = records
 		.iter()
 		.take(MEASURE)
-		.flat_map(|r| r.value(col).lines())
-		.map(|l| l.chars().count())
+		.flat_map(|r| xutf::lines_str(r.value(col), xutf::LineEnds::Lf))
+		.map(|l| l.text().chars().count())
 		.max()
 		.unwrap_or(0);
 	// The header's sort arrow takes a little more.
@@ -581,7 +581,7 @@ impl TableView {
 			let text = r.value(c);
 			let cell = ui!(ui, row => <span class="tb-c" role="cell"/>).root;
 			ui.style(cell).set(P::Width, self.widths[c]);
-			let mut lines = text.lines();
+			let mut lines = xutf::lines_str(text, xutf::LineEnds::Lf).map(|line| line.text());
 			let first = lines.next().unwrap_or_default();
 			ui!(ui, cell => <span class="tb-l">{first}</span>);
 			if let Some(second) = lines.next() {

@@ -530,7 +530,11 @@ fn delimited(text: &str, csv: bool) -> Option<Node> {
 	} else if text.contains('\t') {
 		records(text, '\t')?
 	} else {
-		text.lines().filter(|l| !l.is_empty()).map(untab).collect()
+		xutf::lines_str(text, xutf::LineEnds::Lf)
+			.map(|line| line.text())
+			.filter(|line| !line.is_empty())
+			.map(untab)
+			.collect()
 	};
 	if rows.first()?.len() < 2 {
 		return None;

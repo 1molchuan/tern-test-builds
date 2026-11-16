@@ -10,7 +10,8 @@
 //! a complete lone-`\r` break; callers that cut a slice mid-leaf pass the byte
 //! after the cut where it matters ([`count_before`]).
 
-use memchr::{memchr, memchr_iter, memchr2, memchr2_iter, memrchr2};
+use memchr::{memchr2, memrchr2};
+use xutf::{LineEnds, Utf8};
 
 /// A position as a zero-based line and a byte column within that line.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -39,44 +40,30 @@ pub const fn is_break_byte(b: u8) -> bool {
 /// is one two-byte break).
 #[must_use]
 pub fn breaks(bytes: &[u8]) -> Breaks<'_> {
-	Breaks { bytes, inner: memchr2_iter(b'\n', b'\r', bytes), skip: None }
+	Breaks { inner: xutf::lines::<Utf8>(bytes, LineEnds::Universal) }
 }
 
 /// Iterator over line terminators, see [`breaks`].
 pub struct Breaks<'a> {
-	/// The scanned bytes.
-	bytes: &'a [u8],
-	/// Positions of `\n` and `\r`.
-	inner: memchr::Memchr2<'a>,
-	/// The `\n` of a `\r\n` already reported.
-	skip:  Option<usize>,
+	inner: xutf::Lines<'a, Utf8>,
 }
 
 impl Iterator for Breaks<'_> {
 	type Item = std::ops::Range<usize>;
 
 	fn next(&mut self) -> Option<Self::Item> {
-		loop {
-			let at = self.inner.next()?;
-			if self.skip.take() == Some(at) {
-				continue;
-			}
-			if self.bytes[at] == b'\r' && self.bytes.get(at + 1) == Some(&b'\n') {
-				self.skip = Some(at + 1);
-				return Some(at..at + 2);
-			}
-			return Some(at..at + 1);
-		}
+		let line = self.inner.next()?;
+		let end = line.at() + line.with_end().len();
+		let len = line.end().len();
+		(len != 0).then_some(end - len..end)
 	}
 }
 
 /// Number of line breaks in `bytes` (a trailing `\r` counts).
 #[must_use]
 pub fn count(bytes: &[u8]) -> usize {
-	if memchr(b'\r', bytes).is_none() {
-		return memchr_iter(b'\n', bytes).count();
-	}
-	breaks(bytes).count()
+	let lines = xutf::lines::<Utf8>(bytes, LineEnds::Universal).count();
+	lines - usize::from(bytes.last().is_some_and(|&b| !is_break_byte(b)))
 }
 
 /// Number of breaks in `bytes` ending at or before `at`: a `\r` at `at - 1`
@@ -185,6 +172,20 @@ mod tests {
 		assert_eq!(terminator_before(s, 3), 2);
 		assert_eq!(terminator_before(s, 5), 1);
 		assert_eq!(terminator_before(s, 4), 0);
+	}
+
+	#[test]
+	#[expect(clippy::single_range_in_vec_init, reason = "rows list the expected break ranges")]
+	fn breaks_and_count_handle_unterminated_and_arbitrary_bytes() {
+		for (bytes, expected) in [
+			(&b""[..], vec![]),
+			(&b"text"[..], vec![]),
+			(&b"\r\n"[..], vec![0..2]),
+			(&b"\xff\r\nx\ry\nz"[..], vec![1..3, 4..5, 6..7]),
+		] {
+			assert_eq!(breaks(bytes).collect::<Vec<_>>(), expected);
+			assert_eq!(count(bytes), expected.len());
+		}
 	}
 
 	#[test]

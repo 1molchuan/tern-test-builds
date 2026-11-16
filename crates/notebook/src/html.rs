@@ -93,7 +93,7 @@ fn javascript_url(url: &str) -> bool {
 
 /// The first `needle` in `haystack`.
 fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
-	haystack.iter().position(|b| *b == needle)
+	xutf::find::<xutf::Utf8>(haystack, &[needle])
 }
 
 /// HTML whitespace.

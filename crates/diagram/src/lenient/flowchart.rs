@@ -82,7 +82,8 @@ pub fn repair(source: &str) -> Option<String> {
 	}
 	let lines = || {
 		let mut line_start = header.end;
-		source[header.end..].split_inclusive('\n').map(move |line| {
+		xutf::lines_str(&source[header.end..], xutf::LineEnds::Lf).map(move |line| {
+			let line = line.with_end();
 			let start = line_start;
 			line_start += line.len();
 			start..start + line.trim_end().len()

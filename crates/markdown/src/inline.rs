@@ -966,8 +966,8 @@ impl<'s, 'a> Scanner<'s, 'a> {
 		let mut end = rest
 			.find(|c: char| c.is_whitespace() || c == '<' || (in_brackets && c == ']'))
 			.unwrap_or(rest.len());
-		let opens = rest[..end].bytes().filter(|&c| c == b'(').count();
-		let mut closes = rest[..end].bytes().filter(|&c| c == b')').count();
+		let opens = xutf::UnitSet::new(b"(").count::<xutf::Utf8>(&rest.as_bytes()[..end]);
+		let mut closes = xutf::UnitSet::new(b")").count::<xutf::Utf8>(&rest.as_bytes()[..end]);
 		while end > scheme {
 			match rest.as_bytes()[end - 1] {
 				b';' => {

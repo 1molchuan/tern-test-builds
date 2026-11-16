@@ -271,7 +271,8 @@ Omit the `(scope)` if there is no clear scope. Omit the detail bullets entirely 
 /// `<file_changes>`): ` path | n +++--` per file and a totals line.
 pub fn patch_stat(patch: &str) -> String {
 	let mut files: Vec<(String, usize, usize)> = Vec::new();
-	for line in patch.lines() {
+	for line in xutf::lines_str(patch, xutf::LineEnds::Lf) {
+		let line = line.text();
 		if let Some(rest) = line.strip_prefix("diff --git ") {
 			let path = rest
 				.rsplit_once(" b/")
@@ -345,7 +346,9 @@ pub fn parse_conventional(content: &str) -> Option<(String, String)> {
 		};
 		return conventional(kind.trim(), scope, summary, &details);
 	}
-	let lines: Vec<&str> = text.lines().map(str::trim).collect();
+	let lines: Vec<&str> = xutf::lines_str(text, xutf::LineEnds::Lf)
+		.map(|line| line.text().trim())
+		.collect();
 	let heading = lines
 		.iter()
 		.enumerate()
@@ -379,7 +382,7 @@ const COMMIT_TYPES: [&str; 11] =
 /// The `- ` / `* ` bullet texts of `text` (continuation lines joined).
 fn bullets(text: &str) -> Vec<String> {
 	let mut out: Vec<String> = Vec::new();
-	for line in text.lines().map(str::trim) {
+	for line in xutf::lines_str(text, xutf::LineEnds::Lf).map(|line| line.text().trim()) {
 		if let Some(item) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
 			out.push(item.trim().to_owned());
 		} else if !line.is_empty()
@@ -558,7 +561,8 @@ fn clamp_summary(summary: &str) -> String {
 fn wrap(text: &str, width: usize) -> String {
 	let mut out = Vec::new();
 	let mut fenced = false;
-	for line in text.lines() {
+	for line in xutf::lines_str(text, xutf::LineEnds::Lf) {
+		let line = line.text();
 		if line.trim_start().starts_with("```") {
 			fenced = !fenced;
 		}

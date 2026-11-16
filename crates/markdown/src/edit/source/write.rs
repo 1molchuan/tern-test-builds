@@ -1081,7 +1081,7 @@ impl<'a> Writer<'a> {
 	/// Writes text (`escape`: as text, else verbatim), its `\n`s as line
 	/// endings.
 	fn text(&mut self, text: &str, escape_it: bool) {
-		let lines = text.split('\n').count();
+		let lines = xutf::UnitSet::new(b"\n").count::<xutf::Utf8>(text.as_bytes()) + 1;
 		for (i, line) in text.split('\n').enumerate() {
 			if i > 0 {
 				if self.mode == Line::Lines && self.line_start {

@@ -142,7 +142,8 @@ fn text_edits(source: &str, body: usize) -> Vec<Edit> {
 	let mut open: Option<usize> = None;
 	let mut acc_descr = false;
 	let mut line_start = body;
-	for line in source[body..].split_inclusive('\n') {
+	for line in xutf::lines_str(&source[body..], xutf::LineEnds::Lf) {
+		let line = line.with_end();
 		let start = line_start;
 		line_start += line.len();
 		if acc_descr {
@@ -377,7 +378,8 @@ fn statements(source: &str, body: usize) -> Vec<Statement<'_>> {
 	let mut statements = Vec::new();
 	let mut acc_descr = false;
 	let mut line_start = body;
-	for line in source[body..].split_inclusive('\n') {
+	for line in xutf::lines_str(&source[body..], xutf::LineEnds::Lf) {
+		let line = line.with_end();
 		let start = line_start;
 		line_start += line.len();
 		if acc_descr {

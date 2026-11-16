@@ -17,6 +17,7 @@ stencil-markdown.workspace = true
 stencil-math.workspace = true
 stencil-ui.workspace = true
 tracing.workspace = true
+xutf.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

@@ -508,11 +508,13 @@ fn estimate(node: &Node) -> f32 {
 		NodeType::Heading => 22.0 * lines(node) + 34.0,
 		NodeType::Paragraph => 22.4 * lines(node) + 14.0,
 		NodeType::CodeBlock | NodeType::FrontMatter => {
-			let rows = node.text_content().matches('\n').count() + 1;
+			let rows =
+				xutf::UnitSet::new(b"\n").count::<xutf::Utf8>(node.text_content().as_bytes()) + 1;
 			20.0 * rows as f32 + 48.0
 		},
 		NodeType::HtmlBlock => {
-			let rows = node.text_content().matches('\n').count() + 1;
+			let rows =
+				xutf::UnitSet::new(b"\n").count::<xutf::Utf8>(node.text_content().as_bytes()) + 1;
 			24.0 * rows as f32 + 14.0
 		},
 		NodeType::Table => 34.0 * node.child_count() as f32 + 18.0,

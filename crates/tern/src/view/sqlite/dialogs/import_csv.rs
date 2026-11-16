@@ -801,7 +801,7 @@ pub(super) fn open_text(app: &mut Tern, id: u64, text: String) {
 fn subtitle(files: &[Entry]) -> String {
 	match files {
 		[Entry { source: Source::Text(text), .. }] => {
-			let lines = text.lines().count();
+			let lines = xutf::lines_str(text, xutf::LineEnds::Lf).count();
 			format!("Clipboard text \u{b7} {} line{}", lines, if lines == 1 { "" } else { "s" })
 		},
 		[Entry { source: Source::File(path), .. }] => path.to_string_lossy().into_owned(),

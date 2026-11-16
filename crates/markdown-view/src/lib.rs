@@ -1735,7 +1735,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		self.ui.add_class(copy.root, "code-copy");
 		let pre = self.el(wrap, Tag::Pre, &[]);
 		let code = self.el(pre, Tag::Code, &[]);
-		let count = text.split('\n').count();
+		let count = xutf::UnitSet::new(b"\n").count::<xutf::Utf8>(text.as_bytes()) + 1;
 		let grouped = self.lazy && count > FENCE_GROUP;
 		if grouped {
 			// The line groups are blocks, stacked in a block `code`.

@@ -26,6 +26,7 @@ thiserror.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true
 usvg.workspace = true
+xutf.workspace = true
 
 [dev-dependencies]
 stencil-image.workspace = true

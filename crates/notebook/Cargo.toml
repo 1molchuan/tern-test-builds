@@ -18,6 +18,7 @@ thiserror.workspace = true
 tracing.workspace = true
 # Cell ids: `SystemTime::now` panics on wasm32-unknown-unknown.
 web-time.workspace = true
+xutf.workspace = true
 
 # The kernel process, its pipes and its installed package: process targets only.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]

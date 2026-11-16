@@ -3275,11 +3275,7 @@ pub fn offset_at(text: &stencil_textbuf::Rope, line: u32, col: u32) -> usize {
 	let line = (line as usize).min(text.len_lines().saturating_sub(1));
 	let start = text.line_to_byte(line);
 	let chars = text.line(line);
-	start
-		+ chars
-			.char_indices()
-			.nth(col as usize)
-			.map_or(chars.len(), |(i, _)| i)
+	start + xutf::unit_offset::<xutf::Utf8, xutf::Utf32>(chars.as_bytes(), col as usize)
 }
 
 /// The 0-based line and column (characters) of byte offset `at` in
@@ -3288,7 +3284,7 @@ pub fn line_col(text: &stencil_textbuf::Rope, at: usize) -> (u32, u32) {
 	let at = text.floor_char(at.min(text.len()));
 	let line = text.byte_to_line(at);
 	let start = text.line_to_byte(line);
-	let col = text.text(start..at).chars().count();
+	let col = text.byte_to_char(at) - text.byte_to_char(start);
 	(u32::try_from(line).unwrap_or(u32::MAX), u32::try_from(col).unwrap_or(u32::MAX))
 }
 

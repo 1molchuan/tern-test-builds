@@ -25,7 +25,8 @@ pub fn repair(source: &str) -> Option<String> {
 fn header(source: &str) -> Option<Range<usize>> {
 	let mut offset = 0;
 	let mut front_matter = false;
-	for (index, line) in source.split_inclusive('\n').enumerate() {
+	for (index, line) in xutf::lines_str(source, xutf::LineEnds::Lf).enumerate() {
+		let line = line.with_end();
 		let start = offset;
 		offset += line.len();
 		let text = line.trim();

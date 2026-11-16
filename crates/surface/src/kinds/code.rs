@@ -1030,7 +1030,7 @@ impl CodeState {
 		if &*self.text == text {
 			return false;
 		}
-		let n = text.split('\n').count();
+		let n = xutf::UnitSet::new(b"\n").count::<xutf::Utf8>(text.as_bytes()) + 1;
 		let mut ranges = Arc::<[Range<usize>]>::new_uninit_slice(n);
 		let slots = Arc::get_mut(&mut ranges).expect("fresh source ranges are unique");
 		let mut start = 0;

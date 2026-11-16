@@ -184,7 +184,7 @@ pub(super) fn open(app: &mut Tern, id: u64, record: usize) {
 /// text's), up to [`LINES`].
 fn grow(ui: &mut Ui<Tern>, node: NodeId, value: Option<&str>) {
 	let lines = match value {
-		Some(v) => v.lines().count(),
+		Some(v) => xutf::lines_str(v, xutf::LineEnds::Lf).count(),
 		None => ui.field_metrics(node).map_or(1, |m| m.lines),
 	};
 	ui.style(node)

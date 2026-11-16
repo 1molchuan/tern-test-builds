@@ -28,6 +28,7 @@ libc.workspace = true
 parking_lot.workspace = true
 stencil-thread.workspace = true
 tracing.workspace = true
+xutf.workspace = true
 
 # The engine protocol's messages from `proto/files.proto`: protox compiles
 # the schema in pure Rust (no `protoc`), prost-build writes the Rust.

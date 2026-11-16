@@ -261,12 +261,16 @@ pub fn build_changes<'a, T: ?Sized, V>(
 
 /// jsdiff line tokens of UTF-8 text: lines keeping their `\n`.
 pub fn line_tokens(text: &str) -> Vec<&str> {
-	text.split_inclusive('\n').collect()
+	xutf::lines_str(text, xutf::LineEnds::Lf)
+		.map(|line| line.with_end())
+		.collect()
 }
 
 /// jsdiff line tokens of raw bytes: lines keeping their `\n`.
 pub fn line_tokens_bytes(text: &[u8]) -> Vec<&[u8]> {
-	text.split_inclusive(|&byte| byte == b'\n').collect()
+	xutf::lines::<xutf::Utf8>(text, xutf::LineEnds::Lf)
+		.map(|line| line.with_end())
+		.collect()
 }
 
 /// Myers runs over already split line tokens.
@@ -863,6 +867,13 @@ mod tests {
 			.into_iter()
 			.map(|change| (change.value, change.added, change.removed))
 			.collect()
+	}
+
+	#[test]
+	fn line_tokens_keep_lf_terminators_and_raw_bytes() {
+		assert!(line_tokens("").is_empty());
+		assert_eq!(line_tokens("a\r\n\nb\r"), ["a\r\n", "\n", "b\r"]);
+		assert_eq!(line_tokens_bytes(b"\xff\r\n\nb\r"), [&b"\xff\r\n"[..], &b"\n"[..], &b"b\r"[..]]);
 	}
 
 	#[test]

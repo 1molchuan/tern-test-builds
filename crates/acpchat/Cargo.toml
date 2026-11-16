@@ -28,6 +28,7 @@ stencil-time.workspace = true
 tern-sdk.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+xutf.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -790,14 +790,10 @@ impl MarkdownEditor {
 		if sel.empty() {
 			let line = doc.text.byte_to_line(head);
 			let start = doc.text.line_to_byte(line);
-			let col = doc.text.text(start..head).chars().count() + 1;
+			let col = doc.text.byte_to_char(head) - doc.text.byte_to_char(start) + 1;
 			let _ = write!(self.summary, "{kind} · Ln {}, Col {col}", line + 1);
 		} else {
-			let n = doc
-				.text
-				.text(anchor.min(head)..anchor.max(head))
-				.chars()
-				.count();
+			let n = doc.text.byte_to_char(anchor.max(head)) - doc.text.byte_to_char(anchor.min(head));
 			let _ = write!(self.summary, "{kind} · {n} selected");
 		}
 	}

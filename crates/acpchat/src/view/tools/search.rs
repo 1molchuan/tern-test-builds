@@ -213,7 +213,10 @@ pub(super) fn glob(tool: &Tool, cx: &Cx<'_>) -> Card {
 		tree.iter().map(String::as_str).collect()
 	} else {
 		let mut files = Vec::new();
-		for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+		for line in xutf::lines_str(&text, xutf::LineEnds::Lf)
+			.map(|line| line.text().trim())
+			.filter(|l| !l.is_empty())
+		{
 			if line.starts_with("(Results are truncated") {
 				truncated = true;
 			} else if !(line.starts_with("No files found") || line.starts_with("No files matching")) {
@@ -720,7 +723,7 @@ fn grouped_tree(text: &str) -> Option<Vec<String>> {
 		let name = line[depth..].strip_prefix(' ')?;
 		(depth > 0 && name.len() > 1 && name.ends_with('/')).then_some((depth, name))
 	}
-	if !text.lines().any(|l| header(l.trim()).is_some()) {
+	if !xutf::lines_str(text, xutf::LineEnds::Lf).any(|line| header(line.text().trim()).is_some()) {
 		return None;
 	}
 	// The open headers' names (each ending in `/`), one per level.
@@ -728,7 +731,7 @@ fn grouped_tree(text: &str) -> Option<Vec<String>> {
 	// The last header's level while nothing is listed under it yet.
 	let mut empty: Option<usize> = None;
 	let mut out = Vec::new();
-	for line in text.lines().map(str::trim) {
+	for line in xutf::lines_str(text, xutf::LineEnds::Lf).map(|line| line.text().trim()) {
 		if line.is_empty() {
 			if dirs.is_empty() && out.is_empty() {
 				continue;
@@ -759,7 +762,8 @@ fn grouped_tree(text: &str) -> Option<Vec<String>> {
 fn ls_tree(text: &str) -> Option<Vec<String>> {
 	let mut stack: Vec<String> = Vec::new();
 	let mut out = Vec::new();
-	for line in text.lines() {
+	for line in xutf::lines_str(text, xutf::LineEnds::Lf) {
+		let line = line.text();
 		let item = line.trim_start();
 		let Some(name) = item.strip_prefix("- ") else {
 			continue;

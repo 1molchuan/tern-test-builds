@@ -277,7 +277,8 @@ impl Workspace {
 			let Ok(text) = fs::read_to_string(self.root.join(&name)) else {
 				continue;
 			};
-			for (index, line) in text.lines().enumerate() {
+			for (index, line) in xutf::lines_str(&text, xutf::LineEnds::Lf).enumerate() {
+				let line = line.text();
 				let lower = line.to_lowercase();
 				if words.iter().all(|w| lower.contains(w.as_str())) {
 					hits.push(Hit { path: name.clone(), line: index + 1, text: line.trim().to_owned() });
@@ -300,7 +301,7 @@ impl Workspace {
 		let file = self.inside(path)?;
 		let text = fs::read_to_string(&file).map_err(|e| format!("cannot read {path}: {e}"))?;
 		let from = from.max(1);
-		let total = text.lines().count();
+		let total = xutf::lines_str(&text, xutf::LineEnds::Lf).count();
 		if total == 0 {
 			return Ok(format!("{path} is empty"));
 		}
@@ -308,8 +309,12 @@ impl Workspace {
 			return Err(format!("{path} has {total} lines"));
 		}
 		let mut out = String::new();
-		for (index, line) in text.lines().enumerate().skip(from - 1).take(lines.max(1)) {
-			let _ = writeln!(out, "{:>4}  {line}", index + 1);
+		for (index, line) in xutf::lines_str(&text, xutf::LineEnds::Lf)
+			.enumerate()
+			.skip(from - 1)
+			.take(lines.max(1))
+		{
+			let _ = writeln!(out, "{:>4}  {}", index + 1, line.text());
 		}
 		let shown = from - 1 + lines.max(1);
 		if shown < total {
@@ -343,8 +348,8 @@ impl Workspace {
 /// blank, a heading or inside an HTML comment.
 fn has_tasks(text: &str) -> bool {
 	let mut comment = false;
-	for line in text.lines() {
-		let mut rest = line.trim();
+	for line in xutf::lines_str(text, xutf::LineEnds::Lf) {
+		let mut rest = line.text().trim();
 		loop {
 			if comment {
 				match rest.find("-->") {
@@ -373,9 +378,8 @@ fn has_tasks(text: &str) -> bool {
 
 /// `text` as one bullet's body: its lines joined, so a note stays one item.
 fn bullet(text: &str) -> String {
-	text
-		.lines()
-		.map(str::trim)
+	xutf::lines_str(text, xutf::LineEnds::Lf)
+		.map(|line| line.text().trim())
 		.filter(|l| !l.is_empty())
 		.collect::<Vec<_>>()
 		.join(" ")

@@ -689,7 +689,7 @@ fn copy_output(app: &mut Tern) {
 		.filter(|t| !t.trim().is_empty());
 	match text {
 		Some(text) => {
-			let lines = text.trim_end().lines().count();
+			let lines = xutf::lines_str(text.trim_end(), xutf::LineEnds::Lf).count();
 			let sub = if lines == 1 {
 				String::from("1 line of output")
 			} else {

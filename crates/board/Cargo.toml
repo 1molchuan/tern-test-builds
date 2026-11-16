@@ -8,6 +8,7 @@ authors.workspace = true
 
 [dependencies]
 stencil-diff.workspace = true
+xutf.workspace = true
 
 [lints]
 workspace = true

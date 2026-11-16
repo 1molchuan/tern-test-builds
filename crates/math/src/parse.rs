@@ -220,7 +220,8 @@ impl<'a> Parser<'a> {
 	fn control_sequence(&mut self) -> Cs<'a> {
 		let at = self.pos;
 		let rest = &self.src[at + 1..];
-		let len = match rest.bytes().position(|b| !b.is_ascii_alphabetic()) {
+		const LETTERS: xutf::UnitSet = xutf::UnitSet::from_ranges(&[b'A'..=b'Z', b'a'..=b'z']);
+		let len = match LETTERS.find_not::<xutf::Utf8>(rest.as_bytes()) {
 			Some(0) => rest.chars().next().map_or_default(char::len_utf8),
 			Some(letters) => letters,
 			None => rest.len(),

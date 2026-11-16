@@ -331,9 +331,10 @@ mod native {
 	fn line(bytes: &[u8], number: u32, mut ranges: Vec<Range<usize>>) -> Line {
 		let first = ranges[0].start;
 		let column = 1 + bytes[..first].iter().filter(|&&b| starts_char(b)).count() as u32;
-		let mut from = bytes
-			.iter()
-			.position(|b| !b.is_ascii_whitespace())
+		// Rust's ASCII whitespace excludes vertical tab.
+		const WHITESPACE: xutf::UnitSet = xutf::UnitSet::new(b"\t\n\x0c\r ");
+		let mut from = WHITESPACE
+			.find_not::<xutf::Utf8>(bytes)
 			.unwrap_or(bytes.len())
 			.min(first);
 		if bytes.len() - from > PREVIEW {
@@ -434,6 +435,13 @@ mod native {
 			assert_eq!(files[0].lines.len(), 1);
 			assert_eq!(files[0].lines[0].number, 4);
 			assert_eq!(files[0].lines[0].ranges, [Range { start: 3, end: 9 }]);
+		}
+
+		#[test]
+		fn preview_keeps_vertical_tab_but_trims_other_ascii_whitespace() {
+			let hit = line(b" \t\x0c\r\x0bneedle", 1, vec![Range { start: 5, end: 11 }]);
+			assert_eq!(hit.text, "\x0bneedle");
+			assert_eq!(hit.ranges, [Range { start: 1, end: 7 }]);
 		}
 
 		#[test]

@@ -1679,7 +1679,7 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 		.saturating_sub(1)
 		.min(model.cells.len());
 	let clipped = |text: &str| {
-		let lines = text.lines().count();
+		let lines = xutf::lines_str(text, xutf::LineEnds::Lf).count();
 		(
 			super::read::prefix(text, caps.chars)
 				.lines()
@@ -1747,7 +1747,7 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 							let mut total = 0;
 							let mut cut = false;
 							for frame in traceback {
-								total += frame.lines().count();
+								total += xutf::lines_str(frame, xutf::LineEnds::Lf).count();
 								for line in frame.lines().take(left) {
 									if chars == 0 {
 										cut = true;

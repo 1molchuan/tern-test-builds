@@ -29,6 +29,7 @@ stencil-ui = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 tracing.workspace = true
 web-time = { workspace = true, optional = true }
+xutf.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

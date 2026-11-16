@@ -25,6 +25,7 @@ stencil-vcs.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 web-time.workspace = true
+xutf.workspace = true
 
 # The in-process engine (`stencil_git::IN_PROCESS`): a browser tab and iOS
 # run git on an attached host instead.

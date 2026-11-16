@@ -179,7 +179,7 @@ pub fn open<A: HasUi>(rc: &Weak<RefCell<State>>, st: &mut State, ui: &mut Ui<A>,
 					s.push_str(lang);
 					s.push_str(" · ");
 				}
-				s.push_str(&lines_label(text.lines().count()));
+				s.push_str(&lines_label(xutf::lines_str(text, xutf::LineEnds::Lf).count()));
 				ui.append_text(sub, &s);
 				for (i, line) in text.lines().enumerate() {
 					line_row(ui, &mut p, None, None, &(i + 1).to_string(), "", line);
@@ -192,7 +192,8 @@ pub fn open<A: HasUi>(rc: &Weak<RefCell<State>>, st: &mut State, ui: &mut Ui<A>,
 				(name, text.clone(), href.clone(), *run)
 			},
 			Content::Output { title: t, text } => {
-				ui.append_text(sub, &format!("output · {}", lines_label(text.lines().count())));
+				let lines = xutf::lines_str(text, xutf::LineEnds::Lf).count();
+				ui.append_text(sub, &format!("output · {}", lines_label(lines)));
 				for (i, line) in text.lines().enumerate() {
 					line_row(ui, &mut p, None, None, &(i + 1).to_string(), "", line);
 				}

@@ -357,13 +357,10 @@ fn blank(s: &str) -> bool {
 /// Whether separator `s` (a line ending, then whole lines) holds a blank
 /// line: more than one line ending.
 fn holds_blank_line(s: &str) -> bool {
-	let b = s.as_bytes();
-	let endings = b
-		.iter()
-		.enumerate()
-		.filter(|&(i, &c)| c == b'\n' || (c == b'\r' && b.get(i + 1) != Some(&b'\n')))
-		.count();
-	endings > 1
+	xutf::lines_str(s, xutf::LineEnds::Universal)
+		.filter(|line| !line.end().is_empty())
+		.nth(1)
+		.is_some()
 }
 
 /// `s` without its first line ending.

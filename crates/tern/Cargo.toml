@@ -118,6 +118,7 @@ rustc-hash.workspace = true
 rustc-demangle.workspace = true
 web-time.workspace = true
 yaml-rust.workspace = true
+xutf.workspace = true
 
 # Programs, sockets and the network: a browser tab has none of them (its
 # panes live in the daemon `tern web serve` fronts).

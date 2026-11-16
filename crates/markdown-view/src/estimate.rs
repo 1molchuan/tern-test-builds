@@ -75,5 +75,7 @@ pub fn block_height<A: 'static>(block: &Block<'_>, streaming: bool) -> f32 {
 
 /// A code block's estimated extent: its header and `text`'s lines.
 fn code_height(text: &str) -> f32 {
-	CODE_HEAD + text.split('\n').count() as f32 * CODE_LINE + 38.0
+	CODE_HEAD
+		+ (xutf::UnitSet::new(b"\n").count::<xutf::Utf8>(text.as_bytes()) + 1) as f32 * CODE_LINE
+		+ 38.0
 }

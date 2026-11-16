@@ -2387,7 +2387,7 @@ pub fn copy_hex_ascii(app: &mut Tern, id: u64) {
 	else {
 		return;
 	};
-	let lines = dump.lines().count();
+	let lines = xutf::lines_str(&dump, xutf::LineEnds::Lf).count();
 	app.system
 		.set_clipboard(stencil_window::ClipboardData { text: Some(dump), ..Default::default() });
 	stencil_kit::toast(

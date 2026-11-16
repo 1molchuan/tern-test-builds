@@ -210,11 +210,11 @@ fn split(text: &str, from: usize) -> Vec<(Range<usize>, usize)> {
 	let mut out = Vec::new();
 	let mut start = from;
 	let mut lines = 0;
-	for (i, b) in text.as_bytes()[from..].iter().enumerate() {
-		if *b == b'\n' {
+	for line in xutf::lines_str(&text[from..], xutf::LineEnds::Lf) {
+		if !line.end().is_empty() {
 			lines += 1;
 			if lines == CHUNK_LINES {
-				let end = from + i + 1;
+				let end = from + line.at() + line.with_end().len();
 				out.push((start..end, lines));
 				start = end;
 				lines = 0;
@@ -223,7 +223,7 @@ fn split(text: &str, from: usize) -> Vec<(Range<usize>, usize)> {
 	}
 	if start < text.len() {
 		let rest = &text[start..];
-		let lines = rest.matches('\n').count() + usize::from(!rest.ends_with('\n'));
+		let lines = xutf::lines_str(rest, xutf::LineEnds::Lf).count();
 		out.push((start..text.len(), lines));
 	}
 	out
@@ -243,6 +243,7 @@ mod tests {
 		assert_eq!(chunks[2].0.end, text.len());
 		assert!(text[chunks[0].0.clone()].ends_with('\n'));
 		assert_eq!(split("a\nb", 0), [(0..3, 2)]);
+		assert_eq!(split("\r\nx\ry\n", 0), [(0..6, 2)]);
 		assert!(split("", 0).is_empty());
 	}
 

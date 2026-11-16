@@ -117,7 +117,7 @@ pub fn output_kind(output: &Output) -> Value {
 				stencil_notebook::Stream::Stdout => "stdout",
 				stencil_notebook::Stream::Stderr => "stderr",
 			},
-			"lines": text.lines().count(),
+			"lines": xutf::lines_str(text, xutf::LineEnds::Lf).count(),
 		}),
 		Output::DisplayData { data, .. } => json!({ "type": "display_data", "mimes": mimes(data) }),
 		Output::ExecuteResult { count, data, .. } => {
