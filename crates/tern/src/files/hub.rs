@@ -45,7 +45,11 @@
 //! looked at every 2 s all the same) it is statted, and only a changed stat
 //! reads and hashes it. A clean buffer then follows the disk *as an edit*
 //! ([`diff::line_changes`], origin [`DISK`]); a dirty one reports
-//! [`DiskChange::Modified`] once per disk state it rested at; a removed
+//! [`DiskChange::Modified`] once per disk state it rested at, unless the
+//! change is no conflict: a disk that now holds the buffer's text makes it
+//! clean, and a buffer holding the text it last matched (its edits undone)
+//! follows the disk as a clean one. A save meets a changed file the same
+//! way: content equal to what it writes is no conflict. A removed
 //! file [`DiskChange::Deleted`]. A file that now holds
 //! binary content is not decoded: the hub lets go of the buffer and its
 //! windows read the file by range ([`DiskChange::Binary`]). A file with no
@@ -751,13 +755,14 @@ enum Check {
 	Unchanged,
 	/// Touched: same content, new stat.
 	Touched(Disk),
-	/// The disk holds the buffer's text (a restored journal already saved).
+	/// The disk holds the buffer's text (a restored journal already saved,
+	/// another program wrote what a dirty buffer holds).
 	Holds(Disk),
 	/// The file is gone.
 	Deleted,
 	/// The content to follow is binary: there is no text to follow.
 	Binary,
-	/// Different content (the buffer is dirty, or a reload was not asked).
+	/// Different content under unsaved edits (or a restored journal's).
 	Modified(Disk),
 	/// The content to follow: the change from the compared version, the
 	/// file and how it decoded.
@@ -2194,17 +2199,20 @@ impl State {
 				}
 			},
 			Check::Holds(disk) => {
-				// A restored journal whose text the disk already holds.
+				// A restored journal already saved, or another program wrote
+				// what the buffer holds: its windows learn it is clean.
 				entry.disk = Some(disk);
 				if entry.version() == version {
 					entry.clean = Some(version);
 					entry.restored = false;
+					entry.seen = None;
 					entry.journal_at = None;
 					if entry.journaled.take().is_some()
 						&& let Some(dir) = &self.journals
 					{
 						journal::remove(dir, &entry.path);
 					}
+					self.broadcast_meta(handle);
 				}
 			},
 			Check::Deleted => self.report(handle, Outside::Deleted),
@@ -2658,7 +2666,11 @@ impl SaveJob {
 				Ok(stat) if !self.base.is_some_and(|b| stat.same(&b)) => {
 					let (stat, hash) = disk::hash(&self.path).map_err(failed)?;
 					let expected = self.base.map(|b| b.hash);
-					if Some(hash) != expected && Some(hash) != self.over {
+					// Content equal to what this save writes overwrites nothing.
+					if Some(hash) != expected
+						&& Some(hash) != self.over
+						&& hash != content_hash(&self.rope, &self.text)
+					{
 						return Err(SaveFailure::Changed(stat.disk(hash)));
 					}
 				},
@@ -2725,8 +2737,7 @@ impl CheckJob {
 						return Check::Unchanged;
 					},
 				};
-				let (_, ours) = disk::hash_pieces(encoding::encode(&self.rope, &self.text));
-				if ours == hash {
+				if content_hash(&self.rope, &self.text) == hash {
 					Check::Holds(stat.disk(hash))
 				} else if self.base.is_some_and(|b| b.hash != hash) {
 					Check::Modified(stat.disk(hash))
@@ -2741,13 +2752,22 @@ impl CheckJob {
 				if self.clean {
 					return self.reload(self.text.encoding);
 				}
-				match disk::hash(&self.path) {
-					Ok((stat, hash)) if self.base.is_some_and(|b| b.hash == hash) => {
-						Check::Touched(stat.disk(hash))
-					},
-					Ok((stat, hash)) => Check::Modified(stat.disk(hash)),
-					Err(e) if e.kind() == io::ErrorKind::NotFound => Check::Deleted,
-					Err(e) => Check::Failed(e.into()),
+				let (stat, hash) = match disk::hash(&self.path) {
+					Ok(read) => read,
+					Err(e) if e.kind() == io::ErrorKind::NotFound => return Check::Deleted,
+					Err(e) => return Check::Failed(e.into()),
+				};
+				if self.base.is_some_and(|b| b.hash == hash) {
+					return Check::Touched(stat.disk(hash));
+				}
+				// A conflict needs both sides changed.
+				let ours = content_hash(&self.rope, &self.text);
+				if ours == hash {
+					Check::Holds(stat.disk(hash))
+				} else if self.base.is_some_and(|b| b.hash == ours) {
+					self.reload(self.text.encoding)
+				} else {
+					Check::Modified(stat.disk(hash))
 				}
 			},
 		}
@@ -2768,6 +2788,12 @@ impl CheckJob {
 			Err(error) => Check::Failed(error),
 		}
 	}
+}
+
+/// The content hash of `rope` as a save in `text`'s encoding writes it,
+/// comparable with a [`Disk::hash`].
+fn content_hash(rope: &Rope, text: &TextMeta) -> u64 {
+	disk::hash_pieces(encoding::encode(rope, text)).1
 }
 
 /// `path`'s text in `encoding`: the rope, how it decoded, whether with

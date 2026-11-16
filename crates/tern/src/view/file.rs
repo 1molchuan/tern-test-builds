@@ -678,6 +678,22 @@ struct Doc {
 	savers:      std::collections::VecDeque<Option<(DocHandle, bool)>>,
 	/// A binary's file on disk as its watch last told ([`watched`]).
 	seen:        Option<Result<wire::Stat, wire::Error>>,
+	/// This window's text when its hub reopened the file, until the fresh
+	/// text has loaded ([`reopened`]).
+	mine:        Option<Mine>,
+}
+
+/// A document's text when its hub lost the buffer and reopened the file
+/// ([`FileEvent::Reopened`]), and what this window knew of it then.
+struct Mine {
+	/// The text.
+	text:     Rope,
+	/// It held text the disk did not.
+	dirty:    bool,
+	/// The disk it was last told of.
+	disk:     Option<wire::Disk>,
+	/// The conflict bar showed.
+	conflict: bool,
 }
 
 impl Doc {
@@ -727,6 +743,7 @@ impl Doc {
 			error: None,
 			savers: std::collections::VecDeque::new(),
 			seen: None,
+			mine: None,
 		}
 	}
 }
@@ -1466,6 +1483,11 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			let Some(d) = app.files.doc_mut(doc) else {
 				return false;
 			};
+			// The disk holds the text now: no conflict is left to resolve.
+			let clean = meta.clean && !first;
+			if clean && d.bar == Bar::Conflict {
+				d.bar = Bar::None;
+			}
 			d.size = size;
 			d.new_file = meta.disk.is_none() && first;
 			d.disk = meta.disk;
@@ -1497,6 +1519,10 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				text.meta.read_only.clone_from(&d.read_only);
 				text.meta.size = size;
 			}
+			if clean {
+				let dirty = app.files.client.dirty(doc);
+				mark_dirty(app, doc, dirty);
+			}
 			true
 		},
 		FileEvent::Chunk { doc, offset, text, done, total } => {
@@ -1520,6 +1546,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				return false;
 			};
 			d.load = Load::Ready;
+			let mine = d.mine.take();
 			tracing::debug!(id = doc, path = %d.file.path.display(), "file loaded");
 			let seed = seeds
 				.iter()
@@ -1551,17 +1578,29 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					}
 				}
 			}
-			true
-		},
-		FileEvent::Reopened { doc, .. } => {
-			// The hub lost the buffer (a restart without its journal): the
-			// fresh text follows as chunks into a new document, and the old
-			// text becomes the conflict's "mine".
-			if let Some(d) = app.files.doc_mut(doc) {
-				d.bar = Bar::Conflict;
-				d.disk_seq += 1;
+			if let Some(mine) = mine {
+				reopened(app, doc, mine, now);
 			}
 			true
+		},
+		FileEvent::Reopened { doc, meta, version, size, dirty } => {
+			// The hub lost the buffer (a restart without its journal, a clean
+			// one let go while the link was down): the fresh text follows as
+			// chunks over this window's, kept until it has loaded.
+			if let Some(d) = app.files.doc_mut(doc) {
+				if d.mine.is_none()
+					&& let Some(text) = &d.text
+				{
+					d.mine = Some(Mine {
+						text: text.borrow().text.snapshot(),
+						dirty,
+						disk: d.disk,
+						conflict: d.bar == Bar::Conflict,
+					});
+				}
+				d.disk_seq += 1;
+			}
+			apply(app, FileEvent::Meta { doc, meta, version, size, first: false }, now)
 		},
 		FileEvent::Bytes { ticket, offset, bytes, size, last } => {
 			if let Some(at) = app.files.fetches.iter().position(|f| f.ticket == ticket) {
@@ -2157,6 +2196,44 @@ pub(super) fn failure(error: &wire::Error) -> Failure {
 		| wire::Error::Io(_) => FailureKind::Other,
 	};
 	Failure { kind, detail: error.to_string() }
+}
+
+/// Settles document `doc` once the text its hub reopened has loaded over
+/// `mine` ([`FileEvent::Reopened`]). The same text changed nothing, and
+/// text without unsaved changes follows the disk; unsaved text goes back on
+/// top, under the conflict bar when the disk changed under it (the deleted
+/// bar when the file went).
+fn reopened(app: &mut Tern, doc: u64, mine: Mine, now: f64) {
+	let Some(d) = app.files.doc_mut(doc) else {
+		return;
+	};
+	let Some(text) = d.text.clone() else {
+		return;
+	};
+	let gone = d.disk.is_none() && mine.disk.is_some();
+	if gone {
+		d.bar = Bar::Deleted { dirty: mine.dirty };
+	}
+	let changes = {
+		let mut text = text.borrow_mut();
+		if text.text == mine.text {
+			return;
+		}
+		if !mine.dirty {
+			if !gone {
+				d.updated = Some(now);
+			}
+			return;
+		}
+		let changes = crate::files::diff::line_changes(&text.text, &mine.text);
+		text.apply_remote(&changes);
+		changes
+	};
+	let moved = d.disk.map(|disk| disk.hash) != mine.disk.map(|disk| disk.hash);
+	if !gone && (mine.conflict || moved) {
+		d.bar = Bar::Conflict;
+	}
+	remote_edit(app, doc, &changes);
 }
 
 /// Marks every block showing document `doc` dirty or clean.
@@ -5829,6 +5906,56 @@ mod tests {
 		assert_eq!(state.text.map(|t| t.to_string()).as_deref(), Some("one\ntwo\n"));
 		assert!(state.clean);
 		assert_eq!(document_save_state(&app, h), SaveState::Idle);
+	}
+
+	/// A hub that lost its buffers (a restart) reopens each file: the bar
+	/// shows only where the window's unsaved text and the disk both changed.
+	#[test]
+	fn a_reopened_file_raises_the_bar_only_over_a_real_conflict() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let (mut app, block) = window_on(&hub(), dir.path());
+		let names = ["same.md", "theirs.md", "mine.md", "both.md"];
+		let files: Vec<FileRef> = names
+			.iter()
+			.map(|n| file_in(dir.path(), n, "x\n"))
+			.collect();
+		let handles: Vec<DocHandle> = files
+			.iter()
+			.map(|f| open_document(&mut app, block, f, false))
+			.collect();
+		until(&mut app, "the loads", |app| handles.iter().all(|&h| loaded(app, h)));
+		replace_document(&mut app, handles[2], "mine\nx\n");
+		replace_document(&mut app, handles[3], "mine\nx\n");
+		let seqs: Vec<u64> = handles
+			.iter()
+			.map(|&h| document(&app, h).expect("open").disk_seq)
+			.collect();
+		app.files.client.disconnect(LOCAL);
+		std::fs::write(&files[1].path, "theirs\n").expect("outside write");
+		std::fs::write(&files[3].path, "theirs\n").expect("outside write");
+		app.files.client.in_process(LOCAL, &hub());
+		until(&mut app, "the reopens", |app| {
+			handles.iter().zip(&seqs).all(|(&h, &seq)| {
+				app.files
+					.doc_of_handle(h)
+					.is_some_and(|d| d.disk_seq > seq && d.mine.is_none() && d.load == Load::Ready)
+			})
+		});
+		let seen: Vec<(String, Bar, bool, bool)> = handles
+			.iter()
+			.map(|&h| {
+				let d = app.files.doc_of_handle(h).expect("open");
+				let state = document(&app, h).expect("open");
+				(text_of(&app, h).expect("text"), d.bar, state.clean, d.updated.is_some())
+			})
+			.collect();
+		let expected = [
+			(String::from("x\n"), Bar::None, true, false),
+			(String::from("theirs\n"), Bar::None, true, true),
+			(String::from("mine\nx\n"), Bar::None, false, false),
+			(String::from("mine\nx\n"), Bar::Conflict, false, false),
+		];
+		assert_eq!(seen, expected, "{names:?}");
 	}
 
 	/// A document stays open while a file block or a handle binds it, and

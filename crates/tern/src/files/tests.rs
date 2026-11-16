@@ -265,6 +265,53 @@ fn a_dirty_buffer_reports_the_outside_change_instead_of_following_it() {
 	assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine x\n");
 }
 
+/// How many acknowledgements of its own changes `window` heard.
+fn acks(window: &Window) -> usize {
+	window
+		.heard
+		.iter()
+		.filter(|e| matches!(e, FileEvent::Edited { ack: true, .. }))
+		.count()
+}
+
+#[test]
+fn a_file_written_with_the_dirty_buffers_own_text_is_no_conflict() {
+	let (_dir, path) = fixture("same.txt", "x\n");
+	let hub = hub();
+	let mut a = Window::open(&hub, &path);
+	a.type_at(0, "mine ");
+	a.until(|w| acks(w) == 1);
+	std::fs::write(&path, "mine x\n").unwrap();
+	a.until(|w| !w.files.dirty(w.doc));
+	assert_eq!(disk_changes(&a, DiskChange::Modified), 0, "{:?}", a.heard);
+	// A save running into the same is no conflict either.
+	a.type_at(0, "more ");
+	a.until(|w| acks(w) == 2);
+	std::fs::write(&path, "more mine x\n").unwrap();
+	a.files.save(a.doc, None, None);
+	a.until(|w| w.heard(|e| matches!(e, FileEvent::Saved { .. })));
+	assert!(!a.heard(|e| matches!(e, FileEvent::SaveFailed { .. })), "{:?}", a.heard);
+	assert_eq!(std::fs::read_to_string(&path).unwrap(), "more mine x\n");
+}
+
+#[test]
+fn a_buffer_whose_edits_were_undone_follows_the_disk() {
+	let (_dir, path) = fixture("undone.txt", "x\n");
+	let hub = hub();
+	let mut a = Window::open(&hub, &path);
+	a.type_at(0, "mine ");
+	let undo = ChangeSet::delete(a.rope.len(), 0..5);
+	undo.apply(&mut a.rope);
+	a.files.edit(a.doc, &undo);
+	a.until(|w| acks(w) == 2);
+	assert!(a.files.dirty(a.doc), "dirty by version, though its text is the disk's");
+	std::fs::write(&path, "theirs\n").unwrap();
+	a.until(|w| w.heard(|e| matches!(e, FileEvent::Changed { kind: DiskChange::Reloaded, .. })));
+	assert_eq!(disk_changes(&a, DiskChange::Modified), 0, "{:?}", a.heard);
+	assert_eq!(a.text(), "theirs\n");
+	assert!(!a.files.dirty(a.doc));
+}
+
 #[test]
 fn a_window_that_was_away_catches_up_and_resends_what_it_typed() {
 	let (_dir, path) = fixture("w.txt", "base\n");

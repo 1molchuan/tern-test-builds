@@ -17,9 +17,9 @@
 //! daemon restarted, a reattach) resumes the same way, and what the old one
 //! still says is not heard. A hub that lost the buffer (it
 //! restarted without a journal) opens the file afresh:
-//! [`FileEvent::Reopened`] tells the app to keep its replica's text and diff
-//! it against the fresh one ([`super::diff::line_changes`]) into a conflict;
-//! nothing is overwritten silently.
+//! [`FileEvent::Reopened`] tells the app to keep its replica's text and,
+//! when it held unsaved text the fresh one lacks, put it back on top
+//! ([`super::diff::line_changes`]); nothing is overwritten silently.
 //!
 //! Save, revert and reopen wait until the window's own changes are
 //! acknowledged, so the hub writes (or drops) exactly what the window has.
@@ -119,18 +119,19 @@ pub enum FileEvent {
 	},
 	/// The hub lost `doc`'s buffer while the link was down and opened the
 	/// file afresh; its text follows as `Chunk`s. The replica holds the
-	/// user's text: keep it, and turn the difference into a conflict.
+	/// user's text: keep it, and put it back over the fresh text when it
+	/// was `dirty` and differs.
 	Reopened {
 		/// The document.
-		doc:      u64,
+		doc:     u64,
 		/// Everything about the file now.
-		meta:     Meta,
+		meta:    Meta,
 		/// The fresh buffer's version.
-		version:  u64,
+		version: u64,
 		/// Its size.
-		size:     u64,
-		/// Changes the window made never reached the hub.
-		unsynced: bool,
+		size:    u64,
+		/// The replica held text the disk did not: unsaved, or never sent.
+		dirty:   bool,
 	},
 	/// Bytes [`Files::bytes`] asked for.
 	Bytes {
@@ -990,10 +991,14 @@ impl Files {
 				let Some(d) = self.docs.get_mut(&doc) else {
 					return;
 				};
-				if let Some(old) = d.handle.replace(handle) {
+				// A restarted hub numbers anew: another document may hold the
+				// old number already.
+				if let Some(old) = d.handle.replace(handle)
+					&& self.by_handle.get(&(host, old)) == Some(&doc)
+				{
 					self.by_handle.remove(&(host, old));
 				}
-				let unsynced = !d.sync.is_synced();
+				let dirty = d.dirty() || !d.sync.is_synced();
 				d.replica = replica;
 				d.path.clone_from(&meta.path);
 				d.sync = ot::Client::new(version);
@@ -1007,7 +1012,7 @@ impl Files {
 				} else {
 					// The held requests were for the lost buffer.
 					d.held.clear();
-					FileEvent::Reopened { doc, meta, version, size, unsynced }
+					FileEvent::Reopened { doc, meta, version, size, dirty }
 				});
 			},
 			Reply::Chunk { handle, offset, text, done, last } => {

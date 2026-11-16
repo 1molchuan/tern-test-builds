@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+- The "Changed on disk" bar no longer appears without a real conflict, such as when the file on disk already matches your text or after a reconnect
+
 ## 0.9.24
 
 ### Added
