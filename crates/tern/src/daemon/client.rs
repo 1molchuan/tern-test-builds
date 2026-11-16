@@ -2097,6 +2097,7 @@ impl Shared {
 			| Reply::Shutdown { id, .. }
 			| Reply::Shown { id, .. }
 			| Reply::PushGrant { id, .. }
+			| Reply::Permissions { id, .. }
 			| Reply::Plugins { id, .. } => {
 				let answer = self.answers.lock().remove(&id);
 				if let Some(answer) = answer {
@@ -3238,6 +3239,23 @@ impl Client {
 		self
 			.shared
 			.send(&Request::Paste { pane, text: text.to_owned(), flavors: Vec::new() });
+	}
+
+	/// Has the daemon's own process ask macOS for each of `ask`, then reads
+	/// every permission as that process holds it (`None`: macOS does not
+	/// say); on macOS the daemon is its own app, granted apart from the
+	/// window's. Only a daemon from [`wire::PERMISSIONS_LEVEL`] answers.
+	///
+	/// # Errors
+	/// When the daemon does not answer in time or the connection drops.
+	pub fn permissions(
+		&self,
+		ask: &[stencil_platform::Permission],
+	) -> io::Result<Vec<(stencil_platform::Permission, Option<bool>)>> {
+		match self.ask(|id| Request::Permissions { id, ask: ask.to_vec() }, Some(QUERY))? {
+			Reply::Permissions { granted, .. } => Ok(granted),
+			_ => Err(unexpected()),
+		}
 	}
 
 	/// What runs in the daemon: the structure, every pane and every client.

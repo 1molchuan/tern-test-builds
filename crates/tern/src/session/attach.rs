@@ -757,6 +757,29 @@ impl Session {
 			})
 	}
 
+	/// Has this machine's attached daemon ask macOS for each of `ask` as its
+	/// own process, then reads every permission as it holds them (`None`:
+	/// macOS does not say). On macOS the daemon is its own app, granted
+	/// apart from the window's, so only it can tell or ask. None when no
+	/// daemon here is attached, it predates [`wire::PERMISSIONS_LEVEL`] or it
+	/// does not answer. Asks the daemon, so it blocks while it answers.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn daemon_permissions(
+		&self,
+		ask: &[stencil_platform::Permission],
+	) -> Option<Vec<(stencil_platform::Permission, Option<bool>)>> {
+		if self.daemon_version < wire::PERMISSIONS_LEVEL {
+			return None;
+		}
+		let client = self.host(LOCAL)?.client.as_ref()?;
+		client
+			.permissions(ask)
+			.inspect_err(
+				|error| tracing::warn!(error = %error, "cannot read the daemon's permissions"),
+			)
+			.ok()
+	}
+
 	/// Restarts this machine's attached daemon as this build's
 	/// ([`Client::restart_local`]) and takes its panes' screens afresh: one
 	/// that upgrades in place, when that may be (`in_place`), keeps every

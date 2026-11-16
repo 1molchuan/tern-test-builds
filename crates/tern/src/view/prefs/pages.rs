@@ -356,6 +356,24 @@ fn system(app: &mut Tern) {
 		);
 		true
 	});
+	#[cfg(target_os = "macos")]
+	{
+		let ctl = actions(
+			app,
+			sec,
+			"macOS permissions",
+			"What Tern and Tern Daemon, which runs your programs, may do: reach your network, read \
+			 every folder, start new programs at once.",
+		);
+		let command = Command::MacosPermissions;
+		let ui = &mut app.ui;
+		ui!(ui, ctl =>
+			<div class="pf-btns">
+				<button class="btn sm" title={command.title()}
+					on:click={move |app: &mut Tern, _| command.run(app)}><i:shield/>"Set up…"</button>
+			</div>
+		);
+	}
 }
 
 /// A switch in row slot `ctl` for what the system holds rather than a

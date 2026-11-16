@@ -307,6 +307,7 @@ fn global_input_permissions_and_sounds_headless() {
 		state["permissions"],
 		json!({
 			"accessibility": true, "input-monitoring": false,
+			"full-disk-access": null, "local-network": null, "developer-tools": null,
 		})
 	);
 	assert_eq!(

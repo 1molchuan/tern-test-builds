@@ -21,6 +21,10 @@ versions (`src/changelog.rs`).
 
 - Carly can look at images on disk, such as the attachments a plugin exports
 
+#### macOS
+
+- **macOS permissions guide**: Local Network, Full Disk Access and Developer Tools for Tern and Tern Daemon, which runs your programs; drag both into System Settings and see which hold Full Disk Access. It opens once by itself, then from Set up macOS permissions in the palette or Settings › General
+
 ### Changed
 
 - The widget bar's CPU, memory, GPU, disk, network and load widgets and their cards show the remote host of the pane you're in, named in their tooltips (the host needs this version of Tern)

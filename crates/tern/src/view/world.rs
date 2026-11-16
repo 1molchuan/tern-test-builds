@@ -316,6 +316,10 @@ pub enum World {
 	/// The Stencil account and its sign-in card ([`super::account::Script`]).
 	#[op(flatten)]
 	Account(super::account::Script),
+	/// The macOS permissions guide ([`super::permissions::Script`]).
+	#[cfg(target_os = "macos")]
+	#[op(flatten)]
+	Permissions(super::permissions::Script),
 	/// Auto update ([`super::update::Script`]).
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	#[op(flatten)]
@@ -752,6 +756,8 @@ impl scenario::World for World {
 				return script.run(app);
 			},
 			Self::Account(script) => return script.run(app),
+			#[cfg(target_os = "macos")]
+			Self::Permissions(script) => return script.run(app),
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			Self::Update(script) => return script.run(app),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]

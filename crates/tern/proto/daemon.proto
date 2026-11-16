@@ -747,6 +747,13 @@ message Request {
   // The hosts this machine saved and shares with the devices that connect
   // to it (level 54), answered by `Reply.SharedHosts`. Windows only.
   message SharedHosts {}
+  // Ask macOS for the named privacy permissions (`Permission::name`) as
+  // the daemon's own process, then answer with every permission's state;
+  // answered by `Reply.Permissions`. Level 57.
+  message Permissions {
+    uint64 id = 1;
+    repeated string ask = 2;
+  }
 
   oneof kind {
     Hello hello = 1;
@@ -843,6 +850,8 @@ message Request {
     Presence presence = 69;
     // Level 54.
     SharedHosts shared_hosts = 70;
+    // Level 57.
+    Permissions permissions = 71;
   }
   reserved 23, 29;
 }
@@ -1526,6 +1535,18 @@ message Reply {
     }
     repeated Host hosts = 1;
   }
+  // The answer to `Request.Permissions`: each privacy permission the
+  // daemon knows, as the daemon's process holds it.
+  message Permissions {
+    message Granted {
+      // `Permission::name`; a name the reader does not know is skipped.
+      string permission = 1;
+      // Unset: macOS does not say.
+      optional bool granted = 2;
+    }
+    uint64 id = 1;
+    repeated Granted granted = 2;
+  }
 
   oneof kind {
     Welcome welcome = 1;
@@ -1611,6 +1632,8 @@ message Reply {
     Widgets widgets = 57;
     // Level 54.
     SharedHosts shared_hosts = 58;
+    // Level 57.
+    Permissions permissions = 59;
   }
   reserved 17, 21;
 }

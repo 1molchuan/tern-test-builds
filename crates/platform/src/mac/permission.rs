@@ -1,10 +1,13 @@
 //! Privacy permissions ([`crate::permission`]): Accessibility through
 //! `HIServices` (`AXIsProcessTrusted`), Input Monitoring through Quartz
-//! (`CGPreflightListenEventAccess`), and their prompts, and the Local
-//! Network prompt ([`request_local_network`]).
+//! (`CGPreflightListenEventAccess`), and their prompts, Full Disk Access
+//! by a probe ([`full_disk_access`]), and the Local Network prompt
+//! ([`request_local_network`]).
 
 use std::{
+	fs::File,
 	hash::{BuildHasher as _, Hasher as _, RandomState},
+	io,
 	os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd},
 	ptr,
 };
@@ -26,18 +29,40 @@ unsafe extern "C" {
 	static kAXTrustedCheckOptionPrompt: &'static NSString;
 }
 
-/// Whether the app holds `permission`.
-pub fn granted(permission: Permission) -> bool {
+/// Whether the app holds `permission`; `None` when macOS does not say.
+pub fn granted(permission: Permission) -> Option<bool> {
 	match permission {
 		// SAFETY: a plain query without arguments.
-		Permission::Accessibility => unsafe { AXIsProcessTrusted() != 0 },
-		Permission::InputMonitoring => CGPreflightListenEventAccess(),
+		Permission::Accessibility => Some(unsafe { AXIsProcessTrusted() != 0 }),
+		Permission::InputMonitoring => Some(CGPreflightListenEventAccess()),
+		Permission::FullDiskAccess => full_disk_access(),
+		Permission::LocalNetwork | Permission::DeveloperTools => None,
 	}
 }
 
-/// Shows the system's prompt for `permission` unless the app holds it.
+/// The user's privacy database, which only Full Disk Access opens (Apple
+/// protects it with the data that permission covers).
+const TCC_DB: &str = "Library/Application Support/com.apple.TCC/TCC.db";
+
+/// Whether this process holds Full Disk Access: whether it may open
+/// [`TCC_DB`]. `None` when there is no home directory, or opening it fails
+/// for another reason than the permission.
+fn full_disk_access() -> Option<bool> {
+	let path = stencil_sys::user::Env::current().home()?.join(TCC_DB);
+	match File::open(&path) {
+		Ok(_) => Some(true),
+		Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Some(false),
+		Err(error) => {
+			tracing::debug!(path = %path.display(), %error, "cannot probe Full Disk Access");
+			None
+		},
+	}
+}
+
+/// Shows the system's prompt for `permission` unless the app holds it;
+/// nothing for one without a prompt.
 pub fn request(permission: Permission) {
-	if granted(permission) {
+	if granted(permission) == Some(true) {
 		return;
 	}
 	tracing::info!(permission = permission.name(), "asking for a privacy permission");
@@ -55,6 +80,9 @@ pub fn request(permission: Permission) {
 		Permission::InputMonitoring => {
 			CGRequestListenEventAccess();
 		},
+		Permission::LocalNetwork => request_local_network(),
+		// The user adds the app in the permission's pane.
+		Permission::FullDiskAccess | Permission::DeveloperTools => {},
 	}
 }
 
@@ -62,10 +90,10 @@ pub fn request(permission: Permission) {
 /// name: they send nothing, and what reached it would be dropped.
 const DISCARD: u16 = 9;
 
-/// See [`crate::request_local_network`]: connects a UDP socket to two
-/// random hosts on each broadcast-capable interface's IPv6 link-local
-/// network ([`link_local_targets`]).
-pub fn request_local_network() {
+/// Has macOS ask for Local Network access ([`crate::request_permission`]):
+/// connects a UDP socket to two random hosts on each broadcast-capable
+/// interface's IPv6 link-local network ([`link_local_targets`]).
+fn request_local_network() {
 	let targets = link_local_targets(&broadcast_ipv6(), [random_host(), random_host()]);
 	tracing::debug!(targets = targets.len(), "asking for local network access");
 	for target in &targets {

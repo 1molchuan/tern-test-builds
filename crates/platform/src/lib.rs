@@ -39,9 +39,9 @@
 //!   `CGEventSource`, and `IOKit` power assertions keep the system or display
 //!   awake. A listen-only `CGEventTap` reports key downs and scrolls anywhere
 //!   (`Host::set_input_monitor`, Input Monitoring), [`permission`] reads the
-//!   Accessibility and Input Monitoring permissions (and [`request_permission`]
-//!   prompts), [`request_local_network`] has macOS ask for Local Network
-//!   access, and sounds play through `AVAudioPlayer` (`Host::play_sound`).
+//!   privacy permissions macOS tells (Accessibility, Input Monitoring, Full
+//!   Disk Access) and [`request_permission`] prompts (those two, Local
+//!   Network), and sounds play through `AVAudioPlayer` (`Host::play_sound`).
 //!   Linux's and Windows' counterparts are described below; iOS and the web
 //!   have none of these.
 //! - iOS: [`run`] hands the app to `UIApplicationMain`; the scene's one window
@@ -430,7 +430,7 @@ pub use mac::{Host, Proxy, Window};
 #[cfg(feature = "tray")]
 pub use menu::Tray;
 pub use menu::{Action, Check, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind};
-pub use permission::{Permission, permission, request_local_network, request_permission};
+pub use permission::{Permission, permission, request_permission};
 pub use plist::{PlistValue, agent_plist, helper_bundle, helper_plist};
 pub(crate) use points::{Point64, Rect64, Size64};
 pub use power::saving_power;

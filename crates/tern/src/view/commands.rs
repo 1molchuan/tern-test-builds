@@ -474,6 +474,9 @@ pub enum Command {
 	/// Open the release notes of every version up to this one, newest first,
 	/// as a note (the What's new an update opens once, in full).
 	ReleaseNotes,
+	/// Open the macOS permissions guide: what Tern and Tern Daemon may do
+	/// in Privacy & Security ([`super::permissions`]).
+	MacosPermissions,
 	/// Open Tern's documentation site ([`DOCS_URL`]) in the browser.
 	Help,
 	/// Install the downloaded build and start it (offered while one is
@@ -507,7 +510,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 238] = [
+	pub const ALL: [Self; 239] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::KeepQuick,
@@ -734,6 +737,7 @@ impl Command {
 		Self::SignOut,
 		Self::CheckForUpdates,
 		Self::ReleaseNotes,
+		Self::MacosPermissions,
 		Self::Help,
 		Self::RestartToUpdate,
 		Self::RestartSessionDaemon,
@@ -977,6 +981,7 @@ impl Command {
 			Self::SignOut => "Sign out of Stencil",
 			Self::CheckForUpdates => "Check for updates",
 			Self::ReleaseNotes => "What's new: release notes",
+			Self::MacosPermissions => "Set up macOS permissions",
 			Self::Help => "Help & documentation",
 			Self::RestartToUpdate => "Restart to update",
 			Self::RestartSessionDaemon => "Restart session daemon",
@@ -1010,6 +1015,14 @@ impl Command {
 			Self::Help => &["docs", "manual", "guide"],
 			Self::SearchProject => &["find in files", "grep", "text"],
 			Self::ReleaseNotes => &["changelog", "updates", "version", "news"],
+			Self::MacosPermissions => &[
+				"privacy",
+				"security",
+				"full disk access",
+				"local network",
+				"developer tools",
+				"daemon",
+			],
 			Self::NextTabAcross | Self::PrevTabAcross => &["session"],
 			Self::NewCarlyBlock => &["chat", "messages", "assistant"],
 			Self::ParkPane => &["deck", "put away", "minimize"],
@@ -1260,6 +1273,7 @@ impl Command {
 			Self::SignOut => "sign_out",
 			Self::CheckForUpdates => "check_for_updates",
 			Self::ReleaseNotes => "release_notes",
+			Self::MacosPermissions => "macos_permissions",
 			Self::Help => "help",
 			Self::RestartToUpdate => "restart_to_update",
 			Self::RestartSessionDaemon => "restart_session_daemon",
@@ -1519,6 +1533,7 @@ impl Command {
 			Self::SignOut => Icon::LogOut,
 			Self::CheckForUpdates => Icon::Fetch,
 			Self::ReleaseNotes => Icon::History,
+			Self::MacosPermissions => Icon::Shield,
 			Self::Help => Icon::Help,
 			Self::RestartToUpdate => Icon::Download,
 			Self::RestartSessionDaemon => Icon::Server,
@@ -1553,6 +1568,7 @@ impl Command {
 			},
 			Self::RevealFile | Self::OpenFileOutside | Self::CopyFilePath => file.is_some(),
 			Self::SendSelectionToAgent => super::file::send::available(app),
+			Self::MacosPermissions => cfg!(target_os = "macos"),
 			Self::BrowseFolder => file.is_some_and(|b| !b.is_note()),
 			// These act on a focused picture in picture.
 			Self::PipDock(_) | Self::PipCorner(_) => super::pip::focused(app),
@@ -2437,6 +2453,12 @@ impl Command {
 				{
 					let _ = super::file::seeded_note(app, notes);
 				}
+				return;
+			},
+			Self::MacosPermissions => {
+				palette::close(app);
+				#[cfg(target_os = "macos")]
+				super::permissions::open(app);
 				return;
 			},
 			Self::Help => {

@@ -1,0 +1,14 @@
+# The macOS permissions guide (Set up macOS permissions): Tern and Tern Daemon as tiles to drag
+# into System Settings, then Local Network, Full Disk Access and Developer Tools; Full Disk Access
+# shows Tern holding it and Tern Daemon not yet (headless runs have no Tern Daemon: `permissions
+# daemon` gives its answer). Open hands the row's pane to the system; Done closes the guide.
+ready
+permission full-disk-access on
+permissions daemon full-disk-access off
+permissions
+shot permissions
+click ".tn-perm-row:nth-child(2) .tn-perm-acts .btn"
+wait 100
+click ".tn-perm-card .mdl-foot .btn"
+wait 450
+shot permissions-closed

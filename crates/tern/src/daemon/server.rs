@@ -1142,9 +1142,9 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	#[cfg(target_os = "macos")]
 	if process
 		&& let Err(error) =
-			stencil_thread::Builder::new("tern-local-network", stencil_thread::Qos::Utility)
-				.spawn(stencil_platform::request_local_network)
-	{
+			stencil_thread::Builder::new("tern-local-network", stencil_thread::Qos::Utility).spawn(
+				|| stencil_platform::request_permission(stencil_platform::Permission::LocalNetwork),
+			) {
 		tracing::warn!(error = %error, "cannot ask for local network access");
 	}
 	#[cfg(unix)]
@@ -3082,6 +3082,7 @@ impl Daemon {
 			Request::NativePrompt(on) => self.native_prompt = on,
 			Request::HostSettings { patch } => self.host_settings(from, patch.as_deref()),
 			Request::SharedHosts => self.shared_hosts(from),
+			Request::Permissions { id, ask } => self.permissions(from, id, ask),
 			Request::Surfaces {
 				enabled,
 				dark,
@@ -3422,6 +3423,32 @@ impl Daemon {
 			self.send(from, &Reply::Blob { pane, id, mime, bytes: Bytes::from_owner(bytes) });
 		}
 		tracing::debug!(pane, asked = ids.len(), found, "sent a window blobs it lacked");
+	}
+
+	/// Asks macOS for each of `ask` as this process, which on macOS is its
+	/// own app apart from the window's, and answers client `from` with
+	/// every permission as this process holds it. Off the loop: an ask may
+	/// wait on macOS.
+	fn permissions(&self, from: u64, id: u64, ask: Vec<stencil_platform::Permission>) {
+		let Some(client) = self.clients.get(&from) else {
+			return;
+		};
+		let tx = client.tx.clone();
+		let spawned =
+			stencil_thread::Builder::new("tern-daemon-permissions", stencil_thread::Qos::Utility)
+				.spawn(move || {
+					for &permission in &ask {
+						stencil_platform::request_permission(permission);
+					}
+					let granted = stencil_platform::Permission::ALL
+						.iter()
+						.map(|&p| (p, stencil_platform::permission(p)))
+						.collect();
+					queue(&tx, &Reply::Permissions { id, granted });
+				});
+		if let Err(error) = spawned {
+			tracing::warn!(error = %error, "cannot ask for permissions");
+		}
 	}
 
 	/// Sends `reply` to client `to`.
@@ -4886,6 +4913,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::NativePrompt(_) => "native_prompt",
 		Request::HostSettings { .. } => "host_settings",
 		Request::SharedHosts => "shared_hosts",
+		Request::Permissions { .. } => "permissions",
 		Request::SetKeepOpen { .. } => "set_keep_open",
 		Request::Inspect { .. } => "inspect",
 		Request::Process { .. } => "process",

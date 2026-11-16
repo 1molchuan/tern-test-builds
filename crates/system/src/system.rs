@@ -498,10 +498,10 @@ pub struct System {
 	events:            Vec<SystemEvent>,
 	/// The privacy permissions' answers ([`System::permission`]), in
 	/// [`Permission::ALL`] order.
-	permissions:       [Option<bool>; 2],
+	permissions:       [Option<bool>; Permission::ALL.len()],
 	/// The permissions asked for (prompt or settings pane) and not granted
 	/// yet, in [`Permission::ALL`] order.
-	awaiting:          [bool; 2],
+	awaiting:          [bool; Permission::ALL.len()],
 	/// Host time of the next permission re-read while one is awaited.
 	next_poll:         f64,
 	/// Results of calls running on worker threads.
@@ -1661,6 +1661,9 @@ const fn slot(permission: Permission) -> usize {
 	match permission {
 		Permission::Accessibility => 0,
 		Permission::InputMonitoring => 1,
+		Permission::FullDiskAccess => 2,
+		Permission::LocalNetwork => 3,
+		Permission::DeveloperTools => 4,
 	}
 }
 

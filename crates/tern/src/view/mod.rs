@@ -116,6 +116,8 @@ pub mod park;
 pub mod path_preview;
 pub mod pathask;
 pub mod peek;
+#[cfg(target_os = "macos")]
+pub mod permissions;
 pub mod phone;
 pub mod phone_actions;
 pub mod phone_agent;
@@ -333,6 +335,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("crumbs.css", "../../styles/crumbs.css"),
 	sheet!("signin.css", "../../styles/signin.css"),
 	sheet!("update.css", "../../styles/update.css"),
+	sheet!("permissions.css", "../../styles/permissions.css"),
 	sheet!("cloud.css", "../../styles/cloud.css"),
 	sheet!("cloud-env.css", "../../styles/cloud-env.css"),
 	sheet!("git.css", "../../styles/git.css"),
@@ -618,6 +621,9 @@ pub struct Tern {
 	pub whats_new:      Option<String>,
 	/// The Stencil account and its sign-in card.
 	pub account:        account::View,
+	/// The macOS permissions guide ([`permissions`]).
+	#[cfg(target_os = "macos")]
+	pub permissions:    permissions::View,
 	/// The signed-in account's profile picture on its avatars.
 	pub picture:        picture::Picture,
 	/// This window among the process's windows.
@@ -805,6 +811,8 @@ impl Tern {
 			hangs: hangs::Hangs::default(),
 			whats_new: None,
 			account: account::View::default(),
+			#[cfg(target_os = "macos")]
+			permissions: permissions::View::default(),
 			picture: picture::Picture::default(),
 			windows: windows::Window::default(),
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]

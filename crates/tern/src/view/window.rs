@@ -712,6 +712,8 @@ impl Doc for Tern {
 			if *focused {
 				crate::filetree::refresh_status(&self.session);
 				super::git::window_focus(self, true);
+				#[cfg(target_os = "macos")]
+				super::permissions::window_focus(self);
 				self.render();
 			} else {
 				super::git::window_focus(self, false);
@@ -767,6 +769,8 @@ impl Doc for Tern {
 		{
 			self.whats_new = super::file::seeded_note(self, text).err();
 		}
+		#[cfg(target_os = "macos")]
+		super::permissions::tick(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		if !self.plugins.settled() && self.session.local_settled() {
 			crate::plugins::window_start(self);
