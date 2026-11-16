@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.25
+
 ### Added
 
 - Pictures in a chat reply's or notebook's Markdown open large on a click, as screenshots and SVG figures do, and HTML `<img>` tags show as pictures at the `width` and `height` they ask for
