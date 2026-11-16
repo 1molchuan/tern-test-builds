@@ -34,8 +34,10 @@ html.tn-phone {
 		}
 	}
 	/* a sheet covers the block: its pill steps away rather than blurring
-	   through the sheet's glass */
-	&:has(.ps-sheet:not(.ps-out)) .bp {
+	   through the sheet's glass (sheets are the body's children: the :has()
+	   looks no further, where one for any descendant would search the whole
+	   window each time a pane's content comes or goes) */
+	&:has(> body > .ps-sheet:not(.ps-out)) .bp {
 		visibility: hidden;
 	}
 	.bp-pill,

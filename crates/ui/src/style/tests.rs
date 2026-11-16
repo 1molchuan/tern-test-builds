@@ -1542,6 +1542,40 @@ fn a_universal_subject_held_by_child_steps_re_matches_only_what_it_reaches() {
 }
 
 #[test]
+fn a_universal_subject_held_to_the_changed_element_by_child_steps_re_matches_only_what_it_reaches()
+{
+	let mut doc = doc_with(
+		".a>*{padding-left:5px} .b:focus-within>*>*{padding-top:2px} .a .z{margin-left:3px}",
+	);
+	let body = doc.body();
+	let p = el(&mut doc, body, Tag::Div, "b");
+	let kid = el(&mut doc, p, Tag::Div, "");
+	let grand = el(&mut doc, kid, Tag::Span, "");
+	let deep = el(&mut doc, grand, Tag::Span, "");
+	fillers(&mut doc, grand, 5);
+	let far = el(&mut doc, deep, Tag::Span, "z");
+	let restyled = restyled_by(&mut doc, |doc| doc.add_class(p, "a"));
+	assert_eq!(restyled, [p, kid, far], "its children and, by the other rule, `.z` far below");
+	assert_eq!(px(&style(&mut doc, kid), Property::PaddingLeft), 5.0);
+	assert_eq!(px(&style(&mut doc, grand), Property::PaddingLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, far), Property::MarginLeft), 3.0);
+	// A state every ancestor of the focused element gains at once.
+	let restyled = restyled_by(&mut doc, |doc| {
+		for node in [body, p, kid, grand, deep] {
+			doc.node_mut(node)
+				.element_state
+				.set(ElementState::FOCUS_WITHIN, true);
+			doc.mark_style(node);
+		}
+	});
+	assert_eq!(restyled, [body, p, kid, grand, deep], "not the fillers below");
+	assert_eq!(px(&style(&mut doc, grand), Property::PaddingTop), 2.0);
+	assert_eq!(px(&style(&mut doc, deep), Property::PaddingTop), 0.0);
+	doc.remove_class(p, "a");
+	assert_eq!(px(&style(&mut doc, kid), Property::PaddingLeft), 0.0);
+}
+
+#[test]
 fn an_is_subject_whose_alternatives_are_keyed_re_matches_only_what_they_accept() {
 	let mut doc = doc_with(".a>:is(.h,[data-b])::before{content:\"x\"}");
 	let body = doc.body();

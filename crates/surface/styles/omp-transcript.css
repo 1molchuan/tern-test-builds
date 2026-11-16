@@ -134,9 +134,13 @@
 	opacity: 1;
 	transition: opacity 0.18s var(--out);
 }
+/* each footer by its own role, not through :is(): what a focus change re-matches is keyed by
+   the attributes its compound names itself, and :is() alone names none, so every element
+   focus moves through (the window's root included) would test all its children */
 [data-role='omp.assistant']:hover > [data-role='omp.turn.usage'] > *,
 .sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'] > *,
-:is([data-role='omp.turn.usage'], [data-role='omp.user.tools']):focus-within > * {
+[data-role='omp.turn.usage']:focus-within > *,
+[data-role='omp.user.tools']:focus-within > * {
 	pointer-events: auto;
 }
 [data-role='omp.user.tools'] {

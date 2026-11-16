@@ -571,8 +571,8 @@ struct DescendantEntry {
 	/// The ancestor compound's tag and classes, the keyed class left out.
 	filter:  Relaxed,
 	/// The rest of the selector; `None` when its subject is universal and
-	/// not tied to a keyed compound by `>` steps ([`AncestorDeps::intern`]):
-	/// every descendant is re-matched.
+	/// not tied by `>` steps to a keyed compound or to the element itself
+	/// ([`AncestorDeps::intern`]): every descendant is re-matched.
 	subject: Option<Subject>,
 	/// For a `:has()` entry, the compound holding the `:has()`, when it is
 	/// tested on the element that anchors it: its descendants match
@@ -974,15 +974,22 @@ impl AncestorDeps {
 
 	/// The interned subject for selector suffix `parts` (right of an
 	/// ancestor compound): its subject compound keyed
-	/// ([`CompiledCompound::keyed`]), or tied to a keyed compound by `>`
-	/// steps alone (`.on #list > *`: toggling `.on` re-matches the list's
-	/// children, not everything below), which tests each element against a
-	/// fixed number of its parents. `None` otherwise: testing a universal
-	/// subject below a descendant step (`.on .list *`) would search each
-	/// element's ancestors, so the whole subtree re-matches instead.
+	/// ([`CompiledCompound::keyed`]), or tied by `>` steps alone to a keyed
+	/// compound (`.on #list > *`: toggling `.on` re-matches the list's
+	/// children, not everything below) or to the ancestor compound itself
+	/// (`.on > *`, `:focus-within > * > *`: the changed element's children
+	/// or grandchildren), which tests each element against a fixed number
+	/// of its parents. `None` otherwise: testing a universal subject below a
+	/// descendant step (`.on .list *`) would search each element's
+	/// ancestors, so the whole subtree re-matches instead.
 	fn intern(&mut self, parts: &[(Combinator, CompiledCompound)]) -> Option<Subject> {
-		let keyed = parts.iter().rposition(|(_, compound)| compound.keyed())?;
-		if parts[keyed + 1..]
+		// The compounds after the last keyed one: all of them when none is,
+		// the first one's link to the ancestor compound included.
+		let unkeyed = parts
+			.iter()
+			.rposition(|(_, compound)| compound.keyed())
+			.map_or(0, |keyed| keyed + 1);
+		if parts[unkeyed..]
 			.iter()
 			.any(|(link, _)| *link != Combinator::Child)
 		{
@@ -1633,8 +1640,9 @@ impl CompiledCompound {
 	/// or attribute it names: itself, or every alternative of one of its
 	/// `:is()` lists (`.on>:is(.head,.body)`). A compound that is not keyed
 	/// (`*`, `:not(.x)`, `:hover`) may match any element: unless `>` steps
-	/// tie it to a keyed compound, a change it depends on re-matches a whole
-	/// subtree rather than testing it ([`AncestorDeps::intern`]).
+	/// tie it to a keyed compound or to the element that changed, a change
+	/// it depends on re-matches a whole subtree rather than testing it
+	/// ([`AncestorDeps::intern`]).
 	fn keyed(&self) -> bool {
 		self.never
 			|| self.tag.is_some()
@@ -2252,6 +2260,30 @@ pub(super) fn matches_any(doc: &Document, node: NodeId, subjects: &[(Subject, No
 	subjects
 		.iter()
 		.any(|(parts, root)| cx.matches_at(parts, parts.len() - 1, node, Scope::Subject(*root)))
+}
+
+/// Whether one of `subjects` can match an element below `node`, itself at
+/// or below their roots. One with a descendant (or `+`) step can at any
+/// depth; one of `>` steps alone only as many levels below its root as it
+/// has compounds (`.on > *` at the root's children, no deeper), so past that
+/// the walk need not enter a subtree for it.
+pub(super) fn reach_below(doc: &Document, node: NodeId, subjects: &[(Subject, NodeId)]) -> bool {
+	subjects.iter().any(|(parts, root)| {
+		if parts.iter().any(|(link, _)| *link != Combinator::Child) {
+			return true;
+		}
+		let mut at = node;
+		for _ in 0..parts.len() {
+			if at == *root {
+				return true;
+			}
+			let Some(parent) = doc.nodes[at].parent else {
+				return false;
+			};
+			at = parent;
+		}
+		false
+	})
 }
 
 /// `:first-child` (a parentless element matches).

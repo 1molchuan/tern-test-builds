@@ -105,7 +105,10 @@
 	.tn-pane.dim &::after {
 		opacity: 1;
 	}
-	.tn-stage:active &::after {
+	/* by `>` steps, as every rule the stage's press reaches below: what a state on the stage
+	   re-matches is then the panes and their chrome, three levels down at most, where a
+	   descendant step would test every element of every pane at each press and release */
+	.tn-stage:active > .tn-pane > &::after {
 		transition-duration: 0.1s;
 	}
 	.tn-pane.multi & {
@@ -270,7 +273,7 @@ html.tn-w-git .tn-head .tn-git {
 	.tn-pane.dim & {
 		opacity: 1;
 	}
-	.tn-stage:active & {
+	.tn-stage:active > .tn-pane > .tn-body > & {
 		transition-duration: 0.1s;
 	}
 }
@@ -309,13 +312,13 @@ html.tn-w-git .tn-head .tn-git {
 			transform-origin: 0 0;
 		}
 	}
-	.tn-stage:active &.on:is(.go-l, .go-r, .go-c) > :is(.tn-head, .tn-body)::before {
+	.tn-stage:active > &.on:is(.go-l, .go-r, .go-c) > :is(.tn-head, .tn-body)::before {
 		animation: tnFocusIn 0.1s var(--out) both;
 	}
-	.tn-stage:active &.was > :is(.tn-head, .tn-body)::before {
+	.tn-stage:active > &.was > :is(.tn-head, .tn-body)::before {
 		animation: tnFocusOut 0.1s var(--out) both;
 	}
-	.tn-stage:not(:active) &.was:not(.on) > :is(.tn-head, .tn-body)::before {
+	.tn-stage:not(:active) > &.was:not(.on) > :is(.tn-head, .tn-body)::before {
 		display: none;
 	}
 }

@@ -75,7 +75,7 @@ use self::{
 	groups::Values,
 	matching::{
 		AncestorDeps, Bloom, Feature, HasChange, HasReach, Placement, STATES, Subject,
-		element_bounds, matches_any, push_subject,
+		element_bounds, matches_any, push_subject, reach_below,
 	},
 	sheet::{Matched, Rule, RuleIndex, SheetRecord},
 };
@@ -2160,8 +2160,9 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		|| flags.contains(Dirty::DESCENDANT)
 		|| (n.style.cache.deferred && (pass.force || !hides(&doc.nodes, node))))
 	{
-		// Nothing here or below is dirty; only active subjects reach below.
-		if !walk.subjects.is_empty() && n.pseudo.is_none() {
+		// Nothing here or below is dirty; only active subjects reach below,
+		// and only those that can match that deep.
+		if n.pseudo.is_none() && reach_below(doc, node, &walk.subjects) {
 			let subjects = walk.subjects.len();
 			let deferred = DeferredPlan {
 				full:    false,

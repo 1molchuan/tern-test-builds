@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### omp & agent chats
+
+- Long chats respond faster to a touch or click, to the keyboard coming up on a phone and to switching to another tab: each froze the chat for several frames
+
 ## 0.9.25
 
 ### Added

@@ -115,12 +115,15 @@ html.tn-phone {
 		}
 	}
 	/* an Undo toast (Forget) floats over the bar rather than on its pills: the page's 48 px foot,
-	   the bar's own, a pill and a gap */
-	&:has(.pf.sheet.on .tn-hl-bar) body > .toast.ps-undo {
+	   the bar's own, a pill and a gap. phone_sheet.rs marks the toast as it shows it: a :has() on
+	   the root looking for the bar would search the whole window each time a pane's content
+	   comes or goes */
+	body > .toast.ps-undo.ps-over-bar {
 		bottom: calc(48px + max(12px, calc(var(--tn-home) * 0.5)) + 62px);
 	}
-	/* a sheet covers the page: its pills step away rather than blurring through the sheet's glass */
-	&:has(.ps-sheet:not(.ps-out)) .tn-hl-bar {
+	/* a sheet covers the page: its pills step away rather than blurring through the sheet's glass
+	   (sheets are the body's children: the :has() looks no further) */
+	&:has(> body > .ps-sheet:not(.ps-out)) .tn-hl-bar {
 		visibility: hidden;
 	}
 	.tn-hs-pill {

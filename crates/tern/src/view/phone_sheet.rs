@@ -1351,6 +1351,9 @@ pub fn primary(
 /// Shows an Undo toast saying `text`; its Undo runs `undo` (with a
 /// selection tick). On the phone it rises at the bottom, in thumb reach,
 /// over a terminal's key row or a chat's composer.
+///
+/// Over the Hosts page's bar of pills it is marked `.ps-over-bar`
+/// (`phone-settings-hosts.css`).
 pub fn undo_toast(app: &mut Tern, text: &str, undo: impl Fn(&mut Tern) + 'static) {
 	stencil_kit::toast_action(
 		&mut app.ui,
@@ -1379,6 +1382,13 @@ pub fn undo_toast(app: &mut Tern, text: &str, undo: impl Fn(&mut Tern) + 'static
 		return;
 	};
 	app.ui.add_class(toast, "ps-undo");
+	let over_bar = app
+		.ui
+		.query_all(".pf.sheet.on .tn-hl-bar")
+		.is_ok_and(|bars| !bars.is_empty());
+	if over_bar {
+		app.ui.add_class(toast, "ps-over-bar");
+	}
 	if let Some(bottom) = clear_of(app) {
 		app.ui
 			.style(toast)
