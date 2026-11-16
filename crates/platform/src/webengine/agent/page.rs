@@ -123,6 +123,10 @@ pub(super) struct Inner {
 	sink:    Sink,
 	/// Where its cursor goes.
 	cursor:  Box<dyn Fn(Cursor)>,
+	/// Where the menus of its own items go (a Web Inspector's,
+	/// [`Inspected::page`]); `None`: nowhere.
+	#[cfg(target_os = "macos")]
+	menus:   Option<Menus>,
 	/// Device px of its frames per CSS px, as its host laid it out.
 	scale:   Cell<f64>,
 	/// Shown: presented to the app.
@@ -139,6 +143,11 @@ pub(super) struct Inner {
 	#[cfg(feature = "webview-drive")]
 	drive:   Drive,
 }
+
+/// What shows a menu of a page's own items ([`wire::Event::Menu`]), whose
+/// item chosen goes to [`Page::choose`].
+#[cfg(target_os = "macos")]
+pub type Menus = Box<dyn Fn(Vec<wire::MenuEntry>)>;
 
 /// The presenter's key of buffer `buffer` of block `block`.
 #[cfg(target_os = "macos")]
@@ -172,7 +181,7 @@ impl Page {
 		cursor: Box<dyn Fn(Cursor)>,
 	) -> Self {
 		#[cfg(target_os = "macos")]
-		let inner = Inner::new(host, scale, report, sink, cursor);
+		let inner = Inner::new(host, scale, report, sink, cursor, None);
 		#[cfg(windows)]
 		let inner = Inner::new(host, scale, report, cursor);
 		let (this, back) = (Rc::downgrade(&inner), Rc::downgrade(host));
@@ -216,8 +225,9 @@ impl Page {
 		report: Report,
 		sink: Sink,
 		cursor: Box<dyn Fn(Cursor)>,
+		menus: Menus,
 	) -> Self {
-		let inner = Inner::new(host, scale, report, sink, cursor);
+		let inner = Inner::new(host, scale, report, sink, cursor, Some(menus));
 		inner.opened(Ok(block));
 		inner.tell("focus", json!({ "value": false }));
 		inner.show(true);
@@ -228,6 +238,13 @@ impl Page {
 	#[cfg(target_os = "macos")]
 	pub fn inspectable(&self) -> bool {
 		self.inner.host.inspects()
+	}
+
+	/// The item `item` of the menu of the page's own items it asked for
+	/// ([`Menus`]) was chosen.
+	#[cfg(target_os = "macos")]
+	pub fn choose(&self, item: u32) {
+		self.inner.tell("menu", json!({ "item": item }));
 	}
 
 	/// Opens the page's Web Inspector, whose page is a block of the host's
@@ -367,12 +384,18 @@ pub struct Inspected {
 
 #[cfg(target_os = "macos")]
 impl Inspected {
-	/// The inspector's page, reporting through `report` and handing its
-	/// cursor to `cursor`; its frames go to `sink`. Dropping it closes the
-	/// inspector.
-	pub fn page(self, report: Report, sink: Sink, cursor: Box<dyn Fn(Cursor)>) -> Page {
+	/// The inspector's page, reporting through `report`, handing its cursor
+	/// to `cursor` and its context menus to `menus`; its frames go to
+	/// `sink`. Dropping it closes the inspector.
+	pub fn page(
+		self,
+		report: Report,
+		sink: Sink,
+		cursor: Box<dyn Fn(Cursor)>,
+		menus: Menus,
+	) -> Page {
 		let scale = self.host.clock.map_or(1.0, |clock| clock.scale);
-		Page::adopt(&self.host, self.block, scale, report, sink, cursor)
+		Page::adopt(&self.host, self.block, scale, report, sink, cursor, menus)
 	}
 }
 
@@ -391,6 +414,7 @@ impl Inner {
 		report: Report,
 		#[cfg(target_os = "macos")] sink: Sink,
 		cursor: Box<dyn Fn(Cursor)>,
+		#[cfg(target_os = "macos")] menus: Option<Menus>,
 	) -> Rc<Self> {
 		let inner = Rc::new(Self {
 			host: Rc::clone(host),
@@ -400,6 +424,8 @@ impl Inner {
 			#[cfg(target_os = "macos")]
 			sink,
 			cursor,
+			#[cfg(target_os = "macos")]
+			menus,
 			scale: Cell::new(scale),
 			shown: Cell::new(false),
 			#[cfg(windows)]
@@ -512,6 +538,16 @@ impl Inner {
 		match event {
 			Event::View(event) => (self.report)(event),
 			Event::Cursor(name) => (self.cursor)(super::cursor(&name)),
+			#[cfg(target_os = "macos")]
+			Event::Menu(entries) => {
+				if let Some(menus) = &self.menus {
+					menus(entries);
+				}
+			},
+			// Only a Web Inspector's page brings items of its own: Windows
+			// opens none.
+			#[cfg(windows)]
+			Event::Menu(_) => {},
 			#[cfg(feature = "webview-drive")]
 			Event::Page(event) => {
 				if self.drive.driven.get() {

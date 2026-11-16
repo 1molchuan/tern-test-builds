@@ -57,15 +57,15 @@ use std::{
 
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{
-	AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+	AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
 	rc::Retained,
 	runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject},
 	sel,
 };
 use objc2_app_kit::{
-	NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSResponder,
-	NSScreen, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowDelegate,
-	NSWindowStyleMask,
+	NSApplication, NSBackingStoreType, NSControlStateValueOff, NSControlStateValueOn, NSEvent,
+	NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSResponder, NSScreen, NSTrackingArea,
+	NSTrackingAreaOptions, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFData, CFRetained};
 use objc2_core_graphics::{
@@ -645,6 +645,21 @@ define_class!(
 			self.edit(Edit::Undo);
 		}
 
+		// An item of a menu of the page's own items ([`PageView::show_menu`]).
+		#[unsafe(method(stencilPageMenuItem:))]
+		fn page_menu_item(&self, item: &NSMenuItem) {
+			let Ok(id) = u32::try_from(item.tag()) else {
+				return;
+			};
+			if let Some(web) = self.web() {
+				web.with_page(|page| {
+					if let Page::Agent(page) = page {
+						page.choose(id);
+					}
+				});
+			}
+		}
+
 		#[unsafe(method(redo:))]
 		fn redo(&self, _sender: Option<&AnyObject>) {
 			self.edit(Edit::Redo);
@@ -916,6 +931,66 @@ impl PageView {
 		});
 	}
 
+	/// Shows `entries`, a menu of the page's own items (a Web Inspector's),
+	/// at the pointer once the current callback returns; the item chosen
+	/// goes back to the page.
+	fn show_menu(&self, entries: Vec<agent::MenuEntry>) {
+		let view = MainThreadBound::new(self.retain(), self.mtm());
+		DispatchQueue::main().exec_async(move || {
+			let Some(mtm) = MainThreadMarker::new() else {
+				return;
+			};
+			let view = view.into_inner(mtm);
+			let Some(window) = view.window() else {
+				return;
+			};
+			let menu = view.page_menu(&entries);
+			let at = view.convertPoint_fromView(window.mouseLocationOutsideOfEventStream(), None);
+			menu.popUpMenuPositioningItem_atLocation_inView(None, at, Some(&view));
+		});
+	}
+
+	/// `entries` as a menu whose items send `stencilPageMenuItem:` here.
+	fn page_menu(&self, entries: &[agent::MenuEntry]) -> Retained<NSMenu> {
+		let mtm = self.mtm();
+		let menu = NSMenu::new(mtm);
+		menu.setAutoenablesItems(false);
+		for entry in entries {
+			let agent::MenuEntry::Item { id, label, enabled, checked, submenu } = entry else {
+				menu.addItem(&NSMenuItem::separatorItem(mtm));
+				continue;
+			};
+			let action = submenu.is_empty().then_some(sel!(stencilPageMenuItem:));
+			// SAFETY: the view implements `stencilPageMenuItem:` taking the
+			// sending NSMenuItem; the item references its target weakly.
+			let item = unsafe {
+				let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+					NSMenuItem::alloc(mtm),
+					&NSString::from_str(label),
+					action,
+					&NSString::from_str(""),
+				);
+				let target: &AnyObject = self;
+				item.setTarget(Some(target));
+				item
+			};
+			item.setTag(*id as isize);
+			item.setEnabled(*enabled);
+			if let Some(checked) = checked {
+				item.setState(if *checked {
+					NSControlStateValueOn
+				} else {
+					NSControlStateValueOff
+				});
+			}
+			if !submenu.is_empty() {
+				item.setSubmenu(Some(&self.page_menu(submenu)));
+			}
+			menu.addItem(&item);
+		}
+		menu
+	}
+
 	/// Where the context menu the page asked for opens (the app's view
 	/// points): at the pointer over the page, else in the page's middle
 	/// (the Menu key).
@@ -1020,7 +1095,11 @@ impl Inspector {
 			let view = view.clone();
 			Box::new(move |cursor| view.set_cursor(cursor))
 		};
-		let page = inspected.page(closer(slot), sink(&web), cursor);
+		let menus = {
+			let view = view.clone();
+			Box::new(move |entries| view.show_menu(entries))
+		};
+		let page = inspected.page(closer(slot), sink(&web), cursor, menus);
 		web.page.replace(Some(Page::Agent(page)));
 		let delegate = InspectorDelegate::new(slot, mtm);
 		window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));

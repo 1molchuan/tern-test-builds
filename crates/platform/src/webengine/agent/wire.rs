@@ -202,6 +202,9 @@ pub enum Event {
 	View(WebViewEvent),
 	/// The page's cursor is now this CSS `cursor` keyword.
 	Cursor(String),
+	/// The page asked for a context menu of items of its own (a Web
+	/// Inspector's): the app shows it and says the item chosen.
+	Menu(Vec<MenuEntry>),
 	/// A report of a driven page.
 	#[cfg(feature = "webview-drive")]
 	Page(WebPageEvent),
@@ -235,6 +238,7 @@ pub fn event(event: &Json) -> Option<Event> {
 		}),
 		"failed" => Event::View(WebViewEvent::Failed(text(event, "message"))),
 		"newWindow" => Event::View(WebViewEvent::NewWindow(url())),
+		"contextMenu" if event.get("items").is_some() => Event::Menu(entries(event.get("items")?)?),
 		// Placed by the view that shows the page.
 		"contextMenu" => Event::View(WebViewEvent::ContextMenu(WebContextMenu {
 			at:        crate::Point::ZERO,
@@ -342,6 +346,44 @@ fn text(value: &Json, key: &str) -> String {
 		.and_then(Json::as_str)
 		.unwrap_or_default()
 		.to_owned()
+}
+
+/// A row of a menu of a page's own items ([`Event::Menu`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuEntry {
+	/// A line between groups of items.
+	Separator,
+	/// An item.
+	Item {
+		/// What the page knows it by: the `menu` op's `item`.
+		id:      u32,
+		/// Its title.
+		label:   String,
+		/// It can be chosen.
+		enabled: bool,
+		/// Its check mark, for an item that has one.
+		checked: Option<bool>,
+		/// The items it opens, for a submenu.
+		submenu: Vec<Self>,
+	},
+}
+
+/// The rows `items` (a `contextMenu` event's `items`) lists; `None` when it
+/// is no list.
+fn entries(items: &Json) -> Option<Vec<MenuEntry>> {
+	let entry = |item: &Json| {
+		if flag(item, "separator") {
+			return Some(MenuEntry::Separator);
+		}
+		Some(MenuEntry::Item {
+			id:      u32::try_from(item.get("id")?.as_u64()?).ok()?,
+			label:   text(item, "label"),
+			enabled: flag(item, "enabled"),
+			checked: flag(item, "checkable").then(|| flag(item, "checked")),
+			submenu: item.get("submenu").and_then(entries).unwrap_or_default(),
+		})
+	};
+	Some(items.as_array()?.iter().filter_map(entry).collect())
 }
 
 /// `value`'s address member `key`, `None` without one (or an empty one).
@@ -454,6 +496,30 @@ mod tests {
 				back: true,
 				..WebContextMenu::default()
 			})
+		);
+		assert_eq!(
+			event(&json!({ "type": "contextMenu", "x": 4, "y": 5, "items": [
+				{ "id": 9001, "label": "Copy", "enabled": true },
+				{ "separator": true },
+				{ "id": 9002, "label": "Wrap", "enabled": false, "checkable": true, "checked": true },
+			] })),
+			Some(Event::Menu(vec![
+				MenuEntry::Item {
+					id:      9001,
+					label:   "Copy".into(),
+					enabled: true,
+					checked: None,
+					submenu: Vec::new(),
+				},
+				MenuEntry::Separator,
+				MenuEntry::Item {
+					id:      9002,
+					label:   "Wrap".into(),
+					enabled: false,
+					checked: Some(true),
+					submenu: Vec::new(),
+				},
+			]))
 		);
 		assert_eq!(
 			event(&json!({ "type": "cursor", "name": "pointer" })),
