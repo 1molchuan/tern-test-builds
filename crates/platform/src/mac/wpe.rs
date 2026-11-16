@@ -18,7 +18,9 @@
 //! blocks. The views, the presenter and the calls are the same; what
 //! differs is that there is no GLib main context here to pump, that the
 //! display link ticks the host process, that the page's cursor comes as a
-//! report, and that Edit commands and driven calls are the host's ops.
+//! report, and that Edit commands and driven calls are the host's ops. A
+//! page whose host ended (or that no host opened) opens again in a new host
+//! when it is reloaded or sent elsewhere ([`Views::go`], [`Views::navigate`]).
 //!
 //! Keys: plain keys go to the page as WPE key events (the US position of
 //! the key and the keysym of what it types). ⌘ chords pass the app's view
@@ -79,6 +81,7 @@ use crate::{
 		engine::{self, Buttons, Caps, Clock, Engine, Format, Frame, Input, Page, Shm, Sink, Tick},
 		keys,
 		pump::Pump,
+		webkit::Report,
 	},
 };
 #[cfg(feature = "webview-drive")]
@@ -835,6 +838,9 @@ struct Entry {
 	corners: RefCell<Option<Retained<CAShapeLayer>>>,
 	/// `tilt`'s layer carries a transform of the page's own.
 	tilted:  Cell<bool>,
+	/// The address the page shows, else the one it was last asked to
+	/// load: where a page opened again loads ([`Entry::reopen`]).
+	address: Rc<RefCell<String>>,
 }
 
 impl Entry {
@@ -849,6 +855,41 @@ impl Entry {
 			corners: &self.corners,
 			tilted:  &self.tilted,
 		}
+	}
+
+	/// Opens a page of a new host in place of one whose host ended, or that
+	/// no host opened, laid out, shown and focused as the view is; it loads
+	/// nothing yet. Whether one opened: never for the engine in this
+	/// process, whose pages do not end. One that cannot open reports why.
+	fn reopen(&self) -> bool {
+		if drawn() != Drawn::Agent {
+			return false;
+		}
+		let ended = self.web.page.try_borrow().is_ok_and(|page| match page.as_ref() {
+			None => true,
+			Some(Page::Agent(page)) => page.ended(),
+			Some(_) => false,
+		});
+		if !ended {
+			return false;
+		}
+		let page = match open_hosted(&self.web, &self.target, &self.address) {
+			Ok(page) => page,
+			Err(why) => {
+				tracing::warn!(error = %why, "cannot reopen a web page");
+				self.target.report(WebViewEvent::Failed(why));
+				return false;
+			},
+		};
+		tracing::debug!(id = self.web.id.0, "web page reopened");
+		let (width, height, scale) = self.web.layout.get();
+		if width > 0 {
+			page.resize(width, height, scale);
+		}
+		page.set_visible(self.web.visible.get());
+		page.set_focused(self.web.focused.get());
+		drop(self.web.page.replace(Some(page)));
+		true
 	}
 
 	/// Lays the page out for its rectangle and look at the window's scale.
@@ -965,11 +1006,13 @@ impl Views {
 			look: RefCell::new(WebViewLook::default()),
 			corners: RefCell::new(None),
 			tilted: Cell::new(false),
+			address: Rc::new(RefCell::new(url.to_owned())),
 		};
 		entry.placement().arrange(|_| {});
 		entry.placement().restyle();
+		let address = Rc::clone(&entry.address);
 		self.0.push(entry);
-		let page = match open(&web, &target, store, proxy) {
+		let page = match open(&web, &target, &address, store, proxy) {
 			Ok(page) => page,
 			Err(why) => {
 				tracing::warn!(error = %why, "cannot create a web page");
@@ -1051,16 +1094,29 @@ impl Views {
 		entry.web.with_page(|page| page.set_visible(running));
 	}
 
-	/// Loads `url` in web view `id`.
+	/// Loads `url` in web view `id`, in a page opened again when its host
+	/// ended ([`Entry::reopen`]).
 	pub fn navigate(&self, id: WebViewId, url: &str) {
 		if let Some(entry) = self.entry(id) {
+			url.clone_into(&mut entry.address.borrow_mut());
+			entry.reopen();
 			entry.web.with_page(|page| page.load(url));
 		}
 	}
 
-	/// Moves web view `id` through its history, reloads or stops it.
+	/// Moves web view `id` through its history, reloads or stops it. A
+	/// reload of a page whose host ended opens one again at its address
+	/// ([`Entry::reopen`]).
 	pub fn go(&self, id: WebViewId, nav: WebNav) {
-		if let Some(entry) = self.entry(id) {
+		let Some(entry) = self.entry(id) else {
+			return;
+		};
+		if nav == WebNav::Reload && entry.reopen() {
+			let url = entry.address.borrow().clone();
+			if !url.is_empty() {
+				entry.web.with_page(|page| page.load(&url));
+			}
+		} else {
 			entry.web.with_page(|page| page.go(nav));
 		}
 	}
@@ -1101,7 +1157,7 @@ impl Views {
 			return;
 		};
 		let eraser = if drawn() == Drawn::Agent {
-			agent::Host::started().map(Eraser::Host)
+			agent::Host::running().map(Eraser::Host)
 		} else {
 			Engine::loaded().map(Eraser::Engine)
 		};
@@ -1204,37 +1260,62 @@ enum Eraser {
 }
 
 /// A page for `web` keeping its data in `store` and loading through
-/// `proxy` when given, reporting to `target`: the engine's in this process
-/// (loaded, and its main context pumped, with the first), or a block of
-/// the host process (started with the first).
+/// `proxy` when given, reporting to `target` and the address it shows to
+/// `address`: the engine's in this process (loaded, and its main context
+/// pumped, with the first), or a block of the host process
+/// ([`open_hosted`]).
 fn open(
 	web: &Rc<Web>,
 	target: &Target,
+	address: &Rc<RefCell<String>>,
 	store: WebStore<'_>,
 	proxy: Option<WebProxy<'_>>,
 ) -> Result<Page, String> {
-	let caps = Caps { clock: MainThreadMarker::new().and_then(clock) };
-	let report = {
-		let target = target.clone();
-		Box::new(move |event| target.report(event))
-	};
-	if drawn() != Drawn::Agent {
-		let engine = Engine::get(caps)?;
-		Pump::start(engine.glib(), || DispatchQueue::main().exec_async(Pump::ready));
-		return engine.page(store, proxy, report, sink(web));
+	if drawn() == Drawn::Agent {
+		if proxy.is_some() {
+			tracing::warn!("ABHost cannot proxy a page; it loads directly");
+		}
+		return open_hosted(web, target, address);
 	}
+	let caps = Caps { clock: MainThreadMarker::new().and_then(clock) };
+	let engine = Engine::get(caps)?;
+	Pump::start(engine.glib(), || DispatchQueue::main().exec_async(Pump::ready));
+	engine.page(store, proxy, report(target, address), sink(web))
+}
+
+/// A block of the host process for `web`, keeping its data in `web`'s
+/// store, reporting to `target` and the address it shows to `address`: the
+/// host starts with the first page, and again with the first after it
+/// ended.
+fn open_hosted(
+	web: &Rc<Web>,
+	target: &Target,
+	address: &Rc<RefCell<String>>,
+) -> Result<Page, String> {
+	let caps = Caps { clock: MainThreadMarker::new().and_then(clock) };
 	let wake = Wake::new(|| DispatchQueue::main().exec_async(agent::drain));
 	let host = agent::Host::get(caps, wake)?;
-	if proxy.is_some() {
-		tracing::warn!("ABHost cannot proxy a page; it loads directly");
-	}
 	let cursor = {
 		let view = web.present.borrow().view.clone();
 		Box::new(move |cursor| view.set_cursor(cursor))
 	};
 	host
-		.page(web.store.as_deref(), report, sink(web), cursor)
+		.page(web.store.as_deref(), report(target, address), sink(web), cursor)
 		.map(Page::Agent)
+}
+
+/// Where a page reports: `target`, the address it shows kept in `address`
+/// on the way.
+fn report(target: &Target, address: &Rc<RefCell<String>>) -> Report {
+	let (target, address) = (target.clone(), Rc::clone(address));
+	Box::new(move |event| {
+		if let WebViewEvent::Url(url) = &event
+			&& !url.is_empty()
+		{
+			url.clone_into(&mut address.borrow_mut());
+		}
+		target.report(event);
+	})
 }
 
 /// Where `web`'s frames go: its presenter, then its page for what the

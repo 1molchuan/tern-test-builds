@@ -8,9 +8,10 @@
 //! its input through a writer thread, a reader thread hands its answers to
 //! the main thread ([`drain`]), and what it writes to its standard error is
 //! logged. Closing its input tells it to exit, which the system does when
-//! the app ends. A host that exits fails every page
-//! ([`WebViewEvent::Failed`](crate::WebViewEvent::Failed)); it is not
-//! started again.
+//! the app ends. A host that exits (it crashed, or something ended it to
+//! update ABKit) fails every page
+//! ([`WebViewEvent::Failed`](crate::WebViewEvent::Failed)); the next page
+//! opened starts another ([`Host::get`]).
 //!
 //! A shown page is presented: the host's web processes draw its frames into
 //! `IOSurface`s, which arrive over a Mach channel ([`mach`], one service
@@ -32,12 +33,13 @@ mod page;
 mod wire;
 
 use std::{
-	cell::{Cell, OnceCell, RefCell},
+	cell::{Cell, RefCell},
 	collections::HashMap,
 	io::{BufRead, BufReader, Write},
-	path::PathBuf,
+	path::{Path, PathBuf},
 	process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
 	rc::{Rc, Weak},
+	sync::atomic::{AtomicU32, Ordering},
 };
 
 pub use page::Page;
@@ -68,10 +70,15 @@ enum Incoming {
 }
 
 thread_local! {
-	/// The main thread's host, started with the first web view, or why
-	/// none starts.
-	static HOST: OnceCell<Result<Rc<Host>, String>> = const { OnceCell::new() };
+	/// The main thread's hosts, oldest first: the last serves new pages
+	/// while it runs; the ones before it ended and stay while their pages
+	/// hold them, for the answers still on their way to those pages.
+	static HOSTS: RefCell<Vec<Rc<Host>>> = const { RefCell::new(Vec::new()) };
 }
+
+/// How many hosts this process started: each presents to a Mach service of
+/// its own.
+static STARTS: AtomicU32 = AtomicU32::new(0);
 
 /// The app's host process, as the main thread drives it.
 pub struct Host {
@@ -93,6 +100,8 @@ pub struct Host {
 	pages:    RefCell<Vec<Weak<page::Inner>>>,
 	/// The Mach service the host presents to.
 	service:  String,
+	/// The service's receive right, closed once the host is gone.
+	port:     mach::Port,
 	/// The host's process id.
 	pid:      u32,
 	/// The display's clock, which ticks the host while it presents a
@@ -105,37 +114,59 @@ pub struct Host {
 }
 
 impl Host {
-	/// The app's host, started on first use (main thread), or why none
-	/// starts. Its threads call `wake` when they heard something: the app
-	/// answers by running [`drain`] on the main thread.
+	/// The app's running host (main thread), started on first use and
+	/// again once the last one ended, or why none starts. Its threads call
+	/// `wake` when they heard something: the app answers by running
+	/// [`drain`] on the main thread.
 	pub fn get(caps: Caps, wake: Wake) -> Result<Rc<Self>, String> {
-		HOST.with(|host| {
-			host
-				.get_or_init(|| {
-					let started = Self::start(caps, wake).map(Rc::new);
-					match &started {
-						Ok(host) => tracing::debug!(pid = host.pid, "web host started"),
-						Err(error) => tracing::error!(%error, "no web host is available"),
-					}
-					started
-				})
-				.clone()
-		})
+		if let Some(host) = Self::running() {
+			return Ok(host);
+		}
+		let host = Self::start(caps, wake)
+			.map(Rc::new)
+			.inspect_err(|error| tracing::error!(%error, "no web host is available"))?;
+		tracing::debug!(pid = host.pid, "web host started");
+		HOSTS.with_borrow_mut(|hosts| hosts.push(Rc::clone(&host)));
+		Ok(host)
 	}
 
-	/// The host started by an earlier [`get`](Self::get), if any.
-	pub fn started() -> Option<Rc<Self>> {
-		HOST.with(|host| host.get().and_then(|host| host.as_ref().ok()).cloned())
+	/// The host [`get`](Self::get) started last, while it runs.
+	pub fn running() -> Option<Rc<Self>> {
+		HOSTS.with_borrow(|hosts| hosts.last().filter(|host| !host.ended()).cloned())
 	}
 
-	/// Starts the host process and its threads, and greets it.
+	/// Whether the host is gone: it exited, or cannot serve this app.
+	fn ended(&self) -> bool {
+		self.gone.borrow().is_some()
+	}
+
+	/// Starts the host process from the engine installed now (an update
+	/// since the last host started included) and its threads, and greets
+	/// it.
 	fn start(caps: Caps, wake: Wake) -> Result<Self, String> {
 		let executable = wpe::host().ok_or(
 			"no ABHost is installed (~/.o2/lib/abkit; STENCIL_WEBKIT_DIR names the directory of a \
 			 build)",
 		)?;
-		let service = format!("{}.webhost.{}", crate::app_identity().id, std::process::id());
+		let service = format!(
+			"{}.webhost.{}.{}",
+			crate::app_identity().id,
+			std::process::id(),
+			STARTS.fetch_add(1, Ordering::Relaxed)
+		);
 		let port = mach::check_in(&service)?;
+		Self::spawn(&executable, caps, wake, service, port).inspect_err(|_| mach::close(port))
+	}
+
+	/// Starts `executable` presenting to `service` (whose receive right
+	/// `port` is) and its threads, and greets it.
+	fn spawn(
+		executable: &Path,
+		caps: Caps,
+		wake: Wake,
+		service: String,
+		port: mach::Port,
+	) -> Result<Self, String> {
 		let mut command = Command::new(executable);
 		if let Some(data) = data_dir() {
 			command.arg("--data-dir").arg(data);
@@ -186,6 +217,7 @@ impl Host {
 			waiting: RefCell::default(),
 			pages: RefCell::default(),
 			service,
+			port,
 			pid,
 			clock: caps.clock,
 			shown: Cell::new(0),
@@ -396,6 +428,7 @@ impl Host {
 		self.gone.replace(Some(why.to_owned()));
 		self.requests.take();
 		mach::disconnect();
+		mach::close(self.port);
 		if self.shown.replace(0) > 0
 			&& let Some(clock) = self.clock
 		{
@@ -418,12 +451,18 @@ impl Host {
 	}
 }
 
-/// Handles what the host's threads heard: for the main thread, after a
-/// thread called the `wake` of [`Host::get`]. Without a host, nothing.
+/// Handles what the hosts' threads heard: for the main thread, after a
+/// thread called the `wake` of [`Host::get`]. A host that ended is let go
+/// once no page holds it.
 pub fn drain() {
-	if let Some(host) = Host::started() {
+	let hosts = HOSTS.with_borrow(Vec::clone);
+	for host in &hosts {
 		host.drain();
 	}
+	drop(hosts);
+	HOSTS.with_borrow_mut(|hosts| {
+		hosts.retain(|host| !host.ended() || Rc::strong_count(host) > 1);
+	});
 }
 
 /// Where the host keeps its profiles' website data: `WebKitHost` under the

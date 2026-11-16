@@ -5,7 +5,7 @@
 //! presented block's buffers (`IOSurface`s, as port rights) and frames
 //! ([`receive`], on a thread of its own). The app answers with the buffers
 //! it no longer shows ([`released`]) and its display's refreshes
-//! ([`tick`]).
+//! ([`tick`]), and closes the service once its host is gone ([`close`]).
 //!
 //! Messages are plain `mach_msg` messages: `msgh_id` is the kind, and the
 //! payload is native-endian 32-bit words right after the header, or after
@@ -69,6 +69,11 @@ const SEND_TIMED_OUT: Kern = 0x1000_0004;
 /// `MACH_RCV_TOO_LARGE`: a message longer than the buffer, which the kernel
 /// destroyed.
 const RECEIVE_TOO_LARGE: Kern = 0x1000_4004;
+/// `MACH_RCV_INVALID_NAME` and `MACH_RCV_PORT_DIED`: the port was closed
+/// ([`close`]) before the receive, or while it waited.
+const RECEIVE_CLOSED: [Kern; 2] = [0x1000_4002, 0x1000_4005];
+/// `MACH_PORT_RIGHT_RECEIVE`.
+const RIGHT_RECEIVE: u32 = 1;
 /// How long (ms) [`released`] waits for room in the host's queue: the host
 /// reads it on a thread that does nothing else.
 const PATIENCE: u32 = 1000;
@@ -95,6 +100,7 @@ unsafe extern "C" {
 	) -> Kern;
 	fn mach_msg_destroy(message: *mut c_void);
 	fn mach_port_deallocate(task: Port, name: Port) -> Kern;
+	fn mach_port_mod_refs(task: Port, name: Port, right: u32, delta: i32) -> Kern;
 	fn mach_port_set_attributes(
 		task: Port,
 		name: Port,
@@ -231,7 +237,8 @@ pub fn check_in(name: &str) -> Result<Port, String> {
 }
 
 /// Receives the host's messages at `port` (a service's receive right),
-/// handing each to `on`, until the port fails; for a thread of its own.
+/// handing each to `on`, until the port is closed ([`close`]) or fails; for
+/// a thread of its own.
 pub fn receive(port: Port, mut on: impl FnMut(Event)) {
 	// The longest message the host sends is 14 words; its trailer follows.
 	let mut words = [0_u32; 64];
@@ -244,6 +251,10 @@ pub fn receive(port: Port, mut on: impl FnMut(Event)) {
 		match got {
 			0 => {},
 			RECEIVE_TOO_LARGE => continue,
+			code if RECEIVE_CLOSED.contains(&code) => {
+				tracing::debug!("the web host's frame channel closed");
+				return;
+			},
 			code => {
 				tracing::error!(code, "the web host's frame channel failed");
 				return;
@@ -255,6 +266,16 @@ pub fn receive(port: Port, mut on: impl FnMut(Event)) {
 			// it carries any) nobody takes.
 			None => unsafe { mach_msg_destroy(words.as_mut_ptr().cast()) },
 		}
+	}
+}
+
+/// Closes service `port` ([`check_in`]'s receive right): [`receive`] on it
+/// returns, and the messages still queued go with their rights.
+pub fn close(port: Port) {
+	// SAFETY: a receive right this task owns, destroyed once.
+	let closed = unsafe { mach_port_mod_refs(mach_task_self_, port, RIGHT_RECEIVE, -1) };
+	if closed != 0 {
+		tracing::warn!(code = closed, "the web host's frame channel did not close");
 	}
 }
 
@@ -396,6 +417,25 @@ mod tests {
 		long[1] = 4096;
 		assert_eq!(decode(&long), None);
 		assert_eq!(decode(&[0; 3]), None);
+	}
+
+	#[test]
+	fn closing_a_service_ends_its_receiver() {
+		let port = check_in(&format!("so.stencil.test.webhost.{}", std::process::id()))
+			.expect("the service checks in");
+		let (done, ended) = flume::bounded(1);
+		stencil_thread::Builder::new("test-web-frames", stencil_thread::Qos::Utility)
+			.spawn(move || {
+				receive(port, |_| {});
+				let _ = done.send(());
+			})
+			.expect("the thread starts");
+		// Mostly while it waits; returning when closed first is right too.
+		std::thread::sleep(std::time::Duration::from_millis(50));
+		close(port);
+		ended
+			.recv_timeout(std::time::Duration::from_secs(5))
+			.expect("the receiver returned");
 	}
 
 	#[test]

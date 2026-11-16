@@ -215,6 +215,12 @@ impl Page {
 		Self { inner }
 	}
 
+	/// Whether its host is gone: the page does nothing more, and a page
+	/// opened in its place starts another host.
+	pub fn ended(&self) -> bool {
+		self.inner.host.ended()
+	}
+
 	/// Loads `url`.
 	pub fn load(&self, url: &str) {
 		self.inner.tell("goto", json!({ "url": url }));

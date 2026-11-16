@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### macOS
+
+- Web pages no longer stay on “The web engine's host process ended” until Tern restarts, after ABKit updates or crashes: reload the page
+
 ## 0.9.22
 
 ### Added
