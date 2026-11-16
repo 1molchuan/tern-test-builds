@@ -184,11 +184,19 @@ pub fn menu_inline_levels<A: 'static>(
 	(pop, rows)
 }
 
-/// Fits a visible inline popup to the viewport after layout.
+/// Fits a visible inline popup inside `bounds` (viewport px: the viewport,
+/// or the part of it a clipping card leaves) after layout, below `anchor`
+/// or above it when there is more room there.
 ///
 /// The popup remains inside `anchor`; positioning is expressed in the
 /// anchor's local coordinates, including its zoom.
-pub fn menu_place_inline<A: 'static>(ui: &mut Ui<A>, anchor: NodeId, pop: NodeId, end: bool) {
+pub fn menu_place_inline<A: 'static>(
+	ui: &mut Ui<A>,
+	anchor: NodeId,
+	pop: NodeId,
+	end: bool,
+	bounds: stencil_ui::gfx::Rect,
+) {
 	let anchor_rect = ui.rect_now(anchor);
 	let size = ui.box_size(pop);
 	if size.w <= 0.0 || size.h <= 0.0 {
@@ -200,8 +208,6 @@ pub fn menu_place_inline<A: 'static>(ui: &mut Ui<A>, anchor: NodeId, pop: NodeId
 	if end {
 		target.x = anchor_rect.right() - size.w;
 	}
-	let viewport = ui.viewport;
-	let bounds = stencil_ui::gfx::Rect::new(0.0, 0.0, viewport.w, viewport.h);
 	let natural = size.h - ui.client_size(pop).h + ui.scroll_size(pop).h;
 	let at = stencil_ui::placement::place(
 		target,

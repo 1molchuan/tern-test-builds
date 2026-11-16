@@ -44,14 +44,17 @@
 //! of the source ([`Editor::offset_of`], [`Editor::pos_of`] map them to tree
 //! positions).
 //!
-//! DOM: `div.sf.sf-doc[.editing][.margin] > [div.sf-doc-scroll >
-//! [div.sf-doc-text.sf-md(role=document) > div.md (the editor),
-//! div.sf-doc-hls > div.sf-doc-hl[.active]…, div.sf-doc-over >
-//! [div.sf-doc-sel…, div.sf-doc-caret, span.sf-doc-preedit?],
-//! div.sf-doc-margin >
-//! div.sf-doc-card[data-id][.active][.orphan][.draft][.saved]
-//! > [div.sf-doc-note | textarea.sf-doc-field, button.sf-doc-del]],
-//! div.sf-doc-bubble[.on] > button.sf-doc-bubble-comment]`.
+//! DOM:
+//!
+//! ```text
+//! div.sf.sf-doc[.editing][.margin] > [div.sf-doc-scroll >
+//!   [div.sf-doc-text.sf-md(role=document) > div.md (the editor),
+//!    div.sf-doc-hls > div.sf-doc-hl[.active]…,
+//!    div.sf-doc-over > [div.sf-doc-sel…, div.sf-doc-caret, span.sf-doc-preedit?],
+//!    div.sf-doc-margin > div.sf-doc-card[data-id][.active][.orphan][.draft][.saved]
+//!      > [div.sf-doc-note | textarea.sf-doc-field, button.sf-doc-del]],
+//!  div.sf-doc-bubble[.on] > button.sf-doc-bubble-comment]
+//! ```
 
 mod history;
 mod margin;
@@ -503,15 +506,15 @@ fn read_prop<A: 'static>(ui: &mut Ui<A>, live: &mut Live, text: &str) {
 	if text == live.prop {
 		return;
 	}
-	live.prop = text.to_owned();
+	text.clone_into(&mut live.prop);
 	if text == live.editor.text() {
-		live.sent = text.to_owned();
+		text.clone_into(&mut live.sent);
 		return;
 	}
 	if text == live.sent {
 		return;
 	}
-	live.sent = text.to_owned();
+	text.clone_into(&mut live.sent);
 	replace(ui, live, text, None);
 	live.history.clear();
 }
@@ -525,7 +528,7 @@ fn replace<A: 'static>(ui: &mut Ui<A>, live: &mut Live, text: &str, sel: Option<
 		.read_text(ui, &[(range, len)], text, sel, &mut PlainViews);
 	// An outside change reports no text change; the selection is redrawn.
 	live.editor.take_events();
-	live.before = text.to_owned();
+	text.clone_into(&mut live.before);
 }
 
 /// The one edit turning `old` into `new`: the bytes between their common
@@ -1298,18 +1301,16 @@ fn draw_cards<A: 'static>(
 	let mut kept = Vec::with_capacity(wanted.len());
 	let mut ranges = Vec::with_capacity(wanted.len());
 	for (key, range, face) in wanted {
-		let at = live.cards.iter().position(|c| c.key == key);
-		let mut card = match at {
-			Some(i) => live.cards.swap_remove(i),
-			None => {
-				let card = ui.create(Tag::Div);
-				ui.add_class(card, "sf-doc-card");
-				if key != DRAFT {
-					ui.set_attr(card, "data-id", key.clone());
-				}
-				ui.append(live.margin, card);
-				Card { key, el: card, face: None, top: f32::NAN }
-			},
+		let mut card = if let Some(i) = live.cards.iter().position(|c| c.key == key) {
+			live.cards.swap_remove(i)
+		} else {
+			let card = ui.create(Tag::Div);
+			ui.add_class(card, "sf-doc-card");
+			if key != DRAFT {
+				ui.set_attr(card, "data-id", key.clone());
+			}
+			ui.append(live.margin, card);
+			Card { key, el: card, face: None, top: f32::NAN }
 		};
 		ui.toggle_class(card.el, "draft", card.key == DRAFT);
 		ui.toggle_class(card.el, "saved", matches!(face, Face::Sent(_)));
@@ -1376,10 +1377,24 @@ fn fill<A: 'static>(ui: &mut Ui<A>, card: NodeId, key: &str, face: &Face) {
 // ---------------------------------------------------------------------------
 // Geometry
 
+/// Viewport px per CSS px at `el`: its `zoom` times the scale of any
+/// transform over it (the sheet's pop-in). Rects are viewport px, styles
+/// CSS px; dividing by `zoom` alone puts what is placed while a transform
+/// runs off by the transform's scale for good.
+fn px_scale<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> f32 {
+	let zoom = ui.current_zoom(el);
+	let (laid, drawn) = (ui.box_size(el).w, ui.rect_now(el).w);
+	if laid > 0.0 && drawn > 0.0 {
+		zoom * drawn / laid
+	} else {
+		zoom
+	}
+}
+
 /// Viewport point (`x`, `y`) in content px (the scroller's content box,
 /// scrolled with it).
 fn to_content<A: 'static>(ui: &mut Ui<A>, live: &Live, x: f32, y: f32) -> (f32, f32) {
-	let z = ui.current_zoom(live.hls);
+	let z = px_scale(ui, live.scroll);
 	let o = ui.rect_now(live.hls);
 	((x - o.x) / z, (y - o.y) / z)
 }
@@ -1404,7 +1419,7 @@ fn relayout<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
 	// The cards first: whether a margin shows moves the text's lines.
 	let ranges = draw_cards(ui, live, el);
 	ui.flush();
-	let z = ui.current_zoom(live.hls);
+	let z = px_scale(ui, live.scroll);
 	let o = ui.rect_now(live.hls);
 	let local = |r: gfx::Rect| [(r.x - o.x) / z, (r.y - o.y) / z, r.w / z, r.h / z];
 	// Tints, and where each card's quote starts.
@@ -1506,15 +1521,14 @@ fn preedit<A: 'static>(
 		return None;
 	};
 	let at = live.editor.coords_at_pos(ui, pos, 1)?;
-	let el = match live.preedit.filter(|&el| ui.contains(el)) {
-		Some(el) => el,
-		None => {
-			let el = ui.create(Tag::Span);
-			ui.add_class(el, "sf-doc-preedit");
-			ui.append(live.over, el);
-			live.preedit = Some(el);
-			el
-		},
+	let el = if let Some(el) = live.preedit.filter(|&el| ui.contains(el)) {
+		el
+	} else {
+		let el = ui.create(Tag::Span);
+		ui.add_class(el, "sf-doc-preedit");
+		ui.append(live.over, el);
+		live.preedit = Some(el);
+		el
 	};
 	ui.set_text(el, &text);
 	let r = local(at);
@@ -1547,7 +1561,7 @@ fn place_bubble<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
 		return;
 	};
 	ui.toggle_class(live.bubble, "on", true);
-	let z = ui.current_zoom(el);
+	let z = px_scale(ui, el);
 	ui.flush();
 	let b = ui.rect_now(live.bubble);
 	let host = ui.rect_now(el);
@@ -1597,7 +1611,7 @@ fn jump<A: 'static>(ui: &mut Ui<A>, live: &Live, n: usize) {
 		ui.scroll_into_view(dom, ScrollBlock::Start);
 		return;
 	}
-	let z = ui.current_zoom(live.scroll);
+	let z = px_scale(ui, live.scroll);
 	let (h, s) = (ui.rect_now(dom), ui.rect_now(live.scroll));
 	let top = ui.node(live.scroll).scroll[1] + (h.y - s.y) / z;
 	ui.scroll_to(live.scroll, 0.0, top.max(0.0), ScrollBehavior::Instant);

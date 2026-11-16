@@ -175,6 +175,11 @@
 	font: inherit;
 	color: inherit;
 	background: transparent;
+	/* the active card's edge says where typing goes; the theme's focus ring would box the
+	   field inside it */
+	&:focus-visible {
+		box-shadow: none;
+	}
 }
 .sf-doc-del {
 	flex: none;

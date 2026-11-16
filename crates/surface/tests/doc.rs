@@ -240,18 +240,20 @@ fn a_comment_whose_quote_is_gone_is_orphaned() {
 #[test]
 fn jump_scrolls_the_heading_to_the_top() {
 	let mut pane = Pane::new();
-	let mut text = String::new();
-	for h in 0..4 {
-		text.push_str(&format!("## Part {h}\n\n"));
-		for p in 0..4 {
-			text.push_str(&format!("Paragraph {p} of part {h} says enough to take a line.\n\n"));
-		}
-	}
-	show(&mut pane, json!({"text": text, "max": {"h": 160}}));
+	let text: String = (0..4)
+		.map(|h| {
+			let paragraphs: String = (0..4)
+				.map(|p| format!("Paragraph {p} of part {h} says enough to take a line.\n\n"))
+				.collect();
+			format!("## Part {h}\n\n{paragraphs}")
+		})
+		.collect();
+	show(&mut pane, json!({"text": text, "max": {"h": "8lines"}}));
 	let scroll = part(&pane, "sf-doc-scroll");
 	assert_eq!(pane.app.ui.node(scroll).scroll[1], 0.0);
+	assert!(pane.app.ui.max_scroll(scroll)[1] > 0.0, "the doc has scrollable content");
 	pane.frame(
-		json!([["set", "d", {"text": text, "max": {"h": 160}, "jump": {"heading": 2, "n": 1}}]]),
+		json!([["set", "d", {"text": text, "max": {"h": "8lines"}, "jump": {"heading": 2, "n": 1}}]]),
 	);
 	pane.sync();
 	let text_el = part(&pane, "sf-doc-text");

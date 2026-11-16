@@ -35,7 +35,7 @@ use std::{cell::RefCell, rc::Rc};
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use stencil_term::Node;
-use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
+use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui, gfx};
 
 pub use crate::view::{MenuItem as Item, MenuRow as Row};
 use crate::{
@@ -272,8 +272,21 @@ fn set_mark<A: 'static>(ui: &mut Ui<A>, row: NodeId, on: bool) {
 	ui.set_attr(row, "aria-checked", if on { "true" } else { "false" });
 }
 
-/// Fits visible top-level popovers beneath this kind's anchors.
+/// Fits visible top-level popovers beneath this kind's anchors, inside the
+/// viewport, and inside the overlay card holding `root` when there is one:
+/// the card clips, so a menu in a sheet's foot (plan review's dock) opens
+/// upward instead of under the card's edge.
 pub(crate) fn fit<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
+	let viewport = ui.viewport;
+	let mut bounds = gfx::Rect::new(0.0, 0.0, viewport.w, viewport.h);
+	let mut up = ui.parent(root);
+	while let Some(node) = up {
+		if ui.has_class(node, "sf-ov-card") {
+			bounds = bounds.intersect(&ui.rect_now(node));
+			break;
+		}
+		up = ui.parent(node);
+	}
 	let mut pending = vec![root];
 	while let Some(node) = pending.pop() {
 		for child in ui.children(node).to_vec() {
@@ -284,7 +297,7 @@ pub(crate) fn fit<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
 						.and_then(|v| v.text())
 						.as_deref()
 						== Some("end");
-					stencil_kit::menu_place_inline(ui, node, child, end);
+					stencil_kit::menu_place_inline(ui, node, child, end, bounds);
 				}
 			} else {
 				pending.push(child);
