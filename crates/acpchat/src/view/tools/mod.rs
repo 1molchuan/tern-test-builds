@@ -797,9 +797,9 @@ struct NumLine<'a> {
 
 /// omp's `numberedCode`: the numbered lines as one `code` (key `c<first>`,
 /// matches marked), counting from `start` while the numbers follow each
-/// other, else numbered by `nums` (Tern draws a `…` row where they jump;
-/// elision markers add no line, so they leave a jump). `None` without
-/// numbered lines.
+/// other, else numbered by `nums` (Tern draws a `…` row where they jump
+/// unless both sides are matches; elision markers add no line, so they leave
+/// a jump). `None` without numbered lines.
 fn numbered_code(lines: &[NumLine<'_>], lang: Option<&str>) -> Option<Node<Msg>> {
 	let numbered: Vec<(u64, &NumLine<'_>)> = lines.iter().filter_map(|l| Some((l.n?, l))).collect();
 	let &(first, _) = numbered.first()?;

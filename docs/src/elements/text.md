@@ -559,7 +559,8 @@ the lines in view, which follows scrolling. A click or drag on the strip scrolls
 **Excerpts.** `nums` numbers each line itself (one integer per line of `text`, strictly ascending) in place of
 counting from `start`, for lines picked out of a longer file such as search hits with their context. A line whose
 number does not follow the one before gets a `…` row (`.sf-gap`) above it, in the gutter in line with the numbers,
-so the excerpt stays one block that scrolls sideways as a whole. Marks and folds name lines by these numbers. A
+so the excerpt stays one block that scrolls sideways as a whole; two search matches (`accent` marks) in a row get
+none, so hits without context read as one list. Marks and folds name lines by these numbers. A
 `nums` of another length than the text's lines, or not ascending, is ignored and the lines count from `start`.
 
 **Build it:** `tern.ui.code(text, lang, start)` (see [UI Builders](../reference/ui.md#text-and-code)); with
@@ -572,7 +573,7 @@ so the excerpt stays one block that scrolls sideways as a whole. Marks and folds
 | `path` | string | none | A file path: picks the grammar by file name when `lang` is absent, and shows a header with a file icon, the dim directory and the file name (tooltip: the path). Without `path` there is no header |
 | `numbers` | bool | `false` | Show the line number gutter |
 | `start` | integer | `1` | The first line's number |
-| `nums` | list of integers | none | Each line's number, strictly ascending, in place of `start`, with a `…` row where they jump (see Excerpts) |
+| `nums` | list of integers | none | Each line's number, strictly ascending, in place of `start`, with a `…` row where they jump, except between two search matches (see Excerpts) |
 | `marks` | list of `{line, tone?, heat?, wash?, ranges?}` | none | Marked lines. `line` counts in the gutter's numbering (from `start`, or `nums`); lines before `start` or missing from `nums` are ignored. `tone` is one of the [tones](index.md) (default `accent`; unknown tones read as `accent`); the row gets a tone bar and its number in the tone, and any tone but `accent` also tints the row. `accent` marks (search matches) stay muted whatever the theme's accent, so a run of them never reads as a diff, and the block's unmarked lines fade to half opacity instead. `heat` is a score from 0 to 1 (clamped) that washes the row on a ramp from untinted to a strong amber-to-red, in ten steps, in place of the tone's tint (`wash`, see Wash, takes its place); a mark with `heat` or `wash` and no `tone` draws no bar, and in a block with `accent` marks only its text fades, not the wash. `ranges` is `{{start, end}, …}` byte ranges in that line (end exclusive) drawn with a stronger tint, e.g. search matches |
 | `wrap` | bool | the user's | Soft-wrap long lines instead of scrolling sideways. Absent: Tern's "Wrap code" setting (on by default), which wraps Markdown fences too |
 | `preview` | `{lines = N}` | none | Clamp to the first N drawn lines under a fade, with a "K more lines" button (see Preview). A fractional `lines` is truncated; anything below 1 or of another shape means no preview |

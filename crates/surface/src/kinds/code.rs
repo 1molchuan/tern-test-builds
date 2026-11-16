@@ -4,7 +4,8 @@
 //! Props: `text`, `lang` (a language name) or `path` (its grammar by file
 //! name), `numbers` (a gutter counting from `start`, default 1), `nums`
 //! (each line's own number, strictly ascending, in place of `start`: a `…`
-//! row goes before every line whose number does not follow the one before;
+//! row goes before every line whose number does not follow the one before,
+//! unless both are search matches (`accent` marks), which read as one list;
 //! a list of another length or order is ignored), `marks`
 //! (`[{line, tone, heat, wash, ranges}]`: `line` in the gutter's numbering;
 //! the row gets a tone bar and its number in the tone, any tone but `accent`
@@ -601,9 +602,8 @@ impl Numbering {
 		}
 	}
 
-	/// Whether a `…` row goes before line `i`: its number does not follow
-	/// the one before.
-	fn gap_before(&self, i: usize) -> bool {
+	/// Whether line `i`'s number does not follow the one before.
+	fn jumps(&self, i: usize) -> bool {
 		match self {
 			Self::From(_) => false,
 			Self::Each(nums) => i > 0 && nums[i] != nums[i - 1] + 1,
@@ -622,6 +622,13 @@ struct Mark {
 	emph: Vec<Range<usize>>,
 	/// The `wash` scores as heat levels, left to right.
 	wash: Vec<u8>,
+}
+
+impl Mark {
+	/// A search match: an `accent` mark.
+	fn hit(&self) -> bool {
+		self.tone == Some("accent")
+	}
 }
 
 /// A `folds` entry.
@@ -902,6 +909,14 @@ impl CodeState {
 			.min(self.items.len().saturating_sub(1))
 	}
 
+	/// Whether a `…` row goes before line `i`: its number does not follow
+	/// the one before, and they are not both search matches (hits with no
+	/// context between them read as one list).
+	fn gap_before(&self, i: usize) -> bool {
+		let hit = |i| self.marks.get(&i).is_some_and(Mark::hit);
+		self.numbering.jumps(i) && !(hit(i - 1) && hit(i))
+	}
+
 	/// Lays the rows out from the lines, folds and gaps; whether they
 	/// changed.
 	fn build_items(&mut self) -> bool {
@@ -911,7 +926,7 @@ impl CodeState {
 		for (f, fold) in self.folds.iter().enumerate() {
 			let first = fold.lines.start;
 			items.extend(self.line_items(at..first));
-			items.extend(self.numbering.gap_before(first).then_some(Item::Gap(first)));
+			items.extend(self.gap_before(first).then_some(Item::Gap(first)));
 			items.push(Item::Head(f));
 			if fold.open {
 				items.push(Item::Line(first));
@@ -928,7 +943,7 @@ impl CodeState {
 	/// The rows of `lines`: each line, after its gap if it has one.
 	fn line_items(&self, lines: Range<usize>) -> impl Iterator<Item = Item> + '_ {
 		lines.flat_map(|i| {
-			let gap = self.numbering.gap_before(i).then_some(Item::Gap(i));
+			let gap = self.gap_before(i).then_some(Item::Gap(i));
 			gap.into_iter().chain([Item::Line(i)])
 		})
 	}
@@ -1672,7 +1687,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	s.numbers = p.flag("numbers");
 	s.numbering = Numbering::of(p, s.lines.len());
 	s.marks = marks(p, &s.numbering);
-	ui.toggle_class(el, "matches", s.marks.values().any(|m| m.tone == Some("accent")));
+	ui.toggle_class(el, "matches", s.marks.values().any(Mark::hit));
 	s.folds = folds(p, &s.numbering, s.lines.len(), &s.folds);
 	let restructured = s.build_items();
 	let grammar = p

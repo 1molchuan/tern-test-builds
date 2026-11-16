@@ -9679,6 +9679,13 @@ fn code_nums_number_the_gutter_with_a_gap_row_where_they_jump() {
 }
 
 #[test]
+fn code_search_hits_with_no_context_between_them_draw_no_gap_row() {
+	let marks = json!([{"line": 3}, {"line": 9}, {"line": 20}, {"line": 30, "tone": "error"}]);
+	let pane = code_pane(5, &json!({"nums": [3, 9, 10, 20, 30], "marks": marks}));
+	assert_eq!(code_shown(&pane, "src"), ["3", "9", "10", "…", "20", "…", "30"]);
+}
+
+#[test]
 fn a_code_fold_over_nums_keeps_the_gaps_around_its_head() {
 	let mut pane =
 		code_pane(5, &json!({"nums": [9, 10, 40, 41, 90], "folds": [{"from": 40, "to": 41}]}));
