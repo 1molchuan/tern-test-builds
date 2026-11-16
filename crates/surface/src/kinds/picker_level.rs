@@ -26,7 +26,9 @@ use stencil_ui::{
 };
 
 use crate::{
+	icons,
 	kinds::{
+		chips,
 		effort::{self, Glyph},
 		picker::{disabled, keys_title, level_of},
 	},
@@ -247,9 +249,21 @@ pub fn draw<A: 'static>(ui: &mut Ui<A>, lv: &mut Level, p: Option<Props<'_>>) {
 	};
 	ui.remove_class(lv.el, "sf-hidden");
 	let label = p.str("label").unwrap_or_default();
-	if ui.text_content(lv.label) != label {
-		ui.set_text(lv.label, label);
+	// An icon stands in for the label, which becomes its tooltip.
+	match p.str("icon").and_then(icons::named) {
+		Some(icon) => {
+			chips::set_icon(ui, lv.label, Some(icon));
+			ui.set_attr(lv.label, "title", label.to_owned());
+		},
+		None => {
+			ui.remove_attr(lv.label, "title");
+			if ui.has_class(lv.label, "ic") || ui.text_content(lv.label) != label {
+				ui.clear_children(lv.label);
+				ui.set_text(lv.label, label);
+			}
+		},
 	}
+	ui.toggle_class(lv.label, "ic", p.str("icon").is_some());
 	ui.set_attr(lv.track, "aria-label", label.to_owned());
 	ui.set_attr(lv.track, "aria-valuemax", (steps.len() - 1).to_string());
 	// A tick where the fill's rounded end sits on each step past the first.

@@ -2065,7 +2065,10 @@ impl Command {
 					);
 					return;
 				}
-				let copied = app.session.focus_id().is_some_and(|id| super::keys::copy(app, id));
+				let copied = app
+					.session
+					.focus_id()
+					.is_some_and(|id| super::keys::copy(app, id));
 				if !copied {
 					super::composer::run(app, stencil_ui::EditCommand::Copy);
 				}

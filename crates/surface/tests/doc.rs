@@ -4,6 +4,8 @@
 
 mod support;
 
+use std::fmt::Write;
+
 use serde_json::{Value, json};
 use stencil_surface::Output;
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, NodeId, Tag, Ui};
@@ -240,14 +242,13 @@ fn a_comment_whose_quote_is_gone_is_orphaned() {
 #[test]
 fn jump_scrolls_the_heading_to_the_top() {
 	let mut pane = Pane::new();
-	let text: String = (0..4)
-		.map(|h| {
-			let paragraphs: String = (0..4)
-				.map(|p| format!("Paragraph {p} of part {h} says enough to take a line.\n\n"))
-				.collect();
-			format!("## Part {h}\n\n{paragraphs}")
-		})
-		.collect();
+	let mut text = String::new();
+	for h in 0..4 {
+		writeln!(text, "## Part {h}\n").unwrap();
+		for p in 0..4 {
+			writeln!(text, "Paragraph {p} of part {h} says enough to take a line.\n").unwrap();
+		}
+	}
 	show(&mut pane, json!({"text": text, "max": {"h": "8lines"}}));
 	let scroll = part(&pane, "sf-doc-scroll");
 	assert_eq!(pane.app.ui.node(scroll).scroll[1], 0.0);

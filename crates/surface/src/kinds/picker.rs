@@ -630,6 +630,11 @@ struct PickerState {
 	columns:      Vec<Column>,
 	/// Some column has a head label.
 	heads:        bool,
+	/// The search sits in the list's top row with the column heads
+	/// (`search: "list"`): no head row.
+	inline:       bool,
+	/// The search and head actions sit where `inline` puts them.
+	homed:        bool,
 	layout:       Layout,
 	selected:     Option<String>,
 	/// The row clicked last (a second click activates before the program
@@ -681,6 +686,9 @@ struct PickerState {
 	fit_h:        f32,
 	/// A query is narrowing the rows: the sheet keeps the height it had.
 	filtering:    bool,
+	/// The scope or tab moved since the sheet opened: like a query, a
+	/// smaller set of rows keeps the sheet's height.
+	rescoped:     bool,
 	/// The program's query and caret (UTF-16) as drawn, while the picker
 	/// has a search.
 	query:        Option<(String, Option<usize>)>,
@@ -859,7 +867,7 @@ impl PickerState {
 					items: &self.items,
 					hits: &self.hits,
 					columns,
-					heads: (i == 0 && self.heads).then_some(columns.as_slice()),
+					heads: (i == 0 && self.heads && !self.inline).then_some(columns.as_slice()),
 					current: &self.current,
 					stagger,
 					generation: self.generation,
@@ -917,7 +925,7 @@ impl PickerState {
 			.filter(|(g, ..)| ui.item_top(dom.rows, *g) < top);
 		match group {
 			Some((_, label, count)) => {
-				let heads = self.heads.then_some(self.columns.as_slice());
+				let heads = (self.heads && !self.inline).then_some(self.columns.as_slice());
 				draw_group(ui, dom.sticky, label, count, heads);
 				ui.remove_class(dom.sticky, "sf-hidden");
 			},
@@ -1700,6 +1708,19 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ps.pv_side = preview == "side";
 	ui.toggle_class(dom.pv, "sf-hidden", preview == "none");
 	ui.toggle_class(dom.dim, "sf-hidden", size == "screen");
+	// Search in the list (`search: "list"`): the head row goes, the search
+	// leads the column heads' row and the head actions top the scopes.
+	let inline = p.str("search") == Some("list") && ps.phone.is_none();
+	if inline != ps.inline {
+		ps.inline = inline;
+		ui.toggle_class(root, "sq-list", inline);
+		ps.homed = false;
+		// The rows redraw their group heads with or without the columns',
+		// and the icon becomes the search's glyph.
+		ps.drawn.remove("columns");
+		ps.drawn.remove("order");
+		ps.drawn.remove("head");
+	}
 	// The fit places a sheet rising from the composer (`.at-composer` once
 	// it found one).
 	ps.at_composer = p.str("anchor") == Some("composer") && ps.phone.is_none();
@@ -1722,7 +1743,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		"head",
 		&json!([get("title"), get("subtitle"), get("icon"), get("placeholder"), get("noun")]),
 	) {
-		chips::set_icon(ui, dom.icon, p.str("icon").and_then(icons::named).or(Some(Icon::List)));
+		let icon = if ps.inline {
+			Some(Icon::Search)
+		} else {
+			p.str("icon").and_then(icons::named).or(Some(Icon::List))
+		};
+		chips::set_icon(ui, dom.icon, icon);
 		ui.clear_children(dom.title);
 		// Without a title the head is the icon and the search alone; the
 		// placeholder (else the noun) names the sheet.
@@ -1788,7 +1814,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 
 	// Scopes. The active one follows the keys into sight; counts updating
 	// leave a column scrolled by hand where it is.
-	ps.reveal_scope |= changed(&mut ps.drawn, "scope", get("scope"));
+	let opened = !ps.drawn.contains_key("scope");
+	let moved =
+		changed(&mut ps.drawn, "scope", get("scope")) | changed(&mut ps.drawn, "tab", get("tab"));
+	ps.reveal_scope |= moved;
+	ps.rescoped |= moved && !opened;
 	let rail = p.str("scopeStyle") == Some("rail");
 	ui.toggle_class(root, "sc-rail", rail);
 	if changed(&mut ps.drawn, "scopes", &json!([get("scopes"), get("scope"), rail])) {
@@ -1827,9 +1857,17 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			})
 			.take(MAX_COLUMNS)
 			.collect();
+		// The search and its glyph wait in the head while their row is
+		// rebuilt.
+		if let Some(head) = ui.parent(dom.esc) {
+			ui.insert_before(head, dom.search, Some(dom.count));
+			let first = ui.children(head).first().copied();
+			ui.insert_before(head, dom.icon, first);
+		}
 		ui.clear_children(dom.colhead);
 		el(ui, dom.colhead, Tag::Span, "pk-ch-fill");
 		draw_heads(ui, dom.colhead, &ps.columns);
+		ps.homed = false;
 		ps.heads = ps.columns.iter().any(|c| !c.head.is_empty());
 		ps.hidden = u32::MAX;
 	}
@@ -1925,7 +1963,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ps.generation += 1;
 		// The heads ride on the first group header when the list opens
 		// with one; otherwise they get their own row.
-		let own_row = ps.heads && !matches!(ps.entries.first(), Some(Entry::Group { .. }));
+		let own_row =
+			ps.inline || (ps.heads && !matches!(ps.entries.first(), Some(Entry::Group { .. })));
 		ui.toggle_class(dom.colhead, "sf-hidden", !own_row);
 	}
 	ps.arrive = arrive;
@@ -1990,6 +2029,24 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		}
 	}
 
+	// The search and head actions where `search` puts them.
+	if !ps.homed {
+		ps.homed = true;
+		if ps.inline {
+			let first = ui.children(dom.colhead).first().copied();
+			ui.insert_before(dom.colhead, dom.icon, first);
+			ui.insert_before(dom.colhead, dom.search, first);
+			if let Some(body) = ui.parent(dom.scopes) {
+				ui.insert_before(body, dom.hacts, Some(dom.scopes));
+			}
+		} else if let Some(head) = ui.parent(dom.esc) {
+			let first = ui.children(head).first().copied();
+			ui.insert_before(head, dom.icon, first);
+			ui.insert_before(head, dom.search, Some(dom.count));
+			ui.insert_before(head, dom.hacts, Some(dom.esc));
+		}
+	}
+
 	// Strip, level.
 	if changed(&mut ps.drawn, "strip", get("strip")) {
 		draw_strip(ui, dom, p.obj("strip"));
@@ -2035,7 +2092,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	let listing = state != "loading" && state != "error" && shown > 0;
 	ui.toggle_class(dom.list, "sf-hidden", !listing);
-	ui.toggle_class(dom.colhead, "pk-off", !listing);
+	ui.toggle_class(dom.colhead, "pk-off", !listing && !ps.inline);
 	ps.fill(ui, &mut cx.st.timers, now);
 	crate::agents::picker(cx, node, root);
 }
@@ -2502,8 +2559,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		ps.hidden = hidden;
 	}
 	// An md sheet is as tall as its chrome and rows (CSS caps it): a short
-	// list is not a mostly empty sheet. While a query narrows the rows it
-	// keeps its height, so typing does not make it jump.
+	// list is not a mostly empty sheet. While a query narrows the rows, and
+	// once another scope or tab shows, it keeps its height, so typing or
+	// switching does not make it jump.
 	if ui.has_class(root, "sz-md") {
 		ui.flush();
 		// The scroller's own extent is never under its height: measure the
@@ -2512,8 +2570,20 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let rows = ui.offset_in(dom.rows, dom.scroll)[1]
 			+ ui.box_size(dom.rows).h
 			+ ui.node(dom.scroll).layout().padding[2];
+		// A rail shows every scope: the list is at least as tall as the rail
+		// reaches below the list's top.
+		let rows = if ui.has_class(root, "sc-rail") && !ui.has_class(dom.scopes, "sf-hidden") {
+			let above = ui.rect(dom.scroll).y - ui.rect(dom.scopes).y;
+			rows.max(ui.scroll_size(dom.scopes).h - above)
+		} else {
+			rows
+		};
 		let fit = ((chrome + rows) / zoom).ceil();
-		let fit = if ps.filtering { fit.max(ps.fit_h) } else { fit };
+		let fit = if ps.filtering || ps.rescoped {
+			fit.max(ps.fit_h)
+		} else {
+			fit
+		};
 		if (fit - ps.fit_h).abs() > 0.5 {
 			ps.fit_h = fit;
 			ui.style(dom.sheet).var("--pk-fit", Length::Px(fit));

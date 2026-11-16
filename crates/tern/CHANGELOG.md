@@ -15,13 +15,15 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Picker UI now keeps its height stable when switching scopes or tabs
+- Picker level items can display an icon instead of a text label
 - Clicking the file a git block's diff already shows closes the diff, back to the commit list
 - Scrolling a file or a glimpse is smoother, and opening or closing a glimpse from Files responds faster
 - Tern does less work while idle: theme files are watched instead of rechecked several times a second, and the system stats widgets read network traffic far faster
 
 #### omp & agent chats
 
-- **Model switcher** (⌥P): opens upward from the composer with search on top, a rail of provider logos to narrow the list (⇥), a thinking slider (⌥←→) that runs hotter and livelier up to fire on the top level, applied with the model you pick, and the Task / Main switch as an icon in its corner
+- **Model switcher** (⌥P): opens upward from the composer with the search in the list's top row, a rail of provider logos to narrow the list (⇥), a thinking slider (← →) that runs hotter and livelier up to fire on the top level, applied with the model you pick, and the Task / Main switch as an icon in its corner
 - **Plan review**: double-click the plan to edit it in place, select text to comment on it in the margin (Refine sends your comments), and decide from one rounded bar like the composer's: an Approve button whose ▾ holds the other ways to approve, the model that runs the plan as a chip, and Save, which now keeps the review open. The sheet is wider and shows tables in full
 
 ### Fixed

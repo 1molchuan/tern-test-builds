@@ -1544,7 +1544,7 @@ fn preedit<A: 'static>(
 
 /// Shows the bubble over the first line of the offered range, or hides it
 /// when there is none or that line is scrolled away.
-fn place_bubble<A: 'static>(ui: &mut Ui<A>, live: &mut Live, el: NodeId) {
+fn place_bubble<A: 'static>(ui: &mut Ui<A>, live: &Live, el: NodeId) {
 	let Some(range) = live.offer.clone().filter(|_| live.comment) else {
 		ui.toggle_class(live.bubble, "on", false);
 		return;
