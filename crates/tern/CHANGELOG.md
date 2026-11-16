@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.24
+
 ### Added
 
 - **Live web pages in chats**: pages omp embeds are interactive; click to use one, Esc to go back
