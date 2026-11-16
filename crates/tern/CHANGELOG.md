@@ -16,6 +16,8 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Clicking the file a git block's diff already shows closes the diff, back to the commit list
+- Scrolling a file or a glimpse is smoother, and opening or closing a glimpse from Files responds faster
+- Tern does less work while idle: theme files are watched instead of rechecked several times a second, and the system stats widgets read network traffic far faster
 
 ### Fixed
 
