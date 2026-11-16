@@ -151,8 +151,9 @@ fn path_inside(winding: i32, evenodd: bool) -> f32 {
 // rather than distance: intersecting/overlapping contours have no fake seams.
 // A crowded bin is split into k x k sub-bins (record [first sub-bin, 0, 0, 0],
 // [0, k, 0, 0]), a crowded sub-bin again, at most MAX_BIN_SPLITS levels; no
-// bin holds more than MAX_BIN_EDGES edges, each read once:
-// one pass finds the nearest edge and the windings at the fragment and at
+// bin holds more than MAX_BIN_EDGES edges:
+// one pass finds the nearest edge and the winding at the fragment; only a
+// fragment within reach of an edge goes over them again for the windings at
 // its 4x4 supersample.
 fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 	let grid = data[base];
@@ -194,13 +195,6 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 		return path_inside(winding, evenodd);
 	}
 	let radius = 0.5 / (scale * g.edge);
-	var rays: array<vec2f, 16>;
-	var windings: array<i32, 16>;
-	for (var s = 0u; s < 16u; s++) {
-		let offset = (vec2f(f32(s % 4u), f32(s / 4u)) * 0.5 - 0.75) * radius;
-		rays[s] = local + offset - reference;
-		windings[s] = initial;
-	}
 	let ray = local - reference;
 	var winding = initial;
 	var distance2 = 1e30;
@@ -210,19 +204,45 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 		let t = clamp(dot(local - e.xy, delta) / max(dot(delta, delta), 1e-30), 0.0, 1.0);
 		let d = local - (e.xy + t * delta);
 		distance2 = min(distance2, dot(d, d));
-		let a = e.xy - reference;
-		let b = e.zw - reference;
-		winding += edge_crossing(a, b, ray);
-		for (var s = 0u; s < 16u; s++) {
-			windings[s] += edge_crossing(a, b, rays[s]);
-		}
+		winding += edge_crossing(e.xy - reference, e.zw - reference, ray);
 	}
 	if distance2 > 2.0 * radius * radius {
 		return path_inside(winding, evenodd);
 	}
+	// The supersample, eight samples (two rows) per pass over the edges:
+	// fewer live accumulators than all sixteen at once.
 	var coverage = 0.0;
-	for (var s = 0u; s < 16u; s++) {
-		coverage += path_inside(windings[s], evenodd);
+	for (var row = 0u; row < 4u; row += 2u) {
+		var rays: array<vec2f, 8>;
+		for (var c = 0u; c < 8u; c++) {
+			let offset = (vec2f(f32(c % 4u), f32(row + c / 4u)) * 0.5 - 0.75) * radius;
+			rays[c] = local + offset - reference;
+		}
+		var w0 = vec4i(initial);
+		var w1 = vec4i(initial);
+		for (var i = 0u; i < count; i++) {
+			let e = data[u32(data[list + i / 4u][i % 4u])];
+			let a = e.xy - reference;
+			let b = e.zw - reference;
+			w0 += vec4i(
+				edge_crossing(a, b, rays[0]),
+				edge_crossing(a, b, rays[1]),
+				edge_crossing(a, b, rays[2]),
+				edge_crossing(a, b, rays[3]),
+			);
+			w1 += vec4i(
+				edge_crossing(a, b, rays[4]),
+				edge_crossing(a, b, rays[5]),
+				edge_crossing(a, b, rays[6]),
+				edge_crossing(a, b, rays[7]),
+			);
+		}
+		for (var c = 0u; c < 4u; c++) {
+			coverage += path_inside(w0[c], evenodd);
+		}
+		for (var c = 0u; c < 4u; c++) {
+			coverage += path_inside(w1[c], evenodd);
+		}
 	}
 	return coverage / 16.0;
 }
@@ -305,68 +325,73 @@ fn perimeter_lengths(rect: vec4f, r0: vec4f, r1: vec4f, w: vec4f) -> vec4f {
 fn border_perimeter(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, w: vec4f) -> vec3f {
 	let c0 = rect.xy + vec2f(w.w, w.x) * 0.5;
 	let c1 = rect.xy + rect.zw - vec2f(w.y, w.z) * 0.5;
-	var r = array<vec2f, 4>(
-		max(r0.xy - vec2f(w.w, w.x) * 0.5, vec2f(0.0)),
-		max(r0.zw - vec2f(w.y, w.x) * 0.5, vec2f(0.0)),
-		max(r1.xy - vec2f(w.y, w.z) * 0.5, vec2f(0.0)),
-		max(r1.zw - vec2f(w.w, w.z) * 0.5, vec2f(0.0)),
-	);
-	for (var k = 0u; k < 4u; k++) {
-		if r[k].x <= 0.0 || r[k].y <= 0.0 {
-			r[k] = vec2f(0.0);
-		}
-	}
-	var arc = array<f32, 4>(quarter_arc(r[0]), quarter_arc(r[1]), quarter_arc(r[2]), quarter_arc(r[3]));
-	// The corner radii and arcs are already normalized above.
+	let ra = perimeter_radius(r0.xy - vec2f(w.w, w.x) * 0.5);
+	let rb = perimeter_radius(r0.zw - vec2f(w.y, w.x) * 0.5);
+	let rc = perimeter_radius(r1.xy - vec2f(w.y, w.z) * 0.5);
+	let rd = perimeter_radius(r1.zw - vec2f(w.w, w.z) * 0.5);
+	let arcs = vec4f(quarter_arc(ra), quarter_arc(rb), quarter_arc(rc), quarter_arc(rd));
 	let extent = c1 - c0;
-	let arcs = vec4f(arc[0], arc[1], arc[2], arc[3]);
-	var lengths = max(vec4f(
-		extent.x - r[0].x - r[1].x,
-		extent.y - r[1].y - r[2].y,
-		extent.x - r[2].x - r[3].x,
-		extent.y - r[3].y - r[0].y,
+	let lengths = max(vec4f(
+		extent.x - ra.x - rb.x,
+		extent.y - rb.y - rc.y,
+		extent.x - rc.x - rd.x,
+		extent.y - rd.y - ra.y,
 	) + (arcs + arcs.yzwx) * 0.5, vec4f(0.0));
-	var ws = array<f32, 4>(w.x, w.y, w.z, w.w);
-	var n = array<vec2f, 4>(vec2f(0.0, -1.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0), vec2f(-1.0, 0.0));
-	var centers = array<vec2f, 4>(
-		c0 + r[0],
-		vec2f(c1.x - r[1].x, c0.y + r[1].y),
-		c1 - r[2],
-		vec2f(c0.x + r[3].x, c1.y - r[3].y),
-	);
-	for (var k = 0u; k < 4u; k++) {
-		let e = (k + 3u) % 4u;
-		let d = p - centers[k];
-		let a = dot(d, n[e]);
-		let b = dot(d, n[k]);
-		if a <= 0.0 || b <= 0.0 {
-			continue;
-		}
-		let rk = select(r[k].yx, r[k], (k & 1u) == 0u);
-		let div = select(vec2f(max(ws[e], 1e-3), max(ws[k], 1e-3)), rk, rk.x > 0.0);
-		let t = atan2(b / div.y, a / div.x) * 0.63661977;
-		if t < 0.5 {
-			return vec3f(f32(e), lengths[e] - arc[k] * (0.5 - t), lengths[e]);
-		}
-		return vec3f(f32(k), arc[k] * (t - 0.5), lengths[k]);
+	// Corners clockwise from the top left. In corner k's quadrant, `a` is
+	// the distance past its center along the previous side's outward
+	// normal, `b` along side k's.
+	let da = p - (c0 + ra);
+	if !(-da.x <= 0.0 || -da.y <= 0.0) {
+		let t = corner_turn(-da.y, -da.x, ra, w.w, w.x);
+		return select(vec3f(0.0, arcs.x * (t - 0.5), lengths.x), vec3f(3.0, lengths.w - arcs.x * (0.5 - t), lengths.w), t < 0.5);
+	}
+	let db = p - vec2f(c1.x - rb.x, c0.y + rb.y);
+	if !(-db.y <= 0.0 || db.x <= 0.0) {
+		let t = corner_turn(db.x, -db.y, rb.yx, w.x, w.y);
+		return select(vec3f(1.0, arcs.y * (t - 0.5), lengths.y), vec3f(0.0, lengths.x - arcs.y * (0.5 - t), lengths.x), t < 0.5);
+	}
+	let dc = p - (c1 - rc);
+	if !(dc.x <= 0.0 || dc.y <= 0.0) {
+		let t = corner_turn(dc.y, dc.x, rc, w.y, w.z);
+		return select(vec3f(2.0, arcs.z * (t - 0.5), lengths.z), vec3f(1.0, lengths.y - arcs.z * (0.5 - t), lengths.y), t < 0.5);
+	}
+	let dd = p - vec2f(c0.x + rd.x, c1.y - rd.y);
+	if !(dd.y <= 0.0 || -dd.x <= 0.0) {
+		let t = corner_turn(-dd.x, dd.y, rd.yx, w.z, w.w);
+		return select(vec3f(3.0, arcs.w * (t - 0.5), lengths.w), vec3f(2.0, lengths.z - arcs.w * (0.5 - t), lengths.z), t < 0.5);
 	}
 	let dist = vec4f(abs(p.y - c0.y), abs(p.x - c1.x), abs(p.y - c1.y), abs(p.x - c0.x));
 	var side = 0u;
 	var best = dist.x;
-	for (var i = 1u; i < 4u; i++) {
-		if dist[i] < best {
-			best = dist[i];
-			side = i;
-		}
+	if dist.y < best {
+		best = dist.y;
+		side = 1u;
 	}
-	var s: f32;
-	switch side {
-		case 0u: { s = p.x - c0.x - r[0].x; }
-		case 1u: { s = p.y - c0.y - r[1].y; }
-		case 2u: { s = c1.x - r[2].x - p.x; }
-		default: { s = c1.y - r[3].y - p.y; }
+	if dist.z < best {
+		best = dist.z;
+		side = 2u;
 	}
-	return vec3f(f32(side), arc[side] * 0.5 + s, lengths[side]);
+	if dist.w < best {
+		side = 3u;
+	}
+	let s = vec4f(p.x - c0.x - ra.x, p.y - c0.y - rb.y, c1.x - rc.x - p.x, c1.y - rd.y - p.y);
+	return vec3f(f32(side), arcs[side] * 0.5 + s[side], lengths[side]);
+}
+
+// A border corner's radius inset to the centerline: zero unless both axes
+// stay positive.
+fn perimeter_radius(r: vec2f) -> vec2f {
+	let m = max(r, vec2f(0.0));
+	return select(m, vec2f(0.0), m.x <= 0.0 || m.y <= 0.0);
+}
+
+// Normalized angle in [0, 1] around a corner from the previous side (0) to
+// the next (1): `b` and `a` are the offsets along the next and previous
+// sides' outward normals, `rk` the radii along them; the widths of the
+// previous (`we`) and next (`wk`) sides stand in for a square corner.
+fn corner_turn(b: f32, a: f32, rk: vec2f, we: f32, wk: f32) -> f32 {
+	let div = select(vec2f(max(we, 1e-3), max(wk, 1e-3)), rk, rk.x > 0.0);
+	return atan2(b / div.y, a / div.x) * 0.63661977;
 }
 
 fn paint_dither(c: vec4f, fp: vec2f) -> vec4f {

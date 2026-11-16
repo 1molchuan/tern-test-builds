@@ -14,17 +14,20 @@ fn color_field(base: u32, p: vec2f) -> vec4f {
 	let list = bin_list(u32(header.z), local, MAX_FIELD_ANCHORS);
 	var color = vec4f(0.0);
 	var weights = 0.0;
-	for (var i = 0u; i < list.y; i++) {
-		let at = u32(data[list.x + i / 4u][i % 4u]);
-		let anchor = data[at];
-		if anchor.z <= 0.0 {
-			continue;
+	for (var i = 0u; i < list.y; i += 4u) {
+		// Reuse each packed bin row without variable-component storage reads.
+		let rows = data[list.x + i / 4u];
+		let count = min(4u, list.y - i);
+		for (var lane = 0u; lane < count; lane++) {
+			let pair = select(rows.xy, rows.zw, lane >= 2u);
+			let at = u32(select(pair.x, pair.y, (lane & 1u) != 0u));
+			let anchor = data[at];
+			// The encoder admits only positive finite radii and resolves animation.
+			let center = anchor.xy;
+			let w = smoothstep(0.0, 1.0, clamp(1.0 - length(local - center) / anchor.z, 0.0, 1.0));
+			color += data[at + 1u] * w;
+			weights += w;
 		}
-		// Animation is constant for the draw; the encoder resolves it once.
-		let center = anchor.xy;
-		let w = smoothstep(0.0, 1.0, clamp(1.0 - length(local - center) / anchor.z, 0.0, 1.0));
-		color += data[at + 1u] * w;
-		weights += w;
 	}
 	// Normalize overlapping colors; retain smooth finite-support coverage.
 	return color / max(weights, 1.0);

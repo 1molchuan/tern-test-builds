@@ -163,6 +163,43 @@ fn shade_rrect(pr: Prim, p: vec2f) -> Shaded {
 	return shaded_color(color * cov);
 }
 
+// The horizontal term of a quadrature step centered at height `ym`: the
+// blurred extent between the corner-adjusted sides, `phi_left`/`phi_right`
+// being the straight sides' terms.
+fn blur_row(px: f32, ym: f32, rect: vec4f, r0: vec4f, r1: vec4f, sigma: f32, phi_left: f32, phi_right: f32) -> f32 {
+	let top = rect.y;
+	let bottom = rect.y + rect.w;
+	let left = rect.x;
+	let right = rect.x + rect.z;
+	let tl = r0.xy;
+	let tr = r0.zw;
+	let br = r1.xy;
+	let bl = r1.zw;
+	var xl = left;
+	var hl = phi_left;
+	if tl.y > 0.0 && ym < top + tl.y {
+		let k = (top + tl.y - ym) / tl.y;
+		xl = left + tl.x * (1.0 - sqrt(max(0.0, 1.0 - k * k)));
+		hl = phi(px - xl, sigma);
+	} else if bl.y > 0.0 && ym > bottom - bl.y {
+		let k = (ym - bottom + bl.y) / bl.y;
+		xl = left + bl.x * (1.0 - sqrt(max(0.0, 1.0 - k * k)));
+		hl = phi(px - xl, sigma);
+	}
+	var xr = right;
+	var hr = phi_right;
+	if tr.y > 0.0 && ym < top + tr.y {
+		let k = (top + tr.y - ym) / tr.y;
+		xr = right - tr.x * (1.0 - sqrt(max(0.0, 1.0 - k * k)));
+		hr = phi(px - xr, sigma);
+	} else if br.y > 0.0 && ym > bottom - br.y {
+		let k = (ym - bottom + br.y) / br.y;
+		xr = right - br.x * (1.0 - sqrt(max(0.0, 1.0 - k * k)));
+		hr = phi(px - xr, sigma);
+	}
+	return select(0.0, hl - hr, xr > xl);
+}
+
 // Gaussian-blurred rounded rect: exact erf across x, 16-step erf-weighted
 // quadrature down y with the corner-adjusted horizontal extent per step.
 fn blurred_rrect(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, sigma: f32) -> f32 {
@@ -171,51 +208,54 @@ fn blurred_rrect(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, sigma: f32) -> f32
 	}
 	let top = rect.y;
 	let bottom = rect.y + rect.w;
-	let left = rect.x;
-	let right = rect.x + rect.z;
 	let lo = max(top, p.y - 3.0 * sigma);
 	let hi = min(bottom, p.y + 3.0 * sigma);
 	if hi <= lo {
 		return 0.0;
 	}
-	let tl = r0.xy;
-	let tr = r0.zw;
-	let br = r1.xy;
-	let bl = r1.zw;
+	// Where a corner's curved side lies at least six sigma away across x it
+	// changes nothing: the horizontal term is exactly 1 (left) or 0 (right)
+	// there as on the straight side, `erf_approx`'s tail being below half an
+	// f32 ulp of 1 past 5.8 sigma. Each corner's band (tl, tr, br, bl) shrinks
+	// to the rows whose curve comes nearer, and a side whose corners both
+	// drop out loses its radii.
+	let reach = 6.0 * sigma;
+	let rx = vec4f(r0.x, r0.z, r1.x, r1.z);
+	let ry = vec4f(r0.y, r0.w, r1.y, r1.w);
+	let left_gap = p.x - rect.x - reach;
+	let right_gap = (rect.x + rect.z) - reach - p.x;
+	let q = clamp(vec4f(left_gap, right_gap, right_gap, left_gap) / max(rx, vec4f(1e-6)), vec4f(0.0), vec4f(1.0));
+	let band = ry * (vec4f(1.0) - sqrt(q * (vec4f(2.0) - q)));
+	let left_on = band.x > 0.0 || band.w > 0.0;
+	let right_on = band.y > 0.0 || band.z > 0.0;
+	let c0 = vec4f(select(vec2f(0.0), r0.xy, left_on), select(vec2f(0.0), r0.zw, right_on));
+	let c1 = vec4f(select(vec2f(0.0), r1.xy, right_on), select(vec2f(0.0), r1.zw, left_on));
+	let band_top = max(band.x, band.y);
+	let band_bottom = max(band.z, band.w);
+	let phi_left = phi(p.x - rect.x, sigma);
+	let phi_right = phi(p.x - (rect.x + rect.z), sigma);
 	// Between the corner bands the horizontal extent is constant.
-	if lo >= top + max(tl.y, tr.y) && hi <= bottom - max(bl.y, br.y) {
-		return clamp((phi(hi - p.y, sigma) - phi(lo - p.y, sigma))
-			* (phi(p.x - left, sigma) - phi(p.x - right, sigma)), 0.0, 1.0);
+	if lo >= top + band_top && hi <= bottom - band_bottom {
+		return clamp((phi(hi - p.y, sigma) - phi(lo - p.y, sigma)) * (phi_left - phi_right), 0.0, 1.0);
 	}
+	// Only steps [0, n_top) and [n_bot, steps) center in a corner band (a
+	// step misplaced by rounding sits at the band's edge, where the corner
+	// adds nothing). The steps between share the straight sides'
+	// horizontal term: one combined step from row n_top to n_bot, whose
+	// weight is the CDF difference over their span, replaces them.
 	let steps = 16u;
 	let dy = (hi - lo) / f32(steps);
+	let n_top = u32(clamp(ceil((top + band_top - lo) / dy - 0.5), 0.0, f32(steps)));
+	let n_bot = u32(clamp(floor((bottom - band_bottom - lo) / dy - 0.5) + 1.0, 0.0, f32(steps)));
 	var prev = phi(lo - p.y, sigma);
 	var sum = 0.0;
-	for (var i = 0u; i < steps; i++) {
-		let y1 = lo + dy * f32(i + 1u);
-		let ym = y1 - 0.5 * dy;
+	var end = 0u;
+	while end < steps {
+		end = max(end + 1u, select(0u, n_bot, end == n_top));
+		let y1 = lo + dy * f32(end);
 		let next = phi(y1 - p.y, sigma);
-		let wgt = next - prev;
+		sum += (next - prev) * blur_row(p.x, y1 - 0.5 * dy, rect, c0, c1, sigma, phi_left, phi_right);
 		prev = next;
-		var xl = left;
-		if tl.y > 0.0 && ym < top + tl.y {
-			let k = (top + tl.y - ym) / tl.y;
-			xl = left + tl.x * (1.0 - sqrt(max(0.0, 1.0 - k * k)));
-		} else if bl.y > 0.0 && ym > bottom - bl.y {
-			let k = (ym - bottom + bl.y) / bl.y;
-			xl = left + bl.x * (1.0 - sqrt(max(0.0, 1.0 - k * k)));
-		}
-		var xr = right;
-		if tr.y > 0.0 && ym < top + tr.y {
-			let k = (top + tr.y - ym) / tr.y;
-			xr = right - tr.x * (1.0 - sqrt(max(0.0, 1.0 - k * k)));
-		} else if br.y > 0.0 && ym > bottom - br.y {
-			let k = (ym - bottom + br.y) / br.y;
-			xr = right - br.x * (1.0 - sqrt(max(0.0, 1.0 - k * k)));
-		}
-		if xr > xl {
-			sum += wgt * (phi(p.x - xl, sigma) - phi(p.x - xr, sigma));
-		}
 	}
 	return clamp(sum, 0.0, 1.0);
 }
@@ -333,7 +373,15 @@ fn shade_stroke(pr: Prim, p: vec2f) -> f32 {
 			best = min(best, interval_sd(p, a.xy, dir, 0.0, len, c0, c1, hw));
 			continue;
 		}
-		let u = clamp(dot(p - a.xy, dir), 0.0, len);
+		// Every dash of this segment lies in its round-capped capsule: past
+		// the best distance so far or the coverage ramp, none can count.
+		let along = dot(p - a.xy, dir);
+		let across = dot(p - a.xy, vec2f(-dir.y, dir.x));
+		let reach = length(vec2f(max(abs(along - 0.5 * len) - 0.5 * len, 0.0), across)) - hw;
+		if reach >= best || edge_cov(reach * g.scale) <= 0.0 {
+			continue;
+		}
+		let u = clamp(along, 0.0, len);
 		let s = a.z + u;
 		let x = s + offset;
 		let local = x - floor(x / total) * total;
@@ -411,11 +459,11 @@ fn glyph_sample(uv: vec4f, local: vec2f, layer: i32, colored: bool) -> vec4f {
 }
 
 fn shade_glyph_effect(pr: Prim, pc: vec2f) -> Shaded {
-	if any(pr.rect.zw <= vec2f(0.0)) || pr.p0.y <= 0.0 {
+	let uv = pr.p1;
+	if any(pr.rect.zw <= vec2f(0.0)) || any(uv.zw <= vec2f(0.0)) || pr.p0.y <= 0.0 {
 		return shaded_color(vec4f(0.0));
 	}
 	let colored = pr.kind == 9u;
-	let uv = pr.p1;
 	var local = (pc - pr.rect.xy) / pr.rect.zw * uv.zw;
 	local = select(local, uv.zw - local, pr.r0.xy < vec2f(0.0));
 	let sigma = max(pr.p0.z, 0.0);
@@ -427,19 +475,31 @@ fn shade_glyph_effect(pr: Prim, pc: vec2f) -> Shaded {
 	let ratio = uv.zw / pr.rect.zw;
 	let radius = select(0, min(i32(ceil(3.0 * sigma / spacing)), 6), sigma > 1e-4);
 	let inv_sigma = 1.0 / max(sigma, 1e-4);
+	// Taps half a texel or more outside the slot read nothing: sample only
+	// the range of taps that can land inside.
+	let step = spacing * ratio;
+	let first = clamp(floor((vec2f(-0.5) - local) / step), vec2f(-f32(radius)), vec2f(f32(radius + 1)));
+	let last = clamp(ceil((uv.zw + vec2f(0.5) - local) / step), vec2f(-f32(radius + 1)), vec2f(f32(radius)));
+	let lo = vec2i(first);
+	let hi = vec2i(last);
 	var sum = vec4f(0.0);
-	var weights = 0.0;
-	for (var y = -radius; y <= radius; y++) {
+	for (var y = lo.y; y <= hi.y; y++) {
 		let dy = f32(y) * spacing * inv_sigma;
 		let wy = exp(-0.5 * dy * dy);
-		for (var x = -radius; x <= radius; x++) {
+		for (var x = lo.x; x <= hi.x; x++) {
 			let delta = vec2f(f32(x), f32(y)) * spacing;
 			let dx = f32(x) * spacing * inv_sigma;
 			let weight = wy * exp(-0.5 * dx * dx);
 			sum += glyph_sample(uv, local + delta * ratio, i32(pr.p0.x), colored) * weight;
-			weights += weight;
 		}
 	}
+	// The weights are separable, so their sum is one axis's sum squared.
+	var axis = 0.0;
+	for (var x = -radius; x <= radius; x++) {
+		let dx = f32(x) * spacing * inv_sigma;
+		axis += exp(-0.5 * dx * dx);
+	}
+	let weights = axis * axis;
 	let sample = sum / max(weights, 1e-6);
 	let opacity = clamp(pr.p0.y, 0.0, 1.0);
 	if colored {

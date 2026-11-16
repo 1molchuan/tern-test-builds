@@ -26,15 +26,23 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 	if n == 0 || fp.v[1].a <= 0.0 {
 		return textureLoad(aux, q, 0);
 	}
-	let dir = select(vec2i(1, 0), vec2i(0, 1), fp.n == 1);
+	let vertical = fp.n == 1;
+	let dir = select(vec2i(1, 0), vec2i(0, 1), vertical);
 	let ext = vec2i(fp.v[14].xy);
+	let at = select(q.x, q.y, vertical);
+	let size = select(ext.x, ext.y, vertical);
+	let cross_at = select(q.y, q.x, vertical);
+	let cross_size = select(ext.y, ext.x, vertical);
+	let first = max(-n, -at);
+	// Clip once; an invalid perpendicular coordinate leaves no valid taps.
+	let last = select(min(n, size - 1 - at), -n - 1, cross_at < 0 || cross_at >= cross_size);
 	var m = 0.0;
-	for (var i = -n; i <= n; i++) {
-		let s = q + dir * i;
-		if any(s < vec2i(0)) || any(s >= ext) {
-			continue;
+	for (var i = first; i <= last; i++) {
+		m = max(m, textureLoad(src, q + dir * i, 0).a);
+		// Normalized alpha cannot increase beyond one.
+		if m == 1.0 {
+			break;
 		}
-		m = max(m, textureLoad(src, s, 0).a);
 	}
 	if fp.n == 0 {
 		return vec4f(m);

@@ -58,40 +58,50 @@ fn vs_backdrop(@builtin(vertex_index) i: u32) -> Out {
 // search finds the first band past the first whose angle is at least
 // `angle`, and the color mixes it with the one before.
 fn along(first: u32, count: u32, angle: f32) -> vec3<f32> {
+	// Most sky directions lie past its final band. Reuse that read as
+	// the search's upper endpoint when interpolation is needed.
+	var next = bands[first + count - 1u];
+	if count == 1u || !(angle <= next.w) {
+		return next.rgb;
+	}
 	var lo = 1u;
-	var hi = count;
+	var hi = count - 1u;
 	while lo < hi {
 		let mid = (lo + hi) / 2u;
-		if angle <= bands[first + mid].w {
+		let band = bands[first + mid];
+		if angle <= band.w {
 			hi = mid;
+			next = band;
 		} else {
 			lo = mid + 1u;
 		}
 	}
-	if lo >= count {
-		return bands[first + count - 1u].rgb;
-	}
 	let prev = bands[first + lo - 1u];
-	let next = bands[first + lo];
 	let t = clamp((angle - prev.w) / max(next.w - prev.w, 1e-6), 0.0, 1.0);
 	return mix(prev.rgb, next.rgb, t);
 }
 
 // The spheres' color in unit direction `d` (backdrop frame).
 fn spheres(d: vec3<f32>) -> vec3<f32> {
-	let zenith = acos(clamp(d.y, -1.0, 1.0));
 	let sky = u32(b.counts.x);
 	let ground = u32(b.counts.y);
-	var color = vec3<f32>(0.0);
-	if sky > 0u {
-		color = along(0u, sky, zenith);
+	// A single sky band and no spanning ground do not depend on direction.
+	if sky <= 1u && ground <= 1u {
+		if sky == 1u {
+			return bands[0].rgb;
+		}
+		return vec3<f32>(0.0);
 	}
+	let zenith = acos(clamp(d.y, -1.0, 1.0));
 	let nadir = PI - zenith;
-	// The ground needs an angle to span: past its last one there is none.
+	// Ground replaces sky completely: do not search or mix hidden sky bands.
 	if ground > 1u && nadir <= bands[sky + ground - 1u].w {
-		color = along(sky, ground, nadir);
+		return along(sky, ground, nadir);
 	}
-	return color;
+	if sky > 0u {
+		return along(0u, sky, zenith);
+	}
+	return vec3<f32>(0.0);
 }
 
 // The cube face direction `d` (backdrop frame) looks at: 0 front (-z),
@@ -142,6 +152,11 @@ fn face_texel(face: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f3
 
 @fragment
 fn fs_backdrop(in: Out) -> @location(0) vec4<f32> {
+	let panorama = any(b.faces_a > vec4<f32>(0.5)) || any(b.faces_b.xy > vec2<f32>(0.5));
+	// Uniform flat backdrops need neither a view ray nor spherical angles.
+	if !panorama && u32(b.counts.x) <= 1u && u32(b.counts.y) <= 1u {
+		return vec4<f32>(clamp(spheres(vec3<f32>(0.0)), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+	}
 	// Two points the pixel shows, in whichever depth order the projection
 	// keeps: the ray between them, pointing away from the eye.
 	let p0 = b.unclip * vec4<f32>(in.ndc, 0.25, 1.0);
@@ -150,18 +165,21 @@ fn fs_backdrop(in: Out) -> @location(0) vec4<f32> {
 	let ray = select(span, -span, dot(span, b.ahead.xyz) < 0.0);
 	let turned = vec3<f32>(dot(b.turn_x.xyz, ray), dot(b.turn_y.xyz, ray), dot(b.turn_z.xyz, ray));
 	let d = normalize(turned);
-	// Gradients of the face coordinates along the face the pixel shows,
-	// continuous across the cube's edges.
-	let dx = dpdx(d);
-	let dy = dpdy(d);
 	var color = spheres(d);
-	let face = face_of(d);
-	if has_face(face) {
-		let uv = face_uv(face, d);
-		let gx = face_uv(face, d + dx) - uv;
-		let gy = face_uv(face, d + dy) - uv;
-		let texel = face_texel(face, uv, gx, gy);
-		color = texel.rgb + color * (1.0 - texel.a);
+	// The uniform face mask skips all cube work when there is no panorama.
+	if panorama {
+		// Gradients remain in uniform control flow and continuous across
+		// the cube's edges, before choosing a face per fragment.
+		let dx = dpdx(d);
+		let dy = dpdy(d);
+		let face = face_of(d);
+		if has_face(face) {
+			let uv = face_uv(face, d);
+			let gx = face_uv(face, d + dx) - uv;
+			let gy = face_uv(face, d + dy) - uv;
+			let texel = face_texel(face, uv, gx, gy);
+			color = texel.rgb + color * (1.0 - texel.a);
+		}
 	}
 	return vec4<f32>(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }

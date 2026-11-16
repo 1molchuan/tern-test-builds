@@ -32,12 +32,18 @@ fn shape_rrect_sample(p: vec2f, rect: vec4f, r0: vec4f, r1: vec4f, exponent: f32
 	if all(d > vec2f(0.0)) && all(r > vec2f(1e-6)) {
 		let e = exponent;
 		let u = d / r;
-		// Scaling first keeps the powers bounded even well outside the shape.
+		// Scaling by the larger axis first keeps the powers bounded even well
+		// outside the shape and makes that axis's term one, so only the minor
+		// axis needs a power: norm = largest * (1 + ratio^e)^(1/e).
 		let largest = max(u.x, u.y);
-		let scaled = u / largest;
-		let norm = largest * pow(pow(scaled.x, e) + pow(scaled.y, e), 1.0 / e);
-		let normalized = u / norm;
-		let grad = vec2f(pow(normalized.x, e - 1.0), pow(normalized.y, e - 1.0)) / r;
+		let ratio = min(u.x, u.y) / largest;
+		let minor = exp2((e - 1.0) * log2(ratio));
+		let sum = 1.0 + minor * ratio;
+		let root = exp2(log2(sum) / e);
+		let norm = largest * root;
+		// (u / norm)^(e - 1) = (u / largest)^(e - 1) * root / sum.
+		let lead = select(vec2f(minor, 1.0), vec2f(1.0, minor), u.x >= u.y);
+		let grad = lead * (root / sum) / r;
 		let slope = max(length(grad), 1e-6);
 		return vec3f(side * grad / slope, (norm - 1.0) / slope);
 	}

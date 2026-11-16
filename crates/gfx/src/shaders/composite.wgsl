@@ -34,29 +34,13 @@ fn vs_comp(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CO
 	return comp_vertex(comps[i], v, i);
 }
 
-// Instance metadata read once per vertex and passed flat, rather than a
-// storage-buffer struct fetched in every fragment of a viewport-sized
-// composite.
-struct FlatCompOut {
-	@builtin(position) pos: vec4f,
-	@location(0) local: vec2f,
-	@location(1) @interpolate(perspective, SAMPLING) edge: vec2f,
-	@location(2) @interpolate(perspective, SAMPLING) dev: vec3f,
-	@location(3) @interpolate(flat) src: vec4f,
-	@location(4) @interpolate(flat) shape: vec4f,
-	@location(5) @interpolate(flat) sr0: vec4f,
-	@location(6) @interpolate(flat) sr1: vec4f,
-	@location(7) @interpolate(flat) mask: vec4f,
-	@location(8) @interpolate(flat) params: vec4f,
-	@location(9) @interpolate(flat) extra: vec4f,
-};
-
+// The pathless pipeline shades like the general one (its fragment stage
+// differs in the specialized-out `RETAINED_PATHS`/`SHAPE_CLIPS` only),
+// reading the instance record per fragment: on Apple GPUs that costs less
+// than passing its seven vectors as flat varyings.
 @vertex
-fn vs_comp_flat(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> FlatCompOut {
-	let c = comps[i];
-	let base = comp_vertex(c, v, i);
-	return FlatCompOut(base.pos, base.local, base.edge, base.dev,
-		c.src, c.shape, c.sr0, c.sr1, c.mask, c.params, c.extra);
+fn vs_comp_flat(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> COut {
+	return comp_vertex(comps[i], v, i);
 }
 
 fn mask_alpha(c: Comp, lp: vec2f) -> f32 {
@@ -80,21 +64,39 @@ fn mask_alpha(c: Comp, lp: vec2f) -> f32 {
 	if n == 0u {
 		return 1.0;
 	}
-	let first = data[base].x;
-	let last = data[base + n - 1u].x;
-	if data[base].z > 0.5 && last > first {
-		let span = last - first;
-		t = first + fract((t - first) / span) * span;
+	let head = data[base];
+	if head.z > 0.5 {
+		let span = data[base + n - 1u].x - head.x;
+		if span > 0.0 {
+			t = head.x + fract((t - head.x) / span) * span;
+		}
 	}
-	if t <= data[base].x {
-		return data[base].y;
+	if t <= head.x {
+		return head.y;
+	}
+	// The first stop at or past t ends the segment. A mask holds a few stops
+	// as a rule: up to four, a scan reads fewer rows than a binary search
+	// followed by the segment's ends.
+	if n <= 4u {
+		var s0 = head;
+		for (var i = 1u; i < n; i++) {
+			let s1 = data[base + i];
+			if s1.x >= t {
+				return stop_mix(s0, s1, t);
+			}
+			s0 = s1;
+		}
+		return s0.y;
 	}
 	let i = stop_search(base, 1u, n, t, false);
 	if i >= n {
 		return data[base + n - 1u].y;
 	}
-	let s0 = data[base + i - 1u];
-	let s1 = data[base + i];
+	return stop_mix(data[base + i - 1u], data[base + i], t);
+}
+
+// Alpha at `t` between stop rows `s0` and `s1`.
+fn stop_mix(s0: vec4f, s1: vec4f, t: f32) -> f32 {
 	let f = select(1.0, (t - s0.x) / (s1.x - s0.x), s1.x > s0.x);
 	return mix(s0.y, s1.y, clamp(f, 0.0, 1.0));
 }
@@ -106,26 +108,30 @@ fn shade_comp(in: COut, c: Comp) -> vec4f {
 	let px = max(max(length(dpdx(lp)), length(dpdy(lp))), 1e-6);
 	// 0 layer, 1 backdrop, 2 destination-in mask, 3 backdrop punch.
 	let mode = u32(c.params.y + 0.5);
-	var color: vec4f;
-	var cov = 1.0;
-	if mode == 0u || mode == 2u {
-		let uv = (lp - c.src.xy) / c.src.zw * c.extra.xy;
-		color = textureSampleLevel(tex, lin, uv, 0.0);
-		let e = vec4f(c.src.xy, c.src.zw);
-		cov = edge_cov(rrect_sd(ep, e, vec4f(0.0), vec4f(0.0)) / px);
-	} else {
-		let uv = (in.pos.xy - c.src.xy) / c.src.zw * c.extra.xy;
-		color = textureSampleLevel(tex, lin, uv, 0.0);
+	// A layer without shape or mask takes one branch: in a shader this short,
+	// every branch and unused operation on the general path costs
+	// measurably. Where `SHAPE_CLIPS` is on, `clip_cov` would inline path
+	// and shape coverage a second time (a larger shader, slower for every
+	// composite), so clipped layers take the general path there.
+	if mode == 0u && c.shape.z == 0.0 && c.params.w < 0.5 && (!SHAPE_CLIPS || c.params.z < 0.0) {
+		let color = textureSampleLevel(tex, lin, (lp - c.src.xy) / c.src.zw * c.extra.xy, 0.0);
+		var cov = edge_cov(rrect_sd(ep, c.src, vec4f(0.0), vec4f(0.0)) / px);
+		if !SHAPE_CLIPS && c.params.z >= 0.0 {
+			cov *= clip_cov(u32(c.params.z), g.origin + in.dev.xy / in.dev.z / g.scale);
+		}
+		return color * (c.params.x * cov);
 	}
+	// Backdrops are read at the device pixel, without source edges.
+	let backdrop = mode == 1u || mode == 3u;
+	let uv = (select(lp, in.pos.xy, backdrop) - c.src.xy) / c.src.zw * c.extra.xy;
+	let color = textureSampleLevel(tex, lin, uv, 0.0);
 	// Destination-in must act on transparent mask pixels, but outside the
 	// group's raster footprint or the parent's clip its neutral factor is
 	// one, not zero. The raster footprint includes fractional geometry-edge
 	// texels; reusing geometric bounds here would leave unmasked fringes.
 	// Source edge coverage and composite coverage are distinct.
-	let source_cov = cov;
-	if mode == 2u {
-		cov = 1.0;
-	}
+	let source_cov = select(edge_cov(rrect_sd(ep, c.src, vec4f(0.0), vec4f(0.0)) / px), 1.0, backdrop);
+	var cov = select(source_cov, 1.0, mode == 2u);
 	if SHAPE_CLIPS && c.shape.z < 0.0 {
 		cov *= edge_cov(shape_sample(u32(c.sr0.x), ep).z / px);
 		if c.sr0.y >= 0.0 {
@@ -137,23 +143,20 @@ fn shade_comp(in: COut, c: Comp) -> vec4f {
 	if c.params.z >= 0.0 {
 		cov *= clip_cov(u32(c.params.z), g.origin + in.dev.xy / in.dev.z / g.scale);
 	}
-	if mode == 2u {
-		let alpha = color.a * source_cov * c.params.x * mask_alpha(c, lp);
-		return vec4f(0.0, 0.0, 0.0, mix(1.0, alpha, cov));
-	}
-	let k = c.params.x * cov * mask_alpha(c, lp);
-	if mode == 3u {
-		// Destination-out before the backdrop's mode-1 composite F·k over
-		// the destination D, so the pair leaves F·k + D·(1 - k): the
-		// filtered backdrop replaces the unfiltered one under the shape
-		// instead of lying over it. Removing p of D makes D's remaining
-		// share (1 - p)(1 - k·Fa) equal 1 - k. Zero over an opaque result
-		// (Fa = 1), which keeps that case exactly the plain composite.
-		let d = 1.0 - k * color.a;
-		let p = select(0.0, clamp(k * (1.0 - color.a) / d, 0.0, 1.0), d > 1e-5);
-		return vec4f(0.0, 0.0, 0.0, p);
-	}
-	return color * k;
+	let mask = mask_alpha(c, lp);
+	let k = c.params.x * cov * mask;
+	// Destination-out before the backdrop's mode-1 composite F·k over the
+	// destination D, so the pair leaves F·k + D·(1 - k): the filtered
+	// backdrop replaces the unfiltered one under the shape instead of lying
+	// over it. Removing p of D makes D's remaining share (1 - p)(1 - k·Fa)
+	// equal 1 - k. Zero over an opaque result (Fa = 1), which keeps that
+	// case exactly the plain composite.
+	let d = 1.0 - k * color.a;
+	let punch = select(0.0, clamp(k * (1.0 - color.a) / d, 0.0, 1.0), d > 1e-5);
+	let masked = mix(1.0, color.a * source_cov * c.params.x * mask, cov);
+	// The per-mode results are selected rather than branched to.
+	let alpha = select(punch, masked, mode == 2u);
+	return select(color * k, vec4f(0.0, 0.0, 0.0, alpha), mode >= 2u);
 }
 
 @fragment
@@ -162,20 +165,13 @@ fn fs_comp(in: COut) -> @location(0) vec4f {
 }
 
 @fragment
-fn fs_comp_flat(in: FlatCompOut) -> @location(0) vec4f {
-	var c: Comp;
-	c.src = in.src;
-	c.shape = in.shape;
-	c.sr0 = in.sr0;
-	c.sr1 = in.sr1;
-	c.mask = in.mask;
-	c.params = in.params;
-	c.extra = in.extra;
-	return shade_comp(COut(in.pos, in.local, 0u, in.edge, in.dev), c);
+fn fs_comp_flat(in: COut) -> @location(0) vec4f {
+	return shade_comp(in, comps[in.idx]);
 }
 
 @fragment
-fn fs_comp_blit(in: FlatCompOut) -> @location(0) vec4f {
-	let uv = (in.local - in.src.xy) / in.src.zw * in.extra.xy;
-	return textureSampleLevel(tex, lin, uv, 0.0) * in.params.x;
+fn fs_comp_blit(in: COut) -> @location(0) vec4f {
+	let c = comps[in.idx];
+	let uv = (in.local - c.src.xy) / c.src.zw * c.extra.xy;
+	return textureSampleLevel(tex, lin, uv, 0.0) * c.params.x;
 }

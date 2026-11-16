@@ -53,6 +53,31 @@ fn unpremul(c: vec4f) -> vec4f {
 	return vec4f(c.rgb / c.a, c.a);
 }
 
+// Offset in an extraction region of slot texel p along one axis: clamped
+// to the slot, then mirrored at the region's edges. `inside`: p lies in the
+// region, where the offset is p - margin.
+fn mirrored_offset(p: i32, margin: i32, extent: i32, size: i32, inside: bool) -> i32 {
+	if inside {
+		return p - margin;
+	}
+	return mirror(clamp(p, 0, extent) - margin, size);
+}
+
+// The offsets of slot texels p and p + 1 summed: twice the offset of the
+// bilinear tap merging them.
+fn merged_offset(p: i32, margin: i32, extent: i32, size: i32, inside: bool) -> i32 {
+	if inside {
+		return 2 * (p - margin) + 1;
+	}
+	return mirrored_offset(p, margin, extent, size, false) + mirrored_offset(p + 1, margin, extent, size, false);
+}
+
+// Source coordinates of a merged extraction tap: region origin `o` plus
+// half the summed offsets (sx, sy).
+fn extract_uv(o: vec2f, sx: i32, sy: i32, dims: vec2f) -> vec2f {
+	return (o + vec2f(vec2i(sx, sy)) * 0.5 + vec2f(0.5)) / dims;
+}
+
 @fragment
 fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 	let q = vec2i(pos.xy);
@@ -100,8 +125,23 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			let dims = vec2f(textureDimensions(src));
 			let clamp_edges = (fp.flags & 1u) != 0u;
 			var sum = vec4f(0.0);
-			// Merge adjacent Gaussian taps with the linear sampler. Clamp to
-			// the used extent, not the potentially larger pooled allocation.
+			// Merge adjacent Gaussian taps with the linear sampler. Where all
+			// taps lie inside the used extent, clamping and masking are
+			// no-ops.
+			if all(q - dir * n >= vec2i(0)) && all(q + dir * n < ext) {
+				for (var i = -n; i < n; i += 2) {
+					let wa = weight(i);
+					let wb = weight(i + 1);
+					let w = wa + wb;
+					let uv = (vec2f(q + dir * i) + vec2f(dir) * (wb / max(w, 1e-20)) + vec2f(0.5)) / dims;
+					sum += textureSampleLevel(src, lin, uv, 0.0) * w;
+				}
+				// Tap n is left unpaired.
+				let uv = (vec2f(q + dir * n) + vec2f(0.5)) / dims;
+				return sum + textureSampleLevel(src, lin, uv, 0.0) * weight(n);
+			}
+			// Elsewhere clamp to the used extent, not the potentially larger
+			// pooled allocation.
 			for (var i = -n; i <= n; i += 2) {
 				let a = q + dir * i;
 				let b = q + dir * (i + 1);
@@ -143,35 +183,74 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 			let origin = vec2i(fp.v[0].xy);
 			let size = vec2i(fp.v[0].zw);
 			let f = max(i32(fp.v[1].w), 1);
+			let extent = vec2i(fp.v[2].xy) - vec2i(1);
+			let margin = vec2i(i32(fp.v[1].x));
+			let p0 = q * f - vec2i(fp.v[1].yz);
+			// Per axis, a block whose texels all lie inside the region needs
+			// no clamping or mirroring (see `mirrored_offset`).
+			let last = p0 + vec2i(f - 1);
+			let hi = min(extent, margin + size - vec2i(1));
+			let inside_x = p0.x >= margin.x && last.x <= hi.x;
+			let inside_y = p0.y >= margin.y && last.y <= hi.y;
 			// A folded color matrix clamps each input separately, so only
 			// merge box taps when no matrix is present.
 			if f > 1 && (f % 2) == 0 && (fp.flags & 2u) == 0u {
-				let slot = vec2i(fp.v[1].yz);
-				let extent = vec2i(fp.v[2].xy) - vec2i(1);
-				let margin = vec2i(i32(fp.v[1].x));
 				let dims = vec2f(textureDimensions(src));
 				var box = vec4f(0.0);
+				let o = vec2f(origin);
 				for (var dy = 0; dy < f; dy += 2) {
-					for (var dx = 0; dx < f; dx += 2) {
-						let p = q * f + vec2i(dx, dy) - slot;
-						let a = clamp(p, vec2i(0), extent) - margin;
-						let b = clamp(p + vec2i(1), vec2i(0), extent) - margin;
-						let ma = vec2i(mirror(a.x, size.x), mirror(a.y, size.y));
-						let mb = vec2i(mirror(b.x, size.x), mirror(b.y, size.y));
-						let uv = (vec2f(origin) + vec2f(ma + mb) * 0.5 + vec2f(0.5)) / dims;
-						box += textureSampleLevel(src, lin, uv, 0.0);
+					let sy = merged_offset(p0.y + dy, margin.y, extent.y, size.y, inside_y);
+					var px = p0.x;
+					// Eight taps per iteration so their fetches overlap.
+					for (; px + 16 <= p0.x + f; px += 16) {
+						let c0 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
+						let c1 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px + 2, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
+						let c2 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px + 4, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
+						let c3 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px + 6, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
+						let c4 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px + 8, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
+						let c5 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px + 10, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
+						let c6 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px + 12, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
+						let c7 = textureSampleLevel(src, lin, extract_uv(o, merged_offset(px + 14, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
+						box += c0;
+						box += c1;
+						box += c2;
+						box += c3;
+						box += c4;
+						box += c5;
+						box += c6;
+						box += c7;
+					}
+					for (; px < p0.x + f; px += 2) {
+						box += textureSampleLevel(src, lin, extract_uv(o, merged_offset(px, margin.x, extent.x, size.x, inside_x), sy, dims), 0.0);
 					}
 				}
 				return box * (4.0 / f32(f * f));
 			}
 			var sum = vec4f(0.0);
 			for (var dy = 0; dy < f; dy++) {
-				for (var dx = 0; dx < f; dx++) {
-					let p = q * f + vec2i(dx, dy);
-					let local = clamp(p - vec2i(fp.v[1].yz), vec2i(0), vec2i(fp.v[2].xy) - vec2i(1));
-					let rel = local - vec2i(i32(fp.v[1].x));
-					let m = vec2i(mirror(rel.x, size.x), mirror(rel.y, size.y));
-					sum += post(textureLoad(src, origin + m, 0));
+				let my = origin.y + mirrored_offset(p0.y + dy, margin.y, extent.y, size.y, inside_y);
+				var px = p0.x;
+				// Eight taps per iteration so their fetches overlap.
+				for (; px + 8 <= p0.x + f; px += 8) {
+					let c0 = textureLoad(src, vec2i(origin.x + mirrored_offset(px, margin.x, extent.x, size.x, inside_x), my), 0);
+					let c1 = textureLoad(src, vec2i(origin.x + mirrored_offset(px + 1, margin.x, extent.x, size.x, inside_x), my), 0);
+					let c2 = textureLoad(src, vec2i(origin.x + mirrored_offset(px + 2, margin.x, extent.x, size.x, inside_x), my), 0);
+					let c3 = textureLoad(src, vec2i(origin.x + mirrored_offset(px + 3, margin.x, extent.x, size.x, inside_x), my), 0);
+					let c4 = textureLoad(src, vec2i(origin.x + mirrored_offset(px + 4, margin.x, extent.x, size.x, inside_x), my), 0);
+					let c5 = textureLoad(src, vec2i(origin.x + mirrored_offset(px + 5, margin.x, extent.x, size.x, inside_x), my), 0);
+					let c6 = textureLoad(src, vec2i(origin.x + mirrored_offset(px + 6, margin.x, extent.x, size.x, inside_x), my), 0);
+					let c7 = textureLoad(src, vec2i(origin.x + mirrored_offset(px + 7, margin.x, extent.x, size.x, inside_x), my), 0);
+					sum += post(c0);
+					sum += post(c1);
+					sum += post(c2);
+					sum += post(c3);
+					sum += post(c4);
+					sum += post(c5);
+					sum += post(c6);
+					sum += post(c7);
+				}
+				for (; px < p0.x + f; px++) {
+					sum += post(textureLoad(src, vec2i(origin.x + mirrored_offset(px, margin.x, extent.x, size.x, inside_x), my), 0));
 				}
 			}
 			return sum / f32(f * f);

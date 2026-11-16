@@ -16,23 +16,17 @@ fn hash_unit(x: u32) -> f32 {
 fn snapshot_dissolve(device: vec2f) -> vec4f {
 	let progress = clamp(fp.v[4].x, 0.0, 1.0);
 	let original = textureLoad(src, vec2i(device), 0);
-	if progress <= 0.0 {
-		return original;
-	}
-	if progress >= 1.0 {
-		return vec4f(0.0);
-	}
 	// Seeded two-local-pixel grains stay attached to the snapshot under
 	// scrolling, transforms and high-DPI rasterization.
 	let local = spatial_local(device);
-	if local.z <= 1e-6 {
-		return original;
-	}
 	let seed = u32(fp.v[4].y) | (u32(fp.v[4].z) << 16u);
 	let cell = vec2i(floor(local.xy * 0.5));
 	let key = bitcast<u32>(cell.x) ^ pcg_hash(bitcast<u32>(cell.y)) ^ seed;
 	let noise = 0.035 + 0.93 * hash_unit(key);
-	return original * smoothstep(progress - 0.035, progress + 0.035, noise);
+	// Branchless: progress 0 and an invalid plane keep the source, progress
+	// 1 clears it (the grain math above is then unused).
+	let keep = select(smoothstep(progress - 0.035, progress + 0.035, noise), 1.0, progress <= 0.0 || local.z <= 1e-6);
+	return original * select(keep, 0.0, progress >= 1.0);
 }
 
 fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
