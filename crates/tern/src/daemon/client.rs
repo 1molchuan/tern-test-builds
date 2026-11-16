@@ -2097,7 +2097,6 @@ impl Shared {
 			| Reply::Shutdown { id, .. }
 			| Reply::Shown { id, .. }
 			| Reply::PushGrant { id, .. }
-			| Reply::Permissions { id, .. }
 			| Reply::Plugins { id, .. } => {
 				let answer = self.answers.lock().remove(&id);
 				if let Some(answer) = answer {
@@ -3239,23 +3238,6 @@ impl Client {
 		self
 			.shared
 			.send(&Request::Paste { pane, text: text.to_owned(), flavors: Vec::new() });
-	}
-
-	/// Has the daemon's own process ask macOS for each of `ask`, then reads
-	/// every permission as that process holds it (`None`: macOS does not
-	/// say); on macOS the daemon is its own app, granted apart from the
-	/// window's. Only a daemon from [`wire::PERMISSIONS_LEVEL`] answers.
-	///
-	/// # Errors
-	/// When the daemon does not answer in time or the connection drops.
-	pub fn permissions(
-		&self,
-		ask: &[stencil_platform::Permission],
-	) -> io::Result<Vec<(stencil_platform::Permission, Option<bool>)>> {
-		match self.ask(|id| Request::Permissions { id, ask: ask.to_vec() }, Some(QUERY))? {
-			Reply::Permissions { granted, .. } => Ok(granted),
-			_ => Err(unexpected()),
-		}
 	}
 
 	/// What runs in the daemon: the structure, every pane and every client.
@@ -5713,20 +5695,20 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 	Ok(())
 }
 
-/// The program `exe`'s `tern daemon` runs: on macOS the copy of `exe` in
-/// Tern's helper app `Tern Daemon` when its bundle carries one
-/// ([`stencil_platform::agent_program`]), as Tern's launch agent does
-/// ([`super::AGENT`]), else `exe`. Run as Tern.app itself, Launch Services
-/// would take the daemon for Tern.
+/// The program `exe`'s `tern daemon` runs: Tern.app's own executable, as
+/// Tern's launch agent does ([`super::AGENT`]), when `exe` is the copy in
+/// its helper app `Tern Tray` (the menu bar icon restarting the daemon,
+/// [`stencil_platform::app_program`]), else `exe`. A daemon run from the
+/// helper would give its programs the helper's privacy permissions.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn daemon_program(exe: &Path) -> std::path::PathBuf {
 	let tern = <crate::view::Tern as stencil_window::App>::identity();
-	stencil_platform::agent_program(&tern, &super::AGENT, exe)
+	stencil_platform::app_program(&tern, exe)
 }
 
 /// Whether Tern's launch agent is `exe`'s daemon on `socket`: it runs this
-/// process's bundle's executable (its helper's copy, [`daemon_program`])
-/// in launchd's environment, which sets none
+/// process's bundle's executable ([`daemon_program`]) in launchd's
+/// environment, which sets none
 /// of the variables that move the socket ([`super::SOCKET_ENV`],
 /// `TERN_CONFIG_DIR`, `XDG_RUNTIME_DIR`), so it serves the user's default
 /// socket.

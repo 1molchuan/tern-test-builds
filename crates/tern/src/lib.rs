@@ -236,7 +236,7 @@ static TAG_MIMALLOC_MEMORY: extern "C" fn() = tag_mimalloc_memory;
 ///
 /// Tern's code there is this library, built as `libtern.dylib` with
 /// `cfg(tern_dylib)` (`tools/build/package-tern.sh`), which
-/// `Tern.app/Contents/MacOS/tern` and the helper `Tern Daemon.app`'s
+/// `Tern.app/Contents/MacOS/tern` and the helper `Tern Tray.app`'s
 /// executable, both `tern-loader` (`crates/tern-loader`), load from
 /// `Contents/Frameworks` and run this as their `main`: two apps of their own
 /// identity share one copy of Tern.

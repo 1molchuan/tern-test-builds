@@ -1,6 +1,6 @@
 //! `tern-loader`: the executable of Tern's macOS bundle, run as
-//! `Tern.app/Contents/MacOS/tern` and as the session daemon's helper app
-//! `Tern.app/Contents/Helpers/Tern Daemon.app/Contents/MacOS/tern`. It holds
+//! `Tern.app/Contents/MacOS/tern` and as the menu bar icon's helper app
+//! `Tern.app/Contents/Helpers/Tern Tray.app/Contents/MacOS/tern`. It holds
 //! none of Tern: it loads the library the bundle carries,
 //! `Tern.app/Contents/Frameworks/libtern.dylib` (`tern bundle --lib`, built
 //! from `stencil-tern` with `cfg(tern_dylib)`), and runs its `tern_main` as
@@ -9,7 +9,9 @@
 //! Each app needs an executable of its own: macOS takes a process for the
 //! app whose bundle holds its executable (Launch Services, privacy), and
 //! code signing takes no link for a bundle's executable. As loaders the two
-//! copies are small, and the apps share one copy of Tern.
+//! copies are small, and the apps share one copy of Tern. `tern bundle`
+//! gives the helper's copy a Mach-O UUID of its own: macOS takes two apps
+//! whose executables share one for each other.
 //!
 //! The library is `lib<name>.dylib`, `<name>` this executable's file name,
 //! in the `Contents/Frameworks` of the nearest bundle above it that carries

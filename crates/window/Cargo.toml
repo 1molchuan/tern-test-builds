@@ -33,6 +33,10 @@ thiserror.workspace = true
 tracing.workspace = true
 web-time.workspace = true
 
+# `<app> bundle`: the helper's executable gets a UUID of its own.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sha2.workspace = true
+
 # The web build's entry (`web::mount`, which `#[app]` exports to the page).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook.workspace = true

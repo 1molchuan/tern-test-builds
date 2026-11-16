@@ -279,6 +279,7 @@ mod dl;
 mod drawables;
 #[cfg(feature = "global-input")]
 mod global_input;
+mod helper;
 #[cfg(not(target_arch = "wasm32"))]
 mod host_trash;
 mod identity;
@@ -387,8 +388,8 @@ pub use accelerator::{AccelMods, Accelerator, AcceleratorError};
 /// [`Event::AccessibilityAction`].
 pub use accesskit;
 pub use agent::{
-	Agent, AgentError, agent_process, agent_program, login_agent_registered, register_login_agent,
-	start_agent, unregister_login_agent,
+	Agent, AgentError, agent_process, login_agent_registered, register_login_agent, start_agent,
+	unregister_login_agent,
 };
 #[cfg(windows)]
 pub use agent::{login_command, register_login_command, unregister_login_command};
@@ -412,6 +413,7 @@ pub use dialog::{
 };
 #[cfg(feature = "global-input")]
 pub use global_input::GlobalInput;
+pub use helper::{app_program, helper_program};
 pub use identity::{
 	AppIcon, AppIdentity, BundleConfig, DesktopEntry, MacBundle, app_identity, set_app_identity,
 };

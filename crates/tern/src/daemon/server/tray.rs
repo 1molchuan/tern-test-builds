@@ -131,7 +131,10 @@ impl Tray {
 	/// executable this process runs now, while the setting is on: `wanted`
 	/// as the daemon read its settings starting up, then as a watch of
 	/// `settings.json` tells the loop through `notes`
-	/// ([`Note::TrayIcon`]).
+	/// ([`Note::TrayIcon`]). On macOS the copy in Tern's helper app `Tern
+	/// Tray` runs it ([`stencil_platform::helper_program`]): the tray uses
+	/// `AppKit`, so run as Tern.app it would check in with Launch Services as
+	/// Tern, and opening Tern would activate it instead of opening a window.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	pub(super) fn of(socket: &Path, wanted: bool, notes: &Arc<super::Notes>) -> Self {
 		let own = crate::daemon::socket_path().as_deref() == Some(socket);
@@ -143,7 +146,10 @@ impl Tray {
 				})
 				.ok()
 			})
-			.map(|exe| (exe, socket.to_path_buf()));
+			.map(|exe| {
+				let tern = <crate::view::Tern as stencil_window::App>::identity();
+				(stencil_platform::helper_program(&tern, &exe), socket.to_path_buf())
+			});
 		let watch = launch.as_ref().and_then(|_| watch_setting(notes));
 		Self { launch, wanted, _watch: watch, ..Self::none() }
 	}

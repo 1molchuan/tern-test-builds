@@ -223,37 +223,36 @@ fn login_agent_runs_at_load() {
 }
 
 #[test]
-fn a_helper_agent_runs_the_helpers_copy_which_is_a_background_app_of_its_own() {
+fn the_helper_is_a_background_app_of_its_own_and_agents_run_as_the_app() {
+	assert_eq!(helper_bundle(&app()), None);
+	assert_eq!(helper_plist(&app(), "example", "1", None), None);
 	let app = AppIdentity {
 		bundle: crate::BundleConfig {
 			usage: &[("NSMicrophoneUsageDescription", "Programs <run> here")],
-			mac: crate::MacBundle { helper: "Daemon", ..crate::MacBundle::DEFAULT },
+			mac: crate::MacBundle { helper: Some("Tray"), ..crate::MacBundle::DEFAULT },
 			..crate::BundleConfig::DEFAULT
 		},
 		..app()
 	};
-	assert_eq!(helper_bundle(&app), "Contents/Helpers/Example & Co Daemon.app");
-	let mut agent = expected_agent(json!(["example", "daemon"]));
-	agent["BundleProgram"] =
-		json!("Contents/Helpers/Example & Co Daemon.app/Contents/MacOS/example");
+	assert_eq!(helper_bundle(&app).as_deref(), Some("Contents/Helpers/Example & Co Tray.app"));
 	assert_eq!(
-		parse(&agent_plist(&app, &Agent::new("daemon", &["daemon"]).in_helper(), "example")),
-		agent
+		parse(&agent_plist(&app, &Agent::new("daemon", &["daemon"]), "example")),
+		expected_agent(json!(["example", "daemon"]))
 	);
 	let mut info = base_info();
-	info["CFBundleIdentifier"] = json!("so.stencil.example.daemon");
-	info["CFBundleName"] = json!("Example & Co Daemon");
-	info["CFBundleDisplayName"] = json!("Example & Co Daemon");
+	info["CFBundleIdentifier"] = json!("so.stencil.example.tray");
+	info["CFBundleName"] = json!("Example & Co Tray");
+	info["CFBundleDisplayName"] = json!("Example & Co Tray");
 	info["CFBundleIconFile"] = json!("example");
 	info["LSBackgroundOnly"] = json!(true);
-	info["NSMicrophoneUsageDescription"] = json!("Programs <run> here");
 	for window_key in ["NSHighResolutionCapable", "NSSupportsAutomaticGraphicsSwitching"] {
 		info
 			.as_object_mut()
 			.expect("a dictionary")
 			.remove(window_key);
 	}
-	assert_eq!(parse(&helper_plist(&app, "example", "1", Some("example"))), info);
+	let helper = helper_plist(&app, "example", "1", Some("example")).expect("the helper's plist");
+	assert_eq!(parse(&helper), info);
 }
 
 #[test]

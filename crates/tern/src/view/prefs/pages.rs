@@ -362,8 +362,8 @@ fn system(app: &mut Tern) {
 			app,
 			sec,
 			"macOS permissions",
-			"What Tern and Tern Daemon, which runs your programs, may do: reach your network, read \
-			 every folder, start new programs at once.",
+			"What Tern and the programs you run in it may do: reach your network, read every folder, \
+			 start new programs at once.",
 		);
 		let command = Command::MacosPermissions;
 		let ui = &mut app.ui;

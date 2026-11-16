@@ -1,26 +1,20 @@
-//! macOS permissions: a guide to what Tern and Tern Daemon may do in
-//! macOS's Privacy & Security, for the programs Tern runs.
+//! macOS permissions: a guide to what Tern may do in macOS's Privacy &
+//! Security, for the programs Tern runs.
 //!
-//! Programs in Tern's panes run under the session daemon, which on macOS is
-//! a background app of its own, Tern Daemon (`Tern.app/Contents/Helpers/
-//! Tern Daemon.app`, [`crate::daemon::AGENT`]): macOS keeps its answers apart
-//! from Tern's. The guide ([`open`]: the palette's Set up macOS permissions,
-//! Settings › General › System, and once per Mac by itself, [`offer`]) shows
-//! both apps as tiles that drag into a list of System Settings, and a row for
-//! each permission tools in a terminal need ([`ROWS`]). Each row opens its
-//! pane; Local Network's asks both apps again (macOS asks each app once), and
-//! Developer Tools' shows its pane, which macOS hides until
-//! `sudo spctl developer-mode enable-terminal` ran: in a new tab, the guide
-//! coming back once it ends ([`tick`]).
+//! Programs in Tern's panes run under the session daemon, which runs as Tern
+//! ([`crate::daemon::AGENT`]), so they hold Tern's permissions. The guide
+//! ([`open`]: the palette's Set up macOS permissions, Settings › General ›
+//! System, and once per Mac by itself, [`offer`]) shows Tern as a tile that
+//! drags into a list of System Settings, and a row for each permission tools
+//! in a terminal need ([`ROWS`]). Each row opens its pane; Local Network's
+//! has macOS ask again (it asks once), and Developer Tools' shows its pane,
+//! which macOS hides until `sudo spctl developer-mode enable-terminal` ran:
+//! in a new tab, the guide coming back once it ends ([`tick`]).
 //!
-//! Where macOS tells (Full Disk Access), a row shows whether each app holds
-//! it: Tern's answer is the window's ([`stencil_system::System::permission`]),
-//! Tern Daemon's the daemon's own ([`Session::daemon_permissions`]), read
-//! again every [`POLL_MS`] while the guide is open and as the window comes
-//! back to the front ([`window_focus`]). Headless, the `permissions` world
-//! command opens it with the script's answers for Tern Daemon ([`Script`]).
-//!
-//! [`Session::daemon_permissions`]: crate::session::Session::daemon_permissions
+//! Where macOS tells (Full Disk Access), a row shows whether Tern holds it
+//! ([`stencil_system::System::permission`]), read again as the window comes
+//! back to the front, perhaps from System Settings ([`window_focus`]).
+//! Headless, the `permissions` world command opens it ([`Script`]).
 
 use std::{
 	fs::{self, File},
@@ -28,20 +22,17 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_harness::{CommandError, Settle};
+use stencil_harness::Settle;
 use stencil_kit::{Dialog, DialogHandle, DialogSize};
 use stencil_platform::Permission;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, DragData, DragOps, DropOp, Event, EventKind, NodeId, PointerButton, TimerId, Ui, ui,
+	Component, DragData, DragOps, DropOp, Event, EventKind, NodeId, PointerButton, Ui, ui,
 };
 use stencil_window::grammar::Grammar;
 
 use super::Tern;
 use crate::session::Launch;
-
-/// How often the open guide reads the answers again (ms).
-const POLL_MS: f64 = 1500.0;
 
 /// The file in the state directory recording that the guide opened by
 /// itself on this Mac ([`offer`]).
@@ -66,100 +57,49 @@ const ROWS: [Row; 3] = [
 		title:      "Local Network",
 		why:        "Reach servers, printers and other devices on your network, such as a model \
 		             server on another Mac.",
-		how:        "Switch on Tern and Tern Daemon, or drag them in. Already on but still blocked? \
-		             Switch them off and on again.",
+		how:        "Switch on Tern. Not in the list? Ask again, or add it with + (macOS 27.2 and \
+		             later). Already on but still blocked? Switch it off and on again.",
 	},
 	Row {
 		permission: Permission::FullDiskAccess,
 		title:      "Full Disk Access",
 		why:        "Read Mail, Messages, Safari and other apps' data, and Time Machine backups.",
-		how:        "Drag both apps into the list, then switch them on.",
+		how:        "Drag Tern into the list, then switch it on.",
 	},
 	Row {
 		permission: Permission::DeveloperTools,
 		title:      "Developer Tools",
 		why:        "Programs you build start at once, without macOS scanning each new binary first.",
-		how:        "Drag both apps into the list. Not in Privacy & Security? Show the pane first.",
+		how:        "Drag Tern into the list. Not in Privacy & Security? Show the pane first.",
 	},
 ];
 
-/// An app macOS keeps answers for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Who {
-	/// Tern: its windows, and what they run themselves (browser blocks).
-	Tern,
-	/// Tern Daemon: the session daemon, and every program in a pane.
-	Daemon,
-}
-
-impl Who {
-	/// Both, in the order the guide shows them.
-	const BOTH: [Self; 2] = [Self::Tern, Self::Daemon];
-
-	/// Its name in System Settings.
-	const fn name(self) -> &'static str {
-		match self {
-			Self::Tern => "Tern",
-			Self::Daemon => "Tern Daemon",
-		}
-	}
-
-	/// Its tile.
-	const fn icon(self) -> Icon {
-		match self {
-			Self::Tern => Icon::TileShell,
-			Self::Daemon => Icon::TileExec,
-		}
-	}
-
-	/// Its bundle: Tern's own, or the helper inside it; `None` outside a
-	/// bundle (a development build, headless).
-	fn bundle(self) -> Option<PathBuf> {
-		let tern = crate::firstrun::bundle_of(&std::env::current_exe().ok()?)?;
-		let path = match self {
-			Self::Tern => tern,
-			Self::Daemon => {
-				tern.join(stencil_platform::helper_bundle(stencil_platform::app_identity()))
-			},
-		};
-		path.is_dir().then_some(path)
-	}
-}
-
-/// Each row's answers, Tern's then Tern Daemon's (`None`: macOS doesn't
-/// say).
-type Answers = [[Option<bool>; 2]; ROWS.len()];
+/// Whether Tern holds each row's permission (`None`: macOS doesn't say).
+type Answers = [Option<bool>; ROWS.len()];
 
 /// The guide's state and nodes.
 #[derive(Default)]
 pub struct View {
 	/// The open dialog.
-	dialog:   Option<DialogHandle>,
+	dialog:  Option<DialogHandle>,
 	/// Each row's status slot.
-	slots:    Vec<NodeId>,
+	slots:   Vec<NodeId>,
 	/// What the slots show.
-	shown:    Option<Answers>,
-	/// Tern Daemon's answers, the daemon's or the script's.
-	daemon:   Vec<(Permission, Option<bool>)>,
-	/// A script gave Tern Daemon's answers: the daemon is never asked.
-	scripted: bool,
-	/// The next read of the answers while the guide is open.
-	poll:     Option<TimerId>,
+	shown:   Option<Answers>,
 	/// The tab running `spctl`: the guide comes back once it ends.
-	spctl:    Option<u64>,
+	spctl:   Option<u64>,
 	/// This window decided whether the guide opens by itself ([`offer`]).
-	offered:  bool,
+	offered: bool,
 }
 
-/// Opens the guide, reading Tern Daemon's answers; a no-op while it is open.
+/// Opens the guide; a no-op while it is open.
 pub fn open(app: &mut Tern) {
 	if is_open(app) {
 		return;
 	}
-	refresh(app, &[]);
 	let scope = app.ui.body();
 	let dialog = Dialog::new("macOS permissions")
-		.subtitle("Programs in Tern run under Tern Daemon, so macOS asks about both apps.")
+		.subtitle("Programs you run in Tern have Tern's permissions.")
 		.icon(Icon::Shield)
 		.size(DialogSize::Md)
 		.cancel("Done")
@@ -175,7 +115,6 @@ pub fn open(app: &mut Tern) {
 	if let Some(done) = app.ui.children(dialog.foot).last().copied() {
 		app.ui.focus(done);
 	}
-	arm(app);
 	app.render();
 }
 
@@ -192,18 +131,15 @@ fn close(app: &mut Tern) {
 	closed(app);
 }
 
-/// The guide closed: its timer and nodes go.
+/// The guide closed: its nodes go.
 fn closed(app: &mut Tern) {
 	let view = &mut app.permissions;
 	view.dialog = None;
 	view.slots.clear();
 	view.shown = None;
-	if let Some(timer) = view.poll.take() {
-		app.ui.cancel_timer(timer);
-	}
 }
 
-/// Fills the dialog's `body`: the app tiles, then the rows. Returns each
+/// Fills the dialog's `body`: Tern's tile, then the rows. Returns each
 /// row's status slot.
 fn build(ui: &mut Ui<Tern>, body: NodeId) -> Vec<NodeId> {
 	let r = ui!(ui, body =>
@@ -215,28 +151,31 @@ fn build(ui: &mut Ui<Tern>, body: NodeId) -> Vec<NodeId> {
 		</div>
 	);
 	let hint = ui.children(r.apps).first().copied();
-	for who in Who::BOTH {
-		let tile = tile(ui, r.apps, who, who.bundle());
-		ui.insert_before(r.apps, tile, hint);
-	}
+	let tile = tile(ui, r.apps, bundle());
+	ui.insert_before(r.apps, tile, hint);
 	ROWS.iter().map(|row| row_view(ui, r.rows, row)).collect()
 }
 
-/// App `who`'s tile in `parent`, which drags its bundle at `path` out of the
+/// Tern's bundle; `None` outside one (a development build, headless).
+fn bundle() -> Option<PathBuf> {
+	crate::firstrun::bundle_of(&std::env::current_exe().ok()?).filter(|path| path.is_dir())
+}
+
+/// Tern's tile in `parent`, which drags its bundle at `path` out of the
 /// window. Returns it.
-fn tile(ui: &mut Ui<Tern>, parent: NodeId, who: Who, path: Option<PathBuf>) -> NodeId {
+fn tile(ui: &mut Ui<Tern>, parent: NodeId, path: Option<PathBuf>) -> NodeId {
 	let title = if path.is_some() {
-		format!("Drag {} into a list in System Settings", who.name())
+		"Drag Tern into a list in System Settings"
 	} else {
-		format!("{} drags from Tern's app bundle only", who.name())
+		"Tern drags from its app bundle only"
 	};
 	let r = ui!(ui, parent =>
-		<div class="tn-perm-app" title={title} aria-label={who.name()}>
+		<div class="tn-perm-app" title={title} aria-label="Tern">
 			<span ref=icon class="tn-perm-ic" aria-hidden="true"/>
-			<span class="tn-perm-name">{who.name()}</span>
+			<span class="tn-perm-name">"Tern"</span>
 		</div>
 	);
-	Component::<Tern>::mount(who.icon(), ui, r.icon);
+	Component::<Tern>::mount(Icon::TileShell, ui, r.icon);
 	if let Some(path) = path {
 		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 			drag(app, &path, ev);
@@ -249,7 +188,7 @@ fn tile(ui: &mut Ui<Tern>, parent: NodeId, who: Who, path: Option<PathBuf>) -> N
 
 /// Drags the bundle at `path` out of the window from a primary press: what
 /// System Settings' lists take. It may be copied or linked, never moved
-/// out of Tern's bundle.
+/// out of where it is installed.
 fn drag(app: &mut Tern, path: &Path, ev: &Event) {
 	if ev.button != PointerButton::Primary {
 		return;
@@ -282,7 +221,7 @@ fn row_view(ui: &mut Ui<Tern>, parent: NodeId, row: &Row) -> NodeId {
 	match permission {
 		Permission::LocalNetwork => {
 			ui!(ui, r.acts =>
-				<button class="btn sm quiet" title="Have macOS ask Tern and Tern Daemon again"
+				<button class="btn sm quiet" title="Have macOS ask Tern again"
 					on:click={|app: &mut Tern, _| ask_again(app)}>"Ask again"</button>
 			);
 		},
@@ -309,94 +248,48 @@ fn show(app: &mut Tern) {
 	if !is_open(app) {
 		return;
 	}
-	let now = answers(app);
+	let now = ROWS
+		.each_ref()
+		.map(|row| app.system.permission(row.permission));
 	if app.permissions.shown == Some(now) {
 		return;
 	}
 	for ((row, slot), granted) in ROWS.iter().zip(app.permissions.slots.clone()).zip(now) {
 		app.ui.clear_children(slot);
-		for (who, granted) in Who::BOTH.into_iter().zip(granted) {
-			let Some(on) = granted else {
-				continue;
-			};
-			let title = if on {
-				format!("{} has {}", who.name(), row.title)
-			} else {
-				format!("{} doesn't have {} yet", who.name(), row.title)
-			};
-			let ui = &mut app.ui;
-			let chip = ui!(ui, slot =>
-				<span class="tn-perm-chip" title={title}>
-					<span class="tn-perm-dot" aria-hidden="true"/>{who.name()}
-				</span>
-			)
-			.root;
-			ui.add_class(chip, if on { "on" } else { "off" });
-		}
+		let Some(on) = granted else {
+			continue;
+		};
+		let (label, title) = if on {
+			("Granted", format!("Tern has {}", row.title))
+		} else {
+			("Not yet", format!("Tern doesn't have {} yet", row.title))
+		};
+		let ui = &mut app.ui;
+		let chip = ui!(ui, slot =>
+			<span class="tn-perm-chip" title={title}>
+				<span class="tn-perm-dot" aria-hidden="true"/>{label}
+			</span>
+		)
+		.root;
+		ui.add_class(chip, if on { "on" } else { "off" });
 	}
 	app.permissions.shown = Some(now);
 }
 
-/// Each row's answers: Tern's from the window, Tern Daemon's from the
-/// daemon (or the script).
-fn answers(app: &Tern) -> Answers {
-	ROWS.each_ref().map(|row| {
-		let daemon = app
-			.permissions
-			.daemon
-			.iter()
-			.find(|(p, _)| *p == row.permission)
-			.and_then(|(_, granted)| *granted);
-		[app.system.permission(row.permission), daemon]
-	})
-}
-
-/// Reads Tern Daemon's answers again, having it ask for `ask` first;
-/// scripted answers stay.
-fn refresh(app: &mut Tern, ask: &[Permission]) {
-	if app.permissions.scripted {
-		return;
-	}
-	app.permissions.daemon = app.session.daemon_permissions(ask).unwrap_or_default();
-}
-
-/// Reads the answers again in [`POLL_MS`] while the guide is open, unless a
-/// script gave them (headless windows never poll).
-fn arm(app: &mut Tern) {
-	if app.permissions.scripted || app.permissions.poll.is_some() {
-		return;
-	}
-	let timer = app.ui.after(POLL_MS, |app: &mut Tern| {
-		app.permissions.poll = None;
-		if !is_open(app) {
-			return;
-		}
-		refresh(app, &[]);
-		show(app);
-		arm(app);
-	});
-	app.permissions.poll = Some(timer);
-}
-
 /// The window came back to the front, perhaps from System Settings: the
-/// open guide reads the answers again (the window's own were read already).
+/// open guide shows the answers the window read again.
 pub fn window_focus(app: &mut Tern) {
-	if is_open(app) {
-		refresh(app, &[]);
-		show(app);
-	}
+	show(app);
 }
 
-/// Has macOS ask Tern and Tern Daemon for Local Network access again. It
-/// asks each app once: one that answered already gets no question.
+/// Has macOS ask Tern for Local Network access again. It asks once: an app
+/// that answered already gets no question.
 fn ask_again(app: &mut Tern) {
 	app.system.request_permission(Permission::LocalNetwork);
-	refresh(app, &[Permission::LocalNetwork]);
 	stencil_kit::toast(
 		&mut app.ui,
 		"Asked macOS for Local Network access",
-		"It asks each app once: no question means you answered before, so switch them on in Local \
-		 Network",
+		"It asks once: no question means you answered before, so switch Tern on in Local Network",
 	);
 }
 
@@ -472,64 +365,22 @@ fn first_offer() -> bool {
 	}
 }
 
-/// What macOS says of a permission, as a script gives it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
-pub enum Answer {
-	/// Granted.
-	#[op("on")]
-	On,
-	/// Not granted.
-	#[op("off")]
-	Off,
-	/// macOS doesn't say.
-	#[op("unknown")]
-	Unknown,
-}
-
 /// The `permissions` world command: the macOS permissions guide, with
-/// Tern Daemon's answers given (headless windows have no Tern Daemon).
+/// Tern's answers as the script's `permission` commands give them.
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
-	/// Opens the macOS permissions guide; Tern Daemon's answers are the
-	/// script's (none given: macOS doesn't say).
+	/// Opens the macOS permissions guide.
 	#[op("permissions")]
 	Open,
-	/// Gives Tern Daemon's answer for the permission (`full-disk-access`,
-	/// `local-network`, `developer-tools`, …) to the guide.
-	#[op("permissions daemon {permission} {answer}")]
-	Daemon {
-		/// The permission's name.
-		permission: String,
-		/// Its answer.
-		answer:     Answer,
-	},
 }
 
 impl Script {
 	/// Puts the guide in the state and settles.
-	///
-	/// # Errors
-	/// [`CommandError::Failed`] for a permission name Tern doesn't know.
-	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
-		app.permissions.scripted = true;
+	pub fn run(&self, app: &mut Tern) -> Settle<Tern> {
 		match self {
 			Self::Open => open(app),
-			Self::Daemon { permission, answer } => {
-				let permission = Permission::from_name(permission).ok_or_else(|| {
-					CommandError::Failed(format!("permissions: no permission `{permission}`"))
-				})?;
-				let granted = match answer {
-					Answer::On => Some(true),
-					Answer::Off => Some(false),
-					Answer::Unknown => None,
-				};
-				let daemon = &mut app.permissions.daemon;
-				daemon.retain(|(p, _)| *p != permission);
-				daemon.push((permission, granted));
-				show(app);
-			},
 		}
 		app.render();
-		Ok(Settle::After(300.0))
+		Settle::After(300.0)
 	}
 }

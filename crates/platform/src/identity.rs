@@ -85,23 +85,31 @@ pub struct MacBundle {
 	/// Further `Info.plist` keys, written after the others; none may repeat
 	/// a key the bundle already declares.
 	pub plist: &'static [(&'static str, PlistValue)],
-	/// What the app's helper, the background app its
-	/// [`Agent::in_helper`](crate::Agent::in_helper) agents run from, is
-	/// called after the app (`Helper`: `<App> Helper`, bundle id
-	/// `<app id>.helper`; [`helper_bundle`](crate::helper_bundle)). ASCII
-	/// letters and digits.
-	pub helper: &'static str,
+	/// What the app's helper is called after the app (`Some("Tray")`:
+	/// `<App> Tray`, bundle id `<app id>.tray`;
+	/// [`helper_bundle`](crate::helper_bundle)); `None`: the bundle carries
+	/// none. ASCII letters and digits.
+	///
+	/// The helper is a background app of its own inside the app's bundle
+	/// that runs the app's executable
+	/// ([`helper_program`](crate::helper_program)) for a long-lived process
+	/// Launch Services must not take for the app: one that uses `AppKit` (a menu
+	/// bar extra) checks in as the app, and opening the app then activates it
+	/// instead of starting the app. A process without `AppKit`, such as an
+	/// [`Agent`](crate::Agent), runs as the app and keeps its privacy
+	/// permissions.
+	pub helper: Option<&'static str>,
 }
 
 impl MacBundle {
 	/// macOS 13, App Transport Security's and `AutoFill`'s defaults, no
-	/// further keys, the helper `<App> Helper`.
+	/// further keys, no helper.
 	pub const DEFAULT: Self = Self {
 		min_version: "13.0",
 		web_content_arbitrary_loads: false,
 		one_time_codes_need_content_type: false,
 		plist: &[],
-		helper: "Helper",
+		helper: None,
 	};
 }
 

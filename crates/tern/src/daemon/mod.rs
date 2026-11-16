@@ -715,11 +715,13 @@ pub const QUICK_WINDOW: &str = "quick";
 /// `tern daemon` on the default socket, which launchd starts on macOS when
 /// a window or command finds none running
 /// ([`stencil_platform::start_agent`]). Tern's bundle metadata
-/// (`view::world::BUNDLE`) bundles it, run from the helper app `Tern
-/// Daemon` (bundle id `so.stencil.tern.daemon`, [`Agent::in_helper`]): run
-/// as Tern.app, Launch Services takes the daemon for Tern, and opening Tern
-/// then activates the daemon instead of opening a window.
-pub const AGENT: Agent = Agent::new("daemon", &["daemon"]).in_helper();
+/// (`view::world::BUNDLE`) bundles it. It runs as Tern.app, so the programs
+/// in its panes hold Tern's privacy permissions (Local Network, Full Disk
+/// Access), and must never use `AppKit`: a process that does checks in with
+/// Launch Services as Tern, and opening Tern then activates it instead of
+/// opening a window. Its menu bar icon runs from Tern's helper app `Tern
+/// Tray` instead ([`stencil_platform::helper_program`]).
+pub const AGENT: Agent = Agent::new("daemon", &["daemon"]);
 
 /// What the system runs at login while Settings › Sessions › Start at login
 /// is on.

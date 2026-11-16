@@ -12,7 +12,7 @@ use std::{
 };
 
 use objc2::rc::Retained;
-use objc2_foundation::NSString;
+use objc2_foundation::{NSBundle, NSString};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use crate::{Agent, AgentError};
@@ -67,14 +67,35 @@ pub fn process(agent: &Agent) -> Result<Option<u32>, AgentError> {
 
 /// See [`crate::start_agent`].
 pub fn start(agent: &Agent) -> Result<(), AgentError> {
-	let label = enable(agent)?;
-	if agent.helper {
-		reload_moved(agent, &label)?;
+	if let Some(label) = app_job(agent) {
+		return kickstart(&label, SPAWN);
 	}
+	let label = enable(agent)?;
+	reload_moved(agent, &label)?;
 	kickstart(&label, SPAWN).inspect_err(|error| {
 		tracing::warn!(label, error = %error, "launch agent did not start; renewing it");
 		renew(*agent);
 	})
+}
+
+/// The label of `agent`'s job when this process runs in the app's helper
+/// ([`crate::helper_bundle`]) and launchd has the job the app registered.
+/// `SMAppService` reads only the main bundle's agents, here the helper's,
+/// so the helper can start the app's job only by its label.
+fn app_job(agent: &Agent) -> Option<String> {
+	let helper = crate::helper_bundle(crate::app_identity())?;
+	let bundle = PathBuf::from(super::main_bundle()?.bundlePath().to_string());
+	if !bundle.ends_with(&helper) {
+		return None;
+	}
+	let app = bundle
+		.ancestors()
+		.nth(Path::new(&helper).components().count())?;
+	let id = NSBundle::bundleWithPath(&NSString::from_str(&app.to_string_lossy()))?
+		.bundleIdentifier()?
+		.to_string();
+	let label = agent.label(&id);
+	describe(&label).is_some().then_some(label)
 }
 
 /// Registers agent `agent` again on a thread of its own once its job
@@ -82,8 +103,9 @@ pub fn start(agent: &Agent) -> Result<(), AgentError> {
 ///
 /// The system keeps the launch constraint it recorded for a job's program
 /// (its signing identifier) through app updates and new registrations. A
-/// program signed otherwise since (the agent moved into the app's helper)
-/// fails it: launchd then asks for a new one, the next spawn has the system
+/// program signed otherwise since (the agent's program moved between the
+/// app and its helper) fails it: launchd then asks for a new one, the next
+/// spawn has the system
 /// replace the job's record, and only a job registered after that reads
 /// the new record. Left alone, the job fails every spawn. launchd holds
 /// that spawn back while it throttles the job that just failed (10 s), so
@@ -113,26 +135,23 @@ fn renew(agent: Agent) {
 	}
 }
 
-/// Has launchd load helper agent `agent` ([`Agent::helper`], job `label`)
-/// again when its job runs no process and runs a program outside the
-/// app's helper: launchd keeps a job as it was loaded, from a bundle
-/// before the agent moved into the helper, until the job is unloaded (at
-/// logout, or as it is unregistered). The job registered again keeps the
-/// old program's launch constraint, which [`renew`] then replaces.
+/// Has launchd load agent `agent` (job `label`) again when its job runs no
+/// process and runs a program outside the app's `Contents/MacOS`, where
+/// every agent's program is ([`crate::agent_plist`]): launchd keeps a job
+/// as it was loaded, from a bundle whose agent ran from the app's helper,
+/// until the job is unloaded (at logout, or as it is unregistered). The job
+/// registered again keeps the old program's launch constraint, which
+/// [`renew`] then replaces.
 fn reload_moved(agent: &Agent, label: &str) -> Result<(), AgentError> {
 	let Some(description) = describe(label) else {
 		return Ok(());
 	};
-	let helper = Path::new(&crate::helper_bundle(crate::app_identity())).join("Contents/MacOS");
-	let moved = job_program(&description).is_some_and(|program| {
-		!Path::new(program)
-			.parent()
-			.is_some_and(|dir| dir.ends_with(&helper))
-	});
+	let moved =
+		job_program(&description).is_some_and(|program| !program.starts_with("Contents/MacOS/"));
 	if !moved || job_field(&description, "pid").is_some() {
 		return Ok(());
 	}
-	tracing::info!(label, "launch agent predates the app's helper; registering it again");
+	tracing::info!(label, "launch agent ran another program; registering it again");
 	unregister(agent)?;
 	enable(agent).map(drop)
 }

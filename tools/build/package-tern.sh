@@ -13,7 +13,7 @@
 #   macOS    clang and LLVM's ld64.lld link against the macOS SDK (pinned
 #            below); Tern's code is a library (libtern.dylib) that the
 #            bundle's executables, the loader (crates/tern-loader), run, so
-#            Tern.app and its helper app Tern Daemon.app share one copy; a
+#            Tern.app and its helper app Tern Tray.app share one copy; a
 #            host build of Tern packages them (`tern bundle --exe --lib`),
 #            rcodesign signs and notarizes, and
 #            libdmg-hfsplus's hfsplus and dmg (built from the pinned commit)
@@ -545,11 +545,10 @@ macos-*)
 	# The hardened runtime lets the bundle (the responsible process of every
 	# program run in Tern) use the microphone and camera only when entitled.
 	entitlements=crates/tern/assets/macos-entitlements.plist
-	# The helper apps in Contents/Helpers (Tern Daemon, the session daemon:
-	# the responsible process of the programs run in panes) are signed
-	# first, each with the bundle's flags and entitlements: rcodesign scopes
-	# those to the main executable, and signing the bundle then keeps a
-	# nested bundle's own.
+	# The helper apps in Contents/Helpers (Tern Tray, the menu bar icon) are
+	# signed first, each with the bundle's flags and entitlements: rcodesign
+	# scopes those to the main executable, and signing the bundle then keeps
+	# a nested bundle's own.
 	for target in "$app"/Contents/Helpers/*.app "$app"; do
 		[[ -d $target ]] || continue
 		if [[ -n ${MACOS_SIGN_P12:-} ]]; then

@@ -1,5 +1,5 @@
 //! `Info.plist` and launch agent plist generation for macOS bundles
-//! ([`info_plist`](crate::info_plist), [`agent_plist`], the agents' helper's
+//! ([`info_plist`](crate::info_plist), [`agent_plist`], the app's helper's
 //! [`helper_plist`]), on every host so any
 //! machine can package the app.
 //!
@@ -47,21 +47,15 @@ pub fn info_plist(
 ///
 /// launchd runs it on demand, and at load (on registration and at each
 /// login) for an [`Agent::at_login`] one; nothing keeps it alive. It runs
-/// `Contents/MacOS/<executable>`, for an [`Agent::in_helper`] one the
-/// helper's (`<helper>/Contents/MacOS/<executable>`, `<helper>` being
-/// [`helper_bundle`]), with
-/// the agent's arguments, with an app's resource limits (`Interactive`: it
-/// serves the app's windows) and
-/// leaving what it started running when it exits, as a process the app
-/// spawned would. System Settings lists it under the app.
+/// `Contents/MacOS/<executable>`, as the app (its privacy permissions are
+/// the app's), with the agent's arguments, with an app's resource limits
+/// (`Interactive`: it serves the app's windows) and leaving what it started
+/// running when it exits, as a process the app spawned would. System
+/// Settings lists it under the app.
 pub fn agent_plist(app: &AppIdentity, agent: &Agent, executable: &str) -> String {
 	ser::to_string(&LaunchAgent {
 		label:                 agent.label(&app.id),
-		program:               if agent.helper {
-			format!("{}/Contents/MacOS/{executable}", helper_bundle(app))
-		} else {
-			format!("Contents/MacOS/{executable}")
-		},
+		program:               format!("Contents/MacOS/{executable}"),
 		arguments:             Sequence(
 			std::iter::once(executable).chain(agent.args.iter().copied()),
 		),
@@ -73,39 +67,34 @@ pub fn agent_plist(app: &AppIdentity, agent: &Agent, executable: &str) -> String
 	.expect("launch agent metadata uses supported plist types")
 }
 
-/// Where `app`'s helper is in its bundle.
+/// Where `app`'s helper is in its bundle; `None` when it has none.
 ///
-/// The helper is the background app its [`Agent::in_helper`]
-/// agents run from: `Contents/Helpers/<App> <helper>.app`
-/// ([`MacBundle::helper`](crate::MacBundle::helper)). It holds a copy of the
+/// `Contents/Helpers/<App> <helper>.app`
+/// ([`MacBundle::helper`](crate::MacBundle::helper)), holding a copy of the
 /// app's executable and an `Info.plist` of its own ([`helper_plist`]).
-pub fn helper_bundle(app: &AppIdentity) -> String {
-	format!("Contents/Helpers/{}.app", helper_name(app))
+pub fn helper_bundle(app: &AppIdentity) -> Option<String> {
+	let helper = app.bundle.mac.helper?;
+	Some(format!("Contents/Helpers/{} {helper}.app", app.name))
 }
 
 /// The `Info.plist` of `app`'s helper ([`helper_bundle`]) whose executable
-/// is `executable`.
+/// is `executable`; `None` when the app has none.
 ///
 /// Bundle id `<app id>.<helper, lowercased>`, name `<App> <helper>`,
 /// `version`, the `icon` file in its `Contents/Resources`
 /// (`CFBundleIconFile`, without `.icns`), the app's `LSMinimumSystemVersion`
-/// and privacy usage descriptions (the system asks for what the programs it
-/// starts use under its name), and `LSBackgroundOnly`: no Dock icon or menu
-/// bar, and opening the app never reaches it. It declares none of the app's
-/// associations.
+/// and `LSBackgroundOnly`: no Dock icon or menu bar, and opening the app
+/// never reaches it. It declares none of the app's associations or privacy
+/// usage descriptions: it starts no programs that would ask under its name.
 pub fn helper_plist(
 	app: &AppIdentity,
 	executable: &str,
 	version: &str,
 	icon: Option<&str>,
-) -> String {
-	ser::to_string(&HelperInfo { app, executable, version, icon })
-		.expect("bundle metadata uses supported plist types")
-}
-
-/// `<App> <helper>`: the name of `app`'s helper ([`helper_bundle`]).
-fn helper_name(app: &AppIdentity) -> String {
-	format!("{} {}", app.name, app.bundle.mac.helper)
+) -> Option<String> {
+	let helper = app.bundle.mac.helper?;
+	let info = HelperInfo { app, helper, executable, version, icon };
+	Some(ser::to_string(&info).expect("bundle metadata uses supported plist types"))
 }
 
 /// The keys every bundle `<app> bundle` writes declares first.
@@ -135,6 +124,8 @@ fn serialize_identity<M: SerializeMap>(
 
 struct HelperInfo<'a> {
 	app:        &'a AppIdentity,
+	/// [`MacBundle::helper`](crate::MacBundle::helper).
+	helper:     &'a str,
 	executable: &'a str,
 	version:    &'a str,
 	icon:       Option<&'a str>,
@@ -143,8 +134,8 @@ struct HelperInfo<'a> {
 impl Serialize for HelperInfo<'_> {
 	fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
 		let app = self.app;
-		let id = format!("{}.{}", app.id, app.bundle.mac.helper.to_ascii_lowercase());
-		let name = helper_name(app);
+		let id = format!("{}.{}", app.id, self.helper.to_ascii_lowercase());
+		let name = format!("{} {}", app.name, self.helper);
 		let mut map = serializer.serialize_map(None)?;
 		serialize_identity(
 			&mut map,
@@ -158,9 +149,6 @@ impl Serialize for HelperInfo<'_> {
 			map.serialize_entry("CFBundleIconFile", icon)?;
 		}
 		map.serialize_entry("LSBackgroundOnly", &true)?;
-		for (key, reason) in app.bundle.usage {
-			map.serialize_entry(key, reason)?;
-		}
 		map.end()
 	}
 }

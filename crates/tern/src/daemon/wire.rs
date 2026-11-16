@@ -21,7 +21,6 @@ use bytes::Bytes;
 use prost::Message;
 use serde::{Serialize, Serializer};
 use stencil_color::Rgb8;
-use stencil_platform::Permission;
 use stencil_term::{
 	CaptureFormat, Key, Mods, MouseAction, MouseButton, PromptConfig, PromptStyle, SurfaceEnv,
 	Theme, Values,
@@ -140,8 +139,9 @@ use crate::{
 /// transfers to the daemon's host ([`TRANSFER_LEVEL`]).
 /// 56: process sessions sample the machine's meters for a window's widget
 /// bar ([`super::procs::ProcsRequest::Vitals`], [`VITALS_LEVEL`]).
-/// 57: the daemon asks for and reports its own macOS privacy permissions
-/// ([`Request::Permissions`], [`Reply::Permissions`], [`PERMISSIONS_LEVEL`]).
+/// 57: the daemon asked for and reported its own macOS privacy permissions
+/// (`Request.Permissions`, `Reply.Permissions`), retired since: on macOS it
+/// runs as Tern, which holds the window's permissions.
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
@@ -149,14 +149,6 @@ use crate::{
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
 pub const VERSION: u32 = 57;
-
-/// The first level whose daemons answer [`Request::Permissions`].
-///
-/// On macOS the daemon runs as its own app, which holds privacy permissions
-/// apart from the window's, so only it can tell or ask for them. An older
-/// one drops the request as malformed, so a window asks only daemons from
-/// here.
-pub const PERMISSIONS_LEVEL: u32 = 57;
 
 /// The first level whose process sessions sample the machine's meters
 /// ([`super::procs::ProcsRequest::Vitals`]); an older daemon drops the
@@ -963,15 +955,6 @@ pub enum Request {
 	/// to it ([`SHARED_HOSTS_LEVEL`]), answered by [`Reply::SharedHosts`].
 	/// Windows only.
 	SharedHosts,
-	/// Has the daemon's own process ask macOS for each of `ask`
-	/// ([`stencil_platform::request_permission`], off its loop), then
-	/// answer [`Reply::Permissions`] `id` ([`PERMISSIONS_LEVEL`]).
-	Permissions {
-		/// The client's id for the answer.
-		id:  u64,
-		/// The permissions to ask for (none: only answer).
-		ask: Vec<Permission>,
-	},
 }
 
 /// A host a machine saved and shares ([`Reply::SharedHosts`]): where it is
@@ -2161,15 +2144,6 @@ pub enum Reply {
 	/// its order, but those it keeps to itself
 	/// ([`crate::settings::Settings::private_hosts`]).
 	SharedHosts(Vec<SharedHost>),
-	/// The answer to [`Request::Permissions`] `id`: every
-	/// [`Permission::ALL`] as the daemon's process holds it, `None` where
-	/// macOS does not say.
-	Permissions {
-		/// The asking client's id.
-		id:      u64,
-		/// Each permission and whether the daemon holds it.
-		granted: Vec<(Permission, Option<bool>)>,
-	},
 	/// The answer to [`Request::HostSettings`]: the machine's host
 	/// preferences after the patch, if any.
 	HostSettings {
@@ -3612,10 +3586,6 @@ impl From<&Request> for pb::Request {
 			},
 			&Request::Presence { active } => Kind::Presence(request::Presence { active }),
 			Request::SharedHosts => Kind::SharedHosts(request::SharedHosts {}),
-			Request::Permissions { id, ask } => Kind::Permissions(request::Permissions {
-				id:  *id,
-				ask: ask.iter().map(|p| p.name().to_owned()).collect(),
-			}),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -3782,14 +3752,6 @@ impl TryFrom<pb::Request> for Request {
 			Kind::PushRevoke(m) => Self::PushRevoke { grant: m.grant },
 			Kind::Presence(m) => Self::Presence { active: m.active },
 			Kind::SharedHosts(_) => Self::SharedHosts,
-			Kind::Permissions(m) => Self::Permissions {
-				id:  m.id,
-				ask: m
-					.ask
-					.iter()
-					.filter_map(|name| Permission::from_name(name))
-					.collect(),
-			},
 		})
 	}
 }
@@ -4019,16 +3981,6 @@ impl From<&Reply> for pb::Reply {
 					})
 					.collect(),
 			}),
-			Reply::Permissions { id, granted } => Kind::Permissions(reply::Permissions {
-				id:      *id,
-				granted: granted
-					.iter()
-					.map(|&(p, granted)| reply::permissions::Granted {
-						permission: p.name().to_owned(),
-						granted,
-					})
-					.collect(),
-			}),
 			&Reply::Synced { pane, seq, lines, replayed, gone, generation } => {
 				Kind::Synced(reply::Synced { pane, seq, lines, replayed, gone, generation })
 			},
@@ -4166,14 +4118,6 @@ impl TryFrom<pb::Reply> for Reply {
 					.map(|h| SharedHost { address: h.address, name: h.name })
 					.collect(),
 			),
-			Kind::Permissions(m) => Self::Permissions {
-				id:      m.id,
-				granted: m
-					.granted
-					.into_iter()
-					.filter_map(|g| Some((Permission::from_name(&g.permission)?, g.granted)))
-					.collect(),
-			},
 			Kind::Synced(m) => Self::Synced {
 				pane:       m.pane,
 				seq:        m.seq,
@@ -4776,11 +4720,6 @@ mod tests {
 			Request::Presence { active: true },
 			Request::Presence { active: false },
 			Request::SharedHosts,
-			Request::Permissions { id: 4, ask: vec![] },
-			Request::Permissions {
-				id:  5,
-				ask: vec![Permission::LocalNetwork, Permission::FullDiskAccess],
-			},
 		];
 		for message in requests {
 			let mut stream = Vec::new();
@@ -4850,15 +4789,6 @@ mod tests {
 			},
 			Reply::PushGrant { id: 9, error: None },
 			Reply::PushGrant { id: 9, error: Some(String::from("only a paired phone may")) },
-			Reply::Permissions { id: 6, granted: vec![] },
-			Reply::Permissions {
-				id:      7,
-				granted: vec![
-					(Permission::FullDiskAccess, Some(false)),
-					(Permission::LocalNetwork, None),
-					(Permission::Accessibility, Some(true)),
-				],
-			},
 			Reply::SharedHosts(Vec::new()),
 			Reply::SharedHosts(vec![
 				SharedHost { address: String::from("me@devbox:8376"), name: None },
@@ -5532,39 +5462,6 @@ mod tests {
 			})),
 		};
 		assert_eq!(Request::decode(wide.encode_to_vec().into()), Err(DecodeError::Malformed));
-		// A permission a newer peer knows and this build does not is skipped.
-		let ask = pb::Request {
-			kind: Some(request::Kind::Permissions(request::Permissions {
-				id:  3,
-				ask: vec![String::from("camera"), String::from("local-network")],
-			})),
-		};
-		assert_eq!(
-			Request::decode(ask.encode_to_vec().into()),
-			Ok(Request::Permissions { id: 3, ask: vec![Permission::LocalNetwork] })
-		);
-		let granted = pb::Reply {
-			kind: Some(reply::Kind::Permissions(reply::Permissions {
-				id:      3,
-				granted: vec![
-					reply::permissions::Granted {
-						permission: String::from("camera"),
-						granted:    Some(true),
-					},
-					reply::permissions::Granted {
-						permission: String::from("full-disk-access"),
-						granted:    Some(false),
-					},
-				],
-			})),
-		};
-		assert_eq!(
-			Reply::decode(granted.encode_to_vec().into()),
-			Ok(Reply::Permissions {
-				id:      3,
-				granted: vec![(Permission::FullDiskAccess, Some(false))],
-			})
-		);
 		// Not protobuf at all.
 		assert_eq!(
 			Request::decode(Bytes::from_static(&[0xff, 0xff, 0xff, 0xff])),

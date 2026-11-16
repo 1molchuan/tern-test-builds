@@ -757,7 +757,7 @@ impl scenario::World for World {
 			},
 			Self::Account(script) => return script.run(app),
 			#[cfg(target_os = "macos")]
-			Self::Permissions(script) => return script.run(app),
+			Self::Permissions(script) => return Ok(script.run(app)),
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			Self::Update(script) => return script.run(app),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -1074,9 +1074,10 @@ pub const BUNDLE: stencil_window::BundleConfig = stencil_window::BundleConfig {
 		// Only explicitly marked code-entry fields should receive security
 		// codes from Mail or Messages, never terminals or prose composers.
 		one_time_codes_need_content_type: true,
-		// The session daemon's background app, `Tern Daemon`
-		// (`crate::daemon::AGENT`).
-		helper: "Daemon",
+		// The menu bar icon's background app, `Tern Tray`
+		// (`crate::daemon::server::tray`), which Launch Services must not
+		// take for Tern.
+		helper: Some("Tray"),
 		..stencil_window::MacBundle::DEFAULT
 	},
 	// A terminal emulator: started in a folder (a file manager's "Open

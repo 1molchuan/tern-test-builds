@@ -15,6 +15,10 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+#### macOS
+
+- Programs in Tern have Tern's own permissions now that Tern Daemon is gone: switch on Tern where you had switched on Tern Daemon
+
 #### Windows
 
 - Web pages run in ABKit's own process, as on macOS: an older ABKit keeps running them inside Tern, and when ABKit can't run at all they use the built-in WebView2
@@ -23,6 +27,7 @@ versions (`src/changelog.rs`).
 
 #### macOS
 
+- Programs in Tern reach your local network on macOS 26 and earlier once Tern restarts its session daemon: switching on Tern in Local Network is enough
 - Web pages no longer stop at “The web engine's host process ended” after ABKit updates or crashes, and use macOS's own engine when ABKit can't run at all
 
 ## 0.9.22

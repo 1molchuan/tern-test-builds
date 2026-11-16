@@ -474,8 +474,8 @@ pub enum Command {
 	/// Open the release notes of every version up to this one, newest first,
 	/// as a note (the What's new an update opens once, in full).
 	ReleaseNotes,
-	/// Open the macOS permissions guide: what Tern and Tern Daemon may do
-	/// in Privacy & Security ([`super::permissions`]).
+	/// Open the macOS permissions guide: what Tern, and so the programs it
+	/// runs, may do in Privacy & Security ([`super::permissions`]).
 	MacosPermissions,
 	/// Open Tern's documentation site ([`DOCS_URL`]) in the browser.
 	Help,

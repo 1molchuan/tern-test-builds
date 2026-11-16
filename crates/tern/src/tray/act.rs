@@ -351,14 +351,18 @@ fn restart_daemon(client: &Client, version: u32, shared: &Shared) {
 
 /// Starts Tern, detached from this process (the helper, `tern quick`), so
 /// that a window attaches to the daemon: an installed macOS app through
-/// its bundle ([`crate::firstrun::open`]), as the Dock would; else this
+/// its bundle ([`crate::firstrun::open`]), as the Dock would; else Tern's
 /// executable, which on Windows and Linux hands the launch to a Tern that
-/// already runs.
+/// already runs. The macOS helper runs a copy of it in Tern's helper app
+/// `Tern Tray`: Tern.app's own starts instead
+/// ([`stencil_platform::app_program`]).
 ///
 /// # Errors
 /// Tern could not start; the message to log.
 pub fn launch() -> Result<(), String> {
 	let exe = std::env::current_exe().map_err(|e| format!("Tern can't find itself: {e}"))?;
+	let tern = <crate::view::Tern as stencil_window::App>::identity();
+	let exe = stencil_platform::app_program(&tern, &exe);
 	#[cfg(target_os = "macos")]
 	if let Some(bundle) = bundle(&exe) {
 		return crate::firstrun::open(&bundle);
