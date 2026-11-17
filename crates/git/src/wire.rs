@@ -318,7 +318,7 @@ mod tests {
 			Job::Peek(request()),
 			Job::File(DiffRequest { scope: Scope::Staged, ..request() }),
 			Job::FileHistory { path: "x".into() },
-			Job::Patch { scope: Scope::Commit("d".into()) },
+			Job::Patch { scope: Scope::Commit("d".into()), agents: true },
 			Job::HeadMessage,
 			Job::RepoPrefs,
 			Job::Op(op()),

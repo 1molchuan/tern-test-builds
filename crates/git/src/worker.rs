@@ -73,7 +73,10 @@ pub enum Job {
 	/// Unified patch text for the AI prompts.
 	Patch {
 		/// Which trees.
-		scope: Scope,
+		scope:  Scope,
+		/// Also read the worktree root's `AGENTS.md` (Explain's context).
+		#[serde(default)]
+		agents: bool,
 	},
 	/// `HEAD`'s subject and body (amend prefill).
 	HeadMessage,
@@ -145,9 +148,12 @@ pub enum Event {
 	/// Patch text.
 	Patch {
 		/// Which trees.
-		scope: Scope,
+		scope:  Scope,
 		/// The patch, truncated for prompts.
-		text:  String,
+		text:   String,
+		/// The worktree root's `AGENTS.md`, when asked for and present.
+		#[serde(default)]
+		agents: Option<String>,
 	},
 	/// `HEAD`'s message.
 	HeadMessage {

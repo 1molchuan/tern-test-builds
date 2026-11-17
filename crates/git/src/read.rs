@@ -291,6 +291,26 @@ pub fn patch(repo: &Repo, scope: &Scope, max_bytes: usize) -> Result<String, Git
 	patch_path(repo, scope, None, max_bytes)
 }
 
+/// The first `max_bytes` of the worktree root's `AGENTS.md` (lossy UTF-8);
+/// `None` when it is absent, unreadable or blank.
+pub fn agents_md(repo: &Repo, max_bytes: usize) -> Option<String> {
+	use std::io::Read as _;
+
+	let path = repo.abs("AGENTS.md");
+	let mut bytes = Vec::new();
+	let read = fs::File::open(&path).and_then(|file| {
+		file
+			.take(u64::try_from(max_bytes).unwrap_or(u64::MAX))
+			.read_to_end(&mut bytes)
+	});
+	if let Err(error) = read {
+		tracing::debug!(path = %path.display(), %error, "no AGENTS.md for the prompt");
+		return None;
+	}
+	let text = String::from_utf8_lossy(&bytes).into_owned();
+	(!text.trim().is_empty()).then_some(text)
+}
+
 /// Unified patch text of a scope, optionally restricted to one literal path.
 pub fn patch_path(
 	repo: &Repo,

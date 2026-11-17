@@ -748,10 +748,18 @@ fn mount_ai(app: &mut Tern, id: u64, parent: NodeId, ai: &AiPanel, head: bool) {
 		AiAsk::Explain => "Explanation",
 		AiAsk::Recompose | AiAsk::Compose => "Suggested message",
 	};
+	let explanation = match &ai.state {
+		AiState::Text(text) => Some(text.clone()),
+		_ => None,
+	};
 	let r = ui!(&mut app.ui, parent =>
 		<section class="ki-sec ki-ai">
 			<div class="ki-ai-head">
 				<i:sparkle/><span class="ttl">{title}</span>
+				if let Some(text) = explanation {
+					<button class="ki-mini" title="Copy explanation as Markdown" aria-label="Copy explanation"
+						on:click={move |app: &mut Tern, _| menus::copy(app, &text)}><i:copy/></button>
+				}
 				<button class="ki-mini" title="Dismiss" aria-label="Dismiss" on:click={move |app: &mut Tern, _| {
 					git::with_repo(app, id, |repo, _| repo.dismiss_ai());
 					app.render();

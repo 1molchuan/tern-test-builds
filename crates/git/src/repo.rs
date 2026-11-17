@@ -390,6 +390,17 @@ pub enum AiState {
 	Failed(String),
 }
 
+/// A patch the AI asked for, as [`RepoSession::poll`] hands it on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiPatch {
+	/// Which trees.
+	pub scope:  Scope,
+	/// The patch, truncated for prompts.
+	pub text:   String,
+	/// The worktree root's `AGENTS.md` (Explain only, when present).
+	pub agents: Option<String>,
+}
+
 /// An operation in flight.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pending {
@@ -672,7 +683,7 @@ impl RepoSession {
 
 	/// Applies every queued worker event; returns the patches the AI asked
 	/// for, which the session forwards to the provider.
-	pub fn poll(&mut self, notes: &mut Notes, quiet: Quiet) -> Vec<(Scope, String)> {
+	pub fn poll(&mut self, notes: &mut Notes, quiet: Quiet) -> Vec<AiPatch> {
 		let mut patches = Vec::new();
 		for (ticket, event) in self.worker.drain() {
 			if let Some(patch) = self.apply(ticket, event, notes, quiet) {
@@ -689,7 +700,7 @@ impl RepoSession {
 		event: Event,
 		notes: &mut Notes,
 		quiet: Quiet,
-	) -> Option<(Scope, String)> {
+	) -> Option<AiPatch> {
 		let _span = tracing::trace_span!("repo_event", ticket).entered();
 		match event {
 			Event::Snapshot(snap) => {
@@ -783,11 +794,11 @@ impl RepoSession {
 					self.pick_history(&id);
 				}
 			},
-			Event::Patch { scope, text } => {
+			Event::Patch { scope, text, agents } => {
 				if ticket != self.tickets.patch {
 					return None;
 				}
-				return Some((scope, text));
+				return Some(AiPatch { scope, text, agents });
 			},
 			Event::HeadMessage { subject, body } => {
 				if ticket != self.tickets.head {
@@ -935,7 +946,9 @@ impl RepoSession {
 						self.load_prefs();
 					},
 					Op::StageAll if std::mem::take(&mut self.compose_after_stage) => {
-						self.tickets.patch = self.worker.submit(Job::Patch { scope: Scope::Staged });
+						self.tickets.patch = self
+							.worker
+							.submit(Job::Patch { scope: Scope::Staged, agents: false });
 					},
 					_ => {},
 				}
@@ -1844,7 +1857,12 @@ impl RepoSession {
 			AiAsk::Explain
 		};
 		self.ai = Some(AiPanel { task, commit: Some(id.clone()), state: AiState::Loading });
-		self.tickets.patch = self.worker.submit(Job::Patch { scope: Scope::Commit(id) });
+		// Only Explain reads the project's AGENTS.md; a message rewrite stays on
+		// the patch.
+		let agents = task == AiAsk::Explain;
+		self.tickets.patch = self
+			.worker
+			.submit(Job::Patch { scope: Scope::Commit(id), agents });
 		self.touch();
 		true
 	}
@@ -1863,7 +1881,9 @@ impl RepoSession {
 		}
 		self.ai = Some(AiPanel { task: AiAsk::Compose, commit: None, state: AiState::Loading });
 		if staged {
-			self.tickets.patch = self.worker.submit(Job::Patch { scope: Scope::Staged });
+			self.tickets.patch = self
+				.worker
+				.submit(Job::Patch { scope: Scope::Staged, agents: false });
 		} else {
 			self.compose_after_stage = true;
 			self.run(Op::StageAll, notes);

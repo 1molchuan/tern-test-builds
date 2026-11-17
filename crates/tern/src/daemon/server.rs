@@ -6836,7 +6836,11 @@ done
 		};
 		let patch = |text: &str| GitReply::Event {
 			ticket: 7,
-			event:  GitEvent::Patch { scope: stencil_git::model::Scope::Staged, text: text.into() },
+			event:  GitEvent::Patch {
+				scope:  stencil_git::model::Scope::Staged,
+				text:   text.into(),
+				agents: None,
+			},
 		};
 		let small = git_json(1, &patch("x"), 1024).expect("sent");
 		assert!(matches!(decode(&small), (7, GitEvent::Patch { .. })));

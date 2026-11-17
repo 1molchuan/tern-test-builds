@@ -39,7 +39,7 @@ use crate::{
 	model::{PullMode, Scope, Whitespace},
 	notes::{Level, Notes},
 	ops::Op,
-	repo::{AiAsk, AiState, Quiet, RepoSession},
+	repo::{AiAsk, AiPatch, AiState, Quiet, RepoSession},
 	settings::GitSettings,
 	worker::Engine,
 };
@@ -1014,8 +1014,8 @@ impl Repos {
 				Some(Err(why)) => Err(why.as_str()),
 				None => Err(NO_AI_HERE),
 			};
-			for (scope, patch) in repo.poll(&mut self.notes, quiet) {
-				let Some(task) = ai_task(repo, &scope, patch) else {
+			for patch in repo.poll(&mut self.notes, quiet) {
+				let Some(task) = ai_task(repo, patch) else {
 					continue;
 				};
 				match gateway {
@@ -1056,8 +1056,10 @@ fn ai_state(event: AiEvent) -> AiState {
 }
 
 /// The AI request for a patch the repository asked for: the selected
-/// commit's message plus its patch, or the staged patch.
-fn ai_task(repo: &RepoSession, scope: &Scope, patch: String) -> Option<AiTask> {
+/// commit's message plus its patch (and, to explain it, the project's
+/// `AGENTS.md`), or the staged patch.
+fn ai_task(repo: &RepoSession, patch: AiPatch) -> Option<AiTask> {
+	let AiPatch { scope, text: patch, agents } = patch;
 	let ai = repo.ai.as_ref()?;
 	let message = |id: &str| {
 		repo.detail.as_ref().filter(|d| d.id == id).map_or_else(
@@ -1073,10 +1075,10 @@ fn ai_task(repo: &RepoSession, scope: &Scope, patch: String) -> Option<AiTask> {
 			|d| (d.subject.clone(), d.body.clone()),
 		)
 	};
-	match (ai.task, scope) {
+	match (ai.task, &scope) {
 		(AiAsk::Explain, Scope::Commit(id)) => {
 			let (subject, body) = message(id);
-			Some(AiTask::Explain { subject, body, patch })
+			Some(AiTask::Explain { subject, body, patch, agents })
 		},
 		(AiAsk::Recompose, Scope::Commit(id)) => {
 			let (subject, body) = message(id);

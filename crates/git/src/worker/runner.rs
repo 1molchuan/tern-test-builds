@@ -16,7 +16,7 @@ use stencil_thread::{Builder, Qos};
 
 use super::{Engine, Event, Job, Peeked};
 use crate::{
-	Repo, ai_stage, asset, cache, diff, model::DiffRequest, ops, ovnfs, read, redact, stream,
+	Repo, ai, ai_stage, asset, cache, diff, model::DiffRequest, ops, ovnfs, read, redact, stream,
 };
 
 /// Commits in a file's history.
@@ -286,8 +286,14 @@ impl Runner {
 			Job::FileHistory { path } => read::file_history(repo, &path, FILE_HISTORY_LIMIT)
 				.map(|commits| Event::FileHistory { path, commits })
 				.map_err(|error| ("file history", error)),
-			Job::Patch { scope } => read::patch(repo, &scope, PATCH_BYTES)
-				.map(|text| Event::Patch { scope, text })
+			Job::Patch { scope, agents } => read::patch(repo, &scope, PATCH_BYTES)
+				.map(|text| {
+					// One byte over the prompt's limit, so the prompt marks the cut.
+					let agents = agents
+						.then(|| read::agents_md(repo, ai::MAX_AGENTS_MD + 1))
+						.flatten();
+					Event::Patch { scope, text, agents }
+				})
 				.map_err(|error| ("patch", error)),
 			Job::HeadMessage => read::head_message(repo)
 				.map(|(subject, body)| Event::HeadMessage { subject, body })

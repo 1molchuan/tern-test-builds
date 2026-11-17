@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Explain with AI takes the project's AGENTS.md into account, and a Copy button copies the whole explanation
 - Widget bar meters keep their width as their values change, so the bar no longer jumps when a number grows a digit
 
 #### Remote
