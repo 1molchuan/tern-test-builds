@@ -50,6 +50,10 @@ versions (`src/changelog.rs`).
 - Start at login works: the autostart entry is valid again, and a broken one is repaired the next time Tern starts
 - Clicking Open on a notification brings Tern forward again, and notifications no longer leave `notify-send` and `gdbus` processes running after Tern closes
 
+#### Windows
+
+- Video and audio previews in files and chats play when ABKit is installed, instead of saying the page can't show the file
+
 #### iOS & Android
 
 - Saved hosts can be forgotten even when not connected (swipe or long press), and a host refused because its key changed offers Trust new key…, showing the new fingerprint first

@@ -17,7 +17,9 @@
 //! gone with the slot ([`WebDocument::unembed_web`], or removing the
 //! element). A page the app keeps working with while its element does not
 //! show stays live out of sight instead of hiding
-//! ([`WebDocument::set_web_offstage`]).
+//! ([`WebDocument::set_web_offstage`]). A page that plays video or audio
+//! says so ([`WebDocument::set_web_needs`]), for hosts whose engine of
+//! choice cannot.
 //!
 //! What the page reports reaches the element as
 //! [`EventKind::Native`](stencil_ui::EventKind::Native) carrying a
@@ -48,6 +50,7 @@
 
 use std::{ops::Range, rc::Rc};
 
+pub use stencil_platform::WebNeeds;
 use stencil_ui::{
 	Document, Event, HasUi, ImageKey, NativeHole, NativeLayer, NativeView, NodeId, Ui,
 };
@@ -302,6 +305,9 @@ pub struct WebSlot {
 	/// The proxy the page loads through ([`WebDocument::set_web_proxy`];
 	/// `None`: directly).
 	pub proxy:     Option<WebProxy>,
+	/// What the page needs of the engine that draws it
+	/// ([`WebDocument::set_web_needs`]).
+	pub needs:     WebNeeds,
 	/// The page zoom asked for ([`WebDocument::set_web_page_zoom`]; 1:
 	/// none).
 	pub page_zoom: f32,
@@ -344,6 +350,7 @@ impl WebSlot {
 			focused: false,
 			profile: WebProfile::Default,
 			proxy: None,
+			needs: WebNeeds::Basic,
 			page_zoom: 1.0,
 			isolated: false,
 			escapes: false,
@@ -424,6 +431,13 @@ pub trait WebDocument {
 	/// web view made already another way is made again this way: it loads
 	/// the slot's address afresh, its history gone.
 	fn set_web_proxy(&mut self, node: NodeId, proxy: Option<&WebProxy>);
+
+	/// Says what element `node`'s page needs of the engine that draws it
+	/// (video and audio playback, which Windows' WPE WebKit build lacks, so
+	/// such a page is `WebView2`'s there), giving the element a slot with no
+	/// address yet when it has none. A web view made already for other needs
+	/// is made again: it loads the slot's address afresh, its history gone.
+	fn set_web_needs(&mut self, node: NodeId, needs: WebNeeds);
 
 	/// Erases every cookie, storage and cache entry of the store `profile`
 	/// names: the driver asks the host at its next sync ([`Private`] is
@@ -560,6 +574,12 @@ impl WebDocument for Document {
 			&& slot.proxy.as_ref() != proxy
 		{
 			slot.proxy = proxy.cloned();
+		}
+	}
+
+	fn set_web_needs(&mut self, node: NodeId, needs: WebNeeds) {
+		if let Some(slot) = slot_or_new(self, node) {
+			slot.needs = needs;
 		}
 	}
 

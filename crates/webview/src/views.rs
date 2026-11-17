@@ -32,7 +32,7 @@ use stencil_ui::{
 	css::{Keyword, Property},
 };
 
-use crate::{WebDocument, WebLayer, WebProfile, WebProxy, convert, slot};
+use crate::{WebDocument, WebLayer, WebNeeds, WebProfile, WebProxy, convert, slot};
 
 /// How often a stand-in still is refreshed while a page shows as one (ms):
 /// a transformed or translucent page on a host that cannot show it so. A
@@ -162,6 +162,8 @@ struct Live {
 	profile:  WebProfile,
 	/// The proxy it loads through (its slot's when it was made).
 	proxy:    Option<WebProxy>,
+	/// What its page needs of the engine (its slot's when it was made).
+	needs:    WebNeeds,
 	/// Whether it shows (as pushed).
 	shown:    bool,
 	/// Its look as pushed (meaningful once it showed).
@@ -250,10 +252,15 @@ impl Views {
 		let mut stood_in = Vec::new();
 		self.live.retain(|live| {
 			let slot = slots.web_slot(live.node);
-			let kept = slot.is_some_and(|s| s.profile == live.profile && s.proxy == live.proxy);
+			let kept = slot.is_some_and(|s| {
+				s.profile == live.profile && s.proxy == live.proxy && s.needs == live.needs
+			});
 			if !kept {
 				if slot.is_some() {
-					tracing::debug!(id = live.id.0, "remaking a web view in another store or route");
+					tracing::debug!(
+						id = live.id.0,
+						"remaking a web view in another store or route, or for other needs"
+					);
 					if live.stand_in.is_some() {
 						stood_in.push(live.node);
 					}
@@ -323,11 +330,12 @@ impl Views {
 					};
 					let store = convert::host_web_store(&slot.profile);
 					let proxy = slot.proxy.as_ref().map(convert::host_web_proxy);
-					let id = host.create_webview(&slot.url, host_rect(rect), store, proxy);
+					let id = host.create_webview(&slot.url, host_rect(rect), store, proxy, slot.needs);
 					tracing::debug!(
 						id = id.0,
 						store = store.kind(),
 						proxied = proxy.is_some(),
+						needs = ?slot.needs,
 						"created a web view"
 					);
 					host.set_webview_visible(id, false);
@@ -366,6 +374,7 @@ impl Views {
 						id,
 						profile: slot.profile.clone(),
 						proxy: slot.proxy.clone(),
+						needs: slot.needs,
 						shown: false,
 						next: look.clone(),
 						look,

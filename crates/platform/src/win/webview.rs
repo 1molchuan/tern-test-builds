@@ -51,7 +51,7 @@
 use std::{
 	cell::{Cell, RefCell},
 	rc::{Rc, Weak},
-	sync::Arc,
+	sync::{Arc, LazyLock},
 };
 
 use stencil_thread::{Qos, pool};
@@ -70,9 +70,9 @@ use webview2_com::{
 		COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED,
 		COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
 		COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, CreateCoreWebView2EnvironmentWithOptions,
-		ICoreWebView2, ICoreWebView2_2, ICoreWebView2Controller, ICoreWebView2Environment,
-		ICoreWebView2EnvironmentOptions, ICoreWebView2NavigationCompletedEventArgs2,
-		ICoreWebView2ProcessFailedEventArgs2,
+		GetAvailableCoreWebView2BrowserVersionString, ICoreWebView2, ICoreWebView2_2,
+		ICoreWebView2Controller, ICoreWebView2Environment, ICoreWebView2EnvironmentOptions,
+		ICoreWebView2NavigationCompletedEventArgs2, ICoreWebView2ProcessFailedEventArgs2,
 	},
 	NavigationCompletedEventHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler,
 	ProcessFailedEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler,
@@ -911,6 +911,34 @@ pub(super) fn report(shared: &Weak<Shared>, id: WebViewId, event: WebViewEvent) 
 		let _callback = web_callback();
 		shared.dispatch(Event::WebView { id, event });
 	}
+}
+
+/// Whether the `WebView2` runtime is installed (an evergreen one, as
+/// [`start_environment`] uses), asked once per process.
+pub fn installed() -> bool {
+	static INSTALLED: LazyLock<bool> = LazyLock::new(|| {
+		let mut version = PWSTR::null();
+		// SAFETY: a query writing a string it allocates (or null, with no
+		// runtime) to `version`, which `take_pwstr` frees.
+		let asked =
+			unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &raw mut version) };
+		let version = take_pwstr(version);
+		match asked {
+			Ok(()) if !version.is_empty() => {
+				tracing::debug!(version = %version, "WebView2 is installed");
+				true
+			},
+			Ok(()) => {
+				tracing::debug!("WebView2 is not installed");
+				false
+			},
+			Err(error) => {
+				tracing::debug!(error = %error, "WebView2 is not installed");
+				false
+			},
+		}
+	});
+	*INSTALLED
 }
 
 /// Starts creating the window's environment; every web view waiting then

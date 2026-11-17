@@ -14,7 +14,8 @@
 //! windows) and its library loads, else `WebView2`'s. A failed page opens
 //! again there, or its view moves to `WebView2` ([`Views::recover`]); new
 //! ones start there ([`current`]). With `STENCIL_WEBKIT=wpe` the engine
-//! runs in this process.
+//! runs in this process. Its Windows build plays no video or audio, so a
+//! page that does is `WebView2`'s while that is installed ([`draws`]).
 //!
 //! A page renders in its web process, which draws into its page window
 //! where it can and else hands each frame over as shared memory. The page
@@ -92,7 +93,7 @@ use super::{
 use crate::webengine::drive;
 use crate::{
 	ClipboardData, Cursor, EditCommand, Point64, PointerButton, Rect64, WebInspector, WebNav,
-	WebProxy, WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
+	WebNeeds, WebProxy, WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
 	webengine::{
 		self, Clipboard, Effects, Eraser, KeptProxy, KeptStore, Web,
 		agent::{self, Verdict},
@@ -168,6 +169,14 @@ fn current() -> Drawn {
 /// than `WebView2` ([`current`]).
 pub fn enabled() -> bool {
 	current() != Drawn::System
+}
+
+/// Whether this process draws a new web view whose page needs `needs` with
+/// WPE WebKit ([`enabled`]): not one playing video or audio, which the
+/// engine built for Windows cannot (it has no media backend), while
+/// `WebView2` is installed to play it ([`super::webview::installed`]).
+pub fn draws(needs: WebNeeds) -> bool {
+	enabled() && (needs != WebNeeds::Media || !super::webview::installed())
 }
 
 /// Whether the engine [`enabled`] loads pages through a [`WebProxy`]: the

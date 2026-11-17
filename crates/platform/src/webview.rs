@@ -206,6 +206,21 @@ pub fn webview_proxies() -> bool {
 	}
 }
 
+/// What a web view's page needs of the engine that draws it
+/// ([`Host::create_webview`](crate::Host::create_webview)).
+///
+/// Windows honors it: its WPE WebKit build has no media backend, so a page
+/// that plays video or audio gets `WebView2` where it is installed. The
+/// other hosts' engines serve every page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WebNeeds {
+	/// Only what any page needs.
+	#[default]
+	Basic,
+	/// Video and audio playback (a media file's player).
+	Media,
+}
+
 /// A history or loading command for a web view
 /// ([`Host::webview_go`](crate::Host::webview_go)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

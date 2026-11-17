@@ -371,7 +371,8 @@ impl Host {
 	/// and the address asked for, and sites refusing to be framed show the
 	/// browser's refusal. Every frame keeps its data in the browser's store
 	/// for its site (`store` is not honored) and loads through the
-	/// browser's network (nor is `proxy`).
+	/// browser's network (nor is `proxy`); the browser serves every page
+	/// (`needs` changes nothing).
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
@@ -379,6 +380,7 @@ impl Host {
 		rect: Rect,
 		_store: crate::WebStore<'_>,
 		_proxy: Option<crate::WebProxy<'_>>,
+		_needs: crate::WebNeeds,
 	) -> WebViewId {
 		webview::create(&self.shared, url, Rect64::from(rect))
 	}

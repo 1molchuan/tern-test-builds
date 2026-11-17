@@ -5,7 +5,9 @@
 //! `loadFileURL:allowingReadAccessToURL:` scoped to that one file (nothing
 //! beside it is readable to the page), and `WebView2` on Windows serves the
 //! file from a private origin that answers for that one file only; the engines'
-//! built-in PDF viewer and media controls do the rest.
+//! built-in PDF viewer and media controls do the rest. Video and audio ask for
+//! an engine that plays them ([`WebNeeds::Media`]): on Windows, where WPE
+//! WebKit's build plays none, they are `WebView2`'s.
 //!
 //! Where there is no web view (Linux reports a failure, the web client and
 //! headless runs have no local file to hand over) or the engine cannot open
@@ -24,7 +26,7 @@
 use std::path::Path;
 
 use stencil_ui::{NodeId, TimerId, Ui, ui};
-use stencil_webview::{WebDocument as _, WebEvent, WebNav};
+use stencil_webview::{WebDocument as _, WebEvent, WebNav, WebNeeds};
 
 use crate::{EditorHost, MediaMut};
 
@@ -37,6 +39,19 @@ fn with<A: EditorHost, R>(
 	let MediaMut { ui, view } = app.media(id)?;
 	let external = view.external_mut()?;
 	Some(f(ui, external))
+}
+
+/// What a page showing the file at `path` needs: playback, but for a PDF
+/// (the engine's reader).
+fn needs(path: &Path) -> WebNeeds {
+	if path
+		.extension()
+		.is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+	{
+		WebNeeds::Basic
+	} else {
+		WebNeeds::Media
+	}
 }
 
 /// When the file is tried again after the page's web process ended
@@ -64,6 +79,8 @@ pub struct ExternalView {
 	failed:      Option<String>,
 	/// The `file:` URL last handed to the engine.
 	url:         Option<String>,
+	/// What the page showing it needs ([`needs`]).
+	needs:       WebNeeds,
 	/// Tries since the page's web process last ended ([`RETRIES`]).
 	retries:     usize,
 	/// The next try's timer.
@@ -96,6 +113,7 @@ impl ExternalView {
 			changed: false,
 			failed: None,
 			url: None,
+			needs: WebNeeds::Basic,
 			retries: 0,
 			retry: None,
 		}
@@ -125,8 +143,11 @@ impl ExternalView {
 	) {
 		ui.set_attr(self.page, "aria-label", name.to_owned());
 		tracing::trace!(name, local = local.is_some(), "external view shown");
-		if let Some(url) = local.and_then(stencil_os::path::file_url) {
+		if let Some(path) = local
+			&& let Some(url) = stencil_os::path::file_url(path)
+		{
 			self.failed = None;
+			self.needs = needs(path);
 			let same = ui.web_slot(self.page).is_some_and(|s| s.url == url);
 			if self.url.as_deref() != Some(url.as_str()) {
 				self.retries = 0;
@@ -139,6 +160,7 @@ impl ExternalView {
 				ui.add_class(self.root, "loading");
 			}
 			self.set_unavailable(None);
+			ui.set_web_needs(self.page, self.needs);
 			ui.embed_web(self.page, &url);
 			self.url = Some(url);
 		} else {
@@ -155,6 +177,7 @@ impl ExternalView {
 			self.loaded = false;
 			ui.add_class(self.root, "loading");
 			self.set_unavailable(None);
+			ui.set_web_needs(self.page, self.needs);
 			ui.embed_web(self.page, &url);
 			// The file view swaps its card out on the next frame.
 			let now = ui.now;

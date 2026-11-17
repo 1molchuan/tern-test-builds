@@ -469,9 +469,9 @@ pub use webcall::{
 };
 #[cfg(feature = "webview")]
 pub use webview::{
-	UserAgent, WebContextMenu, WebInspector, WebNav, WebProxy, WebStore, WebViewEvent, WebViewHole,
-	WebViewId, WebViewLook, WebViewPolicy, WebViewSnapshot, set_webview_policy, webview_policy,
-	webview_proxies,
+	UserAgent, WebContextMenu, WebInspector, WebNav, WebNeeds, WebProxy, WebStore, WebViewEvent,
+	WebViewHole, WebViewId, WebViewLook, WebViewPolicy, WebViewSnapshot, set_webview_policy,
+	webview_policy, webview_proxies,
 };
 #[cfg(windows)]
 pub use win::{Host, Proxy, Window};

@@ -875,7 +875,8 @@ impl Host {
 	/// [`WebViewEvent::Failed`](crate::WebViewEvent::Failed) and shows
 	/// nothing more until reloaded or navigated. With a `proxy` the page
 	/// loads through it, in a store of the proxy's realm beside `store`
-	/// (the engine's network proxy settings, set on that store).
+	/// (the engine's network proxy settings, set on that store). Either
+	/// engine serves every page (`needs` changes nothing).
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
@@ -883,6 +884,7 @@ impl Host {
 		rect: Rect,
 		store: crate::WebStore<'_>,
 		proxy: Option<crate::WebProxy<'_>>,
+		_needs: crate::WebNeeds,
 	) -> WebViewId {
 		self
 			.win

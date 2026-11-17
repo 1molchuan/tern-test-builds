@@ -851,6 +851,7 @@ impl Host {
 		_rect: Rect,
 		_store: crate::WebStore<'_>,
 		_proxy: Option<crate::WebProxy<'_>>,
+		_needs: crate::WebNeeds,
 	) -> WebViewId {
 		WebViewId::next()
 	}

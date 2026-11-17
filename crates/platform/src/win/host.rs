@@ -863,6 +863,9 @@ impl Host {
 	/// both); any other value keeps `WebView2`. A web view whose page WPE
 	/// WebKit cannot serve (no engine loads, ABKit was given up) becomes a
 	/// `WebView2` one after all ([`recover_webview`](Self::recover_webview)).
+	/// A page that plays video or audio (`needs`) is `WebView2`'s while its
+	/// runtime is installed: the WPE WebKit build for Windows plays none
+	/// ([`wpe::draws`]).
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
@@ -870,9 +873,10 @@ impl Host {
 		rect: Rect,
 		store: crate::WebStore<'_>,
 		proxy: Option<crate::WebProxy<'_>>,
+		needs: crate::WebNeeds,
 	) -> WebViewId {
 		let id = WebViewId::next();
-		if wpe::enabled() {
+		if wpe::draws(needs) {
 			self
 				.shared
 				.wpe

@@ -1122,7 +1122,8 @@ impl Host {
 	/// directories of the app's own as on Linux; any other value keeps
 	/// `WKWebView`. A web view whose page WPE WebKit cannot serve (no engine
 	/// loads, ABKit was given up) becomes a `WKWebView` after all
-	/// ([`recover_webview`](Self::recover_webview)).
+	/// ([`recover_webview`](Self::recover_webview)). Either engine serves
+	/// every page (`needs` changes nothing).
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
 		&mut self,
@@ -1130,6 +1131,7 @@ impl Host {
 		rect: Rect,
 		store: crate::WebStore<'_>,
 		proxy: Option<crate::WebProxy<'_>>,
+		_needs: crate::WebNeeds,
 	) -> WebViewId {
 		let id = WebViewId::next();
 		if wpe::enabled() {
