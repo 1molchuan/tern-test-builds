@@ -88,8 +88,9 @@ fn voice(app: &mut Tern) {
 		app,
 		sec,
 		"Voice",
-		"The realtime voice the microphone talks to (arbor, breeze, cove, ember, juniper, maple, \
-		 sol, spruce, vale). Empty uses omp's. Voice needs omp signed in to ChatGPT (Codex).",
+		"The realtime voice the microphone talks to (on Codex: arbor, breeze, cove, ember, juniper, \
+		 maple, sol, spruce, vale). Empty uses omp's. Voice needs omp signed in to ChatGPT (Codex), \
+		 or omp's live.endpoint set to your own realtime server.",
 		"omp's voice",
 		|s| s.carly.voice.clone(),
 		|s, v| v.trim().clone_into(&mut s.carly.voice),
