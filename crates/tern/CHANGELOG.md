@@ -21,6 +21,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- The Git panel shows your keyboard's shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+B on Linux and Windows) instead of macOS ones, and follows your key bindings
+
 #### macOS
 
 - Option+7 types `|` on German and other non-U.S. layouts (and Option+5, 6, 8 and 9 type brackets and braces) instead of switching tabs

@@ -35,6 +35,7 @@ use super::files::Sheet;
 use crate::view::{
 	Tern,
 	git::{self, fmt, menus},
+	keymap,
 	touch::{self, Haptic},
 };
 
@@ -496,9 +497,9 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 				</button>
 				<span class="grow"/>
 				<div class="ki-split">
-					<button ref=commit class="btn sm ki-commit" title="Commit  ⌘⏎ · Commit and push  ⇧⌘⏎"
+					<button ref=commit class="btn sm ki-commit" title={commit_title()}
 						on:click={move |app: &mut Tern, _| commit(app, sheet, false)}>
-						<span class="ki-spin"/><span ref=label>"Commit"</span><span class="kbd">"⌘⏎"</span>
+						<span class="ki-spin"/><span ref=label>"Commit"</span><span class="kbd">{keymap::chord_label("cmd+enter")}</span>
 					</button>
 					<button ref=chev class="btn sm ki-chev" title="Commit options" aria-label="Commit options"
 						on:click={move |app: &mut Tern, ev| options(app, sheet, ev.current)}><i:chev/></button>
@@ -613,6 +614,14 @@ fn mount_pill(app: &mut Tern, sheet: Sheet, root: NodeId) -> Pill {
 	.root;
 	ui.insert_before(root, top, first);
 	Pill { staged: r.staged, amend: r.amend, text: p.text, go: p.go, label: p.label }
+}
+
+/// The commit button's title: its field keys ([`key`]) for the keyboard in
+/// effect.
+fn commit_title() -> String {
+	let commit = keymap::chord_label("cmd+enter");
+	let push = keymap::chord_label("shift+cmd+enter");
+	format!("Commit  {commit} · Commit and push  {push}")
 }
 
 /// Field keys of `sheet`'s composer: ⌘⏎ commits (⇧ also pushes); Enter in

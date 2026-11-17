@@ -1167,6 +1167,27 @@ pub fn parts(app: &mut Tern, id: u64) -> Option<Parts<'_>> {
 	Some(Parts { ui, view, repo, notes, settings, git, theme: *theme })
 }
 
+/// `title` followed by the keys that run git key `key` as the keymap in
+/// effect labels them (`Undo  ⌘Z`, `Undo  Ctrl+Z`); just `title` when none.
+pub fn titled(title: &str, key: super::keymap::GitKey) -> String {
+	keyed(title, &super::keymap::shown_label(&super::keymap::Action::Git(key)))
+}
+
+/// `title` followed by a view's own fixed chord `spelled` as keybinds spell
+/// it (`cmd+f`), labelled for the keyboard in effect.
+pub fn spelled(title: &str, spelled: &str) -> String {
+	keyed(title, &super::keymap::chord_label(spelled))
+}
+
+/// `title` and `keys` two spaces apart; just `title` when `keys` is empty.
+fn keyed(title: &str, keys: &str) -> String {
+	if keys.is_empty() {
+		title.to_owned()
+	} else {
+		format!("{title}  {keys}")
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use std::process::Command;

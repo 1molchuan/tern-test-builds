@@ -616,9 +616,9 @@ pub fn mount(app: &mut Tern, id: u64) {
 					}}
 					on:keydown={move |app: &mut Tern, ev| search_key(app, id, ev)}/>
 				<span ref=count class="kg-count"/>
-				<button class="icon-btn" title="Previous match  ⇧⏎" aria-label="Previous match"
+				<button class="icon-btn" title={super::spelled("Previous match", "shift+enter")} aria-label="Previous match"
 					on:click={move |app: &mut Tern, _| step_search(app, id, -1)}><i:chev-up/></button>
-				<button class="icon-btn" title="Next match  ⏎" aria-label="Next match"
+				<button class="icon-btn" title={super::spelled("Next match", "enter")} aria-label="Next match"
 					on:click={move |app: &mut Tern, _| step_search(app, id, 1)}><i:chev/></button>
 				<button class="icon-btn" title="Close  esc" aria-label="Close search"
 					on:click={move |app: &mut Tern, _| close_search(app, id)}><i:x/></button>

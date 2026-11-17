@@ -320,22 +320,28 @@ fn tools(app: &mut Tern, id: u64, tools: NodeId, g: NodeId, next: &HeadKey) {
 	};
 	ui!(ui, g =>
 		<span class="kd-w">
-			<button class="icon-btn" title="Previous change (rolls into the previous file)  ⌥↑" aria-label="Previous change"
+			<button class="icon-btn" title={crate::view::git::titled(
+				"Previous change (rolls into the previous file)",
+				crate::view::keymap::GitKey::PrevHunk,
+			)} aria-label="Previous change"
 				on:click={move |app: &mut Tern, _| hunk(app, id, -1)}><i:chev-up/></button>
 			<span class="kd-hn" title="Current change">{label}</span>
-			<button class="icon-btn" title="Next change (rolls into the next file)  ⌥↓" aria-label="Next change"
+			<button class="icon-btn" title={crate::view::git::titled(
+				"Next change (rolls into the next file)",
+				crate::view::keymap::GitKey::NextHunk,
+			)} aria-label="Next change"
 				on:click={move |app: &mut Tern, _| hunk(app, id, 1)}><i:chev/></button>
 		</span>
 	);
-	let (find_title, find_label) = if next.mode == OpenMode::File {
-		("Find in file  ⌘F", "Find in file")
+	let find_label = if next.mode == OpenMode::File {
+		"Find in file"
 	} else {
-		("Find in diff  ⌘F", "Find in diff")
+		"Find in diff"
 	};
 	ui!(ui, g =>
 		<span class="kd-w">
 			<span class="kd-sep"/>
-			<button class="icon-btn" title={find_title} aria-label={find_label}
+			<button class="icon-btn" title={crate::view::git::titled(find_label, crate::view::keymap::GitKey::Find)} aria-label={find_label}
 				on:click={move |app: &mut Tern, _| super::open_search(app, id)}><i:search/></button>
 		</span>
 	);

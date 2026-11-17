@@ -701,20 +701,20 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: MenuContext) {
 		items.push(
 			MenuItem::new("Copy")
 				.lead(Icon::Copy)
-				.sub(crate::view::menus::glyphs("⌘C"))
+				.sub(crate::view::menus::spelled("cmd+c"))
 				.on_click(run(ContextCommand::Copy)),
 		);
 	}
 	items.push(
 		MenuItem::new("Select all")
-			.sub(crate::view::menus::glyphs("⌘A"))
+			.sub(crate::view::menus::spelled("cmd+a"))
 			.on_click(run(ContextCommand::SelectAll)),
 	);
 	items.push(MenuItem::separator());
 	items.push(
 		MenuItem::new("Find selection")
 			.lead(Icon::Search)
-			.sub(crate::view::menus::glyphs("⌘E"))
+			.sub(crate::view::menus::spelled("cmd+e"))
 			.on_click(run(ContextCommand::FindSelection)),
 	);
 	crate::view::menus::open_at(app, x, y, items);

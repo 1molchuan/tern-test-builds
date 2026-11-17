@@ -85,13 +85,13 @@ pub fn mount(app: &mut Tern, id: u64) {
 					on:click={move |app: &mut Tern, _| act(app, id, |app, origin| { super::run(app, origin, Op::Push { force: false }); app.render(); })}><i:push/></button>
 			</div>
 			<div class="gb-grp" role="group" aria-label="History">
-				<button ref=undo class="icon-btn gb-tb" aria-label="Undo" title="Undo  ⌘Z"
+				<button ref=undo class="icon-btn gb-tb" aria-label="Undo" title={super::titled("Undo", crate::view::keymap::GitKey::Undo)}
 					on:click={move |app: &mut Tern, _| act(app, id, undo)}><i:undo/></button>
-				<button ref=redo class="icon-btn gb-tb" aria-label="Redo" title="Redo  ⇧⌘Z"
+				<button ref=redo class="icon-btn gb-tb" aria-label="Redo" title={super::titled("Redo", crate::view::keymap::GitKey::Redo)}
 					on:click={move |app: &mut Tern, _| act(app, id, redo)}><i:redo/></button>
 			</div>
 			<div ref=actions class="gb-grp" role="group" aria-label="Actions">
-				<button class="icon-btn gb-tb" aria-label="New branch" title="New branch  ⌘B"
+				<button class="icon-btn gb-tb" aria-label="New branch" title={super::titled("New branch", crate::view::keymap::GitKey::NewBranch)}
 					on:click={move |app: &mut Tern, _| act(app, id, new_branch)}><i:branch/></button>
 				<button class="icon-btn gb-tb" aria-label="Stash changes" title="Stash changes"
 					on:click={move |app: &mut Tern, _| act(app, id, |app, origin| { super::run(app, origin, Op::Stash(None)); app.render(); })}><i:stash/></button>
@@ -278,7 +278,9 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	items.push(
 		MenuItem::new("Create branch…")
 			.lead(Icon::Branch)
-			.sub(crate::view::menus::glyphs("⌘B"))
+			.sub(crate::view::menus::chord(&crate::view::keymap::shown_caps(
+				&crate::view::keymap::Action::Git(crate::view::keymap::GitKey::NewBranch),
+			)))
 			.on_click(move |app: &mut Tern| new_branch(app, &o)),
 	);
 	let o = origin.clone();
