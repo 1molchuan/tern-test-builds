@@ -3,7 +3,10 @@
 //! each login. Desktop settings apps turn one off by writing `Hidden=true`
 //! or `X-GNOME-Autostart-enabled=false` into it.
 
-use std::{fs, io, path::PathBuf};
+use std::{
+	fs, io,
+	path::{Path, PathBuf},
+};
 
 use stencil_sys::user::Env;
 
@@ -27,11 +30,21 @@ fn entry(name: &str, exe: &str, args: &[&str]) -> String {
 		exec.push(' ');
 		exec.push_str(&quoted(arg));
 	}
+	// One line of the entry per source line: rustfmt's `format_strings`
+	// rewraps a longer literal and can split a `\n` into `\` + `n`.
 	format!(
 		"[Desktop Entry]\nType=Application\nName={name}\nExec={exec}\nNoDisplay=true\\
 		 nX-GNOME-Autostart-enabled=true\n"
 	)
 }
+
+/// What builds from October to November 2026 wrote in place of [`entry`]'s
+/// last two lines: `NoDisplay=true\` and a stray
+/// `nX-GNOME-Autostart-enabled=true`.
+const MALFORMED: &str = "NoDisplay=true\\\n\t\t nX-GNOME-Autostart-enabled=true\n";
+
+/// [`entry`]'s last two lines, which [`repair`] puts in place of [`MALFORMED`].
+const REPAIRED: &str = "NoDisplay=true\nX-GNOME-Autostart-enabled=true\n";
 
 /// Whether autostart entry `text` is turned off (`Hidden=true` or
 /// `X-GNOME-Autostart-enabled=false` in its `[Desktop Entry]` group).
@@ -57,10 +70,20 @@ fn turned_off(text: &str) -> bool {
 }
 
 /// `error` doing `what` to `path`, logged.
-fn failed(what: &str, path: &std::path::Path, error: &io::Error) -> AgentError {
+fn failed(what: &str, path: &Path, error: &io::Error) -> AgentError {
 	let message = format!("cannot {what} {}: {error}", path.display());
 	tracing::warn!("{message}");
 	AgentError::Failed(message)
+}
+
+/// Replaces the entry at `path` with `text` through a temporary file.
+fn save(path: &Path, text: &str) -> Result<(), AgentError> {
+	let temporary = path.with_extension("desktop.tmp");
+	fs::write(&temporary, text).map_err(|error| failed("write", &temporary, &error))?;
+	fs::rename(&temporary, path).map_err(|error| {
+		let _ = fs::remove_file(&temporary);
+		failed("write", path, &error)
+	})
 }
 
 /// See [`crate::register_login_agent`].
@@ -73,12 +96,7 @@ pub fn register(agent: &Agent) -> Result<(), AgentError> {
 	if let Some(dir) = path.parent() {
 		fs::create_dir_all(dir).map_err(|error| failed("create", dir, &error))?;
 	}
-	let temporary = path.with_extension("desktop.tmp");
-	fs::write(&temporary, text).map_err(|error| failed("write", &temporary, &error))?;
-	fs::rename(&temporary, &path).map_err(|error| {
-		let _ = fs::remove_file(&temporary);
-		failed("write", &path, &error)
-	})?;
+	save(&path, &text)?;
 	tracing::info!(path = %path.display(), "autostart entry written");
 	Ok(())
 }
@@ -94,6 +112,22 @@ pub fn unregister(agent: &Agent) -> Result<(), AgentError> {
 		Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
 		Err(error) => Err(failed("remove", &path, &error)),
 	}
+}
+
+/// See [`crate::repair_login_agent`].
+pub fn repair(agent: &Agent) -> Result<bool, AgentError> {
+	let path = entry_path(agent)?;
+	let text = match fs::read_to_string(&path) {
+		Ok(text) => text,
+		Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+		Err(error) => return Err(failed("read", &path, &error)),
+	};
+	if !text.contains(MALFORMED) || turned_off(&text) {
+		return Ok(false);
+	}
+	save(&path, &text.replace(MALFORMED, REPAIRED))?;
+	tracing::info!(path = %path.display(), "malformed autostart entry repaired");
+	Ok(true)
 }
 
 /// See [`crate::login_agent_registered`].
@@ -126,5 +160,14 @@ mod tests {
 		assert!(turned_off(&format!("{on}Hidden=true\n")));
 		assert!(turned_off(&on.replace("enabled=true", "enabled=false")));
 		assert!(!turned_off(&format!("{on}[Desktop Action x]\nHidden=true\n")));
+	}
+
+	#[test]
+	fn malformed_entries_repair_to_what_is_written_now() {
+		let now = entry("Example", "/bin/example", &[]);
+		assert!(now.ends_with(REPAIRED));
+		let malformed = now.replace(REPAIRED, MALFORMED);
+		assert!(!turned_off(&malformed));
+		assert_eq!(malformed.replace(MALFORMED, REPAIRED), now);
 	}
 }

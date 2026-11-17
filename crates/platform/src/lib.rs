@@ -388,6 +388,8 @@ pub use accelerator::{AccelMods, Accelerator, AcceleratorError};
 /// The accessibility tree vocabulary of [`Host::update_accessibility`] and
 /// [`Event::AccessibilityAction`].
 pub use accesskit;
+#[cfg(target_os = "linux")]
+pub use agent::repair_login_agent;
 pub use agent::{
 	Agent, AgentError, agent_process, login_agent_registered, register_login_agent, start_agent,
 	unregister_login_agent,

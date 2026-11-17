@@ -1147,6 +1147,13 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 			) {
 		tracing::warn!(error = %error, "cannot ask for local network access");
 	}
+	// Builds from October to November 2026 wrote Start at login's autostart
+	// entry malformed; each daemon repairs it in place. A failure is logged
+	// where it happens, and without a config directory there is none.
+	#[cfg(target_os = "linux")]
+	if process {
+		let _ = stencil_platform::repair_login_agent(&crate::daemon::LOGIN);
+	}
 	#[cfg(unix)]
 	let held = process.then(|| transport::descriptors(&claim, &listener));
 	let (wakeup, notes) = channel()?;

@@ -21,6 +21,10 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+#### Linux
+
+- Start at login works: the autostart entry is valid again, and a broken one is repaired the next time Tern starts
+
 #### iOS & Android
 
 - A flick scrolls a terminal or a chat on every frame: on a 120 Hz screen it moved on every other one

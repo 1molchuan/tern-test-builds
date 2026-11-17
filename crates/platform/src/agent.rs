@@ -219,6 +219,19 @@ pub fn unregister_login_agent(agent: &Agent) -> Result<(), AgentError> {
 	}
 }
 
+/// Repairs `agent`'s autostart entry where a build from October to
+/// November 2026 wrote it malformed (`NoDisplay=true\`), unless the user
+/// turned it off; whether it did. Leaves its command and any other line
+/// as they are.
+///
+/// # Errors
+/// [`AgentError::Unavailable`] without a config directory,
+/// [`AgentError::Failed`] when the entry cannot be read or written.
+#[cfg(target_os = "linux")]
+pub fn repair_login_agent(agent: &Agent) -> Result<bool, AgentError> {
+	crate::linux::agent::repair(agent)
+}
+
 /// Has Explorer run `program` with `args` at each login: a login agent
 /// whose command is known only at run time.
 ///
