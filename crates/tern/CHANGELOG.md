@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - The Git panel shows your keyboard's shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+B on Linux and Windows) instead of macOS ones, and follows your key bindings
+- An auto-hidden vertical tab column made wider by a plugin no longer hides while the pointer is still on it
 
 #### macOS
 

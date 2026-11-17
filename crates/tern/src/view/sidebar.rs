@@ -31,8 +31,8 @@ use crate::settings::Layout;
 /// Width of the strip an auto-hidden column leaves at the window's edge
 /// (px at the frame's zoom; `--vt-strip` in `tabs.css`).
 const STRIP: f32 = 8.0;
-/// Width of the vertical tab column (px at the frame's zoom; `--vt-w` in
-/// `tabs.css`).
+/// Width of the vertical tab column before its first layout (px at the
+/// frame's zoom; `--vt-w` in `tabs.css`, which plugins may change).
 const COLUMN: f32 = 236.0;
 /// How long the pointer rests on the strip before the column slides out
 /// (ms): crossing the edge on the way elsewhere reveals nothing.
@@ -167,10 +167,21 @@ fn pointer(app: &mut Tern, x: Option<f32>) {
 	}
 	let showing = out(app);
 	let zoom = super::zoom::factor(app);
-	app.sidebar
-		.reveal
-		.pointer(x, showing, STRIP * zoom, COLUMN * zoom);
+	let room = column_right(app).unwrap_or(COLUMN * zoom);
+	app.sidebar.reveal.pointer(x, showing, STRIP * zoom, room);
 	settle(app);
+}
+
+/// The right edge of `#sidebar`'s laid-out box in viewport px, ignoring the
+/// slide transform so a column still sliding out keeps its full room
+/// (`None` before its first layout).
+fn column_right(app: &Tern) -> Option<f32> {
+	let side = app.regions.sidebar;
+	let w = app.ui.rect_now(side).w;
+	if w <= 0.0 {
+		return None;
+	}
+	Some(app.ui.offset_in(side, app.ui.body())[0] + w)
 }
 
 /// Schedules the change of the reveal state the pointer and the holds ask
