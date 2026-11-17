@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Plugin widgets can fill their hover card with rows of labels, links and buttons, like Tern's own widget cards; a button click reaches the plugin as a `widget_action` event
+- **Layout transitions**: canvases and plugin views can animate updates; give a container `transition = "layout"` and cards a `motionKey`, and a card moving between sections glides there in about 200 ms with the headers and siblings it pushes, while new cards fade in and removed ones fade out
 
 #### Remote
 

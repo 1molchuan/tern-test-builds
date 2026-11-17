@@ -1217,6 +1217,46 @@ queued canvas Action prompt; `carly last "<contains>"` also asserts that
 the answer includes the given text. The same text is
 `state.carly.last_tool.text`.
 
+#### Layout transitions
+
+A `set` path names a child within its parent, and a node's id is its
+parent's id, a dot and its key, so moving a card from one section to
+another removes it from one and adds it to the other: without more, it
+vanishes there and appears here while everything around it jumps. Opt a
+container in with `transition = "layout"` (the view's root, or any
+container below it) and give whatever should travel a `motionKey`, unique
+within that container. On each update a node keeps its `motionKey` across
+parents and glides from where it showed to its new place and size in
+200 ms (`transitionMs` sets another, up to 1000; 0 snaps), and so do the
+siblings and section heads it pushes when they carry one. New keys fade in
+where they land; a key that leaves fades out where it was. Counts, state
+and actions are the new view's at once: only the drawing catches up. With
+reduced motion everything snaps. Two nodes sharing a `motionKey` in one
+container animate neither, and Tern logs it once. Without `transition`
+nothing moves.
+
+```lua
+local ui = tern.ui
+
+-- Cards move between Attention and Working; the sections, whose heads
+-- show the counts, glide with them.
+local function board(items: { { id: string, title: string, blocked: boolean } })
+	local attention, working = {}, {}
+	for _, item in items do
+		local card = ui.node("card", { key = item.id, motionKey = item.id, head = item.title })
+		table.insert(if item.blocked then attention else working, card)
+	end
+	return ui.node("col", { transition = "layout" }, {
+		ui.node("section", { key = "attention", motionKey = "attention",
+			head = "Attention · " .. #attention }, attention),
+		ui.node("section", { key = "working", motionKey = "working",
+			head = "Working · " .. #working }, working),
+	})
+end
+
+cx.canvas:set(pane, { view = board(items) })
+```
+
 #### Opening at a saved size
 
 `target`, `dir` and `ratio` (on a `CanvasSpec`, or in `cx:new_block`'s

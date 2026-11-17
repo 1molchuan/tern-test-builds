@@ -1145,268 +1145,270 @@ struct Caption {
 /// Everything the view keeps between syncs, shared with its handlers.
 pub struct State {
 	/// The surface's wire id (`sf` of events).
-	pub sf:             String,
+	pub sf:                 String,
 	/// The `o` role the regions carry as `data-surface`.
-	role:               Option<String>,
+	role:                   Option<String>,
 	/// The program's `hello` name (`omp`, `hermes`) the regions carry as
 	/// `data-app`, so chat sheets can brand an agent's transcript.
-	app:                Option<String>,
+	app:                    Option<String>,
 	/// `.sf-main`, `.sf-dock`, `.sf-layer`.
-	pub regions:        [NodeId; 3],
+	pub regions:            [NodeId; 3],
 	/// The folded composer's caption deco, while it is drawn.
-	caption:            Option<Caption>,
+	caption:                Option<Caption>,
 	/// omp's subagents on the phone ([`crate::agents`]).
-	pub(crate) agents:  crate::agents::Agents,
+	pub(crate) agents:      crate::agents::Agents,
 	/// The program's mark leading the composer bar ([`sync_brand`]), while
 	/// drawn, and the app it was drawn for.
-	brand:              Option<(NodeId, String)>,
+	brand:                  Option<(NodeId, String)>,
 	/// The composer bar's Attach image button ([`sync_attach`]), while
 	/// drawn.
-	attach:             Option<NodeId>,
+	attach:                 Option<NodeId>,
 	/// The directory chip in the composer bar ([`sync_place`]), while
 	/// drawn, and the place it shows.
-	place:              Option<(NodeId, Placed)>,
+	place:                  Option<(NodeId, Placed)>,
 	/// The tag chips in the composer bar ([`sync_tags`]), while drawn, and
 	/// the tags they show.
-	tags:               Option<(NodeId, Tagged)>,
+	tags:                   Option<(NodeId, Tagged)>,
 	/// The transcript shows only its opening ([`opening`]) in a chat style
 	/// whose composer floats, the live inline surface's (`.sf-fresh` on the
 	/// regions): the composer waits in the pane's middle ([`View::slot`]).
-	fresh:              bool,
+	fresh:                  bool,
 	/// The composer's place in the opening's welcome card ([`sync_slot`]),
 	/// while drawn.
-	slot:               Option<NodeId>,
+	slot:                   Option<NodeId>,
 	/// The composer bar's chips as last read ([`sync_ask_bar`]), and the
 	/// bar's subtree stamp they were read at.
-	bar_chips:          (Option<u64>, BarChips),
+	bar_chips:              (Option<u64>, BarChips),
 	/// Their copy in an open ask ([`sync_ask_bar`]), while drawn.
-	ask_bar:            Option<AskBar>,
+	ask_bar:                Option<AskBar>,
 	/// What gave way in the composer bar at its last fit ([`crate::bar`]).
-	pub(crate) bar:     crate::bar::Bar,
+	pub(crate) bar:         crate::bar::Bar,
 	/// The phone's rewind controls ([`crate::rewind`]), while drawn.
-	pub(crate) rewind:  crate::rewind::Rewind,
+	pub(crate) rewind:      crate::rewind::Rewind,
 	/// [`Env::phone`] at the last sync: long presses open the hold menu.
-	pub(crate) phone:   bool,
+	pub(crate) phone:       bool,
 	/// A long press waiting for the next sync to open its hold menu
 	/// ([`crate::hold`]).
-	pub(crate) press:   Option<crate::hold::Press>,
+	pub(crate) press:       Option<crate::hold::Press>,
 	/// The open hold menu.
-	pub(crate) hold:    Option<crate::hold::Hold>,
+	pub(crate) hold:        Option<crate::hold::Hold>,
 	/// The open full-screen page ([`crate::page`]).
-	pub(crate) page:    Option<crate::page::Page>,
+	pub(crate) page:        Option<crate::page::Page>,
 	/// File texts the host read ([`View::file_read`]), or why not, waiting
 	/// for the kind that asked ([`State::take_read`]).
-	reads:              FxHashMap<ReadId, Result<String, String>>,
+	reads:                  FxHashMap<ReadId, Result<String, String>>,
 	/// The composer is folded ([`Env::focused`] was false last sync).
-	folded:             bool,
+	folded:                 bool,
 	/// The composer's text rows' heights when last measured open (px), to
 	/// unfold back to.
-	fold_h:             FxHashMap<NodeId, f32>,
+	fold_h:                 FxHashMap<NodeId, f32>,
 	/// Height motions, canceled when focus changes again before they land.
-	fold_anims:         FxHashMap<NodeId, AnimId>,
+	fold_anims:             FxHashMap<NodeId, AnimId>,
 	/// New unfocused rows measured at the frame's first layout, then folded.
-	fold_due:           Vec<NodeId>,
+	fold_due:               Vec<NodeId>,
 	/// When the unfold under way lands (document ms): its caps come off at
 	/// the first sync or timer after it.
-	unfold_end:         Option<f64>,
+	unfold_end:             Option<f64>,
 	/// Drawn nodes by id.
-	pub nodes:          FxHashMap<String, Mounted>,
+	pub nodes:              FxHashMap<String, Mounted>,
 	/// Drawn nodes whose parent let go of them while the document still
 	/// holds them elsewhere ([`release`]): kept, element and all, for the
 	/// parent they moved to; dropped when the sync ends undrawn.
-	orphans:            FxHashMap<String, Mounted>,
+	orphans:                FxHashMap<String, Mounted>,
 	/// Elements still showing after what they drew left ([`Ghost`]).
-	ghosts:             Vec<Ghost>,
+	ghosts:                 Vec<Ghost>,
 	/// While [`drop_node`] lets go of a ghost's subtree: the ghost's
 	/// element, which its descendants' elements leave with.
-	ghosting:           Option<NodeId>,
+	ghosting:               Option<NodeId>,
 	/// While [`drop_node`] lets go of a removed element's subtree: that
 	/// element, whose removal takes its descendants' elements with it.
-	removing:           Option<NodeId>,
+	removing:               Option<NodeId>,
 	/// New dock children to reveal once laid out ([`glide_in`]).
-	arrivals:           Vec<NodeId>,
+	arrivals:               Vec<NodeId>,
 	/// A glide of `main` waiting for the host to move it ([`Flip`]).
-	flip:               Option<Flip>,
+	flip:                   Option<Flip>,
 	/// The glide of `main` under way ([`settle_flip`]).
-	flip_anim:          Option<AnimId>,
+	flip_anim:              Option<AnimId>,
+	/// Layout transitions ([`crate::transition`]).
+	pub(crate) transitions: crate::transition::Transitions,
 	/// Counts the syncs that walked the document ([`Mounted::drawn`]).
-	pass:               u64,
+	pass:                   u64,
 	/// Shared raster uploads, retained briefly while blocks are virtualized.
-	pub(crate) images:  kinds::media::ImageCache,
+	pub(crate) images:      kinds::media::ImageCache,
 	/// [`Surfaces::blob_version`] the images were drawn with: a blob that
 	/// came since may be one a drawn image waits for
 	/// ([`kinds::media::arrived`]).
-	blob_version:       u64,
+	blob_version:           u64,
 	/// [`Env::images_version`] the `md` images were drawn with: one the
 	/// host landed since may be what a drawn image waits for
 	/// ([`kinds::md::arrived`]).
-	images_version:     u64,
+	images_version:         u64,
 	/// The runs of `md` nodes' shell code blocks, whether drawn or not.
-	pub(crate) runs:    kinds::run::Runs,
+	pub(crate) runs:        kinds::run::Runs,
 	/// The toasts shown, by node id, whether a window has their node
 	/// mounted or not: what each showed (a remount shows it again only when
 	/// it changed meanwhile) and its notice still up, kept over the dock
 	/// ([`kinds::chrome::lift`]) and taken down with its node
 	/// ([`kinds::chrome::prune`]).
-	pub(crate) toasts:  FxHashMap<String, kinds::chrome::Toasted>,
+	pub(crate) toasts:      FxHashMap<String, kinds::chrome::Toasted>,
 	/// A copy of a view shown elsewhere ([`View::mount_copy`]): it shows no
 	/// toasts, which the view it copies shows once.
-	pub(crate) copy:    bool,
+	pub(crate) copy:        bool,
 	/// Queued output.
-	pub out:            Vec<Output>,
+	pub out:                Vec<Output>,
 	/// DOM changed outside a sync (local toggles); the next sync reports it.
-	pub dirty:          bool,
+	pub dirty:              bool,
 	/// Local collapse state by sibling-scoped `key` (else id): survives
 	/// rebuilds with new ids under the same parent.
-	pub collapsed:      LocalState,
+	pub collapsed:          LocalState,
 	/// Local Native/Raw choice by sibling-scoped `key` (else id): true
 	/// shows the raw output.
-	pub raw:            LocalState,
+	pub raw:                LocalState,
 	/// Local checked state by sibling-scoped `key` (else id), until the
 	/// program changes the control ([`kinds::el`]).
-	pub checks:         LocalState,
+	pub checks:             LocalState,
 	/// Pane fractions the user dragged a `split` to, by sibling-scoped
 	/// `key` (else id), until the program changes its `sizes`
 	/// ([`kinds::split`]).
-	pub splits:         FxHashMap<String, Vec<f32>>,
+	pub splits:             FxHashMap<String, Vec<f32>>,
 	/// [`Surface::listens`] at the last sync: controls flip only then.
-	pub(crate) listens: bool,
+	pub(crate) listens:     bool,
 	/// The regions' scope token ([`SCOPE_ATTR`]), which the program's
 	/// stylesheets are confined below.
-	pub(crate) scope:   String,
+	pub(crate) scope:       String,
 	/// [`Surface::sheets_version`] installed.
-	sheets_version:     u64,
+	sheets_version:         u64,
 	/// The program stylesheets installed, in cascade order: each name and a
 	/// hash of its CSS.
-	sheets:             Vec<(String, u64)>,
+	sheets:                 Vec<(String, u64)>,
 	/// Mounted `elapsed` timers: element and clock.
-	pub timers:         FxHashMap<String, (NodeId, Timer)>,
+	pub timers:             FxHashMap<String, (NodeId, Timer)>,
 	/// Mounted `rate` values: element, easing and unit.
-	pub rates:          FxHashMap<String, (NodeId, Rate, String)>,
+	pub rates:              FxHashMap<String, (NodeId, Rate, String)>,
 	/// Streaming `md` nodes typing out, by id ([`kinds::md::pace`]).
-	pub(crate) typing:  FxHashMap<String, kinds::md::Typing>,
+	pub(crate) typing:      FxHashMap<String, kinds::md::Typing>,
 	/// The `web` nodes' pages: which are live, which has the keyboard
 	/// ([`kinds::web`]).
-	pub(crate) webs:    kinds::web::Webs,
+	pub(crate) webs:        kinds::web::Webs,
 	/// Nodes whose fit must run next sync (local changes).
-	pub refit:          Vec<String>,
+	pub refit:              Vec<String>,
 	/// Pointer actions waiting for the document.
-	acts:               Vec<Act>,
+	acts:                   Vec<Act>,
 	/// `actions` of nodes that have them.
-	actions:            FxHashMap<String, Actions>,
+	actions:                FxHashMap<String, Actions>,
 	/// Fits due in this pass, children before parents.
-	fits:               Vec<String>,
+	fits:                   Vec<String>,
 	/// Nodes whose fit follows width, viewport, their rows' window or every
 	/// pass.
-	fitters:            FxHashMap<String, FitWhen>,
+	fitters:                FxHashMap<String, FitWhen>,
 	/// Nodes with a `max.h` bound, whose cut [`clip_fades`] shows.
-	clips:              FxHashSet<String>,
+	clips:                  FxHashSet<String>,
 	/// Region widths at the last fit.
-	widths:             [f32; 3],
+	widths:                 [f32; 3],
 	/// The regions' layout revisions when the last fit pass left every
 	/// fitter but its `refit` fitted to the layout; `None` once a fitter is
 	/// registered or changed since.
-	fit_layout:         Option<[u64; 3]>,
+	fit_layout:             Option<[u64; 3]>,
 	/// `main`'s width its extents were last taken at ([`respace`]).
-	flow:               f32,
+	flow:                   f32,
 	/// `main`: resolved row gap and content top, in px.
-	spacing:            (f32, f32),
+	spacing:                (f32, f32),
 	/// `main`: the work fold's heads by their run's first block
 	/// ([`crate::fold`]).
-	pub folds:          FxHashMap<String, fold::Head>,
+	pub folds:              FxHashMap<String, fold::Head>,
 	/// `main`: chains of consecutive thoughts by their lead section
 	/// ([`crate::thoughts`]).
-	pub thoughts:       FxHashMap<String, thoughts::Chain>,
+	pub thoughts:           FxHashMap<String, thoughts::Chain>,
 	/// Last `reveal` serial handled.
-	reveal:             u64,
+	reveal:                 u64,
 	/// Last `scroll` serial handled; `None` until the first sync, which
 	/// takes a request made before this view existed as handled.
-	scroll:             Option<u64>,
+	scroll:                 Option<u64>,
 	/// A screen surface's last `reveal` while its node waits to be drawn
 	/// ([`repin`]): the node and where it lands.
-	pin:                Option<(String, ScrollBlock)>,
+	pin:                    Option<(String, ScrollBlock)>,
 	/// Focused node drawn.
-	pub focus:          Option<String>,
+	pub focus:              Option<String>,
 	/// The focus moved to a node since the last fit, which brings it into
 	/// view ([`reveal_focus`]).
-	focus_moved:        bool,
+	focus_moved:            bool,
 	/// The editor drawing the host's IME composition ([`View::compose`]).
-	composing:          Option<String>,
+	composing:              Option<String>,
 	/// The editor whose caret and selection the host's text interaction
 	/// draws ([`View::host_text`]).
-	hosted:             Option<String>,
+	hosted:                 Option<String>,
 	/// [`Env::native_editing`] at the last sync, for a program that applies
 	/// `edit` events.
-	pub native_edit:    bool,
+	pub native_edit:        bool,
 	/// The events the program applies beyond the core set.
-	features:           ProgramFeatures,
+	features:               ProgramFeatures,
 	/// [`Env::plain_links`] at the last sync.
-	plain_links:        bool,
+	plain_links:            bool,
 	/// [`Env::run_code`] the DOM was drawn with.
-	run_code:           bool,
+	run_code:               bool,
 	/// [`Env::native_output`] the DOM was drawn with.
-	native_output:      bool,
+	native_output:          bool,
 	/// The host find's current match ([`View::set_hit`]).
-	pub(crate) hit:     Option<find::Found>,
+	pub(crate) hit:         Option<find::Found>,
 	/// Font, interface font, cell and advance (1/100 px) the DOM was drawn
 	/// with.
-	look:               (u32, u32, u32, u32, u32),
+	look:                   (u32, u32, u32, u32, u32),
 	/// Whether the next pass re-renders every node (look changed).
-	force:              bool,
+	force:                  bool,
 	/// [`Env::split_diffs`] the DOM was drawn with.
-	split_diffs:        bool,
+	split_diffs:            bool,
 	/// [`Env::tab_width`] the DOM was drawn with.
-	tab_width:          u8,
+	tab_width:              u8,
 	/// [`Env::fold_work`] the DOM was drawn with.
-	fold_work:          bool,
+	fold_work:              bool,
 	/// [`Env::expand_thoughts`] the DOM was drawn with.
-	expand_thoughts:    bool,
+	expand_thoughts:        bool,
 	/// [`Env::wrap_code`] the DOM was drawn with.
-	wrap_code:          bool,
+	wrap_code:              bool,
 	/// [`Env::markdown_composer`] the DOM was drawn with.
-	markdown:           bool,
+	markdown:               bool,
 	/// [`Env::chat`] the DOM was drawn with.
-	chat:               Chat,
+	chat:                   Chat,
 	/// [`Env::spine_width`] the DOM was drawn with.
-	spine_width:        SpineWidth,
+	spine_width:            SpineWidth,
 	/// [`Env::settings_window`] the DOM was drawn with.
-	settings_window:    bool,
+	settings_window:        bool,
 	/// The terminal's line height (px): the grid the mono kinds draw on.
 	/// Region text lines are [`Self::line_css`].
-	pub line:           f32,
+	pub line:               f32,
 	/// The regions are sans (`o` `font:"sans"`, class `sf-sans`): base text
 	/// in the UI face on [`SANS_LINE`] lines, machine kinds still mono.
-	pub sans:           bool,
+	pub sans:               bool,
 	/// The regions' zoom ([`Env::zoom`]). Measured lengths are window px; a
 	/// length written into a region's styles is divided by it ([`Self::css`]),
 	/// and the sheets' px constants mirrored in code are multiplied by it.
-	pub zoom:           f32,
+	pub zoom:               f32,
 	/// The prompts [`View::marks`] last reported.
-	prompts:            Vec<Prompt>,
+	prompts:                Vec<Prompt>,
 	/// What the last full sync drew from (`None` before the first): while
 	/// it holds and nothing local is pending, a sync is idle
 	/// ([`State::idle`]).
-	drawn:              Option<Drawn>,
+	drawn:                  Option<Drawn>,
 	/// The document version drawn before the latest change a sync drew
 	/// (`None` until a sync follows the first): see [`State::arrived`].
-	since:              Option<u64>,
+	since:                  Option<u64>,
 	/// `main`'s blocks, kept in step with the document ([`Blocks`]).
-	blocks:             Blocks,
+	blocks:                 Blocks,
 	/// `layer` holds a `prefs` page ([`View::aside`]), as of the last sync
 	/// that drew `layer`; never on a phone, where it is a full-width sheet.
-	aside:              bool,
+	aside:                  bool,
 	/// The engine virtual containers in the regions ([`State::track_items`]).
-	tracked:            FxHashSet<NodeId>,
+	tracked:                FxHashSet<NodeId>,
 	/// What the last [`View::fit`] left ([`Settled`]), when it changed
 	/// nothing in the UI document (else `None`): while it holds and nothing
 	/// local waits, a fit is idle ([`State::fit_idle`]).
-	settled:            Option<Settled>,
+	settled:                Option<Settled>,
 	/// The dock's composer and its bar as last found ([`composer_node`]).
-	composer:           RefCell<ComposerIds>,
+	composer:               RefCell<ComposerIds>,
 	/// The hosts of hover cards and the card shown ([`crate::hovercard`]).
-	pub(crate) hover:   crate::hovercard::Hover,
+	pub(crate) hover:       crate::hovercard::Hover,
 	/// A panic while drawing ([`View::isolated`]).
-	fault:              Fault,
+	fault:                  Fault,
 }
 
 /// A panic of a [`View`]'s drawing code: the view, not the app, fails.
@@ -1820,6 +1822,7 @@ impl State {
 			&& self.fold_due.is_empty()
 			&& self.orphans.is_empty()
 			&& self.flip.is_none()
+			&& !self.transitions.pending()
 			&& self.pin.is_none()
 			&& self.hit.is_none()
 			&& self.scroll.is_some()
@@ -2199,6 +2202,7 @@ impl View {
 			arrivals: Vec::new(),
 			flip: None,
 			flip_anim: None,
+			transitions: crate::transition::Transitions::default(),
 			pass: 0,
 			images: kinds::media::ImageCache::default(),
 			blob_version: 0,
@@ -2510,6 +2514,8 @@ impl View {
 		changed |= crate::hold::sync(&mut cx);
 		changed |= crate::page::sync(&mut cx);
 		let reflow = cx.st.force | respace(&mut cx);
+		// Where keyed boxes show, before the regions change.
+		crate::transition::before(&mut cx);
 		let doc = surface.doc();
 		let force = cx.st.force;
 		cx.st.pass += 1;
@@ -2559,6 +2565,7 @@ impl View {
 				}
 			}
 		}
+		crate::transition::collect(&mut cx);
 		// After the regions drew the hosts; before `force` ends, which redraws
 		// an open card too.
 		changed |= crate::hovercard::sync(&mut cx);
@@ -2673,6 +2680,7 @@ impl View {
 				// does.
 				st.arrivals.clear();
 				st.flip = None;
+				st.transitions.skip();
 				return synced;
 			}
 			idle = pending && !synced && st.fit_idle(ui, surface);
@@ -2687,6 +2695,7 @@ impl View {
 		let mut cx = Cx { ui, st, rc: &rc, env, surface };
 		measure_fold(&mut cx);
 		glide_in(&mut cx);
+		crate::transition::play(&mut cx);
 		let reflow = respace(&mut cx);
 		let main = cx.st.regions[0];
 		let mut changed = synced;
@@ -2696,6 +2705,9 @@ impl View {
 			&& (surface.doc().get("main").is_some() || cx.st.nodes.contains_key("main"))
 		{
 			changed |= sync_region(&mut cx, "main", main, reflow);
+			// Blocks mount here first (a new child list waits for this
+			// layout's window): list their keyed boxes too.
+			crate::transition::collect(&mut cx);
 		}
 		// The welcome card mounts with main's window: its slot with it.
 		changed |= sync_slot(&mut cx);
@@ -5689,7 +5701,16 @@ fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &st
 	st.fitters.remove(id);
 	st.actions.remove(id);
 	st.hover.forget(kinds::card_host(&m));
-	if inside || taken || st.regions.contains(&m.el) || !ui.contains(m.el) {
+	crate::transition::forget(st, id);
+	if inside || st.regions.contains(&m.el) || !ui.contains(m.el) {
+		return;
+	}
+	// A keyed box of a layout transition: held until the sync tells where
+	// its key went ([`crate::transition`]).
+	if exit.is_none() && crate::transition::leave(ui, st, m.el) {
+		return;
+	}
+	if taken {
 		return;
 	}
 	match exit {
@@ -6036,6 +6057,8 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	set_attr_opt(ui, el, "title", title);
 	set_attr_opt(ui, el, "aria-label", p.str("aria"));
 	ui.toggle_class(el, "sf-hidden", p.flag("hidden"));
+	let container = crate::transition::note(cx.st, node);
+	ui.toggle_class(el, "sf-transition", container);
 	let mut style = InlineStyle::new();
 	if let Some(g) = p.num("grow") {
 		style = style.with(Property::FlexGrow, g);

@@ -185,7 +185,9 @@ impl Canvas {
 	}
 
 	/// Applies a whole replacement and keyed edits without partial changes.
-	/// Paths address children of `view` by `p.key` or their current index.
+	/// Paths address children of `view` by `p.key` or their current index,
+	/// each within its parent: moving a node to another parent removes it
+	/// and adds it there (its `motionKey` keeps its look across the move).
 	///
 	/// # Errors
 	/// Owner mismatch, malformed paths/trees, missing parents, or limits.
@@ -663,6 +665,42 @@ mod tests {
 			.apply(change(json!({"view": null, "dock": null})))
 			.unwrap();
 		assert!(canvas.view.is_none() && canvas.dock.is_none());
+	}
+
+	#[test]
+	fn a_card_moved_to_another_parent_changes_id_and_keeps_its_motion_key() {
+		fn ids_of(node: &Tree, key: &str, out: &mut Vec<String>) {
+			if node.props().get("motionKey").and_then(Value::as_str) == Some(key) {
+				out.push(node.id().to_owned());
+			}
+			for child in node.children() {
+				ids_of(child, key, out);
+			}
+		}
+		let ids = |canvas: &Canvas| {
+			let doc = Doc::from_json(&canvas.tree()).unwrap();
+			let mut out = Vec::new();
+			for root in doc.regions().iter().flatten() {
+				ids_of(root, "c7", &mut out);
+			}
+			out
+		};
+		let card = json!({"k": "card", "p": {"key": "c7", "motionKey": "c7", "head": "Deploy"}});
+		let working = json!({"k": "section", "p": {"key": "working", "motionKey": "working"},
+			"c": [card]});
+		let mut canvas = Canvas::default();
+		canvas
+			.apply(change(json!({"view": {"k": "col", "p": {"transition": "layout"}, "c": [
+				{"k": "section", "p": {"key": "attention", "motionKey": "attention"}},
+				working,
+			]}})))
+			.unwrap();
+		assert_eq!(ids(&canvas), ["main.1.working.c7"]);
+		canvas
+			.apply(change(json!({"set": {"working.c7": false, "attention.c7": card}})))
+			.unwrap();
+		assert_eq!(ids(&canvas), ["main.1.attention.c7"]);
+		assert_eq!(canvas.view.as_ref().unwrap()["p"]["transition"], "layout");
 	}
 
 	#[test]

@@ -29,6 +29,7 @@ use stencil_ui::{
 
 pub mod fling;
 mod follow;
+pub mod layout;
 mod run;
 mod shape;
 

@@ -103,6 +103,7 @@ mod rewind;
 pub mod text;
 pub mod thoughts;
 pub mod tokens;
+mod transition;
 pub mod view;
 
 use stencil_ui::{Sheet, sheet};

@@ -208,6 +208,18 @@
 .sf-hidden {
 	display: none !important;
 }
+/* a layout transition's container (`transition: "layout"`, transition.rs) holds its leaving
+   boxes; `:where` lets a kind's own position win, any of which places them as well */
+:where(.sf-transition) {
+	position: relative;
+}
+/* a keyed box whose key left its container, fading out where it showed, out of flow */
+.sf-leaving {
+	position: absolute !important;
+	margin: 0 !important;
+	box-sizing: border-box;
+	pointer-events: none;
+}
 /* a col/row with nothing to show (view.rs): no box, so no gap around it */
 .sf-void {
 	display: none !important;
