@@ -29,6 +29,10 @@ versions (`src/changelog.rs`).
 
 - A browser block whose page crashed reloads itself instead of staying frozen until you reload it
 
+#### Canvas blocks
+
+- Canvas text exported as SVG looks the same in every app instead of showing in another font in GIMP or Quick Look
+
 #### macOS
 
 - Option+7 types `|` on German and other non-U.S. layouts (and Option+5, 6, 8 and 9 type brackets and braces) instead of switching tabs

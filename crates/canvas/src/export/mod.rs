@@ -4,11 +4,10 @@
 //! - [`svg`]: the shapes (a selection with its descendants, else everything)
 //!   cropped to their page bounds plus [`Options::padding`], drawn from the
 //!   same [`crate::geom::outline`]s, [`crate::text`] layouts and
-//!   [`crate::theme`] colors the renderer draws, text kept as `<text>` in the
-//!   look's face.
-//! - [`png`]: that SVG rasterized with `resvg`, its text in the faces the
-//!   canvas laid it out in ("Export PNG" and the image flavor of copied
-//!   shapes).
+//!   [`crate::theme`] colors the renderer draws, text as the outlines of its
+//!   glyphs in the faces the canvas laid it out in.
+//! - [`png`]: that SVG rasterized with `resvg` ("Export PNG" and the image
+//!   flavor of copied shapes).
 //! - [`file`] and [`open`]: the portable single-file canvas.
 //!
 //! # The portable file
@@ -73,8 +72,9 @@ pub enum ExportError {
 	/// The selection, or the document, paints nothing.
 	#[error("nothing to export")]
 	Empty,
-	/// The exported SVG did not parse for rasterizing.
-	#[error("cannot rasterize the canvas: {0}")]
+	/// The written SVG, or a text block's while outlining its glyphs, did not
+	/// parse (a bug in the SVG writer).
+	#[error("cannot draw the canvas: {0}")]
 	Svg(#[from] usvg::Error),
 	/// The raster could not be allocated.
 	#[error("cannot rasterize the canvas at {width}×{height} px")]
@@ -106,13 +106,15 @@ pub enum ExportError {
 /// `fonts` exactly as the canvas lays it out ([`crate::text`]: the same
 /// wrapping and label fitting), so `fonts` must hold the faces the canvas
 /// draws with (Geist, Ioskeley Mono, Excalifont, registered by the host as
-/// `stencil-kit` does); each line is written as a `<tspan>` in the look's
-/// family with generic fallbacks, so a viewer without those faces still
-/// shows the text, set in its own fonts.
+/// `stencil-kit` does). Its glyphs are written as paths in those faces and
+/// any fallback faces its characters needed, so every viewer shows it as
+/// the canvas does, whatever fonts it has; each block's group carries the
+/// text as its `<title>`, which keeps it accessible and searchable.
 ///
 /// # Errors
 /// [`ExportError::Empty`] when the shapes paint nothing (an empty
-/// selection or document) and no [`Options::frame`] is given.
+/// selection or document) and no [`Options::frame`] is given
+/// ([`ExportError::Svg`] would be a bug in the SVG writer).
 pub fn svg(
 	doc: &Doc,
 	ids: Option<&[Id]>,
@@ -121,16 +123,15 @@ pub fn svg(
 	fonts: &mut FontSystem,
 ) -> Result<String, ExportError> {
 	let _span = tracing::debug_span!("export_svg", ids = ids.map_or_default(<[Id]>::len)).entered();
-	Ok(svg::write(doc, ids, dark, options, fonts, false)?.svg)
+	Ok(svg::write(doc, ids, dark, options, fonts)?.svg)
 }
 
 /// [`svg`] rasterized at `scale` pixels per page unit ([`SCALE`] is the
 /// usual one; anything not positive and finite uses it), as PNG bytes.
 ///
 /// The scale shrinks so that neither side exceeds [`MAX_PNG_SIDE`]. Text
-/// draws in the faces `fonts` laid it out in (the look's family and any
-/// fallback faces its characters needed), so the raster matches the canvas
-/// whatever fonts the system has.
+/// draws as [`svg`] outlines it, so the raster matches the canvas whatever
+/// fonts the system has.
 ///
 /// # Errors
 /// [`ExportError::Empty`] when the shapes paint nothing and no
@@ -147,6 +148,6 @@ pub fn png(
 	scale: f32,
 ) -> Result<Vec<u8>, ExportError> {
 	let _span = tracing::debug_span!("export_png", scale).entered();
-	let written = svg::write(doc, ids, dark, options, fonts, true)?;
-	png::rasterize(&written, doc.meta().look, fonts, scale)
+	let written = svg::write(doc, ids, dark, options, fonts)?;
+	png::rasterize(&written, scale)
 }

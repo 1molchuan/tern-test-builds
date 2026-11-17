@@ -226,11 +226,12 @@ fn svg_draws_every_kind() {
 	// Shapes, the ink outlines, the line's dash.
 	assert!(svg.matches("<path ").count() >= 9, "{svg}");
 	assert!(svg.contains("stroke-dasharray=\"8 4\""));
-	// The label, the text box and the arrow label on its paper pill.
+	// The label, the text box and the arrow label on its paper pill, as
+	// glyph outlines titled with their text.
 	for words in ["A label", "Some text", "calls"] {
-		assert!(svg.contains(&format!(">{words}</tspan>")), "{words}");
+		assert!(svg.contains(&format!("<title>{words}</title>")), "{words}");
 	}
-	assert!(svg.contains("font-family=\"Geist, system-ui, sans-serif\""));
+	assert!(!svg.contains("<text") && !svg.contains("font-family"), "{svg}");
 	assert!(svg.contains("rx=\"6\""), "the arrow label's pill");
 	// The cropped picture: a viewport on its natural pixels.
 	assert!(svg.contains("viewBox=\"1 0 2 3\""));
@@ -365,7 +366,8 @@ fn nothing_to_export_is_an_error() {
 #[test]
 fn sketch_look_draws_hand_drawn_strokes() {
 	let mut b = Builder::new();
-	b.add(0.0, 0.0, rect(160.0, 90.0, "hi"));
+	// No label: its glyph outlines would add contours of their own.
+	b.add(0.0, 0.0, rect(160.0, 90.0, ""));
 	let mut fonts = fonts();
 	let clean = svg(&b.doc(Look::Clean), None, false, &Options::default(), &mut fonts).unwrap();
 	let sketch = svg(&b.doc(Look::Sketch), None, false, &Options::default(), &mut fonts).unwrap();
@@ -376,7 +378,42 @@ fn sketch_look_draws_hand_drawn_strokes() {
 	assert_eq!(contours(&clean), 1, "{clean}");
 	assert!(contours(&sketch) >= 4, "{sketch}");
 	assert!(segments(&sketch) > 4 * segments(&clean));
-	assert!(sketch.contains("font-family=\"Excalifont, cursive\""));
+}
+
+/// The glyph paths of the (one) text block after its `<title>`.
+fn glyph_paths(svg: &str) -> Vec<&str> {
+	let at = svg.find("</title>").expect("a titled text block");
+	svg[at..].split("<path ").skip(1).collect()
+}
+
+/// The leftmost x of a glyph path's points (its ink, near its pen).
+fn ink_left(path: &str) -> f64 {
+	let d = &path[path.find(" d=\"").unwrap() + 4..];
+	d[..d.find('"').unwrap()]
+		.split(|c: char| c.is_ascii_alphabetic() || c.is_whitespace())
+		.filter(|n| !n.is_empty())
+		.map(|n| n.parse::<f64>().unwrap())
+		.step_by(2)
+		.fold(f64::INFINITY, f64::min)
+}
+
+#[test]
+fn text_exports_as_glyph_outlines_any_viewer_draws() {
+	for look in [Look::Clean, Look::Mono, Look::Sketch] {
+		let mut b = Builder::new();
+		b.add(0.0, 0.0, text_box("Sketchy", 200.0));
+		let options = Options { background: false, ..Options::default() };
+		let svg = svg(&b.doc(look), None, false, &options, &mut fonts()).unwrap();
+		assert!(!svg.contains("<text") && !svg.contains("font-family"), "{look:?}: {svg}");
+		assert!(svg.contains("<title>Sketchy</title>"), "{look:?}: {svg}");
+		assert_eq!(glyph_paths(&svg).len(), 1, "{look:?}: one line of glyphs: {svg}");
+		// A viewer without any fonts draws it.
+		let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
+		let size = tree.size().to_int_size();
+		let mut pixmap = tiny_skia::Pixmap::new(size.width(), size.height()).unwrap();
+		resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
+		assert!(pixmap.pixels().iter().any(|p| p.alpha() > 0), "{look:?}: the text draws");
+	}
 }
 
 #[test]
@@ -417,7 +454,7 @@ fn highlighter_multiplies_at_its_group_opacity() {
 }
 
 #[test]
-fn wrapped_text_writes_one_tspan_per_layout_line() {
+fn wrapped_text_writes_one_glyph_path_per_layout_line() {
 	let words = "the quick brown fox jumps over the lazy dog again and again";
 	let mut b = Builder::new();
 	let boxed = b.add(0.0, 0.0, text_box(words, 120.0));
@@ -430,13 +467,13 @@ fn wrapped_text_writes_one_tspan_per_layout_line() {
 	let laid = text::layout(&mut fonts, words, &style, Look::Clean, Some(area.w));
 	assert!(laid.lines.len() > 1, "the text wraps");
 	let svg = svg(&doc, Some(&[boxed]), false, &Options::default(), &mut fonts).unwrap();
-	assert_eq!(svg.matches("<tspan ").count(), laid.lines.len());
+	assert_eq!(glyph_paths(&svg).len(), laid.lines.len());
 
 	let area = geom::text_box(doc.shape(labelled).unwrap()).unwrap();
 	let fit = text::fit(&mut fonts, words, &style, Look::Clean, area.w, area.h);
 	assert!(fit.lines.len() > 1);
 	let svg = super::svg(&doc, Some(&[labelled]), false, &Options::default(), &mut fonts).unwrap();
-	assert_eq!(svg.matches("<tspan ").count(), fit.lines.len());
+	assert_eq!(glyph_paths(&svg).len(), fit.lines.len());
 }
 
 #[test]
@@ -458,13 +495,12 @@ fn text_after_a_tab_starts_at_the_layout_tab_stop() {
 	assert!(tab_stop > space * 2.0, "the tab advances to a stop: {tab_stop} vs {space}");
 
 	let svg = svg(&doc, Some(&[boxed]), false, &Options::default(), &mut fonts).unwrap();
-	let at = svg.find(">b</tspan>").expect("b is its own run");
-	let open = svg[..at].rfind("<tspan x=\"").unwrap() + "<tspan x=\"".len();
-	let x: f64 = svg[open..open + svg[open..].find('"').unwrap()]
-		.parse()
-		.unwrap();
-	assert!((x - (area.x + tab_stop)).abs() < 0.01, "b at {x}, the layout puts it at {tab_stop}");
-	assert!(svg.contains(">a</tspan>"));
+	let paths = glyph_paths(&svg);
+	assert_eq!(paths.len(), 2, "a and b are runs of their own: {svg}");
+	// b's ink starts at its pen plus its left side bearing.
+	let (pen, x) = (area.x + tab_stop, ink_left(paths[1]));
+	let bearing = f64::from(laid.size) * 0.2;
+	assert!((pen..pen + bearing).contains(&x), "b's ink at {x}, the layout puts its pen at {pen}");
 }
 
 #[test]
@@ -498,8 +534,7 @@ fn png_decodes_at_twice_the_view_size() {
 	let (b, _) = every_kind();
 	let doc = b.doc(Look::Clean);
 	let mut fonts = fonts();
-	let written = svg::write(&doc, None, false, &Options::default(), &mut fonts, true).unwrap();
-	assert!(!written.faces.is_empty(), "text faces are collected for the raster");
+	let written = svg::write(&doc, None, false, &Options::default(), &mut fonts).unwrap();
 	let bytes = png(&doc, None, false, &Options::default(), &mut fonts, SCALE).unwrap();
 	let info = stencil_image::info(&bytes).unwrap();
 	assert_eq!(info.width, (written.view.w * 2.0).ceil() as u32);
@@ -532,7 +567,7 @@ fn png_of_a_huge_document_is_clamped() {
 	b.add(0.0, 0.0, rect(100_000.0, 10.0, ""));
 	let doc = b.doc(Look::Clean);
 	let mut fonts = fonts();
-	let view = svg::write(&doc, None, false, &Options::default(), &mut fonts, false)
+	let view = svg::write(&doc, None, false, &Options::default(), &mut fonts)
 		.unwrap()
 		.view;
 	let bytes = png(&doc, None, false, &Options::default(), &mut fonts, SCALE).unwrap();

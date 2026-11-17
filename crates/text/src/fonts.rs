@@ -932,11 +932,12 @@ impl FontSystem {
 	}
 
 	/// [`Self::face_for_char`] for consumers that draw glyphs from the face's
-	/// own tables (resvg in diagram rasterization and canvas PNG export). On
-	/// macOS a face whose glyphs CoreText alone can draw (`PingFang`'s `hvgl`
-	/// outlines on recent macOS) gives way to the first face of CoreText's
-	/// cascade list that maps `ch` with outlines or glyph images, such as
-	/// Hiragino Sans for Chinese. `None` when no such face maps `ch`.
+	/// own tables (resvg in diagram rasterization, usvg outlining canvas
+	/// export text). On macOS a face whose glyphs CoreText alone can draw
+	/// (`PingFang`'s `hvgl` outlines on recent macOS) gives way to the first
+	/// face of CoreText's cascade list that maps `ch` with outlines or glyph
+	/// images, such as Hiragino Sans for Chinese. `None` when no such face
+	/// maps `ch`.
 	pub fn drawable_face_for_char(
 		&mut self,
 		style: &TextStyle,

@@ -1,5 +1,7 @@
 //! The SVG writer: shapes as SVG elements, mirroring what the renderer
 //! draws (`render::entry` and `render::emit`) without its levels of detail.
+//! Text is written as its glyphs' outlines, so the SVG draws the same in
+//! every viewer without the canvas's fonts.
 
 use std::fmt::Write as _;
 
@@ -8,6 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_color::Rgba;
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_text::{FaceId, FontSystem};
+use usvg::fontdb;
 
 use super::{ExportError, Options};
 use crate::{
@@ -25,37 +28,22 @@ use crate::{
 /// document cannot exhaust an SVG reader's stack.
 const MAX_DEPTH: usize = 64;
 
-/// A written SVG and what rasterizing it needs.
+/// A written SVG and its view box.
 pub(super) struct Written {
 	/// The document.
-	pub svg:   String,
+	pub svg:  String,
 	/// The view box, page units.
-	pub view:  Rect,
-	/// Faces the text was laid out in (collected on request).
-	pub faces: Vec<Used>,
-}
-
-/// A face text was laid out in.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Used {
-	/// The face.
-	pub id:     FaceId,
-	/// Its index in its font file (a collection).
-	pub index:  u32,
-	/// The family the SVG names it by, when it is the look's primary face.
-	pub family: Option<&'static str>,
+	pub view: Rect,
 }
 
 /// Writes the shapes `ids` and their descendants (everything when `None`,
-/// or what meets [`Options::frame`]), collecting the faces their text uses
-/// when `faces` is set.
+/// or what meets [`Options::frame`]).
 pub(super) fn write(
 	doc: &Doc,
 	ids: Option<&[Id]>,
 	dark: bool,
 	options: &Options,
 	fonts: &mut FontSystem,
-	faces: bool,
 ) -> Result<Written, ExportError> {
 	let look = doc.meta().look;
 	let mut w = Writer {
@@ -68,7 +56,9 @@ pub(super) fn write(
 		clips: 0,
 		hatches: Vec::new(),
 		lifts: 0,
-		faces: faces.then(Faces::default),
+		texts: 0,
+		faces: Faces::default(),
+		outline: usvg::Options::default(),
 	};
 	let mut met = Vec::new();
 	let ids = match (ids, options.frame) {
@@ -82,7 +72,7 @@ pub(super) fn write(
 		let Some(shape) = doc.shape(root) else {
 			continue;
 		};
-		w.tree(shape, doc.transform(root), opacity(doc, shape));
+		w.tree(shape, doc.transform(root), opacity(doc, shape))?;
 	}
 	let view = match (options.frame, w.bounds) {
 		(Some(frame), _) => frame,
@@ -104,9 +94,7 @@ pub(super) fn write(
 	let mut body = w.body;
 	body.insert_str(0, &svg);
 	body.push_str("</svg>");
-	let svg = body;
-	let faces = w.faces.map_or_default(|f| f.found);
-	Ok(Written { svg, view, faces })
+	Ok(Written { svg: body, view })
 }
 
 /// The shapes to draw at the top, back to front: the page's children, or
@@ -175,11 +163,11 @@ fn placement(shape: &Shape) -> DAffine2 {
 #[derive(Default)]
 struct Faces {
 	/// (bold, italic, character) already looked up.
-	seen:  FxHashSet<(bool, bool, char)>,
+	seen:   FxHashSet<(bool, bool, char)>,
 	/// Styles (bold, italic) whose primary face is known.
-	style: FxHashSet<(bool, bool)>,
-	/// The faces, deduplicated.
-	found: Vec<Used>,
+	style:  FxHashSet<(bool, bool)>,
+	/// The faces loaded for outlining and their ids in its database.
+	loaded: FxHashMap<FaceId, fontdb::ID>,
 }
 
 /// Text placed in a shape's local space.
@@ -212,14 +200,19 @@ struct Writer<'a> {
 	hatches: Vec<Rgba>,
 	/// Note shadow filters written so far (their ids).
 	lifts:   usize,
-	faces:   Option<Faces>,
+	/// Text blocks outlined so far (their ids' prefixes).
+	texts:   usize,
+	faces:   Faces,
+	/// What text is shaped and outlined with: its database holds the faces
+	/// in `faces`.
+	outline: usvg::Options<'static>,
 }
 
 impl Writer<'_> {
 	/// Writes `shape` (a group with its descendants) at `m` (local → space
 	/// of the enclosing element) and opacity `alpha`, walking the groups
 	/// with an explicit stack however deep they nest.
-	fn tree(&mut self, shape: &Shape, m: DAffine2, alpha: f32) {
+	fn tree(&mut self, shape: &Shape, m: DAffine2, alpha: f32) -> Result<(), ExportError> {
 		/// A shape to write at a transform, opacity and `<g>` depth, or the
 		/// end of a group element.
 		enum Step {
@@ -240,7 +233,7 @@ impl Writer<'_> {
 				continue;
 			}
 			if !matches!(shape.kind, Kind::Group) {
-				self.shape(shape, m, alpha);
+				self.shape(shape, m, alpha)?;
 				continue;
 			}
 			let children = doc.children(Some(id));
@@ -265,14 +258,15 @@ impl Writer<'_> {
 				}));
 			}
 		}
+		Ok(())
 	}
 
 	/// Writes a non-group shape.
-	fn shape(&mut self, shape: &Shape, m: DAffine2, alpha: f32) {
+	fn shape(&mut self, shape: &Shape, m: DAffine2, alpha: f32) -> Result<(), ExportError> {
 		let outline = geom::outline(shape, self.look);
 		let alpha = alpha * outline.alpha;
 		if alpha <= 0.0 {
-			return;
+			return Ok(());
 		}
 		let block = self.block(shape);
 		let page = self.doc.transform(shape.id);
@@ -355,9 +349,10 @@ impl Writer<'_> {
 			self.image(image);
 		}
 		if let Some(block) = block {
-			self.text(&block);
+			self.text(&block)?;
 		}
 		self.body.push_str("</g>");
+		Ok(())
 	}
 
 	/// The id of the pattern tile hatching in `color` ([`geom::hatch`]'s
@@ -470,47 +465,78 @@ impl Writer<'_> {
 			},
 			_ => return None,
 		};
-		self.collect_faces(&block);
+		self.load_faces(&block);
 		Some(block)
 	}
 
-	/// Notes the faces `block`'s characters are drawn with, as resvg can draw
-	/// them ([`FontSystem::drawable_face_for_char`]).
-	fn collect_faces(&mut self, block: &Block) {
-		let Some(faces) = &mut self.faces else {
-			return;
-		};
+	/// Loads the faces `block`'s characters are drawn with, as resvg can draw
+	/// them ([`FontSystem::drawable_face_for_char`]), for outlining; the
+	/// style's primary face also answers to the look's family, which the
+	/// outlined text names.
+	fn load_faces(&mut self, block: &Block) {
 		let key = (block.style.bold, block.style.italic);
 		let style = text::text_style(&block.style, self.look, block.layout.size);
-		let add = |found: &mut Vec<Used>, face: Option<(FaceId, u32)>, family| {
-			let Some((id, index)) = face else {
-				return;
-			};
-			match found.iter_mut().find(|u| u.id == id) {
-				Some(used) => used.family = used.family.or(family),
-				None => found.push(Used { id, index, family }),
-			}
-		};
-		if faces.style.insert(key) {
+		if self.faces.style.insert(key) {
 			let primary = self
 				.fonts
 				.drawable_face_for_char(&style, 'a')
 				.map(|(id, f)| (id, f.index));
-			add(&mut faces.found, primary, Some(text::family(self.look)));
+			if let Some((id, index)) = primary {
+				self.load(id, index, Some(text::family(self.look)));
+			}
 		}
 		for ch in block
 			.text
 			.chars()
 			.filter(|c| !c.is_whitespace() && !c.is_control())
 		{
-			if faces.seen.insert((key.0, key.1, ch)) {
+			if self.faces.seen.insert((key.0, key.1, ch)) {
 				let face = self
 					.fonts
 					.drawable_face_for_char(&style, ch)
 					.map(|(id, f)| (id, f.index));
-				add(&mut faces.found, face, None);
+				if let Some((id, index)) = face {
+					self.load(id, index, None);
+				}
 			}
 		}
+	}
+
+	/// Loads `face` (number `index` in its font file) into the outlining
+	/// database once, also under `family` when given.
+	fn load(&mut self, face: FaceId, index: u32, family: Option<&str>) {
+		let db = self.outline.fontdb_mut();
+		let id = if let Some(&id) = self.faces.loaded.get(&face) {
+			id
+		} else {
+			let Some(data) = self.fonts.outline_data(face) else {
+				return;
+			};
+			let loaded = db.load_font_source(fontdb::Source::Binary(data.shared()));
+			let Some(id) = loaded
+				.into_iter()
+				.find(|&id| db.face(id).is_some_and(|info| info.index == index))
+			else {
+				return;
+			};
+			self.faces.loaded.insert(face, id);
+			id
+		};
+		let Some(family) = family else {
+			return;
+		};
+		let Some(info) = db.face(id) else {
+			return;
+		};
+		if info.families.iter().any(|(name, _)| name == family) {
+			return;
+		}
+		let mut info = info.clone();
+		db.remove_face(id);
+		info
+			.families
+			.insert(0, (family.to_owned(), fontdb::Language::English_UnitedStates));
+		self.faces.loaded.insert(face, db.push_face_info(info));
 	}
 
 	/// Writes a picture filling the shape's box, cropped, as a `data:` URI.
@@ -557,9 +583,10 @@ impl Writer<'_> {
 		}
 	}
 
-	/// Writes a text block: its pill, then one `<tspan>` per line and the
-	/// underlines, clipped when it overflows.
-	fn text(&mut self, block: &Block) {
+	/// Writes a text block: its pill, then its glyphs ([`Self::glyphs`]) and
+	/// underlines in a group titled with the text, which keeps it accessible
+	/// and searchable, clipped when it overflows.
+	fn text(&mut self, block: &Block) -> Result<(), ExportError> {
 		let color = self.theme.ink(block.style.color);
 		if let Some(pill) = block.pill {
 			let _ = write!(
@@ -587,21 +614,57 @@ impl Writer<'_> {
 				num(clip.h)
 			);
 		}
+		self.body.push_str("<g><title>");
+		for (i, line) in block.text.lines().enumerate() {
+			if i > 0 {
+				self.body.push('\n');
+			}
+			escape(&mut self.body, line);
+		}
+		self.body.push_str("</title>");
+		self.glyphs(block, color)?;
+		for r in block.layout.underlines(block.rect.w) {
+			let _ = write!(
+				self.body,
+				"<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"",
+				num(block.rect.x + r.x),
+				num(block.rect.y + r.y),
+				num(r.w),
+				num(r.h)
+			);
+			paint_attr(&mut self.body, "fill", color);
+			self.body.push_str("/>");
+		}
+		self.body.push_str("</g>");
+		if block.clip.is_some() {
+			self.body.push_str("</g>");
+		}
+		Ok(())
+	}
+
+	/// Writes `block`'s lines in `color` as glyph outlines: usvg shapes a
+	/// `<text>` of one `<tspan>` per line (and per piece between tabs) where
+	/// the layout puts it, in the faces the layout drew with
+	/// ([`Self::load_faces`]), and outlines its glyphs, as the PNG export
+	/// draws them.
+	fn glyphs(&mut self, block: &Block, color: Rgba) -> Result<(), ExportError> {
 		let layout = &block.layout;
+		let mut svg = String::with_capacity(256);
 		let _ = write!(
-			self.body,
-			"<text xml:space=\"preserve\" font-family=\"{}\" font-size=\"{}\"",
-			family_list(self.look),
+			svg,
+			"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"><text \
+			 xml:space=\"preserve\" font-family=\"'{}'\" font-size=\"{}\"",
+			text::family(self.look),
 			num(f64::from(layout.size))
 		);
 		if block.style.bold {
-			self.body.push_str(" font-weight=\"700\"");
+			svg.push_str(" font-weight=\"700\"");
 		}
 		if block.style.italic {
-			self.body.push_str(" font-style=\"italic\"");
+			svg.push_str(" font-style=\"italic\"");
 		}
-		paint_attr(&mut self.body, "fill", color);
-		self.body.push('>');
+		paint_attr(&mut svg, "fill", color);
+		svg.push('>');
 		for (i, line) in layout.lines.iter().enumerate() {
 			let shown = block
 				.text
@@ -629,31 +692,33 @@ impl Writer<'_> {
 				};
 				match x {
 					Some(x) => {
-						let _ = write!(self.body, "<tspan x=\"{}\" y=\"{}\">", num(x), num(y));
+						let _ = write!(svg, "<tspan x=\"{}\" y=\"{}\">", num(x), num(y));
 					},
 					// Nothing drawn there to measure: run on after a space.
-					None => self.body.push_str("<tspan> "),
+					None => svg.push_str("<tspan> "),
 				}
-				escape(&mut self.body, piece);
-				self.body.push_str("</tspan>");
+				escape(&mut svg, piece);
+				svg.push_str("</tspan>");
 			}
 		}
-		self.body.push_str("</text>");
-		for r in layout.underlines(block.rect.w) {
-			let _ = write!(
-				self.body,
-				"<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"",
-				num(block.rect.x + r.x),
-				num(block.rect.y + r.y),
-				num(r.w),
-				num(r.h)
-			);
-			paint_attr(&mut self.body, "fill", color);
-			self.body.push_str("/>");
+		svg.push_str("</text></svg>");
+		let tree = usvg::Tree::from_str(&svg, &self.outline)?;
+		let outlined = tree.to_string(&usvg::WriteOptions {
+			id_prefix: Some(format!("text{}-", self.texts)),
+			coordinates_precision: 3,
+			transforms_precision: 6,
+			indent: usvg::Indent::None,
+			..usvg::WriteOptions::default()
+		});
+		self.texts += 1;
+		// What the document element holds (nothing when it closes itself).
+		let inner = outlined
+			.find('>')
+			.and_then(|open| outlined.get(open + 1..outlined.rfind("</svg>")?));
+		if let Some(inner) = inner {
+			self.body.push_str(inner);
 		}
-		if block.clip.is_some() {
-			self.body.push_str("</g>");
-		}
+		Ok(())
 	}
 }
 
@@ -672,15 +737,6 @@ fn placed(layout: &TextLayout, area: Rect, valign: VAlign) -> Rect {
 /// Whether the layout spills out of `area` (a label at the smallest size).
 fn overflows(layout: &TextLayout, area: Rect) -> bool {
 	layout.height > area.h + 0.5 || layout.width > area.w + 0.5
-}
-
-/// The CSS font family list of `look`: its face, then generic fallbacks.
-const fn family_list(look: Look) -> &'static str {
-	match look {
-		Look::Clean => "Geist, system-ui, sans-serif",
-		Look::Mono => "'Ioskeley Mono Term', ui-monospace, monospace",
-		Look::Sketch => "Excalifont, cursive",
-	}
 }
 
 /// A number written rounded to `1/self.1`, in its shortest form.
