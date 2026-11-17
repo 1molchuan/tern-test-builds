@@ -438,6 +438,10 @@ pub struct Shared {
 	pub seat:     Seat,
 	/// Cross-thread wakes and messages.
 	pub waker:    Arc<Waker>,
+	/// The desktop's settings and notifications on the session bus, served
+	/// by a thread that ends once this is dropped; `None` when it cannot
+	/// start.
+	pub desktop:  Option<super::desktop::Desktop>,
 	/// The desktop's settings.
 	pub settings: Cell<DesktopSettings>,
 	/// The app's answer to the drag event being handled.
@@ -464,13 +468,15 @@ impl Shared {
 	/// # Errors
 	/// The loop's waker (an `eventfd`) cannot be made.
 	pub fn new(server: Server) -> Result<Self, String> {
-		let waker =
-			Waker::new().map_err(|err| format!("cannot create the event loop's waker: {err}"))?;
+		let waker = Arc::new(
+			Waker::new().map_err(|err| format!("cannot create the event loop's waker: {err}"))?,
+		);
 		Ok(Self {
 			server,
 			windows: RefCell::new(Vec::new()),
 			seat: Seat::default(),
-			waker: Arc::new(waker),
+			desktop: super::desktop::Desktop::start(&waker),
+			waker,
 			settings: Cell::new(DesktopSettings::default()),
 			drop: DropAnswer::default(),
 			next_window: Cell::new(1),

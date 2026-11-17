@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 #### Linux
 
 - Start at login works: the autostart entry is valid again, and a broken one is repaired the next time Tern starts
+- Clicking Open on a notification brings Tern forward again, and notifications no longer leave `notify-send` and `gdbus` processes running after Tern closes
 
 #### iOS & Android
 

@@ -461,19 +461,24 @@ impl Host {
 		self.win.beep();
 	}
 
-	/// Posts a notification (`notify-send`): title (with the subtitle after
-	/// it), body and action buttons, replacing this process's notification
-	/// with the same id. Clicks arrive as
+	/// Posts a notification (the notification server on the session bus):
+	/// title (with the subtitle after it), body and action buttons,
+	/// replacing this process's notification with the same id. Clicks arrive as
 	/// [`Event::NotificationClicked`](crate::Event::NotificationClicked).
 	#[cfg(feature = "notifications")]
 	pub fn notify(&mut self, notification: &Notification) -> Result<(), HostError> {
-		desktop::notify(&self.win.shared.waker, self.win.id, notification)
+		match &self.win.shared.desktop {
+			Some(desktop) => desktop.notify(self.win.id, notification),
+			None => Err(HostError::Failed(String::from("no desktop services thread"))),
+		}
 	}
 
 	/// Closes this process's notification `id`; no-op without one.
 	#[cfg(feature = "notifications")]
 	pub fn remove_notification(&mut self, id: &str) {
-		desktop::remove_notification(id);
+		if let Some(desktop) = &self.win.shared.desktop {
+			desktop.remove_notification(id);
+		}
 	}
 
 	/// Registers with the system's push service. No-op: a Linux app is not

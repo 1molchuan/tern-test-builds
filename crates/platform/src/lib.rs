@@ -173,11 +173,12 @@
 //!   URI lists); the primary selection (`Host::set_primary`,
 //!   `Host::primary_text`, Linux only) is `primary-selection-unstable-v1`'s on
 //!   Wayland and `PRIMARY` on X11, pasted on a middle click unless the desktop
-//!   turned that off (`Host::middle_paste`); dialogs, notifications, opening
-//!   and revealing files and the desktop's settings go through the freedesktop
-//!   tools (`zenity` or `kdialog`, `notify-send`, `xdg-open`, `gdbus`); secrets
-//!   are the Secret Service's, spoken to over D-Bus directly; the trash is the
-//!   freedesktop.org trash specification's, implemented directly.
+//!   turned that off (`Host::middle_paste`); dialogs and opening and revealing
+//!   files go through the freedesktop tools (`zenity` or `kdialog`, `xdg-open`,
+//!   `gdbus`); notifications, the desktop's settings and secrets are the
+//!   notification server's, the settings portal's and the Secret Service's,
+//!   spoken to over D-Bus directly; the trash is the freedesktop.org trash
+//!   specification's, implemented directly.
 //! - wasm32: [`run`] attaches to an HTML canvas and returns a [`Mount`]; the
 //!   browser's event loop drives the [`App`] until it is unmounted. The window
 //!   menu has no visible bar (its accelerators apply), context menus are an

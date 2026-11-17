@@ -67,7 +67,7 @@ use x11rb::{
 
 use self::{cursor::Cursors, data::Data, ime::Ime, input::Input};
 use super::{
-	GpuDisplay, desktop, fail,
+	GpuDisplay, fail,
 	shared::{Message, Server, Shared},
 	web,
 	window::Win,
@@ -752,7 +752,6 @@ pub fn run(options: &WindowOptions, app: Box<dyn App>) -> ! {
 	let x = Rc::new(Conn::new(xcb, screen).unwrap_or_else(|err| fail(&err)));
 	let shared = Rc::new(Shared::new(Server::X11(Rc::clone(&x))).unwrap_or_else(|err| fail(&err)));
 	*shared.seat.xkb.borrow_mut() = Some(input::keyboard(&x));
-	desktop::watch_settings(&shared);
 	let waker = Arc::clone(&shared.waker);
 	crate::instance::set_waker(Box::new(move || waker.send(Message::SecondInstance)));
 	shared.server.open(&shared, options, app);
