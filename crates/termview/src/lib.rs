@@ -1263,7 +1263,10 @@ impl Touch {
 /// [`InputTuning::fling_decay`](stencil_ui::InputTuning::fling_decay) per ms
 /// as a scroll view's momentum does, until slower than its
 /// [`InputTuning::fling_stop`](stencil_ui::InputTuning::fling_stop), at an
-/// end, or stopped by a press or the wheel.
+/// end, or stopped by a press or the wheel. It steps once a frame
+/// ([`coast`], from [`Grid::tick`]) by the frame's own time: a timer of a
+/// refresh's length comes due a frame late whenever the display's interval
+/// is a hair shorter, which moved the content every other frame.
 #[derive(Clone, Debug)]
 struct Coast {
 	/// Velocity (px per ms, wheel convention).
@@ -1276,8 +1279,6 @@ struct Coast {
 
 /// How long a finger may rest before lifting and still flick (ms).
 const FLICK_REST_MS: f64 = 60.0;
-/// Interval of a coast's steps (ms; one 120 Hz frame).
-const COAST_MS: f64 = 1000.0 / 120.0;
 
 /// The dock as the blocks, the scrollbar's track and the back pill were
 /// last styled for ([`Grid::dock_styles`]).
@@ -3849,12 +3850,11 @@ impl Grid {
 	/// caret), reports focus changes to the program and blinks the cursor;
 	/// following element resizes is [`Grid::fit`]'s, once the frame is laid
 	/// out. `window`: the window has key focus.
-	/// Returns whether frames are needed (a glide, the scroll edge easing,
-	/// or an echo prediction awaiting judging); the cursor's next blink and
-	/// the bar's and the
-	/// chip's timeouts are wake-ups instead
-	/// ([`stencil_ui::Document::wake_at`]).
-	pub fn tick<A: 'static>(
+	/// Returns whether frames are needed (a glide, a flick's coast, the
+	/// scroll edge easing, or an echo prediction awaiting judging); the
+	/// cursor's next blink and the bar's and the chip's timeouts are
+	/// wake-ups instead ([`stencil_ui::Document::wake_at`]).
+	pub fn tick<A: TermHost>(
 		&mut self,
 		ui: &mut Ui<A>,
 		term: Option<&mut Terminal>,
@@ -3872,11 +3872,13 @@ impl Grid {
 			self.animate(ui, term);
 			self.step_glide(ui, term);
 			self.step_wheel(ui, term);
+			coast(ui, self, term);
 			if !self.keyless {
 				let _ = term.focus(window && self.focused(ui));
 			}
 		} else {
 			self.motion.clear();
+			self.coast = None;
 			if recomposed {
 				self.preedit = ui.node(self.input).input().preedit().cloned();
 				self.place_input(ui);
@@ -3908,7 +3910,12 @@ impl Grid {
 		self.blink(ui, true);
 		let cursor = self.step_cursor(ui);
 		let edge = self.step_edge(ui);
-		self.predict.pending() || self.glide.is_some() || self.motion.active() || cursor || edge
+		self.predict.pending()
+			|| self.glide.is_some()
+			|| self.motion.active()
+			|| self.coast.is_some()
+			|| cursor
+			|| edge
 	}
 
 	/// Shows the cursor element at its box as of now: on its way while it
@@ -4974,7 +4981,6 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 			let mut lift = ev.clone();
 			lift.momentum = ScrollPhase::Changed;
 			grid.coast = Some(Coast { speed: t.speed, last: ui.now, lift });
-			ui.after(COAST_MS, move |app: &mut A| coast(app, id));
 		}
 		// A tap clicks where it landed in a program tracking the mouse
 		// (the finger's press went unreported: it might have panned).
@@ -5187,18 +5193,21 @@ fn spring_back<A: 'static>(ui: &mut Ui<A>, grid: &Grid) {
 		.set(P::Transform, TransformFn::translate_y(0.0));
 }
 
-/// One step of a flick's [`Coast`]: the travel its decaying speed covers
-/// since the last step, scrolled as the finger would; the next step while
-/// it is faster than the document's fling stop speed and short of an end.
-fn coast<A: TermHost>(app: &mut A, id: u64) {
-	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
-		return;
-	};
+/// A frame's step of a flick's [`Coast`]: the travel its decaying speed
+/// covers since the last one, scrolled as the finger would; it goes on while
+/// faster than the document's fling stop speed and short of an end.
+fn coast<A: TermHost>(ui: &mut Ui<A>, grid: &mut Grid, term: &mut Terminal) {
 	let Some(mut c) = grid.coast.take() else {
 		return;
 	};
 	#[expect(clippy::cast_possible_truncation, reason = "a frame's milliseconds")]
 	let dt = (ui.now - c.last) as f32;
+	// The frame the finger lifted in.
+	if dt <= 0.0 {
+		grid.coast = Some(c);
+		return;
+	}
+	let _span = tracing::trace_span!("coast", dt).entered();
 	c.last = ui.now;
 	let tuning = &ui.host_config().tuning;
 	let (rate, stop) = (tuning.fling_decay, tuning.fling_stop);
@@ -5206,11 +5215,11 @@ fn coast<A: TermHost>(app: &mut A, id: u64) {
 	let decay = rate.powf(dt);
 	let travel = c.speed * (1.0 - decay) / -rate.ln();
 	c.speed *= decay;
+	let id = grid.id;
 	scroll_by(ui, grid, term, id, &c.lift, travel, true);
 	// At an end, the band takes the rest of the flick and springs back.
 	if c.speed.abs() >= stop && grid.band.over == 0.0 {
 		grid.coast = Some(c);
-		ui.after(COAST_MS, move |app: &mut A| coast(app, id));
 	}
 }
 
@@ -5722,6 +5731,44 @@ mod tests {
 			assert_eq!(top(&term), want, "after {delta}");
 		}
 		assert!(!grid.scroll_to_prompt(&mut ui, &mut term, -1), "no prompt above the first");
+	}
+
+	/// A flick moves the view on every frame, by that frame's own time. A
+	/// display refreshes a hair faster than a 120 Hz timer comes due (a
+	/// phone's every 8.327 ms), which left a timer-stepped coast still on
+	/// every other frame.
+	#[test]
+	fn a_flick_coasts_on_every_frame_of_a_display_a_hair_faster_than_120_hz() {
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		let mut ui = Ui::<BarApp>::new();
+		ui.add_compiled(&SHEET);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		let body = ui.body();
+		let mut grid = Grid::mount(&mut ui, body, 1);
+		ui.set_style(grid.root(), "width:800px;height:600px");
+		grid.set_options(&mut ui, Options { smooth_scroll: true, ..Options::default() });
+		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		let inbox = stencil_term::Inbox::new();
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		for i in 0..200 {
+			inbox.push(format!("line {i}\r\n").as_bytes());
+		}
+		term.pump();
+		grid.draw(&mut ui, &mut term);
+		ui.update(0.0);
+		grid.draw(&mut ui, &mut term);
+		let mut lift = Event::new(EventKind::PointerUp, grid.root);
+		lift.momentum = ScrollPhase::Changed;
+		// Toward the history, as a finger flicking down throws it.
+		grid.coast = Some(Coast { speed: -2.0, last: ui.now, lift });
+		let (mut at, mut now) = (grid.scroll, ui.now);
+		for frame in 0..24 {
+			now += 8.327;
+			ui.set_time(now);
+			assert!(grid.tick(&mut ui, Some(&mut term), true), "frame {frame}: it asks for the next");
+			assert!(grid.scroll < at, "frame {frame} moved the view: {} from {at}", grid.scroll);
+			at = grid.scroll;
+		}
 	}
 
 	#[test]

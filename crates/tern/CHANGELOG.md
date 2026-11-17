@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- A flick scrolls a terminal or a chat on every frame: on a 120 Hz screen it moved on every other one
+
 ## 0.9.26
 
 ### Added
