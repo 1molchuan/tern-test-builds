@@ -2,7 +2,8 @@
 //!
 //! **Handles.** The grid itself owns the mouse (selection, and mouse
 //! reporting for full-screen programs), so an ⌥-drag would fight both;
-//! instead each pane shows a small grip (`.tn-grip`, top center) on hover,
+//! instead each pane shows a slim grip (`.tn-grip`, top center on its edge,
+//! clear of the grid; it grows into a dotted pill when pointed at) on hover,
 //! which is the handle (a touch-first window shows a split pane's
 //! outright: fingers hover nothing); a tab's only pane has one too, so it
 //! can merge into another tab (its own tab closes). A press on a handle,
