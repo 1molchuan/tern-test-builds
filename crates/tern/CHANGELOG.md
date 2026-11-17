@@ -17,23 +17,25 @@ versions (`src/changelog.rs`).
 
 #### Plugins
 
-- `diff` elements take `wrap = false`: long lines stay on one line and scroll sideways together (Shift+scroll)
+- `diff` elements take `wrap = false` to scroll long lines sideways instead of wrapping
 
 ### Changed
 
+- **Up to 2× more efficient GPU rendering**: smoother scrolling and effects, less battery drain
+
 #### omp & agent chats
 
-- Long chats respond faster to a touch or click, to the keyboard coming up on a phone and to switching to another tab: each froze the chat for several frames
+- Long chats no longer stutter on a click, a tab switch or the phone keyboard opening
 
 #### iOS & Android
 
-- Scrolling and animations drop fewer frames on Android
+- Smoother scrolling and animations on Android
 
 ### Fixed
 
 #### omp & agent chats
 
-- Wrap lines in omp's git app now turns wrapping off and on (with an omp update)
+- Wrap lines in omp's git app toggles wrapping again (needs an omp update)
 
 ## 0.9.25
 
