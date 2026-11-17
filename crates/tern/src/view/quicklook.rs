@@ -1219,7 +1219,8 @@ fn go(app: &mut Tern, beside: bool) {
 }
 
 /// A button of the peek's card (the error card's): Close closes the peek,
-/// Open in default app hands the file to the system, Try again reads it
+/// Open in default app hands the file to the system (another host's as a
+/// copy brought here: `super::transfer::open_copy`), Try again reads it
 /// again.
 pub fn action(app: &mut Tern, what: stencil_editor::FileAction) {
 	use stencil_editor::FileAction;
@@ -1241,6 +1242,11 @@ pub fn action(app: &mut Tern, what: stencil_editor::FileAction) {
 		{
 			close(app);
 			app.system.open_path(&file.path);
+		},
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		(FileAction::OpenOutside, Target::File(file, ..)) => {
+			close(app);
+			super::transfer::open_copy(app, &file);
 		},
 		_ => {},
 	}

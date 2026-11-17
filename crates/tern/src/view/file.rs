@@ -3887,6 +3887,32 @@ pub fn settled(app: &Tern, id: u64) -> bool {
 	}
 }
 
+/// Whether this build opens another host's file in the default app, as a
+/// copy brought here ([`super::transfer::open_copy`]); a phone or a
+/// browser tab has no default app to hand it to.
+const OPENS_COPIES: bool =
+	cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
+
+/// Opens another host's `file` in the default app: a copy brought here
+/// ([`OPENS_COPIES`]), else a toast that it is on another host.
+fn open_copy(app: &mut Tern, file: &FileRef) {
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	super::transfer::open_copy(app, file);
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	elsewhere(app, file);
+}
+
+/// Says `file` is on another host (where this machine cannot reveal or
+/// open it).
+fn elsewhere(app: &mut Tern, file: &FileRef) {
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Info,
+		"The file is on another host",
+		&file.path.to_string_lossy(),
+	);
+}
+
 /// A file block's toolbar or bar button (and the matching commands).
 pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 	let Some(file) = app
@@ -3952,14 +3978,8 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 		},
 		FileAction::Reveal if local => app.system.reveal_path(&file.path),
 		FileAction::OpenOutside if local => app.system.open_path(&file.path),
-		FileAction::Reveal | FileAction::OpenOutside => {
-			stencil_kit::toast_level(
-				&mut app.ui,
-				stencil_kit::ToastLevel::Info,
-				"The file is on another host",
-				&file.path.to_string_lossy(),
-			);
-		},
+		FileAction::OpenOutside => open_copy(app, &file),
+		FileAction::Reveal => elsewhere(app, &file),
 		FileAction::Retry
 			if doc.is_some_and(|doc| {
 				app.files
@@ -4187,7 +4207,7 @@ fn block_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 				.sub(super::menus::keycaps(Command::RevealActiveFile))
 				.on_click(|app: &mut Tern| Command::RevealActiveFile.run(app)),
 		);
-		if local {
+		if local || OPENS_COPIES {
 			items.push(action_item(id, "Open in Default App", Icon::Open, FileAction::OpenOutside));
 		}
 		items.extend(

@@ -21,6 +21,10 @@ versions (`src/changelog.rs`).
 
 - Send selection to agent (⌥⌘L, Ctrl+Alt+Shift+L) works in Git diffs: select code or pick lines in the gutter, in changes, commits and ranges, and the agent's draft gets the file, the change and a `diff` of just those lines with their line numbers. Nothing is sent or staged
 
+#### Remote
+
+- Open in Default App on a file on another host downloads a copy and opens it; changes stay on this device (macOS, Windows and Linux)
+
 ### Changed
 
 - Explain with AI takes the project's AGENTS.md into account, and a Copy button copies the whole explanation

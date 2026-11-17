@@ -22,6 +22,11 @@
 //! (`super::file::fetch_download`). An info toast follows the bytes, an
 //! error toast names the file that failed and why, and a finished download
 //! offers to show itself in Finder (the file manager).
+//!
+//! [`open_copy`] is a one-file download for a remote file's Open in Default
+//! App: it lands in a folder of the host's in Tern's cache folder, mirroring
+//! its path there ([`mirror`]) and replacing the copy opened before, and the
+//! system opens it once complete. Nothing goes back to the host.
 
 use std::{
 	collections::{HashMap, VecDeque},
@@ -40,7 +45,7 @@ use crate::{
 		client::Client,
 		open::{Remote, Replier, Reply},
 	},
-	files::wire::Error,
+	files::wire::{EntryKind, Error},
 	session::{file::FileRef, hosts::HostId},
 };
 
@@ -50,6 +55,9 @@ const MAX_DEPTH: usize = 64;
 const MAX_FILES: usize = 100_000;
 /// How often progress shows, at most (ms).
 const PROGRESS_MS: f64 = 100.0;
+/// The largest file [`open_copy`] brings here to open (decimal, as sizes
+/// show).
+const OPEN_LIMIT: u64 = 2_000_000_000;
 
 /// The window's transfers (on [`Tern::transfers`]).
 pub struct Transfers {
@@ -98,6 +106,9 @@ struct Fetch {
 	tops:     Vec<PathBuf>,
 	/// When progress last showed (the document clock, ms).
 	shown_at: f64,
+	/// A copy to open ([`open_copy`]): it replaces the one before, and
+	/// opens in the default app once here.
+	open:     bool,
 }
 
 /// The file a download streams now.
@@ -322,6 +333,7 @@ pub fn download(app: &mut Tern, host: HostId, files: Vec<Remote>, reply: Option<
 		done: 0,
 		tops: Vec::new(),
 		shown_at: 0.0,
+		open: false,
 	};
 	let job = add(app, label, name, reply, Some(fetch));
 	let tx = app.transfers.tx.clone();
@@ -339,6 +351,105 @@ pub fn download(app: &mut Tern, host: HostId, files: Vec<Remote>, reply: Option<
 		tracing::warn!(%error, "cannot start the transfer worker");
 		failed(app, job, Failure::new("the files", error));
 	}
+}
+
+/// Opens host `file.host`'s file `file` in this machine's default app.
+///
+/// A copy is downloaded (with progress) into its host's folder in Tern's
+/// cache folder ([`copy_path`]) over the copy before, then opened; a toast
+/// says it is a copy whose changes stay here. Anything but a file, and
+/// files over [`OPEN_LIMIT`], are refused with an error toast.
+pub fn open_copy(app: &mut Tern, file: &FileRef) {
+	let host = upload::host_name(app, file.host);
+	let from = file.path.to_string_lossy().into_owned();
+	let name = remote_name(&from);
+	let to = copy_path(app, file.host, &from);
+	let busy = |j: &Job| {
+		j.fetch
+			.as_ref()
+			.is_some_and(|f| f.open && to.as_ref().is_some_and(|to| f.tops.contains(to)))
+	};
+	if app.transfers.jobs.values().any(busy) {
+		// Under way: it opens once here.
+		return;
+	}
+	let fetch = Fetch {
+		host:     file.host,
+		queue:    VecDeque::new(),
+		current:  None,
+		files:    1,
+		done:     0,
+		tops:     to.iter().cloned().collect(),
+		shown_at: 0.0,
+		open:     true,
+	};
+	let job = add(app, format!("{name} from {host}"), host, None, Some(fetch));
+	let Some(to) = to else {
+		failed(app, job, Failure::new(&name, "this device has no cache folder"));
+		return;
+	};
+	super::file::stat(app, file, move |app, stat| {
+		let human = stencil_editor::file::human_size;
+		let error = match stat {
+			Ok(stat) if stat.kind == EntryKind::File && stat.size <= OPEN_LIMIT => {
+				let made = to.parent().map_or(Ok(()), fs::create_dir_all);
+				if let Err(error) = made {
+					failed(app, job, Failure::new(&name, error));
+					return;
+				}
+				if let Some(fetch) = app
+					.transfers
+					.jobs
+					.get_mut(&job)
+					.and_then(|j| j.fetch.as_mut())
+				{
+					fetch.queue.push_back((from, to));
+				}
+				next(app, job);
+				return;
+			},
+			Ok(stat) if stat.kind == EntryKind::Dir => String::from("it is a folder"),
+			Ok(stat) if stat.kind == EntryKind::Other => String::from("it is not a file"),
+			Ok(stat) => format!(
+				"it is {}, over the {} a copy to open may be: download it instead",
+				human(stat.size),
+				human(OPEN_LIMIT)
+			),
+			Err(error) => error.to_string(),
+		};
+		failed(app, job, Failure::new(&name, error));
+	});
+}
+
+/// Where [`open_copy`] keeps host `host`'s file at `path` there: under
+/// `remote` in Tern's cache folder ([`mirror`]); `None` without one.
+fn copy_path(app: &Tern, host: HostId, path: &str) -> Option<PathBuf> {
+	let address = app
+		.session
+		.host(host)
+		.map_or_else(|| format!("host-{host}"), |h| h.address().to_owned());
+	let cache = stencil_sys::user::Env::current().cache_dir("Tern")?;
+	Some(mirror(&cache.join("remote"), &address, path))
+}
+
+/// Host path `path` (`/` or `\` separated) under folder `root`, in a folder
+/// named for the host's `address`, each part a plain file name here
+/// ([`sanitized`]).
+fn mirror(root: &Path, address: &str, path: &str) -> PathBuf {
+	let host: String = address
+		.chars()
+		.map(|c| {
+			if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | '@') {
+				c
+			} else {
+				'_'
+			}
+		})
+		.collect();
+	path
+		.split(['/', '\\'])
+		.filter(|part| !part.is_empty() && *part != ".")
+		.fold(root.join(sanitized(&host)), |at, part| at.join(sanitized(part)))
 }
 
 /// Shows what the workers report and goes on with the downloads they
@@ -430,7 +541,13 @@ fn next(app: &mut Tern, job: u64) {
 		return;
 	};
 	let host = fetch.host;
-	let file = match fs::File::create_new(&to) {
+	// A copy to open replaces the one before; a download never overwrites.
+	let created = if fetch.open {
+		fs::File::create(&to)
+	} else {
+		fs::File::create_new(&to)
+	};
+	let file = match created {
 		Ok(file) => file,
 		Err(error) => {
 			failed(app, job, Failure::new(&remote_name(&from), error));
@@ -511,7 +628,20 @@ fn finished(app: &mut Tern, job: u64) {
 	let Some(mut j) = app.transfers.jobs.remove(&job) else {
 		return;
 	};
-	let tops = j.fetch.take().map_or_default(|f| f.tops);
+	let (tops, open) = j.fetch.take().map_or_default(|f| (f.tops, f.open));
+	if open && let Some(copy) = tops.first().cloned() {
+		app.system.open_path(&copy);
+		stencil_kit::toast_action(
+			&mut app.ui,
+			ToastLevel::Info,
+			&format!("Opened a copy of {}", j.label),
+			"Changes stay on this device",
+			reveal_label(),
+			"",
+			move |app: &mut Tern| app.system.reveal_path(copy.clone()),
+		);
+		return;
+	}
 	let text = format!("Downloaded {}", j.label);
 	let sub = match tops.as_slice() {
 		[one] => crate::session::display_path(one),
@@ -528,20 +658,24 @@ fn finished(app: &mut Tern, job: u64) {
 		stencil_kit::toast(&mut app.ui, &text, &sub);
 		return;
 	};
-	let reveal = if cfg!(target_os = "macos") {
-		"Show in Finder"
-	} else {
-		"Show in file manager"
-	};
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Success,
 		&text,
 		&sub,
-		reveal,
+		reveal_label(),
 		"",
 		move |app: &mut Tern| app.system.reveal_path(first.clone()),
 	);
+}
+
+/// The button that shows a file in Finder (the file manager).
+const fn reveal_label() -> &'static str {
+	if cfg!(target_os = "macos") {
+		"Show in Finder"
+	} else {
+		"Show in file manager"
+	}
 }
 
 /// Job `job` failed on `failure`: an error toast says so, its command
@@ -552,6 +686,7 @@ fn failed(app: &mut Tern, job: u64, failure: Failure) {
 	};
 	let Failure { name, error } = failure;
 	let text = match &j.fetch {
+		Some(f) if f.open => format!("Couldn't open a copy of {name} from {}", j.host),
 		Some(_) => format!("Couldn't download {name} from {}", j.host),
 		None => format!("Couldn't upload {name} to {}", j.host),
 	};
@@ -910,6 +1045,28 @@ mod tests {
 			},
 			Step::File { from: String::from("/srv/x.bin"), to: into.join("x.bin") },
 		]);
+	}
+
+	#[test]
+	fn a_copy_to_open_mirrors_its_host_path_in_a_folder_per_host() {
+		let root = Path::new("/cache/remote");
+		assert_eq!(
+			mirror(root, "me@box:22", "/srv/./docs/a b.pdf"),
+			root
+				.join("me@box_22")
+				.join("srv")
+				.join("docs")
+				.join("a b.pdf"),
+		);
+		assert_eq!(
+			mirror(root, "me@win:22", r"\Users\me\..\x.pdf"),
+			root
+				.join("me@win_22")
+				.join("Users")
+				.join("me")
+				.join("download")
+				.join("x.pdf"),
+		);
 	}
 
 	#[test]
