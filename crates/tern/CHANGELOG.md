@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Blade templates (`.blade.php`) are highlighted, with PHP inside echoes, directives and `@php` blocks
+
 ### Changed
 
 #### Remote

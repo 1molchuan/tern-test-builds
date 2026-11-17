@@ -2,7 +2,8 @@
 //! Tern's syntax folder ([`folder`]) highlight the languages they describe
 //! in code, diffs and Markdown code blocks, beside the built-in ones.
 //!
-//! A `NAME.sublime-syntax` file lists the `file_extensions` it highlights and
+//! A `NAME.sublime-syntax` file lists the `file_extensions` it highlights
+//! (compound ones too: `blade.php` beats `php` for `view.blade.php`) and
 //! names its `scope`s (`keyword.control`, `string.quoted`, `comment.line`, …);
 //! Tern colors them with the theme as it does the built-in grammars. One that
 //! lists an extension or takes a name a built-in grammar has replaces it.

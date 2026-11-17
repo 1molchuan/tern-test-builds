@@ -35,6 +35,9 @@ highlighted.
 
 - A syntax lists the `file_extensions` it highlights; its `name` is what a
   code block's language names (`zed`, case-insensitive).
+- An extension may have a dot in it: one that lists `blade.php` highlights
+  `view.blade.php`, while other `.php` files stay PHP. The longest extension a
+  syntax lists wins.
 - One that lists an extension or takes a name a built-in syntax has replaces
   it: a `Rust` syntax in the folder highlights Rust.
 - Tern colors the scopes by their prefix, as the built-in syntaxes' are:

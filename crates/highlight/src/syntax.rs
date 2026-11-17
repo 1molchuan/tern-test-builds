@@ -261,8 +261,10 @@ pub fn lookup(lang: &str) -> Option<Lang> {
 /// `CMakeLists.txt`, `Makefile`, `.emacs`), assembly (`.s`, `.S`, `.asm`:
 /// the instruction set a word of the path names, else this machine's for
 /// `.s` and x86, NASM's and MASM's, for `.asm`), the whole file name where a
-/// grammar lists it (`requirements.txt`, `nginx.conf`, `go.mod`), else the
-/// extension (for a dotfile, its name after the dot).
+/// grammar lists it (`requirements.txt`, `nginx.conf`, `go.mod`), then the
+/// longest compound extension a grammar lists (`blade.php` before `php` in
+/// `view.blade.php`), else the extension (for a dotfile, its name after the
+/// dot).
 pub fn language(path: &str) -> Option<Lang> {
 	let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
 	let lower = base.to_ascii_lowercase();
@@ -281,8 +283,14 @@ pub fn language(path: &str) -> Option<Lang> {
 	if let Some(lang) = special {
 		return lookup(lang);
 	}
-	syntax_set()
-		.find_syntax_by_extension(base)
+	let ss = syntax_set();
+	let compound = base
+		.match_indices('.')
+		.map(|(at, _)| &base[at + 1..])
+		.filter(|suffix| suffix.contains('.'));
+	std::iter::once(base)
+		.chain(compound)
+		.find_map(|name| ss.find_syntax_by_extension(name))
 		.map(Lang)
 		.or_else(|| ext.and_then(lookup))
 }
@@ -801,6 +809,7 @@ mod tests {
 			("gitignore", "# c\n!/target/*.rs\n"),
 			("kt", "fun main() { val s = \"x$y\" }\n"),
 			("sk", "kernel k(a: global bf16[M, K]) threads(128) { let x = a[0, 0]; }\n"),
+			("blade", "@if($a) {{ $b }} @endif\n@php $c = 1; @endphp\n{{-- note --}}\n"),
 		] {
 			let lang_ref = lookup(lang).unwrap_or_else(|| panic!("{lang}"));
 			let (mut parse, _) = lang_ref.fresh();
@@ -949,6 +958,9 @@ mod tests {
 		assert_eq!(name("x.mjs"), Some("JavaScript"));
 		assert_eq!(name("sub/Makefile"), Some("Makefile"));
 		assert_eq!(name("page.astro"), Some("Astro"));
+		// A compound extension a grammar lists beats the last one.
+		assert_eq!(name("resources/views/x.blade.php"), Some("Blade"));
+		assert_eq!(name("x.php"), Some("PHP"));
 		assert_eq!(name("flake.nix"), Some("Nix"));
 		assert_eq!(name("shaders/blur.wgsl"), Some("WGSL"));
 		assert_eq!(name("Common.hlsli"), Some("HLSL"));
@@ -1462,6 +1474,66 @@ mod tests {
 		assert_eq!(token_at("astro", code, 5, "a "), Some(Token::Tag));
 		assert_eq!(token_at("astro", code, 5, "class"), Some(Token::Property));
 		assert_eq!(token_at("astro", code, 5, "tr"), Some(Token::String));
+	}
+
+	/// The scopes over the first byte of `needle` on line `line` of `code`
+	/// parsed as `lang`, outermost first.
+	fn scopes_at(lang: &str, code: &str, line: usize, needle: &str) -> Vec<String> {
+		let (mut parse, mut stack) = lookup(lang).expect("a grammar").fresh();
+		for (n, text) in LinesWithEndings::from(code).enumerate() {
+			let ops = parse
+				.parse_line(text, syntax_set())
+				.expect("the line parses");
+			let at = if n == line {
+				text
+					.find(needle)
+					.unwrap_or_else(|| panic!("{needle:?} in {text:?}"))
+			} else {
+				usize::MAX
+			};
+			for (_, op) in ops.iter().take_while(|(pos, _)| *pos <= at) {
+				stack.apply(op).expect("a well-formed scope op");
+			}
+			if n == line {
+				return stack.as_slice().iter().map(|s| s.build_string()).collect();
+			}
+		}
+		panic!("no line {line} in {code:?}");
+	}
+
+	/// Blade reads as VS Code's Blade support does: PHP inside directives'
+	/// parentheses, echoes and `@php` blocks; HTML around them; escapes,
+	/// email addresses, Alpine attributes and `@verbatim` left alone.
+	#[test]
+	fn highlights_blade_vendored_syntax() {
+		let code = "@if($a) {{ $b }} @endif\n@php $c = 1; @endphp\n{{-- note --}}\n<a href=\"{{ \
+		            $url }}\" @click=\"go\">me@example.com @{{ raw }}</a>\n@verbatim {{ $no }} \
+		            @endverbatim\n";
+		let php = |line: usize, needle: &str| {
+			let scopes = scopes_at("blade", code, line, needle);
+			assert!(scopes.iter().any(|s| s.starts_with("source.php")), "{needle}: {scopes:?}");
+			let php = |s: &String| s.rsplit_once('.').is_some_and(|(_, last)| last == "php");
+			assert!(scopes.last().is_some_and(php), "{needle}: {scopes:?}");
+		};
+		php(0, "$a");
+		php(0, "$b");
+		php(1, "$c");
+		php(3, "$url");
+		let comment = scopes_at("blade", code, 2, "note");
+		assert!(comment.iter().any(|s| s == "comment.block.blade"), "{comment:?}");
+		assert_eq!(token_at("blade", code, 0, "if"), Some(Token::Keyword));
+		assert_eq!(token_at("blade", code, 0, "b }}"), Some(Token::Variable));
+		assert_eq!(token_at("blade", code, 0, "endif"), Some(Token::Keyword));
+		assert_eq!(token_at("blade", code, 1, "php"), Some(Token::Keyword));
+		assert_eq!(token_at("blade", code, 1, "c ="), Some(Token::Variable));
+		assert_eq!(token_at("blade", code, 1, "endphp"), Some(Token::Keyword));
+		assert_eq!(token_at("blade", code, 2, "note"), Some(Token::Comment));
+		assert_eq!(token_at("blade", code, 3, "a "), Some(Token::Tag));
+		assert_ne!(token_at("blade", code, 3, "click"), Some(Token::Keyword));
+		assert_ne!(token_at("blade", code, 3, "example"), Some(Token::Keyword));
+		assert_eq!(token_at("blade", code, 3, "raw"), None);
+		assert_eq!(token_at("blade", code, 4, "verbatim"), Some(Token::Keyword));
+		assert_eq!(token_at("blade", code, 4, "no }}"), None);
 	}
 
 	/// syntect's bundled Rust grammar opened a generic at `<` after `=>`,
