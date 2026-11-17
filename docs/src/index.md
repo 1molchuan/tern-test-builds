@@ -1,4 +1,16 @@
-# Tern Plugin SDK
+# Tern Documentation
+
+Tern is a terminal for macOS, Windows and Linux, with apps for iPhone, iPad
+and Android. These docs have two parts:
+
+- **Using Tern:** the [User Guide](guide/index.md) covers what Tern does
+  and how to work with it: tabs and sessions, the terminal, files, git,
+  agents, blocks, remote hosts, settings, shortcuts and troubleshooting.
+  Start with [Getting Started](guide/getting-started.md).
+- **Extending Tern:** the Plugin SDK, below, covers writing plugins in Luau
+  and drawing native views from any program.
+
+## Tern Plugin SDK
 
 Tern plugins are Luau packages that extend and modify Tern. A plugin can add
 block types (native panes drawn from Lua), read shell commands' output as
@@ -20,7 +32,7 @@ host = "host.luau"
 window = "window.luau"
 ```
 
-## Two halves
+### Two halves
 
 Every plugin has up to two halves, each running in its own Luau VM:
 
@@ -34,7 +46,7 @@ pane: every window attached to the session shows it, and it survives a window
 quitting. The window half sees and changes one window. See
 [Architecture](concepts/architecture.md).
 
-## Choose a path
+### Choose a path
 
 - **Read a command's output natively:** a [command lens](guides/lenses.md)
   claims command lines with manifest globs and turns their output into tables,
@@ -65,7 +77,7 @@ quitting. The window half sees and changes one window. See
 Start with [Getting Started](guides/getting-started.md), then read the
 [example plugins](examples/index.md): each is a complete, realistic plugin.
 
-## The SDK
+### The SDK
 
 The SDK is the [stencil-hq/tern-sdk](https://github.com/stencil-hq/tern-sdk)
 repository. In it, `plugins/examples/` holds the
@@ -80,7 +92,7 @@ git clone https://github.com/stencil-hq/tern-sdk
 The repository's `tern.d.luau` matches these docs; `tern plugin types DIR`
 writes the one your Tern ships.
 
-## Documentation conventions
+### Documentation conventions
 
 Code is Luau as Tern runs it: `--!strict` works, and `tern plugin types DIR`
 writes the `tern.d.luau` declarations luau-lsp needs. Paths written

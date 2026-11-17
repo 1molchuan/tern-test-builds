@@ -1,0 +1,94 @@
+# Tabs, Panes and Sessions
+
+A Tern window holds **sessions**; a session holds **tabs**; a tab holds
+**blocks** (panes) laid out in splits. A block is a shell, an agent chat, a
+file, a browser page or another kind of [block](blocks.md).
+
+## Tabs
+
+| Action | Shortcut |
+| --- | --- |
+| **New tab** | ⌘T (Ctrl+Shift+T) |
+| **New window** | ⌘N (Ctrl+Shift+N) |
+| **Close tab** | ⌥⌘W (Ctrl+Shift+Q) |
+| **Reopen closed tab** | ⌥⇧⌘T (Ctrl+Alt+Shift+U) |
+| **Next tab**, **Previous tab** | ⇧⌘] ⇧⌘[ (Ctrl+Shift+→ Ctrl+Shift+←) |
+| Tab 1 to 9 | ⌘1…⌘9 (Ctrl+Shift+1…9, or Alt+1…9) |
+| **Show previous tab** | ⌃⇧Tab (Ctrl+Shift+Tab) |
+| **Rename tab…** | ⇧⌘R (Ctrl+Alt+Shift+T) |
+
+Settings › General › Tabs and splits sets what new tabs and splits start
+(a shell or an agent) and whether new tabs start in the current directory
+or in your start folder. Splits always start in the directory of the block
+they split.
+
+### Side tabs
+
+Tabs run along the top or down the side: Settings › Appearance › Interface
+style › Tabs, or **Toggle tab orientation** ⇧⌘S (Ctrl+Shift+\\). Side tabs
+list every session's tabs. With **Hide side tabs** on, the list tucks into
+a strip at the window's edge and slides out while the pointer rests there;
+**Show/hide sidebar** ⌘B (Ctrl+Alt+Shift+\\) hides or shows it. The same
+section has **Scroll over side tabs to switch tabs** and **Number side tabs
+across sessions**.
+
+**Peek at tabs** ⌃⌥↓ (Ctrl+Alt+↓) and **Mission Control** ⌃⌥↑ (Ctrl+Alt+↑)
+show your tabs at a glance. On a Mac trackpad, Settings › Terminal ›
+Scrolling › Three-finger swipes does the same by swiping down.
+
+## Splits
+
+| Action | Shortcut |
+| --- | --- |
+| **Split right** | ⌘D (Ctrl+Shift+Enter) |
+| **Split down** | ⇧⌘D (Ctrl+Shift+O) |
+| **Close block** | ⌘W (Ctrl+Shift+W) |
+| **Next block**, **Previous block** | ⌘] ⌘[ (Ctrl+Shift+] Ctrl+Shift+[) |
+| Focus the block in a direction | ⌥⌘ and an arrow (Ctrl+Alt+Shift and an arrow) |
+| Move a divider | ⌃⌘ and an arrow (Alt+Shift and an arrow) |
+| Move the block | ⌥⇧⌘ and an arrow (Ctrl+Alt+Shift+Home/End/PgUp/PgDn) |
+| **Zoom block** | ⇧⌘↩ (Ctrl+Shift+R) |
+| **Even out splits** | ⌃⌘= (Alt+Shift+=) |
+
+**Move pane to tab…**, **Move pane to session…** and **Move pane to
+window…** move a block elsewhere. **Park pane** ⌃⇧↓ (Ctrl+Shift+↓) puts a
+block aside without ending it; **Parked panes** ⌃⇧↑ (Ctrl+Shift+↑) brings
+it back. **Picture in picture** ⌃⌘P (Ctrl+Alt+Shift+P) floats a block over
+the others.
+
+Settings › Appearance › Panes sets when blocks show a header and whether
+unfocused ones dim.
+
+## Sessions
+
+A session is a set of tabs with a name, like a tmux session.
+**Switch session…** ⌃⌘K (Ctrl+Shift+Space) lists them; **New session**,
+**Rename session…** and **Close session** do what they say. **Lock session**
+keeps a session from being closed.
+
+Settings › Sessions › This window › Clicking another session's tab sets
+whether clicking a tab of another session in the side tabs switches to it
+at once.
+
+## The session daemon
+
+Your programs run in Tern's session daemon, not in the window. Closing a
+window or quitting Tern leaves them running, and the next window brings the
+sessions back with their screens and scrollback. Closing a block, tab or
+session is what ends its programs; Settings › Sessions › Closing › Confirm
+before closing sets when Tern asks first.
+
+Settings › Sessions › Daemon shows whether the daemon runs. There:
+
+- **Start at login** starts the daemon when you log in, with no window, and
+  brings back the sessions it kept.
+- **Show in the menu bar** (macOS) or **Show in the system tray** (Windows
+  and Linux) shows what is working and what needs you while the daemon
+  runs. Stop Sessions is in its menu.
+
+**Restart session daemon** restarts the daemon as the build you run now. **Restart Tern** and the
+`tern restart` command start Tern again, as installed now.
+
+To reach these sessions from another computer or a phone, see [Remote Hosts
+and Phones](remote.md). To script them from a shell, the `tern` command has
+`ls`, `new`, `split`, `run`, `send` and more; `tern COMMAND --help` prints how to use each.

@@ -1,0 +1,67 @@
+# Browser and Other Blocks
+
+Besides shells and agents, a block can hold a web page, a whiteboard, a
+database and more. Each opens beside the focused block and splits, moves
+and closes like any other.
+
+## Browser blocks
+
+**New browser block…** ⇧⌘B (Ctrl+Shift+B) opens a web page in a block.
+**Focus address field** ⌘L (Ctrl+Shift+L) types an address; ⌘[ ⌘] (Alt+←
+Alt+→) go back and forward. **Inspect page** ⌥⌘I (F12) opens the page's
+inspector. **New browser picture in picture** ⌥⇧⌘B (Ctrl+Alt+Shift+B) floats
+a page over your blocks, and **Open URL in split** opens an address beside
+the focused block.
+
+Web links in terminal output open in a browser block unless Settings ›
+General › Links › Open web links in says Default browser.
+
+On macOS and Linux, a block's profile chip, in the address bar, picks where
+it keeps cookies, logins and caches. Settings › General › Browser › Website
+data for new browser blocks sets the default: one store for all, one per
+repository, or one per session. Profiles you made are listed there too.
+
+Agents and the `tern browser` command can drive browser blocks.
+
+## Canvas blocks
+
+**New canvas block** ⌥⌘E (Ctrl+Alt+Shift+E) opens a whiteboard for shapes,
+ink, arrows, text and images that saves with the session. **Open canvas
+file…** opens one from a file. Carly can read and draw on canvases.
+
+## Board blocks
+
+**New board block** ⌥⌘K (Ctrl+Alt+Shift+K) opens the project's task file
+(`TODO.md` or similar, created with the first change) as a board of cards.
+**Open board…** and **Open as board** open other Markdown files that way.
+
+## Notebook blocks
+
+**New notebook** opens an unsaved Jupyter notebook in the focused block's
+folder; **Open notebook…** opens an `.ipynb` file. Settings › Notebooks sets
+the Python the kernel runs (by default the folder's virtual environment,
+else `python3`), when the kernel starts, and how running, editing, outputs
+and saving behave.
+
+## SQLite blocks
+
+**New database…** creates a SQLite database, **New in-memory database**
+opens a scratch one, and **Open database…** or **Open database read-only…**
+⇧⌘O (Ctrl+Alt+Shift+O) opens a file. From a shell, `tern db PATH` does the
+same. Settings › Databases sets the data browser, cell colors, the SQL
+editor and extensions.
+
+## Task manager and screen blocks
+
+- **New task-manager block** lists the machine's processes. **Profile
+  process** samples the selected one into a flame graph.
+- **New screen block** shows the display of the machine the session runs
+  on, live, and lets you control it. **Stop controlling the screen** ⌃⌥Esc
+  (Ctrl+Alt+Esc) leaves it view only.
+
+## Pictures in picture
+
+Any block can float over the others: **Picture in picture** ⌃⌘P
+(Ctrl+Alt+Shift+P). **Hide pictures in picture** ⌃⌥⌘P (Ctrl+Shift+;) tucks
+the tab's pictures against its edge or shows them again, and the **Dock picture in picture** commands put one back
+into the split.

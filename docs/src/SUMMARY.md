@@ -2,6 +2,20 @@
 
 [Overview](index.md)
 
+# User Guide
+
+- [Using Tern](guide/index.md)
+  - [Getting Started](guide/getting-started.md)
+  - [Tabs, Panes and Sessions](guide/tabs-panes-sessions.md)
+  - [The Terminal](guide/terminal.md)
+  - [Files and the Editor](guide/files.md)
+  - [Git](guide/git.md)
+  - [Agents and Carly](guide/agents.md)
+  - [Browser and Other Blocks](guide/blocks.md)
+  - [Remote Hosts and Phones](guide/remote.md)
+  - [Settings and Shortcuts](guide/settings.md)
+  - [Troubleshooting](guide/troubleshooting.md)
+
 # Concepts
 
 - [Architecture](concepts/architecture.md)

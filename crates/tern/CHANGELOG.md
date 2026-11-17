@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **User guide**: Help & documentation now explains using Tern: tabs and sessions, the terminal, files, Git, agents, blocks, remote hosts and phones, settings, shortcuts and troubleshooting
 - Blade templates (`.blade.php`) are highlighted, with PHP inside echoes, directives and `@php` blocks
 
 #### omp & agent chats
