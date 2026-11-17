@@ -15,8 +15,9 @@
 //! where focus rests after a press is the whole rule.
 //!
 //! The key row (`esc tab ctrl alt ↑ ↓ | ~`, the arrows in a full-screen
-//! program) rides the keyboard only while a pane's input has the keys
-//! ([`key_row`]); a chat's composer gets the plain keyboard. It's drawn at
+//! program and in a chat) rides the keyboard only while a pane's input has
+//! the keys ([`key_row`]): a terminal's, or a chat's composer's, whose caps
+//! press what a hardware keyboard's keys would there. It's drawn at
 //! the window's foot on the iOS app and Android alike, whose windows shrink
 //! above the keyboard, phone shell or not ([`super::extrakeys`]); the web
 //! client, whose browser lays the keyboard over the page, has none. While the
@@ -92,7 +93,7 @@ pub fn sync(app: &mut Tern) {
 		app.softkeys.chat = chatting;
 		app.ui.toggle_class(panel, "ph-chat", chatting);
 	}
-	super::extrakeys::sync(app, typing);
+	super::extrakeys::sync(app, typing, chatting);
 }
 
 /// Listens to presses over the window.
@@ -313,15 +314,14 @@ fn blur_field(app: &mut Tern) {
 }
 
 /// Whether the key row rides the keyboard: the focused pane's input has the
-/// keys (or its completion sheet, which they type on in), with no chat over
-/// or under them.
+/// keys (a terminal's, or a chat's composer's, which keeps it focused), or
+/// its completion sheet, which they type on in, with nothing covering the
+/// pane.
 pub fn key_row(app: &Tern) -> bool {
 	let Some(grid) = app.session.focus_id().and_then(|id| app.stage.grid(id)) else {
 		return false;
 	};
-	(grid.focused(&app.ui) || completing(app))
-		&& !chat(&app.ui, grid.root())
-		&& app.ui.children(grid.cover()).is_empty()
+	(grid.focused(&app.ui) || completing(app)) && app.ui.children(grid.cover()).is_empty()
 }
 
 /// Whether the completion sheet (`super::complete`) holds focus.
@@ -459,7 +459,8 @@ mod tests {
 
 	/// A terminal whose command showed an inline surface (`ls`'s listing)
 	/// holds that surface's dock region, empty: it stays a terminal, its
-	/// key row over the keyboard, until a program docks a composer there.
+	/// key row in the terminal's layer, until a program docks a composer
+	/// there.
 	#[test]
 	fn an_empty_dock_region_is_no_chat() {
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));

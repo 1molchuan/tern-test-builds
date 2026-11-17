@@ -25,6 +25,13 @@
 //!   it sends ([`held_key`]). Either lets go of ctrl. A double tap locks it (a
 //!   lock glyph) until it's tapped again. alt latches for the next key the same
 //!   way, without a layer of its own.
+//! - In a chat (omp's composer has the keys) the row is `esc tab ctrl alt ← ↓ ↑
+//!   →`: the arrows move in the composer or reach omp as a hardware keyboard's
+//!   do, and History and the shell's characters stay with the terminal. ctrl's
+//!   layer there names what omp does with each chord (`^C clear`, `^D exit`,
+//!   `^R search`, `^A start`, `^E end`); the shell's `^L clear` and `^Z
+//!   suspend` leave, so `←` and `↓` keep their faces and go with Control
+//!   ([`CHAT_CHORDS`]).
 //!
 //! - Keys of your own (Settings › Keyboard › Your keys, `extra_keys`), each a
 //!   chord or a sequence spelled as `keybinds` spell keys, ride a second row
@@ -156,7 +163,8 @@ const PROMPT: [Face; 8] = [
 	},
 ];
 
-/// The row in a full-screen program (the alternate screen): the arrows.
+/// The row in a full-screen program (the alternate screen) and in a chat:
+/// the arrows.
 const FULL: [Face; 8] = [
 	ESC,
 	TAB,
@@ -190,6 +198,19 @@ const CHORDS: [Option<Chord>; 8] = [
 	Some(Chord { letter: 'e', name: "end" }),
 ];
 
+/// The ctrl layer in a chat, named by what omp does with each chord; the
+/// shell's clear and suspend leave, their caps' arrows going with Control.
+const CHAT_CHORDS: [Option<Chord>; 8] = [
+	Some(Chord { letter: 'c', name: "clear" }),
+	Some(Chord { letter: 'd', name: "exit" }),
+	None,
+	Some(Chord { letter: 'r', name: "search" }),
+	None,
+	None,
+	Some(Chord { letter: 'a', name: "start" }),
+	Some(Chord { letter: 'e', name: "end" }),
+];
+
 /// The modifiers held for the next key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Held {
@@ -204,6 +225,9 @@ struct Held {
 struct Look {
 	/// The full-screen program's layer ([`FULL`]) rather than the prompt's.
 	full:   bool,
+	/// A chat's composer has the keys: the arrows ([`FULL`]) and the chat's
+	/// chords ([`CHAT_CHORDS`]).
+	chat:   bool,
 	/// What ctrl and alt hold.
 	held:   Held,
 	/// Whether ctrl is locked.
@@ -256,6 +280,8 @@ pub struct ExtraKeys {
 	card:    NodeId,
 	/// Its caps, left to right.
 	caps:    [NodeId; 8],
+	/// Each cap's chord name (`.ek-cn`), where either ctrl layer gives it one.
+	names:   [Option<NodeId>; 8],
 	/// The strip of the user's own keys (`.ek-mine`).
 	strip:   NodeId,
 	/// The user's own keys, left to right.
@@ -300,22 +326,32 @@ pub fn mount(app: &mut Tern) {
 		</div>
 	);
 	let mut caps = [r.row; 8];
-	for (i, cap) in caps.iter_mut().enumerate() {
-		*cap = mount_cap(ui, r.row, i);
+	let mut names = [None; 8];
+	for (i, (cap, name)) in caps.iter_mut().zip(&mut names).enumerate() {
+		(*cap, *name) = mount_cap(ui, r.row, i);
 	}
 	let strip = ui!(ui, r.row =>
 		<div class="ek-mine" role="group" aria-label="Your keys" hidden/>
 	)
 	.root;
 	ui.on_capture(body, EventKind::KeyDown, held_key);
-	app.softkeys.extra =
-		ExtraKeys { row: r.row, card, caps, strip, pop: r.pop, hl: r.hl, ..ExtraKeys::default() };
+	app.softkeys.extra = ExtraKeys {
+		row: r.row,
+		card,
+		caps,
+		names,
+		strip,
+		pop: r.pop,
+		hl: r.hl,
+		..ExtraKeys::default()
+	};
 	paint(app);
 }
 
 /// Mounts cap `i` into `row`: its faces in both layers, its chord, its
-/// corner glyph, and its press and hold.
-fn mount_cap(ui: &mut Ui<Tern>, row: NodeId, i: usize) -> NodeId {
+/// corner glyph, and its press and hold. Returns the cap and its chord's
+/// name, which [`paint`] names for a terminal or a chat.
+fn mount_cap(ui: &mut Ui<Tern>, row: NodeId, i: usize) -> (NodeId, Option<NodeId>) {
 	let (prompt, full) = (PROMPT[i], FULL[i]);
 	let cap = ui!(ui, row =>
 		<button class="ek-k tp-press" aria-label={prompt.name}
@@ -338,7 +374,7 @@ fn mount_cap(ui: &mut Ui<Tern>, row: NodeId, i: usize) -> NodeId {
 			</span>
 		);
 		Component::<Tern>::mount(Icon::Lock, ui, r.lock);
-		return cap;
+		return (cap, None);
 	}
 	if prompt.does == Does::Alt {
 		ui.add_class(cap, "ek-alt");
@@ -365,15 +401,16 @@ fn mount_cap(ui: &mut Ui<Tern>, row: NodeId, i: usize) -> NodeId {
 		}
 		ui!(ui, faces => <span class="ek-f ek-a">{full.label}</span>);
 	}
-	if let Some(chord) = CHORDS[i] {
+	let name = CHORDS[i].map(|chord| {
 		ui!(ui, cap =>
 			<span class="ek-c">
 				<span class="ek-cc">{chord_label(chord)}</span>
-				<span class="ek-cn">{chord.name}</span>
+				<span ref=name class="ek-cn">{chord.name}</span>
 			</span>
-		);
-	}
-	cap
+		)
+		.name
+	});
+	(cap, name)
 }
 
 /// `^C` for Control-C.
@@ -384,10 +421,11 @@ fn chord_label(chord: Chord) -> String {
 /// Shows the row while a touch client types into a pane's input.
 ///
 /// Typing is into a pane's input (`typing`: `#panel.ph-typing`, which only
-/// a touch client sets), in the layer the focused pane's program asks for;
-/// hidden, it lets go of what it held. The user's own keys follow their
-/// setting. Runs after each press and render.
-pub fn sync(app: &mut Tern, typing: bool) {
+/// a touch client sets), in the layer the focused pane asks for: a chat's
+/// (`chat`: its composer has the keys), else its program's; hidden, it lets
+/// go of what it held. The user's own keys follow their setting. Runs after
+/// each press and render.
+pub fn sync(app: &mut Tern, typing: bool, chat: bool) {
 	if !DRAWN {
 		return;
 	}
@@ -408,7 +446,10 @@ pub fn sync(app: &mut Tern, typing: bool) {
 		}
 	}
 	if shown {
-		app.softkeys.extra.look.full = full_screen(app);
+		let full = full_screen(app);
+		let look = &mut app.softkeys.extra.look;
+		look.full = full;
+		look.chat = chat;
 	}
 	paint(app);
 }
@@ -537,9 +578,16 @@ pub fn state(app: &Tern) -> Value {
 		.iter()
 		.map(|m| app.ui.text_content(m.cap))
 		.collect();
+	let layer = if look.chat {
+		"chat"
+	} else if look.full {
+		"full"
+	} else {
+		"prompt"
+	};
 	json!({
 		"shown": extra.shown,
-		"layer": if look.full { "full" } else { "prompt" },
+		"layer": layer,
 		"mine": mine,
 		"ctrl": look.held.ctrl,
 		"locked": look.locked,
@@ -551,15 +599,24 @@ pub fn state(app: &Tern) -> Value {
 /// What cap `i` does when tapped now: ctrl's layer turns the others into
 /// chords.
 const fn does(look: Look, i: usize) -> Does {
-	match CHORDS[i] {
+	match chord(look, i) {
 		Some(chord) if look.held.ctrl => Does::Press(Key::Char(chord.letter)),
 		_ => layer(look)[i].does,
 	}
 }
 
-/// The layer the row shows.
+/// The layer the row shows: the arrows in a full-screen program or a chat.
 const fn layer(look: Look) -> &'static [Face; 8] {
-	if look.full { &FULL } else { &PROMPT }
+	if look.full || look.chat {
+		&FULL
+	} else {
+		&PROMPT
+	}
+}
+
+/// The chord ctrl's layer makes of cap `i`: a chat's or a terminal's.
+const fn chord(look: Look, i: usize) -> Option<Chord> {
+	if look.chat { CHAT_CHORDS[i] } else { CHORDS[i] }
 }
 
 /// Cap `i` was tapped (`clicks`: its click count, 2 for a double tap).
@@ -790,19 +847,40 @@ fn close(app: &mut Tern) {
 	app.ui.remove_class(pop, "ek-off");
 }
 
-/// Draws the row as [`ExtraKeys::look`] says: the layer, ctrl's chords, what
-/// ctrl and alt hold, the lock, and the caps' accessible names.
+/// Draws the row as [`ExtraKeys::look`] says: the layer, ctrl's chords (a
+/// chat's or a terminal's), what ctrl and alt hold, the lock, and the caps'
+/// accessible names.
 fn paint(app: &mut Tern) {
 	let extra = &app.softkeys.extra;
 	let look = extra.look;
 	if extra.painted == Some(look) {
 		return;
 	}
-	let (row, caps) = (extra.row, extra.caps);
+	let chat_changed = extra.painted.is_none_or(|was| was.chat != look.chat);
+	let (row, caps, names) = (extra.row, extra.caps, extra.names);
 	app.softkeys.extra.painted = Some(look);
 	let ui = &mut app.ui;
-	ui.toggle_class(row, "ek-full", look.full);
+	ui.toggle_class(row, "ek-full", look.full || look.chat);
 	ui.toggle_class(row, "ek-chords", look.held.ctrl);
+	if chat_changed {
+		let aria = if look.chat {
+			"Chat keys"
+		} else {
+			"Terminal keys"
+		};
+		ui.set_attr(row, "aria-label", aria);
+		// A cap with no chord in this layer (`.ek-nc`) keeps its face.
+		for (i, (&cap, name)) in caps.iter().zip(names).enumerate() {
+			let Some(name) = name else {
+				continue;
+			};
+			let chord = chord(look, i);
+			ui.toggle_class(cap, "ek-nc", chord.is_none());
+			if let Some(chord) = chord {
+				ui.set_text(name, chord.name);
+			}
+		}
+	}
 	let pressed = |on: bool| if on { "true" } else { "false" };
 	ui.set_attr(caps[CTRL], "aria-pressed", pressed(look.held.ctrl));
 	ui.toggle_class(caps[CTRL], "ek-locked", look.locked);
@@ -817,7 +895,7 @@ fn paint(app: &mut Tern) {
 
 /// Cap `i`'s accessible name in `look`.
 fn label(look: Look, i: usize) -> String {
-	match CHORDS[i] {
+	match chord(look, i) {
 		Some(chord) if look.held.ctrl => {
 			format!("Control-{}, {}", chord.letter.to_ascii_uppercase(), chord.name)
 		},
@@ -826,9 +904,10 @@ fn label(look: Look, i: usize) -> String {
 	}
 }
 
-/// A key going down in the focused pane's input (capture) while ctrl or alt
-/// is held: a key the software keyboard sends (Return, delete) or a
-/// hardware key takes them too, and they let go (a locked ctrl stays).
+/// A key going down in the focused pane's input (capture; a chat's composer
+/// has it too) while ctrl or alt is held: a key the software keyboard sends
+/// (Return, delete) or a hardware key takes them too, and they let go (a
+/// locked ctrl stays).
 fn held_key(app: &mut Tern, ev: &mut Event) {
 	let held = app.softkeys.extra.look.held;
 	if !app.softkeys.extra.shown
@@ -999,6 +1078,77 @@ mod tests {
 			});
 		press_mine(&mut app, 0);
 		assert_eq!(*seen.borrow(), [(Some(Key::Char('b')), true), (Some(Key::Char('%')), false)]);
+	}
+
+	/// With a chat's composer focused on the phone shell the row rides the
+	/// keyboard with the arrows, and its caps reach the composer as a
+	/// hardware keyboard's keys would: a latched ctrl or alt goes with the
+	/// next key the row or the keyboard sends, and ctrl's layer leaves the
+	/// shell's clear and suspend to a terminal, their arrows going with
+	/// Control.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn a_chats_composer_gets_the_row_as_hardware_keys() {
+		use std::{cell::RefCell, path::PathBuf, rc::Rc};
+
+		use crate::{session::Session, settings::Settings};
+
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(390.0, 844.0, 1.0);
+		phone::Script::Phone(None)
+			.run(&mut app)
+			.expect("the phone client");
+		app.render();
+		assert!(phone::on(&app), "the phone shell");
+		let id = app.session.focus_id().expect("a pane");
+		let grid = app.stage.grid(id).expect("its grid");
+		let (dock, input) = (grid.dock(), grid.input());
+		let ui = &mut app.ui;
+		ui!(ui, dock =>
+			<div class="sf-region sf-dock">
+				<div data-composer-part="composer"/>
+			</div>
+		);
+		app.ui.focus(input);
+		super::super::softkeys::resume(&mut app, true);
+
+		assert!(app.softkeys.extra.shown, "the row rides the keyboard in a chat");
+		assert_eq!(state(&app)["layer"], "chat");
+		assert!(app.ui.has_class(app.softkeys.extra.row, "ek-full"), "the arrows show");
+		let chat = app.softkeys.extra.look;
+		let alts = layer(chat).iter().all(|f| f.alts == Alts::None);
+		assert!(alts, "no History, no shell characters");
+		let latched = Look { held: Held { ctrl: true, alt: false }, ..chat };
+		assert_eq!(label(latched, 0), "Control-C, clear");
+		assert_eq!(does(latched, 4), Does::Press(Key::Left), "no ^L clear in a chat");
+		assert_eq!(does(latched, 5), Does::Press(Key::Down), "no ^Z suspend in a chat");
+
+		let seen = Rc::new(RefCell::new(Vec::new()));
+		let log = Rc::clone(&seen);
+		let body = app.ui.body();
+		app.ui
+			.on_capture(body, EventKind::KeyDown, move |_: &mut Tern, ev: &mut Event| {
+				let ctrl = ev.mods.secondary || ev.mods.primary;
+				log.borrow_mut().push((ev.key, ctrl, ev.mods.alt));
+			});
+		tap(&mut app, 4, 1);
+		tap(&mut app, CTRL, 1);
+		tap(&mut app, 0, 1);
+		tap(&mut app, CTRL, 1);
+		tap(&mut app, 4, 1);
+		tap(&mut app, CTRL, 1);
+		assert!(text(&mut app, "e"), "the keyboard's letter goes as ^E");
+		tap(&mut app, 3, 1);
+		stroke(&mut app, Key::Enter, Modifiers::default());
+		tap(&mut app, 0, 1);
+		assert_eq!(*seen.borrow(), [
+			(Some(Key::Left), false, false),
+			(Some(Key::Char('c')), true, false),
+			(Some(Key::Left), true, false),
+			(Some(Key::Char('e')), true, false),
+			(Some(Key::Enter), false, true),
+			(Some(Key::Escape), false, false),
+		]);
 	}
 
 	/// The popover centres over its cap and stays inside the row at its

@@ -1,5 +1,6 @@
 /* The key row (html.tn-touch, view/extrakeys.rs): eight caps just over the
-   software keyboard while a terminal has the keys, the pane stopping above
+   software keyboard while a terminal or a chat's composer has the keys
+   (#tn-ph-keys.ek-full shows a chat the arrows), the pane stopping above
    them, in the phone shell's card or, with the shell off (a phone on its
    side, a tablet), at the window's foot. Each cap is 47pt wide in a 48pt bar and 44pt tall, labelled in
    lowercase mono like the grid; a dim corner glyph marks one with
@@ -154,6 +155,13 @@ html.tn-touch {
 		}
 		.ek-c {
 			opacity: 1;
+		}
+		/* a cap with no chord in a chat's layer keeps its face */
+		.ek-k.ek-nc .ek-l {
+			opacity: 1;
+		}
+		.ek-k.ek-nc .ek-c {
+			opacity: 0;
 		}
 	}
 	/* outward from ctrl (the popover is the row's first child) */

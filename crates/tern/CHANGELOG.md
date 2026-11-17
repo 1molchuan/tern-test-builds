@@ -25,6 +25,10 @@ versions (`src/changelog.rs`).
 
 - Open in Default App on a file on another host downloads a copy and opens it; changes stay on this device (macOS, Windows and Linux)
 
+#### iOS & Android
+
+- The key row (esc, tab, ctrl, alt, arrows) shows in omp chats too, each key doing what the hardware key does there
+
 ### Changed
 
 - Explain with AI takes the project's AGENTS.md into account, and a Copy button copies the whole explanation
