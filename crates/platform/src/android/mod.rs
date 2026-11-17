@@ -56,6 +56,7 @@ mod frame;
 #[allow(dead_code, reason = "Apple Pencil's helpers have no use on Android")]
 mod gesture;
 mod haptics;
+mod hint;
 mod host;
 mod ime;
 mod input;
@@ -385,6 +386,9 @@ struct Looper {
 	app:      Box<dyn App>,
 	/// Display-synchronized, on-demand frame callbacks.
 	frames:   frame::Frames,
+	/// The main thread's performance hint session, where the system has
+	/// hints.
+	hints:    Option<hint::Hints>,
 	/// The activity is started: visible, whether or not it is resumed.
 	visible:  bool,
 	/// The app's handle.
@@ -410,11 +414,14 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	tracing::info!(title = %options.title, "app launched");
 	let state = Rc::new(State::new(activity));
 	state.read_config();
+	let frames = frame::Frames::new();
+	let hints = hint::Hints::new(frames.period());
 	let mut looper = Looper {
 		host: Host::new(Rc::clone(&state)),
 		state,
 		app,
-		frames: frame::Frames::new(),
+		frames,
+		hints,
 		visible: false,
 		attached: false,
 		phase: None,
@@ -659,7 +666,11 @@ impl Looper {
 			return;
 		}
 		self.state.frame.set(false);
+		let start = now();
 		self.app.frame(&mut self.host, time);
+		if let Some(hints) = &self.hints {
+			hints.frame(self.frames.period(), now() - start);
+		}
 		self.deliver_posted();
 	}
 

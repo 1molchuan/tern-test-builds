@@ -39,6 +39,7 @@ struct Timeline {
 	start:        FrameStart,
 	preferred:    Preferred,
 	presentation: Presentation,
+	deadline:     Presentation,
 }
 
 /// Callback storage, retained until an outstanding one-shot callback runs.
@@ -89,6 +90,10 @@ impl Frames {
 				)?,
 				presentation: symbol!(
 					c"AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos",
+					Presentation
+				)?,
+				deadline:     symbol!(
+					c"AChoreographerFrameCallbackData_getFrameTimelineDeadlineNanos",
 					Presentation
 				)?,
 			})
@@ -192,6 +197,11 @@ impl Frames {
 	/// The latest display callback, consumed once after input is drained.
 	pub fn take(&self) -> Option<FrameTime> {
 		self.clock.ready.take()
+	}
+
+	/// The display's refresh period (ns).
+	pub fn period(&self) -> i64 {
+		self.clock.period.load(Ordering::Relaxed)
 	}
 }
 
@@ -311,10 +321,28 @@ unsafe extern "C" fn vsync(info: *const AChoreographerFrameCallbackData, data: *
 	if let Some(timeline) = clock.timeline {
 		// SAFETY: the payload lives for this callback and its preferred index is
 		// valid.
-		let target = unsafe { (timeline.presentation)(info, (timeline.preferred)(info)) };
+		let (preferred, target) = unsafe {
+			let preferred = (timeline.preferred)(info);
+			(preferred, (timeline.presentation)(info, preferred))
+		};
 		// SAFETY: the same live payload. The start records the intended callback
 		// time rather than CPU scheduling jitter in animation/frame-gap samples.
 		let now = unsafe { (timeline.start)(info) };
+		if tracing::enabled!(tracing::Level::TRACE) {
+			// SAFETY: the same live payload and its preferred index.
+			let deadline = unsafe { (timeline.deadline)(info, preferred) };
+			let at = (super::now() * 1e9) as i64;
+			// Against the callback's own time: how late it ran, how long the
+			// frame has until the compositor latches, and when it should show.
+			// `at_us` places a trace on the clock of the system's frame stats.
+			tracing::trace!(
+				at_us = at / 1000,
+				late_us = (at - now) / 1000,
+				deadline_us = (deadline - now) / 1000,
+				present_us = (target - now) / 1000,
+				"vsync callback"
+			);
+		}
 		clock
 			.ready
 			.set(Some(FrameTime { now: now as f64 / 1e9, target: target as f64 / 1e9 }));
