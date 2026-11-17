@@ -19,6 +19,19 @@ pub const STYLES: [&str; 4] = ["text", "bar", "ring", "graph"];
 /// Most samples a view's `series` keeps (the newest).
 pub const SERIES_MAX: usize = 120;
 
+/// Most rows a view's `card` keeps (the first).
+pub const CARD_ROWS_MAX: usize = 32;
+
+/// Most characters of a card row's `text` and `label`.
+pub const CARD_TEXT_MAX: usize = 200;
+
+/// Most buttons a card row has.
+pub const CARD_ACTIONS_MAX: usize = 3;
+
+/// Most characters of a card row's or button's `id`, and of a button's
+/// `label`.
+pub const CARD_ID_MAX: usize = 64;
+
 /// What a widget shows: its `render`'s result.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WidgetView {
@@ -42,6 +55,80 @@ pub struct WidgetView {
 	/// Its graph's samples, 0–1 each, oldest first.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub series:  Vec<f32>,
+	/// Its hover card's rows, in place of `title`'s lines (at most
+	/// [`CARD_ROWS_MAX`]).
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub card:    Vec<CardRow>,
+}
+
+/// A row of a widget's hover card: a label, a text that may link, and
+/// buttons.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardRow {
+	/// Its id, which its buttons' [`WidgetAction`]s carry.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub id:      Option<String>,
+	/// Its label, before the text.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub label:   Option<String>,
+	/// Its text.
+	pub text:    String,
+	/// Where its text links: an http(s), `file:` or `tern-<plugin>:` URL.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub href:    Option<String>,
+	/// Its tone (`data-tone`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tone:    Option<String>,
+	/// Its buttons (at most [`CARD_ACTIONS_MAX`]).
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub actions: Vec<CardButton>,
+}
+
+/// A button of a widget card's row.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardButton {
+	/// Its id, the action a click delivers.
+	pub id:    String,
+	/// Its label.
+	pub label: String,
+}
+
+/// A click on a button of a widget's card, as the plugin's
+/// `widget_action` handlers hear it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WidgetAction {
+	/// The widget's id within the plugin.
+	pub widget: String,
+	/// The row's id.
+	pub row:    String,
+	/// The button's id.
+	pub act:    String,
+}
+
+/// Whether a card row may link to `href`: an http(s) URL with a host, a
+/// `file:` URL, or one of Tern's plugin schemes (`tern-<plugin>:`, which
+/// `tern.route.link` handlers claim).
+#[must_use]
+pub fn href_ok(href: &str) -> bool {
+	if href.chars().any(char::is_control) {
+		return false;
+	}
+	let Some((scheme, rest)) = href.split_once(':') else {
+		return false;
+	};
+	match scheme.to_ascii_lowercase().as_str() {
+		"http" | "https" => rest
+			.strip_prefix("//")
+			.and_then(|r| r.split(['/', '?', '#']).next())
+			.is_some_and(|host| !host.is_empty()),
+		"file" => !rest.is_empty(),
+		s => s.strip_prefix("tern-").is_some_and(|plugin| {
+			!plugin.is_empty()
+				&& plugin
+					.chars()
+					.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+		}),
+	}
 }
 
 /// A widget a plugin's host half offers, with what it shows now.
@@ -75,7 +162,10 @@ pub use lua::{Spec, check_id, spec, view};
 mod lua {
 	use mlua::{Function, Table, Value};
 
-	use super::{SERIES_MAX, STYLES, WidgetView};
+	use super::{
+		CARD_ACTIONS_MAX, CARD_ID_MAX, CARD_ROWS_MAX, CARD_TEXT_MAX, CardButton, CardRow, SERIES_MAX,
+		STYLES, WidgetView, href_ok,
+	};
 	use crate::manifest;
 
 	/// A widget as `tern.chrome.widget`'s `spec` declares it.
@@ -183,6 +273,10 @@ mod lua {
 		})?;
 		let mut series = series.unwrap_or_default();
 		series.drain(..series.len().saturating_sub(SERIES_MAX));
+		let card = field(&t, "card", "a list of rows", |v| match v {
+			Value::Table(rows) => Some(card(&rows)),
+			_ => None,
+		})?;
 		Ok(Some(WidgetView {
 			text,
 			icon: string("icon")?,
@@ -191,7 +285,91 @@ mod lua {
 			command: string("command")?,
 			value: value.filter(|v| !v.is_nan()).map(unit),
 			series,
+			card: card.unwrap_or_default(),
 		}))
+	}
+
+	/// The rows of a view's `card` list: the first [`CARD_ROWS_MAX`], each
+	/// one [`card_row`] refuses left out and logged.
+	fn card(rows: &Table) -> Vec<CardRow> {
+		let mut out = Vec::new();
+		for (at, row) in rows.sequence_values::<Value>().enumerate() {
+			if out.len() == CARD_ROWS_MAX {
+				tracing::warn!("a widget card keeps {CARD_ROWS_MAX} rows; dropped the rest");
+				break;
+			}
+			match row.map_err(|e| e.to_string()).and_then(card_row) {
+				Ok(row) => out.push(row),
+				Err(why) => tracing::warn!(row = at + 1, "a widget card row is left out: {why}"),
+			}
+		}
+		out
+	}
+
+	/// Card row `value`, or why it can't show.
+	fn card_row(value: Value) -> Result<CardRow, String> {
+		let Value::Table(t) = value else {
+			return Err(format!("a row is a table, not a {}", value.type_name()));
+		};
+		let id = opt_id(&t, "id")?;
+		let label = opt_text(&t, "label", CARD_TEXT_MAX)?;
+		let text = opt_text(&t, "text", CARD_TEXT_MAX)?.ok_or("no `text`")?;
+		let href = opt_text(&t, "href", usize::MAX)?;
+		if let Some(href) = href.as_deref().filter(|h| !href_ok(h)) {
+			return Err(format!("`href` {href:?} is not an http(s), file or tern-<plugin> link"));
+		}
+		let tone = opt_text(&t, "tone", CARD_ID_MAX)?;
+		let actions = match t.get::<Value>("actions").map_err(|e| e.to_string())? {
+			Value::Nil => Vec::new(),
+			Value::Table(list) => list
+				.sequence_values::<Value>()
+				.map(|b| b.map_err(|e| e.to_string()).and_then(card_button))
+				.collect::<Result<Vec<_>, _>>()?,
+			other => return Err(format!("`actions` is a list, not a {}", other.type_name())),
+		};
+		if actions.len() > CARD_ACTIONS_MAX {
+			return Err(format!("{} buttons (at most {CARD_ACTIONS_MAX})", actions.len()));
+		}
+		if !actions.is_empty() && id.is_none() {
+			return Err(String::from("buttons need the row's `id`"));
+		}
+		Ok(CardRow { id, label, text, href, tone, actions })
+	}
+
+	/// A card row's button `value`, or why it can't show.
+	fn card_button(value: Value) -> Result<CardButton, String> {
+		let Value::Table(t) = value else {
+			return Err(format!("a button is a table, not a {}", value.type_name()));
+		};
+		let id = opt_id(&t, "id")?.ok_or("a button has no `id`")?;
+		let label = opt_id(&t, "label")?.ok_or("a button has no `label`")?;
+		Ok(CardButton { id, label })
+	}
+
+	/// Card field `key` of `t` (nil: `None`): a string of 1 to
+	/// [`CARD_ID_MAX`] characters, not all blank.
+	fn opt_id(t: &Table, key: &str) -> Result<Option<String>, String> {
+		let s = opt_text(t, key, CARD_ID_MAX)?;
+		if s.as_deref().is_some_and(|s| s.trim().is_empty()) {
+			return Err(format!("`{key}` is blank"));
+		}
+		Ok(s)
+	}
+
+	/// Card field `key` of `t` (nil: `None`): a string of at most `max`
+	/// characters.
+	fn opt_text(t: &Table, key: &str, max: usize) -> Result<Option<String>, String> {
+		let value = t.get::<Value>(key).map_err(|e| e.to_string())?;
+		if value.is_nil() {
+			return Ok(None);
+		}
+		let kind = value.type_name();
+		let s = lua_string(value).ok_or_else(|| format!("`{key}` is a string, not a {kind}"))?;
+		let chars = s.chars().count();
+		if chars > max {
+			return Err(format!("`{key}` is {chars} characters (at most {max})"));
+		}
+		Ok(Some(s))
 	}
 
 	/// Field `key` of view `t` (nil: `None`) as `read` takes it; a value
@@ -268,5 +446,129 @@ mod tests {
 			r#"[{"plugin":"kata","id":"held","name":"Held runs","styles":["text"],"view":{"text":"2 held"}},{"plugin":"kata","id":"load","name":"Load","description":"Worker load","icon":"gauge","styles":["bar","text"]}]"#
 		);
 		assert_eq!(serde_json::from_str::<Vec<HostWidget>>(&json).unwrap(), widgets);
+	}
+
+	/// The view Lua chunk `src` returns.
+	fn view_of(src: &str) -> mlua::Result<Option<WidgetView>> {
+		let lua = mlua::Lua::new();
+		view(lua.load(src).eval().unwrap())
+	}
+
+	#[test]
+	fn card_rows_decode_and_cross_the_wire() {
+		let v = view_of(
+			r#"return { text = "2 up", card = {
+				{ id = "web", label = "web", text = "http://localhost:3000",
+					href = "http://localhost:3000", tone = "ok",
+					actions = { { id = "stop", label = "Stop" } } },
+				{ text = "idle" },
+			} }"#,
+		)
+		.unwrap()
+		.unwrap();
+		assert_eq!(v.card, vec![
+			CardRow {
+				id:      Some("web".into()),
+				label:   Some("web".into()),
+				text:    "http://localhost:3000".into(),
+				href:    Some("http://localhost:3000".into()),
+				tone:    Some("ok".into()),
+				actions: vec![CardButton { id: "stop".into(), label: "Stop".into() }],
+			},
+			CardRow { text: "idle".into(), ..CardRow::default() },
+		]);
+		let json = serde_json::to_string(&v).unwrap();
+		assert_eq!(
+			json,
+			r#"{"text":"2 up","card":[{"id":"web","label":"web","text":"http://localhost:3000","href":"http://localhost:3000","tone":"ok","actions":[{"id":"stop","label":"Stop"}]},{"text":"idle"}]}"#
+		);
+		assert_eq!(serde_json::from_str::<WidgetView>(&json).unwrap(), v);
+	}
+
+	#[test]
+	fn bad_card_rows_are_dropped() {
+		let v = view_of(
+			r#"local long = string.rep("x", 201)
+			local four = { { id = "a", label = "A" }, { id = "b", label = "B" },
+				{ id = "c", label = "C" }, { id = "d", label = "D" } }
+			return { text = "", card = {
+				{ text = "kept 1" },
+				"not a table",
+				{ label = "no text" },
+				{ text = long },
+				{ text = string.rep("y", 200) },
+				{ text = "t", label = long },
+				{ text = "t", href = "javascript:alert(1)" },
+				{ text = "t", href = "http://" },
+				{ text = "t", href = 5 },
+				{ text = "t", actions = { { id = "stop", label = "Stop" } } },
+				{ id = "r", text = "t", actions = four },
+				{ id = "r", text = "t", actions = { { id = "stop" } } },
+				{ id = "r", text = "t", actions = { { id = " ", label = "Stop" } } },
+				{ id = "r", text = "t", actions = "stop" },
+				{ id = "", text = "t" },
+				{ id = "r", text = "kept 2", href = "tern-dev:servers",
+					actions = { { id = "a", label = "A" }, { id = "b", label = "B" },
+						{ id = "c", label = "C" } } },
+			} }"#,
+		)
+		.unwrap()
+		.unwrap();
+		let texts: Vec<String> = v
+			.card
+			.iter()
+			.map(|r| r.text.chars().take(6).collect())
+			.collect();
+		assert_eq!(texts, ["kept 1", "yyyyyy", "kept 2"]);
+		assert_eq!(v.card[2].actions.len(), CARD_ACTIONS_MAX);
+	}
+
+	#[test]
+	fn card_keeps_its_first_rows() {
+		let v = view_of(
+			r#"local rows = {}
+			for i = 1, 40 do rows[i] = { text = tostring(i) } end
+			return { text = "", card = rows }"#,
+		)
+		.unwrap()
+		.unwrap();
+		assert_eq!(v.card.len(), CARD_ROWS_MAX);
+		assert_eq!(v.card[CARD_ROWS_MAX - 1].text, "32");
+	}
+
+	#[test]
+	fn card_of_the_wrong_type_fails_the_view() {
+		let err = view_of(r#"return { text = "", card = "rows" }"#).unwrap_err();
+		assert!(
+			err.to_string()
+				.contains("a widget view's `card` is a list of rows"),
+			"{err}"
+		);
+		assert_eq!(view_of(r#"return { text = "" }"#).unwrap().unwrap().card, Vec::new());
+	}
+
+	#[test]
+	fn card_links() {
+		for ok in [
+			"https://example.com",
+			"HTTP://localhost:3000/x?y",
+			"file:///tmp/a.log",
+			"tern-dev:servers/web",
+		] {
+			assert!(href_ok(ok), "{ok}");
+		}
+		for bad in [
+			"javascript:alert(1)",
+			"http://",
+			"https:example.com",
+			"ssh://host",
+			"tern-:x",
+			"tern-d_v:x",
+			"localhost:3000",
+			"/tmp/a.log",
+			"http://a\nb",
+		] {
+			assert!(!href_ok(bad), "{bad}");
+		}
 	}
 }

@@ -473,6 +473,41 @@ impl Session {
 		}
 	}
 
+	/// Whether host `host`'s plugins hear clicks on their widget cards'
+	/// buttons: its daemon is new enough
+	/// ([`crate::daemon::client::Client::runs_widget_actions`]), or this
+	/// machine's plugins run here.
+	pub fn runs_widget_actions(&self, host: HostId) -> bool {
+		match self.host(host).and_then(|h| h.client.as_ref()) {
+			Some(client) => client.runs_widget_actions(),
+			None => {
+				cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
+					&& host == hosts::LOCAL
+			},
+		}
+	}
+
+	/// Hands `action`, a click on a button of plugin `plugin`'s widget card,
+	/// to the plugin's host half on host `host` (its daemon, or this
+	/// machine's plugins here).
+	pub fn widget_action(
+		&self,
+		host: HostId,
+		plugin: &str,
+		action: stencil_plugins::widget::WidgetAction,
+	) {
+		if let Some(client) = self.host(host).and_then(|h| h.client.as_ref()) {
+			client.widget_action(plugin, action);
+			return;
+		}
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		if let Some(local) = &self.plugins
+			&& host == hosts::LOCAL
+		{
+			local.runtime.widget_action(plugin, action, None);
+		}
+	}
+
 	/// Has every host reload its plugins: daemons reload theirs (the new
 	/// catalogs arrive as updates); this machine's runtime here reloads (or
 	/// starts again, when the plugins directory moved).

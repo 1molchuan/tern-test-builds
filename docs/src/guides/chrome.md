@@ -123,7 +123,9 @@ removes them in the bar's editor (palette › **Edit widgets…**, or the same
 button in Settings › Appearance); a plugin only offers a widget, it never
 places one. The bar shows while it holds a widget; the phone shell has none.
 Resting the pointer on a widget, or clicking it, shows its card above it; a
-plugin's widget's card lists its `title` line by line.
+plugin's widget's card lists its `title` line by line, or the rows of its
+view's `card`: labels, links and buttons whose clicks reach the plugin as
+`widget_action` ([Widget cards](../reference/api-window.md#widget-cards)).
 
 `tern.chrome.widget(id, spec)` offers widget `id`, which the bar names
 `<plugin>/<id>`:

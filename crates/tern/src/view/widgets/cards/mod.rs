@@ -17,7 +17,7 @@
 //! The card reads in [`super::sync`], with the faces: [`Card::read`] takes
 //! what it shows from the same [`Cx`], and [`Card::paint`] draws it only
 //! when that changed. Plugins' widgets get a [`Plain`] card (their tooltip,
-//! as rows).
+//! as rows, or their view's `card` rows).
 //!
 //! Styles: `styles/widget-cards.css` (the frame and the parts every card
 //! shares: `.wgc-head`, `.wgc-hero`, `.wgc-sec`, `.wgc-row`, `.wgc-meter`,
@@ -45,6 +45,8 @@ use stencil_kit::{
 	Popover, PopoverAnchor, PopoverDismiss, PopoverHandle,
 	motion::{self, Frame, frames, timing, translate},
 };
+use stencil_plugins::widget::{CardRow, WidgetAction};
+use stencil_termview::TermHost as _;
 use stencil_ui::{
 	Event, EventKind, NodeId, PointerType, Ui,
 	anim::Fill,
@@ -60,7 +62,10 @@ use super::{
 	draw::{Face, Glyph},
 	face::{self, Cx},
 };
-use crate::widgets::{Builtin, Kind, Placed};
+use crate::{
+	plugins::PaneInput,
+	widgets::{Builtin, Kind, Placed},
+};
 
 /// How long (ms) the pointer rests on a widget before its card shows.
 pub const DELAY_MS: f64 = 350.0;
@@ -455,7 +460,12 @@ pub(super) fn sync(app: &mut Tern) {
 
 /// A card telling what a widget's tooltip tells: its icon and name, then
 /// each line of its tooltip as a row (`Label: value` split into its label
-/// and value). Plugins' widgets show it.
+/// and value). Plugins' widgets show it, with the rows of their view's
+/// `card` in place of the tooltip's when it has some: a label, a text that
+/// may link (opened as a plugin view's `href` span opens) and buttons whose
+/// clicks reach the plugin ([`crate::plugins::widget_action`]).
+///
+/// Styles: `styles/cards/plugin.css`.
 pub struct Plain {
 	/// The widget.
 	placed: Placed,
@@ -465,12 +475,23 @@ pub struct Plain {
 	name:   String,
 	/// Its tooltip's lines.
 	lines:  Vec<String>,
+	/// A plugin widget's card rows.
+	rows:   Vec<CardRow>,
+	/// Its rows' buttons reach the plugin (else they show disabled).
+	acts:   bool,
 }
 
 impl Plain {
 	/// The plain card for widget `placed`.
 	pub const fn new(placed: Placed) -> Self {
-		Self { placed, glyph: None, name: String::new(), lines: Vec::new() }
+		Self {
+			placed,
+			glyph: None,
+			name: String::new(),
+			lines: Vec::new(),
+			rows: Vec::new(),
+			acts: false,
+		}
 	}
 }
 
@@ -493,16 +514,37 @@ impl Card for Plain {
 			_ => None,
 		});
 		let name = super::name(cx.app, &self.placed);
-		let lines: Vec<String> = title
-			.lines()
-			.map(str::trim)
-			.filter(|l| !l.is_empty())
-			.map(str::to_owned)
-			.collect();
-		let changed = glyph != self.glyph || name != self.name || lines != self.lines;
+		let (rows, acts) = match self.placed.kind() {
+			Some(Kind::Plugin { plugin, widget }) => {
+				let pane = cx.pane.as_ref();
+				let rows = crate::plugins::widget(cx.app, plugin, widget, pane)
+					.map_or_default(|view| view.card);
+				let buttons = rows.iter().any(|r| !r.actions.is_empty());
+				let acts = buttons && crate::plugins::widget_acts(cx.app, plugin, widget, pane);
+				(rows, acts)
+			},
+			_ => (Vec::new(), false),
+		};
+		let lines: Vec<String> = if rows.is_empty() {
+			title
+				.lines()
+				.map(str::trim)
+				.filter(|l| !l.is_empty())
+				.map(str::to_owned)
+				.collect()
+		} else {
+			Vec::new()
+		};
+		let changed = glyph != self.glyph
+			|| name != self.name
+			|| lines != self.lines
+			|| rows != self.rows
+			|| acts != self.acts;
 		self.glyph = glyph;
 		self.name = name;
 		self.lines = lines;
+		self.rows = rows;
+		self.acts = acts;
 		changed
 	}
 
@@ -517,6 +559,15 @@ impl Card for Plain {
 		match &self.glyph {
 			Some(glyph) => glyph_into(ui, h.ico, glyph),
 			None => ui.add_class(h.ico, "none"),
+		}
+		if let Some(Kind::Plugin { plugin, widget }) = self.placed.kind()
+			&& !self.rows.is_empty()
+		{
+			let sec = ui!(ui, body => <div class="wgc-sec wgc-plugin-rows"/>).root;
+			for row in &self.rows {
+				card_row(ui, sec, (plugin, widget), row, self.acts);
+			}
+			return;
 		}
 		if self.lines.is_empty() {
 			return;
@@ -537,5 +588,63 @@ impl Card for Plain {
 				},
 			}
 		}
+	}
+}
+
+/// Draws card row `row` of plugin widget `owner` (`(plugin, widget)`) into
+/// `sec`: its label, its text (a link when it has an `href`, opening on
+/// ⌘-click, PC Ctrl-click, or a plain click as Settings › General › Links
+/// says, as a plugin view's `href` span does) and its buttons, disabled
+/// unless their clicks reach the plugin (`acts`).
+fn card_row(ui: &mut Ui<Tern>, sec: NodeId, owner: (&str, &str), row: &CardRow, acts: bool) {
+	let root = ui!(ui, sec => <div class="wgc-row wgc-plugin-row"/>).root;
+	if let Some(tone) = &row.tone {
+		ui.set_attr(root, "data-tone", tone.clone());
+	}
+	match &row.label {
+		Some(label) => {
+			ui!(ui, root => <span class="wgc-k">{label.clone()}</span>);
+		},
+		None => ui.add_class(root, "bare"),
+	}
+	let text = ui!(ui, root => <span class="wgc-v wgc-plugin-v">{row.text.clone()}</span>).root;
+	if let Some(href) = &row.href {
+		ui.add_class(text, "wgc-plugin-link");
+		ui.set_attr(text, "title", stencil_surface::text::link_title(href));
+		let href = href.clone();
+		ui.on(text, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+			if !(ev.mods.primary || (app.plain_links() && !ev.mods.shift)) {
+				return;
+			}
+			ev.stop();
+			close(app);
+			let pane = app.session.focus_id().unwrap_or_default();
+			app.open_url(pane, &href, ev.mods);
+		});
+	}
+	let (plugin, widget) = owner;
+	let row_id = row.id.clone().unwrap_or_default();
+	for button in &row.actions {
+		let b = ui!(ui, root =>
+			<button class="wgc-btn wgc-plugin-act" type="button">{button.label.clone()}</button>
+		)
+		.root;
+		if !acts {
+			ui.set_attr(b, "disabled", true);
+			ui.set_attr(b, "title", "Update Tern on this widget's host to use its buttons");
+			continue;
+		}
+		let (plugin, widget, row, act) =
+			(plugin.to_owned(), widget.to_owned(), row_id.clone(), button.id.clone());
+		ui.on(b, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+			ev.stop();
+			let action =
+				WidgetAction { widget: widget.clone(), row: row.clone(), act: act.clone() };
+			let pane = app
+				.session
+				.focused()
+				.map(|p| PaneInput::of(&app.session, p));
+			crate::plugins::widget_action(app, &plugin, action, pane.as_ref());
+		});
 	}
 }

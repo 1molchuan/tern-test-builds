@@ -1,0 +1,65 @@
+/* A plugin widget's card rows (view/widgets/cards/mod.rs, `Plain`), over
+   the shared frame in widget-cards.css. Classes: `.wgc-plugin-*`.
+
+   .wgc-plugin-rows     the section of a view's `card` rows
+   .wgc-plugin-row      a row: label (.wgc-k), text (.wgc-plugin-v), then
+                        its buttons; `.bare` without a label, `data-tone`
+                        tinting the text
+   .wgc-plugin-link     a text that links (`href`)
+   .wgc-plugin-act      a row's button (a small .wgc-btn) */
+
+.wgc-plugin-row {
+	align-items: center;
+	.wgc-k {
+		flex: 0 1 auto;
+		max-width: 45%;
+	}
+	&.bare .wgc-plugin-v {
+		text-align: left;
+		font: inherit;
+		color: var(--t2);
+	}
+	&[data-tone='accent'] .wgc-plugin-v {
+		color: var(--accent);
+	}
+	&[data-tone='muted'] .wgc-plugin-v {
+		color: var(--t4);
+	}
+	&[data-tone='ok'] .wgc-plugin-v {
+		color: var(--ok);
+	}
+	&[data-tone='warn'] .wgc-plugin-v {
+		color: var(--warn);
+	}
+	&[data-tone='error'] .wgc-plugin-v,
+	&[data-tone='bad'] .wgc-plugin-v {
+		color: var(--bad);
+	}
+}
+
+.wgc-plugin-v {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	text-align: right;
+}
+
+.wgc-plugin-link {
+	cursor: pointer;
+	text-decoration: underline;
+	text-decoration-color: var(--l3);
+	&:hover {
+		text-decoration-color: currentColor;
+	}
+}
+
+.wgc-plugin-act {
+	height: 20px;
+	padding: 0 6px;
+	font-size: 11.5px;
+	&:disabled {
+		opacity: 0.45;
+		background: transparent;
+	}
+}

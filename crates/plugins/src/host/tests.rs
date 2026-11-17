@@ -1069,3 +1069,53 @@ end)
 	assert!(outs.contains(&Out::Widgets), "{outs:?}");
 	assert_eq!(rt.widgets(), [], "the new version offers none");
 }
+
+/// A click on a button of a host widget's card reaches the plugin's
+/// `widget_action` hooks with the widget's, the row's and the button's ids
+/// and the clicking window's key; the card's rows cross to the owner.
+#[test]
+fn widget_card_buttons_reach_the_host_half() {
+	const DEV: &str = r#"local tern = require("tern")
+local last = "none"
+tern.chrome.widget("servers", {
+	name = "Dev servers",
+	render = function()
+		return { text = last, card = {
+			{ id = "web", label = "web", text = "http://localhost:3000",
+				href = "http://localhost:3000", actions = { { id = "stop", label = "Stop" } } },
+			{ text = "bad", href = "javascript:void(0)" },
+		} }
+	end,
+})
+tern.on("widget_action", function(ev, cx)
+	last = `{ev.widget}/{ev.row}/{ev.act}@{ev.window}`
+	tern.chrome.refresh()
+end)
+"#;
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	plugin(&plugins, "dev", "", DEV);
+	let rt = runtime(&plugins, &tmp.path().join("data"));
+	ready(&rt, "dev");
+	let view = |rt: &Runtime| {
+		rt.widgets()
+			.into_iter()
+			.find(|w| w.id == "servers")
+			.and_then(|w| w.view)
+	};
+	collect(&rt, Duration::from_secs(10), |_| view(&rt).is_some());
+	let card = view(&rt).unwrap().card;
+	assert_eq!(card.len(), 1, "the bad row is left out: {card:?}");
+	assert_eq!(card[0].actions[0].id, "stop");
+
+	let action = crate::widget::WidgetAction {
+		widget: "servers".into(),
+		row:    "web".into(),
+		act:    "stop".into(),
+	};
+	let origin = Origin { conn: 3, window: "w1".into() };
+	rt.widget_action("dev", action, Some(origin));
+	let want = "servers/web/stop@w1";
+	collect(&rt, Duration::from_secs(10), |_| view(&rt).is_some_and(|v| v.text == want));
+	assert_eq!(view(&rt).map(|v| v.text).as_deref(), Some(want));
+}

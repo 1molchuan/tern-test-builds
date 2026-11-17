@@ -21,6 +21,10 @@ versions (`src/changelog.rs`).
 
 - Send selection to agent (⌥⌘L, Ctrl+Alt+Shift+L) works in Git diffs: select code or pick lines in the gutter, in changes, commits and ranges, and the agent's draft gets the file, the change and a `diff` of just those lines with their line numbers. Nothing is sent or staged
 
+#### Plugins
+
+- Plugin widgets can fill their hover card with rows of labels, links and buttons, like Tern's own widget cards; a button click reaches the plugin as a `widget_action` event
+
 #### Remote
 
 - Open in Default App on a file on another host downloads a copy and opens it; changes stay on this device (macOS, Windows and Linux)

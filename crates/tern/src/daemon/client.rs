@@ -3587,6 +3587,27 @@ impl Client {
 			.send(&Request::BlockEvent { pane, block, event });
 	}
 
+	/// Whether the daemon (as its last welcome said) hands a click on a
+	/// widget card's button to its plugins ([`wire::WIDGET_ACTION_LEVEL`]).
+	pub fn runs_widget_actions(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::WIDGET_ACTION_LEVEL
+	}
+
+	/// Hands `action`, a click on a button of plugin `plugin`'s widget card,
+	/// to the plugin's host half ([`Request::WidgetAction`]); nothing to a
+	/// daemon that predates it ([`Self::runs_widget_actions`]).
+	pub fn widget_action(&self, plugin: &str, action: stencil_plugins::widget::WidgetAction) {
+		if !self.runs_widget_actions() {
+			return;
+		}
+		self.shared.send(&Request::WidgetAction {
+			plugin: plugin.to_owned(),
+			widget: action.widget,
+			row:    action.row,
+			act:    action.act,
+		});
+	}
+
 	/// Asks the daemon to reload every plugin ([`Request::PluginReload`]);
 	/// the new catalog arrives as [`Update::Plugins`].
 	pub fn reload_plugins(&self) {

@@ -145,13 +145,20 @@ use crate::{
 /// 58: a restart answers once its windows left or [`RESTART_WAIT`] passed,
 /// counting apart those that did not leave, whose processes it ends
 /// ([`Reply::Restart`]'s `failed`, [`RELAUNCHED_LEVEL`]).
+/// 59: windows hand a click on a button of a plugin's widget card to the
+/// plugin's host half ([`Request::WidgetAction`], [`WIDGET_ACTION_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 58;
+pub const VERSION: u32 = 59;
+
+/// The first level whose daemons hand [`Request::WidgetAction`] to the
+/// plugin's host half; an older one cannot decode it, so a window sends it
+/// only to daemons from here on.
+pub const WIDGET_ACTION_LEVEL: u32 = 59;
 
 /// The first level whose process sessions sample the machine's meters
 /// ([`super::procs::ProcsRequest::Vitals`]); an older daemon drops the
@@ -966,6 +973,19 @@ pub enum Request {
 	/// to it ([`SHARED_HOSTS_LEVEL`]), answered by [`Reply::SharedHosts`].
 	/// Windows only.
 	SharedHosts,
+	/// A click on button `act` of row `row` of plugin `plugin`'s widget
+	/// `widget`'s card, for the plugin's host half
+	/// ([`WIDGET_ACTION_LEVEL`], fire-and-forget). Windows only.
+	WidgetAction {
+		/// The plugin's id.
+		plugin: String,
+		/// The widget's id within the plugin.
+		widget: String,
+		/// The row's id.
+		row:    String,
+		/// The button's id.
+		act:    String,
+	},
 }
 
 /// A host a machine saved and shares ([`Reply::SharedHosts`]): where it is
@@ -3602,6 +3622,14 @@ impl From<&Request> for pb::Request {
 			},
 			&Request::Presence { active } => Kind::Presence(request::Presence { active }),
 			Request::SharedHosts => Kind::SharedHosts(request::SharedHosts {}),
+			Request::WidgetAction { plugin, widget, row, act } => {
+				Kind::WidgetAction(request::WidgetAction {
+					plugin: plugin.clone(),
+					widget: widget.clone(),
+					row:    row.clone(),
+					act:    act.clone(),
+				})
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -3768,6 +3796,9 @@ impl TryFrom<pb::Request> for Request {
 			Kind::PushRevoke(m) => Self::PushRevoke { grant: m.grant },
 			Kind::Presence(m) => Self::Presence { active: m.active },
 			Kind::SharedHosts(_) => Self::SharedHosts,
+			Kind::WidgetAction(m) => {
+				Self::WidgetAction { plugin: m.plugin, widget: m.widget, row: m.row, act: m.act }
+			},
 		})
 	}
 }
@@ -4741,6 +4772,12 @@ mod tests {
 			Request::Presence { active: true },
 			Request::Presence { active: false },
 			Request::SharedHosts,
+			Request::WidgetAction {
+				plugin: String::from("dev"),
+				widget: String::from("servers"),
+				row:    String::from("web ü"),
+				act:    String::from("stop"),
+			},
 		];
 		for message in requests {
 			let mut stream = Vec::new();

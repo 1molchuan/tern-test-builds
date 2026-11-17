@@ -49,7 +49,7 @@ use crate::{
 	effect::Effect,
 	manifest::Package,
 	vm::{Children, Context, Failure, Owner, ProcessExit, Profile, Setup, Vm},
-	widget::{self, HostWidget},
+	widget::{self, HostWidget, WidgetAction},
 };
 
 /// Most lens captures a worker keeps state for.
@@ -60,7 +60,7 @@ const RENDER: Duration = Duration::from_millis(4);
 /// calling `cx:render` would loop forever).
 const QUEUE_ROUNDS: usize = 8;
 /// Hooks `tern.on` accepts in the host context.
-const HOOKS: [&str; 9] = [
+const HOOKS: [&str; 10] = [
 	"spawn",
 	"reopen",
 	"command_started",
@@ -69,6 +69,7 @@ const HOOKS: [&str; 9] = [
 	"title",
 	"pane_exited",
 	"process_exit",
+	"widget_action",
 	"unload",
 ];
 /// Block events a block's `event` handler hears (the rest are protocol
@@ -1012,6 +1013,11 @@ impl Worker {
 				self.host.origin.replace(None);
 			},
 			In::Hook(event) => self.hook(&event),
+			In::WidgetAction { action, origin } => {
+				self.host.origin.replace(origin);
+				self.widget_action(&action);
+				self.host.origin.replace(None);
+			},
 			In::Spawn { spec, reply } => self.spawn(spec, &reply),
 			In::Reopen { reopening, reply } => self.reopen(reopening, &reply),
 		}
@@ -1516,6 +1522,42 @@ impl Worker {
 		for f in handlers {
 			let _: Option<()> =
 				self.call(event.name(), target.clone(), &f, (table.clone(), cx.clone()));
+		}
+	}
+
+	/// Runs the `widget_action` handlers on `action`, a click on a button of
+	/// one of the plugin's widget cards: `{widget, row, act, window?}`, their
+	/// effects going to the window it came from when known.
+	fn widget_action(&self, action: &WidgetAction) {
+		let handlers = self.host.handlers("widget_action");
+		if handlers.is_empty() {
+			let widget = action.widget.as_str();
+			tracing::debug!(plugin = self.plugin, widget, "no widget_action handler");
+			return;
+		}
+		let target = match self.host.origin.borrow().as_ref() {
+			Some(origin) => Target::Client { pane: None, conn: origin.conn },
+			None => Target::All,
+		};
+		let lua = self.vm.lua();
+		let made = (|| {
+			let ev = lua.create_table()?;
+			ev.set("widget", action.widget.as_str())?;
+			ev.set("row", action.row.as_str())?;
+			ev.set("act", action.act.as_str())?;
+			let cx = lua
+				.create_userdata(EffectCx { target: target.clone(), host: Rc::clone(&self.host) })?;
+			Ok::<_, mlua::Error>((Value::Table(ev), cx))
+		})();
+		let Ok((ev, cx)) = made else {
+			return;
+		};
+		if !self.name_window(&ev) {
+			return;
+		}
+		for f in handlers {
+			let _: Option<()> =
+				self.call("widget_action", target.clone(), &f, (ev.clone(), cx.clone()));
 		}
 	}
 

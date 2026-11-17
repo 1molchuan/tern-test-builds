@@ -52,9 +52,10 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 18] = [
+const EVENTS: [&str; 19] = [
 	"window_start",
 	"canvas_action",
+	"widget_action",
 	"budget",
 	"agent_state",
 	"focus",
@@ -1587,6 +1588,42 @@ pub(super) fn canvas_action(app: &mut Tern, owner: &str, event: &serde_json::Val
 				CALL,
 				func,
 				|lua| Ok(MultiValue::from_vec(vec![Value::Table(super::canvas_table(lua, event)?)])),
+				|value| Ok(truthy(&value)),
+			)
+			.unwrap_or(false)
+		})
+	})
+}
+
+/// Runs only `plugin`'s `widget_action` handlers on `action`, a click on a
+/// button of one of its widget cards, stopping at the first truthy result.
+pub(super) fn widget_action(app: &mut Tern, plugin: &str, action: &widget::WidgetAction) -> bool {
+	with(app, true, |w, app| {
+		let Some(p) = w.plugins.iter().find(|p| p.vm.id() == plugin) else {
+			return false;
+		};
+		let funcs: Vec<Function> = p
+			.handlers
+			.borrow()
+			.events
+			.iter()
+			.filter(|(name, _)| name == "widget_action")
+			.map(|(_, func)| func.clone())
+			.collect();
+		funcs.iter().any(|func| {
+			invoke(
+				p,
+				app,
+				"widget_action",
+				CALL,
+				func,
+				|lua| {
+					let ev = lua.create_table()?;
+					ev.set("widget", action.widget.as_str())?;
+					ev.set("row", action.row.as_str())?;
+					ev.set("act", action.act.as_str())?;
+					Ok(MultiValue::from_vec(vec![Value::Table(ev)]))
+				},
 				|value| Ok(truthy(&value)),
 			)
 			.unwrap_or(false)

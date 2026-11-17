@@ -313,6 +313,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("widget-card-clock.css", "../../styles/cards/clock.css"),
 	sheet!("widget-card-usage.css", "../../styles/cards/usage.css"),
 	sheet!("widget-card-version.css", "../../styles/cards/version.css"),
+	sheet!("widget-card-plugin.css", "../../styles/cards/plugin.css"),
 	sheet!("profiler.css", "../../styles/profiler.css"),
 	sheet!("screen.css", "../../styles/screen.css"),
 	sheet!("sqlite.css", "../../styles/sqlite.css"),

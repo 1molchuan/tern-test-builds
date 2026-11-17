@@ -401,6 +401,22 @@ impl Daemon {
 		let _ = (from, pane, block, event);
 	}
 
+	/// Window `from` clicked `action`, a button of plugin `plugin`'s widget
+	/// card: to the plugin's host half, its effects to that window.
+	pub(super) fn widget_action(
+		&self,
+		from: u64,
+		plugin: &str,
+		action: stencil_plugins::widget::WidgetAction,
+	) {
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		if let Some(plugins) = &self.plugins {
+			plugins.widget_action(plugin, action, self.origin(from));
+		}
+		#[cfg(any(target_os = "ios", target_os = "android"))]
+		let _ = (from, plugin, action);
+	}
+
 	/// Writes the keys window `from` typed to pane `pane`'s program; a
 	/// plugin block hears which window they came from.
 	pub(super) fn input(&mut self, from: u64, pane: u64, bytes: &[u8]) {

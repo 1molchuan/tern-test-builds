@@ -484,6 +484,16 @@ type WidgetView = {
 	command: string?,
 	value: number?,
 	series: { number }?,
+	card: { WidgetCardRow }?,
+}
+
+type WidgetCardRow = {
+	id: string?,
+	label: string?,
+	text: string,
+	href: string?,
+	tone: string?,
+	actions: { { id: string, label: string } }?,
 }
 ```
 
@@ -519,6 +529,7 @@ wins in its window.
 | `command` | Any action name ([Built-in Actions](actions.md)), run on click |
 | `value` | 0–1 (clamped; NaN reads as none): how full `bar` and `ring` draw |
 | `series` | 0–1 each (clamped), oldest first; `graph` draws the newest 120 |
+| `card` | Rows its hover card shows in place of `title`'s lines ([Widget cards](#widget-cards)) |
 
 Every style shows `text`; `bar` and `ring` draw `value` before it, `graph`
 draws `series` as a sparkline. A widget renders as
@@ -545,6 +556,84 @@ tern.chrome.widget("context", {
 		return { text = context, tone = "accent", command = "plugin.k8s.contexts" }
 	end,
 })
+```
+
+#### Widget cards
+
+Resting the pointer on a widget (or clicking one without a `command`) shows
+its card: the widget's icon and name, then each line of `title` as a row,
+`Label: value` split in two. A view with `card` shows those rows instead,
+as Tern's own widgets do: a label, a text that may link, and buttons.
+
+| Row field | Meaning |
+| --- | --- |
+| `id` | The row's id, 1–64 characters: its buttons' events carry it as `row`. Required with `actions` |
+| `label` | Shown before the text, at most 200 characters |
+| `text` | Its text (required; at most 200 characters) |
+| `href` | A link the text opens as an `href` span in a plugin view does: ⌘-click (PC: Ctrl-click), or a plain click when Settings › General › Links › **Open links with** is **Click**. An `http`/`https` URL with a host (a browser block or the browser, per Settings › General › Links), a `file:` URL, or a `tern-<plugin>:` URL a [`tern.route.link`](#ternroutelink) handler claims |
+| `tone` | Tints the text (`"accent"`, `"muted"`, `"ok"`, `"warn"`, `"error"`); the row's `data-tone` |
+| `actions` | Up to 3 buttons after the text, each `{ id, label }` (1–64 characters each) |
+
+A card keeps its first 32 rows. A row that breaks these rules (no `text`, a
+field of the wrong type or over its length, an `href` of another scheme,
+more than 3 buttons, buttons without the row's `id`) is left out and logged
+in Tern's log; the rest of the view still shows. A `card` that isn't a list
+fails the render like any other field of the wrong type.
+
+A click on a button delivers `widget_action` to the half that offers the
+widget, as a canvas's buttons deliver `canvas_action` to its owner
+([Events](events.md#widget_action)): `{ widget, row, act }`, the widget's
+id, the row's `id` and the button's `id`. In the window half, register
+`tern.on("widget_action", function(ev, cx) ... end)`; the first truthy
+return takes the click, and when none does the window toasts `Nothing
+handles “<act>” here`. A host half's handlers get `(ev, cx: EffectCx)`
+([Host API](api-host.md#ternon)), with `ev.window` the clicking window's
+key; a window attached to a host whose Tern predates widget actions shows
+that host's buttons disabled. The card stays open after a button's click,
+so a handler that changes what the widget shows and calls
+[`tern.chrome.refresh`](#ternchromerefresh) updates the card in place.
+
+A "dev servers" widget, one row per server with its URL as a link and a
+Stop button, in a host half (the servers run where the panes do):
+
+```lua
+-- name -> { port = number, child = Child }: each server the plugin
+-- started with tern.process.spawn.
+local servers = {}
+
+tern.chrome.widget("servers", {
+	name = "Dev servers",
+	description = "Local dev servers and their URLs",
+	icon = "globe",
+	render = function()
+		local rows = {}
+		for name, server in servers do
+			local url = `http://localhost:{server.port}`
+			table.insert(rows, {
+				id = name,
+				label = name,
+				text = url,
+				href = url,
+				tone = "ok",
+				actions = { { id = "stop", label = "Stop" } },
+			})
+		end
+		if #rows == 0 then
+			return nil
+		end
+		table.sort(rows, function(a, b) return a.id < b.id end)
+		return { text = `{#rows} up`, tone = "accent", card = rows }
+	end,
+})
+
+tern.on("widget_action", function(ev, cx)
+	local server = servers[ev.row]
+	if ev.widget == "servers" and ev.act == "stop" and server then
+		server.child:kill()
+		servers[ev.row] = nil
+		tern.chrome.refresh()
+	end
+end)
 ```
 
 ### `tern.chrome.program_icon`
@@ -749,6 +838,7 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `session_ended` | `({session, name, shown}, cx)`: a session went away (closed here, elsewhere or by `tern kill session`, or ended by an `--end-on-success` block that exited 0); when it was the one shown (`shown`), the window already shows the session it showed before |
 | `budget` | `({hook, state, ms?, paused_ms?}, cx)`: one of this plugin's own hooks paused for running over its budget (`state = "paused"`, its budget `ms`, the pause `paused_ms`) or resumed (`state = "resumed"`) |
 | `canvas_action` | `(ev: CanvasAction, cx) -> boolean?`, only for canvases owned by this plugin |
+| `widget_action` | `(ev: {widget, row, act}, cx) -> boolean?`: a click on a button of one of this plugin's widget cards ([Widget cards](#widget-cards)); the first truthy return takes it |
 | `process_exit` | `({pid, status, stdout, stderr, timed_out}, cx)`: a `tern.process.run` child a previous VM of this plugin in this window started ended after that VM was gone ([Events](events.md#unload-and-process_exit)) |
 | `unload` | `(cx)`: a reload is about to replace this plugin's VM in this window, or the plugin is being turned off |
 

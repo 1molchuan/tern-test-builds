@@ -671,20 +671,87 @@ pub fn widget(
 	if app.plugins.offers(plugin, widget) {
 		return app.plugins.widget(plugin, widget, pane);
 	}
+	widget_host(app, plugin, widget, pane)?
+		.widgets
+		.iter()
+		.find(|w| w.plugin == plugin && w.id == widget)?
+		.view
+		.clone()
+}
+
+/// The host whose host half shows plugin `plugin`'s widget `widget` with
+/// `pane` focused ([`widget`]): the focused pane's host when it offers the
+/// widget, else the first host offering it.
+fn widget_host<'a>(
+	app: &'a crate::view::Tern,
+	plugin: &str,
+	widget: &str,
+	pane: Option<&PaneInput>,
+) -> Option<&'a crate::session::hosts::Host> {
 	let hosts = app.session.hosts();
 	let focused = pane.map(|p| crate::session::hosts::host_of(p.pane));
-	let offered = |host: &crate::session::hosts::Host| {
+	let offers = |host: &&crate::session::hosts::Host| {
 		host
 			.widgets
 			.iter()
-			.find(|w| w.plugin == plugin && w.id == widget)
-			.map(|w| w.view.clone())
+			.any(|w| w.plugin == plugin && w.id == widget)
 	};
 	hosts
 		.iter()
 		.filter(|h| Some(h.id) == focused)
-		.find_map(offered)
-		.or_else(|| hosts.iter().find_map(offered))?
+		.find(offers)
+		.or_else(|| hosts.iter().find(offers))
+}
+
+/// Whether clicks on the buttons of plugin `plugin`'s widget `widget`'s
+/// card reach the plugin with `pane` focused.
+///
+/// They do when its window half offers the widget, or the host whose host
+/// half shows it hears them
+/// ([`crate::session::Session::runs_widget_actions`]: an older daemon does
+/// not).
+pub fn widget_acts(
+	app: &crate::view::Tern,
+	plugin: &str,
+	widget: &str,
+	pane: Option<&PaneInput>,
+) -> bool {
+	if app.plugins.offers(plugin, widget) {
+		return true;
+	}
+	widget_host(app, plugin, widget, pane)
+		.is_some_and(|host| app.session.runs_widget_actions(host.id))
+}
+
+/// A click on a button of plugin `plugin`'s widget card (`action`) with
+/// `pane` focused.
+///
+/// It goes to the plugin's window half when that offers the widget (its
+/// `widget_action` handlers, the first truthy result taking it; none
+/// toasts), else to the host half showing the widget ([`widget`]).
+pub fn widget_action(
+	app: &mut crate::view::Tern,
+	plugin: &str,
+	action: stencil_plugins::widget::WidgetAction,
+	pane: Option<&PaneInput>,
+) {
+	if app.plugins.offers(plugin, &action.widget) {
+		#[cfg(not(target_arch = "wasm32"))]
+		if !window::widget_action(app, plugin, &action) {
+			app.session.toasts.push(crate::session::Toast {
+				level: stencil_kit::ToastLevel::Info,
+				text:  format!("Nothing handles “{}” here", action.act),
+				sub:   String::new(),
+				pane:  None,
+			});
+			app.render();
+		}
+		return;
+	}
+	let Some(host) = widget_host(app, plugin, &action.widget, pane).map(|h| h.id) else {
+		return;
+	};
+	app.session.widget_action(host, plugin, action);
 }
 
 /// A button a plugin added to the Files pane's header

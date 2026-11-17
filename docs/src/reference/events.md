@@ -38,13 +38,14 @@ window half with two windows open hears each window event once per window.
 | `title` | `(ev, cx)` | `{pane: number, title: string}` |
 | `pane_exited` | `(ev, cx)` | `{pane: number, status: number}` |
 | `process_exit` | `(ev, cx)` | See [`unload` and `process_exit`](#unload-and-process_exit) |
+| `widget_action` | `(ev, cx)` | `{widget: string, row: string, act: string, window: string?}`; see [`widget_action`](#widget_action) |
 | `unload` | `(cx)` | None |
 | `spawn` | `(spec) -> spec?` | See [The spawn filter](#the-spawn-filter) |
 | `reopen` | `(ev) -> string?` | See [The reopen filter](#the-reopen-filter) |
 
 Any other name raises `tern.on: unknown host event "<name>" (spawn, reopen,
 command_started, command_finished, cwd, title, pane_exited, process_exit,
-unload)`.
+widget_action, unload)`.
 
 ### `command_started`
 
@@ -300,6 +301,7 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `session_ended` | `(ev, cx)` | `{session: number, name: string, shown: boolean}` |
 | `budget` | `(ev, cx)` | `{hook: string, state: "paused" \| "resumed", ms: number?, paused_ms: number?}` |
 | `canvas_action` | `(ev, cx) -> boolean?` | `CanvasAction`: `{pane, owner, act, node, value?, mods?, text?, title?, about?}` |
+| `widget_action` | `(ev, cx) -> boolean?` | `{widget: string, row: string, act: string}`; see [`widget_action`](#widget_action) |
 | `process_exit` | `(ev, cx)` | See [`unload` and `process_exit`](#unload-and-process_exit) |
 | `unload` | `(cx)` | None |
 
@@ -475,6 +477,29 @@ collapse, open or zoom, which arrives as a custom action.
 | `mods` | Modifiers held, when any |
 | `text` | The clicked node's text |
 | `title`, `about` | The canvas's title and purpose |
+
+### `widget_action`
+
+A click on a button of a row of one of this plugin's widget cards
+([`tern.chrome.widget`](api-window.md#widget-cards)), in either half. It
+reaches the half that offers the widget: the window half in the clicking
+window when it offers the widget, else the host half on the host whose view
+the card shows (the focused pane's host when it offers the widget, else the
+first host offering it). Only that plugin's handlers run, in registration
+order. In a window half the first truthy return takes the click, and when
+none does the window toasts `Nothing handles “<act>” here`. In a host half
+every handler runs; its `cx` effects go to the clicking window, and
+`ev.window` names that window's key when the host knows it.
+
+| Field | Meaning |
+| --- | --- |
+| `widget` | The widget's id within the plugin |
+| `row` | The row's `id` |
+| `act` | The button's `id` |
+| `window` | Host half: the clicking window's key, when known |
+
+A window attached to a host whose Tern predates widget actions shows the
+buttons of that host's widgets disabled.
 
 ### Delivery and ordering
 

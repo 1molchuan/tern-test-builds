@@ -3095,6 +3095,10 @@ impl Daemon {
 			Request::NativePrompt(on) => self.native_prompt = on,
 			Request::HostSettings { patch } => self.host_settings(from, patch.as_deref()),
 			Request::SharedHosts => self.shared_hosts(from),
+			Request::WidgetAction { plugin, widget, row, act } => {
+				let action = stencil_plugins::widget::WidgetAction { widget, row, act };
+				self.widget_action(from, &plugin, action);
+			},
 			Request::Surfaces {
 				enabled,
 				dark,
@@ -4899,6 +4903,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::NativePrompt(_) => "native_prompt",
 		Request::HostSettings { .. } => "host_settings",
 		Request::SharedHosts => "shared_hosts",
+		Request::WidgetAction { .. } => "widget_action",
 		Request::SetKeepOpen { .. } => "set_keep_open",
 		Request::Inspect { .. } => "inspect",
 		Request::Process { .. } => "process",

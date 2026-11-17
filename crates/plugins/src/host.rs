@@ -45,7 +45,7 @@ use crate::{
 	manifest::{self, Paths, Switches},
 	vm::Children,
 	watch::Watcher,
-	widget::HostWidget,
+	widget::{HostWidget, WidgetAction},
 };
 
 mod worker;
@@ -389,6 +389,14 @@ pub enum In {
 	},
 	/// A pane event for `tern.on` hooks.
 	Hook(HostEvent),
+	/// A click on a button of one of the plugin's widget cards, for its
+	/// `widget_action` hooks.
+	WidgetAction {
+		/// The click.
+		action: WidgetAction,
+		/// The window it came from, when known.
+		origin: Option<Origin>,
+	},
 	/// Run the `spawn` filters on `spec`; the filtered spec comes back on
 	/// `reply`.
 	Spawn {
@@ -1192,6 +1200,19 @@ impl Runtime {
 			return;
 		};
 		router.send(&plugin, In::LensEvent { pane, block, event, rehydrate: seed, origin });
+	}
+
+	/// Hands `action`, a click on a button of plugin `plugin`'s widget card
+	/// in window `origin` when known, to that plugin's `widget_action`
+	/// hooks.
+	pub fn widget_action(&self, plugin: &str, action: WidgetAction, origin: Option<Origin>) {
+		if !self
+			.shared
+			.router
+			.send(plugin, In::WidgetAction { action, origin })
+		{
+			tracing::debug!(plugin, "widget action for a plugin that isn't running");
+		}
 	}
 
 	/// Runs the `tern.on` hooks of every plugin on `event`.

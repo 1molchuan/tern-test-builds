@@ -101,7 +101,7 @@ plugin) or from a handler.
 | `tern.block.define: <id>: unknown font "<x>" (mono, sans)` | `font` is neither `"sans"` nor `"mono"` |
 | `tern.lens.define: lens "<id>" is not declared in plugin.toml` | Declare the lens in a `[[lenses]]` table first |
 | ``tern.lens.define: <id>: `<open\|line\|finish\|view>` must be a function`` | A required handler is missing or not a function |
-| `tern.on: unknown host event "<name>" (spawn, reopen, command_started, command_finished, cwd, title, pane_exited, process_exit, unload)` | A name the host context doesn't deliver ([Events](events.md#host-events)) |
+| `tern.on: unknown host event "<name>" (spawn, reopen, command_started, command_finished, cwd, title, pane_exited, process_exit, widget_action, unload)` | A name the host context doesn't deliver ([Events](events.md#host-events)) |
 | ``tern.on: unknown window event `<name>` `` | A name the window context doesn't deliver ([Events](events.md#window-events)) |
 | ``tern.command: bad id `<id>` (letters, digits, `_` and `-`; not `bind`)`` | |
 | `tern.bind: the action is a name or a function` | The second argument is neither |

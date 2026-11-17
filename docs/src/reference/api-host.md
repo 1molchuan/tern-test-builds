@@ -576,11 +576,12 @@ different plugins run concurrently and in no defined order.
 | `title` | `(ev, cx: EffectCx)` | `{pane, title}` |
 | `pane_exited` | `(ev, cx: EffectCx)` | `{pane, status}` |
 | `process_exit` | `(ev, cx: EffectCx)` | `{pid, status, stdout, stderr, timed_out}` |
+| `widget_action` | `(ev, cx: EffectCx)` | `{widget, row, act, window?}`: a click on a button of one of this plugin's widget cards ([`tern.chrome.widget`](#ternchromewidget)) |
 | `unload` | `(cx: EffectCx)` | None |
 
 Raises `tern.on: unknown host event "<name>" (spawn, reopen,
 command_started, command_finished, cwd, title, pane_exited, process_exit,
-unload)`.
+widget_action, unload)`.
 
 The hook name of each handler is the event name. [Events](events.md#host-events)
 gives each event's fields and when it fires.
@@ -758,6 +759,10 @@ where `render` runs and when:
   returns; windows hear only views that changed. It has a formatter's 4 ms
   budget, and a failure toasts in every window as `Plugin <name>: widget
   <id> failed`.
+- A click on a button of its card's rows
+  ([Widget cards](api-window.md#widget-cards)) reaches the `widget_action`
+  handlers here ([`tern.on`](#ternon)), with the clicking window's key as
+  `ev.window`.
 
 A window whose host halves offer widgets hears them when it attaches, and
 again whenever one changes. A widget the plugin's window half offers under
