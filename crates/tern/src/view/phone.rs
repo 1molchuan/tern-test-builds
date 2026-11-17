@@ -396,6 +396,12 @@ pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
 	let win = ui!(ui, body => <div id="tn-ph-win"/>).root;
+	// The card's fill is drawn over the drawer: as the body's own paint it
+	// would follow the drawer's canvas there, and the body would composite
+	// the drawer, the top bar and every pane again in each frame one of them
+	// changes. As the card's own canvas it lies under the card's fragments,
+	// and the present pass draws them all itself.
+	ui.set_retention(win, Retention::FRAGMENT);
 	let t = ui!(ui, win =>
 		<header id="tn-ph-top" aria-label="Tab">
 			<button ref=menu class="icon-btn ph-menu tp-press tp-btn" aria-label="Menu" title="Menu"

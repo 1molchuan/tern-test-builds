@@ -2679,9 +2679,10 @@ fn meet(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
 /// of the scene referencing them compositing them into its own target.
 ///
 /// A scene is composed this way when, from its first fragment reference on,
-/// it holds nothing but references and plain clips: whatever it draws itself
-/// then lies under every fragment it references, so its canvas without them
-/// followed by theirs in recording order paints the same picture. Each
+/// it holds nothing but references, plain clips and layers faded out
+/// altogether ([`unseen`]): whatever shows of what it draws itself then lies
+/// under every fragment it references, so its canvas without them followed
+/// by theirs in recording order paints the same picture. Each
 /// reference must draw its fragment 1:1 at a whole device px (the present
 /// pass copies texels) outside any layer, under clips that are whole device
 /// px rects. A referenced fragment whose recording is composed this way too
@@ -2804,8 +2805,22 @@ impl Hoisting<'_> {
 			self.pieces.push(Piece { id, at, clip });
 			self.hoists.push(id);
 		}
-		for cmd in &cmds[first..] {
+		let mut rest = cmds[first..].iter();
+		while let Some(cmd) = rest.next() {
 			match cmd {
+				// A layer faded out altogether paints over no reference: it
+				// stays in the scene's own canvas, which draws under them.
+				Cmd::PushLayer(layer) if unseen(layer) => {
+					let mut depth = 1_usize;
+					for inner in rest.by_ref() {
+						match inner {
+							Cmd::PushLayer(_) => depth += 1,
+							Cmd::PopLayer if depth == 1 => break,
+							Cmd::PopLayer => depth -= 1,
+							_ => {},
+						}
+					}
+				},
 				Cmd::PushClip(rect, radii) => {
 					let (Some(around), Some(inner)) = (open(&self.clips[..]), px(rect)) else {
 						return false;
@@ -2857,6 +2872,13 @@ impl Hoisting<'_> {
 		}
 		true
 	}
+}
+
+/// Whether `layer` shows nothing whatever it holds: its own opacity is zero
+/// for good (no value slot fades it in while compositing), and it filters no
+/// backdrop.
+fn unseen(layer: &crate::Layer) -> bool {
+	layer.opacity <= 0.0 && layer.slot.is_none() && layer.backdrop.is_empty()
 }
 
 impl FragCanvas {
@@ -5220,6 +5242,37 @@ mod tests {
 		let (pieces, hoists) = hoisted(&scene, 1.0).expect("the scene itself only references");
 		assert_eq!(pieces, [Piece { id: covered.id, at: [10, 10], clip: [0, 0, 100, 100] }]);
 		assert!(hoists.is_empty());
+	}
+
+	/// A layer faded out altogether after the references covers none of
+	/// them, whatever it holds: they stay hoisted, the ones after it too. One
+	/// that shows at all, or that a value slot may fade in as it composites,
+	/// leaves them to the scene's canvas.
+	#[test]
+	fn a_faded_out_layer_after_the_references_leaves_them_hoisted() {
+		let leaf = recording([20.0, 10.0], content);
+		let layer = |opacity: f32| {
+			let mut layer = Layer::new(Rect::new(0.0, 0.0, 50.0, 50.0));
+			layer.opacity = opacity;
+			layer
+		};
+		let scene_of = |layer: Layer| {
+			let mut scene = Scene::new();
+			scene.fragment(Rect::new(2.0, 3.0, 20.0, 10.0), &leaf);
+			scene.push_layer(layer);
+			fill(&mut scene, Rect::new(0.0, 0.0, 50.0, 50.0), Rgba::WHITE);
+			scene.push_layer(Layer::new(Rect::new(0.0, 0.0, 5.0, 5.0)));
+			scene.pop_layer();
+			scene.pop_layer();
+			scene.fragment(Rect::new(30.0, 30.0, 20.0, 10.0), &leaf);
+			scene
+		};
+		let (pieces, _) = hoisted(&scene_of(layer(0.0)), 1.0).expect("nothing shows over them");
+		assert_eq!(pieces.iter().map(|p| p.at).collect::<Vec<_>>(), [[2, 3], [30, 30]]);
+		assert!(hoisted(&scene_of(layer(0.5)), 1.0).is_none(), "a layer that shows");
+		let mut slotted = layer(0.0);
+		slotted.slot = Some(crate::SlotId::next());
+		assert!(hoisted(&scene_of(slotted), 1.0).is_none(), "a slot may fade it in");
 	}
 
 	/// A window frame whose copy draws the scene's fragment canvases itself
