@@ -280,7 +280,10 @@ impl Screen {
 	}
 
 	/// Rows of the active grid in use: up to the cursor, the last row with
-	/// text and the last anchor row, whichever is lowest.
+	/// text and the last anchor row, whichever is lowest. A program moving
+	/// the cursor up to redraw what is above keeps the rows it left in use
+	/// until it erases below the cursor or a prompt starts, so a frame drawn
+	/// halfway through the redraw ends where the redraw will.
 	#[must_use]
 	pub fn used_rows(&self) -> u16 {
 		let content = self
@@ -288,7 +291,7 @@ impl Screen {
 			.iter()
 			.rposition(|line| line.surface.is_some() || line.has_text())
 			.map_or_default(|row| row + 1);
-		let used = content.max(self.cursor.row + 1).min(self.rows);
+		let used = content.max(self.cursor.row + 1).max(self.reached).min(self.rows);
 		u16::try_from(used).unwrap_or(u16::MAX)
 	}
 

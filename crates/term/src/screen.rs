@@ -437,6 +437,11 @@ pub struct Screen {
 	/// The main grid was erased whole (ED 2, `clear`) and hasn't scrolled
 	/// since ([`Screen::cleared`]).
 	cleared:             bool,
+	/// Rows down to the lowest the cursor stood on between parsed events
+	/// since the last erase below it, prompt start, resize, reset or buffer
+	/// switch ([`Screen::used_rows`]): a redraw moving the cursor up to
+	/// rewrite what is above keeps the rows it left in use.
+	reached:             usize,
 	/// Most lines `history` keeps: `scrollback_lines`, or the height the
 	/// screen was created with when that is smaller (kitty allocates its
 	/// history buffer as `MAX(scrollback, lines)`).
@@ -656,6 +661,7 @@ impl Screen {
 			renumberings: VecDeque::new(),
 			relined: 0,
 			cleared: false,
+			reached: 0,
 			history_cap: config.scrollback_lines.max(rows),
 			offset: 0,
 			pager: Vec::new(),
@@ -1203,6 +1209,7 @@ impl Screen {
 		self.cursor.row = cursor_row;
 		self.cursor.col = cursor_col;
 		self.cursor.wrap_pending = false;
+		self.reached = 0;
 		self.saved[0] = self.saved[0].map(|mut saved| {
 			saved.cursor.row = main_saved_dest.0;
 			saved.cursor.col = main_saved_dest.1;
@@ -1936,6 +1943,7 @@ impl Screen {
 		self.offset = 0;
 		self.relined += 1;
 		self.selection = None;
+		self.reached = 0;
 		self.extra_cursors.clear();
 		self.graphics_switch_buffer();
 		self.surface_buffer_switched();
@@ -1978,6 +1986,7 @@ impl Screen {
 			self.grid = blank_grid(self.cols, self.rows);
 			self.relined += 1;
 			self.clear_history();
+			self.reached = 0;
 			self.graphics_reset(true);
 		}
 		self.modes = Modes { win32_input: self.modes.win32_input, ..Modes::default() };

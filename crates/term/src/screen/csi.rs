@@ -459,6 +459,9 @@ impl Screen {
 			2 | 3 => (0, self.rows),
 			_ => return,
 		};
+		if how != 1 {
+			self.reached = 0;
+		}
 		if how >= 2 {
 			self.relined += 1;
 			self.extra_cursors.clear();
@@ -842,6 +845,27 @@ mod tests {
 		assert!(!s.cleared());
 		s.feed(b"\x1b[?1049l");
 		assert!(!s.cleared());
+	}
+
+	#[test]
+	fn a_redraw_in_place_keeps_the_rows_the_cursor_left_in_use() {
+		// A live table redrawn over itself: up over it, each row erased and
+		// rewritten. Parsed halfway, the blank row under it stays in use, or
+		// a view ending at the rows in use would jump a row.
+		let mut s = screen(10, 6, "$ run\r\none\r\ntwo\r\n");
+		assert_eq!(s.used_rows(), 4);
+		s.feed(b"\x1b[2A\x1b[2Kone\r\n\x1b[2Kt");
+		assert_eq!(s.used_rows(), 4);
+		s.feed(b"wo\r\n\x1b[J");
+		assert_eq!(s.used_rows(), 4);
+		// Erasing below the cursor gives the rows back.
+		s.feed(b"\x1b[2A\x1b[J");
+		assert_eq!(s.used_rows(), 2);
+		// So does a prompt starting above them.
+		s.feed(b"\r\n\r\n\x1b[2A");
+		assert_eq!(s.used_rows(), 4);
+		s.feed(b"\x1b]133;A\x07$ ");
+		assert_eq!(s.used_rows(), 2);
 	}
 
 	#[test]

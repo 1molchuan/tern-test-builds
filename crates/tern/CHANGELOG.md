@@ -59,6 +59,7 @@ versions (`src/changelog.rs`).
 - An auto-hidden vertical tab column made wider by a plugin no longer hides while the pointer is still on it
 - Launching Tern no longer does nothing when the running Tern stopped responding or lost its window: the launch opens a window of its own (Linux and Windows)
 - `tern restart` closes a Tern window that stopped responding instead of counting it as restarted, and says so
+- Programs that redraw several lines in place, such as live tables and multi-line progress bars, no longer make the pane jump a row now and then
 
 #### Browser blocks
 

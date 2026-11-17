@@ -23,6 +23,7 @@ impl Handler for Screen {
 	}
 
 	fn execute(&mut self, byte: u8) {
+		self.reach();
 		if self.lens.is_some() {
 			self.lens_execute(byte);
 			return;
@@ -31,6 +32,7 @@ impl Handler for Screen {
 	}
 
 	fn csi(&mut self, csi: &Csi<'_>) {
+		self.reach();
 		if self.lens.is_some() && self.lens_csi(csi) {
 			return;
 		}
@@ -38,6 +40,7 @@ impl Handler for Screen {
 	}
 
 	fn esc(&mut self, intermediates: &[u8], final_byte: u8) {
+		self.reach();
 		if self.lens.is_some() && self.lens_esc(intermediates, final_byte) {
 			return;
 		}
@@ -45,6 +48,7 @@ impl Handler for Screen {
 	}
 
 	fn osc(&mut self, osc: &Osc<'_>) {
+		self.reach();
 		if self.lens.is_some() && self.lens_osc(osc) {
 			return;
 		}
@@ -52,6 +56,7 @@ impl Handler for Screen {
 	}
 
 	fn dcs(&mut self, data: &[u8]) {
+		self.reach();
 		if self.lens.is_some() {
 			self.lens_abort();
 		}
@@ -68,6 +73,7 @@ impl Handler for Screen {
 	/// graphics protocol. Anything but a prompt bar ends a lens capture
 	/// first.
 	fn apc(&mut self, data: &[u8]) -> Chunk {
+		self.reach();
 		let bar = data.strip_prefix(crate::prompt_bar::PREFIX);
 		if self.lens.is_some() && bar.is_none() {
 			self.lens_abort();
@@ -97,4 +103,13 @@ impl Handler for Screen {
 
 	/// kitty ignores start-of-string payloads.
 	fn sos(&mut self, _data: &[u8]) {}
+}
+
+impl Screen {
+	/// Counts the cursor's row in [`Screen::used_rows`] before an event that
+	/// may move the cursor up. Text only moves it right and down, so every
+	/// event but text records the row it stands on.
+	fn reach(&mut self) {
+		self.reached = self.reached.max(self.cursor.row + 1);
+	}
 }

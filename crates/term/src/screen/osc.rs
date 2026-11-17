@@ -485,6 +485,9 @@ impl Screen {
 					self.discard_surfaces();
 					// The prompt's bar goes above its first row.
 					self.prompt_bar_start();
+					// Rows below the prompt the last program's cursor left
+					// are no longer in use.
+					self.reached = 0;
 				}
 				self.grid[self.cursor.row].prompt = kind;
 			},
