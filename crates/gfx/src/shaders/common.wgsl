@@ -210,14 +210,14 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 		return path_inside(winding, evenodd);
 	}
 	// The supersample, eight samples (two rows) per pass over the edges:
-	// fewer live accumulators than all sixteen at once.
+	// fewer live accumulators than all sixteen at once. The sample offsets
+	// stay vectors: with a local array of rays here, D3D12 on WARP (FXC)
+	// removed the device.
 	var coverage = 0.0;
+	let xs = (vec4f(0.0, 1.0, 2.0, 3.0) * 0.5 - 0.75) * radius;
 	for (var row = 0u; row < 4u; row += 2u) {
-		var rays: array<vec2f, 8>;
-		for (var c = 0u; c < 8u; c++) {
-			let offset = (vec2f(f32(c % 4u), f32(row + c / 4u)) * 0.5 - 0.75) * radius;
-			rays[c] = local + offset - reference;
-		}
+		let y0 = (f32(row) * 0.5 - 0.75) * radius;
+		let y1 = (f32(row + 1u) * 0.5 - 0.75) * radius;
 		var w0 = vec4i(initial);
 		var w1 = vec4i(initial);
 		for (var i = 0u; i < count; i++) {
@@ -225,24 +225,22 @@ fn path_cov(base: u32, p: vec2f, scale: f32) -> f32 {
 			let a = e.xy - reference;
 			let b = e.zw - reference;
 			w0 += vec4i(
-				edge_crossing(a, b, rays[0]),
-				edge_crossing(a, b, rays[1]),
-				edge_crossing(a, b, rays[2]),
-				edge_crossing(a, b, rays[3]),
+				edge_crossing(a, b, local + vec2f(xs.x, y0) - reference),
+				edge_crossing(a, b, local + vec2f(xs.y, y0) - reference),
+				edge_crossing(a, b, local + vec2f(xs.z, y0) - reference),
+				edge_crossing(a, b, local + vec2f(xs.w, y0) - reference),
 			);
 			w1 += vec4i(
-				edge_crossing(a, b, rays[4]),
-				edge_crossing(a, b, rays[5]),
-				edge_crossing(a, b, rays[6]),
-				edge_crossing(a, b, rays[7]),
+				edge_crossing(a, b, local + vec2f(xs.x, y1) - reference),
+				edge_crossing(a, b, local + vec2f(xs.y, y1) - reference),
+				edge_crossing(a, b, local + vec2f(xs.z, y1) - reference),
+				edge_crossing(a, b, local + vec2f(xs.w, y1) - reference),
 			);
 		}
-		for (var c = 0u; c < 4u; c++) {
-			coverage += path_inside(w0[c], evenodd);
-		}
-		for (var c = 0u; c < 4u; c++) {
-			coverage += path_inside(w1[c], evenodd);
-		}
+		coverage += path_inside(w0.x, evenodd) + path_inside(w0.y, evenodd)
+			+ path_inside(w0.z, evenodd) + path_inside(w0.w, evenodd)
+			+ path_inside(w1.x, evenodd) + path_inside(w1.y, evenodd)
+			+ path_inside(w1.z, evenodd) + path_inside(w1.w, evenodd);
 	}
 	return coverage / 16.0;
 }
