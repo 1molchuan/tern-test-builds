@@ -28,9 +28,9 @@ use super::{
 		draw::{Glyph, SPAN, Tree},
 		tree::El,
 	},
-	Cx, Face, StyleDef,
+	BYTES_MAX, Cx, Face, StyleDef, reading,
 };
-use crate::{view::procs::units, widgets::Builtin};
+use crate::widgets::Builtin;
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
@@ -209,12 +209,12 @@ fn bars(history: &std::collections::VecDeque<Vitals>) -> Vec<El> {
 }
 
 /// A speed as its figure and unit in a span of classes `class`: `742`
-/// `KB/s`.
+/// `KB/s`, each in the room of its widest.
 fn speed(class: &str, rate: u64) -> El {
 	let (n, unit) = figure(rate);
 	El::span(class)
-		.kid(El::span("wg-network-n").text(n))
-		.kid(El::span("wg-network-u").text(unit))
+		.kid(reading("wg-network-n", n, BYTES_MAX))
+		.kid(reading("wg-network-u", unit, "MB/s"))
 }
 
 /// The tooltip: the speeds now, and the window's peaks.
@@ -274,10 +274,10 @@ fn scale(history: &std::collections::VecDeque<Vitals>) -> u64 {
 	(nice * unit as f64).ceil() as u64
 }
 
-/// A speed as a figure and its unit: `1.2` `MB/s` (idle: `0` `B/s`).
+/// A speed as a figure of at most three characters and its unit: `1.2`
+/// `MB/s` (idle: `0` `B/s`).
 fn figure(rate: u64) -> (String, &'static str) {
-	let text = units::size(rate);
-	let (n, unit) = text.split_once(' ').unwrap_or((&text, "B"));
+	let (n, unit) = super::bytes(rate);
 	let unit = match unit {
 		"KB" => "KB/s",
 		"MB" => "MB/s",
@@ -285,7 +285,7 @@ fn figure(rate: u64) -> (String, &'static str) {
 		"TB" => "TB/s",
 		_ => "B/s",
 	};
-	(n.to_owned(), unit)
+	(n, unit)
 }
 
 /// A speed as text: `1.2 MB/s`.

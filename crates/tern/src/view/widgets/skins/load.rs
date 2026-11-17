@@ -19,7 +19,7 @@ use stencil_procs::Vitals;
 use stencil_tern_icons::Icon;
 use stencil_ui::Tag;
 
-use super::{Cx, Face, StyleDef};
+use super::{Cx, Face, StyleDef, reading};
 use crate::{
 	view::widgets::{
 		draw::{Glyph, SPAN, Tree},
@@ -96,11 +96,15 @@ const fn trend(one: f64, fifteen: f64, cores: usize) -> &'static str {
 	}
 }
 
-/// A load average as the bar writes it: two decimals, fewer once it grows.
+/// The widest [`figure`] a load under 10 000 reads.
+const FIGURE_MAX: &str = "9.99";
+
+/// A load average as the bar writes it: two decimals, fewer once it grows,
+/// so it fits four characters ([`FIGURE_MAX`]) whatever it rounds to.
 fn figure(load: f64) -> String {
-	if load >= 100.0 {
+	if load >= 99.95 {
 		format!("{load:.0}")
-	} else if load >= 10.0 {
+	} else if load >= 9.995 {
 		format!("{load:.1}")
 	} else {
 		format!("{load:.2}")
@@ -126,7 +130,7 @@ fn title([one, five, fifteen]: [f64; 3], cores: usize) -> String {
 
 /// The last minute's figure.
 fn value(one: f64) -> El {
-	El::span("wg-load-v").text(figure(one))
+	reading("wg-load-v", figure(one), FIGURE_MAX)
 }
 
 /// `bars`: the 15, 5 and 1-minute averages left to right (time runs toward
@@ -178,7 +182,7 @@ fn cores_els(one: f64, cores: usize) -> Vec<El> {
 			.class_if("one", rows == 1)
 			.attr("aria-hidden", "true")
 			.kids(grid),
-		El::span("wg-load-v").text(format!("{:.0}%", one / cores as f64 * 100.0)),
+		reading("wg-load-v", format!("{:.0}%", one / cores as f64 * 100.0), "999%"),
 	]
 }
 
@@ -254,8 +258,8 @@ fn text_els([one, five, fifteen]: [f64; 3], cores: usize) -> Vec<El> {
 			value(one),
 			El::icon("wg-load-arrow", Glyph::Icon(Icon::ArrowDiag))
 				.attr("data-trend", trend(one, fifteen, cores)),
-			El::span("wg-load-o").text(figure(five)),
-			El::span("wg-load-o").text(figure(fifteen)),
+			reading("wg-load-o", figure(five), FIGURE_MAX),
+			reading("wg-load-o", figure(fifteen), FIGURE_MAX),
 		]),
 	]
 }
@@ -272,5 +276,13 @@ mod tests {
 		assert_eq!(trend(3.21, 2.40, 12), "up");
 		assert_eq!(trend(2.45, 2.40, 12), "flat");
 		assert_eq!(trend(1.0, 4.0, 8), "down");
+	}
+
+	#[test]
+	fn load_figures_fit_their_room_as_they_round_up() {
+		for (load, want) in [(9.994, "9.99"), (9.996, "10.0"), (99.94, "99.9"), (99.96, "100")] {
+			assert_eq!(figure(load), want);
+		}
+		assert_eq!(figure(9999.4).len(), FIGURE_MAX.len());
 	}
 }

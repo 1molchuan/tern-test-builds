@@ -24,7 +24,7 @@ use super::{
 		draw::{Glyph, Tree},
 		tree::El,
 	},
-	Cx, Face, StyleDef,
+	Cx, Face, StyleDef, reading,
 };
 use crate::{
 	usage::{Provider, Window, left},
@@ -76,15 +76,12 @@ fn stack(p: &Provider, shown: &[usize], cx: &Cx<'_>) -> El {
 			(true, Some(at)) => left(at, cx.now),
 			_ => String::new(),
 		};
+		let none = reset.is_empty();
 		El::span("wg-usage-win")
 			.attr("data-level", level(w.used))
 			.kid(El::span("wg-usage-k").text(p.window_name(w, true)))
-			.kid(El::span("wg-usage-v").text(pct(w.used)))
-			.kid(
-				El::span("wg-usage-r")
-					.class_if("none", reset.is_empty())
-					.text(reset),
-			)
+			.kid(reading("wg-usage-v", pct(w.used), "100%"))
+			.kid(reading("wg-usage-r", reset, widest_reset(w)).class_if("none", none))
 			.kid(El::span("wg-usage-m").kid(El::span("wg-usage-f").style(width(w.used))))
 	}))
 }
@@ -146,15 +143,21 @@ fn rings(p: &Provider, shown: &[usize], cx: &Cx<'_>) -> Vec<El> {
 /// Window `w`'s share (tinted by its level), label and time to reset.
 fn figure(p: &Provider, w: &Window, cx: &Cx<'_>) -> [El; 3] {
 	let reset = w.resets.map_or_default(|at| left(at, cx.now));
+	let none = reset.is_empty();
 	[
-		El::span("wg-usage-v")
-			.attr("data-level", level(w.used))
-			.text(pct(w.used)),
+		reading("wg-usage-v", pct(w.used), "100%").attr("data-level", level(w.used)),
 		El::span("wg-usage-k").text(p.window_name(w, true)),
-		El::span("wg-usage-r")
-			.class_if("none", reset.is_empty())
-			.text(reset),
+		reading("wg-usage-r", reset, widest_reset(w)).class_if("none", none),
 	]
+}
+
+/// The widest time to reset window `w` reads (`left`): `0h00m` within 10
+/// hours, else `00h00m` (as wide as `29d23h`).
+const fn widest_reset(w: &Window) -> &'static str {
+	match w.duration {
+		Some(d) if d.as_secs() <= 10 * 3_600 => "0h00m",
+		_ => "00h00m",
+	}
 }
 
 /// The fullest of windows `shown` (indices into `p.windows`; the first of

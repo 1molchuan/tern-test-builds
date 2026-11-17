@@ -26,7 +26,7 @@ use super::{
 		draw::{Glyph, Meter, SPAN, Tree},
 		tree::El,
 	},
-	Cx, Face, StyleDef,
+	Cx, Face, StyleDef, reading,
 };
 use crate::widgets::{Builtin, Style};
 
@@ -110,7 +110,7 @@ fn icon(m: &Meter) -> El {
 
 /// The use now, its width steady from `0%` to `100%`.
 fn value(m: &Meter) -> El {
-	El::span("wg-v wg-cpu-v").text(m.text.clone())
+	reading("wg-cpu-v", m.text.clone(), "100%")
 }
 
 /// The histogram: icon, [`BARS`] columns (always as many, the ones before

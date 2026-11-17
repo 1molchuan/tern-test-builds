@@ -4,14 +4,23 @@
    Breakdown (`parts`): `.wg-memory-bar` of four `.wg-memory-seg[data-part]`
    over the track (free memory). Chip (`chip`): `.wg-memory-chip`, ten
    `.wg-memory-col`s of two `.wg-memory-cell[data-part]`. Pressure
-   (`pressure`): `.wg-memory-dot[data-p]` and `.wg-memory-of` (used, then
-   `/installed`).
+   (`pressure`): `.wg-memory-dot[data-p]` and `.wg-memory-of` (used, a
+   reading in the room of `999M`, then `/installed`). The used share
+   (`.wg-memory-v`, a reading; the generic faces' `.wg-v`) keeps the room
+   of `100%`.
 
    The parts are one ink at falling strengths — app strongest, cached files
    faintest — the gauge's own (`--wg-fill`), so warn and alarm tint them
    all. */
 
 .wg[data-widget='memory'] {
+	> .wg-v {
+		text-align: right;
+		&::before {
+			content: '100%';
+		}
+	}
+
 	[data-part='app'] {
 		background: var(--wg-fill);
 	}
@@ -86,7 +95,9 @@
 		}
 	}
 	.wg-memory-of {
-		font-variant-numeric: tabular-nums;
+		display: inline-flex;
+		align-items: baseline;
+		white-space: nowrap;
 	}
 	.wg-memory-total {
 		color: var(--t4);

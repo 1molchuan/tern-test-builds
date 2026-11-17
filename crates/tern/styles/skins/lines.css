@@ -7,7 +7,10 @@
    count     .wg-ico, .wg-lines-n, .wg-lines-up (`.on` while scrolled back:
              an arrow and how far)
    commands  .wg-lines-dots > .wg-lines-dot (`.ok` `.bad` `.live`, `.none`
-             for an empty slot), then .wg-lines-n */
+             for an empty slot), then .wg-lines-n
+   text      .wg-lines-t, in the room of the most lines the scrollback keeps
+
+   .wg-lines-n and .wg-lines-by are readings in the room of `9.9k`. */
 
 .wg[data-widget='lines'] {
 	.wg-lines-n {

@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 
 use stencil_ui::Tag;
 
-use super::{Cx, Face, StyleDef};
+use super::{BYTES_MAX, Cx, Face, StyleDef, reading};
 use crate::{
 	view::{
 		procs::units,
@@ -57,23 +57,22 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 		Face::Meter(m, _) => m,
 		other => return other,
 	};
-	let memory = cx
-		.app
-		.widgets
-		.feeds
-		.latest()
-		.and_then(|v| v.gpu_memory)
-		.map(units::size);
+	let memory = cx.app.widgets.feeds.latest().and_then(|v| v.gpu_memory);
 	let mut title = format!("GPU {} busy", m.text);
-	if let Some(memory) = &memory {
-		let _ = write!(title, ", {memory} of memory in use");
+	if let Some(memory) = memory {
+		let _ = write!(title, ", {} of memory in use", units::size(memory));
 	}
 	let els = match style {
 		"chip" => vec![chip(m.value.unwrap_or(0.0)), value(&m.text)],
 		"memory" => {
 			let mut els = vec![icon(&m), value(&m.text)];
 			if let Some(memory) = memory {
-				els.push(El::span("wg-gpu-mem").text(memory));
+				let (n, unit) = super::bytes(memory);
+				els.push(
+					El::span("wg-gpu-mem")
+						.kid(reading("wg-gpu-mem-n", n, BYTES_MAX))
+						.kid(reading("wg-gpu-mem-u", unit, "MB")),
+				);
 			}
 			els
 		},
@@ -92,9 +91,9 @@ fn icon(m: &Meter) -> El {
 	)
 }
 
-/// The percent, mono.
+/// The percent, in the room of `100%`.
 fn value(text: &str) -> El {
-	El::span("wg-v wg-gpu-v").text(text)
+	reading("wg-gpu-v", text, "100%")
 }
 
 /// Whether sample `share` is past the warning (and not the alarm), and

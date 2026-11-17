@@ -22,23 +22,21 @@
 		color: var(--wg-network-tx);
 	}
 
-	/* a speed: the figure right-aligned in a fixed column, its unit small
-	   and dim after it, so the bar holds still as the figures change */
+	/* a speed: the figure right-aligned in the room of `999`, its unit
+	   small and dim after it in the room of `MB/s` (both readings,
+	   widgets.css), so the bar holds still as the figures change */
 	.wg-network-speed,
 	.wg-network-total {
 		display: inline-flex;
 		align-items: baseline;
 		gap: 2px;
-		font-variant-numeric: tabular-nums;
-	}
-	.wg-network-n {
-		min-width: 3ch;
-		text-align: right;
 	}
 	.wg-network-u {
-		min-width: 4ch;
 		font-size: 10px;
 		color: var(--t4);
+		.wg-fig-v {
+			text-align: left;
+		}
 	}
 
 	/* Mirror */

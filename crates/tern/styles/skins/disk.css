@@ -1,17 +1,26 @@
 /* The Disk widget in the bar (view/widgets/skins/disk.rs), over
    widgets.css: `.wg[data-widget='disk']`, classes `.wg-disk-*`.
 
-   free     .wg-disk-stack: the figure (.wg-disk-num), its unit and the word
-            `free` on the bar's line, a 2px gauge (.wg-disk-track >
-            .wg-disk-fill) hung under them so the text keeps the bar's
-            baseline
+   free     .wg-disk-stack: the figure (.wg-disk-num), its unit (readings in
+            the room of `999` and `MB`) and the word `free` on the bar's
+            line, a 2px gauge (.wg-disk-track > .wg-disk-fill) hung under
+            them so the text keeps the bar's baseline
    capsule  .wg-disk-capsule: a shell with a nub, its fill inset 1.5px
    platter  svg.wg-disk-platter: the plate (a thick ring), the used wedge,
             the spindle
+   The share used (.wg-disk-v, a reading; the generic face's .wg-v) keeps
+   the room of `100%`.
 
    Every fill takes --wg-fill, which data-level tints warn and bad. */
 
 .wg[data-widget='disk'] {
+	> .wg-v {
+		text-align: right;
+		&::before {
+			content: '100%';
+		}
+	}
+
 	.wg-disk-fill {
 		position: absolute;
 		left: 0;
@@ -39,6 +48,9 @@
 		margin-left: 2px;
 		font-size: 10.5px;
 		color: var(--t3);
+		.wg-fig-v {
+			text-align: left;
+		}
 	}
 	.wg-disk-word {
 		margin-left: 4px;

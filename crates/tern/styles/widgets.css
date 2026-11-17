@@ -102,6 +102,39 @@
 	&.none {
 		display: none;
 	}
+	/* a skin's sheet gives a generic meter's text the widest it reads
+	   (`content: '100%'`, with `text-align: right`): drawn unseen in a line
+	   of no height, it holds the text's width as the value changes */
+	&::before {
+		display: block;
+		height: 0;
+		overflow: hidden;
+		visibility: hidden;
+	}
+}
+/* a reading (skins/mod.rs `reading`): a figure that changes with each
+   sample, in the room of the widest it can show (`data-max`, drawn unseen),
+   right-aligned there (`.wg-fig-v`) and ellipsized past it, so the bar
+   holds still */
+.wg-fig {
+	position: relative;
+	display: inline-block;
+	flex: none;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+	&::before {
+		content: attr(data-max);
+		visibility: hidden;
+	}
+}
+.wg-fig-v {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	text-align: right;
 }
 .wg[data-widget='cwd'] .wg-v {
 	color: var(--t3);

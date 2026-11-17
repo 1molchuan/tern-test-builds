@@ -8,7 +8,9 @@
    ring   svg.wg-usage-rings (.wg-usage-rt tracks, .wg-usage-ra arcs), then
           the same three
    `data-level` (ok, warn, bad) on a window, tick or share sets `--u` (its
-   gauge) and `--uv` (its figure). */
+   gauge) and `--uv` (its figure). The share (.wg-usage-v) and the reset
+   (.wg-usage-r) are readings, in the room of `100%` and of the window's
+   longest reset (`0h00m`, `00h00m`). */
 
 .wg[data-widget^='usage:'] {
 	--u: var(--t3);

@@ -1,7 +1,8 @@
 /* The CPU widget in the bar (view/widgets/skins/cpu.rs), over
    widgets.css: `.wg[data-widget='cpu']`, classes `.wg-cpu-*`.
 
-   .wg-cpu-v                  the use now, as wide at 5% as at 100%
+   .wg-cpu-v                  the use now, a reading as wide at 5% as at
+                              100% (the generic faces' .wg-v alike)
    [data-style='bars']        .wg-cpu-bars: 12 .wg-cpu-col columns (`.now`
                               the newest, `.warn`/`.bad` a busy sample,
                               `.none` before the first), each a .wg-cpu-cf fill
@@ -9,10 +10,11 @@
    [data-style='heat']        .wg-cpu-heat chip, `data-heat` 0–4 deepening it */
 
 .wg[data-widget='cpu'] {
-	.wg-cpu-v {
-		min-width: 4ch;
-		font-variant-numeric: tabular-nums;
+	> .wg-v {
 		text-align: right;
+		&::before {
+			content: '100%';
+		}
 	}
 
 	/* ---------- histogram */

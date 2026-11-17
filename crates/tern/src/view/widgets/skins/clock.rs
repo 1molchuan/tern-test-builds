@@ -19,7 +19,7 @@
 use jiff::{Zoned, tz::TimeZone};
 use stencil_ui::Tag;
 
-use super::{Cx, Face, StyleDef};
+use super::{Cx, Face, StyleDef, reading};
 use crate::view::widgets::{draw::Tree, tree::El};
 
 /// Its styles, the default first.
@@ -56,7 +56,7 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 			(vec![el], title)
 		},
 		_ => {
-			let day = El::span("wg-clock-date").text(weekday_day(&at));
+			let day = reading("wg-clock-date", weekday_day(&at), "Wed 28");
 			(vec![day, clock(&format!("{h:02}"), m, None)], format!("{time} · {date}"))
 		},
 	};
@@ -85,11 +85,12 @@ const fn twelve(h: i8) -> (i8, &'static str) {
 	(h12, if h < 12 { "AM" } else { "PM" })
 }
 
-/// The time as hours `hours`, a dimmer colon and minute `m`, then
-/// `meridiem` small when the clock tells twelve hours.
+/// The time as hours `hours` (in the room of two digits: `9:05` lines up
+/// with `12:05`), a dimmer colon and minute `m`, then `meridiem` small when
+/// the clock tells twelve hours.
 fn clock(hours: &str, m: i8, meridiem: Option<&str>) -> El {
 	let digits = [
-		El::span("wg-clock-h").text(hours),
+		reading("wg-clock-h", hours, "00"),
 		El::span("wg-clock-c").text(":"),
 		El::span("wg-clock-m").text(format!("{m:02}")),
 	];

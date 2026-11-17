@@ -6,7 +6,7 @@
 //! | `rail` (default) | a rail of the whole scrollback, oldest left: a tick per command the shell marked (failed ones red), the view's window on it (accented while scrolled back), then the compact count (`4.2k`) |
 //! | `count` | the list icon and the compact count; scrolled back, an accented `↑ 1.2k` chip says how far |
 //! | `commands` | the last eight commands as dots (finished, failed, running), then how many the scrollback holds |
-//! | `text` | the generic text: `12,480 lines` |
+//! | `text` | `12480 lines`, in the room of the most the scrollback keeps |
 //!
 //! The rail is the default: it says the most at a glance (how much there
 //! is, whether the view left the live end, where the failures are) in a
@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 use stencil_tern_icons::Icon;
 use stencil_ui::Tag;
 
-use super::{Cx, Face, StyleDef};
+use super::{Cx, Face, StyleDef, reading};
 use crate::{
 	view::widgets::{
 		draw::{Glyph, Tree},
@@ -41,6 +41,8 @@ const RAIL_W: f64 = 40.0;
 const RAIL_H: f64 = 10.0;
 /// The commands the `commands` style shows as dots.
 const DOTS: usize = 8;
+/// The widest [`compact`] count below a billion.
+const COMPACT_MAX: &str = "9.9k";
 
 /// How a command the shell marked went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,10 +102,11 @@ impl Kept {
 /// What it shows in style `style` (a word of [`STYLES`]).
 pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 	let kept = match kept(cx) {
-		Some(kept) if kept.lines > 0 && style != "text" => kept,
+		Some(kept) if kept.lines > 0 => kept,
 		_ => return super::generic(cx, Builtin::Lines, style),
 	};
 	let els = match style {
+		"text" => text(&kept),
 		"count" => count(&kept),
 		"commands" if kept.marked => commands(&kept),
 		"commands" => count(&kept),
@@ -193,8 +196,17 @@ fn rail(k: &Kept) -> Vec<El> {
 					.class_if("back", k.offset > 0)
 					.style(format!("left: {left:.2}%; width: {width:.2}%")),
 			),
-		El::span("wg-v wg-lines-n").text(compact(k.lines)),
+		reading("wg-lines-n", compact(k.lines), COMPACT_MAX),
 	]
+}
+
+/// The text: how many lines, in the room of the most it keeps.
+fn text(k: &Kept) -> Vec<El> {
+	let lines = match k.lines {
+		1 => String::from("1 line"),
+		n => format!("{n} lines"),
+	};
+	vec![reading("wg-lines-t", lines, format!("{} lines", k.limit))]
 }
 
 /// The count: the list icon, the compact count, and how far back the view
@@ -203,15 +215,19 @@ fn count(k: &Kept) -> Vec<El> {
 	let back = k.offset > 0;
 	vec![
 		El::icon("wg-ico", Glyph::Icon(Icon::List)),
-		El::span("wg-v wg-lines-n").text(compact(k.lines)),
+		reading("wg-lines-n", compact(k.lines), COMPACT_MAX),
 		El::span("wg-lines-up")
 			.class_if("on", back)
 			.kid(El::icon("wg-lines-arrow", Glyph::Icon(Icon::ArrowUp)))
-			.kid(El::span("wg-lines-by").text(if back {
-				compact(k.offset)
-			} else {
-				String::new()
-			})),
+			.kid(reading(
+				"wg-lines-by",
+				if back {
+					compact(k.offset)
+				} else {
+					String::new()
+				},
+				COMPACT_MAX,
+			)),
 	]
 }
 
@@ -229,7 +245,7 @@ fn commands(k: &Kept) -> Vec<El> {
 	});
 	vec![
 		El::span("wg-lines-dots").kids(dots),
-		El::span("wg-v wg-lines-n").text(compact(k.commands.len())),
+		reading("wg-lines-n", compact(k.commands.len()), COMPACT_MAX),
 	]
 }
 

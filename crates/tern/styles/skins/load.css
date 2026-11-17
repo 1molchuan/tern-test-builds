@@ -1,7 +1,9 @@
 /* The Load average widget in the bar (view/widgets/skins/load.rs), over
    widgets.css: `.wg[data-widget='load']`, classes `.wg-load-*`.
 
-   .wg-load-v       the last minute's figure (or the share busy, `cores`)
+   .wg-load-v       the last minute's figure (or the share busy, `cores`),
+                    a reading in the room of `9.99` (`999%`), as the 5 and
+                    15-minute .wg-load-o are
    .wg-load-bars    `bars`: three tracks (15, 5, 1 minutes), each full at
                     the core count, `.wg-load-bf` the load in it
    .wg-load-grid    `cores`: columns (.wg-load-col) of cells, one per core,

@@ -9,6 +9,8 @@
 //! classes prefixed `wg-<widget>-`. The bar, the editor's previews, the copy a
 //! drag lifts and the widget menu's style previews all draw what `face` says.
 //! A meter showing a remote host names it in its tooltip ([`on_host`]).
+//! A figure that changes with each sample keeps the room of its widest
+//! ([`reading`]), so the bar holds still as it changes.
 
 mod agents;
 mod clock;
@@ -27,6 +29,7 @@ mod status;
 mod usage;
 mod version;
 
+use super::tree::El;
 pub use super::{draw::Face, face::Cx};
 use crate::widgets::{Builtin, Kind, Placed, Style, StyleDef};
 
@@ -119,4 +122,63 @@ pub fn generic(cx: &Cx<'_>, b: Builtin, style: &str) -> Face {
 /// The generic [`Style`] named `style`, else text.
 pub fn generic_style(style: &str) -> Style {
 	Style::from_word(style).unwrap_or(Style::Text)
+}
+
+/// The widest figure [`bytes`] writes.
+const BYTES_MAX: &str = "999";
+
+/// A figure that changes with each sample, `text`, in a span of classes
+/// `wg-fig` and `class` as wide as `widest` (the widest text it can show,
+/// drawn unseen): right-aligned there and ellipsized past it, so the bar
+/// holds still as it changes (`widgets.css`).
+fn reading(class: &str, text: impl Into<String>, widest: impl Into<String>) -> El {
+	El::span(format!("wg-fig {class}"))
+		.attr("data-max", widest)
+		.kid(El::span("wg-fig-v").text(text))
+}
+
+/// `n` bytes as a figure of at most three characters ([`BYTES_MAX`]) and its
+/// binary unit: `742` `KB`, `1.2` `MB`, `0` `B`. One decimal below 10, and
+/// the next unit from 1000, so a reading never outgrows its room.
+#[expect(clippy::cast_precision_loss, reason = "a reading to one decimal")]
+fn bytes(n: u64) -> (String, &'static str) {
+	const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+	if n < 1000 {
+		return (n.to_string(), UNITS[0]);
+	}
+	let mut value = n as f64 / 1024.0;
+	let mut unit = 1;
+	while value >= 999.5 && unit + 1 < UNITS.len() {
+		value /= 1024.0;
+		unit += 1;
+	}
+	let figure = if value < 9.95 {
+		format!("{value:.1}")
+	} else {
+		format!("{value:.0}")
+	};
+	(figure, UNITS[unit])
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{BYTES_MAX, bytes};
+
+	#[test]
+	fn byte_readings_step_up_before_they_outgrow_three_characters() {
+		assert_eq!(bytes(0), ("0".to_owned(), "B"));
+		assert_eq!(bytes(999), ("999".to_owned(), "B"));
+		assert_eq!(bytes(1000), ("1.0".to_owned(), "KB"));
+		assert_eq!(bytes(10_188), ("9.9".to_owned(), "KB"));
+		assert_eq!(bytes(10_189), ("10".to_owned(), "KB"));
+		assert_eq!(bytes(1_023_487), ("999".to_owned(), "KB"));
+		assert_eq!(bytes(1_023_488), ("1.0".to_owned(), "MB"));
+		for shift in 0..50 {
+			let at = 1u64 << shift;
+			for n in [at - 1, at, at + at / 2, at * 999 / 1000] {
+				let (figure, _) = bytes(n);
+				assert!(figure.len() <= BYTES_MAX.len(), "{n} reads {figure}");
+			}
+		}
+	}
 }

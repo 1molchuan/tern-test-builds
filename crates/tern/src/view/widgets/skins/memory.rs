@@ -22,7 +22,7 @@ use super::{
 		draw::{Glyph, Tree},
 		tree::El,
 	},
-	Cx, Face, StyleDef,
+	Cx, Face, StyleDef, reading,
 };
 use crate::widgets::{Builtin, Style};
 
@@ -52,10 +52,11 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 		return Face::Blank(Builtin::Memory.name().to_owned());
 	};
 	let m = Memory::of(v);
+	let used = || reading("wg-memory-v", percent(m.used, m.total), "100%");
 	let els = match style {
-		"chip" => vec![icon(), chip(&m), El::span("wg-v").text(percent(m.used, m.total))],
+		"chip" => vec![icon(), chip(&m), used()],
 		"pressure" => pressure(&m),
-		_ => vec![icon(), bar(&m), El::span("wg-v").text(percent(m.used, m.total))],
+		_ => vec![icon(), bar(&m), used()],
 	};
 	Face::Tree(Tree { els, title: title(&m), level: m.level(), tone: None, click: None })
 }
@@ -192,8 +193,8 @@ fn pressure(m: &Memory) -> Vec<El> {
 		El::span("wg-memory-dot")
 			.attr("aria-hidden", "true")
 			.attr("data-p", state),
-		El::span("wg-v wg-memory-of")
-			.kid(El::span("wg-memory-used").text(used))
+		El::span("wg-memory-of")
+			.kid(reading("wg-memory-used", used, "999M"))
 			.kid(El::span("wg-memory-total").text(format!("/{total}{total_unit}"))),
 	]
 }
@@ -238,12 +239,12 @@ fn percent(part: u64, whole: u64) -> String {
 	format!("{:.0}%", share(part, whole) * 100.0)
 }
 
-/// `bytes` as a short number and its unit letter: GB to one decimal below
-/// 100 (`25.9`, `G`; `36`, `G` when whole; `128`, `G`), whole MB below a GB
-/// (`812`, `M`).
+/// `bytes` as a number of at most four characters and its unit letter: GB
+/// to one decimal below 100 (`25.9`, `G`; `36`, `G` when whole; `128`,
+/// `G`), whole MB below 1000 MB (`812`, `M`).
 #[expect(clippy::cast_precision_loss, reason = "sizes shown to one decimal")]
 fn amount(bytes: u64) -> (String, &'static str) {
-	if bytes < GB {
+	if bytes < 1000 << 20 {
 		return (format!("{}", bytes >> 20), "M");
 	}
 	let gb = bytes as f64 / GB as f64;

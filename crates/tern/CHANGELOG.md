@@ -19,6 +19,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Widget bar meters keep their width as their values change, so the bar no longer jumps when a number grows a digit
+
 #### Remote
 
 - When a remote host's key changes, the error names the host and its new fingerprint and gives the exact `tern remote trust` command to run on this device after checking it with `tern remote host-key` on the host

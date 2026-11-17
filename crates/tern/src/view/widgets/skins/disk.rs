@@ -25,7 +25,7 @@ use super::{
 		draw::{Glyph, Tree},
 		tree::El,
 	},
-	Cx, Face, StyleDef,
+	BYTES_MAX, Cx, Face, StyleDef, reading,
 };
 use crate::{
 	view::procs::units,
@@ -76,15 +76,14 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 }
 
 /// The `free` style: the drive icon, then the space left over a hairline
-/// gauge of the space used.
+/// gauge of the space used, its figure and unit in the room of `999` `MB`.
 fn free_space(free: u64, share: f64) -> Vec<El> {
-	let size = units::size(free);
-	let (figure, unit) = size.split_once(' ').unwrap_or((size.as_str(), ""));
+	let (figure, unit) = super::bytes(free);
 	vec![
 		El::icon("wg-ico", Glyph::Icon(Icon::Cylinder)),
 		El::span("wg-disk-stack").kids([
-			El::span("wg-v wg-disk-num").text(figure),
-			El::span("wg-disk-unit").text(unit),
+			reading("wg-disk-num", figure, BYTES_MAX),
+			reading("wg-disk-unit", unit, "MB"),
 			El::span("wg-disk-word").text("free"),
 			El::span("wg-disk-track").kid(El::span("wg-disk-fill").style(width(share))),
 		]),
@@ -101,7 +100,7 @@ fn capsule(share: f64) -> Vec<El> {
 				El::span("wg-disk-shell").kid(El::span("wg-disk-fill").style(width(share))),
 				El::span("wg-disk-nub"),
 			]),
-		El::span("wg-v").text(percent(share)),
+		used(share),
 	]
 }
 
@@ -123,8 +122,13 @@ fn platter(share: f64) -> Vec<El> {
 				.attr("cy", num(c))
 				.attr("r", "1.1"),
 		]),
-		El::span("wg-v").text(percent(share)),
+		used(share),
 	]
+}
+
+/// The share used, in the room of `100%`.
+fn used(share: f64) -> El {
+	reading("wg-disk-v", percent(share), "100%")
 }
 
 /// The platter's wedge for `share` (0–1): an annular sector clockwise from

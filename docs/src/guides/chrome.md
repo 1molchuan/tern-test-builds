@@ -232,6 +232,20 @@ Each placed widget renders as `.wg` inside `#widgetbar`:
 | One that runs a command | `.wg.on` (`role="button"`) |
 | Its parts | `.wg-ico` (icon), `.wg-bar > .wg-fill` (bar), `.wg-ring`, `.wg-graph`, `.wg-v` (text) |
 
+A widget is as wide as its text, so a number that changes moves the widgets
+after it. To hold it still, name the widest text it can show as the
+`content` of its `.wg-v::before` (Tern draws that unseen, in a line of no
+height) and right-align the text, as Tern's own meters do:
+
+```css
+#widgetbar .wg[data-widget='ping/latency'] .wg-v {
+	text-align: right;
+	&::before {
+		content: '999 ms';
+	}
+}
+```
+
 ## Status segments
 
 Segments are the older, lighter way to show a plugin's state: every plugin's
