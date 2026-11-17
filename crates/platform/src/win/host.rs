@@ -288,6 +288,12 @@ impl Host {
 		self.shared.set_ime(on);
 	}
 
+	/// Drops the composition the IME holds, committing nothing: the app
+	/// committed it itself.
+	pub fn end_composition(&mut self) {
+		self.shared.discard_composition();
+	}
+
 	/// Plain text on the clipboard (`CF_UNICODETEXT`, line breaks as `\n`).
 	pub fn clipboard_text(&self) -> Option<String> {
 		clipboard::text(self.shared.hwnd())

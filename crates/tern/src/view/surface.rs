@@ -1080,9 +1080,14 @@ impl Views {
 	}
 
 	/// Puts the grid's IME field at the live view's focused editor's caret
-	/// ([`Grid::set_caret`]), where the frame's draws left it.
+	/// ([`Grid::set_caret`]), where the frame's draws left it; there it
+	/// takes a password while that editor is a secret field
+	/// ([`View::secret`]: phone keyboards type one).
 	fn place_caret(&self, ui: &mut Ui<Tern>, grid: &mut Grid, term: &Terminal) {
-		let caret = self.live(term).and_then(|v| v.caret(ui));
+		let live = self.live(term);
+		let caret = live.and_then(|v| v.caret(ui));
+		let secret = caret.is_some() && live.is_some_and(|v| v.secret());
+		ui.set_secret(grid.input(), secret);
 		grid.set_caret(ui, caret);
 	}
 

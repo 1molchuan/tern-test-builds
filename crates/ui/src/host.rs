@@ -302,6 +302,10 @@ pub enum HostRequest {
 	/// A view took typing: hide the system pointer until the mouse moves,
 	/// where the platform does so while typing.
 	HidePointer,
+	/// The app committed the focused field's composition itself
+	/// ([`Document::commit_composition`]): the input method drops its own,
+	/// committing nothing, and composes afresh from the next key.
+	EndComposition,
 	/// Start the drag out of the window requested with
 	/// [`Document::start_drag`] (hosts that drag nothing out of the window
 	/// call [`crate::Ui::drag_inside`] before draining instead).

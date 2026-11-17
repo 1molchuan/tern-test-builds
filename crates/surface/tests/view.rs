@@ -3768,6 +3768,71 @@ fn an_ime_composition_draws_at_the_focused_editors_caret() {
 	assert!(!drawn(&pane, "ed").contains('['));
 }
 
+/// A click on an action commits the composition under way first: a
+/// password still composing on a phone keyboard as Submit is tapped goes
+/// to the program, through the host's field as the input method's commit,
+/// ahead of the action, and the input method drops its own. A secret
+/// field draws the composition as dots meanwhile.
+#[test]
+fn an_action_commits_the_composition_under_way_first() {
+	use stencil_ui::HostRequest;
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "pw", "k": "input", "p": {"text": "", "cursor": 0, "secret": true}},
+			{"id": "go", "k": "button", "p": {"text": "Submit", "actions": {"click": "submit"}}},
+		]}],
+		["focus", "pw"],
+	]));
+	pane.sync();
+	// The host's input field holds the composition, which the view draws.
+	let ui = &mut pane.app.ui;
+	let field = ui.create(Tag::Textarea);
+	let body = ui.body();
+	ui.append(body, field);
+	ui.focus(field);
+	Ui::handle_input(&mut pane.app, InputEvent::Preedit {
+		text:   "hunter2".into(),
+		cursor: Some((4, 4)),
+	});
+	let ui = &mut pane.app.ui;
+	let marked = ui.node(field).input().preedit().cloned();
+	pane.view.compose(ui, marked.as_ref());
+	let pw = pane.el("pw").expect("input drawn");
+	let ui = &pane.app.ui;
+	let drawn: Vec<String> = ui
+		.query_all(".sf-ed-preedit")
+		.expect("selector")
+		.into_iter()
+		.filter(|&n| ui.ancestors(n).any(|a| a == pw))
+		.map(|n| ui.text_content(n))
+		.collect();
+	assert_eq!(drawn, ["••••", "•••"], "dots, split at the IME's caret");
+	let mut requests = Vec::new();
+	pane.app.ui.drain_host_requests(&mut requests);
+	// The tap: the field has the word committed before the action goes.
+	let go = pane.el("go").expect("button drawn");
+	pane.click(go);
+	let ui = &mut pane.app.ui;
+	assert_eq!(ui.focused(), Some(field), "the press leaves focus in the field");
+	assert_eq!(ui.input_value(field), "hunter2");
+	assert!(ui.node(field).input().preedit().is_none());
+	requests.clear();
+	ui.drain_host_requests(&mut requests);
+	assert!(requests.contains(&HostRequest::EndComposition), "{requests:?}");
+	pane.sync();
+	let events: Vec<Value> = pane
+		.view
+		.take()
+		.into_iter()
+		.filter_map(|out| match out {
+			Output::Event(ev) => Some(ev),
+			_ => None,
+		})
+		.collect();
+	assert_eq!(events, [json!({"ev": "action", "id": "go", "act": "submit", "sf": "s1"})]);
+}
+
 /// A program that cannot read input yet (`typeahead`) gets the text typed
 /// into its focused field as typed once it clears the prop, in typing order
 /// with the keys around it; until its text shows it, the field draws it at

@@ -87,6 +87,9 @@ public final class StencilActivity extends NativeActivity {
     // The keyboard types each key at once where native code reports no field (a
     // terminal whose input takes no input method): see editorInputType.
     private boolean rawKeys;
+    // The focused input takes a secret: the keyboard types a password (see
+    // SECRET_INPUT_TYPE).
+    private boolean secretKeys;
     // The insets last pushed to native code (UI thread only).
     private boolean insetsPushed;
     private boolean keyboardVisible;
@@ -582,12 +585,13 @@ public final class StencilActivity extends NativeActivity {
 
     /**
      * Called on the UI thread; an unchanged session never restarts composition. Native
-     * code starts a new generation when {@code raw} (raw keys) changes, so the input
-     * method reads the new input type.
+     * code starts a new generation when {@code raw} (raw keys) or {@code secret} (a
+     * password input) changes, so the input method reads the new input type.
      */
     public void setTextInput(long nextGeneration, boolean enabled, boolean showKeyboard,
-            boolean raw) {
+            boolean raw, boolean secret) {
         rawKeys = raw;
+        secretKeys = secret;
         boolean restart = generation != nextGeneration || inputEnabled != enabled;
         if (!restart && keyboardRequested == showKeyboard && !showKeyboard) {
             return;
@@ -900,20 +904,23 @@ public final class StencilActivity extends NativeActivity {
                 return null;
             }
             info.imeOptions = EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                    | EditorInfo.IME_FLAG_NO_FULLSCREEN;
+                    | EditorInfo.IME_FLAG_NO_FULLSCREEN
+                    | (secretKeys ? EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING : 0);
             info.initialCapsMode = 0;
             FieldMirror mirror = field != null && field.session == generation ? field : null;
             if (mirror == null) {
-                info.inputType = editorInputType(rawKeys);
+                info.inputType = secretKeys ? SECRET_INPUT_TYPE : editorInputType(rawKeys);
                 info.initialSelStart = ORIGIN;
                 info.initialSelEnd = ORIGIN;
                 connection = new EditorConnection(this, generation);
                 return connection;
             }
-            // Prose takes suggestions and autocorrection; commands and code don't.
-            info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                    | (mirror.autocorrect ? InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
-                            : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            // Prose takes suggestions and autocorrection; commands and code don't; a
+            // secret is a password.
+            info.inputType = secretKeys ? SECRET_INPUT_TYPE
+                    : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                            | (mirror.autocorrect ? InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+                                    : InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             info.initialSelStart = Selection.getSelectionStart(mirror.text);
             info.initialSelEnd = Selection.getSelectionEnd(mirror.text);
             if (Build.VERSION.SDK_INT >= 30) {
@@ -1045,6 +1052,13 @@ public final class StencilActivity extends NativeActivity {
             return super.performEditorAction(actionCode);
         }
     }
+
+    /**
+     * The input type of a connection to an input taking a secret: a password, which
+     * keyboards type without composing, suggesting or learning words, and draw as such.
+     */
+    static final int SECRET_INPUT_TYPE = InputType.TYPE_CLASS_TEXT
+            | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
 
     /**
      * The input type of the connection where native code reports no field (a

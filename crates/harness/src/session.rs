@@ -1653,8 +1653,10 @@ impl<A: Harness> Session<A> {
 				HostRequest::PrimarySelection(text) => self.primary = Some(text),
 				HostRequest::PastePrimary => paste_primary = true,
 				// No system pointer to hide, software keyboard, edit menu,
-				// loupe or drag out of the window: `drag-end` ends a drag.
+				// loupe, input method or drag out of the window: `drag-end`
+				// ends a drag.
 				HostRequest::HidePointer
+				| HostRequest::EndComposition
 				| HostRequest::Tapped(_)
 				| HostRequest::EditMenu(_)
 				| HostRequest::Loupe(_)

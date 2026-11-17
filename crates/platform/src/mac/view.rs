@@ -1677,6 +1677,18 @@ impl StencilView {
 		}
 	}
 
+	/// Ends the composition in progress without committing it: the app
+	/// committed it itself, and the input context forgets it.
+	pub(crate) fn discard_composition(&self) {
+		if self.ivars().marked.borrow().is_empty() {
+			return;
+		}
+		self.end_composition();
+		if let Some(context) = self.inputContext() {
+			context.discardMarkedText();
+		}
+	}
+
 	/// Restricts the text input context to Roman input sources while text
 	/// input is on with input methods off, as AppKit does for password
 	/// fields: the system switches to the last Roman keyboard layout (ABC,

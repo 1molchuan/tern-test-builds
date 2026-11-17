@@ -1669,7 +1669,7 @@ fn row_handlers<A: HasUi>(cx: &mut Cx<'_, A>, table: NodeId, body: NodeId, id: &
 					&& live
 					&& let Some(sends) = sends
 				{
-					view::run_item_action(st, &id, &item, &sends, ev);
+					view::run_item_action(st, ui, &id, &item, &sends, ev);
 				}
 				return;
 			}
@@ -1687,7 +1687,7 @@ fn row_handlers<A: HasUi>(cx: &mut Cx<'_, A>, table: NodeId, body: NodeId, id: &
 				return;
 			}
 			ev.stop();
-			view::run_item_action(st, &id, &item, act, ev);
+			view::run_item_action(st, ui, &id, &item, act, ev);
 		});
 	}
 	let id = id.to_owned();

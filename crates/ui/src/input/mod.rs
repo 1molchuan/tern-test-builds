@@ -690,6 +690,9 @@ pub struct NodeInput {
 	/// The host's input method is off while this text input is focused
 	/// ([`Document::set_ime`]).
 	ime_off:              bool,
+	/// This text input takes a secret, as a password input does
+	/// ([`Document::set_secret`]).
+	secret:               bool,
 	/// Text-field state, boxed on the element's first edit (`None` reads as
 	/// [`FieldState::EMPTY`]).
 	field:                Option<Box<FieldState>>,
@@ -923,6 +926,9 @@ pub struct InputState {
 	pub(crate) paste_primary: bool,
 	/// A view took typing ([`HostRequest::HidePointer`]).
 	pub(crate) hide_pointer: bool,
+	/// The app committed a composition itself
+	/// ([`HostRequest::EndComposition`]).
+	pub(crate) end_composition: bool,
 	/// A finger or pen tapped (its press clicked; [`HostRequest::Tapped`]).
 	pub(crate) tapped: Option<PointerType>,
 	/// The edit menu to show ([`Document::show_edit_menu`];
@@ -1114,6 +1120,9 @@ impl InputState {
 		if std::mem::take(&mut self.hide_pointer) {
 			out.push(HostRequest::HidePointer);
 		}
+		if std::mem::take(&mut self.end_composition) {
+			out.push(HostRequest::EndComposition);
+		}
 		if let Some(out_drag) = self.start_drag() {
 			out.push(HostRequest::StartDrag(out_drag));
 		}
@@ -1222,6 +1231,14 @@ impl Document {
 	/// ([`Self::set_ime`]).
 	pub fn ime(&self, node: NodeId) -> bool {
 		!self.node(node).input.ime_off
+	}
+
+	/// Marks text field or edit context `node` as taking a secret, as an
+	/// `<input type="password">` does (a field standing in for one the app
+	/// draws), or not (the default): while it is focused, phone keyboards
+	/// type a password there ([`Self::password_focused`]).
+	pub fn set_secret(&mut self, node: NodeId, on: bool) {
+		self.node_mut(node).input.secret = on;
 	}
 
 	/// Stamps the input the next [`Ui::handle_input`] feeds with the host's

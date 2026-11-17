@@ -2310,6 +2310,15 @@ impl Shared {
 		ime::enable(hwnd, false);
 	}
 
+	/// Ends the composition in progress without committing it: the app
+	/// committed it itself, and the IME forgets it.
+	pub fn discard_composition(&self) {
+		if self.marked.get() {
+			self.end_composition();
+			ime::cancel(self.hwnd());
+		}
+	}
+
 	/// Places the IME windows at the caret.
 	fn place_ime(&self) {
 		let Some(caret) = self.caret.get() else {

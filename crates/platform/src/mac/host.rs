@@ -508,6 +508,12 @@ impl Host {
 		self.view.set_ime(on);
 	}
 
+	/// Drops the composition the input system holds, committing nothing:
+	/// the app committed it itself (`discardMarkedText`).
+	pub fn end_composition(&mut self) {
+		self.view.discard_composition();
+	}
+
 	/// Plain text on the general pasteboard.
 	pub fn clipboard_text(&self) -> Option<String> {
 		clipboard::text()

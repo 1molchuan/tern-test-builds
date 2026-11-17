@@ -303,6 +303,12 @@ impl Host {
 		self.win.set_ime(on);
 	}
 
+	/// Drops the composition the input method holds, committing nothing:
+	/// the app committed it itself.
+	pub fn end_composition(&mut self) {
+		self.win.discard_composition();
+	}
+
 	/// Plain text of the clipboard (the seat's selection, X11's `CLIPBOARD`).
 	pub fn clipboard_text(&self) -> Option<String> {
 		let shared = &self.win.shared;

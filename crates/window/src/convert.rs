@@ -17,8 +17,9 @@ use stencil_ui::{
 const MIN_SCALE: f64 = 1e-3;
 
 /// The document's text input as the host takes it (`None`: off): the
-/// focused input's caret, accessibility id and whether it takes prose (its
-/// `spellcheck` state, [`Document::spellchecks`]) and, for a host that reads
+/// focused input's caret, accessibility id, whether it takes prose (its
+/// `spellcheck` state, [`Document::spellchecks`]) and whether a secret
+/// ([`Document::password_focused`]) and, for a host that reads
 /// fields (`fields`), the text the app keeps for the focused input
 /// ([`Document::host_text`]: its caret then stands for the input's, as wide
 /// as a beam), else the focused text field when it takes handwriting
@@ -41,6 +42,7 @@ pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
 		caret,
 		element: focused.map_or_default(|node| a11y::node_id(node).0),
 		autocorrect: focused.is_some_and(|node| doc.spellchecks(node)),
+		secret: doc.password_focused(),
 		field,
 	})
 }

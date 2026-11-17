@@ -136,8 +136,12 @@ pub(super) struct Ime {
 	/// The keyboard types each key at once in an input whose app owns its
 	/// text ([`Ime::set_raw`]).
 	raw:           Cell<bool>,
-	/// `raw` changed since the connection last started.
-	raw_changed:   Cell<bool>,
+	/// The focused input takes a secret: the keyboard types a password
+	/// ([`Ime::set_secret`]).
+	secret:        Cell<bool>,
+	/// A new connection is due: `raw` or `secret` changed, or the app
+	/// ended the composition itself ([`Ime::restart`]).
+	restart:       Cell<bool>,
 	/// Whether the native document currently displays a composition.
 	pub composing: Cell<bool>,
 	/// The focused field and the last edit handled, as Java mirrors them.
@@ -200,7 +204,8 @@ impl Ime {
 			input: Cell::new(None),
 			shown: Cell::new(false),
 			raw: Cell::new(false),
-			raw_changed: Cell::new(false),
+			secret: Cell::new(false),
+			restart: Cell::new(false),
 			composing: Cell::new(false),
 			field: RefCell::new(FieldSync::default()),
 		})
@@ -212,7 +217,8 @@ impl Ime {
 	/// another input, starts a new connection, so a composition never
 	/// commits into a field other than its own. A tap forces another show
 	/// request after the user dismissed the keyboard with Back. Raw keys
-	/// turning on or off ([`Ime::set_raw`]) start a new connection too.
+	/// turning on or off ([`Ime::set_raw`]), a secret input's
+	/// ([`Ime::set_secret`]) and [`Ime::restart`] start a new connection too.
 	/// Returns a canceled composition.
 	pub fn sync(
 		&self,
@@ -221,7 +227,7 @@ impl Ime {
 		shown: bool,
 		tapped: bool,
 	) -> bool {
-		let restart = (self.input.replace(input) != input) | self.raw_changed.replace(false);
+		let restart = (self.input.replace(input) != input) | self.restart.replace(false);
 		let visibility = self.shown.replace(shown) != shown;
 		if !restart && !visibility && !tapped {
 			return false;
@@ -244,9 +250,25 @@ impl Ime {
 	pub fn set_raw(&self, raw: bool) -> bool {
 		let changed = self.raw.replace(raw) != raw;
 		if changed {
-			self.raw_changed.set(true);
+			self.restart.set(true);
 		}
 		changed
+	}
+
+	/// Whether the focused input takes a secret (a password input type, no
+	/// suggestions); a change becomes a new connection on the next
+	/// [`Ime::sync`].
+	pub fn set_secret(&self, secret: bool) {
+		if self.secret.replace(secret) != secret {
+			self.restart.set(true);
+		}
+	}
+
+	/// Starts a new connection on the next [`Ime::sync`]: the old one's
+	/// composition goes nowhere, and the keyboard composes afresh (the app
+	/// committed the composition itself).
+	pub fn restart(&self) {
+		self.restart.set(true);
 	}
 
 	/// The focused input's field (`None`: the keyboard reads no text there)
@@ -283,6 +305,7 @@ impl Ime {
 		}
 		let generation = self.generation.get();
 		let raw = self.raw.get();
+		let secret = self.secret.get();
 		on_ui_thread(activity, "update Android text input", move |env, activity| {
 			if let Some(report) = report {
 				let (text, anchor, focus): (JObject<'_>, _, _) = match report.field {
@@ -305,11 +328,12 @@ impl Ime {
 				)?;
 			}
 			if let Some((enabled, shown)) = keyboard {
-				env.call_method(activity, jni_str!("setTextInput"), jni_sig!("(JZZZ)V"), &[
+				env.call_method(activity, jni_str!("setTextInput"), jni_sig!("(JZZZZ)V"), &[
 					JValue::Long(generation),
 					JValue::Bool(enabled),
 					JValue::Bool(shown),
 					JValue::Bool(raw),
+					JValue::Bool(secret),
 				])?;
 			}
 			Ok(())

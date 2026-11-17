@@ -608,7 +608,8 @@ impl HostSync {
 	/// phone browsers bring the software keyboard up on it), the edit menu a
 	/// long press asks for (iOS shows it), copied text, the primary
 	/// selection (Linux; dropped elsewhere), a hide of the pointer while
-	/// typing and requested drag out of the window
+	/// typing, a composition the app committed itself (the input method
+	/// drops its own) and requested drag out of the window
 	/// ([`Document::start_drag`](stencil_ui::Document::start_drag); iOS and
 	/// Android drag nothing out: the window carries it inside, see
 	/// [`Ui::drag_inside`](stencil_ui::Ui::drag_inside)). A middle-click
@@ -689,6 +690,7 @@ impl HostSync {
 					drop(text);
 				},
 				HostRequest::HidePointer => host.hide_pointer(),
+				HostRequest::EndComposition => host.end_composition(),
 				HostRequest::StartDrag(out) => {
 					#[cfg(not(any(target_os = "ios", target_os = "android")))]
 					{

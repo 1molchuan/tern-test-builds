@@ -120,6 +120,11 @@ impl Document {
 		self.input.as_ref().is_some_and(|input| input.autocorrect)
 	}
 
+	/// Whether the focused input takes a secret ([`TextInput::secret`]).
+	pub fn secret(&self) -> bool {
+		self.input.as_ref().is_some_and(|input| input.secret)
+	}
+
 	/// The focused field, when the app reported one.
 	pub fn field(&self) -> Option<&TextField> {
 		self.input.as_ref()?.field.as_ref()
@@ -643,6 +648,7 @@ mod tests {
 			caret:       Rect64 { x: 1.0, y: 2.0, width: 0.5, height: 18.0 }.into(),
 			element:     7,
 			autocorrect: true,
+			secret:      false,
 			field:       Some(TextField {
 				id: 7,
 				frame: Rect64 { x: 90.0, y: 40.0, width: 300.0, height: 60.0 }.into(),

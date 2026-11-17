@@ -279,13 +279,17 @@ impl Document {
 	/// Whether text field `field` is spell-checked by its markup (HTML
 	/// `spellcheck`): `<textarea>` and text `<input>`s are unless the nearest
 	/// `spellcheck` attribute on it or an ancestor says `false`;
-	/// `password`, `email`, `url` and `number` inputs and `readonly` or
-	/// `disabled` fields never are. `false` for anything else.
+	/// `password`, `email`, `url` and `number` inputs, fields marked secret
+	/// ([`Self::set_secret`]) and `readonly` or `disabled` fields never are.
+	/// `false` for anything else.
 	pub fn spellchecks(&self, field: NodeId) -> bool {
 		if !self.contains(field) {
 			return false;
 		}
 		let n = self.node(field);
+		if n.input.secret {
+			return false;
+		}
 		match n.tag() {
 			Some(Tag::Textarea) => {},
 			Some(Tag::Input) => {

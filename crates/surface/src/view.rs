@@ -3407,9 +3407,23 @@ impl View {
 		(!text.is_empty()).then_some(text)
 	}
 
+	/// Whether the focused editor is a `secret` field: the host's input
+	/// field standing in for it takes a password
+	/// ([`stencil_ui::Document::set_secret`]).
+	pub fn secret(&self) -> bool {
+		let st = self.st.borrow();
+		st.focus
+			.as_ref()
+			.and_then(|id| st.nodes.get(id))
+			.is_some_and(|m| {
+				matches!(m.kind, Kind::Editor | Kind::Input) && kinds::editor::is_secret(m)
+			})
+	}
+
 	/// Draws the host's IME composition `preedit` at the focused editor's
 	/// caret, and none in any other (`None`: no composition). Keys and the
-	/// commit still go to the program, whose next frame shows the text.
+	/// commit still go to the program, whose next frame shows the text; a
+	/// pointer action commits it first ([`commit_composition`]).
 	pub fn compose<A: 'static>(&mut self, ui: &mut Ui<A>, preedit: Option<&Preedit>) {
 		let mut st = self.st.borrow_mut();
 		let st = &mut *st;
@@ -6191,19 +6205,46 @@ pub fn click_selected<A: 'static>(ui: &Ui<A>) -> bool {
 }
 
 /// Runs a pointer action: `toggle` of a disclosure locally at once, the rest
-/// on the next sync.
+/// on the next sync, after the composition under way
+/// ([`commit_composition`]).
 pub fn run_action<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &str, ev: &Event) {
 	if act == "toggle" && st.toggle(ui, id) {
 		return;
 	}
+	commit_composition(st, ui);
 	queue_act(st, id, None, act, ev.mods);
 }
 
 /// Runs pointer action `act` on row `item` of node `id` (a `table` row,
-/// which is data, not a node) on the next sync: its event names the row as
-/// `item`.
-pub fn run_item_action(st: &mut State, id: &str, item: &str, act: &str, ev: &Event) {
+/// which is data, not a node) on the next sync, after the composition
+/// under way ([`commit_composition`]): its event names the row as `item`.
+pub fn run_item_action<A: 'static>(
+	st: &mut State,
+	ui: &mut Ui<A>,
+	id: &str,
+	item: &str,
+	act: &str,
+	ev: &Event,
+) {
+	commit_composition(st, ui);
 	queue_act(st, id, Some(item), act, ev.mods);
+}
+
+/// Commits the IME composition the focused editor draws ([`View::compose`])
+/// ahead of a pointer action for the program.
+///
+/// The host's focused field, which holds it, takes it as the input
+/// method's commit would ([`stencil_ui::Document::commit_composition`]),
+/// so the program reads
+/// the text before the action (a password still composing on a phone
+/// keyboard as Submit is tapped) and the input method never commits it
+/// again.
+pub fn commit_composition<A: 'static>(st: &State, ui: &mut Ui<A>) {
+	if st.composing.is_some()
+		&& let Some(field) = ui.focused()
+	{
+		ui.commit_composition(field);
+	}
 }
 
 impl State {

@@ -591,6 +591,7 @@ fn choose<A: HasUi>(st: &mut State, ui: &mut Ui<A>, i: usize) {
 	};
 	match choice {
 		Choice::Act { id, act } => {
+			view::commit_composition(st, ui);
 			view::queue_act(st, &id, None, &act, stencil_ui::Modifiers::default());
 			let feel = match act.as_str() {
 				"edit-turn" => Haptic::Light,

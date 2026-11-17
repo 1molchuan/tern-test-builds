@@ -106,9 +106,10 @@
 //! so `copy` copies the text), never asks for the focus or moves the caret,
 //! and sends nothing while the surface does not listen, the part is
 //! disabled or busy, or (for `clear`, `inc`, `dec`) the field is
-//! `readonly`. A `secret` field draws a `•` per UTF-16 unit of its text (so
-//! every offset holds) until its eye reveals it: local state remembered by
-//! the node's key ([`State::checks`]), a changed `reveal` prop winning.
+//! `readonly`. A `secret` field draws a `•` per UTF-16 unit of its text and
+//! of a composition at its caret (so every offset holds) until its eye
+//! reveals it: local state remembered by the node's key
+//! ([`State::checks`]), a changed `reveal` prop winning.
 
 mod clip;
 mod markdown;
@@ -614,6 +615,20 @@ impl Ed {
 		self.secret.is_some() && !self.showing
 	}
 
+	/// The IME composition as drawn: as dots while [`Ed::masked`], each
+	/// UTF-16 unit one as the text's are, its caret at the same offset.
+	fn preedit_shown(&self) -> Option<Preedit> {
+		let p = self.preedit.as_ref()?;
+		if !self.masked() {
+			return Some(p.clone());
+		}
+		let at = |byte: usize| byte_to_utf16(&p.text, byte) * '•'.len_utf8();
+		Some(Preedit {
+			text:   mask(&p.text),
+			cursor: p.cursor.map(|(start, end)| (at(start), at(end))),
+		})
+	}
+
 	/// The typing drawn at the caret over program text `text`: kept or sent
 	/// for the program ([`Ahead::shown`], as dots while [`Ed::masked`]), else
 	/// the typing expected there ([`Ed::expected_typing`]).
@@ -957,7 +972,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		prompt: p.text("prompt"),
 		syntax: ed.syntax(),
 		md: ed.md(text),
-		preedit: ed.preedit.clone(),
+		preedit: ed.preedit_shown(),
 		ahead,
 		gutter,
 		virt,
@@ -1021,12 +1036,19 @@ pub fn compose<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, preedit: Option<&Pre
 	}
 	ed.preedit = preedit.cloned();
 	ed.geom = None;
+	let shown = ed.preedit_shown();
 	let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, ed.drawn.as_mut()) else {
 		return true;
 	};
-	d.preedit.clone_from(&ed.preedit);
+	d.preedit = shown;
 	draw(ui, flow, caret, d);
 	true
+}
+
+/// Whether editor `m` is a `secret` field (its text a password, drawn as
+/// dots until its eye reveals it).
+pub fn is_secret(m: &Mounted) -> bool {
+	m.get::<Ed>().is_some_and(|ed| ed.secret.is_some())
 }
 
 /// Whether editor `m` shows blank text: the program's as last drawn or
@@ -2363,11 +2385,13 @@ fn flip_secret<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 	ed.showing = showing;
 	show_eye(ui, el, ed.eye, showing);
 	let ahead = ed.ahead_shown(&text, ui.now).into_owned();
+	let preedit = ed.preedit_shown();
 	let (cursor, anchor) = ed.selection();
 	if let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, ed.drawn.as_mut()) {
 		d.pieces = pieces(&text, cursor, anchor, &ed.decor);
 		d.text = text;
 		d.ahead = ahead;
+		d.preedit = preedit;
 		draw(ui, flow, caret, d);
 	}
 	st.checks.insert(key, showing);

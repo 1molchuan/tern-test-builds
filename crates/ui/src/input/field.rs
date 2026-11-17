@@ -1054,6 +1054,28 @@ impl Document {
 		insert(self, node, text, Group::None);
 	}
 
+	/// Commits the composition under way in text field `node` as the input
+	/// method's commit would (typing at the caret; an `Input` event fires),
+	/// before something the user did elsewhere that must see it (a button
+	/// that sends the field), and has the host's input method drop its own
+	/// ([`HostRequest::EndComposition`](crate::HostRequest::EndComposition)),
+	/// so it never commits the text again. False without one.
+	pub fn commit_composition(&mut self, node: NodeId) -> bool {
+		let Some(text) = self
+			.node(node)
+			.input
+			.field()
+			.preedit
+			.as_ref()
+			.map(|p| p.text.clone())
+		else {
+			return false;
+		};
+		insert(self, node, &text, Group::Typing);
+		self.input.end_composition = true;
+		true
+	}
+
 	/// Gives text field `node` `behavior` (its editing beyond plain text;
 	/// [`FieldBehavior`]), replacing any it had, or plain text editing
 	/// again (`None`).

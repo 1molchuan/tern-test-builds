@@ -162,6 +162,12 @@ impl Host {
 	/// method off.
 	pub const fn set_ime(&mut self, _on: bool) {}
 
+	/// Drops the composition the browser's input method holds, committing
+	/// nothing: the app committed it itself.
+	pub fn end_composition(&mut self) {
+		self.shared.discard_composition();
+	}
+
 	/// The `prefers-reduced-motion: reduce` media query.
 	pub fn reduce_motion(&self) -> bool {
 		self.shared.reduce_motion.get()

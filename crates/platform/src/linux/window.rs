@@ -213,6 +213,16 @@ pub struct Win {
 	pub ime:       Cell<bool>,
 	/// An input method or compose preedit is shown.
 	composing:     Cell<bool>,
+	/// The preedit text shown while `composing`.
+	preedit:       RefCell<String>,
+	/// The preedit [`Win::discard_composition`] dropped after the app
+	/// committed it itself. Input methods may still commit it as they go
+	/// off: fcitx5 and IBus engines commit their preedit when deactivated,
+	/// text-input-v3 clients apply a `done`'s commit even when its serial is
+	/// stale, and X11 servers may commit on focus out. So the next
+	/// [`Win::ime_done`] drops a commit equal to it; that `done`, a key
+	/// press or a new compose preedit forgets it.
+	dropped:       RefCell<Option<String>>,
 	/// The cursor the app asked for.
 	pub cursor:    Cell<Cursor>,
 	/// Typing hid the pointer ([`Win::hide_pointer`]) until the mouse moves.
@@ -270,6 +280,8 @@ pub fn open(
 		caret: Cell::new(None),
 		ime: Cell::new(true),
 		composing: Cell::new(false),
+		preedit: RefCell::new(String::new()),
+		dropped: RefCell::new(None),
 		cursor: Cell::new(Cursor::Default),
 		typing_hidden: Cell::new(false),
 		edge: Cell::new(None),
@@ -924,6 +936,9 @@ impl Win {
 	/// clipboard equivalents, the text field's key bindings, F11 full
 	/// screen, and typed text.
 	pub fn key(&self, code: u32, down: bool, repeat: bool) {
+		if down {
+			self.dropped.take();
+		}
 		let seat = &self.shared.seat;
 		let held = seat.held.get();
 		let (key, unshifted, chars, repeats) = {
@@ -1070,6 +1085,8 @@ impl Win {
 			},
 			Some(super::keyboard::Typed::Composing(keys)) => {
 				self.composing.set(true);
+				self.dropped.take();
+				keys.clone_into(&mut self.preedit.borrow_mut());
 				let end = keys.len();
 				self.dispatch(Event::Preedit { text: keys, cursor: Some((end, end)) });
 			},
@@ -1079,6 +1096,7 @@ impl Win {
 
 	/// Clears a shown preedit.
 	fn end_composition(&self) {
+		self.preedit.borrow_mut().clear();
 		if self.composing.replace(false) {
 			self.dispatch(Event::Preedit { text: String::new(), cursor: None });
 		}
@@ -1108,21 +1126,51 @@ impl Win {
 		self.sync_text_input();
 	}
 
+	/// Ends the composition in progress without committing it: the app
+	/// committed it itself. The input method goes off and on again for the
+	/// field (Wayland's text input disabled and enabled, the X11 input
+	/// context's focus taken and given back, a compose sequence reset),
+	/// which starts it afresh; the input method's commit of the dropped text
+	/// on the way goes nowhere ([`Win::ime_done`]).
+	pub fn discard_composition(&self) {
+		if !self.composing.get() || !self.ime.get() {
+			return;
+		}
+		let text = self.preedit.take();
+		self.dropped.replace(Some(text));
+		if let Some(xkb) = self.shared.seat.xkb.borrow_mut().as_mut() {
+			xkb.reset_compose();
+		}
+		self.end_composition();
+		self.ime.set(false);
+		self.sync_text_input();
+		self.ime.set(true);
+		self.sync_text_input();
+	}
+
 	/// Tells the input method whether a field is focused here, and where.
 	pub fn sync_text_input(&self) {
 		native!(&self.native, part => part.sync_text_input(self));
 	}
 
 	/// The input method's commit, then its new preedit (byte offsets of its
-	/// cursor; negative: hidden).
+	/// cursor; negative: hidden). The first `done` after
+	/// [`Win::discard_composition`] drops a commit of the text it dropped:
+	/// the input method's echo of what the app committed itself.
 	pub fn ime_done(&self, preedit: Option<(String, i32, i32)>, commit: Option<String>) {
-		if let Some(text) = commit.filter(|t| !t.is_empty()) {
+		// An empty `done` (one per disable and enable, say) may come before
+		// the echo: only one that carries something forgets the dropped text.
+		let empty = commit.as_ref().is_none_or(String::is_empty)
+			&& preedit.as_ref().is_none_or(|(text, ..)| text.is_empty());
+		let dropped = if empty { None } else { self.dropped.take() };
+		if let Some(text) = commit.filter(|t| !t.is_empty() && dropped.as_ref() != Some(t)) {
 			self.end_composition();
 			self.dispatch(Event::Text(text));
 		}
 		match preedit.filter(|(text, ..)| !text.is_empty()) {
 			Some((text, begin, end)) => {
 				self.composing.set(true);
+				text.clone_into(&mut self.preedit.borrow_mut());
 				let clamp = |v: i32| usize::try_from(v).ok().map(|v| v.min(text.len()));
 				let cursor = clamp(begin).zip(clamp(end));
 				self.dispatch(Event::Preedit { text, cursor });

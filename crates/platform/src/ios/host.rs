@@ -256,6 +256,12 @@ impl Host {
 		self.view.set_ime(on);
 	}
 
+	/// Drops the composition the input system holds, committing nothing:
+	/// the app committed it itself.
+	pub fn end_composition(&mut self) {
+		self.view.discard_composition();
+	}
+
 	/// Sets the row of keys shown above the software keyboard (`None`:
 	/// none): keys a phone keyboard lacks, such as Escape, Tab, Control and
 	/// the arrows. A [`RowKey::Key`] arrives as

@@ -501,6 +501,11 @@ define_class!(
 			uikit::TRAIT_NO
 		}
 
+		#[unsafe(method(isSecureTextEntry))]
+		fn is_secure_text_entry(&self) -> bool {
+			self.ivars().document.borrow().secret()
+		}
+
 		#[unsafe(method(keyboardType))]
 		fn keyboard_type(&self) -> isize {
 			if self.ivars().ime.get() {
@@ -1679,7 +1684,10 @@ impl StencilView {
 	pub(crate) fn set_text_input(&self, input: Option<&TextInput>) {
 		let iv = self.ivars();
 		let mut changes = iv.document.borrow().changes(input);
-		let was_prose = iv.document.borrow().autocorrects();
+		let was = {
+			let document = iv.document.borrow();
+			(document.autocorrects(), document.secret())
+		};
 		let relaid = changes.geometry && displays_selection();
 		changes.selection |= changes.geometry && !relaid;
 		let tell = !iv.editing.get();
@@ -1700,7 +1708,11 @@ impl StencilView {
 		}
 		let keyboard = input.is_some() && iv.keyboard.get();
 		self.show_keyboard(keyboard);
-		if keyboard && iv.document.borrow().autocorrects() != was_prose {
+		let now = {
+			let document = iv.document.borrow();
+			(document.autocorrects(), document.secret())
+		};
+		if keyboard && now != was {
 			self.reload_input_views();
 		}
 	}
@@ -1913,6 +1925,30 @@ impl StencilView {
 	pub(crate) fn set_ime(&self, on: bool) {
 		if self.ivars().ime.replace(on) != on && self.ivars().keyboard.get() {
 			self.reload_input_views();
+		}
+	}
+
+	/// Ends the composition in progress without committing it: the app
+	/// committed it itself. The document keeps it as typed text, and the
+	/// input delegate hears that the text changed, so the keyboard drops
+	/// its own composition.
+	pub(crate) fn discard_composition(&self) {
+		let iv = self.ivars();
+		if !iv.document.borrow().is_composing() {
+			return;
+		}
+		let tell = !iv.editing.get();
+		let changes = Changes { text: true, selection: true, geometry: false };
+		if tell {
+			self.notify(changes, false);
+		}
+		{
+			let mut document = iv.document.borrow_mut();
+			let text = document.take_marked();
+			document.typed(&text);
+		}
+		if tell {
+			self.notify(changes, true);
 		}
 	}
 

@@ -58,6 +58,7 @@ versions (`src/changelog.rs`).
 
 - Saved hosts can be forgotten even when not connected (swipe or long press), and a host refused because its key changed offers Trust new key…, showing the new fingerprint first
 - Picking an answer in an omp question on the phone shows Add note again, and omp's Note button stays when there's nowhere to put it
+- Tapping Submit while the keyboard is still composing a word no longer drops it (a one-word password arrived empty), and password fields show that word as dots and bring up the keyboard's password layout
 - A flick scrolls a terminal or a chat on every frame: on a 120 Hz screen it moved on every other one
 - Flicking away from the end of a long chat, or back to it, no longer skips frames
 

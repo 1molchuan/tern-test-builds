@@ -727,6 +727,21 @@ impl Shared {
 		}
 	}
 
+	/// Ends the composition in progress without committing it: the app
+	/// committed it itself. Focus leaves the text-input element for the
+	/// canvas and comes back, with text input off meanwhile, so what the
+	/// browser commits on the way goes nowhere.
+	pub fn discard_composition(&self) {
+		if !self.marked.replace(false) || !self.is_active(&self.textarea) {
+			return;
+		}
+		let caret = self.caret.take();
+		focus(&self.canvas);
+		focus(&self.textarea);
+		self.caret.set(caret);
+		self.textarea.set_value("");
+	}
+
 	/// Focuses what keyboard input goes to: the text-input element while
 	/// text input is on, else the canvas.
 	pub fn focus_input(&self) {

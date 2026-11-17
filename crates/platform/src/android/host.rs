@@ -199,13 +199,18 @@ impl Host {
 	/// followed by the text, composition or Backspace that replaces the
 	/// selection, and the app answers each with the field's new state before
 	/// it returns. A prose field ([`TextInput::autocorrect`]) gets the
-	/// keyboard's suggestions and autocorrection. Focus moving or the field's
-	/// text or selection changing closes the edit menu.
+	/// keyboard's suggestions and autocorrection, a secret one
+	/// ([`TextInput::secret`]) a password keyboard. Focus moving or the
+	/// field's text or selection changing closes the edit menu.
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
 		let edited = self.state.ime.set_field(
 			input.and_then(|input| input.field.as_ref()),
 			input.is_some_and(|input| input.autocorrect),
 		);
+		self
+			.state
+			.ime
+			.set_secret(input.is_some_and(|input| input.secret));
 		let element = input.map(|input| input.element);
 		let was = self.state.text_input.replace(element);
 		if element.is_none() || was.is_none() {
@@ -297,6 +302,14 @@ impl Host {
 		if self.state.ime.set_raw(!on) {
 			self.state.sync_keyboard(false);
 		}
+	}
+
+	/// Drops the composition the keyboard holds, committing nothing: the
+	/// app committed it itself. The input connection starts again, the old
+	/// one's composition going nowhere.
+	pub fn end_composition(&mut self) {
+		self.state.ime.restart();
+		self.state.sync_keyboard(false);
 	}
 
 	/// Keeps system-bar icons legible over the document's background.
