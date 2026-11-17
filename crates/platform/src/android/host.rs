@@ -381,10 +381,13 @@ impl Host {
 		false
 	}
 
-	/// Always `false`. Requires `reduce-transparency`.
+	/// Always `true`: surfaces draw opaque, without backdrop blur. A blurred
+	/// surface blurs what scrolls under it again every frame, which costs a
+	/// phone's GPU more than a refresh leaves it once the phone is warm.
+	/// Requires `reduce-transparency`.
 	#[cfg(feature = "reduce-transparency")]
 	pub const fn reduce_transparency(&self) -> bool {
-		false
+		true
 	}
 
 	/// Always `false`: the system's high-contrast text is not read yet.

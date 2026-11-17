@@ -187,6 +187,13 @@ stencil-clawdi = { workspace = true, default-features = false }
 [target.'cfg(target_vendor = "apple")'.dependencies]
 libmimalloc-sys.workspace = true
 
+# Android draws the Reduce Transparency look (opaque surfaces, no backdrop
+# blur): a blurred surface re-blurs what scrolls under it every frame, eleven
+# of a chat frame's nineteen render passes, more than a warm phone's GPU has
+# time for at the display's rate (`stencil_platform::Host::reduce_transparency`).
+[target.'cfg(target_os = "android")'.dependencies]
+stencil-window = { workspace = true, features = ["reduce-transparency"] }
+
 # The session daemon's named pipe, its DACL and user checks on Windows.
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

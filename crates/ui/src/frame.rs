@@ -333,6 +333,17 @@ impl Document {
 		}
 	}
 
+	/// Whether Reduce Transparency is on ([`Self::set_reduced_transparency`]);
+	/// never without `reduce-transparency`. For what an app draws from code
+	/// rather than from a `prefers-reduced-transparency` rule.
+	pub const fn reduces_transparency(&self) -> bool {
+		#[cfg(feature = "reduce-transparency")]
+		let on = self.reduced_transparency;
+		#[cfg(not(feature = "reduce-transparency"))]
+		let on = false;
+		on
+	}
+
 	/// Re-evaluates contrast media queries when the platform preference changes.
 	pub fn set_increased_contrast(&mut self, on: bool) {
 		if self.increased_contrast != on {

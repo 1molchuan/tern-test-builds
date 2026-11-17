@@ -3033,13 +3033,18 @@ impl Grid {
 
 	/// Draws the scroll edge on the blocks for dock `docked`, its rows as
 	/// risen by now ([`Docked::edge`]), while content runs on under the dock
-	/// ([`Grid::sync_edge`]); clears it otherwise.
+	/// ([`Grid::sync_edge`]); clears it otherwise. Under Reduce Transparency
+	/// the content only fades there: its blur is two more passes over the
+	/// edge in every frame of a scroll.
 	fn edge_styles<A: 'static>(&mut self, ui: &mut Ui<A>, docked: Docked) {
-		let edge = if self.edged {
+		let mut edge = if self.edged {
 			docked.edge(self.rise.at(ui.now))
 		} else {
 			<(String, String)>::default()
 		};
+		if ui.reduces_transparency() {
+			edge.1.clear();
+		}
 		if edge == self.edge {
 			return;
 		}

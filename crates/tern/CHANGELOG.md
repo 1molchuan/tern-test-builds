@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### iOS & Android
+
+- Bars, sheets and the chat composer are opaque on Android rather than frosted: blurring what scrolls under them cost frames once the phone was warm
+
 ### Fixed
 
 #### iOS & Android
