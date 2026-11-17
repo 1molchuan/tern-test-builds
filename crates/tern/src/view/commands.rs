@@ -2506,10 +2506,15 @@ impl Command {
 			| Self::BrowseFolder
 			| Self::RevealFile
 			| Self::OpenFileOutside
-			| Self::CopyFilePath
-			| Self::SendSelectionToAgent => {
+			| Self::CopyFilePath => {
 				palette::close(app);
 				super::file::command(app, self);
+				return;
+			},
+			// A file block's selection, or a git diff's.
+			Self::SendSelectionToAgent => {
+				palette::close(app);
+				super::file::send::send(app);
 				return;
 			},
 			Self::SignIn => {

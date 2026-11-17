@@ -76,8 +76,9 @@ struct BarKey {
 	lines:  usize,
 	/// All picked rows (the copy count).
 	rows:   usize,
-	/// The pick is on the staged side.
-	staged: bool,
+	/// The pick is on the staged side (`Some(true)`) or the unstaged one;
+	/// `None` in a commit or range, which stages nothing.
+	staged: Option<bool>,
 }
 
 /// Forgets what block `id`'s header showed (the surface closed).
@@ -646,9 +647,9 @@ pub fn sync_bar(app: &mut Tern, id: u64) {
 	}
 	let next = open(app, id).and_then(|o| {
 		let staged = match o.request.scope {
-			Scope::Staged => true,
-			Scope::Unstaged => false,
-			_ => return None,
+			Scope::Staged => Some(true),
+			Scope::Unstaged => Some(false),
+			Scope::Commit(_) | Scope::Range { .. } => None,
 		};
 		(o.mode == OpenMode::Diff && !o.rows.is_empty()).then(|| BarKey {
 			lines: o.line_selection().len(),
@@ -679,8 +680,8 @@ pub fn sync_bar(app: &mut Tern, id: u64) {
 			<span ref=acts class="kd-bar-acts"/>
 		</div>
 	);
-	if k.lines > 0 {
-		if k.staged {
+	if let Some(staged) = k.staged.filter(|_| k.lines > 0) {
+		if staged {
 			ui!(ui, r.acts =>
 				<button class="btn sm accent" title={format!("Unstage {lines}")}
 					on:click={move |app: &mut Tern, _| apply(app, id, RowAction::Unstage)}><i:minus/>"Unstage lines"</button>

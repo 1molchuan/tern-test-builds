@@ -4422,7 +4422,6 @@ pub fn command(app: &mut Tern, command: super::commands::Command) {
 		Command::RevealFile => action(app, id, FileAction::Reveal),
 		Command::OpenFileOutside => action(app, id, FileAction::OpenOutside),
 		Command::CopyFilePath => action(app, id, FileAction::CopyPath),
-		Command::SendSelectionToAgent => send::send(app, id),
 		Command::ToggleWrap => toggle_wrap(app, id),
 		Command::NextChange | Command::PrevChange => {
 			stencil_editor::file::step_change(app, id, command == Command::PrevChange);

@@ -785,7 +785,7 @@
 	}
 }
 
-/* line picking (working-tree diffs) */
+/* line picking (staging in working-tree diffs, selection in any) */
 .gb-surface {
 	.kd.wip .kd-r.pickable {
 		.kd-g:hover {

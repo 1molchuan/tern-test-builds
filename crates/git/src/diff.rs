@@ -139,13 +139,16 @@ pub fn align(hunks: &[PatchHunk<'_>], encoding: Encoding) -> (Vec<DiffRow>, Vec<
 			match block {
 				Block::Context(at) => {
 					let line = &hunk.lines[at];
-					let text = display(line.text, encoding);
+					let (text, raw) = texts(line.text, encoding);
 					rows.push(DiffRow {
 						kind: RowKind::Context,
-						old:  line
-							.old
-							.map(|no| Line { no, text: text.clone(), mark: None }),
-						new:  line.new.map(|no| Line { no, text, mark: None }),
+						old:  line.old.map(|no| Line {
+							no,
+							text: text.clone(),
+							mark: None,
+							raw: raw.clone(),
+						}),
+						new:  line.new.map(|no| Line { no, text, mark: None, raw }),
 					});
 				},
 				Block::Change { removed, added } => {
@@ -167,10 +170,10 @@ fn change_row(
 	new: Option<&PatchLine<'_>>,
 	encoding: Encoding,
 ) -> DiffRow {
-	let old_text = old.map(|line| display(line.text, encoding));
-	let new_text = new.map(|line| display(line.text, encoding));
+	let old_text = old.map(|line| texts(line.text, encoding));
+	let new_text = new.map(|line| texts(line.text, encoding));
 	let (old_mark, new_mark) = match (&old_text, &new_text) {
-		(Some(old), Some(new)) => intraline(old, new),
+		(Some((old, _)), Some((new, _))) => intraline(old, new),
 		_ => (None, None),
 	};
 	let kind = match (old, new) {
@@ -183,11 +186,23 @@ fn change_row(
 		old: old
 			.and_then(|line| line.old)
 			.zip(old_text)
-			.map(|(no, text)| Line { no, text, mark: old_mark }),
+			.map(|(no, (text, raw))| Line { no, text, mark: old_mark, raw }),
 		new: new
 			.and_then(|line| line.new)
 			.zip(new_text)
-			.map(|(no, text)| Line { no, text, mark: new_mark }),
+			.map(|(no, (text, raw))| Line { no, text, mark: new_mark, raw }),
+	}
+}
+
+/// Diff-line bytes as [`display`] text, with the decoded text itself (tabs
+/// kept, [`Line::raw`]) when expanding its tabs changed it.
+fn texts(bytes: &[u8], encoding: Encoding) -> (String, Option<Box<str>>) {
+	let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
+	let decoded = encoding.decode(bytes);
+	if decoded.contains('\t') {
+		(expand_tabs(&decoded).into_owned(), Some(decoded.into_boxed_str()))
+	} else {
+		(decoded, None)
 	}
 }
 

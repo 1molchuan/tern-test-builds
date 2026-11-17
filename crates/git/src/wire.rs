@@ -340,8 +340,8 @@ mod tests {
 			new_label: "new".into(),
 			rows:      vec![DiffRow { kind: RowKind::Hunk, old: None, new: None }, DiffRow {
 				kind: RowKind::Changed,
-				old:  Some(Line { no: 1, text: "a".into(), mark: Some((0, 1)) }),
-				new:  Some(Line { no: 1, text: "b".into(), mark: None }),
+				old:  Some(Line { no: 1, text: "a".into(), mark: Some((0, 1)), raw: None }),
+				new:  Some(Line { no: 1, text: "b".into(), mark: None, raw: None }),
 			}],
 			hunks:     vec![Hunk {
 				row:       0,

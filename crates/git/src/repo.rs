@@ -2865,7 +2865,7 @@ mod tests {
 
 	#[test]
 	fn diff_search_looks_at_both_sides() {
-		let line = |no, text: &str| Some(Line { no, text: text.to_owned(), mark: None });
+		let line = |no, text: &str| Some(Line { no, text: text.to_owned(), mark: None, raw: None });
 		let doc = DiffDoc {
 			request:   DiffRequest {
 				path:       "a".into(),

@@ -689,6 +689,17 @@ pub struct Line {
 	pub text: String,
 	/// The changed byte range within `text` for paired lines (intraline).
 	pub mark: Option<(usize, usize)>,
+	/// The text with its tabs, as the patch has it, when `text` expanded
+	/// any (`None`: `text` is the patch's).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub raw:  Option<Box<str>>,
+}
+
+impl Line {
+	/// The line as the patch has it: tabs kept, no trailing CR.
+	pub fn source(&self) -> &str {
+		self.raw.as_deref().unwrap_or(&self.text)
+	}
 }
 
 /// A hunk of a [`DiffDoc`].

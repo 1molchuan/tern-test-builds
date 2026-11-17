@@ -11,9 +11,11 @@
 //! scroll sideways together (a shared offset applied to every row's text)
 //! while the gutters stay put — or, with wrap on, split into fixed-width
 //! segments that each take a visual row. Media changes show their sides
-//! ([`super::media`]) instead of rows. Presses on a gutter pick rows for line
-//! staging (Shift extends, ⌘ toggles, dragging picks a range); a
-//! right-click on picked rows opens the rows menu.
+//! ([`super::media`]) instead of rows. Presses on a gutter pick rows (Shift
+//! extends, ⌘ toggles, dragging picks a range) for line staging in a
+//! working-tree diff, and to copy or send to an agent anywhere; a
+//! right-click on picked rows opens the rows menu. [`selected`] reads which
+//! rows and sides the text selection covers.
 //!
 //! The unchanged lines outside the hunks fold into gap rows whose buttons
 //! (and Z / ⇧Z around the current hunk) reveal them, read from the diff's
@@ -27,7 +29,7 @@
 //! review asks ([`land`], [`Land`]) once its diff shows; the cursor stays on
 //! its row while the same file and side reload, and goes with them.
 
-use std::{rc::Rc, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, rc::Rc, sync::Arc, time::Duration};
 
 use stencil_diff::layout::{self, Expand, Layout, Region, Reveal, STEP, Side, Vis};
 use stencil_git::{
@@ -42,7 +44,7 @@ use stencil_ui::{
 	ui,
 };
 
-use super::{font, minimap, model, nodes, split, surface, surface_mut};
+use super::{font, minimap, model, nodes, snippet::Picked, split, surface, surface_mut};
 use crate::view::{
 	Tern,
 	git::{self, Origin, dialog, editor, fmt, menus, patch_view},
@@ -122,7 +124,8 @@ struct BodyKey {
 	font:   u16,
 	/// Dark theme (minimap colors).
 	dark:   bool,
-	/// Rows can be picked (working-tree diff).
+	/// Rows can be picked (a working-tree diff that can be patched, or off
+	/// the phone a commit's or range's, for selection only).
 	pick:   bool,
 	/// Find query (hit spans).
 	query:  String,
@@ -519,8 +522,12 @@ pub fn sync(app: &mut Tern, id: u64) {
 		font: font(app),
 		dark: app.theme == stencil_kit::Theme::Dark,
 		pick: open.mode == OpenMode::Diff
-			&& matches!(open.request.scope, Scope::Staged | Scope::Unstaged)
-			&& open.doc.as_ref().is_none_or(|d| d.patchable),
+			&& match open.request.scope {
+				Scope::Staged | Scope::Unstaged => open.doc.as_ref().is_none_or(|d| d.patchable),
+				// Selection only, for Send Selection to Agent and Copy: the
+				// phone's thumb bar offers neither.
+				Scope::Commit(_) | Scope::Range { .. } => !crate::view::phone::on(app),
+			},
 		query: open.search.as_ref().map_or_default(|s| s.query.clone()),
 		wrap: (super::wraps(app) && matches!(show, Show::Diff(_))).then(|| {
 			let s = app.ui.client_size(n.scroll);
@@ -1292,9 +1299,52 @@ pub fn scrolled(app: &mut Tern, id: u64) {
 }
 
 /// Whether surface `diff`'s rows pick lines (a working-tree diff that can
-/// be patched).
+/// be patched, or a commit's or range's).
 pub(super) fn picks(diff: &super::Diff) -> bool {
 	diff.body.key.as_ref().is_some_and(|k| k.pick)
+}
+
+/// The diff rows of block `id` the document's text selection covers, each
+/// with the sides it covers (a unified row its side, a split row the
+/// halves); empty without a selection in its rows. Only the rows in view
+/// hold text to select.
+pub(super) fn selected(app: &Tern, id: u64) -> BTreeMap<usize, Picked> {
+	let mut out = BTreeMap::new();
+	let Some(b) = surface(app, id).map(|d| &d.body) else {
+		return out;
+	};
+	let (Some(doc), Some(_)) = (&b.doc, app.ui.input().selection()) else {
+		return out;
+	};
+	for slot in b.slots.iter().filter(|s| s.epoch == b.epoch) {
+		// A slot's text runs, one per side its row shows, in order.
+		let (row, sides) = match b.layout.vis.get(slot.idx) {
+			Some(&Vis::Line { row, side }) => (row, [Some(side), None]),
+			Some(&Vis::Pair { row }) => {
+				let Some(r) = doc.rows.get(row) else {
+					continue;
+				};
+				let old = r.old.is_some().then_some(Side::Old);
+				(row, [old, r.new.is_some().then_some(Side::New)])
+			},
+			_ => continue,
+		};
+		for (side, &text) in sides.into_iter().flatten().zip(&slot.texts) {
+			if covered(&app.ui, text) {
+				let p: &mut Picked = out.entry(row).or_default();
+				p.old |= side != Side::New;
+				p.new |= side != Side::Old;
+			}
+		}
+	}
+	out
+}
+
+/// Whether the document selection covers any text under `node`.
+fn covered(ui: &Ui<Tern>, node: NodeId) -> bool {
+	ui.contains(node)
+		&& (stencil_ui::input::selection_range(ui, node).is_some()
+			|| ui.children(node).iter().any(|&child| covered(ui, child)))
 }
 
 /// The hunk under the top of block `id`'s rows: its index, header row and
@@ -1625,7 +1675,7 @@ fn ctx_code(
 		.and_then(|h| h.line_spans(no as usize - 1, new))
 		.cloned()
 		.unwrap_or_default();
-	let line = Line { no, text: text.to_owned(), mark: None };
+	let line = Line { no, text: text.to_owned(), mark: None, raw: None };
 	let span = b.span(&line.text, slot.idx);
 	let t = code(ui, cell, &line, span, &tokens, None, "", b.kx);
 	slot.texts.push(t);
@@ -1661,8 +1711,10 @@ fn hunk_row(ui: &mut Ui<Tern>, b: &Body, id: u64, node: NodeId, row: usize, hunk
 			<span ref=acts class="kd-hacts"/>
 		</span>
 	);
-	let pick = b.key.as_ref().is_some_and(|k| k.pick);
-	if pick {
+	// Commits and ranges pick lines without staging them.
+	let stage = b.key.as_ref().is_some_and(|k| k.pick)
+		&& matches!(doc.request.scope, Scope::Staged | Scope::Unstaged);
+	if stage {
 		let staged = doc.request.scope == Scope::Staged;
 		let (label, action) = if staged {
 			("Unstage hunk", RowAction::Unstage)
@@ -1803,7 +1855,7 @@ fn file_row(ui: &mut Ui<Tern>, b: &Body, slot: &mut Slot, line: usize) {
 		.and_then(|h| h.line_spans(line, true))
 		.cloned()
 		.unwrap_or_default();
-	let l = Line { no: line as u32 + 1, text, mark: None };
+	let l = Line { no: line as u32 + 1, text, mark: None, raw: None };
 	let span = b.span(&l.text, slot.idx);
 	let t = code(ui, c, &l, span, &tokens, None, "", b.kx);
 	slot.texts.push(t);

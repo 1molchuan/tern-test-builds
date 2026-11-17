@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Blade templates (`.blade.php`) are highlighted, with PHP inside echoes, directives and `@php` blocks
 
+#### omp & agent chats
+
+- Send selection to agent (⌥⌘L, Ctrl+Alt+Shift+L) works in Git diffs: select code or pick lines in the gutter, in changes, commits and ranges, and the agent's draft gets the file, the change and a `diff` of just those lines with their line numbers. Nothing is sent or staged
+
 ### Changed
 
 - Explain with AI takes the project's AGENTS.md into account, and a Copy button copies the whole explanation

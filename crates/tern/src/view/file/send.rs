@@ -1,7 +1,10 @@
 //! Send Selection to Agent (⌥⌘L, Ctrl+Alt+Shift+L on PCs, and the text's
 //! context menu): a file block's selected text, unsaved edits included,
 //! goes into an agent block's prompt under its file's path and line range,
-//! in a fenced block. It is pasted the way Insert path types a path
+//! in a fenced block; from a git block's diff, the lines its text selection
+//! covers or its gutter picked go as a patch of just those lines under the
+//! file's path, the change and the lines on each side
+//! ([`DiffSnippet`]). It is pasted the way Insert path types a path
 //! ([`Session::paste_into`](crate::session::Session::paste_into)): omp and
 //! the other agents read the paste into their composer's draft at the
 //! caret, and nothing is submitted.
@@ -18,13 +21,36 @@ use super::FileRef;
 use crate::{
 	plugins::ops::agents::{AgentScope, agents},
 	session::{Pane, hosts},
-	view::{Tern, picker, stage},
+	view::{
+		Tern,
+		git::diff::{self, DiffSnippet},
+		picker, stage,
+	},
 };
 
 /// A selection on its way to an agent: what [`Snippet::prompt`] writes into
 /// the agent's draft.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Snippet {
+pub enum Snippet {
+	/// A file block's text.
+	File(FileSnippet),
+	/// A git diff's lines.
+	Diff(DiffSnippet),
+}
+
+impl Snippet {
+	/// The text pasted into an agent running in `cwd` on `host`.
+	pub fn prompt(&self, host: hosts::HostId, cwd: &Path) -> String {
+		match self {
+			Self::File(s) => s.prompt(host, cwd),
+			Self::Diff(s) => s.prompt(host, cwd),
+		}
+	}
+}
+
+/// A file block's selection on its way to an agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileSnippet {
 	/// The file it is from.
 	pub file:  FileRef,
 	/// Its first line, 1-based.
@@ -35,24 +61,19 @@ pub struct Snippet {
 	pub text:  String,
 }
 
-impl Snippet {
+impl FileSnippet {
 	/// The text pasted into an agent running in `cwd` on `host`: the file's
-	/// path (relative to `cwd` when the file is under it on the same
-	/// machine) with the line range, then the text in a fence the text
-	/// cannot close, its language the file's extension, and a line break to
-	/// go on writing after.
+	/// path ([`shown`]) with the line range, then the text in a fence the
+	/// text cannot close, its language the file's extension, and a line
+	/// break to go on writing after.
 	pub fn prompt(&self, host: hosts::HostId, cwd: &Path) -> String {
-		let path = (host == self.file.host)
-			.then(|| self.file.path.strip_prefix(cwd).ok())
-			.flatten()
-			.filter(|rel| !rel.as_os_str().is_empty())
-			.unwrap_or(&self.file.path);
+		let path = shown(&self.file.path, self.file.host, host, cwd);
 		let lines = if self.first == self.last {
 			self.first.to_string()
 		} else {
 			format!("{}-{}", self.first, self.last)
 		};
-		let fence = "`".repeat(longest_run(&self.text, '`').max(2) + 1);
+		let fence = fence(&self.text);
 		let lang = self
 			.file
 			.path
@@ -65,6 +86,27 @@ impl Snippet {
 	}
 }
 
+/// `path` on host `on` as an agent running in `cwd` on `host` reads it:
+/// relative to `cwd` when under it on the same machine, else whole.
+pub(crate) fn shown<'a>(
+	path: &'a Path,
+	on: hosts::HostId,
+	host: hosts::HostId,
+	cwd: &Path,
+) -> &'a Path {
+	(host == on)
+		.then(|| path.strip_prefix(cwd).ok())
+		.flatten()
+		.filter(|rel| !rel.as_os_str().is_empty())
+		.unwrap_or(path)
+}
+
+/// A code fence `text` cannot close: a backtick more than its longest run
+/// of them, three at least.
+pub(crate) fn fence(text: &str) -> String {
+	"`".repeat(longest_run(text, '`').max(2) + 1)
+}
+
 /// The longest run of `ch` in `text`.
 fn longest_run(text: &str, ch: char) -> usize {
 	let (mut best, mut run) = (0, 0);
@@ -75,10 +117,10 @@ fn longest_run(text: &str, ch: char) -> usize {
 	best
 }
 
-/// File block `id`'s selection as a [`Snippet`]: its primary selection in
-/// the text it shows (code, source or rendered Markdown); `None` without
+/// File block `id`'s selection as a [`FileSnippet`]: its primary selection
+/// in the text it shows (code, source or rendered Markdown); `None` without
 /// one, or for a file shown as anything but text.
-pub fn snippet(app: &Tern, id: u64) -> Option<Snippet> {
+pub fn snippet(app: &Tern, id: u64) -> Option<FileSnippet> {
 	let block = app.session.pane(id).and_then(Pane::file)?;
 	// A note is no file an agent could open.
 	if !block.mode.is_text() || block.is_note() {
@@ -104,7 +146,7 @@ pub fn snippet(app: &Tern, id: u64) -> Option<Snippet> {
 	} else {
 		last
 	};
-	Some(Snippet {
+	Some(FileSnippet {
 		file:  block.file.clone(),
 		first: first + 1,
 		last:  last + 1,
@@ -112,9 +154,19 @@ pub fn snippet(app: &Tern, id: u64) -> Option<Snippet> {
 	})
 }
 
-/// Whether the focused file block has a selection to send.
+/// The focused block's selection: a file block's ([`snippet`]), or the
+/// lines selected or picked in a git block's diff ([`diff::snippet`]).
+fn selection(app: &Tern) -> Option<Snippet> {
+	if let Some(id) = super::focused(app) {
+		return snippet(app, id).map(Snippet::File);
+	}
+	let git = app.session.focused().filter(|p| p.git().is_some())?;
+	diff::snippet(app, git.id).map(Snippet::Diff)
+}
+
+/// Whether the focused file block or git diff has a selection to send.
 pub fn available(app: &Tern) -> bool {
-	super::focused(app).is_some_and(|id| snippet(app, id).is_some())
+	selection(app).is_some()
 }
 
 /// The agent blocks of the current session that run, the one focused most
@@ -152,10 +204,10 @@ pub fn note_focus(app: &mut Tern) {
 	app.agents_seen.retain(|&seen| session.pane(seen).is_some());
 }
 
-/// Sends file block `id`'s selection to an agent: the only one at once,
+/// Sends the focused block's selection to an agent: the only one at once,
 /// else the picker's choice. Without an agent block a toast says so.
-pub fn send(app: &mut Tern, id: u64) {
-	let Some(snippet) = snippet(app, id) else {
+pub fn send(app: &mut Tern) {
+	let Some(snippet) = selection(app) else {
 		return;
 	};
 	let targets = targets(app);
@@ -178,13 +230,21 @@ pub fn deliver(app: &mut Tern, pane: u64, snippet: &Snippet) {
 		return;
 	};
 	let text = snippet.prompt(hosts::host_of(pane), &cwd);
-	tracing::debug!(
-		pane,
-		path = %snippet.file.path.display(),
-		first = snippet.first,
-		last = snippet.last,
-		"selection sent to an agent"
-	);
+	match snippet {
+		Snippet::File(s) => tracing::debug!(
+			pane,
+			path = %s.file.path.display(),
+			first = s.first,
+			last = s.last,
+			"selection sent to an agent"
+		),
+		Snippet::Diff(s) => tracing::debug!(
+			pane,
+			path = %s.file.path.display(),
+			hunks = s.runs.len(),
+			"diff selection sent to an agent"
+		),
+	}
 	app.session.paste_into(pane, &text, Vec::new());
 	app.session.focus(pane);
 	app.render();
@@ -197,8 +257,8 @@ mod tests {
 
 	use super::*;
 
-	fn snippet(path: &str, first: usize, last: usize, text: &str) -> Snippet {
-		Snippet {
+	fn snippet(path: &str, first: usize, last: usize, text: &str) -> FileSnippet {
+		FileSnippet {
 			file: FileRef { host: hosts::LOCAL, path: PathBuf::from(path) },
 			first,
 			last,

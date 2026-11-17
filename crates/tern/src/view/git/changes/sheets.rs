@@ -462,7 +462,7 @@ mod tests {
 
 	/// A line numbered `no` saying `text`.
 	fn line(no: u32, text: &str) -> Line {
-		Line { no, text: text.to_owned(), mark: None }
+		Line { no, text: text.to_owned(), mark: None, raw: None }
 	}
 
 	/// A diff of `rows` whose hunks start at `starts`.

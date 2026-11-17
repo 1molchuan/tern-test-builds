@@ -20,6 +20,8 @@
 //! - [`phone`]: the page it is on the phone: one control row, a pinned hunk bar
 //!   and a floating thumb bar instead of the header and the floating
 //!   picked-lines bar; [`sheets`]: its View and changed-files sheets.
+//! - [`snippet`]: the selected or picked lines as a patch of just them, for
+//!   Send Selection to Agent ([`crate::view::file::send`]).
 //!
 //! Every part keeps a key of what it last rendered and rebuilds only when
 //! it changes, so [`sync`] is cheap on unrelated renders. The text size is
@@ -34,8 +36,12 @@ mod minimap;
 mod model;
 mod phone;
 mod sheets;
+mod snippet;
 
-use stencil_git::repo::{Open, OpenMode};
+use stencil_git::{
+	model::Scope,
+	repo::{Open, OpenMode},
+};
 use stencil_ui::{Event, EventKind, NodeId, ScrollBehavior, ScrollPhase, Ui, ui};
 
 pub use self::{
@@ -45,9 +51,14 @@ pub use self::{
 	},
 	head::{cycle_whitespace, hunk, step_file, toggle_wrap},
 	sheets::{files_sheet, view_sheet},
+	snippet::DiffSnippet,
 };
 use super::editor;
-use crate::{settings::Settings, view::Tern};
+use crate::{
+	session::hosts,
+	settings::Settings,
+	view::{Tern, file::FileRef},
+};
 
 /// Mounted nodes of the surface.
 #[derive(Clone, Copy, Debug, Default)]
@@ -453,6 +464,48 @@ pub fn picked_text(app: &Tern, id: u64) -> String {
 		.filter_map(|&i| doc.rows.get(i).and_then(model::row_text))
 		.collect::<Vec<_>>()
 		.join("\n")
+}
+
+/// Block `id`'s diff selection for an agent: the lines its text selection
+/// covers, on the sides it covers, else its picked rows; `None` without
+/// either, or while no diff shows.
+pub fn snippet(app: &Tern, id: u64) -> Option<DiffSnippet> {
+	let repo = super::repo(app, id)?;
+	let open = repo.open.as_ref()?;
+	let diff = surface(app, id)?;
+	let doc = diff.body.doc_ref().filter(|_| diff.open)?;
+	let mut picked = body::selected(app, id);
+	if picked.is_empty() && open.doc.as_deref().is_some_and(|d| std::ptr::eq(d, doc)) {
+		let both = snippet::Picked { old: true, new: true };
+		picked = open.rows.iter().map(|&row| (row, both)).collect();
+	}
+	let runs = snippet::runs(doc, &picked);
+	if runs.is_empty() {
+		return None;
+	}
+	let request = &doc.request;
+	let subject = match &request.scope {
+		Scope::Commit(commit) => repo
+			.detail
+			.as_ref()
+			.filter(|d| d.id == *commit)
+			.map(|d| d.subject.as_str())
+			.or_else(|| {
+				repo
+					.snap
+					.commits
+					.iter()
+					.find(|c| c.id == *commit)
+					.map(|c| c.subject.as_str())
+			}),
+		_ => None,
+	};
+	Some(DiffSnippet {
+		file: FileRef { host: hosts::host_of(id), path: repo.root.join(&request.path) },
+		old: request.old_path.as_ref().map(|old| repo.root.join(old)),
+		scope: snippet::scope_label(&request.scope, subject),
+		runs,
+	})
 }
 
 /// Opens find-in-diff in block `id` (switching a whole-file view back to
