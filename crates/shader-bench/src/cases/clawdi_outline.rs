@@ -1,11 +1,14 @@
-//! Cases for clawdi's sticker outline filter (`crates/clawdi/src/render/outline.wgsl`),
-//! registered exactly as `outline.rs` does: pet sprites at their usual
-//! radius, and a full-window layer with a large radius.
+//! Cases for clawdi's sticker outline filter
+//! (`crates/clawdi/src/render/outline.wgsl`), registered exactly as
+//! `outline.rs` does: pet sprites at their usual radius, and a full-window
+//! layer with a large radius.
 
 use std::sync::LazyLock;
 
 use stencil_color::Rgba;
-use stencil_gfx::{Filter, FilterDesc, FilterKind, Layer, Paint, Radii, Rect, Scene, register_filter};
+use stencil_gfx::{
+	Filter, FilterDesc, FilterKind, Layer, Paint, Radii, Rect, Scene, register_filter,
+};
 
 use crate::harness::Case;
 
@@ -33,7 +36,9 @@ fn filter() -> FilterKind {
 fn outline(radius: f32, color: Rgba) -> Filter {
 	Filter::Custom {
 		kind:   filter(),
-		params: [[radius, 0.0, 0.0, 0.0], color.clamp().premultiply().0].into_iter().collect(),
+		params: [[radius, 0.0, 0.0, 0.0], color.clamp().premultiply().0]
+			.into_iter()
+			.collect(),
 		aux:    None,
 		shape:  None,
 	}

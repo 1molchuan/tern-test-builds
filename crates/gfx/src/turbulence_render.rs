@@ -59,7 +59,9 @@ impl TurbulencePipe {
 		});
 		let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 			label:  Some("stencil turbulence"),
-			source: wgpu::ShaderSource::Wgsl(crate::patch_wgsl(include_str!("shaders/turbulence.wgsl"))),
+			source: wgpu::ShaderSource::Wgsl(crate::patch_wgsl(include_str!(
+				"shaders/turbulence.wgsl"
+			))),
 		});
 		let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 			label:          Some("stencil turbulence"),

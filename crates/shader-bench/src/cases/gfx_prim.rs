@@ -5,7 +5,7 @@
 use stencil_color::Rgba;
 use stencil_gfx::{
 	Dash, FillRule, GlyphEffect, GlyphInstance, GlyphKey, ImageData, ImageFormat, LineStyle,
-	LinearGradient, Paint, PathBuilder, Radii, RadialGradient, Rect, RenderOptions, Sampling, Scene,
+	LinearGradient, Paint, PathBuilder, RadialGradient, Radii, Rect, RenderOptions, Sampling, Scene,
 	Shadow, Stop,
 };
 
@@ -28,8 +28,12 @@ pub fn cases() -> Vec<Case> {
 		Case::scene("gfx_prim.paths", SIZE, |_, _| paths()).scale(2.0),
 		Case::scene("gfx_prim.clipped", SIZE, |_, _| clipped()).scale(2.0),
 		Case::scene("gfx_prim.effects", SIZE, |gpu, r| effects(gpu, r)).scale(2.0),
-		Case::scene("gfx_prim.ui_msaa", SIZE, |_, _| ui()).scale(2.0).options(msaa),
-		Case::scene("gfx_prim.shadows_msaa", SIZE, |_, _| shadows(12.0, false)).scale(2.0).options(msaa),
+		Case::scene("gfx_prim.ui_msaa", SIZE, |_, _| ui())
+			.scale(2.0)
+			.options(msaa),
+		Case::scene("gfx_prim.shadows_msaa", SIZE, |_, _| shadows(12.0, false))
+			.scale(2.0)
+			.options(msaa),
 	]
 }
 
@@ -68,10 +72,13 @@ fn borders() -> Scene {
 		let c = color(i);
 		match i % 4 {
 			0 => s.ring(r, Radii::all(8.0), 2.0, &Paint::Solid(c)),
-			1 => s.border(r, Radii::all(6.0), [1.0, 2.0, 3.0, 4.0], [c, color(i + 30), c, color(i + 60)], [
-				LineStyle::Solid;
-				4
-			]),
+			1 => s.border(
+				r,
+				Radii::all(6.0),
+				[1.0, 2.0, 3.0, 4.0],
+				[c, color(i + 30), c, color(i + 60)],
+				[LineStyle::Solid; 4],
+			),
 			2 => s.border(r, Radii::all(10.0), [2.0; 4], [c; 4], [LineStyle::Dashed; 4]),
 			_ => s.border(r, Radii::all(4.0), [3.0; 4], [c; 4], [LineStyle::Dotted; 4]),
 		}
@@ -82,7 +89,13 @@ fn borders() -> Scene {
 fn shadows(blur: f32, inset: bool) -> Scene {
 	let mut s = Scene::new();
 	grid(96.0, 72.0, 2, |r, i| {
-		let shadow = Shadow { offset: [0.0, 4.0], blur, spread: 0.0, color: Rgba::new(0.0, 0.0, 0.0, 0.4), inset };
+		let shadow = Shadow {
+			offset: [0.0, 4.0],
+			blur,
+			spread: 0.0,
+			color: Rgba::new(0.0, 0.0, 0.0, 0.4),
+			inset,
+		};
 		let radii = Radii::all(if i % 3 == 0 { 0.0 } else { 10.0 });
 		if inset {
 			s.fill(r, radii, &Paint::Solid(color(i)));
@@ -156,10 +169,19 @@ fn images(gpu: &stencil_gfx::Gpu, renderer: &mut stencil_gfx::Renderer) -> Scene
 			bytes.extend_from_slice(&[x as u8, y as u8, (x ^ y) as u8, 255]);
 		}
 	}
-	let id = renderer.upload_image(gpu, &ImageData { width: 256, height: 256, format: ImageFormat::Rgba8Premul, bytes });
+	let id = renderer.upload_image(gpu, &ImageData {
+		width: 256,
+		height: 256,
+		format: ImageFormat::Rgba8Premul,
+		bytes,
+	});
 	let mut s = Scene::new();
 	grid(128.0, 96.0, 4, |r, i| {
-		let sampling = if i % 4 == 0 { Sampling::Nearest } else { Sampling::Linear };
+		let sampling = if i % 4 == 0 {
+			Sampling::Nearest
+		} else {
+			Sampling::Linear
+		};
 		s.image(r, Radii::all(if i % 2 == 0 { 12.0 } else { 0.0 }), id, 0.9, sampling);
 	});
 	s
@@ -182,7 +204,14 @@ fn paths() -> Scene {
 	grid(100.0, 80.0, 2, |r, i| {
 		let mut p = PathBuilder::new();
 		p.move_to(r.x, r.y + r.h * 0.5);
-		p.cubic_to(r.x + r.w * 0.3, r.y - r.h * 0.2, r.x + r.w * 0.7, r.y + r.h * 1.2, r.x + r.w, r.y + r.h * 0.5);
+		p.cubic_to(
+			r.x + r.w * 0.3,
+			r.y - r.h * 0.2,
+			r.x + r.w * 0.7,
+			r.y + r.h * 1.2,
+			r.x + r.w,
+			r.y + r.h * 0.5,
+		);
 		p.quad_to(r.x + r.w * 0.5, r.y + r.h, r.x, r.y + r.h * 0.5);
 		p.close();
 		let p = p.finish().expect("a finite path");
@@ -193,15 +222,30 @@ fn paths() -> Scene {
 
 fn ui() -> Scene {
 	let mut s = Scene::new();
-	let shadow = Shadow { offset: [0.0, 2.0], blur: 8.0, spread: 0.0, color: Rgba::new(0.0, 0.0, 0.0, 0.3), inset: false };
+	let shadow = Shadow {
+		offset: [0.0, 2.0],
+		blur:   8.0,
+		spread: 0.0,
+		color:  Rgba::new(0.0, 0.0, 0.0, 0.3),
+		inset:  false,
+	};
 	grid(160.0, 100.0, 2, |r, i| {
 		s.shadow(r, Radii::all(10.0), &shadow);
 		s.fill(r, Radii::all(10.0), &Paint::Solid(color(i)));
 		s.ring(r, Radii::all(10.0), 1.0, &Paint::Solid(color(i + 50)));
 		let inner = Rect::new(r.x + 8.0, r.y + 8.0, r.w - 16.0, 20.0);
-		s.fill(inner, Radii::all(4.0), &Paint::Radial(RadialGradient { stops: stops(i), ..radial(inner) }));
-		let glyphs: Vec<GlyphInstance> =
-			(0..60).map(|k| GlyphInstance { key: GlyphKey(0), x: r.x + 8.0 + k as f32 * 2.0, y: r.y + 50.0 }).collect();
+		s.fill(
+			inner,
+			Radii::all(4.0),
+			&Paint::Radial(RadialGradient { stops: stops(i), ..radial(inner) }),
+		);
+		let glyphs: Vec<GlyphInstance> = (0..60)
+			.map(|k| GlyphInstance {
+				key: GlyphKey(0),
+				x:   r.x + 8.0 + k as f32 * 2.0,
+				y:   r.y + 50.0,
+			})
+			.collect();
 		s.glyphs(&glyphs, &Paint::Solid(Rgba::WHITE));
 	});
 	s
@@ -211,22 +255,37 @@ fn ui() -> Scene {
 /// takes the clip coverage path.
 fn clipped() -> Scene {
 	let mut s = Scene::new();
-	let shadow = Shadow { offset: [0.0, 2.0], blur: 8.0, spread: 0.0, color: Rgba::new(0.0, 0.0, 0.0, 0.3), inset: false };
+	let shadow = Shadow {
+		offset: [0.0, 2.0],
+		blur:   8.0,
+		spread: 0.0,
+		color:  Rgba::new(0.0, 0.0, 0.0, 0.3),
+		inset:  false,
+	};
 	grid(160.0, 100.0, 2, |r, i| {
 		s.push_clip(Rect::new(r.x + r.w * 0.25, r.y - 6.0, r.w, r.h), Radii::all(12.0));
 		s.shadow(r, Radii::all(10.0), &shadow);
 		s.fill(r, Radii::all(10.0), &Paint::Solid(color(i)));
 		s.ring(r, Radii::all(10.0), 1.0, &Paint::Solid(color(i + 50)));
 		let inner = Rect::new(r.x + 8.0, r.y + 8.0, r.w - 16.0, 20.0);
-		s.fill(inner, Radii::all(4.0), &Paint::Linear(LinearGradient {
-			start:     [inner.x, inner.y],
-			end:       [inner.x + inner.w, inner.y],
-			stops:     stops(i),
-			repeating: false,
-			tile:      None,
-		}));
-		let glyphs: Vec<GlyphInstance> =
-			(0..60).map(|k| GlyphInstance { key: GlyphKey(0), x: r.x + 8.0 + k as f32 * 2.0, y: r.y + 50.0 }).collect();
+		s.fill(
+			inner,
+			Radii::all(4.0),
+			&Paint::Linear(LinearGradient {
+				start:     [inner.x, inner.y],
+				end:       [inner.x + inner.w, inner.y],
+				stops:     stops(i),
+				repeating: false,
+				tile:      None,
+			}),
+		);
+		let glyphs: Vec<GlyphInstance> = (0..60)
+			.map(|k| GlyphInstance {
+				key: GlyphKey(0),
+				x:   r.x + 8.0 + k as f32 * 2.0,
+				y:   r.y + 50.0,
+			})
+			.collect();
 		s.glyphs(&glyphs, &Paint::Solid(Rgba::WHITE));
 		s.pop_clip();
 	});
@@ -242,16 +301,25 @@ fn effects(gpu: &stencil_gfx::Gpu, renderer: &mut stencil_gfx::Renderer) -> Scen
 			bytes.push(((x * 4) ^ (y * 4)) as u8);
 		}
 	}
-	let mask = renderer.upload_image(gpu, &ImageData { width: 64, height: 64, format: ImageFormat::A8, bytes });
+	let mask = renderer.upload_image(gpu, &ImageData {
+		width: 64,
+		height: 64,
+		format: ImageFormat::A8,
+		bytes,
+	});
 	let mut s = Scene::new();
 	grid(160.0, 100.0, 1, |r, i| {
-		s.mask(Rect::new(r.x, r.y, 60.0, 60.0), mask, &Paint::Linear(LinearGradient {
-			start:     [r.x, r.y],
-			end:       [r.x + 60.0, r.y + 60.0],
-			stops:     stops(i),
-			repeating: false,
-			tile:      None,
-		}));
+		s.mask(
+			Rect::new(r.x, r.y, 60.0, 60.0),
+			mask,
+			&Paint::Linear(LinearGradient {
+				start:     [r.x, r.y],
+				end:       [r.x + 60.0, r.y + 60.0],
+				stops:     stops(i),
+				repeating: false,
+				tile:      None,
+			}),
+		);
 		let glyphs: Vec<GlyphInstance> = (0..40)
 			.map(|k| GlyphInstance {
 				key: GlyphKey(0),
@@ -260,11 +328,17 @@ fn effects(gpu: &stencil_gfx::Gpu, renderer: &mut stencil_gfx::Renderer) -> Scen
 			})
 			.collect();
 		let fx: Vec<GlyphEffect> = (0..40)
-			.map(|k| GlyphEffect { offset: [0.5, 0.5], scale: [2.0, 2.0], opacity: 0.8, blur: (k % 3) as f32 })
+			.map(|k| GlyphEffect {
+				offset:  [0.5, 0.5],
+				scale:   [2.0, 2.0],
+				opacity: 0.8,
+				blur:    (k % 3) as f32,
+			})
 			.collect();
 		s.glyphs_effects(&glyphs, &fx, &Paint::Solid(color(i)));
-		let line: Vec<GlyphInstance> =
-			(0..70).map(|k| GlyphInstance { key: GlyphKey(0), x: r.x + k as f32 * 2.0, y: r.y + 80.0 }).collect();
+		let line: Vec<GlyphInstance> = (0..70)
+			.map(|k| GlyphInstance { key: GlyphKey(0), x: r.x + k as f32 * 2.0, y: r.y + 80.0 })
+			.collect();
 		s.glyphs(&line, &Paint::Radial(RadialGradient { stops: stops(i + 5), ..radial(r) }));
 	});
 	s

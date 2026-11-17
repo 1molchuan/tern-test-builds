@@ -3,7 +3,9 @@
 //! the plain kind, and the stroked kind at the deck's 1px and a wide stroke.
 
 use stencil_color::Rgba;
-use stencil_gfx::{Filter, FilterDesc, FilterKind, Layer, Paint, Radii, Rect, Renderer, Scene, Gpu};
+use stencil_gfx::{
+	Filter, FilterDesc, FilterKind, Gpu, Layer, Paint, Radii, Rect, Renderer, Scene,
+};
 
 use crate::harness::Case;
 
@@ -58,5 +60,9 @@ fn case(name: &'static str, stroke: f32) -> Case {
 
 /// This module's cases.
 pub fn cases() -> Vec<Case> {
-	vec![case("tern_monochrome.plain", 0.0), case("tern_monochrome.stroke1", 1.0), case("tern_monochrome.stroke6", 6.0)]
+	vec![
+		case("tern_monochrome.plain", 0.0),
+		case("tern_monochrome.stroke1", 1.0),
+		case("tern_monochrome.stroke6", 6.0),
+	]
 }

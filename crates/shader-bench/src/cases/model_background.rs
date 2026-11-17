@@ -41,11 +41,17 @@ fn sky_ground(sky: usize, ground: usize) -> ModelBackground {
 		let t = i as f32 / n.max(1) as f32;
 		[base[0] * (1.0 - t) + t * 0.9, base[1] * (1.0 - t) + t * 0.8, base[2] * (1.0 - t) + t * 0.7]
 	};
-	let angles = |n: usize, span: f32| (1..n).map(|i| span * i as f32 / n as f32).collect::<Vec<_>>();
+	let angles = |n: usize, span: f32| {
+		(1..n)
+			.map(|i| span * i as f32 / n as f32)
+			.collect::<Vec<_>>()
+	};
 	ModelBackground {
 		sky_colors: (0..sky).map(|i| color(i, sky, [0.1, 0.2, 0.6])).collect(),
 		sky_angles: angles(sky, 1.7),
-		ground_colors: (0..ground).map(|i| color(i, ground, [0.2, 0.15, 0.05])).collect(),
+		ground_colors: (0..ground)
+			.map(|i| color(i, ground, [0.2, 0.15, 0.05]))
+			.collect(),
 		ground_angles: angles(ground, 1.45),
 		rotation: Mat3::from_rotation_y(0.4),
 		..ModelBackground::default()
@@ -60,14 +66,21 @@ fn face(index: usize) -> Arc<ImageData> {
 	let mut bytes = Vec::with_capacity((N * N * 4) as usize);
 	for y in 0..N {
 		for x in 0..N {
-			let skyline = 500.0 + 120.0 * ((x as f32 * 0.013 + index as f32).sin() + 0.4 * (x as f32 * 0.051).sin());
+			let skyline = 500.0
+				+ 120.0 * ((x as f32 * 0.013 + index as f32).sin() + 0.4 * (x as f32 * 0.051).sin());
 			let shown = match index {
 				4 => false,
 				5 => true,
 				_ => y as f32 > skyline,
 			};
 			let a = if shown { 255u8 } else { 0 };
-			let shade = |v: u32| if shown { ((v % 256) as u8 / 2).saturating_add(40) } else { 0 };
+			let shade = |v: u32| {
+				if shown {
+					((v % 256) as u8 / 2).saturating_add(40)
+				} else {
+					0
+				}
+			};
 			bytes.extend_from_slice(&[shade(x ^ y), shade(x + index as u32 * 40), shade(y), a]);
 		}
 	}

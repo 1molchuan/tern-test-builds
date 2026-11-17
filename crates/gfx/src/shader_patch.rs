@@ -8,7 +8,6 @@
 //! unchanged.
 
 use std::borrow::Cow;
-
 #[cfg(feature = "shader-patch")]
 use std::sync::OnceLock;
 

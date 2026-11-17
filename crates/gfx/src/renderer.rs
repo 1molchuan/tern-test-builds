@@ -717,7 +717,11 @@ const fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 /// A 2D shader module: the loop caps it reads ([`limits::wgsl`]), then `src`.
 fn shader(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {
 	let src = limits::wgsl() + src;
-	let src = if let Cow::Owned(patched) = crate::patch_wgsl(&src) { patched } else { src };
+	let src = if let Cow::Owned(patched) = crate::patch_wgsl(&src) {
+		patched
+	} else {
+		src
+	};
 	let _span = tracing::debug_span!("shader", label, bytes = src.len()).entered();
 	device.create_shader_module(wgpu::ShaderModuleDescriptor {
 		label:  Some(label),

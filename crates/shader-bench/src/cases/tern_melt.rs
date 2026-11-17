@@ -7,7 +7,9 @@
 use std::sync::LazyLock;
 
 use stencil_color::Rgba;
-use stencil_gfx::{BlendMode, Filter, FilterDesc, FilterKind, Layer, Paint, Radii, Rect, Scene, register_filter};
+use stencil_gfx::{
+	BlendMode, Filter, FilterDesc, FilterKind, Layer, Paint, Radii, Rect, Scene, register_filter,
+};
 
 use crate::harness::Case;
 
@@ -37,7 +39,8 @@ pub fn cases() -> Vec<Case> {
 	[("early", 0.15, 1), ("stagger", 0.3, 2), ("mid", 0.55, 3), ("late", 0.85, 0xdead_beef)]
 		.into_iter()
 		.map(|(name, progress, seed)| {
-			Case::scene(&format!("tern_melt.{name}"), SIZE, move |_, _| scene(progress, seed)).scale(SCALE)
+			Case::scene(&format!("tern_melt.{name}"), SIZE, move |_, _| scene(progress, seed))
+				.scale(SCALE)
 		})
 		.collect()
 }

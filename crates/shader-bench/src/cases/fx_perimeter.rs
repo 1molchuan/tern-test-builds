@@ -34,7 +34,9 @@ fn radii_for(i: u32, base: f32) -> Radii {
 	match i % 4 {
 		0 => Radii::all(base),
 		1 => Radii::ZERO,
-		2 => Radii { tl: [base, base * 0.5], tr: [base * 0.3, base], br: [0.0, 0.0], bl: [base, base] },
+		2 => {
+			Radii { tl: [base, base * 0.5], tr: [base * 0.3, base], br: [0.0, 0.0], bl: [base, base] }
+		},
 		_ => Radii::all(base * 3.0),
 	}
 }
@@ -47,10 +49,20 @@ fn rings() -> Scene {
 			let i = row * 20 + col;
 			for k in 0..3u32 {
 				let inset = k as f32 * 9.0;
-				let rect = Rect::new(col as f32 * 80.0 + 4.0 + inset, row as f32 * 80.0 + 4.0 + inset, 72.0 - 2.0 * inset, 72.0 - 2.0 * inset);
+				let rect = Rect::new(
+					col as f32 * 80.0 + 4.0 + inset,
+					row as f32 * 80.0 + 4.0 + inset,
+					72.0 - 2.0 * inset,
+					72.0 - 2.0 * inset,
+				);
 				let radii = radii_for(i + k, 6.0 + (i % 5) as f32);
 				let width = 1.0 + ((i + k) % 6) as f32;
-				scene.ring(rect, radii, width, &paint(rect, radii, (i as f32) * 0.037, 2 + (i % 4) as usize));
+				scene.ring(
+					rect,
+					radii,
+					width,
+					&paint(rect, radii, (i as f32) * 0.037, 2 + (i % 4) as usize),
+				);
 			}
 		}
 	}

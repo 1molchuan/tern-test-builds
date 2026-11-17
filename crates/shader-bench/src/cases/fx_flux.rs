@@ -34,7 +34,8 @@ fn bars() -> Scene {
 	for row in 0..30u8 {
 		for col in 0..4u8 {
 			let heat = f32::from((row + col) % 6) / 5.0;
-			let rect = Rect::new(f32::from(col) * 320.0 + 10.0, f32::from(row) * 26.0 + 6.0, 300.0, 20.0);
+			let rect =
+				Rect::new(f32::from(col) * 320.0 + 10.0, f32::from(row) * 26.0 + 6.0, 300.0, 20.0);
 			scene.fill(rect, Radii::all(6.0), &paint([300.0, 20.0], heat));
 		}
 	}

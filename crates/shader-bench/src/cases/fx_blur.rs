@@ -3,7 +3,9 @@
 
 use stencil_color::Rgba;
 use stencil_effects::gpu;
-use stencil_gfx::{Gpu, ImageData, ImageFormat, ImageId, Layer, Paint, Radii, Rect, Renderer, Scene, glam::Mat4};
+use stencil_gfx::{
+	Gpu, ImageData, ImageFormat, ImageId, Layer, Paint, Radii, Rect, Renderer, Scene, glam::Mat4,
+};
 
 use crate::harness::Case;
 
@@ -12,7 +14,9 @@ const H: f32 = 800.0;
 
 /// This module's cases.
 pub fn cases() -> Vec<Case> {
-	let case = |name: &str, build: fn(&Gpu, &mut Renderer) -> Scene| Case::scene(name, [2560, 1600], build).scale(2.0);
+	let case = |name: &str, build: fn(&Gpu, &mut Renderer) -> Scene| {
+		Case::scene(name, [2560, 1600], build).scale(2.0)
+	};
 	vec![
 		case("fx_blur.layer_small", |g, r| layer(full(g, r), 2.0, Mat4::IDENTITY)),
 		case("fx_blur.layer_large", |g, r| layer(full(g, r), 24.0, Mat4::IDENTITY)),
@@ -24,13 +28,23 @@ pub fn cases() -> Vec<Case> {
 
 /// An opaque A8 mask.
 fn full(gpu: &Gpu, renderer: &mut Renderer) -> ImageId {
-	renderer.upload_image(gpu, &ImageData { width: 1, height: 1, format: ImageFormat::A8, bytes: vec![255] })
+	renderer.upload_image(gpu, &ImageData {
+		width:  1,
+		height: 1,
+		format: ImageFormat::A8,
+		bytes:  vec![255],
+	})
 }
 
 /// An RGBA mask whose alpha ramps 0..1 left to right (CSS gradient masks).
 fn ramp(gpu: &Gpu, renderer: &mut Renderer) -> ImageId {
 	let bytes = (0..256u32).flat_map(|x| [0, 0, 0, x as u8]).collect();
-	renderer.upload_image(gpu, &ImageData { width: 256, height: 1, format: ImageFormat::Rgba8Premul, bytes })
+	renderer.upload_image(gpu, &ImageData {
+		width: 256,
+		height: 1,
+		format: ImageFormat::Rgba8Premul,
+		bytes,
+	})
 }
 
 /// Dense colored detail over the whole window.

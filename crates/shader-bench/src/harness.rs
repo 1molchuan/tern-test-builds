@@ -10,9 +10,7 @@
 //! [`stencil_gfx::patch_wgsl`], so `sb compare` can swap the edited file in.
 
 use stencil_color::Rgba;
-use stencil_gfx::{
-	GlyphImage, GlyphKey, GlyphSource, Gpu, RenderOptions, Renderer, Scene, wgpu,
-};
+use stencil_gfx::{GlyphImage, GlyphKey, GlyphSource, Gpu, RenderOptions, Renderer, Scene, wgpu};
 
 /// Glyph source rasterizing every key to an opaque 3x3 block, so text draws
 /// deterministically without fonts.
@@ -20,7 +18,14 @@ pub struct Blocks;
 
 impl GlyphSource for Blocks {
 	fn rasterize(&mut self, _key: GlyphKey) -> Option<GlyphImage> {
-		Some(GlyphImage { width: 3, height: 3, left: 0, top: 3, data: vec![255; 9], color: false })
+		Some(GlyphImage {
+			width:  3,
+			height: 3,
+			left:   0,
+			top:    3,
+			data:   vec![255; 9],
+			color:  false,
+		})
 	}
 }
 
@@ -87,7 +92,14 @@ type Build = Box<dyn Fn(&Gpu, &mut Renderer) -> Scene>;
 type Setup = Box<dyn Fn(&Gpu) -> Box<dyn RawFrame>>;
 
 enum Kind {
-	Scene { size: [u32; 2], scale: f32, clear: Rgba, options: Option<RenderOptions>, steady: bool, build: Build },
+	Scene {
+		size:    [u32; 2],
+		scale:   f32,
+		clear:   Rgba,
+		options: Option<RenderOptions>,
+		steady:  bool,
+		build:   Build,
+	},
 	Raw(Setup),
 }
 
@@ -200,7 +212,7 @@ impl<'a> Runner<'a> {
 				assert!(renderer.set_gpu_timing(gpu, true), "the device has no timestamp queries");
 				let scene = build(gpu, &mut renderer);
 				Self::Scene { case, renderer, scene }
-			}
+			},
 			Kind::Raw(setup) => Self::Raw { frame: setup(gpu), clock: Clock::new(gpu) },
 		}
 	}
@@ -228,7 +240,7 @@ impl<'a> Runner<'a> {
 				let times = renderer.take_gpu_times();
 				assert_eq!(times.len(), 1, "{}: no GPU time for a frame", case.name);
 				times[0]
-			}
+			},
 			Self::Raw { frame, clock } => clock.frame(gpu, frame.as_mut()),
 		}
 	}
@@ -248,11 +260,11 @@ impl<'a> Runner<'a> {
 					height: image.height,
 					bytes:  image.pixels.iter().flat_map(|p| p.0).collect(),
 				}
-			}
+			},
 			Self::Raw { frame, clock } => {
 				clock.frame(gpu, frame.as_mut());
 				frame.readback(gpu)
-			}
+			},
 		}
 	}
 }
@@ -260,14 +272,17 @@ impl<'a> Runner<'a> {
 /// Reads back a 2D texture of a 4-byte format (`COPY_SRC` usage) as stored.
 pub fn read_texture(gpu: &Gpu, texture: &wgpu::Texture) -> Frame {
 	let (width, height) = (texture.width(), texture.height());
-	let row = (width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+	let row =
+		(width * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
 	let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
 		label:              Some("shader-bench readback"),
 		size:               u64::from(row) * u64::from(height),
 		usage:              wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
 		mapped_at_creation: false,
 	});
-	let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+	let mut encoder = gpu
+		.device
+		.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 	encoder.copy_texture_to_buffer(
 		texture.as_image_copy(),
 		wgpu::TexelCopyBufferInfo {
@@ -295,7 +310,10 @@ fn map(gpu: &Gpu, buffer: &wgpu::Buffer) -> Vec<u8> {
 	let slice = buffer.slice(..);
 	slice.map_async(wgpu::MapMode::Read, |r| r.expect("map the readback buffer"));
 	gpu.wait_idle();
-	let bytes = slice.get_mapped_range().expect("read the mapped readback").to_vec();
+	let bytes = slice
+		.get_mapped_range()
+		.expect("read the mapped readback")
+		.to_vec();
 	buffer.unmap();
 	bytes
 }
@@ -314,7 +332,9 @@ pub struct Clock {
 impl Clock {
 	fn new(gpu: &Gpu) -> Self {
 		assert!(
-			gpu.device.features().contains(wgpu::Features::TIMESTAMP_QUERY),
+			gpu.device
+				.features()
+				.contains(wgpu::Features::TIMESTAMP_QUERY),
 			"the device has no timestamp queries"
 		);
 		let buffer = |label, usage| {
@@ -347,7 +367,9 @@ impl Clock {
 
 	/// Encodes, submits and times one raw frame (ms).
 	fn frame(&self, gpu: &Gpu, frame: &mut dyn RawFrame) -> f64 {
-		let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+		let mut encoder = gpu
+			.device
+			.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 		frame.encode(gpu, &mut encoder, &self.stamps);
 		gpu.queue.submit([encoder.finish()]);
 		self.read(gpu)
@@ -356,7 +378,9 @@ impl Clock {
 	/// Waits for the GPU, then reads the span between the two stamps (ms).
 	fn read(&self, gpu: &Gpu) -> f64 {
 		gpu.wait_idle();
-		let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+		let mut encoder = gpu
+			.device
+			.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 		encoder.resolve_query_set(&self.stamps.set, 0..2, &self.resolve, 0);
 		encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.readback, 0, Some(16));
 		gpu.queue.submit([encoder.finish()]);

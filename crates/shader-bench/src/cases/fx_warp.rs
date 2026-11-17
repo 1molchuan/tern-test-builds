@@ -27,7 +27,9 @@ fn warp(progress: f32, curvature: f32) -> Scene {
 	let bounds = Rect::new(0.0, 0.0, 1280.0, 800.0);
 	let target = Rect::new(600.0, 760.0, 64.0, 36.0);
 	let mut layer = Layer::new(bounds);
-	layer.filters.push(gpu::snapshot_warp(progress, target, curvature));
+	layer
+		.filters
+		.push(gpu::snapshot_warp(progress, target, curvature));
 	scene.push_layer(layer);
 	scene.fill(bounds, Radii::ZERO, &Paint::Solid(Rgba::new(0.9, 0.9, 0.95, 1.0)));
 	for row in 0..16u8 {

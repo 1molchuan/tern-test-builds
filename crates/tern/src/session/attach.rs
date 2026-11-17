@@ -195,7 +195,7 @@ impl Restored {
 /// answered yet ([`Redial::awaited`]), and the window's side of it.
 pub(super) struct Redial {
 	/// The connection it reached and the welcome, once it did.
-	rx:     Receiver<(Client, Welcome)>,
+	rx:      Receiver<(Client, Welcome)>,
 	/// Set as the window closes for good meanwhile
 	/// ([`Session::close_window`]): the worker then closes it at the daemon
 	/// it reaches instead of handing the connection over. The worker holds
@@ -2290,10 +2290,8 @@ impl Session {
 					pane:  None,
 				});
 			},
-			None => self.no_daemon(&format!(
-				"the session daemon did not answer within {} s",
-				AWAIT.as_secs()
-			)),
+			None => self
+				.no_daemon(&format!("the session daemon did not answer within {} s", AWAIT.as_secs())),
 		}
 		self.start_waiting();
 		self.touch();

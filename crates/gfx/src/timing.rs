@@ -143,7 +143,7 @@ impl GpuTimer {
 		});
 		let slots = (0..SLOTS)
 			.map(|_| Slot {
-				buf:    gpu.device.create_buffer(&wgpu::BufferDescriptor {
+				buf:   gpu.device.create_buffer(&wgpu::BufferDescriptor {
 					label:              Some("stencil frame timer readback"),
 					size:               16,
 					usage:              wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
@@ -202,7 +202,9 @@ impl GpuTimer {
 			slot.phase = Phase::Running;
 			slot.ready.store(false, Ordering::Relaxed);
 			let ready = Arc::clone(&slot.ready);
-			self.queue.on_submitted_work_done(move || ready.store(true, Ordering::Release));
+			self
+				.queue
+				.on_submitted_work_done(move || ready.store(true, Ordering::Release));
 		}
 	}
 

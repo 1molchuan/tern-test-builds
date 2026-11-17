@@ -27,8 +27,31 @@ use crate::harness::Case;
 
 /// Every case, in module order.
 pub fn all() -> Vec<Case> {
-	[clawdi_outline::cases(), fx_blur::cases(), fx_dissolve::cases(), fx_field::cases(), fx_flux::cases(), fx_lens::cases(), fx_perimeter::cases(), fx_ripple::cases(), fx_warp::cases(), gfx_common::cases(), gfx_composite::cases(), gfx_filter::cases(), gfx_filter_spatial::cases(), gfx_prim::cases(), gfx_shape::cases(), gfx_turbulence::cases(), model_background::cases(), model_model::cases(), smoke::cases(), tern_melt::cases(), tern_monochrome::cases(), ui_shader::cases()]
-		.into_iter()
-		.flatten()
-		.collect()
+	[
+		clawdi_outline::cases(),
+		fx_blur::cases(),
+		fx_dissolve::cases(),
+		fx_field::cases(),
+		fx_flux::cases(),
+		fx_lens::cases(),
+		fx_perimeter::cases(),
+		fx_ripple::cases(),
+		fx_warp::cases(),
+		gfx_common::cases(),
+		gfx_composite::cases(),
+		gfx_filter::cases(),
+		gfx_filter_spatial::cases(),
+		gfx_prim::cases(),
+		gfx_shape::cases(),
+		gfx_turbulence::cases(),
+		model_background::cases(),
+		model_model::cases(),
+		smoke::cases(),
+		tern_melt::cases(),
+		tern_monochrome::cases(),
+		ui_shader::cases(),
+	]
+	.into_iter()
+	.flatten()
+	.collect()
 }

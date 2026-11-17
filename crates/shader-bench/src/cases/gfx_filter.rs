@@ -3,7 +3,9 @@
 //! full-window and panel backdrop blurs, at scale 2 (2560x1600 device px).
 
 use stencil_color::Rgba;
-use stencil_gfx::{Filter, Gpu, ImageData, ImageFormat, ImageId, Layer, Paint, Radii, Rect, Renderer, Scene};
+use stencil_gfx::{
+	Filter, Gpu, ImageData, ImageFormat, ImageId, Layer, Paint, Radii, Rect, Renderer, Scene,
+};
 
 use crate::harness::Case;
 
@@ -21,22 +23,33 @@ pub fn cases() -> Vec<Case> {
 		);
 	}
 	v.push(
-		Case::scene("gfx_filter.backdrop_blur_sat", SIZE, |_, _| backdrop(vec![Filter::Blur(20.0), Filter::Saturate(1.8)]))
-			.scale(2.0),
+		Case::scene("gfx_filter.backdrop_blur_sat", SIZE, |_, _| {
+			backdrop(vec![Filter::Blur(20.0), Filter::Saturate(1.8)])
+		})
+		.scale(2.0),
 	);
 	v.push(
-		Case::scene("gfx_filter.backdrop_sat_blur", SIZE, |_, _| backdrop(vec![Filter::Saturate(1.8), Filter::Blur(40.0)]))
-			.scale(2.0),
+		Case::scene("gfx_filter.backdrop_sat_blur", SIZE, |_, _| {
+			backdrop(vec![Filter::Saturate(1.8), Filter::Blur(40.0)])
+		})
+		.scale(2.0),
 	);
 	v.push(Case::scene("gfx_filter.backdrop_panels", SIZE, |_, _| panels()).scale(2.0));
 	for (name, sigma) in [("tiny", 0.15_f32), ("2", 2.0), ("24", 24.0), ("96", 96.0)] {
 		v.push(
-			Case::scene(&format!("gfx_filter.layer_blur{name}"), SIZE, move |_, _| layer(vec![Filter::Blur(sigma)])).scale(2.0),
+			Case::scene(&format!("gfx_filter.layer_blur{name}"), SIZE, move |_, _| {
+				layer(vec![Filter::Blur(sigma)])
+			})
+			.scale(2.0),
 		);
 	}
 	v.push(
 		Case::scene("gfx_filter.drop_shadow", SIZE, |_, _| {
-			layer(vec![Filter::DropShadow { offset: [0.0, 8.0], sigma: 12.0, color: Rgba::new(0.0, 0.0, 0.0, 0.5) }])
+			layer(vec![Filter::DropShadow {
+				offset: [0.0, 8.0],
+				sigma:  12.0,
+				color:  Rgba::new(0.0, 0.0, 0.0, 0.5),
+			}])
 		})
 		.scale(2.0),
 	);
@@ -70,10 +83,20 @@ fn wave_map(gpu: &Gpu, renderer: &mut Renderer) -> ImageId {
 		for x in 0..256_u32 {
 			let fx = (x as f32 / 256.0 * std::f32::consts::TAU * 3.0).sin();
 			let fy = (y as f32 / 256.0 * std::f32::consts::TAU * 2.0).cos();
-			bytes.extend_from_slice(&[(127.5 + 127.0 * fx) as u8, (127.5 + 127.0 * fy) as u8, 128, 255]);
+			bytes.extend_from_slice(&[
+				(127.5 + 127.0 * fx) as u8,
+				(127.5 + 127.0 * fy) as u8,
+				128,
+				255,
+			]);
 		}
 	}
-	renderer.upload_image(gpu, &ImageData { width: 256, height: 256, format: ImageFormat::Rgba8Premul, bytes })
+	renderer.upload_image(gpu, &ImageData {
+		width: 256,
+		height: 256,
+		format: ImageFormat::Rgba8Premul,
+		bytes,
+	})
 }
 
 /// Colorful, partly transparent content covering the window.
@@ -82,7 +105,11 @@ fn content(scene: &mut Scene) {
 		for col in 0..32_u16 {
 			let rect = Rect::new(f32::from(col) * 40.0 + 2.0, f32::from(row) * 40.0 + 2.0, 34.0, 34.0);
 			let t = f32::from(row * 32 + col) / 640.0;
-			scene.fill(rect, Radii::all(8.0), &Paint::Solid(Rgba::new(t, 1.0 - t, 0.5, 0.6 + 0.4 * t)));
+			scene.fill(
+				rect,
+				Radii::all(8.0),
+				&Paint::Solid(Rgba::new(t, 1.0 - t, 0.5, 0.6 + 0.4 * t)),
+			);
 		}
 	}
 }
@@ -99,7 +126,11 @@ fn backdrop(filters: Vec<Filter>) -> Scene {
 	l.backdrop = filters;
 	l.backdrop_shape = Some((full(), Radii::all(0.0)));
 	scene.push_layer(l);
-	scene.fill(Rect::new(100.0, 100.0, 200.0, 100.0), Radii::all(12.0), &Paint::Solid(Rgba::new(1.0, 1.0, 1.0, 0.3)));
+	scene.fill(
+		Rect::new(100.0, 100.0, 200.0, 100.0),
+		Radii::all(12.0),
+		&Paint::Solid(Rgba::new(1.0, 1.0, 1.0, 0.3)),
+	);
 	scene.pop_layer();
 	scene
 }

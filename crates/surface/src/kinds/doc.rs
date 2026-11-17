@@ -600,10 +600,15 @@ fn copy_offer<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 	else {
 		return;
 	};
-	let text = live.offer.clone().and_then(|r| live.editor.text().get(r)).map(str::to_owned);
+	let text = live
+		.offer
+		.clone()
+		.and_then(|r| live.editor.text().get(r))
+		.map(str::to_owned);
 	hide_bubble(ui, live);
 	if let Some(text) = text.filter(|t| !t.is_empty()) {
-		st.out.push(Output::Copy { text, node: Some(id.to_owned()) });
+		st.out
+			.push(Output::Copy { text, node: Some(id.to_owned()) });
 	}
 }
 

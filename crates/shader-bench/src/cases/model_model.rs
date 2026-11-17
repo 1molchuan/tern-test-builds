@@ -54,7 +54,11 @@ fn grid(materials: Vec<ModelMaterial>, textures: Vec<ImageData>) -> Arc<Model> {
 			let start = ix.len() as u32;
 			let c = Vec3::new(x as f32 * 1.0 - 3.5, y as f32 * 1.0 - 2.0, 0.0);
 			sphere(&mut v, &mut ix, c, 0.62, 48, 96);
-			parts.push(ModelPart { topology: Topology::Triangles, range: start..ix.len() as u32, material: k % n });
+			parts.push(ModelPart {
+				topology: Topology::Triangles,
+				range:    start..ix.len() as u32,
+				material: k % n,
+			});
 		}
 	}
 	Arc::new(Model::new(v, ix, parts, materials, textures.into_iter().map(Arc::new).collect()))
@@ -102,7 +106,13 @@ fn image(f: impl Fn(u32, u32) -> [u8; 4]) -> ImageData {
 
 fn textures() -> Vec<ImageData> {
 	vec![
-		image(|x, y| if (x / 32 + y / 32) % 2 == 0 { [220, 180, 90, 255] } else { [60, 90, 160, 255] }),
+		image(|x, y| {
+			if (x / 32 + y / 32) % 2 == 0 {
+				[220, 180, 90, 255]
+			} else {
+				[60, 90, 160, 255]
+			}
+		}),
 		image(|x, y| {
 			let sx = ((x as f32 * 0.2).sin() * 60.0 + 128.0) as u8;
 			let sy = ((y as f32 * 0.15).cos() * 60.0 + 128.0) as u8;
@@ -121,22 +131,26 @@ fn mapped(mut m: ModelMaterial, slots: &[(ModelSlot, u32)]) -> ModelMaterial {
 
 fn pbr(m: ModelMaterial, metallic: f32, roughness: f32, clearcoat: f32) -> ModelMaterial {
 	ModelMaterial {
-		pbr: Some(ModelPbr { metallic, roughness, clearcoat, clearcoat_roughness: 0.1, ..ModelPbr::default() }),
+		pbr: Some(ModelPbr {
+			metallic,
+			roughness,
+			clearcoat,
+			clearcoat_roughness: 0.1,
+			..ModelPbr::default()
+		}),
 		..m
 	}
 }
 
 pub fn cases() -> Vec<Case> {
-	vec![
-		Case::scene("model_model.phong", SIZE, |_, _| {
-			scene(&grid(
-				vec![mat(0.8, 0.3, 0.2, 32.0), mat(0.2, 0.6, 0.9, 8.0), mat(0.9, 0.9, 0.9, 64.0), {
-					let mut m = mat(0.3, 0.8, 0.3, 16.0);
-					m.vertex_colors = true;
-					m
-				}],
-				Vec::new(),
-			))
-		}),
-	]
+	vec![Case::scene("model_model.phong", SIZE, |_, _| {
+		scene(&grid(
+			vec![mat(0.8, 0.3, 0.2, 32.0), mat(0.2, 0.6, 0.9, 8.0), mat(0.9, 0.9, 0.9, 64.0), {
+				let mut m = mat(0.3, 0.8, 0.3, 16.0);
+				m.vertex_colors = true;
+				m
+			}],
+			Vec::new(),
+		))
+	})]
 }

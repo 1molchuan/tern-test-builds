@@ -9,13 +9,22 @@ use crate::harness::{Case, Frame, RawFrame, Stamps, read_texture};
 
 /// This module's cases.
 pub fn cases() -> Vec<Case> {
-	vec![Case::scene("smoke.cards", [1600, 1000], |_, _| cards()), Case::raw("smoke.clear", Clear::new)]
+	vec![
+		Case::scene("smoke.cards", [1600, 1000], |_, _| cards()),
+		Case::raw("smoke.clear", Clear::new),
+	]
 }
 
 /// A grid of shadowed rounded cards.
 fn cards() -> Scene {
 	let mut scene = Scene::new();
-	let shadow = Shadow { offset: [0.0, 4.0], blur: 12.0, spread: 0.0, color: Rgba::new(0.0, 0.0, 0.0, 0.4), inset: false };
+	let shadow = Shadow {
+		offset: [0.0, 4.0],
+		blur:   12.0,
+		spread: 0.0,
+		color:  Rgba::new(0.0, 0.0, 0.0, 0.4),
+		inset:  false,
+	};
 	for row in 0..12u8 {
 		for col in 0..20u8 {
 			let rect = Rect::new(f32::from(col) * 80.0 + 8.0, f32::from(row) * 80.0 + 8.0, 64.0, 64.0);
@@ -36,7 +45,11 @@ impl Clear {
 	fn new(gpu: &Gpu) -> Box<dyn RawFrame> {
 		let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
 			label:           Some("smoke clear"),
-			size:            wgpu::Extent3d { width: 2048, height: 2048, depth_or_array_layers: 1 },
+			size:            wgpu::Extent3d {
+				width:                 2048,
+				height:                2048,
+				depth_or_array_layers: 1,
+			},
 			mip_level_count: 1,
 			sample_count:    1,
 			dimension:       wgpu::TextureDimension::D2,
@@ -50,7 +63,9 @@ impl Clear {
 
 impl RawFrame for Clear {
 	fn encode(&mut self, _: &Gpu, encoder: &mut wgpu::CommandEncoder, stamps: &Stamps) {
-		let view = self.target.create_view(&wgpu::TextureViewDescriptor::default());
+		let view = self
+			.target
+			.create_view(&wgpu::TextureViewDescriptor::default());
 		encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 			label:                    Some("smoke clear"),
 			color_attachments:        &[Some(wgpu::RenderPassColorAttachment {

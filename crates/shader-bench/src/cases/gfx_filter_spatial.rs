@@ -20,42 +20,46 @@ const WINDOW: Rect = Rect::new(0.0, 0.0, 1280.0, 800.0);
 /// This module's cases.
 pub fn cases() -> Vec<Case> {
 	vec![
-		Case::scene("gfx_filter_spatial.ripple_layer", SIZE, |_, _| {
-			layer(rotated(), repeat(ripple))
-		}).scale(2.0),
+		Case::scene("gfx_filter_spatial.ripple_layer", SIZE, |_, _| layer(rotated(), repeat(ripple)))
+			.scale(2.0),
 		Case::scene("gfx_filter_spatial.ripple_backdrop", SIZE, |_, _| {
 			backdrop(perspective(), repeat(ripple))
-		}).scale(2.0),
+		})
+		.scale(2.0),
 		Case::scene("gfx_filter_spatial.ripple_horizon", SIZE, |_, _| {
 			backdrop(horizon(), vec![ripple()])
-		}).scale(2.0),
+		})
+		.scale(2.0),
 		Case::scene("gfx_filter_spatial.dissolve_backdrop", SIZE, |_, _| {
 			backdrop(perspective(), repeat(|| gpu::dissolve(0.4, 7)))
-		}).scale(2.0),
-		Case::scene("gfx_filter_spatial.warp_layer", SIZE, |_, _| {
-			layer(rotated(), vec![warp()])
-		}).scale(2.0),
+		})
+		.scale(2.0),
+		Case::scene("gfx_filter_spatial.warp_layer", SIZE, |_, _| layer(rotated(), vec![warp()]))
+			.scale(2.0),
 		Case::scene("gfx_filter_spatial.warp_backdrop", SIZE, |_, _| {
 			backdrop(perspective(), vec![warp()])
-		}).scale(2.0),
+		})
+		.scale(2.0),
 		Case::scene("gfx_filter_spatial.warp_horizon", SIZE, |_, _| {
 			backdrop(horizon(), vec![warp()])
-		}).scale(2.0),
+		})
+		.scale(2.0),
 		Case::scene("gfx_filter_spatial.blur_layer", SIZE, |gpu, renderer| {
 			layer(rotated(), vec![gpu::variable_blur(ramp(gpu, renderer), 3.0, None)])
-		}).scale(2.0),
+		})
+		.scale(2.0),
 		Case::scene("gfx_filter_spatial.blur_backdrop", SIZE, |gpu, renderer| {
 			backdrop(perspective(), vec![gpu::variable_blur(ramp(gpu, renderer), 3.0, None)])
-		}).scale(2.0),
+		})
+		.scale(2.0),
 		Case::scene("gfx_filter_spatial.blur_crop", SIZE, |gpu, renderer| {
 			crop_blur(ramp(gpu, renderer))
-		}).scale(2.0),
-		Case::scene("gfx_filter_spatial.lens_backdrop", SIZE, |_, _| {
-			backdrop_lens(rotated())
-		}).scale(2.0),
-		Case::scene("gfx_filter_spatial.lens_perspective", SIZE, |_, _| {
-			backdrop_lens(perspective())
-		}).scale(2.0),
+		})
+		.scale(2.0),
+		Case::scene("gfx_filter_spatial.lens_backdrop", SIZE, |_, _| backdrop_lens(rotated()))
+			.scale(2.0),
+		Case::scene("gfx_filter_spatial.lens_perspective", SIZE, |_, _| backdrop_lens(perspective()))
+			.scale(2.0),
 	]
 }
 
@@ -67,21 +71,21 @@ fn repeat(filter: impl Fn() -> Filter) -> Vec<Filter> {
 /// A horizontal 0..1 blur amount ramp.
 fn ramp(gpu: &Gpu, renderer: &mut Renderer) -> ImageId {
 	renderer.upload_image(gpu, &stencil_gfx::ImageData {
-		width: 2,
+		width:  2,
 		height: 1,
 		format: stencil_gfx::ImageFormat::A8,
-		bytes: vec![0, 255],
+		bytes:  vec![0, 255],
 	})
 }
 
 fn ripple() -> Filter {
 	gpu::ripple(gpu::Ripple {
-		center: [640.0, 400.0],
-		time: 2.0,
+		center:    [640.0, 400.0],
+		time:      2.0,
 		amplitude: 6.0,
 		frequency: 9.0,
-		decay: 0.2,
-		speed: 450.0,
+		decay:     0.2,
+		speed:     450.0,
 	})
 }
 
@@ -96,8 +100,7 @@ fn rotated() -> Mat4 {
 }
 
 fn perspective() -> Mat4 {
-	let mut m = Mat4::from_translation(Vec3::new(640.0, 400.0, 0.0))
-		* Mat4::from_rotation_y(0.25);
+	let mut m = Mat4::from_translation(Vec3::new(640.0, 400.0, 0.0)) * Mat4::from_rotation_y(0.25);
 	m.x_axis.w = 0.00012;
 	m * Mat4::from_translation(Vec3::new(-640.0, -400.0, 0.0))
 }
@@ -150,10 +153,8 @@ fn backdrop(transform: Mat4, filters: Vec<Filter>) -> Scene {
 	content(&mut scene);
 	let mut layer = Layer::new(WINDOW);
 	layer.transform = transform;
-	layer.shape = Some(ShapeSet::new(
-		vec![Shape { rect: WINDOW, radii: Radii::ZERO, exponent: 2.0 }],
-		0.0,
-	));
+	layer.shape =
+		Some(ShapeSet::new(vec![Shape { rect: WINDOW, radii: Radii::ZERO, exponent: 2.0 }], 0.0));
 	layer.backdrop = filters;
 	scene.push_layer(layer);
 	scene.pop_layer();
@@ -165,15 +166,17 @@ fn crop_blur(mask: ImageId) -> Scene {
 	let mut fragment_scene = Scene::new();
 	content(&mut fragment_scene);
 	let fragment = Arc::new(Fragment {
-		id: FragmentId::next(),
+		id:      FragmentId::next(),
 		version: 1,
-		size: [1280.0, 800.0],
-		scene: fragment_scene,
+		size:    [1280.0, 800.0],
+		scene:   fragment_scene,
 	});
 	let mut scene = Scene::new();
 	let mut layer = Layer::new(WINDOW);
 	layer.transform = rotated();
-	layer.filters.push(gpu::variable_blur(mask, 3.0, Some(Rect::new(100.0, 300.0, 1080.0, 400.0))));
+	layer
+		.filters
+		.push(gpu::variable_blur(mask, 3.0, Some(Rect::new(100.0, 300.0, 1080.0, 400.0))));
 	scene.push_layer(layer);
 	scene.fragment(WINDOW, &fragment);
 	scene.pop_layer();
@@ -184,12 +187,19 @@ fn backdrop_lens(transform: Mat4) -> Scene {
 	let mut scene = Scene::new();
 	content(&mut scene);
 	let bounds = Rect::new(40.0, 40.0, 1200.0, 720.0);
-	let set = ShapeSet::new(vec![Shape { rect: bounds, radii: Radii::all(40.0), exponent: 2.0 }], 0.0);
+	let set =
+		ShapeSet::new(vec![Shape { rect: bounds, radii: Radii::all(40.0), exponent: 2.0 }], 0.0);
 	let mut lens = Vec::new();
 	for _ in 0..4 {
-		gpu::analytic_lens(gpu::AnalyticLens {
-			shape: set.clone(), strength: [10.0, 12.0, 14.0], band: 150.0, pre_blur: 0.0,
-		}, &mut lens);
+		gpu::analytic_lens(
+			gpu::AnalyticLens {
+				shape:    set.clone(),
+				strength: [10.0, 12.0, 14.0],
+				band:     150.0,
+				pre_blur: 0.0,
+			},
+			&mut lens,
+		);
 	}
 	let mut layer = Layer::new(bounds);
 	layer.transform = transform;

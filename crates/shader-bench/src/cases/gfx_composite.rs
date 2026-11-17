@@ -7,8 +7,10 @@
 //! (rounded and analytic shape coverage, with their destination-out punch).
 
 use stencil_color::Rgba;
-use stencil_gfx::glam::{Mat4, Vec3};
-use stencil_gfx::{BlendMode, Filter, Layer, Mask, Paint, Radii, Rect, RenderOptions, Scene, Shape, ShapeSet};
+use stencil_gfx::{
+	BlendMode, Filter, Layer, Mask, Paint, Radii, Rect, RenderOptions, Scene, Shape, ShapeSet,
+	glam::{Mat4, Vec3},
+};
 
 use crate::harness::Case;
 
@@ -24,7 +26,9 @@ pub fn cases() -> Vec<Case> {
 	};
 	let rotate = |i: u32, l: &mut Layer| {
 		l.opacity = 0.5;
-		l.transform = about_center(Mat4::from_rotation_z(0.05 * (i as f32 + 1.0)) * Mat4::from_scale(Vec3::splat(1.1)));
+		l.transform = about_center(
+			Mat4::from_rotation_z(0.05 * (i as f32 + 1.0)) * Mat4::from_scale(Vec3::splat(1.1)),
+		);
 	};
 	vec![
 		case("gfx_composite.blit", LAYERS, false, |i, l| l.opacity = 0.3 + 0.02 * i as f32),
@@ -37,24 +41,48 @@ pub fn cases() -> Vec<Case> {
 		}),
 		case("gfx_composite.parent_clip", LAYERS, true, |i, l| {
 			l.opacity = 0.6;
-			l.transform = about_center(Mat4::from_scale(Vec3::new(1.0 + 0.003 * (i as f32 + 1.0), 1.0, 1.0)));
+			l.transform =
+				about_center(Mat4::from_scale(Vec3::new(1.0 + 0.003 * (i as f32 + 1.0), 1.0, 1.0)));
 		}),
 		case("gfx_composite.mask", LAYERS, false, |i, l| {
 			l.mask = Some(match i % 3 {
-				0 => Mask::Linear { start: [0.0, 0.0], end: [W, H], stops: vec![(0.0, 1.0), (0.5, 0.2), (1.0, 0.8)], repeating: false },
-				1 => Mask::Radial { center: [W / 2.0, H / 2.0], radius: [W / 2.0, H / 2.0], stops: vec![(0.0, 0.9), (1.0, 0.1)], repeating: true },
-				_ => Mask::Conic { center: [W / 2.0, H / 2.0], angle: 0.3, stops: vec![(0.0, 0.2), (0.5, 0.9), (1.0, 0.2)], repeating: false },
+				0 => Mask::Linear {
+					start:     [0.0, 0.0],
+					end:       [W, H],
+					stops:     vec![(0.0, 1.0), (0.5, 0.2), (1.0, 0.8)],
+					repeating: false,
+				},
+				1 => Mask::Radial {
+					center:    [W / 2.0, H / 2.0],
+					radius:    [W / 2.0, H / 2.0],
+					stops:     vec![(0.0, 0.9), (1.0, 0.1)],
+					repeating: true,
+				},
+				_ => Mask::Conic {
+					center:    [W / 2.0, H / 2.0],
+					angle:     0.3,
+					stops:     vec![(0.0, 0.2), (0.5, 0.9), (1.0, 0.2)],
+					repeating: false,
+				},
 			});
 		}),
 		case("gfx_composite.mask_stops", LAYERS, false, |i, l| {
-			let stops: Vec<(f32, f32)> = (0..12).map(|s| (s as f32 / 11.0, if s % 2 == 0 { 0.9 } else { 0.3 })).collect();
+			let stops: Vec<(f32, f32)> = (0..12)
+				.map(|s| (s as f32 / 11.0, if s % 2 == 0 { 0.9 } else { 0.3 }))
+				.collect();
 			l.mask = Some(if i % 2 == 0 {
 				Mask::Linear { start: [0.0, 0.0], end: [W, 0.0], stops, repeating: false }
 			} else {
-				Mask::Radial { center: [W / 2.0, H / 2.0], radius: [W / 2.0, H / 2.0], stops, repeating: false }
+				Mask::Radial {
+					center: [W / 2.0, H / 2.0],
+					radius: [W / 2.0, H / 2.0],
+					stops,
+					repeating: false,
+				}
 			});
 		}),
-		case("gfx_composite.msaa", 12, true, rotate).options(RenderOptions { msaa: 4, ..RenderOptions::default() }),
+		case("gfx_composite.msaa", 12, true, rotate)
+			.options(RenderOptions { msaa: 4, ..RenderOptions::default() }),
 		case("gfx_composite.blend", LAYERS, false, |i, l| {
 			l.blend = match i % 3 {
 				0 => BlendMode::Multiply,
@@ -78,8 +106,16 @@ pub fn cases() -> Vec<Case> {
 		case("gfx_composite.backdrop_shape", 12, false, |i, l| {
 			let o = 6.0 * i as f32;
 			let shapes = [
-				Shape { rect: Rect::new(o, o, W * 0.6, H * 0.6), radii: Radii::all(60.0), exponent: 4.0 },
-				Shape { rect: Rect::new(W * 0.35 - o, H * 0.35, W * 0.6, H * 0.6), radii: Radii::all(80.0), exponent: 2.0 },
+				Shape {
+					rect:     Rect::new(o, o, W * 0.6, H * 0.6),
+					radii:    Radii::all(60.0),
+					exponent: 4.0,
+				},
+				Shape {
+					rect:     Rect::new(W * 0.35 - o, H * 0.35, W * 0.6, H * 0.6),
+					radii:    Radii::all(80.0),
+					exponent: 2.0,
+				},
 			];
 			l.backdrop = vec![Filter::Brightness(0.97)];
 			l.shape = Some(ShapeSet::new(shapes, 20.0));

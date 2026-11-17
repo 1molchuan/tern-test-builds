@@ -1,8 +1,8 @@
 //! GPU paint and filter passes behind the native effects.
 //!
-//! Paint kinds include color fields, flux and perimeter gradients; spatial filters
-//! include analytic lens, ripple, variable blur, snapshot warp, and dissolve.
-//! They use gfx's registries ([`gfx::register_paint`],
+//! Paint kinds include color fields, flux and perimeter gradients; spatial
+//! filters include analytic lens, ripple, variable blur, snapshot warp, and
+//! dissolve. They use gfx's registries ([`gfx::register_paint`],
 //! [`gfx::register_filter`]).
 //!
 //! Geometry is in
@@ -16,10 +16,10 @@ mod flux;
 mod perimeter;
 
 pub use field::{ColorAnchor, ColorField, MAX_FIELD_ANCHORS, color_field};
-pub use flux::{FluxPaint, flux};
 pub use filters::{
 	AnalyticLens, Ripple, analytic_lens, dissolve, ripple, snapshot_warp, variable_blur,
 };
+pub use flux::{FluxPaint, flux};
 pub use perimeter::{Perimeter, perimeter};
 use stencil_ui::gfx;
 

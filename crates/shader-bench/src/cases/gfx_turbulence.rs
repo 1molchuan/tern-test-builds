@@ -79,9 +79,7 @@ fn params(octaves: u32, flags: u32, freq: f32, stitch: bool) -> Params {
 	for g in &mut gradients {
 		*g = rng.next();
 	}
-	let matrix = [
-		0.3, 0.6, 0.1, 0.0, 0.2, 0.5, 0.3, 0.0, 0.1, 0.2, 0.7, 0.0, 0.0, 0.0, 0.0, 1.0,
-	];
+	let matrix = [0.3, 0.6, 0.1, 0.0, 0.2, 0.5, 0.3, 0.0, 0.1, 0.2, 0.7, 0.0, 0.0, 0.0, 0.0, 1.0];
 	let stitch_size = if stitch { [37.0, 23.0] } else { [0.0, 0.0] };
 	Params {
 		offset: [13.0, 7.0],
@@ -169,7 +167,11 @@ impl Noise {
 		});
 		let target = device.create_texture(&wgpu::TextureDescriptor {
 			label:           Some("turbulence"),
-			size:            wgpu::Extent3d { width: SIZE[0], height: SIZE[1], depth_or_array_layers: 1 },
+			size:            wgpu::Extent3d {
+				width:                 SIZE[0],
+				height:                SIZE[1],
+				depth_or_array_layers: 1,
+			},
 			mip_level_count: 1,
 			sample_count:    1,
 			dimension:       wgpu::TextureDimension::D2,

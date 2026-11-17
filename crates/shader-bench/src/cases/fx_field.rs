@@ -27,7 +27,10 @@ fn field(n: u32, r: f32) -> Scene {
 			let (c, w) = (i % cols, i / cols);
 			let t = i as f32 / n as f32;
 			gpu::ColorAnchor {
-				position:  [(c as f32 + 0.5) * 1280.0 / cols as f32, (w as f32 + 0.5) * 800.0 / rows as f32],
+				position:  [
+					(c as f32 + 0.5) * 1280.0 / cols as f32,
+					(w as f32 + 0.5) * 800.0 / rows as f32,
+				],
 				radius:    r,
 				color:     Rgba::new(t, 1.0 - t, 0.5 + 0.5 * t, 0.6 + 0.4 * t),
 				amplitude: [30.0, 20.0],

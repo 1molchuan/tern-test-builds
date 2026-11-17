@@ -90,7 +90,15 @@ fn lens() -> Scene {
 	stripes(&mut scene, 64);
 	let set = two_bands();
 	let mut out = Vec::new();
-	analytic_lens(AnalyticLens { shape: set.clone(), strength: [6.0, 10.0, 14.0], band: 40.0, pre_blur: 0.0 }, &mut out);
+	analytic_lens(
+		AnalyticLens {
+			shape:    set.clone(),
+			strength: [6.0, 10.0, 14.0],
+			band:     40.0,
+			pre_blur: 0.0,
+		},
+		&mut out,
+	);
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 1280.0, 800.0));
 	layer.shape = Some(set);
 	layer.backdrop = out;

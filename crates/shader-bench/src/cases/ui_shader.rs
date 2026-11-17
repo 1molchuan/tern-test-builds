@@ -34,13 +34,25 @@ pub fn cases() -> Vec<Case> {
 		Case::raw("ui_shader.frame", |gpu| Eclipse::new(gpu, [2560, 1600], ALL)),
 		Case::raw("ui_shader.frame_4k", |gpu| Eclipse::new(gpu, [3840, 2160], ALL)),
 		Case::raw("ui_shader.field", |gpu| {
-			Eclipse::new(gpu, [3840, 2160], Draws { field: true, particles: false, grade: false })
+			Eclipse::new(gpu, [3840, 2160], Draws {
+				field:     true,
+				particles: false,
+				grade:     false,
+			})
 		}),
 		Case::raw("ui_shader.particles", |gpu| {
-			Eclipse::new(gpu, [3840, 2160], Draws { field: false, particles: true, grade: false })
+			Eclipse::new(gpu, [3840, 2160], Draws {
+				field:     false,
+				particles: true,
+				grade:     false,
+			})
 		}),
 		Case::raw("ui_shader.grade", |gpu| {
-			Eclipse::new(gpu, [3840, 2160], Draws { field: false, particles: false, grade: true })
+			Eclipse::new(gpu, [3840, 2160], Draws {
+				field:     false,
+				particles: false,
+				grade:     true,
+			})
 		}),
 	]
 }
@@ -76,7 +88,8 @@ impl Eclipse {
 			usage:              wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
 			mapped_at_creation: false,
 		});
-		gpu.queue.write_buffer(&buffer, 0, bytemuck::cast_slice(&data));
+		gpu.queue
+			.write_buffer(&buffer, 0, bytemuck::cast_slice(&data));
 		let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
 			label:   Some("ui eclipse scene"),
 			entries: &[wgpu::BindGroupLayoutEntry {
@@ -106,15 +119,15 @@ impl Eclipse {
 		});
 		let pipeline = |vertex: &str, fragment: &str, topology, blend| {
 			device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-				label:         Some("ui eclipse"),
-				layout:        Some(&pipeline_layout),
-				vertex:        wgpu::VertexState {
+				label:          Some("ui eclipse"),
+				layout:         Some(&pipeline_layout),
+				vertex:         wgpu::VertexState {
 					module:              &shader,
 					entry_point:         Some(vertex),
 					compilation_options: Default::default(),
 					buffers:             &[],
 				},
-				fragment:      Some(wgpu::FragmentState {
+				fragment:       Some(wgpu::FragmentState {
 					module:              &shader,
 					entry_point:         Some(fragment),
 					compilation_options: Default::default(),
@@ -124,14 +137,19 @@ impl Eclipse {
 						write_mask: wgpu::ColorWrites::ALL,
 					})],
 				}),
-				primitive:     wgpu::PrimitiveState { topology, ..Default::default() },
-				depth_stencil: None,
-				multisample:   wgpu::MultisampleState::default(),
+				primitive:      wgpu::PrimitiveState { topology, ..Default::default() },
+				depth_stencil:  None,
+				multisample:    wgpu::MultisampleState::default(),
 				multiview_mask: None,
-				cache:         None,
+				cache:          None,
 			})
 		};
-		let field = pipeline("fullscreen_vertex", "field_fragment", wgpu::PrimitiveTopology::TriangleList, None);
+		let field = pipeline(
+			"fullscreen_vertex",
+			"field_fragment",
+			wgpu::PrimitiveTopology::TriangleList,
+			None,
+		);
 		let particle = pipeline(
 			"particle_vertex",
 			"particle_fragment",
@@ -150,7 +168,9 @@ impl Eclipse {
 
 impl RawFrame for Eclipse {
 	fn encode(&mut self, _: &Gpu, encoder: &mut wgpu::CommandEncoder, stamps: &Stamps) {
-		let view = self.target.create_view(&wgpu::TextureViewDescriptor::default());
+		let view = self
+			.target
+			.create_view(&wgpu::TextureViewDescriptor::default());
 		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 			label:                    Some("ui eclipse"),
 			color_attachments:        &[Some(wgpu::RenderPassColorAttachment {
@@ -195,8 +215,11 @@ fn scene(width: f32, height: f32, time_frames: f32) -> ([f32; 36], u32) {
 	let legacy_r = 2500.0 * scale;
 	let legacy_top_x = legacy_cx + (legacy_r * legacy_r - legacy_cy * legacy_cy).sqrt();
 	let edge_dx = width - legacy_cx;
-	let legacy_right_y =
-		if legacy_r > edge_dx { legacy_cy - (legacy_r * legacy_r - edge_dx * edge_dx).sqrt() } else { f32::INFINITY };
+	let legacy_right_y = if legacy_r > edge_dx {
+		legacy_cy - (legacy_r * legacy_r - edge_dx * edge_dx).sqrt()
+	} else {
+		f32::INFINITY
+	};
 	let (p1x, p1y) = (legacy_top_x.min(width * 0.405), 0.0);
 	let (p2x, p2y) = (width, legacy_right_y.min(height * 0.585));
 	let (dx, dy) = (p2x - p1x, p2y - p1y);
@@ -208,12 +231,27 @@ fn scene(width: f32, height: f32, time_frames: f32) -> ([f32; 36], u32) {
 	let dust_depth = 500.0 * scale;
 	let (theta_min, theta_max) = visible_arc(width, height, center_x, center_y);
 	let glimmer_k = TAU * 2.2 / (theta_max - theta_min);
-	let particles = (0.10 * 0.25 * (theta_max - theta_min) * (radius - dust_depth * 0.5) * dust_depth * 0.25)
-		.round()
-		.min(MAX_PARTICLES);
+	let particles =
+		(0.10 * 0.25 * (theta_max - theta_min) * (radius - dust_depth * 0.5) * dust_depth * 0.25)
+			.round()
+			.min(MAX_PARTICLES);
 	let head = [
-		width, height, center_x, center_y, radius, scale, time_frames, 0.0, theta_min, theta_max, glimmer_k, dust_depth,
-		particles, 0.0, 0.0, 0.0,
+		width,
+		height,
+		center_x,
+		center_y,
+		radius,
+		scale,
+		time_frames,
+		0.0,
+		theta_min,
+		theta_max,
+		glimmer_k,
+		dust_depth,
+		particles,
+		0.0,
+		0.0,
+		0.0,
 	];
 	let mut data = [0.0_f32; 36];
 	data[..16].copy_from_slice(&head);
@@ -228,7 +266,12 @@ fn visible_arc(width: f32, height: f32, center_x: f32, center_y: f32) -> (f32, f
 	let mut theta_max = f32::NEG_INFINITY;
 	for step in 0..=32 {
 		let ratio = step as f32 / 32.0;
-		for (x, y) in [(width * ratio, 0.0), (width * ratio, height), (0.0, height * ratio), (width, height * ratio)] {
+		for (x, y) in [
+			(width * ratio, 0.0),
+			(width * ratio, height),
+			(0.0, height * ratio),
+			(width, height * ratio),
+		] {
 			let theta = (y - center_y).atan2(x - center_x);
 			theta_min = theta_min.min(theta);
 			theta_max = theta_max.max(theta);

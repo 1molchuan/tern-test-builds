@@ -56,10 +56,13 @@ fn install_patch() -> Arc<Vec<Swap>> {
 		return Arc::default();
 	};
 	let text = std::fs::read_to_string(&file).expect("read SHADER_BENCH_PATCH");
-	let list: Vec<serde_json::Value> = serde_json::from_str(&text).expect("SHADER_BENCH_PATCH is a JSON list");
-	let field = |v: &serde_json::Value, k: &str| v[k].as_str().expect("path, from and to strings").to_owned();
+	let list: Vec<serde_json::Value> =
+		serde_json::from_str(&text).expect("SHADER_BENCH_PATCH is a JSON list");
+	let field =
+		|v: &serde_json::Value, k: &str| v[k].as_str().expect("path, from and to strings").to_owned();
 	let swaps: Arc<Vec<Swap>> = Arc::new(
-		list.iter()
+		list
+			.iter()
 			.map(|v| Swap {
 				path: field(v, "path"),
 				from: field(v, "from"),
@@ -107,16 +110,17 @@ fn main() -> ExitCode {
 				println!("{}", case.name);
 			}
 			ExitCode::SUCCESS
-		}
+		},
 		Some("run") => run(&args[1..]),
 		Some("serve") => serve(&swaps),
 		Some("diff") if args.len() == 3 => diff(Path::new(&args[1]), Path::new(&args[2])),
 		_ => {
 			eprintln!(
-				"usage: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"
+				"usage: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | \
+				 serve | diff A B"
 			);
 			ExitCode::FAILURE
-		}
+		},
 	}
 }
 
@@ -133,7 +137,7 @@ fn run(args: &[String]) -> ExitCode {
 			other => {
 				eprintln!("unknown flag {other}");
 				return ExitCode::FAILURE;
-			}
+			},
 		}
 	}
 	let cases = checked_cases();
@@ -170,22 +174,38 @@ fn serve(swaps: &[Swap]) -> ExitCode {
 		let (cmd, arg) = line.split_once(' ').unwrap_or((&line, ""));
 		let reply = match cmd {
 			"setup" => {
-				runner = cases.iter().find(|c| c.name == arg).map(|c| Runner::new(&gpu, c));
-				if runner.is_some() { "ok".to_owned() } else { "missing".to_owned() }
-			}
-			"frame" => runner.as_mut().expect("setup first").frame(&gpu).to_string(),
+				runner = cases
+					.iter()
+					.find(|c| c.name == arg)
+					.map(|c| Runner::new(&gpu, c));
+				if runner.is_some() {
+					"ok".to_owned()
+				} else {
+					"missing".to_owned()
+				}
+			},
+			"frame" => runner
+				.as_mut()
+				.expect("setup first")
+				.frame(&gpu)
+				.to_string(),
 			"patched" => {
-				let hit: Vec<&str> =
-					swaps.iter().filter(|s| s.hit.load(Ordering::Relaxed)).map(|s| s.path.as_str()).collect();
+				let hit: Vec<&str> = swaps
+					.iter()
+					.filter(|s| s.hit.load(Ordering::Relaxed))
+					.map(|s| s.path.as_str())
+					.collect();
 				serde_json::to_string(&hit).expect("paths as JSON")
-			}
+			},
 			"dump" => {
 				save(&runner.as_mut().expect("setup first").capture(&gpu), Path::new(arg));
 				"ok".to_owned()
-			}
+			},
 			other => panic!("unknown command {other:?}"),
 		};
-		writeln!(out, "{reply}").and_then(|()| out.flush()).expect("answer");
+		writeln!(out, "{reply}")
+			.and_then(|()| out.flush())
+			.expect("answer");
 	}
 	ExitCode::SUCCESS
 }
@@ -196,7 +216,10 @@ fn checked_cases() -> Vec<Case> {
 	let mut names = BTreeSet::new();
 	for case in &cases {
 		let valid = !case.name.is_empty()
-			&& case.name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b));
+			&& case
+				.name
+				.bytes()
+				.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b));
 		assert!(valid, "case name {:?} is not [a-z0-9_.-]+", case.name);
 		assert!(names.insert(case.name.as_str()), "case {} defined twice", case.name);
 	}
@@ -235,7 +258,11 @@ fn diff(a: &Path, b: &Path) -> ExitCode {
 	entries.sort();
 	let mut same = true;
 	for path in entries {
-		let case = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+		let case = path
+			.file_stem()
+			.unwrap_or_default()
+			.to_string_lossy()
+			.into_owned();
 		let (Some(x), Some(y)) = (load(&path), load(&b.join(path.file_name().unwrap_or_default())))
 		else {
 			println!("{}", json!({ "case": case, "error": "missing or unreadable frame" }));
@@ -249,7 +276,12 @@ fn diff(a: &Path, b: &Path) -> ExitCode {
 		}
 		let (mut max, mut pixels) = (0u8, 0usize);
 		for (p, q) in x.bytes.chunks_exact(4).zip(y.bytes.chunks_exact(4)) {
-			let d = p.iter().zip(q).map(|(u, v)| u.abs_diff(*v)).max().unwrap_or(0);
+			let d = p
+				.iter()
+				.zip(q)
+				.map(|(u, v)| u.abs_diff(*v))
+				.max()
+				.unwrap_or(0);
 			if d > 0 {
 				pixels += 1;
 				max = max.max(d);
@@ -267,5 +299,9 @@ fn diff(a: &Path, b: &Path) -> ExitCode {
 			})
 		);
 	}
-	if same { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+	if same {
+		ExitCode::SUCCESS
+	} else {
+		ExitCode::FAILURE
+	}
 }
