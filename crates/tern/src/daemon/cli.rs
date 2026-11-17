@@ -261,10 +261,12 @@ what a verb found or did as JSON.",
 		"\
 `tern restart` restarts Tern as it is installed now: every window quits
 and opens again as Restart Tern does, its programs running on in the
-session daemon. When a build was installed over the one the daemon
-started from (an update, a reinstall), the daemon then becomes it in
-place and every program keeps running (on Windows it keeps its build).
-With no Tern running it does nothing.",
+session daemon. A window that hangs, still open 10 seconds later, is
+closed and counted apart (--json: relaunched, failed); start Tern to open
+it again. When a build was installed over the one the daemon started
+from (an update, a reinstall), the daemon then becomes it in place and
+every program keeps running (on Windows it keeps its build). With no
+Tern running it does nothing.",
 	),
 ];
 
@@ -1174,26 +1176,63 @@ fn restart(json: bool) -> Result<ExitCode, Fail> {
 			 palette first",
 		)));
 	}
-	let Restarted { windows, kept } = client.restart()?;
+	// An older daemon answers at once, with how many windows it told.
+	let counts = welcome.version >= wire::RELAUNCHED_LEVEL;
+	let Restarted { windows, failed, kept } = client.restart()?;
 	if kept.is_none() {
 		reconnect(&socket)?;
 	}
+	let told = windows.saturating_add(failed);
 	if json {
-		print_json(&serde_json::json!({ "running": true, "windows": windows, "kept": kept }))?;
+		let (relaunched, failed) = if counts {
+			(Some(windows), Some(failed))
+		} else {
+			(None, None)
+		};
+		print_json(&serde_json::json!({
+			"running": true,
+			"windows": told,
+			"relaunched": relaunched,
+			"failed": failed,
+			"kept": kept,
+		}))?;
 		return Ok(ExitCode::SUCCESS);
 	}
-	let windows = match windows {
-		0 => String::from("no window to restart"),
-		1 => String::from("restarting 1 window"),
-		n => format!("restarting {n} windows"),
+	let count = |n: u32| {
+		if n == 1 {
+			String::from("1 window")
+		} else {
+			format!("{n} windows")
+		}
 	};
-	let daemon = match kept {
+	let mut said = Vec::new();
+	if told == 0 {
+		said.push(String::from("no window to restart"));
+	} else if !counts {
+		said.push(format!("restarting {}", count(told)));
+	} else {
+		if windows > 0 {
+			said.push(format!("restarted {}", count(windows)));
+		}
+		if failed > 0 {
+			let (were, them) = if failed == 1 {
+				("was", "it")
+			} else {
+				("were", "them")
+			};
+			said.push(format!(
+				"{} didn't respond and {were} closed: start Tern to open {them} again",
+				count(failed)
+			));
+		}
+	}
+	said.push(match kept {
 		None => {
 			String::from("the session daemon runs the build installed now, every program kept running")
 		},
 		Some(why) => format!("the session daemon kept its build: {why}"),
-	};
-	out(&format!("{windows}; {daemon}"));
+	});
+	out(&said.join("; "));
 	Ok(ExitCode::SUCCESS)
 }
 

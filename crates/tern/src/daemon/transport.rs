@@ -535,6 +535,35 @@ pub(in crate::daemon) fn peer_pid(stream: &Stream) -> io::Result<u32> {
 	stream.server_pid()
 }
 
+/// The process at the other end of accepted connection `stream`: on the
+/// daemon's side, the window (a restart ends one that hangs).
+///
+/// # Errors
+/// When the system call fails, or the platform does not say.
+#[cfg(unix)]
+pub(in crate::daemon) fn client_pid(stream: &AsyncStream) -> io::Result<u32> {
+	peer_pid(stream)
+}
+
+/// The process at the other end of accepted connection `stream`: on the
+/// daemon's side, the window (a restart ends one that hangs).
+///
+/// # Errors
+/// When the system call fails.
+#[cfg(windows)]
+pub(in crate::daemon) fn client_pid(stream: &AsyncStream) -> io::Result<u32> {
+	use std::os::windows::io::AsRawHandle as _;
+
+	use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
+
+	let mut client = 0;
+	// SAFETY: a live pipe handle and an out-parameter.
+	if unsafe { GetNamedPipeClientProcessId(stream.as_raw_handle(), &raw mut client) } == 0 {
+		return Err(io::Error::last_os_error());
+	}
+	Ok(client)
+}
+
 /// The credentials of the process at the other end of `stream`.
 ///
 /// # Errors

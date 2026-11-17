@@ -378,6 +378,21 @@ fn hears_relaunch(window: &Client) {
 	});
 }
 
+/// `tern restart --json` against the daemon on `socket` while `window`
+/// (this process: one that stays would be ended) leaves when it hears the
+/// restart, as a window starting Tern again does; what it printed.
+fn restart_leaving(socket: &Path, window: Client) -> Value {
+	let restart = command(socket, &["restart", "--json"])
+		.stdout(Stdio::piped())
+		.spawn()
+		.expect("tern runs");
+	hears_relaunch(&window);
+	window.detach();
+	let output = restart.wait_with_output().expect("tern restart ends");
+	assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+	serde_json::from_slice(&output.stdout).expect("JSON")
+}
+
 #[test]
 fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own() {
 	let dir = tempfile::tempdir().expect("temp dir");
@@ -399,26 +414,22 @@ fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own
 	let running = eventually("the program runs", || Some(program()).filter(Value::is_u64));
 
 	// Nothing installed since: the window restarts, the daemon keeps its build.
-	let kept = json_of(&d.socket, &["restart", "--json"]);
+	let kept = restart_leaving(&d.socket, window);
 	assert_eq!(kept["windows"], 1, "{kept}");
+	assert_eq!(kept["relaunched"], 1, "{kept}");
+	assert_eq!(kept["failed"], 0, "{kept}");
 	assert!(kept["kept"].is_string(), "{kept}");
-	hears_relaunch(&window);
 
 	// Another build renamed into place, as an update or a reinstall does: the
 	// daemon waits for the window to leave, then becomes it in place.
+	let (window, _) = connect(&d.socket);
+	window.offer_relaunch();
 	let staged = dir.path().join("tern.new");
 	std::fs::copy(checkout::tern(), &staged).expect("stages");
 	std::fs::rename(&staged, &installed).expect("installs over it");
-	let restart = command(&d.socket, &["restart", "--json"])
-		.stdout(Stdio::piped())
-		.spawn()
-		.expect("tern runs");
-	hears_relaunch(&window);
-	window.detach();
-	let output = restart.wait_with_output().expect("tern restart ends");
-	assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-	let restarted: Value = serde_json::from_slice(&output.stdout).expect("JSON");
-	assert_eq!(restarted["windows"], 1, "{restarted}");
+	let restarted = restart_leaving(&d.socket, window);
+	assert_eq!(restarted["relaunched"], 1, "{restarted}");
+	assert_eq!(restarted["failed"], 0, "{restarted}");
 	assert_eq!(restarted["kept"], Value::Null, "{restarted}");
 	assert!(d.child.try_wait().expect("waits").is_none(), "the same process runs on");
 	assert_eq!(program(), running, "the program kept running");

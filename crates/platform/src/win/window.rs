@@ -1357,10 +1357,6 @@ impl Shared {
 		Drag::register(self);
 		self.taskbar.attach(hwnd);
 		system::attach(hwnd);
-		// Forwarded launches go to the first open window.
-		if WINDOWS.with_borrow(|windows| windows.first().is_some_and(|first| first.hwnd() == hwnd)) {
-			app_events::attach(hwnd);
-		}
 		self.measure();
 		tracing::info!(
 			width = self.size.get().width,
@@ -1374,6 +1370,12 @@ impl Shared {
 		self.attached.set(true);
 		self.with_client(|app, host| app.attached(host));
 		self.notify_resize();
+		// Forwarded launches go to the first open window, from once its app
+		// attached: launches forwarded meanwhile heard that this instance
+		// still starts, and wait for it.
+		if WINDOWS.with_borrow(|windows| windows.first().is_some_and(|first| first.hwnd() == hwnd)) {
+			app_events::attach(hwnd);
+		}
 	}
 
 	/// Whether the window is open: its app attached and not closed.

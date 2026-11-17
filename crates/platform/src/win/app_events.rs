@@ -28,12 +28,17 @@ pub fn attach(hwnd: HWND) {
 
 impl Shared {
 	/// [`WM_SECOND_INSTANCE`]: delivers each forwarded launch to the key
-	/// window, else this one, as [`Event::SecondInstance`].
+	/// window, else this one, as [`Event::SecondInstance`]; turns it down
+	/// while that window closes, so that its own process opens a window.
 	pub(super) fn second_instance(&self) {
 		let key = window::key_window();
 		let to = key.as_deref().unwrap_or(self);
-		for launch in instance::take() {
-			to.dispatch(Event::SecondInstance { args: launch.args, cwd: launch.cwd });
+		for pending in instance::take() {
+			if to.is_open()
+				&& let Some(launch) = pending.accept()
+			{
+				to.dispatch(Event::SecondInstance { args: launch.args, cwd: launch.cwd });
+			}
 		}
 	}
 }

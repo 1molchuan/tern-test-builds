@@ -125,7 +125,10 @@ pub(super) fn deliver_or_start(mtm: MainThreadMarker, event: Event) {
 
 /// Delivers the launches forwarded by later instances.
 fn forward_launches() {
-	for launch in instance::take() {
+	for launch in instance::take()
+		.into_iter()
+		.filter_map(instance::Pending::accept)
+	{
 		deliver(Event::SecondInstance { args: launch.args, cwd: launch.cwd });
 	}
 }

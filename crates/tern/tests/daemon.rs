@@ -1748,7 +1748,7 @@ fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 	let stale = eventually("the stand-in's hang-up", || match Client::connect_to(&socket) {
 		Err(error) => match ConnectError::from(error) {
 			ConnectError::Stale(stale) => Some(stale),
-			ConnectError::Failed(_) => None,
+			ConnectError::Silent | ConnectError::Failed(_) => None,
 		},
 		Ok(_) => panic!("the stand-in welcomed a window"),
 	});
@@ -1803,7 +1803,7 @@ fn replacer_in_a_stale_pane() {
 	let stale = eventually("the stale daemon's hang-up", || match Client::connect_to(&socket) {
 		Err(error) => match ConnectError::from(error) {
 			ConnectError::Stale(stale) => Some(stale),
-			ConnectError::Failed(_) => None,
+			ConnectError::Silent | ConnectError::Failed(_) => None,
 		},
 		Ok(_) => panic!("the stand-in welcomed a window"),
 	});

@@ -324,11 +324,11 @@ fn after_launch(what: Show) -> Show {
 /// its own; this one ends with its connection).
 fn update(client: &Client) {
 	match client.restart() {
-		Ok(Restarted { windows, kept: None }) => {
-			tracing::info!(windows, "the session daemon became the build installed now");
+		Ok(Restarted { windows, failed, kept: None }) => {
+			tracing::info!(windows, failed, "the session daemon became the build installed now");
 		},
-		Ok(Restarted { windows, kept: Some(why) }) => {
-			tracing::warn!(windows, why = %why, "the session daemon kept its build");
+		Ok(Restarted { windows, failed, kept: Some(why) }) => {
+			tracing::warn!(windows, failed, why = %why, "the session daemon kept its build");
 		},
 		Err(error) => tracing::warn!(error = %error, "cannot restart to update"),
 	}

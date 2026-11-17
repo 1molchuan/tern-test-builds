@@ -117,10 +117,12 @@
 //! [`Restart`](wire::Request::Restart) Tern: every local window that said
 //! it starts again when asked ([`Relaunches`](wire::Request::Relaunches))
 //! hears [`Relaunch`](wire::Reply::Relaunch) and quits as Restart Tern does,
-//! the Tern it starts attaching once it exited; and when the executable the
-//! daemon started from changed on disk since (an update, a reinstall), the
-//! daemon becomes that build in place as above once those windows left, or
-//! after [`wire::RESTART_WAIT`] all the same.
+//! the Tern it starts attaching once it exited. Once those windows left, or
+//! after [`wire::RESTART_WAIT`], the daemon ends the processes of those
+//! still there (they hang) and answers how many restarted and how many it
+//! ended; then, when the executable the daemon started from changed on
+//! disk since (an update, a reinstall), it becomes that build in place as
+//! above.
 //!
 //! # Tray
 //!

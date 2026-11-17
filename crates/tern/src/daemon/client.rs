@@ -138,8 +138,12 @@ pub enum Restart {
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Restarted {
-	/// How many windows were told to start again.
+	/// How many windows told to start again left to do so (from a daemon
+	/// before [`wire::RELAUNCHED_LEVEL`]: were told).
 	pub windows: u32,
+	/// How many windows told to start again hung, their processes ended
+	/// (always 0 from a daemon before [`wire::RELAUNCHED_LEVEL`]).
+	pub failed:  u32,
 	/// Why the daemon kept running its build; `None`: it became the build
 	/// installed in place, every program running on.
 	pub kept:    Option<String>,
@@ -3456,9 +3460,11 @@ impl Client {
 
 	/// Restarts Tern on this machine as it is installed now
 	/// ([`Request::Restart`], `tern restart`): the daemon's windows start
-	/// again, and the daemon becomes the build installed where it started
-	/// from when that changed. Returns once the daemon answered and, when
-	/// it hands itself over, once it did (this connection then closed).
+	/// again (those that hang are ended), and the daemon becomes the build
+	/// installed where it started from when that changed. Returns once the
+	/// daemon answered, after the windows left or [`wire::RESTART_WAIT`]
+	/// passed, and, when it hands itself over, once it did (this connection
+	/// then closed).
 	///
 	/// # Errors
 	/// When the daemon refuses, cannot hand itself over (saying why), does
@@ -3470,13 +3476,13 @@ impl Client {
 		let (tx, rx) = flume::unbounded();
 		self.shared.answers.lock().insert(id, tx);
 		self.shared.send(&Request::Restart { id });
-		let outcome = match rx.recv_timeout(QUERY) {
-			Ok(Reply::Restart { windows, kept: Some(why), .. }) => {
-				Ok(Restarted { windows, kept: Some(why) })
+		let outcome = match rx.recv_timeout(wire::RESTART_WAIT + QUERY) {
+			Ok(Reply::Restart { windows, failed, kept: Some(why), .. }) => {
+				Ok(Restarted { windows, failed, kept: Some(why) })
 			},
 			// The handover closes the connection; one that failed says why.
-			Ok(Reply::Restart { windows, kept: None, .. }) => match rx.recv_timeout(RESTART) {
-				Err(RecvTimeoutError::Disconnected) => Ok(Restarted { windows, kept: None }),
+			Ok(Reply::Restart { windows, failed, kept: None, .. }) => match rx.recv_timeout(RESTART) {
+				Err(RecvTimeoutError::Disconnected) => Ok(Restarted { windows, failed, kept: None }),
 				Ok(Reply::Error { error, .. }) => Err(io::Error::other(error)),
 				Ok(_) => Err(unexpected()),
 				Err(RecvTimeoutError::Timeout) => {

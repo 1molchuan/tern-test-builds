@@ -1321,10 +1321,14 @@ pub(super) fn open_file(
 const TYPED_FLAG: &str = "--typed";
 
 /// Hands this window launch to the Tern already running for this user's
-/// session daemon; whether one took it (this process then exits).
+/// session daemon; whether one took it, its main thread opening or raising
+/// a window for it (this process then exits).
 ///
 /// Else this process takes the launches that follow (`second_launch`), as
 /// does a restart's Tern once the Tern it replaces exited ([`take_over`]).
+/// A running Tern that does not take the launch (its last window gone, or
+/// no answer within seconds: it hangs) is left behind that way too
+/// (`stencil_platform::single_instance`).
 ///
 /// Windows and Linux start the executable for every launch (the Start menu,
 /// the taskbar, desktop launchers, a typed `tern`), so a launch while Tern

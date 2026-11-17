@@ -826,7 +826,7 @@ mod tests {
 	/// arrive on the receiver.
 	fn window(daemon: &mut Daemon, id: u64, identity: Option<Identity>) -> Receiver<Bytes> {
 		let (tx, rx) = flume::unbounded();
-		daemon.note(Note::Joined(id, tx));
+		daemon.note(Note::Joined(id, tx, None));
 		daemon.note(Note::Request(id, Request::Hello {
 			version:  wire::VERSION,
 			identity: None,

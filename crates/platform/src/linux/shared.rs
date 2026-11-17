@@ -577,9 +577,14 @@ impl Shared {
 						win.run_command(command);
 					}
 				},
+				// With no window left to show it, or the app quitting, a
+				// launch is turned down: its own process opens a window.
 				Message::SecondInstance => {
-					for launch in crate::instance::take() {
-						if let Some(win) = self.key_window() {
+					for pending in crate::instance::take() {
+						if !self.quitting.get()
+							&& let Some(win) = self.key_window()
+							&& let Some(launch) = pending.accept()
+						{
 							win.dispatch(Event::SecondInstance { args: launch.args, cwd: launch.cwd });
 						}
 					}

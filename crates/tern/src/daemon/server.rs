@@ -325,8 +325,9 @@ enum Note {
 	/// The machine keeper asks whether current omp panes wrote recently.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	Keepalive(Sender<super::keepalive::Decision>),
-	/// A window connected; frames for it go to this sender.
-	Joined(u64, Sender<Bytes>),
+	/// A window connected; frames for it go to this sender. Its process,
+	/// where the system says.
+	Joined(u64, Sender<Bytes>, Option<u32>),
 	/// A window sent a request.
 	Request(u64, Request),
 	/// A JSON script ([`json`]) said hello.
@@ -789,6 +790,9 @@ struct Client {
 	/// A local window that starts Tern again when a restart asks
 	/// ([`Request::Relaunches`]).
 	relaunches: bool,
+	/// The process at the other end, where the system says: a restart ends
+	/// it when the window hangs ([`restart`]).
+	pid:        Option<u32>,
 	/// The window key it shows or scripts (empty: the first window).
 	window:     String,
 	/// The next id of the block its welcome gave it, for what the daemon
@@ -1290,9 +1294,10 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 				},
 			};
 			let (frames, queue) = flume::unbounded::<Bytes>();
+			let pid = transport::client_pid(&stream).ok();
 			// While saving, keep answering and immediately hanging up until
 			// the claim goes, so clients do not take this daemon for gone early.
-			if !notes.send(Note::Joined(id, frames)) {
+			if !notes.send(Note::Joined(id, frames, pid)) {
 				continue;
 			}
 			let (mut reader, mut writer) = tokio::io::split(stream);
@@ -2782,7 +2787,7 @@ impl Daemon {
 	/// Applies one note from another thread.
 	fn note(&mut self, note: Note) {
 		match note {
-			Note::Joined(id, tx) => {
+			Note::Joined(id, tx, pid) => {
 				self.clients.insert(id, Client {
 					tx,
 					ready: false,
@@ -2811,6 +2816,7 @@ impl Daemon {
 					opens: false,
 					controls: false,
 					relaunches: false,
+					pid,
 					window: String::new(),
 					next_id: 0,
 					spent: false,
@@ -5759,7 +5765,7 @@ mod tests {
 	/// arrive on the receiver.
 	pub(super) fn join(daemon: &mut Daemon, id: u64) -> Receiver<Bytes> {
 		let (tx, rx) = flume::unbounded();
-		daemon.note(Note::Joined(id, tx));
+		daemon.note(Note::Joined(id, tx, None));
 		rx
 	}
 

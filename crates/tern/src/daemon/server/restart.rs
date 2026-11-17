@@ -3,13 +3,16 @@
 //!
 //! Every local window that starts Tern again when asked
 //! ([`Request::Relaunches`](super::Request::Relaunches)) hears
-//! [`Reply::Relaunch`]; then, when the executable this daemon started from
-//! changed on disk since (a build installed over it), the daemon becomes
-//! that build in place ([`Daemon::hand_over`]) once those windows left, so
-//! none of them sees its daemon go away: the Tern each starts attaches only
-//! after it exited. A window that lingers past [`RESTART_WAIT`] (its quit
-//! held up) does not hold the daemon back; it reconnects as after any
-//! upgrade.
+//! [`Reply::Relaunch`]. Once those windows left, or [`RESTART_WAIT`]
+//! passed, the command line hears how many left to start again and how
+//! many did not: a window still attached then hangs (its main thread, or
+//! its process's exit), and the daemon ends its process
+//! ([`Signal::Kill`]) rather than leave it running unseen, holding on to
+//! Tern's launches; Tern started again shows its windows. Then, when the
+//! executable this daemon started from changed on disk since (a build
+//! installed over it), the daemon becomes that build in place
+//! ([`Daemon::hand_over`]), so none of the windows sees its daemon go away:
+//! the Tern each starts attaches only after it exited.
 //!
 //! Stopping for the user ([`Request::Shutdown`](super::Request::Shutdown),
 //! see the [module docs](super::super#tray)) waits the same way: the
@@ -31,9 +34,11 @@ use std::{
 	time::SystemTime,
 };
 
+use stencil_sys::process::Signal;
+
 use super::{
 	ClientKind, Daemon, Reply, state,
-	wire::{RESTART_WAIT, Stop, TRAY_LEVEL},
+	wire::{RELAUNCHED_LEVEL, RESTART_WAIT, Stop, TRAY_LEVEL},
 };
 
 /// How long the daemon trusts its last look at its executable
@@ -54,15 +59,18 @@ pub(super) struct Restarting {
 
 /// What the daemon does once the windows it told to leave are gone.
 enum Then {
-	/// Becomes another build in place
-	/// ([`Request::Restart`](super::Request::Restart)).
-	HandOver {
+	/// Ends the windows that hang, answers, and becomes the build installed
+	/// in place, if any ([`Request::Restart`](super::Request::Restart)).
+	Restart {
 		/// The client that asked.
-		from: u64,
+		from:      u64,
 		/// Its question's id.
-		id:   u64,
-		/// The build to become.
-		exe:  String,
+		id:        u64,
+		/// It hears the answer then; else it heard it at once (a client
+		/// before [`RELAUNCHED_LEVEL`]).
+		answers:   bool,
+		/// The build to become, else why the daemon keeps its own.
+		installed: Result<String, String>,
 	},
 	/// Stops, its state saved ([`Request::Shutdown`](super::Request::Shutdown)).
 	Stop,
@@ -87,10 +95,13 @@ impl Restarting {
 
 impl Daemon {
 	/// Client `from`'s [`Request::Restart`](super::Request::Restart) `id`:
-	/// tells the windows, answers how many and whether the daemon follows,
-	/// and leaves a [`Restarting`] for [`Daemon::restart_due`] when it does.
-	/// Only a command line or the tray on this machine may, one restart at
-	/// a time and none while the daemon stops.
+	/// tells the windows and leaves a [`Restarting`] for
+	/// [`Daemon::restart_due`], which answers how many restarted and
+	/// whether the daemon follows (a client before [`RELAUNCHED_LEVEL`],
+	/// and any when a window told runs this daemon in its own process,
+	/// hears at once how many were told). Only a command line or the tray
+	/// on this machine may, one restart at a time and none while the daemon
+	/// stops.
 	pub(super) fn restart(&mut self, from: u64, id: u64) {
 		let may = self
 			.clients
@@ -98,7 +109,7 @@ impl Daemon {
 			.is_some_and(|c| matches!(c.kind, ClientKind::Cli | ClientKind::Tray));
 		let refused = match self.restarting.as_ref().map(|r| &r.then) {
 			_ if !may => Some("only a command line on this machine may restart Tern"),
-			Some(Then::HandOver { .. }) => Some("Tern is restarting already"),
+			Some(Then::Restart { .. }) => Some("Tern is restarting already"),
 			Some(Then::Stop) => Some("Tern is stopping"),
 			None => None,
 		};
@@ -117,16 +128,29 @@ impl Daemon {
 		}
 		let installed = self.installed();
 		tracing::info!(windows = windows.len(), kept = ?installed.as_ref().err(), "restarting Tern");
-		self.send(from, &Reply::Restart {
-			id,
-			windows: u32::try_from(windows.len()).unwrap_or(u32::MAX),
-			kept: installed.as_ref().err().cloned(),
-		});
-		if let Ok(exe) = installed {
-			let deadline = Instant::now() + RESTART_WAIT;
-			let then = Then::HandOver { from, id, exe };
-			self.restarting = Some(Restarting { windows, deadline, then });
+		// A window running this daemon in its own process (for its panes)
+		// takes the daemon along as it restarts: the asker hears at once, as
+		// one before the count does.
+		let own = Some(std::process::id());
+		let hosted = windows
+			.iter()
+			.any(|w| self.clients.get(w).is_some_and(|c| c.pid == own));
+		let answers = !hosted
+			&& self
+				.clients
+				.get(&from)
+				.is_some_and(|c| c.version >= RELAUNCHED_LEVEL);
+		if !answers {
+			self.send(from, &Reply::Restart {
+				id,
+				windows: count(windows.len()),
+				failed: 0,
+				kept: installed.as_ref().err().cloned(),
+			});
 		}
+		let deadline = Instant::now() + RESTART_WAIT;
+		let then = Then::Restart { from, id, answers, installed };
+		self.restarting = Some(Restarting { windows, deadline, then });
 	}
 
 	/// Client `from`'s [`Request::Shutdown`](super::Request::Shutdown) `id`,
@@ -191,7 +215,7 @@ impl Daemon {
 		let (programs, working) = self.running();
 		match self.restarting.as_ref().map(|r| &r.then) {
 			Some(Then::Stop) => return Stop::Stopping { programs, working },
-			Some(Then::HandOver { .. }) => {
+			Some(Then::Restart { .. }) => {
 				return Stop::Refused {
 					reason: String::from("Tern is restarting. Stop the sessions again once it is back."),
 				};
@@ -261,9 +285,11 @@ impl Daemon {
 	}
 
 	/// Does what the restart or stop under way waits for once it is due
-	/// ([`Restarting`]): hands the daemon over (back only when that failed:
-	/// the client that asked, and every window told to relaunch still
-	/// attached, hear why), or has the loop end as on a stop signal.
+	/// ([`Restarting`]): ends the windows told to restart that hang,
+	/// answers how many left and how many hung, and hands the daemon over
+	/// (back only when that failed: the client that asked, and every window
+	/// told to relaunch still attached, hear why), or has the loop end as on
+	/// a stop signal.
 	pub(super) fn restart_due(&mut self, now: Instant) {
 		let clients = &self.clients;
 		let Some(restarting) = self
@@ -273,7 +299,20 @@ impl Daemon {
 			return;
 		};
 		match restarting.then {
-			Then::HandOver { from, id, exe } => {
+			Then::Restart { from, id, answers, installed } => {
+				let hung = self.end_hung(&restarting.windows);
+				if answers {
+					// Its writer sends it while the handover saves the state.
+					self.send(from, &Reply::Restart {
+						id,
+						windows: count(restarting.windows.len() - hung),
+						failed: count(hung),
+						kept: installed.as_ref().err().cloned(),
+					});
+				}
+				let Ok(exe) = installed else {
+					return;
+				};
 				let error = self.hand_over(&exe);
 				tracing::warn!(error = %error, "cannot restart the daemon");
 				let failed = Reply::RestartFailed { error: error.clone() };
@@ -286,6 +325,30 @@ impl Daemon {
 			},
 			Then::Stop => self.stopping = true,
 		}
+	}
+
+	/// Ends the processes of `windows` still attached: told to start again,
+	/// they did not leave within [`RESTART_WAIT`], so their main thread or
+	/// their exit hangs. How many there were; one whose process the system
+	/// did not say, or that runs inside this daemon's, stays.
+	fn end_hung(&self, windows: &[u64]) -> usize {
+		let hung: Vec<_> = windows.iter().filter_map(|w| self.clients.get(w)).collect();
+		let mut pids: Vec<u32> = hung
+			.iter()
+			.filter_map(|c| c.pid)
+			.filter(|&pid| pid != std::process::id())
+			.collect();
+		pids.sort_unstable();
+		pids.dedup();
+		for pid in pids {
+			match stencil_sys::process::signal(pid, Signal::Kill) {
+				Ok(()) => tracing::warn!(pid, "ended a window process that did not restart"),
+				Err(error) => {
+					tracing::warn!(pid, error = %error, "cannot end a window process that hangs");
+				},
+			}
+		}
+		hung.len()
 	}
 
 	/// The windows of the daemon's own user attached now, by connection:
@@ -331,6 +394,11 @@ impl Daemon {
 	fn installed(&self) -> Result<String, String> {
 		Err(String::from("a daemon on Windows cannot upgrade in place"))
 	}
+}
+
+/// A count of windows as the wire carries it.
+fn count(windows: usize) -> u32 {
+	u32::try_from(windows).unwrap_or(u32::MAX)
 }
 
 /// The executable a `tern daemon` process started from, as it was on disk
@@ -746,7 +814,7 @@ mod tests {
 		std::fs::write(&staged, b"new build").expect("write");
 		std::fs::rename(&staged, &path).expect("rename");
 		daemon.note(Note::Request(2, Request::Restart { id: 1 }));
-		assert_eq!(heard(&script), [Reply::Restart { id: 1, windows: 1, kept: None }]);
+		assert!(heard(&script).is_empty(), "it answers once the window left");
 		assert_eq!(heard(&window), [Reply::Relaunch]);
 
 		// The windows it told start Tern again, which would start the
@@ -880,20 +948,27 @@ mod tests {
 		assert!(matches!(&heard(&relaunching)[..], [Reply::Error { id: 7, .. }]));
 
 		// In process the daemon has nothing to become: the windows restart
-		// alone.
+		// alone, and the command line hears once the window left.
 		daemon.note(Note::Request(4, Request::Restart { id: 8 }));
 		assert_eq!(heard(&relaunching), [Reply::Relaunch]);
 		assert!(heard(&staying).is_empty(), "it never said it relaunches");
 		assert!(heard(&network).is_empty(), "another machine's window");
+		daemon.note(Note::Request(4, Request::Restart { id: 9 }));
+		assert!(matches!(&heard(&cli)[..], [Reply::Error { id: 9, .. }]), "one at a time");
+		daemon.restart_due(Instant::now());
+		assert!(heard(&cli).is_empty(), "the window is still there");
+		daemon.note(Note::Gone(1));
+		daemon.restart_due(Instant::now());
 		let kept = Some(String::from("this daemon runs inside another program"));
-		assert_eq!(heard(&cli), [Reply::Restart { id: 8, windows: 1, kept }]);
+		assert_eq!(heard(&cli), [Reply::Restart { id: 8, windows: 1, failed: 0, kept }]);
 		assert!(daemon.restarting.is_none());
 
-		// A build installed over the one it started from: it hands over once
-		// the window it told left (in process the handover fails, and the
-		// command line hears why).
+		// A build installed over the one it started from: it answers and
+		// hands over once the window it told left (in process the handover
+		// fails, and the command line hears why).
 		#[cfg(unix)]
 		{
+			let relaunching = client(&mut daemon, 5, ClientKind::Window, None, true);
 			let dir = tempfile::tempdir().expect("temp dir");
 			let path = dir.path().join("tern");
 			std::fs::write(&path, b"old build").expect("write");
@@ -901,18 +976,55 @@ mod tests {
 			let staged = dir.path().join("tern.new");
 			std::fs::write(&staged, b"new build").expect("write");
 			std::fs::rename(&staged, &path).expect("rename");
-			daemon.note(Note::Request(4, Request::Restart { id: 9 }));
-			heard(&relaunching);
-			assert_eq!(heard(&cli), [Reply::Restart { id: 9, windows: 1, kept: None }]);
 			daemon.note(Note::Request(4, Request::Restart { id: 10 }));
-			assert!(matches!(&heard(&cli)[..], [Reply::Error { id: 10, .. }]), "one at a time");
+			assert_eq!(heard(&relaunching), [Reply::Relaunch]);
 			daemon.restart_due(Instant::now());
 			assert!(heard(&cli).is_empty(), "the window is still there");
-			daemon.note(Note::Gone(1));
+			daemon.note(Note::Gone(5));
 			daemon.restart_due(Instant::now());
-			assert!(matches!(&heard(&cli)[..], [Reply::Error { id: 9, .. }]));
+			let replies = heard(&cli);
+			assert!(
+				matches!(&replies[..], [
+					Reply::Restart { id: 10, windows: 1, failed: 0, kept: None },
+					Reply::Error { id: 10, .. }
+				]),
+				"{replies:?}"
+			);
 			assert!(daemon.restarting.is_none());
 		}
+	}
+
+	/// A window told to restart that is still there once the wait passed
+	/// hangs: the daemon ends its process and counts it apart from those
+	/// that left to start again.
+	#[test]
+	#[cfg(unix)]
+	fn a_restart_ends_and_counts_apart_a_window_that_does_not_leave() {
+		use std::os::unix::process::ExitStatusExt as _;
+
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let leaving = client(&mut daemon, 1, ClientKind::Window, None, true);
+		let hung = client(&mut daemon, 2, ClientKind::Window, None, true);
+		let cli = client(&mut daemon, 3, ClientKind::Cli, None, false);
+		// The hung window's process.
+		let mut stuck = std::process::Command::new("sleep")
+			.arg("600")
+			.spawn()
+			.expect("sleep starts");
+		daemon.clients.get_mut(&2).expect("window 2").pid = Some(stuck.id());
+		daemon.note(Note::Request(3, Request::Restart { id: 4 }));
+		assert_eq!(heard(&leaving), [Reply::Relaunch]);
+		assert_eq!(heard(&hung), [Reply::Relaunch]);
+		daemon.note(Note::Gone(1));
+		daemon.restart_due(Instant::now());
+		assert!(heard(&cli).is_empty(), "window 2 still has time");
+		daemon.restart_due(Instant::now() + RESTART_WAIT);
+		let kept = Some(String::from("this daemon runs inside another program"));
+		assert_eq!(heard(&cli), [Reply::Restart { id: 4, windows: 1, failed: 1, kept }]);
+		assert!(daemon.restarting.is_none());
+		let status = stuck.wait().expect("its status");
+		assert_eq!(status.signal(), Some(libc::SIGKILL), "its process was ended: {status:?}");
 	}
 
 	#[test]
@@ -925,7 +1037,12 @@ mod tests {
 		daemon.restarting = Some(Restarting {
 			windows:  vec![1, 2],
 			deadline: now,
-			then:     Then::HandOver { from: 4, id: 9, exe: String::from("tern") },
+			then:     Then::Restart {
+				from:      4,
+				id:        9,
+				answers:   false,
+				installed: Ok(String::from("tern")),
+			},
 		});
 		daemon.restart_due(now);
 		let error = String::from("this daemon runs inside another program");

@@ -28,6 +28,8 @@ versions (`src/changelog.rs`).
 - The pane drag grip no longer covers the first line of terminal text: it's a slim bar on the pane's top edge that grows into the handle when you point at it
 - The Git panel shows your keyboard's shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+B on Linux and Windows) instead of macOS ones, and follows your key bindings
 - An auto-hidden vertical tab column made wider by a plugin no longer hides while the pointer is still on it
+- Launching Tern no longer does nothing when the running Tern stopped responding or lost its window: the launch opens a window of its own (Linux and Windows)
+- `tern restart` closes a Tern window that stopped responding instead of counting it as restarted, and says so
 
 #### Browser blocks
 

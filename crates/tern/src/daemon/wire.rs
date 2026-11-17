@@ -142,13 +142,16 @@ use crate::{
 /// 57: the daemon asked for and reported its own macOS privacy permissions
 /// (`Request.Permissions`, `Reply.Permissions`), retired since: on macOS it
 /// runs as Tern, which holds the window's permissions.
+/// 58: a restart answers once its windows left or [`RESTART_WAIT`] passed,
+/// counting apart those that did not leave, whose processes it ends
+/// ([`Reply::Restart`]'s `failed`, [`RELAUNCHED_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 57;
+pub const VERSION: u32 = 58;
 
 /// The first level whose process sessions sample the machine's meters
 /// ([`super::procs::ProcsRequest::Vitals`]); an older daemon drops the
@@ -296,8 +299,14 @@ pub const RESTART_LEVEL: u32 = 39;
 /// failed ([`Reply::RestartFailed`]).
 pub const RESTART_FAILED_LEVEL: u32 = 45;
 
+/// The first level whose daemons answer [`Request::Restart`] once the
+/// windows told left or [`RESTART_WAIT`] passed, saying how many did not
+/// ([`Reply::Restart`]'s `failed`); they answer an older client at once.
+pub const RELAUNCHED_LEVEL: u32 = 58;
+
 /// How long a restarting daemon waits for the windows it told to leave
-/// before it hands itself over all the same ([`Request::Restart`]).
+/// before it ends the processes of those still there and goes on
+/// ([`Request::Restart`]).
 pub const RESTART_WAIT: Duration = Duration::from_secs(10);
 
 /// The first level whose daemons read stored files for a window's git
@@ -828,10 +837,12 @@ pub enum Request {
 	/// [`ClientKind::Cli`] client or the tray, [`RESTART_LEVEL`]): every
 	/// local window
 	/// that said [`Request::Relaunches`] hears [`Reply::Relaunch`], and
-	/// [`Reply::Restart`] answers `id` at once. When the daemon's
-	/// executable changed on disk since it started (the answer's `kept` is
-	/// `None`), the daemon becomes that build in place once those windows
-	/// left, as [`Request::Upgrade`] does: the connection closes, or
+	/// [`Reply::Restart`] answers `id` once those windows left or
+	/// [`RESTART_WAIT`] passed, the daemon having ended the processes of
+	/// those still there (at once to a client before [`RELAUNCHED_LEVEL`]).
+	/// When the daemon's executable changed on disk since it started (the
+	/// answer's `kept` is `None`), the daemon then becomes that build in
+	/// place, as [`Request::Upgrade`] does: the connection closes, or
 	/// [`Reply::Error`] answers `id` with why it could not.
 	Restart {
 		/// The question's id.
@@ -2085,10 +2096,15 @@ pub enum Reply {
 	Restart {
 		/// The request.
 		id:      u64,
-		/// How many windows were told to start again.
+		/// How many windows told to start again left to do so (before
+		/// [`RELAUNCHED_LEVEL`]: were told).
 		windows: u32,
+		/// How many windows told to start again were still there once
+		/// [`RESTART_WAIT`] passed: hung, their processes ended
+		/// ([`RELAUNCHED_LEVEL`]).
+		failed:  u32,
 		/// Why the daemon keeps running its build; `None`: it becomes the
-		/// build installed once those windows left.
+		/// build installed now.
 		kept:    Option<String>,
 	},
 	/// The restart a [`Reply::Relaunch`] announced failed, with why: the
@@ -3952,9 +3968,12 @@ impl From<&Reply> for pb::Reply {
 			Reply::RestartFailed { error } => {
 				Kind::RestartFailed(reply::RestartFailed { error: error.clone() })
 			},
-			Reply::Restart { id, windows, kept } => {
-				Kind::Restart(reply::Restart { id: *id, windows: *windows, kept: kept.clone() })
-			},
+			Reply::Restart { id, windows, failed, kept } => Kind::Restart(reply::Restart {
+				id:      *id,
+				windows: *windows,
+				failed:  *failed,
+				kept:    kept.clone(),
+			}),
 			Reply::Panes { epoch, panes } => {
 				Kind::Panes(reply::Panes { epoch: *epoch, panes: panes.clone() })
 			},
@@ -4100,7 +4119,9 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Control(m) => Self::Control { id: m.id, reply: m.reply },
 			Kind::Relaunch(_) => Self::Relaunch,
 			Kind::RestartFailed(m) => Self::RestartFailed { error: m.error },
-			Kind::Restart(m) => Self::Restart { id: m.id, windows: m.windows, kept: m.kept },
+			Kind::Restart(m) => {
+				Self::Restart { id: m.id, windows: m.windows, failed: m.failed, kept: m.kept }
+			},
 			Kind::Panes(m) => Self::Panes { epoch: m.epoch, panes: m.panes },
 			Kind::HostSettings(m) => Self::HostSettings { settings: m.settings, error: m.error },
 			Kind::Attention(m) => Self::Attention(m.try_into()?),
@@ -5098,8 +5119,8 @@ mod tests {
 			Reply::ControlCall { call: 8, line: String::from("click #ü") },
 			Reply::Control { id: 4, reply: String::from("{\"ok\":false,\"error\":\"x\"}") },
 			Reply::Relaunch,
-			Reply::Restart { id: 5, windows: 2, kept: None },
-			Reply::Restart { id: 5, windows: 0, kept: Some(String::from("ü")) },
+			Reply::Restart { id: 5, windows: 2, failed: 1, kept: None },
+			Reply::Restart { id: 5, windows: 0, failed: 0, kept: Some(String::from("ü")) },
 			Reply::RestartFailed { error: String::from("cannot start ü") },
 			Reply::Shutdown { id: 6, outcome: Stop::Stopping { programs: 4, working: 2 } },
 			Reply::Shutdown { id: 6, outcome: Stop::Stopping { programs: 0, working: 0 } },

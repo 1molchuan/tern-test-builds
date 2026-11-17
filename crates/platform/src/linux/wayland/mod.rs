@@ -515,9 +515,11 @@ pub fn run(options: &WindowOptions, app: Box<dyn App>) -> ! {
 	if let Err(err) = queue.roundtrip(&mut state) {
 		fail(&format!("Wayland roundtrip failed: {err}"));
 	}
+	shared.server.open(&shared, options, app);
+	// Launches forwarded while the first window opened heard that this
+	// instance still starts; they wait for it.
 	let waker = std::sync::Arc::clone(&shared.waker);
 	crate::instance::set_waker(Box::new(move || waker.send(Message::SecondInstance)));
-	shared.server.open(&shared, options, app);
 	loop {
 		let span = tracing::trace_span!("dispatch").entered();
 		dispatch(&mut queue, &mut state);

@@ -598,11 +598,13 @@ message Request {
   message Controls {}
   // Restart Tern on this machine as it is installed now (from a CLI client,
   // level 39): every local window that said `Relaunches` hears
-  // `Reply.Relaunch`, and `Reply.Restart` answers at once. When the
-  // daemon's executable changed on disk since it started (the answer's
-  // `kept` unset), the daemon becomes that build in place once those
-  // windows left, as `Upgrade` does: the connection closes, or
-  // `Reply.Error` with `id` says why it could not.
+  // `Reply.Relaunch`, and `Reply.Restart` answers once those windows left
+  // or the wait passed, the daemon having ended the processes of those
+  // still there (at once to a client before level 58). When the daemon's
+  // executable changed on disk since it started (the answer's `kept`
+  // unset), the daemon then becomes that build in place, as `Upgrade`
+  // does: the connection closes, or `Reply.Error` with `id` says why it
+  // could not.
   message Restart {
     uint64 id = 1;
   }
@@ -1324,13 +1326,16 @@ message Reply {
   // Tern restarts (`Request.Restart`): quit and start again as installed,
   // as Restart Tern does.
   message Relaunch {}
-  // The answer to `Request.Restart`: how many windows were told to start
-  // again, and why the daemon keeps running its build (unset: it becomes
-  // the build installed once they left).
+  // The answer to `Request.Restart`: how many windows told to start again
+  // left to do so (before level 58: were told), how many were still there
+  // once the wait passed, their processes ended (level 58), and why the
+  // daemon keeps running its build (unset: it becomes the build installed
+  // now).
   message Restart {
     uint64 id = 1;
     uint32 windows = 2;
     optional string kept = 3;
+    uint32 failed = 4;
   }
   // The restart a `Relaunch` announced failed, with why: the window stays,
   // on the daemon running its build (level 45).

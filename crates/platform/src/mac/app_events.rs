@@ -100,7 +100,10 @@ fn forward_launches() {
 		return;
 	};
 	tracing::debug!("forwarded launch delivered");
-	for launch in instance::take() {
+	for launch in instance::take()
+		.into_iter()
+		.filter_map(instance::Pending::accept)
+	{
 		deliver(mtm, Event::SecondInstance { args: launch.args, cwd: launch.cwd });
 	}
 }
