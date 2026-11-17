@@ -424,14 +424,22 @@ html.tn-phone {
 			padding: 6px 10px 0;
 			box-shadow: none;
 		}
+		/* omp's Note in the footer too (no Add note in an answer): what no longer fits wraps to
+		   the end of a second line rather than off the sheet */
+		&:not(.ph-ask-noted) > .sf-row[data-role='omp.actions']:has(> [data-id$='actions/note']) {
+			flex-wrap: wrap;
+			justify-content: flex-end;
+			row-gap: 8px;
+		}
 		[data-role='omp.btn'] {
 			min-height: var(--tp-ctl);
 			padding: 0 16px;
 			border-radius: 999px;
 			font: 500 16px/1 var(--sans);
 		}
-		/* the note goes inside the chosen answer; Hide is Later, at the head's end */
-		[data-role='omp.btn'][data-id$='actions/note'] {
+		/* the note goes inside the chosen answer once its Add note is there (ask_phone.rs:
+		   `.ph-ask-noted`), else omp's Note stays; Hide is Later, at the head's end */
+		&.ph-ask-noted [data-role='omp.btn'][data-id$='actions/note'] {
 			display: none;
 		}
 		[data-role='omp.btn'].ph-later {
