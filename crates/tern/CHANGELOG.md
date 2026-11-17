@@ -25,6 +25,10 @@ versions (`src/changelog.rs`).
 - The Git panel shows your keyboard's shortcuts (Ctrl+Z, Ctrl+Y, Ctrl+B on Linux and Windows) instead of macOS ones, and follows your key bindings
 - An auto-hidden vertical tab column made wider by a plugin no longer hides while the pointer is still on it
 
+#### Browser blocks
+
+- A browser block whose page crashed reloads itself instead of staying frozen until you reload it
+
 #### macOS
 
 - Option+7 types `|` on German and other non-U.S. layouts (and Option+5, 6, 8 and 9 type brackets and braces) instead of switching tabs

@@ -124,7 +124,7 @@ use serde_json::Value as Json;
 use stencil_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, Key, NodeId, PaintCx, Painted, PointerButton, ScrollPhase,
-	SwipeDirection, SwipeKind, Ui,
+	SwipeDirection, SwipeKind, TimerId, Ui,
 	css::{Length, Property as P},
 	gfx, ui,
 };
@@ -137,6 +137,14 @@ const BLANK: &str = "New page";
 /// How long a thawed view keeps its still under the native view (ms): one
 /// 60 Hz refresh, so the still goes the frame after the page shows again.
 const RELEASE_MS: f64 = 1000.0 / 60.0;
+/// When a page is reloaded after its web process ended
+/// ([`WebEvent::Gone`]), ms after each end in a row: a process that keeps
+/// ending is left on its error after the last. Mirrors the file previews'
+/// schedule (`stencil_editor`'s `media/external.rs` `RETRIES`).
+const RETRIES: [f64; 3] = [2_000.0, 8_000.0, 30_000.0];
+/// How long a page must stay up after it loaded (ms) for its next end to
+/// count as the first in a row again.
+const RETRY_RESET_MS: f64 = 60_000.0;
 /// How long a covered page keeps showing while its still is on the way
 /// ([`BrowserView::cover`], ms): past it the card shows until one arrives.
 const COVER_WAIT_MS: f64 = 150.0;
@@ -582,6 +590,12 @@ pub struct BrowserView {
 	fingers:   bool,
 	/// The page shown.
 	page:      Page,
+	/// Ends of the page's web process in a row ([`RETRIES`]).
+	crashes:   usize,
+	/// The pending reload after the page's web process ended.
+	retry:     Option<TimerId>,
+	/// When the page last finished loading (document time).
+	up_since:  Option<f64>,
 }
 
 /// Where covering a view's page is ([`BrowserView::cover`]).
@@ -777,6 +791,9 @@ impl BrowserView {
 			veil: Veil::Off,
 			fingers: false,
 			page,
+			crashes: 0,
+			retry: None,
+			up_since: None,
 		};
 		ui.set_native_hole(view.list, true);
 		ui.set_painted(view.snap, Still(view.page_el));
@@ -1116,6 +1133,7 @@ impl BrowserView {
 		};
 		set_text(ui, self.address, address);
 		let note = match (&page.error, page.loading) {
+			(Some(error), _) if self.retry.is_some() => format!("{error} Reloading…"),
 			(Some(error), _) => error.clone(),
 			(None, Some(_)) => String::from("Loading…"),
 			(None, None) => String::new(),
@@ -1200,6 +1218,12 @@ fn go<A: BrowserHost>(app: &mut A, id: u64, nav: Option<WebNav>) {
 			WebNav::Reload
 		}
 	});
+	if nav == WebNav::Reload
+		&& let Some(BrowserMut { ui, view }) = app.browser(id)
+		&& let Some(timer) = view.retry.take()
+	{
+		ui.cancel_timer(timer);
+	}
 	app.ui().web_nav(node, nav);
 }
 
@@ -1430,7 +1454,55 @@ fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
 			}
 			app.page_still(id);
 		},
+		WebEvent::Gone(_) => {
+			if let Some(BrowserMut { ui, view }) = app.browser(id) {
+				view.schedule_retry(ui);
+			}
+			app.page_event(id, event);
+		},
+		WebEvent::Progress(p) => {
+			if let Some(BrowserMut { ui, view }) = app.browser(id) {
+				if *p >= 1.0 {
+					view.up_since = Some(ui.now);
+				} else if let Some(timer) = view.retry.take() {
+					// A load started: the pending reload is moot.
+					ui.cancel_timer(timer);
+				}
+			}
+			app.page_event(id, event);
+		},
 		other => app.page_event(id, other),
+	}
+}
+
+impl BrowserView {
+	/// Reloads the page after its web process ended (a crash, the engine's
+	/// host restarting), unless it ended [`RETRIES`] times in a row; a page
+	/// that stayed up [`RETRY_RESET_MS`] since it loaded starts the count
+	/// again. The card says it reloads meanwhile.
+	fn schedule_retry<A: BrowserHost>(&mut self, ui: &mut Ui<A>) {
+		if self
+			.up_since
+			.take()
+			.is_some_and(|at| ui.now - at >= RETRY_RESET_MS)
+		{
+			self.crashes = 0;
+		}
+		if let Some(timer) = self.retry.take() {
+			ui.cancel_timer(timer);
+		}
+		let Some(&ms) = RETRIES.get(self.crashes) else {
+			return;
+		};
+		self.crashes += 1;
+		let id = self.id;
+		self.retry = Some(ui.after(ms, move |app: &mut A| {
+			if let Some(BrowserMut { ui, view }) = app.browser(id)
+				&& view.retry.take().is_some()
+			{
+				ui.web_nav(view.page_el, WebNav::Reload);
+			}
+		}));
 	}
 }
 
