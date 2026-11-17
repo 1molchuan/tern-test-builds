@@ -438,6 +438,21 @@ pub fn is_installed() -> bool {
 	installed(LIBRARY).is_some()
 }
 
+/// The file of a Windows engine's directory that lists, one a line, the
+/// features its build has that earlier ones lack.
+#[cfg(windows)]
+const FEATURES: &str = "FEATURES";
+
+/// Whether the user's engine ([`installed`]) plays video and audio: its
+/// [`FEATURES`] list `media` (Windows builds before Media Foundation's player
+/// have no list).
+#[cfg(windows)]
+pub fn plays_media() -> bool {
+	installed(FEATURES)
+		.and_then(|dir| std::fs::read_to_string(dir.join(FEATURES)).ok())
+		.is_some_and(|features| features.lines().any(|feature| feature.trim() == "media"))
+}
+
 /// Opens WPE WebKit: the user's own ([`installed`]), else on Linux the
 /// system's.
 fn open() -> Result<Library, String> {

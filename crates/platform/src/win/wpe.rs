@@ -14,8 +14,9 @@
 //! windows) and its library loads, else `WebView2`'s. A failed page opens
 //! again there, or its view moves to `WebView2` ([`Views::recover`]); new
 //! ones start there ([`current`]). With `STENCIL_WEBKIT=wpe` the engine
-//! runs in this process. Its Windows build plays no video or audio, so a
-//! page that does is `WebView2`'s while that is installed ([`draws`]).
+//! runs in this process. A page that plays video or audio is `WebView2`'s
+//! while that is installed, unless the engine lists `media` among its
+//! features (builds with Media Foundation's player; [`draws`]).
 //!
 //! A page renders in its web process, which draws into its page window
 //! where it can and else hands each frame over as shared memory. The page
@@ -172,11 +173,13 @@ pub fn enabled() -> bool {
 }
 
 /// Whether this process draws a new web view whose page needs `needs` with
-/// WPE WebKit ([`enabled`]): not one playing video or audio, which the
-/// engine built for Windows cannot (it has no media backend), while
+/// WPE WebKit ([`enabled`]): not one playing video or audio while the
+/// engine cannot (as the app started, [`webengine::wpe::plays_media`]) and
 /// `WebView2` is installed to play it ([`super::webview::installed`]).
 pub fn draws(needs: WebNeeds) -> bool {
-	enabled() && (needs != WebNeeds::Media || !super::webview::installed())
+	/// The installed engine plays video and audio.
+	static PLAYS_MEDIA: LazyLock<bool> = LazyLock::new(webengine::wpe::plays_media);
+	enabled() && (needs != WebNeeds::Media || *PLAYS_MEDIA || !super::webview::installed())
 }
 
 /// Whether the engine [`enabled`] loads pages through a [`WebProxy`]: the

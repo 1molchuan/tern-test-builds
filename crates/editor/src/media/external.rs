@@ -6,8 +6,8 @@
 //! beside it is readable to the page), and `WebView2` on Windows serves the
 //! file from a private origin that answers for that one file only; the engines'
 //! built-in PDF viewer and media controls do the rest. Video and audio ask for
-//! an engine that plays them ([`WebNeeds::Media`]): on Windows, where WPE
-//! WebKit's build plays none, they are `WebView2`'s.
+//! an engine that plays them ([`WebNeeds::Media`]): on Windows they are
+//! `WebView2`'s unless the installed WPE WebKit build plays media.
 //!
 //! Where there is no web view (Linux reports a failure, the web client and
 //! headless runs have no local file to hand over) or the engine cannot open

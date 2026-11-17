@@ -870,7 +870,7 @@ impl Host {
 	/// WebKit cannot serve (no engine loads, ABKit was given up) becomes a
 	/// `WebView2` one after all ([`recover_webview`](Self::recover_webview)).
 	/// A page that plays video or audio (`needs`) is `WebView2`'s while its
-	/// runtime is installed: the WPE WebKit build for Windows plays none
+	/// runtime is installed, unless the installed WPE WebKit build plays media
 	/// ([`wpe::draws`]).
 	#[cfg(feature = "webview")]
 	pub fn create_webview(
