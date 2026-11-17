@@ -37,6 +37,10 @@ versions (`src/changelog.rs`).
 
 - Canvas text exported as SVG looks the same in every app instead of showing in another font in GIMP or Quick Look
 
+#### Remote
+
+- `tern remote setup` and Set it up over SSH work for Mac hosts, reusing a Tern already in /Applications, instead of failing with "The archive has no tern/tern"
+
 #### macOS
 
 - Option+7 types `|` on German and other non-U.S. layouts (and Option+5, 6, 8 and 9 type brackets and braces) instead of switching tabs

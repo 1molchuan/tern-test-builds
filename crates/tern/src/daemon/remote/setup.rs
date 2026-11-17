@@ -21,9 +21,12 @@
 //!    override), which the host downloads with `curl` or `wget` and checks, or
 //!    else this machine downloads, checks and sends through `ssh`; unpacked
 //!    into `~/.local/share/tern/build` and linked as `~/.local/bin/tern`. Never
-//!    `sudo`. On Windows it goes where the installer puts Tern and the updater
-//!    keeps it, `%LOCALAPPDATA%\Programs\Tern`, an entry in use set aside as
-//!    `.<name>.old-<stamp>` as the updater does.
+//!    `sudo`. On macOS the zip's `Tern.app` (unzipped with `ditto`, which keeps
+//!    its signature) replaces `~/Applications/Tern.app` by a rename, and
+//!    `~/.local/bin/tern` links to its executable; later steps run the bundle's
+//!    `Contents/MacOS/tern`. On Windows it goes where the installer puts Tern
+//!    and the updater keeps it, `%LOCALAPPDATA%\Programs\Tern`, an entry in use
+//!    set aside as `.<name>.old-<stamp>` as the updater does.
 //! 4. **Service**: this device's key ([`crate::device`]) goes into
 //!    `~/.ssh/authorized_keys` once. Unless a Tern service already runs there,
 //!    `tern remote install --user` and systemd (lingering, so the service
@@ -118,7 +121,7 @@ const ARCHIVE_LIMIT: u64 = 1 << 30;
 
 /// The archive this machine sends, in the remote home until the install
 /// script moves it.
-const STAGED: &str = ".tern-setup.tar.gz";
+const STAGED: &str = ".tern-setup.archive";
 
 /// The install script's exit status when the host could not download the
 /// archive (this machine then sends it).
@@ -132,7 +135,8 @@ const USAGE: &str = "usage: tern remote setup [user@]HOST[:SSH-PORT]";
 /// (an old build opens a window instead) and has `tern remote host-key` and
 /// `tern remote install --user` (as root, `tern remote host-key --user` too:
 /// a Tern that serves root its own service); the first other one found is
-/// `@stale`.
+/// `@stale`. It looks on `PATH`, in `~/.local/bin`, `/usr/local/bin`, then
+/// (macOS) in `/Applications/Tern.app` and `~/Applications/Tern.app`.
 const INSPECT: &str = r#"set -u
 bounded() {
 	if command -v timeout >/dev/null 2>&1; then
@@ -171,7 +175,10 @@ main() {
 	echo "@user=$(id -un 2>/dev/null)"
 	seen=
 	stale=
-	for tern in "$(command -v tern 2>/dev/null)" "$HOME/.local/bin/tern" /usr/local/bin/tern; do
+	# macOS: also the app as its disk image installs it, then as setup does.
+	exe=Tern.app/Contents/MacOS/tern
+	for tern in "$(command -v tern 2>/dev/null)" "$HOME/.local/bin/tern" /usr/local/bin/tern \
+		"/Applications/$exe" "$HOME/Applications/$exe"; do
 		[ -n "$tern" ] && [ -x "$tern" ] || continue
 		case " $seen " in *" $tern "*) continue ;; esac
 		seen="$seen $tern"
@@ -249,28 +256,66 @@ main() {
 main </dev/null
 "#;
 
-/// Downloads `$url` (or takes the archive this machine sent), checks its
-/// SHA-256 `$sum`, unpacks it into `~/.local/share/tern/build` and links
-/// `~/.local/bin/tern`.
+/// Downloads `$url` (or takes the archive this machine sent) and checks its
+/// SHA-256 `$sum`. On Linux it unpacks the tarball's `tern/tern` into
+/// `~/.local/share/tern/build` and answers `~/.local/bin/tern`, linked to
+/// it; on macOS it unzips the zip's `Tern.app` with `ditto` (keeping its
+/// signature) beside `~/Applications/Tern.app`, renames it into place and
+/// answers its `Contents/MacOS/tern` (`~/.local/bin/tern` links to it too).
 const INSTALL: &str = r#"set -u
 fail() {
 	echo "@error=$1"
 	exit "${2:-1}"
 }
+linux() {
+	tar -xzf "$archive" -C "$work" || fail "Couldn't unpack the Tern tarball"
+	[ -x "$work/tern/tern" ] || fail "The archive has no executable tern/tern"
+	rm -rf "$dest/build.old"
+	if [ -e "$dest/build" ]; then
+		mv "$dest/build" "$dest/build.old" || fail "Couldn't move the old build aside"
+	fi
+	mv "$work/tern" "$dest/build" || fail "Couldn't move Tern into $dest/build"
+	rm -rf "$dest/build.old"
+	ln -sfn "$dest/build/tern" "$bin/tern" || fail "Couldn't link $bin/tern"
+	tern="$bin/tern"
+}
+macos() {
+	ditto -x -k "$archive" "$work" || fail "Couldn't unzip the Tern archive (ditto -x -k)"
+	exe=Tern.app/Contents/MacOS/tern
+	[ -x "$work/$exe" ] || fail "The archive has no executable $exe"
+	app="$dest/Tern.app"
+	old="$dest/.Tern.app.old-$$"
+	if [ -e "$app" ]; then
+		mv "$app" "$old" || fail "Couldn't move the old $app aside"
+	fi
+	if ! mv "$work/Tern.app" "$app"; then
+		[ -e "$old" ] && mv "$old" "$app"
+		fail "Couldn't move Tern.app into $dest"
+	fi
+	rm -rf "$old"
+	ln -sfn "$dest/$exe" "$bin/tern" || fail "Couldn't link $bin/tern"
+	tern="$dest/$exe"
+}
 main() {
-	data="$HOME/.local/share/tern"
+	os=$(uname -s)
+	if [ "$os" = Darwin ]; then
+		dest="$HOME/Applications"
+	else
+		dest="$HOME/.local/share/tern"
+	fi
 	bin="$HOME/.local/bin"
-	mkdir -p "$data" "$bin" || fail "Couldn't create $data and $bin"
-	work=$(mktemp -d "$data/.setup.XXXXXX") || fail "Couldn't create a folder in $data"
+	mkdir -p "$dest" "$bin" || fail "Couldn't create $dest and $bin"
+	# Unpacked beside where it goes: moving it into place is a rename.
+	work=$(mktemp -d "$dest/.tern-setup.XXXXXX") || fail "Couldn't create a folder in $dest"
 	trap 'rm -rf "$work"' EXIT
-	archive="$work/tern.tar.gz"
+	archive="$work/tern.archive"
 	if [ -n "$url" ]; then
 		case $fetch in
 		curl) curl -fsSL --retry 3 -o "$archive" "$url" ;;
 		*) wget -q -O "$archive" "$url" ;;
-		esac || fail "Couldn't download Tern" 3
+		esac || fail "Couldn't download Tern from $url" 3
 	else
-		mv "$HOME/.tern-setup.tar.gz" "$archive" || fail "The archive sent is missing"
+		mv "$HOME/.tern-setup.archive" "$archive" || fail "The archive sent is missing"
 	fi
 	case $hasher in
 	sha256sum) got=$(sha256sum "$archive") ;;
@@ -278,17 +323,13 @@ main() {
 	*) got=$sum ;;
 	esac
 	[ "${got%% *}" = "$sum" ] || fail "The downloaded Tern doesn't match its checksum"
-	tar -xzf "$archive" -C "$work" || fail "Couldn't unpack Tern"
-	[ -x "$work/tern/tern" ] || fail "The archive has no tern/tern"
-	rm -rf "$data/build.old"
-	if [ -e "$data/build" ]; then
-		mv "$data/build" "$data/build.old" || fail "Couldn't move the old build aside"
+	if [ "$os" = Darwin ]; then
+		macos
+	else
+		linux
 	fi
-	mv "$work/tern" "$data/build" || fail "Couldn't move Tern into $data/build"
-	rm -rf "$data/build.old"
-	ln -sfn "$data/build/tern" "$bin/tern" || fail "Couldn't link $bin/tern"
-	echo "@tern=$bin/tern"
-	echo "@version=$("$bin/tern" --version 2>/dev/null | head -n 1)"
+	echo "@tern=$tern"
+	echo "@version=$("$tern" --version 2>/dev/null | head -n 1)"
 }
 main </dev/null
 "#;
@@ -1184,8 +1225,9 @@ struct Report {
 	/// A `tern` there that will do.
 	tern:    Option<Tern>,
 	/// Where a `tern` too old (or broken) to use is, when no good one is:
-	/// left alone, a current one goes into `~/.local` (on Windows into
-	/// `%LOCALAPPDATA%\Programs\Tern`, replacing one there).
+	/// left alone, a current one goes into `~/.local` (on macOS into
+	/// `~/Applications/Tern.app`, on Windows into
+	/// `%LOCALAPPDATA%\Programs\Tern`, either replacing one there).
 	stale:   Option<String>,
 	/// A Tern service running there.
 	service: Running,
@@ -1704,6 +1746,10 @@ impl<'a> Ssh<'a> {
 				"{host}: {system}; the tern at {stale} is too old to set up with (a current one goes \
 				 into %LOCALAPPDATA%\\Programs\\Tern)"
 			))),
+			(None, Some(stale)) if report.os == "Darwin" => emit(SetupEvent::Note(format!(
+				"{host}: {system}; the tern at {stale} is too old to set up with (a current one goes \
+				 into ~/Applications/Tern.app, linked from ~/.local/bin/tern)"
+			))),
 			(None, Some(stale)) => emit(SetupEvent::Note(format!(
 				"{host}: {system}; the tern at {stale} is too old to set up with (it stays as it is; \
 				 a current one goes into ~/.local)"
@@ -1753,12 +1799,17 @@ impl<'a> Ssh<'a> {
 			)));
 		}
 		emit(SetupEvent::Note(format!("Downloading {label}…")));
-		let (archive, send) = if report.windows() {
-			("tern.zip", encoded(WIN_RECEIVE))
+		let send = if report.windows() {
+			encoded(WIN_RECEIVE)
 		} else {
-			("tern.tar.gz", format!("rm -f {STAGED}; cat > {STAGED}"))
+			format!("rm -f {STAGED}; cat > {STAGED}")
 		};
-		let archive = self.scratch.0.join(archive);
+		let name = if report.os == "Linux" {
+			"tern.tar.gz"
+		} else {
+			"tern.zip"
+		};
+		let archive = self.scratch.0.join(name);
 		download(&build, &archive, self.shared)?;
 		emit(SetupEvent::Note(format!("Sending it to {host}…")));
 		let mut file = File::open(&archive)
