@@ -826,8 +826,8 @@ pub struct Grid {
 	live:          bool,
 	/// The marks the live turn was last counted from (the pill's "turn N").
 	turns:         usize,
-	/// The view is a screen or more back from the live end (`.tv.far`):
-	/// a phone shows the back pill only from there.
+	/// The view is a screen or more back from the live end (`.far`): a
+	/// phone shows the back pill only from there.
 	far:           bool,
 	/// `.tv-grid`: the cells' box, moved by the rubber band.
 	body:          NodeId,
@@ -2333,8 +2333,22 @@ impl Grid {
 			inline.hide(ui);
 		}
 		ui.add_class(self.cursor, "gone");
-		ui.remove_class(self.root, "scrolled");
+		self.state_class(ui, "scrolled", false);
 		ui.remove_class(self.bar, "has");
+	}
+
+	/// Sets state class `class` (`scrolled`, `far`) on the root, where hosts
+	/// and scripts read it, and on the controls whose rules it styles (the
+	/// back pill, the prompt stepper). The rules read it off the control: a
+	/// rule reading it off the root has every element of the view checked
+	/// against it when it flips, 10 to 16 ms of a frame in a long chat on a
+	/// phone, as a flick passes the last screen or reaches the end.
+	fn state_class<A: 'static>(&self, ui: &mut Ui<A>, class: &str, on: bool) {
+		ui.toggle_class(self.root, class, on);
+		ui.toggle_class(self.pill, class, on);
+		if let Some(inline) = &self.inline {
+			ui.toggle_class(inline.step, class, on);
+		}
 	}
 
 	/// Measures the cell when the font size, the display's scale or the face
@@ -2735,7 +2749,7 @@ impl Grid {
 			screen.display_offset()
 		};
 		if up != self.up {
-			ui.toggle_class(self.root, "scrolled", up > 0);
+			self.state_class(ui, "scrolled", up > 0);
 			if up > 0 {
 				let lines = if up == 1 { "line" } else { "lines" };
 				ui.set_text(self.back, &format!("{up} {lines} below"));
@@ -2749,7 +2763,7 @@ impl Grid {
 				up >= usize::from(screen.rows())
 			};
 		if far != self.far {
-			ui.toggle_class(self.root, "far", far);
+			self.state_class(ui, "far", far);
 			self.far = far;
 		}
 		self.sync_turn(ui);

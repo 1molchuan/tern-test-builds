@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - A flick scrolls a terminal or a chat on every frame: on a 120 Hz screen it moved on every other one
+- Flicking away from the end of a long chat, or back to it, no longer skips frames
 
 ## 0.9.26
 
