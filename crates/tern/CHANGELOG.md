@@ -15,6 +15,10 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+#### Remote
+
+- When a remote host's key changes, the error names the host and its new fingerprint and gives the exact `tern remote trust` command to run on this device after checking it with `tern remote host-key` on the host
+
 #### iOS & Android
 
 - Bars, sheets and the chat composer are opaque on Android rather than frosted: blurring what scrolls under them cost frames once the phone was warm

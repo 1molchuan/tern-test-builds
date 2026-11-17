@@ -469,11 +469,11 @@ pub fn main() -> ExitCode {
 				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
 				 FILE] [--authorized-keys FILE] [--relay URL|none] [--relay-ca FILE]\n       tern \
 				 remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
-				 [--state-dir DIR]\n       tern remote update [HOST]\n       tern remote trust HOST \
-				 FINGERPRINT\n       tern remote setup [user@]HOST[:SSH-PORT]\n       tern remote \
-				 doctor [user@]HOST | --host [--state-dir DIR] [--access FILE] [--authorized-keys \
-				 FILE] [--port PORT] [--key SHA256:…]\n       tern remote hosts | discover\n       \
-				 tern remote forget ADDRESS"
+				 [--state-dir DIR]\n       tern remote update [HOST]\n       tern remote trust \
+				 HOST[:PORT] SHA256:…\n       tern remote setup [user@]HOST[:SSH-PORT]\n       tern \
+				 remote doctor [user@]HOST | --host [--state-dir DIR] [--access FILE] \
+				 [--authorized-keys FILE] [--port PORT] [--key SHA256:…]\n       tern remote hosts | \
+				 discover\n       tern remote forget ADDRESS"
 			);
 			#[cfg(not(windows))]
 			eprintln!(
@@ -481,7 +481,7 @@ pub fn main() -> ExitCode {
 				 FILE] [--authorized-keys FILE] [--relay URL|none] [--relay-ca FILE]\n       tern \
 				 remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
 				 [--prefix DIR] [--state-dir DIR] [--allow USER]...\n       tern remote update \
-				 [HOST]\n       tern remote trust HOST FINGERPRINT\n       tern remote setup \
+				 [HOST]\n       tern remote trust HOST[:PORT] SHA256:…\n       tern remote setup \
 				 [user@]HOST[:SSH-PORT]\n       tern remote doctor [user@]HOST | --host [--mode \
 				 system|user] [--state-dir DIR] [--access FILE] [--authorized-keys FILE] [--port \
 				 PORT] [--key SHA256:…] [--user NAME]\n       tern remote hosts | discover\n       \
@@ -589,12 +589,17 @@ fn forget_main(args: &[String]) -> ExitCode {
 	}
 }
 
-/// `tern remote trust HOST FINGERPRINT`: pins (or re-pins, after a
-/// deliberate host key change) a host's fingerprint.
+/// `tern remote trust HOST[:PORT] SHA256:…`, run on the connecting device:
+/// pins (or re-pins, after a deliberate host key change) a host's
+/// fingerprint as `tern remote host-key` prints it on the host.
 #[cfg(not(target_arch = "wasm32"))]
 fn trust_main(args: &[String]) -> ExitCode {
 	let [host, fingerprint] = args else {
-		eprintln!("usage: tern remote trust HOST FINGERPRINT");
+		eprintln!(
+			"usage: tern remote trust HOST[:PORT] SHA256:…\nRun on the device that connects: pins \
+			 the host's key, the SHA256: fingerprint `tern remote host-key` prints on the host \
+			 (`sudo tern remote host-key` for the system service)."
+		);
 		return ExitCode::from(2);
 	};
 	let spec = match host.parse::<HostSpec>() {

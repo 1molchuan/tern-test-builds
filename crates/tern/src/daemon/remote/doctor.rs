@@ -624,7 +624,9 @@ fn host_key_check(spec: &HostSpec, known: &KnownHosts, seen: Option<&str>) -> Ch
 		)
 		.fix(format!(
 			"if the host's key was replaced on purpose (rebuilt, or its state did not survive a \
-			 reboot), pin the new one: tern remote trust {authority} {seen}"
+			 reboot), check that {seen} is what `tern remote host-key` prints on the host (`sudo \
+			 tern remote host-key` for the system service), then run on this device: tern remote \
+			 trust {authority} {seen}"
 		)),
 		None if spec.endpoint_id().is_some() => {
 			Check::ok("host key", format!("{seen}: the endpoint id is the key"))
@@ -634,8 +636,9 @@ fn host_key_check(spec: &HostSpec, known: &KnownHosts, seen: Option<&str>) -> Ch
 				Check::ok("host key", format!("{seen}, vouched for by pinned endpoint id {id}"))
 			},
 			None => Check::warn("host key", format!("{seen} is not pinned yet")).fix(format!(
-				"compare it with the fingerprint `tern remote host-key` prints on the host (with sudo \
-				 for the system service), then: tern remote trust {authority} {seen}"
+				"check that it is what `tern remote host-key` prints on the host (`sudo tern remote \
+				 host-key` for the system service), then run on this device: tern remote trust \
+				 {authority} {seen}"
 			)),
 		},
 	}

@@ -1867,10 +1867,10 @@ fn wrong_keys_denied_users_and_changed_host_keys_are_refused() {
 		.expect("pin");
 	let opts = Options { known_hosts: forged, ..options(&dir, &dir.join("id_me")) };
 	match connect_with(&spec, &opts) {
-		Err(ConnectError::HostKeyMismatch { expected, got }) => {
+		Err(ConnectError::HostKeyMismatch { authority, expected, got }) => {
 			assert_eq!(
-				(expected.as_str(), got.as_str()),
-				("SHA256:somebodyelse", server.fingerprint.as_str())
+				(authority, expected.as_str(), got.as_str()),
+				(spec.authority(), "SHA256:somebodyelse", server.fingerprint.as_str())
 			);
 		},
 		other => panic!("a changed host key got {other:?}"),

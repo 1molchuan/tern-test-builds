@@ -119,10 +119,12 @@ pub enum ConnectError {
 	/// The host presented another key than the pinned one: possibly an
 	/// attack. Never retried.
 	HostKeyMismatch {
+		/// The authority (`host:port`) the key is pinned for.
+		authority: String,
 		/// The pinned fingerprint.
-		expected: String,
+		expected:  String,
 		/// The presented one.
-		got:      String,
+		got:       String,
 	},
 	/// The host refused: no key or identity the policy lets act as the
 	/// user, a proof it did not accept, or a session that could not start.
@@ -226,11 +228,13 @@ impl fmt::Display for ConnectError {
 			Self::UnknownHost { fingerprint } => {
 				write!(f, "This host is not known yet; its key is {fingerprint}")
 			},
-			Self::HostKeyMismatch { expected, got } => write!(
+			Self::HostKeyMismatch { authority, expected, got } => write!(
 				f,
-				"The host's key changed: it presented {got}, but {expected} is pinned. Someone may be \
-				 intercepting the connection. If the host's key was replaced on purpose, pin the new \
-				 one with `tern remote trust`"
+				"The key of {authority} changed: it presented {got}, but {expected} is pinned. \
+				 Someone may be intercepting the connection. If the host's key was replaced on \
+				 purpose, check that {got} is what `tern remote host-key` prints on the host (`sudo \
+				 tern remote host-key` for the system service), then pin it by running this on this \
+				 device: tern remote trust {authority} {got}"
 			),
 			Self::Denied(denial) => write!(f, "The host refused: {denial}"),
 			Self::NoCredentials(why) => write!(f, "Nothing to log in with: {why}"),
@@ -2080,8 +2084,10 @@ impl Link {
 		match &self.key {
 			None if self.vouched.contains(&got) => error,
 			None => ConnectError::UnknownHost { fingerprint: got },
-			Some(expected) if *expected != got => {
-				ConnectError::HostKeyMismatch { expected: expected.clone(), got }
+			Some(expected) if *expected != got => ConnectError::HostKeyMismatch {
+				authority: self.spec.authority(),
+				expected: expected.clone(),
+				got,
 			},
 			Some(_) => error,
 		}
@@ -2747,8 +2753,9 @@ mod tests {
 			 updated there (`tern remote update` on the host) or set up again from this machine"
 		);
 		let mismatch = ConnectError::HostKeyMismatch {
-			expected: String::from("SHA256:a"),
-			got:      String::from("SHA256:b"),
+			authority: String::from("host:8376"),
+			expected:  String::from("SHA256:a"),
+			got:       String::from("SHA256:b"),
 		};
 		let unknown = ConnectError::UnknownHost { fingerprint: String::from("SHA256:c") };
 		assert_eq!(failed(vec![silent(&udp(8376)), unknown, mismatch.clone()]), mismatch);
