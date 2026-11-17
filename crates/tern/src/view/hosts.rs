@@ -1142,7 +1142,7 @@ pub(crate) fn forget_saved(app: &mut Tern, spec: &crate::daemon::remote::HostSpe
 
 /// Forgets host `spec`, shown as `name` ([`forget_saved`], once confirmed).
 #[cfg(not(target_arch = "wasm32"))]
-fn forget_now(app: &mut Tern, spec: &crate::daemon::remote::HostSpec, name: &str) {
+pub(crate) fn forget_now(app: &mut Tern, spec: &crate::daemon::remote::HostSpec, name: &str) {
 	use crate::daemon::remote;
 	let address = spec.to_string();
 	let saved = if app.session.is_ephemeral() {
@@ -1240,16 +1240,7 @@ fn unpin(app: &mut Tern, spec: &crate::daemon::remote::HostSpec) -> Vec<(String,
 	let host = authority
 		.rsplit_once(':')
 		.map_or(authority.as_str(), |(host, _)| host);
-	let pins: Vec<(String, String)> = known
-		.entries()
-		.into_iter()
-		.filter(|(pinned, _)| {
-			pinned
-				.rsplit_once(':')
-				.map_or(pinned.as_str(), |(host, _)| host)
-				.eq_ignore_ascii_case(host)
-		})
-		.collect();
+	let pins = pins_of(&known, &[host]);
 	for (authority, _) in &pins {
 		if let Err(error) = known.forget(authority) {
 			stencil_kit::toast_level(
@@ -1261,6 +1252,32 @@ fn unpin(app: &mut Tern, spec: &crate::daemon::remote::HostSpec) -> Vec<(String,
 		}
 	}
 	pins
+}
+
+/// The pins of the host going by any of `names` (any port), and every other
+/// way to it pinned to the same key (its relay endpoint id, its other
+/// addresses), as `(authority, fingerprint)` in file order.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn pins_of(
+	known: &stencil_net::pins::KnownHosts,
+	names: &[&str],
+) -> Vec<(String, String)> {
+	let entries = known.entries();
+	let keys: Vec<&str> = entries
+		.iter()
+		.filter(|(pinned, _)| {
+			let at = pinned
+				.rsplit_once(':')
+				.map_or(pinned.as_str(), |(host, _)| host);
+			names.iter().any(|name| at.eq_ignore_ascii_case(name))
+		})
+		.map(|(_, fingerprint)| fingerprint.as_str())
+		.collect();
+	entries
+		.iter()
+		.filter(|(_, fingerprint)| keys.contains(&fingerprint.as_str()))
+		.cloned()
+		.collect()
 }
 
 /// The sub-label of host `host` in the palette: its state, its sessions,

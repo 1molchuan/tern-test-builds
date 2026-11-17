@@ -339,6 +339,9 @@ pub struct Host {
 	/// over SSH may fix (no answer, refused, nothing to log in with): the
 	/// Add remote host dialog offers that.
 	pub settable:         bool,
+	/// Its last connection attempt was refused because the host presented
+	/// this key (`SHA256:…`) instead of the pinned one: the user may trust it.
+	pub changed_key:      Option<String>,
 	/// What its Tern service is, standing in for what its link heard
 	/// (automation: goldens show a host's version without a network).
 	pub(super) staged:    Option<Service>,
@@ -405,6 +408,7 @@ impl Host {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			cloud_resume: CloudResume::default(),
 			settable: false,
+			changed_key: None,
 			staged: None,
 			prefs: None,
 			shared: Vec::new(),
@@ -1245,6 +1249,7 @@ impl Session {
 		};
 		host.state = HostState::Connecting;
 		host.settable = false;
+		host.changed_key = None;
 		host.asked = true;
 		let tx = self.attempts.tx.clone();
 		let wake = self.wake.clone();
@@ -1414,6 +1419,7 @@ impl Session {
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			cloud_resume: CloudResume::default(),
 			settable: false,
+			changed_key: None,
 			staged: None,
 			prefs: None,
 			shared: Vec::new(),
@@ -1531,6 +1537,31 @@ impl Session {
 		self.connect_asked(id);
 	}
 
+	/// Pins the new key host `id` presented when it was refused for a changed
+	/// key ([`Host::changed_key`]), after the user compared it, and connects
+	/// again.
+	pub fn retrust_host(&mut self, id: HostId) {
+		let Some(host) = self.host(id) else {
+			return;
+		};
+		let (Some(fingerprint), Some(spec)) = (host.changed_key.clone(), host.spec.clone()) else {
+			return;
+		};
+		if let Err(error) = remote::trust(&spec, &fingerprint) {
+			tracing::warn!(host = id, error = %error, "cannot pin changed remote host key");
+			let name = host.name.clone();
+			self.toasts.push(Toast {
+				level: stencil_kit::ToastLevel::Error,
+				text:  format!("Could not trust {name}'s new key"),
+				sub:   error.to_string(),
+				pane:  None,
+			});
+			self.touch();
+			return;
+		}
+		self.connect_asked(id);
+	}
+
 	/// Connects to host `id` again: a failed one afresh, one whose link is
 	/// stalled or reconnecting on a fresh connection at once
 	/// ([`Client::reconnect`]).
@@ -1631,6 +1662,7 @@ impl Session {
 		};
 		host.state = HostState::Connecting;
 		host.settable = false;
+		host.changed_key = None;
 		if host.picked.is_none() && !ephemeral {
 			host.picked = remote::picked_window(&spec, &own);
 		}
@@ -2153,6 +2185,10 @@ impl Session {
 					}
 				},
 				Err(error) => {
+					let changed = match &error {
+						ConnectError::HostKeyMismatch { got, .. } => Some(got.clone()),
+						_ => None,
+					};
 					let settable = matches!(
 						error,
 						ConnectError::Unreachable(_)
@@ -2164,6 +2200,7 @@ impl Session {
 					if let Some(h) = self.host_mut(host) {
 						h.settable =
 							settable && h.spec.as_ref().is_some_and(|s| s.endpoint_id().is_none());
+						h.changed_key = changed;
 					}
 				},
 			}

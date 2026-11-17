@@ -38,6 +38,8 @@ pub struct Page {
 	open:      bool,
 	/// What it lists.
 	shown:     Option<Vec<Item>>,
+	/// The saved hosts it offers, by address.
+	saved:     Vec<String>,
 }
 
 /// A host as the page lists it.
@@ -62,6 +64,9 @@ struct Item {
 	/// How many hosts its machine shares (the page lists those not saved
 	/// here).
 	shares:  usize,
+	/// It was refused for presenting another key than the pinned one (Trust
+	/// new key… applies).
+	changed: bool,
 }
 
 /// A host the page offers to connect to: saved here, or saved and shared by
@@ -190,10 +195,15 @@ fn items(app: &Tern) -> Vec<Item> {
 				},
 				user:    h.identity.as_ref().map(|i| format!("@{}", i.acting().user)),
 				counts:  (sessions.len(), tabs),
-				status:  status(&h.state, h.is_local()),
+				status:  if h.changed_key.is_some() {
+					(String::from("Its key changed"), super::phone::link(&h.state).1)
+				} else {
+					status(&h.state, h.is_local())
+				},
 				current: s.current_host() == h.id,
 				remote:  !h.is_local(),
 				shares:  h.shared().len(),
+				changed: h.changed_key.is_some(),
 			}
 		})
 		.collect()
@@ -214,7 +224,11 @@ pub fn sync(app: &mut Tern) {
 		return;
 	}
 	let next = items(app);
-	if app.phone.hosts.shown.as_ref() == Some(&next) {
+	#[cfg(not(target_arch = "wasm32"))]
+	let saved: Vec<String> = saved(app).iter().map(|h| h.spec.to_string()).collect();
+	#[cfg(target_arch = "wasm32")]
+	let saved: Vec<String> = Vec::new();
+	if app.phone.hosts.shown.as_ref() == Some(&next) && app.phone.hosts.saved == saved {
 		return;
 	}
 	let here = next
@@ -237,6 +251,23 @@ pub fn sync(app: &mut Tern) {
 	#[cfg(not(target_arch = "wasm32"))]
 	offers(app, list);
 	app.phone.hosts.shown = Some(next);
+	app.phone.hosts.saved = saved;
+}
+
+/// The saved hosts not in the window now (none in a session that saves no
+/// hosts).
+#[cfg(not(target_arch = "wasm32"))]
+fn saved(app: &Tern) -> Vec<crate::daemon::remote::SavedHost> {
+	if app.session.is_ephemeral() {
+		return Vec::new();
+	}
+	crate::daemon::remote::hosts()
+		.into_iter()
+		.filter(|h| {
+			let address = h.spec.to_string();
+			!app.session.hosts().iter().any(|w| w.address() == address)
+		})
+		.collect()
 }
 
 /// The saved hosts not in the window now, then the hosts your hosts'
@@ -244,18 +275,7 @@ pub fn sync(app: &mut Tern) {
 /// connects one. No saved ones in a session that saves no hosts.
 #[cfg(not(target_arch = "wasm32"))]
 fn offers(app: &mut Tern, list: NodeId) {
-	let saved: Vec<Offer> = if app.session.is_ephemeral() {
-		Vec::new()
-	} else {
-		crate::daemon::remote::hosts()
-			.into_iter()
-			.filter(|h| {
-				let address = h.spec.to_string();
-				!app.session.hosts().iter().any(|w| w.address() == address)
-			})
-			.map(Offer::Saved)
-			.collect()
-	};
+	let saved: Vec<Offer> = saved(app).into_iter().map(Offer::Saved).collect();
 	let shared: Vec<Offer> = app
 		.session
 		.shared_hosts()
@@ -291,8 +311,17 @@ fn offer_row(app: &mut Tern, group: NodeId, offer: Offer) {
 			(o.name.clone(), o.address.clone(), format!("Saved on {from} · tap to connect"))
 		},
 	};
+	let forget = match &offer {
+		Offer::Saved(h) => Some((h.spec.clone(), name.clone())),
+		Offer::Shared(_) => None,
+	};
 	let ui = &mut app.ui;
-	let r = ui!(ui, group =>
+	let parent = if forget.is_some() {
+		phone_swipe::wrap(ui, group)
+	} else {
+		group
+	};
+	let r = ui!(ui, parent =>
 		<button class="hp-host tp-press" role="listitem"
 			aria-label={format!("{name}, {status}, {address}")}>
 			<span ref=av class="hp-av" aria-hidden="true">{hosts::initial(&name)}</span>
@@ -305,7 +334,24 @@ fn offer_row(app: &mut Tern, group: NodeId, offer: Offer) {
 	);
 	ui.style(r.av)
 		.text(stencil_ui::css::Property::Background, &stencil_kit::avatar_background(&name));
+	if let Some((spec, name)) = forget {
+		let (held, held_name) = (spec.clone(), name.clone());
+		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+			if ev.button == PointerButton::Secondary {
+				ev.prevent();
+				touch::haptic(app, Haptic::Medium);
+				saved_menu(app, held.clone(), held_name.clone());
+			}
+		});
+		let acts = vec![Act::new("Forget", "close", move |app| {
+			super::prefs::host::confirm_forget_saved(app, spec.clone(), name.clone());
+		})];
+		phone_swipe::actions(ui, parent, r.root, acts);
+	}
 	ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
+		if phone_swipe::swallow(app) {
+			return;
+		}
 		touch::haptic(app, Haptic::Light);
 		let added = match &offer {
 			Offer::Saved(h) => app.session.add_host(&h.spec.to_string()),
@@ -320,6 +366,45 @@ fn offer_row(app: &mut Tern, group: NodeId, offer: Offer) {
 			);
 		}
 		app.render();
+	});
+}
+
+/// Saved host `spec`'s long-press menu, shown as `name`: Connect, Forget.
+#[cfg(not(target_arch = "wasm32"))]
+fn saved_menu(app: &mut Tern, spec: crate::daemon::remote::HostSpec, name: String) {
+	let sheet = Spec::new(name.clone())
+		.at(phone_sheet::Detent::Medium)
+		.class("hp-menu");
+	phone_sheet::open(app, sheet, move |app, parts| {
+		let ui = &mut app.ui;
+		let group = phone_sheet::group(ui, parts.page, "Host");
+		let address = spec.to_string();
+		Row::new("Connect")
+			.icon(Icon::Plug)
+			.key("connect")
+			.on_click(move |app| {
+				phone_sheet::close(app);
+				if let Err(error) = app.session.add_host(&address) {
+					stencil_kit::toast_level(
+						&mut app.ui,
+						stencil_kit::ToastLevel::Error,
+						"Could not connect",
+						&error,
+					);
+				}
+				app.render();
+			})
+			.mount(ui, group);
+		let spec = spec.clone();
+		Row::new("Forget…")
+			.icon(Icon::Trash)
+			.destructive()
+			.key("forget")
+			.on_click(move |app| {
+				phone_sheet::close(app);
+				super::prefs::host::confirm_forget_saved(app, spec.clone(), name.clone());
+			})
+			.mount(ui, group);
 	});
 }
 
@@ -367,6 +452,11 @@ fn row(ui: &mut Ui<Tern>, group: NodeId, item: &Item) {
 		let mut acts = Vec::new();
 		if UPDATES {
 			acts.push(Act::new("Update", "park", move |app| update(app, id)));
+		}
+		if item.changed {
+			acts.push(Act::new("Trust key", "park", move |app| {
+				super::prefs::host::confirm_retrust(app, id);
+			}));
 		}
 		acts.push(Act::new("Disconnect", "park", move |app| disconnect(app, id)));
 		acts.push(Act::new("Forget", "close", move |app| forget(app, id)));
@@ -423,6 +513,7 @@ fn menu(app: &mut Tern, id: HostId) {
 		return;
 	};
 	let (name, remote) = (host.name.clone(), !host.is_local());
+	let changed = host.changed_key.is_some();
 	#[cfg(not(target_arch = "wasm32"))]
 	let connected = host.state == HostState::Connected;
 	phone_sheet::open(
@@ -449,6 +540,17 @@ fn menu(app: &mut Tern, id: HostId) {
 					.on_click(move |app| {
 						phone_sheet::close(app);
 						super::picker::open_host_windows(app, id);
+					})
+					.mount(ui, group);
+			}
+			if changed {
+				Row::new("Trust new key…")
+					.icon(Icon::Lock)
+					.title("It presented another key than the pinned one")
+					.key("retrust")
+					.on_click(move |app| {
+						phone_sheet::close(app);
+						super::prefs::host::confirm_retrust(app, id);
 					})
 					.mount(ui, group);
 			}

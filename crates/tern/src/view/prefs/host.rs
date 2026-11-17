@@ -56,6 +56,8 @@ struct Item {
 	local:    bool,
 	/// The hosts its machine shares, as its daemon said them.
 	shared:   Vec<crate::daemon::wire::SharedHost>,
+	/// The new key it presented when refused for a changed key, if so.
+	changed:  Option<String>,
 }
 
 impl Item {
@@ -71,6 +73,7 @@ impl Item {
 			identity: h.identity.as_ref().map(ToString::to_string),
 			local: h.is_local(),
 			shared: h.shared().to_vec(),
+			changed: h.changed_key.clone(),
 		})
 	}
 
@@ -78,6 +81,9 @@ impl Item {
 	/// failed, what it waits on, else who acts there (or its address).
 	fn line(&self) -> (String, bool) {
 		match &self.state {
+			HostState::Failed(_) if self.changed.is_some() => {
+				(String::from("Its key changed · check it before trusting it"), false)
+			},
 			HostState::Failed(error) | HostState::Reconnecting { error, .. } if !error.is_empty() => {
 				(sentence(error), false)
 			},
@@ -257,6 +263,14 @@ fn host_row(app: &mut Tern, rows: NodeId, item: &Item) {
 				hostview::open_verify(app, id);
 			}}>"Verify"</button>
 		);
+	} else if item.changed.is_some() {
+		ui!(ui, r.root =>
+			<button class="tn-hr-verify tp-press tp-btn" on:click={move |app: &mut Tern, ev: &mut Event| {
+				ev.stop();
+				touch::haptic(app, Haptic::Light);
+				confirm_retrust(app, id);
+			}}>"Trust new key…"</button>
+		);
 	} else {
 		ui!(ui, r.root => <span class="tn-hr-chev" aria-hidden="true"><i:chev-r/></span>);
 	}
@@ -276,10 +290,22 @@ fn host_row(app: &mut Tern, rows: NodeId, item: &Item) {
 /// A remote host's long-press menu: Disconnect… and Forget… (the host
 /// page's twins).
 fn host_menu(app: &mut Tern, id: HostId, x: f32, y: f32) {
-	let Some(name) = app.session.host(id).map(|h| h.name.clone()) else {
+	let Some((name, changed)) = app
+		.session
+		.host(id)
+		.map(|h| (h.name.clone(), h.changed_key.is_some()))
+	else {
 		return;
 	};
-	let items = vec![
+	let mut items = Vec::new();
+	if changed {
+		items.push(
+			MenuItem::new("Trust new key…")
+				.lead(Icon::Lock)
+				.on_click(move |app: &mut Tern| confirm_retrust(app, id)),
+		);
+	}
+	items.extend([
 		MenuItem::new("Move up")
 			.lead(Icon::ArrowUp)
 			.disabled(!app.session.can_move_host(id, true))
@@ -294,7 +320,7 @@ fn host_menu(app: &mut Tern, id: HostId, x: f32, y: f32) {
 		MenuItem::new(format!("Forget {name}…"))
 			.lead(Icon::Trash)
 			.on_click(move |app: &mut Tern| confirm_forget(app, id)),
-	];
+	]);
 	menus::open_at(app, x, y, items);
 }
 
@@ -318,8 +344,9 @@ fn saved(app: &mut Tern, rows: NodeId) -> bool {
 		}
 		any = true;
 		let name = name.unwrap_or_else(|| spec.name());
+		let label = name.clone();
 		let ui = &mut app.ui;
-		ui!(ui, rows =>
+		let r = ui!(ui, rows =>
 			<div class="pf-row tn-hr off">
 				<span class="tn-hdot" aria-hidden="true"/>
 				<div class="tn-hr-who">
@@ -334,6 +361,23 @@ fn saved(app: &mut Tern, rows: NodeId) -> bool {
 				}}>"Connect"</button>
 			</div>
 		);
+		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+			if ev.button != PointerButton::Secondary {
+				return;
+			}
+			ev.prevent();
+			ev.stop();
+			touch::haptic(app, Haptic::Medium);
+			let (spec, name) = (spec.clone(), label.clone());
+			let items = vec![
+				MenuItem::new(format!("Forget {name}…"))
+					.lead(Icon::Trash)
+					.on_click(move |app: &mut Tern| {
+						confirm_forget_saved(app, spec.clone(), name.clone());
+					}),
+			];
+			menus::open_at(app, ev.x, ev.y, items);
+		});
 	}
 	any
 }
@@ -493,6 +537,14 @@ fn page(app: &mut Tern, item: &Item) {
 				app.render();
 			})
 			.mount(ui, rows);
+		if item.changed.is_some() {
+			Row::new("Trust new key…")
+				.icon(Icon::Lock)
+				.tall()
+				.key("retrust")
+				.on_click(move |app| confirm_retrust(app, id))
+				.mount(ui, rows);
+		}
 		Row::new("Disconnect…")
 			.icon(Icon::Plug)
 			.tall()
@@ -745,6 +797,53 @@ pub(crate) fn move_host(app: &mut Tern, id: HostId, up: bool) {
 	app.render();
 }
 
+/// Trust new key…: shows the key host `id` presented instead of its pinned
+/// one, and once confirmed pins it and connects again.
+pub(crate) fn confirm_retrust(app: &mut Tern, id: HostId) {
+	let Some((name, key)) = app
+		.session
+		.host(id)
+		.and_then(|h| Some((h.name.clone(), h.changed_key.clone()?)))
+	else {
+		return;
+	};
+	confirm(
+		app,
+		&format!("Trust {name}'s new key?"),
+		&format!(
+			"{name} presented another key than the one pinned: {key}. Compare it with what `tern \
+			 remote host-key` prints on {name}; trust it only if they match, since someone may be \
+			 intercepting the connection."
+		),
+		String::from("Trust and connect"),
+		move |app| {
+			#[cfg(not(target_arch = "wasm32"))]
+			app.session.retrust_host(id);
+			app.render();
+		},
+	);
+}
+
+/// Forget… on saved host `spec`, not in the window, shown as `name`:
+/// confirms, then removes it and its pinned keys, offering Undo.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn confirm_forget_saved(
+	app: &mut Tern,
+	spec: crate::daemon::remote::HostSpec,
+	name: String,
+) {
+	confirm(
+		app,
+		&format!("Forget {name}?"),
+		&format!(
+			"Removes {name} and its pinned host key from this phone's hosts. What runs on {name} \
+			 keeps running; add it again to see it."
+		),
+		format!("Forget {name}"),
+		move |app| hostview::forget_now(app, &spec, &name),
+	);
+}
+
 /// Forget…: confirms its exact scope, then removes host `id` and its
 /// pinned key, goes back to the list and offers Undo.
 pub(crate) fn confirm_forget(app: &mut Tern, id: HostId) {
@@ -836,16 +935,7 @@ fn unpin(app: &mut Tern, item: &Item) -> Vec<(String, String)> {
 		.rsplit_once('@')
 		.map_or(item.address.as_str(), |(_, host)| host);
 	let host = host.rsplit_once(':').map_or(host, |(host, _)| host);
-	let pins: Vec<(String, String)> = known
-		.entries()
-		.into_iter()
-		.filter(|(authority, _)| {
-			let at = authority
-				.rsplit_once(':')
-				.map_or(authority.as_str(), |(host, _)| host);
-			at.eq_ignore_ascii_case(host) || at.eq_ignore_ascii_case(&item.name)
-		})
-		.collect();
+	let pins = hostview::pins_of(&known, &[host, item.name.as_str()]);
 	for (authority, _) in &pins {
 		if let Err(error) = known.forget(authority) {
 			stencil_kit::toast_level(
