@@ -147,7 +147,7 @@ impl OptionAsAlt {
 
 	/// Whether the Option key held in `mods` acts as Alt on `keyboard`; when
 	/// both are held the right one decides.
-	const fn is_alt(self, keyboard: Keyboard, mods: Modifiers) -> bool {
+	pub const fn is_alt(self, keyboard: Keyboard, mods: Modifiers) -> bool {
 		if !matches!(keyboard, Keyboard::Apple | Keyboard::Swapped) {
 			return mods.alt;
 		}

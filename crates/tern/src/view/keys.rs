@@ -162,10 +162,10 @@ mod git;
 
 use stencil_code::{Mode, keys::Chord as CodeChord};
 use stencil_editor::markdown::keys::Chord as MarkdownChord;
-use stencil_termview::{GridMut, TermHost as _};
+use stencil_termview::{GridMut, Keyboard, OptionAsAlt, TermHost as _};
 use stencil_ui::{
-	Code, EditCommand, Event, EventKind, InputEvent, Key, KeyPress, Modifiers, NodeId, Shortcut,
-	Tag, Ui,
+	Atom, Code, EditCommand, Event, EventKind, InputEvent, Key, KeyPress, Modifiers, NodeId,
+	Shortcut, Tag, Ui,
 };
 
 use super::{
@@ -289,8 +289,8 @@ pub fn resolve(app: &Tern, press: &KeyPress) -> Option<Resolved> {
 /// binding that [`applies`] of the first of its chords bound, or the first
 /// key of a sequence ([`first`]). A modifier alone changes nothing. Outside
 /// a sequence text fields keep keys without ⌘ or ⌃ (a terminal's input is
-/// no text field here), and the right Option types the layout's characters
-/// (`[` on German ⌥5; `macos-option-as-alt = left`).
+/// no text field here), and an Option that is no Alt types the layout's
+/// characters ([`option_types`]: `|` on German ⌥7).
 fn advance(app: &Tern, press: &KeyPress) -> (Option<Resolved>, Sequence) {
 	if matches!(press.key, Key::Other(code) if code.is_modifier()) {
 		return (None, app.sequence.clone());
@@ -302,11 +302,37 @@ fn advance(app: &Tern, press: &KeyPress) -> (Option<Resolved>, Sequence) {
 	}
 	let mods = press.mods;
 	let chord = mods.secondary || mods.primary;
-	let typed = mods.alt_right && !chord && matches!(press.key, Key::Char(_));
+	let typed = option_types(app, mods) && !chord && matches!(press.key, Key::Char(_));
 	if typed || (!chord && app.ui.focused().is_some_and(|n| is_field(app, n))) {
 		return (None, Sequence::default());
 	}
 	first(&keymap, press, here)
+}
+
+/// Whether the Option held in `mods` types the layout's characters rather
+/// than acting as Alt, by the grid's rule ([`option_types_by`]).
+fn option_types(app: &Tern, mods: Modifiers) -> bool {
+	let settings = &app.session.settings;
+	let layout = app.ui.host_config().caps.keyboard_layout.map(Atom::text);
+	option_types_by(settings.option_as_alt.alt(), layout.as_deref(), settings.keyboard(), mods)
+}
+
+/// Whether the Option held in `mods` types characters on `keyboard`: by
+/// `setting`, else by the keyboard `layout` ([`OptionAsAlt::for_layout`]).
+/// With neither (a headless session reports no layout) the left Option is
+/// Alt and the right one types, so ⌥ shortcuts stay scriptable.
+fn option_types_by(
+	setting: Option<OptionAsAlt>,
+	layout: Option<&str>,
+	keyboard: Keyboard,
+	mods: Modifiers,
+) -> bool {
+	let option = match (setting, layout) {
+		(Some(option), _) => option,
+		(None, Some(_)) => OptionAsAlt::for_layout(layout),
+		(None, None) => OptionAsAlt::Left,
+	};
+	mods.alt && !option.is_alt(keyboard, mods)
 }
 
 /// The chords `press` may mean ([`Shortcut::pressed`]: physical key, typed
@@ -669,14 +695,17 @@ pub fn install(app: &mut Tern) {
 
 /// The document's capture-phase key listener: shows or hides the tabs'
 /// numbers ([`numbers`]) whatever handles the key, as a focused grid keeps
-/// ⌥⌫ from the document's own listeners.
+/// ⌥⌫ from the document's own listeners. None show while the left ⌥ types
+/// characters ([`option_types`]).
 fn follow_numbers(app: &mut Tern, ev: &mut Event) {
 	// The sign-in card keeps every shortcut from the window behind it.
 	let Some(press) = ev.key_press().filter(|_| !super::account::is_shown(app)) else {
 		return;
 	};
 	let shown = tabbar::numbers(app);
-	tabbar::show_numbers(app, numbers(shown, &press, ev.kind == EventKind::KeyDown));
+	let typing = option_types(app, Modifiers { alt: true, alt_right: false, ..press.mods });
+	let down = ev.kind == EventKind::KeyDown;
+	tabbar::show_numbers(app, !typing && numbers(shown, &press, down));
 }
 
 /// The document's capture-phase key and pointer press listener: ends the
@@ -1613,5 +1642,23 @@ mod tests {
 		assert!(!numbers(false, &chord(option, mods(true, false, true, false)), true));
 		// The right Option types characters: no numbers.
 		assert!(!numbers(false, &chord(Key::Other(Code::AltRight), alt), true));
+	}
+
+	#[test]
+	fn option_types_by_layout_unless_set() {
+		const GERMAN: Option<&str> = Some("com.apple.keylayout.German");
+		const US: Option<&str> = Some("com.apple.keylayout.US");
+		let left = mods(false, false, true, false);
+		let right = Modifiers { alt_right: true, ..left };
+		let apple = Keyboard::Apple;
+		assert!(option_types_by(None, GERMAN, apple, left), "German ⌥7 types |");
+		assert!(!option_types_by(None, US, apple, left), "U.S. ⌥7 picks tab 7");
+		let set = Some(OptionAsAlt::Left);
+		assert!(!option_types_by(set, GERMAN, apple, left), "left ⌥7 picks tab 7");
+		assert!(option_types_by(set, GERMAN, apple, right), "right ⌥7 types |");
+		assert!(!option_types_by(None, GERMAN, apple, NONE), "no ⌥ held");
+		assert!(!option_types_by(None, GERMAN, Keyboard::Linux, left), "Alt is Alt off Apple");
+		assert!(!option_types_by(None, None, apple, left), "no layout: left ⌥ is Alt");
+		assert!(option_types_by(None, None, apple, right), "no layout: right ⌥ types");
 	}
 }

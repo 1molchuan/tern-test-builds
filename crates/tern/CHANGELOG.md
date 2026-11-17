@@ -21,6 +21,10 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+#### macOS
+
+- Option+7 types `|` on German and other non-U.S. layouts (and Option+5, 6, 8 and 9 type brackets and braces) instead of switching tabs
+
 #### Linux
 
 - Start at login works: the autostart entry is valid again, and a broken one is repaired the next time Tern starts
