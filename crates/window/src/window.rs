@@ -18,6 +18,7 @@ use stencil_platform::{
 use stencil_thread::Wake;
 use stencil_ui::{
 	InputEvent, PointerButton, PointerSample, Preferences, Ui, a11y,
+	anim::{AnimClass, grid_after},
 	css::Length,
 	gfx::{ErrorScope, Gpu, Presented, Renderer, Surface},
 };
@@ -40,9 +41,11 @@ use crate::{
 };
 
 /// How long after the user's last input the display keeps its full rate
-/// (ms of app time): the program output answering it (a shell's echo)
-/// draws at the next refresh rather than on a capped one, and element
-/// extensions' motion runs every frame
+/// (ms of app time).
+///
+/// The program output answering it (a shell's echo) draws at the next
+/// refresh rather than on the document's motion grid or a capped display,
+/// and element extensions' motion runs every frame
 /// ([`stencil_ui::anim::FramePolicy::interacting`]). Headless sessions hold
 /// it as long.
 pub const INPUT_HOLD_MS: f64 = 1000.0;
@@ -214,6 +217,8 @@ pub struct DocWindow<D: Doc> {
 	pub(crate) battery:     Option<bool>,
 	/// App time (ms) of the user's last input ([`interactive`]).
 	input_at:               f64,
+	/// Document time (ms) of the last frame that drew ([`Self::paced`]).
+	drawn_at:               Option<f64>,
 	/// The display link's cap as last set ([`Host::set_frame_rate`]).
 	#[cfg(target_os = "macos")]
 	display_hz:             Option<f64>,
@@ -687,6 +692,23 @@ fn page_wake(proxy: stencil_platform::Proxy) -> Wake {
 }
 
 impl<D: Doc> DocWindow<D> {
+	/// Seconds the next frame waits when it shows only what the user did not
+	/// ask for (output a wake delivered, the app's tick, a timer come due):
+	/// [`INPUT_HOLD_MS`] after the last input such frames step on the
+	/// document's motion grid ([`stencil_ui::anim::FramePolicy::pace`]) after
+	/// the last one drawn, so streaming output redraws at 60 Hz rather than
+	/// on every refresh of a 120 or 165 Hz display, each of which the system
+	/// compositor composites too. `None`: the next refresh.
+	fn paced(&mut self, app_now: f64) -> Option<f64> {
+		if app_now - self.input_at < INPUT_HOLD_MS {
+			return None;
+		}
+		let hz = self.doc.ui().frame_policy().pace.hz(AnimClass::Motion)?;
+		let due = grid_after(self.drawn_at?, hz);
+		let ms = self.timeline.app_ms(due - self.timeline.at(app_now))?;
+		(ms > 0.0).then_some(ms / 1000.0)
+	}
+
 	/// Caps the display at `hz` (`None`: its full rate) when that changed.
 	#[cfg(target_os = "macos")]
 	fn cap_display(&mut self, host: &mut Host, hz: Option<f64>) {
@@ -793,6 +815,7 @@ impl<D: Doc> DocWindow<D> {
 			synthetic_pointer: false,
 			battery: None,
 			input_at: f64::NEG_INFINITY,
+			drawn_at: None,
 			#[cfg(target_os = "macos")]
 			display_hz: None,
 			pending_move: None,
@@ -1990,6 +2013,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if staged.is_some() {
 			self.renderer.submit_drawn(&self.gpu);
 		}
+		if drawn {
+			self.drawn_at = Some(now);
+		}
 		// A frame that waits for a drawable presents later
 		// (`Self::present_held`). One carrying native view geometry presents
 		// now, before the sync below opens or closes the views it staged,
@@ -2068,17 +2094,18 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				}
 			}
 		}
-		// Out of sight, only the app's own tick keeps frames coming at once.
-		let next = (more && visible) || ticking || self.scrolls.pending();
-		// Only paced animation (or nothing) pending and no input for a while:
-		// the display may refresh at the motion rate.
+		// Animations and scrolls want the next refresh, and so does the app's
+		// tick unless it is paced ([`Self::paced`]), which holds back timers
+		// come due too. Out of sight, only the tick keeps frames coming.
+		let paced = self.paced(self.now);
+		let next = (more && visible) || self.scrolls.pending() || (ticking && paced.is_none());
+		// Only paced work (or nothing) pending and no input for a while: the
+		// display may refresh at the motion rate.
 		#[cfg(target_os = "macos")]
 		{
 			let quiet = self.now - self.input_at >= INPUT_HOLD_MS;
 			let pace = self.doc.ui().frame_policy().pace;
-			let hz = pace
-				.hz(stencil_ui::anim::AnimClass::Motion)
-				.filter(|_| quiet && !next);
+			let hz = pace.hz(AnimClass::Motion).filter(|_| quiet && !next);
 			self.cap_display(host, hz);
 		}
 		if let Some(web) = hold {
@@ -2098,10 +2125,13 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		if next {
 			host.request_frame();
+		} else if let Some(wait) = paced.filter(|_| ticking) {
+			host.request_frame_after(wait);
 		} else if let Some(due) = self.doc.ui().next_timer_due()
 			&& let Some(ms) = self.timeline.app_ms(due - self.doc_now())
 		{
-			host.request_frame_after((ms / 1000.0).max(0.0));
+			let due = ms / 1000.0;
+			host.request_frame_after(paced.map_or(due, |wait| wait.max(due)));
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		self.pump(host);
@@ -2171,6 +2201,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.pump(host);
 		self.sync(host);
 		self.deliver_queued(host);
-		host.request_frame();
+		let now = ((host.now() - self.start) * 1000.0).max(self.now);
+		host.request_frame_after(self.paced(now).unwrap_or(0.0));
 	}
 }

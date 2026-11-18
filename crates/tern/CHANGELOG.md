@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Uses far less CPU while programs stream output on a 120 or 165 Hz display: when you aren't typing, Tern redraws at most 60 times a second
+
 #### Tabs
 
 - New tabs open right of the current tab instead of after the last one

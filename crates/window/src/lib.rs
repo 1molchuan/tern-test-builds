@@ -325,8 +325,10 @@ pub trait Doc: HasUi + 'static {
 
 	/// Advances app logic to `now_ms` (app time, ms since start) before the
 	/// document updates; the document's clock already reads the frame's
-	/// document time. Returns whether the app needs a frame on every refresh;
-	/// a change due later asks for one then instead
+	/// document time. Returns whether the app needs the next frame: a window
+	/// draws it at the next refresh for [`INPUT_HOLD_MS`] after the user's
+	/// input and on the document's motion grid otherwise, as it does wakes
+	/// and timers come due. A change due later asks for one then instead
 	/// ([`stencil_ui::Document::wake_at`]). Ambient motion of its own
 	/// (looping, not answering input) wakes on the document's pace instead
 	/// ([`stencil_ui::anim::FramePolicy::next_tick`]).
