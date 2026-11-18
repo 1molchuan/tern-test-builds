@@ -331,7 +331,7 @@ above the agent (`omp.composer.crumb`).
 | Node | Kind | Props and children |
 | --- | --- | --- |
 | `omp.tray` | `col` | `main` (`working`, `waiting`, `idle`: what your main agent does; absent reads as `idle`), `quiet` (`true` while no item is queued, running or failed), `focus` (a number: bump it to move keyboard focus into the cards; the first value is not a request), `peek` (the `ref` of the card the `omp.tray.peek` child belongs to). Children: the cards, then at most one `omp.tray.peek`. |
-| `omp.tray.card` | `col` | `item` (`agent`, `job` or `done`), `ref` (the id the events carry), `status` (`queued`, `running`, `done`, `failed`, `stopped`), `tone`, `acted` (agents: ms since the epoch of the last operation), `aria` (the card's spoken label). Children: `omp.tray.head` (`omp.tray.dot`, `omp.tray.name`, `omp.tray.unread`, `omp.tray.id`, `omp.tray.time`, then an agent's `omp.tray.tools` once it has progress: a `row` of a `text` (a dim `/` and the tool count) and an `icon` named `gear`, drawn against the time), then an agent's `omp.tray.doing` and `omp.tray.meta` (`omp.tray.model`, and `omp.tray.stats` with its context share or token count when known), a job's `omp.tray.glance` row (`omp.hud.glance`, `omp.hud.spark`, `omp.tray.stage`) or `omp.tray.out`, the done card's `omp.tray.doing`. |
+| `omp.tray.card` | `col` | `item` (`agent`, `job` or `done`), `ref` (the id the events carry), `status` (`queued`, `running`, `done`, `failed`, `stopped`), `tone`, `acted` (agents: ms since the epoch of the last operation), `look` (`false` when its closer look would add nothing to its face: nothing expands for it and a click opens it), `aria` (the card's spoken label). Children: `omp.tray.head` (`omp.tray.dot`, `omp.tray.name`, `omp.tray.unread`, `omp.tray.id`, `omp.tray.time`, then an agent's `omp.tray.tools` once it has progress: a `row` of a `text` (a dim `/` and the tool count) and an `icon` named `gear`, drawn against the time), then an agent's `omp.tray.doing` and `omp.tray.meta` (`omp.tray.model`, and `omp.tray.stats` with its context share or token count when known), a job's `omp.tray.glance` row (`omp.hud.glance`, `omp.hud.spark`, `omp.tray.stage`) or `omp.tray.out`, the done card's `omp.tray.doing`. |
 | `omp.tray.peek` | `col` | `ref`. The closer look at one card, sent after `tray.peek` asks for it: `omp.tray.peek.head` (dot, name, `omp.tray.peek.meta`, time, then `button`s), `omp.tray.peek.task`, an agent's `omp.tray.tail` of `omp.tray.ev` rows (`state`: `ok`, `err`, `run`), a job's widget and `omp.tray.out`, or the done card's `omp.tray.done` list: an `omp.tray.done.item` row per finished agent (`ref`, `status`: `done`, `failed` or `stopped`, which colors its dot, `actions.click` when it can be opened; children a dot, `omp.tray.name`, `omp.tray.line`, `omp.tray.meta`), then an optional `omp.tray.done.more` text. ↑/↓ and ⏎ walk and open its rows. |
 
 What the user does arrives as actions on the `omp.tray` node
@@ -339,8 +339,10 @@ What the user does arrives as actions on the `omp.tray` node
 
 | `act` | `value` | When |
 | --- | --- | --- |
-| `tray.peek` | a card's `ref`, or empty | A click on a card, Space on the selection, ←/→ while a closer look is open; empty: Esc or its close button. |
-| `tray.open` | a card's `ref` | A double click, ⏎ (on the done card ⏎ asks for its closer look instead), a click when the pane has no room for the closer look, or a click on a dot when there is no room for cards. |
+| `tray.peek` | a card's `ref`, or empty | A click on a card, Space on the selection, ←/→ while a closer look is open; empty: Esc, its close button, or the selection moving onto a card with `look:false`. |
+| `tray.open` | a card's `ref` | A double click, ⏎ (on the done card ⏎ asks for its closer look instead), a click on a card with `look:false` or when the pane has no room for the closer look, a click on a dot when there is no room for cards, or Open in a card's menu. |
+| `tray.stop` | a card's `ref` | Stop (an agent) or Cancel (a job) in the menu of a card that is queued or runs. |
+| `tray.dismiss` | a card's `ref` | Dismiss in the menu of a card that settled. |
 | `agents.open` | | A tap on the phone's chip. Nothing else in the tray opens the hub. |
 
 Buttons inside `omp.tray.peek` send their own `actions` as any button does.
