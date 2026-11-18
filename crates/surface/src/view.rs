@@ -1819,13 +1819,18 @@ impl State {
 	/// nothing the fits read ([`State::still`]).
 	fn fit_idle<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
 		self.settled.is_some_and(|settled| {
-			settled.doc == surface.doc().version()
-				&& !ui.needs_flush()
-				&& self.quiet(ui)
-				&& ((settled.generation == ui.generation()
-					&& settled.placement == ui.placement_epoch())
-					|| self.still(ui, &settled))
+			settled.doc == surface.doc().version() && self.ui_idle(ui, &settled)
 		})
+	}
+
+	/// The UI-document half of [`Self::fit_idle`]: an unchanged generation
+	/// and placement need no further reads, else [`Self::still`] decides.
+	fn ui_idle<A: 'static>(&self, ui: &Ui<A>, settled: &Settled) -> bool {
+		!ui.needs_flush()
+			&& self.quiet(ui)
+			&& ((settled.generation == ui.generation()
+				&& settled.placement == ui.placement_epoch())
+				|| self.still(ui, settled))
 	}
 
 	/// Whether the UI document, changed since `settled` was taken, still
@@ -1841,6 +1846,12 @@ impl State {
 	/// scrolling inside the view, its rows' extents). Never on the phone,
 	/// with a toast kept or a hover card drawn: their fits follow window
 	/// positions, which none of the above tells.
+	///
+	/// The document's placement epoch is compared first: no layout pass,
+	/// scroll or viewport change since `settled` moved none of the regions,
+	/// what they show, or a fitter's box, sight or rows, so those reads
+	/// (each [`stencil_ui::Document::visible_part`] an ancestor walk) are
+	/// skipped while the last fit pass left its fitters fitted.
 	fn still<A: 'static>(&self, ui: &Ui<A>, settled: &Settled) -> bool {
 		let same_placement = settled.placement == ui.placement_epoch()
 			&& (self.fit_layout.is_some() || self.fitters.is_empty());
@@ -6994,13 +7005,15 @@ mod tests {
 		ui.update(16.0);
 		let mut st = view.st.borrow_mut();
 		st.spacing = spacing(&ui, st.regions[0]);
+		st.scroll = Some(0);
 		let settled = Settled::of(&ui, st.regions, 7);
 		st.settled = Some(settled);
 		FIT_SIGHT_READS.with(|n| n.set(0));
 
 		ui.update(32.0);
+		assert_ne!(ui.generation(), settled.generation, "the animation changed the document");
 		assert_eq!(ui.placement_epoch(), settled.placement);
-		assert!(st.still(&ui, &settled));
+		assert!(st.ui_idle(&ui, &settled));
 		assert_eq!(st.settled, Some(settled));
 		assert_eq!(FIT_SIGHT_READS.with(|n| n.get()), 0);
 

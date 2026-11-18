@@ -259,11 +259,13 @@ fn cut(clip: gfx::Rect, by: gfx::Rect, axes: [bool; 2]) -> gfx::Rect {
 	out
 }
 
+/// The axes (`[x, y]`) `node`'s `overflow` clips.
 fn clip_axes(node: &Node) -> [bool; 2] {
 	let cs = &node.style.computed;
 	[!cs.is(P::OverflowX, K::Visible), !cs.is(P::OverflowY, K::Visible)]
 }
 
+/// `node`'s padding box in viewport px, its border box at `origin`.
 fn padding_box(node: &Node, origin: [f32; 2]) -> gfx::Rect {
 	let l = &node.layout;
 	gfx::Rect::new(
@@ -871,7 +873,7 @@ mod tests {
 		let mut doc = Document::new();
 		let css = "html,body{margin:0}.port{width:100px;height:100px;overflow:hidden;
 			border:4px solid black;transform:translateY(200px)}
-			.inner{height:120px;overflow:clip}.spacer{height:60px}
+			.inner{height:120px;overflow:hidden}.spacer{height:60px}
 			.leaf{height:80px}.fixed{position:fixed;top:2px;height:50px;width:10px}";
 		assert!(doc.add_sheet("t.css", css).is_empty());
 		let body = doc.body();

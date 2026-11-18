@@ -79,14 +79,12 @@ const FACTS: usize = 5;
 pub struct Bar {
 	/// A sync changed the view's decos in the bar or how its items measure
 	/// (a new look): the next fit runs even if nothing else moved.
-	pub due:     bool,
+	pub due: bool,
 	/// The bar element last fitted, its width (px) and its node's subtree
 	/// stamp.
-	fitted:      Option<(NodeId, f32, u64)>,
+	fitted:  Option<(NodeId, f32, u64)>,
 	/// The effort glyph merged into the model chip, while drawn.
-	merged:      Option<Merged>,
-	/// The last custom caption inset, in CSS px.
-	caption_end: Option<(NodeId, f32)>,
+	merged:  Option<Merged>,
 }
 
 /// The effort glyph leading the model chip once the effort chip gave way.
@@ -235,24 +233,20 @@ fn end_caption<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, usage: Option<NodeId>) 
 	else {
 		return;
 	};
-	let end = usage.filter(|&u| !ui.has_class(u, "sf-cut")).map(|usage| {
-		if ui.needs_flush() {
+	// Both writes leave the caption alone when the inset is unchanged: a
+	// fit that moved nothing restyles nothing.
+	match usage.filter(|&u| !ui.has_class(u, "sf-cut")) {
+		Some(usage) => {
 			ui.flush();
-		}
-		let l = ui.node(el).layout();
-		let end = l.width - l.border[1] - ui.node(usage).layout().x;
-		(caption, cx.st.css(end.max(0.0)))
-	});
-	match end {
-		Some(inset) if cx.st.bar.caption_end != end => {
-			ui.style(caption).var("--sf-caption-end", Length::Px(inset.1));
+			let l = ui.node(el).layout();
+			let end = l.width - l.border[1] - ui.node(usage).layout().x;
+			let end = cx.st.css(end.max(0.0));
+			ui.style(caption).var("--sf-caption-end", Length::Px(end));
 		},
-		None if ui.node(caption).inline.is_some() => {
+		None => {
 			ui.style(caption).clear_var("--sf-caption-end");
 		},
-		_ => {},
 	}
-	cx.st.bar.caption_end = end;
 }
 
 /// The ordinary flex layout can hide overflow by shrinking the place or
