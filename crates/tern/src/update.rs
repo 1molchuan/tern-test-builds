@@ -50,10 +50,11 @@
 //! ([`Status::Installed`]). `check.lock` lets one window check at a time;
 //! `state.lock` guards the state file and installs.
 //!
-//! `tern remote update` installs without a window ([`install_newest`]):
-//! the same download, checks, unpack and swap, at once, with an access
-//! token it got itself, staged beside the installation rather than in the
-//! cache (it runs as root).
+//! `tern remote update` and the system service updating itself over the
+//! link install without a window ([`install_newest`]): the same download,
+//! checks, unpack and swap, at once, with an access token they got
+//! themselves or a window lent, staged beside the installation rather than
+//! in the cache (they run as root).
 //!
 //! The Tern [`relaunch`] starts knows it ([`restarted`]): its user chose to
 //! update, so its window replaces a session daemon of an older protocol
@@ -152,8 +153,9 @@ const POLL: Duration = Duration::from_secs(10);
 /// retried sooner).
 const RETRY: Duration = Duration::from_mins(10);
 
-/// How long a check waits for the account worker's access token.
-const TOKEN_WAIT: Duration = Duration::from_secs(60);
+/// How long a check, or an update of a remote host, waits for the account
+/// worker's access token.
+pub(crate) const TOKEN_WAIT: Duration = Duration::from_secs(60);
 
 /// How soon a check asks again while the build service makes the patch
 /// from the build installed to the one it offers (`patch_pending`):
@@ -456,13 +458,13 @@ fn ask(base: &str, token: &str, url: &str) -> Result<Option<Offer>, String> {
 }
 
 /// The newest build of `target` on the build service ([`build_url`]), with
-/// a token from `access`: what a kick off installs on a machine.
+/// the access token `token`: what a kick off installs on a machine, or an
+/// update installs on a remote host.
 ///
 /// # Errors
-/// No token, the service unreachable or refusing, or no build of `target`.
-pub(crate) fn newest(access: &Access, target: &str) -> Result<Offer, String> {
-	let token = access.token(TOKEN_WAIT)?;
-	latest(&build_url(), &token, target, None)?
+/// The service unreachable or refusing the token, or no build of `target`.
+pub(crate) fn newest(token: &str, target: &str) -> Result<Offer, String> {
+	latest(&build_url(), token, target, None)?
 		.ok_or_else(|| format!("The build service has no {target} build of Tern."))
 }
 
@@ -1634,14 +1636,16 @@ fn install_ready(install: &Install, store: &Store) -> Result<Option<Release>, St
 }
 
 /// Installs the newest build of this target on build service `base` over
-/// `install` at once, with no window to quit first (`tern remote update`).
+/// `install` at once, with no window to quit first (`tern remote update`,
+/// and the system service updating itself over the link).
 ///
 /// Downloaded with the access token `token`, checked, unpacked and swapped
 /// in, staged in a folder beside the installation (on its volume, and
 /// nowhere a user owns: it runs as root). `announce` hears the build and
 /// the bytes it expects to download (a patch's, when the build service has
-/// one from this build) before the download starts. `None` when the newest
-/// build is this one's commit.
+/// one from this build) before the download starts, `progress` the bytes
+/// received and expected as it goes. `None` when the newest build is this
+/// one's commit.
 ///
 /// # Errors
 /// The build service refused the token or has no build for this target,
@@ -1652,6 +1656,7 @@ pub fn install_newest(
 	install: &Install,
 	token: &str,
 	announce: &mut dyn FnMut(&Release, u64),
+	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Option<Release>, String> {
 	let _span = tracing::debug_span!("update_install_newest").entered();
 	let offer = latest(base, token, target(), crate::commit())?
@@ -1660,7 +1665,7 @@ pub fn install_newest(
 		return Ok(None);
 	}
 	announce(&offer.release, offer.download_size());
-	install_offer(&offer, install, &mut |_, _| {})?;
+	install_offer(&offer, install, progress)?;
 	Ok(Some(offer.release))
 }
 
@@ -2277,10 +2282,11 @@ pub(crate) mod tests {
 		let (name, bytes, install) = package(tmp.path(), "new");
 		let sha = hex::encode(&Sha256::digest(&bytes));
 		let (base, _) = serve(&name, bytes, &sha);
-		assert!(install_newest(&base, &install, "bad", &mut |_, _| {}).is_err());
+		assert!(install_newest(&base, &install, "bad", &mut |_, _| {}, &mut |_, _| {}).is_err());
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "old");
 
-		let installed = install_newest(&base, &install, "good", &mut |_, _| {}).expect("install");
+		let installed =
+			install_newest(&base, &install, "good", &mut |_, _| {}, &mut |_, _| {}).expect("install");
 		assert_eq!(installed, Some(release("20260930-120000-abcdef0", "abcdef0123456789")));
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
 		// Nothing staged stays beside it; the old build waits aside for the
@@ -2559,7 +2565,7 @@ pub(crate) mod tests {
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
 		// The remote update takes the same way (`tern remote update`).
 		fs::write(&install.exe, "old").expect("reset");
-		let installed = install_newest(&index.base, &install, "good", &mut |_, _| {});
+		let installed = install_newest(&index.base, &install, "good", &mut |_, _| {}, &mut |_, _| {});
 		assert!(installed.expect("install").is_some());
 		assert_eq!(index.downloads.load(Ordering::SeqCst), 2);
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");

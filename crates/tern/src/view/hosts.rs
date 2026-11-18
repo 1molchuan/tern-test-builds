@@ -324,7 +324,7 @@ pub struct TooOld {
 pub fn too_old(name: &str, to: &str) -> TooOld {
 	TooOld {
 		title:  format!("{name} runs an older Tern"),
-		detail: format!("Update Tern on {name} (`tern remote update` there) to {to}."),
+		detail: format!("Update Tern on {name} (Settings › Hosts › Update) to {to}."),
 	}
 }
 

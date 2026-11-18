@@ -1854,9 +1854,12 @@ impl<'a> Ssh<'a> {
 			);
 			Halt::failed(step, format!("{host} needs Tern installed, which takes a build: {fix}"))
 		})?;
-		let offer = update::newest(access, target).map_err(|e| {
-			Halt::failed(step, format!("Couldn't get Tern's {target} build for {host} ({e})"))
-		})?;
+		let offer = access
+			.token(update::TOKEN_WAIT)
+			.and_then(|token| update::newest(&token, target))
+			.map_err(|e| {
+				Halt::failed(step, format!("Couldn't get Tern's {target} build for {host} ({e})"))
+			})?;
 		self.shared.check()?;
 		let label = format!("Tern {}", offer.release.label());
 		Ok((Build { url: offer.download, sha256: offer.sha256 }, label))

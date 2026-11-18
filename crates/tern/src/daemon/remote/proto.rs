@@ -79,11 +79,12 @@ use crate::{
 /// connection and the daemon's hello; 6: the hello offers codecs and the
 /// acceptance names the one the host sends in, [`Codec`]; 7: the service
 /// says whether it forwards connections, and the client opens [`Open`]
-/// streams).
+/// streams; 8: the system service fetches the newest build itself with a
+/// token the client lends, [`ClientMsg::Fetch`]).
 ///
 /// Bumped when a message, a field or a value is added, never a gate: the
 /// server serves a client of any version, skipping what it does not know.
-pub(super) const VERSION: u32 = 7;
+pub(super) const VERSION: u32 = 8;
 /// The largest frame accepted before authentication completes.
 pub(super) const MAX_AUTH_FRAME: usize = 64 << 10;
 /// What [`read_server`] says of an answer in JSON: the service there is
@@ -115,8 +116,9 @@ pub(super) enum ClientMsg {
 		keys:      Vec<String>,
 		/// The chain the client already carries (claimed).
 		prior:     Vec<Hop>,
-		/// This connection updates the service ([`ClientMsg::Update`]
-		/// follows the acceptance) rather than reaching a session.
+		/// This connection updates the service ([`ClientMsg::Update`] or
+		/// [`ClientMsg::Fetch`] follows the acceptance) rather than reaching
+		/// a session.
 		update:    bool,
 		/// A one-time pairing secret (base64url) from the host's "Connect
 		/// from mobile" code: the host authorizes the first of `keys` before
@@ -141,8 +143,19 @@ pub(super) enum ClientMsg {
 		signature: String,
 	},
 	/// Install this build and restart (on a connection whose hello said
-	/// `update`, once accepted).
+	/// `update`, once accepted, to a service that said
+	/// [`Service::updates`]).
 	Update(Build),
+	/// Install the newest build of the service's target, as the build
+	/// service names it to `token`, and restart (on a connection whose hello
+	/// said `update`, once accepted, to a service that said
+	/// [`Service::fetches`]): the system service installs as root no build a
+	/// client names.
+	Fetch {
+		/// A Stencil access token for the build service, used for this update
+		/// alone and kept nowhere.
+		token: String,
+	},
 }
 
 /// A build on the build service, as the client resolved it for the
@@ -325,6 +338,9 @@ impl From<&ClientMsg> for pb::ClientMsg {
 			ClientMsg::Update(build) => {
 				client_msg::Kind::Update(client_msg::Update { build: Some(build.into()) })
 			},
+			ClientMsg::Fetch { token } => {
+				client_msg::Kind::Fetch(client_msg::Fetch { token: token.clone() })
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -353,6 +369,7 @@ impl TryFrom<pb::ClientMsg> for ClientMsg {
 			},
 			client_msg::Kind::Proof(m) => Self::Proof { signature: m.signature },
 			client_msg::Kind::Update(m) => Self::Update(m.build.ok_or(DecodeError::Malformed)?.into()),
+			client_msg::Kind::Fetch(m) => Self::Fetch { token: m.token },
 		})
 	}
 }
@@ -458,6 +475,7 @@ impl From<&Service> for pb::Service {
 			target:  s.target.clone(),
 			system:  s.system,
 			updates: s.updates,
+			fetches: s.fetches,
 			forward: s.forward,
 		}
 	}
@@ -471,6 +489,7 @@ impl From<pb::Service> for Service {
 			target:  s.target,
 			system:  s.system,
 			updates: s.updates,
+			fetches: s.fetches,
 			forward: s.forward,
 		}
 	}
@@ -913,6 +932,7 @@ mod tests {
 			},
 			ClientMsg::Proof { signature: String::from("-----BEGIN SSH SIGNATURE-----") },
 			ClientMsg::Update(build()),
+			ClientMsg::Fetch { token: String::from("eyJhbGciOi.token") },
 		];
 		for message in messages {
 			let mut buf = Vec::new();
@@ -927,6 +947,11 @@ mod tests {
 				identity: Identity::local(),
 				compress: Codec::Zstd,
 				service:  Some(service()),
+			},
+			ServerMsg::Accepted {
+				identity: Identity::local(),
+				compress: Codec::None,
+				service:  Some(Service { system: true, updates: false, fetches: true, ..service() }),
 			},
 			ServerMsg::Denied { reason: String::from("no"), detail: String::new() },
 			ServerMsg::Denied {
@@ -973,6 +998,7 @@ mod tests {
 			target:  String::from("linux-x86_64"),
 			system:  false,
 			updates: true,
+			fetches: false,
 			forward: true,
 		}
 	}

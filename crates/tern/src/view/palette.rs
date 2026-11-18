@@ -811,7 +811,7 @@ fn host_items(app: &Tern) -> Vec<Item> {
 			label:  h.name.clone(),
 			sub:    match (pick, h.service()) {
 				(super::hosts::Pick::Update, Some(service)) => {
-					format!("Runs {}; this Tern is {}", service.describe(), crate::VERSION)
+					format!("Runs {}; this Tern is {}", service.describe(), crate::this_build())
 				},
 				_ => super::hosts::describe(app, h),
 			},

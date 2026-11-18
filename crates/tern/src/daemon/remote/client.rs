@@ -658,10 +658,13 @@ pub(super) fn service_of(spec: &HostSpec, options: &Options) -> Result<Service, 
 	})
 }
 
-/// Has `spec`'s Tern service install `build` (resolved for its target) and
-/// start again as it, reporting the download's progress (bytes, size):
-/// `Ok(true)` once installed (the host's windows reconnect at once),
-/// `Ok(false)` when it runs that build already. Blocks.
+/// Has `spec`'s Tern service install the newest build of its target and
+/// start again as it, reporting the download's progress (bytes, size): a
+/// user's own service installs `build` (resolved for its target with
+/// `token`), the system service the newest build the build service names
+/// to `token`, which it is lent for that alone. `Ok(true)` once installed
+/// (the host's windows reconnect at once), `Ok(false)` when it runs that
+/// build already. Blocks.
 ///
 /// # Errors
 /// Connecting failed, the service takes no updates over the link (saying
@@ -670,24 +673,29 @@ pub(super) fn update_service(
 	spec: &HostSpec,
 	options: &Options,
 	build: &Build,
+	token: &str,
 	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<bool, String> {
 	update_login(spec, options, async |login: &mut Login| {
 		let service = login.service.clone().unwrap_or_default();
-		if !service.updates {
-			return Err(if service.silent() {
-				String::from(
-					"The host runs a Tern from before updates over the link: run tern remote update \
-					 there.",
-				)
-			} else if service.system {
-				String::from("The host runs Tern's system service: run sudo tern remote update there.")
-			} else {
-				String::from("The host's Tern can't update itself over the link.")
-			});
-		}
+		let asked = if service.updates {
+			ClientMsg::Update(build.clone())
+		} else if service.fetches {
+			ClientMsg::Fetch { token: token.to_owned() }
+		} else if service.silent() {
+			return Err(String::from(
+				"The host runs a Tern from before updates over the link: run tern remote update there.",
+			));
+		} else if service.system {
+			return Err(String::from(
+				"The host runs Tern's system service from before it updated over the link: run sudo \
+				 tern remote update there.",
+			));
+		} else {
+			return Err(String::from("The host's Tern can't update itself over the link."));
+		};
 		let broken = |e: io::Error| format!("The host stopped answering: {e}");
-		proto::write_msg(&mut login.send, &ClientMsg::Update(build.clone()))
+		proto::write_msg(&mut login.send, &asked)
 			.await
 			.map_err(broken)?;
 		loop {

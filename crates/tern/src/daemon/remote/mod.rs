@@ -41,11 +41,11 @@
 //!
 //! Every login hears what the host's service is ([`Service`]: its version and
 //! build target). A window offers to update a host running an older Tern
-//! ([`Service::upgrade`]): a user's own service updates over the link
-//! ([`HostUpdate`], `tern remote update HOST`: this machine resolves the
-//! newest build of the host's target, the service installs it and starts
-//! again as it); the system service and services from before updates over
-//! the link take `tern remote update` on the host.
+//! ([`Service::upgrade`]) over the link ([`HostUpdate`], `tern remote update
+//! HOST`): a user's own service installs the newest build of its target this
+//! machine resolved, the system service the newest one it fetches itself
+//! with this machine's sign-in, and either starts again as it. Services from
+//! before they updated over the link take `tern remote update` on the host.
 //!
 //! When a connection fails, `tern remote doctor [user@]HOST` on the client
 //! and `tern remote doctor --host` on the host ([`doctor`]) test each layer
@@ -265,11 +265,20 @@
 //! - **Tampered pins**: `known_hosts` pins nothing when it or its directory is
 //!   another user's, writable by others, or a symlink; it is changed under a
 //!   lock, through a private temporary file and a rename.
+//! - **Logins installing code as root**: the system service updates over the
+//!   link only to the newest build the build service (its own
+//!   `TERN_BUILD_URL`, over TLS) names to a token the client lends, never to
+//!   a build, link or checksum a client sends; a login can choose only when
+//!   the host takes the newest build. The token is used for that request
+//!   and kept nowhere.
 //!
 //! Trusted, not defended against:
 //! - The host's root, the target user's own processes (they can connect to
 //!   their own daemon and claim any identity for panes they start), and
-//!   `tailscaled`: a Tailscale identity is as good as the tailnet's.
+//!   `tailscaled`: a Tailscale identity is as good as the tailnet's. Root
+//!   sees the short-lived Stencil access token a window lends the system
+//!   service to update it, as it sees everything typed in that user's
+//!   sessions.
 //! - The network below Tailscale: the interface check relies on the host not
 //!   accepting tailnet-addressed packets from other interfaces. Linux answers
 //!   packets for a local address on any interface (the weak host model);

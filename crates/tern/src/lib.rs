@@ -140,6 +140,13 @@ pub fn commit() -> Option<&'static str> {
 	option_env!("TERN_BUILD_COMMIT").filter(|c| !c.is_empty())
 }
 
+/// The release this build is ([`VERSION`]); `None` for a development build
+/// ([`commit`]), whose version names no release: what a remote host's Tern
+/// is compared with to offer it an update.
+pub fn release() -> Option<&'static str> {
+	commit().map(|_| VERSION)
+}
+
 /// A commit's first seven characters.
 pub fn short_commit(commit: &str) -> &str {
 	commit.get(..7).unwrap_or(commit)

@@ -82,7 +82,7 @@ use super::{
 	DEFAULT_PORT,
 	access::{self, Forward},
 	install, pair, profile,
-	proto::{self, ClientMsg, Codec, Compressor, ServerMsg, Tally},
+	proto::{self, Build, ClientMsg, Codec, Compressor, ServerMsg, Tally},
 	service::Service,
 	tunnel, update,
 };
@@ -175,11 +175,54 @@ struct Server {
 	/// Bounds Tailscale lookups in progress (a permit lives as long as its
 	/// blocking worker, even when the handshake gave up on it).
 	whois:   Arc<Semaphore>,
-	/// What an update over the link installs over (`None`: this service
-	/// takes none, [`update::updatable`]).
-	install: Option<Install>,
+	/// How an update over the link installs over this service's
+	/// installation (`None`: it takes none, [`update::updatable`]).
+	takes:   Option<Takes>,
 	/// An update over the link asking the service to start again.
 	restart: Restart,
+}
+
+/// How the service takes an update over the link, over its installation.
+#[derive(Clone)]
+enum Takes {
+	/// The build its client resolved ([`ClientMsg::Update`]): a user's own
+	/// service.
+	Build(Install),
+	/// Only the newest build it fetches itself with the token its client
+	/// lends ([`ClientMsg::Fetch`]): the system service, which installs as
+	/// root no build a client names.
+	Newest(Install),
+}
+
+/// An update over the link its client asked for, as the service takes it.
+enum Wanted {
+	/// Install this build ([`update::over_link`]).
+	Build(Build),
+	/// Install the newest build the build service names to this access
+	/// token ([`update::fetched`]).
+	Newest(String),
+}
+
+impl Takes {
+	/// The installation an update replaces.
+	const fn install(&self) -> &Install {
+		match self {
+			Self::Build(install) | Self::Newest(install) => install,
+		}
+	}
+
+	/// What to install for `asked`, an update's [`ClientMsg::Update`] or
+	/// [`ClientMsg::Fetch`]; why not, when the service takes no such update.
+	fn wanted(&self, asked: ClientMsg) -> Result<Wanted, &'static str> {
+		match (self, asked) {
+			(Self::Build(_), ClientMsg::Update(build)) => Ok(Wanted::Build(build)),
+			(Self::Newest(_), ClientMsg::Fetch { token }) => Ok(Wanted::Newest(token)),
+			(Self::Newest(_), _) => {
+				Err("This is the system service: it installs only the newest build it fetches itself.")
+			},
+			(Self::Build(_), _) => Err("This service installs the build its client resolved."),
+		}
+	}
 }
 
 /// An update over the link under way, and the service's start as the build
@@ -215,7 +258,8 @@ impl Server {
 			system: matches!(self.mode, Mode::System { .. }),
 			#[cfg(windows)]
 			system: false,
-			updates: self.install.is_some(),
+			updates: matches!(self.takes, Some(Takes::Build(_))),
+			fetches: matches!(self.takes, Some(Takes::Newest(_))),
 			forward,
 		}
 	}
@@ -604,10 +648,17 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Err(error) => return fail(&format!("host key in {}: {error}", key_dir.display())),
 	};
 	// Found before any install renames this executable aside.
-	let install = std::env::current_exe()
+	let takes = std::env::current_exe()
 		.and_then(|exe| exe.canonicalize())
 		.ok()
-		.and_then(|exe| update::updatable(args.user, &exe));
+		.and_then(|exe| update::updatable(&exe))
+		.map(|install| {
+			if args.user {
+				Takes::Build(install)
+			} else {
+				Takes::Newest(install)
+			}
+		});
 	// After an update restarted the service, the user's daemon of the old
 	// build becomes this one in place, every program running on, before
 	// the windows reconnect (the system service's logins do it per user).
@@ -631,7 +682,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		host: identity::hostname(),
 		gate: Gate::new(GateOpts::default()),
 		whois: Arc::new(Semaphore::new(MAX_WHOIS)),
-		install,
+		takes,
 		restart: Restart::default(),
 	});
 	// A policy that admits nobody is the install's default: say so before
@@ -1156,8 +1207,9 @@ async fn handle(server: Arc<Server>, direct: Option<Direct>, arriving: Arriving)
 
 /// Serves a connection whose hello asked to update the service: accepts
 /// it, saying what the service is (the client may leave there), takes the
-/// build it sends ([`ClientMsg::Update`]) and installs it
-/// ([`update::over_link`]), sending the download's progress and the
+/// update it asks for as the service takes one ([`Takes`]: the build it
+/// sends, or for the system service the newest one fetched with the token
+/// it lends) and installs it, sending the download's progress and the
 /// outcome. `Some` executable to start in this one's stead once installed.
 ///
 /// # Errors
@@ -1173,8 +1225,8 @@ async fn update_service(
 	let accepted =
 		ServerMsg::Accepted { identity, compress: Codec::None, service: Some(server.service(false)) };
 	proto::write_msg(send, &accepted).await?;
-	let build = match tokio::time::timeout(UPDATE_WAIT, proto::read_client(recv)).await {
-		Ok(Ok(ClientMsg::Update(build))) => build,
+	let asked = match tokio::time::timeout(UPDATE_WAIT, proto::read_client(recv)).await {
+		Ok(Ok(asked @ (ClientMsg::Update(_) | ClientMsg::Fetch { .. }))) => asked,
 		Ok(Ok(_)) => {
 			return Err(io::Error::new(io::ErrorKind::InvalidData, "sent something but an update"));
 		},
@@ -1183,37 +1235,43 @@ async fn update_service(
 		Err(_) => return Err(io::Error::new(io::ErrorKind::TimedOut, "no update in time")),
 	};
 	let refuse = |why: &str| ServerMsg::Updated(Err(why.to_owned()));
-	let Some(install) = server.install.clone() else {
-		let why = match server.mode {
-			#[cfg(unix)]
-			Mode::System { .. } => {
-				"This is the system service: run sudo tern remote update on the host to update it."
-			},
-			Mode::User { .. } => {
-				"This service can't update itself: it isn't a packaged Tern in a folder it may write."
-			},
-		};
+	let Some(takes) = server.takes.clone() else {
+		let why =
+			"This service can't update itself: it isn't a packaged Tern in a folder it may write.";
 		proto::write_msg(send, &refuse(why)).await?;
 		return Ok(None);
+	};
+	let wanted = match takes.wanted(asked) {
+		Ok(wanted) => wanted,
+		Err(why) => {
+			proto::write_msg(send, &refuse(why)).await?;
+			return Ok(None);
+		},
 	};
 	if server.restart.busy.swap(true, Ordering::AcqRel) {
 		proto::write_msg(send, &refuse("Another update of this host is under way.")).await?;
 		return Ok(None);
 	}
-	log(
-		peer,
-		&format!(
+	log(peer, &match &wanted {
+		Wanted::Build(build) => format!(
 			"asked to update to Tern {} ({})",
 			sanitize(&build.version),
 			sanitize(crate::short_commit(&build.commit))
 		),
-	);
+		Wanted::Newest(_) => String::from("asked to update to the newest build"),
+	});
 	let (tx, mut progress) = mpsc::unbounded_channel();
-	let installing = install.clone();
+	let installing = takes.install().clone();
 	let worker = tokio::task::spawn_blocking(move || {
-		update::over_link(build, &installing, crate::commit(), &mut |downloaded, size| {
+		let mut report = |downloaded, size| {
 			let _ = tx.send((downloaded, size));
-		})
+		};
+		match wanted {
+			Wanted::Build(build) => {
+				update::over_link(build, &installing, crate::commit(), &mut report)
+			},
+			Wanted::Newest(token) => update::fetched(&token, &installing, &mut report),
+		}
 	});
 	// The client gone meanwhile, the update goes on all the same.
 	let mut listening = true;
@@ -1239,7 +1297,7 @@ async fn update_service(
 	if listening {
 		let _ = proto::write_msg(send, &ServerMsg::Updated(outcome)).await;
 	}
-	Ok(installed.then(|| install.exe().to_path_buf()))
+	Ok(installed.then(|| takes.install().exe().to_path_buf()))
 }
 
 /// An authenticated connection, its control stream and who it is.
@@ -3095,7 +3153,7 @@ mod tests {
 					host:    String::from("test"),
 					gate:    Gate::new(GateOpts { max_pending: 1, ..GateOpts::default() }),
 					whois:   Arc::new(Semaphore::new(1)),
-					install: None,
+					takes:   None,
 					restart: Restart::default(),
 				});
 				let hello = ClientMsg::Hello {
@@ -3221,7 +3279,7 @@ mod tests {
 			host:    String::from("test"),
 			gate:    Gate::new(GateOpts { max_pending: 4, ..GateOpts::default() }),
 			whois:   Arc::new(Semaphore::new(1)),
-			install: Some(install.clone()),
+			takes:   Some(Takes::Build(install.clone())),
 			restart: Restart::default(),
 		});
 		let (bound, addr) = flume::bounded(1);
@@ -3270,9 +3328,10 @@ mod tests {
 			.expect("the index answers")
 			.expect("a build");
 		let mut seen = Vec::new();
-		let installed = client::update_service(&spec, &options, &Build::from(&offer), &mut |d, s| {
-			seen.push((d, s));
-		});
+		let installed =
+			client::update_service(&spec, &options, &Build::from(&offer), "good", &mut |d, s| {
+				seen.push((d, s));
+			});
 		assert_eq!(installed, Ok(true));
 		assert_eq!(std::fs::read_to_string(install.exe()).expect("exe"), "new");
 		assert_eq!(downloads.load(Ordering::SeqCst), 1);
@@ -3283,6 +3342,24 @@ mod tests {
 			std::thread::sleep(Duration::from_millis(20));
 		}
 		assert_eq!(server.restart.exe.lock().as_deref(), Some(install.exe()));
+	}
+
+	/// The system service installs as root no build a client names: it takes
+	/// only a token to fetch the newest build with, and a user's own service
+	/// only the build its client resolved.
+	#[cfg(unix)]
+	#[test]
+	fn the_system_service_installs_no_build_a_client_names() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let (_, _, install) = crate::update::tests::package(dir.path(), "new");
+		let named = || ClientMsg::Update(Build::default());
+		let lent = || ClientMsg::Fetch { token: String::from("token") };
+		let system = Takes::Newest(install.clone());
+		assert!(system.wanted(named()).is_err());
+		assert!(matches!(system.wanted(lent()), Ok(Wanted::Newest(token)) if token == "token"));
+		let user = Takes::Build(install);
+		assert!(matches!(user.wanted(named()), Ok(Wanted::Build(_))));
+		assert!(user.wanted(lent()).is_err());
 	}
 
 	/// A user's own service in `dir` letting `listed` in, and its host key.
@@ -3309,7 +3386,7 @@ mod tests {
 			host:    String::from("test"),
 			gate:    Gate::new(GateOpts { max_pending: 4, ..GateOpts::default() }),
 			whois:   Arc::new(Semaphore::new(1)),
-			install: None,
+			takes:   None,
 			restart: Restart::default(),
 		});
 		(server, host)
@@ -3687,7 +3764,7 @@ mod tests {
 			host:    String::from("test"),
 			gate:    Gate::new(GateOpts { max_pending: 4, ..GateOpts::default() }),
 			whois:   Arc::new(Semaphore::new(1)),
-			install: None,
+			takes:   None,
 			restart: Restart::default(),
 		});
 		let (bound, addr) = flume::bounded(1);

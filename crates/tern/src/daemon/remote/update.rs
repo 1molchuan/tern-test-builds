@@ -22,11 +22,15 @@
 //! through its pipe (`control`): asked to stop, then started again
 //! detached, as `tern remote install` starts it.
 //!
-//! A user's own service also updates over the link ([`over_link`]): a
-//! window that resolved the newest build of the service's target sends it
-//! (`ClientMsg::Update`), the service installs it the same way and starts
-//! itself again as it (`serve`). The window keeps its sign-in; the service
-//! only downloads what the build service's short-lived link names.
+//! Either service also updates over the link, and starts itself again as
+//! the new build (`serve`). A user's own service installs the build a window
+//! resolved for its target ([`over_link`], `ClientMsg::Update`): the window
+//! keeps its sign-in, and the service only downloads what the build
+//! service's short-lived link names. The system service, root, installs no
+//! build a client names: the window lends it an access token
+//! (`ClientMsg::Fetch`) and it installs the newest build the build service
+//! names to it, as `sudo tern remote update` does ([`fetched`]). Whoever
+//! may log in may so bring it to the newest build, and to nothing else.
 
 #[cfg(unix)]
 use std::process::{Command, Stdio};
@@ -67,13 +71,9 @@ const STOPPED: &str = if cfg!(windows) {
 };
 
 /// The installation a service running `exe` updates over the link: a
-/// user's own service (`user`) of a packaged build in a folder it may
-/// write. The system service installs only as root, at an
-/// administrator's word (`sudo tern remote update`).
-pub(super) fn updatable(user: bool, exe: &Path) -> Option<Install> {
-	if !user {
-		return None;
-	}
+/// packaged build in a folder it may write ([`over_link`] for a user's own
+/// service, [`fetched`] for the system service).
+pub(super) fn updatable(exe: &Path) -> Option<Install> {
 	match update::installation(exe) {
 		Ok(install) => Some(install),
 		Err(why) => {
@@ -106,6 +106,35 @@ pub(super) fn over_link(
 	tracing::info!(build = %offer.release.label(), bytes = offer.size, "update over the link started");
 	update::install_offer(&offer, install, progress)?;
 	Ok(true)
+}
+
+/// Installs the newest build of this service's target over `install`, as
+/// the build service names it to `token`, a sign-in a client lent the
+/// system service: it installs as root no build a client names, so the
+/// client chooses only when. Reports bytes downloaded and the download's
+/// size: `Ok(true)` once the build is in place (the caller starts it in this
+/// one's stead), `Ok(false)` when this service runs it already.
+///
+/// # Errors
+/// The build service refused the token or has no build for this target,
+/// the download failed its checks, the package isn't signed like this Tern
+/// (macOS), or the swap failed and was rolled back.
+pub(super) fn fetched(
+	token: &str,
+	install: &Install,
+	progress: &mut dyn FnMut(u64, u64),
+) -> Result<bool, String> {
+	let _span = tracing::debug_span!("remote_update_fetched").entered();
+	let installed = update::install_newest(
+		&update::build_url(),
+		install,
+		token,
+		&mut |release, bytes| {
+			tracing::info!(build = %release.label(), bytes, "update fetched over the link started");
+		},
+		progress,
+	)?;
+	Ok(installed.is_some())
 }
 
 /// `tern remote update`.
@@ -166,12 +195,17 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	};
 	let current =
 		format!("{} ({})", crate::VERSION, crate::short_commit(crate::commit().unwrap_or_default()));
-	let installed =
-		update::install_newest(&update::build_url(), &install, &token, &mut |release, size| {
+	let installed = update::install_newest(
+		&update::build_url(),
+		&install,
+		&token,
+		&mut |release, size| {
 			#[expect(clippy::cast_precision_loss, reason = "a size in MB for people")]
 			let mb = size as f64 / 1e6;
 			println!("Downloading Tern {}, {mb:.1} MB…", release.label());
-		});
+		},
+		&mut |_, _| {},
+	);
 	match installed {
 		Ok(Some(release)) => println!("Installed Tern {} over {current}.", release.label()),
 		Ok(None) => {

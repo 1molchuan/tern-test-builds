@@ -1,17 +1,19 @@
 //! Updating a remote host from the window.
 //!
 //! Settings › Hosts shows Update on a connected host whose Tern is older than
-//! this one ([`Host::upgrade`](crate::session::hosts::Host::upgrade)), and so
-//! does the palette's Update remote host… ([`super::Pick::Update`]).
+//! this one, or on every host a development build could update
+//! ([`Host::upgrade`](crate::session::hosts::Host::upgrade)), and so does the
+//! palette's Update remote host… ([`super::Pick::Update`]).
 //!
-//! A user's own service updates over its link ([`HostUpdate`]): this
-//! machine resolves the newest build of the host's target with its Stencil
-//! sign-in, the host downloads and installs it and its service starts again
-//! as it. The host's row says how the download goes, a toast how it ended,
-//! and once the link reconnects to the new build the button goes. The
-//! system service, or one from before updates over the link, gets a tab on
-//! the host running `tern remote update` (with `sudo` for the system
-//! service), where it signs in and asks for the password.
+//! A service updates over its link ([`HostUpdate`]) with this machine's
+//! Stencil sign-in: the host downloads and installs the newest build of its
+//! target (a user's own service the one this machine resolved, the system
+//! service the one it fetches itself) and its service starts again as it.
+//! The host's row says how the download goes, a toast how it ended, and
+//! once the link reconnects to the new build the button goes. A service
+//! from before it updated over the link gets a tab on the host running
+//! `tern remote update` (with `sudo` for the system service), where it
+//! signs in and asks for the password.
 
 use std::collections::HashMap;
 
@@ -59,8 +61,9 @@ pub fn status(app: &Tern, id: HostId) -> Option<Status> {
 	}
 }
 
-/// How host `id` is updated now: it is connected, runs an older Tern, and
-/// no update of it is under way or waiting on its service to start again.
+/// How host `id` is updated now: it is connected, runs an older Tern (any
+/// Tern, to a development build), and no update of it is under way or
+/// waiting on its service to start again.
 pub fn offered(app: &Tern, id: HostId) -> Option<Upgrade> {
 	let host = app
 		.session
@@ -82,15 +85,21 @@ pub fn any(app: &Tern) -> bool {
 		.any(|h| offered(app, h.id).is_some())
 }
 
-/// Updates host `id` unasked, as its own Update automatically setting says
-/// (`auto_update`, which each machine keeps: a host without a window of its
-/// own updates when a window reaches it): when it runs an older Tern whose
+/// Updates host `id` unasked, as its own Update automatically setting says.
+///
+/// `auto_update` is each machine's own: a host without a window of its own
+/// updates when a window reaches it, when it runs an older Tern whose
 /// service updates over the link and this window is signed in to Stencil.
-/// Otherwise its Update button stays the way (the system service asks for
-/// a password in a tab there).
+/// Otherwise its Update button stays the way (a service from before it
+/// updated over the link takes a tab there). A development build, which
+/// can't tell an older Tern from a newer one, updates no host unasked.
 pub fn auto(app: &mut Tern, id: HostId) {
 	let over_link = offered(app, id).is_some_and(|upgrade| upgrade.command().is_none());
-	if over_link && account::signed_in(app) && account::access(app).is_some() {
+	if crate::release().is_some()
+		&& over_link
+		&& account::signed_in(app)
+		&& account::access(app).is_some()
+	{
 		tracing::info!(host = id, "remote host updates itself: updating it");
 		start(app, id);
 	}

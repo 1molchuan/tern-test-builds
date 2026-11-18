@@ -57,17 +57,18 @@ pub enum Remote {
 	/// Sets which Tern service a host runs.
 	///
 	/// A version is a packaged build of a user's own service, which takes
-	/// updates over the link (`system`: the system service, which does not);
-	/// `old` is one from before services said. Settings › Hosts offers
-	/// Update when it is older than this Tern.
-	#[op("remote service {name} {build} [system]")]
+	/// updates over the link, or of the system service (`kind`); `old` is
+	/// one from before services said. Settings › Hosts offers Update when
+	/// it is older than this Tern (whenever it can update it, in a
+	/// development build).
+	#[op("remote service {name} {build} [{kind}]")]
 	Service {
 		/// The host.
-		name:   String,
+		name:  String,
 		/// What it runs.
-		build:  Build,
-		/// It is the system service.
-		system: bool,
+		build: Build,
+		/// The system service rather than a user's own.
+		kind:  Option<Kind>,
 	},
 	/// Opens the Add remote host dialog, filled in with the address.
 	#[op("remote add [{address}]")]
@@ -251,6 +252,18 @@ pub enum Build {
 	Version(String),
 }
 
+/// The system service `remote service` stages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+pub enum Kind {
+	/// One that updates over the link, fetching the newest build itself.
+	#[op("system")]
+	System,
+	/// One from before it updated over the link: Update runs `sudo tern
+	/// remote update` in a tab there.
+	#[op("system-sudo")]
+	SystemSudo,
+}
+
 /// Names, a word each: the rest of a `remote peers` or `remote ssh-hosts`
 /// line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -365,7 +378,7 @@ impl Remote {
 				app.session
 					.set_host_identity(id, Identity { hops: vec![hop] });
 			},
-			Self::Service { name, build, system } => {
+			Self::Service { name, build, kind } => {
 				let id = host(app, name)?;
 				let service = match build {
 					Build::Old => Service::default(),
@@ -373,8 +386,9 @@ impl Remote {
 						version: version.clone(),
 						commit:  String::from("0123456789abcdef0123456789abcdef01234567"),
 						target:  String::from("linux-x86_64"),
-						system:  *system,
-						updates: !*system,
+						system:  kind.is_some(),
+						updates: kind.is_none(),
+						fetches: *kind == Some(Kind::System),
 						forward: true,
 					},
 				};

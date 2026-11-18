@@ -883,7 +883,10 @@ fn system_next(access: &Path, existing: bool, allow: &[String]) {
 	} else {
 		println!("  sudo systemctl daemon-reload && sudo systemctl enable --now {SYSTEMD_UNIT}");
 	}
-	println!("Later, `sudo tern remote update` brings it to the newest build.");
+	println!(
+		"Later, Update in a connected Tern's Settings › Hosts (or `sudo tern remote update`) brings \
+		 it to the newest build."
+	);
 }
 
 /// Installs this user's own service as `tern remote install --user` does

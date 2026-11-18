@@ -3,16 +3,17 @@
 //! ([`HostUpdate`]) and `tern remote update HOST` ([`main`]).
 //!
 //! The host's service says what it is at every login
-//! ([`Service`](super::Service)): its version, its build target, and
-//! whether it takes an update over the link (a user's own packaged
-//! service does; the system service installs only as root). For one that
-//! does, this machine asks the build service for the newest build of the
-//! host's target with its own sign-in (the token never leaves it) and sends
-//! the build, its checksum and its short-lived link over a login that
-//! starts no session; the service downloads, checks and installs it
-//! (`update::over_link`), reporting the download, and starts again as the
-//! new build. Its windows reconnect at once, and its session daemon becomes
-//! the new build in place, every program running on.
+//! ([`Service`](super::Service)): its version, its build target, and how it
+//! takes an update over the link. This machine asks the build service for
+//! the newest build of the host's target with its own sign-in and, over a
+//! login that starts no session, sends a user's own packaged service the
+//! build, its checksum and its short-lived link (the token never leaves
+//! this machine; `update::over_link`), or lends the system service, which
+//! installs as root no build a client names, the token to fetch the newest
+//! build itself with (`update::fetched`). The service downloads, checks and
+//! installs it, reporting the download, and starts again as the new build.
+//! Its windows reconnect at once, and its session daemons become the new
+//! build in place, every program running on.
 
 use std::{io, process::ExitCode};
 
@@ -104,8 +105,12 @@ fn run(
 	access: &Access,
 	emit: &mut dyn FnMut(UpdateEvent),
 ) -> UpdateEvent {
-	let offer = match update::newest(access, target) {
-		Ok(offer) => offer,
+	let resolved = access.token(update::TOKEN_WAIT).and_then(|token| {
+		let offer = update::newest(&token, target)?;
+		Ok((offer, token))
+	});
+	let (offer, token) = match resolved {
+		Ok(resolved) => resolved,
 		Err(why) => return UpdateEvent::Failed(why),
 	};
 	let label = offer.release.label();
@@ -118,7 +123,7 @@ fn run(
 	let mut progress = |downloaded, size| {
 		emit(UpdateEvent::Downloading { build: label.clone(), downloaded, size });
 	};
-	let outcome = client::update_service(spec, &Options::default(), &build, &mut progress);
+	let outcome = client::update_service(spec, &Options::default(), &build, &token, &mut progress);
 	match outcome {
 		Ok(true) => {
 			tracing::info!(build = %label, "remote host updated");
@@ -145,7 +150,7 @@ fn resolve(name: &str) -> Result<HostSpec, String> {
 
 /// `tern remote update HOST`: brings remote host `HOST`'s service to the
 /// newest build of its target over its link, with this machine's Stencil
-/// sign-in; a service that takes no update over the link is told what to
+/// sign-in; for a service that takes no update over the link, says what to
 /// run there.
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
@@ -168,7 +173,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(service) => service,
 		Err(why) => return fail(&why),
 	};
-	if !service.updates {
+	if !(service.updates || service.fetches) {
 		let run = if service.system {
 			"sudo tern remote update"
 		} else {
@@ -184,7 +189,11 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(worker) => worker,
 		Err(error) => return fail(&format!("cannot reach your Stencil sign-in: {error}")),
 	};
-	let offer = match update::newest(&worker.access(), &service.target) {
+	let token = match worker.access().token(update::TOKEN_WAIT) {
+		Ok(token) => token,
+		Err(why) => return fail(&why),
+	};
+	let offer = match update::newest(&token, &service.target) {
 		Ok(offer) => offer,
 		Err(why) => return fail(&why),
 	};
@@ -196,7 +205,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	#[expect(clippy::cast_precision_loss, reason = "a size in MB for people")]
 	let mb = offer.size as f64 / 1e6;
 	println!("{host} downloads Tern {label}, {mb:.1} MB, over {}…", service.describe());
-	match client::update_service(&spec, &options, &Build::from(&offer), &mut |_, _| {}) {
+	match client::update_service(&spec, &options, &Build::from(&offer), &token, &mut |_, _| {}) {
 		Ok(true) => {
 			println!(
 				"{host} installed Tern {label}; its service starts again as it, its windows reconnect \

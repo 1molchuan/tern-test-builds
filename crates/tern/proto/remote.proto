@@ -2,8 +2,8 @@
 // says on its control stream before it is authenticated (`ClientMsg`) and
 // what the server answers (`ServerMsg`). From `Accepted` on the stream
 // carries the daemon protocol (`daemon.proto`), unless the hello asked to
-// update the service: then the client sends `Update` and the server
-// answers `UpdateProgress`es and one `Updated`.
+// update the service: then the client sends `Update` or `Fetch` and the
+// server answers `UpdateProgress`es and one `Updated`.
 // `crates/tern/src/daemon/remote/proto.rs` is the Rust side: its enums are
 // the API, this schema the bytes between builds.
 //
@@ -45,9 +45,10 @@ message ClientMsg {
     repeated string keys = 4;
     // The chain the client already carries (claimed).
     repeated tern.daemon.Hop prior = 5;
-    // This connection updates the service (`Update` follows `Accepted`)
-    // rather than reaching a session: the host starts none. Sent only to
-    // a service whose `Accepted.service.updates` said it takes one.
+    // This connection updates the service (`Update` or `Fetch` follows
+    // `Accepted`) rather than reaching a session: the host starts none.
+    // Sent only to a service whose `Accepted.service` said it takes one
+    // (`updates`, `fetches`).
     bool update = 6;
     // A one-time pairing secret (base64url) the host's "Connect from
     // mobile" code carried: a user-mode service that still holds the offer
@@ -84,15 +85,26 @@ message ClientMsg {
   }
 
   // Install this build and restart (after `Accepted`, on a connection
-  // whose hello said `update`).
+  // whose hello said `update`, to a service that said `updates`).
   message Update {
     Build build = 1;
+  }
+  // Install the newest build of the service's target, as the build
+  // service names it to `token`, and restart (after `Accepted`, on a
+  // connection whose hello said `update`, to a service that said
+  // `fetches`): how the system service updates, installing as root no
+  // build a client names.
+  message Fetch {
+    // A Stencil access token the build service takes; the service uses
+    // it for this update alone and keeps it nowhere.
+    string token = 1;
   }
 
   oneof kind {
     Hello hello = 1;
     Proof proof = 2;
     Update update = 3;
+    Fetch fetch = 4;
   }
 }
 
@@ -127,11 +139,13 @@ message Service {
   string target = 3;
   // It is the system service (root), not a user's own.
   bool system = 4;
-  // It takes `Update` over the link.
+  // It takes `Update` over the link (a user's own service).
   bool updates = 5;
   // It connects to addresses for this login (`Open.Dial` streams): the
   // access policy's `forward` lets it.
   bool forward = 6;
+  // It takes `Fetch` over the link (the system service).
+  bool fetches = 7;
 }
 
 // The first frame of a bidirectional stream the client opens beside the

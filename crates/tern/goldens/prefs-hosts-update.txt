@@ -1,6 +1,7 @@
-# Settings › Hosts with remote hosts running an older Tern: devbox's own service takes the update over
-# the link (Update installs the newest build there), build-01's system service gets Update too (it runs
-# sudo tern remote update in a tab there), and a host already on a newer Tern shows no button.
+# Settings › Hosts with remote hosts Tern can update: devbox's own service and build-01's system service
+# take the update over the link (Update installs the newest build there; the system service fetches it
+# itself), and current, on a newer Tern, shows Update too: a headless run is a development build, which
+# can't tell an older Tern from a newer one.
 ready
 remote loopback can@devbox
 remote identity devbox can@github tailscale laptop can

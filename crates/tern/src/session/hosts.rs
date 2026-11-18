@@ -436,9 +436,10 @@ impl Host {
 	}
 
 	/// How to update it, while attached and running a Tern older than this
-	/// one ([`Service::upgrade`]).
+	/// one, or any this development build could update
+	/// ([`Service::upgrade`]).
 	pub fn upgrade(&self) -> Option<Upgrade> {
-		self.service()?.upgrade(crate::VERSION)
+		self.service()?.upgrade(crate::release())
 	}
 
 	/// The hosts its machine saved and shares, as its daemon last said them

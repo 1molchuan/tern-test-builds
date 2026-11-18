@@ -198,7 +198,7 @@ fn host(app: &mut Tern, list: NodeId, row: &Row) {
 		match (update::status(app, row.id), &row.service) {
 			(Some(status), _) => (update::describe(&status), upgrade),
 			(None, Some(service)) if upgrade.is_some() => (
-				format!("{line} · runs {}; this Mac runs {}", service.describe(), crate::VERSION),
+				format!("{line} · runs {}; this Mac runs {}", service.describe(), crate::this_build()),
 				upgrade,
 			),
 			_ => (line, upgrade),

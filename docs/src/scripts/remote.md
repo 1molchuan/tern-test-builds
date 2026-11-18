@@ -15,7 +15,7 @@ connection states, SSH setup progress and presence can be staged.
 | `remote state <name> failed [<message>...]` | Sets a failed connection state. |
 | `remote state <name> verify <fingerprint>` | Sets a host-key verification state. |
 | `remote identity <name> <principal> local\|ssh-key\|tailscale <from> <user>` | Replaces the host's identity chain with one hop: principal, authentication method, originating machine and acting user. |
-| `remote service <name> <version>\|old [system]` | Stages the host's Tern service version and update capability. |
+| `remote service <name> <version>\|old [system\|system-sudo]` | Stages the host's Tern service version and update capability. |
 | `remote switch <name>` | Switches to the named host. |
 | `remote disconnect <name>` | Disconnects the named host. |
 | `remote pair-refused <address>` | Adds a host as scanning a Connect from mobile code does, then fails it as a computer refusing the code does: the refusal toast shows. |
@@ -38,9 +38,12 @@ cannot make a host name or identity argument contain spaces.
 
 `service` accepts a version string without validating its format. A normal
 version stages a user service that accepts updates over the link; `system`
-stages a system service without that capability. `old` represents a service
-from before version reporting and ignores `system`. Older services can
-show an Update offer in Preferences › Hosts.
+stages a system service that fetches its update itself over the link, and
+`system-sudo` one from before that, which Update runs `sudo tern remote
+update` for in a tab there. `old` represents a service from before version
+reporting and ignores the kind. Older services show an Update offer in
+Preferences › Hosts; in a development build, so as headless runs, every
+service that can be updated does.
 
 Inspect `hosts.current` and `hosts.hosts[]` in `tern ctl state`. Each host
 entry includes `name`, `address`, `state`, `sessions`, `identity`, `tern`

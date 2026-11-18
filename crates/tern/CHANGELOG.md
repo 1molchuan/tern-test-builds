@@ -29,6 +29,10 @@ versions (`src/changelog.rs`).
 
 - New tabs open right of the current tab instead of after the last one
 
+#### Remote
+
+- Update in Settings › Hosts (and `tern remote update HOST`) now updates hosts running Tern's system service in place, with no password or sign-in on the host, once they run this release
+
 ### Fixed
 
 - Delete in an empty cell of a rendered Markdown table no longer removes the cell and shifts the rest of its row under the wrong columns
