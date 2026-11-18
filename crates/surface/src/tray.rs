@@ -105,7 +105,8 @@
 //! seats its card in `div.sf-tray-float` over it (`.float-open`, the dot
 //! ringed); a click on a dot or the pill brings the cards in (the dot's item
 //! selected), or, without room for cards, a dot's click sends `tray.open`;
-//! the keyboard moves along the dots. A tier change animates the tray's height (CSS).
+//! the keyboard moves along the dots. A tier change animates the tray's height
+//! (CSS).
 //!
 //! Phone ([`crate::view::Env::phone`], `.phone`): the tray is the agents
 //! chip (`button.sf-tray-chip.ag-chip[.ag-live]`): violet `N running ›`
@@ -119,8 +120,8 @@
 //! the closer look, then gives focus back to the composer. omp's ←← bumps
 //! `focus`: it brings the keyboard here, and again while here changes
 //! nothing (← on the first card stays there). Nothing in the tray opens
-//! omp's agents hub but the phone's chip. Every other key goes on to the program
-//! as from its composer, focus going back there
+//! omp's agents hub but the phone's chip. Every other key goes on to the
+//! program as from its composer, focus going back there
 //! ([`crate::View::tray_focused`]).
 
 use rustc_hash::FxHashMap;
@@ -646,8 +647,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	// The done card's closer look: its rows, for the keyboard.
 	let mut done_rows = Vec::new();
 	if let Some(n) = peek {
-		collect_done(doc, n, &mut |id, r| {
+		collect_done(doc, n, &mut |id, r, status| {
 			if let Some(m) = cx.st.nodes.get(id) {
+				cx.ui.set_attr(m.el, "data-status", status.to_owned());
 				done_rows.push((m.el, r.to_owned()));
 			}
 		});
@@ -711,7 +713,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	for (el, state) in ev_states {
 		ui.set_attr(el, "data-state", state);
 	}
-	if done_rows.iter().map(|r| r.0).ne(t.done_rows.iter().map(|r| r.0)) {
+	if done_rows
+		.iter()
+		.map(|r| r.0)
+		.ne(t.done_rows.iter().map(|r| r.0))
+	{
 		t.done_at = None;
 	}
 	t.done_rows = done_rows;
@@ -756,12 +762,17 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	draw(ui, t);
 }
 
-/// Calls `f` with every `omp.tray.done.item` under `node` and its `ref`.
-fn collect_done(doc: &Document, node: &Node, f: &mut impl FnMut(&str, &str)) {
+/// Calls `f` with every `omp.tray.done.item` under `node`, its `ref` and
+/// its `status` (`done` when the program names none).
+fn collect_done(doc: &Document, node: &Node, f: &mut impl FnMut(&str, &str, &str)) {
 	for kid in doc.children(node) {
 		let p = Props(kid.props());
 		if p.str("role") == Some("omp.tray.done.item") {
-			f(kid.id(), p.str("ref").unwrap_or_default());
+			f(
+				kid.id(),
+				p.str("ref").unwrap_or_default(),
+				p.str("status").unwrap_or("done"),
+			);
 		} else {
 			collect_done(doc, kid, f);
 		}

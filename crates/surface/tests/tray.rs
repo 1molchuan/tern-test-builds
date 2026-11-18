@@ -518,7 +518,11 @@ fn cards_show_while_the_main_agent_waits_or_yielded_and_dots_while_it_works() {
 		room(&mut p, 400.0);
 		assert_eq!(tier(&p), want, "{main}");
 		room(&mut p, tray::ROW_H);
-		let short = if main == "working" { "tier-dots" } else { "tier-row" };
+		let short = if main == "working" {
+			"tier-dots"
+		} else {
+			"tier-row"
+		};
 		assert_eq!(tier(&p), short, "{main}: the room still caps it");
 	}
 	let mut p = four();
@@ -602,6 +606,8 @@ fn a_row_of_the_done_cards_closer_look_opens_its_agent() {
 		]}],
 	]));
 	p.sync();
+	// The panel lies over the cards until it has opened.
+	later(&mut p, 400.0);
 	let row = p.el("r1").expect("row drawn");
 	p.click(row);
 	p.sync();
