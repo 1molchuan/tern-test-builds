@@ -172,7 +172,7 @@ impl GpuTimer {
 	}
 
 	/// Leaves the current frame untimed when its final pass cannot stamp.
-	pub fn skip(&mut self) {
+	pub const fn skip(&mut self) {
 		self.cur = None;
 	}
 

@@ -74,10 +74,11 @@
 //!
 //! Hoisting. A window frame need not composite its top-level fragments at
 //! all: where its scene, from its first reference on, only clips and
-//! references, the pass copying the frame into its drawable draws their
-//! canvases over the frame's own ([`Hoisting`], [`Piece`]), or over its
-//! clear when that canvas drew nothing ([`Canvas::blank`]), and fragments
-//! that only place other fragments need no canvas.
+//! references, the frame's final pass into its drawable (copying the
+//! frame's canvas, or drawing it there) draws their canvases over the
+//! frame's own ([`Hoisting`], [`Piece`]), or over its clear when that canvas
+//! drew nothing ([`Canvas::blank`]), and fragments that only place other
+//! fragments need no canvas.
 //!
 //! Windows. A fragment canvas rasters only the part of its recording that
 //! shows ([`window_of`]), never its full extent: the frame target holds a
@@ -241,14 +242,23 @@ pub(crate) enum Compose {
 	/// The pass that copies the frame's canvas into its drawable, when the
 	/// scene allows ([`Schedule::pieces`]): a window frame's.
 	Present,
-	/// The root canvas, with its final pass drawn into the drawable when it
-	/// can clear and draw the content without sampling the frame.
+	/// As [`Self::Present`], the frame's canvas drawing its final pass
+	/// straight into the drawable at device px `origin` when nothing reads
+	/// its frame.
 	Drawable { origin: [u32; 2] },
+}
+
+impl Compose {
+	/// Whether the window frame's final pass may draw the scene's top-level
+	/// fragments itself ([`Fragments::schedule`]).
+	const fn hoists(self) -> bool {
+		!matches!(self, Self::Canvas)
+	}
 }
 
 /// A fragment canvas the present pass draws 1:1 over the frame's own canvas
 /// instead of that canvas compositing it ([`Fragments::schedule`] with
-/// [`Compose::Present`]), in device px of the frame.
+/// [`Compose::hoists`]), in device px of the frame.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Piece {
 	/// The fragment whose canvas is drawn.
@@ -573,6 +583,9 @@ pub struct Canvas {
 	/// Size class of the frame target; available to planning before it is
 	/// allocated.
 	pub(crate) frame_dims: [u32; 2],
+	/// Where this plan's final pass lands in the drawable it draws straight
+	/// into (device px); `None` while the frame is a retained target.
+	pub(crate) drawable: Option<[u32; 2]>,
 	/// Frame targets replaced this frame: a parent may still sample one
 	/// through what this canvas published before, so they reach the
 	/// recycler only once the frame ends ([`Self::end_frame`]).
@@ -910,6 +923,7 @@ impl Canvas {
 			frame_target: None,
 			frame_key: [0; 4],
 			frame_dims: [0; 2],
+			drawable: None,
 			retired: Vec::new(),
 			frame_at: [0; 2],
 			shift: None,
@@ -1078,11 +1092,13 @@ impl Canvas {
 	/// so the damage that follows redraws only the rest.
 	pub(crate) fn ensure_frame(&mut self, sh: &Shared, device: &wgpu::Device, view: View) {
 		self.shift = None;
+		self.drawable = view.drawable;
 		let View { px: [w, h], scale, clear, window, .. } = view;
 		let key = [w, h, scale.to_bits(), crate::damage::hash_of(&clear) as u32];
 		let prev = std::mem::replace(&mut self.frame_key, key);
 		if view.drawable.is_some() {
 			self.retired.extend(self.frame_target.take());
+			self.forget(Tex::Frame);
 			self.full_redraw |= prev != key;
 			return;
 		}
@@ -1335,7 +1351,9 @@ impl Canvas {
 				s.holds = None;
 			}
 		}
-		for i in 0..self.ops.len() {
+		// A drawable takes the final pass whole, with a shadow of its own.
+		let retained = self.ops.len() - usize::from(self.drawable.is_some());
+		for i in 0..retained {
 			let (target, pass) = match &self.ops[i] {
 				// A pass that neither clears nor draws is not encoded and
 				// leaves every shadow's pixels as they are.
@@ -1645,7 +1663,7 @@ impl Canvas {
 		passes += self.encode_turbulence(env.sh, encoder, stamp);
 		let base = &env.sh.pipes.base;
 		let dummy = &env.sh.dummy;
-		let ops = if self.frame_target.is_none() {
+		let ops = if self.drawable.is_some() {
 			// This plan's last pass needs the drawable; everything else can
 			// be encoded before acquisition and submitted even on a skip.
 			self.ops.split_last().map_or(&[][..], |(_, prefix)| prefix)
@@ -1809,37 +1827,23 @@ impl Canvas {
 		Recorded { passes, draws: draws_issued }
 	}
 
-	/// Draws the plan's final pass directly into a fresh drawable. It starts
-	/// from a clear instead of using damage: a swapchain image has no
-	/// guaranteed contents. Earlier passes do not read or write the drawable.
-	pub(crate) fn encode_drawable(
+	/// Records the final pass [`Self::encode`] leaves to the drawable into
+	/// `pass`, begun on the drawable (or its multisampled stand-in) with this
+	/// plan's clear, drawing with `raster` (the drawable's format and sample
+	/// count). It draws whole: a drawable holds nothing of earlier frames.
+	/// Returns the draws issued.
+	pub(crate) fn draw_final(
 		&self,
 		env: Env<'_>,
-		encoder: &mut wgpu::CommandEncoder,
-		view: &wgpu::TextureView,
-		format: wgpu::TextureFormat,
-		origin: [u32; 2],
-		timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+		pass: &mut wgpu::RenderPass<'_>,
+		raster: &Raster,
 	) -> u32 {
-		let Some(Op::Pass { extent: [w, h], globals, clear: Some([r, g, b, a]), draws, .. }) =
-			self.ops.last()
+		let (Some(origin), Some(Op::Pass { extent: [w, h], globals, draws, .. })) =
+			(self.drawable, self.ops.last())
 		else {
-			unreachable!("a drawable plan ends with a clearing root pass");
+			debug_assert!(false, "only a plan for a drawable ends in one");
+			return 0;
 		};
-		let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-			label: Some("stencil drawable"),
-			color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-				view,
-				depth_slice: None,
-				resolve_target: None,
-				ops: wgpu::Operations {
-					load:  wgpu::LoadOp::Clear(wgpu::Color { r: *r, g: *g, b: *b, a: *a }),
-					store: wgpu::StoreOp::Store,
-				},
-			})],
-			timestamp_writes,
-			..Default::default()
-		});
 		let mut issued = 0;
 		if !draws.is_empty() {
 			pass.set_viewport(origin[0] as f32, origin[1] as f32, *w as f32, *h as f32, 0.0, 1.0);
@@ -1847,8 +1851,8 @@ impl Canvas {
 			let mut bound = Bound { origin, ..Default::default() };
 			self.draw_list(
 				env,
-				env.sh.pipes.drawable(format),
-				&mut pass,
+				raster,
+				pass,
 				&mut bound,
 				draws,
 				*globals,
@@ -2249,8 +2253,8 @@ pub struct Schedule {
 	waiting: Vec<FragmentId>,
 	/// What every scheduled canvas showed parents before this frame.
 	shown:   FxHashMap<FragmentId, Option<Shown>>,
-	/// The present pass composites the scene's top-level fragments
-	/// ([`Compose::Present`], and the scene allowed it): `pieces` in paint
+	/// The final pass composites the scene's top-level fragments
+	/// ([`Compose::hoists`], and the scene allowed it): `pieces` in paint
 	/// order over the frame's own canvas, which plans without them.
 	direct:  bool,
 	/// The canvases the present pass draws when `direct`.
@@ -3893,7 +3897,7 @@ impl Fragments {
 		};
 		// Whether the present pass draws the scene's top-level fragments: its
 		// commands from the first reference on then only clip and reference.
-		if compose == Compose::Present && bounds.x == 0.0 && bounds.y == 0.0 {
+		if compose.hoists() && bounds.x == 0.0 && bounds.y == 0.0 {
 			let frame_px = [bounds.w, bounds.h].map(|v| (v * scale).round() as i32);
 			stack.clear();
 			clips.clear();
