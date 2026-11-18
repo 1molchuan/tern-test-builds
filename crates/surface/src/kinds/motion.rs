@@ -43,7 +43,7 @@ use stencil_term::{
 	surface::part::{self, Chat},
 };
 use stencil_ui::{
-	AttrValue, HasUi, NodeId, PaintCx, Painted, Retention, Tag, Ui,
+	HasUi, NodeId, PaintCx, Painted, Retention, Tag, Ui,
 	css::{Length, Property},
 	gfx,
 };
@@ -107,29 +107,6 @@ struct Drawn {
 	spans: Vec<Span>,
 	/// The label element (spinners).
 	label: Option<NodeId>,
-}
-
-/// Keeps the composer rate and usage labels separate from the pane's
-/// recording. They still lay out at their natural widths; a change of
-/// width makes the surrounding recording place them anew.
-pub(crate) fn retain_rate_or_usage<A: 'static>(
-	ui: &mut Ui<A>,
-	el: NodeId,
-	kind: Kind,
-	role: Option<&str>,
-) {
-	let retains = |role| {
-		matches!(
-			(kind, role),
-			(Kind::Rate, Some("omp.composer.rate")) | (Kind::Text, Some("omp.composer.usage"))
-		)
-	};
-	let retained =
-		matches!(ui.attr(el, "data-role"), Some(AttrValue::Str(old)) if retains(Some(old.as_ref())));
-	let retain = retains(role);
-	if retained != retain {
-		ui.set_retention(el, if retain { Retention::WINDOWED } else { Retention::NONE });
-	}
 }
 
 /// Builds or patches a motion node.

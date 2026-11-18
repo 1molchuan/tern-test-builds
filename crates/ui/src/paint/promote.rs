@@ -71,26 +71,34 @@ pub(super) struct Promotion {
 	assessments: usize,
 }
 
-/// How a painter asked for the next build.
+/// How long a painter has asked for the next build ([`TIMED_BUILDS`]).
 #[derive(Default)]
 struct Timed {
+	/// The last build it asked in.
 	frame: u64,
+	/// Builds in a row it asked in, up to [`TIMED_BUILDS`].
 	run:   u8,
 }
 
 /// A repaint source whose ticks may be isolated.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Source {
+	/// The element repainting.
 	node: NodeId,
+	/// What it repaints.
 	kind: Motion,
 }
 
 /// The paint a source drives, without the values it takes on each tick.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Motion {
+	/// Endless CSS tracks: all inside its border box (`inside`), what may
+	/// move ink outside it (`moves`), what no promotion isolates (`other`).
 	Css { inside: bool, moves: bool, other: bool },
-	/// The owner may paint old glyphs in a different formatting context.
+	/// Timed glyph motion of its owner, painted at `anchor`'s formatting
+	/// context (old glyphs may paint in another than the owner's).
 	Text { anchor: NodeId },
+	/// A painter asking for every build ([`TIMED_BUILDS`] in a row).
 	Painter,
 }
 
@@ -502,7 +510,12 @@ fn assess(doc: &Document, p: &Promotion, source: Source) -> Option<(NodeId, Opti
 /// Text and painters can move ink on each tick without a style or layout
 /// change. Find a shared box that already clips it, or an app root already
 /// containing it. The owner and the actual paint anchor may differ.
-fn clipping_holder(doc: &Document, p: &Promotion, owner: NodeId, anchor: NodeId) -> Option<NodeId> {
+fn clipping_holder(
+	doc: &Document,
+	p: &Promotion,
+	owner: NodeId,
+	anchor: NodeId,
+) -> Option<NodeId> {
 	doc.inclusive_ancestors(owner).find(|&a| {
 		let n = doc.node(a);
 		n.layout.has_box

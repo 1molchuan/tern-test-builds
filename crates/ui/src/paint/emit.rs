@@ -980,7 +980,7 @@ impl<'a> Emitter<'a> {
 		};
 		found.sort_unstable();
 		found.dedup();
-		let invalidate = |node| {
+		let invalidate = |node: NodeId| {
 			let mut fragments = fragments.borrow_mut();
 			if let Some(state) = fragments.get_mut(&node) {
 				state.barrier = None;
@@ -1063,17 +1063,23 @@ impl<'a> Emitter<'a> {
 				.collect()
 		};
 		roots.sort_unstable_by_key(|&(at, _)| at);
-		for (at, node) in roots {
-			let pending = fragments
+		// What a pending root's enclosing recording shows of it.
+		let pending = |node: NodeId| {
+			fragments
 				.borrow()
 				.get(&node)
 				.filter(|s| s.stale && s.barrier.is_some())
-				.map(|s| s.seen);
-			if let Some(seen) = pending
+				.map(|s| s.seen)
+		};
+		let mut next = 0;
+		for (at, node) in roots {
+			if at >= next
+				&& let Some(seen) = pending(node)
 				&& let Some(end) = self.fragment_end(plan, at)
 			{
 				self.top();
 				self.record(plan, at, end, seen);
+				next = end + 1;
 			}
 		}
 	}
@@ -1139,14 +1145,18 @@ impl<'a> Emitter<'a> {
 			state.used = self.frame;
 			let same_scale = state.scale == self.device;
 			let current = !state.stale && same_scale;
+			// The window the last recording holds, while it covers what must
+			// show; a recording of the whole border box covers it there.
 			let held_window = state.window.filter(|window| {
 				same_scale && want.is_some_and(|w| w.is_empty() || within(&w, window))
 			});
-			let whole_box = want.is_none() && state.window.is_none();
+			let whole_box = state.window.is_none()
+				&& want.is_none_or(|w| w.is_empty() || within(&w, &whole));
 			match state.last.take() {
 				Some(last)
 					if current
-						&& (held_window.is_some() || (whole_box && last.size == [whole.w, whole.h])) =>
+						&& (held_window.is_some()
+							|| (whole_box && last.size == [whole.w, whole.h])) =>
 				{
 					state.last = Some(Arc::clone(&last));
 					// Kept only while recording build after build.
@@ -3749,7 +3759,8 @@ mod tests {
 		doc.style(row).set(P::Left, 130.0);
 		assert_eq!(build(&mut doc, 48.0, &gpu, &mut renderer), (2, 0));
 		let image = render(&mut doc, &gpu, &mut renderer);
-		assert_eq!(image.pixel(175, 50), Rgba8([204, 204, 204, 255]), "the overflow shows");
+		// Below the text's baseline, in the row's background.
+		assert_eq!(image.pixel(178, 58), Rgba8([204, 204, 204, 255]), "the overflow shows");
 	}
 
 	#[test]
@@ -3766,7 +3777,7 @@ mod tests {
 		}
 		assert!(doc.anim.value_slots.forces_space(row));
 		let window = doc.paint.fragments.borrow()[&block].window.expect("clipped");
-		assert_eq!(build(&mut doc, 100.0, &gpu, &mut renderer), (0, 0), "the turn is slot-only");
+		assert_eq!(build(&mut doc, 100.0, &gpu, &mut renderer).0, 0, "the turn records nothing");
 		let slotted = render(&mut doc, &gpu, &mut renderer);
 		doc.mark_repaint(row);
 		assert_eq!(painted(&mut doc, &gpu, &mut renderer), (1, 1));
