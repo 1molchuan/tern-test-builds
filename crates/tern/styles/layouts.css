@@ -477,8 +477,8 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
    its name and its color label; Deck icon, second line and shortcut only
    where a layout has room. The pointer's tint lands at once and eases
    out; a press tints, never scales (a tab is a row, not a button). The
-   open tab takes a faint accent tint, hovered or not, so it reads apart
-   from the one under the pointer */
+   open tab's fill (--tt-on, .tb-tabs) is ink a few steps past the
+   pointer's tint, so it reads apart from the one under the pointer */
 .tt {
 	position: relative;
 	gap: 7px;
@@ -499,10 +499,9 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 	&:active:not(.on) {
 		background-color: var(--l2);
 	}
-	&.on,
-	&.on:hover {
+	&.on {
 		color: var(--t1);
-		background: rgb(from var(--accent) r g b/12%);
+		background: var(--tt-on);
 	}
 	> .tn-dk {
 		display: none;
@@ -571,6 +570,8 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 .tb-tabs {
 	position: relative;
 	z-index: 0;
+	/* the open tab's fill: its own and the one gliding to it, alike */
+	--tt-on: light-dark(rgb(from var(--ink) r g b/12%), var(--l2));
 }
 .tb-pill {
 	position: absolute;
@@ -588,7 +589,7 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 	position: absolute;
 	inset: 0;
 	border-radius: inherit;
-	background: var(--l1);
+	background: var(--tt-on);
 }
 #tabbar .tb-tabs.flying .tt {
 	transition: none;

@@ -31,7 +31,7 @@ versions (`src/changelog.rs`).
 
 - New tabs open right of the current tab instead of after the last one
 - While + shows its blocks it turns into the terminal (click it for a terminal tab) instead of a close button, and the blocks sit on a quieter, uncolored background
-- The open tab stands out from the others with a faint accent tint
+- The open tab stands out more from a tab under the pointer
 
 #### Remote
 

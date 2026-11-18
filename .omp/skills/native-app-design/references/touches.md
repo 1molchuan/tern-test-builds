@@ -218,7 +218,7 @@ Use `-stencil-text-effect: reveal|morph|numeric` for shaped-cluster motion witho
 
 | Frequency | Motion |
 |---|---|
-| 100+ a day (shortcuts, ⌘K open, j/k, typing) | none; keyboard-initiated changes never animate |
+| 100+ a day (shortcuts, ⌘K open, j/k, typing) | none; keyboard-initiated changes never animate, except a short directional cue of where focus went (Tern's pane focus line) |
 | tens a day (hover, row selection, tab switch) | instant, or ≤100 ms tint |
 | occasional (sheets, popovers, toasts, morphs) | the standard choreography above |
 | rare / first time (welcome, first push, finished review) | delight allowed, once |

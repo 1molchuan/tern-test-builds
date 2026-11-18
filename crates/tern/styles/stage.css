@@ -293,8 +293,8 @@ html.tn-w-git .tn-head .tn-git {
 }
 /* focus handoff (stage.rs hand_off_focus): the stripe leaving (.was) drains toward the pane taking focus while
    that pane's fills in from the near side; go-l/go-r is the way focus moved sideways, go-c a move up or down (both
-   stripes from their middles). Only a press hands it off, in .1s (the stage is :active from the pointerdown that
-   moves focus); focus moved from the keyboard switches at once, the leaving stripe (.was) never drawn */
+   stripes from their middles). Every focus move hands it off, keyboard ones too: the stripe travelling the way
+   focus went is what tells you where it landed, so it keeps its .26s (stage.rs HANDOFF_MS); Reduce Motion skips it */
 .tn-pane {
 	&.go-r > :is(.tn-head, .tn-body)::before {
 		transform-origin: 0 0;
@@ -313,14 +313,11 @@ html.tn-w-git .tn-head .tn-git {
 			transform-origin: 0 0;
 		}
 	}
-	.tn-stage:active > &.on:is(.go-l, .go-r, .go-c) > :is(.tn-head, .tn-body)::before {
-		animation: tnFocusIn 0.1s var(--out) both;
+	&.on:is(.go-l, .go-r, .go-c) > :is(.tn-head, .tn-body)::before {
+		animation: tnFocusIn 0.26s var(--out) both;
 	}
-	.tn-stage:active > &.was > :is(.tn-head, .tn-body)::before {
-		animation: tnFocusOut 0.1s var(--out) both;
-	}
-	.tn-stage:not(:active) > &.was:not(.on) > :is(.tn-head, .tn-body)::before {
-		display: none;
+	&.was > :is(.tn-head, .tn-body)::before {
+		animation: tnFocusOut 0.26s var(--out) both;
 	}
 }
 @keyframes tnFocusIn {
