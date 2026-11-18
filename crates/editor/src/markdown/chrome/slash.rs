@@ -768,7 +768,7 @@ fn pointer_move<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 }
 
 /// A wheel over the palette scrolls its list or nothing: never the
-/// document (`overscroll-behavior: contain` keeps a scrolling list's
+/// document (`overscroll-behavior-y: contain` keeps a scrolling list's
 /// overscroll; a list with nothing to scroll, and the glass's padding,
 /// take the wheel here).
 fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {

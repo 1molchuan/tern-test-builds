@@ -1146,7 +1146,7 @@ button.cp-sw:hover {
 		scrollbar-width: thin;
 		overflow-x: hidden;
 		overflow-y: auto;
-		overscroll-behavior: contain;
+		overscroll-behavior-y: contain;
 	}
 	.sf-select-opt {
 		height: 30px;
