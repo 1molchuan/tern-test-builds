@@ -38,6 +38,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Notices with a button (such as Undo) no longer break their title onto two lines and leave a gap beside it; the detail next to it is cut short instead
+- An expanded browser picture in picture (⇧⌘↵) fills its card with the page instead of keeping the page at the size it floated at
 
 #### iOS & Android
 

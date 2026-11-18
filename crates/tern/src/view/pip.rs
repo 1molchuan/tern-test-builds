@@ -825,8 +825,10 @@ fn aspect(app: &Tern, pane: u64, mode: Mode) -> Option<Aspect> {
 	(h > 0.0).then(|| Aspect { ratio: w / h, pad: (0.0, STRIP * z) })
 }
 
-/// A browser `PiP`'s page layout size (CSS px): kept from its split size (or
-/// [`NATURAL`] when born floating); the page is scaled to the card.
+/// A browser `PiP`'s page layout size (CSS px) while it glances or is
+/// focused: kept from its split size (or [`NATURAL`] when born floating, or
+/// what scripts set); the page is scaled to the card. Expanded, the page
+/// fills its card instead ([`page_vars`]).
 fn natural(app: &Tern, pane: u64) -> Option<(f32, f32)> {
 	app.stage.web(pane)?;
 	Some(
@@ -1398,22 +1400,51 @@ fn write_style(app: &mut Tern, root: NodeId, p: &Placed) {
 	}
 }
 
-/// A browser `PiP`'s page variables for its card at `bx`: the page keeps its
-/// layout size and is scaled to fit inside the card's hairline (`EDGE` on
-/// its sides and bottom), its bottom corners rounded like the card's
-/// (`--pip-pr`, in the page's own px). The scale is snapped so the page
-/// spans whole device px (its edges sit on pixels) and written exactly
-/// (shortest round trip). A held box (a morph) keeps them too, or the page
-/// slot would collapse and relayout the page.
+/// The room (CSS px) a browser `PiP` card at `bx` leaves its page in `mode`:
+/// inside the hairline (`EDGE` on its sides and bottom), under the strip and,
+/// unless glancing, the toolbar.
+fn page_room(app: &Tern, bx: gfx::Rect, mode: Mode) -> (f32, f32) {
+	let bar = if mode == Mode::Glance { 0.0 } else { KIT_BAR };
+	let top = (STRIP + bar) * super::zoom::factor(app);
+	((bx.w - 2.0 * EDGE).max(1.0), (bx.h - top - EDGE).max(1.0))
+}
+
+/// The size (CSS px) expanded browser `PiP` `pane`'s page lays out at: its
+/// card's room ([`page_vars`]). `None` while it is no expanded browser `PiP`;
+/// automation's `state` reports it as the page's size.
+pub(super) fn expanded_page(app: &Tern, pane: u64) -> Option<(f32, f32)> {
+	app.stage.web(pane)?;
+	let p = app
+		.pip
+		.laid
+		.iter()
+		.find(|p| p.pane == pane && p.mode == Mode::Expanded)?;
+	let (w, h) = page_room(app, p.bx, p.mode);
+	Some((w.round(), h.round()))
+}
+
+/// A browser `PiP`'s page variables for its card at `bx`. Glancing or
+/// focused, the page keeps its layout size ([`natural`]: no reflow as the
+/// card grows, shrinks or moves) and is scaled to fit inside the card's
+/// room ([`page_room`]); the scale is snapped so the page spans whole device
+/// px (its edges sit on pixels) and written exactly (shortest round trip).
+/// Expanded, the page lays out at the room itself, as a docked block fills
+/// its split. Its bottom corners round like the card's (`--pip-pr`, in the
+/// page's own px). A held box (a morph) keeps them too, or the page slot
+/// would collapse and relayout the page.
 fn page_vars(app: &Tern, s: InlineStyle, bx: gfx::Rect, p: &Placed) -> InlineStyle {
-	let Some((nw, nh)) = natural(app, p.pane) else {
+	let Some(natural) = natural(app, p.pane) else {
 		return s;
 	};
-	let bar = if p.mode == Mode::Glance { 0.0 } else { KIT_BAR };
-	let top = (STRIP + bar) * super::zoom::factor(app);
-	let fit = ((bx.w - 2.0 * EDGE) / nw).min((bx.h - top - EDGE) / nh);
-	let px = nw * app.ui.scale.max(1.0);
-	let scale = ((fit * px + 1e-3).floor() / px).max(0.05);
+	let room = page_room(app, bx, p.mode);
+	let ((nw, nh), scale) = if p.mode == Mode::Expanded {
+		(room, 1.0)
+	} else {
+		let (nw, nh) = natural;
+		let fit = (room.0 / nw).min(room.1 / nh);
+		let px = nw * app.ui.scale.max(1.0);
+		(natural, ((fit * px + 1e-3).floor() / px).max(0.05))
+	};
 	let pr = (p.frame.r - EDGE).max(0.0) / scale;
 	s.with_var("--pip-nw", Length::Px(nw.round()))
 		.with_var("--pip-nh", Length::Px(nh.round()))

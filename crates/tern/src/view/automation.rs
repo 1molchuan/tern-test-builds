@@ -1300,10 +1300,8 @@ fn state(app: &mut Tern, block: u64, node: NodeId) -> Json {
 			})
 			.flatten()
 	};
-	let (w, h) = app
-		.session
-		.pip(block)
-		.and_then(|p| p.natural)
+	let (w, h) = super::pip::expanded_page(app, block)
+		.or_else(|| app.session.pip(block).and_then(|p| p.natural))
 		.or_else(parked)
 		.unwrap_or_else(|| {
 			let rect = app.ui.rect(node);

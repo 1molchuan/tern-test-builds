@@ -523,7 +523,8 @@ html.lay-studio .tn-stage .tn-pane.pip .tn-head {
 }
 
 /* a browser PiP's page keeps its layout size (the size it had as a split,
-   --pip-nw × --pip-nh) and is scaled to the card: no reflow, no reload. It
+   --pip-nw × --pip-nh) and is scaled to the card: no reflow, no reload;
+   expanded, pip.rs sets the card's room as that size at scale 1. It
    sits 1px inside the card's sides and bottom (pip.rs EDGE) so the rim
    frames it, its bottom corners rounded like the card's (--pip-pr, in the
    page's own px) */
