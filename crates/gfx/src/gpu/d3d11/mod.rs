@@ -63,7 +63,13 @@ mod stopwatch;
 mod stream;
 mod surface;
 
-use std::{path::PathBuf, sync::OnceLock};
+use std::{
+	path::PathBuf,
+	sync::{
+		OnceLock,
+		atomic::{AtomicBool, Ordering},
+	},
+};
 
 pub use self::{
 	adapter::Adapter,
@@ -108,8 +114,46 @@ impl Backend for Direct3D11 {
 	/// turns on the Direct3D debug layer where the Graphics Tools are
 	/// installed; its messages are logged at each submission.
 	fn adapters(desc: InstanceDesc) -> Wait<'static, Vec<Adapter>> {
-		Box::pin(std::future::ready(adapter::adapters(desc.validate)))
+		Box::pin(std::future::ready(adapters(desc.validate)))
 	}
+}
+
+/// The process's first adapter listing and the validation it was made
+/// with, made by whoever asks first: [`translucent_windows`] for a host's
+/// first window, or the first device opening, which overlap at launch.
+static LISTED: OnceLock<(bool, Vec<Adapter>)> = OnceLock::new();
+
+/// The first device opening took [`LISTED`]: later ones list again (a GPU
+/// may have come or gone since).
+static TAKEN: AtomicBool = AtomicBool::new(false);
+
+/// The first listing, made now unless it was.
+fn listed(validate: bool) -> &'static (bool, Vec<Adapter>) {
+	LISTED.get_or_init(|| (validate, adapter::adapters(validate)))
+}
+
+/// The adapters for a device opening: the first listing for the first
+/// opening (so a launch lists them once), a new one afterwards.
+fn adapters(validate: bool) -> Vec<Adapter> {
+	if !TAKEN.swap(true, Ordering::AcqRel) {
+		let (listed_with, adapters) = listed(validate);
+		if *listed_with == validate {
+			return adapters.clone();
+		}
+	}
+	adapter::adapters(validate)
+}
+
+/// Whether this process will draw with Direct3D 11, whose swapchains
+/// present through `DirectComposition` and so can be translucent, rather
+/// than with its OpenGL fallback, which presents only through a window's
+/// redirection surface (composited opaque): Direct3D 11 lists an adapter
+/// (with `validate`, as the device opening will) and `WGPU_BACKEND` names
+/// no OpenGL. Naming OpenGL beside Direct3D 11 answers no too, since an
+/// OpenGL hardware adapter then beats Direct3D 11's WARP. Answered before
+/// any device exists; the listing is the first device opening's.
+pub fn translucent_windows(validate: bool) -> bool {
+	!super::either::gl_named() && !listed(validate).1.is_empty()
 }
 
 /// Where FXC's output is kept between launches, once named.

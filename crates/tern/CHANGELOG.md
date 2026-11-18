@@ -19,8 +19,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- **Graphics**: Tern draws with each system's own API directly: Metal on macOS and iOS (frames take less CPU time to draw), Direct3D 11 on Windows in place of Direct3D 12 and its Vulkan and OpenGL fallbacks, Vulkan or OpenGL on Linux and Android
-- `WGPU_BACKEND` only chooses between `vulkan` and `gl` on Linux and Android now; it no longer selects an API on Windows
+- **Graphics**: Tern draws with each system's own API directly: Metal on macOS and iOS (frames take less CPU time to draw), Direct3D 11 on Windows in place of Direct3D 12 and its Vulkan fallback, with OpenGL where Direct3D 11 has no graphics adapter (without window translucency), Vulkan or OpenGL on Linux and Android
+- `WGPU_BACKEND` chooses between `vulkan` and `gl` on Linux and Android and between `dx11` and `gl` on Windows; `dx12` and `vulkan` no longer apply on Windows
 
 #### Tabs
 

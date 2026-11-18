@@ -1,6 +1,11 @@
-//! OpenGL through EGL, on Linux and Android: desktop OpenGL 4.3 core where
-//! EGL offers it, else OpenGL ES 3.1 (`STENCIL_GL=es` asks for ES even
-//! where desktop OpenGL is offered, to test that path).
+//! OpenGL and OpenGL ES, through EGL or WGL.
+//!
+//! EGL on Linux and Android (`egl`), WGL on Windows (`wgl`): desktop
+//! OpenGL 4.3 core where the system offers it, else OpenGL ES 3.1
+//! (`STENCIL_GL=es` asks for ES even where desktop OpenGL is offered, to
+//! test that path). The two system layers offer the same few calls
+//! (`platform`): a display opened once per adapter, the context current on
+//! the device's thread, and window surfaces.
 //!
 //! # Shape
 //!
@@ -43,6 +48,7 @@
 mod commands;
 mod conv;
 mod device;
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod egl;
 mod info;
 mod replay;
@@ -50,19 +56,27 @@ mod resources;
 mod surface;
 mod translate;
 mod watch;
+#[cfg(windows)]
+mod wgl;
 mod worker;
 
 use std::sync::Arc;
 
+/// The system's layer under GL: EGL, or WGL on Windows.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use self::egl as platform;
 pub use self::resources::{
 	GlBindings, GlBuffer, GlLayout, GlPipeline, GlSampler, GlShader, GlStopwatch, GlStream,
 	GlTexture,
 };
+/// The system's layer under GL: EGL, or WGL on Windows.
+#[cfg(windows)]
+use self::wgl as platform;
 use self::{
 	commands::GlCommands,
 	device::GlDevice,
-	egl::Egl,
 	info::Version,
+	platform::Display,
 	surface::{GlDrawable, GlSurface},
 };
 use super::{
@@ -71,7 +85,7 @@ use super::{
 	types::{AdapterInfo, Error, Handles, InstanceDesc},
 };
 
-/// OpenGL and OpenGL ES through EGL.
+/// OpenGL and OpenGL ES through EGL or WGL.
 #[derive(Clone, Copy, Debug)]
 pub struct Gl;
 
@@ -94,33 +108,33 @@ impl Backend for Gl {
 	type Pipeline = GlPipeline;
 	type Surface = GlSurface;
 
-	/// The EGL display of `desc`'s window system, when it offers a context
-	/// the renderer runs on.
+	/// The display of `desc`'s window system, when it offers a context the
+	/// renderer runs on.
 	fn adapters(desc: InstanceDesc) -> Wait<'static, Vec<GlAdapter>> {
 		Box::pin(async move { GlAdapter::probe(&desc).into_iter().collect() })
 	}
 }
 
-/// An EGL display with a context the renderer runs on.
+/// A display with a context the renderer runs on.
 #[derive(Debug)]
 pub struct GlAdapter {
-	info: AdapterInfo,
-	egl:  Arc<Egl>,
+	info:    AdapterInfo,
+	display: Arc<Display>,
 }
 
 impl GlAdapter {
-	/// The adapter of `desc`'s display; `None` (logged) where EGL or a
-	/// context the renderer runs on is missing.
+	/// The adapter of `desc`'s display; `None` (logged) where EGL (WGL) or
+	/// a context the renderer runs on is missing.
 	fn probe(desc: &InstanceDesc) -> Option<Self> {
 		let es = std::env::var("STENCIL_GL").is_ok_and(|api| api.eq_ignore_ascii_case("es"));
-		let (egl, current) = Egl::open(*desc, es)
+		let (display, current) = Display::open(*desc, es)
 			.inspect_err(|e| tracing::debug!(error = %e, "no OpenGL adapter"))
 			.ok()?;
-		// SAFETY: `current` is current on this thread, and EGL hands out
-		// its GL entry points by name.
+		// SAFETY: `current` is current on this thread, and EGL (WGL) hands
+		// out its GL entry points by name.
 		let info = unsafe {
 			use glow::HasContext as _;
-			let gl = glow::Context::from_loader_function_cstr(|name| egl.proc_address(name));
+			let gl = glow::Context::from_loader_function_cstr(|name| display.proc_address(name));
 			let vendor = gl.get_parameter_string(glow::VENDOR);
 			let renderer = gl.get_parameter_string(glow::RENDERER);
 			let version = gl.get_parameter_string(glow::VERSION);
@@ -148,7 +162,7 @@ impl GlAdapter {
 			}
 		};
 		drop(current);
-		Some(Self { info: info?, egl })
+		Some(Self { info: info?, display })
 	}
 }
 
@@ -158,16 +172,16 @@ impl Adapter<Gl> for GlAdapter {
 	}
 
 	fn open(&self, faults: Arc<Faults>) -> Wait<'_, Result<GlDevice, Error>> {
-		let egl = Arc::clone(&self.egl);
+		let display = Arc::clone(&self.display);
 		Box::pin(async move {
 			let (tx, rx) = flume::unbounded();
 			let (ready, answer) = flume::bounded(1);
-			let thread_egl = Arc::clone(&egl);
+			let thread_display = Arc::clone(&display);
 			let thread = stencil_thread::Builder::new("gl device", stencil_thread::Qos::Interactive)
-				.spawn(move || worker::run(thread_egl, rx, faults, ready))
+				.spawn(move || worker::run(thread_display, rx, faults, ready))
 				.map_err(|e| Error::Device(format!("no thread for the OpenGL device: {e}")))?;
 			match answer.recv() {
-				Ok(Ok(shared)) => Ok(GlDevice { tx, shared, egl, thread: Some(thread) }),
+				Ok(Ok(shared)) => Ok(GlDevice { tx, shared, display, thread: Some(thread) }),
 				Ok(Err(e)) => {
 					let _ = thread.join();
 					Err(e)

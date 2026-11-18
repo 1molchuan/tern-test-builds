@@ -57,10 +57,10 @@ workspace = true
 
 [target.'cfg(windows)'.dependencies.naga]
 workspace = true
-features = ["hlsl-out"]
+features = ["hlsl-out", "glsl-out"]
 
 # The Direct3D 11 backend (`gpu::d3d11`): Direct3D 11, DXGI,
-# DirectComposition and FXC's flags.
+# DirectComposition and FXC's flags; the OpenGL backend's WGL layer.
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true
 
@@ -79,8 +79,9 @@ workspace = true
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.libloading]
 workspace = true
 
-# The OpenGL backend (`gpu::gl`): GL entry points, loaded through EGL.
-[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.glow]
+# The OpenGL backend (`gpu::gl`): GL entry points, loaded through EGL (WGL on
+# Windows).
+[target.'cfg(any(target_os = "linux", target_os = "android", windows))'.dependencies.glow]
 workspace = true
 
 # The OpenGL backend: EGL, libEGL opened at run time.
@@ -88,7 +89,7 @@ workspace = true
 workspace = true
 
 # The OpenGL backend: the channel its device's thread takes work from.
-[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies.flume]
+[target.'cfg(any(target_os = "linux", target_os = "android", windows))'.dependencies.flume]
 workspace = true
 
 # The OpenGL backend: `free` for libxcb's replies.

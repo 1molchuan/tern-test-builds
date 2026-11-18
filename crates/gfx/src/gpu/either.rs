@@ -1,7 +1,8 @@
 //! Two backends behind one: [`Either`] is the backend of targets where the
-//! adapter decides the API (Vulkan or OpenGL on Linux and Android). Its
-//! adapters are both backends', its device is the one that opened, and
-//! every resource and call goes to that device's backend.
+//! adapter decides the API (Vulkan or OpenGL on Linux and Android,
+//! Direct3D 11 or OpenGL on Windows). Its adapters are both backends', its
+//! device is the one that opened, and every resource and call goes to that
+//! device's backend.
 
 use std::{ops::Range, sync::Arc};
 
@@ -22,6 +23,16 @@ pub enum Either<A, B> {
 	A(A),
 	/// The second backend's.
 	B(B),
+}
+
+/// Whether `WGPU_BACKEND` names OpenGL (`gl`, `gles` or `opengl` in its
+/// comma list).
+pub(super) fn gl_named() -> bool {
+	std::env::var("WGPU_BACKEND").is_ok_and(|names| {
+		names
+			.split(',')
+			.any(|name| matches!(name.trim().to_ascii_lowercase().as_str(), "gl" | "gles" | "opengl"))
+	})
 }
 
 /// Every resource a device is handed was made by that device, so by its
@@ -74,12 +85,19 @@ impl<A: Backend, B: Backend> Backend for Either<A, B> {
 	type Pipeline = Either<A::Pipeline, B::Pipeline>;
 	type Surface = Either<A::Surface, B::Surface>;
 
-	/// The first backend's adapters, then the second's.
+	/// The first backend's adapters, then the second's. On Windows the
+	/// second (OpenGL) is Direct3D 11's fallback: listed only where the
+	/// first lists none or `WGPU_BACKEND` names `gl`, so a launch that draws
+	/// with Direct3D 11 never loads an OpenGL driver. (This module's own
+	/// tests list both.)
 	fn adapters(desc: InstanceDesc) -> Wait<'static, Vec<Self::Adapter>> {
 		Box::pin(async move {
 			let mut adapters: Vec<Self::Adapter> =
 				A::adapters(desc).await.into_iter().map(Either::A).collect();
-			adapters.extend(B::adapters(desc).await.into_iter().map(Either::B));
+			let fallback_only = cfg!(all(windows, not(test)));
+			if !fallback_only || adapters.is_empty() || gl_named() {
+				adapters.extend(B::adapters(desc).await.into_iter().map(Either::B));
+			}
 			adapters
 		})
 	}

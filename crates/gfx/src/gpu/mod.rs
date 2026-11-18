@@ -4,8 +4,9 @@
 //! [`Device`] makes resources and takes submissions; [`Commands`] records
 //! passes and copies for it; [`Surface`] hands out the [`Drawable`]s frames
 //! are presented in. Each target draws through one API, [`Native`]: Metal
-//! on Apple systems, Direct3D 11 on Windows, Vulkan or OpenGL on Linux and
-//! Android (picked per adapter, [`Either`]) and WebGPU in the browser. Each
+//! on Apple systems, Direct3D 11 or OpenGL on Windows, Vulkan or OpenGL on
+//! Linux and Android (picked per adapter, [`Either`]) and WebGPU in the
+//! browser. Each
 //! implements [`backend::Backend`], whose module states the conventions all
 //! of them share. Shaders are WGSL everywhere, translated by naga off the
 //! web ([`shader`]).
@@ -53,7 +54,7 @@
 //! would be a bug in the renderer rather than a failure of the machine.
 
 pub mod backend;
-#[cfg(any(target_os = "linux", target_os = "android", test))]
+#[cfg(any(target_os = "linux", target_os = "android", windows, test))]
 mod either;
 mod faults;
 #[cfg(not(target_arch = "wasm32"))]
@@ -64,7 +65,7 @@ mod types;
 
 #[cfg(windows)]
 pub mod d3d11;
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", windows))]
 pub mod gl;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod metal;
@@ -90,7 +91,7 @@ use backend::{
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 
-#[cfg(any(target_os = "linux", target_os = "android", test))]
+#[cfg(any(target_os = "linux", target_os = "android", windows, test))]
 pub use self::either::Either;
 #[cfg(target_os = "linux")]
 pub use self::types::NativeDisplay;
@@ -109,9 +110,10 @@ pub use self::{
 /// The backend of this target: Metal.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub type Native = metal::Metal;
-/// The backend of this target: Direct3D 11.
+/// The backends of this target: Direct3D 11, and OpenGL where Direct3D 11
+/// has no adapter that runs the renderer or `WGPU_BACKEND` asks for it.
 #[cfg(windows)]
-pub type Native = d3d11::Direct3D11;
+pub type Native = Either<d3d11::Direct3D11, gl::Gl>;
 /// The backends of this target: Vulkan, and OpenGL where an adapter draws
 /// better with it or has no Vulkan driver.
 #[cfg(any(target_os = "linux", target_os = "android"))]

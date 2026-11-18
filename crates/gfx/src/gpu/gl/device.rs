@@ -11,7 +11,7 @@ use super::{
 	Gl,
 	commands::GlCommands,
 	conv::{self, Kind, Texels},
-	egl::{Egl, Window},
+	platform::{Display, Window},
 	resources::{
 		BindingsInner, Bound, BufferInner, GlBindings, GlBuffer, GlLayout, GlPipeline, GlSampler,
 		GlShader, GlStopwatch, GlStream, GlTexture, GroupSlots, LayoutInner, Name, PipelineInner,
@@ -34,11 +34,11 @@ use crate::gpu::{
 /// An open OpenGL device: the sender of its thread's work.
 #[derive(Debug)]
 pub struct GlDevice {
-	pub(super) tx:     Tx,
-	pub(super) shared: Arc<Shared>,
-	pub(super) egl:    Arc<Egl>,
+	pub(super) tx:      Tx,
+	pub(super) shared:  Arc<Shared>,
+	pub(super) display: Arc<Display>,
 	/// The device's thread, joined as the device goes.
-	pub(super) thread: Option<std::thread::JoinHandle<()>>,
+	pub(super) thread:  Option<std::thread::JoinHandle<()>>,
 }
 
 impl Drop for GlDevice {
@@ -364,28 +364,16 @@ impl Device<Gl> for GlDevice {
 			},
 			#[cfg(target_os = "android")]
 			SurfaceTarget::Window(window) => Window::Android { window: window.as_ptr() },
+			#[cfg(windows)]
+			SurfaceTarget::Hwnd(hwnd) => Window::Hwnd { hwnd: hwnd.get() },
 		};
-		let wrong = match (self.egl.platform, window) {
-			#[cfg(target_os = "linux")]
-			(super::egl::Platform::Wayland, Window::Wayland { .. })
-			| (super::egl::Platform::Xcb, Window::Xcb { .. }) => false,
-			#[cfg(target_os = "android")]
-			(super::egl::Platform::Android, Window::Android { .. }) => false,
-			_ => true,
-		};
-		if wrong {
-			return Err(Error::CreateSurface(format!(
-				"the OpenGL device was opened for {:?} windows",
-				self.egl.platform
-			)));
-		}
 		// SAFETY: the window is live and outlives the surface (the caller's
 		// contract).
-		let config = unsafe { self.egl.window_config(window) }?;
+		let config = unsafe { self.display.window_config(window) }?;
 		Ok(GlSurface {
 			state:    Arc::new(SurfaceState::new(window, config)),
 			tx:       self.tx.clone(),
-			platform: self.egl.platform,
+			platform: self.display.platform,
 			texture:  None,
 		})
 	}

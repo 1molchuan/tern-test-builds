@@ -10,11 +10,16 @@
 //! logs it once and presents with a flip-model swapchain of the window
 //! itself (`CreateSwapChainForHwnd`), alpha ignored, and reports no
 //! translucency: the window is opaque, everything else (pacing, the
-//! waitable, tearing, resize, occlusion, device removal) as before. A host
-//! that gave the window `WS_EX_NOREDIRECTIONBITMAP` for a material decided
-//! that before the surface existed; such a window still shows the frames,
-//! which DWM takes from the flip-model swapchain rather than a redirection
-//! surface, opaque over the material (unverified on Windows).
+//! waitable, tearing, resize, occlusion, device removal) as before.
+//!
+//! The host decides `WS_EX_NOREDIRECTIONBITMAP` before the surface exists,
+//! from the window's options: `stencil-window` keeps the redirection
+//! surface (`WindowOptions::opaque`) on every window of a process that
+//! draws with OpenGL ([`crate::translucent_windows`]), and otherwise gives
+//! translucent windows (a material, bare chrome) none. A window without one
+//! that falls back here still shows the frames, which DWM takes from the
+//! flip-model swapchain rather than a redirection surface, opaque over the
+//! material (unverified on Windows).
 
 use std::sync::{
 	Arc,

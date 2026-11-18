@@ -20,8 +20,8 @@ use rustc_hash::FxHashMap;
 use super::{
 	commands::GlCommands,
 	conv::{self, Kind, Texels},
-	egl::{Current, Egl},
 	info::{self, Version},
+	platform::{Current, Display},
 	replay::{Attachment, Attachments, Replay, Shadow},
 	resources::{BufferInner, Slot, TextureInner},
 	surface::{GlDrawable, SurfaceState, Swap, interval},
@@ -252,8 +252,6 @@ pub struct Worker {
 	pub(super) scratch:  [glow::NativeFramebuffer; 2],
 	/// The vertex array of pipelines without vertex buffers.
 	pub(super) empty:    glow::NativeVertexArray,
-	/// The window surface current with the context.
-	window:              Option<khronos_egl::Surface>,
 	queries:             Vec<glow::NativeQuery>,
 	pending:             Vec<Pending>,
 	pub(super) shadow:   Shadow,
@@ -262,12 +260,12 @@ pub struct Worker {
 /// Runs the device's thread: makes its context, answers `ready` with what
 /// it can do, then takes work until told to stop.
 pub fn run(
-	egl: Arc<Egl>,
+	display: Arc<Display>,
 	rx: flume::Receiver<Msg>,
 	faults: Arc<Faults>,
 	ready: flume::Sender<Result<Arc<Shared>, Error>>,
 ) {
-	let worker = match Worker::start(egl, faults) {
+	let worker = match Worker::start(display, faults) {
 		Ok(worker) => worker,
 		Err(e) => {
 			let _ = ready.send(Err(Error::Device(e)));
@@ -280,27 +278,24 @@ pub fn run(
 
 impl Worker {
 	/// Makes the context current and reads what it can do.
-	fn start(egl: Arc<Egl>, faults: Arc<Faults>) -> Result<Self, String> {
-		let context = egl
-			.create_context()
-			.map_err(|e| format!("eglCreateContext: {e}"))?;
-		let current = Current::new(Arc::clone(&egl), context)?;
-		// SAFETY: the context is current on this thread; EGL hands out GL
-		// entry points by name.
+	fn start(display: Arc<Display>, faults: Arc<Faults>) -> Result<Self, String> {
+		let current = Current::create(Arc::clone(&display))?;
+		// SAFETY: the context is current on this thread; EGL (WGL) hands out
+		// GL entry points by name.
 		let mut gl =
-			unsafe { glow::Context::from_loader_function_cstr(|name| egl.proc_address(name)) };
+			unsafe { glow::Context::from_loader_function_cstr(|name| display.proc_address(name)) };
 		// SAFETY: as above, for every GL call of this function.
 		unsafe {
 			let version_string = gl.get_parameter_string(glow::VERSION);
 			let version = Version::parse(&version_string)
 				.filter(|v| v.runs_renderer())
 				.ok_or_else(|| format!("OpenGL {version_string} cannot run the renderer"))?;
-			if egl.debug && gl.supports_debug() {
+			if display.debug && gl.supports_debug() {
 				gl.enable(glow::DEBUG_OUTPUT);
 				gl.debug_message_callback(log_debug_message);
 			}
 			let (caps, features) = probe(&gl, version);
-			let extra = Extra::load(&egl, &gl, version);
+			let extra = Extra::load(&display, &gl, version);
 			let features = Features {
 				timer: match features.timer {
 					Timer::Ext if extra.query_counter.is_none() || extra.query_u64.is_none() => {
@@ -349,7 +344,6 @@ impl Worker {
 				fbos: FxHashMap::default(),
 				scratch,
 				empty,
-				window: None,
 				queries: Vec::new(),
 				pending: Vec::new(),
 				shadow: Shadow::default(),
@@ -1064,41 +1058,41 @@ impl Worker {
 		if texture.name.get().is_none() {
 			return Err(Error::OutOfMemory("the surface's frame texture".to_owned()));
 		}
-		let egl = Arc::clone(self.current.egl());
+		let display = Arc::clone(self.current.display());
 		let mut swap = surface.swap.lock();
 		if surface.lost.load(Ordering::Acquire) {
 			self.release_window(&mut swap);
 		}
 		if let Some(window) = &swap.surface {
-			egl.resize(window, config.size);
+			display.resize(window, config.size);
 		} else {
 			// SAFETY: the window lives as long as the surface (the surface's
 			// contract), which is being configured.
-			let window = unsafe { egl.window_surface(surface.window, &surface.config, config.size) }
-				.map_err(|e| Error::Gpu(e.to_string()))?;
+			let window =
+				unsafe { display.window_surface(surface.window, &surface.config, config.size) }
+					.map_err(|e| Error::Gpu(e.to_string()))?;
 			swap.surface = Some(window);
 		}
 		swap.texture = Some(texture);
-		swap.interval = interval(config.pacing, surface.config.intervals, egl.platform);
+		swap.interval = interval(config.pacing, surface.config.intervals, display.platform);
 		swap.pending = true;
 		swap.opaque = config.opaque;
 		surface.lost.store(false, Ordering::Release);
 		Ok(())
 	}
 
-	/// Destroys `swap`'s EGL surface, first making the context current
+	/// Destroys `swap`'s window surface, first making the context current
 	/// without it where it is.
 	fn release_window(&mut self, swap: &mut Swap) {
 		let Some(window) = swap.surface.take() else {
 			return;
 		};
-		if self.window == Some(window.raw) {
-			if let Err(e) = self.current.offscreen() {
-				tracing::warn!(error = %e, "eglMakeCurrent without a window failed");
-			}
-			self.window = None;
+		if self.current.drawing_to(&window)
+			&& let Err(e) = self.current.offscreen()
+		{
+			tracing::warn!(error = %e, "making the context current without a window failed");
 		}
-		self.current.egl().destroy_surface(window);
+		self.current.display().destroy_surface(window);
 	}
 
 	/// Lets `surface`'s window go.
@@ -1112,35 +1106,25 @@ impl Worker {
 	/// buffer upside down and swaps. A failure loses the surface, never
 	/// the device.
 	fn present(&mut self, surface: &SurfaceState) {
-		let egl = Arc::clone(self.current.egl());
 		let mut swap = surface.swap.lock();
 		let (Some(window), Some(texture)) = (&swap.surface, &swap.texture) else {
 			return;
 		};
-		let raw = window.raw;
 		let texture = Arc::clone(texture);
-		let lose = |worker: &mut Self, what: &str, e: khronos_egl::Error| {
-			// Mesa's Intel driver under Wayland fails a present with no EGL
-			// error set: the vendored khronos-egl reports `BadAccess` then.
+		// Mesa's Intel driver under Wayland fails a present with no EGL
+		// error set: the vendored khronos-egl reports `BadAccess` then.
+		let lose = |what: &str, e: String| {
 			tracing::warn!(error = %e, "{what} failed: the surface is lost");
 			surface.lost.store(true, Ordering::Release);
-			if worker.window == Some(raw) {
-				worker.window = None;
-				let _ = worker.current.offscreen();
-			}
 		};
-		if self.window != Some(raw) {
-			if let Err(e) = egl.make_current(self.current.raw, Some(raw)) {
-				lose(self, "eglMakeCurrent", e);
-				let _ = self.current.offscreen();
-				return;
-			}
-			self.window = Some(raw);
+		if let Err(e) = self.current.draw_to(window) {
+			lose("making the context current with the window", e);
+			return;
 		}
 		if swap.pending {
 			swap.pending = false;
-			if let Err(e) = egl.swap_interval(swap.interval) {
-				tracing::debug!(error = %e, interval = swap.interval, "eglSwapInterval failed");
+			if let Err(e) = self.current.swap_interval(swap.interval) {
+				tracing::debug!(error = %e, interval = swap.interval, "setting the swap interval failed");
 			}
 		}
 		let Some(fbo) = self.framebuffer(&texture, None) else {
@@ -1175,9 +1159,13 @@ impl Worker {
 			}
 			gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
 		}
-		drop(swap);
-		if let Err(e) = egl.swap(raw) {
-			lose(self, "eglSwapBuffers", e);
+		if let Some(window) = &swap.surface
+			&& let Err(e) = self.current.swap(window)
+		{
+			lose("swapping", e);
+			if self.current.drawing_to(window) {
+				let _ = self.current.offscreen();
+			}
 		}
 	}
 
@@ -1218,11 +1206,11 @@ impl Worker {
 
 impl Extra {
 	/// Loads what `version`'s context offers.
-	fn load(egl: &Egl, gl: &glow::Context, version: Version) -> Self {
+	fn load(display: &Display, gl: &glow::Context, version: Version) -> Self {
 		let extensions = gl.supported_extensions();
 		let has = |name: &str| extensions.contains(name);
 		let address = |name: &std::ffi::CStr| {
-			let address = egl.proc_address(name);
+			let address = display.proc_address(name);
 			(!address.is_null()).then_some(address)
 		};
 		// SAFETY: each name is looked up only where the context offers it,

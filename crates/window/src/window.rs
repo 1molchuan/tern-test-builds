@@ -364,8 +364,9 @@ pub fn open<D: Doc>(
 	options: &WindowOptions,
 	name: &'static str,
 ) -> stencil_platform::Window {
-	let window = DocWindow::new(shared_gpu(), Box::new(doc), extensions, options).named(name);
-	host.open_window(options.clone(), window)
+	let options = shown(options);
+	let window = DocWindow::new(shared_gpu(), Box::new(doc), extensions, &options).named(name);
+	host.open_window(options, window)
 }
 
 /// [`open`] for another window of the app itself (a New Window command): its
@@ -378,15 +379,32 @@ pub fn open_app<A: crate::App>(
 	options: &WindowOptions,
 	name: &'static str,
 ) -> stencil_platform::Window {
-	let window = DocWindow::app(shared_gpu(), Box::new(app), options).named(name);
-	host.open_window(options.clone(), window)
+	let options = shown(options);
+	let window = DocWindow::app(shared_gpu(), Box::new(app), &options).named(name);
+	host.open_window(options, window)
+}
+
+/// `options` as this process can show the window: on Windows, a
+/// translucent window (a material, bare chrome) of a process that draws
+/// with OpenGL is [`opaque`](WindowOptions::opaque), since OpenGL presents
+/// only through the window's redirection surface
+/// ([`stencil_ui::gfx::translucent_windows`]; asked only for translucent
+/// windows, so others never wait for it). Elsewhere, and with Direct3D 11,
+/// as given.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn shown(options: &WindowOptions) -> WindowOptions {
+	#[cfg(windows)]
+	if options.translucent() && !stencil_ui::gfx::translucent_windows() {
+		tracing::info!("drawing with OpenGL: the window is opaque, without its material");
+		return WindowOptions { opaque: true, ..options.clone() };
+	}
+	options.clone()
 }
 
 /// The GPU device of the process's windows, for another one.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn shared_gpu() -> Rc<Gpu> {
-	GPU
-		.with_borrow(std::rc::Weak::upgrade)
+	GPU.with_borrow(std::rc::Weak::upgrade)
 		.expect("a window exists")
 }
 
@@ -2102,8 +2120,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			// move the IME's geometry or a native input region.
 			let cursor = !self.synthetic_pointer;
 			if work.updated
-				&& (ui.focused().is_some()
-					|| cursor && self.synced.cursor != Some(ui.input().cursor()))
+				&& (ui.focused().is_some() || cursor && self.synced.cursor != Some(ui.input().cursor()))
 			{
 				self.synced.push(host, ui, cursor);
 			}
@@ -2138,7 +2155,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			// updated node, and streaming content changes every frame. So do
 			// those at the focus nobody acted for (a field following streamed
 			// output, hover styles in a focused list): they are no echo.
-			let pending = if full { a11y::Pending::Urgent } else { ui.accessibility_pending(title) };
+			let pending = if full {
+				a11y::Pending::Urgent
+			} else {
+				ui.accessibility_pending(title)
+			};
 			if !a11y && self.a11y_due.is_none() {
 				assert!(matches!(pending, a11y::Pending::None), "skipped accessibility had changes");
 			}

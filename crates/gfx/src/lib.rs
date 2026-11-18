@@ -28,9 +28,9 @@
 //! # Adapter and backend
 //!
 //! Each system draws through its own API ([`gpu::Native`]): Metal on macOS
-//! and iOS, Direct3D 11 on Windows, the browser's WebGPU on the web, and on
-//! Linux and Android Vulkan or OpenGL, whichever the adapter draws better
-//! with.
+//! and iOS, Direct3D 11 on Windows (OpenGL where Direct3D 11 lists no
+//! adapter), the browser's WebGPU on the web, and on Linux and Android
+//! Vulkan or OpenGL, whichever the adapter draws better with.
 //!
 //! [`Gpu::open_with_options`] draws on a GPU wherever one runs the renderer:
 //! a hardware adapter (discrete or integrated) beats a software one
@@ -44,9 +44,11 @@
 //! the GPU has no GL adapter or its GL device fails. NVK on a Kepler GPU gives
 //! way to GL the same way, since it draws text wrong.
 //!
-//! `WGPU_BACKEND` (`vulkan`, `gl`, or both in a comma list) names the APIs
-//! outright on Linux and Android: none of these driver defaults, though
-//! hardware still beats software among them. [`GpuChoice`] picks the GPU,
+//! `WGPU_BACKEND` (`vulkan`, `gl`, `dx11`, or several in a comma list)
+//! names the APIs outright on Linux, Android and Windows: none of these
+//! driver defaults, though hardware still beats software among them
+//! (`WGPU_BACKEND=gl` on Windows draws with OpenGL; `dx11`, or no
+//! variable, keeps Direct3D 11). [`GpuChoice`] picks the GPU,
 //! not its API. The log names the adapter, its API and why it was chosen,
 //! at info level.
 
@@ -126,6 +128,26 @@ pub fn set_shader_cache(dir: std::path::PathBuf) {
 	gpu::d3d11::set_shader_cache(dir);
 }
 
+/// Whether this process's windows can be translucent: whether the device
+/// it will draw with presents through `DirectComposition` (Direct3D 11)
+/// rather than only through a window's redirection surface, which DWM
+/// composites opaque (OpenGL: where `WGPU_BACKEND` names it, or Direct3D
+/// 11 lists no adapter).
+///
+/// Answered before a device exists, for a host creating windows that must
+/// know whether to give them a redirection surface (`stencil-window` sets
+/// `WindowOptions::opaque` from it). Computed once per process; the adapter
+/// listing it makes is handed to the first device opening, so asking costs
+/// a launch nothing it would not spend anyway, beyond waiting for that
+/// listing.
+#[cfg(windows)]
+#[must_use]
+pub fn translucent_windows() -> bool {
+	static TRANSLUCENT: std::sync::LazyLock<bool> =
+		std::sync::LazyLock::new(|| gpu::d3d11::translucent_windows(instance().validate));
+	*TRANSLUCENT
+}
+
 /// Which device draws.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GpuChoice {
@@ -178,14 +200,14 @@ pub struct GpuOptions {
 #[derive(Debug)]
 pub struct Gpu {
 	/// The device, opened on the adapter [`Self::info`] describes.
-	pub device: gpu::Device,
+	pub device:                  gpu::Device,
 	/// What the adapter is, for diagnostics and settings pages.
-	pub info: GpuInfo,
+	pub info:                    GpuInfo,
 	/// [`GpuOptions::split_frame_data`], for its renderers.
 	pub(crate) split_frame_data: Option<bool>,
 	/// The pipelines every renderer on the device starts from, the registered
 	/// filters and paints included ([`Self::warm`], [`Self::pipelines`]).
-	pipelines: parking_lot::Mutex<Option<renderer::Pipelines>>,
+	pipelines:                   parking_lot::Mutex<Option<renderer::Pipelines>>,
 }
 
 /// The adapter a [`Gpu`] renders on, as diagnostics and settings pages
@@ -336,13 +358,18 @@ impl Apis {
 		for name in names.split(',') {
 			let named = match name.trim().to_ascii_lowercase().as_str() {
 				"vulkan" | "vk" => Self::of(gpu::Api::Vulkan),
-				"gl" | "gles" | "opengl" => Self::of(gpu::Api::OpenGl).with(Self::of(gpu::Api::OpenGlEs)),
+				"gl" | "gles" | "opengl" => {
+					Self::of(gpu::Api::OpenGl).with(Self::of(gpu::Api::OpenGlEs))
+				},
 				"metal" | "mtl" => Self::of(gpu::Api::Metal),
 				"dx11" | "d3d11" => Self::of(gpu::Api::Direct3D11),
 				"webgpu" => Self::of(gpu::Api::WebGpu),
 				"" => continue,
 				other => {
-					tracing::warn!(name = other, "WGPU_BACKEND names a graphics api this build does not draw with");
+					tracing::warn!(
+						name = other,
+						"WGPU_BACKEND names a graphics api this build does not draw with"
+					);
 					continue;
 				},
 			};
@@ -499,18 +526,18 @@ fn rank(adapters: &[gpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> {
 			info.api.is_gl() && hardware(info) && (!intel || info.vendor == INTEL)
 		})
 	};
-	let (swap, reason) =
-		if vulkan && top.vendor == INTEL && top.kind == gpu::AdapterKind::Integrated {
-			gl(true).map_or((None, Reason::IntelNoGl), |at| (Some(at), Reason::IntelGl))
-		} else if vulkan && is_nvk_kepler(top.api, &top.name) {
-			gl(false).map_or((None, Reason::NvkNoGl), |at| (Some(at), Reason::NvkKepler))
-		} else if policy.forced.is_some() {
-			(None, Reason::Forced)
-		} else if hardware(top) {
-			(None, Reason::Hardware)
-		} else {
-			(None, Reason::Software)
-		};
+	let (swap, reason) = if vulkan && top.vendor == INTEL && top.kind == gpu::AdapterKind::Integrated
+	{
+		gl(true).map_or((None, Reason::IntelNoGl), |at| (Some(at), Reason::IntelGl))
+	} else if vulkan && is_nvk_kepler(top.api, &top.name) {
+		gl(false).map_or((None, Reason::NvkNoGl), |at| (Some(at), Reason::NvkKepler))
+	} else if policy.forced.is_some() {
+		(None, Reason::Forced)
+	} else if hardware(top) {
+		(None, Reason::Hardware)
+	} else {
+		(None, Reason::Software)
+	};
 	if let Some(at) = swap {
 		let gl = order.remove(at);
 		order.insert(0, gl);
@@ -600,7 +627,10 @@ fn choose_metal(adapters: &[gpu::Adapter], choice: &GpuChoice) -> Option<usize> 
 			"avoiding a gpu that hung before; drawing on the integrated gpu"
 		);
 	} else {
-		tracing::warn!(adapter = preferred_name, "no gpu but the one that hung before; drawing on it");
+		tracing::warn!(
+			adapter = preferred_name,
+			"no gpu but the one that hung before; drawing on it"
+		);
 	}
 	low_power
 }
@@ -1051,7 +1081,10 @@ mod tests {
 		assert_eq!(rank(&adapters, forced("vulkan")), [(0, Reason::Forced)]);
 		assert_eq!(rank(&adapters, forced("gl")), [(1, Reason::Forced)]);
 		// Naming both drops the Intel default too.
-		assert_eq!(rank(&adapters, forced("vulkan, gl")), [(0, Reason::Forced), (1, Reason::Fallback)]);
+		assert_eq!(rank(&adapters, forced("vulkan, gl")), [
+			(0, Reason::Forced),
+			(1, Reason::Fallback)
+		]);
 		// A named API draws even on software.
 		let software = [mesa_software(Vulkan), adapters[1].clone()];
 		assert_eq!(rank(&software, forced("vulkan")), [(0, Reason::Forced)]);

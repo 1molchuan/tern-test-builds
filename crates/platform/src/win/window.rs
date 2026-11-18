@@ -757,8 +757,11 @@ impl Shared {
 			min_size: options.min_size.into(),
 			background,
 			chrome: Cell::new(options.chrome),
-			// A bare window shows only the app's pixels.
-			material: options.material.filter(|_| options.chrome != Chrome::Bare),
+			// A bare window shows only the app's pixels, an opaque one none of
+			// the system's backdrop.
+			material: options
+				.material
+				.filter(|_| options.chrome != Chrome::Bare && !options.opaque),
 			maximize_button: Cell::new(None),
 			on_maximize: Cell::new(false),
 			client: RefCell::new(None),

@@ -78,9 +78,10 @@ pub struct Styles {
 /// The styles of a window opened with `options`:
 /// - [`Chrome::Bare`] is a popup (no caption, border or DWM frame); other
 ///   chromes have the overlapped window's frame.
-/// - A translucent window (a material, or bare chrome) has no redirection
-///   surface: its composition swapchain's transparent pixels show what is
-///   behind it.
+/// - A translucent window (a material, or bare chrome, and not
+///   [`opaque`](WindowOptions::opaque)) has no redirection surface: its
+///   composition swapchain's transparent pixels show what is behind it. An
+///   opaque one keeps it, for a swapchain that presents through it.
 /// - A bare or click-through window is layered from the start, so turning
 ///   click-through on and off only flips [`WS_EX_TRANSPARENT`].
 /// - A non-activating window does not activate when clicked; it is a tool
@@ -309,6 +310,15 @@ mod tests {
 		});
 		let everywhere = WindowOptions { all_spaces: true, ..WindowOptions::default() };
 		assert_eq!(styles(&everywhere).ex_style, WS_EX_TOOLWINDOW);
+	}
+
+	#[test]
+	fn opaque_windows_keep_their_redirection_surface() {
+		let material =
+			WindowOptions { material: Some(Material::Hud), opaque: true, ..WindowOptions::default() };
+		assert_eq!(styles(&material).ex_style, 0);
+		let bare = WindowOptions { chrome: Chrome::Bare, opaque: true, ..WindowOptions::default() };
+		assert_eq!(styles(&bare), Styles { style: WS_POPUP, ex_style: WS_EX_LAYERED });
 	}
 
 	#[test]

@@ -39,7 +39,7 @@ use parking_lot::{Condvar, Mutex};
 use super::{
 	Gl,
 	conv::Kind,
-	egl::{Platform, Window, WindowConfig, WindowSurface},
+	platform::{Platform, Window, WindowConfig, WindowSurface},
 	resources::{GlTexture, Name, TextureInner, Tx},
 	worker::Msg,
 };
@@ -116,17 +116,24 @@ pub struct Swap {
 }
 
 /// The pacings a window offers: FIFO always, and with a swap interval of 0
-/// the one it means there: Wayland's compositor and Android's
-/// `SurfaceFlinger` show the newest whole frame (mailbox), X11 shows it at
+/// the one it means there: Wayland's compositor, Android's `SurfaceFlinger`
+/// and Windows' DWM show the newest whole frame (mailbox), X11 shows it at
 /// once (immediate, tearing without a compositor).
 #[must_use]
 pub fn pacings(platform: Platform, intervals: (i32, i32)) -> Vec<Pacing> {
+	#[cfg(target_os = "linux")]
+	let tears = platform == Platform::Xcb;
+	#[cfg(not(target_os = "linux"))]
+	let tears = {
+		let _ = platform;
+		false
+	};
 	let mut pacings = vec![Pacing::Fifo];
 	if intervals.0 == 0 {
-		pacings.push(match platform {
-			#[cfg(target_os = "linux")]
-			Platform::Xcb => Pacing::Immediate,
-			_ => Pacing::Mailbox,
+		pacings.push(if tears {
+			Pacing::Immediate
+		} else {
+			Pacing::Mailbox
 		});
 	}
 	pacings
@@ -279,15 +286,22 @@ impl Drawable<Gl> for GlDrawable {
 mod tests {
 	use super::{Pacing, Platform, interval, pacings};
 
+	/// A platform whose interval 0 is a mailbox and which paces as asked.
+	#[cfg(not(windows))]
+	const PLAIN: Platform = Platform::Offscreen;
+	/// A platform whose interval 0 is a mailbox and which paces as asked.
+	#[cfg(windows)]
+	const PLAIN: Platform = Platform::Win32;
+
 	#[test]
 	fn pacings_follow_the_swap_intervals() {
-		assert_eq!(pacings(Platform::Offscreen, (1, 1)), [Pacing::Fifo]);
-		assert_eq!(pacings(Platform::Offscreen, (0, 1)), [Pacing::Fifo, Pacing::Mailbox]);
+		assert_eq!(pacings(PLAIN, (1, 1)), [Pacing::Fifo]);
+		assert_eq!(pacings(PLAIN, (0, 1)), [Pacing::Fifo, Pacing::Mailbox]);
 		#[cfg(target_os = "linux")]
 		assert_eq!(pacings(Platform::Xcb, (0, 10)), [Pacing::Fifo, Pacing::Immediate]);
-		assert_eq!(interval(Pacing::Fifo, (0, 10), Platform::Offscreen), 1);
-		assert_eq!(interval(Pacing::Mailbox, (0, 10), Platform::Offscreen), 0);
-		assert_eq!(interval(Pacing::Immediate, (1, 1), Platform::Offscreen), 1);
+		assert_eq!(interval(Pacing::Fifo, (0, 10), PLAIN), 1);
+		assert_eq!(interval(Pacing::Mailbox, (0, 10), PLAIN), 0);
+		assert_eq!(interval(Pacing::Immediate, (1, 1), PLAIN), 1);
 		#[cfg(target_os = "linux")]
 		assert_eq!(interval(Pacing::Fifo, (0, 10), Platform::Wayland), 0);
 	}

@@ -78,9 +78,9 @@ enum Robustness {
 }
 
 /// An EGL display and how to make contexts and surfaces on it.
-pub struct Egl {
+pub struct Display {
 	lib:          Instance,
-	display:      egl::Display,
+	handle:       egl::Display,
 	/// EGL's version.
 	version:      (i32, i32),
 	/// The display's extensions.
@@ -107,13 +107,13 @@ pub struct Egl {
 
 // SAFETY: EGL's entry points are thread-safe (EGL 1.4 §3.11), and the
 // display and config are process-wide handles.
-unsafe impl Send for Egl {}
+unsafe impl Send for Display {}
 // SAFETY: as for `Send`.
-unsafe impl Sync for Egl {}
+unsafe impl Sync for Display {}
 
-impl std::fmt::Debug for Egl {
+impl std::fmt::Debug for Display {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.debug_struct("Egl")
+		f.debug_struct("Display")
 			.field("version", &self.version)
 			.field("platform", &self.platform)
 			.field("desktop", &self.desktop)
@@ -125,14 +125,16 @@ impl std::fmt::Debug for Egl {
 /// A context made current on the calling thread, released (and destroyed)
 /// as it drops.
 pub struct Current {
-	egl:     Arc<Egl>,
+	egl:     Arc<Display>,
 	/// The context.
-	pub raw: egl::Context,
+	raw:     egl::Context,
 	/// The 1×1 surface it is current on without `surfaceless` support.
 	pbuffer: Option<egl::Surface>,
+	/// The window surface it draws to; `None`: none.
+	window:  Option<egl::Surface>,
 }
 
-impl Egl {
+impl Display {
 	/// The display of `desc`'s window system with what the renderer needs:
 	/// desktop OpenGL 4.3 core where offered (unless `es`), else OpenGL ES
 	/// 3.1; with a context made current on the calling thread to read what
@@ -170,7 +172,7 @@ impl Egl {
 		let surfaceless = version >= (1, 5) || has("EGL_KHR_surfaceless_context");
 		Self {
 			lib,
-			display,
+			handle: display,
 			version,
 			extensions,
 			platform,
@@ -204,7 +206,7 @@ impl Egl {
 		let windows = self.platform != Platform::Offscreen;
 		let apis = self
 			.lib
-			.query_string(Some(self.display), egl::CLIENT_APIS)
+			.query_string(Some(self.handle), egl::CLIENT_APIS)
 			.map_or_else(|_| String::new(), |apis| apis.to_string_lossy().into_owned());
 		let desktop_offered = !es && apis.split_whitespace().any(|api| api == "OpenGL");
 		let mut tried = Vec::new();
@@ -283,14 +285,14 @@ impl Egl {
 			];
 			self
 				.lib
-				.choose_first_config(self.display, &attributes)
+				.choose_first_config(self.handle, &attributes)
 				.ok()
 				.flatten()
 		})
 	}
 
 	/// A context of the chosen API, config and robustness.
-	pub fn create_context(&self) -> Result<egl::Context, egl::Error> {
+	fn create_context(&self) -> Result<egl::Context, egl::Error> {
 		self.lib.bind_api(if self.desktop {
 			egl::OPENGL_API
 		} else {
@@ -350,7 +352,7 @@ impl Egl {
 		};
 		self
 			.lib
-			.create_context(self.display, config, None, &attributes)
+			.create_context(self.handle, config, None, &attributes)
 	}
 
 	/// The address of GL or EGL function `name`; null where there is none.
@@ -364,32 +366,49 @@ impl Egl {
 
 	/// Makes `context` current on the calling thread, drawing to `surface`
 	/// (`None`: no window, the context's offscreen `pbuffer`).
-	pub fn make_current(
+	fn make_current(
 		&self,
 		context: egl::Context,
 		surface: Option<egl::Surface>,
 	) -> Result<(), egl::Error> {
 		self
 			.lib
-			.make_current(self.display, surface, surface, Some(context))
+			.make_current(self.handle, surface, surface, Some(context))
 	}
 
 	/// Shows what was drawn into `surface`'s back buffer.
-	pub fn swap(&self, surface: egl::Surface) -> Result<(), egl::Error> {
-		self.lib.swap_buffers(self.display, surface)
+	fn swap(&self, surface: egl::Surface) -> Result<(), egl::Error> {
+		self.lib.swap_buffers(self.handle, surface)
 	}
 
 	/// Sets the swap interval of the surface current on the calling thread.
-	pub fn swap_interval(&self, interval: i32) -> Result<(), egl::Error> {
-		self.lib.swap_interval(self.display, interval)
+	fn swap_interval(&self, interval: i32) -> Result<(), egl::Error> {
+		self.lib.swap_interval(self.handle, interval)
 	}
 
 	/// The config window surfaces of `window` take, whether it composites
 	/// alpha, and the swap intervals it allows.
 	///
+	/// # Errors
+	/// [`Error::CreateSurface`] for a window of another window system than
+	/// the display's, or without a config that draws to it.
+	///
 	/// # Safety
 	/// `window` names a live native window of the display's window system.
 	pub unsafe fn window_config(&self, window: Window) -> Result<WindowConfig, Error> {
+		let fits = match (self.platform, window) {
+			#[cfg(target_os = "linux")]
+			(Platform::Wayland, Window::Wayland { .. }) | (Platform::Xcb, Window::Xcb { .. }) => true,
+			#[cfg(target_os = "android")]
+			(Platform::Android, Window::Android { .. }) => true,
+			_ => false,
+		};
+		if !fits {
+			return Err(Error::CreateSurface(format!(
+				"the OpenGL device was opened for {:?} windows",
+				self.platform
+			)));
+		}
 		let config = if self.no_config {
 			self.window_config_of(window)?
 		} else {
@@ -398,7 +417,7 @@ impl Egl {
 		let attribute = |name| {
 			self
 				.lib
-				.get_config_attrib(self.display, config, name)
+				.get_config_attrib(self.handle, config, name)
 				.unwrap_or(0)
 		};
 		let alpha = attribute(egl::ALPHA_SIZE) == 8;
@@ -434,12 +453,12 @@ impl Egl {
 		let mut configs = Vec::with_capacity(64);
 		self
 			.lib
-			.choose_config(self.display, &base, &mut configs)
+			.choose_config(self.handle, &base, &mut configs)
 			.map_err(|e| Error::CreateSurface(format!("eglChooseConfig: {e}")))?;
 		let attribute = |config, name| {
 			self
 				.lib
-				.get_config_attrib(self.display, config, name)
+				.get_config_attrib(self.handle, config, name)
 				.unwrap_or(-1)
 		};
 		let visual: Option<u32> = match window {
@@ -519,7 +538,7 @@ impl Egl {
 				let _ = size;
 				let format = self
 					.lib
-					.get_config_attrib(self.display, config.config, egl::NATIVE_VISUAL_ID)
+					.get_config_attrib(self.handle, config.config, egl::NATIVE_VISUAL_ID)
 					.unwrap_or(0);
 				// SAFETY: `window` is a live `ANativeWindow` (the caller's
 				// contract); 0×0 keeps its size.
@@ -527,7 +546,7 @@ impl Egl {
 				// SAFETY: as above.
 				let raw = unsafe {
 					self.lib.create_window_surface(
-						self.display,
+						self.handle,
 						config.config,
 						window.cast(),
 						Some(&[egl::RENDER_BUFFER, egl::BACK_BUFFER, egl::NONE]),
@@ -555,7 +574,7 @@ impl Egl {
 			.upcast::<egl::EGL1_5>()
 			.ok_or(egl::Error::BadDisplay)?;
 		// SAFETY: the caller's contract.
-		unsafe { lib.create_platform_window_surface(self.display, config, native, attributes) }
+		unsafe { lib.create_platform_window_surface(self.handle, config, native, attributes) }
 	}
 
 	/// Resizes a Wayland window surface's window to `size` px; other
@@ -582,7 +601,7 @@ impl Egl {
 
 	/// Destroys a window surface (deferred by EGL while current).
 	pub fn destroy_surface(&self, surface: WindowSurface) {
-		if let Err(e) = self.lib.destroy_surface(self.display, surface.raw) {
+		if let Err(e) = self.lib.destroy_surface(self.handle, surface.raw) {
 			tracing::warn!(error = %e, "eglDestroySurface failed");
 		}
 		#[cfg(target_os = "linux")]
@@ -595,9 +614,9 @@ impl Egl {
 	}
 }
 
-impl Drop for Egl {
+impl Drop for Display {
 	fn drop(&mut self) {
-		terminate(&self.lib, self.display);
+		terminate(&self.lib, self.handle);
 	}
 }
 
@@ -690,24 +709,33 @@ fn terminate(lib: &Instance, display: egl::Display) {
 }
 
 impl Current {
+	/// A context of `display`'s API, config and robustness, made current
+	/// on the calling thread.
+	pub fn create(display: Arc<Display>) -> Result<Self, String> {
+		let raw = display
+			.create_context()
+			.map_err(|e| format!("eglCreateContext: {e}"))?;
+		Self::new(display, raw)
+	}
+
 	/// Makes `raw` current on the calling thread.
-	pub fn new(egl: Arc<Egl>, raw: egl::Context) -> Result<Self, String> {
+	fn new(egl: Arc<Display>, raw: egl::Context) -> Result<Self, String> {
 		let pbuffer = if egl.surfaceless {
 			None
 		} else {
 			let attributes = [egl::WIDTH, 1, egl::HEIGHT, 1, egl::NONE];
 			match egl
 				.lib
-				.create_pbuffer_surface(egl.display, egl.config, &attributes)
+				.create_pbuffer_surface(egl.handle, egl.config, &attributes)
 			{
 				Ok(pbuffer) => Some(pbuffer),
 				Err(e) => {
-					let _ = egl.lib.destroy_context(egl.display, raw);
+					let _ = egl.lib.destroy_context(egl.handle, raw);
 					return Err(format!("eglCreatePbufferSurface: {e}"));
 				},
 			}
 		};
-		let current = Self { egl, raw, pbuffer };
+		let current = Self { egl, raw, pbuffer, window: None };
 		current
 			.egl
 			.make_current(raw, current.pbuffer)
@@ -716,23 +744,67 @@ impl Current {
 	}
 
 	/// The display it is current on.
-	pub const fn egl(&self) -> &Arc<Egl> {
+	pub const fn display(&self) -> &Arc<Display> {
 		&self.egl
 	}
 
 	/// Makes it current with no window to draw to.
-	pub fn offscreen(&self) -> Result<(), egl::Error> {
-		self.egl.make_current(self.raw, self.pbuffer)
+	pub fn offscreen(&mut self) -> Result<(), String> {
+		self.window = None;
+		self
+			.egl
+			.make_current(self.raw, self.pbuffer)
+			.map_err(|e| format!("eglMakeCurrent: {e}"))
+	}
+
+	/// Whether it draws to `surface`.
+	pub fn drawing_to(&self, surface: &WindowSurface) -> bool {
+		self.window == Some(surface.raw)
+	}
+
+	/// Makes it draw to `surface`, unless it does. A failure (Mesa's Intel
+	/// driver under Wayland sets no error: the vendored khronos-egl says
+	/// `BadAccess`) leaves it current without a window.
+	pub fn draw_to(&mut self, surface: &WindowSurface) -> Result<(), String> {
+		if self.drawing_to(surface) {
+			return Ok(());
+		}
+		match self.egl.make_current(self.raw, Some(surface.raw)) {
+			Ok(()) => {
+				self.window = Some(surface.raw);
+				Ok(())
+			},
+			Err(e) => {
+				let _ = self.offscreen();
+				Err(format!("eglMakeCurrent: {e}"))
+			},
+		}
+	}
+
+	/// Sets the swap interval of the window it draws to.
+	pub fn swap_interval(&self, interval: i32) -> Result<(), String> {
+		self
+			.egl
+			.swap_interval(interval)
+			.map_err(|e| format!("eglSwapInterval: {e}"))
+	}
+
+	/// Shows what was drawn into `surface`'s back buffer.
+	pub fn swap(&self, surface: &WindowSurface) -> Result<(), String> {
+		self
+			.egl
+			.swap(surface.raw)
+			.map_err(|e| format!("eglSwapBuffers: {e}"))
 	}
 }
 
 impl Drop for Current {
 	fn drop(&mut self) {
 		let egl = &self.egl;
-		let _ = egl.lib.make_current(egl.display, None, None, None);
-		let _ = egl.lib.destroy_context(egl.display, self.raw);
+		let _ = egl.lib.make_current(egl.handle, None, None, None);
+		let _ = egl.lib.destroy_context(egl.handle, self.raw);
 		if let Some(pbuffer) = self.pbuffer {
-			let _ = egl.lib.destroy_surface(egl.display, pbuffer);
+			let _ = egl.lib.destroy_surface(egl.handle, pbuffer);
 		}
 		let _ = egl.lib.release_thread();
 	}
@@ -794,7 +866,7 @@ unsafe impl Sync for WindowConfig {}
 #[derive(Debug)]
 pub struct WindowSurface {
 	/// The surface.
-	pub raw: egl::Surface,
+	raw:     egl::Surface,
 	/// Its `wl_egl_window`; null for other windows.
 	#[cfg(target_os = "linux")]
 	wayland: *mut c_void,

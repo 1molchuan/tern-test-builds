@@ -59,7 +59,7 @@ const VIRTUAL: [u32; 5] = [0x15ad, 0x1ab8, 0x80ee, 0x1af4, 0x1b36];
 const LEVELS: [D3D_FEATURE_LEVEL; 2] = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
 
 /// A DXGI adapter that runs the renderer.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Adapter {
 	raw:      IDXGIAdapter1,
 	info:     AdapterInfo,

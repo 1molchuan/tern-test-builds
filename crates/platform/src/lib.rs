@@ -528,8 +528,19 @@ pub struct WindowOptions {
 	/// (sharp elsewhere); on X11 a 32-bit window where a compositing manager
 	/// runs (opaque elsewhere), blurred behind by `KWin`.
 	/// `Host::set_backdrop` trades it for a plain blur. Ignored by
-	/// [`Chrome::Bare`] windows on macOS and Windows.
+	/// [`Chrome::Bare`] windows on macOS and Windows, and by `opaque` ones.
 	pub material:         Option<Material>,
+	/// The window is opaque whatever its `material` and `chrome`: no
+	/// material, and [`Self::translucent`] is false, so a [`Chrome::Bare`]
+	/// window keeps its bare frame but not its see-through surface. For a
+	/// renderer that presents only through the window itself. Windows: the
+	/// window keeps its redirection surface (no `WS_EX_NOREDIRECTIONBITMAP`),
+	/// which DWM composites opaque, and `background` fills it until the first
+	/// frame; `stencil-window` sets it on every window of a process that
+	/// draws with OpenGL (`stencil_gfx::translucent_windows`), whose
+	/// swapchains present only through that surface. Other hosts read it
+	/// only through [`Self::translucent`].
+	pub opaque:           bool,
 	/// Stacking level (macOS; Linux and Windows: see [`Level`]).
 	pub level:            Level,
 	/// The window is a non-activating panel (macOS: an `NSPanel` with
@@ -685,9 +696,10 @@ pub enum Chrome {
 	/// border, DWM shadow, rounded corners, border color, system backdrop
 	/// or show and hide animations, and without a redirection surface, so
 	/// its `DirectComposition` swapchain composites with premultiplied
-	/// alpha over the desktop (on the Vulkan and OpenGL fallbacks, which
-	/// present without `DirectComposition`, such a window shows nothing);
-	/// it is layered, so `Host::set_click_through` only flips a style. iOS
+	/// alpha over the desktop (a process drawing with OpenGL, which presents
+	/// without `DirectComposition`, makes it opaque instead:
+	/// [`WindowOptions::opaque`]); it is layered, so `Host::set_click_through`
+	/// only flips a style. iOS
 	/// and the web treat it as any other chrome.
 	Bare,
 }
@@ -771,11 +783,11 @@ pub enum Level {
 impl WindowOptions {
 	/// Whether the window's surface is non-opaque, so the app's
 	/// transparent pixels show what is behind it: it has a `material`, or
-	/// its chrome is [`Chrome::Bare`]. Hosts that do not make a window
-	/// translucent (see [`Chrome::Bare`]) keep it opaque regardless;
-	/// headless renders keep the alpha.
+	/// its chrome is [`Chrome::Bare`], and it is not [`Self::opaque`]. Hosts
+	/// that do not make a window translucent (see [`Chrome::Bare`]) keep it
+	/// opaque regardless; headless renders keep the alpha.
 	pub const fn translucent(&self) -> bool {
-		self.material.is_some() || matches!(self.chrome, Chrome::Bare)
+		!self.opaque && (self.material.is_some() || matches!(self.chrome, Chrome::Bare))
 	}
 }
 
@@ -791,6 +803,7 @@ impl Default for WindowOptions {
 			chrome:           Chrome::System,
 			resizable:        true,
 			material:         None,
+			opaque:           false,
 			level:            Level::Normal,
 			non_activating:   false,
 			all_spaces:       false,

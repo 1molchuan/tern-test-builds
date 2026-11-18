@@ -80,7 +80,7 @@ pub fn open_gpu(choice: fn() -> GpuChoice) -> std::io::Result<GpuOpening> {
 /// `opens` once it attached; never returns. The window waits for `gpu` only
 /// when it attaches, so the platform launches while the device opens.
 pub fn run<A: App>(app: Box<A>, gpu: GpuOpening, opens: Vec<Event>) -> ! {
-	let options = A::window();
+	let options = crate::window::shown(&A::window());
 	stencil_platform::run(options.clone(), Launch::<A> {
 		pending: Some((app, gpu, options, opens)),
 		window:  None,

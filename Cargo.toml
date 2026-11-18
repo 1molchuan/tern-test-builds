@@ -764,7 +764,8 @@ webview2-com = "0.39.1"
 # toast notifications and the share sheet (WinRT); stencil-screen's Windows
 # host (DXGI desktop duplication on Direct3D 11, SendInput, the clipboard);
 # stencil-gfx's Direct3D 11 backend (DXGI, DirectComposition swapchains, FXC
-# loaded from the system folder); the version accesskit_windows already uses.
+# loaded from the system folder) and OpenGL backend's WGL layer (pixel formats,
+# contexts, `opengl32.dll`); the version accesskit_windows already uses.
 windows = { version = "0.62.2", default-features = false, features = [
 	"ApplicationModel_DataTransfer",
 	"Data_Xml_Dom",
@@ -782,6 +783,7 @@ windows = { version = "0.62.2", default-features = false, features = [
 	"Win32_Graphics_Dxgi",
 	"Win32_Graphics_Dxgi_Common",
 	"Win32_Graphics_Gdi",
+	"Win32_Graphics_OpenGL",
 	"Win32_System_Com",
 	"Win32_System_Com_StructuredStorage",
 	"Win32_System_DataExchange",
